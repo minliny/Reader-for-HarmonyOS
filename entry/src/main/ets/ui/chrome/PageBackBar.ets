@@ -123,7 +123,7 @@ export struct PageBackBar {
   private secondaryLeadingAction(): ReaderSecondaryAction | undefined {
     if (this.leadingActionLabel.length > 0) {
       return { label: this.leadingActionLabel, id: this.backFocusId || 'reader-secondary-leading-action',
-        onAction: (): void => this.onLeadingAction() };
+        borderless: true, onAction: (): void => this.onLeadingAction() };
     }
     return this.showBack ? readerSecondaryBackAction(this.backLabel, this.backFocusId || 'reader-secondary-back',
       (): void => this.onBack()) : undefined;
@@ -163,19 +163,22 @@ export struct PageBackBar {
     Stack({ alignContent: Alignment.Center }) {
       Row({ space: this.variant === 'standard' ? TOK_SPACE_CONTROL_INLINE : 0 }) {
       if (this.leadingActionLabel.length > 0) {
-        Button({ type: ButtonType.Normal, stateEffect: false }) {
-          Text(this.leadingActionLabel).fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(13)
-            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).minFontSize(10).maxFontSize(13)
-            .fontColor(readerAppColor('TOK_INK', this.appThemeScheme));
-        }.scale(readerPressScale(this.pressPointer >= 0, this.reduceMotion))
-          .opacity(readerPressOpacity(this.pressPointer >= 0, this.reduceMotion))
-          .animation(readerPressAnimation(this.reduceMotion))
-          .width(this.resolvedSlotWidth()).height(44).padding(0)
-          .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 22))
-          .accessibilityText(this.leadingActionLabel)
-          .onTouch((event: TouchEvent): void => this.observePress(event))
-          .onDisAppear((): void => { this.pressPointer = -1; })
-          .onClick((): void => this.onLeadingAction());
+        Row() {
+          Button({ type: ButtonType.Normal, stateEffect: false }) {
+            Text(this.leadingActionLabel).fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(13)
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).minFontSize(10).maxFontSize(13)
+              .fontColor(readerAppColor('TOK_INK', this.appThemeScheme));
+          }.id(this.backFocusId.length > 0 ? this.backFocusId : undefined)
+            .scale(readerPressScale(this.pressPointer >= 0, this.reduceMotion))
+            .opacity(readerPressOpacity(this.pressPointer >= 0, this.reduceMotion))
+            .animation(readerPressAnimation(this.reduceMotion))
+            .constraintSize({ minWidth: 44 }).height(44).padding({ left: 8, right: 8 })
+            .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 22))
+            .accessibilityText(this.leadingActionLabel)
+            .onTouch((event: TouchEvent): void => this.observePress(event))
+            .onDisAppear((): void => { this.pressPointer = -1; })
+            .onClick((): void => this.onLeadingAction());
+        }.width(this.resolvedSlotWidth()).justifyContent(FlexAlign.Start);
       } else if (!this.showBack) {
         if (this.centered || this.variant === 'download') {
           Blank().width(this.variant === 'download' ? DOWNLOAD_HEADER_SLOT_WIDTH : this.resolvedSlotWidth()).height(44);
@@ -270,7 +273,7 @@ export struct PageBackBar {
             .width(visual.headerSlot)
             .height(visual.headerSlot);
         } else {
-          Stack({ alignContent: Alignment.Center }) { this.trailing(); }
+          Stack({ alignContent: this.trailingWidthVp > 44 ? Alignment.End : Alignment.Center }) { this.trailing(); }
             .constraintSize({ minWidth: this.trailingWidthVp, minHeight: 44 })
             .onAreaChange((_old: Area, area: Area): void => {
               const width = readerPageAreaLength(area.width);

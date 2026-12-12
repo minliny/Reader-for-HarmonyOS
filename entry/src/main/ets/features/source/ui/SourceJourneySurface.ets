@@ -1,7 +1,7 @@
 import type { AnimatorResult } from '@ohos.animator';
 import { LengthMetrics } from '@kit.ArkUI';
 import { ReaderNativeAlertOwner, type ReaderNativeAlertOptions } from '../../../ui/platform/ReaderNativeAlertOwner';
-import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
+import { readerAppColor, type ReaderAppColorRole } from '../../../ui/foundation/ReaderAppColors';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_SURFACE_HINT } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
 import type { LayoutInvariantRect, LayoutInvariantSurfaceHint } from '../../../ui/layout/LayoutInvariantTypes';
@@ -10,6 +10,7 @@ import { readerTopFadeProgress } from '../../../ui/layout/ReaderScrollLayout';
 import { readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
+import type { ReaderUiSymbolKind } from '../../../ui/foundation/ReaderUiSymbolCatalog';
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import type { ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
@@ -29,10 +30,10 @@ import { readerBeginTransition, readerTransitionFrameSamplingEnabled } from '../
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
-import { ReaderDelayedRowPress, readerAnimatePress, readerPressAnimation, readerPressOpacity, readerPressScale,
-  ReaderPressTarget, readerPressTarget } from '../../../ui/foundation/ReaderPressMotion';
+import { ReaderDelayedRowPress, readerAnimatePress, readerPressAnimation, readerPressOpacity,
+  readerPressScale, ReaderPressTarget, readerPressTarget } from '../../../ui/foundation/ReaderPressMotion';
 import { ReaderActionMenuSurface, ReaderMenuActionView } from '../../../ui/surfaces/ReaderActionMenuSurface';
-import { ReaderBottomActionDock } from '../../../ui/surfaces/ReaderBottomActionDock';
+import { readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { ReaderBottomSheet } from '../../../ui/surfaces/ReaderBottomSheet';
 import { ReaderDialogHost } from '../../../ui/surfaces/ReaderDialogHost';
 import { DialogActionView, ReaderDialogSurface, readerDialogCardTransition, readerDialogScrimTransition } from '../../../ui/surfaces/ReaderDialogSurface';
@@ -97,6 +98,142 @@ struct SourceActionButton {
       onAction: (): void => {
         if (this.actionEnabled && this.acceptsAction()) this.onAction();
       },
+    });
+  }
+}
+
+@Component
+struct SourceBatchDockButton {
+  @Prop label: string = '';
+  @Prop focusId: string = '';
+  @Prop symbolKind: ReaderUiSymbolKind = 'check';
+  @Prop colorRole: ReaderAppColorRole = 'TOK_INK';
+  @Prop scheme: string = 'day';
+  @Prop reduceMotion: boolean = false;
+  @Prop @Watch('resetPress') actionEnabled: boolean = false;
+  @Prop dockHeight: number = 54;
+  @State private press: ReaderPressTarget | undefined = undefined;
+  private mounted: boolean = false;
+  acceptsAction: () => boolean = (): boolean => false;
+  onAction: () => void = (): void => {};
+
+  aboutToAppear(): void { this.mounted = true; }
+  aboutToDisappear(): void { this.mounted = false; this.resetPress(); }
+  private resetPress(): void { this.press = undefined; }
+
+  build() {
+    Button({ type: ButtonType.Capsule, stateEffect: false }) {
+      Column({ space: 2 }) {
+        ReaderSymbolIcon({
+          symbol: readerUiSymbol(this.symbolKind),
+          iconSize: 16,
+          iconColor: readerAppColor(this.colorRole, this.scheme),
+        });
+        Text(this.label)
+          .fontSize(10.5)
+          .lineHeight('14fp')
+          .fontWeight(FontWeight.Medium)
+          .minFontScale(1)
+          .maxFontScale(1.4)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .fontColor(readerAppColor(this.colorRole, this.scheme));
+      }
+      .width('100%')
+      .height('100%')
+      .justifyContent(FlexAlign.Center)
+      .alignItems(HorizontalAlign.Center);
+    }
+    .id(this.focusId)
+    .width('100%')
+    .height(this.dockHeight)
+    .padding({ left: 2, right: 2 })
+    .enabled(this.actionEnabled)
+    .accessibilityText(this.label)
+    .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 'native', undefined,
+      this.actionEnabled, this.press?.key === this.focusId, false))
+    .scale(readerPressScale(this.press?.key === this.focusId, this.reduceMotion))
+    .opacity(readerPressOpacity(this.press?.key === this.focusId, this.reduceMotion, this.actionEnabled ? 1 : 0.45))
+    .animation(readerPressAnimation(this.reduceMotion))
+    .onTouch((event: TouchEvent): void => {
+      this.press = readerPressTarget(event, this.press, this.focusId,
+        this.mounted && this.actionEnabled && this.acceptsAction());
+    })
+    .onDisAppear((): void => { this.press = undefined; })
+    .onClick((): void => {
+      if (this.actionEnabled && this.acceptsAction()) this.onAction();
+    });
+  }
+}
+
+@Component
+struct SourceFooterPillButton {
+  @Prop label: string = '';
+  @Prop focusId: string = '';
+  @Prop scheme: string = 'day';
+  @Prop reduceMotion: boolean = false;
+  @Prop primary: boolean = false;
+  @Prop showPlus: boolean = false;
+  @Prop @Watch('resetPress') actionEnabled: boolean = true;
+  @Prop fontScale: number = 1;
+  @Prop fixedWidth: number = 0;
+  @State private press: ReaderPressTarget | undefined = undefined;
+  private mounted: boolean = false;
+  acceptsAction: () => boolean = (): boolean => false;
+  onAction: () => void = (): void => {};
+
+  aboutToAppear(): void { this.mounted = true; }
+  aboutToDisappear(): void { this.mounted = false; this.resetPress(); }
+  private resetPress(): void { this.press = undefined; }
+
+  private buttonHeight(): number {
+    return readerScaledControlHeight(40, 18, this.fontScale);
+  }
+
+  build() {
+    Button({ type: ButtonType.Capsule, stateEffect: false }) {
+      Row({ space: 5 }) {
+        if (this.showPlus) {
+          ReaderSymbolIcon({
+            symbol: readerUiSymbol('plus'),
+            iconSize: 15,
+            iconColor: readerAppColor('TOK_ON_PRIMARY', this.scheme),
+          });
+        }
+        Text(this.label)
+          .fontSize(this.primary ? 14 : 13.5)
+          .lineHeight('18fp')
+          .fontWeight(FontWeight.Medium)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .fontColor(readerAppColor(this.primary ? 'TOK_ON_PRIMARY' : 'TOK_INK', this.scheme));
+      }
+      .width('100%')
+      .height('100%')
+      .justifyContent(FlexAlign.Center)
+      .alignItems(VerticalAlign.Center);
+    }
+    .id(this.focusId)
+    .width(this.fixedWidth > 0 ? this.fixedWidth : '100%')
+    .height(this.buttonHeight())
+    .constraintSize({ minWidth: 44 })
+    .padding({ left: 12, right: 12 })
+    .responseRegion(readerUnionTouchRegion('100%', this.buttonHeight()))
+    .border({ width: TOK_BORDER_W, color: readerAppColor(this.primary ? 'TOK_PRIMARY_DARK' : 'TOK_LINE_STRONG', this.scheme) })
+    .attributeModifier(new ReaderPressFeedback(readerAppColor(this.primary ? 'TOK_PRIMARY_DARK' : 'TOK_SURFACE', this.scheme),
+      this.scheme, 'native', undefined, this.actionEnabled, this.press?.key === this.focusId, false))
+    .scale(readerPressScale(this.press?.key === this.focusId, this.reduceMotion))
+    .opacity(readerPressOpacity(this.press?.key === this.focusId, this.reduceMotion, this.actionEnabled ? 1 : 0.45))
+    .animation(readerPressAnimation(this.reduceMotion))
+    .enabled(this.actionEnabled)
+    .accessibilityText(this.label)
+    .onTouch((event: TouchEvent): void => {
+      this.press = readerPressTarget(event, this.press, this.focusId,
+        this.mounted && this.actionEnabled && this.acceptsAction());
+    })
+    .onDisAppear((): void => { this.press = undefined; })
+    .onClick((): void => {
+      if (this.actionEnabled && this.acceptsAction()) this.onAction();
     });
   }
 }
@@ -1526,11 +1663,21 @@ export struct SourceJourneySurface {
 
   private openHeaderMenuAction(action: SourceJourneyMenuAction): void {
     if (!this.more || this.pane !== 'catalog' || !this.acceptsAction() || !this.footerEnabled('more')) return;
-    if (action === 'export' && this.snapshot().sources.length === 0) return;
+    if ((action === 'export' || action === 'batch-check') && this.snapshot().sources.length === 0) return;
+    if (action === 'create' && !this.footerEnabled('create')) return;
     this.more = false;
     if (action === 'export') {
       this.publishBack();
       void this.run((host): Promise<void> => host.exportSources(this.identity, undefined));
+    } else if (action === 'batch-check') {
+      const ids = this.projection.rows.length > 0 ?
+        this.projection.rows.map((row: SourceCatalogRowData): string => row.source.sourceId) :
+        this.snapshot().sources.map((row: BookSource): string => row.sourceId);
+      this.publishBack();
+      this.openCheck(ids);
+    } else if (action === 'create') {
+      this.creating = true;
+      this.open('import');
     } else {
       this.open(action);
     }
@@ -1806,16 +1953,7 @@ export struct SourceJourneySurface {
         .nestedScroll({ scrollForward: NestedScrollMode.PARENT_FIRST, scrollBackward: NestedScrollMode.PARENT_FIRST })
         .onScrollStart((): void => { this.scrollCancelSeq += 1; })
         .onDidScroll((): void => this.updateTopFade(this.listScroller));
-      ReaderBottomActionDock({
-        scheme: this.scheme,
-        mode: 'floatingActionBar',
-        paddingTop: 0,
-        paddingBottom: 0,
-        paddingLeft: 12,
-        paddingRight: 12,
-        dockElevated: true,
-        content: (): void => { this.catalogFooterContent(); },
-      });
+      this.catalogFooterContent();
     }.width('100%').height(this.catalogLayout.height);
   }
 
@@ -1848,8 +1986,11 @@ export struct SourceJourneySurface {
         break;
       case 'more': this.toggleHeaderMenu(); break;
       case 'cancel': this.editGroupMembers(false); break;
-      case 'all':
-      case 'invert': this.selection = sourceVisibleSelection(this.projection.rows, action === 'invert'); break;
+      case 'all': {
+        const allSelected = this.visibleCount > 0 && this.selection.length >= this.visibleCount;
+        this.selection = allSelected ? [] : sourceVisibleSelection(this.projection.rows);
+        break;
+      }
       case 'enable':
       case 'disable': {
         const enable = action === 'enable';
@@ -1861,84 +2002,105 @@ export struct SourceJourneySurface {
       }
       case 'group': this.moveGroupMembers(this.ids()); break;
       case 'check': this.openCheck(this.ids()); break;
-      case 'export': void this.run((host): Promise<void> => host.exportSources(this.identity, this.ids())); break;
       case 'delete': this.deleteSources(this.ids()); break;
       case 'add': this.groupMutation('assign', this.group); break;
       case 'remove': this.groupMutation('assign', ''); break;
     }
   }
 
+  private batchDockHeight(): number {
+    return readerScaledControlHeight(54, 14, Math.min(1.4, this.fontScale));
+  }
+
   @Builder
-  private footerButton(action: SourceFooterAction, label: string, variant: ReaderButtonVariant, id: string) {
-    SourceActionButton({
-      label: action === 'batch' && this.pane === 'group-detail' && this.group === 'ungrouped' ? '批量归组' : label,
-      focusId: action === 'batch' && this.pane === 'group-detail' && this.group === 'ungrouped' ?
-        'reader-source-v9-group-batch-ungrouped' : action === 'batch' || action === 'import' ? `${this.focus}:${id}` : id,
-      variant, scheme: this.scheme, busy: this.busy, visualSize: 'small', controlHeight: this.batch ? 44 : 40,
-      primary: variant === 'primary', actionEnabled: this.footerEnabled(action),
+  private batchDockSlot(action: SourceFooterAction, label: string, id: string, symbolKind: ReaderUiSymbolKind,
+    colorRole: ReaderAppColorRole) {
+    Row() {
+      SourceBatchDockButton({
+        label,
+        focusId: id,
+        symbolKind,
+        colorRole,
+        scheme: this.scheme,
+        reduceMotion: this.reduceMotion,
+        actionEnabled: this.footerEnabled(action),
+        dockHeight: this.batchDockHeight(),
+        acceptsAction: (): boolean => this.acceptsAction(),
+        onAction: (): void => this.performFooterAction(action),
+      });
+    }.layoutWeight(1);
+  }
+
+  @Builder
+  private footerBatchButton() {
+    SourceFooterPillButton({
+      label: this.pane === 'group-detail' && this.group === 'ungrouped' ? '批量归组' : '批量管理',
+      focusId: this.pane === 'group-detail' && this.group === 'ungrouped' ?
+        'reader-source-v9-group-batch-ungrouped' : `${this.focus}:tools:footer`,
+      scheme: this.scheme,
+      reduceMotion: this.reduceMotion,
+      primary: false,
+      actionEnabled: this.footerEnabled('batch') && !this.busy,
+      fontScale: this.fontScale,
+      fixedWidth: this.fontScale >= 1.6 ? 0 : 112,
       acceptsAction: (): boolean => this.acceptsAction(),
-      onAction: (): void => this.performFooterAction(action),
+      onAction: (): void => this.performFooterAction('batch'),
     });
   }
 
   @Builder
   private catalogFooterContent() {
     Column() {
-      Scroll() {
-        Column({ space: 6 }) {
-          if (this.batch) {
-            Row({ space: 8 }) {
-              Scroll() {
-                Row({ space: 8 }) {
-                  Text(`已选 ${this.selection.length} / ${this.visibleCount}`)
-                    .fontSize(13).lineHeight('18fp').fontWeight(FontWeight.Medium).fontFeature('"tnum" 1')
-                    .fontColor(readerAppColor('TOK_INK', this.scheme));
-                  this.footerButton('all', '全选', 'tonal', 'reader-source-batch-all');
-                  this.footerButton('invert', '反选', 'tonal', 'reader-source-batch-invert');
-                }
-              }.scrollable(ScrollDirection.Horizontal).layoutWeight(1).align(Alignment.Start).scrollBar(BarState.Auto);
-              this.footerButton('cancel', '取消', 'subtle', 'reader-source-batch-cancel');
-            }.width('100%').alignItems(VerticalAlign.Center);
-            Row({ space: 8 }) {
-              Scroll() {
-                Row({ space: 8 }) {
-                  if (this.addingGroupMembers) {
-                    this.footerButton('add', '添加所选', 'primary', 'reader-source-group-add-selected');
-                  } else if (this.pane === 'group-detail') {
-                    this.footerButton('group', '归组所选', 'primary', 'reader-source-group-assign');
-                    if (this.group !== 'ungrouped') {
-                      this.footerButton('remove', '移出所选', 'tonal', 'reader-source-group-remove');
-                    }
-                  } else {
-                    this.footerButton('enable', '启用', 'tonal', 'reader-source-batch-enable');
-                    this.footerButton('disable', '禁用', 'tonal', 'reader-source-batch-disable');
-                    this.footerButton('group', '分组', 'tonal', 'reader-source-batch-group');
-                    this.footerButton('check', '检查', 'tonal', 'reader-source-batch-check');
-                    this.footerButton('export', '导出', 'tonal', 'reader-source-batch-export');
-                  }
-                }
-              }.scrollable(ScrollDirection.Horizontal).layoutWeight(1).align(Alignment.Start).scrollBar(BarState.Auto);
-              if (this.pane === 'catalog') {
-                this.footerButton('delete', '删除', 'danger', 'reader-source-batch-delete');
-              }
-            }.width('100%').alignItems(VerticalAlign.Center);
+      if (this.batch) {
+        Row() {
+          if (this.addingGroupMembers) {
+            this.batchDockSlot('add', '添加所选', 'reader-source-group-add-selected', 'plus', 'app.sourceUi.primary');
+          } else if (this.pane === 'group-detail') {
+            this.batchDockSlot('group', '归组所选', 'reader-source-group-assign', 'folder', 'app.sourceUi.primary');
+            if (this.group !== 'ungrouped') {
+              this.batchDockSlot('remove', '移出所选', 'reader-source-group-remove', 'trash', 'app.action.destructive');
+            }
           } else {
-            Scroll() {
-              Row({ space: 8 }) {
-                this.footerButton('batch', '批量管理', 'tonal', 'tools:footer');
-                this.footerButton('import', '导入', 'primary', 'import:footer');
-                this.footerButton('create', '新建', 'tonal', 'reader-source-create');
-                if (this.pane === 'catalog') {
-                  this.footerButton('more', '更多', 'tonal', 'reader-source-more');
-                }
-              }
-            }.width('100%').padding({ top: 2, bottom: 2 }).scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Auto);
+            this.batchDockSlot('enable', '启用', 'reader-source-batch-enable', 'check', 'app.sourceUi.primary');
+            this.batchDockSlot('disable', '停用', 'reader-source-batch-disable', 'pause', 'TOK_MUTED');
+            this.batchDockSlot('group', '移至分组', 'reader-source-batch-group', 'folder', 'TOK_INK');
+            this.batchDockSlot('check', '检测', 'reader-source-batch-check', 'waveform', 'app.sourceUi.primary');
+            this.batchDockSlot('delete', '删除', 'reader-source-batch-delete', 'trash', 'app.action.destructive');
           }
-        }.width('100%').padding({ top: 10, bottom: 6 });
-      }.width('100%').constraintSize({ maxHeight: this.catalogLayout.footerLimit })
-        .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST })
-        .scrollBar(BarState.Auto);
-    }.id('reader-source-footer').width('100%');
+        }
+        .width('100%')
+        .height(this.batchDockHeight())
+        .padding({ left: 6, right: 6 })
+        .borderRadius(999)
+        .backgroundColor(readerAppColor('TOK_SURFACE_ELEVATED', this.scheme))
+        .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE_STRONG', this.scheme) })
+        .shadow(readerSurfaceElevation('floating', this.scheme))
+        .alignItems(VerticalAlign.Center);
+      } else {
+        Row({ space: 10 }) {
+          if (this.fontScale >= 1.6) {
+            Row() { this.footerBatchButton(); }.layoutWeight(1);
+          } else {
+            this.footerBatchButton();
+          }
+          Row() {
+            SourceFooterPillButton({
+              label: '导入书源',
+              focusId: `${this.focus}:import:footer`,
+              scheme: this.scheme,
+              reduceMotion: this.reduceMotion,
+              primary: true,
+              showPlus: true,
+              actionEnabled: this.footerEnabled('import') && !this.busy,
+              fontScale: this.fontScale,
+              fixedWidth: 0,
+              acceptsAction: (): boolean => this.acceptsAction(),
+              onAction: (): void => this.performFooterAction('import'),
+            });
+          }.layoutWeight(1);
+        }.width('100%').alignItems(VerticalAlign.Center);
+      }
+    }.id('reader-source-footer').width('100%').padding({ top: 4, bottom: 8 });
   }
 
   private chooseGroup(group: string): void {
@@ -2268,17 +2430,26 @@ export struct SourceJourneySurface {
   build() {
     Stack({ alignContent: Alignment.Center }) {
       SourceJourneyPageChrome({
-        scheme: this.scheme, reduceMotion: this.reduceMotion, title: this.title(), showBack: !this.embeddedWide || this.pane !== 'catalog',
+        scheme: this.scheme, reduceMotion: this.reduceMotion,
+        title: this.batch && (this.pane === 'catalog' || this.pane === 'group-detail') ?
+          `已选 ${this.selection.length} 项` : this.title(),
+        showBack: !this.embeddedWide || this.pane !== 'catalog',
         expandedLayout: this.expandedLayout, nativeTitle: this.nativeSecondaryTitle(), secondaryChrome: this.secondaryChrome,
         topSafeInset: this.headerTopSafeInset, bottomSafeInset: this.bottomSafeInset(),
         leftSafeInset: readerInteractiveSafeLeft(ReaderWindowCoordinator.metrics()),
         rightSafeInset: readerInteractiveSafeRight(ReaderWindowCoordinator.metrics()),
         menuId: this.pane === 'catalog' && !this.batch ? `${this.focus}:tools:header` : '',
         menuEnabled: !this.groupPanel && this.footerEnabled('more'), exportEnabled: this.snapshot().sources.length > 0,
+        createEnabled: this.footerEnabled('create'),
+        batchMode: this.batch && (this.pane === 'catalog' || this.pane === 'group-detail'),
+        batchAllSelected: this.visibleCount > 0 && this.selection.length >= this.visibleCount,
+        batchSelectAllEnabled: this.footerEnabled('all'),
         menuVisible: this.more && this.pane === 'catalog' && !this.batch,
         inputEnabled: this.inputEnabled, contentCovered: this.headerObscured(),
         topFadeProgress: this.topFadeProgress,
         onBack: (): void => { if (this.current() && !this.consumeBack()) this.onBack(); },
+        onBatchCancel: (): void => this.performFooterAction('cancel'),
+        onBatchToggleAll: (): void => this.performFooterAction('all'),
         onToggleMenu: (): void => this.toggleHeaderMenu(),
         onDismissMenu: (): void => { this.more = false; this.publishBack(); },
         onMenuAction: (action: SourceJourneyMenuAction): void => this.openHeaderMenuAction(action),
