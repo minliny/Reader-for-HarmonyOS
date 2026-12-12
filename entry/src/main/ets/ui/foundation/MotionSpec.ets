@@ -165,6 +165,7 @@ const ENTRIES: MotionSpecEntry[] = [
   { id: 'bookshelf.import.handoff.reveal', durationMs: 140, curve: curves.cubicBezierCurve(0.2, 0, 0, 1) },
   // Transient feedback enter/exit pair.
   { id: 'message.feedback.enter', durationMs: 220, curve: Curve.EaseOut },
+  { id: 'message.feedback.exit', durationMs: 140, curve: Curve.EaseOut },
 ];
 
 export function motionSpecGet(id: string): MotionSpecEntry | undefined {

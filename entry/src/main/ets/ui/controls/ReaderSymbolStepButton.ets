@@ -1,5 +1,7 @@
-import { READER_CIRCULAR_ACTION_DISC_VP, READER_CIRCULAR_ACTION_RADIUS_VP, READER_CIRCULAR_ACTION_TARGET_OFFSET_VP,
-  READER_CIRCULAR_ACTION_TARGET_VP } from '../foundation/ReaderSurfaceResolvers';
+import { READER_CIRCULAR_ACTION_DISC_VP, READER_CIRCULAR_ACTION_RADIUS_VP } from '../foundation/ReaderSurfaceResolvers';
+import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
+import { readerPressAnimation, readerPressOpacity, readerPressPointer, readerPressScale } from '../foundation/ReaderPressMotion';
+import { readerUnionTouchRegion } from './ReaderActionAccessibility';
 import { readerAppColor } from '../foundation/ReaderAppColors';
 import { ReaderSymbolIcon } from '../foundation/ReaderSymbolIcon';
 import { TOK_BORDER_W } from '../foundation/ReaderTokens';
@@ -7,11 +9,16 @@ import { TOK_BORDER_W } from '../foundation/ReaderTokens';
 /** Shared 36vp symbol stepper with an independent 44vp hit target. */
 @Component
 export struct ReaderSymbolStepButton {
+  @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
+  @State private pressPointer: number = -1;
   @Prop symbol: Resource;
   @Prop scheme: string = 'day';
   @Prop accessibilityLabel: string = '';
-  @Prop actionEnabled: boolean = true;
+  @Prop @Watch('resetPress') actionEnabled: boolean = true;
   onAction: () => void = (): void => {};
+
+  private resetPress(): void { this.pressPointer = -1; }
+  aboutToDisappear(): void { this.resetPress(); }
 
   build() {
     Button({ type: ButtonType.Circle, stateEffect: false }) {
@@ -21,15 +28,20 @@ export struct ReaderSymbolStepButton {
         iconColor: readerAppColor('TOK_READ_INK', this.scheme),
       });
     }
+      .scale(readerPressScale(this.pressPointer >= 0, this.reduceMotion))
+      .opacity(readerPressOpacity(this.pressPointer >= 0, this.reduceMotion, this.actionEnabled ? 1 : 0.45))
+      .animation(readerPressAnimation(this.reduceMotion))
       .width(READER_CIRCULAR_ACTION_DISC_VP).height(READER_CIRCULAR_ACTION_DISC_VP).padding(0)
-      .responseRegion({ x: READER_CIRCULAR_ACTION_TARGET_OFFSET_VP, y: READER_CIRCULAR_ACTION_TARGET_OFFSET_VP,
-        width: READER_CIRCULAR_ACTION_TARGET_VP, height: READER_CIRCULAR_ACTION_TARGET_VP })
+      .responseRegion(readerUnionTouchRegion(READER_CIRCULAR_ACTION_DISC_VP, READER_CIRCULAR_ACTION_DISC_VP))
       .accessibilityText(this.accessibilityLabel)
-      .backgroundColor(readerAppColor('TOK_READ_ELEVATED', this.scheme))
+      .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_READ_ELEVATED', this.scheme), this.scheme,
+        READER_CIRCULAR_ACTION_RADIUS_VP, READER_CIRCULAR_ACTION_RADIUS_VP, this.actionEnabled))
       .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
       .borderRadius(READER_CIRCULAR_ACTION_RADIUS_VP)
       .enabled(this.actionEnabled)
-      .opacity(this.actionEnabled ? 1 : 0.45)
+      .onTouch((event: TouchEvent): void => {
+        this.pressPointer = readerPressPointer(event, this.pressPointer, this.actionEnabled);
+      })
       .onClick((): void => { if (this.actionEnabled) this.onAction(); });
   }
 }

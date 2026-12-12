@@ -1,6 +1,7 @@
 import { isReaderNativeChromeStyle, type ReaderNavigationPreferences } from '../../common/HarmonyCapabilityPolicy';
 import { ReaderFloatingGlassButton, readerFloatingGlassPaint } from '../controls/ReaderFloatingGlassButton';
 import { readerMoreSymbol, readerUiSymbol } from '../foundation/ReaderActionIconResources';
+import { readerPressAnimation, readerPressOpacity, readerPressPointer, readerPressScale } from '../foundation/ReaderPressMotion';
 import { readerAppColor } from '../foundation/ReaderAppColors';
 import { TOK_SCREEN_INSET } from '../foundation/ReaderLayoutTokens';
 import { READER_CIRCULAR_ACTION_DISC_VP, READER_CIRCULAR_ACTION_TARGET_OFFSET_VP,
@@ -130,9 +131,11 @@ export function readerSecondaryActionGroupWidth(context: UIContext, actions: Rea
 
 @Component
 struct ReaderSecondaryTitleAction {
-  @Prop action: ReaderSecondaryAction;
-  @Prop active: boolean = false;
-  @Prop nativeTitle: boolean = true;
+  @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
+  @State private pressPointer: number = -1;
+  @Prop @Watch('resetPress') action: ReaderSecondaryAction;
+  @Prop @Watch('resetPress') active: boolean = false;
+  @Prop @Watch('resetPress') nativeTitle: boolean = true;
   @Prop overDarkBackdrop: boolean = false;
   @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
   @StorageProp('readerAppScheme') private scheme: string = 'day';
@@ -140,6 +143,19 @@ struct ReaderSecondaryTitleAction {
   @StorageProp('readerNavigationAppearancePreferences')
   private navigationPreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
   onAction: () => void = (): void => {};
+
+  aboutToDisappear(): void { this.resetPress(); }
+  private resetPress(): void { this.pressPointer = -1; }
+
+  @Styles
+  private labelPress() {
+    .scale(readerPressScale(this.pressPointer >= 0, this.reduceMotion))
+    .opacity(readerPressOpacity(this.pressPointer >= 0, this.reduceMotion))
+    .animation(readerPressAnimation(this.reduceMotion))
+    .onTouch((event: TouchEvent): void => {
+      this.pressPointer = readerPressPointer(event, this.pressPointer, this.active && this.action.enabled !== false);
+    })
+  }
 
   private actionWidth(): number {
     this.metricsRevision;
@@ -155,7 +171,8 @@ struct ReaderSecondaryTitleAction {
 
   @Builder
   private nativeLabelAction() {
-    Button({ type: ButtonType.Capsule, stateEffect: true }) { this.actionLabel(); }
+    Button({ type: ButtonType.Capsule, stateEffect: false }) { this.actionLabel(); }
+      .labelPress()
       .allowForceDark(false)
       .id(this.action.id)
       .width(this.actionWidth() - 2 * READER_FLOATING_ACTION_DISC_MARGIN_VP)
@@ -174,7 +191,8 @@ struct ReaderSecondaryTitleAction {
 
   @Builder
   private classicLabelAction() {
-    Button({ type: ButtonType.Capsule, stateEffect: true }) { this.actionLabel(); }
+    Button({ type: ButtonType.Capsule, stateEffect: false }) { this.actionLabel(); }
+      .labelPress()
       .id(this.action.id).width(this.actionWidth()).height(CIRCULAR_SLOT_VP)
       .padding({ left: 6, right: 6 }).backgroundColor(readerClassicFloatingSurface(this.scheme))
       .enabled(this.active && this.action.enabled !== false)

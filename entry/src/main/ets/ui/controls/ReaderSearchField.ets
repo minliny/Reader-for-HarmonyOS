@@ -8,6 +8,7 @@ import hilog from '@ohos.hilog';
 import { KeyCode } from '@kit.InputKit';
 import { readerAppColor } from '../foundation/ReaderAppColors';
 import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
+import { readerPressAnimation, readerPressOpacity, readerPressPointer, readerPressScale } from '../foundation/ReaderPressMotion';
 import { readerUiSymbol } from '../foundation/ReaderActionIconResources';
 import { ReaderSymbolIcon } from '../foundation/ReaderSymbolIcon';
 import { ReaderEditingVisibility } from '../layout/ReaderEditingVisibility';
@@ -99,6 +100,8 @@ class ReaderSearchFocusFrame extends FrameCallback {
 
 @Component
 export struct ReaderSearchField {
+  @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
+  @State private pressPointer: number = -1;
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
   @StorageProp('readerWindowMetricsRevision') @Watch('editingGeometryChanged') private readerWindowMetricsRevision: number = 0;
   @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
@@ -186,6 +189,7 @@ export struct ReaderSearchField {
       'directory-input-retired revision=%{public}d ticket=%{public}d focused=%{public}s',
       this.directoryFocusRevision, this.directoryFocusTicket, String(this.directoryNativeFocused));
     this.mounted = false;
+    this.pressPointer = -1;
     this.syncTicket += 1;
     this.focusGeneration += 1;
     this.bookInputFocused = false;
@@ -690,7 +694,11 @@ export struct ReaderSearchField {
         iconSize: this.clearIconSize(),
         iconColor: readerAppColor('TOK_MUTED', this.effectiveScheme()),
       });
-    }.width(this.clearSlotWidth()).height(this.clearSlotWidth()).padding(0)
+    }
+      .scale(readerPressScale(this.pressPointer >= 0, this.reduceMotion))
+      .opacity(readerPressOpacity(this.pressPointer >= 0, this.reduceMotion))
+      .animation(readerPressAnimation(this.reduceMotion))
+      .width(this.clearSlotWidth()).height(this.clearSlotWidth()).padding(0)
       .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.effectiveScheme(),
         this.clearSlotWidth() / 2, this.clearSlotWidth() / 2, this.editingCurrent?.() !== false))
       .responseRegion({
@@ -702,6 +710,10 @@ export struct ReaderSearchField {
       .id(this.isBookField() ? this.bookPanelClearId : '')
       .focusOnTouch(false)
       .enabled(this.editingCurrent?.() !== false)
+      .onTouch((event: TouchEvent): void => {
+        this.pressPointer = readerPressPointer(event, this.pressPointer, this.mounted && this.editingCurrent?.() !== false);
+      })
+      .onDisAppear((): void => { this.pressPointer = -1; })
       .accessibilityRole(AccessibilityRoleType.BUTTON).accessibilityText(this.resolvedClearAccessibilityLabel())
       .onClick((): void => {
         if (this.isBookField()) this.clearBookInput();

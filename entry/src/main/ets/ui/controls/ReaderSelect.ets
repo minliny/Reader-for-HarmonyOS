@@ -9,6 +9,8 @@ import {
   TOK_SPACE_CONTROL_INLINE,
 } from '../foundation/ReaderTokens';
 import { readerMotionAnimateParam } from '../foundation/ReaderMotionPolicy';
+import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
+import { readerPressAnimation, readerPressOpacity, readerPressPointer, readerPressScale } from '../foundation/ReaderPressMotion';
 import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_ROTATION_ENVELOPE } from '../foundation/ReaderLayoutInvariantSignals';
 import { readerLineHeightFp, TYPE_SELECT_DEFAULT_VALUE } from '../foundation/ReaderTypography';
 import { readerUiSymbol } from '../foundation/ReaderActionIconResources';
@@ -31,7 +33,8 @@ export struct ReaderSelect {
   @Prop value: string = '';
   @Prop options: string[] = [];
   @Prop isOpen: boolean = false;
-  @Prop actionEnabled: boolean = true;
+  @Prop @Watch('resetPress') actionEnabled: boolean = true;
+  @State private pressPointer: number = -1;
   // One variant selects a complete visual contract. This replaces the old
   // independent booleans, which could describe contradictory combinations.
   @Prop variant: ReaderSelectVariant = 'default';
@@ -53,7 +56,10 @@ export struct ReaderSelect {
 
   aboutToDisappear(): void {
     this.mounted = false;
+    this.resetPress();
   }
+
+  private resetPress(): void { this.pressPointer = -1; }
 
   build() {
     // 收起/展开态同构；面板由宿主 overlay 覆盖，不参与字段行的测量。
@@ -79,6 +85,9 @@ export struct ReaderSelect {
     .accessibilityText(this.value)
     .accessibilityDescription(this.isOpen ? '已展开' : '已收起')
     .enabled(this.actionEnabled)
+    .onTouch((event: TouchEvent): void => {
+      this.pressPointer = readerPressPointer(event, this.pressPointer, this.mounted && this.actionEnabled);
+    })
     .onClick((): void => { if (this.mounted && this.actionEnabled) this.onToggle(); });
   }
 
@@ -103,12 +112,20 @@ export struct ReaderSelect {
           typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD ? true : undefined)
         .animation(this.dropdownAnimation());
     }
+    .scale(readerPressScale(this.pressPointer >= 0, this.reduceMotion))
+    .opacity(readerPressOpacity(this.pressPointer >= 0, this.reduceMotion))
+    .animation(readerPressAnimation(this.reduceMotion))
     .width('100%').height(this.triggerHeight())
     .padding({ left: SELECT_PAD, right: SELECT_PAD })
-    .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.appThemeScheme))
     .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE_STRONG', this.appThemeScheme) })
-    .borderRadius(this.triggerHeight() / 2)
+    .attributeModifier(this.triggerFeedback())
     .alignItems(VerticalAlign.Center);
+  }
+
+  private triggerFeedback(): ReaderPressFeedback {
+    const radius = this.triggerHeight() / 2;
+    return new ReaderPressFeedback(readerAppColor('TOK_SURFACE_FIELD', this.appThemeScheme), this.appThemeScheme,
+      radius, radius, this.actionEnabled, this.pressPointer >= 0, false);
   }
 
   // Native fp measurement already includes system text scaling. Do not
@@ -142,7 +159,7 @@ export struct ReaderSelect {
   }
 
   private dropdownAnimation(): AnimateParam {
-    return readerMotionAnimateParam(this.isOpen ? 'dropdown.menu.expand' : 'dropdown.menu.collapse',
-      this.reduceMotion);
+    return this.reduceMotion ? { duration: 0 } :
+      readerMotionAnimateParam(this.isOpen ? 'dropdown.menu.expand' : 'dropdown.menu.collapse', false);
   }
 }

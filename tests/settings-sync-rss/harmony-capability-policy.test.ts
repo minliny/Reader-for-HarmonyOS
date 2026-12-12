@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { readerCustomTabIconResource } from '../../entry/src/main/ets/app/navigation/ReaderMainTabs.ts';
+import '../../scripts/lib/register-reader-ts-module-loader.mjs';
 import {
   adoptReaderNavigationAppearance,
   canUseReaderNativeHostSurface,
@@ -20,8 +20,12 @@ import {
   type ReaderSurfaceMaterialRole,
 } from '../../entry/src/main/ets/common/HarmonyCapabilityPolicy.ts';
 import { readerAppColor } from '../../entry/src/main/ets/ui/foundation/ReaderThemeRegistry.ts';
-import { readerNativeHeaderFrameStyle, readerNativeScrolledHeaderSolid, readerNativeScrolledHeaderTint }
-  from '../../entry/src/main/ets/ui/layout/ReaderFrameStyle.ts';
+
+// These production modules use ArkTS extensionless imports. Load them after the
+// same resolver as test-host, including when this file runs via node --test.
+const { readerCustomTabIconResource } = await import('../../entry/src/main/ets/app/navigation/ReaderMainTabs.ts');
+const { readerNativeHeaderFrameStyle, readerNativeScrolledHeaderSolid, readerNativeScrolledHeaderTint } =
+  await import('../../entry/src/main/ets/ui/layout/ReaderFrameStyle.ts');
 
 const api26Port: HarmonyCapabilityPort = {
   distributionVersion: () => 260000,

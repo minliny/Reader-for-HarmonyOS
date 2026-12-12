@@ -13,6 +13,8 @@ import { readerUiSymbol } from '../foundation/ReaderActionIconResources';
 import { ReaderSymbolIcon } from '../foundation/ReaderSymbolIcon';
 import type { ReaderUiSymbolKind } from '../foundation/ReaderUiSymbolCatalog';
 import { ReaderActionAccessibility } from './ReaderActionAccessibility';
+import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
+import { ReaderDelayedRowPress, readerPressAnimation, readerPressOpacity, readerPressScale } from '../foundation/ReaderPressMotion';
 
 type ReaderChoiceSpecId = 'default-selected' | 'default-option';
 type ReaderChoiceLayout = 'row' | 'positioned';
@@ -128,15 +130,20 @@ class ReaderChoiceLabelModifier implements AttributeModifier<TextAttribute> {
 export struct ReaderChoiceRow {
   @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @Prop specId: ReaderChoiceSpecId = 'default-option';
-  @Prop optionId: string = '';
+  @Prop @Watch('resetPress') optionId: string = '';
   @Prop groupId: string = '';
-  @Prop label: string = '';
+  @Prop @Watch('resetPress') label: string = '';
   @Prop selected: boolean = false;
   @Prop showDivider: boolean = false;
   @Prop scheme: string = 'day';
   @Prop chevronAngle: number = 0;
   @Prop hideIcon: boolean = false;
-  @Prop actionEnabled: boolean = true;
+  @Prop @Watch('resetPress') actionEnabled: boolean = true;
+  @Prop reduceMotion: boolean = false;
+  @State private pressed: boolean = false;
+  private readonly rowPress: ReaderDelayedRowPress = new ReaderDelayedRowPress((key: string): void => {
+    this.pressed = key.length > 0;
+  });
   @Prop wrapLabel: boolean = false;
   @Prop minimumRowHeight: number = 0;
   /** Optional focus address on the wrapping option row. */
@@ -147,7 +154,16 @@ export struct ReaderChoiceRow {
 
   private mounted: boolean = false;
   aboutToAppear(): void { this.mounted = true; }
-  aboutToDisappear(): void { this.mounted = false; }
+  aboutToDisappear(): void { this.mounted = false; this.resetPress(); }
+
+  private resetPress(): void { this.rowPress.cancel(); }
+  private observePress(event: TouchEvent): void {
+    this.rowPress.observe(event, 'choice', this.mounted && this.actionEnabled);
+  }
+  private pressFeedback(): ReaderPressFeedback {
+    const radius = this.spec().radius;
+    return new ReaderPressFeedback(this.rowBackground(), this.scheme, radius, radius, this.actionEnabled, this.pressed, false);
+  }
 
   build() {
     if (this.wrapLabel) {
@@ -196,13 +212,18 @@ export struct ReaderChoiceRow {
         }
       }.width('100%').alignItems(VerticalAlign.Center)
         .accessibilityLevel('no-hide-descendants').hitTestBehavior(HitTestMode.None);
-    }.width('100%').constraintSize({ minHeight: Math.max(this.spec().height, this.minimumRowHeight) })
+    }.scale(readerPressScale(this.pressed, this.reduceMotion))
+      .opacity(readerPressOpacity(this.pressed, this.reduceMotion))
+      .animation(readerPressAnimation(this.reduceMotion))
+      .width('100%').constraintSize({ minHeight: Math.max(this.spec().height, this.minimumRowHeight) })
       .padding({ left: this.spec().padding, right: this.spec().padding, top: 10, bottom: 10 })
-      .borderRadius(this.spec().radius).flexShrink(0)
-      .backgroundColor(this.rowBackground()).enabled(this.actionEnabled)
+      .flexShrink(0)
+      .enabled(this.actionEnabled)
       .id(this.focusId)
       .accessibilitySelected(this.selected)
-      .attributeModifier(new ReaderActionAccessibility(this.accessibilityLabel(), this.actionEnabled, this.selected, this.focusId.length > 0, undefined, 'nativeButton'))
+      .attributeModifier(new ReaderActionAccessibility(this.accessibilityLabel(), this.actionEnabled, this.selected,
+        this.focusId.length > 0, this.pressFeedback(), 'nativeButton'))
+      .onTouch((event: TouchEvent): void => this.observePress(event))
       .accessibilityText(this.accessibilityLabel()).onClick((): void => this.choose())
       .onAreaChange(this.heightAreaHandler());
   }
@@ -220,11 +241,15 @@ export struct ReaderChoiceRow {
   @Builder
   private normalRow() {
     Row({ space: this.spec().gap }) { this.normalRowContent(); }
+      .scale(readerPressScale(this.pressed, this.reduceMotion))
+      .opacity(readerPressOpacity(this.pressed, this.reduceMotion))
+      .animation(readerPressAnimation(this.reduceMotion))
       .width('100%').height(this.rowHeight())
       .padding({ left: this.spec().padding, right: this.spec().padding })
-      .alignItems(VerticalAlign.Center).borderRadius(this.spec().radius)
-      .backgroundColor(this.rowBackground())
+      .alignItems(VerticalAlign.Center)
+      .attributeModifier(this.pressFeedback())
       .enabled(this.actionEnabled).accessibilityText(this.accessibilityLabel())
+      .onTouch((event: TouchEvent): void => this.observePress(event))
       .onClick((): void => this.choose());
   }
 

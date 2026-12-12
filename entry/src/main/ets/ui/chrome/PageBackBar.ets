@@ -4,6 +4,7 @@ import { isReaderNativeChromeStyle } from '../../common/HarmonyCapabilityPolicy'
 import { READER_LAYOUT_DEBUG_BUILD } from '../../ui/foundation/ReaderLayoutInvariantSignals';
 import type { LayoutInvariantTag } from '../../ui/layout/LayoutInvariantEvaluator';
 import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
+import { readerPressAnimation, readerPressOpacity, readerPressPointer, readerPressScale } from '../foundation/ReaderPressMotion';
 import { ReaderBackgroundEffectModifier, readerLayoutCarrierResponseRegion } from '../layout/ReaderPageNativeAttributes';
 import { DIRECTORY_CHROME_VISUAL as visual, mangaDirectoryScale, mangaDirectoryHeaderHeight } from '../foundation/ReaderDirectoryChromeVisual';
 import { MangaDirectoryPressFeedback } from '../foundation/MangaDirectoryPressFeedback';
@@ -17,7 +18,7 @@ import {
 } from '../surfaces/ReaderSurfaceSpecs';
 import { ReaderRaisedShape, resolveReaderRaisedShape } from '../layout/ReaderRaisedShape';
 import { readerPageAreaLength } from '../layout/ReaderPageShell';
-import { readerActionTouchRegion } from '../controls/ReaderActionAccessibility';
+import { ReaderActionAccessibility, readerActionTouchRegion } from '../controls/ReaderActionAccessibility';
 import { TOK_SPACE_CONTROL_INLINE } from '../foundation/ReaderTokens';
 import { TOK_SCREEN_INSET } from '../foundation/ReaderLayoutTokens';
 import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
@@ -49,6 +50,8 @@ const DOWNLOAD_HEADER_RADIUS = 18;
 @Component
 export struct PageBackBar {
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
+  @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
+  @State private pressPointer: number = -1;
   @StorageProp('readerNavigationAppearancePreferences')
   private navigationAppearance: ReaderNavigationPreferences = defaultNavigationPreferences();
 
@@ -109,7 +112,12 @@ export struct PageBackBar {
 
   aboutToDisappear(): void {
     this.mounted = false;
+    this.pressPointer = -1;
     this.secondaryChrome?.release(this);
+  }
+
+  private observePress(event: TouchEvent): void {
+    this.pressPointer = readerPressPointer(event, this.pressPointer, this.mounted && !this.secondaryHeaderCovered);
   }
 
   private secondaryLeadingAction(): ReaderSecondaryAction | undefined {
@@ -159,9 +167,14 @@ export struct PageBackBar {
           Text(this.leadingActionLabel).fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(13)
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).minFontSize(10).maxFontSize(13)
             .fontColor(readerAppColor('TOK_INK', this.appThemeScheme));
-        }.width(this.resolvedSlotWidth()).height(44).padding(0)
+        }.scale(readerPressScale(this.pressPointer >= 0, this.reduceMotion))
+          .opacity(readerPressOpacity(this.pressPointer >= 0, this.reduceMotion))
+          .animation(readerPressAnimation(this.reduceMotion))
+          .width(this.resolvedSlotWidth()).height(44).padding(0)
           .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 22))
           .accessibilityText(this.leadingActionLabel)
+          .onTouch((event: TouchEvent): void => this.observePress(event))
+          .onDisAppear((): void => { this.pressPointer = -1; })
           .onClick((): void => this.onLeadingAction());
       } else if (!this.showBack) {
         if (this.centered || this.variant === 'download') {
@@ -319,30 +332,41 @@ export struct PageBackBar {
           this.appThemeScheme),
       });
     }
+    .scale(readerPressScale(this.pressPointer >= 0, this.reduceMotion))
+    .opacity(readerPressOpacity(this.pressPointer >= 0, this.reduceMotion,
+      this.variant === 'mangaDirectory' && this.pressPointer >= 0 && !this.reduceMotion ? visual.pressOpacity : 1))
+    .animation(readerPressAnimation(this.reduceMotion))
     .width(this.variant === 'mangaDirectory' ? visual.headerSlot : 44)
     .height(this.variant === 'mangaDirectory' ? visual.headerSlot : 44)
-    .padding(0).backgroundColor(Color.Transparent)
-    .borderRadius(this.variant === 'mangaDirectory' ? visual.headerButtonRadius : 22)
-    .attributeModifier(new MangaDirectoryPressFeedback(true, this.variant === 'mangaDirectory', this.appThemeScheme, 'nativeButton'))
-    .accessibilityText(this.backLabel).accessibilityRole(AccessibilityRoleType.BUTTON)
+    .padding(0)
+    .attributeModifier(new ReaderActionAccessibility(this.backLabel, true, false, true,
+      new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, this.variant === 'mangaDirectory' ? visual.headerButtonRadius : 22),
+      'nativeButton', new MangaDirectoryPressFeedback(true, this.variant === 'mangaDirectory', this.appThemeScheme, 'nativeButton', true)))
     .id(this.backFocusId)
     .customProperty('readerLayoutInvariant', typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
         ? { role: 'key-control', id: 'page-back-button' } as LayoutInvariantTag : undefined)
+    .onTouch((event: TouchEvent): void => this.observePress(event))
+    .onDisAppear((): void => { this.pressPointer = -1; })
     .onClick((): void => this.onBack());
   }
 
   @Builder
   private downloadBack() {
     Row() {
-      Button({ type: ButtonType.Normal }) {
+      Button({ type: ButtonType.Normal, stateEffect: false }) {
         ReaderSymbolIcon({
           symbol: readerUiSymbol('back'),
           iconSize: 18,
           iconColor: readerAppColor('TOK_DOWNLOAD_INK', this.appThemeScheme),
         });
-      }.id(this.backFocusId).width(DOWNLOAD_HEADER_ACTION_WIDTH).height(DOWNLOAD_HEADER_ACTION_HEIGHT)
-        .padding(0).borderRadius(0).backgroundColor(Color.Transparent)
+      }.scale(readerPressScale(this.pressPointer >= 0, this.reduceMotion))
+        .opacity(readerPressOpacity(this.pressPointer >= 0, this.reduceMotion))
+        .animation(readerPressAnimation(this.reduceMotion))
+        .id(this.backFocusId).width(DOWNLOAD_HEADER_ACTION_WIDTH).height(DOWNLOAD_HEADER_ACTION_HEIGHT)
+        .padding(0).attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appThemeScheme))
         .responseRegion(readerActionTouchRegion(DOWNLOAD_HEADER_ACTION_WIDTH, DOWNLOAD_HEADER_ACTION_HEIGHT))
+        .onTouch((event: TouchEvent): void => this.observePress(event))
+        .onDisAppear((): void => { this.pressPointer = -1; })
         .accessibilityText(this.backLabel).onClick((): void => this.onBack());
     }.width(DOWNLOAD_HEADER_SLOT_WIDTH);
   }

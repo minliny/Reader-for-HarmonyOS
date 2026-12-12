@@ -1,6 +1,7 @@
 import { readerReadableFontScale } from '../foundation/ReaderSurfaceResolvers';
 import { ReaderLabeledIconActionSpecId, resolveReaderLabeledIconActionSpec } from './ReaderLabeledIconActionSpecs';
 import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
+import { readerPressAnimation, readerPressOpacity, readerPressPointer, readerPressScale } from '../foundation/ReaderPressMotion';
 import { readerAppColor } from '../foundation/ReaderAppColors';
 import { ReaderSymbolIcon } from '../foundation/ReaderSymbolIcon';
 import { TOK_BORDER_W } from '../foundation/ReaderTokens';
@@ -38,14 +39,16 @@ class ReaderLabeledIconRowModifier implements AttributeModifier<RowAttribute> {
   private scale: number;
   private enabled: boolean;
   private paintRadius: number | undefined;
+  private readonly paintPressed: boolean;
   constructor(id: ReaderLabeledIconActionSpecId, divider: boolean, scheme: string, enabled: boolean, scale: number = 1,
-    paintRadius: number | undefined = undefined) {
+    paintRadius: number | undefined = undefined, paintPressed: boolean = false) {
     this.id = id;
     this.divider = divider;
     this.scheme = scheme;
     this.scale = scale;
     this.enabled = enabled;
     this.paintRadius = paintRadius;
+    this.paintPressed = enabled && paintPressed;
   }
   applyNormalAttribute(instance: RowAttribute): void {
     const spec = resolveReaderLabeledIconActionSpec(this.id);
@@ -65,7 +68,7 @@ class ReaderLabeledIconRowModifier implements AttributeModifier<RowAttribute> {
     }
     if (spec.surfaceRole !== undefined && !spec.surfaceOnHit) this.feedback().applyNormalAttribute(instance);
     else if (spec.radius !== undefined && !spec.surfaceOnHit) instance.borderRadius(this.paintRadius ?? spec.radius);
-    if (spec.gradientStart !== undefined && spec.gradientEnd !== undefined) this.gradient(instance, false);
+    if (spec.gradientStart !== undefined && spec.gradientEnd !== undefined) this.gradient(instance, this.paintPressed);
     if (!spec.outerHit) {
       if (spec.equalLayout && !spec.naturalHeight) instance.layoutWeight(1);
       if (!spec.naturalHeight && spec.responseOffset !== undefined) instance.responseRegion({ x: 0, y: spec.responseOffset, width: '100%', height: 44 });
@@ -83,7 +86,8 @@ class ReaderLabeledIconRowModifier implements AttributeModifier<RowAttribute> {
   private feedback(): ReaderPressFeedback {
     const spec = resolveReaderLabeledIconActionSpec(this.id);
     return new ReaderPressFeedback(readerAppColor(spec.surfaceRole ?? 'TOK_PAPER', this.scheme), this.scheme,
-      this.paintRadius ?? spec.radius ?? 0, this.paintRadius ?? spec.radius ?? 0, this.enabled && spec.pressFeedback !== false);
+      this.paintRadius ?? spec.radius ?? 0, this.paintRadius ?? spec.radius ?? 0,
+      this.enabled && spec.pressFeedback !== false, this.paintPressed);
   }
 }
 class ReaderLabeledIconHitModifier implements AttributeModifier<ButtonAttribute> {
@@ -123,6 +127,8 @@ class ReaderLabeledIconHitModifier implements AttributeModifier<ButtonAttribute>
  * Domain callbacks and presentation admission stay at each actual owner. */
 @Component
 export struct ReaderLabeledIconAction {
+  @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
+  @State private pressPointer: number = -1;
   @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @StorageProp('readerUiConfigurationRevision') private uiConfigurationRevision: number = 0;
   @Prop scheme: string = 'day';
@@ -134,7 +140,7 @@ export struct ReaderLabeledIconAction {
   @Prop symbolColor: ResourceColor | undefined = undefined;
   @Prop isDanger: boolean = false;
   @Prop showDivider: boolean = false;
-  @Prop actionEnabled: boolean = true;
+  @Prop @Watch('resetPress') actionEnabled: boolean = true;
   @Prop focusId: string = '';
   textLayoutOptions: TextOptions | undefined = undefined;
   onAction: () => void = (): void => {};
@@ -146,7 +152,8 @@ export struct ReaderLabeledIconAction {
     this.rowPaintAppearanceRevision += 1;
     this.rowPaintShape = undefined;
   }
-  aboutToDisappear(): void { this.mounted = false; }
+  aboutToDisappear(): void { this.mounted = false; this.resetPress(); }
+  private resetPress(): void { this.pressPointer = -1; }
   @Builder
   private labelContents() {
     ReaderSymbolIcon({
@@ -167,14 +174,22 @@ export struct ReaderLabeledIconAction {
         (resolveReaderLabeledIconActionSpec(this.specId).rowHeight ?? 44) < 44)) {
       Button({ type: ButtonType.Normal, stateEffect: false }) {
         Row({ space: resolveReaderLabeledIconActionSpec(this.specId).gap }) { this.labelContents(); }
+          .scale(readerPressScale(this.pressPointer >= 0, this.reduceMotion))
+          .opacity(readerPressOpacity(this.pressPointer >= 0, this.reduceMotion))
+          .animation(readerPressAnimation(this.reduceMotion))
           .attributeModifier(new ReaderLabeledIconRowModifier(this.specId, this.showDivider, this.scheme, this.actionEnabled,
-            this.fontScale(), this.rowPaintRadius()))
+            this.fontScale(), this.rowPaintRadius(), this.pressPointer >= 0))
+          .hitTestBehavior(HitTestMode.None)
           .onAreaChange(this.rowPaintAreaChange());
       }.width(this.fillWidth ? '100%' : undefined).padding(0).backgroundColor(Color.Transparent).borderRadius(0).clip(false)
         .attributeModifier(new ReaderLabeledIconHitModifier(this.specId, this.scheme, this.actionEnabled, this.fontScale(), this.fillWidth, this.surfaceColor))
         .enabled(this.actionEnabled)
         .id(this.focusId)
         .accessibilityRole(AccessibilityRoleType.BUTTON)
+        .onTouch((event: TouchEvent): void => {
+          this.pressPointer = readerPressPointer(event, this.pressPointer,
+            this.mounted && this.actionEnabled && resolveReaderLabeledIconActionSpec(this.specId).pressFeedback !== false);
+        })
         .accessibilityText(this.label).onClick((): void => this.commit());
     } else {
       Row({ space: resolveReaderLabeledIconActionSpec(this.specId).gap }) { this.labelContents(); }

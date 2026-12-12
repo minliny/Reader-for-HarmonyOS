@@ -1,22 +1,36 @@
 import { MESSAGE_ACTION } from '../foundation/ReaderMessageStyle';
 import { readerAppColor } from '../foundation/ReaderAppColors';
 import { readerLineHeightFp } from '../foundation/ReaderTypography';
+import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
+import { readerPressAnimation, readerPressOpacity, readerPressPointer, readerPressScale } from '../foundation/ReaderPressMotion';
 
 /** Presentation only. Generation and admission remain owned by the caller. */
 @Component
 export struct ReaderRecoveryAction {
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
-  @StorageProp('readerAppForeground') private appForeground: boolean = true;
+  @StorageProp('readerAppForeground') @Watch('resetPress') private appForeground: boolean = true;
   @StorageProp('readerReduceMotion') private appReduceMotion: boolean = false;
+  @State private pressPointer: number = -1;
   @Prop variant: 'compact' | 'notice' | 'text' | 'readingState' = 'compact';
   @Prop label: string = '刷新列表';
-  @Prop generation: number = 0;
-  @Prop actionEnabled: boolean = true;
-  @Prop isBusy: boolean = false;
+  @Prop @Watch('resetPress') generation: number = 0;
+  @Prop @Watch('resetPress') actionEnabled: boolean = true;
+  @Prop @Watch('resetPress') isBusy: boolean = false;
   @Prop minimumWidth: number = 44;
   @Prop focusId: string = '';
   textLayoutOptions: TextOptions | undefined = undefined;
   onReconcile: (generation: number) => void = (_generation: number): void => {};
+
+  private resetPress(): void { this.pressPointer = -1; }
+  aboutToDisappear(): void { this.resetPress(); }
+
+  private pressFeedback(): ReaderPressFeedback {
+    const radius = this.variant === 'notice' ? 4 : 12;
+    const surface = this.variant === 'notice' || this.variant === 'text' ?
+      Color.Transparent : readerAppColor('TOK_MESSAGE_SOFT', this.appThemeScheme);
+    return new ReaderPressFeedback(surface, this.appThemeScheme, radius, radius, this.actionEnabled && !this.isBusy);
+  }
+
   build() {
     ForEach([this.generation], (expected: number): void => {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
@@ -35,16 +49,22 @@ export struct ReaderRecoveryAction {
       }
     }.accessibilityLevel('no-hide-descendants');
     }
+      .scale(readerPressScale(this.pressPointer >= 0, this.appReduceMotion))
+      .opacity(readerPressOpacity(this.pressPointer >= 0, this.appReduceMotion))
+      .animation(readerPressAnimation(this.appReduceMotion))
       .constraintSize({ minHeight: 44, minWidth: this.minimumWidth, maxWidth: '100%' })
       .padding({ top: this.variant === 'readingState' ? 10 : 0, bottom: this.variant === 'readingState' ? 10 : 0,
         left: this.variant === 'readingState' ? 17 : this.variant === 'notice' || this.variant === 'text' ? 2 : 16,
         right: this.variant === 'readingState' ? 17 : this.variant === 'notice' || this.variant === 'text' ? 2 : 16 })
-      .backgroundColor(this.variant === 'notice' || this.variant === 'text' ? Color.Transparent : readerAppColor('TOK_MESSAGE_SOFT', this.appThemeScheme))
-      .borderRadius(this.variant === 'notice' ? 4 : 12)
+      .attributeModifier(this.pressFeedback())
       .id(this.focusId)
       .enabled(this.actionEnabled && !this.isBusy)
       .accessibilityRole(AccessibilityRoleType.BUTTON)
       .accessibilityText(this.isBusy ? `${this.label}，正在处理` : this.label)
+      .onTouch((event: TouchEvent): void => {
+        if (expected !== this.generation) return;
+        this.pressPointer = readerPressPointer(event, this.pressPointer, this.actionEnabled && !this.isBusy);
+      })
       .onClick((): void => { if (expected === this.generation && this.actionEnabled && !this.isBusy) this.onReconcile(expected); });
     }, (expected: number): string => expected.toString());
   }

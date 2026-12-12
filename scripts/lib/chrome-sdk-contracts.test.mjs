@@ -459,10 +459,18 @@ test('native secondary text capsules share the disc height, touch target and flo
   const iconPaint = one(method('ui/controls/ReaderFloatingGlassButton.ets', 'paint').statements, 'icon paint factory');
   assert.ok(ts.isReturnStatement(iconPaint));
   assert.deepEqual(expectCall(iconPaint.expression, 'readerFloatingGlassPaint').map(node => node.getText()), [
-    'this.navigationPreferences', 'this.scheme', 'this.systemScheme', 'this.inNativeTitleBar', 'this.pressPointer >= 0', 'this.overDarkBackdrop',
+    'this.navigationPreferences', 'this.scheme', 'this.systemScheme', 'this.inNativeTitleBar', 'this.overDarkBackdrop',
   ]);
 
   const classic = component(method(file, 'classicLabelAction', owner), 'Button');
+  for (const button of [label, classic]) {
+    assert.equal(property(button.arguments[0], 'stateEffect').kind, ts.SyntaxKind.FalseKeyword);
+    modifier(button, 'labelPress');
+  }
+  const press = method(file, 'labelPress', owner);
+  for (const name of ['readerPressScale', 'readerPressOpacity', 'readerPressAnimation', 'readerPressPointer']) {
+    component(press, name);
+  }
   assert.equal(modifier(classic, 'height')[0].getText(), 'CIRCULAR_SLOT_VP');
   assert.equal(expectCall(modifier(classic, 'backgroundColor')[0], 'readerClassicFloatingSurface')[0].getText(), 'this.scheme');
 });

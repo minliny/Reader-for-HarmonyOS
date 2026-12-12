@@ -3,7 +3,7 @@ import { READER_CIRCULAR_ACTION_DISC_VP, READER_CIRCULAR_ACTION_RADIUS_VP, READE
 import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../common/HarmonyCapabilityPolicy';
 import { readerAppColor } from '../foundation/ReaderAppColors';
 import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_INVARIANT_PROPERTY } from '../foundation/ReaderLayoutInvariantSignals';
-import { readerPressPointer } from '../foundation/ReaderPressMotion';
+import { readerPressAnimation, readerPressOpacity, readerPressPointer, readerPressScale } from '../foundation/ReaderPressMotion';
 import { ReaderSymbolIcon } from '../foundation/ReaderSymbolIcon';
 import type { ReaderSymbolPresentation } from '../foundation/ReaderUiSymbolCatalog';
 import type { LayoutInvariantTag } from '../layout/LayoutInvariantEvaluator';
@@ -17,16 +17,13 @@ class ReaderFloatingGlassPaint implements AttributeModifier<CommonAttribute> {
   private readonly material: ReaderSurfaceMaterialDecision | undefined;
   private readonly frosted: boolean;
   private readonly scheme: string;
-  private readonly pressed: boolean;
-  constructor(material: ReaderSurfaceMaterialDecision | undefined, frosted: boolean, scheme: string, pressed: boolean) {
+  constructor(material: ReaderSurfaceMaterialDecision | undefined, frosted: boolean, scheme: string) {
     this.material = material;
     this.frosted = frosted;
     this.scheme = scheme;
-    this.pressed = pressed;
   }
 
   applyNormalAttribute(instance: CommonAttribute): void {
-    instance.opacity(this.pressed ? 0.86 : 1);
     if (this.material?.native === true) {
       const interactiveMaterial: ReaderSurfaceMaterialDecision = {
         role: this.material.role, native: this.material.native, frosted: this.material.frosted,
@@ -65,11 +62,11 @@ class ReaderFloatingGlassPaint implements AttributeModifier<CommonAttribute> {
 }
 
 export function readerFloatingGlassPaint(navigationPreferences: ReaderNavigationPreferences, scheme: string,
-  systemScheme: string, inNativeTitleBar: boolean, pressed: boolean = false, overDarkBackdrop: boolean = false): AttributeModifier<CommonAttribute> {
+  systemScheme: string, inNativeTitleBar: boolean, overDarkBackdrop: boolean = false): AttributeModifier<CommonAttribute> {
   const material = inNativeTitleBar
     ? readerNativeHostMaterial('navigationBar', navigationPreferences, scheme, systemScheme) : undefined;
   const fallback = readerCustomSurfacePaint('navigationBar', navigationPreferences);
-  return new ReaderFloatingGlassPaint(material, fallback.frosted, overDarkBackdrop ? 'night' : scheme, pressed);
+  return new ReaderFloatingGlassPaint(material, fallback.frosted, overDarkBackdrop ? 'night' : scheme);
 }
 
 /** Independent chrome action whose label and hit target belong to the native Button. */
@@ -77,7 +74,8 @@ export function readerFloatingGlassPaint(navigationPreferences: ReaderNavigation
 export struct ReaderFloatingGlassButton {
   @Prop symbol: Resource;
   @Prop presentation: ReaderSymbolPresentation = 'system';
-  @Prop identity: string = '';
+  @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
+  @Prop @Watch('clearPress') identity: string = '';
   @Prop label: string = '';
   @Prop @Watch('clearPress') actionEnabled: boolean = true;
   @State private pressPointer: number = -1;
@@ -88,11 +86,12 @@ export struct ReaderFloatingGlassButton {
   @Prop navigationPreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
   onAction: () => void = (): void => {};
 
+  aboutToDisappear(): void { this.clearPress(); }
   private clearPress(): void { this.pressPointer = -1; }
 
   private paint(): AttributeModifier<CommonAttribute> {
     return readerFloatingGlassPaint(this.navigationPreferences, this.scheme, this.systemScheme, this.inNativeTitleBar,
-      this.pressPointer >= 0, this.overDarkBackdrop);
+      this.overDarkBackdrop);
   }
 
   build() {
@@ -105,6 +104,9 @@ export struct ReaderFloatingGlassButton {
         presentation: this.presentation,
       });
     }
+    .scale(readerPressScale(this.pressPointer >= 0, this.reduceMotion))
+    .opacity(readerPressOpacity(this.pressPointer >= 0, this.reduceMotion))
+    .animation(readerPressAnimation(this.reduceMotion))
     .allowForceDark(false)
     .width(READER_CIRCULAR_ACTION_DISC_VP).height(READER_CIRCULAR_ACTION_DISC_VP)
     .margin(READER_FLOATING_ACTION_DISC_MARGIN_VP)

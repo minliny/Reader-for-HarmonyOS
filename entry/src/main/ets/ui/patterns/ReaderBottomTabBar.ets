@@ -2,6 +2,8 @@ import { readerAppColor } from '../foundation/ReaderThemeRegistry';
 import { motionAnimateParam } from '../foundation/MotionSpec';
 import { readerMotionReducedFadeParam } from '../foundation/ReaderMotionPolicy';
 import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
+import { readerPressAnimation, readerPressOpacity, readerPressScale, ReaderPressTarget, readerPressTarget }
+  from '../foundation/ReaderPressMotion';
 import { ReaderPostLayoutFrame } from '../layout/ReaderPostLayoutFrame';
 import { TOK_BORDER_W, TOK_RADIUS_PILL } from '../foundation/ReaderTokens';
 import { TYPE_MAIN_TAB_LABEL } from '../foundation/ReaderTypography';
@@ -24,13 +26,13 @@ export interface ReaderBottomTabItem {
 /** Paints admitted phone tabs; the product owner retains destinations and scope. */
 @Component
 export struct ReaderBottomTabBar {
-  @Prop items: ReaderBottomTabItem[] = [];
+  @Prop @Watch('resetPress') items: ReaderBottomTabItem[] = [];
   @Prop @Watch('moveActivePill') current: string = '';
   @Prop scheme: string = 'day';
   @Prop @Watch('traceGeometry') surfaceWidth: number = 0;
   @Prop fontScale: number = 1;
-  @Prop inputEnabled: boolean = true;
-  @Prop actionGeneration: number = 0;
+  @Prop @Watch('resetPress') inputEnabled: boolean = true;
+  @Prop @Watch('resetPress') actionGeneration: number = 0;
   onSelect: (key: string) => void = (_key: string): void => {};
   onCurrentTap: (key: string) => void = (_key: string): void => {};
   onGeometryTrace: (width: number, paintReady: boolean) => void =
@@ -39,6 +41,7 @@ export struct ReaderBottomTabBar {
   @StorageProp('readerNavigationAppearancePreferences')
   private navigationPreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
   @StorageProp('readerReduceMotion') @Watch('motionPreferenceChanged') private reduceMotion: boolean = false;
+  @State private press: ReaderPressTarget | undefined = undefined;
   @State private paintedTab: number = -1;
   @State private pillOpacity: number = 1;
   private pillGeneration: number = 0;
@@ -57,6 +60,7 @@ export struct ReaderBottomTabBar {
   }
   aboutToDisappear(): void {
     this.mounted = false;
+    this.resetPress();
     this.pillGeneration += 1;
   }
 
@@ -189,6 +193,9 @@ export struct ReaderBottomTabBar {
           .accessibilityLevel('no');
       }.width('100%').justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center);
     }
+    .scale(readerPressScale(this.press?.key === tab.key, this.reduceMotion))
+    .opacity(readerPressOpacity(this.press?.key === tab.key, this.reduceMotion))
+    .animation(readerPressAnimation(this.reduceMotion))
     .layoutWeight(1)
     .constraintSize({ minHeight: readerMainTabItemHeight(this.fontScale, false) })
     .padding(0)
@@ -197,8 +204,13 @@ export struct ReaderBottomTabBar {
     .accessibilityText(`${this.currentTab(tab).label}${this.current === tab.key ? '，已选中' : ''}`)
     .id(`reader-main-tab-${tab.key}`)
     .accessibilitySelected(this.current === tab.key)
+    .onTouch((event: TouchEvent): void => {
+      this.press = readerPressTarget(event, this.press, tab.key, this.mounted && this.inputEnabled);
+    })
     .onClick(this.tabAction(tab.key, this.actionGeneration));
   }
+
+  private resetPress(): void { this.press = undefined; }
 
   private tabAction(key: string, generation: number): () => void {
     return (): void => { if (generation === this.actionGeneration) this.activate(key); };
