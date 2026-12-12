@@ -116,9 +116,9 @@ export function recordInstalledStorageCandidate(session, installed) {
     hapSha256: value.context.candidate.hapSha256, actualNativeIdentity: 'OPEN',
     evidence: 'immutable-candidate-and-successful-install-receipt' };
 }
-export function releaseStorageAdmission(session) {
+export function releaseStorageAdmission(session, options) {
   const value = sessions.get(session);
   if (!value?.active) return;
   value.active = false;
-  value.owned.release();
+  value.owned.release(options);
 }

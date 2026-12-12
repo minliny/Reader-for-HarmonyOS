@@ -241,7 +241,7 @@ test('actual deployment resolution never reads live headers or logs and revalida
 });
 
 test('actual install checks UID before start and revalidates before writing', () => {
-  function invoke({ changedUid = false, noLaunch = false, staleBeforeReplacement = false } = {}) {
+  function invoke({ changedUid = false, noLaunch = false, staleBeforeReplacement = false, failedRecoveryPublication = false } = {}) {
     const calls = [], before = { bundlePresent: true, uid, cpuAbi: 'x86_64' };
     const target = 'synthetic-target', serverKey = '192.168.1.10:8710';
     const artifact = {
@@ -305,9 +305,10 @@ test('actual install checks UID before start and revalidates before writing', ()
         calls.push('bind');
         return storageCandidateBinding;
       },
-      releaseStorageAdmission: session => {
+      releaseStorageAdmission: (session, options) => {
         assert.equal(session, storageAdmission);
         calls.push('release');
+        if (failedRecoveryPublication && options?.requireRecovery) throw new Error('could not publish retained storage evidence');
       },
       hdcRouteEvidence,
       runTargetHdc: (hdc, actualTarget, serverOrArgs, currentArgs) => {
@@ -340,10 +341,14 @@ test('actual install checks UID before start and revalidates before writing', ()
   assert.deepEqual(changed.calls, ['lock', 'revalidate', 'install', 'release', 'cleanup']);
   const ok = invoke();
   assert.equal(ok.error, undefined);
-  assert.deepEqual(ok.calls, ['lock', 'revalidate', 'install', 'bind', 'start', 'write-receipt', 'cleanup', 'release', 'cleanup']);
+  assert.deepEqual(ok.calls, ['lock', 'revalidate', 'install', 'bind', 'start', 'release', 'write-receipt', 'cleanup', 'cleanup']);
   assert.equal(ok.receipt.storageAdmission, ok.storageAdmission);
   assert.equal(ok.receipt.dataRecheck, ok.dataRecheck);
   assert.equal(ok.receipt.storageCandidateBinding, ok.storageCandidateBinding);
+  const publicationFailure = invoke({ failedRecoveryPublication: true });
+  assert.match(publicationFailure.error?.message ?? '', /could not publish retained storage evidence/);
+  assert.equal(publicationFailure.receipt, undefined);
+  assert.deepEqual(publicationFailure.calls, ['lock', 'revalidate', 'install', 'bind', 'start', 'release', 'cleanup']);
   const noLaunch = invoke({ noLaunch: true });
   assert.equal(noLaunch.error, undefined);
   assert.equal(noLaunch.receipt.launch, 'NOT_RUN');

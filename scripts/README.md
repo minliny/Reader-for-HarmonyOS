@@ -39,18 +39,40 @@ HAP 构建只执行产物构建与校验，嵌入式业务回归记为 `NOT_RUN`
 | `HAP_SIGN_TOOL`, `NATIVE_STRIP_TOOL` | HAP 验签 JAR、LLVM objcopy |
 | `OPENSSL`, `UNZIP` | 已安装的 OpenSSL 与 Info-ZIP unzip 命令；默认从 `PATH` 发现 |
 | `HVIGOR_SHARED_TOOLS` / `HVIGOR_USER_HOME` | 已准备的 Hvigor wrapper tools／用户目录 |
-| `CARGO_TARGET_DIR` | Core 构建输出根目录；HAP 构建、IDE preflight 与 `sync-native` 读取同一目录。相对路径以 Core 仓根目录为基准 |
+| `CARGO_TARGET_DIR` | Core 构建输出根目录。显式值优先，相对路径以 Core 仓根目录为基准 |
+| `CARGO_BUILD_BUILD_DIR` | Core 中间文件的显式目录。默认按 Core 检出划分，保留调用方的显式设置 |
+| `READER_WSL_CARGO_TARGET_DIR` | Windows `deliver-local` 的 WSL 启动环境覆盖，仅在 Windows 环境未设置 `CARGO_TARGET_DIR` 时使用 |
+| `SCCACHE_CACHE_SIZE` | 保留显式上限，本机默认 `3G`，CI 默认 `10G` |
 | `READER_LOCK_DIR` | 跨进程锁根目录，默认使用宿主系统临时目录；所有协作进程须使用同一配置 |
+| `READER_NATIVE_SYNC_KEEP_RUNS` | Native 同步完成后按目录 mtime 保留的备份数，默认 `3`，必须是正整数 |
+| `READER_STORAGE_DEPLOYMENT_DIR` | 覆盖外部存储准入的备份目录，多个工作树可指定同一目录 |
+| `READER_STORAGE_DEPLOYMENT_KEEP_RUNS` | 已完成和未完成的非活跃存储备份分别保留的份数，默认各 `2`，必须是正整数 |
 | `READER_HDC_SERVER_KEY` | HDC server 端点；目标仍必须通过 CLI 明确指定 |
 | `READER_HARMONY_SIGNING_PROFILE` | 私有签名配置路径；默认仍在本仓忽略的 `.reader-local/signing` 内 |
 
 Windows 的 `.exe`、`.cmd`、`.bat` 按平台发现，工具 Node CLI 直接由配置／发现的 Node 启动，pipeline 内部子脚本继续使用当前 Node。批处理入口仅接受普通构建参数与路径，拒绝 shell 控制／展开语法；需要特殊字符路径时指定工具的 Node `.js` 入口。Windows 私有签名配置和 pipeline 会话检查文件 ACL，Unix 使用原有私有权限检查。证书、包名、Profile、精确目标、保数据与证据门禁保持有效。
 
+Native、存储检查器和 Host `reader-cli` 使用 Core 所维护的同一 Cargo 目录解析器。解析器优先读取 `CARGO_TARGET_DIR`，其次读取 Cargo 的 `build.target-dir` 配置。未配置时，链接工作树复用 Core 主检出的 `target/`，独立检出使用自身的 `target/`。Host 构建传入最终产物目录和中间文件设置，Cargo 按 Core 检出展开 `intermediate/{workspace-path-hash}`。Windows 本地交付在同一 WSL 发行版里解析和构建。若 Core 检出位于 Windows 挂载盘且无显式目录或 Cargo 配置，产物落在 WSL 用户目录的 `~/.cache/reader-cargo-target`。Windows 侧用 WSL 共享路径读取 Native 产物。
+
+Host 测试读取 Cargo 元数据定位相邻 Core 的中间产物，校对 `reader-cli` 的 SHA-256，并通过 `core.info` 核对当前提交。会话和备份身份检查执行已验证的临时副本。版本或字节不匹配时，按报错中的命令为该检出重建。
+
 平台候选目录只是自动发现的备选，不要求在固定目录安装。脚本可配置不表示所有厂商 SDK 都支持该宿主：缺少相应平台的 DevEco、SDK、原生库或外部工具时会明确报告缺失项。Windows/Linux 的实际构建与安装仍需在对应宿主验证，本机回归不替代这些证据。
 
 SDK priority is `READER_HARMONY_SDK_HOME` → `HARMONY_SDK_HOME` → `DEVECO_SDK_HOME` → `OHOS_SDK_HOME`, then `local.properties` and discovered Studio SDKs. The shared environment contract is generated from Core and checked by workspace sync; this local copy keeps standalone Host source tools independent. HAP/IDE Native admission requires the canonical adjacent Core and Host workspace; Reader-UI is required only by explicitly selected checks that consume it. `READER_CORE_ROOT`, `READER_HARMONY_ROOT`, `READER_UI_ROOT` may identify the same real checkouts but cannot redirect full gates to unrelated repositories.
 
-Core gate receipts are validated and their stage logs copied only when `--core-gate-receipt <receipt.json>` is explicitly supplied. An absent receipt remains `NOT_RUN`; missing complete Host/Core evidence keeps `acceptanceEligible: false`, including when the requested class is `acceptance`. The build does not generate missing full-suite evidence automatically. HAP resources include an explicit font/license list whose bytes are checked inside each package. Failed build attempts retain redacted stage logs under `.reader-artifacts/hap-attempts/`.
+Core gate receipts are validated and their stage logs copied only when `--core-gate-receipt <receipt.json>` is explicitly supplied. An absent receipt remains `NOT_RUN`; missing complete Host/Core evidence keeps `acceptanceEligible: false`, including when the requested class is `acceptance`. The build does not generate missing full-suite evidence automatically. HAP resources include an explicit font/license list whose bytes are checked inside each package. `.reader-artifacts/hap-attempts/` keeps the five latest completed build attempts with their redacted stage logs. Attempts without a valid terminal receipt are left for manual diagnosis.
+
+Native sync marks successful replacements in `.reader-local/native-sync/sync-*/sync-complete.json` before pruning older completed backups. A legacy directory is eligible when its preflight receipt matches the stage, all staged inputs have been consumed, and the expected previous inputs are still present. Indeterminate directories are left for manual inspection.
+
+外部存储准入默认将备份写入 HarmonyOS 主检出的 `.reader-local/storage-deployment/`。Git 链接工作树共享该目录，独立检出使用自身目录。在 WSL 中，如果当前检出或主检出位于 `/mnt/<drive>/`，默认改用 Linux 文件系统上的 `~/.local/share/reader-storage-deployment/`。当主检出位于 Linux 文件系统、链接工作树位于挂载盘时，链接工作树仍使用这个 WSL 目录，主检出继续使用自己的 `.reader-local/`。显式设置的 `READER_STORAGE_DEPLOYMENT_DIR` 优先，可为该布局指定统一目录。
+
+SQLite 生成准入库后即移除临时工作 DB、WAL 和 SHM。采集期间，准入库和事实数据一同留在隐藏的暂存目录，供最后一次复核使用。采集器释放时清理 `analysis/`，并原子发布其余数据，再写出本次成功回执。发布失败时继续保留暂存数据，错误会给出其路径。
+
+开始采集和发布备份后均检查保留上限。已完成备份按 `snapshot.json` 时间排序，未完成备份按目录时间单独限额。刚发布的备份占用相应类别的一个名额，并在本轮清理中保留。若有其他活跃或无法核实的 HDC 租约，本轮跳过历史清理，以保护仍由旧版工作树使用的备份。协作进程须使用相同的 HDC 租约根目录。
+
+已保留的历史已完成备份会清理残留 `analysis/`，并保留 `raw/`、`backup.json` 和 `snapshot.json`。新备份在传输前写入私有 `capture.json`，标明本次 UUID 和应用。崩溃后遗留的备份结构经核实后计入同一上限，含有效归属回执但备份回执缺失或截断的采集视为未完成。旧备份须核对 `raw/` 文件的 SHA-256 与原回执后才计入清理限额。缺少可核实归属的旧目录及未知结构继续保留供检查。
+
+`.reader-artifacts/hap/<runId>/vm-journeys*` 和独立的 `.reader-artifacts/vm-journeys/` 保存旅程截图、原生布局 JSON、回执和命令 JSONL。巡检索引及回执引用这些资料，HAP 淘汰时只回收经 manifest 核验的安装包，继续保留旅程资料和 `manifestAndEvidencePreserved` 回执。
 
 For local VM inspect/install, supply `--vm-log <current-emulator.log>` from the operator-confirmed current instance. The remote VM route may omit this log and records `guest-only` evidence. A supplied VM log is checked for the current Guest OS boot marker and subsequent signs of instability. All targets require completed boot, stable boot identity and stable SceneBoard across observations before any Bundle Manager operation. Interaction acceptance is verified separately.
 

@@ -1,8 +1,11 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { closeSync, constants, copyFileSync, existsSync, lstatSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { createInterface, type Interface as ReadlineInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { resolveCargoBuildDir, resolveCargoTargetDir } from '../../scripts/lib/cargo-target-dir.mjs';
 import {
   parseReaderCoreEvent,
   ReaderCoreRequestError,
@@ -13,11 +16,7 @@ import {
 } from '../../entry/vendor/core-harmony/sdk/reader_core.ts';
 
 const CLI_EXECUTABLE = process.platform === 'win32' ? 'reader-cli.exe' : 'reader-cli';
-export const DEFAULT_READER_CLI_PATH = fileURLToPath(
-  new URL(`../../../Reader-Core/target/debug/${CLI_EXECUTABLE}`, import.meta.url),
-);
 const DEFAULT_CORE_ROOT = fileURLToPath(new URL('../../../Reader-Core', import.meta.url));
-let verifiedCliFreshnessForPath: string | undefined;
 
 function newestSourceMtimeMs(dirPath: string, extRe: RegExp, { skipInlineTestRs = false } = {}): number {
   if (!existsSync(dirPath)) return 0;
@@ -53,22 +52,32 @@ function isPathInsideDir(parentDir: string, childPath: string): boolean {
   return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel);
 }
 
-export function assertReaderCliFresh(cliPath: string): void {
+function rebuildReaderCliCommand(): string {
+  return '(cd Reader-Core && identity=$(mktemp "${TMPDIR:-/tmp}/reader-cli-identity.XXXXXX") && ' +
+    'trap \'rm -f "$identity"\' EXIT && dirs=$(node ../Reader-for-HarmonyOS/scripts/lib/cargo-target-dir.mjs --json) && ' +
+    'target=$(node -p \'JSON.parse(process.argv[1]).targetDir\' "$dirs") && ' +
+    'build_dir=$(node -p \'JSON.parse(process.argv[1]).buildDir\' "$dirs") && ' +
+    `CARGO_TARGET_DIR="$target" CARGO_BUILD_BUILD_DIR="$build_dir" READER_CORE_BUILD_IDENTITY_OUTPUT="$identity" ` +
+    `cargo +${readPinnedRustToolchainChannel()} build --locked --offline -p reader-cli)`;
+}
+
+function managedReaderCli(cliPath: string) {
   if (process.env['READER_CLI_SKIP_FRESHNESS'] === '1') return;
+  const absoluteCli = resolve(cliPath);
   let resolvedCli: string;
   try {
-    resolvedCli = realpathSync(resolve(cliPath));
+    resolvedCli = realpathSync(absoluteCli);
   } catch (error) {
     throw new Error(
       `Failed to resolve reader-cli at ${cliPath}: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
-  const coreRootResolved = existsSync(DEFAULT_CORE_ROOT) ? realpathSync(DEFAULT_CORE_ROOT) : DEFAULT_CORE_ROOT;
-  const targetDir = join(coreRootResolved, 'target');
-  const insideCoreTarget = isPathInsideDir(targetDir, resolvedCli);
-  if (!insideCoreTarget || verifiedCliFreshnessForPath === resolvedCli) return;
+  // Continue checking explicitly selected legacy binaries in the old local target as well.
+  const targetDirs = [resolveCargoTargetDir(DEFAULT_CORE_ROOT), join(DEFAULT_CORE_ROOT, 'target')];
+  const targetDir = targetDirs.find(path => isPathInsideDir(path, absoluteCli) ||
+    isPathInsideDir(existsSync(path) ? realpathSync(path) : path, resolvedCli));
+  if (!targetDir) return;
   const cratesDir = join(DEFAULT_CORE_ROOT, 'crates');
-  if (!existsSync(cratesDir)) return;
   const cliMtimeMs = statSync(resolvedCli).mtimeMs;
   const rootFiles = ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'storage/storage-contract.v1.json'];
   const rootMtime = Math.max(
@@ -86,12 +95,71 @@ export function assertReaderCliFresh(cliPath: string): void {
     newestSourceMtimeMs(join(DEFAULT_CORE_ROOT, 'third_party'), /\.(?:rs|toml|js|c|h)$/),
   );
   if (latestSourceMs > cliMtimeMs + 1) {
-    const channel = readPinnedRustToolchainChannel();
     throw new Error(
-      `reader-cli at ${cliPath} is older than Reader-Core sources (${new Date(cliMtimeMs).toISOString()} < ${new Date(latestSourceMs).toISOString()}); rebuild with: cargo +${channel} build --manifest-path Reader-Core/Cargo.toml --locked --offline -p reader-cli`,
+      `reader-cli at ${cliPath} is older than Reader-Core sources (${new Date(cliMtimeMs).toISOString()} < ${new Date(latestSourceMs).toISOString()}). Rebuild with ${rebuildReaderCliCommand()}`,
     );
   }
-  verifiedCliFreshnessForPath = resolvedCli;
+  const head = spawnSync('git', ['-C', DEFAULT_CORE_ROOT, 'rev-parse', '--verify', 'HEAD'], { encoding: 'utf8' });
+  const commit = head.stdout?.trim();
+  if (head.status !== 0 || !commit || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit)) {
+    throw new Error(`Cannot verify the Reader-Core checkout commit at ${DEFAULT_CORE_ROOT}`);
+  }
+  return { commit, targetDir, latestSourceMs, resolvedCli };
+}
+
+function readerCliDigest(path: string): string {
+  const handle = openSync(path, 'r');
+  try {
+    const digest = createHash('sha256');
+    const buffer = Buffer.allocUnsafe(1024 * 1024);
+    let bytes = 0;
+    while ((bytes = readSync(handle, buffer, 0, buffer.length, null)) > 0) digest.update(buffer.subarray(0, bytes));
+    return digest.digest('hex');
+  } finally { closeSync(handle); }
+}
+
+function snapshotReaderCli(source: string) {
+  const directory = mkdtempSync(join(tmpdir(), 'reader-cli-verified-'));
+  const path = join(directory, CLI_EXECUTABLE);
+  const release = () => rmSync(directory, { recursive: true, force: true });
+  try {
+    copyFileSync(source, path, constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL);
+    return { path, release };
+  } catch (error) { release(); throw error; }
+}
+
+function checkoutBuildDirectory(targetDir: string): string {
+  const env = { ...process.env, CARGO_TARGET_DIR: targetDir };
+  const result = spawnSync('cargo', ['metadata', '--no-deps', '--locked', '--offline', '--format-version', '1'], {
+    cwd: DEFAULT_CORE_ROOT,
+    env: { ...env, CARGO_BUILD_BUILD_DIR: resolveCargoBuildDir(DEFAULT_CORE_ROOT, env) },
+    encoding: 'utf8', timeout: 30_000, maxBuffer: 16 * 1024 * 1024,
+  });
+  if (result.status !== 0) throw new Error(`Cannot resolve reader-cli intermediates for ${DEFAULT_CORE_ROOT}`, { cause: result.error ?? result.stderr });
+  const { build_directory: directory } = JSON.parse(result.stdout);
+  if (typeof directory !== 'string' || !isAbsolute(directory)) throw new Error('Cargo metadata did not identify an absolute build directory');
+  return directory;
+}
+
+function prepareReaderCli(cliPath: string) {
+  const managed = managedReaderCli(cliPath);
+  if (!managed) return;
+  const deps = join(checkoutBuildDirectory(managed.targetDir), 'debug', 'deps');
+  const artifactName = process.platform === 'win32' ? /^reader_cli-[0-9a-f]+\.exe$/ : /^reader_cli-[0-9a-f]+$/;
+  const snapshot = snapshotReaderCli(managed.resolvedCli);
+  try {
+    const size = statSync(snapshot.path).size;
+    const digest = readerCliDigest(snapshot.path);
+    const candidates = existsSync(deps) ? readdirSync(deps) : [];
+    const candidate = candidates.filter(name => artifactName.test(name)).map(name => join(deps, name)).find(path => {
+      const stat = lstatSync(path, { throwIfNoEntry: false });
+      return stat?.isFile() && stat.size === size && stat.mtimeMs + 1 >= managed.latestSourceMs && readerCliDigest(path) === digest;
+    });
+    if (!candidate) {
+      throw new Error(`reader-cli at ${cliPath} does not match a current Reader-Core build artifact. Rebuild with ${rebuildReaderCliCommand()}`);
+    }
+    return { commit: managed.commit, candidate, digest, snapshot };
+  } catch (error) { snapshot.release(); throw error; }
 }
 
 export interface RealCoreCliRuntimeOptions {
@@ -416,13 +484,13 @@ class PersistentCliSession {
 }
 
 export async function createRealCoreCliRuntime(options: RealCoreCliRuntimeOptions) {
-  const cliPath = options.cliPath ?? process.env['READER_CORE_CLI'] ?? process.env['READER_CLI_BIN'] ?? DEFAULT_READER_CLI_PATH;
+  const cliPath = options.cliPath ?? process.env['READER_CORE_CLI'] ?? process.env['READER_CLI_BIN'] ??
+    join(resolveCargoTargetDir(DEFAULT_CORE_ROOT), 'debug', CLI_EXECUTABLE);
   if (!existsSync(cliPath)) {
     throw new Error(
-      `reader-cli binary not found at ${cliPath}; run cargo +${readPinnedRustToolchainChannel()} build --manifest-path Reader-Core/Cargo.toml --locked --offline -p reader-cli`,
+      `reader-cli binary not found at ${cliPath}; run ${rebuildReaderCliCommand()}`,
     );
   }
-  assertReaderCliFresh(cliPath);
   const ErrorCtor = options.ErrorClass ?? ReaderCoreRequestError;
   let nextRequestId = 1;
   const configJson = JSON.stringify({
@@ -431,7 +499,9 @@ export async function createRealCoreCliRuntime(options: RealCoreCliRuntimeOption
   });
   const maintenanceDirectory = isAbsolute(options.dataDirectory) ? options.dataDirectory : resolve(options.dataDirectory);
   const capabilities = new Set<string>(options.capabilities ?? []);
-  let session: PersistentCliSession | undefined = new PersistentCliSession(cliPath, configJson, ErrorCtor, nextRequestId);
+  const prepared = prepareReaderCli(cliPath);
+  let snapshot = prepared?.snapshot;
+  let session: PersistentCliSession | undefined;
 
   async function invoke(method: string, params: JsonObject = {}, onUpdate?: RequestOptions['onUpdate']): Promise<ReaderCoreResultEvent> {
     await options.beforeDispatch?.(method, params);
@@ -445,9 +515,16 @@ export async function createRealCoreCliRuntime(options: RealCoreCliRuntimeOption
 
   let info: ReaderCoreResultEvent;
   try {
+    session = new PersistentCliSession(snapshot?.path ?? cliPath, configJson, ErrorCtor, nextRequestId);
     info = await invoke('core.info');
+    const gitCommit = (info.data['buildIdentity'] as { gitCommit?: unknown } | undefined)?.gitCommit;
+    const actualCommit = typeof gitCommit === 'string' ? gitCommit : '(missing)';
+    if (prepared && actualCommit !== prepared.commit) {
+      throw new Error(`reader-cli at ${cliPath} reports Core commit ${actualCommit}, expected ${prepared.commit}. Rebuild with ${rebuildReaderCliCommand()}`);
+    }
   } catch (err) {
-    await session.close();
+    try { await session?.close(); }
+    finally { snapshot?.release(); }
     throw err;
   }
   const infoCaps = (info.data['capabilities'] as unknown[]) ?? [];
@@ -473,15 +550,27 @@ export async function createRealCoreCliRuntime(options: RealCoreCliRuntimeOption
     },
     async close(): Promise<void> {
       if (session) {
-        await session.close();
-        session = undefined;
+        try { await session.close(); }
+        finally {
+          session = undefined;
+          snapshot?.release();
+          snapshot = undefined;
+        }
       }
     },
     async readLibraryBackupIdentity(): Promise<{ libraryId: string; writerInstanceId: string } | undefined> {
-      const { stdout, stderr, status, signal, error } = spawnSync(cliPath, ['--library-backup-identity', maintenanceDirectory], {
-        encoding: 'utf8',
-        timeout: 30_000,
-      });
+      // Callers may close the RPC session before inspecting backup identity.
+      const backupSnapshot = prepared && !snapshot ? snapshotReaderCli(prepared.candidate) : undefined;
+      let result;
+      try {
+        if (prepared && backupSnapshot && readerCliDigest(backupSnapshot.path) !== prepared.digest) {
+          throw new Error('The verified reader-cli build artifact changed after the session closed');
+        }
+        result = spawnSync(backupSnapshot?.path ?? snapshot?.path ?? cliPath, ['--library-backup-identity', maintenanceDirectory], {
+          encoding: 'utf8', timeout: 30_000,
+        });
+      } finally { backupSnapshot?.release(); }
+      const { stdout, stderr, status, signal, error } = result;
       if (error) throw new Error(`reader-cli library backup identity process failed: ${error.message}`, { cause: error });
       if (status === 2) {
         let event: ReturnType<typeof parseReaderCoreEvent> | undefined;

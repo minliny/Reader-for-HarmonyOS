@@ -5,6 +5,8 @@ import { basename, delimiter, dirname, join, relative, resolve, sep } from 'node
 import { acquireBuildLease } from '../../../Reader-Core/scripts/lib/build-resource-lock.mjs';
 import { assertWorkspaceLayout } from '../../../Reader-Core/scripts/lib/development-environment.mjs';
 import { generateBuildProvenance } from '../../tools/generate-build-provenance-manifest.mjs';
+import { completeNativeSyncBackup, nativeSyncBackupLimit } from '../lib/build-artifact-retention.mjs';
+import { resolveCargoBuildDir, resolveCargoTargetDir } from '../lib/cargo-target-dir.mjs';
 import { computeCoreDependencyUpdate, readCoreRustToolchain } from '../lib/core-dependency-sync.mjs';
 import { portableSpawnSync, resolveHarmonyTool } from '../lib/harmony-toolchain.mjs';
 import { STORAGE_BOOTSTRAP_RESOURCE, storageBootstrapIdentityBytes } from '../lib/storage-delivery-contract.mjs';
@@ -28,11 +30,9 @@ export function resolveStorageBootstrapIdentityPath(abi, repoRoot = REPO_ROOT) {
 }
 
 export function nativeInputPaths(coreRoot = CORE_ROOT, env = process.env) {
-  // Cargo resolves relative target directories from the Core producer's cwd,
-  // not from the Harmony checkout or the pipeline invocation directory.
   const abi = resolveHarmonyAbi(env.READER_HARMONY_ABI);
   const profile = resolveCoreProfile(env.READER_HARMONY_CORE_PROFILE);
-  const base = resolve(coreRoot, env.CARGO_TARGET_DIR || 'target', 'harmony-napi', abi, ...(profile === 'smoke' ? ['smoke'] : []));
+  const base = resolve(resolveCargoTargetDir(coreRoot, env), 'harmony-napi', abi, ...(profile === 'smoke' ? ['smoke'] : []));
   return {
     identity: resolve(base, 'core-build-identity.json'),
     inputSnapshot: resolve(base, 'core-input-snapshot.json'),
@@ -102,7 +102,7 @@ export function ideNativeBuildEnvironment(env = process.env) {
     resolve(env.BUN_INSTALL || join(homedir(), '.bun'), 'bin')]) {
     if (!search.includes(path)) search.push(path);
   }
-  return { ...env, [pathKey]: search.join(delimiter), READER_NODE: env.READER_NODE || env.NODE || process.execPath };
+  return { ...harmonySccacheEnv(env), [pathKey]: search.join(delimiter), READER_NODE: env.READER_NODE || env.NODE || process.execPath };
 }
 
 export function ideNativeInputState(corePaths, appNativePath, sdkPath) {
@@ -120,6 +120,20 @@ export function ideNativeInputState(corePaths, appNativePath, sdkPath) {
   return missing ? 'rebuild' : (!hostNative || !hostSdk ? 'synchronize' : 'current');
 }
 
+export function rebuildIdeCoreNative(coreRoot, abi, profile, env) {
+  const buildOptions = { cwd: coreRoot, stdio: 'inherit', env: { ...env, READER_NATIVE_BUILD_LOCKED: '1' } };
+  try {
+    run('bash', [resolve(coreRoot, 'scripts/build-harmony-napi.sh'), '--abi', abi, '--profile', profile], buildOptions);
+  } finally {
+    // IDE preflight holds the build lease, so the nested Core wrapper never owns pruning.
+    if (env.READER_SKIP_INCREMENTAL_PRUNE !== '1') {
+      try {
+        run(process.execPath, [resolve(coreRoot, 'scripts/prune-cargo-incremental.mjs'), '--keep-per-crate', '2'], { cwd: coreRoot, env });
+      } catch (error) { console.warn(`Cargo cache pruning failed: ${error.message}`); }
+    }
+  }
+}
+
 export function preflightIdeNative(env = process.env) {
   assertWorkspaceLayout(WORKSPACE_ROOT);
   const abi = resolveHarmonyAbi(env.READER_HARMONY_ABI);
@@ -129,8 +143,9 @@ export function preflightIdeNative(env = process.env) {
     fail('IDE Native ABI must match the single entry build-profile ABI; isolated builds select --abi explicitly.');
   }
   const lease = acquireBuildLease(env);
-  const buildEnv = ideNativeBuildEnvironment(lease.env);
   try {
+    const cargoEnv = { ...lease.env, CARGO_TARGET_DIR: resolveCargoTargetDir(CORE_ROOT, lease.env) };
+    const buildEnv = ideNativeBuildEnvironment({ ...cargoEnv, CARGO_BUILD_BUILD_DIR: resolveCargoBuildDir(CORE_ROOT, cargoEnv) });
     return prepareIdeNativeInputs({
       check() {
         const state = ideNativeInputState(Object.values(nativeInputPaths(CORE_ROOT, buildEnv)),
@@ -143,9 +158,7 @@ export function preflightIdeNative(env = process.env) {
       },
       rebuild() {
         console.log('Reader DevEco: Core Native inputs changed; rebuilding the current local Core/SDK package.');
-        run('bash', [resolve(CORE_ROOT, 'scripts/build-harmony-napi.sh'), '--abi', abi, '--profile', profile], {
-          cwd: CORE_ROOT, stdio: 'inherit', env: { ...buildEnv, READER_NATIVE_BUILD_LOCKED: '1' },
-        });
+        rebuildIdeCoreNative(CORE_ROOT, abi, profile, buildEnv);
       },
       synchronize() { syncNative(buildEnv); },
     });
@@ -155,6 +168,7 @@ export function preflightIdeNative(env = process.env) {
 // Synchronize local build inputs through the same provenance checker used by
 // HAP builds. Never download a binary or silently accept an older package.
 export function syncNative(env = process.env) {
+  const keepBackups = nativeSyncBackupLimit(env);
   const abi = resolveHarmonyAbi(env.READER_HARMONY_ABI);
   const inputs = requireAcceptanceInputs(CORE_ROOT, env);
   const packageRoot = resolve(dirname(inputs.packageManifest), 'package');
@@ -261,6 +275,7 @@ export function syncNative(env = process.env) {
     if (bootstrapMoved) renameSync(bootstrapBackup, bootstrap);
     throw error;
   }
+  completeNativeSyncBackup(stage, abi, keepBackups);
 }
 
 export function generateAcceptanceProvenance(runDir, hap, hvigorVersion, buildCommand, buildClass, evidence, sdk, env, provenanceOptions = {}) {
@@ -306,9 +321,8 @@ export function resolveBookturnCxxSccacheLauncher(sdkHome, probeRoot, abi = 'arm
   const probeObj = join(stage, 'probe.o');
   try {
     writeFileSync(probeSrc, 'int reader_bookturn_sccache_probe(void){return 0;}\n', 'utf8');
-    const probeEnv = { ...env, SCCACHE_CACHE_SIZE: env.SCCACHE_CACHE_SIZE || '10G' };
     const result = portableSpawnSync(launcher, [clangxx, `--target=${target}`, '-c', probeSrc, '-o', probeObj], {
-      env: probeEnv,
+      env: harmonySccacheEnv(env),
       stdio: 'ignore',
       timeout: 10_000,
     });
@@ -316,4 +330,8 @@ export function resolveBookturnCxxSccacheLauncher(sdkHome, probeRoot, abi = 'arm
   } finally {
     rmSync(stage, { recursive: true, force: true });
   }
+}
+
+export function harmonySccacheEnv(env) {
+  return { ...env, SCCACHE_CACHE_SIZE: env.SCCACHE_CACHE_SIZE || (['true', '1'].includes(env.CI) ? '10G' : '3G') };
 }

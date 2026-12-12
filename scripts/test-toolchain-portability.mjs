@@ -4,11 +4,12 @@ import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { queryPosixShell, wslCargoDirectoryCommand } from './deliver-local.mjs';
 import { portableSpawnSync, resolveHarmonyTool, windowsBatchCommand } from './lib/harmony-toolchain.mjs';
 import { privateWindowsAcl } from './lib/private-file.cjs';
 import { findBuiltHaps, nativeInputPaths, requireAcceptanceInputs } from './hap-pipeline.mjs';
 
-const root = realpathSync(mkdtempSync(join(tmpdir(), 'reader-toolchain-portability-')));
+const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'reader-toolchain-portability-')));
 const put = (path, bytes = '') => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, bytes); return path; };
 const env = { PATH: '', READER_DEVECO_HOME: join(root, 'Studio With Spaces') };
 const scripts = dirname(fileURLToPath(import.meta.url));
@@ -66,7 +67,10 @@ try {
   assert.equal(privateWindowsAcl(`D:(OA;;FA;;;${sid})`, sid), false);
   assert.equal(privateWindowsAcl('', sid), false);
   const core = join(root, 'core');
-  const oldInputs = nativeInputPaths(core, {});
+  const cargoEnv = { CARGO_HOME: join(root, 'cargo home') };
+  const identityTail = 'harmony-napi/arm64-v8a/core-build-identity.json';
+  const oldInputs = nativeInputPaths(core, cargoEnv);
+  assert.equal(oldInputs.identity, join(core, 'target', identityTail));
   for (const path of Object.values(oldInputs)) put(path, 'stale default output');
   const external = join(root, 'external cargo outputs');
   const redirected = nativeInputPaths(core, { CARGO_TARGET_DIR: external });
@@ -78,6 +82,72 @@ try {
   assert.deepEqual(requireAcceptanceInputs(core, { CARGO_TARGET_DIR: external }), redirected);
   assert.equal(nativeInputPaths(core, { CARGO_TARGET_DIR: '../relative-cache' }).identity,
     join(root, 'relative-cache/harmony-napi/arm64-v8a/core-build-identity.json'));
+  const main = join(root, 'main Core');
+  const checkout = join(root, 'linked Core');
+  const gitDir = join(main, '.git/worktrees/linked');
+  put(join(main, 'Cargo.toml'), '[workspace]\n');
+  put(join(checkout, '.git'), `gitdir: ${gitDir}\n`);
+  put(join(gitDir, 'commondir'), '../..\n');
+  const producerOutput = (env, ...args) => {
+    const child = portableSpawnSync(process.execPath, [join(scripts, 'lib/cargo-target-dir.mjs'), ...args], {
+      cwd: root, env, encoding: 'utf8',
+    });
+    assert.equal(child.status, 0, child.stderr);
+    return child.stdout.slice(0, -1);
+  };
+  const producerTarget = env => producerOutput(env, checkout);
+  assert.equal(producerTarget(cargoEnv), join(main, 'target'));
+  assert.equal(nativeInputPaths(checkout, cargoEnv).identity, join(main, 'target', identityTail));
+  const fallback = join(root, 'WSL private home target');
+  assert.equal(JSON.parse(producerOutput(cargoEnv, '--json', checkout, fallback)).targetDir, fallback);
+  put(join(cargoEnv.CARGO_HOME, 'config.toml'), `[build]\ntarget-dir = ${JSON.stringify(external)}\n`);
+  assert.equal(producerTarget(cargoEnv), external);
+  assert.equal(JSON.parse(producerOutput(cargoEnv, '--json', checkout, fallback)).targetDir, external);
+  assert.equal(nativeInputPaths(checkout, cargoEnv).identity, join(external, identityTail));
+  const explicitCargoEnv = { ...cargoEnv, CARGO_TARGET_DIR: '../relative-cache' };
+  assert.equal(producerTarget(explicitCargoEnv), join(root, 'relative-cache'));
+  assert.equal(nativeInputPaths(checkout, explicitCargoEnv).identity, join(root, 'relative-cache', identityTail));
+  const linkedDirs = JSON.parse(producerOutput(cargoEnv, '--json', checkout));
+  const mainDirs = JSON.parse(producerOutput(cargoEnv, '--json', main));
+  assert.equal(linkedDirs.targetDir, external);
+  assert.equal(linkedDirs.targetDir, mainDirs.targetDir);
+  assert.equal(linkedDirs.buildDir, join(external, 'intermediate', '{workspace-path-hash}'));
+  assert.equal(linkedDirs.buildDir, mainDirs.buildDir);
+  if (process.platform !== 'win32') {
+    assert.equal(queryPosixShell(undefined, `printf '%s\\n' '/wsl-cache/target  '`), '/wsl-cache/target  ');
+    const windowsCargoEnv = { CARGO_BUILD_TARGET_DIR: join(root, 'forwarded target  ') };
+    const wslDirectories = settings => {
+      const script = wslCargoDirectoryCommand('fixture-distro', checkout, dirname(scripts), { ...windowsCargoEnv, ...settings });
+      const output = queryPosixShell(undefined, `unset CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR CARGO_BUILD_BUILD_DIR; ${script}`);
+      return JSON.parse(output);
+    };
+    assert.equal(wslDirectories({}).targetDir, windowsCargoEnv.CARGO_BUILD_TARGET_DIR);
+    assert.equal(wslDirectories({ READER_WSL_CARGO_TARGET_DIR: fallback }).targetDir, fallback);
+    assert.equal(wslDirectories({ READER_WSL_CARGO_TARGET_DIR: fallback, CARGO_TARGET_DIR: external }).targetDir, external);
+    assert.equal(wslDirectories({ CARGO_BUILD_BUILD_DIR: '{cargo-cache-home}/reader/{workspace-path-hash}' }).buildDir,
+      '{cargo-cache-home}/reader/{workspace-path-hash}');
+    assert.equal(wslDirectories({ CARGO_BUILD_BUILD_DIR: '{workspace-root}\\reader\\{workspace-path-hash}' }).buildDir,
+      '{workspace-root}/reader/{workspace-path-hash}');
+    assert.equal(wslDirectories({ CARGO_BUILD_BUILD_DIR: 'C:\\cache\\{workspace-path-hash}' }).buildDir,
+      '/mnt/c/cache/{workspace-path-hash}');
+    assert.equal(wslDirectories({ CARGO_BUILD_BUILD_DIR: 'C:\\cache\\{workspace-path-hash}\\..\\archive' }).buildDir,
+      '/mnt/c/cache/{workspace-path-hash}/../archive');
+    assert.equal(wslDirectories({ CARGO_BUILD_BUILD_DIR: '\\\\wsl.localhost\\fixture-distro\\home\\cache\\{workspace-path-hash}\\..\\archive' }).buildDir,
+      '/home/cache/{workspace-path-hash}/../archive');
+    const forcedBuildDir = join(root, 'isolated intermediates  ');
+    const dryRunEnv = { ...process.env, CARGO_BUILD_TARGET_DIR: external, CARGO_BUILD_BUILD_DIR: forcedBuildDir };
+    delete dryRunEnv.CARGO_TARGET_DIR;
+    const deliver = portableSpawnSync(process.execPath, [join(scripts, 'deliver-local.mjs'), '--rebuild-core', '--dry-run'], {
+      cwd: root, env: dryRunEnv, encoding: 'utf8',
+    });
+    assert.equal(deliver.status, 0, deliver.stderr);
+    const { posixCargoTargetDir, posixCargoBuildDir, steps } = JSON.parse(deliver.stdout);
+    assert.equal(posixCargoTargetDir, external);
+    assert.equal(posixCargoBuildDir, forcedBuildDir);
+    const buildCommand = steps.find(step => step.name === 'core-napi-x86_64')?.args.at(-1);
+    assert.ok(buildCommand?.includes(`CARGO_TARGET_DIR='${external}'`));
+    assert.ok(buildCommand?.includes(`CARGO_BUILD_BUILD_DIR='${forcedBuildDir}'`));
+  }
   const pipelineEntry = join(scripts, 'hap-pipeline.mjs');
   const invalidAcceptance = (...args) => portableSpawnSync(process.execPath,
     [pipelineEntry, 'build', '--class', 'acceptance', ...args], {

@@ -53,6 +53,7 @@ export const HAP_PIPELINE_INPUTS = [
   'scripts/hap-pipeline/sandbox-sync.mjs',
   'scripts/hap-pipeline/signing-and-verify.mjs',
   'scripts/hap-pipeline/native-inputs.mjs',
+  'scripts/lib/cargo-target-dir.mjs',
   'scripts/hap-pipeline/build-and-sign.mjs',
   'scripts/hap-pipeline/deploy-and-verify.mjs',
   'scripts/hap-pipeline/fonts-pack.mjs',

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import type { ChildProcess } from 'node:child_process';
+import { execFileSync, type ChildProcess } from 'node:child_process';
 import { channel as diagnosticsChannel } from 'node:diagnostics_channel';
 import { once } from 'node:events';
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -157,15 +157,85 @@ test('readLibraryBackupIdentity distinguishes absent, legacy, and corrupt storag
   }
 });
 
+const shellQuote = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'";
+
 async function writeFakeReaderCli(directory: string, name: string, source: string[]): Promise<string> {
   const cliPath = join(directory, name);
   const scriptPath = join(directory, name + '.mjs');
-  const shellQuote = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'";
   await writeFile(scriptPath, source.join('\n'));
   await writeFile(cliPath, `#!/bin/sh\nexec ${shellQuote(process.execPath)} ${shellQuote(scriptPath)} "$@"\n`);
   await chmod(cliPath, 0o755);
   return cliPath;
 }
+
+test('shared reader-cli stays bound to verified checkout bytes across runtime and backup calls', { skip: process.platform === 'win32' }, async t => {
+  const target = await mkdtemp(join(tmpdir(), 'reader-cli-shared-target-'));
+  const keys = ['CARGO_TARGET_DIR', 'CARGO_BUILD_BUILD_DIR', 'READER_CORE_CLI', 'READER_CLI_BIN', 'READER_CLI_SKIP_FRESHNESS', 'TMPDIR'];
+  const previous = keys.map(key => [key, process.env[key]] as const);
+  t.after(async () => {
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    await rm(target, { recursive: true, force: true });
+  });
+  for (const key of keys) delete process.env[key];
+  process.env.CARGO_TARGET_DIR = target;
+
+  const debug = join(target, 'debug');
+  const work = join(target, 'build');
+  const deps = join(work, 'debug', 'deps');
+  const snapshots = join(target, 'snapshots');
+  const sharedCli = join(debug, 'reader-cli');
+  const checkoutCli = join(deps, 'reader_cli-aabbcc');
+  process.env.CARGO_BUILD_BUILD_DIR = work;
+  process.env.TMPDIR = snapshots;
+  await mkdir(debug);
+  await mkdir(deps, { recursive: true });
+  await mkdir(snapshots);
+  const coreCommit = execFileSync('git', ['rev-parse', 'HEAD'], {
+    cwd: new URL('../../../Reader-Core/', import.meta.url), encoding: 'utf8',
+  }).trim();
+  const otherCommit = (coreCommit.startsWith('0') ? '1' : '0').repeat(coreCommit.length);
+  const writeCli = (gitCommit: string, libraryId: string) => {
+    const source = [
+      'import { createInterface } from "node:readline";',
+      'if (process.argv[1] === "--library-backup-identity") {',
+      `  console.log(${JSON.stringify(JSON.stringify({ schemaVersion: 1, libraryId, writerInstanceId: 'writer' }))});`,
+      '  process.exit(0);',
+      '}',
+      `const info = ${JSON.stringify({ type: 'result', protocolVersion: 1, data: { buildIdentity: { gitCommit } } })};`,
+      'for await (const line of createInterface({ input: process.stdin })) {',
+      '  const { requestId } = JSON.parse(line);',
+      '  process.stdout.write(JSON.stringify({ ...info, requestId }) + "\\n");',
+      '}',
+    ].join('\n');
+    return writeFile(sharedCli, `#!/bin/sh\nexec ${shellQuote(process.execPath)} --input-type=module -e ${shellQuote(source)} -- "$@"\n`, { mode: 0o755 });
+  };
+  const options = { dataDirectory: join(target, 'data') };
+  const expectedIdentity = { libraryId: 'current1', writerInstanceId: 'writer' };
+  await writeCli(coreCommit, expectedIdentity.libraryId);
+  await copyFile(sharedCli, checkoutCli);
+  const runtime = await createRealCoreCliRuntime(options);
+  try {
+    assert.equal((await readdir(snapshots)).length, 1);
+    await writeCli(coreCommit, 'foreign1');
+    assert.equal((await stat(sharedCli)).size, (await stat(checkoutCli)).size);
+    assert.deepEqual(await runtime.readLibraryBackupIdentity(), expectedIdentity);
+    await assert.rejects(createRealCoreCliRuntime(options), /does not match a current Reader-Core build artifact/);
+  } finally { await runtime.close(); }
+  assert.deepEqual(await readdir(snapshots), []);
+  assert.deepEqual(await runtime.readLibraryBackupIdentity(), expectedIdentity);
+  assert.deepEqual(await readdir(snapshots), []);
+
+  await writeCli(otherCommit, 'foreign1');
+  await copyFile(sharedCli, checkoutCli);
+  await assert.rejects(createRealCoreCliRuntime(options), new RegExp(`reports Core commit ${otherCommit}, expected ${coreCommit}`));
+  await assert.rejects(runtime.readLibraryBackupIdentity(), /verified reader-cli build artifact changed/);
+  assert.deepEqual(await readdir(snapshots), []);
+  process.env.READER_CLI_SKIP_FRESHNESS = '1';
+  await (await createRealCoreCliRuntime(options)).close();
+});
 
 async function assertStartupFailure(
   options: RealCoreCliRuntimeOptions,

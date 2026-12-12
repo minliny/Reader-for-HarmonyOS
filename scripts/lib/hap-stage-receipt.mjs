@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, basename } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
+import { pruneHapBuildAttempts } from './build-artifact-retention.mjs';
 
 // Record the existing pipeline's commands; this module never executes tasks.
 export function hapStageReceipt(root, inputs) {
@@ -29,7 +30,11 @@ export function hapStageReceipt(root, inputs) {
       milliseconds, endedAt: new Date().toISOString(), log, logSha256: createHash('sha256').update(output).digest('hex') }); persist();
   }, finish(error) {
     report.status = error ? 'FAIL' : 'PASS'; report.endedAt = new Date().toISOString();
+    report.ownerPid = process.pid;
     if (error) report.failure = redact(error.message);
     persist(); console.log(JSON.stringify({ stage: 'hapBuildAttempt', status: report.status, receipt: file }));
+  }, prune() {
+    try { pruneHapBuildAttempts(root, id); }
+    catch (pruneError) { console.warn(`Reader HAP attempt retention failed: ${pruneError.message}`); }
   } };
 }

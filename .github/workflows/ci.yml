@@ -174,13 +174,20 @@ jobs:
           CORE_COMMIT: ${{ steps.core.outputs.commit }}
         run: |
           set -euo pipefail
+          cargo_dirs=$(cd Reader-Core && node ../Reader-for-HarmonyOS/scripts/lib/cargo-target-dir.mjs --json)
+          CARGO_TARGET_DIR=$(node -p 'JSON.parse(process.argv[1]).targetDir' "$cargo_dirs")
+          CARGO_BUILD_BUILD_DIR=$(node -p 'JSON.parse(process.argv[1]).buildDir' "$cargo_dirs")
+          export CARGO_TARGET_DIR CARGO_BUILD_BUILD_DIR
           # Keep the real encrypted backup within reader-cli's request budget.
-          cargo \
-            --config 'profile.dev.package.reader-runtime-support.opt-level=3' \
-            --config 'profile.dev.package.sha2.opt-level=3' \
-            --config 'profile.dev.package.pbkdf2.opt-level=3' \
-            --config 'profile.dev.package.hmac.opt-level=3' \
-            build --manifest-path Reader-Core/Cargo.toml --locked -p reader-cli
+          (
+            cd Reader-Core
+            cargo \
+              --config 'profile.dev.package.reader-runtime-support.opt-level=3' \
+              --config 'profile.dev.package.sha2.opt-level=3' \
+              --config 'profile.dev.package.pbkdf2.opt-level=3' \
+              --config 'profile.dev.package.hmac.opt-level=3' \
+              build --locked -p reader-cli
+          )
           report_path="$RUNNER_TEMP/t1-report.json"
           (cd Reader-for-HarmonyOS && node scripts/test-host.mjs --tier t1 --all --require-non-empty --report-json "$report_path")
           REPORT_PATH="$report_path" node --input-type=module <<'EOF'
