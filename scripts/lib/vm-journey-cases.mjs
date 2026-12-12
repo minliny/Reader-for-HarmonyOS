@@ -1137,6 +1137,7 @@ export const journeys = {
   async J13(ui) {
     await openSettings(ui);
     const source = id('reader-source-content');
+    const sourceList = { ...source, type: 'List' };
     const footer = id('reader-source-footer');
     const groups = id('reader-source-v9-groups');
     const imports = id('reader-source-v9-import');
@@ -1221,7 +1222,12 @@ export const journeys = {
       ui.defer('触发新源的可用性检测', '当前检测面板未暴露启用的开始检测按钮');
     }
     await ui.tap('关闭检测面板，保留导入源', closeSourceCheck, {
-      route: 'source', modalOpen: false, all: [source, text(importedSource)], none: [sourceCheckReport],
+      route: 'source', modalOpen: false, all: [source], none: [sourceCheckReport],
+    });
+    await reveal(ui, switchSource, sourceList, '关闭报告后的书源列表');
+    if (!ui.has(switchSource)) await reveal(ui, switchSource, sourceList, '关闭报告后的书源列表', 'down');
+    await ui.wait('重新定位关闭报告后保留的导入源', {
+      route: 'source', modalOpen: false, all: [source, text(importedSource), switchSource], none: [sourceCheckReport],
     });
     const original = ui.value(switchSource, 'checked') ?? ui.value(switchSource, 'selected');
     const state = ui.value(switchSource, 'checked') === undefined ? 'selected' : 'checked';
@@ -1245,7 +1251,6 @@ export const journeys = {
     });
     const total = emptyCountPattern.exec(ui.value(emptyCount) ?? '')?.[1];
     if (!total) ui.block('未从批量底栏读取到待选书源总数');
-    const sourceList = { ...source, type: 'List' };
     await reveal(ui, item, sourceList, '未选中的独立样本');
     const initialSelectionFields = ['checked', 'selected'].filter(field => ui.value(item, field) === 'false');
     if (!initialSelectionFields.length) ui.block('独立样本没有可核对的原生未选中状态');
