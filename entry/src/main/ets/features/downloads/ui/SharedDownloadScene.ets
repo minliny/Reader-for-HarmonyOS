@@ -6,6 +6,7 @@ import { readerMotionAnimateParam } from '../../../ui/foundation/ReaderMotionPol
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
+import { readerDynamicSurfaceWidth } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { ReaderStandardPage } from '../../../ui/layout/ReaderStandardPage';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
@@ -84,6 +85,7 @@ export struct SharedDownloadScene {
   @State private bookCount: number = 0;
   @State private chapterCount: number = 0;
   @State private scrollCancelSeq: number = 0;
+  @State private viewportWidth: number = 0;
   private identity: string = '';
   private deleteIdentity: string = '';
   private mounted: boolean = false;
@@ -384,8 +386,9 @@ export struct SharedDownloadScene {
   }
 
   private sheetWidth(): number {
-    const width = this.metricsRevision >= 0 ? readerWindowMetrics().windowRect.width : 0;
-    return Math.min(460, width > 0 ? width : 390);
+    const width = this.viewportWidth > 0 ? this.viewportWidth :
+      (this.metricsRevision >= 0 ? readerWindowMetrics().windowRect.width : 0);
+    return readerDynamicSurfaceWidth(460, width > 0 ? width : 390);
   }
 
   private booksCurrent(): boolean { return this.current() && this.view.detailKey.length === 0; }
@@ -722,6 +725,11 @@ export struct SharedDownloadScene {
         onContentStartInsetChange: (startInset: number, contentWidth: number): void => {
           this.startInset = startInset;
           this.contentWidth = contentWidth;
+        },
+        onViewportChange: (width: number, _height: number): void => {
+          if (this.mounted && Number.isFinite(width) && width > 0 && Math.abs(width - this.viewportWidth) > 0.1) {
+            this.viewportWidth = width;
+          }
         },
         onNativeListScrollStart: (): void => { this.scrollCancelSeq += 1; },
         onNativeListUserScroll: (): void => { this.scrollRestoreRequest += 1; },
