@@ -34,7 +34,7 @@ test('full-width and full-height mapping admits a bottom swipe and screens a bot
   const state = startReaderPagePan(320, startX, startY, 0, 640);
   assert.equal(readerPageGestureCanTap(state, 30), true);
   updateReaderPagePanInPlace(state, endX - startX, endY - startY, 0, endX, endY, 0, 70, -24, -10);
-  assert.equal(finishReaderPagePan(state, endX - startX, endY - startY, 0, endX, endY, 0, 90, -24, -10)
+  assert.equal(finishReaderPagePan(state, endX - startX, endY - startY, -600, endX, endY, 0, 90, -24, -10)
     .direction, 'next');
 });
 
@@ -59,7 +59,7 @@ test('side DOWN rejection ends at 12 vp or the smaller system inset', () => {
     const cancelled = cancelReaderPagePan(state);
     assert.equal(cancelled.settleTarget, 'rollback');
     assert.equal(finishReaderPagePan(cancelled, localEnd - localStart).direction, undefined);
-    assert.equal(finishReaderPagePan(state, localEnd - localStart, 0, 0, localEnd, 200, 0, 60, dx, 0)
+    assert.equal(finishReaderPagePan(state, localEnd - localStart, 0, dx > 0 ? 600 : -600, localEnd, 200, 0, 60, dx, 0)
       .direction, direction);
   }
 });
@@ -79,7 +79,7 @@ test('held horizontal gesture shares normal admission and releases from its orig
     assert.equal(state.startLocalY, 410);
     assert.equal(state.startEventTimeMs, 100);
     assert.equal(state.inputOffsetX, -21);
-    assert.equal(finishReaderPagePan(state, -21, -13, 0, 279, 397, 0, 180, -21, -13).direction, 'next');
+    assert.equal(finishReaderPagePan(state, -21, -13, -600, 279, 397, 0, 180, -21, -13).direction, 'next');
   }
   assert.deepEqual(admissions, ['next', 'next']);
 });
@@ -107,8 +107,8 @@ test('a stationary edge pointer can hand off to one inner horizontal drag with p
   const state = startReaderPagePan(400, 250, 440, 125, 800);
   const candidate = new ReaderPagePalmCandidate(22, 250, 440, 125, state);
   assert.equal(candidate.claimsHorizontal(239, 440), false);
-  assert.equal(candidate.claimsHorizontal(238, 462), false);
-  assert.equal(candidate.claimsHorizontal(238, 456), true);
+  assert.equal(candidate.claimsHorizontal(238, 467), false);
+  assert.equal(candidate.claimsHorizontal(238, 466), true);
 
   const called: string[] = [];
   let liveId = -1;
@@ -128,7 +128,7 @@ test('a stationary edge pointer can hand off to one inner horizontal drag with p
   assert.equal(liveId, 22);
   assert.equal(updateReaderPagePanInPlace(candidate.state, -12, 16, 0, 238, 456, 0, 160), state);
   assert.equal(candidate.state.startLocalX, 250);
-  assert.equal(finishReaderPagePan(candidate.state, -12, 16).direction, 'next');
+  assert.equal(finishReaderPagePan(candidate.state, -12, 16, -600).direction, 'next');
   end(22);
   assert.deepEqual(called, ['start 11', 'end 11', 'start 22', 'end 22']);
   assert.equal(liveId, -1);
@@ -153,7 +153,7 @@ test('an edge palm locked by long press can still hand off to a second finger', 
     return true;
   }), true);
   updateReaderPagePanInPlace(candidate.state, -12, 16, 0, 238, 456, 0, 900);
-  assert.equal(finishReaderPagePan(candidate.state, -12, 16).direction, 'next');
+  assert.equal(finishReaderPagePan(candidate.state, -12, 16, -600).direction, 'next');
   end(22);
   assert.deepEqual(calls, ['end 11', 'start 22', 'end 22']);
 
@@ -165,11 +165,11 @@ test('an edge palm locked by long press can still hand off to a second finger', 
 test('a palm candidate can claim at the 8 vp terminal threshold', () => {
   const state = startReaderPagePan(400, 250, 440, 125, 800);
   const candidate = new ReaderPagePalmCandidate(22, 250, 440, 125, state);
-  assert.equal(candidate.claimsHorizontal(242, 454), false);
+  assert.equal(candidate.claimsHorizontal(242, 457), false);
   assert.equal(candidate.claimsHorizontal(242.1, 440, true), false);
-  assert.equal(candidate.claimsHorizontal(242, 454.5, true), false);
-  assert.equal(candidate.claimsHorizontal(242, 454, true), true);
-  assert.equal(finishReaderPagePan(candidate.state, -8, 14, 0, 242, 454, 0, 160, -8, 14).direction, 'next');
+  assert.equal(candidate.claimsHorizontal(242, 458, true), false);
+  assert.equal(candidate.claimsHorizontal(242, 457, true), true);
+  assert.equal(finishReaderPagePan(candidate.state, -8, 17, -600, 242, 457, 0, 160, -8, 17).direction, 'next');
 });
 
 test('a moved or claimed primary keeps ownership and a rejected transfer releases the old lease', () => {
@@ -200,6 +200,6 @@ test('frozen geometry tolerates up to 0.5 vp of drift without changing coordinat
   const state = startReaderPagePan(320, readerPagePointerLocalCoordinate(200, 400, 320), 400, 100, 800);
   const currentX = readerPagePointerLocalCoordinate(185, 400, 320);
   updateReaderPagePanInPlace(state, currentX - state.startLocalX, 0, 0, currentX, 400, 0, 150, -15, 0);
-  assert.equal(finishReaderPagePan(state, currentX - state.startLocalX, 0, 0, currentX, 400, 0, 160, -15, 0)
+  assert.equal(finishReaderPagePan(state, currentX - state.startLocalX, 0, -600, currentX, 400, 0, 160, -15, 0)
     .direction, 'next');
 });

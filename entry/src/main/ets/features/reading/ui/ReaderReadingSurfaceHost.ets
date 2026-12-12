@@ -373,6 +373,20 @@ export struct ReaderMountedReadingScene {
         this.actors!.turn.updateDynamicHighlights(identity, rects);
       },
     });
+    if (this.actors!.turn.bookmarkPullMounted() &&
+      !this.actors!.playback.controlVisible() && !this.controlObscured) {
+      ReaderPageBookmarkRibbon({
+        x: this.actors!.turn.bookmarkSpineRibbonX(),
+        paperTop: this.actors!.turn.bookmarkPullPaperTop(),
+        stretchY: this.actors!.turn.bookmarkSpineRibbonFrame(this.pageTurn.bookmarkPresentationRevision).stretchY,
+        latchScaleY: this.actors!.turn.bookmarkRibbonLatchScale(),
+        offsetY: this.actors!.turn.bookmarkSpineRibbonFrame(this.pageTurn.bookmarkPresentationRevision).y,
+        fillHeight: this.actors!.turn.bookmarkSpineRibbonFrame(this.pageTurn.bookmarkPresentationRevision).fillHeight,
+        alpha: this.actors!.turn.bookmarkSpineRibbonFrame(this.pageTurn.bookmarkPresentationRevision).opacity,
+        bookmarked: this.actors!.turn.bookmarkFeedbackFilled(),
+        night: this.actors!.turn.bookmarkMarkerNight(),
+      });
+    }
     if (this.actors!.turn.shouldMountBookTurnSurface()) {
       ReaderBookTurnSurface({
         componentId: this.view!.bookTurnSurfaceId,
@@ -429,7 +443,7 @@ export struct ReaderMountedReadingScene {
       onPointerEnd: (pointer: number): void => this.actors!.turn.releasePointer(pointer),
       onDeferredSegmentStart: (): boolean => this.actors!.turn.reserveDeferred(),
       onDeferredSegmentResolve: (intent: ReaderPageTapIntent | undefined): void => this.actors!.turn.resolveDeferred(intent),
-      onDeferredSegmentPromote: (): void => {},
+      onDeferredSegmentPromote: (): void => this.actors!.turn.promoteDeferred(),
       onGestureStateChange: (state: ReaderPageGestureState): void => this.actors!.turn.gestureChanged(state),
     });
   }

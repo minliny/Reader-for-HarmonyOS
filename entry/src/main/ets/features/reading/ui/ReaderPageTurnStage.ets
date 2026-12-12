@@ -1,7 +1,6 @@
 import { PathShape } from '@ohos.arkui.shape';
 import { readerThemeDefinition } from '../../../ui/foundation/ReaderThemeRegistry';
 import { readerTransitionsEnabled } from '../../../ui/foundation/ReaderTransitionSignals';
-import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { ReaderUIFrameCallback } from './ReaderUIFrameCallback';
 import type { ReaderQuoteCardAction } from '../application/ReaderShareActions';
 import {
@@ -27,11 +26,9 @@ import { ReaderPageChromeSnapshot, type ReaderFacingChapter } from '../presentat
 import type { ReaderBookmarkRibbonFrame, ReaderPageBookmarkMode, ReaderPageBookmarkSnapshot } from '../presentation/ReaderBookmarkProjection';
 import type { BookTurnTexturePage } from './BookTurnTextureCapture';
 
-// A cover page casts contact occlusion onto the newly revealed paper directly
-// to the right of its trailing edge. These semantic lighting values are kept
-// together so cover modes do not invent independent direction-specific shade.
-const COVER_OCCLUSION_RADIUS_VP = 16;
-const COVER_OCCLUSION_OFFSET_X_VP = 6;
+// A cover page casts directional contact occlusion onto the newly revealed
+// paper directly to the right of its trailing edge.
+const COVER_EDGE_SHADOW_WIDTH_VP = 18;
 
 /**
  * Immutable-by-convention input for one already measured physical page.
@@ -132,7 +129,6 @@ struct ReaderPageTurnSurface {
   @Prop bookmarkRibbonHidden: boolean = false;
   @Prop bookmarkPaperTop: number | undefined = undefined;
   @Prop translateX: number = 0;
-  @Prop shadowStrength: number = 0;
   @Prop compositorIsolation: boolean = false;
   @Prop pageVisible: boolean = true;
   @Prop layerOrder: number = 0;
@@ -235,20 +231,7 @@ struct ReaderPageTurnSurface {
     .renderGroup(this.compositorIsolation)
     // Keep content coordinates aligned with the stage; bookmark-pull top clipping
     // is applied via clipShape on the stage without shifting child bounds.
-    .translate({ x: this.translateX })
-    .shadow(this.shadowStrength > 0.001 ? {
-      radius: COVER_OCCLUSION_RADIUS_VP * this.shadowStrength * readerWindowMetrics().densityPixels,
-      color: this.shadowColor(),
-      offsetX: COVER_OCCLUSION_OFFSET_X_VP * this.shadowStrength * readerWindowMetrics().densityPixels,
-      offsetY: 0,
-    } : undefined);
-  }
-
-  private shadowColor(): string {
-    const shade = readerThemeDefinition(this.appearance.activeTheme).turnShadow;
-    const maxAlpha = Number.parseInt(shade.slice(1, 3), 16);
-    const alpha = Math.round(Math.max(0, Math.min(1, this.shadowStrength)) * maxAlpha);
-    return `#${alpha.toString(16).padStart(2, '0')}${shade.slice(3)}`;
+    .translate({ x: this.translateX });
   }
 
 }
@@ -349,6 +332,24 @@ export struct ReaderPageTurnStage {
     Stack({ alignContent: Alignment.TopStart }) {
       this.pageSurface('a');
       this.pageSurface('b');
+      if (this.hasActiveCoverShadow()) {
+        Stack()
+          .width(COVER_EDGE_SHADOW_WIDTH_VP)
+          .height('100%')
+          .position({ x: this.viewportWidth, y: 0 })
+          .translate({ x: this.coverEdgeShadowTranslateX() })
+          .linearGradient({
+            direction: GradientDirection.Right,
+            colors: [
+              [readerThemeDefinition(this.appearance.activeTheme).turnShadow, 0],
+              ['#00000000', 1],
+            ],
+          })
+          .opacity(this.coverEdgeShadowOpacity())
+          .zIndex(2)
+          .hitTestBehavior(HitTestMode.None)
+          .accessibilityLevel('no');
+      }
       if (this.bookmarkPullActive) {
         Stack()
           .width('100%').height(1)
@@ -368,7 +369,7 @@ export struct ReaderPageTurnStage {
       if (height > 0 && height !== this.stageHeight) this.stageHeight = height;
     })
     .translate({ y: this.translateY })
-    .clip(false)
+    .clip(!this.bookmarkPullActive)
     .clipShape(this.bookmarkPullClipShape());
   }
 
@@ -407,7 +408,6 @@ export struct ReaderPageTurnStage {
       translateX: this.slotX(slot),
       pageVisible: this.slotVisible(slot),
       layerOrder: this.slotLayer(slot),
-      shadowStrength: this.slotShadow(slot),
       // Keep idle pages in the parent stacking context so sibling controls
       // can occlude them; isolate only while an active turn is presented.
       compositorIsolation: this.hasActiveTurn(),
@@ -518,25 +518,23 @@ export struct ReaderPageTurnStage {
     return (slot === this.currentPageSlot) !== adjacentOnTop ? 1 : 0;
   }
 
-  private slotShadow(slot: ReaderPageTurnSlot): number {
-    if (!this.hasActiveTurn() || this.pageTurnStyle !== 'cover' || this.slotLayer(slot) === 0) return 0;
-    return this.coverOcclusionStrength();
+  private hasActiveCoverShadow(): boolean {
+    return this.hasActiveTurn() && this.pageTurnStyle === 'cover';
+  }
+
+  private coverEdgeShadowTranslateX(): number {
+    return this.turnDirection === 'previous' ? this.offsetX - this.viewportWidth : this.offsetX;
+  }
+
+  private coverEdgeShadowOpacity(): number {
+    if (!this.hasActiveCoverShadow()) return 0;
+    const edgeX = this.viewportWidth + this.coverEdgeShadowTranslateX();
+    return Math.max(0, Math.min(1, edgeX / this.viewportWidth));
   }
 
   private hasLiveTurnWidth(): boolean {
     return (this.pageTurnStyle === 'slide' || this.pageTurnStyle === 'cover') &&
       Number.isFinite(this.viewportWidth) && this.viewportWidth > 0;
-  }
-
-  private turnProgress(): number {
-    return Math.max(0, Math.min(1, Math.abs(this.offsetX) / this.viewportWidth));
-  }
-
-  private coverOcclusionStrength(): number {
-    const progress = this.turnProgress();
-    // The moving edge is clipped at both endpoints. Fade the occlusion there
-    // and peak around mid-turn, where the revealed seam is most exposed.
-    return 4 * progress * (1 - progress);
   }
 
 }
