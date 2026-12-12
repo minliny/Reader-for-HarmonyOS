@@ -9,7 +9,8 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { readerMotionNowMs } from '../../ui/foundation/ReaderMotionClock';
 import { readerFrameChildQueryRange } from '../../ui/layout/ReaderFrameChildQueryRange';
 import { ReaderPostLayoutFrame } from '../../ui/layout/ReaderPostLayoutFrame';
-import { READER_LAYOUT_INVARIANT_PROPERTY, readerLayoutOverlayRoots, readerOwnedLayoutModals } from '../../ui/foundation/ReaderLayoutInvariantSignals';
+import { READER_LAYOUT_DECORATIVE_TABS, READER_LAYOUT_INVARIANT_PROPERTY, readerLayoutOverlayRoots, readerOwnedLayoutModals }
+  from '../../ui/foundation/ReaderLayoutInvariantSignals';
 import { READER_PAGED_INPUT_SCOPE, projectLayoutInvariantHitTarget, type LayoutInvariantNode,
   type LayoutInvariantTag, type LayoutInvariantRect } from '../../ui/layout/LayoutInvariantEvaluator';
 import { evaluateLayoutAndNativeInvariants, type LayoutInvariantFullResult } from './LayoutInvariantNativeAudit';
@@ -463,9 +464,16 @@ export struct ReaderVmLayoutObserver {
       } catch (_) {
         this.markFrameScanIncomplete('clip-read', this.debugNodeLabel(node), visit.depth);
       }
+      let insideSystemTabs = nodeId === 'hdsTabs' || visit.auditParent?.insideSystemTabs === true;
+      if (!insideSystemTabs && nodeType === 'Tabs') {
+        try {
+          insideSystemTabs = node.getCustomProperty(READER_LAYOUT_DECORATIVE_TABS) === true;
+        } catch (_) {
+          this.markFrameScanIncomplete('custom-property-read', this.debugNodeLabel(node), visit.depth);
+        }
+      }
       const auditParent: ReaderNativeLayoutParent = { key: audit.key, type: nodeType, bounds: invariantBounds,
-        scrollClip, suppressInput, insideDock: audit.insideDock === true,
-        insideSystemTabs: nodeId === 'hdsTabs' || visit.auditParent?.insideSystemTabs === true };
+        scrollClip, suppressInput, insideDock: audit.insideDock === true, insideSystemTabs };
       const childIds: Set<number> = new Set<number>();
       if (childQuery !== undefined) {
         const probeLimit = childQuery.first + allowedQueries - 1;
