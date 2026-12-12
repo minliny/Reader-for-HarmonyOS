@@ -23,12 +23,15 @@ import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame'
 import { motionAnimateParam, motionSpecGet, readerMotionStandardCurve } from '../../../ui/foundation/MotionSpec';
 import { readerBeginTransition, readerTransitionFrameSamplingEnabled } from '../../../ui/foundation/ReaderTransitionSignals';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
-import { ReaderDelayedRowPress } from '../../../ui/foundation/ReaderPressMotion';
+import { readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
+import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
+import { ReaderDelayedRowPress, readerAnimatePress, readerPressAnimation, readerPressOpacity, readerPressScale,
+  ReaderPressTarget, readerPressTarget } from '../../../ui/foundation/ReaderPressMotion';
 import { ReaderActionMenuSurface, ReaderMenuActionView } from '../../../ui/surfaces/ReaderActionMenuSurface';
 import { ReaderBottomActionDock } from '../../../ui/surfaces/ReaderBottomActionDock';
 import { ReaderBottomSheet } from '../../../ui/surfaces/ReaderBottomSheet';
 import { ReaderDialogHost } from '../../../ui/surfaces/ReaderDialogHost';
-import { DialogActionView, ReaderDialogSurface } from '../../../ui/surfaces/ReaderDialogSurface';
+import { DialogActionView, ReaderDialogSurface, readerDialogCardTransition, readerDialogScrimTransition } from '../../../ui/surfaces/ReaderDialogSurface';
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import type { BookSource, SourceCheckOutcome, SourceGroupCatalogData, SourceGroupRecord, SourceGroupAction, SourceGroupMutateParams,
   SourceImportCandidate, SourceImportGroupStrategy, SourceGroupedImportOutcome, SourceLoginField, SourceCheckReportStep, SourceDebugLog } from '../../../common/SourceContracts';
@@ -38,27 +41,14 @@ import { SourceOrchestrator, type SourceV9CheckOptions, type SourceSubscriptionR
   type SourceManagementSnapshot } from '../application/SourceOrchestrator';
 import { EMPTY_SOURCE_JOURNEY, SourceJourneyPresentation, type SourceJourneySnapshot } from '../presentation/SourceJourneyPresentation';
 
-import { SourceJourneyPageChrome, type SourceJourneyMenuAction } from './SourceJourneyPageChrome';
+import { SourceCatalogRow, SourceSelectionRow } from './SourceCatalogRow';
+import { SourceJourneyPageChrome, sourceDropdownTransition, type SourceJourneyMenuAction } from './SourceJourneyPageChrome';
 
 type SourcePane = 'catalog' | 'groups' | 'group-detail' | 'import' | 'subscriptions' | 'review' | 'editor';
 let sourceFocusGeneration: number = 0;
 
-@Component
-struct SourceSelectionMark {
-  @Prop selected: boolean = false;
-  @Prop scheme: string = 'day';
-  @Prop decorative: boolean = true;
-  build() {
-    Stack({ alignContent: Alignment.Center }) {
-      if (this.selected) {
-        ReaderSymbolIcon({ symbol: readerUiSymbol('check'), iconSize: 12,
-          iconColor: readerAppColor('TOK_ON_PRIMARY', this.scheme) });
-      }
-    }.width(20).height(20).borderRadius(10).flexShrink(0)
-      .backgroundColor(readerAppColor(this.selected ? 'TOK_PRIMARY_DARK' : 'app.surface.transparent', this.scheme))
-      .border({ width: this.selected ? 0 : 1.5, color: readerAppColor('TOK_LINE_STRONG', this.scheme) })
-      .accessibilityLevel(this.decorative ? 'no' : 'auto');
-  }
+function toggleSourceSelection<T>(values: T[], value: T): T[] {
+  return values.includes(value) ? values.filter((item: T): boolean => item !== value) : values.concat([value]);
 }
 
 @Component
@@ -93,130 +83,6 @@ struct SourceActionButton {
         if (this.actionEnabled && this.acceptsAction()) this.onAction();
       },
     });
-  }
-}
-
-@Component
-struct SourceCatalogRow {
-  @Prop scheme: string = 'day';
-  @Prop source: BookSource;
-  @Prop batch: boolean = false;
-  @Prop selected: boolean = false;
-  @Prop busy: boolean = false;
-  @Prop blocked: boolean = false;
-  @Prop pane: SourcePane = 'catalog';
-  @Prop group: string = '';
-  @Prop focusPrefix: string = '';
-  @Prop pressEnabled: boolean = true;
-  @Prop @Watch('onScrollCancel') scrollCancelSeq: number = 0;
-  @State private rowPressed: boolean = false;
-  private readonly rowPress = new ReaderDelayedRowPress((id: string): void => {
-    this.rowPressed = id.length > 0;
-  });
-  acceptsAction: () => boolean = (): boolean => false;
-  onToggleSelected: () => void = (): void => {};
-  onOpenCheck: () => void = (): void => {};
-  onSetEnabled: (enabled: boolean) => void = (): void => {};
-  onOpenActions: () => void = (): void => {};
-
-  aboutToDisappear(): void {
-    this.rowPress.cancel();
-  }
-
-  private onScrollCancel(): void {
-    this.rowPress.cancel();
-    if (this.rowPressed) this.rowPressed = false;
-  }
-
-  private subtitleText(): string {
-    return this.source.lastCheckSummary ?? this.source.group ?? this.source.baseUrl;
-  }
-
-  @Builder
-  private rowContent() {
-    Row({ space: 10 }) {
-      if (this.batch) {
-        SourceSelectionMark({ selected: this.selected, scheme: this.scheme });
-      }
-      Stack({ alignContent: Alignment.Center }) {
-        Text(this.source.category === 'comic' ? '漫' : '文')
-          .fontSize(13).lineHeight('18fp').fontWeight(FontWeight.Medium)
-          .fontColor(readerAppColor(this.source.category === 'comic' ? 'TOK_ACCENT' : 'TOK_PRIMARY_DARK', this.scheme));
-      }
-        .width(34).height(34).borderRadius(9).flexShrink(0)
-        .backgroundColor(readerAppColor(this.source.category === 'comic' ? 'TOK_SURFACE_FIELD' : 'TOK_PRIMARY_SOFT', this.scheme))
-        .border({ width: 1, color: readerAppColor('TOK_LINE', this.scheme) })
-        .accessibilityLevel('no');
-      Column({ space: 2 }) {
-        Text(this.source.name).fontSize(14.5).lineHeight('19fp').fontWeight(FontWeight.Medium)
-          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-          .fontColor(readerAppColor('TOK_INK', this.scheme));
-        Text(this.subtitleText()).fontSize(11.5).lineHeight('15fp')
-          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-          .fontColor(readerAppColor('TOK_MUTED', this.scheme));
-      }
-        .layoutWeight(1).alignItems(HorizontalAlign.Start)
-        .hitTestBehavior(this.batch ? HitTestMode.None : HitTestMode.Default)
-        .onClick((): void => {
-          if (this.batch) {
-            if (!this.busy && this.acceptsAction()) this.onToggleSelected();
-            return;
-          }
-          if (this.acceptsAction()) this.onOpenActions();
-        });
-      if (!this.batch) {
-        Button({ type: ButtonType.Normal, stateEffect: false }) {
-          ReaderSymbolIcon({
-            symbol: readerUiSymbol('check'), iconSize: 15,
-            iconColor: readerAppColor('TOK_PRIMARY_DARK', this.scheme),
-          });
-        }
-          .width(32).height(32).borderRadius(16).padding(0)
-          .responseRegion({ x: -6, y: -6, width: 44, height: 44 })
-          .backgroundColor(readerAppColor('TOK_PRIMARY_SOFT', this.scheme))
-          .enabled(!this.busy)
-          .accessibilityText(`检测 ${this.source.name}`)
-          .onClick((): void => {
-            if (!this.busy && this.acceptsAction()) this.onOpenCheck();
-          });
-        ReaderToggle({ value: this.source.enabled, accessibilityLabel: this.source.name,
-          inputIdentity: `${this.focusPrefix}:${this.source.sourceId}`,
-          actionEnabled: !this.busy && !this.blocked,
-          onToggle: (value: boolean): void => {
-            if (!this.acceptsAction() || this.blocked) return;
-            this.onSetEnabled(value);
-          } });
-      }
-    }.width('100%').alignItems(VerticalAlign.Center);
-  }
-
-  build() {
-    Column() {
-      if (this.batch) {
-        Button({ type: ButtonType.Normal, stateEffect: false }) {
-          this.rowContent();
-        }
-          .id('reader-source-batch-row:' + this.source.sourceId)
-          .width('100%').height('100%').padding({ left: 12, right: 12 })
-          .backgroundColor(Color.Transparent).borderRadius(14)
-          .accessibilityRole(AccessibilityRoleType.RADIO)
-          .accessibilitySelected(this.selected)
-          .enabled(!this.busy)
-          .onClick((): void => {
-            if (!this.busy && this.acceptsAction()) this.onToggleSelected();
-          });
-      } else {
-        Column() {
-          this.rowContent();
-        }.width('100%').height('100%').padding({ left: 12, right: 12 }).justifyContent(FlexAlign.Center);
-      }
-    }
-      .width('100%').height(58).justifyContent(FlexAlign.Center).borderRadius(14)
-      .backgroundColor(readerAppColor(this.rowPressed || (this.batch && this.selected) ? 'app.sourceUi.selected' : 'TOK_CARD_BG', this.scheme))
-      .border({ width: TOK_BORDER_W, color: readerAppColor(this.batch && this.selected ? 'TOK_PRIMARY_BORDER' : 'TOK_LINE', this.scheme) })
-      .onTouch((event: TouchEvent): void => {
-        this.rowPress.observe(event, this.source.sourceId, this.pressEnabled);
-      });
   }
 }
 
@@ -458,6 +324,8 @@ struct SourceGroupsPane {
 
 @Component
 struct SourceImportPane {
+  @Prop reduceMotion: boolean = false;
+  @Prop scrollCancelSeq: number = 0;
   @Prop scheme: string = 'day';
   @Prop busy: boolean = false;
   @Prop catalog: SourceGroupCatalogData | undefined = undefined;
@@ -663,27 +531,15 @@ struct SourceImportPane {
             .fontColor(readerAppColor('TOK_INK', this.scheme));
         }.id('reader-source-v9-import-review').width('100%').alignItems(HorizontalAlign.Start).padding({ top: 6, bottom: 4 });
         ForEach(this.candidates, (row: SourceImportCandidate): void => {
-          Row({ space: 10 }) {
-            SourceSelectionMark({ selected: this.includedRows.includes(row.index), scheme: this.scheme });
-            Text(row.supported ? row.name : `${row.name} · 不支持`).fontSize(14).lineHeight('19fp').layoutWeight(1)
-              .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
-              .fontColor(readerAppColor(row.supported ? 'TOK_INK' : 'TOK_MUTED', this.scheme));
-          }
-            .width('100%').padding(12).borderRadius(12).alignItems(VerticalAlign.Center)
-            .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
-            .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
-            .opacity(row.supported ? 1 : 0.55)
-            .accessibilityRole(AccessibilityRoleType.CHECKBOX)
-            .accessibilityChecked(this.includedRows.includes(row.index))
-            .onClick((): void => {
-              if (!row.supported || !this.acceptsAction()) return;
-              if (this.includedRows.includes(row.index)) {
-                this.includedRows = this.includedRows.filter((index: number): boolean => index !== row.index);
-              } else {
-                this.includedRows = this.includedRows.concat([row.index]);
-              }
-            });
-        }, (row: SourceImportCandidate): string => `${row.index}:${row.sourceId}:${row.name}:${row.supported}:${this.includedRows.includes(row.index)}`);
+          SourceSelectionRow({
+            scheme: this.scheme, reduceMotion: this.reduceMotion, scrollCancelSeq: this.scrollCancelSeq,
+            label: row.supported ? row.name : `${row.name} · 不支持`, selected: this.includedRows.includes(row.index),
+            supported: row.supported, busy: this.busy, acceptsAction: this.acceptsAction,
+            onSelect: (): void => {
+              this.includedRows = toggleSourceSelection(this.includedRows, row.index);
+            },
+          });
+        }, (row: SourceImportCandidate): string => `${row.index}:${row.sourceId}:${row.name}:${row.supported}`);
         ReaderInlineSelect({
           value: ['保留原分组', '补齐空分组', '全部移入分组'][this.importStrategy] ?? '保留原分组',
           options: ['保留原分组', '补齐空分组', '全部移入分组'],
@@ -892,6 +748,8 @@ struct SourceSubscriptionsPane {
 
 @Component
 struct SourceSubscriptionReviewPane {
+  @Prop reduceMotion: boolean = false;
+  @Prop scrollCancelSeq: number = 0;
   @Prop scheme: string = 'day';
   @Prop busy: boolean = false;
   @Prop identity: string = '';
@@ -951,26 +809,25 @@ struct SourceSubscriptionReviewPane {
           });
         }
         ForEach(this.activeReview()!.changes, (row: RuleSourceChange): void => {
-          Row({ space: 10 }) {
-            if (row.kind === 'added' || row.kind === 'update' ||
-              this.activeReview()!.conflicts.some((conflict): boolean => conflict.sourceId === row.sourceId)) {
-              SourceSelectionMark({ selected: this.reviewIds.includes(row.sourceId), scheme: this.scheme, decorative: false })
-                .onClick((): void => {
-                  if (!this.acceptsAction()) return;
-                  if (this.reviewIds.includes(row.sourceId)) {
-                    this.reviewIds = this.reviewIds.filter((id: string): boolean => id !== row.sourceId);
-                  } else {
-                    this.reviewIds = this.reviewIds.concat([row.sourceId]);
-                  }
-                });
-            }
-            Text(`${row.name} · ${this.reviewLabel(row.kind)}`).fontSize(14).lineHeight('19fp').layoutWeight(1)
+          if (row.kind === 'added' || row.kind === 'update' ||
+            this.activeReview()!.conflicts.some((conflict): boolean => conflict.sourceId === row.sourceId)) {
+            SourceSelectionRow({
+              scheme: this.scheme, reduceMotion: this.reduceMotion, scrollCancelSeq: this.scrollCancelSeq,
+              label: `${row.name} · ${this.reviewLabel(row.kind)}`, selected: this.reviewIds.includes(row.sourceId),
+              busy: this.busy, acceptsAction: this.acceptsAction,
+              onSelect: (): void => {
+                this.reviewIds = toggleSourceSelection(this.reviewIds, row.sourceId);
+              },
+            });
+          } else {
+            Text(`${row.name} · ${this.reviewLabel(row.kind)}`).fontSize(14).lineHeight('19fp')
               .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
-              .fontColor(readerAppColor('TOK_INK', this.scheme));
-          }.width('100%').padding(12).borderRadius(12)
-            .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
-            .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) });
-        }, (row: RuleSourceChange): string => `${this.activeReview()!.subscription.id}:${row.sourceId}:${row.name}:${row.kind}:${this.reviewIds.includes(row.sourceId)}`);
+              .fontColor(readerAppColor('TOK_INK', this.scheme))
+              .width('100%').padding(12).borderRadius(12)
+              .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
+              .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) });
+          }
+        }, (row: RuleSourceChange): string => `${this.activeReview()!.subscription.id}:${row.sourceId}:${row.name}:${row.kind}`);
         SourceActionButton({
           label: '应用所选更新',
           scheme: this.scheme,
@@ -1182,6 +1039,7 @@ export struct SourceJourneySurface {
 
   @State private view: SourceJourneySnapshot = EMPTY_SOURCE_JOURNEY;
   @State private pane: SourcePane = 'catalog';
+  @State private press: ReaderPressTarget | undefined = undefined;
   @State private paneCoverage: number = 1;
   private paneRevision: number = 0;
   @State private paneMoving: boolean = false;
@@ -1190,7 +1048,7 @@ export struct SourceJourneySurface {
   @State private typeIndex: number = 0;
   @State private group: string = '';
   @State private addingGroupMembers: boolean = false;
-  @State @Watch('onListInputsChanged') private selection: string[] = [];
+  @State private selection: string[] = [];
   @State private groupPanel: boolean = false;
   @State private more: boolean = false;
   @State private groupQuery: string = '';
@@ -1237,6 +1095,7 @@ export struct SourceJourneySurface {
 
   aboutToDisappear(): void {
     this.mounted = false;
+    this.press = undefined;
     this.clearPaneTimer();
     ++this.paneRevision;
     this.unsubscribe?.();
@@ -1260,6 +1119,7 @@ export struct SourceJourneySurface {
   }
 
   private onListInputsChanged(): void {
+    if (this.busy || !this.inputEnabled) this.press = undefined;
     if (this.mounted && !this.projectingRows) this.projectRows();
   }
 
@@ -1334,21 +1194,25 @@ export struct SourceJourneySurface {
       this.pendingScrollSourceId = added?.sourceId ?? '';
       this.preImportSourceIds = [];
     }
+    this.transitionTo(next);
+  }
+
+  // Navigation intents and accepted asynchronous results share the same visual owner.
+  // An accepted editor/review result is delivered while run() still owns the busy flag.
+  private transitionTo(next: SourcePane): void {
+    if (!this.mounted || this.paneMoving || this.pane === next) return;
+    this.press = undefined;
+    const previous = this.pane;
     const popping = next === 'catalog' || previous === 'group-detail' && next === 'groups' ||
       previous === 'review' && next === 'subscriptions';
     const actor = popping ? previous : next;
-    if (actor !== 'groups' && actor !== 'group-detail' && actor !== 'import') {
-      this.clearPaneTimer();
-      this.setPane(next);
-      return;
-    }
     this.clearPaneTimer();
     const revision = ++this.paneRevision;
     const active = (): boolean => this.mounted && revision === this.paneRevision;
     const finish = (): void => {
-      this.clearPaneTimer();
       if (!active() || !this.paneMoving) return;
       this.paneMoving = false;
+      this.clearPaneTimer();
       this.paneCoverage = 1;
       if (popping) this.setPane(next);
     };
@@ -1511,9 +1375,7 @@ export struct SourceJourneySurface {
   private ids(): string[] { return this.selection.slice(); }
 
   private toggleSelected(id: string): void {
-    const next = new Set(this.selection);
-    if (next.has(id)) next.delete(id); else next.add(id);
-    this.selection = Array.from(next);
+    this.selection = toggleSourceSelection(this.selection, id);
   }
 
   private deleteSources(ids: string[]): void {
@@ -1543,7 +1405,7 @@ export struct SourceJourneySurface {
       if (this.host() !== host) return;
       this.focused = source;
       this.editorDraft = draft;
-      this.setPane('editor');
+      this.transitionTo('editor');
     });
   }
 
@@ -1618,7 +1480,7 @@ export struct SourceJourneySurface {
       this.error = failed.join('；');
       if (reviews.length === 0) return;
       this.reviews = reviews;
-      this.setPane('review');
+      this.transitionTo('review');
     });
   }
 
@@ -1738,9 +1600,21 @@ export struct SourceJourneySurface {
                 symbol: readerUiSymbol('closeCircle'), iconSize: 14,
                 iconColor: readerAppColor('TOK_MUTED', this.scheme),
               });
-            }.width(30).height(30).borderRadius(15).padding(0).backgroundColor(Color.Transparent)
+            }.width(30).height(30).padding(0)
+              .responseRegion(readerUnionTouchRegion(30, 30))
+              .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 15, 15,
+                this.inputEnabled, this.press?.key === 'clear', false))
+              .scale(readerPressScale(this.press?.key === 'clear', this.reduceMotion))
+              .opacity(readerPressOpacity(this.press?.key === 'clear', this.reduceMotion))
+              .animation(readerPressAnimation(this.reduceMotion))
+              .onTouch((event: TouchEvent): void => {
+                this.press = readerPressTarget(event, this.press, 'clear', this.current() && !this.paneMoving);
+              })
               .accessibilityText('清除搜索')
-              .onClick((): void => { this.query = ''; this.projectRows(); this.resetCatalogScroll(); });
+              .onClick((): void => {
+                if (!this.current() || this.paneMoving) return;
+                this.query = ''; this.projectRows(); this.resetCatalogScroll();
+              });
           }
         }.width('100%').height(40).padding({ left: 12, right: 8 }).borderRadius(20)
           .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
@@ -1748,17 +1622,25 @@ export struct SourceJourneySurface {
           .alignItems(VerticalAlign.Center);
         Row({ space: 6 }) {
           ForEach([0, 1, 2, 3], (statusIdx: number): void => {
-            Button({ type: ButtonType.Normal, stateEffect: false }) {
+            Button({ type: ButtonType.Capsule, stateEffect: false }) {
               Text(this.statusChipLabel(statusIdx))
                 .fontSize(12).lineHeight('16fp').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
                 .fontWeight(this.statusIndex === statusIdx ? FontWeight.Medium : FontWeight.Normal)
                 .fontColor(readerAppColor(this.statusIndex === statusIdx ? 'TOK_ON_PRIMARY' : 'TOK_INK', this.scheme));
             }
               .id(this.statusChipId(statusIdx))
-              .height(28).padding({ left: 12, right: 12 }).borderRadius(999)
-              .responseRegion({ x: 0, y: -8, width: '100%', height: 44 })
-              .backgroundColor(readerAppColor(this.statusIndex === statusIdx ? 'TOK_PRIMARY_DARK' : 'TOK_SURFACE_FIELD', this.scheme))
+              .height(28).constraintSize({ minWidth: 44 }).padding({ left: 12, right: 12 })
+              .responseRegion(readerUnionTouchRegion('100%', 28))
               .border({ width: this.statusIndex === statusIdx ? 0 : TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
+              .attributeModifier(new ReaderPressFeedback(readerAppColor(this.statusIndex === statusIdx ?
+                'TOK_PRIMARY_DARK' : 'TOK_SURFACE_FIELD', this.scheme), this.scheme, 'native', undefined,
+                !this.busy, this.press?.key === this.statusChipId(statusIdx), false))
+              .scale(readerPressScale(this.press?.key === this.statusChipId(statusIdx), this.reduceMotion))
+              .opacity(readerPressOpacity(this.press?.key === this.statusChipId(statusIdx), this.reduceMotion))
+              .animation(readerPressAnimation(this.reduceMotion))
+              .onTouch((event: TouchEvent): void => {
+                this.press = readerPressTarget(event, this.press, this.statusChipId(statusIdx), this.acceptsAction());
+              })
               .accessibilitySelected(this.statusIndex === statusIdx)
               .onClick((): void => {
                 if (!this.acceptsAction()) return;
@@ -1766,8 +1648,8 @@ export struct SourceJourneySurface {
                 this.projectRows();
                 this.resetCatalogScroll();
               });
-          }, (statusIdx: number): string => `${statusIdx}:${this.statusIndex}:${this.scheme}`);
-        }.width('100%');
+          }, (statusIdx: number): string => this.statusChipId(statusIdx));
+        }.width('100%').height(44).alignItems(VerticalAlign.Center);
         Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
           ReaderInlineSelect({
             value: ['全部类型', '小说', '漫画'][this.typeIndex] ?? '全部类型',
@@ -1822,8 +1704,7 @@ export struct SourceJourneySurface {
                 selected: this.selection.includes(source.sourceId),
                 busy: this.busy,
                 blocked: this.snapshot().original?.blocked === true,
-                pane: this.pane,
-                group: this.group,
+                reduceMotion: this.reduceMotion,
                 focusPrefix: this.focus,
                 pressEnabled: this.current() && !this.busy,
                 scrollCancelSeq: this.scrollCancelSeq,
@@ -1852,7 +1733,6 @@ export struct SourceJourneySurface {
             this.pane,
             this.batch,
             this.group,
-            this.selection.includes(source.sourceId),
             this.busy,
             this.scheme,
             this.focus,
@@ -2086,7 +1966,8 @@ export struct SourceJourneySurface {
       }.width('100%');
     }.id('reader-source-group-panel').width('100%').padding(10).borderRadius(12)
       .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
-      .customProperty(READER_LAYOUT_SURFACE_HINT, this.groupPanelLayoutHint());
+      .customProperty(READER_LAYOUT_SURFACE_HINT, this.groupPanelLayoutHint())
+      .transition(sourceDropdownTransition(this.reduceMotion));
   }
 
   @Builder
@@ -2112,6 +1993,7 @@ export struct SourceJourneySurface {
           });
         } else if (this.pane === 'import') {
           SourceImportPane({
+            reduceMotion: this.reduceMotion, scrollCancelSeq: this.scrollCancelSeq,
             scheme: this.scheme,
             busy: this.busy,
             catalog: this.snapshot().catalog,
@@ -2141,6 +2023,7 @@ export struct SourceJourneySurface {
           });
         } else if (this.pane === 'review' && this.reviews.length > 0) {
           SourceSubscriptionReviewPane({
+            reduceMotion: this.reduceMotion, scrollCancelSeq: this.scrollCancelSeq,
             scheme: this.scheme,
             busy: this.busy,
             identity: this.identity,
@@ -2150,8 +2033,8 @@ export struct SourceJourneySurface {
             acceptsAction: (): boolean => this.acceptsAction(),
             runTask: (action: (host: SourceOrchestrator) => Promise<void>): Promise<void> => this.run(action),
             onUpdateReviews: (next: SourceSubscriptionReview[]): void => {
-              this.reviews = next;
-              if (next.length === 0) this.setPane('subscriptions');
+              if (next.length === 0) this.transitionTo('subscriptions');
+              else this.reviews = next;
             },
           });
         } else if (this.pane === 'editor' && this.focused !== undefined) {
@@ -2164,7 +2047,7 @@ export struct SourceJourneySurface {
             onSave: (sourceId: string, draft: string): void => {
               void this.run(async (host): Promise<void> => {
                 if (await host.saveEditor(this.identity, sourceId, draft) && this.host() === host) {
-                  this.setPane('catalog');
+                  this.transitionTo('catalog');
                 }
               });
             },
@@ -2173,6 +2056,7 @@ export struct SourceJourneySurface {
       }.width('100%').padding({ bottom: 16 });
     }.id(this.pane === 'groups' ? 'reader-source-v9-groups' : this.pane === 'import' ? 'reader-source-v9-import' : undefined)
       .align(Alignment.TopStart).width('100%').layoutWeight(1)
+      .onScrollStart((): void => { this.scrollCancelSeq += 1; })
       .onDidScroll((): void => this.updateTopFade(this.detailScroller));
   }
 
@@ -2226,6 +2110,7 @@ export struct SourceJourneySurface {
       reduceMotion: this.reduceMotion,
       inputEnabled: this.current() && !this.busy,
       errorMessage: this.error,
+      canCancel: (): boolean => this.current() && this.login !== undefined,
       onCancel: (): void => this.closeLogin(),
       onValueChange: (name: string, value: string): void => {
         const snapshot = this.login, host = this.host();
@@ -2285,7 +2170,7 @@ export struct SourceJourneySurface {
   build() {
     Stack({ alignContent: Alignment.Center }) {
       SourceJourneyPageChrome({
-        scheme: this.scheme, title: this.title(), showBack: !this.embeddedWide || this.pane !== 'catalog',
+        scheme: this.scheme, reduceMotion: this.reduceMotion, title: this.title(), showBack: !this.embeddedWide || this.pane !== 'catalog',
         expandedLayout: this.expandedLayout, nativeTitle: this.nativeSecondaryTitle(), secondaryChrome: this.secondaryChrome,
         topSafeInset: this.headerTopSafeInset, bottomSafeInset: readerInteractiveSafeBottom(ReaderWindowCoordinator.metrics()),
         menuId: this.pane === 'catalog' ? `${this.focus}:tools:header` : '',
@@ -2313,6 +2198,8 @@ export struct SourceJourneySurface {
       if (this.pendingDeleteIds.length > 0) {
         ReaderDialogHost({
           transitionSubject: 'source-delete',
+          scrimTransition: readerDialogScrimTransition(this.reduceMotion),
+          cardTransition: readerDialogCardTransition(this.reduceMotion),
           overlayChromeToken: `source-delete:${this.identity}`,
           overlayChromeOwner: 'source-journey',
           onDismiss: (): void => this.closeDeleteConfirm(),
@@ -2323,6 +2210,8 @@ export struct SourceJourneySurface {
       }
       if (this.checkIds.length > 0) {
         ReaderDialogHost({ transitionSubject: 'source-check', dismissible: !this.checkBusy,
+          scrimTransition: readerDialogScrimTransition(this.reduceMotion),
+          cardTransition: readerDialogCardTransition(this.reduceMotion),
           overlayChromeToken: `source-check:${this.identity}`, overlayChromeOwner: 'source-journey',
           onDismiss: (): void => { if (!this.checkBusy) this.closeCheck(); },
           content: (width: number, height: number): void => {
@@ -2333,6 +2222,8 @@ export struct SourceJourneySurface {
         ReaderDialogHost({
           transitionSubject: 'source-login',
           dismissible: !this.busy,
+          scrimTransition: readerDialogScrimTransition(this.reduceMotion),
+          cardTransition: readerDialogCardTransition(this.reduceMotion),
           overlayChromeToken: `source-login:${this.identity}`,
           overlayChromeOwner: 'source-journey',
           onDismiss: (): void => this.closeLogin(),
@@ -2459,16 +2350,25 @@ struct SourceLoginOverlay {
   onValueChange: (name: string, value: string) => void = (_name: string, _value: string): void => {};
   onSubmit: (action?: string, hasCountdown?: boolean) => void = (_action?: string, _hasCountdown?: boolean): void => {};
   onCancel: () => void = (): void => {};
+  canCancel: () => boolean = (): boolean => false;
+  @State private cancelPressed: boolean = false;
+  private readonly cancelPress = new ReaderDelayedRowPress((key: string): void => {
+    readerAnimatePress(this.getUIContext(), this.reduceMotion, (): void => { this.cancelPressed = key.length > 0; });
+  });
   @State private countdowns: Record<string, number> = {};
   private countdownTimers: Map<string, number> = new Map<string, number>();
   private lastGeneration: number = -1;
 
   aboutToAppear(): void { this.lastGeneration = this.state.generation; }
-  aboutToDisappear(): void { this.clearCountdowns(); }
+  aboutToDisappear(): void {
+    this.cancelPress.cancel();
+    this.clearCountdowns();
+  }
 
   private onStateChanged(): void {
     if (this.state.generation !== this.lastGeneration) {
       this.lastGeneration = this.state.generation;
+      this.cancelPress.cancel();
       this.clearCountdowns();
     }
   }
@@ -2520,8 +2420,14 @@ struct SourceLoginOverlay {
       Row() {
         Text('登录书源').fontSize(18).fontColor(readerAppColor('TOK_INK', this.appThemeScheme)).layoutWeight(1);
         Button('取消', { type: ButtonType.Normal, stateEffect: false })
+          .constraintSize({ minWidth: 44, minHeight: 44 })
           .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
-          .onClick((): void => this.onCancel());
+          .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 12, 12,
+            this.canCancel(), this.cancelPressed, false))
+          .scale(readerPressScale(this.cancelPressed, this.reduceMotion))
+          .opacity(readerPressOpacity(this.cancelPressed, this.reduceMotion))
+          .onTouch((event: TouchEvent): void => { this.cancelPress.observe(event, 'cancel', this.canCancel()); })
+          .onClick((): void => { if (this.canCancel()) this.onCancel(); });
       }.width('100%').margin({ bottom: 14 });
       if (this.errorMessage.trim().length > 0) {
         Text(this.errorMessage).fontSize(13).fontColor(readerAppColor('TOK_DANGER', this.appThemeScheme))

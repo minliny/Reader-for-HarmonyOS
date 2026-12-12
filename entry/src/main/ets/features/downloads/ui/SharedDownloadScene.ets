@@ -2,6 +2,7 @@ import { LengthMetrics } from '@kit.ArkUI';
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';
 import type { ReaderSecondaryAction, ReaderSecondaryChrome } from '../../../ui/chrome/ReaderSecondaryChrome';
 import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
+import { readerMotionAnimateParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
@@ -30,7 +31,7 @@ import {
   type SharedDownloadReadingControl, type SharedDownloadReadingFocus, type SharedDownloadScrollSnapshot,
   type SharedDownloadViewState,
 } from '../presentation/SharedDownloadUiContract';
-import { SharedDownloadBookRow } from './SharedDownloadBookRow';
+import { canSelectDownloadBook, SharedDownloadBookRow } from './SharedDownloadBookRow';
 import { SharedDownloadChapterRow } from './SharedDownloadChapterRow';
 import { SharedDownloadActionButton, SharedDownloadSheetContent } from './SharedDownloadSheetContent';
 import { ReaderSearchField } from '../../../ui/controls/ReaderSearchField';
@@ -69,10 +70,12 @@ export struct SharedDownloadScene {
   @State private rangeFirst: string = '';
   @State private rangeLast: string = '';
   @State private sortTitle: boolean = false;
-  @State @Watch('onListInputsChanged') private selecting: boolean = false;
-  @State @Watch('onListInputsChanged') private selectedBooks: string[] = [];
+  // Selection only updates the mounted row's Props. Reloading or re-keying it would cancel its release feedback.
+  @State private selecting: boolean = false;
+  @State private selectedBooks: string[] = [];
   @State private bookCount: number = 0;
   @State private chapterCount: number = 0;
+  @State private scrollCancelSeq: number = 0;
   private identity: string = '';
   private deleteIdentity: string = '';
   private mounted: boolean = false;
@@ -202,7 +205,7 @@ export struct SharedDownloadScene {
     const detailKey = this.view.detailKey;
     const ui = this.getUIContext();
     ui.postFrameCallback(new ReaderPostLayoutFrame(ui, (): void => {
-      if (!this.current() || this.scrollRestoreRequest !== request || this.identity !== identity ||
+      if (!this.mounted || !this.current() || this.scrollRestoreRequest !== request || this.identity !== identity ||
         this.view.detailKey !== detailKey) return;
       const delta = downloadScrollRestoreDelta(snapshot, this.scroll.currentOffset()?.yOffset, this.startInset,
         this.scrollLayoutKey(), detailKey.length === 0 ? this.bookCount : this.chapterCount);
@@ -221,19 +224,33 @@ export struct SharedDownloadScene {
     if (next.detailKey.length === 0) this.restoreScroll(SHARED_DOWNLOAD_SCROLL_TOP);
   }
 
+  private showDetail(detailKey: string): void {
+    this.saveView();
+    // Only branch replacement supplies an animation clock. The page, its input
+    // surface and the Scroller stay mounted while ListItem transitions run.
+    const change = (): void => {
+      this.assignView({ detailKey, chapterScroll: SHARED_DOWNLOAD_SCROLL_TOP });
+      this.reloadRows();
+    };
+    const motion = detailKey.length > 0 ? 'app.navigation.push' : 'app.navigation.pop';
+    try {
+      this.getUIContext().animateTo(readerMotionAnimateParam(motion, this.reduceMotion), change);
+    } catch (_) {
+      if (this.view.detailKey !== detailKey) change();
+    }
+    this.presentation.updateView(this.identity, this.view);
+    this.restoreScroll(detailKey.length > 0 ? SHARED_DOWNLOAD_SCROLL_TOP : this.view.listScroll);
+  }
+
   private openBook(book: DownloadBookView): void {
     if (!this.current()) return;
     if (this.selecting) {
-      if (book.book.sourceId === 'local' || book.kind === 'audio' || book.book.contentKind === 'audio') return;
+      if (!canSelectDownloadBook(book)) return;
       this.selectedBooks = this.selectedBooks.includes(book.key) ? this.selectedBooks.filter(key => key !== book.key) :
         this.selectedBooks.concat(book.key);
       return;
     }
-    this.saveView();
-    const next = this.assignView({ detailKey: book.key, chapterScroll: SHARED_DOWNLOAD_SCROLL_TOP });
-    this.presentation.updateView(this.identity, next);
-    this.reloadRows();
-    this.restoreScroll(SHARED_DOWNLOAD_SCROLL_TOP);
+    this.showDetail(book.key);
     if (!book.ready) void this.presentation.refreshBook(this.identity, book.book);
   }
 
@@ -242,11 +259,7 @@ export struct SharedDownloadScene {
     if (this.sheet !== '') { this.sheet = ''; return true; }
     if (this.selecting) { this.resetSelectionState(); return true; }
     if (this.view.detailKey.length === 0) return false;
-    this.saveView();
-    const next = this.assignView({ detailKey: '', chapterScroll: SHARED_DOWNLOAD_SCROLL_TOP });
-    this.presentation.updateView(this.identity, next);
-    this.reloadRows();
-    this.restoreScroll(next.listScroll);
+    this.showDetail('');
     return true;
   }
 
@@ -299,7 +312,7 @@ export struct SharedDownloadScene {
     const keys: string[] = [];
     for (let index = 0; index < this.books.totalCount(); index++) {
       const row = this.books.getData(index);
-      if (row.book.sourceId !== 'local' && row.kind !== 'audio' && row.book.contentKind !== 'audio') {
+      if (canSelectDownloadBook(row)) {
         keys.push(row.key);
       }
     }
@@ -359,6 +372,9 @@ export struct SharedDownloadScene {
     return Math.min(460, width > 0 ? width : 390);
   }
 
+  private booksCurrent(): boolean { return this.current() && this.view.detailKey.length === 0; }
+  private chaptersCurrent(): boolean { return this.current() && this.view.detailKey.length > 0; }
+
   @Builder
   listItems() {
     if (this.view.detailKey.length === 0) {
@@ -370,54 +386,59 @@ export struct SharedDownloadScene {
             mode: 'live',
             text: this.view.query,
             colorScheme: this.scheme,
-            editingCurrent: (): boolean => this.current(),
+            editingCurrent: (): boolean => this.booksCurrent(),
             placeholder: '搜索下载书籍',
             accessibilityLabel: '按书名、作者或书源筛选下载书籍',
             clearAccessibilityLabel: '清除搜索',
-            onTextChange: (query: string): void => this.updateListFilter({ query }),
-            onClear: (): void => this.updateListFilter({ query: '' }),
+            onTextChange: (query: string): void => { if (this.booksCurrent()) this.updateListFilter({ query }); },
+            onClear: (): void => { if (this.booksCurrent()) this.updateListFilter({ query: '' }); },
           });
-          Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
+          Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(10) } }) {
             SharedDownloadActionButton({ label: '筛选', controlId: 'reader-download:filter',
-              isCurrent: (): boolean => this.current(), onAction: (): void => { this.sheet = 'filter'; } });
+              scrollCancelSeq: this.scrollCancelSeq,
+              isCurrent: (): boolean => this.booksCurrent(), onAction: (): void => { this.sheet = 'filter'; } });
             SharedDownloadActionButton({ label: this.sortTitle ? '按书名' : '最近阅读', controlId: 'reader-download:sort',
-              isCurrent: (): boolean => this.current(), onAction: (): void => {
+              scrollCancelSeq: this.scrollCancelSeq,
+              isCurrent: (): boolean => this.booksCurrent(), onAction: (): void => {
                 this.sortTitle = !this.sortTitle;
                 this.updateListFilter({});
               } });
             SharedDownloadActionButton({ label: '存储管理', controlId: 'reader-download:storage',
-              isCurrent: (): boolean => this.current(), onAction: (): void => {
+              scrollCancelSeq: this.scrollCancelSeq,
+              isCurrent: (): boolean => this.booksCurrent(), onAction: (): void => {
                 this.sheet = 'storage'; void this.presentation.refreshStorage(this.identity);
               } });
           }.width('100%');
         }.padding({ bottom: 8 });
-      }
+      }.transition(TransitionEffect.OPACITY);
       if (this.paint.loading && this.paint.rows.length === 0) {
-        ListItem() { ReaderPageState({ variant: 'inline', loading: true, title: '正在读取下载' }); }
+        ListItem() {
+          ReaderPageState({ variant: 'inline', loading: true, title: '正在读取下载' });
+        }.transition(TransitionEffect.OPACITY);
       } else if (this.bookCount === 0) {
         ListItem() {
           ReaderPageState({ variant: 'inline', title: this.paint.error || '暂无符合条件的书籍',
             actionLabel: '刷新', actionFocusId: 'reader-download:refresh',
-            onAction: (_generation: number): void => { if (this.current()) void this.presentation.reload(this.identity); },
+            onAction: (_generation: number): void => { if (this.booksCurrent()) void this.presentation.reload(this.identity); },
           });
-        }
+        }.transition(TransitionEffect.OPACITY);
       }
       LazyForEach(this.books, (book: DownloadBookView) => {
         ListItem() {
           SharedDownloadBookRow({
+            scrollCancelSeq: this.scrollCancelSeq, reduceMotion: this.reduceMotion,
             book,
             job: this.job(book),
             selecting: this.selecting,
             selected: this.selectedBooks.includes(book.key),
-            isCurrent: (): boolean => this.current(),
+            isCurrent: (): boolean => this.booksCurrent(),
             onOpen: (): void => this.openBook(book),
             onActions: (): void => this.openBookActions(book),
           });
-        }
+        }.transition(TransitionEffect.OPACITY);
       }, (book: DownloadBookView): string => JSON.stringify([book.key, book.ready, book.error,
         book.book.coverUrl ?? '', book.kind, book.saved(), book.total(),
-        this.job(book)?.revision, this.selecting, this.selectedBooks.includes(book.key),
-        this.covered, this.active]));
+        this.job(book)?.revision, this.covered, this.active]));
     } else {
       ListItem() {
         Row({ space: 12 }) {
@@ -431,7 +452,8 @@ export struct SharedDownloadScene {
           }.layoutWeight(1).alignItems(HorizontalAlign.Start);
           if (this.detail()?.book.sourceId !== 'local') {
             SharedDownloadActionButton({ label: '选择区间', controlId: 'reader-download:range',
-              isCurrent: (): boolean => this.current(), onAction: (): void => {
+              scrollCancelSeq: this.scrollCancelSeq,
+              isCurrent: (): boolean => this.chaptersCurrent(), onAction: (): void => {
                 this.targetBook = this.view.detailKey; this.rangeFirst = '1';
                 this.rangeLast = String(this.detail()?.chapters.length ?? 0); this.sheet = 'range';
               } });
@@ -440,27 +462,28 @@ export struct SharedDownloadScene {
           .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
           .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
           .margin({ top: 4, bottom: 10 });
-      }
+      }.transition(TransitionEffect.OPACITY);
       if (this.chapterCount === 0) {
         ListItem() {
           ReaderPageState({ variant: 'inline', title: this.detail()?.error || '暂无可显示的章节',
             actionLabel: '刷新', actionFocusId: 'reader-download:chapter-refresh',
             onAction: (_generation: number): void => {
               const book = this.detail();
-              if (book !== undefined && this.current()) void this.presentation.refreshBook(this.identity, book.book);
+              if (book !== undefined && this.chaptersCurrent()) void this.presentation.refreshBook(this.identity, book.book);
             },
           });
-        }
+        }.transition(TransitionEffect.OPACITY);
       }
       LazyForEach(this.chapters, (chapter: DownloadChapter) => {
         ListItem() {
           SharedDownloadChapterRow({
+            scrollCancelSeq: this.scrollCancelSeq, reduceMotion: this.reduceMotion,
             chapter,
             sourceId: this.detail()?.book.sourceId ?? '',
             titleControlId: this.readingId(this.view.detailKey, chapter.index, chapter.chapterId, 'title'),
             actionControlId: this.readingId(this.view.detailKey, chapter.index, chapter.chapterId, 'action'),
             menuControlId: 'reader-download:chapter-menu:' + this.chapterKey(this.view.detailKey, chapter.index),
-            isCurrent: (): boolean => this.current(),
+            isCurrent: (): boolean => this.chaptersCurrent(),
             onRead: (control: SharedDownloadReadingControl): void => {
               const book = this.detail();
               if (book !== undefined) this.openReading(book, chapter, control);
@@ -470,7 +493,7 @@ export struct SharedDownloadScene {
               if (book !== undefined) this.chapterAction(book, chapter);
             },
           });
-        }
+        }.transition(TransitionEffect.OPACITY);
       }, (chapter: DownloadChapter): string => JSON.stringify([this.view.detailKey, chapter.index, chapter.chapterId,
         chapter.title, chapter.state, chapter.saved, chapter.readable(), chapter.navigable,
         this.detail()?.book.sourceId ?? '', this.covered, this.active]));
@@ -567,17 +590,17 @@ export struct SharedDownloadScene {
     if (this.view.detailKey.length === 0) {
       if (this.selecting) {
         Row({ space: 8 }) {
-          SharedDownloadActionButton({ label: this.allVisibleSelected() ? '取消全选' : '全选',
+          SharedDownloadActionButton({ fixed: true, label: this.allVisibleSelected() ? '取消全选' : '全选',
             controlId: 'reader-download:select-all', selected: this.allVisibleSelected(),
             actionEnabled: this.visibleSelectableBookKeys().length > 0,
             isCurrent: (): boolean => this.current(), onAction: (): void => this.toggleSelectAllBooks() });
-          SharedDownloadActionButton({ label: '取消', controlId: 'reader-download:manage-cancel',
+          SharedDownloadActionButton({ fixed: true, label: '取消', controlId: 'reader-download:manage-cancel',
             isCurrent: (): boolean => this.current(), onAction: (): void => {
               this.resetSelectionState();
             } });
         }
       } else {
-        SharedDownloadActionButton({ label: '管理', controlId: 'reader-download:manage',
+        SharedDownloadActionButton({ fixed: true, label: '管理', controlId: 'reader-download:manage',
           isCurrent: (): boolean => this.current(), onAction: (): void => this.startSelection() });
       }
     }
@@ -616,14 +639,14 @@ export struct SharedDownloadScene {
         .fontFeature('"tnum" 1').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         .fontColor(readerAppColor('app.text.heading', this.scheme)).layoutWeight(1);
       if (this.actionCapabilities().canPause) {
-        SharedDownloadActionButton({ label: '暂停', controlId: 'reader-download:dock-pause',
+        SharedDownloadActionButton({ fixed: true, label: '暂停', controlId: 'reader-download:dock-pause',
           isCurrent: (): boolean => this.current(), onAction: (): void => this.perform('pause') });
       } else if (this.actionCapabilities().canResume || this.actionCapabilities().canDownload) {
-        SharedDownloadActionButton({ label: '继续', controlId: 'reader-download:dock-resume', selected: true,
+        SharedDownloadActionButton({ fixed: true, label: '继续', controlId: 'reader-download:dock-resume', selected: true,
           isCurrent: (): boolean => this.current(),
           onAction: (): void => this.perform(this.actionCapabilities().canResume ? 'resume' : 'download') });
       }
-      SharedDownloadActionButton({ label: '操作', controlId: 'reader-download:manage',
+      SharedDownloadActionButton({ fixed: true, label: '操作', controlId: 'reader-download:dock-actions',
         selected: this.selectedBooks.length > 0, actionEnabled: this.selectedBooks.length > 0,
         isCurrent: (): boolean => this.current(), onAction: (): void => {
           if (this.selectedBooks.length > 0) {
@@ -645,7 +668,9 @@ export struct SharedDownloadScene {
         paddingRight: 16,
         dockElevated: true,
         content: (): void => { this.selectionDockContent(); },
-      });
+      }).transition(TransitionEffect.asymmetric(
+        TransitionEffect.OPACITY.animation(readerMotionAnimateParam('app.sheet.open', this.reduceMotion)),
+        TransitionEffect.OPACITY.animation(readerMotionAnimateParam('app.sheet.close', this.reduceMotion))));
     }
   }
 
@@ -683,6 +708,7 @@ export struct SharedDownloadScene {
           this.startInset = startInset;
           this.contentWidth = contentWidth;
         },
+        onNativeListScrollStart: (): void => { this.scrollCancelSeq += 1; },
         onNativeListUserScroll: (): void => { this.scrollRestoreRequest += 1; },
         editingHost: this.editingHost,
         floatingHeader: true, embeddedWide: this.embeddedWide, headerTopSafeInset: this.headerTopSafeInset,
