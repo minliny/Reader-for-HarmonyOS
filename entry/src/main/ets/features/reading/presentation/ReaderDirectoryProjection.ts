@@ -1,3 +1,4 @@
+import type { ReaderDirectoryNavigationNode } from '../../../common/reading/ReaderDirectoryNavigationTypes';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReadingEntryNavigation, ReadingEntryNavigationItem } from '../application/ReadingEntrySnapshot';
 import {
@@ -7,6 +8,20 @@ import {
   SEARCH_SHEET_CLEAR_SLOT,
   SEARCH_SHEET_FIELD_HEIGHT,
 } from '../../../ui/foundation/ReaderSearchControlGeometry';
+
+/** Expansion updates paint on the retained row. A different role or content
+ * rebuilds it, so a previous target cannot inherit another node's actions. */
+export function readerDirectoryNavigationRowKey(manga: boolean, key: string, node?: ReaderDirectoryNavigationNode): string {
+  return `reader-navigation:${JSON.stringify([manga, key, node?.kind, node?.hasChildren])}`;
+}
+
+export function readerDirectoryNodeNeedsRebuild(prev: ReaderDirectoryNavigationNode, next: ReaderDirectoryNavigationNode): boolean {
+  return prev.nodeId !== next.nodeId || prev.title !== next.title || prev.displayTitle !== next.displayTitle ||
+    prev.isVip !== next.isVip || prev.isPay !== next.isPay || prev.contextTitle !== next.contextTitle ||
+    prev.parentTitle !== next.parentTitle || prev.readableDescendantCount !== next.readableDescendantCount ||
+    prev.depth !== next.depth || prev.kind !== next.kind || prev.hasChildren !== next.hasChildren ||
+    prev.chapterIndex !== next.chapterIndex;
+}
 
 export interface ReaderDirectoryProjectionBookmark {
   time: number;

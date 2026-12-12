@@ -1,3 +1,7 @@
+import { readerMotionAnimateParam } from '../../../ui/foundation/ReaderMotionPolicy';
+import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
+import { readerPressOpacity, readerPressScale, readerAnimatePress, ReaderDelayedRowPress }
+  from '../../../ui/foundation/ReaderPressMotion';
 import hilog from '@ohos.hilog';
 import type { ReaderPageTurnStyle } from '../../../common/reading/ReaderSettingsState';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
@@ -77,6 +81,10 @@ export struct ReaderControlAutoPageContent {
   onTimerChange: (minutes: number, seconds: number) => void = (_minutes: number, _seconds: number): void => {};
   onSpeedChange: (seconds: number, onDeclined?: () => void) => void = (_seconds: number, onDeclined?: () => void): void => { onDeclined?.(); };
   onFollowHighlightChange: (enabled: boolean) => void = (_enabled: boolean): void => {};
+  @State private pressedKey: string = '';
+  private readonly rowPress = new ReaderDelayedRowPress((key: string): void => {
+    readerAnimatePress(this.getUIContext(), this.reducedMotion, (): void => { this.pressedKey = key; });
+  });
   @State private detailsOpen: boolean = false;
   @State private previewSpeed: number = -1;
   @State private pendingSpeed: number = -1;
@@ -106,6 +114,7 @@ export struct ReaderControlAutoPageContent {
   }
 
   aboutToDisappear(): void {
+    this.rowPress.cancel();
     this.mounted = false;
     this.mounting++;
     this.acceptSpeed();
@@ -294,11 +303,17 @@ export struct ReaderControlAutoPageContent {
     Scroll() {
       Column({ space: 10 }) {
         if (!this.moreSheetMode) {
-          Button('返回自动翻页')
+          Button('返回自动翻页', { type: ButtonType.Normal, stateEffect: false })
             .height(34).padding({ left: 12, right: 12 }).borderRadius(17)
             .fontColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme))
-            .backgroundColor(readerAppColor('TOK_READ_ACTIVE_SOFT', this.appScheme))
-            .onClick((): void => { this.detailsOpen = false; });
+            .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_READ_ACTIVE_SOFT', this.appScheme),
+              this.appScheme, 17, 17, this.actionable(), this.pressedKey === 'back', false))
+            .scale(readerPressScale(this.pressedKey === 'back', this.reducedMotion))
+            .opacity(readerPressOpacity(this.pressedKey === 'back', this.reducedMotion))
+            .onTouch((event: TouchEvent): void => { this.rowPress.observe(event, 'back', this.actionable()); })
+            .responseRegion({ x: 0, y: -5, width: '100%', height: 44 })
+            .enabled(this.actionable())
+            .onClick((): void => { if (this.actionable()) this.detailsOpen = false; });
         }
         Column({ space: 8 }) {
           Row({ space: 8 }) {
@@ -362,6 +377,8 @@ export struct ReaderControlAutoPageContent {
       .width('100%')
       .height(this.moreSheetMode ? undefined : this.availableHeight)
       .constraintSize(this.moreSheetMode ? { maxHeight: Math.max(240, this.availableHeight) } : undefined)
+      .onScrollStart((): void => this.rowPress.cancel())
+      .transition(TransitionEffect.OPACITY.animation(readerMotionAnimateParam('reader.module.layer', this.reducedMotion)))
       .scrollBar(BarState.Auto);
   }
 
@@ -369,7 +386,12 @@ export struct ReaderControlAutoPageContent {
     if (this.moreSheetMode || this.detailsOpen) {
       this.Details();
     } else if (this.sourceOnly === 'none') {
-      this.Playback(false);
+      if (this.fixedIsland) {
+        this.Playback(false);
+      } else {
+        Stack() { this.Playback(false); }
+          .transition(TransitionEffect.OPACITY.animation(readerMotionAnimateParam('reader.module.layer', this.reducedMotion)));
+      }
     } else {
       this.Playback(true);
     }

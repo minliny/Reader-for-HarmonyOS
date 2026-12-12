@@ -1,3 +1,7 @@
+import { readerMotionAnimateParam } from '../../../ui/foundation/ReaderMotionPolicy';
+import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
+import { readerPressOpacity, readerPressScale, readerPressAnimation, readerPressTarget, ReaderPressTarget }
+  from '../../../ui/foundation/ReaderPressMotion';
 import { LengthMetrics } from '@kit.ArkUI';
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
@@ -121,6 +125,8 @@ export struct ReaderControlReplaceContent {
   onImport: () => Promise<void> = async (): Promise<void> => {};
   onExport: () => Promise<void> = async (): Promise<void> => {};
   onTemporaryLayerChange: (active: boolean) => void = (_active: boolean): void => {};
+  @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
+  @State private pressTarget: ReaderPressTarget | undefined = undefined;
   @State private layer: string = '';
   @State private draft: ReaderControlReplaceDraft = createReaderControlReplaceDraft();
   @State private orderDraftText: string = '0';
@@ -139,6 +145,7 @@ export struct ReaderControlReplaceContent {
   }
 
   aboutToDisappear(): void {
+    this.pressTarget = undefined;
     this.mounted = false;
     this.dismissTemporaryLayer();
   }
@@ -210,29 +217,44 @@ export struct ReaderControlReplaceContent {
             iconColor: readerAppColor('TOK_READ_INK', this.appThemeScheme),
           });
         }
-          .width(36).height(36).padding(0).borderRadius(18)
+          .width(36).height(36).margin(4).padding(0)
           .responseRegion({ x: -4, y: -4, width: 44, height: 44 })
-          .backgroundColor(readerAppColor('TOK_READ_STRIP', this.appThemeScheme))
           .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appThemeScheme) })
+          .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_READ_STRIP', this.appThemeScheme),
+            this.appThemeScheme, 18, 18, this.fullInput() || this.quickInput(), this.pressTarget?.key === 'back', false))
+          .scale(readerPressScale(this.pressTarget?.key === 'back', this.reduceMotion))
+          .opacity(readerPressOpacity(this.pressTarget?.key === 'back', this.reduceMotion))
+          .animation(readerPressAnimation(this.reduceMotion))
+          .onTouch((event: TouchEvent): void => { this.pressTarget = readerPressTarget(event, this.pressTarget, 'back', this.fullInput() || this.quickInput()); })
           .accessibilityText('返回')
           .onClick((): void => { if (this.fullInput() || this.quickInput()) this.onBack(); });
 
         Row({ space: 4 }) {
-          Button('规则列表')
+          Button('规则列表', { type: ButtonType.Normal, stateEffect: false })
             .layoutWeight(1).height(30).padding(0).borderRadius(8)
             .fontFamily(this.layer !== 'preview' ? READER_FONT_NOTO_SANS_SC_UI_BOLD : READER_FONT_NOTO_SANS_SC_UI_MEDIUM)
             .fontSize(12.5).fontWeight(this.layer !== 'preview' ? FontWeight.Bold : FontWeight.Medium)
             .fontColor(readerAppColor(this.layer !== 'preview' ? 'TOK_READ_PRIMARY' : 'TOK_READ_MUTED', this.appThemeScheme))
-            .backgroundColor(readerAppColor(this.layer !== 'preview' ? 'TOK_READ_ELEVATED' : 'app.surface.transparent', this.appThemeScheme))
+            .attributeModifier(new ReaderPressFeedback(readerAppColor(this.layer !== 'preview' ? 'TOK_READ_ELEVATED' : 'app.surface.transparent', this.appThemeScheme),
+              this.appThemeScheme, 8, 8, this.fullInput() || this.quickInput(), this.pressTarget?.key === 'list', false))
+            .scale(readerPressScale(this.pressTarget?.key === 'list', this.reduceMotion))
+            .opacity(readerPressOpacity(this.pressTarget?.key === 'list', this.reduceMotion))
+            .animation(readerPressAnimation(this.reduceMotion))
+            .onTouch((event: TouchEvent): void => { this.pressTarget = readerPressTarget(event, this.pressTarget, 'list', this.fullInput() || this.quickInput()); })
             .accessibilitySelected(this.layer !== 'preview')
             .responseRegion({ x: 0, y: -7, width: '100%', height: 44 })
             .onClick((): void => { if (this.layer === 'preview') this.dismissTemporaryLayer(); });
-          Button('预览效果')
+          Button('预览效果', { type: ButtonType.Normal, stateEffect: false })
             .layoutWeight(1).height(30).padding(0).borderRadius(8)
             .fontFamily(this.layer === 'preview' ? READER_FONT_NOTO_SANS_SC_UI_BOLD : READER_FONT_NOTO_SANS_SC_UI_MEDIUM)
             .fontSize(12.5).fontWeight(this.layer === 'preview' ? FontWeight.Bold : FontWeight.Medium)
             .fontColor(readerAppColor(this.layer === 'preview' ? 'TOK_READ_PRIMARY' : 'TOK_READ_MUTED', this.appThemeScheme))
-            .backgroundColor(readerAppColor(this.layer === 'preview' ? 'TOK_READ_ELEVATED' : 'app.surface.transparent', this.appThemeScheme))
+            .attributeModifier(new ReaderPressFeedback(readerAppColor(this.layer === 'preview' ? 'TOK_READ_ELEVATED' : 'app.surface.transparent', this.appThemeScheme),
+              this.appThemeScheme, 8, 8, this.readyInput(), this.pressTarget?.key === 'preview', false))
+            .scale(readerPressScale(this.pressTarget?.key === 'preview', this.reduceMotion))
+            .opacity(readerPressOpacity(this.pressTarget?.key === 'preview', this.reduceMotion))
+            .animation(readerPressAnimation(this.reduceMotion))
+            .onTouch((event: TouchEvent): void => { this.pressTarget = readerPressTarget(event, this.pressTarget, 'preview', this.readyInput()); })
             .accessibilitySelected(this.layer === 'preview')
             .responseRegion({ x: 0, y: -7, width: '100%', height: 44 })
             .enabled(this.readyInput())
@@ -250,7 +272,7 @@ export struct ReaderControlReplaceContent {
             onAction: (): void => { if (this.quickInput()) this.onExpand(); },
           });
         }
-      }.width('100%').alignItems(VerticalAlign.Center);
+      }.width('100%').constraintSize({ minHeight: 44 }).alignItems(VerticalAlign.Center);
 
       if (this.fullView()) {
         Flex({
@@ -449,7 +471,7 @@ export struct ReaderControlReplaceContent {
       surfaceHeight: this.availableHeight,
       header: (): void => { this.editorHeader(opening); },
       body: (): void => this.editorScrollBody(opening),
-    });
+    }).transition(TransitionEffect.OPACITY.animation(readerMotionAnimateParam('reader.module.layer', this.reduceMotion)));
   }
 
   @Builder

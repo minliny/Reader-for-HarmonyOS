@@ -2,7 +2,7 @@ import curves from '@ohos.curves';
 import type { UIContext } from '@ohos.arkui.UIContext';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import {
-  readerPressOpacity, readerPressPointer, readerPressScale,
+  readerPressAnimation, readerPressOpacity, readerPressPointer, readerPressScale,
 } from '../../../ui/foundation/ReaderPressMotion';
 import { triggerReaderHaptic } from '../../../ui/controls/ReaderTouchHaptic';
 import { readerFrostedInnerSurfaceColor } from '../../../ui/surfaces/ReaderSurfaceSpecs';
@@ -670,8 +670,11 @@ export function ReaderControlBrightnessRail($$: ReaderQuickHomeProps) {
           .backgroundColor(readerAppColor('TOK_READ_PRIMARY', $$.quick.host.geometry.scheme()));
       }
         .width($$.quick.brightnessTrackVisualWidth())
-        .height($$.quick.brightnessTrackHeight())
         .borderRadius($$.quick.brightnessTrackVisualWidth() / 2)
+        .opacity(readerPressOpacity($$.quick.host.paint().brightnessActive || $$.quick.host.paint().brightnessDragging,
+          $$.quick.host.geometry.reducedMotion()))
+        .animation(readerPressAnimation($$.quick.host.geometry.reducedMotion()))
+        .height($$.quick.brightnessTrackHeight())
         .backgroundColor(readerAppColor('TOK_READ_SLIDER_TRACK', $$.quick.host.geometry.scheme()))
         .clip(true)
         .scale({ x: $$.quick.host.paint().brightnessOverscrollScaleX, y: $$.quick.host.paint().brightnessOverscrollScaleY })

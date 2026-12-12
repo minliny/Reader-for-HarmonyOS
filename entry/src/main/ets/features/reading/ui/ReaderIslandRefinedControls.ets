@@ -1,3 +1,5 @@
+import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
+import { READER_ISLAND_PLAYBACK_TARGET, readerPlaybackStripShowsBadge } from './ReaderControlLayout';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import {
   READER_FONT_NOTO_SANS_SC_UI_BOLD,
@@ -5,7 +7,8 @@ import {
   READER_FONT_NOTO_SANS_SC_UI_REGULAR,
 } from '../../../ui/foundation/ReaderFontFamilies';
 import { ReaderPaperMaterial } from '../../../ui/foundation/ReaderPaperMaterial';
-import { readerPressOpacity, readerPressPointer, readerPressScale } from '../../../ui/foundation/ReaderPressMotion';
+import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
+import { readerAnimatePress, ReaderDelayedRowPress, readerPressAnimation, readerPressOpacity, readerPressPointer, readerPressScale } from '../../../ui/foundation/ReaderPressMotion';
 import { readerMoreSymbol, readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { readerMorePresentation } from '../../../ui/foundation/ReaderUiSymbolCatalog';
@@ -40,6 +43,12 @@ struct ReaderIslandPlaybackControlButton {
 
   private controlSize(): number { return this.kind === 'toggle' ? 42 : this.kind === 'stop' ? 28 : 26; }
 
+  private playColor(token: 'TOK_READ_PLAY_START' | 'TOK_READ_PLAY_END'): ResourceColor {
+    const color = readerAppColor(token, this.scheme);
+    return this.pressed && this.actionEnabled && this.available ?
+      new ReaderPressFeedback(color, this.scheme, 0, 0, true, true, false).pressedSurface() : color;
+  }
+
   private controlOpacity(): number {
     return 1;
   }
@@ -60,15 +69,18 @@ struct ReaderIslandPlaybackControlButton {
           });
         }
       }.width(this.controlSize()).height(this.controlSize()).borderRadius(this.controlSize() / 2)
-        .backgroundColor(this.kind === 'stop' ? readerAppColor('TOK_READ_CLAY_DOT', this.scheme) : Color.Transparent)
-        .linearGradient(this.kind === 'toggle' ? { angle: 155, colors: [[readerAppColor('TOK_READ_PLAY_START', this.scheme), 0],
-          [readerAppColor('TOK_READ_PLAY_END', this.scheme), 1]] } : undefined)
+        .attributeModifier(new ReaderPressFeedback(this.kind === 'stop' ?
+          readerAppColor('TOK_READ_CLAY_DOT', this.scheme) : Color.Transparent, this.scheme,
+          this.controlSize() / 2, this.controlSize() / 2, this.actionEnabled && this.available, this.pressed, false))
+        .linearGradient(this.kind === 'toggle' ? { angle: 155,
+          colors: [[this.playColor('TOK_READ_PLAY_START'), 0], [this.playColor('TOK_READ_PLAY_END'), 1]] } : undefined)
         .border({ width: this.kind === 'toggle' ? 0.5 : 0, color: this.scheme === 'night' ? '#3DFFFFFF' : '#3DFFFDF6' })
         .shadow(this.kind === 'toggle' ? readerSurfaceElevation('popover', this.scheme) : undefined)
         .scale(readerPressScale(this.pressed, this.reduceMotion))
-        .opacity(this.controlOpacity() * readerPressOpacity(this.pressed, this.reduceMotion));
-    }.id(this.controlId).width(this.controlSize()).height(this.controlSize()).padding(0).backgroundColor(Color.Transparent)
-      .responseRegion({ x: (this.controlSize() - 44) / 2, y: (this.controlSize() - 44) / 2, width: 44, height: 44 })
+        .opacity(this.controlOpacity() * readerPressOpacity(this.pressed, this.reduceMotion))
+        .animation(readerPressAnimation(this.reduceMotion));
+    }.id(this.controlId).width(READER_ISLAND_PLAYBACK_TARGET).height(READER_ISLAND_PLAYBACK_TARGET)
+      .padding(0).backgroundColor(Color.Transparent)
       .enabled(this.actionEnabled && this.available).accessibilityText(this.label)
       .accessibilitySelected(this.kind === 'toggle' ? this.playing : false)
       .onTouch(this.onControlTouch)
@@ -82,6 +94,8 @@ struct ReaderIslandPlaybackControlButton {
  */
 @Component
 export struct ReaderIslandC1PlaybackStrip {
+  @StorageProp('readerSystemFontScale') private fontScale: number = 1;
+  @State private stripWidth: number = 0;
   @Prop scheme: string = 'day';
   @Prop frosted: boolean = false;
   @Prop mode: 'autoPage' | 'tts' = 'autoPage';
@@ -111,12 +125,23 @@ export struct ReaderIslandC1PlaybackStrip {
   onStop: () => void = (): void => {};
   onNext: () => void = (): void => {};
 
+  @Prop @Watch('resetPress') scrollable: boolean = false;
   @State private pressedKey: string = '';
+  private readonly rowPress = new ReaderDelayedRowPress((key: string): void => {
+    readerAnimatePress(this.getUIContext(), this.reduceMotion, (): void => { this.pressedKey = key; });
+  });
   private pressedPointer: number = -1;
 
-  aboutToDisappear(): void {
+  aboutToDisappear(): void { this.resetPress(); }
+
+  private resetPress(): void {
+    this.rowPress.cancel();
     this.pressedKey = '';
     this.pressedPointer = -1;
+  }
+
+  private showsBadge(): boolean {
+    return readerPlaybackStripShowsBadge(this.stripWidth, this.fontScale);
   }
 
   private badgeSymbol(): Resource {
@@ -124,6 +149,7 @@ export struct ReaderIslandC1PlaybackStrip {
   }
 
   private observeButtonTouch(event: TouchEvent, key: string, ready: boolean): void {
+    if (this.scrollable) { this.rowPress.observe(event, key, ready); return; }
     if (this.pressedKey.length > 0 && this.pressedKey !== key) return;
     const next = readerPressPointer(event, this.pressedPointer, ready);
     if (next === this.pressedPointer) return;
@@ -133,40 +159,40 @@ export struct ReaderIslandC1PlaybackStrip {
 
   build() {
     Stack({ alignContent: Alignment.BottomStart }) {
-      Row({ space: 8 }) {
-        // Left: pine accent bar + icon badge + 2-line title/status
+      Row({ space: this.showsBadge() ? 8 : 4 }) {
         Row({ space: 8 }) {
-          Row()
-            .width(2.5)
+          if (this.showsBadge()) {
+            Row()
+              .width(2.5)
+              .height(34)
+              .borderRadius(1.25)
+              .backgroundColor(readerAppColor('TOK_READ_PRIMARY', this.scheme))
+              .opacity(this.playing ? 1 : 0.72)
+              .flexShrink(0)
+              .accessibilityLevel('no');
+
+            Stack({ alignContent: Alignment.Center }) {
+              if (this.mode === 'tts' && this.playing) {
+                Row({ space: 2 }) {
+                  Row().width(2).height(7).borderRadius(1).backgroundColor(readerAppColor('TOK_READ_PRIMARY', this.scheme));
+                  Row().width(2).height(13).borderRadius(1).backgroundColor(readerAppColor('TOK_READ_PRIMARY', this.scheme));
+                  Row().width(2).height(9).borderRadius(1).backgroundColor(readerAppColor('TOK_READ_PRIMARY', this.scheme));
+                  Row().width(2).height(11).borderRadius(1).backgroundColor(readerAppColor('TOK_READ_PRIMARY', this.scheme));
+                }.alignItems(VerticalAlign.Bottom).accessibilityLevel('no');
+              } else {
+                ReaderSymbolIcon({
+                  symbol: this.badgeSymbol(), iconSize: 16,
+                  iconColor: readerAppColor('TOK_READ_PRIMARY', this.scheme),
+                });
+              }
+            }
+            .width(34)
             .height(34)
-            .borderRadius(1.25)
-            .backgroundColor(readerAppColor('TOK_READ_PRIMARY', this.scheme))
-            .opacity(this.playing ? 1 : 0.72)
+            .borderRadius(10)
+            .backgroundColor(readerAppColor('TOK_READ_CIRCLE', this.scheme))
             .flexShrink(0)
             .accessibilityLevel('no');
-
-          Stack({ alignContent: Alignment.Center }) {
-            if (this.mode === 'tts' && this.playing) {
-              Row({ space: 2 }) {
-                Row().width(2).height(7).borderRadius(1).backgroundColor(readerAppColor('TOK_READ_PRIMARY', this.scheme));
-                Row().width(2).height(13).borderRadius(1).backgroundColor(readerAppColor('TOK_READ_PRIMARY', this.scheme));
-                Row().width(2).height(9).borderRadius(1).backgroundColor(readerAppColor('TOK_READ_PRIMARY', this.scheme));
-                Row().width(2).height(11).borderRadius(1).backgroundColor(readerAppColor('TOK_READ_PRIMARY', this.scheme));
-              }.alignItems(VerticalAlign.Bottom).accessibilityLevel('no');
-            } else {
-              ReaderSymbolIcon({
-                symbol: this.badgeSymbol(), iconSize: 16,
-                iconColor: readerAppColor('TOK_READ_PRIMARY', this.scheme),
-              });
-            }
           }
-          .width(34)
-          .height(34)
-          .borderRadius(10)
-          .backgroundColor(readerAppColor('TOK_READ_CIRCLE', this.scheme))
-          .flexShrink(0)
-          .accessibilityLevel('no');
-
           Column({ space: 3 }) {
             Text(this.chapterTitle.length > 0 ? this.chapterTitle : (this.mode === 'tts' ? '朗读' : '自动翻页'))
               .width('100%')
@@ -211,7 +237,7 @@ export struct ReaderIslandC1PlaybackStrip {
         .layoutWeight(1)
         .alignItems(VerticalAlign.Center);
 
-        Row({ space: 4 }) {
+        Row() {
           ReaderIslandPlaybackControlButton({
             scheme: this.scheme, kind: 'previous', controlId: this.previousId,
             label: this.previousAccessibleLabel || (this.mode === 'tts' ? '上一句' : '上一章'),
@@ -252,7 +278,7 @@ export struct ReaderIslandC1PlaybackStrip {
       }
       .width('100%')
       .height('100%')
-      .padding({ left: 10, right: 10 })
+      .padding({ left: this.showsBadge() ? 10 : 6, right: this.showsBadge() ? 10 : 4 })
       .alignItems(VerticalAlign.Center);
 
       if (!this.idle) {
@@ -274,6 +300,10 @@ export struct ReaderIslandC1PlaybackStrip {
     }
     .width('100%')
     .height(READER_ISLAND_C1_STRIP_HEIGHT)
+    .onAreaChange((_old: Area, area: Area): void => {
+      const width = readerPageAreaLength(area.width);
+      this.stripWidth = Number.isFinite(width) ? width : 0;
+    })
     .borderRadius(16)
     .clip(true)
     .backgroundColor(this.frosted ?
@@ -402,15 +432,23 @@ export struct ReaderIslandTimerMoreRow {
   onCycleTimer: () => void = (): void => {};
   onOpenMore: () => void = (): void => {};
 
+  @Prop @Watch('resetPress') scrollable: boolean = false;
   @State private pressedKey: string = '';
+  private readonly rowPress = new ReaderDelayedRowPress((key: string): void => {
+    readerAnimatePress(this.getUIContext(), this.reduceMotion, (): void => { this.pressedKey = key; });
+  });
   private pressedPointer: number = -1;
 
-  aboutToDisappear(): void {
+  aboutToDisappear(): void { this.resetPress(); }
+
+  private resetPress(): void {
+    this.rowPress.cancel();
     this.pressedKey = '';
     this.pressedPointer = -1;
   }
 
   private observeTouch(event: TouchEvent, key: string, enabled: boolean): void {
+    if (this.scrollable) { this.rowPress.observe(event, key, enabled); return; }
     if (this.pressedKey.length > 0 && this.pressedKey !== key) return;
     const next = readerPressPointer(event, this.pressedPointer, enabled);
     if (next === this.pressedPointer) return;
@@ -444,11 +482,14 @@ export struct ReaderIslandTimerMoreRow {
             presentation: timer ? 'system' : readerMorePresentation(this.nativeChrome),
           });
         }.height(30).padding({ left: timer ? 10 : 12, right: 10 }).borderRadius(15)
-          .backgroundColor(readerAppColor(timer ? 'TOK_READ_PILL' : 'TOK_READ_CIRCLE', this.scheme))
+          .attributeModifier(new ReaderPressFeedback(readerAppColor(timer ? 'TOK_READ_PILL' : 'TOK_READ_CIRCLE', this.scheme),
+            this.scheme, 15, 15, timer ? this.timerEnabledInput : this.enabledInput, this.pressedKey === (timer ? 'timer' : 'more'), false))
+          .animation(readerPressAnimation(this.reduceMotion))
           .alignItems(VerticalAlign.Center);
       }.alignItems(VerticalAlign.Center)
         .scale(readerPressScale(this.pressedKey === (timer ? 'timer' : 'more'), this.reduceMotion))
-        .opacity(readerPressOpacity(this.pressedKey === (timer ? 'timer' : 'more'), this.reduceMotion));
+        .opacity(readerPressOpacity(this.pressedKey === (timer ? 'timer' : 'more'), this.reduceMotion))
+        .animation(readerPressAnimation(this.reduceMotion));
     }.id(timer ? this.timerButtonId : this.moreButtonId).height(30).padding(0).backgroundColor(Color.Transparent)
       .responseRegion({ x: 0, y: -7, width: '100%', height: 44 })
       .enabled(timer ? this.timerEnabledInput : this.enabledInput)

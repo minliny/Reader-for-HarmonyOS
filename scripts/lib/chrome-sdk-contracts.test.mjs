@@ -1533,3 +1533,103 @@ test('detail synopsis toggle compresses its visual lane and retains the shared 4
     node.name.getText() === 'READER_ACTION_MIN_TARGET'), 'shared minimum touch target');
   assert.equal(target.initializer.text, '44');
 });
+
+test('detail actions paint the delayed shortcut or the fixed dock button without enabling native press', () => {
+  const detail = 'features/reading/ui/';
+  for (const [file, builder] of [
+    ['DetailDirectorySummary', 'latestRow'], ['DetailDirectorySummary', 'readingCard'], ['DetailSynopsis', 'toggle'],
+    ['LocalBookDetail', 'sourceSwitchPill'], ['DetailDirectorySummary', 'heading'],
+  ]) {
+    const button = component(privateBuilder(detail + file + '.ets', builder), 'Button');
+    const hit = modifier(button, 'onTouch')[0];
+    assert.ok(ts.isArrowFunction(hit));
+    const observe = one(descendants(hit, node => ts.isCallExpression(node) &&
+      node.expression.getText() === 'this.rowPress.observe'), builder);
+    const inner = ['sourceSwitchPill', 'heading'].includes(builder);
+    const paint = inner ? component(button.body, 'Row') : button;
+    if (inner) assert.equal(modifier(paint, 'hitTestBehavior')[0].getText(), 'HitTestMode.None');
+    const feedback = modifier(paint, 'attributeModifier')[0];
+    assert.ok(ts.isNewExpression(feedback) && feedback.expression.getText() === 'ReaderPressFeedback');
+    assert.equal(feedback.arguments[6].kind, ts.SyntaxKind.FalseKeyword);
+    if (file !== 'DetailSynopsis') {
+      assert.equal(feedback.arguments[5].getText(), 'this.pressedKey === ' + observe.arguments[1].getText());
+    } else {
+      assert.equal(feedback.arguments[5].getText(), 'this.pressed');
+    }
+  }
+  for (const [owner, builder] of [['DetailActionDock', 'primaryButton'], ['DetailShelfButton', 'build']]) {
+    const button = component(method(detail + 'DetailActionDock.ets', builder, owner), 'Button');
+    const feedback = modifier(button, 'attributeModifier')[0];
+    assert.equal(feedback.arguments[6].kind, ts.SyntaxKind.FalseKeyword);
+    const pointer = component(modifier(button, 'onTouch')[0], 'readerPressPointer');
+    assert.equal(pointer.arguments[1].getText(), 'this.pressPointer');
+    for (const [attr, fn] of [['scale', 'readerPressScale'], ['opacity', 'readerPressOpacity']]) {
+      const [pressed, reduced] = expectCall(modifier(button, attr)[0], fn);
+      assert.equal(pressed.getText(), feedback.arguments[5].getText());
+      assert.equal(reduced.getText(), 'this.reduceMotion');
+    }
+  }
+});
+
+test('manga buttons use the shared clock and keep source and selected more surfaces at rest', () => {
+  const file = 'features/manga/ui/MangaReadingSurface.ets';
+  const tree = parse('entry/src/main/ets/' + file);
+  const buttons = components(tree, 'Button');
+  assert.ok(buttons.length > 0);
+  for (const button of buttons) {
+    assert.equal(property(button.arguments.at(-1), 'stateEffect').kind, ts.SyntaxKind.FalseKeyword);
+    expectCall(modifier(button, 'mangaPress')[0], 'buttonMotion', 'this');
+  }
+  const controls = components(privateBuilder(file, 'topBarActions'), 'Button');
+  assert.equal(controls.length, 2);
+  const [source, more] = controls.map(button => modifier(button, 'mangaPress')[0].arguments[1]);
+  assert.equal(expectCall(source, 'readerAppColor')[0].text, 'TOK_SURFACE_FIELD');
+  assert.ok(ts.isConditionalExpression(more));
+  assert.equal(more.condition.getText(), 'this.more');
+  assert.equal(expectCall(more.whenTrue, 'readerAppColor')[0].text, 'TOK_READ_ACTIVE_SOFT');
+  assert.equal(more.whenFalse.getText(), 'Color.Transparent');
+  const motion = one(tree.statements.filter(node => ts.isFunctionDeclaration(node) &&
+    node.name?.text === 'mangaPress'), 'manga button motion');
+  for (const fn of ['readerPressScale', 'readerPressOpacity', 'readerPressAnimation']) {
+    assert.equal(component(motion, fn).arguments.at(fn === 'readerPressAnimation' ? 0 : 1).getText(), 'motion.reduceMotion');
+  }
+  const feedback = one(descendants(method(file, 'buttonMotion'), ts.isNewExpression), 'press overlay');
+  assert.equal(feedback.arguments[0].getText(), 'surface');
+  assert.equal(feedback.arguments[5].getText(), 'pressed');
+  assert.equal(feedback.arguments[6].kind, ts.SyntaxKind.FalseKeyword);
+});
+
+test('reader more sheet keeps the backing mode until the matching close and revokes input first', () => {
+  const file = 'features/reading/ui/ReaderControlPanelHost.ets';
+  const body = name => method(file, name, 'ReaderControlPanel');
+  const sheet = component(body('MoreDetailsSheet'), 'ReaderBottomSheet').arguments[0];
+  const visible = property(sheet, 'visible');
+  assert.equal(visible.getText(), 'this.moreSheetVisible');
+  assert.equal(property(sheet, 'drainPendingClose').kind, ts.SyntaxKind.TrueKeyword);
+  const [generation] = expectCall(property(sheet, 'onClosed').body, 'finishMoreSheet', 'this');
+  assert.equal(generation.getText(), 'generation');
+  const header = component(body('moreDetailsHeader'), 'ReaderBoundedSurfaceHeader').arguments[0];
+  assert.equal(property(header, 'actionEnabled').getText(), visible.getText());
+  const dismiss = property(sheet, 'onRequestClose').body;
+  const titleDismiss = property(header, 'onClose').body;
+  for (const action of [dismiss, titleDismiss]) {
+    const [opening] = expectCall(action, 'closeMoreSheet', 'this');
+    assert.equal(opening.getText(), generation.getText());
+  }
+  const assignments = scope => descendants(scope, node => ts.isBinaryExpression(node) &&
+    node.operatorToken.kind === ts.SyntaxKind.EqualsToken);
+  const close = assignments(body('closeMoreSheet'));
+  const stopPreview = one(descendants(body('closeMoreSheet'), node => ts.isObjectLiteralExpression(node) &&
+    node.properties.some(prop => prop.name?.getText() === 'kind' && prop.initializer?.text === 'ttsAuditionStop')),
+    'stop active audition before retiring the editor');
+  assert.ok(stopPreview.getStart() < close[0].getStart());
+  assert.ok(close.some(expr => expr.left.getText() === visible.getText() && expr.right.kind === ts.SyntaxKind.FalseKeyword));
+  assert.ok(!close.some(expr => expr.left.getText() === 'this.moreSheetMode'));
+  const finish = body('finishMoreSheet');
+  const guard = finish.statements[0];
+  assert.ok(ts.isIfStatement(guard) && ts.isReturnStatement(guard.thenStatement));
+  assert.ok(descendants(guard.expression, node => ts.isBinaryExpression(node) &&
+    node.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken &&
+    node.left.getText() === generation.getText() && node.right.getText() === 'this.moreSheetGeneration').length > 0);
+  assert.ok(assignments(finish).some(expr => expr.left.getText() === 'this.moreSheetMode' && expr.right.text === ''));
+});

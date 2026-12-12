@@ -22,6 +22,10 @@ import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { readerMoreSymbol, readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { READER_FONT_NOTO_SANS_SC_UI_BOLD, READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
+import { readerPressAnimation, readerPressOpacity, readerPressScale, readerPressTarget, ReaderPressTarget }
+  from '../../../ui/foundation/ReaderPressMotion';
+import { readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
+import { readerMotionAnimateParam, readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { TYPE_READER_CONTROL_SOURCE_ACTION } from '../../../ui/foundation/ReaderTypography';
@@ -35,6 +39,25 @@ import { MangaSessionController, MangaSessionGateway, mangaUserError, type Manga
 import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
 import { publishMangaPresentationRevision } from '../presentation/MangaSourceSwitchPresentation';
 import { ReaderMangaDownloadPopup } from './ReaderMangaDownloadPopup';
+
+interface MangaButtonMotion {
+  pressed: boolean;
+  reduceMotion: boolean;
+  opacity: number;
+  feedback: ReaderPressFeedback;
+  observe: (event: TouchEvent) => void;
+  release: () => void;
+}
+
+@Extend(Button)
+function mangaPress(motion: MangaButtonMotion) {
+  .scale(readerPressScale(motion.pressed, motion.reduceMotion))
+  .opacity(readerPressOpacity(motion.pressed, motion.reduceMotion, motion.opacity))
+  .animation(readerPressAnimation(motion.reduceMotion))
+  .attributeModifier(motion.feedback)
+  .onTouch(motion.observe)
+  .onDisAppear(motion.release)
+}
 
 interface MangaPaint { manifest: string; page: number; region: number; uri: string; }
 interface MangaMoreMenuRowInput { symbol: ReaderUiSymbolKind; label: string; enabled: boolean; action: () => void; }
@@ -144,6 +167,7 @@ export struct MangaReadingSurface {
   @State private opening: boolean = true;
   @State private busy: boolean = false;
   @State private error: string = '';
+  @State private activePress: ReaderPressTarget | undefined = undefined;
   @State private controls: boolean = false;
   @State private more: boolean = false;
   @State private modeSheet: boolean = false;
@@ -202,6 +226,7 @@ export struct MangaReadingSurface {
   }
 
   aboutToDisappear(): void {
+    this.activePress = undefined;
     this.mounted = false; this.generation++;
     this.withdraw?.();
     const adjacent = this.adjacent;
@@ -230,7 +255,39 @@ export struct MangaReadingSurface {
   private ink(): string { return readerAppColor('TOK_MESSAGE_INK', this.scheme); }
   private insets(_revision: number): ReaderInsetsVp { return readerInteractiveSafeInsets(ReaderWindowCoordinator.metrics()); }
 
+  private buttonMotion(key: string, surface: ResourceColor, radius: number, enabled: boolean = true,
+    opacity: number = 1): MangaButtonMotion {
+    const available = enabled && this.canAct();
+    const pressed = available && this.activePress?.key === key;
+    return {
+      pressed, reduceMotion: this.reduceMotion, opacity,
+      feedback: new ReaderPressFeedback(surface, this.scheme, radius, radius, available, pressed, false),
+      observe: (event: TouchEvent): void => {
+        this.activePress = readerPressTarget(event, this.activePress, key, enabled && this.canAct());
+      },
+      release: (): void => { if (this.activePress?.key === key) this.activePress = undefined; },
+    };
+  }
+
+  private controlTransition(y: number, enter: string = 'reader.control.show',
+    exit: string = 'reader.control.hide'): TransitionEffect {
+    if (this.reduceMotion) return TransitionEffect.OPACITY.animation(readerMotionReducedFadeParam());
+    return TransitionEffect.asymmetric(
+      TransitionEffect.translate({ y }).combine(TransitionEffect.OPACITY)
+        .animation(readerMotionAnimateParam(enter, false)),
+      TransitionEffect.translate({ y }).combine(TransitionEffect.OPACITY)
+        .animation(readerMotionAnimateParam(exit, false)));
+  }
+
+  private drawerTransition(): TransitionEffect {
+    if (this.reduceMotion) return TransitionEffect.OPACITY.animation(readerMotionReducedFadeParam());
+    return TransitionEffect.asymmetric(
+      TransitionEffect.move(TransitionEdge.END).animation(readerMotionAnimateParam('app.sheet.open', false)),
+      TransitionEffect.move(TransitionEdge.END).animation(readerMotionAnimateParam('app.sheet.close', false)));
+  }
+
   private syncWindow(): void {
+    if (!this.foreground || this.interactionBlocked) this.activePress = undefined;
     if (!this.current()) return;
     if (!this.windowChromeActive) {
       if (!this.ownsChrome) return;
@@ -716,6 +773,7 @@ export struct MangaReadingSurface {
       .padding({ left: 8, right: 8, top: this.insets(this.metrics).top })
       .width('100%')
       .alignItems(HorizontalAlign.End)
+      .transition(this.controlTransition(-8))
       .hitTestBehavior(HitTestMode.Transparent);
   }
 
@@ -731,8 +789,8 @@ export struct MangaReadingSurface {
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
       }.width('100%').padding({ left: 12, right: 12 }).alignItems(VerticalAlign.Center);
     }
-      .width('100%').height(44).padding(0).backgroundColor(Color.Transparent)
-      .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 8, 8, $$.enabled))
+      .mangaPress(this.buttonMotion(`menu-${$$.symbol}`, Color.Transparent, 8, $$.enabled))
+      .width('100%').height(44).padding(0)
       .enabled($$.enabled)
       .accessibilityText($$.label)
       .onClick((): void => { this.more = false; $$.action(); });
@@ -758,6 +816,7 @@ export struct MangaReadingSurface {
           action: (): void => { void this.loadDownloads(); } });
       }
     }
+      .transition(this.controlTransition(-6, 'dropdown.menu.expand', 'dropdown.menu.collapse'))
       .width(184).borderRadius(16).margin({ right: 4 }).padding({ top: 4, bottom: 4 }).clip(false)
       .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
       .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
@@ -779,8 +838,8 @@ export struct MangaReadingSurface {
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
       }.justifyContent(FlexAlign.Center);
     }
-      .layoutWeight(1).height(52).padding(0).borderRadius(12).backgroundColor(Color.Transparent)
-      .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 12, 12, this.canAct()))
+      .mangaPress(this.buttonMotion(`dock-${$$.symbol}`, Color.Transparent, 12))
+      .layoutWeight(1).height(52).padding(0)
       .accessibilityText($$.label)
       .onClick((): void => { if (this.canAct()) $$.action(); });
   }
@@ -796,10 +855,9 @@ export struct MangaReadingSurface {
         }
           .width(32).height(32).padding(0).borderRadius(16)
           .responseRegion({ x: -6, y: -6, width: 44, height: 44 })
-          .backgroundColor(Color.Transparent)
-          .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 16, 16, this.ordinal(this.revision) > 0))
+          .mangaPress(this.buttonMotion('previous', Color.Transparent, 16,
+            this.ordinal(this.revision) > 0, this.ordinal(this.revision) > 0 ? 1 : 0.4))
           .enabled(this.ordinal(this.revision) > 0)
-          .opacity(this.ordinal(this.revision) > 0 ? 1 : 0.4)
           .accessibilityText('上一页')
           .accessibilityDescription('上一页')
           .onClick((): void => { void this.turn(-1); });
@@ -839,11 +897,9 @@ export struct MangaReadingSurface {
         }
           .width(32).height(32).padding(0).borderRadius(16)
           .responseRegion({ x: -6, y: -6, width: 44, height: 44 })
-          .backgroundColor(Color.Transparent)
-          .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 16, 16,
-            this.ordinal(this.revision) + 1 < this.count(this.revision)))
+          .mangaPress(this.buttonMotion('next', Color.Transparent, 16,
+            this.ordinal(this.revision) + 1 < this.count(this.revision), this.ordinal(this.revision) + 1 < this.count(this.revision) ? 1 : 0.4))
           .enabled(this.ordinal(this.revision) + 1 < this.count(this.revision))
-          .opacity(this.ordinal(this.revision) + 1 < this.count(this.revision) ? 1 : 0.4)
           .accessibilityText('下一页')
           .accessibilityDescription('下一页')
           .onClick((): void => { void this.turn(1); });
@@ -866,6 +922,7 @@ export struct MangaReadingSurface {
       .backgroundColor(readerAppColor('TOK_READ_SURFACE', this.scheme))
       .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.scheme) })
       .shadow(readerFloatingHudShadow(this.scheme, 'bottom', false))
+      .transition(this.controlTransition(18))
       .margin({ bottom: Math.max(16, this.insets(this.metrics).bottom + 10) })
       .onTouch((event: TouchEvent): void => event.stopPropagation());
   }
@@ -877,6 +934,7 @@ export struct MangaReadingSurface {
         .fontColor(readerAppColor('TOK_READ_INK', this.scheme))
         .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
     }
+      .transition(this.controlTransition(6))
       .constraintSize({ maxWidth: 230 })
       .padding({ left: 10, right: 10, top: 5, bottom: 5 })
       .borderRadius(999)
@@ -928,11 +986,12 @@ export struct MangaReadingSurface {
         Text('翻页方向').fontFamily(READER_FONT_NOTO_SANS_SC_UI_BOLD).fontSize(13).lineHeight('18fp').fontWeight(FontWeight.Bold)
           .fontColor(readerAppColor('TOK_INK', this.scheme)).width('100%');
         Row({ space: 8 }) {
-          Button('竖向连续')
+          Button('竖向连续', { type: ButtonType.Normal, stateEffect: false })
             .layoutWeight(1).height(46).borderRadius(12)
             .fontSize(13.5).fontWeight(FontWeight.Medium)
             .fontColor(readerAppColor(!this.horizontal ? 'TOK_ON_PRIMARY' : 'TOK_INK', this.scheme))
-            .backgroundColor(readerAppColor(!this.horizontal ? 'TOK_READ_PRIMARY' : 'TOK_SURFACE_FIELD', this.scheme))
+            .mangaPress(this.buttonMotion('vertical',
+              readerAppColor(!this.horizontal ? 'TOK_READ_PRIMARY' : 'TOK_SURFACE_FIELD', this.scheme), 12))
             .accessibilitySelected(!this.horizontal)
             .onClick((): void => {
               void this.act(async (): Promise<void> => {
@@ -940,11 +999,12 @@ export struct MangaReadingSurface {
                 await this.settingsGateway?.updateMangaDirection(false);
               }, false);
             });
-          Button('横向分页')
+          Button('横向分页', { type: ButtonType.Normal, stateEffect: false })
             .layoutWeight(1).height(46).borderRadius(12)
             .fontSize(13.5).fontWeight(FontWeight.Medium)
             .fontColor(readerAppColor(this.horizontal ? 'TOK_ON_PRIMARY' : 'TOK_INK', this.scheme))
-            .backgroundColor(readerAppColor(this.horizontal ? 'TOK_READ_PRIMARY' : 'TOK_SURFACE_FIELD', this.scheme))
+            .mangaPress(this.buttonMotion('horizontal',
+              readerAppColor(this.horizontal ? 'TOK_READ_PRIMARY' : 'TOK_SURFACE_FIELD', this.scheme), 12))
             .accessibilitySelected(this.horizontal)
             .onClick((): void => {
               void this.act(async (): Promise<void> => {
@@ -976,8 +1036,9 @@ export struct MangaReadingSurface {
                 }.width('100%').padding({ left: 14, right: 14 }).alignItems(VerticalAlign.Center);
               }
                 .width('100%').height(44).padding(0).borderRadius(12)
-                .backgroundColor(readerAppColor(this.fitMode === mode ? 'TOK_PRIMARY_SOFT' : 'TOK_SURFACE_FIELD', this.scheme))
                 .border({ width: TOK_BORDER_W, color: readerAppColor(this.fitMode === mode ? 'TOK_PRIMARY_BORDER' : 'TOK_LINE', this.scheme) })
+                .mangaPress(this.buttonMotion(`fit-${mode}`,
+                  readerAppColor(this.fitMode === mode ? 'TOK_PRIMARY_SOFT' : 'TOK_SURFACE_FIELD', this.scheme), 12))
                 .accessibilitySelected(this.fitMode === mode)
                 .onClick((): void => this.setFitMode(mode));
             }, (mode: 'source' | 'width' | 'contain'): string => mode);
@@ -1003,19 +1064,21 @@ export struct MangaReadingSurface {
           .fontFamily(READER_FONT_NOTO_SANS_SC_UI_BOLD).fontSize(13).lineHeight('18fp').fontWeight(FontWeight.Bold)
           .fontColor(readerAppColor('TOK_INK', this.scheme)).width('100%');
         Row({ space: 8 }) {
-          Button('暖纸')
+          Button('暖纸', { type: ButtonType.Normal, stateEffect: false })
             .layoutWeight(1).height(48).borderRadius(14).fontSize(14).fontWeight(FontWeight.Medium)
             .fontColor(readerAppColor(this.scheme === 'day' ? 'TOK_ON_PRIMARY' : 'TOK_INK', this.scheme))
-            .backgroundColor(readerAppColor(this.scheme === 'day' ? 'TOK_READ_PRIMARY' : 'TOK_SURFACE_FIELD', this.scheme))
+            .mangaPress(this.buttonMotion('paper',
+              readerAppColor(this.scheme === 'day' ? 'TOK_READ_PRIMARY' : 'TOK_SURFACE_FIELD', this.scheme), 14))
             .accessibilitySelected(this.scheme === 'day')
             .onClick((): void => {
               void ReaderThemeHost.selectManga('day', (): boolean => this.current()).catch((): void => { /* Theme selection best effort */ });
               void this.settingsGateway?.updateMangaPreferences({ mangaBackground: 'paper' }).catch((): void => { /* Persist paper background */ });
             });
-          Button('深墨')
+          Button('深墨', { type: ButtonType.Normal, stateEffect: false })
             .layoutWeight(1).height(48).borderRadius(14).fontSize(14).fontWeight(FontWeight.Medium)
             .fontColor(readerAppColor(this.scheme === 'night' ? 'TOK_ON_PRIMARY' : 'TOK_INK', this.scheme))
-            .backgroundColor(readerAppColor(this.scheme === 'night' ? 'TOK_READ_PRIMARY' : 'TOK_SURFACE_FIELD', this.scheme))
+            .mangaPress(this.buttonMotion('ink',
+              readerAppColor(this.scheme === 'night' ? 'TOK_READ_PRIMARY' : 'TOK_SURFACE_FIELD', this.scheme), 14))
             .accessibilitySelected(this.scheme === 'night')
             .onClick((): void => {
               void ReaderThemeHost.selectManga('night', (): boolean => this.current()).catch((): void => { /* Theme selection best effort */ });
@@ -1041,12 +1104,13 @@ export struct MangaReadingSurface {
         .width('100%').height(48).padding({ left: 14, right: 12 }).borderRadius(14)
         .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme));
 
-      Button('恢复默认设置')
+      Button('恢复默认设置', { type: ButtonType.Normal, stateEffect: false })
         .width('100%').height(42).borderRadius(21)
         .fontSize(13.5).fontWeight(FontWeight.Medium)
         .fontColor(readerAppColor('TOK_INK', this.scheme))
-        .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme))
         .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
+        .responseRegion(readerUnionTouchRegion('100%', 42))
+        .mangaPress(this.buttonMotion('defaults', readerAppColor('TOK_SURFACE_FIELD', this.scheme), 21))
         .onClick((): void => {
           this.horizontal = false;
           this.fitMode = 'source';
@@ -1066,14 +1130,14 @@ export struct MangaReadingSurface {
       ReaderSymbolIcon({
         symbol: readerUiSymbol('back'), iconSize: 22, iconColor: this.ink(),
       });
-    }.width(36).height(44).padding(0).backgroundColor(Color.Transparent)
+    }.mangaPress(this.buttonMotion('back', Color.Transparent, 18))
+      .width(36).height(44).padding(0)
       .responseRegion({ x: -8, y: 0, width: 44, height: 44 })
-      .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 18, 18, this.canAct()))
       .accessibilityText('退出阅读，返回上一页').onClick((): void => { void this.exit(); });
   }
 
   @Builder private topBarActions() {
-    Row({ space: 4 }) {
+    Row({ space: 6 }) {
       Button({ type: ButtonType.Normal, stateEffect: false }) {
         Row({ space: 4 }) {
           ReaderSymbolIcon({
@@ -1084,10 +1148,9 @@ export struct MangaReadingSurface {
             .lineHeight(`${TYPE_READER_CONTROL_SOURCE_ACTION.lineHeightFp}fp`).fontColor(this.ink());
         }.alignItems(VerticalAlign.Center);
       }.constraintSize({ minWidth: 48 }).height(32).padding({ left: 8, right: 10 }).borderRadius(16)
-        .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme))
         .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
-        .responseRegion({ x: 0, y: -6, width: '100%', height: 44 })
-        .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 16, 16, this.canAct()))
+        .responseRegion(readerUnionTouchRegion('100%', 32))
+        .mangaPress(this.buttonMotion('source', readerAppColor('TOK_SURFACE_FIELD', this.scheme), 16))
         .id(sourceSwitchTriggerFocusId(this.sourceId, this.bookId, 'manga-source')).accessibilityText('换源')
         .onClick((): void => { void this.act((): void => this.onSwitchSource(sourceSwitchTriggerFocusId(this.sourceId, this.bookId, 'manga-source'))); });
       Button({ type: ButtonType.Circle, stateEffect: false }) {
@@ -1097,9 +1160,9 @@ export struct MangaReadingSurface {
           presentation: readerMorePresentation(isReaderNativeChromeStyle(this.navigationAppearance)),
         });
       }.width(32).height(32).padding(0).borderRadius(16)
-        .backgroundColor(this.more ? readerAppColor('TOK_READ_ACTIVE_SOFT', this.scheme) : Color.Transparent)
-        .responseRegion({ x: -6, y: -6, width: 44, height: 44 })
-        .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 16, 16, this.canAct()))
+        .responseRegion(readerUnionTouchRegion(32, 32))
+        .mangaPress(this.buttonMotion('more',
+          this.more ? readerAppColor('TOK_READ_ACTIVE_SOFT', this.scheme) : Color.Transparent, 16))
         .accessibilityText('更多').accessibilitySelected(this.more)
         .onClick((): void => { if (this.canAct()) this.more = !this.more; });
     }.alignItems(VerticalAlign.Center);
@@ -1147,8 +1210,9 @@ export struct MangaReadingSurface {
             ReaderSymbolIcon({
               symbol: readerUiSymbol('chevronDown'), iconSize: 12,
               iconColor: readerAppColor(this.ascending ? 'TOK_INK' : 'TOK_PRIMARY_DARK', this.scheme),
-              iconRotation: this.ascending ? 0 : 180,
-            });
+            })
+              .rotate({ angle: this.ascending ? 0 : 180 })
+              .animation(this.reduceMotion ? null : readerMotionAnimateParam('manga.directory.fold', false));
             Text(this.ascending ? '正序' : '倒序')
               .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontWeight(FontWeight.Medium)
               .fontSize(12).lineHeight('16fp')
@@ -1158,8 +1222,8 @@ export struct MangaReadingSurface {
           .height(36).padding({ left: 12, right: 12 }).borderRadius(18)
           .responseRegion({ x: 0, y: -4, width: '100%', height: 44 })
           .border({ width: TOK_BORDER_W, color: readerAppColor(this.ascending ? 'TOK_LINE' : 'TOK_PRIMARY_BORDER', this.scheme) })
-          .attributeModifier(new ReaderPressFeedback(readerAppColor(this.ascending ? 'TOK_SURFACE_FIELD' : 'TOK_PRIMARY_SOFT', this.scheme),
-            this.scheme, 18, 18, this.canAct()))
+          .mangaPress(this.buttonMotion('sort',
+            readerAppColor(this.ascending ? 'TOK_SURFACE_FIELD' : 'TOK_PRIMARY_SOFT', this.scheme), 18))
           .accessibilityText(this.ascending ? '正序排列' : '倒序排列')
           .accessibilitySelected(!this.ascending)
           .onClick((): void => { this.ascending = !this.ascending; });
@@ -1173,7 +1237,7 @@ export struct MangaReadingSurface {
             .width(36).height(36).padding(0).borderRadius(18)
             .responseRegion({ x: -4, y: -4, width: 44, height: 44 })
             .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
-            .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_SURFACE_FIELD', this.scheme), this.scheme, 18, 18, this.canAct()))
+            .mangaPress(this.buttonMotion('download', readerAppColor('TOK_SURFACE_FIELD', this.scheme), 18))
             .accessibilityText('下载管理')
             .onClick((): void => { void this.loadDownloads(); });
         }
@@ -1215,7 +1279,7 @@ export struct MangaReadingSurface {
         }
           .layoutWeight(1).height(38).padding(0).borderRadius(19)
           .responseRegion({ x: 0, y: -3, width: '100%', height: 44 })
-          .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_PRIMARY_SOFT', this.scheme), this.scheme, 19, 19, this.canAct()))
+          .mangaPress(this.buttonMotion('locate', readerAppColor('TOK_PRIMARY_SOFT', this.scheme), 19))
           .onClick((): void => { this.query = ''; this.locate++; });
       }
         .width('100%').padding(5).borderRadius(24)
@@ -1240,11 +1304,13 @@ export struct MangaReadingSurface {
       Stack({ alignContent: Alignment.End }) {
         Stack().width('100%').height('100%').attributeModifier(new ReaderModalScrimModifier(defaultNavigationPreferences(),
           this.scheme, readerAppColor(resolveSheetSpec('bookshelf-book-action').hostMaskRole, this.scheme), false))
+          .transition(TransitionEffect.OPACITY.animation(readerMotionAnimateParam('app.sheet.scrim', this.reduceMotion)))
           .onClick((): void => this.toggleDirectory());
         Column() {
           this.catalogHeader();
           Column() { this.catalogBody(); }.layoutWeight(1).width('100%');
         }
+          .transition(this.drawerTransition())
           .width(336).height('100%').borderRadius({ topLeft: 22, bottomLeft: 22 })
           .backgroundColor(readerAppColor('TOK_PAPER', this.scheme))
           .border({ width: { left: TOK_BORDER_W }, color: readerAppColor('TOK_LINE', this.scheme) })
@@ -1299,6 +1365,7 @@ export struct MangaReadingSurface {
             .padding({ left: 14, right: 14, top: 8, bottom: 8 }).borderRadius(18)
             .backgroundColor(readerAppColor('TOK_READ_SURFACE', this.scheme))
             .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
+            .transition(this.controlTransition(6, 'message.feedback.enter', 'message.feedback.exit'))
             .margin({ bottom: Math.max(84, this.insets(this.metrics).bottom + 76) });
         }.width('100%').height('100%').hitTestBehavior(HitTestMode.None);
       }
@@ -1309,10 +1376,11 @@ export struct MangaReadingSurface {
             Text('章节内容已更新，请确认当前位置后继续').layoutWeight(1)
               .fontSize(13).lineHeight('18fp').fontColor(readerAppColor('TOK_INK', this.scheme))
               .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
-            Button('确认位置').height(34).padding({ left: 12, right: 12 }).borderRadius(17)
+            Button('确认位置', { type: ButtonType.Normal, stateEffect: false }).height(34).padding({ left: 12, right: 12 }).borderRadius(17)
               .fontSize(12.5).fontWeight(FontWeight.Medium)
               .fontColor(readerAppColor('TOK_ON_PRIMARY', this.scheme))
-              .backgroundColor(readerAppColor('TOK_READ_PRIMARY', this.scheme))
+              .responseRegion(readerUnionTouchRegion('100%', 34))
+              .mangaPress(this.buttonMotion('confirm', readerAppColor('TOK_READ_PRIMARY', this.scheme), 17, !this.busy))
               .enabled(!this.busy)
               .onClick((): void => { void this.act(async (): Promise<void> => {
                 if (this.controller?.replacementRecoveryRequired === true) {
@@ -1329,6 +1397,7 @@ export struct MangaReadingSurface {
             .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
             .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
             .shadow(readerSurfaceElevation('floating', this.scheme))
+            .transition(this.controlTransition(-6, 'message.feedback.enter', 'message.feedback.exit'))
             .margin({ top: this.insets(this.metrics).top + 56, left: 12, right: 12 });
         }.width('100%').height('100%').hitTestBehavior(HitTestMode.Transparent);
       }

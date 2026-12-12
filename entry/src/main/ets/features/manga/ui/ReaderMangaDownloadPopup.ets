@@ -17,6 +17,9 @@ import { readerOverlayPanel, readerOverlayViewport } from '../../../ui/layout/Re
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
+import { readerPressAnimation, readerPressOpacity, readerPressPointer, readerPressScale }
+  from '../../../ui/foundation/ReaderPressMotion';
+import { readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import type { MangaDownloadAction, MangaDownloadActionId } from '../../../common/MangaDownloadContracts';
@@ -45,7 +48,9 @@ export struct ReaderMangaDownloadPopup {
   @State private anchor: ReaderRectVp | undefined = undefined;
   @Prop specId: 'manga-download' = 'manga-download';
   @Prop visible: boolean = false;
-  @Prop anchorOnly: boolean = false;
+  @State private pressPointer: number = -1;
+  private resetPress(): void { this.pressPointer = -1; }
+  @Prop @Watch('resetPress') anchorOnly: boolean = false;
   @Prop reduceMotion: boolean = false;
   @Prop generation: number = 0;
   @Prop focusId: string = '';
@@ -65,7 +70,7 @@ export struct ReaderMangaDownloadPopup {
   private readonly layoutOverlay = ReaderLayoutOverlayRoot.diagnostic('manga-download');
 
   aboutToAppear(): void { this.mounted = true; }
-  aboutToDisappear(): void { this.mounted = false; }
+  aboutToDisappear(): void { this.mounted = false; this.resetPress(); }
 
   private isCurrent(generation: number): boolean {
     return this.mounted && generation === this.generation;
@@ -79,10 +84,18 @@ export struct ReaderMangaDownloadPopup {
         iconColor: readerAppColor('TOK_INK', this.appThemeScheme),
         presentation: readerMorePresentation(isReaderNativeChromeStyle(this.navigationAppearance)),
       });
-    }.id(this.anchorOnly ? '' : this.focusId).width(this.spec().anchorSize).height(this.spec().anchorSize).padding(0)
-      .opacity(this.anchorOnly ? 0 : 1).hitTestBehavior(this.anchorOnly ? HitTestMode.None : HitTestMode.Default)
+    }.scale(readerPressScale(this.pressPointer >= 0, this.reduceMotion))
+      .opacity(readerPressOpacity(this.pressPointer >= 0, this.reduceMotion, this.anchorOnly ? 0 : 1))
+      .animation(readerPressAnimation(this.reduceMotion))
+      .id(this.anchorOnly ? '' : this.focusId).width(this.spec().anchorSize).height(this.spec().anchorSize).padding(0)
+      .responseRegion(readerUnionTouchRegion(this.spec().anchorSize, this.spec().anchorSize))
+      .hitTestBehavior(this.anchorOnly ? HitTestMode.None : HitTestMode.Default)
       .focusable(!this.anchorOnly).accessibilityLevel(this.anchorOnly ? 'no-hide-descendants' : 'auto')
-      .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, this.spec().anchorSize / 2))
+      .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appThemeScheme,
+        this.spec().anchorSize / 2, this.spec().anchorSize / 2, !this.anchorOnly, this.pressPointer >= 0, false))
+      .onTouch((event: TouchEvent): void => {
+        this.pressPointer = readerPressPointer(event, this.pressPointer, this.mounted && !this.anchorOnly);
+      })
       .accessibilityText('漫画下载管理')
       .onClick((): void => { if (this.mounted && !this.anchorOnly) this.onOpen(); })
       .onAreaChange((_old: Area, current: Area): void => this.recordAnchor(current))

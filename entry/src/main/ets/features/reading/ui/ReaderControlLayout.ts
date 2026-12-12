@@ -51,6 +51,16 @@ const READER_CONTROL_MOTION_GRABBER_WIDTH = 42;
 const READER_CONTROL_MOTION_GRABBER_TOP = 9;
 const READER_CONTROL_MOTION_GRABBER_HEIGHT = 4;
 
+export const READER_ISLAND_PLAYBACK_TARGET = 44;
+
+export function readerPlaybackStripShowsBadge(width: number, fontScale: number): boolean {
+  const transport = 4 * READER_ISLAND_PLAYBACK_TARGET;
+  const frame = 2 + 2 * 10 + 8;
+  const decorations = 2.5 + 34 + 2 * 8;
+  const status = 6 + 5 + 4 * 11 * Math.max(1, fontScale);
+  return Number.isFinite(width) && width >= Math.ceil(transport + frame + decorations + status);
+}
+
 export const READER_CONTROL_REGULAR_DOCK_HEIGHT = 330;
 export const READER_CONTROL_TOP_BAR_HEIGHT = 54;
 export const READER_CONTROL_TOP_BAR_EDGE_ACTION_SIZE = 44;

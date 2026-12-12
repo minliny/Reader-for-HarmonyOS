@@ -947,6 +947,13 @@ export function openReaderControlMoreSheet(
   return content.level === 'secondary' && content.module === target ? target : '';
 }
 
+/** The retiring content can still deliver queued native callbacks until onClosed. */
+export function readerMoreSheetIntentHandler(opening: number, activeOpening: () => number | undefined,
+  dispatch: ReaderControlIntentHandler): ReaderControlIntentHandler {
+  return (intent: ReaderControlIntent): ReaderControlIntentResult =>
+    activeOpening() === opening ? dispatch(intent) : defaultReaderControlIntent(intent);
+}
+
 export function readerMoreDismissTarget(mode: ReaderControlMoreSheetMode, editorOpen: boolean,
   retired: boolean): 'none' | 'editor' | 'sheet' {
   if (mode === '') return 'none';

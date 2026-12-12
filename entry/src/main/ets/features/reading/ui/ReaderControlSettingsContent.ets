@@ -1,11 +1,7 @@
+import { ReaderPanelChoiceButton, ReaderPanelMoreButton, readerControlPageTurnOptionLabel } from './ReaderControlAppearanceContent';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
-import { READER_FONT_NOTO_SANS_SC_UI_BOLD, READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
-import { readerMoreSymbol } from '../../../ui/foundation/ReaderActionIconResources';
-import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
-import { readerMorePresentation } from '../../../ui/foundation/ReaderUiSymbolCatalog';
-import { isReaderNativeChromeStyle, type ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
-import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import { READER_FONT_NOTO_SANS_SC_UI_BOLD } from '../../../ui/foundation/ReaderFontFamilies';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import {
   createDefaultReaderSettingsSnapshot, isReaderPageTurnStyleAvailable, isReaderScreenDirectionAvailable,
@@ -17,14 +13,6 @@ import {
 const DIRECTIONS: ReaderScreenDirection[] = ['system', 'portrait', 'landscape'];
 const TRANSITIONS: ReaderPageTurnStyle[] = ['cover', 'slide', 'simulation', 'scroll', 'none'];
 const TIMEOUTS: ReaderScreenTimeout[] = ['system', 'oneMinute', 'fiveMinutes', 'tenMinutes', 'alwaysOn'];
-
-export function readerControlPageTurnOptionLabel(style: ReaderPageTurnStyle): string {
-  if (style === 'slide') return '平移';
-  if (style === 'simulation') return '仿真';
-  if (style === 'scroll') return '滚动';
-  if (style === 'none') return '无动画';
-  return '覆盖';
-}
 
 function directionLabel(direction: ReaderScreenDirection): string {
   if (direction === 'portrait') return '竖屏';
@@ -57,41 +45,8 @@ const SWITCHES: SettingsSwitch[] = [
 ];
 
 @Component
-struct ReaderSettingsChoiceButton {
-  @Prop scheme: string = 'day';
-  @Prop label: string = '';
-  @Prop selected: boolean = false;
-  @Prop available: boolean = true;
-  @Prop actionEnabled: boolean = true;
-  @Prop buttonId: string = '';
-  onChoose: () => void = (): void => {};
-
-  build() {
-    Button({ type: ButtonType.Normal, stateEffect: false }) {
-      Text(this.label)
-        .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM)
-        .fontSize(12.5).lineHeight('17fp')
-        .fontColor(readerAppColor(this.selected ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.scheme))
-        .fontWeight(this.selected ? FontWeight.Bold : FontWeight.Medium)
-        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-    }
-      .id(this.buttonId)
-      .padding({ left: 10, right: 10 }).height(34).margin({ right: 6, bottom: 6 })
-      .borderRadius(10)
-      .border({ width: TOK_BORDER_W, color: readerAppColor(this.selected ? 'TOK_READ_PRIMARY' : 'TOK_LINE', this.scheme) })
-      .backgroundColor(readerAppColor(this.selected ? 'TOK_READ_ACTIVE_SOFT' : 'TOK_READ_ELEVATED', this.scheme))
-      .responseRegion({ x: 0, y: -5, width: '100%', height: 44 })
-      .focusable(true).accessibilitySelected(this.selected).enabled(this.actionEnabled && this.available)
-      .opacity(this.available ? 1 : .45)
-      .onClick((): void => { if (this.actionEnabled && this.available) this.onChoose(); })
-  }
-}
-
-@Component
 export struct ReaderControlSettingsContent {
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
-  @StorageProp('readerNavigationAppearancePreferences')
-  private navigation: ReaderNavigationPreferences = defaultNavigationPreferences();
   @Prop moreSheetMode: boolean = false;
   @Prop availableHeight: number = 190;
   @Prop interactionEnabled: boolean = true;
@@ -148,35 +103,22 @@ export struct ReaderControlSettingsContent {
               .fontSize(13).lineHeight('18fp').fontWeight(FontWeight.Bold)
               .fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme)).layoutWeight(1)
             if (!this.moreSheetMode) {
-              Button({ type: ButtonType.Normal, stateEffect: false }) {
-                Row({ space: 2 }) {
-                  Text('更多设置').fontSize(12).lineHeight('16fp').fontWeight(FontWeight.Medium)
-                    .fontColor(readerAppColor('TOK_READ_PRIMARY', this.appThemeScheme));
-                  ReaderSymbolIcon({
-                    symbol: readerMoreSymbol(isReaderNativeChromeStyle(this.navigation)), iconSize: 12,
-                    iconColor: readerAppColor('TOK_READ_PRIMARY', this.appThemeScheme),
-                    presentation: readerMorePresentation(isReaderNativeChromeStyle(this.navigation)),
-                  });
-                }.alignItems(VerticalAlign.Center);
-              }
-                .id('reader-control-settings-more')
-                .height(28).padding({ left: 10, right: 8 }).borderRadius(14)
-                .backgroundColor(readerAppColor('TOK_READ_ACTIVE_SOFT', this.appThemeScheme))
-                .responseRegion({ x: 0, y: -8, width: '100%', height: 44 })
-                .enabled(this.actionable())
-                .accessibilityText('更多阅读设置')
-                .onClick((): void => { if (this.actionable()) this.onOpenMore(); });
+              ReaderPanelMoreButton({
+                buttonId: 'reader-control-settings-more', label: '更多阅读设置',
+                actionEnabled: this.actionable(), onOpen: (): void => { if (this.actionable()) this.onOpenMore(); },
+              });
             }
           }.width('100%').alignItems(VerticalAlign.Center);
           Flex({ wrap: FlexWrap.Wrap }) {
             ForEach(TRANSITIONS, (style: ReaderPageTurnStyle): void => {
-              ReaderSettingsChoiceButton({
+              ReaderPanelChoiceButton({ wrapped: true,
                 scheme: this.appThemeScheme,
                 label: readerControlPageTurnOptionLabel(style),
                 selected: readerPageTurnStyle(this.snapshot) === style,
                 available: isReaderPageTurnStyleAvailable(style) && (style !== 'simulation' || this.pageTurnSimulationAvailable),
                 actionEnabled: this.actionable(),
                 buttonId: 'reader-control-settings-pageTurn-' + style,
+                inputCurrent: (): boolean => this.actionable(),
                 onChoose: (): void => this.onPageTurnStyleChange(style),
               })
             }, (style: ReaderPageTurnStyle): string => style)
@@ -190,12 +132,13 @@ export struct ReaderControlSettingsContent {
           this.Label('屏幕方向')
           Flex({ wrap: FlexWrap.Wrap }) {
             ForEach(DIRECTIONS, (direction: ReaderScreenDirection): void => {
-              ReaderSettingsChoiceButton({
+              ReaderPanelChoiceButton({ wrapped: true,
                 scheme: this.appThemeScheme,
                 label: directionLabel(direction),
                 selected: this.snapshot.screenDirection === direction,
                 available: isReaderScreenDirectionAvailable(direction),
                 actionEnabled: this.actionable(),
+                inputCurrent: (): boolean => this.actionable(),
                 onChoose: (): void => this.onScreenDirectionChange(direction),
               })
             }, (direction: ReaderScreenDirection): string => direction)
@@ -203,12 +146,13 @@ export struct ReaderControlSettingsContent {
           this.Label('息屏时间')
           Flex({ wrap: FlexWrap.Wrap }) {
             ForEach(TIMEOUTS, (timeout: ReaderScreenTimeout): void => {
-              ReaderSettingsChoiceButton({
+              ReaderPanelChoiceButton({ wrapped: true,
                 scheme: this.appThemeScheme,
                 label: timeoutLabel(timeout),
                 selected: this.snapshot.screenTimeout === timeout,
                 available: isReaderScreenTimeoutAvailable(timeout),
                 actionEnabled: this.actionable(),
+                inputCurrent: (): boolean => this.actionable(),
                 onChoose: (): void => this.onScreenTimeoutChange(timeout),
               })
             }, (timeout: ReaderScreenTimeout): string => timeout)
@@ -216,14 +160,16 @@ export struct ReaderControlSettingsContent {
           if (this.widePageLayoutAvailable) {
             this.Label('宽屏布局')
             Row({ space: 8 }) {
-              ReaderSettingsChoiceButton({
+              ReaderPanelChoiceButton({ wrapped: true,
                 scheme: this.appThemeScheme, label: '双页', selected: this.widePageLayout === 'spread',
                 available: true, actionEnabled: this.actionable(),
+                inputCurrent: (): boolean => this.actionable(),
                 onChoose: (): void => this.onWidePageLayoutChange('spread'),
               })
-              ReaderSettingsChoiceButton({
+              ReaderPanelChoiceButton({ wrapped: true,
                 scheme: this.appThemeScheme, label: '单页', selected: this.widePageLayout === 'single',
                 available: true, actionEnabled: this.actionable(),
+                inputCurrent: (): boolean => this.actionable(),
                 onChoose: (): void => this.onWidePageLayoutChange('single'),
               })
             }.width('100%')
