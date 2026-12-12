@@ -156,7 +156,8 @@ export class ReaderSessionLaunchController {
   }
 
   setReduceMotion(reduceMotion: boolean): ReaderSessionLaunchTransaction | undefined {
-    if (!reduceMotion || this.current?.ownership !== 'stage') return this.current;
+    if (this.current?.ownership !== 'stage') return undefined;
+    if (!reduceMotion) return this.current;
     this.reducedMotion = true; // disabling it never replays an observed launch
     if (this.current.sourceTransfer !== 'presenting') {
       this.current = { ...this.current, sample: sampleReaderSessionLaunch(0, this.current.geometry, this.curves, true) };
@@ -188,6 +189,12 @@ export class ReaderSessionLaunchController {
     if (value === undefined || value.generation !== generation || value.ownership !== 'exitPending') return false;
     this.current = { ...value, ownership: 'released' };
     return true;
+  }
+
+  clear(generation?: number): void {
+    if (this.current === undefined) return;
+    if (generation !== undefined && this.current.generation !== generation) return;
+    this.current = undefined;
   }
 
   dispose(): void {

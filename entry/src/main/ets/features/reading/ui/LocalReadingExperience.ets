@@ -941,7 +941,11 @@ export struct ReadingExperience {
       this.playbackAndControl.prepareControlPage(page);
       this.viewportAndPrefs.syncControlWindowChrome(false);
     },
-    (): void => this.playbackAndControl.dismissControlShell());
+    (): void => this.playbackAndControl.dismissControlShell(),
+    (): void => {
+      this.viewportAndPrefs.applyWindowPolicyForChromeOwner();
+      this.viewportAndPrefs.updateSmartGestureMonitor();
+    });
   private readonly launchMotion: ReaderPlaybackLaunchMotion = {
     clearStaticCapsuleOrigin: (type): void => this.auxiliarySession.clearStaticCapsuleOrigin(type),
     prepareControlOpen: (page) => this.auxiliarySession.prepareControlOpen(page),
@@ -1023,6 +1027,7 @@ export struct ReadingExperience {
     awaitOrdinaryFirstPagePersistence: (): Promise<void> => this.pagination.awaitOrdinaryFirstPagePersistence(),
     deferReplaceReload: (): void => this.pageTurn.deferReplaceReload(),
     reloadCurrentChapter: (reason: string): void => this.chapterSession.reloadCurrentChapter(reason),
+    reconcileLaunchLayout: (): void => this.reconcileSessionLaunchLayout(),
   });
 
   private readonly sceneActors: ReaderMountedReadingSceneActors = {
@@ -1101,7 +1106,10 @@ export struct ReadingExperience {
       if (this.auxiliarySession.sessionCapsuleType() === 'tts') this.playbackAndControl.toggleTts();
       else this.playbackAndControl.toggleAutoPage();
     },
-    onViewportResize: (width: number, height: number): void => this.viewportAndPrefs.updateViewportSize(width, height),
+    onViewportResize: (width: number, height: number): void => {
+      this.viewportAndPrefs.updateViewportSize(width, height);
+      this.reconcileSessionLaunchLayout();
+    },
     onKeyEvent: (event: KeyEvent): boolean => this.pageChromeAndContinuous.handleKeyEvent(event),
   };
 
@@ -1453,10 +1461,12 @@ export struct ReadingExperience {
 
   private onExpandedLayoutChanged(): void {
     this.viewportAndPrefs.reflowAfterWindowGeometryChange();
+    this.reconcileSessionLaunchLayout();
   }
 
   private onWindowMetricsRevisionChanged(): void {
     this.viewportAndPrefs.reflowAfterWindowGeometryChange();
+    this.reconcileSessionLaunchLayout();
   }
 
   private onPrefetchDownloadActivityChanged(): void {

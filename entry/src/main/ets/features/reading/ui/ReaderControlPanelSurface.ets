@@ -358,10 +358,12 @@ export class ReaderControlPanelRuntimeHost {
       });
     }
 
-    this.publishContentFrame(this.layoutGeometry.layoutFrame());
     this.host.syncProgress();
-    this.host.intent({ kind: 'visualSessionChange', state: session });
-    this.publishDockBounds(0);
+    if (this.nativeMotionMode !== '' && this.nativeMotionGeneration === generation) {
+      this.publishContentFrame(this.layoutGeometry.layoutFrame());
+      this.host.intent({ kind: 'visualSessionChange', state: session });
+      this.publishDockBounds(0);
+    }
     this.confirmLaunchSourceReady();
   }
 
@@ -371,8 +373,14 @@ export class ReaderControlPanelRuntimeHost {
     session: ReaderControlSessionState,
     apply: () => void,
   ): void {
+    let finished = false;
     const finish = (): void => {
-      if (!this.runtimeMounted || this.nativeMotionGeneration !== generation) return;
+      if (finished || !this.runtimeMounted || this.nativeMotionGeneration !== generation) return;
+      finished = true;
+      if (this.nativeMotionTimer >= 0) {
+        clearTimeout(this.nativeMotionTimer);
+        this.nativeMotionTimer = -1;
+      }
       this.nativeMotionMode = '';
       this.host.paint().visibilityAnimating = false;
       const settled: ReaderControlSessionState = {
@@ -385,6 +393,7 @@ export class ReaderControlPanelRuntimeHost {
       this.host.paint().visualSession = settled;
       this.host.paint().directSheetClosing = false;
       this.host.paint().controlPresented = settled.location.level !== 'hidden' || this.launchActive();
+      this.publishContentFrame(this.layoutGeometry.layoutFrame());
       if (!readerControlSessionStateEquals(this.host.linkedSession(), settled)) {
         this.host.publishSession(settled);
       }
@@ -405,7 +414,9 @@ export class ReaderControlPanelRuntimeHost {
       },
       apply,
     );
-    this.nativeMotionTimer = setTimeout(finish, duration + 64);
+    if (!finished && this.nativeMotionGeneration === generation) {
+      this.nativeMotionTimer = setTimeout(finish, duration + 64);
+    }
   }
 
   private paintChrome(open: boolean, reduce: boolean): void {

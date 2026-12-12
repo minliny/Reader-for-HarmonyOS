@@ -159,6 +159,22 @@ export class ReadingOverlayState {
     const launch = this.sessionLaunch;
     return launch !== undefined && launch.ownership === 'stage' && !launch.sample.finished;
   }
+
+  launchFlightActive(): boolean {
+    return this.launchRenderWorkBlocked();
+  }
+
+  launchControlsBlocking(): boolean {
+    const launch = this.sessionLaunch;
+    if (launch === undefined) return false;
+    if (launch.ownership === 'handoffPending') return true;
+    return launch.ownership === 'stage' && (launch.sourceTransfer !== 'presenting' || !launch.sample.finished);
+  }
+
+  launchChromeOverlayActive(): boolean {
+    const launch = this.sessionLaunch;
+    return launch !== undefined && !launch.sample.finished;
+  }
 }
 
 /** Mounted route, body readiness and playback facts. */
@@ -195,7 +211,7 @@ export class ReadingSessionState {
     const autoVisible = autoStatus === 'running' || autoStatus === 'paused';
     const ttsStatus = this.ttsState.status;
     return autoVisible || ttsStatus === 'playing' || ttsStatus === 'paused' ||
-      ttsStatus === 'preparing' || ttsStatus === 'resuming';
+      ttsStatus === 'preparing' || ttsStatus === 'resuming' || ttsStatus === 'interrupted';
   }
 }
 

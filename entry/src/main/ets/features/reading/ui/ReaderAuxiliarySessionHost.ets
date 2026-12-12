@@ -20,6 +20,7 @@ import {
   resumeReaderControlSessionTarget,
   type ReaderControlLaunchSource, type ReaderControlLocation, type ReaderControlPage, type ReaderControlSessionState,
 } from '../presentation/ReaderControlState';
+import { setReaderSessionChromeOverlayActive } from '../presentation/ReaderPageChromeModel';
 import {
   ReaderPageChromeLayoutSnapshot,
   ReaderPageChromeMeasurements,
@@ -84,6 +85,7 @@ export class ReaderAuxiliarySessionHost {
   private readonly ctx: ReadingSessionResources;
   private readonly restoreControlPage: (page: ReaderControlPage) => void;
   private readonly hideControl: () => void;
+  private readonly onLaunchChromeStateChanged: () => void;
   private readonly capsuleMeasurements: ReadingAuxiliaryCapsuleMeasurements = new ReadingAuxiliaryCapsuleMeasurements();
   private launchController: ReaderSessionLaunchController | undefined = undefined;
   private capsuleMorphSource: ReaderSessionMorphSourceMeasurement | undefined = undefined;
@@ -102,10 +104,16 @@ export class ReaderAuxiliarySessionHost {
   private exitAnimator: AnimatorResult | undefined = undefined;
   private motionWaiters: (() => void)[] = [];
 
-  constructor(ctx: ReadingSessionResources, restoreControlPage: (page: ReaderControlPage) => void, hideControl: () => void) {
+  constructor(
+    ctx: ReadingSessionResources,
+    restoreControlPage: (page: ReaderControlPage) => void,
+    hideControl: () => void,
+    onLaunchChromeStateChanged: () => void = (): void => {},
+  ) {
     this.ctx = ctx;
     this.restoreControlPage = restoreControlPage;
     this.hideControl = hideControl;
+    this.onLaunchChromeStateChanged = onLaunchChromeStateChanged;
   }
 
   prepareOnMount(): void {
@@ -123,9 +131,13 @@ export class ReaderAuxiliarySessionHost {
   }
 
   sessionCapsuleType(): ReaderSessionCapsuleType {
+    const autoStatus = this.ctx.renderState.session.autoPageStatus;
+    if (autoStatus === 'running' || autoStatus === 'paused') {
+      return 'autoPage';
+    }
     const ttsStatus = this.ctx.renderState.session.ttsState.status;
     if (ttsStatus === 'playing' || ttsStatus === 'paused' ||
-      ttsStatus === 'preparing' || ttsStatus === 'resuming') {
+      ttsStatus === 'preparing' || ttsStatus === 'resuming' || ttsStatus === 'interrupted') {
       return 'tts';
     }
     return 'autoPage';
@@ -311,6 +323,8 @@ export class ReaderAuxiliarySessionHost {
     }
     this.ctx.renderState.overlay.sessionLaunchStageOpacity = 1;
     this.ctx.renderState.overlay.sessionLaunch = tx;
+    this.syncLaunchChromeOverlayState();
+    this.onLaunchChromeStateChanged();
     if (readerTransitionsEnabled()) {
       readerBeginTransition({
         kind: 'launch',
@@ -346,9 +360,10 @@ export class ReaderAuxiliarySessionHost {
     } else if (current.ownership === 'stage' && !current.sample.finished) {
       this.cancel('sourceChanged');
     } else {
-      this.finish();
-      if (current.ownership === 'stage' && this.flightOriginLocation !== undefined) {
-        this.rememberStaticSessionCapsuleOrigin(current.geometry.type, this.flightOriginLocation);
+      const origin = this.flightOriginLocation;
+      this.finish(current);
+      if (current.ownership === 'stage' && origin !== undefined) {
+        this.rememberStaticSessionCapsuleOrigin(current.geometry.type, origin);
       }
     }
     return this.ctx.renderState.overlay.sessionLaunch;
@@ -362,7 +377,10 @@ export class ReaderAuxiliarySessionHost {
       return;
     }
     const next = this.launchController.setReduceMotion(this.ctx.route.reduceMotion());
-    this.ctx.renderState.overlay.sessionLaunch = next;
+    if (next?.ownership === 'stage') {
+      this.ctx.renderState.overlay.sessionLaunch = next;
+      this.settlePresentedStage(next);
+    }
   }
 
   onReduceMotionChanged(): void {
@@ -446,6 +464,8 @@ export class ReaderAuxiliarySessionHost {
       this.finish(next);
       return;
     }
+    this.syncLaunchChromeOverlayState();
+    this.onLaunchChromeStateChanged();
     if (next.ownership === 'handoffPending') {
       if (readerTransitionsEnabled()) {
         readerBeginTransition({
@@ -481,10 +501,10 @@ export class ReaderAuxiliarySessionHost {
     const next = this.launchController.snapshot();
     if (next !== undefined) {
       this.ctx.renderState.overlay.sessionLaunch = next;
-      if (next.sourceTransfer === 'presenting' && !next.sample.controlsPresented &&
-        readerControlHostVisible(this.ctx.renderState.chrome.controlSession)) {
-        this.ctx.shared.controlDirectory.request(dismissReaderControlSession(this.ctx.renderState.chrome.controlSession, 0));
-        this.ctx.shared.controlDirectory.copyVisual(this.ctx.renderState.chrome.controlSession);
+      if (next.sourceTransfer === 'presenting') {
+        this.settlePresentedStage(next);
+      } else {
+        this.syncLaunchChromeOverlayState();
       }
       this.scheduleFrame(generation);
     }
@@ -608,13 +628,7 @@ export class ReaderAuxiliarySessionHost {
         this.finish();
         return;
       }
-      if (!next.sample.controlsPresented && readerControlHostVisible(this.ctx.renderState.chrome.controlSession)) {
-        this.ctx.shared.controlDirectory.request(dismissReaderControlSession(this.ctx.renderState.chrome.controlSession, 0));
-        this.ctx.shared.controlDirectory.copyVisual(this.ctx.renderState.chrome.controlSession);
-      }
-      if (next.sample.finished || next.sample.settled) {
-        this.resolveMotionWaiters();
-      }
+      this.settlePresentedStage(next);
       if (!next.sample.finished) {
         this.scheduleFrame(generation);
       }
@@ -634,8 +648,9 @@ export class ReaderAuxiliarySessionHost {
 
   private fadeExit(generation: number): void {
     const finishExit = (): void => {
+      if (this.launchGeneration !== generation) return;
       this.launchController?.finishExit(generation);
-      this.finish();
+      this.finish(this.ctx.renderState.overlay.sessionLaunch);
     };
     const param = readerMotionReducedFadeParam(finishExit);
     const duration = param.duration ?? readerMotionValueDurationMs(READER_CONTROL_OPEN_MS, this.ctx.route.reduceMotion());
@@ -670,15 +685,37 @@ export class ReaderAuxiliarySessionHost {
     }
   }
 
-  finish(_released?: ReaderSessionLaunchTransaction): void {
+  finish(released?: ReaderSessionLaunchTransaction): void {
     this.clearDeadline();
     this.clearNativeLaunchTimer();
     this.cancelExitAnimator();
     this.flightControlSession = undefined;
     this.flightOriginLocation = undefined;
+    this.launchController?.clear(released?.generation);
     this.ctx.renderState.overlay.sessionLaunch = undefined;
     this.ctx.renderState.overlay.sessionLaunchStageOpacity = 1;
+    this.syncLaunchChromeOverlayState();
+    this.onLaunchChromeStateChanged();
     this.resolveMotionWaiters();
+  }
+
+  private syncLaunchChromeOverlayState(): void {
+    setReaderSessionChromeOverlayActive(this.ctx.renderState.overlay.launchChromeOverlayActive());
+  }
+
+  private settlePresentedStage(next: ReaderSessionLaunchTransaction): void {
+    if (next.sourceTransfer === 'presenting' && !next.sample.controlsPresented &&
+      readerControlHostVisible(this.ctx.renderState.chrome.controlSession)) {
+      this.ctx.shared.controlDirectory.request(dismissReaderControlSession(this.ctx.renderState.chrome.controlSession, 0));
+      this.ctx.shared.controlDirectory.copyVisual(this.ctx.renderState.chrome.controlSession);
+    }
+    if (next.sample.finished || next.sample.settled) {
+      this.resolveMotionWaiters();
+    }
+    this.syncLaunchChromeOverlayState();
+    if (next.sample.finished) {
+      this.onLaunchChromeStateChanged();
+    }
   }
 
   private clearDeadline(): void {
@@ -704,6 +741,7 @@ export class ReaderAuxiliarySessionHost {
 
   dispose(): void {
     this.cancel('stop');
+    setReaderSessionChromeOverlayActive(false);
     this.launchController?.dispose();
     this.launchController = undefined;
     this.capsuleMeasurements.retirePending();

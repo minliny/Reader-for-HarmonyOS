@@ -105,8 +105,10 @@ export class ReaderControlDirectorySession {
   admitVisual(session: ReaderControlSessionState): void {
     const wasPresented = this.lifecycle.windowOwnedByControl();
     this.copyVisual(session);
-    this.lifecycle.publishClosing(readerControlHostClosing(session));
-    if (wasPresented !== this.lifecycle.windowOwnedByControl()) {
+    const closing = readerControlHostClosing(session);
+    this.lifecycle.publishClosing(closing);
+    const nowPresented = readerControlHostVisible(session) || closing;
+    if (wasPresented !== nowPresented) {
       this.lifecycle.applyWindowPolicy();
     }
   }
