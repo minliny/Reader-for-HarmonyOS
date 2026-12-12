@@ -1715,8 +1715,8 @@ test('search measures a whole viewport in one update and the status row travels 
   assert.deepEqual(update.right.properties.map(node => node.name.getText()), ['width', 'height']);
   const list = component(method(file, 'content'), 'List');
   assert.equal(modifier(list, 'height')[0].text, '100%');
-  assert.equal(modifier(list, 'contentStartOffset')[0].getText(), 'this.headerBottom + 6');
-  assert.equal(modifier(list, 'contentEndOffset')[0].getText(), 'this.view.running ? 92 : 20');
+  assert.equal(modifier(list, 'contentStartOffset')[0].getText(), 'searchResultsContentStartOffset(this.headerBottom)');
+  assert.equal(modifier(list, 'contentEndOffset')[0].getText(), 'searchResultsContentEndOffset(this.view.running && this.count > 0)');
   const [header] = components(list.body, 'ListItem');
   expectCall(header.body.statements[0].expression, 'tools', 'this');
   assert.equal(components(list.body, 'LazyForEach').length, 1);
