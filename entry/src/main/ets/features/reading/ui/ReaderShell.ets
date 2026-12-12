@@ -26,6 +26,7 @@ import type { ReadingPrefetchActivity } from '../application/ReadingPrefetchHost
 import type {
   ReaderBookIdentity,
   ReaderBookmarkAnchorRequest,
+  ReaderCurrentPageBookmarkRequest,
   ReaderDirectoryChapterStartBookmarkRequest,
   ReaderPageBookmarkToggleRequest,
 } from '../presentation/ReaderBookmarkProjection';
@@ -179,6 +180,8 @@ export struct ReaderShell {
       Promise.reject(new Error('Bookmark projection loader unavailable'));
   onCreateChapterStartBookmark: (request: ReaderDirectoryChapterStartBookmarkRequest) => void =
     (_request: ReaderDirectoryChapterStartBookmarkRequest): void => {};
+  onCreateCurrentPageBookmark: (request: ReaderCurrentPageBookmarkRequest) => void =
+    (_request: ReaderCurrentPageBookmarkRequest): void => {};
   onTogglePageBookmark: (request: ReaderPageBookmarkToggleRequest) => void =
     (_request: ReaderPageBookmarkToggleRequest): void => {};
   onCloseDirectory: () => void = (): void => {};
@@ -388,6 +391,9 @@ export struct ReaderShell {
           chapterStartBookmarkCreationEnabled: this.contentKind !== 'manga' && this.chapterStartBookmarkCreationEnabled,
           onCreateChapterStartBookmark: (request: ReaderDirectoryChapterStartBookmarkRequest): void => {
             if (this.acceptsTextInput(_identity)) this.onCreateChapterStartBookmark(request);
+          },
+          onCreateCurrentPageBookmark: (request: ReaderCurrentPageBookmarkRequest): void => {
+            if (this.acceptsTextInput(_identity)) this.onCreateCurrentPageBookmark(request);
           },
           onTogglePageBookmark: (request: ReaderPageBookmarkToggleRequest): void => {
             if (this.acceptsTextInput(_identity)) this.onTogglePageBookmark(request);

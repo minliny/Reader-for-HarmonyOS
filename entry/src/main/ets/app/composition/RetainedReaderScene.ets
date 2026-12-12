@@ -8,7 +8,10 @@ import type { RemoteReadingFailureKind } from '../../common/reading/RemoteConten
 import type { LocalReadingTocEntry } from '../../common/reading/LocalReadingFlowTypes';
 import type { RemoteReadingSession } from '../../common/reading/ReadingFlowTypes';
 import { ReadingCommitPresentation } from '../../features/reading/presentation/ReadingCommitPresentation';
-import type { ReaderPageBookmarkToggleRequest } from '../../features/reading/presentation/ReaderBookmarkProjection';
+import type {
+  ReaderCurrentPageBookmarkRequest,
+  ReaderPageBookmarkToggleRequest,
+} from '../../features/reading/presentation/ReaderBookmarkProjection';
 import type { ReaderDirectoryOperations } from '../../features/reading/presentation/ReaderDirectoryOperations';
 import {
   ReadingEntryPresentation,
@@ -151,6 +154,7 @@ export struct RetainedReaderScene {
         onLoadControlBookmarks: (sourceId: string, bookId: string, current: () => boolean): Promise<void> =>
           this.ports?.directory.loadControlBookmarks(sourceId, bookId, current) ?? Promise.reject(new Error('Bookmark projection loader unavailable')),
         onCreateChapterStartBookmark: this.directoryActions.createChapterStart,
+        onCreateCurrentPageBookmark: (request: ReaderCurrentPageBookmarkRequest): void => this.ports?.directory.createCurrentPageBookmark(request),
         onTogglePageBookmark: (request: ReaderPageBookmarkToggleRequest): void => this.ports?.directory.togglePageBookmark(request),
         directoryOpening: this.reading.directoryPresentationGeneration,
         isDirectoryOpeningCurrent: this.ports.isDirectoryOpeningCurrent, onDirectoryBackBridge: this.ports.directoryBack,

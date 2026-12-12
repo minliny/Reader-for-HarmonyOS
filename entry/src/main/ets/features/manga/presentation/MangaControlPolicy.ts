@@ -1,0 +1,244 @@
+/**
+ * Pure control, back-precedence, gesture, zoom-pan, and layout policy for MangaReadingSurface.
+ * Uses only self-contained TypeScript so Node `--experimental-strip-types` can test it directly.
+ */
+
+/** Optical clearance below a live status/cutout edge for the 54vp control top bar. */
+export const READER_CONTROL_SAFE_TOP_GAP = 10;
+
+export const MANGA_BOUNDARY_PULL_THRESHOLD_VP = 64;
+export const MANGA_MIN_ZOOM = 1;
+export const MANGA_MAX_ZOOM = 3;
+
+export type MangaBackAction =
+  | 'keyboard'
+  | 'more'
+  | 'modeSheet'
+  | 'settingsSheet'
+  | 'directory'
+  | 'downloads'
+  | 'controls'
+  | 'resetZoom'
+  | 'exit';
+
+export interface MangaBackState {
+  readonly keyboardOpen: boolean;
+  readonly more: boolean;
+  readonly modeSheet?: boolean;
+  readonly settingsSheet?: boolean;
+  readonly directory: boolean;
+  readonly downloads: boolean;
+  readonly controls: boolean;
+  readonly zoom: number;
+  readonly errorActive?: boolean;
+}
+
+/**
+ * MANGA-05 Back precedence:
+ * IME keyboard -> more menu -> modal sheets -> directory -> downloads -> controls -> zoom reset -> exit.
+ */
+export function resolveMangaBackAction(state: MangaBackState): MangaBackAction {
+  if (state.keyboardOpen) return 'keyboard';
+  if (state.more) return 'more';
+  if (state.modeSheet === true) return 'modeSheet';
+  if (state.settingsSheet === true) return 'settingsSheet';
+  if (state.directory) return 'directory';
+  if (state.downloads) return 'downloads';
+  if (state.controls && state.errorActive !== true) return 'controls';
+  if (Number.isFinite(state.zoom) && state.zoom > 1) return 'resetZoom';
+  return 'exit';
+}
+
+export interface MangaBoundaryPullStartInput {
+  readonly horizontal: boolean;
+  readonly isAtEnd: boolean;
+  readonly yOffset: number;
+  readonly pageIndex: number;
+  readonly totalPages: number;
+  readonly zoom: number;
+}
+
+export interface MangaBoundaryPullUpdateInput {
+  readonly horizontal: boolean;
+  readonly boundaryDirection: number;
+  readonly distance: number;
+  readonly pageIndex: number;
+  readonly totalPages: number;
+  readonly zoom: number;
+  readonly thresholdVp?: number;
+}
+
+export interface MangaBoundaryPullEndInput {
+  readonly horizontal: boolean;
+  readonly boundaryDirection: number;
+  readonly distance: number;
+  readonly pageIndex: number;
+  readonly totalPages: number;
+  readonly zoom: number;
+  readonly thresholdVp?: number;
+}
+
+/**
+ * Resolves the initial boundary pull direction on PanGesture start.
+ * MANGA-05 prohibits pull-down previous chapter (`-1` at vertical top when `pageIndex <= 0`),
+ * while preserving pull-up next page/chapter at bottom `isAtEnd()` and intra-chapter previous page.
+ */
+export function resolveMangaBoundaryPullDirection(input: MangaBoundaryPullStartInput): -1 | 0 | 1 {
+  if (!Number.isFinite(input.zoom) || input.zoom > 1) return 0;
+  if (input.horizontal) return 1;
+  if (input.isAtEnd) return 1;
+  if (Number.isFinite(input.yOffset) && input.yOffset <= 1 && input.pageIndex > 0) {
+    return -1;
+  }
+  return 0;
+}
+
+/**
+ * Computes the normalized [0, 1] pull ratio for the chapter-end pull-up feedback bar.
+ * Never activates for pull-down (`boundaryDirection < 0`) or zoomed panning.
+ */
+export function resolveMangaBoundaryPullRatio(input: MangaBoundaryPullUpdateInput): number {
+  if (!Number.isFinite(input.zoom) || input.zoom > 1) return 0;
+  if (input.horizontal) return 0;
+  if (input.boundaryDirection <= 0 || input.distance >= 0) return 0;
+  if (input.totalPages <= 0 || input.pageIndex < input.totalPages - 1) return 0;
+  const threshold = input.thresholdVp !== undefined && Number.isFinite(input.thresholdVp) && input.thresholdVp > 0
+    ? input.thresholdVp
+    : MANGA_BOUNDARY_PULL_THRESHOLD_VP;
+  return Math.min(1, Math.abs(input.distance) / threshold);
+}
+
+/**
+ * Resolves whether releasing a PanGesture turns page/chapter (`-1`, `0`, or `1`).
+ * Vertical pull-down at `pageIndex <= 0` (previous chapter) is strictly prohibited.
+ */
+export function resolveMangaBoundaryTurnDirection(input: MangaBoundaryPullEndInput): -1 | 0 | 1 {
+  if (!Number.isFinite(input.zoom) || input.zoom > 1) return 0;
+  if (!Number.isFinite(input.distance)) return 0;
+  const threshold = input.thresholdVp !== undefined && Number.isFinite(input.thresholdVp) && input.thresholdVp > 0
+    ? input.thresholdVp
+    : MANGA_BOUNDARY_PULL_THRESHOLD_VP;
+  if (Math.abs(input.distance) < threshold) return 0;
+  const direction: -1 | 1 = input.distance < 0 ? 1 : -1;
+  if (input.horizontal) return direction;
+  if (direction === 1 && input.boundaryDirection === 1) return 1;
+  if (direction === -1 && input.boundaryDirection === -1 && input.pageIndex > 0) return -1;
+  return 0;
+}
+
+export interface MangaPanOffset {
+  readonly panX: number;
+  readonly panY: number;
+}
+
+export interface MangaPanClampInput {
+  readonly panX: number;
+  readonly panY: number;
+  readonly zoom: number;
+  readonly viewportWidth: number;
+  readonly viewportHeight: number;
+  readonly contentWidth?: number;
+  readonly contentHeight?: number;
+}
+
+export interface MangaScaledContentSize {
+  readonly width: number;
+  readonly height: number;
+}
+
+export function clampMangaZoom(
+  zoom: number,
+  minZoom: number = MANGA_MIN_ZOOM,
+  maxZoom: number = MANGA_MAX_ZOOM,
+): number {
+  if (!Number.isFinite(zoom)) return minZoom;
+  return Math.min(maxZoom, Math.max(minZoom, zoom));
+}
+
+export function resolveMangaScaledContentSize(
+  geometryWidth: number,
+  geometryHeight: number,
+  viewportWidth: number,
+  viewportHeight: number,
+  fit: boolean,
+  zoom: number,
+): MangaScaledContentSize {
+  const safeGeoW = Math.max(1, Number.isFinite(geometryWidth) ? geometryWidth : 1);
+  const safeGeoH = Math.max(1, Number.isFinite(geometryHeight) ? geometryHeight : 1);
+  const safeVpW = Math.max(1, Number.isFinite(viewportWidth) ? viewportWidth : 1);
+  const safeVpH = Math.max(1, Number.isFinite(viewportHeight) ? viewportHeight : 1);
+  const safeZoom = clampMangaZoom(zoom);
+  const widthScale = safeVpW / safeGeoW;
+  const scale = fit ? Math.min(widthScale, safeVpH / safeGeoH) : widthScale;
+  return {
+    width: Math.max(1, safeGeoW * scale * safeZoom),
+    height: Math.max(1, safeGeoH * scale * safeZoom),
+  };
+}
+
+function clampSymmetric(value: number, maxAbs: number): number {
+  const clamped = Math.min(maxAbs, Math.max(-maxAbs, value));
+  return clamped === 0 ? 0 : clamped;
+}
+
+export function clampMangaPanAxis(
+  offset: number,
+  zoom: number,
+  viewportExtent: number,
+  contentExtent?: number,
+): number {
+  const safeZoom = Number.isFinite(zoom) ? zoom : 1;
+  if (safeZoom <= 1) return 0;
+  const vp = Number.isFinite(viewportExtent) && viewportExtent > 0 ? viewportExtent : 0;
+  const scaled = contentExtent !== undefined && Number.isFinite(contentExtent)
+    ? Math.max(0, contentExtent)
+    : vp * safeZoom;
+  const maxPan = Math.max(0, (scaled - vp) / 2);
+  const raw = Number.isFinite(offset) ? offset : 0;
+  return clampSymmetric(raw, maxPan);
+}
+
+export function clampMangaPanOffset(input: MangaPanClampInput): MangaPanOffset {
+  return {
+    panX: clampMangaPanAxis(input.panX, input.zoom, input.viewportWidth, input.contentWidth),
+    panY: clampMangaPanAxis(input.panY, input.zoom, input.viewportHeight, input.contentHeight),
+  };
+}
+
+/**
+ * Monotonic bottom-dock width respecting horizontal safe-area insets.
+ * Replaces the inverted `viewportWidth >= 600 ? 440 : 560` drop.
+ */
+export function resolveMangaDockWidth(
+  viewportWidth: number,
+  leftInset: number = 0,
+  rightInset: number = 0,
+): number {
+  const width = Number.isFinite(viewportWidth) && viewportWidth > 0 ? viewportWidth : 0;
+  const left = Number.isFinite(leftInset) && leftInset > 0 ? leftInset : 0;
+  const right = Number.isFinite(rightInset) && rightInset > 0 ? rightInset : 0;
+  const available = Math.max(0, width - 24 - left - right);
+  const cap = width >= 600 ? 560 : 440;
+  return Math.min(available, cap);
+}
+
+export interface MangaToolsPadding {
+  readonly left: number;
+  readonly right: number;
+  readonly top: number;
+}
+
+export function resolveMangaToolsPadding(
+  topInset: number,
+  leftInset: number = 0,
+  rightInset: number = 0,
+): MangaToolsPadding {
+  const safeTop = Number.isFinite(topInset) && topInset > 0 ? topInset : 0;
+  const safeLeft = Number.isFinite(leftInset) && leftInset > 0 ? leftInset : 0;
+  const safeRight = Number.isFinite(rightInset) && rightInset > 0 ? rightInset : 0;
+  return {
+    left: Math.max(8, safeLeft + 8),
+    right: Math.max(8, safeRight + 8),
+    top: Math.max(19, safeTop + READER_CONTROL_SAFE_TOP_GAP),
+  };
+}

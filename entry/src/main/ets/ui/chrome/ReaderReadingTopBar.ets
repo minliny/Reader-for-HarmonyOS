@@ -96,7 +96,6 @@ export struct ReaderReadingTopBar {
   @BuilderParam leading: () => void = this.empty;
   @BuilderParam trailing: () => void = this.empty;
   @State private subtitleWidthVp: number = 0;
-  @State private trailingSlotWidthVp: number = 0;
 
   @Builder private empty() {}
 
@@ -170,7 +169,6 @@ export struct ReaderReadingTopBar {
           if (this.variant === 'reading') {
             Row() { this.leading(); }
               .id('reader-control-topbar-leading')
-              .constraintSize({ minWidth: this.trailingSlotWidthVp })
               .hitTestBehavior(HitTestMode.Transparent);
           } else {
             this.leading();
@@ -204,13 +202,7 @@ export struct ReaderReadingTopBar {
             });
           if (this.variant === 'reading') {
             Row() { this.trailing(); }
-              .id('reader-control-topbar-trailing')
-              .onAreaChange((_previous: Area, current: Area): void => {
-                const width = Number(current.width);
-                if (Number.isFinite(width) && width > 0 && Math.abs(width - this.trailingSlotWidthVp) > 0.5) {
-                  this.trailingSlotWidthVp = width;
-                }
-              });
+              .id('reader-control-topbar-trailing');
           } else {
             this.trailing();
           }

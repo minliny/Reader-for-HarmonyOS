@@ -15,6 +15,8 @@ import { readerFloatingPlateShadow } from '../../../ui/surfaces/ReaderSurfaceSpe
 import type { ReaderDirectoryNavigationPortFactory } from '../application/ReaderDirectoryNavigation';
 import type { ReaderBookIdentity, ReaderDirectoryChapterStartBookmarkRequest } from '../presentation/ReaderBookmarkProjection';
 import { EMPTY_READING_DIRECTORY_RECOVERY, type ReadingDirectoryRecovery } from '../presentation/ReadingDirectoryRecovery';
+import type { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
+import { readerControlDirectoryCatalogViewportHeight } from './ReaderControlDirectoryGeometry';
 import { ReaderCatalogContent } from './ReaderCatalogContent';
 import type { ReaderDirectoryDataPublication } from '../../../common/reading/ReaderDirectoryDataSnapshot';
 import type { ReaderControlTemporaryInputKind } from '../presentation/ReaderControlState';
@@ -24,7 +26,7 @@ export struct ReaderControlDirectoryContent {
   @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
   @State private pressTarget: ReaderPressTarget | undefined = undefined;
-  @StorageLink('readerAppScheme') private appThemeScheme: string = 'day';
+  @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
   entries: LocalReadingTocEntry[] = [];
   directoryPublication: ReaderDirectoryDataPublication | undefined = undefined;
   @Prop directoryEntriesRevision: number = 0;
@@ -50,9 +52,11 @@ export struct ReaderControlDirectoryContent {
   @Prop @Watch('dismissDirectoryEditing') dismissTemporaryRevision: number = 0;
   @Prop availableWidth: number = 286;
   @Prop availableHeight: number = 190;
+  editingHost?: ReaderEditingVisibility;
   @Prop chapterDownloadEnabled: boolean = false;
   @Prop mangaSearch: boolean = false;
   @Prop chapterStartBookmarkCreationEnabled: boolean = false;
+  @Prop currentPageBookmarkEnabled: boolean = true;
   @Prop bookmarkLoadFailed: boolean = false;
   @Prop bookmarkLoadMessage: string = '';
   @Prop bookmarkRecovery: ReadingDirectoryRecovery = EMPTY_READING_DIRECTORY_RECOVERY;
@@ -75,9 +79,11 @@ export struct ReaderControlDirectoryContent {
   onDeleteBookmarks: (times: number[]) => void = (_times: number[]): void => {};
   onCreateChapterStartBookmark: (request: ReaderDirectoryChapterStartBookmarkRequest) => void =
     (_request: ReaderDirectoryChapterStartBookmarkRequest): void => {};
+  onCreateCurrentPageBookmark: (() => void) | undefined = undefined;
   onRetryBookmarkLoad: () => void = (): void => {};
   private mounted: boolean = false;
   private editorFocused: boolean = false;
+  @State private editorDismissRevision: number = 0;
 
   aboutToAppear(): void {
     this.mounted = true;
@@ -125,9 +131,19 @@ export struct ReaderControlDirectoryContent {
   }
 
   private dismissDirectoryEditing(): void {
-    if (!this.editorFocused) return;
-    this.editorFocused = false;
-    this.onTemporaryLayerChange(false);
+    this.editorDismissRevision += 1;
+    this.editingHost?.dismiss();
+    if (this.editorFocused) {
+      this.editorFocused = false;
+      this.onTemporaryLayerChange(false);
+    }
+    try {
+      void inputMethod.getController().hideTextInput().catch((): void => {
+        // Input method may already be detached when control host dismisses.
+      });
+    } catch (_error) {
+      // Ignore detached inputMethod controller during teardown.
+    }
   }
 
   @Builder
@@ -157,7 +173,11 @@ export struct ReaderControlDirectoryContent {
       .accessibilitySelected(this.tab === tab)
       .enabled(this.canAct())
       .responseRegion(readerActionTouchRegion('100%', this.tabHeight()))
-      .onClick((): void => { if (this.canAct()) this.onTabChange(tab); });
+      .onClick((): void => {
+        if (!this.canAct()) return;
+        if (tab !== this.tab) this.dismissDirectoryEditing();
+        this.onTabChange(tab);
+      });
   }
 
   @Builder
@@ -201,7 +221,9 @@ export struct ReaderControlDirectoryContent {
         opening: this.sessionKey,
         currentChapterIndex: this.currentChapterIndex,
         compact: true,
-        compactViewportHeight: Math.max(0, this.availableHeight - this.tabHeight() - 12),
+        compactViewportHeight: readerControlDirectoryCatalogViewportHeight(this.availableHeight, this.tabHeight()),
+        editingHost: this.editingHost,
+        editorDismissRevision: this.editorDismissRevision,
         rowHeight: Math.max(44, this.rowHeight()),
         availableWidth: this.availableWidth,
         showTools: this.progress >= 1,
@@ -214,6 +236,10 @@ export struct ReaderControlDirectoryContent {
         catalogComplete: this.catalogComplete,
         catalogBusy: this.catalogLoading,
         catalogMessage: this.catalogLoadFailed ? '目录加载失败，已保留当前条目' : '',
+        catalogChapterCount: this.catalogChapterCount,
+        catalogCurrentPosition: this.catalogCurrentPosition,
+        catalogReadableChapterCount: this.catalogReadableChapterCount,
+        catalogReadablePosition: this.catalogReadablePosition,
         bookmarkLoadFailed: this.bookmarkLoadFailed,
         bookmarkLoadMessage: this.bookmarkLoadMessage,
         interactionEnabled: this.interactionEnabled,
@@ -223,6 +249,7 @@ export struct ReaderControlDirectoryContent {
         downloadEnabled: this.chapterDownloadEnabled && this.bookmarkRecovery.offlineBlocked !== true,
         bookmarkWriteEnabled: this.bookmarkRecovery.bookmarkWriteEnabled === true,
         bookmarkCreationEnabled: this.chapterStartBookmarkCreationEnabled,
+        currentPageBookmarkEnabled: this.currentPageBookmarkEnabled,
         onRequireCatalog: this.onRequireCompleteCatalog,
         onRetryBookmarks: this.onRetryBookmarkLoad,
         onReturnDirectory: (): void => { if (this.canAct()) this.onTabChange('directory'); },
@@ -232,6 +259,7 @@ export struct ReaderControlDirectoryContent {
         onDownloadChapter: this.onDownloadChapter,
         onDeleteBookmarks: this.onDeleteBookmarks,
         onCreateBookmark: this.onCreateChapterStartBookmark,
+        onCreateCurrentPageBookmark: this.onCreateCurrentPageBookmark,
       }).width('100%');
     }.width('100%');
   }

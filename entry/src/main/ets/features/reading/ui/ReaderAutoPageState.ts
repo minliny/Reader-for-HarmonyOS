@@ -358,3 +358,70 @@ function clampInteger(value: number, minimum: number, maximum: number): number {
   }
   return Math.max(minimum, Math.min(maximum, Math.trunc(value)));
 }
+
+export interface ReaderAutoPageSpeedPreviewState {
+  readonly previewSpeed: number;
+  readonly pendingSpeed: number;
+  readonly generation: number;
+}
+
+export function createReaderAutoPageSpeedPreviewState(): ReaderAutoPageSpeedPreviewState {
+  return { previewSpeed: -1, pendingSpeed: -1, generation: 0 };
+}
+
+export function clearReaderAutoPageSpeedPreview(
+  state: ReaderAutoPageSpeedPreviewState,
+): ReaderAutoPageSpeedPreviewState {
+  return {
+    previewSpeed: -1,
+    pendingSpeed: -1,
+    generation: nextGeneration(state.generation),
+  };
+}
+
+export function beginReaderAutoPageSpeedPreview(
+  state: ReaderAutoPageSpeedPreviewState,
+  speedSeconds: number,
+): ReaderAutoPageSpeedPreviewState {
+  if (!Number.isFinite(speedSeconds)) {
+    return clearReaderAutoPageSpeedPreview(state);
+  }
+  return {
+    previewSpeed: normalizeReaderAutoPageSpeedSeconds(speedSeconds),
+    pendingSpeed: state.pendingSpeed,
+    generation: state.generation,
+  };
+}
+
+export function effectiveReaderAutoPageSpeed(
+  committedSpeed: number,
+  state: ReaderAutoPageSpeedPreviewState,
+): number {
+  if (state.previewSpeed >= READER_AUTO_PAGE_FULL_MIN_SPEED_SECONDS) return state.previewSpeed;
+  if (state.pendingSpeed >= READER_AUTO_PAGE_FULL_MIN_SPEED_SECONDS) return state.pendingSpeed;
+  return normalizeReaderAutoPageSpeedSeconds(committedSpeed);
+}
+
+/**
+ * Computes actual AutoPage turn countdown progress (0..100%) when active and
+ * remainingSeconds is known, or -1 when stopped or timer progress is unavailable.
+ * Speed-setting ratios are never reported as playback progress.
+ */
+export function readerAutoPageTimerProgressPercent(
+  status: ReaderAutoPageStatus,
+  speedSeconds: number,
+  remainingSeconds?: number,
+  awaitingPageCommit: boolean = false,
+): number {
+  if (status === 'stopped') return -1;
+  if (
+    remainingSeconds === undefined ||
+    !Number.isFinite(remainingSeconds) ||
+    !Number.isFinite(speedSeconds) ||
+    speedSeconds <= 0
+  ) {
+    return -1;
+  }
+  const elapsed = awaitingPageCommit ? speedSeconds : Math.max(0, speedSeconds - remainingSeconds);
+  return Math.min(100, Math.max(0, Math.round((elapsed / speedSeconds) * 100)));
+}

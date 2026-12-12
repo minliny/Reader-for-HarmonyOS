@@ -160,6 +160,7 @@ export function ReaderControlPanelModuleContent($$: ReaderControlPlaybackModuleP
 @Builder
 function ReaderControlModuleDirectory($$: ReaderControlPanelModuleProps) {
   ReaderControlDirectoryContent({
+    editingHost: $$.scene.input.editingHost(),
     directoryPublication: $$.scene.facts().document.catalog.publication,
     directoryEntriesRevision: $$.scene.facts().document.catalog.revision,
     currentChapterIndex: $$.scene.facts().document.chapterIndex,
@@ -178,6 +179,7 @@ function ReaderControlModuleDirectory($$: ReaderControlPanelModuleProps) {
     chapterDownloadEnabled: $$.scene.facts().document.download.chapterEnabled,
     mangaSearch: $$.scene.facts().document.search.manga,
     chapterStartBookmarkCreationEnabled: $$.scene.facts().document.bookmarks.allowChapterStart,
+    currentPageBookmarkEnabled: $$.scene.facts().document.bookmarks.pageEnabled,
     progress: $$.scene.geometry.progress(),
     interactionEnabled: $$.scene.input.active('directory'),
     inputCurrent: (): boolean => $$.scene.input.active('directory'),
@@ -204,6 +206,9 @@ function ReaderControlModuleDirectory($$: ReaderControlPanelModuleProps) {
     onDeleteBookmarks: (times: number[]): void => { $$.scene.dispatch({ kind: 'deleteBookmarks', bookmarkTimes: times }); },
     onCreateChapterStartBookmark: (request: ReaderDirectoryChapterStartBookmarkRequest): void => {
       $$.scene.dispatch({ kind: 'createChapterStartBookmark', request });
+    },
+    onCreateCurrentPageBookmark: (): void => {
+      $$.scene.dispatch({ kind: 'createCurrentPageBookmark' });
     },
   });
 }
@@ -331,6 +336,8 @@ function ReaderControlModuleAutoPage($$: ReaderControlPlaybackModuleProps) {
     canNextChapter: $$.scene.input.canStepChapter(1),
     status: $$.scene.facts().playback.automatic.status,
     speedSeconds: $$.scene.facts().playback.automatic.speedSeconds,
+    remainingSeconds: $$.scene.facts().playback.automatic.remainingSeconds ?? -1,
+    awaitingPageCommit: $$.scene.facts().playback.automatic.awaitingPageCommit ?? false,
     timerMinutes: $$.scene.facts().playback.automatic.timerMinutes,
     timerSeconds: $$.scene.facts().playback.automatic.timerSeconds,
     timerSummaryText: $$.scene.facts().playback.automatic.timerSummary,

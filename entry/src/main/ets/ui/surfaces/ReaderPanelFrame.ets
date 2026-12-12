@@ -42,7 +42,7 @@ export class ReaderPanelFrame implements AttributeModifier<CommonAttribute> {
     if (this.id === 'reader-card') {
       instance.backgroundColor(inner.fill)
         .border({ width: TOK_BORDER_W, color: inner.outline })
-        .borderRadius(this.frostedInner ? 14 : 8)
+        .borderRadius(14)
         .clip(true);
       return;
     }

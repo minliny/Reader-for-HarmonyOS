@@ -1,9 +1,79 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import {
+  READING_COMMON_SPECIFIERS,
+  STRICT_ARKUI_FRAME_CALLBACK_STUB,
+  STRICT_ARKUI_WINDOW_METRICS_STUB,
+  STRICT_BASIC_SERVICES_DEVICE_STUB,
+  registerStrictHarmonyHooks,
+} from '../helpers/strict-harmony-hooks.ts';
+import { createDefaultReaderSettingsSnapshot } from '../../entry/src/main/ets/common/reading/ReaderSettingsState.ts';
+import { createDefaultReaderAppearanceSnapshot } from '../../entry/src/main/ets/features/reading/application/ReaderAppearanceState.ts';
+import { createReaderTtsState } from '../../entry/src/main/ets/features/reading/application/ReaderTtsState.ts';
+import {
+  createReaderControlSessionState,
+  openReaderControlSession,
+  setReaderControlHostPage,
+  type ReaderControlPage,
+  type ReaderControlSessionState,
+} from '../../entry/src/main/ets/features/reading/presentation/ReaderControlState.ts';
+import { DEFAULT_READER_SMART_GESTURES } from '../../entry/src/main/ets/features/reading/application/ReaderSmartGesturePolicy.ts';
+import { deriveReaderSessionCapsule } from '../../entry/src/main/ets/features/reading/ui/ReaderSessionCapsuleModel.ts';
+import { ReaderSessionMorphSourceMeasurement } from '../../entry/src/main/ets/features/reading/ui/ReaderSessionMorphState.ts';
 import { buildReaderSessionLaunchGeometry, sampleReaderSessionLaunch }
   from '../../entry/src/main/ets/features/reading/ui/ReaderSessionLaunchPresentation.ts';
 import { READER_SESSION_SOURCE_TRANSFER_DEADLINE_MS, ReaderSessionLaunchController }
   from '../../entry/src/main/ets/features/reading/ui/ReaderSessionLaunchController.ts';
+
+globalThis['__launchTestState'] = {
+  volumeKeyHandler: undefined as unknown,
+  smartGestureDecide: undefined as ((gesture: string) => string) | undefined,
+};
+
+const hooks = registerStrictHarmonyHooks({
+  loadEts: true,
+  stripEtsDecorators: true,
+  specifiers: {
+    ...READING_COMMON_SPECIFIERS,
+    '@kit.ArkUI': `${STRICT_ARKUI_WINDOW_METRICS_STUB}\n${STRICT_ARKUI_FRAME_CALLBACK_STUB}`,
+    '@kit.BasicServicesKit': STRICT_BASIC_SERVICES_DEVICE_STUB,
+    '@ohos.curves': 'export default { cubicBezierCurve: () => ({ interpolate: (p) => p }) };',
+    '../../../ui/foundation/ReaderMotionPolicy': 'export function readerMotionReducedFadeParam(onFinish) { return { duration: 0, onFinish }; }',
+    '../../../app/ReaderBrightnessWriter': 'export class ReaderBrightnessWriter { reset() {} }',
+    '../platform/ReaderDocumentPickerActivity': 'export class ReaderDocumentPickerActivity { static bind() {} static setForeground() {} static destroy() {} }',
+    '../../../ui/platform/ReaderNativeAlertWindow': 'export class ReaderNativeAlertWindow { static isPresented() { return false; } }',
+    '../../../ui/foundation/ReaderFonts': 'export async function prepareReaderFontFamily() {} export function readerFontFamilyReady() { return true; }',
+    '../application/ReaderAppearanceGateway': 'export class ReaderAppearanceGateway {}',
+    '../application/ReaderChineseConversionGateway': 'export class ReaderChineseConversionGateway {}',
+    '../application/ReaderSettingsGateway': 'export class ReaderSettingsGateway {}',
+    '../application/ReadingMeasurementPipeline': 'export function readingGestureInset(floor, gesture, nav) { return Math.max(floor, gesture, nav); }',
+    '../../../app/ReaderReadingSystemEventHost': `
+      export class ReaderReadingSystemEventHost {
+        setVolumeKeyHandler(handler) { globalThis.__launchTestState.volumeKeyHandler = handler; }
+        setScreenOffHandler() {}
+        setScreenLockHandler() {}
+        dispose() { globalThis.__launchTestState.volumeKeyHandler = undefined; }
+      }
+    `,
+    '../application/ReadingPlatformBridge': `
+      export class HarmonySmartGestureHost {
+        attach(_ctx, callbacks) { globalThis.__launchTestState.smartGestureDecide = callbacks.decide; }
+        detach() { globalThis.__launchTestState.smartGestureDecide = undefined; }
+      }
+    `,
+    './ReaderSessionCapsule': `
+      export function measureReaderSessionCapsule() {
+        return { width: 96, paintHeight: 24, targetHeight: 44, labelWidth: 42, labelHeight: 16, countdownSize: 16 };
+      }
+    `,
+  },
+});
+
+const { ReaderWindowCoordinator } = await import('../../entry/src/main/ets/app/ReaderWindowCoordinator.ts');
+const { ReadingRenderState } = await import('../../entry/src/main/ets/features/reading/ui/ReadingRenderState.ets');
+const { ReaderAuxiliarySessionHost } = await import('../../entry/src/main/ets/features/reading/ui/ReaderAuxiliarySessionHost.ets');
+const { ReaderViewportAndPrefsController } = await import('../../entry/src/main/ets/features/reading/ui/ReaderViewportAndPrefsController.ets');
+hooks.deregister();
 
 const linear = (progress: number): number => progress;
 const curves = { flight: linear, expand: linear, easeOut: linear };
@@ -123,3 +193,364 @@ for (const kind of ['quickTts', 'quickAutoPage'] as const) {
     assert.equal(reduced.pauseOpacity, 1);
   });
 }
+
+test('setReduceMotion after finishExit never resurrects released transaction and clear() drops stale state', () => {
+  const controller = new ReaderSessionLaunchController(curves);
+  const start = startSourceTransfer(controller, 100);
+  assert.equal(controller.confirmSourceTransfer(start.generation, 116, true, false), 'retireSource');
+  assert.equal(controller.confirmSourceTransfer(start.generation, 132, true, true), 'present');
+  assert.equal(controller.cancel('openControl')?.ownership, 'handoffPending');
+  assert.equal(controller.confirmHandoffReady(start.generation), true);
+  assert.equal(controller.finishExit(start.generation), true);
+  assert.equal(controller.snapshot()?.ownership, 'released');
+
+  // Calling setReduceMotion(true) or setReduceMotion(false) after finishExit must never return a released transaction.
+  assert.equal(controller.setReduceMotion(true), undefined);
+  assert.equal(controller.setReduceMotion(false), undefined);
+
+  // clear() only clears the matching generation (or unconditionally when omitted).
+  controller.clear(start.generation + 1);
+  assert.equal(controller.snapshot()?.ownership, 'released');
+  controller.clear(start.generation);
+  assert.equal(controller.snapshot(), undefined);
+});
+
+function createLaunchHostFixture(options: { reduceMotion?: boolean } = {}) {
+  const storageMap = new Map<string, unknown>();
+  const prevAppStorage = globalThis['AppStorage'];
+  globalThis['AppStorage'] = {
+    get: (k: string) => storageMap.get(k),
+    setOrCreate: (k: string, v: unknown) => { storageMap.set(k, v); },
+  };
+  globalThis['__launchTestState'].volumeKeyHandler = undefined;
+  globalThis['__launchTestState'].smartGestureDecide = undefined;
+
+  const renderState = new ReadingRenderState();
+  renderState.published.mounted = true;
+  renderState.published.ready = true;
+  renderState.published.lifecycleGeneration = 1;
+  renderState.session.mounted = true;
+  renderState.chrome.viewportWidth = 360;
+  renderState.chrome.viewportHeight = 800;
+  renderState.chrome.appearanceSnapshot = createDefaultReaderAppearanceSnapshot();
+  renderState.chrome.readerSettingsSnapshot = {
+    ...createDefaultReaderSettingsSnapshot(),
+    volumeKeysTurnPage: true,
+  };
+
+  let visibleControl = setReaderControlHostPage(
+    openReaderControlSession(createReaderControlSessionState(), 0),
+    'quickAutoPage',
+    { showDurationMs: 0, dismissDurationMs: 0, morphDurationMs: 0, navigateDurationMs: 0 },
+  );
+  visibleControl = { ...visibleControl, transition: undefined };
+  renderState.chrome.controlSession = visibleControl;
+
+  let reduceMotion = options.reduceMotion === true;
+  let scheme = 'day';
+  let layoutSignature = '360x800:paged:phone';
+  const frameCallbacks: Array<() => void> = [];
+  const restoredPages: ReaderControlPage[] = [];
+  const requestedSessions: ReaderControlSessionState[] = [];
+  let hideControlCalls = 0;
+
+  const uiContext = {
+    getFont: () => ({}),
+    px2vp: (v: number) => v / 3,
+    fp2px: (v: number) => v * 3,
+    postFrameCallback: (cb: { onFrame?: (ts: number) => void }) => {
+      frameCallbacks.push(() => cb.onFrame?.(0));
+    },
+    getMeasureUtils: () => ({ measureText: () => 20, measureTextSize: () => ({ width: 20, height: 14 }) }),
+  };
+
+  const readingLayout = {
+    viewportWidth: 360,
+    viewportHeight: 800,
+    contentLeft: 20,
+    contentRight: 340,
+    contentTop: 48,
+    contentBottom: 752,
+    contentWidth: 320,
+    contentHeight: 704,
+    pageChromeFooterHeight: 28,
+    pageChromeVisualSafeLeft: 16,
+    pageChromeVisualSafeRight: 16,
+    pageChromeVisualSafeTop: 32,
+    pageChromeTopRegionHeight: 36,
+    pageChromeVisualSafeBottom: 24,
+    pageChromeInteractiveSafeRight: 16,
+    pageChromeInteractiveSafeBottom: 24,
+    hideNavigationBar: false,
+    systemFontScale: 1,
+    isExpanded: () => false,
+  };
+
+  const route = {
+    sourceId: () => 'local',
+    bookId: () => 'book-1',
+    expandedLayout: () => false,
+    paneWidthHint: () => 360,
+    paneHeightHint: () => 800,
+    appForeground: () => true,
+    windowChromeActive: () => true,
+    windowChromeOverlayActive: () => false,
+    interactionBlocked: () => false,
+    controlObscured: () => false,
+    reduceMotion: () => reduceMotion,
+    readerAppScheme: () => scheme,
+    sharedAppearanceRevision: () => 1,
+    readerWindowMetricsRevision: () => 1,
+    smartGestureSettings: () => ({ ...DEFAULT_READER_SMART_GESTURES, enabled: true }),
+    sourceSwitchPresentationVisible: () => false,
+    sourceSwitchRollbackInFlight: () => false,
+    sourceSwitchFailureMessage: () => '',
+    chapterSelectionToken: () => 1,
+    isReaderIdentityCurrent: () => true,
+    externalInputCurrent: () => true,
+    uiContext: () => uiContext,
+  };
+
+  const controlDirectory = {
+    visitRevision: () => 2,
+    visualSession: () => renderState.chrome.controlSession,
+    request: (next: ReaderControlSessionState) => {
+      requestedSessions.push(next);
+      const settled = next.transition !== undefined
+        ? { ...next, location: next.transition.toLocation, transition: undefined }
+        : next;
+      renderState.chrome.controlSession = settled;
+    },
+    copyVisual: (session: ReaderControlSessionState) => {
+      renderState.chrome.controlSession = session;
+    },
+  };
+
+  const ctx = {
+    renderState,
+    route,
+    shared: {
+      replaceRuntime: {},
+      brightnessSession: { cancel() {} },
+      pageGeometry: {
+        sessionLayout: () => readingLayout,
+        sessionPaginationLayoutSignature: () => layoutSignature,
+      },
+      controlDirectory,
+    },
+  };
+
+  const viewportController = new ReaderViewportAndPrefsController(ctx as never, {
+    rememberWindowLayout() {},
+    reflowWindow() {},
+    reprojectChapter() {},
+    deferViewport() {},
+    invalidateTurn() {},
+    deferAppearance() {},
+    refreshPageAppearance() {},
+    async settleContinuousProgress() {},
+    deferWindowSettings() {},
+    resumeAutomaticPlayback() {},
+    retireNavigationPlayback() {},
+    stopTtsOnScreenOff() {},
+    pauseAutomaticForScreenLock() {},
+    observePrefetchActivity() {},
+    dispatchSmartGesture() {},
+    requestPageTurn() {},
+    onConversionChanged() {},
+    async awaitOrdinaryFirstPagePersistence() {},
+    deferReplaceReload() {},
+    reloadCurrentChapter() {},
+  });
+  viewportController.attachSystemEvents();
+
+  let chromeStateNotifications = 0;
+  const host = new ReaderAuxiliarySessionHost(
+    ctx as never,
+    (page: ReaderControlPage) => { restoredPages.push(page); },
+    () => { hideControlCalls += 1; },
+    () => {
+      chromeStateNotifications += 1;
+      viewportController.applyWindowPolicyForChromeOwner();
+      viewportController.updateSmartGestureMonitor();
+    },
+  );
+  host.prepareOnMount();
+  host.noteShellExitDistances(64, 380);
+  host.admitSessionMorphSourceMeasurement(
+    new ReaderSessionMorphSourceMeasurement('quickAutoPage', 'quick-auto', 16, 284, 268, 138, 3, 0, 0, 268, 138, 12),
+  );
+
+  return {
+    renderState,
+    host,
+    viewportController,
+    storageMap,
+    frameCallbacks,
+    restoredPages,
+    requestedSessions,
+    getHideControlCalls: () => hideControlCalls,
+    getChromeStateNotifications: () => chromeStateNotifications,
+    setReduceMotion: (val: boolean) => { reduceMotion = val; },
+    setScheme: (val: string) => { scheme = val; },
+    setLayoutSignature: (val: string) => { layoutSignature = val; },
+    cleanup: () => {
+      viewportController.dispose();
+      host.dispose();
+      ReaderWindowCoordinator.destroyWindow();
+      if (prevAppStorage === undefined) delete globalThis['AppStorage'];
+      else globalThis['AppStorage'] = prevAppStorage;
+    },
+  };
+}
+
+test('380ms flight settlement preserves stage and flightOriginLocation while releasing chrome overlay, volume keys, and smart gestures', async () => {
+  const realDateNow = Date.now;
+  let now = 1000;
+  Date.now = () => now;
+  const fixture = createLaunchHostFixture();
+  try {
+    const started = fixture.host.beginSessionCapsuleMorph('autoPage');
+    assert.equal(started, true);
+    assert.equal(fixture.renderState.overlay.launchRenderWorkBlocked(), true);
+    assert.equal(fixture.renderState.overlay.launchFlightActive(), true);
+    assert.equal(fixture.renderState.overlay.launchControlsBlocking(), true);
+    assert.equal(fixture.renderState.overlay.launchChromeOverlayActive(), true);
+    assert.equal(fixture.storageMap.get('readerSessionChromeOverlayActive'), true);
+    assert.equal(globalThis['__launchTestState'].volumeKeyHandler, undefined);
+    assert.equal(globalThis['__launchTestState'].smartGestureDecide?.('slideForward'), 'block');
+
+    //Wait for first timer frame -> retireSource
+    now = 1016;
+    await new Promise(resolve => setTimeout(resolve, 25));
+    assert.equal(fixture.renderState.overlay.sessionLaunch?.sourceTransfer, 'retiringSource');
+
+    // Original source retired -> presenting at 1032ms
+    now = 1032;
+    const gen = fixture.renderState.overlay.sessionLaunch!.generation;
+    fixture.host.onOriginalSourceRetired(gen, 'quick-auto');
+    assert.equal(fixture.renderState.overlay.sessionLaunch?.sourceTransfer, 'presenting');
+
+    // Advance past 380ms flight duration (1032 + 400 = 1432ms)
+    now = 1432;
+    await new Promise(resolve => setTimeout(resolve, 25));
+
+    // At 380ms+: finish() must NOT be called; stage & origin remain intact for tap-to-return / J9-J10
+    const settled = fixture.renderState.overlay.sessionLaunch;
+    assert.ok(settled);
+    assert.equal(settled.ownership, 'stage');
+    assert.equal(settled.sample.finished, true);
+    assert.equal(fixture.renderState.overlay.launchRenderWorkBlocked(), false);
+    assert.equal(fixture.renderState.overlay.launchFlightActive(), false);
+    assert.equal(fixture.renderState.overlay.launchControlsBlocking(), false);
+    assert.equal(fixture.renderState.overlay.launchChromeOverlayActive(), false);
+    assert.equal(fixture.storageMap.get('readerSessionChromeOverlayActive'), false);
+
+    // Volume keys and smart gestures are unblocked once the 380ms flight finishes
+    assert.equal(typeof globalThis['__launchTestState'].volumeKeyHandler, 'function');
+    assert.equal(globalThis['__launchTestState'].smartGestureDecide?.('slideForward'), 'pageNext');
+
+    // Tapping to open controls later still hands off back to quickAutoPage because flightOriginLocation stayed intact
+    const prep = fixture.host.prepareControlOpen();
+    assert.equal(prep.intercepted, true);
+    assert.equal(fixture.renderState.overlay.sessionLaunch?.ownership, 'handoffPending');
+    assert.deepEqual(fixture.restoredPages, ['quickAutoPage']);
+  } finally {
+    Date.now = realDateNow;
+    fixture.cleanup();
+  }
+});
+
+test('reconcileLayout preserves flightOriginLocation before finish() clears it', async () => {
+  const realDateNow = Date.now;
+  let now = 2000;
+  Date.now = () => now;
+  const fixture = createLaunchHostFixture();
+  try {
+    assert.equal(fixture.host.beginSessionCapsuleMorph('autoPage'), true);
+    now = 2016;
+    await new Promise(resolve => setTimeout(resolve, 25));
+    now = 2032;
+    fixture.host.onOriginalSourceRetired(fixture.renderState.overlay.sessionLaunch!.generation, 'quick-auto');
+    now = 2432;
+    await new Promise(resolve => setTimeout(resolve, 25));
+    assert.equal(fixture.renderState.overlay.sessionLaunch?.sample.finished, true);
+
+    // Layout changes (e.g. viewport resize or theme change) after 380ms settlement
+    fixture.setLayoutSignature('720x1000:paged:tablet');
+    fixture.host.reconcileLayout();
+
+    assert.equal(fixture.renderState.overlay.sessionLaunch, undefined);
+    const origin = fixture.host.consumeStaticCapsuleOrigin();
+    assert.equal(origin?.level, 'secondary');
+    assert.equal(origin?.module, 'autoPage');
+    assert.equal(origin?.form, 'quick');
+  } finally {
+    Date.now = realDateNow;
+    fixture.cleanup();
+  }
+});
+
+test('TTS interrupted status keeps capsule active, reports paused state, and routes capsule type to tts', () => {
+  const fixture = createLaunchHostFixture();
+  try {
+    fixture.renderState.session.autoPageStatus = 'stopped';
+    fixture.renderState.session.ttsState = { ...createReaderTtsState(false), status: 'interrupted' };
+
+    assert.equal(fixture.renderState.session.playbackCapsuleActive(), true);
+    assert.equal(fixture.host.shouldShowSessionCapsule(), true);
+    assert.equal(fixture.host.sessionCapsuleType(), 'tts');
+    assert.equal(fixture.host.sessionCapsuleState(), 'paused');
+
+    const snapshot = deriveReaderSessionCapsule({
+      mounted: true,
+      exitRequested: false,
+      pageReady: true,
+      controlObscured: false,
+      interactionBlocked: false,
+      controlVisible: false,
+      autoPageStatus: 'stopped',
+      autoPageRemainingSeconds: 0,
+      ttsStatus: 'interrupted',
+    });
+    assert.deepEqual(snapshot, { type: 'tts', sessionState: 'paused', countdown: 0 });
+  } finally {
+    fixture.cleanup();
+  }
+});
+
+test('reduceMotion toggle mid-flight settles stage and never resurrects released transaction after finish', async () => {
+  const realDateNow = Date.now;
+  let now = 3000;
+  Date.now = () => now;
+  const fixture = createLaunchHostFixture();
+  try {
+    assert.equal(fixture.host.beginSessionCapsuleMorph('autoPage'), true);
+    now = 3016;
+    await new Promise(resolve => setTimeout(resolve, 25));
+    now = 3032;
+    const gen = fixture.renderState.overlay.sessionLaunch!.generation;
+    fixture.host.onOriginalSourceRetired(gen, 'quick-auto');
+    assert.equal(fixture.storageMap.get('readerSessionChromeOverlayActive'), true);
+
+    // Toggle reduceMotion=true mid-flight
+    fixture.setReduceMotion(true);
+    fixture.host.onReduceMotionChanged();
+    assert.equal(fixture.renderState.overlay.sessionLaunch?.ownership, 'stage');
+    assert.equal(fixture.renderState.overlay.sessionLaunch?.sample.finished, true);
+    assert.equal(fixture.storageMap.get('readerSessionChromeOverlayActive'), false);
+    assert.equal(typeof globalThis['__launchTestState'].volumeKeyHandler, 'function');
+
+    // Cancel -> handoff -> finish, then toggle reduceMotion again: must NOT resurrect released transaction
+    fixture.host.cancel('openControl');
+    fixture.host.onSourceReady(gen);
+    fixture.host.finish(fixture.renderState.overlay.sessionLaunch);
+    assert.equal(fixture.renderState.overlay.sessionLaunch, undefined);
+
+    fixture.host.onReduceMotionChanged();
+    assert.equal(fixture.renderState.overlay.sessionLaunch, undefined);
+  } finally {
+    Date.now = realDateNow;
+    fixture.cleanup();
+  }
+});

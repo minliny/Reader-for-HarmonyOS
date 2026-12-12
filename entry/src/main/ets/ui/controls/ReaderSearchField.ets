@@ -128,6 +128,7 @@ export struct ReaderSearchField {
   editingFocusId: string = '';
   @Prop @Watch('onDirectoryFocusRequest') directoryFocusAllowed: boolean = false;
   @Prop @Watch('onDirectoryFocusRequest') directoryFocusRevision: number = 0;
+  @Prop @Watch('onDirectoryDismissEditing') directoryDismissRevision: number = 0;
   @Prop directoryKeyboardOnFocus: boolean = true;
   directoryFocusCurrent: (id: string) => boolean = (_id: string): boolean => true;
   onDirectoryFocusChanged: (id: string, focused: boolean) => void = (_id: string, _focused: boolean): void => {};
@@ -240,7 +241,12 @@ export struct ReaderSearchField {
     if (this.directoryLayoutId !== this.directoryFocusId) this.directoryNativeFocused = false;
     if (this.mounted && this.variant === 'readerDirectory' && !this.directoryFocusAllowed &&
       this.directoryFocusId.length > 0 && this.directoryLayoutId === this.directoryFocusId) {
+      const wasFocused = this.directoryNativeFocused;
       this.directoryNativeFocused = false;
+      if (wasFocused) {
+        this.directoryInputController.stopEditing();
+        this.editingTarget.edit(false);
+      }
       const id = this.directoryFocusId;
       const ticket = this.directoryFocusTicket;
       const notify = this.onDirectoryFocusChanged;
@@ -250,6 +256,28 @@ export struct ReaderSearchField {
       }));
     }
     this.queueDirectoryFocus();
+  }
+
+  private onDirectoryDismissEditing(): void {
+    if (!this.mounted || this.variant !== 'readerDirectory') return;
+    this.directoryFocusTicket += 1;
+    this.directoryFocusScheduledRevision = -1;
+    this.directoryKeyboardRestorePendingRevision = -1;
+    this.directoryKeyboardRestorePendingTicket = -1;
+    const wasFocused = this.directoryNativeFocused;
+    this.directoryNativeFocused = false;
+    this.directoryInputController.stopEditing();
+    this.editingTarget.edit(false);
+    if (wasFocused && this.directoryFocusId.length > 0) {
+      this.onDirectoryFocusChanged(this.directoryFocusId, false);
+    }
+    try {
+      void inputMethod.getController().hideTextInput().catch((): void => {
+        // IME controller may already be detached when tab or sheet dismisses.
+      });
+    } catch (_error) {
+      // Ignore detached inputMethod controller on teardown.
+    }
   }
 
   private onDirectoryInputArea(id: string, area: Area): void {

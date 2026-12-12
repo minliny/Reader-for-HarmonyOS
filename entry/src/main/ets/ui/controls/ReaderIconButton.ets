@@ -21,6 +21,7 @@ export struct ReaderIconButton {
   @Prop accessibilityLabel: string = '';
   @Prop focusId: string = '';
   @Prop minimumTargetSize: number = 0;
+  @Prop verticalTargetLimit: number = 0;
   @Prop @Watch('resetPress') actionEnabled: boolean = true;
   @Prop @Watch('resetPress') actionScope: string = '';
   @Prop scheme: string = 'auto';
@@ -47,15 +48,17 @@ export struct ReaderIconButton {
     .height(resolveReaderIconButtonSpec(this.specId).boxSize)
     .backgroundColor(Color.Transparent).borderRadius(this.restingRadius())
     .enabled(this.canAct())
-    .id(this.focusId)
+    .id(this.focusId.length > 0 ? this.focusId : undefined)
     .onFocus((): void => { if (this.mounted) this.onFocused(); })
     .accessibilityText(this.accessibilityLabel)
     .accessibilityRole(AccessibilityRoleType.BUTTON)
     .accessibilitySelected(this.selectionState === 'selected')
-    .responseRegion({ x: Math.min(0, (resolveReaderIconButtonSpec(this.specId).boxSize - 44) / 2),
-      y: Math.min(0, (resolveReaderIconButtonSpec(this.specId).boxSize - 44) / 2),
-      width: Math.max(44, resolveReaderIconButtonSpec(this.specId).boxSize),
-      height: Math.max(44, resolveReaderIconButtonSpec(this.specId).boxSize) })
+    .responseRegion({
+      x: Math.min(0, (resolveReaderIconButtonSpec(this.specId).boxSize - Math.max(44, this.minimumTargetSize)) / 2),
+      y: Math.min(0, (resolveReaderIconButtonSpec(this.specId).boxSize - this.verticalHitSize()) / 2),
+      width: Math.max(44, this.minimumTargetSize, resolveReaderIconButtonSpec(this.specId).boxSize),
+      height: this.verticalHitSize(),
+    })
     .onTouch((event: TouchEvent): void => this.observePress(event))
     .onClick(this.actionHandler());
   }
@@ -90,6 +93,11 @@ export struct ReaderIconButton {
   private resetPress(): void { this.pressPointer = -1; }
 
   private canAct(): boolean { return this.mounted && this.actionEnabled; }
+  private verticalHitSize(): number {
+    const box = resolveReaderIconButtonSpec(this.specId).boxSize;
+    const base = Math.max(44, this.minimumTargetSize, box);
+    return this.verticalTargetLimit > 0 ? Math.max(box, Math.min(base, this.verticalTargetLimit)) : base;
+  }
   private restingRadius(): number {
     const spec = resolveReaderIconButtonSpec(this.specId);
     return Math.min(spec.radius, this.paintBoxSize() / 2);

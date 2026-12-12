@@ -25,6 +25,8 @@ import { READER_LAUNCH_LEADING, READER_LAUNCH_LEADING_ICON, READER_LAUNCH_LEADIN
 interface ReaderSessionLaunchAutomaticSource {
   readonly status: ReaderAutoPageStatus;
   readonly speedSeconds: number;
+  readonly remainingSeconds?: number;
+  readonly awaitingPageCommit?: boolean;
   readonly timerSummary: string;
   readonly timerMinutes: number;
   readonly timerSeconds: number;
@@ -64,6 +66,8 @@ function ReaderSessionLaunchSharpSource($$: ReaderSessionLaunchSharpSourceInput)
         motionProgress: $$.source.motionProgress, availableWidth: $$.source.width,
         availableHeight: $$.source.height, fullViewportHeight: $$.source.fullHeight,
         interactionEnabled: false, status: $$.automatic.status, speedSeconds: $$.automatic.speedSeconds,
+        remainingSeconds: $$.automatic.remainingSeconds ?? -1,
+        awaitingPageCommit: $$.automatic.awaitingPageCommit ?? false,
         timerSummaryText: $$.automatic.timerSummary, timerMinutes: $$.automatic.timerMinutes,
         timerSeconds: $$.automatic.timerSeconds, followHighlight: $$.automatic.followHighlight,
         canPreviousChapter: $$.source.canPrevious, canNextChapter: $$.source.canNext,

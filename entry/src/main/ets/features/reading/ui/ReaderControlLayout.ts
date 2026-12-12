@@ -3,6 +3,11 @@ import type { MeasureOptions } from '@ohos.measure';
 import { readerControlDockLeft, type ReaderControlAlignment } from '../../../common/reading/ReaderControlPlacement.ts';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors.ts';
 import {
+  readerReadableFontScale,
+  readerScaledBarHeight,
+  readerScaledWidth,
+} from '../../../ui/foundation/ReaderSurfaceResolvers.ts';
+import {
   consumeReaderControlKeyboardBack,
   hideReaderControlKeyboard,
   readerControlKeyboardVisible,
@@ -11,15 +16,13 @@ import {
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment.ts';
 import {
   ReaderRectVp,
-  readerContentSafeHorizontal,
-  readerContentSafeTop,
-  readerInteractiveSafeBottom,
+  type ReaderWindowMetricsSnapshot,
   readerVisualSafeBottom,
   readerVisualSafeRight,
   readerVisualSafeTop,
 } from '../../../ui/foundation/ReaderWindowMetrics.ts';
-import { readerWidthClassWithHint } from '../../../ui/foundation/ReaderWidthClass.ts';
 import { readerControlStructureKey, readerKeyboardViewport } from '../../../ui/layout/ReaderKeyboardGeometry.ts';
+import { readerBottomSheetBottomPadding, readerBottomSheetViewport } from '../../../ui/layout/ReaderOverlayGeometry.ts';
 import {
   readerControlHostVisible,
   type ReaderControlForm,
@@ -29,15 +32,26 @@ import {
   type ReaderControlTemporaryInputKind,
   type ReaderControlVisualFrame,
 } from '../presentation/ReaderControlState.ts';
-import type { ReaderControlContentBudget, ReaderControlLayoutSnapshot } from './ReaderLayoutGeometry.ts';
+import {
+  READER_CONTROL_MOTION_CONTENT_INSET_MAX,
+  READER_CONTROL_MOTION_QUICK_CONTENT_HORIZONTAL_RESERVE,
+  READER_CONTROL_MOTION_QUICK_CONTENT_VERTICAL_RESERVE,
+  READER_CONTROL_TOP_BAR_HEIGHT,
+  resolveReaderControlLayout,
+  type ReaderControlContentBudget,
+  type ReaderControlLayoutSnapshot,
+} from './ReaderLayoutGeometry.ts';
 import type { ReaderSessionMorphSourceKind } from './ReaderSessionMorphState.ts';
 
+export {
+  READER_CONTROL_MOTION_CONTENT_INSET_MAX,
+  READER_CONTROL_MOTION_QUICK_CONTENT_HORIZONTAL_RESERVE,
+  READER_CONTROL_MOTION_QUICK_CONTENT_VERTICAL_RESERVE,
+  READER_CONTROL_TOP_BAR_HEIGHT,
+};
 export const READER_CONTROL_MR1_DOCK_TRANSLATE_Y = 18;
 export const READER_CONTROL_MR1_TOP_BAR_TRANSLATE_Y = -8;
-export const READER_CONTROL_MOTION_QUICK_CONTENT_VERTICAL_RESERVE = 140;
 const READER_CONTROL_MOTION_FULL_CONTENT_VERTICAL_RESERVE = 70;
-export const READER_CONTROL_MOTION_CONTENT_INSET_MAX = 13;
-export const READER_CONTROL_MOTION_QUICK_CONTENT_HORIZONTAL_RESERVE = 48;
 const READER_CONTROL_MOTION_HEADER_TOP = 19;
 const READER_CONTROL_MOTION_HEADER_HEIGHT = 30;
 const READER_CONTROL_MOTION_CONTENT_SURFACE_TOP = 57;
@@ -47,8 +61,8 @@ export const READER_CONTROL_MOTION_NAVIGATION_BOTTOM = 77;
 const READER_CONTROL_MOTION_NAVIGATION_TRANSLATE_Y = 20;
 export const READER_CONTROL_MOTION_NAVIGATION_HORIZONTAL_INSET = 26;
 export const READER_CONTROL_MOTION_NAVIGATION_HEIGHT = 64;
-const READER_CONTROL_MOTION_GRABBER_WIDTH = 42;
-const READER_CONTROL_MOTION_GRABBER_TOP = 9;
+const READER_CONTROL_MOTION_GRABBER_WIDTH = 36;
+const READER_CONTROL_MOTION_GRABBER_TOP = 11;
 const READER_CONTROL_MOTION_GRABBER_HEIGHT = 4;
 
 export const READER_ISLAND_PLAYBACK_TARGET = 44;
@@ -61,8 +75,133 @@ export function readerPlaybackStripShowsBadge(width: number, fontScale: number):
   return Number.isFinite(width) && width >= Math.ceil(transport + frame + decorations + status);
 }
 
+export const READER_APPEARANCE_FONT_GRID_GAP = 6;
+
+export interface ReaderAppearanceFontGridLayout {
+  readonly gridWidth: number;
+  readonly columns: number;
+  readonly itemWidth: number;
+  readonly itemHeight: number;
+  readonly gap: number;
+}
+
+export interface ReaderFontDragTarget {
+  readonly inBounds: boolean;
+  readonly visibleTargetIndex: number;
+  readonly targetSlotIndex: number;
+}
+
+export interface ReaderPanelScaledControlMetrics {
+  readonly choiceVisualMinHeight: number;
+  readonly choiceTouchMinHeight: number;
+  readonly morePillMinHeight: number;
+  readonly moreTouchMinHeight: number;
+  readonly paperTileMinHeight: number;
+  readonly metricValueMinWidth: number;
+  readonly switchRowMinHeight: number;
+}
+
+/**
+ * Synchronize font grid column and slot geometry with Batch 3's module content width
+ * and the live measured grid container width (ignoring stale measurements after resize).
+ */
+export function resolveReaderAppearanceFontGridLayout(
+  availableWidthVp: number,
+  measuredGridWidthVp: number,
+  measuredForAvailableWidthVp: number,
+  horizontalInsetVp: number,
+  fontScale: number,
+): ReaderAppearanceFontGridLayout {
+  const scale = readerReadableFontScale(fontScale);
+  const gap = READER_APPEARANCE_FONT_GRID_GAP;
+  const validAvailable = Number.isFinite(availableWidthVp) && availableWidthVp > 0 ? availableWidthVp : 286;
+  const inset = Number.isFinite(horizontalInsetVp) && horizontalInsetVp >= 0 ? horizontalInsetVp : 36;
+  const measurementCurrent = Number.isFinite(measuredGridWidthVp) && measuredGridWidthVp > 0 &&
+    Number.isFinite(measuredForAvailableWidthVp) && Math.abs(validAvailable - measuredForAvailableWidthVp) <= 1;
+  const gridWidth = measurementCurrent ? measuredGridWidthVp : Math.max(48, validAvailable - inset);
+  const minSlotWidth = Math.ceil(52 * scale + 12);
+  const maxColumns = scale >= 1.6 ? 3 : 4;
+  const columns = Math.max(1, Math.min(maxColumns, Math.floor((gridWidth + gap) / (minSlotWidth + gap))));
+  const itemWidth = Math.max(48, Math.floor((gridWidth - gap * Math.max(0, columns - 1)) / columns));
+  const itemHeight = readerScaledBarHeight(44, 18, scale, 6);
+  return { gridWidth, columns, itemWidth, itemHeight, gap };
+}
+
+/** Resolve font drag target slot using rendered grid geometry; out-of-bounds drops cancel safely. */
+export function resolveReaderFontDragTarget(
+  sourceVisibleIndex: number,
+  visibleSlots: readonly string[],
+  fullFontOrder: readonly string[],
+  layout: ReaderAppearanceFontGridLayout,
+  offsetX: number,
+  offsetY: number,
+): ReaderFontDragTarget {
+  const invalid: ReaderFontDragTarget = { inBounds: false, visibleTargetIndex: -1, targetSlotIndex: -1 };
+  if (
+    !Number.isInteger(sourceVisibleIndex) ||
+    sourceVisibleIndex < 0 ||
+    sourceVisibleIndex >= visibleSlots.length ||
+    !Number.isFinite(offsetX) ||
+    !Number.isFinite(offsetY) ||
+    layout.columns <= 0 ||
+    layout.itemWidth <= 0 ||
+    layout.itemHeight <= 0
+  ) {
+    return invalid;
+  }
+  if (visibleSlots[sourceVisibleIndex] === 'import') return invalid;
+
+  const colStep = layout.itemWidth + layout.gap;
+  const rowStep = layout.itemHeight + layout.gap;
+  const sourceCol = sourceVisibleIndex % layout.columns;
+  const sourceRow = Math.floor(sourceVisibleIndex / layout.columns);
+  const dropX = sourceCol * colStep + layout.itemWidth / 2 + offsetX;
+  const dropY = sourceRow * rowStep + layout.itemHeight / 2 + offsetY;
+
+  const rows = Math.ceil(visibleSlots.length / layout.columns);
+  const totalWidth = layout.columns * layout.itemWidth + Math.max(0, layout.columns - 1) * layout.gap;
+  const totalHeight = rows * layout.itemHeight + Math.max(0, rows - 1) * layout.gap;
+  const margin = Math.min(18, Math.max(10, layout.gap + 8));
+  if (dropX < -margin || dropX > totalWidth + margin || dropY < -margin || dropY > totalHeight + margin) {
+    return invalid;
+  }
+
+  const targetCol = Math.max(0, Math.min(layout.columns - 1, Math.round((dropX - layout.itemWidth / 2) / colStep)));
+  const targetRow = Math.max(0, Math.min(rows - 1, Math.round((dropY - layout.itemHeight / 2) / rowStep)));
+  const visibleTargetIndex = targetRow * layout.columns + targetCol;
+  if (visibleTargetIndex < 0 || visibleTargetIndex >= visibleSlots.length) {
+    return invalid;
+  }
+  const targetSlot = visibleSlots[visibleTargetIndex];
+  if (targetSlot === 'import') return invalid;
+  const targetSlotIndex = fullFontOrder.indexOf(targetSlot);
+  if (targetSlotIndex < 0) return invalid;
+  return { inBounds: true, visibleTargetIndex, targetSlotIndex };
+}
+
+export function resolveReaderAppearancePaperColumns(availableWidthVp: number, fontScale: number): 2 | 4 {
+  const scale = readerReadableFontScale(fontScale);
+  if (scale >= 1.6) return 2;
+  if (scale >= 1.3 && Number.isFinite(availableWidthVp) && availableWidthVp > 0 && availableWidthVp < 300) return 2;
+  return 4;
+}
+
+export function resolveReaderPanelControlMetrics(fontScale: number): ReaderPanelScaledControlMetrics {
+  const scale = readerReadableFontScale(fontScale);
+  const choiceTouchMinHeight = readerScaledBarHeight(44, 17, scale, 5);
+  const morePillMinHeight = readerScaledBarHeight(28, 16, scale, 5);
+  return {
+    choiceVisualMinHeight: readerScaledBarHeight(34, 17, scale, 5),
+    choiceTouchMinHeight,
+    morePillMinHeight,
+    moreTouchMinHeight: Math.max(44, morePillMinHeight),
+    paperTileMinHeight: readerScaledBarHeight(44, 16, scale, 6),
+    metricValueMinWidth: readerScaledWidth(46, scale),
+    switchRowMinHeight: readerScaledBarHeight(44, 18, scale, 6),
+  };
+}
+
 export const READER_CONTROL_REGULAR_DOCK_HEIGHT = 330;
-export const READER_CONTROL_TOP_BAR_HEIGHT = 54;
 export const READER_CONTROL_TOP_BAR_EDGE_ACTION_SIZE = 44;
 const READER_CONTROL_HOME_TOP_ROW_HEIGHT = 198;
 const READER_CONTROL_CONTENT_PADDING_RIGHT = 13.56;
@@ -72,7 +211,7 @@ export const READER_CONTROL_BRIGHTNESS_RAIL_HEIGHT = READER_CONTROL_HOME_TOP_ROW
 export const READER_CONTROL_BRIGHTNESS_ICON_SIZE = 20;
 export const READER_CONTROL_BRIGHTNESS_ICON_TOP = 9;
 export const READER_CONTROL_BRIGHTNESS_TRACK_WIDTH = 8;
-export const READER_CONTROL_BRIGHTNESS_TRACK_HIT_WIDTH = 44;
+export const READER_CONTROL_BRIGHTNESS_TRACK_HIT_WIDTH = READER_CONTROL_BRIGHTNESS_RAIL_WIDTH;
 export const READER_CONTROL_BRIGHTNESS_AUTO_HIT_WIDTH = READER_CONTROL_BRIGHTNESS_RAIL_WIDTH;
 export const READER_CONTROL_BRIGHTNESS_AUTO_HIT_HEIGHT = READER_CONTROL_BRIGHTNESS_RAIL_WIDTH - 2;
 export const READER_CONTROL_BRIGHTNESS_CONTROL_GAP = 12;
@@ -169,6 +308,47 @@ export function readerControlBrightnessMinRailHeight(
     READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE / 2 + 2 * READER_CONTROL_BRIGHTNESS_CONTROL_GAP +
     READER_CONTROL_BRIGHTNESS_MIN_TRACK_HEIGHT +
     Math.max(0, visual - READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE) / 2;
+}
+
+export interface ReaderControlVerticalHitBounds {
+  readonly y: number;
+  readonly height: number;
+}
+
+export interface ReaderControlTouchBounds {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/** Clamps the bookmark pill vertical hit region strictly inside its bookmark lane bounds. */
+export function readerControlBookmarkPillHitBounds(
+  bookmarkHeight: number,
+  bookmarkLaneHeight: number,
+): ReaderControlVerticalHitBounds {
+  const safePillHeight = Number.isFinite(bookmarkHeight) ? Math.max(0, bookmarkHeight) : 0;
+  const safeLaneHeight = Number.isFinite(bookmarkLaneHeight) ? Math.max(0, bookmarkLaneHeight) : 0;
+  const hitHeight = Math.max(safePillHeight, Math.min(44, safeLaneHeight));
+  return {
+    y: -(hitHeight - safePillHeight) / 2,
+    height: hitHeight,
+  };
+}
+
+/** Bounds the automatic-brightness button touch target horizontally to the 38vp brightness rail. */
+export function readerControlBrightnessAutoHitRegion(
+  buttonWidth: number,
+  buttonHeight: number,
+): ReaderControlTouchBounds {
+  const hitWidth = Math.max(buttonWidth, READER_CONTROL_BRIGHTNESS_RAIL_WIDTH);
+  const hitHeight = Math.max(44, buttonHeight);
+  return {
+    x: hitWidth > buttonWidth ? -(hitWidth - buttonWidth) / 2 : 0,
+    y: hitHeight > buttonHeight ? -(hitHeight - buttonHeight) / 2 : 0,
+    width: hitWidth,
+    height: hitHeight,
+  };
 }
 
 export interface ReaderControlMotionBounds {
@@ -674,6 +854,7 @@ export interface ReaderControlGeometryScene {
   readonly width: () => number;
   readonly height: () => number;
   readonly expanded: () => boolean;
+  readonly directSheet?: () => boolean;
   readonly controlInputEnabled: () => boolean;
   readonly motionSession: () => ReaderControlSessionState;
   readonly lifecycleToken?: () => number;
@@ -693,51 +874,36 @@ export interface ReaderControlGeometryEffects {
   readonly dismissFromBackdrop: () => void;
 }
 
-function buildFallbackControlLayout(
-  viewportWidth: number,
-  viewportHeight: number,
-  expandedHint: boolean,
-): ReaderControlLayoutSnapshot {
-  const metrics = readerWindowMetrics();
-  const widthClass = readerWidthClassWithHint(viewportWidth, expandedHint);
-  const expanded = widthClass === 'expanded';
-  const width = viewportWidth > 0 ? viewportWidth : expanded ? 840 : 390;
-  const height = viewportHeight > 0 ? viewportHeight : expanded ? 900 : 844;
-  const safeHorizontal = readerContentSafeHorizontal(metrics);
-  const safeTop = Math.max(readerContentSafeTop(metrics), metrics.statusBarRect.top + metrics.statusBarHeight);
-  const safeBottom = readerInteractiveSafeBottom(metrics, false);
-  const topBarTop = Math.max(expanded ? 19 : 24, safeTop + 10);
-  const topBarWidth = Math.min(expanded ? 702 : 364, Math.max(0, width - Math.max(expanded ? 29 : 13, safeHorizontal) * 2));
-  const dockBottomGap = Math.max(expanded ? 20 : 19, safeBottom);
-  const fullPanelSideGap = Math.max(expanded ? 28 : 13, safeHorizontal);
-  const fullPanelWidth = Math.min(expanded ? 356 : 364, Math.max(0, width - fullPanelSideGap - fullPanelSideGap));
-  const fullPanelTop = Math.max(88, topBarTop + READER_CONTROL_TOP_BAR_HEIGHT + 8);
-  const fullPanelHeight = Math.max(0, height - fullPanelTop - Math.max(20, dockBottomGap));
-  const quickPanelHeight = Math.min(READER_CONTROL_REGULAR_DOCK_HEIGHT, fullPanelHeight);
+export interface ReaderControlMoreSheetBudget {
+  readonly surfaceWidth: number;
+  readonly maxSurfaceHeight: number;
+  readonly initialNetWidth: number;
+  readonly initialNetHeight: number;
+}
+
+/** Conservative frame-1 net dimensions inside MoreDetailsSheet + MoreDetailsModuleContent padding. */
+export function resolveReaderControlMoreSheetBudget(
+  layout: ReaderControlLayoutSnapshot,
+  metrics: ReaderWindowMetricsSnapshot,
+  headerHeight: number,
+  contentBottomInset: number,
+): ReaderControlMoreSheetBudget {
+  const surfaceWidth = Math.max(0, Math.min(layout.viewportWidth - 24, 380));
+  const maxSurfaceHeight = Math.max(1, Math.min(540, layout.fullPanelHeight - 84)) + 64;
+  const sheetViewport = readerBottomSheetViewport(metrics);
+  const clippedWidth = sheetViewport.viewport.width > 0
+    ? Math.min(surfaceWidth, sheetViewport.viewport.width)
+    : surfaceWidth;
+  const capHeight = sheetViewport.viewport.height > 0
+    ? Math.min(maxSurfaceHeight, sheetViewport.viewport.height)
+    : maxSurfaceHeight;
+  const bottomPadding = readerBottomSheetBottomPadding(sheetViewport.bottomSafeInset, contentBottomInset);
+  const slotHeight = Math.max(0, capHeight - Math.max(0, headerHeight) - bottomPadding);
   return {
-    widthClass,
-    viewportWidth: width,
-    viewportHeight: height,
-    topBarTop,
-    topBarHeight: READER_CONTROL_TOP_BAR_HEIGHT,
-    topBarVisible: true,
-    minimumPanelTop: 0,
-    topBarWidth,
-    dockBottomGap,
-    dockRightGap: fullPanelSideGap,
-    dockWidth: fullPanelWidth,
-    fullPanelTop,
-    fullPanelLeftGap: fullPanelSideGap,
-    fullPanelRightGap: fullPanelSideGap,
-    fullPanelWidth,
-    fullPanelHeight,
-    quickPanelHeight,
-    minimumKey: `${width}x${height}:${widthClass}`,
-    minimumStatus: 'legacy',
-    quickMinimumFits: true,
-    fullMinimumFits: true,
-    contentBudget: undefined,
-    isExpanded: (): boolean => widthClass === 'expanded',
+    surfaceWidth,
+    maxSurfaceHeight,
+    initialNetWidth: Math.max(1, clippedWidth - 32),
+    initialNetHeight: Math.max(1, slotHeight - 16),
   };
 }
 
@@ -745,11 +911,12 @@ export class ReaderControlGeometryHost {
   private readonly scene: ReaderControlGeometryScene;
   private readonly publication: ReaderControlGeometryPublication;
   private readonly effects: ReaderControlGeometryEffects;
-  private fallback?: ReaderControlLayoutSnapshot;
-  private fallbackWidth: number = -1;
-  private fallbackHeight: number = -1;
-  private fallbackExpanded: boolean = false;
-  private fallbackRevision: number = -1;
+  private cachedLayout?: ReaderControlLayoutSnapshot;
+  private cachedWidth: number = -1;
+  private cachedHeight: number = -1;
+  private cachedExpanded: boolean = false;
+  private cachedDirectSheet: boolean = true;
+  private cachedRevision: number = -1;
   private themeScheme: string = 'day';
   private themeSnapshot: ReaderControlThemeStyle = buildReaderControlThemeStyle('day');
   private structure: string = '';
@@ -789,13 +956,16 @@ export class ReaderControlGeometryHost {
     const width = this.scene.width();
     const height = this.scene.height();
     const expanded = this.scene.expanded();
-    if (this.fallback === undefined || width !== this.fallbackWidth || height !== this.fallbackHeight ||
-      expanded !== this.fallbackExpanded || windowMetricsRevision !== this.fallbackRevision) {
-      this.fallback = buildFallbackControlLayout(width, height, expanded);
-      this.fallbackWidth = width; this.fallbackHeight = height;
-      this.fallbackExpanded = expanded; this.fallbackRevision = windowMetricsRevision;
+    const directSheet = this.scene.directSheet !== undefined ? this.scene.directSheet() : true;
+    if (this.cachedLayout === undefined || width !== this.cachedWidth || height !== this.cachedHeight ||
+      expanded !== this.cachedExpanded || directSheet !== this.cachedDirectSheet ||
+      windowMetricsRevision !== this.cachedRevision) {
+      this.cachedLayout = resolveReaderControlLayout(width, height, expanded, readerWindowMetrics(), 0, undefined, directSheet);
+      this.cachedWidth = width; this.cachedHeight = height;
+      this.cachedExpanded = expanded; this.cachedDirectSheet = directSheet;
+      this.cachedRevision = windowMetricsRevision;
     }
-    return this.fallback;
+    return this.cachedLayout;
   }
 
   panelTheme(scheme: string): ReaderControlThemeStyle {
@@ -977,18 +1147,23 @@ export class ReaderControlPanelLayoutGeometry {
     return Math.min(READER_CONTROL_REGULAR_DOCK_HEIGHT, Math.max(0, capacity));
   }
 
+  private baseDockWidth(layout: ReaderControlLayoutSnapshot): number {
+    return layout.dockWidth > 0 ? layout.dockWidth : layout.fullPanelWidth;
+  }
+
   basePanelHeight(): number {
     return this.islandHeight(this.env.layout().fullPanelHeight);
   }
 
   baseDockLeft(): number {
-    return this.alignedDockLeft(this.env.layout());
+    const layout = this.env.layout();
+    return this.alignedDockLeft(layout, this.baseDockWidth(layout));
   }
 
-  private alignedDockLeft(layout: ReaderControlLayoutSnapshot): number {
+  private alignedDockLeft(layout: ReaderControlLayoutSnapshot, panelWidth: number): number {
     return readerControlDockLeft(
       layout.viewportWidth,
-      layout.fullPanelWidth,
+      panelWidth,
       layout.fullPanelLeftGap,
       layout.fullPanelRightGap,
       this.env.dockAlignment(),
@@ -1024,7 +1199,7 @@ export class ReaderControlPanelLayoutGeometry {
     if (layout.isExpanded()) {
       return Math.max(0, layout.viewportWidth - layout.fullPanelWidth - Math.max(12, readerVisualSafeRight(readerWindowMetrics())));
     }
-    return this.alignedDockLeft(layout);
+    return this.alignedDockLeft(layout, layout.fullPanelWidth);
   }
 
   directSheetTop(): number {
@@ -1078,7 +1253,7 @@ export class ReaderControlPanelLayoutGeometry {
 
   private sampleIslandFrame(cache: ReaderControlMotionFrameCache, layout: ReaderControlLayoutSnapshot,
     location: ReaderControlLocation, visibility: number, expansion: number, quickHeight: number): ReaderControlMotionFrame {
-    return cache.sample(visibility, expansion, layout.fullPanelWidth, this.islandHeight(layout.fullPanelHeight),
+    return cache.sample(visibility, expansion, this.baseDockWidth(layout), this.islandHeight(layout.fullPanelHeight),
       layout.dockBottomGap, quickHeight, layout.contentBudget,
       location.level === 'secondary' ? 'module' : 'home', this.env.reduceMotion());
   }
@@ -1130,6 +1305,18 @@ export class ReaderControlPanelLayoutGeometry {
 
   directSheetPresentedTop(): number {
     return this.directSheetTop() + (this.directSheetVisible() ? this.env.editingOffset() : 0);
+  }
+
+  dockBounds(translateY: number = 0): ReaderControlBackdropRect {
+    const direct = this.directSheetVisible();
+    const shell = direct ? this.directSheetLayoutFrame().shell : this.baseLayoutFrame().shell;
+    return {
+      x: this.env.rootScreenX() + (direct ? this.directSheetLeft() : this.baseDockLeft()),
+      y: this.env.rootScreenY() + (direct ? this.directSheetPresentedTop() : this.basePresentedDockTop()) + shell.y + translateY,
+      width: shell.width,
+      height: shell.height,
+      borderRadius: 24,
+    };
   }
 
   baseContentEditingHeight(): number {

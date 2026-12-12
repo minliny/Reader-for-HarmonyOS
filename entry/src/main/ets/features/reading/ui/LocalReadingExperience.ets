@@ -57,6 +57,7 @@ import type { RemoteReadingFailureKind } from '../../../common/reading/RemoteCon
 import type {
   ReaderBookIdentity,
   ReaderBookmarkAnchorRequest,
+  ReaderCurrentPageBookmarkRequest,
   ReaderDirectoryChapterStartBookmarkRequest,
   ReaderPageBookmarkSnapshot,
   ReaderPageBookmarkToggleRequest,
@@ -84,6 +85,7 @@ import { ReaderBrightnessSession } from './ReaderBrightnessSession';
 import { ReaderChapterSessionController } from './ReaderChapterSessionController';
 import {
   ReaderControlDirectorySession,
+  readerControlFrame,
   readerControlIntent,
   type ReaderControlDirectoryLifecycle,
   type ReaderControlDirectoryPreparationPort,
@@ -260,6 +262,8 @@ export struct ReadingExperience {
   @Prop chapterStartBookmarkCreationEnabled: boolean = false;
   onCreateChapterStartBookmark: (request: ReaderDirectoryChapterStartBookmarkRequest) => void =
     (_request: ReaderDirectoryChapterStartBookmarkRequest): void => {};
+  onCreateCurrentPageBookmark: (request: ReaderCurrentPageBookmarkRequest) => void =
+    (_request: ReaderCurrentPageBookmarkRequest): void => {};
   onTogglePageBookmark: (request: ReaderPageBookmarkToggleRequest) => void =
     (_request: ReaderPageBookmarkToggleRequest): void => {};
   @Prop bookTitle: string = '';
@@ -387,6 +391,7 @@ export struct ReadingExperience {
     onOpenBookInfo: () => this.onOpenBookInfo(),
     onDeleteBookmarks: (times) => this.onDeleteBookmarks(times),
     onCreateChapterStartBookmark: (req) => this.onCreateChapterStartBookmark(req),
+    onCreateCurrentPageBookmark: (req) => this.onCreateCurrentPageBookmark(req),
     onTogglePageBookmark: (req) => this.onTogglePageBookmark(req),
     onDownloadBook: () => this.onDownloadBook(),
     onDownloadChapter: (ch) => this.onDownloadChapter(ch),
@@ -498,7 +503,7 @@ export struct ReadingExperience {
   };
 
   private readonly controlDirectory: ReaderControlDirectorySession =
-    new ReaderControlDirectorySession(this.chromeState.controlSession, this.controlDirectoryLifecycle);
+    new ReaderControlDirectorySession(this.chromeState.controlSession, this.controlDirectoryLifecycle, readerControlFrame);
 
   private readonly controlGeometryScene: ReaderControlGeometryScene = {
     mountedToken: (lifecycle: number): boolean =>
@@ -508,6 +513,7 @@ export struct ReadingExperience {
     width: (): number => this.viewportAndPrefs.viewportWidth(),
     height: (): number => this.viewportAndPrefs.viewportHeight(),
     expanded: (): boolean => this.expandedLayout,
+    directSheet: (): boolean => true,
     controlInputEnabled: (): boolean => this.playbackAndControl.isControlInputEnabled(),
     motionSession: (): ReaderControlSessionState => this.playbackAndControl.controlMotionSession(),
     lifecycleToken: (): number => this.chapterSession.lifecycleGeneration(),
@@ -941,7 +947,11 @@ export struct ReadingExperience {
       this.playbackAndControl.prepareControlPage(page);
       this.viewportAndPrefs.syncControlWindowChrome(false);
     },
-    (): void => this.playbackAndControl.dismissControlShell());
+    (): void => this.playbackAndControl.dismissControlShell(),
+    (): void => {
+      this.viewportAndPrefs.applyWindowPolicyForChromeOwner();
+      this.viewportAndPrefs.updateSmartGestureMonitor();
+    });
   private readonly launchMotion: ReaderPlaybackLaunchMotion = {
     clearStaticCapsuleOrigin: (type): void => this.auxiliarySession.clearStaticCapsuleOrigin(type),
     prepareControlOpen: (page) => this.auxiliarySession.prepareControlOpen(page),
@@ -1023,6 +1033,7 @@ export struct ReadingExperience {
     awaitOrdinaryFirstPagePersistence: (): Promise<void> => this.pagination.awaitOrdinaryFirstPagePersistence(),
     deferReplaceReload: (): void => this.pageTurn.deferReplaceReload(),
     reloadCurrentChapter: (reason: string): void => this.chapterSession.reloadCurrentChapter(reason),
+    reconcileLaunchLayout: (): void => this.reconcileSessionLaunchLayout(),
   });
 
   private readonly sceneActors: ReaderMountedReadingSceneActors = {
@@ -1101,7 +1112,10 @@ export struct ReadingExperience {
       if (this.auxiliarySession.sessionCapsuleType() === 'tts') this.playbackAndControl.toggleTts();
       else this.playbackAndControl.toggleAutoPage();
     },
-    onViewportResize: (width: number, height: number): void => this.viewportAndPrefs.updateViewportSize(width, height),
+    onViewportResize: (width: number, height: number): void => {
+      this.viewportAndPrefs.updateViewportSize(width, height);
+      this.reconcileSessionLaunchLayout();
+    },
     onKeyEvent: (event: KeyEvent): boolean => this.pageChromeAndContinuous.handleKeyEvent(event),
   };
 
@@ -1139,6 +1153,9 @@ export struct ReadingExperience {
         return this.playbackAndControl.openRecovery(intent.identity);
       case 'togglePageBookmark':
         if (this.renderState.pageBookmarkEnabled(this.route)) this.pageTurn.toggleBookmark();
+        return;
+      case 'createCurrentPageBookmark':
+        if (this.renderState.pageBookmarkEnabled(this.route)) this.pageTurn.createCurrentPageBookmark();
         return;
       case 'sessionRequest':
         return this.playbackAndControl.requestControlSession(intent.next);
@@ -1453,10 +1470,12 @@ export struct ReadingExperience {
 
   private onExpandedLayoutChanged(): void {
     this.viewportAndPrefs.reflowAfterWindowGeometryChange();
+    this.reconcileSessionLaunchLayout();
   }
 
   private onWindowMetricsRevisionChanged(): void {
     this.viewportAndPrefs.reflowAfterWindowGeometryChange();
+    this.reconcileSessionLaunchLayout();
   }
 
   private onPrefetchDownloadActivityChanged(): void {

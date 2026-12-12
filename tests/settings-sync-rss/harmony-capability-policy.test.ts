@@ -425,8 +425,8 @@ test('static audit: frosted backgroundEffect ordering, HdsTabs icons, and render
   }
 
   const panelShell = controlPanel.slice(controlPanel.indexOf('private PanelSurface('), controlPanel.indexOf('private PanelHeader('));
-  assert.ok(panelShell.includes('.attributeModifier(this.panelSurfacePaint().inner)'));
-  assert.ok(panelShell.includes('.attributeModifier(this.panelSurfacePaint().outer)'));
+  assert.match(panelShell, /\.attributeModifier\(this\.panelSurfacePaint\([^\n]*\)\.inner\)/);
+  assert.match(panelShell, /\.attributeModifier\(this\.panelSurfacePaint\([^\n]*\)\.outer\)/);
   assert.ok(controlPanel.includes('shadow(this.shadow).clip(this.clip)'));
   assert.ok(controlPanel.includes('layers.innerClip,\n          readerSurfaceShadowOptions(layers.innerShadow)'));
   assert.ok(controlPanel.includes('readerSurfaceShadowOptions(layers.outerShadow), layers.outerClip'));
@@ -452,7 +452,8 @@ test('static audit: frosted backgroundEffect ordering, HdsTabs icons, and render
 
   const manga = readFileSync(join(etsRoot, 'features/manga/ui/MangaReadingSurface.ets'), 'utf8');
   const mangaTools = manga.slice(manga.indexOf('private tools()'), manga.indexOf('private moreMenuRow('));
-  assert.match(mangaTools, /\.padding\(\{[^\n]*top: this\.insets\(this\.metrics\)\.top/);
+  assert.ok(mangaTools.includes('.padding(resolveMangaToolsPadding('));
+  assert.match(mangaTools, /resolveMangaToolsPadding\(\s*this\.insets\(this\.metrics\)\.top,\s*this\.insets\(this\.metrics\)\.left,\s*this\.insets\(this\.metrics\)\.right,?\s*\)/);
   assert.match(mangaTools, /ReaderReadingTopBar\(\{\s*variant:\s*'manga'/);
   assert.doesNotMatch(mangaTools, /\.backgroundEffect\(|\.shadow\(/);
   assert.match(manga, /\.backgroundColor\(this\.paper\(\)\)/);

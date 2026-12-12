@@ -43,6 +43,7 @@ interface ReaderQuickSearchEmptyState {
 interface ReaderQuickSearchErrorState {
   kind: 'error';
   message: string;
+  keyword?: string;
 }
 
 export type ReaderQuickSearchState =
@@ -51,6 +52,100 @@ export type ReaderQuickSearchState =
   | ReaderQuickSearchResultsState
   | ReaderQuickSearchEmptyState
   | ReaderQuickSearchErrorState;
+
+export type ReaderControlSearchContinuationActionKind = 'none' | 'loadMore' | 'retry' | 'reSearch';
+
+export interface ReaderControlSearchContinuationPresentation {
+  readonly visible: boolean;
+  readonly statusText: string;
+  readonly actionLabel: string;
+  readonly actionKind: ReaderControlSearchContinuationActionKind;
+  readonly isError: boolean;
+  readonly isLoadingMore: boolean;
+}
+
+/** Formats cached-chapter search coverage clearly for empty and result footers. */
+export function readerControlSearchCacheScopeText(
+  cacheScope: ReadingContentSearchCacheScope | undefined,
+  onlineBook: boolean,
+): string {
+  if (cacheScope === undefined) return '';
+  const total = Math.max(0, cacheScope.totalChapters);
+  const cached = Math.max(0, Math.min(total, cacheScope.cachedChapters));
+  if (total > 0 && cached <= 0) {
+    return `仅在已缓存章节中搜索：当前已缓存 0 / ${total} 章，请先缓存章节`;
+  }
+  if (total > 0 && cached >= total) {
+    return `已缓存全部 ${total} 章（已覆盖全书正文）`;
+  }
+  const prefix = onlineBook ? '仅在已缓存章节中搜索：' : '';
+  return `${prefix}已缓存 ${cached} / ${total} 章`;
+}
+
+/** Projects search pagination state into a coherent status/action/error affordance without stale retry flips. */
+export function projectReaderControlSearchContinuation(
+  state: ReaderQuickSearchResultsState,
+): ReaderControlSearchContinuationPresentation {
+  if (state.loadingMore === true) {
+    return {
+      visible: true,
+      statusText: '正在加载更多结果…',
+      actionLabel: '',
+      actionKind: 'none',
+      isError: false,
+      isLoadingMore: true,
+    };
+  }
+  const detail = state.loadMoreError?.trim() ?? '';
+  if (state.paginationRetired === true) {
+    return {
+      visible: true,
+      statusText: detail.length > 0 ? `需重新搜索以加载更多：${detail}` : '分页会话已过期，需重新搜索才能加载更多',
+      actionLabel: '重新搜索',
+      actionKind: 'reSearch',
+      isError: detail.length > 0,
+      isLoadingMore: false,
+    };
+  }
+  if (state.loadMoreError !== undefined) {
+    if (state.continuationRetryable === true) {
+      return {
+        visible: true,
+        statusText: detail.length > 0 ? `后续结果加载失败：${detail}` : '后续结果加载失败，请重试',
+        actionLabel: '重试',
+        actionKind: 'retry',
+        isError: true,
+        isLoadingMore: false,
+      };
+    }
+    return {
+      visible: true,
+      statusText: detail.length > 0 ? `后续结果加载失败：${detail}` : '需重新搜索才能加载更多',
+      actionLabel: '重新搜索',
+      actionKind: 'reSearch',
+      isError: true,
+      isLoadingMore: false,
+    };
+  }
+  if (state.hasMore === true) {
+    return {
+      visible: true,
+      statusText: '仍有更多匹配结果',
+      actionLabel: '加载更多',
+      actionKind: 'loadMore',
+      isError: false,
+      isLoadingMore: false,
+    };
+  }
+  return {
+    visible: false,
+    statusText: '',
+    actionLabel: '',
+    actionKind: 'none',
+    isError: false,
+    isLoadingMore: false,
+  };
+}
 
 /** Sole owner of search generation, cursor and result publication. Only a numeric
  * revision crosses ArkUI @Prop; animation frames never clone accumulated rows. */
@@ -166,7 +261,7 @@ export class ReaderContentSearchPublication {
       changed();
     }).catch((error: Error): void => {
       if (!current()) return;
-      this.publish({ kind: 'error', message: error.message });
+      this.publish({ kind: 'error', message: error.message, keyword });
       changed();
     });
   }

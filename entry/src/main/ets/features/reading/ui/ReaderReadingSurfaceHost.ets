@@ -243,6 +243,7 @@ export struct ReaderMountedReadingScene {
     void this.overlayState.ttsConfigurationRecovery;
     void this.overlayState.ttsConfigurationLoading;
     void this.overlayState.ttsConfigurationLoadFailed;
+    void this.overlayState.ttsConfigurationNotice;
     void this.session.phase;
     void this.session.mounted;
     void this.session.exitRequested;
@@ -444,13 +445,13 @@ export struct ReaderMountedReadingScene {
   @Builder
   private pinnedChrome() {
     ReaderPageChrome({
-      isSessionOverlay: this.overlayState.sessionLaunch !== undefined,
+      isSessionOverlay: this.overlayState.launchChromeOverlayActive(),
       topStartText: this.pinnedChromeSnapshot().topStartText,
       topEndText: this.chrome.pageChromeClockText,
       batteryPercent: this.chrome.pageChromeBatteryPercent,
       bottomStartText: this.pinnedChromeSnapshot().bottomStartText,
       bottomEndText: this.pinnedChromeSnapshot().bottomEndText,
-      sessionVisible: this.overlayState.sessionLaunch !== undefined || this.pinnedChromeSnapshot().sessionVisible,
+      sessionVisible: this.overlayState.launchChromeOverlayActive() || this.pinnedChromeSnapshot().sessionVisible,
       sessionWidth: this.pinnedChromeSnapshot().sessionWidth,
       sessionHeight: this.pinnedChromeSnapshot().sessionHeight,
       layout: this.actors!.viewport.layoutSnapshot(),
@@ -461,7 +462,7 @@ export struct ReaderMountedReadingScene {
       sessionExitProgress: this.overlayState.sessionLaunchFooterExitProgress,
     })
       .opacity(1)
-      .zIndex(this.overlayState.sessionLaunch === undefined ? 1 : 8)
+      .zIndex(this.overlayState.launchChromeOverlayActive() ? 8 : 1)
       .hitTestBehavior(HitTestMode.None)
       .transition(this.reduceMotion
         ? TransitionEffect.asymmetric(
@@ -510,7 +511,7 @@ export struct ReaderMountedReadingScene {
 
       this.mountedReadingGestures();
 
-      if (this.isContinuousActive() || this.overlayState.sessionLaunch !== undefined) {
+      if (this.isContinuousActive() || this.overlayState.launchChromeOverlayActive()) {
         this.pinnedChrome();
       }
 

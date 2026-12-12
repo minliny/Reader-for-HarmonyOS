@@ -322,6 +322,11 @@ export class ReaderControlDirectoryOperationsHost {
     return navigation === undefined ? -1 : readerEntryNavigationItem(navigation, this.data.currentChapterIndex())?.position ?? -1;
   }
 
+  catalogReadablePosition(): number {
+    const navigation = this.data.catalogNavigation();
+    return navigation === undefined ? -1 : readerEntryNavigationItem(navigation, this.data.currentChapterIndex())?.readablePosition ?? -1;
+  }
+
   private directoryOpen(): boolean {
     const location: ReaderControlLocation = readerControlContentLocation(this.view.session());
     return this.view.controlVisible() && location.level === 'secondary' && location.module === 'directory';

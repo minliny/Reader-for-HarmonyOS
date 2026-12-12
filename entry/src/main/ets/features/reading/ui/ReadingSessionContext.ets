@@ -27,6 +27,7 @@ import type { RemoteReadingFailureKind } from '../../../common/reading/RemoteCon
 import type {
   ReaderBookIdentity,
   ReaderBookmarkAnchorRequest,
+  ReaderCurrentPageBookmarkRequest,
   ReaderDirectoryChapterStartBookmarkRequest,
   ReaderPageBookmarkToggleRequest,
 } from '../presentation/ReaderBookmarkProjection';
@@ -133,6 +134,7 @@ export interface ReadingSessionRoute {
   readonly onOpenBookInfo: () => void;
   readonly onDeleteBookmarks: (times: number[]) => void;
   readonly onCreateChapterStartBookmark: (request: ReaderDirectoryChapterStartBookmarkRequest) => void;
+  readonly onCreateCurrentPageBookmark: (request: ReaderCurrentPageBookmarkRequest) => void;
   readonly onTogglePageBookmark: (request: ReaderPageBookmarkToggleRequest) => void;
   readonly onDownloadBook: () => void;
   readonly onDownloadChapter: (chapter: number) => void;

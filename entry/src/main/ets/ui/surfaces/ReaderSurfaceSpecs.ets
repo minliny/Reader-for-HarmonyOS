@@ -546,7 +546,7 @@ export function resolveDialogSpec(id: DialogSpecId): DialogSurfaceSpec {
  * and width; the sheet content reads one shared contract for its measured
  * frame, handle, title and action rows.
  */
-export type SheetSpecId = 'bookshelf-book-action' | 'search-result-filter' | 'search-task-status' | 'download-sheet' | 'settings-select' | 'source-v9-check';
+export type SheetSpecId = 'bookshelf-book-action' | 'search-result-filter' | 'search-task-status' | 'download-sheet' | 'settings-select' | 'source-v9-check' | 'reader-control-details';
 
 export interface SheetSurfaceSpecOptions {
   readonly compactHeader?: boolean;
@@ -618,6 +618,13 @@ const SHEET_SPECS: Record<SheetSpecId, SheetSurfaceSpec> = {
   'source-v9-check': new SheetSurfaceSpec(true, {
     maxWidth: READER_BOTTOM_SHEET_MAX_WIDTH,
     horizontalInset: 20,
+    titleInset: 20,
+    titleBottom: 0,
+    contentBottom: 16,
+  }),
+  'reader-control-details': new SheetSurfaceSpec(true, {
+    maxWidth: READER_BOTTOM_SHEET_MAX_WIDTH,
+    horizontalInset: 16,
     titleInset: 20,
     titleBottom: 0,
     contentBottom: 16,
