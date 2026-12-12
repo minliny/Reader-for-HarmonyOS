@@ -40,62 +40,78 @@ export function detailActionDockHeight(): number {
   return DETAIL_ACTION_HEIGHT_VP;
 }
 
-/** The API 26 floating bottom TabBar supplies the material underneath one action.
- * Guard its SDK calls locally so ArkTS can check them independently of the dock's capability decision. */
+/** Apply the actual TabBar material inside the guard, including SDK setter failures. */
+class DetailGlassPaint implements AttributeModifier<TabsAttribute> {
+  private readonly surfaceWidth: number;
+  private readonly scheme: string;
+  private readonly onFailure: () => void;
+
+  constructor(surfaceWidth: number, scheme: string, onFailure: () => void) {
+    this.surfaceWidth = surfaceWidth;
+    this.scheme = scheme;
+    this.onFailure = onFailure;
+  }
+
+  applyNormalAttribute(instance: TabsAttribute): void {
+    try {
+      if (deviceInfo.apiAvailable('26.0.0')) {
+        instance.barFloatingStyle({
+          barWidth: { smallBarWidth: this.surfaceWidth, mediumBarWidth: this.surfaceWidth, largeBarWidth: this.surfaceWidth },
+          barSideMargin: NATIVE_FLOATING_SHADOW_BLEED_X,
+          barBottomMargin: NATIVE_FLOATING_SHADOW_BLEED_BOTTOM,
+          maskColor: Color.Transparent,
+          maskHeight: 0,
+          systemMaterial: new uiMaterial.ImmersiveMaterial({
+            style: uiMaterial.ImmersiveStyle.THIN,
+            materialColor: Color.Transparent,
+            applyShadow: true,
+            interactive: true,
+          }),
+        });
+        return;
+      }
+    } catch (_) { /* Fall through to the same solid backing as an unavailable SDK. */ }
+    // Keep ink legible until the parent replaces both transparent buttons.
+    instance.position({ x: 0, y: 0 }).width(this.surfaceWidth).height(DETAIL_ACTION_HEIGHT_VP)
+      .borderRadius(DETAIL_ACTION_RADIUS_VP).clip(true).backgroundColor(readerAppColor('TOK_SURFACE_SOLID', this.scheme));
+    this.onFailure();
+  }
+}
+
 @Component
 struct DetailGlassTab {
   @Prop surfaceWidth: number = DETAIL_ACTION_HEIGHT_VP;
   @Prop scheme: string = 'day';
+  onFailure: () => void = (): void => {};
   @BuilderParam content: () => void = this.emptyContent;
 
   @Builder
   private emptyContent() {}
 
-  private floatingStyle(): FloatingTabBarStyle {
-    if (deviceInfo.apiAvailable('26.0.0')) {
-      return {
-        barWidth: { smallBarWidth: this.surfaceWidth, mediumBarWidth: this.surfaceWidth, largeBarWidth: this.surfaceWidth },
-        barSideMargin: NATIVE_FLOATING_SHADOW_BLEED_X,
-        barBottomMargin: NATIVE_FLOATING_SHADOW_BLEED_BOTTOM,
-        maskColor: Color.Transparent,
-        maskHeight: 0,
-        systemMaterial: new uiMaterial.ImmersiveMaterial({
-          style: uiMaterial.ImmersiveStyle.THIN,
-          materialColor: Color.Transparent,
-          applyShadow: true,
-          interactive: true,
-        }),
-      };
-    }
-    return {};
-  }
-
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
-      if (deviceInfo.apiAvailable('26.0.0')) {
-        ForEach([`${this.scheme}:${this.surfaceWidth}`], (_glassKey: string): void => {
-          Tabs({ index: 0 }) {
-            TabContent() {
-              Stack() {}.width(0).height(0).accessibilityLevel('no');
-            }.tabBar('');
-          }
-          .width(this.surfaceWidth + 2 * NATIVE_FLOATING_SHADOW_BLEED_X)
-          .height(DETAIL_ACTION_HEIGHT_VP + NATIVE_FLOATING_SHADOW_BLEED_TOP + NATIVE_FLOATING_SHADOW_BLEED_BOTTOM)
-          .position({ x: -NATIVE_FLOATING_SHADOW_BLEED_X, y: -NATIVE_FLOATING_SHADOW_BLEED_TOP })
-          .vertical(false).barPosition(BarPosition.End).barOverlap(true)
-          .barHeight(DETAIL_ACTION_HEIGHT_VP).barMode(BarMode.Fixed)
-          .barFloatingStyle(this.floatingStyle())
-          .backgroundColor(Color.Transparent).divider(undefined)
-          .scrollable(false).animationDuration(0)
-          .clip(false)
-          .hitTestBehavior(HitTestMode.None)
-          .accessibilityLevel('no-hide-descendants')
-          .responseRegion({
-            x: NATIVE_FLOATING_SHADOW_BLEED_X, y: NATIVE_FLOATING_SHADOW_BLEED_TOP,
-            width: this.surfaceWidth, height: DETAIL_ACTION_HEIGHT_VP,
-          });
-        }, (glassKey: string): string => glassKey);
-      }
+      ForEach([`${this.scheme}:${this.surfaceWidth}`], (_glassKey: string): void => {
+        Tabs({ index: 0 }) {
+          TabContent() {
+            Stack() {}.width(0).height(0).accessibilityLevel('no');
+          }.tabBar('');
+        }
+        .width(this.surfaceWidth + 2 * NATIVE_FLOATING_SHADOW_BLEED_X)
+        .height(DETAIL_ACTION_HEIGHT_VP + NATIVE_FLOATING_SHADOW_BLEED_TOP + NATIVE_FLOATING_SHADOW_BLEED_BOTTOM)
+        .position({ x: -NATIVE_FLOATING_SHADOW_BLEED_X, y: -NATIVE_FLOATING_SHADOW_BLEED_TOP })
+        .vertical(false).barPosition(BarPosition.End).barOverlap(true)
+        .barHeight(DETAIL_ACTION_HEIGHT_VP).barMode(BarMode.Fixed)
+        .backgroundColor(Color.Transparent).divider(undefined)
+        .scrollable(false).animationDuration(0)
+        .clip(false)
+        .hitTestBehavior(HitTestMode.None)
+        .accessibilityLevel('no-hide-descendants')
+        .attributeModifier(new DetailGlassPaint(this.surfaceWidth, this.scheme, this.onFailure))
+        .responseRegion({
+          x: NATIVE_FLOATING_SHADOW_BLEED_X, y: NATIVE_FLOATING_SHADOW_BLEED_TOP,
+          width: this.surfaceWidth, height: DETAIL_ACTION_HEIGHT_VP,
+        });
+      }, (glassKey: string): string => glassKey);
       this.content();
     }.width(this.surfaceWidth).height(DETAIL_ACTION_HEIGHT_VP).clip(false)
       .hitTestBehavior(HitTestMode.Default)
@@ -153,6 +169,8 @@ struct DetailShelfButton {
 @Component
 export struct DetailActionDock {
   @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
+  @State private glassFailed: boolean = false;
+  private mounted: boolean = false;
   @Prop preferences: ReaderNavigationPreferences = defaultNavigationPreferences();
   @Prop scheme: string = 'day';
   @Prop readingLabel: string = '';
@@ -182,7 +200,18 @@ export struct DetailActionDock {
     return Math.max(DETAIL_ACTION_HEIGHT_VP, this.dockWidth() - DETAIL_NATIVE_DOCK_GAP_VP - DETAIL_ACTION_HEIGHT_VP);
   }
 
+  aboutToAppear(): void { this.mounted = true; }
+  aboutToDisappear(): void { this.mounted = false; }
+
+  private disableGlass(): void {
+    // An attribute modifier runs during build. Defer changing the parent branch.
+    void Promise.resolve().then((): void => {
+      if (this.mounted) this.glassFailed = true;
+    });
+  }
+
   private canUseGlass(): boolean {
+    if (this.glassFailed) return false;
     const capabilities = readerHarmonyCapabilities();
     return isReaderRealtimeBlurEnabled(this.preferences) && capabilities.api26 && capabilities.immersiveSurfaceMaterial;
   }
@@ -205,9 +234,9 @@ export struct DetailActionDock {
     Row({ space: DETAIL_NATIVE_DOCK_GAP_VP }) {
       if (this.canUseGlass()) {
         DetailGlassTab({ surfaceWidth: this.nativePrimaryWidth(), scheme: this.scheme,
-          content: (): void => this.primaryButton('glass') });
+          onFailure: (): void => this.disableGlass(), content: (): void => this.primaryButton('glass') });
         DetailGlassTab({ surfaceWidth: DETAIL_ACTION_HEIGHT_VP, scheme: this.scheme,
-          content: (): void => this.shelfButton('glass') });
+          onFailure: (): void => this.disableGlass(), content: (): void => this.shelfButton('glass') });
       } else {
         this.primaryButton('solidFloating');
         this.shelfButton('solidFloating');

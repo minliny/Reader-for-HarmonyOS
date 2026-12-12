@@ -91,6 +91,7 @@ export struct DetailCoverHeroStage {
           Image(this.coverUrl)
             .width('100%').height('100%')
             .objectFit(ImageFit.Cover)
+            .autoResize(true)
             .draggable(false)
             .blur(BACKDROP_BLUR);
           Column().width('100%').height('100%')

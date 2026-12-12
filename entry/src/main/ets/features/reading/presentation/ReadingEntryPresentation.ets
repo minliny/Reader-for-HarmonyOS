@@ -638,6 +638,13 @@ export class ReadingEntryPresentation {
     await host.refreshProjection();
   }
 
+  acceptConfirmedDetailGroup(book: ReadingBookDetail, group: string): void {
+    if (!this.inBookshelf || this.book?.sourceId !== book.sourceId || this.book?.bookId !== book.bookId) return;
+    // Core already matched the assignment receipt to this book and group. Invalidate any older read before returning.
+    this.groupReadGeneration += 1;
+    this.detailGroupName = group;
+  }
+
   projectDetailGroup(owner: ReaderRuntimeOwner, ownerCurrent: () => boolean): void {
     const book = this.book;
     const scope = this.scopeId;

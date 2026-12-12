@@ -973,7 +973,15 @@ test('detail quality uses two independently sized bottom TabBars and other modes
   assert.equal(expectCall(mode.expression, 'isReaderNativeChromeStyle')[0].getText(), 'this.preferences');
   expectCall(mode.thenStatement.expression, 'nativeDock', 'this');
   expectCall(mode.elseStatement.expression, 'classicDock', 'this');
-  const gate = method(file, 'canUseGlass').statements.at(-1).expression.getText();
+  const availability = method(file, 'canUseGlass').statements;
+  const [failed] = availability;
+  assert.ok(ts.isIfStatement(failed) && ts.isReturnStatement(failed.thenStatement));
+  assert.equal(failed.expression.getText(), 'this.glassFailed');
+  assert.equal(failed.thenStatement.expression.kind, ts.SyntaxKind.FalseKeyword);
+  const capabilities = one(descendants(availability[1], ts.isVariableDeclaration), 'API 26 TabBar capability probe');
+  assert.equal(capabilities.name.getText(), 'capabilities');
+  expectCall(capabilities.initializer, 'readerHarmonyCapabilities');
+  const gate = availability.at(-1).expression.getText();
   assert.equal(gate, 'isReaderRealtimeBlurEnabled(this.preferences) && capabilities.api26 && capabilities.immersiveSurfaceMaterial');
   const dock = component(privateBuilder(file, 'nativeDock'), 'Row');
   assert.equal(property(dock.arguments[0], 'space').getText(), 'DETAIL_NATIVE_DOCK_GAP_VP');
@@ -983,17 +991,32 @@ test('detail quality uses two independently sized bottom TabBars and other modes
   expectCall(quality.expression, 'canUseGlass', 'this');
   const hosts = components(quality.thenStatement, 'DetailGlassTab');
   assert.equal(hosts.length, 2);
+  assert.equal(components(tree, 'DetailGlassTab').length, hosts.length, 'all TabBars require API 26 admission');
   assert.equal(property(hosts[0].arguments[0], 'surfaceWidth').getText(), 'this.nativePrimaryWidth()');
   assert.equal(property(hosts[0].arguments[0], 'scheme').getText(), 'this.scheme');
   assert.equal(property(hosts[1].arguments[0], 'surfaceWidth').getText(), 'DETAIL_ACTION_HEIGHT_VP');
   assert.equal(property(hosts[1].arguments[0], 'scheme').getText(), 'this.scheme');
-  expectCall(property(hosts[0].arguments[0], 'content').body, 'primaryButton', 'this');
-  expectCall(property(hosts[1].arguments[0], 'content').body, 'shelfButton', 'this');
+  for (const [index, button] of ['primaryButton', 'shelfButton'].entries()) {
+    const options = hosts[index].arguments[0];
+    assert.equal(expectCall(property(options, 'content').body, button, 'this')[0].text, 'glass');
+    expectCall(property(options, 'onFailure').body, 'disableGlass', 'this');
+    assert.equal(expectCall(quality.elseStatement.statements[index].expression, button, 'this')[0].text, 'solidFloating');
+  }
+  const flag = one(ownerDeclaration(tree, 'DetailActionDock').members.filter(node =>
+    ts.isPropertyDeclaration(node) && node.name.getText() === 'glassFailed'), 'per-dock material failure');
+  assert.ok(ts.getDecorators(flag)?.some(node => node.expression.getText() === 'State'));
+  assert.equal(flag.initializer.kind, ts.SyntaxKind.FalseKeyword);
+  for (const [event, value] of [['aboutToAppear', true], ['aboutToDisappear', false]]) {
+    assert.equal(method(file, event).statements[0].expression.getText(), `this.mounted = ${value}`);
+  }
+  const fallback = one(descendants(method(file, 'disableGlass'), node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'Promise.resolve().then'), 'defer state change until after rendering');
+  const mounted = one(fallback.arguments[0].body.statements, 'ignore fallback after unmount');
+  assert.equal(mounted.expression.getText(), 'this.mounted');
+  assert.equal(mounted.thenStatement.expression.getText(), 'this.glassFailed = true');
 
   const [stack] = components(method(file, 'build', 'DetailGlassTab'), 'Stack');
-  const tabsGuard = one(descendants(stack, ts.isIfStatement), 'API 26 TabBar guard');
-  assert.equal(expectCall(tabsGuard.expression, 'apiAvailable', 'deviceInfo')[0].text, '26.0.0');
-  const glassLoop = one(descendants(tabsGuard.thenStatement, node => ts.isCallExpression(node) &&
+  const glassLoop = one(descendants(stack, node => ts.isCallExpression(node) &&
     node.expression.getText() === 'ForEach'), 'scheme and width ForEach');
   assert.match(glassLoop.arguments[0].getText(), /\$\{this\.scheme\}:\$\{this\.surfaceWidth\}/);
   const tabs = component(glassLoop.arguments[1], 'Tabs');
@@ -1013,13 +1036,33 @@ test('detail quality uses two independently sized bottom TabBars and other modes
   const slot = component(tabs.body, 'TabContent');
   assert.equal(modifier(slot, 'tabBar')[0].text, '');
   expectCall(one(stack.body.statements.slice(-1), 'foreground action over glass').expression, 'content', 'this');
-  expectCall(modifier(tabs, 'barFloatingStyle')[0], 'floatingStyle', 'this');
-  const [materialGuard] = method(file, 'floatingStyle', 'DetailGlassTab').statements;
+  const [paint] = modifier(tabs, 'attributeModifier');
+  assert.ok(ts.isNewExpression(paint));
+  assert.equal(paint.expression.getText(), 'DetailGlassPaint');
+  assert.deepEqual(paint.arguments.map(node => node.getText()), ['this.surfaceWidth', 'this.scheme', 'this.onFailure']);
+  const apply = method(file, 'applyNormalAttribute', 'DetailGlassPaint');
+  const [guard, solid, notify] = apply.statements;
+  assert.ok(ts.isTryStatement(guard) && guard.catchClause);
+  const materialGuard = one(guard.tryBlock.statements, 'API 26 TabBar guard');
   assert.equal(expectCall(materialGuard.expression, 'apiAvailable', 'deviceInfo')[0].text, '26.0.0');
-  const style = one(materialGuard.thenStatement.statements, 'guarded material construction').expression;
+  const [applyStyle, success] = materialGuard.thenStatement.statements;
+  const [style] = expectCall(applyStyle.expression, 'barFloatingStyle', 'instance');
+  assert.equal(descendants(tree, node => ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) &&
+    node.expression.name.text === 'barFloatingStyle').length, 1, 'only the guarded setter applies material');
+  assert.ok(ts.isReturnStatement(success));
+  assert.equal(guard.catchClause.block.statements.length, 0, 'material failure falls through to solid paint');
+  const origin = one(descendants(solid, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'instance.position'), 'remove TabBar shadow bleed on failure');
+  assert.equal(modifier(origin, 'width')[0].getText(), 'this.surfaceWidth');
+  assert.equal(modifier(origin, 'height')[0].getText(), 'DETAIL_ACTION_HEIGHT_VP');
+  assert.equal(expectCall(modifier(origin, 'backgroundColor')[0], 'readerAppColor')[0].text, 'TOK_SURFACE_SOLID');
+  expectCall(notify.expression, 'onFailure', 'this');
   const material = property(style, 'systemMaterial');
   assert.ok(ts.isNewExpression(material));
   assert.equal(material.expression.getText(), 'uiMaterial.ImmersiveMaterial');
+  assert.equal(descendants(tree, node => ts.isNewExpression(node) &&
+    node.expression.getText() === 'uiMaterial.ImmersiveMaterial').length, 1, 'no speculative or unguarded construction');
+  assert.equal(property(material.arguments[0], 'style').getText(), 'uiMaterial.ImmersiveStyle.THIN');
   assert.equal(property(material.arguments[0], 'materialColor').getText(), 'Color.Transparent');
   for (const field of ['applyShadow', 'interactive']) {
     assert.equal(property(material.arguments[0], field).kind, ts.SyntaxKind.TrueKeyword);
@@ -1047,7 +1090,7 @@ test('detail book disables the opaque floating footer veil in classic mode', () 
   const uses = globSync('entry/src/main/ets/**/*.{ets,ts}', { cwd: repoRoot }).flatMap(file =>
     descendants(parse(file), node => (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) &&
       (ts.isIdentifier(node.name) || ts.isStringLiteralLike(node.name)) && node.name.text === 'floatingFooterVeil')
-      .map(() => file));
+      .map(() => file.replaceAll('\\', '/')));
   assert.deepEqual(uses.sort(), [detailFile, standardFile].map(file => `entry/src/main/ets/${file}`).sort());
 });
 
@@ -1443,6 +1486,9 @@ test('detail hero backdrop follows the paper seam and only expands into the top 
   assert.deepEqual(safeArea.elements.map(node => node.getText()), ['SafeAreaEdge.TOP']);
   assert.equal(property(modifier(backdrop, 'scale')[0], 'centerY').text, '0');
   assert.equal(modifier(artwork, 'clip')[0].kind, ts.SyntaxKind.TrueKeyword);
+  const image = component(artwork.body, 'Image');
+  assert.equal(modifier(image, 'autoResize')[0].kind, ts.SyntaxKind.TrueKeyword);
+  assert.equal(modifier(image, 'objectFit')[0].getText(), 'ImageFit.Cover');
 
   const detail = method('features/reading/ui/LocalBookDetail.ets', 'heroDocuments');
   const paper = one(components(detail, 'Column').filter(node => node.arguments.length > 0), 'scrolling paper');
