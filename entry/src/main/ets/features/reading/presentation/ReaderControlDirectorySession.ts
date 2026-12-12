@@ -16,8 +16,6 @@ import {
   type ReaderControlSessionState,
 } from './ReaderControlState';
 import type { ReaderControlGeometryHost } from '../ui/ReaderControlLayout';
-import type { ReaderControlPanelFrame } from '../ui/ReaderControlPanelHost';
-import type { ReadingSessionResources } from '../ui/ReadingSessionContext';
 
 export interface ReaderControlDirectoryPreparationPort {
   readonly suspend: () => void;
@@ -78,13 +76,13 @@ export function resolveReaderControlCatalogDocumentFacts(
   };
 }
 
-export type ReaderControlPanelFrameBuilder = (
-  resources: ReadingSessionResources,
-  previous: ReaderControlPanelFrame | undefined,
+export type ReaderControlPanelFrameBuilder<Frame = object, Resources = object> = (
+  resources: Resources,
+  previous: Frame | undefined,
   hiddenTtsState: ReaderTtsState,
-) => ReaderControlPanelFrame;
+) => Frame;
 
-export class ReaderControlDirectorySession {
+export class ReaderControlDirectorySession<Frame = object, Resources = object> {
   private session: ReaderControlSessionState;
   private visual: ReaderControlSessionState = createReaderControlSessionState();
   private nativeWrite: ((session: ReaderControlSessionState) => void) | undefined = undefined;
@@ -95,15 +93,15 @@ export class ReaderControlDirectorySession {
   private hasAdmitted: boolean = false;
   private admitting: boolean = false;
   private readonly lifecycle: ReaderControlDirectoryLifecycle;
-  private readonly buildFrame: ReaderControlPanelFrameBuilder | undefined;
-  private controlPanelFrame: ReaderControlPanelFrame | undefined = undefined;
+  private readonly buildFrame: ReaderControlPanelFrameBuilder<Frame, Resources> | undefined;
+  private controlPanelFrame: Frame | undefined = undefined;
   private controlPanelFrameEpoch: number = 0;
   private readonly hiddenTtsState: ReaderTtsState = createReaderTtsState(false);
 
   constructor(
     initial: ReaderControlSessionState,
     lifecycle: ReaderControlDirectoryLifecycle,
-    buildFrame?: ReaderControlPanelFrameBuilder,
+    buildFrame?: ReaderControlPanelFrameBuilder<Frame, Resources>,
   ) {
     this.session = initial;
     this.lifecycle = lifecycle;
@@ -114,7 +112,7 @@ export class ReaderControlDirectorySession {
   visualSession(): ReaderControlSessionState { return this.visual; }
   visitRevision(): number { return this.visit; }
 
-  panelFrame(resources: ReadingSessionResources): ReaderControlPanelFrame {
+  panelFrame(resources: Resources): Frame {
     if (this.buildFrame === undefined) {
       throw new Error('ReaderControlDirectorySession frame builder not configured');
     }
@@ -124,12 +122,12 @@ export class ReaderControlDirectorySession {
     return frame;
   }
 
-  syncPanelFrame(resources: ReadingSessionResources): number {
+  syncPanelFrame(resources: Resources): number {
     this.panelFrame(resources);
     return this.controlPanelFrameEpoch;
   }
 
-  currentPanelFrame(): ReaderControlPanelFrame | undefined { return this.controlPanelFrame; }
+  currentPanelFrame(): Frame | undefined { return this.controlPanelFrame; }
 
   beginMount(): void {
     this.controlPanelFrame = undefined;

@@ -123,6 +123,17 @@ interface ReaderBookmarkGestureTicket {
   readonly initialStatus: 'empty' | 'bookmarked';
 }
 
+interface ReaderCapturedPageBookmarkAnchor {
+  anchor: string;
+  chapterIndex: number;
+  chapterOffset: number;
+  chapterTitle: string;
+  positionScope?: RemoteReadingPositionScope;
+  bookText: string;
+  startScalar: number;
+  endScalar: number;
+}
+
 export type ReaderBookmarkUnavailableReason = 'busy' | 'unavailable';
 
 interface ReaderSlidingOrigin {
@@ -2225,16 +2236,7 @@ export class ReaderPageTurnController {
     this.ctx.renderState.pageTurn.bookmarkPendingTarget = '';
   }
 
-  private captureCurrentPageBookmarkAnchor(): {
-    anchor: string;
-    chapterIndex: number;
-    chapterOffset: number;
-    chapterTitle: string;
-    positionScope?: RemoteReadingPositionScope;
-    bookText: string;
-    startScalar: number;
-    endScalar: number;
-  } | undefined {
+  private captureCurrentPageBookmarkAnchor(): ReaderCapturedPageBookmarkAnchor | undefined {
     if (!this.bookmarkWriteEnabled()) {
       this.showBookmarkUnavailable('unavailable');
       return undefined;

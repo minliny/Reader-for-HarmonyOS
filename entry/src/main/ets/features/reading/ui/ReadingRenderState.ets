@@ -47,6 +47,14 @@ import type { ReadingSurfacePageFragment } from './ReadingSurface';
 
 export type ReaderBookmarkHintTone = 'meta' | 'primary' | 'accent';
 
+export interface ReaderBookmarkViewportRange {
+  chapterIndex: number;
+  startScalar: number;
+  endScalar: number;
+  continuous: boolean;
+  anchorToken: string;
+}
+
 export function readBatteryPercentSafe(): number {
   try {
     return Number.isFinite(batteryInfo.batterySOC) && batteryInfo.batterySOC >= 0 ?
@@ -437,13 +445,7 @@ export class ReadingRenderState {
       (mark.positionScope.sourceId === identity.sourceId && mark.positionScope.bookId === identity.bookId);
   }
 
-  bookmarkViewportRange(): {
-    chapterIndex: number;
-    startScalar: number;
-    endScalar: number;
-    continuous: boolean;
-    anchorToken: string;
-  } | undefined {
+  bookmarkViewportRange(): ReaderBookmarkViewportRange | undefined {
     const chapter = this.published.currentChapter;
     if (chapter === undefined) return undefined;
     if (this.continuousActive()) {

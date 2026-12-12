@@ -6,10 +6,11 @@ import { formatReaderAutoPageFullTimerSummary } from './ReaderAutoPageState';
 import type { ReadingSessionResources } from './ReadingSessionContext';
 import { ReaderControlPanel, ReaderControlPanelFrame } from './ReaderControlPanelHost';
 import {
-  ReaderControlDirectorySession,
+  ReaderControlDirectorySession as ReaderControlDirectorySessionBase,
   resolveReaderControlCatalogDocumentFacts,
   type ReaderControlDirectoryLifecycle,
   type ReaderControlDirectoryPreparationPort,
+  type ReaderControlPanelFrameBuilder,
 } from '../presentation/ReaderControlDirectorySession';
 import {
   createReaderControlSessionState,
@@ -27,10 +28,19 @@ import {
 } from '../presentation/ReaderControlState';
 
 export {
-  ReaderControlDirectorySession,
   type ReaderControlDirectoryLifecycle,
   type ReaderControlDirectoryPreparationPort,
 };
+
+export class ReaderControlDirectorySession extends ReaderControlDirectorySessionBase<ReaderControlPanelFrame, ReadingSessionResources> {
+  constructor(
+    initial: ReaderControlSessionState,
+    lifecycle: ReaderControlDirectoryLifecycle,
+    buildFrame?: ReaderControlPanelFrameBuilder<ReaderControlPanelFrame, ReadingSessionResources>,
+  ) {
+    super(initial, lifecycle, buildFrame);
+  }
+}
 
 @Component
 export struct ReaderControlDirectoryHost {
