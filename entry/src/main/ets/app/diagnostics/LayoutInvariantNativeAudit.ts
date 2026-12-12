@@ -205,7 +205,7 @@ const DENSITY_SPECS: LayoutDensitySpec[] = [
   { id: 'settings-home-group', minHeight: 50, maxHeight: 202, lineGrowth: 104, maximumGap: 28 },
   { id: 'source-import-review', minHeight: 32, maxHeight: 112, lineGrowth: 70, maximumGap: 24 },
   { id: 'bookshelf-viewport-inset', minHeight: 200, maxHeight: 2000, lineGrowth: 0, maximumGap: 2000, expectedInsetX: 16, insetTolerance: 1.5, strict: true },
-  { id: 'bookshelf-view-pill', minHeight: 28, maxHeight: 31, lineGrowth: 0, maximumGap: 31, minWidth: 29, maxWidth: 31, strict: true },
+  { id: 'bookshelf-view-pill', minHeight: 33, maxHeight: 35, lineGrowth: 0, maximumGap: 35, minWidth: 33, maxWidth: 35, strict: true },
   { id: 'bookshelf-filter-toggle', minHeight: 33, maxHeight: 35, lineGrowth: 0, maximumGap: 35, minWidth: 33, maxWidth: 35, strict: true },
   { id: 'reader-control-island-quick', minHeight: 326, maxHeight: 334, lineGrowth: 0, maximumGap: 334, maxInternalGap: 26, strict: true },
   { id: 'reader-control-chapter-card', minHeight: 104, maxHeight: 112, lineGrowth: 24, maximumGap: 112, strict: true },

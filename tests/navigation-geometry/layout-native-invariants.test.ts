@@ -598,8 +598,8 @@ test('bookshelf toolbar R12 bounds enforce Paper & Pine 2.0 sizes and systemTabP
   const pass = gate({
     density: [
       { id: 'reader-bookshelf-filter-toggle', specId: 'bookshelf-filter-toggle', bounds: rect(362, 178, 34, 34), contentBounds: rect(362, 178, 34, 34) },
-      { id: 'reader-bookshelf-view-list', specId: 'bookshelf-view-pill', bounds: rect(326, 180, 30, 30), contentBounds: rect(326, 180, 30, 30) },
-      { id: 'reader-bookshelf-view-cover', specId: 'bookshelf-view-pill', bounds: rect(296, 180, 30, 30), contentBounds: rect(296, 180, 30, 30) },
+      { id: 'reader-bookshelf-view-list', specId: 'bookshelf-view-pill', bounds: rect(326, 178, 34, 34), contentBounds: rect(326, 178, 34, 34) },
+      { id: 'reader-bookshelf-view-cover', specId: 'bookshelf-view-pill', bounds: rect(292, 178, 34, 34), contentBounds: rect(292, 178, 34, 34) },
     ],
     nodes: [
       leaf('Image', 'tab-icon', rect(60, 80, 24, 24)),
@@ -610,9 +610,19 @@ test('bookshelf toolbar R12 bounds enforce Paper & Pine 2.0 sizes and systemTabP
   assert.deepEqual(pass.missing, []);
   assert.equal(pass.nativeAudit?.imageCount, 1);
 
+  const undersizedPills = gate({
+    density: [
+      { id: 'reader-bookshelf-view-list', specId: 'bookshelf-view-pill', bounds: rect(326, 178, 30, 34), contentBounds: rect(326, 178, 30, 34) },
+      { id: 'reader-bookshelf-view-cover', specId: 'bookshelf-view-pill', bounds: rect(292, 178, 34, 30), contentBounds: rect(292, 178, 34, 30) },
+    ],
+  });
+  assert.deepEqual(undersizedPills.violations.map(issue => [issue.rule, issue.nodeId]), [
+    ['R12', 'reader-bookshelf-view-list'], ['R12', 'reader-bookshelf-view-cover'],
+  ]);
+
   const oversizedTextButton = gate({
     density: [
-      { id: 'reader-bookshelf-view-cover', specId: 'bookshelf-view-pill', bounds: rect(238, 178, 163.86, 32), contentBounds: rect(238, 178, 163.86, 32) },
+      { id: 'reader-bookshelf-view-cover', specId: 'bookshelf-view-pill', bounds: rect(238, 178, 163.86, 34), contentBounds: rect(238, 178, 163.86, 34) },
     ],
     nodes: [
       leaf('Image', 'Image:unmeasured', rect(0, 0, 0, 0), { opacity: 1 }),
