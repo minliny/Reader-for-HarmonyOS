@@ -136,6 +136,7 @@ async function reveal(ui, selector, scroll, name, direction = 'up', swipeOptions
 }
 
 const sourceCheckReport = id('reader-source-v9-check-sheet');
+const closeSourceCheck = { ...action('关闭'), clickable: 'true', within: sourceCheckReport };
 const sourceCheckAction = label => ({
   ...action(label), id: 'reader-source-v9-check-run', within: sourceCheckReport,
 });
@@ -1213,7 +1214,9 @@ export const journeys = {
     } else {
       ui.defer('触发新源的可用性检测', '当前检测面板未暴露启用的开始检测按钮');
     }
-    await ui.key('关闭检测面板，保留导入源', 'Back', { route: 'source', all: [source, text(importedSource)] });
+    await ui.tap('关闭检测面板，保留导入源', closeSourceCheck, {
+      route: 'source', modalOpen: false, all: [source, text(importedSource)], none: [sourceCheckReport],
+    });
     const original = ui.value(switchSource, 'checked') ?? ui.value(switchSource, 'selected');
     const state = ui.value(switchSource, 'checked') === undefined ? 'selected' : 'checked';
     if (!['true', 'false'].includes(String(original))) ui.block('导入源未提供可验证的原生启用状态');
@@ -1276,9 +1279,9 @@ export const journeys = {
       requiredRules: ['R9', 'R10'],
     });
     await checkPublicSourceReport(ui, '运行所选公开样本的批量检查并核对回执', importedSource);
-    await ui.key('关闭批量检查并核对原选择仍保留', 'Back', {
+    await ui.tap('关闭批量检查并核对原选择仍保留', closeSourceCheck, {
       ...batchBudget, all: [...batchBudget.all, selectedItem, deleteSelected, oneSelectedCount],
-      none: [...batchBudget.none, sourceCheckReport],
+      modalOpen: false, none: [...batchBudget.none, sourceCheckReport],
     });
     const confirmDeleteSource = { ...action('删除'), excludingId: 'reader-source-batch-delete' };
     await ui.tap('打开删除确认，要求只有一个公开样本', deleteSelected, {
