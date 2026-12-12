@@ -434,6 +434,22 @@ export class ReaderNativeLayoutAudit {
     return candidates.some((item: LayoutInvariantNativeNode): boolean => item.scrollClip) ? 'scroll-reachable' : 'absent';
   }
 
+  private filterTexts(block: LayoutInvariantNativeNode): LayoutInvariantRect[] {
+    const options = this.descendants(block.key).find((child: LayoutInvariantNativeNode): boolean =>
+      child.id === 'reader-source-filter-options' && child.opacity >= .1);
+    if (options === undefined) return [];
+    // The native scan is breadth-first. Read labels in Flex child order, not discovery order.
+    const labels: LayoutInvariantRect[] = [];
+    for (const child of this.nodes) {
+      if (child.parentKey !== options.key || child.opacity < .1) continue;
+      const text = child.type === 'Text' ? child :
+        this.descendants(child.key).find((item: LayoutInvariantNativeNode): boolean => item.type === 'Text' && item.opacity >= .1);
+      if (text?.bounds === undefined) return [];
+      labels.push(text.bounds);
+    }
+    return labels;
+  }
+
   private pushBoxDensity(result: LayoutInvariantDensityAudit[], specId: string, node: LayoutInvariantNativeNode | undefined,
     viewport?: LayoutInvariantRect, skipBottomClip: boolean = false, maxChildGap?: number): void {
     if (node === undefined || node.opacity < .1 || !hasArea(node.bounds)) return;
@@ -442,8 +458,21 @@ export class ReaderNativeLayoutAudit {
       bounds.y + bounds.height >= viewport.height - 2 && bounds.y > viewport.height - 80) return;
     const insetLeft = viewport === undefined ? undefined : bounds.x - viewport.x;
     const insetRight = viewport === undefined ? undefined : (viewport.x + viewport.width) - (bounds.x + bounds.width);
-    result.push({ specId, id: node.id, bounds, contentBounds: bounds,
-      insetLeft, insetRight, maxChildGap, viewportWidth: viewport?.width });
+    const measurement: LayoutInvariantDensityAudit = { specId, id: node.id, bounds, contentBounds: bounds,
+      insetLeft, insetRight, maxChildGap, viewportWidth: viewport?.width };
+    if (specId === 'source-filter-block') {
+      measurement.filterTexts = this.filterTexts(node);
+    } else if (specId === 'detail-preview-row' || specId === 'detail-reading-card' || specId === 'detail-reading-card-progress') {
+      const titleId = specId === 'detail-preview-row' ?
+        node.id.replace('reader-detail-preview-latest:', 'reader-detail-latest-title:') : 'reader-detail-reading-title';
+      for (const text of this.descendants(node.key)) {
+        if (text.type !== 'Text' || text.opacity < .1) continue;
+        if (text.id === titleId) measurement.titleText = text.bounds;
+        if (text.id === 'reader-detail-reading-label') measurement.readingLabel = text.bounds;
+        if (text.id === 'reader-detail-reading-meta') measurement.readingMeta = text.bounds;
+      }
+    }
+    result.push(measurement);
   }
 
   private density(viewport?: LayoutInvariantRect): LayoutInvariantDensityAudit[] {
@@ -511,7 +540,16 @@ export class ReaderNativeLayoutAudit {
       } else if (item.id.endsWith(':tools:footer') || item.id.endsWith(':import:footer')) {
         this.pushBoxDensity(result, 'source-footer-action', item, viewport);
       } else if (item.id.endsWith('"detail-source"]')) {
-        this.pushBoxDensity(result, 'detail-inline-source-action', item, viewport);
+        const before = result.length;
+        this.pushBoxDensity(result, 'detail-inline-source-target', item, viewport);
+        if (result.length === before) continue;
+        const pill = this.descendants(item.key).find((child: LayoutInvariantNativeNode): boolean =>
+          child.id === 'reader-detail-source-pill' && child.type === 'Row' && child.opacity >= .1);
+        result.push({ specId: 'detail-inline-source-action', id: 'reader-detail-source-pill', bounds: pill?.bounds });
+      } else if (item.id === 'reader-detail-preview-reading') {
+        const withProgress = this.descendants(item.key).some((child: LayoutInvariantNativeNode): boolean =>
+          child.id === 'reader-detail-reading-progress' && child.opacity >= .1);
+        this.pushBoxDensity(result, withProgress ? 'detail-reading-card-progress' : 'detail-reading-card', item, viewport);
       } else if (item.id.startsWith('reader-detail-preview-') && detailPreviewCount < 4) {
         const before = result.length;
         this.pushBoxDensity(result, 'detail-preview-row', item, viewport);

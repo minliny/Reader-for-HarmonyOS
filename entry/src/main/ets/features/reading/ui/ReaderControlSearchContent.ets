@@ -1,3 +1,5 @@
+import { readerActionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
+import { readerScaledBarHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { ReaderFormField } from '../../../ui/controls/ReaderFormField';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
@@ -72,6 +74,7 @@ struct ReaderControlSearchResultRow {
 
 @Component
 export struct ReaderControlSearchContent {
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @StorageProp('readerAppScheme') private appScheme: string = 'day';
   @Prop motionProgress: number = 0;
   @Prop availableWidth: number = 286;
@@ -102,6 +105,7 @@ export struct ReaderControlSearchContent {
   private editing: boolean = false;
   private listMounted: boolean = false;
   private retainedFailure: boolean = false;
+  private visibleStart: number = -1;
   private visibleEnd: number = -1;
   private readonly source: ReaderContentSearchDataSource = new ReaderContentSearchDataSource();
   private readonly inputId: string = `reader-content-search-input-${++nextSearchField}`;
@@ -164,7 +168,10 @@ export struct ReaderControlSearchContent {
     const state = this.state();
     const scope = this.searchPublication.resultScrollScopeFor(state);
     const resetScroll = scope !== this.resultScope;
-    if (resetScroll) this.visibleEnd = -1;
+    if (resetScroll) {
+      this.visibleStart = -1;
+      this.visibleEnd = -1;
+    }
     this.resultScope = scope;
     if (state.kind === 'results') {
       if (state.loadMoreError !== undefined || state.paginationRetired === true) this.retainedFailure = true;
@@ -185,13 +192,9 @@ export struct ReaderControlSearchContent {
   }
 
   private recordAnchor(): void {
-    if (!this.listMounted) return;
-    try {
-      const offset = this.scroller.currentOffset()?.yOffset ?? 0;
-      this.searchPublication.rememberResultScroll(this.visit, this.resultScope, offset / SEARCH_ROW_HEIGHT);
-    } catch (_error) {
-      // List may tear down before onScrollStop / aboutToDisappear completes.
-    }
+    // Native rows grow with snippet wrapping. Their minimum height is not a scroll stride.
+    if (!this.listMounted || this.visibleStart < 0) return;
+    this.searchPublication.rememberResultScroll(this.visit, this.resultScope, this.visibleStart);
   }
 
   private canSubmit(): boolean {
@@ -216,7 +219,8 @@ export struct ReaderControlSearchContent {
       this.visibleEnd >= 0 && this.visibleEnd + 5 >= state.results.length) this.onNeedMore();
   }
 
-  private observeVisibleRows(last: number): void {
+  private observeVisibleRows(first: number, last: number): void {
+    this.visibleStart = first;
     this.visibleEnd = last;
     const scope = this.resultScope;
     void Promise.resolve().then((): void => this.actOnContinuation(scope, false));
@@ -227,6 +231,10 @@ export struct ReaderControlSearchContent {
     if (!this.actionable() || scope <= 0 || scope !== this.resultScope || current === undefined ||
       readerContentSearchResultKey(current) !== readerContentSearchResultKey(row)) return;
     this.onSelectResult(current, scope, index);
+  }
+
+  private searchHeight(): number {
+    return readerScaledBarHeight(36, 18, this.systemFontScale, 5);
   }
 
   @Builder
@@ -250,7 +258,7 @@ export struct ReaderControlSearchContent {
         editingHost: this.editingHost, specId: 'reader-content-search', scheme: this.appScheme,
         editingContext: (field: ReaderRectVp): ReaderRectVp => new ReaderRectVp(field.left - 6, field.top - 6,
           Math.max(field.width, this.availableWidth - 12), Math.max(field.height + 12, this.availableHeight)),
-        naturalInputHeightVp: 36, text: this.query, placeholder: '搜索正文内容', inputController: this.controller,
+        naturalInputHeightVp: this.searchHeight(), text: this.query, placeholder: '搜索正文内容', inputController: this.controller,
         inputIdentity: this.inputId, fieldAccessibilityLabel: '搜索正文内容',
         onTextChange: (text: string): void => { if (this.editorCurrent()) this.onQueryChange(text); },
         onEditingChange: (editing: boolean): void => this.editingChanged(editing), onSubmit: (): void => this.submit(),
@@ -270,11 +278,11 @@ export struct ReaderControlSearchContent {
           .onClick((): void => { if (this.editorCurrent()) this.onQueryChange(''); })
       }
       Button('搜索').id('reader-control-search-submit').accessibilityText('搜索正文')
-        .height(36).padding({ left: 14, right: 14 }).borderRadius(18)
+        .height(this.searchHeight()).padding({ left: 10, right: 10 }).borderRadius(18)
         .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(13).fontWeight(FontWeight.Medium)
         .fontColor(readerAppColor('TOK_ON_PRIMARY', this.appScheme))
         .backgroundColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme))
-        .responseRegion({ x: 0, y: -4, width: '100%', height: 44 })
+        .responseRegion(readerActionTouchRegion('100%', this.searchHeight()))
         .enabled(this.canSubmit()).onClick((): void => this.submit())
     }.width('100%').padding(6).borderRadius(14)
       .backgroundColor(readerAppColor('TOK_READ_STRIP', this.appScheme))
@@ -299,26 +307,35 @@ export struct ReaderControlSearchContent {
         }.width('100%').layoutWeight(1).cachedCount(5).maintainVisibleContentPosition(true)
           .onAppear((): void => { this.listMounted = true; })
           .onDisAppear((): void => { this.listMounted = false; })
-          .onScrollIndex((_start: number, end: number): void => this.observeVisibleRows(end))
+          .onScrollIndex((start: number, end: number): void => this.observeVisibleRows(start, end))
           .onScrollStop((): void => this.recordAnchor())
-        if (this.retainedFailure) {
-          Row({ space: 8 }) {
-            Text(this.results()?.paginationRetired === true ? '需重新搜索才能加载更多' : '后续结果加载失败')
-              .fontColor(readerAppColor('TOK_READ_MUTED', this.appScheme)).layoutWeight(1)
-            Button(this.results()?.continuationRetryable === true ? '重试' : '重新搜索')
-              .fontColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme))
-              .backgroundColor(readerAppColor('TOK_READ_ACTIVE_SOFT', this.appScheme))
-              .enabled(this.actionable() && this.results()?.loadingMore !== true)
-              .onClick((): void => this.actOnContinuation(this.resultScope, true))
-          }.width('100%')
+        if (this.retainedFailure || this.results()?.cacheScope !== undefined) {
+          Scroll() {
+            Column({ space: 6 }) {
+              if (this.retainedFailure) {
+                Row({ space: 8 }) {
+                  Text(this.results()?.paginationRetired === true ? '需重新搜索才能加载更多' : '后续结果加载失败')
+                    .fontColor(readerAppColor('TOK_READ_MUTED', this.appScheme)).layoutWeight(1)
+                  Button(this.results()?.continuationRetryable === true ? '重试' : '重新搜索')
+                    .fontColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme))
+                    .backgroundColor(readerAppColor('TOK_READ_ACTIVE_SOFT', this.appScheme))
+                    .enabled(this.actionable() && this.results()?.loadingMore !== true)
+                    .onClick((): void => this.actOnContinuation(this.resultScope, true))
+                }.width('100%')
+              }
+              if (this.results()?.cacheScope !== undefined) {
+                Text(`已缓存 ${this.results()?.cacheScope?.cachedChapters ?? 0} / ${this.results()?.cacheScope?.totalChapters ?? 0} 章`)
+                  .fontSize(12).fontColor(readerAppColor('TOK_READ_MUTED', this.appScheme)).width('100%')
+              }
+            }.width('100%');
+          }.width('100%').constraintSize({ maxHeight: Math.max(44, this.availableHeight / 3) })
+            .scrollBar(BarState.Auto);
         }
       } else {
-        Text(searchStatusText(this.state(), this.onlineBook)).fontSize(14)
-          .fontColor(readerAppColor('TOK_READ_MUTED', this.appScheme)).width('100%')
-      }
-      if (this.results()?.cacheScope !== undefined) {
-        Text(`已缓存 ${this.results()?.cacheScope?.cachedChapters ?? 0} / ${this.results()?.cacheScope?.totalChapters ?? 0} 章`)
-          .fontSize(12).fontColor(readerAppColor('TOK_READ_MUTED', this.appScheme)).width('100%')
+        Scroll() {
+          Text(searchStatusText(this.state(), this.onlineBook)).fontSize(14)
+            .fontColor(readerAppColor('TOK_READ_MUTED', this.appScheme)).width('100%')
+        }.align(Alignment.TopStart).width('100%').layoutWeight(1)
       }
     }.id('reader-control-module-search').width('100%').height(this.availableHeight).padding(6).clip(true)
   }

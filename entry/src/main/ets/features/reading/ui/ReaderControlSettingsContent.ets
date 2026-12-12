@@ -1,3 +1,4 @@
+import { readerScaledBarHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { READER_FONT_NOTO_SANS_SC_UI_BOLD, READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
@@ -58,6 +59,7 @@ const SWITCHES: SettingsSwitch[] = [
 
 @Component
 struct ReaderSettingsChoiceButton {
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @Prop scheme: string = 'day';
   @Prop label: string = '';
   @Prop selected: boolean = false;
@@ -76,11 +78,11 @@ struct ReaderSettingsChoiceButton {
         .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
     }
       .id(this.buttonId)
-      .padding({ left: 10, right: 10 }).height(34).margin({ right: 6, bottom: 6 })
+      .padding({ left: 10, right: 10 }).height(readerScaledBarHeight(44, 17, this.systemFontScale, 5))
+      .constraintSize({ minWidth: 44 }).margin({ right: 6, bottom: 6 })
       .borderRadius(10)
       .border({ width: TOK_BORDER_W, color: readerAppColor(this.selected ? 'TOK_READ_PRIMARY' : 'TOK_LINE', this.scheme) })
       .backgroundColor(readerAppColor(this.selected ? 'TOK_READ_ACTIVE_SOFT' : 'TOK_READ_ELEVATED', this.scheme))
-      .responseRegion({ x: 0, y: -5, width: '100%', height: 44 })
       .focusable(true).accessibilitySelected(this.selected).enabled(this.actionEnabled && this.available)
       .opacity(this.available ? 1 : .45)
       .onClick((): void => { if (this.actionEnabled && this.available) this.onChoose(); })
@@ -89,6 +91,7 @@ struct ReaderSettingsChoiceButton {
 
 @Component
 export struct ReaderControlSettingsContent {
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
   @StorageProp('readerNavigationAppearancePreferences')
   private navigation: ReaderNavigationPreferences = defaultNavigationPreferences();
@@ -160,9 +163,8 @@ export struct ReaderControlSettingsContent {
                 }.alignItems(VerticalAlign.Center);
               }
                 .id('reader-control-settings-more')
-                .height(28).padding({ left: 10, right: 8 }).borderRadius(14)
+                .height(readerScaledBarHeight(44, 16, this.systemFontScale, 5)).padding({ left: 10, right: 8 }).borderRadius(14)
                 .backgroundColor(readerAppColor('TOK_READ_ACTIVE_SOFT', this.appThemeScheme))
-                .responseRegion({ x: 0, y: -8, width: '100%', height: 44 })
                 .enabled(this.actionable())
                 .accessibilityText('更多阅读设置')
                 .onClick((): void => { if (this.actionable()) this.onOpenMore(); });

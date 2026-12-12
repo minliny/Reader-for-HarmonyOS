@@ -1,3 +1,4 @@
+import { LengthMetrics } from '@kit.ArkUI';
 import { indexedListRows, type IndexedListRow } from '../../../ui/foundation/ReaderKeyedListDiff';
 import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { ReaderTransientFeedback, READER_FEEDBACK_EXTENDED_MS } from '../../../ui/feedback/ReaderTransientFeedback';
@@ -74,6 +75,7 @@ interface DiscoverBookRowEntry {
 
 @Component
 struct DiscoverBookRowCard {
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @Prop entry: DiscoverBookRowEntry;
   @Prop scheme: string = 'day';
   onCoverError: (url: string, generation: number) => void = (_url: string, _generation: number): void => {};
@@ -116,7 +118,7 @@ struct DiscoverBookRowCard {
           .fontSize(TYPE_DISCOVER_RANK_TITLE.fontSizeFp)
           .lineHeight(readerLineHeightFp(TYPE_DISCOVER_RANK_TITLE.lineHeightFp, TYPE_DISCOVER_RANK_TITLE.fontSizeFp))
           .fontColor(readerAppColor('TOK_INK', this.scheme))
-          .maxLines(1)
+          .maxLines(this.systemFontScale >= 1.6 ? 2 : 1)
           .textOverflow({ overflow: TextOverflow.Ellipsis });
         if (this.entry.book.author !== '') {
           Text(this.entry.book.author)
@@ -126,7 +128,7 @@ struct DiscoverBookRowCard {
             .fontSize(TYPE_DISCOVER_AUTHOR.fontSizeFp)
             .lineHeight(readerLineHeightFp(TYPE_DISCOVER_AUTHOR.lineHeightFp, TYPE_DISCOVER_AUTHOR.fontSizeFp))
             .fontColor(readerAppColor('TOK_MUTED', this.scheme))
-            .maxLines(1)
+            .maxLines(this.systemFontScale >= 1.6 ? 2 : 1)
             .textOverflow({ overflow: TextOverflow.Ellipsis });
         }
         if (this.entry.book.intro !== '') {
@@ -161,6 +163,7 @@ struct DiscoverBookRowCard {
 
 @Component
 export struct DiscoverPage {
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   private readonly transientFeedback: ReaderTransientFeedback = new ReaderTransientFeedback();
   @StorageProp('readerAppScheme') @Watch('syncBookDataSource') private appThemeScheme: string = 'day';
   @StorageProp('readerSystemScheme') private systemScheme: string = 'day';
@@ -497,7 +500,7 @@ export struct DiscoverPage {
           .fontSize(TYPE_APP_SECTION_LABEL.fontSizeFp)
           .lineHeight(readerLineHeightFp(TYPE_APP_SECTION_LABEL.lineHeightFp, TYPE_APP_SECTION_LABEL.fontSizeFp))
           .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
-          .maxLines(1)
+          .maxLines(this.systemFontScale >= 1.6 ? 2 : 1)
           .textOverflow({ overflow: TextOverflow.Ellipsis });
 
         Text(this.presentation.sources.length > 0 ?
@@ -509,7 +512,7 @@ export struct DiscoverPage {
           .fontSize(TYPE_DISCOVER_SOURCE_META.fontSizeFp)
           .lineHeight(readerLineHeightFp(TYPE_DISCOVER_SOURCE_META.lineHeightFp, TYPE_DISCOVER_SOURCE_META.fontSizeFp))
           .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
-          .maxLines(1)
+          .maxLines(this.systemFontScale >= 1.6 ? 2 : 1)
           .textOverflow({ overflow: TextOverflow.Ellipsis });
       }
       .layoutWeight(1)
@@ -559,7 +562,9 @@ export struct DiscoverPage {
 
   @Builder
   private filterRow() {
-    Row({ space: 7 }) {
+    Flex({ direction: this.systemFontScale >= 1.6 ? FlexDirection.Column : FlexDirection.Row,
+      alignItems: this.systemFontScale >= 1.6 ? ItemAlign.End : ItemAlign.Center,
+      space: { main: LengthMetrics.vp(7) } }) {
       Row() {
         ReaderSymbolIcon({
           symbol: readerUiSymbol('filter'),
@@ -582,12 +587,13 @@ export struct DiscoverPage {
           .lineHeight(readerLineHeightFp(TYPE_DISCOVER_FILTER_VALUE.lineHeightFp, TYPE_DISCOVER_FILTER_VALUE.fontSizeFp)).halfLeading(true)
           .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
           .textAlign(TextAlign.RIGHT)
-          .maxLines(1)
+          .maxLines(this.systemFontScale >= 1.6 ? 2 : 1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .padding({ left: 7 });
       }
-      .layoutWeight(1)
-      .constraintSize({ minHeight: 34 })
+      .width(this.systemFontScale >= 1.6 ? '100%' : undefined)
+      .layoutWeight(this.systemFontScale >= 1.6 ? undefined : 1)
+      .constraintSize({ minHeight: this.systemFontScale >= 1.6 ? 44 : 34 })
       .padding({ left: TOK_SPACE_CONTROL_INLINE, right: 5 })
       .alignItems(VerticalAlign.Center)
       .backgroundColor(readerAppColor('TOK_CARD_BG', this.appThemeScheme))
@@ -599,8 +605,7 @@ export struct DiscoverPage {
         onAction: (): void => this.onRefresh() });
     }
     .width('100%')
-    .constraintSize({ minHeight: 34 })
-    .alignItems(VerticalAlign.Center);
+    .constraintSize({ minHeight: 34 });
   }
 
   @Builder
@@ -618,10 +623,11 @@ export struct DiscoverPage {
 
   @Builder
   private paginationRow() {
-    Row({ space: TOK_SPACE_SM }) {
+    Flex({ direction: this.systemFontScale >= 1.6 ? FlexDirection.Column : FlexDirection.Row,
+      alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(TOK_SPACE_SM) } }) {
       this.pageAction(true);
       Text(`第 ${this.presentation.page} 页`)
-        .layoutWeight(1)
+        .layoutWeight(this.systemFontScale >= 1.6 ? undefined : 1)
         .textAlign(TextAlign.Center)
         .fontFamily(TYPE_APP_SEGMENT_LABEL.fontFamily)
         .fontWeight(TYPE_APP_SEGMENT_LABEL.fontWeight)
@@ -632,13 +638,13 @@ export struct DiscoverPage {
     .width('100%')
     .constraintSize({ minHeight: 48 })
     .padding({ left: TOK_SPACE_SM, right: TOK_SPACE_SM })
-    .alignItems(VerticalAlign.Center)
     .border({ width: { top: TOK_BORDER_W }, color: readerAppColor('TOK_LINE_STRONG', this.appThemeScheme) });
   }
 
   @Builder
   private pageAction(previous: boolean) {
     ReaderButton({ scheme: this.appThemeScheme, specId: 'discover-page', label: previous ? '上一页' : '下一页',
+      layout: this.systemFontScale >= 1.6 ? 'full' : 'intrinsic',
       primary: this.pageActionAvailable(previous), actionEnabled: this.pageActionAvailable(previous) && !this.presentation.loading,
       isBusy: this.presentation.loading, onAction: (): void => {
         if (!this.mounted || this.presentation.loading || !this.pageActionAvailable(previous)) return;

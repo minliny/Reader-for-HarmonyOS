@@ -13,6 +13,7 @@ export struct ReaderImmersiveTopContent {
   @Prop progress: number = 0;
   @Prop scheme: string = 'day';
   @Prop effects: boolean = false;
+  @Prop translucentVeil: boolean = false;
   @State private viewportHeight: number = 0;
   private readonly blurAttachment: ReaderTopBlurAttachment = new ReaderTopBlurAttachment();
   @BuilderParam content: () => void = this.emptyContent;
@@ -35,11 +36,11 @@ export struct ReaderImmersiveTopContent {
       }
       .width('100%').height('100%')
       .attributeModifier(new ReaderTopBlurModifier(this.gradientBlurSpec(), this.blurAttachment));
-      if (this.immersiveEnabled && this.progress > 0) {
+      if (this.immersiveEnabled && this.progress > 0 && (!this.translucentVeil || this.effects)) {
         Blank()
           .width('100%').height(this.fadeEnd())
           .linearGradient({ direction: GradientDirection.Bottom,
-            colors: readerTopPaperVeilStops(this.scheme, this.safeTop, this.fadeEnd(), this.progress) })
+            colors: readerTopPaperVeilStops(this.scheme, this.safeTop, this.fadeEnd(), this.progress, this.translucentVeil) })
           .hitTestBehavior(HitTestMode.None)
           .accessibilityLevel('no')
           .zIndex(1);

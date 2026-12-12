@@ -59,10 +59,9 @@ export abstract class ReaderBaseDataSource<T> implements IDataSource {
 export class ReaderArrayDataSource<T> extends ReaderBaseDataSource<T> {
   protected rows: T[] = [];
 
-  private keyed?: KeyedListRows<T>;
+  private readonly keyed: KeyedListRows<T> = new KeyedListRows<T>();
 
   syncRows(rows: readonly T[], keyFn: (row: T) => string, changedFn: (old: T, next: T) => boolean): void {
-    if (this.keyed === undefined) this.keyed = new KeyedListRows<T>();
     this.rows = this.keyed.sync(rows, keyFn, changedFn, (snapshot: T[], ops: KeyedListDiffOp[]): void => {
       this.rows = snapshot;
       this.notifyDiff(ops);
@@ -70,13 +69,7 @@ export class ReaderArrayDataSource<T> extends ReaderBaseDataSource<T> {
   }
 
   renderKey(row: T): string {
-    return this.keyed!.renderKey(row);
-  }
-
-  replaceRows(rows: T[]): void {
-    this.keyed = undefined;
-    this.rows = rows.slice();
-    this.notifyReload();
+    return this.keyed.renderKey(row);
   }
 
   totalCount(): number {

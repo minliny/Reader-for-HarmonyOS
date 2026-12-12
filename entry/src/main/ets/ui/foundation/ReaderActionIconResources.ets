@@ -54,6 +54,8 @@ export function readerUiSymbol(kind: ReaderUiSymbolKind): Resource {
     case 'import': return $r('sys.symbol.square_and_arrow_down');
     case 'directory': return $r('sys.symbol.list_bullet');
     case 'bookshelf': return $r('sys.symbol.book_pages');
+    case 'bookshelfAdd': return $r('sys.symbol.bookshelf_badge_plus');
+    case 'bookshelfAdded': return $r('sys.symbol.bookshelf_badge_checkmark_fill');
     case 'apply': return $r('sys.symbol.checkmark');
     case 'share': return $r('sys.symbol.share');
     case 'copy': return $r('sys.symbol.doc_text_on_doc_text');

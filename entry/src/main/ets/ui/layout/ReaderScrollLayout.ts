@@ -1,4 +1,4 @@
-import type { ReaderPageGeometry } from './ReaderPageGeometry';
+import type { ReaderPageFooterGeometry, ReaderPageGeometry } from './ReaderPageGeometry';
 import { readerAppColor } from '../foundation/ReaderAppColors';
 import { TOK_SCREEN_INSET } from '../foundation/ReaderLayoutTokens';
 import { READER_CIRCULAR_ACTION_DISC_VP } from '../foundation/ReaderSurfaceResolvers';
@@ -138,18 +138,48 @@ export function readerTopGradientBlurOptions(viewportHeight: number, safeTop: nu
 }
 
 export function readerTopPaperVeilStops(scheme: string, safeTop: number, fadeEnd: number,
-  progress: number): Array<[ReaderGradientColor, number]> {
+  progress: number, translucent: boolean = false): Array<[ReaderGradientColor, number]> {
   const ramp = readerUnitProgress(progress);
   const rgb = readerAppColor('TOK_PAPER', scheme).slice(-6);
   const night = scheme === 'night';
-  const stops: Array<[ReaderGradientColor, number]> = [[readerTopPaperVeilColor(rgb, (night ? 0.82 : 0.72) * ramp), 0]];
+  const topAlpha = translucent ? (night ? 0.48 : 0.34) : (night ? 0.82 : 0.72);
+  const safeAlpha = translucent ? (night ? 0.25 : 0.17) : (night ? 0.55 : 0.40);
+  const stops: Array<[ReaderGradientColor, number]> = [[readerPaperVeilColor(rgb, topAlpha * ramp), 0]];
   if (safeTop > 0 && safeTop < fadeEnd) {
-    stops.push([readerTopPaperVeilColor(rgb, (night ? 0.55 : 0.40) * ramp), safeTop / fadeEnd]);
+    stops.push([readerPaperVeilColor(rgb, safeAlpha * ramp), safeTop / fadeEnd]);
   }
-  stops.push([readerTopPaperVeilColor(rgb, 0), 1]);
+  stops.push([readerPaperVeilColor(rgb, 0), 1]);
   return stops;
 }
 
-function readerTopPaperVeilColor(rgb: string, alpha: number): ReaderGradientColor {
+function readerPaperVeilColor(rgb: string, alpha: number): ReaderGradientColor {
   return '#' + Math.round(alpha * 255).toString(16).padStart(2, '0').toUpperCase() + rgb;
+}
+
+const READER_FOOTER_VEIL_FEATHER_VP = 56;
+
+export interface ReaderFloatingFooterVeilPaint {
+  height: number;
+  colors: Array<[ReaderGradientColor, number]>;
+}
+
+/** Paint behind the dock without contributing to its measurement or the scroll tail. */
+export function readerFloatingFooterVeilPaint(footer: ReaderPageFooterGeometry, scheme: string,
+  enabled: boolean = false): ReaderFloatingFooterVeilPaint {
+  if (!enabled || footer.mode === 'solid' || !Number.isFinite(footer.height) || footer.height <= 0) {
+    return { height: 0, colors: [] };
+  }
+  const feather = READER_FOOTER_VEIL_FEATHER_VP;
+  const height = feather + footer.height + footer.bottom;
+  const rgb = readerAppColor('TOK_PAPER', scheme).slice(-6);
+  const paper = readerPaperVeilColor(rgb, 1);
+  return { height, colors: [
+    [readerPaperVeilColor(rgb, 0), 0],
+    [readerPaperVeilColor(rgb, 0.25), feather * 0.35 / height],
+    [readerPaperVeilColor(rgb, 0.65), feather * 0.70 / height],
+    [readerPaperVeilColor(rgb, 0.90), feather / height],
+    [readerPaperVeilColor(rgb, 0.98), (feather + footer.height / 2) / height],
+    [paper, (feather + footer.height) / height],
+    [paper, 1],
+  ] };
 }

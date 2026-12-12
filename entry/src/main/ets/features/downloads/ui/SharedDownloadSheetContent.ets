@@ -1,4 +1,5 @@
 import { LengthMetrics } from '@kit.ArkUI';
+import { readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
 import { formatDownloadStorageBytes } from '../application/DownloadCore';
 import type { SharedDownloadAction } from '../application/SharedDownloadCoordinator';
@@ -16,68 +17,48 @@ export struct SharedDownloadMetricLine {
   @Prop value: string = '';
 
   build() {
-    Row() {
+    Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.SpaceBetween, alignItems: ItemAlign.Center,
+      space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(2) } }) {
       Text(this.label).fontSize(13.5).lineHeight('18fp').fontColor(readerAppColor('app.text.secondary', this.scheme));
-      Blank();
       Text(this.value).fontSize(13.5).lineHeight('18fp').fontFeature('"tnum" 1').fontWeight(FontWeight.Medium)
         .fontColor(readerAppColor('app.text.heading', this.scheme));
-    }.width('100%').height(38);
+    }.width('100%').constraintSize({ minHeight: 38 });
   }
 }
 
 @Component
 export struct SharedDownloadActionButton {
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @StorageProp('readerAppScheme') private scheme: string = 'day';
   @Prop label: string = '';
   @Prop controlId: string = '';
   @Prop destructive: boolean = false;
+  @Prop neutral: boolean = false;
   @Prop selected: boolean = false;
+  @Prop emphasized: boolean = false;
   @Prop actionEnabled: boolean = true;
   isCurrent: () => boolean = (): boolean => true;
   onAction: () => void = (): void => {};
 
   build() {
-    Button(this.label, { type: ButtonType.Normal })
+    Button(this.label, { type: ButtonType.Capsule })
       .id(this.controlId)
-      .height(34).padding({ left: 14, right: 14 })
-      .borderRadius(999)
-      .responseRegion({ x: 0, y: -5, width: '100%', height: 44 })
-      .fontSize(12.5).fontWeight(FontWeight.Medium)
+      .height(Math.max(44, readerScaledControlHeight(34, 18, this.systemFontScale)))
+      .padding({ left: 14, right: 14 })
+      .fontSize(12.5).fontWeight(FontWeight.Medium).maxFontScale(Math.max(1, this.systemFontScale))
       .enabled(this.actionEnabled)
       .accessibilitySelected(this.selected)
       .fontColor(readerAppColor(this.destructive ? 'app.action.destructive' :
-        this.selected ? 'TOK_ON_PRIMARY' : 'TOK_PRIMARY_TEXT', this.scheme))
+        (this.selected || this.emphasized) ? 'TOK_ON_PRIMARY' : 'TOK_PRIMARY_TEXT', this.scheme))
       .backgroundColor(readerAppColor(this.destructive ? 'app.action.destructiveSoft' :
-        this.selected ? 'TOK_PRIMARY_DARK' : 'TOK_PRIMARY_SOFT', this.scheme))
-      .onClick((): void => { if (this.isCurrent()) this.onAction(); });
-  }
-}
-
-@Component
-struct SharedDownloadFilterButton {
-  @StorageProp('readerAppScheme') private scheme: string = 'day';
-  @Prop label: string = '';
-  @Prop controlId: string = '';
-  @Prop selected: boolean = false;
-  isCurrent: () => boolean = (): boolean => true;
-  onAction: () => void = (): void => {};
-
-  build() {
-    Button(this.label, { type: ButtonType.Normal })
-      .id(this.controlId)
-      .height(34).padding({ left: 14, right: 14 })
-      .borderRadius(999)
-      .responseRegion({ x: 0, y: -5, width: '100%', height: 44 })
-      .fontSize(12.5).fontWeight(FontWeight.Medium)
-      .fontColor(readerAppColor(this.selected ? 'TOK_ON_PRIMARY' : 'TOK_PRIMARY_TEXT', this.scheme))
-      .backgroundColor(readerAppColor(this.selected ? 'TOK_PRIMARY_DARK' : 'TOK_PRIMARY_SOFT', this.scheme))
-      .accessibilitySelected(this.selected)
-      .onClick((): void => { if (this.isCurrent()) this.onAction(); });
+        (this.selected || this.emphasized) ? 'TOK_PRIMARY_DARK' : this.neutral ? 'TOK_SURFACE_FIELD' : 'TOK_PRIMARY_SOFT', this.scheme))
+      .onClick((): void => { if (this.actionEnabled && this.isCurrent()) this.onAction(); });
   }
 }
 
 @Component
 export struct SharedDownloadSheetContent {
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @StorageProp('readerAppScheme') private scheme: string = 'day';
   @Prop sheet: string = '';
   @Prop filterState: SharedDownloadFilterState = 'all';
@@ -110,25 +91,25 @@ export struct SharedDownloadSheetContent {
       if (this.sheet === 'filter') {
         Text('筛选').fontSize(20).fontColor(readerAppColor('app.text.heading', this.scheme));
         Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
-          SharedDownloadFilterButton({ label: '全部状态', controlId: 'reader-download:filter-all',
+          SharedDownloadActionButton({ label: '全部状态', controlId: 'reader-download:filter-all',
             selected: this.filterState === 'all', isCurrent: this.isCurrent,
             onAction: (): void => this.onSelectState('all') });
-          SharedDownloadFilterButton({ label: '下载中', controlId: 'reader-download:filter-active',
+          SharedDownloadActionButton({ label: '下载中', controlId: 'reader-download:filter-active',
             selected: this.filterState === 'active', isCurrent: this.isCurrent,
             onAction: (): void => this.onSelectState('active') });
-          SharedDownloadFilterButton({ label: '已下载', controlId: 'reader-download:filter-saved',
+          SharedDownloadActionButton({ label: '已下载', controlId: 'reader-download:filter-saved',
             selected: this.filterState === 'saved', isCurrent: this.isCurrent,
             onAction: (): void => this.onSelectState('saved') });
-          SharedDownloadFilterButton({ label: '未下载', controlId: 'reader-download:filter-missing',
+          SharedDownloadActionButton({ label: '未下载', controlId: 'reader-download:filter-missing',
             selected: this.filterState === 'missing', isCurrent: this.isCurrent,
             onAction: (): void => this.onSelectState('missing') });
-          SharedDownloadFilterButton({ label: '全部类型', controlId: 'reader-download:type-all',
+          SharedDownloadActionButton({ label: '全部类型', controlId: 'reader-download:type-all',
             selected: this.filterType === 'all', isCurrent: this.isCurrent,
             onAction: (): void => this.onSelectType('all') });
-          SharedDownloadFilterButton({ label: '小说', controlId: 'reader-download:type-text',
+          SharedDownloadActionButton({ label: '小说', controlId: 'reader-download:type-text',
             selected: this.filterType === 'text', isCurrent: this.isCurrent,
             onAction: (): void => this.onSelectType('text') });
-          SharedDownloadFilterButton({ label: '漫画', controlId: 'reader-download:type-manga',
+          SharedDownloadActionButton({ label: '漫画', controlId: 'reader-download:type-manga',
             selected: this.filterType === 'manga', isCurrent: this.isCurrent,
             onAction: (): void => this.onSelectType('manga') });
         }.width('100%');
@@ -219,10 +200,12 @@ export struct SharedDownloadSheetContent {
         Text('下载区间').fontSize(20).fontColor(readerAppColor('app.text.heading', this.scheme));
         TextInput({ text: this.rangeFirst, placeholder: '起始章' })
           .type(InputType.Number)
+          .height(readerScaledControlHeight(44, 22, this.systemFontScale))
           .fontColor(readerAppColor('app.text.heading', this.scheme))
           .onChange((value: string): void => this.onChangeRangeFirst(value));
         TextInput({ text: this.rangeLast, placeholder: '结束章' })
           .type(InputType.Number)
+          .height(readerScaledControlHeight(44, 22, this.systemFontScale))
           .fontColor(readerAppColor('app.text.heading', this.scheme))
           .onChange((value: string): void => this.onChangeRangeLast(value));
         SharedDownloadActionButton({ label: '开始下载', controlId: 'reader-download:range-confirm',

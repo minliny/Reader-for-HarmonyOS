@@ -537,10 +537,10 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/reading/ui/LocalBookDetail.ets#LocalBookDetail.catalogPreviewSection::shared.page-state",
-      "file": "entry/src/main/ets/features/reading/ui/LocalBookDetail.ets",
-      "owner": "LocalBookDetail",
-      "member": "catalogPreviewSection",
+      "id": "entry/src/main/ets/features/reading/ui/DetailDirectorySummary.ets#DetailDirectorySummary.build::shared.page-state",
+      "file": "entry/src/main/ets/features/reading/ui/DetailDirectorySummary.ets",
+      "owner": "DetailDirectorySummary",
+      "member": "build",
       "family": "shared.page-state",
       "category": "当前页面的加载、空态或错误态占位表面",
       "effectiveHost": "当前路由/组件渲染周期内的页面读态与重试入口。",
@@ -548,10 +548,10 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/reading/ui/LocalBookDetail.ets#LocalBookDetail.documents::shared.page-state",
+      "id": "entry/src/main/ets/features/reading/ui/LocalBookDetail.ets#LocalBookDetail.bodyCards::shared.page-state",
       "file": "entry/src/main/ets/features/reading/ui/LocalBookDetail.ets",
       "owner": "LocalBookDetail",
-      "member": "documents",
+      "member": "bodyCards",
       "family": "shared.page-state",
       "category": "当前页面的加载、空态或错误态占位表面",
       "effectiveHost": "当前路由/组件渲染周期内的页面读态与重试入口。",
@@ -1045,8 +1045,8 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets#SourceCheckReportsView.build::shared.page-state",
-      "file": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets",
+      "id": "entry/src/main/ets/features/source/ui/SourceCheckReportsView.ets#SourceCheckReportsView.build::shared.page-state",
+      "file": "entry/src/main/ets/features/source/ui/SourceCheckReportsView.ets",
       "owner": "SourceCheckReportsView",
       "member": "build",
       "family": "shared.page-state",
@@ -1087,6 +1087,17 @@
       "category": "当前页面的加载、空态或错误态占位表面",
       "effectiveHost": "当前路由/组件渲染周期内的页面读态与重试入口。",
       "retireRule": "离开页面、世代切换或数据就绪后替换展示并退役旧重试回调。",
+      "status": "registered-source-entry"
+    },
+    {
+      "id": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets#SourceJourneySurface.recoveryOverlay::shared.recovery-notice",
+      "file": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets",
+      "owner": "SourceJourneySurface",
+      "member": "recoveryOverlay",
+      "family": "shared.recovery-notice",
+      "category": "原操作待核对/待继续或明确结果的消息表面",
+      "effectiveHost": "当前书源管理或工具页正文顶部有界浮层，绑定打开身份、子页与原操作 operationId，按当前 generation 核对或继续。",
+      "retireRule": "页面退场、后台、切换子页或弹层遮挡时退役投影。原 owner 清除阻断后撤下，入队及执行时复核身份、代次和继续权限。",
       "status": "registered-source-entry"
     },
     {

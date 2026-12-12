@@ -351,7 +351,9 @@ export struct ReaderButton {
           .fontWeight(this.matrixLabelStyle().fontWeight)
           .fontColor(readerAppColor(this.matrixPaint().ink, this.effectiveScheme()))
           .minFontScale(Math.min(1, this.fontScale())).maxFontScale(Math.max(1, this.fontScale()))
-          .maxLines(resolveReaderButtonSpec(this.specId).maxLines || (this.matrixSize().height <= 34 ? 1 : undefined))
+          .flexShrink(1)
+          .maxLines(this.fontScale() >= 1.6 ? undefined :
+            resolveReaderButtonSpec(this.specId).maxLines || (this.matrixSize().height <= 34 ? 1 : undefined))
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .textAlign(TextAlign.Center);
       }.width(this.layout === 'intrinsic' && this.matrixWidth() === undefined ? undefined : '100%')
@@ -370,9 +372,10 @@ export struct ReaderButton {
       .width(this.layout === 'full' ? '100%' : this.matrixWidth())
       .constraintSize({ minWidth: SEARCH_CONTROL_MIN_TARGET,
         minHeight: this.controlHeight > 0
-          ? readerScaledControlHeight(this.controlHeight, this.matrixSize().lineHeight, this.fontScale())
+          ? Math.max(this.fontScale() >= 1.6 ? SEARCH_CONTROL_MIN_TARGET : 0,
+            readerScaledControlHeight(this.controlHeight, this.matrixSize().lineHeight, this.fontScale()))
           : SEARCH_CONTROL_MIN_TARGET })
-      .responseRegion(this.controlHeight > 0 ? {
+      .responseRegion(this.controlHeight > 0 && this.fontScale() < 1.6 ? {
         x: 0,
         y: -Math.max(0, SEARCH_CONTROL_MIN_TARGET - readerScaledControlHeight(this.controlHeight, this.matrixSize().lineHeight, this.fontScale())) / 2,
         width: '100%',

@@ -115,6 +115,10 @@ export interface LayoutInvariantDensityAudit {
   insetLeft?: number;
   insetRight?: number;
   maxChildGap?: number;
+  titleText?: LayoutInvariantRect;
+  readingLabel?: LayoutInvariantRect;
+  readingMeta?: LayoutInvariantRect;
+  filterTexts?: LayoutInvariantRect[];
   viewportWidth?: number;
 }
 
@@ -214,8 +218,12 @@ const DENSITY_SPECS: LayoutDensitySpec[] = [
   { id: 'source-status-chip', minHeight: 26, maxHeight: 30, lineGrowth: 14, maximumGap: 30, strict: true },
   { id: 'source-footer-action', minHeight: 38, maxHeight: 42, lineGrowth: 16, maximumGap: 42, strict: true },
   { id: 'download-book-cover', minHeight: 64, maxHeight: 68, lineGrowth: 0, maximumGap: 68, minWidth: 46, maxWidth: 50, minAspectRatio: 0.68, maxAspectRatio: 0.78, strict: true },
-  { id: 'detail-inline-source-action', minHeight: 30, maxHeight: 34, lineGrowth: 14, maximumGap: 34, strict: true },
-  { id: 'detail-preview-row', minHeight: 44, maxHeight: 48, lineGrowth: 22, maximumGap: 48, strict: true },
+  { id: 'detail-inline-source-target', minHeight: 44, maxHeight: 48, minWidth: 44, lineGrowth: 16, maximumGap: 48, strict: true },
+  { id: 'detail-inline-source-action', minHeight: 30, maxHeight: 34, lineGrowth: 16, maximumGap: 34, strict: true },
+  // 16fp + 20fp lines, 22vp padding and a 7vp gap. Progress adds a second gap and a 4vp track.
+  { id: 'detail-reading-card', minHeight: 64, maxHeight: 68, lineGrowth: 36, maximumGap: 68, expectedInsetX: 28, insetTolerance: 2, strict: true },
+  { id: 'detail-reading-card-progress', minHeight: 75, maxHeight: 79, lineGrowth: 36, maximumGap: 79, expectedInsetX: 28, insetTolerance: 2, strict: true },
+  { id: 'detail-preview-row', minHeight: 44, maxHeight: 48, lineGrowth: 22, maximumGap: 48, expectedInsetX: 16, insetTolerance: 2, strict: true },
 ];
 
 function validRect(rect?: LayoutInvariantRect): boolean {
@@ -376,6 +384,65 @@ function checkPaletteContrast(checks: ReaderIslandContrastCheck[], source: strin
   }
 }
 
+// Only mounted Text boxes consistent with the authored line height can prove wrapping.
+// No growth may be inferred from a larger card, Flex or button frame.
+function measuredLines(frame: LayoutInvariantRect, text: LayoutInvariantRect | undefined, line: number): number {
+  if (text === undefined || !validRect(text) || !contains(frame, text)) return 0;
+  const lines = Math.round(text.height / line);
+  return Math.abs(text.height - lines * line) <= 2 ? lines : 0;
+}
+
+function filterHeight(frame: LayoutInvariantRect, texts: LayoutInvariantRect[], scale: number): number {
+  // Select, up to two actions, count. Flex centers text on each row and uses an 8vp cross gap.
+  if (texts.length < 2 || texts.length > 4) return 0;
+  let multiline = false;
+  let rows = 0;
+  let rowHeight = 0;
+  let center = 0;
+  for (let index = 0; index < texts.length; index++) {
+    const text = texts[index];
+    const count = index === texts.length - 1;
+    const line = (index === 0 ? 18 : count ? 16 : 20) * scale;
+    const lines = measuredLines(frame, text, line);
+    if (!lines || (index === 0 && lines !== 1)) return 0;
+    if (lines > 1) multiline = true;
+    const height = index === 0 ? Math.max(44, Math.ceil(line) + 16) : count ? Math.ceil(lines * line) :
+      Math.max(Math.ceil(38 + 20 * Math.max(0, scale - 1)), Math.ceil(lines * line));
+    const middle = text.y + text.height / 2;
+    if (index > 0 && Math.abs(middle - center) > 2) {
+      if (middle < center + (rowHeight + height) / 2 + 8 - 2) return 0;
+      rows += rowHeight + 8;
+      rowHeight = 0;
+    }
+    center = middle;
+    rowHeight = Math.max(rowHeight, height);
+  }
+  if (!multiline && rows === 0) return 0;
+  // Search, inset status chips, two 8vp gaps and 2vp border allowance.
+  const growth = Math.max(0, scale - 1);
+  return 106 + Math.ceil(20 * growth) + Math.ceil(16 * growth) + rows + rowHeight;
+}
+
+function wrappedDensityLimit(measurement: LayoutInvariantDensityAudit, frame: LayoutInvariantRect,
+  scale: number, baseline: number): number {
+  if (measurement.specId === 'source-filter-block' && measurement.filterTexts !== undefined)
+    return Math.max(baseline, filterHeight(frame, measurement.filterTexts, scale));
+  if (measurement.specId === 'detail-preview-row' && scale >= 1.6 &&
+    measuredLines(frame, measurement.titleText, 18 * scale) === 2)
+    return Math.max(baseline, Math.ceil(36 * scale) + 18);
+  if (measurement.specId !== 'detail-reading-card' && measurement.specId !== 'detail-reading-card-progress') return baseline;
+  const title = scale >= 1.6 && measuredLines(frame, measurement.titleText, 20 * scale) === 2 ? 20 * scale : 0;
+  const label = measurement.readingLabel;
+  const meta = measurement.readingMeta;
+  if (label === undefined || meta === undefined || measuredLines(frame, label, 16 * scale) !== 1)
+    return baseline + title;
+  const lines = measuredLines(frame, meta, 15 * scale);
+  const stacked = Math.abs(meta.y - bottom(label)) <= 2;
+  const centered = Math.abs(label.y + label.height / 2 - meta.y - meta.height / 2) <= 2;
+  const extra = stacked ? lines * 15 : centered ? Math.max(0, lines * 15 - 16) : 0;
+  return baseline + title + extra * scale;
+}
+
 function checkDensity(sample: LayoutInvariantNativeSample, fontScale: number | undefined, result: LayoutInvariantResult): void {
   for (const measurement of sample.density) {
     const spec = DENSITY_SPECS.find((item: LayoutDensitySpec): boolean => item.id === measurement.specId);
@@ -389,7 +456,8 @@ function checkDensity(sample: LayoutInvariantNativeSample, fontScale: number | u
     if (!result.observedRules.includes('R12')) result.observedRules.push('R12');
     const reasons: string[] = [];
     const heightTol = spec.strict === true ? 0.1 : 2;
-    const maxHeight = spec.maxHeight + spec.lineGrowth * Math.max(0, fontScale - 1);
+    const baseline = spec.maxHeight + spec.lineGrowth * Math.max(0, fontScale - 1);
+    const maxHeight = wrappedDensityLimit(measurement, frame, fontScale, baseline);
     const free = frame.height - content.height;
     if (frame.height < spec.minHeight - heightTol || frame.height > maxHeight + heightTol ||
       free > spec.maximumGap + 2 || !contains(frame, content)) {

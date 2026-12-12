@@ -135,10 +135,17 @@ export struct ReaderControlChapterProgressCard {
       (): boolean => this.actionScope === scope && this.chapterActionsCurrent(scope));
   }
 
+  private chapterOrdinal(): string {
+    return this.readableChapterPosition >= 0 ? String(this.readableChapterPosition + 1) : '—';
+  }
+
   @Builder
   private chapterBookmarkRow() {
     Row({ space: 8 }) {
-      Text(`第 ${this.readableChapterPosition >= 0 ? this.readableChapterPosition + 1 : '—'} / 共 ${this.totalChapters} 章`)
+      Text(this.sessionFontScale >= 1.6 ?
+        `${this.chapterOrdinal()}/${this.totalChapters}` :
+        `第 ${this.chapterOrdinal()} / 共 ${this.totalChapters} 章`)
+        .accessibilityText(`第 ${this.chapterOrdinal()} 章，共 ${this.totalChapters} 章`)
         .layoutWeight(1).fontFamily(TYPE_READER_CONTROLS_RETAINED_PROGRESS_ROW_LABEL.fontFamily)
         .fontWeight(TYPE_READER_CONTROLS_RETAINED_PROGRESS_ROW_LABEL.fontWeight)
         .fontSize(11).fontFeature('"tnum" 1').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -193,9 +200,9 @@ export struct ReaderControlChapterProgressCard {
   @Builder
   private progressRow() {
     Row() {
-      // 进度百分比 Inter Regular 9 (固定 26.23 宽容器, 使 slider 起点对齐 Figma)。
+      // Keep the slider origin stable across 0–100% at the effective system scale.
       Text(`${Math.round(this.progressPercent)}%`)
-        .width(Math.max(32, this.progressLabelWidth))
+        .width(Math.max(32 * Math.max(1, this.sessionFontScale), this.progressLabelWidth))
         .fontFamily(TYPE_READER_CONTROLS_RETAINED_PROGRESS_ROW_LABEL.fontFamily)
         .fontWeight(TYPE_READER_CONTROLS_RETAINED_PROGRESS_ROW_LABEL.fontWeight)
         .fontSize(11)

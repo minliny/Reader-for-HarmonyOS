@@ -22,11 +22,14 @@ export struct SourceJourneyPageChrome {
   @Prop title: string = '';
   @Prop topSafeInset: number = 0;
   @Prop bottomSafeInset: number = 0;
+  @Prop leftSafeInset: number = 0;
+  @Prop rightSafeInset: number = 0;
   @Prop expandedLayout: boolean = false;
   @Prop nativeTitle: boolean = false;
   @Prop showBack: boolean = true;
   @Prop menuId: string = '';
   @Prop menuEnabled: boolean = false;
+  @Prop exportEnabled: boolean = false;
   @Prop menuVisible: boolean = false;
   @Prop inputEnabled: boolean = true;
   @Prop contentCovered: boolean = false;
@@ -78,9 +81,11 @@ export struct SourceJourneyPageChrome {
   private menuItem(label: string, id: string, action: SourceJourneyMenuAction) {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
       Text(label).fontSize(14).lineHeight('20fp').fontWeight(FontWeight.Medium)
-        .width('100%').textAlign(TextAlign.Start).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        .width('100%').textAlign(TextAlign.Start).wordBreak(WordBreak.BREAK_ALL)
         .fontColor(readerAppColor('TOK_INK', this.scheme));
-    }.id(id).width('100%').height(42).padding({ left: 12, right: 12 }).borderRadius(10)
+    }.id(id).width('100%').constraintSize({ minHeight: 44 }).padding({ left: 12, right: 12, top: 8, bottom: 8 })
+      .borderRadius(10).enabled(this.menuEnabled && (action !== 'export' || this.exportEnabled))
+      .opacity(this.menuEnabled && (action !== 'export' || this.exportEnabled) ? 1 : 0.45)
       .backgroundColor(Color.Transparent).onClick((): void => this.onMenuAction(action));
   }
 
@@ -89,15 +94,18 @@ export struct SourceJourneyPageChrome {
     Stack({ alignContent: Alignment.TopEnd }) {
       Column().width('100%').height('100%').backgroundColor(Color.Transparent)
         .onClick((): void => this.onDismissMenu());
-      Column({ space: 2 }) {
-        this.menuItem('分组管理', 'reader-source-v9-open-groups', 'groups');
-        Row().width('100%').height(TOK_BORDER_W).backgroundColor(readerAppColor('TOK_LINE', this.scheme));
-        this.menuItem('书源订阅', '', 'subscriptions');
-        Row().width('100%').height(TOK_BORDER_W).backgroundColor(readerAppColor('TOK_LINE', this.scheme));
-        this.menuItem('导出全部书源', '', 'export');
+      Scroll() {
+        Column({ space: 2 }) {
+          this.menuItem('分组管理', 'reader-source-v9-open-groups', 'groups');
+          Row().width('100%').height(TOK_BORDER_W).backgroundColor(readerAppColor('TOK_LINE', this.scheme));
+          this.menuItem('书源订阅', '', 'subscriptions');
+          Row().width('100%').height(TOK_BORDER_W).backgroundColor(readerAppColor('TOK_LINE', this.scheme));
+          this.menuItem('导出全部书源', '', 'export');
+        }.width('100%');
       }
-      .width(196).padding(6).borderRadius(14)
-      .margin({ top: this.topSafeInset + 50, right: TOK_SCREEN_INSET })
+      .width(208).constraintSize({ maxWidth: '92%', maxHeight: '65%' }).scrollBar(BarState.Auto)
+      .padding(6).borderRadius(14)
+      .margin({ top: this.topSafeInset + 50, right: Math.max(TOK_SCREEN_INSET, this.rightSafeInset), bottom: this.bottomSafeInset })
       .backgroundColor(readerAppColor('TOK_SURFACE_ELEVATED', this.scheme))
       .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE_STRONG', this.scheme) });
     }.width('100%').height('100%').hitTestBehavior(HitTestMode.Default);
@@ -116,11 +124,11 @@ export struct SourceJourneyPageChrome {
       });
       this.content();
     }.width('100%').height('100%').constraintSize({ maxWidth: this.expandedLayout ? TOK_CONTENT_MAX_W_TABLET : 640 })
-      .padding({ left: TOK_SCREEN_INSET, right: TOK_SCREEN_INSET,
+      .padding({ left: Math.max(TOK_SCREEN_INSET, this.leftSafeInset), right: Math.max(TOK_SCREEN_INSET, this.rightSafeInset),
         top: this.nativeTitle ? readerNativeSecondaryContentStartInset(this.topSafeInset) : this.topSafeInset,
         bottom: this.bottomSafeInset })
-      .accessibilityLevel(this.contentCovered ? 'no-hide-descendants' : 'auto')
-      .hitTestBehavior(this.inputEnabled && !this.contentCovered ? HitTestMode.Default : HitTestMode.None);
+      .accessibilityLevel(this.contentCovered || this.menuVisible ? 'no-hide-descendants' : 'auto')
+      .hitTestBehavior(this.inputEnabled && !this.contentCovered && !this.menuVisible ? HitTestMode.Default : HitTestMode.None);
   }
 
   @Builder

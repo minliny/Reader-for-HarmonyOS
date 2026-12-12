@@ -9,11 +9,21 @@ const loginCalls: Array<{ responseBody: string | undefined; values: Record<strin
 const clearReportCalls: string[][] = [];
 const rememberedLogins: Array<{ sourceId: string; header?: Record<string, string> }> = [];
 
-let currentSnapshot = {
+const recoveryIds: Array<string | undefined> = [];
+let currentSnapshot: {
+  blocked: boolean;
+  method: string;
+  message: string;
+  subscription?: { kind: number };
+  operationId?: string;
+  generation?: number;
+  canRetryOriginal?: boolean;
+  busy?: boolean;
+} = {
   blocked: true,
   method: 'source.upsert',
   message: 'blocked',
-  subscription: undefined as { kind: number } | undefined,
+  subscription: undefined,
 };
 let phase1Request: Record<string, unknown> | undefined;
 
@@ -47,7 +57,9 @@ const shim = new Map([
       globalThis.__sourceOrchTest.rulesCalls.push('applyReplace:' + sourceIds.join(','));
       return sourceIds;
     }
-    async recoverMutation(_current, retry) {
+    async recoverMutation(current, retry, operationId) {
+      if (!current()) throw new Error('retired');
+      globalThis.__sourceOrchTest.recoveryIds.push(operationId);
       globalThis.__sourceOrchTest.rulesCalls.push('recover:' + String(retry));
       globalThis.__sourceOrchTest.clearBlocked();
     }
@@ -63,10 +75,14 @@ const shim = new Map([
     async loadSources() { if (this.owner.loadSources) return this.owner.loadSources(); return [{ sourceId: 'src-1', name: 'Source 1', enabled: true, group: '', hasExplore: false }]; }
     async loadSourceGroupCatalog() { return globalThis.__sourceOrchTest.nextCatalog?.() ?? { revision: 1, groups: [] }; }
     async updateSource(sourceId, params) { return this.owner.updateSource?.(sourceId, params); }
+    async deleteSources(ids, current) { return this.owner.deleteSources(ids, current); }
     async recoverDeletedSourceCookies() {
       if (this.owner.recoverDeletedSourceCookies) await this.owner.recoverDeletedSourceCookies();
     }
-    async recoverOriginalSource(_current, retry) {
+    async recoverOriginalSource(current, retry, operationId) {
+      if (this.owner.beforeAdmission) await this.owner.beforeAdmission();
+      if (!current()) throw new Error('retired');
+      globalThis.__sourceOrchTest.recoveryIds.push(operationId);
       if (this.owner.recoverOriginalSource) await this.owner.recoverOriginalSource();
       globalThis.__sourceOrchTest.sourceCalls.push('recover:' + String(retry));
       if (!this.owner.keepOriginalBlocked?.()) globalThis.__sourceOrchTest.clearBlocked();
@@ -111,6 +127,7 @@ let persistedRuleSnapshot: typeof currentSnapshot | undefined;
   clearBlocked: () => { currentSnapshot = { ...currentSnapshot, blocked: false, message: '' }; },
   rulesCalls,
   sourceCalls,
+  recoveryIds,
   loginCalls,
   clearReportCalls,
   phase1Request: () => phase1Request,
@@ -149,14 +166,23 @@ test('SourceOrchestrator.loadOriginal routes rule subscriptions vs sources accur
   const snapshots: Array<{ subscriptions: unknown[]; statusKind: string }> = [];
   orch.attach('id-1', () => true, (snap) => { snapshots.push(snap); });
 
-  await orch.loadOriginal('id-1', true);
+  await flushAsyncReads();
+  // The attach check settled the first record. A new explicit retry needs
+  // a new pending record, not a second attempt against a settled operation.
+  currentSnapshot = { ...currentSnapshot, blocked: true, canRetryOriginal: true, operationId: 'rule-1', generation: 12 };
+  await orch.reload('id-1');
+  await orch.loadOriginal('id-1', true, 'rule-1', 12, () => true);
+  assert.equal(recoveryIds.at(-1), 'rule-1');
   assert.deepEqual(rulesCalls, ['hasPendingPersistedRecovery', 'recover:false', 'listRuleSubscriptions', 'hasPendingPersistedRecovery', 'recover:true', 'listRuleSubscriptions']);
   assert.deepEqual(sourceCalls, []);
   assert.equal(snapshots.at(-1)?.subscriptions.length, 1);
 
   rulesCalls.length = 0;
-  currentSnapshot = { blocked: true, method: 'source.upsert', message: 'pending source', subscription: undefined };
-  await orch.loadOriginal('id-1', true);
+  currentSnapshot = { blocked: true, method: 'source.upsert', message: 'pending source', subscription: undefined,
+    operationId: 'source-2', generation: 13, canRetryOriginal: true };
+  await orch.reload('id-1');
+  await orch.loadOriginal('id-1', true, 'source-2', 13, () => true);
+  assert.equal(recoveryIds.at(-1), 'source-2');
   assert.deepEqual(sourceCalls, ['recover:true']);
   assert.deepEqual(rulesCalls, ['hasPendingPersistedRecovery']);
   orch.detach('id-1');
@@ -210,11 +236,13 @@ test('SourceOrchestrator routes type=2 replaceRule subscriptions through Core pr
   sourceCalls.length = 0;
   currentSnapshot = { blocked: false, method: '', message: '', subscription: undefined };
   persistedRuleSnapshot = { blocked: true, method: 'rule-sub.update.apply.v1', message: 'pending sub', subscription: undefined };
-  await orch.loadOriginal('id-r72', false);
+  orch.detach('id-r72');
+  orch.attach('id-r72-cold', () => true, () => {});
+  await flushAsyncReads();
   assert.equal(rulesCalls.includes('hasPendingPersistedRecovery'), true);
   assert.equal(rulesCalls.includes('recover:false'), true);
   assert.deepEqual(sourceCalls, []);
-  orch.detach('id-r72');
+  orch.detach('id-r72-cold');
 });
 
 test('H20: SourceOrchestrator.refreshCatalog accepts lower post-restore revision and drops out-of-order stale responses', async () => {
@@ -310,6 +338,7 @@ test('attach publishes recovered originals and catalog without replacing a paral
     read.reject(new Error('source list unavailable'));
     await failed.promise;
     assert.equal(orchestrator.current().original?.blocked, true);
+    assert.equal(orchestrator.current().recoveryWarning, false);
     recover.resolve();
     await published.promise;
     assert.equal(orchestrator.current().original?.blocked, false);
@@ -444,7 +473,8 @@ test('a late catalog failure preserves the active original recovery warning afte
   const fixture = (globalThis as Record<string, unknown>).__sourceOrchTest as { nextCatalog?: () => unknown };
   const previous = fixture.nextCatalog;
   let blocked = true;
-  currentSnapshot = { blocked, method: 'source.upsert', message: 'original still needs recovery', subscription: undefined };
+  currentSnapshot = { blocked, method: 'source.upsert', message: 'original still needs recovery', subscription: undefined,
+    operationId: 'catalog-write', generation: 10, canRetryOriginal: true };
   const owner = { ...createOwner(), keepOriginalBlocked: () => blocked };
   const orchestrator = new SourceOrchestrator(owner as never);
   orchestrator.attach('catalog-warning', () => true, snapshot => {
@@ -461,7 +491,9 @@ test('a late catalog failure preserves the active original recovery warning afte
     assert.equal(orchestrator.current().statusMessage, 'original still needs recovery');
     fixture.nextCatalog = previous;
     blocked = false;
-    await orchestrator.loadOriginal('catalog-warning', true);
+    assert.equal(orchestrator.current().recoveryWarning, true);
+    await orchestrator.loadOriginal('catalog-warning', true, 'catalog-write', 10, () => true);
+    assert.equal(orchestrator.current().recoveryWarning, false);
     assert.equal(orchestrator.current().original?.blocked, false);
     assert.equal(orchestrator.current().statusKind, 'idle');
   } finally {
@@ -739,4 +771,130 @@ test('a scheduled list refresh cannot replace a newer explicit update failure', 
     await orchestrator.reload('delayed-list');
     assert.equal(orchestrator.current().statusMessage, 'automatic list failed');
   } finally { orchestrator.detach('delayed-list'); }
+});
+
+test('explicit original recovery binds both actions to the visible operation and rechecks permission', async () => {
+  const record = { blocked: true, method: 'source.upsert', message: 'pending',
+    operationId: 'source-retry', generation: 17, canRetryOriginal: true };
+  currentSnapshot = record;
+  const owner = { ...createOwner(), keepOriginalBlocked: () => true };
+  const host = new SourceOrchestrator(owner as never);
+  host.attach('visible', () => true, () => {});
+  try {
+    await flushAsyncReads();
+    rulesCalls.length = sourceCalls.length = recoveryIds.length = 0;
+    const retry = () => host.loadOriginal('visible', true, record.operationId, record.generation, () => true);
+    await host.loadOriginal('visible', false, 'other', 17, () => true);
+    await host.loadOriginal('visible', true, record.operationId, 16, () => true);
+    await host.loadOriginal('visible', true, record.operationId, 17, () => false);
+    // If an invalid click entered the lane, restoring eligibility before
+    // the next microtask would wrongly admit it at execution time.
+    for (const changes of [{ busy: true }, { blocked: false }, { canRetryOriginal: false }]) {
+      currentSnapshot = { ...record, ...changes };
+      const work = retry();
+      currentSnapshot = record;
+      await work;
+    }
+    assert.deepEqual(rulesCalls, []);
+    assert.deepEqual(sourceCalls, []);
+    currentSnapshot = { ...record, canRetryOriginal: false };
+    await host.loadOriginal('visible', false, record.operationId, 17, () => true);
+    assert.deepEqual(sourceCalls, ['recover:false']);
+    assert.deepEqual(recoveryIds, [record.operationId]);
+    assert.equal(host.current().original?.blocked, true);
+  } finally { host.detach('visible'); }
+});
+
+test('a queued original cannot follow a new operation, generation or covering surface', async () => {
+  const record = { blocked: true, method: 'source.upsert', message: 'pending',
+    operationId: 'source-before', generation: 22, canRetryOriginal: true };
+  currentSnapshot = record;
+  const owner = { ...createOwner(), keepOriginalBlocked: () => true };
+  const host = new SourceOrchestrator(owner as never);
+  host.attach('queued', () => true, () => {});
+  try {
+    await flushAsyncReads();
+    rulesCalls.length = sourceCalls.length = 0;
+    let visible = true;
+    const retry = () => host.loadOriginal('queued', true, record.operationId, 22, () => visible);
+    for (const changes of [{ operationId: 'source-after' }, { generation: 23 }, { canRetryOriginal: false }]) {
+      const work = retry();
+      currentSnapshot = { ...record, ...changes };
+      await work;
+      currentSnapshot = record;
+    }
+    const covered = retry();
+    visible = false;
+    await covered;
+    assert.deepEqual(rulesCalls, []);
+    assert.deepEqual(sourceCalls, []);
+    visible = true;
+    persistedRuleSnapshot = { ...record, method: 'rule-sub.save', operationId: 'persisted' };
+    await retry();
+    assert.deepEqual(rulesCalls, ['hasPendingPersistedRecovery']);
+    assert.deepEqual(sourceCalls, []);
+  } finally { host.detach('queued'); }
+});
+
+test('recovery checks the original at gateway admission and does not retarget an old lease', async () => {
+  const record = { blocked: true, method: 'source.upsert', message: 'pending',
+    operationId: 'source-current', generation: 15, canRetryOriginal: true };
+  currentSnapshot = record;
+  let replace = false;
+  const owner = { ...createOwner(), keepOriginalBlocked: () => true,
+    beforeAdmission: () => { if (replace) currentSnapshot = { ...record, generation: 16 }; } };
+  const host = new SourceOrchestrator(owner as never);
+  host.attach('lease', () => true, () => {});
+  try {
+    await flushAsyncReads();
+    recoveryIds.length = sourceCalls.length = 0;
+    replace = true;
+    await host.loadOriginal('lease', true, record.operationId, 15, () => true);
+    assert.deepEqual(sourceCalls, []);
+    replace = false;
+    const queued = host.loadOriginal('lease', true, record.operationId, 16, () => true);
+    host.detach('lease');
+    host.attach('lease', () => true, () => {});
+    await queued;
+    await flushAsyncReads();
+    assert.deepEqual(sourceCalls, ['recover:false']);
+    assert.deepEqual(recoveryIds, [undefined]);
+  } finally { host.detach('lease'); }
+});
+
+test('source removal is rejected when the list or group changes before dispatch and accepted once on reconfirmation', async () => {
+  const deleted: string[][] = [];
+  const fixture = (globalThis as Record<string, unknown>).__sourceOrchTest as { nextCatalog?: () => unknown };
+  const previous = fixture.nextCatalog;
+  let revision = 2;
+  fixture.nextCatalog = () => ({ revision, groups: [], memberships: [] });
+  currentSnapshot = { blocked: false, method: '', message: '' };
+  const owner = { ...createOwner(), deleteSources(ids: string[], current: () => boolean) {
+    assert.equal(current(), true);
+    deleted.push(ids);
+    return { deletedCount: ids.length, cookieCleanupFailures: 0 };
+  } };
+  const host = new SourceOrchestrator(owner as never);
+  host.attach('remove', () => true, () => {});
+  try {
+    await flushAsyncReads();
+    const request = () => ({ revision: host.current().revision, catalogRevision: host.current().catalog?.revision,
+      group: 'ungrouped', batch: true, ids: ['src-1'] });
+    const staleList = request();
+    await host.reload('remove');
+    await host.deleteSources('remove', staleList);
+    assert.equal(host.current().statusKind, 'error');
+    const staleGroup = request();
+    revision++;
+    await host.refreshCatalog('remove');
+    await host.deleteSources('remove', staleGroup);
+    assert.match(host.current().statusMessage, /书源或分组已变化/);
+    assert.deepEqual(deleted, []);
+    await host.deleteSources('remove', request());
+    assert.deepEqual(deleted, [['src-1']]);
+    assert.equal(host.current().statusKind, 'success');
+  } finally {
+    host.detach('remove');
+    fixture.nextCatalog = previous;
+  }
 });

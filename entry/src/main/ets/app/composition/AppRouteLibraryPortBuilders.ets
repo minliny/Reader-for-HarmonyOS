@@ -355,6 +355,12 @@ export function buildDetailScenePorts(host: AppRouteLibraryPortHost): BookshelfD
       const current = (): boolean => host.isCurrentDetailPresentation(identity, owner);
       if (current()) host.readingEntry().projectDetailDirectoryPosition(owner, host.shelfRead().snapshot.books, current);
     },
+    projectGroup: (identity: string): void => {
+      const owner = host.mountedOwner(), mounting = host.mounting();
+      if (owner === undefined || !host.detailShelf().isCurrent(identity)) return;
+      host.readingEntry().projectDetailGroup(owner,
+        (): boolean => host.mountedOwner() === owner && host.mounting() === mounting && host.isCurrentRuntime(owner));
+    },
     registerMoreBack: (handler: (() => boolean) | undefined, identity: string): void => {
       host.registerDetailMoreBack(handler, identity);
     },

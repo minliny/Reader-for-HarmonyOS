@@ -119,7 +119,7 @@ struct BookshelfGroupDialogCard {
           .fontSize(TYPE_APP_ROW_LABEL.fontSizeFp)
           .lineHeight(readerLineHeightFp(TYPE_APP_ROW_LABEL.lineHeightFp, TYPE_APP_ROW_LABEL.fontSizeFp))
           .fontColor(readerAppColor(this.presentation.currentGroup() === name ? 'TOK_PRIMARY_TEXT' : 'TOK_INK', this.scheme))
-          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+          .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
         Stack({ alignContent: Alignment.Center }) {
           if (this.presentation.currentGroup() === name) {
             ReaderSymbolIcon({
@@ -182,8 +182,7 @@ struct BookshelfGroupDialogCard {
         .fontWeight(TYPE_APP_ROW_DETAIL.fontWeight)
         .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp)
         .lineHeight(readerLineHeightFp(TYPE_APP_ROW_DETAIL.lineHeightFp, TYPE_APP_ROW_DETAIL.fontSizeFp))
-        .fontColor(readerAppColor('TOK_MUTED', this.scheme))
-        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+        .fontColor(readerAppColor('TOK_MUTED', this.scheme));
       ReaderRecoveryNotice({
         view: this.presentation.recovery(this.presentation.snapshot.receipt?.facts.generation ?? 0),
         actionLabel: '核对分组',
@@ -370,15 +369,14 @@ struct BookshelfImportDialogCard {
           .fontSize(TYPE_FILE_IMPORT_NAME.fontSizeFp)
           .lineHeight(readerLineHeightFp(TYPE_FILE_IMPORT_NAME.lineHeightFp, TYPE_FILE_IMPORT_NAME.fontSizeFp))
           .fontColor(readerAppColor('TOK_INK', this.scheme))
-          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+          .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
         Text(item.failure?.message ?? (item.disposition === 'existing' ? '已在书架' : '新增成功'))
           .fontFamily(TYPE_FILE_IMPORT_HINT.fontFamily)
           .fontWeight(TYPE_FILE_IMPORT_HINT.fontWeight)
           .fontSize(TYPE_FILE_IMPORT_HINT.fontSizeFp)
           .lineHeight(readerLineHeightFp(TYPE_FILE_IMPORT_HINT.lineHeightFp, TYPE_FILE_IMPORT_HINT.fontSizeFp))
           .fontColor(readerAppColor(item.failure !== undefined ? 'TOK_DANGER' :
-            item.disposition === 'existing' ? 'TOK_MUTED' : 'TOK_GREEN', this.scheme))
-          .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
+            item.disposition === 'existing' ? 'TOK_MUTED' : 'TOK_GREEN', this.scheme));
       }.layoutWeight(1).alignItems(HorizontalAlign.Start);
     }
     .width('100%')

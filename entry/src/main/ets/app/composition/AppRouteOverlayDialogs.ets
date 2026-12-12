@@ -148,7 +148,9 @@ async function openAppShelfGroup(host: AppRouteOverlayDialogHost, owner: ReaderR
   try {
     const shelfBook = await new ReaderCoreGateway(owner).loadShelfBook(book.sourceId, book.bookId, current);
     if (!current() || !foreground() || shelfBook?.sourceId !== book.sourceId || shelfBook.bookId !== book.bookId) return;
-    host.shelfGroupPresentation.openGroup(owner, shelfBook, identity, current, (): void => {
+    host.shelfGroupPresentation.openGroup(owner, shelfBook, identity, current, (group: string): void => {
+      if (!current()) return;
+      host.readingEntry.acceptConfirmedDetailGroup(book, group);
       host.shelfRead.invalidate();
       host.refreshBookshelf();
     }, (message: string, admitted: () => boolean): void => {

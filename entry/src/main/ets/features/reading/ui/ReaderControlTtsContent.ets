@@ -9,6 +9,8 @@ import {
 } from '../../../common/HarmonyCapabilityPolicy';
 import type { ReaderHttpTtsConfig } from '../../../common/tts/ReaderHttpTtsTypes';
 import type { ReaderTtsVoiceOption } from '../../../common/tts/ReaderTtsPreferencesState';
+import { readerActionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
+import { readerScaledBarHeight, readerReadableFontScale } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { ReaderSymbolStepButton } from '../../../ui/controls/ReaderSymbolStepButton';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
@@ -154,6 +156,7 @@ interface ReaderTtsConfigurationCardSize {
 
 @Component
 struct ReaderTtsFieldButton {
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @Prop scheme: string = 'day';
   @Prop buttonId: string = '';
   @Prop label: string = '';
@@ -163,23 +166,24 @@ struct ReaderTtsFieldButton {
 
   build() {
     Button({ type: ButtonType.Normal, stateEffect: true }) {
-      Row({ space: 8 }) {
+      Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(4) } }) {
         Text(this.label).fontSize(13.5).lineHeight('18fp')
-          .fontColor(readerAppColor('TOK_READ_INK', this.scheme)).layoutWeight(1);
-        Text(this.summary).fontSize(12).lineHeight('16fp')
+          .fontColor(readerAppColor('TOK_READ_INK', this.scheme)).flexGrow(1)
+          .width(this.systemFontScale >= 1.6 ? '100%' : 76);
+        Text(this.summary).fontSize(12).lineHeight('16fp').constraintSize({ maxWidth: '88%' })
           .fontColor(readerAppColor('TOK_READ_PRIMARY', this.scheme))
           .padding({ left: 8, right: 8, top: 3, bottom: 3 })
           .borderRadius(8)
           .backgroundColor(readerAppColor('TOK_READ_ACTIVE_SOFT', this.scheme))
-          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+          .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
         ReaderSymbolIcon({
           symbol: readerUiSymbol('chevronRight'), iconSize: 12,
           iconColor: readerAppColor('TOK_READ_MUTED', this.scheme),
         });
-      }.width('100%').padding({ left: 12, right: 12 });
+      }.width('100%').padding({ left: 12, right: 12, top: 6, bottom: 6 });
     }
-      .id(this.buttonId)
-      .height(44)
+      .id(this.buttonId).padding(0)
+      .constraintSize({ minHeight: 44 })
       .width('100%')
       .borderRadius(12)
       .backgroundColor(readerAppColor('TOK_READ_ELEVATED', this.scheme))
@@ -198,13 +202,13 @@ struct ReaderTtsChoiceButton {
   onChoose: () => void = (): void => {};
 
   build() {
-    Button() {
+    Button({ type: ButtonType.Normal }) {
       Text(this.label)
         .fontSize(13.5).lineHeight('18fp')
         .fontWeight(this.selected ? FontWeight.Medium : FontWeight.Normal)
         .fontColor(readerAppColor(this.selected ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.scheme))
-        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-    }.width('100%').height(44).borderRadius(12)
+        .maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis }).textAlign(TextAlign.Center);
+    }.width('100%').constraintSize({ minHeight: 44 }).padding({ left: 10, right: 10, top: 6, bottom: 6 }).borderRadius(12)
       .border({ width: this.selected ? 1.5 : TOK_BORDER_W,
         color: readerAppColor(this.selected ? 'TOK_READ_PRIMARY' : 'TOK_LINE', this.scheme) })
       .accessibilitySelected(this.selected).enabled(this.actionEnabled)
@@ -215,6 +219,7 @@ struct ReaderTtsChoiceButton {
 
 @Component
 struct ReaderTtsVoiceRow {
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @Prop scheme: string = 'day';
   @Prop label: string = '';
   @Prop languageLabel: string = '';
@@ -225,10 +230,11 @@ struct ReaderTtsVoiceRow {
   onAudition: () => void = (): void => {};
 
   build() {
-    Row({ space: 8 }) {
+    Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(6) } }) {
       Button({ type: ButtonType.Normal, stateEffect: true }) {
-        Row({ space: 6 }) {
-          Text(this.label).fontSize(13.5).lineHeight('18fp').layoutWeight(1)
+        Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(4) } }) {
+          Text(this.label).fontSize(13.5).lineHeight('18fp').flexGrow(1)
+            .width(this.systemFontScale >= 1.6 ? '100%' : 72)
             .fontWeight(this.selected ? FontWeight.Medium : FontWeight.Normal)
             .fontColor(readerAppColor(this.selected ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.scheme))
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
@@ -245,9 +251,10 @@ struct ReaderTtsVoiceRow {
               .padding({ left: 6, right: 6, top: 2, bottom: 2 }).borderRadius(6)
               .backgroundColor(readerAppColor('TOK_READ_ACTIVE_SOFT', this.scheme));
           }
-        }.width('100%').padding({ left: 10, right: 10 }).alignItems(VerticalAlign.Center);
+        }.width('100%').padding({ left: 10, right: 10, top: 6, bottom: 6 });
       }
-        .height(44).layoutWeight(1).padding(0).borderRadius(12)
+        .constraintSize({ minHeight: 44 }).flexGrow(1).width(this.systemFontScale >= 1.6 ? '100%' : 154)
+        .padding(0).borderRadius(12)
         .backgroundColor(readerAppColor(this.selected ? 'TOK_READ_ACTIVE_SOFT' : 'TOK_READ_STRIP', this.scheme))
         .border({ width: this.selected ? 1.5 : TOK_BORDER_W,
           color: readerAppColor(this.selected ? 'TOK_READ_PRIMARY' : 'TOK_LINE', this.scheme) })
@@ -267,6 +274,7 @@ struct ReaderTtsVoiceRow {
 
 @Component
 export struct ReaderControlTtsContent {
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @StorageProp('readerNavigationAppearancePreferences') private navigationPreferences: ReaderNavigationPreferences =
     defaultNavigationPreferences();
   @StorageProp('readerAppScheme') private appScheme: string = 'day';
@@ -541,6 +549,10 @@ export struct ReaderControlTtsContent {
     });
   }
 
+  private presetHeight(base: number): number {
+    return readerScaledBarHeight(base, 18, this.systemFontScale, 4);
+  }
+
   @Builder
   private seekAndRate() {
     Column({ space: 8 }) {
@@ -576,10 +588,11 @@ export struct ReaderControlTtsContent {
         .trackColor(readerAppColor('TOK_READ_SLIDER_TRACK', this.appScheme))
         .selectedColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme))
         .onChange((rate: number, mode: SliderChangeMode): void => this.changeRate(rate, mode));
-      Row({ space: 6 }) {
+      Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(12) } }) {
         ForEach(READER_TTS_RATE_PRESETS, (preset: number): void => {
           Button(`${preset}×`)
-            .layoutWeight(1).height(32).padding(0).borderRadius(10)
+            .flexBasis(Math.ceil(42 * readerReadableFontScale(this.systemFontScale))).flexGrow(1)
+            .height(this.presetHeight(32)).padding(0).borderRadius(10)
             .fontSize(12).fontWeight(FontWeight.Medium)
             .fontColor(readerAppColor(Math.abs((this.ratePreview < 0 ? this.speech.state.rate : this.ratePreview) - preset) < 0.03 ?
               'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.appScheme))
@@ -588,7 +601,7 @@ export struct ReaderControlTtsContent {
             .border({ width: TOK_BORDER_W,
               color: readerAppColor(Math.abs((this.ratePreview < 0 ? this.speech.state.rate : this.ratePreview) - preset) < 0.03 ?
                 'TOK_READ_PRIMARY' : 'TOK_LINE', this.appScheme) })
-            .responseRegion({ x: 0, y: -6, width: '100%', height: 44 })
+            .responseRegion(readerActionTouchRegion('100%', this.presetHeight(32)))
             .enabled(this.canControl())
             .onClick((): void => this.changeRate(preset, SliderChangeMode.Click));
         }, (preset: number): string => String(preset));
@@ -600,20 +613,40 @@ export struct ReaderControlTtsContent {
   }
 
   @Builder
+  private timerUnit(minutes: boolean) {
+    Row({ space: 6 }) {
+      ReaderSymbolStepButton({
+        symbol: readerUiSymbol('minus'), scheme: this.appScheme, accessibilityLabel: minutes ? '减少五分钟' : '减少一秒',
+        actionEnabled: this.canControl() && (minutes ? this.speech.timerMinutes : this.speech.timerSeconds) > 0,
+        onAction: (): void => this.stepTimer(minutes, -1),
+      });
+      Text(minutes ? String(this.speech.timerMinutes) + ' 分' : String(this.speech.timerSeconds) + ' 秒')
+        .fontSize(13).lineHeight('18fp').fontFeature('"tnum" 1')
+        .fontColor(readerAppColor('TOK_READ_INK', this.appScheme));
+      ReaderSymbolStepButton({
+        symbol: readerUiSymbol('plus'), scheme: this.appScheme, accessibilityLabel: minutes ? '增加五分钟' : '增加一秒',
+        actionEnabled: this.canControl() && (minutes ? this.speech.timerMinutes < READER_TTS_TIMER_MAX_MINUTES :
+          this.speech.timerSeconds < READER_TTS_TIMER_MAX_SECONDS),
+        onAction: (): void => this.stepTimer(minutes, 1),
+      });
+    }.constraintSize({ minHeight: 44 }).flexGrow(1).justifyContent(FlexAlign.Center);
+  }
+
+  @Builder
   private timer() {
     Column({ space: 8 }) {
-      Row({ space: 8 }) {
+      Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.SpaceBetween, alignItems: ItemAlign.Center }) {
         Text('定时停止').fontFamily(READER_FONT_NOTO_SANS_SC_UI_BOLD)
           .fontSize(13).lineHeight('18fp').fontWeight(FontWeight.Bold)
-          .fontColor(readerAppColor('TOK_READ_INK', this.appScheme)).layoutWeight(1);
+          .fontColor(readerAppColor('TOK_READ_INK', this.appScheme));
         Text(readerControlTtsTimerCaption(this.speech.timerMode, this.speech.timerMinutes, this.speech.timerSeconds))
           .fontSize(12.5).lineHeight('17fp').fontFeature('"tnum" 1').fontWeight(FontWeight.Medium)
           .fontColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme));
       }.width('100%');
-      Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(6) } }) {
+      Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(10) } }) {
         ForEach([0, 15, 30, 45, 60, 90] as number[], (minutes: number): void => {
           Button(minutes === 0 ? '关闭' : String(minutes) + ' 分钟')
-            .height(34).padding({ left: 10, right: 10 }).borderRadius(10)
+            .height(this.presetHeight(34)).padding({ left: 10, right: 10 }).borderRadius(10)
             .fontSize(12.5).fontWeight(FontWeight.Medium)
             .fontColor(readerAppColor(
               (minutes === 0 ? this.speech.timerMode === 'off' :
@@ -631,7 +664,7 @@ export struct ReaderControlTtsContent {
               color: readerAppColor((minutes === 0 ? this.speech.timerMode === 'off' :
                 this.speech.timerMode === 'duration' && this.speech.timerMinutes === minutes && this.speech.timerSeconds === 0) ?
                 'TOK_READ_PRIMARY' : 'TOK_LINE', this.appScheme) })
-            .responseRegion({ x: 0, y: -5, width: '100%', height: 44 })
+            .responseRegion(readerActionTouchRegion('100%', this.presetHeight(34)))
             .enabled(this.canControl())
             .accessibilitySelected(minutes === 0
               ? this.speech.timerMode === 'off'
@@ -639,45 +672,22 @@ export struct ReaderControlTtsContent {
             .onClick((): void => this.timerPreset(minutes));
         }, (minutes: number): string => String(minutes));
         Button('本章结束')
-          .height(34).padding({ left: 10, right: 10 }).borderRadius(10)
+          .height(this.presetHeight(34)).padding({ left: 10, right: 10 }).borderRadius(10)
           .fontSize(12.5).fontWeight(FontWeight.Medium)
           .fontColor(readerAppColor(this.speech.timerMode === 'chapterEnd' ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.appScheme))
           .backgroundColor(readerAppColor(this.speech.timerMode === 'chapterEnd' ? 'TOK_READ_ACTIVE_SOFT' : 'TOK_READ_ELEVATED', this.appScheme))
           .border({ width: TOK_BORDER_W,
             color: readerAppColor(this.speech.timerMode === 'chapterEnd' ? 'TOK_READ_PRIMARY' : 'TOK_LINE', this.appScheme) })
-          .responseRegion({ x: 0, y: -5, width: '100%', height: 44 })
+          .responseRegion(readerActionTouchRegion('100%', this.presetHeight(34)))
           .enabled(this.canControl())
           .accessibilitySelected(this.speech.timerMode === 'chapterEnd')
           .onClick((): void => this.timerPreset('chapterEnd'));
       }.width('100%');
       if (this.showFull()) {
-        Row({ space: 6 }) {
-          ReaderSymbolStepButton({
-            symbol: readerUiSymbol('minus'), scheme: this.appScheme, accessibilityLabel: '减少五分钟',
-            actionEnabled: this.canControl() && this.speech.timerMinutes > 0,
-            onAction: (): void => this.stepTimer(true, -1),
-          });
-          Text(String(this.speech.timerMinutes) + ' 分').fontSize(13).lineHeight('18fp').fontFeature('"tnum" 1')
-            .fontColor(readerAppColor('TOK_READ_INK', this.appScheme));
-          ReaderSymbolStepButton({
-            symbol: readerUiSymbol('plus'), scheme: this.appScheme, accessibilityLabel: '增加五分钟',
-            actionEnabled: this.canControl() && this.speech.timerMinutes < READER_TTS_TIMER_MAX_MINUTES,
-            onAction: (): void => this.stepTimer(true, 1),
-          });
-          Blank().layoutWeight(1);
-          ReaderSymbolStepButton({
-            symbol: readerUiSymbol('minus'), scheme: this.appScheme, accessibilityLabel: '减少一秒',
-            actionEnabled: this.canControl() && this.speech.timerSeconds > 0,
-            onAction: (): void => this.stepTimer(false, -1),
-          });
-          Text(String(this.speech.timerSeconds) + ' 秒').fontSize(13).lineHeight('18fp').fontFeature('"tnum" 1')
-            .fontColor(readerAppColor('TOK_READ_INK', this.appScheme));
-          ReaderSymbolStepButton({
-            symbol: readerUiSymbol('plus'), scheme: this.appScheme, accessibilityLabel: '增加一秒',
-            actionEnabled: this.canControl() && this.speech.timerSeconds < READER_TTS_TIMER_MAX_SECONDS,
-            onAction: (): void => this.stepTimer(false, 1),
-          });
-        }.width('100%').alignItems(VerticalAlign.Center);
+        Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(6) } }) {
+          this.timerUnit(true);
+          this.timerUnit(false);
+        }.width('100%');
       }
     }
       .width('100%').padding(12).borderRadius(14)
@@ -1009,14 +1019,14 @@ export struct ReaderControlTtsContent {
   private manager() {
     LazyForEach(this.engineRows, (engine: ReaderHttpTtsConfig): void => {
       ListItem() {
-        Row({ space: 4 }) {
-          Text(engine.name).layoutWeight(1).fontColor(readerAppColor('TOK_INK', this.appScheme))
+        Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(4), cross: LengthMetrics.vp(4) } }) {
+          Text(engine.name).width(this.systemFontScale >= 1.6 ? '100%' : 80).flexGrow(1).fontColor(readerAppColor('TOK_INK', this.appScheme))
             .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
-          Button('编辑').enabled(!this.busy)
+          Button('编辑').enabled(!this.busy).height(this.presetHeight(44)).fontSize(13)
             .fontColor(readerAppColor('TOK_READ_INK', this.appScheme))
             .backgroundColor(readerAppColor('TOK_SURFACE_PANEL_SOFT', this.appScheme))
             .onClick((): void => { if (this.accepts()) this.edit(engine); });
-          Button('删除').enabled(!this.busy)
+          Button('删除').enabled(!this.busy).height(this.presetHeight(44)).fontSize(13)
             .fontColor(readerAppColor('TOK_DANGER', this.appScheme))
             .backgroundColor(readerAppColor('TOK_SURFACE_PANEL_SOFT', this.appScheme))
             .onClick((): void =>
@@ -1035,6 +1045,7 @@ export struct ReaderControlTtsContent {
       Text('服务名称').fontSize(12).lineHeight('16fp').fontWeight(FontWeight.Medium)
         .fontColor(readerAppColor('TOK_MUTED', this.appScheme)).width('100%');
       TextInput({ text: this.name, placeholder: '服务名称' }).enabled(!this.busy)
+        .constraintSize({ minHeight: readerScaledBarHeight(44, 22, this.systemFontScale, 8) })
         .fontColor(readerAppColor('TOK_INK', this.appScheme))
         .placeholderColor(readerAppColor('TOK_MUTED', this.appScheme))
         .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.appScheme))
@@ -1044,6 +1055,7 @@ export struct ReaderControlTtsContent {
       Text('HTTPS 请求地址').fontSize(12).lineHeight('16fp').fontWeight(FontWeight.Medium)
         .fontColor(readerAppColor('TOK_MUTED', this.appScheme)).width('100%');
       TextInput({ text: this.url, placeholder: 'HTTPS 请求地址' }).enabled(!this.busy)
+        .constraintSize({ minHeight: readerScaledBarHeight(44, 22, this.systemFontScale, 8) })
         .fontColor(readerAppColor('TOK_INK', this.appScheme))
         .placeholderColor(readerAppColor('TOK_MUTED', this.appScheme))
         .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.appScheme))
@@ -1053,6 +1065,7 @@ export struct ReaderControlTtsContent {
       Text('服务音色').fontSize(12).lineHeight('16fp').fontWeight(FontWeight.Medium)
         .fontColor(readerAppColor('TOK_MUTED', this.appScheme)).width('100%');
       TextInput({ text: this.voice, placeholder: '服务音色' }).enabled(!this.busy)
+        .constraintSize({ minHeight: readerScaledBarHeight(44, 22, this.systemFontScale, 8) })
         .fontColor(readerAppColor('TOK_INK', this.appScheme))
         .placeholderColor(readerAppColor('TOK_MUTED', this.appScheme))
         .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.appScheme))
@@ -1062,6 +1075,7 @@ export struct ReaderControlTtsContent {
       Text('API 密钥（可选）').fontSize(12).lineHeight('16fp').fontWeight(FontWeight.Medium)
         .fontColor(readerAppColor('TOK_MUTED', this.appScheme)).width('100%');
       TextInput({ text: this.apiKey, placeholder: 'API 密钥（可选）' }).type(InputType.Password).enabled(!this.busy)
+        .constraintSize({ minHeight: readerScaledBarHeight(44, 22, this.systemFontScale, 8) })
         .fontColor(readerAppColor('TOK_INK', this.appScheme))
         .placeholderColor(readerAppColor('TOK_MUTED', this.appScheme))
         .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.appScheme))
@@ -1071,17 +1085,17 @@ export struct ReaderControlTtsContent {
       Text('音频格式').fontSize(12).lineHeight('16fp').fontWeight(FontWeight.Medium)
         .fontColor(readerAppColor('TOK_MUTED', this.appScheme)).width('100%');
       Row({ space: 6 }) {
-        Button('MP3').layoutWeight(1).height(36).borderRadius(10).accessibilitySelected(this.format === 'mp3')
+        Button('MP3').layoutWeight(1).height(this.presetHeight(36)).fontSize(13).borderRadius(10).accessibilitySelected(this.format === 'mp3')
           .fontColor(readerAppColor(this.format === 'mp3' ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.appScheme))
           .backgroundColor(readerAppColor(this.format === 'mp3' ? 'TOK_READ_ACTIVE_SOFT' : 'TOK_READ_STRIP', this.appScheme))
           .border({ width: TOK_BORDER_W, color: readerAppColor(this.format === 'mp3' ? 'TOK_READ_PRIMARY' : 'TOK_LINE', this.appScheme) })
-          .responseRegion({ x: 0, y: -4, width: '100%', height: 44 })
+          .responseRegion(readerActionTouchRegion('100%', this.presetHeight(36)))
           .onClick((): void => { if (this.accepts()) this.format = 'mp3'; });
-        Button('WAV').layoutWeight(1).height(36).borderRadius(10).accessibilitySelected(this.format === 'wav')
+        Button('WAV').layoutWeight(1).height(this.presetHeight(36)).fontSize(13).borderRadius(10).accessibilitySelected(this.format === 'wav')
           .fontColor(readerAppColor(this.format === 'wav' ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.appScheme))
           .backgroundColor(readerAppColor(this.format === 'wav' ? 'TOK_READ_ACTIVE_SOFT' : 'TOK_READ_STRIP', this.appScheme))
           .border({ width: TOK_BORDER_W, color: readerAppColor(this.format === 'wav' ? 'TOK_READ_PRIMARY' : 'TOK_LINE', this.appScheme) })
-          .responseRegion({ x: 0, y: -4, width: '100%', height: 44 })
+          .responseRegion(readerActionTouchRegion('100%', this.presetHeight(36)))
           .onClick((): void => { if (this.accepts()) this.format = 'wav'; });
       }.width('100%');
       if (this.draftId >= 0 && this.apiKey.length === 0) {
@@ -1090,22 +1104,22 @@ export struct ReaderControlTtsContent {
           actionEnabled: !this.busy, onChoose: (): void => { if (this.accepts()) this.clearKey = !this.clearKey; },
         });
       }
-      Row({ space: 8 }) {
+      Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.End, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
         if (this.draftId >= 0) {
-          Button('新增').height(38).borderRadius(19).padding({ left: 16, right: 16 })
+          Button('新增').height(this.presetHeight(44)).fontSize(13).borderRadius(19).padding({ left: 16, right: 16 })
             .fontColor(readerAppColor('TOK_READ_INK', this.appScheme))
             .backgroundColor(readerAppColor('TOK_READ_STRIP', this.appScheme))
             .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appScheme) })
             .onClick((): void => { if (this.accepts()) this.clearDraft(); });
         }
         Button('保存').enabled(this.canSave() && !this.busy)
-          .height(38).borderRadius(19).padding({ left: 20, right: 20 })
+          .height(this.presetHeight(44)).fontSize(13).borderRadius(19).padding({ left: 20, right: 20 })
           .fontWeight(FontWeight.Medium)
           .fontColor(readerAppColor('TOK_ON_PRIMARY', this.appScheme))
           .backgroundColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme))
           .opacity(this.canSave() && !this.busy ? 1 : 0.45)
           .onClick((): void => this.save());
-      }.width('100%').justifyContent(FlexAlign.End);
+      }.width('100%');
     }.id('reader-tts-manager-form').width('100%');
   }
 
@@ -1221,45 +1235,47 @@ export struct ReaderControlTtsContent {
             .hitTestBehavior(this.interactionEnabled && !this.sourceDetached ? HitTestMode.Default : HitTestMode.None)
             .accessibilityLevel(this.field !== '' || this.sourceDetached ? 'no-hide-descendants' : 'auto');
         } else {
-          Column({ space: 6 }) {
-            this.morphActorPlayback();
-            if (this.speech.state.errorMessage !== undefined && this.speech.state.errorMessage.length > 0) {
-              Text(this.speech.state.errorMessage).fontSize(12).lineHeight('16fp')
-                .fontColor(readerAppColor('TOK_DANGER', this.appScheme)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-                .width('100%');
-            }
-            ReaderIslandTealSliderRow({
-              scheme: this.appScheme,
-              frosted: this.isFrosted(),
-              label: '语速',
-              readout: (this.ratePreview < 0 ? this.speech.state.rate : this.ratePreview).toFixed(2) + '×',
-              readoutWidth: 46,
-              value: this.ratePreview < 0 ? this.speech.state.rate : this.ratePreview,
-              min: READER_TTS_RATE_MIN,
-              max: READER_TTS_RATE_MAX,
-              step: READER_TTS_RATE_STEP,
-              enabledInput: this.canControl(),
-              sliderId: 'reader-control-tts-rate-slider',
-              accessibleLabel: '朗读语速',
-              onSliderChange: (rate: number, mode: SliderChangeMode): void => this.changeRate(rate, mode),
-            });
-            ReaderIslandTimerMoreRow({
-              scheme: this.appScheme,
-              frosted: this.isFrosted(),
-              timerText: readerControlTtsTimerCaption(this.speech.timerMode, this.speech.timerMinutes, this.speech.timerSeconds),
-              moreText: '更多设置',
-              nativeChrome: isReaderNativeChromeStyle(this.navigationPreferences),
-              enabledInput: this.canControl(),
-              timerEnabledInput: this.canControl(),
-              reduceMotion: this.reduceMotion,
-              timerButtonId: 'reader-control-tts-timer-cycle',
-              moreButtonId: 'reader-control-tts-more-button',
-              onCycleTimer: (): void => this.cycleQuickTimer(),
-              onOpenMore: (): void => { if (this.canControl()) this.onOpenMore(); },
-            });
-          }.width('100%')
-            .hitTestBehavior(this.interactionEnabled && !this.sourceDetached ? HitTestMode.Default : HitTestMode.None)
-            .accessibilityLevel(this.field !== '' || this.sourceDetached ? 'no-hide-descendants' : 'auto');
+          Scroll() {
+            Column({ space: 6 }) {
+              this.morphActorPlayback();
+              if (this.speech.state.errorMessage !== undefined && this.speech.state.errorMessage.length > 0) {
+                Text(this.speech.state.errorMessage).fontSize(12).lineHeight('16fp')
+                  .fontColor(readerAppColor('TOK_DANGER', this.appScheme)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .width('100%');
+              }
+              ReaderIslandTealSliderRow({
+                scheme: this.appScheme,
+                frosted: this.isFrosted(),
+                label: '语速',
+                readout: (this.ratePreview < 0 ? this.speech.state.rate : this.ratePreview).toFixed(2) + '×',
+                readoutWidth: 46,
+                value: this.ratePreview < 0 ? this.speech.state.rate : this.ratePreview,
+                min: READER_TTS_RATE_MIN,
+                max: READER_TTS_RATE_MAX,
+                step: READER_TTS_RATE_STEP,
+                enabledInput: this.canControl(),
+                sliderId: 'reader-control-tts-rate-slider',
+                accessibleLabel: '朗读语速',
+                onSliderChange: (rate: number, mode: SliderChangeMode): void => this.changeRate(rate, mode),
+              });
+              ReaderIslandTimerMoreRow({
+                scheme: this.appScheme,
+                frosted: this.isFrosted(),
+                timerText: readerControlTtsTimerCaption(this.speech.timerMode, this.speech.timerMinutes, this.speech.timerSeconds),
+                moreText: '更多设置',
+                nativeChrome: isReaderNativeChromeStyle(this.navigationPreferences),
+                enabledInput: this.canControl(),
+                timerEnabledInput: this.canControl(),
+                reduceMotion: this.reduceMotion,
+                timerButtonId: 'reader-control-tts-timer-cycle',
+                moreButtonId: 'reader-control-tts-more-button',
+                onCycleTimer: (): void => this.cycleQuickTimer(),
+                onOpenMore: (): void => { if (this.canControl()) this.onOpenMore(); },
+              });
+            }.width('100%')
+              .accessibilityLevel(this.field !== '' || this.sourceDetached ? 'no-hide-descendants' : 'auto');
+          }.width('100%').height('100%').scrollBar(BarState.Off).edgeEffect(EdgeEffect.None)
+            .hitTestBehavior(this.interactionEnabled && !this.sourceDetached ? HitTestMode.Default : HitTestMode.None);
         }
       }.id(this.moreSheetMode ? 'reader-control-module-tts-details' : 'reader-control-module-tts')
         .width('100%').height(this.contentHeight ?? '100%')

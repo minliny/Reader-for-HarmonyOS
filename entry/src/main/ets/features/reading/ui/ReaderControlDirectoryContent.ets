@@ -1,3 +1,5 @@
+import { readerActionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
+import { readerScaledBarHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import inputMethod from '@ohos.inputMethod';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
@@ -16,6 +18,7 @@ import type { ReaderControlTemporaryInputKind } from '../presentation/ReaderCont
 
 @Component
 export struct ReaderControlDirectoryContent {
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @StorageLink('readerAppScheme') private appThemeScheme: string = 'day';
   entries: LocalReadingTocEntry[] = [];
   directoryPublication: ReaderDirectoryDataPublication | undefined = undefined;
@@ -94,6 +97,10 @@ export struct ReaderControlDirectoryContent {
       : (this.interactionEnabled && (this.inputCurrent?.() ?? true)));
   }
 
+  private tabHeight(): number {
+    return readerScaledBarHeight(32, 18, this.systemFontScale, 4);
+  }
+
   private rowHeight(): number {
     return this.progress >= 1 ? 44 : 36;
   }
@@ -131,7 +138,7 @@ export struct ReaderControlDirectoryContent {
         .textOverflow({ overflow: TextOverflow.Ellipsis });
     }
       .layoutWeight(1)
-      .height(32)
+      .height(this.tabHeight())
       .padding(0)
       .borderRadius(9)
       .backgroundColor(this.tab === tab ? readerAppColor('TOK_SURFACE_PANEL', this.appThemeScheme) : Color.Transparent)
@@ -140,18 +147,19 @@ export struct ReaderControlDirectoryContent {
       .accessibilityText(title)
       .accessibilitySelected(this.tab === tab)
       .enabled(this.canAct())
-      .responseRegion({ x: 0, y: -6, width: '100%', height: 44 })
+      .responseRegion(readerActionTouchRegion('100%', this.tabHeight()))
       .onClick((): void => { if (this.canAct()) this.onTabChange(tab); });
   }
 
-  build() {
+  @Builder
+  private directoryBody() {
     Column({ space: 6 }) {
       Row({ space: 4 }) {
         this.tabSegment('directory', '目录');
         this.tabSegment('bookmarks', '书签');
       }
         .width('100%')
-        .height(38)
+        .height(this.tabHeight() + 6)
         .padding(3)
         .borderRadius(11)
         .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.appThemeScheme))
@@ -165,6 +173,7 @@ export struct ReaderControlDirectoryContent {
         opening: this.sessionKey,
         currentChapterIndex: this.currentChapterIndex,
         compact: true,
+        compactViewportHeight: Math.max(0, this.availableHeight - this.tabHeight() - 12),
         rowHeight: this.rowHeight(),
         availableWidth: this.availableWidth,
         showTools: this.progress >= 1,
@@ -195,7 +204,15 @@ export struct ReaderControlDirectoryContent {
         onDownloadChapter: this.onDownloadChapter,
         onDeleteBookmarks: this.onDeleteBookmarks,
         onCreateBookmark: this.onCreateChapterStartBookmark,
-      }).width('100%').layoutWeight(1);
-    }.id('reader-control-module-directory').width(this.availableWidth).height(this.availableHeight).clip(true);
+      }).width('100%');
+    }.width('100%');
+  }
+
+  build() {
+    // Keep the same native lists and scrollers mounted when the keyboard shortens the panel.
+    Scroll() {
+      this.directoryBody();
+    }.id('reader-control-module-directory').width(this.availableWidth).height(this.availableHeight)
+      .align(Alignment.TopStart).scrollBar(BarState.Auto).edgeEffect(EdgeEffect.None);
   }
 }

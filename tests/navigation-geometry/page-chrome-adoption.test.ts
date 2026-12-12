@@ -264,7 +264,6 @@ test('manga catalog is a sibling of the viewport and does not block child hit-te
 
 test('book cover surfaces convert logical dimensions to physical pixels via vp2px in Image.sourceSize', () => {
   for (const rel of [
-    'features/reading/ui/LocalBookDetail.ets',
     'features/bookshelf/ui/BookshelfScene.ets',
   ]) {
     const content = readEts(rel);

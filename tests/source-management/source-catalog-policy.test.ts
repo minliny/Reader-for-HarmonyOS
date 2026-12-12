@@ -1,0 +1,211 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { BookSource, SourceCheckOutcome, SourceGroupCatalogData, SourceImportCandidate } from '../../entry/src/main/ets/common/SourceContracts.ts';
+import {
+  projectSourceCatalog, requireNewSource, sourceCatalogChanged, sourceCatalogKey, sourceFooterEnabled,
+  sourceCatalogLayout, sourceDeleteCurrent, sourceDeleteVersionCurrent, sourceGroupAvailable, type SourceDeleteRequest,
+  sourceGroupChanged, sourceGroupKey, sourceGroupRows, sourceVisibleSelection,
+  type SourceCatalogFilter, type SourceCatalogRowData, type SourceFooterAction, type SourceFooterState,
+} from '../../entry/src/main/ets/features/source/application/SourceCatalogPolicy.ts';
+import {
+  sourceCheckChanged, sourceCheckRows, type SourceCheckRow,
+} from '../../entry/src/main/ets/features/source/application/SourceCheckRows.ts';
+import { KeyedListRows, type KeyedListDiffOp } from '../../entry/src/main/ets/ui/foundation/ReaderKeyedListDiff.ts';
+
+const catalog: SourceGroupCatalogData = {
+  version: 1, revision: 7, groups: [{ groupId: 'g', name: 'Group' }, { groupId: 'h', name: 'Other' }],
+  memberships: [
+    { sourceId: 'a', groupId: 'g', locallyAssigned: true },
+    { sourceId: 'b', groupId: '', locallyAssigned: false },
+    { sourceId: 'c', groupId: 'g', locallyAssigned: false },
+  ],
+};
+const sources: BookSource[] = ['a', 'b', 'c', 'd'].map((id) => ({
+  sourceId: id, name: 'Source ' + id, baseUrl: 'https://' + id + '.example', category: id === 'c' ? 'comic' : 'novel',
+  enabled: id === 'a', enabledExplore: true, checkState: id === 'b' ? 'failed' : 'passed',
+}));
+function project(filter: Partial<SourceCatalogFilter>, selection: string[], rows = sources) {
+  return projectSourceCatalog(rows, catalog, { query: '', group: '', type: 0, status: 0, adding: false, ...filter },
+    selection, true, false, false, 'day');
+}
+const commands: SourceFooterAction[] = [
+  'batch', 'import', 'create', 'more', 'all', 'invert', 'cancel', 'enable', 'disable', 'group', 'check', 'export', 'delete', 'add', 'remove',
+];
+function enabled(patch: Partial<SourceFooterState>): SourceFooterAction[] {
+  const state: SourceFooterState = {
+    batch: true, detail: false, adding: false, ungrouped: false, busy: false, blocked: false,
+    catalogReady: true, visible: 3, selected: 1, canEnable: true, canDisable: false, ...patch,
+  };
+  return commands.filter(action => sourceFooterEnabled(state, action));
+}
+
+test('short catalog viewports leave a touch target between scrollable filters and a bordered batch dock', () => {
+  for (const viewport of [0, 80, 133, 134, 140, 160, 180, 190, 200, 255.5, 320, 480, 720]) {
+    const layout = sourceCatalogLayout(viewport);
+    const list = layout.height - layout.filterLimit - layout.footerLimit - 2 * layout.gap - 2;
+    assert.ok(list >= 44, `list at ${viewport} has ${list}vp`);
+    assert.ok(layout.filterLimit >= 44 && layout.footerLimit >= 44);
+    assert.equal(layout.height > viewport, viewport < 134);
+  }
+  assert.deepEqual(sourceCatalogLayout(140), { height: 140, gap: 3, filterLimit: 44, footerLimit: 44 });
+  assert.deepEqual(sourceCatalogLayout(720), { height: 720, gap: 10, filterLimit: 259, footerLimit: 288 });
+});
+
+test('catalog, empty, busy and unconfirmed states expose only valid entries', () => {
+  assert.deepEqual(enabled({ batch: false }), ['batch', 'import', 'create', 'more']);
+  assert.deepEqual(enabled({ batch: false, visible: 0 }), ['import', 'create', 'more']);
+  assert.deepEqual(enabled({ batch: false, blocked: true }), ['batch', 'more']);
+  assert.deepEqual(enabled({ batch: false, catalogReady: false }), ['batch', 'more']);
+  assert.deepEqual(enabled({ busy: true, batch: false }), []);
+  assert.deepEqual(enabled({ busy: true }), []);
+  assert.deepEqual(enabled({ blocked: true }), ['all', 'invert', 'cancel', 'check', 'export']);
+  assert.deepEqual(enabled({ visible: 0, selected: 0 }), ['cancel']);
+  assert.deepEqual(enabled({ selected: 0 }), ['all', 'invert', 'cancel']);
+  assert.deepEqual(enabled({ selected: 4 }), ['invert', 'cancel']);
+});
+
+test('unknown writes keep independent checks available but cannot authorize a second write', () => {
+  const pending = { blocked: true, canEnable: true, canDisable: true, selected: 2 };
+  assert.deepEqual(enabled(pending), ['all', 'invert', 'cancel', 'check', 'export']);
+  assert.deepEqual(enabled({ ...pending, selected: 0 }), ['all', 'invert', 'cancel']);
+  assert.deepEqual(enabled({ ...pending, busy: true }), []);
+});
+
+test('catalog batch commands target only changed enabled states and require a live group catalog', () => {
+  assert.deepEqual(enabled({}), ['all', 'invert', 'cancel', 'enable', 'group', 'check', 'export', 'delete']);
+  assert.deepEqual(enabled({ selected: 3, canEnable: false, canDisable: true }),
+    ['invert', 'cancel', 'disable', 'group', 'check', 'export', 'delete']);
+  assert.deepEqual(enabled({ canDisable: true, catalogReady: false }),
+    ['all', 'invert', 'cancel', 'enable', 'disable', 'check', 'export', 'delete']);
+});
+
+test('group-only and add-member modes never leak catalog delete, unrelated writes, or moving out of ungrouped', () => {
+  assert.deepEqual(enabled({ detail: true }), ['all', 'invert', 'cancel', 'group', 'remove']);
+  assert.deepEqual(enabled({ detail: true, ungrouped: true }), ['all', 'invert', 'cancel', 'group']);
+  assert.deepEqual(enabled({ detail: true, adding: true }), ['all', 'invert', 'cancel', 'add']);
+  assert.deepEqual(enabled({ detail: true, adding: true, blocked: true }), ['all', 'invert', 'cancel']);
+  assert.deepEqual(enabled({ detail: true, adding: true, selected: 0 }), ['all', 'invert', 'cancel']);
+  assert.deepEqual(enabled({ detail: true, batch: false }), ['batch', 'import', 'create']);
+});
+
+test('filter, all and invert discard stale selections and never include other groups', () => {
+  const group = project({ group: 'g' }, ['missing', 'd', 'c', 'b', 'c']);
+  assert.deepEqual(group.selected, ['c']);
+  assert.deepEqual(sourceVisibleSelection(group.rows, false), ['a', 'c']);
+  assert.deepEqual(sourceVisibleSelection(group.rows, true), ['a']);
+  assert.deepEqual(project({ group: 'ungrouped' }, ['a', 'b', 'c', 'd']).selected, ['b', 'd']);
+  assert.deepEqual(project({ group: 'g', adding: true }, ['a', 'b', 'c', 'd']).selected, ['b', 'd']);
+  assert.deepEqual(project({ query: ' SOURCE C ', type: 2, status: 2 }, ['a', 'b', 'c']).selected, ['c']);
+  assert.deepEqual(project({ type: 1, status: 3 }, ['a', 'b', 'c']).selected, ['b']);
+  const selected = project({}, ['a', 'b', 'c']);
+  assert.deepEqual(selected.enable, ['b', 'c']);
+  assert.deepEqual(selected.disable, ['a']);
+  assert.deepEqual(sourceVisibleSelection(selected.rows, true), ['d']);
+});
+
+test('missing group facts do not turn the entire catalog into ungrouped sources or candidate members', () => {
+  assert.equal(sourceGroupAvailable(undefined, ''), true);
+  assert.equal(sourceGroupAvailable(undefined, 'ungrouped'), false);
+  assert.equal(sourceGroupAvailable(catalog, 'deleted'), false);
+  for (const group of ['ungrouped', 'g']) {
+    for (const adding of [true, false]) {
+      const result = projectSourceCatalog(sources, undefined, { query: '', group, type: 0, status: 0, adding },
+        ['a', 'b', 'c'], true, false, false, 'day');
+      assert.deepEqual(result, { rows: [], selected: [], enable: [], disable: [] });
+    }
+  }
+  assert.equal(project({ group: 'deleted', adding: true }, []).rows.length, 0);
+});
+
+test('delete confirmation follows both revisions, the visible group and exact current selection', () => {
+  const request: SourceDeleteRequest = { ids: ['b', 'd'], revision: 9, catalogRevision: catalog.revision,
+    group: 'ungrouped', batch: true };
+  const shown = project({ group: 'ungrouped' }, ['b', 'd']);
+  assert.equal(sourceDeleteCurrent(request, shown, 9, catalog, 'ungrouped', true), true);
+  assert.equal(sourceDeleteCurrent(request, shown, 10, catalog, 'ungrouped', true), false);
+  assert.equal(sourceDeleteCurrent(request, shown, 9, undefined, 'ungrouped', true), false);
+  assert.equal(sourceDeleteCurrent(request, shown, 9, { ...catalog, revision: 8 }, 'ungrouped', true), false);
+  assert.equal(sourceDeleteCurrent(request, shown, 9, catalog, '', true), false);
+  assert.equal(sourceDeleteCurrent(request, shown, 9, catalog, 'ungrouped', false), false);
+  for (const reduced of [project({ group: 'ungrouped' }, ['b']),
+    project({ group: 'ungrouped', status: 3 }, ['b', 'd'])]) {
+    assert.equal(sourceDeleteCurrent(request, reduced, 9, catalog, 'ungrouped', true), false);
+  }
+  const single = { ...request, batch: false, ids: ['b'] };
+  assert.equal(sourceDeleteCurrent(single, shown, 9, catalog, 'ungrouped', false), true);
+  assert.equal(sourceDeleteCurrent({ ...single, ids: ['a'] }, shown, 9, catalog, 'ungrouped', false), false);
+  assert.equal(sourceDeleteCurrent({ ...single, ids: [] }, shown, 9, catalog, 'ungrouped', false), false);
+  assert.equal(sourceDeleteVersionCurrent(request, 9, { ...catalog, revision: 10 }), false);
+  assert.equal(sourceDeleteVersionCurrent({ ...request, catalogRevision: undefined }, 9, undefined), false);
+});
+
+test('catalog snapshots keep stable IDs for identical refreshes and target only edited, selected or moved sources', () => {
+  const store = new KeyedListRows<SourceCatalogRowData>();
+  function publish(rows: SourceCatalogRowData[]) {
+    const ops: KeyedListDiffOp[] = [];
+    store.sync(rows, sourceCatalogKey, sourceCatalogChanged, (_snapshot, delta) => ops.push(...delta));
+    return ops;
+  }
+  const first = project({}, []).rows;
+  assert.deepEqual(publish(first), [{ type: 'reload' }]);
+  const keys = first.map(row => store.renderKey(row));
+  assert.deepEqual(publish(project({}, [], structuredClone(sources)).rows), []);
+  const selected = project({}, ['c']).rows;
+  assert.deepEqual(publish(selected), [{ type: 'change', index: 2, key: store.renderKey(selected[2]) }]);
+  assert.notEqual(store.renderKey(selected[2]), keys[2]);
+  assert.equal(store.renderKey(selected[1]), keys[1]);
+  const renamed = structuredClone(selected);
+  renamed[0].source.lastCheckSummary = 'New report';
+  assert.deepEqual(publish(renamed), [{ type: 'change', index: 0, key: store.renderKey(renamed[0]) }]);
+  assert.deepEqual(publish([renamed[3], ...renamed.slice(0, 3)]), [{ type: 'move', from: 3, to: 0 }]);
+  assert.deepEqual(publish([renamed[3], renamed[0]]), [{ type: 'delete', index: 2, count: 2 }]);
+  assert.deepEqual(publish([renamed[3], renamed[0], renamed[1]]), [
+    { type: 'add', index: 2, count: 1, keys: [store.renderKey(renamed[1])] },
+  ]);
+  for (const patch of [{ busy: true }, { blocked: true }, { batch: false }, { scheme: 'night' }]) {
+    assert.equal(sourceCatalogChanged(first[0], { ...first[0], ...patch }), true);
+  }
+});
+
+test('group identity survives renames, count changes, and switching the import destination', () => {
+  const rows = sourceGroupRows(catalog);
+  assert.deepEqual(rows.map(row => row.count), [2, 0]);
+  const next = sourceGroupRows(catalog, 'h');
+  assert.equal(sourceGroupChanged(rows[0], next[0]), false);
+  assert.equal(sourceGroupChanged(rows[1], next[1]), true);
+  const renamed = { ...rows[0], name: 'Renamed' };
+  assert.equal(sourceGroupKey(rows[0]), sourceGroupKey(renamed));
+  assert.equal(sourceGroupChanged(rows[0], renamed), true);
+  assert.equal(sourceGroupChanged(rows[0], { ...rows[0], count: 3 }), true);
+});
+
+test('report flattening distinguishes equal timestamps and repeated traces and appends without rebuilding older logs', () => {
+  const report: SourceCheckOutcome = {
+    sourceId: 'b', traceId: '', available: false, levelsPassed: [], durationMs: 10, hostEvidenceCount: 1,
+    logs: [{ state: 0, message: 'x', timestampMs: 42 }, { state: 0, message: 'y', timestampMs: 42 }],
+    report: { version: 1, traceId: '', inputDigest: '', mode: 'search', steps: [
+      { level: 'L1', requested: true, executed: true, status: 'fail', durationMs: 8, reason: 'timeout' },
+    ] },
+  };
+  const first = sourceCheckRows(sources, ['b'], [report]);
+  const next = sourceCheckRows(sources, ['b'], [report, report]);
+  assert.deepEqual(first.map(row => row.kind), ['source', 'report', 'step', 'log', 'log']);
+  assert.equal(first[2].detail, 'fail · timeout');
+  assert.equal(new Set(next.map(row => row.id)).size, next.length);
+  const store = new KeyedListRows<SourceCheckRow>();
+  const ops: KeyedListDiffOp[] = [];
+  store.sync(first, row => row.id, sourceCheckChanged, () => {});
+  store.sync(next, row => row.id, sourceCheckChanged, (_snapshot, delta) => ops.push(...delta));
+  assert.deepEqual(ops, [{ type: 'add', index: 5, count: 4, keys: next.slice(5).map(row => store.renderKey(row)) }]);
+});
+
+test('create accepts exactly one supported novel or comic and rejects duplicates even during split catalog readback', () => {
+  const candidate: SourceImportCandidate = {
+    sourceId: 'new', index: 0, name: 'New', category: 'novel', supported: true, bookSource: {},
+  };
+  assert.doesNotThrow(() => requireNewSource([candidate], catalog, sources));
+  assert.throws(() => requireNewSource([candidate, candidate], catalog, sources), /一个/);
+  assert.throws(() => requireNewSource([{ ...candidate, supported: false }], catalog, sources), /小说或漫画/);
+  assert.throws(() => requireNewSource([{ ...candidate, sourceId: 'a' }], catalog, []), /已存在/);
+  assert.throws(() => requireNewSource([{ ...candidate, sourceId: 'd' }], catalog, sources), /已存在/);
+});

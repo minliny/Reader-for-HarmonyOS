@@ -5,10 +5,11 @@ import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../.
 import { ReaderDirectoryDataPublication, sameReaderDirectoryData } from '../../../common/reading/ReaderDirectoryDataSnapshot';
 import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 import { readReaderScrollerOffsetY } from '../../../ui/layout/ReaderPageScrollHost';
-import { ReaderActionAccessibility, readerActionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
+import { ReaderActionAccessibility, readerActionTouchRegion, readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
+import { readerScaledBarHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { ReaderDelayedRowPress } from '../../../ui/foundation/ReaderPressMotion';
 import { ReaderDirectoryList } from '../../../ui/patterns/ReaderDirectoryList';
@@ -40,7 +41,8 @@ import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
-import { READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
+import { READER_FONT_NOTO_SANS_SC_UI_MEDIUM, READER_FONT_NOTO_SANS_SC_UI_REGULAR } from '../../../ui/foundation/ReaderFontFamilies';
+import { readerFontFamilyReady } from '../../../ui/foundation/ReaderFonts';
 import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
 import { readerFrostedSurfaceElevation, readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { defaultNavigationPreferences, readerCustomSurfacePaint } from '../../../ui/surfaces/ReaderSurfaceMaterial';
@@ -50,8 +52,16 @@ import { LengthMetrics } from '@kit.ArkUI';
 import { ReaderDirectoryChapterRow } from './ReaderDirectoryChapterRow';
 import { readerControlNearestBookmarkRow, type ReaderControlBookmarkPosition } from './ReaderControlListPositioning';
 
+type CatalogSlot = 'tools' | 'notice' | 'dock';
+
+interface CatalogSlotHeight {
+  key: string;
+  height: number;
+}
+
 @Component
 export struct ReaderCatalogContent {
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @StorageProp('readerAppScheme') private scheme: string = 'day';
   @StorageProp('readerNavigationAppearancePreferences')
   private navigationPreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
@@ -69,6 +79,11 @@ export struct ReaderCatalogContent {
   @Prop mangaSearch: boolean = false;
   @Prop manga: boolean = false;
   @Prop compact: boolean = false;
+  @Prop compactViewportHeight: number = 0;
+  @State private toolsHeight: CatalogSlotHeight = { key: '', height: 0 };
+  @State private noticeHeight: CatalogSlotHeight = { key: '', height: 0 };
+  @State private dockHeight: CatalogSlotHeight = { key: '', height: 0 };
+  @State private layoutEpoch: number = 0;
   @Prop showLocate: boolean = true;
   @Prop showTools: boolean = true;
   @Prop sourceId: string = '';
@@ -77,7 +92,7 @@ export struct ReaderCatalogContent {
   @Prop navigationRevision: number = 0;
   @Prop @Watch('onRowsChanged') currentChapterIndex: number = -1;
   @Prop rowHeight: number = 44;
-  @Prop @Watch('onRowsChanged') availableWidth: number = 0;
+  @Prop @Watch('resize') availableWidth: number = 0;
   @Prop interactionEnabled: boolean = true;
   @Prop downloadEnabled: boolean = false;
   @Prop bookmarkWriteEnabled: boolean = false;
@@ -135,7 +150,13 @@ export struct ReaderCatalogContent {
     this.changeTab();
   }
 
+  private resize(): void {
+    this.layoutEpoch++;
+    this.onRowsChanged();
+  }
+
   private changeTab(): void {
+    this.layoutEpoch++;
     this.layoutReady = false;
     this.positioned = false;
     this.pointerMoved = false;
@@ -324,7 +345,7 @@ export struct ReaderCatalogContent {
         },
       });
     } else {
-      ReaderDirectoryChapterRow({ entry, rowHeight: this.rowHeight, currentChapterIndex: this.currentChapterIndex,
+      ReaderDirectoryChapterRow({ entry, rowHeight: this.chapterRowHeight(), currentChapterIndex: this.currentChapterIndex,
         variant: this.compact ? 'control' : 'standalone', compactSheet: this.compact,
         chapterDownloadEnabled: this.downloadEnabled, bookmarkActionsEnabled: this.bookmarkWriteEnabled,
         chapterStartBookmarkCreationEnabled: this.bookmarkCreationEnabled,
@@ -346,10 +367,16 @@ export struct ReaderCatalogContent {
       } });
   }
 
+  // The flat list, navigation tree and row paint must use the same scroll stride.
+  private chapterRowHeight(): number {
+    return this.manga ? this.rowHeight : readerScaledBarHeight(this.rowHeight, 20, this.systemFontScale, 5);
+  }
+
   @Builder
   private flatChapters() {
-    ReaderDirectoryList({ entries: this.visible, scroller: this.chapters, rowHeight: this.rowHeight,
-      naturalRowHeight: this.manga, edgeEffectMode: EdgeEffect.Spring,
+    ReaderDirectoryList({ entries: this.visible, scroller: this.chapters, rowHeight: this.chapterRowHeight(),
+      // The empty state is a single natural-height ListItem, even for text chapters.
+      naturalRowHeight: this.manga || this.visible.length === 0, edgeEffectMode: EdgeEffect.Spring,
       onFirstLayout: (): void => { this.layoutReady = true; this.placeFlatList(); },
       onScrollOffset: (offset: number): void => this.onScrollOffset(offset),
       onUserScrollIntent: (): void => { this.pointerMoved = true; },
@@ -365,7 +392,7 @@ export struct ReaderCatalogContent {
         locateCurrentRevision: this.locateRevision, refreshRevision: this.navigationRevision,
         prepareLocalTxt: this.prepareLocalTxt, navigationPortFactory: this.navigationPortFactory,
         interactionEnabled: this.interactionEnabled, inputCurrent: (): boolean => this.current(),
-        scroller: this.chapters, rowHeight: this.rowHeight, compactSheet: this.compact,
+        scroller: this.chapters, rowHeight: this.chapterRowHeight(), compactSheet: this.compact,
         mangaDisplay: this.manga, mangaFullCatalog: this.manga && !this.compact, mangaCatalogDisplay: this.manga,
         directoryPublication: this.publication(), directoryEntriesRevision: this.directoryEntriesRevision,
         chapterInputCurrent: (entry: LocalReadingTocEntry): boolean => this.chapterCurrent(entry),
@@ -387,16 +414,19 @@ export struct ReaderCatalogContent {
   @Builder
   private bookmarkList() {
     if (this.bookmarkCount === 0 || this.bookmarkLoadFailed) {
-      ReaderPageState({ variant: 'readingBookmark', loading: this.bookmarkLoading && !this.bookmarkLoadFailed,
-        title: this.bookmarkLoadFailed ? '书签载入失败' : readerBookmarkEmptyCopy(this.query.length > 0).title,
-        message: this.bookmarkLoadFailed ? this.bookmarkLoadMessage : readerBookmarkEmptyCopy(this.query.length > 0).message,
-        actionLabel: this.bookmarkLoadFailed ? '重试' : readerBookmarkEmptyCopy(this.query.length > 0).action,
-        onAction: (): void => {
-          if (!this.current()) return;
-          if (this.bookmarkLoadFailed) this.onRetryBookmarks();
-          else if (this.query.length > 0) this.submit('');
-          else this.onReturnDirectory();
-        } });
+      Scroll() {
+        ReaderPageState({ variant: 'readingBookmark', loading: this.bookmarkLoading && !this.bookmarkLoadFailed,
+          title: this.bookmarkLoadFailed ? '书签载入失败' : readerBookmarkEmptyCopy(this.query.length > 0).title,
+          message: this.bookmarkLoadFailed ? this.bookmarkLoadMessage : readerBookmarkEmptyCopy(this.query.length > 0).message,
+          actionLabel: this.bookmarkLoadFailed ? '重试' : readerBookmarkEmptyCopy(this.query.length > 0).action,
+          onAction: (): void => {
+            if (!this.current() || this.tab !== 'bookmarks') return;
+            if (this.bookmarkLoadFailed) this.onRetryBookmarks();
+            else if (this.query.length > 0) this.submit('');
+            else this.onReturnDirectory();
+          } });
+      }.width('100%').height('100%').align(Alignment.TopStart).scrollBar(BarState.Auto)
+        .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST });
     } else {
       List({ space: 4, scroller: this.bookmarks }) {
         LazyForEach(this.bookmarkRows, (row: ReaderBookmarkRowModel): void => {
@@ -424,13 +454,14 @@ export struct ReaderCatalogContent {
   }
 
   private currentLocateLabel(): string {
-    const active = this.entries.find((entry: LocalReadingTocEntry): boolean => entry.index === this.currentChapterIndex);
+    const active = this.publication().entryAt(this.directoryEntriesRevision, this.currentChapterIndex);
     return active?.displayTitle ?? active?.title ?? '定位当前章节';
   }
 
   private currentLocateOrdinal(): string {
-    if (this.currentChapterIndex < 0 || this.entries.length === 0) return '';
-    return `${this.currentChapterIndex + 1}/${this.entries.length}`;
+    const count = this.publication().entriesAt(this.directoryEntriesRevision).length;
+    if (this.currentChapterIndex < 0 || count === 0) return '';
+    return `${this.currentChapterIndex + 1}/${count}`;
   }
 
   @Builder
@@ -490,6 +521,7 @@ export struct ReaderCatalogContent {
         }.flexShrink(0).alignItems(VerticalAlign.Center);
       }
     }.width('100%').padding({ bottom: 6 })
+      .onAreaChange(this.slotAreaHandler('tools'))
       .border({ width: { bottom: TOK_BORDER_W }, color: readerAppColor('TOK_LINE', this.scheme) })
       .alignItems(VerticalAlign.Center);
   }
@@ -503,21 +535,24 @@ export struct ReaderCatalogContent {
             symbol: readerUiSymbol('list'), iconSize: 14,
             iconColor: readerAppColor('TOK_PRIMARY_DARK', this.scheme),
           });
-          Text(`在读：${this.currentLocateLabel()}`)
-            .layoutWeight(1).constraintSize({ minWidth: 0 })
-            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(12.5).fontWeight(FontWeight.Medium).lineHeight('16fp')
-            .fontColor(readerAppColor('TOK_PRIMARY_DARK', this.scheme));
-          if (this.currentLocateOrdinal().length > 0) {
-            Text(this.currentLocateOrdinal())
-              .flexShrink(0).fontFeature('"tnum" 1')
-              .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(11).lineHeight('14fp')
-              .fontColor(readerAppColor('TOK_MUTED', this.scheme));
-          }
+          Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center }) {
+            Text(`在读：${this.currentLocateLabel()}`)
+              .flexGrow(1).width(this.systemFontScale >= 1.6 ? '100%' : 64)
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+              .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(12.5).fontWeight(FontWeight.Medium).lineHeight('16fp')
+              .fontColor(readerAppColor('TOK_PRIMARY_DARK', this.scheme));
+            if (this.currentLocateOrdinal().length > 0) {
+              Text(this.currentLocateOrdinal())
+                .fontFeature('"tnum" 1')
+                .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(11).lineHeight('14fp')
+                .fontColor(readerAppColor('TOK_MUTED', this.scheme));
+            }
+          }.layoutWeight(1);
         }.width('100%').padding({ left: 12, right: 12 }).alignItems(VerticalAlign.Center);
       }
-      .layoutWeight(1).height(40).borderRadius(20)
-      .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
+      .layoutWeight(1).constraintSize({ minHeight: this.systemFontScale >= 1.6 ? 44 : 40 }).padding(0).borderRadius(20)
+      .responseRegion(readerUnionTouchRegion('100%', this.systemFontScale >= 1.6 ? 44 : 40))
+      .accessibilityText(`定位在读章节，${this.currentLocateLabel()}，${this.currentLocateOrdinal()}`)
       .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_PRIMARY_SOFT', this.scheme), this.scheme, 20, 20, this.current()))
       .enabled(this.current())
       .onClick((): void => this.locate());
@@ -602,6 +637,7 @@ export struct ReaderCatalogContent {
       ? readerFrostedSurfaceElevation('floating', this.scheme)
       : readerSurfaceElevation('floating', this.scheme))
     .clip(false)
+    .onAreaChange(this.slotAreaHandler('dock'))
     .margin({ bottom: 6 });
   }
 
@@ -610,31 +646,87 @@ export struct ReaderCatalogContent {
     this.actionDock(false);
   }
 
+  private showsNotice(): boolean {
+    return this.tab === 'directory' && !this.catalogComplete && !this.navigationActive;
+  }
+
+  private showsLocateDock(): boolean {
+    return this.showLocate && this.tab === 'directory' &&
+      this.publication().entriesAt(this.directoryEntriesRevision).length > 0;
+  }
+
+  private showsBookmarkDock(): boolean {
+    return this.tab === 'bookmarks' && this.bookmarkCreationEnabled && this.bookmarkWriteEnabled;
+  }
+
+  private slotKey(slot: CatalogSlot): string {
+    if (!this.compact) return '';
+    const content: (string | number | boolean)[] = slot === 'tools'
+      ? [this.showTools, this.ascending, this.query, this.onOpenCacheManagement !== undefined] :
+      slot === 'notice' ? [this.showsNotice(), this.catalogBusy, this.catalogMessage] :
+        [this.showsLocateDock(), this.showsBookmarkDock(), this.ownerRevision, this.directoryEntriesRevision, this.currentChapterIndex];
+    return JSON.stringify([this.layoutEpoch, this.opening, this.sourceId, this.bookId, this.tab, this.availableWidth,
+      this.systemFontScale, readerFontFamilyReady(READER_FONT_NOTO_SANS_SC_UI_REGULAR),
+      readerFontFamilyReady(READER_FONT_NOTO_SANS_SC_UI_MEDIUM), slot, content]);
+  }
+
+  private slotHeight(slot: CatalogSlot, key: string = this.slotKey(slot)): number {
+    const value = slot === 'tools' ? this.toolsHeight : slot === 'notice' ? this.noticeHeight : this.dockHeight;
+    return value.key === key ? value.height : 0;
+  }
+
+  private slotAreaHandler(slot: CatalogSlot): (_old: Area, area: Area) => void {
+    const key = this.slotKey(slot);
+    return (_old: Area, area: Area): void => {
+      const height = Math.ceil(Number(area.height));
+      if (!this.active || !key || !Number.isFinite(height) || height <= 0 ||
+        height === this.slotHeight(slot, key) || key !== this.slotKey(slot)) return;
+      const value: CatalogSlotHeight = { key, height };
+      if (slot === 'tools') this.toolsHeight = value;
+      else if (slot === 'notice') this.noticeHeight = value;
+      else this.dockHeight = value;
+    };
+  }
+
+  private catalogHeight(): number | string {
+    if (!this.compact) return '100%';
+    // Reserve two rows even before the first area callbacks. Subsequent layouts
+    // use the actual tools, load notice and dock heights (including wrapped text).
+    const row = this.chapterRowHeight();
+    const tools = this.showTools ? (this.slotHeight('tools') || row + 6) + 6 : 0;
+    const notice = this.showsNotice() ? (this.slotHeight('notice') || row) + 6 : 0;
+    const dock = this.showsLocateDock() || this.showsBookmarkDock()
+      ? (this.slotHeight('dock') || readerScaledBarHeight(44, 30, this.systemFontScale, 0) + 12) + 12 : 0;
+    return Math.max(this.compactViewportHeight, tools + notice + dock + 2 * row);
+  }
+
   build() {
     Column({ space: 6 }) {
       if (this.showTools) this.catalogTools();
-      if (this.tab === 'directory' && !this.catalogComplete && !this.navigationActive) {
+      if (this.showsNotice()) {
         ReaderPageState({ loading: this.catalogBusy, variant: 'inline', padded: false,
           message: this.catalogMessage || (this.catalogBusy ? '正在加载完整目录' : '目录尚未加载完整'),
           actionLabel: this.catalogBusy ? '' : '加载完整目录',
-          onAction: (): void => { if (this.current()) this.onRequireCatalog(); } });
+          onAction: (): void => { if (this.current()) this.onRequireCatalog(); } })
+          .onAreaChange(this.slotAreaHandler('notice'));
       }
       Column() {
         if (this.tab === 'bookmarks') this.bookmarkList();
         else this.chapterList();
       }.width('100%').layoutWeight(1);
-      if (this.showLocate && this.tab === 'directory' && this.entries.length > 0) {
+      if (this.showsLocateDock()) {
         this.quickActionDock();
-      } else if (this.tab === 'bookmarks' && this.bookmarkCreationEnabled && this.bookmarkWriteEnabled) {
+      } else if (this.showsBookmarkDock()) {
         this.actionDock(true);
       }
-    }.width('100%').height('100%').padding({ left: 12, right: 12 })
+    }.width('100%').height(this.catalogHeight()).padding({ left: 12, right: 12 })
       .backgroundColor(readerAppColor(this.compact ? 'TOK_READ_SURFACE' : 'app.surface.transparent', this.scheme));
   }
 }
 
 @Component
 export struct ReaderBookmarkRow {
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @StorageProp('readerAppScheme') private scheme: string = 'day';
   @Prop @Watch('cancelPress') row: ReaderBookmarkRowModel = {
     bookmarkId: '', identityStatus: 'confirmed', chapterIndex: 0, chapterOffset: 0,
@@ -657,8 +749,8 @@ export struct ReaderBookmarkRow {
         .backgroundColor(readerAppColor('TOK_ACCENT', this.scheme))
         .accessibilityLevel('no');
       Column({ space: 5 }) {
-        Row({ space: 6 }) {
-          Text(this.row.chapterTitle).layoutWeight(1)
+        Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(6) } }) {
+          Text(this.row.chapterTitle).flexGrow(1).width(this.systemFontScale >= 1.6 ? '100%' : 64)
             .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontWeight(FontWeight.Medium)
             .fontSize(13.5).lineHeight('18fp')
             .fontColor(readerAppColor('TOK_READ_INK', this.scheme)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
@@ -675,7 +767,7 @@ export struct ReaderBookmarkRow {
               .fontColor(readerAppColor('TOK_READ_MUTED', this.scheme))
               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
           }
-        }.width('100%').alignItems(VerticalAlign.Center);
+        }.width('100%');
         if (this.row.excerpt.length > 0) {
           Text(this.row.excerpt).fontSize(12).lineHeight('17fp')
             .fontColor(readerAppColor('TOK_READ_MUTED', this.scheme))

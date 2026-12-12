@@ -1,3 +1,5 @@
+import { readerSearchControlHeight, readerSearchControlVisualHeight, readerSearchHistoryRowHeight }
+  from '../../../ui/foundation/ReaderSearchControlGeometry';
 import { indexedListRows, type IndexedListRow } from '../../../ui/foundation/ReaderKeyedListDiff';
 import inputMethod from '@ohos.inputMethod';
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
@@ -59,6 +61,7 @@ interface HeaderEvidence {
 
 @Component
 struct LibrarySearchSubmitButton {
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @StorageProp('readerAppScheme') private scheme: string = 'day';
   @ObjectLink presentation: LibrarySearchPresentation;
   @Prop mode: LibrarySearchMode = 'idle';
@@ -69,6 +72,10 @@ struct LibrarySearchSubmitButton {
   private isRunning(): boolean {
     this.presentation.publicationRevision;
     return this.mode === 'results' && this.presentation.host.presentation().running;
+  }
+
+  private submitRadius(): number {
+    return readerSearchControlVisualHeight(this.systemFontScale) / 2;
   }
 
   private enabledState(): boolean {
@@ -86,17 +93,17 @@ struct LibrarySearchSubmitButton {
           .fontColor(readerAppColor('TOK_ON_PRIMARY', this.scheme))
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
       }
-      .height(36)
+      .height(readerSearchControlVisualHeight(this.systemFontScale))
       .constraintSize({ minWidth: 56 })
-      .padding({ left: 14, right: 14 })
-      .borderRadius(18)
+      .padding({ left: this.systemFontScale >= 1.6 ? 8 : 14, right: this.systemFontScale >= 1.6 ? 8 : 14 })
+      .borderRadius(this.submitRadius())
       .alignItems(VerticalAlign.Center)
       .justifyContent(FlexAlign.Center)
       .opacity(this.enabledState() ? 1 : 0.45)
-      .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_PRIMARY_DARK', this.scheme), this.scheme, 18, 18, this.enabledState()))
+      .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_PRIMARY_DARK', this.scheme), this.scheme, this.submitRadius(), this.submitRadius(), this.enabledState()))
       .hitTestBehavior(HitTestMode.None);
     }
-    .height(44)
+    .height(readerSearchControlHeight(this.systemFontScale))
     .constraintSize({ minWidth: 56 })
     .padding(0)
     .backgroundColor(Color.Transparent)
@@ -112,6 +119,7 @@ struct LibrarySearchSubmitButton {
 
 @Component
 struct LibrarySearchHistoryBody {
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @StorageProp('readerAppScheme') private scheme: string = 'day';
   @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
   @ObjectLink @Watch('refreshHistory') presentation: LibrarySearchPresentation;
@@ -216,8 +224,7 @@ struct LibrarySearchHistoryBody {
                 .fontSize(12).lineHeight('16fp')
                 .fontColor(readerAppColor('TOK_MUTED', this.scheme));
             }.alignItems(VerticalAlign.Center);
-          }.height(32).padding({ left: 8, right: 4 }).borderRadius(16)
-            .responseRegion({ x: 0, y: -6, width: '100%', height: 44 })
+          }.constraintSize({ minHeight: 44 }).padding({ left: 8, right: 4 }).borderRadius(16)
             .backgroundColor(Color.Transparent)
             .accessibilityText('清空搜索历史')
             .onClick((): void => { if (this.eligible()) this.presentation.host.clearHistory(); });
@@ -241,10 +248,11 @@ struct LibrarySearchHistoryBody {
                         .fontSize(TYPE_SEARCH_HISTORY_KEYWORD.fontSizeFp)
                         .lineHeight(readerLineHeightFp(TYPE_SEARCH_HISTORY_KEYWORD.lineHeightFp, TYPE_SEARCH_HISTORY_KEYWORD.fontSizeFp))
                         .fontColor(readerAppColor('TOK_INK', this.scheme))
-                        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                        .maxLines(this.systemFontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis })
                         .layoutWeight(1);
-                    }.width('100%').height(44).alignItems(VerticalAlign.Center);
-                  }.layoutWeight(1).height(44).padding(0).backgroundColor(Color.Transparent)
+                    }.width('100%').constraintSize({ minHeight: 44 }).alignItems(VerticalAlign.Center);
+                  }.layoutWeight(1).constraintSize({ minHeight: Math.max(44, readerSearchHistoryRowHeight(this.systemFontScale)) })
+                    .padding(0).backgroundColor(Color.Transparent)
                     .id(`reader-search-history-item-${row.index}`)
                     .onClick((): void => this.onSubmitHistory(row.value));
 
@@ -255,13 +263,12 @@ struct LibrarySearchHistoryBody {
                       iconColor: readerAppColor('TOK_MUTED', this.scheme),
                       iconOpacity: 0.6,
                     });
-                  }.width(32).height(44).padding(0).borderRadius(16)
-                    .responseRegion({ x: -6, y: 0, width: 44, height: 44 })
+                  }.width(44).height(44).padding(0).borderRadius(16)
                     .backgroundColor(Color.Transparent)
                     .accessibilityText(`删除搜索历史 ${row.value}`)
                     .id(`reader-search-history-delete-${row.index}`)
                     .onClick((): void => { if (this.eligible()) void this.presentation.host.deleteHistory(row.value); });
-                }.width('100%').height(44).alignItems(VerticalAlign.Center);
+                }.width('100%').constraintSize({ minHeight: 44 }).alignItems(VerticalAlign.Center);
                 if (row.index < this.historyCount - 1) {
                   Column().width('100%').height(TOK_BORDER_W)
                     .backgroundColor(readerAppColor('TOK_LINE', this.scheme))
@@ -278,6 +285,7 @@ struct LibrarySearchHistoryBody {
 
 @Component
 export struct ReaderLibrarySearchSurface {
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @StorageProp('readerAppScheme') private scheme: string = 'day';
   @StorageProp('readerSystemScheme') private systemScheme: string = 'day';
   @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
@@ -590,23 +598,27 @@ export struct ReaderLibrarySearchSurface {
     });
   }
 
+  private searchBarHeight(): number {
+    return Math.max(56, readerSearchControlHeight(this.systemFontScale) + 12);
+  }
+
   @Builder
   private searchBar() {
     Row({ space: 8 }) {
       this.searchBarContent();
     }
     .width('100%')
-    .constraintSize({ minHeight: 56, maxWidth: this.nativeChrome() ? undefined : 580 })
+    .constraintSize({ minHeight: this.searchBarHeight(), maxWidth: this.nativeChrome() ? undefined : 580 })
     .padding({ left: this.nativeChrome() ? this.horizontal(true) : 8, right: this.nativeChrome() ? this.horizontal(false) : 8 })
     .alignItems(VerticalAlign.Center)
-    .attributeModifier(new ReaderClassicFloatingPillModifier(this.scheme, 28, !this.nativeChrome()))
+    .attributeModifier(new ReaderClassicFloatingPillModifier(this.scheme, this.searchBarHeight() / 2, !this.nativeChrome()))
     .hitTestBehavior(HitTestMode.Default)
     .onTouch((): void => {})
     .id('reader-bookshelf-search-bar')
     .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
       ? { role: this.nativeChrome() ? 'fixed-header' : 'floating-header', id: 'bookshelf-search-header',
         scope: this.nativeChrome() ? undefined : 'bookshelf',
-        expectedHeightVp: 56, expectedTopGapVp: this.nativeChrome() ? 0 : APP_FLOATING_HEADER_TOP_GAP } as LayoutInvariantTag : undefined);
+        expectedHeightVp: this.searchBarHeight(), expectedTopGapVp: this.nativeChrome() ? 0 : APP_FLOATING_HEADER_TOP_GAP } as LayoutInvariantTag : undefined);
   }
 
   @Builder

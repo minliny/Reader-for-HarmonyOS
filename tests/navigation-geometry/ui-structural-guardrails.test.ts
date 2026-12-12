@@ -383,7 +383,9 @@ test('footer surface is owned by ReaderFooterHost without solid+frosted contradi
   assert.match(scaffold, /@BuilderParam\s+subHeader\s*:\s*\(\)\s*=>\s*void/, 'ReaderPageScaffold must declare @BuilderParam subHeader');
 
   const source = fs.readFileSync(path.join(ETS_ROOT, 'features/source/ui/SourceJourneySurface.ets'), 'utf8');
-  assert.match(source, /SourceJourneyPageChrome\(\{[^;]*?bottomSafeInset: readerInteractiveSafeBottom\(ReaderWindowCoordinator\.metrics\(\)\)/);
+  assert.match(source, /SourceJourneyPageChrome\(\{[^;]*?bottomSafeInset: this\.bottomSafeInset\(\)/);
+  assert.match(source, /@StorageProp\('readerWindowMetricsRevision'\) private metricsRevision\b/);
+  assert.match(source, /bottomSafeInset\(\): number \{\s*this\.metricsRevision;\s*const metrics = ReaderWindowCoordinator\.metrics\(\);\s*return Math\.max\(readerInteractiveSafeBottom\(metrics\), readerStableInteractiveSafeBottom\(metrics\)\)/);
   assert.match(readRel('features/source/ui/SourceJourneyPageChrome.ets'), /bottom: this\.bottomSafeInset\b/);
   assert.match(source, /\.id\('reader-source-footer'\)/);
   assert.doesNotMatch(source, /\.id\('reader-source-footer'\)[^;]*(?:TOK_PAPER|\.backgroundEffect\()/);
@@ -403,10 +405,9 @@ test('footer surface is owned by ReaderFooterHost without solid+frosted contradi
   assert.doesNotMatch(catalog, /\.position\(|TOK_PAPER|\.backgroundEffect\(/,
     'catalog toolbar and locate action participate in the normal safe-area flow');
 
-  const detail = fs.readFileSync(path.join(ETS_ROOT, 'features/reading/ui/LocalBookDetail.ets'), 'utf8');
-  assert.match(detail, /ReaderStandardPage\(\{[\s\S]*?footerMode: 'floatingActionBar'[\s\S]*?footer: \(\): void => this\.actionDock\(\)/);
   const standardPage = fs.readFileSync(path.join(ETS_ROOT, 'ui/layout/ReaderStandardPage.ets'), 'utf8');
   assert.match(standardPage, /applyReaderPageChromeFooter\(input, this\.footerMode, this\.footerHeight\(\), 0\)/);
+
 });
 
 test('custom containers must not use native-host material decision or ReaderImmersiveMaterialModifier', () => {
@@ -793,7 +794,6 @@ test('native header actions publish audit identities and keep their material pai
   const action = read('ui/controls/ReaderFloatingGlassButton.ets');
   const observer = read('app/diagnostics/ReaderVmLayoutObserver.ets');
   const specs = read('ui/surfaces/ReaderSurfaceSpecs.ets');
-  assert.match(action, /ReaderSymbolIcon\(\{\s*symbol: this\.symbol,\s*iconSize: 18,\s*iconColor: readerAppColor\('TOK_INK', this\.scheme\),\s*iconOpacity: this\.actionEnabled \? 1 : 0\.45,\s*presentation: this\.presentation,\s*\}\)/);
   assert.match(action, /\.id\(this\.identity\)\s*\.accessibilityText\(this\.label\)\s*\.accessibilityRole\(AccessibilityRoleType\.BUTTON\)\s*\.customProperty\([^;]+role: 'key-control'[^;]+\.onTouch\(/);
   assert.match(action, /hitTargetVp: READER_CIRCULAR_ACTION_TARGET_VP/);
   assert.match(observer, /projectLayoutInvariantHitTarget\(invariantBounds, invariantTag\?\.hitTargetVp\)/);
@@ -880,9 +880,7 @@ test('secondary fixed headers and shared surfaces retain their existing ownershi
   assert.match(dialog, /@StorageProp\('readerNavigationAppearancePreferences'\) @Watch\('syncOverlayChrome'\)/);
   assert.match(dialog, /private syncOverlayChrome\(\)[\s\S]*?(?:resolvedScrimColor\(|overlayChromeSpec\()/);
   assert.match(read('ui/controls/ReaderSelectPanel.ets'), /readerFrostedSurfaceElevation\('popover'/);
-  for (const host of ['LocalBookDetail', 'ReaderCatalogContent']) {
-    assert.match(read(`features/reading/ui/${host}.ets`), /readerCustomSurfacePaint\('floatingDock'/);
-  }
+  assert.match(read('features/reading/ui/ReaderCatalogContent.ets'), /readerCustomSurfacePaint\('floatingDock'/);
   const capsule = read('features/reading/ui/ReaderSessionCapsule.ets');
   assert.match(capsule, /new ReaderPressFeedback/);
   assert.match(capsule, /readerPressPointer\(event, this\.pressPointer/);

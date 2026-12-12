@@ -10,6 +10,7 @@ type ReaderFormRowKind = 'standard' | 'compact' | 'danger';
 /** A row either owns one native action or lays out its child control. */
 @Component
 export struct ReaderFormRow {
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
   @State private pressed: boolean = false;
   private readonly delayedPress: ReaderDelayedRowPress = new ReaderDelayedRowPress((key: string): void => {
@@ -202,7 +203,7 @@ export struct ReaderFormRow {
       .fontFamily(TYPE_APP_ROW_LABEL.fontFamily).fontWeight(TYPE_APP_ROW_LABEL.fontWeight)
       .fontSize(TYPE_APP_ROW_LABEL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_APP_ROW_LABEL.lineHeightFp, TYPE_APP_ROW_LABEL.fontSizeFp)).halfLeading(true)
       .fontColor(readerAppColor(this.kind === 'danger' ? 'TOK_DANGER' : 'TOK_INK', this.appThemeScheme))
-      .maxLines(this.contentMinWidth > 0 && this.contentStacked ? undefined : 1)
+      .maxLines(this.systemFontScale >= 1.6 || (this.contentMinWidth > 0 && this.contentStacked) ? undefined : 1)
       .textOverflow({ overflow: this.contentMinWidth > 0 && this.contentStacked ? TextOverflow.Clip : TextOverflow.Ellipsis });
   }
 }

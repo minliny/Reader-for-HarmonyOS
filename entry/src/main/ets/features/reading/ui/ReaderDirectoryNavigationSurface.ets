@@ -490,6 +490,16 @@ export struct ReaderDirectoryNavigationSurface {
       onAction: (): void => { if (this.failed) this.retry(); else if (this.inputEnabled() && !this.pending) this.onClearSearch(); } });
   }
 
+  // Standalone states have a finite slot. States inside the native list or
+  // manga grid already scroll with their parent and keep their natural height.
+  @Builder
+  private stateViewport() {
+    Scroll() {
+      this.pageState();
+    }.width('100%').constraintSize({ maxHeight: '100%' }).align(Alignment.TopStart).scrollBar(BarState.Auto)
+      .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST });
+  }
+
   private resetTree(): void {
     if (this.view === undefined) return;
     this.captureViewportAnchor();
@@ -1278,9 +1288,9 @@ export struct ReaderDirectoryNavigationSurface {
     Stack({ alignContent: Alignment.BottomEnd }) {
       if (this.view !== undefined) {
         this.tree();
-        if (this.view.visibleTotal === 0 && !this.mangaDisplay && this.headerCount === 0 && this.tailHeight <= 0) this.pageState();
+        if (this.view.visibleTotal === 0 && !this.mangaDisplay && this.headerCount === 0 && this.tailHeight <= 0) this.stateViewport();
       } else if (this.showLoadStatus && !this.retained() && (this.pending || this.failed)) {
-        this.pageState();
+        this.stateViewport();
       } else if (this.fontReady) {
         this.fallbackBuilder();
       }

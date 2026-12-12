@@ -1,7 +1,6 @@
 import { FrameCallback } from '@kit.ArkUI';
 import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { ReaderMenuActionView } from '../../../ui/surfaces/ReaderActionMenuSurface';
-import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import { readerCanShareOriginal, type RetainedShareFile } from '../application/ReaderShareActions';
 import type { ReadingBookDetail } from '../../../common/reading/ReadingBookDetail';
 
@@ -62,18 +61,8 @@ export function detailBookIsAvailable(sourceId: string, inBookshelf: boolean): b
   return sourceId !== 'local' || inBookshelf;
 }
 
-export function detailReadingActionText(book: ReadingBookDetail, inBookshelf: boolean): string {
+export function detailReadingActionText(book: ReadingBookDetail, inBookshelf: boolean, currentChapterIndex: number): string {
   if (!detailBookIsAvailable(book.sourceId, inBookshelf)) return '请重新导入';
   if (book.contentKind === 'manga') return book.mangaPosition === undefined ? '开始阅读' : '继续阅读';
-  return inBookshelf ? '继续阅读' : '开始阅读';
-}
-
-export function detailChapterCountText(toc: LocalReadingTocEntry[], isManga: boolean): string {
-  const count = toc.filter((entry: LocalReadingTocEntry): boolean =>
-    isManga ? entry.navigable === true : entry.navigable !== false).length;
-  return `${count} ${isManga ? '话' : '章'}`;
-}
-
-export function detailChapterEmptyText(loadingMessage: string, readingEnabled: boolean, readingBlockedReason: string): string {
-  return loadingMessage.trim() || (!readingEnabled ? readingBlockedReason.trim() : '') || '暂无章节信息';
+  return currentChapterIndex >= 0 ? '继续阅读' : '开始阅读';
 }

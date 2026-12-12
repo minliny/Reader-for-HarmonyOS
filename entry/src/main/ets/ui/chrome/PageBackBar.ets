@@ -60,6 +60,7 @@ export struct PageBackBar {
   onLeadingAction: () => void = (): void => {};
   secondaryChrome: ReaderSecondaryChrome | undefined = undefined;
   @Prop @Watch('publishSecondaryHeader') secondaryTitleOpacity: number = 1;
+  @Prop @Watch('publishSecondaryHeader') secondaryOverDarkBackdrop: boolean = false;
   @Prop @Watch('publishSecondaryHeader') secondaryHeaderCovered: boolean = false;
   @Prop @Watch('publishSecondaryHeader') secondaryActions: ReaderSecondaryAction[] = [];
   private secondaryPublishPending: boolean = false;
@@ -129,7 +130,7 @@ export struct PageBackBar {
       if (!this.mounted) return;
       chrome.publish(this, {
         title: this.title, subtitle: this.subtitle, opacity: this.secondaryTitleOpacity,
-        covered: this.secondaryHeaderCovered,
+        covered: this.secondaryHeaderCovered, overDarkBackdrop: this.secondaryOverDarkBackdrop,
         leading: this.secondaryLeadingAction(), trailing: this.secondaryActions,
       });
     });

@@ -5,6 +5,7 @@ import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { NoCoverCover, noCoverGlyph } from '../../../ui/patterns/NoCoverCover';
 import type { DownloadBookView } from '../application/DownloadCore';
+import { SharedDownloadActionButton } from './SharedDownloadSheetContent';
 import type { SharedDownloadJob } from '../application/SharedDownloadCoordinator';
 
 @Component
@@ -49,6 +50,7 @@ export struct SharedDownloadBookCover {
 
 @Component
 export struct SharedDownloadBookRow {
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @StorageProp('readerAppScheme') private scheme: string = 'day';
   @Prop book: DownloadBookView;
   @Prop job: SharedDownloadJob | undefined = undefined;
@@ -118,7 +120,7 @@ export struct SharedDownloadBookRow {
         if ((this.book.book.author ?? '').length > 0) {
           Text(this.book.book.author ?? '')
             .fontSize(12.5).lineHeight('17fp')
-            .maxLines(1)
+            .maxLines(this.systemFontScale >= 1.6 ? 2 : 1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .fontColor(readerAppColor('app.text.secondary', this.scheme));
         }
@@ -139,24 +141,18 @@ export struct SharedDownloadBookRow {
         } else if (this.job?.status === 'failed') {
           Text(this.job?.error ?? '下载失败')
             .fontSize(12).lineHeight('16fp')
-            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            .maxLines(this.systemFontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis })
             .fontColor(readerAppColor('app.action.destructive', this.scheme));
         }
       }
       .layoutWeight(1)
       .alignItems(HorizontalAlign.Start);
       if (!this.selecting && this.book.book.sourceId !== 'local') {
-        Button(this.actionLabel(), { type: ButtonType.Normal })
-          .id('reader-download:book-menu:' + this.book.key)
-          .height(32).padding({ left: 14, right: 14 })
-          .borderRadius(999)
-          .responseRegion({ x: 0, y: -6, width: '100%', height: 44 })
-          .fontSize(12).fontWeight(FontWeight.Medium)
-          .fontColor(readerAppColor(this.job?.status === 'failed' ? 'app.action.destructive' :
-            this.job?.status === 'downloading' ? 'TOK_ON_PRIMARY' : 'TOK_PRIMARY_TEXT', this.scheme))
-          .backgroundColor(readerAppColor(this.job?.status === 'failed' ? 'app.action.destructiveSoft' :
-            this.job?.status === 'downloading' ? 'TOK_PRIMARY_DARK' : 'TOK_PRIMARY_SOFT', this.scheme))
-          .onClick((): void => { if (this.isCurrent()) this.onActions(); });
+        SharedDownloadActionButton({
+          label: this.actionLabel(), controlId: 'reader-download:book-menu:' + this.book.key,
+          emphasized: this.job?.status === 'downloading', destructive: this.job?.status === 'failed',
+          isCurrent: this.isCurrent, onAction: this.onActions,
+        });
       }
     }
     .id('reader-download:book-title:' + this.book.key)

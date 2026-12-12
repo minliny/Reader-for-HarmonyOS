@@ -7,7 +7,6 @@ import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { ReaderStandardPage } from '../../../ui/layout/ReaderStandardPage';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
-import { ReaderBottomActionDock } from '../../../ui/surfaces/ReaderBottomActionDock';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
@@ -51,6 +50,7 @@ interface DownloadDialogSize {
 
 @Component
 export struct SharedDownloadScene {
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @ObjectLink @Watch('capturePaint') presentation: SharedDownloadPresentation;
   @Prop @Watch('capturePaint') active: boolean = true;
   @Prop covered: boolean = false;
@@ -443,15 +443,16 @@ export struct SharedDownloadScene {
       }, (row: DownloadRow<DownloadBookView>): string => this.books.renderKey(row));
     } else {
       ListItem() {
-        Row({ space: 12 }) {
+        Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,
+          space: { main: LengthMetrics.vp(12), cross: LengthMetrics.vp(8) } }) {
           Column({ space: 4 }) {
             Text(this.detail()?.book.title ?? '').fontSize(17).lineHeight('22fp').fontWeight(FontWeight.Medium)
               .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
               .fontColor(readerAppColor('app.text.heading', this.scheme));
             Text(this.detailSavedSummary(this.detail())).fontSize(12.5).lineHeight('17fp')
-              .fontFeature('"tnum" 1').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+              .fontFeature('"tnum" 1')
               .fontColor(readerAppColor('app.text.secondary', this.scheme));
-          }.layoutWeight(1).alignItems(HorizontalAlign.Start);
+          }.width(this.systemFontScale >= 1.6 ? '100%' : undefined).flexGrow(1).alignItems(HorizontalAlign.Start);
           if (this.detail()?.book.sourceId !== 'local') {
             SharedDownloadActionButton({ label: '选择区间', controlId: 'reader-download:range',
               isCurrent: (): boolean => this.current(), onAction: (): void => {
@@ -578,14 +579,19 @@ export struct SharedDownloadScene {
   }
 
   @Builder
+  private selectAllButton() {
+    SharedDownloadActionButton({ label: this.allVisibleSelected() ? '取消全选' : '全选',
+      controlId: 'reader-download:select-all', selected: this.allVisibleSelected(),
+      actionEnabled: this.visibleSelectableBookKeys().length > 0,
+      isCurrent: (): boolean => this.current(), onAction: (): void => this.toggleSelectAllBooks() });
+  }
+
+  @Builder
   private headerTrailing() {
     if (this.view.detailKey.length === 0) {
       if (this.selecting) {
         Row({ space: 8 }) {
-          SharedDownloadActionButton({ label: this.allVisibleSelected() ? '取消全选' : '全选',
-            controlId: 'reader-download:select-all', selected: this.allVisibleSelected(),
-            actionEnabled: this.visibleSelectableBookKeys().length > 0,
-            isCurrent: (): boolean => this.current(), onAction: (): void => this.toggleSelectAllBooks() });
+          if (this.systemFontScale < 1.6) { this.selectAllButton(); }
           SharedDownloadActionButton({ label: '取消', controlId: 'reader-download:manage-cancel',
             isCurrent: (): boolean => this.current(), onAction: (): void => {
               this.resetSelectionState();
@@ -611,56 +617,50 @@ export struct SharedDownloadScene {
       return [{ label: '管理', id: 'reader-download:manage', enabled: this.current(),
         onAction: (): void => this.startSelection() }];
     }
+    const cancel: ReaderSecondaryAction = {
+      label: '取消', id: 'reader-download:manage-cancel', enabled: this.current(),
+      onAction: (): void => { if (this.current() && this.selecting) this.resetSelectionState(); },
+    };
+    if (this.systemFontScale >= 1.6) return [cancel];
     return [
       {
         label: this.allVisibleSelected() ? '取消全选' : '全选', id: 'reader-download:select-all',
         enabled: this.current() && this.visibleSelectableBookKeys().length > 0,
         onAction: (): void => { if (this.selecting) this.toggleSelectAllBooks(); },
       },
-      {
-        label: '取消', id: 'reader-download:manage-cancel', enabled: this.current(),
-        onAction: (): void => { if (this.current() && this.selecting) this.resetSelectionState(); },
-      },
+      cancel,
     ];
   }
 
   @Builder
   private selectionDockContent() {
-    Row({ space: 10 }) {
+    Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,
+      space: { main: LengthMetrics.vp(10), cross: LengthMetrics.vp(6) } }) {
       Text(`已选 ${this.selectedBooks.length} 项`).fontSize(13.5).lineHeight('18fp').fontWeight(FontWeight.Medium)
-        .fontFeature('"tnum" 1').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-        .fontColor(readerAppColor('app.text.heading', this.scheme)).layoutWeight(1);
+        .fontFeature('"tnum" 1').fontColor(readerAppColor('app.text.heading', this.scheme)).flexGrow(1);
+      if (this.systemFontScale >= 1.6) { this.selectAllButton(); }
       if (this.actionCapabilities().canPause) {
         SharedDownloadActionButton({ label: '暂停', controlId: 'reader-download:dock-pause',
           isCurrent: (): boolean => this.current(), onAction: (): void => this.perform('pause') });
       } else if (this.actionCapabilities().canResume || this.actionCapabilities().canDownload) {
-        SharedDownloadActionButton({ label: '继续', controlId: 'reader-download:dock-resume', selected: true,
+        SharedDownloadActionButton({ label: '继续', controlId: 'reader-download:dock-resume', emphasized: true,
           isCurrent: (): boolean => this.current(),
           onAction: (): void => this.perform(this.actionCapabilities().canResume ? 'resume' : 'download') });
       }
       SharedDownloadActionButton({ label: '操作', controlId: 'reader-download:manage',
-        selected: this.selectedBooks.length > 0, actionEnabled: this.selectedBooks.length > 0,
+        emphasized: this.selectedBooks.length > 0, actionEnabled: this.selectedBooks.length > 0,
         isCurrent: (): boolean => this.current(), onAction: (): void => {
           if (this.selectedBooks.length > 0) {
             this.targetBook = ''; this.selected = []; this.sheet = 'actions';
           }
         } });
-    }.width('100%').constraintSize({ maxWidth: 420 }).alignItems(VerticalAlign.Center);
+    }.width('100%').constraintSize({ maxWidth: 420 }).padding({ left: 16, right: 16 });
   }
 
   @Builder
   private pageFooter() {
     if (this.view.detailKey.length === 0 && this.selecting) {
-      ReaderBottomActionDock({
-        scheme: this.scheme,
-        mode: 'floatingActionBar',
-        paddingTop: 12,
-        paddingBottom: 12,
-        paddingLeft: 16,
-        paddingRight: 16,
-        dockElevated: true,
-        content: (): void => { this.selectionDockContent(); },
-      });
+      this.selectionDockContent();
     }
   }
 
@@ -680,7 +680,7 @@ export struct SharedDownloadScene {
       secondaryChrome: this.secondaryChrome, secondaryActions: this.headerActions(),
       secondaryHeaderCovered: this.covered || this.sheet.length > 0,
       backFocusId: 'reader-download:page-back', showBack: !this.embeddedWide || this.view.detailKey.length > 0,
-      floating: true, centered: true, trailingWidthVp: this.selecting ? 156 : 64,
+      floating: true, centered: true, trailingWidthVp: this.selecting && this.systemFontScale < 1.6 ? 156 : 64,
       onBack: (): void => { if (this.current() && !this.consumeBack()) this.onBack(); },
       trailing: (): void => { this.headerTrailing(); },
     });
@@ -701,7 +701,7 @@ export struct SharedDownloadScene {
         onNativeListUserScroll: (): void => { this.scrollRestoreRequest += 1; },
         editingHost: this.editingHost,
         floatingHeader: true, embeddedWide: this.embeddedWide, headerTopSafeInset: this.headerTopSafeInset,
-        footerMode: 'floating',
+        footerMode: this.view.detailKey.length === 0 && this.selecting ? 'floatingActionBar' : 'floating',
         nativeListItems: (): void => { this.listItems(); },
         boundedOverlayVisible: this.recovery.visible,
         boundedOverlayContent: (): void => { this.recoveryOverlay(); },

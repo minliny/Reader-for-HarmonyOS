@@ -1,0 +1,62 @@
+import type { ShelfBook } from '@reader/foundation-contracts';
+import { MangaBookPresentation } from '../../../common/MangaBookPresentation';
+
+interface BookIdentity {
+  sourceId: string;
+  bookId: string;
+}
+
+export function bookIdentity(book: BookIdentity): string {
+  return JSON.stringify([book.sourceId, book.bookId]);
+}
+
+// A retained cell may still hold an earlier projection. Resolve action payloads
+// against the current shelf instead of comparing long descriptions on every diff.
+export function currentShelfBook(books: readonly ShelfBook[], member: ShelfBook): ShelfBook | undefined {
+  return books.find((book: ShelfBook): boolean => book.sourceId === member.sourceId && book.bookId === member.bookId);
+}
+
+export interface ShelfRowBucket {
+  id: string;
+  books: ShelfBook[];
+  columns: number;
+  isFirst: boolean;
+  isLast: boolean;
+  signature: string;
+}
+
+export function shelfColumns(cover: boolean, expanded: boolean, fontScale: number): number {
+  if (!cover) return expanded ? 2 : 1;
+  if (fontScale >= 1.6) return expanded ? 3 : 2;
+  return expanded ? 4 : 3;
+}
+
+export function shelfBucketId(row: ShelfRowBucket): string { return row.id; }
+
+export function shelfBucketChanged(previous: ShelfRowBucket, next: ShelfRowBucket): boolean {
+  return previous.signature !== next.signature;
+}
+
+// Anchor a row on its leading book, including a partially filled last row. Other
+// members, their order and first/last card decoration only affect rendering.
+export function buildShelfBuckets(books: readonly ShelfBook[], columns: number, navigation: number,
+  coverWidth: number, coverFailures: readonly string[]): ShelfRowBucket[] {
+  const buckets: ShelfRowBucket[] = [];
+  if (!Number.isInteger(columns) || columns < 1) return buckets;
+  const failures = new Set<string>(coverFailures);
+  for (let i = 0; i < books.length; i += columns) {
+    const slice = books.slice(i, i + columns);
+    const isFirst = columns === 1 && i === 0;
+    const isLast = columns === 1 && i + columns >= books.length;
+    const content = slice.map((book: ShelfBook): string => JSON.stringify([
+      book.sourceId, book.bookId, book.title, book.author, book.kind, book.coverUrl, failures.has(book.coverUrl ?? ''),
+      book.contentKind, book.group, book.readProgress, book.readingPosition, book.currentChapterTitle, book.chapterCount,
+      book.unreadCount, book.lastChapter, book.contentKind === 'manga' ? MangaBookPresentation.outcome(book.sourceId, book.bookId) : '',
+    ]));
+    buckets.push({
+      id: bookIdentity(slice[0]), books: slice, columns, isFirst, isLast,
+      signature: JSON.stringify([columns, navigation, coverWidth, isFirst, isLast]) + content.join(''),
+    });
+  }
+  return buckets;
+}

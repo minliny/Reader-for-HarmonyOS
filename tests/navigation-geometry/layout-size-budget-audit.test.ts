@@ -310,6 +310,51 @@ test('auditor handles readerControlQuick home vs quick secondary vs full panel a
   assert.equal(fullAudit.coverage, 'structural-only');
 });
 
+function detailDirectory({ progress = true, height = progress ? 78 : 67, inset = 29, latestHeight = 44, latestInset = 17 } = {}) {
+  return node('Column', 'reader-detail-directory-summary', [16, 240, 349.7, 555], [
+    node('Button', 'reader-detail-preview-reading', [inset, 300, 365.7 - inset, 300 + height], [
+      node('Column', '', [inset + 1, 301, 364.7 - inset, 299 + height], [
+        node('Row', '', [42, 312, 323.7, 328]),
+        node('Row', '', [42, 335, 323.7, 355]),
+        ...(progress ? [node('Progress', 'reader-detail-reading-progress', [42, 362, 323.7, 366])] : []),
+      ]),
+    ]),
+    node('Button', 'reader-detail-preview-latest:12', [latestInset, 427, 365.7 - latestInset, 427 + latestHeight]),
+  ]);
+}
+
+test('book detail audits the source touch target and its compact painted row independently', () => {
+  const source = (width, height, pillHeight) => auditDumpLayout(node('Stack', 'root', [0, 0, 365.7, 809.1], [
+    node('Button', 'reader-source-trigger:["src","book","detail-source"]', [273, 120, 273 + width, 120 + height],
+      pillHeight ? [node('Row', 'reader-detail-source-pill', [273, 127, 273 + width, 127 + pillHeight])] : []),
+  ]));
+  const valid = source(63, 44, 30);
+  assert.equal(valid.status, 'PASS');
+  assert.equal(valid.matchedRuleCount, 2);
+  for (const report of [source(63, 32, 30), source(38, 44, 30), source(63, 56, 30)]) {
+    assert.deepEqual(report.violations.map(v => v.ruleId), ['bookDetail.inlineSourceTarget']);
+  }
+  for (const h of [0, 26, 40]) {
+    assert.deepEqual(source(63, 44, h).violations.map(v => v.ruleId), ['bookDetail.inlineSourceButton']);
+  }
+});
+
+test('book detail distinguishes the inset reading card with and without progress from latest chapter rows', () => {
+  const audit = options => auditDumpLayout(node('Stack', 'root', [0, 0, 365.7, 809.1], [detailDirectory(options)]));
+  for (const progress of [true, false]) {
+    const result = audit({ progress });
+    assert.equal(result.status, 'PASS');
+    assert.ok(result.checks.some(c => c.id === 'bookDetail.readingCard' && c.actual.endsWith('(1)')));
+    assert.ok(result.checks.some(c => c.id === 'bookDetail.chapterPreviewRows' && c.actual.endsWith('(1)')));
+  }
+  for (const options of [{ height: 44 }, { height: 67 }, { progress: false, height: 78 }, { inset: 16 }, { inset: 36 }]) {
+    assert.deepEqual(audit(options).violations.map(v => v.ruleId), ['bookDetail.readingCard']);
+  }
+  for (const options of [{ latestHeight: 40 }, { latestHeight: 78 }, { latestInset: 29 }]) {
+    assert.deepEqual(audit(options).violations.map(v => v.ruleId), ['bookDetail.chapterPreviewRows']);
+  }
+});
+
 test('auditor excludes retained HitTestMode.None scenes and prioritizes active reading stage', () => {
   const retainedCommon = (children) => ({
     attributes: { type: '__Common__', id: '', text: '', hitTestBehavior: 'HitTestMode.None', bounds: '[0,0][1280,2832]' },
@@ -319,7 +364,7 @@ test('auditor excludes retained HitTestMode.None scenes and prioritizes active r
   const readingWithRetainedDetail = node('Stack', 'root', [0, 0, 365.7, 809.1], [
     retainedCommon([
       node('Button', 'reader-detail-primary-action', [188, 723.1, 238, 767.1]),
-      node('Button', 'reader-detail-preview-0', [0, 389.7, 291.1, 433.7]),
+      node('Button', 'reader-detail-preview-latest:12', [0, 389.7, 291.1, 433.7]),
     ]),
     node('Stack', 'reader-reading-stage', [0, 0, 365.7, 809.1], []),
   ]);
@@ -347,7 +392,7 @@ test('auditor excludes retained HitTestMode.None scenes and prioritizes active r
       children: [node('Stack', 'reader-control-quick-content-surface', [0, 480, 300, 680])],
     },
     node('Button', 'reader-detail-primary-action', [188, 723.1, 238, 767.1]),
-    node('Button', 'reader-detail-preview-0', [16, 389.7, 349.7, 433.7]),
+    detailDirectory(),
   ]);
   const detailAudit = auditDumpLayout(detailWithRetainedShelf, { source: 'detail-retained-shelf.json' });
   assert.equal(detailAudit.screen, 'bookDetail');

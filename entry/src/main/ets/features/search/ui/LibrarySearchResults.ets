@@ -63,6 +63,7 @@ interface SearchTagChipParams {
 
 @Component
 struct LibrarySearchResultCard {
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @StorageProp('readerAppScheme') private scheme: string = 'day';
   @Prop item: PaintedResult;
   @Prop interactive: boolean = true;
@@ -104,9 +105,10 @@ struct LibrarySearchResultCard {
         { width: 0.7, color: readerAppColor('TOK_LINE_STRONG', this.scheme) } : undefined);
 
       Column({ space: 4 }) {
-        Row({ space: 6 }) {
+        Flex({ direction: this.systemFontScale >= 1.6 ? FlexDirection.Column : FlexDirection.Row,
+          alignItems: ItemAlign.Start, space: { main: LengthMetrics.vp(6) } }) {
           Text(this.item.row.book.title)
-            .layoutWeight(1)
+            .flexGrow(this.systemFontScale >= 1.6 ? 0 : 1).flexShrink(1)
             .fontFamily(TYPE_SEARCH_RESULT_TITLE.fontFamily)
             .fontWeight(FontWeight.Bold)
             .fontSize(TYPE_SEARCH_RESULT_TITLE.fontSizeFp)
@@ -123,7 +125,7 @@ struct LibrarySearchResultCard {
               .backgroundColor(readerAppColor('TOK_PRIMARY_SOFT', this.scheme))
               .borderRadius(6).padding({ left: 6, right: 6, top: 2, bottom: 2 });
           }
-        }.width('100%').alignItems(VerticalAlign.Top);
+        }.width('100%');
 
         if (this.item.row.book.author.length > 0) {
           Text(this.item.row.book.author)
@@ -175,6 +177,7 @@ struct LibrarySearchResultCard {
 
 @Component
 export struct LibrarySearchResults {
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @StorageProp('readerAppScheme') private scheme: string = 'day';
   @StorageProp('readerNavigationAppearancePreferences') private appearance: ReaderNavigationPreferences = defaultNavigationPreferences();
   @ObjectLink presentation: LibrarySearchPresentation;
@@ -465,21 +468,21 @@ export struct LibrarySearchResults {
               .fontFamily(TYPE_SEARCH_RESULT_TAG.fontFamily)
               .fontSize(12).lineHeight('16fp')
               .fontColor(readerAppColor('TOK_MUTED', this.scheme))
-              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+              .layoutWeight(1).maxLines(this.systemFontScale >= 1.6 ? 2 : 1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis });
             ReaderSymbolIcon({
               symbol: readerUiSymbol('chevronRight'),
               iconSize: 10,
               iconColor: readerAppColor('TOK_MUTED', this.scheme),
             });
-          }.alignItems(VerticalAlign.Center);
+          }.width('100%').alignItems(VerticalAlign.Center);
         }
         .layoutWeight(1)
-        .height(34)
+        .constraintSize({ minHeight: 44 })
         .padding(0)
         .backgroundColor(Color.Transparent)
-        .responseRegion({ x: 0, y: -5, width: '100%', height: 44 })
         .id('reader-search-task')
-        .accessibilityText('查看搜索任务详情')
+        .accessibilityText(`查看搜索任务详情，已搜索 ${this.view.scanned} / ${this.view.total} 个书源，找到 ${this.count} 本`)
         .onClick((): void => { if (this.accepting()) this.panel = this.panel === 'tasks' ? 'none' : 'tasks'; });
 
         Button({ type: ButtonType.Circle, stateEffect: false }) {

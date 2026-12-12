@@ -70,6 +70,7 @@ const BOOKSHELF_VIEW_OPTIONS: ReaderVisualChoiceOption[] = [
 
 @Component
 struct BookshelfMultiSelectRow {
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @Prop book: ShelfBook;
   @Prop isSelected: boolean = false;
   @Prop progress: string = '';
@@ -133,21 +134,21 @@ struct BookshelfMultiSelectRow {
           .fontSize(TYPE_SHELF_LIST_TITLE.fontSizeFp)
           .lineHeight(readerLineHeightFp(TYPE_SHELF_LIST_TITLE.lineHeightFp, TYPE_SHELF_LIST_TITLE.fontSizeFp))
           .fontColor(readerAppColor('TOK_INK', this.scheme))
-          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+          .maxLines(this.systemFontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis });
         Text(this.book.author.trim().length > 0 ? this.book.author : '未知作者')
           .width('100%')
           .fontFamily(TYPE_SHELF_LIST_AUTHOR.fontFamily).fontWeight(FontWeight.Regular)
           .fontSize(TYPE_SHELF_LIST_AUTHOR.fontSizeFp)
           .lineHeight(readerLineHeightFp(TYPE_SHELF_LIST_AUTHOR.lineHeightFp, TYPE_SHELF_LIST_AUTHOR.fontSizeFp))
           .fontColor(readerAppColor('TOK_MUTED', this.scheme))
-          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+          .maxLines(this.systemFontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis });
         Text(this.progress)
           .width('100%')
           .fontFamily(TYPE_SHELF_LIST_STATUS.fontFamily).fontWeight(FontWeight.Medium)
           .fontSize(TYPE_SHELF_LIST_STATUS.fontSizeFp)
           .lineHeight(readerLineHeightFp(TYPE_SHELF_LIST_STATUS.lineHeightFp, TYPE_SHELF_LIST_STATUS.fontSizeFp))
           .fontColor(readerAppColor('TOK_PRIMARY_DARK', this.scheme))
-          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+          .maxLines(this.systemFontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis });
       }.alignItems(HorizontalAlign.Start).layoutWeight(1);
     }.width('100%').padding(12).borderRadius(14)
       .border({
@@ -332,6 +333,7 @@ export struct BookshelfMultiSelectPage {
 
 @Component
 export struct BookshelfManagementSurface {
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @ObjectLink @Watch('syncManagementRows') presentation: BookshelfManagementPresentation;
   @Prop headerTopSafeInset: number = 0;
   secondaryChrome: ReaderSecondaryChrome | undefined = undefined;
@@ -499,15 +501,16 @@ export struct BookshelfManagementSurface {
             List({ space: TOK_SPACE_SM }) {
               LazyForEach(this.groups, (group: BookGroup): void => {
                 ListItem() {
-                  Row({ space: TOK_SPACE_XS }) {
+                  Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,
+                    space: { main: LengthMetrics.vp(TOK_SPACE_XS), cross: LengthMetrics.vp(TOK_SPACE_XS) } }) {
                     Text(group.groupName)
-                      .layoutWeight(1)
+                      .width(this.systemFontScale >= 1.6 ? '100%' : undefined).flexGrow(1)
                       .fontFamily(TYPE_SHELF_MANAGEMENT_GROUP_TITLE.fontFamily)
                       .fontWeight(FontWeight.Medium)
                       .fontSize(TYPE_SHELF_MANAGEMENT_GROUP_TITLE.fontSizeFp)
                       .lineHeight(readerLineHeightFp(TYPE_SHELF_MANAGEMENT_GROUP_TITLE.lineHeightFp, TYPE_SHELF_MANAGEMENT_GROUP_TITLE.fontSizeFp))
                       .fontColor(readerAppColor('TOK_INK', this.scheme))
-                      .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+                      .maxLines(this.systemFontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis });
                     BookshelfManagementActionButton({
                       label: '编辑',
                       scheme: this.scheme,
@@ -526,8 +529,7 @@ export struct BookshelfManagementSurface {
                         this.confirmDeleteGroup(identity, group);
                       } });
                   }.width('100%').constraintSize({ minHeight: 52 }).padding({ top: 6, bottom: 6 })
-                    .border({ width: { top: TOK_BORDER_W }, color: readerAppColor('TOK_LINE', this.scheme) })
-                    .alignItems(VerticalAlign.Center);
+                    .border({ width: { top: TOK_BORDER_W }, color: readerAppColor('TOK_LINE', this.scheme) });
                 }
               }, (group: BookGroup): string => this.groups.renderKey(group));
             }.width('100%').constraintSize({ maxHeight: MANAGEMENT_LIST_MAX_HEIGHT_VP })
@@ -543,7 +545,8 @@ export struct BookshelfManagementSurface {
             List({ space: TOK_SPACE_SM }) {
               LazyForEach(this.books, (book: ShelfBook): void => {
                 ListItem() {
-                  Row({ space: TOK_SPACE_SM }) {
+                  Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,
+                    space: { main: LengthMetrics.vp(TOK_SPACE_SM), cross: LengthMetrics.vp(TOK_SPACE_SM) } }) {
                     Column({ space: 2 }) {
                       Text(book.title)
                         .fontFamily(TYPE_SHELF_MANAGEMENT_BOOK_TITLE.fontFamily)
@@ -551,14 +554,14 @@ export struct BookshelfManagementSurface {
                         .fontSize(TYPE_SHELF_MANAGEMENT_BOOK_TITLE.fontSizeFp)
                         .lineHeight(readerLineHeightFp(TYPE_SHELF_MANAGEMENT_BOOK_TITLE.lineHeightFp, TYPE_SHELF_MANAGEMENT_BOOK_TITLE.fontSizeFp))
                         .fontColor(readerAppColor('TOK_INK', this.scheme))
-                        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+                        .maxLines(this.systemFontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis });
                       Text(`${book.author} · ${book.group ?? '未分组'}`)
                         .fontFamily(TYPE_SHELF_MANAGEMENT_META.fontFamily)
                         .fontSize(TYPE_SHELF_MANAGEMENT_META.fontSizeFp)
                         .lineHeight(readerLineHeightFp(TYPE_SHELF_MANAGEMENT_META.lineHeightFp, TYPE_SHELF_MANAGEMENT_META.fontSizeFp))
                         .fontColor(readerAppColor('TOK_MUTED', this.scheme))
-                        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-                    }.layoutWeight(1).alignItems(HorizontalAlign.Start);
+                        .maxLines(this.systemFontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis });
+                    }.width(this.systemFontScale >= 1.6 ? '100%' : undefined).flexGrow(1).alignItems(HorizontalAlign.Start);
                     ReaderButton({
                       scheme: this.scheme, visualSize: 'small',
                       variant: this.target !== undefined && selectionKey(this.target) === selectionKey(book) ? 'primary' : 'tonal',
@@ -569,8 +572,7 @@ export struct BookshelfManagementSurface {
                       },
                     });
                   }.width('100%').padding({ top: 8, bottom: 8 })
-                    .border({ width: { top: TOK_BORDER_W }, color: readerAppColor('TOK_LINE', this.scheme) })
-                    .alignItems(VerticalAlign.Center);
+                    .border({ width: { top: TOK_BORDER_W }, color: readerAppColor('TOK_LINE', this.scheme) });
                 }
               }, (book: ShelfBook): string => this.books.renderKey(book));
             }.width('100%').constraintSize({ maxHeight: MANAGEMENT_LIST_MAX_HEIGHT_VP })
@@ -613,7 +615,7 @@ export struct BookshelfManagementSurface {
                       .fontSize(TYPE_SHELF_MANAGEMENT_META.fontSizeFp)
                       .lineHeight(readerLineHeightFp(TYPE_SHELF_MANAGEMENT_META.lineHeightFp, TYPE_SHELF_MANAGEMENT_META.fontSizeFp))
                       .fontColor(readerAppColor('TOK_MUTED', this.scheme))
-                      .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+                      .maxLines(this.systemFontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis });
                   }.width('100%').padding({ top: 6, bottom: 6 }).alignItems(HorizontalAlign.Start)
                     .border({ width: { top: TOK_BORDER_W }, color: readerAppColor('TOK_LINE', this.scheme) });
                 }

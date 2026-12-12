@@ -7,6 +7,7 @@ import { errorMessageOf } from '../../../common/ErrorMessage';
 import { registerLibraryActivationCacheReset } from '../../../common/ReaderLibraryActivationRegistry';
 import { SourceLoginSession, type SourceLoginFormState } from '../../../common/SourceLoginSession';
 import type { SourceLoginSubmission } from '../../../common/SourceLoginContracts';
+import { requireNewSource, sourceDeleteVersionCurrent, type SourceDeleteRequest } from './SourceCatalogPolicy';
 import { SourceGateway, type BookSource, type SourceCheckOutcome, type SourceGroupCatalogData, type SourceGroupMutateParams,
   type SourceGroupedImportOutcome, type SourceGroupedImportPlan, type SourceImportCandidate, type SourceImportGroupStrategy,
   type SourceImportGroupTarget, type SourceImportSummary } from './SourceGateway';
@@ -20,6 +21,8 @@ export interface SourceManagementSnapshot {
   readonly original?: RulesMutationSnapshot;
   readonly statusKind: SourceManagementStatusKind;
   readonly statusMessage: string;
+  /** A recovery warning belongs to the original notice, not the list's error slot. */
+  readonly recoveryWarning?: boolean;
   readonly revision: number;
 }
 
@@ -60,6 +63,13 @@ interface SourceLease {
   identity: string;
   active: () => boolean;
   emit: (snapshot: SourceManagementSnapshot) => void;
+}
+
+interface SourceRecoveryIntent {
+  operationId: string;
+  generation: number;
+  retry: boolean;
+  visible: () => boolean;
 }
 
 interface PendingGroupedImport {
@@ -160,7 +170,7 @@ export class SourceOrchestrator {
     emit(this.snapshot);
     void this.reload(identity);
     void this.refreshCatalog(identity, true, attachRevision);
-    void this.writes.enqueue((): Promise<void> => this.runLoadOriginal(identity, false, false, attachRevision));
+    void this.writes.enqueue((): Promise<void> => this.runLoadOriginal(lease, attachRevision));
   }
 
   detach(identity: string): void {
@@ -243,9 +253,13 @@ export class SourceOrchestrator {
     });
   }
 
-  async deleteSources(identity: string, sourceIds: string[]): Promise<void> {
+  async deleteSources(identity: string, request: SourceDeleteRequest): Promise<void> {
+    const lease = this.lease;
     await this.mutate(identity, async (current: () => boolean): Promise<string> => {
-      const result = await this.gateway.deleteSources(Array.from(new Set(sourceIds)), current);
+      const valid = (): boolean => this.lease === lease && current() &&
+        sourceDeleteVersionCurrent(request, this.snapshot.revision, this.snapshot.catalog);
+      if (!valid()) throw new Error('书源或分组已变化，请重新选择');
+      const result = await this.gateway.deleteSources(Array.from(new Set(request.ids)), valid);
       return `已删除 ${result.deletedCount} 个书源` +
         (result.cookieCleanupFailures > 0 ? `，${result.cookieCleanupFailures} 个登录会话待清理` : '');
     }, true);
@@ -269,9 +283,13 @@ export class SourceOrchestrator {
     } catch (error) { if (current()) this.publishUserStatus('error', errorMessageOf(error)); }
   }
 
-  sourceDocument(text: string): SourceImportCandidate[] {
+  sourceDocument(text: string, creating: boolean = false): SourceImportCandidate[] {
     const result = this.gateway.prepareGroupedSourceDocument(text);
     if (result.items.length === 0) throw new Error(result.failures[0]?.message ?? '文档中没有书源');
+    if (creating) {
+      if (result.failures.length > 0) throw new Error(result.failures[0].message);
+      this.checkNewSource(result.items);
+    }
     return result.items;
   }
 
@@ -290,9 +308,15 @@ export class SourceOrchestrator {
       this.gateway.importBookSourceDocument(text, current), true);
   }
 
+  private checkNewSource(items: SourceImportCandidate[]): void {
+    if (this.snapshot.catalog === undefined) throw new Error('请先读取分组目录');
+    requireNewSource(items, this.snapshot.catalog, this.snapshot.sources);
+  }
+
   async saveImport(identity: string, items: SourceImportCandidate[], revision: number, strategy: SourceImportGroupStrategy,
-    target?: SourceImportGroupTarget): Promise<SourceGroupedImportOutcome | undefined> {
+    target?: SourceImportGroupTarget, creating: boolean = false): Promise<SourceGroupedImportOutcome | undefined> {
     return this.mutate(identity, async (current: () => boolean): Promise<SourceGroupedImportOutcome> => {
+      if (creating) this.checkNewSource(items);
       let plan: SourceGroupedImportPlan | undefined;
       try {
         return await this.gateway.importGroupedSources(items, revision, strategy, target, current,
@@ -479,33 +503,54 @@ export class SourceOrchestrator {
     return applied !== undefined;
   }
 
-  loadOriginal(identity: string, retry: boolean): Promise<void> {
-    return this.writes.enqueue((): Promise<void> => this.runLoadOriginal(identity, retry, true));
+  loadOriginal(identity: string, retry: boolean, operationId: string, generation: number,
+    visible: () => boolean): Promise<void> {
+    const lease = this.lease;
+    const intent: SourceRecoveryIntent = { operationId, generation, retry, visible };
+    if (lease === undefined || !this.isCurrent(identity) || !this.canRecover(intent)) return Promise.resolve();
+    return this.writes.enqueue((): Promise<void> => this.runLoadOriginal(lease, this.explicitActionRevision, intent));
   }
 
-  private async runLoadOriginal(identity: string, retry: boolean, reloadOnSuccess: boolean,
-    actionRevision: number = this.explicitActionRevision): Promise<void> {
-    const current = (): boolean => this.isCurrent(identity);
-    if (!current()) return;
-    if (reloadOnSuccess) this.listReadError = undefined;
+  private canRecover(intent: SourceRecoveryIntent): boolean {
+    if (!intent.visible() || !intent.operationId || !Number.isSafeInteger(intent.generation)) return false;
+    const original = this.gateway.originalMutationSnapshot();
+    return original?.blocked === true && !original.busy && original.operationId === intent.operationId &&
+      original.generation === intent.generation && (!intent.retry || original.canRetryOriginal === true);
+  }
+
+  private async runLoadOriginal(lease: SourceLease, actionRevision: number, intent?: SourceRecoveryIntent): Promise<void> {
+    const identity = lease.identity;
+    const current = (): boolean => this.lease === lease && this.isCurrent(identity);
+    const ready = (): boolean => current() && (intent === undefined || this.canRecover(intent));
+    if (!ready()) return;
+    const retry = intent?.retry === true;
+    // RulesMutationOwner awaits persisted records before admission. Recheck there
+    // too, then let that owner advance its own generation during the accepted work.
+    let admitted = intent === undefined;
+    const admit = (): boolean => {
+      if (admitted) return current();
+      admitted = ready();
+      return admitted;
+    };
     try {
       const catalogRevision = this.owner.sourceManagementCatalogRevision();
       const wasBlocked = this.snapshot.original?.blocked === true;
       const captured = this.pendingImport;
       let isRulesRecovery = false;
-      if (captured !== undefined) {
-        const recovered = await this.gateway.recoverOriginalGroupedImport(captured.plan, captured.id, current, retry);
-        if (recovered !== undefined) this.pendingImport = undefined;
+      if (captured !== undefined && captured.id === this.gateway.originalMutationSnapshot()?.operationId) {
+        const recovered = await this.gateway.recoverOriginalGroupedImport(captured.plan, captured.id, admit, retry);
+        if (recovered !== undefined && this.pendingImport === captured) this.pendingImport = undefined;
       } else {
         await this.rules.hasPendingPersistedRecovery?.();
+        if (!ready()) return;
         const state = this.rules.mutationSnapshot();
         const kind = state.subscription?.kind;
         const method = state.method;
         isRulesRecovery = kind === 0 || kind === 2 || method.startsWith('rule-sub.') || method === 'rule-bundle.import';
         if (isRulesRecovery) {
-          await this.rules.recoverMutation(current, retry);
+          await this.rules.recoverMutation(admit, retry, intent?.operationId);
         } else {
-          await this.gateway.recoverOriginalSource(current, retry);
+          await this.gateway.recoverOriginalSource(admit, retry, intent?.operationId);
         }
       }
       if (!current()) return;
@@ -515,7 +560,8 @@ export class SourceOrchestrator {
           this.publish('warning', after.message || '', undefined, { recoveryWarning: true });
         else this.publishSnapshot();
       } else {
-        if (reloadOnSuccess) {
+        if (intent !== undefined) {
+          this.listReadError = undefined;
           this.publish('idle', '');
           await this.reload(identity);
           await this.refreshCatalog(identity);
@@ -530,7 +576,7 @@ export class SourceOrchestrator {
         }
       }
     } catch (error) {
-      if (current() && this.explicitActionRevision === actionRevision)
+      if (current() && (admitted || ready()) && this.explicitActionRevision === actionRevision)
         this.publish('warning', errorMessageOf(error), undefined, { recoveryWarning: true });
     }
   }
@@ -575,6 +621,7 @@ export class SourceOrchestrator {
     this.snapshot = { sources: sources ?? s.sources, catalog: s.catalog, subscriptions: s.subscriptions,
       original: this.gateway.originalMutationSnapshot(), statusKind: this.listReadError === undefined ? this.status.kind : 'error',
       statusMessage: this.listReadError ?? this.status.message,
+      recoveryWarning: this.listReadError === undefined && this.status.recoveryWarning === true,
       revision: sources === undefined ? s.revision : s.revision + 1 };
     this.lease?.emit(this.snapshot);
   }

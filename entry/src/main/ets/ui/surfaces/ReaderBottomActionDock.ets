@@ -18,6 +18,7 @@ export struct ReaderBottomActionDock {
   @Prop scheme: string = '';
   @Prop mode: ReaderFooterMode = 'floatingActionBar';
   @Prop topRadius: number = 24;
+  @Prop dockStrokeWidth: number = 1;
   @Prop paddingTop: number = 12;
   @Prop paddingBottom: number = 0;
   @Prop paddingLeft: number = 0;
@@ -62,8 +63,11 @@ export struct ReaderBottomActionDock {
         this.usesMaterialBacking() && this.material().frosted ? Color.Transparent :
           readerClassicFloatingSurface(this.effectiveScheme()),
         this.usesMaterialBacking() && this.material().frosted ? readerFrostedBarMaterial(this.effectiveScheme()) : undefined))
-      .border({ width: { top: 1 }, color: readerSurfaceLayerSpec('chromeBar', this.effectiveScheme(),
-        this.usesMaterialBacking() && this.material().frosted ? 'frosted' : 'solid').outline })
+      .border({
+        width: this.mode === 'solid' ? { top: 1 } : this.dockStrokeWidth,
+        color: readerSurfaceLayerSpec('chromeBar', this.effectiveScheme(),
+          this.usesMaterialBacking() && this.material().frosted ? 'frosted' : 'solid').outline,
+      })
       .clip(this.effectiveRadius() > 0);
     }
     .width('100%')

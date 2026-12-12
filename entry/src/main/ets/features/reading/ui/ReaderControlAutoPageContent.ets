@@ -277,7 +277,7 @@ export struct ReaderControlAutoPageContent {
         onAction: (): void => this.editTimer(minutes, -1),
       });
       Text(String(this.timerValue(minutes)))
-        .width(44).fontSize(13.5).lineHeight('18fp').fontFeature('"tnum" 1')
+        .constraintSize({ minWidth: 44 }).fontSize(13.5).lineHeight('18fp').fontFeature('"tnum" 1')
         .textAlign(TextAlign.Center)
         .fontColor(readerAppColor('TOK_READ_INK', this.appScheme));
       ReaderSymbolStepButton({
@@ -295,7 +295,7 @@ export struct ReaderControlAutoPageContent {
       Column({ space: 10 }) {
         if (!this.moreSheetMode) {
           Button('返回自动翻页')
-            .height(34).padding({ left: 12, right: 12 }).borderRadius(17)
+            .constraintSize({ minHeight: 44 }).fontSize(13).padding({ left: 12, right: 12 }).borderRadius(17)
             .fontColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme))
             .backgroundColor(readerAppColor('TOK_READ_ACTIVE_SOFT', this.appScheme))
             .onClick((): void => { this.detailsOpen = false; });
