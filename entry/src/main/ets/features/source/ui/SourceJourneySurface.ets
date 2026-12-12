@@ -1179,7 +1179,7 @@ export struct SourceJourneySurface {
   @State private typeIndex: number = 0;
   @State private group: string = '';
   @State private addingGroupMembers: boolean = false;
-  @State private selection: string[] = [];
+  @State @Watch('onListInputsChanged') private selection: string[] = [];
   @State private groupPanel: boolean = false;
   @State private more: boolean = false;
   @State @Watch('syncGroupFilter') private groupQuery: string = '';
