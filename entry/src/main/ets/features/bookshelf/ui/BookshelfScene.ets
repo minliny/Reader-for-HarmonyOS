@@ -1483,11 +1483,18 @@ export struct BookshelfDetailScene {
   private sourceBook: ReadingBookDetail | undefined = undefined;
   private sourceToc: LocalReadingTocEntry[] | undefined = undefined;
   private sourceInBookshelf: boolean = false;
+  private mounted: boolean = false;
   private bodyUpdateScheduled: boolean = false;
 
   aboutToAppear(): void {
+    this.mounted = true;
     this.updateBody();
     if (this.bodyPaint === undefined) this.scheduleBodyUpdate();
+  }
+
+  aboutToDisappear(): void {
+    this.mounted = false;
+    this.bodyUpdateScheduled = false;
   }
 
   private detailForeground(): boolean {
@@ -1495,9 +1502,10 @@ export struct BookshelfDetailScene {
   }
 
   private scheduleBodyUpdate(): void {
-    if (this.bodyUpdateScheduled) return;
+    if (!this.mounted || this.bodyUpdateScheduled) return;
     this.bodyUpdateScheduled = true;
     void Promise.resolve().then((): void => {
+      if (!this.mounted) return;
       this.bodyUpdateScheduled = false;
       this.updateBody();
     });
@@ -1531,6 +1539,7 @@ export struct BookshelfDetailScene {
     if (projectChapter || projectGroup) {
       const identity = this.identity;
       void Promise.resolve().then((): void => {
+        if (!this.mounted) return;
         if (identity !== this.identity || !this.detailInputCurrent(key)) return;
         if (projectChapter) this.ports?.projectCurrentChapter?.(identity);
         if (projectGroup) this.ports?.projectGroup?.(identity);

@@ -45,13 +45,20 @@ export struct DetailDirectoryScene {
   onBack: () => void = (): void => {};
   onTemporaryBackBridge: (handler: (() => boolean) | undefined, identity: string, opening: number) => void = (): void => {};
   @State private paint: DetailDirectoryPaint | undefined = undefined;
+  private mounted: boolean = false;
   private paintCaptureScheduled: boolean = false;
   private readonly directoryActions: ReaderDirectoryActions = readerDirectoryActions(() => this.reading,
     () => this.navigation, () => this.operations);
 
   aboutToAppear(): void {
+    this.mounted = true;
     this.capturePaint();
     if (this.paint === undefined) this.schedulePaintCapture();
+  }
+
+  aboutToDisappear(): void {
+    this.mounted = false;
+    this.paintCaptureScheduled = false;
   }
 
   private openingCurrent(opening: number): boolean {
@@ -59,9 +66,10 @@ export struct DetailDirectoryScene {
   }
 
   private schedulePaintCapture(): void {
-    if (this.paintCaptureScheduled) return;
+    if (!this.mounted || this.paintCaptureScheduled) return;
     this.paintCaptureScheduled = true;
     void Promise.resolve().then((): void => {
+      if (!this.mounted) return;
       this.paintCaptureScheduled = false;
       this.capturePaint();
     });

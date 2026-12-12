@@ -13,6 +13,7 @@ import { READER_RETAINED_DETAIL_LANE, READER_ROUTE_EDGE_BACK_COMMIT_FRACTION, RE
   readerDetailSceneOpacity, readerRouteMotionPose, type ReaderDetailSceneSnapshot } from './ReaderRouteMotionModel';
 import { ReaderPostLayoutFrame } from '../../ui/layout/ReaderPostLayoutFrame';
 import type { LayoutInvariantTag } from '../../ui/layout/LayoutInvariantEvaluator';
+import { readerLayoutCarrierResponseRegion } from '../../ui/layout/ReaderPageNativeAttributes';
 import { READER_TOP_BAR_HEIGHT_VP } from '../../ui/layout/ReaderScrollLayout';
 import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_INVARIANT_PROPERTY } from '../../ui/foundation/ReaderLayoutInvariantSignals';
 import { motionAnimateParam, motionSpecGet, readerMotionStandardCurve } from '../../ui/foundation/MotionSpec';
@@ -796,7 +797,8 @@ export struct ReaderRouteStackSurface {
         }.width('100%').height('100%').zIndex(2)
           .translate({ x: this.laneX(this.rootRoute, ROOT_LANE) })
           .opacity(this.laneOpacity(this.rootRoute, ROOT_LANE))
-          .hitTestBehavior(HitTestMode.None);
+          .hitTestBehavior(!this.hasDestination && this.laneAcceptsInput(this.rootRoute) ? HitTestMode.Default : HitTestMode.None)
+          .responseRegion(readerLayoutCarrierResponseRegion());
       }
     }
     .width('100%').height(this.paddedTitleBar() ? LayoutPolicy.matchParent : '100%')
