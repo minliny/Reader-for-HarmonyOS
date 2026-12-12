@@ -294,6 +294,35 @@ export class ReadingPageTurnCoordinator<TLayout, TPage, TPrepared extends Reader
     return result;
   }
 
+  failPreparation(direction: ReaderPageTurnDirection, host: ReaderRapidPageTurnHost): ReaderPageTurnOutcome {
+    if (!host.interactionEnabled()) {
+      this.cancelRapid();
+      return { kind: 'blocked', reason: !host.lifecycleActive() ? 'lifecycle' : (host.controlVisible() ? 'control' : 'overlay') };
+    }
+    if (this.controlRequested) {
+      if (this.direction() === direction) this.reachBoundary(direction);
+      return this.drain(host);
+    }
+    if (this.direction() !== direction) {
+      return this.drain(host);
+    }
+    // Consume the explicit rapid intent so a failed adjacent preparation never
+    // re-enters an unbounded prepare->recover->drain retry loop, then fall back
+    // to direct chapter/page execution so standard loading/retry UI can surface.
+    this.reachBoundary(direction);
+    if (host.pointerHeld() || this.pendingPointer || this.input.rapidTurn !== undefined || host.workInFlight()) {
+      return { kind: 'busy' };
+    }
+    if (!host.canTurnPage() && !host.continuous()) {
+      return { kind: 'busy' };
+    }
+    const result = host.perform(direction);
+    if (result.kind === 'started') {
+      host.recordStarted();
+    }
+    return result;
+  }
+
   completeRapid(expectedDirection?: ReaderPageTurnDirection): void {
     const direction = this.input.rapidTurn;
     if (direction === undefined || expectedDirection !== undefined && expectedDirection !== direction) return;

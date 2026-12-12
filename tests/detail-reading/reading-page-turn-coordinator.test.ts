@@ -365,3 +365,97 @@ test('native animateOffset skips postFrame polling, exposes live slidePosition, 
   assert.equal(coordinator.hasSlide(), false);
   assert.deepEqual(offsets, []);
 });
+
+test('failPreparation stops retry storms and falls back to direct chapter navigation for explicit turns', () => {
+  const { coordinator } = fixture();
+  let preparedNext = false;
+  let prepareCalls = 0;
+  let performCalls: ReaderPageTurnDirection[] = [];
+  let recordedStarts = 0;
+  const host: ReaderRapidPageTurnHost = {
+    invalidateSpeechFollow: () => undefined,
+    lifecycleActive: () => true,
+    interactionEnabled: () => true,
+    controlVisible: () => false,
+    directBoundary: () => undefined,
+    finishDirectGesture: () => undefined,
+    pointerHeld: () => false,
+    workInFlight: () => false,
+    openControl: () => assert.fail('control should not open'),
+    canTurnPage: () => true,
+    continuous: () => false,
+    requiresPreparedPage: () => true,
+    prepared: (direction) => direction === 'next' ? preparedNext : false,
+    prepare: () => { prepareCalls += 1; },
+    prioritize: () => undefined,
+    perform: (direction) => {
+      performCalls.push(direction);
+      return { kind: 'preparing' };
+    },
+    recordStarted: () => { recordedStarts += 1; },
+  };
+
+  assert.equal(coordinator.request('next', host).kind, 'preparing');
+  assert.equal(coordinator.pendingDelta, 1);
+  assert.equal(prepareCalls, 1);
+
+  // Adjacent preparation fails: clears rapidDelta so prepare() is never re-entered
+  // in an infinite loop, and falls back directly to host.perform('next').
+  const recovered = coordinator.failPreparation('next', host);
+  assert.equal(recovered.kind, 'preparing');
+  assert.equal(coordinator.pendingDelta, 0);
+  assert.equal(coordinator.hasRapidWork(), false);
+  assert.equal(prepareCalls, 1);
+  assert.deepEqual(performCalls, ['next']);
+  assert.equal(recordedStarts, 0);
+
+  // Speculative background preparation failure without pending user turn does NOT trigger navigation.
+  const idleOutcome = coordinator.failPreparation('next', host);
+  assert.equal(idleOutcome.kind, 'busy');
+  assert.deepEqual(performCalls, ['next']);
+  assert.equal(prepareCalls, 1);
+});
+
+test('failPreparation in non-requested direction preserves user reverse or control intent', () => {
+  const { coordinator } = fixture();
+  let prepareCalls: ReaderPageTurnDirection[] = [];
+  let openedControl = false;
+  const host: ReaderRapidPageTurnHost = {
+    invalidateSpeechFollow: () => undefined,
+    lifecycleActive: () => true,
+    interactionEnabled: () => true,
+    controlVisible: () => false,
+    directBoundary: () => undefined,
+    finishDirectGesture: () => undefined,
+    pointerHeld: () => false,
+    workInFlight: () => false,
+    openControl: () => { openedControl = true; },
+    canTurnPage: () => true,
+    continuous: () => false,
+    requiresPreparedPage: () => true,
+    prepared: () => false,
+    prepare: (direction) => { prepareCalls.push(direction); },
+    prioritize: () => undefined,
+    perform: () => assert.fail('perform should not run when preparing opposite direction'),
+    recordStarted: () => undefined,
+  };
+
+  assert.equal(coordinator.request('previous', host).kind, 'preparing');
+  assert.equal(coordinator.pendingDelta, -1);
+  assert.deepEqual(prepareCalls, ['previous']);
+
+  // An unrelated 'next' prefetch failure must keep the user's 'previous' intent.
+  const previousOutcome = coordinator.failPreparation('next', host);
+  assert.equal(previousOutcome.kind, 'preparing');
+  assert.equal(coordinator.pendingDelta, -1);
+  assert.deepEqual(prepareCalls, ['previous', 'previous']);
+
+  // When controlRequested is active, failing 'next' still clears matching rapidDelta and opens control.
+  coordinator.cancelRapid();
+  assert.equal(coordinator.request('next', host).kind, 'preparing');
+  coordinator.requestControl();
+  const controlOutcome = coordinator.failPreparation('next', host);
+  assert.equal(controlOutcome.kind, 'blocked');
+  assert.equal(openedControl, true);
+  assert.equal(coordinator.pendingDelta, 0);
+});
