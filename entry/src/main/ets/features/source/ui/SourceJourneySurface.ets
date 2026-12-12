@@ -1325,6 +1325,7 @@ export struct SourceJourneySurface {
   @State private checkIds: string[] = [];
   @State private checkBusy: boolean = false;
   @State private pendingDelete: SourceDeleteRequest | undefined = undefined;
+  private deleteConfirmationGeneration: number = 0;
   @State private login: SourceLoginFormState | undefined = undefined;
   @State private rowActionSource: BookSource | undefined = undefined;
   @State private scrollCancelSeq: number = 0;
@@ -1661,6 +1662,7 @@ export struct SourceJourneySurface {
     const request: SourceDeleteRequest = { ids: ids.slice(), revision: state.revision,
       catalogRevision: state.catalog?.revision, group: this.group, batch: this.batch };
     if (!this.canConfirmDelete(request)) return;
+    this.deleteConfirmationGeneration += 1;
     this.pendingDelete = request;
     this.publishBack();
   }
@@ -1670,9 +1672,10 @@ export struct SourceJourneySurface {
     this.publishBack();
   }
 
-  private deleteAction(request: SourceDeleteRequest | undefined): (action: string) => void {
+  private deleteAction(generation: number): (action: string) => void {
     return (action: string): void => {
-      if (request === undefined || this.pendingDelete !== request) return;
+      const request = this.pendingDelete;
+      if (request === undefined || generation !== this.deleteConfirmationGeneration) return;
       if (action === 'delete' && !this.canConfirmDelete(request)) return;
       this.closeDeleteConfirm();
       if (action === 'delete') {
@@ -2354,7 +2357,7 @@ export struct SourceJourneySurface {
         new DialogActionView('cancel', '取消', 'default', true, true),
         new DialogActionView('delete', '删除', 'danger', this.canConfirmDelete(this.pendingDelete), false),
       ],
-      onAction: this.deleteAction(this.pendingDelete),
+      onAction: this.deleteAction(this.deleteConfirmationGeneration),
       body: (): void => { this.deleteConfirmBody(); },
     });
   }

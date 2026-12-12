@@ -44,6 +44,8 @@ interface Original {
 // The operation ID records the original wire shape for cold receipt recovery.
 const SINGLE_PREFETCH_TAG = '7d1a';
 const RANGE_PREFETCH_TAG = '7d1b';
+const PREFETCH_OWNER_HANDOFF_MS = 5000;
+const PREFETCH_OWNER_POLL_MS = 100;
 
 export class DownloadReceiptPending extends Error {
   constructor() { super('上次下载尚未取得 Core 完成回执'); }
@@ -366,6 +368,25 @@ export class DownloadCore {
     request: DownloadRequest = this.request, initial?: ReceiptRead): Promise<ReaderCoreResultEvent> {
     const exact = (): Promise<ReceiptRead> => this.query(original.scope, original.operationId, original.params, request);
     let state = initial ?? await exact();
+    if (initial === undefined && original.scope.action === 'prefetch') {
+      // Cancelling the Host waiter can leave Core completing the original
+      // prefetch. Observe its receipt before deciding whether to replay.
+      const deadline = Date.now() + PREFETCH_OWNER_HANDOFF_MS;
+      while (state.receipt?.phase === 'pending' && state.receipt.binding.sequence === original.sequence && !state.canResumeOriginal) {
+        if (options?.shouldCancel?.() === true) throw new BookRequestNotDispatchedError('书籍请求已取消');
+        const waitMs = Math.min(PREFETCH_OWNER_POLL_MS, deadline - Date.now());
+        if (waitMs <= 0) break;
+        await new Promise<void>((resolve): void => { setTimeout(resolve, waitMs); });
+        if (options?.shouldCancel?.() === true) throw new BookRequestNotDispatchedError('书籍请求已取消');
+        const remainingMs = deadline - Date.now();
+        if (remainingMs <= 0) break;
+        // This short read has its own deadline instead of queueing behind
+        // unrelated background downloads. Wire replay still uses its lane.
+        state = await this.query(original.scope, original.operationId, original.params, this.requestDirect,
+          { timeoutMs: remainingMs, shouldCancel: options?.shouldCancel });
+        if (state.receipt === undefined) throw new DownloadReceiptPending();
+      }
+    }
     let event: ReaderCoreResultEvent | undefined;
     if (state.canResumeOriginal || (state.receipt === undefined && (state.head?.sequence ?? 0) < original.sequence)) {
       try { event = await request(original.method, original.params, options); }
@@ -395,11 +416,11 @@ export class DownloadCore {
   }
 
   private async query(scope: OperationScope, operationId?: string, expected?: JsonObject,
-    request: DownloadRequest = this.request): Promise<ReceiptRead> {
+    request: DownloadRequest = this.request, options?: BookRequestOptions): Promise<ReceiptRead> {
     const params = this.scopeParams(scope);
     if (operationId !== undefined) params['operationId'] = operationId;
     if (expected !== undefined) params['expected'] = { action: scope.action, params: expected };
-    const data = (await request('cache.download.operation.query', params)).data;
+    const data = (await request('cache.download.operation.query', params, options)).data;
     const stored = record(data['receipt']);
     if (data['receipt'] !== null && data['receipt'] !== undefined && stored === undefined)
       throw new Error('下载回执无效');

@@ -1301,12 +1301,19 @@ export const journeys = {
       ...batchBudget, all: [...batchBudget.all, selectedItem, deleteSelected, oneSelectedCount],
       modalOpen: false, none: [...batchBudget.none, sourceCheckReport],
     });
-    const confirmDeleteSource = { ...action('删除'), excludingId: 'reader-source-batch-delete' };
+    const deleteDialog = id('reader-source-delete-dialog');
+    const confirmDeleteSource = { ...action('删除'), within: deleteDialog };
     await ui.tap('打开删除确认，要求只有一个公开样本', deleteSelected, {
-      route: 'source', all: [text(/^确定删除所选 1 个书源/u), confirmDeleteSource], requiredRules: ['R9', 'R10'],
+      route: 'source', modalOpen: true, all: [{ ...text(/^确定删除所选 1 个书源/u), within: deleteDialog }, confirmDeleteSource],
+      requiredRules: ['R9', 'R10'],
     });
     await ui.tap('删除独立样本并核对原始书源仍保留', confirmDeleteSource, {
-      route: 'source', all: [source, sourceName, cancelBatch], none: [item, text(importedSource)],
+      route: 'source', modalOpen: false, all: [source, sourceName, cancelBatch], none: [deleteDialog, item, text(importedSource)],
+    });
+    const remainingCount = count(`已选 0 / ${total - 1}`);
+    await reveal(ui, remainingCount, selectionScroll, '删除后的书源计数', 'right');
+    await ui.wait('核对批量删除只移除一个书源并清空选择', {
+      ...batchBudget, all: [...batchBudget.all, remainingCount, deleteDisabled], modalOpen: false,
     });
     await ui.tap('退出批量管理并核对原底栏和书源', cancelBatch, {
       ...footerBudget, all: [...footerBudget.all, sourceName], none: [...footerBudget.none, item, text(importedSource)],

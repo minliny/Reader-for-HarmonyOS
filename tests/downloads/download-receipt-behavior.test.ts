@@ -1799,3 +1799,124 @@ for (const action of ['resume', 'cancel'] as const) {
     } finally { unsubscribe(); foreground.setForeground(true); await coordinator.close(); }
   });
 }
+
+test('foreground replay waits for the completing text prefetch owner and settles its original receipt',
+  { timeout: 5000 }, async () => {
+    const { readerForegroundWork } = await import('../../entry/src/main/ets/common/ReaderForegroundWork.ts');
+    const session = textSession(book, 2);
+    const identity = session.identity;
+    const chapterIndex = 1;
+    const token = 'pending-owner-lease';
+    type Receipt = { action: 'prefetch' | 'report'; binding: Payload;
+      phase: 'pending' | 'committed' | 'settled'; data: Payload };
+    const receipts = new Map<string, Receipt>();
+    const originals: Payload[] = [];
+    const reports: Payload[] = [];
+    const settled: Receipt['action'][] = [];
+    const pendingReadsInForeground: boolean[] = [];
+    const accepted = Promise.withResolvers<void>();
+    const cancelWire = Promise.withResolvers<void>();
+    const suspended = Promise.withResolvers<void>();
+    const terminal = Promise.withResolvers<string>();
+    let chapterState = 'missing';
+    let resumed = false;
+
+    const runtime = createDownloadRuntimePortFixture({
+      async request(method: string, params: Payload, options?: {
+        shouldCancel?: () => boolean; onCoreAccepted?: (id: number) => void;
+      }) {
+        const key = String(params.chapterIndex ?? 'book');
+        const latest = receipts.get(key);
+        if (method === query) {
+          const exact = latest !== undefined && latest.binding.operationId === params.operationId
+            ? structuredClone(latest) : undefined;
+          if (latest !== undefined && exact?.phase === 'pending' && params.expected !== undefined) {
+            assert.deepEqual(params.expected, { action: 'prefetch', params: originals[0] });
+            pendingReadsInForeground.push(resumed);
+            if (resumed) {
+              // Return the native observation while the original owns completion.
+              // Then release it without a new wire request or a timing assumption.
+              queueMicrotask(() => { latest.phase = 'committed'; });
+            }
+          }
+          return { data: { head: latest?.binding ?? null, receipt: exact ?? null, canResumeOriginal: false } };
+        }
+        if (method === settle) {
+          assert.ok(latest);
+          assert.equal(latest.phase, 'committed');
+          assert.deepEqual(params, { ...identity, action: latest.action, ...latest.binding,
+            ...(latest.action === 'report' ? { chapterIndex } : {}) });
+          latest.phase = 'settled';
+          settled.push(latest.action);
+          return { data: structuredClone(latest) };
+        }
+        if (method === 'cache.book.status') {
+          return { data: { ...identity, tocAvailable: true, chapters: session.entries.map(entry => ({
+            chapterIndex: entry.index, url: entry.url, title: entry.title, navigable: true,
+            state: entry.index === chapterIndex ? chapterState : 'missing',
+            cachedBytes: entry.index === chapterIndex && chapterState !== 'missing' ? 24 : 0,
+          })) } };
+        }
+        const binding = { operationId: params.operationId, sequence: params.sequence, payloadFingerprint: fingerprint };
+        if (method === 'cache.book.prefetch') {
+          originals.push(structuredClone(params));
+          assert.equal(originals.length, 1, 'the completing original owns the prefetch');
+          assert.deepEqual(params.chapterRange, [chapterIndex, chapterIndex + 1]);
+          const data = { ...identity, chapterRange: [chapterIndex, chapterIndex + 1],
+            materializations: [{ chapterIndex, token, hasImages: false }] };
+          receipts.set(key, { action: 'prefetch', binding, phase: 'pending', data });
+          chapterState = 'inProgress';
+          options?.onCoreAccepted?.(42);
+          accepted.resolve();
+          await cancelWire.promise;
+          assert.equal(options?.shouldCancel?.(), true);
+          throw new Error('Reader-Core request cancelled by caller: 42');
+        }
+        if (method === 'cache.chapter.materialization.report') {
+          reports.push(structuredClone(params));
+          assert.equal(params.chapterIndex, chapterIndex);
+          assert.equal(params.token, token);
+          assert.equal(params.outcome, 'completed');
+          const data = { ...identity, chapterIndex, state: 'completed', retainedCachedBody: true };
+          receipts.set(key, { action: 'report', binding, phase: 'committed', data });
+          chapterState = 'completed';
+          return { data };
+        }
+        throw new Error(`unexpected request ${method}`);
+      },
+    });
+    const foreground = readerForegroundWork(runtime);
+    const coordinator = new SharedDownloadCoordinator(runtime, () => true);
+    const projection = new DownloadCore(runtime);
+    const unsubscribe = coordinator.subscribe(({ jobs }) => {
+      const job = jobs[0];
+      if (!foreground.isForeground() && job?.status === 'queued') suspended.resolve();
+      if (job?.status === 'completed' || job?.status === 'failed') terminal.resolve(job.status);
+    });
+    try {
+      await coordinator.submit(session as never, [chapterIndex]);
+      await accepted.promise;
+      const before = await projection.rows(book, () => true);
+      assert.equal(before.saved(), 0);
+      assert.equal(before.chapters[1].label(), '下载中');
+      assert.equal(before.chapters[1].readable(), true);
+      foreground.setForeground(false);
+      cancelWire.resolve();
+      await suspended.promise;
+      resumed = true;
+      foreground.setForeground(true);
+      assert.equal(await terminal.promise, 'completed');
+      assert.deepEqual(pendingReadsInForeground, [false, true]);
+      assert.equal(originals.length, 1);
+      assert.equal(reports.length, 1);
+      assert.deepEqual(settled, ['report', 'prefetch']);
+      const after = await projection.rows(book, () => true);
+      assert.equal(after.saved(), 1);
+      assert.equal(after.chapters[1].label(), '已下载');
+    } finally {
+      cancelWire.resolve();
+      unsubscribe();
+      projection.dispose();
+      await coordinator.close();
+    }
+  });
