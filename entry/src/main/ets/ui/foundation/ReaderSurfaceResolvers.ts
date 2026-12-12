@@ -66,22 +66,43 @@ export interface ReaderBatchActionRowBinding<Item> {
   readonly item: Item;
 }
 
+// onAction carries only an ID. Hide ambiguous entries and reject their callbacks even
+// if a duplicate was inserted between rendering and the click.
+function batchActionsById<Item extends ReaderBatchActionState>(items: Item[]): Map<string, Item | undefined> {
+  const byId = new Map<string, Item | undefined>();
+  for (const item of items) {
+    byId.set(item.id, byId.has(item.id) ? undefined : item);
+  }
+  return byId;
+}
+
 export function readerBatchActionRows<Item extends ReaderBatchActionRowItem>(items: Item[]): ReaderBatchActionRowBinding<Item>[] {
-  return items.map((item: Item): ReaderBatchActionRowBinding<Item> => ({ key: item.rowKey, item }));
+  const rows: ReaderBatchActionRowBinding<Item>[] = [];
+  batchActionsById(items).forEach((item: Item | undefined): void => {
+    if (item !== undefined) rows.push({ key: item.rowKey, item });
+  });
+  return rows;
 }
 
 export function readerBatchActionForId<Item extends ReaderBatchActionState>(
   items: Item[], id: string,
 ): Item | undefined {
-  return items.find((item: Item): boolean => item.id === id);
+  return batchActionsById(items).get(id);
 }
 
 export function readerBatchActionEnabled(item: ReaderBatchActionState | undefined): boolean {
   return item !== undefined && item.enabled && !item.busy;
 }
 
-export function readerBatchActionCanDispatch(items: ReaderBatchActionState[], id: string): boolean {
-  return readerBatchActionEnabled(readerBatchActionForId(items, id));
+export function readerBatchActionCanDispatch(items: ReaderBatchActionRowItem[], id: string, rowKey?: string): boolean {
+  const item = readerBatchActionForId(items, id);
+  return readerBatchActionEnabled(item) && (rowKey === undefined || item?.rowKey === rowKey);
+}
+
+export type ReaderDirectoryAction = 'top' | 'locate' | 'bottom';
+
+export function readerDirectoryActionEnabled(kind: ReaderDirectoryAction, canLocate: boolean): boolean {
+  return kind !== 'locate' || canLocate;
 }
 
 export function readerDirectoryLocateLabel(canLocate: boolean, currentOrdinal: number, totalCount: number): string {

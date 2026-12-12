@@ -393,3 +393,34 @@ test('wide settings keeps the fold chevron in a full touch target and suppresses
   assert.equal(animation.whenTrue.kind, ts.SyntaxKind.NullKeyword);
   assert.equal(callName(animation.whenFalse), 'readerMotionAnimateParam');
 });
+
+test('WebDAV preview actions observe confirmation through cancellation of the current native dialog', () => {
+  const panel = files.get('features/sync/ui/ReaderWebDavLibraryPanel.ets');
+  const method = name => panel.find(node => ts.isMethodDeclaration(node) && propName(node) === name).body;
+  const buttons = nodesIn(method('body')).filter(node => callName(node) === 'ReaderButton');
+  const actions = buttons.map(button => property(button.arguments[0], 'onAction').body);
+  assert.deepEqual(actions.map(action => textOf(action.expression)), ['this.cancelPreview', 'this.confirm']);
+  assert.equal(literal(actions[1].arguments[0]), 'apply');
+  for (const button of buttons) {
+    const enabled = property(button.arguments[0], 'actionEnabled');
+    assert.ok(ts.isCallExpression(enabled) && textOf(enabled.expression) === 'this.canAct', position(button));
+  }
+  assert.ok(nodesIn(method('canAct')).some(node => ts.isPrefixUnaryExpression(node) &&
+    node.operator === ts.SyntaxKind.ExclamationToken && textOf(node.operand) === 'this.confirmation'));
+  const decorators = ts.getDecorators(panel.find(node => ts.isPropertyDeclaration(node) && propName(node) === 'confirmation'));
+  assert.ok(decorators?.some(item => nameOf(item.expression) === 'State'),
+    'Closing a dialog must invalidate both buttons even when the preview stays busy');
+  assert.ok(decorators.some(item => callName(item.expression) === 'Watch' && literal(item.expression.arguments[0]) === 'reportBusy'));
+
+  const confirmation = nodesIn(method('confirm'));
+  const setsPending = (scope, value) => scope.some(node => ts.isBinaryExpression(node) &&
+    node.operatorToken.kind === ts.SyntaxKind.EqualsToken && textOf(node.left) === 'this.confirmation' && node.right.kind === value);
+  assert.ok(setsPending(confirmation, ts.SyntaxKind.TrueKeyword));
+  const decision = confirmation.find(node => ts.isCallExpression(node) && textOf(node.expression) === 'dialog.decision.then');
+  const release = nodesIn(decision.arguments[0]).find(node => ts.isIfStatement(node) &&
+    ts.isCallExpression(node.expression) && textOf(node.expression.expression) === 'this.current');
+  assert.equal(nameOf(release.expression.arguments[0]), 'opening');
+  const close = confirmation.find(node => ts.isVariableDeclaration(node) &&
+    propName(node) === callName(release.thenStatement.expression));
+  assert.ok(setsPending(nodesIn(close.initializer), ts.SyntaxKind.FalseKeyword));
+});

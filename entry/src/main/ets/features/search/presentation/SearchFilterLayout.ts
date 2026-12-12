@@ -24,10 +24,10 @@ export function searchFiltersFitInline(contentWidth: number, contentHeight: numb
     optionGroupMinRowWidth(sourceChoices, fontScale, true));
   if (shouldStackOptionGroup(fontScale, contentWidth, minWidth)) return false;
   const scale = Number.isFinite(fontScale) ? Math.max(1, fontScale) : 1;
-  const status = 8 + 34 + 10 + 8 + border;
-  const card = 8 + 2 * (SEARCH_FILTER_CARD_PADDING + border) + 32 +
+  const status = 6 + 44 + 8 + 2.5;
+  const card = 8 + 2 * (SEARCH_FILTER_CARD_PADDING + border) + 44 +
     2 * SEARCH_FILTER_CARD_GAP + 2 * (18 + 6 + 32);
-  const result = 2 * 12 + 90 + 16;
+  const result = 10 + 2 * 12 + 84 + 2 * border;
   return contentHeight >= status + card * scale + result;
 }
 
@@ -41,7 +41,49 @@ export class SearchFilterOpening {
     this.inline = inline;
   }
 
+  fit(inline: boolean): SearchFilterOpening {
+    return this.inline === inline ? this : new SearchFilterOpening(this.generation + 1, inline);
+  }
+
   accepts(active: boolean, current: SearchFilterOpening, inline: boolean): boolean {
     return active && this.generation === current.generation && this.inline === inline;
+  }
+}
+
+/** The toolbar and its optional filter card share one full-width list item. */
+export class SearchResultListLayout {
+  readonly columns: number;
+
+  constructor(expanded: boolean) {
+    this.columns = expanded ? 2 : 1;
+  }
+
+  listIndex(item: number): number { return 1 + Math.floor(item / this.columns); }
+  firstItem(index: number): number { return Math.max(0, index - 1) * this.columns; }
+  lastItem(index: number, count: number): number {
+    return Math.min(count - 1, this.firstItem(index) + this.columns - 1);
+  }
+}
+
+/** Visit each grouped work once. Counts on one axis only depend on the opposite filter. */
+export class SearchFilterCounts {
+  novels: number = 0;
+  comics: number = 0;
+  local: number = 0;
+  online: number = 0;
+
+  include(sourceId: string, comic: boolean, source: string, media: SearchContentType): boolean {
+    const local = sourceId === 'local';
+    const bySource = source === '全部' || (source === '本地') === local;
+    const byType = media === '全部类型' || (media === '漫画') === comic;
+    if (bySource) {
+      if (comic) this.comics++;
+      else this.novels++;
+    }
+    if (byType) {
+      if (local) this.local++;
+      else this.online++;
+    }
+    return bySource && byType;
   }
 }

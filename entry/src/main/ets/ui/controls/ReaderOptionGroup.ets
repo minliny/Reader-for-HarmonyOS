@@ -2,8 +2,8 @@ import { LengthMetrics } from '@kit.ArkUI';
 import { motionAnimateParam } from '../foundation/MotionSpec';
 import { readerMotionReducedFadeParam } from '../foundation/ReaderMotionPolicy';
 import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
-import { readerPressAnimation, readerPressOpacity, readerPressScale, ReaderPressTarget, readerPressTarget }
-  from '../foundation/ReaderPressMotion';
+import { ReaderDelayedRowPress, readerPressAnimation, readerPressOpacity, readerPressScale,
+  ReaderPressTarget, readerPressTarget } from '../foundation/ReaderPressMotion';
 import { readerScaledControlHeight } from '../foundation/ReaderSurfaceResolvers';
 import { readerAppColor } from '../foundation/ReaderThemeRegistry';
 import { TOK_BORDER_W } from '../foundation/ReaderTokens';
@@ -49,6 +49,9 @@ export struct ReaderOptionGroup {
   @Prop @Watch('resetPress') actionEnabled: boolean = true;
   @Prop controlWidth: number = 0;
   @Prop availableWidth: number = 0;
+  // A scrolling host owns the delay, release flash and cancellation for all of its rows.
+  scrollPress: ReaderDelayedRowPress | undefined = undefined;
+  @Prop scrollPressedKey: string = '';
   onSelect: (id: string) => void = (_id: string): void => {};
 
   @State private press: ReaderPressTarget | undefined = undefined;
@@ -109,8 +112,23 @@ export struct ReaderOptionGroup {
 
   private resetPress(): void { this.press = undefined; }
 
-  private observeChoice(event: TouchEvent, id: string): void {
-    this.press = readerPressTarget(event, this.press, id, this.mounted && this.actionEnabled);
+  private choicePressKey(choice: ReaderOptionChoice): string {
+    return this.choiceId(choice) || choice.id;
+  }
+
+  private choicePressed(choice: ReaderOptionChoice): boolean {
+    if (!this.actionEnabled) return false;
+    return this.scrollPress === undefined ? this.press?.key === choice.id :
+      this.scrollPressedKey.length > 0 && this.scrollPressedKey === this.choicePressKey(choice);
+  }
+
+  private observeChoice(event: TouchEvent, choice: ReaderOptionChoice): void {
+    if (!this.mounted || !this.actionEnabled) return;
+    if (this.scrollPress !== undefined) {
+      this.scrollPress.observe(event, this.choicePressKey(choice), true);
+      return;
+    }
+    this.press = readerPressTarget(event, this.press, choice.id, true);
   }
 
   private syncThumb(): void {
@@ -172,9 +190,15 @@ export struct ReaderOptionGroup {
     };
   }
 
+  // ForEach retains the original chip while streaming counts change its label.
+  private liveChoice(id: string): ReaderOptionChoice | undefined {
+    return this.choices.find((item: ReaderOptionChoice): boolean => item.id === id);
+  }
+
   private choiceId(choice: ReaderOptionChoice): string {
-    if (choice.controlId !== undefined && choice.controlId.length > 0) {
-      return choice.controlId;
+    const controlId = this.liveChoice(choice.id)?.controlId;
+    if (controlId !== undefined && controlId.length > 0) {
+      return controlId;
     }
     if (this.idPrefix.length > 0) {
       return `${this.idPrefix}-${choice.id}`;
@@ -196,8 +220,8 @@ export struct ReaderOptionGroup {
   }
 
   private selectChoice(choice: ReaderOptionChoice): void {
-    if (!this.actionEnabled) return;
-    const liveChoice = this.choices.find((item: ReaderOptionChoice): boolean => item.id === choice.id);
+    if (!this.mounted || !this.actionEnabled) return;
+    const liveChoice = this.liveChoice(choice.id);
     if (liveChoice === undefined) return;
     if (liveChoice.id !== this.selectedId) {
       triggerReaderHaptic('tick', this.reduceMotion);
@@ -208,7 +232,7 @@ export struct ReaderOptionGroup {
   @Builder
   private chipButton(choice: ReaderOptionChoice, stacked: boolean) {
     Button({ type: this.radiusKind === 'pill' ? ButtonType.Capsule : ButtonType.Normal, stateEffect: false }) {
-      Text(choice.label)
+      Text(this.liveChoice(choice.id)?.label ?? '')
         .fontFamily(TYPE_SHELF_FILTER_LABEL.fontFamily)
         .fontWeight(TYPE_SHELF_FILTER_LABEL.fontWeight)
         .fontSize(TYPE_SHELF_FILTER_LABEL.fontSizeFp)
@@ -222,8 +246,8 @@ export struct ReaderOptionGroup {
         .textAlign(TextAlign.Center)
         .accessibilityLevel('no');
     }
-    .scale(readerPressScale(this.press?.key === choice.id, this.reduceMotion))
-    .opacity(readerPressOpacity(this.press?.key === choice.id, this.reduceMotion, this.actionEnabled ? 1 : 0.45))
+    .scale(readerPressScale(this.choicePressed(choice), this.reduceMotion))
+    .opacity(readerPressOpacity(this.choicePressed(choice), this.reduceMotion, this.actionEnabled ? 1 : 0.45))
     .animation(readerPressAnimation(this.reduceMotion))
     .layoutWeight(stacked ? 0 : 1)
     .padding({ left: stacked ? 12 : 8, right: stacked ? 12 : 8, top: 4, bottom: 4 })
@@ -242,7 +266,7 @@ export struct ReaderOptionGroup {
     .responseRegion(readerUnionTouchRegion(stacked ? '100%' : '100%', this.chipHeight(stacked)))
     .id(this.choiceId(choice))
     .attributeModifier(new ReaderActionAccessibility(
-      this.choiceAccessibility(choice),
+      this.choiceAccessibility(this.liveChoice(choice.id) ?? choice),
       this.actionEnabled,
       choice.id === this.selectedId,
       true,
@@ -257,10 +281,12 @@ export struct ReaderOptionGroup {
         this.radiusKind === 'pill' ? 999 : 8,
         this.radiusKind === 'pill' ? 999 : 8,
         this.actionEnabled,
+        this.choicePressed(choice),
+        this.scrollPress === undefined,
       ),
       'nativeButton',
     ))
-    .onTouch((event: TouchEvent): void => this.observeChoice(event, choice.id))
+    .onTouch((event: TouchEvent): void => this.observeChoice(event, choice))
     .onClick((): void => this.selectChoice(choice));
   }
 
@@ -274,7 +300,7 @@ export struct ReaderOptionGroup {
       }) {
         ForEach(this.choices, (choice: ReaderOptionChoice): void => {
           this.chipButton(choice, true);
-        }, (choice: ReaderOptionChoice, index: number): string => this.choiceKey(choice, index));
+        }, (choice: ReaderOptionChoice): string => choice.id);
       }
       .width(this.controlWidth > 0 ? this.controlWidth : '100%')
       .accessibilityGroup(true)
@@ -283,7 +309,7 @@ export struct ReaderOptionGroup {
       Row({ space: 6 }) {
         ForEach(this.choices, (choice: ReaderOptionChoice): void => {
           this.chipButton(choice, false);
-        }, (choice: ReaderOptionChoice, index: number): string => this.choiceKey(choice, index));
+        }, (choice: ReaderOptionChoice): string => choice.id);
       }
       .width(this.controlWidth > 0 ? this.controlWidth : '100%')
       .alignItems(VerticalAlign.Center)
@@ -400,8 +426,8 @@ export struct ReaderOptionGroup {
               .textAlign(TextAlign.Center)
               .accessibilityLevel('no');
           }
-          .scale(readerPressScale(this.press?.key === choice.id, this.reduceMotion))
-          .opacity(readerPressOpacity(this.press?.key === choice.id, this.reduceMotion))
+          .scale(readerPressScale(this.choicePressed(choice), this.reduceMotion))
+          .opacity(readerPressOpacity(this.choicePressed(choice), this.reduceMotion))
           .animation(readerPressAnimation(this.reduceMotion))
           .layoutWeight(1)
           .height('100%')
@@ -412,6 +438,8 @@ export struct ReaderOptionGroup {
             this.grooveSlotRadius(),
             this.grooveSlotRadius(),
             this.actionEnabled,
+            this.choicePressed(choice),
+            this.scrollPress === undefined,
           ))
           .enabled(this.actionEnabled)
           .responseRegion(readerUnionTouchRegion('100%', this.grooveSlotHeight()))
@@ -419,7 +447,7 @@ export struct ReaderOptionGroup {
           .accessibilityRole(AccessibilityRoleType.RADIO)
           .accessibilitySelected(choice.id === this.selectedId)
           .accessibilityText(this.choiceAccessibility(choice))
-          .onTouch((event: TouchEvent): void => this.observeChoice(event, choice.id))
+          .onTouch((event: TouchEvent): void => this.observeChoice(event, choice))
           .onClick((): void => this.selectChoice(choice));
         }, (choice: ReaderOptionChoice, index: number): string => this.choiceKey(choice, index));
       }
