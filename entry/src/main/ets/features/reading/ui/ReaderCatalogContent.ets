@@ -6,7 +6,7 @@ import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteR
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import { ReaderDirectoryDataPublication, sameReaderDirectoryData } from '../../../common/reading/ReaderDirectoryDataSnapshot';
-import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
+import type { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 import { readReaderScrollerOffsetY } from '../../../ui/layout/ReaderPageScrollHost';
 import { ReaderActionAccessibility, readerActionTouchRegion, readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
@@ -116,6 +116,8 @@ export struct ReaderCatalogContent {
   @Prop currentPageBookmarkEnabled: boolean = true;
   @Prop verificationActions: boolean = false;
   navigationPortFactory?: ReaderDirectoryNavigationPortFactory;
+  editingHost?: ReaderEditingVisibility;
+  @Prop @Watch('dismissSearchEditor') editorDismissRevision: number = 0;
   inputCurrent?: () => boolean;
   editorCurrent?: () => boolean;
   onEditorChanged: (focused: boolean) => void = (_focused: boolean): void => {};
@@ -140,7 +142,7 @@ export struct ReaderCatalogContent {
   @State private collapsedBranches: number[] = [];
   @State private bookmarkLoading: boolean = false;
   @State private navigationActive: boolean = false;
-  private readonly editingHost = new ReaderEditingVisibility();
+  @State private searchDismissRevision: number = 0;
   private readonly chapters = new Scroller();
   private readonly bookmarks = new Scroller();
   private readonly localPublication = new ReaderDirectoryDataPublication();
@@ -160,7 +162,13 @@ export struct ReaderCatalogContent {
   private pointerMoved: boolean = false;
 
   aboutToAppear(): void { this.active = true; this.reset(); }
-  aboutToDisappear(): void { this.pressTarget = undefined; this.active = false; this.pendingRowsRefresh = false; this.rowRevision += 1; }
+  aboutToDisappear(): void {
+    this.pressTarget = undefined;
+    this.active = false;
+    this.pendingRowsRefresh = false;
+    this.rowRevision += 1;
+    this.editingHost?.dismiss();
+  }
 
   private reset(): void {
     this.query = '';
@@ -174,7 +182,13 @@ export struct ReaderCatalogContent {
     this.onRowsChanged();
   }
 
+  private dismissSearchEditor(): void {
+    this.searchDismissRevision += 1;
+    this.editingHost?.dismiss();
+  }
+
   private changeTab(): void {
+    this.dismissSearchEditor();
     this.layoutEpoch++;
     this.pressTarget = undefined;
     this.layoutReady = false;
@@ -509,6 +523,7 @@ export struct ReaderCatalogContent {
         compactSheet: this.compact, readingPalette: !this.manga, text: this.query,
         placeholder: this.tab === 'bookmarks' ? '搜索书签' : '搜索章节名称', clearable: true,
         submitEnabled: this.editorAllowed(), directoryFocusId: this.focusId(), directoryFocusAllowed: this.editorAllowed(),
+        directoryDismissRevision: this.searchDismissRevision,
         directoryFocusCurrent: (id: string): boolean => id === this.focusId() && this.editorAllowed(),
         onDirectoryFocusChanged: (_id: string, focused: boolean): void => this.onEditorChanged(focused),
         onTextChange: (value: string): void => this.submit(value, true),

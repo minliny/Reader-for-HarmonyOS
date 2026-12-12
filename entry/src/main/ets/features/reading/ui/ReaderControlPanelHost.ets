@@ -889,6 +889,7 @@ export struct ReaderControlPanel {
       bookmarkLaneHeight: this.quickHome.bookmarkLaneHeight(),
       bookmarkWidth: this.quickHome.bookmarkPillWidth(),
       bookmarkHeight: this.quickHome.bookmarkPillHeight(),
+      sliderEnabled: this.quickHome.canSeekProgress(),
       pageBookmarkStatus: this.currentFacts().document.bookmarks.pageStatus,
       pageBookmarkEnabled: this.currentFacts().document.bookmarks.pageEnabled,
       bookmarkInputEnabled: this.currentFacts().document.bookmarks.pageEnabled,

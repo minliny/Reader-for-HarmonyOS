@@ -1028,6 +1028,15 @@ export function readerControlCanStepChapter(
   return false;
 }
 
+/** Decide whether whole-book progress seeking is available from catalog bounds or navigable entries. */
+export function readerControlCanSeekProgress(
+  document: Pick<ReaderControlDocumentSnapshot, 'totalChapters'>,
+  entries: readonly Pick<LocalReadingTocEntry, 'navigable'>[],
+): boolean {
+  if (Number.isFinite(document.totalChapters) && document.totalChapters > 0) return true;
+  return entries.some((entry: Pick<LocalReadingTocEntry, 'navigable'>): boolean => entry.navigable !== false);
+}
+
 export interface ReaderTtsDeleteConfirmationSnapshot {
   readonly candidate: ReaderHttpTtsConfig | undefined;
   readonly busy: boolean;

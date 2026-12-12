@@ -160,6 +160,7 @@ export function ReaderControlPanelModuleContent($$: ReaderControlPlaybackModuleP
 @Builder
 function ReaderControlModuleDirectory($$: ReaderControlPanelModuleProps) {
   ReaderControlDirectoryContent({
+    editingHost: $$.scene.input.editingHost(),
     directoryPublication: $$.scene.facts().document.catalog.publication,
     directoryEntriesRevision: $$.scene.facts().document.catalog.revision,
     currentChapterIndex: $$.scene.facts().document.chapterIndex,

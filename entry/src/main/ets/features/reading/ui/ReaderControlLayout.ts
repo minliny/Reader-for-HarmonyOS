@@ -80,7 +80,7 @@ export const READER_CONTROL_BRIGHTNESS_RAIL_HEIGHT = READER_CONTROL_HOME_TOP_ROW
 export const READER_CONTROL_BRIGHTNESS_ICON_SIZE = 20;
 export const READER_CONTROL_BRIGHTNESS_ICON_TOP = 9;
 export const READER_CONTROL_BRIGHTNESS_TRACK_WIDTH = 8;
-export const READER_CONTROL_BRIGHTNESS_TRACK_HIT_WIDTH = 44;
+export const READER_CONTROL_BRIGHTNESS_TRACK_HIT_WIDTH = READER_CONTROL_BRIGHTNESS_RAIL_WIDTH;
 export const READER_CONTROL_BRIGHTNESS_AUTO_HIT_WIDTH = READER_CONTROL_BRIGHTNESS_RAIL_WIDTH;
 export const READER_CONTROL_BRIGHTNESS_AUTO_HIT_HEIGHT = READER_CONTROL_BRIGHTNESS_RAIL_WIDTH - 2;
 export const READER_CONTROL_BRIGHTNESS_CONTROL_GAP = 12;
@@ -177,6 +177,47 @@ export function readerControlBrightnessMinRailHeight(
     READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE / 2 + 2 * READER_CONTROL_BRIGHTNESS_CONTROL_GAP +
     READER_CONTROL_BRIGHTNESS_MIN_TRACK_HEIGHT +
     Math.max(0, visual - READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE) / 2;
+}
+
+export interface ReaderControlVerticalHitBounds {
+  readonly y: number;
+  readonly height: number;
+}
+
+export interface ReaderControlTouchBounds {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/** Clamps the bookmark pill vertical hit region strictly inside its bookmark lane bounds. */
+export function readerControlBookmarkPillHitBounds(
+  bookmarkHeight: number,
+  bookmarkLaneHeight: number,
+): ReaderControlVerticalHitBounds {
+  const safePillHeight = Number.isFinite(bookmarkHeight) ? Math.max(0, bookmarkHeight) : 0;
+  const safeLaneHeight = Number.isFinite(bookmarkLaneHeight) ? Math.max(0, bookmarkLaneHeight) : 0;
+  const hitHeight = Math.max(safePillHeight, Math.min(44, safeLaneHeight));
+  return {
+    y: -(hitHeight - safePillHeight) / 2,
+    height: hitHeight,
+  };
+}
+
+/** Bounds the automatic-brightness button touch target horizontally to the 38vp brightness rail. */
+export function readerControlBrightnessAutoHitRegion(
+  buttonWidth: number,
+  buttonHeight: number,
+): ReaderControlTouchBounds {
+  const hitWidth = Math.max(buttonWidth, READER_CONTROL_BRIGHTNESS_RAIL_WIDTH);
+  const hitHeight = Math.max(44, buttonHeight);
+  return {
+    x: hitWidth > buttonWidth ? -(hitWidth - buttonWidth) / 2 : 0,
+    y: hitHeight > buttonHeight ? -(hitHeight - buttonHeight) / 2 : 0,
+    width: hitWidth,
+    height: hitHeight,
+  };
 }
 
 export interface ReaderControlMotionBounds {

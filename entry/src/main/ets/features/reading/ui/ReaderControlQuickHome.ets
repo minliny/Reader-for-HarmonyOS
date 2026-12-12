@@ -4,6 +4,7 @@ import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingF
 import {
   readerPressAnimation, readerPressOpacity, readerPressPointer, readerPressScale,
 } from '../../../ui/foundation/ReaderPressMotion';
+import { ReaderAccessibilityActions } from '../../../ui/controls/ReaderAccessibilityActions';
 import { triggerReaderHaptic } from '../../../ui/controls/ReaderTouchHaptic';
 import { readerFrostedInnerSurfaceColor, readerSurfaceLayerSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
@@ -14,6 +15,7 @@ import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame'
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { TYPE_READER_CONTROLS_RETAINED_QUICK_ACTION_LABEL } from '../../../ui/foundation/ReaderTypography';
 import {
+  readerControlCanSeekProgress,
   readerControlCanStepChapter,
   type ReaderControlDocumentSnapshot,
   type ReaderControlIntentHandler,
@@ -38,6 +40,7 @@ import {
   READER_CONTROL_HOME_SHORT_ACTION_HEIGHT,
   READER_CONTROL_PROGRESS_MAX,
   READER_CONTROL_PROGRESS_MIN,
+  readerControlBrightnessAutoHitRegion,
   readerControlBrightnessAutoMarginTop,
   readerControlBrightnessMinRailHeight,
   readerControlBrightnessTrackHeight,
@@ -271,7 +274,8 @@ export class ReaderControlQuickHomeOwner {
 
   progressChangeHandler(presentedRevision: number): (value: number, mode: SliderChangeMode) => void {
     return (value: number, mode: SliderChangeMode): void => {
-      if (presentedRevision !== this.host.paint().progressInputRevision || !this.progressInputEnabled()) return;
+      if (presentedRevision !== this.host.paint().progressInputRevision || !this.progressInputEnabled() ||
+        !this.canSeekProgress()) return;
       const step = reduceReaderControlProgressSlider(this.progress, value, this.sliderMode(mode),
         READER_CONTROL_PROGRESS_MIN, READER_CONTROL_PROGRESS_MAX);
       this.progress = step.state;
@@ -558,7 +562,20 @@ export class ReaderControlQuickHomeOwner {
     if (!this.brightnessInputEnabled()) return;
     const next = Math.round(Math.min(READER_CONTROL_BRIGHTNESS_MAX,
       Math.max(READER_CONTROL_BRIGHTNESS_MIN, this.effectiveBrightnessPercent() + delta * 10)));
+    this.host.effects.intent({ kind: 'inputActivity' });
+    if (next === READER_CONTROL_BRIGHTNESS_MIN || next === READER_CONTROL_BRIGHTNESS_MAX) {
+      triggerReaderHaptic('boundary', this.host.geometry.reducedMotion());
+    } else {
+      triggerReaderHaptic('tap', this.host.geometry.reducedMotion());
+    }
     this.host.effects.intent({ kind: 'brightnessChange', percent: next });
+  }
+
+  canSeekProgress(): boolean {
+    return readerControlCanSeekProgress(
+      this.host.reading.document(),
+      this.host.reading.directoryEntries(),
+    );
   }
 
   canStepChapter(delta: number): boolean {
@@ -680,6 +697,14 @@ export function ReaderControlBrightnessRail($$: ReaderQuickHomeProps) {
       .margin({ top: READER_CONTROL_BRIGHTNESS_CONTROL_GAP })
       .accessibilityText('阅读亮度')
       .accessibilityDescription(`当前${Math.round($$.quick.effectiveBrightnessPercent())}%`)
+      .attributeModifier(new ReaderAccessibilityActions(
+        [
+          { label: '提高阅读亮度', run: (): void => $$.quick.stepBrightness(1) },
+          { label: '降低阅读亮度', run: (): void => $$.quick.stepBrightness(-1) },
+        ],
+        '',
+        (): boolean => $$.quick.brightnessInputEnabled(),
+      ))
       .enabled($$.quick.brightnessInputEnabled())
       .onTouch((event: TouchEvent): void => $$.quick.observeBrightnessTrackTouch(event))
       .gesture(GestureGroup(GestureMode.Exclusive,
@@ -725,13 +750,11 @@ export function ReaderControlBrightnessRail($$: ReaderQuickHomeProps) {
         Math.max(READER_CONTROL_BRIGHTNESS_AUTO_HIT_WIDTH, $$.quick.brightnessAutoVisualSize())))
       .height($$.quick.brightnessAutoHitHeight())
       .padding(0).backgroundColor(Color.Transparent)
-      .responseRegion({
-        x: -(44 - Math.min(READER_CONTROL_BRIGHTNESS_RAIL_WIDTH,
-          Math.max(READER_CONTROL_BRIGHTNESS_AUTO_HIT_WIDTH, $$.quick.brightnessAutoVisualSize()))) / 2,
-        y: -(Math.max(44, $$.quick.brightnessAutoHitHeight()) - $$.quick.brightnessAutoHitHeight()) / 2,
-        width: 44,
-        height: Math.max(44, $$.quick.brightnessAutoHitHeight()),
-      })
+      .responseRegion(readerControlBrightnessAutoHitRegion(
+        Math.min(READER_CONTROL_BRIGHTNESS_RAIL_WIDTH,
+          Math.max(READER_CONTROL_BRIGHTNESS_AUTO_HIT_WIDTH, $$.quick.brightnessAutoVisualSize())),
+        $$.quick.brightnessAutoHitHeight(),
+      ))
       .margin({ top: $$.quick.brightnessAutoMarginTop() })
       .id('reader-control-brightness-auto')
       .accessibilityText($$.quick.host.reading.brightness().automatic ? '跟随系统亮度，已开启，点击改为手动' : '手动亮度，点击跟随系统')
@@ -739,6 +762,9 @@ export function ReaderControlBrightnessRail($$: ReaderQuickHomeProps) {
       .enabled($$.quick.brightnessInputEnabled())
       .onTouch((event: TouchEvent): void => $$.quick.observeBrightnessAutoTouch(event))
       .onClick($$.quick.guardedAction((): void => $$.quick.toggleAutomaticBrightness()));
+    Row() {
+      ReaderControlAccessibleBrightnessActions({ quick: $$.quick });
+    }.width(1).height(1).position({ x: 0, y: 0 });
   }
     .width(READER_CONTROL_BRIGHTNESS_RAIL_WIDTH)
     .height($$.quick.brightnessContentHeight())
@@ -756,11 +782,17 @@ export function ReaderControlBrightnessRail($$: ReaderQuickHomeProps) {
 @Builder
 export function ReaderControlAccessibleBrightnessActions($$: ReaderQuickHomeProps) {
   Text(`降低阅读亮度，当前${Math.round($$.quick.effectiveBrightnessPercent())}%`).width(1).height(1)
+    .fontColor(Color.Transparent)
     .accessibilityRole(AccessibilityRoleType.BUTTON)
-    .enabled($$.quick.brightnessInputEnabled() && $$.quick.effectiveBrightnessPercent() > READER_CONTROL_BRIGHTNESS_MIN)
+    .enabled($$.quick.effectiveBrightnessPercent() > READER_CONTROL_BRIGHTNESS_MIN)
+    .hitTestBehavior($$.quick.brightnessInputEnabled() ? HitTestMode.Default : HitTestMode.None)
+    .accessibilityLevel($$.quick.brightnessInputEnabled() ? 'auto' : 'no')
     .onClick($$.quick.guardedAction((): void => $$.quick.stepBrightness(-1)));
   Text(`提高阅读亮度，当前${Math.round($$.quick.effectiveBrightnessPercent())}%`).width(1).height(1)
+    .fontColor(Color.Transparent)
     .accessibilityRole(AccessibilityRoleType.BUTTON)
-    .enabled($$.quick.brightnessInputEnabled() && $$.quick.effectiveBrightnessPercent() < READER_CONTROL_BRIGHTNESS_MAX)
+    .enabled($$.quick.effectiveBrightnessPercent() < READER_CONTROL_BRIGHTNESS_MAX)
+    .hitTestBehavior($$.quick.brightnessInputEnabled() ? HitTestMode.Default : HitTestMode.None)
+    .accessibilityLevel($$.quick.brightnessInputEnabled() ? 'auto' : 'no')
     .onClick($$.quick.guardedAction((): void => $$.quick.stepBrightness(1)));
 }

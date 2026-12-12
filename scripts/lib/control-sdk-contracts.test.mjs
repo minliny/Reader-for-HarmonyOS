@@ -708,3 +708,66 @@ test('ReaderControlPanelSurface keeps dockRect synchronized on alignment, editin
   const publishAfterOffset = findNodes(translateProp, node => ts.isCallExpression(node) && node.expression.getText() === 'this.publishDockBounds')[0];
   assert.ok(setOffset && publishAfterOffset && setOffset.getStart() < publishAfterOffset.getStart());
 });
+
+test('QuickHome wires accessible brightness actions, bounded chapter-step and bookmark targets, and domain slider gating', () => {
+  const quickHome = source('features/reading/ui/ReaderControlQuickHome');
+  const railBuilder = findNodes(quickHome, node => ts.isFunctionDeclaration(node) && node.name?.text === 'ReaderControlBrightnessRail')[0];
+  assert.ok(railBuilder);
+  const a11yMods = findNodes(railBuilder, node => ts.isNewExpression(node) && node.expression.getText() === 'ReaderAccessibilityActions');
+  assert.equal(a11yMods.length, 1);
+  const accessibleCalls = findNodes(railBuilder, node => ts.isCallExpression(node) && node.expression.getText() === 'ReaderControlAccessibleBrightnessActions');
+  assert.equal(accessibleCalls.length, 1);
+
+  const card = source('features/reading/ui/ReaderControlChapterProgressCard');
+  const chapterStepButtons = findNodes(method(card, 'chapterRow'),
+    node => (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+      node.expression.getText() === 'ReaderIconButton');
+  assert.equal(chapterStepButtons.length, 2);
+  for (const btn of chapterStepButtons) {
+    const props = nodeProperties(btn.arguments[0]);
+    assert.equal(props.verticalTargetLimit, 'this.titleLaneHeight');
+  }
+
+  const bookmarkButtons = componentAttributes(method(card, 'chapterBookmarkRow'), 'Button');
+  assert.equal(bookmarkButtons.length, 1);
+  const bookmarkRegion = nodeProperties(bookmarkButtons[0].attributes.get('responseRegion'));
+  assert.match(bookmarkRegion.y, /readerControlBookmarkPillHitBounds/);
+  assert.match(bookmarkRegion.height, /readerControlBookmarkPillHitBounds/);
+
+  const [slider] = componentAttributes(method(card, 'progressRow'), 'Slider');
+  assert.ok(slider);
+  assert.equal(slider.attributes.get('enabled')?.getText(), 'this.sliderEnabled');
+  assert.equal(slider.attributes.get('hitTestBehavior')?.getText(),
+    'this.sliderEnabled && !this.menuOccludesActions ? HitTestMode.Default : HitTestMode.None');
+});
+
+test('Directory wires editingHost, 6vp-deducted catalog height, tab/back editor dismissal, and preserves locate behavior', () => {
+  const moduleContent = source('features/reading/ui/ReaderControlPanelModuleContent');
+  const dirBuilder = findNodes(moduleContent, node => ts.isFunctionDeclaration(node) && node.name?.text === 'ReaderControlModuleDirectory')[0];
+  assert.ok(dirBuilder);
+  const [dirComp] = findNodes(dirBuilder,
+    node => (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+      node.expression.getText() === 'ReaderControlDirectoryContent');
+  assert.equal(nodeProperties(dirComp.arguments[0]).editingHost, '$$.scene.input.editingHost()');
+
+  const dirContent = source('features/reading/ui/ReaderControlDirectoryContent');
+  const [catalogComp] = findNodes(method(dirContent, 'directoryBody'),
+    node => (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+      node.expression.getText() === 'ReaderCatalogContent');
+  const catalogProps = nodeProperties(catalogComp.arguments[0]);
+  assert.equal(catalogProps.compactViewportHeight,
+    'readerControlDirectoryCatalogViewportHeight(this.availableHeight, this.tabHeight())');
+  assert.equal(catalogProps.editingHost, 'this.editingHost');
+  assert.equal(catalogProps.editorDismissRevision, 'this.editorDismissRevision');
+
+  const catalog = source('features/reading/ui/ReaderCatalogContent');
+  const [searchField] = findNodes(method(catalog, 'catalogTools'),
+    node => (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+      node.expression.getText() === 'ReaderSearchField');
+  assert.equal(nodeProperties(searchField.arguments[0]).directoryDismissRevision, 'this.searchDismissRevision');
+  const [navSurface] = findNodes(method(catalog, 'chapterList'),
+    node => (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+      node.expression.getText() === 'ReaderDirectoryNavigationSurface');
+  assert.equal(nodeProperties(navSurface.arguments[0]).locateCurrentRevision, 'this.locateRevision');
+  assert.ok(method(catalog, 'placeFlatList'));
+});

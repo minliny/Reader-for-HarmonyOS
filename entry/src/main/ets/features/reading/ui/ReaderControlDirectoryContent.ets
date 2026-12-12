@@ -15,6 +15,8 @@ import { readerFloatingPlateShadow } from '../../../ui/surfaces/ReaderSurfaceSpe
 import type { ReaderDirectoryNavigationPortFactory } from '../application/ReaderDirectoryNavigation';
 import type { ReaderBookIdentity, ReaderDirectoryChapterStartBookmarkRequest } from '../presentation/ReaderBookmarkProjection';
 import { EMPTY_READING_DIRECTORY_RECOVERY, type ReadingDirectoryRecovery } from '../presentation/ReadingDirectoryRecovery';
+import type { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
+import { readerControlDirectoryCatalogViewportHeight } from './ReaderControlDirectoryGeometry';
 import { ReaderCatalogContent } from './ReaderCatalogContent';
 import type { ReaderDirectoryDataPublication } from '../../../common/reading/ReaderDirectoryDataSnapshot';
 import type { ReaderControlTemporaryInputKind } from '../presentation/ReaderControlState';
@@ -50,6 +52,7 @@ export struct ReaderControlDirectoryContent {
   @Prop @Watch('dismissDirectoryEditing') dismissTemporaryRevision: number = 0;
   @Prop availableWidth: number = 286;
   @Prop availableHeight: number = 190;
+  editingHost?: ReaderEditingVisibility;
   @Prop chapterDownloadEnabled: boolean = false;
   @Prop mangaSearch: boolean = false;
   @Prop chapterStartBookmarkCreationEnabled: boolean = false;
@@ -80,6 +83,7 @@ export struct ReaderControlDirectoryContent {
   onRetryBookmarkLoad: () => void = (): void => {};
   private mounted: boolean = false;
   private editorFocused: boolean = false;
+  @State private editorDismissRevision: number = 0;
 
   aboutToAppear(): void {
     this.mounted = true;
@@ -127,9 +131,19 @@ export struct ReaderControlDirectoryContent {
   }
 
   private dismissDirectoryEditing(): void {
-    if (!this.editorFocused) return;
-    this.editorFocused = false;
-    this.onTemporaryLayerChange(false);
+    this.editorDismissRevision += 1;
+    this.editingHost?.dismiss();
+    if (this.editorFocused) {
+      this.editorFocused = false;
+      this.onTemporaryLayerChange(false);
+    }
+    try {
+      void inputMethod.getController().hideTextInput().catch((): void => {
+        // Input method may already be detached when control host dismisses.
+      });
+    } catch (_error) {
+      // Ignore detached inputMethod controller during teardown.
+    }
   }
 
   @Builder
@@ -159,7 +173,11 @@ export struct ReaderControlDirectoryContent {
       .accessibilitySelected(this.tab === tab)
       .enabled(this.canAct())
       .responseRegion(readerActionTouchRegion('100%', this.tabHeight()))
-      .onClick((): void => { if (this.canAct()) this.onTabChange(tab); });
+      .onClick((): void => {
+        if (!this.canAct()) return;
+        if (tab !== this.tab) this.dismissDirectoryEditing();
+        this.onTabChange(tab);
+      });
   }
 
   @Builder
@@ -203,7 +221,9 @@ export struct ReaderControlDirectoryContent {
         opening: this.sessionKey,
         currentChapterIndex: this.currentChapterIndex,
         compact: true,
-        compactViewportHeight: Math.max(0, this.availableHeight - this.tabHeight() - 12),
+        compactViewportHeight: readerControlDirectoryCatalogViewportHeight(this.availableHeight, this.tabHeight()),
+        editingHost: this.editingHost,
+        editorDismissRevision: this.editorDismissRevision,
         rowHeight: Math.max(44, this.rowHeight()),
         availableWidth: this.availableWidth,
         showTools: this.progress >= 1,
