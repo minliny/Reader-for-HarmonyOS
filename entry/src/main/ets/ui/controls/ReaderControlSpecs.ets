@@ -33,7 +33,7 @@ export interface ReaderIconButtonSpec {
 // Preserve every current target; bookshelf Search and gated Discover Refresh
 // share one actual specification rather than copying the same geometry.
 const TOOLBAR_STANDARD_ICON: ReaderIconButtonSpec = { boxSize: 44, iconSize: 24, radius: 22, pressedRadius: 12 };
-const TOOLBAR_WIDE_ICON: ReaderIconButtonSpec = { boxSize: 44, iconSize: 44, radius: 22, pressedRadius: 12, pressFeedback: false };
+const TOOLBAR_WIDE_ICON: ReaderIconButtonSpec = { boxSize: 44, iconSize: 44, radius: 22, pressedRadius: 12 };
 const NAVIGATION_BACK_ICON: ReaderIconButtonSpec = { boxSize: 32, iconSize: 20, radius: 16, pressedRadius: 12 };
 const TOOLBAR_COMPACT_ICON: ReaderIconButtonSpec = { boxSize: 44, iconSize: 20, radius: 22, pressedRadius: 12 };
 // Approved manga/floating toolbar geometry, with shared eligibility/feedback.
@@ -41,7 +41,7 @@ const FLOATING_MORE_ICON: ReaderIconButtonSpec = { boxSize: 44, iconSize: 24, ra
 const MANGA_READER_ACTION_ICON: ReaderIconButtonSpec = { boxSize: 44, iconSize: 22, radius: 22, pressedRadius: 12 };
 const MANGA_DOCK_STEP_ICON: ReaderIconButtonSpec = { boxSize: 44, paintSize: 32,
   iconSize: 20, radius: 16, pressedRadius: 16 };
-const READER_CHAPTER_STEP_ICON: ReaderIconButtonSpec = { boxSize: 34, iconSize: 20, radius: 999, pressedRadius: 999, pressFeedback: false };
+const READER_CHAPTER_STEP_ICON: ReaderIconButtonSpec = { boxSize: 34, iconSize: 20, radius: 999, pressedRadius: 999 };
 const FORM_PRIMARY_ICON: ReaderIconButtonSpec = { boxSize: 40, iconSize: 18, radius: 12, pressedRadius: 12 };
 export const READER_SHELF_SECTION_CONTROL_SIZE = 34;
 export const READER_SHELF_SEGMENT_SELECTION_HEIGHT = 28;

@@ -5,6 +5,7 @@ import { readerUiSymbol } from '../foundation/ReaderActionIconResources';
 import { ReaderSymbolIcon } from '../foundation/ReaderSymbolIcon';
 import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
 import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
+import { ReaderDelayedRowPress, readerPressAnimation, readerPressOpacity, readerPressScale } from '../foundation/ReaderPressMotion';
 import { readerOverlayListHeight, readerOverlayViewport } from '../layout/ReaderOverlayGeometry';
 import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_NATIVE_MATERIAL, READER_LAYOUT_SURFACE_HINT, ReaderLayoutOverlayRoot }
   from '../foundation/ReaderLayoutInvariantSignals';
@@ -49,10 +50,15 @@ export class ReaderMenuActionView {
  * action layout and every physical callback reads live admission here. */
 @Component
 export struct ReaderActionMenuSurface {
+  @StorageProp('readerReduceMotion') private appReduceMotion: boolean = false;
+  @State private pressedId: string = '';
+  private readonly rowPress: ReaderDelayedRowPress = new ReaderDelayedRowPress((id: string): void => {
+    this.pressedId = id;
+  });
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
   @StorageProp('readerWindowMetricsRevision') private readerWindowMetricsRevision: number = 0;
-  @StorageProp('readerAppForeground') private foreground: boolean = true;
-  @Prop variant: ReaderActionMenuVariant = 'menu';
+  @StorageProp('readerAppForeground') @Watch('resetPress') private foreground: boolean = true;
+  @Prop @Watch('resetPress') variant: ReaderActionMenuVariant = 'menu';
   @Prop specId: ReaderActionMenuSpecId = 'reader-more-menu';
   @Prop nativeId: string = '';
   @Prop auditAnchoredPopup: boolean = false;
@@ -61,7 +67,7 @@ export struct ReaderActionMenuSurface {
   @Prop nativePopupMaterial: boolean = false;
   @Prop actionIdPrefix: string = '';
   @Prop scheme: string = 'auto';
-  @Prop actions: ReaderMenuActionView[] = [];
+  @Prop @Watch('resetPress') actions: ReaderMenuActionView[] = [];
   @Prop availableWidth: string | number = '100%';
   @Prop viewportHeight: number = -1;
   @Prop reduceMotion: boolean = false;
@@ -71,7 +77,16 @@ export struct ReaderActionMenuSurface {
   private readonly layoutOverlay = ReaderLayoutOverlayRoot.diagnostic('action-menu');
 
   aboutToAppear(): void { this.mounted = true; }
-  aboutToDisappear(): void { this.mounted = false; }
+  aboutToDisappear(): void { this.mounted = false; this.resetPress(); }
+  private resetPress(): void { this.rowPress.cancel(); }
+
+  private motionReduced(): boolean { return this.reduceMotion || this.appReduceMotion; }
+
+  private observePress(event: TouchEvent, id: string): void {
+    this.rowPress.observe(event, id, this.mounted && this.foreground && this.action(id).enabled);
+  }
+
+  private pressed(id: string): boolean { return id.length > 0 && this.pressedId === id; }
 
   build() {
     if (this.variant === 'menu') {
@@ -104,6 +119,7 @@ export struct ReaderActionMenuSurface {
       .outline(this.nativePopupMaterial ? readerNativeSurfaceOutline(this.effectiveScheme(), this.spec().borderRadius) : undefined)
       .height(this.menuHeight())
       .clip(true).scrollBar(BarState.Auto).align(Alignment.TopStart)
+      .onScrollStart((): void => this.rowPress.cancel())
       .onAppear((): void => this.layoutOverlay?.mount(this.getUIContext(), this.nativeId))
       .onDisAppear((): void => this.layoutOverlay?.unmount());
   }
@@ -117,7 +133,7 @@ export struct ReaderActionMenuSurface {
           if (this.action(id).busy) {
             LoadingProgress().width(this.spec().actionIconSize).height(this.spec().actionIconSize)
               .color(readerAppColor(this.spec().actionTextRole, this.effectiveScheme()))
-              .enableLoading(this.foreground && !this.reduceMotion).accessibilityLevel('no');
+              .enableLoading(this.foreground && !this.motionReduced()).accessibilityLevel('no');
           } else {
             ReaderSymbolIcon({
               symbol: this.action(id).symbol!,
@@ -140,10 +156,15 @@ export struct ReaderActionMenuSurface {
           .position({ x: this.spec().dividerInset, y: this.menuActionHeight() - this.spec().dividerHeight });
       }
     }.width('100%').height(this.menuActionHeight());
-    }.width('100%').height(this.menuActionHeight()).padding(0).borderRadius(0)
+    }
+      .scale(readerPressScale(this.pressed(id), this.motionReduced()))
+      .opacity(readerPressOpacity(this.pressed(id), this.motionReduced(), this.action(id).enabled || this.action(id).busy ? 1 : 0.45))
+      .animation(readerPressAnimation(this.motionReduced()))
+      .width('100%').height(this.menuActionHeight()).padding(0).borderRadius(0)
       .id(this.actionIdPrefix.length > 0 ? this.actionIdPrefix + id : this.nativeId.length > 0 ? this.nativeId + '-item-' + id : '')
-      .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.effectiveScheme(), 0, 0, this.action(id).enabled))
-      .opacity(this.action(id).enabled || this.action(id).busy ? 1 : 0.45)
+      .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.effectiveScheme(), 0, 0,
+        this.action(id).enabled, this.pressed(id), false))
+      .onTouch((event: TouchEvent): void => this.observePress(event, id))
       .enabled(this.action(id).enabled)
       .accessibilityText(this.action(id).accessibilityLabel)
       .onClick((): void => this.commitAction(id));
@@ -205,9 +226,15 @@ export struct ReaderActionMenuSurface {
         this.actionSheetSpec().labelLineHeight, this.fontScale()) })
         .padding({ left: this.actionSheetSpec().rowInsetLeft, right: this.actionSheetSpec().rowInsetRight,
           top: this.actionSheetSpec().rowPaddingY, bottom: this.actionSheetSpec().rowPaddingY });
-      }.id(this.actionIdPrefix.length > 0 ? this.actionIdPrefix + id : '').width('100%').padding(0)
-        .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.effectiveScheme(), 0, 0, this.action(id).enabled))
-        .opacity(this.action(id).enabled ? 1 : 0.45).enabled(this.action(id).enabled)
+      }
+        .scale(readerPressScale(this.pressed(id), this.motionReduced()))
+        .opacity(readerPressOpacity(this.pressed(id), this.motionReduced(), this.action(id).enabled ? 1 : 0.45))
+        .animation(readerPressAnimation(this.motionReduced()))
+        .id(this.actionIdPrefix.length > 0 ? this.actionIdPrefix + id : '').width('100%').padding(0)
+        .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.effectiveScheme(), 0, 0,
+          this.action(id).enabled, this.pressed(id), false))
+        .onTouch((event: TouchEvent): void => this.observePress(event, id))
+        .enabled(this.action(id).enabled)
         .accessibilityGroup(true).accessibilityText(this.accessibilityLabel(this.action(id))).onClick((): void => this.commitAction(id));
       if (this.hasFollowingAction(id)) {
         Row().width(`calc(100% - ${this.actionSheetSpec().dividerInset}vp)`).height(this.actionSheetSpec().dividerHeight)

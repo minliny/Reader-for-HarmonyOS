@@ -1,5 +1,6 @@
 import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../common/HarmonyCapabilityPolicy';
 import { FrameCallback } from '@kit.ArkUI';
+import { ReaderPostLayoutFrame } from '../layout/ReaderPostLayoutFrame';
 import { readerAppColor } from '../foundation/ReaderThemeRegistry';
 import { ReaderChoiceRow } from './ReaderChoiceRow';
 import { registerReaderFonts } from '../foundation/ReaderFonts';
@@ -17,7 +18,7 @@ import {
   TOK_SPACE_CONTROL_INLINE,
 } from '../foundation/ReaderTokens';
 import { motionAnimateParam, motionSpecGet } from '../foundation/MotionSpec';
-import { readerMotionReducedFadeParam } from '../foundation/ReaderMotionPolicy';
+import { readerMotionAnimateParam, readerMotionReducedFadeParam } from '../foundation/ReaderMotionPolicy';
 import type { ReaderSelectVariant } from './ReaderSelect';
 import {
   TYPE_SELECT_DEFAULT_VALUE,
@@ -142,7 +143,7 @@ export struct ReaderSelectPanel {
   private mounted: boolean = false;
   private readonly layoutOverlay = ReaderLayoutOverlayRoot.diagnostic('select-panel');
   private generation: number = 0;
-  private reducedEnterGeneration: number = -1;
+  private entryPending: boolean = false;
   private closingValue: string = '';
   private closingOptions: string[] = [];
   private closingSelectedIndex: number = -1;
@@ -177,9 +178,14 @@ export struct ReaderSelectPanel {
     this.closeFinish = undefined;
     registerReaderFonts(this.getUIContext().getFont());
     this.syncOptionDataSource();
+    this.prepareExpansion();
+  }
+
+  private prepareExpansion(): void {
+    this.entryPending = true;
     this.panelOpacity = this.reduceMotion ? 0 : 1;
-    this.expandedHeight = this.fullPanelHeight();
-    this.chevronAngle = -180;
+    this.expandedHeight = this.reduceMotion ? this.fullPanelHeight() : OPTION_H;
+    this.chevronAngle = this.reduceMotion ? -180 : 0;
   }
 
   private syncOptionDataSource(): void {
@@ -214,34 +220,22 @@ export struct ReaderSelectPanel {
     this.closeInFlight = false;
     this.closeFinish = undefined;
     this.syncOptionDataSource();
-    this.panelOpacity = this.reduceMotion ? 0 : 1;
-    if (this.mounted) this.expandPanel();
+    if (this.mounted) {
+      this.prepareExpansion();
+      this.expandPanel();
+    }
   }
 
   private onReduceMotionChanged(): void {
     if (!this.mounted) return;
-    if (!this.reduceMotion) {
-      if (!this.closeInFlight) this.panelOpacity = 1;
+    if (this.closeInFlight) {
+      if (this.reduceMotion) this.fadePanelOut(++this.generation, true);
       return;
     }
-    const generation = ++this.generation;
-    if (this.closeInFlight) this.fadePanelOut(generation, true);
-    else this.expandPanel();
-  }
-
-  private fadePanelIn(): void {
-    const generation = this.generation;
-    if (this.panelOpacity === 1 || this.reducedEnterGeneration === generation) return;
-    this.reducedEnterGeneration = generation;
-    try {
-      const context = this.getUIContext();
-      context.postFrameCallback(new ReaderSelectParentFrame((): void => {
-        if (!this.mounted || this.closeInFlight || !this.reduceMotion || generation !== this.generation) return;
-        try {
-          context.animateTo(readerMotionReducedFadeParam(), (): void => { this.panelOpacity = 1; });
-        } catch (_) { this.panelOpacity = 1; }
-      }));
-    } catch (_) { this.panelOpacity = 1; }
+    this.entryPending = false;
+    this.expandedHeight = this.fullPanelHeight();
+    this.chevronAngle = -180;
+    this.panelOpacity = 1;
   }
 
   private fadePanelOut(generation: number, deferParent: boolean): void {
@@ -270,7 +264,7 @@ export struct ReaderSelectPanel {
     if (this.mounted && !this.closeInFlight) {
       this.syncOptionDataSource();
       this.invalidateOptionHeights();
-      this.expandPanel();
+      this.refreshPanelHeight();
     }
   }
 
@@ -281,7 +275,7 @@ export struct ReaderSelectPanel {
     if (Math.abs((this.optionHeights.get(key) ?? 0) - height) < .1) return;
     this.optionHeights.set(key, height);
     this.measuredHeightRevision += 1;
-    this.expandPanel();
+    this.refreshPanelHeight();
   }
 
   private optionHeightHandler(option: string, selected: boolean): (height: number) => void {
@@ -402,6 +396,7 @@ export struct ReaderSelectPanel {
   private selectedRow() {
     ReaderChoiceRow({
       specId: 'default-selected',
+      reduceMotion: this.reduceMotion,
       label: this.renderedValue(), selected: true, scheme: this.appThemeScheme,
       chevronAngle: this.chevronAngle,
       hideIcon: false,
@@ -417,6 +412,7 @@ export struct ReaderSelectPanel {
   private optionRow(opt: string, index: number = -1, showDivider: boolean = false) {
     ReaderChoiceRow({
       specId: 'default-option',
+      reduceMotion: this.reduceMotion,
       label: opt, scheme: this.appThemeScheme, actionEnabled: true,
       showDivider,
       textLayoutOptions: this.optionTextLayoutOptions?.(opt, this.selectionId),
@@ -481,12 +477,34 @@ export struct ReaderSelectPanel {
     return readerAppColor('TOK_BORDER', this.appThemeScheme);
   }
 
+  private refreshPanelHeight(): void {
+    // A first row measurement can arrive before the entry frame. Keep the
+    // collapsed height until then and resolve the latest measurements in it.
+    if (!this.entryPending || this.reduceMotion) this.expandedHeight = this.fullPanelHeight();
+  }
+
   private expandPanel(): void {
     if (!this.mounted || this.closeInFlight) return;
     if (this.closing) { this.onClosingChanged(); return; }
-    this.expandedHeight = this.fullPanelHeight();
-    this.chevronAngle = -180;
-    if (this.reduceMotion) this.fadePanelIn();
+    if (!this.entryPending) return;
+    const generation = this.generation;
+    const reveal = (): void => {
+      this.entryPending = false;
+      if (!this.reduceMotion) {
+        this.expandedHeight = this.fullPanelHeight();
+        this.chevronAngle = -180;
+      }
+      this.panelOpacity = 1;
+    };
+    try {
+      const context = this.getUIContext();
+      context.postFrameCallback(new ReaderPostLayoutFrame(context, (): void => {
+        if (!this.mounted || this.closeInFlight || !this.entryPending || generation !== this.generation) return;
+        try {
+          context.animateTo(readerMotionAnimateParam('dropdown.menu.expand', this.reduceMotion), reveal);
+        } catch (_) { reveal(); }
+      }));
+    } catch (_) { reveal(); }
   }
 
   private onClosingChanged(): void {

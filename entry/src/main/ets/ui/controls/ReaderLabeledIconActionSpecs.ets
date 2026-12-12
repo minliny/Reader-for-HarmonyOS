@@ -36,7 +36,7 @@ const DISCOVER_APPLY: ReaderLabeledIconActionSpec = {
   dangerRole: undefined, surfaceRole: undefined, borderRole: 'app.action.applyBorder',
   divided: false, iconSize: 14, rowHeight: 34, gap: 0, surfaceOnHit: false, rowWidth: 69.097,
   horizontalPadding: TOK_SPACE_CONTROL_INLINE,
-  radius: 8, centerRow: false, outerHit: false, equalLayout: false, responseOffset: undefined,
+  radius: 8, centerRow: false, outerHit: true, equalLayout: false, responseOffset: undefined,
   naturalHeight: true,
 };
 const SPECS: Record<ReaderLabeledIconActionSpecId, ReaderLabeledIconActionSpec> = {

@@ -8,9 +8,9 @@ import { readerAppColor } from '../foundation/ReaderAppColors';
 import { readerUiSymbol } from '../foundation/ReaderActionIconResources';
 import { ReaderSymbolIcon } from '../foundation/ReaderSymbolIcon';
 import type { ReaderUiSymbolKind } from '../foundation/ReaderUiSymbolCatalog';
-import { READER_REDUCED_FADE_MS } from '../foundation/ProductMotionTiming';
-import { readerMotionAnimateParam, readerMotionReducedFadeParam, readerReduceMotionFromStorage }
-  from '../foundation/ReaderMotionPolicy';
+import { readerMotionAnimateParam } from '../foundation/ReaderMotionPolicy';
+import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
+import { readerPressAnimation, readerPressOpacity, readerPressPointer, readerPressScale } from '../foundation/ReaderPressMotion';
 import { ReaderPostLayoutFrame } from '../layout/ReaderPostLayoutFrame';
 import { readerSurfaceElevation } from '../surfaces/ReaderSurfaceSpecs';
 import { announceReaderTransientToast } from './ReaderTransientAnnouncement';
@@ -44,6 +44,8 @@ export struct ReaderTransientToast {
   @StorageProp(READER_TRANSIENT_HOST_STORAGE_KEY) @Watch('toastChanged') private activeHost: number = 0;
   private hostId: number = -1;
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
+  @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
+  @State private pressPointer: number = -1;
   @StorageProp('readerAppForeground') @Watch('foregroundChanged') private foreground: boolean = true;
   @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
   @State private displayed: boolean = false;
@@ -62,6 +64,7 @@ export struct ReaderTransientToast {
   }
 
   aboutToDisappear(): void {
+    this.pressPointer = -1;
     this.clearDismissTimer();
     if (this.exitingGeneration >= 0 && this.exitingGeneration === this.handledGeneration) {
       retireReaderTransientToast(this.exitingGeneration);
@@ -72,11 +75,13 @@ export struct ReaderTransientToast {
   }
 
   toastChanged(): void {
+    this.pressPointer = -1;
     this.syncToast();
   }
 
   foregroundChanged(): void {
     if (!this.foreground) {
+      this.pressPointer = -1;
       this.clearDismissTimer();
       if (this.activeHost === this.hostId) {
         retireReaderTransientToast(this.handledGeneration);
@@ -145,6 +150,9 @@ export struct ReaderTransientToast {
 
           if ((this.toast.actionLabel?.trim().length ?? 0) > 0) {
             Button(this.toast.actionLabel ?? '', { type: ButtonType.Capsule, stateEffect: false })
+              .scale(readerPressScale(this.pressPointer >= 0, this.reduceMotion))
+              .opacity(readerPressOpacity(this.pressPointer >= 0, this.reduceMotion))
+              .animation(readerPressAnimation(this.reduceMotion))
               .constraintSize({ minHeight: 30 })
               .padding({ left: 12, right: 12 })
               .margin({ left: 6, right: 0 })
@@ -152,8 +160,12 @@ export struct ReaderTransientToast {
               .fontWeight(FontWeight.Bold)
               .fontSize(13)
               .fontColor(readerAppColor(this.toastInkRole(), this.appThemeScheme))
-              .backgroundColor(readerAppColor('TOK_MESSAGE_TAG', this.appThemeScheme))
+              .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_MESSAGE_TAG', this.appThemeScheme),
+                this.appThemeScheme, 'native'))
               .responseRegion({ x: 0, y: -7, width: '100%', height: 44 })
+              .onTouch((event: TouchEvent): void => {
+                this.pressPointer = readerPressPointer(event, this.pressPointer, this.hasAction());
+              })
               .onClick((): void => this.triggerAction());
           }
         }
@@ -299,11 +311,9 @@ export struct ReaderTransientToast {
     this.clearDismissTimer();
     this.displayed = true;
     this.toastOpacity = 0;
-    const reduceMotion = readerReduceMotionFromStorage();
-    this.toastOffsetY = reduceMotion ? 0 : 10;
+    this.toastOffsetY = this.reduceMotion ? 0 : 10;
     try {
-      this.getUIContext().animateTo(reduceMotion ? readerMotionReducedFadeParam() :
-        readerMotionAnimateParam('message.feedback.enter', false), (): void => {
+      this.getUIContext().animateTo(readerMotionAnimateParam('message.feedback.enter', this.reduceMotion), (): void => {
         this.toastOpacity = 1;
         this.toastOffsetY = 0;
       });
@@ -322,24 +332,19 @@ export struct ReaderTransientToast {
     if (this.activeHost !== this.hostId || current === undefined || current.generation !== generation) return;
     this.clearDismissTimer();
     this.exitingGeneration = generation;
-    const reduceMotion = readerReduceMotionFromStorage();
+    this.pressPointer = -1;
+    const finish = (): void => {
+      retireReaderTransientToast(generation);
+      if (this.exitingGeneration === generation) this.exitingGeneration = -1;
+      if (this.handledGeneration === generation) this.displayed = false;
+    };
     try {
-      this.getUIContext().animateTo({
-        duration: reduceMotion ? READER_REDUCED_FADE_MS : 140,
-        curve: Curve.EaseOut,
-        onFinish: (): void => {
-          retireReaderTransientToast(generation);
-          if (this.exitingGeneration === generation) this.exitingGeneration = -1;
-          if (this.handledGeneration === generation) this.displayed = false;
-        },
-      }, (): void => {
+      this.getUIContext().animateTo(readerMotionAnimateParam('message.feedback.exit', this.reduceMotion, finish), (): void => {
         this.toastOpacity = 0;
       });
     } catch (_) {
-      retireReaderTransientToast(generation);
-      if (this.exitingGeneration === generation) this.exitingGeneration = -1;
-      this.displayed = false;
-      this.toastOpacity = 0;
+      finish();
+      if (this.handledGeneration === generation) this.toastOpacity = 0;
     }
   }
 

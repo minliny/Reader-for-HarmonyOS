@@ -2,6 +2,8 @@ import { LengthMetrics } from '@kit.ArkUI';
 import { motionAnimateParam } from '../foundation/MotionSpec';
 import { readerMotionReducedFadeParam } from '../foundation/ReaderMotionPolicy';
 import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
+import { readerPressAnimation, readerPressOpacity, readerPressScale, ReaderPressTarget, readerPressTarget }
+  from '../foundation/ReaderPressMotion';
 import { readerScaledControlHeight } from '../foundation/ReaderSurfaceResolvers';
 import { readerAppColor } from '../foundation/ReaderThemeRegistry';
 import { TOK_BORDER_W } from '../foundation/ReaderTokens';
@@ -37,18 +39,19 @@ export struct ReaderOptionGroup {
   @StorageProp('readerReduceMotion') @Watch('syncThumb') private reduceMotion: boolean = false;
   @StorageLink('readerWindowMetricsRevision') private windowRevision: number = 0;
 
-  @Prop variant: ReaderOptionGroupVariant = 'chips';
+  @Prop @Watch('resetPress') variant: ReaderOptionGroupVariant = 'chips';
   @Prop radiusKind: ReaderOptionGroupRadiusKind = 'pill';
   @Prop surfaceContext: ReaderOptionGroupSurfaceContext = 'paper';
   @Prop @Watch('syncThumb') choices: ReaderOptionChoice[] = [];
   @Prop @Watch('moveThumb') selectedId: string = '';
   @Prop idPrefix: string = '';
   @Prop groupAccessibilityLabel: string = '';
-  @Prop actionEnabled: boolean = true;
+  @Prop @Watch('resetPress') actionEnabled: boolean = true;
   @Prop controlWidth: number = 0;
   @Prop availableWidth: number = 0;
   onSelect: (id: string) => void = (_id: string): void => {};
 
+  @State private press: ReaderPressTarget | undefined = undefined;
   @State private thumbLane: number = 0;
   @State private thumbOpacity: number = 1;
   @State private measuredTrackWidth: number = 0;
@@ -63,6 +66,7 @@ export struct ReaderOptionGroup {
 
   aboutToDisappear(): void {
     this.mounted = false;
+    this.resetPress();
     this.thumbGeneration += 1;
   }
 
@@ -103,7 +107,14 @@ export struct ReaderOptionGroup {
     return index >= 0 ? index : 0;
   }
 
+  private resetPress(): void { this.press = undefined; }
+
+  private observeChoice(event: TouchEvent, id: string): void {
+    this.press = readerPressTarget(event, this.press, id, this.mounted && this.actionEnabled);
+  }
+
   private syncThumb(): void {
+    this.resetPress();
     this.thumbGeneration += 1;
     this.thumbLane = this.selectedIndex();
     this.thumbOpacity = 1;
@@ -211,6 +222,9 @@ export struct ReaderOptionGroup {
         .textAlign(TextAlign.Center)
         .accessibilityLevel('no');
     }
+    .scale(readerPressScale(this.press?.key === choice.id, this.reduceMotion))
+    .opacity(readerPressOpacity(this.press?.key === choice.id, this.reduceMotion, this.actionEnabled ? 1 : 0.45))
+    .animation(readerPressAnimation(this.reduceMotion))
     .layoutWeight(stacked ? 0 : 1)
     .padding({ left: stacked ? 12 : 8, right: stacked ? 12 : 8, top: 4, bottom: 4 })
     .constraintSize(stacked
@@ -224,7 +238,6 @@ export struct ReaderOptionGroup {
       ),
     })
     .borderRadius(this.radiusKind === 'pill' ? 999 : 8)
-    .opacity(this.actionEnabled ? 1 : 0.45)
     .enabled(this.actionEnabled)
     .responseRegion(readerUnionTouchRegion(stacked ? '100%' : '100%', this.chipHeight(stacked)))
     .id(this.choiceId(choice))
@@ -247,6 +260,7 @@ export struct ReaderOptionGroup {
       ),
       'nativeButton',
     ))
+    .onTouch((event: TouchEvent): void => this.observeChoice(event, choice.id))
     .onClick((): void => this.selectChoice(choice));
   }
 
@@ -386,6 +400,9 @@ export struct ReaderOptionGroup {
               .textAlign(TextAlign.Center)
               .accessibilityLevel('no');
           }
+          .scale(readerPressScale(this.press?.key === choice.id, this.reduceMotion))
+          .opacity(readerPressOpacity(this.press?.key === choice.id, this.reduceMotion))
+          .animation(readerPressAnimation(this.reduceMotion))
           .layoutWeight(1)
           .height('100%')
           .padding({ left: 6, right: 6 })
@@ -402,6 +419,7 @@ export struct ReaderOptionGroup {
           .accessibilityRole(AccessibilityRoleType.RADIO)
           .accessibilitySelected(choice.id === this.selectedId)
           .accessibilityText(this.choiceAccessibility(choice))
+          .onTouch((event: TouchEvent): void => this.observeChoice(event, choice.id))
           .onClick((): void => this.selectChoice(choice));
         }, (choice: ReaderOptionChoice, index: number): string => this.choiceKey(choice, index));
       }

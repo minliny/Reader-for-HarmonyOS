@@ -49,6 +49,25 @@ function nodeProperties(node) {
   }));
 }
 
+function callArgs(node, name) {
+  assert.ok(node && (ts.isCallExpression(node) || ts.isNewExpression(node)), name);
+  assert.equal(node.expression.getText(), name);
+  return node.arguments;
+}
+
+function pressMotion(paint, hit = paint) {
+  assert.ok(hit.has('onTouch') && hit.has('onClick'), 'touch supplies feedback while click owns dispatch');
+  const scale = callArgs(paint.get('scale'), 'readerPressScale');
+  const opacity = callArgs(paint.get('opacity'), 'readerPressOpacity');
+  const [clock] = callArgs(paint.get('animation'), 'readerPressAnimation');
+  assert.equal(opacity[0].getText(), scale[0].getText());
+  assert.equal(opacity[1].getText(), scale[1].getText());
+  assert.equal(clock.getText(), scale[1].getText());
+  assert.notEqual(clock.kind, ts.SyntaxKind.FalseKeyword);
+  assert.ok(paint.get('animation').getStart() > Math.max(paint.get('scale').getStart(), paint.get('opacity').getStart()));
+  return scale[0].getText();
+}
+
 // Inspect native declarations without executing ArkUI or inferring rendered geometry.
 test('circular actions bind their painted disc and expanded response region to shared geometry', () => {
   for (const name of ['ReaderFloatingGlassButton', 'ReaderSymbolStepButton']) {
@@ -60,17 +79,20 @@ test('circular actions bind their painted disc and expanded response region to s
     assert.equal(button.get('width')?.getText(), 'READER_CIRCULAR_ACTION_DISC_VP');
     assert.equal(button.get('height')?.getText(), 'READER_CIRCULAR_ACTION_DISC_VP');
     assert.equal(button.get('padding')?.getText(), '0');
-    assert.deepEqual(nodeProperties(button.get('responseRegion')), {
-      x: 'READER_CIRCULAR_ACTION_TARGET_OFFSET_VP', y: 'READER_CIRCULAR_ACTION_TARGET_OFFSET_VP',
-      width: 'READER_CIRCULAR_ACTION_TARGET_VP', height: 'READER_CIRCULAR_ACTION_TARGET_VP',
-    });
+    assert.equal(pressMotion(button), 'this.pressPointer >= 0');
     if (name === 'ReaderFloatingGlassButton') {
+      assert.deepEqual(nodeProperties(button.get('responseRegion')), {
+        x: 'READER_CIRCULAR_ACTION_TARGET_OFFSET_VP', y: 'READER_CIRCULAR_ACTION_TARGET_OFFSET_VP',
+        width: 'READER_CIRCULAR_ACTION_TARGET_VP', height: 'READER_CIRCULAR_ACTION_TARGET_VP',
+      });
       assert.equal(button.get('allowForceDark')?.getText(), 'false');
       assert.equal(button.get('margin')?.getText(), 'READER_FLOATING_ACTION_DISC_MARGIN_VP');
       assert.equal(button.get('clip')?.getText(), 'false');
       assert.equal(button.get('hitTestBehavior')?.getText(), 'HitTestMode.Block');
       assert.equal(button.get('attributeModifier')?.getText(), 'this.paint()');
     } else {
+      assert.deepEqual(callArgs(button.get('responseRegion'), 'readerUnionTouchRegion').map(arg => arg.getText()),
+        ['READER_CIRCULAR_ACTION_DISC_VP', 'READER_CIRCULAR_ACTION_DISC_VP']);
       assert.deepEqual(nodeProperties(button.get('border')), { width: 'TOK_BORDER_W', color: "readerAppColor('TOK_LINE', this.scheme)" });
       assert.equal(button.get('borderRadius')?.getText(), 'READER_CIRCULAR_ACTION_RADIUS_VP');
       const order = [...button.keys()];
@@ -79,15 +101,201 @@ test('circular actions bind their painted disc and expanded response region to s
   }
 });
 
+test('the union adds full bounds without losing the centered 44vp minimum', () => {
+  const tree = source('ui/controls/ReaderActionAccessibility');
+  const minimum = findNodes(tree, node => ts.isVariableDeclaration(node) && node.name.getText() === 'READER_ACTION_MIN_TARGET');
+  assert.equal(minimum[0].initializer.text, '44');
+  const returned = name => tree.statements.find(node => ts.isFunctionDeclaration(node) && node.name.text === name)
+    .body.statements.find(ts.isReturnStatement).expression;
+  const union = returned('readerUnionTouchRegion');
+  assert.ok(ts.isArrayLiteralExpression(union));
+  const [bounds, target] = union.elements;
+  assert.deepEqual(nodeProperties(bounds), { x: '0', y: '0', width: "'100%'", height: "'100%'" });
+  assert.deepEqual(callArgs(target, 'readerActionTouchRegion').map(arg => arg.getText()), ['width', 'height']);
+  const region = returned('readerActionTouchRegion');
+  for (const [offset, size] of [['x', 'width'], ['y', 'height']]) {
+    const numeric = key => {
+      const value = region.properties.find(prop => prop.name.getText() === key).initializer;
+      assert.ok(ts.isConditionalExpression(value));
+      assert.equal(value.condition.getText(), `typeof ${size} === 'number'`);
+      assert.equal(value.whenFalse.getText(), key === offset ? '0' : size);
+      return value.whenTrue;
+    };
+    assert.equal(numeric(offset).getText(), `Math.min(0, (${size} - READER_ACTION_MIN_TARGET) / 2)`);
+    assert.equal(numeric(size).getText(), `Math.max(READER_ACTION_MIN_TARGET, ${size})`);
+  }
+});
+
 test('floating glass applies one whole-node press opacity before choosing the material', () => {
   const paint = source('ui/controls/ReaderFloatingGlassButton');
-  const apply = method(paint, 'applyNormalAttribute');
+  const [{ attributes: button }] = componentAttributes(method(paint, 'build'), 'Button');
   const calls = findNodes(paint, node => attributeName(node) === 'opacity');
   assert.equal(calls.length, 1);
-  const [call] = calls;
-  assert.equal(apply.body.statements[0].expression, call);
-  assert.equal(call.expression.expression.getText(), 'instance');
-  assert.equal(call.arguments[0]?.getText(), 'this.pressed ? 0.86 : 1');
+  assert.ok(calls[0].arguments[0] === button.get('opacity'), 'the material cannot override the button opacity');
+  assert.deepEqual(callArgs(button.get('opacity'), 'readerPressOpacity').map(arg => arg.getText()),
+    ['this.pressPointer >= 0', 'this.reduceMotion']);
+  assert.ok(button.get('animation').getStart() < button.get('attributeModifier').getStart());
+});
+
+test('ArkWeb native buttons compose press feedback inside accessibility without replacing either modifier', () => {
+  const actions = componentAttributes(source('ui/platform/ArkWebExecutionHost'), 'Button');
+  assert.equal(actions.length, 3);
+  for (const { component, attributes } of actions) {
+    assert.equal(nodeProperties(component.arguments[0]).type, 'ButtonType.Capsule');
+    const [, enabled, , , feedback, target] = callArgs(attributes.get('attributeModifier'), 'ReaderActionAccessibility');
+    assert.equal(target.text, 'nativeButton');
+    const args = callArgs(feedback, 'ReaderPressFeedback');
+    assert.equal(args[2].text, 'native');
+    assert.equal(args[3].getText(), 'undefined');
+    assert.equal(args[4].getText(), enabled.getText());
+    pressMotion(attributes);
+  }
+});
+
+test('manga fold and download paint only their own delayed row key', () => {
+  const buttons = componentAttributes(source('ui/patterns/MangaDirectoryEntryRow'), 'Button')
+    .filter(({ component }) => nodeProperties(component.arguments[0]).type === 'ButtonType.Circle');
+  assert.equal(buttons.length, 2);
+  const keys = new Set();
+  for (const { attributes } of buttons) {
+    const press = pressMotion(attributes);
+    const feedback = callArgs(attributes.get('attributeModifier'), 'ReaderPressFeedback');
+    assert.equal(feedback[6].kind, ts.SyntaxKind.FalseKeyword);
+    assert.equal(feedback[5].getText(), press);
+    const observations = findNodes(attributes.get('onTouch'), node => attributeName(node) === 'observe');
+    assert.equal(observations.length, 1);
+    const key = observations[0].arguments[1].getText();
+    assert.equal(press, `this.pressed === ${key}`);
+    keys.add(key);
+  }
+  assert.equal(keys.size, 2);
+  const folds = buttons.flatMap(({ component }) => findNodes(component.body, node =>
+    attributeName(node) === 'animation' && attributeName(node.expression.expression) === 'rotate'));
+  assert.equal(folds.length, 1);
+  const fold = folds[0].arguments[0];
+  assert.ok(ts.isConditionalExpression(fold));
+  assert.equal(fold.condition.getText(), 'this.reduceMotion');
+  assert.equal(fold.whenTrue.kind, ts.SyntaxKind.NullKeyword);
+  assert.equal(callArgs(fold.whenFalse, 'readerMotionAnimateParam')[0].text, 'manga.directory.fold');
+});
+
+test('dropdown expansion and feedback exit use registered clocks with the live motion preference', () => {
+  for (const [file, id] of [['controls/ReaderSelectPanel', 'dropdown.menu.expand'], ['feedback/ReaderTransientToast', 'message.feedback.exit']]) {
+    const transitions = findNodes(source(`ui/${file}`), node => attributeName(node) === 'animateTo' &&
+      node.arguments[0]?.arguments?.[0]?.text === id);
+    assert.equal(transitions.length, 1, id);
+    assert.equal(callArgs(transitions[0].arguments[0], 'readerMotionAnimateParam')[1].getText(), 'this.reduceMotion');
+  }
+});
+
+test('discover apply and select bridge the native hit area to the inner visual row', () => {
+  const apply = source('ui/controls/ReaderLabeledIconAction');
+  const [{ component, attributes }] = componentAttributes(apply, 'Button');
+  const [{ attributes: row }] = componentAttributes(component.body, 'Row');
+  const painted = callArgs(row.get('attributeModifier'), 'ReaderLabeledIconRowModifier').at(-1);
+  assert.equal(pressMotion(row, attributes), 'this.pressPointer >= 0');
+  assert.equal(painted.getText(), 'this.pressPointer >= 0');
+  const gradients = findNodes(apply, node => attributeName(node) === 'gradient');
+  assert.ok(gradients.some(node => node.arguments[1].getText() === 'this.paintPressed'));
+
+  const select = source('ui/controls/ReaderSelect');
+  const [hit] = componentAttributes(method(select, 'phoneTrigger'), 'Button');
+  const [visual] = componentAttributes(method(select, 'standardTrigger'), 'Row');
+  assert.equal(pressMotion(visual.attributes, hit.attributes), 'this.pressPointer >= 0');
+});
+
+test('the rail passes its selected resting paint to the press modifier', () => {
+  const rail = source('app/navigation/MainTabBar');
+  const [{ attributes }] = componentAttributes(method(rail, 'tabItem'), 'Column');
+  const [surface] = callArgs(attributes.get('attributeModifier'), 'ReaderPressFeedback');
+  assert.equal(callArgs(surface, 'this.tabSurface')[0].getText(), 'tab.key');
+  assert.ok(!attributes.has('backgroundColor'));
+  assert.equal(pressMotion(attributes), 'this.press?.key === tab.key');
+});
+
+test('the back, recovery and choice controls each bind shared press motion to their native target', () => {
+  const back = source('ui/chrome/PageBackBar');
+  const buttons = componentAttributes(back, 'Button');
+  assert.equal(buttons.length, 3);
+  for (const { component, attributes } of buttons) {
+    assert.equal(nodeProperties(component.arguments[0]).stateEffect, 'false');
+    assert.equal(pressMotion(attributes), 'this.pressPointer >= 0');
+    const modifier = attributes.get('attributeModifier');
+    const feedback = modifier.expression.getText() === 'ReaderActionAccessibility' ? modifier.arguments[4] : modifier;
+    callArgs(feedback, 'ReaderPressFeedback');
+  }
+  const [recovery] = componentAttributes(source('ui/feedback/ReaderRecoveryAction'), 'Button');
+  assert.equal(pressMotion(recovery.attributes), 'this.pressPointer >= 0');
+  const choice = source('ui/controls/ReaderChoiceRow');
+  for (const [builder, node] of [['flowRow', 'Button'], ['normalRow', 'Row']]) {
+    const [option] = componentAttributes(method(choice, builder), node);
+    assert.equal(pressMotion(option.attributes), 'this.pressed');
+  }
+});
+
+test('toast, batch and directory actions expose a single press and click target', () => {
+  for (const [file, name] of [
+    ['feedback/ReaderTransientToast', 'Button'],
+    ['patterns/ReaderBatchActionBar', 'Row'],
+    ['patterns/ReaderDirectoryLocateBar', 'Text'],
+  ]) {
+    const actions = componentAttributes(source(`ui/${file}`), name).filter(({ attributes }) => attributes.has('onClick'));
+    assert.equal(actions.length, 1, file);
+    const [{ component, attributes }] = actions;
+    pressMotion(attributes);
+    const feedback = callArgs(attributes.get('attributeModifier'), 'ReaderPressFeedback');
+    if (name === 'Button') {
+      assert.equal(nodeProperties(component.arguments[1]).type, 'ButtonType.Capsule');
+      assert.equal(feedback[2].text, 'native');
+    } else {
+      assert.equal(attributes.get('accessibilityRole')?.getText(), 'AccessibilityRoleType.BUTTON');
+      assert.ok(attributes.has('accessibilityText') && attributes.has('enabled'));
+    }
+  }
+});
+
+test('toolbar-wide and chapter-step no longer opt out of shared icon feedback', () => {
+  const specs = source('ui/controls/ReaderControlSpecs');
+  for (const name of ['TOOLBAR_WIDE_ICON', 'READER_CHAPTER_STEP_ICON']) {
+    const [spec] = findNodes(specs, node => ts.isVariableDeclaration(node) && node.name.getText() === name);
+    assert.notEqual(nodeProperties(spec.initializer).pressFeedback, 'false', name);
+  }
+});
+
+test('shared controls animate individual targets and retain the native click path', () => {
+  for (const [file, count] of [
+    ['controls/ReaderOptionGroup', 2], ['controls/ReaderSearchField', 1], ['controls/ReaderVisualChoiceStrip', 1],
+    ['patterns/ReaderBottomTabBar', 1], ['surfaces/ReaderDialogSurface', 2], ['surfaces/ReaderActionMenuSurface', 2],
+  ]) {
+    const buttons = componentAttributes(source(`ui/${file}`), 'Button');
+    assert.equal(buttons.length, count, file);
+    for (const { attributes } of buttons) {
+      const pressed = pressMotion(attributes);
+      if (file === 'surfaces/ReaderActionMenuSurface') {
+        const feedback = callArgs(attributes.get('attributeModifier'), 'ReaderPressFeedback');
+        assert.equal(feedback[5].getText(), pressed);
+        assert.equal(feedback[6].kind, ts.SyntaxKind.FalseKeyword);
+      }
+    }
+  }
+  const header = source('ui/surfaces/ReaderBoundedSurfaceHeader');
+  const close = componentAttributes(header, 'Button');
+  assert.equal(close.length, 4);
+  assert.ok(close.every(({ attributes }) => attributes.has('closePress') && attributes.has('onClick')));
+  const style = method(header, 'closePress');
+  for (const name of ['readerPressScale', 'readerPressOpacity', 'readerPressAnimation', 'readerPressPointer']) {
+    assert.equal(findNodes(style, node => ts.isCallExpression(node) && node.expression.getText() === name).length, 1);
+  }
+});
+
+test('form row runs press and release through the same animation callback', () => {
+  const row = source('ui/controls/ReaderFormRow');
+  const writes = findNodes(row, node => ts.isBinaryExpression(node) && node.left.getText() === 'this.pressed' &&
+    node.operatorToken.kind === ts.SyntaxKind.EqualsToken);
+  assert.equal(writes.length, 1);
+  const [animation] = findNodes(row, node => ts.isCallExpression(node) && node.expression.getText() === 'readerAnimatePress');
+  assert.equal(findNodes(animation.arguments[2], node => node === writes[0]).length, 1);
+  assert.equal(writes[0].right.getText(), 'key.length > 0');
 });
 
 test('full reading edge actions bind the shared square and use their native response region', () => {
