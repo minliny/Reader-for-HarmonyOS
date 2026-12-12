@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
 import { ReaderCoreRequestError } from '@reader/core-harmony';
 import type { BookRequestOptions } from '../../entry/src/main/ets/app/BookRequestScheduler.ts';
@@ -31,10 +32,78 @@ const hooks = registerStrictHarmonyHooks({
     '@ohos.util': createStrictOhosUtilStub({ fixedUuid: '12345678-1234-4234-8123-123456789abc' }),
     '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
   },
+  suffixes: {
+    '/ReaderRuntimeOwner': 'export class ReaderRuntimeOwner { static isCurrent(owner) { return owner?.__current === true; } }',
+  },
   loadEts: true,
+  stripEtsDecorators: true,
 });
 const { RulesManagementGateway, RulesMutationOwner } = await import('../../entry/src/main/ets/features/settings/application/RulesManagementGateway.ts');
+const { RulesManagementPresentation } = await import('../../entry/src/main/ets/features/settings/presentation/RulesManagementPresentation.ets');
 hooks.deregister();
+
+test('retiring Rules preserves the painted rows and rejects further writes and stale reads', { timeout: 10_000 }, async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'reader-rules-route-exit-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const reads = Promise.withResolvers<void>();
+  const releaseRead = Promise.withResolvers<void>();
+  let holdRead = false;
+  let applyCount = 0;
+  const cli = await createRealCoreCliRuntime({
+    dataDirectory: dir,
+    beforeDispatch(method) { if (method === 'rules.mutation.apply') applyCount += 1; },
+    async onResult(method) {
+      if (method !== 'dict-rule.list' || !holdRead) return;
+      reads.resolve();
+      await releaseRead.promise;
+    },
+  });
+  try {
+    const port = { ...cli, __current: true };
+    registerRuntimeRequestPort(() => port as unknown as ReaderRuntimeRequestPort, candidate => candidate === port);
+    const draft = { name: 'Visible dictionary', urlRule: 'https://example.test/dictionary', showRule: '', enabled: true, sortNumber: 0 };
+    const gateway = new RulesManagementGateway(port as unknown as ReadingGatewayRuntime);
+    const presentation = new RulesManagementPresentation();
+    presentation.open(port as never, 'rules-exit', () => true);
+    while (presentation.snapshot.busy) await nextTurn();
+    const operations = presentation.inputOperations('rules-exit');
+    assert.ok(operations);
+    assert.equal(await operations.saveDictRule(draft, 'rules-exit'), undefined);
+    assert.equal(applyCount, 1);
+    const idle = presentation.snapshot;
+    assert.equal(idle.busy, false);
+    assert.equal(idle.dictRules[0]?.name, draft.name);
+
+    presentation.retire();
+    assert.equal(presentation.operations('rules-exit'), undefined);
+    assert.equal(presentation.inputOperations('rules-exit'), undefined);
+    assert.ok(await operations.saveDictRule({ ...draft, name: 'Stale dictionary' }, 'rules-exit'));
+    assert.equal(applyCount, 1);
+    assert.strictEqual(presentation.snapshot, idle);
+
+    presentation.open(port as never, 'rules-reopen', () => true);
+    while (presentation.snapshot.busy) await nextTurn();
+    const refreshedDraft = { ...draft, name: 'New dictionary from Core' };
+    await gateway.saveDictRule(refreshedDraft);
+    holdRead = true;
+    presentation.reconcile('rules-reopen');
+    await reads.promise;
+    const painted = presentation.snapshot;
+    assert.equal(painted.busy, true);
+    assert.deepEqual(painted.dictRules.map(rule => rule.name), [draft.name]);
+    presentation.retire();
+    holdRead = false;
+    releaseRead.resolve();
+    // This request follows the pending reconciliation reads in the CLI queue.
+    const rows = await gateway.listDictRules();
+    assert.ok(rows.some(rule => rule.name === refreshedDraft.name));
+    assert.equal(applyCount, 2);
+    assert.strictEqual(presentation.snapshot, painted);
+  } finally {
+    releaseRead.resolve();
+    await cli.close();
+  }
+});
 
 function runtime(results: (method: string, params: JsonObject) => ReaderCoreResultEvent) {
   const calls: { method: string; params: JsonObject }[] = [];

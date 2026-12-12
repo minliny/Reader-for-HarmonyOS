@@ -10,7 +10,6 @@ export interface ReaderRouteChromePolicyInput {
   readonly statusBarTopInset: number;
   readonly expandedLayout: boolean;
   readonly embeddedWide: boolean;
-  readonly bookPresent: boolean;
   readonly mangaOwnsEdges: boolean;
   readonly readerSessionActive: boolean;
   readonly directoryReturnTarget: 'detail' | 'readerControl';
@@ -33,7 +32,7 @@ function finiteNonNegative(value: number): number {
 const SECONDARY_DESTINATIONS: ReadonlySet<string> = new Set<string>([
   'detail', 'directory', 'bookshelfMultiSelect', 'bookshelfManagement', 'bookshelfSettings',
   'rulesManagement', 'sync', 'downloads', 'source', 'sourceTools',
-  'settings-general', 'settings-backup', 'settings-webdav-config', 'settings-about', 'settings-licenses',
+  'settings-general', 'settings-backup', 'settings-webdav-config', 'settings-about', 'settings-licenses', 'settings-license',
 ]);
 
 export function readerSecondaryChromeRoute(route: string, extendsToWindowEdges: boolean): boolean {
@@ -53,14 +52,11 @@ export function resolveReaderRouteChromePolicy(input: ReaderRouteChromePolicyInp
   const safeTop = finiteNonNegative(input.statusBarTopInset);
   const nativeStyle = isReaderNativeChromeStyle(input.navigationAppearance);
 
-  const readerOwnsEdges = input.mangaOwnsEdges ||
-    (input.readerSessionActive && (input.route === 'reading' ||
-      (input.route === 'directory' && input.directoryReturnTarget === 'readerControl')));
-
-  const detailWithBook = input.bookPresent && (input.route === 'detail' ||
-    (input.route === 'directory' && input.directoryReturnTarget === 'detail'));
-
-  const readerOrDetailOwnsEdges = readerOwnsEdges || detailWithBook;
+  // The destination still paints after its book/session has been retired.
+  const detailRoute = input.route === 'detail' ||
+    (input.route === 'directory' && input.directoryReturnTarget === 'detail');
+  const readerOwnsEdges = !detailRoute && (input.mangaOwnsEdges ||
+    (input.readerSessionActive && (input.route === 'reading' || input.route === 'directory')));
 
   if (readerOwnsEdges || input.route === 'reading') {
     return {
@@ -69,21 +65,22 @@ export function resolveReaderRouteChromePolicy(input: ReaderRouteChromePolicyInp
       nestedStackExtendsEdges: !input.embeddedWide,
       headerMode: 'immersive',
       headerTopSafeInset: 0,
-      overlaySafeTop: readerOrDetailOwnsEdges ? 0 : safeTop,
-      messageSafeTop: readerOrDetailOwnsEdges ? safeTop : 0,
+      overlaySafeTop: readerOwnsEdges ? 0 : safeTop,
+      messageSafeTop: readerOwnsEdges ? safeTop : 0,
     };
   }
 
   if (input.route === 'detail' || input.route === 'directory') {
+    const ownsEdgeTop = detailRoute && !input.embeddedWide;
     const headerMode: ReaderRouteHeaderMode = nativeStyle ? 'nativeEdge' : 'floatingPill';
     return {
-      ownsEdgeTop: detailWithBook,
-      indexTopSafeInset: detailWithBook ? 0 : safeTop,
+      ownsEdgeTop,
+      indexTopSafeInset: ownsEdgeTop || input.embeddedWide ? 0 : safeTop,
       nestedStackExtendsEdges: !input.embeddedWide,
       headerMode,
-      headerTopSafeInset: detailWithBook ? safeTop : 0,
-      overlaySafeTop: detailWithBook ? 0 : safeTop,
-      messageSafeTop: detailWithBook ? safeTop : 0,
+      headerTopSafeInset: ownsEdgeTop ? safeTop : 0,
+      overlaySafeTop: ownsEdgeTop ? 0 : safeTop,
+      messageSafeTop: ownsEdgeTop ? safeTop : 0,
     };
   }
 

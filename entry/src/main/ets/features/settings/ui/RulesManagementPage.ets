@@ -26,7 +26,8 @@ import { ReaderStandardPage } from '../../../ui/layout/ReaderStandardPage';
 import { ReaderNativeAlertOwner, type ReaderNativeAlertOptions } from '../../../ui/platform/ReaderNativeAlertOwner';
 import { ReaderDialogHost } from '../../../ui/surfaces/ReaderDialogHost';
 import { DialogActionView, ReaderDialogSurface, readerDialogCardTransition, readerDialogScrimTransition } from '../../../ui/surfaces/ReaderDialogSurface';
-import { RulesManagementPresentation, type RulesManagementSnapshot } from '../presentation/RulesManagementPresentation';
+import { emptyRulesManagementSnapshot, RulesManagementPresentation,
+  type RulesManagementSnapshot } from '../presentation/RulesManagementPresentation';
 import { RULES_MANAGEMENT_SETTINGS_ACTION_ID } from '../presentation/SettingsNavigationItems';
 
 type RulesTab = 'replace' | 'txt' | 'dict' | 'subscription';
@@ -268,21 +269,43 @@ export function rulesManagementImportFocus(identity: string, embeddedWide: boole
 
 @Component
 export struct RulesManagementSurface {
-  @ObjectLink presentation: RulesManagementPresentation;
+  @ObjectLink @Watch('capturePaint') presentation: RulesManagementPresentation;
   @Prop inputEnabled: boolean = true;
   @Prop embeddedWide: boolean = false;
   @Prop headerTopSafeInset: number = 0;
   secondaryChrome: ReaderSecondaryChrome | undefined = undefined;
-  @Prop identity: string = '';
+  @Prop @Watch('capturePaint') identity: string = '';
+  @Prop @Watch('capturePaint') activeRootLane: boolean = false;
+  @State private snapshot: RulesManagementSnapshot = emptyRulesManagementSnapshot();
+  @State private paintIdentity: string = '';
+  private mounted: boolean = false;
   onTemporaryBackBridge: (handler: (() => boolean) | undefined, identity: string, blocksSettingsSwitch?: () => boolean) => void =
     (_handler: (() => boolean) | undefined, _identity: string, _blocks?: () => boolean): void => {};
   onBack: () => void = (): void => {};
-  onImport: () => void = (): void => {};
+  onImport: (identity: string) => void = (_identity: string): void => {};
+
+  aboutToAppear(): void {
+    this.mounted = true;
+    this.paintIdentity = this.identity;
+    this.capturePaint();
+  }
+  aboutToDisappear(): void { this.mounted = false; }
+
+  private capturePaint(): void {
+    // Only the foreground root tab may reuse this surface for a new opening.
+    const identity = this.activeRootLane ? this.identity : this.paintIdentity;
+    if (!this.mounted || this.presentation.identity !== identity || this.presentation.operations(identity) === undefined) return;
+    this.paintIdentity = identity;
+    this.snapshot = this.presentation.snapshot;
+  }
+
   build() {
-    RulesManagementPage({ snapshot: this.presentation.snapshot, identity: this.identity, embeddedWide: this.embeddedWide,
-      headerTopSafeInset: this.headerTopSafeInset, secondaryChrome: this.secondaryChrome, inputEnabled: this.inputEnabled,
-      actions: (): RulesManagementPresentation | undefined => this.presentation.inputOperations(this.identity),
-      onTemporaryBackBridge: this.onTemporaryBackBridge, onBack: this.onBack, onImport: this.onImport });
+    ForEach([this.paintIdentity], (identity: string): void => {
+      RulesManagementPage({ snapshot: this.snapshot, identity, embeddedWide: this.embeddedWide,
+        headerTopSafeInset: this.headerTopSafeInset, secondaryChrome: this.secondaryChrome, inputEnabled: this.inputEnabled,
+        actions: (): RulesManagementPresentation | undefined => this.presentation.inputOperations(identity),
+        onTemporaryBackBridge: this.onTemporaryBackBridge, onBack: this.onBack, onImport: this.onImport });
+    }, (identity: string): string => identity);
   }
 }
 
@@ -337,7 +360,7 @@ export struct RulesManagementPage {
   onTemporaryBackBridge: (handler: (() => boolean) | undefined, identity: string, blocksSettingsSwitch?: () => boolean) => void =
     (_handler: (() => boolean) | undefined, _identity: string, _blocks?: () => boolean): void => {};
   onBack: () => void = (): void => {};
-  onImport: () => void = (): void => {};
+  onImport: (identity: string) => void = (_identity: string): void => {};
 
   aboutToAppear(): void { this.mounted = true; this.registerBackBridge(); this.onSnapshot(); }
   aboutToDisappear(): void {
@@ -483,7 +506,7 @@ export struct RulesManagementPage {
           ReaderButton({ scheme: this.scheme, variant: 'tonal', label: '导入规则包',
             focusId: rulesManagementImportFocus(this.identity).preferred,
             actionEnabled: !this.snapshot.busy && this.snapshot.mutation?.blocked !== true,
-            onAction: (): void => { if (this.current(true)) this.onImport(); } });
+            onAction: (): void => { if (this.current(true)) this.onImport(this.identity); } });
           ReaderButton({ scheme: this.scheme, variant: 'tonal', label: '导出规则包', actionEnabled: !this.snapshot.busy,
             onAction: (): void => { if (this.current()) this.actions()?.exportBundle(this.identity); } });
         }.width('100%');

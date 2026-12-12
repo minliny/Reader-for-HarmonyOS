@@ -92,6 +92,7 @@ const hooks = registerStrictHarmonyHooks({
     '/ReaderWindowCoordinator': 'export class ReaderWindowCoordinator {} export class ReaderWindowChromeStyle {}',
   },
   loadEts: true,
+  stripEtsDecorators: true,
 });
 
 const {
@@ -108,7 +109,39 @@ const { SyncGateway } =
   await import('../../entry/src/main/ets/features/sync/application/SyncGateway.ts');
 const { SyncOrchestrator, resolveSyncDraftReset } =
   await import('../../entry/src/main/ets/features/sync/application/SyncOrchestrator.ts'.replace(/\.ts$/, '.ets'));
+const { SyncPresentation } = await import('../../entry/src/main/ets/features/sync/presentation/SyncPresentation.ets');
 hooks.deregister();
+
+test('retiring Sync preserves the loaded screen and immediately detaches operations', async () => {
+  const startSaveCount = savedCalls.length;
+  const runtime = { __current: true };
+  const presentation = new SyncPresentation();
+  mockStateResult = () => ({
+    config: {
+      url: 'https://dav.invalid', user: 'reader', password: 'p', backupPassword: 'bp',
+      directory: '/ReaderBackup', allowInsecureTls: false,
+    },
+  });
+  presentation.open(runtime as never, 'sync-exit', () => true);
+  for (let turn = 0; turn < 30 && presentation.snapshot.facts?.read.fact !== 'current'; turn += 1) {
+    await nextTurn();
+  }
+  assert.equal(presentation.ready, true);
+  assert.equal(presentation.snapshot.webdavUser, 'reader');
+  const operations = presentation.operations('sync-exit');
+  assert.ok(operations);
+  operations.open();
+  const painted = presentation.snapshot;
+
+  presentation.retire();
+  assert.equal(presentation.operations('sync-exit'), undefined);
+  assert.equal(operations.isPresentationCurrent('sync-exit'), false);
+  operations.saveConfig('https://dav.invalid', 'stale', 'p', 'bp', '/ReaderBackup', false);
+  await nextTurn();
+  assert.equal(savedCalls.length, startSaveCount);
+  assert.equal(presentation.snapshot, painted);
+  assert.equal(presentation.ready, true);
+});
 
 test('SyncGateway masks AssetStore format errors during pending configSaveIntent and propagates/preserves allowInsecureTls', async () => {
   savedCalls.length = 0;

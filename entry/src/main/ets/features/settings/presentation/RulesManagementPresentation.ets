@@ -16,27 +16,28 @@ export interface RulesManagementSnapshot {
   preview?: RuleSourceSubscriptionPreview;
 }
 interface RulesOpening { owner: ReaderRuntimeOwner; gateway: RulesManagementGateway; identity: string; current: () => boolean; input: () => boolean; }
-function emptyRules(): RulesManagementSnapshot {
+export function emptyRulesManagementSnapshot(): RulesManagementSnapshot {
   return { replaceRules: [], txtTocRules: [], dictRules: [], subscriptions: [], busy: false, message: '', failed: false };
 }
 
 @Observed
 export class RulesManagementPresentation {
-  snapshot: RulesManagementSnapshot = emptyRules();
+  snapshot: RulesManagementSnapshot = emptyRulesManagementSnapshot();
   identity: string = '';
   private opening: RulesOpening | undefined;
 
   open(owner: ReaderRuntimeOwner, identity: string, current: () => boolean, input: () => boolean = current): void {
     if (identity.length === 0 || this.operations(identity) !== undefined || !current() || !ReaderRuntimeOwner.isCurrent(owner)) return;
-    if (this.opening?.owner !== owner) this.snapshot = emptyRules();
+    const reset = this.opening?.owner !== owner;
     this.opening = { owner, identity, current, input, gateway: new RulesManagementGateway(owner) };
+    if (reset) this.snapshot = emptyRulesManagementSnapshot();
     this.identity = identity;
     this.reconcile(identity);
   }
   operations(identity: string): RulesManagementPresentation | undefined { return this.current(this.opening, identity) ? this : undefined; }
   inputAllowed(identity: string): boolean { return this.current(this.opening, identity) && this.opening?.input() === true; }
   inputOperations(identity: string): RulesManagementPresentation | undefined { return this.inputAllowed(identity) ? this : undefined; }
-  retire(): void { this.identity = ''; this.opening = undefined; this.snapshot = emptyRules(); }
+  retire(): void { this.identity = ''; this.opening = undefined; }
 
   reconcile(identity: string, retry: boolean = false): void {
     void this.perform(identity, async (opening: RulesOpening, current: () => boolean): Promise<string> => {

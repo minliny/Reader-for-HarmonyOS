@@ -69,22 +69,45 @@ struct SyncActionButton {
 
 @Component
 export struct SyncSurface {
-  @ObjectLink presentation: SyncPresentation;
+  @ObjectLink @Watch('capturePaint') presentation: SyncPresentation;
   @Prop expandedLayout: boolean = false;
   @Prop headerTopSafeInset: number = 0;
   secondaryChrome: ReaderSecondaryChrome | undefined = undefined;
   @Prop embeddedWide: boolean = false;
-  @Prop identity: string = '';
+  @Prop @Watch('capturePaint') identity: string = '';
+  @Prop @Watch('capturePaint') activeRootLane: boolean = false;
+  @State private snapshot: SyncSnapshot = DEFAULT_SYNC_SNAPSHOT;
+  @State private ready: boolean = false;
+  @State private paintIdentity: string = '';
   @State private viewportWidth: number = 0;
   @State private paneOriginX: number = -1;
+  private mounted: boolean = false;
   onBack: () => void = (): void => {};
 
+  aboutToAppear(): void {
+    this.mounted = true;
+    this.paintIdentity = this.identity;
+    this.capturePaint();
+  }
+  aboutToDisappear(): void { this.mounted = false; }
+
+  private capturePaint(): void {
+    // A destination keeps its opening through exit. Root tabs can reuse the same surface.
+    const identity = this.activeRootLane ? this.identity : this.paintIdentity;
+    if (!this.mounted || this.presentation.operations(identity) === undefined) return;
+    this.paintIdentity = identity;
+    this.snapshot = this.presentation.snapshot;
+    this.ready = this.presentation.ready;
+  }
+
   build() {
-    if (this.presentation.ready) {
-      SyncPage({ headerTopSafeInset: this.headerTopSafeInset, snapshot: this.presentation.snapshot,
-        secondaryChrome: this.secondaryChrome,
-        embeddedWide: this.embeddedWide, operations: (): SyncOrchestrator | undefined => this.presentation.operations(this.identity),
-        onBack: (): void => { if (this.presentation.operations(this.identity) !== undefined) this.onBack(); } });
+    if (this.ready) {
+      ForEach([this.paintIdentity], (identity: string): void => {
+        SyncPage({ headerTopSafeInset: this.headerTopSafeInset, snapshot: this.snapshot,
+          secondaryChrome: this.secondaryChrome,
+          embeddedWide: this.embeddedWide, operations: (): SyncOrchestrator | undefined => this.presentation.operations(identity),
+          onBack: (): void => { if (this.presentation.operations(identity) !== undefined) this.onBack(); } });
+      }, (identity: string): string => identity);
     } else {
       ReaderStandardPage({ floatingHeader: true, embeddedWide: this.embeddedWide, secondaryChrome: this.secondaryChrome,
         headerTopSafeInset: this.headerTopSafeInset, variant: 'sync',
@@ -103,7 +126,7 @@ export struct SyncSurface {
       embeddedWide: this.embeddedWide,
       showBack: !this.embeddedWide, paneOriginX: this.embeddedWide ? this.paneOriginX : -1,
       paneWidthVp: this.embeddedWide ? this.viewportWidth : -1,
-      onBack: (): void => { if (this.presentation.operations(this.identity) !== undefined) this.onBack(); } });
+      onBack: (): void => { if (this.presentation.operations(this.paintIdentity) !== undefined) this.onBack(); } });
   }
 
   @Builder

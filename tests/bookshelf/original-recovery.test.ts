@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { ATOMIC_FILE_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
 import { createRealCoreCliRuntime } from '../helpers/real-core-cli-runtime.ts';
 import {
@@ -29,7 +30,11 @@ const shim = new Map([
   ['../../../app/BundledBookSourceSupply', `import { createHash } from 'node:crypto';
     export async function sha256Hex(value) { return createHash('sha256').update(value).digest('hex'); }`],
 ]);
-const hooks = registerStrictHarmonyHooks({ specifiers: shim, loadEts: true });
+const hooks = registerStrictHarmonyHooks({ specifiers: shim, loadEts: true, stripEtsDecorators: true,
+  suffixes: {
+    '/ReaderHeaderMetrics': 'export const APP_FLOATING_HEADER_BAR_HEIGHT = 56; export const APP_FLOATING_HEADER_TOP_GAP = 8;',
+  },
+});
 const { ReaderCoreRequestError } = await import('@reader/core-harmony');
 const { BookshelfManagementGateway } =
   await import('../../entry/src/main/ets/features/bookshelf/application/BookshelfManagementGateway.ts');
@@ -38,6 +43,8 @@ const { BookshelfManagementOrchestrator } =
 const { BookshelfCatalogOwner, BookshelfFlowGateway, BookshelfOperationOwner } =
   await import('../../entry/src/main/ets/features/bookshelf/application/BookshelfFlowGateway.ts');
 const { BookshelfHost } = await import('../../entry/src/main/ets/features/bookshelf/application/BookshelfHost.ets');
+const { BookshelfManagementPresentation } =
+  await import('../../entry/src/main/ets/features/bookshelf/presentation/BookshelfPresentations.ets');
 const { flushRegisteredLibraryCaches, ReaderLibraryActivationScope } =
   await import('../../entry/src/main/ets/app/ReaderLibraryActivationRegistry.ts');
 hooks.deregister();
@@ -163,6 +170,65 @@ async function groupNames(cli: Cli): Promise<string[]> {
   const groups = (await cli.request('book-group.list', {})).data['groups'] as { groupName: string }[];
   return groups.map(group => group.groupName);
 }
+
+test('retiring shelf management freezes its rows and revokes idle writes and pending reads', { timeout: 10_000 }, async context => {
+  const env = await createRealTestEnv('reader-shelf-management-exit-');
+  const heldRead = Promise.withResolvers<void>(), releaseRead = Promise.withResolvers<void>();
+  context.after(async () => {
+    releaseRead.resolve();
+    await env.close();
+  });
+  let holdRead = false;
+  let applyCount = 0;
+  const { owner } = bookshelfRuntime(env.filesDir, env.cli, {
+    async request(method, params, options) {
+      if (method === APPLY) applyCount += 1;
+      const reply = await env.cli.request(method, params, options);
+      if (holdRead && method === 'book-group.list') {
+        heldRead.resolve();
+        await releaseRead.promise;
+      }
+      return reply;
+    },
+  });
+  const host = new BookshelfHost();
+  const presentation = new BookshelfManagementPresentation();
+  const first = 'management', second = 'management-reopened';
+  presentation.open(owner, host, first, current);
+  const lane = presentation.host(first);
+  assert.ok(lane);
+  while (lane.currentSnapshot().busy) await nextTurn();
+  const saved = await lane.saveGroup('Visible group', '0', 0, first);
+  assert.equal(saved.receipt?.receipt.confirmation, 'confirmed');
+  assert.equal(applyCount, 1);
+  const idle = presentation.snapshot;
+  assert.equal(idle.busy, false);
+  assert.deepEqual(idle.data.groups.map(group => group.groupName), ['Visible group']);
+
+  presentation.retire();
+  assert.equal(presentation.host(first), undefined);
+  assert.equal(lane.isPresentationCurrent(first), false);
+  await lane.saveGroup('Stale group', '0', 0, first);
+  assert.equal(applyCount, 1);
+  assert.strictEqual(presentation.snapshot, idle);
+
+  presentation.open(owner, host, second, current);
+  while (lane.currentSnapshot().busy) await nextTurn();
+  await BookshelfManagementGateway.forRuntime(owner).write(CREATE,
+    { groupName: 'New group from Core' }, new ReaderWriteEvidence(), current);
+  holdRead = true;
+  lane.open(second);
+  await heldRead.promise;
+  const painted = presentation.snapshot;
+  assert.equal(painted.busy, true);
+  assert.deepEqual(painted.data.groups.map(group => group.groupName), ['Visible group']);
+  presentation.retire();
+  releaseRead.resolve();
+  while (lane.currentSnapshot().busy) await nextTurn();
+  assert.deepEqual((await groupNames(env.cli)).sort(), ['New group from Core', 'Visible group']);
+  assert.equal(applyCount, 2);
+  assert.strictEqual(presentation.snapshot, painted);
+});
 
 test('lost reply reconciles through the Core receipt and a reopened presentation can write again', async context => {
   const env = await createRealTestEnv('reader-bookshelf-lost-reply-');

@@ -990,10 +990,10 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/settings/ui/SettingsPage.ets#SettingsPage.licenses::shared.page-state",
+      "id": "entry/src/main/ets/features/settings/ui/SettingsPage.ets#SettingsLicensePage.content::shared.page-state",
       "file": "entry/src/main/ets/features/settings/ui/SettingsPage.ets",
-      "owner": "SettingsPage",
-      "member": "licenses",
+      "owner": "SettingsLicensePage",
+      "member": "content",
       "family": "shared.page-state",
       "category": "许可正文的加载和读取失败",
       "effectiveHost": "当前开源许可子页呈现所选许可文件的读取状态。",

@@ -53,7 +53,6 @@ test('resolveReaderRouteChromePolicy assigns single safe-top owner on primary an
       statusBarTopInset: safeTop,
       expandedLayout: false,
       embeddedWide: false,
-      bookPresent: false,
       mangaOwnsEdges: false,
       readerSessionActive: false,
       directoryReturnTarget: 'detail',
@@ -83,7 +82,7 @@ test('exhaustive ReaderRoute matrix never double-consumes top safe inset across 
             for (const mangaOwnsEdges of [false, true]) {
               for (const readerSessionActive of [false, true]) {
                 for (const directoryReturnTarget of ['detail', 'readerControl'] as const) {
-                  const decision = resolveReaderRouteChromePolicy({
+                  const input = {
                     route,
                     navigationAppearance: prefs(override),
                     statusBarTopInset: safeTop,
@@ -93,7 +92,8 @@ test('exhaustive ReaderRoute matrix never double-consumes top safe inset across 
                     mangaOwnsEdges,
                     readerSessionActive,
                     directoryReturnTarget,
-                  });
+                  };
+                  const decision = resolveReaderRouteChromePolicy(input);
                   assert.equal(
                     decision.indexTopSafeInset > 0 && decision.headerTopSafeInset > 0,
                     false,
@@ -117,7 +117,6 @@ test('resolveReaderRouteChromePolicy avoids duplicate inset for embedded wide se
     statusBarTopInset: safeTop,
     expandedLayout: true,
     embeddedWide: true,
-    bookPresent: false,
     mangaOwnsEdges: false,
     readerSessionActive: false,
     directoryReturnTarget: 'detail',
@@ -134,7 +133,6 @@ test('resolveReaderRouteChromePolicy avoids duplicate inset for embedded wide se
     statusBarTopInset: safeTop,
     expandedLayout: true,
     embeddedWide: false,
-    bookPresent: false,
     mangaOwnsEdges: false,
     readerSessionActive: false,
     directoryReturnTarget: 'detail',
@@ -145,6 +143,58 @@ test('resolveReaderRouteChromePolicy avoids duplicate inset for embedded wide se
   assert.equal(classicWideSettingsHome.headerTopSafeInset, 0);
 });
 
+test('detail and its directory keep header ownership after their book is retired', () => {
+  for (const route of ['detail', 'directory'] as const) {
+    for (const chrome of ['classic', 'native'] as const) {
+      const input = {
+        route,
+        navigationAppearance: prefs(chrome),
+        statusBarTopInset: 38,
+        expandedLayout: false,
+        embeddedWide: false,
+        bookPresent: true,
+        mangaOwnsEdges: false,
+        readerSessionActive: false,
+        directoryReturnTarget: 'detail' as const,
+      };
+      const visible = resolveReaderRouteChromePolicy(input);
+      const retiredBook = { ...input, bookPresent: false };
+      const exiting = resolveReaderRouteChromePolicy(retiredBook);
+      assert.equal(exiting.ownsEdgeTop, true, route);
+      assert.equal(exiting.indexTopSafeInset, 0, route);
+      assert.equal(exiting.headerTopSafeInset, 38, route);
+      assert.deepEqual(exiting, visible);
+    }
+  }
+});
+
+test('manga canvas does not take the header inset from detail and its directory', () => {
+  const manga = {
+    navigationAppearance: prefs('native'),
+    statusBarTopInset: 38,
+    expandedLayout: false,
+    embeddedWide: false,
+    mangaOwnsEdges: true,
+    readerSessionActive: true,
+  };
+  const reading = resolveReaderRouteChromePolicy({ ...manga, route: 'reading', directoryReturnTarget: 'readerControl' });
+  assert.equal(reading.headerMode, 'immersive');
+  assert.equal(reading.headerTopSafeInset, 0);
+  const readerDirectory = resolveReaderRouteChromePolicy({ ...manga, route: 'directory', directoryReturnTarget: 'readerControl' });
+  assert.equal(readerDirectory.headerMode, 'immersive');
+  assert.equal(readerDirectory.headerTopSafeInset, 0);
+  for (const route of ['detail', 'directory'] as const) {
+    const detail = resolveReaderRouteChromePolicy({ ...manga, route, directoryReturnTarget: 'detail' });
+    assert.equal(detail.headerMode, 'nativeEdge', route);
+    assert.equal(detail.indexTopSafeInset, 0, route);
+    assert.equal(detail.headerTopSafeInset, 38, route);
+    const embedded = resolveReaderRouteChromePolicy({ ...manga, route, embeddedWide: true, directoryReturnTarget: 'detail' });
+    assert.equal(embedded.ownsEdgeTop, false, route);
+    assert.equal(embedded.indexTopSafeInset, 0, route);
+    assert.equal(embedded.headerTopSafeInset, 0, route);
+  }
+});
+
 test('resolveReaderRouteChromePolicy switches headerMode cleanly under classic override and fullscreen readers', () => {
   const safeTop = 40;
   const classicSecondary = resolveReaderRouteChromePolicy({
@@ -153,7 +203,6 @@ test('resolveReaderRouteChromePolicy switches headerMode cleanly under classic o
     statusBarTopInset: safeTop,
     expandedLayout: false,
     embeddedWide: false,
-    bookPresent: false,
     mangaOwnsEdges: false,
     readerSessionActive: false,
     directoryReturnTarget: 'detail',
@@ -169,7 +218,6 @@ test('resolveReaderRouteChromePolicy switches headerMode cleanly under classic o
     statusBarTopInset: safeTop,
     expandedLayout: false,
     embeddedWide: false,
-    bookPresent: true,
     mangaOwnsEdges: false,
     readerSessionActive: true,
     directoryReturnTarget: 'readerControl',
