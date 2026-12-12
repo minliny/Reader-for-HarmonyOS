@@ -35,7 +35,7 @@ import { groupedSearchResults, type SearchContentType, type SearchResultRow } fr
 
 interface PaintedResult {
   row: SearchResultRow;
-  renderKey: string;
+  signature: string;
   cover: string | undefined;
 }
 
@@ -201,6 +201,8 @@ export struct LibrarySearchResults {
   private visibleStart = 0;
   private visibleEnd = 0;
   private pendingKey = '';
+  private restoreRequest = 0;
+  private queryRevision = -1;
   private mounted = false;
   private temporaryBack: () => boolean = (): boolean => this.closePanel();
   coordinator: BookAcquisitionCoordinator | undefined;
@@ -221,6 +223,7 @@ export struct LibrarySearchResults {
   }
   aboutToDisappear(): void {
     this.mounted = false;
+    this.cancelRestore();
     this.rowPress.cancel();
     if (this.presentation.model.temporaryBack === this.temporaryBack) this.presentation.model.temporaryBack = undefined;
     this.coordinator?.setPreparationVisible(false);
@@ -229,7 +232,7 @@ export struct LibrarySearchResults {
   private visibilityChanged(): void {
     if (!this.mounted) return;
     if (this.presented) { this.syncRows(); this.restorePosition(); }
-    else { this.panel = 'none'; this.coordinator?.setPreparationVisible(false); }
+    else { this.cancelRestore(); this.panel = 'none'; this.coordinator?.setPreparationVisible(false); }
   }
   private closePanel(): boolean {
     if (!this.accepting() || this.panel === 'none') return false;
@@ -239,39 +242,44 @@ export struct LibrarySearchResults {
   private syncRows(): void {
     if (!this.mounted || !this.isCurrent()) return;
     const host = this.presentation.host, own = host.viewState;
+    if (this.queryRevision !== own.revision) {
+      this.cancelRestore();
+      this.queryRevision = own.revision;
+    }
     this.view = host.presentation();
     const filtered = this.view.results.filter((book: SearchBook): boolean =>
       (this.sourceFilter === '全部' || (this.sourceFilter === '本地') === (book.sourceId === 'local')) &&
       (this.mediaFilter === '全部类型' || (this.mediaFilter === '漫画') === (book.category === 'comic')));
     const rows = groupedSearchResults(filtered, host.shelfMembership() ?? [], this.view.keyword, own.shownKeys);
-    own.shownKeys = rows.map((row: SearchResultRow): string => row.key);
+    own.updateShownKeys(rows.map((row: SearchResultRow): string => row.key));
     this.latestRows.clear();
-    this.data.replaceRows(rows.map((row: SearchResultRow): PaintedResult => {
+    this.data.syncRows(rows.map((row: SearchResultRow): PaintedResult => {
       const cover = bookCoverDisplayUrl(row.book.coverUrl) ?? row.variants.map((book: SearchBook): string | undefined =>
         bookCoverDisplayUrl(book.coverUrl)).find((url: string | undefined): boolean => url !== undefined);
       const sourceCount = new Set<string>(row.variants.map((book: SearchBook): string => book.sourceId)).size;
       const painted: PaintedResult = {
         row,
         cover,
-        renderKey: JSON.stringify([row.key, row.inBookshelf, row.book.sourceId, row.book.sourceName,
+        signature: JSON.stringify([row.inBookshelf, row.book.category, row.book.kind, row.book.intro, row.book.sourceId, row.book.sourceName,
           sourceCount, row.book.latestChapterTitle, row.book.title, row.book.author, cover]),
       };
       this.latestRows.set(row.key, painted);
       return painted;
-    }));
+    }), (item: PaintedResult): string => item.row.key,
+      (prev: PaintedResult, next: PaintedResult): boolean => prev.signature !== next.signature);
     this.count = rows.length;
     this.prepareVisible();
   }
 
   private applyFilter(source: string, media: SearchContentType): void {
     if (!this.accepting()) return;
+    this.cancelRestore();
     this.sourceFilter = source;
     this.mediaFilter = media;
     const own = this.presentation.host.viewState;
     own.category = source;
     own.contentType = media;
-    own.shownKeys = [];
-    own.anchorIndex = 0;
+    own.updateShownKeys([]);
     this.visibleStart = 0;
     this.visibleEnd = 0;
     this.syncRows();
@@ -283,19 +291,29 @@ export struct LibrarySearchResults {
       probe.emit('search-filter-applied', 'business', payload);
     }
   }
+  private cancelRestore(): void {
+    this.restoreRequest += 1;
+    this.pendingKey = '';
+  }
+  private restoreCurrent(request: number, key: string): boolean {
+    return this.accepting() && this.queryRevision === this.presentation.host.viewState.revision &&
+      request === this.restoreRequest && this.pendingKey === key;
+  }
   private restorePosition(): void {
     if (!this.accepting()) return;
     const own = this.presentation.host.viewState;
     const returning = own.takeReturningResult();
     if (returning.length > 0) this.pendingKey = returning;
     const key = this.pendingKey;
-    const at = key.length > 0 ? own.shownKeys.indexOf(key) : own.anchorIndex;
-    if (this.count <= 0 || at < 0) return;
-    const index = Math.min(at, this.count - 1);
+    const request = ++this.restoreRequest;
+    const anchor = key.length > 0 ? key : own.anchorIndex > 0 ? own.shownKeys[own.anchorIndex] : undefined;
+    if (this.count <= 0) return;
     try {
       const ui = this.getUIContext();
       ui.postFrameCallback(new ReaderPostLayoutFrame(ui, (): void => {
-        if (!this.accepting() || index >= this.count) return;
+        if (!this.restoreCurrent(request, key)) return;
+        const index = anchor === undefined ? 0 : own.shownKeys.indexOf(anchor);
+        if (index < 0 || index >= this.count) return;
         try { this.scroller.scrollToIndex(index, false); } catch (_) { /* Scroller may be retired before post-layout delivery. */ }
         if (key.length > 0) this.focusReturned(key);
       }));
@@ -303,10 +321,11 @@ export struct LibrarySearchResults {
   }
   private focusReturned(key: string): void {
     if (this.pendingKey !== key) return;
+    const request = this.restoreRequest;
     try {
       const ui = this.getUIContext();
       ui.postFrameCallback(new ReaderPostLayoutFrame(ui, (): void => {
-        if (!this.accepting() || this.pendingKey !== key) return;
+        if (!this.restoreCurrent(request, key)) return;
         try {
           ui.getFocusController().requestFocus(this.rowId(key));
         } catch (_) { /* Focus target may wait for List virtualization. */ }
@@ -508,7 +527,7 @@ export struct LibrarySearchResults {
               });
             }.padding({ left: this.expandedLayout ? 5 : 0, right: this.expandedLayout ? 5 : 0 });
           }
-        }, (item: PaintedResult): string => item.renderKey);
+        }, (item: PaintedResult): string => this.data.renderKey(item));
         if (this.view.hasMore && !this.view.running && !this.view.stopped) {
           ListItem() {
             ReaderButton({ specId: 'search-retry-progress', label: '加载更多',
@@ -517,7 +536,13 @@ export struct LibrarySearchResults {
         }
       }.lanes(this.expandedLayout ? 2 : 1).width('100%').layoutWeight(1)
         .padding({ left: this.expandedLayout ? 19 : 16, right: this.expandedLayout ? 19 : 16, bottom: 16 })
+        .maintainVisibleContentPosition(true)
         .onScrollStart((): void => this.rowPress.cancel())
+        .onWillStartDragging((): void => this.cancelRestore())
+        .onWillScroll((_offset: number, _state: ScrollState, source: ScrollSource): void => {
+          if (source === ScrollSource.DRAG || source === ScrollSource.FLING || source === ScrollSource.OTHER_USER_INPUT ||
+            source === ScrollSource.SCROLL_BAR || source === ScrollSource.SCROLL_BAR_FLING) this.cancelRestore();
+        })
         .onScrollIndex((start: number, end: number): void => this.onViewport(start, end))
         .id(`reader-search-result-list:${this.presentation.host.viewState.revision}`);
     } else {

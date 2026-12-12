@@ -5,6 +5,8 @@ import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
 import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
+import { indexedListRows, type IndexedListRow } from '../../../ui/foundation/ReaderKeyedListDiff';
+import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { TOK_BORDER_W, TOK_SPACE_SM, TOK_SPACE_XS } from '../../../ui/foundation/ReaderTokens';
@@ -25,6 +27,8 @@ import { BookRemovalDialogPresentation, type BookRemovalOpening, BookshelfManage
   BookshelfMutationPresentation } from '../presentation/BookshelfPresentations';
 import type { LocalImportDialogState } from '../application/BookshelfFlowGateway';
 export type { LocalImportDialogState } from '../application/BookshelfFlowGateway';
+
+const DIALOG_LIST_MAX_HEIGHT_VP = 280;
 
 interface BookshelfDialogWidth {
   width: number;
@@ -85,12 +89,20 @@ export struct BookRemovalDialogHost {
 
 @Component
 struct BookshelfGroupDialogCard {
-  @ObjectLink presentation: BookshelfManagementPresentation;
+  @ObjectLink @Watch('syncGroups') presentation: BookshelfManagementPresentation;
+  private readonly groups = new ReaderArrayDataSource<BookGroup>();
   @Prop containerWidthVp: number = 0;
   @Prop identity: string = '';
   @Prop scheme: string = 'day';
   @Prop foreground: boolean = true;
   isInputAllowed?: () => boolean = undefined;
+
+  aboutToAppear(): void { this.syncGroups(); }
+
+  private syncGroups(): void {
+    this.groups.syncRows(this.presentation.snapshot.data.groups, (group: BookGroup): string => String(group.groupId),
+      (prev: BookGroup, next: BookGroup): boolean => prev.groupName !== next.groupName);
+  }
 
   private current(): boolean {
     return this.foreground && this.presentation.groupIdentity === this.identity && (this.isInputAllowed?.() ?? true);
@@ -185,9 +197,14 @@ struct BookshelfGroupDialogCard {
         },
       });
       this.choice('');
-      ForEach(this.presentation.snapshot.data.groups, (group: BookGroup): void => {
-        this.choice(group.groupName);
-      }, (group: BookGroup): string => `${group.groupId}:${group.groupName}`);
+      if (this.presentation.snapshot.data.groups.length > 0) {
+        List({ space: TOK_SPACE_SM }) {
+          LazyForEach(this.groups, (group: BookGroup): void => {
+            ListItem() { this.choice(group.groupName); }
+          }, (group: BookGroup): string => this.groups.renderKey(group));
+        }.width('100%').constraintSize({ maxHeight: DIALOG_LIST_MAX_HEIGHT_VP })
+          .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST });
+      }
     }.width('100%');
   }
 
@@ -267,7 +284,8 @@ export struct BookshelfGroupDialog {
 
 @Component
 struct BookshelfImportDialogCard {
-  @ObjectLink presentation: BookshelfMutationPresentation;
+  @ObjectLink @Watch('syncResults') presentation: BookshelfMutationPresentation;
+  private readonly results = new ReaderArrayDataSource<IndexedListRow<LocalImportItem>>();
   @Prop containerWidthVp: number = 0;
   @Prop identity: number = 0;
   @Prop navigation: number = 0;
@@ -275,8 +293,21 @@ struct BookshelfImportDialogCard {
   @Prop foreground: boolean = true;
   private mounted: boolean = false;
 
-  aboutToAppear(): void { this.mounted = true; }
+  aboutToAppear(): void {
+    this.mounted = true;
+    this.syncResults();
+  }
   aboutToDisappear(): void { this.mounted = false; }
+
+  private syncResults(): void {
+    // The batch preserves picker order, but exposes no path or id for same-name files.
+    const items: LocalImportItem[] = this.currentBatch()?.items ?? [];
+    this.results.syncRows(indexedListRows(items, (item: LocalImportItem): string => item.fileName),
+      (row: IndexedListRow<LocalImportItem>): string => row.id,
+      (prev: IndexedListRow<LocalImportItem>, next: IndexedListRow<LocalImportItem>): boolean =>
+        prev.value.state !== next.value.state || prev.value.disposition !== next.value.disposition ||
+        prev.value.failure?.message !== next.value.failure?.message);
+  }
 
   private currentState(): LocalImportDialogState {
     return this.presentation.snapshot.importPresentation?.state ?? 'fileSelection';
@@ -320,6 +351,45 @@ struct BookshelfImportDialogCard {
   }
 
   @Builder
+  private resultItem(item: LocalImportItem) {
+    Row({ space: TOK_SPACE_SM }) {
+      Stack({ alignContent: Alignment.Center }) {
+        ReaderSymbolIcon({
+          symbol: readerUiSymbol(item.failure === undefined ? 'check' : 'close'),
+          iconSize: 12,
+          iconColor: readerAppColor(item.failure === undefined ? 'TOK_GREEN' : 'TOK_DANGER', this.scheme),
+        });
+      }
+      .width(24).height(24).borderRadius(12)
+      .backgroundColor(readerAppColor(item.failure === undefined ? 'TOK_PRIMARY_SOFT' : 'app.action.destructiveSoft', this.scheme))
+      .accessibilityLevel('no');
+      Column({ space: 2 }) {
+        Text(item.fileName)
+          .fontFamily(TYPE_FILE_IMPORT_NAME.fontFamily)
+          .fontWeight(TYPE_FILE_IMPORT_NAME.fontWeight)
+          .fontSize(TYPE_FILE_IMPORT_NAME.fontSizeFp)
+          .lineHeight(readerLineHeightFp(TYPE_FILE_IMPORT_NAME.lineHeightFp, TYPE_FILE_IMPORT_NAME.fontSizeFp))
+          .fontColor(readerAppColor('TOK_INK', this.scheme))
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+        Text(item.failure?.message ?? (item.disposition === 'existing' ? '已在书架' : '新增成功'))
+          .fontFamily(TYPE_FILE_IMPORT_HINT.fontFamily)
+          .fontWeight(TYPE_FILE_IMPORT_HINT.fontWeight)
+          .fontSize(TYPE_FILE_IMPORT_HINT.fontSizeFp)
+          .lineHeight(readerLineHeightFp(TYPE_FILE_IMPORT_HINT.lineHeightFp, TYPE_FILE_IMPORT_HINT.fontSizeFp))
+          .fontColor(readerAppColor(item.failure !== undefined ? 'TOK_DANGER' :
+            item.disposition === 'existing' ? 'TOK_MUTED' : 'TOK_GREEN', this.scheme))
+          .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
+      }.layoutWeight(1).alignItems(HorizontalAlign.Start);
+    }
+    .width('100%')
+    .padding(10)
+    .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme))
+    .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
+    .borderRadius(12)
+    .alignItems(VerticalAlign.Center);
+  }
+
+  @Builder
   private message() {
     Column({ space: TOK_SPACE_SM }) {
       if (this.currentState() === 'pickerOpening' || this.currentState() === 'importing') {
@@ -332,44 +402,14 @@ struct BookshelfImportDialogCard {
           .fontSize(TYPE_FILE_IMPORT_PROGRESS.fontSizeFp)
           .lineHeight(readerLineHeightFp(TYPE_FILE_IMPORT_PROGRESS.lineHeightFp, TYPE_FILE_IMPORT_PROGRESS.fontSizeFp))
           .fontColor(readerAppColor('TOK_INK', this.scheme));
-        ForEach(this.currentBatch()!.items, (item: LocalImportItem): void => {
-          Row({ space: TOK_SPACE_SM }) {
-            Stack({ alignContent: Alignment.Center }) {
-              ReaderSymbolIcon({
-                symbol: readerUiSymbol(item.failure === undefined ? 'check' : 'close'),
-                iconSize: 12,
-                iconColor: readerAppColor(item.failure === undefined ? 'TOK_GREEN' : 'TOK_DANGER', this.scheme),
-              });
-            }
-            .width(24).height(24).borderRadius(12)
-            .backgroundColor(readerAppColor(item.failure === undefined ? 'TOK_PRIMARY_SOFT' : 'app.action.destructiveSoft', this.scheme))
-            .accessibilityLevel('no');
-            Column({ space: 2 }) {
-              Text(item.fileName)
-                .fontFamily(TYPE_FILE_IMPORT_NAME.fontFamily)
-                .fontWeight(TYPE_FILE_IMPORT_NAME.fontWeight)
-                .fontSize(TYPE_FILE_IMPORT_NAME.fontSizeFp)
-                .lineHeight(readerLineHeightFp(TYPE_FILE_IMPORT_NAME.lineHeightFp, TYPE_FILE_IMPORT_NAME.fontSizeFp))
-                .fontColor(readerAppColor('TOK_INK', this.scheme))
-                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-              Text(item.failure?.message ?? (item.disposition === 'existing' ? '已在书架' : '新增成功'))
-                .fontFamily(TYPE_FILE_IMPORT_HINT.fontFamily)
-                .fontWeight(TYPE_FILE_IMPORT_HINT.fontWeight)
-                .fontSize(TYPE_FILE_IMPORT_HINT.fontSizeFp)
-                .lineHeight(readerLineHeightFp(TYPE_FILE_IMPORT_HINT.lineHeightFp, TYPE_FILE_IMPORT_HINT.fontSizeFp))
-                .fontColor(readerAppColor(item.failure !== undefined ? 'TOK_DANGER' :
-                  item.disposition === 'existing' ? 'TOK_MUTED' : 'TOK_GREEN', this.scheme))
-                .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
-            }.layoutWeight(1).alignItems(HorizontalAlign.Start);
-          }
-          .width('100%')
-          .padding(10)
-          .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme))
-          .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
-          .borderRadius(12)
-          .alignItems(VerticalAlign.Center);
-        }, (item: LocalImportItem, index: number): string =>
-          `${index}:${item.fileName}:${item.state}:${item.disposition ?? ''}:${item.failure?.code ?? ''}`);
+        if (this.currentBatch()!.items.length > 0) {
+          List({ space: TOK_SPACE_SM }) {
+            LazyForEach(this.results, (row: IndexedListRow<LocalImportItem>): void => {
+              ListItem() { this.resultItem(row.value); }
+            }, (row: IndexedListRow<LocalImportItem>): string => this.results.renderKey(row));
+          }.width('100%').constraintSize({ maxHeight: DIALOG_LIST_MAX_HEIGHT_VP })
+            .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST });
+        }
       } else {
         Button({ type: ButtonType.Normal, stateEffect: false }) {
           Column({ space: TOK_SPACE_SM }) {

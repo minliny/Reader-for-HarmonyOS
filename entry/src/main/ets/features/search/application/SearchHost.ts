@@ -80,6 +80,7 @@ interface SearchRun {
 }
 
 const MAX_WORKERS = 8;
+const SEARCH_PUBLICATION_MS = 150;
 const EMPTY_PAGES_PER_SWEEP = 3;
 
 function ready(cursor: SourceCursor): boolean { return cursor.progress.state === 'ready'; }
@@ -110,7 +111,9 @@ export class SearchHost {
 
   private readonly core: () => SearchCore;
   private readonly isVisible: () => boolean;
-  private readonly changed: () => void;
+  private readonly publish: () => void;
+  private publicationTimer: number | undefined;
+  private publishedHits = false;
   private readonly observe: SearchObserver | undefined;
   private readonly canObserve: () => boolean;
 
@@ -118,7 +121,7 @@ export class SearchHost {
     observe?: SearchObserver, canObserve: () => boolean = (): boolean => false) {
     this.core = core;
     this.isVisible = visible;
-    this.changed = changed;
+    this.publish = changed;
     this.observe = observe;
     this.canObserve = canObserve;
   }
@@ -155,7 +158,7 @@ export class SearchHost {
     const sleepers = this.sleepers.splice(0);
     for (const resume of sleepers) resume();
   }
-  resume(): void { this.visibilityChanged(); this.changed(); }
+  resume(): void { this.visibilityChanged(); this.publishNow(); }
 
   refreshSources(): void {
     if (!this.opened) return;
@@ -249,7 +252,7 @@ export class SearchHost {
       run.retrying = true;
       const current = (): boolean => this.opened && this.run === run && this.generation === generation;
       void this.readLocal(gateway, run, current).finally((): void => this.finish(run, current));
-      this.changed();
+      this.publishNow();
       return;
     }
     this.invalidate();
@@ -340,7 +343,35 @@ export class SearchHost {
       localFailed: run?.localFailed ?? false };
   }
 
+  private cancelPublication(): void {
+    if (this.publicationTimer !== undefined) clearTimeout(this.publicationTimer);
+    this.publicationTimer = undefined;
+  }
+
+  private publishNow(): void {
+    this.cancelPublication();
+    this.publishedHits = (this.run?.books.size ?? 0) > 0;
+    try { this.publish(); } catch (_error) { /* A retired observer cannot interrupt a search. */ }
+  }
+
+  // Merge notifications only. Source receipts, progress and candidate updates remain live.
+  private changed(): void {
+    const run = this.run;
+    if (run === undefined || run.pending === 0 || (!this.publishedHits && run.books.size > 0)) {
+      this.publishNow();
+      return;
+    }
+    if (this.publicationTimer !== undefined) return;
+    const timer = setTimeout((): void => {
+      if (this.publicationTimer !== timer || this.run !== run) return;
+      this.publicationTimer = undefined;
+      this.publishNow();
+    }, SEARCH_PUBLICATION_MS);
+    this.publicationTimer = timer;
+  }
+
   private invalidate(): void {
+    this.cancelPublication();
     this.generation += 1;
     this.visibilityChanged();
   }
@@ -386,7 +417,7 @@ export class SearchHost {
     const refreshCursors = run.cursors === undefined || run.sourcesStale;
     run.retrying = sweep === 'retry';
     run.pending = 1;
-    this.changed();
+    this.publishNow();
     const online = async (): Promise<void> => {
       try {
         if (refreshCursors) {
@@ -429,7 +460,7 @@ export class SearchHost {
           }
           run.sourcesFailed = false;
           run.sourcesStale = false;
-          if (pruned) this.changed();
+          if (pruned) this.publishNow();
         }
         await this.searchPages(gateway, run, sweep, generation, session, current);
       } catch (_error) {
@@ -450,9 +481,7 @@ export class SearchHost {
     } catch (_error) {
       if (current()) run.localFailed = true;
     } finally {
-      if (current()) {
-        try { this.changed(); } catch (_error) { /* Keep pending count releasable on observer failure. */ }
-      }
+      if (current()) this.changed();
     }
   }
 

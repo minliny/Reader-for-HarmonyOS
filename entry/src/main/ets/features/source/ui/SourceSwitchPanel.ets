@@ -65,6 +65,11 @@ interface SourceSwitchCandidateRef {
   source: SourceSwitchCandidate;
 }
 
+interface SourceSwitchRow {
+  source: SourceSwitchCandidate;
+  latency: number | undefined;
+}
+
 /** Shared modal carrier for the detail and retained reader source picker. */
 @Component
 export struct SourceSwitchPanel {
@@ -83,7 +88,7 @@ export struct SourceSwitchPanel {
   @Prop @Watch('refreshRows') state: SourceSwitchPanelState;
   @State private query: string = '';
   @State private latestFirst: boolean = false;
-  private readonly rows = new ReaderArrayDataSource<SourceSwitchCandidate>();
+  private readonly rows = new ReaderArrayDataSource<SourceSwitchRow>();
   @Prop currentSourceId: string = '';
   @Prop bookTitle: string = '';
   @Prop author: string = '';
@@ -275,7 +280,16 @@ export struct SourceSwitchPanel {
   }
 
   private refreshRows(): void {
-    this.rows.replaceRows(this.candidateRows().filter((row: SourceSwitchCandidate): boolean => row.isCurrent !== true));
+    const allowCachedLatency = this.state.kind === 'candidates' && this.state.allowCachedLatency === true;
+    const rows = this.candidateRows().filter((source: SourceSwitchCandidate): boolean => source.isCurrent !== true)
+      .map((source: SourceSwitchCandidate): SourceSwitchRow => ({
+        source, latency: sourceSwitchSearchLatency(source, allowCachedLatency),
+      }));
+    this.rows.syncRows(rows, (row: SourceSwitchRow): string =>
+      sourceSwitchCandidateKey(row.source.sourceId, row.source.bookUrl),
+      (prev: SourceSwitchRow, next: SourceSwitchRow): boolean => prev.latency !== next.latency ||
+        prev.source.sourceName !== next.source.sourceName || prev.source.sourceVersion !== next.source.sourceVersion ||
+        prev.source.latestChapterTitle !== next.source.latestChapterTitle);
   }
 
   private discoveryCandidateCount(): number {
@@ -562,18 +576,18 @@ export struct SourceSwitchPanel {
               }.width('100%').padding({ top: 4, bottom: 4 });
             }
           }
-          LazyForEach(this.rows, (source: SourceSwitchCandidate): void => {
+          LazyForEach(this.rows, (item: SourceSwitchRow): void => {
             ListItem() {
               Row({ space: SOURCE_SWITCH_VISUAL.rowGap }) {
                 Column({ space: 1 }) {
-                  Text(source.sourceName || source.sourceId)
+                  Text(item.source.sourceName || item.source.sourceId)
                     .fontFamily(TYPE_SOURCE_SWITCH_NOVEL_NAME.fontFamily)
                     .fontWeight(TYPE_SOURCE_SWITCH_NOVEL_NAME.fontWeight)
                     .fontSize(TYPE_SOURCE_SWITCH_NOVEL_NAME.fontSizeFp)
                     .lineHeight(readerLineHeightFp(TYPE_SOURCE_SWITCH_NOVEL_NAME.lineHeightFp, TYPE_SOURCE_SWITCH_NOVEL_NAME.fontSizeFp))
                     .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
                     .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-                  Text(sourceSwitchNovelChapter(source))
+                  Text(sourceSwitchNovelChapter(item.source))
                     .fontFamily(TYPE_SOURCE_SWITCH_NOVEL_CHAPTER.fontFamily)
                     .fontSize(TYPE_SOURCE_SWITCH_NOVEL_CHAPTER.fontSizeFp)
                     .lineHeight(readerLineHeightFp(TYPE_SOURCE_SWITCH_NOVEL_CHAPTER.lineHeightFp, TYPE_SOURCE_SWITCH_NOVEL_CHAPTER.fontSizeFp))
@@ -581,42 +595,34 @@ export struct SourceSwitchPanel {
                     .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
                 }.alignItems(HorizontalAlign.Start).layoutWeight(1);
 
-                Text(this.latencyText(source))
+                Text(this.latencyText(item.source))
                   .width(this.narrowDrawer() ? SOURCE_SWITCH_VISUAL.narrowTimingColumnWidth : SOURCE_SWITCH_VISUAL.timingColumnWidth)
                   .textAlign(TextAlign.End)
                   .fontFamily(TYPE_SOURCE_SWITCH_NOVEL_LATENCY.fontFamily)
                   .fontSize(TYPE_SOURCE_SWITCH_NOVEL_LATENCY.fontSizeFp)
                   .lineHeight(readerLineHeightFp(TYPE_SOURCE_SWITCH_NOVEL_LATENCY.lineHeightFp, TYPE_SOURCE_SWITCH_NOVEL_LATENCY.fontSizeFp))
                   .fontFeature('"tnum" 1')
-                  .fontColor(readerAppColor(this.latencySlow(source) ? 'TOK_ACCENT' : 'TOK_MUTED', this.appThemeScheme))
+                  .fontColor(readerAppColor(this.latencySlow(item.source) ? 'TOK_ACCENT' : 'TOK_MUTED', this.appThemeScheme))
                   .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
               }
               .width('100%').padding({ left: 10, right: 10, top: 6, bottom: 6 })
               .constraintSize({ minHeight: sourceSwitchNovelRowHeight(1) })
               .alignItems(VerticalAlign.Center)
               .border({ width: { bottom: TOK_BORDER_W }, color: readerAppColor('TOK_ROW_DIVIDER', this.appThemeScheme) })
-              .accessibilityGroup(true).accessibilityText(source.sourceName || source.sourceId).accessibilitySelected(false)
+              .accessibilityGroup(true).accessibilityText(item.source.sourceName || item.source.sourceId).accessibilitySelected(false)
               .enabled(this.isCurrent($$.scopeId))
-              .backgroundColor(this.pressed === sourceSwitchCandidateKey(source.sourceId, source.bookUrl)
+              .backgroundColor(this.pressed === sourceSwitchCandidateKey(item.source.sourceId, item.source.bookUrl)
                 ? readerAppColor('app.sourceSwitch.selectedRow', this.appThemeScheme) : Color.Transparent)
               .onTouch((event: TouchEvent): void => {
-                this.rowPress.observe(event, sourceSwitchCandidateKey(source.sourceId, source.bookUrl), this.isCurrent($$.scopeId));
+                this.rowPress.observe(event, sourceSwitchCandidateKey(item.source.sourceId, item.source.bookUrl), this.isCurrent($$.scopeId));
               })
               .onClick((): void => {
-                if (this.isCurrent($$.scopeId)) this.onSelectCandidate(source, $$.scopeId);
+                if (this.isCurrent($$.scopeId)) this.onSelectCandidate(item.source, $$.scopeId);
               });
             }
-          }, (source: SourceSwitchCandidate): string => JSON.stringify([
-            sourceSwitchCandidateKey(source.sourceId, source.bookUrl),
-            source.sourceName ?? '',
-            source.latestChapterTitle ?? '',
-            source.latencyMs ?? '',
-            source.latencyFromCache ?? false,
-            source.sourceVersion ?? '',
-            source.isCurrent ?? false,
-            this.state.kind === 'candidates' && this.state.allowCachedLatency === true,
-          ]));
-        }.width('100%').layoutWeight(1).scrollBar(BarState.Off).onScrollStart((): void => this.rowPress.cancel());
+          }, (item: SourceSwitchRow): string => this.rows.renderKey(item));
+        }.width('100%').layoutWeight(1).scrollBar(BarState.Off).maintainVisibleContentPosition(true)
+          .onScrollStart((): void => this.rowPress.cancel());
       } else if (this.state.kind === 'discovering') {
         ReaderPageState({ title: '正在查找书源', loading: true,
           message: this.state.sweep === undefined ? '' : `已检查 ${this.state.sweep.checked} / ${this.state.sweep.total}` });

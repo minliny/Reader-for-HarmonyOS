@@ -1,3 +1,5 @@
+import { indexedListRows, type IndexedListRow } from '../../../ui/foundation/ReaderKeyedListDiff';
+import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';
 import { ReaderSecondaryChrome } from '../../../ui/chrome/ReaderSecondaryChrome';
@@ -140,6 +142,7 @@ struct SyncPage {
   @State private localRecoveryBusy: boolean = false;
   @State private libraryBackupBusy: boolean = false;
   @State private libraryRestoreRevision: number = 0;
+  private readonly historyRows = new ReaderArrayDataSource<IndexedListRow<SyncHistoryEntry>>();
   private appliedSnapshotIdentity: string = '';
   private acknowledgedSaveGeneration: number = 0;
 
@@ -247,11 +250,16 @@ struct SyncPage {
       CategorySection({ title: 'WebDAV 备份记录' }) {
         if (this.snapshot.history.length === 0) {
           SyncCaptionText({ scheme: this.appThemeScheme, message: '暂无备份记录' });
+        } else {
+          List() {
+            LazyForEach(this.historyRows, (row: IndexedListRow<SyncHistoryEntry>): void => {
+              ListItem() {
+                ReaderFormRow({ label: row.value.destination, secondaryText: this.historyDetail(row.value) });
+              }
+            }, (row: IndexedListRow<SyncHistoryEntry>): string => this.historyRows.renderKey(row));
+          }.width('100%').constraintSize({ maxHeight: 360 })
+            .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST });
         }
-        ForEach(this.snapshot.history, (_entry: SyncHistoryEntry, index: number): void => {
-          ReaderFormRow({ label: this.snapshot.history[index]?.destination ?? '',
-            secondaryText: this.historyDetail(index) });
-        }, (_entry: SyncHistoryEntry, index: number): string => String(index));
       }
     }.width('100%').enabled(!this.localRecoveryBusy && !this.libraryBackupBusy);
     if (isReaderProductSurfaceEnabled('sync')) {
@@ -264,10 +272,8 @@ struct SyncPage {
     }
   }
 
-  private historyDetail(index: number): string {
-    const item = this.snapshot.history[index];
-    return item === undefined ? '' :
-      `${item.timestamp} · ${item.ok ? '成功' : '失败'} · ${(item.size / 1048576).toFixed(1)} MB`;
+  private historyDetail(item: SyncHistoryEntry): string {
+    return `${item.timestamp} · ${item.ok ? '成功' : '失败'} · ${(item.size / 1048576).toFixed(1)} MB`;
   }
 
   private hasOriginalRecovery(): boolean {
@@ -371,6 +377,11 @@ struct SyncPage {
   }
 
   private onSnapshotChanged(): void {
+    const history = indexedListRows(this.snapshot.history, (item: SyncHistoryEntry): string =>
+      JSON.stringify([item.timestamp, item.destination]));
+    this.historyRows.syncRows(history, (row: IndexedListRow<SyncHistoryEntry>): string => row.id,
+      (prev: IndexedListRow<SyncHistoryEntry>, next: IndexedListRow<SyncHistoryEntry>): boolean =>
+        prev.value.ok !== next.value.ok || prev.value.size !== next.value.size);
     const decision = resolveSyncDraftReset(this.snapshot, this.appliedSnapshotIdentity, this.acknowledgedSaveGeneration);
     if (decision.reset) {
       this.appliedSnapshotIdentity = decision.appliedSnapshotIdentity;

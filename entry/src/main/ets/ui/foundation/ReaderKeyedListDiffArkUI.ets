@@ -1,4 +1,4 @@
-import { type KeyedListDiffOp } from './ReaderKeyedListDiff';
+import { KeyedListRows, type KeyedListDiffOp } from './ReaderKeyedListDiff';
 
 export function toArkUIDataOperations(ops: readonly KeyedListDiffOp[]): DataOperation[] {
   return ops.map((op: KeyedListDiffOp): DataOperation => {
@@ -59,7 +59,22 @@ export abstract class ReaderBaseDataSource<T> implements IDataSource {
 export class ReaderArrayDataSource<T> extends ReaderBaseDataSource<T> {
   protected rows: T[] = [];
 
+  private keyed?: KeyedListRows<T>;
+
+  syncRows(rows: readonly T[], keyFn: (row: T) => string, changedFn: (old: T, next: T) => boolean): void {
+    if (this.keyed === undefined) this.keyed = new KeyedListRows<T>();
+    this.rows = this.keyed.sync(rows, keyFn, changedFn, (snapshot: T[], ops: KeyedListDiffOp[]): void => {
+      this.rows = snapshot;
+      this.notifyDiff(ops);
+    });
+  }
+
+  renderKey(row: T): string {
+    return this.keyed!.renderKey(row);
+  }
+
   replaceRows(rows: T[]): void {
+    this.keyed = undefined;
     this.rows = rows.slice();
     this.notifyReload();
   }

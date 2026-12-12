@@ -7,6 +7,7 @@ import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { READER_FONT_NOTO_SANS_SC_UI_BOLD, READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
 import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
+import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { ReaderEditingScrollBinding } from '../../../ui/layout/ReaderEditingScrollBinding';
@@ -132,10 +133,13 @@ export struct ReaderControlReplaceContent {
   private presentationRevision: number = 0;
   private mounted: boolean = false;
   private lastSessionKey: string = '';
+  private readonly ruleRows = new ReaderArrayDataSource<ReaderReplaceRule>();
+  private showingFullRules: boolean = false;
 
   aboutToAppear(): void {
     this.lastSessionKey = this.state.sessionKey;
     this.mounted = true;
+    this.syncRules();
   }
 
   aboutToDisappear(): void {
@@ -144,6 +148,7 @@ export struct ReaderControlReplaceContent {
   }
 
   private onSourceChanged(): void {
+    this.syncRules();
     if (this.state.sessionKey !== this.lastSessionKey) {
       this.lastSessionKey = this.state.sessionKey;
       this.dismissTemporaryLayer();
@@ -152,6 +157,7 @@ export struct ReaderControlReplaceContent {
   }
 
   private onMotionChanged(): void {
+    if (this.showingFullRules !== this.fullView()) this.syncRules();
     if (this.motionProgress > 0 && this.motionProgress < 1) this.dismissTemporaryLayer();
   }
 
@@ -196,8 +202,13 @@ export struct ReaderControlReplaceContent {
     this.previewResult = undefined;
   }
 
-  private viewRules(): ReaderReplaceRule[] {
-    return this.fullView() ? this.state.rules : this.state.rules.slice(0, 3);
+  private syncRules(): void {
+    this.showingFullRules = this.fullView();
+    this.ruleRows.syncRows(this.showingFullRules ? this.state.rules : this.state.rules.slice(0, 3),
+      (rule: ReaderReplaceRule): string => String(rule.id),
+      (prev: ReaderReplaceRule, next: ReaderReplaceRule): boolean =>
+        prev.name !== next.name || prev.pattern !== next.pattern || prev.replacement !== next.replacement ||
+        prev.isEnabled !== next.isEnabled || this.scopeSummary(prev) !== this.scopeSummary(next));
   }
 
   @Builder
@@ -469,16 +480,13 @@ export struct ReaderControlReplaceContent {
     Stack() {
       Column({ space: 4 }) {
         this.controls();
-        Scroll() {
-          Column({ space: 2 }) {
-            this.statusView();
-            ForEach(
-              this.viewRules(),
-              (rule: ReaderReplaceRule): void => this.row(rule),
-              (rule: ReaderReplaceRule): string =>
-                JSON.stringify([rule.id, rule.name, rule.pattern, rule.replacement, rule.isEnabled, this.scopeSummary(rule)]),
-            );
-          }.width('100%');
+        List({ space: 2 }) {
+          ListItem() {
+            Column() { this.statusView(); }.width('100%');
+          }
+          LazyForEach(this.ruleRows, (rule: ReaderReplaceRule): void => {
+            ListItem() { this.row(rule); }
+          }, (rule: ReaderReplaceRule): string => this.ruleRows.renderKey(rule));
         }.width('100%').layoutWeight(1).scrollBar(BarState.Auto);
       }.width('100%').height('100%').accessibilityLevel(this.layer === '' ? 'auto' : 'no-hide-descendants')
         .hitTestBehavior(this.layer === '' ? HitTestMode.Default : HitTestMode.None);

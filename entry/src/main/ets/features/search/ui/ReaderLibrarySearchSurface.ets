@@ -1,3 +1,4 @@
+import { indexedListRows, type IndexedListRow } from '../../../ui/foundation/ReaderKeyedListDiff';
 import inputMethod from '@ohos.inputMethod';
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
@@ -125,7 +126,7 @@ struct LibrarySearchHistoryBody {
   @State private historyState: SearchReadState = 'loading';
   @State private sourceState: SearchReadState = 'loading';
   private mounted = false;
-  private historyRows: ReaderArrayDataSource<string> = new ReaderArrayDataSource<string>();
+  private readonly historyRows = new ReaderArrayDataSource<IndexedListRow<string>>();
   onSubmitHistory: (word: string) => void = (_word: string): void => {};
   onManageSources: () => void = (): void => {};
 
@@ -154,7 +155,9 @@ struct LibrarySearchHistoryBody {
     this.historyState = this.presentation.host.historyState;
     this.sourceState = this.presentation.host.sourceState;
     const history = this.presentation.host.history;
-    this.historyRows.replaceRows(history);
+    this.historyRows.syncRows(indexedListRows(history, (word: string): string => word),
+      (row: IndexedListRow<string>): string => row.id,
+      (prev: IndexedListRow<string>, next: IndexedListRow<string>): boolean => prev.index !== next.index);
     this.historyCount = history.length;
     if (this.mode === 'input') this.observeHistory('viewport');
   }
@@ -220,7 +223,7 @@ struct LibrarySearchHistoryBody {
             .onClick((): void => { if (this.eligible()) this.presentation.host.clearHistory(); });
         }.width('100%').padding({ left: this.horizontal(true), right: this.horizontal(false), top: 8, bottom: 6 });
         List() {
-          LazyForEach(this.historyRows, (word: string, index: number): void => {
+          LazyForEach(this.historyRows, (row: IndexedListRow<string>): void => {
             ListItem() {
               Column() {
                 Row({ space: 8 }) {
@@ -232,7 +235,7 @@ struct LibrarySearchHistoryBody {
                         iconColor: readerAppColor('TOK_MUTED', this.scheme),
                         iconOpacity: 0.55,
                       });
-                      Text(word)
+                      Text(row.value)
                         .fontFamily(TYPE_SEARCH_HISTORY_KEYWORD.fontFamily)
                         .fontWeight(TYPE_SEARCH_HISTORY_KEYWORD.fontWeight)
                         .fontSize(TYPE_SEARCH_HISTORY_KEYWORD.fontSizeFp)
@@ -242,8 +245,8 @@ struct LibrarySearchHistoryBody {
                         .layoutWeight(1);
                     }.width('100%').height(44).alignItems(VerticalAlign.Center);
                   }.layoutWeight(1).height(44).padding(0).backgroundColor(Color.Transparent)
-                    .id(`reader-search-history-item-${index}`)
-                    .onClick((): void => this.onSubmitHistory(word));
+                    .id(`reader-search-history-item-${row.index}`)
+                    .onClick((): void => this.onSubmitHistory(row.value));
 
                   Button({ type: ButtonType.Normal, stateEffect: false }) {
                     ReaderSymbolIcon({
@@ -255,18 +258,18 @@ struct LibrarySearchHistoryBody {
                   }.width(32).height(44).padding(0).borderRadius(16)
                     .responseRegion({ x: -6, y: 0, width: 44, height: 44 })
                     .backgroundColor(Color.Transparent)
-                    .accessibilityText(`删除搜索历史 ${word}`)
-                    .id(`reader-search-history-delete-${index}`)
-                    .onClick((): void => { if (this.eligible()) void this.presentation.host.deleteHistory(word); });
+                    .accessibilityText(`删除搜索历史 ${row.value}`)
+                    .id(`reader-search-history-delete-${row.index}`)
+                    .onClick((): void => { if (this.eligible()) void this.presentation.host.deleteHistory(row.value); });
                 }.width('100%').height(44).alignItems(VerticalAlign.Center);
-                if (index < this.historyCount - 1) {
+                if (row.index < this.historyCount - 1) {
                   Column().width('100%').height(TOK_BORDER_W)
                     .backgroundColor(readerAppColor('TOK_LINE', this.scheme))
                     .hitTestBehavior(HitTestMode.None).accessibilityLevel('no');
                 }
               }.width('100%');
             }
-          }, (word: string, index: number): string => `${index}:${word}`);
+          }, (row: IndexedListRow<string>): string => this.historyRows.renderKey(row));
         }.width('100%').layoutWeight(1).padding({ left: this.horizontal(true), right: this.horizontal(false) });
       }
     }.width('100%').layoutWeight(1).id('reader-search-history-viewport');

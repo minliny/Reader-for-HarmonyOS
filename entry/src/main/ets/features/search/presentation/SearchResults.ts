@@ -1,4 +1,4 @@
-import { bookAuthorIdentity, bookTitleAuthorKey } from '../../../app/library/BookAuthorMetadata';
+import { bookAuthorIdentity, bookIdentityText, bookTitleAuthorKey } from '../../../app/library/BookAuthorMetadata';
 import { acquisitionCandidateRank } from '../../../app/library/BookAcquisitionPresentation';
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import { bookshelfMediaWorkKey } from '../../../common/BookshelfBookIdentity';
@@ -26,11 +26,15 @@ export function searchCandidateRank(book: SearchBook): number {
   return acquisitionCandidateRank(book.acquisition, book.sourceRuleVersion);
 }
 
+const EXACT_TITLE = 0;
+const EXACT_AUTHOR = 1;
+
 function relevance(book: SearchBook, query: string): number {
-  const title = book.title.trim().toLocaleLowerCase();
+  if (query.length === 0) return 5;
+  const title = bookIdentityText(book.title);
   const author = bookAuthorIdentity(book.author, book.authorIdentity, book.sourceRuleVersion);
-  if (title === query) return 0;
-  if (author === query) return 1;
+  if (title === query) return EXACT_TITLE;
+  if (author === query) return EXACT_AUTHOR;
   if (title.startsWith(query)) return 2;
   if (title.includes(query)) return 3;
   return author.includes(query) ? 4 : 5;
@@ -61,13 +65,18 @@ export function groupedSearchResults(books: SearchBook[], shelf: ShelfBook[], ke
       if (searchCandidateRank(book) < searchCandidateRank(row.book)) row.book = book;
     }
   }
-  const query = keyword.trim().toLocaleLowerCase();
+  const query = bookIdentityText(keyword);
+  const ranks = new Map<string, number>();
+  for (const row of groups.values()) ranks.set(row.key, relevance(row.book, query));
   const previous = new Map<string, number>();
   priorKeys.forEach((key: string, index: number): void => { previous.set(key, index); });
   return Array.from(groups.values()).sort((a: SearchResultRow, b: SearchResultRow): number => {
+    // Only exact titles and authors may displace works already on screen.
+    const rankA = ranks.get(a.key) as number, rankB = ranks.get(b.key) as number;
+    if (rankA !== rankB && (rankA <= EXACT_AUTHOR || rankB <= EXACT_AUTHOR)) return rankA - rankB;
     const ai = previous.get(a.key), bi = previous.get(b.key);
     if (ai !== undefined || bi !== undefined) return (ai ?? Number.MAX_SAFE_INTEGER) - (bi ?? Number.MAX_SAFE_INTEGER);
-    return relevance(a.book, query) - relevance(b.book, query) ||
+    return rankA - rankB ||
       (a.variants[0].admittedOrder ?? 0) - (b.variants[0].admittedOrder ?? 0) || a.key.localeCompare(b.key);
   });
 }
@@ -95,6 +104,13 @@ export class SearchReturnState {
     this.anchorIndex = 0;
     this.detailKey = '';
     this.returnKey = '';
+  }
+
+  updateShownKeys(keys: string[]): void {
+    // A reader already at the top should see the newly promoted match.
+    const anchor = this.anchorIndex > 0 ? this.shownKeys[this.anchorIndex] : undefined;
+    this.shownKeys = keys;
+    this.anchorIndex = anchor === undefined ? 0 : Math.max(0, keys.indexOf(anchor));
   }
 
   rememberDetailResult(key: string): void { this.detailKey = key; }

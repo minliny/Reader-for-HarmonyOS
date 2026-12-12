@@ -169,7 +169,13 @@ export struct ReaderCatalogContent {
       })), ordinals.get(this.currentChapterIndex) ?? -1) ?? -1;
       this.bookmarksById.clear();
       for (const mark of marks) this.bookmarksById.set(mark.bookmarkId, mark);
-      this.bookmarkRows.replaceRows(marks);
+      this.bookmarkRows.syncRows(marks, (row: ReaderBookmarkRowModel): string => row.bookmarkId,
+        (prev: ReaderBookmarkRowModel, next: ReaderBookmarkRowModel): boolean =>
+          prev.chapterTitle !== next.chapterTitle || prev.excerpt !== next.excerpt ||
+          prev.positionLabel !== next.positionLabel || prev.timeLabel !== next.timeLabel ||
+          prev.identityStatus !== next.identityStatus || prev.positionStatus !== next.positionStatus ||
+          prev.chapterIndex !== next.chapterIndex || prev.chapterOffset !== next.chapterOffset ||
+          JSON.stringify(prev.positionScope) !== JSON.stringify(next.positionScope));
       this.bookmarkCount = marks.length;
       this.bookmarkLoading = readerBookmarkLoadState(entries) === 'loading';
     }
@@ -406,8 +412,8 @@ export struct ReaderCatalogContent {
               },
             });
           }
-        }, (row: ReaderBookmarkRowModel): string => JSON.stringify([row.bookmarkId, row.excerpt, row.positionStatus]));
-      }.width('100%').height('100%').scrollBar(BarState.Auto)
+        }, (row: ReaderBookmarkRowModel): string => this.bookmarkRows.renderKey(row));
+      }.width('100%').height('100%').scrollBar(BarState.Auto).maintainVisibleContentPosition(true)
         .onAreaChange((_old: Area, area: Area): void => { if (Number(area.height) > 0) { this.layoutReady = true; this.placeFlatList(); } })
         .onDidScroll((): void => {
           const offset = readReaderScrollerOffsetY(this.bookmarks);

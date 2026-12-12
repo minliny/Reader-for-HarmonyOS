@@ -6,6 +6,7 @@ import { resolveReaderButtonMatrixPaint } from '../../../ui/controls/ReaderContr
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
 import { ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFeedback';
+import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
 import { TOK_SPACE_SM } from '../../../ui/foundation/ReaderTokens';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
@@ -58,7 +59,8 @@ export struct ReaderWebDavLibraryPanel {
   @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
   @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
   @State private config: SyncLibraryBackupConfiguration | undefined = undefined;
-  @State private archives: SyncLibraryArchiveRow[] = [];
+  @State @Watch('syncArchives') private archives: SyncLibraryArchiveRow[] = [];
+  private readonly archiveRows = new ReaderArrayDataSource<SyncLibraryArchiveRow>();
   @State @Watch('reportBusy') private loading: boolean = false;
   @State private readOnly: boolean = false;
   @State private deletionUnavailable: boolean = false;
@@ -114,6 +116,12 @@ export struct ReaderWebDavLibraryPanel {
     this.deletionUnavailable = false;
     this.gateway.library.cancelLibraryPreview(this.recovery);
     this.reportBusy();
+  }
+
+  private syncArchives(): void {
+    this.archiveRows.syncRows(this.archives,
+      (row: SyncLibraryArchiveRow): string => JSON.stringify([row.providerIdentity, row.fileName]),
+      (prev: SyncLibraryArchiveRow, next: SyncLibraryArchiveRow): boolean => prev.canDelete !== next.canDelete);
   }
 
   private reportBusy(): void {
@@ -353,6 +361,10 @@ export struct ReaderWebDavLibraryPanel {
     return Math.round((readerWindowMetrics().windowRect.height || 780) * 0.8);
   }
 
+  private sheetContentLimit(): number {
+    return Math.max(140, Math.min(360, this.sheetHeight() - 128));
+  }
+
   @Builder
   private sheetContent() {
     Column() {
@@ -363,15 +375,15 @@ export struct ReaderWebDavLibraryPanel {
         showCloseButton: true,
         onClose: (): void => { this.sheetVisible = false; },
       });
-      Scroll() {
-        Column() {
-          if (this.sheet === 'archives') {
-            if (this.action === 'list') {
-              ReaderPageState({ variant: 'inline', padded: true, loading: true, title: '正在读取备份…' });
-            } else if (this.archives.length === 0) {
-              ReaderFormRow({ label: '暂无备份' });
-            } else {
-              ForEach(this.archives, (row: SyncLibraryArchiveRow): void => {
+      if (this.sheet === 'archives') {
+        List() {
+          if (this.action === 'list') {
+            ListItem() { ReaderPageState({ variant: 'inline', padded: true, loading: true, title: '正在读取备份…' }); }
+          } else if (this.archives.length === 0) {
+            ListItem() { ReaderFormRow({ label: '暂无备份' }); }
+          } else {
+            LazyForEach(this.archiveRows, (row: SyncLibraryArchiveRow): void => {
+              ListItem() {
                 Row({ space: TOK_SPACE_SM }) {
                   ReaderButton({ scheme: this.scheme, variant: 'subtle', label: formatWebDavBackupDisplayTime(row.fileName),
                     layout: 'equal', actionEnabled: this.canAct(), onAction: (): void => {
@@ -383,18 +395,22 @@ export struct ReaderWebDavLibraryPanel {
                       actionEnabled: this.canAct(), onAction: (): void => this.confirm('remove', row) });
                   }
                 }.width('100%').padding(TOK_SPACE_SM);
-              }, (row: SyncLibraryArchiveRow): string => row.fileName);
-            }
-          } else {
+              }
+            }, (row: SyncLibraryArchiveRow): string => this.archiveRows.renderKey(row));
+          }
+        }.width('100%').constraintSize({ maxHeight: this.sheetContentLimit() });
+      } else {
+        Scroll() {
+          Column() {
             ForEach(['off', 'daily', 'onBackground'] as WebDavAutoBackupFrequency[],
               (option: WebDavAutoBackupFrequency): void => {
                 ReaderFormRow({ label: webDavAutoBackupLabel(option), actionEnabled: this.canAct(),
                   secondaryText: this.config?.autoBackupFrequency === option ? '已选择' : '',
                   onAction: (): void => { void this.setAutoBackup(option); } });
               }, (option: WebDavAutoBackupFrequency): string => option);
-          }
-        }.width('100%');
-      }.width('100%').constraintSize({ maxHeight: Math.max(140, Math.min(360, this.sheetHeight() - 128)) });
+          }.width('100%');
+        }.width('100%').constraintSize({ maxHeight: this.sheetContentLimit() });
+      }
     }.width('100%');
   }
 

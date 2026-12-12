@@ -191,3 +191,122 @@ export function diffKeyedList(
 
   return [{ type: 'reload' }];
 }
+
+// Each notification is indexed against its own pre-mutation snapshot. Plan the
+// entire transition first, so a broad reorder never publishes a partial diff.
+const MAX_STRUCTURAL_BATCHES = 8;
+
+interface StructuralBatch {
+  ids: string[];
+  ops: KeyedListDiffOp[];
+}
+
+function splitStructuralDiff(old: string[], keys: string[], renders: Map<string, string>): StructuralBatch[] {
+  const oldIds = new Set<string>(old);
+  if (oldIds.size !== old.length || renders.size !== keys.length || old.length === 0) return [];
+  if (keys.length === 0) return [{ ids: [], ops: [{ type: 'delete', index: 0, count: old.length }] }];
+  let current = old.filter((id: string): boolean => renders.has(id));
+  if (current.length === 0) return [];
+  const batches: StructuralBatch[] = [];
+  if (old.length !== current.length) {
+    batches.push({ ids: current.slice(), ops: diffKeyedList(old, current) });
+  }
+  const retained = keys.filter((id: string): boolean => oldIds.has(id));
+  const move = detectSingleMove(current, retained);
+  if (move !== undefined) {
+    current.splice(move.to, 0, current.splice(move.from, 1)[0]);
+    batches.push({ ids: current.slice(), ops: [{ type: 'move', from: move.from, to: move.to }] });
+  }
+  for (let i = 0; i < keys.length; i++) {
+    if (keys[i] === current[i]) continue;
+    if (batches.length >= MAX_STRUCTURAL_BATCHES) return [];
+    if (oldIds.has(keys[i])) {
+      const from = current.indexOf(keys[i], i + 1);
+      current.splice(i, 0, current.splice(from, 1)[0]);
+      batches.push({ ids: current.slice(), ops: [{ type: 'move', from, to: i }] });
+    } else {
+      let end = i + 1;
+      while (end < keys.length && !oldIds.has(keys[end])) end++;
+      const added = keys.slice(i, end);
+      const renderKeys = added.map((id: string): string => renders.get(id)!);
+      current = current.slice(0, i).concat(added, current.slice(i));
+      batches.push({ ids: current.slice(), ops: [{ type: 'add', index: i, count: added.length, keys: renderKeys }] });
+      i = end - 1;
+    }
+  }
+  return batches;
+}
+
+type PublishRows<T> = (rows: T[], ops: KeyedListDiffOp[]) => void;
+
+/** Stable IDs determine position. Only a changed row gets a new LazyForEach render key.
+ * Supply immutable row snapshots, including external inputs that affect a cached cell. */
+export class KeyedListRows<T> {
+  private keys: string[] = [];
+  private byId: Map<string, T> = new Map<string, T>();
+  private renderKeys: Map<string, string> = new Map<string, string>();
+  private keyOf?: (row: T) => string;
+  private revision: number = 0;
+
+  renderKey(row: T): string {
+    const id = this.keyOf!(row);
+    return this.renderKeys.get(id) ?? id;
+  }
+
+  sync(input: readonly T[], keyFn: (row: T) => string, changedFn: (old: T, next: T) => boolean,
+    publish: PublishRows<T>): T[] {
+    const rows = input.slice();
+    const keys: string[] = [];
+    const next = new Map<string, T>();
+    const changed = new Set<string>();
+    const renders = new Map<string, string>();
+    for (const row of rows) {
+      const id = keyFn(row);
+      keys.push(id);
+      next.set(id, row);
+      const old = this.byId.get(id);
+      if (old !== undefined && changedFn(old, row)) changed.add(id);
+      const retained = changed.has(id) ? undefined : this.renderKeys.get(id);
+      renders.set(id, retained ?? `${id}#${++this.revision}`);
+    }
+    let ops = diffKeyedList(this.keys, keys, changed, renders);
+    this.keyOf = keyFn;
+    if (ops[0]?.type === 'reload') {
+      const batches = splitStructuralDiff(this.keys, keys, renders);
+      if (batches.length > 0) {
+        // Keep surviving cells and their original render keys until the final CHANGE batch.
+        for (const batch of batches) {
+          const snapshot = batch.ids.map((id: string): T => {
+            if (this.byId.has(id)) return this.byId.get(id)!;
+            this.renderKeys.set(id, renders.get(id)!);
+            return next.get(id)!;
+          });
+          publish(snapshot, batch.ops);
+        }
+        ops = changed.size === 0 ? [] : diffKeyedList(keys, keys, changed, renders);
+      }
+    }
+    this.keys = keys;
+    this.byId = next;
+    this.renderKeys = renders;
+    if (ops.length > 0) publish(rows, ops);
+    return rows;
+  }
+}
+
+export interface IndexedListRow<T> {
+  id: string;
+  value: T;
+  index: number;
+}
+
+/** For feeds without a unique record ID, count occurrences within each identity only. */
+export function indexedListRows<T>(values: readonly T[], identity: (value: T) => string): IndexedListRow<T>[] {
+  const counts = new Map<string, number>();
+  return values.map((value: T, index: number): IndexedListRow<T> => {
+    const key = identity(value);
+    const occurrence = counts.get(key) ?? 0;
+    counts.set(key, occurrence + 1);
+    return { id: `${key}#${occurrence}`, value, index };
+  });
+}
