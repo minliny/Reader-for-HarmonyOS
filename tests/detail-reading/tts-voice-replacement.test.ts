@@ -210,6 +210,8 @@ test('R21: ReaderTtsSessionCoordinator attaches sessionGeneration to ReaderTtsPr
   const playback: ReaderTtsHostSpeakRequest[] = [];
   let event: ((e: ReaderTtsHostEvent) => void) | undefined;
   const commits: ReaderTtsProgressCommit[] = [];
+  const progressEntered = Promise.withResolvers<void>();
+  const finishProgress = Promise.withResolvers<void>();
   const queue = { state: 'playing', chapterIndex: 6, currentSliceIndex: 0, totalSlices: 2,
     consecutiveFailures: 0, failureLimit: 3, rate: 1, charStart: 0, charEnd: 4 };
   const gateway = {
@@ -249,6 +251,8 @@ test('R21: ReaderTtsSessionCoordinator attaches sessionGeneration to ReaderTtsPr
   };
   const session = new ReaderTtsSessionCoordinator(gateway, host, async (progress) => {
     commits.push(progress);
+    progressEntered.resolve();
+    await finishProgress.promise;
   });
   try {
     session.setTimer(60_000);
@@ -259,7 +263,7 @@ test('R21: ReaderTtsSessionCoordinator attaches sessionGeneration to ReaderTtsPr
     await session.whenSettled();
     const activeGen = session.getState().sessionGeneration;
     event?.({ type: 'complete', completion: 'audio', requestId: playback[0].requestId });
-    await session.whenSettled();
+    await progressEntered.promise;
     assert.equal(commits[0]?.sessionGeneration, activeGen);
 
     // Stopping synchronously bumps sessionGeneration and marks status stopping before progressLane drains.
@@ -268,7 +272,58 @@ test('R21: ReaderTtsSessionCoordinator attaches sessionGeneration to ReaderTtsPr
     assert.equal(session.getTransportState().timerDeadlineMs, undefined);
     assert.notEqual(session.getState().sessionGeneration, commits[0]?.sessionGeneration);
     await stopping;
+    assert.equal(session.getState().status, 'idle');
+    let drained = false;
+    const teardown = session.dispose().then(() => { drained = true; });
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(drained, false);
+    finishProgress.resolve();
+    await teardown;
   } finally {
+    finishProgress.resolve();
     await session.dispose();
   }
+});
+
+test('pause retires the pending synthesis without waiting for the host speak promise', async () => {
+  const chapter = { sourceId: 'source', bookId: 'book', chapterIndex: 0 };
+  let pauseRequests = 0;
+  const playing: ReaderTtsQueueSnapshot = {
+    state: 'playing', currentSliceIndex: 0, totalSlices: 1, completedSlices: 0, chapter,
+    sliceStatuses: ['pending'], failurePolicy: 'stop', consecutiveFailures: 0, failureLimit: 1,
+    drainBehavior: 'stop-on-boundary', restartPolicy: 'reset-on-core-restart',
+  };
+  const ack = async (): Promise<ReaderTtsQueueSnapshot> => playing;
+  const gateway: ReaderTtsCoordinatorGateway = {
+    getConfig: async () => undefined,
+    slice: async () => ({ chapter, strategy: 'paragraph-then-sentence', sourceCharCount: 4,
+      slices: [{ index: 0, text: 'read', charStart: 0, charEnd: 4, paragraphIndex: 0 }] }),
+    play: ack, resume: ack, stop: ack, previous: ack, seek: ack, skip: ack, setRate: ack,
+    pause: async () => { pauseRequests += 1; return { ...playing, state: 'paused' }; },
+    chapterPlan: async () => ({ current: chapter, drainBehavior: 'stop-on-boundary' }),
+    reportCallback: async () => ({ snapshot: playing, callbackDisposition: 'applied' }),
+  };
+  const entered = Promise.withResolvers<void>();
+  const synthesis = Promise.withResolvers<void>();
+  let stopped = 0;
+  const host: ReaderTtsHost = {
+    setEventListener() {}, clearEventListener() {},
+    isAvailable: async () => true, selectEngine: async () => true, probe: async () => ({ available: true }),
+    activateAudioSession: async () => {}, deactivateAudioSession: async () => {}, stop: async () => { stopped += 1; },
+    speak() { entered.resolve(); return synthesis.promise; },
+    publishPlaybackState() {},
+  };
+  const coordinator = new ReaderTtsSessionCoordinator(gateway, host);
+  const start = coordinator.start({ chapter, content: 'read', contentVersion: 'v1', scalarPosition: 0 });
+  try {
+    await entered.promise;
+    const paused = coordinator.pause().then(() => true);
+    assert.equal(await Promise.race([paused, new Promise(resolve => setTimeout(resolve, 250, false))]), true);
+    assert.equal(coordinator.getState().status, 'paused');
+    assert.equal(pauseRequests, 1);
+    assert.equal(stopped, 1);
+    synthesis.reject(new Error('late synthesis failure'));
+    await start;
+    assert.equal(coordinator.getState().status, 'paused');
+  } finally { synthesis.resolve(); await start; await coordinator.dispose(); }
 });

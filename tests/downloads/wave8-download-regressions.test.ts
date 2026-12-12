@@ -526,7 +526,8 @@ test('M24: stale SharedDownloadCoordinator.restore() cannot clobber a new librar
     supportsCoreCapability: () => false,
     request: async () => ({ data: {} }),
   };
-  const coordinator = new SharedDownloadCoordinator(createDownloadRuntimePortFixture(runtime), () => true, async () => {
+  const scope = createDownloadRuntimePortFixture(runtime);
+  const coordinator = new SharedDownloadCoordinator(scope, () => true, async () => {
     shelfCalls += 1;
     if (shelfCalls === 1) {
       return await new Promise((_resolve, reject) => {
@@ -545,7 +546,7 @@ test('M24: stale SharedDownloadCoordinator.restore() cannot clobber a new librar
   await firstStarted;
   assert.equal(coordinator.snapshot().restoring, true);
 
-  flushRegisteredLibraryCaches();
+  flushRegisteredLibraryCaches(undefined, scope);
   assert.equal(coordinator.snapshot().restoring, false);
   assert.equal(coordinator.snapshot().error, '');
 

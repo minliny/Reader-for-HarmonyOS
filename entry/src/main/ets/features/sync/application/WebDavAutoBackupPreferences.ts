@@ -69,9 +69,12 @@ export async function setWebDavIncludeOriginals(context: common.Context, enabled
   }
 }
 
-export async function recordWebDavAutoBackupAttempt(context: common.Context, atMs: number): Promise<void> {
+export async function recordWebDavAutoBackupAttempt(context: common.Context, atMs: number,
+  recorded?: (at: number) => void): Promise<void> {
   const store = await openAutoBackupPreferences(context);
-  await store.put(KEY_LAST_ATTEMPT_AT, Math.max(0, Math.floor(atMs)));
+  const timestamp = Math.max(0, Math.floor(atMs));
+  await store.put(KEY_LAST_ATTEMPT_AT, timestamp);
+  recorded?.(timestamp);
   await store.flush();
 }
 

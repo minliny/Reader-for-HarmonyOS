@@ -1,6 +1,6 @@
 import util from '@ohos.util';
-import { BookRequestNotDispatchedError, type BookRequestOptions } from '../../../app/BookRequestScheduler';
-import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
+import { BookRequestNotDispatchedError, type BookRequestOptions } from '../../../common/BookRequestTypes';
+import { registerLibraryActivationCacheReset } from '../../../common/ReaderLibraryActivationRegistry';
 import type { LocalReadingAnchor, LocalReadingLayout, LocalReadingProgress, LocalReadingProgressState } from '../../../common/reading/LocalReadingFlowTypes';
 import type { RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
 import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';

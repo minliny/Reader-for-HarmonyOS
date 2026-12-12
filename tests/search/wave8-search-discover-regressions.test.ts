@@ -375,7 +375,7 @@ test('M18 & M19: DiscoverOrchestrator delivers library reset to lease listener a
   assert.ok(latest.scrollResetGeneration > sourceBReload);
 
   // M18: flushRegisteredLibraryCaches() delivers EMPTY_DISCOVER_PRESENTATION to attachPresentation lease listener.
-  flushRegisteredLibraryCaches();
+  flushRegisteredLibraryCaches(undefined, runtime);
   assert.deepEqual(latest.sources, []);
   assert.deepEqual(latest.books, []);
   assert.equal(latest.page, 1);

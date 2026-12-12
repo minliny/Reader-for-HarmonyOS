@@ -3,17 +3,23 @@ interface PendingArkWebJob<T> {
   run: () => Promise<T>;
   resolve: (result: T) => void;
   reject: (error: unknown) => void;
+  preempt?: () => void;
 }
 
-/** One global browser owner at a time. Priority applies only to work that has not begun. */
+/** Interactive work cancels a background owner and takes over after its teardown. */
 export class ArkWebJobQueue<T> {
   private readonly interactive: PendingArkWebJob<T>[] = [];
   private readonly background: PendingArkWebJob<T>[] = [];
-  private running: boolean = false;
+  private running?: PendingArkWebJob<T>;
 
-  submit(interactive: boolean, run: () => Promise<T>): Promise<T> {
+  submit(interactive: boolean, run: () => Promise<T>, preempt?: () => void): Promise<T> {
     return new Promise<T>((resolve, reject): void => {
-      (interactive ? this.interactive : this.background).push({ run, resolve, reject });
+      (interactive ? this.interactive : this.background).push({ run, resolve, reject, preempt: interactive ? undefined : preempt });
+      if (interactive && this.running?.preempt !== undefined) {
+        const cancel = this.running.preempt;
+        this.running.preempt = undefined;
+        cancel();
+      }
       this.startNext();
     });
   }
@@ -22,9 +28,9 @@ export class ArkWebJobQueue<T> {
     if (this.running) return;
     const job = this.interactive.shift() ?? this.background.shift();
     if (job === undefined) return;
-    this.running = true;
+    this.running = job;
     void Promise.resolve().then(job.run).then(job.resolve, job.reject).finally((): void => {
-      this.running = false;
+      this.running = undefined;
       this.startNext();
     });
   }

@@ -1,3 +1,4 @@
+import { readerForegroundWork } from '../../../common/ReaderForegroundWork';
 import fileIo from '@ohos.file.fs';
 import fileUri from '@ohos.file.fileuri';
 import util from '@ohos.util';
@@ -821,7 +822,13 @@ export class LocalRecoveryGateway {
     return `${work}/book-${index}.${original.sourceFormat}`;
   }
 
-  private async perform<T extends RecoverResult>(passphrase: string, action: (work: string) => Promise<T>,
+  private perform<T extends RecoverResult>(passphrase: string, action: (work: string) => Promise<T>,
+    allowEmptyPassphrase: boolean = false): Promise<T | LocalRecoveryOutcome> {
+    const run = (): Promise<T | LocalRecoveryOutcome> => this.performOwned(passphrase, action, allowEmptyPassphrase);
+    return this.runtime === undefined ? run() : readerForegroundWork(this.runtime).trackLocal(run);
+  }
+
+  private async performOwned<T extends RecoverResult>(passphrase: string, action: (work: string) => Promise<T>,
     allowEmptyPassphrase: boolean = false): Promise<T | LocalRecoveryOutcome> {
     const bytes = recoveryUtf8(passphrase).length;
     if ((!allowEmptyPassphrase && bytes === 0) || bytes > 1024) return { state: 'rejected' };

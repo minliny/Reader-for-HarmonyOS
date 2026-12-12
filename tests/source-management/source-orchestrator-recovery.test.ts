@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { setImmediate as flushAsyncReads } from 'node:timers/promises';
 import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
 
 const rulesCalls: string[] = [];
@@ -52,17 +53,23 @@ const shim = new Map([
     }
     async listRuleSubscriptions() {
       globalThis.__sourceOrchTest.rulesCalls.push('listRuleSubscriptions');
+      if (this.owner.listRuleSubscriptions) return this.owner.listRuleSubscriptions();
       return [{ id: 'sub-1', name: 'Rule Sub', url: 'https://sub.example', type: 0 }];
     }
   }`],
   ['./SourceGateway', `export class SourceGateway {
     constructor(owner) { this.owner = owner; }
     originalMutationSnapshot() { return globalThis.__sourceOrchTest.snapshot(); }
-    async loadSources() { return [{ sourceId: 'src-1', name: 'Source 1', enabled: true, group: '', hasExplore: false }]; }
+    async loadSources() { if (this.owner.loadSources) return this.owner.loadSources(); return [{ sourceId: 'src-1', name: 'Source 1', enabled: true, group: '', hasExplore: false }]; }
     async loadSourceGroupCatalog() { return globalThis.__sourceOrchTest.nextCatalog?.() ?? { revision: 1, groups: [] }; }
+    async updateSource(sourceId, params) { return this.owner.updateSource?.(sourceId, params); }
+    async recoverDeletedSourceCookies() {
+      if (this.owner.recoverDeletedSourceCookies) await this.owner.recoverDeletedSourceCookies();
+    }
     async recoverOriginalSource(_current, retry) {
+      if (this.owner.recoverOriginalSource) await this.owner.recoverOriginalSource();
       globalThis.__sourceOrchTest.sourceCalls.push('recover:' + String(retry));
-      globalThis.__sourceOrchTest.clearBlocked();
+      if (!this.owner.keepOriginalBlocked?.()) globalThis.__sourceOrchTest.clearBlocked();
     }
     async inspectLogin(sourceId) {
       return { sourceId, mode: 'form', fields: [{ name: 'user', type: 'text' }] };
@@ -111,11 +118,10 @@ let persistedRuleSnapshot: typeof currentSnapshot | undefined;
 
 const hooks = registerStrictHarmonyHooks({
   specifiers: shim,
-  loadEts: true,
 });
 
 const { SourceOrchestrator } =
-  await import('../../entry/src/main/ets/features/source/application/SourceOrchestrator.ts'.replace(/\.ts$/, '.ets'));
+  await import('../../entry/src/main/ets/features/source/application/SourceOrchestrator.ts');
 hooks.deregister();
 
 function createOwner() {
@@ -271,9 +277,466 @@ test('M25: clearLibraryActivationCacheResets(owner) unregisters SourceOrchestrat
   assert.equal(orchB.current().catalog?.revision, 7);
 
   clearLibraryActivationCacheResets(ownerA);
-  flushRegisteredLibraryCaches();
+  flushRegisteredLibraryCaches(undefined, ownerA);
+  assert.equal(orchA.current().catalog?.revision, 7);
+  assert.equal(orchB.current().catalog?.revision, 7);
+  flushRegisteredLibraryCaches(undefined, ownerB);
   assert.equal(orchA.current().catalog?.revision, 7, 'cleared ownerA callback must not reset orchA snapshot');
   assert.equal(orchB.current().catalog, undefined, 'live ownerB callback resets orchB snapshot');
   orchA.detach('m25-a');
   orchB.detach('m25-b');
+});
+
+test('attach publishes recovered originals and catalog without replacing a parallel list error', { timeout: 2000 }, async () => {
+  const read = Promise.withResolvers<never>();
+  const started = Promise.withResolvers<void>();
+  const recover = Promise.withResolvers<void>();
+  const failed = Promise.withResolvers<void>();
+  const published = Promise.withResolvers<void>();
+  currentSnapshot = { ...currentSnapshot, blocked: true, method: 'source.upsert', message: 'recovering original' };
+  let catalogRevision = 1;
+  const fixture = (globalThis as Record<string, unknown>).__sourceOrchTest as { nextCatalog?: () => unknown };
+  const previousCatalog = fixture.nextCatalog;
+  fixture.nextCatalog = () => ({ revision: catalogRevision, groups: [] });
+  const owner = { ...createOwner(), loadSources: () => read.promise,
+    recoverOriginalSource: async () => { started.resolve(); await recover.promise; catalogRevision = 2; } };
+  const orchestrator = new SourceOrchestrator(owner as never);
+  orchestrator.attach('ordered', () => true, snapshot => {
+    if (snapshot.statusKind === 'error') failed.resolve();
+    if (snapshot.catalog?.revision === 2) published.resolve();
+  });
+  try {
+    await started.promise;
+    read.reject(new Error('source list unavailable'));
+    await failed.promise;
+    assert.equal(orchestrator.current().original?.blocked, true);
+    recover.resolve();
+    await published.promise;
+    assert.equal(orchestrator.current().original?.blocked, false);
+    assert.equal(orchestrator.current().statusKind, 'error');
+    assert.match(orchestrator.current().statusMessage, /source list unavailable/);
+  } finally {
+    recover.resolve();
+    orchestrator.detach('ordered');
+    fixture.nextCatalog = previousCatalog;
+  }
+});
+
+test('attach waits for prewarm cookie recovery and publishes the cleared original', { timeout: 3000 }, async () => {
+  const cookieStarted = Promise.withResolvers<void>();
+  const finishCleanup = Promise.withResolvers<void>();
+  const listLoaded = Promise.withResolvers<void>();
+  const unblocked = Promise.withResolvers<void>();
+  currentSnapshot = { blocked: true, method: 'source.delete', message: 'cookie cleanup pending', subscription: undefined };
+  let cleaning = false;
+  let overlapping = false;
+  const owner = { ...createOwner(),
+    async recoverDeletedSourceCookies() {
+      cleaning = true;
+      cookieStarted.resolve();
+      await finishCleanup.promise;
+      currentSnapshot = { ...currentSnapshot, blocked: false, message: '' };
+      cleaning = false;
+    },
+    async recoverOriginalSource() {
+      if (cleaning) { overlapping = true; throw new Error('original mutation owner busy'); }
+    },
+  };
+  const orchestrator = new SourceOrchestrator(owner as never);
+  const warm = orchestrator.prewarm();
+  try {
+    await cookieStarted.promise;
+    orchestrator.attach('open-during-prewarm', () => true, snapshot => {
+      if (snapshot.sources.length > 0) listLoaded.resolve();
+      if (snapshot.original?.blocked === false) unblocked.resolve();
+    });
+    await listLoaded.promise;
+    assert.equal(orchestrator.current().original?.blocked, true);
+    finishCleanup.resolve();
+    await unblocked.promise;
+    assert.equal(overlapping, false);
+    assert.equal(orchestrator.current().statusKind, 'idle');
+  } finally {
+    finishCleanup.resolve();
+    await warm;
+    orchestrator.detach('open-during-prewarm');
+  }
+});
+
+test('a successful reattach clears a recovery warning and keeps a newer list error', { timeout: 3000 }, async t => {
+  for (const failList of [false, true]) {
+    await t.test(failList ? 'list read fails' : 'list read succeeds', async () => {
+      const warned = Promise.withResolvers<void>();
+      const loaded = Promise.withResolvers<void>();
+      const recovered = Promise.withResolvers<void>();
+      const finishRecovery = Promise.withResolvers<void>();
+      currentSnapshot = { blocked: true, method: 'source.delete', message: 'cookie cleanup pending', subscription: undefined };
+      let reattached = false;
+      const owner = { ...createOwner(),
+        async loadSources() {
+          if (reattached && failList) throw new Error('source list unavailable');
+          return [{ sourceId: 'source', name: 'Source' }];
+        },
+        keepOriginalBlocked: () => !reattached,
+        async recoverOriginalSource() { if (reattached) await finishRecovery.promise; },
+      };
+      const orchestrator = new SourceOrchestrator(owner as never);
+      orchestrator.attach('before', () => true, snapshot => {
+        if (snapshot.statusKind === 'warning') warned.resolve();
+      });
+      try {
+        await warned.promise;
+        reattached = true;
+        orchestrator.attach('after', () => true, snapshot => {
+          if (snapshot.statusKind === 'error' || (!failList && snapshot.revision > 1)) loaded.resolve();
+          if (snapshot.original?.blocked === false) recovered.resolve();
+        });
+        await loaded.promise;
+        finishRecovery.resolve();
+        await recovered.promise;
+        assert.equal(orchestrator.current().statusKind, failList ? 'error' : 'idle');
+        assert.equal(orchestrator.current().statusMessage, failList ? 'source list unavailable' : '');
+      } finally {
+        finishRecovery.resolve();
+        orchestrator.detach('after');
+        orchestrator.detach('before');
+      }
+    });
+  }
+});
+
+test('a successful empty list clears a transient list error and reveals any recovery warning', { timeout: 3000 }, async t => {
+  for (const warning of [false, true]) {
+    await t.test(warning ? 'recovery still pending' : 'no recovery warning', async () => {
+      const listFailed = Promise.withResolvers<void>();
+      const originalChecked = Promise.withResolvers<void>();
+      let failRead = true;
+      currentSnapshot = { blocked: warning, method: 'source.upsert', message: warning ? 'original needs recovery' : '', subscription: undefined };
+      const owner = { ...createOwner(),
+        keepOriginalBlocked: () => warning,
+        async loadSources() {
+          if (failRead) throw new Error('书源读取失败');
+          return [];
+        },
+        async recoverOriginalSource() { originalChecked.resolve(); },
+      };
+      const orchestrator = new SourceOrchestrator(owner as never);
+      orchestrator.attach('reload-empty', () => true, snapshot => {
+        if (snapshot.statusKind === 'error') listFailed.resolve();
+      });
+      try {
+        await Promise.all([listFailed.promise, originalChecked.promise]);
+        await new Promise<void>(resolve => setImmediate(resolve));
+        assert.equal(orchestrator.current().statusKind, 'error');
+        failRead = false;
+        await orchestrator.reload('reload-empty');
+        assert.deepEqual(orchestrator.current().sources, []);
+        assert.equal(orchestrator.current().statusKind, warning ? 'warning' : 'idle');
+        assert.equal(orchestrator.current().statusMessage, warning ? 'original needs recovery' : '');
+      } finally { orchestrator.detach('reload-empty'); }
+    });
+  }
+});
+
+test('a late catalog failure preserves the active original recovery warning after list success', { timeout: 3000 }, async () => {
+  const lateCatalog = Promise.withResolvers<never>();
+  const warned = Promise.withResolvers<void>();
+  const fixture = (globalThis as Record<string, unknown>).__sourceOrchTest as { nextCatalog?: () => unknown };
+  const previous = fixture.nextCatalog;
+  let blocked = true;
+  currentSnapshot = { blocked, method: 'source.upsert', message: 'original still needs recovery', subscription: undefined };
+  const owner = { ...createOwner(), keepOriginalBlocked: () => blocked };
+  const orchestrator = new SourceOrchestrator(owner as never);
+  orchestrator.attach('catalog-warning', () => true, snapshot => {
+    if (snapshot.revision > 0 && snapshot.statusKind === 'warning') warned.resolve();
+  });
+  let refresh: Promise<void> | undefined;
+  try {
+    await warned.promise;
+    fixture.nextCatalog = () => lateCatalog.promise;
+    refresh = orchestrator.refreshCatalog('catalog-warning');
+    lateCatalog.reject(new Error('catalog unavailable'));
+    await refresh;
+    assert.equal(orchestrator.current().statusKind, 'warning');
+    assert.equal(orchestrator.current().statusMessage, 'original still needs recovery');
+    fixture.nextCatalog = previous;
+    blocked = false;
+    await orchestrator.loadOriginal('catalog-warning', true);
+    assert.equal(orchestrator.current().original?.blocked, false);
+    assert.equal(orchestrator.current().statusKind, 'idle');
+  } finally {
+    if (refresh !== undefined) await refresh;
+    fixture.nextCatalog = previous;
+    orchestrator.detach('catalog-warning');
+  }
+});
+
+test('parallel attach failures keep the list error until an explicit mutation publishes its own failure', { timeout: 3000 }, async () => {
+  const listFailed = Promise.withResolvers<void>();
+  const finishRecovery = Promise.withResolvers<void>();
+  const lateCatalog = Promise.withResolvers<never>();
+  const recoveryEntered = Promise.withResolvers<void>();
+  const fixture = (globalThis as Record<string, unknown>).__sourceOrchTest as { nextCatalog?: () => unknown };
+  const previous = fixture.nextCatalog;
+  fixture.nextCatalog = () => lateCatalog.promise;
+  currentSnapshot = { blocked: false, method: 'source.upsert', message: '', subscription: undefined };
+  const owner = { ...createOwner(),
+    async loadSources() { throw new Error('source list offline'); },
+    async recoverOriginalSource() {
+      recoveryEntered.resolve();
+      await finishRecovery.promise;
+      throw new Error('attach recovery failed');
+    },
+    async updateSource() { throw new Error('user mutation failed'); },
+  };
+  const orchestrator = new SourceOrchestrator(owner as never);
+  orchestrator.attach('r6-list', () => true, snapshot => {
+    if (snapshot.statusMessage === 'source list offline') listFailed.resolve();
+  });
+  try {
+    await Promise.all([listFailed.promise, recoveryEntered.promise]);
+    lateCatalog.reject(new Error('late catalog failed'));
+    finishRecovery.resolve();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(orchestrator.current().statusKind, 'error');
+    assert.equal(orchestrator.current().statusMessage, 'source list offline');
+    await orchestrator.setEnabled('r6-list', ['source-1'], false);
+    assert.equal(orchestrator.current().statusKind, 'error');
+    assert.equal(orchestrator.current().statusMessage, 'user mutation failed');
+    await orchestrator.reload('r6-list');
+    assert.equal(orchestrator.current().statusMessage, 'source list offline');
+    orchestrator.showError('user import failed');
+    assert.equal(orchestrator.current().statusMessage, 'user import failed');
+  } finally {
+    finishRecovery.resolve();
+    fixture.nextCatalog = previous;
+    orchestrator.detach('r6-list');
+  }
+});
+
+test('an attach catalog failure cannot replace a newer setEnabled failure', { timeout: 3000 }, async () => {
+  const catalog = Promise.withResolvers<never>();
+  const catalogStarted = Promise.withResolvers<void>();
+  const listLoaded = Promise.withResolvers<void>();
+  const fixture = (globalThis as Record<string, unknown>).__sourceOrchTest as { nextCatalog?: () => unknown };
+  const previous = fixture.nextCatalog;
+  fixture.nextCatalog = () => { catalogStarted.resolve(); return catalog.promise; };
+  currentSnapshot = { blocked: false, method: 'source.upsert', message: '', subscription: undefined };
+  const owner = { ...createOwner(), async updateSource() { throw new Error('setEnabled failed'); } };
+  const orchestrator = new SourceOrchestrator(owner as never);
+  orchestrator.attach('late-catalog', () => true, snapshot => {
+    if (snapshot.revision > 0) listLoaded.resolve();
+  });
+  try {
+    await Promise.all([catalogStarted.promise, listLoaded.promise]);
+    await orchestrator.setEnabled('late-catalog', ['src-1'], false);
+    assert.equal(orchestrator.current().statusMessage, 'setEnabled failed');
+    catalog.reject(new Error('attach catalog failed'));
+    await flushAsyncReads();
+    assert.equal(orchestrator.current().statusKind, 'error');
+    assert.equal(orchestrator.current().statusMessage, 'setEnabled failed');
+  } finally {
+    orchestrator.detach('late-catalog');
+    fixture.nextCatalog = previous;
+  }
+});
+
+test('an attach source.list failure cannot replace a newer explicit error', { timeout: 3000 }, async () => {
+  const list = Promise.withResolvers<never>();
+  const listStarted = Promise.withResolvers<void>();
+  currentSnapshot = { blocked: false, method: 'source.upsert', message: '', subscription: undefined };
+  const owner = { ...createOwner(), loadSources: () => { listStarted.resolve(); return list.promise; } };
+  const orchestrator = new SourceOrchestrator(owner as never);
+  orchestrator.attach('late-list', () => true, () => {});
+  try {
+    await listStarted.promise;
+    orchestrator.showError('explicit import failed');
+    assert.equal(orchestrator.current().statusMessage, 'explicit import failed');
+    list.reject(new Error('attach source.list failed'));
+    await flushAsyncReads();
+    assert.equal(orchestrator.current().statusKind, 'error');
+    assert.equal(orchestrator.current().statusMessage, 'explicit import failed');
+  } finally {
+    orchestrator.detach('late-list');
+  }
+});
+
+for (const outcome of ['catalog failure', 'catalog success', 'blocked recovery', 'recovery failure'] as const) {
+  test(`attach ${outcome} preserves an explicit error published during recovery`, { timeout: 3000 }, async () => {
+    const recoveryStarted = Promise.withResolvers<void>();
+    const finishRecovery = Promise.withResolvers<void>();
+    const refreshed = Promise.withResolvers<void>();
+    const fixture = (globalThis as Record<string, unknown>).__sourceOrchTest as { nextCatalog?: () => unknown };
+    const previous = fixture.nextCatalog;
+    let catalogRevision = 1;
+    currentSnapshot = { blocked: true, method: 'source.upsert', message: 'recovery pending', subscription: undefined };
+    fixture.nextCatalog = () => {
+      if (catalogRevision === 2) {
+        refreshed.resolve();
+        if (outcome === 'catalog failure') throw new Error('recovery catalog failed');
+      }
+      return { revision: catalogRevision, groups: [] };
+    };
+    const owner = { ...createOwner(), sourceManagementCatalogRevision: () => catalogRevision,
+      keepOriginalBlocked: () => outcome === 'blocked recovery',
+      async recoverOriginalSource() {
+        recoveryStarted.resolve();
+        await finishRecovery.promise;
+        if (outcome === 'recovery failure') throw new Error('attach recovery failed');
+        catalogRevision = 2;
+      },
+    };
+    const orchestrator = new SourceOrchestrator(owner as never);
+    orchestrator.attach('recovery-catalog', () => true, () => {});
+    try {
+      await recoveryStarted.promise;
+      orchestrator.showError('explicit import failed during recovery');
+      finishRecovery.resolve();
+      const catalogOutcome = outcome === 'catalog success' || outcome === 'catalog failure';
+      if (catalogOutcome) await refreshed.promise;
+      await flushAsyncReads();
+      assert.equal(orchestrator.current().original?.blocked, !catalogOutcome);
+      assert.equal(orchestrator.current().catalog?.revision, outcome === 'catalog success' ? 2 : 1);
+      assert.equal(orchestrator.current().statusKind, 'error');
+      assert.equal(orchestrator.current().statusMessage, 'explicit import failed during recovery');
+    } finally {
+      finishRecovery.resolve();
+      orchestrator.detach('recovery-catalog');
+      fixture.nextCatalog = previous;
+    }
+  });
+}
+
+test('a recovery rule-sub.list failure cannot replace a newer explicit error', { timeout: 3000 }, async () => {
+  const reading = Promise.withResolvers<void>();
+  const subscriptions = Promise.withResolvers<never>();
+  currentSnapshot = { blocked: true, method: 'rule-sub.save', message: 'recovering a rule subscription', subscription: { kind: 0 } };
+  const owner = { ...createOwner(), listRuleSubscriptions: () => { reading.resolve(); return subscriptions.promise; } };
+  const orchestrator = new SourceOrchestrator(owner as never);
+  orchestrator.attach('late-subscriptions', () => true, () => {});
+  try {
+    await reading.promise;
+    orchestrator.showError('explicit import failed');
+    subscriptions.reject(new Error('recovery subscription read failed'));
+    await flushAsyncReads();
+    assert.equal(orchestrator.current().original?.blocked, false);
+    assert.equal(orchestrator.current().statusKind, 'error');
+    assert.equal(orchestrator.current().statusMessage, 'explicit import failed');
+  } finally {
+    orchestrator.detach('late-subscriptions');
+  }
+});
+
+test('a passive subscription error leaves the parallel list read current and clears after reattach', { timeout: 3000 }, async () => {
+  const sources = Promise.withResolvers<never>();
+  const listStarted = Promise.withResolvers<void>();
+  const subscriptionFailed = Promise.withResolvers<void>();
+  const subscriptionsLoaded = Promise.withResolvers<void>();
+  currentSnapshot = { blocked: true, method: 'rule-sub.save', message: 'recovering a rule subscription', subscription: { kind: 0 } };
+  let reattached = false;
+  const owner = { ...createOwner(),
+    loadSources: () => {
+      listStarted.resolve();
+      return reattached ? Promise.resolve([]) : sources.promise;
+    },
+    async listRuleSubscriptions() {
+      if (!reattached) throw new Error('automatic subscription read failed');
+      return [{ id: 'recovered-rule', type: 0 }];
+    },
+  };
+  const orchestrator = new SourceOrchestrator(owner as never);
+  orchestrator.attach('subscription-failure', () => true, snapshot => {
+    if (snapshot.statusMessage === 'automatic subscription read failed') subscriptionFailed.resolve();
+  });
+  try {
+    await Promise.all([listStarted.promise, subscriptionFailed.promise]);
+    assert.equal(orchestrator.current().statusKind, 'error');
+    sources.reject(new Error('parallel source list failed'));
+    await flushAsyncReads();
+    assert.equal(orchestrator.current().statusMessage, 'parallel source list failed',
+      'the automatic failure does not advance the explicit action revision');
+    reattached = true;
+    orchestrator.attach('subscription-success', () => true, snapshot => {
+      if (snapshot.subscriptions.some(row => row.id === 'recovered-rule')) subscriptionsLoaded.resolve();
+    });
+    await subscriptionsLoaded.promise;
+    assert.equal(orchestrator.current().statusKind, 'idle');
+    assert.equal(orchestrator.current().statusMessage, '');
+  } finally {
+    orchestrator.detach('subscription-failure');
+    orchestrator.detach('subscription-success');
+  }
+});
+
+for (const independentError of ['none', 'source list', 'explicit'] as const) {
+  test(`recovered catalog clears its attach warning with ${independentError} status`, { timeout: 3000 }, async () => {
+    const catalogFailed = Promise.withResolvers<void>();
+    const finishRecovery = Promise.withResolvers<void>();
+    const recoveredCatalog = Promise.withResolvers<void>();
+    const sources = Promise.withResolvers<never>();
+    const fixture = (globalThis as Record<string, unknown>).__sourceOrchTest as { nextCatalog?: () => unknown };
+    const previous = fixture.nextCatalog;
+    let revision = 1;
+    currentSnapshot = { blocked: true, method: 'source.upsert', message: 'recovery pending', subscription: undefined };
+    fixture.nextCatalog = () => {
+      if (revision === 1) throw new Error('initial catalog failed');
+      return { revision, groups: [{ groupId: 2, groupName: 'Recovered' }] };
+    };
+    const owner = { ...createOwner(), sourceManagementCatalogRevision: () => revision,
+      loadSources: () => independentError === 'source list' ? sources.promise : Promise.resolve([]),
+      async recoverOriginalSource() { await finishRecovery.promise; revision = 2; },
+    };
+    const orchestrator = new SourceOrchestrator(owner as never);
+    orchestrator.attach('recover-catalog-warning', () => true, snapshot => {
+      if (snapshot.statusMessage === 'initial catalog failed') catalogFailed.resolve();
+      if (snapshot.catalog?.revision === 2) recoveredCatalog.resolve();
+    });
+    try {
+      await catalogFailed.promise;
+      const statusMessage = independentError === 'none' ? '' : `${independentError} failed`;
+      if (independentError === 'source list') {
+        sources.reject(new Error(statusMessage));
+        await flushAsyncReads();
+      }
+      if (independentError === 'explicit') orchestrator.showError(statusMessage);
+      finishRecovery.resolve();
+      await recoveredCatalog.promise;
+      assert.equal(orchestrator.current().catalog?.groups[0]?.groupName, 'Recovered');
+      assert.equal(orchestrator.current().original?.blocked, false);
+      assert.equal(orchestrator.current().statusKind, independentError === 'none' ? 'idle' : 'error');
+      assert.equal(orchestrator.current().statusMessage, statusMessage);
+    } finally {
+      finishRecovery.resolve();
+      orchestrator.detach('recover-catalog-warning');
+      fixture.nextCatalog = previous;
+    }
+  });
+}
+
+test('a scheduled list refresh cannot replace a newer explicit update failure', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  currentSnapshot = { blocked: false, method: 'source.update', message: '', subscription: undefined };
+  let notify: () => void = () => assert.fail('source observer was not attached');
+  let reads = 0;
+  const owner = {
+    ...createOwner(),
+    observeSourceManagementChanges(callback: () => void) { notify = callback; return () => {}; },
+    async loadSources() {
+      if (++reads > 1) throw new Error('automatic list failed');
+      return [];
+    },
+    async updateSource() { notify(); throw new Error('explicit update failed'); },
+  };
+  const orchestrator = new SourceOrchestrator(owner as never);
+  orchestrator.attach('delayed-list', () => true, () => {});
+  try {
+    await orchestrator.setEnabled('delayed-list', ['src-1'], false);
+    assert.equal(orchestrator.current().statusMessage, 'explicit update failed');
+    t.mock.timers.tick(150);
+    await flushAsyncReads();
+    assert.equal(reads, 2);
+    assert.equal(orchestrator.current().statusMessage, 'explicit update failed');
+    await orchestrator.reload('delayed-list');
+    assert.equal(orchestrator.current().statusMessage, 'automatic list failed');
+  } finally { orchestrator.detach('delayed-list'); }
 });

@@ -457,6 +457,7 @@ export async function createRealCoreCliRuntime(options: RealCoreCliRuntimeOption
 
   return {
     transportMode: 'session-ndjson' as const,
+    cliPath,
     get sessionPid() {
       return session?.child.pid;
     },

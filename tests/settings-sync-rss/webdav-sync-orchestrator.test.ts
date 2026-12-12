@@ -707,14 +707,14 @@ test('R24, M30, M33 & M38: PUT 507+404 rejection evidence, lazy SyncGateway rest
   // M30: SyncGateway pending restore reset callback clears pending state on flush, and clearLibraryActivationCacheResets(gatewayOwner) disposes it cleanly.
   const conflictOutcome = await gatewayOnly.restoreLatest(new SyncWriteObservation(), () => true);
   assert.ok(conflictOutcome.conflict !== undefined);
-  flushRegisteredLibraryCaches();
+  flushRegisteredLibraryCaches(undefined, fixture.owner);
   const cancelledAfterReset = await gatewayOnly.resolveRestore(false, conflictOutcome.conflict!.transactionId, new SyncWriteObservation(), () => true);
   assert.equal(cancelledAfterReset.ok, false, 'M30: activation cache reset cleared pendingRestoreTransactionId');
 
   const conflictOutcome2 = await gatewayOnly.restoreLatest(new SyncWriteObservation(), () => true);
   assert.ok(conflictOutcome2.conflict !== undefined);
   clearLibraryActivationCacheResets(fixture.owner);
-  flushRegisteredLibraryCaches();
+  flushRegisteredLibraryCaches(undefined, fixture.owner);
   const retainedAfterScopeClear = await gatewayOnly.resolveRestore(false, conflictOutcome2.conflict!.transactionId, new SyncWriteObservation(), () => true);
   assert.equal(retainedAfterScopeClear.cancelled, true, 'M30: scoped disposer cleared by clearLibraryActivationCacheResets must stop resetting retired owner');
 
@@ -743,7 +743,7 @@ test('R24, M30, M33 & M38: PUT 507+404 rejection evidence, lazy SyncGateway rest
   assert.equal(observedDirs.at(-1), '/ReaderBackup/lib1');
 
   currentDirectory = '/ReaderBackup/lib2';
-  flushRegisteredLibraryCaches();
+  flushRegisteredLibraryCaches(undefined, m33Owner);
   assert.equal((m33Snap?.facts as { read?: { fact?: string } })?.read?.fact, 'loading');
   for (let i = 0; i < 30 && observedDirs.at(-1) !== '/ReaderBackup/lib2'; i += 1) {
     await new Promise<void>((r) => setImmediate(r));
@@ -752,7 +752,7 @@ test('R24, M30, M33 & M38: PUT 507+404 rejection evidence, lazy SyncGateway rest
 
   currentDirectory = '/ReaderBackup/lib3-ignored';
   clearLibraryActivationCacheResets(m33Owner);
-  flushRegisteredLibraryCaches();
+  flushRegisteredLibraryCaches(undefined, m33Owner);
   await nextTurn();
   assert.equal(observedDirs.includes('/ReaderBackup/lib3-ignored'), false, 'M33: scoped reset disposer must stop firing after owner retires');
   m33Orch.detachPresentation('sync-m33');

@@ -954,7 +954,7 @@ test('M26 & M27: ReaderDirectoryHost and ReadingOfflineHost settle queued load()
   // M26: flushRegisteredLibraryCaches() must resolve queued load() callers immediately BEFORE active operation finishes, without replaying queued load!
   let queuedResolvedBeforeRelease = false;
   void Promise.all([pQueuedDir, pQueuedOff]).then(() => { queuedResolvedBeforeRelease = true; });
-  flushRegisteredLibraryCaches();
+  flushRegisteredLibraryCaches(undefined, scopedRuntime);
   await Promise.all([pQueuedDir, pQueuedOff]);
   assert.equal(queuedResolvedBeforeRelease, true);
   releaseDirPending();

@@ -262,16 +262,17 @@ export class SettingsGateway {
   }
   async load(current: () => boolean = (): boolean => true): Promise<SettingsSnapshot> {
     await ReaderThemeHost.prepareUserChange();
-    return this.lane.enqueue(async (): Promise<SettingsSnapshot> => {
-      this.admit(current);
-      const accepted = this.current();
-      if (this.pending() && accepted !== undefined) return accepted;
-      const snapshot = await this.read(await this.store());
-      this.admit(current);
-      this.state.accepted = snapshot;
-      this.publish(snapshot);
-      return snapshot;
-    });
+    this.admit(current);
+    const accepted = this.current();
+    if (this.pending() && accepted !== undefined) return accepted;
+    const revision = this.state.revision;
+    const snapshot = await this.read(await this.store());
+    this.admit(current);
+    const latest = this.current();
+    if (this.state.revision !== revision && latest !== undefined) return latest;
+    this.state.accepted = snapshot;
+    this.publish(snapshot);
+    return snapshot;
   }
   async set(key: GeneralSettingsKey, value: boolean, current: () => boolean, evidence: ReaderWriteEvidence): Promise<SettingsSnapshot> {
     await ReaderThemeHost.prepareUserChange();

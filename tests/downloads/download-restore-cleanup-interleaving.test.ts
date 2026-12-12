@@ -201,14 +201,22 @@ test('R34: readDownloadStorageBindings fails closed with DownloadReceiptPending 
 
 test('M11: closeCoordinator unregisters activation cache reset callback on retired downloads bridge', async () => {
   const runtime = { async request(): Promise<never> { throw new Error('unexpected Core RPC'); } };
-  const closed = makeBridge(runtime);
-  const live = makeBridge(runtime);
+  const scope = createDownloadRuntimePortFixture(runtime);
+  const create = () => new ReaderRuntimeDownloadsBridge({
+    runtime: scope as never,
+    shelf: async () => [],
+    storage: () => ({}) as never,
+    isCurrentReady: () => true,
+    request: runtime.request,
+  });
+  const closed = create();
+  const live = create();
   closed.setDownloadReadingProtection('src-1', 'book-1', 3);
   live.setDownloadReadingProtection('src-1', 'book-1', 3);
   const liveValidity = live.captureDownloadStorageValidity();
 
   await closed.closeCoordinator();
-  flushRegisteredLibraryCaches();
+  flushRegisteredLibraryCaches(undefined, scope);
 
   // Closed bridge did not advance or clear its protection on cache reset, while live bridge did.
   assert.equal(closed.protectsDownloadStorageChapter({ sourceId: 'src-1', bookId: 'book-1', chapterIndex: 3 } as never), true);

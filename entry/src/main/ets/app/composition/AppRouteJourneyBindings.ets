@@ -966,8 +966,8 @@ export class AppRouteJourneyBindings {
         this.shelfRead.invalidate();
         this.shelfRead.accept(shelf, true);
       },
-      prefetch: (session: RemoteReadingSession, live: () => boolean): Promise<void> =>
-        this.readingCommits.prefetch(session, undefined, live, scene.owner),
+      prefetch: (session: RemoteReadingSession, live: () => boolean, canDispatch?: () => boolean): Promise<void> =>
+        this.readingCommits.prefetch(session, undefined, live, scene.owner, canDispatch),
       diagnostic: (message: string): void => hilog.warn(DOMAIN, 'Reader', '%{private}s', message),
     };
     if (!owner.attach(binding)) return undefined;

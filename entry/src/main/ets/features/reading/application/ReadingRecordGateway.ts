@@ -6,7 +6,7 @@ import type { LibraryActivationIdentity, ReaderRuntimeOwnerPort } from '../../..
 import { readerHostFilesDirectory } from '../../../common/diagnostics/ReaderPublicFixtureScope';
 import { openReaderHostPreferences, removeReaderHostPreferencesFromCache, type ReaderHostPreferencesStore } from '../../../app/ReaderHostPreferences';
 import { isCurrentRuntimeOwner } from '../../../app/ReaderRuntimeIdentity';
-import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
+import { registerLibraryActivationCacheReset } from '../../../common/ReaderLibraryActivationRegistry';
 import { requireNonNegativeInteger, requireObject, requireString } from './ReadingRpcCodec';
 
 export interface ReadingRecordIntent {

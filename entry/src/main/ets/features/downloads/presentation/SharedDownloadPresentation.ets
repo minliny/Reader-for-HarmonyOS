@@ -111,6 +111,7 @@ export class SharedDownloadPresentation {
   retire(): void {
     this.unbind?.();
     this.unbind = undefined;
+    this.opening?.core.dispose();
     this.opening = undefined;
     this.identity = '';
     this.bookRefreshInFlight.clear();

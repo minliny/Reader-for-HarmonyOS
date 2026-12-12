@@ -64,3 +64,181 @@ test('WebDAV auto-backup retention selects archives beyond latest 10 newest-firs
   assert.deepEqual(pruned, names.slice(10));
   assert.deepEqual(selectWebDavAutoBackupPruneTargets(names.slice(0, 10), 10), []);
 });
+
+test('a foreground upload keeps its background delay and retries only its interrupted attempt timestamp', async () => {
+  const { ReaderForegroundWork } = await import('../../entry/src/main/ets/common/ReaderForegroundWork.ts');
+  const { ReaderAutoBackupLifecycle } = await import('../../entry/src/main/ets/common/ReaderAutoBackupLifecycle.ts');
+  for (const trigger of ['foreground', 'background'] as const) {
+    const work = new ReaderForegroundWork();
+    const entered = Promise.withResolvers<void>();
+    const end = Promise.withResolvers<void>();
+    let valid = () => false;
+    let expired = () => {};
+    let requested = 0;
+    const cancelled: number[] = [];
+    const attempts: unknown[] = [];
+    const now = 1000;
+    const status = {
+      frequency: trigger === 'background' ? 'onBackground' as const : 'daily' as const,
+      lastAttemptAt: 0, lastSuccessAt: 0, lastPackageSha256: '',
+    };
+    const owner = new ReaderAutoBackupLifecycle(work, {
+      request(_reason, callback) { expired = callback; return ++requested; },
+      cancel(id) { cancelled.push(id); },
+    }, error => { throw error; }, () => true, async (action, current, retryAt, recordAttempt) => {
+      assert.equal(shouldRunWebDavAutoBackup(action, status, now + attempts.length, retryAt), true);
+      attempts.push([action, retryAt]);
+      if (attempts.length === 2) return 'exported';
+      status.lastAttemptAt = now;
+      recordAttempt(now);
+      valid = current;
+      entered.resolve();
+      await end.promise;
+      return current() ? 'exported' : 'skipped';
+    });
+    try {
+      owner.setForeground(trigger === 'foreground');
+      await entered.promise;
+      if (trigger === 'foreground') {
+        assert.equal(requested, 0);
+        owner.setForeground(false);
+      }
+      assert.equal(requested, 1);
+      assert.equal(valid(), true);
+      expired();
+      assert.equal(valid(), false);
+      owner.setForeground(true);
+      assert.equal(valid(), false);
+      assert.equal(shouldRunWebDavAutoBackup(trigger, status, now + 1, now - 1), false);
+      end.resolve();
+      await owner.waitForIdle();
+      assert.deepEqual(attempts, [[trigger, undefined], [trigger, now]]);
+      assert.deepEqual(cancelled, [1]);
+    } finally { end.resolve(); owner.close(); }
+  }
+});
+
+test('background trigger queued behind a skipped foreground check runs once with the same suspend delay', async () => {
+  const { ReaderForegroundWork } = await import('../../entry/src/main/ets/common/ReaderForegroundWork.ts');
+  const { ReaderAutoBackupLifecycle } = await import('../../entry/src/main/ets/common/ReaderAutoBackupLifecycle.ts');
+  const work = new ReaderForegroundWork();
+  const foregroundEntered = Promise.withResolvers<void>();
+  const settleForeground = Promise.withResolvers<void>();
+  const calls: string[] = [];
+  const cancelled: number[] = [];
+  let requested = 0;
+  const lifecycle = new ReaderAutoBackupLifecycle(work, {
+    request() { return ++requested; },
+    cancel(id) { cancelled.push(id); },
+  }, error => { throw error; }, () => true, async (trigger, current, retryAt) => {
+    calls.push(trigger);
+    assert.equal(current(), true);
+    assert.equal(retryAt, undefined);
+    if (trigger === 'foreground') {
+      foregroundEntered.resolve();
+      await settleForeground.promise;
+      return 'skipped';
+    }
+    return 'exported';
+  });
+  try {
+    lifecycle.setForeground(true);
+    await foregroundEntered.promise;
+    lifecycle.setForeground(false);
+    lifecycle.setForeground(false);
+    assert.deepEqual(calls, ['foreground']);
+    assert.equal(requested, 1);
+    settleForeground.resolve();
+    await lifecycle.waitForIdle();
+    assert.deepEqual(calls, ['foreground', 'background']);
+    assert.equal(requested, 1);
+    assert.deepEqual(cancelled, [1]);
+  } finally { settleForeground.resolve(); lifecycle.close(); }
+});
+
+test('a WebDAV attempt preference flush failure surfaces and preserves the exact retry timestamp', async t => {
+  const { registerStrictHarmonyHooks, STRICT_PERFORMANCE_KIT_STUB, STRICT_ABILITY_KIT_STUB,
+    STRICT_OHOS_UTIL_STUB, STRICT_OHOS_URL_STUB } = await import('../helpers/strict-harmony-hooks.ts');
+  const { STRICT_HARMONY_PREFERENCES_STUB, persistedPreferenceMap } = await import('../helpers/strict-harmony-preferences-stub.ts');
+  const { STRICT_HARMONY_FS_STUB } = await import('../helpers/atomic-file-fs-stub.ts');
+  const hooks = registerStrictHarmonyHooks({
+    specifiers: {
+      '@ohos.file.fs': STRICT_HARMONY_FS_STUB,
+      '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
+      '@kit.AbilityKit': STRICT_ABILITY_KIT_STUB,
+      '@ohos.data.preferences': STRICT_HARMONY_PREFERENCES_STUB,
+      '@ohos.util': STRICT_OHOS_UTIL_STUB,
+      '@ohos.url': STRICT_OHOS_URL_STUB,
+      '@ohos.app.ability.common': 'export default {};',
+      '@ohos.file.picker': 'export default {};',
+      '@ohos.file.statvfs': 'export default {};',
+      '@ohos.security.cryptoFramework': 'export default {};',
+      '@ohos.zlib': 'export default {};',
+      '../../../platform/network/HttpExecuteHost': 'export class HttpExecuteHost {}',
+      '../../../app/ReaderRuntimeOwner': 'export class ReaderRuntimeOwner { static isCurrent(owner) { return owner.live; } }',
+    },
+  });
+  t.after(() => hooks.deregister());
+  const { SyncLibraryBackupCoordinator } =
+    await import('../../entry/src/main/ets/features/sync/application/SyncLibraryBackupCoordinator.ts');
+  const { readWebDavAutoBackupState, setWebDavAutoBackupFrequency } =
+    await import('../../entry/src/main/ets/features/sync/application/WebDavAutoBackupPreferences.ts');
+  const { ReaderAutoBackupLifecycle } = await import('../../entry/src/main/ets/common/ReaderAutoBackupLifecycle.ts');
+  const { ReaderForegroundWork } = await import('../../entry/src/main/ets/common/ReaderForegroundWork.ts');
+  const filesDir = '/reader-webdav-attempt-flush-regression';
+  const prefsName = 'reader_webdav_auto_backup_v1';
+  const context = { filesDir } as never;
+  const owner = { live: true, getUIAbilityContext: () => ({ getApplicationContext: () => context }) };
+  const credentials = { async loadSerializedState() { return {
+    config: { backupPassword: 'backup-test' }, saveOperationId: 'a'.repeat(36), savePayloadHash: 'b'.repeat(64),
+  }; } };
+  const coordinator = new SyncLibraryBackupCoordinator(owner as never, credentials as never);
+  const globals = globalThis as Record<string, unknown>;
+  t.after(() => { delete globals.__strictPrefsTest; persistedPreferenceMap(filesDir, prefsName).clear(); });
+  for (const interrupted of [true, false]) {
+    await t.test(interrupted ? 'suspend delay expires during flush' : 'flush rejects with a valid suspend delay', async () => {
+      delete globals.__strictPrefsTest;
+      await setWebDavAutoBackupFrequency(context, 'onBackground');
+      persistedPreferenceMap(filesDir, prefsName).delete('last_attempt_at');
+      const flushFailure = new Error('attempt preference flush failed after put');
+      const failures: Error[] = [];
+      const retryTimes: Array<number | undefined> = [];
+      const timestamps: number[] = [];
+      let expire = () => {};
+      const lifecycle = new ReaderAutoBackupLifecycle(new ReaderForegroundWork(), {
+        request(_reason, expired) { expire = expired; return 1; }, cancel() {},
+      }, error => failures.push(error), () => true, async (trigger, current, retryAt, record) => {
+        retryTimes.push(retryAt);
+        return coordinator.runAutoLibraryBackup(trigger, {} as never, current, retryAt, at => {
+          timestamps.push(at);
+          record(at);
+        });
+      });
+      globals.__strictPrefsTest = {
+        onFlush(key: string) {
+          if (key !== `${filesDir}::${prefsName}`) return;
+          if (interrupted && timestamps.length === 1) {
+            expire();
+            lifecycle.setForeground(true);
+          }
+          throw flushFailure;
+        },
+      };
+      try {
+        lifecycle.setForeground(false);
+        await lifecycle.waitForIdle();
+        if (!interrupted) {
+          assert.deepEqual(failures, [flushFailure]);
+          assert.equal(timestamps.length, 1, 'the failure must wait for another lifecycle trigger');
+          assert.equal((await readWebDavAutoBackupState(context)).lastAttemptAt, timestamps[0]);
+          lifecycle.setForeground(true);
+          await lifecycle.waitForIdle();
+        }
+        assert.equal(timestamps.length, 2);
+        assert.deepEqual(retryTimes, [undefined, timestamps[0]]);
+        assert.deepEqual(failures, [flushFailure, flushFailure]);
+        assert.equal((await readWebDavAutoBackupState(context)).lastAttemptAt, timestamps[1]);
+      } finally { lifecycle.close(); }
+    });
+  }
+});

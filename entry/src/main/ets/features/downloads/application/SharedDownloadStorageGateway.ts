@@ -4,7 +4,7 @@ import type { BusinessError } from '@ohos.base';
 import { readerHostFilesDirectory } from '../../../common/diagnostics/ReaderPublicFixtureScope';
 import { matchesLibraryActivation, readLibraryActivationState } from '../../../common/ReaderRuntimeOwnerPort';
 import { quarantineCorruptSnapshotFile, replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
-import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
+import { registerLibraryActivationCacheReset } from '../../../common/ReaderLibraryActivationRegistry';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
 import type {
@@ -138,7 +138,7 @@ export class SharedDownloadStorageGateway {
       this.acknowledged = undefined;
       this.maintenanceAt = 0;
       this.revision += 1;
-    });
+    }, runtime);
   }
 
   async readPolicy(): Promise<SharedDownloadStoragePolicy> {

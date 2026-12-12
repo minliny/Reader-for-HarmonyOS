@@ -1,3 +1,5 @@
+import { readerForegroundWork } from '../../../common/ReaderForegroundWork';
+import { registerLibraryActivationCacheReset } from '../../../common/ReaderLibraryActivationRegistry';
 import type { ChapterPayDecision } from '../../../common/reading/ChapterPayActionPolicy';
 import hilog from '@ohos.hilog';
 import type { JsonObject } from '@reader/core-harmony';
@@ -165,7 +167,6 @@ interface CatalogUpdate {
  * and page retain navigation, physical lifecycle, native dialogs and layout. */
 export class ReadingEntryHost {
   private static readonly hosts: WeakMap<ReaderRuntimeOwner, ReadingEntryHost> = new WeakMap();
-  private static readonly activeHosts: Set<ReadingEntryHost> = new Set();
   private readonly runtime: ReaderRuntimeOwner;
   private lease: ReadingEntryLease | undefined;
   private state: ReadingEntryLifecycleSnapshot = {
@@ -202,11 +203,11 @@ export class ReadingEntryHost {
     if (!ReaderRuntimeOwner.isCurrent(runtime)) throw new Error('READING_ENTRY_OWNER_RETIRED');
     let host = ReadingEntryHost.hosts.get(runtime);
     if (host === undefined) {
-      for (const previous of ReadingEntryHost.activeHosts) previous.retire();
-      ReadingEntryHost.activeHosts.clear();
       host = new ReadingEntryHost(runtime);
       ReadingEntryHost.hosts.set(runtime, host);
-      ReadingEntryHost.activeHosts.add(host);
+      const owned = host;
+      registerLibraryActivationCacheReset((): void => owned.retire(), runtime);
+      readerForegroundWork(runtime).onClose((): void => owned.retire());
     }
     host.registerSourceActions();
     return host;

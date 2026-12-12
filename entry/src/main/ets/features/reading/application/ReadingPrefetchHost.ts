@@ -1,3 +1,5 @@
+import { readerForegroundWork } from '../../../common/ReaderForegroundWork';
+import { registerLibraryActivationCacheReset } from '../../../common/ReaderLibraryActivationRegistry';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { getCurrentRuntimeOwner, isCurrentRuntimeOwner } from '../../../app/ReaderRuntimeIdentity';
@@ -56,6 +58,7 @@ interface ReadingWindowIntent {
   startInclusive: number;
   endExclusive: number;
   isCurrent: () => boolean;
+  canDispatch?: () => boolean;
   lease: ReadingPrefetchLease;
 }
 
@@ -80,7 +83,7 @@ interface WindowCompletion {
  * coalescing, admission, backoff and publication; never Core's lease protocol,
  * retained reader trees or navigation. Explicit shelf jobs remain per book. */
 export class ReadingPrefetchHost {
-  private static readonly activeHosts = new Set<ReadingPrefetchHost>();
+  private static readonly hosts = new WeakMap<ReaderRuntimeOwner, ReadingPrefetchHost>();
   private readonly runtime: ReaderRuntimeOwner;
   private readonly offline: ReadingOfflineGateway;
   private readonly loadWindow: ReadingOfflineGateway['prefetchWindow'];
@@ -106,19 +109,20 @@ export class ReadingPrefetchHost {
     loadWindow?: ReadingOfflineGateway['prefetchWindow']) {
     this.runtime = runtime;
     this.offline = new ReadingOfflineGateway(runtime);
-    this.loadWindow = loadWindow ?? ((session, start, end, current): Promise<ReadingOfflineBookProgress> =>
-      this.offline.prefetchWindow(session, start, end, current));
+    this.loadWindow = loadWindow ?? ((session, start, end, current, canDispatch): Promise<ReadingOfflineBookProgress> =>
+      this.offline.prefetchWindow(session, start, end, current, canDispatch));
   }
 
   static forRuntime(runtime: ReaderRuntimeOwner = getCurrentRuntimeOwner() as ReaderRuntimeOwner): ReadingPrefetchHost {
     if (!isCurrentRuntimeOwner(runtime)) throw new Error('READING_PREFETCH_OWNER_RETIRED');
-    for (const host of ReadingPrefetchHost.activeHosts) {
-      if (host.runtime === runtime) return host;
-      host.retire();
-      ReadingPrefetchHost.activeHosts.delete(host);
+    let host = ReadingPrefetchHost.hosts.get(runtime);
+    if (host === undefined) {
+      host = new ReadingPrefetchHost(runtime);
+      const owned = host;
+      ReadingPrefetchHost.hosts.set(runtime, owned);
+      registerLibraryActivationCacheReset((): void => owned.retire(), runtime);
+      readerForegroundWork(runtime).onClose((): void => owned.retire());
     }
-    const host = new ReadingPrefetchHost(runtime);
-    ReadingPrefetchHost.activeHosts.add(host);
     return host;
   }
 
@@ -321,7 +325,7 @@ export class ReadingPrefetchHost {
   }
 
   async prefetch(session: RemoteReadingSession, preferredChapterIndex: number | undefined,
-    lease: ReadingPrefetchLease, mode: ReadingPrefetchMode = 'opportunistic'): Promise<void> {
+    lease: ReadingPrefetchLease, mode: ReadingPrefetchMode = 'opportunistic', canDispatch?: () => boolean): Promise<void> {
     if (session.contentKind === 'manga') return;
     const readerOwned = mode === 'reader';
     const current = this.captureCurrent(session, lease, readerOwned, true);
@@ -341,7 +345,12 @@ export class ReadingPrefetchHost {
     const key = JSON.stringify([this.key(session.identity), session.sourceVersion, session.catalogVersion,
       session.contextVersion, this.lifecycle, window.startInclusive, window.endExclusive]);
     if (!readerOwned) {
-      const result = await this.readWindow({ key, ...window, session, lease, isCurrent: current });
+      const foreground = readerForegroundWork(this.runtime);
+      while (canDispatch?.() === false && !foreground.isForeground()) {
+        if (!await foreground.waitForForeground(current)) return;
+      }
+      if (!current()) return;
+      const result = await this.readWindow({ key, ...window, session, lease, isCurrent: current, canDispatch });
       if (mode === 'shelf' && current() && result.failedChapters > 0) throw new Error('部分章节预加载未完成');
       return;
     }
@@ -410,7 +419,7 @@ export class ReadingPrefetchHost {
   }
 
   private async readWindow(work: ReadingWindowIntent): Promise<ReadingOfflineBookProgress> {
-    const result = await this.loadWindow(work.session, work.startInclusive, work.endExclusive, work.isCurrent);
+    const result = await this.loadWindow(work.session, work.startInclusive, work.endExclusive, work.isCurrent, work.canDispatch);
     this.publish(result.entries, work.session, work.isCurrent, work.lease);
     return result;
   }

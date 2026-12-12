@@ -9,8 +9,8 @@ import {
 import { matchesLibraryActivation, readLibraryActivationState } from '../../../common/ReaderRuntimeOwnerPort';
 import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
 import { isCurrentRuntimeRequestPort, currentRuntimeRequestPort } from '../../../app/ReaderRuntimePort';
-import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
-import { BookRequestNotDispatchedError } from '../../../app/BookRequestScheduler';
+import { registerLibraryActivationCacheReset } from '../../../common/ReaderLibraryActivationRegistry';
+import { BookRequestNotDispatchedError } from '../../../common/BookRequestTypes';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
 import type {
@@ -166,7 +166,7 @@ export class RulesMutationOwner {
         canRetryOriginal: false,
         writeStage: 'intent',
       };
-    });
+    }, runtime);
   }
   snapshot(): RulesMutationSnapshot { return JSON.parse(JSON.stringify(this.state)) as RulesMutationSnapshot; }
 

@@ -1,6 +1,6 @@
 import type common from '@ohos.app.ability.common';
 import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
-import type { BookRequestOptions } from './BookRequestScheduler';
+import { BookRequestNotDispatchedError, type BookRequestOptions } from './BookRequestScheduler';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { image } from '@kit.ImageKit';
 import { readerHostCacheDirectory, readerHostFilesDirectory } from '../common/diagnostics/ReaderPublicFixtureScope';
@@ -8,7 +8,7 @@ import { canonicalReadingImageBaseUrl } from '../common/ReadingImageIdentity';
 import { LocalEpubResourceHost } from '../platform/reading-resources/LocalEpubResourceHost';
 import { ReadingBodyImageHost, ReadingImagePresentationPolicyError, type ReadingBodyImagePayload } from '../platform/reading-resources/ReadingBodyImageHost';
 import { MangaImageTransferHost } from '../platform/reading-resources/MangaImagePlatform';
-import { ReadingImageDiskCache, type ReadingImageCacheIdentity, type ReadingImageChapterIdentity,
+import { MangaCacheCorruptResource, ReadingImageDiskCache, tryReserveDeferredImageWrite, type ReadingImageCacheIdentity, type ReadingImageChapterIdentity,
   type MangaStorageChapter, type MangaStorageGrant } from '../platform/reading-resources/ReadingImageDiskCache';
 import type { SharedDownloadStorageGateway } from '../features/downloads/application/SharedDownloadStorageGateway';
 import type { MangaDisplaySessionScope, ReadingImageClearScope } from '../common/reading/ReadingFlowTypes';
@@ -42,8 +42,9 @@ export class ReaderRuntimeImageResources {
   private mangaImageTail: Promise<void> = Promise.resolve();
   private mangaImagePending: number = 0;
   private mangaImageQueue: MangaImageQueuedWork[] = [];
-  private mangaImageActive: boolean = false;
-  private mangaImageUrgentStreak: number = 0;
+  private mangaImageForegroundActive: boolean = false;
+  private mangaImageBackgroundActive: boolean = false;
+  private mangaChapterBurst: number = 0;
   private mangaImageIdle: (() => void) | undefined;
   private readonly mangaImageDrains: Set<Promise<void>> = new Set<Promise<void>>();
   /** Each live chapter keeps a bounded set of optional prepared aliases.
@@ -126,9 +127,10 @@ export class ReaderRuntimeImageResources {
     const body = ReadingBodyImageHost.instance;
     body.configureMangaDisplayCache(readerHostFilesDirectory(this.context.filesDir), this.storage);
     this.storage.setMangaExternalStorage({
-      inventory: () => body.mangaDisplayInventory(),
-      clearOrphans: current => body.clearOrphanMangaDisplay(current),
-      remove: (grant, files) => body.removeMangaDerived(grant, files),
+      inventory: background => body.mangaDisplayInventory(background),
+      isLive: path => body.isLive(path),
+      clearOrphans: guard => body.clearOrphanMangaDisplay(guard),
+      remove: (grant, files, guard) => body.removeMangaDerived(grant, files, guard),
     });
   }
 
@@ -160,8 +162,6 @@ export class ReaderRuntimeImageResources {
     const embedded = resourceRef === undefined && imageUrl.trim().toLowerCase().startsWith('data:image/');
     const local = sourceId === 'local' && (imageUrl.startsWith('reader-local-epub://') || imageUrl.startsWith('reader-local-mobi://'));
     if (embedded || local) {
-      await this.ports.downloadStorage()?.waitForActiveMutation();
-      this.assertReadingImageCurrent(isCurrent);
       const load = (): Promise<ReadingBodyImagePayload> => embedded ?
         ReadingBodyImageHost.instance.loadDataUri(imageUrl, isCurrent) : this.localEpubResourceHost.load(imageUrl, isCurrent);
       const image = await (this.probe.readingSamplingEnabled() ?
@@ -192,9 +192,6 @@ export class ReaderRuntimeImageResources {
     const persistCurrent = resourceRef === undefined ? cacheCurrent :
       this.storage.captureValidity(identity.sourceId, identity.bookId,
         this.ports.captureMangaContentValidity(identity.sourceId, identity.bookId));
-    // Capture both owners before the storage wait so clear/restore cannot
-    // authorize an already queued request under a successor generation.
-    await this.ports.downloadStorage()?.waitForActiveMutation();
     this.assertReadingImageCurrent(cacheCurrent);
     this.assertReadingImageCurrent(persistCurrent);
     if (mangaDisplaySessionId !== undefined && resourceRef !== undefined && baseUrl !== undefined &&
@@ -243,26 +240,42 @@ export class ReaderRuntimeImageResources {
     // The display resource is already decoded and actionable. Persistent
     // cache maintenance must not keep first paint waiting for a second disk
     // write; explicit offline prefetch retains its strict awaited path below.
-    const stored = this.storage.storeResource(identity, bytes, persistCurrent)
-      .catch((error: Error): void => {
-        hilog.error(LOG_DOMAIN, 'Reader', 'Reader body image cache write failed: %{private}s', error.message);
-      });
-    // The first image can paint now; only this operation's retained cache bytes
-    // keep the manga lane occupied. Unrelated disk-cache writes are not joined.
-    if (work !== undefined) work.drain = stored;
+    const releaseWrite = tryReserveDeferredImageWrite(bytes.byteLength);
+    if (releaseWrite !== undefined) {
+      const stored = Promise.resolve()
+        .then((): Promise<void> => this.ports.downloadStorage()?.waitForActiveMutation() ?? Promise.resolve())
+        .then((): Promise<void> => this.storage.storeOwnedResource(identity, bytes, persistCurrent, true))
+        .catch((error: Error): void => {
+          hilog.error(LOG_DOMAIN, 'Reader', 'Reader body image cache write failed: %{private}s', error.message);
+        }).finally((): void => {
+          releaseWrite();
+          this.mangaImageDrains.delete(stored);
+        });
+      this.mangaImageDrains.add(stored);
+      if (work !== undefined) work.drain = stored;
+    }
     return admitted;
   }
 
   private async readCachedReadingImage(identity: ReadingImageCacheIdentity, current: () => boolean,
     allowNetwork: boolean, forDownload: boolean = false): Promise<Uint8Array | undefined> {
-    try { return await this.storage.loadResource(identity, current, forDownload); }
-    catch (error) {
-      if (!allowNetwork || !(error instanceof Error)) throw error;
-      // Only digest failure allows removing an existing original. Previous
-      // transformed profiles remain available for recovery under their old identity.
-      if (error.message === 'MANGA_CACHE_RESOURCE_CORRUPT') await this.storage.removeResource(identity, current);
-      else if (error.message !== 'READING_IMAGE_REPROCESS_REQUIRED') throw error;
-      return undefined;
+    for (let attempt = 0; ; attempt += 1) {
+      try { return await this.storage.loadResource(identity, current, forDownload); }
+      catch (error) {
+        if (!(error instanceof Error)) throw error;
+        if (error.message === 'MANGA_ATOMIC_PAYLOAD_CHANGED') {
+          this.assertReadingImageCurrent(current);
+          if (attempt < 2) continue;
+          if (allowNetwork) return undefined;
+          throw error;
+        }
+        if (!allowNetwork) throw error;
+        if (error instanceof MangaCacheCorruptResource) {
+          await this.storage.removeCorruptResource(identity, error, current, forDownload || identity.priority === 'background');
+          if (attempt < 2) continue;
+        } else if (error.message !== 'READING_IMAGE_REPROCESS_REQUIRED') throw error;
+        return undefined;
+      }
     }
   }
 
@@ -283,10 +296,8 @@ export class ReaderRuntimeImageResources {
     const contentCurrent = this.ports.captureMangaContentValidity(identity.sourceId, identity.bookId);
     const cacheCurrent = this.storage.captureValidity(identity.sourceId, identity.bookId,
       (): boolean => current() && contentCurrent());
-    await this.ports.downloadStorage()?.waitForActiveMutation();
     this.assertReadingImageCurrent(cacheCurrent);
-    // Wait behind the foreground page's pending durable original. Export reads
-    // the verified resource bytes and leaves both caches and progress alone.
+    // Export can read the last committed original while cache maintenance runs.
     return this.runMangaImageWork(cacheCurrent, async (): Promise<Uint8Array | undefined> => {
       const cached = await this.storage.loadResource(identity, cacheCurrent);
       this.assertReadingImageCurrent(cacheCurrent);
@@ -305,11 +316,12 @@ export class ReaderRuntimeImageResources {
     expectedSourceVersion?: string,
     allowNetwork: boolean = true,
     priority: MangaImagePriority = 'download',
+    canDispatch?: () => boolean,
   ): Promise<void> {
     this.assertReadingImageCurrent(isCurrent);
-    const ownedIdentity: ReadingImageCacheIdentity = identity.resourceRef === undefined ? { ...identity } :
-      { ...identity, chapterId: identity.chapterId ?? identity.baseUrl,
-        priority: priority === 'foreground' ? 'foreground' : 'background' };
+    const ownedIdentity: ReadingImageCacheIdentity = { ...identity,
+      chapterId: identity.resourceRef === undefined ? identity.chapterId : identity.chapterId ?? identity.baseUrl,
+      priority: priority === 'foreground' ? 'foreground' : 'background' };
     const contentCurrent = ownedIdentity.resourceRef === undefined ? undefined :
       this.ports.captureMangaContentValidity(ownedIdentity.sourceId, ownedIdentity.bookId);
     const cacheCurrent = this.storage.captureValidity(ownedIdentity.sourceId, ownedIdentity.bookId,
@@ -317,24 +329,10 @@ export class ReaderRuntimeImageResources {
     await this.ports.downloadStorage()?.waitForActiveMutation();
     this.assertReadingImageCurrent(cacheCurrent);
     if (ownedIdentity.resourceRef !== undefined) {
-      let preFetched: { bytes?: Uint8Array; fromCache: boolean } | undefined;
-      try {
-        const cached = await this.storage.loadResource(ownedIdentity, cacheCurrent, priority === 'download');
-        if (cached !== undefined) preFetched = { bytes: cached, fromCache: true };
-      } catch (_) {
-        // Handle cache repair / reprocess cleanly inside the serialized work lane.
-      }
-      if (preFetched === undefined && allowNetwork) {
-        preFetched = {
-          bytes: await this.prepareReadingImageBytes(ownedIdentity, cacheCurrent, expectedSourceVersion),
-          fromCache: false,
-        };
-        this.assertReadingImageCurrent(cacheCurrent);
-      }
       // Capture the cache generation before waiting: a queued request cannot
       // become current again after a book clear or owner teardown.
       const prefetch = (): Promise<void> =>
-        this.prefetchReadingImageOwned(ownedIdentity, cacheCurrent, expectedSourceVersion, allowNetwork, priority, preFetched);
+        this.prefetchReadingImageOwned(ownedIdentity, cacheCurrent, expectedSourceVersion, allowNetwork, priority, canDispatch);
       const run = this.probe.readingSamplingEnabled() ? (): Promise<void> =>
         this.probe.observeReadingImageWork(ownedIdentity.sourceId, ownedIdentity.bookId, true, prefetch) : prefetch;
       return this.runMangaImageWork(cacheCurrent, run, priority);
@@ -346,7 +344,8 @@ export class ReaderRuntimeImageResources {
 
   private async prefetchReadingImageOwned(identity: ReadingImageCacheIdentity, cacheCurrent: () => boolean,
     expectedSourceVersion?: string, allowNetwork: boolean = true, priority: MangaImagePriority = 'download',
-    preFetched?: { bytes?: Uint8Array; fromCache: boolean }): Promise<void> {
+    canDispatch?: () => boolean): Promise<void> {
+    if (canDispatch?.() === false) throw new BookRequestNotDispatchedError('下载将在前台继续');
     const skipDisplayTiling = priority === 'download' && (this.mangaDisplaySessions?.size ?? 0) === 0;
     const onPrepared = skipDisplayTiling ? undefined :
       (payload: ReadingBodyImagePayload, position: number): void => {
@@ -358,11 +357,7 @@ export class ReaderRuntimeImageResources {
       if (skipDisplayTiling) return body.validateBytes(bytes, cacheCurrent, 0);
       return body.prepareMangaDisplay(bytes, this.mangaStorageChapter(identity), cacheCurrent, priority, onPrepared);
     };
-    const fromCache = preFetched?.fromCache === true;
-    const provided = preFetched?.bytes;
-    if (preFetched !== undefined) preFetched.bytes = undefined;
-    const cached = fromCache && provided !== undefined ? provided :
-      await this.readCachedReadingImage(identity, cacheCurrent, allowNetwork, priority === 'download');
+    const cached = await this.readCachedReadingImage(identity, cacheCurrent, allowNetwork, priority === 'download');
     if (cached !== undefined) {
       try { await prepare(cached); return; }
       catch (error) {
@@ -371,7 +366,8 @@ export class ReaderRuntimeImageResources {
       }
     }
     if (!allowNetwork) throw new Error('REMOTE_READING_IMAGE_NOT_DOWNLOADED');
-    const bytes = (!fromCache ? provided : undefined) ?? await this.prepareReadingImageBytes(identity, cacheCurrent, expectedSourceVersion);
+    if (canDispatch?.() === false) throw new BookRequestNotDispatchedError('下载将在前台继续');
+    const bytes = await this.prepareReadingImageBytes(identity, cacheCurrent, expectedSourceVersion, canDispatch);
     await prepare(bytes);
     this.assertReadingImageCurrent(cacheCurrent);
     await this.storage.storeResource(identity, bytes, cacheCurrent);
@@ -462,36 +458,36 @@ export class ReaderRuntimeImageResources {
         const work: MangaImageWork = {};
         try { this.assertReadingImageCurrent(current); resolve(await run(work)); }
         catch (error) { reject(error); }
-        finally {
-          if (work.drain !== undefined) {
-            const drain: Promise<void> = work.drain
-              .catch((): void => { /* The write owner reports failure. */ })
-              .finally((): void => { this.mangaImageDrains.delete(drain); });
-            this.mangaImageDrains.add(drain);
-          }
-        }
+
       } });
       this.drainMangaImageWork();
     });
   }
 
-  /** One allocating lane; queued jobs hold descriptors and foreground reserves. */
+  /** Foreground and offline work each own one allocating slot. */
   private drainMangaImageWork(): void {
-    if (this.mangaImageActive) return;
-    let index = this.mangaImageQueue.findIndex(job => job.priority === 'foreground');
-    if (index < 0) index = this.mangaImageQueue.findIndex(job => job.priority === 'chapter');
-    const download = this.mangaImageQueue.findIndex(job => job.priority === 'download');
-    // Bound the urgent burst so a permanent download keeps advancing during
-    // a long chapter fill. Visible work keeps its reserved queue capacity.
-    if (download >= 0 && (index < 0 || this.mangaImageUrgentStreak >= 4)) index = download;
-    if (index < 0) index = 0;
+    this.startMangaImageWork(true);
+    this.startMangaImageWork(false);
+  }
+
+  private startMangaImageWork(foreground: boolean): void {
+    if (foreground ? this.mangaImageForegroundActive : this.mangaImageBackgroundActive) return;
+    let index = this.mangaImageQueue.findIndex(job => job.priority === (foreground ? 'foreground' : 'chapter'));
+    if (!foreground) {
+      const download = this.mangaImageQueue.findIndex(job => job.priority === 'download' || job.priority === 'background');
+      if (download < 0) this.mangaChapterBurst = 0;
+      else if (index < 0 || this.mangaChapterBurst >= 4) {
+        index = download;
+        this.mangaChapterBurst = 0;
+      } else this.mangaChapterBurst++;
+    }
+    if (index < 0) return;
     const job = this.mangaImageQueue.splice(index, 1)[0];
-    if (job === undefined) return;
-    this.mangaImageUrgentStreak = job.priority === 'foreground' || job.priority === 'chapter' ?
-      this.mangaImageUrgentStreak + 1 : 0;
-    this.mangaImageActive = true;
+    if (foreground) this.mangaImageForegroundActive = true;
+    else this.mangaImageBackgroundActive = true;
     void job.run().finally((): void => {
-      this.mangaImageActive = false;
+      if (foreground) this.mangaImageForegroundActive = false;
+      else this.mangaImageBackgroundActive = false;
       this.mangaImagePending--;
       if (this.mangaImagePending === 0) { this.mangaImageIdle?.(); this.mangaImageIdle = undefined; }
       this.drainMangaImageWork();
@@ -499,7 +495,7 @@ export class ReaderRuntimeImageResources {
   }
 
   private async prepareReadingImageBytes(identity: ReadingImageCacheIdentity,
-    isCurrent: () => boolean, expectedSourceVersion?: string): Promise<Uint8Array> {
+    isCurrent: () => boolean, expectedSourceVersion?: string, canDispatch?: () => boolean): Promise<Uint8Array> {
     if (identity.resourceRef !== undefined) {
       if (expectedSourceVersion === undefined || identity.baseUrl === undefined) throw new Error('MANGA_DECODE_IDENTITY');
       return MangaImageTransferHost.instance.prepare({
@@ -508,7 +504,7 @@ export class ReaderRuntimeImageResources {
         resourceRef: identity.resourceRef,
         sourceRuleVersion: expectedSourceVersion,
       }, (params: JsonObject): Promise<ReaderCoreResultEvent> => this.ports.request('manga.resource.prepare', params,
-        { shouldCancel: (): boolean => !isCurrent() }), isCurrent);
+        { shouldCancel: (): boolean => !isCurrent(), canDispatch }), isCurrent, identity.priority === 'background' ? 'background' : 'foreground');
     }
     return this.ports.fetchImageBytes(
       await this.resolveReadingImageRequest(identity.sourceId, identity.imageUrl, identity.baseUrl, isCurrent, expectedSourceVersion), isCurrent);
@@ -526,24 +522,24 @@ export class ReaderRuntimeImageResources {
       // Acquire the image lane before the existing per-book mutation lock.
       // Digest reads own encoded bytes too; DiskCache never reenters this lane.
       return this.runMangaImageWork(current, (): Promise<void> =>
-        this.storage.markChapterComplete(ownedChapter, ownedResources, current));
+        this.storage.markChapterComplete(ownedChapter, ownedResources, current), 'background');
     }
-    await this.storage.markChapterComplete(chapter, resources, current);
+    await this.storage.markChapterComplete({ ...chapter, priority: 'background' }, resources, current);
   }
 
   async isOfflineImageChapterComplete(chapter: ReadingImageChapterIdentity, manga: boolean = false,
     isCurrent?: () => boolean): Promise<boolean> {
     if (manga) {
       if (chapter.mangaDecodeRevision !== 'identity-v1' && chapter.mangaDecodeRevision !== 'bytes-v1') throw new Error('MANGA_CACHE_PROFILE_REQUIRED');
-      const ownedChapter: ReadingImageChapterIdentity = { ...chapter };
+      const ownedChapter: ReadingImageChapterIdentity = { ...chapter, priority: 'background' };
       const current = this.storage.captureValidity(chapter.sourceId, chapter.bookId, isCurrent);
       return this.runMangaImageWork(current, async (): Promise<boolean> => {
         const complete = await this.storage.isChapterComplete(ownedChapter);
         this.assertReadingImageCurrent(current);
         return complete;
-      });
+      }, 'background');
     }
-    return this.storage.isChapterComplete(chapter);
+    return this.storage.isChapterComplete({ ...chapter, priority: 'background' });
   }
 
   async clearOfflineBookImages(sourceId: string, bookId: string, manga: boolean = false): Promise<void> {

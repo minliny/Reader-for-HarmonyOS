@@ -1,5 +1,7 @@
 import type { JsonObject, ReaderCoreResultEvent, RequestOptions } from '@reader/core-harmony';
 
+export class BookRequestNotDispatchedError extends Error {}
+
 export type BookRequestPriority = 'foreground' | 'search' | 'background';
 export type BookRequestExecutor = (
   method: string,

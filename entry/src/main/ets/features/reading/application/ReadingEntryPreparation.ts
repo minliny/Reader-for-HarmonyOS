@@ -1,7 +1,7 @@
 import { affectsSnapshot, mutationScopes, type PreparationMutationScope } from './ReadingPreparationEffects';
 import type { JsonObject, ReaderCoreResultEvent, RequestOptions } from '@reader/core-harmony';
 import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
-import { BookRequestNotDispatchedError } from '../../../app/BookRequestScheduler';
+import { BookRequestNotDispatchedError } from '../../../common/BookRequestTypes';
 import type { LocalReadingProgressState, LocalReadingToc } from '../../../common/reading/LocalReadingFlowTypes';
 import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
 import { qualifyOrExtendReadingEntryWindow, readReadingEntrySnapshot, readingEntryToc, type ReadingEntryNavigation } from './ReadingEntrySnapshot';
@@ -341,11 +341,11 @@ export class ReadingEntryPreparation {
     this.visible.clear();
   }
 
-  setForeground(foreground: boolean, catalogAllowed: boolean): void {
+  setForeground(foreground: boolean, catalogAllowed?: boolean): void {
     if (this.closed || this.lifecycle.retired?.() === true) return;
     const changed = this.preparationForeground !== foreground;
     this.preparationForeground = foreground;
-    this.preparationCatalogAllowed = catalogAllowed;
+    if (catalogAllowed !== undefined) this.preparationCatalogAllowed = catalogAllowed;
     if (changed) {
       this.preparationNetworkEpoch += 1;
       this.publishPreparationNetwork(false, false);
@@ -492,6 +492,7 @@ export class ReadingEntryPreparation {
   close(): void {
     this.closed = true;
     this.preparationForeground = false;
+    this.preparationCatalogAllowed = false;
     this.preparationNetworkEpoch += 1;
     this.preparationNetworkAllowed = false;
     this.preparationNetworkDeepAllowed = false;
@@ -518,7 +519,7 @@ export class ReadingEntryPreparation {
       if (!allowed()) return;
       const coordinator = this.runtime.bookAcquisitions?.();
       void coordinator?.resumeReadingPreparations(allowed,
-        (): boolean => this.preparationCatalogAllowed).catch((error: Error): void => {
+        (): boolean => allowed() && this.preparationCatalogAllowed).catch((error: Error): void => {
         if (!this.closed) {
           hilog.warn(LOG_DOMAIN, 'Reader', 'Shelf preparation: %{private}s', errorMessageOf(error));
         }

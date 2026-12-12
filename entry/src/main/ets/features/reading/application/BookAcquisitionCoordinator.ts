@@ -1,3 +1,4 @@
+import { readerForegroundWork } from '../../../common/ReaderForegroundWork';
 import { classifyReadingMutationEffects, mutationScopes, type PreparationMutationScope } from './ReadingPreparationEffects';
 import { objectValue, stringValue } from './ReadingRpcCodec';
 import { readBookAuthorIdentity, bookAuthorIdentity, bookIdentityText } from '../../../app/library/BookAuthorMetadata';
@@ -7,7 +8,8 @@ import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
 import { MangaAdmissionGateway } from '../../manga/application/MangaAdmissionGateway';
 import { acquisitionFailureCategoryConfirmed } from '../../../app/library/BookAcquisitionPresentation';
 import type { JsonObject, ReaderCoreResultEvent, RequestOptions } from '@reader/core-harmony';
-import { BookRequestNotDispatchedError, BookRequestScheduler, usesBackgroundSourceCheckLane, type BookRequestExecutor, type BookRequestPriority, type BookRequestOptions } from '../../../app/BookRequestScheduler';
+import { BookRequestNotDispatchedError } from '../../../common/BookRequestTypes';
+import { BookRequestScheduler, usesBackgroundSourceCheckLane, type BookRequestExecutor, type BookRequestPriority, type BookRequestOptions } from '../../../app/BookRequestScheduler';
 import { bookAdmissionNeedsBackgroundRefresh } from './BookAdmissionRefreshPolicy';
 import { errorMessageOf, isDomainResolutionFailure } from '../../../common/ErrorMessage';
 import { ReadingPreparationRunner, decodeReadingPreparationIntents, type ReadingPreparationIntent } from '../../../app/ReadingPreparationRunner';
@@ -170,6 +172,7 @@ export class BookAcquisitionCoordinator {
   private execute: BookRequestExecutor;
   private supportsCapability: (capability: string) => boolean;
   private readonly runtime: ReadingGatewayRuntime | undefined;
+  private readonly stopForegroundObservation?: () => void;
 
   constructor(execute: BookRequestExecutor, supportsCapability: (capability: string) => boolean = (): boolean => false,
     runtime?: ReadingGatewayRuntime) {
@@ -177,6 +180,8 @@ export class BookAcquisitionCoordinator {
     this.execute = execute;
     this.supportsCapability = supportsCapability;
     this.scheduler = new BookRequestScheduler(execute);
+    if (runtime !== undefined) this.stopForegroundObservation = readerForegroundWork(runtime).observe(
+      (): void => this.scheduler.visibilityChanged());
     this.readingPreparations = new ReadingPreparationRunner({
       request: (method: string, params: JsonObject, options: BookRequestOptions, priority: BookRequestPriority): Promise<ReaderCoreResultEvent> =>
         this.request(method, params, options, priority),
@@ -305,6 +310,12 @@ export class BookAcquisitionCoordinator {
       const network = method === 'book.search' || method === 'book.detail' || method === 'book.toc' ||
         method === 'chapter.content' || method === 'manga.chapter.get' || method === 'cache.book.prefetch' || method === 'change.bookSource';
       const sourceCheck = usesBackgroundSourceCheckLane(method);
+      const owner = this.runtime;
+      if (sourceCheck && owner !== undefined) {
+        const previous = options.canDispatch;
+        options = { ...options,
+          canDispatch: (): boolean => readerForegroundWork(owner).isForeground() && previous?.() !== false };
+      }
       const actualPriority = sourceCheck ? 'background' :
         priority ?? (method === 'book.search' || method === 'change.bookSource' ? 'search' : 'foreground');
       foregroundRequest = network && actualPriority === 'foreground';
@@ -991,6 +1002,7 @@ export class BookAcquisitionCoordinator {
     this.readingPreparations.close();
     this.scope += 1;
     this.pending.clear();
+    this.stopForegroundObservation?.();
     this.scheduler.close();
     this.jobs.clear();
     this.refreshes.clear();

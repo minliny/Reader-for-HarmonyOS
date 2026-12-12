@@ -1,7 +1,7 @@
 import { admitChapterPay, type ChapterPayDecision } from '../../../common/reading/ChapterPayActionPolicy';
 import type { image } from '@kit.ImageKit';
 import type { JsonObject, ReaderCoreResultEvent, RequestOptions } from '@reader/core-harmony';
-import { BookRequestNotDispatchedError, type BookRequestPriority } from '../../../app/BookRequestScheduler';
+import { BookRequestNotDispatchedError, type BookRequestPriority } from '../../../common/BookRequestTypes';
 import { readBookAuthorIdentity } from '../../../app/library/BookAuthorMetadata';
 import { diagnosticCodeOf } from '../../../app/LogPrivacy';
 import { errorMessageOf } from '../../../common/ErrorMessage';

@@ -122,3 +122,30 @@ test('only progress drain keeps content validity after retirement until close or
   preparations.close();
   assert.equal(retained(), false);
 });
+
+test('Ability foreground transitions preserve the catalog permission established by the visible route', async () => {
+  network.requests = [];
+  const resumed = Promise.withResolvers<() => boolean>();
+  const preparations = new ReadingEntryPreparation({
+    supportsCoreCapability: () => true,
+    bookAcquisitions: () => ({
+      visibilityChanged: () => {},
+      resumeReadingPreparations: async (_allowed: () => boolean, catalogAllowed: () => boolean) => {
+        resumed.resolve(catalogAllowed);
+      },
+    }),
+  } as never);
+  try {
+    preparations.setForeground(true, true);
+    preparations.setForeground(false);
+    preparations.setForeground(true);
+    network.requests.at(-1)?.resolve({ allowed: true, deep: false });
+    const allowed = await resumed.promise;
+    assert.equal(allowed(), true);
+    preparations.setForeground(false);
+    assert.equal(allowed(), false);
+    preparations.setForeground(false, false);
+    preparations.setForeground(true);
+    assert.equal(allowed(), false);
+  } finally { preparations.close(); }
+});

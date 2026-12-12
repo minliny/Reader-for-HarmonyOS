@@ -6,7 +6,7 @@ import type { JsonObject } from '@reader/core-harmony';
 import util from '@ohos.util';
 import url from '@ohos.url';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
-import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
+import { registerLibraryActivationCacheReset } from '../../../common/ReaderLibraryActivationRegistry';
 import { buildResponse } from '../../../platform/network/HttpExecuteCodec';
 import { HttpExecuteHost } from '../../../platform/network/HttpExecuteHost';
 import { LocalRecoveryGateway } from '../../bookshelf/application/LocalRecoveryGateway';
@@ -103,8 +103,8 @@ export class SyncGateway {
   }
 
   runAutoLibraryBackup(trigger: 'foreground' | 'background',
-    current: () => boolean): Promise<'skipped' | 'unchanged' | 'exported' | 'failed'> {
-    return this.library.runAutoLibraryBackup(trigger, new LocalRecoveryGateway(this.runtimeOwner), current);
+    current: () => boolean, retryAttemptAt?: number, recordAttempt?: (at: number) => void): Promise<'skipped' | 'unchanged' | 'exported' | 'failed'> {
+    return this.library.runAutoLibraryBackup(trigger, new LocalRecoveryGateway(this.runtimeOwner), current, retryAttemptAt, recordAttempt);
   }
 
   async resumeLibraryConfiguration(operationId: string, current: () => boolean, urlValue?: string,

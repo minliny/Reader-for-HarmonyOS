@@ -122,6 +122,7 @@ type ArkWebProxyLease = {
   direct: boolean;
   admission: ArkWebProxyAdmission;
   releaseRequested: boolean;
+  restoreFailed?: boolean;
   error?: NetworkEnvironmentError;
   listeners: Set<() => void>;
 };
@@ -513,7 +514,7 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
       };
       const check = (): void => {
         try { this.assertCurrent(job); } catch (error) { finish(error); return; }
-        if (lease.error !== undefined) { finish(lease.error); return; }
+        if (lease.error !== undefined && (!retired || lease.restoreFailed)) { finish(lease.error); return; }
         if (lease.admission.phase === (retired ? 'retired' : 'ready')) finish();
       };
       const timer = setTimeout((): void => {
@@ -533,8 +534,9 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
       if (!admitted) return;
       clearTimeout(timer);
       lease.error = error;
-      this.notifyProxyLease(lease);
+      lease.restoreFailed = restoring && error !== undefined;
       if (!restoring && lease.releaseRequested) this.releaseProxyLease(lease);
+      this.notifyProxyLease(lease);
     };
     const timer = setTimeout((): void => settle(new NetworkEnvironmentError('route',
       '系统网页代理配置尚未生效，请稍后重试', restoring ? 'proxy.restoreAck' : 'proxy.configureAck')), timeoutMs);
@@ -579,6 +581,7 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
     const attempt = lease.admission.beginRestore();
     if (attempt === undefined) return;
     lease.error = undefined;
+    lease.restoreFailed = false;
     this.issueProxyOperation(lease, attempt, PROXY_ACK_TIMEOUT_MS, 'proxy.removeProxyOverride',
       (restored: () => void): void => webview.ProxyController.removeProxyOverride(restored));
   }
@@ -679,7 +682,8 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
     if (this.publicFixture) return Promise.reject(new Error('PUBLIC_FIXTURE_ARKWEB_DISABLED'));
     const job = this.parseJob(params, requestId);
     this.jobs.set(requestId, job);
-    const scheduled = this.jobQueue.submit(false, (): Promise<JsonObject> => this.run(job));
+    const scheduled = this.jobQueue.submit(false, (): Promise<JsonObject> => this.run(job),
+      (): void => this.cancel(requestId));
     return scheduled.finally((): void => {
       this.jobs.delete(requestId);
     });

@@ -86,7 +86,7 @@ export class ReadingCommitPresentation {
   }
 
   async prefetch(session: RemoteReadingSession, preferredChapterIndex?: number,
-    shelfCurrent?: () => boolean, capturedOwner?: ReaderRuntimeOwner): Promise<void> {
+    shelfCurrent?: () => boolean, capturedOwner?: ReaderRuntimeOwner, canDispatch?: () => boolean): Promise<void> {
     const scene = this.ports.scene();
     const owner = capturedOwner ?? scene.owner;
     if (owner === undefined || !this.ports.ownsRuntime(owner) || scene.retired) return;
@@ -94,7 +94,7 @@ export class ReadingCommitPresentation {
     const lease = this.lease(session, owner, readerOwned, shelfCurrent);
     if (!lease.isCurrent()) return;
     await ReadingPrefetchHost.forRuntime(owner).prefetch(session, preferredChapterIndex, lease,
-      shelfCurrent !== undefined ? 'shelf' : readerOwned ? 'reader' : 'opportunistic');
+      shelfCurrent !== undefined ? 'shelf' : readerOwned ? 'reader' : 'opportunistic', canDispatch);
   }
 
   refreshNearEnd(session: RemoteReadingSession, chapterIndex: number): void {

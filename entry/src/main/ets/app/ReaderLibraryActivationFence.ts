@@ -70,6 +70,7 @@ export async function reconcileLibraryScopedIntents(
   filesDir: string,
   current: LibraryActivationIdentity,
   quarantineUnscopedOnRestore: boolean = false,
+  scope?: object,
 ): Promise<string[]> {
   const baseDir = readerHostFilesDirectory(filesDir);
   const currentState: LibraryActivationReadResult = { status: 'ok', identity: current };
@@ -132,7 +133,7 @@ export async function reconcileLibraryScopedIntents(
     if (quarantined.length > 0 || quarantineUnscopedOnRestore) {
       flushRegisteredLibraryCaches((error: unknown): void => {
         hilog.warn(LOG_DOMAIN, 'Reader', 'Library activation cache reset warning: %{private}s', errorMessageOf(error));
-      });
+      }, scope);
     }
   }
   return quarantined;

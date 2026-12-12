@@ -245,7 +245,7 @@ test('shelf reentry rebinds the mounted presentation after an in-place library r
   assert.equal(retainedReads, 0);
 
   release(true);
-  flushRegisteredLibraryCaches(error => { throw error; });
+  flushRegisteredLibraryCaches(error => { throw error; }, owner);
   const fresh = host.operations(owner as never);
   assert.ok(fresh);
   assert.notEqual(fresh, old);

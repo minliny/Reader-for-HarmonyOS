@@ -19,7 +19,7 @@ import {
   registerStrictHarmonyHooks,
 } from '../helpers/strict-harmony-hooks.ts';
 
-type DnsRecord = { route: 'direct' | 'systemProxy'; host: string; port: number; addresses: string[] };
+type DnsRecord = { bypassSystemProxy?: boolean; route: 'direct' | 'systemProxy'; host: string; port: number; addresses: string[] };
 const state = {
   setHostIpCalls: [] as Array<{ host: string; ip: string; ttl: number }>,
   clearHostIpCalls: [] as string[],
@@ -31,6 +31,8 @@ const state = {
   navigation: new EventEmitter(),
   stopCalls: 0,
   controllerAttached: false,
+  proxyApply: undefined as ((ack: () => void) => void) | undefined,
+  proxyRemove: undefined as ((ack: () => void) => void) | undefined,
   onAttach: undefined as ((controller: unknown) => void) | undefined,
 };
 (globalThis as Record<string, unknown>).__arkWebPolicyState = state;
@@ -55,8 +57,8 @@ const hooks = registerStrictHarmonyHooks({
         },
         ProxyConfig: class { insertDirectRule() {} },
         ProxyController: {
-          applyProxyOverride(_c, cb) { cb?.(); },
-          removeProxyOverride(cb) { cb?.(); },
+          applyProxyOverride(_c, cb) { if (s.proxyApply) s.proxyApply(cb); else cb?.(); },
+          removeProxyOverride(cb) { if (s.proxyRemove) s.proxyRemove(cb); else cb?.(); },
         },
         WebviewController: class {
           loadUrl(url, headers) {
@@ -428,5 +430,87 @@ test('M39: retiring the interactive surface during GET redirect admission aborts
   } finally {
     state.dnsTargets.delete('slow.partner.example');
     executor.detachSurfaceHost(surfaceListener as never);
+  }
+});
+
+test('opening interactive login preempts an in-flight background page and waits for its surface teardown', async () => {
+  const executor = new ArkWebExecutor();
+  type Surface = Parameters<typeof executor.attachController>[0];
+  const surfaces: Surface[] = [];
+  const detach = Promise.withResolvers<Surface>();
+  let attached: Surface | undefined;
+  const listener = (surface?: Surface): void => {
+    if (surface === undefined) {
+      if (attached !== undefined) detach.resolve(attached);
+      return;
+    }
+    attached = surface;
+    surfaces.push(surface);
+    executor.attachController(surface);
+  };
+  executor.attachSurfaceHost(listener);
+  try {
+    const backgroundLoad = nextLoadUrl();
+    const evaluation = executor.execute({ document: { kind: 'url', url: 'https://fetch.example/data' },
+      javaScript: 'fixture', timeoutMillis: 30_000 }, 8301);
+    const cancelled = assert.rejects(evaluation, (error: { code: string }) => error.code === 'CANCELLED');
+    await backgroundLoad;
+    const interactiveLoad = nextLoadUrl();
+    const login = executor.openInteractive('https://login.example/auth', 'interactive-preemption', 'Login',
+      () => true, undefined, 8302);
+    const loginDone = assert.rejects(login, (error: { code: string }) => error.code === 'CANCELLED');
+    const retired = await detach.promise;
+    await cancelled;
+    assert.deepEqual(surfaces.map(surface => surface.requestId), [8301]);
+    assert.equal(executor.isSurfaceCurrent(retired), false);
+    assert.ok(state.clearHostIpCalls.includes('fetch.example'));
+    executor.detachController(retired);
+    await interactiveLoad;
+    assert.deepEqual(surfaces.map(surface => surface.requestId), [8301, 8302]);
+    executor.cancel(8302);
+    await loginDone;
+  } finally { executor.detachSurfaceHost(listener); }
+});
+
+test('interactive preemption waits for proxy restoration after the superseded configure deadline', { timeout: 9_000 }, async () => {
+  const executor = new ArkWebExecutor();
+  const configured = Promise.withResolvers<void>();
+  const restoring = Promise.withResolvers<() => void>();
+  state.dnsTargets.set('proxy-fetch.example', { route: 'direct', bypassSystemProxy: true, host: 'proxy-fetch.example',
+    port: 443, addresses: ['93.184.216.34'] });
+  state.proxyApply = () => configured.resolve();
+  let removals = 0;
+  state.proxyRemove = ack => { if (++removals === 1) restoring.resolve(ack); else ack(); };
+  type Surface = Parameters<typeof executor.attachController>[0];
+  let attached: Surface | undefined;
+  const listener = (surface?: Surface): void => {
+    if (surface) { attached = surface; executor.attachController(surface); }
+    else if (attached) { executor.detachController(attached); attached = undefined; }
+  };
+  executor.attachSurfaceHost(listener);
+  try {
+    const evaluation = executor.execute({ document: { kind: 'url', url: 'https://proxy-fetch.example/data' },
+      javaScript: 'fixture', timeoutMillis: 800 }, 8401);
+    const cancelled = assert.rejects(evaluation, (error: { code: string }) => error.code === 'CANCELLED');
+    await configured.promise;
+    let loginSettled = false;
+    const login = executor.openInteractive('https://login.example/auth', 'proxy-preemption', 'Login', () => true, undefined, 8402);
+    const result = assert.rejects(login.finally(() => { loginSettled = true; }),
+      (error: { code: string }) => error.code === 'CANCELLED');
+    await cancelled;
+    const restored = await restoring.promise;
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(loginSettled, false);
+    assert.equal(attached, undefined);
+    const loaded = nextLoadUrl();
+    restored();
+    await loaded;
+    assert.equal((attached as Surface | undefined)?.requestId, 8402);
+    executor.cancel(8402);
+    await result;
+  } finally {
+    state.proxyApply = state.proxyRemove = undefined;
+    state.dnsTargets.delete('proxy-fetch.example');
+    executor.detachSurfaceHost(listener);
   }
 });

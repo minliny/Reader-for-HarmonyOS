@@ -40,20 +40,22 @@ export function shouldRunWebDavAutoBackup(
   trigger: 'foreground' | 'background',
   state: WebDavAutoBackupState,
   nowMs: number,
+  retryAttemptAt?: number,
 ): boolean {
   if (!Number.isFinite(nowMs) || nowMs <= 0) return false;
   if (state.frequency === 'off') return false;
-  if (state.frequency === 'onBackground') {
-    if (trigger !== 'background') return false;
-    const recentAttempt = state.lastAttemptAt > 0 && nowMs >= state.lastAttemptAt &&
-      (nowMs - state.lastAttemptAt) < WEBDAV_AUTO_BACKUP_DEBOUNCE_MS;
-    const recentSuccess = state.lastSuccessAt > 0 && nowMs >= state.lastSuccessAt &&
-      (nowMs - state.lastSuccessAt) < WEBDAV_AUTO_BACKUP_DEBOUNCE_MS;
-    return !recentAttempt && !recentSuccess;
-  }
-  const recentAttempt = state.lastAttemptAt > 0 && nowMs >= state.lastAttemptAt &&
+  // Only a retry of the recorded attempt may bypass its debounce entry.
+  const sameRecordedAttempt = retryAttemptAt !== undefined && retryAttemptAt > 0 &&
+    state.lastAttemptAt === retryAttemptAt && state.lastSuccessAt < retryAttemptAt;
+  const recentAttempt = !sameRecordedAttempt && state.lastAttemptAt > 0 && nowMs >= state.lastAttemptAt &&
     (nowMs - state.lastAttemptAt) < WEBDAV_AUTO_BACKUP_DEBOUNCE_MS;
   if (recentAttempt) return false;
+  if (state.frequency === 'onBackground') {
+    if (trigger !== 'background') return false;
+    const recentSuccess = state.lastSuccessAt > 0 && nowMs >= state.lastSuccessAt &&
+      (nowMs - state.lastSuccessAt) < WEBDAV_AUTO_BACKUP_DEBOUNCE_MS;
+    return !recentSuccess;
+  }
   if (state.lastSuccessAt <= 0 || nowMs < state.lastSuccessAt) return true;
   return (nowMs - state.lastSuccessAt) >= WEBDAV_AUTO_BACKUP_DAILY_MS;
 }

@@ -39,7 +39,7 @@ export class ReaderRuntimeDownloadsBridge {
     this.unregisterActivationReset = registerLibraryActivationCacheReset((): void => {
       this.downloadReadingProtection = undefined;
       this.downloadProtectionRevision += 1;
-    });
+    }, ports.runtime);
   }
 
   currentStorageGateway(): SharedDownloadStorageGateway | undefined {

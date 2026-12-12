@@ -161,21 +161,23 @@ export class SyncLibraryBackupCoordinator {
   }
 
   async runAutoLibraryBackup(trigger: 'foreground' | 'background', recovery: LocalRecoveryClient,
-    current: () => boolean): Promise<'skipped' | 'unchanged' | 'exported' | 'failed'> {
+    current: () => boolean, retryAttemptAt?: number, recordAttempt?: (at: number) => void): Promise<'skipped' | 'unchanged' | 'exported' | 'failed'> {
     if (!current() || !this.isOwner()) return 'skipped';
+    const context = this.runtimeOwner.getUIAbilityContext().getApplicationContext();
     let auto: WebDavAutoBackupState;
     let includeOriginals = false;
     try {
-      const context = this.runtimeOwner.getUIAbilityContext().getApplicationContext();
       auto = await readWebDavAutoBackupState(context);
-      if (!shouldRunWebDavAutoBackup(trigger, auto, Date.now())) return 'skipped';
+      if (!shouldRunWebDavAutoBackup(trigger, auto, Date.now(), retryAttemptAt)) return 'skipped';
       const saved = await this.credentials.loadSerializedState();
       if (libraryProviderIdentity(saved) === undefined || !saved.config?.backupPassword) return 'skipped';
       includeOriginals = await readWebDavIncludeOriginals(context);
-      await recordWebDavAutoBackupAttempt(context, Date.now()).catch((): void => {});
+      if (!current()) return 'skipped';
     } catch (_) {
       return 'skipped';
     }
+    const attemptAt = Date.now();
+    await recordWebDavAutoBackupAttempt(context, attemptAt, recordAttempt);
     const result = await this.runCapture(recovery, includeOriginals, current, auto);
     if (result.state === 'exported' || result.state === 'unchanged') return result.state;
     return result.state === 'cancelled' ? 'skipped' : 'failed';

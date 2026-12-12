@@ -193,3 +193,62 @@ test('replaceReaderAtomicSnapshot clears to empty file under real HarmonyOS SDK 
   await replaceReaderAtomicSnapshot(clearablePath, dir, '');
   assert.equal(await readFile(clearablePath, 'utf8'), '');
 });
+
+test('shelf prefetch waits after its reading-position await without retiring accepted window work', { timeout: 3000 }, async () => {
+  const { readerForegroundWork } = await import('../../entry/src/main/ets/common/ReaderForegroundWork.ts');
+  const readingPosition = Promise.withResolvers<void>();
+  const positionReply = Promise.withResolvers<void>();
+  const entered = Promise.withResolvers<void>();
+  const complete = Promise.withResolvers<void>();
+  const runtime = {
+    imageResources: createReadingImageResourcesFixture(),
+    readingEntryPreparations: () => ({ captureContentValidity: () => () => true }),
+    async request(method: string) {
+      assert.equal(method, 'reading.progress.get');
+      readingPosition.resolve();
+      await positionReply.promise;
+      return { data: { found: false, progress: null } };
+    },
+  };
+  registerRuntimeOwnerAccessors(() => runtime, candidate => candidate === runtime);
+  const work = readerForegroundWork(runtime);
+  const session: Parameters<typeof ReadingPrefetchHost.prototype.prefetch>[0] = {
+    identity: { sourceId: 'source', bookId: 'shelf' }, book: { title: 'Novel', author: '' },
+    sourceVersion: 'v1', acquisitionMode: 'online', contentKind: 'text',
+    detailUrl: 'https://example.test/book', tocUrl: 'https://example.test/toc', hostRequirements: [], continuationVariables: [],
+    entries: [{ index: 0, title: 'Chapter', url: 'https://example.test/0', variables: [] }],
+  };
+  let dispatched = false;
+  const host = new ReadingPrefetchHost(runtime as never, async (_, start, end, current, canDispatch) => {
+    dispatched = true;
+    assert.deepEqual([start, end], [0, 1]);
+    assert.equal(canDispatch?.(), true);
+    entered.resolve();
+    await complete.promise;
+    assert.equal(canDispatch?.(), false);
+    assert.equal(current?.(), true);
+    return { processedChapters: 1, completedChapters: 1, cachedChapters: 0, failedChapters: 0, totalChapters: 1, entries: [] };
+  });
+  const result = host.prefetch(session, undefined, {
+    isCurrent: () => true, displayedSession: () => session, directory: () => [], projected: () => {},
+    refreshed: () => assert.fail('unexpected refresh'), diagnostic: (_, message) => assert.fail(message),
+  }, 'shelf', () => work.isForeground());
+  try {
+    await readingPosition.promise;
+    work.setForeground(false);
+    positionReply.resolve();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(dispatched, false);
+    work.setForeground(true);
+    await entered.promise;
+    work.setForeground(false);
+    complete.resolve();
+    await result;
+  } finally {
+    positionReply.resolve();
+    complete.resolve();
+    work.setForeground(true);
+    await result;
+    host.retire();
+  }
+});

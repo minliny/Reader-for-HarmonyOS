@@ -1,7 +1,7 @@
 import { needsChapterPayConfirmation } from '../../../common/reading/ChapterPayActionPolicy';
 import { finishReadingImageClear, requestReadingMutation } from './ReadingMutationReceipt';
 import type { CacheClearOperationIntentStore, ReadingOperationContext, ReadingOperationIntent, ReadingRecoveredOperation } from './ReadingLegacyOperationDrain';
-import type { BookRequestOptions } from '../../../app/BookRequestScheduler';
+import { BookRequestNotDispatchedError, type BookRequestOptions } from '../../../common/BookRequestTypes';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import { diagnosticCodeOf } from '../../../app/LogPrivacy';
 import {
@@ -32,7 +32,15 @@ import {
   type ReadingOfflineMaterializationErrorCode,
 } from '../../../platform/contracts/ReadingOfflineContract';
 
+export class TextPrefetchSuspended extends Error {}
+
 export type DeepPrefetchOutcome = 'success' | 'failed' | 'throttled';
+
+function isPrefetchCancellation(error: Error): boolean {
+  const failure = error as Error & { code?: string; event?: { error: { code: string } } };
+  return error instanceof BookRequestNotDispatchedError || failure.code === 'CANCELLED' ||
+    failure.event?.error.code === 'CANCELLED' || /^Reader-Core request cancelled by caller: [0-9]+$/.test(error.message);
+}
 
 type OfflineRequestGuard = () => boolean;
 export type ReadingOfflineProjectionFailureStage = 'status' | 'retention' | 'assembly' | 'image-files';
@@ -55,6 +63,8 @@ interface SelectedChapterOutcome {
 interface TextDownloadRangeOptions {
   isCurrent: OfflineRequestGuard;
   keepRange: OfflineRequestGuard;
+  suspendWire?: OfflineRequestGuard;
+  resumingPausedRange?: boolean;
   wantsChapter: (index: number) => boolean;
   onProgress: (indexes: number[]) => void;
   onBookChanged: () => void;
@@ -338,7 +348,7 @@ export class ReadingOfflineGateway {
     isCurrent?: OfflineRequestGuard): Promise<ReadingOfflineBookProgress> {
     const current = this.contentGuard(session, isCurrent);
     const outcome: SelectedChapterOutcome = {};
-    await this.materializeRange(session, chapterIndex, chapterIndex + 1, current, undefined, undefined, outcome);
+    await this.materializeRange(session, chapterIndex, chapterIndex + 1, current, undefined, undefined, outcome, current);
     this.assertCurrent(current);
     const chapter = session.entries[chapterIndex];
     const state = outcome.state;
@@ -348,7 +358,7 @@ export class ReadingOfflineGateway {
       firstFailure: outcome.error === undefined ? undefined : { chapterIndex, reason: this.failureReason(outcome.error) }, totalChapters: 1 };
   }
 
-  /** Core updates prove durable bodies. Only the exact leases prove the completed offline download. */
+  /** Core checkpoints the text range. Exact leases prove the completed offline download. */
   async prefetchTextRange(session: RemoteReadingSession, start: number, end: number,
     options: TextDownloadRangeOptions): Promise<TextDownloadRangeResult> {
     const current = this.contentGuard(session, options.isCurrent);
@@ -359,11 +369,16 @@ export class ReadingOfflineGateway {
     const failures = new Map<number, string>();
     const entries = session.entries.slice(start, end);
     let sentToCore = false;
+    let suspendedByGate = false;
     const ownsRange = (): boolean => current() && options.keepRange() &&
-      (sentToCore ? entries.some(entry => options.wantsChapter(entry.index)) :
+      (sentToCore || options.resumingPausedRange === true ? entries.some(entry => options.wantsChapter(entry.index)) :
         entries.every(entry => options.wantsChapter(entry.index)));
     const wire = await this.requestDownload('cache.book.prefetch', params, {
-      ...this.requestOptions(ownsRange, 300000),
+      ...this.requestOptions((): boolean => {
+        if (!ownsRange()) return false;
+        if (options.suspendWire?.() === true) suspendedByGate = true;
+        return !suspendedByGate;
+      }, 300000),
       onCoreAccepted: (): void => { sentToCore = true; },
       onUpdate: (event: ReaderCoreUpdateEvent): void => {
         if (!current()) return;
@@ -400,6 +415,9 @@ export class ReadingOfflineGateway {
         }
         options.onProgress(indexes);
       },
+    }).catch((error: Error): never => {
+      if (current() && suspendedByGate && isPrefetchCancellation(error)) throw new TextPrefetchSuspended();
+      throw error;
     });
     this.assertCurrent(current);
     const leases = this.assertPrefetchResult(wire, session, start, end);
@@ -485,7 +503,7 @@ export class ReadingOfflineGateway {
   /** Rolling reader work verifies only its requested window. A full directory
    * or explicit download still uses the complete projection above. */
   async prefetchWindow(session: RemoteReadingSession, startInclusive: number, endExclusive: number,
-    isCurrent?: OfflineRequestGuard): Promise<ReadingOfflineBookProgress> {
+    isCurrent?: OfflineRequestGuard, canDispatch?: OfflineRequestGuard): Promise<ReadingOfflineBookProgress> {
     const gateway = this.backgroundWindow ??= new ReadingOfflineGateway(this.runtime, undefined, false, undefined, true);
     const current = gateway.contentGuard(session, isCurrent);
     this.assertRange(session, startInclusive, endExclusive);
@@ -494,7 +512,7 @@ export class ReadingOfflineGateway {
     let start = startInclusive;
     for (let index = start; index <= endExclusive; index += 1) {
       if (index !== endExclusive && !needsChapterPayConfirmation(session.contentKind ?? 'text', session.entries[index])) continue;
-      if (start < index) materialized = await gateway.materializeRange(materialized, start, index, current, proofs);
+      if (start < index) materialized = await gateway.materializeRange(materialized, start, index, current, proofs, undefined, undefined, canDispatch);
       start = index + 1;
     }
     const window = { ...materialized, entries: materialized.entries.slice(startInclusive, endExclusive) };
@@ -549,7 +567,7 @@ export class ReadingOfflineGateway {
 
   private async materializeRange(session: RemoteReadingSession, startInclusive: number, endExclusive: number,
     current: OfflineRequestGuard, proofs?: Map<string, OfflineChapterProof>, evidence?: ReaderWriteEvidence,
-    selected?: SelectedChapterOutcome): Promise<RemoteReadingSession> {
+    selected?: SelectedChapterOutcome, canDispatch?: OfflineRequestGuard): Promise<RemoteReadingSession> {
     this.assertCurrent(current);
     if (session.contentKind === 'manga') {
       const requestedSession = session;
@@ -588,7 +606,7 @@ export class ReadingOfflineGateway {
     evidence?.dispatched();
     if (session.contentKind === 'manga') params['contentKind'] = 'manga';
     const result = await this.requestDownload('cache.book.prefetch', params,
-      evidence === undefined ? this.requestOptions(current, 300000) : { timeoutMs: 300000 });
+      evidence === undefined ? { ...this.requestOptions(current, 300000), canDispatch } : { timeoutMs: 300000 });
     const materializations = this.assertPrefetchResult(result, session, startInclusive, endExclusive);
     evidence?.confirmed();
     if (session.contentKind === 'manga') {

@@ -306,7 +306,7 @@ test('M22 & M23: MangaSessionController unregisters reset callback only in close
   let refreshCalls = 0;
   let releaseViewCalls = 0;
   const loadedUrls: string[] = [];
-  const controller = new MangaSessionController({
+  const runtime = {
     supportsCoreCapability: () => true,
     request: async (method) => {
       if (method === 'cache.book.status') return { data: { sourceId: 'source', bookId: 'book',
@@ -328,7 +328,8 @@ test('M22 & M23: MangaSessionController unregisters reset callback only in close
       },
       endMangaDisplaySession: () => { releaseViewCalls += 1; },
     }),
-  });
+  } satisfies ConstructorParameters<typeof MangaSessionController>[0];
+  const controller = new MangaSessionController(runtime);
 
   // M23: tile 0 starts refresh -> window moves away before refresh resolves -> refresh completes -> tile 1 loads using admitted descriptors.
   const openPromise = controller.openPrepared(entry, false);
@@ -353,13 +354,13 @@ test('M22 & M23: MangaSessionController unregisters reset callback only in close
   releaseViewCalls = 0;
   controller.releaseView();
   const afterReleaseView = releaseViewCalls;
-  flushRegisteredLibraryCaches();
+  flushRegisteredLibraryCaches(undefined, runtime);
   assert.ok(releaseViewCalls >= afterReleaseView);
 
   const countBeforeClose = releaseViewCalls;
   await controller.close();
   const afterCloseCalls = releaseViewCalls;
   assert.ok(afterCloseCalls >= countBeforeClose);
-  flushRegisteredLibraryCaches();
+  flushRegisteredLibraryCaches(undefined, runtime);
   assert.equal(releaseViewCalls, afterCloseCalls, 'closed controller must no longer receive cache reset callbacks');
 });

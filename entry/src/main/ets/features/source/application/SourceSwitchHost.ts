@@ -1,7 +1,7 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import util from '@ohos.util';
 import { ReaderCoreRequestError, isReaderCoreTransactionPendingError } from '@reader/core-harmony';
-import { BookRequestNotDispatchedError } from '../../../app/BookRequestScheduler';
+import { BookRequestNotDispatchedError } from '../../../common/BookRequestTypes';
 import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationFence';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderCoreGateway, type ShelfBook } from '../../../app/ReaderCoreGateway';
@@ -74,7 +74,7 @@ export interface SourceSwitchLease {
  * UI retirement stops delivery/acquisition. Accepted durable writes retain
  * their ACK/unknown fact; a matching shelf or pending list is never an ACK. */
 export class SourceSwitchHost {
-  private static activeHost?: SourceSwitchHost;
+  private static readonly hosts = new WeakMap<ReaderRuntimeOwner, SourceSwitchHost>();
   private readonly runtime: ReaderRuntimeOwner;
   private readonly gateway: SourceSwitchGateway;
   private readonly shelf: ReaderCoreGateway;
@@ -100,6 +100,7 @@ export class SourceSwitchHost {
 
   constructor(runtime: ReaderRuntimeOwner = ReaderRuntimeOwner.current()) {
     this.runtime = runtime;
+    registerLibraryActivationCacheReset((): void => this.resetWarmRecoveryState(), runtime);
     this.gateway = new SourceSwitchGateway(runtime);
     this.shelf = new ReaderCoreGateway(runtime);
     this.position = new ReadingPositionGateway(runtime);
@@ -171,11 +172,12 @@ export class SourceSwitchHost {
    * A retired Runtime cannot evict a successor or borrow its pending work. */
   static forRuntime(runtime: ReaderRuntimeOwner = ReaderRuntimeOwner.current()): SourceSwitchHost {
     if (!ReaderRuntimeOwner.isCurrent(runtime)) throw new Error('换源服务已退役，请使用当前服务核对');
-    const host = SourceSwitchHost.activeHost;
-    if (host?.owns(runtime) === true) return host;
-    host?.resetWarmRecoveryState();
-    SourceSwitchHost.activeHost = new SourceSwitchHost(runtime);
-    return SourceSwitchHost.activeHost;
+    let host = SourceSwitchHost.hosts.get(runtime);
+    if (host === undefined) {
+      host = new SourceSwitchHost(runtime);
+      SourceSwitchHost.hosts.set(runtime, host);
+    }
+    return host;
   }
 
   current(): SourceSwitchSnapshot {
@@ -1110,11 +1112,4 @@ export class SourceSwitchHost {
       failureMessage: '', rollbackInFlight: false };
   }
 
-  static resetAllWarmRecoveryState(): void {
-    SourceSwitchHost.activeHost?.resetWarmRecoveryState();
-  }
 }
-
-registerLibraryActivationCacheReset((): void => {
-  SourceSwitchHost.resetAllWarmRecoveryState();
-});

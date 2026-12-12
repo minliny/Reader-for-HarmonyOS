@@ -1,3 +1,4 @@
+import { readerForegroundWork, type ReaderForegroundWork } from '../common/ReaderForegroundWork';
 import common from '@ohos.app.ability.common';
 import fileIo from '@ohos.file.fs';
 import statvfs from '@ohos.file.statvfs';
@@ -68,6 +69,7 @@ export class ReaderHostLocalBookAssets {
   private static readonly stageRecoveries = new Map<string, Promise<void>>();
   private static readonly stageScanLanes = new Map<string, AsyncSerialLane>();
   private static readonly deferredStages = new Map<string, string[]>();
+  private static readonly releasesDuringScan = new Map<string, Set<string>>();
   private static readonly activeStageNames = new Map<string, Set<string>>();
   // Stage paths are allocated by short-lived Host instances as UIAbility
   // windows are recreated. Share the sequence per directory so two such
@@ -90,11 +92,11 @@ export class ReaderHostLocalBookAssets {
   private readonly publicSearchHttpFixture: ReaderPublicSearchHttpFixture | undefined;
   private readonly publicSearchHttpIsCurrent: (() => boolean) | undefined;
   private readonly startsNewWork: () => boolean;
+  private readonly foreground?: ReaderForegroundWork;
   // Recovery is normally a single-flight startup task. Keep the reference
   // mutable so a transient filesystem/permission failure can be retried by a
   // later picker invocation in the same UIAbility instead of poisoning that
   // instance with one permanently rejected Promise.
-  private stageRecovery: Promise<void>;
   private coreStageReconciler: (() => Promise<void>) | undefined = undefined;
   /** Serializes read/modify/write operations on the finalize queue. */
   private pendingFinalizeWriteTail: Promise<void> = Promise.resolve();
@@ -128,11 +130,6 @@ export class ReaderHostLocalBookAssets {
     return ReaderHostLocalBookAssets.activeStageNames.get(directory)?.has(stageName) === true;
   }
 
-  static clearCachedStageState(): void {
-    ReaderHostLocalBookAssets.stageRecoveries.clear();
-    ReaderHostLocalBookAssets.deferredStages.clear();
-  }
-
   setCoreStageReconciler(reconciler: (() => Promise<void>) | undefined): void {
     this.coreStageReconciler = reconciler;
   }
@@ -143,18 +140,20 @@ export class ReaderHostLocalBookAssets {
     publicSearchHttpFixture: ReaderPublicSearchHttpFixture | undefined,
     publicSearchHttpIsCurrent: (() => boolean) | undefined,
     startsNewWork: () => boolean = (): boolean => true,
+    scope?: object,
   ) {
     this.context = context;
     this.fixtureDirectory = fixtureDirectory;
     this.publicSearchHttpFixture = publicSearchHttpFixture;
     this.publicSearchHttpIsCurrent = publicSearchHttpIsCurrent;
     this.startsNewWork = startsNewWork;
+    this.foreground = scope === undefined ? undefined : readerForegroundWork(scope);
     const directory = this.localBookStageDirectory();
-    this.stageRecovery = ReaderHostLocalBookAssets.stageRecoveryFor(
-      directory,
-      (): Promise<boolean> => this.recoverAbandonedStages(),
-    );
-    void this.stageRecovery.catch((): void => {});
+    if (scope !== undefined) registerLibraryActivationCacheReset((): void => {
+      ReaderHostLocalBookAssets.stageRecoveries.delete(directory);
+      ReaderHostLocalBookAssets.deferredStages.delete(directory);
+    }, scope);
+    void this.stageRecoveryFor(directory).catch((): void => { /* Hash admission retries a failed inventory. */ });
   }
 
   attachAbilityContext(context: common.UIAbilityContext): void {
@@ -180,7 +179,6 @@ export class ReaderHostLocalBookAssets {
   async selectLocalBookInputs(canOpenPicker: () => boolean): Promise<LocalBookPreparation[]> {
     this.requireNewWork();
     const pickerWindowEpoch = ReaderDocumentPickerActivity.windowEpoch();
-    await this.ensureStageRecovery();
     if (this.fixtureDirectory !== undefined && this.publicSearchHttpFixture === 'vm-journeys') {
       const current = (): boolean => canOpenPicker() && this.publicSearchHttpIsCurrent?.() === true;
       if (!current()) throw new Error('Public local-book selection is no longer current');
@@ -264,7 +262,6 @@ export class ReaderHostLocalBookAssets {
         return { state: 'failed', fileName,
           failure: { code: 'unsupportedFormat', message: '暂不支持此文件格式，请选择其他电子书文件' } };
       }
-      await this.ensureStageRecovery();
       return { state: 'ready', input: await this.stageLocalBook(uri, fileName) };
     } catch (error) {
       return { state: 'failed', fileName, failure: localImportFailure(errorMessageOf(error)) };
@@ -285,6 +282,7 @@ export class ReaderHostLocalBookAssets {
     await ensureReaderHostDirectory(this.localBookAssetDirectory());
     const finalPath = `${this.localBookAssetDirectory()}/${hash}.source`;
     try {
+      await this.assertRecoveredOriginal(directory, hash, stagedPath);
       if (await fileIo.access(finalPath)) {
         await this.discardLocalBookInput(input);
         return { bookId: input.bookId, assetKind: 'source', path: finalPath, created: false };
@@ -339,6 +337,12 @@ export class ReaderHostLocalBookAssets {
     const directory = this.localBookStageDirectory();
     const stageName = stagedPath.slice(directory.length + 1);
     ReaderHostLocalBookAssets.clearStageActive(directory, stageName);
+    ReaderHostLocalBookAssets.releasesDuringScan.get(directory)?.add(stageName);
+    const deferred = ReaderHostLocalBookAssets.deferredStages.get(directory) ?? [];
+    if (!deferred.includes(stageName)) {
+      deferred.push(stageName);
+      ReaderHostLocalBookAssets.deferredStages.set(directory, deferred);
+    }
   }
 
   async rollbackLocalBookAsset(commit: LocalBookAssetCommit): Promise<void> {
@@ -411,24 +415,43 @@ export class ReaderHostLocalBookAssets {
     if (!this.startsNewWork()) throw new Error('Reader Host is no longer available after teardown');
   }
 
-  private async ensureStageRecovery(): Promise<void> {
-    const directory = this.localBookStageDirectory();
-    try {
-      await this.stageRecovery;
-      return;
-    } catch (_) {
-      // Listing must succeed once before any live stages can be admitted.
-    }
-    this.stageRecovery = ReaderHostLocalBookAssets.stageRecoveryFor(
-      directory,
-      (): Promise<boolean> => this.recoverAbandonedStages(),
-    );
-    await this.stageRecovery;
+  private stageRecoveryFor(directory: string): Promise<void> {
+    return ReaderHostLocalBookAssets.stageRecoveryFor(directory, (): Promise<boolean> => this.recoverAbandonedStages());
   }
 
-  private async stageLocalBook(uri: string, fileName: string): Promise<LocalBookInput> {
+  private async awaitStageRecovery(directory: string): Promise<void> {
+    try { await this.stageRecoveryFor(directory); }
+    catch (_) { await this.stageRecoveryFor(directory); }
+  }
+
+  async assertLocalBookImportReady(input: LocalBookInput): Promise<void> {
+    const hash = this.requireLocalBookHash(input.bookId);
+    const path = this.requireLocalBookStagePath(input, hash);
+    await this.assertRecoveredOriginal(this.localBookStageDirectory(), hash, path);
+  }
+
+  private async assertRecoveredOriginal(directory: string, hash: string, ownPath?: string): Promise<void> {
+    // Picking and copying can overlap startup, but hash admission requires a
+    // completed inventory even when the first directory read failed.
+    await this.awaitStageRecovery(directory);
+    if (await this.hasLiveDeferredStage(directory, hash, ownPath)) {
+      await this.coreStageReconciler?.();
+      if (await this.hasLiveDeferredStage(directory, hash, ownPath)) {
+        throw new Error('Local book original is awaiting stage recovery');
+      }
+    }
+    this.requireNewWork();
+  }
+
+  private stageLocalBook(uri: string, fileName: string): Promise<LocalBookInput> {
+    const run = (): Promise<LocalBookInput> => this.stageLocalBookOwned(uri, fileName);
+    return this.foreground?.trackLocal(run) ?? run();
+  }
+
+  private async stageLocalBookOwned(uri: string, fileName: string): Promise<LocalBookInput> {
     const directory = this.localBookStageDirectory();
     let stagePath = this.nextStagePath();
+    while (await fileIo.access(stagePath)) stagePath = this.nextStagePath();
     const initialStageName = stagePath.slice(directory.length + 1);
     let recoverableName: string | undefined;
     // Register the in-progress `.book` file immediately so concurrent Core reconciliation
@@ -437,22 +460,12 @@ export class ReaderHostLocalBookAssets {
     try {
       await ensureReaderHostDirectory(directory);
       const contentHash = await this.copyAndHashLocalBook(uri, stagePath);
-      if (await this.hasLiveDeferredStage(directory, contentHash)) {
-        // Reconcile on demand when Core is already available so a previously pre-Core
-        // deferred stage does not permanently block re-importing the same file.
-        if (this.coreStageReconciler !== undefined) {
-          await this.coreStageReconciler().catch((): void => {});
-        }
-        if (await this.hasLiveDeferredStage(directory, contentHash)) {
-          // A new import's rollback must not remove the asset that the older
-          // Core transaction may already reference.
-          throw new Error('Local book original is awaiting stage recovery');
-        }
-      }
+      await this.assertRecoveredOriginal(directory, contentHash);
       // Every complete original gets a recovery identity before Core sees it.
       const recoverablePath = `${stagePath.slice(0, -5)}-${contentHash}.source`;
       recoverableName = recoverablePath.slice(directory.length + 1);
       ReaderHostLocalBookAssets.markStageActive(directory, recoverableName);
+      if (await fileIo.access(recoverablePath)) throw new Error('Local-book stage already exists');
       await fileIo.moveFile(stagePath, recoverablePath);
       ReaderHostLocalBookAssets.clearStageActive(directory, initialStageName);
       stagePath = recoverablePath;
@@ -474,24 +487,21 @@ export class ReaderHostLocalBookAssets {
     }
   }
 
-  private async hasLiveDeferredStage(directory: string, contentHash: string): Promise<boolean> {
+  private async hasLiveDeferredStage(directory: string, contentHash: string, ownPath?: string): Promise<boolean> {
     const abandoned = ReaderHostLocalBookAssets.deferredStages.get(directory);
     if (abandoned === undefined || abandoned.length === 0) return false;
-    const stillPresent: string[] = [];
-    let matched = false;
     for (const name of abandoned) {
+      const path = `${directory}/${name}`;
+      if (path === ownPath || ReaderHostLocalBookAssets.isStageActive(directory, name) ||
+        (!name.endsWith(`-${contentHash}.source`) && !name.endsWith(`-${contentHash}.epub`))) continue;
       try {
-        if (await fileIo.access(`${directory}/${name}`)) {
-          stillPresent.push(name);
-          if (name.endsWith(`-${contentHash}.source`) || name.endsWith(`-${contentHash}.epub`)) matched = true;
-        }
-      } catch (_) {
-        // Ignore missing/unreadable probe and keep list accurate for remaining entries.
+        await fileIo.stat(path);
+        if (!ReaderHostLocalBookAssets.isStageActive(directory, name)) return true;
+      } catch (error) {
+        if (!this.isMissingFile(error)) throw error;
       }
     }
-    if (stillPresent.length > 0) ReaderHostLocalBookAssets.deferredStages.set(directory, stillPresent);
-    else ReaderHostLocalBookAssets.deferredStages.delete(directory);
-    return matched;
+    return false;
   }
 
   private async copyAndHashLocalBook(uri: string, stagePath: string): Promise<string> {
@@ -622,53 +632,52 @@ export class ReaderHostLocalBookAssets {
   ): Promise<boolean> {
     const directory = this.localBookStageDirectory();
     return ReaderHostLocalBookAssets.stageScanLaneFor(directory).enqueue(async (): Promise<boolean> => {
-      let entries: string[];
-      try { entries = await fileIo.listFile(directory); }
-      catch (error) {
-        if (this.isMissingFile(error)) {
-          ReaderHostLocalBookAssets.deferredStages.delete(directory);
-          return true;
-        }
-        throw error;
-      }
-      const deferred: string[] = [];
-      for (const name of entries) {
-        if (ReaderHostLocalBookAssets.isStageActive(directory, name)) {
-          if (deferActive) deferred.push(name);
-          continue;
-        }
-      const stagePath = `${directory}/${name}`;
-      const complete = /^[0-9]+-[0-9]+-([0-9a-f]{64})\.(source|epub)$/.exec(name);
+      const released = new Set<string>();
+      ReaderHostLocalBookAssets.releasesDuringScan.set(directory, released);
       try {
-        if (complete !== null) {
-          const actualHash = await this.hashLocalBookFile(stagePath);
-          if (actualHash === undefined || actualHash !== complete[1]) {
-            hilog.error(LOG_DOMAIN, 'Reader',
-              'Discarding local-book stage with mismatched content identity: %{private}s', name);
-            await this.unlinkIfPresent(stagePath);
+        let entries: string[];
+        try { entries = await fileIo.listFile(directory); }
+        catch (error) {
+          if (!this.isMissingFile(error)) throw error;
+          entries = [];
+        }
+        const deferred = new Set<string>();
+        for (const name of entries) {
+          if (released.has(name) || ReaderHostLocalBookAssets.isStageActive(directory, name)) {
+            if (deferActive && /\.(?:source|epub)$/.test(name)) deferred.add(name);
             continue;
           }
-          if (!(await onVerifiedComplete(stagePath, complete[1], complete[2]))) {
-            deferred.push(name);
+          const stagePath = `${directory}/${name}`;
+          const complete = /^[0-9]+-[0-9]+-([0-9a-f]{64})\.(source|epub)$/.exec(name);
+          try {
+            if (complete !== null) {
+              const actualHash = await this.hashLocalBookFile(stagePath);
+              if (actualHash === undefined || actualHash !== complete[1]) {
+                hilog.error(LOG_DOMAIN, 'Reader',
+                  'Discarding local-book stage with mismatched content identity: %{private}s', name);
+                await this.unlinkIfPresent(stagePath);
+                continue;
+              }
+              if (!(await onVerifiedComplete(stagePath, complete[1], complete[2]))) deferred.add(name);
+            } else if (/^[0-9]+-[0-9]+\.book$/.test(name)) {
+              await this.unlinkIfPresent(stagePath);
+            }
+          } catch (error) {
+            try {
+              if (this.isMissingFile(error) && !(await fileIo.access(stagePath))) continue;
+            } catch (_) { /* The original failure still needs reconciliation. */ }
+            deferred.add(name);
+            hilog.warn(LOG_DOMAIN, 'Reader', 'Local-book stage reconciliation deferred for %{private}s: %{private}s',
+              name, errorMessageOf(error));
           }
-        } else if (/^[0-9]+-[0-9]+\.book$/.test(name)) {
-          await this.unlinkIfPresent(stagePath);
         }
-      } catch (error) {
-        try {
-          if (this.isMissingFile(error) && !(await fileIo.access(stagePath))) continue;
-        } catch (_) { /* The original failure still needs reconciliation. */ }
-        deferred.push(name);
-        hilog.warn(LOG_DOMAIN, 'Reader', 'Local-book stage reconciliation deferred for %{private}s: %{private}s',
-          name, errorMessageOf(error));
+        for (const name of released) deferred.add(name);
+        if (deferred.size > 0) ReaderHostLocalBookAssets.deferredStages.set(directory, Array.from(deferred));
+        else ReaderHostLocalBookAssets.deferredStages.delete(directory);
+        return deferred.size === 0;
+      } finally {
+        ReaderHostLocalBookAssets.releasesDuringScan.delete(directory);
       }
-    }
-      if (deferred.length > 0) {
-        ReaderHostLocalBookAssets.deferredStages.set(directory, deferred);
-        return false;
-      }
-      ReaderHostLocalBookAssets.deferredStages.delete(directory);
-      return true;
     });
   }
 
@@ -938,7 +947,3 @@ export class ReaderHostLocalBookAssets {
     }
   }
 }
-
-registerLibraryActivationCacheReset((): void => {
-  ReaderHostLocalBookAssets.clearCachedStageState();
-});

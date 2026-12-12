@@ -305,3 +305,30 @@ for (const failureStage of ['catalog', 'chapter']) {
     assert.deepEqual(fixture.publications, ['secondary']);
   });
 }
+
+test('source checks hold their scheduler position in the background and resume in order', async () => {
+  const { readerForegroundWork } = await import('../../entry/src/main/ets/common/ReaderForegroundWork.ts');
+  const runtime = {};
+  const foreground = readerForegroundWork(runtime);
+  const sent: string[] = [];
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const coordinator = new BookAcquisitionCoordinator(async (method, params) => {
+    const id = String(params['id']);
+    sent.push(id);
+    if (id === 'running') { started.resolve(); await release.promise; }
+    return { type: 'result', requestId: sent.length, protocolVersion: 1, data: {} };
+  }, () => false, runtime as never);
+  try {
+    const running = coordinator.request('source.check.run', { id: 'running' });
+    await started.promise;
+    foreground.setForeground(false);
+    const queued = coordinator.request('source.check.ephemeral.run', { id: 'pending' });
+    release.resolve();
+    await running;
+    assert.deepEqual(sent, ['running']);
+    foreground.setForeground(true);
+    await queued;
+    assert.deepEqual(sent, ['running', 'pending']);
+  } finally { coordinator.close(); }
+});

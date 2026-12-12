@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import type { JsonObject, RequestOptions } from '@reader/core-harmony';
-import { ATOMIC_FILE_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
+import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
 import { createRealCoreCliRuntime } from '../helpers/real-core-cli-runtime.ts';
 import {
   STRICT_CORE_NAPI_HOST_STUB,
@@ -20,7 +20,7 @@ import {
 const hooks = registerStrictHarmonyHooks({
   resolve: createRealCoreHarmonyIndexResolver(import.meta.url),
   specifiers: {
-    '@ohos.file.fs': ATOMIC_FILE_FS_STUB,
+    '@ohos.file.fs': createStrictHarmonyFsStub({ hooksGlobal: '__readerStageFsHooks' }),
     '@ohos.file.statvfs': 'export default { async getFreeSize() { return 512 * 1024 * 1024; } };',
     '@ohos.security.cryptoFramework': `
       import { createHash } from 'node:crypto';
@@ -343,4 +343,117 @@ test('R33 (real Core): startup recovery promotes Core-materialized pre-shelf boo
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('same-content import copies while the startup scan is blocked, then fails closed on unresolved ownership after a scan retry', async t => {
+  const filesDir = await mkdtemp(path.join(os.tmpdir(), 'reader-import-cold-fence-'));
+  t.after(async () => {
+    delete (globalThis as Record<string, unknown>).__readerStageFsHooks;
+    delete (globalThis as Record<string, unknown>).__readerPauseHashUpdate;
+    await rm(filesDir, { recursive: true, force: true });
+  });
+  const stage = path.join(filesDir, 'reader-import', 'staging');
+  const original = 'same original with an unresolved Core import';
+  const stale = path.join(stage, `100-1-${sha256Hex(original)}.source`);
+  const source = path.join(filesDir, 'source.txt');
+  await mkdir(stage, { recursive: true });
+  await writeFile(stale, original);
+  await writeFile(source, original);
+  const observed = Promise.withResolvers<void>();
+  const copied = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  let listings = 0;
+  const global = globalThis as Record<string, unknown>;
+  global.__readerStageFsHooks = { async beforeListFile(target: string) {
+    if (target !== stage || ++listings !== 1) return;
+    observed.resolve();
+    await release.promise;
+    throw Object.assign(new Error('initial directory inventory unavailable'), { code: 'EACCES' });
+  } };
+  global.__readerPauseHashUpdate = () => { copied.resolve(); };
+  const host = new ReaderHostLocalBookAssets({ filesDir } as never, undefined, undefined, undefined);
+  const picked = host.prepareSystemLocalBookInput(`file://${source}`);
+  try {
+    await Promise.all([observed.promise, copied.promise]);
+    const result = await Promise.race([picked.then(() => 'settled'), new Promise(resolve => setTimeout(resolve, 30, 'waiting'))]);
+    assert.equal(result, 'waiting');
+  } finally { release.resolve(); }
+  assert.equal((await picked).state, 'failed');
+  assert.equal(listings, 2);
+  assert.equal(await readFile(stale, 'utf8'), original);
+  const permanent = path.join(filesDir, 'reader-import', 'books', `${sha256Hex(original)}.source`);
+  assert.equal(existsSync(permanent), false);
+  await host.reconcileAbandonedStagesWithCore(async () => false);
+  const ready = await host.prepareSystemLocalBookInput(`file://${source}`);
+  assert.equal(ready.state, 'ready');
+  if (ready.state !== 'ready') throw new Error('fresh import did not stage');
+  await writeFile(stale, original);
+  await host.reconcileAbandonedStagesWithCore(async () => undefined);
+  await assert.rejects(host.assertLocalBookImportReady(ready.input), /awaiting stage recovery/);
+  await assert.rejects(host.commitLocalBookInput(ready.input), /awaiting stage recovery/);
+  assert.equal(await readFile(stale, 'utf8'), original);
+  assert.equal(existsSync(permanent), false);
+  await host.discardLocalBookInput(ready.input);
+});
+
+test('a Core reconciliation preserves a stage released after directory enumeration', { timeout: 3000 }, async t => {
+  const filesDir = await mkdtemp(path.join(os.tmpdir(), 'reader-import-late-release-'));
+  t.after(() => rm(filesDir, { recursive: true, force: true }));
+  const host = new ReaderHostLocalBookAssets({ filesDir } as never);
+  const original = 'original with an uncertain Core import';
+  const source = path.join(filesDir, 'book.txt');
+  await writeFile(source, original);
+  const first = await host.prepareSystemLocalBookInput(`file://${source}`);
+  assert.equal(first.state, 'ready');
+  const stage = path.dirname(first.input.stagedPath);
+  const other = 'other original already being reconciled';
+  await writeFile(path.join(stage, `100-1-${sha256Hex(other)}.source`), other);
+
+  const enumerated = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const scan = host.reconcileAbandonedStagesWithCore(async bookId => {
+    assert.equal(bookId, `local:${sha256Hex(other)}`);
+    enumerated.resolve();
+    await finish.promise;
+    return false;
+  });
+  try {
+    await enumerated.promise;
+    // This path did not exist when the directory was listed.
+    const later = await host.prepareSystemLocalBookInput(`file://${source}`);
+    assert.equal(later.state, 'ready');
+    host.releaseActiveLocalBookStage(later.input);
+    finish.resolve();
+    assert.equal(await scan, false);
+    await assert.rejects(host.assertLocalBookImportReady(first.input), /awaiting stage recovery/);
+    await assert.rejects(host.commitLocalBookInput(first.input), /awaiting stage recovery/);
+    assert.equal(await readFile(later.input.stagedPath, 'utf8'), original);
+  } finally { finish.resolve(); await scan; }
+});
+
+test('reconciliation defers destruction of active same-content stages without blocking their import', async t => {
+  const filesDir = await mkdtemp(path.join(os.tmpdir(), 'reader-import-active-same-content-'));
+  t.after(() => rm(filesDir, { recursive: true, force: true }));
+  const host = new ReaderHostLocalBookAssets({ filesDir } as never);
+  const source = path.join(filesDir, 'book.txt');
+  const original = 'a local book currently owned by two import attempts';
+  await writeFile(source, original);
+  const prepare = () => host.prepareSystemLocalBookInput(`file://${source}`);
+  const [first, second] = await Promise.all([prepare(), prepare()]);
+  assert.equal(first.state, 'ready');
+  assert.equal(second.state, 'ready');
+  assert.notEqual(first.input.stagedPath, second.input.stagedPath);
+  assert.equal(await host.reconcileAbandonedStagesWithCore(async () => {
+    throw new Error('active stages must not be reconciled as abandoned');
+  }), false);
+
+  await host.assertLocalBookImportReady(first.input);
+  await host.assertLocalBookImportReady(second.input);
+  const third = await prepare();
+  assert.equal(third.state, 'ready');
+  host.releaseActiveLocalBookStage(first.input);
+  await assert.rejects(host.assertLocalBookImportReady(second.input), /awaiting stage recovery/);
+  assert.equal(await readFile(first.input.stagedPath, 'utf8'), original);
+  await host.discardLocalBookInput(second.input);
+  await host.discardLocalBookInput(third.input);
 });

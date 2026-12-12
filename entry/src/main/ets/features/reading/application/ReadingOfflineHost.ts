@@ -3,7 +3,7 @@ import type { RemoteReadingIdentity } from '../../../common/reading/RemoteReadin
 import { readingDownloadsOf } from '../../../common/reading/ReadingFlowTypes';
 import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
-import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
+import { registerLibraryActivationCacheReset } from '../../../common/ReaderLibraryActivationRegistry';
 import { projectPersistedReceipt, type PersistedReceiptProjection } from '../../../app/ReaderPersistedReceiptProjection';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import { ReadingOfflineGateway, type ReadingOfflineBookProgress } from './ReadingOfflineGateway';
@@ -109,7 +109,7 @@ export class ReadingOfflineHost {
       this.generation += 1;
       this.readGeneration += 1;
       pendingRead?.resolve();
-    }, dependencies.activationScope);
+    }, dependencies.activationScope ?? this);
   }
   busy(): boolean { return this.active || this.mangaActionActive; }
   snapshot(): ReadingOfflineOperation | undefined { return this.operation; }

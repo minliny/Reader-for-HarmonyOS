@@ -3,7 +3,9 @@ import { readCacheBookStatus, type CacheChapterStatus } from '../../../common/re
 import { encodeReaderDirectoryTargetProof, type ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof.ts';
 import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
 import { AsyncSerialLane } from '../../../common/AsyncSerialLane';
-import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
+import { BookRequestNotDispatchedError } from '../../../common/BookRequestTypes';
+import { readerForegroundWork } from '../../../common/ReaderForegroundWork';
+import { registerLibraryActivationCacheReset } from '../../../common/ReaderLibraryActivationRegistry';
 import type { MangaDisplaySessionScope, ReadingGatewayImage, ReadingGatewayImageCacheIdentity, ReadingGatewayImageChapterIdentity } from '../../../common/reading/ReadingFlowTypes';
 import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
 import {
@@ -32,7 +34,7 @@ export class MangaSessionGateway {
     policy: 'cacheOnly' | 'cacheFirst' | 'refresh', isCurrent: () => boolean,
     expectedManifestVersion?: string, preparationRevision?: number, anchor?: MangaChapterAnchor,
     directoryTargetProof?: ReaderDirectoryTargetProof, priority: 'foreground' | 'background' = 'foreground',
-    confirmPay?: ChapterPayDecision): Promise<MangaChapterResult> {
+    confirmPay?: ChapterPayDecision, canDispatch?: () => boolean): Promise<MangaChapterResult> {
     this.current(isCurrent);
     if (this.runtime.supportsCoreCapability?.('manga.chapter.v1') !== true) throw new Error('MANGA_CORE_CAPABILITY_REQUIRED');
     const valid = policy === 'cacheOnly' ? undefined : this.runtime.readingEntryPreparations?.()?.captureContentValidity(sourceId, bookId);
@@ -46,7 +48,7 @@ export class MangaSessionGateway {
     if (preparationRevision !== undefined) params['preparationRevision'] = preparationRevision;
     if (anchor !== undefined) params['anchor'] = { pageId: anchor.pageId, ordinal: anchor.ordinal };
     if (directoryTargetProof !== undefined) params['directoryTargetProof'] = encodeReaderDirectoryTargetProof(directoryTargetProof);
-    const result = await this.request('manga.chapter.get', params, contentCurrent, priority);
+    const result = await this.request('manga.chapter.get', params, contentCurrent, priority, canDispatch);
     this.current(isCurrent);
     const data = requireObject(result.data, 'MANGA_CHAPTER_INVALID') as unknown as MangaChapterResult;
     return this.validateChapter(data, sourceId, bookId, chapterIndex);
@@ -192,9 +194,9 @@ export class MangaSessionGateway {
   }
 
   private async request(method: string, params: JsonObject, isCurrent: () => boolean,
-    priority: 'foreground' | 'background' = 'foreground'): Promise<ReaderCoreResultEvent> {
+    priority: 'foreground' | 'background' = 'foreground', canDispatch?: () => boolean): Promise<ReaderCoreResultEvent> {
     this.current(isCurrent);
-    const options = { shouldCancel: (): boolean => !isCurrent() };
+    const options = { shouldCancel: (): boolean => !isCurrent(), canDispatch };
     const result = this.runtime.requestBook === undefined ? await this.runtime.request(method, params, options) :
       await this.runtime.requestBook(method, params, options, priority);
     this.current(isCurrent);
@@ -389,12 +391,13 @@ export class MangaResourceGateway {
   /** Optional next-chapter work uses the same Runtime owner as foreground and
    * explicit downloads, without a display lease or offline completion receipt. */
   async prefetchPage(scope: MangaResourceScope, page: MangaResourcePage, isCurrent: () => boolean,
-    allowNetwork: boolean = true, priority: 'foreground' | 'chapter' | 'background' | 'download' = 'background'): Promise<void> {
+    allowNetwork: boolean = true, priority: 'foreground' | 'chapter' | 'background' | 'download' = 'background',
+    canDispatch?: () => boolean): Promise<void> {
     this.assertCurrent(isCurrent);
     if (page.resourceRef === undefined || page.resourceRef.length === 0) throw new Error('MANGA_RESOURCE_IDENTITY_INVALID');
     await this.resources.prefetchReadingImage({ sourceId: scope.sourceId, bookId: scope.bookId,
       chapterId: scope.chapterUrl, chapterIndex: scope.chapterIndex, contentVersion: scope.contentVersion, imageUrl: page.requestRule ?? page.url,
-      resourceRef: page.resourceRef, baseUrl: scope.chapterUrl, mangaDecodeRevision: scope.decodeRevision }, isCurrent, scope.sourceRuleVersion, allowNetwork, priority);
+      resourceRef: page.resourceRef, baseUrl: scope.chapterUrl, mangaDecodeRevision: scope.decodeRevision }, isCurrent, scope.sourceRuleVersion, allowNetwork, priority, canDispatch);
     this.assertCurrent(isCurrent);
   }
 
@@ -487,7 +490,7 @@ export class MangaChapterPreparationCoordinator {
       this.sessionEpoch = 0;
       this.generation += 1;
       this.cacheJobs.clear();
-    });
+    }, runtime);
   }
 
   async activate(chapter: MangaChapterResult, total: number, contentCurrent: () => boolean,
@@ -556,6 +559,31 @@ export class MangaChapterPreparationCoordinator {
     await this.materialize(chapter, total, 'download', current);
   }
 
+  // Keep the outer chapter receipt while paused, but wait outside the image slot.
+  // Only retry a request explicitly refused before dispatch by this visibility gate.
+  private async runPageWork<T>(intent: 'cache' | 'download', current: () => boolean, ensureLease: () => Promise<void>,
+    run: (canDispatch?: () => boolean) => Promise<T>): Promise<T> {
+    const work = readerForegroundWork(this.runtime);
+    for (;;) {
+      if (intent === 'download' && !work.isForeground() && !await work.waitForForeground(current))
+        throw new Error('MANGA_SESSION_CANCELLED');
+      requireCurrent(current);
+      await ensureLease();
+      if (intent === 'cache') return run();
+      let deferred = false;
+      const canDispatch = (): boolean => {
+        if (work.isForeground()) return true;
+        deferred = true;
+        return false;
+      };
+      if (!canDispatch()) continue;
+      try { return await run(canDispatch); }
+      catch (error) {
+        if (!deferred || !(error instanceof BookRequestNotDispatchedError)) throw error;
+      }
+    }
+  }
+
   private async materialize(chapter: MangaChapterResult, total: number, intent: 'cache' | 'download',
     current: () => boolean): Promise<void> {
     requireCurrent(current);
@@ -578,27 +606,29 @@ export class MangaChapterPreparationCoordinator {
       const resources: ReadingGatewayImageCacheIdentity[] = [];
       let descriptorsRenewed = false;
       for (let pageIndex = 0; pageIndex < complete.manifest.pages.length; pageIndex++) {
-        await ensureLease();
         const page = complete.manifest.pages[pageIndex];
         let request = complete.resources.find(item => item.resourceRef === page.resourceRef);
         let descriptor = mangaDescriptor(page, request);
         const mode = intent === 'download' ? 'download' : 'chapter';
+        const prefetch = (canDispatch?: () => boolean): Promise<void> =>
+          this.resources.prefetchPage(scope, descriptor, current, request !== undefined, mode, canDispatch);
         try {
-          await this.resources.prefetchPage(scope, descriptor, current, request !== undefined, mode);
+          await this.runPageWork(intent, current, ensureLease, prefetch);
         } catch (error) {
           if (!current() || request !== undefined || !complete.cached || descriptorsRenewed) {
             throw error;
           }
           descriptorsRenewed = true;
-          const renewed = await this.gateway.chapter(scope.sourceId, scope.bookId, scope.chapterIndex, 'refresh',
-            current, complete.manifest.manifestVersion, undefined, undefined, undefined, 'background');
+          const renewed = await this.runPageWork(intent, current, ensureLease, canDispatch =>
+            this.gateway.chapter(scope.sourceId, scope.bookId, scope.chapterIndex, 'refresh',
+              current, complete.manifest.manifestVersion, undefined, undefined, undefined, 'background', undefined, canDispatch));
           if (renewed.manifest.manifestVersion !== complete.manifest.manifestVersion) {
             throw new Error('MANGA_SESSION_CONTENT_CHANGED');
           }
           complete = await this.gateway.fullChapter(renewed, total, current);
           request = complete.resources.find(item => item.resourceRef === page.resourceRef);
           descriptor = mangaDescriptor(page, request);
-          await this.resources.prefetchPage(scope, descriptor, current, request !== undefined, mode);
+          await this.runPageWork(intent, current, ensureLease, prefetch);
         }
         resources.push({ sourceId: identity.sourceId, bookId: identity.bookId, chapterIndex: identity.chapterIndex,
           chapterId: identity.chapterId, contentVersion: identity.contentVersion, mangaDecodeRevision: identity.mangaDecodeRevision,
@@ -633,30 +663,37 @@ interface MangaKeptTile { owner: MangaRetainedTileCache; key: string; tile: Mang
 
 /** Reusable inactive tiles share memory pressure. The controller owns the live viewport. */
 export class MangaRetainedTileCache {
-  private static readonly retained: Set<MangaKeptTile> = new Set<MangaKeptTile>();
+  private static readonly scopes = new WeakMap<object, Set<MangaKeptTile>>();
+  private readonly retained: Set<MangaKeptTile>;
   private static readonly limits: number[] = [1];
   private readonly release: (tile: MangaTile) => void;
-  constructor(release: (tile: MangaTile) => void) { this.release = release; }
+  constructor(release: (tile: MangaTile) => void, scope?: object) {
+    this.release = release;
+    this.retained = (scope !== undefined ? MangaRetainedTileCache.scopes.get(scope) : undefined) ?? new Set<MangaKeptTile>();
+    if (scope !== undefined) MangaRetainedTileCache.scopes.set(scope, this.retained);
+  }
 
-  static setMemoryBudget(level: 'normal' | 'low' | 'critical'): void {
+  static setMemoryBudget(level: 'normal' | 'low' | 'critical', scope: object): void {
     this.limits[0] = level === 'critical' ? 4 : level === 'low' ? 2 : 1;
-    this.trim();
+    const retained = this.scopes.get(scope);
+    if (retained !== undefined) this.trim(retained);
   }
 
-  static trimUnprotectedAll(): void {
-    for (const entry of this.retained) this.drop(entry);
+  static trimUnprotectedAll(scope: object): void {
+    const retained = this.scopes.get(scope);
+    if (retained !== undefined) for (const entry of retained) this.drop(retained, entry);
   }
 
-  private static drop(entry: MangaKeptTile): void {
-    if (this.retained.delete(entry)) entry.owner.release(entry.tile);
+  private static drop(retained: Set<MangaKeptTile>, entry: MangaKeptTile): void {
+    if (retained.delete(entry)) entry.owner.release(entry.tile);
   }
 
-  private static trim(): void {
-    let bytes = Array.from(this.retained).reduce((sum, entry) => sum + entry.bytes, 0);
-    for (const entry of this.retained) {
-      if (this.retained.size <= 64 / this.limits[0] && bytes <= 96 * 1024 * 1024 / this.limits[0]) return;
+  private static trim(retained: Set<MangaKeptTile>): void {
+    let bytes = Array.from(retained).reduce((sum, entry) => sum + entry.bytes, 0);
+    for (const entry of retained) {
+      if (retained.size <= 64 / this.limits[0] && bytes <= 96 * 1024 * 1024 / this.limits[0]) return;
       bytes -= entry.bytes;
-      this.drop(entry);
+      this.drop(retained, entry);
     }
   }
 
@@ -665,21 +702,21 @@ export class MangaRetainedTileCache {
     if (previous !== undefined) this.release(previous);
     if (tile.image === undefined) return;
     const bytes = tile.image.width * tile.image.height * 4;
-    MangaRetainedTileCache.retained.add({ owner: this, key, tile, bytes });
-    MangaRetainedTileCache.trim();
+    this.retained.add({ owner: this, key, tile, bytes });
+    MangaRetainedTileCache.trim(this.retained);
   }
 
   take(key: string): MangaTile | undefined {
-    for (const entry of MangaRetainedTileCache.retained) {
+    for (const entry of this.retained) {
       if (entry.owner !== this || entry.key !== key) continue;
-      MangaRetainedTileCache.retained.delete(entry);
+      this.retained.delete(entry);
       return entry.tile;
     }
     return undefined;
   }
 
   clear(): void {
-    for (const entry of MangaRetainedTileCache.retained) if (entry.owner === this) MangaRetainedTileCache.drop(entry);
+    for (const entry of this.retained) if (entry.owner === this) MangaRetainedTileCache.drop(this.retained, entry);
   }
 }
 
@@ -728,11 +765,11 @@ export class MangaSessionController {
     this.preparations = runtime.requestBook === undefined ? undefined : readingEntryPreparationsOf(runtime);
     this.retained = new MangaRetainedTileCache((tile: MangaTile): void => {
       if (tile.image !== undefined) this.resources.release(tile.image);
-    });
+    }, runtime);
     this.disposeActivationReset = registerLibraryActivationCacheReset((): void => {
       this.releaseView();
-      MangaRetainedTileCache.trimUnprotectedAll();
-    });
+      MangaRetainedTileCache.trimUnprotectedAll(runtime);
+    }, runtime);
   }
 
   get chapter(): MangaChapterResult | undefined { return this.chapterData; }

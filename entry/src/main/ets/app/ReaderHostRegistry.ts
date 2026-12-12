@@ -67,6 +67,7 @@ export interface ReaderJsonDocumentHost {
 export interface ReaderLocalBookHost {
   selectLocalBookInputs(canOpenPicker: () => boolean): Promise<LocalBookPreparation[]>;
   prepareSystemLocalBookInput(uri: string, admitFileName?: (fileName: string) => boolean): Promise<LocalBookPreparation>;
+  assertLocalBookImportReady?(input: LocalBookInput): Promise<void>;
   commitLocalBookInput(input: LocalBookInput): Promise<LocalBookAssetCommit>;
   retainedLocalBookSourcePath(bookId: string, isCurrent: () => boolean): Promise<string | undefined>;
   discardLocalBookInput(input: LocalBookInput): Promise<void>;
@@ -109,7 +110,7 @@ export class ReaderHostRegistry {
 
   constructor(context: common.UIAbilityContext, mangaOfflineProbe?: MangaOfflineNetworkProbe,
     publicFixture?: ReaderPublicFixtureScope, publicSearchHttpIsCurrent?: () => boolean,
-    startsNewWork: () => boolean = (): boolean => true) {
+    startsNewWork: () => boolean = (): boolean => true, scope?: object) {
     this.context = context;
     this.mangaOfflineProbe = mangaOfflineProbe;
     this.publicSearchHttpFixture = readerPublicSearchHttpFixtureMode(publicFixture?.id);
@@ -133,6 +134,7 @@ export class ReaderHostRegistry {
       this.publicSearchHttpFixture,
       publicSearchHttpIsCurrent,
       startsNewWork,
+      scope,
     );
   }
 

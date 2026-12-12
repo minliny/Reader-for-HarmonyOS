@@ -179,7 +179,7 @@ async function fixture(t: TestContext) {
     async activate(backend: Cli, flushCaches = true) {
       await seed(backend);
       cli = backend; sourceRevision += 1; libraryActivation += 1;
-      if (flushCaches) flushRegisteredLibraryCaches();
+      if (flushCaches) flushRegisteredLibraryCaches(undefined, runtime);
     },
     calls(method: string) { return requests.filter(request => request.method === method).map(request => request.params); },
   };
@@ -683,7 +683,7 @@ test('a late pending list from the previous library never exposes its transactio
   }
   assert.equal(await obsolete, undefined);
   assert.equal(reader.current().pending, undefined);
-  flushRegisteredLibraryCaches();
+  flushRegisteredLibraryCaches(undefined, f.runtime);
   f.intercept((cli, method, params, options) => cli.request(method, params, options));
   assert.equal(await f.host.resolveTransaction(f.target, () => true), undefined);
 });

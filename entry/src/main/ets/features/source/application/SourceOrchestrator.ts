@@ -4,7 +4,7 @@ import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderUIVerificationProbe } from '../../../app/diagnostics/ReaderUIVerificationProbe';
 import { AsyncSerialLane } from '../../../common/AsyncSerialLane';
 import { errorMessageOf } from '../../../common/ErrorMessage';
-import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
+import { registerLibraryActivationCacheReset } from '../../../common/ReaderLibraryActivationRegistry';
 import { SourceLoginSession, type SourceLoginFormState } from '../../../common/SourceLoginSession';
 import type { SourceLoginSubmission } from '../../../common/SourceLoginContracts';
 import { SourceGateway, type BookSource, type SourceCheckOutcome, type SourceGroupCatalogData, type SourceGroupMutateParams,
@@ -46,6 +46,16 @@ export const EMPTY_SOURCE_MANAGEMENT: SourceManagementSnapshot = {
   sources: [], subscriptions: [], statusKind: 'idle', statusMessage: '', revision: 0,
 };
 
+interface SourceStatusOrigin {
+  recoveryWarning?: boolean;
+  catalogWarning?: boolean;
+  subscriptionLoadError?: boolean;
+}
+interface SourceStatus extends SourceStatusOrigin {
+  kind: SourceManagementStatusKind;
+  message: string;
+}
+
 interface SourceLease {
   identity: string;
   active: () => boolean;
@@ -68,11 +78,14 @@ export class SourceOrchestrator {
   private lease: SourceLease | undefined;
   private unsubscribe: (() => void) | undefined;
   private readGeneration: number = 0;
+  private explicitActionRevision: number = 0;
   private catalogGeneration: number = 0;
   private snapshot: SourceManagementSnapshot = EMPTY_SOURCE_MANAGEMENT;
   private pendingImport: PendingGroupedImport | undefined;
   private prewarmRead: Promise<BookSource[]> | undefined;
   private prewarmRevision: number = -1;
+  private status: SourceStatus = { kind: 'idle', message: '' };
+  private listReadError?: string;
   private scheduledRefresh: number = -1;
   private readonly owner: ReaderRuntimeOwner;
 
@@ -89,6 +102,8 @@ export class SourceOrchestrator {
     this.prewarmRead = undefined;
     this.prewarmRevision = -1;
     this.pendingImport = undefined;
+    this.status = { kind: 'idle', message: '' };
+    this.listReadError = undefined;
     this.snapshot = EMPTY_SOURCE_MANAGEMENT;
     this.readGeneration += 1;
     this.catalogGeneration += 1;
@@ -112,13 +127,16 @@ export class SourceOrchestrator {
 
   current(): SourceManagementSnapshot { return this.snapshot; }
 
-  showError(message: string): void { this.publish('error', message); }
+  showError(message: string): void { this.publishUserStatus('error', message); }
 
   async prewarm(): Promise<void> {
     if (this.prewarmRead !== undefined || this.snapshot.revision > 0) return;
     this.prewarmRevision = this.owner.sourceManagementCatalogRevision();
     const current = (): boolean => ReaderRuntimeOwner.isCurrent(this.owner);
-    const work = this.gateway.recoverDeletedSourceCookies(current).then(() => this.gateway.loadSources(undefined, true, current));
+    void this.writes.enqueue(async (): Promise<void> => {
+      if (current()) await this.gateway.recoverDeletedSourceCookies(current);
+    }).catch((): void => { /* The next attached recovery retries cookie cleanup. */ });
+    const work = this.gateway.loadSources(undefined, true, current);
     this.prewarmRead = work;
     try { await work; }
     catch (_) { /* Opening performs its own read when prewarming fails. */ }
@@ -127,23 +145,22 @@ export class SourceOrchestrator {
 
   attach(identity: string, active: () => boolean, emit: (snapshot: SourceManagementSnapshot) => void): void {
     this.detach(this.lease?.identity ?? '');
+    const attachRevision = this.explicitActionRevision;
     const lease: SourceLease = { identity, active, emit };
     this.lease = lease;
     this.unsubscribe = this.owner.observeSourceManagementChanges((): void => {
       if (!this.isCurrent(identity)) return;
       if (this.scheduledRefresh >= 0) clearTimeout(this.scheduledRefresh);
+      const scheduledRevision = this.explicitActionRevision;
       this.scheduledRefresh = setTimeout((): void => {
         this.scheduledRefresh = -1;
-        void this.writes.enqueue((): Promise<void> => this.reload(identity));
+        void this.reload(identity, scheduledRevision);
       }, 150);
     });
     emit(this.snapshot);
-    void this.writes.enqueue(async (): Promise<void> => {
-      if (!this.isCurrent(identity)) return;
-      await this.runLoadOriginal(identity, false, false);
-      await this.reload(identity);
-      await this.refreshCatalog(identity);
-    });
+    void this.reload(identity);
+    void this.refreshCatalog(identity, true, attachRevision);
+    void this.writes.enqueue((): Promise<void> => this.runLoadOriginal(identity, false, false, attachRevision));
   }
 
   detach(identity: string): void {
@@ -162,13 +179,13 @@ export class SourceOrchestrator {
     return this.lease?.identity === identity && this.lease.active() && ReaderRuntimeOwner.isCurrent(this.owner);
   }
 
-  async reload(identity: string): Promise<void> {
+  async reload(identity: string, explicitActionRevision: number = this.explicitActionRevision): Promise<void> {
     if (!this.isCurrent(identity)) return;
     const generation = ++this.readGeneration;
     const current = (): boolean => this.isCurrent(identity) && this.readGeneration === generation;
     const warm = this.owner.sourceManagementCatalogRevision() === this.prewarmRevision ? this.prewarmRead : undefined;
     this.prewarmRead = undefined;
-    if (this.snapshot.revision === 0) this.publish('loading', '');
+    if (this.snapshot.revision === 0 && this.status.kind === 'idle') this.publish('loading', '');
     try {
       let sources: BookSource[];
       if (warm !== undefined) {
@@ -182,26 +199,34 @@ export class SourceOrchestrator {
         sources = await this.gateway.loadSources(undefined, true, current);
       }
       if (!current()) return;
-      this.publish(this.snapshot.statusKind === 'loading' ? 'idle' : this.snapshot.statusKind,
-        this.snapshot.statusKind === 'loading' ? '' : this.snapshot.statusMessage, sources);
+      this.listReadError = undefined;
+      if (this.status.kind === 'loading') this.publish('idle', '', sources);
+      else this.publishSnapshot(sources);
       this.observe('source.readback', identity, sources.length);
     } catch (error) {
-      if (current()) this.publish('error', errorMessageOf(error));
+      if (current() && this.explicitActionRevision === explicitActionRevision) {
+        this.listReadError = errorMessageOf(error);
+        this.publishSnapshot();
+      }
     }
   }
 
-  async refreshCatalog(identity: string): Promise<void> {
+  async refreshCatalog(identity: string, preserveListError: boolean = false,
+    explicitActionRevision: number = this.explicitActionRevision): Promise<void> {
     const generation = ++this.catalogGeneration;
     const current = (): boolean => this.isCurrent(identity) && this.catalogGeneration === generation;
     if (!current()) return;
     try {
       const catalog = await this.gateway.loadSourceGroupCatalog(current);
       if (current()) {
-        this.snapshot = this.withCatalog(catalog);
-        this.lease?.emit(this.snapshot);
+        if (this.status.catalogWarning === true) this.status = { kind: 'idle', message: '' };
+        this.snapshot = { ...this.snapshot, catalog };
+        this.publishSnapshot();
       }
     } catch (error) {
-      if (current()) this.publish('warning', errorMessageOf(error));
+      if (current() && this.explicitActionRevision === explicitActionRevision &&
+        this.status.recoveryWarning !== true && (!preserveListError || this.listReadError === undefined))
+        this.publish('warning', errorMessageOf(error), undefined, { catalogWarning: true });
     }
   }
 
@@ -239,9 +264,9 @@ export class SourceOrchestrator {
     try {
       const result = await this.gateway.exportBookSources(sourceIds, current);
       if (current() && await this.owner.jsonDocuments.saveBookSourceJson(result.data, '书源.json') !== undefined && current()) {
-        this.publish('success', `已导出 ${result.count} 个书源`);
+        this.publishUserStatus('success', `已导出 ${result.count} 个书源`);
       }
-    } catch (error) { if (current()) this.publish('error', errorMessageOf(error)); }
+    } catch (error) { if (current()) this.publishUserStatus('error', errorMessageOf(error)); }
   }
 
   sourceDocument(text: string): SourceImportCandidate[] {
@@ -345,24 +370,28 @@ export class SourceOrchestrator {
       if (!active()) return undefined;
       await this.reload(identity);
       if (!active()) return undefined;
-      this.publish('success', '登录请求已完成');
+      this.publishUserStatus('success', '登录请求已完成');
       return result;
     } finally {
       if (active()) this.loginSession.finishSubmit(form.sourceId, form.generation);
     }
   }
 
-  async loadSubscriptions(identity: string): Promise<void> {
+  async loadSubscriptions(identity: string, explicitActionRevision?: number): Promise<void> {
     const current = (): boolean => this.isCurrent(identity);
     try {
       const rows = await this.rules.listRuleSubscriptions(current);
       if (!current()) return;
-      const s = this.snapshot;
-      this.snapshot = { sources: s.sources, catalog: s.catalog, subscriptions: rows.filter(
-        (row: ManagedRuleSubscription): boolean => row.type === 0 || row.type === 2), original: s.original,
-        statusKind: s.statusKind, statusMessage: s.statusMessage, revision: s.revision };
-      this.lease?.emit(this.snapshot);
-    } catch (error) { if (current()) this.publish('error', errorMessageOf(error)); }
+      if (this.status.subscriptionLoadError === true) this.status = { kind: 'idle', message: '' };
+      this.snapshot = { ...this.snapshot,
+        subscriptions: rows.filter((row: ManagedRuleSubscription): boolean => row.type === 0 || row.type === 2) };
+      this.publishSnapshot();
+    } catch (error) {
+      if (!current()) return;
+      if (explicitActionRevision === undefined) this.publishUserStatus('error', errorMessageOf(error));
+      else if (this.explicitActionRevision === explicitActionRevision && this.status.recoveryWarning !== true &&
+        this.listReadError === undefined) this.publish('error', errorMessageOf(error), undefined, { subscriptionLoadError: true });
+    }
   }
 
   async saveSubscription(identity: string, draft: RuleSubscriptionDraft, imported?: SourceImportCandidate[]): Promise<boolean> {
@@ -454,10 +483,14 @@ export class SourceOrchestrator {
     return this.writes.enqueue((): Promise<void> => this.runLoadOriginal(identity, retry, true));
   }
 
-  private async runLoadOriginal(identity: string, retry: boolean, reloadOnSuccess: boolean): Promise<void> {
+  private async runLoadOriginal(identity: string, retry: boolean, reloadOnSuccess: boolean,
+    actionRevision: number = this.explicitActionRevision): Promise<void> {
     const current = (): boolean => this.isCurrent(identity);
     if (!current()) return;
+    if (reloadOnSuccess) this.listReadError = undefined;
     try {
+      const catalogRevision = this.owner.sourceManagementCatalogRevision();
+      const wasBlocked = this.snapshot.original?.blocked === true;
       const captured = this.pendingImport;
       let isRulesRecovery = false;
       if (captured !== undefined) {
@@ -478,19 +511,27 @@ export class SourceOrchestrator {
       if (!current()) return;
       const after = isRulesRecovery ? this.rules.mutationSnapshot() : this.gateway.originalMutationSnapshot();
       if (after?.blocked === true) {
-        this.publish('warning', after.message || '');
+        if (this.explicitActionRevision === actionRevision)
+          this.publish('warning', after.message || '', undefined, { recoveryWarning: true });
+        else this.publishSnapshot();
       } else {
-        this.publish('idle', '');
         if (reloadOnSuccess) {
+          this.publish('idle', '');
           await this.reload(identity);
           await this.refreshCatalog(identity);
+        } else {
+          if (this.status.recoveryWarning === true && this.explicitActionRevision === actionRevision) this.publish('idle', '');
+          else this.publishSnapshot();
+          if (wasBlocked || captured !== undefined || this.owner.sourceManagementCatalogRevision() !== catalogRevision)
+            await this.refreshCatalog(identity, true, actionRevision);
         }
         if (isRulesRecovery) {
-          await this.loadSubscriptions(identity);
+          await this.loadSubscriptions(identity, actionRevision);
         }
       }
     } catch (error) {
-      if (current()) this.publish('warning', errorMessageOf(error));
+      if (current() && this.explicitActionRevision === actionRevision)
+        this.publish('warning', errorMessageOf(error), undefined, { recoveryWarning: true });
     }
   }
 
@@ -502,31 +543,40 @@ export class SourceOrchestrator {
       try {
         const result = await work(current);
         if (current()) {
-          this.publish('success', typeof result === 'string' ? result : '');
+          this.publishUserStatus('success', typeof result === 'string' ? result : '');
           await this.reload(identity);
           if (groups) await this.refreshCatalog(identity);
         }
         return result;
       } catch (error) {
-        if (current()) this.publish(this.gateway.originalMutationSnapshot()?.blocked === true ? 'warning' : 'error',
-          errorMessageOf(error));
+        if (current()) {
+          const blocked = this.gateway.originalMutationSnapshot()?.blocked === true;
+          this.publishUserStatus(blocked ? 'warning' : 'error', errorMessageOf(error), blocked);
+        }
         return undefined;
       }
     });
   }
 
-  private publish(kind: SourceManagementStatusKind, message: string, sources?: BookSource[]): void {
-    const s = this.snapshot;
-    this.snapshot = { sources: sources ?? s.sources, catalog: s.catalog, subscriptions: s.subscriptions,
-      original: this.gateway.originalMutationSnapshot(), statusKind: kind, statusMessage: message,
-      revision: sources === undefined ? s.revision : s.revision + 1 };
-    this.lease?.emit(this.snapshot);
+  private publishUserStatus(kind: SourceManagementStatusKind, message: string, recoveryWarning: boolean = false): void {
+    this.explicitActionRevision++;
+    this.listReadError = undefined;
+    this.publish(kind, message, undefined, { recoveryWarning });
   }
 
-  private withCatalog(catalog: SourceGroupCatalogData): SourceManagementSnapshot {
+  private publish(kind: SourceManagementStatusKind, message: string, sources?: BookSource[],
+    origin?: SourceStatusOrigin): void {
+    this.status = { kind, message, ...origin };
+    this.publishSnapshot(sources);
+  }
+
+  private publishSnapshot(sources?: BookSource[]): void {
     const s = this.snapshot;
-    return { sources: s.sources, catalog, subscriptions: s.subscriptions, original: s.original,
-      statusKind: s.statusKind, statusMessage: s.statusMessage, revision: s.revision };
+    this.snapshot = { sources: sources ?? s.sources, catalog: s.catalog, subscriptions: s.subscriptions,
+      original: this.gateway.originalMutationSnapshot(), statusKind: this.listReadError === undefined ? this.status.kind : 'error',
+      statusMessage: this.listReadError ?? this.status.message,
+      revision: sources === undefined ? s.revision : s.revision + 1 };
+    this.lease?.emit(this.snapshot);
   }
 
   private observe(event: string, identity: string, count: number): void {

@@ -542,8 +542,7 @@ export class HttpExecuteHost {
     const match = /(?:^|[\s/(])(HttpExecuteHost|HttpExecuteCodec|CookieSessionStore|NetworkRoutePolicy)\.(ts|ets):(\d{1,7})(?::(\d{1,7}))?/.exec(stack);
     const frame = match === null ? 'no-frame' : `${match[1]}.${match[2]}:${match[3]}:${match[4] ?? '0'}`;
     const key = `${stage}:${frame}`;
-    if (HttpExecuteHost.reportedDiagnostics.has(key)) return;
-    HttpExecuteHost.reportedDiagnostics.add(key);
+    if (!this.admitDiagnostic(key)) return;
     hilog.error(LOG_DOMAIN, 'Reader', 'http.execute TypeError stage=%{public}s frame=%{public}s', stage, frame);
   }
 
@@ -556,11 +555,17 @@ export class HttpExecuteHost {
   }
 
   private reportPlatformError(code: number | undefined): void {
-    if (code === undefined || HttpExecuteHost.reportedDiagnostics.size >= 16) return;
+    if (code === undefined) return;
     const key = `request.dispatch:${code}`;
-    if (HttpExecuteHost.reportedDiagnostics.has(key)) return;
-    HttpExecuteHost.reportedDiagnostics.add(key);
+    if (!this.admitDiagnostic(key)) return;
     hilog.error(LOG_DOMAIN, 'Reader', 'http.execute native failure phase=transport stage=request.dispatch code=%{public}d', code);
+  }
+
+  private admitDiagnostic(key: string): boolean {
+    const reported = HttpExecuteHost.reportedDiagnostics;
+    if (reported.size >= 16 || reported.has(key)) return false;
+    reported.add(key);
+    return true;
   }
 
   private async requestRedirectChain(

@@ -5,7 +5,6 @@ import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
 import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
 
 import type { ReaderDirectoryNavigationNode } from '../../../common/reading/ReaderDirectoryNavigationTypes';
-import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
 export type { ReaderDirectoryNavigationNode } from '../../../common/reading/ReaderDirectoryNavigationTypes';
 
 export interface ReaderDirectoryIdentity {
@@ -541,19 +540,15 @@ export function readerDirectoryBookState(scope: string, create: boolean = false)
 }
 export function clearReaderDirectoryBookStates(): void { books.clear(); }
 
-registerLibraryActivationCacheReset((): void => {
-  clearReaderDirectoryBookStates();
-});
-
 const scrollIntentObservers: Map<string, Set<() => void>> = new Map<string, Set<() => void>>();
 const scrollCommandObservers: Map<string, Set<() => void>> = new Map<string, Set<() => void>>();
 
-export function readerDirectoryViewportAnchor(bookId: string): ReaderDirectoryViewportAnchor | undefined {
-  return readerDirectoryBookState(bookId)?.anchor;
+export function readerDirectoryViewportAnchor(bookId: string, current?: () => boolean): ReaderDirectoryViewportAnchor | undefined {
+  return current?.() === false ? undefined : readerDirectoryBookState(bookId)?.anchor;
 }
 
-export function readerDirectorySaveViewportAnchor(anchor: ReaderDirectoryViewportAnchor): void {
-  if (anchor.bookId.length === 0 || anchor.nodeId.length === 0 ||
+export function readerDirectorySaveViewportAnchor(anchor: ReaderDirectoryViewportAnchor, current?: () => boolean): void {
+  if (current?.() === false || anchor.bookId.length === 0 || anchor.nodeId.length === 0 ||
     !Number.isSafeInteger(anchor.visibleIndex) || anchor.visibleIndex < 0 ||
     !Number.isFinite(anchor.rowFraction)) return;
   const retained: ReaderDirectoryViewportAnchor = { ...anchor,
@@ -617,7 +612,8 @@ export function readerDirectoryAdmitRevision(bookId: string, revision: string): 
   return accepted;
 }
 
-export function readerDirectoryToggleCollapsed(bookId: string, revision: string, nodeId: string): string[] {
+export function readerDirectoryToggleCollapsed(bookId: string, revision: string, nodeId: string, current?: () => boolean): string[] {
+  if (current?.() === false) return [];
   readerDirectoryAdmitRevision(bookId, revision);
   const state = readerDirectoryBookState(bookId, true);
   if (state === undefined) return [];
@@ -632,6 +628,7 @@ export function readerDirectoryClearSessionState(): void { clearReaderDirectoryB
 export async function openReaderDirectoryNavigation(gateway: ReaderDirectoryNavigationPort,
   query: ReaderDirectoryNavigationQuery, isCurrent: () => boolean,
   onUnavailable?: (reason: string) => void): Promise<ReaderDirectoryNavigationReady | undefined> {
+  if (!isCurrent()) return undefined;
   const stateKey = readerDirectoryScopeKey(query.sourceId ?? 'local', query.bookId);
   if (query.locateCurrent) {
     const state = readerDirectoryBookState(stateKey);

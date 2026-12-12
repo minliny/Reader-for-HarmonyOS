@@ -6,6 +6,7 @@ import type { MangaImageMetadataProof, MangaImageDecodeProfile } from './Reading
 
 const MAX_BYTES = 16 * 1024 * 1024;
 const CHUNK = 1024 * 1024;
+type MangaGraphicsPriority = 'foreground' | 'background';
 type ImagePhase = 'new' | 'fetching' | 'uploading' | 'uploaded' | 'downloading' | 'complete';
 interface ImageTransfer {
   inspect: boolean;
@@ -16,6 +17,7 @@ interface ImageTransfer {
   requestId?: number;
   limit?: number;
   graphics?: boolean;
+  priority?: MangaGraphicsPriority;
   failure?: Error;
 }
 export interface MangaImageDecodeTransport {
@@ -54,7 +56,8 @@ export class MangaImageTransferHost {
   private async use<T>(transfer: ImageTransfer, run: (id: string) => Promise<T>): Promise<T> {
     requireImageCurrent(transfer.current);
     const count = Array.from(this.pending.values()).filter(item => item.inspect === transfer.inspect).length;
-    if (count >= (transfer.inspect ? 4 : 2)) throw new Error(transfer.inspect ? 'MANGA_INSPECT_CAPACITY' : 'MANGA_DECODE_CAPACITY');
+    const capacity = transfer.inspect ? 4 : transfer.priority === 'background' ? 2 : 3;
+    if (count >= capacity) throw new Error(transfer.inspect ? 'MANGA_INSPECT_CAPACITY' : 'MANGA_DECODE_CAPACITY');
     const id = `manga-${transfer.inspect ? 'inspect' : 'decode'}-${++this.sequence}`;
     this.pending.set(id, transfer);
     try { return await run(id); } finally { this.pending.delete(id); }
@@ -62,10 +65,11 @@ export class MangaImageTransferHost {
   private owns(id: unknown, transfer: ImageTransfer): boolean {
     return typeof id === 'string' && this.pending.get(id) === transfer && transfer.current();
   }
-  async prepare(params: JsonObject, request: ImageRpc, current: () => boolean): Promise<Uint8Array> {
+  async prepare(params: JsonObject, request: ImageRpc, current: () => boolean,
+    priority: MangaGraphicsPriority = 'foreground'): Promise<Uint8Array> {
     const resource = params['resourceRef'];
     if (typeof resource !== 'string' || resource.length === 0) throw new Error('MANGA_DECODE_IDENTITY');
-    const transfer: ImageTransfer = { inspect: false, identity: resource, current, phase: 'new' };
+    const transfer: ImageTransfer = { inspect: false, identity: resource, current, priority, phase: 'new' };
     return this.use(transfer, async (id: string): Promise<Uint8Array> => {
       try {
         const wire: JsonObject = { transferId: id };
@@ -143,7 +147,7 @@ export class MangaImageTransferHost {
       const plan = params['graphicsPlan'];
       if (plan !== undefined && plan !== null) {
         if (transfer.graphics !== true) throw new Error('MANGA_GRAPHICS_STAGE');
-        bytes = await MangaImageGraphicsHost.instance.transform(bytes, object(plan, 'MANGA_GRAPHICS_STAGE'), current);
+        bytes = await MangaImageGraphicsHost.instance.transform(bytes, object(plan, 'MANGA_GRAPHICS_STAGE'), current, transfer.priority);
         if (bytes.length > transfer.limit) this.rejectBudget(transfer);
       }
       requireImageCurrent(current);
@@ -261,7 +265,8 @@ export class MangaImageGraphicsHost {
   static readonly instance: MangaImageGraphicsHost = new MangaImageGraphicsHost();
   private observer: MangaPlatformObserver | undefined;
   private pending: number = 0;
-  private readonly lane: AsyncSerialLane = new AsyncSerialLane();
+  private readonly foreground = new AsyncSerialLane();
+  private readonly background = new AsyncSerialLane();
   attachDiagnosticObserver(observer: MangaPlatformObserver, debug: boolean = false, mode: string = ''): () => void {
     if (!debug || mode !== 'debug' || this.observer !== undefined) throw new Error('MANGA_DIAGNOSTIC_UNAVAILABLE');
     this.observer = observer;
@@ -299,12 +304,13 @@ export class MangaImageGraphicsHost {
   inspect(bytes: Uint8Array, current: () => boolean): Promise<MangaGraphicsDimensions> {
     return this.source(bytes, current, async (_source, size) => size);
   }
-  async transform(bytes: Uint8Array, raw: JsonObject, current: () => boolean): Promise<Uint8Array> {
+  async transform(bytes: Uint8Array, raw: JsonObject, current: () => boolean,
+    priority: MangaGraphicsPriority = 'foreground'): Promise<Uint8Array> {
     requireImageCurrent(current);
     const plan = validateMangaGraphicsPlan(raw);
-    if (this.pending >= 2) throw new Error('MANGA_GRAPHICS_CAPACITY');
+    if (this.pending >= (priority === 'background' ? 2 : 3)) throw new Error('MANGA_GRAPHICS_CAPACITY');
     this.pending++;
-    try { return await this.lane.enqueue(() => this.transformOwned(bytes, plan, current)); }
+    try { return await (priority === 'foreground' ? this.foreground : this.background).enqueue(() => this.transformOwned(bytes, plan, current)); }
     finally { this.pending--; }
   }
   private budget(size: MangaGraphicsDimensions, encoded: number, input: number, output: number, scratch: number): void {

@@ -146,6 +146,7 @@ function preferences() {
   const saved = new Map<string, boolean>();
   const working = new Map<string, boolean>();
   let fail = false;
+  let beforeFlush: (() => Promise<void>) | undefined;
   let seenFile = '';
   const platform = {
     store(name: string) {
@@ -154,6 +155,7 @@ function preferences() {
         get: async (key: string, fallback: boolean) => working.get(key) ?? fallback,
         put: async (key: string, value: boolean) => { working.set(key, value); },
         async flush() {
+          await beforeFlush?.();
           if (fail) throw new Error('flush interrupted');
           for (const [key, value] of working) saved.set(key, value);
         },
@@ -166,7 +168,8 @@ function preferences() {
     },
   });
   const gateway = new SettingsGateway({ filesDir: path.join(os.tmpdir(), 'settings-contract') } as never);
-  return { gateway, saved, name: () => seenFile, interrupt: (value: boolean) => { fail = value; } };
+  return { gateway, saved, name: () => seenFile, interrupt: (value: boolean) => { fail = value; },
+    delayFlush: (before: () => Promise<void>) => { beforeFlush = before; } };
 }
 
 test('the settings reset flushes all defaults to the existing preferences file', async () => {
@@ -653,5 +656,26 @@ test('M31: SettingsRestoreDefaultsCursor.runSteps preserves prior progress when 
     assert.deepEqual(executed, [...RESTORE_DEFAULTS_STEPS]);
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('foreground settings reads return the accepted snapshot while its durable flush is blocked', async () => {
+  resetStrictHarmonyPreferences();
+  ReaderThemeHost.detach();
+  const host = preferences();
+  await host.gateway.reset(() => true);
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  host.delayFlush(async () => { entered.resolve(); await release.promise; });
+  const update = host.gateway.set('reduceMotion', true, () => true, new ReaderWriteEvidence());
+  try {
+    await entered.promise;
+    const loaded = host.gateway.load().then(snapshot => snapshot.reduceMotion);
+    assert.equal(await Promise.race([loaded, new Promise(resolve => setTimeout(resolve, 250, false))]), true);
+    assert.equal(host.saved.get('reduceMotion'), false);
+  } finally {
+    release.resolve();
+    await update;
+    delete (globalThis as Record<string, unknown>).__strictPrefsTest;
   }
 });

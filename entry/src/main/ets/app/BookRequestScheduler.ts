@@ -1,5 +1,6 @@
 import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
 import {
+  BookRequestNotDispatchedError,
   type BookRequestExecutor,
   type BookRequestOptions,
   type BookRequestPriority,
@@ -25,7 +26,7 @@ type RequestJob = {
   reject: (error: Error) => void;
 };
 
-export class BookRequestNotDispatchedError extends Error {}
+export { BookRequestNotDispatchedError };
 
 export function usesBackgroundSourceCheckLane(method: string): boolean {
   return method === 'source.check.run' || method === 'source.check.ephemeral.run';
@@ -186,6 +187,8 @@ export class BookRequestScheduler {
         onUpdate: job.options.onUpdate,
         onSourceCheckStage: job.options.onSourceCheckStage,
         onCoreAccepted: job.options.onCoreAccepted,
+        canDispatch: (): boolean => job.consumers.some(consumer =>
+          consumer.cancelled?.() !== true && consumer.canContinue?.() !== false && consumer.canDispatch?.() !== false),
         shouldCancel: (): boolean => this.cancelled(job) };
       // Convert a synchronous adapter throw to the same completion path so
       // occupied slots are always released.

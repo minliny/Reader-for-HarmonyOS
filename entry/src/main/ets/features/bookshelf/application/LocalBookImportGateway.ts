@@ -1,3 +1,4 @@
+import { readerForegroundWork } from '../../../common/ReaderForegroundWork';
 import { ReaderCoreGateway, type ShelfBookUpsert } from '../../../app/ReaderCoreGateway';
 import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
 import fileIo from '@ohos.file.fs';
@@ -9,7 +10,7 @@ import {
   recordLocalBookRematerializeFailureMessage, type LocalImportBatch, type LocalImportItem,
 } from '../../../common/LocalBookImportContracts';
 import type { LocalBookAssetCommit, LocalBookPreparation } from '../../../app/ReaderHostRegistry';
-import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
+import { registerLibraryActivationCacheReset } from '../../../common/ReaderLibraryActivationRegistry';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReadingSessionGateway } from '../../reading/application/ReadingSessionGateway';
 import { isLocalBookPositionMigrationRequiredError } from '../../../common/reading/RemoteContentAdmission';
@@ -59,14 +60,6 @@ export interface LocalImportReconcileResult {
 
 export class LocalBookImportGateway {
   private static readonly rematerializeInFlight = new WeakMap<ReaderRuntimeOwner, Map<string, Promise<boolean>>>();
-  private static readonly activeRematerializeMaps = new Set<Map<string, Promise<boolean>>>();
-
-  static resetLibraryCaches(): void {
-    for (const map of LocalBookImportGateway.activeRematerializeMaps) {
-      map.clear();
-    }
-  }
-
   private readonly runtimeOwner: ReaderRuntimeOwner;
   private readonly bookshelf: ReaderCoreGateway;
   private transactionSequence: number = 0;
@@ -103,19 +96,21 @@ export class LocalBookImportGateway {
     }
   }
 
-  async importPreparedSelections(selections: LocalBookPreparation[], onDispatched?: () => void,
+  importPreparedSelections(selections: LocalBookPreparation[], onDispatched?: () => void,
     preserveExisting: boolean = false): Promise<LocalImportBatch> {
-    if (selections.length === 0) {
-      return { state: 'cancelled', imported: 0, failed: 0, items: [] };
-    }
-    const items: LocalImportItem[] = [];
-    let imported = 0;
-    for (const selection of selections) {
-      const item = await this.importPreparedSelection(selection, onDispatched, preserveExisting);
-      items.push(item);
-      if (item.state === 'success') imported += 1;
-    }
-    return { state: 'completed', imported, failed: items.length - imported, items };
+    return readerForegroundWork(this.runtimeOwner).trackLocal(async (): Promise<LocalImportBatch> => {
+      if (selections.length === 0) {
+        return { state: 'cancelled', imported: 0, failed: 0, items: [] };
+      }
+      const items: LocalImportItem[] = [];
+      let imported = 0;
+      for (const selection of selections) {
+        const item = await this.importPreparedSelection(selection, onDispatched, preserveExisting);
+        items.push(item);
+        if (item.state === 'success') imported += 1;
+      }
+      return { state: 'completed', imported, failed: items.length - imported, items };
+    });
   }
 
   private async importPreparedSelection(selection: LocalBookPreparation, onDispatched: (() => void) | undefined,
@@ -135,6 +130,7 @@ export class LocalBookImportGateway {
         return { fileName: input.fileName, state: 'success', disposition: 'existing' };
       }
       const parsed = await this.parse(input.bookId, input.stagedPath, input.fileName);
+      await this.runtimeOwner.localBooks.assertLocalBookImportReady?.(input);
       persistenceStarted = true;
       onDispatched?.();
       const persisted = await this.persist(input.bookId, parsed);
@@ -318,7 +314,8 @@ export class LocalBookImportGateway {
     if (ownerMap === undefined) {
       ownerMap = new Map<string, Promise<boolean>>();
       LocalBookImportGateway.rematerializeInFlight.set(this.runtimeOwner, ownerMap);
-      LocalBookImportGateway.activeRematerializeMaps.add(ownerMap);
+      const pending = ownerMap;
+      registerLibraryActivationCacheReset((): void => pending.clear(), this.runtimeOwner);
     }
     const active = ownerMap.get(normalized);
     if (active !== undefined) return active;
@@ -366,10 +363,6 @@ export class LocalBookImportGateway {
     }
   }
 }
-
-registerLibraryActivationCacheReset((): void => {
-  LocalBookImportGateway.resetLibraryCaches();
-});
 
 export { BOOKSHELF_DROP_FILE_LIMIT };
 

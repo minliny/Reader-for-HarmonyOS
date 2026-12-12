@@ -1,6 +1,6 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
-import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
+import { registerLibraryActivationCacheReset } from '../../../common/ReaderLibraryActivationRegistry';
 import { projectOperationFacts, type OperationFacts } from '../../../app/ReaderOperationFacts';
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import { SourceGateway, type BookSource } from '../../source/application/SourceGateway';

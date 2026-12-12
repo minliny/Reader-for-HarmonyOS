@@ -114,8 +114,9 @@ export class ReaderRuntimeDirectExecutor {
           }).catch((error: Error): never => { throw reconciliationFailure ?? error; });
         }, (): boolean => !dispatched || rejectedBeforeExecution);
       }
-      dispatched = true;
       options.onDispatch?.();
+      if (!canDispatch()) throw new BookRequestNotDispatchedError('Reader Core request was not dispatched');
+      dispatched = true;
       const result = await this.dispatchToCore(runtime, method, params, options);
       const mutationRejected = (method === 'rules.mutation.apply' || method === 'bookshelf.management.mutation.apply') &&
         result.data['outcome'] === 'rejected';
@@ -155,8 +156,13 @@ export class ReaderRuntimeDirectExecutor {
     params: JsonObject,
     options: BookRequestOptions,
   ): Promise<ReaderCoreResultEvent> {
+    const send = (): number => {
+      if (options.canDispatch?.() === false || options.shouldCancel?.() === true)
+        throw new BookRequestNotDispatchedError('Reader Core request was not dispatched');
+      return runtime.send(method, params);
+    };
     if (method === 'source.check.run' || method === 'source.check.ephemeral.run') {
-      const requestId = runtime.send(method, params);
+      const requestId = send();
       const release = this.ports.host.registerSourceCheck(requestId, options.onSourceCheckStage);
       try {
         return await runtime.waitForResult(requestId, options);
@@ -167,7 +173,7 @@ export class ReaderRuntimeDirectExecutor {
     const probe = this.ports.mangaProbes.beginRequest(
       method,
       params,
-      (): number => runtime.send(method, params),
+      send,
       options,
     );
     if (probe !== undefined) {
@@ -180,7 +186,7 @@ export class ReaderRuntimeDirectExecutor {
     }
     if (options.onCoreAccepted !== undefined) {
       let requestId: number;
-      try { requestId = runtime.send(method, params); }
+      try { requestId = send(); }
       catch (error) {
         const failure = error as Error & { code?: string };
         if ((failure.code === 'BUSY' || failure.code === 'RESOURCE_EXHAUSTED') &&

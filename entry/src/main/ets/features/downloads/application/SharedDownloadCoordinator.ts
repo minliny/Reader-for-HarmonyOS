@@ -1,7 +1,9 @@
+import { BookRequestNotDispatchedError } from '../../../common/BookRequestTypes';
+import { readerForegroundWork, type ReaderForegroundWork } from '../../../common/ReaderForegroundWork';
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import { MangaDownloadActionsGateway } from '../../manga/application/MangaDownloadActionsGateway';
 import { CacheClearOperationIntentStore } from '../../reading/application/ReadingLegacyOperationDrain';
-import { ReadingOfflineGateway } from '../../reading/application/ReadingOfflineGateway';
+import { ReadingOfflineGateway, TextPrefetchSuspended } from '../../reading/application/ReadingOfflineGateway';
 import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
 import {
   readingDownloadsOf,
@@ -9,6 +11,7 @@ import {
   type ReadingDownloadsPort,
   type ReadingEntryPreparationsPort,
 } from '../../../common/reading/ReadingFlowTypes';
+import type { CacheBookStatus } from '../../../common/reading/RemoteReadingContract';
 import { ReadingSessionGateway } from '../../reading/application/ReadingSessionGateway';
 import { diagnosticCodeOf } from '../../../app/LogPrivacy';
 import { errorMessageOf } from '../../../common/ErrorMessage';
@@ -23,7 +26,7 @@ import type {
   RemoteReadingSession,
 } from '../../../common/reading/ReadingFlowTypes';
 import { classifyReaderSource } from '../../../common/ReaderSourceCategory';
-import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
+import { registerLibraryActivationCacheReset } from '../../../common/ReaderLibraryActivationRegistry';
 import { DownloadCore, downloadChapterKey, downloadKey, type DownloadChapterIdentity, type DownloadControl } from './DownloadCore';
 
 export type SharedDownloadAction = ReadingDownloadAction;
@@ -31,7 +34,6 @@ export type SharedDownloadExpectedChapter = ReadingDownloadExpectedChapter;
 export type SharedDownloadTarget = ReadingDownloadTarget;
 export type SharedDownloadAcceptance = ReadingDownloadAcceptance;
 export type SharedDownloadJobStatus = 'queued' | 'downloading' | 'paused' | 'completed' | 'failed' | 'cancelled';
-const TEXT_PREFETCH_RANGE_LIMIT = 64;
 
 export class SharedDownloadAdmissionError extends Error {}
 export class SharedDownloadProjectionRefreshError extends Error {
@@ -61,6 +63,10 @@ export interface SharedDownloadJob {
   revision: number;
 }
 
+class DownloadAdmissionDeferred extends Error {}
+type DeferredRecovery = { book: ShelfBook; withdrawn?: Set<number> };
+type WaitingAdmission = { key: string; withdrawn: Set<number> };
+
 interface Work {
   job: SharedDownloadJob;
   session: RemoteReadingSession;
@@ -72,6 +78,7 @@ interface Work {
   stopped: boolean;
   controlling: boolean;
   activeRange?: [number, number];
+  pausedTextRange?: [number, number];
   cancelActiveRange?: boolean;
   withdraw?: Set<number>;
 }
@@ -83,6 +90,8 @@ export interface SharedDownloadCoordinatorSnapshot {
   error: string;
   changedBook?: ShelfBook;
 }
+
+const TEXT_PREFETCH_RANGE_LIMIT = 64;
 
 // Core owns committed chapters and their queue state. This bounded book
 // scheduler only holds unfinished work for the live runtime.
@@ -99,6 +108,13 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
   private active: number = 0;
   private revision: number = 0;
   private closed: boolean = false;
+  private readonly foreground: ReaderForegroundWork;
+  private readonly stopForegroundObservation: () => void;
+  private readonly unregisterActivationReset: () => void;
+  private readonly deferredRecovery = new Map<string, DeferredRecovery>();
+  private readonly deferredRecoveryFailures = new Set<string>();
+  private readonly waitingAdmissions = new Set<WaitingAdmission>();
+  private recoveringDeferred = false;
   private restoring: boolean = false;
   private error: string = '';
 
@@ -111,6 +127,12 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
   constructor(runtime: ReadingGatewayRuntime, ownsRuntime: () => boolean,
     shelf: (current: () => boolean, background: boolean) => Promise<ShelfBook[]> = async (): Promise<ShelfBook[]> => []) {
     this.runtime = runtime;
+    this.foreground = readerForegroundWork(runtime);
+    this.stopForegroundObservation = this.foreground.observe((): void => {
+      if (this.foreground.isForeground()) this.deferredRecoveryFailures.clear();
+      this.resumeDeferredRecovery();
+      this.drain();
+    });
     this.downloads = readingDownloadsOf(runtime);
     this.preparations = readingEntryPreparationsOf(runtime);
     this.ownsRuntime = ownsRuntime;
@@ -127,21 +149,23 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
         const background = method !== 'cache.chapter.materialization.report' || item?.withdraw === undefined;
         return this.core.requestExact(method, params, options, background);
       });
-    registerLibraryActivationCacheReset((): void => {
+    this.unregisterActivationReset = registerLibraryActivationCacheReset((): void => {
       this.resetLibraryScopedState();
-    });
+    }, runtime);
   }
 
   private resetLibraryScopedState(): void {
     this.offline.retireLiveClears();
-    this.core.resetLibraryCache();
     this.recoveringChapters.clear();
     for (const item of this.work.values()) {
       item.stopped = true;
       item.remaining.length = 0;
     }
     this.work.clear();
+    this.deferredRecovery.clear();
+    this.deferredRecoveryFailures.clear();
     this.restoreEpoch += 1;
+    this.foreground.recheckWaiters();
     this.restoreWork = undefined;
     this.restoring = false;
     this.error = '';
@@ -175,13 +199,18 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
     const current = (): boolean => this.current() && epoch === this.restoreEpoch;
     const candidates = new Map((await this.shelf(current, true)).concat(this.books())
       .map(book => [downloadKey(book.sourceId, book.bookId), book]));
+    for (const [key, entry] of this.deferredRecovery) candidates.set(key, entry.book);
     if (!current()) return;
     this.error = '';
+    this.deferredRecoveryFailures.clear();
     const books = Array.from(candidates.values());
     for (let offset = 0; offset < books.length && current(); offset += 4) {
       await Promise.all(books.slice(offset, offset + 4).map(book => this.restoreBook(book, current)));
     }
-    if (current()) this.publish();
+    if (current()) {
+      this.publish();
+      this.drain();
+    }
   }
 
   restore(): Promise<void> {
@@ -211,11 +240,43 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
     if (this.work.get(key)?.busy !== undefined) return;
     try {
       await this.serial(key, async (): Promise<void> => {
-        if (current() && this.work.get(key)?.busy === undefined) await this.recover(book, current);
+        const item = this.work.get(key);
+        const deferred = this.deferredRecovery.get(key);
+        if (!current() || item?.busy !== undefined) return;
+        if (item?.pausedTextRange !== undefined) {
+          if (deferred?.withdrawn !== undefined) await this.recoverWithdrawal(item, deferred.withdrawn);
+          else this.deferredRecovery.delete(key);
+          return;
+        }
+        if (await this.recover(book, current, true, deferred?.withdrawn, true)) {
+          if (item !== undefined) item.pausedTextRange = undefined;
+          this.deferredRecovery.delete(key);
+        } else if (current()) this.deferredRecovery.set(key, deferred ?? { book });
       });
+      this.resumeDeferredRecovery();
     } catch (error) {
-      if (current()) this.error = readingOfflineFailureHint(error as Error) || '部分下载的原操作尚未确认';
+      if (current()) {
+        if (this.deferredRecovery.has(key)) this.deferredRecoveryFailures.add(key);
+        this.error = readingOfflineFailureHint(error as Error) || '部分下载的原操作尚未确认';
+      }
     }
+  }
+
+  private resumeDeferredRecovery(): void {
+    if (!this.current() || !this.foreground.isForeground() || this.recoveringDeferred || this.deferredRecovery.size === 0) return;
+    const batch = Array.from(this.deferredRecovery.entries())
+      .filter(([key]) => !this.deferredRecoveryFailures.has(key) && this.work.get(key)?.busy === undefined)
+      .slice(0, 4);
+    if (batch.length === 0) return;
+    this.recoveringDeferred = true;
+    const epoch = this.restoreEpoch;
+    const current = (): boolean => this.current() && epoch === this.restoreEpoch;
+    void Promise.all(batch.map(([, entry]) => this.restoreBook(entry.book, current))).finally((): void => {
+      this.recoveringDeferred = false;
+      if (current()) this.publish();
+      this.resumeDeferredRecovery();
+      this.drain();
+    });
   }
 
   /**
@@ -274,8 +335,8 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
   }
 
   private async recover(book: ShelfBook, current: () => boolean, background: boolean = true,
-    withdrawn?: Set<number>): Promise<void> {
-    await this.core.recoverTextPrefetch(book, async (data, legacySingle): Promise<void> => {
+    withdrawn?: Set<number>, replayPending: boolean = withdrawn === undefined): Promise<boolean> {
+    return this.core.recoverTextPrefetch(book, async (data, legacySingle): Promise<void> => {
       if (!current()) throw new Error('下载运行环境已关闭');
       const range = data['chapterRange'];
       if (!Array.isArray(range) || range.length !== 2 || typeof range[0] !== 'number' || typeof range[1] !== 'number' ||
@@ -304,7 +365,38 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
           if (this.recoveringChapters.get(key) === chapter) this.recoveringChapters.delete(key);
         }
       }
-    }, background, withdrawn === undefined);
+    }, background, replayPending, current);
+  }
+
+  private async recoverForAdmission(book: ShelfBook, current: () => boolean, background: boolean = true): Promise<void> {
+    const key = downloadKey(book.sourceId, book.bookId);
+    const deferred = this.deferredRecovery.get(key);
+    if (!await this.recover(book, current, background, deferred?.withdrawn, true)) throw new DownloadAdmissionDeferred();
+    this.deferredRecovery.delete(key);
+    const item = this.work.get(key);
+    if (item !== undefined && deferred?.withdrawn !== undefined) item.pausedTextRange = undefined;
+  }
+
+  private async withForegroundAdmission<T>(key: string, operation: (withdrawn: Set<number>) => Promise<T>): Promise<T> {
+    const epoch = this.restoreEpoch;
+    const current = (): boolean => this.current() && epoch === this.restoreEpoch;
+    const admission: WaitingAdmission = { key, withdrawn: new Set<number>() };
+    const attempt = (): Promise<T> => {
+      if (!current()) throw new Error('下载运行环境已关闭');
+      // Register inside the book lane so only later controls can narrow this selection.
+      this.waitingAdmissions.add(admission);
+      return operation(admission.withdrawn);
+    };
+    try {
+      while (current()) {
+        try { return await this.serial(key, attempt); }
+        catch (error) {
+          if (!(error instanceof DownloadAdmissionDeferred)) throw error;
+          if (!await this.foreground.waitForForeground(current)) break;
+        }
+      }
+      throw new Error('下载运行环境已关闭');
+    } finally { this.waitingAdmissions.delete(admission); }
   }
 
   async submit(session: RemoteReadingSession, indexes?: number[]): Promise<SharedDownloadAcceptance> {
@@ -313,24 +405,25 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
       kind: session.book.kind, contentKind: session.contentKind, addedAt: Date.now() };
     await this.downloads.waitForDownloadStorageIdle();
     const key = downloadKey(book.sourceId, book.bookId);
-    return this.serial(key, (): Promise<SharedDownloadAcceptance> => this.admit(book, session, indexes));
+    return this.withForegroundAdmission(key, withdrawn => this.admit(book, session, indexes, withdrawn));
   }
 
   async submitBook(book: ShelfBook, indexes?: number[], expectedChapters?: SharedDownloadExpectedChapter[]): Promise<SharedDownloadAcceptance> {
     this.assertBook(book);
     await this.downloads.waitForDownloadStorageIdle();
-    return this.serial(downloadKey(book.sourceId, book.bookId), async (): Promise<SharedDownloadAcceptance> => {
+    return this.withForegroundAdmission(downloadKey(book.sourceId, book.bookId), async (withdrawn): Promise<SharedDownloadAcceptance> => {
       const session = await this.resolve(book);
       this.verifyChapters(session, indexes, expectedChapters);
-      return this.admit(book, session, indexes);
+      return this.admit(book, session, indexes, withdrawn);
     });
   }
 
-  private async admit(book: ShelfBook, session: RemoteReadingSession, indexes?: number[]): Promise<SharedDownloadAcceptance> {
+  private async admit(book: ShelfBook, session: RemoteReadingSession, indexes?: number[],
+    withdrawn?: Set<number>): Promise<SharedDownloadAcceptance> {
     this.assertCurrent();
     this.assertBook(book);
     const key = downloadKey(book.sourceId, book.bookId);
-    const selected = this.selected(session, indexes);
+    const selected = this.selected(session, indexes).filter(index => !withdrawn?.has(index));
     if (selected.length === 0) throw new SharedDownloadAdmissionError('没有可下载的章节');
     let item = this.work.get(key);
     const running = item !== undefined && (item.busy !== undefined || item.job.status === 'queued');
@@ -344,7 +437,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
     } else {
       const epoch = this.restoreEpoch;
       const current = (): boolean => this.current() && epoch === this.restoreEpoch;
-      if (session.contentKind !== 'manga') await this.recover(book, current);
+      if (session.contentKind !== 'manga') await this.recoverForAdmission(book, current);
       const status = await this.core.status(book, current);
       const selectedSet = new Set(selected);
       let completed: Set<number>;
@@ -357,12 +450,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
           (row.cachedBytes ?? 0) > 0 && selectedSet.has(row.index)).map(row => row.index));
       }
       const retained = this.merge(item?.job.retainedIndexes ?? [], selected);
-      const jobBook: ShelfBook = { ...book, contentKind: session.contentKind ?? book.contentKind };
-      const job: SharedDownloadJob = { key, sourceId: book.sourceId, bookId: book.bookId, book: jobBook,
-        status: 'queued', requestedIndexes: selected, retainedIndexes: retained, pausedIndexes: [],
-        completedChapters: completed.size, processedChapters: completed.size, totalChapters: selected.length, error: '', revision: 0 };
-      item = { job, session, remaining: selected.filter(index => !completed.has(index)), completed,
-        processed: new Set(completed), failed: new Map(), stopped: false, controlling: false };
+      item = this.createWork(book, session, selected, completed, retained);
       for (const chapter of status.chapters) {
         if (selectedSet.has(chapter.index) && chapter.state === 'paused')
           await this.core.control(book, chapter.index, 'resume', true);
@@ -375,18 +463,41 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
     return { key, accepted: true, alreadyRunning: running, requestedChapters: selected.length };
   }
 
+  private createWork(book: ShelfBook, session: RemoteReadingSession, selected: number[], completed: Set<number>,
+    retained: number[]): Work {
+    const key = downloadKey(book.sourceId, book.bookId);
+    const jobBook: ShelfBook = { ...book, contentKind: session.contentKind ?? book.contentKind };
+    const job: SharedDownloadJob = { key, sourceId: book.sourceId, bookId: book.bookId, book: jobBook,
+      status: 'queued', requestedIndexes: selected, retainedIndexes: retained, pausedIndexes: [],
+      completedChapters: completed.size, processedChapters: completed.size, totalChapters: selected.length, error: '', revision: 0 };
+    return { job, session, remaining: selected.filter(index => !completed.has(index)), completed,
+      processed: new Set(completed), failed: new Map(), stopped: false, controlling: false };
+  }
+
   async operate(action: SharedDownloadAction, target: SharedDownloadTarget): Promise<SharedDownloadAcceptance | undefined> {
     if (action === 'download') return this.submitBook(target.book, target.chapterIndexes, target.expectedChapters);
     const book = target.book;
     this.assertBook(book);
     await this.downloads.waitForDownloadStorageIdle();
     const key = downloadKey(book.sourceId, book.bookId);
-    return this.serial(key, async (): Promise<SharedDownloadAcceptance | undefined> => {
-      const item = this.work.get(key);
+    const operation = async (withdrawn?: Set<number>): Promise<SharedDownloadAcceptance | undefined> => {
+      let item = this.work.get(key);
       // Every control is qualified against the presently published chapter URLs.
       const session = await this.resolve(book, action !== 'resume' && item !== undefined);
       this.verifyChapters(session, target.chapterIndexes, target.expectedChapters);
-      if (item === undefined && session.contentKind !== 'manga') await this.recover(book, (): boolean => this.current(), false);
+      const current = (): boolean => this.current();
+      let coldPendingReceipt = false;
+      if (item === undefined && session.contentKind !== 'manga') {
+        if (action === 'resume') await this.recoverForAdmission(book, current, false);
+        else {
+          const withdrawn = this.deferredRecovery.get(key)?.withdrawn ?? new Set<number>();
+          coldPendingReceipt = !await this.recover(book, current, false, withdrawn);
+          if (!coldPendingReceipt) {
+            this.deferredRecovery.delete(key);
+            this.deferredRecoveryFailures.delete(key);
+          }
+        }
+      }
       let destination: number[] | undefined = target.chapterIndexes;
       if (action === 'resume') {
         if (item === undefined) {
@@ -412,7 +523,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
           if (destination.length === 0) throw new SharedDownloadAdmissionError('没有可继续的下载任务');
         }
       }
-      const selected = this.selected(session, destination);
+      const selected = this.selected(session, destination).filter(index => !withdrawn?.has(index));
       if (action !== 'delete' && selected.length === 0) throw new SharedDownloadAdmissionError('没有可操作的章节');
       const selectedSet = new Set(selected);
       const expectedManga = action === 'delete' && session.contentKind === 'manga' ? target.expectedChapters : undefined;
@@ -430,14 +541,45 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
         }
       }
       try {
-        if (withdrawing) await this.controlSelected(book, session, selectedSet, queueAction, expectedManga, item);
-        if (item?.busy !== undefined) await item.busy;
+        if (withdrawing) {
+          await this.controlSelected(book, session, selectedSet, queueAction, expectedManga, item);
+          if (session.contentKind === 'manga') {
+            this.foreground.recheckWaiters();
+            this.runtime.bookAcquisitions?.().visibilityChanged?.();
+          }
+        }
+        // An unrelated manga chapter can be paused between pages until foreground.
+        // Its lease is independent of controls for the other chapters of this book.
+        if (item?.busy !== undefined && (session.contentKind !== 'manga' || withdrawing)) await item.busy;
         this.assertCurrent();
-        await this.controlSelected(book, session, selectedSet, queueAction, expectedManga);
-        if (withdrawing && session.contentKind !== 'manga') await this.recover(book, (): boolean => this.current(), false, selectedSet);
+        if (action === 'resume' && item !== undefined && session.contentKind !== 'manga' &&
+          (item.pausedTextRange === undefined || this.deferredRecovery.has(key)))
+          await this.recoverForAdmission(book, (): boolean => this.current(), false);
+        const pending = coldPendingReceipt && action === 'delete' && target.chapterIndexes !== undefined
+          ? await this.core.pendingTextPrefetchChapters(book, current) : [];
+        const status = await this.controlSelected(book, session, selectedSet, queueAction, expectedManga);
+        if (pending.some(chapter => selectedSet.has(chapter.chapterIndex))) {
+          // Deleting a task row invalidates replay of the original Core range.
+          // Retain only the still-active, matching rows before the clear settles it.
+          const indexes = new Set(pending.map(chapter => chapter.chapterIndex));
+          const urls = new Map(session.entries.map(row => [row.index, row.url]));
+          const retained = status.chapters.filter(row => indexes.has(row.index) && !selectedSet.has(row.index) &&
+            (row.state === 'queued' || row.state === 'inProgress') && urls.get(row.index) === row.url).map(row => row.index);
+          if (retained.length > 0) {
+            item = this.createWork(book, session, this.merge([], retained), new Set<number>(), retained);
+            item.controlling = true;
+            item.pausedTextRange = [pending[0].chapterIndex, pending[pending.length - 1].chapterIndex + 1];
+            this.work.set(key, item);
+          }
+        }
+        const settlesWithdrawal = item !== undefined && session.contentKind !== 'manga' && action !== 'resume' &&
+          (withdrawing || this.intersectsRange(item.pausedTextRange, selectedSet));
+        const settleControl = async (): Promise<void> => {
+          if (settlesWithdrawal && item !== undefined) await this.recoverWithdrawal(item, selectedSet);
+          else if (coldPendingReceipt) await this.recoverWithdrawnReceipt(book, key, selectedSet);
+        };
         if (action === 'resume') {
           if (item !== undefined) {
-            if (session.contentKind !== 'manga') await this.recover(book, (): boolean => this.current(), false);
             item.remaining = this.merge(item.remaining, selected.filter(index => !item.completed.has(index)));
             for (const index of selected) {
               if (!item.completed.has(index)) item.processed.delete(index);
@@ -477,12 +619,10 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
           if (item.failed.size > 0 && item.job.status === 'failed') {
             item.job.error = item.failed.values().next().value ?? '下载未完成，请重试';
           }
-          if (action !== 'delete') this.publish(item);
         }
         if (action === 'delete') {
           const cleared: number[] = [];
           try {
-            const current = (): boolean => this.current();
             if (session.contentKind === 'manga') {
               const result = await this.manga.deleteSelectedDownloads(session,
                 target.chapterIndexes === undefined ? undefined : selected, target.expectedChapters, current);
@@ -523,9 +663,13 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
                 /* Best-effort legacy protection release for already-deleted chapter prefix. */
               });
             }
+            await settleControl().catch((): void => {
+              /* Preserve the delete error. Deferred recovery retains the withdrawn receipt. */
+            });
             if (item !== undefined) this.publish(item);
             throw error;
           }
+          await settleControl();
           if (item !== undefined) {
             if (target.chapterIndexes === undefined ||
               (item.remaining.length === 0 && item.job.pausedIndexes.length === 0 &&
@@ -536,6 +680,9 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
               this.publish(item);
             }
           }
+        } else {
+          await settleControl();
+          if (item !== undefined) this.publish(item);
         }
         return undefined;
       } finally {
@@ -544,13 +691,49 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
           item.withdraw = undefined;
           item.cancelActiveRange = undefined;
         }
+        this.resumeDeferredRecovery();
         this.drain();
       }
-    });
+    };
+    return action === 'resume' ? this.withForegroundAdmission(key, operation) : this.serial(key, operation);
+  }
+
+  private async recoverWithdrawal(item: Work, selected: Set<number>): Promise<void> {
+    const { book, key } = item.job;
+    const range = item.pausedTextRange;
+    if (range === undefined || item.remaining.some(index => index >= range[0] && index < range[1])) {
+      await this.recoverWithdrawnReceipt(book, key, selected, item);
+      return;
+    }
+    const withdrawn = new Set<number>();
+    for (let index = range[0]; index < range[1]; index++) withdrawn.add(index);
+    item.pausedTextRange = undefined;
+    await this.recoverWithdrawnReceipt(book, key, withdrawn);
+  }
+
+  private async recoverWithdrawnReceipt(book: ShelfBook, key: string, selected: Set<number>, retained?: Work): Promise<void> {
+    const withdrawn = new Set(this.deferredRecovery.get(key)?.withdrawn);
+    for (const chapter of selected) withdrawn.add(chapter);
+    this.deferredRecovery.set(key, { book, withdrawn });
+    try {
+      // A retained range replays through runTextRange so progress stays with its job.
+      // Only an exact pending receipt may keep that range across a partial withdrawal.
+      const settled = await this.recover(book, (): boolean => this.current(), false, withdrawn,
+        retained === undefined && this.foreground.isForeground());
+      if (settled && retained !== undefined) retained.pausedTextRange = undefined;
+      if (settled || retained !== undefined) {
+        this.deferredRecovery.delete(key);
+        this.deferredRecoveryFailures.delete(key);
+      }
+    } catch (error) {
+      // Keep the receipt eligible for the next reconciliation without retrying from this control's finally block.
+      this.deferredRecoveryFailures.add(key);
+      throw error;
+    }
   }
 
   private async controlSelected(book: ShelfBook, session: RemoteReadingSession,
-    selected: Set<number>, action: DownloadControl, expected?: SharedDownloadExpectedChapter[], active?: Work): Promise<void> {
+    selected: Set<number>, action: DownloadControl, expected?: SharedDownloadExpectedChapter[], active?: Work): Promise<CacheBookStatus> {
     const status = await this.core.status(book, (): boolean => this.current(), false);
     if (expected !== undefined) {
       const byIndex = new Map(status.chapters.map(row => [row.index, row]));
@@ -576,6 +759,12 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
           row.state === 'missing' || row.state === 'cached') active.cancelActiveRange = true;
       }
     }
+    const key = downloadKey(book.sourceId, book.bookId);
+    const withdraw = (index: number): void => {
+      for (const admission of this.waitingAdmissions) {
+        if (admission.key === key) admission.withdrawn.add(index);
+      }
+    };
     for (const chapter of status.chapters) {
       const eligible = action === 'resume'
         ? chapter.state === 'paused'
@@ -585,21 +774,32 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
       if (!selected.has(chapter.index) || !eligible) continue;
       if (catalog.get(chapter.index) !== chapter.url) throw new SharedDownloadAdmissionError('目录已变化，请重新选择章节');
       await this.core.control(book, chapter.index, action);
+      // A later failure in this batch cannot undo an acknowledged chapter control.
+      if (action !== 'resume') withdraw(chapter.index);
     }
+    if (action !== 'resume') selected.forEach(withdraw);
+    return status;
   }
 
   async close(): Promise<void> {
     this.closed = true;
+    this.deferredRecovery.clear();
+    this.deferredRecoveryFailures.clear();
+    this.foreground.recheckWaiters();
+    this.stopForegroundObservation();
+    this.unregisterActivationReset();
+    this.core.dispose();
     this.listeners.clear();
     await Promise.allSettled(Array.from(this.mutations.values()).concat(Array.from(this.work.values())
       .map(item => item.busy ?? Promise.resolve())));
   }
 
   private drain(): void {
-    if (!this.current()) return;
+    if (!this.current() || !this.foreground.isForeground()) return;
     for (const item of this.work.values()) {
       if (this.active >= 2) break;
-      if (item.busy !== undefined || item.controlling || item.stopped || item.job.status !== 'queued') continue;
+      if (item.busy !== undefined || item.controlling || item.stopped || item.job.status !== 'queued' ||
+        this.deferredRecovery.has(item.job.key)) continue;
       this.active += 1;
       item.job.status = 'downloading';
       this.publish(item);
@@ -610,6 +810,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
       item.busy = this.run(item, current).finally((): void => {
         item.busy = undefined;
         this.active -= 1;
+        this.resumeDeferredRecovery();
         this.drain();
       });
     }
@@ -620,7 +821,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
     const onBookChanged = (): void => { bookChanged = true; };
     try {
       const session = item.session;
-      while (item.remaining.length > 0 && current() && !item.controlling) {
+      while (item.remaining.length > 0 && current() && !item.controlling && this.foreground.isForeground()) {
         const index = item.remaining[0];
         if (session.contentKind !== 'manga') {
           await this.runTextRange(item, current, onBookChanged);
@@ -643,7 +844,9 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
           if (!verified.chapters.some(chapter => chapter.index === index && chapter.saved))
             throw new Error('章节尚未完整保存，请继续下载');
         }
-        item.remaining.shift();
+        // A concurrent resume of another manga chapter may have reordered the list.
+        const position = item.remaining.indexOf(index);
+        if (position >= 0) item.remaining.splice(position, 1);
         item.activeRange = undefined;
         item.completed.add(index);
         item.processed.add(index);
@@ -655,9 +858,13 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
       item.job.error = item.job.status === 'failed' ? item.failed.values().next().value ?? '下载未完成，请重试' : '';
     } catch (error) {
       const withdrawn = item.withdraw !== undefined && this.intersectsActiveRange(item, item.withdraw);
-      item.stopped = !withdrawn;
-      item.job.status = withdrawn ? 'queued' : 'failed';
-      item.job.error = withdrawn ? '' : readingOfflineFailureHint(error as Error) || '下载未完成，请重试';
+      const suspended = current() && (error instanceof TextPrefetchSuspended ||
+        (item.session.contentKind === 'manga' && error instanceof BookRequestNotDispatchedError && !this.foreground.isForeground()));
+      if ((suspended || withdrawn) && item.session.contentKind !== 'manga') item.pausedTextRange = item.activeRange;
+      if (suspended) bookChanged = false;
+      item.stopped = !withdrawn && !suspended;
+      item.job.status = item.stopped ? 'failed' : 'queued';
+      item.job.error = item.stopped ? readingOfflineFailureHint(error as Error) || '下载未完成，请重试' : '';
     } finally {
       item.activeRange = undefined;
     }
@@ -668,21 +875,27 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
   }
 
   private async runTextRange(item: Work, current: () => boolean, onBookChanged: () => void): Promise<void> {
-    const start = item.remaining[0];
-    let count = 1;
-    while (count < TEXT_PREFETCH_RANGE_LIMIT && item.remaining[count] === start + count) count += 1;
-    const end = start + count;
+    const start = item.pausedTextRange?.[0] ?? item.remaining[0];
+    let end = item.pausedTextRange?.[1] ?? start + 1;
+    if (item.pausedTextRange === undefined) {
+      while (end - start < TEXT_PREFETCH_RANGE_LIMIT && item.remaining[end - start] === end) end++;
+    }
     item.activeRange = [start, end];
-    const wantsChapter = (index: number): boolean => item.withdraw?.has(index) !== true;
+    const selected = new Set(item.remaining);
+    const wantsChapter = (index: number): boolean => selected.has(index) && item.withdraw?.has(index) !== true;
+    let suspended = !this.foreground.isForeground();
+    const stop = this.foreground.observe((): void => { if (!this.foreground.isForeground()) suspended = true; });
     const result = await this.offline.prefetchTextRange(item.session, start, end, {
-      isCurrent: current, keepRange: (): boolean => item.cancelActiveRange !== true, wantsChapter, onBookChanged,
+      isCurrent: current, keepRange: (): boolean => item.cancelActiveRange !== true, suspendWire: (): boolean => suspended,
+      resumingPausedRange: item.pausedTextRange !== undefined, wantsChapter, onBookChanged,
       onProgress: (indexes: number[]): void => {
         const size = item.processed.size;
         for (const index of indexes) item.processed.add(index);
         if (item.processed.size !== size) this.publish(item);
       },
-    });
+    }).finally(stop);
     await this.core.finishTextPrefetch(item.job.book, false);
+    item.pausedTextRange = undefined;
     if (!current()) return;
     const unresolved = new Set<number>();
     for (let index = start; index < end; index += 1) {
@@ -698,7 +911,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
       }
     }
     // Already cached bodies can gain new Host completion without a Core body event.
-    if (result.completed.size > 0 || result.failures.size > 0) onBookChanged();
+    if (result.completed.size > 0 || result.failures.size > 0 || unresolved.size > 0) onBookChanged();
     item.remaining = item.remaining.filter(index => index < start || index >= end || !wantsChapter(index));
     for (let index = start; index < end; index += 1) {
       if (!wantsChapter(index)) continue;
@@ -709,7 +922,10 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
   }
 
   private intersectsActiveRange(item: Work, indexes: Set<number>): boolean {
-    const range = item.activeRange;
+    return this.intersectsRange(item.activeRange, indexes);
+  }
+
+  private intersectsRange(range: [number, number] | undefined, indexes: Set<number>): boolean {
     if (range === undefined) return false;
     for (const index of indexes) if (index >= range[0] && index < range[1]) return true;
     return false;

@@ -6,7 +6,7 @@ import {
 } from './ReadingLegacyOperationDrain';
 import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
-import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
+import { registerLibraryActivationCacheReset } from '../../../common/ReaderLibraryActivationRegistry';
 import { projectPersistedReceipt, type PersistedReceiptProjection } from '../../../app/ReaderPersistedReceiptProjection';
 import type { CommitReadbackPhase } from '../../../app/ReaderOperationFacts';
 import type { LocalReadingPositionBookmarkInput, LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
@@ -156,7 +156,7 @@ export class ReaderDirectoryHost {
       this.generation += 1;
       this.readGeneration += 1;
       pendingRead?.resolve();
-    }, dependencies.activationScope);
+    }, dependencies.activationScope ?? this);
   }
 
   static currentForRuntime(runtime: ReadingGatewayRuntime): ReaderDirectoryHost | undefined {

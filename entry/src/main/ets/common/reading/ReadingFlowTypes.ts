@@ -296,7 +296,7 @@ export interface ReadingImageResourcesPort {
     allowNetwork: boolean, current: () => boolean): Promise<Uint8Array | undefined>;
   prefetchReadingImage(identity: ReadingGatewayImageCacheIdentity, isCurrent?: () => boolean,
     expectedSourceVersion?: string, allowNetwork?: boolean,
-    priority?: 'foreground' | 'chapter' | 'background' | 'download'): Promise<void>;
+    priority?: 'foreground' | 'chapter' | 'background' | 'download', canDispatch?: () => boolean): Promise<void>;
   beginMangaDisplaySession(scope: MangaDisplaySessionScope, isCurrent: () => boolean): number;
   endMangaDisplaySession(sessionId: number): void;
   tryAcquireMangaPreparedImage(sessionId: number, scope: MangaDisplaySessionScope, resourceRef: string,

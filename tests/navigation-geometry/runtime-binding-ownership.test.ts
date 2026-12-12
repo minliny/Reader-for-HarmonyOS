@@ -1668,3 +1668,121 @@ test('disposing a system-file queue does not migrate navigation from a stale Abi
     await owner.close();
   }
 });
+
+test('directory state resets only for the currently installed library runtime and is cleared on retirement', async () => {
+  const { readerDirectoryBookState } = await import('../../entry/src/main/ets/features/reading/application/ReaderDirectoryNavigation.ts');
+  const { flushRegisteredLibraryCaches } = await import('../../entry/src/main/ets/app/ReaderLibraryActivationRegistry.ts');
+  const owner = await installFreshOwner('directory-library-scope');
+  const key = 'scoped-directory-test';
+  try {
+    readerDirectoryBookState(key, true);
+    flushRegisteredLibraryCaches(undefined, {});
+    assert.ok(readerDirectoryBookState(key));
+    flushRegisteredLibraryCaches(undefined, owner);
+    assert.equal(readerDirectoryBookState(key), undefined);
+    readerDirectoryBookState(key, true);
+  } finally { await owner.close(); }
+  assert.equal(readerDirectoryBookState(key), undefined);
+});
+
+test('a predecessor cannot read or repopulate the successor directory viewport while draining', async () => {
+  const { readerDirectoryBookState, readerDirectorySaveViewportAnchor, readerDirectoryViewportAnchor,
+    readerDirectoryToggleCollapsed, openReaderDirectoryNavigation } =
+    await import('../../entry/src/main/ets/features/reading/application/ReaderDirectoryNavigation.ts');
+  const predecessor = await installFreshOwner('directory-predecessor');
+  const key = 'same-directory-in-successor';
+  const retiringWork = Promise.withResolvers<void>();
+  void predecessor.trackLibraryOperation(retiringWork.promise);
+  readerDirectoryBookState(key, true)?.ids.add('old-fold');
+  const oldAnchor = { bookId: key, navigationRevision: 'v1', viewId: 'view', nodeId: 'old-row', visibleIndex: 12, rowFraction: 0.5 };
+  const oldSurfaceCurrent = () => predecessor.admitsDirectoryState();
+  readerDirectorySaveViewportAnchor(oldAnchor, oldSurfaceCurrent);
+  assert.deepEqual(readerDirectoryViewportAnchor(key, oldSurfaceCurrent), oldAnchor);
+  const retired = predecessor.close();
+  const successor = await installFreshOwner('directory-successor');
+  try {
+    assert.notEqual(successor, predecessor);
+    assert.equal(readerDirectoryBookState(key), undefined);
+    assert.equal(readerDirectoryViewportAnchor(key), undefined);
+    readerDirectoryBookState(key, true)?.ids.add('new-fold');
+    const newAnchor = { ...oldAnchor, nodeId: 'new-row', visibleIndex: 7 };
+    const newSurfaceCurrent = () => successor.admitsDirectoryState();
+    readerDirectorySaveViewportAnchor(newAnchor, newSurfaceCurrent);
+    readerDirectorySaveViewportAnchor(oldAnchor, oldSurfaceCurrent);
+    assert.deepEqual(readerDirectoryToggleCollapsed(key, 'v0', 'late-fold', oldSurfaceCurrent), []);
+    assert.equal(readerDirectoryViewportAnchor(key, oldSurfaceCurrent), undefined);
+    assert.equal(await openReaderDirectoryNavigation({ open: async () => { throw new Error('retired read dispatched'); } } as never,
+      { bookId: key, locateCurrent: true }, oldSurfaceCurrent), undefined);
+    assert.equal(await installFreshOwner('directory-remount'), successor);
+    retiringWork.resolve();
+    await retired;
+    readerDirectorySaveViewportAnchor(oldAnchor, oldSurfaceCurrent);
+    assert.deepEqual(Array.from(readerDirectoryBookState(key)?.ids ?? []), ['new-fold']);
+    assert.deepEqual(readerDirectoryViewportAnchor(key), newAnchor);
+  } finally {
+    retiringWork.resolve();
+    await retired;
+    await successor.close();
+  }
+});
+
+test('overlapping Ability leases share one visibility gate and one auto-backup owner', { timeout: 5000 }, async () => {
+  const { readerForegroundWork } = await import('../../entry/src/main/ets/common/ReaderForegroundWork.ts');
+  const first = {}, second = {}, unknown = {};
+  const install = (tag: string, lease: object) => ReaderRuntimeOwner.install(fakeContext(tag), false,
+    undefined, undefined, undefined, undefined, lease);
+  const owner = install('foreground-first', first);
+  const work = readerForegroundWork(owner);
+  const background = Promise.withResolvers<void>();
+  const backupDone = Promise.withResolvers<void>();
+  const cancelled: number[] = [];
+  const triggers: string[] = [];
+  let requests = 0;
+  owner.configureAutoBackup({
+    request() { return ++requests; },
+    cancel(id) { cancelled.push(id); },
+  }, error => { throw error; }, async trigger => {
+    triggers.push(trigger);
+    if (trigger === 'foreground') return 'skipped';
+    background.resolve();
+    await backupDone.promise;
+    return 'exported';
+  });
+  const visibility: boolean[] = [];
+  const unsubscribe = work.observe(() => visibility.push(work.isForeground()));
+  try {
+    assert.equal(work.isForeground(), false);
+    assert.equal(owner.setAbilityForeground(first, true), true);
+    assert.equal(install('foreground-second', second), owner);
+    assert.equal(owner.setAbilityForeground(second, true), false);
+    assert.equal(owner.setAbilityForeground(first, false), false);
+    await owner.release(first);
+    await owner.release(unknown);
+    assert.equal(work.isForeground(), true);
+    assert.equal(owner.readingEntryPreparations().isMangaPreparationForeground(), true);
+    assert.equal(await work.waitForForeground(() => true), true);
+    assert.equal(requests, 0);
+    assert.deepEqual(visibility, [true]);
+
+    assert.equal(owner.setAbilityForeground(second, false), true);
+    await background.promise;
+    assert.equal(work.isForeground(), false);
+    assert.equal(owner.readingEntryPreparations().isMangaPreparationForeground(), false);
+    assert.equal(requests, 1);
+    assert.deepEqual(triggers, ['foreground', 'background']);
+    let resumed = false;
+    const waiting = work.waitForForeground(() => true).then(value => { resumed = value; });
+    await Promise.resolve();
+    assert.equal(resumed, false);
+    assert.equal(owner.setAbilityForeground(second, true), true);
+    await waiting;
+    assert.equal(resumed, true);
+    assert.deepEqual(cancelled, [1]);
+    assert.deepEqual(visibility, [true, false, true]);
+  } finally {
+    backupDone.resolve();
+    unsubscribe();
+    await owner.release(second);
+    await owner.close();
+  }
+});

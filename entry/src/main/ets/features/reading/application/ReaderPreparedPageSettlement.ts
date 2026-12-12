@@ -1,4 +1,4 @@
-import { BookRequestNotDispatchedError } from '../../../app/BookRequestScheduler';
+import { BookRequestNotDispatchedError } from '../../../common/BookRequestTypes';
 import type { LocalReadingProgress, LocalReadingProgressState } from '../../../common/reading/LocalReadingFlowTypes';
 import { observeReaderProgressOperation, reconcileStoredProgressMatch } from './ReaderControlSelectionTransaction.ts';
 
