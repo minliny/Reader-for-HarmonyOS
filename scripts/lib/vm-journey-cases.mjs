@@ -135,6 +135,29 @@ async function reveal(ui, selector, scroll, name, direction = 'up', swipeOptions
   }
 }
 
+const sourceCheckReport = id('reader-source-v9-check-sheet');
+const sourceCheckAction = label => ({
+  ...action(label), id: 'reader-source-v9-check-run', within: sourceCheckReport,
+});
+
+export async function checkPublicSourceReport(ui, description, sourceName) {
+  const start = sourceCheckAction('开始检测');
+  const repeat = sourceCheckAction('重新检测');
+  const reportLayout = { route: 'source', modalOpen: true, requiredRules: ['R9', 'R10'], screenCapture: true };
+  await ui.tap(description, start, {
+    ...reportLayout,
+    all: [sourceCheckReport, { ...text(sourceName), within: sourceCheckReport },
+      { ...text(/PUBLIC_FIXTURE_NETWORK_DISABLED$/u), within: sourceCheckReport },
+      { ...text('fail · network'), within: sourceCheckReport }],
+    none: [start],
+  });
+  const dialogScroll = { type: 'Scroll', within: id(/^reader-layout-overlay:dialog-host:\d+$/u) };
+  await reveal(ui, repeat, dialogScroll, '检测报告操作区', 'up', { avoid: { type: 'List', within: sourceCheckReport } });
+  await ui.wait('核对检测报告的重新检测操作可用', {
+    ...reportLayout, all: [sourceCheckReport, repeat], none: [start],
+  });
+}
+
 async function revealShelfItem(ui, selector, name = '书架列表') {
   if (!ui.has(selector)) await reveal(ui, selector, shelfViewport, name, 'up');
   if (!ui.has(selector)) await reveal(ui, selector, shelfViewport, name, 'down');
@@ -1182,11 +1205,8 @@ export const journeys = {
     await ui.tap('打开新导入书源的检测', check, {
       route: 'source', all: [text('书源检测报告'), text(importedSource)], requiredRules: ['R9', 'R10'],
     });
-    const checkStart = { id: 'reader-source-v9-check-run', enabled: 'true' };
-    if (ui.has(checkStart)) {
-      await ui.tap('仅检测受控公开样本并核对状态', checkStart, {
-        route: 'source', all: [action('重新检测')], none: [action('开始检测')], screenCapture: true,
-      });
+    if (ui.has({ ...enabled('reader-source-v9-check-run'), within: sourceCheckReport })) {
+      await checkPublicSourceReport(ui, '仅检测受控公开样本并核对状态', importedSource);
     } else {
       ui.defer('触发新源的可用性检测', '当前检测面板未暴露启用的开始检测按钮');
     }
@@ -1246,19 +1266,16 @@ export const journeys = {
     const batchCheck = { ...enabled('reader-source-batch-check'), within: footer };
     const actionScroll = { type: 'Scroll', within: [footer, { type: 'Row', nearestContaining: deleteSelected }] };
     await reveal(ui, batchCheck, actionScroll, '批量任务工具', 'left');
-    const report = id('reader-source-v9-check-sheet');
-    const reportName = { ...text(importedSource), within: report };
-    const runBatchCheck = { ...checkStart, within: report };
-    const repeatBatchCheck = { ...action('重新检测'), within: report };
+    const reportName = { ...text(importedSource), within: sourceCheckReport };
     await ui.tap('打开批量检查任务，核对检测对象为独立样本', batchCheck, {
-      route: 'source', all: [report, reportName, runBatchCheck], none: [repeatBatchCheck], requiredRules: ['R9', 'R10'],
+      route: 'source', all: [sourceCheckReport, reportName, sourceCheckAction('开始检测')],
+      none: [sourceCheckAction('重新检测')],
+      requiredRules: ['R9', 'R10'],
     });
-    await ui.tap('运行所选公开样本的批量检查并核对回执', runBatchCheck, {
-      route: 'source', all: [report, reportName, repeatBatchCheck], screenCapture: true,
-    });
+    await checkPublicSourceReport(ui, '运行所选公开样本的批量检查并核对回执', importedSource);
     await ui.key('关闭批量检查并核对原选择仍保留', 'Back', {
       ...batchBudget, all: [...batchBudget.all, selectedItem, deleteSelected, oneSelectedCount],
-      none: [...batchBudget.none, report],
+      none: [...batchBudget.none, sourceCheckReport],
     });
     const confirmDeleteSource = { ...action('删除'), excludingId: 'reader-source-batch-delete' };
     await ui.tap('打开删除确认，要求只有一个公开样本', deleteSelected, {
