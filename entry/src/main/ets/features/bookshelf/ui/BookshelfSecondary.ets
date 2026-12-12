@@ -16,6 +16,7 @@ import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { ReaderVisualChoiceOption, ReaderVisualChoiceStrip } from '../../../ui/controls/ReaderVisualChoiceStrip';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
+import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
@@ -42,7 +43,8 @@ import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurface
 import type { ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import type { SettingsOperationProjection } from '../../settings/application/SettingsGateway';
 import type { BookGroup, BookshelfManagementData, ShelfReadRecord } from '../application/BookshelfManagementGateway';
-import { BookshelfManagementPresentation } from '../presentation/BookshelfPresentations';
+import type { BookshelfManagementSnapshot } from '../application/BookshelfManagementOrchestrator';
+import { BookshelfManagementPresentation, BookshelfMutationPresentation, type BookshelfSelection } from '../presentation/BookshelfPresentations';
 import { ShelfBookPresentation } from '../presentation/ShelfBookPresentation';
 import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_INVARIANT_PROPERTY } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
 import type { LayoutInvariantTag } from '../../../ui/layout/LayoutInvariantEvaluator';
@@ -191,7 +193,7 @@ struct BookshelfManagementActionButton {
 }
 
 @Component
-export struct BookshelfMultiSelectPage {
+struct BookshelfMultiSelectPage {
   @StorageProp('readerAppScheme') private scheme: string = 'day';
   @Prop @Watch('reconcileSelection') books: ShelfBook[] = [];
   @Prop initialSelectedKey: string = '';
@@ -341,10 +343,60 @@ export struct BookshelfMultiSelectPage {
   }
 }
 
+interface BookshelfMultiSelectPaint {
+  selection: BookshelfSelection;
+  busy: boolean;
+}
+
+@Component
+export struct BookshelfMultiSelectSurface {
+  @ObjectLink @Watch('capturePaint') presentation: BookshelfMutationPresentation;
+  @Prop headerTopSafeInset: number = 0;
+  @Prop chromeMode: ReaderPageChromeMode = 'auto';
+  secondaryChrome: ReaderSecondaryChrome | undefined = undefined;
+  isInputAllowed: (identity: number) => boolean = (_identity: number): boolean => false;
+  onCancel: (identity: number) => void = (_identity: number): void => {};
+  onRemoveSelected: (identity: number, keys: string[]) => void = (_identity: number, _keys: string[]): void => {};
+  onGroupSelected: (identity: number, keys: string[]) => void = (_identity: number, _keys: string[]): void => {};
+  @State private painted: BookshelfMultiSelectPaint | undefined = undefined;
+
+  aboutToAppear(): void { this.capturePaint(); }
+
+  private capturePaint(): void {
+    const selection = this.presentation.selection;
+    // A list refresh replaces the selection inside its current route opening.
+    if (!this.presentation.isSelectionCurrent(selection.identity) ||
+      (this.painted !== undefined && this.painted.selection.navigation !== selection.navigation)) return;
+    this.painted = { selection, busy: this.presentation.snapshot.batchRemovalBusy || this.presentation.selectionVerifying };
+  }
+
+  build() {
+    if (this.painted !== undefined) {
+      ForEach([this.painted.selection.identity], (identity: number): void => {
+        BookshelfMultiSelectPage({
+          books: this.painted!.selection.books, initialSelectedKey: this.painted!.selection.initialKey,
+          ready: this.painted!.selection.ready, busy: this.painted!.busy,
+          headerTopSafeInset: this.headerTopSafeInset, secondaryChrome: this.secondaryChrome, chromeMode: this.chromeMode,
+          isInputAllowed: (): boolean => this.isInputAllowed(identity),
+          onCancel: (): void => this.onCancel(identity),
+          onRemoveSelected: (keys: string[]): void => this.onRemoveSelected(identity, keys),
+          onGroupSelected: (keys: string[]): void => this.onGroupSelected(identity, keys),
+        });
+      }, (identity: number): string => identity.toString());
+    }
+  }
+}
+
+interface BookshelfManagementPaint {
+  identity: string;
+  snapshot: BookshelfManagementSnapshot;
+  recovery: ReaderRecoveryView;
+}
+
 @Component
 export struct BookshelfManagementSurface {
   @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
-  @ObjectLink @Watch('syncManagementRows') presentation: BookshelfManagementPresentation;
+  @ObjectLink @Watch('onPresentationChanged') presentation: BookshelfManagementPresentation;
   @Prop headerTopSafeInset: number = 0;
   secondaryChrome: ReaderSecondaryChrome | undefined = undefined;
   @StorageProp('readerAppScheme') private scheme: string = 'day';
@@ -355,6 +407,7 @@ export struct BookshelfManagementSurface {
   @State private groupId: number = 0;
   @State private target: ShelfBook | undefined = undefined;
   @State private assignment: string = '';
+  @State private painted: BookshelfManagementPaint | undefined = undefined;
   onBack: () => void = (): void => {};
   private readonly editing = new ReaderEditingVisibility();
   private readonly alertOwner = new ReaderNativeAlertOwner();
@@ -363,11 +416,16 @@ export struct BookshelfManagementSurface {
   private readonly records = new ReaderArrayDataSource<ShelfReadRecord>();
   private lastData: BookshelfManagementData | undefined = undefined;
 
-  aboutToAppear(): void { this.syncManagementRows(); }
+  aboutToAppear(): void { this.onPresentationChanged(); }
+
+  private onPresentationChanged(): void {
+    this.capturePaint();
+    this.syncManagementRows();
+  }
 
   private syncManagementRows(): void {
-    const data = this.presentation.snapshot.data;
-    if (data === this.lastData) return;
+    const data = this.painted?.snapshot.data;
+    if (data === undefined || data === this.lastData) return;
     this.lastData = data;
     this.groups.syncRows(data.groups, (group: BookGroup): string => String(group.groupId),
       (prev: BookGroup, next: BookGroup): boolean =>
@@ -376,6 +434,13 @@ export struct BookshelfManagementSurface {
       prev.title !== next.title || prev.author !== next.author || prev.group !== next.group);
     this.records.syncRows(data.records, (record: ShelfReadRecord): string => JSON.stringify([record.deviceId, record.bookName]),
       (prev: ShelfReadRecord, next: ShelfReadRecord): boolean => prev.readTime !== next.readTime);
+  }
+
+  private capturePaint(): void {
+    const identity = this.presentation.identity;
+    if (this.presentation.host(identity) === undefined ||
+      (this.painted !== undefined && this.painted.identity !== identity)) return;
+    this.painted = { identity, snapshot: this.presentation.snapshot, recovery: this.presentation.recovery() };
   }
 
   aboutToDisappear(): void {
@@ -427,13 +492,13 @@ export struct BookshelfManagementSurface {
   }
 
   @Builder
-  private managementHeader() {
+  private managementHeader(identity: string) {
     PageBackBar({ floating: true, centered: true, title: '书架数据管理', secondaryChrome: this.secondaryChrome,
-      onBack: (): void => { if (this.presentation.host(this.presentation.identity) !== undefined) this.onBack(); } });
+      onBack: (): void => { if (this.presentation.host(identity) !== undefined) this.onBack(); } });
   }
 
   private readingSummary(): string {
-    const data = this.presentation.snapshot.data;
+    const data = this.painted!.snapshot.data;
     const minutes = Math.floor(data.totalReadTime / 60000);
     const duration = minutes < 60 ? `${minutes} 分钟` : `${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分`;
     const latest = data.latestReadAt > 0 ? new Date(data.latestReadAt).toLocaleString() : '暂无';
@@ -458,19 +523,19 @@ export struct BookshelfManagementSurface {
   @Builder
   private main(identity: string) {
     Column({ space: TOK_SPACE_MD }) {
-      ReaderRecoveryNotice({ view: this.presentation.recovery(),
-        busy: this.presentation.snapshot.busy,
-        secondaryActionLabel: this.presentation.snapshot.managementMutation?.canContinueOriginal === true ? '继续原操作' : '',
+      ReaderRecoveryNotice({ view: this.painted!.recovery,
+        busy: this.painted!.snapshot.busy,
+        secondaryActionLabel: this.painted!.snapshot.managementMutation?.canContinueOriginal === true ? '继续原操作' : '',
         onReconcile: (generation: number): void => this.presentation.host(identity)?.reconcile(generation, identity),
         onSecondaryAction: (generation: number): void => this.presentation.host(identity)?.continueOriginal(generation, identity) });
-      if (this.presentation.snapshot.busy) {
-        ReaderPageState({ variant: 'inline', loading: true, message: this.presentation.snapshot.statusMessage });
+      if (this.painted!.snapshot.busy) {
+        ReaderPageState({ variant: 'inline', loading: true, message: this.painted!.snapshot.statusMessage });
       }
 
       ReaderCard({ specId: 'bordered-list-section' }) {
         Column({ space: TOK_SPACE_XS }) {
           this.cardHeading('书架概览');
-          Text(`${this.presentation.snapshot.data.books.length} 本书 · ${this.presentation.snapshot.data.groups.length} 个分组 · ${this.presentation.snapshot.data.records.length} 条阅读记录`)
+          Text(`${this.painted!.snapshot.data.books.length} 本书 · ${this.painted!.snapshot.data.groups.length} 个分组 · ${this.painted!.snapshot.data.records.length} 条阅读记录`)
             .fontFamily(TYPE_SHELF_MANAGEMENT_BODY.fontFamily)
             .fontSize(TYPE_SHELF_MANAGEMENT_BODY.fontSizeFp)
             .lineHeight(readerLineHeightFp(TYPE_SHELF_MANAGEMENT_BODY.lineHeightFp, TYPE_SHELF_MANAGEMENT_BODY.fontSizeFp))
@@ -507,7 +572,7 @@ export struct BookshelfManagementSurface {
               onAction: (): void => { void this.save(identity); },
             });
           }.width('100%');
-          if (this.presentation.snapshot.data.groups.length > 0) {
+          if (this.painted!.snapshot.data.groups.length > 0) {
             List({ space: TOK_SPACE_SM }) {
               LazyForEach(this.groups, (group: BookGroup): void => {
                 ListItem() {
@@ -548,7 +613,7 @@ export struct BookshelfManagementSurface {
         }.width('100%').padding(TOK_SPACE_SM).alignItems(HorizontalAlign.Start);
       }
 
-      if (this.presentation.snapshot.data.books.length > 0) {
+      if (this.painted!.snapshot.data.books.length > 0) {
         ReaderCard({ specId: 'bordered-list-section' }) {
           Column({ space: TOK_SPACE_SM }) {
             this.cardHeading('书籍分组');
@@ -605,7 +670,7 @@ export struct BookshelfManagementSurface {
         }
       }
 
-      if (this.presentation.snapshot.data.records.length > 0) {
+      if (this.painted!.snapshot.data.records.length > 0) {
         ReaderCard({ specId: 'bordered-list-section' }) {
           Column({ space: TOK_SPACE_XS }) {
             this.cardHeading('阅读记录');
@@ -640,12 +705,14 @@ export struct BookshelfManagementSurface {
   }
 
   build() {
-    ForEach([this.presentation.identity], (identity: string): void => {
-      ReaderStandardPage({ variant: 'management', floatingHeader: true, headerTopSafeInset: this.headerTopSafeInset,
-        secondaryChrome: this.secondaryChrome,
-        editingHost: this.editing, header: (): void => { this.managementHeader(); },
-        content: (): void => { this.main(identity); } });
-    }, (identity: string): string => identity);
+    if (this.painted !== undefined) {
+      ForEach([this.painted.identity], (identity: string): void => {
+        ReaderStandardPage({ variant: 'management', floatingHeader: true, headerTopSafeInset: this.headerTopSafeInset,
+          secondaryChrome: this.secondaryChrome,
+          editingHost: this.editing, header: (): void => { this.managementHeader(identity); },
+          content: (): void => { this.main(identity); } });
+      }, (identity: string): string => identity);
+    }
   }
 }
 

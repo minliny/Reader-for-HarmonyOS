@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import type { BookshelfState, ShelfBook } from '../../entry/src/main/ets/app/ReaderCoreGatewayTypes.ts';
+import type { BookshelfMutationScope } from '../../entry/src/main/ets/features/bookshelf/presentation/BookshelfPresentations.ets';
 import { ATOMIC_FILE_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
 import {
   READING_COMMON_SPECIFIERS,
@@ -19,7 +21,6 @@ const hooks = registerStrictHarmonyHooks({
     '@ohos.util': STRICT_OHOS_UTIL_STUB,
   },
   suffixes: {
-    '/ShelfBookPresentation': 'export class ShelfBookPresentation {}',
     '/ReaderHeaderMetrics': 'export const APP_FLOATING_HEADER_BAR_HEIGHT = 56; export const APP_FLOATING_HEADER_TOP_GAP = 8;',
     '/ReaderNavigation': 'export interface BookshelfDetailReturnFocus {}',
     '/ReaderRuntimeOwner': 'export class ReaderRuntimeOwner { static isCurrent(owner) { return owner.__current === true; } }',
@@ -40,6 +41,60 @@ const { BookshelfHost } = await import('../../entry/src/main/ets/features/booksh
 const { clearLibraryActivationCacheResets, flushRegisteredLibraryCaches, ReaderLibraryActivationScope } =
   await import('../../entry/src/main/ets/app/ReaderLibraryActivationRegistry.ts');
 hooks.deregister();
+
+test('retiring multi-select freezes its admitted rows and rejects actions and pending verification', async () => {
+  const first: ShelfBook = { sourceId: 'fixture', bookId: 'book', title: '已选书籍', author: '', addedAt: 1 };
+  const owner = { __current: true, currentLibraryActivationChecker: () => () => true };
+  const host = new BookshelfHost();
+  const read = Promise.withResolvers<BookshelfState>();
+  const verification = Promise.withResolvers<boolean>();
+  const key = 'fixture\u0000book';
+  let navigation = 1;
+  let confirmRemoval: (() => void) | undefined;
+  let confirmCount = 0;
+  const scope: Partial<BookshelfMutationScope> = {
+    owner: () => owner as never, isCurrentOwner: candidate => candidate === (owner as never),
+    host: () => host, instance: () => 1, mounting: () => 1, generation: () => navigation, retired: () => false,
+    route: () => 'bookshelfMultiSelect', filter: () => ({ readingState: 'all', sourceKind: 'all' }),
+    readSelection: () => read.promise, selectionMatches: () => verification.promise,
+    confirmRemoval: (_message, action) => { confirmCount += 1; confirmRemoval = action; },
+    finishSelection: () => assert.fail('a retired selection must not finish a pending removal'),
+    apply: () => assert.fail('a retired selection must not apply a removal result'),
+  };
+  const presentation = new BookshelfMutationPresentation(scope as BookshelfMutationScope, () => {});
+  presentation.mount(owner as never);
+  presentation.openSelection(first, []);
+  read.resolve({ books: [first], total: 1, offset: 0, unfilteredTotal: 1 } as BookshelfState);
+  await read.promise;
+  assert.equal(presentation.selection.ready, true);
+  const snapshot = presentation.selection;
+  assert.deepEqual(snapshot.books, [first]);
+
+  presentation.requestSelectionRemoval(snapshot.identity, [key]);
+  assert.equal(confirmCount, 1);
+  assert.equal(presentation.isSelectionCurrent(snapshot.identity), true);
+  assert.ok(confirmRemoval);
+  confirmRemoval();
+  assert.equal(presentation.selectionVerifying, true);
+
+  presentation.retireSelection();
+  assert.equal(presentation.isSelectionCurrent(snapshot.identity), false);
+  assert.equal(presentation.selectionVerifying, false);
+  presentation.requestSelectionRemoval(snapshot.identity, [key]);
+  verification.resolve(true);
+  await verification.promise;
+  assert.equal(confirmCount, 1);
+  assert.strictEqual(presentation.selection, snapshot);
+
+  navigation += 1;
+  presentation.openSelection(undefined, [first]);
+  const nextIdentity = presentation.selection.identity;
+  assert.notEqual(nextIdentity, snapshot.identity);
+  assert.notEqual(presentation.selection.navigation, snapshot.navigation);
+  assert.equal(presentation.isSelectionCurrent(nextIdentity), true);
+  assert.equal(presentation.isSelectionCurrent(snapshot.identity), false);
+  presentation.detach();
+});
 
 test('bookshelf book rows follow the title, continue card, admitted toolbar, optional filters and recovery', () => {
   const read = new BookshelfReadPresentation({} as never);

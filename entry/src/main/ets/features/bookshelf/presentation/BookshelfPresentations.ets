@@ -84,6 +84,7 @@ export class BookshelfManagementPresentation {
 
   open(owner: ReaderRuntimeOwner, host: BookshelfHost, identity: string, current: () => boolean): void {
     this.bind(host.management(owner), identity, current);
+    if (this.opening === '') this.snapshot = EMPTY_BOOKSHELF_MANAGEMENT_SNAPSHOT;
   }
 
   openGroup(owner: ReaderRuntimeOwner, book: ShelfBook, route: string, current: () => boolean, applied: (group: string) => void,
@@ -134,7 +135,6 @@ export class BookshelfManagementPresentation {
     this.group = undefined;
     this.opening = '';
     this.assigning = false;
-    this.snapshot = EMPTY_BOOKSHELF_MANAGEMENT_SNAPSHOT;
   }
 
   back(): boolean {
@@ -490,8 +490,9 @@ export interface BookshelfMutationScope extends BookshelfRouteScope {
   showFailure: (title: string, message: string) => void;
 }
 
-interface Selection {
+export interface BookshelfSelection {
   identity: number;
+  navigation: number;
   books: ShelfBook[];
   initialKey: string;
   ready: boolean;
@@ -499,14 +500,14 @@ interface Selection {
 interface SelectionOpening { current: () => boolean; filter: BookshelfFilter; source?: BookshelfState; }
 interface BookshelfImportFocusReturn { target?: string; isCurrent: () => boolean; }
 
-const EMPTY: Selection = { identity: 0, books: [], initialKey: '', ready: false };
+const EMPTY: BookshelfSelection = { identity: 0, navigation: 0, books: [], initialKey: '', ready: false };
 const HIDDEN: ReaderRecoveryView = { message: '', visible: false, canRetry: false, generation: 0 };
 function selectionKey(book: ShelfBook): string { return book.sourceId + '\u0000' + book.bookId; }
 
 @Observed
 export class BookshelfMutationPresentation {
   snapshot = EMPTY_BOOKSHELF_OPERATION_SNAPSHOT;
-  selection: Selection = EMPTY;
+  selection: BookshelfSelection = EMPTY;
   selectionVerifying = false;
   owner?: ReaderRuntimeOwner = undefined;
   private opening?: SelectionOpening = undefined;
@@ -586,16 +587,17 @@ export class BookshelfMutationPresentation {
   openSelection(initial: ShelfBook | undefined, fallback: ShelfBook[]): void {
     const owner = this.scope.owner();
     if (owner === undefined) return;
-    const route = captureBookshelfRoute(this.scope, owner, 'bookshelfMultiSelect'), identity = ++this.selectionSequence;
+    const navigation = this.scope.generation(), identity = ++this.selectionSequence;
+    const route = captureBookshelfRoute(this.scope, owner, 'bookshelfMultiSelect', navigation);
     const opening: SelectionOpening = { current: (): boolean => this.selectionSequence === identity && route(), filter: this.scope.filter() };
     this.opening = opening;
     this.selectionVerifying = false;
     const initialKey = initial === undefined ? '' : selectionKey(initial);
-    this.selection = { identity, books: this.visible(fallback, opening.filter), initialKey, ready: false };
+    this.selection = { identity, navigation, books: this.visible(fallback, opening.filter), initialKey, ready: false };
     void this.scope.readSelection().then((source: BookshelfState | undefined): void => {
       if (!opening.current() || source === undefined) return;
       opening.source = source;
-      this.selection = { identity, books: this.visible(source.books, opening.filter), initialKey, ready: true };
+      this.selection = { identity, navigation, books: this.visible(source.books, opening.filter), initialKey, ready: true };
     }).catch((): void => {
       if (opening.current()) {
         this.scope.feedback('书架读取失败，请重试', opening.current);
@@ -607,7 +609,10 @@ export class BookshelfMutationPresentation {
     this.selectionSequence += 1;
     this.opening = undefined;
     this.selectionVerifying = false;
-    this.selection = EMPTY;
+  }
+
+  isSelectionCurrent(identity: number): boolean {
+    return identity === this.selection.identity && this.opening?.current() === true;
   }
 
   requestSingleRemoval(book: ShelfBook): void {
@@ -629,8 +634,8 @@ export class BookshelfMutationPresentation {
   requestSelectionRemoval(identity: number, keys: string[]): void {
     const opening = this.opening, owner = this.scope.owner();
     const source = opening?.source;
-    if (owner === undefined || opening === undefined || source === undefined || identity !== this.selection.identity ||
-      !this.available() || keys.length === 0 || !opening.current() || !this.filterCurrent(opening.filter)) return;
+    if (owner === undefined || opening === undefined || source === undefined || !this.isSelectionCurrent(identity) ||
+      !this.available() || keys.length === 0 || !this.filterCurrent(opening.filter)) return;
     const selected = new Set<string>(keys);
     const books = this.selection.books.filter((book: ShelfBook): boolean => selected.has(selectionKey(book)));
     if (books.length !== keys.length) return;

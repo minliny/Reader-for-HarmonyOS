@@ -31,7 +31,12 @@ const PREVIEW_END_TIMEOUT_MS = 1000;
 type ReaderRouteSurfaceMotion = ReaderRouteMotionKind | 'none';
 export type ReaderRouteSurfaceKey = ReaderRoute |
   'settings-home' | 'settings-general' | 'settings-backup' | 'settings-webdav-config' |
-  'settings-about' | 'settings-licenses';
+  'settings-about' | 'settings-licenses' | 'settings-license';
+
+export interface ReaderRootFooterState {
+  readonly route: ReaderRouteSurfaceKey;
+  readonly active: boolean;
+}
 
 interface ReaderRoutePaint {
   from: string;
@@ -43,6 +48,7 @@ interface ReaderRoutePaint {
 
 interface ReaderRouteBackPreview {
   from: ReaderRouteSurfaceKey;
+  fromChrome?: ReaderSecondaryChrome;
   to: ReaderRouteSurfaceKey;
   width: number;
   progress: number;
@@ -57,6 +63,12 @@ interface ReaderRouteAnimation {
   settled: boolean;
   interactiveReady?: boolean;
   deadline?: number;
+  retiredDestination?: string;
+}
+
+interface ReaderRootClear {
+  from: string;
+  switchesTab: boolean;
 }
 
 /** Renders the admitted app route in a native stack. Index owns all Back decisions. */
@@ -86,14 +98,18 @@ export struct ReaderRouteStackSurface {
   // The detail cover is a single live destination above an external retained reader.
   @Prop @Watch('onRouteChanged') readerDetailActive: boolean = false;
   @Prop readerDetailScene: ReaderDetailSceneSnapshot | undefined = undefined;
-  @BuilderParam content: (route: ReaderRouteSurfaceKey, secondaryChrome?: ReaderSecondaryChrome) => void;
+  @BuilderParam content: (route: ReaderRouteSurfaceKey, secondaryChrome?: ReaderSecondaryChrome,
+    isActiveRootLane?: () => boolean, isActiveDestinationLane?: () => boolean) => void;
+  @BuilderParam rootFooter?: (state: ReaderRootFooterState) => void;
   onBack: () => boolean = (): boolean => false;
+  onDestinationPresenceChange: (present: boolean) => void = (_present: boolean): void => {};
 
   private readonly pathStack: NavPathStack = new NavPathStack();
   @State private rootRoute: ReaderRouteSurfaceKey = 'settings';
   @State private previousTab: ReaderRouteSurfaceKey | undefined = undefined;
   @State private tabProgress: number = 1;
   @State private hasDestination: boolean = false;
+  @State private topDestinationChrome: ReaderSecondaryChrome | undefined = undefined;
   @State private paint: ReaderRoutePaint | undefined = undefined;
   @State private pendingPushLane: string | undefined = undefined;
   @State private progress: number = 1;
@@ -101,7 +117,7 @@ export struct ReaderRouteStackSurface {
   private routeUpdate: number = 0;
   private animationGeneration: number = 0;
   private tabGeneration: number = 0;
-  private pendingTabResetFrom: string | undefined = undefined;
+  private pendingRootClear: ReaderRootClear | undefined = undefined;
   private activeRouteAnimation: ReaderRouteAnimation | undefined = undefined;
   private routeAnimator: AnimatorResult | undefined = undefined;
   private routeEndTimer: number = -1;
@@ -115,8 +131,8 @@ export struct ReaderRouteStackSurface {
     this.rootRoute = this.initialRoot ?? this.settingsPresentationRoot ?? this.route;
     if (this.rootRoute !== this.route) {
       this.pathStack.pushPath(this.routePath(this.route), false);
-      this.hasDestination = true;
     }
+    this.publishDestinationPresence(this.pathStack.size() > 0);
   }
 
   aboutToDisappear(): void {
@@ -130,10 +146,11 @@ export struct ReaderRouteStackSurface {
     this.stopRouteAnimator();
     this.animationGeneration += 1;
     this.activeRouteAnimation = undefined;
-    this.pendingTabResetFrom = undefined;
+    this.pendingRootClear = undefined;
     this.preview = undefined;
     this.paint = undefined;
     this.finishTabTransition();
+    this.publishDestinationPresence(false);
   }
 
   private routePath(route: ReaderRouteSurfaceKey): NavPathInfo {
@@ -178,30 +195,39 @@ export struct ReaderRouteStackSurface {
     }
     const names = this.pathStack.getAllPathName();
     const top = names.length > 0 ? names[names.length - 1] : this.rootRoute;
+    const showsReaderDetail = this.readerDetailActive && this.route === 'detail';
     // Reconcile the latest destination after the native end acknowledgement.
-    if (this.activeRouteAnimation !== undefined) return;
-    if (this.pendingTabResetFrom !== undefined) {
-      // ArkUI has not yet observed the clear. A newer tab can replace the
-      // incoming root under the same outgoing destination.
-      if (this.routeMotion === 'tab' && !rebaseSettings) this.rootRoute = this.route;
+    if (this.activeRouteAnimation !== undefined) {
+      if (!showsReaderDetail && names.length > 0 && top !== this.route &&
+        (this.route === this.rootRoute || names.includes(this.route) || this.routeMotion === 'pop' || this.routeMotion === 'tab')) {
+        this.activeRouteAnimation.retiredDestination = top;
+      }
       return;
     }
     this.appliedWideSettingsLayout = this.wideSettingsLayout;
     if (rebaseSettings && settingsRoot !== undefined && (this.rootRoute !== settingsRoot || top !== this.route)) {
       // Width changes transfer the active pane to the outer stack without a
       // tab or Back intent. Keep Settings as the native ancestor.
+      this.pendingRootClear = undefined;
+      this.clearRouteDeadline();
       this.finishTabTransition();
       this.setPendingPushLane(undefined);
       this.rootRoute = settingsRoot;
       this.pathStack.clear(false);
       if (this.route !== settingsRoot) this.pathStack.pushPath(this.routePath(this.route), false);
-      this.hasDestination = this.pathStack.size() > 0;
+      this.publishDestinationPresence(this.pathStack.size() > 0);
+      return;
+    }
+    if (this.pendingRootClear !== undefined) {
+      // ArkUI has not yet observed the clear. A newer tab can replace the
+      // incoming root under the same outgoing destination.
+      if (this.routeMotion === 'tab' && !rebaseSettings) this.rootRoute = this.route;
       return;
     }
     if (top === this.route) return;
     if (this.routeMotion !== 'tab') this.finishTabTransition();
     const animate = this.routeMotion !== 'none';
-    if (this.readerDetailActive && this.route === 'detail') {
+    if (showsReaderDetail) {
       // Treat detail as the foreground even when a detail ancestor exists below a directory.
       // Index samples this lane's actual coverage, so there is no concurrent native push.
       this.pathStack.pushPath(this.routePath(this.route), false);
@@ -212,17 +238,13 @@ export struct ReaderRouteStackSurface {
         // Reveal the new root under the actual outgoing destination. Clearing
         // without a native transition would show the previous tab's root first.
         this.finishTabTransition();
-        this.pendingTabResetFrom = top;
         this.rootRoute = this.route;
-        this.armRouteDeadline(NATIVE_START_TIMEOUT_MS, (): void => {
-          if (this.pendingTabResetFrom !== top) return;
-          this.pendingTabResetFrom = undefined;
-          this.onRouteChanged();
-        });
-        this.pathStack.clear(true);
+        this.clearRootDestinations(top, true, true);
+        return;
       }
     } else if (this.route === this.rootRoute) {
-      this.pathStack.clear(animate);
+      this.clearRootDestinations(top, animate);
+      return;
     } else if (this.routeMotion === 'pop') {
       if (names.includes(this.route)) this.pathStack.popToName(this.route, animate);
       else if (names.length > 0) this.pathStack.replacePath(this.routePath(this.route), animate);
@@ -233,7 +255,34 @@ export struct ReaderRouteStackSurface {
       if (animate) this.setPendingPushLane(this.route);
       this.pathStack.pushPath(this.routePath(this.route), animate);
     }
-    this.hasDestination = this.pathStack.size() > 0;
+    this.publishDestinationPresence(this.pathStack.size() > 0);
+  }
+
+  private destinationChromeAt(index: number): ReaderSecondaryChrome | undefined {
+    const param = this.pathStack.getParamByIndex(index) as Object | undefined;
+    return param instanceof ReaderSecondaryChrome ? param : undefined;
+  }
+
+  private publishDestinationPresence(present: boolean): void {
+    this.topDestinationChrome = present ? this.destinationChromeAt(this.pathStack.size() - 1) : undefined;
+    this.hasDestination = present;
+    this.onDestinationPresenceChange(present);
+  }
+
+  private clearRootDestinations(from: string, animate: boolean, switchesTab: boolean = false): void {
+    if (animate) {
+      const clearing: ReaderRootClear = { from, switchesTab };
+      this.pendingRootClear = clearing;
+      // The logical stack empties before the destination stops painting.
+      this.armRouteDeadline(NATIVE_START_TIMEOUT_MS, (): void => {
+        if (this.pendingRootClear !== clearing) return;
+        this.pendingRootClear = undefined;
+        this.publishDestinationPresence(this.pathStack.size() > 0);
+        this.onRouteChanged();
+      });
+    }
+    this.pathStack.clear(animate);
+    if (!animate) this.publishDestinationPresence(this.pathStack.size() > 0);
   }
 
   private finishTabTransition(): void {
@@ -335,21 +384,33 @@ export struct ReaderRouteStackSurface {
     this.setPendingPushLane(undefined);
     this.clearRouteDeadline();
     this.stopRouteAnimator();
+    if (animation.retiredDestination === this.route &&
+      this.pathStack.getAllPathName()[this.pathStack.size() - 1] === this.route) {
+      // An exit and re-entry may be admitted while the previous native push is still settling.
+      this.pathStack.replacePath(this.routePath(this.route), { animated: false, launchMode: LaunchMode.NEW_INSTANCE });
+    }
     this.activeRouteAnimation = undefined;
     this.paint = undefined;
     this.progress = 1;
     if (preview !== undefined && this.preview === preview) this.preview = undefined;
-    this.hasDestination = this.pathStack.size() > 0;
+    this.publishDestinationPresence(this.pathStack.size() > 0);
     this.onRouteChanged();
   }
 
   private nativeTransition(from: NavContentInfo, to: NavContentInfo, operation: NavigationOperation): NavigationAnimatedTransition {
     const nativePop = operation === NavigationOperation.POP;
+    const clearing = this.pendingRootClear;
+    if (clearing !== undefined && (!nativePop || from.name !== clearing.from || to.name !== undefined)) {
+      // A late callback from the previous mutation must leave the root clear's deadline armed.
+      return { timeout: NATIVE_START_TIMEOUT_MS, transition: (proxy: NavigationTransitionProxy): void => {
+        this.settleAnimation({ proxy, settled: false }, true);
+      } };
+    }
     const ticket = ++this.animationGeneration;
     const preview = nativePop && from.name === this.preview?.from ? this.preview : undefined;
-    const tabReset = nativePop && from.name !== undefined && from.name === this.pendingTabResetFrom && to.name === undefined;
-    if (this.pendingTabResetFrom !== undefined) {
-      this.pendingTabResetFrom = undefined;
+    const tabReset = clearing?.switchesTab === true;
+    if (clearing !== undefined) {
+      this.pendingRootClear = undefined;
       this.clearRouteDeadline();
     }
     const motion: ReaderRouteSurfaceMotion = tabReset ? 'tab' : nativePop || this.routeMotion === 'pop' ?
@@ -522,7 +583,8 @@ export struct ReaderRouteStackSurface {
     const target = names.length < 2 ? this.rootRoute : names[names.length - 2] as ReaderRouteSurfaceKey;
     const originX = readerTransitionsEnabled() ? readerTransitionActorX(this.getUIContext(),
       readerRouteTransitionLaneId(this.surfaceId, this.route)) : undefined;
-    this.preview = { from: this.route, to: target, width: this.viewportWidth, progress: 0, requested: false, originX };
+    this.preview = { from: this.route, fromChrome: this.destinationChromeAt(names.length - 1),
+      to: target, width: this.viewportWidth, progress: 0, requested: false, originX };
     this.updatePreview(offset);
     this.pathStack.pop(true);
   }
@@ -578,7 +640,7 @@ export struct ReaderRouteStackSurface {
           this.completeRouteAnimation(preview.animation, preview);
         } else {
           this.preview = undefined;
-          this.hasDestination = this.pathStack.size() > 0;
+          this.publishDestinationPresence(this.pathStack.size() > 0);
           this.onRouteChanged();
         }
       });
@@ -598,10 +660,22 @@ export struct ReaderRouteStackSurface {
       nodes: [readerRouteTransitionLaneId(this.surfaceId, lane)], staticMotion: this.reduceMotion || stationary, routeOriginX });
   }
 
+  private isActiveDestinationLane(route: ReaderRouteSurfaceKey, lane: string, chrome?: ReaderSecondaryChrome): boolean {
+    // A completed or non-animated reconciliation can change the top without changing stack presence.
+    void this.topDestinationChrome;
+    if (route !== this.route) return false;
+    const top = this.pathStack.size() - 1;
+    if (lane === ROOT_LANE) return route === this.rootRoute && top < 0;
+    if (chrome === undefined || this.activeRouteAnimation?.retiredDestination === route) return false;
+    if (this.preview?.from === route && this.preview.fromChrome === chrome && this.preview.result !== 'commit') return true;
+    return top >= 0 && this.destinationChromeAt(top) === chrome;
+  }
+
   @Builder
   private lane(route: ReaderRouteSurfaceKey, lane: string, chrome?: ReaderSecondaryChrome) {
     Stack({ alignContent: Alignment.TopStart }) {
-      this.content(route, chrome);
+      this.content(route, chrome, (): boolean => lane === ROOT_LANE && route === this.rootRoute && route === this.route,
+        (): boolean => this.isActiveDestinationLane(route, lane, chrome));
       Column().width('100%').height('100%').backgroundColor(Color.Black)
         .opacity(this.laneDimOpacity(lane)).hitTestBehavior(HitTestMode.None)
         .accessibilityLevel('no-hide-descendants');
@@ -716,6 +790,14 @@ export struct ReaderRouteStackSurface {
           .scale({ x: this.rootTabScale(route), y: this.rootTabScale(route) })
           .hitTestBehavior(route === this.rootRoute ? HitTestMode.Transparent : HitTestMode.None);
       }, (route: ReaderRouteSurfaceKey): string => route);
+      if (this.rootFooter !== undefined) {
+        Stack() {
+          this.rootFooter({ route: this.rootRoute, active: !this.hasDestination && this.laneAcceptsInput(this.rootRoute) });
+        }.width('100%').height('100%').zIndex(2)
+          .translate({ x: this.laneX(this.rootRoute, ROOT_LANE) })
+          .opacity(this.laneOpacity(this.rootRoute, ROOT_LANE))
+          .hitTestBehavior(HitTestMode.None);
+      }
     }
     .width('100%').height(this.paddedTitleBar() ? LayoutPolicy.matchParent : '100%')
     // The scroll layer owns the top bleed while the native title bar stays in the safe frame.

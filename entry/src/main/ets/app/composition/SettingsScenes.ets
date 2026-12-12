@@ -70,6 +70,7 @@ export struct SettingsScenes {
   @Prop homeScrollTopRequest: number = 0;
   @Prop @Watch('capturePaint') generation: number = 0;
   @Prop @Watch('capturePaint') active: boolean = true;
+  onDestinationPresenceChange: (identity: string, present: boolean) => void = (_identity: string, _present: boolean): void => {};
   isPaintCurrent: (() => boolean) | undefined = undefined;
   isInputAllowed: (() => boolean) | undefined = undefined;
   onBack: () => void = (): void => {};
@@ -125,6 +126,9 @@ export struct SettingsScenes {
       expandedLayout: this.expandedLayout, embeddedWide: this.embeddedWide,
       headerTopSafeInset: this.headerTopSafeInset,
       wideWindow: this.expandedLayout,
+      onDestinationPresenceChange: (present: boolean): void => {
+        if (!this.embeddedWide) this.onDestinationPresenceChange(identity, present);
+      },
       isOpeningCurrent: (): boolean => this.route === 'settings' && this.active !== false &&
         this.isPaintCurrent?.() !== false && this.presentation.isCurrent(identity),
       isInputAllowed: (): boolean => this.route === 'settings' && this.inputIsCurrent(identity),

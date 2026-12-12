@@ -60,7 +60,7 @@ import {
   type ReaderDetailSceneSnapshot,
 } from '../app/navigation/ReaderRouteMotionModel';
 import { motionAnimateParam } from '../ui/foundation/MotionSpec';
-import { ReaderRouteStackSurface, type ReaderRouteSurfaceKey } from '../app/navigation/ReaderRouteStackSurface';
+import { ReaderRouteStackSurface, type ReaderRouteSurfaceKey, type ReaderRootFooterState } from '../app/navigation/ReaderRouteStackSurface';
 import type { ReaderSecondaryChrome } from '../ui/chrome/ReaderSecondaryChrome';
 import { resolveReaderRouteChromePolicy, type ReaderRouteChromeDecision } from '../app/navigation/ReaderRouteChromePolicy';
 import { readerRootTitleBarActionKind,
@@ -120,6 +120,7 @@ struct Index {
   @State private navigationGeneration: number = this.navigationOwner.snapshot().generation;
   @State private directoryReturnTarget: DirectoryReturnTarget = this.navigationOwner.snapshot().directoryReturnTarget;
   @State private settingsSection: SettingsSection = this.navigationOwner.snapshot().settingsSection;
+  @State private settingsChildDestinationIdentity: string = '';
   @StorageProp('readerWideNavigationRail') private wideNavigationRail: boolean = false;
   @StorageProp('readerMainViewportRevision') private mainViewportRevision: number = 0;
   @State private primaryTabFooterHeight: number = 0;
@@ -335,17 +336,14 @@ struct Index {
       this.readerWindowMetricsRevision) === 'bottom';
   }
 
-  private showsPrimaryBottomNavigation(): boolean {
-    return this.settingsViewportPlan().primaryFooter;
-  }
-
-  private settingsViewportPlan(): ReaderSettingsPresentationPlan {
-    return readerSettingsPresentationPlan(this.route, this.navigationOwner.settingsPane() !== undefined, this.expandedLayout(),
-      this.settingsSection === 'home', this.usesBottomMainNavigation());
+  private settingsViewportPlan(route: ReaderRoute = this.route,
+    settingsOwned: boolean = this.navigationOwner.settingsPane() !== undefined): ReaderSettingsPresentationPlan {
+    const settingsHome = this.settingsSection === 'home' && this.settingsChildDestinationIdentity.length === 0;
+    return readerSettingsPresentationPlan(route, settingsOwned, this.expandedLayout(), settingsHome, this.usesBottomMainNavigation());
   }
 
   private primaryBottomNavigationInputAllowed(): boolean {
-    if (!this.showsPrimaryBottomNavigation() || !this.searchAppForeground || this.arkWebCapturesInput ||
+    if (!this.settingsViewportPlan().primaryFooter || !this.searchAppForeground || this.arkWebCapturesInput ||
       this.journeys.bookRemovalConfirmation.isOpen() || this.jsonImportPresentation.opening !== undefined ||
       ReaderNativeAlertWindow.isPresented()) return false;
     if (this.route === 'bookshelf') {
@@ -377,7 +375,7 @@ struct Index {
 
   private recordPrimaryTabFooter(area: Area): void {
     const height = readerPageAreaLength(area.height);
-    if (this.showsPrimaryBottomNavigation() && Number.isFinite(height) && height > 0 &&
+    if (Number.isFinite(height) && height > 0 &&
       Math.abs(height - this.primaryTabFooterHeight) >= 0.1) this.primaryTabFooterHeight = height;
   }
 
@@ -422,8 +420,12 @@ struct Index {
           rootTitleBarSafeTop: this.appContentTopInset(),
           secondaryHeaderAuditActive: retainedReaderRoute(this.route, this.directoryReturnTarget) === undefined,
           useHdsNavigation: readerHarmonyCapabilities().nativeNavigation,
-          content: (route: ReaderRouteSurfaceKey, chrome?: ReaderSecondaryChrome): void => {
-            this.appRouteContent(route as ReaderRoute, chrome);
+          content: (route: ReaderRouteSurfaceKey, chrome?: ReaderSecondaryChrome, isActiveRootLane?: () => boolean,
+            isActiveDestinationLane?: () => boolean): void => {
+            this.appRouteContent(route as ReaderRoute, chrome, isActiveRootLane, isActiveDestinationLane);
+          },
+          rootFooter: ($$: ReaderRootFooterState): void => {
+            this.primaryBottomNavigation($$);
           },
           titleBarMenus: (): void => { this.rootTitleBarMenus(); },
           onBack: (): boolean => this.onBackPress(),
@@ -450,7 +452,6 @@ struct Index {
         backGestureEnabled: this.readerDetailBackGestureEnabled(), detailMotion: this.readingMotion,
         onBack: (): boolean => this.onBackPress(),
       });
-      this.primaryBottomNavigation();
       this.pageOverlays();
     }
     .width('100%').height('100%')
@@ -459,12 +460,13 @@ struct Index {
   }
 
   @Builder
-  private primaryBottomNavigation() {
-    if (this.showsPrimaryBottomNavigation()) {
+  private primaryBottomNavigation($$: ReaderRootFooterState) {
+    if (this.settingsViewportPlan($$.route as ReaderRoute, $$.route === 'settings').primaryFooter &&
+      ($$.route !== 'bookshelf' || this.route !== 'search')) {
       Stack({ alignContent: Alignment.Bottom }) {
         Column() {
-          ReaderBottomNavigation({ current: this.route === 'bookshelf' ? 'bookshelf' : this.route === 'discover' ? 'discover' : 'settings',
-            inputEnabled: this.primaryBottomNavigationInputAllowed(),
+          ReaderBottomNavigation({ current: $$.route,
+            inputEnabled: $$.active && this.primaryBottomNavigationInputAllowed(),
             actionGeneration: this.navigationGeneration,
             onSelect: (key: string): void => this.selectPrimaryBottomTab(key),
             onCurrentTap: (key: string): void => this.retapPrimaryBottomTab(key),
@@ -473,8 +475,8 @@ struct Index {
           .hitTestBehavior(HitTestMode.Default).responseRegion(readerLayoutCarrierResponseRegion());
       }.width('100%').height('100%')
         .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
-        .accessibilityLevel(this.primaryBottomNavigationInputAllowed() ? 'auto' : 'no-hide-descendants')
-        .hitTestBehavior(this.primaryBottomNavigationInputAllowed() ? HitTestMode.Default : HitTestMode.None)
+        .accessibilityLevel($$.active && this.primaryBottomNavigationInputAllowed() ? 'auto' : 'no-hide-descendants')
+        .hitTestBehavior($$.active && this.primaryBottomNavigationInputAllowed() ? HitTestMode.Default : HitTestMode.None)
         .responseRegion(readerLayoutCarrierResponseRegion());
     }
   }
@@ -488,28 +490,18 @@ struct Index {
     return this.routeViewport().width;
   }
 
-  private chromePolicy(route: ReaderRoute = this.route, embeddedWide: boolean = false): ReaderRouteChromeDecision {
+  private chromePolicy(route: ReaderRoute = this.route, embeddedWide: boolean = false,
+    directoryTarget: DirectoryReturnTarget = 'detail'): ReaderRouteChromeDecision {
     return resolveReaderRouteChromePolicy({
       route,
       navigationAppearance: this.navigationPreferences,
       statusBarTopInset: this.appContentTopInset(),
       expandedLayout: this.expandedLayout(),
       embeddedWide,
-      bookPresent: this.readingEntry.book !== undefined,
-      mangaOwnsEdges: this.mangaSourceSwitch.selectionVisible ||
-        ((this.readingEntry.sessionActive || this.presentedReaderDetail() !== undefined) &&
-          this.readingEntry.contentKind === 'manga' && this.readerOwnsWindowEdgesForRoute(route)),
+      mangaOwnsEdges: this.mangaSourceSwitch.selectionVisible,
       readerSessionActive: this.readingEntry.sessionActive,
-      directoryReturnTarget: this.directoryReturnTarget,
+      directoryReturnTarget: directoryTarget,
     });
-  }
-
-  private readerOwnsWindowEdgesForRoute(route: ReaderRoute): boolean {
-    if (this.mangaSourceSwitch.selectionVisible) return true;
-    if (this.readingEntry.book !== undefined && (route === 'detail' ||
-      (route === 'directory' && this.directoryReturnTarget === 'detail'))) return true;
-    return this.readingEntry.sessionActive && (route === 'reading' ||
-      (route === 'directory' && this.directoryReturnTarget === 'readerControl'));
   }
 
   private overlaySafeTop(): number {
@@ -523,7 +515,7 @@ struct Index {
     void this.shelfMutations.selection;
     void this.shelfMutations.selectionVerifying;
     void this.shelfMutations.snapshot;
-    return this.chromePolicy().overlaySafeTop;
+    return this.chromePolicy(this.route, false, this.directoryReturnTarget).overlaySafeTop;
   }
 
   private appRouteLane(): ReaderRoute {
@@ -537,11 +529,13 @@ struct Index {
   }
 
   @Builder
-  private appRouteContent(route: ReaderRoute, chrome?: ReaderSecondaryChrome) {
+  private appRouteContent(route: ReaderRoute, chrome?: ReaderSecondaryChrome, isActiveRootLane?: () => boolean,
+    isActiveDestinationLane?: () => boolean) {
     Stack({ alignContent: Alignment.TopStart }) {
       if (route === 'bookshelf' || route === 'detail' || route === 'directory') {
         AppPrimaryRouteSurface({
           paint: route, scope: this.primaryScope(), secondaryChrome: chrome,
+          isActiveDestinationLane,
           headerTopSafeInset: this.chromePolicy(route).headerTopSafeInset,
           presentations: { read: this.shelfRead, mutations: this.shelfMutations,
             search: this.librarySearch, entry: this.readingEntry, detail: this.detailShelf },
@@ -566,7 +560,7 @@ struct Index {
       } else if (route === 'settings' && this.expandedLayout()) {
         this.wideSettingsRoute();
       } else {
-        this.secondaryRouteSurface(route, false, undefined, chrome);
+        this.secondaryRouteSurface(route, false, undefined, chrome, isActiveRootLane);
       }
     }.width('100%').height('100%').padding({ top: this.secondaryRouteTopPadding(route, chrome) });
   }
@@ -638,11 +632,11 @@ struct Index {
         if (this.wideSettingsInputAllowed()) this.wideSettingsCollapsed = !this.wideSettingsCollapsed;
       },
       onPane: (pane: SettingsPane): void => this.requestWideSettingsPane(pane),
-      routeContent: (route: ReaderRouteSurfaceKey): void => {
+      routeContent: (route: ReaderRouteSurfaceKey, _chrome?: ReaderSecondaryChrome, isActiveRootLane?: () => boolean): void => {
         if (route === 'settings-general') this.secondaryRouteSurface('settings', true, 'general');
         else if (route === 'settings-backup') this.secondaryRouteSurface('settings', true, 'backup');
         else if (route === 'settings-about') this.secondaryRouteSurface('settings', true, 'about');
-        else this.secondaryRouteSurface(route as ReaderRoute, true);
+        else this.secondaryRouteSurface(route as ReaderRoute, true, undefined, undefined, isActiveRootLane);
       },
       renderStackContent: (params: AppWideSettingsStackParams): void => this.renderWideSettingsStack(params),
       onBack: (): boolean => this.onBackPress(),
@@ -853,9 +847,9 @@ struct Index {
 
   @Builder
   private secondaryRouteSurface(route: ReaderRoute, embeddedWide: boolean = false, paneSection?: 'general' | 'backup' | 'about',
-    chrome?: ReaderSecondaryChrome) {
+    chrome?: ReaderSecondaryChrome, isActiveRootLane?: () => boolean) {
     AppSecondaryRouteStack({
-      paint: route, embeddedWide, paneSection, secondaryChrome: chrome,
+      paint: route, embeddedWide, paneSection, secondaryChrome: chrome, isActiveRootLane,
       headerTopSafeInset: chrome !== undefined && !this.expandedLayout() && !chrome.nativeTitle(this.navigationPreferences) ?
         0 : this.chromePolicy(route, embeddedWide).headerTopSafeInset,
       headerMode: this.chromePolicy(route, embeddedWide).headerMode,
@@ -902,6 +896,13 @@ struct Index {
         readDownload: (entry: DownloadReadingEntry): void => this.journeys.downloadNavigation.openChapter(entry),
         downloadFeedback: (message: string): void => this.journeys.showOfflineDownloadFeedback(message),
         bookshelfFeedback: (message: string, current: () => boolean): void => this.journeys.showBookshelfFeedback(message, current),
+      },
+      settingsDestinationPresenceChange: (identity: string, present: boolean): void => {
+        if (this.settingsPresentation.paintIdentity('settings') === identity) {
+          this.settingsChildDestinationIdentity = present ? identity : '';
+        } else if (!present && this.settingsChildDestinationIdentity === identity) {
+          this.settingsChildDestinationIdentity = '';
+        }
       },
       rootTitleBarActionsActive: this.rootTitleBarActionKind() !== 'none',
     });
@@ -955,7 +956,7 @@ struct Index {
   }
 
   private messageSafeTop(): number {
-    return this.chromePolicy().messageSafeTop;
+    return this.chromePolicy(this.route, false, this.directoryReturnTarget).messageSafeTop;
   }
 
 }

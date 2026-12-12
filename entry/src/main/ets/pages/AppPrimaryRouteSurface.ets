@@ -61,6 +61,7 @@ export interface AppPrimaryRouteInput {
   readonly scope: AppPrimaryScope;
   readonly headerTopSafeInset?: number;
   readonly secondaryChrome?: ReaderSecondaryChrome;
+  readonly isActiveDestinationLane?: () => boolean;
   readonly presentations: AppPrimaryPresentations;
   readonly actions: AppPrimaryActions;
   readonly navigationOwner: ReaderNavigation;
@@ -242,20 +243,24 @@ export function AppPrimaryRouteSurface($$: AppPrimaryRouteInput) {
       entry: $$.presentations.entry, detail: $$.presentations.detail,
       identity: $$.presentations.detail.identity(), foreground: $$.actions.detailIsForeground,
       secondaryChrome: $$.secondaryChrome,
+      laneActive: $$.isActiveDestinationLane?.() ?? true,
+      isActiveLane: $$.isActiveDestinationLane,
       directoryRetained: $$.actions.detailDirectoryActive || $$.navigationOwner.retainsDetailDirectory(),
       headerTopSafeInset: $$.headerTopSafeInset ?? -1,
       mutationEnabled: $$.presentations.entry.book !== undefined &&
         $$.presentations.detail.mutationEnabled($$.presentations.entry.book),
       ports: $$.actions.detailPorts(),
     });
-  } else if ($$.paint === 'directory' && $$.presentations.entry.book !== undefined) {
+  } else if ($$.paint === 'directory') {
     DetailDirectoryScene({
       reduceMotion: $$.scope.reduceMotion, reading: $$.presentations.entry, secondaryChrome: $$.secondaryChrome,
+      laneActive: $$.isActiveDestinationLane?.() ?? true,
+      isActiveLane: $$.isActiveDestinationLane,
       headerTopSafeInset: $$.headerTopSafeInset ?? -1,
       operations: $$.directory.operations,
       navigation: $$.directory.navigationPorts(),
       interactive: $$.directory.isOpeningCurrent($$.presentations.entry.detailDirectoryPresentationGeneration, 'detail'),
-      mangaDownloadEnabled: $$.presentations.entry.book.contentKind === 'manga' &&
+      mangaDownloadEnabled: $$.presentations.entry.book?.contentKind === 'manga' &&
         $$.scope.owner?.supportsCoreCapability('manga.offline.v1') === true,
       isOpeningCurrent: (opening: number): boolean => $$.directory.isOpeningCurrent(opening, 'detail'),
       onRetryCatalog: (): void => $$.directory.retryDetailCatalog(),

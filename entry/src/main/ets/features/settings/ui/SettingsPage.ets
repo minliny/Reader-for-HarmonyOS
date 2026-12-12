@@ -100,6 +100,67 @@ struct SettingsSwitchRow {
 }
 
 @Component
+struct SettingsLicensePage {
+  @Prop embeddedWide: boolean = false;
+  @Prop headerTopSafeInset: number = 0;
+  @Prop paneWidth: number = 0;
+  @Prop paneX: number = -1;
+  @StorageProp('readerAppScheme') private scheme: string = 'day';
+  @State private text: string = '';
+  @State private loading: boolean = true;
+  // These values belong to this destination instance through its final frame.
+  document: LicenseDocument = LICENSES[0];
+  opening: number = 0;
+  secondaryChrome: ReaderSecondaryChrome | undefined = undefined;
+  editingHost: ReaderEditingVisibility | undefined = undefined;
+  isOpeningCurrent: (opening: number) => boolean = (_opening: number): boolean => false;
+  isInputAllowed: () => boolean = (): boolean => false;
+  onBack: () => void = (): void => {};
+  private readonly scroller: Scroller = new Scroller();
+  private request: number = 0;
+
+  aboutToAppear(): void { void this.load(); }
+  aboutToDisappear(): void { this.request += 1; }
+
+  build() {
+    Column() {
+      ReaderStandardPage({ variant: 'settingsGeneral', floatingHeader: true,
+        embeddedWide: this.embeddedWide, headerTopSafeInset: this.headerTopSafeInset, secondaryChrome: this.secondaryChrome,
+        scroller: this.scroller, initialScrollY: 0, editingHost: this.editingHost,
+        header: (): void => { this.header(); }, content: (): void => { this.content(); } }).layoutWeight(1);
+    }.width('100%').height('100%').backgroundColor(readerAppColor('TOK_PAPER', this.scheme));
+  }
+
+  @Builder private header() {
+    PageBackBar({ title: this.document.label, floating: true, centered: true, secondaryChrome: this.secondaryChrome,
+      embeddedWide: this.embeddedWide, paneOriginX: this.embeddedWide ? this.paneX : -1,
+      paneWidthVp: this.embeddedWide ? this.paneWidth : -1,
+      onBack: (): void => { if (this.isOpeningCurrent(this.opening)) this.onBack(); } });
+  }
+
+  @Builder private content() {
+    if (this.loading || this.text.length === 0) {
+      ReaderPageState({ loading: this.loading, message: this.loading ? '正在读取许可文件' : '许可文件暂时无法读取',
+        actionLabel: this.loading ? '' : '重试', onAction: (): void => { if (this.isInputAllowed()) void this.load(); } });
+    } else {
+      Text(this.text).width('100%').padding(12).wordBreak(WordBreak.BREAK_WORD).fontColor(readerAppColor('TOK_INK', this.scheme));
+    }
+  }
+
+  private async load(): Promise<void> {
+    if (!this.isOpeningCurrent(this.opening)) return;
+    const ticket = ++this.request;
+    const current = (): boolean => ticket === this.request && this.isOpeningCurrent(this.opening);
+    this.loading = true;
+    try {
+      const data = await this.getUIContext().getHostContext()?.resourceManager.getRawFileContent(this.document.path);
+      if (data !== undefined && current()) this.text = util.TextDecoder.create('utf-8', { fatal: true }).decodeToString(data);
+    } catch (_) { /* The shared page state offers retry. */ }
+    finally { if (current()) this.loading = false; }
+  }
+}
+
+@Component
 export struct SettingsPage {
   @Prop embeddedWide: boolean = false;
   @Prop expandedLayout: boolean = false;
@@ -135,9 +196,7 @@ export struct SettingsPage {
   @State private webdavBusy: boolean = false;
   @State private configRevision: number = 0;
   @State private restoreRevision: number = 0;
-  @State private license: LicenseDocument | undefined = undefined;
-  @State private licenseText: string = '';
-  @State private licenseLoading: boolean = false;
+  private license: LicenseDocument = LICENSES[0];
   @State private buildInfo: ReaderAppBuildInfo = emptyReaderAppBuildInfo();
   @State private paneWidth: number = 0;
   @State private paneX: number = -1;
@@ -146,16 +205,16 @@ export struct SettingsPage {
   private readonly backupScroller: Scroller = new Scroller();
   private readonly aboutScroller: Scroller = new Scroller();
   private readonly licensesScroller: Scroller = new Scroller();
-  private readonly licenseScroller: Scroller = new Scroller();
   private readonly editing: ReaderEditingVisibility = new ReaderEditingVisibility();
   private readonly alerts: ReaderNativeAlertOwner = new ReaderNativeAlertOwner();
   private readonly feedback: ReaderTransientFeedback = new ReaderTransientFeedback();
-  private licenseRequest: number = 0;
+  private licenseOpening: number = 0;
   private versionTapCount: number = 0;
   private versionTapTimestamp: number = 0;
   private mounted: boolean = false;
   private bridge: string = '';
   private remoteBack: (() => boolean) | undefined;
+  onDestinationPresenceChange: (present: boolean) => void = (_present: boolean): void => {};
   isOpeningCurrent: () => boolean = (): boolean => false;
   isInputAllowed: (() => boolean) | undefined = undefined;
   onSectionChange: (section: SettingsSection) => void = (_section: SettingsSection): void => {};
@@ -181,7 +240,6 @@ export struct SettingsPage {
   aboutToAppear(): void { this.mounted = true; this.sectionChanged(); }
   aboutToDisappear(): void {
     this.mounted = false;
-    this.licenseRequest += 1;
     this.versionTapCount = 0;
     this.versionTapTimestamp = 0;
     this.alerts.retire();
@@ -189,7 +247,6 @@ export struct SettingsPage {
   }
   private sectionChanged(): void {
     if (!this.mounted) return;
-    this.licenseRequest += 1;
     this.versionTapCount = 0;
     this.versionTapTimestamp = 0;
     if (this.subpage === 'webdav') this.webdavBusy = false;
@@ -229,9 +286,7 @@ export struct SettingsPage {
   private scrollHome(): void { if (this.mounted && this.activeSection === 'home') this.homeScroller.scrollEdge(Edge.Top); }
   private popSubpage(): boolean {
     if (this.subpage === 'root' || this.saving) return false;
-    this.licenseRequest += 1;
     this.subpage = this.subpage === 'license' ? 'licenses' : 'root';
-    this.license = undefined;
     return true;
   }
   private consumeTemporaryBack(): boolean {
@@ -257,7 +312,7 @@ export struct SettingsPage {
     }
   }
   private title(route: ReaderRouteSurfaceKey): string {
-    if (route === 'settings-licenses') return this.license?.label ?? '开源许可与声明';
+    if (route === 'settings-licenses') return '开源许可与声明';
     if (route === 'settings-general') return '通用设置';
     if (route === 'settings-backup') return '备份与恢复';
     if (route === 'settings-about') return '关于 Reader';
@@ -271,7 +326,10 @@ export struct SettingsPage {
   }
   private route(): ReaderRouteSurfaceKey {
     if (this.subpage === 'webdav' && this.activeSection === 'backup') return 'settings-webdav-config';
-    if (this.activeSection === 'about' && (this.subpage === 'license' || this.subpage === 'licenses')) return 'settings-licenses';
+    if (this.activeSection === 'about') {
+      if (this.subpage === 'license') return 'settings-license';
+      if (this.subpage === 'licenses') return 'settings-licenses';
+    }
     return this.rootRoute();
   }
   private routeBack(): boolean {
@@ -289,6 +347,7 @@ export struct SettingsPage {
       extendsToWindowEdges: !this.embeddedWide, viewportWidth: this.paneWidth, reduceMotion: this.reduceMotion,
       backGestureEnabled: this.isOpeningCurrent() && !settingsBackGestureBlocked(this.busyState(), this.remoteRequestPending),
       secondaryChromeSafeTop: this.headerTopSafeInset,
+      onDestinationPresenceChange: this.onDestinationPresenceChange,
       content: (route: ReaderRouteSurfaceKey, secondaryChrome?: ReaderSecondaryChrome): void => {
         this.scene(route, secondaryChrome);
       }, onBack: (): boolean => this.routeBack() })
@@ -323,16 +382,14 @@ export struct SettingsPage {
         onSaved: (): void => {
           if (this.current() && this.subpage === 'webdav') { this.configRevision += 1; this.popSubpage(); this.notice('WebDAV 配置已保存'); }
         } });
-    } else if (route === 'settings-licenses' && this.subpage === 'license') {
-      Column() {
-        ReaderStandardPage({ variant: 'settingsGeneral', floatingHeader: true,
-          embeddedWide: this.embeddedWide, headerTopSafeInset: this.headerTopSafeInset, secondaryChrome,
-          scroller: this.licenseScroller, initialScrollY: 0, editingHost: this.editing,
-          header: (): void => { this.header(route, secondaryChrome); }, content: (): void => { this.content(route); } }).layoutWeight(1);
-      }.width('100%').height('100%').backgroundColor(readerAppColor('TOK_PAPER', this.scheme))
-        .transition(TransitionEffect.asymmetric(
-          TransitionEffect.OPACITY.animation(readerMotionAnimateParam('app.navigation.push', this.reduceMotion)),
-          TransitionEffect.OPACITY.animation(readerMotionAnimateParam('app.navigation.pop', this.reduceMotion))));
+    } else if (route === 'settings-license') {
+      SettingsLicensePage({ document: this.license, opening: this.licenseOpening, secondaryChrome,
+        embeddedWide: this.embeddedWide, headerTopSafeInset: this.headerTopSafeInset, editingHost: this.editing,
+        paneWidth: this.paneWidth, paneX: this.paneX,
+        isOpeningCurrent: (opening: number): boolean =>
+          this.mounted && opening === this.licenseOpening && this.route() === 'settings-license' && this.isOpeningCurrent(),
+        isInputAllowed: (): boolean => this.current(),
+        onBack: (): void => { this.routeBack(); } });
     } else {
       Column() {
         ReaderStandardPage({ variant: route === 'settings-home' ? 'settingsHome' : 'settingsGeneral', floatingHeader: true,
@@ -579,7 +636,7 @@ export struct SettingsPage {
     }
     CategorySection({ title: '开源与声明' }) {
       ReaderFormRow({ label: '查看开源许可与声明', showTopDivider: false, disclosure: true, onAction: (): void => {
-        if (this.current()) this.subpage = 'licenses';
+        if (this.route() === 'settings-about' && this.current()) this.subpage = 'licenses';
       } });
     }
     if (this.developerToolsUnlocked || this.snapshot.developerMode) {
@@ -600,33 +657,17 @@ export struct SettingsPage {
     }
   }
   @Builder private licenses() {
-    if (this.subpage === 'licenses') {
-      CategorySection({ title: '许可文件' }) {
-        ForEach(LICENSES, (document: LicenseDocument): void => {
-          ReaderFormRow({ label: document.label, disclosure: true, onAction: (): void => { void this.openLicense(document); } });
-        }, (document: LicenseDocument): string => document.path);
-      }
-    } else if (this.licenseLoading || this.licenseText.length === 0) {
-      ReaderPageState({ loading: this.licenseLoading, message: this.licenseLoading ? '正在读取许可文件' : '许可文件暂时无法读取',
-        actionLabel: this.licenseLoading ? '' : '重试', onAction: (): void => {
-          if (this.license !== undefined) void this.openLicense(this.license);
-        } });
-    } else {
-      Text(this.licenseText).width('100%').padding(12).wordBreak(WordBreak.BREAK_WORD).fontColor(readerAppColor('TOK_INK', this.scheme));
+    CategorySection({ title: '许可文件' }) {
+      ForEach(LICENSES, (document: LicenseDocument): void => {
+        ReaderFormRow({ label: document.label, disclosure: true, onAction: (): void => { this.openLicense(document); } });
+      }, (document: LicenseDocument): string => document.path);
     }
   }
-  private async openLicense(document: LicenseDocument): Promise<void> {
-    if (!this.current()) return;
-    const ticket = ++this.licenseRequest;
+  private openLicense(document: LicenseDocument): void {
+    if (this.route() !== 'settings-licenses' || !this.current()) return;
+    this.licenseOpening += 1;
     this.license = document;
     this.subpage = 'license';
-    this.licenseLoading = true;
-    this.licenseText = '';
-    try {
-      const data = await this.getUIContext().getHostContext()?.resourceManager.getRawFileContent(document.path);
-      if (data !== undefined && ticket === this.licenseRequest) this.licenseText = util.TextDecoder.create('utf-8', { fatal: true }).decodeToString(data);
-    } catch (_) { /* The shared page state offers retry. */ }
-    finally { if (ticket === this.licenseRequest) this.licenseLoading = false; }
   }
   private tapVersion(): void {
     if (!this.current()) return;

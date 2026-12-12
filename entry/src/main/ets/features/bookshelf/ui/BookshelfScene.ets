@@ -1442,34 +1442,80 @@ export interface BookshelfDetailScenePorts {
   back: () => void;
 }
 
+interface BookshelfDetailPaint {
+  chapterIndex: number;
+  mutationEnabled: boolean;
+  admissionIdentity: string;
+  headerTopSafeInset: number;
+  groupName?: string;
+  sourceSwitchEnabled: boolean;
+  readingEnabled: boolean;
+  readingBlockedReason: string;
+  inBookshelf: boolean;
+  loadingMessage: string;
+  catalogBusy: boolean;
+  removing: boolean;
+  adding: boolean;
+  cancellingAdd: boolean;
+  shelfMessage: string;
+}
+
 @Component
 export struct BookshelfDetailScene {
-  @ObjectLink @Watch('onEntryChanged') entry: ReadingEntryPresentation;
-  @ObjectLink detail: BookshelfMutationPresentation;
-  @Prop identity: string = '';
-  @Prop foreground: boolean = false;
+  @ObjectLink @Watch('scheduleBodyUpdate') entry: ReadingEntryPresentation;
+  @ObjectLink @Watch('scheduleBodyUpdate') detail: BookshelfMutationPresentation;
+  @Prop @Watch('scheduleBodyUpdate') identity: string = '';
+  @Prop @Watch('scheduleBodyUpdate') foreground: boolean = false;
+  @Prop @Watch('scheduleBodyUpdate') laneActive: boolean = true;
   @Prop directoryRetained: boolean = false;
-  @Prop mutationEnabled: boolean = false;
-  @Prop headerTopSafeInset: number = -1;
+  @Prop @Watch('scheduleBodyUpdate') mutationEnabled: boolean = false;
+  @Prop @Watch('scheduleBodyUpdate') headerTopSafeInset: number = -1;
   ports: BookshelfDetailScenePorts | undefined;
   secondaryChrome: ReaderSecondaryChrome | undefined = undefined;
+  isActiveLane: (() => boolean) | undefined = undefined;
 
   // Adapt stable feature DTO references to the V1 child @Prop source contract.
   // Membership/busy updates still reach the detail, while the SDK can retain
   // its existing observed book/TOC sources until those inputs really change.
   @State private bodyBook: ReadingBookDetail | undefined = undefined;
   @State private bodyToc: LocalReadingTocEntry[] = [];
+  @State private bodyPaint: BookshelfDetailPaint | undefined = undefined;
   private sourceBook: ReadingBookDetail | undefined = undefined;
   private sourceToc: LocalReadingTocEntry[] | undefined = undefined;
   private sourceInBookshelf: boolean = false;
+  private bodyUpdateScheduled: boolean = false;
 
-  aboutToAppear(): void { this.onEntryChanged(); }
+  aboutToAppear(): void {
+    this.updateBody();
+    if (this.bodyPaint === undefined) this.scheduleBodyUpdate();
+  }
 
-  private onEntryChanged(): void {
+  private detailForeground(): boolean {
+    return this.foreground && this.isActiveLane?.() !== false;
+  }
+
+  private scheduleBodyUpdate(): void {
+    if (this.bodyUpdateScheduled) return;
+    this.bodyUpdateScheduled = true;
+    void Promise.resolve().then((): void => {
+      this.bodyUpdateScheduled = false;
+      this.updateBody();
+    });
+  }
+
+  private updateBody(): void {
     const book = this.entry.book, toc = this.entry.toc;
-    // The visible owner retires first on Back. Keep the departing visual data
-    // until Navigation removes its lane. The unqualified actions stay fenced.
-    if (book === undefined) return;
+    // Retirement clears position and TOC before clearing the book.
+    if (!this.detailForeground() || book === undefined) return;
+    const admission = this.detail.admission(book), verdict = this.entry.verdict;
+    this.bodyPaint = {
+      chapterIndex: book.contentKind === 'manga' ? book.mangaPosition?.chapterIndex ?? -1 : this.entry.directoryCurrentChapterIndex,
+      mutationEnabled: this.mutationEnabled, admissionIdentity: this.identity, headerTopSafeInset: this.headerTopSafeInset,
+      groupName: this.entry.detailGroupName, sourceSwitchEnabled: this.detail.sourceSwitchEnabled(book),
+      readingEnabled: verdict === 'readable', readingBlockedReason: remoteContentVerdictLabel(verdict),
+      inBookshelf: this.entry.inBookshelf, loadingMessage: this.entry.loadingMessage, catalogBusy: this.entry.catalogBusy,
+      removing: this.detail.removing(), adding: admission.adding, cancellingAdd: admission.cancelling, shelfMessage: this.detail.message(book),
+    };
     if (toc !== this.sourceToc) {
       this.sourceToc = toc;
       this.bodyToc = toc;
@@ -1485,7 +1531,7 @@ export struct BookshelfDetailScene {
     if (projectChapter || projectGroup) {
       const identity = this.identity;
       void Promise.resolve().then((): void => {
-        if (identity !== this.identity || this.sourceBook === undefined || bookIdentity(this.sourceBook) !== key) return;
+        if (identity !== this.identity || !this.detailInputCurrent(key)) return;
         if (projectChapter) this.ports?.projectCurrentChapter?.(identity);
         if (projectGroup) this.ports?.projectGroup?.(identity);
       });
@@ -1493,61 +1539,67 @@ export struct BookshelfDetailScene {
   }
 
   private detailInputCurrent(key: string): boolean {
-    return this.foreground && this.entry.book !== undefined && bookIdentity(this.entry.book) === key &&
-      this.ports?.captureAction(this.identity)() === true;
+    const identity = this.bodyPaint?.admissionIdentity;
+    return this.detailForeground() && identity !== undefined && identity === this.identity &&
+      this.entry.book !== undefined && bookIdentity(this.entry.book) === key && this.ports?.captureAction(identity)() === true;
+  }
+
+  private captureDocumentSave(key: string): () => boolean {
+    const current = this.ports?.captureDocumentSave?.(this.bodyPaint?.admissionIdentity ?? '');
+    return current === undefined ? (): boolean => this.detailInputCurrent(key) :
+      (): boolean => this.isActiveLane?.() !== false && current();
   }
 
   build() {
-    if (this.bodyBook !== undefined) this.detailSurface();
+    if (this.bodyBook !== undefined && this.bodyPaint !== undefined) this.detailSurface();
   }
 
   @Builder private detailSurface() {
     ForEach([bookIdentity(this.bodyBook!)], (key: string): void => {
       LocalBookDetail({
         book: this.bodyBook!, secondaryChrome: this.secondaryChrome,
-        directoryFocusContext: this.foreground ? 'detail' : this.directoryRetained ? 'directory' : 'inactive',
+        directoryFocusContext: this.foreground && this.laneActive ? 'detail' : this.directoryRetained ? 'directory' : 'inactive',
         toc: this.bodyToc,
-        currentChapterIndex: this.bodyBook!.contentKind === 'manga' ?
-          this.bodyBook!.mangaPosition?.chapterIndex ?? -1 : this.entry.directoryCurrentChapterIndex,
-        groupEnabled: this.entry.inBookshelf && this.ports?.openGroup !== undefined,
-        groupName: this.entry.detailGroupName ?? '',
-        groupNameKnown: this.entry.detailGroupName !== undefined,
+        currentChapterIndex: this.bodyPaint!.chapterIndex,
+        groupEnabled: this.bodyPaint!.inBookshelf && this.ports?.openGroup !== undefined,
+        groupName: this.bodyPaint!.groupName ?? '',
+        groupNameKnown: this.bodyPaint!.groupName !== undefined,
         downloadsEnabled: this.ports?.openDownloads !== undefined,
-        sourceSwitchEnabled: this.detail.sourceSwitchEnabled(this.bodyBook!),
-        headerTopSafeInset: this.headerTopSafeInset,
-        readingEnabled: this.entry.verdict === 'readable',
-        readingBlockedReason: remoteContentVerdictLabel(this.entry.verdict),
-        inBookshelf: this.entry.inBookshelf,
-        loadingMessage: this.entry.loadingMessage,
-        catalogBusy: this.entry.catalogBusy,
-        removalEnabled: this.mutationEnabled,
-        removing: this.detail.removing(),
-        adding: this.detail.admission(this.bodyBook!).adding,
-        cancellingAdd: this.detail.admission(this.bodyBook!).cancelling,
-        shelfMessage: this.detail.message(this.bodyBook!),
+        sourceSwitchEnabled: this.bodyPaint!.sourceSwitchEnabled,
+        headerTopSafeInset: this.bodyPaint!.headerTopSafeInset,
+        readingEnabled: this.bodyPaint!.readingEnabled,
+        readingBlockedReason: this.bodyPaint!.readingBlockedReason,
+        inBookshelf: this.bodyPaint!.inBookshelf,
+        loadingMessage: this.bodyPaint!.loadingMessage,
+        catalogBusy: this.bodyPaint!.catalogBusy,
+        removalEnabled: this.bodyPaint!.mutationEnabled,
+        removing: this.bodyPaint!.removing,
+        adding: this.bodyPaint!.adding,
+        cancellingAdd: this.bodyPaint!.cancellingAdd,
+        shelfMessage: this.bodyPaint!.shelfMessage,
         isDetailActionCurrent: (): boolean => this.detailInputCurrent(key),
-        captureDocumentSave: (): (() => boolean) => this.ports?.captureDocumentSave?.(this.identity) ?? (() => this.detailInputCurrent(key)),
+        captureDocumentSave: (): (() => boolean) => this.captureDocumentSave(key),
         retainedShareFile: this.ports?.retainedShareFile,
         onContinue: this.ports?.openReading ?? (() => {}),
         onSelectChapter: (chapterIndex: number): void => { if (this.detailInputCurrent(key)) this.ports?.openReading(chapterIndex); },
         onOpenDirectory: this.ports?.openDirectory ?? (() => {}),
         onRetryCatalog: this.ports?.retryCatalog ?? (() => {}),
         onOpenDownloads: this.ports?.openDownloads ?? (() => {}),
-        onOpenGroup: (focusId: string): void => this.ports?.openGroup?.(this.identity, focusId),
+        onOpenGroup: (focusId: string): void => this.ports?.openGroup?.(this.bodyPaint!.admissionIdentity, focusId),
         onMoreBack: (handler: (() => boolean) | undefined, lease: string): void => {
           if (handler === undefined || this.detailInputCurrent(key)) this.ports?.registerMoreBack?.(handler, lease);
         },
         onSwitchSource: this.ports?.openSourceSwitch ?? (() => {}),
-        admissionIdentity: this.identity,
+        admissionIdentity: this.bodyPaint!.admissionIdentity,
         onRemove: (identity?: string): void => this.detail.request(identity),
         onCancelAdd: (identity?: string): void => this.detail.cancel(identity),
         onBack: (): void => { if (this.detailInputCurrent(key)) this.ports?.back(); },
       })
         .width('100%').height('100%')
-        .focusable(this.foreground)
-        .hitTestBehavior(this.foreground ? HitTestMode.Default : HitTestMode.None)
-        .customProperty('readerLayoutDebugExcluded', !this.foreground)
-        .accessibilityLevel(this.foreground ? 'auto' : 'no-hide-descendants');
+        .focusable(this.foreground && this.laneActive)
+        .hitTestBehavior(this.foreground && this.laneActive ? HitTestMode.Default : HitTestMode.None)
+        .customProperty('readerLayoutDebugExcluded', !this.foreground || !this.laneActive)
+        .accessibilityLevel(this.foreground && this.laneActive ? 'auto' : 'no-hide-descendants');
     }, (key: string): string => key);
   }
 }

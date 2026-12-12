@@ -15,6 +15,7 @@ export class SyncPresentation {
     const host = SyncOrchestrator.forRuntime(owner);
     if (host === undefined) return;
     this.retire();
+    this.ready = false;
     this.host = host;
     this.identity = identity;
     const attached = (): boolean => this.host === host && this.identity === identity && current();
@@ -38,6 +39,5 @@ export class SyncPresentation {
     this.host?.detachPresentation(this.identity);
     this.host = undefined;
     this.identity = '';
-    this.ready = false;
   }
 }

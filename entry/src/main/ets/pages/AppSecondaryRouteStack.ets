@@ -6,7 +6,7 @@ import { SharedDownloadScene } from '../features/downloads/ui/SharedDownloadScen
 import { SourceJourneySurface } from '../features/source/ui/SourceJourneySurface';
 import { ReaderWideSettingsShell } from '../features/settings/ui/ReaderWideSettingsShell';
 import { DiscoverSurface } from '../features/discover/ui/DiscoverSurface';
-import { BookshelfMultiSelectPage, BookshelfManagementSurface } from '../features/bookshelf/ui/BookshelfSecondary';
+import { BookshelfMultiSelectSurface, BookshelfManagementSurface } from '../features/bookshelf/ui/BookshelfSecondary';
 import { SyncSurface } from '../features/sync/ui/SyncSurface';
 import { ReaderRouteStackSurface, type ReaderRouteSurfaceKey } from '../app/navigation/ReaderRouteStackSurface';
 import type { ReaderRoute, ReaderRouteMotionKind, SettingsSection, TemporaryBackScope } from '../app/navigation/ReaderNavigation';
@@ -103,7 +103,9 @@ export interface AppSecondaryRouteInput {
   readonly presentations: AppSecondaryPresentations;
   readonly actions: AppSecondaryActions;
   readonly coordinator: AppRouteCoordinator;
+  readonly settingsDestinationPresenceChange: (identity: string, present: boolean) => void;
   readonly rootTitleBarActionsActive: boolean;
+  readonly isActiveRootLane?: () => boolean;
 }
 
 export interface AppWideSettingsRouteInput {
@@ -119,7 +121,7 @@ export interface AppWideSettingsRouteInput {
   readonly footerHeight: number;
   readonly toggleCollapsed: () => void;
   readonly onPane: (pane: SettingsPane) => void;
-  readonly routeContent: (route: ReaderRouteSurfaceKey) => void;
+  readonly routeContent: (route: ReaderRouteSurfaceKey, chrome?: ReaderSecondaryChrome, isActiveRootLane?: () => boolean) => void;
   readonly renderStackContent: (params: AppWideSettingsStackParams) => void;
   readonly onBack: () => boolean;
 }
@@ -162,49 +164,45 @@ export function AppSecondaryRouteStack($$: AppSecondaryRouteInput) {
   if ($$.paint === 'bookshelfSettings' || $$.paint === 'settings') {
     SecondarySettingsScene($$);
   } else if ($$.paint === 'bookshelfMultiSelect') {
-    ForEach([$$.presentations.selection.selection.identity], (identity: number): void => {
-      BookshelfMultiSelectPage({
-        books: $$.presentations.selection.selection.books,
-        ready: $$.presentations.selection.selection.ready,
-        initialSelectedKey: $$.presentations.selection.selection.initialKey,
-        busy: $$.presentations.selection.snapshot.batchRemovalBusy || $$.presentations.selection.selectionVerifying,
-        headerTopSafeInset: $$.headerTopSafeInset,
-        secondaryChrome: $$.secondaryChrome,
-        chromeMode: $$.headerMode === 'floatingPill' ? 'floatingPill' : $$.headerMode === 'nativeEdge' ? 'nativeEdge' : 'auto',
-        isInputAllowed: (): boolean => {
-          const current = $$.actions.current();
-          return current.foreground && !current.covered && current.route === 'bookshelfMultiSelect' &&
-            identity === $$.presentations.selection.selection.identity;
-        },
-        onCancel: (): void => {
-          if (identity === $$.presentations.selection.selection.identity) $$.actions.showBookshelf();
-        },
-        onRemoveSelected: (keys: string[]): void => $$.presentations.selection.requestSelectionRemoval(identity, keys),
-        onGroupSelected: (keys: string[]): void => {
-          const scope = $$.actions.current();
-          const owner = scope.owner;
-          if (owner === undefined || scope.covered || !scope.foreground ||
-            $$.presentations.json.opening !== undefined ||
-            $$.presentations.selection.snapshot.importPresentation !== undefined) return;
-          const selected = $$.presentations.selection.selection.books.filter((book): boolean =>
-            keys.includes(`${book.sourceId}\u0000${book.bookId}`));
-          const routeIdentity = `bookshelf-multi-select:${identity}`;
-          const current = (): boolean => {
-            const active = $$.actions.current();
-            return active.route === 'bookshelfMultiSelect' && active.foreground && !active.covered &&
-              $$.presentations.json.opening === undefined &&
-              $$.presentations.selection.snapshot.importPresentation === undefined &&
-              active.owner === owner && active.instance === scope.instance &&
-              $$.presentations.selection.selection.identity === identity;
-          };
-          $$.presentations.groups.openMany(owner, selected, routeIdentity, current, (): void => {
-            $$.actions.showBookshelf();
-          }, (message: string, admitted: () => boolean): void => {
-            if (admitted()) $$.actions.bookshelfFeedback(message, admitted);
-          }, 'reader-bookshelf-multiselect-group', (): boolean => current());
-        },
-      });
-    }, (identity: number): string => identity.toString());
+    BookshelfMultiSelectSurface({
+      presentation: $$.presentations.selection,
+      headerTopSafeInset: $$.headerTopSafeInset,
+      secondaryChrome: $$.secondaryChrome,
+      chromeMode: $$.headerMode === 'floatingPill' ? 'floatingPill' : $$.headerMode === 'nativeEdge' ? 'nativeEdge' : 'auto',
+      isInputAllowed: (identity: number): boolean => {
+        const current = $$.actions.current();
+        return current.foreground && !current.covered && $$.presentations.selection.isSelectionCurrent(identity);
+      },
+      onCancel: (identity: number): void => {
+        if ($$.presentations.selection.isSelectionCurrent(identity)) $$.actions.showBookshelf();
+      },
+      onRemoveSelected: (identity: number, keys: string[]): void =>
+        $$.presentations.selection.requestSelectionRemoval(identity, keys),
+      onGroupSelected: (identity: number, keys: string[]): void => {
+        const scope = $$.actions.current();
+        const owner = scope.owner;
+        if (owner === undefined || scope.covered || !scope.foreground ||
+          $$.presentations.json.opening !== undefined ||
+          $$.presentations.selection.snapshot.importPresentation !== undefined ||
+          !$$.presentations.selection.isSelectionCurrent(identity)) return;
+        const selected = $$.presentations.selection.selection.books.filter((book): boolean =>
+          keys.includes(`${book.sourceId}\u0000${book.bookId}`));
+        const routeIdentity = `bookshelf-multi-select:${identity}`;
+        const current = (): boolean => {
+          const active = $$.actions.current();
+          return active.route === 'bookshelfMultiSelect' && active.foreground && !active.covered &&
+            $$.presentations.json.opening === undefined &&
+            $$.presentations.selection.snapshot.importPresentation === undefined &&
+            active.owner === owner && active.instance === scope.instance &&
+            $$.presentations.selection.isSelectionCurrent(identity);
+        };
+        $$.presentations.groups.openMany(owner, selected, routeIdentity, current, (): void => {
+          $$.actions.showBookshelf();
+        }, (message: string, admitted: () => boolean): void => {
+          if (admitted()) $$.actions.bookshelfFeedback(message, admitted);
+        }, 'reader-bookshelf-multiselect-group', current);
+      },
+    });
   } else if ($$.paint === 'bookshelfManagement') {
     BookshelfManagementSurface({ presentation: $$.presentations.shelfManagement, headerTopSafeInset: $$.headerTopSafeInset,
       secondaryChrome: $$.secondaryChrome, onBack: $$.actions.showBookshelf });
@@ -246,6 +244,7 @@ export function AppSecondaryRouteStack($$: AppSecondaryRouteInput) {
       secondaryChrome: $$.secondaryChrome,
       headerTopSafeInset: $$.headerTopSafeInset,
       identity: $$.coordinator.extensionIdentity($$.scope.instance, $$.scope.mounting, $$.scope.syncOpening, 'sync'),
+      activeRootLane: $$.isActiveRootLane?.() === true,
       expandedLayout: $$.scope.expandedLayout, embeddedWide: $$.embeddedWide,
       onBack: $$.actions.returnToSettings,
     });
@@ -263,6 +262,7 @@ function SecondarySettingsScene($$: AppSecondaryRouteInput) {
     sharedBottomNavigationHeight: $$.scope.footerHeight, homeScrollTopRequest: $$.scope.settingsScrollTop,
     headerTopSafeInset: $$.headerTopSafeInset,
     secondaryChrome: $$.secondaryChrome,
+    onDestinationPresenceChange: $$.settingsDestinationPresenceChange,
     isInputAllowed: (): boolean => $$.actions.settingsInput($$.paint as SettingsRoute),
     onTemporaryBackBridge: (handler: (() => boolean) | undefined, identity: string,
       blocksSettingsSwitch?: () => boolean): void => {
@@ -283,6 +283,7 @@ function SecondaryRulesScene($$: AppSecondaryRouteInput) {
   RulesManagementSurface({
     presentation: $$.presentations.rules,
     identity: $$.actions.rulesIdentity($$.scope.rulesOpening, $$.scope.mounting),
+    activeRootLane: $$.isActiveRootLane?.() === true,
     inputEnabled: $$.scope.foreground && !$$.scope.covered && $$.presentations.json.opening === undefined,
     embeddedWide: $$.embeddedWide,
     headerTopSafeInset: $$.headerTopSafeInset,
@@ -294,11 +295,9 @@ function SecondaryRulesScene($$: AppSecondaryRouteInput) {
         bridgeIdentity, blocksSettingsSwitch);
     },
     onBack: $$.actions.returnFromRules,
-    onImport: (): void => {
-      const scope = $$.actions.current();
-      const activeIdentity = $$.actions.rulesIdentity(scope.rulesOpening, scope.mounting);
-      $$.presentations.json.openRuleBundle($$.presentations.rules, activeIdentity,
-        rulesManagementImportFocus(activeIdentity, $$.embeddedWide));
+    onImport: (identity: string): void => {
+      $$.presentations.json.openRuleBundle($$.presentations.rules, identity,
+        rulesManagementImportFocus(identity, $$.embeddedWide));
     },
   }).enabled($$.presentations.json.opening === undefined)
     .accessibilityLevel($$.presentations.json.opening === undefined ? 'auto' : 'no-hide-descendants');

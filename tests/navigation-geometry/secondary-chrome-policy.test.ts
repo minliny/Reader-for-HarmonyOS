@@ -6,7 +6,7 @@ test('full-window secondary destinations have stable chrome ownership', () => {
   const destinations = [
     'detail', 'directory', 'bookshelfMultiSelect', 'bookshelfManagement', 'bookshelfSettings',
     'rulesManagement', 'sync', 'downloads', 'source', 'sourceTools',
-    'settings-general', 'settings-backup', 'settings-webdav-config', 'settings-about', 'settings-licenses',
+    'settings-general', 'settings-backup', 'settings-webdav-config', 'settings-about', 'settings-licenses', 'settings-license',
   ];
   for (const route of destinations) {
     assert.equal(readerSecondaryChromeRoute(route, true), true, route);
