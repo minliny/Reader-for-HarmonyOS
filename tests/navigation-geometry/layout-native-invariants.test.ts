@@ -27,13 +27,13 @@ function panel(overrides: Partial<LayoutInvariantSurfaceAudit> = {}): LayoutInva
     naturalHeight: 120, ...overrides };
 }
 
-function gate(overrides: Partial<LayoutInvariantNativeSample> = {}) {
+function gate(overrides: Partial<LayoutInvariantNativeSample> = {}, fontScale: number = 1) {
   const native = { viewport, safeViewport, nodes: [leaf('Text', 'title', rect(50, 50, 120, 22)),
     leaf('Image', 'cover-icon', rect(60, 80, 16, 16)), leaf('Button', 'done', rect(60, 200, 44, 44))],
     complete: true, dockBounds: [rect(0, 518, 320, 54)], expectDock: true, surfaces: [panel()],
     density: [{ id: 'search-lane', specId: 'library-search-lane', bounds: rect(0, 80, 320, 48), contentBounds: rect(20, 84, 280, 40) }],
     features: [{ id: 'transport', state: 'pass' as const, detail: 'toggle and peers visible' }], ...overrides };
-  return evaluateLayoutAndNativeInvariants({ safeTopVp: 30, fontScale: 1, nodes: [], scanComplete: native.complete,
+  return evaluateLayoutAndNativeInvariants({ safeTopVp: 30, fontScale, nodes: [], scanComplete: native.complete,
     requiresHeader: false, requiresControl: false, requiresFirstContent: false, modalOpen: true, recoveryPending: false,
     checkRecovery: false, native });
 }
@@ -348,6 +348,31 @@ test('R12 catches historical control-island, chip, inset and stretched-cover siz
     },
   });
   assert.deepEqual(tabletLargeFont.violations, []);
+});
+
+test('R12 separates the detail source target, painted pill, reading card and latest rows', () => {
+  const detail = (specId: string, height: number, inset: number, width: number = 320 - inset * 2) => ({
+    specId, id: specId, bounds: rect(inset, 100, width, height), insetLeft: inset, insetRight: 320 - inset - width,
+  });
+  const valid = gate({ density: [
+    detail('detail-inline-source-target', 44, 228, 63), detail('detail-inline-source-action', 30, 228, 63),
+    detail('detail-reading-card', 67, 29), detail('detail-reading-card-progress', 78, 29),
+    detail('detail-preview-row', 44, 17),
+  ] });
+  assert.deepEqual(valid.missing, []);
+  assert.deepEqual(valid.violations, []);
+  const regressed = [
+    detail('detail-inline-source-target', 32, 228, 63), detail('detail-inline-source-target', 44, 228, 38),
+    detail('detail-inline-source-action', 44, 228, 63), detail('detail-reading-card', 78, 29),
+    detail('detail-reading-card-progress', 67, 29), detail('detail-reading-card-progress', 78, 16),
+    detail('detail-preview-row', 40, 17), detail('detail-preview-row', 77, 17), detail('detail-preview-row', 44, 29),
+  ];
+  assert.deepEqual(gate({ density: regressed }).violations.map(v => [v.rule, v.nodeId]),
+    regressed.map(d => ['R12', d.id]));
+  const large = gate({ density: [detail('detail-reading-card', 85, 29), detail('detail-reading-card-progress', 96, 29),
+    detail('detail-inline-source-action', 38, 228, 75)] }, 1.5);
+  assert.deepEqual(large.violations, []);
+  assert.deepEqual(large.missing, []);
 });
 
 test('R13 scans untagged child text, image, and painted waveform geometry', () => {

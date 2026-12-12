@@ -29,6 +29,7 @@ export interface ReaderSecondaryHeader {
   subtitle: string;
   opacity: number;
   covered: boolean;
+  overDarkBackdrop?: boolean;
   leading?: ReaderSecondaryAction;
   trailing: ReaderSecondaryAction[];
 }
@@ -132,6 +133,7 @@ struct ReaderSecondaryTitleAction {
   @Prop action: ReaderSecondaryAction;
   @Prop active: boolean = false;
   @Prop nativeTitle: boolean = true;
+  @Prop overDarkBackdrop: boolean = false;
   @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
   @StorageProp('readerAppScheme') private scheme: string = 'day';
   @StorageProp('readerSystemScheme') private systemScheme: string = 'day';
@@ -186,7 +188,7 @@ struct ReaderSecondaryTitleAction {
         symbol: this.action.symbol, presentation: this.action.presentation ?? 'system',
         identity: this.action.id, label: this.action.label, actionEnabled: this.active && this.action.enabled !== false,
         scheme: this.scheme, systemScheme: this.systemScheme, navigationPreferences: this.navigationPreferences,
-        inNativeTitleBar: true, onAction: this.onAction,
+        inNativeTitleBar: true, overDarkBackdrop: this.overDarkBackdrop, onAction: this.onAction,
       });
     } else if (this.nativeTitle) {
       this.nativeLabelAction();
@@ -203,6 +205,7 @@ export struct ReaderSecondaryActionGroup {
   @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
   @Prop widthLimit: number = CIRCULAR_SLOT_VP;
   @Prop nativeTitle: boolean = true;
+  @Prop overDarkBackdrop: boolean = false;
   @Prop trailing: boolean = true;
   @State private menuOpen: boolean = false;
   @StorageProp('readerAppScheme') private scheme: string = 'day';
@@ -240,7 +243,7 @@ export struct ReaderSecondaryActionGroup {
           label: '更多操作', actionEnabled: this.active, scheme: this.scheme, systemScheme: this.systemScheme,
           navigationPreferences: this.nativeTitle ? this.navigationPreferences :
             { override: 'unset', renderMode: this.navigationPreferences.renderMode },
-          inNativeTitleBar: this.nativeTitle,
+          inNativeTitleBar: this.nativeTitle, overDarkBackdrop: this.overDarkBackdrop,
           onAction: (): void => { this.menuOpen = true; },
         }).bindMenu(this.active && this.menuOpen, this.menuItems(), {
           placement: this.trailing ? Placement.BottomRight : Placement.BottomLeft,
@@ -248,7 +251,7 @@ export struct ReaderSecondaryActionGroup {
         });
       } else {
         ForEach(this.actions, (action: ReaderSecondaryAction): void => {
-          ReaderSecondaryTitleAction({ action: this.currentAction(action), active: this.active, nativeTitle: this.nativeTitle,
+          ReaderSecondaryTitleAction({ action: this.currentAction(action), active: this.active, nativeTitle: this.nativeTitle, overDarkBackdrop: this.overDarkBackdrop,
             onAction: (): void => this.invoke(action.id) });
         }, (action: ReaderSecondaryAction): string => action.id);
       }
@@ -348,7 +351,7 @@ export struct ReaderSecondaryTitleBar {
     Row({ space: 4 }) {
       Row() {
         ReaderSecondaryActionGroup({ actions: this.leadingActions(), widthLimit: this.widthLimit(),
-          active: this.controlsEnabled(), trailing: false });
+          active: this.controlsEnabled(), trailing: false, overDarkBackdrop: this.chrome.header?.overDarkBackdrop === true });
       }.width(this.sideWidth()).justifyContent(FlexAlign.Start).hitTestBehavior(HitTestMode.Transparent);
       Column({ space: 1 }) {
         if (this.inlineSubtitle()) {
@@ -357,7 +360,7 @@ export struct ReaderSecondaryTitleBar {
             Column() { this.subtitleCaption(); }.layoutWeight(1).constraintSize({ minWidth: 0 });
           }.width('100%').justifyContent(FlexAlign.Center);
         } else {
-          this.titleCaption();
+          if ((this.chrome.header?.title ?? '').length > 0) this.titleCaption();
           if ((this.chrome.header?.subtitle ?? '').length > 0) this.subtitleCaption();
         }
       }.layoutWeight(1).constraintSize({ minWidth: 0 }).opacity(this.chrome.header?.opacity ?? 0)
@@ -365,7 +368,7 @@ export struct ReaderSecondaryTitleBar {
         .accessibilityLevel((this.chrome.header?.opacity ?? 0) > 0 ? 'auto' : 'no-hide-descendants');
       Row() {
         ReaderSecondaryActionGroup({ actions: this.chrome.header?.trailing ?? [], widthLimit: this.widthLimit(),
-          active: this.controlsEnabled() });
+          active: this.controlsEnabled(), overDarkBackdrop: this.chrome.header?.overDarkBackdrop === true });
       }.width(this.sideWidth()).justifyContent(FlexAlign.End).hitTestBehavior(HitTestMode.Transparent);
     }
     .width('100%')

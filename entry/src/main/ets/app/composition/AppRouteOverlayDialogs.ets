@@ -149,6 +149,10 @@ async function openAppShelfGroup(host: AppRouteOverlayDialogHost, owner: ReaderR
     const shelfBook = await new ReaderCoreGateway(owner).loadShelfBook(book.sourceId, book.bookId, current);
     if (!current() || !foreground() || shelfBook?.sourceId !== book.sourceId || shelfBook.bookId !== book.bookId) return;
     host.shelfGroupPresentation.openGroup(owner, shelfBook, identity, current, (): void => {
+      // Reading can retain the same detail page underneath it. Both routes share this confirmed mutation.
+      host.readingEntry.projectDetailGroup(owner, (): boolean =>
+        host.mountedOwner() === owner && host.mounting() === mounting && host.isCurrentRuntime(owner) &&
+        host.readingEntry.book?.sourceId === book.sourceId && host.readingEntry.book?.bookId === book.bookId);
       host.shelfRead.invalidate();
       host.refreshBookshelf();
     }, (message: string, admitted: () => boolean): void => {

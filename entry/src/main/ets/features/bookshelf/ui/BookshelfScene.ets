@@ -1342,6 +1342,7 @@ export interface BookshelfDetailScenePorts {
   retryCatalog: () => void;
   openSourceSwitch: (focusId?: string) => void;
   projectCurrentChapter?: (identity: string) => void;
+  projectGroup?: (identity: string) => void;
   openDownloads?: () => void;
   openGroup?: (identity: string, focusId?: string) => void;
   registerMoreBack?: (handler: (() => boolean) | undefined, identity: string) => void;
@@ -1367,6 +1368,7 @@ export struct BookshelfDetailScene {
   @State private bodyToc: LocalReadingTocEntry[] = [];
   private sourceBook: ReadingBookDetail | undefined = undefined;
   private sourceToc: LocalReadingTocEntry[] | undefined = undefined;
+  private sourceInBookshelf: boolean = false;
 
   aboutToAppear(): void { this.onEntryChanged(); }
 
@@ -1379,16 +1381,20 @@ export struct BookshelfDetailScene {
       this.sourceToc = toc;
       this.bodyToc = toc;
     }
-    if (book === this.sourceBook) return;
     const key = bookIdentity(book);
     const projectChapter = this.sourceBook === undefined || bookIdentity(this.sourceBook) !== key;
-    this.sourceBook = book;
-    this.bodyBook = book;
-    if (projectChapter) {
+    const projectGroup = this.entry.inBookshelf && (projectChapter || !this.sourceInBookshelf);
+    this.sourceInBookshelf = this.entry.inBookshelf;
+    if (book !== this.sourceBook) {
+      this.sourceBook = book;
+      this.bodyBook = book;
+    }
+    if (projectChapter || projectGroup) {
       const identity = this.identity;
       void Promise.resolve().then((): void => {
-        if (identity === this.identity && this.sourceBook !== undefined && bookIdentity(this.sourceBook) === key)
-          this.ports?.projectCurrentChapter?.(identity);
+        if (identity !== this.identity || this.sourceBook === undefined || bookIdentity(this.sourceBook) !== key) return;
+        if (projectChapter) this.ports?.projectCurrentChapter?.(identity);
+        if (projectGroup) this.ports?.projectGroup?.(identity);
       });
     }
   }
@@ -1411,6 +1417,8 @@ export struct BookshelfDetailScene {
         currentChapterIndex: this.bodyBook!.contentKind === 'manga' ?
           this.bodyBook!.mangaPosition?.chapterIndex ?? -1 : this.entry.directoryCurrentChapterIndex,
         groupEnabled: this.entry.inBookshelf && this.ports?.openGroup !== undefined,
+        groupName: this.entry.detailGroupName ?? '',
+        groupNameKnown: this.entry.detailGroupName !== undefined,
         downloadsEnabled: this.ports?.openDownloads !== undefined,
         sourceSwitchEnabled: this.detail.sourceSwitchEnabled(this.bodyBook!),
         headerTopSafeInset: this.headerTopSafeInset,

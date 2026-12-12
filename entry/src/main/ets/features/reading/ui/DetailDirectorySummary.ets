@@ -1,0 +1,288 @@
+import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
+import type { ReadingBookDetail } from '../../../common/reading/ReadingBookDetail';
+import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
+import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
+import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
+import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
+import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
+import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
+import { TYPE_APP_ROW_DETAIL, TYPE_APP_SEGMENT_LABEL, TYPE_CARD_SECTION_HEADING,
+  readerLineHeightFp } from '../../../ui/foundation/ReaderTypography';
+import { detailChapterEmptyText, detailDirectoryTargetIsCurrent, resolveDetailDirectorySummary,
+  type DetailDirectoryShortcutKind, type DetailDirectorySummaryFacts,
+  type DetailDirectorySummaryTarget } from '../presentation/DetailDirectorySummaryPolicy';
+
+// All chapter buttons use the same layout-audit contract.
+const DETAIL_DIRECTORY_SHORTCUT_ID = 'reader-detail-preview-';
+
+interface DetailDirectoryOpening {
+  opening: string;
+}
+
+interface DetailDirectoryReadingCard {
+  opening: string;
+  target: DetailDirectorySummaryTarget;
+}
+
+interface DetailDirectoryLatestRow {
+  opening: string;
+  target: DetailDirectorySummaryTarget;
+  isNewest: boolean;
+}
+
+interface DetailLatestTag {
+  label: string;
+  accent: boolean;
+}
+
+@Component
+export struct DetailDirectorySummary {
+  @StorageProp('readerAppScheme') private scheme: string = 'day';
+  @Prop @Watch('refreshSummary') book: ReadingBookDetail;
+  @Prop @Watch('refreshSummary') toc: LocalReadingTocEntry[] = [];
+  @Prop @Watch('refreshSummary') currentChapterIndex: number = -1;
+  @Prop catalogBusy: boolean = false;
+  @Prop loadingMessage: string = '';
+  @Prop readingEnabled: boolean = true;
+  @Prop readingBlockedReason: string = '';
+  @Prop directoryFocusId: string = '';
+  @Prop directoryEnabled: boolean = false;
+  @Prop chapterEnabled: boolean = false;
+  canOpenDirectory: () => boolean = (): boolean => false;
+  canSelectChapter: () => boolean = (): boolean => false;
+  onOpenDirectory: () => void = (): void => {};
+  onSelectChapter: (index: number) => void = (_index: number): void => {};
+  onRetryCatalog: () => void = (): void => {};
+  @State private summary: DetailDirectorySummaryFacts = resolveDetailDirectorySummary({ toc: [],
+    manga: false, currentChapterIndex: -1 });
+
+  aboutToAppear(): void { this.refreshSummary(); }
+
+  private refreshSummary(): void {
+    this.summary = resolveDetailDirectorySummary({ toc: this.toc, manga: this.book.contentKind === 'manga',
+      currentChapterIndex: this.currentChapterIndex, mangaPosition: this.book.mangaPosition });
+  }
+
+  private isCurrentChapter(target: DetailDirectorySummaryTarget): boolean {
+    return target.chapterIndex !== undefined && target.chapterIndex === this.summary.currentChapterIndex;
+  }
+
+  private shortcutEnabled(target: DetailDirectorySummaryTarget): boolean {
+    return target.chapterIndex === undefined ? this.directoryEnabled : this.chapterEnabled;
+  }
+
+  private openShortcut(opening: string, kind: DetailDirectoryShortcutKind, displayed: DetailDirectorySummaryTarget): void {
+    if (opening !== this.directoryFocusId || this.catalogBusy || this.summary.chapterCount === 0 ||
+      !detailDirectoryTargetIsCurrent(displayed, this.summary, kind)) return;
+    if (displayed.chapterIndex === undefined) {
+      if (this.canOpenDirectory()) this.onOpenDirectory();
+    } else if (this.canSelectChapter()) this.onSelectChapter(displayed.chapterIndex);
+  }
+
+  private shortcutAccessibilityText(kind: DetailDirectoryShortcutKind, target: DetailDirectorySummaryTarget): string {
+    if (kind === 'reading') {
+      const meta = this.summary.readingMetaText.length > 0 ? `，${this.summary.readingMetaText}` : '';
+      return `${this.summary.readingLabel}，${target.title}${meta}`;
+    }
+    return this.isCurrentChapter(target) ? `当前，${target.title}` : target.title;
+  }
+
+  private shortcutKey(target: DetailDirectorySummaryTarget, opening: string): string {
+    return JSON.stringify([opening, target.chapterIndex, target.canonicalChapterTitle, target.title, target.ordinal]);
+  }
+
+  @Builder
+  private heading() {
+    Row({ space: 8 }) {
+      Row({ space: 6 }) {
+        Text('目录')
+          .fontFamily(TYPE_CARD_SECTION_HEADING.fontFamily)
+          .fontWeight(FontWeight.Bold).fontSize(TYPE_CARD_SECTION_HEADING.fontSizeFp)
+          .lineHeight(readerLineHeightFp(TYPE_CARD_SECTION_HEADING.lineHeightFp, TYPE_CARD_SECTION_HEADING.fontSizeFp))
+          .fontColor(readerAppColor('TOK_INK', this.scheme));
+        Text(this.summary.chapterCountText)
+          .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily)
+          .fontWeight(TYPE_APP_ROW_DETAIL.fontWeight).fontSize(12).lineHeight('16fp').fontFeature('"tnum" 1')
+          .fontColor(readerAppColor('TOK_MUTED', this.scheme));
+      }.layoutWeight(1);
+      Button({ type: ButtonType.Normal, stateEffect: false }) {
+        Row({ space: 4 }) {
+          Text('完整目录')
+            .fontFamily(TYPE_APP_SEGMENT_LABEL.fontFamily)
+            .fontWeight(FontWeight.Medium).fontSize(12).lineHeight('16fp')
+            .fontColor(readerAppColor('TOK_GREEN', this.scheme));
+          ReaderSymbolIcon({ symbol: readerUiSymbol('chevronRight'), iconSize: 12,
+            iconColor: readerAppColor('TOK_GREEN', this.scheme) });
+        }.constraintSize({ minHeight: 30 }).padding({ top: 7, right: 10, bottom: 7, left: 10 })
+          .alignItems(VerticalAlign.Center)
+          .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_PRIMARY_SOFT', this.scheme), this.scheme,
+            15, 15, this.directoryEnabled));
+      }
+      .constraintSize({ minWidth: 44, minHeight: 44 }).padding(0)
+      .backgroundColor(Color.Transparent).borderRadius(0)
+      .id(this.directoryFocusId)
+      .enabled(this.directoryEnabled)
+      .accessibilityText('完整目录')
+      .onClick((): void => { if (this.canOpenDirectory()) this.onOpenDirectory(); });
+    }.width('100%').padding({ top: 8, right: 14, bottom: 6, left: 14 }).alignItems(VerticalAlign.Center);
+  }
+
+  @Builder
+  private readingCard($$: DetailDirectoryReadingCard) {
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
+      Column({ space: 7 }) {
+        Row({ space: 8 }) {
+          Row({ space: 5 }) {
+            ReaderSymbolIcon({ symbol: readerUiSymbol('source'), iconSize: 13,
+              iconColor: readerAppColor('TOK_GREEN', this.scheme) });
+            Text(this.summary.readingLabel)
+              .fontFamily(TYPE_APP_SEGMENT_LABEL.fontFamily).fontWeight(FontWeight.Medium)
+              .fontSize(12).lineHeight('16fp')
+              .fontColor(readerAppColor('TOK_GREEN', this.scheme))
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+          }
+          if (this.summary.readingMetaText.length > 0) {
+            Text(this.summary.readingMetaText)
+              .layoutWeight(1)
+              .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily).fontSize(11).lineHeight('15fp').fontFeature('"tnum" 1')
+              .fontColor(readerAppColor('TOK_MUTED', this.scheme))
+              .textAlign(TextAlign.End)
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+          }
+        }.width('100%').alignItems(VerticalAlign.Center);
+        Row({ space: 8 }) {
+          Text($$.target.title)
+            .layoutWeight(1)
+            .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily).fontWeight(FontWeight.Bold)
+            .fontSize(14).lineHeight('20fp')
+            .fontColor(readerAppColor('TOK_INK', this.scheme))
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+          ReaderSymbolIcon({ symbol: readerUiSymbol('chevronRight'), iconSize: 12,
+            iconColor: readerAppColor('TOK_GREEN', this.scheme) });
+        }.width('100%').alignItems(VerticalAlign.Center);
+        if (this.summary.percent !== undefined) {
+          Progress({ value: this.summary.percent, total: 100, type: ProgressType.Linear })
+            .id('reader-detail-reading-progress').width('100%').height(4).style({ strokeWidth: 4 })
+            .color(readerAppColor('TOK_GREEN', this.scheme))
+            .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme))
+            .accessibilityLevel('no');
+        }
+      }.width('100%').padding({ top: 11, right: 12, bottom: 11, left: 12 }).alignItems(HorizontalAlign.Start);
+    }
+    .id(`${DETAIL_DIRECTORY_SHORTCUT_ID}reading`)
+    .width('100%').constraintSize({ minHeight: 44 }).padding(0).clip(true)
+    .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_PRIMARY_BORDER', this.scheme) })
+    .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_PRIMARY_SOFT', this.scheme),
+      this.scheme, 12, 12, this.shortcutEnabled($$.target)))
+    .enabled(this.shortcutEnabled($$.target))
+    .accessibilityRole(AccessibilityRoleType.BUTTON)
+    .accessibilityText(this.shortcutAccessibilityText('reading', $$.target))
+    .onClick((): void => this.openShortcut($$.opening, 'reading', $$.target));
+  }
+
+  @Builder
+  private latestTag($$: DetailLatestTag) {
+    Text($$.label)
+      .fontFamily(TYPE_APP_SEGMENT_LABEL.fontFamily)
+      .fontWeight($$.accent ? FontWeight.Bold : FontWeight.Medium)
+      .fontSize(10).lineHeight('14fp')
+      .fontColor(readerAppColor($$.accent ? 'TOK_ACCENT' : 'TOK_GREEN', this.scheme))
+      .padding({ top: 2, right: 6, bottom: 2, left: 6 })
+      .borderRadius($$.accent ? 5 : 6)
+      .backgroundColor(readerAppColor($$.accent ? 'TOK_READ_CLAY_DOT' : 'TOK_PRIMARY_SOFT', this.scheme));
+  }
+
+  @Builder
+  private latestRow($$: DetailDirectoryLatestRow) {
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
+      Row({ space: 9 }) {
+        Text($$.target.ordinal !== undefined ? `${$$.target.ordinal}` : '')
+          .constraintSize({ minWidth: 32 })
+          .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily).fontSize(11).lineHeight('16fp').fontFeature('"tnum" 1')
+          .fontWeight(this.isCurrentChapter($$.target) ? FontWeight.Medium : FontWeight.Normal)
+          .fontColor(readerAppColor(this.isCurrentChapter($$.target) ? 'TOK_GREEN' : 'TOK_MUTED', this.scheme));
+        Text($$.target.title)
+          .layoutWeight(1).fontFamily(TYPE_APP_ROW_DETAIL.fontFamily)
+          .fontSize(13).lineHeight('18fp')
+          .fontWeight(this.isCurrentChapter($$.target) ? FontWeight.Medium : FontWeight.Normal)
+          .fontColor(readerAppColor(this.isCurrentChapter($$.target) ? 'TOK_GREEN' : 'TOK_INK', this.scheme))
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+        if (this.isCurrentChapter($$.target)) {
+          this.latestTag({ label: '当前', accent: false });
+        } else if ($$.isNewest) {
+          this.latestTag({ label: '新', accent: true });
+        }
+        ReaderSymbolIcon({ symbol: readerUiSymbol('chevronRight'), iconSize: 12,
+          iconColor: readerAppColor('TOK_MUTED', this.scheme), iconOpacity: 0.45 });
+      }.width('100%').padding({ top: 9, right: 14, bottom: 9, left: 14 }).alignItems(VerticalAlign.Center);
+    }
+    .id(`${DETAIL_DIRECTORY_SHORTCUT_ID}latest:${$$.target.chapterIndex}`)
+    .width('100%').constraintSize({ minHeight: 44 }).padding(0).borderRadius(0)
+    .attributeModifier(new ReaderPressFeedback(readerAppColor(this.isCurrentChapter($$.target) ? 'TOK_PRIMARY_SOFT' : 'TOK_CARD_BG', this.scheme),
+      this.scheme, 0, 0, this.shortcutEnabled($$.target)))
+    .enabled(this.shortcutEnabled($$.target))
+    .accessibilityRole(AccessibilityRoleType.BUTTON)
+    .accessibilityText(this.shortcutAccessibilityText('latest', $$.target))
+    .accessibilitySelected(this.isCurrentChapter($$.target))
+    .onClick((): void => this.openShortcut($$.opening, 'latest', $$.target));
+  }
+
+  @Builder
+  private fullWidthSeparator() {
+    Divider().strokeWidth(TOK_BORDER_W).color(readerAppColor('TOK_LINE', this.scheme))
+      .accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
+  }
+
+  @Builder
+  private separator() {
+    Divider().strokeWidth(TOK_BORDER_W).color(readerAppColor('TOK_LINE', this.scheme))
+      .margin({ left: 14, right: 14 }).accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
+  }
+
+  @Builder
+  private chapterShortcuts($$: DetailDirectoryOpening) {
+    Column() {
+      ForEach([this.summary.reading], (target: DetailDirectorySummaryTarget): void => {
+        this.readingCard({ opening: $$.opening, target });
+      }, (target: DetailDirectorySummaryTarget): string => this.shortcutKey(target, $$.opening));
+    }.width('100%').padding({ left: 12, right: 12, bottom: 14 }).alignItems(HorizontalAlign.Start);
+    this.fullWidthSeparator();
+    Row() {
+      Text('最新更新')
+        .layoutWeight(1)
+        .fontFamily(TYPE_APP_SEGMENT_LABEL.fontFamily).fontWeight(FontWeight.Medium).fontSize(12).lineHeight('16fp')
+        .fontColor(readerAppColor('TOK_MUTED', this.scheme));
+      Text(this.summary.latestOrderText)
+        .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily).fontSize(11).lineHeight('14fp')
+        .fontColor(readerAppColor('TOK_MUTED', this.scheme));
+    }.width('100%').padding({ top: 12, right: 14, bottom: 6, left: 14 }).alignItems(VerticalAlign.Center);
+    Column() {
+      ForEach(this.summary.latest, (target: DetailDirectorySummaryTarget, index: number): void => {
+        Column() {
+          if (index > 0) this.separator();
+          this.latestRow({ opening: $$.opening, target, isNewest: index === 0 });
+        }.width('100%').alignItems(HorizontalAlign.Start);
+      }, (target: DetailDirectorySummaryTarget, index: number): string => `${index}:${this.shortcutKey(target, $$.opening)}`);
+    }.width('100%').padding({ bottom: 4 }).alignItems(HorizontalAlign.Start);
+  }
+
+  build() {
+    Column() {
+      this.heading();
+      if (this.summary.chapterCount === 0 || this.catalogBusy) {
+        ReaderPageState({ variant: 'inline', loading: this.catalogBusy,
+          message: detailChapterEmptyText(this.loadingMessage, this.readingEnabled, this.readingBlockedReason),
+          actionLabel: !this.catalogBusy && !this.readingEnabled ? '重试加载' : '',
+          onAction: (): void => { if (this.canOpenDirectory()) this.onRetryCatalog(); } });
+      } else {
+        Column() {
+          this.chapterShortcuts({ opening: this.directoryFocusId });
+        }.width('100%').alignItems(HorizontalAlign.Start);
+      }
+    }
+    .id('reader-detail-directory-summary')
+    .width('100%').alignItems(HorizontalAlign.Start)
+    .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
+    .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) }).borderRadius(16).clip(true);
+  }
+}

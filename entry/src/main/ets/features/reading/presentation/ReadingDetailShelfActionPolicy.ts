@@ -1,3 +1,5 @@
+import type { ReaderUiSymbolKind } from '../../../ui/foundation/ReaderUiSymbolCatalog';
+
 export interface ReadingDetailShelfActionInput {
   inBookshelf: boolean;
   bookAvailable: boolean;
@@ -25,5 +27,26 @@ export function resolveReadingDetailShelfAction(input: ReadingDetailShelfActionI
     enabled: input.removalEnabled && !busy && input.bookAvailable,
     busy,
     tone: input.inBookshelf ? 'ink' : 'accent',
+  };
+}
+
+export interface ReadingDetailShelfControl {
+  id: string;
+  accessibilityText: string;
+  enabled: boolean;
+  loading: boolean;
+  selected: boolean;
+  symbol: ReaderUiSymbolKind;
+}
+
+export function readingDetailShelfControl(action: ReadingDetailShelfAction, adding: boolean): ReadingDetailShelfControl {
+  const selected = action.tone === 'ink';
+  return {
+    id: `reader-detail-shelf-action:${action.label}`,
+    accessibilityText: action.label,
+    enabled: action.enabled,
+    loading: adding || action.busy,
+    selected,
+    symbol: selected ? 'bookshelfAdded' : 'bookshelfAdd',
   };
 }

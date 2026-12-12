@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { globSync } from 'node:fs';
 import { basename } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -6,7 +7,8 @@ import { createHarmonyEtsParser } from './harmony-ets-source.mjs';
 
 // The shipping SDK parses actual component assembly. Native scene checks own
 // rendered bounds, material composition and pointer delivery.
-const { ts, parse } = createHarmonyEtsParser({ cwd: fileURLToPath(new URL('../../', import.meta.url)) });
+const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
+const { ts, parse } = createHarmonyEtsParser({ cwd: repoRoot });
 
 function descendants(root, matches) {
   const result = [];
@@ -239,7 +241,7 @@ test('the shared immersive chrome blurs only the scroll carrier and leaves its v
     node.expression.getText() === 'ReaderTopBlurModifier').length, 1);
 
   const shown = one(root.body.statements.filter(ts.isIfStatement), 'veil visibility');
-  assert.equal(shown.expression.getText(), 'this.immersiveEnabled && this.progress > 0');
+  assert.equal(shown.expression.getText(), 'this.immersiveEnabled && this.progress > 0 && (!this.translucentVeil || this.effects)');
   const veil = component(shown.thenStatement, 'Blank');
   assert.equal(components(scroll.body, 'Blank').length, 0);
   const [gradient] = modifier(veil, 'linearGradient');
@@ -457,7 +459,7 @@ test('native secondary text capsules share the disc height, touch target and flo
   const iconPaint = one(method('ui/controls/ReaderFloatingGlassButton.ets', 'paint').statements, 'icon paint factory');
   assert.ok(ts.isReturnStatement(iconPaint));
   assert.deepEqual(expectCall(iconPaint.expression, 'readerFloatingGlassPaint').map(node => node.getText()), [
-    'this.navigationPreferences', 'this.scheme', 'this.systemScheme', 'this.inNativeTitleBar', 'this.pressPointer >= 0',
+    'this.navigationPreferences', 'this.scheme', 'this.systemScheme', 'this.inNativeTitleBar', 'this.pressPointer >= 0', 'this.overDarkBackdrop',
   ]);
 
   const classic = component(method(file, 'classicLabelAction', owner), 'Button');
@@ -809,33 +811,364 @@ test('only native secondary bodies use the shared title-action clearance', () =>
   assert.equal(top.whenFalse.getText(), 'this.topSafeInset');
 });
 
-test('detail title fades across 32vp after the visible cover and its effective hero inset', () => {
+test('the adaptive detail cover uses native decoding and original pixel dimensions', () => {
+  const file = 'features/reading/ui/DetailCoverHeroStage.ets';
+  const cover = component(method(file, 'build', 'DetailClippedCover'), 'Image');
+  assert.equal(modifier(cover, 'autoResize')[0].kind, ts.SyntaxKind.TrueKeyword);
+  assert.equal(modifier(cover, 'objectFit')[0].getText(), 'ImageFit.Cover');
+  expectCall(modifier(cover, 'sourceSize')[0], 'decodeSize', 'this');
+  const decode = method(file, 'decodeSize', 'DetailClippedCover');
+  const sizing = one(descendants(decode, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'resolveDetailCoverDecodeSize'), 'physical pixel decode sizing');
+  expectCall(sizing.arguments[0], 'vp2px', 'ui');
+  expectCall(sizing.arguments[1], 'vp2px', 'ui');
+  assert.deepEqual(sizing.arguments.map(argument => argument.getText()),
+    ['ui.vp2px(this.coverWidth)', 'ui.vp2px(this.coverHeight)', 'this.naturalRatio']);
+
+  const complete = modifier(cover, 'onComplete')[0];
+  const callback = one(descendants(complete, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.onCoverRatio'), 'intrinsic ratio callback');
+  assert.deepEqual(callback.arguments.map(argument => argument.getText()), ['url', 'event.width / event.height']);
+});
+
+test('the floating detail cover follows the top-anchored motion used by the geometry tests', () => {
+  const file = 'features/reading/ui/DetailCoverHeroStage.ets';
+  const cover = component(privateBuilder(file, 'floatingCover'), 'Stack');
+  component(cover.body, 'DetailClippedCover');
+  const [scale] = modifier(cover, 'scale');
+  assert.equal(property(scale, 'centerY').text, '0');
+  for (const axis of ['x', 'y']) assert.equal(property(scale, axis).getText(), '$$.motion.coverScale');
+  assert.equal(property(modifier(cover, 'translate')[0], 'y').getText(), '$$.motion.coverY');
+  assert.equal(modifier(cover, 'opacity')[0].getText(), '$$.motion.coverOpacity');
+
+  const motion = one(method(file, 'motion').statements, 'motion from the production policy');
+  assert.ok(ts.isReturnStatement(motion));
+  const parameters = expectCall(motion.expression, 'resolveDetailCoverHeroMotion');
+  assert.deepEqual(parameters.map(argument => argument.getText()),
+    ['this.scrollOffset', 'this.geometry.coverHeight', 'this.reduceMotion']);
+  const coverSlot = one(descendants(method(file, 'build'), node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.floatingCover'), 'cover stage consumes the resolved motion');
+  expectCall(property(coverSlot.arguments[0], 'motion'), 'motion', 'this');
+});
+
+test('floating title control preserves system symbol, contrast and disabled ink', () => {
+  const file = 'ui/controls/ReaderFloatingGlassButton.ets';
+  const icon = component(method(file, 'build', 'ReaderFloatingGlassButton'), 'ReaderSymbolIcon').arguments[0];
+  assert.equal(property(icon, 'symbol').getText(), 'this.symbol');
+  assert.equal(property(icon, 'iconSize').text, '18');
+  const [role, scheme] = expectCall(property(icon, 'iconColor'), 'readerAppColor');
+  assert.equal(role.text, 'TOK_INK');
+  assert.equal(scheme.getText(), "this.overDarkBackdrop ? 'night' : this.scheme");
+  assert.equal(property(icon, 'iconOpacity').getText(), 'this.actionEnabled ? 1 : 0.45');
+  assert.equal(property(icon, 'presentation').getText(), 'this.presentation');
+});
+
+test('detail reserves a floating footer for both layouts and preserves the action controls', () => {
   const file = 'features/reading/ui/LocalBookDetail.ets';
+  const dockFile = 'features/reading/ui/DetailActionDock.ets';
+  const page = component(method(file, 'build'), 'ReaderStandardPage').arguments[0];
+  assert.equal(property(page, 'footerMode').text, 'floating');
+  expectCall(property(page, 'reserveFloatingFooter'), 'detailKindConfirmed', 'this');
+  expectCall(property(page, 'footer').body, 'actionDock', 'this');
+  const dock = component(method(file, 'actionDock'), 'DetailActionDock').arguments[0];
+  assert.equal(property(dock, 'readingEnabled').getText(), 'this.readingEnabledNow()');
+  assert.equal(property(dock, 'preferences').getText(), 'this.navigationPreferences');
+
+  const standardFile = 'ui/layout/ReaderStandardPage.ets';
+  const footerReturn = one(descendants(method(standardFile, 'footerSafeBottom'), ts.isReturnStatement), 'footer safe bottom return');
+  assert.ok(ts.isConditionalExpression(footerReturn.expression));
+  assert.equal(footerReturn.expression.condition.getText(), 'this.reserveFloatingFooter');
+  assert.equal(footerReturn.expression.whenTrue.getText(), 'readerFloatingTabBottomInset(metrics)');
+  assert.equal(footerReturn.expression.whenFalse.getText(), 'readerStandardPageFooterBottom(this.variant, metrics, this.footerMode)');
+
+  const refreshIf = one(descendants(method(standardFile, 'refreshGeometry'), node => ts.isIfStatement(node) &&
+    node.expression.getText() === "this.footerMode !== 'solid'"), 'floating footer end inset branch');
+  const endInsetIf = one(descendants(refreshIf.thenStatement, node => ts.isIfStatement(node) &&
+    node.expression.getText() === 'this.contentEndInset >= 0'), 'contentEndInset override branch');
+  assert.ok(ts.isIfStatement(endInsetIf.elseStatement));
+  assert.equal(endInsetIf.elseStatement.expression.getText(), '!this.reserveFloatingFooter');
+
+  const carrier = component(method(dockFile, 'build'), 'Column');
+  assert.equal(modifier(carrier, 'alignItems')[0].getText(), 'HorizontalAlign.Center');
+  assert.equal(modifier(carrier, 'clip')[0].kind, ts.SyntaxKind.FalseKeyword);
+  assert.equal(modifier(carrier, 'hitTestBehavior')[0].getText(), 'HitTestMode.Default');
+  assert.equal(expectCall(modifier(carrier, 'responseRegion')[0], 'readerLayoutCarrierResponseRegion').length, 0);
+  const classic = component(privateBuilder(dockFile, 'classicDock'), 'Row');
+  assert.equal(modifier(classic, 'constraintSize')[0].getText(), '{ maxWidth: DETAIL_DOCK_MAX_WIDTH_VP }');
+  assert.equal(modifier(classic, 'height')[0].getText(), 'detailActionDockHeight()');
+  assert.equal(modifier(classic, 'padding')[0].getText(), 'DETAIL_CLASSIC_DOCK_PADDING_VP');
+  assert.equal(modifier(classic, 'borderRadius')[0].getText(), 'DETAIL_ACTION_RADIUS_VP');
+  assert.equal(expectCall(modifier(classic, 'backgroundColor')[0], 'readerAppColor')[0].text, 'TOK_SURFACE_SOLID');
+  assert.equal(property(modifier(classic, 'customProperty')[1].whenTrue.expression, 'role').text, 'primary-dock');
+
+  const primary = component(privateBuilder(dockFile, 'primaryButton'), 'Button');
+  assert.equal(property(primary.arguments[0], 'type').getText(), 'ButtonType.Capsule');
+  assert.equal(modifier(primary, 'id')[0].text, 'reader-detail-primary-action');
+  assert.equal(modifier(primary, 'height')[0].getText(),
+    "surface !== 'classic' ? DETAIL_ACTION_HEIGHT_VP : DETAIL_CLASSIC_INNER_HEIGHT_VP");
+  assert.equal(expectCall(modifier(component(primary.body, 'Text'), 'fontColor')[0], 'readerAppColor')[0].getText(),
+    "surface === 'glass' ? 'TOK_PRIMARY_DARK' : 'TOK_ON_PRIMARY'");
+  const primaryRow = component(primary.body, 'Row');
+  assert.equal(property(primaryRow.arguments[0], 'space').text, '8');
+  assert.equal(modifier(primaryRow, 'justifyContent')[0].getText(), 'FlexAlign.Center');
+  assert.equal(modifier(primaryRow, 'alignItems')[0].getText(), 'VerticalAlign.Center');
+  const glassIconBranch = one(primaryRow.body.statements.filter(ts.isIfStatement), 'glass primary icon branch');
+  assert.equal(glassIconBranch.expression.getText(), "surface === 'glass'");
+  const primaryGlyph = component(glassIconBranch.thenStatement, 'ReaderSymbolIcon').arguments[0];
+  assert.equal(expectCall(property(primaryGlyph, 'symbol'), 'readerUiSymbol')[0].text, 'bookshelf');
+  assert.equal(property(primaryGlyph, 'iconSize').getText(), 'DETAIL_PRIMARY_GLASS_ICON_SIZE_VP');
+  assert.deepEqual(expectCall(property(primaryGlyph, 'iconColor'), 'readerAppColor').map(node => node.getText()),
+    ["'TOK_PRIMARY_DARK'", 'this.scheme']);
+  assert.equal(property(primaryGlyph, 'iconWeight').getText(), 'DETAIL_SHELF_ICON_WEIGHT');
+  assert.equal(modifier(primary, 'enabled')[0].getText(), 'this.readingEnabled');
+  assert.equal(modifier(primary, 'clip')[0].kind, ts.SyntaxKind.FalseKeyword);
+  assert.ok(modifier(primary, 'border')[0].getStart() < modifier(primary, 'attributeModifier')[0].getStart(),
+    'the primary border precedes the press modifier that sets its radius');
+  const primaryPress = one(descendants(modifier(primary, 'attributeModifier')[0], ts.isNewExpression),
+    'primary press modifier');
+  assert.equal(primaryPress.expression.getText(), 'ReaderPressFeedback');
+  assert.equal(primaryPress.arguments[0].getText(),
+    "surface === 'glass' ? Color.Transparent : readerAppColor('TOK_PRIMARY_DARK', this.scheme)");
+
+  const shelf = component(method(dockFile, 'build', 'DetailShelfButton'), 'Button');
+  assert.equal(property(shelf.arguments[0], 'type').getText(), 'ButtonType.Circle');
+  assert.equal(modifier(shelf, 'id')[0].getText(), 'this.control.id');
+  assert.equal(modifier(shelf, 'accessibilityText')[0].getText(), 'this.control.accessibilityText');
+  assert.equal(modifier(shelf, 'enabled')[0].getText(), 'this.control.enabled');
+  assert.ok(modifier(shelf, 'border')[0].getStart() < modifier(shelf, 'attributeModifier')[0].getStart(),
+    'the shelf border precedes the press modifier that sets its radius');
+  component(shelf.body, 'LoadingProgress');
+  const glyph = component(shelf.body, 'ReaderSymbolIcon').arguments[0];
+  assert.equal(expectCall(property(glyph, 'symbol'), 'readerUiSymbol')[0].getText(), 'this.control.symbol');
+  assert.equal(property(glyph, 'iconSize').getText(), 'this.iconSize');
+  assert.equal(property(glyph, 'iconWeight').getText(), 'DETAIL_SHELF_ICON_WEIGHT');
+  for (const dimension of ['width', 'height']) {
+    assert.equal(modifier(shelf, dimension)[0].getText(), 'this.buttonSize');
+  }
+  const tree = parse(`entry/src/main/ets/${dockFile}`);
+  const constant = name => one(descendants(tree, node => ts.isVariableDeclaration(node) &&
+    node.name.getText() === name), name).initializer.getText();
+  assert.equal(constant('DETAIL_ACTION_HEIGHT_VP'), '56');
+  assert.equal(constant('DETAIL_DOCK_MAX_WIDTH_VP'), '440');
+  assert.equal(constant('DETAIL_SHELF_ICON_WEIGHT'), '600');
+  assert.equal(constant('DETAIL_PRIMARY_GLASS_ICON_SIZE_VP'), '18');
+  assert.equal(constant('DETAIL_NATIVE_DOCK_GAP_VP'), '12');
+  assert.equal(constant('NATIVE_FLOATING_SHADOW_BLEED_X'), '48');
+  assert.equal(constant('NATIVE_FLOATING_SHADOW_BLEED_TOP'), '40');
+  assert.equal(constant('NATIVE_FLOATING_SHADOW_BLEED_BOTTOM'), '56');
+  assert.equal(modifier(carrier, 'padding')[0].properties.some(prop => prop.name?.text === 'bottom'), false);
+  assert.equal(constant('DETAIL_CLASSIC_INNER_HEIGHT_VP'), 'DETAIL_ACTION_HEIGHT_VP - 2 * DETAIL_CLASSIC_DOCK_PADDING_VP');
+  const height = one(tree.statements.filter(node => ts.isFunctionDeclaration(node) &&
+    node.name?.text === 'detailActionDockHeight'), 'shared slot height');
+  assert.equal(height.body.statements[0].expression.getText(), 'DETAIL_ACTION_HEIGHT_VP');
+});
+
+test('detail quality uses two independently sized bottom TabBars and other modes use solid paint', () => {
+  const file = 'features/reading/ui/DetailActionDock.ets';
   const tree = parse(`entry/src/main/ets/${file}`);
-  for (const [name, value] of [
-    ['DETAIL_HERO_TOP_INSET_VP', '12'], ['DETAIL_COVER_HEIGHT_VP', '118'], ['DETAIL_TITLE_FADE_VP', '32'],
-  ]) {
-    const declaration = one(descendants(tree, node => ts.isVariableDeclaration(node) && node.name.getText() === name), name);
-    assert.equal(declaration.initializer.getText(), value);
+  assert.equal(descendants(tree, node => ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) &&
+    ['backgroundEffect', 'backgroundBlurStyle', 'backdropBlur', 'systemMaterial'].includes(node.expression.name.text)).length, 0);
+
+  const mode = one(descendants(method(file, 'build'), ts.isIfStatement), 'native vs classic dock');
+  assert.equal(expectCall(mode.expression, 'isReaderNativeChromeStyle')[0].getText(), 'this.preferences');
+  expectCall(mode.thenStatement.expression, 'nativeDock', 'this');
+  expectCall(mode.elseStatement.expression, 'classicDock', 'this');
+  const gate = method(file, 'canUseGlass').statements.at(-1).expression.getText();
+  assert.equal(gate, 'isReaderRealtimeBlurEnabled(this.preferences) && capabilities.api26 && capabilities.immersiveSurfaceMaterial');
+  const dock = component(privateBuilder(file, 'nativeDock'), 'Row');
+  assert.equal(property(dock.arguments[0], 'space').getText(), 'DETAIL_NATIVE_DOCK_GAP_VP');
+  assert.equal(expectCall(modifier(dock, 'responseRegion')[0], 'readerLayoutCarrierResponseRegion').length, 0);
+  assert.equal(modifier(dock, 'clip')[0].kind, ts.SyntaxKind.FalseKeyword);
+  const quality = one(dock.body.statements, 'quality or solid native dock');
+  expectCall(quality.expression, 'canUseGlass', 'this');
+  const hosts = components(quality.thenStatement, 'DetailGlassTab');
+  assert.equal(hosts.length, 2);
+  assert.equal(property(hosts[0].arguments[0], 'surfaceWidth').getText(), 'this.nativePrimaryWidth()');
+  assert.equal(property(hosts[0].arguments[0], 'scheme').getText(), 'this.scheme');
+  assert.equal(property(hosts[1].arguments[0], 'surfaceWidth').getText(), 'DETAIL_ACTION_HEIGHT_VP');
+  assert.equal(property(hosts[1].arguments[0], 'scheme').getText(), 'this.scheme');
+  expectCall(property(hosts[0].arguments[0], 'content').body, 'primaryButton', 'this');
+  expectCall(property(hosts[1].arguments[0], 'content').body, 'shelfButton', 'this');
+
+  const [stack] = components(method(file, 'build', 'DetailGlassTab'), 'Stack');
+  const tabsGuard = one(descendants(stack, ts.isIfStatement), 'API 26 TabBar guard');
+  assert.equal(expectCall(tabsGuard.expression, 'apiAvailable', 'deviceInfo')[0].text, '26.0.0');
+  const glassLoop = one(descendants(tabsGuard.thenStatement, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'ForEach'), 'scheme and width ForEach');
+  assert.match(glassLoop.arguments[0].getText(), /\$\{this\.scheme\}:\$\{this\.surfaceWidth\}/);
+  const tabs = component(glassLoop.arguments[1], 'Tabs');
+  assert.equal(modifier(tabs, 'vertical')[0].kind, ts.SyntaxKind.FalseKeyword);
+  assert.equal(modifier(tabs, 'barPosition')[0].getText(), 'BarPosition.End');
+  assert.equal(modifier(tabs, 'barOverlap')[0].kind, ts.SyntaxKind.TrueKeyword);
+  assert.equal(modifier(tabs, 'scrollable')[0].kind, ts.SyntaxKind.FalseKeyword);
+  assert.equal(modifier(tabs, 'clip')[0].kind, ts.SyntaxKind.FalseKeyword);
+  assert.equal(modifier(tabs, 'hitTestBehavior')[0].getText(), 'HitTestMode.None');
+  assert.equal(modifier(tabs, 'accessibilityLevel')[0].text, 'no-hide-descendants');
+  assert.equal(modifier(tabs, 'barHeight')[0].getText(), 'DETAIL_ACTION_HEIGHT_VP');
+  const [region] = modifier(tabs, 'responseRegion');
+  assert.equal(property(region, 'x').getText(), 'NATIVE_FLOATING_SHADOW_BLEED_X');
+  assert.equal(property(region, 'y').getText(), 'NATIVE_FLOATING_SHADOW_BLEED_TOP');
+  assert.equal(property(region, 'width').getText(), 'this.surfaceWidth');
+  assert.equal(property(region, 'height').getText(), 'DETAIL_ACTION_HEIGHT_VP');
+  const slot = component(tabs.body, 'TabContent');
+  assert.equal(modifier(slot, 'tabBar')[0].text, '');
+  expectCall(one(stack.body.statements.slice(-1), 'foreground action over glass').expression, 'content', 'this');
+  expectCall(modifier(tabs, 'barFloatingStyle')[0], 'floatingStyle', 'this');
+  const [materialGuard] = method(file, 'floatingStyle', 'DetailGlassTab').statements;
+  assert.equal(expectCall(materialGuard.expression, 'apiAvailable', 'deviceInfo')[0].text, '26.0.0');
+  const style = one(materialGuard.thenStatement.statements, 'guarded material construction').expression;
+  const material = property(style, 'systemMaterial');
+  assert.ok(ts.isNewExpression(material));
+  assert.equal(material.expression.getText(), 'uiMaterial.ImmersiveMaterial');
+  assert.equal(property(material.arguments[0], 'materialColor').getText(), 'Color.Transparent');
+  for (const field of ['applyShadow', 'interactive']) {
+    assert.equal(property(material.arguments[0], field).kind, ts.SyntaxKind.TrueKeyword);
   }
-  const inset = one(method(file, 'detailHeroTopInset').statements, 'mode-specific hero inset').expression;
-  expectCall(inset.condition.left, 'secondaryNativeTitle', 'this');
-  assert.equal(inset.condition.right.getText(), '!this.wideDetail()');
-  assert.equal(inset.whenTrue.text, '0');
-  assert.equal(inset.whenFalse.getText(), 'DETAIL_HERO_TOP_INSET_VP');
-  const layout = one(method(file, 'documents').statements, 'wide and narrow detail documents');
-  for (const [branch, host] of [[layout.thenStatement, 'Row'], [layout.elseStatement, 'Column']]) {
-    const root = branch.statements[0].expression;
-    const block = components(root, host)[0];
-    expectCall(property(modifier(block, 'padding')[0], 'top'), 'detailHeroTopInset', 'this');
+});
+
+test('detail book disables the opaque floating footer veil in classic mode', () => {
+  const standardFile = 'ui/layout/ReaderStandardPage.ets';
+  const scaffoldFile = 'ui/layout/ReaderPageScaffold.ets';
+  const detailFile = 'features/reading/ui/LocalBookDetail.ets';
+  for (const file of [standardFile, scaffoldFile]) {
+    const owner = ownerDeclaration(parse(`entry/src/main/ets/${file}`), basename(file, '.ets'));
+    const flag = one(owner.members.filter(node => ts.isPropertyDeclaration(node) &&
+      node.name.getText() === 'floatingFooterVeil'), file);
+    assert.ok(ts.getDecorators(flag)?.some(node => ts.isIdentifier(node.expression) && node.expression.text === 'Prop'));
+    assert.equal(flag.initializer?.kind, ts.SyntaxKind.FalseKeyword, file);
   }
-  const [coverEnd, opacity] = method(file, 'updateDetailTitle').statements;
-  assert.equal(coverEnd.declarationList.declarations[0].initializer.getText(),
-    'this.detailHeroTopInset() + DETAIL_COVER_HEIGHT_VP');
-  const ramp = one(descendants(opacity, node => ts.isBinaryExpression(node) &&
-    node.right.getText() === 'DETAIL_TITLE_FADE_VP'), 'title fade distance');
-  assert.equal(ramp.operatorToken.kind, ts.SyntaxKind.SlashToken);
-  assert.equal(ramp.left.expression.getText(), 'offset - coverEnd');
+
+  const scaffold = component(method(standardFile, 'build'), 'ReaderPageScaffold').arguments[0];
+  assert.equal(property(scaffold, 'floatingFooterVeil').getText(), 'this.floatingFooterVeil');
+  const detail = component(method(detailFile, 'build'), 'ReaderStandardPage').arguments[0];
+  assert.equal(property(detail, 'floatingFooterVeil').kind, ts.SyntaxKind.FalseKeyword);
+  assert.equal(property(detail, 'initialFooterHeight').getText(),
+    'this.detailKindConfirmed() ? detailActionDockHeight() : 0');
+  const uses = globSync('entry/src/main/ets/**/*.{ets,ts}', { cwd: repoRoot }).flatMap(file =>
+    descendants(parse(file), node => (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) &&
+      (ts.isIdentifier(node.name) || ts.isStringLiteralLike(node.name)) && node.name.text === 'floatingFooterVeil')
+      .map(() => file));
+  assert.deepEqual(uses.sort(), [detailFile, standardFile].map(file => `entry/src/main/ets/${file}`).sort());
+});
+
+test('detail directory summary renders partitioned reading subcard and divided latest rows', () => {
+  const file = 'features/reading/ui/DetailDirectorySummary.ets';
+  const buildIf = one(descendants(method(file, 'build'), node => ts.isIfStatement(node) &&
+    node.expression.getText() === 'this.summary.chapterCount === 0 || this.catalogBusy'), 'empty vs populated directory');
+  assert.equal(descendants(buildIf.elseStatement, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'ForEach').length, 0);
+  const bodyColumn = component(buildIf.elseStatement, 'Column');
+  expectCall(one(bodyColumn.body.statements, 'single container around chapter shortcuts').expression,
+    'chapterShortcuts', 'this');
+
+  const shortcuts = privateBuilder(file, 'chapterShortcuts');
+  const loops = descendants(shortcuts, node => ts.isCallExpression(node) && node.expression.getText() === 'ForEach');
+  assert.equal(loops.length, 2);
+  assert.equal(loops[0].arguments[0].getText(), '[this.summary.reading]');
+  assert.match(loops[0].arguments[2].getText(), /this\.shortcutKey\(target,\s*\$\$\.opening\)/);
+  expectCall(one(loops[0].arguments[1].body.statements.filter(ts.isExpressionStatement), 'reading subcard').expression,
+    'readingCard', 'this');
+
+  const readingButton = component(privateBuilder(file, 'readingCard'), 'Button');
+  assert.ok(modifier(readingButton, 'border')[0].getStart() < modifier(readingButton, 'attributeModifier')[0].getStart(),
+    'reading card border precedes press modifier');
+  component(readingButton.body, 'Progress');
+
+  const latestRow = privateBuilder(file, 'latestRow');
+  const latestButton = component(latestRow, 'Button');
+  for (const button of [readingButton, latestButton]) {
+    assert.ok(Number(property(modifier(button, 'constraintSize')[0], 'minHeight').getText()) >= 44,
+      'every chapter shortcut must own at least 44vp of touch height');
+  }
+  for (const builder of [latestRow, shortcuts]) {
+    assert.equal(descendants(builder, node => ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'opacity').length, 0,
+    'keep chapter ordinals and order hints at theme contrast');
+  }
+
+  const latestLoop = loops[1];
+  assert.equal(latestLoop.arguments[0].getText(), 'this.summary.latest');
+  assert.match(latestLoop.arguments[2].getText(), /this\.shortcutKey\(target,\s*\$\$\.opening\)/);
+  const rowColumn = component(latestLoop.arguments[1], 'Column');
+  const guard = one(rowColumn.body.statements.filter(ts.isIfStatement), 'row divider condition');
+  expectCall(guard.thenStatement.expression, 'separator', 'this');
+  expectCall(one(rowColumn.body.statements.filter(ts.isExpressionStatement), 'chapter row').expression,
+    'latestRow', 'this');
+
+  const sourceText = parse(`entry/src/main/ets/${file}`).getText();
+  assert.equal(sourceText.includes('directoryFooter'), false);
+  assert.equal(sourceText.includes('reader-detail-all-chapters'), false);
+});
+
+test('the scaffold paints a non-interactive gradient between scrolling content and the measured footer', () => {
+  const file = 'ui/layout/ReaderPageScaffold.ets';
+  const veilBuilder = privateBuilder(file, 'footerVeil');
+  const visible = one(veilBuilder.statements, 'positive paint height controls whether the veil is mounted');
+  assert.ok(ts.isIfStatement(visible) && ts.isBinaryExpression(visible.expression));
+  assert.equal(visible.elseStatement, undefined);
+  assert.equal(visible.expression.left.getText(), '$$.paint.height');
+  assert.equal(visible.expression.operatorToken.kind, ts.SyntaxKind.GreaterThanToken);
+  assert.equal(visible.expression.right.text, '0');
+  const veil = component(visible.thenStatement, 'Column');
+  assert.equal(modifier(veil, 'width')[0].text, '100%');
+  assert.equal(modifier(veil, 'height')[0].getText(), '$$.paint.height');
+  assert.equal(modifier(veil, 'layoutGravity')[0].getText(), 'LocalizedAlignment.BOTTOM');
+  assert.equal(modifier(veil, 'hitTestBehavior')[0].getText(), 'HitTestMode.None');
+  assert.equal(modifier(veil, 'accessibilityLevel')[0].text, 'no');
+  const [gradient] = modifier(veil, 'linearGradient');
+  assert.equal(property(gradient, 'direction').getText(), 'GradientDirection.Bottom');
+  assert.equal(property(gradient, 'colors').getText(), '$$.paint.colors');
+  const [area, edges] = modifier(veil, 'expandSafeArea');
+  assert.deepEqual(area.elements.map(edge => edge.getText()), ['SafeAreaType.SYSTEM', 'SafeAreaType.CUTOUT']);
+  assert.deepEqual(edges.elements.map(edge => edge.getText()), ['SafeAreaEdge.BOTTOM']);
+  const effects = new Set(['attributeModifier', 'blur', 'linearGradientBlur', 'backdropBlur', 'backgroundBlurStyle',
+    'foregroundBlurStyle', 'backgroundEffect', 'systemMaterial']);
+  assert.deepEqual(descendants(veilBuilder, node => ts.isCallExpression(node) &&
+    ts.isPropertyAccessExpression(node.expression) && effects.has(node.expression.name.text)), []);
+
+  const [root] = components(method(file, 'build'), 'Stack');
+  const siblings = root.body.statements;
+  const body = one(siblings.filter(statement => descendants(statement, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.content').length > 0), 'scroll carrier sibling');
+  const mount = one(siblings.filter(statement => ts.isExpressionStatement(statement) &&
+    ts.isCallExpression(statement.expression) && statement.expression.expression.getText() === 'this.footerVeil'),
+    'veil sibling outside the measured footer');
+  const footer = one(siblings.filter(statement => components(statement, 'ReaderFooterHost').length > 0),
+    'measured footer carrier sibling');
+  assert.ok(body.getStart() < mount.getStart() && mount.getStart() < footer.getStart());
+  const bodyLayer = Number(modifier(component(body, 'Stack'), 'zIndex')[0].text);
+  const veilLayer = Number(modifier(veil, 'zIndex')[0].text);
+  const footerLayer = Number(modifier(component(footer, 'Column'), 'zIndex')[0].text);
+  assert.ok(bodyLayer < veilLayer && veilLayer < footerLayer);
+  const [slot] = expectCall(mount.expression, 'footerVeil', 'this');
+  const inputs = expectCall(property(slot, 'paint'), 'readerFloatingFooterVeilPaint');
+  assert.deepEqual(inputs.map(argument => argument.getText()),
+    ['this.geometry.footer', 'this.appThemeScheme', 'this.floatingFooterVeil']);
+});
+
+test('native detail keeps the title empty and drives contrast from the paper edge', () => {
+  const file = 'features/reading/ui/LocalBookDetail.ets';
+  const header = component(privateBuilder(file, 'detailHeader'), 'PageBackBar').arguments[0];
+  const title = property(header, 'title');
+  assert.ok(ts.isConditionalExpression(title));
+  expectCall(title.condition, 'secondaryNativeTitle', 'this');
+  assert.equal(title.whenTrue.text, '');
+  assert.equal(title.whenFalse.text, '书籍详情');
+  assert.equal(property(header, 'secondaryOverDarkBackdrop').getText(), 'this.overDarkBackdrop');
+  assert.equal(header.properties.some(node => node.name?.getText() === 'secondaryTitleOpacity'), false);
+
+  const paper = method(file, 'heroDocuments');
+  const spacer = component(paper, 'Blank');
+  assert.equal(modifier(spacer, 'height')[0].getText(), 'this.heroGeometry().sheetTop');
+  const contrast = method(file, 'resolveDetailContrast');
+  const predicates = descendants(contrast, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'detailCoverUsesDarkBackdrop');
+  assert.deepEqual(predicates.map(predicate => predicate.arguments.map(argument => argument.getText())),
+    [['this.heroScrollOffset', 'sheetTop', 'buttonCenter'], ['this.heroScrollOffset', 'sheetTop', 'safeTop / 2']]);
+  const hero = component(method(file, 'heroStage'), 'DetailCoverHeroStage').arguments[0];
+  expectCall(property(hero, 'geometry'), 'heroGeometry', 'this');
+  assert.equal(property(hero, 'naturalRatio').getText(), 'this.coverRatio');
+  expectBuilder(hero, 'content', 'heroDocuments');
 });
 
 test('bookshelf management and settings keep legacy padding without stacking it below native chrome', () => {
@@ -977,8 +1310,22 @@ test('each secondary scroll body reaches one veil carrier and native paint does 
   const standardPath = 'ui/layout/ReaderStandardPage.ets';
   const standard = parse(`entry/src/main/ets/${standardPath}`);
   const standardCarrier = component(standard, 'ReaderImmersiveTopContent');
-  const mounting = one(method(standardPath, 'pageBody').statements, 'one body carrier routing decision');
-  assert.ok(ts.isIfStatement(mounting));
+  const custom = one(method(standardPath, 'pageBody').statements, 'one body carrier routing decision');
+  assert.ok(ts.isIfStatement(custom) && ts.isIfStatement(custom.elseStatement));
+  assert.equal(custom.expression.getText(), "this.scrollOwner === 'custom'");
+  expectCall(one(custom.thenStatement.statements, 'custom body').expression, 'customScrollBody', 'this');
+  const refresh = method(standardPath, 'refreshGeometry');
+  assert.deepEqual(descendants(refresh, node => ts.isIdentifier(node) && node.text === 'onCustomScrollLayout'), []);
+  one(descendants(refresh, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.requestCustomScrollLayout'), 'geometry schedules custom scroll layout');
+  const publisher = method(standardPath, 'requestCustomScrollLayout');
+  const frame = one(descendants(publisher, node => ts.isNewExpression(node) &&
+    node.expression.getText() === 'ReaderPostLayoutFrame'), 'post-layout frame');
+  const receiver = one(descendants(publisher, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.onCustomScrollLayout'), 'custom scroll receive call');
+  assert.equal(one(descendants(frame.arguments[1], node => node === receiver), 'receive inside frame'), receiver);
+  expectCall(receiver.arguments[0], 'scrollLayout', 'this');
+  const mounting = custom.elseStatement;
   assert.equal(mounting.expression.getText(),
     "this.secondaryChrome !== undefined || (this.scrollOwner !== 'native-list' && this.immersiveTitle.length > 0)");
   assert.equal(component(mounting.thenStatement, 'ReaderImmersiveTopContent').getText(), standardCarrier.getText());
@@ -1003,8 +1350,25 @@ test('each secondary scroll body reaches one veil carrier and native paint does 
   assert.equal(earlyExit.thenStatement.expression, undefined);
   assert.ok(earlyExit.getStart() < projectedFade.getStart());
 
+  const detail = parse('entry/src/main/ets/features/reading/ui/LocalBookDetail.ets');
+  const detailPage = component(detail, 'ReaderStandardPage').arguments[0];
+  const customBody = property(detailPage, 'customScrollBody');
+  expectCall(one(customBody.body.statements, 'detail body').expression, 'immersionBody', 'this');
+  const onLayout = property(detailPage, 'onCustomScrollLayout');
+  assert.ok(ts.isArrowFunction(onLayout));
+  assert.equal(expectCall(onLayout.body, 'acceptHeroInsets', 'this')[0].getText(), 'layout');
+  assert.equal(property(detailPage, 'secondaryChrome').getText(), 'this.secondaryChrome');
+  const detailOwner = property(detailPage, 'scrollOwner');
+  assert.ok(ts.isConditionalExpression(detailOwner));
+  expectCall(detailOwner.condition, 'narrowHero', 'this');
+  assert.equal(detailOwner.whenTrue.text, 'custom');
+  assert.equal(detailOwner.whenFalse.text, 'page');
+  const detailCarrier = component(detail, 'ReaderImmersiveTopContent').arguments[0];
+  expectCall(property(detailCarrier, 'effects'), 'heroQuality', 'this');
+  assert.equal(property(detailCarrier, 'translucentVeil').kind, ts.SyntaxKind.TrueKeyword);
+  expectCall(property(detailCarrier, 'progress'), 'readerTopFadeProgress');
+
   for (const file of [
-    'features/reading/ui/LocalBookDetail.ets',
     'features/settings/ui/SettingsPage.ets',
     'features/bookshelf/ui/BookshelfSecondary.ets',
     'features/settings/ui/RulesManagementPage.ets',
@@ -1038,4 +1402,80 @@ test('each secondary scroll body reaches one veil carrier and native paint does 
     assert.equal(descendants(tree, node => ts.isCallExpression(node) &&
       ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'linearGradientBlur').length, 0);
   }
+});
+
+test('detail synopsis aligns its quote rule beside the measured body and keeps the paper fade in the text stack', () => {
+  const file = 'features/reading/ui/DetailSynopsis.ets';
+  const row = component(privateBuilder(file, 'summaryText'), 'Row');
+  assert.equal(property(row.arguments[0], 'space').text, '10');
+  assert.equal(row.body.statements.length, 2);
+  const [quoteChild, textChild] = row.body.statements;
+  const quote = component(quoteChild, 'Column');
+  assert.equal(modifier(quote, 'width')[0].text, '2.5');
+  assert.equal(modifier(quote, 'borderRadius')[0].text, '1.25');
+  assert.equal(modifier(quote, 'alignSelf')[0].getText(), 'ItemAlign.Stretch');
+  assert.equal(property(modifier(quote, 'margin')[0], 'top').text, '3');
+  assert.equal(property(modifier(quote, 'margin')[0], 'bottom').text, '3');
+  assert.equal(expectCall(modifier(quote, 'backgroundColor')[0], 'readerAppColor')[0].text, 'TOK_PRIMARY_DARK');
+  const opacity = modifier(quote, 'opacity')[0];
+  assert.ok(ts.isConditionalExpression(opacity));
+  assert.equal(opacity.condition.getText(), "this.scheme === 'night'");
+  assert.equal(opacity.whenTrue.text, '0.44');
+  assert.equal(opacity.whenFalse.text, '0.36');
+  assert.equal(modifier(quote, 'accessibilityLevel')[0].text, 'no');
+  assert.equal(modifier(quote, 'hitTestBehavior')[0].getText(), 'HitTestMode.None');
+
+  const body = component(textChild, 'Stack');
+  assert.equal(modifier(body, 'layoutWeight')[0].text, '1');
+  const [areaChanged] = modifier(body, 'onAreaChange');
+  assert.ok(ts.isArrowFunction(areaChanged));
+  expectCall(expectCall(areaChanged.body, 'updateTextWidth', 'this')[0], 'readerPageAreaLength');
+  expectCall(modifier(component(body, 'Column'), 'linearGradient')[0], 'paperFade', 'this');
+});
+
+test('detail hero backdrop follows the paper seam and only expands into the top safe area', () => {
+  const file = 'features/reading/ui/DetailCoverHeroStage.ets';
+  const [backdrop, artwork] = components(privateBuilder(file, 'backdrop'), 'Stack');
+  const height = modifier(backdrop, 'height')[0];
+  assert.deepEqual(expectCall(height, 'resolveDetailCoverBackdropHeight').map(node => node.getText()),
+    ['this.geometry.sheetTop', 'this.scrollOffset', '$$.motion']);
+  const safeArea = modifier(backdrop, 'expandSafeArea')[1];
+  assert.deepEqual(safeArea.elements.map(node => node.getText()), ['SafeAreaEdge.TOP']);
+  assert.equal(property(modifier(backdrop, 'scale')[0], 'centerY').text, '0');
+  assert.equal(modifier(artwork, 'clip')[0].kind, ts.SyntaxKind.TrueKeyword);
+
+  const detail = method('features/reading/ui/LocalBookDetail.ets', 'heroDocuments');
+  const paper = one(components(detail, 'Column').filter(node => node.arguments.length > 0), 'scrolling paper');
+  const rounding = modifier(paper, 'borderRadius')[0];
+  for (const corner of ['topLeft', 'topRight']) {
+    assert.equal(property(rounding, corner).getText(), 'DETAIL_PAPER_TOP_RADIUS');
+  }
+  const [paperColor] = expectCall(modifier(paper, 'backgroundColor')[0], 'readerAppColor');
+  assert.equal(paperColor.text, 'TOK_PAPER');
+  const pageStyle = method('ui/layout/ReaderStandardPage.ets', 'frameStyle');
+  const pageBackground = one(descendants(pageStyle, node => ts.isVariableDeclaration(node) &&
+    node.name.getText() === 'pageBackground'), 'scaffold paper color');
+  assert.equal(expectCall(pageBackground.initializer, 'readerAppColor')[0].text, paperColor.text);
+});
+
+test('detail synopsis toggle compresses its visual lane and retains the shared 44vp hit target', () => {
+  const file = 'features/reading/ui/DetailSynopsis.ets';
+  const tree = parse(`entry/src/main/ets/${file}`);
+  const height = one(descendants(tree, node => ts.isVariableDeclaration(node) &&
+    node.name.getText() === 'DETAIL_SYNOPSIS_TOGGLE_HEIGHT'), 'toggle visual height');
+  assert.equal(height.initializer.text, '26');
+  const button = component(privateBuilder(file, 'toggle'), 'Button');
+  const minHeight = property(modifier(button, 'constraintSize')[0], 'minHeight');
+  assert.equal(minHeight.getText(), height.name.getText());
+  assert.equal(property(modifier(button, 'margin')[0], 'top').text, '3');
+  assert.deepEqual(expectCall(modifier(button, 'responseRegion')[0], 'readerUnionTouchRegion')
+    .map(node => node.getText()), ["'100%'", height.name.getText()]);
+  const layout = component(method(file, 'build'), 'Column');
+  assert.equal(layout.arguments.length, 0, 'the heading and button own their distinct vertical gaps');
+  assert.equal(property(modifier(layout, 'padding')[0], 'bottom').getText(),
+    '(READER_ACTION_MIN_TARGET - DETAIL_SYNOPSIS_TOGGLE_HEIGHT) / 2');
+  const targets = parse('entry/src/main/ets/ui/controls/ReaderActionAccessibility.ets');
+  const target = one(descendants(targets, node => ts.isVariableDeclaration(node) &&
+    node.name.getText() === 'READER_ACTION_MIN_TARGET'), 'shared minimum touch target');
+  assert.equal(target.initializer.text, '44');
 });

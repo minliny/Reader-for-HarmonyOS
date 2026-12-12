@@ -4,12 +4,18 @@ import { ReaderPageFrameModifier, readerLayoutCarrierResponseRegion } from './Re
 import { ReaderPageGeometry } from './ReaderPageGeometry';
 import { ReaderFooterFrameStyle, ReaderFrameStyle } from './ReaderFrameStyle';
 import { ReaderNativeSlotMeasurement } from './ReaderNativeSlotMeasurement';
+import { readerFloatingFooterVeilPaint, type ReaderFloatingFooterVeilPaint } from './ReaderScrollLayout';
 import { readerBeginTransition, readerTransitionsEnabled } from '../foundation/ReaderTransitionSignals';
+
+interface ReaderFooterVeilSlot {
+  paint: ReaderFloatingFooterVeilPaint;
+}
 
 /** One native frame for finite categories. Geometry inputs are measured safe,
  * rail or card offsets. Visual surfaces and layers stay at the shared owner. */
 @Component
 export struct ReaderPageScaffold {
+  @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
   // Hidden reading sessions still receive real layout and retain their actors.
   @Prop pageVisible: boolean = true;
   /** A surrounding surface may own the sole fixed header for this content. */
@@ -21,6 +27,7 @@ export struct ReaderPageScaffold {
   @Prop headerMeasurementKey: number = 0;
   @Prop footerMeasurementKey: number = 0;
   @Prop auditFooterDock: boolean = true;
+  @Prop floatingFooterVeil: boolean = false;
   @Prop transitionHeaderNativeId: string = '';
   private readonly footerTransitionId: string = new ReaderNativeSlotMeasurement().id;
   /** Resolved page contract. The measured header height still arrives below. */
@@ -77,6 +84,18 @@ export struct ReaderPageScaffold {
       scope: this.footerTransitionId, nodes, axis: 'x' });
   }
 
+  @Builder private footerVeil($$: ReaderFooterVeilSlot) {
+    if ($$.paint.height > 0) {
+      Column().id('reader-floating-footer-veil')
+        .width('100%').height($$.paint.height)
+        .layoutGravity(LocalizedAlignment.BOTTOM).zIndex(19)
+        .linearGradient({ direction: GradientDirection.Bottom, colors: $$.paint.colors })
+        .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT], [SafeAreaEdge.BOTTOM])
+        .hitTestBehavior(HitTestMode.None)
+        .accessibilityLevel('no');
+    }
+  }
+
   build() {
     Stack({ alignContent: this.frameStyle.alignment === 'top' ? Alignment.Top : Alignment.TopStart }) {
       Stack({ alignContent: Alignment.TopStart }) { this.content(); }
@@ -101,6 +120,8 @@ export struct ReaderPageScaffold {
           .hitTestBehavior(this.headerPresentationOnly ? HitTestMode.None : HitTestMode.Default)
           .responseRegion(readerLayoutCarrierResponseRegion());
       }
+      this.footerVeil({ paint: readerFloatingFooterVeilPaint(
+        this.geometry.footer, this.appThemeScheme, this.floatingFooterVeil) });
       // Keep sibling blocking on a child hit. A layout carrier's empty lane
       // has no hit region of its own, even when it spans the viewport width.
       Column() {

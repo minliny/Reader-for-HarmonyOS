@@ -214,8 +214,12 @@ const DENSITY_SPECS: LayoutDensitySpec[] = [
   { id: 'source-status-chip', minHeight: 26, maxHeight: 30, lineGrowth: 14, maximumGap: 30, strict: true },
   { id: 'source-footer-action', minHeight: 38, maxHeight: 42, lineGrowth: 16, maximumGap: 42, strict: true },
   { id: 'download-book-cover', minHeight: 64, maxHeight: 68, lineGrowth: 0, maximumGap: 68, minWidth: 46, maxWidth: 50, minAspectRatio: 0.68, maxAspectRatio: 0.78, strict: true },
-  { id: 'detail-inline-source-action', minHeight: 30, maxHeight: 34, lineGrowth: 14, maximumGap: 34, strict: true },
-  { id: 'detail-preview-row', minHeight: 44, maxHeight: 48, lineGrowth: 22, maximumGap: 48, strict: true },
+  { id: 'detail-inline-source-target', minHeight: 44, maxHeight: 48, minWidth: 44, lineGrowth: 16, maximumGap: 48, strict: true },
+  { id: 'detail-inline-source-action', minHeight: 30, maxHeight: 34, lineGrowth: 16, maximumGap: 34, strict: true },
+  // 16fp + 20fp lines, 22vp padding and a 7vp gap. Progress adds a second gap and a 4vp track.
+  { id: 'detail-reading-card', minHeight: 64, maxHeight: 68, lineGrowth: 36, maximumGap: 68, expectedInsetX: 28, insetTolerance: 2, strict: true },
+  { id: 'detail-reading-card-progress', minHeight: 75, maxHeight: 79, lineGrowth: 36, maximumGap: 79, expectedInsetX: 28, insetTolerance: 2, strict: true },
+  { id: 'detail-preview-row', minHeight: 44, maxHeight: 48, lineGrowth: 22, maximumGap: 48, expectedInsetX: 16, insetTolerance: 2, strict: true },
 ];
 
 function validRect(rect?: LayoutInvariantRect): boolean {

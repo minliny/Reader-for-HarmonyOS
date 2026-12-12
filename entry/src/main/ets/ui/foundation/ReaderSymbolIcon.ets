@@ -26,7 +26,7 @@ export struct ReaderSymbolIcon {
   @Prop symbol: Resource;
   @Prop iconSize: number = 18;
   @Prop iconColor: ResourceColor = Color.Black;
-  @Prop iconWeight: FontWeight = FontWeight.Medium;
+  @Prop iconWeight: FontWeight | number = FontWeight.Medium;
   @Prop iconOpacity: number = 1;
   @Prop iconRotation: number = 0;
   @Prop nativeId: string = '';

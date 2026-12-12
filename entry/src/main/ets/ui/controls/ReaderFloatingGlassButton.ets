@@ -65,11 +65,11 @@ class ReaderFloatingGlassPaint implements AttributeModifier<CommonAttribute> {
 }
 
 export function readerFloatingGlassPaint(navigationPreferences: ReaderNavigationPreferences, scheme: string,
-  systemScheme: string, inNativeTitleBar: boolean, pressed: boolean = false): AttributeModifier<CommonAttribute> {
+  systemScheme: string, inNativeTitleBar: boolean, pressed: boolean = false, overDarkBackdrop: boolean = false): AttributeModifier<CommonAttribute> {
   const material = inNativeTitleBar
     ? readerNativeHostMaterial('navigationBar', navigationPreferences, scheme, systemScheme) : undefined;
   const fallback = readerCustomSurfacePaint('navigationBar', navigationPreferences);
-  return new ReaderFloatingGlassPaint(material, fallback.frosted, scheme, pressed);
+  return new ReaderFloatingGlassPaint(material, fallback.frosted, overDarkBackdrop ? 'night' : scheme, pressed);
 }
 
 /** Independent chrome action whose label and hit target belong to the native Button. */
@@ -84,6 +84,7 @@ export struct ReaderFloatingGlassButton {
   @Prop scheme: string = 'day';
   @Prop systemScheme: string = 'day';
   @Prop inNativeTitleBar: boolean = false;
+  @Prop overDarkBackdrop: boolean = false;
   @Prop navigationPreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
   onAction: () => void = (): void => {};
 
@@ -91,7 +92,7 @@ export struct ReaderFloatingGlassButton {
 
   private paint(): AttributeModifier<CommonAttribute> {
     return readerFloatingGlassPaint(this.navigationPreferences, this.scheme, this.systemScheme, this.inNativeTitleBar,
-      this.pressPointer >= 0);
+      this.pressPointer >= 0, this.overDarkBackdrop);
   }
 
   build() {
@@ -99,7 +100,7 @@ export struct ReaderFloatingGlassButton {
       ReaderSymbolIcon({
         symbol: this.symbol,
         iconSize: 18,
-        iconColor: readerAppColor('TOK_INK', this.scheme),
+        iconColor: readerAppColor('TOK_INK', this.overDarkBackdrop ? 'night' : this.scheme),
         iconOpacity: this.actionEnabled ? 1 : 0.45,
         presentation: this.presentation,
       });
