@@ -736,6 +736,7 @@ export function ReaderControlBrightnessRail($$: ReaderQuickHomeProps) {
         height: Math.max(44, $$.quick.brightnessAutoHitHeight()),
       })
       .margin({ top: $$.quick.brightnessAutoMarginTop() })
+      .id('reader-control-brightness-auto')
       .accessibilityText($$.quick.host.reading.brightness().automatic ? '跟随系统亮度，已开启，点击改为手动' : '手动亮度，点击跟随系统')
       .accessibilitySelected($$.quick.host.reading.brightness().automatic)
       .enabled($$.quick.brightnessInputEnabled())

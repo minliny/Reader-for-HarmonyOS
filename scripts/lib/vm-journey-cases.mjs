@@ -960,9 +960,9 @@ export const journeys = {
     await waitAutoPageCountdown(ui, mode, 2, '核对继续自动翻页后进入下一轮倒计时');
     await returnFromPlaybackCapsule(ui, mode, 'autoPage', '自动翻页', toggle);
     const pauseAction = { ...toggle, selected: 'true' };
-    const resumeAction = { ...toggle, selected: 'false' };
+    const inactiveToggle = { ...toggle, selected: 'false' };
     await ui.tap('暂停自动计时后验证手动切章', pauseAction, {
-      route: 'reading', all: [auto, resumeAction, stop], modalOpen: true,
+      route: 'reading', all: [auto, inactiveToggle, stop], modalOpen: true,
     });
     const chapterLabel = { type: 'Text', text: /测试编号 \d+$/u, within: controlTopBar };
     const chapterBefore = /测试编号 (\d+)$/u.exec(ui.value(chapterLabel) ?? '');
@@ -974,7 +974,8 @@ export const journeys = {
     });
     const chapterStayOpen = expectedChapter => ({
       route: 'reading',
-      all: [auto, resumeAction, stop, expectedChapterLabel(expectedChapter)],
+      all: [auto, inactiveToggle, stopDisabled, expectedChapterLabel(expectedChapter)],
+      none: [stop],
       modalOpen: true,
       transition: chapterAdvance('reader-chapter-local'),
     });
@@ -982,8 +983,12 @@ export const journeys = {
       ...chapterStayOpen(chapterNumber + 1), filmstrip: true,
     });
     await ui.tap('从自动翻页模块切回上一章', previous, chapterStayOpen(chapterNumber));
+    await ui.tap('再次启动自动翻页以独立验证停止操作', inactiveToggle, {
+      ...steadyReader(mode), all: [...steadyReader(mode).all, ...capsuleState('自动翻页', true)], none: [auto],
+    });
+    await returnFromPlaybackCapsule(ui, mode, 'autoPage', '自动翻页', stop);
     await ui.tap('停止并核对自动翻页回到可启动状态', stop, {
-      route: 'reading', all: [toggle, stopDisabled], none: [stop],
+      route: 'reading', all: [auto, inactiveToggle, stopDisabled], none: [stop], modalOpen: true,
       requiredRules: ['R14'], features: ['auto-page-transport'], screenCapture: true,
     });
   },
@@ -1044,7 +1049,8 @@ export const journeys = {
     await ui.tap('恢复矩阵进入阅读时的状态栏设置', statusBar, {
       route: 'reading', all: [{ ...statusBar, checked: shown === 'true' ? 'true' : 'false' }],
     });
-    const brightness = { ...action('A'), within: id('reader-control-motion-dock') };
+    const brightness = { ...enabled('reader-control-brightness-auto'), type: 'Button', clickable: 'true',
+      within: id('reader-control-motion-dock') };
     const brightnessState = automatic => ({ ...brightness, selected: automatic ? 'true' : 'false' });
     await ui.key('返回阅读控制主页并核对亮度滑轨', 'Back', {
       route: 'reading', all: [moduleId('home'), brightness], none: [readerSettings],
