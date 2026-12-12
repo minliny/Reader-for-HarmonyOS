@@ -898,3 +898,43 @@ test('source removal is rejected when the list or group changes before dispatch 
     fixture.nextCatalog = previous;
   }
 });
+
+test('setEnabled returns exact updatedIds, stops on mid-batch failure, and honors suppressSuccessStatus', async () => {
+  currentSnapshot = { blocked: false, method: '', message: '' };
+  let failOnSecond = true;
+  const updated: string[] = [];
+  const owner = {
+    ...createOwner(),
+    async updateSource(sourceId: string) {
+      if (failOnSecond && sourceId === 'src-2') {
+        currentSnapshot = { blocked: true, method: 'source.update', message: 'pending core receipt' };
+        throw new Error('update failed on src-2');
+      }
+      updated.push(sourceId);
+    },
+  };
+  const host = new SourceOrchestrator(owner as never);
+  host.attach('batch-toggle', () => true, () => {});
+  try {
+    await flushAsyncReads();
+
+    const partial = await host.setEnabled('batch-toggle', ['src-1', 'src-2', 'src-3'], false, true);
+    assert.deepEqual(partial.updatedIds, ['src-1']);
+    assert.equal(partial.failedCount, 2);
+    assert.equal(partial.blocked, true);
+    assert.equal(partial.errorMessage, 'update failed on src-2');
+    assert.deepEqual(updated, ['src-1']);
+    assert.equal(host.current().statusKind, 'warning');
+
+    failOnSecond = false;
+    currentSnapshot = { blocked: false, method: '', message: '' };
+    updated.length = 0;
+    const quiet = await host.setEnabled('batch-toggle', ['src-1', 'src-1', 'src-2'], true, true);
+    assert.deepEqual(quiet, { updatedIds: ['src-1', 'src-2'], failedCount: 0, blocked: false });
+    assert.deepEqual(updated, ['src-1', 'src-2']);
+    // suppressSuccessStatus=true avoids pushing a duplicate success banner onto the parent page.
+    assert.notEqual(host.current().statusKind, 'success');
+  } finally {
+    host.detach('batch-toggle');
+  }
+});

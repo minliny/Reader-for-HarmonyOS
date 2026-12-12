@@ -32,6 +32,13 @@ export interface SourceV9CheckOptions {
   keyword: string;
 }
 
+export interface SourceToggleBatchResult {
+  readonly updatedIds: string[];
+  readonly failedCount: number;
+  readonly blocked: boolean;
+  readonly errorMessage?: string;
+}
+
 export interface SourceSubscriptionReview {
   subscription: ManagedRuleSubscription;
   changes: RuleSourceChange[];
@@ -240,16 +247,43 @@ export class SourceOrchestrator {
     }
   }
 
-  async setEnabled(identity: string, sourceIds: string[], enabled: boolean): Promise<void> {
-    await this.mutate(identity, async (current: () => boolean): Promise<string> => {
-      let count = 0;
-      for (const id of new Set(sourceIds)) {
-        if (!current()) break;
-        await this.gateway.updateSource(id, { enabled }, current);
-        ++count;
+  async setEnabled(identity: string, sourceIds: string[], enabled: boolean,
+    suppressSuccessStatus: boolean = false): Promise<SourceToggleBatchResult> {
+    const uniqueIds = Array.from(new Set(sourceIds));
+    return this.writes.enqueue(async (): Promise<SourceToggleBatchResult> => {
+      const current = (): boolean => this.isCurrent(identity);
+      if (!current()) return { updatedIds: [], failedCount: 0, blocked: false };
+      const updatedIds: string[] = [];
+      try {
+        for (const id of uniqueIds) {
+          if (!current()) break;
+          await this.gateway.updateSource(id, { enabled }, current);
+          updatedIds.push(id);
+        }
+        if (current()) {
+          this.observe('source.toggle', identity, updatedIds.length);
+          if (!suppressSuccessStatus) {
+            this.publishUserStatus('success', `已更新 ${updatedIds.length} 个书源`);
+          }
+          await this.reload(identity);
+        }
+        return { updatedIds, failedCount: 0, blocked: false };
+      } catch (error) {
+        const blocked = this.gateway.originalMutationSnapshot()?.blocked === true;
+        const message = errorMessageOf(error);
+        if (current()) {
+          this.publishUserStatus(blocked ? 'warning' : 'error', message, blocked);
+          if (updatedIds.length > 0) {
+            await this.reload(identity);
+          }
+        }
+        return {
+          updatedIds,
+          failedCount: Math.max(1, uniqueIds.length - updatedIds.length),
+          blocked,
+          errorMessage: message,
+        };
       }
-      this.observe('source.toggle', identity, count);
-      return `已更新 ${count} 个书源`;
     });
   }
 

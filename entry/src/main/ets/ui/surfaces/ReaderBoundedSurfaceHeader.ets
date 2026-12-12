@@ -230,7 +230,7 @@ export struct ReaderBoundedSurfaceHeader {
         iconSize: this.sheetSpec().closeIcon,
         iconColor: readerAppColor('TOK_INK', this.drawerScheme()),
       });
-    }.closePress().width(this.sheetSpec().closeSize).height(this.sheetSpec().closeSize).padding(0)
+    }.closePress().id(this.closeFocusId).width(this.sheetSpec().closeSize).height(this.sheetSpec().closeSize).padding(0)
       .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.drawerScheme(), 999, 999, this.actionEnabled))
       .enabled(this.actionEnabled).accessibilityText('关闭面板')
       .onClick((): void => { if (this.actionEnabled) this.onClose(); });

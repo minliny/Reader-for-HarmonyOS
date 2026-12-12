@@ -40,10 +40,11 @@ test('J7 requires only the chrome rules and title placement supported by the obs
   }
 });
 
-test('J13 requires completed source evidence before revealing the clipped recheck action', async () => {
+test('J13 requires completed source evidence before revealing a clipped recheck action in the bottom sheet', async () => {
   const report = { id: 'reader-source-v9-check-sheet' };
   const start = { type: 'Button', id: 'reader-source-v9-check-run', enabled: 'true', label: '开始检测', within: report };
   const repeat = { ...start, label: '重新检测' };
+  const sheetScroll = { type: 'Scroll', within: { id: /^reader-layout-overlay:bottom-sheet:\d+$/u } };
   const nestedList = { type: 'List', within: report };
   let submitted = false;
   let revealed = false;
@@ -51,6 +52,7 @@ test('J13 requires completed source evidence before revealing the clipped rechec
   const ui = {
     keyboardVisible: () => false,
     has: selector => {
+      if (selector.type === 'Scroll') return !revealed;
       assert.deepEqual(selector, repeat);
       return revealed;
     },
@@ -66,7 +68,7 @@ test('J13 requires completed source evidence before revealing the clipped rechec
     async swipe(_description, scroll, direction, outcome, options) {
       assert.equal(submitted, true);
       assert.equal(revealed, false);
-      assert.deepEqual(scroll, { type: 'Scroll', within: { id: /^reader-layout-overlay:dialog-host:\d+$/u } });
+      assert.deepEqual(scroll, sheetScroll);
       assert.equal(direction, 'up');
       assert.deepEqual(outcome.all, [scroll]);
       assert.deepEqual(options.avoid, nestedList);
@@ -83,6 +85,31 @@ test('J13 requires completed source evidence before revealing the clipped rechec
   };
   await checkPublicSourceReport(ui, '仅检测受控公开样本并核对状态', 'ReaderJourneyImportV9');
   assert.equal(checked, true);
+});
+
+test('J13 verifies pinned bottom-sheet recheck directly when already visible', async () => {
+  const report = { id: 'reader-source-v9-check-sheet' };
+  const start = { type: 'Button', id: 'reader-source-v9-check-run', enabled: 'true', label: '开始检测', within: report };
+  const repeat = { ...start, label: '重新检测' };
+  let swiped = false;
+  let waited = false;
+  const ui = {
+    keyboardVisible: () => false,
+    has: selector => {
+      assert.deepEqual(selector, repeat);
+      return true;
+    },
+    async tap() {},
+    async swipe() { swiped = true; },
+    async wait(_description, outcome) {
+      assert.deepEqual(outcome.all, [report, repeat]);
+      assert.deepEqual(outcome.none, [start]);
+      waited = true;
+    },
+  };
+  await checkPublicSourceReport(ui, '仅检测受控公开样本并核对状态', 'ReaderJourneyImportV9');
+  assert.equal(swiped, false);
+  assert.equal(waited, true);
 });
 
 test('J13 dismisses an observed keyboard while keeping the source report open', async () => {

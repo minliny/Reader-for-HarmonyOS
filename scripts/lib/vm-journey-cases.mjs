@@ -136,7 +136,7 @@ async function reveal(ui, selector, scroll, name, direction = 'up', swipeOptions
 }
 
 const sourceCheckReport = id('reader-source-v9-check-sheet');
-const closeSourceCheck = { ...action('关闭'), clickable: 'true', within: sourceCheckReport };
+const closeSourceCheck = { type: 'Button', id: 'reader-source-v9-check-close', clickable: 'true', within: sourceCheckReport };
 const sourceCheckAction = label => ({
   ...action(label), id: 'reader-source-v9-check-run', within: sourceCheckReport,
 });
@@ -157,8 +157,10 @@ export async function checkPublicSourceReport(ui, description, sourceName) {
       { ...text('fail · network'), within: sourceCheckReport }],
     none: [start],
   });
-  const dialogScroll = { type: 'Scroll', within: id(/^reader-layout-overlay:dialog-host:\d+$/u) };
-  await reveal(ui, repeat, dialogScroll, '检测报告操作区', 'up', { avoid: { type: 'List', within: sourceCheckReport } });
+  const sheetScroll = { type: 'Scroll', within: id(/^reader-layout-overlay:bottom-sheet:\d+$/u) };
+  if (!ui.has(repeat) && ui.has(sheetScroll)) {
+    await reveal(ui, repeat, sheetScroll, '检测报告操作区', 'up', { avoid: { type: 'List', within: sourceCheckReport } });
+  }
   await ui.wait('核对检测报告的重新检测操作可用', {
     ...reportLayout, all: [sourceCheckReport, repeat], none: [start],
   });

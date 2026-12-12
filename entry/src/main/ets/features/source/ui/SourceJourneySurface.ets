@@ -51,6 +51,7 @@ import { projectSourceCatalog, sourceCatalogKey, sourceCatalogChanged, sourceVis
   type SourceCatalogRowData, type SourceCatalogProjection, type SourceFooterAction, type SourceFooterState } from '../application/SourceCatalogPolicy';
 import { SourceCatalogRow, SourceSelectionMark, SourceSelectionRow } from './SourceCatalogRow';
 import { SourceCheckReportsView } from './SourceCheckReportsView';
+import { SourceCheckSheet } from './SourceCheckSheet';
 import { SourceLoginOverlay } from './SourceLoginOverlay';
 import { SourceJourneyPageChrome, sourceDropdownTransition, type SourceJourneyMenuAction } from './SourceJourneyPageChrome';
 
@@ -1004,142 +1005,6 @@ interface SourceDialogBounds {
 }
 
 @Component
-struct SourceCheckDialog {
-  @StorageProp('readerSystemFontScale') private fontScale: number = 1;
-  @Prop containerWidthVp: number = 0;
-  @Prop containerHeightVp: number = 0;
-  @Prop scheme: string = 'day';
-  @Prop busy: boolean = false;
-  @Prop identity: string = '';
-  @Prop checkIds: string[] = [];
-  @Prop sources: BookSource[] = [];
-  @Prop errorMessage: string = '';
-  host: () => SourceOrchestrator | undefined = (): SourceOrchestrator | undefined => undefined;
-  isCurrent: () => boolean = (): boolean => false;
-  acceptsAction: () => boolean = (): boolean => false;
-  onError: (message: string) => void = (): void => {};
-  onCheckingChange: (checking: boolean) => void = (): void => {};
-  onClose: () => void = (): void => {};
-
-  @State private checking: boolean = false;
-  @State private checkStage: string = '';
-  @State private checkDepth: number = 1;
-  @State private checkMode: number = 0;
-  @State private checkKeyword: string = '';
-  @State private reports: SourceCheckOutcome[] = [];
-  private checkGeneration: number = 0;
-  private mounted: boolean = false;
-
-  aboutToAppear(): void { this.mounted = true; }
-  aboutToDisappear(): void {
-    this.mounted = false;
-    ++this.checkGeneration;
-    this.checking = false;
-    this.onCheckingChange(false);
-  }
-
-  private async runChecks(): Promise<void> {
-    const orchestrator = this.host();
-    if (!this.isCurrent() || orchestrator === undefined || this.checking) return;
-    const generation = ++this.checkGeneration;
-    const active = (): boolean => this.mounted && this.host() === orchestrator && this.checkGeneration === generation;
-    const options: SourceV9CheckOptions = { mode: this.checkMode === 0 ? 'search' : 'explore',
-      levels: ['L1', 'L2', 'L3', 'L4', 'L5'].slice(0, this.checkDepth + 1), keyword: this.checkKeyword };
-    this.checking = true;
-    this.onCheckingChange(true);
-    this.onError('');
-    this.reports = [];
-    const ids = this.checkIds.slice();
-    try {
-      for (const id of ids) {
-        if (!active()) break;
-        try {
-          const result = await orchestrator.check(this.identity, id, options, active,
-            (stage: string): void => { if (active()) this.checkStage = `${this.reports.length + 1}/${ids.length} · ${stage}`; });
-          if (result !== undefined && active()) this.reports = this.reports.concat([result]);
-        } catch (error) {
-          if (active()) this.onError(`${id} · ${errorMessageOf(error)}`);
-        }
-      }
-      if (active()) await orchestrator.reload(this.identity);
-    } finally {
-      if (active()) {
-        this.checking = false;
-        this.checkStage = '';
-        this.onCheckingChange(false);
-      }
-    }
-  }
-
-  @Builder
-  private dialogBody() {
-    Column({ space: 12 }) {
-      Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
-        ReaderInlineSelect({
-          value: ['搜索', '发现'][this.checkMode] ?? '搜索',
-          options: ['搜索', '发现'],
-          selectedIndex: this.checkMode,
-          onSelect: (index: number): void => { if (!this.checking) this.checkMode = index; } });
-        ReaderInlineSelect({
-          value: ['L1', 'L1–L2', 'L1–L3', 'L1–L4', 'L1–L5'][this.checkDepth] ?? 'L1–L2',
-          options: ['L1', 'L1–L2', 'L1–L3', 'L1–L4', 'L1–L5'],
-          selectedIndex: this.checkDepth,
-          onSelect: (index: number): void => { if (!this.checking) this.checkDepth = index; } });
-      }.width('100%');
-      TextInput({ text: this.checkKeyword, placeholder: '检测关键字（可选）' }).enabled(!this.checking && this.checkMode === 0)
-        .height(readerScaledControlHeight(44, 22, this.fontScale)).borderRadius(12).padding({ left: 12, right: 12 })
-        .fontColor(readerAppColor('TOK_INK', this.scheme))
-        .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
-        .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
-        .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
-        .onChange((value: string): void => { this.checkKeyword = value; });
-      SourceCheckReportsView({
-        scheme: this.scheme, checkStage: this.checkStage, reports: this.reports, sources: this.sources, checkIds: this.checkIds,
-        maxHeight: this.containerHeightVp > 0 ? Math.min(360, this.containerHeightVp * 0.42) : 280,
-      });
-      if (this.errorMessage.length > 0) ReaderPageState({ variant: 'inline', message: this.errorMessage, padded: false });
-    }.width('100%').alignItems(HorizontalAlign.Start);
-  }
-
-  build() {
-    ReaderDialogSurface({
-      specId: 'json-import',
-      containerWidthVp: this.containerWidthVp,
-      title: '书源检测报告',
-      nativeId: 'reader-source-v9-check-sheet',
-      showCloseButton: true,
-      closeEnabled: this.canCloseCheck(),
-      onClose: (): void => { this.closeCheck(); },
-      actions: [
-        new DialogActionView('close', this.checking ? '停止并关闭' : '关闭', 'default', this.canCloseCheck(), false, ''),
-        new DialogActionView('run', this.reports.length > 0 ? '重新检测' : '开始检测', 'primary',
-          !this.busy && !this.checking && this.acceptsAction(), false, 'reader-source-v9-check-run'),
-      ],
-      onAction: (action: string): void => {
-        if (action === 'close') {
-          this.closeCheck();
-        } else if (action === 'run') {
-          void this.runChecks();
-        }
-      },
-      body: (): void => { this.dialogBody(); },
-    });
-  }
-
-  private canCloseCheck(): boolean {
-    return this.mounted && !this.busy && this.acceptsAction();
-  }
-
-  private closeCheck(): void {
-    if (!this.canCloseCheck()) return;
-    ++this.checkGeneration;
-    this.checking = false;
-    this.onCheckingChange(false);
-    this.onClose();
-  }
-}
-
-@Component
 export struct SourceJourneySurface {
   @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
   @StorageLink('readerAppScheme') @Watch('onListInputsChanged') private scheme: string = 'day';
@@ -1478,7 +1343,7 @@ export struct SourceJourneySurface {
     if (this.pendingDelete !== undefined) { this.closeDeleteConfirm(); return true; }
     if (this.rowActionSource !== undefined) { this.rowActionSource = undefined; this.publishBack(); return true; }
     if (this.checkIds.length > 0) {
-      if (!this.checkBusy) this.closeCheck();
+      if (!this.busy && !this.checkBusy) this.closeCheck();
       return true;
     }
     if (this.groupPanel || this.more) {
@@ -1592,6 +1457,7 @@ export struct SourceJourneySurface {
 
   private openCheck(ids: string[]): void {
     if (!this.acceptsAction() || this.headerObscured() || ids.length === 0) return;
+    this.error = '';
     this.checkIds = ids.slice();
     this.checkBusy = false;
     this.publishBack();
@@ -1917,7 +1783,9 @@ export struct SourceJourneySurface {
                 onToggleSelected: (): void => this.toggleSelected(row.source.sourceId),
                 onOpenCheck: (): void => this.openCheck([row.source.sourceId]),
                 onSetEnabled: (value: boolean): void => {
-                  void this.run((host): Promise<void> => host.setEnabled(this.identity, [row.source.sourceId], value));
+                  void this.run(async (host): Promise<void> => {
+                    await host.setEnabled(this.identity, [row.source.sourceId], value);
+                  });
                 },
                 onOpenActions: (): void => {
                   this.rowActionSource = row.source;
@@ -1986,7 +1854,9 @@ export struct SourceJourneySurface {
       case 'disable': {
         const enable = action === 'enable';
         const ids = (enable ? this.projection.enable : this.projection.disable).slice();
-        void this.run((host): Promise<void> => host.setEnabled(this.identity, ids, enable));
+        void this.run(async (host): Promise<void> => {
+          await host.setEnabled(this.identity, ids, enable);
+        });
         break;
       }
       case 'group': this.moveGroupMembers(this.ids()); break;
@@ -2266,26 +2136,6 @@ export struct SourceJourneySurface {
   }
 
   @Builder
-  private checkDialog($$: SourceDialogBounds) {
-    SourceCheckDialog({
-      containerWidthVp: $$.width,
-      containerHeightVp: $$.height,
-      scheme: this.scheme,
-      busy: this.busy,
-      identity: this.identity,
-      checkIds: this.checkIds,
-      sources: this.snapshot().sources,
-      errorMessage: this.error,
-      host: (): SourceOrchestrator | undefined => this.host(),
-      isCurrent: (): boolean => this.current(),
-      acceptsAction: (): boolean => this.acceptsAction(),
-      onError: (message: string): void => { this.error = message; },
-      onCheckingChange: (checking: boolean): void => { this.checkBusy = checking; },
-      onClose: (): void => this.closeCheck(),
-    });
-  }
-
-  @Builder
   private loginDialog($$: SourceDialogBounds) {
     SourceLoginOverlay({
       state: this.login!,
@@ -2446,6 +2296,23 @@ export struct SourceJourneySurface {
         content: (): void => { this.rowActionSheetBody(); },
         onRequestClose: (): void => { this.rowActionSource = undefined; this.publishBack(); },
       });
+      SourceCheckSheet({
+        visible: this.checkIds.length > 0 && this.current(),
+        scheme: this.scheme,
+        reduceMotion: this.reduceMotion,
+        busy: this.busy,
+        blocked: this.snapshot().original?.blocked === true,
+        identity: this.identity,
+        checkIds: this.checkIds,
+        sources: this.snapshot().sources,
+        errorMessage: this.error,
+        host: (): SourceOrchestrator | undefined => this.host(),
+        isCurrent: (): boolean => this.current(),
+        acceptsAction: (): boolean => this.acceptsAction(),
+        onError: (message: string): void => { this.error = message; },
+        onTogglingChange: (toggling: boolean): void => { this.checkBusy = toggling; },
+        onClose: (): void => this.closeCheck(),
+      });
       if (this.pendingDelete !== undefined) {
         ReaderDialogHost({
           transitionSubject: 'source-delete',
@@ -2458,16 +2325,6 @@ export struct SourceJourneySurface {
             this.deleteConfirmDialog({ width, height });
           },
         });
-      }
-      if (this.checkIds.length > 0) {
-        ReaderDialogHost({ transitionSubject: 'source-check', dismissible: !this.checkBusy,
-          scrimTransition: readerDialogScrimTransition(this.reduceMotion),
-          cardTransition: readerDialogCardTransition(this.reduceMotion),
-          overlayChromeToken: `source-check:${this.identity}`, overlayChromeOwner: 'source-journey',
-          onDismiss: (): void => { if (!this.checkBusy) this.closeCheck(); },
-          content: (width: number, height: number): void => {
-            this.checkDialog({ width, height });
-          } });
       }
       if (this.login !== undefined) {
         ReaderDialogHost({

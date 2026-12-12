@@ -702,7 +702,10 @@ test('shared action menus render semantic symbols and source management delegate
   assert.match(secondaryRoutes, /SourceJourneySurface\(\{[^;]*?headerTopSafeInset:\s*input\.headerTopSafeInset/);
   assert.match(source, /SourceJourneyPageChrome\(\{[^;]*?secondaryChrome:\s*this\.secondaryChrome/);
   assert.match(readEts('features/source/ui/SourceJourneyPageChrome.ets'), /PageBackBar\(\{/);
-  assert.match(source, /ReaderDialogHost\(\{[^;]*transitionSubject: 'source-check'[^;]*overlayChromeToken:/);
+  assert.match(source, /SourceCheckSheet\(\{/);
+  const checkSheet = readEts('features/source/ui/SourceCheckSheet.ets');
+  assert.match(checkSheet, /ReaderBottomSheet\(\{[^;]*specId:\s*'source-v9-check'[^;]*nativeId:\s*'reader-source-v9-check-sheet'/);
+  assert.doesNotMatch(checkSheet, /\.fillColor\(|charCodeAt\(|readerSvgTint\(/);
   assert.match(source, /ReaderInlineSelect\(\{/);
   assert.doesNotMatch(source, /\.fillColor\(|charCodeAt\(/);
 });

@@ -232,11 +232,15 @@ export class RulesMutationOwner {
       return undefined;
     }
     const method = proof?.method ?? 'source.delete';
+    if (method === 'source.update') {
+      // Older builds persisted cookie cleanup on source disable; drain cleanly without wiping login cookies.
+      await replaceReaderAtomicSnapshot(path, dir, '');
+      return undefined;
+    }
     if (!proof || !Number.isSafeInteger(proof.sequence) || proof.sequence < 1 || typeof proof.operationId !== 'string' ||
       !proof.operationId.endsWith('/' + proof.sequence) || !Array.isArray(proof.sourceIds) || proof.sourceIds.length === 0 ||
       !proof.sourceIds.every((id: string): boolean => typeof id === 'string' && id.trim().length > 0) ||
-      (method !== 'source.delete' && method !== 'source.update') ||
-      (method === 'source.update' && proof.sourceIds.length !== 1)) {
+      method !== 'source.delete') {
       await quarantineCorruptSnapshotFile(path, dir);
       hilog.warn(0x5244, 'Reader', 'Old source cookie cleanup proof has an invalid identity');
       return undefined;
@@ -255,14 +259,12 @@ export class RulesMutationOwner {
       persistedCookieOnly: true,
       libraryId: proof.libraryId,
       writerInstanceId: proof.writerInstanceId,
-      delta: method === 'source.update'
-        ? { method: 'source.update', params: { sourceId: proof.sourceIds[0], enabled: false } }
-        : { method: 'source.delete', params: { sourceIds: proof.sourceIds } },
+      delta: { method: 'source.delete', params: { sourceIds: proof.sourceIds } },
     };
     return {
       original,
       state: { generation: this.state.generation + 1, busy: false, confirmation: 'unknown',
-        label: method === 'source.update' ? '禁用书源' : '删除书源',
+        label: '删除书源',
         method: original.delta.method, operationId: original.operationId, sequence: original.sequence, original: original.delta,
         blocked: true, canRetryOriginal: false, writeStage: 'cleanup', message: '正在核对原书源登录会话' },
     };
@@ -395,14 +397,12 @@ export class RulesMutationOwner {
     if (!this.needsCleanup(original.delta)) return;
     const dir = this.cookieDirectory();
     if (dir === undefined) throw new Error('书源登录会话清理存储不可用');
-    const sourceIds = original.delta.method === 'source.delete'
-      ? original.delta.params['sourceIds'] as string[]
-      : [original.delta.params['sourceId'] as string];
+    const sourceIds = original.delta.params['sourceIds'] as string[];
     const activation = clear ? undefined : await readLibraryActivationState(this.runtime);
     const proof: DeletedSourceCookies = {
       operationId: original.operationId,
       sequence: original.sequence,
-      method: original.delta.method as 'source.delete' | 'source.update',
+      method: 'source.delete',
       sourceIds,
       ...(activation?.status === 'ok' && activation.identity !== undefined
         ? { libraryId: activation.identity.libraryId, writerInstanceId: activation.identity.writerInstanceId }
@@ -721,7 +721,7 @@ export class RulesMutationOwner {
     return undefined;
   }
   private needsCleanup(delta: RuleDelta): boolean {
-    return delta.method === 'source.delete' || (delta.method === 'source.update' && delta.params['enabled'] === false);
+    return delta.method === 'source.delete';
   }
 
   private async clearUndispatchedCookieCleanup(error: unknown): Promise<void> {
