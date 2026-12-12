@@ -458,9 +458,10 @@ export const journeys = {
     await ui.wait('核对恢复全部来源后显示在线条目', {
       route: 'bookshelf', all: [shelfRowNovelMore],
     });
-    await revealShelfItem(ui, shelfRowLocalMore);
-    await ui.tap('收起书架筛选', shelfFilterToggle, {
-      route: 'bookshelf', all: [shelfFilterToggle], none: [shelfFilterLocal],
+    const expandedFilter = { ...selected(shelfFilterToggle), type: 'Button', enabled: 'true' };
+    await reveal(ui, expandedFilter, shelfViewport, '已展开的书架筛选', 'down');
+    await ui.tap('收起书架筛选', expandedFilter, {
+      route: 'bookshelf', all: [{ ...shelfFilterToggle, selected: 'false' }], none: [shelfFilterLocal, shelfFilterAll],
     });
     await openShelfMore(ui);
     await ui.key('系统返回关闭书架更多抽屉', 'Back', {
@@ -471,6 +472,7 @@ export const journeys = {
     const groupCard = id(/^reader-shelf-group:.*:card$/);
     const defaultGroup = { ...selected(enabled(/^reader-shelf-group:.*:default$/)), within: groupCard, type: 'Button' };
     const groupClose = { ...enabled(/^reader-shelf-group:.*:close$/), within: groupCard, type: 'Button', clickable: 'true' };
+    await revealShelfItem(ui, shelfRowLocalMore);
     await ui.tap('打开公开本地书的动作', shelfRowLocalMore, { all: [groups, multiSelect], modalOpen: true });
     await ui.tap('打开编辑分组弹窗', groups, {
       route: 'bookshelf', modalOpen: true, all: [{ ...text('编辑分组'), within: groupCard }, defaultGroup, groupClose],
