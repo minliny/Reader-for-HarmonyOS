@@ -335,6 +335,8 @@ function ReaderControlModuleAutoPage($$: ReaderControlPlaybackModuleProps) {
     canNextChapter: $$.scene.input.canStepChapter(1),
     status: $$.scene.facts().playback.automatic.status,
     speedSeconds: $$.scene.facts().playback.automatic.speedSeconds,
+    remainingSeconds: $$.scene.facts().playback.automatic.remainingSeconds ?? -1,
+    awaitingPageCommit: $$.scene.facts().playback.automatic.awaitingPageCommit ?? false,
     timerMinutes: $$.scene.facts().playback.automatic.timerMinutes,
     timerSeconds: $$.scene.facts().playback.automatic.timerSeconds,
     timerSummaryText: $$.scene.facts().playback.automatic.timerSummary,

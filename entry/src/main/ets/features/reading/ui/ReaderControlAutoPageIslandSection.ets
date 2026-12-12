@@ -14,16 +14,12 @@ import {
   READER_AUTO_PAGE_FULL_MAX_SPEED_SECONDS,
   READER_AUTO_PAGE_FULL_MIN_SPEED_SECONDS,
   normalizeReaderAutoPageTimerValue,
+  readerAutoPageTimerProgressPercent,
   type ReaderAutoPageStatus,
 } from './ReaderAutoPageState';
 import { readerControlPlaybackSourceKind } from './ReaderControlLayout';
 import type { ReaderControlForm } from '../presentation/ReaderControlState';
 import type { ReaderSessionMorphSourceKind } from './ReaderSessionMorphState';
-
-function readerControlAutoPageStripProgress(speedSeconds: number): number {
-  const span = Math.max(1, READER_AUTO_PAGE_FULL_MAX_SPEED_SECONDS - READER_AUTO_PAGE_FULL_MIN_SPEED_SECONDS);
-  return Math.min(100, Math.max(0, Math.round(((speedSeconds - READER_AUTO_PAGE_FULL_MIN_SPEED_SECONDS) / span) * 100)));
-}
 
 function readerControlAutoPageStripStatus(status: ReaderAutoPageStatus, speedSeconds: number): string {
   if (status === 'running') return `自动翻页中 · ${speedSeconds}s`;
@@ -55,7 +51,10 @@ export struct ReaderControlAutoPageIslandSection {
   @Prop form: ReaderControlForm = 'quick';
   @Prop chapterTitle: string = '';
   @Prop status: ReaderAutoPageStatus = 'stopped';
+  @Prop speedSeconds: number = 8;
   @Prop effectiveSpeed: number = 8;
+  @Prop remainingSeconds: number = -1;
+  @Prop awaitingPageCommit: boolean = false;
   @Prop timerMinutes: number = 15;
   @Prop timerSeconds: number = 0;
   @Prop timerSummaryText: string = '15:00';
@@ -95,7 +94,7 @@ export struct ReaderControlAutoPageIslandSection {
   }
 
   private shouldScrollIsland(): boolean {
-    return this.availableHeight < 188 || this.fontScale >= 1.3;
+    return this.availableHeight < 188 || this.availableWidth < 300 || this.fontScale >= 1.3;
   }
 
   private cycleIslandTimerPreset(): void {
@@ -158,6 +157,7 @@ export struct ReaderControlAutoPageIslandSection {
         nativeChrome: isReaderNativeChromeStyle(this.navigationPreferences),
         enabledInput: this.inputReady,
         timerEnabledInput: this.timerEditReady,
+        timerDomainEnabled: this.status === 'stopped',
         reduceMotion: this.reducedMotion,
         timerButtonId: 'reader-control-auto-page-timer-cycle',
         moreButtonId: 'reader-control-auto-page-more',
@@ -208,7 +208,12 @@ export struct ReaderControlAutoPageIslandSection {
       statusLabel: readerControlAutoPageStripStatus(this.status, this.effectiveSpeed),
       playing: this.status === 'running',
       idle: this.status === 'stopped',
-      progressPercent: readerControlAutoPageStripProgress(this.effectiveSpeed),
+      progressPercent: readerAutoPageTimerProgressPercent(
+        this.status,
+        this.speedSeconds,
+        this.remainingSeconds >= 0 ? this.remainingSeconds : undefined,
+        this.awaitingPageCommit,
+      ),
       reduceMotion: this.reducedMotion,
       actionEnabled: this.sourceOnly === 'none' && this.inputReady,
       previousAvailable: this.canPreviousChapter,

@@ -713,6 +713,7 @@ export class ReaderPlaybackAndControlController {
       (snapshot.metadata.fact === 'loading' || snapshot.metadata.fact === 'refreshing');
     overlay.ttsConfigurationLoadFailed = !snapshot.metadata.hasValue &&
       (snapshot.metadata.fact === 'failed' || snapshot.metadata.fact === 'refreshFailed');
+    overlay.ttsConfigurationNotice = snapshot.notice ?? '';
     const pending = snapshot.durable.receipt.fact === 'pendingReconciliation' || snapshot.selection.receipt.fact === 'pendingReconciliation';
     if (pending !== overlay.ttsConfigurationRecovery.visible) {
       overlay.ttsConfigurationRecovery = { message: pending ? '朗读配置结果尚未确认，请核对当前配置。' : '',

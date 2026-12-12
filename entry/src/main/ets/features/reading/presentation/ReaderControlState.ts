@@ -262,6 +262,7 @@ export interface ReaderControlSpeechSnapshot {
   readonly configurationRecovery: ReaderRecoveryView;
   readonly configurationLoading: boolean;
   readonly configurationLoadFailed: boolean;
+  readonly configurationNotice?: string;
   readonly voiceOptions: ReaderTtsVoiceOption[];
   readonly language: string;
   readonly person: number;
@@ -271,6 +272,8 @@ export interface ReaderControlPlaybackSnapshot {
   readonly automatic: {
     readonly status: ReaderAutoPageStatus;
     readonly speedSeconds: number;
+    readonly remainingSeconds?: number;
+    readonly awaitingPageCommit?: boolean;
     readonly timerMinutes: number;
     readonly timerSeconds: number;
     readonly timerSummary: string;
@@ -1078,4 +1081,38 @@ export function admitTtsDeleteConfirm(
 ): ReaderHttpTtsConfig | undefined {
   if (!accepts || state.busy || state.candidate === undefined) return undefined;
   return state.candidate;
+}
+
+export const READER_TTS_DISABLED_OPACITY = 0.45;
+
+/** Unified resting opacity for domain-disabled TTS controls; transient input gating must never dim controls. */
+export function readerTtsControlEnabledOpacity(domainEnabled: boolean): number {
+  return domainEnabled ? 1 : READER_TTS_DISABLED_OPACITY;
+}
+
+/** Unified accessibility description explaining domain disablement without hiding disabled controls. */
+export function readerTtsControlAccessibilityDescription(
+  domainEnabled: boolean,
+  disabledReason: string = '当前不可用',
+): string {
+  return domainEnabled ? '' : disabledReason;
+}
+
+export function readerTtsTimerControlAccessibilityText(timerText: string, editable: boolean): string {
+  return editable ? `定时停止，当前${timerText}，点击切换` : `定时停止，当前${timerText}，停止后可调整`;
+}
+
+export function readerTtsVoiceAuditionAccessibilityText(voiceLabel: string, previewing: boolean): string {
+  const label = voiceLabel.trim();
+  if (label.length === 0) return previewing ? '停止试听' : '试听';
+  return previewing ? `停止试听 ${label}` : `试听 ${label}`;
+}
+
+/** Client-side validation for online HTTP TTS engine draft fields before dispatching Core put. */
+export function validateTtsHttpEngineDraft(name: string, url: string): string {
+  if (name.trim().length === 0) return '请输入服务名称';
+  const trimmedUrl = url.trim();
+  if (trimmedUrl.length === 0) return '请输入 HTTPS 请求地址';
+  if (!/^https:\/\/[^\s]+$/i.test(trimmedUrl)) return '请求地址需以 https:// 开头';
+  return '';
 }

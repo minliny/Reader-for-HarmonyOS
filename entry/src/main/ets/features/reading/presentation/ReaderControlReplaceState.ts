@@ -123,7 +123,7 @@ export function failReaderControlReplaceRequest(state: ReaderControlReplaceState
   if (!readerControlReplaceTicketCurrent(state, ticket)) return state;
   const next = copyReaderControlReplaceState(state);
   next.mutationPending = false;
-  next.status = state.rules.length > 0 && !writeUncertain && !state.writeUncertain &&
+  next.status = state.status === 'ready' && !writeUncertain && !state.writeUncertain &&
     !state.canonicalReloadRequired ? 'ready' : 'error';
   next.errorMessage = message;
   next.writeUncertain = writeUncertain || state.writeUncertain;
@@ -150,4 +150,172 @@ export function createReaderControlReplaceDraft(rule?: ReaderReplaceRule, order:
     scopeContent: rule?.scopeContent ?? true, isEnabled: rule?.isEnabled ?? true,
     isRegex: rule?.isRegex ?? true, timeoutMillisecond: rule?.timeoutMillisecond ?? 3000,
     order: rule?.order ?? order };
+}
+
+export type ReaderControlReplaceLayer = '' | 'editor' | 'delete' | 'import-confirm' | 'preview';
+
+export interface ReaderControlReplaceRuleError {
+  readonly ruleId: number;
+  readonly message: string;
+}
+
+export interface ReaderControlReplaceScopedErrors {
+  readonly listError: string;
+  readonly ruleError: ReaderControlReplaceRuleError | undefined;
+  readonly editorError: string;
+  readonly deleteError: string;
+  readonly importError: string;
+  readonly previewError: string;
+  readonly suppressedStateErrorRevision: number;
+}
+
+export interface ReaderControlReplaceLayerStatusView {
+  readonly visible: boolean;
+  readonly loading: boolean;
+  readonly message: string;
+  readonly actionKind: 'none' | 'reload' | 'preview-retry';
+}
+
+export function createReaderControlReplaceScopedErrors(): ReaderControlReplaceScopedErrors {
+  return {
+    listError: '',
+    ruleError: undefined,
+    editorError: '',
+    deleteError: '',
+    importError: '',
+    previewError: '',
+    suppressedStateErrorRevision: -1,
+  };
+}
+
+export function assignReaderControlReplaceScopedError(
+  errors: ReaderControlReplaceScopedErrors,
+  layer: ReaderControlReplaceLayer,
+  message: string,
+  ruleId?: number,
+  suppressedStateRevision: number = -1,
+): ReaderControlReplaceScopedErrors {
+  if (layer === 'editor') {
+    return { ...errors, editorError: message, ruleError: undefined };
+  }
+  if (layer === 'delete') {
+    return { ...errors, deleteError: message, ruleError: undefined };
+  }
+  if (layer === 'import-confirm') {
+    return { ...errors, importError: message, ruleError: undefined };
+  }
+  if (layer === 'preview') {
+    return { ...errors, previewError: message };
+  }
+  if (ruleId !== undefined) {
+    return {
+      ...errors,
+      listError: '',
+      ruleError: { ruleId, message },
+      suppressedStateErrorRevision: suppressedStateRevision >= 0 ? suppressedStateRevision : errors.suppressedStateErrorRevision,
+    };
+  }
+  return {
+    ...errors,
+    listError: message,
+    ruleError: undefined,
+  };
+}
+
+export function clearReaderControlReplaceScopedErrors(
+  errors: ReaderControlReplaceScopedErrors,
+  scope: ReaderControlReplaceLayer | 'all' | 'rule',
+  suppressedStateRevision: number = -1,
+): ReaderControlReplaceScopedErrors {
+  if (scope === 'all') {
+    return createReaderControlReplaceScopedErrors();
+  }
+  if (scope === 'rule') {
+    return { ...errors, ruleError: undefined };
+  }
+  if (scope === '') {
+    return { ...errors, listError: '', ruleError: undefined };
+  }
+  return {
+    ...errors,
+    editorError: scope === 'editor' ? '' : errors.editorError,
+    deleteError: scope === 'delete' ? '' : errors.deleteError,
+    importError: scope === 'import-confirm' ? '' : errors.importError,
+    previewError: scope === 'preview' ? '' : errors.previewError,
+    suppressedStateErrorRevision: suppressedStateRevision >= 0 ? suppressedStateRevision : errors.suppressedStateErrorRevision,
+  };
+}
+
+export function ruleRowErrorMessage(errors: ReaderControlReplaceScopedErrors, ruleId: number): string {
+  return errors.ruleError?.ruleId === ruleId ? errors.ruleError.message : '';
+}
+
+export function resolveReaderControlReplaceLayerStatus(
+  layer: ReaderControlReplaceLayer,
+  state: ReaderControlReplaceState,
+  errors: ReaderControlReplaceScopedErrors,
+  localPending: boolean,
+  previewLoading: boolean,
+  previewHasResult: boolean,
+): ReaderControlReplaceLayerStatusView {
+  const recoveryRequired = state.writeBlocked === true || state.writeUncertain || state.canonicalReloadRequired;
+  if (layer === 'preview') {
+    if (recoveryRequired) {
+      return {
+        visible: true,
+        loading: localPending || previewLoading,
+        message: state.errorMessage,
+        actionKind: 'reload',
+      };
+    }
+    if (previewLoading || (localPending && !previewHasResult)) {
+      return { visible: true, loading: true, message: '正在生成当前章节预览…', actionKind: 'none' };
+    }
+    if (previewHasResult) {
+      return { visible: false, loading: false, message: '', actionKind: 'none' };
+    }
+    return {
+      visible: true,
+      loading: false,
+      message: errors.previewError || '当前章节预览失败，请重试',
+      actionKind: 'preview-retry',
+    };
+  }
+  if (layer !== '') {
+    const layerError = layer === 'editor'
+      ? errors.editorError
+      : layer === 'delete' ? errors.deleteError : errors.importError;
+    if (layerError.length > 0) {
+      return {
+        visible: true,
+        loading: localPending,
+        message: layerError,
+        actionKind: state.writeBlocked === true || state.writeUncertain ? 'reload' : 'none',
+      };
+    }
+    if (recoveryRequired) {
+      return {
+        visible: true,
+        loading: localPending,
+        message: state.errorMessage,
+        actionKind: 'reload',
+      };
+    }
+    return { visible: false, loading: false, message: '', actionKind: 'none' };
+  }
+  const canonicalError = recoveryRequired || errors.suppressedStateErrorRevision !== state.revision
+    ? state.errorMessage
+    : '';
+  const listMessage = errors.listError || canonicalError || (state.status === 'loading' || state.status === 'idle'
+    ? '规则载入中…'
+    : state.rules.length === 0 ? '暂无替换规则' : '');
+  const visible = listMessage.length > 0 || recoveryRequired;
+  const actionKind = state.writeBlocked === true || state.writeUncertain ||
+    state.status === 'error' || state.canonicalReloadRequired ? 'reload' : 'none';
+  return {
+    visible,
+    loading: state.status === 'loading' || localPending,
+    message: listMessage,
+    actionKind,
+  };
 }
