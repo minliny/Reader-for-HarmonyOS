@@ -1,5 +1,5 @@
 import { LengthMetrics } from '@kit.ArkUI';
-import { readerSearchControlHeight, readerSearchHistoryRowHeight }
+import { readerSearchHistoryChipMinHeight, SEARCH_HISTORY_GAP }
   from '../../../ui/foundation/ReaderSearchControlGeometry';
 import inputMethod from '@ohos.inputMethod';
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
@@ -21,7 +21,7 @@ import { consumeReaderControlKeyboardBack, hideReaderControlKeyboard, type Reade
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { AppTopBar, ReaderClassicFloatingPillModifier } from '../../../ui/chrome/AppTopBar';
-import { APP_FLOATING_HEADER_TOP_GAP } from '../../../ui/foundation/ReaderHeaderMetrics';
+import { APP_FLOATING_HEADER_TOP_GAP, readerLibrarySearchBarHeight, SEARCH_BAR_GAP } from '../../../ui/foundation/ReaderHeaderMetrics';
 import {
   TYPE_APP_ROW_DETAIL,
   TYPE_APP_SECTION_LABEL,
@@ -131,6 +131,9 @@ struct LibrarySearchHistoryBody {
       feedbackEligible: state !== 'ready' || this.historyWindow.words.length === 0 };
     probe.emit('search-entry-history-state', 'business', facts);
   }
+  private chipMinHeight(): number {
+    return readerSearchHistoryChipMinHeight(this.systemFontScale);
+  }
   private horizontal(left: boolean): number {
     if (this.classicDropdown) return 14;
     this.metricsRevision;
@@ -192,7 +195,7 @@ struct LibrarySearchHistoryBody {
             .onClick((): void => { if (this.eligible()) this.presentation.host.clearHistory(); });
         }.width('100%').padding({ left: this.horizontal(true), right: this.horizontal(false), top: 10, bottom: 6 });
         Scroll() {
-          Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(10) } }) {
+          Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(SEARCH_HISTORY_GAP), cross: LengthMetrics.vp(SEARCH_HISTORY_GAP) } }) {
             ForEach(this.historyWindow.words, (word: string): void => {
               Row() {
                 Button({ type: ButtonType.Normal, stateEffect: false }) {
@@ -205,8 +208,8 @@ struct LibrarySearchHistoryBody {
                     .maxLines(this.systemFontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis });
                 }
                 .padding({ left: 12, right: 2, top: 6, bottom: 6 })
-                .constraintSize({ minWidth: 44, maxWidth: 220, minHeight: this.systemFontScale >= 1.6 ? Math.max(36, readerSearchHistoryRowHeight(this.systemFontScale)) : 36 }).flexShrink(1)
-                .responseRegion(readerUnionTouchRegion('100%', 36))
+                .constraintSize({ minWidth: 44, maxWidth: 220, minHeight: this.chipMinHeight() }).flexShrink(1)
+                .responseRegion(readerUnionTouchRegion('100%', this.chipMinHeight()))
                 .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 12, 12,
                   this.interactive, this.pressed === `keyword:${word}`, false))
                 .scale(readerPressScale(this.pressed === `keyword:${word}`, this.reduceMotion))
@@ -221,8 +224,8 @@ struct LibrarySearchHistoryBody {
                     iconColor: readerAppColor('TOK_MUTED', this.scheme), iconOpacity: 0.72,
                   });
                 }
-                .width(44).constraintSize({ minHeight: 36 }).padding(0)
-                .responseRegion(readerUnionTouchRegion(44, 36))
+                .width(44).constraintSize({ minHeight: this.chipMinHeight() }).padding(0)
+                .responseRegion(readerUnionTouchRegion(44, this.chipMinHeight()))
                 .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 12, 12,
                   this.interactive, this.pressed === `delete:${word}`, false))
                 .scale(readerPressScale(this.pressed === `delete:${word}`, this.reduceMotion))
@@ -615,13 +618,12 @@ export struct ReaderLibrarySearchSurface {
   }
 
   private searchBarHeight(): number {
-    const base = this.nativeChrome() ? 56 : 52;
-    return this.systemFontScale >= 1.6 ? Math.max(base, readerSearchControlHeight(this.systemFontScale) + 12) : base;
+    return readerLibrarySearchBarHeight(this.nativeChrome(), this.systemFontScale);
   }
 
   @Builder
   private searchBar() {
-    Row({ space: 8 }) {
+    Row({ space: SEARCH_BAR_GAP }) {
       this.searchBarContent();
     }
     .width('100%')

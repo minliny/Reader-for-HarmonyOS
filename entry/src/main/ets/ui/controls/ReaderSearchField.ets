@@ -544,10 +544,10 @@ export struct ReaderSearchField {
   @Builder
   private fixedLineHeightField() {
     Stack({ alignContent: Alignment.Center }) {
-      Row().width('100%').height(readerSearchControlVisualHeight(this.bookFontScale()))
+      Row().width('100%').height(readerSearchControlVisualHeight(this.fontScale()))
         .nativeFieldBackground()
         .border({ width: this.fieldBorderWidth(), color: this.fieldBorderColor() })
-        .borderRadius(readerSearchControlVisualHeight(this.bookFontScale()) / 2)
+        .borderRadius(readerSearchControlVisualHeight(this.fontScale()) / 2)
         .accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
       this.bookEditorLane();
     }.id(this.bookPanelFrameId).width('100%').height(this.fieldHeight())
@@ -582,8 +582,8 @@ export struct ReaderSearchField {
         .fontFeature('"tnum" 1')
         .lineHeight(readerLineHeightFp(this.bookTextStyle().lineHeightFp, this.bookTextStyle().fontSizeFp))
         .halfLeading(true)
-        .minFontScale(Math.min(1, this.bookFontScale()))
-        .maxFontScale(Math.max(1, this.bookFontScale()))
+        .minFontScale(Math.min(1, this.fontScale()))
+        .maxFontScale(Math.max(1, this.fontScale()))
         .maxLines(1)
         .fontColor(this.inputColor())
         .nativeInputBackground()
@@ -747,16 +747,16 @@ export struct ReaderSearchField {
   }
 
   private fieldHeight(): number {
-    if (this.variant === 'bookPanel') return readerSearchControlHeight(this.bookFontScale());
+    if (this.variant === 'bookPanel') return readerSearchControlHeight(this.fontScale());
     const baseHeight = this.compactSheet ? SEARCH_SHEET_FIELD_HEIGHT :
       this.variant === 'pageForm' ? 40 : SEARCH_CAPSULE_HEIGHT;
     return Math.max(readerCompactSearchHeight(baseHeight,
-      this.inputLineHeight(), this.directoryFontScale()),
+      this.inputLineHeight(), this.fontScale()),
       Number.isFinite(this.naturalFieldHeightVp) ? this.naturalFieldHeightVp : 0);
   }
 
   private inputHeight(): number {
-    if (this.isBookField()) return readerSearchControlVisualHeight(this.bookFontScale());
+    if (this.isBookField()) return readerSearchControlVisualHeight(this.fontScale());
     if (this.variant === 'readerDirectory') {
       return Number.isFinite(this.naturalInputHeightVp) && this.naturalInputHeightVp > 0 ?
         this.naturalInputHeightVp : this.fieldHeight() - this.fieldBorderWidth() * 2;
@@ -770,7 +770,7 @@ export struct ReaderSearchField {
   }
 
   private inputFontScale(): number {
-    return Math.max(1, Math.min(this.directoryFontScale(), this.inputHeight() / this.inputLineHeight()));
+    return Math.max(1, Math.min(this.fontScale(), this.inputHeight() / this.inputLineHeight()));
   }
 
   private clearSlotWidth(): number {
@@ -851,11 +851,7 @@ export struct ReaderSearchField {
     return '清空章节搜索';
   }
 
-  private bookFontScale(): number {
-    return Number.isFinite(this.systemFontScale) && this.systemFontScale > 0 ? this.systemFontScale : 1;
-  }
-
-  private directoryFontScale(): number {
+  private fontScale(): number {
     return readerReadableFontScale(this.systemFontScale);
   }
 

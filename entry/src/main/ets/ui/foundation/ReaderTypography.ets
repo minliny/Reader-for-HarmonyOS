@@ -503,28 +503,9 @@ export const TYPE_FORM_STATUS = TYPE_SOURCE_TOOLS_STATUS;
 export const TYPE_FORM_HINT = TYPE_SOURCE_TOOLS_HINT;
 export const TYPE_FORM_SECTION_HEADING = TYPE_RULES_MANAGEMENT_HEADING;
 export const TYPE_FORM_INPUT = TYPE_FORM_BODY_INPUT;
-export const TYPE_SEARCH_HISTORY_STATUS = new ReaderInheritedTextStyle(
-  READER_FONT_NOTO_SANS_SC_UI_REGULAR, 400, 13, 20, undefined, 'system', 'appBaseline');
-export const TYPE_SEARCH_HISTORY_HEADING = new ReaderTextStyle(
-  READER_FONT_NOTO_SANS_SC_UI_BOLD, 700, 13, 18, undefined, 'system', 'appBaseline');
 export const TYPE_SEARCH_HISTORY_KEYWORD = new ReaderTextStyle(
   READER_FONT_NOTO_SANS_SC_UI_REGULAR, 400, SEARCH_HISTORY_FONT_SIZE, SEARCH_HISTORY_LINE_HEIGHT, undefined, 'system', 'appBaseline');
-export const TYPE_SEARCH_HISTORY_EMPTY = new ReaderTextStyle(
-  READER_FONT_NOTO_SANS_SC_UI_REGULAR, 400, 12, 18, undefined, 'system', 'appBaseline');
-export const TYPE_SEARCH_PROGRESS_META = TYPE_FILE_IMPORT_WAIT;
-export const TYPE_SEARCH_RESULT_COUNT = new ReaderTextStyle(
-  READER_FONT_NOTO_SANS_SC_UI_MEDIUM, 500, 14, 21, undefined, 'system', 'appBaseline');
-export const TYPE_SEARCH_STATE_TITLE = new ReaderTextStyle(
-  READER_FONT_NOTO_SANS_SC_UI_BOLD, 700, 17, 25.5, undefined, 'system', 'appBaseline');
-export const TYPE_SEARCH_STATE_DESCRIPTION = new ReaderTextStyle(
-  READER_FONT_NOTO_SANS_SC_UI_REGULAR, 400, 13, 21.125, undefined, 'system', 'appBaseline');
-export const TYPE_SEARCH_SUGGESTION_HEADING = new ReaderTextStyle(
-  READER_FONT_NOTO_SANS_SC_UI_BOLD, 700, 12, 18, undefined, 'system', 'appBaseline');
 export const TYPE_APP_SECONDARY_ACTION = TYPE_APP_PRIMARY_ACTION;
-export const TYPE_SEARCH_SUGGESTION_BODY = new ReaderTextStyle(
-  READER_FONT_NOTO_SANS_SC_UI_REGULAR, 400, 12, 19.5, undefined, 'system', 'appBaseline');
-export const TYPE_SEARCH_RETRY_ACTION = new ReaderTextStyle(
-  READER_FONT_NOTO_SANS_SC_UI_BOLD, 700, 14, 14, undefined, 'system', 'appBaseline');
 export const TYPE_READER_PANEL_LABEL = new ReaderTextStyle(
   READER_FONT_NOTO_SANS_SC_UI_MEDIUM, 500, 13, 18, undefined, 'system', 'appBaseline');
 export const TYPE_READER_PANEL_META = new ReaderTextStyle(
@@ -587,14 +568,6 @@ export const TYPE_SHELF_SELECTION_AUTHOR_WIDE = new ReaderTextStyle(
   READER_FONT_NOTO_SANS_SC_UI_REGULAR, 400, 13, 16, undefined, 'system', 'appBaseline');
 export const TYPE_SHELF_COVER_PLACEHOLDER = new ReaderTextStyle(
   READER_FONT_NOTO_SANS_SC_UI_BOLD, 700, 15, 18.3, undefined, 'system', 'appBaseline');
-// Search/stop labels share a stable action slot with native LoadingProgress.
-export const TYPE_SEARCH_FIELD_ACTION = new ReaderTextStyle(
-  READER_FONT_NOTO_SANS_SC_UI_BOLD, 700, 13, 20, undefined, 'system', 'appBaseline');
-export const TYPE_SEARCH_FIELD_ACTION_WIDE = new ReaderTextStyle(
-  READER_FONT_NOTO_SANS_SC_UI_BOLD, 700, 14, 22, undefined, 'system', 'appBaseline');
-export const TYPE_SEARCH_SCOPE_LABEL = new ReaderTextStyle(
-  READER_FONT_NOTO_SANS_SC_UI_MEDIUM, 500, 12, 12, undefined, 'system', 'appBaseline');
-export const TYPE_SEARCH_SCOPE_SELECTED = TYPE_SOURCE_SWITCH_RECOVERY;
 
 // The appearance library uses physical static faces in both retained states.
 // The consumer still owns selected-state choice and native variable-font options.
