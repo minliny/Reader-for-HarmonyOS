@@ -323,7 +323,7 @@ const capsuleToggle = running => ({
 const capsuleState = (service, running) => {
   const toggle = capsuleToggle(running);
   return [toggle, { ...text(service), within: toggle }, {
-    id: `reader-session-capsule-state-${running ? 'playing' : 'paused'}`, type: 'Image', within: toggle,
+    id: `reader-session-capsule-state-${running ? 'playing' : 'paused'}`, type: 'SymbolGlyph', within: toggle,
   }];
 };
 
@@ -764,11 +764,12 @@ export const journeys = {
     const appearanceEntry = { id: 'reader-control-entry-appearance', enabled: 'true' };
     const appearance = id('reader-control-module-appearance');
     const readerTheme = scheme => ({ id: `reader-control-theme-${scheme}`, enabled: 'true', within: appearance });
+    const themeEvidence = { requiredRules: ['R14'], features: ['reading-appearance'] };
     await ui.tap('唤出阅读控制并定位外观入口', readingStage, {
       route: 'reading', all: [appearanceEntry], modalOpen: true,
     });
     await ui.tap('打开阅读外观设置', appearanceEntry, {
-      route: 'reading', all: [appearance, readerTheme('day'), readerTheme('night')], modalOpen: true,
+      route: 'reading', all: [appearance, readerTheme('day'), readerTheme('night')], modalOpen: true, ...themeEvidence,
     });
     if (ui.scheme() === 'night') {
       await ui.tap('先将公开样本切到日间以验证夜间切换', readerTheme('day'), {
@@ -776,7 +777,7 @@ export const journeys = {
       });
     }
     await ui.tap('选择夜间阅读主题并确认应用深色生效', readerTheme('night'), {
-      route: 'reading', all: [appearance], modalOpen: true, scheme: 'night',
+      route: 'reading', all: [appearance], modalOpen: true, scheme: 'night', ...themeEvidence,
     });
     await ui.key('从阅读外观设置返回阅读控制', 'Back', {
       route: 'reading', all: [appearanceEntry], none: [appearance], modalOpen: true, scheme: 'night',
@@ -998,17 +999,19 @@ export const journeys = {
     const originals = originalSlots.map(draggableFontCard);
     const reordered = originals.slice().reverse();
     const fontOrder = { route: 'reading', all: [appearance], modalOpen: true };
-    await ui.wait(`核对内置字体初始顺序（${originalSlots.join(' → ')}）`, { ...fontOrder, order: originals });
+    const visibleFontOrder = { ...fontOrder, all: [appearance, appearanceFontGrid],
+      requiredRules: ['R14'], features: ['reading-appearance-font-grid'] };
+    await ui.wait(`核对内置字体初始顺序（${originalSlots.join(' → ')}）`, { ...visibleFontOrder, order: originals });
     await ui.drag('按住原生字体控件并拖到相邻插槽', originals[0], originals[1], {
-      ...fontOrder, order: reordered, screenCapture: true,
+      ...visibleFontOrder, order: reordered, screenCapture: true,
     });
     await ui.key('退出外观模块以验证字体顺序继续保留', 'Back', {
       route: 'reading', all: [entry('appearance')], none: [appearance],
     });
     await ui.tap('重新打开并定位字体列表', entry('appearance'), fontOrder);
     await revealFontReorderPair(ui, originalSlots);
-    await ui.wait('确认重新打开后新字体顺序仍保存', { ...fontOrder, order: reordered });
-    await ui.drag('反向拖动还原初始字体顺序', originals[0], originals[1], { ...fontOrder, order: originals });
+    await ui.wait('确认重新打开后新字体顺序仍保存', { ...visibleFontOrder, order: reordered });
+    await ui.drag('反向拖动还原初始字体顺序', originals[0], originals[1], { ...visibleFontOrder, order: originals });
     const increaseFontSize = { ...enabled('reader-control-appearance-metric-step-fontSize-plus'), type: 'Button', within: appearance };
     const decreaseFontSize = { ...enabled('reader-control-appearance-metric-step-fontSize-minus'), type: 'Button', within: appearance };
     const size = { id: 'reader-control-appearance-metric-value-fontSize', type: 'Text', within: appearance };
@@ -1068,7 +1071,7 @@ export const journeys = {
       const topBar = id('reader-control-motion-topbar');
       const leading = { ...id('reader-control-topbar-leading'), within: topBar };
       const trailing = { ...id('reader-control-topbar-trailing'), within: topBar };
-      const back = { ...action('退出阅读，返回上一页'), within: leading };
+      const back = { ...enabled('reader-control-topbar-back'), type: 'Button', clickable: 'true', within: [leading, topBar] };
       const scopedMore = { ...more, within: trailing };
       await ui.wait('核对完整阅读顶栏中的返回与更多', { route: 'reading', all: [back, scopedMore] });
       const frames = { back: ui.visibleFrame(back), more: ui.visibleFrame(scopedMore),

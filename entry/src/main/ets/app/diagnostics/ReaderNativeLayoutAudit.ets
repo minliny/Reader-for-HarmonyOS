@@ -93,7 +93,7 @@ const NATIVE_FEATURES: ReaderNativeFeatureSpec[] = [
   { id: 'online-tts-editor', trigger: 'reader-control-tts-manager-overlay', required: ['reader-tts-manager-form', 'reader-tts-manager-content'] },
   { id: 'source-v9-import-review', trigger: 'reader-source-v9-import-review', required: ['reader-source-v9-import'] },
   { id: 'source-group-select', trigger: 'reader-source-group-panel', required: ['reader-source-group-search', 'reader-source-v9-manage-groups'] },
-  { id: 'reading-appearance', trigger: 'reader-control-module-appearance', required: ['reader-control-font-grid'],
+  { id: 'reading-appearance', trigger: 'reader-control-module-appearance', required: [],
     anyVisible: READER_THEME_DEFINITIONS.map((theme: ReaderThemeDefinition): string => `reader-control-theme-${theme.id}`) },
   { id: 'reader-control-quick-home', trigger: 'reader-control-motion-dock',
     absentOrHidden: ['reader-control-quick-content-surface', 'reader-control-full-content-surface',
@@ -588,6 +588,22 @@ export class ReaderNativeLayoutAudit {
       });
       result.push({ id: feature.id, state: failed.length === 0 ? 'pass' : 'fail',
         detail: failed.length === 0 ? 'required native nodes measurable' : `missing or hidden: ${failed.join(', ')}` });
+    }
+    const appearance = this.byId.get('reader-control-module-appearance');
+    if (appearance !== undefined && appearance.opacity >= .1 && hasArea(appearance.bounds)) {
+      // Fonts and paper themes occupy different parts of the same scroll view.
+      const font = this.nodes.find((node: LayoutInvariantNativeNode): boolean =>
+        node.type === 'Button' && node.id.startsWith('reader-control-font-') && node.enabled === true &&
+        node.hitTest !== 'none' && node.opacity >= .1 && containedFrame(node.bounds, node.clip) &&
+        this.within(node, appearance.key));
+      if (font !== undefined) {
+        const gridMeasured = this.nodes.some((node: LayoutInvariantNativeNode): boolean =>
+          node.id === 'reader-control-font-grid' && node.opacity >= .1 && hasArea(node.bounds) &&
+          this.within(node, appearance.key) && this.within(font, node.key));
+        result.push({ id: 'reading-appearance-font-grid', state: gridMeasured ? 'pass' : 'fail',
+          detail: gridMeasured ? 'font grid and visible native font control measurable' :
+            'visible font control has no measurable outer grid' });
+      }
     }
     const quickContent = this.byId.get('reader-control-quick-content-surface');
     const fullContent = this.byId.get('reader-control-full-content-surface');

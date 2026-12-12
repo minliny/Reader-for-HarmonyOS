@@ -173,9 +173,9 @@ struct SyncPage {
   @Builder
   private content() {
     LocalRecoveryPanel({ showHeading: true, editingHost: this.editingHost, externalRestoreRevision: this.libraryRestoreRevision,
+      externalBusy: this.localRecoveryBlocked(),
       isOpeningCurrent: (): boolean => this.operations() !== undefined,
-      isInputAllowed: (): boolean => !this.libraryBackupBusy && this.snapshot.facts?.busy !== true &&
-        this.snapshot.restoreConflict === undefined,
+      isInputAllowed: (): boolean => !this.localRecoveryBlocked(),
       onBusyChange: (busy: boolean): void => { this.localRecoveryBusy = busy; } });
     Column({ space: TOK_SPACE_MD }) {
       CategorySection({ title: 'WebDAV 配置' }) {
@@ -337,6 +337,10 @@ struct SyncPage {
         }.padding({ left: TOK_SPACE_MD, right: TOK_SPACE_MD, bottom: TOK_SPACE_SM }).width('100%');
       }
     }, (identity: string): string => identity);
+  }
+
+  private localRecoveryBlocked(): boolean {
+    return this.libraryBackupBusy || this.snapshot.facts?.busy === true || this.snapshot.restoreConflict !== undefined;
   }
 
   private canEdit(): boolean { return this.operations() !== undefined && this.snapshot.facts?.busy !== true; }

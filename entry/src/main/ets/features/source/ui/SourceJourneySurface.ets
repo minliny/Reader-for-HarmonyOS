@@ -1239,23 +1239,35 @@ struct SourceCheckDialog {
       containerWidthVp: this.containerWidthVp,
       title: '书源检测报告',
       nativeId: 'reader-source-v9-check-sheet',
+      showCloseButton: true,
+      closeEnabled: this.canCloseCheck(),
+      onClose: (): void => { this.closeCheck(); },
       actions: [
-        new DialogActionView('close', this.checking ? '停止并关闭' : '关闭', 'default', !this.busy && this.acceptsAction(), false, ''),
+        new DialogActionView('close', this.checking ? '停止并关闭' : '关闭', 'default', this.canCloseCheck(), false, ''),
         new DialogActionView('run', this.reports.length > 0 ? '重新检测' : '开始检测', 'primary',
           !this.busy && !this.checking && this.acceptsAction(), false, 'reader-source-v9-check-run'),
       ],
       onAction: (action: string): void => {
         if (action === 'close') {
-          ++this.checkGeneration;
-          this.checking = false;
-          this.onCheckingChange(false);
-          this.onClose();
+          this.closeCheck();
         } else if (action === 'run') {
           void this.runChecks();
         }
       },
       body: (): void => { this.dialogBody(); },
     });
+  }
+
+  private canCloseCheck(): boolean {
+    return this.mounted && !this.busy && this.acceptsAction();
+  }
+
+  private closeCheck(): void {
+    if (!this.canCloseCheck()) return;
+    ++this.checkGeneration;
+    this.checking = false;
+    this.onCheckingChange(false);
+    this.onClose();
   }
 }
 

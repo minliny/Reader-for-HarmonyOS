@@ -315,6 +315,7 @@ export function ReaderControlTopBarBack($$: ReaderControlTopBarSlot) {
   .width(READER_CONTROL_TOP_BAR_EDGE_ACTION_SIZE)
   .height(READER_CONTROL_TOP_BAR_EDGE_ACTION_SIZE)
   .padding(0).backgroundColor(Color.Transparent).borderRadius(0)
+  .id('reader-control-topbar-back')
   .attributeModifier(new ReaderActionAccessibility('退出阅读，返回上一页',
     true,
     false, true, new ReaderPressFeedback(Color.Transparent, $$.owner.scheme(), 999, 999,

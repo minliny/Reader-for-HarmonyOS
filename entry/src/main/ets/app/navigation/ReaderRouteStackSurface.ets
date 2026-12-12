@@ -80,6 +80,7 @@ export struct ReaderRouteStackSurface {
   @Prop rootTitleBarActions: boolean = false;
   @Prop rootTitleBarSafeTop: number = 0;
   @Prop secondaryChromeSafeTop: number = -1;
+  @Prop secondaryHeaderAuditActive: boolean = true;
   @Prop useHdsNavigation: boolean = false;
   @BuilderParam titleBarMenus: () => void = this.emptyTitleBarMenus;
   // The detail cover is a single live destination above an external retained reader.
@@ -654,7 +655,7 @@ export struct ReaderRouteStackSurface {
     .id(route === 'detail' && !this.hideSecondaryTitle(chrome) && readerTransitionsEnabled() ? READER_DETAIL_TRANSITION_HEADER : undefined)
     .width('100%').height(READER_TOP_BAR_HEIGHT_VP).clip(false)
     .customProperty(READER_LAYOUT_INVARIANT_PROPERTY,
-      READER_LAYOUT_DEBUG_BUILD && route === this.route && !this.hideSecondaryTitle(chrome) ?
+      READER_LAYOUT_DEBUG_BUILD && this.secondaryHeaderAuditActive && route === this.route && !this.hideSecondaryTitle(chrome) ?
         { role: 'fixed-header', id: 'reader-secondary-title-bar',
           expectedHeightVp: READER_TOP_BAR_HEIGHT_VP, expectedTopGapVp: 0 } as LayoutInvariantTag : undefined)
     .translate({ x: this.laneX(route, route) })
