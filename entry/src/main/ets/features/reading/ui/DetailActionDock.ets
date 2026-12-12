@@ -195,6 +195,7 @@ export struct DetailActionDock {
   @Prop removing: boolean = false;
   @Prop shelfAction: ReadingDetailShelfAction;
   @Prop adding: boolean = false;
+  @Prop viewportWidth: number = 0;
   onContinue: () => void = (): void => {};
   onShelfAction: () => void = (): void => {};
 
@@ -206,7 +207,9 @@ export struct DetailActionDock {
 
   private dockWidth(): number {
     this.metricsRevision;
-    const windowWidth = readerWindowMetrics().windowRect.width;
+    const windowWidth = Number.isFinite(this.viewportWidth) && this.viewportWidth > 0
+      ? this.viewportWidth
+      : readerWindowMetrics().windowRect.width;
     if (!Number.isFinite(windowWidth) || windowWidth <= 0) return 328;
     const available = windowWidth - this.sideGutter(true) - this.sideGutter(false);
     return Math.max(DETAIL_ACTION_HEIGHT_VP * 2 + DETAIL_NATIVE_DOCK_GAP_VP,

@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { detailCoverUsesDarkBackdrop, resolveDetailCoverBackdropHeight, resolveDetailCoverDecodeSize,
-  resolveDetailCoverHeroGeometry, resolveDetailCoverHeroMotion } from '../../entry/src/main/ets/features/reading/presentation/DetailCoverHeroPolicy.ts';
+import {
+  DETAIL_WIDE_CONTENT_MAX_WIDTH,
+  detailCoverUsesDarkBackdrop, resolveDetailCoverBackdropHeight, resolveDetailCoverDecodeSize,
+  resolveDetailCoverHeroGeometry, resolveDetailCoverHeroMotion, resolveDetailPaperMinHeight,
+  resolveDetailViewportSize,
+} from '../../entry/src/main/ets/features/reading/presentation/DetailCoverHeroPolicy.ts';
 
 test('the placeholder has the reference portrait size and crosses into the paper sheet', () => {
   assert.deepEqual(resolveDetailCoverHeroGeometry(366, 809, 44), {
@@ -170,4 +174,13 @@ test('the decode preserves extreme aspect ratios without requesting an unbounded
   assert.deepEqual(resolveDetailCoverDecodeSize(476, 900, 0.015), { width: 27, height: 1800 });
   assert.deepEqual(resolveDetailCoverDecodeSize(728, 490, 8), { width: 1456, height: 182 });
   assert.deepEqual(resolveDetailCoverDecodeSize(NaN, 0, Infinity), { width: 1, height: 1 });
+});
+
+test('detail viewport prefers measured container size over global window fallback', () => {
+  assert.equal(DETAIL_WIDE_CONTENT_MAX_WIDTH, 880);
+  assert.deepEqual(resolveDetailViewportSize(480, 700, 1080, 900), { width: 480, height: 700 });
+  assert.deepEqual(resolveDetailViewportSize(0, 0, 390, 844), { width: 390, height: 844 });
+  assert.deepEqual(resolveDetailViewportSize(NaN, -1, 0, NaN), { width: 366, height: 809 });
+  assert.equal(resolveDetailPaperMinHeight(700), 700);
+  assert.equal(resolveDetailPaperMinHeight(0), 809);
 });

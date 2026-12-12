@@ -300,10 +300,12 @@ export struct DetailDirectorySummary {
     Column() {
       this.heading();
       if (this.summary.chapterCount === 0 || this.catalogBusy) {
-        ReaderPageState({ variant: 'inline', loading: this.catalogBusy,
-          message: detailChapterEmptyText(this.loadingMessage, this.readingEnabled, this.readingBlockedReason),
-          actionLabel: !this.catalogBusy && !this.readingEnabled ? '重试加载' : '',
-          onAction: (): void => { if (this.canOpenDirectory()) this.onRetryCatalog(); } });
+        Column() {
+          ReaderPageState({ variant: 'inline', padded: false, loading: this.catalogBusy,
+            message: detailChapterEmptyText(this.loadingMessage, this.readingEnabled, this.readingBlockedReason),
+            actionLabel: !this.catalogBusy && !this.readingEnabled ? '重试加载' : '',
+            onAction: (): void => { if (this.canOpenDirectory()) this.onRetryCatalog(); } });
+        }.width('100%').padding({ left: 14, right: 14, top: 8, bottom: 16 });
       } else {
         Column() {
           this.chapterShortcuts({ opening: this.directoryFocusId });
