@@ -430,9 +430,9 @@ export struct ReaderWebDavLibraryPanel {
         secondaryText: `包含原书 ${this.preview.included ?? 0} 本，缺少原书 ${this.preview.missing ?? 0} 本` });
       Row({ space: TOK_SPACE_SM }) {
         ReaderButton({ scheme: this.scheme, variant: 'subtle', label: '取消', layout: 'equal',
-          onAction: (): void => this.cancelPreview() });
+          actionEnabled: this.canAct(), onAction: (): void => this.cancelPreview() });
         ReaderButton({ scheme: this.scheme, variant: 'primary', label: '恢复…', layout: 'equal',
-          onAction: (): void => this.confirm('apply') });
+          actionEnabled: this.canAct(), onAction: (): void => this.confirm('apply') });
       }.width('100%').padding(TOK_SPACE_SM);
     } else {
       this.summary();

@@ -3,6 +3,10 @@ import { isReaderNativeChromeStyle, isReaderRealtimeBlurEnabled,
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';
 import type { ReaderSecondaryAction, ReaderSecondaryChrome } from '../../../ui/chrome/ReaderSecondaryChrome';
 import { readerMoreSymbol } from '../../../ui/foundation/ReaderActionIconResources';
+import { readerMotionAnimateParam } from '../../../ui/foundation/ReaderMotionPolicy';
+import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
+import { readerPressAnimation, readerPressOpacity, readerPressScale, ReaderPressTarget, readerPressTarget }
+  from '../../../ui/foundation/ReaderPressMotion';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { TOK_CONTENT_MAX_W_TABLET, TOK_SCREEN_INSET } from '../../../ui/foundation/ReaderLayoutTokens';
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
@@ -14,11 +18,22 @@ import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurface
 
 export type SourceJourneyMenuAction = 'groups' | 'subscriptions' | 'export';
 
+export function sourceDropdownTransition(reduceMotion: boolean): TransitionEffect {
+  if (reduceMotion) return TransitionEffect.OPACITY.animation(readerMotionAnimateParam('dropdown.menu.expand', true));
+  return TransitionEffect.asymmetric(
+    TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: -6 }))
+      .animation(readerMotionAnimateParam('dropdown.menu.expand', false)),
+    TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: -6 }))
+      .animation(readerMotionAnimateParam('dropdown.menu.collapse', false)));
+}
+
 @Component
 export struct SourceJourneyPageChrome {
   @StorageProp('readerNavigationAppearancePreferences') private navigationAppearance: ReaderNavigationPreferences =
     defaultNavigationPreferences();
   @Prop scheme: string = 'day';
+  @Prop reduceMotion: boolean = false;
+  @State private press: ReaderPressTarget | undefined = undefined;
   @Prop title: string = '';
   @Prop topSafeInset: number = 0;
   @Prop bottomSafeInset: number = 0;
@@ -26,10 +41,10 @@ export struct SourceJourneyPageChrome {
   @Prop nativeTitle: boolean = false;
   @Prop showBack: boolean = true;
   @Prop menuId: string = '';
-  @Prop menuEnabled: boolean = false;
-  @Prop menuVisible: boolean = false;
-  @Prop inputEnabled: boolean = true;
-  @Prop contentCovered: boolean = false;
+  @Prop @Watch('resetPress') menuEnabled: boolean = false;
+  @Prop @Watch('resetPress') menuVisible: boolean = false;
+  @Prop @Watch('resetPress') inputEnabled: boolean = true;
+  @Prop @Watch('resetPress') contentCovered: boolean = false;
   @Prop topFadeProgress: number = 0;
   secondaryChrome: ReaderSecondaryChrome | undefined = undefined;
   onBack: () => void = (): void => {};
@@ -37,6 +52,11 @@ export struct SourceJourneyPageChrome {
   onDismissMenu: () => void = (): void => {};
   onMenuAction: (action: SourceJourneyMenuAction) => void = (_action: SourceJourneyMenuAction): void => {};
   @BuilderParam content: () => void = this.emptyContent;
+
+  aboutToDisappear(): void { this.resetPress(); }
+  private resetPress(): void { this.press = undefined; }
+
+  private canPress(): boolean { return this.inputEnabled && this.menuEnabled && !this.contentCovered; }
 
   @Builder private emptyContent() {}
 
@@ -68,9 +88,16 @@ export struct SourceJourneyPageChrome {
         });
       }
       .id(this.menuId).width(44).height(44).borderRadius(22).padding(0)
-      .backgroundColor(Color.Transparent)
+      .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 22, 22, this.canPress(),
+        this.press?.key === 'more', false))
+      .scale(readerPressScale(this.press?.key === 'more', this.reduceMotion))
+      .opacity(readerPressOpacity(this.press?.key === 'more', this.reduceMotion))
+      .animation(readerPressAnimation(this.reduceMotion))
       .accessibilityText('书源管理更多操作').enabled(this.menuEnabled)
-      .onClick((): void => this.onToggleMenu());
+      .onTouch((event: TouchEvent): void => {
+        this.press = readerPressTarget(event, this.press, 'more', this.canPress() && !this.menuVisible);
+      })
+      .onClick((): void => { if (this.canPress() && !this.menuVisible) this.onToggleMenu(); });
     }
   }
 
@@ -80,8 +107,16 @@ export struct SourceJourneyPageChrome {
       Text(label).fontSize(14).lineHeight('20fp').fontWeight(FontWeight.Medium)
         .width('100%').textAlign(TextAlign.Start).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         .fontColor(readerAppColor('TOK_INK', this.scheme));
-    }.id(id).width('100%').height(42).padding({ left: 12, right: 12 }).borderRadius(10)
-      .backgroundColor(Color.Transparent).onClick((): void => this.onMenuAction(action));
+    }.id(id).width('100%').height(44).padding({ left: 12, right: 12 })
+      .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 10, 10, this.canPress(),
+        this.press?.key === action, false))
+      .scale(readerPressScale(this.press?.key === action, this.reduceMotion))
+      .opacity(readerPressOpacity(this.press?.key === action, this.reduceMotion))
+      .animation(readerPressAnimation(this.reduceMotion))
+      .onTouch((event: TouchEvent): void => {
+        this.press = readerPressTarget(event, this.press, action, this.canPress() && this.menuVisible);
+      })
+      .onClick((): void => { if (this.canPress() && this.menuVisible) this.onMenuAction(action); });
   }
 
   @Builder
@@ -99,7 +134,8 @@ export struct SourceJourneyPageChrome {
       .width(196).padding(6).borderRadius(14)
       .margin({ top: this.topSafeInset + 50, right: TOK_SCREEN_INSET })
       .backgroundColor(readerAppColor('TOK_SURFACE_ELEVATED', this.scheme))
-      .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE_STRONG', this.scheme) });
+      .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE_STRONG', this.scheme) })
+      .transition(sourceDropdownTransition(this.reduceMotion));
     }.width('100%').height('100%').hitTestBehavior(HitTestMode.Default);
   }
 

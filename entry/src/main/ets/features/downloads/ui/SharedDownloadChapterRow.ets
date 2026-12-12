@@ -1,3 +1,6 @@
+import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
+import { ReaderDelayedRowPress, readerAnimatePress, readerPressOpacity, readerPressScale } from '../../../ui/foundation/ReaderPressMotion';
+import { SharedDownloadActionButton } from './SharedDownloadSheetContent';
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
 import type { DownloadChapter } from '../application/DownloadCore';
 import type { SharedDownloadReadingControl } from '../presentation/SharedDownloadUiContract';
@@ -10,9 +13,18 @@ export struct SharedDownloadChapterRow {
   @Prop titleControlId: string = '';
   @Prop actionControlId: string = '';
   @Prop menuControlId: string = '';
+  @Prop reduceMotion: boolean = false;
+  @Prop @Watch('clearPress') scrollCancelSeq: number = 0;
+  @State private pressed: boolean = false;
+  private readonly rowPress = new ReaderDelayedRowPress((key: string): void => {
+    readerAnimatePress(this.getUIContext(), this.reduceMotion, (): void => { this.pressed = key.length > 0; });
+  });
   isCurrent: () => boolean = (): boolean => true;
   onRead: (control: SharedDownloadReadingControl) => void = (_control: SharedDownloadReadingControl): void => {};
   onActions: () => void = (): void => {};
+
+  aboutToDisappear(): void { this.clearPress(); }
+  private clearPress(): void { this.rowPress.cancel(); }
 
   build() {
     Row({ space: 8 }) {
@@ -32,29 +44,24 @@ export struct SharedDownloadChapterRow {
       .layoutWeight(1)
       .padding({ top: 10, bottom: 10 })
       .id(this.titleControlId)
+      .constraintSize({ minHeight: 44 })
       .focusable(this.chapter.readable())
+      .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 10, 10,
+        this.chapter.readable() && this.chapter.navigable, this.pressed, false))
+      .scale(readerPressScale(this.pressed, this.reduceMotion))
+      .opacity(readerPressOpacity(this.pressed, this.reduceMotion))
+      .onTouch((event: TouchEvent): void => {
+        this.rowPress.observe(event, this.titleControlId, this.isCurrent() && this.chapter.readable() && this.chapter.navigable);
+      })
       .onClick((): void => { if (this.isCurrent()) this.onRead('title'); });
       if (this.chapter.readable()) {
-        Button('阅读', { type: ButtonType.Normal })
-          .id(this.actionControlId)
-          .height(32).padding({ left: 12, right: 12 })
-          .borderRadius(999)
-          .responseRegion({ x: 0, y: -6, width: '100%', height: 44 })
-          .fontSize(12).fontWeight(FontWeight.Medium)
-          .fontColor(readerAppColor('TOK_PRIMARY_TEXT', this.scheme))
-          .backgroundColor(readerAppColor('TOK_PRIMARY_SOFT', this.scheme))
-          .onClick((): void => { if (this.isCurrent()) this.onRead('action'); });
+        SharedDownloadActionButton({ label: '阅读', variant: 'read', controlId: this.actionControlId,
+          actionEnabled: this.chapter.navigable, scrollCancelSeq: this.scrollCancelSeq,
+          isCurrent: this.isCurrent, onAction: (): void => this.onRead('action') });
       }
       if (this.chapter.navigable && this.sourceId !== 'local') {
-        Button('操作', { type: ButtonType.Normal })
-          .id(this.menuControlId)
-          .height(32).padding({ left: 12, right: 12 })
-          .borderRadius(999)
-          .responseRegion({ x: 0, y: -6, width: '100%', height: 44 })
-          .fontSize(12).fontWeight(FontWeight.Medium)
-          .fontColor(readerAppColor('TOK_PRIMARY_TEXT', this.scheme))
-          .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme))
-          .onClick((): void => { if (this.isCurrent()) this.onActions(); });
+        SharedDownloadActionButton({ label: '操作', variant: 'menu', controlId: this.menuControlId,
+          scrollCancelSeq: this.scrollCancelSeq, isCurrent: this.isCurrent, onAction: this.onActions });
       }
     }
     .padding({ left: 14, right: 14 })

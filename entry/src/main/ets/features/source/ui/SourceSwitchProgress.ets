@@ -2,6 +2,9 @@ import { readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs'
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
+import { readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
+import { ReaderDelayedRowPress, readerAnimatePress, readerPressAnimation, readerPressOpacity, readerPressPointer,
+  readerPressScale } from '../../../ui/foundation/ReaderPressMotion';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { registerReaderFonts, prepareSourceSwitchNovelFonts, sourceSwitchNovelFontsReady } from '../../../ui/foundation/ReaderFonts';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
@@ -12,6 +15,8 @@ import { TYPE_SOURCE_SWITCH_NOVEL_SWITCH_TITLE, TYPE_SOURCE_SWITCH_NOVEL_SWITCH_
 
 import { SOURCE_SWITCH_VISUAL } from '../../../ui/patterns/SourceSwitchVisual';
 
+type SourceProgressAction = 'switch' | 'rollback' | 'back';
+
 /** One preparation surface spans the transaction and actual first-page
  * admission. Its owner supplies real state; a short viewport can scroll. */
 @Component
@@ -21,10 +26,10 @@ export struct SourceSwitchProgress {
   @Prop chapterTitle: string = '';
   @Prop statusText: string = '正在准备新书源…';
   @Prop reduceMotion: boolean = false;
-  @Prop active: boolean = true;
+  @Prop @Watch('clearPress') active: boolean = true;
   @Prop @Watch('cancelRoleChanged') allowCancel: boolean = false;
   onCancel: () => void = (): void => {};
-  @Prop rollbackBusy: boolean = false;
+  @Prop @Watch('clearPress') rollbackBusy: boolean = false;
   onToggleControl: (() => void) | undefined = undefined;
   onSwitchSource: (() => void) | undefined = undefined;
   onRollback: (() => void) | undefined = undefined;
@@ -35,6 +40,11 @@ export struct SourceSwitchProgress {
   @Prop bottomInset: number = 0;
   @State private viewportHeight: number = 0;
   @State private novelFontsReady: boolean = sourceSwitchNovelFontsReady();
+  @State private pressed: string = '';
+  @State private cancelPointer: number = -1;
+  private readonly rowPress = new ReaderDelayedRowPress((key: string): void => {
+    readerAnimatePress(this.getUIContext(), this.reduceMotion, (): void => { this.pressed = key; });
+  });
   private mounted: boolean = false;
 
   aboutToAppear(): void {
@@ -46,9 +56,15 @@ export struct SourceSwitchProgress {
       });
     }
   }
-  aboutToDisappear(): void { this.mounted = false; }
+  aboutToDisappear(): void { this.mounted = false; this.clearPress(); }
+
+  private clearPress(): void {
+    this.rowPress.cancel();
+    this.cancelPointer = -1;
+  }
 
   private cancelRoleChanged(): void {
+    this.cancelPointer = -1;
     // The same switching actor can lose its Cancel button at commit admission.
     // Its non-editable status then owns the existing focus ID after layout.
     if (this.mounted && !this.allowCancel) this.onFocusReady();
@@ -57,6 +73,37 @@ export struct SourceSwitchProgress {
   private availableHeight(): number {
     return this.viewportHeight > 0 ? this.viewportHeight :
       Math.max(0, ReaderWindowCoordinator.metrics().windowRect.height - this.topInset - this.bottomInset);
+  }
+
+  private canAct(key: SourceProgressAction): boolean {
+    return this.mounted && this.active && (key === 'back' || !this.rollbackBusy);
+  }
+
+  @Builder
+  private action(key: SourceProgressAction, label: string) {
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
+      Text(key === 'rollback' && this.rollbackBusy ? '换回中…' : label)
+        .fontFamily(TYPE_SOURCE_SWITCH_NOVEL_SWITCH_STATUS.fontFamily)
+        .fontSize(13).lineHeight(readerLineHeightFp(18, 13)).fontWeight(FontWeight.Medium)
+        .fontColor(readerAppColor(key === 'switch' ? 'TOK_PRIMARY_DARK' : key === 'back' ?
+          'TOK_MUTED' : 'TOK_INK', this.appThemeScheme));
+    }
+      .height(36).padding(key === 'back' ? { left: 14, right: 14 } : { left: 16, right: 16 })
+      .responseRegion(readerUnionTouchRegion('100%', 36))
+      .border({ width: 1, color: readerAppColor(key === 'switch' ? 'TOK_PRIMARY_BORDER' : 'TOK_LINE', this.appThemeScheme) })
+      .attributeModifier(new ReaderPressFeedback(readerAppColor(key === 'switch' ? 'TOK_PRIMARY_SOFT' :
+        'TOK_SURFACE_ELEVATED', this.appThemeScheme), this.appThemeScheme, 18, 18, this.canAct(key), this.pressed === key, false))
+      .scale(readerPressScale(this.pressed === key, this.reduceMotion))
+      .opacity(readerPressOpacity(this.pressed === key, this.reduceMotion))
+      .enabled(key === 'back' || !this.rollbackBusy)
+      .accessibilityText(label)
+      .onTouch((event: TouchEvent): void => { this.rowPress.observe(event, key, this.canAct(key)); })
+      .onClick((): void => {
+        if (!this.canAct(key)) return;
+        if (key === 'switch') this.onSwitchSource?.();
+        else if (key === 'rollback') this.onRollback?.();
+        else this.onBack?.();
+      });
   }
 
   build() {
@@ -107,82 +154,15 @@ export struct SourceSwitchProgress {
         }
         if (this.onSwitchSource !== undefined || this.onRollback !== undefined || this.onBack !== undefined) {
           Row({ space: 10 }) {
-            if (this.onSwitchSource !== undefined) {
-              Button({ type: ButtonType.Normal, stateEffect: false }) {
-                Text('切换书源')
-                  .fontFamily(TYPE_SOURCE_SWITCH_NOVEL_SWITCH_STATUS.fontFamily)
-                  .fontSize(13)
-                  .lineHeight(readerLineHeightFp(18, 13))
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(readerAppColor('TOK_PRIMARY_DARK', this.appThemeScheme));
-              }
-              .height(36)
-              .padding({ left: 16, right: 16 })
-              .responseRegion({ x: 0, y: -4, width: '100%', height: 44 })
-              .border({ width: 1, color: readerAppColor('TOK_PRIMARY_BORDER', this.appThemeScheme) })
-              .attributeModifier(new ReaderPressFeedback(
-                readerAppColor('TOK_PRIMARY_SOFT', this.appThemeScheme),
-                this.appThemeScheme,
-                18,
-                18,
-                this.active && !this.rollbackBusy,
-              ))
-              .enabled(!this.rollbackBusy)
-              .accessibilityText('切换书源')
-              .onClick((): void => { if (this.mounted && this.active && !this.rollbackBusy) this.onSwitchSource?.(); });
-            }
-            if (this.onRollback !== undefined) {
-              Button({ type: ButtonType.Normal, stateEffect: false }) {
-                Text(this.rollbackBusy ? '换回中…' : '换回原书源')
-                  .fontFamily(TYPE_SOURCE_SWITCH_NOVEL_SWITCH_STATUS.fontFamily)
-                  .fontSize(13)
-                  .lineHeight(readerLineHeightFp(18, 13))
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(readerAppColor('TOK_INK', this.appThemeScheme));
-              }
-              .height(36)
-              .padding({ left: 16, right: 16 })
-              .responseRegion({ x: 0, y: -4, width: '100%', height: 44 })
-              .border({ width: 1, color: readerAppColor('TOK_LINE', this.appThemeScheme) })
-              .attributeModifier(new ReaderPressFeedback(
-                readerAppColor('TOK_SURFACE_ELEVATED', this.appThemeScheme),
-                this.appThemeScheme,
-                18,
-                18,
-                this.active && !this.rollbackBusy,
-              ))
-              .enabled(!this.rollbackBusy)
-              .accessibilityText('换回原书源')
-              .onClick((): void => { if (this.mounted && this.active && !this.rollbackBusy) this.onRollback?.(); });
-            }
-            if (this.onBack !== undefined) {
-              Button({ type: ButtonType.Normal, stateEffect: false }) {
-                Text('返回')
-                  .fontFamily(TYPE_SOURCE_SWITCH_NOVEL_SWITCH_STATUS.fontFamily)
-                  .fontSize(13)
-                  .lineHeight(readerLineHeightFp(18, 13))
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme));
-              }
-              .height(36)
-              .padding({ left: 14, right: 14 })
-              .responseRegion({ x: 0, y: -4, width: '100%', height: 44 })
-              .border({ width: 1, color: readerAppColor('TOK_LINE', this.appThemeScheme) })
-              .attributeModifier(new ReaderPressFeedback(
-                readerAppColor('TOK_SURFACE_ELEVATED', this.appThemeScheme),
-                this.appThemeScheme,
-                18,
-                18,
-                this.active,
-              ))
-              .accessibilityText('返回')
-              .onClick((): void => { if (this.mounted && this.active) this.onBack?.(); });
-            }
-          }.margin({ top: 18 }).justifyContent(FlexAlign.Center);
+            if (this.onSwitchSource !== undefined) this.action('switch', '切换书源');
+            if (this.onRollback !== undefined) this.action('rollback', '换回原书源');
+            if (this.onBack !== undefined) this.action('back', '返回');
+          }.height(44).margin({ top: 18 }).justifyContent(FlexAlign.Center);
         }
       }.width('100%').constraintSize({ minHeight: this.availableHeight() }).justifyContent(FlexAlign.Center)
         .onClick((): void => { if (this.mounted && this.active) this.onToggleControl?.(); });
     }.width('100%').height('100%').scrollBar(BarState.Off)
+      .onScrollStart((): void => this.rowPress.cancel())
       .padding({ left: SOURCE_SWITCH_VISUAL.switchPadding, right: SOURCE_SWITCH_VISUAL.switchPadding, top: this.topInset, bottom: this.bottomInset })
       .backgroundColor(readerAppColor('TOK_SS_PROGRESS_BG', this.appThemeScheme))
       .onAreaChange((_old: Area, area: Area): void => {
@@ -197,7 +177,13 @@ export struct SourceSwitchProgress {
           });
         }.width(44).height(44).padding(0)
           .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appThemeScheme,
-            SOURCE_SWITCH_VISUAL.closeRadius, SOURCE_SWITCH_VISUAL.closeRadius, this.active))
+            22, 22, this.active, this.cancelPointer >= 0, false))
+          .scale(readerPressScale(this.cancelPointer >= 0, this.reduceMotion))
+          .opacity(readerPressOpacity(this.cancelPointer >= 0, this.reduceMotion))
+          .animation(readerPressAnimation(this.reduceMotion))
+          .onTouch((event: TouchEvent): void => {
+            this.cancelPointer = readerPressPointer(event, this.cancelPointer, this.mounted && this.active && this.allowCancel);
+          })
           .margin({ top: this.topInset + SOURCE_SWITCH_VISUAL.switchPadding, right: SOURCE_SWITCH_VISUAL.switchPadding })
           .id(this.focusId).accessibilityText('取消切换书源')
           .onClick((): void => { if (this.mounted && this.active && this.allowCancel) this.onCancel(); })
