@@ -248,6 +248,10 @@ test('the shared immersive chrome blurs only the scroll carrier and leaves its v
   expectCall(property(gradient, 'colors'), 'readerTopPaperVeilStops');
   assert.equal(modifier(veil, 'hitTestBehavior')[0].getText(), 'HitTestMode.None');
   assert.equal(modifier(veil, 'accessibilityLevel')[0].text, 'no');
+  const spec = method(file, 'gradientBlurSpec', owner);
+  const specReturn = one(spec.statements.filter(ts.isReturnStatement), 'gradient blur return');
+  assert.ok(ts.isConditionalExpression(specReturn.expression));
+  assert.equal(expectCall(specReturn.expression.whenTrue, 'readerTopGradientBlurOptions')[5]?.getText(), 'this.bottomBlurBand');
 });
 
 test('native gradient blur applies active values and clears only an attached filter', () => {
@@ -1131,7 +1135,7 @@ test('detail quality uses two independently sized bottom TabBars and other modes
   }
 });
 
-test('detail book disables the opaque floating footer veil in classic mode', () => {
+test('detail book gates its translucent floating footer veil on native hero quality mode', () => {
   const standardFile = 'ui/layout/ReaderStandardPage.ets';
   const scaffoldFile = 'ui/layout/ReaderPageScaffold.ets';
   const detailFile = 'features/reading/ui/LocalBookDetail.ets';
@@ -1146,7 +1150,10 @@ test('detail book disables the opaque floating footer veil in classic mode', () 
   const scaffold = component(method(standardFile, 'build'), 'ReaderPageScaffold').arguments[0];
   assert.equal(property(scaffold, 'floatingFooterVeil').getText(), 'this.floatingFooterVeil');
   const detail = component(method(detailFile, 'build'), 'ReaderStandardPage').arguments[0];
-  assert.equal(property(detail, 'floatingFooterVeil').kind, ts.SyntaxKind.FalseKeyword);
+  const detailVeil = property(detail, 'floatingFooterVeil');
+  assert.ok(ts.isBinaryExpression(detailVeil) && detailVeil.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken);
+  expectCall(detailVeil.left, 'heroQuality', 'this');
+  expectCall(detailVeil.right, 'detailKindConfirmed', 'this');
   assert.equal(property(detail, 'initialFooterHeight').getText(),
     'this.detailKindConfirmed() ? detailActionDockHeight() : 0');
   const uses = globSync('entry/src/main/ets/**/*.{ets,ts}', { cwd: repoRoot }).flatMap(file =>
@@ -1472,6 +1479,7 @@ test('each secondary scroll body reaches one veil carrier and native paint does 
   expectCall(property(detailCarrier, 'effects'), 'heroQuality', 'this');
   assert.equal(property(detailCarrier, 'translucentVeil').kind, ts.SyntaxKind.TrueKeyword);
   expectCall(property(detailCarrier, 'progress'), 'readerTopFadeProgress');
+  expectCall(property(detailCarrier, 'bottomBlurBand'), 'detailBottomBlurBand', 'this');
 
   for (const file of [
     'features/settings/ui/SettingsPage.ets',

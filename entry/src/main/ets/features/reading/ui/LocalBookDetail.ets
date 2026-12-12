@@ -25,7 +25,9 @@ import { readReaderScrollerOffsetY } from '../../../ui/layout/ReaderPageScrollHo
 import { READER_FLOATING_ACTION_DISC_MARGIN_VP, READER_PRIMARY_ACTION_TOP_GAP_VP,
   ReaderScrollLayout, readerScrollBottomPadding, readerScrollTopPadding, readerTopFadeProgress } from '../../../ui/layout/ReaderScrollLayout';
 import { READER_CIRCULAR_ACTION_RADIUS_VP } from '../../../ui/foundation/ReaderSurfaceResolvers';
-import { readerInteractiveSafeTop, readerInteractiveSafeLeft, readerInteractiveSafeRight } from '../../../ui/foundation/ReaderWindowMetrics';
+import { readerFloatingTabBottomInset } from '../../../ui/layout/ReaderFloatingBarMetrics';
+import { readerInteractiveSafeTop, readerInteractiveSafeLeft,
+  readerInteractiveSafeRight } from '../../../ui/foundation/ReaderWindowMetrics';
 import { DetailClippedCover, DetailCoverHeroStage } from './DetailCoverHeroStage';
 import { DETAIL_PAPER_TOP_RADIUS, detailCoverUsesDarkBackdrop, resolveDetailCoverHeroGeometry,
   type DetailCoverHeroGeometry } from '../presentation/DetailCoverHeroPolicy';
@@ -448,11 +450,17 @@ export struct LocalBookDetail {
     }
   }
 
+  private detailBottomBlurBand(): number {
+    if (!this.heroQuality() || !this.detailKindConfirmed()) return 0;
+    return this.heroInsets.endInset > 0 ? this.heroInsets.endInset :
+      detailActionDockHeight() + readerFloatingTabBottomInset(readerWindowMetrics());
+  }
+
   @Builder
   private immersionBody() {
     ReaderImmersiveTopContent({ immersiveEnabled: this.heroQuality(), safeTop: this.safeHeroTop(),
       progress: readerTopFadeProgress(this.heroScrollOffset), scheme: this.appThemeScheme,
-      effects: this.heroQuality(), translucentVeil: true,
+      effects: this.heroQuality(), translucentVeil: true, bottomBlurBand: this.detailBottomBlurBand(),
       content: (): void => { this.heroStage(); },
     });
   }
@@ -488,7 +496,7 @@ export struct LocalBookDetail {
       ReaderStandardPage({ headerTopSafeInset: Number.isFinite(this.headerTopSafeInset) ? Math.max(0, this.headerTopSafeInset) : 0, floatingHeader: true,
         secondaryChrome: this.secondaryChrome, scrollOwner: this.narrowHero() ? 'custom' : 'page',
         scrollResetKey: this.detailScrollIdentity(),
-        footerMode: 'floating', floatingFooterVeil: false,
+        footerMode: 'floating', floatingFooterVeil: this.heroQuality() && this.detailKindConfirmed(),
         reserveFloatingFooter: this.detailKindConfirmed(),
         initialFooterHeight: this.detailKindConfirmed() ? detailActionDockHeight() : 0,
         header: (): void => this.detailHeader(),

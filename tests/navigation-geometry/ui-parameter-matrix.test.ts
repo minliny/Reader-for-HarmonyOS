@@ -94,7 +94,7 @@ test('the floating footer veil is opt-in and needs a valid floating footer heigh
     const footer = resolveReaderPageGeometry(input).footer;
     assert.deepEqual(readerFloatingFooterVeilPaint(footer, 'day'), disabled);
     assert.deepEqual(readerFloatingFooterVeilPaint(footer, 'day', false), disabled);
-    assert.equal(readerFloatingFooterVeilPaint(footer, 'day', true).height, mode === 'solid' ? 0 : 120);
+    assert.equal(readerFloatingFooterVeilPaint(footer, 'day', true).height, mode === 'solid' ? 0 : 88);
   }
   applyReaderPageChromeFooter(input, 'floating', 44);
   const footer = resolveReaderPageGeometry(input).footer;
@@ -109,18 +109,19 @@ test('the paper veil fades across the dock and safe area without taking any scro
   input.footerSafeBottom = 20;
   applyReaderPageChromeFooter(input, 'floating', 44);
   const geometry = resolveReaderPageGeometry(input);
-  for (const scheme of ['day', 'night']) {
+  for (const [scheme, alphaStops] of [
+    ['day', ['#00', '#47', '#94', '#C2', '#E0']],
+    ['night', ['#00', '#57', '#A8', '#D1', '#EB']],
+  ] as const) {
     const paint = readerFloatingFooterVeilPaint(geometry.footer, scheme, true);
     const paper = readerAppColor('TOK_PAPER', scheme).slice(-6);
-    assert.equal(paint.height, 120);
+    assert.equal(paint.height, 88);
     assert.deepEqual(paint.colors, [
-      ['#00' + paper, 0],
-      ['#40' + paper, 56 * 0.35 / 120],
-      ['#A6' + paper, 56 * 0.70 / 120],
-      ['#E6' + paper, 56 / 120],
-      ['#FA' + paper, 78 / 120],
-      ['#FF' + paper, 100 / 120],
-      ['#FF' + paper, 1],
+      [alphaStops[0] + paper, 0],
+      [alphaStops[1] + paper, 24 / 88],
+      [alphaStops[2] + paper, 46 / 88],
+      [alphaStops[3] + paper, 68 / 88],
+      [alphaStops[4] + paper, 1],
     ]);
   }
   assert.equal(geometry.footer.height, 44);
@@ -764,6 +765,42 @@ test('native primary blur uses four ordered stops and skips inactive or short vi
   assert.equal(readerTopGradientBlurOptions(400, 28, 0), undefined);
   assert.equal(readerTopGradientBlurOptions(400, 28, 1, 0), undefined);
   assert.equal(readerTopGradientBlurOptions(400, 28, 1, 56, 0), undefined);
+
+  const bottomOnly = readerTopGradientBlurOptions(800, 28, 0, 56, 28, 84)!;
+  assert.equal(bottomOnly.radius, 28);
+  assert.deepEqual(bottomOnly.options.fractionStops, [
+    [0, 0],
+    [0, (800 - 84 - 24) / 800],
+    [0.32, (800 - 84) / 800],
+    [0.78, (800 - 84 * 0.65) / 800],
+    [1, 1],
+  ]);
+
+  const dualEnd = readerTopGradientBlurOptions(800, 28, 0.5, 56, 28, 84)!;
+  assert.equal(dualEnd.radius, 28);
+  assert.deepEqual(dualEnd.options.fractionStops, [
+    [0.5, 0],
+    [0.36, 28 / 800],
+    [0.14, 84 / 800],
+    [0, 112 / 800],
+    [0, (800 - 84 - 24) / 800],
+    [0.32, (800 - 84) / 800],
+    [0.78, (800 - 84 * 0.65) / 800],
+    [1, 1],
+  ]);
+  for (const blur of [bottomOnly, dualEnd]) {
+    let previous = -1;
+    for (const [, stop] of blur.options.fractionStops) {
+      assert.ok(stop > previous && stop >= 0 && stop <= 1);
+      previous = stop;
+    }
+  }
+
+  const tightViewport = readerTopGradientBlurOptions(200, 28, 1, 56, 28, 84)!;
+  assert.equal(tightViewport.radius, 28);
+  assert.deepEqual(tightViewport.options.fractionStops, [
+    [1, 0], [0.72, 28 / 200], [0.28, 84 / 200], [0, 112 / 200],
+  ]);
 });
 
 test('primary veil maintains the real paper RGB at each day and night ramp stop', () => {
