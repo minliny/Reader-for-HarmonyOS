@@ -104,7 +104,7 @@ export struct ReaderCatalogContent {
   @Prop @Watch('onRowsChanged') currentChapterIndex: number = -1;
   @Prop rowHeight: number = 44;
   @Prop @Watch('resize') availableWidth: number = 0;
-  @Prop interactionEnabled: boolean = true;
+  @Prop @Watch('onInteractionEnabledChanged') interactionEnabled: boolean = true;
   @Prop downloadEnabled: boolean = false;
   @Prop bookmarkWriteEnabled: boolean = false;
   @Prop bookmarkCreationEnabled: boolean = false;
@@ -149,10 +149,11 @@ export struct ReaderCatalogContent {
   private bookmarkTarget: number = -1;
   private visibleIdentity: string = '';
   private rowRevision: number = 0;
+  private pendingRowsRefresh: boolean = false;
   private pointerMoved: boolean = false;
 
   aboutToAppear(): void { this.active = true; this.reset(); }
-  aboutToDisappear(): void { this.pressTarget = undefined; this.active = false; this.rowRevision += 1; }
+  aboutToDisappear(): void { this.pressTarget = undefined; this.active = false; this.pendingRowsRefresh = false; this.rowRevision += 1; }
 
   private reset(): void {
     this.query = '';
@@ -178,6 +179,13 @@ export struct ReaderCatalogContent {
   }
 
   private onRowsChanged(): void { this.updateRows(); }
+
+  private onInteractionEnabledChanged(): void {
+    if (this.active && this.interactionEnabled && this.pendingRowsRefresh) {
+      this.pendingRowsRefresh = false;
+      this.updateRows();
+    }
+  }
 
   private publication(): ReaderDirectoryDataPublication { return this.ownerPublication ?? this.localPublication; }
 
@@ -232,6 +240,11 @@ export struct ReaderCatalogContent {
   private updateRows(query: string = this.query, ascending: boolean = this.ascending,
     scrollTop: boolean = false, synchronous: boolean = false): void {
     if (!this.active) return;
+    if (this.compact && !this.interactionEnabled && this.visibleIdentity === this.opening && !synchronous) {
+      this.pendingRowsRefresh = true;
+      return;
+    }
+    this.pendingRowsRefresh = false;
     const revision = ++this.rowRevision;
     const identity = this.opening;
     const tab = this.tab;

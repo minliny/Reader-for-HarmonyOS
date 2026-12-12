@@ -191,6 +191,26 @@ export class ReaderPlaybackAndControlController {
     this.dismissControlShell();
   }
 
+  hideControlAfterChapterCommit(): void {
+    if (!this.controlVisible() || this.controlShellExitArmed()) return;
+    const lifecycle = this.ctx.renderState.published.lifecycleGeneration;
+    const selection = this.ctx.route.chapterSelectionToken();
+    const openRevision = this.ctx.renderState.chrome.controlOpenRevision;
+    try {
+      this.ctx.route.uiContext().postFrameCallback(new ReaderUIFrameCallback((): void => {
+        if (this.ctx.renderState.published.mounted &&
+          lifecycle === this.ctx.renderState.published.lifecycleGeneration &&
+          selection === this.ctx.route.chapterSelectionToken() &&
+          openRevision === this.ctx.renderState.chrome.controlOpenRevision &&
+          this.controlVisible() && !this.controlShellExitArmed()) {
+          this.hideControl();
+        }
+      }));
+    } catch (_) {
+      this.hideControl();
+    }
+  }
+
   dismissControlShell(): void {
     const current = this.ctx.renderState.chrome.controlSession;
     const next = dismissReaderControlSession(current, this.controlTiming().dismissDurationMs);

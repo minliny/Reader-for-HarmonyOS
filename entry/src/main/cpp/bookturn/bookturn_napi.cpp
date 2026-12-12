@@ -114,7 +114,7 @@ void OnSurfaceCreated(OH_NativeXComponent* component, void* window)
     std::lock_guard<std::mutex> lock(g_registryMutex);
     g_surfaces[id] = {component, window, retained, width, height};
     const auto entry = g_hosts.find(id);
-    if (entry != g_hosts.end() && g_callbacks.count(id) != 0) {
+    if (entry != g_hosts.end() && entry->second != nullptr && g_callbacks.count(id) != 0) {
         entry->second->AttachSurface(retained, width, height);
     }
 }
@@ -133,7 +133,7 @@ void OnSurfaceChanged(OH_NativeXComponent* component, void* window)
     surface->second.width = width;
     surface->second.height = height;
     const auto entry = g_hosts.find(id);
-    if (entry != g_hosts.end() && g_callbacks.count(id) != 0) {
+    if (entry != g_hosts.end() && entry->second != nullptr && g_callbacks.count(id) != 0) {
         entry->second->ResizeSurface(width, height);
     }
 }
@@ -723,9 +723,13 @@ napi_value SetEventCallback(napi_env env, napi_callback_info info)
     std::shared_ptr<BookTurnHost> host;
     {
         std::lock_guard<std::mutex> lock(g_registryMutex);
-        auto& slot = g_hosts[id];
-        if (slot == nullptr) slot = std::make_shared<BookTurnHost>();
-        host = slot;
+        const auto existing = g_hosts.find(id);
+        if (existing == g_hosts.end() || existing->second == nullptr) {
+            host = std::make_shared<BookTurnHost>();
+            g_hosts[id] = host;
+        } else {
+            host = existing->second;
+        }
         const auto previous = g_callbacks.find(id);
         if (previous != g_callbacks.end()) {
             previousBridge = std::move(previous->second);
@@ -782,7 +786,7 @@ napi_value ReleaseHost(napi_env env, napi_callback_info info)
         if (suspend) {
             // Stop drawing even if ArkUI does not rebuild the XComponent
             // in the background. Keep its window registration for resume.
-            if (entry != g_hosts.end()) entry->second->RequestSurfaceDetach();
+            if (entry != g_hosts.end() && entry->second != nullptr) entry->second->RequestSurfaceDetach();
         } else {
             g_surfaces.erase(id);
             if (entry != g_hosts.end()) {

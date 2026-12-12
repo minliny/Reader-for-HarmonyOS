@@ -632,7 +632,7 @@ export struct ReadingExperience {
     },
     loadSelection: (request: ReaderDeferredChapterSelection, lifecycle: number, selection: number): void =>
       this.chapterSession.openDirectorySelection(request, lifecycle, selection),
-    closeControl: (): void => this.playbackAndControl.hideControl(),
+    closeControl: (): void => this.playbackAndControl.hideControlAfterChapterCommit(),
     reopenRefreshed: (
       _ticket: ReaderControlSelectionTicket,
       stored: ReaderControlSelectionStoredProgress,

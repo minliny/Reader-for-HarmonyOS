@@ -87,7 +87,6 @@ export struct SharedDownloadScene {
   private identity: string = '';
   private deleteIdentity: string = '';
   private mounted: boolean = false;
-  private refreshingPaint: boolean = false;
   private readonly books: ReaderArrayDataSource<DownloadRow<DownloadBookView>> = new ReaderArrayDataSource();
   private readonly chapters: ReaderArrayDataSource<DownloadRow<DownloadChapter>> = new ReaderArrayDataSource();
   private readonly dialogModalId: number = newReaderLayoutModalId();
@@ -121,28 +120,19 @@ export struct SharedDownloadScene {
   private capturePaint(): void {
     const identity = this.presentation.identity;
     if (!this.mounted || !this.active || this.isPaintCurrent?.() === false || !this.presentation.isCurrent(identity)) return;
-    this.refreshingPaint = true;
-    try {
-      if (this.identity !== identity) {
-        if (this.identity.length > 0) this.onTemporaryBackBridge(undefined, this.identity);
-        this.identity = identity;
-        this.view = this.presentation.initialView();
-        this.resetSelectionState();
-        this.focus = this.presentation.takeReadingFocus(identity);
-        this.onTemporaryBackBridge((): boolean => this.consumeBack(), identity,
-          (): boolean => this.sheet.length > 0 || this.selecting);
-        this.restoreScroll(this.view.detailKey.length > 0 ? this.view.chapterScroll : this.view.listScroll);
-      }
-      this.paint = this.presentation.paint;
-      this.recovery = this.presentation.recovery;
-      this.reloadRows();
-    } finally {
-      this.refreshingPaint = false;
+    if (this.identity !== identity) {
+      if (this.identity.length > 0) this.onTemporaryBackBridge(undefined, this.identity);
+      this.identity = identity;
+      this.view = this.presentation.initialView();
+      this.resetSelectionState();
+      this.focus = this.presentation.takeReadingFocus(identity);
+      this.onTemporaryBackBridge((): boolean => this.consumeBack(), identity,
+        (): boolean => this.sheet.length > 0 || this.selecting);
+      this.restoreScroll(this.view.detailKey.length > 0 ? this.view.chapterScroll : this.view.listScroll);
     }
-  }
-
-  private onListInputsChanged(): void {
-    if (this.mounted && !this.refreshingPaint) this.reloadRows();
+    this.paint = this.presentation.paint;
+    this.recovery = this.presentation.recovery;
+    this.reloadRows();
   }
 
   private current(): boolean {
@@ -166,7 +156,6 @@ export struct SharedDownloadScene {
     const query = this.view.query.trim().toLowerCase();
     const jobs = new Map<string, SharedDownloadJob>();
     for (const job of this.paint.jobs) jobs.set(job.key, job);
-    const selected = new Set<string>(this.selectedBooks);
     const matches = this.paint.rows.filter((book: DownloadBookView): boolean => {
       if (this.view.type !== 'all' && this.view.type !== book.kind) return false;
       if (query.length > 0 && !`${book.book.title} ${book.book.author ?? ''}`.toLowerCase().includes(query)) return false;
@@ -180,7 +169,7 @@ export struct SharedDownloadScene {
       key: book.key, value: book,
       signature: JSON.stringify([book.ready, book.error, book.book.title, book.book.author, book.book.kind,
         book.book.coverUrl, book.kind, book.saved(), book.total(), jobs.get(book.key)?.revision,
-        jobs.get(book.key)?.status, this.selecting, selected.has(book.key)]),
+        jobs.get(book.key)?.status]),
     }));
     this.books.syncRows(books, (row: DownloadRow<DownloadBookView>): string => row.key,
       (prev: DownloadRow<DownloadBookView>, next: DownloadRow<DownloadBookView>): boolean => prev.signature !== next.signature);
