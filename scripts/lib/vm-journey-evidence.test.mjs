@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { journeyFocusWindow, layoutReceiptProblem, sizeBudgetReceiptProblem } from './vm-journey-evidence.mjs';
+import { journeyFocusWindow, layoutReceiptProblem, nativeInputMethodVisible, sizeBudgetReceiptProblem } from './vm-journey-evidence.mjs';
+
+test('an input method window is detected independently of the Reader window', () => {
+  const reader = { attributes: { bundleName: 'io.reader.minliny', abilityName: 'EntryAbility' } };
+  const systemBar = { attributes: { bundleName: 'com.ohos.sceneboard' } };
+  const keyboard = { attributes: { type: 'root', visible: 'true', bundleName: 'com.huawei.hmos.inputmethod' } };
+  const hiddenKeyboard = { attributes: { ...keyboard.attributes, visible: 'false' } };
+  assert.equal(nativeInputMethodVisible({ children: [reader, systemBar, keyboard] }), true);
+  assert.equal(nativeInputMethodVisible({ children: [reader, systemBar, hiddenKeyboard] }), false);
+});
 
 const footerRule = 'source.batchFooterGeometry';
 const fontRule = 'source.footerFontBudget';

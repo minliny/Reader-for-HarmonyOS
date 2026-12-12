@@ -145,6 +145,11 @@ export async function checkPublicSourceReport(ui, description, sourceName) {
   const start = sourceCheckAction('开始检测');
   const repeat = sourceCheckAction('重新检测');
   const reportLayout = { route: 'source', modalOpen: true, requiredRules: ['R9', 'R10'], screenCapture: true };
+  if (ui.keyboardVisible()) {
+    await ui.key('收起报告中仍可见的系统键盘', 'Back', {
+      ...reportLayout, all: [sourceCheckReport, start], keyboardVisible: false,
+    });
+  }
   await ui.tap(description, start, {
     ...reportLayout,
     all: [sourceCheckReport, { ...text(sourceName), within: sourceCheckReport },

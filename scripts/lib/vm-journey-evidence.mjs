@@ -116,6 +116,11 @@ export function matchesVmEnvironment(profile, report) {
   return mismatches;
 }
 
+export function nativeInputMethodVisible(tree) {
+  return tree.children.some(({ attributes }) => attributes?.type === 'root' && attributes.visible === 'true' &&
+    attributes.bundleName === 'com.huawei.hmos.inputmethod');
+}
+
 export function journeyFocusWindow(stdout) {
   const focus = readFocusedWindow(stdout);
   if (!focus || focus.type === '2110') return undefined;

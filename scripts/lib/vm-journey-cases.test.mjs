@@ -49,6 +49,7 @@ test('J13 requires completed source evidence before revealing the clipped rechec
   let revealed = false;
   let checked = false;
   const ui = {
+    keyboardVisible: () => false,
     has: selector => {
       assert.deepEqual(selector, repeat);
       return revealed;
@@ -82,6 +83,30 @@ test('J13 requires completed source evidence before revealing the clipped rechec
   };
   await checkPublicSourceReport(ui, '仅检测受控公开样本并核对状态', 'ReaderJourneyImportV9');
   assert.equal(checked, true);
+});
+
+test('J13 dismisses an observed keyboard while keeping the source report open', async () => {
+  const actions = [];
+  const ui = {
+    keyboardVisible: () => true,
+    has: () => true,
+    async tap() { actions.push('run'); },
+    async key(_description, key, outcome) {
+      assert.equal(key, 'Back');
+      assert.equal(outcome.route, 'source');
+      assert.equal(outcome.modalOpen, true);
+      assert.equal(outcome.keyboardVisible, false);
+      const report = { id: 'reader-source-v9-check-sheet' };
+      assert.deepEqual(outcome.all, [report, {
+        type: 'Button', id: 'reader-source-v9-check-run', enabled: 'true', label: '开始检测', within: report,
+      }]);
+      assert.deepEqual(outcome.requiredRules, ['R9', 'R10']);
+      actions.push('dismiss keyboard');
+    },
+    async wait() { actions.push('verify recheck'); },
+  };
+  await checkPublicSourceReport(ui, '核对检测报告', 'ReaderJourneyImportV9');
+  assert.deepEqual(actions, ['dismiss keyboard', 'run', 'verify recheck']);
 });
 
 test('the journey waits for render controls and toggles only the settings that need changing', async () => {

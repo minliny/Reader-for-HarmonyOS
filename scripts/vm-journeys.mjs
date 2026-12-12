@@ -7,8 +7,8 @@ import { parseArgs } from 'node:util';
 import { applyVmJourneyProfile, journeySupportedDimensions, journeys } from './lib/vm-journey-cases.mjs';
 import { auditDumpLayout } from './lib/layout-size-budget-audit.mjs';
 import { renderVisualReview } from './lib/vm-visual-review.mjs';
-import { filterProfilesForJourney, journeyFocusWindow, layoutReports, layoutReceiptProblem, matchesVmEnvironment, matchingTransitions, records,
-  shareReports, sizeBudgetReceiptProblem,
+import { filterProfilesForJourney, journeyFocusWindow, layoutReports, layoutReceiptProblem, matchesVmEnvironment, matchingTransitions,
+  nativeInputMethodVisible, records, shareReports, sizeBudgetReceiptProblem,
   supportedVmDimensions, transitionReceiptProblem, transitionReports, transitionWatermark, verticalSwipeLane,
   ttsAuditionReports, vmJourneyMatrix } from './lib/vm-journey-evidence.mjs';
 import { openProbe } from '../tools/ui-contract/collectors/harmonyos/transport.mjs';
@@ -133,6 +133,7 @@ async function runJourney(id, run, candidate, options, outputDir, profile, relat
   let root;
   let sample;
   let sampleDensity;
+  let keyboardVisible;
   let canCapture = false;
   let lastReason = 'No UI observation';
   let currentStep = 'fixture setup';
@@ -224,6 +225,7 @@ async function runJourney(id, run, candidate, options, outputDir, profile, relat
       }
       catch (error) { lastReason = error.message; await delay(180); continue; }
       const observed = afterLog.sample;
+      const observedKeyboard = nativeInputMethodVisible(parsedRawTree);
       const present = (outcome.all ?? []).every(selector => matchingNodes(afterRoot, selector).length > 0);
       const absent = (outcome.none ?? []).every(selector => matchingNodes(afterRoot, selector).length === 0);
       const alternative = outcome.any === undefined || outcome.any.some(selector => matchingNodes(afterRoot, selector).length > 0);
@@ -246,6 +248,7 @@ async function runJourney(id, run, candidate, options, outputDir, profile, relat
         routeLanes.some(node => node.bounds[0] <= rootBounds[0] + 2 && node.bounds[2] >= rootBounds[2] - 2);
       const state = fresh && routeSettled && (outcome.route === undefined || observed.route === outcome.route) &&
         (outcome.modalOpen === undefined || observed.modalOpen === outcome.modalOpen) &&
+        (outcome.keyboardVisible === undefined || observedKeyboard === outcome.keyboardVisible) &&
         (outcome.scheme === undefined || observed.scheme === outcome.scheme) &&
         (outcome.reducedMotion === undefined || observed.environment?.reducedMotion === outcome.reducedMotion) &&
         (outcome.materialPolicy === undefined || observed.environment?.materialPolicy === outcome.materialPolicy);
@@ -253,6 +256,7 @@ async function runJourney(id, run, candidate, options, outputDir, profile, relat
           (!recoverModal || observed.observedRules?.includes('R6') === true)) {
         const step = { step: description, elapsedMs: Math.round(performance.now() - stepStart), actionSeq: input?.seq ?? null,
           layout: { seq: raw.seq, received: raw.received, sha256: raw.sha256, file: raw.file }, reportSeq: afterLog.seq, report: observed };
+        if (outcome.keyboardVisible !== undefined) step.keyboardVisible = observedKeyboard;
         if (textValues !== undefined) step.matchedText = textValues[0]?.[0];
         if (orderedPoints !== undefined) step.orderedNativeCenters = orderedPoints;
         if (outcome.filmstrip) step.transitionCaptures = transitionCaptures;
@@ -319,12 +323,13 @@ async function runJourney(id, run, candidate, options, outputDir, profile, relat
           root = afterRoot;
           sample = observed;
           sampleDensity = density;
+          keyboardVisible = observedKeyboard;
           return;
         }
       }
       const missing = (outcome.all ?? []).filter(selector => matchingNodes(afterRoot, selector).length === 0).map(showSelector);
       lastReason = JSON.stringify({ fresh, routeSettled, present, absent, alternative, textValues, orderedPoints, missing, route: observed?.route, modal: observed?.modalOpen,
-        scheme: observed?.scheme, pending: observed?.recoveryPending, scan: observed?.status, rules: observed?.observedRules,
+        keyboardVisible: observedKeyboard, scheme: observed?.scheme, pending: observed?.recoveryPending, scan: observed?.status, rules: observed?.observedRules,
         unmeasured: observed?.missing, expectedTransition: expectations });
       await delay(180);
     } while (performance.now() < until);
@@ -335,6 +340,7 @@ async function runJourney(id, run, candidate, options, outputDir, profile, relat
 
   const ui = {
     has: selector => matchingNodes(root, selector).length > 0,
+    keyboardVisible: () => keyboardVisible,
     scheme: () => sample?.scheme,
     environment: () => sample?.environment,
     density: () => sampleDensity,
