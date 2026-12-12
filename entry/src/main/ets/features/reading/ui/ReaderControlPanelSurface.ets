@@ -283,6 +283,10 @@ export class ReaderControlPanelRuntimeHost {
     this.runNativeMotion(mode, next, target);
   }
 
+  private nativeMotionActive(generation: number): boolean {
+    return this.nativeMotionMode !== '' && this.nativeMotionGeneration === generation;
+  }
+
   private cancelNativeMotion(): void {
     this.nativeMotionGeneration += 1;
     this.nativeMotionMode = '';
@@ -359,7 +363,7 @@ export class ReaderControlPanelRuntimeHost {
     }
 
     this.host.syncProgress();
-    if (this.nativeMotionMode !== '' && this.nativeMotionGeneration === generation) {
+    if (this.nativeMotionActive(generation)) {
       this.publishContentFrame(this.layoutGeometry.layoutFrame());
       this.host.intent({ kind: 'visualSessionChange', state: session });
       this.publishDockBounds(0);
