@@ -146,10 +146,10 @@ export struct ReaderControlPanel {
   @State private moreSheetNetHeight: number = 0;
   private moreSheetGeneration: number = 0;
   @State private editingOffsetY: number = 0;
-  @StorageLink('readerControlAlignment') @Watch('refreshDockPlacement') private manualControlAlignment: string = 'center';
-  @StorageLink('readerAppForeground') @Watch('refreshDockPlacement') private gripForeground: boolean = true;
-  @StorageLink('readerWindowMetricsRevision') @Watch('onEditingWindowChanged') private editingMetricsRevision: number = 0;
-  @StorageLink('readerAppScheme') private appScheme: string = 'day';
+  @StorageProp('readerControlAlignment') @Watch('refreshDockPlacement') private manualControlAlignment: string = 'center';
+  @StorageProp('readerAppForeground') @Watch('refreshDockPlacement') private gripForeground: boolean = true;
+  @StorageProp('readerWindowMetricsRevision') @Watch('onEditingWindowChanged') private editingMetricsRevision: number = 0;
+  @StorageProp('readerAppScheme') private appScheme: string = 'day';
   @StorageProp('readerNavigationAppearancePreferences') private navigationPreferences: ReaderNavigationPreferences =
     defaultNavigationPreferences();
   @Link @Watch('onControlSessionChanged') controlSession: ReaderControlSessionState;
@@ -686,11 +686,40 @@ export struct ReaderControlPanel {
       .hitTestBehavior(HitTestMode.Transparent).zIndex(2)
   }
 
+  private grabberMoreModule(): 'autoPage' | 'tts' | 'appearance' | 'settings' | undefined {
+    if (!this.currentFacts().geometry.fixedIsland || this.geometry.directSheetVisible()) return undefined;
+    const location = this.motion.baseContentLocation();
+    if (location.level !== 'secondary') return undefined;
+    if (location.module === 'autoPage' || location.module === 'tts' ||
+      location.module === 'appearance' || location.module === 'settings') {
+      return location.module;
+    }
+    return undefined;
+  }
+
   @Builder
   private Grip($$: ReaderPanelFrameProps) {
-    Row().width(36).height(4).borderRadius(2).backgroundColor(readerAppColor('TOK_READ_HANDLE', this.appScheme))
-      .position({ x: ($$.frame.shell.width - 36) / 2, y: $$.frame.shell.y + 11 })
-      .id('reader-control-island-grabber').zIndex(3).hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
+    if (this.grabberMoreModule() !== undefined) {
+      Button({ type: ButtonType.Normal, stateEffect: false }) {
+        Stack({ alignContent: Alignment.Top }) {
+          Row().width(36).height(4).borderRadius(2).backgroundColor(readerAppColor('TOK_READ_HANDLE', this.appScheme))
+            .margin({ top: 11 })
+            .id('reader-control-island-grabber');
+        }.width('100%').height('100%').hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');
+      }.width($$.frame.shell.width).height(26).padding(0).backgroundColor(Color.Transparent)
+        .position({ x: 0, y: $$.frame.shell.y })
+        .zIndex(3)
+        .accessibilityText('展开更多配置')
+        .hitTestBehavior(this.motion.contentInputEnabled() ? HitTestMode.Default : HitTestMode.None)
+        .onClick(this.motion.controlActionHandler((): void => {
+          const target = this.grabberMoreModule();
+          if (target !== undefined && this.motion.contentInputEnabled()) this.openMoreSheet(target);
+        }));
+    } else {
+      Row().width(36).height(4).borderRadius(2).backgroundColor(readerAppColor('TOK_READ_HANDLE', this.appScheme))
+        .position({ x: ($$.frame.shell.width - 36) / 2, y: $$.frame.shell.y + 11 })
+        .id('reader-control-island-grabber').zIndex(3).hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
+    }
   }
 
   @Builder

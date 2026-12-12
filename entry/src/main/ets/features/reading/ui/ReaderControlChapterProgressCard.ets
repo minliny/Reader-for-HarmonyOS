@@ -92,7 +92,7 @@ export struct ReaderControlChapterProgressCard {
       ReaderIconButton({ specId: 'reader-chapter-step', scheme: this.appScheme,
         symbol: readerUiSymbol('chevronLeft'),
         verticalTargetLimit: this.titleLaneHeight,
-        accessibilityLabel: '上一章', actionEnabled: this.previousEnabled,
+        focusId: this.previousChapterFocusId(), accessibilityLabel: '上一章', actionEnabled: this.previousEnabled,
         actionScope: this.actionScope,
         onTap: this.onPreviousChapter,
       });
@@ -127,6 +127,8 @@ export struct ReaderControlChapterProgressCard {
     .alignItems(VerticalAlign.Center)
     .accessibilityLevel(this.menuOccludesActions ? 'no-hide-descendants' : 'auto');
   }
+
+  private previousChapterFocusId(): string { return `reader-control-previous-chapter:${this.actionScope}`; }
 
   private nextChapterFocusId(): string { return `reader-control-next-chapter:${this.actionScope}`; }
 

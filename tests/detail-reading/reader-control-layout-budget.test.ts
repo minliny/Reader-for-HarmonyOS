@@ -298,3 +298,69 @@ test('ReaderControlPanelLayoutGeometry.dockBounds() stays synchronized across do
     liveMetrics = createDefaultReaderWindowMetrics();
   }
 });
+
+test('ReaderControlGeometryHost.layout() scales consistently across 390x844, 427x932, 590x400, 580x360 and font scales 1.0, 1.3, 1.6, 2.0', () => {
+  const viewports = [
+    { width: 390, height: 844, expanded: false },
+    { width: 427, height: 932, expanded: false },
+    { width: 590, height: 400, expanded: false },
+    { width: 580, height: 360, expanded: false },
+  ];
+  const scales = [1.0, 1.3, 1.6, 2.0];
+  let viewportWidth = 390;
+  let viewportHeight = 844;
+  let expanded = false;
+  let revision = 0;
+  const host = makeGeometryHost(
+    (): number => viewportWidth,
+    (): number => viewportHeight,
+    (): boolean => expanded,
+    (): boolean => false,
+  );
+
+  try {
+    for (const vp of viewports) {
+      viewportWidth = vp.width;
+      viewportHeight = vp.height;
+      expanded = vp.expanded;
+      let prevNav = 0;
+      let prevHeader = 0;
+      let prevAuto = 0;
+      let prevTopBar = 0;
+
+      for (const scale of scales) {
+        liveMetrics = makeMetrics(vp.width, vp.height, { systemFontScale: scale });
+        const snap = host.layout(++revision);
+        assert.ok(snap.contentBudget !== undefined, `${vp.width}x${vp.height}@${scale} must have contentBudget`);
+        const budget = snap.contentBudget!;
+        assert.ok(snap.topBarWidth > 0 && snap.topBarWidth <= vp.width);
+        assert.ok(snap.dockWidth > 0 && snap.dockWidth <= vp.width);
+        assert.ok(snap.fullPanelWidth > 0 && snap.fullPanelWidth <= vp.width);
+        assert.ok(snap.topBarHeight >= prevTopBar, `${vp.width}x${vp.height}@${scale} topBarHeight monotonic`);
+        assert.ok(budget.navigationHeightVp >= prevNav && budget.navigationHeightVp >= 64);
+        assert.ok(budget.headerHeightVp >= prevHeader && budget.headerHeightVp >= 30);
+        assert.ok(budget.brightnessAutoHeightVp >= prevAuto && budget.brightnessAutoHeightVp >= 20);
+        assert.equal(budget.brightnessAutoWidthVp, budget.brightnessAutoHeightVp);
+        assert.ok(budget.quickContentHeightVp >= 0 && budget.quickContentHeightVp <= snap.quickPanelHeight!);
+        assert.ok(budget.fullContentHeightVp > 0 && budget.fullContentHeightVp <= snap.fullPanelHeight);
+        if (vp.height <= 360 && scale >= 2.0) {
+          assert.equal(snap.topBarVisible, true);
+        }
+        prevTopBar = snap.topBarHeight;
+        prevNav = budget.navigationHeightVp;
+        prevHeader = budget.headerHeightVp;
+        prevAuto = budget.brightnessAutoHeightVp;
+      }
+
+      // With safe insets at 580x360 and 2.0x scale, topBarVisible flips cleanly to false.
+      if (vp.width === 580 && vp.height === 360) {
+        liveMetrics = makeMetrics(vp.width, vp.height, { systemFontScale: 2.0, safeTop: 44, safeBottom: 34 });
+        const tight = host.layout(++revision);
+        assert.equal(tight.topBarVisible, false);
+        assert.equal(tight.fullPanelTop, tight.topBarTop);
+      }
+    }
+  } finally {
+    liveMetrics = createDefaultReaderWindowMetrics();
+  }
+});

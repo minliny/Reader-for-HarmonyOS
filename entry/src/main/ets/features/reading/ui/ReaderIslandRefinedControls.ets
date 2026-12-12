@@ -82,12 +82,12 @@ struct ReaderIslandPlaybackControlButton {
           this.controlSize() / 2, this.controlSize() / 2, this.actionEnabled && this.available, this.pressed, false))
         .linearGradient(this.kind === 'toggle' ? { angle: 155,
           colors: [[this.playColor('TOK_READ_PLAY_START'), 0], [this.playColor('TOK_READ_PLAY_END'), 1]] } : undefined)
-        .border({ width: this.kind === 'toggle' ? 0.5 : 0, color: this.scheme === 'night' ? '#3DFFFFFF' : '#3DFFFDF6' })
+        .border({ width: this.kind === 'toggle' ? 0.5 : 0, color: readerAppColor('app.tts.transportHighlight', this.scheme) })
         .shadow(this.kind === 'toggle' ? readerSurfaceElevation('popover', this.scheme) : undefined)
         .scale(readerPressScale(this.pressed, this.reduceMotion))
         .opacity(this.controlOpacity() * readerPressOpacity(this.pressed, this.reduceMotion))
         .animation(readerPressAnimation(this.reduceMotion));
-    }.id(this.controlId).width(READER_ISLAND_PLAYBACK_TARGET).height(READER_ISLAND_PLAYBACK_TARGET)
+    }.id(this.controlId.length > 0 ? this.controlId : undefined).width(READER_ISLAND_PLAYBACK_TARGET).height(READER_ISLAND_PLAYBACK_TARGET)
       .padding(0).backgroundColor(Color.Transparent)
       .enabled(this.available).accessibilityText(this.label)
       .accessibilityDescription(readerTtsControlAccessibilityDescription(this.available))
@@ -375,7 +375,7 @@ export struct ReaderIslandTealSliderRow {
       direction: Axis.Horizontal,
       reverse: false,
     })
-      .id(this.sliderId)
+      .id(this.sliderId.length > 0 ? this.sliderId : undefined)
       .layoutWeight(this.stackedLayout() ? 0 : 1)
       .width(this.stackedLayout() ? '100%' : undefined)
       .height(34)
@@ -401,7 +401,7 @@ export struct ReaderIslandTealSliderRow {
   @Builder
   private valueLabel() {
     Text(this.readout)
-      .id(this.readoutId)
+      .id(this.readoutId.length > 0 ? this.readoutId : undefined)
       .constraintSize({ minWidth: this.readoutWidth })
       .textAlign(TextAlign.End)
       .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM)
@@ -551,7 +551,7 @@ export struct ReaderIslandTimerMoreRow {
           timer ? readerTtsControlEnabledOpacity(this.timerDomainEnabled) : 1,
         ))
         .animation(readerPressAnimation(this.reduceMotion));
-    }.id(timer ? this.timerButtonId : this.moreButtonId).height(this.actionHeight()).padding(0)
+    }.id((timer ? this.timerButtonId : this.moreButtonId).length > 0 ? (timer ? this.timerButtonId : this.moreButtonId) : undefined).height(this.actionHeight()).padding(0)
       .constraintSize({ maxWidth: '100%' })
       .margin({ top: 7, bottom: 7 }).backgroundColor(Color.Transparent)
       .responseRegion(readerActionTouchRegion('100%', this.actionHeight()))

@@ -79,8 +79,6 @@ export const READER_TITLE_TO_BODY_SPACE_VP = 18;
 export const READER_FULL_PANEL_MAX_WIDTH_PHONE = 364;
 export const READER_FULL_PANEL_MAX_WIDTH_TABLET = 356;
 const READER_DIRECT_PANEL_MAX_WIDTH_TABLET = 348;
-export const READER_FULL_PANEL_HEIGHT_PHONE = 736;
-export const READER_FULL_PANEL_HEIGHT_TABLET = 852;
 export const READER_FULL_PANEL_TOP = 88;
 export const READER_FULL_PANEL_BOTTOM_GAP = 20;
 // The immersive information row is a measured content lane, not a second
@@ -88,7 +86,6 @@ export const READER_FULL_PANEL_BOTTOM_GAP = 20;
 // text line while allowing large accessibility metrics to grow the lane.
 export const READER_PAGE_CHROME_TOP_ROW_PADDING_VP = 8;
 const READER_PAGE_CHROME_BODY_BOTTOM_GAP_VP = 4;
-export const READER_FULL_PANEL_INNER_INSET_X = 13;
 export type ReaderContentInsetProfile = {
   compact: number;
   expanded: number;
@@ -100,10 +97,6 @@ export const DEFAULT_READER_CONTENT_INSET_PROFILE: ReaderContentInsetProfile = {
 /** Optical clearance below a live status/cutout edge for the 54vp control top bar. */
 export const READER_CONTROL_SAFE_TOP_GAP = 10;
 export const READER_CONTROL_ISLAND_HEIGHT = 330;
-
-export function readerControlIslandHeight(capacity: number): number {
-  return Math.min(READER_CONTROL_ISLAND_HEIGHT, Math.max(0, capacity));
-}
 
 class ReaderDesignProfile {
   referenceWidth: number;

@@ -26,7 +26,7 @@ export struct ReaderControlDirectoryContent {
   @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
   @State private pressTarget: ReaderPressTarget | undefined = undefined;
-  @StorageLink('readerAppScheme') private appThemeScheme: string = 'day';
+  @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
   entries: LocalReadingTocEntry[] = [];
   directoryPublication: ReaderDirectoryDataPublication | undefined = undefined;
   @Prop directoryEntriesRevision: number = 0;

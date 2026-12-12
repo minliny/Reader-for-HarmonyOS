@@ -12,6 +12,7 @@ import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { readerMorePresentation } from '../../../ui/foundation/ReaderUiSymbolCatalog';
 import { isReaderNativeChromeStyle, type ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import { readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import {
   findReaderTheme,
   READER_THEME_DEFINITIONS,
@@ -174,7 +175,7 @@ export struct ReaderPanelMoreButton {
         .scale(readerPressScale(this.pressedKey === 'more', this.reduceMotion))
         .opacity(readerPressOpacity(this.pressedKey === 'more', this.reduceMotion))
     }
-      .id(this.buttonId)
+      .id(this.buttonId.length > 0 ? this.buttonId : undefined)
       .constraintSize({ minHeight: resolveReaderPanelControlMetrics(this.systemFontScale).moreTouchMinHeight })
       .padding(0).backgroundColor(Color.Transparent)
       .onTouch((event: TouchEvent): void => { this.rowPress.observe(event, 'more', this.actionEnabled); })
@@ -457,7 +458,7 @@ export struct ReaderControlAppearanceContent {
       .opacity(this.draggingFont === font ? (this.dragOutOfBounds ? 0.65 : 0.96) :
         readerPressOpacity(this.pressedKey === 'font:' + font, this.reduceMotion))
       .shadow(this.draggingFont === font
-        ? { radius: 10, offsetX: 0, offsetY: 4, color: this.appScheme === 'night' ? '#55000000' : '#24000000' }
+        ? readerSurfaceElevation('popover', this.appScheme)
         : undefined)
       .zIndex(this.draggingFont === font ? 10 : 0)
       .onTouch((event: TouchEvent): void => {
@@ -540,6 +541,7 @@ export struct ReaderControlAppearanceContent {
         ForEach(INDENTS, (indent: ReaderAppearanceIndent, index: number): void => {
           ReaderPanelChoiceButton({
             scheme: this.appScheme, label: ['无', '1字符', '2字符'][index],
+            buttonId: 'reader-control-appearance-indent-' + indent,
             selected: this.snapshot.indent === indent, available: true, actionEnabled: this.actionable(),
             inputCurrent: (): boolean => this.actionable(),
             onChoose: (): void => this.onIndentRequest(indent),
@@ -548,6 +550,7 @@ export struct ReaderControlAppearanceContent {
       }.width('100%')
       ReaderPanelChoiceButton({
         scheme: this.appScheme, label: '文字两端对齐', selected: this.snapshot.alignment === 'justify',
+        buttonId: 'reader-control-appearance-alignment-justify',
         available: true, actionEnabled: this.actionable(),
         inputCurrent: (): boolean => this.actionable(),
         onChoose: (): void => this.onAlignmentRequest(this.snapshot.alignment),
@@ -557,6 +560,7 @@ export struct ReaderControlAppearanceContent {
         ForEach(CONVERSIONS, (mode: ReaderChineseConversionMode, index: number): void => {
           ReaderPanelChoiceButton({
             scheme: this.appScheme, label: ['原文', '繁转简', '简转繁'][index],
+            buttonId: 'reader-control-appearance-conversion-' + mode,
             selected: this.chineseConversionMode === mode, available: true, actionEnabled: this.actionable(),
             inputCurrent: (): boolean => this.actionable(),
             onChoose: (): void => this.onChineseConversionChange(mode, this.chineseConversionIdentity),
@@ -568,6 +572,7 @@ export struct ReaderControlAppearanceContent {
         ForEach(TRANSITIONS, (style: ReaderPageTurnStyle): void => {
           ReaderPanelChoiceButton({
             scheme: this.appScheme, label: readerControlPageTurnOptionLabel(style), wrapped: true,
+            buttonId: 'reader-control-appearance-pageTurn-' + style,
             selected: this.pageTurnStyle === style,
             available: isReaderPageTurnStyleAvailable(style) && (style !== 'simulation' || this.pageTurnSimulationAvailable),
             actionEnabled: this.actionable(),
@@ -658,6 +663,7 @@ export struct ReaderControlAppearanceContent {
         Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(8) } }) {
           ReaderPanelChoiceButton({
             scheme: this.appScheme, label: '设为日间主题',
+            buttonId: 'reader-control-appearance-set-day-theme',
             selected: this.snapshot.dayTheme === this.snapshot.activeTheme,
             available: findReaderTheme(this.snapshot.activeTheme)?.scheme === 'day',
             actionEnabled: this.actionable(),
@@ -666,6 +672,7 @@ export struct ReaderControlAppearanceContent {
           })
           ReaderPanelChoiceButton({
             scheme: this.appScheme, label: '设为夜间主题',
+            buttonId: 'reader-control-appearance-set-night-theme',
             selected: this.snapshot.nightTheme === this.snapshot.activeTheme,
             available: findReaderTheme(this.snapshot.activeTheme)?.scheme === 'night',
             actionEnabled: this.actionable(),

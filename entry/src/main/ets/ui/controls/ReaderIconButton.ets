@@ -48,7 +48,7 @@ export struct ReaderIconButton {
     .height(resolveReaderIconButtonSpec(this.specId).boxSize)
     .backgroundColor(Color.Transparent).borderRadius(this.restingRadius())
     .enabled(this.canAct())
-    .id(this.focusId)
+    .id(this.focusId.length > 0 ? this.focusId : undefined)
     .onFocus((): void => { if (this.mounted) this.onFocused(); })
     .accessibilityText(this.accessibilityLabel)
     .accessibilityRole(AccessibilityRoleType.BUTTON)

@@ -13,6 +13,10 @@ import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
+import {
+  READER_FONT_NOTO_SANS_SC_UI_BOLD,
+  READER_FONT_NOTO_SANS_SC_UI_MEDIUM,
+} from '../../../ui/foundation/ReaderFontFamilies';
 import { TYPE_READER_CONTROLS_RETAINED_QUICK_ACTION_LABEL } from '../../../ui/foundation/ReaderTypography';
 import {
   readerControlCanSeekProgress,
@@ -467,11 +471,24 @@ export class ReaderControlQuickHomeOwner {
   }
 
   brightnessAutoInkColor(): string {
-    return readerAppColor(this.host.reading.brightness().automatic ? 'TOK_ON_PRIMARY' : 'TOK_READ_INK', this.host.geometry.scheme());
+    return readerAppColor(this.host.reading.brightness().automatic ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.host.geometry.scheme());
   }
 
   brightnessAutoSurfaceColor(): string {
-    return readerAppColor(this.host.reading.brightness().automatic ? 'TOK_READ_PRIMARY' : 'TOK_READ_PILL', this.host.geometry.scheme());
+    const scheme = this.host.geometry.scheme();
+    if (this.host.reading.brightness().automatic) {
+      return readerAppColor('TOK_READ_CIRCLE', scheme);
+    }
+    return this.host.geometry.frosted()
+      ? readerFrostedInnerSurfaceColor('elevated', scheme)
+      : readerAppColor('TOK_READ_ELEVATED', scheme);
+  }
+
+  brightnessAutoBorderColor(): string {
+    return readerAppColor(
+      this.host.reading.brightness().automatic ? 'TOK_READ_PRIMARY' : 'TOK_READ_STRIP_LINE',
+      this.host.geometry.scheme(),
+    );
   }
 
   beginBrightnessDrag(): void {
@@ -728,16 +745,25 @@ export function ReaderControlBrightnessRail($$: ReaderQuickHomeProps) {
           .hitTestBehavior(HitTestMode.None)
           .accessibilityLevel('no');
         Stack({ alignContent: Alignment.Center }) {
-          ReaderSymbolIcon({
-            symbol: readerUiSymbol('brightness'),
-            iconSize: 15,
-            iconColor: $$.quick.brightnessAutoInkColor(),
-          });
+          Text('A')
+            .fontFamily($$.quick.host.reading.brightness().automatic ?
+              READER_FONT_NOTO_SANS_SC_UI_BOLD : READER_FONT_NOTO_SANS_SC_UI_MEDIUM)
+            .fontWeight($$.quick.host.reading.brightness().automatic ? FontWeight.Bold : FontWeight.Medium)
+            .fontSize(11)
+            .lineHeight('14fp')
+            .halfLeading(true)
+            .textAlign(TextAlign.Center)
+            .fontColor($$.quick.brightnessAutoInkColor())
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis });
         }
           .width($$.quick.brightnessAutoVisualSize())
           .height($$.quick.brightnessAutoVisualSize())
           .backgroundColor($$.quick.brightnessAutoSurfaceColor())
-          .border({ width: TOK_BORDER_W, color: readerAppColor($$.quick.host.reading.brightness().automatic ? 'TOK_READ_PRIMARY' : 'TOK_LINE', $$.quick.host.geometry.scheme()) })
+          .border({
+            width: $$.quick.host.reading.brightness().automatic ? 1.5 : TOK_BORDER_W,
+            color: $$.quick.brightnessAutoBorderColor(),
+          })
           .borderRadius($$.quick.brightnessAutoVisualSize() / 2)
           .scale({ x: $$.quick.brightnessAutoScale(), y: $$.quick.brightnessAutoScale() })
           .opacity(readerPressOpacity($$.quick.host.paint().brightnessAutoPressed && $$.quick.brightnessInputEnabled(),
@@ -771,10 +797,9 @@ export function ReaderControlBrightnessRail($$: ReaderQuickHomeProps) {
     .alignItems(HorizontalAlign.Center)
     .backgroundColor($$.quick.host.geometry.frosted() ?
       readerFrostedInnerSurfaceColor('card', $$.quick.host.geometry.scheme()) :
-      readerAppColor('TOK_SURFACE_PANEL_SOFT', $$.quick.host.geometry.scheme()))
-    .border({ width: TOK_BORDER_W, color: $$.quick.host.geometry.frosted() ?
-      readerSurfaceLayerSpec('innerCard', $$.quick.host.geometry.scheme(), 'frosted').outline :
-      readerAppColor('TOK_LINE_STRONG', $$.quick.host.geometry.scheme()) })
+      readerSurfaceLayerSpec('innerCard', $$.quick.host.geometry.scheme(), 'solid').fill)
+    .border({ width: TOK_BORDER_W, color: readerSurfaceLayerSpec('innerCard', $$.quick.host.geometry.scheme(),
+      $$.quick.host.geometry.frosted() ? 'frosted' : 'solid').outline })
     .borderRadius(Math.min(READER_CONTROL_BRIGHTNESS_RAIL_WIDTH, $$.quick.brightnessContentHeight()) / 2)
     .clip(true);
 }

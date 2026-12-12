@@ -4,6 +4,7 @@ import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
+import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
 import { readerFrostedInnerSurfaceColor } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import {
   TYPE_READER_CONTROLS_RETAINED_MODULE_BUTTON_LABEL,
@@ -49,7 +50,9 @@ export struct ReaderControlModuleNavigation {
     }
     .width('100%')
     .height(this.navHeight)
-    .alignItems(VerticalAlign.Center);
+    .padding({ left: 6, right: 6 })
+    .alignItems(VerticalAlign.Center)
+    .attributeModifier(new ReaderPanelFrame('reader-card', this.appScheme, false, undefined, undefined, this.frosted));
   }
 
   @Builder
@@ -73,15 +76,15 @@ export struct ReaderControlModuleNavigation {
         .backgroundColor(this.isActiveModule(module) ?
           readerAppColor('TOK_READ_PRIMARY', this.appScheme) :
           (this.frosted ?
-            readerFrostedInnerSurfaceColor('soft', this.appScheme) :
-            readerAppColor('TOK_READ_ACTIVE_SOFT', this.appScheme)))
+            readerFrostedInnerSurfaceColor('navPill', this.appScheme) :
+            readerAppColor('TOK_READ_CIRCLE', this.appScheme)))
         .border(this.isActiveModule(module) ?
           { width: 0 } :
           {
             width: TOK_BORDER_W,
             color: this.frosted ?
               readerFrostedInnerSurfaceColor('navPillBorder', this.appScheme) :
-              readerAppColor('TOK_LINE', this.appScheme),
+              readerAppColor('TOK_READ_STRIP_LINE', this.appScheme),
           });
 
         Text(label)

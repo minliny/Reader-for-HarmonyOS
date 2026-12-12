@@ -11,6 +11,13 @@ import {
   stepReaderAppearanceMetric,
   type ReaderAppearanceSnapshot,
 } from '../../entry/src/main/ets/features/reading/application/ReaderAppearanceState.ts';
+import {
+  READER_TTS_RATE_MAX,
+  READER_TTS_RATE_MIN,
+  readerTtsCoreRateForMultiplier,
+  readerTtsMultiplierForConfig,
+  readerTtsRatePercentForMultiplier,
+} from '../../entry/src/main/ets/features/reading/application/ReaderTtsState.ts';
 import { readerTtsSupportedPlaybackRates } from '../../foundation-contracts/src/main/ets/contracts/ReaderTtsPlaybackRates.ts';
 import {
   admitTtsDeleteConfirm,
@@ -19,8 +26,10 @@ import {
   normalizeTtsRatePreview,
   readerControlAutoPageTimerEditable,
   readerControlCanStepChapter,
+  readerControlHostClosing,
   readerControlHostPage,
   readerControlHostVisible,
+  readerControlTargetLocation,
   requestTtsDeleteConfirmation,
   shouldClearTtsRatePreview,
   syncTtsDeleteCandidate,
@@ -29,6 +38,19 @@ import {
   ReaderControlDirectorySession,
   resolveReaderControlCatalogDocumentFacts,
 } from '../../entry/src/main/ets/features/reading/presentation/ReaderControlDirectorySession.ts';
+import {
+  ReaderControlGeometryHost,
+} from '../../entry/src/main/ets/features/reading/ui/ReaderControlLayout.ts';
+import {
+  bindReaderWindowMetricsSource,
+} from '../../entry/src/main/ets/ui/foundation/ReaderWindowEnvironment.ts';
+import {
+  ReaderInsetsVp,
+  ReaderKeyboardAreaVp,
+  ReaderRectVp,
+  ReaderWindowMetricsSnapshot,
+  createDefaultReaderWindowMetrics,
+} from '../../entry/src/main/ets/ui/foundation/ReaderWindowMetrics.ts';
 import {
   readableTocCount,
   readableTocPosition,
@@ -59,7 +81,8 @@ const hooks = registerStrictHarmonyHooks({
     '@ohos.animator': 'export class AnimatorResult {}',
     '@ohos.curves': 'export default { initCurve: () => ({ interpolate: (x) => x }), springMotion: () => ({}) };',
     '@ohos.vibrator': 'export default { startVibration: async () => undefined };',
-    '../../../app/ReaderTtsPrivacyPreferences': 'export class ReaderTtsPrivacyPreferences { static async read() { return {}; } }',
+    '../../../app/ReaderTtsPrivacyPreferences':
+      'export class ReaderTtsPrivacyPreferences { static isHidden() { return false; } static subscribe() { return () => {}; } static async read() { return {}; } }',
     '../../../app/ReaderWindowCoordinator':
       'export class ReaderWindowCoordinator { static metrics() { return { viewportWidth: 360, viewportHeight: 800, densityPixels: 3, scaledDensity: 3 }; } }',
     '../../../ui/foundation/ReaderMotionPolicy':
@@ -80,12 +103,10 @@ const hooks = registerStrictHarmonyHooks({
     './ReaderUIFrameCallback':
       'export class ReaderUIFrameCallback { constructor(cb) { this.cb = cb; } }',
     '../application/ReadingPrefetchHost': 'export class ReadingPrefetchHost { static forRuntime() { return new ReadingPrefetchHost(); } }',
-    '../application/ReaderTtsConfigurationHost': 'export class ReaderTtsConfigurationHost {}',
-    '../application/ReadingPlatformBridge': 'export class ReaderTtsCredentialStore {}',
+    '../application/ReadingPlatformBridge':
+      'export class ReaderTtsCredentialStore { static instance = { load: async () => undefined, save: async () => {} }; }',
     '../application/ReaderTtsPreferenceHost': 'export class ReaderTtsPreferenceHost {}',
     '../application/ReaderTtsPreferencesGateway': 'export class ReaderTtsPreferencesGateway {}',
-    '../application/ReaderTtsSessionCoordinator':
-      'export class ReaderTtsRuntimeBinding {} export class ReaderTtsSessionCoordinator {} export async function loadNextReaderTtsChapter() {}',
   },
   suffixes: {
     ...READING_COMMON_SUFFIXES,
@@ -695,7 +716,13 @@ test('real ReaderControlDirectorySession + ReaderPlaybackAndControlController co
   };
   const renderState = {
     chrome: chromeState,
-    overlay: { sessionLaunch: undefined },
+    overlay: {
+      sessionLaunch: undefined,
+      ttsConfigurationLoading: false,
+      ttsConfigurationLoadFailed: false,
+      ttsConfigurationNotice: '',
+      ttsConfigurationRecovery: { message: '', visible: false, canRetry: false, generation: 0 },
+    },
     published: { mounted: true, lifecycleGeneration: 1 },
     controlInputEnabled: () => true,
     pageInteractionEnabled: () => true,
@@ -867,4 +894,348 @@ test('real ReaderControlDirectorySession + ReaderPlaybackAndControlController co
   assert.equal(timeline.filter((entry) => entry.startsWith('bookmarkRead:')).length, 1);
 
   disconnect();
+});
+
+test('ReaderPlaybackAndControlController.requestBack() executes real keyboard, temporary layer, secondary->home->hidden, recovery, and exit chain', async () => {
+  let liveMetrics = createDefaultReaderWindowMetrics();
+  bindReaderWindowMetricsSource((): ReaderWindowMetricsSnapshot => liveMetrics);
+
+  const chromeState = {
+    controlSession: createReaderControlSessionState(),
+    controlOpenRevision: 0,
+    controlClosing: false,
+    controlModuleVisit: 0,
+  };
+  let inputEnabled = true;
+  let recoveryVisible = false;
+  let recoveryRetired = 0;
+  let exitCalls = 0;
+  let hideTextInputCalls = 0;
+  let temporaryDismissRevision = 0;
+  let temporaryLayerPublished = '';
+  let backdropInvalidations = 0;
+
+  const renderState = {
+    chrome: chromeState,
+    overlay: {
+      sessionLaunch: undefined,
+      readerRecoveryRequested: false,
+      readerRecoveryView: { message: '', visible: false, canRetry: false, generation: 0 },
+    },
+    published: { mounted: true, lifecycleGeneration: 1 },
+    controlInputEnabled: () => inputEnabled,
+    pageInteractionEnabled: () => true,
+    recoveryRequestCurrent: () => recoveryVisible,
+  };
+
+  let geometry!: ReaderControlGeometryHost;
+  const controlDirectory = new ReaderControlDirectorySession(chromeState.controlSession, {
+    publish: (session) => { chromeState.controlSession = session; },
+    applyWindowPolicy: () => undefined,
+    geometry: () => geometry,
+    cancelAutomaticStart: () => undefined,
+    scheduleSpeechFollow: () => undefined,
+    publishClosing: (closing) => { chromeState.controlClosing = closing; },
+    windowOwnedByControl: () => false,
+    preparation: () => ({ suspend: () => undefined, drain: () => undefined }),
+    search: () => ({ retirePresentation: () => false, cancel: () => undefined }) as never,
+    bumpSearchRevision: () => undefined,
+    replace: () => ({ advancePanel: () => undefined }) as never,
+    preparePage: () => undefined,
+    resetSearch: () => undefined,
+    canResumeReading: () => true,
+    resumeAutomatic: () => undefined,
+  });
+
+  geometry = new ReaderControlGeometryHost(
+    {
+      width: () => 390,
+      height: () => 844,
+      expanded: () => false,
+      directSheet: () => false,
+      controlInputEnabled: () => inputEnabled,
+      motionSession: () => chromeState.controlSession,
+      hideTextInput: async () => { hideTextInputCalls += 1; },
+    },
+    {
+      publishTemporaryLayer: (layer) => { temporaryLayerPublished = layer; },
+      publishTemporaryDismiss: (rev) => { temporaryDismissRevision = rev; },
+      publishTemporaryRetire: () => undefined,
+    },
+    {
+      dismissFromBackdrop: () => undefined,
+    },
+  );
+  const originalInvalidate = geometry.invalidateBackdrop.bind(geometry);
+  geometry.invalidateBackdrop = () => {
+    backdropInvalidations += 1;
+    originalInvalidate();
+  };
+
+  const controller = new ReaderPlaybackAndControlController(
+    {
+      route: {
+        sourceId: () => 'local',
+        bookId: () => 'book-1',
+        bookTitle: () => '测试书籍',
+        reduceMotion: () => true,
+        sourceSwitchPresentationVisible: () => false,
+      },
+      renderState,
+      shared: {
+        controlDirectory,
+        controlGeometry: geometry,
+        directoryOps: {
+          retainDirectory: () => undefined,
+          loadBookmarks: () => undefined,
+          retireDirectorySession: () => undefined,
+        },
+        replaceRuntime: {},
+        replacePanel: { open: () => undefined, prepare: () => undefined },
+      },
+    } as never,
+    { prepareControlOpen: () => ({ intercepted: false, capsuleOrigin: undefined }), cancel: () => undefined } as never,
+    {
+      beginControlOpen: () => true,
+      advanceControlRender: () => undefined,
+      retireTurnInput: () => undefined,
+      cancelAutomaticPageStart: () => undefined,
+      requestExit: () => { exitCalls += 1; },
+    } as never,
+    () => undefined,
+    () => undefined,
+    () => undefined,
+  );
+
+  // Disabled input gates back press without side effects.
+  inputEnabled = false;
+  assert.equal(controller.requestBack(), false);
+  assert.equal(backdropInvalidations, 0);
+  inputEnabled = true;
+
+  // Open secondary page (directory).
+  controller.openControl('moduleDirectory');
+  assert.equal(readerControlHostPage(chromeState.controlSession), 'moduleDirectory');
+
+  // Step 1: visible keyboard is consumed before temporary layer or panel navigation.
+  const keyboardMetrics = new ReaderWindowMetricsSnapshot(
+    new ReaderRectVp(0, 0, 390, 844),
+    new ReaderRectVp(0, 0, 390, 844),
+    new ReaderInsetsVp(0, 0, 0, 0),
+  );
+  keyboardMetrics.ready = true;
+  keyboardMetrics.keyboardArea = new ReaderKeyboardAreaVp(true, true, [new ReaderRectVp(0, 520, 390, 324)]);
+  liveMetrics = keyboardMetrics;
+  assert.equal(controller.requestBack(), true);
+  assert.equal(hideTextInputCalls, 1);
+  assert.equal(readerControlHostPage(chromeState.controlSession), 'moduleDirectory');
+  assert.equal(temporaryDismissRevision, 0);
+
+  // Step 2: once keyboard is gone, temporary layer ('modal') is dismissed before popping module.
+  liveMetrics = createDefaultReaderWindowMetrics();
+  geometry.onTemporaryLayerChanged(true, 'modal');
+  assert.equal(temporaryLayerPublished, 'modal');
+  assert.equal(controller.requestBack(), true);
+  assert.equal(temporaryDismissRevision, 1);
+  assert.equal(readerControlHostPage(chromeState.controlSession), 'moduleDirectory');
+
+  // Clear temporary layer as UI settles, then Step 3 pops secondary -> home via backReaderControlHostSession.
+  geometry.onTemporaryLayerChanged(false);
+  assert.equal(temporaryLayerPublished, '');
+  assert.equal(controller.requestBack(), true);
+  assert.equal(readerControlHostPage(chromeState.controlSession), 'home');
+
+  // While directSheet close transition is still in-flight, backReaderControlHostSession holds without dismissing home.
+  assert.equal(controller.requestBack(), true);
+  assert.equal(readerControlHostClosing(chromeState.controlSession), false);
+
+  // Settle the secondary -> home transition, then Step 4 dismisses home -> hidden.
+  controlDirectory.admit({
+    ...chromeState.controlSession,
+    location: readerControlTargetLocation(chromeState.controlSession),
+    transition: undefined,
+  });
+  assert.equal(controller.requestBack(), true);
+  assert.equal(readerControlHostClosing(chromeState.controlSession), true);
+  assert.equal(readerControlTargetLocation(chromeState.controlSession).level, 'hidden');
+  controlDirectory.admit({
+    ...chromeState.controlSession,
+    location: chromeState.controlSession.transition!.toLocation,
+    transition: undefined,
+  });
+  assert.equal(readerControlHostVisible(chromeState.controlSession), false);
+  assert.equal(exitCalls, 0);
+
+  // Step 5: when controls are hidden and recovery banner is active, requestBack retires recovery.
+  recoveryVisible = true;
+  renderState.overlay.readerRecoveryRequested = true;
+  renderState.overlay.readerRecoveryView = { message: 'err', visible: true, canRetry: true, generation: 1 };
+  assert.equal(controller.requestBack(), true);
+  assert.equal(renderState.overlay.readerRecoveryRequested, false);
+  assert.equal(renderState.overlay.readerRecoveryView.visible, false);
+  assert.equal(exitCalls, 0);
+  recoveryVisible = false;
+
+  // Step 6: when controls are hidden and no recovery is active, requestBack exits reading.
+  assert.equal(controller.requestBack(), true);
+  assert.equal(exitCalls, 1);
+});
+
+test('ReaderPlaybackAndControlController.setTtsRate drives the full 31-step TTS speed ladder (0.50–2.00 step 0.05) through normalization and persistence', async () => {
+  const persistedCalls: Array<{ rate: number; ratePercent: number }> = [];
+  const runtime = {
+    request: async (method: string, params: Record<string, unknown>) => {
+      if (method === 'tts.config.put') {
+        const rate = Number(params['rate']);
+        const ratePercent = Number(params['ratePercent']);
+        persistedCalls.push({ rate, ratePercent });
+        return { data: { config: { engine: 'system', rate, ratePercent, pitch: 0, followSys: false } } };
+      }
+      if (method === 'tts.config.get') {
+        return { data: { config: { engine: 'system', rate: 5, ratePercent: 100, pitch: 0, followSys: false } } };
+      }
+      return { data: {} };
+    },
+    ttsHost: {
+      setEventListener: () => undefined,
+      clearEventListener: () => undefined,
+      selectEngine: async () => true,
+      probe: async () => ({ available: true }),
+      isAvailable: async () => true,
+      activateAudioSession: async () => undefined,
+      deactivateAudioSession: async () => undefined,
+      speak: async () => undefined,
+      stop: async () => undefined,
+      publishPlaybackState: () => undefined,
+      setBackgroundPlaybackEnabled: () => undefined,
+      updateMediaMetadata: () => undefined,
+    },
+  };
+
+  const renderState = {
+    chrome: {
+      controlSession: createReaderControlSessionState(),
+      controlOpenRevision: 0,
+      controlClosing: false,
+      controlModuleVisit: 0,
+    },
+    overlay: {
+      sessionLaunch: undefined,
+      ttsConfigurationLoading: false,
+      ttsConfigurationLoadFailed: false,
+      ttsConfigurationNotice: '',
+      ttsConfigurationRecovery: { message: '', visible: false, canRetry: false, generation: 0 },
+    },
+    published: {
+      mounted: true,
+      exiting: false,
+      lifecycleGeneration: 1,
+      currentChapter: undefined,
+      activeTtsFollowLease: undefined,
+    },
+    session: {
+      ttsState: {
+        status: 'idle' as const,
+        sessionGeneration: 0,
+        utteranceGeneration: 0,
+        contentVersion: 0,
+        totalSlices: 0,
+        rate: 1.0,
+        consecutiveFailures: 0,
+      },
+      ttsEngine: 'system',
+      ttsHttpEngines: [],
+      ttsTimerMode: 'off' as const,
+      ttsTimerMinutes: 0,
+      ttsTimerSeconds: 0,
+      ttsFollowHighlight: true,
+      ttsPauseOnInterruption: true,
+      ttsBackgroundPlayback: true,
+      ttsKeepScreenOn: false,
+      ttsFailurePolicy: 'stop' as const,
+      ttsLanguage: 'zh-CN',
+      ttsPerson: 0,
+    },
+    controlInputEnabled: () => true,
+    pageInteractionEnabled: () => true,
+    continuousActive: () => false,
+    isTtsFollowCurrent: () => false,
+  };
+
+  const controller = new ReaderPlaybackAndControlController(
+    {
+      route: {
+        sourceId: () => 'local',
+        bookId: () => 'book-1',
+        bookTitle: () => '测试书籍',
+        reduceMotion: () => true,
+        sourceSwitchPresentationVisible: () => false,
+        isReaderIdentityCurrent: () => true,
+        chapterSelectionToken: () => 1,
+        appForeground: () => true,
+        hasPrefetchListener: () => false,
+        uiContext: () => ({ postFrameCallback: () => undefined }),
+      },
+      renderState,
+      shared: {
+        controlDirectory: {
+          request: () => undefined,
+          visualSession: () => renderState.chrome.controlSession,
+          admit: () => undefined,
+        },
+        directoryOps: {
+          retainDirectory: () => undefined,
+          loadBookmarks: () => undefined,
+        },
+        replaceRuntime: runtime,
+        replacePanel: { open: () => undefined, prepare: () => undefined },
+        chapterWindow: { adjacentChapterIndex: () => undefined },
+        ttsFollow: {
+          offer: () => undefined,
+          scheduleResume: () => undefined,
+          invalidate: () => undefined,
+          positioning: undefined,
+        },
+      },
+    } as never,
+    { prepareControlOpen: () => ({ intercepted: false, capsuleOrigin: undefined }), cancel: () => undefined, syncTtsLaunchState: () => undefined } as never,
+    {
+      beginControlOpen: () => true,
+      session: () => ({ loadChapter: async () => undefined }),
+      retireStalePlaybackChapter: () => undefined,
+    } as never,
+    () => undefined,
+    () => undefined,
+    () => undefined,
+  );
+
+  const rates = readerTtsSupportedPlaybackRates();
+  assert.equal(rates.length, 31);
+
+  for (const stepRate of rates) {
+    // Inject slight floating-point drift just like ArkUI Slider emits (e.g. 1.2500000000000002).
+    const drifted = stepRate + 0.002;
+    let declined = false;
+    controller.setTtsRate(drifted, () => { declined = true; });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await Promise.resolve();
+    assert.equal(declined, false, `step ${stepRate} must not decline`);
+    assert.equal(renderState.session.ttsState.rate, stepRate, `coordinator state updated to ${stepRate}`);
+    const latest = persistedCalls.at(-1)!;
+    assert.equal(latest.rate, readerTtsCoreRateForMultiplier(stepRate));
+    assert.equal(latest.ratePercent, readerTtsRatePercentForMultiplier(stepRate));
+    assert.equal(readerTtsMultiplierForConfig(latest.rate, latest.ratePercent), stepRate);
+  }
+  assert.equal(persistedCalls.length, 31);
+
+  // Out-of-bounds values clamp cleanly to [0.50, 2.00].
+  controller.setTtsRate(0.1);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(renderState.session.ttsState.rate, READER_TTS_RATE_MIN);
+  assert.equal(persistedCalls.at(-1)?.ratePercent, 50);
+
+  controller.setTtsRate(3.5);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(renderState.session.ttsState.rate, READER_TTS_RATE_MAX);
+  assert.equal(persistedCalls.at(-1)?.ratePercent, 200);
 });

@@ -771,3 +771,63 @@ test('Directory wires editingHost, 6vp-deducted catalog height, tab/back editor 
   assert.equal(nodeProperties(navSurface.arguments[0]).locateCurrentRevision, 'this.locateRevision');
   assert.ok(method(catalog, 'placeFlatList'));
 });
+
+test('Batch 6: grabber stays 36x4 with sub-module tap-to-More, auto-brightness uses A indicator, module nav uses ReaderPanelFrame, and control UI uses tokens, non-empty IDs, and StorageProp', () => {
+  const host = source('features/reading/ui/ReaderControlPanelHost');
+  const grip = method(host, 'Grip');
+  const grabberRows = componentAttributes(grip, 'Row')
+    .filter(({ attributes }) => attributes.get('id')?.text === 'reader-control-island-grabber');
+  assert.equal(grabberRows.length, 2);
+  for (const { attributes } of grabberRows) {
+    assert.equal(attributes.get('width')?.getText(), '36');
+    assert.equal(attributes.get('height')?.getText(), '4');
+  }
+  const gripButtons = componentAttributes(grip, 'Button');
+  assert.equal(gripButtons.length, 1);
+  assert.equal(gripButtons[0].attributes.has('enabled'), false);
+  assert.ok(gripButtons[0].attributes.has('onClick'));
+
+  const quickHome = source('features/reading/ui/ReaderControlQuickHome');
+  const railBuilder = findNodes(quickHome, node => ts.isFunctionDeclaration(node) && node.name?.text === 'ReaderControlBrightnessRail')[0];
+  const autoTexts = componentAttributes(railBuilder, 'Text')
+    .filter(({ component }) => component.arguments?.[0]?.text === 'A');
+  assert.equal(autoTexts.length, 1);
+
+  const nav = source('features/reading/ui/ReaderControlModuleNavigation');
+  const [navRow] = componentAttributes(method(nav, 'build'), 'Row');
+  const navFrame = callArgs(navRow.attributes.get('attributeModifier'), 'ReaderPanelFrame');
+  assert.equal(navFrame[0].text, 'reader-card');
+
+  const refined = source('features/reading/ui/ReaderIslandRefinedControls');
+  const playbackBtns = componentAttributes(refined, 'Button')
+    .filter(({ attributes }) => attributes.get('width')?.getText() === 'READER_ISLAND_PLAYBACK_TARGET');
+  assert.equal(playbackBtns.length, 1);
+  const toggleRimColors = findNodes(playbackBtns[0].component.body, node => attributeName(node) === 'border')
+    .map(node => node.arguments[0].getText());
+  assert.ok(toggleRimColors.some(text => text.includes("readerAppColor('app.tts.transportHighlight'")));
+
+  for (const rel of [
+    'features/reading/ui/ReaderControlAppearanceContent',
+    'features/reading/ui/ReaderControlSettingsContent',
+  ]) {
+    const choiceCalls = findNodes(source(rel),
+      node => (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+        node.expression.getText() === 'ReaderPanelChoiceButton');
+    assert.ok(choiceCalls.length > 0, rel);
+    for (const call of choiceCalls) {
+      const props = nodeProperties(call.arguments[0]);
+      assert.ok('buttonId' in props && props.buttonId !== "''", `${rel} missing buttonId`);
+    }
+  }
+
+  for (const rel of [
+    'features/reading/ui/ReaderControlPanelHost',
+    'features/reading/ui/ReaderControlDirectoryContent',
+    'features/reading/ui/ReaderControlReplaceContent',
+    'features/reading/ui/ReaderDirectoryRules',
+  ]) {
+    const storageLinks = findNodes(source(rel), node => ts.isDecorator(node) &&
+      (ts.isCallExpression(node.expression) ? node.expression.expression.getText() : node.expression.getText()) === 'StorageLink');
+    assert.equal(storageLinks.length, 0, `${rel} must not retain read-only @StorageLink`);
+  }
+});

@@ -189,6 +189,7 @@ export struct ReaderControlSettingsContent {
               wrapped: true,
               scheme: this.appThemeScheme,
               label: directionLabel(direction),
+              buttonId: 'reader-control-settings-direction-' + direction,
               selected: this.snapshot.screenDirection === direction,
               available: isReaderScreenDirectionAvailable(direction),
               actionEnabled: this.actionable(),
@@ -204,6 +205,7 @@ export struct ReaderControlSettingsContent {
               wrapped: true,
               scheme: this.appThemeScheme,
               label: timeoutLabel(timeout),
+              buttonId: 'reader-control-settings-timeout-' + timeout,
               selected: this.snapshot.screenTimeout === timeout,
               available: isReaderScreenTimeoutAvailable(timeout),
               actionEnabled: this.actionable(),
@@ -218,6 +220,7 @@ export struct ReaderControlSettingsContent {
             ReaderPanelChoiceButton({
               wrapped: true,
               scheme: this.appThemeScheme, label: '双页', selected: this.widePageLayout === 'spread',
+              buttonId: 'reader-control-settings-wide-spread',
               available: true, actionEnabled: this.actionable(),
               inputCurrent: (): boolean => this.actionable(),
               onChoose: (): void => this.onWidePageLayoutChange('spread'),
@@ -225,6 +228,7 @@ export struct ReaderControlSettingsContent {
             ReaderPanelChoiceButton({
               wrapped: true,
               scheme: this.appThemeScheme, label: '单页', selected: this.widePageLayout === 'single',
+              buttonId: 'reader-control-settings-wide-single',
               available: true, actionEnabled: this.actionable(),
               inputCurrent: (): boolean => this.actionable(),
               onChoose: (): void => this.onWidePageLayoutChange('single'),

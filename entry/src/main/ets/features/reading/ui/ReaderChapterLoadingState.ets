@@ -87,6 +87,7 @@ export struct ReaderChapterLoadingState {
         specId: 'navigation-back',
         scheme: readerAppearanceChromeTone(this.theme) === 'light' ? 'night' : 'day',
         symbol: readerUiSymbol('back'),
+        focusId: 'reader-chapter-loading-back',
         accessibilityLabel: '取消加载并返回',
         onTap: (): void => this.onBack(),
       }).position({ x: this.leftInset + 12, y: this.topInset + 8 });

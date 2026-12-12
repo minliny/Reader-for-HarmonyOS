@@ -29,6 +29,8 @@ import { createReaderControlReplaceState } from '../../entry/src/main/ets/featur
 import { EMPTY_READING_DIRECTORY_RECOVERY } from '../../entry/src/main/ets/features/reading/presentation/ReadingDirectoryRecovery.ts';
 import { createDefaultReaderControlLayout } from '../../entry/src/main/ets/features/reading/ui/ReaderLayoutGeometry.ts';
 import { READER_CONTROL_MR1_DOCK_TRANSLATE_Y } from '../../entry/src/main/ets/features/reading/ui/ReaderControlLayout.ts';
+import { buildReaderSessionLaunchGeometry } from '../../entry/src/main/ets/features/reading/ui/ReaderSessionLaunchPresentation.ts';
+import { ReaderSessionLaunchController } from '../../entry/src/main/ets/features/reading/ui/ReaderSessionLaunchController.ts';
 
 function stripArkUiStructsAndBuilders(source: string): string {
   // Strip @Component struct ... { ... } and @Builder functions so non-UI classes
@@ -436,5 +438,137 @@ test('ReaderControlDirectorySession.admitVisual triggers applyWindowPolicy on vi
   assert.equal(windowControlsPresented, false);
   assert.equal(directory.visualSession().location.level, 'hidden');
   assert.equal(applyWindowPolicyCount, policyBefore + 2);
+  harness.host.unmount();
+});
+
+test('ReaderSessionLaunchController + ReaderControlDirectorySession coordinate capsule ownership, 380ms settle, reduceMotion settle, and handoff', () => {
+  const linear = (t: number): number => t;
+  const launchController = new ReaderSessionLaunchController({ flight: linear, expand: linear, easeOut: linear });
+
+  let windowControlsPresented = false;
+  let sessionControlClosing = false;
+  let publishedSession = createReaderControlSessionState();
+  const requestedPages: ReaderControlPage[] = [];
+
+  const directory = new ReaderControlDirectorySession(publishedSession, {
+    publish: (session: ReaderControlSessionState) => { publishedSession = session; },
+    applyWindowPolicy: () => {
+      windowControlsPresented = readerControlHostVisible(directory.visualSession()) || sessionControlClosing;
+    },
+    geometry: () => ({
+      invalidateBackdrop: () => {},
+      hideKeyboardIfVisible: () => {},
+      dismissTemporaryLayers: () => {},
+    }) as never,
+    cancelAutomaticStart: () => {},
+    scheduleSpeechFollow: () => {},
+    publishClosing: (closing: boolean) => { sessionControlClosing = closing; },
+    windowOwnedByControl: () => windowControlsPresented,
+    preparation: () => ({ suspend: () => {}, drain: () => {} }),
+    search: () => ({ retirePresentation: () => false, cancel: () => {} }) as never,
+    bumpSearchRevision: () => {},
+    replace: () => ({ advancePanel: () => {} }) as never,
+    preparePage: (page: ReaderControlPage) => { requestedPages.push(page); },
+    resetSearch: () => {},
+    canResumeReading: () => true,
+    resumeAutomatic: () => {},
+  });
+
+  const harness = makeRuntimeHarness({
+    reduceMotion: false,
+    onVisualIntent: (state) => directory.admitVisual(state),
+  });
+  harness.host.mount();
+
+  // Open quickAutoPage inside ReaderControlDirectorySession so the capsule has a real origin.
+  const openAuto = setReaderControlHostPage(
+    openReaderControlSession(harness.getLinked(), 0),
+    'quickAutoPage',
+    { showDurationMs: 0, dismissDurationMs: 0, morphDurationMs: 0, navigateDurationMs: 0 },
+  );
+  directory.request(openAuto);
+  harness.setLinked(publishedSession);
+  harness.host.onControlSessionChanged();
+  assert.equal(windowControlsPresented, true);
+
+  // Begin capsule flight while dismissing the control panel.
+  const identity = {
+    lifecycle: 1,
+    bookIdentity: 'local:book-1',
+    moduleVisit: directory.visitRevision(),
+    viewportRevision: 1,
+    scrollRevision: 1,
+    layoutRevision: 1,
+    paletteRevision: 1,
+    fontRevision: 1,
+    sourceRevision: 1,
+    sourceActorId: 'quick-auto',
+  };
+  const geometry = buildReaderSessionLaunchGeometry({
+    source: {
+      kind: 'quickAutoPage',
+      actorId: 'quick-auto',
+      left: 16,
+      top: 284,
+      width: 268,
+      height: 138,
+      revision: 1,
+      visibleLeft: 0,
+      visibleTop: 0,
+      visibleRight: 268,
+      visibleBottom: 138,
+      cornerRadius: 12,
+    },
+    fixedIsland: true,
+    targetLeft: 230,
+    targetTop: 770,
+    topBarExitDistance: 64,
+    dockExitDistance: 380,
+  });
+  assert.ok(geometry);
+
+  const started = launchController.begin(identity, geometry, 1000, false);
+  assert.ok(started);
+  assert.equal(started.ownership, 'stage');
+  assert.equal(launchController.confirmSourceTransfer(started.generation, 1016, true, false), 'retireSource');
+  assert.equal(launchController.confirmSourceTransfer(started.generation, 1032, true, true), 'present');
+  assert.equal(launchController.acknowledgeBusiness(started.generation, 'playing'), true);
+
+  // Dismiss controls under reduceMotion=false -> settles to hidden in ReaderControlDirectorySession.
+  const dismiss = dismissReaderControlSession(publishedSession, 0);
+  directory.request(dismiss);
+  harness.setLinked(publishedSession);
+  harness.host.onControlSessionChanged();
+  assert.equal(windowControlsPresented, false);
+
+  // Advance to 380ms settle, then toggle reduceMotion=true mid-ownership.
+  const settled = launchController.advance(started.generation, 1032 + 380);
+  assert.equal(settled?.sample.finished, true);
+  assert.equal(settled?.ownership, 'stage');
+  const reduced = launchController.setReduceMotion(true);
+  assert.equal(reduced?.sample.finished, true);
+
+  // Tap capsule -> cancel('openControl') hands off back to ReaderControlDirectorySession at quickAutoPage.
+  const handoff = launchController.cancel('openControl');
+  assert.equal(handoff?.ownership, 'handoffPending');
+
+  const reopen = setReaderControlHostPage(
+    openReaderControlSession(publishedSession, 0),
+    'quickAutoPage',
+    { showDurationMs: 0, dismissDurationMs: 0, morphDurationMs: 0, navigateDurationMs: 0 },
+  );
+  directory.request(reopen);
+  harness.setLinked(publishedSession);
+  harness.host.onControlSessionChanged();
+  assert.equal(windowControlsPresented, true);
+  assert.equal(directory.visualSession().location.module, 'autoPage');
+  assert.equal(requestedPages.at(-1), 'quickAutoPage');
+
+  assert.equal(launchController.confirmHandoffReady(started.generation), true);
+  assert.equal(launchController.finishExit(started.generation), true);
+  assert.equal(launchController.snapshot()?.ownership, 'released');
+  assert.equal(launchController.setReduceMotion(false), undefined);
+  launchController.clear(started.generation);
+  assert.equal(launchController.snapshot(), undefined);
   harness.host.unmount();
 });
