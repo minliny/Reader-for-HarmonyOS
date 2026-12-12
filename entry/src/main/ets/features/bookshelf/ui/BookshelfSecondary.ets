@@ -18,7 +18,8 @@ import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
 import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
-import { ReaderDelayedRowPress } from '../../../ui/foundation/ReaderPressMotion';
+import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
+import { ReaderDelayedRowPress, readerAnimatePress, readerPressOpacity, readerPressScale } from '../../../ui/foundation/ReaderPressMotion';
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { TOK_BORDER_W, TOK_SPACE_MD, TOK_SPACE_SM, TOK_SPACE_XS } from '../../../ui/foundation/ReaderTokens';
@@ -56,6 +57,7 @@ const BOOKSHELF_VIEW_OPTIONS: ReaderVisualChoiceOption[] = [
 struct BookshelfMultiSelectRow {
   @Prop book: ShelfBook;
   @Prop isSelected: boolean = false;
+  @Prop reduceMotion: boolean = false;
   @Prop isPressed: boolean = false;
   @Prop scheme: string = 'day';
   @Prop coverFailed: boolean = false;
@@ -137,7 +139,11 @@ struct BookshelfMultiSelectRow {
         width: this.isSelected ? 1 : TOK_BORDER_W,
         color: readerAppColor(this.isSelected ? 'TOK_PRIMARY_BORDER' : 'TOK_LINE', this.scheme),
       })
-      .backgroundColor(readerAppColor(this.isPressed || this.isSelected ? 'TOK_PRIMARY_SOFT' : 'TOK_CARD_BG', this.scheme))
+      .attributeModifier(new ReaderPressFeedback(
+        readerAppColor(this.isSelected ? 'TOK_PRIMARY_SOFT' : 'TOK_CARD_BG', this.scheme),
+        this.scheme, 14, 14, true, this.isPressed, false))
+      .scale(readerPressScale(this.isPressed, this.reduceMotion))
+      .opacity(readerPressOpacity(this.isPressed, this.reduceMotion))
       .accessibilityText(this.book.title).accessibilitySelected(this.isSelected)
       .onTouch(this.onRowTouch)
       .onClick(this.onToggle);
@@ -183,7 +189,10 @@ export struct BookshelfMultiSelectPage {
   @State @Watch('reloadRows') private selected: string[] = [];
   @State private pressed: string = '';
   @State private coverFailures: string[] = [];
-  private readonly rowPress = new ReaderDelayedRowPress((key: string): void => { this.pressed = key; });
+  @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
+  private readonly rowPress = new ReaderDelayedRowPress((key: string): void => {
+    readerAnimatePress(this.getUIContext(), this.reduceMotion, (): void => { this.pressed = key; });
+  });
   private readonly rows = new ReaderArrayDataSource<ShelfBook>();
   private waitingForInitial = true;
 
@@ -253,7 +262,8 @@ export struct BookshelfMultiSelectPage {
             BookshelfMultiSelectRow({
               book,
               isSelected: this.selected.includes(selectionKey(book)),
-              isPressed: this.pressed === selectionKey(book),
+              isPressed: this.inputAllowed() && this.pressed === selectionKey(book),
+              reduceMotion: this.reduceMotion,
               scheme: this.scheme,
               coverFailed: this.coverFailures.includes(book.coverUrl ?? ''),
               onCoverError: (coverUrl: string): void => {

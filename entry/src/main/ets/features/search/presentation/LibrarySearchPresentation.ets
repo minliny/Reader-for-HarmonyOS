@@ -14,7 +14,7 @@ import { readerSurfaceRectValid, type ReaderSurfaceRect } from '../../../ui/layo
 import type { BookAcquisitionCandidate, BookAcquisitionCoordinator } from '../../reading/application/BookAcquisitionCoordinator';
 import { SearchHost, type SearchFacts } from '../application/SearchHost';
 import type { SearchBook, SearchCore } from '../application/SearchGateway';
-import { searchBookKey, searchCandidateRank, searchWorkKey } from './SearchResults';
+import { searchBookKey, searchCandidateRank, SearchInputOpening, searchWorkKey } from './SearchResults';
 
 export type LibrarySearchMode = 'idle' | 'input' | 'results';
 export type LibrarySearchBackConsumer = 'keyboard' | 'temporary' | 'route';
@@ -122,9 +122,19 @@ export class LibrarySearchPresentation {
       (change: BookAcquisitionChange): void => this.host.refreshCandidates(change));
   }
 
+  inputOpening(): SearchInputOpening {
+    return new SearchInputOpening(this.identity, this.model.currentOwner(), this.selection);
+  }
+
+  acceptsInput(opening: SearchInputOpening | undefined): boolean {
+    return opening !== undefined && opening.accepts(this.mounted && this.mode === 'input' &&
+      this.visible() && !this.detailCurrent(), this.inputOpening());
+  }
+
   search(keyword: string, scope?: string[]): void {
     if (keyword.trim().length === 0) return;
     this.selection += 1;
+    this.animateOnAppear = true;
     this.mode = 'results';
     this.host.search(keyword, scope);
   }
@@ -149,6 +159,7 @@ export class LibrarySearchPresentation {
     if (this.mode !== 'results') return;
     this.selection += 1;
     this.host.stop();
+    this.animateOnAppear = true;
     this.mode = 'input';
     this.host.refreshHistory();
   }
