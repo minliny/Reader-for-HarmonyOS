@@ -39,12 +39,12 @@ export class ReaderFrostedSurfaceModifier implements AttributeModifier<CommonAtt
   private readonly fill: ResourceColor;
   private readonly effect: BackgroundEffectOptions | undefined;
   private readonly border: BorderOptions | undefined;
-  private readonly radius: number | BorderRadiuses;
+  private readonly radius: number | OutlineRadiuses;
   private readonly clip: boolean;
   private readonly shadow: ShadowOptions | undefined;
 
   constructor(fill: ResourceColor, effect: BackgroundEffectOptions | undefined,
-    border: BorderOptions | undefined, radius: number | BorderRadiuses = 0, clip: boolean = true, shadow?: ShadowOptions) {
+    border: BorderOptions | undefined, radius: number | OutlineRadiuses = 0, clip: boolean = true, shadow?: ShadowOptions) {
     this.fill = fill;
     this.effect = effect;
     this.border = border;

@@ -463,7 +463,7 @@ export struct ReaderControlPanel {
       const frosted = resolveReaderCustomSurfacePaint('controlPanel', preferences, capabilities).frosted;
       const spec = readerSurfaceLayerSpec('controlPanel', scheme, frosted ? 'frosted' : 'solid');
       const layers = readerControlPanelLayerPaint(spec.scheme, frosted, densityBucket);
-      const radius: number | BorderRadiuses = topOnlyCorners
+      const radius: number | OutlineRadiuses = topOnlyCorners
         ? { topLeft: TOK_RADIUS_XL, topRight: TOK_RADIUS_XL, bottomLeft: 0, bottomRight: 0 }
         : TOK_RADIUS_XL;
       paint = {
