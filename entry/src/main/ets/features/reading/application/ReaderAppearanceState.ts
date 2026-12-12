@@ -284,6 +284,19 @@ export function moveReaderAppearanceFontSlot(
   return next;
 }
 
+/** Top 4 selectable font slots shown in the compact quick-island grid (excluding 'import'). */
+export function quickReaderAppearanceFontSlots(
+  fontOrder: readonly ReaderAppearanceFontSlot[],
+): ReaderAppearanceFontSlot[] {
+  const result: ReaderAppearanceFontSlot[] = [];
+  for (const slot of fontOrder) {
+    if (slot === 'import') continue;
+    result.push(slot);
+    if (result.length >= 4) break;
+  }
+  return result;
+}
+
 export function setReaderAppearanceCustomFont(
   snapshot: ReaderAppearanceSnapshot,
   descriptor: ReaderCustomFontDescriptor,

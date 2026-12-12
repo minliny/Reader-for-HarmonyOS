@@ -1030,7 +1030,7 @@ export const journeys = {
     await reveal(ui, size, appearance, '外观面板');
     const before = ui.value(size);
     if (before === undefined) ui.block('当前窗口未暴露可复核的字号数值');
-    const typography = { route: 'reading', all: [appearance, text('排版')] };
+    const typography = { route: 'reading', all: [appearance, text('字号')] };
     await ui.wait('核对字号读数与加减按钮在同一原生视口', {
       ...typography, all: [...typography.all, size, increaseFontSize, decreaseFontSize],
     });
@@ -1040,20 +1040,38 @@ export const journeys = {
     await ui.tap('还原字号并核对初始读数', decreaseFontSize, {
       ...typography, all: [...typography.all, increaseFontSize, { ...size, text: before }],
     });
+    const moreAppearanceButton = enabled('reader-control-appearance-more');
+    const appearanceDetails = id('reader-control-module-appearance-details');
+    await reveal(ui, moreAppearanceButton, appearance, '外观面板', 'down');
+    await ui.tap('打开阅读样式更多排版', moreAppearanceButton, {
+      route: 'reading', all: [appearanceDetails, text('排版')], modalOpen: true,
+    });
+    await ui.key('关闭阅读样式更多排版并回到外观控制', 'Back', {
+      route: 'reading', all: [appearance], none: [appearanceDetails],
+    });
     await ui.key('关闭外观模块', 'Back', { route: 'reading', all: [entry('settings')] });
     await ui.key('关闭阅读控制', 'Back', steadyReader(mode));
     const other = mode === 'paged' ? 'continuous' : 'paged';
     const originalTurnOption = await setReadingMode(ui, other);
     await setReadingMode(ui, mode, originalTurnOption);
     await controls(ui, 'settings');
-    const statusBar = rowToggle('隐藏状态栏', readerSettings);
-    await reveal(ui, statusBar, readerSettings, '阅读设置');
+    const moreSettingsButton = enabled('reader-control-settings-more');
+    const settingsDetails = id('reader-control-module-settings-details');
+    await reveal(ui, moreSettingsButton, readerSettings, '阅读设置');
+    await ui.tap('打开阅读更多设置', moreSettingsButton, {
+      route: 'reading', all: [settingsDetails], modalOpen: true,
+    });
+    const statusBar = rowToggle('隐藏状态栏', settingsDetails);
+    await reveal(ui, statusBar, settingsDetails, '阅读更多设置');
     const shown = ui.value(statusBar, 'checked');
     await ui.tap('切换沉浸状态栏并核对开关改变', statusBar, {
       route: 'reading', all: [{ ...statusBar, checked: shown === 'true' ? 'false' : 'true' }],
     });
     await ui.tap('恢复矩阵进入阅读时的状态栏设置', statusBar, {
       route: 'reading', all: [{ ...statusBar, checked: shown === 'true' ? 'true' : 'false' }],
+    });
+    await ui.key('关闭阅读更多设置并回到阅读设置控制', 'Back', {
+      route: 'reading', all: [readerSettings], none: [settingsDetails],
     });
     const brightness = { ...enabled('reader-control-brightness-auto'), type: 'Button', clickable: 'true',
       within: id('reader-control-motion-dock') };
