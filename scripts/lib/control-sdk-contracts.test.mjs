@@ -356,3 +356,130 @@ test('bookshelf audit only demands action identities the surface can publish', (
   const titles = findNodes(required, node => ts.isIdentifier(node) && node.text === 'shelfMoreIdentity');
   assert.equal(titles.length, 1, 'Use the mounted shelf More identity');
 });
+
+function controlledFeedback(attributes) {
+  const modifier = attributes.get('attributeModifier');
+  const paint = modifier?.expression?.getText() === 'ReaderActionAccessibility' ? modifier.arguments[4] : modifier;
+  const args = callArgs(paint, 'ReaderPressFeedback');
+  assert.equal(args[6]?.kind, ts.SyntaxKind.FalseKeyword, 'the visual target must not observe native press');
+  assert.ok(args[5] && args[5].kind !== ts.SyntaxKind.FalseKeyword, 'paint must follow a controlled press');
+  return args;
+}
+
+test('search submit observes the outer hit area while its noninteractive inner row owns the controlled paint', () => {
+  const tree = source('features/search/ui/LibrarySearchSubmitButton');
+  const [{ component, attributes: button }] = componentAttributes(method(tree, 'build'), 'Button');
+  assert.equal(button.get('id')?.text, 'reader-bookshelf-search-submit');
+  assert.equal(nodeProperties(component.arguments[0]).stateEffect, 'false');
+  assert.equal(button.get('height')?.getText(), '44');
+  const [{ attributes: paint }] = componentAttributes(component.body, 'Row');
+  assert.equal(paint.get('hitTestBehavior')?.getText(), 'HitTestMode.None');
+  const feedback = controlledFeedback(paint);
+  assert.equal(feedback[5].getText(), pressMotion(paint, button));
+  assert.equal(feedback[4].getText(), button.get('enabled').getText());
+  const [pointer] = findNodes(button.get('onTouch'), node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'readerPressPointer');
+  assert.equal(pointer.arguments[2].getText(), feedback[4].getText());
+  const label = componentAttributes(component.body, 'Text');
+  assert.ok(label.some(({ attributes }) => attributes.has('transition')));
+});
+
+test('search tools, history chips and shelf actions keep hit and paint ownership aligned', () => {
+  for (const [page, builder] of [
+    ['search/ui/ReaderLibrarySearchSurface', 'librarySearchAction'],
+    ['search/ui/ReaderLibrarySearchSurface', 'libraryMoreAction'],
+    ['search/ui/ReaderLibrarySearchSurface', 'searchBarContent'],
+    ['search/ui/LibrarySearchResults', 'tools'],
+    ['search/ui/LibrarySearchResults', 'filterCard'],
+  ]) {
+    const buttons = componentAttributes(method(source('features/' + page), builder), 'Button');
+    assert.ok(buttons.length > 0, builder);
+    for (const { attributes } of buttons) {
+      assert.equal(controlledFeedback(attributes)[5].getText(), pressMotion(attributes));
+      assert.ok(findNodes(attributes.get('onTouch'), node => ts.isCallExpression(node) &&
+        node.expression.getText() === 'readerPressTarget').length > 0);
+    }
+  }
+  const history = componentAttributes(source('features/search/ui/ReaderLibrarySearchSurface'), 'Scroll');
+  const [scroll] = history;
+  assert.ok(scroll.attributes.has('onScrollStart'));
+  const chips = componentAttributes(scroll.component.body, 'Button');
+  assert.equal(chips.length, 2);
+  for (const [page, builder] of [
+    ['bookshelf/ui/BookshelfScene', 'continueCard'],
+    ['bookshelf/ui/BookshelfScene', 'filterCard'],
+    ['bookshelf/ui/BookshelfDialogs', 'choice'],
+    ['bookshelf/ui/BookshelfDialogs', 'message'],
+    ['search/ui/LibrarySearchResults', 'filterSheetActions'],
+    ['search/ui/LibrarySearchResults', 'resultAction'],
+  ]) {
+    const actions = componentAttributes(method(source('features/' + page), builder), 'Button');
+    assert.ok(actions.length > 0, builder);
+    chips.push(...actions);
+  }
+  for (const { attributes } of chips) {
+    const pressed = controlledFeedback(attributes)[5].getText();
+    assert.equal(callArgs(attributes.get('scale'), 'readerPressScale')[0].getText(), pressed);
+    assert.equal(callArgs(attributes.get('opacity'), 'readerPressOpacity')[0].getText(), pressed);
+    assert.ok(attributes.has('onClick'));
+    assert.ok(findNodes(attributes.get('onTouch'), node => attributeName(node) === 'observe').length > 0);
+  }
+});
+
+test('scroll press callbacks in the library and discover share the animation for both edges', () => {
+  for (const page of ['bookshelf/ui/BookshelfScene', 'bookshelf/ui/BookshelfSecondary', 'bookshelf/ui/BookshelfDialogs',
+    'search/ui/ReaderLibrarySearchSurface', 'search/ui/LibrarySearchResults', 'discover/ui/DiscoverPage']) {
+    const tree = source('features/' + page);
+    const machines = findNodes(tree, node => ts.isNewExpression(node) && node.expression.getText() === 'ReaderDelayedRowPress');
+    assert.ok(machines.length > 0, page);
+    for (const machine of machines) {
+      const [publish] = machine.arguments;
+      const [animation] = findNodes(publish, node => ts.isCallExpression(node) && node.expression.getText() === 'readerAnimatePress');
+      assert.equal(animation.arguments[1].getText(), 'this.reduceMotion');
+      const writes = findNodes(publish, node => ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken);
+      assert.equal(writes.length, 1, page);
+      assert.ok(findNodes(animation.arguments[2], node => node === writes[0]).length > 0, page);
+    }
+    const surfaces = findNodes(tree, node => ts.isNewExpression(node) && node.expression.getText() === 'ReaderPressFeedback');
+    assert.ok(surfaces.length > 0, page);
+    for (const paint of surfaces) assert.equal(paint.arguments[6]?.kind, ts.SyntaxKind.FalseKeyword, page);
+  }
+});
+
+test('selected shelf rows retain their resting surface beneath press, and Discover keeps only its toolbar refresh', () => {
+  const shelf = source('features/bookshelf/ui/BookshelfSecondary');
+  const [row] = componentAttributes(shelf, 'Row').filter(({ attributes }) => attributes.has('accessibilitySelected') &&
+    attributes.has('onTouch'));
+  const [surface, , , , , pressed] = controlledFeedback(row.attributes);
+  const [tone] = callArgs(surface, 'readerAppColor');
+  assert.ok(ts.isConditionalExpression(tone));
+  assert.equal(tone.condition.getText(), row.attributes.get('accessibilitySelected').getText());
+  assert.equal(tone.whenTrue.text, 'TOK_PRIMARY_SOFT');
+  assert.equal(pressed.getText(), 'this.isPressed');
+  const discover = source('features/discover/ui/DiscoverPage');
+  const actions = componentAttributes(discover, 'Row').filter(({ attributes }) => attributes.has('onClick'));
+  assert.equal(actions.length, 2);
+  for (const { attributes } of actions) {
+    assert.ok(attributes.has('onTouch'));
+    assert.equal(controlledFeedback(attributes)[5].getText(), callArgs(attributes.get('scale'), 'readerPressScale')[0].getText());
+  }
+  const refresh = findNodes(discover, node => ts.isCallExpression(node) && node.expression.getText() === 'this.onRefresh');
+  assert.equal(refresh.length, 2, 'one refresh owner per native and classic toolbar');
+  assert.ok(refresh.every(call => ['nativeRefreshOverlay', 'refreshAction'].some(name =>
+    findNodes(method(discover, name), node => node === call).length > 0)));
+});
+
+test('short search windows retain a scrollable retry action and an independent result list', () => {
+  const results = source('features/search/ui/LibrarySearchResults');
+  const hosts = componentAttributes(results, 'Scroll').filter(({ component }) =>
+    findNodes(component.body, node => ts.isStringLiteral(node) && node.text === 'reader-search-retry').length > 0);
+  assert.equal(hosts.length, 1);
+  assert.equal(hosts[0].attributes.get('layoutWeight')?.text, '1');
+  assert.ok(findNodes(hosts[0].attributes.get('onScrollStart'), node => attributeName(node) === 'cancel').length > 0);
+  const states = findNodes(hosts[0].component.body, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'ReaderPageState');
+  assert.equal(states.length, 1);
+  assert.equal(nodeProperties(states[0].arguments[0]).customActions, 'true');
+  assert.equal(componentAttributes(hosts[0].component.body, 'List').length, 0);
+  assert.ok(componentAttributes(results, 'List').some(({ attributes }) => attributes.has('onScrollIndex')));
+});
