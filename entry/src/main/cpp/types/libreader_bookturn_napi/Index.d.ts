@@ -74,7 +74,8 @@ export const setEventCallback: (
   callback: (event: number, generation: number, detail: number) => void,
 ) => boolean;
 
-/** Retire this reader instance and release its worker, native connection and callbacks. */
-export const releaseHost: (componentId: string) => boolean;
+/** Retire this reader instance. Suspending keeps the window registered so
+ * setEventCallback can reattach it after the render worker releases EGL. */
+export const releaseHost: (componentId: string, suspend?: boolean) => boolean;
 
 export const setDynamicHighlights: (componentId: string, identity: string, values: number[]) => boolean;

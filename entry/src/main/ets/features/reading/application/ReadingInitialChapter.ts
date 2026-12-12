@@ -43,7 +43,6 @@ interface ReadingInitialChapterSessionPort {
   readonly activeGateway: () => ReadingInitialEntryGateway;
   readonly ensureSession: (lifecycleToken: number, selectionToken: number, discardPreparedSession?: boolean) => Promise<void>;
   readonly retirePreparedSession: () => void;
-  readonly waitForContentIdle: () => Promise<void>;
   readonly rematerializeLocalBook?: (isCurrent: () => boolean) => Promise<boolean>;
 }
 
@@ -203,7 +202,6 @@ async function loadInitialChapter(
           failure : new RemoteReadingGatewayError('positionContextStale', 'READING_DIRECTORY_TARGET_STALE'), lifecycleToken);
         return;
       }
-      await ports.session.waitForContentIdle();
       if (!isCurrent()) return;
       contentRetryCount += 1;
     }

@@ -95,7 +95,7 @@ export class ReaderContinuousReadingProjection<T extends ReaderContinuousFragmen
 
   replaceResolvedImage(chapter: ReadingSessionChapter | undefined, image: ReadingSessionImage,
     create: (id: string, image: ReadingSessionImage) => T): number | undefined {
-    if (chapter === undefined || image.state !== 'ready') return undefined;
+    if (chapter === undefined || image.state === 'pending') return undefined;
     const index = this.byStartScalar.get(image.startScalar) ?? -1;
     if (index < 0) return undefined;
     const fragment = create(this.imageId(chapter, image), image);
@@ -209,11 +209,10 @@ interface ReaderContinuousVisibleItems {
   end: number;
 }
 
-interface ReaderContinuousAnchorTarget<T> {
+export interface ReaderContinuousAnchorTarget<T> {
   fragment: T;
   progress: number;
   scalar: number;
-  paragraphSpace: number;
 }
 
 export interface ReaderContinuousImageAnchor {
@@ -224,7 +223,12 @@ export interface ReaderContinuousImageAnchor {
   manualScroll: number;
 }
 
-export type ReaderContinuousInitialReceipt = 'exact' | 'clamped';
+export type ReaderContinuousInitialReceipt = 'exact' | 'clamped' | 'fallback';
+export type ReaderContinuousAnchorIssue = 'content-unavailable' | 'anchor-invalid' | 'geometry-unavailable' | 'geometry-invalid';
+
+export function readerContinuousListIdentity(chapterIdentity: string, geometryKey: string): string {
+  return JSON.stringify([chapterIdentity, geometryKey]);
+}
 
 /** Converts List coordinates to canonical document positions. The stage
  * performs native commands and supplies their actual row geometry. */
@@ -254,13 +258,14 @@ export class ReaderContinuousViewport<T extends ReaderContinuousViewportFragment
 
   retireInitialReceipt(): void { this.initialEpoch += 1; }
 
-  beginInitialScroll(): void {
+  private beginInitialScroll(): void {
     this.retireInitialReceipt();
     this.awaitingInitialScroll = true;
     this.issuedInitialScroll = false;
     this.initialScrollCancelled = false;
     this.protectSemanticAnchor = false;
     this.targetIndex = -1;
+    this.targetOffset = 0;
   }
 
   cancelInitialForInput(): void {
@@ -275,29 +280,50 @@ export class ReaderContinuousViewport<T extends ReaderContinuousViewportFragment
     this.protectSemanticAnchor = false;
   }
 
-  initialTarget(fragments: T[], requestedIndex: number, readProgress: () => number,
-    spacing: () => number): ReaderContinuousAnchorTarget<T> {
-    const index = this.clampIndex(fragments.length, requestedIndex);
+  prepareInitialScroll(fragments: T[], anchor: ReaderContinuousAnchor, hasTitle: boolean, spacing: number,
+    measureOffset: (target: ReaderContinuousAnchorTarget<T>) => number | undefined): ReaderContinuousAnchorIssue | undefined {
+    this.beginInitialScroll();
+    const index = Number.isFinite(anchor.index) ? this.clampIndex(fragments.length, Math.trunc(anchor.index)) : 0;
     this.firstVisible = index;
     this.lastVisible = index;
     const fragment = fragments[index];
-    if (fragment === undefined) throw new Error('CONTINUOUS_INITIAL_CONTENT_UNAVAILABLE');
-    const progress = Math.max(0, Math.min(1, readProgress()));
+    if (fragment === undefined) {
+      this.abandonInitialScroll();
+      return 'content-unavailable';
+    }
+    const startsWithTitle = hasTitle && index === 0 && fragment.startScalar === 0 && anchor.progress === 0;
+    this.targetIndex = startsWithTitle ? 0 : index + (hasTitle ? 1 : 0);
+    if (!Number.isFinite(anchor.index) || !Number.isFinite(anchor.progress)) {
+      this.protectSemanticAnchor = true;
+      return 'anchor-invalid';
+    }
+    if (startsWithTitle) return undefined;
+    const progress = Math.max(0, Math.min(1, anchor.progress));
     const scalar = fragment.startScalar + Math.round((fragment.endScalar - fragment.startScalar) * progress);
-    return { fragment: fragment, progress: progress, scalar: scalar,
-      paragraphSpace: this.paragraphSpace(fragment, index, spacing) };
+    let offset: number | undefined;
+    try {
+      offset = measureOffset({ fragment, progress, scalar });
+    } catch (_) {
+      this.protectSemanticAnchor = true;
+      return 'geometry-unavailable';
+    }
+    if (offset === undefined) {
+      this.protectSemanticAnchor = true;
+      return 'geometry-unavailable';
+    }
+    const position = offset + this.paragraphSpace(fragment, index, () => spacing);
+    if (!Number.isFinite(position) || offset < 0 || position < 0) {
+      this.protectSemanticAnchor = true;
+      return 'geometry-invalid';
+    }
+    this.targetOffset = position;
+    return undefined;
   }
 
-  listIndex(fragments: T[], requestedIndex: number, readProgress: () => number, hasTitle: () => boolean): number {
-    const index = this.clampIndex(fragments.length, requestedIndex);
-    const startsChapter = index === 0 && fragments[index]?.startScalar === 0 && readProgress() === 0;
-    return startsChapter && hasTitle() ? 0 : index + (hasTitle() ? 1 : 0);
-  }
-
-  setInitialCommand(index: number, y: number, paragraphSpace: number, hasTitle: () => boolean): void {
-    this.targetIndex = index;
-    const startsWithTitle = hasTitle() && this.targetIndex === 0;
-    this.targetOffset = startsWithTitle ? 0 : y + paragraphSpace;
+  abandonInitialScroll(): void {
+    this.retireInitialReceipt();
+    this.awaitingInitialScroll = false;
+    this.protectSemanticAnchor = true;
   }
 
   canIssueInitialScroll(generation: number): boolean {
@@ -320,9 +346,11 @@ export class ReaderContinuousViewport<T extends ReaderContinuousViewportFragment
     const clamped = !exact && atEnd() && targetY >= contentTop() &&
       targetY < viewportBottom() && this.targetOffset < rect.height;
     if (!exact && !clamped) return undefined;
+    const receipt: ReaderContinuousInitialReceipt = this.protectSemanticAnchor ? 'fallback' :
+      (clamped ? 'clamped' : 'exact');
     this.awaitingInitialScroll = false;
-    this.protectSemanticAnchor = clamped;
-    return clamped ? 'clamped' : 'exact';
+    this.protectSemanticAnchor = receipt !== 'exact';
+    return receipt;
   }
 
   updateVisibleItems(rowCount: number, start: number, end: number, titleOffset: number): ReaderContinuousVisibleItems {

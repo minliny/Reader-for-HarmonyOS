@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ReaderDirectoryJumpProof } from '../../entry/src/main/ets/features/reading/application/ReaderDirectoryJumpProof.ts';
 import type { ReadingSessionChapter } from '../../entry/src/main/ets/features/reading/application/ReadingChapterWindow.ts';
+import { readingChapterLayoutMap } from '../../entry/src/main/ets/features/reading/application/ReadingSurfaceLayoutMap.ts';
 import type { LocalReadingAnchor, LocalReadingProgress } from '../../entry/src/main/ets/common/reading/LocalReadingFlowTypes.ts';
 import {
   READING_COMMON_SPECIFIERS,
@@ -153,7 +154,8 @@ test('ReaderPaginationController passes stripped directoryJumpProof to first-pag
   const page = { startScalar: 0, endScalar: 10, fragments: [] };
   pagination.publishPageRenderState(page as never, admittedChapter, 77);
   order.length = 0;
-  await pagination.completeFirstPage(page as never, pagination.measurementGeneration(), 77, 3);
+  await pagination.completeFirstPage(page as never, admittedChapter, readingChapterLayoutMap(admittedChapter),
+    pagination.measurementGeneration(), 77, 3);
 
   assert.equal(persistedAnchors.length, 1);
   assert.equal(persistedAnchors[0].directoryTargetProof, proof);

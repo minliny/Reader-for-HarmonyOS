@@ -12,6 +12,24 @@ function node(type, id, vpRect, children = [], text = '') {
   };
 }
 
+test('auditor accepts 34vp bookshelf view pills and blocks stale 30vp dimensions', () => {
+  const audit = (width: number, height: number) => auditDumpLayout(node('Stack', 'root', [0, 0, 365.7, 809.1], [
+    node('List', 'reader.bookshelf.viewport:0', [16, 104, 349.7, 809.1]),
+    node('Button', 'reader-bookshelf-view-cover', [200, 60, 200 + width, 60 + height]),
+    node('Button', 'reader-bookshelf-view-list', [238, 60, 238 + width, 60 + height]),
+    node('Button', 'reader-bookshelf-filter-toggle', [280, 60, 314, 94]),
+  ]));
+  assert.equal(audit(34, 34).status, 'PASS');
+  for (const [width, height] of [[30, 34], [34, 30]]) {
+    const result = audit(width, height);
+    assert.equal(result.status, 'FAIL');
+    assert.deepEqual(result.violations.map(violation => violation.ruleId), [
+      'bookshelf.viewCoverPill', 'bookshelf.viewListPill',
+    ]);
+    assert.ok(result.violations.every(violation => violation.severity === 'BLOCK'));
+  }
+});
+
 test('auditor blocks historical reader control regressions and passes fixed 330vp island', () => {
   const regressed = node('Stack', 'root', [0, 0, 365.7, 809.1], [
     node('Stack', 'reader-control-motion-dock', [12.3, 418.3, 353.7, 790.3], [
@@ -375,7 +393,7 @@ test('auditor excludes retained HitTestMode.None scenes and prioritizes active r
 
   const detailWithRetainedShelf = node('Stack', 'root', [0, 0, 365.7, 809.1], [
     retainedCommon([
-      node('Button', 'reader-bookshelf-view-list', [0, 200, 30, 230]),
+      node('Button', 'reader-bookshelf-view-list', [0, 200, 34, 234]),
     ]),
     {
       attributes: {
@@ -435,4 +453,325 @@ test('auditor flags missing reader-source-filter-block on source screen and empt
   ]);
   const populatedSelectRes = auditDumpLayout(populatedSelectDump, { source: 'populated-select.json' });
   assert.equal(populatedSelectRes.violations.some(v => v.ruleId === 'structural.emptySelectTrigger'), false);
+});
+
+function withAttributes(view, attributes) {
+  return { ...view, attributes: { ...view.attributes, ...attributes } };
+}
+
+const controlBounds = [12, 460, 354, 790];
+const controlContentBounds = [25, 486, 340, 690];
+
+function layeredControl({
+  secondary = false, direct = false, module = 'directory', children = [], alter = parts => parts,
+  contentBounds = controlContentBounds,
+} = {}) {
+  const prefix = direct ? 'reader-control-direct-sheet' : 'reader-control-motion';
+  const shell = withAttributes(node('Stack', `${prefix}-shell`, controlBounds, [
+    withAttributes(node('Stack', '', controlBounds), { clip: 'true' }),
+  ]), { clip: 'false', hitTestBehavior: 'HitTestMode.None' });
+  const host = node('Stack', direct ? 'reader-control-direct-sheet-content-host' : 'reader-control-content-host',
+    contentBounds, [
+      node('Scroll', `reader-control-module-${secondary || direct ? module : 'home'}`,
+        contentBounds, children),
+    ]);
+  const clip = withAttributes(node('Stack', `${prefix}-content-clip`, contentBounds, [host]), { clip: 'true' });
+  const fill = withAttributes(node('Stack', 'reader-control-quick-content-surface', contentBounds),
+    { hitTestBehavior: 'HitTestMode.None', enabled: 'false' });
+  const grabber = node('Row', 'reader-control-island-grabber', [165, 470, 201, 474]);
+  const dock = node('Stack', direct ? 'reader-control-direct-sheet-host' : 'reader-control-motion-dock',
+    controlBounds, alter([shell, ...(secondary && !direct ? [fill] : []), clip, grabber]));
+  return node('Stack', 'root', [0, 0, 365.7, 809.1], [dock]);
+}
+
+function auditRule(result, id, passed) {
+  assert.equal(result.checks.find(check => check.id === id)?.passed, passed, id);
+  assert.equal(result.violations.some(violation => violation.ruleId === id), !passed, id);
+}
+
+test('control audit verifies two shell layers and active content with passive secondary fill', () => {
+  const direct = auditDumpLayout(layeredControl({ direct: true }));
+  auditRule(direct, 'readerControl.secondaryLayering', true);
+  assert.equal(direct.status, 'PASS');
+
+  const quick = auditDumpLayout(layeredControl({ secondary: true }));
+  auditRule(quick, 'readerControl.secondaryLayering', true);
+  assert.equal(quick.status, 'PASS');
+  const full = auditDumpLayout(layeredControl({
+    secondary: true,
+    alter: ([shell, fill, clip, grabber]) => [shell,
+      withAttributes(fill, { id: 'reader-control-full-content-surface', opacity: '1' }), clip, grabber],
+  }));
+  auditRule(full, 'readerControl.secondaryLayering', true);
+  assert.equal(full.status, 'PASS');
+
+  const home = auditDumpLayout(layeredControl({ children: [
+    node('Column', 'reader-control-chapter-progress-card', [25, 570, 340, 678], [
+      node('Row', 'reader-control-chapter-bookmark-lane', [25, 606, 340, 640]),
+    ]),
+  ] }));
+  auditRule(home, 'readerControl.homeLayering', true);
+  assert.equal(home.status, 'PASS');
+
+  for (const alter of [
+    ([, fill, clip, grabber]) => [fill, clip, grabber],
+    ([shell, fill, clip, grabber]) => [withAttributes(shell, { clip: 'true' }), fill, clip, grabber],
+    ([shell, fill, clip, grabber]) => [withAttributes(shell, { zIndex: '5' }), fill, clip, grabber],
+    ([shell, fill, clip, grabber]) => [shell, clip, fill, grabber],
+    ([shell, fill, clip, grabber]) => [shell,
+      withAttributes(fill, { bounds: node('Stack', '', [25, 486, 26, 487]).attributes.bounds }), clip, grabber],
+    ([shell, fill, clip, grabber]) => [shell,
+      withAttributes(fill, { id: 'reader-control-full-content-surface',
+        bounds: node('Stack', '', [25, 510, 340, 514]).attributes.bounds }), clip, grabber],
+    ([shell, fill, clip, grabber]) => [shell, withAttributes(fill, { hitTestBehavior: 'HitTestMode.Default' }), clip, grabber],
+    ([shell, fill, clip, grabber]) => [shell, fill, withAttributes(fill, { id: 'reader-control-full-content-surface' }), clip, grabber],
+  ]) {
+    const failed = auditDumpLayout(layeredControl({ secondary: true, alter }));
+    auditRule(failed, 'readerControl.secondaryLayering', false);
+    assert.equal(failed.status, 'FAIL');
+  }
+});
+
+test('full fill layering requires settled frames rather than an estimate during expansion', () => {
+  const audit = (bottom, opacity) => auditDumpLayout(layeredControl({
+    secondary: true,
+    contentBounds: [25, 511, 340, 715],
+    alter: ([shell, fill, clip, grabber]) => [shell, withAttributes(fill, {
+      id: 'reader-control-full-content-surface', opacity, bounds: node('Stack', '', [25, 511, 340, bottom]).attributes.bounds,
+    }), clip, grabber],
+  }));
+  const rule = 'readerControl.secondaryLayering';
+  for (const bottom of [715, 685, 555]) {
+    const expanding = audit(bottom, '0.75');
+    assert.deepEqual(expanding.pendingRules, [rule]);
+    assert.equal(expanding.status, 'UNSUPPORTED');
+    assert.equal(expanding.checks.some(check => check.id === rule), false);
+  }
+  const settled = audit(715, '1');
+  assert.deepEqual(settled.pendingRules, []);
+  auditRule(settled, rule, true);
+  const truncated = audit(685, '1');
+  assert.deepEqual(truncated.pendingRules, []);
+  auditRule(truncated, rule, false);
+  assert.equal(truncated.status, 'FAIL');
+});
+
+test('motion modules requiring a fill reject an otherwise valid shell when the fill is missing', () => {
+  const withoutFill = ([shell, , clip, grabber]) => [shell, clip, grabber];
+  for (const module of ['directory', 'appearance', 'settings']) {
+    const valid = auditDumpLayout(layeredControl({ secondary: true, module }));
+    auditRule(valid, 'readerControl.secondaryLayering', true);
+    const missing = auditDumpLayout(layeredControl({ secondary: true, module, alter: withoutFill }));
+    auditRule(missing, 'readerControl.secondaryLayering', false);
+    assert.match(missing.violations.find(v => v.ruleId === 'readerControl.secondaryLayering').actual, /missing its content fill/);
+  }
+  for (const module of ['tts', 'search', 'replace']) {
+    const valid = auditDumpLayout(layeredControl({ secondary: true, module, alter: withoutFill }));
+    auditRule(valid, 'readerControl.secondaryLayering', true);
+    assert.equal(valid.status, 'PASS');
+  }
+  const directAppearance = auditDumpLayout(layeredControl({ direct: true, module: 'appearance' }));
+  auditRule(directAppearance, 'readerControl.secondaryLayering', true);
+  assert.equal(directAppearance.status, 'PASS');
+});
+
+function largeTypeChapterCard({ titleHeight, bookmarkHeight, cardHeight, overlap = 0, inset = 0 }) {
+  const start = 545;
+  const titleBottom = start + titleHeight;
+  const bookmarkBottom = titleBottom + bookmarkHeight;
+  const frame = [25, start, 340, start + cardHeight];
+  const children = [
+    node('Row', 'reader-control-chapter-title-lane', [25, start, 340, titleBottom]),
+    node('Row', 'reader-control-chapter-bookmark-lane', [25, titleBottom - overlap, 340, bookmarkBottom - overlap]),
+    node('Row', 'reader-control-chapter-progress-lane', [25, bookmarkBottom, 340, bookmarkBottom + 36]),
+  ];
+  return withAttributes(node('Column', 'reader-control-chapter-progress-card',
+    [25, start, 340, Math.min(start + cardHeight, 690) - inset], children),
+  { origBounds: node('Column', '', frame).attributes.bounds });
+}
+
+test('1.6x and 2.0x control budgets audit measured chapter lanes through a scroll clip', () => {
+  for (const [scale, titleHeight, bookmarkHeight, cardHeight] of [[1.6, 55, 36, 129], [2.0, 68, 42, 148]]) {
+    const audit = options => auditDumpLayout(layeredControl({ children: [
+      largeTypeChapterCard({ titleHeight, bookmarkHeight, cardHeight, ...options }),
+    ] }), { fontScale: scale });
+    const valid = audit({ inset: 4 });
+    assert.equal(valid.coverage, 'responsive-budgeted');
+    assert.equal(valid.status, 'PASS');
+    auditRule(valid, 'readerControl.homeLayering', true);
+    auditRule(valid, 'readerControl.controlFontBudget', true);
+    for (const regression of [{ titleHeight: 36 }, { bookmarkHeight: 34 - 3 }, { cardHeight: cardHeight + 8 }, { overlap: 5 }]) {
+      const failed = audit(regression);
+      auditRule(failed, 'readerControl.controlFontBudget', false);
+      assert.equal(failed.status, 'FAIL');
+    }
+  }
+});
+
+test('control layering requires real module and chapter card ownership', () => {
+  const detachedModule = (parts) => {
+    const clip = parts.find(part => part.attributes.id.endsWith('content-clip'));
+    const host = clip.children[0];
+    const module = host.children[0];
+    const placeholder = node('Stack', '', [25, 486, 340, 690]);
+    return [...parts.map(part => part === clip ? { ...clip, children: [{ ...host, children: [placeholder] }] } : part), module];
+  };
+  const homeCard = largeTypeChapterCard({ titleHeight: 55, bookmarkHeight: 36, cardHeight: 129 });
+  const detachedHome = auditDumpLayout(layeredControl({ children: [homeCard], alter: detachedModule }), { fontScale: 1.6 });
+  auditRule(detachedHome, 'readerControl.homeLayering', false);
+  assert.equal(detachedHome.checks.some(check => check.id === 'readerControl.controlFontBudget'), false);
+  const detachedDirectory = auditDumpLayout(layeredControl({ secondary: true, alter: detachedModule }));
+  auditRule(detachedDirectory, 'readerControl.secondaryLayering', false);
+  const settings = layeredControl({ secondary: true, module: 'settings' });
+  const unrelatedAppearance = node('Scroll', 'reader-control-module-appearance', [25, 486, 340, 690]);
+  const differentModule = auditDumpLayout({ ...settings, children: [...settings.children, unrelatedAppearance] });
+  auditRule(differentModule, 'readerControl.secondaryLayering', false);
+
+  const detachedFill = withAttributes(node('Stack', 'reader-control-quick-content-surface', [25, 486, 340, 690]),
+    { enabled: 'true', hitTestBehavior: 'HitTestMode.Default', opacity: '1' });
+  const direct = layeredControl({ direct: true, module: 'tts' });
+  for (const window of [settings, direct]) {
+    auditRule(auditDumpLayout(window), 'readerControl.secondaryLayering', true);
+    const withDetachedFill = auditDumpLayout({ ...window, children: [...window.children, detachedFill] });
+    auditRule(withDetachedFill, 'readerControl.secondaryLayering', false);
+  }
+  const detachedShell = node('Stack', 'reader-control-motion-shell', [12, 460, 354, 790]);
+  const withDetachedShell = auditDumpLayout({ ...settings, children: [...settings.children, detachedShell] });
+  auditRule(withDetachedShell, 'readerControl.secondaryLayering', false);
+
+  const detachedCard = auditDumpLayout(layeredControl({ alter: parts => [...parts, homeCard] }), { fontScale: 1.6 });
+  auditRule(detachedCard, 'readerControl.homeLayering', false);
+  assert.equal(detachedCard.checks.some(check => check.id === 'readerControl.controlFontBudget'), false);
+
+  const root = layeredControl();
+  const outsideDock = auditDumpLayout({ ...root, children: [...root.children, homeCard] });
+  auditRule(outsideDock, 'readerControl.homeLayering', false);
+});
+
+test('control card font budget rejects geometrically correct lanes mounted outside the card', () => {
+  const card = largeTypeChapterCard({ titleHeight: 68, bookmarkHeight: 42, cardHeight: 148 });
+  const valid = auditDumpLayout(layeredControl({ children: [card] }), { fontScale: 2 });
+  auditRule(valid, 'readerControl.controlFontBudget', true);
+  const detached = auditDumpLayout(layeredControl({
+    children: [{ ...card, children: [] }, ...card.children],
+  }), { fontScale: 2 });
+  auditRule(detached, 'readerControl.homeLayering', true);
+  auditRule(detached, 'readerControl.controlFontBudget', false);
+  assert.equal(detached.status, 'FAIL');
+});
+
+function sourceCatalogFooter({
+  batch = false, actionHeight = batch ? 44 : 40, footerHeight = batch ? 108 : 60,
+  listHeight, listBounds, overlap = 0, outside = false, flattenRows = false, hideActions = false,
+  changeActions = actions => actions,
+} = {}) {
+  const bottom = 774;
+  const top = bottom - footerHeight;
+  const listBottom = top - 10 + overlap;
+  const listTop = listHeight === undefined ? 265 : listBottom - listHeight;
+  const firstY = top + 10;
+  const secondY = flattenRows ? firstY : firstY + actionHeight + 6;
+  const action = (id, x, y) => node('Button', id, [x, y, x + 70, y + actionHeight]);
+  const actions = batch ? [
+    action('reader-source-batch-all', 28, firstY), action('reader-source-batch-cancel', 250, firstY),
+    action('reader-source-batch-group', 28, secondY), action('reader-source-batch-delete', outside ? 315 : 250, secondY),
+  ] : [
+    action('source-back:1:tools:footer', 28, firstY), action('source-back:1:import:footer', outside ? 315 : 150, firstY),
+  ];
+  return node('Stack', 'root', [0, 0, 365.7, 809.1], [
+    node('Column', '', [16, 140, 349.7, 785], [
+      node('Column', 'reader-source-filter-block', [16, 140, 349.7, listTop]),
+      node('List', 'reader-source-content', listBounds ?? [16, listTop, 349.7, listBottom]),
+      node('Column', 'reader-source-footer', [28, top, 337.7, bottom], hideActions ? [] : changeActions(actions)),
+    ]),
+  ]);
+}
+
+test('source catalog footer protects the list budget and batch actions occupy a separate row', () => {
+  for (const batch of [false, true]) {
+    const id = batch ? 'source.batchFooterGeometry' : 'source.footerGeometry';
+    const valid = auditDumpLayout(sourceCatalogFooter({ batch }));
+    auditRule(valid, id, true);
+    assert.equal(valid.status, 'PASS');
+    for (const regression of [
+      { listHeight: 36 }, { listBounds: [16, 30, 349.7, 170] }, { listBounds: [400, 265, 700, 605] },
+      { overlap: 18 }, { footerHeight: 280 }, { outside: true },
+    ]) {
+      const failed = auditDumpLayout(sourceCatalogFooter({ batch, ...regression }));
+      auditRule(failed, id, false);
+      assert.equal(failed.status, 'FAIL');
+    }
+  }
+  const missing = auditDumpLayout(sourceCatalogFooter({ hideActions: true }));
+  auditRule(missing, 'source.footerGeometry', false);
+  const flat = auditDumpLayout(sourceCatalogFooter({ batch: true, flattenRows: true }));
+  auditRule(flat, 'source.batchFooterGeometry', false);
+});
+
+test('source footer bounds use the bottom of a viewport starting below the status bar', () => {
+  const catalog = sourceCatalogFooter();
+  const audit = bottom => auditDumpLayout(node('Stack', 'root', [0, 39.1, 365.7, bottom], catalog.children));
+  const inBounds = audit(809.1);
+  assert.equal(inBounds.windowHeightVp, 770);
+  auditRule(inBounds, 'structural.footerDockInBounds', true);
+  auditRule(inBounds, 'source.footerGeometry', true);
+  assert.equal(inBounds.status, 'PASS');
+
+  const outOfBounds = audit(768);
+  auditRule(outOfBounds, 'structural.footerDockInBounds', false);
+  auditRule(outOfBounds, 'source.footerGeometry', false);
+  assert.equal(outOfBounds.status, 'FAIL');
+});
+
+test('a visible download row near an inset viewport bottom still has its cover measured', () => {
+  const downloads = node('Stack', 'root', [0, 39.1, 365.7, 809.1], [
+    node('Row', 'reader-download:book-title:at-bottom', [16, 688, 349.7, 784], [
+      node('Stack', '', [16, 699, 64, 765]),
+    ]),
+  ]);
+  const result = auditDumpLayout(downloads);
+  auditRule(result, 'downloads.bookCover', true);
+  assert.match(result.checks.find(check => check.id === 'downloads.bookCover').actual, /48×66vp/);
+});
+
+test('batch budgets require working selection and task lanes even when footer actions scroll horizontally', () => {
+  const audit = changeActions => auditDumpLayout(sourceCatalogFooter({ batch: true, changeActions }));
+  const groupPane = audit(([all, cancel, group]) => [
+    withAttributes(all, {
+      origBounds: all.attributes.bounds,
+      bounds: node('Button', '', [28, 676, 38, 720]).attributes.bounds,
+    }),
+    cancel,
+    withAttributes(group, { id: 'reader-source-group-add-selected' }),
+  ]);
+  auditRule(groupPane, 'source.batchFooterGeometry', true);
+  assert.equal(groupPane.status, 'PASS');
+
+  const missingSelection = audit(([, cancel, group, remove]) => [cancel, group, remove]);
+  auditRule(missingSelection, 'source.batchFooterGeometry', false);
+  const missingTask = audit(([all, cancel, , remove]) => [all, cancel, remove]);
+  auditRule(missingTask, 'source.batchFooterGeometry', false);
+  const noBatchControls = audit(([, cancel, , remove]) => [cancel, remove]);
+  auditRule(noBatchControls, 'source.batchFooterGeometry', false);
+});
+
+test('large-type source footer actions keep their scaled line and touch budgets', () => {
+  for (const [scale, normalHeight, bulkHeight] of [[1.6, 51, 55], [2.0, 58, 62]]) {
+    for (const batch of [false, true]) {
+      const id = batch ? 'source.batchFooterGeometry' : 'source.footerGeometry';
+      const options = { batch, footerHeight: batch ? 232 : 128 };
+      const valid = auditDumpLayout(sourceCatalogFooter({ ...options, actionHeight: batch ? bulkHeight : normalHeight }),
+        { fontScale: scale });
+      auditRule(valid, id, true);
+      auditRule(valid, 'source.footerFontBudget', true);
+      assert.equal(valid.status, 'PASS');
+      assert.equal(valid.coverage, 'responsive-budgeted');
+      for (const actionHeight of [batch ? 44 : 40, 100]) {
+        const invalid = auditDumpLayout(sourceCatalogFooter({ ...options, actionHeight }), { fontScale: scale });
+        auditRule(invalid, id, true);
+        auditRule(invalid, 'source.footerFontBudget', false);
+        assert.equal(invalid.status, 'FAIL');
+      }
+    }
+  }
 });

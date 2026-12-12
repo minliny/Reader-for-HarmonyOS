@@ -19,7 +19,7 @@ export class DiscoverGateway {
   }
 
   async loadExploreKinds(sourceId: string, onPartial?: (invalidCount: number) => void, current?: () => boolean): Promise<DiscoverKind[]> {
-    const result = await this.runtimeOwner.request('source.exploreKinds', { sourceId }, { canDispatch: current, canContinue: current });
+    const result = await this.request('source.exploreKinds', { sourceId }, current);
     const raw = result.data['kinds'];
     if (!Array.isArray(raw)) {
       throw new Error('source.exploreKinds returned invalid data');
@@ -55,7 +55,7 @@ export class DiscoverGateway {
     if (!Number.isSafeInteger(page) || page < 1) {
       throw new Error('source.explore page must be a positive safe integer');
     }
-    const result = await this.runtimeOwner.request('source.explore', { sourceId, url, page }, { canDispatch: current, canContinue: current });
+    const result = await this.request('source.explore', { sourceId, url, page }, current);
     const raw = result.data['books'];
     if (!Array.isArray(raw)) {
       throw new Error('source.explore returned invalid data');
@@ -99,6 +99,12 @@ export class DiscoverGateway {
     if (invalidCount > 0 && onPartial === undefined) throw new Error('source.explore returned malformed books');
     onPartial?.(invalidCount);
     return books;
+  }
+
+  private request(method: string, params: JsonObject, current?: () => boolean) {
+    const options = { canDispatch: current, canContinue: current,
+      shouldCancel: current === undefined ? undefined : (): boolean => !current() };
+    return this.runtimeOwner.requestBook(method, params, options, 'foreground');
   }
 
   private string(obj: JsonObject, key: string): string | undefined {

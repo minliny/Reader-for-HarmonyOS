@@ -408,7 +408,7 @@ export struct ArkWebExecutionHost {
     let mainFrame = true;
     try { mainFrame = request.isMainFrame(); } catch (_) { /* Unknown frame keeps the conservative denial. */ }
     let method: string | undefined = undefined;
-    try { method = request.getRequestMethod(); } catch (_) { /* Unknown method keeps conservative redirect pinning. */ }
+    try { method = request.getRequestMethod(); } catch (_) { /* Unknown methods cannot be replayed. */ }
     return requireArkWebExecutionHost().blockNetworkUrl(request.getRequestUrl(), surface, mainFrame, method);
   }
 

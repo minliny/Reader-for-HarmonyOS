@@ -4,7 +4,7 @@ import { setImmediate } from 'node:timers/promises';
 import { test } from 'node:test';
 import { SearchHost } from '../../entry/src/main/ets/features/search/application/SearchHost.ts';
 import type { SearchCore } from '../../entry/src/main/ets/features/search/application/SearchGateway.ts';
-import { groupedSearchResults } from '../../entry/src/main/ets/features/search/presentation/SearchResults.ts';
+import { groupedSearchResults, SearchReturnState } from '../../entry/src/main/ets/features/search/presentation/SearchResults.ts';
 
 const snapshot = JSON.parse(readFileSync(new URL('../contracts/rpc-projections.json', import.meta.url), 'utf8'));
 const [primary, alternate] = snapshot.search.responses;
@@ -298,4 +298,113 @@ test('retry queries only failed or skipped sources when results exist and releas
   await waitFor(() => !guardedHost.observeWriteLease().active);
   assert.equal(guardedHost.presentation().retrying, false);
   guardedHost.close();
+});
+
+test('first local hit publishes immediately, remote hits share a 150 ms trailing window and completion flushes', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const replies = [primary, alternate, snapshot.search.responses[2]];
+  const sources = replies.map(row => ({ ...coreSources[0], sourceId: row.sourceId, sourceVersion: row.sourceVersion }));
+  const pending = replies.map(() => Promise.withResolvers<Reply>());
+  const local = Promise.withResolvers<Reply>();
+  const core = fixtureCore(params => pending[replies.findIndex(row => row.sourceId === params.sourceId)].promise,
+    sources, false, () => local.promise);
+  const published: Array<[number, boolean]> = [];
+  const host = new SearchHost(() => core, () => true, () => {
+    const view = host.presentation();
+    if (view.results.length) published.push([view.results.length, view.running]);
+  });
+  host.open();
+  host.search('Fixture novel');
+  await waitFor(() => host.presentation().total === 3);
+  local.resolve({ books: [{ sourceId: 'local', bookId: 'local-id', title: 'Fixture novel' }] });
+  await waitFor(() => host.presentation().results.length === 1);
+  assert.deepEqual(published, [[1, true]]);
+  pending[0].resolve(primary);
+  await waitFor(() => host.presentation().results.length === 2);
+  t.mock.timers.tick(100);
+  pending[1].resolve(alternate);
+  await waitFor(() => host.presentation().results.length === 3);
+  t.mock.timers.tick(49);
+  assert.deepEqual(published, [[1, true]]);
+  t.mock.timers.tick(1);
+  assert.deepEqual(published, [[1, true], [3, true]]);
+  pending[2].resolve(replies[2]);
+  await waitFor(() => !host.presentation().running);
+  assert.deepEqual(published, [[1, true], [3, true], [4, false]]);
+  t.mock.timers.tick(150);
+  assert.equal(published.length, 3);
+  host.close();
+});
+
+for (const action of ['stop', 'close', 'replace'] as const) {
+  test(`first remote hit bypasses progress and ${action} retires the pending trailing publication`, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const first = Promise.withResolvers<Reply>(), second = Promise.withResolvers<Reply>();
+    const local = Promise.withResolvers<Reply>(), replacement = Promise.withResolvers<Reply>();
+    const core = fixtureCore(params => params.keyword === 'replacement' ? replacement.promise :
+      params.sourceId === primary.sourceId ? first.promise : second.promise, coreSources, false, () => local.promise);
+    const publications: number[] = [];
+    const host = new SearchHost(() => core, () => true, () => { publications.push(host.presentation().results.length); });
+    host.open();
+    host.search('Fixture novel');
+    await waitFor(() => host.presentation().total === 2);
+    publications.length = 0;
+    t.mock.timers.tick(50);
+    first.resolve(primary);
+    await waitFor(() => host.presentation().results.length === 1);
+    second.resolve(alternate);
+    await waitFor(() => host.presentation().results.length === 2);
+    t.mock.timers.tick(100);
+    assert.deepEqual(publications, [1]);
+    if (action === 'replace') host.search('replacement');
+    else if (action === 'stop') host.stop();
+    else host.close();
+    assert.deepEqual(publications, action === 'stop' ? [1, 2] : action === 'replace' ? [1, 0] : [1]);
+    const count = publications.length;
+    local.resolve({ books: [] });
+    await setImmediate();
+    t.mock.timers.tick(50);
+    assert.equal(publications.length, count);
+    host.close();
+    replacement.resolve(primary);
+    await setImmediate();
+    t.mock.timers.tick(150);
+    assert.equal(publications.length, count);
+  });
+}
+
+test('late exact title and author outrank retained results without disturbing their relative order', async () => {
+  const core = fixtureCore(() => ({ ...primary, books: [
+    { ...primary.books[0], bookId: 'partial', title: 'Other Fixture novel' },
+    { ...primary.books[0], bookId: 'prefix', title: 'Fixture novel part II' },
+    { ...primary.books[0], bookId: 'author', title: 'Other title', author: '作者：Fixture novel' },
+    { ...primary.books[0], bookId: 'title', title: 'Fixture novel' },
+    { ...primary.books[0], bookId: 'later', title: 'Fixture novel part III' },
+  ] }), coreSources.slice(0, 1));
+  const host = new SearchHost(() => core, () => true, () => {});
+  host.open();
+  const query = '  FIXTURE novel ';
+  host.search(query);
+  await waitFor(() => !host.presentation().running);
+  const books = host.presentation().results;
+  const prior = groupedSearchResults(books.slice(0, 2), [], query).reverse().map(row => row.key);
+  const withAuthor = groupedSearchResults(books.slice(0, 3), [], query, prior);
+  assert.deepEqual(withAuthor.map(row => row.book.bookId), ['author', 'partial', 'prefix']);
+  const withTitle = groupedSearchResults(books, [], query, withAuthor.map(row => row.key));
+  assert.deepEqual(withTitle.map(row => row.book.bookId), ['title', 'author', 'partial', 'prefix', 'later']);
+  host.close();
+});
+
+test('search return follows the visible work across late exact hits and keeps the top at zero', () => {
+  const view = new SearchReturnState();
+  view.updateShownKeys(['a', 'b', 'c']);
+  view.anchorIndex = 1;
+  view.updateShownKeys(['author', 'a', 'b', 'c']);
+  assert.equal(view.anchorIndex, 2);
+  view.updateShownKeys(['title', 'author', 'a', 'b', 'c']);
+  assert.equal(view.anchorIndex, 3);
+  view.updateShownKeys(['other']);
+  assert.equal(view.anchorIndex, 0);
+  view.updateShownKeys(['exact', 'other']);
+  assert.equal(view.anchorIndex, 0);
 });

@@ -11,6 +11,7 @@ export const READER_LAYOUT_READING_PAPER: string = 'readerLayoutReadingPaper';
 export const READER_LAYOUT_ROTATION_ENVELOPE: string = 'readerLayoutRotationEnvelope';
 export const READER_LAYOUT_CLOSE_CONTROL: string = 'readerLayoutCloseControl';
 export const READER_LAYOUT_FOOTER: string = 'readerLayoutFooter';
+export const READER_LAYOUT_DECORATIVE_TABS: string = 'readerLayoutDecorativeTabs';
 let nextModalId: number = 0;
 let ownedModals: Map<number, LayoutInvariantTag> | undefined;
 let overlayRoots: ReaderLayoutOverlayRoots | undefined;

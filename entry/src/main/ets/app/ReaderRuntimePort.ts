@@ -9,7 +9,7 @@ export interface ReaderRuntimeRequestPort {
     options?: RequestOptions,
     priority?: 'foreground' | 'background',
   ): Promise<ReaderCoreResultEvent>;
-  readPreparedEntry(params: JsonObject): JsonObject;
+  readPreparedEntryAsync(params: JsonObject): Promise<JsonObject>;
   supportsCoreCapability(capability: string): boolean;
 }
 

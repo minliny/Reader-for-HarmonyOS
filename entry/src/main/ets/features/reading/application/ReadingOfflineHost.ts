@@ -1,9 +1,9 @@
-import type { CacheClearOperationIntentStore, ReadingOperationPendingError } from './ReadingOperationIntents';
+import type { CacheClearOperationIntentStore, ReadingOperationPendingError } from './ReadingLegacyOperationDrain';
 import type { RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
 import { readingDownloadsOf } from '../../../common/reading/ReadingFlowTypes';
 import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
-import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
+import { registerLibraryActivationCacheReset } from '../../../common/ReaderLibraryActivationRegistry';
 import { projectPersistedReceipt, type PersistedReceiptProjection } from '../../../app/ReaderPersistedReceiptProjection';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import { ReadingOfflineGateway, type ReadingOfflineBookProgress } from './ReadingOfflineGateway';
@@ -33,7 +33,6 @@ export interface ReadingOfflineOperation {
   canDiscardOriginal?: boolean;
   recoveryAction?: 'reconcile' | 'continue';
   /** A foreign fixed intent is a capacity fact, not this book's write ACK. */
-  blockingClear?: { scope: 'cache' | 'book'; active: boolean };
   progress?: ReadingOfflineBookProgress;
   projection: PersistedReceiptProjection<LocalReadingTocEntry[]>;
 }
@@ -77,10 +76,7 @@ export class ReadingOfflineHost {
     try { current = ownsRuntime(); } catch (_error) { return undefined; }
     if (!current) return undefined;
     let host = ReadingOfflineHost.retainedHosts.get(runtime);
-    if (host !== undefined) {
-      if (intents !== undefined) host.dependencies.gateway.installClearAuthority(intents);
-      return host;
-    }
+    if (host !== undefined) return host;
     host = new ReadingOfflineHost({ gateway: new ReadingOfflineGateway(runtime, intents),
       mangaActions: new MangaDownloadActionsGateway(runtime), ownsRuntime, deliveryFailed,
       coordinator: readingDownloadsOf(runtime).getDownloadCoordinator(), activationScope: runtime });
@@ -103,6 +99,7 @@ export class ReadingOfflineHost {
   constructor(dependencies: ReadingOfflineDependencies) {
     this.dependencies = dependencies;
     registerLibraryActivationCacheReset((): void => {
+      this.dependencies.gateway.retireLiveClears?.();
       this.active = false;
       const pendingRead = this.pendingRead;
       this.pendingRead = undefined;
@@ -112,7 +109,7 @@ export class ReadingOfflineHost {
       this.generation += 1;
       this.readGeneration += 1;
       pendingRead?.resolve();
-    }, dependencies.activationScope);
+    }, dependencies.activationScope ?? this);
   }
   busy(): boolean { return this.active || this.mangaActionActive; }
   snapshot(): ReadingOfflineOperation | undefined { return this.operation; }
@@ -162,8 +159,7 @@ export class ReadingOfflineHost {
     const current = (): boolean => { try { return this.dependencies.ownsRuntime() && (isCurrent?.() ?? true); } catch (_) { return false; } };
     if (!current()) throw new Error('retired source cleanup Runtime is no longer current');
     if (identity.sourceId.trim() === '' || identity.bookId.trim() === '') throw new Error('retired source cleanup requires exact book identity');
-    if (this.active || (this.operation?.action === 'clear' && this.operation.projection.receipt.confirmation === 'unknown'))
-      throw new Error('an earlier offline operation still requires reconciliation');
+    if (this.active) throw new Error('offline operation is running');
     this.active = true; ++this.readGeneration; const generation = ++this.generation;
     const evidence = new ReaderWriteEvidence();
     this.operation = { action: 'clear', sourceId: identity.sourceId, bookId: identity.bookId, generation,
@@ -239,8 +235,8 @@ export class ReadingOfflineHost {
     return undefined;
   }
 
-  /** Exact receipt reads may settle metadata; availability reads never dispatch
-   * cache.clear, prefetch or image cleanup or infer confirmation from counts. */
+  /** Finish previously requested image work only after exact Core confirmation.
+   * Reading current availability never issues a new cache mutation. */
   async load(binding: ReadingOfflineBinding): Promise<void> {
     if (!this.admitted(binding)) return;
     if (this.active) {
@@ -306,7 +302,7 @@ export class ReadingOfflineHost {
     this.setRecoveryAction(generation, 'continue', binding);
     this.active = true;
     try {
-      const pending = await this.dependencies.gateway.pendingClearOperation();
+      const pending = await this.dependencies.gateway.pendingClearOperation(binding.session.identity);
       if (pending === undefined || !await this.dependencies.gateway.discardBlockedClearOperation(pending)) {
         return false;
       }
@@ -335,39 +331,20 @@ export class ReadingOfflineHost {
     const context = { sourceId: binding.session.identity.sourceId, bookId: binding.session.identity.bookId };
     const current = (): boolean => this.admitted(binding);
     try {
-      const pending = await this.dependencies.gateway.pendingClearOperation();
-      if (pending === undefined) {
-        if (this.operation?.blockingClear?.active) {
-          this.operation.blockingClear.active = false;
-          this.publish(binding);
-        }
-        return;
-      }
-      if (pending.params['scope'] !== 'book' || pending.context.sourceId !== context.sourceId || pending.context.bookId !== context.bookId) {
-        const message = pending.params['scope'] === 'cache' ?
-          '原全局文字缓存清理尚未确认，请返回设置核对；暂不能开始新的本书离线操作，已有正文仍可使用' :
-          '另一书籍的原缓存清理尚未确认，请返回原内容核对；已有正文仍可使用';
-        const generation = this.operation?.blockingClear?.active === true &&
-          this.operation.sourceId === pending.context.sourceId && this.operation.bookId === pending.context.bookId ?
-          this.operation.generation : ++this.generation;
-        this.operation = { action: 'clear', sourceId: pending.context.sourceId, bookId: pending.context.bookId,
-          generation, materialization: 'idle', canContinueOriginal: false,
-          blockingClear: { scope: pending.params['scope'] === 'cache' ? 'cache' : 'book', active: true },
-          projection: projectPersistedReceipt({ confirmation: 'unknown', readback: 'idle', generation,
-            message, blockedReason: message, canRetry: false }) };
-        this.publish(binding);
-        this.deliver(binding, (): void => binding.failed?.(new Error(message))); return;
-      }
+      const pending = await this.dependencies.gateway.pendingClearOperation(binding.session.identity);
+      if (pending === undefined || (pending.params['scope'] !== 'book' && pending.params['scope'] !== 'chapter') ||
+        pending.context.sourceId !== context.sourceId || pending.context.bookId !== context.bookId) return;
       const generation = previous?.generation ?? ++this.generation;
       try {
-        const recovered = await this.dependencies.gateway.reconcileClearOperation(context, current, undefined, continueOriginal);
+        const recovered = await this.dependencies.gateway.reconcileClearOperation(context, current, undefined, continueOriginal, binding.session.contentKind === 'manga');
         if (recovered === undefined) return;
-        // Core-only read recovery does not claim the physical image step ran.
-        this.operation = { action: 'clear', ...context, generation, materialization: previous?.materialization ?? 'idle',
-          materializationFailure: previous?.materializationFailure, canContinueOriginal: false,
+        const imagesCompleted = recovered.imagesCompleted === true;
+        this.operation = { action: 'clear', ...context, generation,
+          materialization: imagesCompleted ? 'succeeded' : previous?.materialization ?? 'idle',
+          materializationFailure: imagesCompleted ? undefined : previous?.materializationFailure, canContinueOriginal: recovered.needsImageConfirmation === true,
           recoveryAction: previous?.recoveryAction,
           projection: projectPersistedReceipt({ confirmation: 'confirmed', readback: 'idle', generation, canRetry: true,
-            message: previous?.materializationFailure ?? '原清理已核实；图片缓存整理保留原执行状态' }) };
+            message: imagesCompleted ? '原清理已完成' : '原清理已核实，请确认是否清理当前图片缓存' }) };
         this.publish(binding);
       } catch (error) {
         const issue = error as ReadingOperationPendingError;
@@ -396,19 +373,10 @@ export class ReadingOfflineHost {
 
   private async write(action: 'clear' | 'chapter', binding: ReadingOfflineBinding, chapterIndex?: number): Promise<void> {
     if (this.active || this.mangaActionActive || !this.admitted(binding)) return;
-    // An unknown clear could still delete a later new download. A list/status
-    // read is not a transaction receipt and cannot silently lift this barrier.
-    if (this.operation?.action === 'clear' && this.operation.projection.receipt.confirmation === 'unknown' &&
-      this.operation.blockingClear?.active !== false) {
-      this.deliver(binding, (): void => binding.failed?.(new Error('离线清除结果未确认，请重新载入核对，不要重复操作'))); return;
-    }
-    if (action !== 'clear') {
-      try {
-        if (await this.dependencies.gateway.pendingClearOperation() !== undefined) {
-          this.deliver(binding, (): void => binding.failed?.(new Error('原缓存清理仍需核对，不能开始新的下载'))); return;
-        }
-      } catch (error) { this.deliver(binding, (): void => binding.failed?.(error as Error)); return; }
-      if (this.active || !this.admitted(binding)) return;
+    if (this.operation?.action === 'clear' && this.matches(this.operation, binding) &&
+      this.operation.projection.receipt.confirmation === 'unknown') {
+      this.deliver(binding, (): void => binding.failed?.(new Error('本书缓存清理仍需核对')));
+      return;
     }
     this.active = true;
     ++this.readGeneration;

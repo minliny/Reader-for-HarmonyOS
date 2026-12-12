@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { downloadChapterUrl, importDownloadSource, installDownloadCatalog } from '../helpers/download-book-fixture.ts';
+import { downloadChapterUrl, installDownloadCatalog } from '../helpers/download-book-fixture.ts';
 import { createDownloadRuntimePortFixture } from '../helpers/download-runtime-ports-fixture.ts';
 import { createRealCoreCliRuntime } from '../helpers/real-core-cli-runtime.ts';
 import {
@@ -79,14 +79,19 @@ async function makeRealRuntimeBridge(t: TestContext, options: {
   });
   closeCore = () => cli.close();
   const { sourceId, bookId } = shelfBook;
-  await importDownloadSource(cli, sourceId);
+  const baseUrl = `https://example.test/${sourceId}`;
+  await cli.request('source.import', { sourceId, baseUrl, bookSource: {
+    bookSourceName: 'Restore race source', bookSourceUrl: baseUrl, bookSourceType: 0,
+    ruleToc: { chapterList: 'ol li', chapterName: 'a@text', chapterUrl: 'a@href' },
+    ruleContent: { content: 'article@html' },
+  } });
   await installDownloadCatalog(cli, shelfBook, 4);
   // Seed the body before the race is armed. The cached Core body lets the
   // prefetch issue a real materialization lease without a Host callback.
   const chapterUrl = downloadChapterUrl(bookId, 3);
   await cli.request('chapter.content', {
     sourceId, bookId, chapterIndex: 3, chapterUrl, chapterTitle: 'Chapter 3',
-    chapterResponse: '<article>A complete, readable chapter body for the restore race.</article>',
+    chapterResponse: '<article>A complete, readable chapter body for the restore race.<img src="https://example.test/restore.png"></article>',
   });
   const operationId = '12345678-1234-4234-8123-123456789abc/1';
   await cli.request('cache.book.prefetch', {
@@ -100,14 +105,23 @@ async function makeRealRuntimeBridge(t: TestContext, options: {
   rpcCalls.length = 0;
   raceArmed = true;
 
-  const bridge = makeBridge(cli);
+  const bridge = makeBridge(cli, {
+    imageResources: {
+      prefetchReadingImage: async () => {},
+      markOfflineImageChapterComplete: async () => {},
+      isOfflineImageChapterComplete: async () => true,
+    },
+  });
   closeBridge = () => bridge.closeCoordinator();
   return { bridge, rpcCalls, getPhase };
 }
 
-function makeBridge(runtimePort: { request: (...args: never[]) => Promise<unknown> }) {
+function makeBridge(
+  runtimePort: { request: (...args: never[]) => Promise<unknown> },
+  overrides?: Parameters<typeof createDownloadRuntimePortFixture>[1],
+) {
   return new ReaderRuntimeDownloadsBridge({
-    runtime: createDownloadRuntimePortFixture(runtimePort) as never,
+    runtime: createDownloadRuntimePortFixture(runtimePort, overrides) as never,
     shelf: async () => [shelfBook as never],
     storage: () => ({}) as never,
     isCurrentReady: () => true,
@@ -187,14 +201,22 @@ test('R34: readDownloadStorageBindings fails closed with DownloadReceiptPending 
 
 test('M11: closeCoordinator unregisters activation cache reset callback on retired downloads bridge', async () => {
   const runtime = { async request(): Promise<never> { throw new Error('unexpected Core RPC'); } };
-  const closed = makeBridge(runtime);
-  const live = makeBridge(runtime);
+  const scope = createDownloadRuntimePortFixture(runtime);
+  const create = () => new ReaderRuntimeDownloadsBridge({
+    runtime: scope as never,
+    shelf: async () => [],
+    storage: () => ({}) as never,
+    isCurrentReady: () => true,
+    request: runtime.request,
+  });
+  const closed = create();
+  const live = create();
   closed.setDownloadReadingProtection('src-1', 'book-1', 3);
   live.setDownloadReadingProtection('src-1', 'book-1', 3);
   const liveValidity = live.captureDownloadStorageValidity();
 
   await closed.closeCoordinator();
-  flushRegisteredLibraryCaches();
+  flushRegisteredLibraryCaches(undefined, scope);
 
   // Closed bridge did not advance or clear its protection on cache reset, while live bridge did.
   assert.equal(closed.protectsDownloadStorageChapter({ sourceId: 'src-1', bookId: 'book-1', chapterIndex: 3 } as never), true);

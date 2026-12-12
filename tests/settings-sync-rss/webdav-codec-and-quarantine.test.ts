@@ -5,6 +5,7 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
+import { httpResponseFailureSummary } from '../../entry/src/main/ets/common/ErrorMessage.ts';
 import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
 import {
   STRICT_HILOG_STUB,
@@ -141,6 +142,53 @@ test('syncFailureMessage maps WebDAV config backup failures to WEBDAV_INVALID_BA
   );
 });
 
+test('WebDAV and bookshelf recovery logs keep the quarantine reason public and the raw parser detail private', async (t) => {
+  const filesDir = await withTempDir(t, 'webdav-log-privacy-');
+  const store = new WebDavConfiguration();
+  const viewModes = new BookshelfViewModePreferences();
+  const context = { filesDir } as never;
+  store.attachContext(context);
+  viewModes.attachContext(context);
+  const secret = 'private-fragment';
+  const start = warnings.length;
+
+  prefData(filesDir).set('webdavRestoreJournal', secret);
+  await assert.rejects(() => store.loadRestoreJournal(), WebDavRestoreAnchorCorruptError);
+  prefData(filesDir).set('webdavRestoreJournal', secret);
+  await assert.rejects(() => viewModes.save('list'), WebDavRestoreAnchorCorruptError);
+
+  const emitted = warnings.slice(start);
+  const anchorWarnings = emitted.filter((line) => line.startsWith('WebDavRestoreAnchor quarantined corrupt'));
+  assert.equal(anchorWarnings.length, 2);
+  for (const line of anchorWarnings) {
+    assert.match(line, /^WebDavRestoreAnchor quarantined corrupt %\{public\}s: %\{private\}s:webdavRestoreJournal\|/);
+    assert.ok(line.includes(secret));
+  }
+  const recoveryWarnings = emitted.filter((line) => line.startsWith('WEBDAV_CONFIG_LOAD_FAIL'));
+  assert.equal(recoveryWarnings.length, 2);
+  for (const line of recoveryWarnings) {
+    assert.match(line, /^WEBDAV_CONFIG_LOAD_FAIL reason=%\{public\}s detail=%\{private\}s:corrupt_journal_webdavRestoreJournal\|/);
+    assert.ok(line.includes(secret));
+  }
+});
+
+test('public source response evidence includes the stage and status without network or book data', () => {
+  const error = {
+    message: 'Private book text',
+    details: {
+      category: 'SOURCE_HTTP_FAILED',
+      outerStage: 'chapter.content',
+      cause: {
+        phase: 'response',
+        httpStatus: 403,
+        requestHost: 'private-source.example',
+        finalUrl: 'https://private-source.example/book?token=private-token',
+      },
+    },
+  };
+  assert.equal(httpResponseFailureSummary(error), 'stage=chapter.content status=403');
+});
+
 test('WebDavConfiguration quarantines corrupt restore/backup journals while keeping valid pending journals', async (t) => {
   const store = WebDavConfiguration.instance;
   const viewModeStore = BookshelfViewModePreferences.instance;
@@ -189,7 +237,7 @@ test('WebDavConfiguration quarantines corrupt restore/backup journals while keep
   // saveRestoreJournal writes only Preferences webdavRestoreJournal; clearRestoreJournal clears it.
   const atomicRestore = { operationId: 'restore-op-2', checksum: 'b'.repeat(64) };
   await store.saveRestoreJournal(atomicRestore);
-  assert.equal(prefData(filesDir).get('webdavRestoreJournal'), JSON.stringify({ version: 1, operationId: atomicRestore.operationId, checksum: atomicRestore.checksum }));
+  assert.equal(prefData(filesDir).get('webdavRestoreJournal'), JSON.stringify(atomicRestore));
   assert.equal(existsSync(anchorPath), false);
   assert.deepEqual(await store.loadRestoreJournal(), atomicRestore);
   await store.clearRestoreJournal('restore-op-2');
@@ -403,11 +451,13 @@ test('save/clear backup and restore journals quarantine corrupt JSON and surface
 
   prefData(filesDir).set('webdavBackupJournal', '{bad-json');
   const opId = 'webdav-' + '1'.repeat(32);
-  await assert.rejects(() => store.saveBackupJournal({ version: 1, operationId: opId, phase: 'prepared' }),
+  await assert.rejects(() => store.saveBackupJournal({ operationId: opId, checksum: 'e'.repeat(64) }),
     (err: unknown) => err instanceof WebDavJournalCorruptError);
   assert.equal(prefData(filesDir).has('webdavBackupJournal'), false);
-  await store.saveBackupJournal({ version: 1, operationId: opId, phase: 'prepared' });
-  assert.match(String(prefData(filesDir).get('webdavBackupJournal')), new RegExp(opId));
+  const publication = { operationId: opId, checksum: 'e'.repeat(64) };
+  await store.saveBackupJournal(publication);
+  assert.deepEqual(JSON.parse(String(prefData(filesDir).get('webdavBackupJournal'))), publication);
+  assert.deepEqual(await store.loadBackupJournal(), publication);
 });
 
 test('validateStoredWebDavConfig enforces 1024-byte UTF-8 backupPassword limit', () => {

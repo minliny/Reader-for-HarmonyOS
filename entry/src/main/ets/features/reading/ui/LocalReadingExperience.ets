@@ -1,3 +1,4 @@
+import type { ChapterPayDecision } from '../../../common/reading/ChapterPayActionPolicy';
 import { settings } from '@kit.BasicServicesKit';
 import { inputMethod } from '@kit.IMEKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -21,7 +22,7 @@ import { readerMotionNowMs } from '../../../ui/foundation/ReaderMotionClock';
 import { readerThemeDefinition } from '../../../ui/foundation/ReaderThemeRegistry';
 import { defaultNavigationPreferences, readerCustomSurfacePaint } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { ReaderControlReplaceGateway } from '../application/ReaderControlReplaceGateway';
-import type { ReaderAppearanceFontSlot } from '../application/ReaderAppearanceState';
+import { resolveMeasuredReaderAppearanceSnapshot, type ReaderAppearanceFontSlot } from '../application/ReaderAppearanceState';
 import { ReaderControlReplaceGatewayError } from '../application/ReaderReplaceContracts';
 import { ReaderTextSelectionActivity } from '../application/ReaderKeyboardShortcuts';
 import {
@@ -182,8 +183,9 @@ function buildReaderTurnPage(render: ReadingRenderState, identity: string, revis
   const last = page.fragments.length > 0 ? page.fragments[page.fragments.length - 1] : undefined;
   const gap = readerPageBottomJustifyGap(render.chrome.readerSettingsSnapshot.alignPageBottom, page.fragments.length,
     page.contentHeight, page.bodyCapacity, last?.layoutHeight ?? 0, (last?.imageHeight ?? 0) > 0);
-  return new ReaderPageTurnRenderPage(identity, `${identity}:${revision}`, revision, chapter.chapterTitle,
-    showTitle, page.fragments, gap, chrome, page.measuredAppearance ?? render.chrome.appearanceSnapshot,
+  const appearance = resolveMeasuredReaderAppearanceSnapshot(page.measuredAppearance, render.chrome.appearanceSnapshot);
+  return new ReaderPageTurnRenderPage(identity, `${identity}:${revision}:${appearance.activeTheme}`, revision, chapter.chapterTitle,
+    showTitle, page.fragments, gap, chrome, appearance,
     bookmark, undefined, chapterIndex);
 }
 
@@ -237,6 +239,7 @@ export struct ReadingExperience {
   onExitCancelled: () => void = (): void => {};
   onReadingReady: (chapterIndex: number) => void = (_chapterIndex: number): void => {};
   onReadingCommitted: (commit: ReadingCommit) => void = (_commit: ReadingCommit): void => {};
+  confirmChapterPay: ChapterPayDecision = async (): Promise<boolean> => false;
   onReadingFailure: (sourceId: string, bookId: string, message: string, kind: RemoteReadingFailureKind) => void =
     (): void => {};
   onChapterCommitted: (chapterIndex: number, chapterTitle: string) => void =
@@ -389,6 +392,7 @@ export struct ReadingExperience {
     onDownloadChapter: (ch) => this.onDownloadChapter(ch),
     onReadingReady: (ch) => this.onReadingReady(ch),
     onReadingCommitted: (commit) => this.onReadingCommitted(commit),
+    confirmChapterPay: (title, kind, current) => this.confirmChapterPay(title, kind, current),
     onReadingFailure: (src, bk, msg, kind) => this.onReadingFailure(src, bk, msg, kind),
     hasPrefetchListener: (): boolean => this.onReadingPrefetchActivity !== undefined,
     publishPrefetchActivity: (activity) => this.onReadingPrefetchActivity?.(activity),
@@ -424,7 +428,7 @@ export struct ReadingExperience {
       this.chromeState.brightnessRevision += 1;
     },
     reportFailure: (operation: string, error: Error): void => {
-      hilog.warn(0x5244, 'Reader', 'Brightness %{public}s warning: %{public}s', operation, errorMessageOf(error));
+      hilog.warn(0x5244, 'Reader', 'Brightness %{public}s warning: %{private}s', operation, errorMessageOf(error));
     },
   });
 
@@ -628,7 +632,7 @@ export struct ReadingExperience {
     },
     loadSelection: (request: ReaderDeferredChapterSelection, lifecycle: number, selection: number): void =>
       this.chapterSession.openDirectorySelection(request, lifecycle, selection),
-    closeControl: (): void => this.playbackAndControl.hideControl(),
+    closeControl: (): void => this.playbackAndControl.hideControlAfterChapterCommit(),
     reopenRefreshed: (
       _ticket: ReaderControlSelectionTicket,
       stored: ReaderControlSelectionStoredProgress,
@@ -730,6 +734,10 @@ export struct ReadingExperience {
       this.sessionState.autoPageStatus = state.status;
       this.sessionState.autoPageRemainingSeconds = state.remainingSeconds ?? 0;
       this.sessionState.autoPageRevision = nextRevision;
+      this.chapterSession.retireStalePlaybackChapter();
+      if (this.pagination.retireStalePlaybackMeasurement() && state.status === 'paused') {
+        this.autoPage.retryTurn(state.generation);
+      }
       this.playbackAndControl.observePrefetchActivity();
     },
   });
@@ -774,7 +782,10 @@ export struct ReadingExperience {
       onProgressConfirmed: (stored): void => this.chapterSession.recordCommittedProgress(stored),
       onChapterCommitted: (chapter, title): void => this.chapterSession.afterPageCommitted(chapter, title),
       requestCatalog: (): void => this.chapterSession.scheduleCatalog(),
-      openNextChapter: (chapter): void => this.chapterSession.openChapterByIndex(chapter, 0, 'next'),
+      openNextChapter: (chapter, origin, autoGeneration): void => this.chapterSession.openChapterByIndex(chapter, 0,
+        origin === 'autoTimer' ? 'autoTimer' : 'next', autoGeneration),
+      retireChapterPlayback: (origin): void => this.playbackAndControl.retireNavigationPlayback(
+        origin === 'autoTimer' ? 'automaticPage' : origin === 'ttsFollow' ? 'speech' : undefined),
       requestExit: (): void => this.chapterSession.requestExit(),
       applyRequestedChapter: (): void => this.chapterSession.onRequestedChapterChanged(),
       applyDeferredChapterSelection: (selection): void => this.chapterSession.applyDeferredChapterSelection(selection),
@@ -790,7 +801,7 @@ export struct ReadingExperience {
         this.pagination.prepareAdjacentTarget(target, direction, preparation, selection, lifecycle, ready, error),
       measurePreviousChapter: (chapter, origin, offset, prepareOnly, context): void =>
         this.pagination.discoverPreviousChapterLastPage(chapter, origin, offset, prepareOnly, context),
-      measurePageAt: (chapter, scalar): void => this.pagination.measureNextSlice(chapter, scalar),
+      measurePageAt: (chapter, scalar, playbackCurrent): void => this.pagination.measureNextSlice(chapter, scalar, playbackCurrent),
       observeChapterTransition: (source, chapter, origin): void =>
         this.pageChromeAndContinuous.observeChapterTransition(source, chapter, origin),
       flushDeferredImages: (): void => this.pagination.flushDeferredReadingImagePixels(),
@@ -815,7 +826,8 @@ export struct ReadingExperience {
     },
     onReversePrepared: (page, context, key, origin, offset, generation, selection, lifecycle): void =>
       this.pageTurn.completeReversePreparedTurn(page, context, key, origin, offset, generation, selection, lifecycle),
-    onReverseCommitted: (): void => {
+    onReverseCommitted: (chapterChanged): void => {
+      if (chapterChanged) this.playbackAndControl.retireNavigationPlayback();
       if (this.renderState.noAnimationPageTurn(this.reduceMotion)) {
         this.pageTurn.completeDirectTurn('previous');
       } else {
@@ -844,10 +856,12 @@ export struct ReadingExperience {
     onChapterReady: (): void => this.viewportAndPrefs.syncVolumeKeyPolicy(),
     restartEntry: (): void => this.restartReadingEntry(),
   }, (): void => this.auxiliarySession.cancelLaunch(), {
-    measureEntry: (chapter, scalar, progress, selection, lifecycle): void =>
-      this.pagination.measureAndPublishFirstPage(chapter, scalar, progress, selection, lifecycle),
+    measureEntry: (chapter, scalar, progress, selection, lifecycle, playbackCurrent): void =>
+      this.pagination.measureAndPublishFirstPage(chapter, scalar, progress, selection, lifecycle, playbackCurrent),
     admitExpandedWindow: (chapter, expanded, ranges, map): boolean =>
       this.pagination.admitExpandedEntryWindow(chapter, expanded, ranges, map),
+    indexVisibleChapterImages: (chapter): void => this.pagination.indexChapterImages(chapter),
+    reprojectRestoredChapter: (scalar): void => this.reprojectVisibleChapter(scalar),
     invalidateChapterTurn: (): void => {
       this.pageTurn.invalidate(false);
       this.pagination.invalidateMeasurements();
@@ -879,6 +893,11 @@ export struct ReadingExperience {
     retireBookmarkGesture: (): void => this.pageTurn.retireBookmark(),
     rollbackUncommittedTurn: (): boolean => this.pageTurn.rollbackUncommittedBookTurnSettlement(),
     retirePointer: (): void => this.pageTurn.retirePointer(),
+    retireNavigationPlayback: (owner): void => this.playbackAndControl.retireNavigationPlayback(owner),
+    retirePlaybackInput: (): void => {
+      this.playbackAndControl.retirePendingStarts();
+      this.playbackAndControl.invalidateSpeechFollow();
+    },
     rebuildContinuous: (keep, scalar): void => this.pageChromeAndContinuous.rebuildContinuousFragments(keep, scalar),
     beginChapterPresentation: (chapter, lifecycle, selection, load): void =>
       this.pageChromeAndContinuous.beginRetainedChapterPresentation(chapter, lifecycle, selection, load),
@@ -949,6 +968,10 @@ export struct ReadingExperience {
       refreshChapter: (): void => this.chapterSession.refreshCurrentChapter(),
       hydrateCatalog: (): Promise<void> | undefined => this.chapterSession.hydrateCatalogIfPending(),
       advanceSpeechChapter: (index, offset): void => this.chapterSession.openChapterByIndex(index, offset, 'tts'),
+      retireStalePlaybackChapter: (): void => {
+        this.chapterSession.retireStalePlaybackChapter();
+        this.pagination.retireStalePlaybackMeasurement();
+      },
       commitSpeechProgress: (chapter, anchor, layout, current, selection): Promise<void> =>
         this.chapterSession.commitTtsProgress(chapter, anchor, layout, current, selection),
       completeEntryWindow: (chapter): Promise<void> => this.chapterSession.completeEntryWindow(chapter),
@@ -961,26 +984,28 @@ export struct ReadingExperience {
     (): void => this.viewportAndPrefs.refreshTtsWindowPolicy());
   private readonly viewportAndPrefs: ReaderViewportAndPrefsController = new ReaderViewportAndPrefsController(this.sessionResources, {
     rememberWindowLayout: (layout): void => this.pagination.measurementCoordinator.rememberWindowLayout(layout),
-    reflowWindow: (windowLayout, applyChrome, beginMeasurement): void => this.pagination.measurementCoordinator.reflowWindow({
+    reflowWindow: (windowLayout, applyChrome, scalar): void => this.pagination.measurementCoordinator.reflowWindow({
       hasTurnInFlight: (): boolean => this.pageTurnState.pageTurnSettlementActive,
       deferForTurn: (): void => this.pageTurn.deferWindowReflow(),
       windowLayout,
-      applyChrome,
+      applyChrome: (): void => {
+        applyChrome();
+        this.pageTurn.refreshBookTurnViewport();
+      },
+      captureRestart: (): (() => void) | undefined => this.captureChapterReprojection(scalar),
       invalidateTurn: (): void => this.pageTurn.invalidate(true, false, false),
       invalidatePagination: (): void => this.pagination.invalidateMeasurements(),
-      hasMaterializedChapter: (): boolean => this.renderState.published.currentChapter !== undefined,
-      isCompleting: (): boolean => this.renderState.published.paginationWork.busy,
-      deferMeasurement: (): void => this.pagination.measurementCoordinator.deferMeasurement(true),
-      beginMeasurement,
     }),
     reprojectChapter: (scalar: number): void => this.reprojectVisibleChapter(scalar),
     deferViewport: (width: number, height: number): void => this.pageTurn.deferViewport(width, height),
     invalidateTurn: (preserveTtsFollow: boolean): void => this.pageTurn.invalidate(true, false, preserveTtsFollow),
     deferAppearance: (snapshot): void => this.pageTurn.deferAppearance(snapshot),
+    refreshPageAppearance: (): void => this.pageTurn.advanceRenderRevision(),
     settleContinuousProgress: (): Promise<void> => this.pageChromeAndContinuous.sampleAndCommitContinuous(),
     deferWindowSettings: (): void => this.pageTurn.deferWindowSettings(true),
     resumeAutomaticPlayback: (): void => this.playbackAndControl.resumeAutomatic(),
     stopTtsOnScreenOff: (): void => this.playbackAndControl.stopTtsForScreenOff(),
+    retireNavigationPlayback: (): void => this.playbackAndControl.retireNavigationPlayback(),
     pauseAutomaticForScreenLock: (): void => this.autoPage.pause('background'),
     observePrefetchActivity: (): void => this.playbackAndControl.observePrefetchActivity(),
     dispatchSmartGesture: (action): void => {
@@ -1280,7 +1305,8 @@ export struct ReadingExperience {
       case 'position':
         if (this.ttsFollow.positioning === target || facts.paginationWork.busy) return;
         this.ttsFollow.positioning = target;
-        this.pagination.measureAndPublishFirstPage(chapter, target.scalar, 0, this.chapterSelectionToken, facts.lifecycleGeneration);
+        this.pagination.measureAndPublishFirstPage(chapter, target.scalar, 0, this.chapterSelectionToken, facts.lifecycleGeneration,
+          (): boolean => this.renderState.isTtsFollowCurrent(target));
         break;
       case 'wait': break;
     }
@@ -1394,14 +1420,27 @@ export struct ReadingExperience {
   }
 
   private reprojectVisibleChapter(scalar: number): void {
-    const chapter = this.renderState.published.currentChapter;
-    if (chapter === undefined) return;
-    if (this.chromeState.readerSettingsSnapshot.navigationMode === 'continuous') {
-      this.pageChromeAndContinuous.rebuildContinuousFragments(false, scalar);
-      this.chapterSession.captureContinuousEntryAnchor(chapter, scalar);
-    }
-    this.pagination.measureAndPublishFirstPage(chapter, scalar, 0, this.route.chapterSelectionToken(),
-      this.renderState.published.lifecycleGeneration);
+    const restart = this.captureChapterReprojection(scalar);
+    if (restart === undefined) return;
+    this.pagination.measurementCoordinator.rememberWindowLayout(this.viewportAndPrefs.windowMetricsLayoutInput());
+    this.pagination.invalidateMeasurements();
+    restart();
+  }
+
+  private captureChapterReprojection(scalar: number): (() => void) | undefined {
+    const pending = this.pagination.captureEntryMeasurementRestart();
+    if (pending !== undefined) return pending;
+    const published = this.renderState.published;
+    const chapter = published.currentChapter;
+    const selection = this.route.chapterSelectionToken();
+    if (chapter === undefined || !published.ready || !published.selectionPublished(selection)) return undefined;
+    return (): void => {
+      if (this.renderState.continuousActive()) {
+        this.pageChromeAndContinuous.rebuildContinuousFragments(false, scalar);
+      } else {
+        this.pagination.measureAndPublishFirstPage(chapter, scalar, 0, selection, published.lifecycleGeneration);
+      }
+    };
   }
 
   private applySettledViewportChanges(work: ReaderDeferredTurnWork): void {
@@ -1431,6 +1470,7 @@ export struct ReadingExperience {
       this.brightnessSession.refresh();
       this.viewportAndPrefs.requestReaderWindowChrome();
       this.playbackAndControl.scheduleTtsFollow();
+      this.pageTurn.mount();
     } else {
       this.pageTurn.cancelAutomaticPageStart();
       this.playbackAndControl.stopReaderTtsAudition();
@@ -1442,6 +1482,7 @@ export struct ReadingExperience {
       this.chapterSession.handoffPendingProgress();
       this.brightnessSession.restore();
       this.pageTurn.backgroundBookmark();
+      this.pageTurn.suspendBookTurnSurface();
     }
     this.viewportAndPrefs.syncForegroundSystemPreferences();
     this.playbackAndControl.observePrefetchActivity();
@@ -1502,7 +1543,7 @@ export struct ReadingExperience {
   }
 
   private onSharedAppearanceChanged(): void {
-    this.viewportAndPrefs.onSharedAppearanceChanged();
+    this.viewportAndPrefs.onSharedAppearanceChanged(this.sharedAppearanceRevision);
   }
 
   private sourceSwitchCompletionChanged(): void {

@@ -51,12 +51,13 @@ test('the measurement entry requests original window context before measuring an
   let previous = false;
   const content: ReadingMeasurementContent = {
     prepare: () => { events.push('prepare'); },
-    hasParagraphs: () => true,
+    presentEmpty: () => assert.fail('chapter has content'),
     hasPreviousPage: () => previous,
     document: () => ({ content: text, map, ranges: [new ParagraphRange('resident', 0, 3, 8, 10)], offset }),
     measurePrevious: () => { events.push('reverse'); },
     expand: direction => { events.push(direction); },
     measureForward: start => { events.push(`paint ${start.offset} ${start.progress}`); },
+    isContinuous: () => false, presentContinuous: () => assert.fail('paged entry must measure'),
   };
   const host: ReadingMeasurementStartHost = {
     isActive: () => true, hasViewport: () => true, isCompleting: () => false,
@@ -71,6 +72,49 @@ test('the measurement entry requests original window context before measuring an
   previous = true;
   measurement.begin(host);
   assert.deepEqual(events, ['prepare', 'before', 'prepare', 'after', 'prepare', 'paint 9 0.45', 'prepare', 'reverse']);
+});
+
+test('continuous entry admits the same scalar without starting native pagination', () => {
+  const measurement = coordinator();
+  const map = new ReadingSurfaceLayoutMap('A😀', { startScalar: 8, endScalar: 10, totalScalars: 20 });
+  const events: string[] = [];
+  const content: ReadingMeasurementContent = {
+    prepare: () => assert.fail('continuous entry owns its own layout'),
+    presentEmpty: () => assert.fail('chapter has content'), hasPreviousPage: () => false,
+    document: () => ({ content: 'A😀', map, ranges: [new ParagraphRange('resident', 0, 3, 8, 10)], offset: 9 }),
+    measurePrevious: () => assert.fail('continuous entry has no previous physical page'),
+    expand: direction => { events.push(direction); },
+    measureForward: () => assert.fail('no native paged measurement in scroll mode'),
+    isContinuous: () => true,
+    presentContinuous: start => { events.push('scroll ' + start.offset); },
+  };
+  measurement.begin({
+    isActive: () => true, hasViewport: () => true, isCompleting: () => false,
+    defer: () => assert.fail('no write in flight'), captureContent: () => content,
+    retry: () => false, fail: assert.fail,
+  });
+  assert.deepEqual(events, ['scroll 9']);
+});
+
+test('paged measurement admits a complete empty body without shaping a synthetic page', () => {
+  const measurement = coordinator();
+  const events: number[] = [];
+  for (const body of ['', ' \n ']) {
+    measurement.begin({
+      isActive: () => true, hasViewport: () => true, isCompleting: () => false,
+      defer: () => assert.fail('nothing in flight'), retry: () => false, fail: assert.fail,
+      captureContent: () => ({
+        prepare: () => {}, hasPreviousPage: () => false, isContinuous: () => false,
+        presentEmpty: end => { events.push(end); },
+        document: () => ({ content: body, map: new ReadingSurfaceLayoutMap(body), ranges: [], offset: 0 }),
+        measurePrevious: () => assert.fail('opens at the chapter head'),
+        expand: () => assert.fail('body is complete'),
+        measureForward: () => assert.fail('empty chapter skips shaping'),
+        presentContinuous: () => assert.fail('paged mode'),
+      }),
+    });
+  }
+  assert.deepEqual(events, [0, 3]);
 });
 
 test('live Unicode and title facts gate native batch consumption in order', () => {
@@ -132,8 +176,8 @@ test('window reflow defers frozen turns and invalidates a changed layout before 
   measurement.rememberWindowLayout({ layout: measuredWindow, extendIntoCutout: false, hideNavigationBar: false });
   const events: string[] = [];
   let turning = true;
-  let completing = true;
-  const layout = { ...measuredWindow, contentTop: 24 };
+  let pendingFirstChapter = 'chapter 0 @ 87';
+  const layout = { ...measuredWindow, viewportWidth: 959, viewportHeight: 762, contentTop: 24 };
   let hideNavigationBar = false;
   const host: ReadingWindowReflowHost = {
     hasTurnInFlight: () => turning,
@@ -143,23 +187,54 @@ test('window reflow defers frozen turns and invalidates a changed layout before 
       return { layout, extendIntoCutout: false, hideNavigationBar };
     },
     invalidateTurn: () => { events.push('invalidate turn'); },
-    invalidatePagination: () => { events.push('invalidate pages'); },
+    captureRestart: () => {
+      const anchor = pendingFirstChapter;
+      return () => { events.push('measure ' + anchor); };
+    },
+    invalidatePagination: () => { events.push('cancel old pages'); pendingFirstChapter = ''; },
     applyChrome: () => { events.push('chrome'); },
-    hasMaterializedChapter: () => true,
-    isCompleting: () => completing,
-    deferMeasurement: () => { events.push('defer'); },
-    beginMeasurement: () => { events.push('measure'); },
   };
   measurement.reflowWindow(host);
   assert.deepEqual(events, ['rollback']);
   turning = false;
   measurement.reflowWindow(host);
   measurement.reflowWindow(host);
-  completing = false;
+  assert.deepEqual(events, ['rollback', 'key', 'invalidate turn', 'cancel old pages', 'chrome',
+    'measure chapter 0 @ 87', 'key', 'chrome']);
   hideNavigationBar = true;
+  pendingFirstChapter = 'chapter 0 @ 114';
   measurement.reflowWindow(host);
-  assert.deepEqual(events, ['rollback', 'key', 'invalidate turn', 'invalidate pages', 'chrome', 'defer',
-    'key', 'chrome', 'key', 'invalidate turn', 'invalidate pages', 'chrome', 'measure']);
+  assert.deepEqual(events.slice(-5), ['key', 'invalidate turn', 'cancel old pages', 'chrome', 'measure chapter 0 @ 114']);
+});
+
+test('rotating the first page retires queued native layout callbacks before starting the new generation', () => {
+  const measurement = coordinator();
+  const first = { layout: measuredWindow, extendIntoCutout: false, hideNavigationBar: false };
+  measurement.rememberWindowLayout(first);
+  let generation = 1;
+  let oldCaptures = 0;
+  let starts = 0;
+  const initialGeneration = generation;
+  const captureOldLayout = () => measurement.captureLayout({
+    isCurrent: () => generation === initialGeneration,
+    readUnicode: () => { oldCaptures++; return { count: 0, readLine: () => assert.fail('no native lines') }; },
+    captureTitle: () => false, hasBatch: () => true,
+    consumeBatch: () => assert.fail('old measurement must never publish'),
+    trace: () => {}, fail: assert.fail,
+  });
+  const rotation: ReadingWindowReflowHost = {
+    hasTurnInFlight: () => false, deferForTurn: () => assert.fail('no turn to defer'),
+    windowLayout: () => ({ ...first, layout: { ...first.layout, viewportWidth: 959, viewportHeight: 762 } }),
+    captureRestart: () => () => { starts++; },
+    invalidateTurn: () => {},
+    invalidatePagination: () => { generation++; },
+    applyChrome: captureOldLayout,
+  };
+  measurement.reflowWindow(rotation);
+  captureOldLayout();
+  measurement.reflowWindow(rotation);
+  assert.equal(oldCaptures, 0);
+  assert.equal(starts, 1);
 });
 
 test('appearance recovery suppresses superseded rejection while only the current measurement resumes', () => {

@@ -57,6 +57,7 @@ export function canSelectDownloadBook(book: DownloadBookView): boolean {
 
 @Component
 export struct SharedDownloadBookRow {
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @StorageProp('readerAppScheme') private scheme: string = 'day';
   @Prop book: DownloadBookView;
   @Prop job: SharedDownloadJob | undefined = undefined;
@@ -139,7 +140,7 @@ export struct SharedDownloadBookRow {
         if ((this.book.book.author ?? '').length > 0) {
           Text(this.book.book.author ?? '')
             .fontSize(12.5).lineHeight('17fp')
-            .maxLines(1)
+            .maxLines(this.systemFontScale >= 1.6 ? 2 : 1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .fontColor(readerAppColor('app.text.secondary', this.scheme));
         }
@@ -154,13 +155,13 @@ export struct SharedDownloadBookRow {
             .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme));
         }
         if (this.job?.status === 'downloading') {
-          Text(`下载中 ${this.job?.completedChapters ?? 0} / ${this.job?.totalChapters ?? 0}`)
+          Text(`下载中 · 已处理 ${this.job?.processedChapters ?? 0} / ${this.job?.totalChapters ?? 0} 章`)
             .fontSize(12).lineHeight('16fp').fontFeature('"tnum" 1')
             .fontColor(readerAppColor('app.status.good', this.scheme));
         } else if (this.job?.status === 'failed') {
           Text(this.job?.error ?? '下载失败')
             .fontSize(12).lineHeight('16fp')
-            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            .maxLines(this.systemFontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis })
             .fontColor(readerAppColor('app.action.destructive', this.scheme));
         }
       }

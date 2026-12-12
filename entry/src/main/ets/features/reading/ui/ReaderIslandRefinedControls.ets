@@ -1,3 +1,5 @@
+import { readerActionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
+import { readerScaledBarHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { READER_ISLAND_PLAYBACK_TARGET, readerPlaybackStripShowsBadge } from './ReaderControlLayout';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
@@ -314,10 +316,11 @@ export struct ReaderIslandC1PlaybackStrip {
 }
 
 /**
- * 50vp warm ceramic single-line slider bar for interval (autoPage) and rate (TTS).
+ * The quick island scrolls when the scaled readout needs its own line above the slider.
  */
 @Component
 export struct ReaderIslandTealSliderRow {
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @Prop scheme: string = 'day';
   @Prop frosted: boolean = false;
   @Prop label: string = '';
@@ -335,90 +338,114 @@ export struct ReaderIslandTealSliderRow {
 
   private readonly paperMaterial: ReaderPaperMaterial = new ReaderPaperMaterial();
 
+  @Builder
+  private caption() {
+    Text(this.label)
+      .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM)
+      .fontWeight(FontWeight.Medium)
+      .fontSize(12.5)
+      .lineHeight('17fp')
+      .fontColor(readerAppColor('TOK_READ_INK', this.scheme))
+      .maxLines(1)
+      .textOverflow({ overflow: TextOverflow.Ellipsis })
+      .flexShrink(0);
+  }
+
+  @Builder
+  private slider() {
+    Slider({
+      value: this.value,
+      min: this.min,
+      max: this.max,
+      step: this.step,
+      style: SliderStyle.OutSet,
+      direction: Axis.Horizontal,
+      reverse: false,
+    })
+      .id(this.sliderId)
+      .layoutWeight(this.systemFontScale >= 1.6 ? 0 : 1)
+      .width(this.systemFontScale >= 1.6 ? '100%' : undefined)
+      .height(34)
+      .trackThickness(5)
+      .blockSize({ width: 17, height: 17 })
+      .blockColor(readerAppColor('TOK_READ_ELEVATED', this.scheme))
+      .blockBorderColor(readerAppColor('TOK_READ_PRIMARY', this.scheme))
+      .blockBorderWidth(2.5)
+      .selectedColor(readerAppColor('TOK_READ_PRIMARY', this.scheme))
+      .trackColor(readerAppColor('TOK_READ_SLIDER_TRACK', this.scheme))
+      .showSteps(false)
+      .showTips(false)
+      .enableHapticFeedback(false)
+      .attributeModifier(this.paperMaterial)
+      .responseRegion({ x: 0, y: -5, width: '100%', height: 44 })
+      .enabled(this.enabledInput)
+      .accessibilityText(this.accessibleLabel || this.label)
+      .onChange((value: number, mode: SliderChangeMode): void => this.onSliderChange(value, mode));
+  }
+
+  @Builder
+  private valueLabel() {
+    Text(this.readout)
+      .id(this.readoutId)
+      .constraintSize({ minWidth: this.readoutWidth })
+      .textAlign(TextAlign.End)
+      .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM)
+      .fontWeight(FontWeight.Medium)
+      .fontSize(12)
+      .lineHeight('16fp')
+      .fontFeature('"tnum" 1')
+      .fontColor(readerAppColor('TOK_READ_MUTED', this.scheme))
+      .maxLines(1)
+      .textOverflow({ overflow: TextOverflow.Ellipsis })
+      .flexShrink(0);
+  }
+
   build() {
-    Row({ space: 10 }) {
-      Stack({ alignContent: Alignment.Center }) {
-        ReaderSymbolIcon({
-          symbol: readerUiSymbol('waveform'), iconSize: 15,
-          iconColor: readerAppColor('TOK_READ_PRIMARY', this.scheme),
-        });
+    Column() {
+      if (this.systemFontScale >= 1.6) {
+        Row({ space: 6 }) {
+          this.caption();
+          this.valueLabel();
+        }.width('100%').justifyContent(FlexAlign.SpaceBetween);
+        this.slider();
+      } else {
+        Row({ space: 10 }) {
+          Stack({ alignContent: Alignment.Center }) {
+            ReaderSymbolIcon({
+              symbol: readerUiSymbol('waveform'), iconSize: 15,
+              iconColor: readerAppColor('TOK_READ_PRIMARY', this.scheme),
+            });
+          }
+          .width(30)
+          .height(30)
+          .borderRadius(9)
+          .backgroundColor(readerAppColor('TOK_READ_CIRCLE', this.scheme))
+          .flexShrink(0)
+          .accessibilityLevel('no');
+          this.caption();
+          this.slider();
+          this.valueLabel();
+        }.width('100%').alignItems(VerticalAlign.Center);
       }
-      .width(30)
-      .height(30)
-      .borderRadius(9)
-      .backgroundColor(readerAppColor('TOK_READ_CIRCLE', this.scheme))
-      .flexShrink(0)
-      .accessibilityLevel('no');
-
-      Text(this.label)
-        .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM)
-        .fontWeight(FontWeight.Medium)
-        .fontSize(12.5)
-        .lineHeight('17fp')
-        .fontColor(readerAppColor('TOK_READ_INK', this.scheme))
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .flexShrink(0);
-
-      Slider({
-        value: this.value,
-        min: this.min,
-        max: this.max,
-        step: this.step,
-        style: SliderStyle.OutSet,
-        direction: Axis.Horizontal,
-        reverse: false,
-      })
-        .id(this.sliderId)
-        .layoutWeight(1)
-        .height(34)
-        .trackThickness(5)
-        .blockSize({ width: 17, height: 17 })
-        .blockColor(readerAppColor('TOK_READ_ELEVATED', this.scheme))
-        .blockBorderColor(readerAppColor('TOK_READ_PRIMARY', this.scheme))
-        .blockBorderWidth(2.5)
-        .selectedColor(readerAppColor('TOK_READ_PRIMARY', this.scheme))
-        .trackColor(readerAppColor('TOK_READ_SLIDER_TRACK', this.scheme))
-        .showSteps(false)
-        .showTips(false)
-        .enableHapticFeedback(false)
-        .attributeModifier(this.paperMaterial)
-        .responseRegion({ x: 0, y: -5, width: '100%', height: 44 })
-        .enabled(this.enabledInput)
-        .accessibilityText(this.accessibleLabel || this.label)
-        .onChange((value: number, mode: SliderChangeMode): void => this.onSliderChange(value, mode));
-
-      Text(this.readout)
-        .id(this.readoutId)
-        .width(this.readoutWidth)
-        .textAlign(TextAlign.End)
-        .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM)
-        .fontWeight(FontWeight.Medium)
-        .fontSize(12)
-        .lineHeight('16fp')
-        .fontFeature('"tnum" 1')
-        .fontColor(readerAppColor('TOK_READ_MUTED', this.scheme))
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .flexShrink(0);
     }
     .width('100%')
-    .height(READER_ISLAND_REFINED_ROW_HEIGHT)
-    .padding({ left: 12, right: 12 })
+    .constraintSize({ minHeight: READER_ISLAND_REFINED_ROW_HEIGHT })
+    .justifyContent(FlexAlign.Center)
+    .padding({ left: 12, right: 12, top: 6, bottom: 6 })
     .borderRadius(14)
     .backgroundColor(this.frosted ?
       readerFrostedInnerSurfaceColor('emphasis', this.scheme) :
       readerAppColor('TOK_READ_STRIP', this.scheme))
-    .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.scheme) })
-    .alignItems(VerticalAlign.Center);
+    .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.scheme) });
   }
 }
 
 /**
- * 50vp warm ceramic timer cycle + "More ›" drawer trigger row.
+ * Keep each timer and more action's entire touch target inside its wrap line.
  */
 @Component
 export struct ReaderIslandTimerMoreRow {
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @Prop scheme: string = 'day';
   @Prop frosted: boolean = false;
   @Prop timerText: string = '关闭';
@@ -456,11 +483,15 @@ export struct ReaderIslandTimerMoreRow {
     this.pressedKey = next < 0 ? '' : key;
   }
 
+  private actionHeight(): number {
+    return readerScaledBarHeight(30, 16, this.systemFontScale, 5);
+  }
+
   @Builder
   private action(timer: boolean) {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
       Row({ space: 8 }) {
-        if (timer) {
+        if (timer && this.systemFontScale < 1.6) {
           Stack({ alignContent: Alignment.Center }) {
             ReaderSymbolIcon({
               symbol: readerUiSymbol('clock'), iconSize: 15,
@@ -481,7 +512,7 @@ export struct ReaderIslandTimerMoreRow {
             iconColor: readerAppColor(timer ? 'TOK_READ_INK' : 'TOK_READ_PRIMARY', this.scheme),
             presentation: timer ? 'system' : readerMorePresentation(this.nativeChrome),
           });
-        }.height(30).padding({ left: timer ? 10 : 12, right: 10 }).borderRadius(15)
+        }.height(this.actionHeight()).padding({ left: timer ? 10 : 12, right: 10 }).borderRadius(15)
           .attributeModifier(new ReaderPressFeedback(readerAppColor(timer ? 'TOK_READ_PILL' : 'TOK_READ_CIRCLE', this.scheme),
             this.scheme, 15, 15, timer ? this.timerEnabledInput : this.enabledInput, this.pressedKey === (timer ? 'timer' : 'more'), false))
           .animation(readerPressAnimation(this.reduceMotion))
@@ -490,8 +521,9 @@ export struct ReaderIslandTimerMoreRow {
         .scale(readerPressScale(this.pressedKey === (timer ? 'timer' : 'more'), this.reduceMotion))
         .opacity(readerPressOpacity(this.pressedKey === (timer ? 'timer' : 'more'), this.reduceMotion))
         .animation(readerPressAnimation(this.reduceMotion));
-    }.id(timer ? this.timerButtonId : this.moreButtonId).height(30).padding(0).backgroundColor(Color.Transparent)
-      .responseRegion({ x: 0, y: -7, width: '100%', height: 44 })
+    }.id(timer ? this.timerButtonId : this.moreButtonId).height(this.actionHeight()).padding(0)
+      .margin({ top: 7, bottom: 7 }).backgroundColor(Color.Transparent)
+      .responseRegion(readerActionTouchRegion('100%', this.actionHeight()))
       .enabled(timer ? this.timerEnabledInput : this.enabledInput)
       .accessibilityText(timer ? `定时停止，当前${this.timerText}，点击切换` : this.moreText)
       .onTouch((event: TouchEvent): void => this.observeTouch(event, timer ? 'timer' : 'more',
@@ -504,14 +536,13 @@ export struct ReaderIslandTimerMoreRow {
   }
 
   build() {
-    Row({ space: 8 }) {
+    Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.SpaceBetween, alignItems: ItemAlign.Center }) {
       this.action(true);
-      Blank().layoutWeight(1);
       this.action(false);
-    }.width('100%').height(READER_ISLAND_REFINED_ROW_HEIGHT).padding({ left: 12, right: 12 }).borderRadius(14)
+    }.width('100%').constraintSize({ minHeight: READER_ISLAND_REFINED_ROW_HEIGHT })
+      .padding({ left: 12, right: 12, top: 2, bottom: 2 }).borderRadius(14)
       .backgroundColor(this.frosted ? readerFrostedInnerSurfaceColor('emphasis', this.scheme) :
         readerAppColor('TOK_READ_STRIP', this.scheme))
-      .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.scheme) })
-      .alignItems(VerticalAlign.Center);
+      .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.scheme) });
   }
 }

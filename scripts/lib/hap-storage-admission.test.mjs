@@ -83,7 +83,7 @@ test('actual deployment resolution never reads live headers or logs and revalida
   };
   const target = 'synthetic-target', serverKey = '192.168.1.10:8710';
   const readiness = { status: 'PASS', bootIdSha256: '1'.repeat(64) };
-  const layout = {
+  let layout = {
     schemaVersion: 47,
     layoutId: 'reader-sqlite-47-remote',
     schemaCookie: 452,
@@ -217,6 +217,27 @@ test('actual deployment resolution never reads live headers or logs and revalida
   assert.equal(legacyAbi.route.reason, 'installed-abi-or-uid-does-not-match-candidate');
   assert.equal(collections, 4);
   assert.equal(transportQueries, 0);
+
+  manifestAbi = 'x86_64';
+  const contract = artifact.storageCapability.contract;
+  for (const schemaVersion of [48, 49, 50]) {
+    const spec = [...contract.layouts, ...contract.migrations.remoteUpgrade.sourceLayouts]
+      .find(candidate => candidate.schemaVersion === schemaVersion);
+    assert.ok(spec, `Core contract must declare Library${schemaVersion}`);
+    layout = { ...layout, schemaVersion, layoutId: spec.layoutId, schemaFingerprint: spec.schemaProfileSha256 };
+    const deployment = resolveActual(options, 'install');
+    assert.equal(deployment.route.allowed, true, deployment.route.reason);
+    assert.deepEqual(deployment.storageAdmission.storageLayout, layout);
+    assert.equal(deployment.storageAdmission.migration, null);
+    assert.equal(revalidateStorageAdmission(deployment.storageAdmission).status, 'PASS');
+    releaseStorageAdmission(deployment.storageAdmission);
+  }
+  layout = { ...layout, schemaFingerprint: 'f'.repeat(64) };
+  const unrecognized = resolveActual(options, 'install');
+  assert.deepEqual(unrecognized.route, {
+    allowed: false,
+    reason: 'observed storage layout does not match the candidate schema profile',
+  });
 });
 
 test('actual install checks UID before start and revalidates before writing', () => {

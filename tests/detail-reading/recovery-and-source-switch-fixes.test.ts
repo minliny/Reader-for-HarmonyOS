@@ -77,6 +77,8 @@ test('MangaSourceSwitchGateway allows unread manga (previous.location === null) 
           },
         };
       }
+      if (method === 'cache.book.status') return { data: { sourceId: 'new-src', bookId: 'new-book',
+        chapters: [{ chapterIndex: 0, title: 'Chapter 1', url: 'https://new.example/ch/1' }] } } as never;
       if (method === 'manga.chapter.get') {
         const pageId = `mp1:${'0'.repeat(64)}`;
         return {

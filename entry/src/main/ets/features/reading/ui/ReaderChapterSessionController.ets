@@ -1,3 +1,6 @@
+import { ChapterPayDeclinedError, RemoteChapterCacheRefreshError } from '../../../common/reading/RemoteReadingErrors';
+import { readingPlaybackChapterDisposition, type ReadingPlaybackChapterRequest, type ReadingPlaybackChapterSelection,
+  type ReadingPlaybackOwner } from '../application/ReadingAuxiliaryFlowBridge';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import type {
@@ -36,6 +39,7 @@ import { validateContentMetricsAgainstToc, LocalReadingContentMetricIndex } from
 import { ReadingCommit } from '../application/ReadingCommit';
 import {
   ReadingEntryHydrationCoordinator,
+  type ReadingFirstBuild,
   admitObservedReadingCatalog,
   type ReadingCatalogProtectedWindow,
   type ReadingFirstFrameRead,
@@ -76,10 +80,13 @@ export interface ReaderChapterEntryPreferences {
 }
 
 export interface ReaderChapterEffects {
-  readonly measureEntry: (chapter: ReadingSessionChapter, scalar: number, progress: number, selection: number, lifecycle: number) => void;
+  readonly measureEntry: (chapter: ReadingSessionChapter, scalar: number, progress: number, selection: number, lifecycle: number,
+    playbackCurrent?: () => boolean) => void;
   readonly admitExpandedWindow: (chapter: ReadingSessionChapter, expanded: ReadingSessionChapter,
     ranges: ParagraphRange[], map: ReadingSurfaceLayoutMap) => boolean;
   readonly invalidateChapterTurn: () => void;
+  readonly indexVisibleChapterImages: (chapter: ReadingSessionChapter) => void;
+  readonly reprojectRestoredChapter: (scalar: number) => void;
   readonly discardCatalogPreparations: () => void;
   readonly drainTurnPreparation: () => void;
   readonly resumePaging: () => void;
@@ -96,6 +103,8 @@ export interface ReaderChapterEffects {
   readonly retireBookmarkGesture: () => void;
   readonly rollbackUncommittedTurn: () => boolean;
   readonly retirePointer: () => void;
+  readonly retireNavigationPlayback: (owner?: ReadingPlaybackOwner) => void;
+  readonly retirePlaybackInput: () => void;
   readonly rebuildContinuous: (keep: boolean, scalar?: number) => void;
   readonly beginChapterPresentation: (chapter: number, lifecycle: number, selection: number, load: ReaderChapterLoadSource) => void;
   readonly chapterBodyReady: (lifecycle: number, selection: number) => void;
@@ -113,6 +122,7 @@ export class ReaderChapterSessionController {
   private gatewayIdentity: ReadingProgressIdentity | undefined = undefined;
   private mountedState: boolean = false;
   private exitingState: boolean = false;
+  private playbackChapterSelection: ReadingPlaybackChapterSelection | undefined = undefined;
   private readyState: boolean = false;
   private lifecycleToken: number = 0;
   private startupTraceId: number = 0;
@@ -127,6 +137,7 @@ export class ReaderChapterSessionController {
   private entryPresentation: ReaderRetainedPresentation | undefined = undefined;
   private remoteSessionSubscription: (() => void) | undefined = undefined;
   private exitRegistrationCleanup: (() => void) | undefined = undefined;
+  private retryCachedChapter: (() => void) | undefined;
   private sessionOpenedAtMs: number = 0;
 
   private readonly entryPreferences: ReaderChapterEntryPreferences;
@@ -172,7 +183,7 @@ export class ReaderChapterSessionController {
           },
           resumePaging: effects.resumePaging,
           reportDeferredFailure: (error: Error): void => {
-            hilog.warn(0x5244, 'Reader', 'Catalog acquisition deferred failure: %{public}s', errorMessageOf(error));
+            hilog.warn(0x5244, 'Reader', 'Catalog acquisition deferred failure: %{private}s', errorMessageOf(error));
           },
         },
         captureWindowSelection: (chapter: ReadingSessionChapter): (() => boolean) => this.captureWindowSelection(chapter),
@@ -199,7 +210,7 @@ export class ReaderChapterSessionController {
           this.ctx.route.uiContext().postFrameCallback(new ReaderUIFrameCallback(run));
         },
         reportWindowFailure: (error: Error): void => {
-          hilog.warn(0x5244, 'Reader', 'Window expansion failed: %{public}s', errorMessageOf(error));
+          hilog.warn(0x5244, 'Reader', 'Window expansion failed: %{private}s', errorMessageOf(error));
         },
       },
       {
@@ -300,6 +311,10 @@ export class ReaderChapterSessionController {
     if (!this.mountedState || lifecycle !== this.lifecycleToken || selection !== this.ctx.route.chapterSelectionToken()) {
       return;
     }
+    const origin = this.ctx.renderState.published.currentChapter;
+    if (origin !== undefined && origin.chapterIndex !== request.chapterIndex) {
+      this.effects.retireNavigationPlayback(request.ttsOwner === undefined ? undefined : 'speech');
+    }
     this.effects.invalidateChapterTurn();
     void this.loadAndPresentChapter(
       request.chapterIndex,
@@ -311,7 +326,7 @@ export class ReaderChapterSessionController {
       undefined,
       request.requestedProgress,
     ).catch((error: Error): void => {
-      hilog.error(0x5244, 'Reader', 'Directory selection open failed: %{public}s', errorMessageOf(error));
+      hilog.error(0x5244, 'Reader', 'Directory selection open failed: %{private}s', errorMessageOf(error));
       const err = error instanceof Error ? error : new Error(errorMessageOf(error));
       if (this.ctx.shared.directoryOps.selection.ticket?.selectionToken === selection) {
         this.ctx.shared.directoryOps.selection.recover(err, lifecycle);
@@ -403,6 +418,7 @@ export class ReaderChapterSessionController {
   // ---- Mount & Unmount ----
 
   beginMountSession(): void {
+    this.retryCachedChapter = undefined;
     this.lifecycleToken += 1;
     this.mountedState = true;
     this.exitingState = false;
@@ -429,9 +445,14 @@ export class ReaderChapterSessionController {
     this.startupTraceId += 1;
     const lifecycle = this.lifecycleToken;
     this.hydration.beginMount(lifecycle, this.startupTraceId);
-    if (this.tryRestorePersistedFirstFrame(lifecycle) === 'unavailable' && this.mountedState && lifecycle === this.lifecycleToken) {
-      void loadInitialReading(lifecycle, this.initialChapterHost());
-    }
+    const selection = this.ctx.route.chapterSelectionToken();
+    const current = (): boolean => this.mountedState && lifecycle === this.lifecycleToken &&
+      selection === this.ctx.route.chapterSelectionToken();
+    void this.tryRestorePersistedFirstFrame(lifecycle).then(async (outcome: ReadingFirstBuild): Promise<void> => {
+      if (outcome === 'unavailable' && current()) await loadInitialReading(lifecycle, this.initialChapterHost());
+    }).catch((error: Error): void => {
+      if (current()) this.onSessionFailure(error, lifecycle);
+    });
   }
 
   unmountSession(): void {
@@ -441,11 +462,13 @@ export class ReaderChapterSessionController {
     this.ctx.renderState.session.mounted = false;
     this.syncPublishedLifecycle();
     this.hydration.retireMount();
+    this.retryCachedChapter = undefined;
     this.exitRegistrationCleanup?.();
     this.exitRegistrationCleanup = undefined;
   }
 
   beginIdentityChange(): void {
+    this.retryCachedChapter = undefined;
     this.lifecycleToken += 1;
     this.ctx.route.advanceChapterSelectionToken();
     this.exitingState = false;
@@ -491,6 +514,7 @@ export class ReaderChapterSessionController {
   }
 
   resetRetiredSession(): void {
+    this.playbackChapterSelection = undefined;
     this.ctx.shared.exitProgress.resetProgress();
     this.ctx.shared.exitProgress.invalidateWrite();
     this.ctx.shared.exitProgress.resetExitDelivery();
@@ -627,6 +651,9 @@ export class ReaderChapterSessionController {
   }
 
   retryLoad(): void {
+    const retry = this.retryCachedChapter;
+    this.retryCachedChapter = undefined;
+    if (retry !== undefined) { retry(); return; }
     this.entryPreferences.restartEntry();
     this.syncReadingRecordClock();
   }
@@ -642,7 +669,7 @@ export class ReaderChapterSessionController {
 
   // ---- Initial hydration host & persisted entry ----
 
-  private tryRestorePersistedFirstFrame(lifecycle: number): string {
+  private async tryRestorePersistedFirstFrame(lifecycle: number): Promise<ReadingFirstBuild> {
     const preferencesReady = this.entryPreferences.admitCached();
     const settings = this.ctx.renderState.chrome.readerSettingsSnapshot;
     const metrics = ReaderWindowCoordinator.metrics();
@@ -668,17 +695,17 @@ export class ReaderChapterSessionController {
         bookId,
         requestedChapter: this.ctx.route.requestedChapterIndex(),
         bookmark: this.ctx.route.requestedBookmarkAnchor(),
-        pendingProgress: gateway.pendingPresentedProgress(),
+        pendingProgress: (): LocalReadingProgressState | undefined => gateway.pendingPresentedProgress(),
         navigationMode: settings.navigationMode,
         isCurrent,
         windowIsCurrent: (): boolean => ReaderWindowCoordinator.metrics().revision === metrics.revision,
         read: (chapterIndex, isCurrent, context) => readPreparedReadingEntrySnapshot(
           this.ctx.shared.replaceRuntime as ReadingGatewayRuntime,
-          this.ctx.route.sourceId(),
-          this.ctx.route.bookId(),
+          sourceId,
+          bookId,
           chapterIndex,
           isCurrent,
-          readingParagraphBoundaryMode(this.ctx.route.sourceId(), this.ctx.route.bookKind()),
+          readingParagraphBoundaryMode(sourceId, this.ctx.route.bookKind()),
           context,
         ),
         install: (snapshot: ReadingEntrySnapshot): boolean => {
@@ -796,8 +823,6 @@ export class ReaderChapterSessionController {
           if (current() && opened !== undefined) this.installGateway(opened, { sourceId, bookId }, lc);
         },
         retirePreparedSession: (): void => { this.handoffPendingProgress(); this.closeGateway(); },
-        waitForContentIdle: (): Promise<void> => this.ctx.shared.replaceRuntime.readingEntryPreparations().waitForContentIdle(
-          this.ctx.route.sourceId(), this.ctx.route.bookId()),
       },
       layout: {
         loadAppearance: this.entryPreferences.loadAppearance,
@@ -871,8 +896,11 @@ export class ReaderChapterSessionController {
     if (prev !== undefined) this.openChapterByIndex(prev, 0, 'prev-chapter');
   }
 
-  openChapterByIndex(chapterIndex: number, offset: number = 0, source: string = 'navigation'): void {
-    if (!this.mountedState) return;
+  openChapterByIndex(chapterIndex: number, offset: number = 0, source: string = 'navigation',
+    automaticGeneration?: number): void {
+    if (!this.mountedState || this.exitingState) return;
+    const request = this.playbackChapterRequest(source, automaticGeneration);
+    if (request?.current() === false) return;
     if (source !== 'tts') this.ctx.renderState.published.suppressInitialUnverifiedPersist = false;
     if (this.ctx.renderState.pageTurn.pageTurnSettlementActive) {
       const deferred = new ReaderDeferredChapterSelection(
@@ -886,20 +914,32 @@ export class ReaderChapterSessionController {
         false,
         this.ctx.route.positionContextForScope(undefined, chapterIndex, offset),
       );
+      deferred.playbackRequest = request;
       this.effects.deferChapterSelection(deferred);
       return;
     }
+    this.effects.retireNavigationPlayback(request?.owner);
     this.effects.invalidateChapterTurn();
     const selectionToken = this.ctx.route.advanceChapterSelectionToken();
+    const playback: ReadingPlaybackChapterSelection | undefined = request === undefined ? undefined :
+      { request, selection: selectionToken, lifecycle: this.lifecycleToken, originLayoutSignature: this.playbackOriginLayout() };
+    this.playbackChapterSelection = playback;
     const positionContext = this.ctx.route.positionContextForScope(undefined, chapterIndex, offset);
-    void this.loadAndPresentChapter(chapterIndex, offset, selectionToken, this.lifecycleToken, positionContext)
+    void this.loadAndPresentChapter(chapterIndex, offset, selectionToken, this.lifecycleToken, positionContext,
+      false, undefined, undefined, playback)
       .catch((error: Error): void => {
-        hilog.error(0x5244, 'Reader', 'Open chapter(%{public}s) failed: %{public}s', source, errorMessageOf(error));
+        hilog.error(0x5244, 'Reader', 'Open chapter(%{public}s) failed: %{private}s', source, errorMessageOf(error));
         this.onSessionFailure(error, this.lifecycleToken);
       });
   }
 
   applyDeferredChapterSelection(selection: ReaderDeferredChapterSelection): void {
+    const playback = selection.playbackRequest;
+    if (playback !== undefined) {
+      if (playback.current()) this.openChapterByIndex(selection.chapterIndex, selection.chapterOffset,
+        playback.owner === 'speech' ? 'tts' : 'autoTimer', playback.automaticGeneration);
+      return;
+    }
     if (selection.stopTts) this.ctx.renderState.published.suppressInitialUnverifiedPersist = false;
     this.ctx.shared.directoryOps.selectAnchor(
       selection.chapterIndex,
@@ -913,6 +953,59 @@ export class ReaderChapterSessionController {
       selection.positionContext,
       selection.ttsOwner,
     );
+  }
+
+  private playbackChapterRequest(source: string, automaticGeneration?: number): ReadingPlaybackChapterRequest | undefined {
+    if (source === 'autoTimer' && automaticGeneration !== undefined) {
+      return { owner: 'automaticPage', automaticGeneration, current: (): boolean => {
+        const page = this.ctx.shared.autoPage.snapshot();
+        return page.status === 'running' && page.generation === automaticGeneration;
+      } };
+    }
+    if (source !== 'tts') return undefined;
+    const original = this.ctx.renderState.session.ttsState;
+    return { owner: 'speech', current: (): boolean => {
+      const current = this.ctx.renderState.session.ttsState;
+      const live = current.status === 'playing' || current.status === 'preparing' || current.status === 'paused' ||
+        current.status === 'resuming' || current.status === 'interrupted';
+      return live && original.sessionGeneration === current.sessionGeneration &&
+        original.positionGeneration === current.positionGeneration;
+    } };
+  }
+
+  private playbackOriginLayout(): string {
+    return this.ctx.shared.pageGeometry.sessionPaginationLayoutSignature(
+      this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics());
+  }
+
+  retireStalePlaybackChapter(): void {
+    const lease = this.playbackChapterSelection;
+    if (lease === undefined) return;
+    const published = this.ctx.renderState.published;
+    const selection = this.ctx.route.chapterSelectionToken();
+    const disposition = readingPlaybackChapterDisposition(lease, this.mountedState && this.ctx.route.isReaderIdentityCurrent(),
+      this.exitingState, selection, this.lifecycleToken, published.selectionPublished(selection));
+    if (disposition === 'current') return;
+    this.playbackChapterSelection = undefined;
+    if (disposition !== 'restore') return;
+    this.effects.invalidateChapterTurn();
+    this.ctx.renderState.session.loadingChapterIndex = undefined;
+    this.continuousEntryChapter = undefined;
+    this.effects.finishChapterPresentation(lease.lifecycle, lease.selection);
+    published.retainedChapterFrame = undefined;
+    if (published.currentChapter !== undefined && published.currentPage !== undefined) {
+      published.materializedSelectionToken = selection;
+      published.publishedSelectionToken = selection;
+      this.effects.indexVisibleChapterImages(published.currentChapter);
+      const continuous = this.ctx.renderState.chrome.readerSettingsSnapshot.navigationMode === 'continuous';
+      if (lease.originLayoutSignature !== this.playbackOriginLayout()) {
+        this.effects.reprojectRestoredChapter(continuous ? published.continuousVisibleScalar : published.currentPage.startScalar);
+      } else if (continuous) {
+        this.effects.rebuildContinuous(true);
+      }
+    }
+    if (lease.request.automaticGeneration !== undefined) this.ctx.shared.autoPage.retryTurn(lease.request.automaticGeneration);
+    this.effects.resumePaging();
   }
 
   loadChapterForPreparation(
@@ -952,18 +1045,23 @@ export class ReaderChapterSessionController {
     refreshContent: boolean = false,
     restoredProgress?: LocalReadingProgressState,
     requestedProgress?: number,
+    playback?: ReadingPlaybackChapterSelection,
   ): Promise<void> {
     this.ctx.renderState.session.loadingChapterIndex = chapterIndex;
     const loadSource = this.ctx.route.sourceId() === this.ctx.localSourceId ? 'local' :
       this.ctx.shared.chapterWindow.get(chapterIndex) !== undefined && !refreshContent ? 'cache' : 'coldRemote';
     this.effects.beginChapterPresentation(chapterIndex, lifecycleToken, selectionToken, loadSource);
-    const isCurrent = (): boolean =>
+    const selectionCurrent = (): boolean =>
       this.mountedState &&
       lifecycleToken === this.lifecycleToken &&
       selectionToken === this.ctx.route.chapterSelectionToken() &&
       this.ctx.route.isReaderIdentityCurrent();
+    const isCurrent = (): boolean => selectionCurrent() && !this.exitingState &&
+      (playback === undefined || this.playbackChapterSelection === playback &&
+        readingPlaybackChapterDisposition(playback, this.mountedState, this.exitingState,
+          this.ctx.route.chapterSelectionToken(), this.lifecycleToken, false) === 'current');
     const gateway = this.progressGateway();
-    const contentCurrent = gateway.captureEntryContentValidity();
+    let contentCurrent = gateway.captureEntryContentValidity();
     const restored = restoredProgress?.kind === 'restored' && restoredProgress.progress.chapterIndex === chapterIndex
       ? restoredProgress.progress : undefined;
     let openingProgress = restored === undefined ? undefined : restoredProgress;
@@ -980,7 +1078,7 @@ export class ReaderChapterSessionController {
       this.ctx.shared.chapterWindow,
       {
         isCurrent,
-        contentCurrent,
+        contentCurrent: (): boolean => contentCurrent(),
         restartPreparedEntry: (): Promise<void> => this.hydration.restartPreparedEntry(
           lifecycleToken,
           selectionToken,
@@ -990,8 +1088,12 @@ export class ReaderChapterSessionController {
       },
       {
         chapterReady: (): void => this.effects.chapterBodyReady(lifecycleToken, selectionToken),
-        loadChapter: (ctx: RemoteReadingPositionContext | undefined): Promise<ReadingSessionChapter> =>
-          gateway.loadChapter(this.ctx.route.bookId(), chapterIndex, isCurrent, refreshContent, ctx),
+        loadChapter: async (ctx: RemoteReadingPositionContext | undefined): Promise<ReadingSessionChapter> => {
+          const chapter = await gateway.loadChapter(this.ctx.route.bookId(), chapterIndex, isCurrent,
+            refreshContent, ctx, undefined, this.ctx.route.confirmChapterPay);
+          if (refreshContent) contentCurrent = gateway.captureEntryContentValidity();
+          return chapter;
+        },
         boundaryMode: (): ReadingParagraphBoundaryMode =>
           readingParagraphBoundaryMode(this.ctx.route.sourceId(), this.ctx.route.bookKind()),
         confirmContentMetrics: (chapter: ReadingSessionChapter, map: ReadingSurfaceLayoutMap,
@@ -1007,10 +1109,12 @@ export class ReaderChapterSessionController {
             selectionToken,
             positionContext?.directoryTargetProof,
           );
-          this.ctx.shared.chapterWindow.setCurrent(admittedChapter);
-          this.ctx.renderState.published.activeChapterIndex = admittedChapter.chapterIndex;
-          this.activeChapterTitleValue = admittedChapter.chapterTitle;
-          this.ctx.renderState.session.loadingChapterIndex = undefined;
+          if (playback === undefined) {
+            this.ctx.shared.chapterWindow.setCurrent(admittedChapter);
+            this.ctx.renderState.published.activeChapterIndex = admittedChapter.chapterIndex;
+            this.activeChapterTitleValue = admittedChapter.chapterTitle;
+            this.ctx.renderState.session.loadingChapterIndex = undefined;
+          }
           const anchor = resolveReadingChapterOpeningAnchor(admittedChapter, projection.map, openingProgress, offset, requestedProgress);
           this.captureContinuousEntryAnchor(admittedChapter, anchor.offset);
           this.effects.measureEntry(
@@ -1019,12 +1123,31 @@ export class ReaderChapterSessionController {
             anchor.progress,
             selectionToken,
             lifecycleToken,
+            playback === undefined ? undefined : isCurrent,
           );
         },
         fail: async (error: Error): Promise<void> => {
           if (!isCurrent()) return;
           this.effects.finishChapterPresentation(lifecycleToken, selectionToken);
           const err = error instanceof Error ? error : new Error(errorMessageOf(error));
+          if (err instanceof ChapterPayDeclinedError) {
+            this.ctx.shared.directoryOps.selection.reset();
+            this.ctx.renderState.session.loadingChapterIndex = undefined;
+            if (this.ctx.renderState.published.currentChapter === undefined) this.requestExit();
+            return;
+          }
+          if (err instanceof RemoteChapterCacheRefreshError) {
+            this.ctx.shared.directoryOps.selection.reset();
+            this.onSessionFailure(error, lifecycleToken, !err.refreshPreserved);
+            if (err.refreshPreserved) return;
+            this.retryCachedChapter = (): void => {
+              if (!isCurrent()) return;
+              const retrySelection = this.ctx.route.advanceChapterSelectionToken();
+              void this.loadAndPresentChapter(chapterIndex, requestedOffset, retrySelection, lifecycleToken,
+                err.positionContext ?? positionContext, true, restoredProgress, requestedProgress);
+            };
+            return;
+          }
           if (this.ctx.shared.directoryOps.selection.ticket?.selectionToken === selectionToken) {
             this.ctx.shared.directoryOps.selection.recover(err, lifecycleToken);
           } else {
@@ -1032,7 +1155,9 @@ export class ReaderChapterSessionController {
           }
         },
       },
-    );
+    ).finally((): void => {
+      if (playback !== undefined && this.playbackChapterSelection === playback) this.retireStalePlaybackChapter();
+    });
   }
 
   scheduleCatalog(): void {
@@ -1074,7 +1199,7 @@ export class ReaderChapterSessionController {
       if (this.contentMetricIndex.forChapter(metrics, chapter.chapterIndex)?.scalarLength !== readingChapterLayoutMap(chapter).scalarCount()) return;
       this.ctx.renderState.session.contentMetrics = metrics;
     }).catch((error: Error): void => {
-      hilog.warn(0x5244, 'Reader', 'Reading content metrics warning: %{public}s', errorMessageOf(error));
+      hilog.warn(0x5244, 'Reader', 'Reading content metrics warning: %{private}s', errorMessageOf(error));
     });
   }
 
@@ -1099,7 +1224,7 @@ export class ReaderChapterSessionController {
 
   expandEntryWindow(chapter: ReadingSessionChapter): void {
     void this.completeEntryWindow(chapter).catch((error: Error): void => {
-      hilog.warn(0x5244, 'Reader', 'Reading window expansion warning: %{public}s', errorMessageOf(error));
+      hilog.warn(0x5244, 'Reader', 'Reading window expansion warning: %{private}s', errorMessageOf(error));
     });
   }
 
@@ -1108,6 +1233,8 @@ export class ReaderChapterSessionController {
   }
 
   markReadingReady(chapter: ReadingSessionChapter, scalar: number): void {
+    this.playbackChapterSelection = undefined;
+    this.ctx.renderState.session.loadingChapterIndex = undefined;
     this.ctx.renderState.published.activeChapterIndex = chapter.chapterIndex;
     this.activeChapterTitleValue = chapter.chapterTitle;
     this.readyState = true;
@@ -1187,7 +1314,7 @@ export class ReaderChapterSessionController {
       },
     );
     void this.ctx.shared.progressProducers.commitVisible(intent).catch((error: Error): void => {
-      hilog.warn(0x5244, 'Reader', 'Visible progress commit warning: %{public}s', errorMessageOf(error));
+      hilog.warn(0x5244, 'Reader', 'Visible progress commit warning: %{private}s', errorMessageOf(error));
     });
   }
 
@@ -1246,6 +1373,7 @@ export class ReaderChapterSessionController {
       observePrefetch: (): void => this.effects.observePrefetch(),
       retireInputEffects: (): void => {
         this.effects.retirePointer();
+        this.effects.retirePlaybackInput();
         this.cancelLaunch();
         const autoPage = this.ctx.shared.autoPage;
         autoPage.cancelPendingTurn();
@@ -1289,7 +1417,7 @@ export class ReaderChapterSessionController {
       },
       exit: (): void => this.ctx.route.onExit(),
       reportFailure: (phase, error: Error): void => {
-        hilog.warn(0x5244, 'Reader', 'Exit phase=%{public}s warning: %{public}s', phase, errorMessageOf(error));
+        hilog.warn(0x5244, 'Reader', 'Exit phase=%{public}s warning: %{private}s', phase, errorMessageOf(error));
       },
     });
   }
@@ -1298,18 +1426,19 @@ export class ReaderChapterSessionController {
     this.onSessionFailure(error, this.lifecycleToken);
   }
 
-  private onSessionFailure(error: Error, lifecycle: number): void {
+  private onSessionFailure(error: Error, lifecycle: number, canRetry: boolean = true): void {
     if (!this.mountedState || lifecycle !== this.lifecycleToken) return;
+    this.retryCachedChapter = undefined;
     this.ctx.shared.autoPage.stop('lifecycle');
     const message = errorMessageOf(error);
-    hilog.warn(0x5244, 'Reader', 'Reading startup failure trace=%{public}d message=%{public}s', this.startupTraceId, message);
+    hilog.warn(0x5244, 'Reader', 'Reading startup failure trace=%{public}d message=%{private}s', this.startupTraceId, message);
     this.ctx.renderState.session.loadingChapterIndex = undefined;
     this.ctx.renderState.session.phase = 'failed';
     this.ctx.renderState.overlay.failureCode = message;
     this.ctx.renderState.overlay.readerRecoveryView = {
       message,
       visible: true,
-      canRetry: true,
+      canRetry,
       generation: this.ctx.renderState.overlay.readerRecoveryView.generation + 1,
     };
     this.ctx.route.onReadingFailure(

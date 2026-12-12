@@ -1,3 +1,4 @@
+import { readerForegroundWork } from '../../../common/ReaderForegroundWork';
 import fileIo from '@ohos.file.fs';
 import fileUri from '@ohos.file.fileuri';
 import util from '@ohos.util';
@@ -112,7 +113,7 @@ const MAX_ORIGINALS = 10000;
 const HASH = /^[a-f0-9]{64}$/;
 const LIBRARY_ID = /^[a-f0-9]{32}$/;
 const WRITE_GENERATION = /^[0-9]{1,20}:[a-f0-9]{64}$/;
-const TIMEOUT = 120000;
+const PACKAGE_REQUEST_TIMEOUT_MS = 120_000;
 const LOG_DOMAIN = 0x5244;
 
 function systemRecoveryOperationId(digest: string): string {
@@ -581,7 +582,7 @@ export class LocalRecoveryGateway {
   }
 
   private async parentStatus(operationId: string, packageSha256: string): Promise<unknown> {
-    const receipt = await this.request('library.package.restore.status', { operationId, packageSha256 });
+    const receipt = await this.request('library.package.restore.status', { operationId, packageSha256 }, PACKAGE_REQUEST_TIMEOUT_MS);
     if (receipt['operationId'] !== operationId || receipt['packageSha256'] !== packageSha256)
       throw new Error('Restore receipt identity changed');
     return receipt['status'];
@@ -596,7 +597,7 @@ export class LocalRecoveryGateway {
       const params: JsonObject = { operationId, packageSha256: archive.packageSha256, content: archive.content,
         password: resolveCoreRecoveryPassphrase(passphrase) };
       if (quarantine) params['quarantineRestoredRules'] = true;
-      await this.request('library.package.restore.apply', params);
+      await this.request('library.package.restore.apply', params, PACKAGE_REQUEST_TIMEOUT_MS);
       status = await this.parentStatus(operationId, archive.packageSha256);
     }
     return { committed: status === 'committedCurrent', dispatched: dispatch };
@@ -684,7 +685,7 @@ export class LocalRecoveryGateway {
           bookId, fileName: input.fileName, filePath: commit.path, originalExpectation: expectation,
           resourceRestoreBinding: binding,
         } });
-        await this.request('library.resource.restore.persist', { binding, parsed });
+        await this.request('library.resource.restore.persist', { binding, parsed }, PACKAGE_REQUEST_TIMEOUT_MS);
         receipt = await this.resourceStatus(binding);
       }
       if (receipt['status'] === 'persisted') {
@@ -697,7 +698,7 @@ export class LocalRecoveryGateway {
   }
 
   private async resourceStatus(binding: JsonObject): Promise<JsonObject> {
-    const receipt = await this.request('library.resource.restore.status', { binding });
+    const receipt = await this.request('library.resource.restore.status', { binding }, PACKAGE_REQUEST_TIMEOUT_MS);
     const actual = this.object(receipt['binding']);
     if (Object.keys(binding).some((field: string): boolean => actual[field] !== binding[field]))
       throw new Error('Original restore receipt identity changed');
@@ -758,7 +759,7 @@ export class LocalRecoveryGateway {
     if (!HASH.test(packageSha256)) this.reject();
     const params: JsonObject = { content, password: passphrase, includeLocalOriginals: true };
     if (includeLibraryId) params['includeSourceLibraryId'] = true;
-    const preview = await this.request('library.package.inspect', params).catch((): never => this.reject());
+    const preview = await this.request('library.package.inspect', params, PACKAGE_REQUEST_TIMEOUT_MS).catch((): never => this.reject());
     if (preview['packageSha256'] !== packageSha256 || preview['scope'] !== 'coreLibraryMetadata') this.reject();
     const libraryId = includeLibraryId ? preview['sourceLibraryId'] : undefined;
     const createdAt = includeLibraryId ? preview['createdAtUnixMillis'] : undefined;
@@ -776,7 +777,7 @@ export class LocalRecoveryGateway {
         businessSha256: typeof captured.businessSha256 === 'string' && HASH.test(captured.businessSha256) ? captured.businessSha256 : undefined,
         rows: this.decodeRows(captured.localOriginals, true) };
     }
-    const exported = await this.request('library.package.export', { password: passphrase });
+    const exported = await this.request('library.package.export', { password: passphrase }, PACKAGE_REQUEST_TIMEOUT_MS);
     const content = exported['content'], packageSha256 = exported['packageSha256'];
     const businessSha256 = exported['businessSha256'];
     if (typeof content !== 'string' || typeof packageSha256 !== 'string') return this.reject();
@@ -821,7 +822,13 @@ export class LocalRecoveryGateway {
     return `${work}/book-${index}.${original.sourceFormat}`;
   }
 
-  private async perform<T extends RecoverResult>(passphrase: string, action: (work: string) => Promise<T>,
+  private perform<T extends RecoverResult>(passphrase: string, action: (work: string) => Promise<T>,
+    allowEmptyPassphrase: boolean = false): Promise<T | LocalRecoveryOutcome> {
+    const run = (): Promise<T | LocalRecoveryOutcome> => this.performOwned(passphrase, action, allowEmptyPassphrase);
+    return this.runtime === undefined ? run() : readerForegroundWork(this.runtime).trackLocal(run);
+  }
+
+  private async performOwned<T extends RecoverResult>(passphrase: string, action: (work: string) => Promise<T>,
     allowEmptyPassphrase: boolean = false): Promise<T | LocalRecoveryOutcome> {
     const bytes = recoveryUtf8(passphrase).length;
     if ((!allowEmptyPassphrase && bytes === 0) || bytes > 1024) return { state: 'rejected' };
@@ -845,7 +852,7 @@ export class LocalRecoveryGateway {
       const errObj = typeof error === 'object' && error !== null ? error as { name?: unknown; code?: unknown } : undefined;
       const errName = typeof errObj?.name === 'string' && errObj.name.length > 0 ? errObj.name : 'Error';
       const errCode = typeof errObj?.code === 'number' && Number.isFinite(errObj.code) ? errObj.code : -1;
-      hilog.warn(LOG_DOMAIN, 'Reader', 'LocalRecoveryGateway unexpected failure: name=%{public}s code=%{public}d',
+      hilog.warn(LOG_DOMAIN, 'Reader', 'LocalRecoveryGateway unexpected failure: name=%{private}s code=%{public}d',
         errName, errCode);
       return { state: await this.pending().catch(() => true) ? 'interrupted' : 'failed' };
     } finally {
@@ -978,8 +985,8 @@ export class LocalRecoveryGateway {
     await this.unlink(this.rollbackPath());
   }
 
-  private request(method: string, params: JsonObject): Promise<JsonObject> {
-    return this.requireRuntime().request(method, params, { timeoutMs: TIMEOUT }).then((result) => result.data);
+  private request(method: string, params: JsonObject, timeoutMs?: number): Promise<JsonObject> {
+    return this.requireRuntime().request(method, params, { timeoutMs }).then((result) => result.data);
   }
 
   private requireRuntime(): ReaderRuntimeOwner {

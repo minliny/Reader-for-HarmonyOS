@@ -79,9 +79,9 @@ export async function completeReaderFirstPage(
 export interface ReaderMeasuredProgressGateway {
   hasPendingSourceSwitch(): boolean;
   persistPresentedProgress(bookId: string, title: string | undefined, anchor: LocalReadingAnchor,
-    layout: CoreReadingLayout, isAdmitted: () => boolean): Promise<ReadingSessionCommittedProgress>;
+    layout: CoreReadingLayout, isAdmitted: () => boolean, transferOnHandoff?: boolean): Promise<ReadingSessionCommittedProgress>;
   persistCanonicalProgress(bookId: string, title: string | undefined, anchor: LocalReadingAnchor,
-    layout: CoreReadingLayout, isAdmitted: () => boolean): Promise<ReadingSessionCommittedProgress>;
+    layout: CoreReadingLayout, isAdmitted: () => boolean, transferOnHandoff?: boolean): Promise<ReadingSessionCommittedProgress>;
 }
 
 export async function persistReaderMeasuredProgress(
@@ -91,11 +91,12 @@ export async function persistReaderMeasuredProgress(
   anchor: LocalReadingAnchor,
   layout: CoreReadingLayout,
   isAdmitted: () => boolean,
+  transferOnHandoff: boolean = true,
 ): Promise<ReadingSessionCommittedProgress> {
   const gateway = currentGateway();
   return gateway.hasPendingSourceSwitch() ?
-    gateway.persistCanonicalProgress(bookId, title, anchor, layout, isAdmitted) :
-    gateway.persistPresentedProgress(bookId, title, anchor, layout, isAdmitted);
+    gateway.persistCanonicalProgress(bookId, title, anchor, layout, isAdmitted, transferOnHandoff) :
+    gateway.persistPresentedProgress(bookId, title, anchor, layout, isAdmitted, transferOnHandoff);
 }
 
 export interface ReaderOrdinaryFirstPageReceipt {
@@ -202,7 +203,6 @@ export async function prepareReadingChapterOpening(
     applyChapterPositionMigration(chapter, context, restored, host.applyPosition);
     const projection = await prepareReadingChapterMeasurement(chapter, host.boundaryMode,
       (): boolean => lease.isCurrent() && lease.contentCurrent());
-    if (projection.map.scalarCount() === 0) throw new Error('READING_CONTENT_EMPTY');
     if (!await host.confirmContentMetrics(chapter, projection.map, lease.isCurrent)) return;
     if (!selectionHasContent()) return;
     if (request.prepared?.isCurrent() === false) return await lease.restartPreparedEntry();
@@ -292,5 +292,5 @@ export function lastVisibleReadingScalar(content: string, map: ReadingSurfaceLay
     const endUtf16 = map.utf16ForScalar(scalar + 1);
     if (content.substring(startUtf16, endUtf16).trim().length > 0) return scalar;
   }
-  return 0;
+  return map.residentStart() - 1;
 }

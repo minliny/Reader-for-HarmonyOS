@@ -1,6 +1,7 @@
 import type { UIContext } from '@ohos.arkui.UIContext';
 import type { FrameNode } from '@ohos.arkui.node';
 import { text as graphicsText } from '@kit.ArkGraphics2D';
+import type { ReaderNavigationPreferences } from '../../common/HarmonyCapabilityPolicy';
 import { readerOverlayViewport } from '../../ui/layout/ReaderOverlayGeometry';
 import { READER_THEME_DEFINITIONS, type ReaderThemeDefinition } from '../../ui/foundation/ReaderThemeRegistry';
 import { readerInteractiveSafeBottom, readerStableInteractiveSafeTop, readerStableInteractiveSafeBottom, type ReaderWindowMetricsSnapshot }
@@ -11,7 +12,8 @@ import { READER_LAYOUT_CLOSE_CONTROL, READER_LAYOUT_FOOTER, READER_LAYOUT_NATIVE
   READER_LAYOUT_READING_PAPER, READER_LAYOUT_ROTATION_ENVELOPE, READER_LAYOUT_SURFACE_HINT }
   from '../../ui/foundation/ReaderLayoutInvariantSignals';
 import { inspectReaderNativeMaterialPaint, type ReaderNativeMaterialAttributes } from '../../ui/layout/ReaderNativeMaterialPaint';
-import { evaluateReaderIslandContrast, readerIslandContrastPalette } from '../../ui/layout/ReaderIslandContrastEvaluator';
+import { evaluateReaderIslandContrast, evaluateReadingDialogBackdropContrast, readerIslandContrastPalette }
+  from '../../ui/layout/ReaderIslandContrastEvaluator';
 import { measureMountedTextEvidence, measuredTextReflowClips, READER_LAYOUT_IMPORT_HINT_TEXT_ID,
   READER_LAYOUT_IMPORT_LABEL_TEXT_ID, READER_LAYOUT_MOUNTED_TEXT_CONTROLLER,
   type LayoutAuditClose, type LayoutAuditHitTest, type LayoutInvariantDensityAudit,
@@ -91,7 +93,7 @@ const NATIVE_FEATURES: ReaderNativeFeatureSpec[] = [
   { id: 'online-tts-editor', trigger: 'reader-control-tts-manager-overlay', required: ['reader-tts-manager-form', 'reader-tts-manager-content'] },
   { id: 'source-v9-import-review', trigger: 'reader-source-v9-import-review', required: ['reader-source-v9-import'] },
   { id: 'source-group-select', trigger: 'reader-source-group-panel', required: ['reader-source-group-search', 'reader-source-v9-manage-groups'] },
-  { id: 'reading-appearance', trigger: 'reader-control-module-appearance', required: ['reader-control-font-grid'],
+  { id: 'reading-appearance', trigger: 'reader-control-module-appearance', required: [],
     anyVisible: READER_THEME_DEFINITIONS.map((theme: ReaderThemeDefinition): string => `reader-control-theme-${theme.id}`) },
   { id: 'reader-control-quick-home', trigger: 'reader-control-motion-dock',
     absentOrHidden: ['reader-control-quick-content-surface', 'reader-control-full-content-surface',
@@ -432,6 +434,22 @@ export class ReaderNativeLayoutAudit {
     return candidates.some((item: LayoutInvariantNativeNode): boolean => item.scrollClip) ? 'scroll-reachable' : 'absent';
   }
 
+  private filterTexts(block: LayoutInvariantNativeNode): LayoutInvariantRect[] {
+    const options = this.descendants(block.key).find((child: LayoutInvariantNativeNode): boolean =>
+      child.id === 'reader-source-filter-options' && child.opacity >= .1);
+    if (options === undefined) return [];
+    // The native scan is breadth-first. Read labels in Flex child order, not discovery order.
+    const labels: LayoutInvariantRect[] = [];
+    for (const child of this.nodes) {
+      if (child.parentKey !== options.key || child.opacity < .1) continue;
+      const text = child.type === 'Text' ? child :
+        this.descendants(child.key).find((item: LayoutInvariantNativeNode): boolean => item.type === 'Text' && item.opacity >= .1);
+      if (text?.bounds === undefined) return [];
+      labels.push(text.bounds);
+    }
+    return labels;
+  }
+
   private pushBoxDensity(result: LayoutInvariantDensityAudit[], specId: string, node: LayoutInvariantNativeNode | undefined,
     viewport?: LayoutInvariantRect, skipBottomClip: boolean = false, maxChildGap?: number): void {
     if (node === undefined || node.opacity < .1 || !hasArea(node.bounds)) return;
@@ -440,8 +458,21 @@ export class ReaderNativeLayoutAudit {
       bounds.y + bounds.height >= viewport.height - 2 && bounds.y > viewport.height - 80) return;
     const insetLeft = viewport === undefined ? undefined : bounds.x - viewport.x;
     const insetRight = viewport === undefined ? undefined : (viewport.x + viewport.width) - (bounds.x + bounds.width);
-    result.push({ specId, id: node.id, bounds, contentBounds: bounds,
-      insetLeft, insetRight, maxChildGap, viewportWidth: viewport?.width });
+    const measurement: LayoutInvariantDensityAudit = { specId, id: node.id, bounds, contentBounds: bounds,
+      insetLeft, insetRight, maxChildGap, viewportWidth: viewport?.width };
+    if (specId === 'source-filter-block') {
+      measurement.filterTexts = this.filterTexts(node);
+    } else if (specId === 'detail-preview-row' || specId === 'detail-reading-card' || specId === 'detail-reading-card-progress') {
+      const titleId = specId === 'detail-preview-row' ?
+        node.id.replace('reader-detail-preview-latest:', 'reader-detail-latest-title:') : 'reader-detail-reading-title';
+      for (const text of this.descendants(node.key)) {
+        if (text.type !== 'Text' || text.opacity < .1) continue;
+        if (text.id === titleId) measurement.titleText = text.bounds;
+        if (text.id === 'reader-detail-reading-label') measurement.readingLabel = text.bounds;
+        if (text.id === 'reader-detail-reading-meta') measurement.readingMeta = text.bounds;
+      }
+    }
+    result.push(measurement);
   }
 
   private density(viewport?: LayoutInvariantRect): LayoutInvariantDensityAudit[] {
@@ -558,6 +589,22 @@ export class ReaderNativeLayoutAudit {
       result.push({ id: feature.id, state: failed.length === 0 ? 'pass' : 'fail',
         detail: failed.length === 0 ? 'required native nodes measurable' : `missing or hidden: ${failed.join(', ')}` });
     }
+    const appearance = this.byId.get('reader-control-module-appearance');
+    if (appearance !== undefined && appearance.opacity >= .1 && hasArea(appearance.bounds)) {
+      // Fonts and paper themes occupy different parts of the same scroll view.
+      const font = this.nodes.find((node: LayoutInvariantNativeNode): boolean =>
+        node.type === 'Button' && node.id.startsWith('reader-control-font-') && node.enabled === true &&
+        node.hitTest !== 'none' && node.opacity >= .1 && containedFrame(node.bounds, node.clip) &&
+        this.within(node, appearance.key));
+      if (font !== undefined) {
+        const gridMeasured = this.nodes.some((node: LayoutInvariantNativeNode): boolean =>
+          node.id === 'reader-control-font-grid' && node.opacity >= .1 && hasArea(node.bounds) &&
+          this.within(node, appearance.key) && this.within(font, node.key));
+        result.push({ id: 'reading-appearance-font-grid', state: gridMeasured ? 'pass' : 'fail',
+          detail: gridMeasured ? 'font grid and visible native font control measurable' :
+            'visible font control has no measurable outer grid' });
+      }
+    }
     const quickContent = this.byId.get('reader-control-quick-content-surface');
     const fullContent = this.byId.get('reader-control-full-content-surface');
     const quickVisible = quickContent !== undefined && quickContent.opacity >= .1 && hasArea(quickContent.bounds);
@@ -592,8 +639,12 @@ export class ReaderNativeLayoutAudit {
     const visibleTextReader = route === 'reading' && stage !== undefined && stage.opacity >= .1 && hasArea(stage.bounds);
     const themeId = visibleTextReader ? stage?.readingPaperTheme : undefined;
     const paper = READER_THEME_DEFINITIONS.find((theme: ReaderThemeDefinition): boolean => theme.id === themeId);
+    const preferences = AppStorage.get<ReaderNavigationPreferences>('readerNavigationAppearancePreferences');
     const readingPaletteChecks = evaluateReaderIslandContrast(readerIslandContrastPalette(appScheme),
-      paper === undefined ? [] : [paper]);
+      paper === undefined ? [] : [paper], preferences);
+    if (paper !== undefined) {
+      readingPaletteChecks.push(evaluateReadingDialogBackdropContrast(appScheme, paper.paperStart, preferences));
+    }
     const compactViewport = metrics.windowRect.width > 0 && metrics.windowRect.width < 600;
     const settingsHomeVisible = route === 'settings' && this.nodes.some((node: LayoutInvariantNativeNode): boolean =>
       node.opacity >= .1 && hasArea(node.bounds) &&

@@ -65,7 +65,6 @@ interface TestInitialChapterOverrides {
   activeGateway?: ReadingInitialChapterPorts['session']['activeGateway'];
   ensureSession?: ReadingInitialChapterPorts['session']['ensureSession'];
   retirePreparedSession?: ReadingInitialChapterPorts['session']['retirePreparedSession'];
-  waitForContentIdle?: ReadingInitialChapterPorts['session']['waitForContentIdle'];
   rematerializeLocalBook?: ReadingInitialChapterPorts['session']['rematerializeLocalBook'];
   loadAppearance?: ReadingInitialChapterPorts['layout']['loadAppearance'];
   loadSettings?: ReadingInitialChapterPorts['layout']['loadSettings'];
@@ -108,7 +107,6 @@ function host(ports: TestInitialChapterOverrides = {}): ReadingInitialChapterPor
       activeGateway: ports.activeGateway ?? (() => defaultSession),
       ensureSession: ports.ensureSession ?? (async () => {}),
       retirePreparedSession: ports.retirePreparedSession ?? (() => {}),
-      waitForContentIdle: ports.waitForContentIdle ?? (async () => {}),
       rematerializeLocalBook: ports.rematerializeLocalBook,
     },
     layout: {
@@ -289,12 +287,11 @@ test('a content epoch can retry twice, while each retry clears only its speculat
   await loadInitialReading(12, host({
     activeGateway: () => session,
     loadToc: async () => { events.push('read'); throw failure; },
-    waitForContentIdle: async () => { events.push('idle'); },
     discardPreparedEntry: () => { events.push('discard'); },
     clearChapterWindow: () => { events.push('clear'); },
     fail: error => { assert.equal(error, failure); events.push('failure'); },
   }));
-  assert.deepEqual(events, ['read', 'idle', 'discard', 'clear', 'read', 'idle', 'discard', 'clear', 'read', 'failure']);
+  assert.deepEqual(events, ['read', 'discard', 'clear', 'read', 'discard', 'clear', 'read', 'failure']);
 });
 
 test('a cold directory jump stops after its proof becomes stale during the narrow entry read', async () => {
@@ -322,7 +319,6 @@ test('a cold directory jump stops after its proof becomes stale during the narro
     selection: () => ({ chapterIndex: undefined, bookmark }),
     positionContext: request => createRequestedRemoteReadingPositionContext(
       'local', 'book', request.chapterIndex, request.chapterOffset, request.positionScope, request.directoryTargetProof),
-    waitForContentIdle: async () => { events.push('idle'); },
     loadToc: async () => { events.push('toc'); return toc; },
     openInitialChapter: async () => { events.push('open'); },
     fail: error => { assert.equal(error, failure); events.push('failure'); },

@@ -46,6 +46,7 @@ function detailShortcutMotion(pressed: boolean, reduceMotion: boolean) {
 
 @Component
 export struct DetailDirectorySummary {
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
   @State private pressedKey: string = '';
   private readonly rowPress: ReaderDelayedRowPress = new ReaderDelayedRowPress((key: string): void => {
@@ -53,7 +54,6 @@ export struct DetailDirectorySummary {
   });
   private cancelPress(): void { this.rowPress.cancel(); }
   aboutToDisappear(): void { this.cancelPress(); }
-
   @StorageProp('readerAppScheme') private scheme: string = 'day';
   @Prop @Watch('refreshSummary') book: ReadingBookDetail;
   @Prop @Watch('refreshSummary') toc: LocalReadingTocEntry[] = [];
@@ -111,7 +111,7 @@ export struct DetailDirectorySummary {
 
   @Builder
   private heading() {
-    Row({ space: 8 }) {
+    Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center }) {
       Row({ space: 6 }) {
         Text('目录')
           .fontFamily(TYPE_CARD_SECTION_HEADING.fontFamily)
@@ -119,10 +119,11 @@ export struct DetailDirectorySummary {
           .lineHeight(readerLineHeightFp(TYPE_CARD_SECTION_HEADING.lineHeightFp, TYPE_CARD_SECTION_HEADING.fontSizeFp))
           .fontColor(readerAppColor('TOK_INK', this.scheme));
         Text(this.summary.chapterCountText)
+          .flexShrink(1)
           .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily)
           .fontWeight(TYPE_APP_ROW_DETAIL.fontWeight).fontSize(12).lineHeight('16fp').fontFeature('"tnum" 1')
           .fontColor(readerAppColor('TOK_MUTED', this.scheme));
-      }.layoutWeight(1);
+      }.flexGrow(1).margin({ right: 8 });
       Button({ type: ButtonType.Normal, stateEffect: false }) {
         Row({ space: 4 }) {
           Text('完整目录')
@@ -148,39 +149,37 @@ export struct DetailDirectorySummary {
         this.rowPress.observe(event, 'directory', this.directoryEnabled && this.canOpenDirectory());
       })
       .onClick((): void => { if (this.canOpenDirectory()) this.onOpenDirectory(); });
-    }.width('100%').padding({ top: 8, right: 14, bottom: 6, left: 14 }).alignItems(VerticalAlign.Center);
+    }.width('100%').padding({ top: 8, right: 14, bottom: 6, left: 14 });
   }
 
   @Builder
   private readingCard($$: DetailDirectoryReadingCard) {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
       Column({ space: 7 }) {
-        Row({ space: 8 }) {
+        Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, justifyContent: FlexAlign.SpaceBetween }) {
           Row({ space: 5 }) {
             ReaderSymbolIcon({ symbol: readerUiSymbol('source'), iconSize: 13,
               iconColor: readerAppColor('TOK_GREEN', this.scheme) });
-            Text(this.summary.readingLabel)
+            Text(this.summary.readingLabel).id('reader-detail-reading-label')
               .fontFamily(TYPE_APP_SEGMENT_LABEL.fontFamily).fontWeight(FontWeight.Medium)
               .fontSize(12).lineHeight('16fp')
               .fontColor(readerAppColor('TOK_GREEN', this.scheme))
               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-          }
+          }.margin({ right: 8 });
           if (this.summary.readingMetaText.length > 0) {
-            Text(this.summary.readingMetaText)
-              .layoutWeight(1)
+            Text(this.summary.readingMetaText).id('reader-detail-reading-meta')
               .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily).fontSize(11).lineHeight('15fp').fontFeature('"tnum" 1')
               .fontColor(readerAppColor('TOK_MUTED', this.scheme))
-              .textAlign(TextAlign.End)
-              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+              .textAlign(TextAlign.End);
           }
-        }.width('100%').alignItems(VerticalAlign.Center);
+        }.width('100%');
         Row({ space: 8 }) {
-          Text($$.target.title)
+          Text($$.target.title).id('reader-detail-reading-title')
             .layoutWeight(1)
             .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily).fontWeight(FontWeight.Bold)
             .fontSize(14).lineHeight('20fp')
             .fontColor(readerAppColor('TOK_INK', this.scheme))
-            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+            .maxLines(this.systemFontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis });
           ReaderSymbolIcon({ symbol: readerUiSymbol('chevronRight'), iconSize: 12,
             iconColor: readerAppColor('TOK_GREEN', this.scheme) });
         }.width('100%').alignItems(VerticalAlign.Center);
@@ -229,12 +228,12 @@ export struct DetailDirectorySummary {
           .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily).fontSize(11).lineHeight('16fp').fontFeature('"tnum" 1')
           .fontWeight(this.isCurrentChapter($$.target) ? FontWeight.Medium : FontWeight.Normal)
           .fontColor(readerAppColor(this.isCurrentChapter($$.target) ? 'TOK_GREEN' : 'TOK_MUTED', this.scheme));
-        Text($$.target.title)
+        Text($$.target.title).id(`reader-detail-latest-title:${$$.target.chapterIndex}`)
           .layoutWeight(1).fontFamily(TYPE_APP_ROW_DETAIL.fontFamily)
           .fontSize(13).lineHeight('18fp')
           .fontWeight(this.isCurrentChapter($$.target) ? FontWeight.Medium : FontWeight.Normal)
           .fontColor(readerAppColor(this.isCurrentChapter($$.target) ? 'TOK_GREEN' : 'TOK_INK', this.scheme))
-          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+          .maxLines(this.systemFontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis });
         if (this.isCurrentChapter($$.target)) {
           this.latestTag({ label: '当前', accent: false });
         } else if ($$.isNewest) {
@@ -279,15 +278,14 @@ export struct DetailDirectorySummary {
       }, (target: DetailDirectorySummaryTarget): string => this.shortcutKey(target, $$.opening));
     }.width('100%').padding({ left: 12, right: 12, bottom: 14 }).alignItems(HorizontalAlign.Start);
     this.fullWidthSeparator();
-    Row() {
+    Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, justifyContent: FlexAlign.SpaceBetween }) {
       Text('最新更新')
-        .layoutWeight(1)
         .fontFamily(TYPE_APP_SEGMENT_LABEL.fontFamily).fontWeight(FontWeight.Medium).fontSize(12).lineHeight('16fp')
         .fontColor(readerAppColor('TOK_MUTED', this.scheme));
       Text(this.summary.latestOrderText)
         .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily).fontSize(11).lineHeight('14fp')
         .fontColor(readerAppColor('TOK_MUTED', this.scheme));
-    }.width('100%').padding({ top: 12, right: 14, bottom: 6, left: 14 }).alignItems(VerticalAlign.Center);
+    }.width('100%').padding({ top: 12, right: 14, bottom: 6, left: 14 });
     Column() {
       ForEach(this.summary.latest, (target: DetailDirectorySummaryTarget, index: number): void => {
         Column() {

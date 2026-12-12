@@ -48,12 +48,15 @@ const roleSpecs = [
 ] as const satisfies ReadonlyArray<readonly [ReaderSurfaceMaterialRole, string, boolean]>;
 
 test('native scrolled header paint is distinct from paper in both schemes', () => {
-  for (const [scheme, tint] of [['day', '#EBFFFDF9'], ['night', '#E0242B27']]) {
+  for (const [scheme, tint, solidFill] of [
+    ['day', '#CCF5EEE2', '#FFF8F2E8'],
+    ['night', '#D1242B27', '#FF242B27'],
+  ]) {
     const paper = readerAppColor('TOK_PAPER', scheme);
     const solid = readerNativeScrolledHeaderSolid(scheme);
     assert.equal(readerNativeScrolledHeaderTint(scheme), tint);
     assert.notEqual(tint.slice(3), paper.slice(3));
-    assert.equal(solid, readerAppColor('TOK_SURFACE_SOLID', scheme));
+    assert.equal(solid, solidFill);
     assert.notEqual(solid, paper);
   }
 });
@@ -61,15 +64,17 @@ test('native scrolled header paint is distinct from paper in both schemes', () =
 test('fixed header frame retains the safe inset while backdrop paint follows its state', () => {
   const solid = readerNativeScrolledHeaderSolid('night');
   const tint = readerNativeScrolledHeaderTint('night');
-  const scrolledQuality = readerNativeHeaderFrameStyle('night', nativePreferences, true, 32);
-  const scrolledPerformance = readerNativeHeaderFrameStyle('night', { override: 'systemNative', renderMode: 'performance' }, true, 32);
-  const scrolledClassic = readerNativeHeaderFrameStyle('night', { override: 'unset', renderMode: 'quality' }, true, 32);
-  const atTop = readerNativeHeaderFrameStyle('night', nativePreferences, false, 32);
+  const scrolledQuality = readerNativeHeaderFrameStyle('night', nativePreferences, true, 32, api26Capabilities);
+  const scrolledPerformance = readerNativeHeaderFrameStyle(
+    'night', { override: 'systemNative', renderMode: 'performance' }, true, 32, api26Capabilities);
+  const scrolledClassic = readerNativeHeaderFrameStyle(
+    'night', { override: 'unset', renderMode: 'quality' }, true, 32, api26Capabilities);
+  const atTop = readerNativeHeaderFrameStyle('night', nativePreferences, false, 32, api26Capabilities);
   for (const style of [scrolledQuality, scrolledPerformance, scrolledClassic, atTop]) {
     assert.equal(style.clip, false);
     assert.equal(style.topSafeInset, 32);
   }
-  assert.equal(scrolledQuality.blurRadius, 30);
+  assert.equal(scrolledQuality.blurRadius, 18);
   assert.equal(scrolledQuality.blurColor, tint);
   assert.equal(scrolledPerformance.backgroundColor, solid);
   assert.equal(scrolledPerformance.blurRadius, 0);
@@ -194,12 +199,12 @@ test('canUseReaderNativeHostSurface gates native host surfaces on systemNative a
   }
 });
 
-test('the modal scrim uses 15vp with day and night tint and clears blur for native or performance', () => {
+test('the modal scrim clears backdrop blur across native quality, native material, and performance tiers', () => {
   const standardScrimColor = '#5C151715';
   const solidScrim = { blurred: false, radiusVp: 0, scrimColor: standardScrimColor };
   for (const [scheme, scrimColor] of [['day', '#3D151715'], ['night', '#6B000000']]) {
     assert.deepEqual(resolveReaderModalScrimSpec(nativePreferences, scheme, standardScrimColor),
-      { blurred: true, radiusVp: 15, scrimColor });
+      { blurred: false, radiusVp: 0, scrimColor });
     assert.deepEqual(resolveReaderModalScrimSpec(nativePreferences, scheme, standardScrimColor, true), solidScrim);
     const performance: ReaderNavigationPreferences = { ...nativePreferences, renderMode: 'performance' };
     assert.deepEqual(resolveReaderModalScrimSpec(performance, scheme, standardScrimColor), solidScrim);
@@ -350,6 +355,10 @@ test('static audit: frosted backgroundEffect ordering, HdsTabs icons, and render
 
   const surfaceMaterial = readFileSync(join(etsRoot, 'ui/surfaces/ReaderSurfaceMaterial.ets'), 'utf8');
   assert.equal(surfaceMaterial.includes('typeof AppStorage'), false, 'ReaderSurfaceMaterial.ets must not use typeof AppStorage');
+  const scrimModifier = surfaceMaterial.slice(surfaceMaterial.indexOf('export class ReaderModalScrimModifier'),
+    surfaceMaterial.indexOf('export const READER_NO_SHADOW'));
+  assert.match(scrimModifier, /\.backdropBlur\(\s*spec\.radiusVp\s*\)/,
+    'ReaderModalScrimModifier must apply the resolved scrim blur radius');
 
   assert.equal(navBarSource.includes('ReaderNativeTabBarItem'), false, 'HdsTabs must not wrap tab items in a custom @Component');
   assert.match(navBarSource, /ForEach\(\[`\$\{this\.scheme\}:\$\{this\.appearance\}`\]/);
@@ -411,18 +420,32 @@ test('static audit: frosted backgroundEffect ordering, HdsTabs icons, and render
     'ui/controls/ReaderInlineSelect.ets',
   ]) {
     const content = readFileSync(join(etsRoot, rel), 'utf8');
-    assert.match(content, /READER_NO_SHADOW|readerPanelOuterShadow|readerFloatingHudShadow|readerFrostedSurfaceElevation/,
+    assert.match(content, /READER_NO_SHADOW|readerPanelOuterShadow|readerFloatingHudShadow|readerFrostedSurfaceElevation|readerControlPanelLayerPaint|readerSessionCapsuleSurfacePaint/,
       `${rel} must suppress drop shadow or use fill:false outer frosted elevation`);
   }
 
-  assert.match(controlPanel, /\.shadow\(readerFloatingHudShadow\(this\.appScheme,\s*'bottom',\s*this\.surfaceMaterial\('controlPanel'\)\.frosted\)\)[\s\S]*?\.clip\(false\)/,
-    'ReaderControlPanel motion shell must use fill:false outer HUD shadow with .clip(false) when frosted');
-  assert.match(controlPanel, /\.backgroundEffect\([\s\S]*?\.clip\(true\)/,
-    'ReaderControlPanel frosted inner shell must enable .clip(true)');
+  const panelShell = controlPanel.slice(controlPanel.indexOf('private PanelSurface('), controlPanel.indexOf('private PanelHeader('));
+  assert.ok(panelShell.includes('.attributeModifier(this.panelSurfacePaint().inner)'));
+  assert.ok(panelShell.includes('.attributeModifier(this.panelSurfacePaint().outer)'));
+  assert.ok(controlPanel.includes('shadow(this.shadow).clip(this.clip)'));
+  assert.ok(controlPanel.includes('layers.innerClip,\n          readerSurfaceShadowOptions(layers.innerShadow)'));
+  assert.ok(controlPanel.includes('readerSurfaceShadowOptions(layers.outerShadow), layers.outerClip'));
+  const frostedModifier = surfaceMaterial.slice(surfaceMaterial.indexOf('export class ReaderFrostedSurfaceModifier'),
+    surfaceMaterial.indexOf('export function readerClearSurfaceEffect'));
+  assert.match(frostedModifier, /new ReaderBackgroundEffectModifier\(this\.fill, this\.effect\)\.applyNormalAttribute\(instance\)/,
+    'The frosted inner panel modifier must apply the configured effect through the shared adaptation policy');
+  assert.ok(surfaceMaterial.includes('instance.borderRadius(this.radius).clip(this.clip)'));
+  assert.ok(surfaceMaterial.includes('instance.shadow(this.shadow)'));
 
   const sessionCapsule = readFileSync(join(etsRoot, 'features/reading/ui/ReaderSessionCapsule.ets'), 'utf8');
-  assert.match(sessionCapsule, /this\.material\?\.frosted\s*===\s*true[\s\S]*?\.shadow\(READER_NO_SHADOW\)[\s\S]*?\.clip\(true\)/,
-    'ReaderSessionCapsule frosted branch must clear shadow and enable .clip(true)');
+  assert.ok(sessionCapsule.includes('readerSessionCapsuleSurfacePaint(this.scheme, frosted, this.density, this.shadow, this.border)'));
+  const capsuleFrame = sessionCapsule.slice(sessionCapsule.indexOf('export class ReaderSessionCapsuleFrame'),
+    sessionCapsule.indexOf('export struct ReaderSessionCapsuleLeading'));
+  assert.ok(capsuleFrame.includes('paint.innerClip, readerSurfaceShadowOptions(paint.innerShadow)).applyNormalAttribute(instance)'));
+  assert.ok(capsuleFrame.includes('.shadow(readerSurfaceShadowOptions(paint.innerShadow))'));
+  assert.ok(capsuleFrame.includes('.clip(paint.innerClip)'));
+  assert.ok(sessionCapsule.includes('.shadow(readerSurfaceShadowOptions(this.capsuleLayers().outerShadow))'));
+  assert.ok(sessionCapsule.includes('.clip(this.capsuleLayers().outerClip)'));
 
   assert.match(backBar, /this\.nativeChrome\(\)\s*\?\s*READER_NO_SHADOW\s*:[\s\S]*?this\.surfaceMaterial\(\)\?\.frosted\s*===\s*true\s*\?[\s\S]*?readerFrostedSurfaceElevation\([\s\S]*?:\s*READER_NO_SHADOW\)[\s\S]*?\.clip\(false\)/,
     'PageBackBar must keep fixed frosted bars shadowless and route raised/floating frosted bars through fill:false readerFrostedSurfaceElevation with .clip(false)');
@@ -438,29 +461,31 @@ test('static audit: frosted backgroundEffect ordering, HdsTabs icons, and render
   const panelFrame = readFileSync(join(etsRoot, 'ui/surfaces/ReaderPanelFrame.ets'), 'utf8');
   assert.equal(/\.shadow\(shadow\)/.test(panelFrame), false,
     'ReaderPanelFrame applyMaterialPaint must not attach non-zero shadow to clipped inner nodes');
-  for (const frameCase of [
-    "case 'floating-action-dock':",
-    "case 'reader-menu':",
-    "if (this.id === 'manga-directory-sheet')",
-    "if (this.id === 'manga-dock')",
-  ]) {
-    const idx = panelFrame.indexOf(frameCase);
-    assert.ok(idx >= 0, `ReaderPanelFrame must define ${frameCase}`);
-    const returnIdx = panelFrame.indexOf('return;', idx);
-    assert.ok(returnIdx > idx);
-    assert.match(panelFrame.slice(idx, returnIdx + 7), /\.clip\(true\)/,
-      `ReaderPanelFrame ${frameCase} must enable .clip(true)`);
+  const activeFramePaint = panelFrame.slice(panelFrame.indexOf('applyNormalAttribute('),
+    panelFrame.indexOf('private applyMaterialPaint('));
+  assert.ok(activeFramePaint.startsWith('applyNormalAttribute(instance: CommonAttribute): void {\n    instance.shadow(READER_NO_SHADOW);'));
+  for (const frameCase of ["if (this.id === 'floating-action-capsule')", "if (this.id === 'reader-card')"]) {
+    const start = activeFramePaint.indexOf(frameCase);
+    const end = activeFramePaint.indexOf('return;', start);
+    assert.ok(start >= 0 && end > start && activeFramePaint.slice(start, end).includes('.clip(true)'), frameCase);
+  }
+  const readerFill = activeFramePaint.slice(activeFramePaint.indexOf("readerFrostedInnerSurfaceColor('contentSheet'"));
+  assert.ok(readerFill.includes("this.id === 'reader-quick-fill'") && readerFill.includes('.clip(true)'));
+  assert.ok(panelFrame.includes("'reader-full-fill'"));
+  for (const retired of ['floating-action-dock', 'reader-menu', 'manga-directory-sheet', 'manga-dock']) {
+    assert.equal(panelFrame.includes(`'${retired}'`), false, `retired panel frame ${retired}`);
   }
 
   const boundedSurface = readFileSync(join(etsRoot, 'ui/surfaces/ReaderBoundedSurface.ets'), 'utf8');
   assert.match(boundedSurface, /\.shadow\(READER_NO_SHADOW\)/,
     'ReaderBoundedFrameModifier applyMaterialFrame must keep READER_NO_SHADOW on clipped inner nodes');
-  const sourceSwitchIdx = boundedSurface.indexOf("if (this.id === 'source-switch-window')");
-  assert.ok(sourceSwitchIdx >= 0);
+  assert.equal(boundedSurface.includes("'source-switch-window'"), false, 'the old bounded source-switch window is retired');
+  const sourceSwitchIdx = boundedSurface.indexOf("if (this.id === 'source-switch-drawer')");
   const sourceSwitchReturnIdx = boundedSurface.indexOf('return;', sourceSwitchIdx);
-  assert.ok(sourceSwitchReturnIdx > sourceSwitchIdx);
-  assert.match(boundedSurface.slice(sourceSwitchIdx, sourceSwitchReturnIdx + 7), /\.clip\(true\)/,
-    'ReaderBoundedSurface source-switch-window must enable .clip(true)');
+  assert.ok(sourceSwitchIdx >= 0 && sourceSwitchReturnIdx > sourceSwitchIdx);
+  const sourceSwitchPaint = boundedSurface.slice(sourceSwitchIdx, sourceSwitchReturnIdx);
+  assert.ok(sourceSwitchPaint.includes('.clip(true)'));
+  assert.ok(sourceSwitchPaint.includes('.shadow(READER_NO_SHADOW)'));
 
   const readingTopBar = readFileSync(join(etsRoot, 'ui/chrome/ReaderReadingTopBar.ets'), 'utf8');
   assert.match(readingTopBar, /\.backgroundEffect\([\s\S]*?\.clip\(true\)/,
@@ -472,10 +497,8 @@ test('static audit: frosted backgroundEffect ordering, HdsTabs icons, and render
       relative + ' must enable .clip(true) on the node that owns the frosted effect');
   }
 
-  assert.match(surfaceSpecs, /export function readerFloatingHudShadow\([\s\S]*fill:\s*false/);
   assert.match(surfaceSpecs, /export function readerFrostedSurfaceElevation\([\s\S]*?fill:\s*false/,
     'readerFrostedSurfaceElevation must use fill: false so frosted outer shadows never bleed through translucent backing');
-  assert.match(controlPanel, /readerFloatingHudShadow/);
   assert.match(readingTopBar, /readerFloatingHudShadow/);
 });
 

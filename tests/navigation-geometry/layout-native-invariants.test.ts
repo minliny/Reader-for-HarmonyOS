@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { layoutReceiptProblem } from '../../scripts/lib/vm-journey-evidence.mjs';
 import type { LayoutInvariantNode, LayoutInvariantRect } from '../../entry/src/main/ets/ui/layout/LayoutInvariantEvaluator.ts';
 import { evaluateLayoutAndNativeInvariants, measureMountedTextEvidence, measuredTextReflowClips, READER_LAYOUT_IMPORT_LABEL_TEXT_ID,
-  type LayoutInvariantNativeNode, type LayoutInvariantNativeSample,
+  type LayoutInvariantDensityAudit, type LayoutInvariantNativeNode, type LayoutInvariantNativeSample,
   type LayoutInvariantSurfaceAudit }
   from '../../entry/src/main/ets/app/diagnostics/LayoutInvariantNativeAudit.ts';
 import { inspectReaderNativeMaterialPaint } from '../../entry/src/main/ets/ui/layout/ReaderNativeMaterialPaint.ts';
@@ -350,6 +350,87 @@ test('R12 catches historical control-island, chip, inset and stretched-cover siz
   assert.deepEqual(tabletLargeFont.violations, []);
 });
 
+test('R12 independently admits the scaled control chapter card and rejects missing or excess lane space', () => {
+  for (const [scale, cardHeight, bookmarkHeight] of [[1.6, 129, 36], [2.0, 148, 42]]) {
+    const card = { specId: 'reader-control-chapter-card', id: 'reader-control-chapter-progress-card',
+      bounds: rect(27, 345, 250, cardHeight) };
+    const bookmark = { specId: 'reader-control-bookmark-lane', id: 'reader-control-chapter-bookmark-lane',
+      bounds: rect(27, 405, 250, bookmarkHeight) };
+    const valid = gate({ density: [card, bookmark] }, scale);
+    assert.ok(valid.observedRules.includes('R12'));
+    assert.deepEqual(valid.missing, []);
+    assert.deepEqual(valid.violations, []);
+
+    for (const height of [cardHeight - 5, cardHeight + 5]) {
+      const result = gate({ density: [{ ...card, bounds: { ...card.bounds, height } }, bookmark] }, scale);
+      assert.deepEqual(result.violations.map(v => [v.rule, v.nodeId]), [['R12', card.id]]);
+    }
+    for (const height of [bookmarkHeight - 5, bookmarkHeight + 5]) {
+      const result = gate({ density: [card, { ...bookmark, bounds: { ...bookmark.bounds, height } }] }, scale);
+      assert.deepEqual(result.violations.map(v => [v.rule, v.nodeId]), [['R12', bookmark.id]]);
+    }
+    const blank = gate({ density: [{ ...card, contentBounds: rect(27, 345, 250, 10) }, bookmark] }, scale);
+    assert.deepEqual(blank.violations.map(v => [v.rule, v.nodeId]), [['R12', card.id]]);
+  }
+});
+
+test('R12 admits rounded source footer line growth near 2x without allowing an oversized footer action', () => {
+  const footer = { specId: 'source-footer-action', id: 'source-back:1:import:footer', bounds: rect(138, 500, 128, 58) };
+  const valid = gate({ density: [footer] }, 1.95);
+  assert.ok(valid.observedRules.includes('R12'));
+  assert.deepEqual(valid.missing, []);
+  assert.deepEqual(valid.violations, []);
+  const oversized = gate({ density: [{ ...footer, bounds: { ...footer.bounds, height: 62 } }] }, 1.95);
+  assert.deepEqual(oversized.violations.map(v => [v.rule, v.nodeId]), [['R12', footer.id]]);
+});
+
+test('R12 requires mounted two-line title boxes before allowing taller detail rows', () => {
+  const issues = (height: number, titleText?: LayoutInvariantRect, scale = 2) =>
+    gate({ density: [{ specId: 'detail-preview-row', id: 'latest', bounds: rect(16, 100, 288, height),
+      titleText }] }, scale).violations.map(v => v.rule);
+  const title = rect(72, 109, 180, 72);
+  assert.deepEqual(issues(90, title), []);
+  assert.deepEqual(issues(76, rect(72, 109, 180, 58), 1.6), []);
+  assert.deepEqual(issues(91, title), ['R12']);
+  assert.deepEqual(issues(71), ['R12']);
+  assert.deepEqual(issues(71, rect(72, 109, 180, 36)), ['R12']);
+  assert.deepEqual(issues(90, rect(72, 209, 180, 72)), ['R12']);
+  assert.deepEqual(issues(90, rect(72, 109, 180, 64)), ['R12']);
+  assert.deepEqual(issues(73, rect(72, 109, 180, 54), 1.5), ['R12']);
+});
+
+test('R12 counts reading title and stacked metadata independently, retaining the progress budget', () => {
+  const issues = (height: number, evidence: Partial<LayoutInvariantDensityAudit>, progress = false) =>
+    gate({ density: [{ specId: progress ? 'detail-reading-card-progress' : 'detail-reading-card',
+      id: 'reading', bounds: rect(28, 100, 264, height), ...evidence }] }, 2).violations.map(v => v.rule);
+  const title = { titleText: rect(40, 152, 200, 80) };
+  const stacked = { readingLabel: rect(40, 112, 92, 32), readingMeta: rect(40, 144, 140, 30) };
+  assert.deepEqual(issues(144, title), []);
+  assert.deepEqual(issues(145, title), ['R12']);
+  assert.deepEqual(issues(134, stacked), []);
+  assert.deepEqual(issues(135, stacked), ['R12']);
+  assert.deepEqual(issues(185, { ...stacked, titleText: rect(40, 182, 200, 80) }, true), []);
+  assert.deepEqual(issues(105, { readingMeta: stacked.readingMeta }), ['R12']);
+  assert.deepEqual(issues(105, { ...stacked, readingMeta: rect(138, 113, 140, 30) }), ['R12']);
+  assert.deepEqual(issues(105, { ...stacked, readingMeta: rect(40, 166, 140, 30) }), ['R12']);
+});
+
+test('R12 counts actual filter rows and wrapped labels, never empty Flex space', () => {
+  const issues = (height: number, filterTexts?: LayoutInvariantRect[]) =>
+    gate({ density: [{ specId: 'source-filter-block', id: 'filters', bounds: rect(16, 100, 288, height),
+      filterTexts }] }, 2).violations.map(v => v.rule);
+  const select = rect(28, 253, 108, 36);
+  const group = rect(176, 251, 86, 40);
+  const count = rect(16, 308, 92, 32);
+  assert.deepEqual(issues(240, [select, group, count]), []);
+  assert.deepEqual(issues(241, [select, group, count]), ['R12']);
+  assert.deepEqual(issues(282, [rect(28, 250, 108, 36), rect(28, 302, 170, 80), rect(226, 326, 70, 32)]), []);
+  assert.deepEqual(issues(201), ['R12']);
+  assert.deepEqual(issues(201, [select, rect(176, 255, 86, 32)]), ['R12']);
+  assert.deepEqual(issues(240, [select, group, rect(16, 308, 92, 48)]), ['R12']);
+  assert.deepEqual(issues(240, [select, group, rect(16, 398, 92, 32)]), ['R12']);
+});
+
 test('R12 separates the detail source target, painted pill, reading card and latest rows', () => {
   const detail = (specId: string, height: number, inset: number, width: number = 320 - inset * 2) => ({
     specId, id: specId, bounds: rect(inset, 100, width, height), insetLeft: inset, insetRight: 320 - inset - width,
@@ -517,8 +598,8 @@ test('bookshelf toolbar R12 bounds enforce Paper & Pine 2.0 sizes and systemTabP
   const pass = gate({
     density: [
       { id: 'reader-bookshelf-filter-toggle', specId: 'bookshelf-filter-toggle', bounds: rect(362, 178, 34, 34), contentBounds: rect(362, 178, 34, 34) },
-      { id: 'reader-bookshelf-view-list', specId: 'bookshelf-view-pill', bounds: rect(326, 180, 30, 30), contentBounds: rect(326, 180, 30, 30) },
-      { id: 'reader-bookshelf-view-cover', specId: 'bookshelf-view-pill', bounds: rect(296, 180, 30, 30), contentBounds: rect(296, 180, 30, 30) },
+      { id: 'reader-bookshelf-view-list', specId: 'bookshelf-view-pill', bounds: rect(326, 178, 34, 34), contentBounds: rect(326, 178, 34, 34) },
+      { id: 'reader-bookshelf-view-cover', specId: 'bookshelf-view-pill', bounds: rect(292, 178, 34, 34), contentBounds: rect(292, 178, 34, 34) },
     ],
     nodes: [
       leaf('Image', 'tab-icon', rect(60, 80, 24, 24)),
@@ -529,9 +610,19 @@ test('bookshelf toolbar R12 bounds enforce Paper & Pine 2.0 sizes and systemTabP
   assert.deepEqual(pass.missing, []);
   assert.equal(pass.nativeAudit?.imageCount, 1);
 
+  const undersizedPills = gate({
+    density: [
+      { id: 'reader-bookshelf-view-list', specId: 'bookshelf-view-pill', bounds: rect(326, 178, 30, 34), contentBounds: rect(326, 178, 30, 34) },
+      { id: 'reader-bookshelf-view-cover', specId: 'bookshelf-view-pill', bounds: rect(292, 178, 34, 30), contentBounds: rect(292, 178, 34, 30) },
+    ],
+  });
+  assert.deepEqual(undersizedPills.violations.map(issue => [issue.rule, issue.nodeId]), [
+    ['R12', 'reader-bookshelf-view-list'], ['R12', 'reader-bookshelf-view-cover'],
+  ]);
+
   const oversizedTextButton = gate({
     density: [
-      { id: 'reader-bookshelf-view-cover', specId: 'bookshelf-view-pill', bounds: rect(238, 178, 163.86, 32), contentBounds: rect(238, 178, 163.86, 32) },
+      { id: 'reader-bookshelf-view-cover', specId: 'bookshelf-view-pill', bounds: rect(238, 178, 163.86, 34), contentBounds: rect(238, 178, 163.86, 34) },
     ],
     nodes: [
       leaf('Image', 'Image:unmeasured', rect(0, 0, 0, 0), { opacity: 1 }),

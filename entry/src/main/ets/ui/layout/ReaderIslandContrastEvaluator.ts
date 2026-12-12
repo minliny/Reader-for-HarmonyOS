@@ -1,7 +1,18 @@
+import { normalizeReaderNavigationPreferences, resolveReaderModalScrimSpec, type ReaderNavigationPreferences }
+  from '../../common/HarmonyCapabilityPolicy';
 import { readerIslandControlPaint } from '../foundation/ReaderIslandControlPaint';
 import type { ReaderIslandControlTone } from '../foundation/ReaderIslandControlPaint';
 import { READER_THEME_DEFINITIONS, readerAppColor, type ReaderThemeDefinition } from '../foundation/ReaderThemeRegistry';
-import { readerIslandCardPaint, readerReadingPanelPaint } from '../surfaces/ReaderReadingPanelPaint';
+import {
+  readerDialogSurfacePaint,
+  readerFrostedContentSheetFill,
+  readerIslandCardPaint,
+  readerReadingPanelPaint,
+  readerSurfaceLayerSpec,
+  type ReaderSurfaceLayerSpec,
+  type ReaderSurfaceMaterialState,
+  type ReaderSurfaceTier,
+} from '../surfaces/ReaderReadingPanelPaint';
 
 interface ReaderColorChannels {
   r: number;
@@ -37,7 +48,13 @@ export interface ReaderIslandContrastCheck {
   id: string;
   actual: number;
   minimum: number;
+  maximum?: number;
 }
+
+const READER_SURFACE_TIERS: ReaderSurfaceTier[] = ['chromeBar', 'controlPanel', 'modalSheet', 'innerCard'];
+const READER_SURFACE_SCHEMES: string[] = ['day', 'night'];
+const READER_SURFACE_MATERIALS: ReaderSurfaceMaterialState[] = ['frosted', 'solid'];
+const READER_DIALOG_BACKDROP_MIN_CONTRAST = 1.01;
 
 function colorChannels(argb: string): ReaderColorChannels {
   const value = Number.parseInt(argb.slice(1), 16);
@@ -53,6 +70,12 @@ function luminance(color: ReaderColorChannels): number {
   return 0.2126 * linearChannel(color.r) + 0.7152 * linearChannel(color.g) + 0.0722 * linearChannel(color.b);
 }
 
+function contrast(foreground: ReaderColorChannels, background: ReaderColorChannels): number {
+  const front = luminance(foreground);
+  const back = luminance(background);
+  return (Math.max(front, back) + 0.05) / (Math.min(front, back) + 0.05);
+}
+
 function composite(foreground: ReaderColorChannels, background: ReaderColorChannels): ReaderColorChannels {
   const alpha = foreground.alpha;
   return {
@@ -66,9 +89,85 @@ function composite(foreground: ReaderColorChannels, background: ReaderColorChann
 /** WCAG relative luminance and contrast after painting the foreground over the backing color. */
 export function readerIslandContrastRatio(foreground: string, background: string): number {
   const backing = colorChannels(background);
-  const frontLuminance = luminance(composite(colorChannels(foreground), backing));
-  const backLuminance = luminance(backing);
-  return (Math.max(frontLuminance, backLuminance) + 0.05) / (Math.min(frontLuminance, backLuminance) + 0.05);
+  return contrast(composite(colorChannels(foreground), backing), backing);
+}
+
+function paintedSurface(spec: ReaderSurfaceLayerSpec, backing: ReaderColorChannels): ReaderColorChannels {
+  return composite(colorChannels(spec.fill), backing);
+}
+
+function dialogBackdrop(scheme: string, paper: ReaderColorChannels,
+  preferences: ReaderNavigationPreferences): ReaderColorChannels {
+  const scrim = resolveReaderModalScrimSpec(preferences, scheme, readerAppColor('app.scrim.modal', scheme));
+  return composite(colorChannels(scrim.scrimColor), paper);
+}
+
+export function evaluateReadingDialogBackdropContrast(appScheme: string, paperColor: string,
+  preferences: ReaderNavigationPreferences = normalizeReaderNavigationPreferences(undefined)): ReaderIslandContrastCheck {
+  const dialog = readerDialogSurfacePaint(appScheme);
+  const backing = dialogBackdrop(dialog.scheme, colorChannels(paperColor), preferences);
+  return {
+    id: `live-dialog:${dialog.scheme}:fill-vs-backdrop`,
+    actual: contrast(paintedSurface(dialog, backing), backing),
+    minimum: READER_DIALOG_BACKDROP_MIN_CONTRAST,
+  };
+}
+
+function checkSurfacePaint(checks: ReaderIslandContrastCheck[], spec: ReaderSurfaceLayerSpec,
+  backing: ReaderColorChannels, id: string, fillColor: string = spec.fill): ReaderColorChannels {
+  const sourceFill = colorChannels(fillColor);
+  const fill = composite(sourceFill, backing);
+  const edge = composite(colorChannels(spec.outline), fill);
+  checks.push({ id: `${id}:outline-width`, actual: spec.outlineWidth, minimum: 1 });
+  checks.push({ id: `${id}:fill-alpha`, actual: sourceFill.alpha, minimum: 0.75 });
+  checks.push({ id: `${id}:outline-alpha`, actual: colorChannels(spec.outline).alpha, minimum: 0.18 });
+  checks.push({
+    id: `${id}:outline-vs-fill`,
+    actual: spec.scheme === 'day' ? (luminance(fill) + 0.05) / (luminance(edge) + 0.05) : contrast(edge, fill),
+    minimum: 1.02,
+  });
+  return fill;
+}
+
+/** Audit the active tier/material combinations and the frosted quick/full fill. */
+export function evaluateReaderSurfaceMatrix(
+  preferences: ReaderNavigationPreferences = normalizeReaderNavigationPreferences(undefined),
+): ReaderIslandContrastCheck[] {
+  const checks: ReaderIslandContrastCheck[] = [];
+  for (const scheme of READER_SURFACE_SCHEMES) {
+    const paper = colorChannels(readerAppColor('TOK_PAPER', scheme));
+    for (const tier of READER_SURFACE_TIERS) {
+      for (const material of READER_SURFACE_MATERIALS) {
+        const spec = readerSurfaceLayerSpec(tier, scheme, material);
+        const id = `surface:${tier}:${scheme}:${material}`;
+        const panel = tier === 'innerCard' ? paintedSurface(readerSurfaceLayerSpec('controlPanel', scheme, material), paper) : undefined;
+        const fill = checkSurfacePaint(checks, spec, panel ?? paper, id);
+        checks.push({
+          id: `${id}:fill-vs-paper`, actual: contrast(panel === undefined ? fill : paintedSurface(spec, paper), paper),
+          minimum: material === 'frosted' ? 1.005 : 1.01,
+        });
+        if (material === 'frosted') {
+          checks.push({ id: `${id}:brightness`, actual: spec.blurBrightness, minimum: 0, maximum: 1 });
+          checks.push({ id: `${id}:inactive-alpha`, actual: colorChannels(spec.inactiveColor).alpha, minimum: 1 });
+        }
+        if (panel !== undefined) {
+          checks.push({ id: `${id}:panel-separation`, actual: contrast(fill, panel), minimum: 1.003 });
+        }
+      }
+    }
+    const dialog = readerDialogSurfacePaint(scheme);
+    const dialogId = `surface:dialog:${scheme}:${dialog.material}`;
+    const backing = dialogBackdrop(scheme, paper, preferences);
+    const dialogFill = checkSurfacePaint(checks, dialog, backing, dialogId);
+    checks.push({ id: `${dialogId}:fill-vs-backdrop`, actual: contrast(dialogFill, backing), minimum: READER_DIALOG_BACKDROP_MIN_CONTRAST });
+
+    const contentId = `surface:contentSheet:${scheme}:frosted`;
+    const panel = paintedSurface(readerSurfaceLayerSpec('controlPanel', scheme, 'frosted'), paper);
+    const contentFill = checkSurfacePaint(checks, readerSurfaceLayerSpec('innerCard', scheme, 'frosted'), panel,
+      contentId, readerFrostedContentSheetFill(scheme));
+    checks.push({ id: `${contentId}:panel-separation`, actual: contrast(contentFill, panel), minimum: 1.003 });
+  }
+  return checks;
 }
 
 function controlColors(scheme: string, enabled: boolean, tone: ReaderIslandControlTone = 'normal'):
@@ -96,8 +195,9 @@ export function readerIslandContrastPalette(scheme: string): ReaderIslandContras
 }
 
 export function evaluateReaderIslandContrast(palette: ReaderIslandContrastPalette,
-  papers: ReaderThemeDefinition[] = READER_THEME_DEFINITIONS): ReaderIslandContrastCheck[] {
-  const checks: ReaderIslandContrastCheck[] = [];
+  papers: ReaderThemeDefinition[] = READER_THEME_DEFINITIONS,
+  preferences?: ReaderNavigationPreferences): ReaderIslandContrastCheck[] {
+  const checks: ReaderIslandContrastCheck[] = evaluateReaderSurfaceMatrix(preferences);
   const ratio = (id: string, foreground: string, background: string, minimum: number): void => {
     checks.push({ id, actual: readerIslandContrastRatio(foreground, background), minimum });
   };

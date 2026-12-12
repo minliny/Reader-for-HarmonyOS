@@ -2,13 +2,12 @@ import deviceInfo from '@ohos.deviceInfo';
 import lazy { uiMaterial } from '@kit.ArkUI';
 import { readerHarmonyCapabilities } from '../../common/HarmonyCapabilityProbe';
 import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_NATIVE_MATERIAL } from '../foundation/ReaderLayoutInvariantSignals';
-import { readerSurfaceOutlinePaint } from './ReaderReadingPanelPaint';
+import { ReaderBackgroundEffectModifier } from '../layout/ReaderPageNativeAttributes';
+import { READER_NO_SURFACE_SHADOW, readerSurfaceOutlinePaint } from './ReaderReadingPanelPaint';
+import { readerSurfaceShadowOptions } from './ReaderSurfaceSpecs';
 import {
-  isReaderNativeChromeStyle,
-  isReaderRealtimeBlurEnabled,
   normalizeReaderNavigationPreferences,
   resolveReaderCustomSurfacePaint,
-  resolveReaderModalScrimColor,
   resolveReaderModalScrimSpec,
   resolveReaderSurfacePaintPolicy,
   type ReaderCustomSurfacePaint,
@@ -28,10 +27,42 @@ export function defaultNavigationPreferences(): ReaderNavigationPreferences {
 export function isReaderFrostedInnerSurfaceActive(): boolean {
   try {
     const preferences = AppStorage.get<ReaderNavigationPreferences>('readerNavigationAppearancePreferences');
-    return preferences !== undefined && isReaderNativeChromeStyle(preferences) && isReaderRealtimeBlurEnabled(preferences);
+    return preferences !== undefined && readerCustomSurfacePaint('controlPanel', preferences).frosted;
   } catch (_e) {
     return false;
   }
+}
+
+/** Shared material application for business-owned shells. Callers keep their
+ * geometry and content; only the native effect/border chain lives here. */
+export class ReaderFrostedSurfaceModifier implements AttributeModifier<CommonAttribute> {
+  private readonly fill: ResourceColor;
+  private readonly effect: BackgroundEffectOptions | undefined;
+  private readonly border: BorderOptions | undefined;
+  private readonly radius: number;
+  private readonly clip: boolean;
+  private readonly shadow: ShadowOptions | undefined;
+
+  constructor(fill: ResourceColor, effect: BackgroundEffectOptions | undefined,
+    border: BorderOptions | undefined, radius: number = 0, clip: boolean = true, shadow?: ShadowOptions) {
+    this.fill = fill;
+    this.effect = effect;
+    this.border = border;
+    this.radius = radius;
+    this.clip = clip;
+    this.shadow = shadow;
+  }
+
+  applyNormalAttribute(instance: CommonAttribute): void {
+    new ReaderBackgroundEffectModifier(this.fill, this.effect).applyNormalAttribute(instance);
+    instance.border(this.border);
+    if (this.radius > 0) instance.borderRadius(this.radius).clip(this.clip);
+    if (this.shadow !== undefined) instance.shadow(this.shadow);
+  }
+}
+
+export function readerClearSurfaceEffect(instance: CommonAttribute): void {
+  instance.backgroundEffect(undefined);
 }
 
 export class ReaderModalScrimModifier implements AttributeModifier<CommonAttribute> {
@@ -53,32 +84,16 @@ export class ReaderModalScrimModifier implements AttributeModifier<CommonAttribu
   }
 
   applyNormalAttribute(instance: CommonAttribute): void {
-    const explicitTransparent = this.standardScrim === Color.Transparent ||
-      (typeof this.standardScrim === 'string' &&
-        (this.standardScrim === 'transparent' || this.standardScrim === '#00000000'));
-    if (explicitTransparent) {
-      instance.backgroundColor(Color.Transparent).backgroundEffect(undefined).backdropBlur(0);
-      return;
-    }
-    const standardString = typeof this.standardScrim === 'string' ? this.standardScrim : '#00000000';
-    const resolved = typeof this.standardScrim === 'string'
-      ? resolveReaderModalScrimColor(this.preferences, this.scheme, standardString, false,
-        this.overlayUsesNativeMaterial, this.allowBlur, this.strongScrim)
-      : this.standardScrim;
-    const scrimSpec = resolveReaderModalScrimSpec(this.preferences, this.scheme, standardString,
-      this.overlayUsesNativeMaterial);
-    const blurRadius = this.allowBlur && isReaderNativeChromeStyle(this.preferences) && scrimSpec.blurred
-      ? scrimSpec.radiusVp : 0;
-    instance.backgroundColor(resolved).backgroundEffect(undefined).backdropBlur(blurRadius);
+    const standardColor = typeof this.standardScrim === 'string' ? this.standardScrim : '#00000000';
+    const spec = resolveReaderModalScrimSpec(this.preferences, this.scheme, standardColor,
+      this.overlayUsesNativeMaterial, this.allowBlur, this.strongScrim);
+    const color = typeof this.standardScrim === 'string'
+      ? (spec.scrimColor === 'transparent' ? Color.Transparent : spec.scrimColor) : this.standardScrim;
+    instance.backgroundColor(color).backgroundEffect(undefined).backdropBlur(spec.radiusVp);
   }
 }
 
-export const READER_NO_SHADOW: ShadowOptions = {
-  radius: 0,
-  color: Color.Transparent,
-  offsetX: 0,
-  offsetY: 0,
-};
+export const READER_NO_SHADOW: ShadowOptions = readerSurfaceShadowOptions(READER_NO_SURFACE_SHADOW);
 
 const materialCache: Map<string, uiMaterial.ImmersiveMaterial> = new Map<string, uiMaterial.ImmersiveMaterial>();
 
@@ -86,7 +101,7 @@ export function readerCustomSurfacePaint(
   role: ReaderSurfaceMaterialRole,
   preferences: ReaderNavigationPreferences,
 ): ReaderCustomSurfacePaint {
-  return resolveReaderCustomSurfacePaint(role, preferences);
+  return resolveReaderCustomSurfacePaint(role, preferences, readerHarmonyCapabilities());
 }
 
 export function readerCustomSurfaceBackground(

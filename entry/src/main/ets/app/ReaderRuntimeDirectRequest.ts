@@ -1,18 +1,18 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { isReaderCoreTransactionPendingError, ReaderCoreRequestError, type JsonObject, type ReaderCoreResultEvent, type ReaderCoreRuntime } from '@reader/core-harmony';
 import { BookRequestNotDispatchedError, type BookRequestOptions } from './BookRequestScheduler';
-import { coreAdmissionFailureSummary, httpResponseFailureSummary } from '../common/ErrorMessage';
+import { readerCoreRequestTimeoutMs } from './ReaderCoreRequestTimeout';
+import { coreAdmissionFailureSummary, errorMessageOf, httpResponseFailureSummary } from '../common/ErrorMessage';
 import type { ReaderHostRegistry } from './ReaderHostRegistry';
 import type { ReaderMangaProbeRegistry } from './ReaderMangaProbeRegistry';
 import { readerRuleMutationEffects } from './ReaderRuleMutationEffects';
 import type { ReaderRuntimeImageResources } from './ReaderRuntimeImageResources';
 import type { ReadingEntryPreparation } from '../features/reading/application/ReadingEntryPreparation';
-import { isSourceManagementMutation } from '../features/source/application/SourceReadPolicy';
+import { refreshesSourceManagementAfterRequest } from '../features/source/application/SourceReadPolicy';
 
 const LOG_DOMAIN = 0x5244;
 
 export interface ReaderDirectRequestPorts {
-  readonly defaultTimeoutMs: number;
   readonly host: ReaderHostRegistry;
   readonly images: ReaderRuntimeImageResources;
   readonly mangaProbes: ReaderMangaProbeRegistry;
@@ -30,8 +30,8 @@ export interface ReaderDirectRequestPorts {
 }
 
 /**
- * Executes direct Core RPC calls with preparation invalidation, download-storage
- * mutation fencing, source-check/manga-probe routing, and cache cleanup receipts.
+ * Executes direct Core RPC calls with source-check and manga-probe routing,
+ * library replacement, and cache cleanup receipts.
  */
 export class ReaderRuntimeDirectExecutor {
   private readonly ports: ReaderDirectRequestPorts;
@@ -41,12 +41,15 @@ export class ReaderRuntimeDirectExecutor {
     this.ports = ports;
   }
 
-  async execute(method: string, params: JsonObject = {}, options: BookRequestOptions = {}): Promise<ReaderCoreResultEvent> {
+  async execute(method: string, params: JsonObject = {}, requestOptions: BookRequestOptions = {}): Promise<ReaderCoreResultEvent> {
+    const options: BookRequestOptions = {
+      ...requestOptions,
+      timeoutMs: requestOptions.timeoutMs ?? readerCoreRequestTimeoutMs(method),
+    };
     const effect = readerRuleMutationEffects(method, params);
     const preparationEffect = effect.method;
     const replacesLibrary = preparationEffect === 'runtime.storage.apply' || preparationEffect === 'runtime.storage.restore';
     const preparations = this.ports.readingEntryPreparations();
-    let invalidatesPreparation = false;
     let dispatched = false;
     try {
       await this.ports.start();
@@ -59,7 +62,7 @@ export class ReaderRuntimeDirectExecutor {
         await this.ports.waitForDownloadStorageIdle();
       }
       const canDispatch = (): boolean => this.ports.isReady(method, params) &&
-        options.canContinue?.() !== false && options.canDispatch?.() !== false;
+        options.shouldCancel?.() !== true && options.canContinue?.() !== false && options.canDispatch?.() !== false;
       if (!canDispatch()) throw new BookRequestNotDispatchedError('Reader Core request was not dispatched');
       if (preparationEffect === 'cache.clear' || preparationEffect === 'bookshelf.remove' || preparationEffect === 'bookshelf.removeBatch' ||
         preparationEffect === 'source.delete' || preparationEffect === 'manga.sourceSwitch.commit' ||
@@ -67,10 +70,12 @@ export class ReaderRuntimeDirectExecutor {
         preparationEffect === 'source.switch.commit' || preparationEffect === 'source.switch.abort' || replacesLibrary) {
         this.ports.advancePreparationIntentEpoch();
       }
-      invalidatesPreparation = preparations.beginRequest(method, params);
-      this.ports.images.retireInvalidDisplaySessions();
       if (replacesLibrary) {
         let rejectedBeforeExecution = false;
+        const observeReplacement = (): void => {
+          preparations.observeCoreChange(preparationEffect, effect.params, {});
+          this.ports.images.retireInvalidDisplaySessions();
+        };
         return await this.ports.withLibraryReplacement(async (confirm: () => Promise<void>, current: () => boolean): Promise<ReaderCoreResultEvent> => {
           let reconciliationFailure: Error | undefined;
           await this.ports.closeMangaPreparation();
@@ -82,9 +87,10 @@ export class ReaderRuntimeDirectExecutor {
             dispatched = true;
             let result: ReaderCoreResultEvent;
             try {
-              result = await runtime.request(method, params, { ...options, timeoutMs: options.timeoutMs ?? this.ports.defaultTimeoutMs });
+              result = await runtime.request(method, params, options);
             } catch (error) {
               if (error instanceof ReaderCoreRequestError && error.event.error.details?.['committed'] === true) {
+                observeReplacement();
                 try { await confirm(); }
                 catch (reconciliationError) { this.logRequestFailure(reconciliationError, method); }
               } else {
@@ -101,16 +107,25 @@ export class ReaderRuntimeDirectExecutor {
               }
               throw error as Error;
             }
+            observeReplacement();
             try { await confirm(); }
             catch (error) { reconciliationFailure = error as Error; throw reconciliationFailure; }
             return result;
           }).catch((error: Error): never => { throw reconciliationFailure ?? error; });
         }, (): boolean => !dispatched || rejectedBeforeExecution);
       }
-      dispatched = true;
       options.onDispatch?.();
+      if (!canDispatch()) throw new BookRequestNotDispatchedError('Reader Core request was not dispatched');
+      dispatched = true;
       const result = await this.dispatchToCore(runtime, method, params, options);
-      if (method === 'cache.clear') {
+      const mutationRejected = (method === 'rules.mutation.apply' || method === 'bookshelf.management.mutation.apply') &&
+        result.data['outcome'] === 'rejected';
+      if (!mutationRejected && preparations.observeCoreChange(preparationEffect, effect.params, result.data)) {
+        this.ports.images.retireInvalidDisplaySessions();
+      }
+      const imageOwnerHasReceipt = (params['scope'] === 'book' || params['scope'] === 'chapter') &&
+        typeof params['operationId'] === 'string' && typeof params['sequence'] === 'number';
+      if (method === 'cache.clear' && !imageOwnerHasReceipt) {
         await this.applyCacheClearCleanup(params, result);
       }
       if (method === 'cache.storage.cleanup') {
@@ -119,15 +134,17 @@ export class ReaderRuntimeDirectExecutor {
       return result;
     } catch (error) {
       this.logRequestFailure(error, method);
+      if (!dispatched && options.onCoreAccepted !== undefined && !(error instanceof BookRequestNotDispatchedError)) {
+        throw new BookRequestNotDispatchedError(errorMessageOf(error));
+      }
       throw error;
     } finally {
-      if (invalidatesPreparation) preparations.finishRequest(method, params);
       if (dispatched && (preparationEffect === 'reading.progress.update' || preparationEffect === 'bookshelf.add' ||
         preparationEffect === 'source.update' || preparationEffect === 'source.supply' || preparationEffect === 'replace.persist' ||
         preparationEffect === 'replace.undo' || preparationEffect === 'reader.chinese-conversion.put')) {
         this.ports.wakeReadingPreparations();
       }
-      if (dispatched && isSourceManagementMutation(effect.method, effect.params)) {
+      if (dispatched && refreshesSourceManagementAfterRequest(effect.method)) {
         this.ports.notifySourceManagementChanged();
       }
     }
@@ -139,13 +156,16 @@ export class ReaderRuntimeDirectExecutor {
     params: JsonObject,
     options: BookRequestOptions,
   ): Promise<ReaderCoreResultEvent> {
+    const send = (): number => {
+      if (options.canDispatch?.() === false || options.shouldCancel?.() === true)
+        throw new BookRequestNotDispatchedError('Reader Core request was not dispatched');
+      return runtime.send(method, params);
+    };
     if (method === 'source.check.run' || method === 'source.check.ephemeral.run') {
-      const requestId = runtime.send(method, params);
+      const requestId = send();
       const release = this.ports.host.registerSourceCheck(requestId, options.onSourceCheckStage);
       try {
-        return await runtime.waitForResult(requestId, {
-          ...options, timeoutMs: options.timeoutMs ?? this.ports.defaultTimeoutMs,
-        });
+        return await runtime.waitForResult(requestId, options);
       } finally {
         release();
       }
@@ -153,23 +173,32 @@ export class ReaderRuntimeDirectExecutor {
     const probe = this.ports.mangaProbes.beginRequest(
       method,
       params,
-      (): number => runtime.send(method, params),
+      send,
       options,
-      this.ports.defaultTimeoutMs,
     );
     if (probe !== undefined) {
+      options.onCoreAccepted?.(probe.requestId);
       try {
         return await runtime.waitForResult(probe.requestId, probe.waitOptions());
       } finally {
         probe.settle();
       }
     }
-    return await runtime.request(method, params, options.timeoutMs !== undefined ? options : {
-      timeoutMs: this.ports.defaultTimeoutMs,
-      pollMs: options.pollMs,
-      hostRequest: options.hostRequest,
-      shouldCancel: options.shouldCancel,
-    });
+    if (options.onCoreAccepted !== undefined) {
+      let requestId: number;
+      try { requestId = send(); }
+      catch (error) {
+        const failure = error as Error & { code?: string };
+        if ((failure.code === 'BUSY' || failure.code === 'RESOURCE_EXHAUSTED') &&
+          failure.message.startsWith('Reader-Core command was not admitted')) {
+          throw new BookRequestNotDispatchedError(failure.message);
+        }
+        throw failure;
+      }
+      options.onCoreAccepted(requestId);
+      return runtime.waitForResult(requestId, options);
+    }
+    return await runtime.request(method, params, options);
   }
 
   private async applyCacheClearCleanup(params: JsonObject, result: ReaderCoreResultEvent): Promise<void> {
@@ -229,8 +258,7 @@ export class ReaderRuntimeDirectExecutor {
     }
     const responseFailure = httpResponseFailureSummary(error);
     if (responseFailure !== undefined) {
-      // This helper admits only stage, hostname and status; URL paths,
-      // credentials, query strings and response bodies never reach this log.
+      // Only the recognized operation stage and numeric status reach this log.
       hilog.warn(LOG_DOMAIN, 'Reader', 'Source response rejected: %{public}s', responseFailure);
     }
   }

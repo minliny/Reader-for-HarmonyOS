@@ -2,7 +2,7 @@ import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_FOOTER } from '../foundation/R
 import { ReaderBottomActionDock } from '../surfaces/ReaderBottomActionDock';
 import { ReaderFooterFrameStyle, type ReaderFooterMode } from './ReaderFrameStyle';
 import { ReaderNativeSlotMeasurement } from './ReaderNativeSlotMeasurement';
-import { ReaderPageFooterGeometry } from './ReaderPageGeometry';
+import { ReaderPageFooterGeometry, readerTrayBorder, readerTrayScrollLimit, readerTrayMeasuredHeight } from './ReaderPageGeometry';
 import { ReaderFooterFrameModifier, readerLayoutCarrierResponseRegion } from './ReaderPageNativeAttributes';
 import { readerPageAreaLength } from './ReaderPageShell';
 
@@ -49,31 +49,35 @@ export struct ReaderFooterHost {
   private publishMeasurement(height: number, presentedKey: number): void {
     if (presentedKey !== this.measurementKey || !Number.isFinite(height) || height < 0) return;
     if (height === 0 && this.footerGeometry.height > 0) return;
-    this.onHeightChange(height, presentedKey);
+    const measured = this.effectiveMode() === 'floatingActionBar'
+      ? readerTrayMeasuredHeight(this.footerGeometry.actionViewportHeight, height) : height;
+    this.onHeightChange(measured, presentedKey);
   }
 
   private areaChangeHandler(presentedKey: number): (_old: Area, next: Area) => void {
     return (_old: Area, next: Area): void => this.publishMeasurement(readerPageAreaLength(next.height), presentedKey);
   }
 
-  private measuredPadTop(): number {
-    return this.effectiveMode() === 'floatingActionBar' ? 10 : 0;
-  }
-
-  private measuredPadBottom(): number {
-    return this.effectiveMode() === 'floatingActionBar' ? (this.liftedByKeyboard() ? 10 : 6) : 0;
-  }
-
   @Builder
   private measuredContent() {
-    Column() { this.content(); }
+    // Measure the viewport, not the natural height of its scrollable content.
+    // A zero budget still mounts this measurement node to retire the old height.
+    Column() {
+      if (this.effectiveMode() !== 'floatingActionBar') {
+        this.content();
+      } else if (this.footerGeometry.actionViewportHeight > 0) {
+        Scroll() {
+          Column() { this.content(); }
+            .width('100%')
+            .padding({ top: 10, bottom: this.liftedByKeyboard() ? 10 : 6 });
+        }
+        .width('100%')
+        .constraintSize({ maxHeight: readerTrayScrollLimit(this.footerGeometry.actionViewportHeight) })
+        .scrollBar(BarState.Auto);
+      }
+    }
       .width('100%')
-      .padding({
-        top: this.measuredPadTop(),
-        bottom: this.measuredPadBottom(),
-        left: this.footerGeometry.insetLeft,
-        right: this.footerGeometry.insetRight,
-      })
+      .padding({ left: this.footerGeometry.insetLeft, right: this.footerGeometry.insetRight })
       .hitTestBehavior(HitTestMode.Default)
       .responseRegion(readerLayoutCarrierResponseRegion(this.effectiveMode() !== 'floating'))
       .id(this.resolvedId())
@@ -90,6 +94,7 @@ export struct ReaderFooterHost {
         ReaderBottomActionDock({
           mode: 'floatingActionBar',
           topRadius: 24,
+          dockStrokeWidth: readerTrayBorder(this.footerGeometry.actionViewportHeight),
           paddingTop: 0,
           paddingBottom: this.traySafeBottom(),
           dockElevated: true,

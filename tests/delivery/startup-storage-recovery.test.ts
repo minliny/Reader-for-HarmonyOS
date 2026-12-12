@@ -10,7 +10,8 @@ import { readerStartupStorageFailurePreview } from '../../entry/src/main/ets/app
 import { registerStrictHarmonyHooks, READING_COMMON_SPECIFIERS } from '../helpers/strict-harmony-hooks.ts';
 
 const admissionHooks = registerStrictHarmonyHooks({ specifiers: READING_COMMON_SPECIFIERS });
-const { requireCoreStorageFormat } = await import('../../entry/src/main/ets/app/ReaderCoreStartupAdmission.ts');
+const { readerCoreStartupConfig, requireCoreStorageFormat } =
+  await import('../../entry/src/main/ets/app/ReaderCoreStartupAdmission.ts');
 admissionHooks.deregister();
 
 function flushAsync(): Promise<void> {
@@ -134,15 +135,7 @@ test('readerStartupStorageFailurePreview admits exact debug tokens and rejects r
   assert.equal(readerStartupStorageFailurePreview(true, 'release', 'storage-schema-too-new'), undefined);
 });
 
-test('requireCoreStorageFormat admits library48 and library49 alongside library47 and rejects unknown formats', () => {
-  assert.deepEqual(
-    requireCoreStorageFormat({ format: 'library48', portableSnapshotSupported: true }),
-    { format: 'library48', portableSnapshotSupported: true },
-  );
-  assert.deepEqual(
-    requireCoreStorageFormat({ format: 'library49', portableSnapshotSupported: true }),
-    { format: 'library49', portableSnapshotSupported: true },
-  );
+test('requireCoreStorageFormat admits managed libraries through Library50 and rejects unknown formats', () => {
   const fullCaps = {
     logicalExport: true,
     logicalRestore: true,
@@ -156,26 +149,28 @@ test('requireCoreStorageFormat admits library48 and library49 alongside library4
     resourceEvidenceOnly: true,
     externalFilesIncluded: false,
   };
-  assert.equal(
-    requireCoreStorageFormat({
-      format: 'library48',
-      portableSnapshotSupported: true,
-      capabilities: fullCaps,
-    })?.format,
-    'library48',
-  );
-  assert.equal(
-    requireCoreStorageFormat({
-      format: 'library49',
-      portableSnapshotSupported: true,
-      capabilities: fullCaps,
-    })?.format,
-    'library49',
-  );
+  for (const format of ['library47', 'library48', 'library49', 'library50']) {
+    const storage = { format, portableSnapshotSupported: true };
+    assert.deepEqual(requireCoreStorageFormat(storage), storage);
+    assert.deepEqual(requireCoreStorageFormat({ ...storage, capabilities: fullCaps }), { ...storage, capabilities: fullCaps });
+  }
   assert.throws(
-    () => requireCoreStorageFormat({ format: 'library50', portableSnapshotSupported: true }),
+    () => requireCoreStorageFormat({ format: 'library51', portableSnapshotSupported: true }),
     /invalid storage format capability/,
   );
+});
+
+test('startup chooses Library50 for fresh storage while preserving existing storage admission', () => {
+  const dataDirectory = '/test/reader-core';
+  const noMigration = { requiresMigration: false, explicitMigration: null };
+  assert.deepEqual(readerCoreStartupConfig(dataDirectory, { ...noMigration, freshStorage: true }), {
+    dataDirectory, freshStorageFormat: 'library50',
+  });
+  assert.deepEqual(readerCoreStartupConfig(dataDirectory, { ...noMigration, freshStorage: false }), { dataDirectory });
+  const explicitMigration = { sourceSchemaVersion: 38, targetSchemaVersion: 44 };
+  assert.deepEqual(readerCoreStartupConfig(dataDirectory, {
+    freshStorage: false, requiresMigration: true, explicitMigration,
+  }), { dataDirectory, storageMigration: explicitMigration });
 });
 
 test('N07b shouldRethrowStartupFailure propagates any failure before Core finishes starting and preserves non-storage post-start behavior', () => {

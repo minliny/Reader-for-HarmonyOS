@@ -7,6 +7,11 @@ import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
 import { readerPressAnimation, readerPressOpacity, readerPressPointer, readerPressScale } from '../foundation/ReaderPressMotion';
 import { SheetSurfaceSpec, DrawerSurfaceSpec, resolveSheetSpec, resolveDrawerSpec } from './ReaderSurfaceSpecs';
 import type { ReaderBoundedSurfaceId } from './ReaderBoundedSurface';
+import type { SheetSpecId } from './ReaderSurfaceSpecs';
+
+export type ReaderBoundedHeaderId = ReaderBoundedSurfaceId | SheetSpecId | 'source-switch-window' |
+  'reader-action-sheet' | 'tts-config-manager' | 'tts-config-picker' |
+  'local-import-selection' | 'local-import-progress' | 'local-import-result-content';
 
 /** Preserve the excluded side-placement policy without overriding Native
  * Button focus defaults on the phone drawer. */
@@ -33,9 +38,9 @@ class ReaderDrawerCloseFocusModifier implements AttributeModifier<ButtonAttribut
  * the TTS AUTO title does not call height/lineHeight with undefined. The IDs
  * are stable per mounted family; native node reuse across IDs is not a contract. */
 export class ReaderBoundedTitleModifier implements AttributeModifier<TextAttribute> {
-  private readonly id: ReaderBoundedSurfaceId;
+  private readonly id: ReaderBoundedHeaderId;
   private readonly scheme: string;
-  constructor(id: ReaderBoundedSurfaceId, scheme: string) { this.id = id; this.scheme = scheme; }
+  constructor(id: ReaderBoundedHeaderId, scheme: string) { this.id = id; this.scheme = scheme; }
   applyNormalAttribute(instance: TextAttribute): void {
     const type = this.id === 'source-switch-window' ? TYPE_SOURCE_SWITCH_HEADING :
       this.id === 'tts-config-manager' ? TYPE_READER_TTS_MANAGER_TITLE : TYPE_READER_TTS_CONFIGURATION_TITLE;
@@ -54,7 +59,7 @@ export struct ReaderBoundedSurfaceHeader {
   @State private pressPointer: number = -1;
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
   @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
-  @Prop @Watch('resetPress') specId: ReaderBoundedSurfaceId = 'source-switch-window';
+  @Prop @Watch('resetPress') specId: ReaderBoundedHeaderId = 'source-switch-window';
   @Prop title: string = '';
   // Reading replacement and TTS overlays can provide a precomputed header budget.
   @Prop naturalHeaderHeightVp: number = 0;

@@ -1,3 +1,4 @@
+import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { ReaderDirectoryNavigationDataSource,
   type ReaderDirectoryNavigationItem } from './ReaderDirectoryNavigationDataSource';
 import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
@@ -55,7 +56,8 @@ export struct ReaderDirectoryRules {
   @Prop transparentBackground: boolean = false;
   @StorageLink('readerAppScheme') private scheme: string = 'day';
   @StorageLink('readerWindowMetricsRevision') private readerWindowMetricsRevision: number = 0;
-  @State private rules: DirectoryRuleDraft[] = [];
+  @State @Watch('syncRuleRows') private rules: DirectoryRuleDraft[] = [];
+  private readonly ruleRows = new ReaderArrayDataSource<number>();
   private nextRuleId: number = 0;
   @State private message: string = '';
   private readonly previewSource: ReaderDirectoryNavigationDataSource =
@@ -132,6 +134,11 @@ export struct ReaderDirectoryRules {
         if (mountedRequest()) this.busy = false;
         if (current()) this.publishRecovery();
       });
+  }
+  // Keep the input node mounted while typing. Its values are bound to currentRule(id).
+  private syncRuleRows(): void {
+    this.ruleRows.syncRows(this.rules.map((rule: DirectoryRuleDraft): number => rule.id),
+      (id: number): string => String(id), (old: number, next: number): boolean => old !== next);
   }
   private edit(id: number, field: string, value: string): void {
     if (!this.canEdit() || !this.rules.some((rule: DirectoryRuleDraft): boolean => rule.id === id)) return;
@@ -311,36 +318,38 @@ export struct ReaderDirectoryRules {
         .fontFamily(TYPE_APP_INHERITED_HINT.fontFamily).fontWeight(TYPE_APP_INHERITED_HINT.fontWeight).fontSize(TYPE_APP_INHERITED_HINT.fontSizeFp).fontColor(readerAppColor('TOK_MUTED', this.scheme));
       ForEach([this.actorIdentity()], (identity: string) => {
       if (this.rules.length > 0) {
-        Scroll(this.editingScroller) { Column({ space: 8 }) {
-      ForEach(this.rules, (rule: DirectoryRuleDraft) => {
-        Column({ space: 6 }) {
-          ReaderFormField({ editingHost: this.editingHost, specId: 'directory-rule-pattern', scheme: this.scheme, text: this.currentRule(rule.id)?.pattern ?? '',
-            fieldAccessibilityLabel: `规则${rule.id}匹配表达式`,
-            isEditable: this.canEdit(), placeholder: '输入标题正则表达式，如 第一卷.*',
-            onTextChange: (value: string): void => { if (this.ownsActor(identity)) this.edit(rule.id, 'pattern', value); } });
-          Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,
-            space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
-            Text('层级').fontFamily(TYPE_APP_INHERITED_HINT.fontFamily).fontWeight(TYPE_APP_INHERITED_HINT.fontWeight).fontSize(TYPE_APP_INHERITED_HINT.fontSizeFp).fontColor(readerAppColor('TOK_INK', this.scheme));
-            ReaderFormField({ editingHost: this.editingHost, specId: 'directory-rule-level', scheme: this.scheme, text: this.currentRule(rule.id)?.level ?? '',
-              fieldAccessibilityLabel: `规则${rule.id}层级`,
-              isEditable: this.canEdit(),
-              onTextChange: (value: string): void => { if (this.ownsActor(identity)) this.edit(rule.id, 'level', value); } });
-            ReaderInlineSelect({ reduceMotion: this.reduceMotion,
-              value: ['已有标题', '章首独立行', '章尾独立行', '独立行边界'][Math.max(0, ['title', 'head', 'tail', 'any'].indexOf(this.currentRule(rule.id)?.boundary ?? 'title'))],
-              options: ['已有标题', '章首独立行', '章尾独立行', '独立行边界'],
-              selectedIndex: Math.max(0, ['title', 'head', 'tail', 'any'].indexOf(this.currentRule(rule.id)?.boundary ?? 'title')),
-              actionEnabled: this.canEdit(),
-              maxTriggerWidthVp: this.availableWidthVp >= 0 ? Math.max(0, this.availableWidthVp - 20) : -1,
-              onSelect: (index: number, _value: string): void => { if (this.ownsActor(identity)) this.edit(rule.id, 'boundary', ['title', 'head', 'tail', 'any'][index]); },
-            });
-            ReaderButton({ scheme: this.scheme, specId: 'rules-compact', variant: 'danger', visualSize: 'small', label: '删除', actionEnabled: this.canEdit(), onAction: (): void => {
-              if (!this.ownsActor(identity) || !this.canEdit() || !this.rules.some((item: DirectoryRuleDraft): boolean => item.id === rule.id)) return;
-              this.rules = this.rules.filter((item: DirectoryRuleDraft): boolean => item.id !== rule.id); this.changed();
-            } });
-          }.width('100%');
-        }
-      }, (rule: DirectoryRuleDraft): string => `${rule.id}`);
-        } }.height(Math.min(
+        List({ scroller: this.editingScroller, space: 8 }) {
+          LazyForEach(this.ruleRows, (id: number): void => {
+            ListItem() {
+              Column({ space: 6 }) {
+                ReaderFormField({ editingHost: this.editingHost, specId: 'directory-rule-pattern', scheme: this.scheme, text: this.currentRule(id)?.pattern ?? '',
+                  fieldAccessibilityLabel: `规则${id}匹配表达式`,
+                  isEditable: this.canEdit(), placeholder: '输入标题正则表达式，如 第一卷.*',
+                  onTextChange: (value: string): void => { if (this.ownsActor(identity)) this.edit(id, 'pattern', value); } });
+                Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,
+                  space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
+                  Text('层级').fontFamily(TYPE_APP_INHERITED_HINT.fontFamily).fontWeight(TYPE_APP_INHERITED_HINT.fontWeight).fontSize(TYPE_APP_INHERITED_HINT.fontSizeFp).fontColor(readerAppColor('TOK_INK', this.scheme));
+                  ReaderFormField({ editingHost: this.editingHost, specId: 'directory-rule-level', scheme: this.scheme, text: this.currentRule(id)?.level ?? '',
+                    fieldAccessibilityLabel: `规则${id}层级`,
+                    isEditable: this.canEdit(),
+                    onTextChange: (value: string): void => { if (this.ownsActor(identity)) this.edit(id, 'level', value); } });
+                  ReaderInlineSelect({ reduceMotion: this.reduceMotion,
+                    value: ['已有标题', '章首独立行', '章尾独立行', '独立行边界'][Math.max(0, ['title', 'head', 'tail', 'any'].indexOf(this.currentRule(id)?.boundary ?? 'title'))],
+                    options: ['已有标题', '章首独立行', '章尾独立行', '独立行边界'],
+                    selectedIndex: Math.max(0, ['title', 'head', 'tail', 'any'].indexOf(this.currentRule(id)?.boundary ?? 'title')),
+                    actionEnabled: this.canEdit(),
+                    maxTriggerWidthVp: this.availableWidthVp >= 0 ? Math.max(0, this.availableWidthVp - 20) : -1,
+                    onSelect: (index: number, _value: string): void => { if (this.ownsActor(identity)) this.edit(id, 'boundary', ['title', 'head', 'tail', 'any'][index]); },
+                  });
+                  ReaderButton({ scheme: this.scheme, specId: 'rules-compact', variant: 'danger', visualSize: 'small', label: '删除', actionEnabled: this.canEdit(), onAction: (): void => {
+                    if (!this.ownsActor(identity) || !this.canEdit() || !this.rules.some((item: DirectoryRuleDraft): boolean => item.id === id)) return;
+                    this.rules = this.rules.filter((item: DirectoryRuleDraft): boolean => item.id !== id); this.changed();
+                  } });
+                }.width('100%');
+              }
+            }
+          }, (id: number): string => this.ruleRows.renderKey(id));
+        }.height(Math.min(
             readerScaledControlHeight(240, 36, readerReadableFontScale(this.readerWindowMetricsRevision < 0 ? 1 : readerWindowMetrics().systemFontScale)),
             this.rules.length * readerScaledControlHeight(94, 36, readerReadableFontScale(this.readerWindowMetricsRevision < 0 ? 1 : readerWindowMetrics().systemFontScale)),
             this.availableHeightVp >= 0 ? this.availableHeightVp : 240)).width('100%')

@@ -24,6 +24,7 @@ import {
   RESTORE_ANCHOR_PREFERENCES_KEY,
   writePreferencesRestoreAnchor,
   type WebDavRestoreAnchor,
+  type WebDavRestoreRecovery,
 } from './WebDavRestoreAnchor';
 import { readerHostFilesDirectory, READER_PUBLIC_FIXTURE_IDS,
   type ReaderPublicFixtureId, type ReaderPublicFixtureScope } from '../../../common/diagnostics/ReaderPublicFixtureScope';
@@ -41,13 +42,13 @@ const LOCAL_RESTORE_JOURNAL_KEY = RESTORE_ANCHOR_PREFERENCES_KEY;
 const LOCAL_BACKUP_JOURNAL_KEY = 'webdavBackupJournal';
 
 export interface WebDavBackupJournal {
-  version: number;
   operationId: string;
-  phase: 'prepared' | 'mayDispatch';
+  checksum?: string;
+  /** v1 recovery input only. New anchors start immediately before PUT. */
+  version?: number;
+  phase?: 'prepared' | 'mayDispatch';
   configSaveOperationId?: string;
 }
-
-export type WebDavRestoreJournal = WebDavRestoreAnchor;
 
 export interface WebDavConfigIntent {
   version: 1;
@@ -127,7 +128,7 @@ export class WebDavConfiguration {
   }
 
   private logLoadFailure(reason: string, detail: string = 'none'): void {
-    hilog.warn(0x5244, 'Reader', 'WEBDAV_CONFIG_LOAD_FAIL reason=%{public}s detail=%{public}s', reason, detail);
+    hilog.warn(0x5244, 'Reader', 'WEBDAV_CONFIG_LOAD_FAIL reason=%{public}s detail=%{private}s', reason, detail);
   }
 
   private async loadState(alias?: string, path: string = this.intentPath()): Promise<StoredWebDavState> {
@@ -164,12 +165,12 @@ export class WebDavConfiguration {
     return { saveOperationId: envelope.saveOperationId, savePayloadHash: envelope.savePayloadHash, config: loaded };
   }
 
-  loadRestoreJournal(): Promise<WebDavRestoreJournal | undefined> {
-    return this.localLane.enqueue(async (): Promise<WebDavRestoreJournal | undefined> =>
+  loadRestoreJournal(): Promise<WebDavRestoreRecovery | undefined> {
+    return this.localLane.enqueue(async (): Promise<WebDavRestoreRecovery | undefined> =>
       this.readRestoreAnchor(await this.ensureLocalPreferences()));
   }
 
-  saveRestoreJournal(anchor: WebDavRestoreJournal): Promise<void> {
+  saveRestoreJournal(anchor: WebDavRestoreAnchor): Promise<void> {
     return this.localLane.enqueue(async (): Promise<void> =>
       writePreferencesRestoreAnchor(await this.ensureLocalPreferences(), anchor, this.preferencesUnconfirmed));
   }
@@ -179,8 +180,8 @@ export class WebDavConfiguration {
       clearPreferencesRestoreAnchor(await this.ensureLocalPreferences(), operationId, this.preferencesUnconfirmed));
   }
 
-  loadLegacyFileRestoreAnchor(): Promise<WebDavRestoreJournal | undefined> {
-    return this.localLane.enqueue((): Promise<WebDavRestoreJournal | undefined> =>
+  loadLegacyFileRestoreAnchor(): Promise<WebDavRestoreRecovery | undefined> {
+    return this.localLane.enqueue((): Promise<WebDavRestoreRecovery | undefined> =>
       readLegacyFileRestoreAnchor(this.filesDirectory()));
   }
 
@@ -192,7 +193,7 @@ export class WebDavConfiguration {
     return this.localLane.enqueue((): Promise<void> => retireLegacyFileRestoreAnchor(this.filesDirectory()));
   }
 
-  private readRestoreAnchor(store: ReaderHostPreferencesStore): Promise<WebDavRestoreJournal | undefined> {
+  private readRestoreAnchor(store: ReaderHostPreferencesStore): Promise<WebDavRestoreRecovery | undefined> {
     return readPreferencesRestoreAnchor(store,
       (detail: string): void => this.logLoadFailure('corrupt_journal_' + LOCAL_RESTORE_JOURNAL_KEY, detail),
       this.preferencesUnconfirmed);
@@ -206,15 +207,19 @@ export class WebDavConfiguration {
     });
   }
 
-  saveBackupJournal(value: WebDavBackupJournal): Promise<void> {
+  saveBackupJournal(anchor: WebDavRestoreAnchor): Promise<void> {
+    const value: WebDavRestoreAnchor = { operationId: anchor.operationId, checksum: anchor.checksum };
     this.validateBackupJournal(value);
     const generation = this.contextGeneration;
     return this.localLane.enqueue(async (): Promise<void> => {
       const store = await this.ensureLocalPreferences();
       const prior = await this.readBackupJournalOrQuarantine(store, generation);
-      if (prior !== undefined && (prior.operationId !== value.operationId ||
-        (prior.phase === 'mayDispatch' && value.phase !== 'mayDispatch') ||
-        prior.configSaveOperationId !== value.configSaveOperationId)) throw new Error('上一次备份尚未核定');
+      if (prior !== undefined) {
+        if (prior.operationId !== value.operationId || prior.checksum !== value.checksum) {
+          throw new Error('上一次备份尚未核定');
+        }
+        return;
+      }
       await this.writeBackupJournal(store, value);
     });
   }
@@ -263,12 +268,19 @@ export class WebDavConfiguration {
   }
 
   private validateBackupJournal(value: WebDavBackupJournal): void {
-    if (value?.version !== 1 || typeof value.operationId !== 'string' || !/^webdav-[0-9a-f]{32}$/.test(value.operationId) ||
-      (value.phase !== 'prepared' && value.phase !== 'mayDispatch')) throw new Error('备份记录无效');
+    if (typeof value?.operationId !== 'string' || !/^webdav-[0-9a-f]{32}$/.test(value.operationId)) {
+      throw new Error('备份记录无效');
+    }
+    if (value.checksum !== undefined) {
+      if (!this.isHash(value.checksum) || value.version !== undefined || value.phase !== undefined ||
+        value.configSaveOperationId !== undefined) throw new Error('备份记录无效');
+      return;
+    }
+    if (value.version !== 1 || (value.phase !== 'prepared' && value.phase !== 'mayDispatch')) throw new Error('备份记录无效');
     if (value.configSaveOperationId !== undefined) this.validateSaveOperationId(value.configSaveOperationId);
   }
 
-  private async writeBackupJournal(store: ReaderHostPreferencesStore, value?: WebDavBackupJournal): Promise<void> {
+  private async writeBackupJournal(store: ReaderHostPreferencesStore, value?: WebDavRestoreAnchor): Promise<void> {
     try {
       if (value === undefined) await store.delete(LOCAL_BACKUP_JOURNAL_KEY);
       else await store.put(LOCAL_BACKUP_JOURNAL_KEY, JSON.stringify(value));
@@ -643,6 +655,10 @@ export class WebDavConfiguration {
     evidence?.dispatched();
     await replaceReaderAtomicSnapshot(path, path.substring(0, path.lastIndexOf('/')), value);
     evidence?.confirmed();
+  }
+
+  backupConfigurationChecksum(config: StoredWebDavConfig): Promise<string> {
+    return this.configHash(this.normalize(config, true));
   }
 
   private async configHash(config: StoredWebDavConfig): Promise<string> {

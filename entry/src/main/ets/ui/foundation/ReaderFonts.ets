@@ -57,7 +57,7 @@ function externalFontFileName(family: string): string | undefined {
   return undefined;
 }
 
-function resolveSandboxFontUri(fileName: string): string | undefined {
+async function resolveSandboxFontUri(fileName: string): Promise<string | undefined> {
   const canCache = sandboxFontsDir !== undefined || userImportedFontsDir !== undefined;
   if (canCache && sandboxFontUriCache.has(fileName)) {
     return sandboxFontUriCache.get(fileName) ?? undefined;
@@ -68,7 +68,7 @@ function resolveSandboxFontUri(fileName: string): string | undefined {
   let resolved: string | undefined;
   for (const path of candidates) {
     try {
-      if (fileIo.accessSync(path)) {
+      if (await fileIo.access(path)) {
         resolved = `file://${path}`;
         break;
       }
@@ -86,14 +86,15 @@ export function prepareReaderFontFamily(family: string): Promise<void> {
   if (bundled !== undefined) return loadReaderFontChecked(family, bundled);
   const externalFile = externalFontFileName(family);
   if (externalFile === undefined) return Promise.resolve();
-  const uri = resolveSandboxFontUri(externalFile);
-  if (uri === undefined) {
-    markReaderFontFallbackReady(family);
-    return Promise.resolve();
-  }
-  return loadReaderFontChecked(family, uri).catch((error: Error): void => {
-    reportFontFailure(error);
-    markReaderFontFallbackReady(family);
+  return resolveSandboxFontUri(externalFile).then((uri: string | undefined): Promise<void> => {
+    if (uri === undefined) {
+      markReaderFontFallbackReady(family);
+      return Promise.resolve();
+    }
+    return loadReaderFontChecked(family, uri).catch((error: Error): void => {
+      reportFontFailure(error);
+      markReaderFontFallbackReady(family);
+    });
   });
 }
 

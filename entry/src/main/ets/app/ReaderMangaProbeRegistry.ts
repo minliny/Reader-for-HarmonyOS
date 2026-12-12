@@ -41,8 +41,7 @@ export class ReaderMangaProbeRegistry {
 
   readingSamplingEnabled(): boolean { return this.network?.readingSamplingEnabled() === true; }
 
-  beginRequest(method: string, params: JsonObject, send: () => number, options: BookRequestOptions,
-    defaultTimeoutMs: number): MangaProbeRequest | undefined {
+  beginRequest(method: string, params: JsonObject, send: () => number, options: BookRequestOptions): MangaProbeRequest | undefined {
     const probe = this.network;
     if (probe?.ownsCommand(method, params) !== true || !probe.assertCapacity()) return undefined;
     // Register this exact native request id before the Host can poll its work.
@@ -51,13 +50,8 @@ export class ReaderMangaProbeRegistry {
     return {
       requestId,
       waitOptions: (): RequestOptions => {
-        if (probe.mode === 'reading') {
-          return options.timeoutMs !== undefined ? options : {
-            timeoutMs: defaultTimeoutMs, pollMs: options.pollMs,
-            hostRequest: options.hostRequest, shouldCancel: options.shouldCancel,
-          };
-        }
-        return { ...options, timeoutMs: options.timeoutMs ?? defaultTimeoutMs,
+        if (probe.mode === 'reading') return options;
+        return { ...options,
           shouldCancel: (): boolean => options.shouldCancel?.() === true ||
             (method !== 'reading.progress.update' && !probe.current(requestId)) };
       },

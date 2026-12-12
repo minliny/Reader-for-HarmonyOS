@@ -15,9 +15,17 @@ test('loadExploreKinds skips Legado group headings with missing or null url with
   let partialCalls = 0;
   let lastPartialCount = -1;
   const runtime = {
-    async request(method: string, params: Record<string, unknown>) {
+    async requestBook(method: string, params: Record<string, unknown>, options: {
+      canDispatch?: () => boolean;
+      canContinue?: () => boolean;
+      shouldCancel?: () => boolean;
+    }, priority: string) {
       assert.equal(method, 'source.exploreKinds');
       assert.equal(params['sourceId'], 'legado-1');
+      assert.equal(priority, 'foreground');
+      assert.equal(options.canDispatch?.(), true);
+      assert.equal(options.canContinue?.(), true);
+      assert.equal(options.shouldCancel?.(), false);
       return {
         data: {
           kinds: [
@@ -53,7 +61,7 @@ test('loadExploreKinds skips Legado group headings with missing or null url with
 test('loadExploreKinds counts non-string url and missing title as malformed rows', async () => {
   let reportedInvalid = 0;
   const runtime = {
-    async request() {
+    async requestBook() {
       return {
         data: {
           kinds: [

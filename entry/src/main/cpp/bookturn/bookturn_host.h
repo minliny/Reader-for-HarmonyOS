@@ -59,6 +59,8 @@ public:
     BookTurnHost();
     ~BookTurnHost();
     void Shutdown();
+    // Transfer lifetime to the existing worker until EGL and VSync retire.
+    static void Retire(std::shared_ptr<BookTurnHost> host);
 
     BookTurnHost(const BookTurnHost&) = delete;
     BookTurnHost& operator=(const BookTurnHost&) = delete;
@@ -110,7 +112,9 @@ private:
     enum class Settlement : int32_t { NONE = 0, COMMIT = 1, ROLLBACK = 2 };
     enum class AutomaticStart : int32_t { NONE = 0, PRIMING = 1, WAITING = 2, RUNNING = 3 };
 
-    void Run();
+    void Stop(const std::shared_ptr<BookTurnHost>& retiringHost);
+    std::shared_ptr<BookTurnHost> Run();
+    void InvalidateSurface();
     void Notify(HostEvent event, uint64_t generation, int32_t detail, uint64_t surfaceEpoch);
     bool IsSurfaceLifecycleCurrent(uint64_t serial) const;
     void NotifySurfaceEvent(uint64_t serial, HostEvent event, uint64_t generation,
@@ -124,6 +128,7 @@ private:
     void ResetAutomaticStart();
     void UpdateFrameLoopWanted(std::unique_lock<std::mutex>& lock);
     void RequestFrameIfWanted(std::unique_lock<std::mutex>& lock);
+    void CloseVsync();
     void EmitFrameDiag();
     void RecordFrameDiag(float solveMs, float drawMs);
     BookTurnInput ProgrammaticInput(uint64_t generation, Direction direction) const;
@@ -133,6 +138,7 @@ private:
     std::condition_variable condition_;
     std::condition_variable surfaceCondition_;
     std::thread renderThread_;
+    std::shared_ptr<BookTurnHost> retiringHost_;
     std::once_flag shutdown_;
     bool stop_ = false;
     bool renderStopped_ = false;
@@ -198,7 +204,7 @@ private:
     HostEventCallback callback_;
 
     // The callback holds a registry lease for the delivery only. The render
-    // thread requests the next tick, and the destructor owns connection close.
+    // thread owns connection creation, requests, and close.
     OH_NativeVSync* nativeVsync_ = nullptr;
     uintptr_t vsyncCallbackId_ = 0;
     std::atomic<bool> frameLoopWanted_ { false };

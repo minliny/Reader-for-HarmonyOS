@@ -414,7 +414,9 @@ bool BookTurnRenderer::Initialize(void* nativeWindow, uint64_t width, uint64_t h
     glDisable(GL_DEPTH_TEST);
     glClearColor(0.0F, 0.0F, 0.0F, 1.0F);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    return glGetError() == GL_NO_ERROR;
+    if (glGetError() == GL_NO_ERROR) return true;
+    Shutdown();
+    return false;
 }
 
 void BookTurnRenderer::Resize(uint64_t width, uint64_t height)
@@ -429,19 +431,19 @@ void BookTurnRenderer::Resize(uint64_t width, uint64_t height)
 void BookTurnRenderer::Shutdown()
 {
     dynamicHighlights_ = {};
-    if (display_ != EGL_NO_DISPLAY && context_ != EGL_NO_CONTEXT) {
-        if (eglMakeCurrent(display_, surface_, surface_, context_) == EGL_TRUE) {
+    if (display_ != EGL_NO_DISPLAY) {
+        const bool contextIsCurrent = context_ != EGL_NO_CONTEXT && eglGetCurrentContext() == context_;
+        if (contextIsCurrent) {
             DestroyGl();
+            eglMakeCurrent(display_, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
         }
-        eglMakeCurrent(display_, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+        if (surface_ != EGL_NO_SURFACE) eglDestroySurface(display_, surface_);
+        if (context_ != EGL_NO_CONTEXT) eglDestroyContext(display_, context_);
+        // A lost or partially initialized context can still leave thread-local
+        // EGL state. The default display is shared with other rendering subsystems.
+        if (contextIsCurrent || eglGetCurrentContext() == EGL_NO_CONTEXT) eglReleaseThread();
     }
     ResetGlState();
-    if (display_ != EGL_NO_DISPLAY && surface_ != EGL_NO_SURFACE) {
-        eglDestroySurface(display_, surface_);
-    }
-    if (display_ != EGL_NO_DISPLAY && context_ != EGL_NO_CONTEXT) {
-        eglDestroyContext(display_, context_);
-    }
     display_ = EGL_NO_DISPLAY;
     surface_ = EGL_NO_SURFACE;
     context_ = EGL_NO_CONTEXT;
@@ -1009,7 +1011,6 @@ void BookTurnRenderer::DestroyGl()
     glDeleteProgram(sheetProgram_);
     glDeleteProgram(bandProgram_);
     glDeleteProgram(bottomProgram_);
-    ResetGlState();
 }
 
 BookTurnRenderer::TextureState& BookTurnRenderer::Slot(TextureSlot slot)

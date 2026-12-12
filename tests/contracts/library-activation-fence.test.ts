@@ -228,12 +228,17 @@ test('clearLibraryActivationCacheResets removes only callbacks registered under 
   const disposeB = registerLibraryActivationCacheReset(() => { hitsB += 1; }, scopeB);
   const disposeUnscoped = registerLibraryActivationCacheReset(() => { hitsUnscoped += 1; });
   try {
-    flushRegisteredLibraryCaches();
-    assert.deepEqual([hitsA, hitsB, hitsUnscoped], [1, 1, 1]);
+    flushRegisteredLibraryCaches(undefined, scopeA);
+    assert.deepEqual([hitsA, hitsB, hitsUnscoped], [1, 0, 1]);
+    flushRegisteredLibraryCaches(undefined, scopeB);
+    assert.deepEqual([hitsA, hitsB, hitsUnscoped], [1, 1, 2]);
 
     clearLibraryActivationCacheResets(scopeA);
-    flushRegisteredLibraryCaches();
-    assert.deepEqual([hitsA, hitsB, hitsUnscoped], [1, 2, 2]);
+    flushRegisteredLibraryCaches(undefined, scopeA);
+    assert.deepEqual([hitsA, hitsB, hitsUnscoped], [1, 1, 3]);
+    disposeB();
+    flushRegisteredLibraryCaches(undefined, scopeB);
+    assert.deepEqual([hitsA, hitsB, hitsUnscoped], [1, 1, 4]);
   } finally {
     disposeB();
     disposeUnscoped();

@@ -1,3 +1,4 @@
+import { LengthMetrics } from '@kit.ArkUI';
 import { readerAppColor } from '../foundation/ReaderAppColors';
 import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
 import { readerPressAnimation, readerPressOpacity, readerPressScale, ReaderPressTarget, readerPressTarget }
@@ -35,6 +36,7 @@ export class ReaderVisualChoiceOption {
 /** Full-width visual choice strip for primary visual/layout mode settings. */
 @Component
 export struct ReaderVisualChoiceStrip {
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
   @State private press: ReaderPressTarget | undefined = undefined;
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
@@ -54,16 +56,17 @@ export struct ReaderVisualChoiceStrip {
 
   build() {
     Column({ space: 10 }) {
-      Row({ space: TOK_SPACE_XS }) {
+      Flex({ direction: this.systemFontScale >= 1.6 ? FlexDirection.Column : FlexDirection.Row,
+        space: { main: LengthMetrics.vp(TOK_SPACE_XS) }, alignItems: this.systemFontScale >= 1.6 ? ItemAlign.Start : ItemAlign.Center }) {
         Text(this.label)
-          .layoutWeight(1)
+          .flexGrow(this.systemFontScale >= 1.6 ? 0 : 1)
           .fontFamily(TYPE_APP_ROW_LABEL.fontFamily)
           .fontWeight(TYPE_APP_ROW_LABEL.fontWeight)
           .fontSize(TYPE_APP_ROW_LABEL.fontSizeFp)
           .lineHeight(readerLineHeightFp(TYPE_APP_ROW_LABEL.lineHeightFp, TYPE_APP_ROW_LABEL.fontSizeFp))
           .halfLeading(true)
           .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
-          .maxLines(1)
+          .maxLines(this.systemFontScale >= 1.6 ? undefined : 1)
           .textOverflow({ overflow: TextOverflow.Ellipsis });
         if (this.summary.length > 0) {
           Text(this.summary)
@@ -73,12 +76,13 @@ export struct ReaderVisualChoiceStrip {
             .lineHeight(readerLineHeightFp(TYPE_APP_ROW_DETAIL.lineHeightFp, TYPE_APP_ROW_DETAIL.fontSizeFp))
             .halfLeading(true)
             .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
-            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+            .maxLines(this.systemFontScale >= 1.6 ? undefined : 1).textOverflow({ overflow: TextOverflow.Ellipsis });
         }
-      }.width('100%').alignItems(VerticalAlign.Center);
+      }.width('100%');
 
       ForEach([this.inputIdentity], (identity: string): void => {
-        Row({ space: 10 }) {
+        Flex({ direction: this.systemFontScale >= 1.6 ? FlexDirection.Column : FlexDirection.Row,
+          space: { main: LengthMetrics.vp(10) } }) {
           ForEach(this.options, (option: ReaderVisualChoiceOption, index: number): void => {
             this.optionCard(option, index, identity);
           }, (option: ReaderVisualChoiceOption, index: number): string => `${identity}:${index}:${option.id}`);
@@ -100,7 +104,7 @@ export struct ReaderVisualChoiceStrip {
               iconColor: readerAppColor('TOK_PRIMARY_DARK', this.appThemeScheme),
             });
           }
-          Text(option.label)
+          Text(option.label).flexShrink(1)
             .fontFamily(option.id === this.selectedId ?
               TYPE_APP_SEGMENT_LABEL_SELECTED.fontFamily : TYPE_APP_SEGMENT_LABEL.fontFamily)
             .fontWeight(option.id === this.selectedId ?
@@ -112,7 +116,7 @@ export struct ReaderVisualChoiceStrip {
               readerLineHeightFp(TYPE_APP_SEGMENT_LABEL.lineHeightFp, TYPE_APP_SEGMENT_LABEL.fontSizeFp))
             .halfLeading(true)
             .fontColor(readerAppColor(option.id === this.selectedId ? 'TOK_PRIMARY_DARK' : 'TOK_INK', this.appThemeScheme))
-            .maxLines(1)
+            .maxLines(this.systemFontScale >= 1.6 ? undefined : 1)
             .textOverflow({ overflow: TextOverflow.Ellipsis });
         }.justifyContent(FlexAlign.Center).alignItems(VerticalAlign.Center);
       }
@@ -124,7 +128,8 @@ export struct ReaderVisualChoiceStrip {
       .scale(readerPressScale(this.press?.key === option.id, this.reduceMotion))
       .opacity(readerPressOpacity(this.press?.key === option.id, this.reduceMotion, this.canAct(identity, option.id) ? 1 : 0.45))
       .animation(readerPressAnimation(this.reduceMotion))
-      .layoutWeight(1)
+      .width(this.systemFontScale >= 1.6 ? '100%' : undefined)
+      .layoutWeight(this.systemFontScale >= 1.6 ? undefined : 1)
       .constraintSize({ minHeight: 78 })
       .padding(6)
       .border({

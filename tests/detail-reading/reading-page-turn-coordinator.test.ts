@@ -222,12 +222,17 @@ test('only a current visual endpoint can start the cross-chapter write, and a ma
   };
   assert.equal(coordinator.nativeEvent('commitEndpoint', 5, evidence), undefined);
   autoPending = false;
+  assert.equal(coordinator.canRetireAutomaticTurn(true, 'autoTimer', 'autoTimer'), true);
+  assert.equal(coordinator.canRetireAutomaticTurn(true, 'ttsFollow', 'ttsFollow'), true);
+  assert.equal(coordinator.canRetireAutomaticTurn(true, 'autoTimer', 'ttsFollow'), false);
+  assert.equal(coordinator.canRetireAutomaticTurn(true, 'manual'), false);
   assert.equal(coordinator.nativeEvent('commitEndpoint', 4, evidence), undefined);
   coordinator.recordVisualEndpoint(4, 3);
   assert.deepEqual(events, []);
   assert.equal(coordinator.nativeEvent('commitEndpoint', 5, evidence), 'commitEndpoint');
   coordinator.recordVisualEndpoint(5, 3);
   coordinator.recordVisualEndpoint(5, 3);
+  assert.equal(coordinator.canRetireAutomaticTurn(true, 'autoTimer', 'autoTimer'), false);
   assert.deepEqual(events, ['acquire', 'write']);
   assert.deepEqual(coordinator.joinPersistence(5, false, fresh), { action: 'wait' });
   writeReturned();

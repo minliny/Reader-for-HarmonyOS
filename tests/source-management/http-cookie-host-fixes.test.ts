@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   STRICT_CORE_NAPI_HOST_STUB,
-  STRICT_OHOS_HTTP_STUB,
   STRICT_OHOS_URL_STUB,
   STRICT_OHOS_UTIL_STUB,
   STRICT_PERFORMANCE_KIT_STUB,
@@ -15,7 +14,6 @@ const portModules = new Map<string, string>([
   ['@ohos.security.asset', 'const enums = new Proxy({}, { get: () => new Proxy({}, { get: (_t, k) => String(k) }) }); export default new Proxy({ async query() { return []; }, async add() { globalThis.__cookieAssetWrites = (globalThis.__cookieAssetWrites || 0) + 1; }, async update() {}, async remove() {} }, { get(target, prop) { return prop in target ? target[prop] : enums[prop]; } });'],
   ['@ohos.url', STRICT_OHOS_URL_STUB],
   ['@ohos.util', STRICT_OHOS_UTIL_STUB],
-  ['@ohos.net.http', STRICT_OHOS_HTTP_STUB],
   ['libreader_core_napi.so', STRICT_CORE_NAPI_HOST_STUB],
 ]);
 
@@ -24,7 +22,7 @@ const hooks = registerStrictHarmonyHooks({
   resolve: createRealCoreHarmonyIndexResolver(import.meta.url),
 });
 
-const { buildResponse } = await import('../../entry/src/main/ets/platform/network/HttpExecuteCodec.ts');
+const { buildCoreHttpResponse, buildResponse } = await import('../../entry/src/main/ets/platform/network/HttpExecuteCodec.ts');
 const { CookieSessionStore } = await import('../../entry/src/main/ets/platform/network/CookieSessionStore.ts');
 const { SourceHttpTransportError, isProxyTransportFailureCode } = await import('../../entry/src/main/ets/platform/network/HttpExecuteModels.ts');
 hooks.deregister();
@@ -77,6 +75,40 @@ test('HttpExecuteCodec binarySink accepts non-2xx HTML/XML error payloads while 
     ),
     /binary consumer requires a binary content type/,
   );
+});
+
+test('Core HTTP response keeps the original byte view outside completion metadata', async () => {
+  const body = new Uint8Array(3 * 1024 * 1024 + 7).subarray(3);
+  body[0] = 0xd6;
+  body[1] = 0xd0;
+  const headers = { 'Content-Type': 'text/html' };
+  const result = await buildCoreHttpResponse(
+    { status: 200, headers, rawHeaders: headers, bytes: body },
+    'https://reader.example/chapter', [], [], 'source-cookie', 'gbk',
+  );
+
+  assert.equal(result.bodyBytes, body);
+  assert.equal('body' in result, false);
+  assert.equal('bodyBase64' in result, false);
+  assert.deepEqual(result.metadata, {
+    status: 200, headers, finalUrl: 'https://reader.example/chapter', charsetHint: 'gbk',
+    redirects: [], cookies: [], session: { id: 'source-cookie' },
+  });
+});
+
+test('Core HTTP response keeps status and headers for empty client and server errors', async () => {
+  for (const status of [403, 503]) {
+    const headers = { 'Content-Type': 'application/octet-stream', 'Retry-After': '5' };
+    const body = new Uint8Array(0);
+    const result = await buildCoreHttpResponse(
+      { status, headers, rawHeaders: headers, bytes: body },
+      'https://reader.example/chapter', [], [], null, undefined,
+    );
+
+    assert.equal(result.bodyBytes, body);
+    assert.equal(result.metadata.status, status);
+    assert.equal(result.metadata.headers, headers);
+  }
 });
 
 test('CookieSessionStore clamps non-PSL parent domains strictly to request host and skips unsafe cookie names', async () => {

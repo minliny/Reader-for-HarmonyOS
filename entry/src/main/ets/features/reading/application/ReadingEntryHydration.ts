@@ -19,7 +19,7 @@ import type { ReaderProgressProducerHost, ReaderProgressProducerIntent } from '.
 import { readingChapterLayoutMap, type ReadingSurfaceLayoutMap } from './ReadingSurfaceLayoutMap';
 import { remoteReadingDirectoryRow, sameRemoteSessionEvidence } from './RemoteReadingEvidence';
 
-type ReadingFirstBuild = 'unavailable' | 'ready' | 'deferred' | 'failed';
+export type ReadingFirstBuild = 'unavailable' | 'ready' | 'deferred' | 'failed';
 export type ReadingEntryWindowLane = 'background' | 'foreground';
 
 interface ReadingCatalogRequest {
@@ -66,12 +66,12 @@ export interface ReadingFirstFrameRead {
   readonly bookId: string;
   readonly requestedChapter: number | undefined;
   readonly bookmark: ReaderBookmarkAnchorRequest | undefined;
-  readonly pendingProgress: LocalReadingProgressState | undefined;
+  pendingProgress(): LocalReadingProgressState | undefined;
   readonly navigationMode: ReaderNavigationMode;
   isCurrent(): boolean;
   windowIsCurrent(): boolean;
   read(chapterIndex: number | undefined, isCurrent: () => boolean,
-    context: RemoteReadingPositionContext | undefined): ReadingEntrySnapshot | undefined;
+    context: RemoteReadingPositionContext | undefined): Promise<ReadingEntrySnapshot | undefined>;
   install(snapshot: ReadingEntrySnapshot): boolean;
   publish(entry: ReadingFirstFrameEntry): void;
   measure(): 'ready' | 'deferred' | 'failed';
@@ -156,7 +156,7 @@ function preparedEntryUnavailable(input: ReadingFirstFrameReadiness): string {
   return '';
 }
 
-function firstFrameTarget(input: ReadingFirstFrameRead): ReadingFirstFrameTarget | undefined {
+function firstFrameTarget(input: ReadingFirstFrameRead, progress: LocalReadingProgressState | undefined): ReadingFirstFrameTarget | undefined {
   const bookmark = input.bookmark;
   const requested = input.requestedChapter;
   if (bookmark !== undefined) {
@@ -170,7 +170,6 @@ function firstFrameTarget(input: ReadingFirstFrameRead): ReadingFirstFrameTarget
         bookmark.directoryTargetProof),
     };
   }
-  const progress = input.pendingProgress;
   const position = requested === undefined && progress?.kind === 'restored' ? progress.progress : undefined;
   if (position === undefined) return { chapterIndex: requested, context: undefined };
   if (position.bodyVersion === undefined || position.processingVersion === undefined) return undefined;
@@ -293,8 +292,8 @@ export class ReadingEntryHydrationCoordinator {
     if (mount?.lifecycle === lifecycle) mount.traceDelivered = true;
   }
 
-  restoreFirstFrame(lifecycle: number, readiness: ReadingFirstFrameReadiness,
-    capture: () => ReadingFirstFrameRead): ReadingFirstBuild {
+  async restoreFirstFrame(lifecycle: number, readiness: ReadingFirstFrameReadiness,
+    capture: () => ReadingFirstFrameRead): Promise<ReadingFirstBuild> {
     const mount = this.mount;
     if (mount?.lifecycle !== lifecycle) return 'unavailable';
     const unavailable = preparedEntryUnavailable(readiness);
@@ -305,13 +304,16 @@ export class ReadingEntryHydrationCoordinator {
     let accepted: ReadingFirstFrameRead | undefined;
     try {
       const request = capture();
-      const target = firstFrameTarget(request);
+      const pending = request.pendingProgress();
+      const target = firstFrameTarget(request, pending);
       if (target === undefined) return 'unavailable';
       const isCurrent = (): boolean => this.mount === mount && request.isCurrent();
       this.startTrace(lifecycle);
       this.trace(lifecycle, 'persisted-entry-read');
-      const snapshot = request.read(target.chapterIndex, isCurrent, target.context);
+      const snapshot = await request.read(target.chapterIndex, isCurrent, target.context);
       if (snapshot === undefined || !snapshot.isCurrent() || !isCurrent() || !request.windowIsCurrent()) return 'unavailable';
+      if (request.bookmark === undefined && request.requestedChapter === undefined &&
+        JSON.stringify(request.pendingProgress()) !== JSON.stringify(pending)) return 'unavailable';
       const chapter = snapshot.chapter;
       const map = readingChapterLayoutMap(chapter);
       if (map.scalarCount() === 0 || (request.navigationMode === 'continuous' &&
@@ -325,7 +327,7 @@ export class ReadingEntryHydrationCoordinator {
         map,
         entries,
         progress: bookmark !== undefined || request.requestedChapter !== undefined ?
-          undefined : request.pendingProgress ?? snapshot.progress,
+          undefined : pending ?? snapshot.progress,
         requestedScalar: bookmark?.chapterOffset ?? snapshot.requestedScalar,
         bookmarkRequestId: bookmark?.requestId,
       });
@@ -341,7 +343,7 @@ export class ReadingEntryHydrationCoordinator {
         if (this.mount === mount) accepted.fail(error as Error);
         return 'failed';
       }
-      this.trace(lifecycle, 'persisted-entry-rejected');
+      if (this.mount === mount) this.trace(lifecycle, 'persisted-entry-rejected');
       return 'unavailable';
     }
   }

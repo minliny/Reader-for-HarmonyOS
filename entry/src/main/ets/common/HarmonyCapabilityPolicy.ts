@@ -21,15 +21,22 @@ export interface ReaderCustomSurfacePaint {
   readonly performanceMode: boolean;
 }
 
+const customSurfacePaintCache = new Map<string, ReaderCustomSurfacePaint>();
+
 export function resolveReaderCustomSurfacePaint(
   role: ReaderSurfaceMaterialRole,
   preferences: ReaderNavigationPreferences,
+  capabilities?: ReaderHarmonyCapabilities,
 ): ReaderCustomSurfacePaint {
-  return {
-    role,
-    frosted: isReaderNativeChromeStyle(preferences) && isReaderRealtimeBlurEnabled(preferences),
-    performanceMode: preferences.renderMode === 'performance',
-  };
+  const frosted = canUseReaderFrostedFallback(preferences, capabilities);
+  const performanceMode = preferences.renderMode === 'performance';
+  const key = `${role}:${frosted}:${performanceMode}`;
+  let paint = customSurfacePaintCache.get(key);
+  if (paint === undefined) {
+    paint = Object.freeze({ role, frosted, performanceMode });
+    customSurfacePaintCache.set(key, paint);
+  }
+  return paint;
 }
 
 export interface ReaderNavigationPreferences {
@@ -54,7 +61,7 @@ export interface ReaderModalScrimSpec {
   scrimColor: string;
 }
 
-export const READER_MODAL_BLUR_RADIUS_VP: number = 15;
+export const READER_MODAL_BLUR_RADIUS_VP: number = 0;
 
 export interface HarmonyCapabilityPort {
   distributionVersion: () => number;
@@ -180,7 +187,7 @@ export function resolveReaderSurfaceMaterial(
 ): ReaderSurfaceMaterialDecision {
   const spec = surfaceMaterialSpecForRole(role);
   const native = canUseImmersiveSurfaceMaterial(preferences, capabilities, appScheme, systemScheme);
-  const frosted = !native && isReaderNativeChromeStyle(preferences) && isReaderRealtimeBlurEnabled(preferences);
+  const frosted = !native && canUseReaderFrostedFallback(preferences, capabilities);
   return {
     native,
     frosted,
@@ -204,7 +211,8 @@ function canUseImmersiveSurfaceMaterial(preferences: ReaderNavigationPreferences
   appScheme: string, systemScheme: string): boolean {
   return canUseReaderNativeHostSurface(preferences, appScheme, systemScheme) &&
     isReaderRealtimeBlurEnabled(preferences) &&
-    capabilities.api26 && capabilities.immersiveSurfaceMaterial;
+    capabilities.api26 && capabilities.immersiveSurfaceMaterial &&
+    capabilities.materialLevel !== 'disabled' && capabilities.materialLevel !== 'smooth';
 }
 
 export type ReaderSurfaceContainerKind = 'customContainer' | 'nativeHost';
@@ -238,10 +246,10 @@ export function resolveReaderSurfacePaintPolicy(
   const decision = resolveReaderSurfaceMaterial(role, preferences, capabilities, appScheme, systemScheme);
   const containerSupportsSystemMaterial = containerKind === 'nativeHost';
   const apiCapable = decision.native;
+  const frostedFallback = canUseReaderFrostedFallback(preferences, capabilities);
   const strategy: ReaderSurfacePaintStrategy = apiCapable && containerSupportsSystemMaterial
     ? 'native'
-    : (isReaderNativeChromeStyle(preferences) && isReaderRealtimeBlurEnabled(preferences)
-      ? 'frostedFallback' : 'solidFallback');
+    : (frostedFallback ? 'frostedFallback' : 'solidFallback');
   return {
     role,
     containerKind,
@@ -251,8 +259,28 @@ export function resolveReaderSurfacePaintPolicy(
     style: decision.style,
     interactive: decision.interactive,
     performanceMode: decision.performanceMode,
-    allowsBlur: isReaderRealtimeBlurEnabled(preferences),
+    allowsBlur: frostedFallback,
   };
+}
+
+function canUseReaderFrostedFallback(preferences: ReaderNavigationPreferences,
+  capabilities?: ReaderHarmonyCapabilities): boolean {
+  if (!isReaderNativeChromeStyle(preferences) || !isReaderRealtimeBlurEnabled(preferences)) return false;
+  if (capabilities === undefined) return true;
+  return capabilities.materialLevel !== 'disabled' && capabilities.materialLevel !== 'smooth';
+}
+
+export function resolveReaderNavigationRailPaint(appearance: ReaderNavigationAppearance,
+  preferences: ReaderNavigationPreferences, capabilities: ReaderHarmonyCapabilities,
+  appScheme: string, systemScheme: string): ReaderSurfacePaintStrategy {
+  return resolveReaderSurfacePaintPolicy('navigationBar', appearance === 'immersive' ? 'nativeHost' : 'customContainer',
+    preferences, capabilities, appScheme, systemScheme).strategy;
+}
+
+export function resolveReaderBottomNavigationPaint(appearance: ReaderNavigationAppearance,
+  preferences: ReaderNavigationPreferences, capabilities: ReaderHarmonyCapabilities): 'solid' | 'adaptive' | 'immersive' {
+  if (!canUseReaderFrostedFallback(preferences, capabilities)) return 'solid';
+  return appearance === 'immersive' ? 'immersive' : 'adaptive';
 }
 
 export function isReaderRealtimeBlurEnabled(preferences: ReaderNavigationPreferences): boolean {
@@ -270,11 +298,14 @@ export function shouldBlurBackdrop(preferences: ReaderNavigationPreferences,
 }
 
 export function resolveReaderModalScrimSpec(preferences: ReaderNavigationPreferences, scheme: string,
-  standardScrimColor: string, overlayUsesNativeMaterial: boolean = false): ReaderModalScrimSpec {
-  if (!shouldBlurBackdrop(preferences, overlayUsesNativeMaterial))
-    return { blurred: false, radiusVp: 0, scrimColor: standardScrimColor };
-  return { blurred: true, radiusVp: READER_MODAL_BLUR_RADIUS_VP,
-    scrimColor: scheme === 'night' ? '#6B000000' : '#3D151715' };
+  standardScrimColor: string, overlayUsesNativeMaterial: boolean = false,
+  allowTint: boolean = true, strongScrim: boolean = false): ReaderModalScrimSpec {
+  return {
+    blurred: false,
+    radiusVp: READER_MODAL_BLUR_RADIUS_VP,
+    scrimColor: resolveReaderModalScrimColor(preferences, scheme, standardScrimColor, false,
+      overlayUsesNativeMaterial, allowTint, strongScrim),
+  };
 }
 
 /**
@@ -291,7 +322,7 @@ export function resolveReaderModalScrimColor(
   allowBlur: boolean = true,
   strongScrim: boolean = false,
 ): string {
-  if (isExplicitTransparent || !allowBlur) {
+  if (isExplicitTransparent || standardScrim === 'transparent' || /^#00[\da-f]{6}$/i.test(standardScrim) || !allowBlur) {
     return standardScrim;
   }
   if (!isReaderNativeChromeStyle(preferences) || !shouldBlurBackdrop(preferences, overlayUsesNativeMaterial)) {

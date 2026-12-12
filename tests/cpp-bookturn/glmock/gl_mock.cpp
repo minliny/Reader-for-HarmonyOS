@@ -29,6 +29,9 @@ int g_nextHandle = 1;
 bool g_blendEnabled = false;
 bool g_depthMaskOn = true;
 std::function<void()> g_textureUploadHook;
+std::function<void()> g_surfaceDestroyHook;
+bool g_failNextClear = false;
+thread_local EGLContext g_eglContext = EGL_NO_CONTEXT;
 int g_swapFailureCount = 0;
 GLenum g_glError = GL_NO_ERROR;
 GLenum g_persistentGlError = GL_NO_ERROR;
@@ -197,6 +200,18 @@ void SetSwapFailureCount(int count)
     g_swapFailureCount = count;
 }
 
+void SetSurfaceDestroyHook(std::function<void()> hook)
+{
+    std::lock_guard<std::mutex> lock(g_mutex);
+    g_surfaceDestroyHook = std::move(hook);
+}
+
+void FailNextClear()
+{
+    std::lock_guard<std::mutex> lock(g_mutex);
+    g_failNextClear = true;
+}
+
 void SetTextureUploadHook(std::function<void()> hook)
 {
     std::lock_guard<std::mutex> lock(g_mutex);
@@ -217,6 +232,7 @@ void Reset()
     g_blendEnabled = false;
     g_depthMaskOn = true;
     g_swapFailureCount = 0;
+    g_failNextClear = false;
     g_glError = GL_NO_ERROR;
     g_persistentGlError = GL_NO_ERROR;
     g_invalidUniformCount = 0;
@@ -284,7 +300,8 @@ EGLBoolean eglChooseConfig(EGLDisplay, const EGLint*, EGLConfig* configs, EGLint
 
 EGLContext eglCreateContext(EGLDisplay, EGLConfig, EGLContext, const EGLint*)
 {
-    return (EGLContext)3;
+    std::lock_guard<std::mutex> lock(g_mutex);
+    return reinterpret_cast<EGLContext>(static_cast<uintptr_t>(g_nextHandle++));
 }
 
 EGLSurface eglCreateWindowSurface(EGLDisplay, EGLConfig, EGLNativeWindowType, const EGLint*)
@@ -292,8 +309,22 @@ EGLSurface eglCreateWindowSurface(EGLDisplay, EGLConfig, EGLNativeWindowType, co
     return (EGLSurface)4;
 }
 
-EGLBoolean eglMakeCurrent(EGLDisplay, EGLSurface, EGLSurface, EGLContext)
+EGLBoolean eglMakeCurrent(EGLDisplay, EGLSurface, EGLSurface, EGLContext context)
 {
+    g_eglContext = context;
+    if (context == EGL_NO_CONTEXT) Record("eglUnbindContext", 0, 0);
+    return EGL_TRUE;
+}
+
+EGLContext eglGetCurrentContext()
+{
+    return g_eglContext;
+}
+
+EGLBoolean eglReleaseThread()
+{
+    Record("eglReleaseThread", g_eglContext != EGL_NO_CONTEXT, 0);
+    g_eglContext = EGL_NO_CONTEXT;
     return EGL_TRUE;
 }
 
@@ -316,6 +347,12 @@ EGLBoolean eglSwapInterval(EGLDisplay, EGLint)
 
 EGLBoolean eglDestroySurface(EGLDisplay, EGLSurface)
 {
+    std::function<void()> hook;
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        hook = g_surfaceDestroyHook;
+    }
+    if (hook) hook();
     Record("eglDestroySurface", 0, 0);
     return EGL_TRUE;
 }
@@ -338,7 +375,12 @@ void glClearColor(GLfloat, GLfloat, GLfloat, GLfloat) {}
 
 void glClear(GLbitfield)
 {
-    Record("glClear", 0, 0);
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (g_failNextClear) {
+        g_failNextClear = false;
+        g_glError = kGlInvalidOperation;
+    }
+    g_log.push_back({ "glClear", 0, 0 });
 }
 
 void glEnable(GLenum capability)
@@ -572,6 +614,7 @@ void glGetProgramiv(GLuint program, GLenum pname, GLint* value)
 void glDeleteProgram(GLuint program)
 {
     std::lock_guard<std::mutex> lock(g_mutex);
+    if (program != 0) g_log.push_back({ "glDeleteProgram", program, 0 });
     g_programShaders.erase(program);
     g_programLinkStatus.erase(program);
     g_programUniforms.erase(program);
@@ -599,7 +642,12 @@ void glGenVertexArrays(GLsizei count, GLuint* arrays)
     }
 }
 
-void glDeleteVertexArrays(GLsizei, const GLuint*) {}
+void glDeleteVertexArrays(GLsizei count, const GLuint* handles)
+{
+    for (GLsizei i = 0; i < count; ++i) {
+        if (handles[i] != 0) Record("glDeleteVertexArray", handles[i], 0);
+    }
+}
 
 void glBindVertexArray(GLuint array)
 {
@@ -613,7 +661,12 @@ void glGenBuffers(GLsizei count, GLuint* buffers)
     }
 }
 
-void glDeleteBuffers(GLsizei, const GLuint*) {}
+void glDeleteBuffers(GLsizei count, const GLuint* handles)
+{
+    for (GLsizei i = 0; i < count; ++i) {
+        if (handles[i] != 0) Record("glDeleteBuffer", handles[i], 0);
+    }
+}
 
 void glBindBuffer(GLenum, GLuint) {}
 
@@ -626,7 +679,12 @@ void glGenTextures(GLsizei count, GLuint* textures)
     }
 }
 
-void glDeleteTextures(GLsizei, const GLuint*) {}
+void glDeleteTextures(GLsizei count, const GLuint* handles)
+{
+    for (GLsizei i = 0; i < count; ++i) {
+        if (handles[i] != 0) Record("glDeleteTexture", handles[i], 0);
+    }
+}
 
 void glTexParameteri(GLenum, GLenum, GLint) {}
 

@@ -48,6 +48,8 @@ EGLContext eglCreateContext(EGLDisplay display, EGLConfig config, EGLContext sha
 EGLSurface eglCreateWindowSurface(EGLDisplay display, EGLConfig config,
     EGLNativeWindowType window, const EGLint* attributes);
 EGLBoolean eglMakeCurrent(EGLDisplay display, EGLSurface draw, EGLSurface read, EGLContext context);
+EGLContext eglGetCurrentContext();
+EGLBoolean eglReleaseThread();
 EGLBoolean eglSwapBuffers(EGLDisplay display, EGLSurface surface);
 EGLBoolean eglSwapInterval(EGLDisplay display, EGLint interval);
 EGLBoolean eglDestroySurface(EGLDisplay display, EGLSurface surface);

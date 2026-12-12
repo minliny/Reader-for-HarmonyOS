@@ -1,7 +1,5 @@
-import http from '@ohos.net.http';
 import { rcp } from '@kit.RemoteCommunicationKit';
 import url from '@ohos.url';
-import connection from '@ohos.net.connection';
 import {
   NetworkEnvironmentError,
   prepareNetworkTarget,
@@ -11,14 +9,11 @@ import {
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { type JsonObject, type ReaderCoreAssetBridge } from '@reader/core-harmony';
 import { CookieSessionStore } from './CookieSessionStore';
-import { HttpActiveRequests, HttpDnsHopQueue, HttpDnsPinOwnership, waitForHttpDnsMutation } from './HttpRequestOwnership';
+import { HttpActiveRequests } from './HttpRequestOwnership';
 import { errorMessageOf } from '../../common/ErrorMessage';
 import {
   allowNextRedirect,
-  httpUrlHostname,
   isCrossOriginSensitiveHeader,
-  isPrivateNetworkTarget,
-  isWebDavLanAddress,
   mergeCookieHeader,
 } from './HttpTransportPolicy';
 import {
@@ -27,14 +22,12 @@ import {
   DEFAULT_CONNECT_TIMEOUT_MS,
   DEFAULT_MAX_REDIRECTS,
   DEFAULT_READ_TIMEOUT_MS,
-  DNS_MUTATION_TIMEOUT_MS,
   type EncodedBody,
   type HopResponse,
   type HttpAssetSink,
   type HttpBytesResponse,
   isProxyTransportFailureCode,
   LOG_DOMAIN,
-  MAX_REDIRECTS,
   MAX_REQUEST_BODY_BYTES,
   MAX_RESPONSE_BYTES,
   type ParsedMethod,
@@ -50,10 +43,10 @@ import {
   type SourceHttpDiagnosticContext,
   type SourceHttpDiagnosticRecord,
   SourceHttpTransportError,
-  StopBeforeRedirectInterceptor,
   TOTAL_DEADLINE_MS,
 } from './HttpExecuteModels';
 import {
+  buildCoreHttpResponse,
   buildResponse,
   copyHeaders,
   deleteHeader,
@@ -81,41 +74,17 @@ import {
 
 export { type HttpAssetSink, type HttpBytesResponse, type SourceHttpDiagnosticRecord } from './HttpExecuteModels';
 
+interface CoreHttpCompletion {
+  assetSink?: HttpAssetSink;
+}
+
 /**
- * Host-side `http.execute` adapter for the API-23 HarmonyOS transport.
- *
- * Wire contract (`HostHttpRequest`, camelCase): url, method, headers,
- * body (Raw=string | Form={fields:[[k,v]]} | Multipart={fields,files}),
- * charset (request-body encoding), followRedirects, maxRedirects, retry,
- * usePlatformCookieJar, session, diagnostic (source check tracing), and
- * the optional Host-only `httpsOnly` and `sameOriginRedirectsOnly` redirect
- * policies.
- *
- * Redirects are stopped one hop at a time through API-23's REDIRECTION
- * interceptor, so Core receives an accurate finalUrl and hop list. Method rewriting follows the
- * browser/Legado-compatible 301/302/303/307/308 rules; cross-origin hops drop
- * authorization, proxy authorization, cookie, and origin headers. Cookies
- * are applied and captured on every hop through the shared Host store.
- *
- * Custom verbs: the RequestMethod enum has no PATCH or WebDAV verbs.
- * API 23's `customMethod` passes those through verbatim; nothing is
- * substituted.
- *
- * All request text bytes use Core's bounded shared encoder; ArkTS carries no
- * private GBK/Big5 tables. Text responses are decoded using response
- * Content-Type charset, then the Core descriptor charset, then UTF-8. Raw
- * bytes are retained as bodyBase64 only for binary responses.
- *
- * Fail-closed, never silently substituted: Multipart `filePath` (Core turns a
- * source `@/path` verbatim into
- * `filePath`; with no user-authorized attachment-handle mapping this Host
- * refuses to read a source-supplied path — inline `data` is the only accepted
- * upload form). A fresh HttpRequest is created/destroyed per hop; every
- * failure throws so the SDK routes `host.error`.
+ * Host HTTP transport. The RCP session keeps redirects disabled so every hop
+ * is admitted against the current routing policy before dispatch. Redirects
+ * and cookies remain managed by the Host.
  */
 type RcpSessionEntry = {
   session: rcp.Session;
-  generation: number;
   inFlight: number;
   retired: boolean;
   closed: boolean;
@@ -123,23 +92,10 @@ type RcpSessionEntry = {
 
 class RcpSessionPool {
   entry: RcpSessionEntry | undefined = undefined;
-  generation: number = 0;
-  capabilityUnavailable: boolean = false;
   invalidationRegistered: boolean = false;
 }
 
 export class HttpExecuteHost {
-  private static readonly dnsPins = new HttpDnsPinOwnership();
-  private static readonly dnsHops = new HttpDnsHopQueue<NetworkTarget, HopResponse>({
-    recover: (host: string): Promise<void> => HttpExecuteHost.clearOwnedDnsRule(host),
-    install: (host: string, target: NetworkTarget): Promise<void> => HttpExecuteHost.waitForDnsMutation(
-      HttpExecuteHost.dnsPins.add(host, (): Promise<void> => connection.addCustomDnsRule(host, target.addresses)),
-      'addCustomDnsRule', '无法准备当前网络地址，请稍后重试'),
-    release: (host: string): Promise<void> => HttpExecuteHost.clearOwnedDnsRule(host).catch((): void => {
-      // An unacknowledged removal keeps exact ownership for the next cohort.
-      hilog.warn(LOG_DOMAIN, 'Reader', 'DNS pin cleanup deferred');
-    }),
-  });
   private static readonly reportedDiagnostics: Set<string> = new Set();
   private static readonly rcpPool: RcpSessionPool = new RcpSessionPool();
   static readonly instance: HttpExecuteHost = new HttpExecuteHost();
@@ -160,18 +116,19 @@ export class HttpExecuteHost {
     return this.executeRequest(params, requestId, isCancelled, false, undefined, undefined, maxBytes);
   }
 
-  /** Execute a Core host request and stream binary response bytes into its asset store. */
+  /** Keep text response bytes separate from metadata and publish opted-in binary assets. */
   async executeForCore(
     params: JsonObject,
     requestId: number,
     operationId: number,
-    bridge: ReaderCoreAssetBridge,
+    bridge?: ReaderCoreAssetBridge,
     isCancelled?: () => boolean,
     sourceCheck: boolean = false,
   ): Promise<JsonObject> {
-    return this.executeRequest(params, requestId, isCancelled, sourceCheck, undefined, {
-      bridge, requestId, operationId,
-    });
+    const completion: CoreHttpCompletion = {
+      assetSink: bridge === undefined ? undefined : { bridge, requestId, operationId },
+    };
+    return this.executeRequest(params, requestId, isCancelled, sourceCheck, undefined, completion);
   }
 
   /** Host-only consumers share the exact network policy and cancellation path. */
@@ -223,7 +180,7 @@ export class HttpExecuteHost {
     isCancelled?: () => boolean,
     sourceCheck: boolean = false,
     binarySink?: BinaryResponseSink,
-    assetSink?: HttpAssetSink,
+    coreCompletion?: CoreHttpCompletion,
     responseMaxBytes?: number,
     webDavOrigin: boolean = false,
     allowInsecureWebDavTls: boolean = false,
@@ -317,15 +274,13 @@ export class HttpExecuteHost {
       pollCancellation();
     }
     try {
-      // Race guarantees the caller settles on time even if the platform's
-      // destroy() does not settle request.request() promptly; the shared
-      // `cancelled` flag still stops background retries and the post-await
-      // check rejects a success that lands after the deadline.
+      // Native cancellation can settle late. The deadline releases the caller
+      // while the in-flight session lease remains owned until native settles.
       const response = await Promise.race([
         this.requestAfterTargetValidation(
           requestUrl, parsedMethod, headers, body, requestCharset,
           maxRedirects, retry, deadline, useCookieJar ? sessionId : null,
-          assetSink,
+          coreCompletion,
         ),
         deadline.expired,
       ]);
@@ -405,8 +360,9 @@ export class HttpExecuteHost {
       timestampMs,
       durationMs: Math.max(0, timestampMs - startedAt),
     };
-    const statusCode = response?.['status'];
-    const finalUrl = response?.['finalUrl'];
+    const metadata = (response?.['metadata'] as JsonObject | undefined) ?? response;
+    const statusCode = metadata?.['status'];
+    const finalUrl = metadata?.['finalUrl'];
     if (typeof statusCode === 'number' && Number.isSafeInteger(statusCode)) {
       record.statusCode = statusCode;
     }
@@ -454,7 +410,6 @@ export class HttpExecuteHost {
       httpsOnly: false,
       sameOriginRedirectsOnly: false,
       cancelled: false,
-      activeRequest: null,
       activeRcpCancel: null,
       timer: undefined,
       expired,
@@ -472,23 +427,9 @@ export class HttpExecuteHost {
     }
     state.cancelled = true;
     state.failureReason = message;
-    const active = state.activeRequest;
-    if (active !== null) {
-      try {
-        active.destroy();
-      } catch (_) {
-        // destroy may already be running; cancellation is already marked.
-      }
-    }
-    const rcpCancel = state.activeRcpCancel;
+    const cancelRequest = state.activeRcpCancel;
     state.activeRcpCancel = null;
-    if (rcpCancel !== undefined && rcpCancel !== null) {
-      try {
-        rcpCancel();
-      } catch (_) {
-        // RCP cancel may already be running; cancellation is already marked.
-      }
-    }
+    cancelRequest?.();
     state.rejectExpired(new Error(message));
   }
 
@@ -506,8 +447,7 @@ export class HttpExecuteHost {
   }
 
   private raceDeadline<T>(operation: Promise<T>, state: DeadlineState): Promise<T> {
-    // destroy() is not guaranteed to settle the platform request promise.
-    // Keep the deadline inside the DNS lease as well as at the public entry.
+    // Session.cancel() may settle after the public deadline.
     const expiry: Promise<T> = state.expired.then((): T => {
       throw new Error('http.execute: exceeded total deadline');
     });
@@ -524,13 +464,13 @@ export class HttpExecuteHost {
     retry: RetryPolicy | null,
     deadline: DeadlineState,
     sessionId: string | null,
-    assetSink?: HttpAssetSink,
+    coreCompletion?: CoreHttpCompletion,
   ): Promise<JsonObject> {
     this.assertWithinDeadline(deadline);
     requireHttpsIfNeeded(url, deadline);
     rejectPrivateNetworkUrl(url, deadline.webDavOrigin === true);
     this.assertWithinDeadline(deadline);
-    return this.requestWithPolicy(url, method, headers, body, requestCharset, maxRedirects, retry, deadline, sessionId, assetSink);
+    return this.requestWithPolicy(url, method, headers, body, requestCharset, maxRedirects, retry, deadline, sessionId, coreCompletion);
   }
 
   private isRetryableHttpFailure(error: unknown): boolean {
@@ -538,8 +478,8 @@ export class HttpExecuteHost {
       return error.retryable;
     }
     if (error instanceof NetworkEnvironmentError) {
-      return error.retryable && error.details.phase === 'route' &&
-        error.details.operation === 'networkSwitch';
+      return error.retryable && (error.details.operation === 'session.create' ||
+        (error.details.phase === 'route' && error.details.operation === 'networkSwitch'));
     }
     const message = errorMessageOf(error).toLowerCase();
     return !(
@@ -549,8 +489,7 @@ export class HttpExecuteHost {
       message.includes('private') ||
       message.includes('httpsonly') ||
       message.includes('response exceeds') ||
-      message.includes('binary consumer requires') ||
-      message.includes('without response content')
+      message.includes('binary consumer requires')
     );
   }
 
@@ -564,7 +503,7 @@ export class HttpExecuteHost {
     retry: RetryPolicy | null,
     deadline: DeadlineState,
     sessionId: string | null,
-    assetSink?: HttpAssetSink,
+    coreCompletion?: CoreHttpCompletion,
   ): Promise<JsonObject> {
     const attempts = retry === null ? 1 : Math.max(1, Math.floor(retry.maxAttempts));
     let lastError: Error | null = null;
@@ -572,7 +511,7 @@ export class HttpExecuteHost {
       this.assertWithinDeadline(deadline);
       try {
         return await this.requestRedirectChain(
-          url, method, headers, body, requestCharset, maxRedirects, deadline, sessionId, assetSink,
+          url, method, headers, body, requestCharset, maxRedirects, deadline, sessionId, coreCompletion,
         );
       } catch (error) {
         if (deadline.cancelled) {
@@ -603,8 +542,7 @@ export class HttpExecuteHost {
     const match = /(?:^|[\s/(])(HttpExecuteHost|HttpExecuteCodec|CookieSessionStore|NetworkRoutePolicy)\.(ts|ets):(\d{1,7})(?::(\d{1,7}))?/.exec(stack);
     const frame = match === null ? 'no-frame' : `${match[1]}.${match[2]}:${match[3]}:${match[4] ?? '0'}`;
     const key = `${stage}:${frame}`;
-    if (HttpExecuteHost.reportedDiagnostics.has(key)) return;
-    HttpExecuteHost.reportedDiagnostics.add(key);
+    if (!this.admitDiagnostic(key)) return;
     hilog.error(LOG_DOMAIN, 'Reader', 'http.execute TypeError stage=%{public}s frame=%{public}s', stage, frame);
   }
 
@@ -617,11 +555,17 @@ export class HttpExecuteHost {
   }
 
   private reportPlatformError(code: number | undefined): void {
-    if (code === undefined || HttpExecuteHost.reportedDiagnostics.size >= 16) return;
+    if (code === undefined) return;
     const key = `request.dispatch:${code}`;
-    if (HttpExecuteHost.reportedDiagnostics.has(key)) return;
-    HttpExecuteHost.reportedDiagnostics.add(key);
+    if (!this.admitDiagnostic(key)) return;
     hilog.error(LOG_DOMAIN, 'Reader', 'http.execute native failure phase=transport stage=request.dispatch code=%{public}d', code);
+  }
+
+  private admitDiagnostic(key: string): boolean {
+    const reported = HttpExecuteHost.reportedDiagnostics;
+    if (reported.size >= 16 || reported.has(key)) return false;
+    reported.add(key);
+    return true;
   }
 
   private async requestRedirectChain(
@@ -633,7 +577,7 @@ export class HttpExecuteHost {
     maxRedirects: number,
     deadline: DeadlineState,
     sessionId: string | null,
-    assetSink?: HttpAssetSink,
+    coreCompletion?: CoreHttpCompletion,
   ): Promise<JsonObject> {
     let currentUrl = initialUrl;
     let currentMethod = initialMethod;
@@ -654,8 +598,9 @@ export class HttpExecuteHost {
         }
       }
       const response = await this.singleHop(
-        currentUrl, currentMethod, effectiveHeaders, currentBody, requestCharset, deadline,
+        currentUrl, currentMethod, effectiveHeaders, currentBody, requestCharset, deadline, coreCompletion !== undefined,
       );
+      this.assertWithinDeadline(deadline);
       if (sessionId !== null) {
         const setCookies = headerValues(response.rawHeaders, 'set-cookie');
         const stored = await CookieSessionStore.instance.storeResponseCookies(
@@ -665,8 +610,15 @@ export class HttpExecuteHost {
       }
       const location = headerValue(response.headers, 'location');
       if (!isRedirectStatus(response.status) || location === null || maxRedirects === 0) {
+        this.assertWithinDeadline(deadline);
+        if (coreCompletion !== undefined) {
+          return buildCoreHttpResponse(
+            response, currentUrl, redirects, observedCookies, sessionId, requestCharset, coreCompletion.assetSink,
+            (): void => this.assertWithinDeadline(deadline),
+          );
+        }
         return buildResponse(
-          response, currentUrl, redirects, observedCookies, sessionId, requestCharset, deadline.binarySink, assetSink,
+          response, currentUrl, redirects, observedCookies, sessionId, requestCharset, deadline.binarySink,
         );
       }
       if (!allowNextRedirect(true, maxRedirects, redirects.length)) {
@@ -712,59 +664,40 @@ export class HttpExecuteHost {
 
   static resetRcpSession(): void {
     HttpExecuteHost.retireRcpSession();
-    HttpExecuteHost.rcpPool.capabilityUnavailable = false;
   }
 
-  private static canUseRcp(): boolean {
-    if (HttpExecuteHost.rcpPool.capabilityUnavailable) {
-      return false;
-    }
-    if (typeof canIUse === 'function' && !canIUse('SystemCapability.Collaboration.RemoteCommunication')) {
-      HttpExecuteHost.rcpPool.capabilityUnavailable = true;
-      return false;
-    }
-    if (typeof rcp?.createSession !== 'function') {
-      HttpExecuteHost.rcpPool.capabilityUnavailable = true;
-      return false;
-    }
-    return true;
-  }
-
-  private static acquireRcpSession(): RcpSessionEntry | null {
-    if (!HttpExecuteHost.canUseRcp()) {
-      return null;
-    }
-    if (!HttpExecuteHost.rcpPool.invalidationRegistered) {
-      HttpExecuteHost.rcpPool.invalidationRegistered = true;
+  private acquireRcpSession(): RcpSessionEntry {
+    const pool = HttpExecuteHost.rcpPool;
+    if (!pool.invalidationRegistered) {
+      pool.invalidationRegistered = true;
       registerNetworkMetadataInvalidatedListener((): void => {
         HttpExecuteHost.retireRcpSession();
       });
     }
-    const existing = HttpExecuteHost.rcpPool.entry;
-    if (existing !== undefined && !existing.retired) {
+    const existing = pool.entry;
+    if (existing !== undefined) {
       existing.inFlight += 1;
       return existing;
     }
+    if (typeof canIUse === 'function' && !canIUse('SystemCapability.Collaboration.RemoteCommunication')) {
+      throw new NetworkEnvironmentError('transport', '当前系统无法使用 HTTP 会话', 'session.create', false);
+    }
     try {
-      const session = rcp.createSession({
-        connectionConfiguration: {
-          maxConnectionsPerHost: 6,
-          maxTotalConnections: 64,
-        },
-      });
       const entry: RcpSessionEntry = {
-        session,
-        generation: ++HttpExecuteHost.rcpPool.generation,
+        session: rcp.createSession({
+          connectionConfiguration: {
+            maxConnectionsPerHost: 6,
+            maxTotalConnections: 64,
+          },
+        }),
         inFlight: 1,
         retired: false,
         closed: false,
       };
-      HttpExecuteHost.rcpPool.entry = entry;
+      pool.entry = entry;
       return entry;
     } catch (error) {
-      hilog.warn(LOG_DOMAIN, 'Reader', 'rcp.createSession failed, falling back to @ohos.net.http: %{private}s',
-        errorMessageOf(error));
-      return null;
+      throw NetworkEnvironmentError.fromPlatform('transport', '无法建立 HTTP 会话，请稍后重试', 'session.create', error);
     }
   }
 
@@ -783,7 +716,7 @@ export class HttpExecuteHost {
   }
 
   private static releaseRcpSession(entry: RcpSessionEntry, shouldRetire: boolean): void {
-    entry.inFlight = Math.max(0, entry.inFlight - 1);
+    entry.inFlight -= 1;
     if (shouldRetire) {
       HttpExecuteHost.retireRcpSession(entry);
     } else if (entry.retired && entry.inFlight === 0) {
@@ -804,7 +737,7 @@ export class HttpExecuteHost {
   }
 
   private isRcpSessionInvalidatingError(error: unknown, platformCode: number | undefined): boolean {
-    if (platformCode === 1007900999 || error instanceof TypeError) {
+    if (platformCode === 1007900993 || platformCode === 1007900999 || error instanceof TypeError) {
       return true;
     }
     const message = errorMessageOf(error).toLowerCase();
@@ -819,47 +752,18 @@ export class HttpExecuteHost {
     body: EncodedBody,
     requestCharset: string | undefined,
     deadline: DeadlineState,
+    completesCoreRequest: boolean,
   ): Promise<HopResponse> {
-    const hostname = httpUrlHostname(requestUrl);
-    const webDavOrigin = deadline.webDavOrigin === true;
-    if (hostname === undefined || (isPrivateNetworkTarget(hostname) && !(webDavOrigin && isWebDavLanAddress(hostname)))) {
-      throw new Error('url targets a private, loopback, link-local or invalid address and is not allowed');
-    }
     this.assertWithinDeadline(deadline);
-    const isNumericHost = hostname.includes(':') || /^[0-9.]+$/.test(hostname);
-    const rcpEligible = !webDavOrigin && method.customVerb === undefined &&
-      deadline.responseMaxBytes === undefined && deadline.binarySink === undefined &&
-      method.wireMethod !== 'CONNECT' && method.wireMethod !== 'TRACE';
-    if (rcpEligible && (isNumericHost || !HttpExecuteHost.dnsPins.owns(hostname)) && HttpExecuteHost.canUseRcp()) {
-      const target = await this.raceDeadline(prepareNetworkTarget(requestUrl, false), deadline);
-      this.assertWithinDeadline(deadline);
-      if (target.route !== 'systemProxy' && target.addresses.length > 0 &&
-        (isNumericHost || !HttpExecuteHost.dnsPins.owns(hostname))) {
-        const sessionEntry = HttpExecuteHost.acquireRcpSession();
-        if (sessionEntry !== null) {
-          return this.singleHopRcp(
-            sessionEntry, requestUrl, method, headers, body, requestCharset, deadline, target, isNumericHost,
-          );
-        }
-      }
-      if (isNumericHost) {
-        return this.singleHopTransport(requestUrl, method, headers, body, requestCharset, deadline, target.route, target.systemProxy);
-      }
-      // Proxy routes or hosts with an active custom DNS pin fall through to
-      // dnsHops / @ohos.net.http so pin ownership and system-proxy auth stay serial.
+    const target = await this.raceDeadline(prepareNetworkTarget(requestUrl, deadline.webDavOrigin === true), deadline);
+    this.assertWithinDeadline(deadline);
+    const response = await this.singleHopRcp(
+      this.acquireRcpSession(), requestUrl, method, headers, body, requestCharset, deadline, target,
+    );
+    if (!completesCoreRequest && target.route === 'systemProxy' && response.status === 407) {
+      throw new NetworkEnvironmentError('transport', '系统代理需要认证，请在代理设置中完成认证后重试');
     }
-    if (isNumericHost) {
-      const target = await this.raceDeadline(prepareNetworkTarget(requestUrl, webDavOrigin), deadline);
-      this.assertWithinDeadline(deadline);
-      return this.singleHopTransport(requestUrl, method, headers, body, requestCharset, deadline, target.route, target.systemProxy);
-    }
-    const operation = HttpExecuteHost.dnsHops.enqueue(hostname, {
-      assertCurrent: (): void => this.assertWithinDeadline(deadline),
-      admit: (): Promise<NetworkTarget> => this.raceDeadline(prepareNetworkTarget(requestUrl, webDavOrigin), deadline),
-      send: (admitted: NetworkTarget): Promise<HopResponse> => this.raceDeadline(this.singleHopTransport(
-        requestUrl, method, headers, body, requestCharset, deadline, admitted.route, admitted.systemProxy), deadline),
-    });
-    return this.raceDeadline(operation, deadline);
+    return response;
   }
 
   private urlPortForDnsRule(requestUrl: string): number {
@@ -882,11 +786,10 @@ export class HttpExecuteHost {
     requestCharset: string | undefined,
     deadline: DeadlineState,
     target: NetworkTarget,
-    isNumericHost: boolean,
   ): Promise<HopResponse> {
     const session = sessionEntry.session;
     let stage = 'request.payload';
-    let rcpRequest: rcp.Request | undefined;
+    let cancelRequest: (() => void) | null = null;
     let retireSession = false;
     try {
       this.assertWithinDeadline(deadline);
@@ -897,57 +800,65 @@ export class HttpExecuteHost {
       if (remaining <= 0) {
         throw new Error('http.execute: exceeded total deadline');
       }
-      rcpRequest = new rcp.Request(
+      const activeReq = new rcp.Request(
         requestUrl,
         method.wireMethod as rcp.HttpMethod,
         effectiveHeaders as rcp.RequestHeaders,
         payload,
       );
       const maxResponseBytes = deadline.responseMaxBytes ?? deadline.binarySink?.maxBytes ?? MAX_RESPONSE_BYTES;
-      const receivedChunks: Uint8Array[] = [];
+      const receivedChunks: ArrayBuffer[] = [];
       let receivedBytes = 0;
       let streamedBody = false;
       let observedStatusCode: number | undefined = undefined;
       let byteLimitError: Error | undefined = undefined;
       const connectMs = Math.max(1, Math.min(deadline.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS, remaining));
       const transferMs = Math.max(1, Math.min(DEFAULT_READ_TIMEOUT_MS, remaining));
-      const activeReq = rcpRequest;
+      let cancelRequested = false;
+      cancelRequest = (): void => {
+        if (cancelRequested) return;
+        cancelRequested = true;
+        try {
+          session.cancel(activeReq);
+        } catch (_) {
+          // Keep the cancellation or byte-limit failure when native already settled.
+        }
+      };
+      const stopOnLimit = (message: string): void => {
+        byteLimitError = new Error(message);
+        receivedChunks.length = 0;
+        cancelRequest?.();
+      };
+      const transfer: rcp.TransferConfiguration = { autoRedirect: false, timeout: { connectMs, transferMs } };
+      if (deadline.webDavOrigin === true || target.route === 'systemSynthetic') {
+        // Use a fresh connection for saved endpoints and route-scoped synthetic addresses.
+        transfer.connectionReusePolicy = 'forbidden';
+      }
       const config: rcp.Configuration = {
-        transfer: {
-          autoRedirect: false,
-          timeout: { connectMs, transferMs },
-        },
+        transfer,
         tracing: {
           httpEventsHandler: {
             onStatusCodeReceive: (statusCode: number): void => {
               observedStatusCode = statusCode;
             },
             onHeaderReceive: (headers: rcp.ResponseHeaders): void => {
-              if (byteLimitError !== undefined || method.wireMethod === 'HEAD') return;
-              if (observedStatusCode !== undefined && (observedStatusCode === 204 || observedStatusCode === 205 ||
-                observedStatusCode === 304 || isRedirectStatus(observedStatusCode))) {
-                return;
-              }
+              if (byteLimitError !== undefined || deadline.cancelled || observedStatusCode === undefined ||
+                !this.responsePermitsBody(method, observedStatusCode)) return;
               const declaredLength = headerValue(flattenHeaders(headers as Object), 'content-length');
               if (declaredLength !== null && /^\d+$/.test(declaredLength.trim()) &&
                 Number(declaredLength.trim()) > maxResponseBytes) {
-                byteLimitError = new Error(`http.execute: declared response exceeds ${maxResponseBytes} byte limit`);
-                receivedChunks.length = 0;
-                session.cancel(activeReq);
+                stopOnLimit(`http.execute: declared response exceeds ${maxResponseBytes} byte limit`);
               }
             },
             onDataReceive: (incomingData: ArrayBuffer): number => {
-              streamedBody = true;
-              if (byteLimitError !== undefined) return incomingData.byteLength;
               const byteLength = incomingData.byteLength;
-              if (byteLength === 0) return 0;
-              if (receivedBytes + byteLength > maxResponseBytes) {
-                byteLimitError = new Error(`http.execute: response exceeds ${maxResponseBytes} byte limit`);
-                receivedChunks.length = 0;
-                session.cancel(activeReq);
+              if (deadline.cancelled || byteLimitError !== undefined || byteLength === 0) return byteLength;
+              streamedBody = true;
+              if (byteLength > maxResponseBytes - receivedBytes) {
+                stopOnLimit(`http.execute: response exceeds ${maxResponseBytes} byte limit`);
                 return byteLength;
               }
-              receivedChunks.push(new Uint8Array(incomingData.slice(0)));
+              receivedChunks.push(incomingData);
               receivedBytes += byteLength;
               return byteLength;
             },
@@ -955,7 +866,13 @@ export class HttpExecuteHost {
         },
         proxy: 'no-proxy',
       };
-      if (!isNumericHost) {
+      const isNumericHost = target.host.includes(':') || /^[0-9.]+$/.test(target.host);
+      if (target.route === 'systemProxy') {
+        if (target.proxyUrl === undefined) {
+          throw new NetworkEnvironmentError('route', '系统代理配置尚未就绪，请稍后重试', 'proxy.snapshot');
+        }
+        config.proxy = { url: target.proxyUrl };
+      } else if (!isNumericHost) {
         config.dns = {
           dnsRules: [{
             host: target.host,
@@ -965,14 +882,15 @@ export class HttpExecuteHost {
           happyEyeballOnDnsRule: true,
         };
       }
-      rcpRequest.configuration = config;
-      deadline.activeRcpCancel = (): void => {
-        session.cancel(activeReq);
-      };
+      if (deadline.allowInsecureWebDavTls === true) {
+        config.security = { remoteValidation: 'skip' };
+      }
+      activeReq.configuration = config;
+      deadline.activeRcpCancel = cancelRequest;
       let response: rcp.Response;
       stage = 'request.dispatch';
       try {
-        response = await session.fetch(rcpRequest);
+        response = await session.fetch(activeReq);
       } catch (error) {
         if (byteLimitError !== undefined) throw byteLimitError;
         if (deadline.cancelled) throw error;
@@ -989,161 +907,35 @@ export class HttpExecuteHost {
         throw new SourceHttpTransportError(errorMessageOf(error), platformCode, retireSession ? true : undefined);
       }
       if (byteLimitError !== undefined) throw byteLimitError;
-      let rawBody: unknown = response.body;
+      this.assertWithinDeadline(deadline);
+      let rawBody = response.body;
       if (streamedBody) {
-        const assembled = new Uint8Array(receivedBytes);
-        let offset = 0;
-        for (const chunk of receivedChunks) {
-          assembled.set(chunk, offset);
-          offset += chunk.byteLength;
-        }
-        receivedChunks.length = 0;
-        rawBody = assembled.buffer;
+        rawBody = receivedChunks.length === 1 ? receivedChunks[0] : this.assembleResponse(receivedChunks, receivedBytes);
       }
       stage = 'response.headers';
-      return this.finalizeHopResponse(
-        response.statusCode,
-        response.headers as Object,
-        rawBody,
-        method,
-        deadline,
-        target.route,
-        true,
-      );
+      return this.finalizeHopResponse(response.statusCode, response.headers as Object, rawBody, method, maxResponseBytes);
     } catch (error) {
       this.reportTypeError(error, stage);
       throw error;
     } finally {
-      deadline.activeRcpCancel = null;
+      if (deadline.activeRcpCancel === cancelRequest) deadline.activeRcpCancel = null;
       HttpExecuteHost.releaseRcpSession(sessionEntry, retireSession);
     }
   }
 
-  private static clearOwnedDnsRule(hostname: string): Promise<void> {
-    if (!HttpExecuteHost.dnsPins.owns(hostname)) return Promise.resolve();
-    const clearing = HttpExecuteHost.dnsPins.clear(hostname,
-      (): Promise<void> => connection.removeCustomDnsRule(hostname));
-    return HttpExecuteHost.waitForDnsMutation(clearing, 'removeCustomDnsRule', '当前网络地址尚未恢复，请稍后重试');
+  private assembleResponse(chunks: ArrayBuffer[], size: number): ArrayBuffer {
+    const bytes = new Uint8Array(size);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(new Uint8Array(chunk), offset);
+      offset += chunk.byteLength;
+    }
+    return bytes.buffer;
   }
 
-  private static waitForDnsMutation(operation: Promise<void>, stage: string, message: string): Promise<void> {
-    const normalized = operation.catch((error: Error): never => {
-      throw NetworkEnvironmentError.fromPlatform('dns', message, stage, error);
-    });
-    return waitForHttpDnsMutation(normalized, DNS_MUTATION_TIMEOUT_MS,
-      (): Error => new NetworkEnvironmentError('dns', message, stage));
-  }
-
-  private async singleHopTransport(
-    requestUrl: string,
-    method: ParsedMethod,
-    headers: Record<string, string>,
-    body: EncodedBody,
-    requestCharset: string | undefined,
-    deadline: DeadlineState,
-    route: NetworkTarget['route'] = 'direct',
-    systemProxy?: connection.HttpProxy,
-  ): Promise<HopResponse> {
-    if (route === 'systemProxy' && systemProxy === undefined) {
-      throw new NetworkEnvironmentError('route', '系统代理配置尚未就绪，请稍后重试', 'proxy.snapshot');
-    }
-    const request = http.createHttp();
-    deadline.activeRequest = request;
-    let stage = 'request.interceptors';
-    try {
-      const interceptors = new http.HttpInterceptorChain();
-      if (!interceptors.addChain([new StopBeforeRedirectInterceptor()]) ||
-        !interceptors.apply(request)) {
-        throw new Error('http.execute: cannot attach redirect interceptor');
-      }
-      this.assertWithinDeadline(deadline);
-      const effectiveHeaders = copyHeaders(headers);
-      stage = 'request.payload';
-      const payload: string | ArrayBuffer | undefined = deadline.rawBinaryPayload !== undefined ?
-        deadline.rawBinaryPayload : requestPayload(body, requestCharset, effectiveHeaders);
-      const remaining = deadline.deadlineAt - Date.now();
-      if (remaining <= 0) {
-        // The deadline may have elapsed while a (large) payload was built;
-        // never hand the platform a negative timeout.
-        throw new Error('http.execute: exceeded total deadline');
-      }
-      const options: http.HttpRequestOptions = {
-        method: method.enumMethod,
-        header: effectiveHeaders,
-        // Preserve bytes so the Host—not an undocumented platform default—
-        // owns the Core response conversion decision.
-        expectDataType: http.HttpDataType.ARRAY_BUFFER,
-        usingCache: false,
-        // `true` rereads mutable defaults in native dispatch and can fall back
-        // to unvalidated direct DNS if the proxy was just disabled. Keep the
-        // admitted system endpoint for this hop; the next hop reads it afresh.
-        usingProxy: route === 'systemProxy' ? systemProxy : false,
-        maxLimit: deadline.responseMaxBytes ?? deadline.binarySink?.maxBytes ?? MAX_RESPONSE_BYTES,
-        // Clamp every per-request timeout to the remaining deadline budget.
-        connectTimeout: Math.min(deadline.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS, remaining),
-        readTimeout: Math.min(DEFAULT_READ_TIMEOUT_MS, remaining),
-        // The REDIRECTION interceptor stops before each automatic hop. A
-        // positive platform limit is still required; zero is surfaced by
-        // NetStack as 2300047 before returning the 3xx response.
-        maxRedirects: MAX_REDIRECTS,
-      };
-      if (method.customVerb !== undefined) {
-        options.customMethod = method.customVerb;
-      }
-      if (payload !== undefined) {
-        options.extraData = payload;
-      }
-      if (deadline.webDavOrigin === true && deadline.allowInsecureWebDavTls === true) {
-        options.remoteValidation = 'skip';
-      }
-      let response: http.HttpResponse;
-      stage = 'request.dispatch';
-      try {
-        response = await request.request(requestUrl, options);
-      } catch (error) {
-        // A native rejection caused by our destroy() belongs to cancellation,
-        // even when the platform supplies an otherwise valid transport code.
-        if (deadline.cancelled) throw error;
-        const platformCode = this.platformErrorCode(error);
-        this.reportPlatformError(platformCode);
-        this.reportTypeError(error, stage);
-        // libcurl-derived platform codes: unresolved proxy, proxy peer connect,
-        // and proxy handshake failure. Source TLS/body/timeout failures retain
-        // their source-local classification so another candidate can be tried.
-        if (route !== 'direct' && isProxyTransportFailureCode(platformCode)) {
-          throw NetworkEnvironmentError.fromPlatform('transport', '当前代理连接未能完成请求，请检查代理后重试',
-            'request.dispatch', error);
-        }
-        // TLS/URL/other native failures, including an Error with no code, must
-        // retain their observed HTTP origin through SDK normalization and a
-        // source's catch. Retryability is independent of that origin.
-        throw new SourceHttpTransportError(errorMessageOf(error), platformCode);
-      }
-      stage = 'response.headers';
-      return this.finalizeHopResponse(
-        response.responseCode,
-        response.header,
-        response.result,
-        method,
-        deadline,
-        route,
-        false,
-      );
-    } catch (error) {
-      this.reportTypeError(error, stage);
-      throw error;
-    } finally {
-      if (deadline.activeRequest === request) {
-        deadline.activeRequest = null;
-      }
-      // Cleanup must not replace the request/decoding error that reached the
-      // Core host boundary. The request object is otherwise short lived.
-      try {
-        request.destroy();
-      } catch (_) {
-        hilog.warn(LOG_DOMAIN, 'Reader', 'http.execute request cleanup failed');
-      }
-    }
+  private responsePermitsBody(method: ParsedMethod, status: number): boolean {
+    return method.wireMethod !== 'HEAD' && status >= 200 &&
+      status !== 204 && status !== 205 && status !== 304 && !isRedirectStatus(status);
   }
 
   private finalizeHopResponse(
@@ -1151,56 +943,28 @@ export class HttpExecuteHost {
     rawHeaders: Object,
     rawResult: unknown,
     method: ParsedMethod,
-    deadline: DeadlineState,
-    route: NetworkTarget['route'],
-    fromRcp: boolean,
+    maxResponseBytes: number,
   ): HopResponse {
-    if (route === 'systemProxy' && statusCode === 407) {
-      throw new NetworkEnvironmentError('transport', '系统代理需要认证，请在代理设置中完成认证后重试');
-    }
-    this.assertWithinDeadline(deadline);
-    const maxResponseBytes = deadline.responseMaxBytes ?? deadline.binarySink?.maxBytes ?? MAX_RESPONSE_BYTES;
-    const responseHeaders = flattenHeaders(rawHeaders);
-    const declaredLength = headerValue(responseHeaders, 'content-length');
-    const permitsBody = method.wireMethod !== 'HEAD' && statusCode !== 204 &&
-      statusCode !== 205 && statusCode !== 304 && !isRedirectStatus(statusCode);
-    if (permitsBody && declaredLength !== null && /^\d+$/.test(declaredLength.trim()) &&
-      Number(declaredLength) > maxResponseBytes) {
+    const headers = flattenHeaders(rawHeaders);
+    const declaredLength = headerValue(headers, 'content-length');
+    if (this.responsePermitsBody(method, statusCode) && declaredLength !== null &&
+      /^\d+$/.test(declaredLength.trim()) && Number(declaredLength) > maxResponseBytes) {
       throw new Error(`http.execute: declared response exceeds ${maxResponseBytes} byte limit`);
     }
-    const missingResult = rawResult === undefined || rawResult === null;
-    const emptyWebDavResponse = deadline.webDavOrigin === true &&
-      (declaredLength === null || /^0+$/.test(declaredLength.trim())) &&
-      (statusCode >= 400 || method.wireMethod === 'PUT' ||
-        method.wireMethod === 'MKCOL' || method.wireMethod === 'DELETE');
     let bytes: Uint8Array;
     if (rawResult instanceof ArrayBuffer) {
       bytes = new Uint8Array(rawResult);
-    } else if (isRedirectStatus(statusCode)) {
-      bytes = new Uint8Array(0);
-    } else if (rawResult === '' ||
-      (fromRcp && missingResult && statusCode >= 100 && statusCode < 400) ||
-      ((method.wireMethod === 'HEAD' || statusCode === 204 || statusCode === 205 ||
-        statusCode === 304 || emptyWebDavResponse) && missingResult)) {
+    } else if (rawResult instanceof Uint8Array) {
+      bytes = rawResult;
+    } else if ((rawResult === undefined || rawResult === null || rawResult === '') &&
+      Number.isInteger(statusCode) && statusCode >= 100 && statusCode <= 599) {
       bytes = new Uint8Array(0);
     } else {
-      const status = Number.isInteger(statusCode) && statusCode >= 100 &&
-        statusCode <= 599 ? statusCode : 0;
-      const resultType = rawResult === null ? 'null' : typeof rawResult;
-      if (status >= 400 && missingResult) {
-        throw new Error(`http.execute: source returned HTTP ${status} without response content`);
-      }
-      throw new Error(`http.execute: platform did not return the requested raw response bytes (status=${status}, type=${resultType})`);
+      throw new Error(`http.execute: platform did not return raw response bytes (status=${statusCode})`);
     }
-    if (bytes.length > maxResponseBytes) {
+    if (bytes.byteLength > maxResponseBytes) {
       throw new Error(`http.execute: response exceeds ${maxResponseBytes} byte limit`);
     }
-    return {
-      status: statusCode,
-      headers: responseHeaders,
-      rawHeaders,
-      bytes,
-    };
+    return { status: statusCode, headers, rawHeaders, bytes };
   }
-
 }

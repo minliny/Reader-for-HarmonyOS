@@ -1,10 +1,12 @@
 import type { JsonObject } from '@reader/core-harmony';
+import { approvedInteractiveSubresourceUrls } from '../platform/network/InteractiveNetworkPolicy';
 
 export type InteractiveBrowserExecutor = (
   url: string,
   profileId: string,
   title: string,
   requestId?: number,
+  subresourceUrls?: string[],
 ) => Promise<JsonObject>;
 
 export type InteractiveUrlHostnameParser = (targetUrl: string) => string;
@@ -58,7 +60,8 @@ export async function executeBrowserInteractiveCapability(
     ? titleValue
     : '书源登录 / 验证';
   const profileId = resolveInteractiveProfileId(params, normalizedUrl, parseHostname);
-  const result = await openInteractive(normalizedUrl, profileId, title, requestId);
+  const result = await openInteractive(normalizedUrl, profileId, title, requestId,
+    approvedInteractiveSubresourceUrls(params['subresourceUrls']));
   const response: JsonObject = {
     accepted: true,
     completed: true,
@@ -82,7 +85,8 @@ export async function executeCaptchaVerifyCapability(
   }
   const normalizedUrl = imageUrl.trim();
   const profileId = resolveInteractiveProfileId(params, normalizedUrl, parseHostname);
-  const result = await openInteractive(normalizedUrl, profileId, '验证码', requestId);
+  const result = await openInteractive(normalizedUrl, profileId, '验证码', requestId,
+    approvedInteractiveSubresourceUrls(params['subresourceUrls']));
   const rawCode = typeof result['code'] === 'string' ? result['code'] : '';
   const code = rawCode.trim();
   if (code.length === 0) {

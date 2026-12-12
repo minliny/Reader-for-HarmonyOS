@@ -7,12 +7,14 @@ import { readerHostFilesDirectory } from '../../common/diagnostics/ReaderPublicF
 import { ReadingOfflineMaterializationError } from '../contracts/ReadingOfflineContract';
 import { sha256Bytes, sha256Text } from './ReadingContentSha256';
 import { canonicalReadingImageBaseUrl } from '../../common/ReadingImageIdentity';
-import type { ReadingGatewayImageCacheIdentity, ReadingGatewayImageChapterIdentity } from '../../common/reading/ReadingFlowTypes';
+import type { ReadingGatewayImageCacheIdentity, ReadingGatewayImageChapterIdentity, ReadingImageClearScope } from '../../common/reading/ReadingFlowTypes';
 
 export { sha256Bytes, sha256Text } from './ReadingContentSha256';
 
 const MIB = 1024 * 1024;
+const WRITE_CHUNK_BYTES = MIB;
 export const MAX_READING_IMAGE_BYTES = 16 * MIB;
+const MAX_DEFERRED_WRITE_BYTES = 32 * MIB;
 const NO_ENTRY = 13900002;
 const NO_SPACE = 13900025;
 const SHA = /^[0-9a-f]{64}$/;
@@ -35,9 +37,18 @@ export interface MangaStorageAuthority {
 }
 export type MangaExternalFile = { path: string; owners: MangaStorageChapter[]; live: boolean; };
 export interface MangaExternalStorage {
-  inventory(): Promise<MangaExternalFile[]>;
-  remove(grant: MangaStorageGrant, files: MangaExternalFile[]): Promise<boolean>;
-  clearOrphans?(current?: () => boolean): Promise<number>;
+  inventory(background?: boolean): Promise<MangaExternalFile[]>;
+  isLive(path: string): boolean;
+  remove(grant: MangaStorageGrant, files: MangaExternalFile[], guard: MangaDisplayRemoval): Promise<boolean>;
+  clearOrphans?(guard: MangaDisplayRemoval): Promise<number>;
+}
+/** A live permit is available only while the sampled capacity remains insufficient. */
+export type MangaEvictionCheck = () => Promise<(() => boolean) | undefined>;
+export interface MangaDisplayRemoval {
+  current: () => boolean;
+  capacity?: MangaEvictionCheck;
+  onUnlinked?: (path: string) => void;
+  background?: boolean;
 }
 export interface MangaWriteReservation { release(): void; }
 export type SharedDownloadStoragePolicy = { capacityBytes: number; expiryDays: number; };
@@ -88,7 +99,42 @@ type Manifest = ReadingImageChapterIdentity & {
 export type AtomicPayloadMetadata = boolean | 'text-manifest';
 
 export type MangaAtomicPayloadReader = (path: string, expectedBytes: number, maximumBytes: number,
-  current: () => boolean, metadata?: AtomicPayloadMetadata) => Promise<Uint8Array>;
+  current: () => boolean, metadata?: AtomicPayloadMetadata, background?: boolean) => Promise<Uint8Array>;
+
+export type AtomicPayloadLane = 'pixels' | 'metadata' | 'maintenance';
+export type AtomicPayloadDispatch = (lane: AtomicPayloadLane, path: string, expected: number,
+  maximum: number, textManifest: boolean) => Promise<ArrayBuffer>;
+
+export function selectAtomicPayloadLane(mode: AtomicPayloadMetadata, background: boolean): AtomicPayloadLane {
+  return background ? 'maintenance' : mode === false ? 'pixels' : 'metadata';
+}
+
+export function createAtomicPayloadReaderAdapter(dispatch: AtomicPayloadDispatch): MangaAtomicPayloadReader {
+  const pixels = new AsyncSerialLane(), metadata = new AsyncSerialLane(), maintenance = new AsyncSerialLane();
+  return async (path, expected, maximum, current, mode = false, background = false): Promise<Uint8Array> => {
+    if (mode === true && maximum > 2 * MIB) throw new Error('MANGA_ATOMIC_PAYLOAD_BUDGET');
+    assertOperationCurrent(current);
+    const lane = selectAtomicPayloadLane(mode, background);
+    const queue = lane === 'pixels' ? pixels : lane === 'metadata' ? metadata : maintenance;
+    return queue.enqueue(async (): Promise<Uint8Array> => {
+      assertOperationCurrent(current);
+      const bytes = await dispatch(lane, path, expected, maximum, mode === 'text-manifest');
+      assertOperationCurrent(current);
+      if (bytes === undefined || bytes === null || bytes.byteLength !== expected || expected > maximum)
+        throw new Error('MANGA_ATOMIC_PAYLOAD_CHANGED');
+      return new Uint8Array(bytes);
+    });
+  };
+}
+
+export class MangaCacheCorruptResource extends Error {
+  readonly folder: string;
+
+  constructor(folder: string) {
+    super('MANGA_CACHE_RESOURCE_CORRUPT');
+    this.folder = folder;
+  }
+}
 
 // ETS owns the official Concurrent worker for reading-cache images and manifests.
 // The Ability installs this typed port before Runtime creation. The binding
@@ -107,10 +153,15 @@ export function ensureDirectory(path: string): Promise<void> {
     if (!(await statIfPresent(path))?.isDirectory()) throw error;
   });
 }
+function isMissingFile(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const failure = error as Error & { code?: number | string };
+  return failure.code === NO_ENTRY || failure.code === 'ENOENT' || failure.message === 'ENOENT';
+}
 export async function statIfPresent(path: string): Promise<fileIo.Stat | undefined> {
   try { return await fileIo.stat(path); }
   catch (error) {
-    if ((error as Error & { code?: number }).code === NO_ENTRY || (error as Error).message === 'ENOENT') return undefined;
+    if (isMissingFile(error)) return undefined;
     throw error;
   }
 }
@@ -124,23 +175,53 @@ export function assertOperationCurrent(current?: () => boolean): void {
   if (current?.() === false) throw new Error('MANGA_RESOURCE_CANCELLED');
 }
 export async function readBounded(path: string, maximum: number, current: () => boolean,
-  metadata: AtomicPayloadMetadata = false): Promise<Uint8Array | undefined> {
+  metadata: AtomicPayloadMetadata = false, background: boolean = false): Promise<Uint8Array | undefined> {
   assertOperationCurrent(current);
   const stat = await statIfPresent(path);
-  if (stat === undefined || !stat.isFile() || stat.size < 1 || stat.size > maximum) return undefined;
+  if (stat === undefined || !usablePayload(stat, maximum)) return undefined;
   if (mangaAtomicPayloadReader === undefined) throw new Error('MANGA_ATOMIC_READER_UNAVAILABLE');
-  return mangaAtomicPayloadReader(path, stat.size, metadata === 'text-manifest' ? stat.size : maximum, current, metadata);
+  try {
+    return await mangaAtomicPayloadReader(path, stat.size, metadata === 'text-manifest' ? stat.size : maximum, current, metadata, background);
+  } catch (error) {
+    if (isMissingFile(error)) return undefined;
+    throw error;
+  }
 }
+function usablePayload(stat?: fileIo.Stat, maximum: number = MAX_READING_IMAGE_BYTES): boolean {
+  return stat !== undefined && stat.isFile() && stat.size >= 1 && stat.size <= maximum;
+}
+function readingImageWriteScratchBytes(byteLength: number): number {
+  return Math.min(byteLength, WRITE_CHUNK_BYTES);
+}
+
+// Detached writes can outlive their Runtime while the platform finishes I/O.
+const deferredImageWrites = { pendingBytes: 0 };
+
+export function tryReserveDeferredImageWrite(byteLength: number): (() => void) | undefined {
+  // Identity JSON can need a full chunk of its own.
+  const cost = byteLength + readingImageWriteScratchBytes(byteLength) + WRITE_CHUNK_BYTES;
+  if (cost > MAX_DEFERRED_WRITE_BYTES - deferredImageWrites.pendingBytes) return undefined;
+  deferredImageWrites.pendingBytes += cost;
+  let reserved = true;
+  return (): void => {
+    if (!reserved) return;
+    reserved = false;
+    deferredImageWrites.pendingBytes -= cost;
+  };
+}
+
 export async function publishBytes(path: string, temporary: string, bytes: Uint8Array, current: () => boolean): Promise<void> {
   assertOperationCurrent(current);
   try {
     const file = await fileIo.open(temporary, fileIo.OpenMode.CREATE | fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.TRUNC);
     try {
+      const scratch = new Uint8Array(readingImageWriteScratchBytes(bytes.byteLength));
       for (let offset = 0; offset < bytes.length;) {
         assertOperationCurrent(current);
-        const chunk = bytes.slice(offset, Math.min(offset + MIB, bytes.length));
-        const wrote = await fileIo.write(file.fd, chunk.buffer);
-        if (!Number.isSafeInteger(wrote) || wrote < 1 || wrote > chunk.length) throw new Error('READING_IMAGE_SHORT_WRITE');
+        const length = Math.min(scratch.byteLength, bytes.length - offset);
+        scratch.set(bytes.subarray(offset, offset + length));
+        const wrote = await fileIo.write(file.fd, scratch.buffer, { length });
+        if (!Number.isSafeInteger(wrote) || wrote < 1 || wrote > length) throw new Error('READING_IMAGE_SHORT_WRITE');
         offset += wrote;
       }
       await fileIo.fsync(file.fd);
@@ -197,15 +278,27 @@ function tags(value: ReadingImageChapterIdentity, hashes: string[], owner?: Mang
 interface CacheAddress { folder: string; ordinal: string; legacy: string; marker: string; owner?: MangaStorageChapter; }
 type ImagePriority = 'foreground' | 'background';
 
-/** The same two lanes own both reads and atomic publications for a book. */
+interface MangaCapacitySnapshot {
+  revision: number;
+  reservations: number;
+  free: number;
+  budget: number;
+  forCache: boolean;
+}
+
+/** Book mutations serialize. Readers verify atomically published paths and pin manga editions against eviction. */
 export class ReadingImageDiskCache {
   private readonly root: string;
   private readonly volume: string;
   private readonly freeSpace: ReadingImageFreeSpaceProbe;
   private readonly lanes: AsyncSerialLane[] = [new AsyncSerialLane(), new AsyncSerialLane()];
+  private readonly textClears = new Map<string, number>();
+  private readonly recoveringTextClears = new Set<string>();
   private readonly grants: AsyncSerialLane = new AsyncSerialLane();
   private readonly epochs: Map<string, number> = new Map<string, number>();
   private readonly pins: Map<string, number> = new Map<string, number>();
+  private readonly publishingManga = new Set<string>();
+  private readonly migratingText = new Set<string>();
   private readonly pending: Map<string, MangaStorageGrant | null> = new Map<string, MangaStorageGrant | null>();
   private readonly busy: Map<string, number> = new Map<string, number>();
   private authority: MangaStorageAuthority | undefined;
@@ -214,6 +307,7 @@ export class ReadingImageDiskCache {
   private limits: () => Promise<ReadingStorageLimits> = async (): Promise<ReadingStorageLimits> => ({ expiryDays: 7 });
   private serial: number = 0;
   private revision: number = 0;
+  private reservationRevision: number = 0;
   private restoreEpoch: number = 0;
   private restoring: number = 0;
   private restoreBlocked: boolean = false;
@@ -232,11 +326,13 @@ export class ReadingImageDiskCache {
     this.freeSpace = probe;
   }
   private invalidateLedger(clearClasses: boolean = false): void {
+    this.revision++;
     this.cachedInventory = undefined;
     this.externalInventoryDirty = true;
     if (clearClasses) this.cachedClasses.clear();
   }
   invalidateMangaClassifications(scope?: MangaStorageScope & { chapterId?: string }): void {
+    this.revision++;
     if (scope === undefined) {
       this.cachedClasses.clear();
       return;
@@ -264,7 +360,7 @@ export class ReadingImageDiskCache {
     this.revision++;
     this.externalInventoryDirty = true;
   }
-  setStorageLimits(read: () => Promise<ReadingStorageLimits>): void { this.limits = read; }
+  setStorageLimits(read: () => Promise<ReadingStorageLimits>): void { this.limits = read; this.revision++; }
 
   captureValidity(sourceId: string, bookId: string, current?: () => boolean): () => boolean {
     const key = pair({ sourceId, bookId }), epoch = this.epochs.get(key), restore = this.restoreEpoch;
@@ -304,11 +400,46 @@ export class ReadingImageDiskCache {
     try {
       return await this.onBook(identity, async (): Promise<T> => {
         assertOperationCurrent(current);
-        await this.finishClears(identity, address.marker);
+        if (address.owner === undefined) await this.finishClears(identity, address.marker);
         assertOperationCurrent(current);
         return work(address);
       });
     } finally { release?.(); }
+  }
+  private async readOwned<T>(identity: ReadingImageChapterIdentity, current: () => boolean, absent: T,
+    read: (location: CacheAddress) => Promise<T>): Promise<T> {
+    const location = await this.address(identity);
+    assertOperationCurrent(current);
+    if (location.owner !== undefined) {
+      await this.readPending();
+      assertOperationCurrent(current);
+      if (this.pending.has(ownerKey(location.owner))) return absent;
+      const release = this.pinMangaChapter(location.owner);
+      try {
+        const result = await read(location);
+        assertOperationCurrent(current);
+        return result;
+      } finally { release(); }
+    }
+    const key = pair(identity);
+    const clearPending = (): Promise<boolean[]> => Promise.all([fileIo.access(location.marker),
+      fileIo.access(`${location.marker}.chapter-${identity.chapterIndex}`)]);
+    const admitted = (): boolean => this.usable() && current() && !this.textClears.has(key);
+    if (!admitted()) return absent;
+    if ((await clearPending()).some(Boolean)) {
+      this.scheduleClearRecovery(identity, location.marker);
+      return absent;
+    }
+    if (!admitted()) return absent;
+    try {
+      const result = await read(location);
+      assertOperationCurrent(current);
+      return admitted() ? result : absent;
+    } catch (error) {
+      assertOperationCurrent(current);
+      if (admitted()) throw error;
+      return absent;
+    }
   }
   private async write(path: string, data: Uint8Array, current: () => boolean,
     meta?: { owners?: MangaStorageChapter[]; textOwner?: ReadingTextStorageChapter }): Promise<void> {
@@ -340,8 +471,9 @@ export class ReadingImageDiskCache {
     meta?: { owners?: MangaStorageChapter[]; textOwner?: ReadingTextStorageChapter }): Promise<void> {
     return this.write(path, new util.TextEncoder().encodeInto(JSON.stringify(payload)), current, meta);
   }
-  private async json<T>(path: string, current: () => boolean, text: boolean = false): Promise<T | undefined> {
-    const bytes = await readBounded(path, text ? 64 * MIB : 2 * MIB, current, text ? 'text-manifest' : true);
+  private async json<T>(path: string, current: () => boolean, text: boolean = false,
+    background: boolean = false): Promise<T | undefined> {
+    const bytes = await readBounded(path, text ? 64 * MIB : 2 * MIB, current, text ? 'text-manifest' : true, background);
     if (bytes === undefined) return undefined;
     try {
       const parsed = JSON.parse(util.TextDecoder.create('utf-8', { fatal: true }).decodeToString(bytes)) as unknown;
@@ -351,40 +483,70 @@ export class ReadingImageDiskCache {
       return undefined;
     }
   }
-  private async manifest(path: string, current: () => boolean, text: boolean): Promise<Manifest | undefined> {
-    const row = await this.json<Manifest>(path, current, text);
+  private async manifest(path: string, current: () => boolean, text: boolean, background: boolean = false): Promise<Manifest | undefined> {
+    const row = await this.json<Manifest>(path, current, text, background);
     return row !== undefined && typeof row === 'object' && row !== null && !Array.isArray(row) &&
       (row.formatVersion === 1 || row.formatVersion === 2) && typeof row.sourceId === 'string' &&
       typeof row.bookId === 'string' && typeof row.contentVersion === 'string' && Number.isSafeInteger(row.chapterIndex) &&
       row.chapterIndex >= 0 && Array.isArray(row.resourceHashes) && row.resourceHashes.every(hash => SHA.test(hash)) ? row : undefined;
   }
-  private async verified(path: string, digest: string | undefined, current: () => boolean): Promise<Uint8Array | undefined> {
-    const bytes = await readBounded(path, MAX_READING_IMAGE_BYTES, current);
+  private async verified(path: string, digest: string | undefined, current: () => boolean,
+    background: boolean = false): Promise<Uint8Array | undefined> {
+    const bytes = await readBounded(path, MAX_READING_IMAGE_BYTES, current, false, background);
     if (bytes !== undefined && (digest === undefined || !SHA.test(digest) || await sha256Bytes(bytes) !== digest))
       throw new Error('MANGA_CACHE_RESOURCE_CORRUPT');
     assertOperationCurrent(current);
     return bytes;
   }
 
+  private async readMangaResource(identity: ReadingImageCacheIdentity, folder: string, canonical: boolean,
+    hash: string, current: () => boolean, background: boolean): Promise<Uint8Array | undefined> {
+    const record = await this.manifest(`${folder}/${manifestFile(identity.mangaDecodeRevision)}`, current, false, background);
+    const admitted = record?.manga === true && matches(record, identity) && record.resourceHashes.includes(hash);
+    if (!canonical && !admitted) return undefined;
+    const path = `${folder}/${hash}.bin`;
+    const sidecar = admitted ? undefined : await readBounded(`${path}.sha256`, 64, current, true, background);
+    const digest = admitted ? record?.resourceDigests?.[hash] : sidecar === undefined ? undefined :
+      util.TextDecoder.create('utf-8').decodeToString(sidecar);
+    try {
+      return await this.verified(path, digest, current, background);
+    } catch (error) {
+      if ((error as Error).message === 'MANGA_CACHE_RESOURCE_CORRUPT') throw new MangaCacheCorruptResource(folder);
+      throw error;
+    }
+  }
+
   async loadResource(identity: ReadingImageCacheIdentity, current: () => boolean = this.captureValidity(identity.sourceId, identity.bookId),
     forDownload: boolean = false): Promise<Uint8Array | undefined> {
+    const background = forDownload || identity.priority === 'background';
     let promote = false;
-    const result = await this.owned(identity, current, async (location: CacheAddress): Promise<Uint8Array | undefined> => {
-      const hash = await resourceHash(identity), name = manifestFile(identity.mangaDecodeRevision), payload = `${location.folder}/${hash}.bin`;
+    let corruptCanonical: MangaCacheCorruptResource | undefined;
+    let migrationPath: string | undefined;
+    const result = await this.readOwned<Uint8Array | undefined>(identity, current, undefined, async (location: CacheAddress): Promise<Uint8Array | undefined> => {
+      const hash = await resourceHash(identity), payload = `${location.folder}/${hash}.bin`;
       if (location.owner !== undefined) {
-        // A verified older v2 ordinal resource remains readable in place.
-        for (const folder of [location.folder, location.ordinal]) {
-          const record = await this.manifest(`${folder}/${name}`, current, false), path = `${folder}/${hash}.bin`;
-          const admitted = record?.manga === true && matches(record, identity) && record.resourceHashes.includes(hash);
-          if (folder !== location.folder && !admitted) continue;
-          const sidecar = admitted ? undefined : await readBounded(`${path}.sha256`, 64, current, true);
-          const digest = admitted ? record?.resourceDigests?.[hash] : sidecar === undefined ? undefined :
-            util.TextDecoder.create('utf-8').decodeToString(sidecar);
-          const bytes = await this.verified(path, digest, current);
-          if (bytes === undefined) continue;
-          promote = forDownload && folder !== location.folder;
-          return bytes;
+        let canonicalFailure: Error | undefined;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            const bytes = await this.readMangaResource(identity, location.folder, true, hash, current, background);
+            if (bytes !== undefined) return bytes;
+            canonicalFailure = undefined;
+            break;
+          } catch (error) {
+            if (!(error instanceof MangaCacheCorruptResource) && (error as Error).message !== 'MANGA_ATOMIC_PAYLOAD_CHANGED')
+              throw error;
+            assertOperationCurrent(current);
+            canonicalFailure = error as Error;
+          }
         }
+        // A verified older v2 ordinal resource remains readable in place.
+        const ordinal = await this.readMangaResource(identity, location.ordinal, false, hash, current, background);
+        if (ordinal !== undefined) {
+          promote = forDownload;
+          if (canonicalFailure instanceof MangaCacheCorruptResource) corruptCanonical = canonicalFailure;
+          return ordinal;
+        }
+        if (canonicalFailure !== undefined && !this.publishingManga.has(payload)) throw canonicalFailure;
         if (profile(identity.mangaDecodeRevision) !== undefined) {
           const old = await resourceHash(identity, true);
           if (await fileIo.access(`${location.folder}/${old}.bin`) || await fileIo.access(`${location.ordinal}/${old}.bin`))
@@ -394,30 +556,52 @@ export class ReadingImageDiskCache {
       }
       const revoked = await fileIo.access(`${location.marker}.legacy-revoked`) ||
         await fileIo.access(`${location.marker}.chapter-${identity.chapterIndex}.revoked`);
-      const actual = !revoked || await this.owns(location.folder, hash, identity, current) ?
-        await readBounded(payload, MAX_READING_IMAGE_BYTES, current) : undefined;
+      const actual = !revoked || await this.owns(location.folder, hash, identity, current, false, background) ?
+        await readBounded(payload, MAX_READING_IMAGE_BYTES, current, false, background) : undefined;
       if (actual !== undefined || revoked || identity.resourceRef !== undefined || identity.imageUrl.includes('\u0000') ||
         (canonicalReadingImageBaseUrl(identity.baseUrl) ?? '').includes('\u0000')) return actual;
       const old = await resourceHash(identity, true);
-      if (!await this.owns(location.legacy, old, identity, current, true)) return undefined;
-      const migrated = await readBounded(`${location.legacy}/${old}.bin`, MAX_READING_IMAGE_BYTES, current);
-      if (migrated !== undefined) {
-        try {
-          await this.store(identity, location, hash, migrated, current);
-        } catch (error) {
-          if ((error as Error).message === 'MANGA_RESOURCE_CANCELLED') throw error;
-          // Migration write is best-effort; return the already-read legacy bytes.
-        }
-      }
+      if (!await this.owns(location.legacy, old, identity, current, true, background)) return undefined;
+      const migrated = await readBounded(`${location.legacy}/${old}.bin`, MAX_READING_IMAGE_BYTES, current, false, background);
+      if (migrated !== undefined) migrationPath = payload;
       return migrated;
     });
-    if (promote && result !== undefined) await this.publishResource(identity, result, current, true);
+    if (promote && result !== undefined) {
+      if (corruptCanonical !== undefined) await this.removeCorruptResource(identity, corruptCanonical, current, background);
+      await this.publishResource(identity, result, current, true);
+    }
+    if (migrationPath !== undefined && result !== undefined) {
+      if (forDownload) await this.publishResource({ ...identity, priority: 'background' }, result, current, true);
+      else this.migrateLegacyText(identity, migrationPath, result, current);
+    }
     return result;
   }
+
+  private migrateLegacyText(identity: ReadingImageCacheIdentity, path: string, bytes: Uint8Array, current: () => boolean): void {
+    if (this.migratingText.has(path)) return;
+    const release = tryReserveDeferredImageWrite(bytes.byteLength);
+    if (release === undefined) return;
+    let snapshot: Uint8Array;
+    try {
+      // The caller owns the returned bytes. The detached write gets one private snapshot.
+      snapshot = bytes.slice();
+    } catch (_) {
+      release();
+      return;
+    }
+    this.migratingText.add(path);
+    const background: ReadingImageCacheIdentity = { ...identity, priority: 'background' };
+    void this.publishResource(background, snapshot, current, true).catch((): void => {
+      // The legacy bytes remain readable.
+    }).finally((): void => {
+      this.migratingText.delete(path);
+      release();
+    });
+  }
   private async owns(folder: string, hash: string, value: ReadingImageChapterIdentity, current: () => boolean,
-    legacy: boolean = false): Promise<boolean> {
+    legacy: boolean = false, background: boolean = false): Promise<boolean> {
     for (const file of legacy ? ['manifest.json'] : ['text-identity.json', 'manifest.json']) {
-      const row = await this.manifest(`${folder}/${file}`, current, true);
+      const row = await this.manifest(`${folder}/${file}`, current, true, background);
       if (row !== undefined && row.formatVersion === (legacy ? 1 : 2) && row.manga !== true &&
         matches(row, value) && row.resourceHashes.includes(hash)) return true;
     }
@@ -430,39 +614,79 @@ export class ReadingImageDiskCache {
     if (location.owner !== undefined) {
       await this.writeJson(`${location.folder}/manga-identity.json`, location.owner, current, { owners: [location.owner] });
     } else {
-      const metadata = `${location.folder}/text-identity.json`, known = await this.manifest(metadata, current, true);
+      const metadata = `${location.folder}/text-identity.json`, known = await this.manifest(metadata, current, true, value.priority === 'background');
       if (known === undefined || !matches(known, value) || !known.resourceHashes.includes(hash))
         await this.writeJson(metadata, tags(value, (known !== undefined && matches(known, value) ? known.resourceHashes : []).concat(hash)),
           current, { textOwner: value });
     }
-    await this.write(path, bytes, current, location.owner !== undefined ? { owners: [location.owner] } : { textOwner: value });
-    if (location.owner !== undefined)
-      await this.write(`${path}.sha256`, new util.TextEncoder().encodeInto(await sha256Bytes(bytes)), current, { owners: [location.owner] });
+    if (location.owner === undefined) {
+      await this.write(path, bytes, current, { textOwner: value });
+      return;
+    }
+    this.publishingManga.add(path);
+    try {
+      const meta = { owners: [location.owner] };
+      await this.write(path, bytes, current, meta);
+      await this.write(`${path}.sha256`, new util.TextEncoder().encodeInto(await sha256Bytes(bytes)), current, meta);
+    } finally {
+      this.publishingManga.delete(path);
+    }
   }
   async storeResource(identity: ReadingImageCacheIdentity, bytes: Uint8Array, current = this.captureValidity(identity.sourceId, identity.bookId)): Promise<void> {
-    await this.publishResource(identity, bytes, current);
+    await this.publishResource(identity, bytes.slice(), current);
+  }
+  /** Transfers an exclusively owned buffer to the cache writer. */
+  async storeOwnedResource(identity: ReadingImageCacheIdentity, bytes: Uint8Array, current: () => boolean,
+    ifAbsent: boolean = false): Promise<void> {
+    await this.publishResource(identity, bytes, current, ifAbsent);
+  }
+  private async hasCommittedResource(identity: ReadingImageCacheIdentity, address: CacheAddress, hash: string,
+    current: () => boolean): Promise<boolean> {
+    if (!usablePayload(await statIfPresent(`${address.folder}/${hash}.bin`))) return false;
+    if (address.owner === undefined) return true;
+    try {
+      return await this.readMangaResource(identity, address.folder, true, hash, current, true) !== undefined;
+    } catch (error) {
+      if (error instanceof MangaCacheCorruptResource) return false;
+      throw error;
+    }
   }
   private async publishResource(identity: ReadingImageCacheIdentity, bytes: Uint8Array, current: () => boolean,
     ifAbsent: boolean = false): Promise<void> {
     if (bytes.length < 1 || bytes.length > MAX_READING_IMAGE_BYTES) throw new Error('READING_IMAGE_BYTE_BUDGET');
-    const owner = mangaOwner(identity), payload = bytes.slice();
+    const owner = mangaOwner(identity);
+    const hash = await resourceHash(identity);
+    // Skip the capacity reservation when a competing write already committed
+    // the page, then check again after admission before publishing.
+    if (ifAbsent && owner !== undefined && await this.owned(identity, current,
+      address => this.hasCommittedResource(identity, address, hash, current))) return;
     const reservation = owner === undefined ? undefined : await this.reserveExternalWrite(owner, bytes.length + 65536, identity.priority);
     try {
       await this.owned(identity, current, async address => {
-        const hash = await resourceHash(identity);
-        if (!ifAbsent || !(await statIfPresent(`${address.folder}/${hash}.bin`))?.isFile())
-          await this.store(identity, address, hash, payload, current);
+        if (!ifAbsent || !await this.hasCommittedResource(identity, address, hash, current))
+          await this.store(identity, address, hash, bytes, current);
       });
     }
     finally { reservation?.release(); }
   }
+  async removeCorruptResource(identity: ReadingImageCacheIdentity, corruption: MangaCacheCorruptResource,
+    current: () => boolean, background: boolean): Promise<void> {
+    await this.owned(identity, current, async address => {
+      const folder = corruption.folder;
+      if (address.owner === undefined || (folder !== address.folder && folder !== address.ordinal)) return;
+      const hash = await resourceHash(identity);
+      try {
+        await this.readMangaResource(identity, folder, folder === address.folder, hash, current, background);
+      } catch (error) {
+        if (!(error instanceof MangaCacheCorruptResource)) throw error;
+        assertOperationCurrent(current);
+        await this.unlinkResourceAt(`${folder}/${hash}.bin`);
+      }
+    });
+  }
   async removeResource(identity: ReadingImageCacheIdentity, current = this.captureValidity(identity.sourceId, identity.bookId)): Promise<void> {
     await this.owned(identity, current, async address => {
-      const path = `${address.folder}/${await resourceHash(identity)}.bin`;
-      this.revision++;
-      await unlinkIfPresent(path); await unlinkIfPresent(`${path}.sha256`);
-      this.cachedInventory?.delete(path);
-      this.cachedInventory?.delete(`${path}.sha256`);
+      await this.unlinkResourceAt(`${address.folder}/${await resourceHash(identity)}.bin`);
       if (address.owner === undefined) {
         const legacy = await resourceHash(identity, true);
         if (await this.owns(address.legacy, legacy, identity, current, true)) {
@@ -472,6 +696,13 @@ export class ReadingImageDiskCache {
         }
       }
     });
+  }
+  private async unlinkResourceAt(path: string): Promise<void> {
+    this.revision++;
+    await unlinkIfPresent(path);
+    await unlinkIfPresent(`${path}.sha256`);
+    this.cachedInventory?.delete(path);
+    this.cachedInventory?.delete(`${path}.sha256`);
   }
   async markChapterComplete(identity: ReadingImageChapterIdentity, resources: ReadingImageCacheIdentity[],
     current = this.captureValidity(identity.sourceId, identity.bookId)): Promise<void> {
@@ -486,10 +717,10 @@ export class ReadingImageDiskCache {
             (owner === undefined) !== (resource.resourceRef === undefined)) throw new Error('READING_IMAGE_IDENTITY_INVALID');
           const hash = await resourceHash(resource), path = `${address.folder}/${hash}.bin`;
           if (owner !== undefined) {
-            const bytes = await readBounded(path, MAX_READING_IMAGE_BYTES, current);
+            const bytes = await readBounded(path, MAX_READING_IMAGE_BYTES, current, false, identity.priority === 'background');
             if (bytes === undefined) throw new Error('READING_IMAGE_MISSING');
             digests[hash] = await sha256Bytes(bytes);
-          } else if (!(await statIfPresent(path))?.isFile()) throw new Error('READING_IMAGE_MISSING');
+          } else if (!usablePayload(await statIfPresent(path))) throw new Error('READING_IMAGE_MISSING');
           hashes.add(hash);
         }
         if (owner !== undefined) {
@@ -504,23 +735,23 @@ export class ReadingImageDiskCache {
   }
   async isChapterComplete(identity: ReadingImageChapterIdentity): Promise<boolean> {
     const current = this.captureValidity(identity.sourceId, identity.bookId);
-    return this.owned(identity, current, async address => {
-      const manga = address.owner !== undefined;
+    return this.readOwned(identity, current, false, async address => {
+      const manga = address.owner !== undefined, background = identity.priority === 'background';
       for (const folder of manga ? [address.folder, address.ordinal] : [address.folder]) {
-        const manifest = await this.manifest(`${folder}/${manifestFile(identity.mangaDecodeRevision)}`, current, !manga);
+        const manifest = await this.manifest(`${folder}/${manifestFile(identity.mangaDecodeRevision)}`, current, !manga, background);
         if (manifest?.formatVersion !== 2 || !matches(manifest, identity) || (manifest.manga === true) !== manga) continue;
-        if (await this.completeFiles(folder, manifest, current)) return true;
+        if (await this.completeFiles(folder, manifest, current, background)) return true;
       }
       return false;
     });
   }
 
-  private async completeFiles(folder: string, manifest: Manifest, current: () => boolean): Promise<boolean> {
+  private async completeFiles(folder: string, manifest: Manifest, current: () => boolean, background: boolean): Promise<boolean> {
     try {
       for (const key of manifest.resourceHashes) {
         const path = `${folder}/${key}.bin`;
-        if (manifest.manga === true ? await this.verified(path, manifest.resourceDigests?.[key], current) === undefined :
-          !(await statIfPresent(path))?.isFile()) return false;
+        if (manifest.manga === true ? await this.verified(path, manifest.resourceDigests?.[key], current, background) === undefined :
+          !usablePayload(await statIfPresent(path))) return false;
       }
       return true;
     } catch (error) {
@@ -537,6 +768,33 @@ export class ReadingImageDiskCache {
     if (!Number.isSafeInteger(index) || index < 0) throw new Error('READING_IMAGE_IDENTITY_INVALID');
     await this.clearText({ sourceId, bookId }, index, files, current);
   }
+  async captureClearFiles(scope: ReadingImageClearScope): Promise<string[]> {
+    return (await this.scan(scope.chapterIndex === undefined, scope)).filter(file =>
+      (scope.chapterIndex === undefined && file.owners.some(owner => sameBook(owner, scope))) ||
+      (!scope.manga && file.textOwner !== undefined &&
+        (scope.chapterIndex === undefined || file.textOwner.chapterIndex === scope.chapterIndex)))
+      .map(file => this.clearFileProof(file));
+  }
+
+  async clearCapturedFiles(scope: ReadingImageClearScope, files: string[], current: () => boolean): Promise<void> {
+    if (files.length === 0) return;
+    const candidates = new Set(files);
+    if (!scope.manga) {
+      const matching = (await this.scan(false, scope)).filter(file => candidates.has(this.clearFileProof(file)));
+      await this.clearText(scope, scope.chapterIndex, matching, current);
+    }
+    assertOperationCurrent(current);
+    if (scope.chapterIndex === undefined) {
+      await this.readPending();
+      await this.grants.enqueue(() => this.evict('clear', scope, undefined, candidates, current));
+    }
+    assertOperationCurrent(current);
+  }
+
+  private clearFileProof(file: ReadingImageCleanupFile): string {
+    return JSON.stringify([file.path, file.physicalKey, file.mtime, file.size]);
+  }
+
   private async marker(scope: MangaStorageScope): Promise<string> {
     return `${this.root}/images-v2/.clear/${await sha256Text(pair(scope))}.pending`;
   }
@@ -545,23 +803,41 @@ export class ReadingImageDiskCache {
     const key = pair(scope), restore = this.restoreEpoch, epoch = (this.epochs.get(key) ?? 0) + 1;
     this.epochs.set(key, epoch);
     const admitted = (): boolean => this.usable() && restore === this.restoreEpoch && current();
-    await this.onBook(scope, async (): Promise<void> => {
-      assertOperationCurrent(admitted);
-      const marker = await this.marker(scope);
-      if (files === undefined) {
-        await this.write(index === undefined ? marker : `${marker}.chapter-${index}`, Uint8Array.of(1), admitted);
-        await this.finishClears(scope, marker);
-      } else {
-        const matches = (await this.scan(false, scope)).filter(file => files.some(old => old.path === file.path && this.samePhysical(old.physicalKey, file.physicalKey) &&
-          old.mtime === file.mtime && old.size === file.size) && file.textOwner !== undefined &&
-          sameBook(file.textOwner, scope) && file.textOwner.chapterIndex === index);
-        if (!await this.unlink(matches, admitted)) throw new Error('DOWNLOAD_STORAGE_INVENTORY_CHANGED');
-      }
-    });
+    this.textClears.set(key, epoch);
+    try {
+      await this.onBook(scope, async (): Promise<void> => {
+        assertOperationCurrent(admitted);
+        const marker = await this.marker(scope);
+        if (files === undefined) {
+          await this.write(index === undefined ? marker : `${marker}.chapter-${index}`, Uint8Array.of(1), admitted);
+          await this.finishClears(scope, marker);
+        } else {
+          const matches = (await this.scan(false, scope)).filter(file => files.some(old => old.path === file.path && this.samePhysical(old.physicalKey, file.physicalKey) &&
+            old.mtime === file.mtime && old.size === file.size) && file.textOwner !== undefined &&
+            sameBook(file.textOwner, scope) && (index === undefined || file.textOwner.chapterIndex === index));
+          if (!await this.unlink(matches, admitted)) throw new Error('DOWNLOAD_STORAGE_INVENTORY_CHANGED');
+        }
+      });
+    } finally {
+      if (this.textClears.get(key) === epoch) this.textClears.delete(key);
+    }
   }
-  private async finishClears(scope: MangaStorageScope, marker: string): Promise<void> {
+  private scheduleClearRecovery(scope: MangaStorageScope, marker: string): void {
+    const key = pair(scope);
+    if (!this.usable() || this.recoveringTextClears.has(key)) return;
+    const restore = this.restoreEpoch;
+    this.recoveringTextClears.add(key);
+    const current = (): boolean => this.usable() && this.restoreEpoch === restore;
+    void this.onBook(scope, async (): Promise<void> => {
+      if (current()) await this.finishClears(scope, marker, current);
+    }).catch((): void => {
+      // The durable marker fences the next read until recovery succeeds.
+    }).finally((): void => { this.recoveringTextClears.delete(key); });
+  }
+
+  private async finishClears(scope: MangaStorageScope, marker: string, current: () => boolean = this.usable): Promise<void> {
     const split = marker.lastIndexOf('/'), dir = marker.slice(0, split), prefix = marker.slice(split + 1);
-    const names = await this.names(dir), current = (): boolean => !this.closed;
+    const names = await this.names(dir);
     for (const name of names) {
       const index = name === prefix ? -1 : name.startsWith(`${prefix}.chapter-`) && /^[0-9]+$/.test(name.slice(prefix.length + 9)) ?
         Number(name.slice(prefix.length + 9)) : undefined;
@@ -578,24 +854,34 @@ export class ReadingImageDiskCache {
   private async names(dir: string): Promise<string[]> {
     return (await statIfPresent(dir))?.isDirectory() === true ? fileIo.listFile(dir) : [];
   }
-  private async unlink(files: ReadingImageCleanupFile[], current: () => boolean): Promise<boolean> {
+  private async unlink(files: ReadingImageCleanupFile[], current: () => boolean, capacity?: MangaEvictionCheck): Promise<boolean> {
     // Directory metadata remains available on restart until the payloads are gone.
     const ordered = files.slice().sort((a, b) => Number(a.path.endsWith('.json')) - Number(b.path.endsWith('.json')));
-    this.revision++;
     for (const file of ordered) {
-      const stat = await statIfPresent(file.path);
+      let permit = await capacity?.();
+      if (capacity !== undefined && permit === undefined) return false;
+      let stat = await statIfPresent(file.path);
+      for (let sample = 0; sample < 8 && stat !== undefined && permit?.() === false && current(); sample++) {
+        permit = await capacity?.();
+        if (permit === undefined) return false;
+        stat = await statIfPresent(file.path);
+      }
       if (stat === undefined) {
-        this.cachedInventory?.delete(file.path);
+        if (this.cachedInventory?.delete(file.path)) this.revision++;
         continue;
       }
-      if (!current() || !this.samePhysical(file.physicalKey, this.physicalKey(stat)) || String(stat.mtimeNs) !== file.mtime || stat.size !== file.size) return false;
-      await unlinkIfPresent(file.path);
-      this.cachedInventory?.delete(file.path);
+      if (!current() || !this.samePhysical(file.physicalKey, this.physicalKey(stat)) ||
+        String(stat.mtimeNs) !== file.mtime || stat.size !== file.size ||
+        (capacity !== undefined && permit?.() !== true)) return false;
+      this.revision++;
+      try {
+        await unlinkIfPresent(file.path);
+        this.cachedInventory?.delete(file.path);
+      } finally { this.revision++; }
     }
-    this.revision++;
     return true;
   }
-  private async scan(includeDisplay: boolean = true, scope?: MangaStorageScope): Promise<ReadingInventoryFile[]> {
+  private async scan(includeDisplay: boolean = true, scope?: MangaStorageScope, background: boolean = true): Promise<ReadingInventoryFile[]> {
     const files: ReadingInventoryFile[] = [], directories = new Map<string, string[]>();
     const add = async (entry: MangaExternalFile, external: boolean, textOwner?: ReadingTextStorageChapter, corrupt?: boolean): Promise<void> => {
       const stat = await statIfPresent(entry.path);
@@ -619,7 +905,7 @@ export class ReadingImageDiskCache {
       const marker = `${dir}/manga-identity.json`;
       let corrupt = false;
       if (entries.includes('manga-identity.json')) {
-        const owner = await this.json<MangaStorageChapter>(marker, current);
+        const owner = await this.json<MangaStorageChapter>(marker, current, false, background);
         if (owner !== undefined && typeof owner === 'object' && owner !== null && !Array.isArray(owner) &&
           typeof owner.chapterId === 'string' && typeof owner.contentVersion === 'string' &&
           dir === `${this.root}/images-v2/${await sha256Text(pair(owner))}/.manga/${await sha256Text(owner.chapterId)}/${await sha256Text(owner.contentVersion)}`)
@@ -627,7 +913,7 @@ export class ReadingImageDiskCache {
         else corrupt = true;
       } else if (!dir.includes('/.manga/')) {
         for (const file of entries.filter(name => ['manifest.json', 'text-identity.json', 'manifest-script-bgra-v2.json'].includes(name))) {
-          const record = await this.manifest(`${dir}/${file}`, current, file !== 'manifest-script-bgra-v2.json');
+          const record = await this.manifest(`${dir}/${file}`, current, file !== 'manifest-script-bgra-v2.json', background);
           if (record === undefined) continue;
           const address = await this.address(record);
           if (dir !== (record.formatVersion === 1 ? address.legacy : address.ordinal)) continue;
@@ -638,7 +924,7 @@ export class ReadingImageDiskCache {
       }
       for (const name of entries) await add({ path: `${dir}/${name}`, owners, live: false }, false, text.get(name), corrupt);
     }
-    if (includeDisplay) for (const file of await this.display?.inventory() ?? []) await add(file, true);
+    if (includeDisplay) for (const file of await this.display?.inventory(background) ?? []) await add(file, true);
     return files;
   }
   private physicalKey(stat: fileIo.Stat): string { return `${this.volume}:${stat.ino}`; }
@@ -665,42 +951,51 @@ export class ReadingImageDiskCache {
       mangaClass: (owner: MangaStorageChapter): MangaStorageClass | undefined => classes.get(ownerKey(owner)) };
   }
   private withLive(file: ReadingInventoryFile): ReadingInventoryFile {
-    const live = (file.external ? file.live : false) ||
+    const live = (file.external && (this.display?.isLive(file.path) ?? file.live)) ||
       (file.textOwner !== undefined && this.busy.has(pair(file.textOwner))) ||
       file.owners.some(owner => this.pins.has(ownerKey(owner)));
     return live === file.live ? file : { ...file, live };
   }
-  private async getInventory(includeDisplay: boolean = true): Promise<ReadingInventoryFile[]> {
-    if (this.cachedInventory === undefined) {
-      const internal = await this.scan(false);
-      const next = new Map<string, ReadingInventoryFile>();
-      for (const file of internal) next.set(file.path, file);
-      this.cachedInventory = next;
-      this.externalInventoryDirty = true;
+  private async getInventory(includeDisplay: boolean = true, background: boolean = true): Promise<ReadingInventoryFile[]> {
+    const revision = this.revision;
+    let inventory = this.cachedInventory;
+    if (inventory === undefined) {
+      const internal = await this.scan(false, undefined, background);
+      inventory = this.cachedInventory ?? new Map<string, ReadingInventoryFile>();
+      if (this.cachedInventory === undefined) {
+        for (const file of internal) inventory.set(file.path, file);
+        if (this.revision === revision) {
+          this.cachedInventory = inventory;
+          this.externalInventoryDirty = true;
+        }
+      }
     }
     if (includeDisplay && this.externalInventoryDirty) {
-      for (const [path, file] of this.cachedInventory.entries()) {
-        if (file.external) this.cachedInventory.delete(path);
-      }
-      for (const entry of await this.display?.inventory() ?? []) {
+      const updated = new Map<string, ReadingInventoryFile>();
+      for (const [path, file] of inventory) if (!file.external) updated.set(path, file);
+      for (const entry of await this.display?.inventory(background) ?? []) {
         const stat = await statIfPresent(entry.path);
         if (stat?.isFile() === true) {
-          this.cachedInventory.set(entry.path, {
+          updated.set(entry.path, {
             path: entry.path,
             owners: entry.owners,
             external: true,
             identityCorrupt: false,
-            live: entry.live || entry.owners.some(owner => this.pins.has(ownerKey(owner))),
+            live: entry.live,
             physicalKey: this.physicalKey(stat),
             mtime: String(stat.mtimeNs),
             size: stat.size,
           });
         }
       }
-      this.externalInventoryDirty = false;
+      if (this.revision === revision && this.cachedInventory === inventory) {
+        this.cachedInventory = updated;
+        this.externalInventoryDirty = false;
+      }
+      inventory = updated;
     }
     const result: ReadingInventoryFile[] = [];
-    for (const file of this.cachedInventory.values()) {
+    for (const file of inventory.values()) {
       if (!includeDisplay && file.external) continue;
       result.push(this.withLive(file));
     }
@@ -712,8 +1007,9 @@ export class ReadingImageDiskCache {
     const key = ownerKey(owner);
     const cached = this.cachedClasses.get(key);
     if (cached !== undefined) return cached;
+    const revision = this.revision;
     const result = await authority.classify(owner);
-    this.cachedClasses.set(key, result);
+    if (revision === this.revision) this.cachedClasses.set(key, result);
     return result;
   }
   private async classes(files: ReadingInventoryFile[]): Promise<Map<string, MangaStorageClass>> {
@@ -725,9 +1021,10 @@ export class ReadingImageDiskCache {
     const entries = Array.from(owners.entries()), authority = this.authority;
     if (authority !== undefined) for (let start = 0; start < entries.length; start += 128) {
       const keys = entries.slice(start, start + 128), batch = keys.map(item => item[1]);
+      const revision = this.revision;
       const results = await authority.classifyBatch?.(batch) ?? await Promise.all(batch.map(owner => authority.classify(owner)));
       if (results.length !== keys.length) throw new Error('MANGA_CACHE_CLASSIFY_BATCH_INVALID');
-      for (let i = 0; i < keys.length; i++) this.cachedClasses.set(keys[i][0], results[i]);
+      if (revision === this.revision) for (let i = 0; i < keys.length; i++) this.cachedClasses.set(keys[i][0], results[i]);
     }
     const resolved = new Map<string, MangaStorageClass>();
     for (const file of files) for (const item of file.owners) {
@@ -778,8 +1075,8 @@ export class ReadingImageDiskCache {
     this.restoring++; this.restoreEpoch++; this.revision++;
     this.invalidateLedger(true);
     try {
+      await Promise.all(this.lanes.map(lane => lane.enqueue(async (): Promise<void> => {})));
       return await this.grants.enqueue(async (): Promise<T> => {
-        await Promise.all(this.lanes.map(lane => lane.enqueue(async (): Promise<void> => {})));
         try { return await restore(); }
         finally {
           this.restoreBlocked = true; this.authorityReady = undefined;
@@ -808,27 +1105,57 @@ export class ReadingImageDiskCache {
     const release = this.pinMangaChapter(owner);
     let ordinary = false;
     try {
-      await this.grants.enqueue(async (): Promise<void> => {
-        ordinary = kind === 'derived' || await this.classifyOwner(owner) !== 'download';
-        const wanted = bytes + (priority === 'background' ? 32 * MIB : 0);
-        const fits = async (): Promise<boolean> => {
-          const capacity = await this.mangaStorageCapacity();
-          if (capacity.freeBytes < capacity.systemReserveBytes + wanted + this.reserved) return false;
-          if (!ordinary) return true;
-          const files = (await this.getInventory(true)).filter(file => file.owners.length > 0), classes = await this.classes(files);
+      const wanted = bytes + (priority === 'background' ? 32 * MIB : 0);
+      const available = async (): Promise<MangaCapacitySnapshot> => {
+        const revision = this.revision, reservations = this.reservationRevision;
+        const forCache = kind === 'derived' || await this.classifyOwner(owner) !== 'download';
+        const capacity = await this.mangaStorageCapacity();
+        let budget = Number.MAX_SAFE_INTEGER;
+        if (forCache) {
+          const files = (await this.getInventory(true, priority === 'background')).filter(file => file.owners.length > 0);
+          const classes = await this.classes(files);
           const counted = Array.from(this.group(files).values()).filter(aliases => aliases.every(file => file.external ||
             file.owners.every(item => classes.get(ownerKey(item)) !== 'download')));
-          return counted.reduce((sum, aliases) => sum + aliases[0].size, 0) + this.cachedReserved + wanted <= capacity.cacheBudgetBytes;
-        };
-        if (!await fits()) await this.evict('capacity', undefined, fits);
-        if (!this.mangaUsable() || !await fits()) throw new ReadingOfflineMaterializationError('storage_full', 'MANGA_CACHE_STORAGE_FULL');
-        this.reserved += bytes; if (ordinary) this.cachedReserved += bytes;
-      });
+          budget = capacity.cacheBudgetBytes - counted.reduce((sum, aliases) => sum + aliases[0].size, 0);
+        }
+        return { revision, reservations, free: capacity.freeBytes - capacity.systemReserveBytes, budget, forCache };
+      };
+      const fresh = (capacity: MangaCapacitySnapshot): boolean =>
+        capacity.revision === this.revision && capacity.reservations === this.reservationRevision;
+      const fits = (capacity: MangaCapacitySnapshot): boolean =>
+        capacity.free >= wanted + this.reserved && (!capacity.forCache || capacity.budget >= wanted + this.cachedReserved);
+      let triedEviction = false;
+      let granted = false;
+      for (let sample = 0; sample < 8 && this.mangaUsable(); sample++) {
+        const capacity = await available();
+        if (!this.mangaUsable() || !fresh(capacity)) continue;
+        if (fits(capacity)) {
+          ordinary = capacity.forCache;
+          this.reserved += bytes;
+          if (ordinary) this.cachedReserved += bytes;
+          this.reservationRevision++;
+          granted = true;
+          break;
+        }
+        if (triedEviction) break;
+        triedEviction = true;
+        await this.grants.enqueue(() => this.evict('capacity', undefined, async (): Promise<(() => boolean) | undefined> => {
+          for (let sample = 0; sample < 8 && this.mangaUsable(); sample++) {
+            const latest = await available();
+            if (this.mangaUsable() && fresh(latest)) {
+              return fits(latest) ? undefined : (): boolean => this.mangaUsable() && fresh(latest);
+            }
+          }
+          return undefined;
+        }, undefined, this.mangaUsable, priority === 'background'));
+      }
+      if (!granted) throw new ReadingOfflineMaterializationError('storage_full', 'MANGA_CACHE_STORAGE_FULL');
     } catch (error) { release(); throw error; }
     let live = true;
     return { release: (): void => {
       if (!live) return;
       live = false; this.reserved -= bytes;
+      this.reservationRevision++;
       if (ordinary) this.cachedReserved -= bytes;
       release();
     } };
@@ -859,7 +1186,8 @@ export class ReadingImageDiskCache {
     await this.readPending();
     await this.grants.enqueue(() => this.evict(reason, scope));
   }
-  private async evict(reason: MangaStorageReason, scope?: MangaStorageScope, enough?: () => Promise<boolean>): Promise<void> {
+  private async evict(reason: MangaStorageReason, scope?: MangaStorageScope, capacity?: MangaEvictionCheck,
+    captured?: Set<string>, current: () => boolean = this.mangaUsable, background: boolean = true): Promise<void> {
     const authority = this.authority;
     if (!this.mangaUsable() || authority === undefined) return;
     const expiry: MangaExpiryGuard | undefined = reason === 'expiry' ?
@@ -868,14 +1196,15 @@ export class ReadingImageDiskCache {
     for (const owner of await authority.candidates(reason, scope, expiry)) candidates.set(ownerKey(owner), owner);
     for (const pending of this.pending.values()) if (pending !== null) candidates.set(ownerKey(pending), pending);
     for (const owner of candidates.values()) {
-      if (!this.mangaUsable() || await enough?.() === true) return;
-      if (sameBook(owner, scope)) await this.deleteOwned(owner, this.mangaUsable, expiry);
+      if (!this.mangaUsable() || !current() || (capacity !== undefined && await capacity() === undefined)) return;
+      if (sameBook(owner, scope)) await this.deleteOwned(owner, current, expiry, captured, capacity, background);
     }
-    if (scope !== undefined || !this.mangaUsable()) return;
-    await this.display?.clearOrphans?.(this.mangaUsable);
-    this.externalInventoryDirty = true;
+    if (scope !== undefined || !this.mangaUsable() || (capacity !== undefined && await capacity() === undefined)) return;
+    await this.display?.clearOrphans?.({
+      current: (): boolean => this.mangaUsable() && current(), capacity, background, onUnlinked: this.onDisplayUnlinked,
+    });
     if (this.busy.size > 0 || this.pins.size > 0) return;
-    const files = await this.getInventory(true);
+    const files = await this.getInventory(true, background);
     const orphaned = Array.from(this.group(files).values()).filter(aliases => aliases.length === 1).map(aliases => aliases[0])
       .filter(file => {
         if (file.external || file.live || file.identityCorrupt || file.owners.length > 0) return false;
@@ -884,50 +1213,71 @@ export class ReadingImageDiskCache {
         const name = file.path.slice(file.path.lastIndexOf('/') + 1);
         return /^[0-9a-f]{64}\.bin(?:\.sha256)?$/.test(name) || /\.tmp-\d+$/.test(name);
       });
-    await this.unlink(orphaned, (): boolean => this.mangaUsable() && this.busy.size === 0 && this.pins.size === 0);
+    await this.unlink(orphaned, (): boolean => this.mangaUsable() && this.busy.size === 0 && this.pins.size === 0, capacity);
   }
   async deleteMangaVersion(owner: MangaStorageChapter, current: () => boolean = this.mangaUsable): Promise<boolean> {
     await this.readPending();
     return this.grants.enqueue(() => this.deleteOwned(owner, current));
   }
-  private async deleteOwned(owner: MangaStorageChapter, current: () => boolean, expiry?: MangaExpiryGuard): Promise<boolean> {
+  private async deleteOwned(owner: MangaStorageChapter, current: () => boolean, expiry?: MangaExpiryGuard,
+    captured?: Set<string>, capacity?: MangaEvictionCheck, background: boolean = true): Promise<boolean> {
     const key = ownerKey(owner), authority = this.authority;
-    if (authority === undefined) return false;
-    return this.onBook(owner, async (): Promise<boolean> => {
-      if (!this.mangaUsable() || !current() || this.pins.has(key)) return false;
-      const files = await this.getInventory(true), owned = files.filter(row => row.owners.some(item => ownerKey(item) === key));
-      const physical = new Set(owned.map(file => file.physicalKey));
-      if (files.some(file => physical.has(file.physicalKey) && (file.live || file.owners.length !== 1 || ownerKey(file.owners[0]) !== key)))
-        return false;
-      let grant = this.pending.get(key);
-      if (grant === undefined) {
-        this.pending.set(key, null);
-        try {
-          grant = await authority.claim(owner, expiry);
-          if (grant === undefined) return false;
-          if (ownerKey(grant) !== key || !grant.grantToken) throw new Error('MANGA_EVICTION_GRANT_INVALID');
-          this.pending.set(key, grant);
-        } finally { if (this.pending.get(key) === null) this.pending.delete(key); }
-      }
-      if (grant === null) return false;
-      let removed = false;
+    const deferred = (): boolean => {
+      if (captured !== undefined) throw new Error('READING_IMAGE_CLEAR_ASSETS_DEFERRED');
+      return false;
+    };
+    if (authority === undefined) return deferred();
+    if (!this.mangaUsable() || !current()) return deferred();
+    // The display scan can yield to a complete write, including release of its pin.
+    // Qualify the inventory and install the pending fence in the same turn.
+    let revision = this.revision;
+    let files = await this.getInventory(true, background);
+    if (this.revision !== revision) {
+      revision = this.revision;
+      files = await this.getInventory(true, background);
+    }
+    if (revision !== this.revision || !this.mangaUsable() || !current()) return deferred();
+    const owned = files.filter(row => row.owners.some(item => ownerKey(item) === key));
+    if (captured !== undefined && (owned.length === 0 || owned.some(file => !captured.has(this.clearFileProof(file))))) return false;
+    if (this.pins.has(key)) return deferred();
+    const physical = new Set(owned.map(file => file.physicalKey));
+    if (files.some(file => physical.has(file.physicalKey) && (file.live || file.owners.length !== 1 || ownerKey(file.owners[0]) !== key)))
+      return deferred();
+    let grant = this.pending.get(key);
+    if (grant === undefined) {
+      this.pending.set(key, null);
       try {
-        if (!this.mangaUsable() || !current() || this.pins.has(key)) return false;
-        const external = owned.filter(file => file.external);
-        if (external.length > 0) {
-          if (await this.display?.remove(grant, external) !== true) return false;
-          for (const file of external) this.cachedInventory?.delete(file.path);
-          this.externalInventoryDirty = true;
-        }
-        removed = await this.unlink(owned.filter(file => !file.external), (): boolean => this.mangaUsable() && current());
-        if (removed) this.cachedClasses.delete(key);
-        return removed;
-      } finally {
-        await authority.complete(grant, removed);
-        this.pending.delete(key);
+        grant = await authority.claim(owner, expiry);
+        if (grant === undefined) return deferred();
+        if (ownerKey(grant) !== key || !grant.grantToken) throw new Error('MANGA_EVICTION_GRANT_INVALID');
+        this.pending.set(key, grant);
+      } finally { if (this.pending.get(key) === null) this.pending.delete(key); }
+    }
+    if (grant === null) return deferred();
+    const admitted = (): boolean => this.mangaUsable() && current() && !this.pins.has(key);
+    let removed = false;
+    try {
+      if ((capacity !== undefined && await capacity() === undefined) || !admitted()) return deferred();
+      const external = owned.filter(file => file.external);
+      if (external.length > 0) {
+        if (await this.display?.remove(grant, external, {
+          current: admitted, capacity, background, onUnlinked: this.onDisplayUnlinked,
+        }) !== true) return deferred();
       }
-    });
+      removed = await this.unlink(owned.filter(file => !file.external), admitted, capacity);
+      if (removed) this.cachedClasses.delete(key);
+      return removed || deferred();
+    } finally {
+      await authority.complete(grant, removed);
+      this.pending.delete(key);
+    }
   }
+
+  private readonly onDisplayUnlinked = (path: string): void => {
+    this.cachedInventory?.delete(path);
+    this.revision++;
+  };
+
   private async downloads(scope: MangaStorageScope, current?: () => boolean): Promise<MangaStorageChapter[]> {
     const files = await this.scan(false, scope);
     const classes = await this.classes(files), found = new Map<string, MangaStorageChapter>();

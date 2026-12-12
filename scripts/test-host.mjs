@@ -48,6 +48,9 @@ export const STATIC_HOST_TESTS = new Set([
   'tests/source-switch/filter-geometry.test.ts',
 ]);
 
+// This file also has Host-only regressions that must run without reader-cli.
+const WAVE_0_HOST_TRIAGE_TEST = 'tests/delivery/w0-host-triage.test.ts';
+
 export const CORE_CLI_HOST_TESTS = new Set([
   'tests/bookshelf/local-book-rematerialization.test.ts',
   'tests/bookshelf/local-import-reconcile.test.ts',
@@ -56,6 +59,7 @@ export const CORE_CLI_HOST_TESTS = new Set([
   'tests/bookshelf/portable-backup-behavior.test.ts',
   'tests/bookshelf/system-migration-topology-receipts.test.ts',
   'tests/delivery/real-core-cli-session.test.ts',
+  WAVE_0_HOST_TRIAGE_TEST,
   'tests/detail-reading/bookmark-library-switch-recovery.test.ts',
   'tests/detail-reading/directory-rules-protocol.test.ts',
   'tests/detail-reading/manga-offline-menu.test.ts',
@@ -383,7 +387,7 @@ function main(args) {
       ? candidateFiles.filter(file => !isStaticHostTest(file))
       : candidateFiles;
   const files = parsed.tier === 't0'
-    ? layerFiltered.filter(file => !isCoreCliHostTest(file))
+    ? layerFiltered.filter(file => file === WAVE_0_HOST_TRIAGE_TEST || !isCoreCliHostTest(file))
     : parsed.tier === 't1'
       ? layerFiltered.filter(file => isCoreCliHostTest(file))
       : layerFiltered;
@@ -425,7 +429,7 @@ function main(args) {
     console.log(`Host test layer: ${parsed.layerMode}, tier: ${parsed.tier} (static: ${staticCount} files, behavioral: ${behavioralCount} files)`);
     const status = runNodeTestFiles(
       ['--import', './scripts/lib/register-reader-ts-module-loader.mjs', '--test', ...files],
-      testEnv,
+      { ...testEnv, READER_HOST_TEST_TIER: parsed.tier },
     );
     if (status !== 0) {
       writeTestReport(parsed.reportJson, {

@@ -420,6 +420,7 @@ struct Index {
           backGestureEnabled: this.appRouteBackGestureEnabled(),
           rootTitleBarActions: this.rootTitleBarActionKind() !== 'none',
           rootTitleBarSafeTop: this.appContentTopInset(),
+          secondaryHeaderAuditActive: retainedReaderRoute(this.route, this.directoryReturnTarget) === undefined,
           useHdsNavigation: readerHarmonyCapabilities().nativeNavigation,
           content: (route: ReaderRouteSurfaceKey, chrome?: ReaderSecondaryChrome): void => {
             this.appRouteContent(route as ReaderRoute, chrome);

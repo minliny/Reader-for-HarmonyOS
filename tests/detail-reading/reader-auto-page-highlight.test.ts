@@ -98,6 +98,21 @@ test('auto-page resumes a busy turn and re-arms countdown after pageCommitted or
   assert.equal(coordinator.snapshot().awaitingPageCommit, false);
   assert.equal(coordinator.snapshot().remainingSeconds, 2);
   assert.equal(scheduled.size, 1);
+
+  now = 6000;
+  const beforeBackground = [...scheduled.values()][0];
+  scheduled.clear();
+  beforeBackground();
+  assert.equal(turnCalls, 4);
+  const suspendedGeneration = coordinator.snapshot().generation;
+  coordinator.pause('background');
+  assert.equal(coordinator.snapshot().awaitingPageCommit, true);
+  coordinator.retryTurn(suspendedGeneration);
+  assert.equal(coordinator.snapshot().awaitingPageCommit, false);
+  assert.equal(scheduled.size, 0);
+  coordinator.resume();
+  coordinator.armPageTimer(false);
+  assert.equal(scheduled.size, 1);
 });
 
 test('captureMeasurementAfterLayout re-entrancy contract schedules a deferred rerun instead of dropping', async () => {

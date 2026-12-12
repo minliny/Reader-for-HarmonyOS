@@ -56,7 +56,7 @@ const hooks = registerStrictHarmonyHooks({
 
 const { drainLegacyReadingProgress } =
   await import('../../entry/src/main/ets/features/reading/application/ReadingLegacyProgressDrain.ts');
-const { MangaSwitchOperations: MangaSourceSwitchIntents } =
+const { MangaSwitchOperations: MangaSourceSwitchIntents, MangaSwitchRecoveryError } =
   await import('../../entry/src/main/ets/features/manga/application/MangaSourceSwitchGateway.ts');
 const { BookRequestNotDispatchedError } = await import('../../entry/src/main/ets/app/BookRequestScheduler.ts');
 const { registerRuntimeRequestPort } = await import('../../entry/src/main/ets/app/ReaderRuntimePort.ts');
@@ -194,7 +194,7 @@ async function seedMangaSwitches(cli: Core, bookPairs: Array<[string, string]>) 
   return proposals;
 }
 
-test('P0-2b: MangaSourceSwitchIntents pre-dispatch save failure must not poison warm cache', async (t) => {
+test('P0-2b: a cancelled switch leaves Core untouched and live switching bypasses the retired journal', async (t) => {
   const commitCalls: JsonObject[] = [];
   let receipt: JsonObject | undefined;
   const cli = await openCore(t, {
@@ -223,8 +223,8 @@ test('P0-2b: MangaSourceSwitchIntents pre-dispatch save failure must not poison 
 
   fsMock.atomicFailCount = 1;
   await assert.rejects(
-    () => intents.commit(first, () => true),
-    (err: unknown) => err instanceof BookRequestNotDispatchedError && err.message === 'MANGA_SWITCH_ORIGINAL_REQUEST_UNCONFIRMED',
+    () => intents.commit(first, () => false),
+    (err: unknown) => err instanceof BookRequestNotDispatchedError && err.message === 'MANGA_SWITCH_CANCELLED',
   );
   assert.equal(commitCalls.length, 0);
   assert.equal((await cli.request('manga.sourceSwitch.operation.query.v1')).data.head, null);
@@ -232,6 +232,8 @@ test('P0-2b: MangaSourceSwitchIntents pre-dispatch save failure must not poison 
   await intents.commit(first, () => true);
   await intents.commit(second, () => true);
   assert.equal(commitCalls.length, 2);
+  assert.equal(fsMock.atomicFailCount, 1, 'live commits never attempt a Host intent write');
+  fsMock.atomicFailCount = 0;
   const file = join(cli.getUIAbilityContext().filesDir, 'reader-manga-source-switch-intent-v1.json');
   const activation = await cli.readLibraryBackupIdentity();
   assert.ok(activation);
@@ -254,6 +256,32 @@ test('P0-2b: MangaSourceSwitchIntents pre-dispatch save failure must not poison 
   assert.equal(await restarted.retryMangaRecovery(operationId), undefined);
   await restarted.commit(unrelated, () => true);
   assert.equal(commitCalls.length, 4);
+});
+
+test('a null exact manga receipt leaves a dispatched switch unresolved until Core confirms it', async t => {
+  const cli = await openCore(t);
+  const [proposal] = await seedMangaSwitches(cli, [['book', 'target']]);
+  let sent: JsonObject | undefined;
+  const runtime = {
+    ...cli,
+    async request(method: string, params: JsonObject, options?: { onDispatch?: () => void }) {
+      if (method === 'manga.sourceSwitch.commit.v2') {
+        options?.onDispatch?.();
+        sent = params;
+        throw new Error('switch reply interrupted');
+      }
+      return cli.request(method, params);
+    },
+  };
+  registerRuntimeRequestPort(() => runtime as never, candidate => candidate === runtime);
+  const operations = new MangaSourceSwitchIntents(runtime as never);
+  const error = await operations.commit(proposal, () => true).catch((error: unknown) => error);
+  assert.ok(error instanceof MangaSwitchRecoveryError && error.reconcile !== undefined);
+  assert.ok(sent);
+  const retry = error.reconcile;
+  await assert.rejects(retry, /尚未取得 Core 回执/);
+  await cli.request('manga.sourceSwitch.commit.v2', sent);
+  assert.equal(await retry(), true);
 });
 
 test('P0-4: selected download keeps its confirmed text body when inline images fail and reads no whole-book projection', async (t) => {
@@ -379,7 +407,6 @@ test('ReaderRuntimeDirectExecutor + ReadingSessionProgressOwner complete source-
   let preparations!: InstanceType<typeof ReadingEntryPreparation>;
   let coreHandler: Core['request'];
   const executor = new ReaderRuntimeDirectExecutor({
-    defaultTimeoutMs: 5000,
     host: { registerSourceCheck: () => () => {} } as never,
     images: {
       retireInvalidDisplaySessions: () => { retireCalls += 1; },

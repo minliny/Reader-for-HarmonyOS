@@ -665,7 +665,7 @@ export class ReaderAuxiliarySessionHost {
       };
       animator.play();
     } catch (error) {
-      hilog.warn(0x5244, 'Reader', 'Session launch exit fade warning: %{public}s', errorMessageOf(error as Error));
+      hilog.warn(0x5244, 'Reader', 'Session launch exit fade warning: %{private}s', errorMessageOf(error as Error));
       finishExit();
     }
   }

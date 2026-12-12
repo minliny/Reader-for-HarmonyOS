@@ -75,6 +75,7 @@ interface DetailMoreTriggerInput {
 
 @Component
 export struct LocalBookDetail {
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   private readonly transientFeedback: ReaderTransientFeedback = new ReaderTransientFeedback();
   @StorageProp('readerAppScheme') @Watch('syncDetailChrome') private appThemeScheme: string = 'day';
   @StorageProp('readerAppForeground') @Watch('onShareForegroundChanged') private appForeground: boolean = true;
@@ -240,7 +241,7 @@ export struct LocalBookDetail {
         .lineHeight(readerLineHeightFp(TYPE_BOOK_DETAIL_TITLE.lineHeightFp, TYPE_BOOK_DETAIL_TITLE.fontSizeFp))
         .id('detail-book-title')
         .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
-        .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
+        .maxLines(this.systemFontScale >= 1.6 ? 3 : 2).textOverflow({ overflow: TextOverflow.Ellipsis });
       Text(this.compactMetadata())
         .width('100%').textAlign(TextAlign.Center)
         .fontFamily(TYPE_BOOK_DETAIL_AUTHOR.fontFamily)
@@ -248,7 +249,7 @@ export struct LocalBookDetail {
         .fontSize(TYPE_BOOK_DETAIL_AUTHOR.fontSizeFp)
         .lineHeight(readerLineHeightFp(TYPE_BOOK_DETAIL_AUTHOR.lineHeightFp, TYPE_BOOK_DETAIL_AUTHOR.fontSizeFp))
         .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
-        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+        .maxLines(this.systemFontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis });
     }.width('100%');
   }
 
@@ -281,7 +282,7 @@ export struct LocalBookDetail {
           .fontSize(TYPE_READER_PANEL_LABEL.fontSizeFp)
           .lineHeight(readerLineHeightFp(TYPE_READER_PANEL_LABEL.lineHeightFp, TYPE_READER_PANEL_LABEL.fontSizeFp))
           .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
-          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+          .maxLines(this.systemFontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis });
 
         if (this.sourceSwitchEnabled && this.book.sourceId !== 'local') this.sourceSwitchPill();
       }.width('100%').constraintSize({ minHeight: 44 }).padding({ left: 12, right: 12 }).alignItems(VerticalAlign.Center);
@@ -289,7 +290,7 @@ export struct LocalBookDetail {
       if (this.groupEnabled || this.downloadsEnabled) {
         Divider().strokeWidth(TOK_BORDER_W).color(readerAppColor('TOK_LINE', this.appThemeScheme))
           .accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
-        Row() {
+        Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center }) {
           if (this.groupEnabled) {
             this.infoAction({ label: detailInfoGroupText(this.inBookshelf, this.groupNameKnown ? this.groupName : undefined),
               accessibilityLabel: '分组',
@@ -297,7 +298,9 @@ export struct LocalBookDetail {
               onAction: (): void => { if (this.groupEnabled) this.onOpenGroup('reader-detail-info-group'); } });
           }
           if (this.groupEnabled && this.downloadsEnabled) {
-            Divider().vertical(true).height(20).strokeWidth(TOK_BORDER_W)
+            Divider().vertical(this.systemFontScale < 1.6)
+              .height(this.systemFontScale >= 1.6 ? TOK_BORDER_W : 20)
+              .width(this.systemFontScale >= 1.6 ? '100%' : TOK_BORDER_W).strokeWidth(TOK_BORDER_W)
               .color(readerAppColor('TOK_LINE', this.appThemeScheme))
               .accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
           }
@@ -306,7 +309,7 @@ export struct LocalBookDetail {
               id: 'reader-detail-info-cache', symbol: readerUiSymbol('download'),
               onAction: (): void => { if (this.downloadsEnabled) this.onOpenDownloads(); } });
           }
-        }.width('100%').alignItems(VerticalAlign.Center);
+        }.width('100%');
       }
     }
     .width('100%').alignItems(HorizontalAlign.Start)
@@ -358,14 +361,15 @@ export struct LocalBookDetail {
           .layoutWeight(1).constraintSize({ minWidth: 0 })
           .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily).fontSize(12).lineHeight('16fp')
           .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
-          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+          .maxLines(this.systemFontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis });
         ReaderSymbolIcon({ symbol: readerUiSymbol('chevronRight'), iconSize: 12,
           iconColor: readerAppColor('TOK_MUTED', this.appThemeScheme) });
       }.width('100%').alignItems(VerticalAlign.Center);
     }
     .scale(readerPressScale(this.pressedKey === $$.id, this.appReduceMotion))
     .opacity(readerPressOpacity(this.pressedKey === $$.id, this.appReduceMotion))
-    .id($$.id).layoutWeight(1).constraintSize({ minHeight: 44 }).padding({ left: 12, right: 12 })
+    .id($$.id).flexGrow(1).width(this.systemFontScale >= 1.6 ? '100%' : 96)
+    .constraintSize({ minHeight: 44 }).padding({ left: 12, right: 12 })
     .enabled(this.acceptsDetailInput() && !this.removing)
     .accessibilityText($$.label === $$.accessibilityLabel ? $$.label : `${$$.accessibilityLabel}，${$$.label}`)
     .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_CARD_BG', this.appThemeScheme), this.appThemeScheme,

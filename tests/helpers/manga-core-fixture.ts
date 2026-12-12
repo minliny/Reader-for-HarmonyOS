@@ -15,7 +15,7 @@ export async function mangaSourceVersion(cli: Runtime, sourceId: string): Promis
   return version as string;
 }
 
-export function mangaManifest(chapter: Chapter, manifestVersion: string, sourceRuleVersion: string) {
+export function mangaManifest(chapter: Chapter, manifestVersion: string, sourceRuleVersion: string, pageCount = 1) {
   // A portable snapshot requires the canonical page identifier of the edition.
   const hash = createHash('sha256').update('reader.manga.page.v1');
   for (const field of [chapter.sourceId, chapter.bookId, chapter.chapterId, manifestVersion]) {
@@ -23,13 +23,18 @@ export function mangaManifest(chapter: Chapter, manifestVersion: string, sourceR
     fieldLength.writeBigUInt64BE(BigInt(Buffer.byteLength(field)));
     hash.update(fieldLength).update(field);
   }
-  const pageId = 'mp1:' + hash.update(Buffer.alloc(4)).digest('hex');
+  const pages = Array.from({ length: pageCount }, (_, ordinal) => {
+    const index = Buffer.alloc(4);
+    index.writeUInt32BE(ordinal);
+    const pageId = 'mp1:' + hash.copy().update(index).digest('hex');
+    return { pageId, resourceRef: `manga:${pageId}`, ordinal };
+  });
   return {
     chapter,
     manifestVersion,
     sourceRuleVersion,
     decodeRevision: 'identity-v1',
-    pages: [{ pageId, resourceRef: `manga:${pageId}`, ordinal: 0 }],
+    pages,
   };
 }
 

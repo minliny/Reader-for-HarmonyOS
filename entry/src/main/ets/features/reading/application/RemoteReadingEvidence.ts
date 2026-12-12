@@ -21,27 +21,27 @@ export function sameRemoteSessionEvidence(
   return left.entries === right.entries && left.continuationVariables === right.continuationVariables;
 }
 
-/** A full refreshed catalog may extend a mounted reader only when every
- * existing chapter still has the same effective chapter.content request.
- * contextVersion may change for a refreshed token; the merged variables,
- * rather than their layer/order, decide whether existing bodies stay valid. */
+/** Keep the mounted chapter addresses when Core publishes an appended
+ * catalog. Future fetches use the new continuation context. */
 export function canAppendRemoteReadingCatalog(previous: RemoteReadingSession, next: RemoteReadingSession): boolean {
   if (previous.identity.sourceId !== next.identity.sourceId || previous.identity.bookId !== next.identity.bookId ||
     previous.sourceVersion === undefined || previous.sourceVersion !== next.sourceVersion ||
     next.catalogVersion === undefined || next.contextVersion === undefined ||
     next.entries.length < previous.entries.length ||
     (previous.catalogVersion === next.catalogVersion && previous.entries.length !== next.entries.length)) return false;
-  return sameChapterRequests(previous, next);
+  if (previous.entries.length === next.entries.length) return sameChapterRequests(previous, next);
+  return previous.entries.every((entry: RemoteReadingTocEntry, position: number): boolean =>
+    sameChapterAddress(entry, next.entries[position]));
 }
 
-export function sameRemoteReadingDirectory(previous: RemoteReadingSession, next: RemoteReadingSession): boolean {
-  return previous.entries.length === next.entries.length && sameChapterRequests(previous, next);
+function sameChapterAddress(before: RemoteReadingTocEntry, after: RemoteReadingTocEntry): boolean {
+  return before.index === after.index && before.title === after.title && before.url === after.url;
 }
 
 function sameChapterRequests(previous: RemoteReadingSession, next: RemoteReadingSession): boolean {
   for (let position = 0; position < previous.entries.length; position += 1) {
     const before = previous.entries[position], after = next.entries[position];
-    if (before.index !== after.index || before.title !== after.title || before.url !== after.url) return false;
+    if (!sameChapterAddress(before, after)) return false;
     const oldVariables = mergeRemoteReadingVariables(previous.continuationVariables, before.variables ?? []);
     const newVariables = mergeRemoteReadingVariables(next.continuationVariables, after.variables ?? []);
     if (oldVariables.length !== newVariables.length || oldVariables.some((value, index): boolean =>

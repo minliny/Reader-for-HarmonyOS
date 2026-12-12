@@ -10,7 +10,11 @@ const LEGACY_RESTORE_ANCHOR_FILE = 'reader-webdav-restore-anchor-v1.json';
 export interface WebDavRestoreAnchor {
   operationId: string;
   checksum: string;
-  hostDelivered?: boolean;
+}
+
+export interface WebDavRestoreRecovery extends WebDavRestoreAnchor {
+  /** Read-only marker from v1. New restores replay the guarded Host write. */
+  hostDelivered?: true;
 }
 
 interface RestoreAnchorStore {
@@ -21,7 +25,7 @@ interface RestoreAnchorStore {
   flush(): Promise<void>;
 }
 
-interface VersionedRestoreAnchor extends WebDavRestoreAnchor { version: number; }
+interface RestoreAnchorRecord extends WebDavRestoreAnchor { version?: number; hostDelivered?: boolean; }
 interface FileError { code?: number; }
 
 function validate(anchor: WebDavRestoreAnchor): void {
@@ -30,15 +34,17 @@ function validate(anchor: WebDavRestoreAnchor): void {
     typeof anchor.checksum !== 'string' || !/^[0-9a-f]{64}$/.test(anchor.checksum)) throw new Error('恢复记录无效');
 }
 
-function decode(raw: unknown): WebDavRestoreAnchor | undefined {
+function decode(raw: unknown): WebDavRestoreRecovery | undefined {
   if (raw === '') return undefined;
   if (typeof raw !== 'string' || raw.length > 1024) throw new Error('恢复记录无效');
-  const record = JSON.parse(raw) as VersionedRestoreAnchor;
-  if (record?.version !== 1) throw new Error('恢复记录无效');
+  const record = JSON.parse(raw) as RestoreAnchorRecord;
   validate(record);
-  if (record.hostDelivered !== undefined && record.hostDelivered !== true) throw new Error('恢复记录无效');
-  const anchor: WebDavRestoreAnchor = { operationId: record.operationId, checksum: record.checksum };
-  if (record.hostDelivered) anchor.hostDelivered = true;
+  if ((record.version !== undefined && record.version !== 1) ||
+    (record.hostDelivered !== undefined && (record.version !== 1 || record.hostDelivered !== true))) {
+    throw new Error('恢复记录无效');
+  }
+  const anchor: WebDavRestoreRecovery = { operationId: record.operationId, checksum: record.checksum };
+  if (record.hostDelivered === true) anchor.hostDelivered = true;
   return anchor;
 }
 
@@ -61,7 +67,7 @@ export class WebDavRestoreAnchorCorruptError extends Error {
 }
 
 export async function readPreferencesRestoreAnchor(store: RestoreAnchorStore, onCorrupt?: (detail: string) => void,
-  onFlushError?: () => void): Promise<WebDavRestoreAnchor | undefined> {
+  onFlushError?: () => void): Promise<WebDavRestoreRecovery | undefined> {
   const hasEntry = typeof store.has === 'function' ? await store.has(RESTORE_ANCHOR_PREFERENCES_KEY) : undefined;
   const raw = await store.get(RESTORE_ANCHOR_PREFERENCES_KEY, '');
   if (hasEntry === false) return undefined;
@@ -70,7 +76,7 @@ export async function readPreferencesRestoreAnchor(store: RestoreAnchorStore, on
     return decode(raw);
   } catch (error) {
     const detail = errorMessageOf(error);
-    hilog.warn(0x5244, 'Reader', 'WebDavRestoreAnchor quarantined corrupt %{public}s: %{public}s',
+    hilog.warn(0x5244, 'Reader', 'WebDavRestoreAnchor quarantined corrupt %{public}s: %{private}s',
       RESTORE_ANCHOR_PREFERENCES_KEY, detail);
     onCorrupt?.(detail);
     try {
@@ -95,11 +101,8 @@ export async function writePreferencesRestoreAnchor(store: RestoreAnchorStore, a
   if (prior !== undefined && (prior.operationId !== anchor.operationId || prior.checksum !== anchor.checksum)) {
     throw new Error('上一次恢复尚未完成');
   }
-  if (anchor.hostDelivered && prior === undefined) throw new Error('恢复记录已被替换');
-  // Older builds require this fixed marker for the same two-field identity.
-  const wire: VersionedRestoreAnchor = { version: 1, operationId: anchor.operationId, checksum: anchor.checksum };
-  if (prior?.hostDelivered || anchor.hostDelivered) wire.hostDelivered = true;
-  await update(store, JSON.stringify(wire), onFlushError);
+  if (prior !== undefined) return;
+  await update(store, JSON.stringify({ operationId: anchor.operationId, checksum: anchor.checksum }), onFlushError);
 }
 
 export async function clearPreferencesRestoreAnchor(store: RestoreAnchorStore, operationId: string,
@@ -125,12 +128,12 @@ function blankFile(path: string): Promise<void> {
   return replaceReaderAtomicSnapshot(path, path.substring(0, path.lastIndexOf('/')), '');
 }
 
-export async function readLegacyFileRestoreAnchor(filesDir: string): Promise<WebDavRestoreAnchor | undefined> {
+export async function readLegacyFileRestoreAnchor(filesDir: string): Promise<WebDavRestoreRecovery | undefined> {
   const path = legacyPath(filesDir);
   const raw = await readFile(path);
   if (raw === undefined) return undefined;
   try { return decode(raw); } catch (error) {
-    hilog.warn(0x5244, 'Reader', 'WebDavRestoreAnchor quarantined corrupt file anchor: %{public}s', errorMessageOf(error));
+    hilog.warn(0x5244, 'Reader', 'WebDavRestoreAnchor quarantined corrupt file anchor: %{private}s', errorMessageOf(error));
     await fileIo.rename(path, `${path}.corrupt.${Date.now()}`);
     throw new WebDavRestoreAnchorCorruptError();
   }

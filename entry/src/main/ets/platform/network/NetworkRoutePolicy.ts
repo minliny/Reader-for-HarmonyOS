@@ -143,10 +143,8 @@ export type NetworkTarget = {
   addresses: string[];
   route: 'direct' | 'systemProxy' | 'systemSynthetic';
   /** Selected system proxy for this hop only; never persisted or logged. */
-  systemProxy?: connection.HttpProxy;
+  proxyUrl?: string;
   bypassSystemProxy?: boolean;
-  /** In-memory comparison only, never logged or sent to Core. */
-  directAdmissionScope?: string;
 };
 
 type NetworkEnvironmentDetails = {
@@ -278,17 +276,20 @@ async function cachedDefaultHttpProxy(bypassCache: boolean = false): Promise<con
   return normalized;
 }
 
-function parsePacProxyEndpoint(pacResult: string, exclusionList: string[]): connection.HttpProxy | undefined {
+function proxyEndpointUrl(scheme: string, host: string, port: number): string {
+  // PAC and the default proxy can supply an IPv6 literal without URL brackets.
+  const authority = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
+  return `${scheme}://${authority}:${port}`;
+}
+
+function parsePacProxyEndpoint(pacResult: string): string | undefined {
   const firstDirective = pacResult.split(';')[0]?.trim() ?? '';
   const match = /^(PROXY|HTTP|HTTPS)\s+(\[[^\]]+\]|[^:\s]+):(\d{1,5})$/i.exec(firstDirective);
   if (match === null) return undefined;
-  const scheme = match[1].toUpperCase();
-  const authorityHost = match[2].trim();
-  const bareHost = authorityHost.replace(/^\[/, '').replace(/\]$/, '').trim();
   const port = Number(match[3]);
-  if (bareHost.length === 0 || !Number.isInteger(port) || port <= 0 || port > 65535) return undefined;
-  const host = scheme === 'HTTPS' ? `https://${authorityHost}` : bareHost;
-  return { host, port, exclusionList: [...exclusionList] };
+  if (port <= 0 || port > 65535) return undefined;
+  const scheme = match[1].toUpperCase() === 'HTTPS' ? 'https' : 'http';
+  return proxyEndpointUrl(scheme, match[2], port);
 }
 
 async function cachedConnectionProperties(network: connection.NetHandle): Promise<connection.ConnectionProperties> {
@@ -334,7 +335,6 @@ export async function prepareNetworkTarget(requestUrl: string, webDavOrigin: boo
     throw new Error('url targets a private, loopback, link-local or invalid address and is not allowed');
   }
   let bypassSystemProxy = false;
-  let proxyScope = 'webdav';
   // A saved WebDAV endpoint may resolve to a NAS. Keep its credential-bearing
   // route direct and DNS-pinned, without delegating the private address to a proxy.
   if (!webDavOrigin) {
@@ -358,8 +358,7 @@ export async function prepareNetworkTarget(requestUrl: string, webDavOrigin: boo
         proxy = await cachedDefaultHttpProxy(true);
         hasProxy = proxy.host.trim().length > 0 && proxy.port > 0;
       }
-      bypassSystemProxy = hasProxy;
-      proxyScope = JSON.stringify([proxy.host, proxy.port, proxy.exclusionList, pacFileUrl]);
+      bypassSystemProxy = hasProxy || pacConfigured;
       if ((hasProxy || pacConfigured) && !isSystemProxyExcluded(host, proxy.exclusionList)) {
         // Reuse the system PAC engine. For DIRECT, the transport must explicitly
         // bypass the local PAC proxy so the validated application DNS pin applies.
@@ -369,15 +368,12 @@ export async function prepareNetworkTarget(requestUrl: string, webDavOrigin: boo
           throw new NetworkEnvironmentError('route', '系统代理配置尚未就绪，请稍后重试', operation);
         }
         if (!pacConfigured || !/^DIRECT(?:\s*;|$)/i.test(pac)) {
-          if (hasProxy) {
-            return { host, addresses: [], route: 'systemProxy',
-              systemProxy: { ...proxy, exclusionList: [...proxy.exclusionList] } };
-          }
-          const pacProxy = parsePacProxyEndpoint(pac, proxy.exclusionList);
-          if (pacProxy === undefined) {
+          const pacProxy = pacConfigured ? parsePacProxyEndpoint(pac) : undefined;
+          const proxyUrl = pacProxy ?? (hasProxy ? proxyEndpointUrl('http', proxy.host.trim(), proxy.port) : undefined);
+          if (proxyUrl === undefined) {
             throw new NetworkEnvironmentError('route', '系统代理配置尚未就绪，请稍后重试', 'proxy.configuration');
           }
-          return { host, addresses: [], route: 'systemProxy', systemProxy: pacProxy };
+          return { host, addresses: [], route: 'systemProxy', proxyUrl };
         }
       }
     } catch (error) {
@@ -442,6 +438,5 @@ export async function prepareNetworkTarget(requestUrl: string, webDavOrigin: boo
       throw new NetworkEnvironmentError('route', '系统网络状态已变化，请稍后重试', 'networkSwitch');
     }
   }
-  return { host, addresses, route: synthetic.length > 0 ? 'systemSynthetic' : 'direct', bypassSystemProxy,
-    directAdmissionScope: JSON.stringify([webDavOrigin, network.handle.netId, network.appBound, proxyScope]) };
+  return { host, addresses, route: synthetic.length > 0 ? 'systemSynthetic' : 'direct', bypassSystemProxy };
 }

@@ -1,11 +1,14 @@
 import type { UIContext } from '@ohos.arkui.UIContext';
-import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences, ReaderSurfaceMaterialRole } from '../../../common/HarmonyCapabilityPolicy';
+import { resolveReaderCustomSurfacePaint, type ReaderCustomSurfacePaint, type ReaderNavigationPreferences,
+  type ReaderSurfaceMaterialRole } from '../../../common/HarmonyCapabilityPolicy';
+import { readerHarmonyCapabilities } from '../../../common/HarmonyCapabilityProbe';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { READER_LAYOUT_DEBUG_BUILD } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
 import { readerMotionAnimateParam, readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { readerAnimatePress, readerPressPointer } from '../../../ui/foundation/ReaderPressMotion';
 import { TOK_RADIUS_XL } from '../../../ui/foundation/ReaderTokens';
+import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import type { LayoutInvariantTag } from '../../../ui/layout/LayoutInvariantEvaluator';
 import type { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 import { ReaderActionMenuSurface } from '../../../ui/surfaces/ReaderActionMenuSurface';
@@ -13,9 +16,11 @@ import { ReaderBottomSheet } from '../../../ui/surfaces/ReaderBottomSheet';
 import { ReaderBoundedSurface } from '../../../ui/surfaces/ReaderBoundedSurface';
 import { ReaderBoundedSurfaceHeader } from '../../../ui/surfaces/ReaderBoundedSurfaceHeader';
 import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
-import { defaultNavigationPreferences, ReaderModalScrimModifier, readerCustomSurfacePaint } from '../../../ui/surfaces/ReaderSurfaceMaterial';
-import { READER_EFFECT_SYS_OPTIONS, readerFloatingHudShadow, readerFrostedPanelMaterial, resolveSheetSpec }
+import { defaultNavigationPreferences, ReaderFrostedSurfaceModifier, ReaderModalScrimModifier, readerCustomSurfacePaint }
+  from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import { readerFrostedPanelMaterial, readerSurfaceDensityBucket, readerSurfaceLayerSpec, readerSurfaceShadowOptions, resolveSheetSpec }
   from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import { readerControlPanelLayerPaint } from '../../../ui/surfaces/ReaderReadingPanelPaint';
 import { ReaderControlChapterProgressCard } from './ReaderControlChapterProgressCard';
 import { READER_CONTROL_HEADER_TOUCH_SIZE, ReaderControlHeaderChrome,
   ReaderControlHeaderScene } from './ReaderControlHeaderChrome';
@@ -96,6 +101,27 @@ interface ReaderPanelFrameProps { frame: ReaderControlMotionFrame; }
 interface ReaderPanelSurfaceProps extends ReaderPanelFrameProps { direct: boolean; }
 interface ReaderContentFillProps extends ReaderPanelFrameProps { full: boolean; }
 
+interface ReaderControlShellPaint {
+  inner: ReaderFrostedSurfaceModifier;
+  outer: ReaderControlShellElevation;
+}
+
+class ReaderControlShellElevation implements AttributeModifier<CommonAttribute> {
+  private readonly outline: OutlineOptions;
+  private readonly shadow: ShadowOptions;
+  private readonly clip: boolean;
+
+  constructor(outline: OutlineOptions, shadow: ShadowOptions, clip: boolean) {
+    this.outline = outline;
+    this.shadow = shadow;
+    this.clip = clip;
+  }
+
+  applyNormalAttribute(instance: CommonAttribute): void {
+    instance.outline(this.outline).shadow(this.shadow).clip(this.clip);
+  }
+}
+
 @Component
 export struct ReaderControlPanel {
   @ObjectLink @Watch('onPanelFrameChanged') panelFrame: ReaderControlPanelFrame;
@@ -104,6 +130,7 @@ export struct ReaderControlPanel {
   private readonly factDelivery = new ReaderControlFactDelivery();
   private cachedScrimKey: string = '';
   private cachedScrimModifier: ReaderModalScrimModifier | undefined = undefined;
+  private readonly shellPaintCache = new Map<string, ReaderControlShellPaint>();
   private lastDismissRevision: number = 0;
   private lastRetireRevision: number = 0;
 
@@ -411,6 +438,31 @@ export struct ReaderControlPanel {
     return readerCustomSurfacePaint(role, this.navigationPreferences);
   }
 
+  private panelSurfacePaint(): ReaderControlShellPaint {
+    this.editingMetricsRevision;
+    const scheme = this.appScheme;
+    const preferences = this.navigationPreferences;
+    const capabilities = readerHarmonyCapabilities();
+    const densityBucket = readerSurfaceDensityBucket(readerWindowMetrics().densityPixels);
+    const key = `${scheme}:${preferences.override}:${preferences.renderMode}:${capabilities.materialLevel}:${densityBucket}`;
+    let paint = this.shellPaintCache.get(key);
+    if (paint === undefined) {
+      const frosted = resolveReaderCustomSurfacePaint('controlPanel', preferences, capabilities).frosted;
+      const spec = readerSurfaceLayerSpec('controlPanel', scheme, frosted ? 'frosted' : 'solid');
+      const layers = readerControlPanelLayerPaint(spec.scheme, frosted, densityBucket);
+      paint = {
+        inner: new ReaderFrostedSurfaceModifier(frosted ? Color.Transparent : spec.fill,
+          frosted ? readerFrostedPanelMaterial(spec.scheme) : undefined, undefined, TOK_RADIUS_XL, layers.innerClip,
+          readerSurfaceShadowOptions(layers.innerShadow)),
+        outer: new ReaderControlShellElevation(
+          { width: spec.outlineWidth, color: spec.outline, radius: TOK_RADIUS_XL },
+          readerSurfaceShadowOptions(layers.outerShadow), layers.outerClip),
+      };
+      this.shellPaintCache.set(key, paint);
+    }
+    return paint;
+  }
+
   private scrimModifier(): ReaderModalScrimModifier {
     const key = `${this.appScheme}:${this.navigationPreferences.override}:${this.navigationPreferences.renderMode}`;
     if (this.cachedScrimModifier === undefined || this.cachedScrimKey !== key) {
@@ -569,18 +621,13 @@ export struct ReaderControlPanel {
   @Builder
   private PanelSurface($$: ReaderPanelSurfaceProps) {
     Stack() {
-      Stack().width('100%').height('100%').borderRadius(TOK_RADIUS_XL)
-        .backgroundColor(this.surfaceMaterial('controlPanel').frosted ? Color.Transparent :
-          readerAppColor($$.direct ? 'app.surface.sheetBacking' : 'TOK_READ_SURFACE', this.appScheme))
-        .backgroundEffect(this.surfaceMaterial('controlPanel').frosted ? readerFrostedPanelMaterial(this.appScheme) : undefined,
-          READER_EFFECT_SYS_OPTIONS)
-        .border({ width: 1, color: readerAppColor('app.border.sheetHighlight', this.appScheme) }).clip(true)
+      Stack().width('100%').height('100%')
+        .attributeModifier(this.panelSurfacePaint().inner)
     }.id($$.direct ? 'reader-control-direct-sheet-shell' : 'reader-control-motion-shell')
       .width($$.frame.shell.width).height($$.frame.shell.height).position({ x: 0, y: $$.frame.shell.y })
       .borderRadius(TOK_RADIUS_XL).opacity($$.direct ? 1 : $$.frame.shell.opacity)
-      .outline({ width: 1, color: readerAppColor('app.border.sheetOutline', this.appScheme), radius: TOK_RADIUS_XL })
-      .shadow(readerFloatingHudShadow(this.appScheme, 'bottom', this.surfaceMaterial('controlPanel').frosted))
-      .clip(false).hitTestBehavior(HitTestMode.None)
+      .attributeModifier(this.panelSurfacePaint().outer)
+      .hitTestBehavior(HitTestMode.None)
   }
 
   @Builder

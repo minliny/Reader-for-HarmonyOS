@@ -1,24 +1,28 @@
 import type { AnimatorResult } from '@ohos.animator';
 import { LengthMetrics } from '@kit.ArkUI';
 import { ReaderNativeAlertOwner, type ReaderNativeAlertOptions } from '../../../ui/platform/ReaderNativeAlertOwner';
-import { readerAppColor, type ReaderAppColorRole } from '../../../ui/foundation/ReaderAppColors';
+import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_SURFACE_HINT } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
 import type { LayoutInvariantRect, LayoutInvariantSurfaceHint } from '../../../ui/layout/LayoutInvariantTypes';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { readerTopFadeProgress } from '../../../ui/layout/ReaderScrollLayout';
+import { readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import type { ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
+import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
+import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 import type { ReaderSecondaryChrome } from '../../../ui/chrome/ReaderSecondaryChrome';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import type { ReaderButtonLayout, ReaderButtonSize, ReaderButtonVariant } from '../../../ui/controls/ReaderControlSpecs';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { ReaderInlineSelect } from '../../../ui/controls/ReaderInlineSelect';
-import { readerInteractiveSafeBottom } from '../../../ui/foundation/ReaderWindowMetrics';
+import { readerInteractiveSafeBottom, readerStableInteractiveSafeBottom,
+  readerInteractiveSafeLeft, readerInteractiveSafeRight } from '../../../ui/foundation/ReaderWindowMetrics';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
 import { motionAnimateParam, motionSpecGet, readerMotionStandardCurve } from '../../../ui/foundation/MotionSpec';
 import { readerBeginTransition, readerTransitionFrameSamplingEnabled } from '../../../ui/foundation/ReaderTransitionSignals';
@@ -34,18 +38,28 @@ import { ReaderDialogHost } from '../../../ui/surfaces/ReaderDialogHost';
 import { DialogActionView, ReaderDialogSurface, readerDialogCardTransition, readerDialogScrimTransition } from '../../../ui/surfaces/ReaderDialogSurface';
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import type { BookSource, SourceCheckOutcome, SourceGroupCatalogData, SourceGroupRecord, SourceGroupAction, SourceGroupMutateParams,
-  SourceImportCandidate, SourceImportGroupStrategy, SourceGroupedImportOutcome, SourceLoginField, SourceCheckReportStep, SourceDebugLog } from '../../../common/SourceContracts';
+  SourceImportCandidate, SourceImportGroupStrategy, SourceGroupedImportOutcome } from '../../../common/SourceContracts';
 import type { SourceLoginFormState } from '../../../common/SourceLoginSession';
 import type { ManagedRuleSubscription, RuleSourceChange, RuleSourceChangeKind, RuleSubscriptionDraft } from '../../../common/RulesManagementContracts';
 import { SourceOrchestrator, type SourceV9CheckOptions, type SourceSubscriptionReview,
   type SourceManagementSnapshot } from '../application/SourceOrchestrator';
 import { EMPTY_SOURCE_JOURNEY, SourceJourneyPresentation, type SourceJourneySnapshot } from '../presentation/SourceJourneyPresentation';
 
-import { SourceCatalogRow, SourceSelectionRow } from './SourceCatalogRow';
+import { projectSourceCatalog, sourceCatalogKey, sourceCatalogChanged, sourceVisibleSelection, sourceFooterEnabled,
+  sourceCatalogLayout, type SourceCatalogLayout, sourceGroupAvailable, sourceDeleteCurrent, type SourceDeleteRequest,
+  sourceGroupRows, sourceGroupKey, sourceGroupChanged, type SourceGroupListRow,
+  type SourceCatalogRowData, type SourceCatalogProjection, type SourceFooterAction, type SourceFooterState } from '../application/SourceCatalogPolicy';
+import { SourceCatalogRow, SourceSelectionMark, SourceSelectionRow } from './SourceCatalogRow';
+import { SourceCheckReportsView } from './SourceCheckReportsView';
+import { SourceLoginOverlay } from './SourceLoginOverlay';
 import { SourceJourneyPageChrome, sourceDropdownTransition, type SourceJourneyMenuAction } from './SourceJourneyPageChrome';
 
 type SourcePane = 'catalog' | 'groups' | 'group-detail' | 'import' | 'subscriptions' | 'review' | 'editor';
 let sourceFocusGeneration: number = 0;
+
+interface SourceRecoveryRef { identity: string; pane: SourcePane; operationId: string; }
+
+interface SourceRecoveryAttempt { operationId: string; retry: boolean; }
 
 function toggleSourceSelection<T>(values: T[], value: T): T[] {
   return values.includes(value) ? values.filter((item: T): boolean => item !== value) : values.concat([value]);
@@ -87,70 +101,13 @@ struct SourceActionButton {
 }
 
 @Component
-struct SourceCheckReportsView {
-  @Prop scheme: string = 'day';
-  @Prop checkStage: string = '';
-  @Prop reports: SourceCheckOutcome[] = [];
-
-  private stepStatusColor(status: string): ReaderAppColorRole {
-    if (status === 'passed' || status === 'ok') return 'TOK_PRIMARY_DARK';
-    if (status === 'failed' || status === 'error') return 'app.action.destructive';
-    return 'TOK_MUTED';
-  }
-
-  private stepStatusBg(status: string): ReaderAppColorRole {
-    if (status === 'passed' || status === 'ok') return 'TOK_PRIMARY_SOFT';
-    if (status === 'failed' || status === 'error') return 'app.action.destructiveSoft';
-    return 'TOK_SURFACE_FIELD';
-  }
-
-  build() {
-    Column({ space: 8 }) {
-      if (this.checkStage.length > 0) {
-        ReaderPageState({ variant: 'inline', loading: true, message: this.checkStage, padded: false });
-      }
-      ForEach(this.reports, (result: SourceCheckOutcome): void => {
-        Column({ space: 8 }) {
-          Row({ space: 8 }) {
-            Text(result.sourceId).fontSize(13).lineHeight('18fp').fontWeight(FontWeight.Medium)
-              .layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-              .fontColor(readerAppColor('TOK_INK', this.scheme));
-            Text(result.available ? '通过' : result.failureReason ?? '失败')
-              .fontSize(11).lineHeight('15fp').fontWeight(FontWeight.Medium)
-              .padding({ left: 8, right: 8, top: 2, bottom: 2 }).borderRadius(999)
-              .fontColor(readerAppColor(result.available ? 'TOK_ON_PRIMARY' : 'app.action.destructive', this.scheme))
-              .backgroundColor(readerAppColor(result.available ? 'TOK_PRIMARY_DARK' : 'app.action.destructiveSoft', this.scheme));
-          }.width('100%').alignItems(VerticalAlign.Center);
-          ForEach(result.report?.steps ?? [], (step: SourceCheckReportStep): void => {
-            Row({ space: 8 }) {
-              Text(step.level).fontSize(11).lineHeight('15fp').fontWeight(FontWeight.Medium)
-                .padding({ left: 7, right: 7, top: 2, bottom: 2 }).borderRadius(6)
-                .fontColor(readerAppColor(this.stepStatusColor(step.status), this.scheme))
-                .backgroundColor(readerAppColor(this.stepStatusBg(step.status), this.scheme));
-              Text(`${step.status}${step.reason ? ` · ${step.reason}` : ''}`)
-                .fontSize(12).lineHeight('17fp').layoutWeight(1)
-                .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
-                .fontColor(readerAppColor('TOK_MUTED', this.scheme));
-            }.width('100%').alignItems(VerticalAlign.Center);
-          }, (step: SourceCheckReportStep): string => `${step.level}:${step.status}:${step.reason ?? ''}`);
-          ForEach(result.logs, (log: SourceDebugLog): void => {
-            Text(log.message).fontSize(11.5).lineHeight('16fp').width('100%')
-              .fontColor(readerAppColor('TOK_MUTED', this.scheme))
-              .textSelectable(TextSelectableMode.SELECTABLE_UNFOCUSABLE);
-          }, (log: SourceDebugLog, index: number): string => `${log.timestampMs}:${index}`);
-        }.width('100%').padding(12).borderRadius(12)
-          .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
-          .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) });
-      }, (result: SourceCheckOutcome): string => `${result.sourceId}:${result.traceId}`);
-    }.width('100%');
-  }
-}
-
-@Component
 struct SourceGroupsPane {
+  @StorageProp('readerSystemFontScale') private fontScale: number = 1;
+  scroller: Scroller = new Scroller();
+  onDetailScroll: () => void = (): void => {};
   @Prop scheme: string = 'day';
   @Prop busy: boolean = false;
-  @Prop catalog: SourceGroupCatalogData | undefined = undefined;
+  @Prop @Watch('syncGroups') catalog: SourceGroupCatalogData | undefined = undefined;
   @Prop totalSourceCount: number = 0;
   @Prop selectionCount: number = 0;
   acceptsAction: () => boolean = (): boolean => false;
@@ -162,6 +119,7 @@ struct SourceGroupsPane {
   private readonly alertOwner: ReaderNativeAlertOwner = new ReaderNativeAlertOwner();
 
   aboutToAppear(): void {
+    this.syncGroups();
     this.onRegisterBack((): boolean => {
       if (this.editingGroup === undefined) return false;
       this.editingGroup = undefined;
@@ -174,7 +132,7 @@ struct SourceGroupsPane {
     this.onRegisterBack(undefined);
   }
 
-  private confirmDeleteGroup(group: SourceGroupRecord): void {
+  private confirmDeleteGroup(group: SourceGroupListRow): void {
     const isCurrent = (): boolean => !this.busy && this.acceptsAction();
     if (!isCurrent()) return;
     try {
@@ -200,8 +158,10 @@ struct SourceGroupsPane {
     }
   }
 
-  private groupCount(groupId: string): number {
-    return (this.catalog?.memberships ?? []).filter((row): boolean => row.groupId === groupId).length;
+  private readonly groups = new ReaderArrayDataSource<SourceGroupListRow>();
+
+  private syncGroups(): void {
+    this.groups.syncRows(sourceGroupRows(this.catalog), sourceGroupKey, sourceGroupChanged);
   }
 
   private ungroupedCount(): number {
@@ -211,124 +171,152 @@ struct SourceGroupsPane {
   }
 
   build() {
-    Column({ space: 10 }) {
-      if (this.editingGroup === undefined) {
-        SourceActionButton({
-          label: '新建分组',
-          focusId: 'reader-source-v9-group-create',
-          scheme: this.scheme,
-          busy: this.busy,
-          primary: true,
-          acceptsAction: this.acceptsAction,
-          onAction: (): void => {
-            this.groupDraft = '';
-            this.editingGroup = '';
-          },
-        });
-      } else {
-        TextInput({ text: this.groupDraft, placeholder: '分组名称' }).id('reader-source-v9-group-name')
-          .height(42).borderRadius(12).padding({ left: 12, right: 12 })
-          .fontColor(readerAppColor('TOK_INK', this.scheme))
-          .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
-          .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
-          .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
-          .onChange((value: string): void => { this.groupDraft = value; });
-        Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
-          SourceActionButton({
-            label: '取消',
-            scheme: this.scheme,
-            busy: this.busy,
-            variant: 'subtle',
-            acceptsAction: this.acceptsAction,
-            onAction: (): void => { this.editingGroup = undefined; },
-          });
-          SourceActionButton({
-            label: this.editingGroup === '' ? '创建分组' : '保存新名称',
-            focusId: 'reader-source-v9-group-save',
-            scheme: this.scheme,
-            busy: this.busy,
-            primary: true,
-            actionEnabled: this.groupDraft.trim().length > 0,
-            acceptsAction: this.acceptsAction,
-            onAction: (): void => {
-              const groupId = this.editingGroup;
-              if (groupId === undefined) return;
-              this.onMutateGroup(groupId === '' ? 'create' : 'rename', groupId || undefined, this.groupDraft.trim());
-              this.editingGroup = undefined;
-            },
-          });
-        }.width('100%');
-      }
-      Row({ space: 8 }) {
-        Column({ space: 2 }) {
-          Text('未分组').fontSize(15).lineHeight('20fp').fontWeight(FontWeight.Medium)
-            .fontColor(readerAppColor('TOK_INK', this.scheme));
-          Text(`共 ${this.ungroupedCount()} 项`).fontSize(11.5).lineHeight('15fp').fontFeature('"tnum" 1')
-            .fontColor(readerAppColor('TOK_MUTED', this.scheme));
-        }.layoutWeight(1).alignItems(HorizontalAlign.Start);
-        SourceActionButton({
-          label: '查看未分组',
-          focusId: 'reader-source-v9-group-row-ungrouped',
-          scheme: this.scheme,
-          busy: this.busy,
-          visualSize: 'small',
-          controlHeight: 32,
-          acceptsAction: this.acceptsAction,
-          onAction: (): void => this.onOpenGroupDetail('ungrouped'),
-        });
-      }.width('100%').padding(12).borderRadius(14).alignItems(VerticalAlign.Center)
-        .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
-        .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) });
-      ForEach(this.catalog?.groups ?? [], (group: SourceGroupRecord): void => {
-        Column({ space: 8 }) {
+    List({ space: 10, scroller: this.scroller }) {
+      ListItem() {
+        Column({ space: 10 }) {
+          if (this.editingGroup === undefined) {
+            SourceActionButton({
+              label: '新建分组',
+              focusId: 'reader-source-v9-group-create',
+              scheme: this.scheme,
+              busy: this.busy,
+              primary: true,
+              acceptsAction: this.acceptsAction,
+              onAction: (): void => {
+                this.groupDraft = '';
+                this.editingGroup = '';
+              },
+            });
+          } else {
+            TextInput({ text: this.groupDraft, placeholder: '分组名称' }).id('reader-source-v9-group-name')
+              .height(readerScaledControlHeight(44, 22, this.fontScale)).borderRadius(12).padding({ left: 12, right: 12 })
+              .fontColor(readerAppColor('TOK_INK', this.scheme))
+              .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
+              .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
+              .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
+              .onChange((value: string): void => { this.groupDraft = value; });
+            Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
+              SourceActionButton({
+                label: '取消',
+                scheme: this.scheme,
+                busy: this.busy,
+                variant: 'subtle',
+                acceptsAction: this.acceptsAction,
+                onAction: (): void => { this.editingGroup = undefined; },
+              });
+              SourceActionButton({
+                label: this.editingGroup === '' ? '创建分组' : '保存新名称',
+                focusId: 'reader-source-v9-group-save',
+                scheme: this.scheme,
+                busy: this.busy,
+                primary: true,
+                actionEnabled: this.groupDraft.trim().length > 0,
+                acceptsAction: this.acceptsAction,
+                onAction: (): void => {
+                  const groupId = this.editingGroup;
+                  if (groupId === undefined) return;
+                  this.onMutateGroup(groupId === '' ? 'create' : 'rename', groupId || undefined, this.groupDraft.trim());
+                  this.editingGroup = undefined;
+                },
+              });
+            }.width('100%');
+          }
           Row({ space: 8 }) {
-            Text(group.name).fontSize(15).lineHeight('20fp').fontWeight(FontWeight.Medium)
-              .layoutWeight(1).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
-              .fontColor(readerAppColor('TOK_INK', this.scheme));
-            Text(`共 ${this.groupCount(group.groupId)} 项`)
-              .fontSize(11.5).lineHeight('15fp').fontFeature('"tnum" 1')
-              .padding({ left: 8, right: 8, top: 2, bottom: 2 }).borderRadius(999)
-              .fontColor(readerAppColor('TOK_PRIMARY_DARK', this.scheme))
-              .backgroundColor(readerAppColor('TOK_PRIMARY_SOFT', this.scheme));
-          }.width('100%').alignItems(VerticalAlign.Center);
-          Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
-            SourceActionButton({ label: '查看', scheme: this.scheme, busy: this.busy, visualSize: 'small', controlHeight: 32,
-              acceptsAction: this.acceptsAction, onAction: (): void => this.onOpenGroupDetail(group.groupId) });
-            SourceActionButton({ label: '重命名', scheme: this.scheme, busy: this.busy, visualSize: 'small', controlHeight: 32,
-              variant: 'subtle', acceptsAction: this.acceptsAction,
-              onAction: (): void => { this.editingGroup = group.groupId; this.groupDraft = group.name; } });
-            SourceActionButton({ label: '移入', scheme: this.scheme, busy: this.busy, visualSize: 'small', controlHeight: 32,
-              actionEnabled: this.selectionCount > 0, acceptsAction: this.acceptsAction,
-              onAction: (): void => this.onMutateGroup('assign', group.groupId) });
-            SourceActionButton({ label: '删除', scheme: this.scheme, busy: this.busy, visualSize: 'small', controlHeight: 32,
-              variant: 'danger', acceptsAction: this.acceptsAction,
-              onAction: (): void => this.confirmDeleteGroup(group) });
-          }.width('100%');
-        }.width('100%').padding(12).borderRadius(14).alignItems(HorizontalAlign.Start)
-          .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
-          .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) });
-      }, (group: SourceGroupRecord): string => `${group.groupId}:${group.name}:${this.groupCount(group.groupId)}`);
-      if (this.selectionCount > 0) {
-        SourceActionButton({
-          label: '移到未分组',
-          scheme: this.scheme,
-          busy: this.busy,
-          actionEnabled: this.selectionCount > 0,
-          acceptsAction: this.acceptsAction,
-          onAction: (): void => this.onMutateGroup('assign', ''),
-        });
+            Column({ space: 2 }) {
+              Text('未分组').fontSize(15).lineHeight('20fp').fontWeight(FontWeight.Medium)
+                .fontColor(readerAppColor('TOK_INK', this.scheme));
+              Text(this.catalog === undefined ? '分组目录不可用' : `共 ${this.ungroupedCount()} 项`).fontSize(11.5).lineHeight('15fp').fontFeature('"tnum" 1')
+                .fontColor(readerAppColor('TOK_MUTED', this.scheme));
+            }.layoutWeight(1).alignItems(HorizontalAlign.Start);
+            SourceActionButton({
+              label: '查看未分组',
+              focusId: 'reader-source-v9-group-row-ungrouped',
+              actionEnabled: this.catalog !== undefined,
+              scheme: this.scheme,
+              busy: this.busy,
+              visualSize: 'small',
+              controlHeight: 32,
+              acceptsAction: this.acceptsAction,
+              onAction: (): void => this.onOpenGroupDetail('ungrouped'),
+            });
+          }.width('100%').padding(12).borderRadius(14).alignItems(VerticalAlign.Center)
+            .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
+            .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) });
+        }.width('100%').alignItems(HorizontalAlign.Start);
       }
-    }.width('100%').alignItems(HorizontalAlign.Start);
+      LazyForEach(this.groups, (group: SourceGroupListRow): void => {
+        ListItem() {
+          Column({ space: 8 }) {
+            Row({ space: 8 }) {
+              Text(group.name).fontSize(15).lineHeight('20fp').fontWeight(FontWeight.Medium)
+                .layoutWeight(1).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+                .fontColor(readerAppColor('TOK_INK', this.scheme));
+              Text(`共 ${group.count} 项`)
+                .fontSize(11.5).lineHeight('15fp').fontFeature('"tnum" 1')
+                .padding({ left: 8, right: 8, top: 2, bottom: 2 })
+                .height(readerScaledControlHeight(19, 15, this.fontScale)).borderRadius(readerScaledControlHeight(19, 15, this.fontScale) / 2)
+                .fontColor(readerAppColor('TOK_PRIMARY_DARK', this.scheme))
+                .backgroundColor(readerAppColor('TOK_PRIMARY_SOFT', this.scheme));
+            }.width('100%').alignItems(VerticalAlign.Center);
+            Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
+              SourceActionButton({ label: '查看', scheme: this.scheme, busy: this.busy, visualSize: 'small', controlHeight: 32,
+                acceptsAction: this.acceptsAction, onAction: (): void => this.onOpenGroupDetail(group.groupId) });
+              SourceActionButton({ label: '重命名', scheme: this.scheme, busy: this.busy, visualSize: 'small', controlHeight: 32,
+                variant: 'subtle', acceptsAction: this.acceptsAction,
+                onAction: (): void => { this.editingGroup = group.groupId; this.groupDraft = group.name; this.scroller.scrollEdge(Edge.Top); } });
+              SourceActionButton({ label: '移入', scheme: this.scheme, busy: this.busy, visualSize: 'small', controlHeight: 32,
+                actionEnabled: this.selectionCount > 0, acceptsAction: this.acceptsAction,
+                onAction: (): void => this.onMutateGroup('assign', group.groupId) });
+              SourceActionButton({ label: '删除', scheme: this.scheme, busy: this.busy, visualSize: 'small', controlHeight: 32,
+                variant: 'danger', acceptsAction: this.acceptsAction,
+                onAction: (): void => this.confirmDeleteGroup(group) });
+            }.width('100%');
+          }.width('100%').padding(12).borderRadius(14).alignItems(HorizontalAlign.Start)
+            .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
+            .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) });
+        }
+      }, (group: SourceGroupListRow): string => this.groups.renderKey(group));
+      if (this.selectionCount > 0) {
+        ListItem() {
+          Column({ space: 10 }) {
+            SourceActionButton({
+              label: '移到未分组',
+              scheme: this.scheme,
+              busy: this.busy,
+              actionEnabled: this.selectionCount > 0,
+              acceptsAction: this.acceptsAction,
+              onAction: (): void => this.onMutateGroup('assign', ''),
+            });
+          }.width('100%').alignItems(HorizontalAlign.Start);
+        }
+      }
+    }.width('100%').height('100%').contentEndOffset(16)
+      .onDidScroll((): void => this.onDetailScroll());
   }
+}
+
+interface ImportListRow {
+  generation: number;
+  index: number;
+  sourceId: string;
+  name: string;
+  supported: boolean;
+  included: boolean;
 }
 
 @Component
 struct SourceImportPane {
+  @StorageProp('readerSystemFontScale') private fontScale: number = 1;
+  scroller: Scroller = new Scroller();
+  onDetailScroll: () => void = (): void => {};
+  @Prop creating: boolean = false;
   @Prop reduceMotion: boolean = false;
   @Prop scrollCancelSeq: number = 0;
+  private readonly candidateRows = new ReaderArrayDataSource<ImportListRow>();
+  private readonly groups = new ReaderArrayDataSource<SourceGroupListRow>();
   @Prop scheme: string = 'day';
   @Prop busy: boolean = false;
-  @Prop catalog: SourceGroupCatalogData | undefined = undefined;
+  @Prop @Watch('syncGroups') catalog: SourceGroupCatalogData | undefined = undefined;
   @Prop identity: string = '';
   @Prop focusPrefix: string = '';
   host: () => SourceOrchestrator | undefined = (): SourceOrchestrator | undefined => undefined;
@@ -346,19 +334,43 @@ struct SourceImportPane {
   @State private subscribeImport: boolean = false;
   @State private name: string = '';
   @State private candidates: SourceImportCandidate[] = [];
-  @State private includedRows: number[] = [];
+  @State @Watch('syncCandidates') private includedRows: number[] = [];
   @State private importStrategy: number = 0;
-  @State private importGroup: string = '';
+  @State @Watch('syncGroups') private importGroup: string = '';
   @State private groupDraft: string = '';
   @State private importResult: SourceGroupedImportOutcome | undefined = undefined;
   @State private checking: boolean = false;
   @State private checkStage: string = '';
   @State private reports: SourceCheckOutcome[] = [];
+  private previewGeneration: number = 0;
   private importedUrl: string = '';
   private checkGeneration: number = 0;
   private mounted: boolean = false;
 
-  aboutToAppear(): void { this.mounted = true; }
+  aboutToAppear(): void {
+    this.mounted = true;
+    if (this.creating) {
+      this.importMode = 2;
+      this.draft = '{\n  "bookSourceName": "",\n  "bookSourceUrl": "",\n  "bookSourceType": 0,\n  "searchUrl": ""\n}';
+    }
+    this.syncGroups();
+  }
+
+  private syncGroups(): void {
+    this.groups.syncRows(sourceGroupRows(this.catalog, this.importGroup), sourceGroupKey, sourceGroupChanged);
+  }
+
+  private syncCandidates(): void {
+    const selected = new Set(this.includedRows);
+    const rows = this.candidates.map((row: SourceImportCandidate): ImportListRow => ({
+      generation: this.previewGeneration, index: row.index, sourceId: row.sourceId, name: row.name,
+      supported: row.supported, included: selected.has(row.index),
+    }));
+    this.candidateRows.syncRows(rows, (row: ImportListRow): string => `candidate:${row.index}:${row.sourceId}`,
+      (a: ImportListRow, b: ImportListRow): boolean => a.generation !== b.generation ||
+        a.name !== b.name || a.included !== b.included || a.supported !== b.supported);
+  }
+
   aboutToDisappear(): void {
     this.mounted = false;
     ++this.checkGeneration;
@@ -369,7 +381,8 @@ struct SourceImportPane {
     const provider = this.importMode === 1 ? this.url.trim() : '';
     const text = this.importMode === 2 ? this.draft : await orchestrator.fetchDocument(this.identity, provider);
     if (text === undefined || orchestrator !== this.host()) return;
-    this.candidates = orchestrator.sourceDocument(text);
+    this.candidates = orchestrator.sourceDocument(text, this.creating);
+    ++this.previewGeneration;
     this.importedUrl = provider;
     this.includedRows = this.candidates.filter((row: SourceImportCandidate): boolean => row.supported)
       .map((row: SourceImportCandidate): number => row.index);
@@ -378,11 +391,12 @@ struct SourceImportPane {
   private async finishImport(orchestrator: SourceOrchestrator): Promise<void> {
     if (this.catalog === undefined) throw new Error('请先读取分组目录');
     const strategy: SourceImportGroupStrategy = this.importStrategy === 0 ? 'preserve' : this.importStrategy === 1 ? 'fill' : 'all';
-    const rows = this.candidates.filter((row: SourceImportCandidate): boolean => row.supported && this.includedRows.includes(row.index));
+    const selected = new Set(this.includedRows);
+    const rows = this.candidates.filter((row: SourceImportCandidate): boolean => row.supported && selected.has(row.index));
     const search = this.captureImportSearchAction?.();
     const result = await orchestrator.saveImport(this.identity, rows, this.catalog.revision, strategy,
       strategy === 'preserve' ? undefined : { groupId: this.importGroup.length > 0 ? this.importGroup : undefined,
-        groupName: this.importGroup.length === 0 ? this.groupDraft.trim() : undefined });
+        groupName: this.importGroup.length === 0 ? this.groupDraft.trim() : undefined }, this.creating);
     if (result === undefined || orchestrator !== this.host()) return;
     this.importResult = result;
     this.offerSearchAction(result.sourceIds.length > 0 ? search : undefined);
@@ -402,8 +416,9 @@ struct SourceImportPane {
     this.checking = true;
     this.onError('');
     this.reports = [];
+    const included = new Set(this.includedRows);
     const selected = this.candidates.filter((candidate: SourceImportCandidate): boolean =>
-      candidate.supported && this.includedRows.includes(candidate.index));
+      candidate.supported && included.has(candidate.index));
     try {
       for (const candidate of selected) {
         if (!active()) break;
@@ -429,188 +444,235 @@ struct SourceImportPane {
 
   @Builder
   private importStepper() {
-    Row({ space: 6 }) {
+    Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(6) } }) {
       ForEach([1, 2, 3], (stepNum: number): void => {
         Row({ space: 4 }) {
           Text(`${stepNum}`).fontSize(11).lineHeight('15fp').fontWeight(FontWeight.Medium)
-            .width(18).height(18).borderRadius(9).textAlign(TextAlign.Center)
+            .constraintSize({ minWidth: 18, minHeight: 18 }).borderRadius(9).textAlign(TextAlign.Center)
             .fontColor(readerAppColor(this.importStep() >= stepNum ? 'TOK_ON_PRIMARY' : 'TOK_MUTED', this.scheme))
             .backgroundColor(readerAppColor(this.importStep() === stepNum ? 'TOK_PRIMARY_DARK' :
               this.importStep() > stepNum ? 'TOK_PRIMARY_DARK' : 'TOK_LINE', this.scheme));
-          Text(stepNum === 1 ? '选择来源' : stepNum === 2 ? '静态校验' : '导入结果')
+          Text(stepNum === 1 ? (this.creating ? '填写书源' : '选择来源') : stepNum === 2 ? '静态校验' : '导入结果')
             .fontSize(12).lineHeight('16fp')
             .fontWeight(this.importStep() === stepNum ? FontWeight.Medium : FontWeight.Normal)
             .fontColor(readerAppColor(this.importStep() >= stepNum ? 'TOK_INK' : 'TOK_MUTED', this.scheme));
-        }.padding({ left: 8, right: 10, top: 5, bottom: 5 }).borderRadius(999)
+        }.padding({ left: 8, right: 10, top: 5, bottom: 5 })
+          .constraintSize({ minHeight: readerScaledControlHeight(28, 16, this.fontScale) }).borderRadius(readerScaledControlHeight(28, 16, this.fontScale) / 2)
           .backgroundColor(readerAppColor(this.importStep() === stepNum ? 'TOK_PRIMARY_SOFT' : 'TOK_CARD_BG', this.scheme));
       }, (stepNum: number): string => `${stepNum}:${this.importStep()}:${this.scheme}`);
     }.width('100%');
   }
 
   build() {
-    Column({ space: 10 }) {
-      this.importStepper();
-      if (this.importResult !== undefined) {
+    List({ space: 10, scroller: this.scroller }) {
+      ListItem() {
         Column({ space: 10 }) {
-          ReaderPageState({ variant: 'inline', title: '导入完成',
-            message: `新增 ${this.importResult.addedCount} · 更新 ${this.importResult.updatedCount} · 失败 ${this.importResult.failedCount}` });
-          SourceActionButton({
-            label: '返回书源列表',
-            focusId: 'reader-source-v9-import-return',
-            scheme: this.scheme,
-            busy: this.busy,
-            primary: true,
-            acceptsAction: this.acceptsAction,
-            onAction: (): void => this.onReturnToCatalog(),
-          });
-        }.id('reader-source-v9-import-result').width('100%').alignItems(HorizontalAlign.Start);
-      } else if (this.candidates.length === 0) {
-        Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
-          ForEach([0, 1, 2], (index: number): void => {
-            ReaderButton({
-              label: index === 0 ? '本地文件' : index === 1 ? '在线链接' : '粘贴 JSON',
-              focusId: `reader-source-v9-import-origin-${index === 0 ? 'file' : index === 1 ? 'url' : 'paste'}`,
-              variant: this.importMode === index ? 'primary' : 'subtle',
-              scheme: this.scheme,
-              selectionSemantic: true, primary: this.importMode === index,
-              actionEnabled: !this.busy,
-              onAction: (): void => { if (this.acceptsAction()) this.importMode = index; },
-            });
-          }, (index: number): string => `${index}:${this.importMode}:${this.busy}:${this.scheme}`);
-        }.width('100%');
-        if (this.importMode === 1) {
-          TextInput({ text: this.url, placeholder: 'https://…' }).enabled(!this.busy)
-            .height(42).borderRadius(12).padding({ left: 12, right: 12 })
-            .fontColor(readerAppColor('TOK_INK', this.scheme))
-            .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
-            .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
-            .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
-            .onChange((value: string): void => { this.url = value; });
-          Row() {
-            Text('保存为订阅').fontSize(14).lineHeight('20fp').layoutWeight(1).fontColor(readerAppColor('TOK_INK', this.scheme));
-            ReaderToggle({ value: this.subscribeImport, accessibilityLabel: '保存为订阅',
-              inputIdentity: `${this.focusPrefix}:subscription:import`, actionEnabled: !this.busy,
-              onToggle: (value: boolean): void => { if (this.acceptsAction()) this.subscribeImport = value; } });
-          }.width('100%').padding({ left: 12, right: 12, top: 8, bottom: 8 }).borderRadius(12)
-            .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
-            .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) });
-          if (this.subscribeImport) {
-            TextInput({ text: this.name, placeholder: '订阅名称（选填）' })
-              .height(42).borderRadius(12).padding({ left: 12, right: 12 })
-              .fontColor(readerAppColor('TOK_INK', this.scheme))
-              .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
-              .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
-              .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
-              .onChange((value: string): void => { this.name = value; });
-          }
-        } else if (this.importMode === 2) {
-          TextArea({ text: this.draft, placeholder: '书源 JSON' }).height(180).borderRadius(12).padding(12)
-            .fontColor(readerAppColor('TOK_INK', this.scheme))
-            .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
-            .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
-            .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
-            .onChange((value: string): void => { this.draft = value; });
-        }
-        if (this.importMode === 0 || (this.importMode === 1 ? this.url.trim().length > 0 : this.draft.trim().length > 0)) {
-          SourceActionButton({
-            label: this.importMode === 0 ? '选择文件' : '预览书源',
-            focusId: this.importMode === 0 ? 'reader-source-v9-import-file' : 'reader-source-v9-import-parse',
-            scheme: this.scheme,
-            busy: this.busy,
-            primary: true,
-            acceptsAction: this.acceptsAction,
-            onAction: (): void => {
-              void this.runTask((host): Promise<void> => this.previewImport(host));
-            },
-          });
-        }
-      } else {
-        Column() {
-          Text(`静态校验 · 共 ${this.candidates.length} 项`)
-            .fontSize(14).lineHeight('20fp').fontWeight(FontWeight.Medium)
-            .fontColor(readerAppColor('TOK_INK', this.scheme));
-        }.id('reader-source-v9-import-review').width('100%').alignItems(HorizontalAlign.Start).padding({ top: 6, bottom: 4 });
-        ForEach(this.candidates, (row: SourceImportCandidate): void => {
-          SourceSelectionRow({
-            scheme: this.scheme, reduceMotion: this.reduceMotion, scrollCancelSeq: this.scrollCancelSeq,
-            label: row.supported ? row.name : `${row.name} · 不支持`, selected: this.includedRows.includes(row.index),
-            supported: row.supported, busy: this.busy, acceptsAction: this.acceptsAction,
-            onSelect: (): void => {
-              this.includedRows = toggleSourceSelection(this.includedRows, row.index);
-            },
-          });
-        }, (row: SourceImportCandidate): string => `${row.index}:${row.sourceId}:${row.name}:${row.supported}`);
-        ReaderInlineSelect({
-          value: ['保留原分组', '补齐空分组', '全部移入分组'][this.importStrategy] ?? '保留原分组',
-          options: ['保留原分组', '补齐空分组', '全部移入分组'],
-          selectedIndex: this.importStrategy,
-          onSelect: (index: number): void => { this.importStrategy = index; } });
-        if (this.importStrategy > 0) {
-          TextInput({ text: this.groupDraft, placeholder: '新分组名称' })
-            .height(42).borderRadius(12).padding({ left: 12, right: 12 })
-            .fontColor(readerAppColor('TOK_INK', this.scheme))
-            .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
-            .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
-            .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
-            .onChange((value: string): void => { this.groupDraft = value; });
-          Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(6) } }) {
-            ForEach(this.catalog?.groups ?? [], (group: SourceGroupRecord): void => {
+          this.importStepper();
+          if (this.importResult !== undefined) {
+            Column({ space: 10 }) {
+              ReaderPageState({ variant: 'inline', title: this.creating ?
+                (this.importResult.addedCount === 1 ? '创建完成' : '未创建书源') : '导入完成',
+                message: `新增 ${this.importResult.addedCount} · 更新 ${this.importResult.updatedCount} · 失败 ${this.importResult.failedCount}` });
               SourceActionButton({
-                label: this.importGroup === group.groupId ? `已选 · ${group.name}` : group.name,
+                label: '返回书源列表',
+                focusId: 'reader-source-v9-import-return',
                 scheme: this.scheme,
                 busy: this.busy,
-                primary: this.importGroup === group.groupId,
+                primary: true,
+                acceptsAction: this.acceptsAction,
+                onAction: (): void => this.onReturnToCatalog(),
+              });
+            }.id('reader-source-v9-import-result').width('100%').alignItems(HorizontalAlign.Start);
+          } else if (this.candidates.length === 0) {
+            if (this.creating) {
+              Text('填写一个小说或漫画书源的 JSON。书源名称和公开 HTTP(S) 地址必填，已有地址不能重复创建。')
+                .fontSize(14).lineHeight('20fp').fontColor(readerAppColor('TOK_INK', this.scheme));
+            } else {
+              Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
+                ForEach([0, 1, 2], (index: number): void => {
+                  ReaderButton({
+                    label: index === 0 ? '本地文件' : index === 1 ? '在线链接' : '粘贴 JSON',
+                    focusId: `reader-source-v9-import-origin-${index === 0 ? 'file' : index === 1 ? 'url' : 'paste'}`,
+                    variant: this.importMode === index ? 'primary' : 'subtle',
+                    scheme: this.scheme,
+                    selectionSemantic: true, primary: this.importMode === index,
+                    actionEnabled: !this.busy,
+                    onAction: (): void => { if (this.acceptsAction()) this.importMode = index; },
+                  });
+                }, (index: number): string => `${index}:${this.importMode}:${this.busy}:${this.scheme}`);
+              }.width('100%');
+            }
+            if (this.importMode === 1) {
+              TextInput({ text: this.url, placeholder: 'https://…' }).enabled(!this.busy)
+                .height(readerScaledControlHeight(44, 22, this.fontScale)).borderRadius(12).padding({ left: 12, right: 12 })
+                .fontColor(readerAppColor('TOK_INK', this.scheme))
+                .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
+                .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
+                .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
+                .onChange((value: string): void => { this.url = value; });
+              Row() {
+                Text('保存为订阅').fontSize(14).lineHeight('20fp').layoutWeight(1).fontColor(readerAppColor('TOK_INK', this.scheme));
+                ReaderToggle({ value: this.subscribeImport, accessibilityLabel: '保存为订阅',
+                  inputIdentity: `${this.focusPrefix}:subscription:import`, actionEnabled: !this.busy,
+                  onToggle: (value: boolean): void => { if (this.acceptsAction()) this.subscribeImport = value; } });
+              }.width('100%').padding({ left: 12, right: 12, top: 8, bottom: 8 }).borderRadius(12)
+                .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
+                .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) });
+              if (this.subscribeImport) {
+                TextInput({ text: this.name, placeholder: '订阅名称（选填）' })
+                  .height(readerScaledControlHeight(44, 22, this.fontScale)).borderRadius(12).padding({ left: 12, right: 12 })
+                  .fontColor(readerAppColor('TOK_INK', this.scheme))
+                  .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
+                  .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
+                  .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
+                  .onChange((value: string): void => { this.name = value; });
+              }
+            } else if (this.importMode === 2) {
+              TextArea({ text: this.draft, placeholder: '书源 JSON' }).height(180).borderRadius(12).padding(12)
+                .fontColor(readerAppColor('TOK_INK', this.scheme))
+                .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
+                .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
+                .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
+                .onChange((value: string): void => { this.draft = value; });
+            }
+            if (this.importMode === 0 || (this.importMode === 1 ? this.url.trim().length > 0 : this.draft.trim().length > 0)) {
+              SourceActionButton({
+                label: this.importMode === 0 ? '选择文件' : '预览书源',
+                focusId: this.importMode === 0 ? 'reader-source-v9-import-file' : 'reader-source-v9-import-parse',
+                scheme: this.scheme,
+                busy: this.busy,
+                primary: true,
+                acceptsAction: this.acceptsAction,
+                onAction: (): void => {
+                  void this.runTask((host): Promise<void> => this.previewImport(host));
+                },
+              });
+            }
+          } else {
+            Column() {
+              Text(`静态校验 · 共 ${this.candidates.length} 项`)
+                .fontSize(14).lineHeight('20fp').fontWeight(FontWeight.Medium)
+                .fontColor(readerAppColor('TOK_INK', this.scheme));
+            }.id('reader-source-v9-import-review').width('100%').alignItems(HorizontalAlign.Start).padding({ top: 6, bottom: 4 });
+          }
+        }.width('100%').alignItems(HorizontalAlign.Start);
+      }
+      if (this.importResult === undefined && this.candidates.length > 0) {
+        LazyForEach(this.candidateRows, (row: ImportListRow): void => {
+          ListItem() {
+            Row({ space: 10 }) {
+              SourceSelectionMark({ selected: row.included, scheme: this.scheme });
+              Text(row.supported ? row.name : `${row.name} · 不支持`).fontSize(14).lineHeight('19fp').layoutWeight(1)
+                .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+                .fontColor(readerAppColor(row.supported ? 'TOK_INK' : 'TOK_MUTED', this.scheme));
+            }
+              .width('100%').padding(12).borderRadius(12).alignItems(VerticalAlign.Center)
+              .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
+              .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
+              .opacity(row.supported ? 1 : 0.55)
+              .accessibilityRole(AccessibilityRoleType.CHECKBOX)
+              .accessibilityText(row.name).accessibilityChecked(row.included)
+              .enabled(row.supported && !this.busy && !this.checking)
+              .onClick((): void => {
+                if (!this.mounted || row.generation !== this.previewGeneration || !row.supported ||
+                  this.checking || !this.acceptsAction()) return;
+                if (this.includedRows.includes(row.index)) {
+                  this.includedRows = this.includedRows.filter((index: number): boolean => index !== row.index);
+                } else {
+                  this.includedRows = this.includedRows.concat([row.index]);
+                }
+              });
+          }
+        }, (row: ImportListRow): string => this.candidateRows.renderKey(row));
+        ListItem() {
+          Column({ space: 10 }) {
+            ReaderInlineSelect({
+              value: ['保留原分组', '补齐空分组', '全部移入分组'][this.importStrategy] ?? '保留原分组',
+              options: ['保留原分组', '补齐空分组', '全部移入分组'],
+              selectedIndex: this.importStrategy,
+              onSelect: (index: number): void => { this.importStrategy = index; } });
+            if (this.importStrategy > 0) {
+              TextInput({ text: this.groupDraft, placeholder: '新分组名称' })
+                .height(readerScaledControlHeight(44, 22, this.fontScale)).borderRadius(12).padding({ left: 12, right: 12 })
+                .fontColor(readerAppColor('TOK_INK', this.scheme))
+                .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
+                .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
+                .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
+                .onChange((value: string): void => { this.groupDraft = value; });
+            }
+          }.width('100%').alignItems(HorizontalAlign.Start);
+        }
+        if (this.importStrategy > 0) {
+          LazyForEach(this.groups, (group: SourceGroupListRow): void => {
+            ListItem() {
+              SourceActionButton({
+                layout: 'full', label: group.selected ? `已选 · ${group.name}` : group.name,
+                scheme: this.scheme,
+                busy: this.busy,
+                primary: group.selected,
                 acceptsAction: this.acceptsAction,
                 onAction: (): void => { this.importGroup = this.importGroup === group.groupId ? '' : group.groupId; },
               });
-            }, (group: SourceGroupRecord): string => `${group.groupId}:${group.name}:${this.importGroup === group.groupId}`);
-          }.width('100%');
+            }
+          }, (group: SourceGroupListRow): string => this.groups.renderKey(group));
         }
-        Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
-          SourceActionButton({
-            label: '导入前检测',
-            scheme: this.scheme,
-            busy: this.busy,
-            actionEnabled: this.includedRows.length > 0 && !this.checking,
-            acceptsAction: this.acceptsAction,
-            onAction: (): void => { void this.runPreImportChecks(); },
-          });
-          SourceActionButton({
-            label: '导入所选',
-            focusId: 'reader-source-v9-import-commit',
-            scheme: this.scheme,
-            busy: this.busy,
-            primary: true,
-            actionEnabled: this.includedRows.length > 0 && !this.checking,
-            acceptsAction: this.acceptsAction,
-            onAction: (): void => { void this.runTask((host): Promise<void> => this.finishImport(host)); },
-          });
-          SourceActionButton({
-            label: '返回预览入口',
-            scheme: this.scheme,
-            busy: this.busy,
-            variant: 'subtle',
-            acceptsAction: this.acceptsAction,
-            onAction: (): void => {
-              this.candidates = [];
-              this.includedRows = [];
-              this.reports = [];
-              this.checkStage = '';
-            },
-          });
-        }.width('100%');
-        SourceCheckReportsView({ scheme: this.scheme, checkStage: this.checkStage, reports: this.reports });
+        ListItem() {
+          Column({ space: 10 }) {
+            Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
+              SourceActionButton({
+                label: '导入前检测',
+                scheme: this.scheme,
+                busy: this.busy,
+                actionEnabled: this.includedRows.length > 0 && !this.checking,
+                acceptsAction: this.acceptsAction,
+                onAction: (): void => { void this.runPreImportChecks(); },
+              });
+              SourceActionButton({
+                label: this.creating ? '创建书源' : '导入所选',
+                focusId: 'reader-source-v9-import-commit',
+                scheme: this.scheme,
+                busy: this.busy,
+                primary: true,
+                actionEnabled: this.includedRows.length > 0 && !this.checking,
+                acceptsAction: this.acceptsAction,
+                onAction: (): void => { void this.runTask((host): Promise<void> => this.finishImport(host)); },
+              });
+              SourceActionButton({
+                label: this.creating ? '返回修改' : '返回预览入口',
+                actionEnabled: !this.checking,
+                scheme: this.scheme,
+                busy: this.busy,
+                variant: 'subtle',
+                acceptsAction: this.acceptsAction,
+                onAction: (): void => {
+                  this.candidates = [];
+                  this.includedRows = [];
+                  this.reports = [];
+                  this.checkStage = '';
+                },
+              });
+            }.width('100%');
+            if (this.reports.length > 0 || this.checking) {
+              SourceCheckReportsView({ scheme: this.scheme, checkStage: this.checkStage, reports: this.reports });
+            }
+          }.width('100%').alignItems(HorizontalAlign.Start);
+        }
       }
-    }.width('100%').alignItems(HorizontalAlign.Start);
+    }.id('reader-source-v9-import').width('100%').height('100%').contentEndOffset(16)
+      .onDidScroll((): void => this.onDetailScroll());
   }
 }
 
 @Component
 struct SourceSubscriptionsPane {
+  @StorageProp('readerSystemFontScale') private fontScale: number = 1;
+  scroller: Scroller = new Scroller();
+  onDetailScroll: () => void = (): void => {};
   @Prop scheme: string = 'day';
   @Prop busy: boolean = false;
   @Prop blocked: boolean = false;
-  @Prop subscriptions: ManagedRuleSubscription[] = [];
+  @Prop @Watch('syncSubscriptions') subscriptions: ManagedRuleSubscription[] = [];
+  private readonly rows = new ReaderArrayDataSource<ManagedRuleSubscription>();
   @Prop identity: string = '';
   @Prop focusPrefix: string = '';
   host: () => SourceOrchestrator | undefined = (): SourceOrchestrator | undefined => undefined;
@@ -626,6 +688,14 @@ struct SourceSubscriptionsPane {
 
   aboutToDisappear(): void {
     this.alertOwner.retire();
+  }
+
+  aboutToAppear(): void { this.syncSubscriptions(); }
+
+  private syncSubscriptions(): void {
+    this.rows.syncRows(this.subscriptions, (row: ManagedRuleSubscription): string => String(row.id),
+      (a: ManagedRuleSubscription, b: ManagedRuleSubscription): boolean => a.name !== b.name || a.url !== b.url ||
+        a.autoUpdate !== b.autoUpdate || a.type !== b.type || a.customOrder !== b.customOrder || a.update !== b.update);
   }
 
   private confirmDeleteSubscription(sub: ManagedRuleSubscription): void {
@@ -668,88 +738,112 @@ struct SourceSubscriptionsPane {
   }
 
   build() {
-    Column({ space: 10 }) {
-      SourceActionButton({
-        label: '检查启用的订阅',
-        focusId: 'reader-source-v9-subscription-check-all',
-        scheme: this.scheme,
-        busy: this.busy,
-        actionEnabled: this.subscriptions.some((sub: ManagedRuleSubscription): boolean => sub.autoUpdate),
-        acceptsAction: this.acceptsAction,
-        onAction: (): void => {
-          this.onCheckSubscriptions(this.subscriptions.filter((sub: ManagedRuleSubscription): boolean => sub.autoUpdate));
-        },
-      });
-      ForEach(this.subscriptions, (sub: ManagedRuleSubscription): void => {
-        Column({ space: 8 }) {
-          Row({ space: 8 }) {
-            Text(sub.name).fontSize(15).lineHeight('20fp').fontWeight(FontWeight.Medium).layoutWeight(1)
-              .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
-              .fontColor(readerAppColor('TOK_INK', this.scheme));
-            ReaderToggle({ value: sub.autoUpdate, accessibilityLabel: `启用订阅 ${sub.name}`, inputIdentity: `${this.focusPrefix}:subscription:${sub.id}`,
-              actionEnabled: !this.busy && !this.blocked,
-              onToggle: (autoUpdate: boolean): void => {
-                if (!this.acceptsAction() || this.blocked) return;
-                void this.runTask(async (host): Promise<void> => {
-                  await host.saveSubscription(this.identity, { id: sub.id, name: sub.name, url: sub.url, type: sub.type,
-                    customOrder: sub.customOrder, autoUpdate });
-                });
-              } });
-          }.width('100%');
-          Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
-            SourceActionButton({ label: '查看更新', scheme: this.scheme, busy: this.busy, visualSize: 'small', controlHeight: 32,
-              acceptsAction: this.acceptsAction, onAction: (): void => this.onCheckSubscriptions([sub]) });
-            SourceActionButton({ label: '编辑', scheme: this.scheme, busy: this.busy, visualSize: 'small', controlHeight: 32, variant: 'subtle',
-              acceptsAction: this.acceptsAction,
-              onAction: (): void => { this.subscription = sub; this.name = sub.name; this.url = sub.url; } });
-            SourceActionButton({ label: '删除', scheme: this.scheme, busy: this.busy, visualSize: 'small', controlHeight: 32, variant: 'danger',
-              acceptsAction: this.acceptsAction,
-              onAction: (): void => this.confirmDeleteSubscription(sub) });
-          }.width('100%');
-        }.width('100%').padding(12).borderRadius(14).alignItems(HorizontalAlign.Start)
-          .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
-          .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) });
-      }, (sub: ManagedRuleSubscription): string => JSON.stringify([sub.id, sub.name, sub.url, sub.autoUpdate, sub.type, sub.customOrder]));
-      if (this.subscription === undefined) {
-        ReaderInlineSelect({
-          value: this.replacementSubscription ? '替换规则' : '书源',
-          options: ['书源', '替换规则'],
-          selectedIndex: this.replacementSubscription ? 1 : 0,
-          onSelect: (index: number): void => { this.replacementSubscription = index === 1; } });
+    List({ space: 10, scroller: this.scroller }) {
+      ListItem() {
+        Column({ space: 10 }) {
+          SourceActionButton({
+            label: '检查启用的订阅',
+            focusId: 'reader-source-v9-subscription-check-all',
+            scheme: this.scheme,
+            busy: this.busy,
+            actionEnabled: this.subscriptions.some((sub: ManagedRuleSubscription): boolean => sub.autoUpdate),
+            acceptsAction: this.acceptsAction,
+            onAction: (): void => {
+              this.onCheckSubscriptions(this.subscriptions.filter((sub: ManagedRuleSubscription): boolean => sub.autoUpdate));
+            },
+          });
+        }.width('100%').alignItems(HorizontalAlign.Start);
       }
-      TextInput({ text: this.name, placeholder: '订阅名称' })
-        .height(42).borderRadius(12).padding({ left: 12, right: 12 })
-        .fontColor(readerAppColor('TOK_INK', this.scheme))
-        .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
-        .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
-        .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
-        .onChange((value: string): void => { this.name = value; });
-      TextInput({ text: this.url, placeholder: '订阅链接' })
-        .height(42).borderRadius(12).padding({ left: 12, right: 12 })
-        .fontColor(readerAppColor('TOK_INK', this.scheme))
-        .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
-        .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
-        .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
-        .onChange((value: string): void => { this.url = value; });
-      SourceActionButton({
-        label: this.subscription === undefined ? '添加订阅' : '保存订阅',
-        scheme: this.scheme,
-        busy: this.busy,
-        primary: true,
-        actionEnabled: this.name.trim().length > 0 && this.url.trim().length > 0,
-        acceptsAction: this.acceptsAction,
-        onAction: (): void => {
-          void this.runTask((host): Promise<void> => this.saveSubscription(host));
-        },
-      });
-    }.width('100%');
+      LazyForEach(this.rows, (sub: ManagedRuleSubscription): void => {
+        ListItem() {
+          Column({ space: 8 }) {
+            Row({ space: 8 }) {
+              Text(sub.name).fontSize(15).lineHeight('20fp').fontWeight(FontWeight.Medium).layoutWeight(1)
+                .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+                .fontColor(readerAppColor('TOK_INK', this.scheme));
+              ReaderToggle({ value: sub.autoUpdate, accessibilityLabel: `启用订阅 ${sub.name}`, inputIdentity: `${this.focusPrefix}:subscription:${sub.id}`,
+                actionEnabled: !this.busy && !this.blocked,
+                onToggle: (autoUpdate: boolean): void => {
+                  if (!this.acceptsAction() || this.blocked) return;
+                  void this.runTask(async (host): Promise<void> => {
+                    await host.saveSubscription(this.identity, { id: sub.id, name: sub.name, url: sub.url, type: sub.type,
+                      customOrder: sub.customOrder, autoUpdate });
+                  });
+                } });
+            }.width('100%');
+            Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
+              SourceActionButton({ label: '查看更新', scheme: this.scheme, busy: this.busy, visualSize: 'small', controlHeight: 32,
+                acceptsAction: this.acceptsAction, onAction: (): void => this.onCheckSubscriptions([sub]) });
+              SourceActionButton({ label: '编辑', scheme: this.scheme, busy: this.busy, visualSize: 'small', controlHeight: 32, variant: 'subtle',
+                acceptsAction: this.acceptsAction,
+                onAction: (): void => { this.subscription = sub; this.name = sub.name; this.url = sub.url; this.scroller.scrollEdge(Edge.Bottom); } });
+              SourceActionButton({ label: '删除', scheme: this.scheme, busy: this.busy, visualSize: 'small', controlHeight: 32, variant: 'danger',
+                acceptsAction: this.acceptsAction,
+                onAction: (): void => this.confirmDeleteSubscription(sub) });
+            }.width('100%');
+          }.width('100%').padding(12).borderRadius(14).alignItems(HorizontalAlign.Start)
+            .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
+            .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) });
+        }
+      }, (sub: ManagedRuleSubscription): string => this.rows.renderKey(sub));
+      ListItem() {
+        Column({ space: 10 }) {
+          if (this.subscription === undefined) {
+            ReaderInlineSelect({
+              value: this.replacementSubscription ? '替换规则' : '书源',
+              options: ['书源', '替换规则'],
+              selectedIndex: this.replacementSubscription ? 1 : 0,
+              onSelect: (index: number): void => { this.replacementSubscription = index === 1; } });
+          }
+          TextInput({ text: this.name, placeholder: '订阅名称' })
+            .height(readerScaledControlHeight(44, 22, this.fontScale)).borderRadius(12).padding({ left: 12, right: 12 })
+            .fontColor(readerAppColor('TOK_INK', this.scheme))
+            .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
+            .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
+            .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
+            .onChange((value: string): void => { this.name = value; });
+          TextInput({ text: this.url, placeholder: '订阅链接' })
+            .height(readerScaledControlHeight(44, 22, this.fontScale)).borderRadius(12).padding({ left: 12, right: 12 })
+            .fontColor(readerAppColor('TOK_INK', this.scheme))
+            .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
+            .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
+            .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
+            .onChange((value: string): void => { this.url = value; });
+          SourceActionButton({
+            label: this.subscription === undefined ? '添加订阅' : '保存订阅',
+            scheme: this.scheme,
+            busy: this.busy,
+            primary: true,
+            actionEnabled: this.name.trim().length > 0 && this.url.trim().length > 0,
+            acceptsAction: this.acceptsAction,
+            onAction: (): void => {
+              void this.runTask((host): Promise<void> => this.saveSubscription(host));
+            },
+          });
+        }.width('100%').alignItems(HorizontalAlign.Start);
+      }
+    }.width('100%').height('100%').contentEndOffset(16)
+      .onDidScroll((): void => this.onDetailScroll());
   }
+}
+
+interface ReviewListRow {
+  generation: number;
+  subscription: number;
+  sourceId: string;
+  name: string;
+  kind: RuleSourceChangeKind;
+  selectable: boolean;
+  selected: boolean;
 }
 
 @Component
 struct SourceSubscriptionReviewPane {
+  scroller: Scroller = new Scroller();
+  onDetailScroll: () => void = (): void => {};
   @Prop reduceMotion: boolean = false;
   @Prop scrollCancelSeq: number = 0;
+  private readonly rows = new ReaderArrayDataSource<ReviewListRow>();
   @Prop scheme: string = 'day';
   @Prop busy: boolean = false;
   @Prop identity: string = '';
@@ -760,8 +854,23 @@ struct SourceSubscriptionReviewPane {
   runTask: (action: (host: SourceOrchestrator) => Promise<void>) => Promise<void> = async (): Promise<void> => {};
   onUpdateReviews: (next: SourceSubscriptionReview[]) => void = (): void => {};
 
+  private reviewGeneration: number = 0;
   @State private reviewIndex: number = 0;
-  @State private reviewIds: string[] = [];
+  @State @Watch('syncReviewRows') private reviewIds: string[] = [];
+
+  private syncReviewRows(): void {
+    const review = this.activeReview();
+    const selected = new Set(this.reviewIds);
+    const conflicts = new Set(review?.conflicts.map((row): string => row.sourceId) ?? []);
+    const rows = review?.changes.map((row: RuleSourceChange): ReviewListRow => ({
+      generation: this.reviewGeneration, subscription: review.subscription.id, sourceId: row.sourceId, name: row.name, kind: row.kind,
+      selectable: row.kind === 'added' || row.kind === 'update' || conflicts.has(row.sourceId),
+      selected: selected.has(row.sourceId),
+    })) ?? [];
+    this.rows.syncRows(rows, (row: ReviewListRow): string => `${row.subscription}:${row.sourceId}`,
+      (a: ReviewListRow, b: ReviewListRow): boolean => a.generation !== b.generation || a.name !== b.name || a.kind !== b.kind ||
+        a.selectable !== b.selectable || a.selected !== b.selected);
+  }
 
   aboutToAppear(): void { this.selectReview(0); }
 
@@ -771,6 +880,7 @@ struct SourceSubscriptionReviewPane {
   }
 
   private selectReview(index: number): void {
+    ++this.reviewGeneration;
     const review = this.reviews[index];
     if (review === undefined) {
       this.reviewIndex = 0;
@@ -798,55 +908,67 @@ struct SourceSubscriptionReviewPane {
   }
 
   build() {
-    Column({ space: 10 }) {
+    List({ space: 10, scroller: this.scroller }) {
       if (this.activeReview() !== undefined) {
         if (this.reviews.length > 1) {
-          ReaderInlineSelect({
-            value: this.activeReview()?.subscription.name ?? '',
-            options: this.reviews.map((row: SourceSubscriptionReview): string => row.subscription.name),
-            selectedIndex: this.reviewIndex,
-            onSelect: (index: number): void => { if (this.isCurrent() && !this.busy) this.selectReview(index); },
-          });
+          ListItem() {
+            Column({ space: 10 }) {
+              ReaderInlineSelect({
+                value: this.activeReview()?.subscription.name ?? '',
+                options: this.reviews.map((row: SourceSubscriptionReview): string => row.subscription.name),
+                selectedIndex: this.reviewIndex,
+                onSelect: (index: number): void => { if (this.isCurrent() && !this.busy) this.selectReview(index); },
+              });
+            }.width('100%').alignItems(HorizontalAlign.Start);
+          }
         }
-        ForEach(this.activeReview()!.changes, (row: RuleSourceChange): void => {
-          if (row.kind === 'added' || row.kind === 'update' ||
-            this.activeReview()!.conflicts.some((conflict): boolean => conflict.sourceId === row.sourceId)) {
-            SourceSelectionRow({
-              scheme: this.scheme, reduceMotion: this.reduceMotion, scrollCancelSeq: this.scrollCancelSeq,
-              label: `${row.name} · ${this.reviewLabel(row.kind)}`, selected: this.reviewIds.includes(row.sourceId),
-              busy: this.busy, acceptsAction: this.acceptsAction,
-              onSelect: (): void => {
-                this.reviewIds = toggleSourceSelection(this.reviewIds, row.sourceId);
+        LazyForEach(this.rows, (row: ReviewListRow): void => {
+          ListItem() {
+            if (row.selectable) {
+              SourceSelectionRow({
+                scheme: this.scheme, reduceMotion: this.reduceMotion, scrollCancelSeq: this.scrollCancelSeq,
+                label: `${row.name} · ${this.reviewLabel(row.kind)}`, selected: row.selected,
+                busy: this.busy, acceptsAction: this.acceptsAction,
+                onSelect: (): void => {
+                  if (this.busy || !this.acceptsAction() || this.reviewGeneration !== row.generation ||
+                    this.activeReview()?.subscription.id !== row.subscription) return;
+                  this.reviewIds = toggleSourceSelection(this.reviewIds, row.sourceId);
+                },
+              });
+            } else {
+              Text(`${row.name} · ${this.reviewLabel(row.kind)}`).fontSize(14).lineHeight('19fp').layoutWeight(1)
+                .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+                .fontColor(readerAppColor('TOK_INK', this.scheme))
+                .width('100%').padding(12).borderRadius(12)
+                .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
+                .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) });
+            }
+          }
+        }, (row: ReviewListRow): string => this.rows.renderKey(row));
+        ListItem() {
+          Column({ space: 10 }) {
+            SourceActionButton({
+              label: '应用所选更新',
+              scheme: this.scheme,
+              busy: this.busy,
+              actionEnabled: this.reviewIds.length > 0,
+              acceptsAction: this.acceptsAction,
+              onAction: (): void => {
+                const review = this.activeReview();
+                if (review === undefined) return;
+                void this.runTask(async (host): Promise<void> => {
+                  const id = review.subscription.id;
+                  if (this.reviews[this.reviewIndex]?.subscription.id !== id ||
+                    !await host.applySubscription(this.identity, review, this.reviewIds.slice()) || this.host() !== host) return;
+                  this.onUpdateReviews(this.reviews.filter((row: SourceSubscriptionReview): boolean => row.subscription.id !== id));
+                });
               },
             });
-          } else {
-            Text(`${row.name} · ${this.reviewLabel(row.kind)}`).fontSize(14).lineHeight('19fp')
-              .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
-              .fontColor(readerAppColor('TOK_INK', this.scheme))
-              .width('100%').padding(12).borderRadius(12)
-              .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
-              .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) });
-          }
-        }, (row: RuleSourceChange): string => `${this.activeReview()!.subscription.id}:${row.sourceId}:${row.name}:${row.kind}`);
-        SourceActionButton({
-          label: '应用所选更新',
-          scheme: this.scheme,
-          busy: this.busy,
-          actionEnabled: this.reviewIds.length > 0,
-          acceptsAction: this.acceptsAction,
-          onAction: (): void => {
-            const review = this.activeReview();
-            if (review === undefined) return;
-            void this.runTask(async (host): Promise<void> => {
-              const id = review.subscription.id;
-              if (this.reviews[this.reviewIndex]?.subscription.id !== id ||
-                !await host.applySubscription(this.identity, review, this.reviewIds.slice()) || this.host() !== host) return;
-              this.onUpdateReviews(this.reviews.filter((row: SourceSubscriptionReview): boolean => row.subscription.id !== id));
-            });
-          },
-        });
+          }.width('100%').alignItems(HorizontalAlign.Start);
+        }
       }
-    }.width('100%');
+    }.width('100%').height('100%').contentEndOffset(16)
+      .onDidScroll((): void => this.onDetailScroll());
   }
 }
 
@@ -883,6 +1005,7 @@ interface SourceDialogBounds {
 
 @Component
 struct SourceCheckDialog {
+  @StorageProp('readerSystemFontScale') private fontScale: number = 1;
   @Prop containerWidthVp: number = 0;
   @Prop containerHeightVp: number = 0;
   @Prop scheme: string = 'day';
@@ -964,25 +1087,16 @@ struct SourceCheckDialog {
           onSelect: (index: number): void => { if (!this.checking) this.checkDepth = index; } });
       }.width('100%');
       TextInput({ text: this.checkKeyword, placeholder: '检测关键字（可选）' }).enabled(!this.checking && this.checkMode === 0)
-        .height(42).borderRadius(12).padding({ left: 12, right: 12 })
+        .height(readerScaledControlHeight(44, 22, this.fontScale)).borderRadius(12).padding({ left: 12, right: 12 })
         .fontColor(readerAppColor('TOK_INK', this.scheme))
         .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
         .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
         .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
         .onChange((value: string): void => { this.checkKeyword = value; });
-      Scroll() {
-        Column({ space: 8 }) {
-          ForEach(this.sources.filter((row: BookSource): boolean => this.checkIds.includes(row.sourceId)),
-            (row: BookSource): void => {
-              Text(row.name).fontSize(14).lineHeight('19fp').fontWeight(FontWeight.Medium)
-                .fontColor(readerAppColor('TOK_INK', this.scheme));
-            },
-            (row: BookSource): string => `${row.sourceId}:${row.name}`);
-          SourceCheckReportsView({ scheme: this.scheme, checkStage: this.checkStage, reports: this.reports });
-        }.width('100%').alignItems(HorizontalAlign.Start);
-      }.width('100%')
-        .constraintSize({ maxHeight: Math.max(180, Math.min(360, this.containerHeightVp > 0 ? this.containerHeightVp * 0.42 : 280)) })
-        .scrollBar(BarState.Auto);
+      SourceCheckReportsView({
+        scheme: this.scheme, checkStage: this.checkStage, reports: this.reports, sources: this.sources, checkIds: this.checkIds,
+        maxHeight: this.containerHeightVp > 0 ? Math.min(360, this.containerHeightVp * 0.42) : 280,
+      });
       if (this.errorMessage.length > 0) ReaderPageState({ variant: 'inline', message: this.errorMessage, padded: false });
     }.width('100%').alignItems(HorizontalAlign.Start);
   }
@@ -993,17 +1107,17 @@ struct SourceCheckDialog {
       containerWidthVp: this.containerWidthVp,
       title: '书源检测报告',
       nativeId: 'reader-source-v9-check-sheet',
+      showCloseButton: true,
+      closeEnabled: this.canCloseCheck(),
+      onClose: (): void => { this.closeCheck(); },
       actions: [
-        new DialogActionView('close', this.checking ? '停止并关闭' : '关闭', 'default', !this.busy && this.acceptsAction(), false, ''),
+        new DialogActionView('close', this.checking ? '停止并关闭' : '关闭', 'default', this.canCloseCheck(), false, ''),
         new DialogActionView('run', this.reports.length > 0 ? '重新检测' : '开始检测', 'primary',
           !this.busy && !this.checking && this.acceptsAction(), false, 'reader-source-v9-check-run'),
       ],
       onAction: (action: string): void => {
         if (action === 'close') {
-          ++this.checkGeneration;
-          this.checking = false;
-          this.onCheckingChange(false);
-          this.onClose();
+          this.closeCheck();
         } else if (action === 'run') {
           void this.runChecks();
         }
@@ -1011,10 +1125,23 @@ struct SourceCheckDialog {
       body: (): void => { this.dialogBody(); },
     });
   }
+
+  private canCloseCheck(): boolean {
+    return this.mounted && !this.busy && this.acceptsAction();
+  }
+
+  private closeCheck(): void {
+    if (!this.canCloseCheck()) return;
+    ++this.checkGeneration;
+    this.checking = false;
+    this.onCheckingChange(false);
+    this.onClose();
+  }
 }
 
 @Component
 export struct SourceJourneySurface {
+  @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
   @StorageLink('readerAppScheme') @Watch('onListInputsChanged') private scheme: string = 'day';
   @StorageProp('readerNavigationAppearancePreferences') private navigationAppearance: ReaderNavigationPreferences =
     defaultNavigationPreferences();
@@ -1038,6 +1165,10 @@ export struct SourceJourneySurface {
     (_options: ReaderNativeAlertOptions, _current: () => boolean): void => {};
 
   @State private view: SourceJourneySnapshot = EMPTY_SOURCE_JOURNEY;
+  @StorageProp('readerAppForeground') private appForeground: boolean = true;
+  @State private recoveryHeight: number = 0;
+  @State private recovering: SourceRecoveryAttempt | undefined = undefined;
+  private activeRecovery: SourceRecoveryRef | undefined;
   @State private pane: SourcePane = 'catalog';
   @State private press: ReaderPressTarget | undefined = undefined;
   @State private paneCoverage: number = 1;
@@ -1048,10 +1179,10 @@ export struct SourceJourneySurface {
   @State private typeIndex: number = 0;
   @State private group: string = '';
   @State private addingGroupMembers: boolean = false;
-  @State private selection: string[] = [];
+  @State @Watch('onListInputsChanged') private selection: string[] = [];
   @State private groupPanel: boolean = false;
   @State private more: boolean = false;
-  @State private groupQuery: string = '';
+  @State @Watch('syncGroupFilter') private groupQuery: string = '';
   @State private groupTriggerAnchor: LayoutInvariantRect | undefined = undefined;
   @State private batch: boolean = false;
   @State private visibleCount: number = 0;
@@ -1062,8 +1193,8 @@ export struct SourceJourneySurface {
   @State @Watch('onListInputsChanged') private busy: boolean = false;
   @State private checkIds: string[] = [];
   @State private checkBusy: boolean = false;
-  @State private pendingDeleteIds: string[] = [];
-  private pendingDeleteRevision: number = 0;
+  @State private pendingDelete: SourceDeleteRequest | undefined = undefined;
+  private deleteConfirmationGeneration: number = 0;
   @State private login: SourceLoginFormState | undefined = undefined;
   @State private rowActionSource: BookSource | undefined = undefined;
   @State private scrollCancelSeq: number = 0;
@@ -1078,7 +1209,14 @@ export struct SourceJourneySurface {
   private unsubscribe: (() => void) | undefined;
   private readonly listScroller: Scroller = new Scroller();
   private readonly detailScroller: Scroller = new Scroller();
-  private readonly rows = new ReaderArrayDataSource<BookSource>();
+  private readonly rows = new ReaderArrayDataSource<SourceCatalogRowData>();
+  private readonly filterGroups = new ReaderArrayDataSource<SourceGroupRecord>();
+  private projection: SourceCatalogProjection = { rows: [], selected: [], enable: [], disable: [] };
+  @State private catalogLayout: SourceCatalogLayout = sourceCatalogLayout(0);
+  @State private canEnable: boolean = false;
+  @State private canDisable: boolean = false;
+  @State private creating: boolean = false;
+  @StorageProp('readerSystemFontScale') private fontScale: number = 1;
   private readonly focus = `source-back:${++sourceFocusGeneration}`;
 
   aboutToAppear(): void {
@@ -1086,6 +1224,7 @@ export struct SourceJourneySurface {
     this.unsubscribe = this.presentation.observe((view: SourceJourneySnapshot): void => {
       if (this.host() === undefined) return;
       this.view = view;
+      this.syncGroupFilter();
       this.projectRows();
     });
     const back = (): boolean => this.consumeBack();
@@ -1123,6 +1262,12 @@ export struct SourceJourneySurface {
     if (this.mounted && !this.projectingRows) this.projectRows();
   }
 
+  private bottomSafeInset(): number {
+    this.metricsRevision;
+    const metrics = ReaderWindowCoordinator.metrics();
+    return Math.max(readerInteractiveSafeBottom(metrics), readerStableInteractiveSafeBottom(metrics));
+  }
+
   private recordGroupTriggerAnchor(area: Area): void {
     const x = readerPageAreaLength(area.globalPosition.x);
     const y = readerPageAreaLength(area.globalPosition.y);
@@ -1153,29 +1298,31 @@ export struct SourceJourneySurface {
 
   private snapshot(): SourceManagementSnapshot { return this.showingTools ? this.view.tools : this.view.management; }
 
+  private syncGroupFilter(): void {
+    const query = this.groupQuery.trim().toLocaleLowerCase();
+    const groups = (this.snapshot().catalog?.groups ?? []).filter((row: SourceGroupRecord): boolean =>
+      row.name.toLocaleLowerCase().includes(query));
+    this.filterGroups.syncRows(groups, (row: SourceGroupRecord): string => row.groupId,
+      (old: SourceGroupRecord, next: SourceGroupRecord): boolean => old.name !== next.name);
+  }
+
   private projectRows(): void {
     if (this.projectingRows) return;
     this.projectingRows = true;
     try {
-      const state = this.snapshot(), query = this.query.trim().toLocaleLowerCase();
-      const groupIds = new Set(state.catalog?.memberships.filter((row): boolean => row.groupId === this.group)
-        .map((row): string => row.sourceId) ?? []);
-      const visible = state.sources.filter((row: BookSource): boolean =>
-        (query.length === 0 || [row.name, row.baseUrl, row.group ?? ''].some((value: string): boolean => value.toLocaleLowerCase().includes(query))) &&
-        (this.statusIndex === 0 || this.statusIndex === 1 && row.enabled || this.statusIndex === 2 && !row.enabled ||
-          this.statusIndex === 3 && row.checkState === 'failed' || this.statusIndex === 4 && (row.checkState ?? 'unchecked') === 'unchecked') &&
-        (this.typeIndex === 0 || this.typeIndex === 1 && row.category === 'novel' || this.typeIndex === 2 && row.category === 'comic') &&
-        (this.addingGroupMembers ? !groupIds.has(row.sourceId) : this.group === '' || this.group === 'ungrouped' &&
-          state.catalog?.memberships.some((member): boolean => member.sourceId === row.sourceId && member.groupId.length > 0) !== true ||
-          groupIds.has(row.sourceId)));
-      const accepted = new Set(visible.map((row: BookSource): string => row.sourceId));
-      const nextSelection = this.selection.filter((id: string): boolean => accepted.has(id));
-      if (nextSelection.length !== this.selection.length ||
-        nextSelection.some((id: string, index: number): boolean => id !== this.selection[index])) {
-        this.selection = nextSelection;
+      const state = this.snapshot();
+      const projected = projectSourceCatalog(state.sources, state.catalog, {
+        query: this.query, status: this.statusIndex, type: this.typeIndex, group: this.group, adding: this.addingGroupMembers,
+      }, this.selection, this.batch, this.busy, state.original?.blocked === true, this.scheme);
+      this.projection = projected;
+      if (projected.selected.length !== this.selection.length ||
+        projected.selected.some((id: string, index: number): boolean => id !== this.selection[index])) {
+        this.selection = projected.selected;
       }
-      this.visibleCount = visible.length;
-      this.rows.replaceRows(visible);
+      this.visibleCount = projected.rows.length;
+      this.canEnable = projected.enable.length > 0;
+      this.canDisable = projected.disable.length > 0;
+      this.rows.syncRows(projected.rows, sourceCatalogKey, sourceCatalogChanged);
     } finally {
       this.projectingRows = false;
     }
@@ -1206,6 +1353,12 @@ export struct SourceJourneySurface {
     const popping = next === 'catalog' || previous === 'group-detail' && next === 'groups' ||
       previous === 'review' && next === 'subscriptions';
     const actor = popping ? previous : next;
+    if (actor !== 'groups' && actor !== 'group-detail' && actor !== 'import') {
+      ++this.paneRevision;
+      this.clearPaneTimer();
+      this.setPane(next);
+      return;
+    }
     this.clearPaneTimer();
     const revision = ++this.paneRevision;
     const active = (): boolean => this.mounted && revision === this.paneRevision;
@@ -1282,6 +1435,8 @@ export struct SourceJourneySurface {
   private setPane(next: SourcePane): void {
     if (this.addingGroupMembers && next !== 'group-detail') this.editGroupMembers(false);
     if (this.pane === 'review' && next !== 'review') this.reviews = [];
+    if (this.pane === 'import' && next !== 'import') this.creating = false;
+    if (this.pane === 'groups' && next !== 'groups' && !this.batch) this.selection = [];
     this.topFadeProgress = 0;
     this.pane = next;
     this.projectRows();
@@ -1291,7 +1446,7 @@ export struct SourceJourneySurface {
       this.pendingScrollSourceId = '';
       let targetIndex = -1;
       for (let index = 0; index < this.rows.totalCount(); index++) {
-        if (this.rows.getData(index).sourceId === targetId) {
+        if (this.rows.getData(index).source.sourceId === targetId) {
           targetIndex = index;
           break;
         }
@@ -1312,7 +1467,7 @@ export struct SourceJourneySurface {
   private publishBack(): void {
     if (!this.showingTools) {
       this.onBackPreviewBlocked(this.pane !== 'catalog' || this.groupPanel || this.more || this.batch ||
-        this.rowActionSource !== undefined || this.pendingDeleteIds.length > 0 || this.checkIds.length > 0 ||
+        this.rowActionSource !== undefined || this.pendingDelete !== undefined || this.checkIds.length > 0 ||
         this.login !== undefined);
     }
   }
@@ -1320,7 +1475,7 @@ export struct SourceJourneySurface {
   private consumeBack(): boolean {
     if (!this.current()) return false;
     if (this.login !== undefined) { this.closeLogin(); return true; }
-    if (this.pendingDeleteIds.length > 0) { this.closeDeleteConfirm(); return true; }
+    if (this.pendingDelete !== undefined) { this.closeDeleteConfirm(); return true; }
     if (this.rowActionSource !== undefined) { this.rowActionSource = undefined; this.publishBack(); return true; }
     if (this.checkIds.length > 0) {
       if (!this.checkBusy) this.closeCheck();
@@ -1334,18 +1489,12 @@ export struct SourceJourneySurface {
     }
     if (this.busy || this.paneMoving) return true;
     if (this.groupsBackHandler?.() === true) return true;
-    if (this.addingGroupMembers) { this.editGroupMembers(false); return true; }
+    if (this.batch && this.pane === 'group-detail') { this.editGroupMembers(false); return true; }
     if (this.pane !== 'catalog') {
       this.open(this.pane === 'review' ? 'subscriptions' : this.pane === 'group-detail' ? 'groups' : 'catalog');
       return true;
     }
-    if (this.batch) {
-      this.batch = false;
-      this.selection = [];
-      this.projectRows();
-      this.publishBack();
-      return true;
-    }
+    if (this.batch) { this.editGroupMembers(false); return true; }
     return false;
   }
 
@@ -1354,7 +1503,7 @@ export struct SourceJourneySurface {
       case 'groups': return '分组管理';
       case 'group-detail': return this.group === 'ungrouped' ? '未分组' :
         this.snapshot().catalog?.groups.find((row: SourceGroupRecord): boolean => row.groupId === this.group)?.name ?? '分组书源';
-      case 'import': return '导入书源';
+      case 'import': return this.creating ? '新建书源' : '导入书源';
       case 'subscriptions': return '书源订阅';
       case 'review': return '订阅差异';
       case 'editor': return '编辑书源';
@@ -1378,25 +1527,39 @@ export struct SourceJourneySurface {
     this.selection = toggleSourceSelection(this.selection, id);
   }
 
+  private canConfirmDelete(request: SourceDeleteRequest | undefined): boolean {
+    const state = this.snapshot();
+    return request !== undefined && this.acceptsAction() && state.original?.blocked !== true &&
+      state.statusKind !== 'loading' && (this.pane === 'catalog' || this.pane === 'group-detail') &&
+      sourceDeleteCurrent(request, this.projection, state.revision, state.catalog, this.group, this.batch);
+  }
+
   private deleteSources(ids: string[]): void {
-    if (!this.current() || ids.length === 0) return;
-    this.pendingDeleteIds = ids.slice();
-    this.pendingDeleteRevision = this.snapshot().revision;
+    if (this.headerObscured()) return;
+    const state = this.snapshot();
+    const request: SourceDeleteRequest = { ids: ids.slice(), revision: state.revision,
+      catalogRevision: state.catalog?.revision, group: this.group, batch: this.batch };
+    if (!this.canConfirmDelete(request)) return;
+    this.deleteConfirmationGeneration += 1;
+    this.pendingDelete = request;
     this.publishBack();
   }
 
   private closeDeleteConfirm(): void {
-    this.pendingDeleteIds = [];
+    this.pendingDelete = undefined;
     this.publishBack();
   }
 
-  private confirmDelete(action: string): void {
-    const selected = this.pendingDeleteIds.slice();
-    const valid = this.current() && selected.length > 0 && this.pendingDeleteRevision === this.snapshot().revision;
-    this.closeDeleteConfirm();
-    if (action === 'delete' && valid) {
-      void this.run((host): Promise<void> => host.deleteSources(this.identity, selected));
-    }
+  private deleteAction(generation: number): (action: string) => void {
+    return (action: string): void => {
+      const request = this.pendingDelete;
+      if (request === undefined || generation !== this.deleteConfirmationGeneration) return;
+      if (action === 'delete' && !this.canConfirmDelete(request)) return;
+      this.closeDeleteConfirm();
+      if (action === 'delete') {
+        void this.run((host): Promise<void> => host.deleteSources(this.identity, request));
+      }
+    };
   }
 
   private openEditor(source: BookSource): void {
@@ -1428,7 +1591,7 @@ export struct SourceJourneySurface {
   }
 
   private openCheck(ids: string[]): void {
-    if (!this.current() || ids.length === 0) return;
+    if (!this.acceptsAction() || this.headerObscured() || ids.length === 0) return;
     this.checkIds = ids.slice();
     this.checkBusy = false;
     this.publishBack();
@@ -1445,6 +1608,7 @@ export struct SourceJourneySurface {
     this.batch = adding;
     this.selection = [];
     this.projectRows();
+    this.publishBack();
   }
 
   private moveGroupMembers(sourceIds: string[]): void {
@@ -1455,7 +1619,7 @@ export struct SourceJourneySurface {
 
   private groupMutation(action: SourceGroupAction, groupId?: string, nameDraft?: string, sourceIds: string[] = this.ids()): void {
     const catalog = this.snapshot().catalog;
-    if (catalog === undefined) return;
+    if (catalog === undefined || this.snapshot().original?.blocked === true) return;
     const input: SourceGroupMutateParams = { action, expectedRevision: catalog.revision,
       groupId: action === 'rename' || action === 'delete' ? groupId : undefined,
       name: action === 'create' || action === 'rename' ? (nameDraft ?? '').trim() : undefined,
@@ -1485,18 +1649,18 @@ export struct SourceJourneySurface {
   }
 
   private headerObscured(): boolean {
-    return this.pendingDeleteIds.length > 0 || this.checkIds.length > 0 || this.login !== undefined;
+    return this.pendingDelete !== undefined || this.checkIds.length > 0 || this.login !== undefined;
   }
 
   private toggleHeaderMenu(): void {
-    if (!this.acceptsAction() || this.headerObscured() || this.pane !== 'catalog') return;
-    this.groupPanel = false;
+    if (!this.acceptsAction() || this.headerObscured() || this.groupPanel || this.pane !== 'catalog' || !this.footerEnabled('more')) return;
     this.more = !this.more;
     this.publishBack();
   }
 
   private openHeaderMenuAction(action: SourceJourneyMenuAction): void {
-    if (!this.acceptsAction()) return;
+    if (!this.more || this.pane !== 'catalog' || !this.acceptsAction() || !this.footerEnabled('more')) return;
+    if (action === 'export' && this.snapshot().sources.length === 0) return;
     this.more = false;
     if (action === 'export') {
       this.publishBack();
@@ -1507,21 +1671,22 @@ export struct SourceJourneySurface {
   }
 
   private rowMenuActions(source: BookSource): ReaderMenuActionView[] {
+    const writable = !this.busy && this.snapshot().original?.blocked !== true;
     const actions: ReaderMenuActionView[] = [
-      new ReaderMenuActionView('check', '检测书源', true, readerUiSymbol('check')),
-      new ReaderMenuActionView('edit', '编辑规则', true, readerUiSymbol('edit')),
+      new ReaderMenuActionView('check', '检测书源', !this.busy, readerUiSymbol('check')),
+      new ReaderMenuActionView('edit', '编辑规则', writable, readerUiSymbol('edit')),
     ];
     if (source.loginUrl !== undefined) {
-      actions.push(new ReaderMenuActionView('login', '登录认证', true, readerUiSymbol('lock')));
+      actions.push(new ReaderMenuActionView('login', '登录认证', writable, readerUiSymbol('lock')));
     }
     if (this.pane === 'group-detail') {
-      actions.push(new ReaderMenuActionView('moveGroup', this.group === 'ungrouped' ? '归组' : '移到其他分组', true,
+      actions.push(new ReaderMenuActionView('moveGroup', this.group === 'ungrouped' ? '归组' : '移到其他分组', writable,
         readerUiSymbol('folder')));
       if (this.group !== 'ungrouped') {
-        actions.push(new ReaderMenuActionView('removeGroup', '移出当前分组', true, readerUiSymbol('folder')));
+        actions.push(new ReaderMenuActionView('removeGroup', '移出当前分组', writable, readerUiSymbol('folder')));
       }
     }
-    actions.push(new ReaderMenuActionView('delete', '删除书源', true, readerUiSymbol('trash'),
+    actions.push(new ReaderMenuActionView('delete', '删除书源', writable, readerUiSymbol('trash'),
       '删除书源', '', '', '', 'danger'));
     return actions;
   }
@@ -1530,7 +1695,8 @@ export struct SourceJourneySurface {
     const source = this.rowActionSource;
     this.rowActionSource = undefined;
     this.publishBack();
-    if (source === undefined || !this.acceptsAction()) return;
+    if (source === undefined || !this.acceptsAction() ||
+      !this.rowMenuActions(source).some((action: ReaderMenuActionView): boolean => action.id === id && action.enabled)) return;
     if (id === 'check') this.openCheck([source.sourceId]);
     else if (id === 'edit') this.openEditor(source);
     else if (id === 'login') this.loginSource(source);
@@ -1574,397 +1740,408 @@ export struct SourceJourneySurface {
     }
   }
 
+  // Measure the allocated viewport, never the content that depends on it.
+  private viewportChanged(slot: 'catalog' | 'recovery' | 'group'): (_old: Area, area: Area) => void {
+    const revision = this.metricsRevision, scale = this.fontScale, identity = this.identity;
+    const pane = slot === 'recovery' ? undefined : this.pane;
+    const paneRevision = this.paneRevision;
+    return (_old: Area, area: Area): void => {
+      if (!this.mounted || identity !== this.identity || revision !== this.metricsRevision ||
+        scale !== this.fontScale || (pane !== undefined && (pane !== this.pane || paneRevision !== this.paneRevision))) return;
+      if (slot === 'group') { this.recordGroupTriggerAnchor(area); return; }
+      const height = readerPageAreaLength(area.height);
+      if (!Number.isFinite(height)) return;
+      if (slot === 'catalog') {
+        const next = sourceCatalogLayout(height);
+        if (next.height !== this.catalogLayout.height) this.catalogLayout = next;
+      } else {
+        this.recoveryHeight = Math.max(0, Math.floor(height * 0.48));
+      }
+    };
+  }
+
+  @Builder
+  private catalogViewport() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      Scroll() {
+        this.catalog();
+      }.width('100%').height('100%').align(Alignment.TopStart).scrollBar(BarState.Auto)
+        .visibility(this.groupPanel ? Visibility.Hidden : Visibility.Visible)
+        .hitTestBehavior(this.groupPanel ? HitTestMode.None : HitTestMode.Default)
+        .accessibilityLevel(this.groupPanel ? 'no-hide-descendants' : 'auto');
+      if (this.groupPanel) this.groupSelector();
+    }.width('100%').layoutWeight(1).onAreaChange(this.viewportChanged('catalog'));
+  }
+
   @Builder
   private catalog() {
-    Column({ space: 10 }) {
-      Column({ space: 8 }) {
-        Row({ space: 8 }) {
-          ReaderSymbolIcon({
-            symbol: readerUiSymbol('search'), iconSize: 16,
-            iconColor: readerAppColor('TOK_MUTED', this.scheme),
-          });
-          TextInput({ text: this.query, placeholder: '搜索书源名称、域名' }).id('reader-source-search')
-            .layoutWeight(1).height(38).padding({ left: 0, right: 0 })
-            .fontSize(13.5)
-            .fontColor(readerAppColor('TOK_INK', this.scheme))
-            .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
-            .backgroundColor(Color.Transparent)
-            .onChange((value: string): void => {
-              this.query = value;
-              this.projectRows();
-              this.resetCatalogScroll();
+    Column({ space: this.catalogLayout.gap }) {
+      Scroll() {
+        Column({ space: 8 }) {
+          Row({ space: 8 }) {
+            ReaderSymbolIcon({
+              symbol: readerUiSymbol('search'), iconSize: 16,
+              iconColor: readerAppColor('TOK_MUTED', this.scheme),
             });
-          if (this.query.length > 0) {
-            Button({ type: ButtonType.Normal, stateEffect: false }) {
-              ReaderSymbolIcon({
-                symbol: readerUiSymbol('closeCircle'), iconSize: 14,
-                iconColor: readerAppColor('TOK_MUTED', this.scheme),
-              });
-            }.width(30).height(30).padding(0)
-              .responseRegion(readerUnionTouchRegion(30, 30))
-              .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 15, 15,
-                this.inputEnabled, this.press?.key === 'clear', false))
-              .scale(readerPressScale(this.press?.key === 'clear', this.reduceMotion))
-              .opacity(readerPressOpacity(this.press?.key === 'clear', this.reduceMotion))
-              .animation(readerPressAnimation(this.reduceMotion))
-              .onTouch((event: TouchEvent): void => {
-                this.press = readerPressTarget(event, this.press, 'clear', this.current() && !this.paneMoving);
-              })
-              .accessibilityText('清除搜索')
-              .onClick((): void => {
-                if (!this.current() || this.paneMoving) return;
-                this.query = ''; this.projectRows(); this.resetCatalogScroll();
-              });
-          }
-        }.width('100%').height(40).padding({ left: 12, right: 8 }).borderRadius(20)
-          .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
-          .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
-          .alignItems(VerticalAlign.Center);
-        Row({ space: 6 }) {
-          ForEach([0, 1, 2, 3], (statusIdx: number): void => {
-            Button({ type: ButtonType.Capsule, stateEffect: false }) {
-              Text(this.statusChipLabel(statusIdx))
-                .fontSize(12).lineHeight('16fp').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-                .fontWeight(this.statusIndex === statusIdx ? FontWeight.Medium : FontWeight.Normal)
-                .fontColor(readerAppColor(this.statusIndex === statusIdx ? 'TOK_ON_PRIMARY' : 'TOK_INK', this.scheme));
-            }
-              .id(this.statusChipId(statusIdx))
-              .height(28).constraintSize({ minWidth: 44 }).padding({ left: 12, right: 12 })
-              .responseRegion(readerUnionTouchRegion('100%', 28))
-              .border({ width: this.statusIndex === statusIdx ? 0 : TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
-              .attributeModifier(new ReaderPressFeedback(readerAppColor(this.statusIndex === statusIdx ?
-                'TOK_PRIMARY_DARK' : 'TOK_SURFACE_FIELD', this.scheme), this.scheme, 'native', undefined,
-                !this.busy, this.press?.key === this.statusChipId(statusIdx), false))
-              .scale(readerPressScale(this.press?.key === this.statusChipId(statusIdx), this.reduceMotion))
-              .opacity(readerPressOpacity(this.press?.key === this.statusChipId(statusIdx), this.reduceMotion))
-              .animation(readerPressAnimation(this.reduceMotion))
-              .onTouch((event: TouchEvent): void => {
-                this.press = readerPressTarget(event, this.press, this.statusChipId(statusIdx), this.acceptsAction());
-              })
-              .accessibilitySelected(this.statusIndex === statusIdx)
-              .onClick((): void => {
-                if (!this.acceptsAction()) return;
-                this.statusIndex = statusIdx;
+            TextInput({ text: this.query, placeholder: '搜索书源名称、域名' }).id('reader-source-search')
+              .layoutWeight(1).height(readerScaledControlHeight(44, 20, this.fontScale)).padding({ left: 0, right: 0 })
+              .fontSize(13.5)
+              .fontColor(readerAppColor('TOK_INK', this.scheme))
+              .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
+              .backgroundColor(Color.Transparent)
+              .onChange((value: string): void => {
+                this.query = value;
                 this.projectRows();
                 this.resetCatalogScroll();
               });
-          }, (statusIdx: number): string => this.statusChipId(statusIdx));
-        }.width('100%').height(44).alignItems(VerticalAlign.Center);
-        Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
-          ReaderInlineSelect({
-            value: ['全部类型', '小说', '漫画'][this.typeIndex] ?? '全部类型',
-            options: ['全部类型', '小说', '漫画'],
-            selectedIndex: this.typeIndex,
-            onSelect: (index: number): void => { this.typeIndex = index; this.projectRows(); this.resetCatalogScroll(); } });
-          if (this.pane !== 'group-detail') {
-            SourceActionButton({
-              label: this.group === '' ? '分组' : this.group === 'ungrouped' ? '未分组' :
-                (this.snapshot().catalog?.groups.find((r): boolean => r.groupId === this.group)?.name ?? '分组'),
-              focusId: 'reader-source-group-trigger',
-              scheme: this.scheme,
-              busy: this.busy,
-              primary: this.group.length > 0,
-              acceptsAction: (): boolean => this.acceptsAction(),
-              onAction: (): void => { this.more = false; this.groupPanel = !this.groupPanel; this.publishBack(); },
-            }).onAreaChange((_old: Area, current: Area): void => { this.recordGroupTriggerAnchor(current); });
-          } else if (this.group !== 'ungrouped') {
-            SourceActionButton({
-              label: this.addingGroupMembers ? '取消添加' : '添加',
-              focusId: 'reader-source-v9-group-add',
-              scheme: this.scheme,
-              busy: this.busy,
-              primary: this.addingGroupMembers,
-              acceptsAction: (): boolean => this.acceptsAction(),
-              onAction: (): void => this.editGroupMembers(!this.addingGroupMembers),
-            });
-          }
-          if (this.pane !== 'group-detail' && this.group.length > 0) {
-            SourceActionButton({
-              label: '清除分组筛选',
-              scheme: this.scheme,
-              busy: this.busy,
-              variant: 'subtle',
-              acceptsAction: (): boolean => this.acceptsAction(),
-              onAction: (): void => { this.group = ''; this.projectRows(); this.resetCatalogScroll(); },
-            });
-          }
-          Text(`共 ${this.visibleCount} 项`).fontSize(12).lineHeight('16fp').fontFeature('"tnum" 1')
-            .fontColor(readerAppColor('TOK_MUTED', this.scheme));
-        }.width('100%');
-      }.id('reader-source-filter-block').width('100%');
-      if (this.groupPanel) this.groupSelector();
-      if (this.visibleCount > 0) {
-        List({ space: 8, scroller: this.listScroller }) {
-          LazyForEach(this.rows, (source: BookSource): void => {
+            if (this.query.length > 0) {
+              Button({ type: ButtonType.Normal, stateEffect: false }) {
+                ReaderSymbolIcon({
+                  symbol: readerUiSymbol('closeCircle'), iconSize: 14,
+                  iconColor: readerAppColor('TOK_MUTED', this.scheme),
+                });
+              }.width(30).height(30).padding(0)
+                .responseRegion(readerUnionTouchRegion(30, 30))
+                .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 15, 15,
+                  this.inputEnabled, this.press?.key === 'clear', false))
+                .scale(readerPressScale(this.press?.key === 'clear', this.reduceMotion))
+                .opacity(readerPressOpacity(this.press?.key === 'clear', this.reduceMotion))
+                .animation(readerPressAnimation(this.reduceMotion))
+                .onTouch((event: TouchEvent): void => {
+                  this.press = readerPressTarget(event, this.press, 'clear', this.current() && !this.paneMoving);
+                })
+                .accessibilityText('清除搜索')
+                .onClick((): void => {
+                  if (!this.current() || this.paneMoving) return;
+                  this.query = ''; this.projectRows(); this.resetCatalogScroll();
+                });
+            }
+          }.width('100%').constraintSize({ minHeight: readerScaledControlHeight(44, 20, this.fontScale) }).padding({ left: 12, right: 8 }).borderRadius(20)
+            .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
+            .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
+            .alignItems(VerticalAlign.Center);
+          Scroll() {
+            Row({ space: 6 }) {
+              ForEach([0, 1, 2, 3], (statusIdx: number): void => {
+                Button({ type: ButtonType.Capsule, stateEffect: false }) {
+                  Text(this.statusChipLabel(statusIdx))
+                    .fontSize(12).lineHeight('16fp').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .fontWeight(this.statusIndex === statusIdx ? FontWeight.Medium : FontWeight.Normal)
+                    .fontColor(readerAppColor(this.statusIndex === statusIdx ? 'TOK_ON_PRIMARY' : 'TOK_INK', this.scheme));
+                }
+                  .id(this.statusChipId(statusIdx))
+                  .height(readerScaledControlHeight(28, 16, this.fontScale)).padding({ left: 12, right: 12 })
+                  .constraintSize({ minWidth: 44 })
+                  .responseRegion(readerUnionTouchRegion('100%', readerScaledControlHeight(28, 16, this.fontScale)))
+                  .border({ width: this.statusIndex === statusIdx ? 0 : TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
+                  .attributeModifier(new ReaderPressFeedback(readerAppColor(this.statusIndex === statusIdx ?
+                    'TOK_PRIMARY_DARK' : 'TOK_SURFACE_FIELD', this.scheme), this.scheme, 'native', undefined,
+                    !this.busy, this.press?.key === this.statusChipId(statusIdx), false))
+                  .scale(readerPressScale(this.press?.key === this.statusChipId(statusIdx), this.reduceMotion))
+                  .opacity(readerPressOpacity(this.press?.key === this.statusChipId(statusIdx), this.reduceMotion))
+                  .animation(readerPressAnimation(this.reduceMotion))
+                  .onTouch((event: TouchEvent): void => {
+                    this.press = readerPressTarget(event, this.press, this.statusChipId(statusIdx), this.acceptsAction());
+                  })
+                  .accessibilitySelected(this.statusIndex === statusIdx)
+                  .onClick((): void => {
+                    if (!this.acceptsAction()) return;
+                    this.statusIndex = statusIdx;
+                    this.projectRows();
+                    this.resetCatalogScroll();
+                  });
+              }, (statusIdx: number): string => this.statusChipId(statusIdx));
+            }.padding({ top: 8, bottom: 8 });
+          }.width('100%').align(Alignment.Start).scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Auto);
+          Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
+            ReaderInlineSelect({
+              value: ['全部类型', '小说', '漫画'][this.typeIndex] ?? '全部类型',
+              options: ['全部类型', '小说', '漫画'],
+              selectedIndex: this.typeIndex,
+              onSelect: (index: number): void => { this.typeIndex = index; this.projectRows(); this.resetCatalogScroll(); } });
+            if (this.pane !== 'group-detail') {
+              SourceActionButton({
+                label: this.group === '' ? '分组' : this.group === 'ungrouped' ? '未分组' :
+                  (this.snapshot().catalog?.groups.find((r): boolean => r.groupId === this.group)?.name ?? '分组'),
+                focusId: 'reader-source-group-trigger',
+                scheme: this.scheme,
+                busy: this.busy,
+                primary: this.group.length > 0,
+                acceptsAction: (): boolean => this.acceptsAction(),
+                onAction: (): void => { this.more = false; this.groupPanel = !this.groupPanel; this.publishBack(); },
+              }).onAreaChange(this.viewportChanged('group'));
+            } else if (this.group !== 'ungrouped') {
+              SourceActionButton({
+                label: this.addingGroupMembers ? '取消添加' : '添加',
+                focusId: 'reader-source-v9-group-add',
+                scheme: this.scheme,
+                busy: this.busy,
+                primary: this.addingGroupMembers,
+                actionEnabled: this.addingGroupMembers || this.snapshot().original?.blocked !== true,
+                acceptsAction: (): boolean => this.acceptsAction(),
+                onAction: (): void => this.editGroupMembers(!this.addingGroupMembers),
+              });
+            }
+            if (this.pane !== 'group-detail' && this.group.length > 0) {
+              SourceActionButton({
+                label: '清除分组筛选',
+                scheme: this.scheme,
+                busy: this.busy,
+                variant: 'subtle',
+                acceptsAction: (): boolean => this.acceptsAction(),
+                onAction: (): void => { this.group = ''; this.projectRows(); this.resetCatalogScroll(); },
+              });
+            }
+            Text(`共 ${this.visibleCount} 项`).fontSize(12).lineHeight('16fp').fontFeature('"tnum" 1')
+              .fontColor(readerAppColor('TOK_MUTED', this.scheme));
+          }.id('reader-source-filter-options').width('100%');
+        }.id('reader-source-filter-block').width('100%');
+      }.width('100%').constraintSize({ maxHeight: this.catalogLayout.filterLimit }).scrollBar(BarState.Auto)
+        .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST });
+      List({ space: 8, scroller: this.listScroller }) {
+        if (this.visibleCount > 0) {
+          LazyForEach(this.rows, (row: SourceCatalogRowData): void => {
             ListItem() {
               SourceCatalogRow({
                 scheme: this.scheme,
-                source,
-                batch: this.batch,
-                selected: this.selection.includes(source.sourceId),
-                busy: this.busy,
-                blocked: this.snapshot().original?.blocked === true,
+                source: row.source,
+                batch: row.batch,
+                selected: row.selected,
+                busy: row.busy,
+                blocked: row.blocked,
                 reduceMotion: this.reduceMotion,
                 focusPrefix: this.focus,
                 pressEnabled: this.current() && !this.busy,
                 scrollCancelSeq: this.scrollCancelSeq,
-                acceptsAction: (): boolean => this.acceptsAction(),
-                onToggleSelected: (): void => this.toggleSelected(source.sourceId),
-                onOpenCheck: (): void => this.openCheck([source.sourceId]),
+                acceptsAction: (): boolean => !this.groupPanel && this.acceptsAction(),
+                onToggleSelected: (): void => this.toggleSelected(row.source.sourceId),
+                onOpenCheck: (): void => this.openCheck([row.source.sourceId]),
                 onSetEnabled: (value: boolean): void => {
-                  void this.run((host): Promise<void> => host.setEnabled(this.identity, [source.sourceId], value));
+                  void this.run((host): Promise<void> => host.setEnabled(this.identity, [row.source.sourceId], value));
                 },
                 onOpenActions: (): void => {
-                  this.rowActionSource = source;
+                  this.rowActionSource = row.source;
                   this.publishBack();
                 },
               });
             }
-          }, (source: BookSource): string => JSON.stringify([
-            source.sourceId,
-            source.name,
-            source.category,
-            source.enabled,
-            source.group ?? '',
-            source.lastCheckSummary ?? '',
-            source.baseUrl,
-            source.loginUrl ?? '',
-            source.checkState ?? '',
-            this.pane,
-            this.batch,
-            this.group,
-            this.busy,
-            this.scheme,
-            this.focus,
-            this.snapshot().original?.blocked === true,
-          ]));
-        }.id('reader-source-content').layoutWeight(1).width('100%')
-          .onScrollStart((): void => { this.scrollCancelSeq += 1; })
-          .onDidScroll((): void => this.updateTopFade(this.listScroller));
-      } else {
-        Column() {
-          ReaderPageState({ variant: 'inline', loading: this.snapshot().statusKind === 'loading',
-            title: this.snapshot().statusKind === 'error' ? '书源读取失败' : '没有符合条件的书源',
-            actionLabel: this.snapshot().statusKind === 'error' ? '重新读取' : '',
-            onAction: (): void => { void this.host()?.reload(this.identity); } });
-        }.id('reader-source-content').layoutWeight(1).width('100%');
-      }
+          }, (row: SourceCatalogRowData): string => this.rows.renderKey(row));
+        } else {
+          ListItem() {
+            ReaderPageState({ variant: 'inline', loading: this.snapshot().statusKind === 'loading',
+              title: this.snapshot().statusKind === 'error' ? '书源读取失败' : '没有符合条件的书源',
+              actionLabel: this.snapshot().statusKind === 'error' ? '重新读取' : '',
+              onAction: (): void => { void this.host()?.reload(this.identity); } });
+          }
+        }
+      }.id('reader-source-content').layoutWeight(1).width('100%')
+        .nestedScroll({ scrollForward: NestedScrollMode.PARENT_FIRST, scrollBackward: NestedScrollMode.PARENT_FIRST })
+        .onScrollStart((): void => { this.scrollCancelSeq += 1; })
+        .onDidScroll((): void => this.updateTopFade(this.listScroller));
       ReaderBottomActionDock({
         scheme: this.scheme,
         mode: 'floatingActionBar',
-        paddingTop: 10,
-        paddingBottom: 6,
+        paddingTop: 0,
+        paddingBottom: 0,
         paddingLeft: 12,
         paddingRight: 12,
         dockElevated: true,
         content: (): void => { this.catalogFooterContent(); },
       });
-    }.width('100%').layoutWeight(1);
+    }.width('100%').height(this.catalogLayout.height);
+  }
+
+  private footerEnabled(action: SourceFooterAction): boolean {
+    const snapshot = this.snapshot();
+    const state: SourceFooterState = {
+      batch: this.batch, detail: this.pane === 'group-detail', adding: this.addingGroupMembers,
+      ungrouped: this.group === 'ungrouped', busy: this.busy || snapshot.statusKind === 'loading',
+      blocked: snapshot.original?.blocked === true, catalogReady: snapshot.catalog !== undefined,
+      visible: this.visibleCount, selected: this.selection.length, canEnable: this.canEnable, canDisable: this.canDisable,
+    };
+    return sourceFooterEnabled(state, action);
+  }
+
+  private performFooterAction(action: SourceFooterAction): void {
+    if (!this.acceptsAction() || this.headerObscured() || this.rowActionSource !== undefined ||
+      this.more || this.groupPanel || (this.pane !== 'catalog' && this.pane !== 'group-detail') ||
+      !this.footerEnabled(action)) return;
+    switch (action) {
+      case 'batch':
+        this.batch = true;
+        this.selection = [];
+        this.projectRows();
+        this.publishBack();
+        break;
+      case 'import':
+      case 'create':
+        this.creating = action === 'create';
+        this.open('import');
+        break;
+      case 'more': this.toggleHeaderMenu(); break;
+      case 'cancel': this.editGroupMembers(false); break;
+      case 'all':
+      case 'invert': this.selection = sourceVisibleSelection(this.projection.rows, action === 'invert'); break;
+      case 'enable':
+      case 'disable': {
+        const enable = action === 'enable';
+        const ids = (enable ? this.projection.enable : this.projection.disable).slice();
+        void this.run((host): Promise<void> => host.setEnabled(this.identity, ids, enable));
+        break;
+      }
+      case 'group': this.moveGroupMembers(this.ids()); break;
+      case 'check': this.openCheck(this.ids()); break;
+      case 'export': void this.run((host): Promise<void> => host.exportSources(this.identity, this.ids())); break;
+      case 'delete': this.deleteSources(this.ids()); break;
+      case 'add': this.groupMutation('assign', this.group); break;
+      case 'remove': this.groupMutation('assign', ''); break;
+    }
+  }
+
+  @Builder
+  private footerButton(action: SourceFooterAction, label: string, variant: ReaderButtonVariant, id: string) {
+    SourceActionButton({
+      label: action === 'batch' && this.pane === 'group-detail' && this.group === 'ungrouped' ? '批量归组' : label,
+      focusId: action === 'batch' && this.pane === 'group-detail' && this.group === 'ungrouped' ?
+        'reader-source-v9-group-batch-ungrouped' : action === 'batch' || action === 'import' ? `${this.focus}:${id}` : id,
+      variant, scheme: this.scheme, busy: this.busy, visualSize: 'small', controlHeight: this.batch ? 44 : 40,
+      primary: variant === 'primary', actionEnabled: this.footerEnabled(action),
+      acceptsAction: (): boolean => this.acceptsAction(),
+      onAction: (): void => this.performFooterAction(action),
+    });
   }
 
   @Builder
   private catalogFooterContent() {
-    Column({ space: 8 }) {
-      if (this.batch) {
-        Row({ space: 8 }) {
-          Text(`已选 ${this.selection.length} / ${this.visibleCount}`)
-            .fontSize(13).lineHeight('18fp').fontWeight(FontWeight.Medium).fontFeature('"tnum" 1')
-            .fontColor(readerAppColor('TOK_INK', this.scheme)).layoutWeight(1);
-          SourceActionButton({
-            label: `全选 ${this.visibleCount}`,
-            scheme: this.scheme,
-            busy: this.busy,
-            visualSize: 'small',
-            controlHeight: 32,
-            acceptsAction: (): boolean => this.acceptsAction(),
-            onAction: (): void => {
-              const ids: string[] = [];
-              for (let index = 0; index < this.rows.totalCount(); index++) ids.push(this.rows.getData(index).sourceId);
-              this.selection = ids;
-            },
-          });
-          SourceActionButton({
-            label: '取消',
-            scheme: this.scheme,
-            busy: this.busy,
-            variant: 'subtle',
-            visualSize: 'small',
-            controlHeight: 32,
-            acceptsAction: (): boolean => this.acceptsAction(),
-            onAction: (): void => { this.batch = false; this.selection = []; this.projectRows(); this.publishBack(); },
-          });
-        }.width('100%').alignItems(VerticalAlign.Center);
-        Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
-          if (this.addingGroupMembers) {
-            SourceActionButton({
-              label: '添加所选',
-              scheme: this.scheme,
-              busy: this.busy,
-              primary: true,
-              actionEnabled: this.selection.length > 0,
-              acceptsAction: (): boolean => this.acceptsAction(),
-              onAction: (): void => this.groupMutation('assign', this.group),
-            });
-          } else if (this.pane === 'group-detail') {
-            SourceActionButton({
-              label: '归组所选',
-              scheme: this.scheme,
-              busy: this.busy,
-              primary: true,
-              actionEnabled: this.selection.length > 0,
-              acceptsAction: (): boolean => this.acceptsAction(),
-              onAction: (): void => this.moveGroupMembers(this.ids()),
-            });
-            if (this.group !== 'ungrouped') {
-              SourceActionButton({
-                label: '移出所选',
-                scheme: this.scheme,
-                busy: this.busy,
-                actionEnabled: this.selection.length > 0,
-                acceptsAction: (): boolean => this.acceptsAction(),
-                onAction: (): void => this.groupMutation('assign', ''),
-              });
-            }
+    Column() {
+      Scroll() {
+        Column({ space: 6 }) {
+          if (this.batch) {
+            Row({ space: 8 }) {
+              Scroll() {
+                Row({ space: 8 }) {
+                  Text(`已选 ${this.selection.length} / ${this.visibleCount}`)
+                    .fontSize(13).lineHeight('18fp').fontWeight(FontWeight.Medium).fontFeature('"tnum" 1')
+                    .fontColor(readerAppColor('TOK_INK', this.scheme));
+                  this.footerButton('all', '全选', 'tonal', 'reader-source-batch-all');
+                  this.footerButton('invert', '反选', 'tonal', 'reader-source-batch-invert');
+                }
+              }.scrollable(ScrollDirection.Horizontal).layoutWeight(1).align(Alignment.Start).scrollBar(BarState.Auto);
+              this.footerButton('cancel', '取消', 'subtle', 'reader-source-batch-cancel');
+            }.width('100%').alignItems(VerticalAlign.Center);
+            Row({ space: 8 }) {
+              Scroll() {
+                Row({ space: 8 }) {
+                  if (this.addingGroupMembers) {
+                    this.footerButton('add', '添加所选', 'primary', 'reader-source-group-add-selected');
+                  } else if (this.pane === 'group-detail') {
+                    this.footerButton('group', '归组所选', 'primary', 'reader-source-group-assign');
+                    if (this.group !== 'ungrouped') {
+                      this.footerButton('remove', '移出所选', 'tonal', 'reader-source-group-remove');
+                    }
+                  } else {
+                    this.footerButton('enable', '启用', 'tonal', 'reader-source-batch-enable');
+                    this.footerButton('disable', '禁用', 'tonal', 'reader-source-batch-disable');
+                    this.footerButton('group', '分组', 'tonal', 'reader-source-batch-group');
+                    this.footerButton('check', '检查', 'tonal', 'reader-source-batch-check');
+                    this.footerButton('export', '导出', 'tonal', 'reader-source-batch-export');
+                  }
+                }
+              }.scrollable(ScrollDirection.Horizontal).layoutWeight(1).align(Alignment.Start).scrollBar(BarState.Auto);
+              if (this.pane === 'catalog') {
+                this.footerButton('delete', '删除', 'danger', 'reader-source-batch-delete');
+              }
+            }.width('100%').alignItems(VerticalAlign.Center);
           } else {
-            SourceActionButton({
-              label: '启用',
-              scheme: this.scheme,
-              busy: this.busy,
-              visualSize: 'small',
-              controlHeight: 34,
-              actionEnabled: this.selection.length > 0,
-              acceptsAction: (): boolean => this.acceptsAction(),
-              onAction: (): void => { void this.run((host): Promise<void> => host.setEnabled(this.identity, this.ids(), true)); },
-            });
-            SourceActionButton({
-              label: '停用',
-              scheme: this.scheme,
-              busy: this.busy,
-              visualSize: 'small',
-              controlHeight: 34,
-              variant: 'subtle',
-              actionEnabled: this.selection.length > 0,
-              acceptsAction: (): boolean => this.acceptsAction(),
-              onAction: (): void => { void this.run((host): Promise<void> => host.setEnabled(this.identity, this.ids(), false)); },
-            });
-            SourceActionButton({
-              label: '检测',
-              scheme: this.scheme,
-              busy: this.busy,
-              visualSize: 'small',
-              controlHeight: 34,
-              actionEnabled: this.selection.length > 0,
-              acceptsAction: (): boolean => this.acceptsAction(),
-              onAction: (): void => this.openCheck(this.ids()),
-            });
-            SourceActionButton({
-              label: '导出',
-              scheme: this.scheme,
-              busy: this.busy,
-              visualSize: 'small',
-              controlHeight: 34,
-              variant: 'subtle',
-              actionEnabled: this.selection.length > 0,
-              acceptsAction: (): boolean => this.acceptsAction(),
-              onAction: (): void => { void this.run((host): Promise<void> => host.exportSources(this.identity, this.ids())); },
-            });
-            SourceActionButton({
-              label: '删除',
-              focusId: 'reader-source-batch-delete',
-              scheme: this.scheme,
-              busy: this.busy,
-              visualSize: 'small',
-              controlHeight: 34,
-              variant: 'danger',
-              actionEnabled: this.selection.length > 0,
-              acceptsAction: (): boolean => this.acceptsAction(),
-              onAction: (): void => this.deleteSources(this.ids()),
-            });
+            Scroll() {
+              Row({ space: 8 }) {
+                this.footerButton('batch', '批量管理', 'tonal', 'tools:footer');
+                this.footerButton('import', '导入', 'primary', 'import:footer');
+                this.footerButton('create', '新建', 'tonal', 'reader-source-create');
+                if (this.pane === 'catalog') {
+                  this.footerButton('more', '更多', 'tonal', 'reader-source-more');
+                }
+              }
+            }.width('100%').padding({ top: 2, bottom: 2 }).scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Auto);
           }
-        }.width('100%');
-      } else {
-        Row({ space: 10 }) {
-          if (!this.addingGroupMembers) {
-            SourceActionButton({
-              label: this.pane === 'group-detail' && this.group === 'ungrouped' ? '批量归组' : '批量管理',
-              focusId: this.pane === 'group-detail' && this.group === 'ungrouped' ? 'reader-source-v9-group-batch-ungrouped' : `${this.focus}:tools:footer`,
-              scheme: this.scheme,
-              busy: this.busy,
-              layout: 'equal',
-              controlHeight: 40,
-              acceptsAction: (): boolean => this.acceptsAction(),
-              onAction: (): void => { this.batch = true; this.selection = []; this.projectRows(); this.publishBack(); },
-            });
-          }
-          SourceActionButton({
-            label: '导入书源',
-            focusId: `${this.focus}:import:footer`,
-            scheme: this.scheme,
-            busy: this.busy,
-            primary: true,
-            layout: 'equal',
-            controlHeight: 40,
-            acceptsAction: (): boolean => this.acceptsAction(),
-            onAction: (): void => this.open('import'),
-          });
-        }.width('100%');
-      }
+        }.width('100%').padding({ top: 10, bottom: 6 });
+      }.width('100%').constraintSize({ maxHeight: this.catalogLayout.footerLimit })
+        .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST })
+        .scrollBar(BarState.Auto);
     }.id('reader-source-footer').width('100%');
+  }
+
+  private chooseGroup(group: string): void {
+    if (!this.groupPanel || !this.acceptsAction() || !sourceGroupAvailable(this.snapshot().catalog, group)) return;
+    this.groupPanel = false;
+    if (this.group !== group) {
+      this.group = group;
+      this.projectRows();
+      this.resetCatalogScroll();
+    }
+    this.publishBack();
   }
 
   @Builder
   private groupSelector() {
-    Column({ space: 6 }) {
-      Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(6) } }) {
-        SourceActionButton({
-          label: '管理分组',
-          focusId: 'reader-source-v9-manage-groups',
-          scheme: this.scheme,
-          busy: this.busy,
-          acceptsAction: (): boolean => this.acceptsAction(),
-          onAction: (): void => { this.groupPanel = false; this.open('groups'); },
-        });
-        SourceActionButton({
-          label: '关闭',
-          focusId: 'reader-source-group-close',
-          scheme: this.scheme,
-          busy: this.busy,
-          acceptsAction: (): boolean => this.acceptsAction(),
-          onAction: (): void => { this.groupPanel = false; this.publishBack(); },
-        });
-      }.width('100%');
-      TextInput({ text: this.groupQuery, placeholder: '搜索分组' }).id('reader-source-group-search')
-        .fontColor(readerAppColor('TOK_INK', this.scheme))
-        .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
-        .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
-        .onChange((value: string): void => { this.groupQuery = value; });
-      Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(6) } }) {
-        SourceActionButton({
-          label: '全部分组',
-          scheme: this.scheme,
-          busy: this.busy,
-          acceptsAction: (): boolean => this.acceptsAction(),
-          onAction: (): void => { this.group = ''; this.groupPanel = false; this.projectRows(); this.resetCatalogScroll(); this.publishBack(); },
-        });
-        SourceActionButton({
-          label: '未分组',
-          scheme: this.scheme,
-          busy: this.busy,
-          acceptsAction: (): boolean => this.acceptsAction(),
-          onAction: (): void => { this.group = 'ungrouped'; this.groupPanel = false; this.projectRows(); this.resetCatalogScroll(); this.publishBack(); },
-        });
-        ForEach(this.snapshot().catalog?.groups.filter((row: SourceGroupRecord): boolean => row.name.toLowerCase().includes(this.groupQuery.toLowerCase())) ?? [],
-          (row: SourceGroupRecord): void => {
+    List({ space: 6 }) {
+      ListItem() {
+        Column({ space: 10 }) {
+          Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(6) } }) {
             SourceActionButton({
-              label: row.name,
+              label: '管理分组',
+              focusId: 'reader-source-v9-manage-groups',
               scheme: this.scheme,
               busy: this.busy,
               acceptsAction: (): boolean => this.acceptsAction(),
-              onAction: (): void => { this.group = row.groupId; this.groupPanel = false; this.projectRows(); this.resetCatalogScroll(); this.publishBack(); },
+              onAction: (): void => { this.groupPanel = false; this.open('groups'); },
             });
-          }, (row: SourceGroupRecord): string => `${row.groupId}:${row.name}:${this.group === row.groupId}:${this.busy}:${this.scheme}`);
-      }.width('100%');
-    }.id('reader-source-group-panel').width('100%').padding(10).borderRadius(12)
+            SourceActionButton({
+              label: '关闭',
+              focusId: 'reader-source-group-close',
+              scheme: this.scheme,
+              busy: this.busy,
+              acceptsAction: (): boolean => this.acceptsAction(),
+              onAction: (): void => { this.groupPanel = false; this.publishBack(); },
+            });
+          }.width('100%');
+          TextInput({ text: this.groupQuery, placeholder: '搜索分组' }).id('reader-source-group-search')
+            .height(readerScaledControlHeight(44, 22, this.fontScale))
+            .fontColor(readerAppColor('TOK_INK', this.scheme))
+            .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
+            .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
+            .onChange((value: string): void => { this.groupQuery = value; });
+          Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(6) } }) {
+            SourceActionButton({
+              label: '全部分组',
+              scheme: this.scheme,
+              busy: this.busy,
+              acceptsAction: (): boolean => this.acceptsAction(),
+              onAction: (): void => this.chooseGroup(''),
+            });
+            SourceActionButton({
+              label: '未分组',
+              actionEnabled: this.snapshot().catalog !== undefined,
+              scheme: this.scheme,
+              busy: this.busy,
+              acceptsAction: (): boolean => this.acceptsAction(),
+              onAction: (): void => this.chooseGroup('ungrouped'),
+            });
+          }.width('100%');
+        }.width('100%').alignItems(HorizontalAlign.Start);
+      }
+      LazyForEach(this.filterGroups, (row: SourceGroupRecord): void => {
+        ListItem() {
+          SourceActionButton({
+            label: row.name, layout: 'full',
+            scheme: this.scheme,
+            busy: this.busy,
+            acceptsAction: (): boolean => this.acceptsAction(),
+            onAction: (): void => this.chooseGroup(row.groupId),
+          });
+        }
+      }, (row: SourceGroupRecord): string => this.filterGroups.renderKey(row));
+    }.id('reader-source-group-panel').width('100%').height('100%').padding(10).borderRadius(12)
       .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
       .customProperty(READER_LAYOUT_SURFACE_HINT, this.groupPanelLayoutHint())
       .transition(sourceDropdownTransition(this.reduceMotion));
@@ -1972,72 +2149,79 @@ export struct SourceJourneySurface {
 
   @Builder
   private details() {
-    Scroll(this.detailScroller) {
-      Column({ space: 10 }) {
-        if (this.pane === 'groups') {
-          SourceGroupsPane({
-            scheme: this.scheme,
-            busy: this.busy,
-            catalog: this.snapshot().catalog,
-            totalSourceCount: this.snapshot().sources.length,
-            selectionCount: this.selection.length,
-            acceptsAction: (): boolean => this.acceptsAction(),
-            onRegisterBack: (handler: (() => boolean) | undefined): void => { this.groupsBackHandler = handler; },
-            onMutateGroup: (action: SourceGroupAction, groupId?: string, nameDraft?: string): void =>
-              this.groupMutation(action, groupId, nameDraft),
-            onOpenGroupDetail: (groupId: string): void => {
-              this.group = groupId;
-              this.projectRows();
-              this.open('group-detail');
-            },
-          });
-        } else if (this.pane === 'import') {
-          SourceImportPane({
-            reduceMotion: this.reduceMotion, scrollCancelSeq: this.scrollCancelSeq,
-            scheme: this.scheme,
-            busy: this.busy,
-            catalog: this.snapshot().catalog,
-            identity: this.identity,
-            focusPrefix: this.focus,
-            host: (): SourceOrchestrator | undefined => this.host(),
-            isCurrent: (): boolean => this.current(),
-            acceptsAction: (): boolean => this.acceptsAction(),
-            runTask: (action: (host: SourceOrchestrator) => Promise<void>): Promise<void> => this.run(action),
-            captureImportSearchAction: this.captureImportSearchAction,
-            offerSearchAction: (action: (() => void) | undefined): void => this.presentation.offerSearchAction(this.identity, action),
-            onError: (message: string): void => { this.error = message; },
-            onReturnToCatalog: (): void => this.open('catalog'),
-          });
-        } else if (this.pane === 'subscriptions') {
-          SourceSubscriptionsPane({
-            scheme: this.scheme,
-            busy: this.busy,
-            blocked: this.snapshot().original?.blocked === true,
-            subscriptions: this.snapshot().subscriptions,
-            identity: this.identity,
-            focusPrefix: this.focus,
-            host: (): SourceOrchestrator | undefined => this.host(),
-            acceptsAction: (): boolean => this.acceptsAction(),
-            runTask: (action: (host: SourceOrchestrator) => Promise<void>): Promise<void> => this.run(action),
-            onCheckSubscriptions: (rows: ManagedRuleSubscription[]): void => this.checkSubscriptions(rows),
-          });
-        } else if (this.pane === 'review' && this.reviews.length > 0) {
-          SourceSubscriptionReviewPane({
-            reduceMotion: this.reduceMotion, scrollCancelSeq: this.scrollCancelSeq,
-            scheme: this.scheme,
-            busy: this.busy,
-            identity: this.identity,
-            reviews: this.reviews,
-            host: (): SourceOrchestrator | undefined => this.host(),
-            isCurrent: (): boolean => this.current(),
-            acceptsAction: (): boolean => this.acceptsAction(),
-            runTask: (action: (host: SourceOrchestrator) => Promise<void>): Promise<void> => this.run(action),
-            onUpdateReviews: (next: SourceSubscriptionReview[]): void => {
-              if (next.length === 0) this.transitionTo('subscriptions');
-              else this.reviews = next;
-            },
-          });
-        } else if (this.pane === 'editor' && this.focused !== undefined) {
+    Column() {
+      if (this.pane === 'groups') {
+        SourceGroupsPane({
+          scroller: this.detailScroller, onDetailScroll: (): void => this.updateTopFade(this.detailScroller),
+          scheme: this.scheme,
+          busy: this.busy || this.snapshot().original?.blocked === true,
+          catalog: this.snapshot().catalog,
+          totalSourceCount: this.snapshot().sources.length,
+          selectionCount: this.selection.length,
+          acceptsAction: (): boolean => this.acceptsAction(),
+          onRegisterBack: (handler: (() => boolean) | undefined): void => { this.groupsBackHandler = handler; },
+          onMutateGroup: (action: SourceGroupAction, groupId?: string, nameDraft?: string): void =>
+            this.groupMutation(action, groupId, nameDraft),
+          onOpenGroupDetail: (groupId: string): void => {
+            if (!this.acceptsAction() || !sourceGroupAvailable(this.snapshot().catalog, groupId)) return;
+            if (this.batch) this.editGroupMembers(false);
+            this.group = groupId;
+            this.projectRows();
+            this.open('group-detail');
+          },
+        });
+      } else if (this.pane === 'import') {
+        SourceImportPane({
+          scroller: this.detailScroller, onDetailScroll: (): void => this.updateTopFade(this.detailScroller),
+          creating: this.creating,
+          reduceMotion: this.reduceMotion, scrollCancelSeq: this.scrollCancelSeq,
+          scheme: this.scheme,
+          busy: this.busy || this.snapshot().original?.blocked === true,
+          catalog: this.snapshot().catalog,
+          identity: this.identity,
+          focusPrefix: this.focus,
+          host: (): SourceOrchestrator | undefined => this.host(),
+          isCurrent: (): boolean => this.current(),
+          acceptsAction: (): boolean => this.acceptsAction(),
+          runTask: (action: (host: SourceOrchestrator) => Promise<void>): Promise<void> => this.run(action),
+          captureImportSearchAction: this.captureImportSearchAction,
+          offerSearchAction: (action: (() => void) | undefined): void => this.presentation.offerSearchAction(this.identity, action),
+          onError: (message: string): void => { this.error = message; },
+          onReturnToCatalog: (): void => this.open('catalog'),
+        });
+      } else if (this.pane === 'subscriptions') {
+        SourceSubscriptionsPane({
+          scroller: this.detailScroller, onDetailScroll: (): void => this.updateTopFade(this.detailScroller),
+          scheme: this.scheme,
+          busy: this.busy,
+          blocked: this.snapshot().original?.blocked === true,
+          subscriptions: this.snapshot().subscriptions,
+          identity: this.identity,
+          focusPrefix: this.focus,
+          host: (): SourceOrchestrator | undefined => this.host(),
+          acceptsAction: (): boolean => this.acceptsAction(),
+          runTask: (action: (host: SourceOrchestrator) => Promise<void>): Promise<void> => this.run(action),
+          onCheckSubscriptions: (rows: ManagedRuleSubscription[]): void => this.checkSubscriptions(rows),
+        });
+      } else if (this.pane === 'review' && this.reviews.length > 0) {
+        SourceSubscriptionReviewPane({
+          scroller: this.detailScroller, onDetailScroll: (): void => this.updateTopFade(this.detailScroller),
+          reduceMotion: this.reduceMotion, scrollCancelSeq: this.scrollCancelSeq,
+          scheme: this.scheme,
+          busy: this.busy,
+          identity: this.identity,
+          reviews: this.reviews,
+          host: (): SourceOrchestrator | undefined => this.host(),
+          isCurrent: (): boolean => this.current(),
+          acceptsAction: (): boolean => this.acceptsAction(),
+          runTask: (action: (host: SourceOrchestrator) => Promise<void>): Promise<void> => this.run(action),
+          onUpdateReviews: (next: SourceSubscriptionReview[]): void => {
+            this.reviews = next;
+            if (next.length === 0) this.setPane('subscriptions');
+          },
+        });
+      } else if (this.pane === 'editor' && this.focused !== undefined) {
+        Scroll(this.detailScroller) {
           SourceEditorPane({
             scheme: this.scheme,
             busy: this.busy,
@@ -2052,17 +2236,16 @@ export struct SourceJourneySurface {
               });
             },
           });
-        }
-      }.width('100%').padding({ bottom: 16 });
-    }.id(this.pane === 'groups' ? 'reader-source-v9-groups' : this.pane === 'import' ? 'reader-source-v9-import' : undefined)
-      .align(Alignment.TopStart).width('100%').layoutWeight(1)
-      .onScrollStart((): void => { this.scrollCancelSeq += 1; })
-      .onDidScroll((): void => this.updateTopFade(this.detailScroller));
+        }.width('100%').height('100%').align(Alignment.TopStart)
+          .onDidScroll((): void => this.updateTopFade(this.detailScroller));
+      }
+    }.width('100%').layoutWeight(1);
   }
 
   @Builder
   private deleteConfirmBody() {
-    Text(`确定删除所选 ${this.pendingDeleteIds.length} 个书源及其登录会话？`)
+    Text(this.canConfirmDelete(this.pendingDelete) ?
+      `确定删除所选 ${this.pendingDelete?.ids.length ?? 0} 个书源及其登录会话？` : '书源或分组已变化，请取消后重新选择。')
       .fontColor(readerAppColor('TOK_INK', this.scheme));
   }
 
@@ -2075,9 +2258,9 @@ export struct SourceJourneySurface {
       nativeId: 'reader-source-delete-dialog',
       actions: [
         new DialogActionView('cancel', '取消', 'default', true, true),
-        new DialogActionView('delete', '删除', 'danger', true, false),
+        new DialogActionView('delete', '删除', 'danger', this.canConfirmDelete(this.pendingDelete), false),
       ],
-      onAction: (action: string): void => this.confirmDelete(action),
+      onAction: this.deleteAction(this.deleteConfirmationGeneration),
       body: (): void => { this.deleteConfirmBody(); },
     });
   }
@@ -2110,8 +2293,7 @@ export struct SourceJourneySurface {
       reduceMotion: this.reduceMotion,
       inputEnabled: this.current() && !this.busy,
       errorMessage: this.error,
-      canCancel: (): boolean => this.current() && this.login !== undefined,
-      onCancel: (): void => this.closeLogin(),
+      onCancel: (): void => { if (this.current() && this.login !== undefined) this.closeLogin(); },
       onValueChange: (name: string, value: string): void => {
         const snapshot = this.login, host = this.host();
         if (this.current() && snapshot !== undefined && host !== undefined) this.login = host.loginValue(snapshot, name, value);
@@ -2128,38 +2310,104 @@ export struct SourceJourneySurface {
     });
   }
 
+  private pageMessage(): string {
+    const snapshot = this.snapshot();
+    return this.error || (snapshot.original?.blocked === true && snapshot.recoveryWarning ? '' : snapshot.statusMessage);
+  }
+
+  private recoveryVisible(): boolean {
+    return this.snapshot().original?.blocked === true && this.appForeground && this.current() && !this.paneMoving &&
+      !this.headerObscured() && !this.more && !this.groupPanel && this.rowActionSource === undefined;
+  }
+
+  private recoveryView(): ReaderRecoveryView {
+    const snapshot = this.snapshot();
+    const original = snapshot.original;
+    return { visible: this.recoveryVisible(), generation: original?.generation ?? 0,
+      canRetry: !!original?.operationId, message: original?.message ||
+        (snapshot.recoveryWarning ? snapshot.statusMessage : '') || '上次操作结果尚未确认' };
+  }
+
+  private recoveryRef(): SourceRecoveryRef {
+    return { identity: this.identity, pane: this.pane, operationId: this.snapshot().original?.operationId ?? '' };
+  }
+
+  private async recoverOriginal(ref: SourceRecoveryRef, generation: number, retry: boolean): Promise<void> {
+    const visible = (): boolean => {
+      const original = this.snapshot().original;
+      return this.activeRecovery === ref && this.identity === ref.identity && this.pane === ref.pane &&
+        this.recoveryVisible() && original?.operationId === ref.operationId && original.generation === generation &&
+        !original.busy && (!retry || original.canRetryOriginal);
+    };
+    if (!this.acceptsAction() || !visible()) return;
+    this.recovering = { operationId: ref.operationId, retry };
+    try {
+      await this.run((host): Promise<void> => host.loadOriginal(ref.identity, retry, ref.operationId, generation, visible));
+    } finally {
+      if (this.mounted) this.recovering = undefined;
+    }
+  }
+
+  @Builder
+  private recoveryOverlay() {
+    ForEach([this.recoveryRef()], (ref: SourceRecoveryRef): void => {
+      ReaderRecoveryNotice({
+        tag: '核对上次操作', view: this.recoveryView(), maxHeightVp: this.recoveryHeight,
+        actionLabel: '核对结果', secondaryActionLabel: this.snapshot().original?.canRetryOriginal ? '继续原操作' : '',
+        busy: this.recovering?.operationId === ref.operationId && this.recovering?.retry === false,
+        secondaryBusy: this.recovering?.operationId === ref.operationId && this.recovering?.retry === true,
+        actionEnabled: !this.busy && this.snapshot().original?.busy !== true,
+        secondaryActionEnabled: !this.busy && this.snapshot().original?.busy !== true,
+        onReconcile: (generation: number): void => { void this.recoverOriginal(ref, generation, false); },
+        onSecondaryAction: (generation: number): void => { void this.recoverOriginal(ref, generation, true); },
+      })
+        .onAppear((): void => { this.activeRecovery = ref; })
+        .onDisAppear((): void => { if (this.activeRecovery === ref) this.activeRecovery = undefined; })
+        .hitTestBehavior(HitTestMode.Default)
+        .onTouch((event: TouchEvent): void => event.stopPropagation());
+    }, (ref: SourceRecoveryRef): string => JSON.stringify([ref.identity, ref.pane, ref.operationId]));
+  }
+
+  @Builder
+  private contentWithRecovery() {
+    Stack({ alignContent: Alignment.Top }) {
+      Column({ space: this.nativeSecondaryTitle() ? 0 : 10 }) {
+        this.pageContent();
+      }.width('100%').height('100%');
+      if (this.recoveryVisible() && this.recoveryHeight > 0) this.recoveryOverlay();
+    }.width('100%').layoutWeight(1)
+      .onAreaChange(this.viewportChanged('recovery'));
+  }
+
   @Builder
   private pageContent() {
-    if (this.snapshot().original?.blocked === true) {
-      ReaderPageState({ variant: 'inline', title: '核对上次操作', message: this.snapshot().original?.message ?? '',
-        actionLabel: '核对结果', secondaryActionLabel: this.snapshot().original?.canRetryOriginal === true ? '继续原操作' : '',
-        actionEnabled: !this.busy, secondaryActionEnabled: !this.busy,
-        onAction: (): void => { void this.run((host): Promise<void> => host.loadOriginal(this.identity, false)); },
-        onSecondaryAction: (): void => { void this.run((host): Promise<void> => host.loadOriginal(this.identity, true)); } });
-    } else if (this.error.length > 0 || this.snapshot().statusMessage.length > 0) {
-      ReaderPageState({ variant: 'inline', message: this.error || this.snapshot().statusMessage, padded: false,
-        actionLabel: this.view.searchActionLabel, actionGeneration: this.view.searchActionRevision,
-        onAction: (revision: number): void => this.presentation.runSearchAction(this.identity, revision) });
-    } else if (this.view.searchActionLabel.length > 0) {
-      SourceActionButton({
-        label: this.view.searchActionLabel,
-        scheme: this.scheme,
-        busy: this.busy,
-        acceptsAction: (): boolean => this.acceptsAction(),
-        onAction: (): void => this.presentation.runSearchAction(this.identity, this.view.searchActionRevision),
-      });
+    if (this.pageMessage().length > 0 || this.view.searchActionLabel.length > 0) {
+      Scroll() {
+        Column() {
+          if (this.pageMessage().length > 0) {
+            ReaderPageState({ variant: 'inline', message: this.pageMessage(), padded: false,
+              actionLabel: this.view.searchActionLabel, actionGeneration: this.view.searchActionRevision,
+              onAction: (revision: number): void => this.presentation.runSearchAction(this.identity, revision) });
+          } else if (this.view.searchActionLabel.length > 0) {
+            SourceActionButton({
+              label: this.view.searchActionLabel,
+              scheme: this.scheme,
+              busy: this.busy,
+              acceptsAction: (): boolean => this.acceptsAction(),
+              onAction: (): void => this.presentation.runSearchAction(this.identity, this.view.searchActionRevision),
+            });
+          }
+        }.width('100%');
+      }.width('100%').constraintSize({ maxHeight: '28%' }).scrollBar(BarState.Auto);
     }
-    if (this.pane === 'catalog') this.catalog();
-    else if (this.pane === 'group-detail') {
+    if (this.pane === 'catalog') this.catalogViewport();
+    else {
       Column() {
-        Column() { this.catalog(); }.id('reader-source-v9-groups').width('100%').layoutWeight(1);
-      }.id('reader-source-v9-group-detail-motion').width('100%').layoutWeight(1)
-        .translate({ x: this.reduceMotion ? 0 : (1 - this.paneCoverage) * ReaderWindowCoordinator.metrics().windowRect.width })
-        .opacity(this.reduceMotion ? this.paneCoverage : 1)
-        .hitTestBehavior(this.paneMoving ? HitTestMode.None : HitTestMode.Default);
-    } else {
-      Column() {
-        this.details();
+        Column() {
+          if (this.pane === 'group-detail') this.catalogViewport();
+          else this.details();
+        }.id(this.pane === 'groups' || this.pane === 'group-detail' ? 'reader-source-v9-groups' : undefined)
+          .width('100%').layoutWeight(1);
       }.id(`reader-source-v9-${this.pane}-motion`).width('100%').layoutWeight(1)
         .translate({ x: this.reduceMotion ? 0 : (1 - this.paneCoverage) * ReaderWindowCoordinator.metrics().windowRect.width })
         .opacity(this.reduceMotion ? this.paneCoverage : 1)
@@ -2172,16 +2420,19 @@ export struct SourceJourneySurface {
       SourceJourneyPageChrome({
         scheme: this.scheme, reduceMotion: this.reduceMotion, title: this.title(), showBack: !this.embeddedWide || this.pane !== 'catalog',
         expandedLayout: this.expandedLayout, nativeTitle: this.nativeSecondaryTitle(), secondaryChrome: this.secondaryChrome,
-        topSafeInset: this.headerTopSafeInset, bottomSafeInset: readerInteractiveSafeBottom(ReaderWindowCoordinator.metrics()),
-        menuId: this.pane === 'catalog' ? `${this.focus}:tools:header` : '',
-        menuEnabled: !this.busy, menuVisible: this.more && this.pane === 'catalog',
+        topSafeInset: this.headerTopSafeInset, bottomSafeInset: this.bottomSafeInset(),
+        leftSafeInset: readerInteractiveSafeLeft(ReaderWindowCoordinator.metrics()),
+        rightSafeInset: readerInteractiveSafeRight(ReaderWindowCoordinator.metrics()),
+        menuId: this.pane === 'catalog' && !this.batch ? `${this.focus}:tools:header` : '',
+        menuEnabled: !this.groupPanel && this.footerEnabled('more'), exportEnabled: this.snapshot().sources.length > 0,
+        menuVisible: this.more && this.pane === 'catalog' && !this.batch,
         inputEnabled: this.inputEnabled, contentCovered: this.headerObscured(),
         topFadeProgress: this.topFadeProgress,
         onBack: (): void => { if (this.current() && !this.consumeBack()) this.onBack(); },
         onToggleMenu: (): void => this.toggleHeaderMenu(),
         onDismissMenu: (): void => { this.more = false; this.publishBack(); },
         onMenuAction: (action: SourceJourneyMenuAction): void => this.openHeaderMenuAction(action),
-        content: (): void => { this.pageContent(); },
+        content: (): void => { this.contentWithRecovery(); },
       });
       ReaderBottomSheet({
         visible: this.rowActionSource !== undefined && this.current(),
@@ -2195,7 +2446,7 @@ export struct SourceJourneySurface {
         content: (): void => { this.rowActionSheetBody(); },
         onRequestClose: (): void => { this.rowActionSource = undefined; this.publishBack(); },
       });
-      if (this.pendingDeleteIds.length > 0) {
+      if (this.pendingDelete !== undefined) {
         ReaderDialogHost({
           transitionSubject: 'source-delete',
           scrimTransition: readerDialogScrimTransition(this.reduceMotion),
@@ -2233,241 +2484,5 @@ export struct SourceJourneySurface {
         });
       }
     }.width('100%').height('100%').backgroundColor(readerAppColor('TOK_PAPER', this.scheme));
-  }
-}
-
-@Component
-struct SourceLoginButtonField {
-  @Prop field: SourceLoginField;
-  @Prop appThemeScheme: string = 'day';
-  @Prop inputEnabled: boolean = true;
-  @Prop submitting: boolean = false;
-  @Link countdowns: Record<string, number>;
-  onTrigger: (field: SourceLoginField) => void = (): void => {};
-
-  private remaining(): number {
-    return this.countdowns[this.field.name] ?? 0;
-  }
-
-  build() {
-    ReaderButton({
-      label: this.remaining() > 0 ? `${this.field.label ?? this.field.name} (${this.remaining()}s)` : (this.field.label ?? this.field.name),
-      variant: 'tonal',
-      layout: 'full',
-      scheme: this.appThemeScheme,
-      actionEnabled: this.inputEnabled && !this.submitting && this.remaining() <= 0,
-      onAction: (): void => {
-        if (this.remaining() <= 0) this.onTrigger(this.field);
-      },
-    });
-  }
-}
-
-@Component
-struct SourceLoginFieldRow {
-  @Prop field: SourceLoginField;
-  @Prop value: string = '';
-  @Prop appThemeScheme: string = 'day';
-  @Prop inputEnabled: boolean = true;
-  @Prop submitting: boolean = false;
-  @Prop reduceMotion: boolean = false;
-  @Prop sourceId: string = '';
-  @Prop generation: number = 0;
-  @Link countdowns: Record<string, number>;
-  onValueChange: (name: string, value: string) => void = (_name: string, _value: string): void => {};
-  onTriggerButton: (field: SourceLoginField) => void = (_field: SourceLoginField): void => {};
-
-  private boolValue(): boolean {
-    return ['true', '1', 'yes', 'on'].includes(this.value.toLowerCase());
-  }
-
-  private options(): string[] {
-    return this.field.options ?? [];
-  }
-
-  private selectedIndex(): number {
-    const options = this.options();
-    return Math.max(0, options.indexOf(this.value));
-  }
-
-  build() {
-    if (this.field.type === 'text' || this.field.type === 'password') {
-      Column() {
-        Text(this.field.label ?? this.field.name).fontSize(14).fontColor(readerAppColor('TOK_INK', this.appThemeScheme)).width('100%');
-        TextInput({ text: this.value, placeholder: this.field.hint ?? '' })
-          .type(this.field.type === 'password' ? InputType.Password : InputType.Normal)
-          .enabled(!this.submitting)
-          .hitTestBehavior(this.inputEnabled ? HitTestMode.Default : HitTestMode.None)
-          .width('100%')
-          .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
-          .placeholderColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
-          .backgroundColor(readerAppColor('app.sourceUi.field', this.appThemeScheme))
-          .onChange((value: string): void => {
-            if (this.inputEnabled) {
-              this.onValueChange(this.field.name, value);
-            }
-          });
-      }.width('100%').margin({ bottom: 10 });
-    } else if (this.field.type === 'toggle') {
-      Row() {
-        Text(this.field.label ?? this.field.name).layoutWeight(1).fontColor(readerAppColor('TOK_INK', this.appThemeScheme));
-        ReaderToggle({ value: this.boolValue(), actionEnabled: this.inputEnabled && !this.submitting,
-          inputIdentity: `${this.sourceId}:${this.generation}:${this.field.name}`, accessibilityLabel: this.field.label ?? this.field.name,
-          onToggle: (value: boolean): void => this.onValueChange(this.field.name, value ? 'true' : 'false') });
-      }.width('100%').margin({ bottom: 10 });
-    } else if (this.field.type === 'select' && this.options().length > 0) {
-      Row() {
-        Text(this.field.label ?? this.field.name).layoutWeight(1).fontColor(readerAppColor('TOK_INK', this.appThemeScheme));
-        ReaderInlineSelect({ value: this.options()[this.selectedIndex()] ?? this.options()[0],
-          options: this.options(), selectedIndex: this.selectedIndex(),
-          reduceMotion: this.reduceMotion, actionEnabled: this.inputEnabled && !this.submitting,
-          onSelect: (_index: number, value: string): void => this.onValueChange(this.field.name, value) });
-      }.width('100%').margin({ bottom: 10 });
-    } else if (this.field.type === 'button') {
-      SourceLoginButtonField({
-        field: this.field,
-        appThemeScheme: this.appThemeScheme,
-        inputEnabled: this.inputEnabled,
-        submitting: this.submitting,
-        countdowns: $countdowns,
-        onTrigger: (target: SourceLoginField): void => this.onTriggerButton(target),
-      });
-    } else {
-      // Auxiliary/unknown field types remain visible as a harmless label.
-      Text(this.field.label ?? this.field.name).fontSize(13).fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme)).width('100%');
-    }
-  }
-}
-
-@Component
-struct SourceLoginOverlay {
-  @StorageLink('readerAppScheme') private appThemeScheme: string = 'day';
-  @Prop @Watch('onStateChanged') state: SourceLoginFormState;
-  @Prop containerWidthVp: number = 0;
-  @Prop reduceMotion: boolean = false;
-  @Prop inputEnabled: boolean = true;
-  @Prop errorMessage: string = '';
-  onValueChange: (name: string, value: string) => void = (_name: string, _value: string): void => {};
-  onSubmit: (action?: string, hasCountdown?: boolean) => void = (_action?: string, _hasCountdown?: boolean): void => {};
-  onCancel: () => void = (): void => {};
-  canCancel: () => boolean = (): boolean => false;
-  @State private cancelPressed: boolean = false;
-  private readonly cancelPress = new ReaderDelayedRowPress((key: string): void => {
-    readerAnimatePress(this.getUIContext(), this.reduceMotion, (): void => { this.cancelPressed = key.length > 0; });
-  });
-  @State private countdowns: Record<string, number> = {};
-  private countdownTimers: Map<string, number> = new Map<string, number>();
-  private lastGeneration: number = -1;
-
-  aboutToAppear(): void { this.lastGeneration = this.state.generation; }
-  aboutToDisappear(): void {
-    this.cancelPress.cancel();
-    this.clearCountdowns();
-  }
-
-  private onStateChanged(): void {
-    if (this.state.generation !== this.lastGeneration) {
-      this.lastGeneration = this.state.generation;
-      this.cancelPress.cancel();
-      this.clearCountdowns();
-    }
-  }
-
-  private clearCountdowns(): void {
-    this.countdownTimers.forEach((timerId: number): void => { clearInterval(timerId); });
-    this.countdownTimers.clear();
-    this.countdowns = {};
-  }
-
-  private startCountdown(name: string, seconds: number): void {
-    const total = Math.floor(seconds);
-    if (!Number.isFinite(total) || total <= 0) return;
-    const prev = this.countdownTimers.get(name);
-    if (prev !== undefined) clearInterval(prev);
-    const next: Record<string, number> = {};
-    for (const key of Object.keys(this.countdowns)) next[key] = this.countdowns[key];
-    next[name] = total;
-    this.countdowns = next;
-    const generation = this.state.generation;
-    const timer = setInterval((): void => {
-      if (generation !== this.state.generation) {
-        clearInterval(timer);
-        if (this.countdownTimers.get(name) === timer) this.countdownTimers.delete(name);
-        return;
-      }
-      const current = this.countdowns[name] ?? 0;
-      const updated: Record<string, number> = {};
-      for (const key of Object.keys(this.countdowns)) {
-        if (key !== name) updated[key] = this.countdowns[key];
-      }
-      if (current <= 1) {
-        clearInterval(timer);
-        this.countdownTimers.delete(name);
-      } else {
-        updated[name] = current - 1;
-      }
-      this.countdowns = updated;
-    }, 1000);
-    this.countdownTimers.set(name, timer);
-  }
-
-  private value(field: SourceLoginField): string {
-    return this.state.values[field.name] ?? field.default ?? '';
-  }
-
-  build() {
-    Column() {
-      Row() {
-        Text('登录书源').fontSize(18).fontColor(readerAppColor('TOK_INK', this.appThemeScheme)).layoutWeight(1);
-        Button('取消', { type: ButtonType.Normal, stateEffect: false })
-          .constraintSize({ minWidth: 44, minHeight: 44 })
-          .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
-          .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 12, 12,
-            this.canCancel(), this.cancelPressed, false))
-          .scale(readerPressScale(this.cancelPressed, this.reduceMotion))
-          .opacity(readerPressOpacity(this.cancelPressed, this.reduceMotion))
-          .onTouch((event: TouchEvent): void => { this.cancelPress.observe(event, 'cancel', this.canCancel()); })
-          .onClick((): void => { if (this.canCancel()) this.onCancel(); });
-      }.width('100%').margin({ bottom: 14 });
-      if (this.errorMessage.trim().length > 0) {
-        Text(this.errorMessage).fontSize(13).fontColor(readerAppColor('TOK_DANGER', this.appThemeScheme))
-          .width('100%').margin({ bottom: 10 });
-      }
-      Scroll() {
-        Column() {
-          ForEach(this.state.fields, (field: SourceLoginField): void => {
-            SourceLoginFieldRow({
-              field,
-              value: this.value(field),
-              appThemeScheme: this.appThemeScheme,
-              inputEnabled: this.inputEnabled,
-              submitting: this.state.submitting,
-              reduceMotion: this.reduceMotion,
-              sourceId: this.state.sourceId,
-              generation: this.state.generation,
-              countdowns: $countdowns,
-              onValueChange: (name: string, value: string): void => this.onValueChange(name, value),
-              onTriggerButton: (target: SourceLoginField): void => {
-                const hasCountdown = target.countdown !== undefined && target.countdown > 0;
-                if (hasCountdown) {
-                  this.startCountdown(target.name, target.countdown!);
-                }
-                this.onSubmit(target.action, hasCountdown);
-              },
-            });
-          }, (field: SourceLoginField): string => `${field.name}:${field.type}`);
-        }.width('100%');
-      }.width('100%').constraintSize({ maxHeight: '70%' }).scrollBar(BarState.Auto);
-      if (!this.state.fields.some((field: SourceLoginField): boolean => field.type === 'button')) {
-        ReaderButton({ label: '提交', variant: 'tonal', layout: 'full', scheme: this.appThemeScheme,
-          actionEnabled: this.inputEnabled && !this.state.submitting,
-          onAction: (): void => this.onSubmit(undefined, false) });
-      }
-    }.width(this.containerWidthVp > 0 ? Math.min(460, Math.max(240, this.containerWidthVp * 0.92)) : '92%')
-      .constraintSize({ maxWidth: 460 })
-      .padding(18)
-      .backgroundColor(readerAppColor('TOK_CARD_BG', this.appThemeScheme))
-      .border({ width: 1, color: readerAppColor('TOK_LINE_STRONG', this.appThemeScheme) })
-      .borderRadius(14);
   }
 }

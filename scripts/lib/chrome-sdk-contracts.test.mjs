@@ -1491,8 +1491,14 @@ test('each secondary scroll body reaches one veil carrier and native paint does 
 
   const source = parse('entry/src/main/ets/features/source/ui/SourceJourneySurface.ets');
   const sourceChrome = component(source, 'SourceJourneyPageChrome');
-  const safeBottom = expectCall(property(sourceChrome.arguments[0], 'bottomSafeInset'), 'readerInteractiveSafeBottom');
-  expectCall(safeBottom[0], 'metrics', 'ReaderWindowCoordinator');
+  expectCall(property(sourceChrome.arguments[0], 'bottomSafeInset'), 'bottomSafeInset', 'this');
+  const sourceInsets = one(ownerDeclaration(source, 'SourceJourneySurface').members.filter(node =>
+    ts.isMethodDeclaration(node) && node.name.getText() === 'bottomSafeInset'), 'bottomSafeInset').body;
+  const metrics = one(descendants(sourceInsets, ts.isVariableDeclaration), 'window metrics');
+  expectCall(metrics.initializer, 'metrics', 'ReaderWindowCoordinator');
+  const bottomInsets = expectCall(one(descendants(sourceInsets, ts.isReturnStatement), 'bottom inset').expression, 'max', 'Math');
+  assert.equal(expectCall(bottomInsets[0], 'readerInteractiveSafeBottom')[0].getText(), metrics.name.getText());
+  assert.equal(expectCall(bottomInsets[1], 'readerStableInteractiveSafeBottom')[0].getText(), metrics.name.getText());
   const sourcePath = 'features/source/ui/SourceJourneyPageChrome.ets';
   const sourceViewport = component(method(sourcePath, 'page'), 'Column');
   assert.equal(property(modifier(sourceViewport, 'padding')[0], 'bottom').getText(), 'this.bottomSafeInset');
@@ -1633,10 +1639,12 @@ test('manga buttons use the shared clock and keep source and selected more surfa
   for (const button of buttons) {
     assert.equal(property(button.arguments.at(-1), 'stateEffect').kind, ts.SyntaxKind.FalseKeyword);
     expectCall(modifier(button, 'mangaPress')[0], 'buttonMotion', 'this');
+    expectCall(modifier(button, 'attributeModifier')[0], 'buttonFeedback', 'this');
   }
   const controls = components(privateBuilder(file, 'topBarActions'), 'Button');
   assert.equal(controls.length, 2);
-  const [source, more] = controls.map(button => modifier(button, 'mangaPress')[0].arguments[1]);
+  const [source, more] = controls.map(button =>
+    expectCall(modifier(button, 'attributeModifier')[0], 'buttonFeedback', 'this')[1]);
   assert.equal(expectCall(source, 'readerAppColor')[0].text, 'TOK_SURFACE_FIELD');
   assert.ok(ts.isConditionalExpression(more));
   assert.equal(more.condition.getText(), 'this.more');
@@ -1647,7 +1655,7 @@ test('manga buttons use the shared clock and keep source and selected more surfa
   for (const fn of ['readerPressScale', 'readerPressOpacity', 'readerPressAnimation']) {
     assert.equal(component(motion, fn).arguments.at(fn === 'readerPressAnimation' ? 0 : 1).getText(), 'motion.reduceMotion');
   }
-  const feedback = one(descendants(method(file, 'buttonMotion'), ts.isNewExpression), 'press overlay');
+  const feedback = one(descendants(method(file, 'buttonFeedback'), ts.isNewExpression), 'press overlay');
   assert.equal(feedback.arguments[0].getText(), 'surface');
   assert.equal(feedback.arguments[5].getText(), 'pressed');
   assert.equal(feedback.arguments[6].kind, ts.SyntaxKind.FalseKeyword);

@@ -1,4 +1,5 @@
-import { classifyReadingMutationEffects } from './ReadingMutationFences';
+import { readerForegroundWork } from '../../../common/ReaderForegroundWork';
+import { classifyReadingMutationEffects, mutationScopes, type PreparationMutationScope } from './ReadingPreparationEffects';
 import { objectValue, stringValue } from './ReadingRpcCodec';
 import { readBookAuthorIdentity, bookAuthorIdentity, bookIdentityText } from '../../../app/library/BookAuthorMetadata';
 import { classifyReaderSource, readerSourceCategoryIsReadable, type ReaderSourceCategory } from '../../../common/ReaderSourceCategory';
@@ -7,12 +8,13 @@ import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
 import { MangaAdmissionGateway } from '../../manga/application/MangaAdmissionGateway';
 import { acquisitionFailureCategoryConfirmed } from '../../../app/library/BookAcquisitionPresentation';
 import type { JsonObject, ReaderCoreResultEvent, RequestOptions } from '@reader/core-harmony';
+import { BookRequestNotDispatchedError } from '../../../common/BookRequestTypes';
 import { BookRequestScheduler, usesBackgroundSourceCheckLane, type BookRequestExecutor, type BookRequestPriority, type BookRequestOptions } from '../../../app/BookRequestScheduler';
+import { bookAdmissionNeedsBackgroundRefresh } from './BookAdmissionRefreshPolicy';
 import { errorMessageOf, isDomainResolutionFailure } from '../../../common/ErrorMessage';
 import { ReadingPreparationRunner, decodeReadingPreparationIntents, type ReadingPreparationIntent } from '../../../app/ReadingPreparationRunner';
 import { isRemoteSourceFailureKind, remoteReadingFailureKindOf, RemoteReadingSourceError } from '../../../common/reading/RemoteContentAdmission';
 import { preparedRemoteChapterMatches, withPreparedRemoteChapter } from './RemoteReadingEvidence';
-import { readingChapterRetainedBytes, type ReadingSessionChapter } from './ReadingChapterWindow';
 import { ReadingSessionGateway } from './ReadingSessionGateway';
 import { decodeRemoteReadingVariables, RemoteReadingGatewayError, classifyRemoteReadingCommandFailure,
   isRemoteReadingCacheRecoveryEligible,
@@ -25,8 +27,9 @@ export type {
   BookPreparationOpenOptions,
 };
 
-const PREPARED_SESSION_LIMIT = 32;
 const CACHE_FRESH_MS = 24 * 60 * 60 * 1000;
+const CANDIDATE_HEDGE_DELAY_MS = 800;
+const HEDGED_CANDIDATE_LIMIT = 3;
 export interface BookCandidateOpenOptions extends BookPreparationOpenOptions {
   /** Only the explicitly opened new-book group validates bodies. Viewport preparation stays catalog-only. */
   requireReadable?: boolean;
@@ -35,22 +38,54 @@ export interface BookCandidateOpenOptions extends BookPreparationOpenOptions {
   /** Whole foreground selection budget, including queueing and all candidates. */
   budgetMs?: number;
 }
+type CandidateProbeFailure = { kind: 'failed'; rank: number; error: Error };
+type CandidateProbeResult = { kind: 'admitted'; rank: number; admission: BookAcquisitionAdmission } | CandidateProbeFailure;
+type CandidateProbe = { active: boolean; catalog?: RemoteReadingSession };
+type PendingCandidateProbe = { probe: CandidateProbe; completion: Promise<CandidateProbeResult> };
 type Preparation = { candidates: BookAcquisitionCandidate[]; scope: number; forceRefresh: boolean };
 type BookConsumer = { active: boolean; isCurrent?: () => boolean; canDispatch?: () => boolean };
-type BookJob = { promise: Promise<RemoteReadingSession>; priority: BookRequestPriority;
+type BookJob = { id: number; promise: Promise<RemoteReadingSession>; priority: BookRequestPriority;
   started: boolean; consumers: BookConsumer[]; sourceId: string; bookId: string; preempted: boolean; cancelled: boolean; preparationRevision?: number };
-type PreparedSession = { session: RemoteReadingSession; at: number; projectionRevision: number };
 type ReadableBookAddition = { active: boolean; promise: Promise<ReaderCoreResultEvent>;
   begin?: Promise<ReaderCoreResultEvent> };
+type PreparationRequest = { sourceId: string; bookId: string; requestId?: number; uncertain: boolean; recovery?: Promise<void> };
 
 export function acquisitionBookKey(sourceId: string, bookId: string): string {
   return JSON.stringify([sourceId, bookId]);
 }
 
-function hasTerminalReceipt(error: Error): boolean {
+function hasTerminalReceipt(error: Error, requestId?: number): boolean {
+  if (error instanceof BookRequestNotDispatchedError) return true;
   const event = (error as Error & { event?: { type?: string; requestId?: number } }).event;
-  return (error.name === 'ReaderCoreRequestError' && event?.type === 'error' && Number.isSafeInteger(event.requestId)) ||
-    /^Reader-Core request (cancelled by caller|timed out): \d+$/.test(error.message);
+  if (error.name === 'ReaderCoreRequestError' && event?.type === 'error' && Number.isSafeInteger(event.requestId)) {
+    return requestId === undefined || event.requestId === requestId;
+  }
+  return false;
+}
+
+function isBackgroundBookCommand(method: string): boolean {
+  switch (method) {
+    case 'source.supply':
+    case 'cache.book.status':
+    case 'manga.retention.list':
+    case 'cache.download.operation.query':
+    case 'cache.download.operation.settle':
+    case 'cache.download.pause':
+    case 'cache.download.resume':
+    case 'cache.download.cancel':
+    case 'cache.chapter.materialization.report':
+    case 'manga.cache.materialization.prepare':
+    case 'manga.cache.materialization.complete':
+    case 'manga.pages.window':
+    case 'manga.resource.requests':
+    case 'local_book.content.metrics':
+    case 'reading.entry.prepare':
+    case 'reading.entry.snapshot':
+    case 'reading.preparation':
+    case 'bookshelf.get':
+    case 'bookshelf.list': return true;
+    default: return false;
+  }
 }
 
 class AcquisitionUpdates {
@@ -109,12 +144,12 @@ export class BookAcquisitionCoordinator {
   private sourceCategories: Map<string, ReaderSourceCategory> = new Map();
   private readonly sourceLoads = new Map<string | undefined, Promise<void>>();
   private knownSources: Set<string> = new Set();
+  private readonly dirtySources = new Set<string>();
   private registryReady: boolean = false;
   private registryRevision: number = 0;
-  private projectionRevision: number = 0;
+  private nextAcquisitionId: number = 0;
   private jobs: Map<string, BookJob> = new Map();
   private refreshes: Map<string, BookJob> = new Map();
-  private prepared: Map<string, PreparedSession> = new Map();
   private pending: Map<string, Preparation> = new Map();
   private attempted: Set<string> = new Set();
   private preparationActive: number = 0;
@@ -129,22 +164,24 @@ export class BookAcquisitionCoordinator {
   private readingPreparations: ReadingPreparationRunner;
   private preparationGeneration: number = 0;
   private preparationMutations: number = 0;
-  private preparationRequests: Set<Promise<ReaderCoreResultEvent>> = new Set();
-  private preparationRetirementError: Error | undefined = undefined;
+  private readonly preparationRequests = new Map<Promise<ReaderCoreResultEvent>, PreparationRequest>();
   private addingBooks: Map<string, ReadableBookAddition> = new Map();
   private additionEpochs: Map<string, number> = new Map();
   private additionClock: number = 0;
 
   private execute: BookRequestExecutor;
   private supportsCapability: (capability: string) => boolean;
-  private readonly mangaRuntime: ReadingGatewayRuntime | undefined;
+  private readonly runtime: ReadingGatewayRuntime | undefined;
+  private readonly stopForegroundObservation?: () => void;
 
   constructor(execute: BookRequestExecutor, supportsCapability: (capability: string) => boolean = (): boolean => false,
-    mangaRuntime?: ReadingGatewayRuntime) {
-    this.mangaRuntime = mangaRuntime;
+    runtime?: ReadingGatewayRuntime) {
+    this.runtime = runtime;
     this.execute = execute;
     this.supportsCapability = supportsCapability;
     this.scheduler = new BookRequestScheduler(execute);
+    if (runtime !== undefined) this.stopForegroundObservation = readerForegroundWork(runtime).observe(
+      (): void => this.scheduler.visibilityChanged());
     this.readingPreparations = new ReadingPreparationRunner({
       request: (method: string, params: JsonObject, options: BookRequestOptions, priority: BookRequestPriority): Promise<ReaderCoreResultEvent> =>
         this.request(method, params, options, priority),
@@ -159,6 +196,12 @@ export class BookAcquisitionCoordinator {
 
   subscribe(listener: (change: BookAcquisitionChange) => void): () => void {
     return this.books.subscribe(listener);
+  }
+
+  bundledSourcesChanged(reconciledSourceIds: string[]): void {
+    // A source.list between a lost reply and the durable commit can cache the old version.
+    for (const sourceId of reconciledSourceIds) this.invalidateSourceReceipt(sourceId);
+    this.books.signal(true);
   }
 
   hasForegroundReadingWork(): boolean { return this.foregroundRequests > 0; }
@@ -195,20 +238,30 @@ export class BookAcquisitionCoordinator {
     return undefined;
   }
 
-  readingProjectionRevision(): number { return this.projectionRevision; }
+  readingProjectionRevision(sourceId: string, bookId: string): number {
+    return this.runtime?.readingEntryPreparations?.()?.readingProjectionRevision?.(sourceId, bookId) ?? 0;
+  }
 
-  /** Only reuse the exact Core projection still owned by this coordinator. */
-  hasCurrentCatalogProjection(session: RemoteReadingSession): boolean {
-    if (this.closed || session.catalogVersion === undefined || session.contextVersion === undefined ||
-      !this.sourceIsReadable(session.identity.sourceId) ||
-      this.versions.get(session.identity.sourceId) !== session.sourceVersion) return false;
-    const key = JSON.stringify([session.identity.sourceId, session.identity.bookId, session.sourceVersion]);
-    const ready = this.prepared.get(key);
-    return ready !== undefined && ready.projectionRevision === this.projectionRevision &&
-      (ready.session.contentKind ?? 'text') === (session.contentKind ?? 'text') &&
-      ready.session.entries === session.entries && ready.session.catalogVersion === session.catalogVersion &&
-      ready.session.contextVersion === session.contextVersion &&
-      !this.jobs.has(key);
+  /** Reuse a passed admission only while its exact Core catalog is current. */
+  async hasCurrentCatalogProjection(session: RemoteReadingSession, current: () => boolean): Promise<boolean> {
+    const { sourceId, bookId } = session.identity;
+    if (!current() || this.closed || session.sourceVersion === undefined ||
+      session.catalogVersion === undefined || session.contextVersion === undefined) return false;
+    const revision = this.readingProjectionRevision(sourceId, bookId);
+    try {
+      const result = await this.request('search-book.get', { origin: sourceId, bookUrl: bookId },
+        { shouldCancel: (): boolean => !current() });
+      const book = objectValue(result.data['book']);
+      const facts = objectValue(book?.['acquisition']);
+      return current() && revision === this.readingProjectionRevision(sourceId, bookId) &&
+        book?.['origin'] === sourceId && book?.['bookUrl'] === bookId && facts?.['stale'] !== true &&
+        facts?.['sourceVersion'] === session.sourceVersion && facts?.['catalogVersion'] === session.catalogVersion &&
+        facts?.['contextVersion'] === session.contextVersion &&
+        (facts?.['contentKind'] ?? 'text') === (session.contentKind ?? 'text');
+    } catch (_) {
+      // A failed optional reuse falls through to the ordinary Core admission.
+      return false;
+    }
   }
 
   private invalidateSourceRegistry(): void {
@@ -217,15 +270,27 @@ export class BookAcquisitionCoordinator {
     this.versions.clear();
     this.sourceCategories.clear();
     this.knownSources.clear();
-    this.prepared.clear();
+    this.dirtySources.clear();
     this.attempted.clear();
   }
 
+  private invalidateSourceReceipt(sourceId: string): void {
+    this.registryRevision += 1;
+    this.dirtySources.add(sourceId);
+    this.versions.delete(sourceId);
+    this.sourceCategories.delete(sourceId);
+    this.knownSources.delete(sourceId);
+    for (const key of Array.from(this.attempted)) {
+      if (key.includes(`[${JSON.stringify(sourceId)},`)) this.attempted.delete(key);
+    }
+  }
+
   async request(method: string, params: JsonObject = {}, options: BookRequestOptions = {},
-    priority?: BookRequestPriority): Promise<ReaderCoreResultEvent> {
+    priority?: BookRequestPriority, acquisitionId?: number): Promise<ReaderCoreResultEvent> {
     if (this.closed) throw new Error('书籍任务已关闭');
-    const { method: effectMethod, changesSources, changesProjection, changesAddedBook } =
+    const { method: effectMethod, params: effectParams, changesSources, changesSourceReceipts, changesAddedBook } =
       classifyReadingMutationEffects(method, params);
+    const sourceId = stringValue(params['sourceId']) ?? '';
     // Cancellation happens before a destructive/configuration request begins.
     // A completed clear/remove must never restart this optional acquisition.
     if (changesAddedBook) {
@@ -234,18 +299,23 @@ export class BookAcquisitionCoordinator {
       this.readingPreparations.suspend();
       this.scheduler.visibilityChanged();
     }
-    if (changesProjection) this.projectionRevision += 1;
+    if (changesSourceReceipts && sourceId.length > 0) this.invalidateSourceReceipt(sourceId);
     if (changesSources) { this.invalidateSourceRegistry(); this.books.signal(true); }
     const registryAtStart = this.registryRevision;
     let foregroundRequest = false;
     try {
       if (changesAddedBook) {
-        await this.settleCancelledPreparations();
+        await this.settleCancelledPreparations(mutationScopes(effectMethod, effectParams));
       }
-      const sourceId = stringValue(params['sourceId']) ?? '';
       const network = method === 'book.search' || method === 'book.detail' || method === 'book.toc' ||
         method === 'chapter.content' || method === 'manga.chapter.get' || method === 'cache.book.prefetch' || method === 'change.bookSource';
       const sourceCheck = usesBackgroundSourceCheckLane(method);
+      const owner = this.runtime;
+      if (sourceCheck && owner !== undefined) {
+        const previous = options.canDispatch;
+        options = { ...options,
+          canDispatch: (): boolean => readerForegroundWork(owner).isForeground() && previous?.() !== false };
+      }
       const actualPriority = sourceCheck ? 'background' :
         priority ?? (method === 'book.search' || method === 'change.bookSource' ? 'search' : 'foreground');
       foregroundRequest = network && actualPriority === 'foreground';
@@ -254,30 +324,45 @@ export class BookAcquisitionCoordinator {
         this.notifyForegroundReadingWork();
         const bookId = params['bookId'] ?? objectValue(params['book'])?.['bookId'];
         this.preemptBackgroundAcquisitions(sourceId, typeof bookId === 'string' ? bookId : '');
-        if (method === 'cache.book.prefetch' && params['preparationRevision'] === undefined) {
-          // A manual range must enter Core after the cancelled preparation
-          // releases its InProgress claim, or Core legitimately skips it as
-          // already queued. This fence belongs to explicit offline download;
-          // ordinary chapter reads never wait for background retirement.
-          this.readingPreparations.suspend();
-          this.scheduler.visibilityChanged();
-          await this.settleCancelledPreparations();
-        }
+      }
+      if (method === 'cache.book.prefetch' && params['preparationRevision'] === undefined) {
+        // The original and the background receipt retry both need the
+        // optional preparation to release its claim on this book first.
+        this.readingPreparations.suspend();
+        this.scheduler.visibilityChanged();
+        await this.settleCancelledPreparations(mutationScopes('chapter.content', params));
       }
       // Cached-only preparation also consumes the single Core/SQLite resource.
       // A background label must reach the scheduler, not bypass it merely
       // because this work has no HTTP. Keep ordinary writes out of deduplication.
-      const scheduled = sourceCheck || network || (actualPriority === 'background' &&
-        (method === 'reading.entry.prepare' || method === 'reading.entry.snapshot' || method === 'reading.preparation' ||
-          method === 'bookshelf.get' || method === 'bookshelf.list'));
+      const scheduled = sourceCheck || network || method === 'source.explore' || method === 'source.exploreKinds' ||
+        (actualPriority === 'background' && isBackgroundBookCommand(method));
+      const recordsPreparation = (network && typeof params['preparationRevision'] === 'number') ||
+        (method === 'reading.preparation' && params['action'] === 'begin' && params['reason'] === 'read');
+      const generation = this.preparationGeneration;
+      const bookId = stringValue(params['bookId'] ?? objectValue(params['book'])?.['bookId']) ?? '';
+      const original: PreparationRequest = { sourceId, bookId, uncertain: false };
+      if (recordsPreparation) {
+        if (Array.from(this.preparationRequests.values()).some((request: PreparationRequest): boolean =>
+          request.uncertain && request.sourceId === sourceId && request.bookId === bookId)) {
+          await this.settleCancelledPreparations([{ kind: 'book', sourceId, bookId }], true);
+        }
+        const previous = options;
+        const current = (): boolean => this.preparationMutations === 0 && generation === this.preparationGeneration;
+        options = { ...previous,
+          shouldCancel: (): boolean => !current() || previous.shouldCancel?.() === true,
+          onCoreAccepted: (requestId: number): void => { original.requestId = requestId; },
+        };
+      }
       const operation = scheduled ? this.scheduler.request(method, params, options,
-        this.versions.get(sourceId) ?? '', actualPriority) : this.execute(method, params, options);
-      if (network && typeof params['preparationRevision'] === 'number') {
-        this.preparationRequests.add(operation);
-        void operation.then((): void => { this.preparationRequests.delete(operation); }, (error: Error): void => {
-          // Keep an uncertain terminal result available to the cleanup fence.
-          if (hasTerminalReceipt(error)) this.preparationRequests.delete(operation);
-        });
+        this.versions.get(sourceId) ?? '', actualPriority, acquisitionId) : this.execute(method, params, options);
+      if (recordsPreparation) {
+        this.preparationRequests.set(operation, original);
+        void operation.then((): void => { this.preparationRequests.delete(operation); },
+          (error: Error): void => {
+            if (hasTerminalReceipt(error, original.requestId)) this.preparationRequests.delete(operation);
+            else original.uncertain = true;
+          });
       }
       const result = await operation;
       if (method === 'source.list' && registryAtStart === this.registryRevision) {
@@ -292,19 +377,9 @@ export class BookAcquisitionCoordinator {
           this.sourceCategories.delete(exactSource);
         }
         this.observeSources(result.data, params['enabledOnly'] !== true && exactSource === undefined);
-        if (exactSource !== undefined && Array.isArray(result.data['sources'])) this.knownSources.add(exactSource);
-      }
-      if (method === 'book.toc' && result.data['catalogInstalled'] !== false) {
-        const book = objectValue(params['book']);
-        const bookId = params['bookId'] ?? book?.['bookId'];
-        if (typeof bookId === 'string') {
-          for (const [key, ready] of this.prepared) {
-            // A detail alone is never a replacement for a complete session.
-            // Our own refresh publishes its new session only after the whole
-            // gateway has validated it. An external TOC invalidates projection.
-            if (ready.session.identity.sourceId === sourceId && ready.session.identity.bookId === bookId &&
-              !this.jobs.has(key) && !this.refreshes.has(key)) this.prepared.delete(key);
-          }
+        if (exactSource !== undefined) {
+          this.knownSources.add(exactSource);
+          this.dirtySources.delete(exactSource);
         }
       }
       if (method === 'book.search' || method === 'book.detail' || method === 'book.toc' || method === 'bookshelf.add' ||
@@ -312,10 +387,7 @@ export class BookAcquisitionCoordinator {
         this.observeChangedBooks(method, params, result.data);
         this.books.signal(false, method === 'bookshelf.add', method === 'book.search');
       }
-      if (effectMethod === 'manga.sourceSwitch.commit') {
-        this.prepared.clear();
-        this.books.signal(true, true);
-      }
+      if (effectMethod === 'manga.sourceSwitch.commit') this.books.signal(true, true);
       return result;
     } finally {
       if (changesAddedBook) {
@@ -328,26 +400,46 @@ export class BookAcquisitionCoordinator {
         this.scheduler.visibilityChanged();
         this.drainPreparations();
       }
-      if (changesProjection) this.projectionRevision += 1;
+      if (changesSourceReceipts && sourceId.length > 0) this.invalidateSourceReceipt(sourceId);
       if (changesSources) { this.invalidateSourceRegistry(); this.books.signal(true); }
     }
   }
 
-  private async settleCancelledPreparations(): Promise<void> {
-    const pending = Array.from(this.preparationRequests);
-    if (pending.length === 0) {
-      this.preparationRetirementError = undefined;
-      return;
+  private async settleCancelledPreparations(scopes: PreparationMutationScope[], uncertainOnly: boolean = false): Promise<void> {
+    const pending: Promise<void>[] = [];
+    for (const [operation, original] of this.preparationRequests) {
+      if (uncertainOnly && !original.uncertain) continue;
+      if (!scopes.some((scope: PreparationMutationScope): boolean => scope.kind === 'global' ||
+        (scope.sourceId === original.sourceId && (scope.kind === 'source' || scope.bookId === original.bookId)))) continue;
+      pending.push(operation.then((): void => {}, async (error: Error): Promise<void> => {
+        if (hasTerminalReceipt(error, original.requestId)) return;
+        let recovery = original.recovery;
+        if (recovery === undefined) {
+          recovery = this.reconcilePreparation(original.requestId).then((): void => {
+            this.preparationRequests.delete(operation);
+          }).finally((): void => { original.recovery = undefined; });
+          original.recovery = recovery;
+        }
+        await recovery;
+      }));
     }
-    if (this.preparationRetirementError !== undefined) throw this.preparationRetirementError;
-    try {
-      await this.scheduler.settleCancelledRequests(pending);
-      for (const req of pending) this.preparationRequests.delete(req);
-      this.preparationRetirementError = undefined;
-    } catch (_) {
-      this.preparationRetirementError = new Error('后台书籍请求尚未确认终止，已保留数据，请重新打开应用后重试');
-      throw this.preparationRetirementError;
+    await Promise.all(pending);
+  }
+
+  private async reconcilePreparation(requestId: number | undefined): Promise<void> {
+    if (requestId !== undefined && !this.closed) {
+      const options: BookRequestOptions = { timeoutMs: 5000, shouldCancel: (): boolean => this.closed };
+      const cancelled = await this.execute('runtime.cancel', { requestId }, options);
+      if (typeof cancelled.data['cancelled'] === 'boolean') {
+        const status = (await this.execute('runtime.status', {}, options)).data;
+        const ids = status['activeRequestIds'];
+        if (!this.closed && status['shuttingDown'] === false && Array.isArray(ids) &&
+          ids.length === status['activeRequestCount'] && ids.every((id): boolean =>
+            typeof id === 'number' && Number.isSafeInteger(id) && id > 0) &&
+          !ids.includes(requestId)) return;
+      }
     }
+    throw new Error('后台书籍请求尚未确认终止，请稍后重试');
   }
 
   beginSearch(): void {
@@ -382,9 +474,10 @@ export class BookAcquisitionCoordinator {
     this.additionEpochs.set(key, additionEpoch);
     const generation = this.preparationGeneration;
     const current = (): boolean => !this.closed && this.preparationMutations === 0 &&
-      generation === this.preparationGeneration && this.preparationRetirementError === undefined && addition.active &&
+      generation === this.preparationGeneration && addition.active &&
       this.additionEpochs.get(key) === additionEpoch;
     const run = async (): Promise<ReaderCoreResultEvent> => {
+      await this.settleCancelledPreparations([{ kind: 'book', sourceId: seed.sourceId, bookId: seed.bookId }], true);
       if (!current()) throw new RemoteReadingGatewayError('cancelled', '书籍准备已取消');
       // Publish the begin owner before dispatch, including reentrant adapters.
       // Cancel waits for this metadata request only, never for chapter HTTP.
@@ -449,7 +542,7 @@ export class BookAcquisitionCoordinator {
     allowCatalogAcquisition: () => boolean = (): boolean => true): Promise<void> {
     if (!this.supportsCapability('reading.preparation.v1')) return Promise.resolve();
     return this.readingPreparations.resume((): boolean => allowed() && !this.closed &&
-      this.preparationMutations === 0 && this.preparationRetirementError === undefined && this.foregroundRequests === 0,
+      this.preparationMutations === 0 && this.foregroundRequests === 0,
       allowCatalogAcquisition);
   }
 
@@ -505,8 +598,8 @@ export class BookAcquisitionCoordinator {
     this.preparationGroups.clear();
     for (const candidates of groups.slice(0, 6)) {
       if (candidates.length === 0 || candidates[0].seed.sourceId === 'local') continue;
-      const key = JSON.stringify(candidates.map((candidate: BookAcquisitionCandidate): string =>
-        JSON.stringify([candidate.seed.sourceId, candidate.seed.bookId, candidate.seed.sourceVersion])));
+      const key = JSON.stringify(candidates.map((candidate: BookAcquisitionCandidate): (string | undefined)[] =>
+        [candidate.seed.sourceId, candidate.seed.bookId, candidate.seed.sourceVersion]));
       this.preparationGroups.add(key);
       if (!forceRefresh && this.attempted.has(key)) continue;
       this.pending.set(key, { candidates, scope: this.scope, forceRefresh });
@@ -527,51 +620,130 @@ export class BookAcquisitionCoordinator {
     const deadline = priority === 'background' ? Number.POSITIVE_INFINITY :
       Date.now() + Math.max(1, options.budgetMs ?? 45000);
     const isCurrent = (): boolean => !this.closed && options.isCurrent?.() !== false && Date.now() < deadline;
-    const actualOptions: RemoteReadingOpenOptions = { ...options, isCurrent };
+    this.assertCandidateCurrent(options, deadline);
     const primary = candidates[0]?.seed;
-    const normalize = bookIdentityText;
-    const title = normalize(primary?.title ?? '');
+    const title = bookIdentityText(primary?.title ?? '');
     const author = bookAuthorIdentity(primary?.author ?? '', primary?.authorIdentity, primary?.sourceVersion);
+    const contentKind = primary?.contentKind ?? 'text';
     const seen = new Set<string>();
-    const ordered = candidates.slice().sort((a: BookAcquisitionCandidate, b: BookAcquisitionCandidate): number =>
-      (a.failed ? 2 : a.catalogReady ? 0 : 1) - (b.failed ? 2 : b.catalogReady ? 0 : 1));
     let unverifiedAttempts = 0;
-    let failure: Error = new Error('没有可用的同书候选');
-    for (const candidate of ordered) {
-      this.assertCandidateCurrent(options, deadline);
-      if ((candidate.seed.contentKind ?? 'text') !== (primary?.contentKind ?? 'text')) continue;
-      // A display grouping is not proof of identity. In particular, blank
-      // authors cannot authorize automatic substitution between sources.
-      if (primary !== undefined && (candidate.seed.sourceId !== primary.sourceId || candidate.seed.bookId !== primary.bookId) &&
-        (author.length === 0 || normalize(candidate.seed.title) !== title || bookAuthorIdentity(candidate.seed.author, candidate.seed.authorIdentity, candidate.seed.sourceVersion) !== author)) continue;
-      const key = acquisitionBookKey(candidate.seed.sourceId, candidate.seed.bookId);
-      if (seen.has(key)) continue;
+    const ordered = candidates.slice().sort((a: BookAcquisitionCandidate, b: BookAcquisitionCandidate): number =>
+      (a.failed ? 2 : a.catalogReady ? 0 : 1) - (b.failed ? 2 : b.catalogReady ? 0 : 1)).filter((candidate: BookAcquisitionCandidate): boolean => {
+      const seed = candidate.seed;
+      if ((seed.contentKind ?? 'text') !== contentKind) return false;
+      // A display grouping is not proof of identity. Blank authors cannot authorize source substitution.
+      if (primary !== undefined && (seed.sourceId !== primary.sourceId || seed.bookId !== primary.bookId) &&
+        (author.length === 0 || bookIdentityText(seed.title) !== title ||
+          bookAuthorIdentity(seed.author, seed.authorIdentity, seed.sourceVersion) !== author)) return false;
+      const key = acquisitionBookKey(seed.sourceId, seed.bookId);
+      if (seen.has(key)) return false;
       seen.add(key);
-      if (priority === 'background' && candidate.failed && !options.forceRefresh) continue;
-      if (priority === 'background' && !candidate.catalogReady && unverifiedAttempts >= 3) continue;
+      if (priority === 'background' && (candidate.failed && !options.forceRefresh ||
+        !candidate.catalogReady && unverifiedAttempts >= 3)) return false;
       if (!candidate.catalogReady) unverifiedAttempts += 1;
-      try {
-        let admission = await this.waitForCandidate(this.acquireBookWithBackgroundRefresh(candidate.seed, actualOptions, priority), options, deadline);
-        this.assertCandidateCurrent(options, deadline);
-        if ((admission.session.contentKind ?? 'text') !== (primary?.contentKind ?? 'text') ||
-          normalize(admission.session.book.title) !== title ||
-          (author.length > 0 && bookAuthorIdentity(admission.session.book.author, admission.session.book.authorIdentity, admission.session.sourceVersion) !== author)) {
+      return true;
+    });
+
+    const hedgeLimit = priority === 'foreground' && options.requireReadable === true ? HEDGED_CANDIDATE_LIMIT : 1;
+    const pending = new Map<number, PendingCandidateProbe>();
+    let catalogOwner: CandidateProbe | undefined;
+    let nextRank = 0;
+    let nextHedgeAt = 0;
+    let lastFailureRank = -1;
+    let failure: Error = new Error('没有可用的同书候选');
+    let terminalFailure: CandidateProbeFailure | undefined;
+    const publishCatalog = (): void => {
+      // Keep a provisional catalog stable until its probe fails or the
+      // caller installs the winner. A later catalog alone cannot seize it.
+      if (catalogOwner?.active === true || !isCurrent()) return;
+      for (const attempt of pending.values()) {
+        if (attempt.probe.catalog === undefined) continue;
+        catalogOwner = attempt.probe;
+        options.onCatalog?.(attempt.probe.catalog);
+        return;
+      }
+    };
+    const startProbe = (candidate: BookAcquisitionCandidate): void => {
+      const rank = nextRank++;
+      const probe: CandidateProbe = { active: true };
+      nextHedgeAt = Date.now() + CANDIDATE_HEDGE_DELAY_MS;
+      const current = (): boolean => probe.active && isCurrent();
+      const actualOptions: BookPreparationOpenOptions = { ...options, isCurrent: current };
+      const acquire = async (): Promise<BookAcquisitionAdmission> => {
+        const admission = await this.acquireBookWithBackgroundRefresh(candidate.seed, actualOptions, priority);
+        this.assertCandidateCurrent(actualOptions, deadline);
+        if ((admission.session.contentKind ?? 'text') !== contentKind ||
+          bookIdentityText(admission.session.book.title) !== title ||
+          (author.length > 0 && bookAuthorIdentity(admission.session.book.author, admission.session.book.authorIdentity,
+            admission.session.sourceVersion) !== author)) {
           throw new RemoteReadingGatewayError('invalidResponse', '详情书名或作者与所选书籍不一致', 'book.detail');
         }
-        options.onCatalog?.(admission.session);
-        if (options.requireReadable === true) {
-          const session = await this.waitForCandidate(this.verifyCandidateBody(admission.session, actualOptions, priority), options, deadline);
-          admission = { ...admission, session };
+        probe.catalog = admission.session;
+        publishCatalog();
+        if (options.requireReadable !== true) return admission;
+        return { ...admission, session: await this.verifyCandidateBody(admission.session, actualOptions, priority) };
+      };
+      const completion = acquire().then(
+        (admission): CandidateProbeResult => ({ kind: 'admitted', rank, admission }),
+        (error: Error): CandidateProbeResult => ({ kind: 'failed', rank, error }),
+      );
+      pending.set(rank, { probe, completion });
+    };
+
+    try {
+      while (pending.size > 0 || (terminalFailure === undefined && nextRank < ordered.length)) {
+        this.assertCandidateCurrent(options, deadline);
+        // An outright failure can advance immediately. Once the hedged group
+        // drains, the remaining candidates use the original serial fallback.
+        if (pending.size === 0) startProbe(ordered[nextRank]);
+        const canHedge = terminalFailure === undefined && nextRank < hedgeLimit && nextRank < ordered.length;
+        const outcome = await this.waitForCandidateProbe(pending, options, deadline, canHedge ? nextHedgeAt : undefined);
+        this.assertCandidateCurrent(options, deadline);
+        if (outcome === undefined) {
+          startProbe(ordered[nextRank]);
+          continue;
         }
-        this.assertCandidateCurrent(options, deadline);
-        return admission;
-      } catch (error) {
-        this.assertCandidateCurrent(options, deadline);
-        if (!(error instanceof RemoteReadingGatewayError) || !this.canTryAnotherCandidate(error)) throw error;
-        failure = error;
+        const completed = pending.get(outcome.rank);
+        pending.delete(outcome.rank);
+        // Leave the winner's optional background refresh under the original
+        // session guard. Only this race's other consumers are retired.
+        if (outcome.kind === 'admitted') return outcome.admission;
+        if (completed !== undefined) completed.probe.active = false;
+        if (!(outcome.error instanceof RemoteReadingGatewayError) || !this.canTryAnotherCandidate(outcome.error)) {
+          // Keep the serial terminal boundary. A speculative error cannot
+          // retire an earlier probe that may still yield a readable chapter.
+          terminalFailure = outcome;
+          for (const [rank, attempt] of pending) {
+            if (rank < outcome.rank) continue;
+            attempt.probe.active = false;
+            pending.delete(rank);
+          }
+        } else if (outcome.rank > lastFailureRank) {
+          failure = outcome.error;
+          lastFailureRank = outcome.rank;
+        }
+        this.scheduler.visibilityChanged();
+        publishCatalog();
       }
+      throw terminalFailure === undefined ? failure : terminalFailure.error;
+    } finally {
+      for (const attempt of pending.values()) attempt.probe.active = false;
+      this.scheduler.visibilityChanged();
     }
-    throw failure;
+  }
+
+  private async waitForCandidateProbe(pending: Map<number, PendingCandidateProbe>, options: BookCandidateOpenOptions,
+    deadline: number, nextHedgeAt?: number): Promise<CandidateProbeResult | undefined> {
+    const completions: Promise<CandidateProbeResult | undefined>[] = Array.from(pending.values(),
+      (attempt: PendingCandidateProbe): Promise<CandidateProbeResult> => attempt.completion);
+    let timer = -1;
+    if (nextHedgeAt !== undefined) {
+      completions.push(new Promise<CandidateProbeResult | undefined>((resolve): void => {
+        timer = setTimeout((): void => resolve(undefined), Math.max(0, nextHedgeAt - Date.now()));
+      }));
+    }
+    try { return await this.waitForCandidate(Promise.race(completions), options, deadline); }
+    finally { if (timer >= 0) clearTimeout(timer); }
   }
 
   private canTryAnotherCandidate(error: RemoteReadingGatewayError): boolean {
@@ -607,9 +779,10 @@ export class BookAcquisitionCoordinator {
   private async verifyCandidateBody(session: RemoteReadingSession, options: BookPreparationOpenOptions,
     priority: BookRequestPriority): Promise<RemoteReadingSession> {
     this.assertReadableSource(session.identity.sourceId);
-    const revision = this.readingProjectionRevision();
-    const isCurrent = (): boolean => options.isCurrent?.() !== false && revision === this.readingProjectionRevision() &&
-      this.sourceIsReadable(session.identity.sourceId);
+    const { sourceId, bookId } = session.identity;
+    const revision = this.readingProjectionRevision(sourceId, bookId);
+    const isCurrent = (): boolean => options.isCurrent?.() !== false && this.sourceIsReadable(sourceId) &&
+      revision === this.readingProjectionRevision(sourceId, bookId);
     if (session.contentKind === 'manga') {
       await this.mangaGateway(options, priority, isCurrent).verify(session, isCurrent, options.preparationRevision);
       return session;
@@ -628,20 +801,7 @@ export class BookAcquisitionCoordinator {
       try {
         const chapter = await ReadingSessionGateway.loadRemoteChapter(gatewayRuntime, session, entries[index].index, isCurrent);
         if (!isCurrent()) throw new RemoteReadingGatewayError('cancelled', '书籍请求已取消');
-        const admitted = withPreparedRemoteChapter(session, chapter, revision);
-        // Search validation, detail, add-to-shelf and reading must share the
-        // exact admitted body, not just the earlier catalog-only session.
-        // A concurrent catalog publication must never be overwritten here.
-        const key = JSON.stringify([session.identity.sourceId, session.identity.bookId, session.sourceVersion]);
-        const ready = this.prepared.get(key);
-        if (ready !== undefined && ready.projectionRevision === revision &&
-          (ready.session.contentKind ?? 'text') === (session.contentKind ?? 'text') &&
-          ready.session.entries === session.entries && ready.session.catalogVersion === session.catalogVersion &&
-          ready.session.contextVersion === session.contextVersion &&
-          this.versions.get(session.identity.sourceId) === session.sourceVersion && this.canRetainPreparedBody(key, chapter)) {
-          this.prepared.set(key, { ...ready, session: admitted });
-        }
-        return admitted;
+        return withPreparedRemoteChapter(session, chapter, revision);
       } catch (error) {
         if (!isCurrent()) throw new RemoteReadingGatewayError('cancelled', '书籍请求已取消');
         if (remoteReadingFailureKindOf(error) === 'SOURCE_CONTENT_EMPTY' && index + 1 < entries.length) continue;
@@ -653,7 +813,7 @@ export class BookAcquisitionCoordinator {
 
   private mangaGateway(options: BookPreparationOpenOptions, priority: BookRequestPriority,
     current: () => boolean): MangaAdmissionGateway {
-    const owner = this.mangaRuntime;
+    const owner = this.runtime;
     if (owner === undefined) throw new Error('MANGA_ADMISSION_HOST_REQUIRED');
     return new MangaAdmissionGateway({
       supportsCoreCapability: (capability: string): boolean => this.supportsCapability(capability),
@@ -663,26 +823,15 @@ export class BookAcquisitionCoordinator {
     });
   }
 
-  private canRetainPreparedBody(key: string, chapter: ReadingSessionChapter): boolean {
-    let bytes = readingChapterRetainedBytes(chapter);
-    if (bytes > 1024 * 1024) return false;
-    for (const [otherKey, ready] of this.prepared) {
-      const body = ready.session.preparedChapter?.chapter;
-      if (otherKey !== key && body !== undefined) bytes += readingChapterRetainedBytes(body);
-      if (bytes > 4 * 1024 * 1024) return false;
-    }
-    return true;
-  }
-
   async acquireBook(seed: RemoteReadingBookSeed, options: BookPreparationOpenOptions = {},
     priority: BookRequestPriority = 'foreground'): Promise<RemoteReadingSession> {
     if (options.isCurrent?.() === false || this.closed) throw new RemoteReadingGatewayError('cancelled', '书籍请求已取消');
     if (priority === 'foreground') this.preemptBackgroundAcquisitions(seed.sourceId, seed.bookId);
     // Register a known-source join before yielding: another caller may leave
     // in this same turn, but must not orphan a request this caller now needs.
-    if (!this.registryReady) await this.ensureSources(seed.sourceId);
+    if (!this.registryReady || this.dirtySources.has(seed.sourceId)) await this.ensureSources(seed.sourceId);
     if (options.isCurrent?.() === false || this.closed) throw new RemoteReadingGatewayError('cancelled', '书籍请求已取消');
-    // Apply the same category boundary before prepared or on-disk cache reuse.
+    // Apply the same category boundary before on-disk cache reuse.
     // A type-0 review directory is not a novel even when its old body is cached.
     this.assertReadableSource(seed.sourceId);
     const declaredContentKind = seed.contentKind;
@@ -691,19 +840,7 @@ export class BookAcquisitionCoordinator {
     const contentKind = this.presentationContentKind(seed);
     if (contentKind !== seed.contentKind) seed = { ...seed, contentKind };
     const version = this.versions.get(seed.sourceId);
-    const cacheKey = JSON.stringify([seed.sourceId, seed.bookId, version]);
-    const key = options.preparationRevision === undefined ? cacheKey : JSON.stringify([seed.sourceId, seed.bookId, version, options.preparationRevision]);
-    let ready = this.prepared.get(cacheKey);
-    if (ready !== undefined && (ready.session.contentKind ?? 'text') !== (seed.contentKind ?? 'text')) {
-      this.prepared.delete(cacheKey);
-      ready = undefined;
-    }
-    if (!options.forceRefresh && ready !== undefined && Date.now() - ready.at < CACHE_FRESH_MS) {
-      const session = this.withCatalogFreshness(ready.session);
-      this.prepared.delete(cacheKey);
-      this.prepared.set(cacheKey, { ...ready, session });
-      return session;
-    }
+    const key = JSON.stringify([seed.sourceId, seed.bookId, version, options.preparationRevision ?? null]);
     const consumer: BookConsumer = { active: true, isCurrent: options.isCurrent, canDispatch: options.canDispatch };
     const jobs = options.forceRefresh ? this.refreshes : this.jobs;
     let job = jobs.get(key) ?? (!options.forceRefresh ? this.refreshes.get(key) : undefined);
@@ -711,42 +848,30 @@ export class BookAcquisitionCoordinator {
       await this.waitForCandidate(job.promise.catch((_error: Error): void => {}), options, Number.POSITIVE_INFINITY);
       return this.acquireBook(seed, options, priority);
     }
-    if (options.forceRefresh && job === undefined && this.jobs.has(key)) {
-      // A cache admission cannot satisfy forceRefresh. Its complete session
-      // remains owned by its existing consumers; then start/join real refresh.
-      await this.waitForCandidate(this.jobs.get(key)?.promise.catch((_error: Error): void => {}) ??
-        Promise.resolve(), options, Number.POSITIVE_INFINITY);
+    const admission = options.forceRefresh && job === undefined ? this.jobs.get(key) : undefined;
+    if (admission !== undefined) {
+      // Finish the cache-first acquisition before starting the refresh. A
+      // foreground waiter can keep that dependency alive and dispatch it.
+      const pending = priority === 'foreground' && !this.bookJobCancelled(admission) ?
+        this.joinBookJob(admission, consumer, priority) : this.waitForCandidate(admission.promise, options, Number.POSITIVE_INFINITY);
+      await pending.catch((_error: Error): void => {});
       return this.acquireBook(seed, options, priority);
     }
     if (job !== undefined) {
-      job.consumers.push(consumer);
-      if (priority === 'foreground') {
-        job.priority = priority;
-        this.scheduler.promote(seed.sourceId, seed.bookId);
-      }
-      this.scheduler.visibilityChanged();
-      const session = await this.consumeJob(job, consumer);
+      const session = await this.joinBookJob(job, consumer, priority);
       if ((session.contentKind ?? 'text') !== (seed.contentKind ?? 'text')) return this.acquireBook(seed, options, priority);
       return session;
     }
-    const next: BookJob = { priority,
+    const next: BookJob = { id: ++this.nextAcquisitionId, priority,
       started: false, consumers: [consumer], sourceId: seed.sourceId, bookId: seed.bookId, preempted: false, cancelled: false,
       preparationRevision: options.preparationRevision,
       promise: Promise.resolve(undefined as unknown as RemoteReadingSession) };
     // The process shares one detail→TOC chain only while a real consumer owns it.
     // Starting a request does not grant it a lifetime beyond every caller.
-    const projectionAtStart = this.projectionRevision;
     next.promise = this.openBook(seed, version, next, options.forceRefresh === true)
       .then((session: RemoteReadingSession): RemoteReadingSession => {
         if (declaredContentKind !== undefined && (session.contentKind ?? 'text') !== declaredContentKind)
           throw new RemoteReadingGatewayError('invalidInput', '书籍类型与当前请求不一致，请重新打开书籍。');
-        if (this.versions.get(seed.sourceId) === version && !this.bookJobCancelled(next)) {
-          this.prepared.set(cacheKey, { session, at: Date.now(), projectionRevision: projectionAtStart });
-          while (this.prepared.size > PREPARED_SESSION_LIMIT) {
-            const oldest = this.prepared.keys().next().value;
-            if (oldest !== undefined) this.prepared.delete(oldest);
-          }
-        }
         return session;
       }).finally((): void => {
         if (jobs.get(key) === next) jobs.delete(key);
@@ -755,6 +880,16 @@ export class BookAcquisitionCoordinator {
       });
     jobs.set(key, next);
     return this.consumeJob(next, consumer);
+  }
+
+  private joinBookJob(job: BookJob, consumer: BookConsumer, priority: BookRequestPriority): Promise<RemoteReadingSession> {
+    job.consumers.push(consumer);
+    if (priority === 'foreground') {
+      job.priority = priority;
+      this.scheduler.promote(job.id);
+    }
+    this.scheduler.visibilityChanged();
+    return this.consumeJob(job, consumer);
   }
 
   private async consumeJob(job: BookJob, consumer: BookConsumer): Promise<RemoteReadingSession> {
@@ -785,10 +920,7 @@ export class BookAcquisitionCoordinator {
     for (const jobs of [this.jobs, this.refreshes]) {
       for (const job of jobs.values()) {
         if (this.bookJobCancelled(job) || job.priority !== 'background') continue;
-        if (job.sourceId === sourceId && job.bookId === bookId) {
-          job.priority = 'foreground';
-          this.scheduler.promote(sourceId, bookId);
-        } else if (job.started) {
+        if (job.started && (job.sourceId !== sourceId || job.bookId !== bookId)) {
           // Unlike navigation detachment, a foreground preemption explicitly
           // cancels speculative Core/JS work so the reading lane is released.
           job.preempted = true;
@@ -822,12 +954,10 @@ export class BookAcquisitionCoordinator {
     options: RemoteReadingOpenOptions = {}, priority: BookRequestPriority = 'foreground',
     canDispatchBackground?: () => boolean):
     Promise<BookAcquisitionAdmission> {
-    if (!this.registryReady) await this.ensureSources(seed.sourceId);
-    if (options.isCurrent?.() === false || this.closed) throw new RemoteReadingGatewayError('cancelled', '书籍请求已取消');
-    const version = this.versions.get(seed.sourceId);
     const session = await this.acquireBook(seed, options, priority);
     if (options.isCurrent?.() === false || this.closed) throw new RemoteReadingGatewayError('cancelled', '书籍请求已取消');
-    if (session.refreshRecommended !== true || options.forceRefresh || this.closed || version === undefined) return { session };
+    if (!bookAdmissionNeedsBackgroundRefresh(session, options.forceRefresh === true) ||
+      this.versions.get(seed.sourceId) === undefined) return { session };
     const backgroundRefresh = this.acquireBook(seed,
       { forceRefresh: true, isCurrent: options.isCurrent, canDispatch: canDispatchBackground ?? options.canDispatch }, 'background');
     // The process owns failure recording even if its page/viewport subscriber
@@ -848,7 +978,7 @@ export class BookAcquisitionCoordinator {
 
   async reportVerdict(session: RemoteReadingSession, chapterIndex: number, chapterUrl: string,
     contentVersion: string, bodyVersion: string | undefined, processingVersion: string | undefined,
-    message?: string, checkedAt: number = this.beginAttempt()): Promise<void> {
+    message?: string, checkedAt: number = this.beginAttempt(), isCurrent?: () => boolean): Promise<void> {
     const version = session.sourceVersion;
     if (version === undefined || version.length === 0 || session.acquisitionMode === 'offline' ||
       session.catalogVersion === undefined || session.contextVersion === undefined ||
@@ -859,19 +989,21 @@ export class BookAcquisitionCoordinator {
       bodyVersion, processingVersion,
       stage: message === undefined ? 'readable' : 'failed', checkedAt };
     if (message !== undefined) { acquisition['message'] = message; acquisition['failureStage'] = 'chapter'; }
-    await this.request('search-book.put', { origin: session.identity.sourceId, bookUrl: session.identity.bookId, acquisition });
+    // Runtime startup yields before dispatch. Preserve the owner's guard up
+    // to Core admission so a retired probe cannot publish a queued verdict.
+    const options: BookRequestOptions = isCurrent === undefined ? {} : { shouldCancel: (): boolean => !isCurrent() };
+    await this.request('search-book.put', { origin: session.identity.sourceId, bookUrl: session.identity.bookId, acquisition }, options);
   }
 
   close(): void {
     this.closed = true;
     this.preparationGeneration += 1;
     this.preparationRequests.clear();
-    this.preparationRetirementError = undefined;
     this.readingPreparations.close();
     this.scope += 1;
     this.pending.clear();
+    this.stopForegroundObservation?.();
     this.scheduler.close();
-    this.prepared.clear();
     this.jobs.clear();
     this.refreshes.clear();
     this.books.close();
@@ -887,7 +1019,10 @@ export class BookAcquisitionCoordinator {
     forceRefresh: boolean): Promise<RemoteReadingSession> {
     const attemptId = this.beginAttempt();
     const started = Date.now();
-    const stored = await this.request('search-book.get', { origin: seed.sourceId, bookUrl: seed.bookId });
+    const processCurrent = (): boolean => !this.bookJobCancelled(job) && this.versions.get(seed.sourceId) === version &&
+      this.sourceIsReadable(seed.sourceId);
+    const stored = await this.request('search-book.get', { origin: seed.sourceId, bookUrl: seed.bookId },
+      { shouldCancel: (): boolean => !processCurrent() });
     const row = objectValue(stored.data['book']);
     if ((typeof row?.['origin'] === 'string' && row['origin'] !== seed.sourceId) ||
       (typeof row?.['bookUrl'] === 'string' && row['bookUrl'] !== seed.bookId)) {
@@ -919,8 +1054,6 @@ export class BookAcquisitionCoordinator {
         actual.searchVariables = seed.sourceVersion === version ? seed.searchVariables : [];
       }
     }
-    const processCurrent = (): boolean => !this.bookJobCancelled(job) && this.versions.get(seed.sourceId) === version &&
-      this.sourceIsReadable(seed.sourceId);
     const isCurrent = (): boolean => processCurrent();
     const canDispatch = (): boolean => (job.priority !== 'background' || !this.hasForegroundAcquisition()) &&
       (job.started || job.consumers.some((consumer: BookConsumer): boolean =>
@@ -928,7 +1061,7 @@ export class BookAcquisitionCoordinator {
     const gatewayRuntime: ReadingGatewayRuntime = {
       request: (method: string, params?: JsonObject, options?: RequestOptions): Promise<ReaderCoreResultEvent> =>
         this.request(method, this.withPreparationRevision(method, params ?? {}, job.preparationRevision), { ...options, shouldCancel: (): boolean => !isCurrent(),
-          canContinue: processCurrent, canDispatch, onDispatch: (): void => { job.started = true; } }, job.priority),
+          canContinue: processCurrent, canDispatch, onDispatch: (): void => { job.started = true; } }, job.priority, job.id),
     };
     let cacheFailure: RemoteReadingGatewayError | undefined;
     if (!forceRefresh) {
@@ -973,7 +1106,8 @@ export class BookAcquisitionCoordinator {
           await this.request('search-book.put', { origin: seed.sourceId, bookUrl: seed.bookId,
             acquisition: { schemaVersion: 2, sourceVersion: version, checkedAt: attemptId,
               failureStage: forceRefresh ? 'refresh' : failure.command === 'book.detail' ? 'detail' : 'catalog',
-              stage: 'failed', failureCategory: failure.category, message: errorMessageOf(failure) } });
+              stage: 'failed', failureCategory: failure.category, message: errorMessageOf(failure) } },
+            { shouldCancel: (): boolean => !isCurrent() });
         } catch (_publicationError) { /* A failed fact publication never erases the original source failure. */ }
       }
       throw failure;
@@ -1014,23 +1148,23 @@ export class BookAcquisitionCoordinator {
   }
 
   private async ensureSources(sourceId: string): Promise<void> {
-    if (this.registryReady || this.knownSources.has(sourceId)) return;
+    if (!this.dirtySources.has(sourceId) && (this.registryReady || this.knownSources.has(sourceId))) return;
     const exactSource = this.supportsCapability('source.list.byId.v1') ? sourceId : undefined;
     let pending = this.sourceLoads.get(exactSource);
     if (pending === undefined) {
       const params: JsonObject = exactSource !== undefined ? { sourceId: exactSource } :
         this.supportsCapability('source.list.summary.v1') ? { includeBookSource: false } : {};
-      pending = this.request('source.list', params).then((): void => {}).finally((): void => {
+      pending = this.request('source.list', params).then((result): void => {
+        if (!Array.isArray(result.data['sources'])) throw new Error('书源列表回执无效');
+      }).finally((): void => {
         this.sourceLoads.delete(exactSource);
       });
       this.sourceLoads.set(exactSource, pending);
     }
     await pending;
-    if (exactSource !== undefined) {
-      if (this.closed) throw new Error('书籍任务已关闭');
-      // A rule mutation can retire the exact response while it is in flight.
-      if (!this.registryReady && !this.knownSources.has(sourceId)) await this.ensureSources(sourceId);
-    }
+    if (this.closed) throw new Error('书籍任务已关闭');
+    if (this.dirtySources.has(sourceId) || (!this.registryReady && !this.knownSources.has(sourceId)))
+      await this.ensureSources(sourceId);
   }
 
   private observeSources(data: JsonObject, complete: boolean): void {
@@ -1052,7 +1186,10 @@ export class BookAcquisitionCoordinator {
     }
     this.versions = versions;
     this.sourceCategories = categories;
-    if (complete) this.registryReady = true;
+    if (complete) {
+      this.registryReady = true;
+      this.dirtySources.clear();
+    }
   }
 
   private sourceIsReadable(sourceId: string): boolean {

@@ -179,7 +179,7 @@ async function fixture(t: TestContext) {
     async activate(backend: Cli, flushCaches = true) {
       await seed(backend);
       cli = backend; sourceRevision += 1; libraryActivation += 1;
-      if (flushCaches) flushRegisteredLibraryCaches();
+      if (flushCaches) flushRegisteredLibraryCaches(undefined, runtime);
     },
     calls(method: string) { return requests.filter(request => request.method === method).map(request => request.params); },
   };
@@ -212,6 +212,45 @@ test('lost commit ACK is recovered by the exact operation ID and payload, and ca
   assert.equal((receipt.data['transaction'] as JsonObject)['phase'], 'finalized');
 });
 
+test('Back closes a switch while the committed Core acknowledgement is still in flight', async t => {
+  const f = await fixture(t);
+  const committed = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  f.intercept(async (cli, method, params, options) => {
+    const result = await cli.request(method, params, options);
+    if (method === 'source.switch.commit') {
+      committed.resolve();
+      await release.promise;
+    }
+    return result;
+  });
+  const { scope, candidate } = await f.open();
+  const switching = f.host.pick(candidate, scope);
+  await committed.promise;
+  let otherScope = 0;
+  try {
+    assert.equal(f.host.canClose(scope), true);
+    assert.equal(f.host.consumeBack(scope), true);
+    assert.equal(f.host.current().visible, false);
+    assert.equal(f.host.blocksExit(f.origin), false);
+    assert.equal(f.host.consumeBack(scope), false);
+    assert.deepEqual(f.effects.map(effect => effect.kind), ['closed']);
+    otherScope = (await f.open(f.host, await addUnrelatedBook(f))).scope;
+  } finally {
+    release.resolve();
+    await switching;
+  }
+  assert.equal(f.host.current().scopeId, otherScope);
+  assert.equal(f.host.current().write, undefined);
+  assert.equal(f.host.close(otherScope), true);
+  assert.deepEqual(f.effects.map(effect => effect.kind), ['closed', 'closed']);
+  const [original] = f.calls('source.switch.commit');
+  await f.view.afterChange(() => assert.equal(f.host.open(f.context, f.view.lease), true),
+    snapshot => !snapshot.visible && snapshot.write?.confirmation === 'confirmed', 'readback of the landed switch');
+  assert.deepEqual(f.calls('source.switch.commit'), [original]);
+  assert.equal(f.host.currentTransactionId(f.target), original['operationId']);
+  assert.deepEqual(f.effects.map(effect => effect.kind), ['closed', 'closed', 'canonicalReady']);
+});
+
 test('a missing post-dispatch commit is retried once with the same payload after querying Core', async t => {
   const f = await fixture(t);
   let rejectDelivery = true;
@@ -229,11 +268,16 @@ test('a missing post-dispatch commit is retried once with the same payload after
   assert.equal(unknown.write?.confirmation, 'unknown');
   assert.equal(unknown.state.kind, 'failure');
   assert.equal(unknown.state.transactionId, undefined);
-  assert.equal(f.host.close(scope), false);
+  assert.equal(f.host.close(scope), true);
+  assert.equal(f.host.current().visible, false);
+  assert.equal(f.host.current().write?.confirmation, 'unknown');
   assert.deepEqual((await f.cli.request('source.switch.pending.list', {})).data['pending'], []);
-  assert.deepEqual(f.effects, []);
+  assert.deepEqual(f.effects.map(effect => effect.kind), ['closed']);
 
-  await f.view.afterChange(() => { f.host.retry(scope); f.host.retry(scope); },
+  const reopened = await f.view.afterChange(() => assert.equal(f.host.open(f.context, f.view.lease), true),
+    snapshot => snapshot.visible && snapshot.state.kind === 'failure',
+    'original command recovery after close');
+  await f.view.afterChange(() => { f.host.retry(reopened.scopeId); f.host.retry(reopened.scopeId); },
     snapshot => !snapshot.visible && snapshot.write?.confirmation === 'confirmed', 'same operation replay');
   const commits = f.calls('source.switch.commit');
   assert.equal(commits.length, 2);
@@ -242,7 +286,7 @@ test('a missing post-dispatch commit is retried once with the same payload after
   assert.deepEqual(f.requests[lastCommitIndex - 1], { method: 'source.switch.transaction.query',
     params: { operationId: commits[0]['operationId'], expected: commits[0] } });
   assert.equal(f.host.currentTransactionId(f.target), commits[0]['operationId']);
-  assert.deepEqual(f.effects.map(effect => effect.kind), ['targetReady']);
+  assert.deepEqual(f.effects.map(effect => effect.kind), ['closed', 'targetReady']);
 });
 
 test('a pause for a rejected library restore preserves the original uncertain switch', async t => {
@@ -434,11 +478,13 @@ for (const heldRead of ['source.switch.pending.list', 'source.list']) test(`the 
   assert.deepEqual(f.calls('source.switch.commit'), []);
 });
 
-test('book B can discover separately and never replays book A while the original same-process outcome is unknown', async t => {
+test('unrelated book can take the next Core sequence while the prior book retains an exact recovery query', async t => {
   const f = await fixture(t);
   const unrelated = await addUnrelatedBook(f);
+  let dropped = false;
   f.intercept(async (cli, method, params, options) => {
-    if (method === 'source.switch.commit') {
+    if (method === 'source.switch.commit' && !dropped) {
+      dropped = true;
       options?.onDispatch?.();
       throw new Error('transport dropped before Core received it');
     }
@@ -448,24 +494,72 @@ test('book B can discover separately and never replays book A while the original
   await f.host.pick(first.candidate, first.scope);
   const original = f.calls('source.switch.commit')[0];
   assert.equal(f.host.current().write?.confirmation, 'unknown');
-  f.host.retire();
+  assert.equal((await f.cli.request('source.switch.transaction.query',
+    { operationId: original['operationId'], expected: original })).data['transaction'], null);
+  assert.equal(f.host.consumeBack(first.scope), true);
   const queryCount = f.calls('source.switch.transaction.query').length;
   const second = await f.open(f.host, unrelated);
   assert.equal(f.calls('source.switch.transaction.query').length, queryCount);
   await f.host.pick(second.candidate, second.scope);
-  assert.equal(f.host.current().state.kind, 'discoveryError');
-  assert.deepEqual(f.calls('source.switch.commit'), [original]);
-  assert.deepEqual(f.effects, []);
+  const [, unrelatedCommit] = f.calls('source.switch.commit');
+  assert.ok(unrelatedCommit);
+  assert.equal(unrelatedCommit['sequence'], original['sequence']);
+  const unrelatedTarget = unrelatedCommit['target'] as typeof f.target;
+  const unrelatedId = String(unrelatedCommit['operationId']);
+  await writeFirstTargetPosition(f.cli, unrelatedTarget, 0, unrelatedId);
+  f.host.targetCommitted(unrelatedTarget, unrelatedId);
 
-  await f.cli.request('source.switch.commit', original);
-  await f.cli.request('source.switch.rollback', { transactionId: original['operationId'] });
-  f.intercept((cli, method, params, options) => cli.request(method, params, options));
-  assert.equal(f.host.close(second.scope), true);
-  const third = await f.open(f.host, unrelated);
-  await f.host.pick(third.candidate, third.scope);
-  assert.equal(f.calls('source.switch.commit').length, 2);
-  assert.equal(f.calls('source.switch.commit')[1]['sequence'], 2);
-  assert.deepEqual(f.effects.map(effect => effect.kind), ['closed', 'targetReady']);
+  const stale = await f.view.afterChange(() => assert.equal(f.host.open(f.context, f.view.lease), true),
+    snapshot => snapshot.visible && snapshot.state.kind === 'discoveryError', 'superseded original sequence');
+  assert.deepEqual(f.calls('source.switch.transaction.query').at(-1),
+    { operationId: original['operationId'], expected: original });
+  const fresh = await f.view.afterChange(() => f.host.retry(stale.scopeId),
+    snapshot => snapshot.state.kind === 'candidates' && snapshot.state.refreshing === false, 'fresh original book candidates');
+  assert.equal(fresh.state.kind, 'candidates');
+  await f.host.pick(fresh.state.candidates[0], fresh.scopeId);
+  const commits = f.calls('source.switch.commit');
+  assert.equal(commits.length, 3);
+  assert.notEqual(commits[2]['operationId'], original['operationId']);
+  assert.equal(commits[2]['sequence'], 2);
+  assert.deepEqual(f.effects.map(effect => effect.kind), ['closed', 'targetReady', 'targetReady']);
+});
+
+test('a definitive Core rejection releases the retry while leaving an overlapping legacy transaction intact', async t => {
+  const f = await fixture(t);
+  let dropped = false;
+  f.intercept(async (cli, method, params, options) => {
+    if (method === 'source.switch.commit' && !dropped) {
+      dropped = true;
+      options?.onDispatch?.();
+      throw new Error('transport dropped before Core received it');
+    }
+    return cli.request(method, params, options);
+  });
+  const opening = await f.open();
+  await f.host.pick(opening.candidate, opening.scope);
+  const [original] = f.calls('source.switch.commit');
+  assert.equal(f.host.current().write?.confirmation, 'unknown');
+
+  const legacy = await f.cli.request('source.switch.commit', {
+    from: f.origin, target: { ...f.target, title: f.context.query.bookName, author: f.context.query.author },
+    newToc: [{ chapterId: '1', chapterTitle: 'Chapter 1', chapterUrl: 'https://new.example/ch1', order: 0 }],
+    currentChapterTitle: 'Chapter 1', currentChapterIndex: 0, updatedAt: 1000,
+  });
+  const legacyId = legacy.data['transactionId'];
+  const failed = await f.view.afterChange(() => f.host.retry(opening.scope),
+    snapshot => snapshot.visible && snapshot.state.kind === 'discoveryError', 'definitive Core rejection');
+  assert.equal(failed.write, undefined);
+  assert.deepEqual(f.calls('source.switch.commit'), [original, original]);
+  assert.equal((await f.cli.request('source.switch.transaction.query',
+    { operationId: original['operationId'], expected: original })).data['transaction'], null);
+  const pending = (await f.cli.request('source.switch.pending.list', {})).data['pending'] as JsonObject[];
+  assert.deepEqual(pending.map(record => record['transactionId']), [legacyId]);
+  assert.equal(f.host.consumeBack(opening.scope), true);
+  await f.cli.request('source.switch.rollback', { transactionId: legacyId });
+  const fresh = await f.open();
+  await f.host.pick(fresh.candidate, fresh.scope);
+  assert.equal(f.calls('source.switch.commit').length, 3);
+  assert.notEqual(f.calls('source.switch.commit')[2]['operationId'], original['operationId']);
 });
 
 test('a successful commit ACK keeps a finalized Core transaction out of reader undo', async t => {
@@ -589,7 +683,7 @@ test('a late pending list from the previous library never exposes its transactio
   }
   assert.equal(await obsolete, undefined);
   assert.equal(reader.current().pending, undefined);
-  flushRegisteredLibraryCaches();
+  flushRegisteredLibraryCaches(undefined, f.runtime);
   f.intercept((cli, method, params, options) => cli.request(method, params, options));
   assert.equal(await f.host.resolveTransaction(f.target, () => true), undefined);
 });
@@ -710,7 +804,7 @@ test('Core startup recovery rolls back a landed switch with no Host command and 
   assert.deepEqual({ sourceId: restored['sourceId'], bookId: restored['bookId'] }, f.origin);
 });
 
-test('rollback retries the same Core transaction when the first dispatch did not reach Core', async t => {
+test('Back releases the target reader while the exact Core rollback remains retryable', async t => {
   const f = await fixture(t);
   const { scope, candidate } = await f.open();
   await f.host.pick(candidate, scope);
@@ -739,13 +833,24 @@ test('rollback retries the same Core transaction when the first dispatch did not
   assert.equal(attempts, 2);
   assert.equal(f.host.current().write?.confirmation, 'unknown');
   assert.equal(f.host.current().write?.transactionId, id);
-  assert.equal(f.host.close(targetScope), false);
-  await f.view.afterChange(() => f.host.retry(targetScope),
+  assert.equal(f.host.blocksExit(f.target), true);
+  const pendingBeforeBack = (await f.cli.request('source.switch.pending.list', {})).data['pending'];
+  assert.equal(f.host.consumeBack(targetScope), true);
+  assert.equal(f.host.current().visible, false);
+  assert.equal(f.host.blocksExit(f.target), false);
+  assert.equal(f.host.currentTransactionId(f.target), id);
+  assert.deepEqual((await f.cli.request('source.switch.pending.list', {})).data['pending'], pendingBeforeBack);
+  const retained = (await f.cli.request('source.switch.transaction.query', { operationId: id })).data['transaction'] as JsonObject;
+  assert.equal(retained['phase'], 'pending');
+  const reopened = await f.view.afterChange(() => assert.equal(f.host.open(targetContext, f.view.lease), true),
+    snapshot => snapshot.visible && snapshot.state.kind === 'failure',
+    'rollback recovery after Back');
+  await f.view.afterChange(() => f.host.retry(reopened.scopeId),
     snapshot => !snapshot.visible && snapshot.write?.confirmation === 'confirmed', 'rollback replay');
   assert.deepEqual(f.calls('source.switch.rollback'), [{ transactionId: id }, { transactionId: id }, { transactionId: id }]);
   const lastRollbackIndex = f.requests.findLastIndex(request => request.method === 'source.switch.rollback');
   assert.deepEqual(f.requests[lastRollbackIndex - 1], { method: 'source.switch.transaction.query', params: { operationId: id } });
-  assert.deepEqual(f.effects.map(effect => effect.kind), ['targetReady', 'rollbackReady']);
+  assert.deepEqual(f.effects.map(effect => effect.kind), ['targetReady', 'closed', 'rollbackReady']);
   assert.equal(f.host.currentTransactionId(f.target), undefined);
 });
 

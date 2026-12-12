@@ -1,3 +1,4 @@
+import type { ChapterPayDecision } from '../../../common/reading/ChapterPayActionPolicy';
 import { sourceSwitchTriggerFocusId } from '../../../common/SourceSwitchSurfaceLifecycle';
 import type { SourceSwitchPresentation } from '../../source/presentation/SourceSwitchPresentation';
 import type { ReaderExitRequest } from '../presentation/ReadingEntryPresentation';
@@ -49,7 +50,8 @@ type PreparedReaderRoute = 'reading' | 'directory';
 
 @Component
 export struct ReaderShell {
-  private readonly mangaSettingsGateway: ReaderSettingsGateway = new ReaderSettingsGateway(ReaderRuntimeOwner.current());
+  private readonly runtimeOwner: ReaderRuntimeOwner = ReaderRuntimeOwner.current();
+  private readonly mangaSettingsGateway: ReaderSettingsGateway = new ReaderSettingsGateway(this.runtimeOwner);
   @StorageProp('readerWindowChromeUnderlayColor') private chromeUnderlayColor: string =
     readerAppColor('app.window.background', 'day');
   @StorageProp('readerWindowChromeThemeId') private chromePaperThemeId: string = '';
@@ -58,6 +60,9 @@ export struct ReaderShell {
   private navigationPreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
   @State private paneWidth: number = 0;
   @State private paneHeight: number = 0;
+  @State private mangaSettingsReady: boolean = false;
+  private settingsMount: number = 0;
+  private mounted: boolean = false;
 
   // 阅读内容。
   @Prop bookId: string = '';
@@ -67,7 +72,7 @@ export struct ReaderShell {
   @Prop sourceName: string = '';
   @Prop bookKind: string | undefined = undefined;
   // Explicit Core content fact; never infer this from the free-form genre.
-  @Prop contentKind: 'text' | 'manga' = 'text';
+  @Prop @Watch('prepareMangaSettings') contentKind: 'text' | 'manga' = 'text';
   @Prop inBookshelf: boolean = true;
   @Prop bookAuthor: string = '';
   @Prop bookCoverUrl: string = '';
@@ -148,6 +153,7 @@ export struct ReaderShell {
     (_sourceId: string, _bookId: string): Promise<string | undefined> => Promise.resolve(undefined);
   onReadingCommitted: (commit: ReadingCommit) => void = (_commit: ReadingCommit): void => {};
   onReadingPrefetchActivity?: (sourceId: string, bookId: string, activity: ReadingPrefetchActivity) => void;
+  confirmChapterPay: ChapterPayDecision = async (): Promise<boolean> => false;
   onReadingFailure: (sourceId: string, bookId: string, message: string,
     failureKind?: RemoteReadingFailureKind) => void =
     (_sourceId: string, _bookId: string, _message: string,
@@ -188,6 +194,23 @@ export struct ReaderShell {
   onRefreshSourceSwitch: (scopeId?: number) => void = (): void => {};
   onPickSource: (candidate: SourceSwitchCandidate, scopeId?: number) => void = (_candidate: SourceSwitchCandidate): void => {};
   onRollbackSourceSwitch: (scopeId?: number) => void = (): void => {};
+
+  aboutToAppear(): void { this.mounted = true; this.prepareMangaSettings(); }
+
+  aboutToDisappear(): void {
+    this.mounted = false;
+    this.settingsMount += 1;
+  }
+
+  private prepareMangaSettings(): void {
+    if (!this.mounted || this.contentKind !== 'manga' || this.mangaSettingsReady) return;
+    const mount = this.settingsMount;
+    const current = (): boolean => this.mounted && this.settingsMount === mount && this.contentKind === 'manga' &&
+      ReaderRuntimeOwner.isCurrent(this.runtimeOwner);
+    void this.mangaSettingsGateway.waitForMangaSettings(current).then((ready: boolean): void => {
+      if (ready && current()) this.mangaSettingsReady = true;
+    });
+  }
 
   private frameStyle(): ReaderFrameStyle {
     return readerFrameStyle({ backgroundColor: this.chromeUnderlayColor, clip: false,
@@ -232,7 +255,7 @@ export struct ReaderShell {
         // A new source/book needs fresh gateways and lifecycle tokens. Theme,
         // font, chapter and overlay changes retain this same reading owner.
         if (this.contentKind === 'manga') {
-          this.mangaSurface()
+          if (this.mangaSettingsReady) this.mangaSurface();
         } else {
         ForEach([this.readingIdentityKey()], (_identity: string) => {
         ReadingExperience({
@@ -321,6 +344,8 @@ export struct ReaderShell {
           onReadingPrefetchActivity: (activity: ReadingPrefetchActivity): void => {
             if (_identity === this.readingIdentityKey()) this.onReadingPrefetchActivity?.(this.sourceId, this.bookId, activity);
           },
+          confirmChapterPay: (title, kind, current): Promise<boolean> => this.confirmChapterPay(title, kind,
+            (): boolean => _identity === this.readingIdentityKey() && current()),
           onReadingFailure: (sourceId: string, bookId: string, message: string,
             failureKind?: RemoteReadingFailureKind): void => {
             if (_identity === this.readingIdentityKey()) this.onReadingFailure(sourceId, bookId, message, failureKind);
@@ -481,6 +506,8 @@ export struct ReaderShell {
         onSwitchSource: (focusId?: string): void => { if (this.acceptsMangaInput(_identity)) this.onSwitchSource(focusId); },
         onLoginSource: (): Promise<void> => this.acceptsMangaInput(_identity) ?
           this.onMangaLogin() : Promise.reject(new Error('MANGA_SESSION_CANCELLED')),
+        confirmChapterPay: (title, kind, current): Promise<boolean> => this.confirmChapterPay(title, kind,
+          (): boolean => this.isMangaSurfaceCurrent(_identity) && current()),
         onSaveFailure: (message: string): void => {
           if (this.isMangaSurfaceCurrent(_identity)) this.onReadingFailure(this.sourceId, this.bookId, message);
         },

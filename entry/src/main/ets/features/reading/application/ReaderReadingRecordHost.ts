@@ -1,16 +1,18 @@
-import { ReadingRecordIntent } from './ReadingRecordGateway';
+import type { ReadingRecordIntent } from './ReadingRecordGateway';
 
 export interface ReaderReadingRecordDriver {
   createIntent(bookName: string, elapsedMillis: number, readAt: number): ReadingRecordIntent;
-  handoff(intent: ReadingRecordIntent): void;
+  handoff(intent: ReadingRecordIntent): Promise<void>;
+  observeClockRetirement?(retire: () => void): () => void;
 }
 
-/** Component clock only. The application-owned driver accepts elapsed time
- * synchronously and persists/reconciles it independently of UI lifetime. */
+/** The component clock retains elapsed time until the driver confirms Core has recorded it. */
 export class ReaderReadingRecordHost {
   activeSinceMs: number = 0;
   pendingMillis: number = 0;
   private timer: number = -1;
+  private submittedMillis: number = 0;
+  private disposeClock?: () => void;
   private readonly driver: ReaderReadingRecordDriver;
   private readonly title: () => string;
   private readonly log: (error: Error) => void;
@@ -28,12 +30,13 @@ export class ReaderReadingRecordHost {
   begin(isCurrent: () => boolean): void {
     if (!isCurrent()) return;
     if (this.activeSinceMs <= 0) this.activeSinceMs = this.now();
+    this.disposeClock ??= this.driver.observeClockRetirement?.((): void => this.retire());
     this.clearTimer();
     this.timer = this.schedule((): void => {
       this.timer = -1;
       if (!isCurrent() || this.activeSinceMs <= 0) return;
       this.capture(true);
-      this.handoff();
+      void this.handoff().catch((error: Error): void => this.diagnose(error));
       this.begin(isCurrent);
     }, 30000);
   }
@@ -51,21 +54,26 @@ export class ReaderReadingRecordHost {
     if (this.timer >= 0) { this.cancel(this.timer); this.timer = -1; }
   }
 
-  retire(): void { this.clearTimer(); this.capture(false); this.handoff(); }
-
-  /** Ownership transfer has no disk/native await. Clear the scalar only after
-   * the Runtime driver has accepted it; a synchronous validation failure keeps
-   * the original elapsed time and diagnostic rather than claiming success. */
-  handoff(): void {
-    if (this.pendingMillis <= 0) return;
-    try {
-      const intent = this.driver.createIntent(this.title(), this.pendingMillis, this.now());
-      this.driver.handoff(intent);
-      this.pendingMillis = 0;
-    } catch (error) { this.diagnose(error as Error); }
+  retire(): void {
+    this.disposeClock?.();
+    this.disposeClock = undefined;
+    this.clearTimer();
+    this.capture(false);
+    void this.handoff().catch((error: Error): void => this.diagnose(error));
   }
 
-  flush(): Promise<void> { this.handoff(); return Promise.resolve(); }
+  async handoff(): Promise<void> {
+    const elapsed = this.pendingMillis - this.submittedMillis;
+    if (elapsed <= 0) return;
+    const intent = this.driver.createIntent(this.title(), elapsed, this.now());
+    this.submittedMillis += elapsed;
+    try {
+      await this.driver.handoff(intent);
+      this.pendingMillis -= elapsed;
+    } finally {
+      this.submittedMillis -= elapsed;
+    }
+  }
 
   private diagnose(error: Error): void { try { this.log(error); } catch (_diagnosticError) { /* Diagnostic logger failure must not affect reading-record handoff. */ } }
 }

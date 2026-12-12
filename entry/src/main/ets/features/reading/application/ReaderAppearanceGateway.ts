@@ -15,6 +15,7 @@ import {
   type ReaderAppearanceSaveState,
   type ReaderAppearanceChange,
   type ReaderAppearanceChangeGuard,
+  type ReaderAppearanceRevisionListener,
 } from './ReaderAppearanceStore';
 
 /**
@@ -27,11 +28,13 @@ export class ReaderAppearanceGateway {
   private readonly store: ReaderAppearanceStore;
   private readonly customFontHost: ReaderCustomFontHost;
   private readonly runtimeOwner: ReaderRuntimeOwner;
+  private readonly onAccepted: ReaderAppearanceRevisionListener | undefined;
 
-  constructor(runtimeOwner: ReaderRuntimeOwner = ReaderRuntimeOwner.current()) {
+  constructor(runtimeOwner: ReaderRuntimeOwner = ReaderRuntimeOwner.current(), onAccepted?: ReaderAppearanceRevisionListener) {
     this.runtimeOwner = runtimeOwner;
     this.store = runtimeOwner.getAppearanceStore();
     this.customFontHost = new ReaderCustomFontHost(runtimeOwner.getUIAbilityContext());
+    this.onAccepted = onAccepted;
   }
 
   async importCustomFont(font: Font, guard?: ReaderAppearanceChangeGuard): Promise<ReaderAppearanceCommit | undefined> {
@@ -78,7 +81,7 @@ export class ReaderAppearanceGateway {
         retired = current.customFont;
       }
       return next;
-    }, guard);
+    }, guard, this.onAccepted);
     if (commit !== undefined && retired !== undefined) {
       const oldFont = retired;
       // Never delete a previously saved face before its replacement is durable.
@@ -114,10 +117,10 @@ export class ReaderAppearanceGateway {
   }
 
   selectReaderTheme(theme: ReaderAppearanceTheme, isInputCurrent: () => boolean): Promise<ReaderAppearanceCommit> {
-    return ReaderThemeHost.selectReader(theme, isInputCurrent);
+    return ReaderThemeHost.selectReader(theme, isInputCurrent, this.onAccepted);
   }
 
   selectReaderDefaultTheme(theme: ReaderAppearanceTheme, isInputCurrent: () => boolean): Promise<ReaderAppearanceCommit> {
-    return ReaderThemeHost.selectReaderDefault(theme, isInputCurrent);
+    return ReaderThemeHost.selectReaderDefault(theme, isInputCurrent, this.onAccepted);
   }
 }

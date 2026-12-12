@@ -109,7 +109,7 @@ export struct ReaderControlAutoPageContent {
       })
       .catch((error: Error): void => {
         // Optional font warmup failure falls back to system fonts cleanly.
-        hilog.warn(0x5244, 'Reader', '%{public}s', `AutoPage font preparation failed: ${error?.message ?? 'unknown'}`);
+        hilog.warn(0x5244, 'Reader', 'AutoPage font preparation failed: %{private}s', error?.message ?? 'unknown');
       });
   }
 
@@ -286,7 +286,7 @@ export struct ReaderControlAutoPageContent {
         onAction: (): void => this.editTimer(minutes, -1),
       });
       Text(String(this.timerValue(minutes)))
-        .width(44).fontSize(13.5).lineHeight('18fp').fontFeature('"tnum" 1')
+        .constraintSize({ minWidth: 44 }).fontSize(13.5).lineHeight('18fp').fontFeature('"tnum" 1')
         .textAlign(TextAlign.Center)
         .fontColor(readerAppColor('TOK_READ_INK', this.appScheme));
       ReaderSymbolStepButton({
@@ -304,7 +304,8 @@ export struct ReaderControlAutoPageContent {
       Column({ space: 10 }) {
         if (!this.moreSheetMode) {
           Button('返回自动翻页', { type: ButtonType.Normal, stateEffect: false })
-            .height(34).padding({ left: 12, right: 12 }).borderRadius(17)
+            .constraintSize({ minHeight: this.fontScale >= 1.6 ? 44 : 34 })
+            .fontSize(13).padding({ left: 12, right: 12 }).borderRadius(17)
             .fontColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme))
             .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_READ_ACTIVE_SOFT', this.appScheme),
               this.appScheme, 17, 17, this.actionable(), this.pressedKey === 'back', false))

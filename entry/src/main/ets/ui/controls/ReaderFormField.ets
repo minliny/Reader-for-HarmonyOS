@@ -84,7 +84,7 @@ class ReaderFormFieldSyncFrame extends FrameCallback {
 @Component
 export struct ReaderFormField {
   @StorageProp('readerAppScheme') private appScheme: string = 'day';
-  @StorageProp('readerWindowMetricsRevision') @Watch('editingGeometryChanged') private readerWindowMetricsRevision: number = 0;
+  @StorageProp('readerWindowAvoidanceRevision') @Watch('editingGeometryChanged') private editingGeometryRevision: number = 0;
   @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @Prop scheme: string = 'auto';
   @Prop specId: ReaderFormFieldSpecId = 'rules-input';

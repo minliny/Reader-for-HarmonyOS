@@ -13,7 +13,6 @@ import {
 import {
   createDefaultReaderAppearanceSnapshot,
 } from '../../entry/src/main/ets/features/reading/application/ReaderAppearanceState.ts';
-import { readerThemeDefinition } from '../../entry/src/main/ets/ui/foundation/ReaderThemeRegistry.ts';
 import type { ReaderViewportEffects } from '../../entry/src/main/ets/features/reading/ui/ReaderViewportAndPrefsController.ets';
 
 let currentSettingsSnapshot = createDefaultReaderSettingsSnapshot();
@@ -55,16 +54,13 @@ function makeDeferredAppearanceStore() {
     current() { return appearanceLoadResult; },
     currentRevision() { return 1; },
     async load() {
-      if (deferredAppearanceResolver !== undefined) {
-        return new Promise(resolve => {
-          const prev = deferredAppearanceResolver;
-          deferredAppearanceResolver = value => { prev?.(value); resolve(value); };
-        });
-      }
-      return new Promise(resolve => {
-        deferredAppearanceResolver = resolve;
+      appearanceLoadResult = await new Promise<typeof appearanceLoadResult>(resolve => {
+        const previous = deferredAppearanceResolver;
+        deferredAppearanceResolver = value => { previous?.(value); resolve(value); };
       });
+      return appearanceLoadResult;
     },
+    async flush() {},
     async prepareThemeChange() {},
     async registerCustomFont() { return true; },
     async selectReaderTheme(theme: typeof appearanceLoadResult.activeTheme) {
@@ -92,7 +88,6 @@ function makeDeferredAppearanceStore() {
 globalThis['__readerTestDeps'] = {
   makeSettingsGateway: () => makeDeferredSettingsStore(),
   makeAppearanceGateway: () => makeDeferredAppearanceStore(),
-  themeDef: readerThemeDefinition,
 };
 
 const hooks = registerStrictHarmonyHooks({
@@ -118,28 +113,11 @@ const hooks = registerStrictHarmonyHooks({
     '../../../ui/foundation/ReaderFonts': 'export async function prepareReaderFontFamily() {} export function readerFontFamilyReady() { return true; }',
     '../presentation/ReaderPageChromeModel': 'export class ReaderPageChromeSnapshot {} export function setReaderTopInfoSuppressed() {}',
     '../application/ReaderAppearanceGateway': 'export class ReaderAppearanceGateway { constructor() { return globalThis.__readerTestDeps.makeAppearanceGateway(); } }',
-    '../application/ReadingAppearanceAdmission': `
-      export async function loadReadingAppearance(gateway, refreshSaveState, ports) {
-        refreshSaveState();
-        const snap = await gateway.load();
-        if (!ports.current()) return;
-        await ports.prepareFont(snap);
-        if (!ports.current()) return;
-        ports.admit(snap);
-      }
-      export async function commitReadingAppearance() { return undefined; }
-    `,
     '../application/ReaderChineseConversionGateway': 'export class ReaderChineseConversionGateway {}',
     '../application/ReadingMeasurementPipeline': 'export function readingGestureInset(floor, gesture, nav) { return Math.max(floor, gesture, nav); }',
     '../application/ReaderSettingsGateway': 'export class ReaderSettingsGateway { constructor() { return globalThis.__readerTestDeps.makeSettingsGateway(); } }',
     '../application/ReadingPlatformBridge': 'export class HarmonySmartGestureHost { attach() {} detach() {} }',
     '../application/ReaderSmartGesturePolicy': 'export const READER_SMART_GESTURE_VIEWPORT_FRACTION = 0.25; export function readerSmartGestureAction() { return undefined; }',
-    './ReaderAppearanceRenderStyle': `
-      export function createNativeReadingPaginationLayoutSignature() { return 'sig-1'; }
-      export function readerAppearanceSnapshotFontFamily() { return 'serif'; }
-      export function readerAppearanceChromeTone(theme) { return globalThis.__readerTestDeps.themeDef(theme).scheme === 'night' ? 'light' : 'dark'; }
-      export function readerAppearanceThemeStyle(theme) { const d = globalThis.__readerTestDeps.themeDef(theme); return { paperStart: d.paperStart, ink: d.ink }; }
-    `,
     '../presentation/ReaderControlState': 'export function readerControlContentLocation() { return {}; } export function readerControlHostVisible() { return false; }',
   },
 });
@@ -266,9 +244,11 @@ function makeControllerContext(flags: {
     deferViewport() {},
     invalidateTurn() {},
     deferAppearance() {},
+    refreshPageAppearance() {},
     async settleContinuousProgress() {},
     deferWindowSettings() {},
     resumeAutomaticPlayback() {},
+    retireNavigationPlayback() {},
     stopTtsOnScreenOff() {},
     pauseAutomaticForScreenLock() {},
     observePrefetchActivity() {},
@@ -411,7 +391,7 @@ test('concurrent ensureAppearanceLoaded and ensureSettingsLoaded do not cancel e
 
     // Trigger concurrent shared appearance invalidation while settings load is still in flight.
     await flushMicrotasks();
-    controller.onSharedAppearanceChanged();
+    controller.onSharedAppearanceChanged(1);
 
     deferredAppearanceResolver?.(persistedAppearance);
     deferredSettingsResolver?.(persistedSettings);

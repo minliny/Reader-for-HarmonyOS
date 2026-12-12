@@ -9,6 +9,7 @@ import {
   type JsonObject,
   type ReaderCoreErrorEvent,
   type ReaderCoreResultEvent,
+  type RequestOptions,
 } from '../../entry/vendor/core-harmony/sdk/reader_core.ts';
 
 const CLI_EXECUTABLE = process.platform === 'win32' ? 'reader-cli.exe' : 'reader-cli';
@@ -95,7 +96,7 @@ export function assertReaderCliFresh(cliPath: string): void {
 
 export interface RealCoreCliRuntimeOptions {
   dataDirectory: string;
-  freshStorageFormat?: 'library47' | 'library48' | 'library49';
+  freshStorageFormat?: 'library47' | 'library48' | 'library49' | 'library50';
   filesDir?: string;
   cliPath?: string;
   capabilities?: Iterable<string>;
@@ -127,6 +128,7 @@ interface PendingCliRequest {
   method: string;
   resolve: (event: ReaderCoreResultEvent) => void;
   reject: (err: Error) => void;
+  onUpdate?: RequestOptions['onUpdate'];
   startupTimer?: ReturnType<typeof setTimeout>;
 }
 
@@ -295,6 +297,15 @@ class PersistentCliSession {
     }
     const current = this.pending;
     const expectedErrorId = this.sessionConfirmed ? current?.requestId : this.startupRequestId;
+    if (!this.stdinFailure && current?.onUpdate && event.type === 'update' && event.requestId === current.requestId) {
+      try {
+        const update = parseReaderCoreEvent(trimmed);
+        if (update.type === 'update') current.onUpdate(update);
+      } catch (error) {
+        this.failPending(error instanceof Error ? error : new Error(String(error)));
+      }
+      return;
+    }
     if (event.type === 'error' && (event.requestId === 0 || (expectedErrorId !== undefined && event.requestId === expectedErrorId))) {
       if (!current && this.sessionConfirmed) return;
       if (!this.sessionConfirmed && event.requestId === 0) {
@@ -324,10 +335,10 @@ class PersistentCliSession {
     }
   }
 
-  request(method: string, requestId: number, params: JsonObject): Promise<ReaderCoreResultEvent> {
+  request(method: string, requestId: number, params: JsonObject, onUpdate?: RequestOptions['onUpdate']): Promise<ReaderCoreResultEvent> {
     const run = async (): Promise<ReaderCoreResultEvent> => {
       try {
-        return await this.send(method, requestId, params);
+        return await this.send(method, requestId, params, onUpdate);
       } catch (err) {
         if (this.sessionConfirmed) throw err;
         await this.close();
@@ -339,7 +350,7 @@ class PersistentCliSession {
     return next;
   }
 
-  private send(method: string, requestId: number, params: JsonObject): Promise<ReaderCoreResultEvent> {
+  private send(method: string, requestId: number, params: JsonObject, onUpdate?: RequestOptions['onUpdate']): Promise<ReaderCoreResultEvent> {
     const stdin = this.child.stdin;
     if (this.closePromise || this.exited || !stdin) {
       throw this.exitError ?? new Error(`reader-cli session is closed (${method}): ${this.exitSummary}`);
@@ -348,7 +359,7 @@ class PersistentCliSession {
     const command = JSON.stringify({ protocolVersion: 1, requestId, method, params });
     this.setIdleUnref(false);
     return new Promise<ReaderCoreResultEvent>((resolveReq, rejectReq) => {
-      const request: PendingCliRequest = { requestId, method, resolve: resolveReq, reject: rejectReq };
+      const request: PendingCliRequest = { requestId, method, resolve: resolveReq, reject: rejectReq, onUpdate };
       this.pending = request;
       if (!this.sessionConfirmed) {
         request.startupTimer = setTimeout(() => {
@@ -422,12 +433,12 @@ export async function createRealCoreCliRuntime(options: RealCoreCliRuntimeOption
   const capabilities = new Set<string>(options.capabilities ?? []);
   let session: PersistentCliSession | undefined = new PersistentCliSession(cliPath, configJson, ErrorCtor, nextRequestId);
 
-  async function invoke(method: string, params: JsonObject = {}): Promise<ReaderCoreResultEvent> {
+  async function invoke(method: string, params: JsonObject = {}, onUpdate?: RequestOptions['onUpdate']): Promise<ReaderCoreResultEvent> {
     await options.beforeDispatch?.(method, params);
     if (!session) throw new Error(`reader-cli session is closed (${method})`);
     const requestId = nextRequestId;
     nextRequestId += 1;
-    const resultEvent = await session.request(method, requestId, params);
+    const resultEvent = await session.request(method, requestId, params, onUpdate);
     await options.onResult?.(method, params, resultEvent);
     return resultEvent;
   }
@@ -446,6 +457,7 @@ export async function createRealCoreCliRuntime(options: RealCoreCliRuntimeOption
 
   return {
     transportMode: 'session-ndjson' as const,
+    cliPath,
     get sessionPid() {
       return session?.child.pid;
     },
@@ -454,10 +466,10 @@ export async function createRealCoreCliRuntime(options: RealCoreCliRuntimeOption
     async request(
       method: string,
       params: JsonObject = {},
-      opts?: { onDispatch?: () => void },
+      opts?: Pick<RequestOptions, 'onUpdate'> & { onDispatch?: () => void },
     ): Promise<ReaderCoreResultEvent> {
       opts?.onDispatch?.();
-      return invoke(method, params);
+      return invoke(method, params, opts?.onUpdate);
     },
     async close(): Promise<void> {
       if (session) {

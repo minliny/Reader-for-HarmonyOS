@@ -1,5 +1,7 @@
 import type { JsonObject, ReaderCoreResultEvent, RequestOptions } from '@reader/core-harmony';
 
+export class BookRequestNotDispatchedError extends Error {}
+
 export type BookRequestPriority = 'foreground' | 'search' | 'background';
 export type BookRequestExecutor = (
   method: string,
@@ -14,6 +16,9 @@ export interface BookRequestOptions extends RequestOptions {
   canContinue?: () => boolean;
   /** Called at the executor boundary, including a join to an already started request. */
   onDispatch?: () => void;
+  /** Lets a foreground waiter advance this exact request while it is queued. */
+  onQueued?: (promote: () => void) => void;
+  onCoreAccepted?: (requestId: number) => void;
   /** Observes network stages explicitly identified by a Core diagnostic request. */
   onSourceCheckStage?: (stage: string) => void;
 }

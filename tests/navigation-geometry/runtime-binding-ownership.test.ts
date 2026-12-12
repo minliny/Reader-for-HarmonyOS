@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { JsonObject } from '@reader/core-harmony';
+import type { JsonObject, ReaderCoreUpdateEvent, RequestOptions } from '@reader/core-harmony';
 import { LOCAL_SOURCE_ID } from '../../entry/src/main/ets/common/reading/LocalReadingFlowTypes.ts';
 import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
 import {
@@ -30,7 +30,9 @@ interface RuntimeOwnershipSpy {
   committedInputs: string[];
   prepareSystemLocalBookInput: (uri: string) => Promise<{ state: 'ready'; input: { bookId: string } }>;
   loadShelfBook: (sourceId: string, bookId: string) => Promise<unknown>;
-  coreRequest?: (method: string, params: JsonObject) => Promise<{ data: JsonObject }>;
+  readPrepared?: (params: JsonObject) => Promise<JsonObject>;
+  coreRequest?: (method: string, params: JsonObject, options: RequestOptions) => Promise<{ data: JsonObject }>;
+  trimCoreMemory?: (targetBytes?: number) => void;
   startupCapabilities?: string[];
   beforeCoreStartupResult?: () => Promise<void>;
   pendingMangaGrants?: () => Promise<[]>;
@@ -101,7 +103,8 @@ const hooks = registerStrictHarmonyHooks({
   },
   suffixes: {
     '/BundledBookSourceSupply': `import { createHash } from 'node:crypto';
-      export async function sha256Hex(value) { return createHash('sha256').update(value).digest('hex'); }`,
+      export async function sha256Hex(value) { return createHash('sha256').update(value).digest('hex'); }
+      export class BundledSourceLedger {}`,
     '/BookRequestScheduler': `
       const deps = globalThis.__rtOwnershipDeps;
       export const BookRequestNotDispatchedError = deps.RealBookRequestNotDispatchedError;
@@ -141,7 +144,8 @@ const hooks = registerStrictHarmonyHooks({
           return () => capturedCurrent;
         }
         waitForContentIdle() { return Promise.resolve(); }
-        beginRequest() { return false; }
+        observeCoreChange() { return false; }
+        invalidateCachedChapters() {}
         advanceIntentEpoch() {}
         wakeReadingPreparations() {}
         isMangaPreparationForeground() { return this.foreground && this.lifecycle.retired?.() !== true; }
@@ -179,6 +183,7 @@ const hooks = registerStrictHarmonyHooks({
       const deps = globalThis.__rtOwnershipDeps;
       export class ReaderCoreGateway {
         async loadBookshelf() { return { books: [], total: 0 }; }
+        async loadDownloadShelf() { return []; }
         async loadShelfBook(sourceId, bookId) { return deps.spy.loadShelfBook(sourceId, bookId); }
       }
     `,
@@ -224,10 +229,8 @@ const hooks = registerStrictHarmonyHooks({
         invalidateMangaClassifications() {}
       }
     `,
-    '/ReaderBundledBookSourceInstaller': `
-      export class ReaderBundledBookSourceInstaller {
-        async start() { await globalThis.__rtOwnershipDeps.spy.startBundledSources?.(); }
-      }
+    '/IncrementalBundledSourceSupply': `
+      export async function supplyBundledSources() { await globalThis.__rtOwnershipDeps.spy.startBundledSources?.(); return {}; }
     `,
     '/HarmonySystemTtsHost': 'export class HarmonySystemTtsHost {}',
     '/HarmonyHttpTtsHost': 'export class HarmonyHttpTtsHost {}',
@@ -261,7 +264,7 @@ const hooks = registerStrictHarmonyHooks({
     '/SharedDownloadCoordinator': 'export {}',
     '/ReaderWriteEvidence': 'export {}',
     '/SharedDownloadStorageGateway': 'export {}',
-    '/ReadingRecordGateway': 'export class ReadingRecordGateway { stopBackground() {} recover() { return Promise.resolve(); } }',
+    '/ReadingRecordGateway': 'export class ReadingRecordSuccessorHandoff {} export class ReadingRecordGateway { stopBackground() {} recover() { return Promise.resolve(); } }',
     '/ReaderMangaProbeRegistry': 'export class ReaderMangaProbeRegistry { network = undefined; bindReadingBody() {} beginRequest() { return undefined; } }',
     '/ReaderRuntimeDownloadsBridge': `export class ReaderRuntimeDownloadsBridge {
       getDownloadStorageGateway() { return {}; }
@@ -282,8 +285,11 @@ const hooks = registerStrictHarmonyHooks({
       export async function startReaderCoreRuntime() {
         const deps = globalThis.__rtOwnershipDeps;
         if (deps.spy.beforeCoreStartupResult !== undefined) await deps.spy.beforeCoreStartupResult();
-        return { capabilities: deps.spy.startupCapabilities ?? [], legacySnapshotRecovery: 'none', runtime: {
-          async request(method, params) { return await deps.spy.coreRequest?.(method, params) ?? { data: {} }; },
+        const capabilities = deps.spy.startupCapabilities ?? (deps.spy.readPrepared ? ['reading.entry.firstFrame.v1'] : []);
+        return { capabilities, legacySnapshotRecovery: 'none', runtime: {
+          async request(method, params, options) { return await deps.spy.coreRequest?.(method, params, options) ?? { data: {} }; },
+          readPreparedEntryAsync(params) { return deps.spy.readPrepared(params); },
+          trimMemory(targetBytes) { deps.spy.trimCoreMemory?.(targetBytes); },
           close() { deps.spy.ownershipEvents?.push('runtime-close'); },
         } };
       }
@@ -350,6 +356,94 @@ async function installFreshOwner(tag: string) {
   return owner;
 }
 
+test('Runtime memory pressure bounds the Core projection cache until the app returns to foreground', async () => {
+  const owner = await installFreshOwner('memory-pressure');
+  const budgets: Array<number | undefined> = [];
+  spy.trimCoreMemory = budget => budgets.push(budget);
+  try {
+    owner.trimMemory('moderate');
+    assert.deepEqual(budgets, [], 'pressure can arrive before Core publishes a runtime');
+    await owner.start();
+    owner.trimMemory('background');
+    owner.trimMemory('low');
+    owner.trimMemory('critical');
+    owner.trimMemory('moderate');
+    assert.deepEqual(budgets, [12_582_912, 4_194_304, 0]);
+
+    owner.restoreCoreMemoryBudget();
+    owner.restoreCoreMemoryBudget();
+    assert.deepEqual(budgets, [12_582_912, 4_194_304, 0, undefined]);
+    owner.trimMemory('moderate');
+    assert.equal(budgets.at(-1), 12_582_912);
+  } finally {
+    await owner.close();
+    spy.trimCoreMemory = undefined;
+  }
+});
+
+test('the real Runtime owner passes the timeout for each RPC family to Core', { timeout: 5000 }, async () => {
+  const owner = await installFreshOwner('command-timeouts');
+  const observed: Array<[string, number | undefined]> = [];
+  const retiring = Promise.withResolvers<void>();
+  const retired = Promise.withResolvers<void>();
+  try {
+    await owner.start();
+    spy.coreRequest = async (method, params, options) => {
+      observed.push([method, options.timeoutMs]);
+      return { data: { scope: params.scope, removedChapters: [] } };
+    };
+    const cases: Array<[string, number, JsonObject?]> = [
+      ['book.toc', 60_000],
+      ['chapter.content', 60_000],
+      ['manga.chapter.get', 60_000],
+      ['source.explore', 60_000],
+      ['import.parse', 180_000],
+      ['local_book.toc', 120_000],
+      ['search.content', 120_000],
+      ['source.import', 120_000],
+      ['source.import.grouped', 120_000],
+      ['rule-sub.update.preview.v1', 120_000],
+      ['rules.mutation.apply', 120_000],
+      ['cache.clear', 120_000, { scope: 'chapter' }],
+      ['cache.storage.cleanup', 120_000],
+      ['cache.storage.cleanup.operation.query', 120_000],
+      ['sync.webdav.transaction.advance', 120_000],
+      ['runtime.storage.backup.create', 120_000],
+      ['source.exploreKinds', 30_000],
+    ];
+    for (const [method, expected, params] of cases) {
+      await owner.request(method, params);
+      assert.deepEqual(observed.at(-1), [method, expected]);
+    }
+    await owner.flush();
+    assert.deepEqual(observed.at(-1), ['runtime.storage.flush', 60_000]);
+
+    spy.waitForImagesIdle = async () => {
+      retiring.resolve();
+      await retired.promise;
+    };
+    const closing = owner.close();
+    await retiring.promise;
+    await owner.request('manga.cache.materialization.abort');
+    await owner.requestBook('manga.session.release', {}, { timeoutMs: 3_000 });
+    assert.deepEqual(observed.slice(-2), [
+      ['manga.cache.materialization.abort', 10_000],
+      ['manga.session.release', 3_000],
+    ]);
+    retired.resolve();
+    await closing;
+    assert.deepEqual(observed.at(-1), ['runtime.storage.flush', 60_000]);
+  } finally {
+    retired.resolve();
+    try {
+      await owner.close();
+    } finally {
+      delete spy.coreRequest;
+      delete spy.waitForImagesIdle;
+    }
+  }
+});
+
 test('ReaderRuntimeOwner closes a startup candidate that finishes during teardown', { timeout: 5000 }, async () => {
   resetSpy();
   const owner = await installFreshOwner('startup-during-close');
@@ -393,6 +487,7 @@ test('ReaderRuntimeOwner drains post-recovery work before closing downloads and 
   const releaseSource = Promise.withResolvers<void>();
   const events: string[] = [];
   spy.ownershipEvents = events;
+  spy.startupCapabilities = ['source.supply.v1'];
   spy.startBundledSources = async (): Promise<void> => {
     events.push('source-start');
     sourceEntered.resolve();
@@ -420,6 +515,7 @@ test('ReaderRuntimeOwner drains post-recovery work before closing downloads and 
   } finally {
     releaseSource.resolve();
     await owner.close();
+    delete spy.startupCapabilities;
     delete spy.startBundledSources;
     delete spy.ownershipEvents;
   }
@@ -583,6 +679,31 @@ test('ReaderRuntimeOwner reconciles and stores admitted progress before flushing
   }
 });
 
+test('identical scheduled RPCs with different overrides retain their own budgets', async () => {
+  const owner = await installFreshOwner('explicit-command-timeouts');
+  const complete = Promise.withResolvers<void>();
+  const observed: Array<number | undefined> = [];
+  try {
+    await owner.start();
+    spy.coreRequest = async (_method, _params, options) => {
+      observed.push(options.timeoutMs);
+      await complete.promise;
+      return { data: {} };
+    };
+    const pending = [
+      owner.requestBook('chapter.content', { sourceId: 'source', bookId: 'book' }, { timeoutMs: 5_000 }),
+      owner.requestBook('chapter.content', { sourceId: 'source', bookId: 'book' }, { timeoutMs: 150_000 }),
+    ];
+    complete.resolve();
+    await Promise.all(pending);
+    assert.deepEqual(observed, [5_000, 150_000]);
+  } finally {
+    complete.resolve();
+    delete spy.coreRequest;
+    await owner.close();
+  }
+});
+
 test('runtime teardown reconciles the exact lost shelf removal receipt before unlinking the original', { timeout: 5000 }, async () => {
   resetSpy();
   const filesDir = await mkdtemp(join(tmpdir(), 'reader-shelf-removal-teardown-'));
@@ -695,6 +816,31 @@ test('ReaderRuntimeOwner starts manga expiry only after post-recovery admission'
   }
 });
 
+test('a scheduled prefetch forwards the Core delta to its request subscriber', async () => {
+  const owner = await installFreshOwner('scheduled-download-update');
+  const delta: ReaderCoreUpdateEvent = {
+    type: 'update', protocolVersion: 1, requestId: 7, kind: 'downloadProgress',
+    data: { sourceId: 'source', bookId: 'book', chapterRange: [0, 1],
+      prefetchedCount: 1, completedIndexes: [0], failed: [] },
+  };
+  const updates: ReaderCoreUpdateEvent[] = [];
+  try {
+    await owner.start();
+    spy.coreRequest = async (_method, _params, options) => {
+      assert.deepEqual(updates, []);
+      options.onUpdate?.(delta);
+      assert.deepEqual(updates, [delta]);
+      return { data: {} };
+    };
+    await owner.requestBook('cache.book.prefetch', {
+      sourceId: 'source', bookId: 'book', chapterRange: [0, 1], progressEvents: true,
+    }, { onUpdate: event => updates.push(event) }, 'background');
+  } finally {
+    delete spy.coreRequest;
+    await owner.close();
+  }
+});
+
 test('ReaderRuntimeOwner captures one manga generation while retirement still revokes its validity', async () => {
   resetSpy();
   const owner = await installFreshOwner('manga-generation-capture');
@@ -759,6 +905,42 @@ test('committed restore retires prior activation even if a retained sidecar cann
   }
 });
 
+test('prepared storage reads lose admission on library activation change and runtime close', async () => {
+  const filesDir = await mkdtemp(join(tmpdir(), 'reader-prepared-entry-'));
+  const params = { sourceId: 'source', bookId: 'book' };
+  const unavailable = { kind: 'unavailable', ...params, reason: 'runtimeClosed' };
+  const firstRead = Promise.withResolvers<JsonObject>();
+  const secondRead = Promise.withResolvers<JsonObject>();
+  let dispatched = 0;
+  spy.readPrepared = input => {
+    assert.deepEqual(input, params);
+    return ++dispatched === 1 ? firstRead.promise : secondRead.promise;
+  };
+  const owner = ReaderRuntimeOwner.install({ filesDir, cacheDir: filesDir } as never);
+  try {
+    assert.deepEqual(await owner.readPreparedEntryAsync(params), unavailable);
+    assert.equal(dispatched, 0);
+    await owner.start();
+
+    const obsolete = owner.readPreparedEntryAsync(params);
+    assert.equal(dispatched, 1);
+    await owner.reconcileLibraryActivationFence(true);
+    firstRead.resolve({});
+    assert.deepEqual(await obsolete, unavailable);
+
+    const closing = owner.readPreparedEntryAsync(params);
+    assert.equal(dispatched, 2);
+    const close = owner.close();
+    secondRead.reject(new Error('obsolete native read'));
+    assert.deepEqual(await closing, unavailable);
+    await close;
+  } finally {
+    await owner.close();
+    spy.readPrepared = undefined;
+    await rm(filesDir, { recursive: true, force: true });
+  }
+});
+
 test('library replacement drains the whole active removal before suspending leases through native completion', { timeout: 5000 }, async t => {
   for (const terminal of ['INVALID_PARAMS', 'BUSY', 'native BUSY', 'native RESOURCE_EXHAUSTED', 'TRANSACTION_PENDING', 'not dispatched',
     'apply checksum mismatch', 'post-ACK refresh failure', 'post-rejection refresh failure'] as const) {
@@ -779,6 +961,7 @@ test('library replacement drains the whole active removal before suspending leas
       const refreshEntered = Promise.withResolvers<void>(), finishRefresh = Promise.withResolvers<void>();
       const globals = globalThis as Record<string, unknown>;
       const nativeCalls: string[] = [];
+      let nativeTimeoutMs: number | undefined;
       const nativeRejects = terminal !== 'post-ACK refresh failure';
       const checksumMismatch = terminal === 'apply checksum mismatch';
       const method = checksumMismatch ? 'runtime.storage.apply' : 'runtime.storage.backup.restore';
@@ -810,9 +993,10 @@ test('library replacement drains the whole active removal before suspending leas
         await owner.start();
         const old = owner.currentLibraryActivationChecker();
         assert.equal(old(), true);
-        spy.coreRequest = async actualMethod => {
+        spy.coreRequest = async (actualMethod, _params, options) => {
           nativeCalls.push(actualMethod);
           if (actualMethod === method) {
+            nativeTimeoutMs = options.timeoutMs;
             nativeEntered.resolve();
             await acknowledge.promise;
             if (nativeRejects) throw nativeError;
@@ -845,6 +1029,7 @@ test('library replacement drains the whole active removal before suspending leas
           assert.deepEqual(nativeCalls, []);
           finishUnlink.resolve();
           await Promise.all([removal, nativeEntered.promise]);
+          assert.equal(nativeTimeoutMs, 120_000);
           assert.equal(old(), false);
           assert.equal(owner.isLibraryReplacementInProgress(), true);
           const during = owner.currentLibraryActivationChecker();
@@ -1480,6 +1665,124 @@ test('disposing a system-file queue does not migrate navigation from a stale Abi
     assert.equal(oldHost.ownsNavigation(navigation), false);
     assert.equal(newHost.ownsNavigation(navigation), false);
   } finally {
+    await owner.close();
+  }
+});
+
+test('directory state resets only for the currently installed library runtime and is cleared on retirement', async () => {
+  const { readerDirectoryBookState } = await import('../../entry/src/main/ets/features/reading/application/ReaderDirectoryNavigation.ts');
+  const { flushRegisteredLibraryCaches } = await import('../../entry/src/main/ets/app/ReaderLibraryActivationRegistry.ts');
+  const owner = await installFreshOwner('directory-library-scope');
+  const key = 'scoped-directory-test';
+  try {
+    readerDirectoryBookState(key, true);
+    flushRegisteredLibraryCaches(undefined, {});
+    assert.ok(readerDirectoryBookState(key));
+    flushRegisteredLibraryCaches(undefined, owner);
+    assert.equal(readerDirectoryBookState(key), undefined);
+    readerDirectoryBookState(key, true);
+  } finally { await owner.close(); }
+  assert.equal(readerDirectoryBookState(key), undefined);
+});
+
+test('a predecessor cannot read or repopulate the successor directory viewport while draining', async () => {
+  const { readerDirectoryBookState, readerDirectorySaveViewportAnchor, readerDirectoryViewportAnchor,
+    readerDirectoryToggleCollapsed, openReaderDirectoryNavigation } =
+    await import('../../entry/src/main/ets/features/reading/application/ReaderDirectoryNavigation.ts');
+  const predecessor = await installFreshOwner('directory-predecessor');
+  const key = 'same-directory-in-successor';
+  const retiringWork = Promise.withResolvers<void>();
+  void predecessor.trackLibraryOperation(retiringWork.promise);
+  readerDirectoryBookState(key, true)?.ids.add('old-fold');
+  const oldAnchor = { bookId: key, navigationRevision: 'v1', viewId: 'view', nodeId: 'old-row', visibleIndex: 12, rowFraction: 0.5 };
+  const oldSurfaceCurrent = () => predecessor.admitsDirectoryState();
+  readerDirectorySaveViewportAnchor(oldAnchor, oldSurfaceCurrent);
+  assert.deepEqual(readerDirectoryViewportAnchor(key, oldSurfaceCurrent), oldAnchor);
+  const retired = predecessor.close();
+  const successor = await installFreshOwner('directory-successor');
+  try {
+    assert.notEqual(successor, predecessor);
+    assert.equal(readerDirectoryBookState(key), undefined);
+    assert.equal(readerDirectoryViewportAnchor(key), undefined);
+    readerDirectoryBookState(key, true)?.ids.add('new-fold');
+    const newAnchor = { ...oldAnchor, nodeId: 'new-row', visibleIndex: 7 };
+    const newSurfaceCurrent = () => successor.admitsDirectoryState();
+    readerDirectorySaveViewportAnchor(newAnchor, newSurfaceCurrent);
+    readerDirectorySaveViewportAnchor(oldAnchor, oldSurfaceCurrent);
+    assert.deepEqual(readerDirectoryToggleCollapsed(key, 'v0', 'late-fold', oldSurfaceCurrent), []);
+    assert.equal(readerDirectoryViewportAnchor(key, oldSurfaceCurrent), undefined);
+    assert.equal(await openReaderDirectoryNavigation({ open: async () => { throw new Error('retired read dispatched'); } } as never,
+      { bookId: key, locateCurrent: true }, oldSurfaceCurrent), undefined);
+    assert.equal(await installFreshOwner('directory-remount'), successor);
+    retiringWork.resolve();
+    await retired;
+    readerDirectorySaveViewportAnchor(oldAnchor, oldSurfaceCurrent);
+    assert.deepEqual(Array.from(readerDirectoryBookState(key)?.ids ?? []), ['new-fold']);
+    assert.deepEqual(readerDirectoryViewportAnchor(key), newAnchor);
+  } finally {
+    retiringWork.resolve();
+    await retired;
+    await successor.close();
+  }
+});
+
+test('overlapping Ability leases share one visibility gate and one auto-backup owner', { timeout: 5000 }, async () => {
+  const { readerForegroundWork } = await import('../../entry/src/main/ets/common/ReaderForegroundWork.ts');
+  const first = {}, second = {}, unknown = {};
+  const install = (tag: string, lease: object) => ReaderRuntimeOwner.install(fakeContext(tag), false,
+    undefined, undefined, undefined, undefined, lease);
+  const owner = install('foreground-first', first);
+  const work = readerForegroundWork(owner);
+  const background = Promise.withResolvers<void>();
+  const backupDone = Promise.withResolvers<void>();
+  const cancelled: number[] = [];
+  const triggers: string[] = [];
+  let requests = 0;
+  owner.configureAutoBackup({
+    request() { return ++requests; },
+    cancel(id) { cancelled.push(id); },
+  }, error => { throw error; }, async trigger => {
+    triggers.push(trigger);
+    if (trigger === 'foreground') return 'skipped';
+    background.resolve();
+    await backupDone.promise;
+    return 'exported';
+  });
+  const visibility: boolean[] = [];
+  const unsubscribe = work.observe(() => visibility.push(work.isForeground()));
+  try {
+    assert.equal(work.isForeground(), false);
+    assert.equal(owner.setAbilityForeground(first, true), true);
+    assert.equal(install('foreground-second', second), owner);
+    assert.equal(owner.setAbilityForeground(second, true), false);
+    assert.equal(owner.setAbilityForeground(first, false), false);
+    await owner.release(first);
+    await owner.release(unknown);
+    assert.equal(work.isForeground(), true);
+    assert.equal(owner.readingEntryPreparations().isMangaPreparationForeground(), true);
+    assert.equal(await work.waitForForeground(() => true), true);
+    assert.equal(requests, 0);
+    assert.deepEqual(visibility, [true]);
+
+    assert.equal(owner.setAbilityForeground(second, false), true);
+    await background.promise;
+    assert.equal(work.isForeground(), false);
+    assert.equal(owner.readingEntryPreparations().isMangaPreparationForeground(), false);
+    assert.equal(requests, 1);
+    assert.deepEqual(triggers, ['foreground', 'background']);
+    let resumed = false;
+    const waiting = work.waitForForeground(() => true).then(value => { resumed = value; });
+    await Promise.resolve();
+    assert.equal(resumed, false);
+    assert.equal(owner.setAbilityForeground(second, true), true);
+    await waiting;
+    assert.equal(resumed, true);
+    assert.deepEqual(cancelled, [1]);
+    assert.deepEqual(visibility, [true, false, true]);
+  } finally {
+    backupDone.resolve();
+    unsubscribe();
+    await owner.release(second);
     await owner.close();
   }
 });

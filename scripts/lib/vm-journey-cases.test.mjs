@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { applyVmJourneyProfile, journeys, readerTopBarEdgesAligned } from './vm-journey-cases.mjs';
+import { applyVmJourneyProfile, checkPublicSourceReport, journeys, readerTopBarEdgesAligned } from './vm-journey-cases.mjs';
 
 test('reader top bar evidence requires two visible 44vp actions with balanced slots', () => {
   const frames = { density: 3.5, back: [112, 164, 266, 318], more: [1014, 164, 1168, 318],
@@ -38,6 +38,75 @@ test('J7 requires only the chrome rules and title placement supported by the obs
     };
     await assert.rejects(journeys.J7(ui), failure => failure === reachedSettings);
   }
+});
+
+test('J13 requires completed source evidence before revealing the clipped recheck action', async () => {
+  const report = { id: 'reader-source-v9-check-sheet' };
+  const start = { type: 'Button', id: 'reader-source-v9-check-run', enabled: 'true', label: '开始检测', within: report };
+  const repeat = { ...start, label: '重新检测' };
+  const nestedList = { type: 'List', within: report };
+  let submitted = false;
+  let revealed = false;
+  let checked = false;
+  const ui = {
+    keyboardVisible: () => false,
+    has: selector => {
+      assert.deepEqual(selector, repeat);
+      return revealed;
+    },
+    async tap(_description, selector, outcome) {
+      assert.deepEqual(selector, start);
+      assert.deepEqual(outcome.all, [report, { text: 'ReaderJourneyImportV9', within: report },
+        { text: /PUBLIC_FIXTURE_NETWORK_DISABLED$/u, within: report }, { text: 'fail · network', within: report }]);
+      assert.deepEqual(outcome.none, [start]);
+      assert.equal(outcome.modalOpen, true);
+      assert.deepEqual(outcome.requiredRules, ['R9', 'R10']);
+      submitted = true;
+    },
+    async swipe(_description, scroll, direction, outcome, options) {
+      assert.equal(submitted, true);
+      assert.equal(revealed, false);
+      assert.deepEqual(scroll, { type: 'Scroll', within: { id: /^reader-layout-overlay:dialog-host:\d+$/u } });
+      assert.equal(direction, 'up');
+      assert.deepEqual(outcome.all, [scroll]);
+      assert.deepEqual(options.avoid, nestedList);
+      revealed = true;
+    },
+    async wait(_description, outcome) {
+      assert.equal(revealed, true);
+      assert.deepEqual(outcome.all, [report, repeat]);
+      assert.deepEqual(outcome.none, [start]);
+      assert.equal(outcome.modalOpen, true);
+      assert.deepEqual(outcome.requiredRules, ['R9', 'R10']);
+      checked = true;
+    },
+  };
+  await checkPublicSourceReport(ui, '仅检测受控公开样本并核对状态', 'ReaderJourneyImportV9');
+  assert.equal(checked, true);
+});
+
+test('J13 dismisses an observed keyboard while keeping the source report open', async () => {
+  const actions = [];
+  const ui = {
+    keyboardVisible: () => true,
+    has: () => true,
+    async tap() { actions.push('run'); },
+    async key(_description, key, outcome) {
+      assert.equal(key, 'Back');
+      assert.equal(outcome.route, 'source');
+      assert.equal(outcome.modalOpen, true);
+      assert.equal(outcome.keyboardVisible, false);
+      const report = { id: 'reader-source-v9-check-sheet' };
+      assert.deepEqual(outcome.all, [report, {
+        type: 'Button', id: 'reader-source-v9-check-run', enabled: 'true', label: '开始检测', within: report,
+      }]);
+      assert.deepEqual(outcome.requiredRules, ['R9', 'R10']);
+      actions.push('dismiss keyboard');
+    },
+    async wait() { actions.push('verify recheck'); },
+  };
+  await checkPublicSourceReport(ui, '核对检测报告', 'ReaderJourneyImportV9');
+  assert.deepEqual(actions, ['dismiss keyboard', 'run', 'verify recheck']);
 });
 
 test('the journey waits for render controls and toggles only the settings that need changing', async () => {

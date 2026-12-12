@@ -14,21 +14,23 @@ function parseBounds(boundsText) {
   return { x1, y1, x2, y2 };
 }
 
+function boundsInVp(bounds, density) {
+  const frame = parseBounds(bounds);
+  if (!frame) return undefined;
+  return {
+    x1: frame.x1 / density,
+    y1: frame.y1 / density,
+    x2: frame.x2 / density,
+    y2: frame.y2 / density,
+    width: (frame.x2 - frame.x1) / density,
+    height: (frame.y2 - frame.y1) / density,
+  };
+}
+
 function flattenNodes(root, density) {
   const list = [];
   const walk = (node, parent, ancestors) => {
     const attrs = node?.attributes ?? {};
-    const px = parseBounds(attrs.bounds);
-    const vp = px
-      ? {
-          x1: px.x1 / density,
-          y1: px.y1 / density,
-          x2: px.x2 / density,
-          y2: px.y2 / density,
-          width: (px.x2 - px.x1) / density,
-          height: (px.y2 - px.y1) / density,
-        }
-      : undefined;
     const item = {
       type: String(attrs.type ?? ''),
       id: String(attrs.id ?? ''),
@@ -38,7 +40,8 @@ function flattenNodes(root, density) {
       hitTestBehavior: String(attrs.hitTestBehavior ?? ''),
       visible: String(attrs.visible ?? ''),
       opacity: attrs.opacity !== undefined && attrs.opacity !== '' ? Number(attrs.opacity) : undefined,
-      vp,
+      vp: boundsInVp(attrs.bounds, density),
+      layoutVp: boundsInVp(attrs.origBounds ?? attrs.bounds, density),
       parent,
       ancestors,
       raw: node,
@@ -71,7 +74,8 @@ function isInactiveSubtreeRoot(node) {
   if (node.hitTestBehavior !== 'HitTestMode.None') return false;
   return node.type === '__Common__' ||
     node.id.startsWith('reader-route-transition:') ||
-    node.id === 'reader-control-motion-dock';
+    node.id === 'reader-control-motion-dock' ||
+    node.id === 'reader-control-direct-sheet-host';
 }
 
 function activeNodes(nodes) {
@@ -93,8 +97,8 @@ function findDescendants(node, predicate, out = []) {
   return out;
 }
 
-function isClippedAtBottom(node, viewportHeightVp) {
-  return Boolean(node.vp && node.vp.y2 >= viewportHeightVp - 2 && node.vp.y1 > viewportHeightVp - 80);
+function isClippedAtBottom(node, viewportBottomVp) {
+  return Boolean(node.vp && node.vp.y2 >= viewportBottomVp - 2 && node.vp.y1 > viewportBottomVp - 80);
 }
 
 function isScrollEdgeClipped(node) {
@@ -120,11 +124,11 @@ export function detectDumpLayoutScreen(tree, explicitDensity) {
   return 'unknown';
 }
 
-function selectRuleNodes(rule, nodes, windowWidthVp, windowHeightVp) {
+function selectRuleNodes(rule, nodes, windowWidthVp, viewportBottomVp) {
   const m = rule.match ?? {};
   if (m.id) return nodes.filter(n => n.id === m.id && n.vp);
   if (m.parentOfId) return nodes.filter(n => n.id === m.parentOfId && n.parent?.vp).map(n => n.parent);
-  if (m.idPrefix) return nodes.filter(n => n.id.startsWith(m.idPrefix) && n.vp && !isClippedAtBottom(n, windowHeightVp) && !isScrollEdgeClipped(n));
+  if (m.idPrefix) return nodes.filter(n => n.id.startsWith(m.idPrefix) && n.vp && !isClippedAtBottom(n, viewportBottomVp) && !isScrollEdgeClipped(n));
   if (m.idIn) return nodes.filter(n => m.idIn.includes(n.id) && n.vp);
   if (m.idSuffix) return nodes.filter(n => n.id.endsWith(m.idSuffix) && (!m.type || n.type === m.type) && n.vp);
   if (m.idSuffixIn) return nodes.filter(n => m.idSuffixIn.some(s => n.id.endsWith(s)) && n.vp);
@@ -138,7 +142,7 @@ function selectRuleNodes(rule, nodes, windowWidthVp, windowHeightVp) {
       .filter(n => n?.vp && !isScrollEdgeClipped(n));
   }
   if (m.type) {
-    return nodes.filter(n => n.type === m.type && n.vp && (m.minYVp === undefined || n.vp.y1 >= m.minYVp) && !isClippedAtBottom(n, windowHeightVp) && !isScrollEdgeClipped(n));
+    return nodes.filter(n => n.type === m.type && n.vp && (m.minYVp === undefined || n.vp.y1 >= m.minYVp) && !isClippedAtBottom(n, viewportBottomVp) && !isScrollEdgeClipped(n));
   }
   if (m.ruleKind === 'settingsHomeBadge') {
     const groups = nodes.filter(n => n.id.startsWith('reader-settings-home-group:'));
@@ -173,7 +177,7 @@ function selectRuleNodes(rule, nodes, windowWidthVp, windowHeightVp) {
   }
   if (m.ruleKind === 'generalSettingsSwitchButton') {
     const results = [];
-    for (const toggle of nodes.filter(n => n.id.startsWith('reader-toggle:') && n.vp && !isClippedAtBottom(n, windowHeightVp))) {
+    for (const toggle of nodes.filter(n => n.id.startsWith('reader-toggle:') && n.vp && !isClippedAtBottom(n, viewportBottomVp))) {
       const containerRow = toggle.ancestors.slice().reverse().find(a => a.type === 'Row' && a.vp && a.vp.width >= 280);
       if (!containerRow) continue;
       const labelBtn = findDescendants(containerRow, c => c.type === 'Button' && c.vp && c.vp.width >= 180)[0];
@@ -184,13 +188,13 @@ function selectRuleNodes(rule, nodes, windowWidthVp, windowHeightVp) {
   }
   if (m.ruleKind === 'sourceListRow') {
     const rows = [];
-    for (const toggle of nodes.filter(n => n.id.startsWith('reader-toggle:') && n.vp && !isClippedAtBottom(n, windowHeightVp))) {
+    for (const toggle of nodes.filter(n => n.id.startsWith('reader-toggle:') && n.vp && !isClippedAtBottom(n, viewportBottomVp))) {
       const cardCol = toggle.ancestors.slice().reverse().find(a =>
         a.type === 'Column' &&
         a.vp &&
         a.vp.width >= windowWidthVp - 50 &&
         !a.id.startsWith('reader-source-') &&
-        a.vp.y2 < windowHeightVp - 2,
+        a.vp.y2 < viewportBottomVp - 2,
       );
       if (!cardCol) continue;
       if (isScrollEdgeClipped(cardCol)) continue;
@@ -200,7 +204,7 @@ function selectRuleNodes(rule, nodes, windowWidthVp, windowHeightVp) {
   }
   if (m.ruleKind === 'downloadBookCover') {
     const covers = [];
-    for (const row of nodes.filter(n => n.id.startsWith('reader-download:book-title:') && n.vp && n.vp.y2 < windowHeightVp - 2 && n.vp.height >= 50)) {
+    for (const row of nodes.filter(n => n.id.startsWith('reader-download:book-title:') && n.vp && n.vp.y2 < viewportBottomVp - 2 && n.vp.height >= 50)) {
       const firstStack = row.children.find(c => c.type === 'Stack' && c.vp);
       if (firstStack) covers.push(firstStack);
     }
@@ -217,7 +221,7 @@ function formatRange(range) {
   return `[${range[0]}, ${range[1]}]vp`;
 }
 
-function auditGenericStructuralInvariants(nodes, checks, violations, windowHeightVp) {
+function auditGenericStructuralInvariants(nodes, checks, violations, viewportBottomVp) {
   const controlHosts = nodes.filter(
     n => (n.id === 'reader-control-content-host' || n.id === 'reader-control-direct-sheet-content-host') &&
       n.vp && n.vp.width > 1 && n.vp.height > 1,
@@ -293,12 +297,12 @@ function auditGenericStructuralInvariants(nodes, checks, violations, windowHeigh
   ]);
   const dockNodes = nodes.filter(n => footerDockIds.has(n.id) && n.vp);
   if (dockNodes.length > 0) {
-    const outOfBounds = dockNodes.filter(n => n.vp.y2 > windowHeightVp + 2 || n.vp.height < 24);
+    const outOfBounds = dockNodes.filter(n => n.vp.y2 > viewportBottomVp + 2 || n.vp.height < 24);
     const passed = outOfBounds.length === 0;
     checks.push({
       id: 'structural.footerDockInBounds',
       label: '底栏/主操作区处于视口内且高度未塌陷',
-      expected: `y2 <= ${round1(windowHeightVp + 2)} & h >= 24vp`,
+      expected: `y2 <= ${round1(viewportBottomVp + 2)} & h >= 24vp`,
       actual: passed ? `ok (${dockNodes.length})` : outOfBounds.map(n => `${n.id}(y2=${round1(n.vp.y2)},h=${round1(n.vp.height)})`).join('; '),
       passed,
       severity: 'BLOCK',
@@ -308,7 +312,7 @@ function auditGenericStructuralInvariants(nodes, checks, violations, windowHeigh
         ruleId: 'structural.footerDockInBounds',
         label: '底栏/主操作区处于视口内且高度未塌陷',
         severity: 'BLOCK',
-        expected: `y2 <= ${round1(windowHeightVp + 2)} & h >= 24vp`,
+        expected: `y2 <= ${round1(viewportBottomVp + 2)} & h >= 24vp`,
         actual: outOfBounds.map(n => `${n.id}(y2=${round1(n.vp.y2)},h=${round1(n.vp.height)})`).join('; '),
       });
     }
@@ -343,11 +347,209 @@ function auditGenericStructuralInvariants(nodes, checks, violations, windowHeigh
   }
 }
 
+const GEOMETRY_TOLERANCE_VP = 2;
+const CONTROL_FILL_IDS = ['reader-control-quick-content-surface', 'reader-control-full-content-surface'];
+const BATCH_SELECTION_ACTIONS = new Set(['reader-source-batch-all', 'reader-source-batch-invert', 'reader-source-batch-cancel']);
+const BATCH_TASK_ACTION = /^reader-source-(?:batch-(?:enable|disable|group|check|export|delete)|group-(?:add-selected|assign|remove))$/;
+const STANDARD_FOOTER_ACTION = /(?::(?:tools|import):footer$|^reader-source-(?:create|more|v9-group-batch-ungrouped)$)/;
+
+function validBounds(rect) {
+  return rect && rect.width > 0 && rect.height > 0;
+}
+
+function encloses(outer, inner) {
+  const tolerance = GEOMETRY_TOLERANCE_VP;
+  return Boolean(validBounds(outer) && validBounds(inner) &&
+    inner.x1 >= outer.x1 - tolerance && inner.x2 <= outer.x2 + tolerance &&
+    inner.y1 >= outer.y1 - tolerance && inner.y2 <= outer.y2 + tolerance);
+}
+
+function sameBounds(a, b) {
+  return encloses(a, b) && encloses(b, a);
+}
+
+function paintedBehind(back, front) {
+  if (back?.parent !== front?.parent || !back?.parent) return false;
+  const backZ = Number(back.raw.attributes.zIndex ?? 0);
+  const frontZ = Number(front.raw.attributes.zIndex ?? 0);
+  return backZ < frontZ || (backZ === frontZ &&
+    back.parent.children.indexOf(back) < front.parent.children.indexOf(front));
+}
+
+function pushBudget(checks, violations, id, label, expected, failures, measured) {
+  const passed = failures.length === 0;
+  const actual = passed ? measured : failures.join('; ');
+  checks.push({ id, label, expected, actual, passed, severity: 'BLOCK' });
+  if (!passed) violations.push({ ruleId: id, label, expected, actual, severity: 'BLOCK' });
+}
+
+function auditControlHomeFontBudget(parts, fontScale, checks, violations) {
+  // At large type the quick home scrolls. origBounds preserves each complete
+  // layout box when dumpLayout clips the visible part to the scroll viewport.
+  const card = parts.find(n => n.id === 'reader-control-chapter-progress-card');
+  const title = parts.find(n => n.id === 'reader-control-chapter-title-lane');
+  const bookmark = parts.find(n => n.id === 'reader-control-chapter-bookmark-lane');
+  const progress = parts.find(n => n.id === 'reader-control-chapter-progress-lane');
+  if (!card && !title && !bookmark && !progress) return;
+
+  const titleHeight = Math.ceil(34 * fontScale);
+  const bookmarkHeight = Math.max(34, Math.ceil(15 * fontScale) + 12, Math.ceil(13 * fontScale) + 12);
+  const cardHeight = titleHeight + bookmarkHeight + 36 + 2;
+  const measurements = [
+    ['title', title, titleHeight],
+    ['bookmark', bookmark, bookmarkHeight],
+    ['progress', progress, 36],
+    ['card', card, cardHeight],
+  ];
+  const failures = measurements.flatMap(([name, node, expected]) => {
+    const height = node?.layoutVp?.height;
+    return height === undefined || Math.abs(height - expected) > GEOMETRY_TOLERANCE_VP
+      ? [`${name}=${height === undefined ? 'missing' : round1(height)}vp expected ${expected}vp`] : [];
+  });
+  if (card && title && bookmark && progress) {
+    const lanes = [title, bookmark, progress];
+    if (!lanes.every(lane => lane.ancestors.includes(card) && encloses(card.layoutVp, lane.layoutVp)) ||
+      lanes.slice(1).some((lane, index) => lane.layoutVp.y1 < lanes[index].layoutVp.y2 - GEOMETRY_TOLERANCE_VP)) {
+      failures.push('chapter lanes are detached, escape the card, or overlap');
+    }
+  }
+  pushBudget(checks, violations, 'readerControl.controlFontBudget', '控制栏大字号章节卡布局预算',
+    '完整标题、书签、进度各行随字号分配空间且互不重叠', failures,
+    `fontScale=${fontScale}; title=${titleHeight}vp bookmark=${bookmarkHeight}vp card=${cardHeight}vp`);
+}
+
+function auditControlLayers(nodes, fontScale, largeType, checks, violations) {
+  const dock = nodes.find(n => n.id === 'reader-control-direct-sheet-host' && n.vp?.height > 2) ??
+    nodes.find(n => n.id === 'reader-control-motion-dock' && n.vp?.height > 2);
+  if (!dock) return;
+
+  const parts = nodes.filter(n => n.ancestors.includes(dock));
+  const direct = dock.id === 'reader-control-direct-sheet-host';
+  const prefix = direct ? 'reader-control-direct-sheet' : 'reader-control-motion';
+  const shell = parts.find(n => n.id === `${prefix}-shell`);
+  const clip = parts.find(n => n.id === `${prefix}-content-clip`);
+  const host = parts.find(n => n.id === (direct ?
+    'reader-control-direct-sheet-content-host' : 'reader-control-content-host'));
+  if (!shell && !clip && !host) return;
+
+  const inner = shell?.children.filter(n => n.type === 'Stack' && nodes.includes(n)) ?? [];
+  const fills = nodes.filter(n => CONTROL_FILL_IDS.includes(n.id));
+  const modules = nodes.filter(n => /^reader-control-module-(?:home|tts|autoPage|appearance|settings|directory|search|replace)$/.test(n.id));
+  const homeModule = modules.find(n => n.id === 'reader-control-module-home');
+  const chapterCards = nodes.filter(n => n.id === 'reader-control-chapter-progress-card');
+  const home = homeModule !== undefined || chapterCards.length > 0;
+  const frameLayers = nodes.filter(n => /^reader-control-(?:motion-(?:dock|shell|content-clip)|direct-sheet-(?:host|shell|content-clip|content-host)|content-host)$/.test(n.id));
+  const hasUnownedFrames = frameLayers.some(layer => layer !== dock && layer !== shell && layer !== clip && layer !== host);
+  const fullFill = fills.length === 1 && fills[0].id === 'reader-control-full-content-surface' &&
+    fills[0].parent === shell?.parent && shell?.parent === clip?.parent ? fills[0] : undefined;
+  const expansion = fullFill?.opacity ?? 1;
+  // During expansion the fill is already at its destination and the clip
+  // interpolates from a quick frame that dumpLayout cannot measure.
+  if (!home && !direct && !hasUnownedFrames && expansion > 0 && expansion < 1) return 'readerControl.secondaryLayering';
+  const failures = [];
+  if (hasUnownedFrames) failures.push('duplicated or detached control frame layer');
+  // dumpLayout exposes clipping, stacking and input admission. The painted
+  // outline's stroke thickness and colour are available only in screenshots.
+  if (!shell || inner.length !== 1 || !sameBounds(dock.vp, shell.vp) || !sameBounds(shell.vp, inner[0]?.vp) ||
+    shell.hitTestBehavior !== 'HitTestMode.None' || String(shell.raw.attributes.clip) !== 'false' ||
+    String(inner[0]?.raw.attributes.clip) !== 'true') {
+    failures.push('missing or misaligned passive outer shell / clipped inner material');
+  }
+  if (!clip || !host || !host.ancestors.includes(clip) || !sameBounds(clip.vp, host.vp) ||
+    !encloses(shell?.vp, clip.vp) || String(clip.raw.attributes.clip) !== 'true' || !paintedBehind(shell, clip)) {
+    failures.push('content host is missing, outside the shell, or behind the shell');
+  }
+  if (modules.length !== 1 || !modules[0].ancestors.includes(host) ||
+      chapterCards.some(card => !card.ancestors.includes(homeModule))) {
+    failures.push('control module is detached from its content host or the chapter card is outside the home module');
+  }
+  // These motion modules have a fill in both expansion stages. TTS may also
+  // own a fill when the expansion resolves to a full surface.
+  const requiresFill = !direct && modules.some(n => /^reader-control-module-(?:directory|appearance|settings)$/.test(n.id));
+  if (requiresFill && fills.length === 0) failures.push('secondary module is missing its content fill');
+  if (((home || direct) && fills.length > 0) || fills.length > 1 || fills.some(fill =>
+    !encloses(shell?.vp, fill.vp) || !sameBounds(fill.vp, clip?.vp) ||
+    !paintedBehind(shell, fill) || !paintedBehind(fill, clip) ||
+    fill.hitTestBehavior !== 'HitTestMode.None' || String(fill.raw.attributes.enabled) !== 'false')) {
+    failures.push('unexpected, overlapping, interactive, or misplaced secondary fill');
+  }
+  const layer = home ? 'homeLayering' : 'secondaryLayering';
+  pushBudget(checks, violations, `readerControl.${layer}`, '控制栏轮廓宿主与内容分层',
+    '外壳不裁剪，内层裁剪，内容置于其上且装饰层不接收输入', failures,
+    `${dock.id}; ${fills.length} secondary fill`);
+  if (largeType && homeModule?.ancestors.includes(host)) {
+    auditControlHomeFontBudget(parts.filter(n => n.ancestors.includes(homeModule)), fontScale, checks, violations);
+  }
+}
+
+function auditSourceFooter(nodes, viewport, fontScale, largeType, checks, violations) {
+  const list = nodes.find(n => n.id === 'reader-source-content' && n.type === 'List');
+  const footer = nodes.find(n => n.id === 'reader-source-footer');
+  if (!list || !footer) return;
+
+  const panel = footer.ancestors.slice().reverse().find(n => list.ancestors.includes(n) && n.type === 'Column');
+  const footerButtons = nodes.filter(n => n.type === 'Button' && n.ancestors.includes(footer));
+  const selectionActions = footerButtons.filter(n => BATCH_SELECTION_ACTIONS.has(n.id));
+  const taskActions = footerButtons.filter(n => BATCH_TASK_ACTION.test(n.id));
+  const standardActions = footerButtons.filter(n => STANDARD_FOOTER_ACTION.test(n.id));
+  const batch = selectionActions.length > 0 || taskActions.length > 0;
+  const buttons = batch ? selectionActions.concat(taskActions) : standardActions;
+  const failures = [];
+  const gap = footer.vp?.y1 - list.vp?.y2;
+  const listVisibleWidth = Math.min(list.vp?.x2, panel?.vp?.x2, viewport?.x2) -
+    Math.max(list.vp?.x1, panel?.vp?.x1, viewport?.x1);
+  const listVisibleHeight = Math.min(list.vp?.y2, panel?.vp?.y2, viewport?.y2) -
+    Math.max(list.vp?.y1, panel?.vp?.y1, viewport?.y1);
+  // The catalog keeps at least one 44vp list target and grants its independent
+  // footer scroll at most 40% of the catalog's height.
+  const footerLimit = Math.floor((panel?.layoutVp?.height ?? 0) * .40);
+  if (!encloses(viewport, footer.vp) || !encloses(panel?.vp, footer.vp) ||
+    !(Math.min(listVisibleWidth, listVisibleHeight) >= 44 - GEOMETRY_TOLERANCE_VP &&
+      gap >= -GEOMETRY_TOLERANCE_VP && footer.vp.height <= footerLimit + GEOMETRY_TOLERANCE_VP)) {
+    failures.push('footer exceeds its viewport allocation or consumes the list touch lane');
+  }
+  if (batch) {
+    const selectionBottom = Math.max(...selectionActions.map(n => n.layoutVp?.y2 ?? Infinity));
+    const cancel = selectionActions.find(n => n.id === 'reader-source-batch-cancel');
+    const hasSelectionControl = selectionActions.some(n => n !== cancel && validBounds(n.layoutVp));
+    const hasTaskControl = taskActions.some(n => n.id !== 'reader-source-batch-delete' && validBounds(n.layoutVp));
+    if (!validBounds(cancel?.layoutVp) || !hasSelectionControl || !hasTaskControl || standardActions.length > 0 ||
+      taskActions.some(n => !validBounds(n.layoutVp) || n.layoutVp.y1 < selectionBottom - GEOMETRY_TOLERANCE_VP)) {
+      failures.push('selection controls and non-delete batch actions must occupy separate rows');
+    }
+  }
+  const visibleButtons = buttons.filter(n => validBounds(n.vp));
+  if (visibleButtons.length === 0 || !visibleButtons.every(n => encloses(footer.vp, n.vp))) {
+    failures.push('no visible footer action or action paint escapes the footer');
+  }
+  const rule = batch ? 'source.batchFooterGeometry' : 'source.footerGeometry';
+  pushBudget(checks, violations, rule, batch ? '书源管理批量底栏布局预算' : '书源管理底栏布局预算',
+    '底栏留在窗口内并保留 44×44vp 列表区域，批量操作独立分行', failures,
+    `${visibleButtons.length} visible actions; footer=${round1(footer.vp?.height)}vp <= ${footerLimit}vp`);
+
+  if (largeType && visibleButtons.length > 0) {
+    // Short catalog action labels use intrinsic width and horizontal scroll.
+    // Measure the original one-line frame even when the visible width is clipped.
+    const height = Math.ceil((batch ? 44 : 40) + 18 * (fontScale - 1));
+    const invalidButtons = visibleButtons.filter(n => !validBounds(n.layoutVp) ||
+      Math.abs(n.layoutVp.height - height) > GEOMETRY_TOLERANCE_VP || n.layoutVp.width < 44 - GEOMETRY_TOLERANCE_VP);
+    pushBudget(checks, violations, 'source.footerFontBudget', '书源底栏大字号操作尺寸',
+      `width >= 44vp and height ${height}±${GEOMETRY_TOLERANCE_VP}vp at ${fontScale}x`,
+      invalidButtons.map(n => `${n.id}=${round1(n.layoutVp?.width)}×${round1(n.layoutVp?.height)}vp`),
+      `${visibleButtons.length} actions measured at ${fontScale}x`);
+  }
+}
+
 export function treesStructurallyStable(treeA, treeB, tolerancePx = 2) {
   const flatA = flattenNodes(treeA, 1).filter(n => n.id && n.vp);
   const flatB = flattenNodes(treeB, 1).filter(n => n.id && n.vp);
   const keyNode = id => id === 'reader-control-motion-dock' ||
+    id === 'reader-control-motion-shell' ||
+    id === 'reader-control-direct-sheet-shell' ||
+    CONTROL_FILL_IDS.includes(id) ||
     id === 'reader-source-footer' ||
+    id === 'reader-source-batch-cancel' ||
+    id === 'reader-source-batch-delete' ||
     id === 'reader-main-tab-bookshelf' ||
     id === 'reader-bookshelf-more-sheet' ||
     id === 'reader-detail-primary-action' ||
@@ -372,9 +574,9 @@ export function treesStructurallyStable(treeA, treeB, tolerancePx = 2) {
 
 // The compact source budget belongs to the painted Row. The enclosing Button
 // and the two-line reading card have their own geometry in the detail tree.
-function bookDetailRules(rules, nodes, width, height) {
+function bookDetailRules(rules, nodes, width, viewportBottomVp) {
   return rules.flatMap(rule => {
-    const targets = selectRuleNodes(rule, nodes, width, height);
+    const targets = selectRuleNodes(rule, nodes, width, viewportBottomVp);
     if (rule.id === 'bookDetail.inlineSourceButton') {
       const pills = targets.map(button => nodes.find(n => n.id === 'reader-detail-source-pill' &&
         n.type === 'Row' && n.vp && n.ancestors.includes(button)));
@@ -404,12 +606,14 @@ export function auditDumpLayout(tree, options = {}) {
   const density = resolveDensity(tree, options.density, contract);
   const fontScale = Number.isFinite(options.fontScale) && options.fontScale > 0 ? options.fontScale : 1;
   const nodes = activeNodes(nonSystemNodes(flattenNodes(tree, density)));
-  const rootVp = parseBounds(tree?.attributes?.bounds);
-  const windowWidthVp = rootVp ? (rootVp.x2 - rootVp.x1) / density : contract.narrowViewportWidthVp;
-  const windowHeightVp = rootVp ? (rootVp.y2 - rootVp.y1) / density : 809.1;
+  const viewport = boundsInVp(tree?.attributes?.bounds, density);
+  const windowWidthVp = viewport?.width ?? contract.narrowViewportWidthVp;
+  const windowHeightVp = viewport?.height ?? 809.1;
+  const viewportBottomVp = viewport?.y2 ?? windowHeightVp;
   const screen = options.screen && options.screen !== 'auto' ? options.screen : detectDumpLayoutScreen(tree, density);
   const rules = contract.dumpLayoutBudgets[screen];
   const responsiveNonDefault = fontScale > 1.05 || windowWidthVp >= 600;
+  const largeType = fontScale >= 1.55 && fontScale <= 2.05;
 
   const checks = [];
   const violations = [];
@@ -418,7 +622,12 @@ export function auditDumpLayout(tree, options = {}) {
     !nodes.some(n => n.id === 'reader-control-chapter-progress-card') &&
     (nodes.some(n => n.id === 'reader-control-quick-content-surface') ||
       nodes.some(n => /^reader-control-module-(?:tts|autoPage|appearance|settings|directory|search|replace)$/.test(n.id)));
-  auditGenericStructuralInvariants(nodes, checks, violations, windowHeightVp);
+  auditGenericStructuralInvariants(nodes, checks, violations, viewportBottomVp);
+  const structuralCheckCount = checks.length;
+  const pendingControlRule = auditControlLayers(nodes, fontScale, largeType, checks, violations);
+  const pendingRules = pendingControlRule ? [pendingControlRule] : [];
+  auditSourceFooter(nodes, viewport, fontScale, largeType, checks, violations);
+  const hasR12Budget = checks.length > structuralCheckCount;
 
   if (!rules || responsiveNonDefault) {
     const hasBlock = violations.some(v => v.severity === 'BLOCK');
@@ -426,18 +635,21 @@ export function auditDumpLayout(tree, options = {}) {
     return {
       source: options.source ?? 'unknown',
       screen,
-      coverage: responsiveNonDefault ? 'responsive-structural' : 'structural-only',
+      coverage: hasR12Budget ? (responsiveNonDefault ? 'responsive-budgeted' : 'budgeted')
+        : (responsiveNonDefault ? 'responsive-structural' : 'structural-only'),
       density,
       fontScale,
       windowWidthVp: round1(windowWidthVp),
       windowHeightVp: round1(windowHeightVp),
-      status: hasBlock ? 'FAIL' : hasWarn ? 'WARN' : (responsiveNonDefault && checks.length > 0 ? 'PASS' : 'UNSUPPORTED'),
+      status: hasBlock ? 'FAIL' : pendingRules.length > 0 ? 'UNSUPPORTED' : hasWarn ? 'WARN' :
+        (hasR12Budget || (responsiveNonDefault && checks.length > 0) ? 'PASS' : 'UNSUPPORTED'),
       checks,
       violations,
+      pendingRules,
     };
   }
 
-  const activeRules = screen === 'bookDetail' ? bookDetailRules(rules, nodes, windowWidthVp, windowHeightVp) : rules;
+  const activeRules = screen === 'bookDetail' ? bookDetailRules(rules, nodes, windowWidthVp, viewportBottomVp) : rules;
   for (const rule of activeRules) {
     const severity = rule.severity ?? 'BLOCK';
     if (rule.match?.verticalGapFromId) {
@@ -487,7 +699,7 @@ export function auditDumpLayout(tree, options = {}) {
       continue;
     }
 
-    const targets = rule.targets ?? selectRuleNodes(rule, nodes, windowWidthVp, windowHeightVp);
+    const targets = rule.targets ?? selectRuleNodes(rule, nodes, windowWidthVp, viewportBottomVp);
     if (targets.length === 0) {
       const ruleRequired = Boolean(rule.required) &&
         !(inQuickSecondary && (rule.id === 'readerControl.chapterProgressCard' || rule.id === 'readerControl.chapterBookmarkLane'));
@@ -601,9 +813,11 @@ export function auditDumpLayout(tree, options = {}) {
     coverage: 'budgeted',
     density,
     matchedRuleCount,
+    pendingRules,
+    fontScale,
     windowWidthVp: round1(windowWidthVp),
     windowHeightVp: round1(windowHeightVp),
-    status: hasBlock ? 'FAIL' : hasWarn ? 'WARN' : 'PASS',
+    status: hasBlock ? 'FAIL' : pendingRules.length > 0 ? 'UNSUPPORTED' : hasWarn ? 'WARN' : 'PASS',
     checks,
     violations,
   };

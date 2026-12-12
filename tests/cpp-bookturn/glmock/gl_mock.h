@@ -17,6 +17,8 @@ struct Entry {
 };
 
 void Reset();
+void SetSurfaceDestroyHook(std::function<void()> hook);
+void FailNextClear();
 void SetTextureUploadHook(std::function<void()> hook);
 void SetSwapFailureCount(int count);
 void SetGlError(unsigned int error);

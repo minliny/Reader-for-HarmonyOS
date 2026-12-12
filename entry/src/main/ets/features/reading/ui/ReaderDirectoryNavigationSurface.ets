@@ -221,6 +221,7 @@ export struct ReaderDirectoryNavigationSurface {
   @Builder private emptyPrefix() {}
 
   aboutToAppear(): void {
+    this.runtime = this.navigationPortFactory === undefined ? ReaderRuntimeOwner.current() : ReaderRuntimeOwner.directoryStateOwner();
     this.mounted = true;
     this.onIdentityChanged();
   }
@@ -240,8 +241,11 @@ export struct ReaderDirectoryNavigationSurface {
 
   private scope(): string { return readerDirectoryScopeKey(this.sourceId, this.bookId); }
 
+  private readonly directoryStateCurrent = (): boolean =>
+    this.mounted && (this.runtime === undefined ? this.navigationPortFactory !== undefined : this.runtime.admitsDirectoryState());
+
   private inputEnabled(): boolean {
-    return this.mounted && this.interactionEnabled && (this.inputCurrent?.() ?? true);
+    return this.directoryStateCurrent() && this.interactionEnabled && (this.inputCurrent?.() ?? true);
   }
 
   private rowInput(): boolean {
@@ -256,7 +260,7 @@ export struct ReaderDirectoryNavigationSurface {
   }
 
   private onIdentityChanged(): void {
-    if (!this.mounted) return;
+    if (!this.directoryStateCurrent()) return;
     this.invalidateRead();
     this.removeScrollObserver?.();
     this.removeScrollObserver = readerDirectoryObserveScrollIntent(this.scope(), (): void => this.userScroll());
@@ -282,8 +286,8 @@ export struct ReaderDirectoryNavigationSurface {
     this.previousQuery = this.query;
     this.previousSort = this.ascending;
     this.fontReady = !this.mangaDisplay || mangaSheetFontsReady();
-    this.runtime = this.navigationPortFactory === undefined ? ReaderRuntimeOwner.current() : undefined;
-    this.gateway = this.runtime === undefined ? this.navigationPortFactory?.() : new ReaderDirectoryNavigationGateway(this.runtime);
+    this.gateway = this.navigationPortFactory !== undefined ? this.navigationPortFactory() :
+      this.runtime === undefined ? undefined : new ReaderDirectoryNavigationGateway(this.runtime);
     this.open();
   }
 
@@ -351,7 +355,7 @@ export struct ReaderDirectoryNavigationSurface {
   private toggle(node: ReaderDirectoryNavigationNode): void {
     if (!this.rowInput() || this.view === undefined || !node.hasChildren) return;
     this.captureViewportAnchor();
-    readerDirectoryToggleCollapsed(this.scope(), this.view.navigationRevision, node.nodeId);
+    readerDirectoryToggleCollapsed(this.scope(), this.view.navigationRevision, node.nodeId, this.directoryStateCurrent);
     this.retriedStale = false;
     this.open();
   }
@@ -362,7 +366,7 @@ export struct ReaderDirectoryNavigationSurface {
     const filter = JSON.stringify([query.trim(), this.ascending]);
     const startAtCatalogTop = this.mangaFullCatalog && !this.locate && this.consumedFilter !== filter;
     const locate = this.locate || this.mangaQuickDisplay && this.view === undefined && this.currentChapterIndex >= 0 && query.trim() === '';
-    const anchor = locate || startAtCatalogTop ? undefined : readerDirectoryViewportAnchor(this.scope());
+    const anchor = locate || startAtCatalogTop ? undefined : readerDirectoryViewportAnchor(this.scope(), this.directoryStateCurrent);
     const inputs: ReaderDirectoryNavigationQuery = { sourceId, bookId, query, descending: !this.ascending,
       chapterIndex: this.currentChapterIndex < 0 ? undefined : this.currentChapterIndex,
       anchorNodeId: anchor?.nodeId, limit: DIRECTORY_PAGE_SIZE, locateCurrent: locate,
@@ -420,15 +424,14 @@ export struct ReaderDirectoryNavigationSurface {
 
   private open(retry: boolean = false): void {
     const gateway = this.gateway;
-    if (!this.mounted || gateway === undefined || this.bookId.length === 0) return;
+    if (!this.directoryStateCurrent() || gateway === undefined || this.bookId.length === 0) return;
     this.invalidateRead();
     this.failed = false;
     this.deferred = !this.interactionEnabled;
     if (this.deferred) return;
     const generation = this.generation, bookId = this.bookId, sourceId = this.sourceId;
-    const current = (): boolean => this.mounted && this.interactionEnabled && generation === this.generation &&
-      bookId === this.bookId && sourceId === this.sourceId &&
-      (this.runtime === undefined || ReaderRuntimeOwner.isCurrent(this.runtime));
+    const current = (): boolean => this.directoryStateCurrent() && this.interactionEnabled && generation === this.generation &&
+      bookId === this.bookId && sourceId === this.sourceId;
     this.pending = true;
     const font = this.fontReady ? Promise.resolve(true) : prepareMangaSheetFonts();
     void font.then(async (ready: boolean): Promise<void> => {
@@ -486,6 +489,16 @@ export struct ReaderDirectoryNavigationSurface {
       padded: false, actionLabel: this.failed ? '重试加载目录' : !this.pending && this.query.trim() ? '清除搜索' : '',
       actionEnabled: this.inputEnabled(), mutedColor: readerAppColor('TOK_READ_MUTED', this.appThemeScheme),
       onAction: (): void => { if (this.failed) this.retry(); else if (this.inputEnabled() && !this.pending) this.onClearSearch(); } });
+  }
+
+  // Standalone states have a finite slot. States inside the native list or
+  // manga grid already scroll with their parent and keep their natural height.
+  @Builder
+  private stateViewport() {
+    Scroll() {
+      this.pageState();
+    }.width('100%').constraintSize({ maxHeight: '100%' }).align(Alignment.TopStart).scrollBar(BarState.Auto)
+      .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST });
   }
 
   private resetTree(): void {
@@ -706,6 +719,7 @@ export struct ReaderDirectoryNavigationSurface {
   }
 
   private captureViewportAnchor(headerCount: number = this.nativeHeaderCount()): void {
+    if (!this.directoryStateCurrent()) return;
     const view = this.dataSource.currentView();
     const index = this.firstVisibleIndex;
     const node = this.dataSource.loadedNode(index);
@@ -724,14 +738,14 @@ export struct ReaderDirectoryNavigationSurface {
         // clamped row fraction would move that row under the fixed header.
         if (inset > 0) anchor.leadingInsetProgress = Math.max(0, 1 - rect.y / inset);
       }
-      readerDirectorySaveViewportAnchor(anchor);
+      readerDirectorySaveViewportAnchor(anchor, this.directoryStateCurrent);
     } catch (_error) { /* The native List may be between layout frames. */ }
   }
 
   private planPosition(adoptingView: boolean = false): DirectoryPositionPlanSpec | undefined {
     const view = this.view;
     if (view === undefined) return undefined;
-    const anchor = readerDirectoryViewportAnchor(this.scope());
+    const anchor = readerDirectoryViewportAnchor(this.scope(), this.directoryStateCurrent);
     return resolveDirectoryPositionPlan(adoptingView, this.mangaDisplay, this.mangaQuickDisplay, this.nativeHeaderCount(), view, anchor);
   }
 
@@ -903,7 +917,7 @@ export struct ReaderDirectoryNavigationSurface {
     const index = this.firstVisibleIndex;
     const hadNode = this.dataSource.loadedNode(index) !== undefined;
     if (hadNode) this.captureViewportAnchor();
-    const anchor = hadNode ? readerDirectoryViewportAnchor(this.scope()) : undefined;
+    const anchor = hadNode ? readerDirectoryViewportAnchor(this.scope(), this.directoryStateCurrent) : undefined;
     for (const item of currentPages) this.dataSource.admit(item.offset, item.page);
     this.rowPresentationRevision += 1;
     if (this.initialPositionPending) {
@@ -1295,9 +1309,9 @@ export struct ReaderDirectoryNavigationSurface {
     Stack({ alignContent: Alignment.BottomEnd }) {
       if (this.view !== undefined) {
         this.tree();
-        if (this.view.visibleTotal === 0 && !this.mangaDisplay && this.headerCount === 0 && this.tailHeight <= 0) this.pageState();
+        if (this.view.visibleTotal === 0 && !this.mangaDisplay && this.headerCount === 0 && this.tailHeight <= 0) this.stateViewport();
       } else if (this.showLoadStatus && !this.retained() && (this.pending || this.failed)) {
-        this.pageState();
+        this.stateViewport();
       } else if (this.fontReady) {
         this.fallbackBuilder();
       }

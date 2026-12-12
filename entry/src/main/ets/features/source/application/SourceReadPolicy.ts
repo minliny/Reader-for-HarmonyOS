@@ -1,8 +1,5 @@
-export function isSourceManagementMutation(effectMethod: string, effectParams: Record<string, unknown>): boolean {
-  if (effectMethod === 'source.supply') {
-    const op = effectParams['operation'];
-    return op === 'apply' || op === 'withdraw';
-  }
+/** Bundled supply publishes its readback once at the end of the run. */
+export function refreshesSourceManagementAfterRequest(effectMethod: string): boolean {
   return effectMethod === 'source.import' || effectMethod === 'source.import.grouped' ||
     effectMethod === 'rule-sub.update.apply.v1' ||
     effectMethod === 'source.update' ||

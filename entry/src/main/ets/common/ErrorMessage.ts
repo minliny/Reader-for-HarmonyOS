@@ -184,14 +184,11 @@ export function httpResponseFailureSummary(error: unknown): string | undefined {
   const status = evidence['httpStatus'];
   if (evidence['phase'] !== 'response' || typeof status !== 'number' ||
     !Number.isInteger(status) || status < 400 || status > 599) return undefined;
-  const rawHost = evidence['requestHost'];
-  const host = typeof rawHost === 'string' && rawHost.length <= 253 &&
-    /^[a-zA-Z0-9.:[\]-]+$/.test(rawHost) ? rawHost : 'unknown';
   // Nested script HTTP errors retain their transport stage; Core records the
   // owning book operation separately so it cannot overwrite that evidence.
   const rawStage = details['outerStage'] ?? details['stage'];
   const stage = rawStage === 'book.toc' || rawStage === 'chapter.content' || rawStage === 'book.detail' ? rawStage : 'unknown';
-  return `stage=${stage} host=${host} status=${status}`;
+  return `stage=${stage} status=${status}`;
 }
 
 /** Recognize only structured transport evidence, never words in a source's response. */

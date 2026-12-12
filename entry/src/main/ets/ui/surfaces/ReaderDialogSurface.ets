@@ -13,7 +13,9 @@ import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
 import { readerPressAnimation, readerPressOpacity, readerPressScale, ReaderPressTarget, readerPressTarget }
   from '../foundation/ReaderPressMotion';
 import { readerMotionAnimateParam } from '../foundation/ReaderMotionPolicy';
-import { DialogSpecId, DialogSurfaceSpec, readerSurfaceElevation, resolveDialogSpec } from './ReaderSurfaceSpecs';
+import { DialogSpecId, DialogSurfaceSpec, readerSurfaceElevation, resolveDialogSpec }
+  from './ReaderSurfaceSpecs';
+import { readerDialogSurfacePaint } from './ReaderReadingPanelPaint';
 import { readerReadableFontScale, readerScaledControlHeight } from '../foundation/ReaderSurfaceResolvers';
 
 export function readerDialogScrimTransition(reduceMotion: boolean): TransitionEffect {
@@ -129,10 +131,9 @@ export struct ReaderDialogSurface {
     .customProperty(READER_LAYOUT_SURFACE_HINT, READER_LAYOUT_DEBUG_BUILD ? NATIVE_DIALOG_SURFACE : undefined)
     .padding(this.framePadding())
     .alignItems(HorizontalAlign.Start)
-    .backgroundColor(readerAppColor(this.spec().backgroundRole, this.appThemeScheme))
-    .border(this.spec().hasBorder ?
-      { width: 1, color: readerAppColor('TOK_LINE', this.appThemeScheme) } :
-      { width: 0, color: Color.Transparent })
+    .backgroundColor(readerDialogSurfacePaint(this.appThemeScheme).fill)
+    .border({ width: readerDialogSurfacePaint(this.appThemeScheme).outlineWidth,
+      color: readerDialogSurfacePaint(this.appThemeScheme).outline })
     .borderRadius(this.spec().borderRadius)
     .shadow(readerSurfaceElevation(this.spec().hasShadow ? 'dialog' : 'embedded', this.appThemeScheme));
   }
@@ -146,7 +147,7 @@ export struct ReaderDialogSurface {
           .fontFamily(this.spec().headerFontFamily).fontWeight(this.spec().headerFontWeight)
           .fontSize(this.spec().headerFontSize).lineHeight(`${this.spec().headerLineHeight}fp`)
           .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
-          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          .maxLines(this.fontScale() >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis })
           .textAlign(this.spec().headerTextAlign);
         Button({ type: ButtonType.Normal, stateEffect: false }) {
           ReaderSymbolIcon({
@@ -185,9 +186,13 @@ export struct ReaderDialogSurface {
     }
   }
 
+  private stackActions(): boolean {
+    return this.spec().actionsLayout === 'stack' || this.fontScale() >= 1.6;
+  }
+
   @Builder
   private actionsRow() {
-    if (this.spec().actionsLayout === 'stack') {
+    if (this.stackActions()) {
       Column({ space: 16 }) {
         ForEach(this.actions, (action: DialogActionView): void => {
           this.actionCell(action.id);
@@ -211,13 +216,14 @@ export struct ReaderDialogSurface {
         .fontFamily(MESSAGE_ACTION.fontFamily).fontWeight(MESSAGE_ACTION.fontWeight).fontSize(MESSAGE_ACTION.fontSizeFp)
         .lineHeight(readerLineHeightFp(MESSAGE_ACTION.lineHeightFp, MESSAGE_ACTION.fontSizeFp))
         .fontColor(this.actionLabelColor(this.action(id)))
-        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).textAlign(TextAlign.Center);
+        .maxLines(this.stackActions() ? undefined : 1).wordBreak(WordBreak.BREAK_ALL)
+        .textOverflow({ overflow: TextOverflow.Ellipsis }).textAlign(TextAlign.Center);
     }
     .scale(readerPressScale(this.press?.key === 'action:' + id, this.reduceMotion))
     .opacity(readerPressOpacity(this.press?.key === 'action:' + id, this.reduceMotion, this.action(id).enabled ? 1 : 0.45))
     .animation(readerPressAnimation(this.reduceMotion))
-    .width(this.spec().actionsLayout === 'stack' ? '100%' : this.fixedActionWidth(id))
-    .layoutWeight(this.spec().actionsLayout === 'stack' || this.fixedActionWidth(id) !== undefined ? undefined : 1)
+    .width(this.stackActions() ? '100%' : this.fixedActionWidth(id))
+    .layoutWeight(this.stackActions() || this.fixedActionWidth(id) !== undefined ? undefined : 1)
     .constraintSize({ minHeight: this.actionHeight() }).padding({ left: 10, right: 10, top: 6, bottom: 6 })
     .onTouch((event: TouchEvent): void => {
       this.press = readerPressTarget(event, this.press, 'action:' + id, this.mounted && this.action(id).enabled);
@@ -251,7 +257,7 @@ export struct ReaderDialogSurface {
   private actionTouchRegion(): Rectangle {
     const spec = this.spec();
     const height = this.actionHeight();
-    if (spec.actionExtendsTouchRegion) {
+    if (spec.actionExtendsTouchRegion && !this.stackActions()) {
       return { x: 0, y: -3, width: '100%', height: height + 6 };
     }
     return { x: 0, y: 0, width: '100%', height: '100%' };
@@ -274,8 +280,9 @@ export struct ReaderDialogSurface {
   }
 
   private actionHeight(): number {
-    return readerScaledControlHeight(this.spec().actionHeight,
+    const height = readerScaledControlHeight(this.spec().actionHeight,
       MESSAGE_ACTION.lineHeightFp as number, this.fontScale());
+    return this.stackActions() ? Math.max(44, height) : height;
   }
 
   private fontScale(): number {

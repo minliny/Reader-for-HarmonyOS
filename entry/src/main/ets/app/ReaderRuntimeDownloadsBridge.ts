@@ -15,7 +15,7 @@ import type { ReadingImageDiskCache, ReadingTextStorageChapter } from '../platfo
 
 export interface ReaderRuntimeDownloadsPorts {
   readonly runtime: SharedDownloadStorageRuntime;
-  readonly shelf: (current: () => boolean) => Promise<ShelfBook[]>;
+  readonly shelf: (current: () => boolean, background: boolean) => Promise<ShelfBook[]>;
   readonly storage: () => ReadingImageDiskCache;
   readonly isCurrentReady: () => boolean;
   readonly request: (method: string, params?: JsonObject, options?: BookRequestOptions) => Promise<ReaderCoreResultEvent>;
@@ -39,7 +39,7 @@ export class ReaderRuntimeDownloadsBridge {
     this.unregisterActivationReset = registerLibraryActivationCacheReset((): void => {
       this.downloadReadingProtection = undefined;
       this.downloadProtectionRevision += 1;
-    });
+    }, ports.runtime);
   }
 
   currentStorageGateway(): SharedDownloadStorageGateway | undefined {

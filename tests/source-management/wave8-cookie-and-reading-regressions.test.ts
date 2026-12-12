@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -161,4 +161,64 @@ test('R16: MangaSwitchOperations preserves legacy unscoped v1 record, settles vi
   assert.equal(retried?.fact, 'unknown', 'unscoped legacy intent without Core receipt must stay unknown and refuse replay');
   assert.equal(commitCalls, 0);
   assert.equal(queryCalls, 2);
+});
+
+
+test('independent manga switches use Core admission when a legacy receipt and a concurrent sequence contend', { timeout: 5000 }, async t => {
+  const cli = await openCore(t, 'manga-independent-switches-');
+  const books = ['a1', 'a2', 'b1', 'b2'].map(sourceId => ({
+    sourceId, bookId: 'book', title: 'Title', author: 'Author',
+  }));
+  const manifests = [];
+  for (const book of books) {
+    await importDownloadSource(cli, book.sourceId, 2);
+    await installDownloadCatalog(cli, book, 1);
+    const chapter = { sourceId: book.sourceId, bookId: book.bookId, chapterId: downloadChapterUrl(book.bookId, 0) };
+    manifests.push(mangaManifest(chapter, book.sourceId, await mangaSourceVersion(cli, book.sourceId)));
+  }
+  await applyMangaSnapshot(cli, manifests, manifests.map(({ chapter, manifestVersion }) => ({ chapter, manifestVersion })),
+    [0, 2].map(index => ({ book: { ...books[index], addedAt: index + 1 }, firstImage: firstImage(manifests[index]) })));
+  const proposals = [];
+  for (const index of [0, 2]) {
+    const from = books[index], target = books[index + 1];
+    const readProgress = (sourceId: string) =>
+      cli.request('reading.progress.get', { sourceId, bookId: from.bookId, kind: 'manga' });
+    proposals.push({
+      fromSourceId: from.sourceId, fromBookId: from.bookId,
+      expectedFrom: (await readProgress(from.sourceId)).data['token'],
+      expectedTarget: (await readProgress(target.sourceId)).data['token'],
+      firstImage: firstImage(manifests[index + 1]), targetPageOrdinal: 0, acceptApproximate: true,
+      chapterTitle: 'Chapter 1', mapping: 'approximate' as const,
+    });
+  }
+  const original = {
+    version: 1, operationId: '11111111-2222-4333-8444-000000000016/1', sequence: 1,
+    phase: 'dispatching',
+    params: { ...proposals[0], fromSourceId: 'orphan', fromBookId: 'orphan-book' },
+  };
+  const file = join(cli.getUIAbilityContext().filesDir, 'reader-manga-source-switch-intent-v1.json');
+  const originalBytes = JSON.stringify([original]);
+  await writeFile(file, originalBytes, 'utf8');
+  let initialQueries = 0, release = (): void => {};
+  const bothReadHead = new Promise<void>(resolve => { release = resolve; });
+  const operations = new MangaSwitchOperations({
+    ...cli,
+    start: async () => {},
+    async request(method: string, params: JsonObject, options: Parameters<typeof cli.request>[2]) {
+      const result = await cli.request(method, params, options);
+      if (method === 'manga.sourceSwitch.operation.query.v1' && params['operationId'] === undefined && initialQueries < 2) {
+        initialQueries += 1;
+        if (initialQueries === 2) release();
+        await bothReadHead;
+      }
+      return result;
+    },
+  } as never);
+  await Promise.all(proposals.map(proposal => operations.commit(proposal as never, () => true)));
+  assert.equal(initialQueries, 2);
+  assert.equal(await readFile(file, 'utf8'), originalBytes, 'unresolved old request remains available for explicit recovery');
+  for (const { sourceId, bookId } of [books[1], books[3]]) {
+    const { data } = await cli.request('reading.progress.get', { sourceId, bookId, kind: 'manga' });
+    assert.equal((data['location'] as JsonObject)['kind'], 'manga');
+  }
 });

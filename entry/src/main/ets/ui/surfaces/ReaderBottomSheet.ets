@@ -12,11 +12,13 @@ import { readerMotionAnimateParam, readerMotionReducedFadeParam } from '../found
 import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
 import { ReaderRectVp } from '../foundation/ReaderWindowMetrics';
 import { readerBottomSheetBottomPadding, readerBottomSheetViewport, type ReaderBottomSheetViewport } from '../layout/ReaderOverlayGeometry';
-import { READER_EFFECT_SYS_OPTIONS, readerFloatingHudShadow, readerFrostedSheetBorder, readerFrostedSheetMaterial, readerSurfaceElevation, resolveSheetSpec,
+import { READER_EFFECT_SYS_OPTIONS, readerFloatingHudShadow, readerFrostedSheetBorder, readerFrostedSheetMaterial, readerSurfaceElevation,
+  readerSurfaceLayerSpec, resolveSheetSpec,
   type SheetSpecId, type SheetSurfaceSpec } from './ReaderSurfaceSpecs';
 import { applyReaderSheetMaterial, defaultNavigationPreferences, readerCustomSurfacePaint,
   ReaderModalScrimModifier, readerNativeHostMaterial } from './ReaderSurfaceMaterial';
 import { ReaderTransientToast } from '../feedback/ReaderTransientToast';
+import { readerNativeSheetSurfacePaint } from './ReaderReadingPanelPaint';
 
 /** The cover owns native modal isolation and system Back. The scrim and
  * independently timed sheet are drawn over the live page inside that cover. */
@@ -258,6 +260,7 @@ export struct ReaderBottomSheet {
 
   private nativeSheetOptions(): SheetOptions {
     const material = this.nativeSheetMaterial();
+    const paint = readerNativeSheetSurfacePaint(material, this.scheme);
     const scrimColor = resolveReaderModalScrimColor(this.appearancePreferences, this.scheme,
       readerAppColor(this.spec().hostMaskRole, this.scheme), false, material.native, true, false);
     const options: SheetOptions = {
@@ -266,9 +269,8 @@ export struct ReaderBottomSheet {
       preferType: SheetType.BOTTOM,
       dragBar: false,
       showClose: false,
-      blurStyle: !material.native && material.frosted ? BlurStyle.COMPONENT_THICK : BlurStyle.NONE,
-      backgroundColor: material.native || material.frosted ? Color.Transparent :
-        readerAppColor(this.spec().hostBackgroundRole, this.scheme),
+      blurStyle: paint.material === 'frosted' ? BlurStyle.COMPONENT_THICK : BlurStyle.NONE,
+      backgroundColor: paint.fill ?? Color.Transparent,
       maskColor: scrimColor,
       onWillAppear: (): void => {
         if (!this.mounted) return;
@@ -343,6 +345,7 @@ export struct ReaderBottomSheet {
     .height(this.fillSurfaceHeight && this.maxSurfaceCapHeight() > 0 ? '100%' : undefined)
     .constraintSize({ maxHeight: this.maxSurfaceCapHeight() })
     .padding({ bottom: this.frameBottomPadding() })
+    .border(this.nativeSheetFrameBorder())
     .id(this.layoutOverlay?.id(this.transitionNativeId()) ?? this.transitionNativeId())
     .onAppear((): void => this.layoutOverlay?.mount(this.getUIContext(), this.transitionNativeId()))
     .onDisAppear((): void => this.layoutOverlay?.unmount());
@@ -455,11 +458,9 @@ export struct ReaderBottomSheet {
         .padding({ bottom: this.frameBottomPadding() })
         .borderRadius({ topLeft: this.spec().borderRadius, topRight: this.spec().borderRadius })
         .backgroundColor(this.frameMaterial().frosted ? Color.Transparent :
-          readerAppColor(this.spec().hostBackgroundRole, this.scheme))
+          readerSurfaceLayerSpec('modalSheet', this.scheme, 'solid').fill)
         .backgroundEffect(this.frameMaterial().frosted ? readerFrostedSheetMaterial(this.scheme) : undefined, READER_EFFECT_SYS_OPTIONS)
-        .border(this.frameMaterial().frosted ?
-          { width: { top: this.spec().hostBorderWidth }, color: readerFrostedSheetBorder(this.scheme) } :
-          { width: { top: this.spec().hostBorderWidth }, color: readerAppColor(this.spec().hostBorderRole, this.scheme) })
+        .border(this.frameBorder())
         .clip(true);
     }.id(this.transitionNativeId()).width(Math.min(this.surfaceWidth, this.spec().maxWidth, this.frameViewport().width))
       .renderGroup(!this.frameMaterial().frosted && (!this.opened || !this.visible))
@@ -511,6 +512,22 @@ export struct ReaderBottomSheet {
 
   private frameMaterial(): ReaderCustomSurfacePaint {
     return readerCustomSurfacePaint('modalSheet', this.appearancePreferences);
+  }
+
+  private frameBorder(): BorderOptions {
+    if (!this.frameMaterial().frosted) return this.solidFrameBorder();
+    const spec = readerSurfaceLayerSpec('modalSheet', this.scheme, 'frosted');
+    return { width: { top: spec.outlineWidth }, color: readerFrostedSheetBorder(this.scheme) };
+  }
+
+  private solidFrameBorder(): BorderOptions {
+    const spec = readerSurfaceLayerSpec('modalSheet', this.scheme, 'solid');
+    return { width: { top: spec.outlineWidth }, color: spec.outline };
+  }
+
+  private nativeSheetFrameBorder(): BorderOptions | undefined {
+    const border = readerNativeSheetSurfacePaint(this.nativeSheetMaterial(), this.scheme).border;
+    return border === undefined ? undefined : { width: { top: border.width }, color: border.color };
   }
 
   private sheetViewport(): ReaderBottomSheetViewport {

@@ -37,6 +37,7 @@ export interface ReaderSettingsWriteFacts {
  * independent facts; an unknown flush never authorizes old compensation. */
 class ReaderSettingsGatewayState {
   readonly writeLane: AsyncSerialLane = new AsyncSerialLane();
+  readonly startupLoads = new WeakMap<ReaderRuntimeOwner, Promise<ReaderSettingsSnapshot>>();
   accepted: ReaderSettingsSnapshot | undefined = undefined;
   saved: ReaderSettingsSnapshot | undefined = undefined;
   acceptedRevision: number = 0;
@@ -74,7 +75,26 @@ export class ReaderSettingsGateway {
   /** Startup has already completed configuration recovery. Re-entering its
    * user-change barrier here would recursively wait on the same recovery. */
   loadAfterConfigurationRecovery(isCurrentOwner: () => boolean): Promise<ReaderSettingsSnapshot> {
-    return this.loadAdmittedSnapshot(isCurrentOwner);
+    const state = ReaderSettingsGateway.state;
+    const existing = state.startupLoads.get(this.runtimeOwner);
+    if (existing !== undefined) return existing;
+    const load = this.loadAdmittedSnapshot(isCurrentOwner);
+    state.startupLoads.set(this.runtimeOwner, load);
+    void load.catch((): void => {
+      if (state.startupLoads.get(this.runtimeOwner) === load) state.startupLoads.delete(this.runtimeOwner);
+    });
+    return load;
+  }
+
+  async waitForMangaSettings(current: () => boolean): Promise<boolean> {
+    if (!this.admitted(current)) return false;
+    const state = ReaderSettingsGateway.state;
+    try {
+      await (state.startupLoads.get(this.runtimeOwner) ?? this.load());
+    } catch (error) {
+      hilog.warn(0x5244, 'Reader', 'Manga reading settings unavailable: %{private}s', (error as Error).message);
+    }
+    return this.admitted(current);
   }
 
   private loadAdmittedSnapshot(isCurrentOwner: () => boolean): Promise<ReaderSettingsSnapshot> {
@@ -165,7 +185,7 @@ export class ReaderSettingsGateway {
       decoded = JSON.parse(raw) as
         ReaderSettingsSnapshot | ReaderSettingsSnapshotV4 | ReaderSettingsSnapshotV3 | ReaderSettingsSnapshotV2 | ReaderSettingsSnapshotV1;
     } catch (error) {
-      hilog.warn(0x5244, 'Reader', 'Corrupt reader settings JSON; resetting to defaults: %{public}s',
+      hilog.warn(0x5244, 'Reader', 'Corrupt reader settings JSON; resetting to defaults: %{private}s',
         error instanceof Error ? error.message : String(error));
       ReaderSettingsGateway.state.accepted = fallback; return copyReaderSettingsSnapshot(fallback);
     }
@@ -175,7 +195,7 @@ export class ReaderSettingsGateway {
     if (decoded !== null && decoded.version !== 5) {
       try { await this.writeSnapshot(store, normalized); }
       catch (error) {
-        hilog.warn(0x5244, 'Reader', 'Failed to persist migrated reader settings snapshot: %{public}s',
+        hilog.warn(0x5244, 'Reader', 'Failed to persist migrated reader settings snapshot: %{private}s',
           error instanceof Error ? error.message : String(error));
       }
     }

@@ -383,7 +383,9 @@ test('footer surface is owned by ReaderFooterHost without solid+frosted contradi
   assert.match(scaffold, /@BuilderParam\s+subHeader\s*:\s*\(\)\s*=>\s*void/, 'ReaderPageScaffold must declare @BuilderParam subHeader');
 
   const source = fs.readFileSync(path.join(ETS_ROOT, 'features/source/ui/SourceJourneySurface.ets'), 'utf8');
-  assert.match(source, /SourceJourneyPageChrome\(\{[^;]*?bottomSafeInset: readerInteractiveSafeBottom\(ReaderWindowCoordinator\.metrics\(\)\)/);
+  assert.match(source, /SourceJourneyPageChrome\(\{[^;]*?bottomSafeInset: this\.bottomSafeInset\(\)/);
+  assert.match(source, /@StorageProp\('readerWindowMetricsRevision'\) private metricsRevision\b/);
+  assert.match(source, /bottomSafeInset\(\): number \{\s*this\.metricsRevision;\s*const metrics = ReaderWindowCoordinator\.metrics\(\);\s*return Math\.max\(readerInteractiveSafeBottom\(metrics\), readerStableInteractiveSafeBottom\(metrics\)\)/);
   assert.match(readRel('features/source/ui/SourceJourneyPageChrome.ets'), /bottom: this\.bottomSafeInset\b/);
   assert.match(source, /\.id\('reader-source-footer'\)/);
   assert.doesNotMatch(source, /\.id\('reader-source-footer'\)[^;]*(?:TOK_PAPER|\.backgroundEffect\()/);
@@ -812,7 +814,7 @@ test('classic floating chrome resolves the same solid surface in each scheme', (
   const read = (relative: string): string => fs.readFileSync(path.join(ETS_ROOT, relative), 'utf8');
   assert.equal(readerAppColor('TOK_SURFACE_SOLID', 'day'), '#FFFFFDF9');
   assert.equal(readerAppColor('TOK_SURFACE_SOLID', 'night'), '#FF272C28');
-  assert.match(read('ui/surfaces/ReaderSurfaceSpecs.ets'), /function readerClassicFloatingSurface\(scheme: string\): string \{\s*return readerAppColor\('TOK_SURFACE_SOLID', scheme\);\s*\}/);
+  assert.match(read('ui/surfaces/ReaderSurfaceSpecs.ets'), /function readerClassicFloatingSurface\(scheme: string\): string \{\s*return readerSurfaceLayerSpec\('chromeBar', scheme, 'solid'\)\.fill;\s*\}/);
   const appTop = read('ui/chrome/AppTopBar.ets');
   assert.match(appTop, /instance\.backgroundColor\(readerClassicFloatingSurface\(this\.scheme\)\)/);
   assert.match(appTop, /this\.effectiveFloating\(\) \?\s*readerClassicFloatingSurface\(this\.appThemeScheme\)/);

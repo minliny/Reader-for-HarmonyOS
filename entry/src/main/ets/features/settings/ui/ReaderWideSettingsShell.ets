@@ -18,6 +18,7 @@ import { settingsNavigationGroups, type SettingsNavigationGroup, type SettingsNa
 
 @Component
 export struct ReaderWideSettingsShell {
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @StorageProp('readerAppScheme') private scheme: string = 'day';
   @StorageProp('readerWindowMetricsRevision') private revision: number = 0;
   @Prop pane: SettingsPane = 'general';
@@ -58,7 +59,7 @@ export struct ReaderWideSettingsShell {
                   .fontSize(TYPE_PAGE_TITLE.fontSizeFp)
                   .lineHeight(readerLineHeightFp(TYPE_PAGE_TITLE.lineHeightFp, TYPE_PAGE_TITLE.fontSizeFp))
                   .fontColor(readerAppColor('TOK_INK', this.scheme)).layoutWeight(1)
-                  .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+                  .maxLines(this.systemFontScale >= 1.6 ? undefined : 1).textOverflow({ overflow: TextOverflow.Ellipsis });
               }
               Button({ type: ButtonType.Normal, stateEffect: false }) {
                 ReaderSymbolIcon({
@@ -150,15 +151,16 @@ export struct ReaderWideSettingsShell {
             .backgroundColor(readerAppColor(this.pane === item.id ? 'TOK_PRIMARY_DARK' : 'TOK_PRIMARY_SOFT', this.scheme))
             .accessibilityLevel('no');
           if (!this.collapsed) {
-            Text(item.label).fontSize(14).lineHeight('19fp')
+            Text(item.label).layoutWeight(1).fontSize(14).lineHeight('19fp')
               .fontWeight(this.pane === item.id ? FontWeight.Medium : FontWeight.Normal)
               .fontColor(readerAppColor(this.pane === item.id ? 'TOK_GREEN' : 'TOK_INK', this.scheme))
-              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+              .maxLines(this.systemFontScale >= 1.6 ? undefined : 1).textOverflow({ overflow: TextOverflow.Ellipsis });
           }
         }.layoutWeight(1).justifyContent(this.collapsed ? FlexAlign.Center : FlexAlign.Start)
           .padding({ left: this.collapsed ? 8 : 9, right: 12 });
-      }.width('100%').height('100%').alignItems(VerticalAlign.Center);
-    }.width('100%').height(52).padding(0).id(item.actionId ?? '').accessibilityText(item.label).accessibilitySelected(this.pane === item.id)
+      }.width('100%').alignItems(VerticalAlign.Center);
+    }.width('100%').constraintSize({ minHeight: 52 }).padding({ top: 6, bottom: 6 })
+      .id(item.actionId ?? '').accessibilityText(item.label).accessibilitySelected(this.pane === item.id)
       .border(divider ? { width: { top: TOK_BORDER_W }, color: readerAppColor('TOK_LINE', this.scheme) } : undefined)
       .attributeModifier(new ReaderPressFeedback(readerAppColor(this.pane === item.id ? 'TOK_PRIMARY_SOFT' : 'app.surface.transparent', this.scheme),
         this.scheme, 0, 0, this.interactive, this.pressed === item.id, false))

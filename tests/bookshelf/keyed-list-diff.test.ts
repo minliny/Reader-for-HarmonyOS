@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { diffKeyedList, type KeyedListDiffOp } from '../../entry/src/main/ets/ui/foundation/ReaderKeyedListDiff.ts';
+import { diffKeyedList, indexedListRows, KeyedListRows, type KeyedListDiffOp } from '../../entry/src/main/ets/ui/foundation/ReaderKeyedListDiff.ts';
 
 function replayDiff(oldKeys: readonly string[], newKeys: readonly string[], ops: readonly KeyedListDiffOp[]): {
   keys: string[];
@@ -129,4 +129,76 @@ test('diffKeyedList falls back to reload for mixed/disjoint ops so onDatasetChan
   assert.deepEqual(diffKeyedList(['a', 'b'], ['c', 'd']), [{ type: 'reload' }]);
   assert.deepEqual(diffKeyedList(['a', 'a'], ['a', 'b']), [{ type: 'reload' }]);
   assert.deepEqual(diffKeyedList(['a', 'b'], ['a', 'a']), [{ type: 'reload' }]);
+});
+
+type Row = { id: string; title: string };
+
+function rowSequence() {
+  const rows = new KeyedListRows<Row>();
+  const events: KeyedListDiffOp[][] = [];
+  let painted: string[] = [];
+  const publish = (next: Row[], ops: KeyedListDiffOp[]) => {
+    const keys = next.map(row => rows.renderKey(row));
+    if (ops[0]?.type === 'reload') {
+      painted = keys;
+    } else {
+      for (const op of ops) {
+        if (op.type === 'add') painted.splice(op.index, 0, ...op.keys!);
+        if (op.type === 'delete') painted.splice(op.index, op.count);
+        if (op.type === 'move') painted.splice(op.to, 0, painted.splice(op.from, 1)[0]);
+        if (op.type === 'change') painted[op.index] = op.key!;
+      }
+      assert.deepEqual(painted, keys);
+    }
+    events.push(ops);
+  };
+  const sync = (...titles: string[]) => {
+    events.length = 0;
+    rows.sync(titles.map(title => ({ id: title.toLowerCase(), title })), row => row.id,
+      (old, next) => old.title !== next.title, publish);
+    return events.map(batch => batch.map(op => op.type));
+  };
+  return { sync, events, keys: () => painted.slice() };
+}
+
+test('keyed rows keep render keys for unchanged and moved items and replace only changed keys', () => {
+  const seq = rowSequence();
+  assert.deepEqual(seq.sync(), []);
+  assert.deepEqual(seq.sync('a', 'b', 'c'), [['reload']]);
+  const [a, b, c] = seq.keys();
+  assert.deepEqual(seq.sync('a', 'b', 'c'), []);
+  assert.deepEqual(seq.sync('c', 'a', 'b'), [['move']]);
+  assert.deepEqual(seq.keys(), [c, a, b]);
+  assert.deepEqual(seq.sync('c', 'A', 'b', 'd'), [['add', 'change']]);
+  assert.notEqual(seq.keys()[1], a);
+  assert.deepEqual(seq.sync('c', 'b'), [['delete', 'delete']]);
+  assert.deepEqual(seq.keys(), [c, b]);
+});
+
+test('late exact hits at the head, trailing results and changed variants never reload surviving cards', () => {
+  const seq = rowSequence();
+  seq.sync('a', 'b', 'c');
+  const [, b] = seq.keys();
+  assert.deepEqual(seq.sync('x', 'A', 'b', 'c', 'y'), [['add'], ['add'], ['change']]);
+  assert.equal(seq.keys()[2], b);
+  assert.deepEqual(seq.sync('b', 'x', 'z', 'Y'), [['delete', 'delete'], ['move'], ['add'], ['change']]);
+  assert.equal(seq.keys()[0], b);
+  assert.deepEqual(seq.sync('m', 'n'), [['reload']]);
+  assert.deepEqual(seq.sync(), [['delete']]);
+});
+
+test('a broad reorder reloads once without publishing a partial sequence', () => {
+  const seq = rowSequence();
+  const ids = Array.from('abcdefghijklmnopqrst');
+  seq.sync(...ids);
+  assert.deepEqual(seq.sync(...ids.reverse()), [['reload']]);
+  assert.deepEqual(seq.sync(...ids), []);
+});
+
+test('repeated labels get distinct IDs that survive insertion of unrelated records', () => {
+  const first = indexedListRows(['a', 'a'], value => value);
+  const next = indexedListRows(['b', 'a', 'a'], value => value);
+  assert.notEqual(first[0].id, first[1].id);
+  assert.deepEqual(next.slice(1).map(row => row.id), first.map(row => row.id));
+  assert.equal(next[2].index, 2);
 });

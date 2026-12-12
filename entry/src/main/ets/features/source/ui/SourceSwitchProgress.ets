@@ -185,7 +185,7 @@ export struct SourceSwitchProgress {
             this.cancelPointer = readerPressPointer(event, this.cancelPointer, this.mounted && this.active && this.allowCancel);
           })
           .margin({ top: this.topInset + SOURCE_SWITCH_VISUAL.switchPadding, right: SOURCE_SWITCH_VISUAL.switchPadding })
-          .id(this.focusId).accessibilityText('取消切换书源')
+          .id(this.focusId).accessibilityText('关闭换源进度')
           .onClick((): void => { if (this.mounted && this.active && this.allowCancel) this.onCancel(); })
           .onAppear((): void => this.onFocusReady());
       }

@@ -4,7 +4,8 @@ import { readerHarmonyCapabilities } from '../../../common/HarmonyCapabilityProb
 import { isReaderNativeChromeStyle, isReaderRealtimeBlurEnabled,
   type ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
-import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_INVARIANT_PROPERTY } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
+import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_DECORATIVE_TABS, READER_LAYOUT_INVARIANT_PROPERTY }
+  from '../../../ui/foundation/ReaderLayoutInvariantSignals';
 import { TOK_SCREEN_INSET } from '../../../ui/foundation/ReaderLayoutTokens';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { readerPressAnimation, readerPressOpacity, readerPressPointer, readerPressScale }
@@ -108,6 +109,7 @@ struct DetailGlassTab {
         .clip(false)
         .hitTestBehavior(HitTestMode.None)
         .accessibilityLevel('no-hide-descendants')
+        .customProperty(READER_LAYOUT_DECORATIVE_TABS, READER_LAYOUT_DEBUG_BUILD ? true : undefined)
         .attributeModifier(new DetailGlassPaint(this.surfaceWidth, this.scheme, this.onFailure))
         .responseRegion({
           x: NATIVE_FLOATING_SHADOW_BLEED_X, y: NATIVE_FLOATING_SHADOW_BLEED_TOP,

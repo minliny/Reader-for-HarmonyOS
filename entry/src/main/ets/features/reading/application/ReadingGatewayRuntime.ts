@@ -29,10 +29,9 @@ export interface ReadingGatewayRuntime extends ReaderOperationRuntimePort,
   /** Optional preparation has read authority only; foreground gateways own repairs. */
   readonly allowSourceContentCorrection?: boolean;
   supportsCoreCapability?(capability: string): boolean;
-  /** One bounded, read-only persisted entry; never dispatches asynchronous work. */
-  readPreparedEntry?(params: JsonObject): JsonObject;
+  /** Read one bounded persisted entry through the dedicated storage operation. */
+  readPreparedEntryAsync?(params: JsonObject): Promise<JsonObject>;
   /** Read-only catalog proof for preparation runtimes without acquisition authority. */
-  hasCurrentCatalogProjection?(session: RemoteReadingSession): boolean;
   bookAcquisitions?(): ReadingBookAcquisitionPort;
   request(
     method: string,

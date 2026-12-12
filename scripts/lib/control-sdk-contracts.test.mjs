@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
+import { readdirSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { createHarmonyEtsParser } from './harmony-ets-source.mjs';
+
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 const { ts, parse } = createHarmonyEtsParser();
 const source = path => parse(`entry/src/main/ets/${path}.ets`);
@@ -357,6 +362,33 @@ test('bookshelf audit only demands action identities the surface can publish', (
   assert.equal(titles.length, 1, 'Use the mounted shelf More identity');
 });
 
+test('shipping reader entry points bind a cancellable paid chapter decision before network reads', () => {
+  const journey = source('app/composition/AppRouteJourneyBindings');
+  const confirm = method(journey, 'confirmChapterPay');
+  const [dialog] = findNodes(confirm, node => attributeName(node) === 'showIndexAlert');
+  assert.equal(dialog.arguments[0].text, 'confirmation-cancelable');
+  const choices = dialog.arguments[1].properties.filter(property =>
+    property.name?.getText() === 'primaryButton' || property.name?.getText() === 'secondaryButton');
+  assert.deepEqual(choices.map(choice => choice.initializer.properties.find(property =>
+    property.name?.getText() === 'value')?.initializer.text), ['取消', '继续阅读']);
+  assert.ok(findNodes(confirm, node => ts.isBinaryExpression(node) && node.right.text === 'secondary')
+    .some(node => node.left.getText() === 'await lease.decision'));
+  const ports = method(journey, 'readingPortHost');
+  assert.ok(findNodes(ports, node => attributeName(node) === 'confirmChapterPay').length === 1);
+
+  const controller = source('features/reading/ui/ReaderChapterSessionController');
+  const opening = method(controller, 'loadAndPresentChapter');
+  assert.ok(findNodes(opening, node => attributeName(node) === 'loadChapter').some(call =>
+    call.arguments.some(arg => arg.getText() === 'this.ctx.route.confirmChapterPay')));
+
+  const manga = source('features/manga/ui/MangaReadingSurface');
+  for (const [entryPoint, read] of [['open', 'open'], ['openAdjacent', 'chapter'], ['refreshCurrentChapter', 'refreshChapter']]) {
+    const body = method(manga, entryPoint);
+    assert.ok(findNodes(body, node => attributeName(node) === read).some(call =>
+      call.arguments.some(arg => arg.getText() === 'this.confirmChapterPay')), entryPoint);
+  }
+});
+
 function controlledFeedback(attributes) {
   const modifier = attributes.get('attributeModifier');
   const paint = modifier?.expression?.getText() === 'ReaderActionAccessibility' ? modifier.arguments[4] : modifier;
@@ -413,7 +445,7 @@ test('search tools, history chips and shelf actions keep hit and paint ownership
   const chips = componentAttributes(scroll.component.body, 'Button');
   assert.equal(chips.length, 2);
   for (const [page, builder] of [
-    ['bookshelf/ui/BookshelfScene', 'continueCard'],
+    ['bookshelf/ui/BookshelfScene', 'continueButton'],
     ['bookshelf/ui/BookshelfScene', 'filterCard'],
     ['bookshelf/ui/BookshelfDialogs', 'choice'],
     ['bookshelf/ui/BookshelfDialogs', 'message'],
@@ -553,4 +585,46 @@ test('directory locate can be enabled without an ordinal while the edge actions 
   const [guard] = attributes.get('onClick').body.statements;
   assert.ok(ts.isIfStatement(guard) && ts.isReturnStatement(guard.thenStatement));
   assert.equal(guard.expression.getText(), '!this.actionEnabled(kind)');
+});
+
+function walkEtsFiles(relDir, out = []) {
+  for (const entry of readdirSync(join(REPO_ROOT, relDir), { withFileTypes: true })) {
+    const relPath = `${relDir}/${entry.name}`;
+    if (entry.isDirectory()) walkEtsFiles(relPath, out);
+    else if (entry.name.endsWith('.ets')) out.push(relPath);
+  }
+  return out;
+}
+
+test('no @Extend or @Styles declaration invokes attributeModifier without a component instance', () => {
+  const offenders = [];
+  for (const relPath of walkEtsFiles('entry/src/main/ets')) {
+    const tree = parse(relPath);
+    for (const fn of findNodes(tree, node => (ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node)) &&
+      (ts.getDecorators(node) ?? []).some(d => {
+        const expr = d.expression;
+        const name = ts.isCallExpression(expr) ? expr.expression?.getText() : expr?.getText();
+        return name === 'Extend' || name === 'Styles';
+      }))) {
+      if (!fn.body) continue;
+      const calls = findNodes(fn.body, node => attributeName(node) === 'attributeModifier');
+      if (calls.length > 0) offenders.push(`${relPath}:${fn.name?.getText() ?? '<anon>'}`);
+    }
+  }
+  assert.deepEqual(offenders, []);
+});
+
+test('no ArkUI @Component struct declares get/set accessors stripped by ets-loader', () => {
+  const offenders = [];
+  for (const relPath of walkEtsFiles('entry/src/main/ets')) {
+    const tree = parse(relPath);
+    for (const structNode of findNodes(tree, node => node.kind === ts.SyntaxKind.StructDeclaration)) {
+      const accessors = (structNode.members ?? []).filter(
+        member => ts.isGetAccessorDeclaration(member) || ts.isSetAccessorDeclaration(member));
+      for (const acc of accessors) {
+        offenders.push(`${relPath}:${structNode.name?.getText() ?? '<struct>'}.${acc.name?.getText() ?? '<acc>'}`);
+      }
+    }
+  }
+  assert.deepEqual(offenders, []);
 });

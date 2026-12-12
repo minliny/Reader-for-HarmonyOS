@@ -5,6 +5,8 @@ import type {
   ReaderOrdinaryFirstPageReceipt,
 } from '../../entry/src/main/ets/features/reading/application/ReadingFirstPageOpening.ts';
 import { CoreReadingAnchor, createCoreReadingLayout } from '../../entry/src/main/ets/features/reading/application/ReadingMeasurementFacts.ts';
+import { readingPlaybackChapterDisposition, type ReadingPlaybackChapterSelection } from
+  '../../entry/src/main/ets/features/reading/application/ReadingAuxiliaryFlowBridge.ts';
 import { ReaderProgressProducerHost, type ReaderProgressProducerIntent } from '../../entry/src/main/ets/features/reading/application/ReadingProgressCoordinator.ts';
 import type { ReadingSessionCommittedProgress } from '../../entry/src/main/ets/features/reading/application/ReadingSessionGateway.ts';
 import {
@@ -89,6 +91,46 @@ test('a canonical page waits for the exact durable receipt', async () => {
   fixture.write.resolve(stored);
   await completion;
   assert.deepEqual(fixture.calls, ['capture', 'write', 'anchor', 'present']);
+});
+
+test('a retired speech chapter stops an in-flight first-page write from presenting or replacing its visible predecessor', async () => {
+  const fixture = measuredPage();
+  let speechGeneration = 2;
+  const playback: ReadingPlaybackChapterSelection = {
+    lifecycle: 6, selection: 9, request: { owner: 'speech', current: () => speechGeneration === 2 },
+  };
+  const current = () => readingPlaybackChapterDisposition(playback, true, false, 9, 6, false) === 'current';
+  const completion = completeReaderFirstPage({ ...fixture.lease, isCurrent: current }, fixture.plan);
+  assert.equal(fixture.isAdmitted(), true);
+  speechGeneration += 1;
+  assert.equal(fixture.isAdmitted(), false);
+  assert.equal(readingPlaybackChapterDisposition(playback, true, false, 9, 6, false), 'restore');
+  assert.equal(readingPlaybackChapterDisposition(playback, true, false, 9, 6, true), 'retire');
+  assert.equal(readingPlaybackChapterDisposition(playback, true, false, 10, 6, false), 'retire');
+  fixture.write.resolve(stored);
+  await completion;
+  assert.deepEqual(fixture.calls, ['capture', 'write']);
+});
+
+test('reflow admits a fresh measurement of the same owned playback chapter and ignores the old receipt', async () => {
+  const old = measuredPage();
+  const reflowed = measuredPage();
+  let layoutGeneration = 1;
+  const playback: ReadingPlaybackChapterSelection = {
+    lifecycle: 6, selection: 9, request: { owner: 'speech', current: () => true },
+  };
+  const isCurrent = (generation: number) => () => layoutGeneration === generation &&
+    readingPlaybackChapterDisposition(playback, true, false, 9, 6, false) === 'current';
+  const oldCompletion = completeReaderFirstPage({ ...old.lease, isCurrent: isCurrent(1) }, old.plan);
+  layoutGeneration += 1;
+  assert.equal(old.isAdmitted(), false);
+  const newCompletion = completeReaderFirstPage({ ...reflowed.lease, isCurrent: isCurrent(2) }, reflowed.plan);
+  assert.equal(reflowed.isAdmitted(), true);
+  old.write.resolve(stored);
+  reflowed.write.resolve(stored);
+  await Promise.all([oldCompletion, newCompletion]);
+  assert.deepEqual(old.calls, ['capture', 'write']);
+  assert.deepEqual(reflowed.calls, ['capture', 'write', 'anchor', 'present']);
 });
 
 test('a layout change before dispatch restarts measurement without writing', async () => {
@@ -179,15 +221,27 @@ test('the measured progress route passes the unchanged receipt and guard to the 
   const isAdmitted = () => true;
   let pendingSwitch = false;
   const args = ['book', 'title', anchor, layout, isAdmitted];
+  let transferOnHandoff = true;
   const gateway: ReaderMeasuredProgressGateway = {
     hasPendingSourceSwitch: () => pendingSwitch,
-    persistPresentedProgress: async (...actual) => { assert.deepEqual(actual, args); calls.push('presented'); return stored; },
-    persistCanonicalProgress: async (...actual) => { assert.deepEqual(actual, args); calls.push('canonical'); return stored; },
+    persistPresentedProgress: async (...actual) => {
+      assert.deepEqual(actual, [...args, transferOnHandoff]);
+      calls.push('presented');
+      return stored;
+    },
+    persistCanonicalProgress: async (...actual) => {
+      assert.deepEqual(actual, [...args, transferOnHandoff]);
+      calls.push('canonical');
+      return stored;
+    },
   };
   assert.equal(await persistReaderMeasuredProgress(() => gateway, 'book', 'title', anchor, layout, isAdmitted), stored);
   pendingSwitch = true;
   assert.equal(await persistReaderMeasuredProgress(() => gateway, 'book', 'title', anchor, layout, isAdmitted), stored);
-  assert.deepEqual(calls, ['presented', 'canonical']);
+  transferOnHandoff = false;
+  pendingSwitch = false;
+  assert.equal(await persistReaderMeasuredProgress(() => gateway, 'book', 'title', anchor, layout, isAdmitted, false), stored);
+  assert.deepEqual(calls, ['presented', 'canonical', 'presented']);
 });
 
 function ordinaryPage() {

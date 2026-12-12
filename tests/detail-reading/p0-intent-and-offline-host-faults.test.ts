@@ -54,6 +54,8 @@ const { ReaderDirectoryOperations } =
   await import('../../entry/src/main/ets/features/reading/presentation/ReaderDirectoryOperations.ts');
 const { replaceReaderAtomicSnapshot, quarantineCorruptSnapshotFile } =
   await import('../../entry/src/main/ets/app/ReaderAtomicSnapshotFile.ts');
+const { ReadingEntryPreparation } =
+  await import('../../entry/src/main/ets/features/reading/application/ReadingEntryPreparation.ts');
 hooks.deregister();
 
 test('directory downloads open progress only after shared queue acceptance', async () => {
@@ -167,25 +169,19 @@ test('post-rename sync failure reports a visible write with unconfirmed durabili
   } finally { fsMock.syncFailure = false; }
 });
 
-test('source-switch progress dispatch notifies persistedSeeds invalidation without invalidating content or manga fences', async () => {
-  const { beginRequest, finishRequest, captureFence, createReadingMutationFenceRegistry } = await import(
-    '../../entry/src/main/ets/features/reading/application/ReadingMutationFences.ts');
-  const contents: boolean[] = [];
-  const registry = createReadingMutationFenceRegistry((_scope, content) => contents.push(content));
-  const entryValid = captureFence(registry, 'one', 'book', 'entry');
-  const contentValid = captureFence(registry, 'one', 'book', 'content');
-  const mangaValid = captureFence(registry, 'one', 'book', 'mangaImages');
+test('confirmed ordinary and source-switch progress retire an entry snapshot without expiring content or images', async () => {
+  const preparations = new ReadingEntryPreparation({ request: async () => { throw new Error('unexpected Core read'); } }, false);
+  const contentValid = preparations.captureContentValidity('one', 'book');
+  const mangaValid = preparations.captureMangaImageContentValidity('one', 'book');
   for (const extra of [{}, { transactionId: 'switch-1' }]) {
     const params = { sourceId: 'one', bookId: 'book', ...extra };
-    assert.equal(beginRequest(registry, 'reading.progress.update', params), true);
+    const entryValid = preparations.captureValidity('one', 'book');
+    assert.equal(entryValid(), true);
+    assert.equal(preparations.observeCoreChange('reading.progress.update', params, {}), true);
+    assert.equal(entryValid(), false);
     assert.equal(contentValid(), true);
     assert.equal(mangaValid(), true);
-    finishRequest(registry, 'reading.progress.update', params);
   }
-  assert.equal(entryValid(), false);
-  assert.equal(contentValid(), true);
-  assert.equal(mangaValid(), true);
-  assert.deepEqual(contents, [false, false, true, true]);
 });
 
 test('replaceReaderAtomicSnapshot clears to empty file under real HarmonyOS SDK empty-chunk contract', async (t) => {
@@ -196,4 +192,63 @@ test('replaceReaderAtomicSnapshot clears to empty file under real HarmonyOS SDK 
   assert.equal(await readFile(clearablePath, 'utf8'), '{"pending":1}');
   await replaceReaderAtomicSnapshot(clearablePath, dir, '');
   assert.equal(await readFile(clearablePath, 'utf8'), '');
+});
+
+test('shelf prefetch waits after its reading-position await without retiring accepted window work', { timeout: 3000 }, async () => {
+  const { readerForegroundWork } = await import('../../entry/src/main/ets/common/ReaderForegroundWork.ts');
+  const readingPosition = Promise.withResolvers<void>();
+  const positionReply = Promise.withResolvers<void>();
+  const entered = Promise.withResolvers<void>();
+  const complete = Promise.withResolvers<void>();
+  const runtime = {
+    imageResources: createReadingImageResourcesFixture(),
+    readingEntryPreparations: () => ({ captureContentValidity: () => () => true }),
+    async request(method: string) {
+      assert.equal(method, 'reading.progress.get');
+      readingPosition.resolve();
+      await positionReply.promise;
+      return { data: { found: false, progress: null } };
+    },
+  };
+  registerRuntimeOwnerAccessors(() => runtime, candidate => candidate === runtime);
+  const work = readerForegroundWork(runtime);
+  const session: Parameters<typeof ReadingPrefetchHost.prototype.prefetch>[0] = {
+    identity: { sourceId: 'source', bookId: 'shelf' }, book: { title: 'Novel', author: '' },
+    sourceVersion: 'v1', acquisitionMode: 'online', contentKind: 'text',
+    detailUrl: 'https://example.test/book', tocUrl: 'https://example.test/toc', hostRequirements: [], continuationVariables: [],
+    entries: [{ index: 0, title: 'Chapter', url: 'https://example.test/0', variables: [] }],
+  };
+  let dispatched = false;
+  const host = new ReadingPrefetchHost(runtime as never, async (_, start, end, current, canDispatch) => {
+    dispatched = true;
+    assert.deepEqual([start, end], [0, 1]);
+    assert.equal(canDispatch?.(), true);
+    entered.resolve();
+    await complete.promise;
+    assert.equal(canDispatch?.(), false);
+    assert.equal(current?.(), true);
+    return { processedChapters: 1, completedChapters: 1, cachedChapters: 0, failedChapters: 0, totalChapters: 1, entries: [] };
+  });
+  const result = host.prefetch(session, undefined, {
+    isCurrent: () => true, displayedSession: () => session, directory: () => [], projected: () => {},
+    refreshed: () => assert.fail('unexpected refresh'), diagnostic: (_, message) => assert.fail(message),
+  }, 'shelf', () => work.isForeground());
+  try {
+    await readingPosition.promise;
+    work.setForeground(false);
+    positionReply.resolve();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(dispatched, false);
+    work.setForeground(true);
+    await entered.promise;
+    work.setForeground(false);
+    complete.resolve();
+    await result;
+  } finally {
+    positionReply.resolve();
+    complete.resolve();
+    work.setForeground(true);
+    await result;
+    host.retire();
+  }
 });

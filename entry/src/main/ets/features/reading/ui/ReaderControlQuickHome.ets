@@ -5,7 +5,7 @@ import {
   readerPressAnimation, readerPressOpacity, readerPressPointer, readerPressScale,
 } from '../../../ui/foundation/ReaderPressMotion';
 import { triggerReaderHaptic } from '../../../ui/controls/ReaderTouchHaptic';
-import { readerFrostedInnerSurfaceColor } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import { readerFrostedInnerSurfaceColor, readerSurfaceLayerSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
@@ -630,7 +630,8 @@ export function ReaderControlQuickHomeActions($$: ReaderQuickHomeProps) {
     ReaderQuickActionButton({ quick: $$.quick, title: '搜索', action: 'search' });
     ReaderQuickActionButton({ quick: $$.quick, title: '替换', action: 'replace' });
   }.width('100%').height($$.quick.homeMetric('actionHeight', READER_CONTROL_HOME_QUICK_ACTION_HEIGHT))
-    .padding({ left: 8, right: 8 }).attributeModifier(new ReaderPanelFrame('reader-card', $$.quick.host.geometry.scheme()));
+    .padding({ left: 8, right: 8 }).attributeModifier(new ReaderPanelFrame('reader-card',
+      $$.quick.host.geometry.scheme(), false, undefined, undefined, $$.quick.host.geometry.frosted()));
 }
 
 @Builder
@@ -738,6 +739,7 @@ export function ReaderControlBrightnessRail($$: ReaderQuickHomeProps) {
         height: Math.max(44, $$.quick.brightnessAutoHitHeight()),
       })
       .margin({ top: $$.quick.brightnessAutoMarginTop() })
+      .id('reader-control-brightness-auto')
       .accessibilityText($$.quick.host.reading.brightness().automatic ? '跟随系统亮度，已开启，点击改为手动' : '手动亮度，点击跟随系统')
       .accessibilitySelected($$.quick.host.reading.brightness().automatic)
       .enabled($$.quick.brightnessInputEnabled())
@@ -747,8 +749,12 @@ export function ReaderControlBrightnessRail($$: ReaderQuickHomeProps) {
     .width(READER_CONTROL_BRIGHTNESS_RAIL_WIDTH)
     .height($$.quick.brightnessContentHeight())
     .alignItems(HorizontalAlign.Center)
-    .backgroundColor(readerFrostedInnerSurfaceColor('card', $$.quick.host.geometry.scheme()))
-    .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', $$.quick.host.geometry.scheme()) })
+    .backgroundColor($$.quick.host.geometry.frosted() ?
+      readerFrostedInnerSurfaceColor('card', $$.quick.host.geometry.scheme()) :
+      readerAppColor('TOK_SURFACE_PANEL_SOFT', $$.quick.host.geometry.scheme()))
+    .border({ width: TOK_BORDER_W, color: $$.quick.host.geometry.frosted() ?
+      readerSurfaceLayerSpec('innerCard', $$.quick.host.geometry.scheme(), 'frosted').outline :
+      readerAppColor('TOK_LINE_STRONG', $$.quick.host.geometry.scheme()) })
     .borderRadius(Math.min(READER_CONTROL_BRIGHTNESS_RAIL_WIDTH, $$.quick.brightnessContentHeight()) / 2)
     .clip(true);
 }

@@ -69,9 +69,9 @@ test('search publication and reading projection retain independent revision cloc
       reset: false, identities: [{ sourceId: 'search', bookId: 'result' }], searchEcho: true,
     });
 
-    const projectionBefore = coordinator.readingProjectionRevision();
+    const projectionBefore = coordinator.readingProjectionRevision('source-a', 'book-a');
     await coordinator.request('cache.book.prefetch', { sourceId: 'library', bookId: 'book' });
-    assert.equal(coordinator.readingProjectionRevision(), projectionBefore);
+    assert.equal(coordinator.readingProjectionRevision('source-a', 'book-a'), projectionBefore);
   } finally {
     coordinator.close();
   }

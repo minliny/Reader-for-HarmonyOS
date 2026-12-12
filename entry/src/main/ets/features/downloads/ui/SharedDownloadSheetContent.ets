@@ -1,4 +1,5 @@
 import { LengthMetrics } from '@kit.ArkUI';
+import { readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
 import { readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
@@ -20,21 +21,23 @@ export struct SharedDownloadMetricLine {
   @Prop value: string = '';
 
   build() {
-    Row() {
+    Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.SpaceBetween, alignItems: ItemAlign.Center,
+      space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(2) } }) {
       Text(this.label).fontSize(13.5).lineHeight('18fp').fontColor(readerAppColor('app.text.secondary', this.scheme));
-      Blank();
       Text(this.value).fontSize(13.5).lineHeight('18fp').fontFeature('"tnum" 1').fontWeight(FontWeight.Medium)
         .fontColor(readerAppColor('app.text.heading', this.scheme));
-    }.width('100%').height(38);
+    }.width('100%').constraintSize({ minHeight: 38 });
   }
 }
 
 @Component
 export struct SharedDownloadActionButton {
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @StorageProp('readerAppScheme') private scheme: string = 'day';
   @Prop label: string = '';
   @Prop controlId: string = '';
   @Prop destructive: boolean = false;
+  @Prop neutral: boolean = false;
   @Prop selected: boolean = false;
   @Prop variant: 'normal' | 'book' | 'read' | 'menu' = 'normal';
   @Prop fixed: boolean = false;
@@ -73,10 +76,11 @@ export struct SharedDownloadActionButton {
   build() {
     Button(this.label, { type: ButtonType.Capsule, stateEffect: false })
       .id(this.controlId)
-      .height(this.variant === 'normal' ? 34 : 32).constraintSize({ minWidth: 44 })
+      .constraintSize({ minWidth: 44, minHeight: this.systemFontScale >= 1.6 ? readerScaledControlHeight(this.variant === 'normal' ? 34 : 32, 18, this.systemFontScale) : (this.variant === 'normal' ? 34 : 32) })
       .padding(this.variant === 'read' || this.variant === 'menu' ? { left: 12, right: 12 } : { left: 14, right: 14 })
       .responseRegion(readerUnionTouchRegion('100%', this.variant === 'normal' ? 34 : 32))
       .fontSize(this.variant === 'normal' ? 12.5 : 12).fontWeight(FontWeight.Medium)
+      .maxFontScale(Math.max(1, this.systemFontScale))
       .enabled(this.actionEnabled)
       .accessibilitySelected(this.variant === 'normal' && this.selected)
       .fontColor(readerAppColor(this.destructive ? 'app.action.destructive' :
@@ -92,6 +96,7 @@ export struct SharedDownloadActionButton {
 
 @Component
 export struct SharedDownloadSheetContent {
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @StorageProp('readerAppScheme') private scheme: string = 'day';
   @Prop sheet: string = '';
   @Prop filterState: SharedDownloadFilterState = 'all';
@@ -233,10 +238,12 @@ export struct SharedDownloadSheetContent {
         Text('下载区间').fontSize(20).fontColor(readerAppColor('app.text.heading', this.scheme));
         TextInput({ text: this.rangeFirst, placeholder: '起始章' })
           .type(InputType.Number)
+          .height(readerScaledControlHeight(44, 22, this.systemFontScale))
           .fontColor(readerAppColor('app.text.heading', this.scheme))
           .onChange((value: string): void => this.onChangeRangeFirst(value));
         TextInput({ text: this.rangeLast, placeholder: '结束章' })
           .type(InputType.Number)
+          .height(readerScaledControlHeight(44, 22, this.systemFontScale))
           .fontColor(readerAppColor('app.text.heading', this.scheme))
           .onChange((value: string): void => this.onChangeRangeLast(value));
         SharedDownloadActionButton({ label: '开始下载', controlId: 'reader-download:range-confirm',

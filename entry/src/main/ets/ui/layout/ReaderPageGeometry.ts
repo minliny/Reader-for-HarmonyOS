@@ -28,7 +28,25 @@ export class ReaderPageHeaderGeometry {
   clearance: number = 0;
 }
 
+const ACTION_DOCK_BORDER = 1;
+
+// The scroll node is measured inside both borders. The system inset belongs
+// to the dock but is reserved separately and must not enter this calculation.
+export function readerTrayBorder(viewport: number): number {
+  return viewport > 2 * ACTION_DOCK_BORDER ? ACTION_DOCK_BORDER : 0;
+}
+
+export function readerTrayScrollLimit(viewport: number): number {
+  return finiteNonNegative(viewport) - 2 * readerTrayBorder(viewport);
+}
+
+export function readerTrayMeasuredHeight(viewport: number, scrollHeight: number): number {
+  return Math.min(finiteNonNegative(scrollHeight), readerTrayScrollLimit(viewport)) + 2 * readerTrayBorder(viewport);
+}
+
 export class ReaderPageFooterGeometry {
+  /** Entire bordered and padded action viewport, excluding system/keyboard clearance. */
+  actionViewportHeight: number = 0;
   height: number = 0;
   bottom: number = 0;
   safeBottom: number = 0;
@@ -110,18 +128,29 @@ export class ReaderPageGeometryInput {
 
 export { isReaderSolidFooterMode, type ReaderFooterMode };
 
+function effectiveFooterBottom(input: ReaderPageGeometryInput): number {
+  return Math.max(finiteNonNegative(input.footerBottom), finiteNonNegative(input.footerSafeBottom),
+    finiteNonNegative(input.footerKeyboardLift));
+}
+
+// Independent of the previous measurement, including after the keyboard opens.
+// Both the scroll viewport and its reserved height include the tray padding.
+export function readerActionTrayViewportHeight(input: ReaderPageGeometryInput): number {
+  const viewport = readableViewport(input.viewportHeight, input.metrics.windowRect.height);
+  const header = readerPresentedHeaderBottom(finiteNonNegative(input.headerTop), finiteNonNegative(input.headerHeight));
+  const available = Math.max(0, viewport - header - finiteNonNegative(input.contentGap) - effectiveFooterBottom(input));
+  return Math.min(available, Math.max(44 + 2 * ACTION_DOCK_BORDER, Math.floor(available / 2)));
+}
+
 /** Single-source footer geometry contract: 'floating' and 'floatingActionBar'
  * extend scroll beneath the dock with endInset tail clearance; 'solid' docks
  * an opaque footer via nativeEndInset with contentEndInset forced to 0. */
 export function applyReaderPageChromeFooter(input: ReaderPageGeometryInput, mode: ReaderFooterMode,
   footerHeight: number, trailingGap: number = 0): void {
-  const height = finiteNonNegative(footerHeight);
+  const measured = finiteNonNegative(footerHeight);
   const gap = finiteNonNegative(trailingGap);
-  const effectiveBottom = Math.max(
-    finiteNonNegative(input.footerBottom),
-    finiteNonNegative(input.footerSafeBottom),
-    finiteNonNegative(input.footerKeyboardLift),
-  );
+  const effectiveBottom = effectiveFooterBottom(input);
+  const height = mode === 'floatingActionBar' ? Math.min(measured, readerActionTrayViewportHeight(input)) : measured;
   input.footerMode = mode;
   input.footerSurface = isReaderSolidFooterMode(mode) ? 'solid' : 'transparent';
   input.footerHeight = height;
@@ -192,7 +221,7 @@ export function resolveReaderPageGeometry(input: ReaderPageGeometryInput): Reade
 
   const safeBottom = finiteNonNegative(input.footerSafeBottom);
   const keyboardLift = finiteNonNegative(input.footerKeyboardLift);
-  const effectiveBottom = Math.max(finiteNonNegative(input.footerBottom), safeBottom, keyboardLift);
+  const effectiveBottom = effectiveFooterBottom(input);
   geometry.footer.height = finiteNonNegative(input.footerHeight);
   geometry.footer.safeBottom = safeBottom > 0 ? safeBottom : (keyboardLift > 0 ? 0 : effectiveBottom);
   geometry.footer.keyboardLift = keyboardLift;
@@ -201,6 +230,10 @@ export function resolveReaderPageGeometry(input: ReaderPageGeometryInput): Reade
   geometry.footer.insetRight = finiteNonNegative(input.footerInsetRight);
   geometry.footer.surface = input.footerSurface;
   geometry.footer.mode = input.footerSurface === 'solid' ? 'solid' : input.footerMode;
+  if (geometry.footer.mode === 'floatingActionBar') {
+    geometry.footer.actionViewportHeight = readerActionTrayViewportHeight(input);
+    geometry.footer.height = Math.min(geometry.footer.height, geometry.footer.actionViewportHeight);
+  }
   geometry.footer.top = Math.max(0, viewportHeight - geometry.footer.height - effectiveBottom);
 
   const symmetricGap = finiteNonNegative(input.contentHorizontalPadding);

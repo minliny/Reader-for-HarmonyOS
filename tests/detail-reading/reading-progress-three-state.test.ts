@@ -422,3 +422,47 @@ test('a stale-context retry only clears the exact unknown operation after its or
   assert.ok(queries().every(params => params.operationId === updates()[0].operationId));
   assert.notEqual(updates()[0].operationId, updates()[3].operationId);
 });
+
+test('retiring a playback visit during its CAS read cannot hand off an unseen destination', async (t) => {
+  const { rig, owner, initial, updates } = await createProgressRuntime(t, createRealCoreCliRuntime);
+  const reading = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  rig.holdRead = () => {
+    reading.resolve();
+    return release.promise;
+  };
+  let playbackCurrent = true;
+  const attempt = owner.persistPresented('Playback destination', anchor(2, 20, 0.2), layout,
+    undefined, () => playbackCurrent, undefined, false);
+  await reading.promise;
+  playbackCurrent = false;
+  owner.handoff();
+  release.resolve();
+
+  await assert.rejects(attempt, /READING_PRESENTED_PROGRESS_SUPERSEDED/);
+  assert.deepEqual(updates(), []);
+  assert.deepEqual(await rig.position(), initial);
+});
+
+test('retiring playback keeps the receipt of an already dispatched destination', async (t) => {
+  const { rig, owner, commit, updates } = await createProgressRuntime(t, createRealCoreCliRuntime);
+  const dispatched = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  rig.update = async params => {
+    dispatched.resolve();
+    await release.promise;
+    return commit(params);
+  };
+  let playbackCurrent = true;
+  const attempt = owner.persistPresented('Playback destination', anchor(2, 20, 0.2), layout,
+    undefined, () => playbackCurrent, undefined, false);
+  await dispatched.promise;
+  playbackCurrent = false;
+  owner.handoff();
+  release.resolve();
+
+  const receipt = await attempt;
+  assert.equal(updates().length, 1);
+  assert.equal(receipt.chapterOffset, 20);
+  assert.equal((await rig.position()).progressRevision, receipt.progressRevision);
+});

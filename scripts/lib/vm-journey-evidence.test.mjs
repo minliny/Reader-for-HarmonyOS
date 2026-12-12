@@ -1,0 +1,62 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { journeyFocusWindow, layoutReceiptProblem, nativeInputMethodVisible, sizeBudgetReceiptProblem } from './vm-journey-evidence.mjs';
+
+test('an input method window is detected independently of the Reader window', () => {
+  const reader = { attributes: { bundleName: 'io.reader.minliny', abilityName: 'EntryAbility' } };
+  const systemBar = { attributes: { bundleName: 'com.ohos.sceneboard' } };
+  const keyboard = { attributes: { type: 'root', visible: 'true', bundleName: 'com.huawei.hmos.inputmethod' } };
+  const hiddenKeyboard = { attributes: { ...keyboard.attributes, visible: 'false' } };
+  assert.equal(nativeInputMethodVisible({ children: [reader, systemBar, keyboard] }), true);
+  assert.equal(nativeInputMethodVisible({ children: [reader, systemBar, hiddenKeyboard] }), false);
+});
+
+const footerRule = 'source.batchFooterGeometry';
+const fontRule = 'source.footerFontBudget';
+const footerBudget = { required: [footerRule], largeFont: fontRule };
+const passedAudit = (...ids) => ({ status: 'PASS', checks: ids.map(id => ({ id, passed: true })) });
+
+test('R12 checkpoints require the native rule and the named source geometry proof', () => {
+  const outcome = { requiredRules: ['R12', 'R13'] };
+  const native = {
+    status: 'measured', violations: [], missing: [], observedRules: ['R12', 'R13'], nativeAudit: { complete: true },
+  };
+  assert.equal(layoutReceiptProblem(native, outcome), '');
+  assert.match(layoutReceiptProblem({ ...native, observedRules: ['R13'] }, outcome), /缺少要求的 R 规则/);
+  assert.match(layoutReceiptProblem({ ...native, nativeAudit: { complete: false } }, outcome), /原生树扫描/);
+
+  const environment = { fontScale: 1, density: 3.5 };
+  assert.equal(sizeBudgetReceiptProblem(passedAudit(footerRule), footerBudget, environment), '');
+  assert.match(sizeBudgetReceiptProblem(passedAudit('source.footerGeometry'), footerBudget, environment), /source.batchFooterGeometry/);
+  assert.match(sizeBudgetReceiptProblem({ status: 'UNSUPPORTED', checks: [] }, footerBudget, environment), /source.batchFooterGeometry/);
+});
+
+test('large-type checkpoints require the font budget, current observed scale and native density', () => {
+  for (const expectedFontScale of ['1.6', '2.0']) {
+    const fontScale = Number(expectedFontScale);
+    const environment = { fontScale, expectedFontScale, density: 3.5 };
+    const audit = passedAudit(footerRule, fontRule);
+    assert.equal(sizeBudgetReceiptProblem(audit, footerBudget, environment), '');
+    assert.match(sizeBudgetReceiptProblem(passedAudit(footerRule), footerBudget, environment), /source.footerFontBudget/);
+    assert.match(sizeBudgetReceiptProblem(audit, footerBudget, { ...environment, fontScale: 1 }), /采样字号/);
+    assert.match(sizeBudgetReceiptProblem(audit, footerBudget, { ...environment, fontScale: undefined }), /原生字号/);
+    assert.match(sizeBudgetReceiptProblem(audit, footerBudget, { ...environment, density: undefined }), /窗口密度/);
+  }
+});
+
+test('foreground proof uses only the validated focused window and preserves its identity', () => {
+  const desktop = 'SCBDesktop1    0 1 34 1 0 0 9 0 [0 0 1280 2400]';
+  const reader = 'minliny1       0 1 45 1 0 0 10 0 [0 0 1280 2400]';
+  const lock = 'SCBScreenLock1 0 1 46 2110 0 0 11 0 [0 0 1280 2400]';
+  const describeFocus = (...ids) => [desktop, reader, lock, ...ids.map(id => `Focus window: ${id}`)].join('\n');
+  assert.deepEqual(journeyFocusWindow(describeFocus(34)), { id: '34', kind: 'desktop' });
+  assert.deepEqual(journeyFocusWindow(describeFocus(45)), { id: '45', kind: 'reader' });
+  assert.equal(journeyFocusWindow(describeFocus(46)), undefined);
+  assert.equal(journeyFocusWindow(describeFocus(47)), undefined);
+  assert.equal(journeyFocusWindow(describeFocus(34, 45)), undefined);
+  assert.equal(journeyFocusWindow(`${desktop}\n${describeFocus(34)}`), undefined);
+  assert.deepEqual(journeyFocusWindow(`SCBDesktop1 0 1 45 junk\n${describeFocus(45)}`),
+    { id: '45', kind: 'reader' });
+  assert.deepEqual(journeyFocusWindow(`minliny1 0 1 34 junk\n${describeFocus(34)}`),
+    { id: '34', kind: 'desktop' });
+});

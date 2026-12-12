@@ -1,6 +1,8 @@
 import { readerAppColor } from '../foundation/ReaderThemeRegistry';
-import { isReaderNativeChromeStyle, isReaderRealtimeBlurEnabled, type ReaderNavigationPreferences }
+import { resolveReaderCustomSurfacePaint, type ReaderHarmonyCapabilities, type ReaderNavigationPreferences }
   from '../../common/HarmonyCapabilityPolicy';
+import { readerNativeScrolledHeaderSolid, readerSurfaceLayerSpec } from '../surfaces/ReaderReadingPanelPaint';
+export { readerNativeScrolledHeaderSolid } from '../surfaces/ReaderReadingPanelPaint';
 
 /** Visual frame policy resolved by the feature that owns the route. The common
  * scaffold consumes only this object, so it never branches on page kinds. */
@@ -13,11 +15,7 @@ export function isReaderSolidFooterMode(mode: ReaderFooterMode | undefined): boo
 }
 
 export function readerNativeScrolledHeaderTint(scheme: string): string {
-  return scheme === 'night' ? '#E0242B27' : '#EBFFFDF9';
-}
-
-export function readerNativeScrolledHeaderSolid(scheme: string): string {
-  return readerAppColor('TOK_SURFACE_SOLID', scheme);
+  return readerSurfaceLayerSpec('chromeBar', scheme, 'frosted').fill;
 }
 
 export class ReaderHeaderFrameStyle {
@@ -54,13 +52,12 @@ export class ReaderHeaderFrameStyle {
 }
 
 export function readerNativeHeaderFrameStyle(scheme: string, preferences: ReaderNavigationPreferences,
-  scrolled: boolean, topSafeInset: number): ReaderHeaderFrameStyle {
-  const blur = isReaderNativeChromeStyle(preferences) && isReaderRealtimeBlurEnabled(preferences);
-  const night = scheme === 'night';
-  return new ReaderHeaderFrameStyle(!scrolled, readerNativeScrolledHeaderSolid(scheme),
-    blur ? 30 : 0, blur ? readerNativeScrolledHeaderTint(scheme) : '',
-    night ? '#29FFFFFF' : '#261F3D31', blur ? (night ? 1.16 : 1.18) : 1,
-    blur ? (night ? 1.02 : 1.03) : 1, topSafeInset);
+  scrolled: boolean, topSafeInset: number, capabilities: ReaderHarmonyCapabilities): ReaderHeaderFrameStyle {
+  const frosted = resolveReaderCustomSurfacePaint('navigationBar', preferences, capabilities).frosted;
+  const surface = readerSurfaceLayerSpec('chromeBar', scheme, frosted ? 'frosted' : 'solid');
+  return new ReaderHeaderFrameStyle(!scrolled, surface.inactiveColor,
+    surface.blurRadiusVp, frosted ? surface.fill : '', surface.outline,
+    surface.blurSaturation, surface.blurBrightness, topSafeInset);
 }
 
 export class ReaderFooterFrameStyle {

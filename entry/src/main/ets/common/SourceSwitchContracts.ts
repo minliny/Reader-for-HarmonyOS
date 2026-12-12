@@ -161,7 +161,7 @@ export type SourceSwitchTransactionId = string;
 
 export type SourceSwitchCommitOutcome =
   | SourceSwitchCommittedOutcome
-  | { status: 'failed'; error: string; transactionId?: SourceSwitchTransactionId };
+  | { status: 'failed'; error: string; transactionId?: SourceSwitchTransactionId; rejectedBeforeExecution?: true };
 
 export interface SourceSwitchCommittedOutcome {
   status: 'success';

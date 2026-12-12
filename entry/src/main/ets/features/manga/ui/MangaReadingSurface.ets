@@ -1,3 +1,4 @@
+import type { ChapterPayDecision } from '../../../common/reading/ChapterPayActionPolicy';
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import { isReaderNativeChromeStyle, type ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import { readerMorePresentation, type ReaderUiSymbolKind } from '../../../ui/foundation/ReaderUiSymbolCatalog';
@@ -44,7 +45,6 @@ interface MangaButtonMotion {
   pressed: boolean;
   reduceMotion: boolean;
   opacity: number;
-  feedback: ReaderPressFeedback;
   observe: (event: TouchEvent) => void;
   release: () => void;
 }
@@ -54,7 +54,6 @@ function mangaPress(motion: MangaButtonMotion) {
   .scale(readerPressScale(motion.pressed, motion.reduceMotion))
   .opacity(readerPressOpacity(motion.pressed, motion.reduceMotion, motion.opacity))
   .animation(readerPressAnimation(motion.reduceMotion))
-  .attributeModifier(motion.feedback)
   .onTouch(motion.observe)
   .onDisAppear(motion.release)
 }
@@ -130,6 +129,7 @@ export struct MangaReadingSurface {
   onChapterCommitted: (index: number, title: string) => void = (): void => {};
   onAdjacentChapterCommitted: (index: number, title: string) => void = (): void => {};
   offline: boolean = false;
+  confirmChapterPay: ChapterPayDecision = async (): Promise<boolean> => false;
   onSaveFailure: (message: string) => void = (_message: string): void => {};
   onBack: () => void = (): void => {};
   @Prop bookTitle: string = '';
@@ -255,13 +255,17 @@ export struct MangaReadingSurface {
   private ink(): string { return readerAppColor('TOK_MESSAGE_INK', this.scheme); }
   private insets(_revision: number): ReaderInsetsVp { return readerInteractiveSafeInsets(ReaderWindowCoordinator.metrics()); }
 
-  private buttonMotion(key: string, surface: ResourceColor, radius: number, enabled: boolean = true,
-    opacity: number = 1): MangaButtonMotion {
+  private buttonFeedback(key: string, surface: ResourceColor, radius: number, enabled: boolean = true): ReaderPressFeedback {
+    const available = enabled && this.canAct();
+    const pressed = available && this.activePress?.key === key;
+    return new ReaderPressFeedback(surface, this.scheme, radius, radius, available, pressed, false);
+  }
+
+  private buttonMotion(key: string, enabled: boolean = true, opacity: number = 1): MangaButtonMotion {
     const available = enabled && this.canAct();
     const pressed = available && this.activePress?.key === key;
     return {
       pressed, reduceMotion: this.reduceMotion, opacity,
-      feedback: new ReaderPressFeedback(surface, this.scheme, radius, radius, available, pressed, false),
       observe: (event: TouchEvent): void => {
         this.activePress = readerPressTarget(event, this.activePress, key, enabled && this.canAct());
       },
@@ -342,7 +346,7 @@ export struct MangaReadingSurface {
           catalog?.entries.find(item => item.navigable !== false && item.url.length > 0)?.index;
         if (index === undefined) throw new Error('MANGA_CATALOG_REQUIRED');
         await controller.open(this.sourceId, this.bookId, index, this.offline, this.chapterIndex === undefined,
-          this.directoryTargetProof, this.startAtChapterFirst, this.expectedOfflineChapterId);
+          this.directoryTargetProof, this.startAtChapterFirst, this.expectedOfflineChapterId, this.confirmChapterPay);
       } else {
         if (this.expectedOfflineChapterId !== undefined && prepared.chapter.manifest.chapter.chapterId !== this.expectedOfflineChapterId)
           throw new Error('MANGA_SESSION_IDENTITY_MISMATCH');
@@ -512,13 +516,14 @@ export struct MangaReadingSurface {
     const gateway = new MangaSessionGateway(this.runtime);
     let entry = await gateway.entry(this.sourceId, this.bookId, selected.index, current);
     if (entry === null) {
-      const chapter = await gateway.chapter(this.sourceId, this.bookId, selected.index, this.offline ? 'cacheOnly' : 'cacheFirst', current);
+      const chapter = await gateway.chapter(this.sourceId, this.bookId, selected.index, this.offline ? 'cacheOnly' : 'cacheFirst', current,
+        undefined, undefined, undefined, undefined, 'foreground', this.confirmChapterPay);
       entry = await gateway.entry(chapter.manifest.chapter.sourceId, chapter.manifest.chapter.bookId, chapter.chapterIndex, current);
     }
     if (!current() || entry === null || entry.chapter.manifest.chapter.chapterId !== selected.url ||
       entry.chapter.manifest.sourceRuleVersion !== origin.manifest.sourceRuleVersion || entry.chapter.manifest.decodeRevision !== origin.manifest.decodeRevision)
       throw new Error('MANGA_SESSION_IDENTITY_MISMATCH');
-    const token = await gateway.prepareMaterialization(entry.chapter, 'cache', current);
+    const token = await gateway.prepareMaterialization(entry.chapter, 'cache', current, 'foreground');
     const candidate = new MangaSessionController(this.runtime);
     try {
       await candidate.openCandidate(entry, direction > 0 ? 'first' : 'last', this.offline, current);
@@ -750,7 +755,7 @@ export struct MangaReadingSurface {
     void this.act(async (): Promise<void> => {
       this.refreshingChapter = true;
       try {
-        await this.controller?.refreshChapter(this.ordinal(this.revision));
+        await this.controller?.refreshChapter(this.ordinal(this.revision), this.confirmChapterPay);
         if (this.controller?.replacementRecoveryRequired !== true) {
           const saved = this.controller?.savedLocation;
           this.resetViewport(this.ordinal(this.revision), saved?.x ?? 0, saved?.y ?? 0);
@@ -789,7 +794,8 @@ export struct MangaReadingSurface {
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
       }.width('100%').padding({ left: 12, right: 12 }).alignItems(VerticalAlign.Center);
     }
-      .mangaPress(this.buttonMotion(`menu-${$$.symbol}`, Color.Transparent, 8, $$.enabled))
+      .mangaPress(this.buttonMotion(`menu-${$$.symbol}`, $$.enabled))
+      .attributeModifier(this.buttonFeedback(`menu-${$$.symbol}`, Color.Transparent, 8, $$.enabled))
       .width('100%').height(44).padding(0)
       .enabled($$.enabled)
       .accessibilityText($$.label)
@@ -838,7 +844,8 @@ export struct MangaReadingSurface {
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
       }.justifyContent(FlexAlign.Center);
     }
-      .mangaPress(this.buttonMotion(`dock-${$$.symbol}`, Color.Transparent, 12))
+      .mangaPress(this.buttonMotion(`dock-${$$.symbol}`))
+      .attributeModifier(this.buttonFeedback(`dock-${$$.symbol}`, Color.Transparent, 12))
       .layoutWeight(1).height(52).padding(0)
       .accessibilityText($$.label)
       .onClick((): void => { if (this.canAct()) $$.action(); });
@@ -855,8 +862,9 @@ export struct MangaReadingSurface {
         }
           .width(32).height(32).padding(0).borderRadius(16)
           .responseRegion({ x: -6, y: -6, width: 44, height: 44 })
-          .mangaPress(this.buttonMotion('previous', Color.Transparent, 16,
+          .mangaPress(this.buttonMotion('previous',
             this.ordinal(this.revision) > 0, this.ordinal(this.revision) > 0 ? 1 : 0.4))
+          .attributeModifier(this.buttonFeedback('previous', Color.Transparent, 16, this.ordinal(this.revision) > 0))
           .enabled(this.ordinal(this.revision) > 0)
           .accessibilityText('上一页')
           .accessibilityDescription('上一页')
@@ -897,8 +905,9 @@ export struct MangaReadingSurface {
         }
           .width(32).height(32).padding(0).borderRadius(16)
           .responseRegion({ x: -6, y: -6, width: 44, height: 44 })
-          .mangaPress(this.buttonMotion('next', Color.Transparent, 16,
+          .mangaPress(this.buttonMotion('next',
             this.ordinal(this.revision) + 1 < this.count(this.revision), this.ordinal(this.revision) + 1 < this.count(this.revision) ? 1 : 0.4))
+          .attributeModifier(this.buttonFeedback('next', Color.Transparent, 16, this.ordinal(this.revision) + 1 < this.count(this.revision)))
           .enabled(this.ordinal(this.revision) + 1 < this.count(this.revision))
           .accessibilityText('下一页')
           .accessibilityDescription('下一页')
@@ -990,7 +999,8 @@ export struct MangaReadingSurface {
             .layoutWeight(1).height(46).borderRadius(12)
             .fontSize(13.5).fontWeight(FontWeight.Medium)
             .fontColor(readerAppColor(!this.horizontal ? 'TOK_ON_PRIMARY' : 'TOK_INK', this.scheme))
-            .mangaPress(this.buttonMotion('vertical',
+            .mangaPress(this.buttonMotion('vertical'))
+            .attributeModifier(this.buttonFeedback('vertical',
               readerAppColor(!this.horizontal ? 'TOK_READ_PRIMARY' : 'TOK_SURFACE_FIELD', this.scheme), 12))
             .accessibilitySelected(!this.horizontal)
             .onClick((): void => {
@@ -1003,7 +1013,8 @@ export struct MangaReadingSurface {
             .layoutWeight(1).height(46).borderRadius(12)
             .fontSize(13.5).fontWeight(FontWeight.Medium)
             .fontColor(readerAppColor(this.horizontal ? 'TOK_ON_PRIMARY' : 'TOK_INK', this.scheme))
-            .mangaPress(this.buttonMotion('horizontal',
+            .mangaPress(this.buttonMotion('horizontal'))
+            .attributeModifier(this.buttonFeedback('horizontal',
               readerAppColor(this.horizontal ? 'TOK_READ_PRIMARY' : 'TOK_SURFACE_FIELD', this.scheme), 12))
             .accessibilitySelected(this.horizontal)
             .onClick((): void => {
@@ -1037,7 +1048,8 @@ export struct MangaReadingSurface {
               }
                 .width('100%').height(44).padding(0).borderRadius(12)
                 .border({ width: TOK_BORDER_W, color: readerAppColor(this.fitMode === mode ? 'TOK_PRIMARY_BORDER' : 'TOK_LINE', this.scheme) })
-                .mangaPress(this.buttonMotion(`fit-${mode}`,
+                .mangaPress(this.buttonMotion(`fit-${mode}`))
+                .attributeModifier(this.buttonFeedback(`fit-${mode}`,
                   readerAppColor(this.fitMode === mode ? 'TOK_PRIMARY_SOFT' : 'TOK_SURFACE_FIELD', this.scheme), 12))
                 .accessibilitySelected(this.fitMode === mode)
                 .onClick((): void => this.setFitMode(mode));
@@ -1067,7 +1079,8 @@ export struct MangaReadingSurface {
           Button('暖纸', { type: ButtonType.Normal, stateEffect: false })
             .layoutWeight(1).height(48).borderRadius(14).fontSize(14).fontWeight(FontWeight.Medium)
             .fontColor(readerAppColor(this.scheme === 'day' ? 'TOK_ON_PRIMARY' : 'TOK_INK', this.scheme))
-            .mangaPress(this.buttonMotion('paper',
+            .mangaPress(this.buttonMotion('paper'))
+            .attributeModifier(this.buttonFeedback('paper',
               readerAppColor(this.scheme === 'day' ? 'TOK_READ_PRIMARY' : 'TOK_SURFACE_FIELD', this.scheme), 14))
             .accessibilitySelected(this.scheme === 'day')
             .onClick((): void => {
@@ -1077,7 +1090,8 @@ export struct MangaReadingSurface {
           Button('深墨', { type: ButtonType.Normal, stateEffect: false })
             .layoutWeight(1).height(48).borderRadius(14).fontSize(14).fontWeight(FontWeight.Medium)
             .fontColor(readerAppColor(this.scheme === 'night' ? 'TOK_ON_PRIMARY' : 'TOK_INK', this.scheme))
-            .mangaPress(this.buttonMotion('ink',
+            .mangaPress(this.buttonMotion('ink'))
+            .attributeModifier(this.buttonFeedback('ink',
               readerAppColor(this.scheme === 'night' ? 'TOK_READ_PRIMARY' : 'TOK_SURFACE_FIELD', this.scheme), 14))
             .accessibilitySelected(this.scheme === 'night')
             .onClick((): void => {
@@ -1110,7 +1124,8 @@ export struct MangaReadingSurface {
         .fontColor(readerAppColor('TOK_INK', this.scheme))
         .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
         .responseRegion(readerUnionTouchRegion('100%', 42))
-        .mangaPress(this.buttonMotion('defaults', readerAppColor('TOK_SURFACE_FIELD', this.scheme), 21))
+        .mangaPress(this.buttonMotion('defaults'))
+        .attributeModifier(this.buttonFeedback('defaults', readerAppColor('TOK_SURFACE_FIELD', this.scheme), 21))
         .onClick((): void => {
           this.horizontal = false;
           this.fitMode = 'source';
@@ -1130,7 +1145,8 @@ export struct MangaReadingSurface {
       ReaderSymbolIcon({
         symbol: readerUiSymbol('back'), iconSize: 22, iconColor: this.ink(),
       });
-    }.mangaPress(this.buttonMotion('back', Color.Transparent, 18))
+    }.mangaPress(this.buttonMotion('back'))
+      .attributeModifier(this.buttonFeedback('back', Color.Transparent, 18))
       .width(36).height(44).padding(0)
       .responseRegion({ x: -8, y: 0, width: 44, height: 44 })
       .accessibilityText('退出阅读，返回上一页').onClick((): void => { void this.exit(); });
@@ -1150,7 +1166,8 @@ export struct MangaReadingSurface {
       }.constraintSize({ minWidth: 48 }).height(32).padding({ left: 8, right: 10 }).borderRadius(16)
         .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
         .responseRegion(readerUnionTouchRegion('100%', 32))
-        .mangaPress(this.buttonMotion('source', readerAppColor('TOK_SURFACE_FIELD', this.scheme), 16))
+        .mangaPress(this.buttonMotion('source'))
+        .attributeModifier(this.buttonFeedback('source', readerAppColor('TOK_SURFACE_FIELD', this.scheme), 16))
         .id(sourceSwitchTriggerFocusId(this.sourceId, this.bookId, 'manga-source')).accessibilityText('换源')
         .onClick((): void => { void this.act((): void => this.onSwitchSource(sourceSwitchTriggerFocusId(this.sourceId, this.bookId, 'manga-source'))); });
       Button({ type: ButtonType.Circle, stateEffect: false }) {
@@ -1161,7 +1178,8 @@ export struct MangaReadingSurface {
         });
       }.width(32).height(32).padding(0).borderRadius(16)
         .responseRegion(readerUnionTouchRegion(32, 32))
-        .mangaPress(this.buttonMotion('more',
+        .mangaPress(this.buttonMotion('more'))
+        .attributeModifier(this.buttonFeedback('more',
           this.more ? readerAppColor('TOK_READ_ACTIVE_SOFT', this.scheme) : Color.Transparent, 16))
         .accessibilityText('更多').accessibilitySelected(this.more)
         .onClick((): void => { if (this.canAct()) this.more = !this.more; });
@@ -1222,7 +1240,8 @@ export struct MangaReadingSurface {
           .height(36).padding({ left: 12, right: 12 }).borderRadius(18)
           .responseRegion({ x: 0, y: -4, width: '100%', height: 44 })
           .border({ width: TOK_BORDER_W, color: readerAppColor(this.ascending ? 'TOK_LINE' : 'TOK_PRIMARY_BORDER', this.scheme) })
-          .mangaPress(this.buttonMotion('sort',
+          .mangaPress(this.buttonMotion('sort'))
+          .attributeModifier(this.buttonFeedback('sort',
             readerAppColor(this.ascending ? 'TOK_SURFACE_FIELD' : 'TOK_PRIMARY_SOFT', this.scheme), 18))
           .accessibilityText(this.ascending ? '正序排列' : '倒序排列')
           .accessibilitySelected(!this.ascending)
@@ -1237,7 +1256,8 @@ export struct MangaReadingSurface {
             .width(36).height(36).padding(0).borderRadius(18)
             .responseRegion({ x: -4, y: -4, width: 44, height: 44 })
             .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
-            .mangaPress(this.buttonMotion('download', readerAppColor('TOK_SURFACE_FIELD', this.scheme), 18))
+            .mangaPress(this.buttonMotion('download'))
+            .attributeModifier(this.buttonFeedback('download', readerAppColor('TOK_SURFACE_FIELD', this.scheme), 18))
             .accessibilityText('下载管理')
             .onClick((): void => { void this.loadDownloads(); });
         }
@@ -1279,7 +1299,8 @@ export struct MangaReadingSurface {
         }
           .layoutWeight(1).height(38).padding(0).borderRadius(19)
           .responseRegion({ x: 0, y: -3, width: '100%', height: 44 })
-          .mangaPress(this.buttonMotion('locate', readerAppColor('TOK_PRIMARY_SOFT', this.scheme), 19))
+          .mangaPress(this.buttonMotion('locate'))
+          .attributeModifier(this.buttonFeedback('locate', readerAppColor('TOK_PRIMARY_SOFT', this.scheme), 19))
           .onClick((): void => { this.query = ''; this.locate++; });
       }
         .width('100%').padding(5).borderRadius(24)
@@ -1380,7 +1401,8 @@ export struct MangaReadingSurface {
               .fontSize(12.5).fontWeight(FontWeight.Medium)
               .fontColor(readerAppColor('TOK_ON_PRIMARY', this.scheme))
               .responseRegion(readerUnionTouchRegion('100%', 34))
-              .mangaPress(this.buttonMotion('confirm', readerAppColor('TOK_READ_PRIMARY', this.scheme), 17, !this.busy))
+              .mangaPress(this.buttonMotion('confirm', !this.busy))
+              .attributeModifier(this.buttonFeedback('confirm', readerAppColor('TOK_READ_PRIMARY', this.scheme), 17, !this.busy))
               .enabled(!this.busy)
               .onClick((): void => { void this.act(async (): Promise<void> => {
                 if (this.controller?.replacementRecoveryRequired === true) {

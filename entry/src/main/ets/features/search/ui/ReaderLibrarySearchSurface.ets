@@ -1,4 +1,6 @@
 import { LengthMetrics } from '@kit.ArkUI';
+import { readerSearchControlHeight, readerSearchHistoryRowHeight }
+  from '../../../ui/foundation/ReaderSearchControlGeometry';
 import inputMethod from '@ohos.inputMethod';
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
@@ -63,6 +65,7 @@ interface HeaderEvidence {
 
 @Component
 struct LibrarySearchHistoryBody {
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @StorageProp('readerAppScheme') private scheme: string = 'day';
   @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
   @ObjectLink @Watch('refreshHistory') presentation: LibrarySearchPresentation;
@@ -199,10 +202,10 @@ struct LibrarySearchHistoryBody {
                     .fontSize(TYPE_SEARCH_HISTORY_KEYWORD.fontSizeFp)
                     .lineHeight(readerLineHeightFp(TYPE_SEARCH_HISTORY_KEYWORD.lineHeightFp, TYPE_SEARCH_HISTORY_KEYWORD.fontSizeFp))
                     .fontColor(readerAppColor('TOK_INK', this.scheme))
-                    .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+                    .maxLines(this.systemFontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis });
                 }
                 .padding({ left: 12, right: 2, top: 6, bottom: 6 })
-                .constraintSize({ minWidth: 44, maxWidth: 220, minHeight: 36 }).flexShrink(1)
+                .constraintSize({ minWidth: 44, maxWidth: 220, minHeight: this.systemFontScale >= 1.6 ? Math.max(36, readerSearchHistoryRowHeight(this.systemFontScale)) : 36 }).flexShrink(1)
                 .responseRegion(readerUnionTouchRegion('100%', 36))
                 .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 12, 12,
                   this.interactive, this.pressed === `keyword:${word}`, false))
@@ -259,6 +262,7 @@ struct LibrarySearchHistoryBody {
 
 @Component
 export struct ReaderLibrarySearchSurface {
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @StorageProp('readerAppScheme') private scheme: string = 'day';
   @StorageProp('readerSystemScheme') private systemScheme: string = 'day';
   @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
@@ -610,23 +614,28 @@ export struct ReaderLibrarySearchSurface {
     });
   }
 
+  private searchBarHeight(): number {
+    const base = this.nativeChrome() ? 56 : 52;
+    return this.systemFontScale >= 1.6 ? Math.max(base, readerSearchControlHeight(this.systemFontScale) + 12) : base;
+  }
+
   @Builder
   private searchBar() {
     Row({ space: 8 }) {
       this.searchBarContent();
     }
     .width('100%')
-    .constraintSize({ minHeight: this.nativeChrome() ? 56 : 52, maxWidth: this.nativeChrome() ? undefined : 580 })
+    .constraintSize({ minHeight: this.searchBarHeight(), maxWidth: this.nativeChrome() ? undefined : 580 })
     .padding({ left: this.nativeChrome() ? this.horizontal(true) : 6, right: this.nativeChrome() ? this.horizontal(false) : 8 })
     .alignItems(VerticalAlign.Center)
-    .attributeModifier(new ReaderClassicFloatingPillModifier(this.scheme, this.nativeChrome() ? 28 : 26, !this.nativeChrome()))
+    .attributeModifier(new ReaderClassicFloatingPillModifier(this.scheme, this.searchBarHeight() / 2, !this.nativeChrome()))
     .hitTestBehavior(HitTestMode.Default)
     .onTouch((): void => {})
     .id('reader-bookshelf-search-bar')
     .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
       ? { role: this.nativeChrome() ? 'fixed-header' : 'floating-header', id: 'bookshelf-search-header',
         scope: this.nativeChrome() ? undefined : 'bookshelf',
-        expectedHeightVp: this.nativeChrome() ? 56 : 52,
+        expectedHeightVp: this.searchBarHeight(),
         expectedTopGapVp: this.nativeChrome() ? 0 : APP_FLOATING_HEADER_TOP_GAP } as LayoutInvariantTag : undefined);
   }
 

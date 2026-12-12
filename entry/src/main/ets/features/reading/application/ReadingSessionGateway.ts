@@ -1,6 +1,7 @@
+import { admitChapterPay, type ChapterPayDecision } from '../../../common/reading/ChapterPayActionPolicy';
 import type { image } from '@kit.ImageKit';
 import type { JsonObject, ReaderCoreResultEvent, RequestOptions } from '@reader/core-harmony';
-import { BookRequestNotDispatchedError, type BookRequestPriority } from '../../../app/BookRequestScheduler';
+import { BookRequestNotDispatchedError, type BookRequestPriority } from '../../../common/BookRequestTypes';
 import { readBookAuthorIdentity } from '../../../app/library/BookAuthorMetadata';
 import { diagnosticCodeOf } from '../../../app/LogPrivacy';
 import { errorMessageOf } from '../../../common/ErrorMessage';
@@ -57,6 +58,7 @@ import {
   type RemoteReadingPositionScope,
 } from '../../../common/reading/RemoteReadingPositionMigration';
 import { hasKnownReadingImageGeometry, readingChapterMatchesDirectoryProof, readingSessionDocuments, type ReadingSessionChapter, type ReadingSessionImage } from './ReadingChapterWindow';
+import { failedReaderReadingImage } from './ReaderReadingImageResources';
 import { extendReadingParagraphWindow, materializeReadingDocument, type ReadingParagraphWindowDirection } from './ReadingDocumentWindow';
 import { qualifyOrExtendReadingEntryWindow, readReadingCatalog, readReadingEntrySnapshot, readingEntryToc, type ReadingEntrySnapshot } from './ReadingEntrySnapshot';
 import { readingImageResourcesOf } from '../../../common/reading/ReadingFlowTypes';
@@ -339,10 +341,9 @@ async function readCachedSession(
       kind: seed.kind,
       lastChapter: seed.lastChapter,
     },
-    continuationVariables: snapshot.contextVersion !== undefined ? continuationVariables : mergeRemoteReadingVariables(
-      seed.searchVariables ?? [],
-      continuationVariables,
-    ),
+    continuationVariables: snapshot.contextVersion !== undefined || cachedSourceVersion !== seed.sourceVersion ?
+      continuationVariables : mergeRemoteReadingVariables(seed.searchVariables ?? [], continuationVariables),
+    continuationSourceVersion: cachedSourceVersion ?? null,
     entries,
     hostRequirements: [],
     requiresContextRefresh: invalidVariables || (!requireDirectoryProof && sourceVersion !== seed.sourceVersion),
@@ -351,14 +352,26 @@ async function readCachedSession(
 
 function observeCatalogRefresh(source: Extract<ReadingSessionSource, { kind: 'remote' }>,
   identity: RemoteReadingIdentity, refresh?: Promise<RemoteReadingSession>, isCurrent?: ReadingRequestGuard): void {
+  const original = source.session;
   void refresh?.then((session: RemoteReadingSession): void => {
-    if (isCurrent?.() === false || source.session === session ||
+    if (isCurrent?.() === false || source.session !== original || source.session === session ||
       session.identity.sourceId !== identity.sourceId || session.identity.bookId !== identity.bookId) return;
     source.session = session;
     source.onSessionReady?.(session);
   }, (): void => {
     // Optional background catalog refresh failure never fails the active session.
   });
+}
+
+export function remoteReadingRefreshSeed(session: RemoteReadingSession, currentVersion: string | undefined): RemoteReadingBookSeed {
+  const variableVersion = session.continuationSourceVersion === undefined ? session.sourceVersion : session.continuationSourceVersion;
+  return {
+    ...session.book,
+    ...session.identity,
+    detailUrl: session.detailUrl,
+    sourceVersion: currentVersion,
+    searchVariables: currentVersion !== undefined && variableVersion === currentVersion ? session.continuationVariables : [],
+  };
 }
 
 export class ReadingSessionGateway implements ReadingInitialEntryGateway {
@@ -761,8 +774,9 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
     isCurrent?: () => boolean,
     forceRefresh: boolean = false,
     capturedPosition?: RemoteReadingPositionContext,
+    onFreshSession?: (session: RemoteReadingSession) => void,
+    confirmPay?: ChapterPayDecision,
   ): Promise<ReadingSessionChapter> {
-    const fail = remoteRpcError('chapter.content');
     const positionContext = captureRemotePositionContext(capturedPosition);
     const coordinator = runtimeOwner.bookAcquisitions?.();
     const attemptAt = coordinator?.beginAttempt() ?? Date.now();
@@ -775,26 +789,47 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
     if (selected === undefined || selected.navigable === false || selected.url.trim().length === 0) {
       throw new RemoteReadingGatewayError('chapterNotFound', `chapter ${chapterIndex} is not present in the remote session TOC`);
     }
-    if (forceRefresh && coordinator !== undefined &&
-      await coordinator.currentSourceVersion(identity.sourceId) === undefined) {
+    const currentVersion = coordinator === undefined ? session.sourceVersion : await coordinator.currentSourceVersion(identity.sourceId);
+    const contextStale = session.requiresContextRefresh === true || currentVersion !== session.sourceVersion;
+    const canRefresh = currentVersion !== undefined;
+    if (forceRefresh && currentVersion === undefined && coordinator !== undefined) {
       throw new RemoteReadingGatewayError('cachedSessionUnavailable', '书源已停用或删除，无法刷新；已保留本机正文', 'chapter.content');
     }
-    if (forceRefresh && session.requiresContextRefresh === true) {
-      return ReadingSessionGateway.reloadChapterWithCurrentSource(runtimeOwner, session, selected, true, positionContext, isCurrent);
-    }
-    if (forceRefresh) assertRemoteReadingHostRequirements(['httpExecute']);
-    if (session.acquisitionMode === 'online' && coordinator !== undefined) {
-      const currentVersion = await coordinator.currentSourceVersion(identity.sourceId);
-      if (session.sourceVersion !== currentVersion) {
-        return ReadingSessionGateway.loadRemoteChapter(runtimeOwner, {
-          ...session,
-          acquisitionMode: 'offline',
-          hostRequirements: [],
-          sourceVersion: currentVersion,
-          requiresContextRefresh: currentVersion !== undefined,
-        }, chapterIndex, isCurrent, forceRefresh, positionContext);
+    if (!(forceRefresh && contextStale && canRefresh)) {
+      const cacheOnly = !forceRefresh && (contextStale || session.acquisitionMode === 'offline');
+      try {
+        return await ReadingSessionGateway.requestRemoteChapter(runtimeOwner, session, selected, cacheOnly,
+          forceRefresh, positionContext, isCurrent, attemptAt, confirmPay);
+      } catch (error) {
+        if (!cacheOnly || !contextStale || !canRefresh || !(error instanceof RemoteReadingGatewayError) ||
+          error.code !== 'chapterNotDownloaded') throw error;
       }
     }
+    if (currentVersion === undefined) throw new RemoteReadingGatewayError('sourceVersionChanged', '书源上下文已失效', 'book.toc');
+    return ReadingSessionGateway.reloadChapterWithCurrentSource(runtimeOwner, session, selected, currentVersion,
+      forceRefresh, positionContext, isCurrent, onFreshSession, confirmPay);
+  }
+
+  private static async requestRemoteChapter(
+    runtimeOwner: ReadingGatewayRuntime,
+    session: RemoteReadingSession,
+    selected: RemoteReadingTocEntry,
+    cacheOnly: boolean,
+    forceRefresh: boolean,
+    positionContext: RemoteReadingPositionContext | undefined,
+    isCurrent: (() => boolean) | undefined,
+    attemptAt: number,
+    confirmPay?: ChapterPayDecision,
+  ): Promise<ReadingSessionChapter> {
+    const identity = session.identity;
+    const chapterIndex = selected.index;
+    const fail = remoteRpcError('chapter.content');
+    const valid = cacheOnly ? undefined : runtimeOwner.readingEntryPreparations?.()?.captureContentValidity(identity.sourceId, identity.bookId);
+    const contentCurrent = (): boolean => isCurrent?.() !== false && (cacheOnly || valid?.() !== false);
+    if (!cacheOnly) cacheOnly = !await admitChapterPay('text', async (): Promise<CacheChapterStatus | undefined> =>
+      (await readCachedCatalog(runtimeOwner, identity, contentCurrent)).chapters
+        .find(row => row.index === chapterIndex && row.url === selected.url), contentCurrent, !forceRefresh, confirmPay);
+    if (forceRefresh) assertRemoteReadingHostRequirements(['httpExecute']);
     assertRemoteReadingNonBlankString(selected.title, 'session chapter title');
     assertRemoteReadingNonBlankString(selected.url, 'session chapter URL');
     const variables = mergeRemoteReadingVariables(session.continuationVariables, selected.variables);
@@ -808,16 +843,8 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
     };
     if (forceRefresh) params['forceRefresh'] = true;
     appendReadingSelectionContext(params, positionContext);
-    const offline = session.acquisitionMode === 'offline' && !forceRefresh;
-    if (offline) params['cacheOnly'] = true;
-    let result: ReaderCoreResultEvent;
-    try {
-      result = await remoteRequest(runtimeOwner, 'chapter.content', params, isCurrent);
-    } catch (error) {
-      if (!offline || !(error instanceof RemoteReadingGatewayError) ||
-        error.code !== 'chapterNotDownloaded' || session.requiresContextRefresh !== true) throw error;
-      return ReadingSessionGateway.reloadChapterWithCurrentSource(runtimeOwner, session, selected, false, positionContext, isCurrent);
-    }
+    if (cacheOnly) params['cacheOnly'] = true;
+    const result = await remoteRequest(runtimeOwner, 'chapter.content', params, contentCurrent);
     assertIdentity(result.data, identity.sourceId, identity.bookId, 'chapter.content', fail);
     const bodyVersion = optionalString(result.data, 'bodyVersion', 'chapter.content', fail);
     const processingVersion = optionalString(result.data, 'processingVersion', 'chapter.content', fail);
@@ -838,14 +865,16 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
     const baseUrl = rawHttp !== null && typeof rawHttp === 'object' && !Array.isArray(rawHttp) ?
       optionalString(rawHttp as JsonObject, 'finalUrl', 'chapter.content http', fail) : undefined;
     const document = await materializeReadingDocument(result.data, identity.sourceId, baseUrl ?? selected.url, isCurrent);
+    if (isCurrent?.() === false) throw new RemoteReadingGatewayError('cancelled', '书籍请求已取消', 'chapter.content');
     const bodyVerdict = classifyChapterBody(document.content, document.images.length > 0);
     const rejected = bodyVerdict.kind === 'readable' ? undefined : bodyVerdict;
     if (rejected !== undefined && via === 'cache') {
       throw new RemoteChapterCacheRefreshError(session, chapterIndex, refreshContext, positionMigration?.status === 'preserved');
     }
+    const coordinator = runtimeOwner.bookAcquisitions?.();
     if (coordinator !== undefined && (rejected !== undefined || !cacheRefreshRequired)) {
       void coordinator.reportVerdict(session, selected.index, selected.url, document.contentVersion,
-        bodyVersion, processingVersion, rejected?.reason, attemptAt).catch((): void => {
+        bodyVersion, processingVersion, rejected?.reason, attemptAt, isCurrent).catch((): void => {
           // Best-effort acquisition verdict reporting must not fail chapter display.
         });
     }
@@ -872,23 +901,29 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
     runtimeOwner: ReadingGatewayRuntime,
     session: RemoteReadingSession,
     selected: RemoteReadingTocEntry,
+    currentVersion: string,
     force: boolean,
     position?: RemoteReadingPositionContext,
     current?: () => boolean,
+    onFreshSession?: (session: RemoteReadingSession) => void,
+    confirmPay?: ChapterPayDecision,
   ): Promise<ReadingSessionChapter> {
-    const seed: RemoteReadingBookSeed = {
-      ...session.book,
-      ...session.identity,
-      detailUrl: session.detailUrl,
-      sourceVersion: session.sourceVersion,
-      searchVariables: [],
-    };
+    const seed = remoteReadingRefreshSeed(session, currentVersion);
     const fresh = await ReadingSessionGateway.acquireRemoteSession(runtimeOwner, seed, { forceRefresh: true, isCurrent: current });
-    if (!fresh.entries.some(entry => entry.index === selected.index && entry.url === selected.url)) {
+    if (current?.() === false) throw new RemoteReadingGatewayError('cancelled', '书籍请求已取消');
+    if (fresh.acquisitionMode !== 'online' || fresh.requiresContextRefresh === true || fresh.sourceVersion !== currentVersion) {
+      throw new RemoteReadingGatewayError('cachedSessionUnavailable', '当前书源上下文尚未更新', 'book.toc');
+    }
+    const target = fresh.entries.find(entry => entry.index === selected.index && entry.url === selected.url);
+    if (target === undefined || target.navigable === false) {
       const message = force ? '目录已更新，已保留当前阅读位置，请重新打开本书' : '目录已更新，请重新打开本书以恢复阅读位置';
       throw new RemoteReadingGatewayError('sourceVersionChanged', message, 'book.toc');
     }
-    return ReadingSessionGateway.loadRemoteChapter(runtimeOwner, fresh, selected.index, current, force, position);
+    const attemptAt = runtimeOwner.bookAcquisitions?.()?.beginAttempt() ?? Date.now();
+    const chapter = await ReadingSessionGateway.requestRemoteChapter(runtimeOwner, fresh, target, false, force, position, current, attemptAt, confirmPay);
+    if (current?.() === false) throw new RemoteReadingGatewayError('cancelled', '书籍请求已取消');
+    onFreshSession?.(fresh);
+    return chapter;
   }
 
   private readonly sourceId: string;
@@ -1148,6 +1183,14 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
     return (): void => { if (source.onSessionReady === observer) source.onSessionReady = undefined; };
   }
 
+  private adoptRefreshedSession(original: RemoteReadingSession, session: RemoteReadingSession): void {
+    if (this.source.kind !== 'remote' || this.source.session !== original || session.identity.sourceId !== this.sourceId ||
+      session.identity.bookId !== this.bookId) return;
+    this.source.session = session;
+    this.configureDocumentIndexes(session.entries.filter(entry => entry.url.trim().length > 0).map(entry => entry.index));
+    this.source.onSessionReady?.(session);
+  }
+
   async ensureRemoteSession(isCurrent?: () => boolean,
     priority: BookRequestPriority = 'foreground'): Promise<RemoteReadingSession> {
     if (this.source.kind !== 'remote') throw new Error('local reader has no remote acquisition');
@@ -1231,11 +1274,7 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
     }
     if (isCurrent?.() === false) throw new Error('reading catalog request was cancelled');
     const session = await this.ensureRemoteSession(isCurrent);
-    const coordinator = this.runtimeOwner.bookAcquisitions?.();
-    const currentProjection = this.runtimeOwner.hasCurrentCatalogProjection?.(session) ??
-      coordinator?.hasCurrentCatalogProjection?.(session) === true;
-    const entries = currentProjection ? session.entries :
-      await ReadingSessionGateway.loadCachedTocProjection(this.runtimeOwner, session, isCurrent);
+    const entries = await ReadingSessionGateway.loadCachedTocProjection(this.runtimeOwner, session, isCurrent);
     return { bookId, entries: entries.map(entry => remoteReadingDirectoryRow(entry, 'unknown', true)) };
   }
 
@@ -1259,7 +1298,7 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
 
   async loadChapter(bookId: string, chapterIndex: number, isCurrent?: () => boolean,
     forceRefresh: boolean = false, positionContext?: RemoteReadingPositionContext,
-    knownDownloadState?: LocalReadingDownloadState): Promise<ReadingSessionChapter> {
+    knownDownloadState?: LocalReadingDownloadState, confirmPay?: ChapterPayDecision): Promise<ReadingSessionChapter> {
     this.assertBook(bookId);
     if (isCurrent?.() === false) throw new Error('reading chapter request was cancelled');
     if (this.pendingSourceSwitchResolver !== undefined) await this.ensureSourceSwitchAdmission(isCurrent);
@@ -1273,7 +1312,7 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
           return retained;
         }
       }
-      const loaded = await this.loadChapterFresh(bookId, chapterIndex, isCurrent, forceRefresh, context, knownDownloadState);
+      const loaded = await this.loadChapterFresh(bookId, chapterIndex, isCurrent, forceRefresh, context, knownDownloadState, confirmPay);
       if (isCurrent?.() === false) throw new Error('reading chapter request was cancelled');
       const proof = context?.directoryTargetProof;
       const chapter: ReadingSessionChapter = proof === undefined ? loaded :
@@ -1296,6 +1335,7 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
     forceRefresh: boolean = false,
     positionContext?: RemoteReadingPositionContext,
     knownDownloadState?: LocalReadingDownloadState,
+    confirmPay?: ChapterPayDecision,
   ): Promise<ReadingSessionChapter> {
     if (!forceRefresh && !this.hasPendingSourceSwitch()) {
       const retained = this.retainedEntrySnapshot;
@@ -1316,25 +1356,30 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
       const coordinator = this.runtimeOwner.bookAcquisitions?.();
       if (!forceRefresh && !this.preparedChapterConsumed && prepared !== undefined && prepared.chapter.sourceCorrectionRequired !== true &&
         this.preparedPositionMatches(prepared, positionContext) &&
-        preparedRemoteChapterMatches(prepared, session, chapterIndex, coordinator?.readingProjectionRevision() ?? 0)) {
+        preparedRemoteChapterMatches(prepared, session, chapterIndex, coordinator?.readingProjectionRevision(this.sourceId, this.bookId) ?? 0)) {
         const version = coordinator === undefined ? session.sourceVersion : await coordinator.currentSourceVersion(this.sourceId);
         if (isCurrent?.() === false) throw new Error('reading chapter request was cancelled');
         if (version === session.sourceVersion && this.preparedPositionMatches(prepared, positionContext) &&
-          preparedRemoteChapterMatches(prepared, session, chapterIndex, coordinator?.readingProjectionRevision() ?? 0)) {
+          preparedRemoteChapterMatches(prepared, session, chapterIndex, coordinator?.readingProjectionRevision(this.sourceId, this.bookId) ?? 0)) {
           this.preparedChapterConsumed = true;
           return prepared.chapter;
         }
       }
+      const acceptRefresh = (fresh: RemoteReadingSession): void => {
+        if (isCurrent?.() !== false) this.adoptRefreshedSession(session, fresh);
+      };
       let chapter: ReadingSessionChapter;
       if (forceRefresh) {
         let refreshed: ReadingSessionChapter | undefined;
         await this.runProgressCommitSerial(async (): Promise<void> => {
-          refreshed = await ReadingSessionGateway.loadRemoteChapter(this.runtimeOwner, session, chapterIndex, isCurrent, true, positionContext);
+          refreshed = await ReadingSessionGateway.loadRemoteChapter(this.runtimeOwner, session, chapterIndex, isCurrent, true,
+            positionContext, acceptRefresh, confirmPay);
         });
         if (refreshed === undefined) throw new Error('reading refresh returned no chapter');
         chapter = refreshed;
       } else {
-        chapter = await ReadingSessionGateway.loadRemoteChapter(this.runtimeOwner, session, chapterIndex, isCurrent, false, positionContext);
+        chapter = await ReadingSessionGateway.loadRemoteChapter(this.runtimeOwner, session, chapterIndex, isCurrent, false,
+          positionContext, acceptRefresh, confirmPay);
         if (chapter.sourceCorrectionRequired === true && !this.hasPendingSourceSwitch()) {
           const corrected = await this.loadEntrySnapshot(chapterIndex, isCurrent ?? ((): boolean => true), positionContext);
           if (corrected !== undefined) chapter = corrected.chapter;
@@ -1388,8 +1433,8 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
     }
     if (image.state !== 'pending') return image;
     const resources = this.runtimeOwner.imageResources;
-    if (resources === undefined) throw new Error('READING_IMAGE_RESOURCES_UNAVAILABLE');
     try {
+      if (resources === undefined) throw new Error('READING_IMAGE_RESOURCES_UNAVAILABLE');
       const payload = await resources.loadReadingImage(
         this.sourceId,
         this.bookId,
@@ -1423,7 +1468,7 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
     } catch (error) {
       if (isCurrent !== undefined && !isCurrent()) throw error;
       console.error(`reading image resolve failed: ${diagnosticCodeOf(errorMessageOf(error))}`);
-      return this.failedReadingImage(image);
+      return failedReaderReadingImage(image);
     }
   }
 
@@ -1550,7 +1595,7 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
 
   persistPresentedProgress(bookId: string, chapterTitle: string | undefined,
     anchor: LocalReadingAnchor, layout: LocalReadingLayout,
-    isAdmitted?: () => boolean): Promise<LocalReadingProgress> {
+    isAdmitted?: () => boolean, transferOnHandoff: boolean = true): Promise<LocalReadingProgress> {
     this.assertBook(bookId);
     if (this.sourceSwitchTransactionId !== undefined || this.pendingSourceSwitchResolver !== undefined) {
       if (anchor.retainedProgressReceipt !== undefined) {
@@ -1558,7 +1603,8 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
       }
       throw new Error('READING_PRESENTED_PROGRESS_TRANSACTION_PENDING');
     }
-    return this.progressOwner.persistPresented(chapterTitle, anchor, layout, undefined, isAdmitted);
+    return this.progressOwner.persistPresented(chapterTitle, anchor, layout, undefined, isAdmitted,
+      undefined, transferOnHandoff);
   }
 
   handoffPresentedProgress(bookId: string, chapterTitle: string | undefined,
@@ -1580,7 +1626,7 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
   }
 
   async persistCanonicalProgress(bookId: string, title: string | undefined, anchor: LocalReadingAnchor,
-    layout: LocalReadingLayout, isAdmitted: () => boolean): Promise<ReadingSessionCommittedProgress> {
+    layout: LocalReadingLayout, isAdmitted: () => boolean, transferOnHandoff: boolean = true): Promise<ReadingSessionCommittedProgress> {
     this.assertBook(bookId);
     if (this.pendingSourceSwitchResolver !== undefined) await this.ensureSourceSwitchAdmission(isAdmitted);
     const expectedTransaction = this.sourceSwitchTransactionId;
@@ -1606,13 +1652,15 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
     }
     if (!isAdmitted()) throw new Error('READING_PRESENTED_PROGRESS_SUPERSEDED');
     const transactionId = this.sourceSwitchTransactionId;
-    if (transactionId === undefined) return this.persistPresentedProgress(bookId, title, anchor, layout, isAdmitted);
+    if (transactionId === undefined) {
+      return this.persistPresentedProgress(bookId, title, anchor, layout, isAdmitted, transferOnHandoff);
+    }
     if (this.runtimeOwner.supportsCoreCapability?.('reading.progress.sourceFinalizeReceipt.v1') !== true ||
       this.runtimeOwner.supportsCoreCapability?.('reading.progress.compareAndSet.v1') !== true) {
       throw new Error('READING_SOURCE_CANONICAL_RECEIPT_REQUIRED');
     }
     return this.progressOwner.persistPresented(title, anchor, layout,
-      this.sourceCanonicalProgressAccess(transactionId), isAdmitted);
+      this.sourceCanonicalProgressAccess(transactionId), isAdmitted, undefined, transferOnHandoff);
   }
 
   private sourceCanonicalProgressAccess(transactionId: string): ReadingSessionProgressAccess {
@@ -1635,21 +1683,6 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
     }
   }
 
-  private failedReadingImage(image: ReadingSessionImage): ReadingSessionImage {
-    return {
-      source: image.source,
-      baseUrl: image.baseUrl,
-      startScalar: image.startScalar,
-      endScalar: image.endScalar,
-      state: 'failed',
-      pixelMap: undefined,
-      fileUri: '',
-      intrinsicWidth: image.intrinsicWidth,
-      intrinsicHeight: image.intrinsicHeight,
-      imageWidthBasisPoints: image.imageWidthBasisPoints,
-      revision: 'body-image-failed-v1',
-    };
-  }
 }
 
 function sourceCanonicalProgressAccess(runtime: ReadingGatewayRuntime, sourceId: string, bookId: string,

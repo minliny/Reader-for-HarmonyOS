@@ -46,6 +46,7 @@ const SWITCHES: SettingsSwitch[] = [
 
 @Component
 export struct ReaderControlSettingsContent {
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
   @Prop moreSheetMode: boolean = false;
   @Prop availableHeight: number = 190;

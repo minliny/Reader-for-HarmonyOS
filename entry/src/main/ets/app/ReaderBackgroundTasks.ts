@@ -1,14 +1,18 @@
-import type { ReaderCoreRuntime } from '@reader/core-harmony';
+import type { JsonObject, ReaderCoreResultEvent, ReaderCoreRuntime } from '@reader/core-harmony';
+import type { BookRequestOptions } from '../common/BookRequestTypes';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import type { ReaderBackgroundTaskScheduler, ReaderRuntimeOwnerPort } from '../common/ReaderRuntimeOwnerPort';
 import { readerHostFilesDirectory } from '../common/diagnostics/ReaderPublicFixtureScope';
 import { errorMessageOf } from '../common/ErrorMessage';
 import type { ReadingGatewayRuntime } from '../features/reading/application/ReadingGatewayRuntime';
-import { ReadingRecordGateway } from '../features/reading/application/ReadingRecordGateway';
+import { ReadingRecordGateway, type ReadingRecordSuccessorPort } from '../features/reading/application/ReadingRecordGateway';
+import { recoverReadingImageClears } from '../features/reading/application/ReadingImageClearAnchor';
+import { drainLegacyReadingOperations } from '../features/reading/application/ReadingLegacyOperationDrain';
 import { ReadingLegacyProgressRecovery, readingLegacyProgressStorage } from
   '../features/reading/application/ReadingLegacyProgressDrain';
 import type { ReadingSessionProgressReceipt } from '../features/reading/application/ReadingSessionProgressOwner';
-import { ReaderBundledBookSourceInstaller } from './ReaderBundledBookSourceInstaller';
+import { supplyBundledSources } from './IncrementalBundledSourceSupply';
+import { BundledSourceLedger } from './BundledBookSourceSupply';
 import type { ReaderHostRegistry } from './ReaderHostRegistry';
 import type { ReaderPublicFixtureBridge } from './ReaderPublicFixtureBridge';
 import type { ReaderRuntimeDownloadsBridge } from './ReaderRuntimeDownloadsBridge';
@@ -20,12 +24,15 @@ export interface ReaderBackgroundTaskPorts {
   readonly scheduler: ReaderBackgroundTaskScheduler;
   readonly runtime: ReadingGatewayRuntime & ReaderRuntimeOwnerPort;
   readonly host: ReaderHostRegistry;
-  readonly publisher: ReaderRuntimeOwnerPort;
+  readonly requestBundledSource: (params: JsonObject, options?: BookRequestOptions) => Promise<ReaderCoreResultEvent>;
+  readonly onBundledSourcesChanged: (sourceIds: string[]) => void;
   readonly fixtures: ReaderPublicFixtureBridge;
   readonly downloads: ReaderRuntimeDownloadsBridge;
   readonly activation: { isCurrent(generation?: number): boolean; generation(): number };
   readonly ready: () => boolean;
   readonly current: () => boolean;
+  readonly readingRecordCurrent?: () => boolean;
+  readonly readingRecordSuccessor?: ReadingRecordSuccessorPort;
   readonly trackLibraryTask: (task: Promise<void>) => Promise<void>;
   readonly bundledSourceSha256: string;
 }
@@ -40,7 +47,12 @@ export class ReaderBackgroundTasks {
   constructor(ports: ReaderBackgroundTaskPorts) { this.ports = ports; }
 
   getReadingRecordGateway(): ReadingRecordGateway {
-    return this.readingRecordGateway ??= new ReadingRecordGateway(this.ports.runtime);
+    return this.readingRecordGateway ??= new ReadingRecordGateway(this.ports.runtime, this.ports.readingRecordCurrent,
+      (): (() => boolean) => {
+        const activation = this.ports.activation;
+        const generation = activation.generation();
+        return (): boolean => activation.isCurrent(generation);
+      }, this.ports.readingRecordSuccessor);
   }
 
   drainLegacyReadingProgress(sourceId?: string, bookId?: string): Promise<ReadingSessionProgressReceipt | undefined> {
@@ -65,16 +77,42 @@ export class ReaderBackgroundTasks {
     this.state = 'running';
     this.recoverReadingRecord();
     void this.drainLegacyReadingProgress();
-    ports.host.localBooks.setCoreStageReconciler((): Promise<void> => ports.ready() && this.state === 'running'
-      ? recoverPendingLocalImportFinalizes(ports.host, runtime, ports.ready) : Promise.resolve());
-    if (ports.fixtures.allowsBundledSources()) {
-      this.schedule((): Promise<void> => new ReaderBundledBookSourceInstaller(ports.host, {
-        request: (method, params, options) => ports.publisher.request(method, params, options),
-        supportsCapability: (capability) => ports.publisher.supportsCoreCapability(capability),
-        ready: ports.ready, retired: (): boolean => this.state !== 'running' || !ports.ready(),
-      }, ports.bundledSourceSha256).start(runtime), 'Bundled source supply interrupted');
+    const current = (): boolean => this.state === 'running' && ports.current() && ports.ready();
+    const activation = ports.activation.generation();
+    this.schedule((): Promise<void> => ports.trackLibraryTask(
+      drainLegacyReadingOperations(ports.runtime, (): boolean => current() && ports.activation.isCurrent(activation))),
+    'Legacy reading operation recovery deferred');
+    const imageResources = ports.runtime.imageResources;
+    if (imageResources !== undefined) {
+      this.schedule((): Promise<void> => ports.trackLibraryTask(
+        recoverReadingImageClears(ports.runtime, imageResources,
+          (): boolean => current() && ports.activation.isCurrent(activation))),
+        'Reading image clear recovery deferred');
     }
-    this.schedule((): Promise<void> => recoverPendingLocalImportFinalizes(ports.host, runtime, ports.ready),
+    ports.host.localBooks.setCoreStageReconciler((): Promise<void> => current()
+      ? recoverPendingLocalImportFinalizes(ports.host, runtime, current) : Promise.resolve());
+    if (ports.fixtures.allowsBundledSources()) {
+      this.schedule(async (): Promise<void> => {
+        if (!ports.runtime.supportsCoreCapability('source.supply.v1')) throw new Error('Core missing required source.supply.v1 capability');
+        const summary = await supplyBundledSources({
+          digest: ports.bundledSourceSha256,
+          read: (file): Promise<string> => ports.host.readBundledRawFileText(file),
+          request: (params, onUpdate): Promise<ReaderCoreResultEvent> =>
+            ports.requestBundledSource(params, { timeoutMs: 30000, onUpdate, shouldCancel: (): boolean => !current() }),
+          legacyIds: async (): Promise<string[]> => (await BundledSourceLedger.load(ports.host.getContext())).persistedSourceIds(),
+          current,
+          onSourcesChanged: (sourceIds): void => { if (current()) ports.onBundledSourcesChanged(sourceIds); },
+          failure: (sourceId, error): void => {
+            hilog.error(LOG_DOMAIN, 'Reader', 'Incremental bundled source failed: %{private}s %{private}s', sourceId, errorMessageOf(error));
+          },
+        });
+        hilog.info(LOG_DOMAIN, 'Reader',
+          'Bundled source collection completed: records=%{public}d unique=%{public}d processed=%{public}d imported=%{public}d failed=%{public}d interrupted=%{private}s',
+          summary.collectionRecords, summary.uniqueSourceIds, summary.processed,
+          summary.installedOrUpgraded, summary.failed, String(summary.interrupted));
+      }, 'Bundled source supply interrupted');
+    }
+    this.schedule((): Promise<void> => recoverPendingLocalImportFinalizes(ports.host, runtime, current),
       'Import finalize cleanup deferred');
     if (!ports.fixtures.hasPublicFixture()) {
       this.schedule(async (): Promise<void> => {
@@ -89,9 +127,13 @@ export class ReaderBackgroundTasks {
     if (this.state === 'running' && this.ports.ready()) this.recoverReadingRecord();
   }
 
-  stop(): void {
+  flushReadingRecord(): Promise<void> {
+    return this.readingRecordGateway?.recover() ?? Promise.resolve();
+  }
+
+  stop(): Promise<void> {
     this.state = 'stopped';
-    this.readingRecordGateway?.stopBackground();
+    return this.readingRecordGateway?.stopBackground() ?? Promise.resolve();
   }
 
   private recoverReadingRecord(): void {

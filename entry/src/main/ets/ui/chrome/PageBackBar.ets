@@ -13,7 +13,7 @@ import {
   readerClassicFloatingSurface,
   readerFrostedBarMaterial,
   readerFrostedSurfaceElevation,
-  readerHeaderVeilBorder,
+  readerSurfaceLayerSpec,
   readerSurfaceElevation,
 } from '../surfaces/ReaderSurfaceSpecs';
 import { ReaderRaisedShape, resolveReaderRaisedShape } from '../layout/ReaderRaisedShape';
@@ -295,8 +295,8 @@ export struct PageBackBar {
       .border(this.nativeChrome() ? { width: 0, color: Color.Transparent } :
         { width: !this.framed() ? 0 :
           this.variant === 'mangaDirectory' ? visual.borderWidth : 1,
-          color: this.veil() ?
-            readerHeaderVeilBorder(this.appThemeScheme) : readerAppColor('TOK_LINE', this.appThemeScheme) })
+          color: readerSurfaceLayerSpec('chromeBar', this.appThemeScheme,
+            this.surfaceMaterial()?.frosted === true ? 'frosted' : 'solid').outline })
       .borderRadius(this.panelRadius())
       .clip(this.panelRadius() > 0 || (this.variant === 'download' && this.effectiveElevation() === 'fixed' && !this.veil() && this.surface === 'solid'));
     }

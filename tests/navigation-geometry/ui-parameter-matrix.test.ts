@@ -24,20 +24,22 @@ import {
   type ReaderTransientToastState,
 }
   from '../../entry/src/main/ets/ui/feedback/ReaderTransientFeedback.ts';
-import { readerAvailableWindowHeight, readerDynamicSurfaceWidth, readerReadableFontScale, readerScaledBarHeight,
+import { readerAvailableWindowHeight, readerDynamicSurfaceWidth, readerExpandedVerticalTouchBounds, readerReadableFontScale, readerScaledBarHeight,
   readerScaledControlHeight, readerSurfaceMaxHeight } from '../../entry/src/main/ets/ui/foundation/ReaderSurfaceResolvers.ts';
 import { ReaderInsetsVp, ReaderRectVp, ReaderWindowMetricsSnapshot,
-  readerStableContentSafeTop, readerStableInteractiveSafeTop }
+  readerStableContentSafeTop, readerStableInteractiveSafeBottom, readerStableInteractiveSafeTop }
   from '../../entry/src/main/ets/ui/foundation/ReaderWindowMetrics.ts';
 import { readerAppColor } from '../../entry/src/main/ets/ui/foundation/ReaderThemeRegistry.ts';
 import { readerIsExpandedWidth, readerWidthClass } from '../../entry/src/main/ets/ui/foundation/ReaderWidthClass.ts';
 import { readerFrameStyle, type ReaderFooterMode } from '../../entry/src/main/ets/ui/layout/ReaderFrameStyle.ts';
-import { applyReaderPageChromeFooter, isReaderSolidFooterMode } from '../../entry/src/main/ets/ui/layout/ReaderPageGeometry.ts';
+import { applyReaderPageChromeFooter, isReaderSolidFooterMode, readerActionTrayViewportHeight,
+  readerTrayBorder, readerTrayScrollLimit, readerTrayMeasuredHeight } from '../../entry/src/main/ets/ui/layout/ReaderPageGeometry.ts';
 import { readerExpandedLayout } from '../../entry/src/main/ets/ui/layout/ReaderLayoutCapability.ts';
 import { ReaderPageGeometry, ReaderPageGeometryInput, resolveReaderPageGeometry } from '../../entry/src/main/ets/ui/layout/ReaderPageGeometry.ts';
 import { readerFloatingBarBottomInset, readerFloatingTabOccupiedHeight } from
   '../../entry/src/main/ets/ui/layout/ReaderFloatingBarMetrics.ts';
-import { readerStandardPageContentEndInset } from '../../entry/src/main/ets/ui/layout/ReaderPageShell.ts';
+import { readerStandardPageContentEndInset, readerStandardPageResolvedContentEndInset }
+  from '../../entry/src/main/ets/ui/layout/ReaderPageShell.ts';
 import { captureDownloadScroll, downloadScrollLayoutKey, downloadScrollRestoreDelta }
   from '../../entry/src/main/ets/features/downloads/presentation/SharedDownloadUiContract.ts';
 import { readerScrollBottomPadding, readerScrollDistanceFromTop, readerScrollEndOffset, readerScrollHeaderScrolled,
@@ -558,6 +560,128 @@ test('three-state ReaderFooterMode enforces single-source solid vs floating/floa
       assert.equal(frame.footer.clip, false);
       assert.equal(frame.footer.topBorderColor, '');
     }
+  }
+});
+
+test('every standard-page variant keeps max(authored bottom, measured footer reserve) unless the footer is solid', () => {
+  const metrics = windowMetrics(390, 844, 32, 28);
+  const variants = ['management', 'settings', 'tools', 'sync', 'sourceManagement', 'settingsHome', 'settingsGeneral'] as const;
+  const modes = ['floating', 'floatingActionBar', 'solid'] as const;
+  for (const variant of variants) {
+    for (const mode of modes) {
+      for (const footerHeight of [0, 56, 120]) {
+        const reserved = mode === 'solid' ? 0 :
+          footerHeight + (mode === 'floatingActionBar' ? readerStableInteractiveSafeBottom(metrics) : 0);
+        const actual = readerStandardPageResolvedContentEndInset(variant, metrics, mode, footerHeight, reserved);
+        if (mode === 'solid') {
+          assert.equal(actual, 0, `${variant}/${mode} must use nativeEndInset`);
+        } else {
+          assert.equal(actual, Math.max(readerStandardPageContentEndInset(variant, metrics, footerHeight), reserved),
+            `${variant}/${mode}/${footerHeight} must preserve both budgets`);
+          assert.ok(actual >= readerStandardPageContentEndInset(variant, metrics, footerHeight));
+          assert.ok(actual >= reserved);
+        }
+      }
+    }
+    assert.equal(readerStandardPageResolvedContentEndInset(variant, metrics, 'floating', 56, 200, 48), 48,
+      `${variant} must honor an explicit contentEndInset`);
+  }
+});
+
+test('action tray bounds wrap independently of the last measurement, even in landscape with a lifted keyboard', () => {
+  for (const scale of [1, 1.6, 1.8, 2]) {
+    const input = new ReaderPageGeometryInput();
+    input.viewportWidth = 320;
+    input.viewportHeight = 360;
+    input.headerHeight = readerScaledControlHeight(52, 24, scale);
+    input.contentGap = 8;
+    input.footerSafeBottom = 24;
+    for (const keyboard of [0, 100, 240, 360]) {
+      input.footerKeyboardLift = keyboard;
+      const bottom = Math.max(24, keyboard);
+      const available = Math.max(0, 360 - input.headerHeight - 8 - bottom);
+      applyReaderPageChromeFooter(input, 'floatingActionBar', 0);
+      const budget = resolveReaderPageGeometry(input).footer.actionViewportHeight;
+      assert.ok(budget <= available);
+      if (available >= 90) assert.ok(readerTrayScrollLimit(budget) >= 44 && available - budget >= 44);
+      applyReaderPageChromeFooter(input, 'floatingActionBar', 4 * readerScaledControlHeight(44, 20, scale));
+      const wrapped = resolveReaderPageGeometry(input);
+      assert.equal(wrapped.footer.actionViewportHeight, budget);
+      assert.equal(wrapped.footer.bottom, bottom);
+      applyReaderPageChromeFooter(input, 'floating', 56);
+      assert.equal(resolveReaderPageGeometry(input).footer.actionViewportHeight, 0);
+    }
+  }
+});
+
+test('the tray measurement limit tracks same-width resizes and late header receipts independently of its own height', () => {
+  const input = new ReaderPageGeometryInput(windowMetrics(320, 640));
+  input.viewportWidth = 320;
+  input.footerSafeBottom = 24;
+  input.headerTop = 8;
+  input.contentGap = 8;
+  for (const [height, header, expected] of [[360, 44, 138], [640, 44, 278], [640, 68, 266], [108, 68, 0], [360, 44, 138]]) {
+    input.viewportHeight = height;
+    input.headerHeight = header;
+    const limit = readerActionTrayViewportHeight(input);
+    assert.equal(limit, expected);
+    for (const measured of [0, 60, 420]) {
+      applyReaderPageChromeFooter(input, 'floatingActionBar', measured);
+      assert.equal(readerActionTrayViewportHeight(input), limit);
+      assert.equal(resolveReaderPageGeometry(input).footer.actionViewportHeight, limit);
+    }
+  }
+});
+
+test('the tray measurement adds both native borders exactly once and excludes the system inset', () => {
+  const input = new ReaderPageGeometryInput(windowMetrics(320, 640));
+  input.footerSafeBottom = 24;
+  const limit = readerActionTrayViewportHeight(input);
+  assert.equal(readerTrayBorder(limit), 1);
+  assert.equal(readerTrayScrollLimit(limit), limit - 2);
+  applyReaderPageChromeFooter(input, 'floatingActionBar', readerTrayMeasuredHeight(limit, 60));
+  const geo = resolveReaderPageGeometry(input);
+  assert.equal(geo.footer.height, 62);
+  assert.equal(geo.footer.top, 640 - 86);
+  assert.equal(geo.content.endInset, 86);
+  for (const budget of [0, 1, 2, 3, 38, 46, 138]) {
+    const inner = readerTrayScrollLimit(budget);
+    assert.ok(inner >= 0);
+    assert.equal(inner + 2 * readerTrayBorder(budget), budget);
+    assert.equal(readerTrayMeasuredHeight(budget, 500), budget);
+    assert.equal(readerTrayMeasuredHeight(budget, inner), budget);
+  }
+});
+
+test('action tray clips a previously measured padded surface as keyboard clearance shrinks to zero', () => {
+  const input = new ReaderPageGeometryInput(windowMetrics(320, 360));
+  input.headerTop = 8;
+  input.headerHeight = 44;
+  input.contentGap = 8;
+  input.footerSafeBottom = 24;
+  for (const [lift, budget] of [[0, 138], [240, 46], [262, 38], [300, 0], [310, 0], [0, 138]]) {
+    input.footerKeyboardLift = lift;
+    const padded = 1 + 10 + 44 + (lift > 0 ? 10 : 6) + 1;
+    const expected = Math.min(padded, budget);
+    for (const measurement of [padded, expected]) {
+      applyReaderPageChromeFooter(input, 'floatingActionBar', measurement, 4);
+      const geometry = resolveReaderPageGeometry(input);
+      assert.equal(geometry.footer.actionViewportHeight, budget);
+      assert.equal(geometry.footer.height, expected);
+      assert.equal(geometry.footer.top, 360 - Math.max(lift, 24) - expected);
+      assert.equal(geometry.content.endInset, Math.max(lift, 24) + expected + 4);
+      assert.equal(geometry.content.nativeEndInset, 0);
+    }
+  }
+});
+
+test('continue-reading visual height and centered hit bounds fit a paid carrier across font scales', () => {
+  for (const scale of [1, 1.3, 1.6, 2]) {
+    const paint = readerScaledControlHeight(36, 16, scale);
+    const target = readerExpandedVerticalTouchBounds(paint);
+    assert.equal(target.height, Math.max(44, paint));
+    assert.equal(target.y + (target.height - paint) / 2, 0);
+    if (scale === 1) assert.equal(target.y, -4);
   }
 });
 

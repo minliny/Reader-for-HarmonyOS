@@ -1,10 +1,7 @@
-import {
-  closeMutationFenceRegistry, createReadingMutationFenceRegistry, captureFence, waitForContentIdle,
-  beginRequest as beginFenceRequest, finishRequest as finishFenceRequest, stateForScope,
-  type PreparationMutationScope, type ReadingMutationFenceRegistry,
-} from './ReadingMutationFences';
+import { affectsSnapshot, mutationScopes, type PreparationMutationScope } from './ReadingPreparationEffects';
 import type { JsonObject, ReaderCoreResultEvent, RequestOptions } from '@reader/core-harmony';
 import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
+import { BookRequestNotDispatchedError } from '../../../common/BookRequestTypes';
 import type { LocalReadingProgressState, LocalReadingToc } from '../../../common/reading/LocalReadingFlowTypes';
 import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
 import { qualifyOrExtendReadingEntryWindow, readReadingEntrySnapshot, readingEntryToc, type ReadingEntryNavigation } from './ReadingEntrySnapshot';
@@ -52,6 +49,12 @@ interface ReadingPreparedSessionHint {
 const cachedEntrySessionHint: ReadingPreparedSessionHint = {
   remoteSession: (): undefined => undefined,
 };
+
+interface PreparationChange {
+  entry: number;
+  content: number;
+  images: number;
+}
 
 interface PersistentShelfPreparation {
   revision: string;
@@ -121,7 +124,8 @@ export class ReadingEntryPreparation {
   /** The actual viewport's identities also prioritize durable work when RAM retention is disabled. */
   private visibleSeeds: ReadingEntrySeed[] = [];
   private visibleSeedsRevision: number = 0;
-  private readonly fences: ReadingMutationFenceRegistry;
+  private readonly changes = new Map<string, PreparationChange>();
+  private changeRevision: number = 0;
   private pauseRevision: number = 0;
   private paused: boolean = false;
   private active: number = 0;
@@ -134,7 +138,6 @@ export class ReadingEntryPreparation {
   private persistedTargetsRevision: string = "";
   private readonly persistedTargets: Map<string, PreparedShelfTargets> = new Map();
   private persistedSeeds: ReadingEntrySeed[] | undefined;
-  private activeIdleWaiters: Array<() => void> = [];
   private deepReadingPrefetchObservers?: Set<() => void>;
   private preparationWakeTimer: number = -1;
   private preparationForeground: boolean = false;
@@ -151,11 +154,7 @@ export class ReadingEntryPreparation {
     this.runtime = runtime;
     this.optionalMemoryEnabled = optionalMemoryEnabled;
     this.lifecycle = lifecycle;
-    this.fences = createReadingMutationFenceRegistry(
-      (scope: PreparationMutationScope, content: boolean, method: string): void =>
-        this.invalidateScope(scope, content, method),
-      (): void => this.drain(),
-    );
+
   }
 
   /** Persistent Core derivatives, independent of the six visible hot entries.
@@ -228,12 +227,8 @@ export class ReadingEntryPreparation {
         const targetKey = this.key(seed.sourceId, seed.bookId);
         const offsetBit = 1 << (neighborOffset + 3);
         if (((this.persistedTargets.get(targetKey)?.offsets ?? 0) & offsetBit) !== 0) continue;
-        while (current() && this.active > 0) {
-          await this.waitForActiveIdle();
-        }
         if (!current()) return;
         const valid = this.captureValidity(seed.sourceId, seed.bookId);
-        if (!valid()) { complete = false; continue; }
         const requestCurrent = (): boolean => current() && valid();
         let styleWorkDispatched = false;
         try {
@@ -314,7 +309,6 @@ export class ReadingEntryPreparation {
       // The next viewport must not be swallowed by an old sweep completing
       // the same shelf revision while its whole-shelf query is still running.
       this.visibleSeedsRevision += 1;
-      this.notifyActiveIdleWaiters();
       if (this.persistedActive !== undefined && this.persistedPending === undefined)
         this.persistedPending = this.persistedActive;
     }
@@ -337,7 +331,6 @@ export class ReadingEntryPreparation {
     if (this.closed || this.paused === paused) return;
     this.paused = paused;
     this.pauseRevision += 1;
-    this.notifyActiveIdleWaiters();
     if (!paused) this.drain();
   }
 
@@ -346,14 +339,13 @@ export class ReadingEntryPreparation {
     // taken page keeps its independent content/position validity and resources.
     this.pauseRevision += 1;
     this.visible.clear();
-    this.notifyActiveIdleWaiters();
   }
 
-  setForeground(foreground: boolean, catalogAllowed: boolean): void {
+  setForeground(foreground: boolean, catalogAllowed?: boolean): void {
     if (this.closed || this.lifecycle.retired?.() === true) return;
     const changed = this.preparationForeground !== foreground;
     this.preparationForeground = foreground;
-    this.preparationCatalogAllowed = catalogAllowed;
+    if (catalogAllowed !== undefined) this.preparationCatalogAllowed = catalogAllowed;
     if (changed) {
       this.preparationNetworkEpoch += 1;
       this.publishPreparationNetwork(false, false);
@@ -376,15 +368,17 @@ export class ReadingEntryPreparation {
   noteReadingPreparationIntent(sourceId: string, bookId: string): void {
     if (sourceId === 'local' || this.runtime.supportsCoreCapability?.('reading.preparation.v1') !== true) return;
     const epoch = this.preparationIntentEpoch;
+    const current = (): boolean => !this.closed && this.lifecycle.retired?.() !== true && epoch === this.preparationIntentEpoch;
     setTimeout((): void => {
-      if (this.closed || this.lifecycle.retired?.() === true || epoch !== this.preparationIntentEpoch) return;
-      void this.runtime.request('reading.preparation', {
-        action: 'begin',
-        sourceId,
-        bookId,
-        reason: 'read',
-      }).then((): void => this.wakeReadingPreparations())
+      if (!current()) return;
+      const params: JsonObject = { action: 'begin', sourceId, bookId, reason: 'read' };
+      const options: RequestOptions = { shouldCancel: (): boolean => !current() };
+      const request = this.runtime.requestBook === undefined
+        ? this.runtime.request('reading.preparation', params, options)
+        : this.runtime.requestBook('reading.preparation', params, options, 'background');
+      void request.then((): void => { if (current()) this.wakeReadingPreparations(); })
         .catch((error: Error): void => {
+          if (!current() || error instanceof BookRequestNotDispatchedError) return;
           hilog.warn(LOG_DOMAIN, 'Reader', 'Reading preparation intent: %{private}s', errorMessageOf(error));
         });
     }, 0);
@@ -430,22 +424,56 @@ export class ReadingEntryPreparation {
     return snapshot;
   }
 
-  /** A shared content/position fence, independent of viewport/cache ownership. */
   captureValidity(sourceId: string, bookId: string): () => boolean {
-    return captureFence(this.fences, sourceId, bookId, 'entry');
+    return this.captureChange(sourceId, bookId, 'entry', true);
   }
 
-  /** Pending displayed-position writes must survive their own ordinary save. */
   captureContentValidity(sourceId: string, bookId: string, allowTeardownDrain: boolean = false): () => boolean {
-    const valid = captureFence(this.fences, sourceId, bookId, 'content');
-    return (): boolean => !this.closed && (allowTeardownDrain || this.lifecycle.retired?.() !== true) && valid();
+    return this.captureChange(sourceId, bookId, 'content', allowTeardownDrain);
   }
 
-  /** Immutable manga pixels survive catalog metadata acquisition. Destructive
-   * content mutations still revoke their original epoch, including failures. */
   captureMangaImageContentValidity(sourceId: string, bookId: string): () => boolean {
-    const valid = captureFence(this.fences, sourceId, bookId, 'mangaImages');
-    return (): boolean => !this.closed && this.lifecycle.retired?.() !== true && valid();
+    return this.captureChange(sourceId, bookId, 'images', false);
+  }
+
+  readingProjectionRevision(sourceId: string, bookId: string): number {
+    return this.changeFor(sourceId, bookId, 'images');
+  }
+
+  private changeFor(sourceId: string, bookId: string, kind: keyof PreparationChange): number {
+    return Math.max(this.changes.get('')?.[kind] ?? 0, this.changes.get(this.key(sourceId, ''))?.[kind] ?? 0,
+      this.changes.get(this.key(sourceId, bookId))?.[kind] ?? 0);
+  }
+
+  private captureChange(sourceId: string, bookId: string, kind: keyof PreparationChange, allowRetired: boolean): () => boolean {
+    const revision = this.changeFor(sourceId, bookId, kind);
+    return (): boolean => !this.closed && (allowRetired || this.lifecycle.retired?.() !== true) &&
+      this.changeFor(sourceId, bookId, kind) === revision;
+  }
+
+  /** Apply dependency changes from a successful Core result. In-flight work
+   * continues under Core's transaction and version checks. */
+  observeCoreChange(method: string, params: JsonObject, data: JsonObject): boolean {
+    const catalog = method === 'book.toc' && data['catalogInstalled'] !== false;
+    const rollback = method === 'source.switch.rollback' && data['changed'] === true;
+    if (!catalog && !rollback && !affectsSnapshot(method, params)) return false;
+    const content = method !== 'reading.progress.update';
+    const images = content && !catalog && method !== 'bookshelf.add';
+    const membership = content || params['transactionId'] !== undefined;
+    for (const scope of mutationScopes(method, rollback ? data : params)) {
+      const key = scope.kind === 'global' ? '' : this.key(scope.sourceId, scope.kind === 'book' ? scope.bookId : '');
+      this.invalidateScope(scope, membership);
+      if (scope.kind === 'global' && images) this.changes.clear();
+      this.recordChange(key, content, images);
+    }
+    this.drain();
+    return true;
+  }
+
+  private recordChange(key: string, content: boolean, images: boolean): void {
+    const old: PreparationChange = this.changes.get(key) ?? { entry: 0, content: 0, images: 0 };
+    const revision = ++this.changeRevision;
+    this.changes.set(key, { entry: revision, content: content ? revision : old.content, images: images ? revision : old.images });
   }
 
   /** A global cleanup receipt expires only matching cached preparation; it
@@ -461,23 +489,10 @@ export class ReadingEntryPreparation {
     if (chapters.length > 0) this.persistedCompletedRevision = '';
   }
 
-  /** Await an in-flight mutation before retrying a foreground chapter read. */
-  waitForContentIdle(sourceId: string, bookId: string): Promise<void> {
-    return waitForContentIdle(this.fences, sourceId, bookId);
-  }
-
-  /** Both sides of a mutation fence uncertain failures as well as successful writes. */
-  beginRequest(method: string, params: JsonObject = {}): boolean {
-    return beginFenceRequest(this.fences, method, params);
-  }
-
-  finishRequest(method: string, params: JsonObject = {}): void {
-    finishFenceRequest(this.fences, method, params);
-  }
-
   close(): void {
     this.closed = true;
     this.preparationForeground = false;
+    this.preparationCatalogAllowed = false;
     this.preparationNetworkEpoch += 1;
     this.preparationNetworkAllowed = false;
     this.preparationNetworkDeepAllowed = false;
@@ -487,12 +502,11 @@ export class ReadingEntryPreparation {
     if (this.preparationWakeTimer >= 0) clearTimeout(this.preparationWakeTimer);
     this.preparationWakeTimer = -1;
     this.persistedPending = undefined;
-    closeMutationFenceRegistry(this.fences);
+    this.changes.clear();
     this.visible.clear();
     this.visibleSeeds = [];
     this.persistedSeeds = undefined;
     this.persistedTargets.clear();
-    this.notifyActiveIdleWaiters();
   }
 
   wakeReadingPreparations(): void {
@@ -505,7 +519,7 @@ export class ReadingEntryPreparation {
       if (!allowed()) return;
       const coordinator = this.runtime.bookAcquisitions?.();
       void coordinator?.resumeReadingPreparations(allowed,
-        (): boolean => this.preparationCatalogAllowed).catch((error: Error): void => {
+        (): boolean => allowed() && this.preparationCatalogAllowed).catch((error: Error): void => {
         if (!this.closed) {
           hilog.warn(LOG_DOMAIN, 'Reader', 'Shelf preparation: %{private}s', errorMessageOf(error));
         }
@@ -540,8 +554,7 @@ export class ReadingEntryPreparation {
   }
 
   private invalidateImagePresentation(sourceId: string, bookId: string): void {
-    const state = stateForScope(this.fences, { kind: 'book', sourceId, bookId });
-    state.revision += 1;
+    this.recordChange(this.key(sourceId, bookId), false, false);
     const entry = this.visible.get(this.key(sourceId, bookId));
     if (entry !== undefined) {
       entry.snapshot = undefined;
@@ -550,10 +563,9 @@ export class ReadingEntryPreparation {
     }
   }
 
-  private invalidateScope(scope: PreparationMutationScope, content: boolean, method: string): void {
+  private invalidateScope(scope: PreparationMutationScope, membership: boolean): void {
     this.persistedCompletedRevision = '';
     this.persistedMutationRevision += 1;
-    this.notifyActiveIdleWaiters();
     if (scope.kind === 'global') this.persistedTargets.clear();
     else if (scope.kind === 'book') this.persistedTargets.delete(this.key(scope.sourceId, scope.bookId));
     else for (const [key, target] of this.persistedTargets) {
@@ -561,7 +573,7 @@ export class ReadingEntryPreparation {
     }
     // Ordinary progress changes a book's target chapter, not shelf membership.
     // Other writes can change membership even before its page revision arrives.
-    if (method !== 'reading.progress.update' || content) this.persistedSeeds = undefined;
+    if (membership) this.persistedSeeds = undefined;
     for (const entry of this.visible.values()) {
       if (scope.kind !== 'global' && (scope.sourceId !== entry.seed.sourceId ||
         (scope.kind === 'book' && scope.bookId !== entry.seed.bookId))) continue;
@@ -584,7 +596,6 @@ export class ReadingEntryPreparation {
       if (this.active >= PREPARATION_CONCURRENCY) return;
       if (entry.attempted || entry.active) continue;
       const validity = this.captureValidity(entry.seed.sourceId, entry.seed.bookId);
-      if (!validity()) continue;
       entry.attempted = true;
       entry.active = true;
       this.active += 1;
@@ -608,22 +619,8 @@ export class ReadingEntryPreparation {
         if (this.visible.get(key) === entry && entry.snapshot === undefined &&
           (!validity() || this.pauseRevision !== pauseRevision)) entry.attempted = false;
         this.drain();
-        if (this.active <= 0) this.notifyActiveIdleWaiters();
       });
     }
-  }
-
-  private waitForActiveIdle(): Promise<void> {
-    if (this.active <= 0) return Promise.resolve();
-    return new Promise<void>((resolve): void => {
-      this.activeIdleWaiters.push(resolve);
-    });
-  }
-
-  private notifyActiveIdleWaiters(): void {
-    if (this.activeIdleWaiters.length === 0) return;
-    const waiters = this.activeIdleWaiters.splice(0, this.activeIdleWaiters.length);
-    for (const resolve of waiters) resolve();
   }
 
   private async prepare(seed: ReadingEntrySeed, current: () => boolean,

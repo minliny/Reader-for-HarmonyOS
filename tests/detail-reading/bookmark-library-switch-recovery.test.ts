@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { ATOMIC_FILE_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
+import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
 import { createDownloadRuntimePortFixture } from '../helpers/download-runtime-ports-fixture.ts';
 import { createRealCoreCliRuntime } from '../helpers/real-core-cli-runtime.ts';
 import {
@@ -12,9 +12,16 @@ import {
   registerStrictHarmonyHooks,
 } from '../helpers/strict-harmony-hooks.ts';
 
+let failedLegacyRead: string | undefined;
+Object.assign(globalThis, { __readerLegacyReceiptFsFault: {
+  beforeReadText(file: string): void {
+    if (file === failedLegacyRead) throw new Error('temporary legacy receipt read failure');
+  },
+} });
+
 const hooks = registerStrictHarmonyHooks({
   specifiers: {
-    '@ohos.file.fs': ATOMIC_FILE_FS_STUB,
+    '@ohos.file.fs': createStrictHarmonyFsStub({ hooksGlobal: '__readerLegacyReceiptFsFault' }),
     '@ohos.util': createStrictOhosUtilStub({
       uuidMode: 'sequence',
       uuidPrefix: '12345678-1234-4234-8123-',
@@ -28,7 +35,10 @@ const {
   BookmarkOperationIntentStore,
   CacheClearOperationIntentStore,
   ReadingOperationPendingError,
-} = await import('../../entry/src/main/ets/features/reading/application/ReadingOperationIntents.ts');
+  drainLegacyReadingOperations,
+} = await import('../../entry/src/main/ets/features/reading/application/ReadingLegacyOperationDrain.ts');
+const { recoverReadingImageClears } =
+  await import('../../entry/src/main/ets/features/reading/application/ReadingImageClearAnchor.ts');
 const { ReaderDirectoryHost } =
   await import('../../entry/src/main/ets/features/reading/application/ReaderDirectoryHost.ts');
 const { ReadingOfflineHost } =
@@ -49,7 +59,35 @@ const {
 } = await import('../../entry/src/main/ets/app/ReaderLibraryActivationRegistry.ts');
 hooks.deregister();
 
-test('R23 (real Core): cross-library & restore recovery preserves confirmed message, exposes discard UI, and resets warm cache', async () => {
+type Cli = Awaited<ReturnType<typeof createRealCoreCliRuntime>>;
+type IntentMethod = 'bookmark.create' | 'bookmark.delete' | 'cache.clear';
+type FixtureParams = Parameters<Cli['request']>[1];
+type IntentStore = InstanceType<typeof BookmarkOperationIntentStore> | InstanceType<typeof CacheClearOperationIntentStore>;
+type IntentContext = Parameters<IntentStore['reconcileResult']>[0];
+
+async function seedLegacyIntent(cli: Cli, method: IntentMethod, dto: FixtureParams, context: IntentContext,
+  phase: 'pending' | 'confirmed' | 'notDispatched'): Promise<FixtureParams> {
+  const cache = method === 'cache.clear';
+  const query = cache ? 'cache.clear.operation.query' : 'bookmark.operation.query';
+  const head = (await cli.request(query)).data['head'] as { sequence: number } | null;
+  const sequence = (head?.sequence ?? 0) + 1;
+  const operationId = `12345678-1234-4234-8123-000000000999/${sequence}`;
+  const params = { ...dto, operationId, sequence };
+  const { libraryId, writerInstanceId } = await cli.readLibraryBackupIdentity();
+  let confirmed = {};
+  if (phase === 'confirmed') {
+    const result = (await cli.request(method, params)).data;
+    const receipt = (await cli.request(query, { operationId })).data['receipt'] as { binding: unknown };
+    confirmed = { binding: receipt.binding, result };
+  }
+  const file = cache ? 'reader-cache-clear-intent-v1.json' : 'reader-bookmark-intent-v1.json';
+  await writeFile(path.join(cli.getUIAbilityContext().filesDir, file), JSON.stringify({
+    version: 1, method, params, context, phase, libraryId, writerInstanceId, ...confirmed,
+  }));
+  return params;
+}
+
+test('R23 (real Core): cross-library & restore recovery preserves confirmed message, exposes discard UI, and retires quarantined legacy records', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'reader-r23-real-'));
   const oldDataDir = path.join(dir, 'core-old');
   const newDataDir = path.join(dir, 'core-new');
@@ -109,18 +147,17 @@ test('R23 (real Core): cross-library & restore recovery preserves confirmed mess
 
     // 1. Real Core bookmark.create commits, then settle is interrupted -> persisted confirmed intent bound to cliOld.
     const firstStore = new BookmarkOperationIntentStore(runtime as never, () => true);
-    await assert.rejects(
-      firstStore.execute('bookmark.create', {
-        bookName: 'Book One',
-        bookAuthor: 'Author One',
-        chapterIndex: 0,
-        chapterPos: 10,
-        chapterName: 'Ch 1',
-        bookText: 'Excerpt',
-        content: '',
-      }, createContext, (d) => d, undefined, () => true),
-      /操作已确认，记录收尾尚未完成/,
-    );
+    await seedLegacyIntent(cliOld, 'bookmark.create', {
+      bookName: 'Book One',
+      bookAuthor: 'Author One',
+      chapterIndex: 0,
+      chapterPos: 10,
+      chapterName: 'Ch 1',
+      bookText: 'Excerpt',
+      content: '',
+    }, createContext, 'confirmed');
+    await assert.rejects(() => firstStore.reconcileResult(createContext, data => data, () => true),
+      /操作已确认，记录收尾尚未完成/);
 
     const intentPath = path.join(filesDir, 'reader-bookmark-intent-v1.json');
     const saved = JSON.parse(await readFile(intentPath, 'utf8')) as {
@@ -260,10 +297,9 @@ test('R23 (real Core): cross-library & restore recovery preserves confirmed mess
     });
     managedClis.push(activeCli);
     const legacyCtx = { sourceId: 'local', bookId: 'book-1', requestedCount: 1, confirmedBefore: 0, ownerAction: 'delete' as const };
-    await assert.rejects(
-      firstStore.execute('bookmark.delete', { time: 100 }, legacyCtx, (d) => d, undefined, () => true),
-      /操作已确认，记录收尾尚未完成/,
-    );
+    await seedLegacyIntent(activeCli, 'bookmark.delete', { time: 100 }, legacyCtx, 'confirmed');
+    await assert.rejects(() => firstStore.reconcileResult(legacyCtx, data => data, () => true),
+      /操作已确认，记录收尾尚未完成/);
     activeCli = cliNew;
     const legacyHost = makeHost();
     const otherBinding = {
@@ -299,10 +335,11 @@ test('R23 (real Core): cross-library & restore recovery preserves confirmed mess
     activeCli = cliOld;
     const clearStore = new CacheClearOperationIntentStore(runtime as never, () => true);
     const clearCtx = { sourceId: 'local', bookId: 'book-1' };
-    await assert.rejects(
-      clearStore.execute('cache.clear', { scope: 'book', sourceId: 'local', bookId: 'book-1' }, clearCtx, (d) => d, undefined, () => true),
-      /操作已确认，记录收尾尚未完成/,
-    );
+    await seedLegacyIntent(cliOld, 'cache.clear', { scope: 'book', ...clearCtx }, clearCtx, 'confirmed');
+    const inspectedClear = await clearStore.reconcileResult(clearCtx, data => data, () => true);
+    assert.equal(inspectedClear.kind === 'confirmed' && inspectedClear.recovered.needsImageConfirmation, true);
+    await assert.rejects(() => clearStore.continueOriginal(clearCtx, data => data, undefined, () => true, async () => {}),
+      /操作已确认，记录收尾尚未完成/);
     activeCli = cliNew;
 
     const offlineHost = makeOfflineHost(clearStore);
@@ -350,16 +387,15 @@ test('R23 (real Core): cross-library & restore recovery preserves confirmed mess
     assert.equal(offlineHost.snapshot(), undefined);
     assert.equal(await clearStore.pending(), undefined);
 
-    // 6. reconcileLibraryScopedIntents quarantines stale intent on library switch AND clears warmByPath cache.
+    // 6. reconcileLibraryScopedIntents quarantines stale intent on library switch.
     const filesDir2 = path.join(dir, 'host-files-2');
     await mkdir(filesDir2, { recursive: true });
-    let failCreateDispatch = true;
     const cliOldFail = await createRealCoreCliRuntime({
       dataDirectory: oldDataDir,
       filesDir: filesDir2,
       ErrorClass: ReaderCoreRequestError as never,
       beforeDispatch(method) {
-        if (failCreateDispatch && method === 'bookmark.create') {
+        if (method === 'bookmark.create') {
           throw new Error('connection lost before dispatch');
         }
       },
@@ -376,20 +412,14 @@ test('R23 (real Core): cross-library & restore recovery preserves confirmed mess
         fenceCli.request(method, params, options as never),
     };
     const fenceStore = new BookmarkOperationIntentStore(fenceRuntime as never, () => true);
-    await assert.rejects(
-      fenceStore.execute('bookmark.create', {
-        bookName: 'Book One',
-        bookAuthor: 'Author One',
-        chapterIndex: 0,
-        chapterPos: 20,
-        chapterName: 'Ch 1',
-        bookText: 'Excerpt 2',
-        content: '',
-      }, createContext, (d) => d, undefined, () => true),
-      /connection lost before dispatch/,
-    );
+    await seedLegacyIntent(cliOldFail, 'bookmark.create', {
+      bookName: 'Book One', bookAuthor: 'Author One', chapterIndex: 0, chapterPos: 20, chapterName: 'Ch 1',
+      bookText: 'Excerpt 2', content: '',
+    }, createContext, 'pending');
+    await assert.rejects(() => fenceStore.continueOriginal(createContext, data => data, undefined, () => true),
+      /connection lost before dispatch/);
     assert.ok(await fenceStore.pending() !== undefined);
-    // Switch to cliNew -> reconcileLibraryScopedIntents quarantines file AND clears warmByPath so pending() is undefined.
+    // Switch to cliNew -> reconcileLibraryScopedIntents quarantines file so pending() is undefined.
     fenceCli = cliNew;
     const switchedIdentity = await cliNew.readLibraryBackupIdentity();
     const quarantined = await reconcileLibraryScopedIntents(
@@ -414,18 +444,16 @@ test('R23 (real Core): cross-library & restore recovery preserves confirmed mess
         directCli.request(method, params, options as never),
     };
     const directStoreOld = new BookmarkOperationIntentStore(directRuntime as never, () => true);
-    await assert.rejects(
-      directStoreOld.execute('bookmark.create', {
-        bookName: 'Book Old',
-        bookAuthor: 'Author Old',
-        chapterIndex: 0,
-        chapterPos: 5,
-        chapterName: 'Ch 1',
-        bookText: 'Old excerpt',
-        content: '',
-      }, createContext, (d) => d, undefined, () => true),
-      /connection lost before dispatch/,
-    );
+    const directParams = await seedLegacyIntent(cliOldFail, 'bookmark.create', {
+      bookName: 'Book Old', bookAuthor: 'Author Old', chapterIndex: 0, chapterPos: 5, chapterName: 'Ch 1',
+      bookText: 'Old excerpt', content: '',
+    }, createContext, 'pending');
+    // The same v1 bytes are presented to the new activation in a separate files directory.
+    const seeded = await readFile(path.join(filesDir2, 'reader-bookmark-intent-v1.json'));
+    await writeFile(path.join(filesDir3, 'reader-bookmark-intent-v1.json'), seeded);
+    assert.deepEqual((await directStoreOld.pending())?.params, directParams);
+    await assert.rejects(() => directStoreOld.continueOriginal(createContext, data => data, undefined, () => true),
+      /connection lost before dispatch/);
     directCli = cliNew;
     const directStoreNew = new BookmarkOperationIntentStore(directRuntime as never, () => true);
     assert.equal(await directStoreNew.pending(), undefined);
@@ -513,6 +541,348 @@ test('R17 (real Core): legacy unscoped bookmark intent survives load(), reconcil
   }
 });
 
+test('direct bookmark and retired-source writes settle Core’s old heads independently of the Host journal', async () => {
+  const filesDir = await mkdtemp(path.join(os.tmpdir(), 'reader-w3a2-reading-'));
+  const cli = await createRealCoreCliRuntime({
+    dataDirectory: path.join(filesDir, 'core'), filesDir, ErrorClass: ReaderCoreRequestError as never,
+  });
+  try {
+    const oldBook = { sourceId: 'source', bookId: 'old', title: 'Old', author: 'Author' };
+    const oldMark = {
+      bookName: oldBook.title, bookAuthor: oldBook.author, chapterIndex: 0, chapterPos: 4, chapterName: 'Old Chapter',
+    };
+    const oldBookmark = await seedLegacyIntent(cli, 'bookmark.create', oldMark, oldBook, 'confirmed');
+    const oldClear = { sourceId: oldBook.sourceId, bookId: oldBook.bookId };
+    const oldCache = await seedLegacyIntent(cli, 'cache.clear', { scope: 'book', ...oldClear }, oldClear, 'confirmed');
+    const clearedImages: Array<[string, string]> = [];
+    const runtime = createDownloadRuntimePortFixture(cli, {
+      imageResources: { clearOfflineBookImages: async (sourceId, bookId) => { clearedImages.push([sourceId, bookId]); } },
+    });
+    const bookmarks = new BookmarkOperationIntentStore(runtime as never, () => true);
+    const cache = new CacheClearOperationIntentStore(runtime as never, () => true);
+    const gateway = new ReadingBookmarkGateway(runtime as never, bookmarks);
+    const offlineGateway = new ReadingOfflineGateway(runtime as never, cache);
+    const offline = new ReadingOfflineHost({ gateway: offlineGateway, ownsRuntime: () => true });
+
+    const saved = await gateway.createPositionBookmark({
+      bookName: 'Current', bookAuthor: 'Author', chapterIndex: 0, chapterOffset: 8, chapterTitle: 'Chapter One',
+    }, () => true);
+    assert.equal(saved.chapterOffset, 8);
+    assert.equal((await gateway.listBookmarks('Current', 'Author')).length, 1);
+    assert.equal((await gateway.listBookmarks('Old', 'Author')).length, 1);
+    await offline.cleanupRetiredSource({ sourceId: 'source', bookId: 'retired' });
+    assert.deepEqual(clearedImages, [['source', 'retired']]);
+
+    assert.equal((await bookmarks.pending())?.params['operationId'], oldBookmark?.['operationId']);
+    assert.equal((await cache.pending())?.params['operationId'], oldCache?.['operationId']);
+    const oldBookmarkReceipt = (await cli.request('bookmark.operation.query', { operationId: oldBookmark?.['operationId'] })).data['receipt'];
+    const oldCacheReceipt = (await cli.request('cache.clear.operation.query', { operationId: oldCache?.['operationId'] })).data['receipt'];
+    assert.equal((oldBookmarkReceipt as { phase: string }).phase, 'settled');
+    assert.equal((oldCacheReceipt as { phase: string }).phase, 'settled');
+
+    await drainLegacyReadingOperations(runtime as never, () => true);
+    assert.equal(await bookmarks.pending(), undefined);
+    assert.ok(await cache.pending(), 'startup must preserve the old image intent');
+    assert.equal((await offlineGateway.reconcileClearOperation(oldClear, () => true))?.needsImageConfirmation, true);
+    assert.deepEqual(clearedImages, [['source', 'retired']]);
+    assert.equal((await offlineGateway.reconcileClearOperation(oldClear, () => true, undefined, true))?.imagesCompleted, true);
+    assert.deepEqual(clearedImages, [['source', 'retired'], ['source', 'old']]);
+    assert.equal(await cache.pending(), undefined);
+
+    await seedLegacyIntent(cli, 'bookmark.create', oldMark, oldBook, 'notDispatched');
+    await drainLegacyReadingOperations(runtime as never, () => true);
+    assert.equal(await bookmarks.pending(), undefined);
+    assert.equal((await gateway.listBookmarks('Old', 'Author')).length, 1);
+
+    const pending = await seedLegacyIntent(cli, 'bookmark.create', { ...oldMark, chapterPos: 9 }, oldBook, 'pending');
+    await drainLegacyReadingOperations(runtime as never, () => true);
+    assert.equal((await bookmarks.pending())?.params['operationId'], pending?.['operationId']);
+    assert.equal((await gateway.listBookmarks('Old', 'Author')).length, 1);
+    assert.ok(await bookmarks.continueOriginal(oldBook, data => data, undefined, () => true));
+    assert.equal(await bookmarks.pending(), undefined);
+    assert.equal((await gateway.listBookmarks('Old', 'Author')).length, 2);
+  } finally {
+    await cli.close();
+    await rm(filesDir, { recursive: true, force: true });
+  }
+});
+
+test('legacy continuation keeps an acknowledged mutation confirmed when receipt readback fails', async () => {
+  const filesDir = await mkdtemp(path.join(os.tmpdir(), 'reader-bookmark-confirmed-'));
+  let interruption = false;
+  const cli = await createRealCoreCliRuntime({
+    dataDirectory: path.join(filesDir, 'core'), filesDir, ErrorClass: ReaderCoreRequestError as never,
+    onResult(method) { if (method === 'bookmark.create') interruption = true; },
+    beforeDispatch(method) {
+      if (interruption && method === 'bookmark.operation.query') {
+        interruption = false;
+        throw new Error('receipt transport unavailable after mutation ACK');
+      }
+    },
+  });
+  try {
+    const book = { sourceId: 'source', bookId: 'book', title: 'Book', author: 'Author' };
+    await seedLegacyIntent(cli, 'bookmark.create', { bookName: book.title, bookAuthor: book.author, chapterName: 'Chapter' },
+      book, 'pending');
+    const store = new BookmarkOperationIntentStore(cli as never, () => true);
+    await assert.rejects(() => store.continueOriginal(book, data => data, undefined, () => true),
+      (error: unknown) => error instanceof ReadingOperationPendingError && error.confirmed &&
+        /receipt transport unavailable after mutation ACK/.test(error.message));
+    assert.ok(await store.pending(), 'the migration file stays available for exact receipt cleanup');
+    assert.equal((await store.reconcileResult(book, data => data, () => true)).kind, 'confirmed');
+    assert.equal(await store.pending(), undefined);
+    const { data } = await cli.request('bookmark.list', { bookName: book.title, bookAuthor: book.author });
+    assert.equal((data['bookmarks'] as unknown[]).length, 1);
+  } finally {
+    await cli.close();
+    await rm(filesDir, { recursive: true, force: true });
+  }
+});
+
+test('live bookmark and image clear recover an interrupted ACK through the exact Core request with no Host journal', async () => {
+  const filesDir = await mkdtemp(path.join(os.tmpdir(), 'reader-w3a2-live-receipts-'));
+  const cli = await createRealCoreCliRuntime({
+    dataDirectory: path.join(filesDir, 'core'), filesDir, ErrorClass: ReaderCoreRequestError as never,
+  });
+  try {
+    const book = { sourceId: 'source', bookId: 'book', title: 'Book', author: 'Author' };
+    const other = { ...book, bookId: 'other', title: 'Other' };
+    const confirmedImages: Array<[string, string]> = [];
+    const interrupted = new Map<string, NonNullable<FixtureParams>>();
+    const hidden = new Set<string>();
+    const calls: string[] = [];
+    const runtime = createDownloadRuntimePortFixture({
+      ...cli,
+      async request(method: string, params: NonNullable<FixtureParams> = {},
+        options?: { onDispatch?: () => void }) {
+        if (params['expected'] !== undefined && hidden.has(params['operationId'] as string))
+          throw new Error('exact receipt transport interrupted');
+        options?.onDispatch?.();
+        const response = await cli.request(method, params);
+        if (method !== 'bookmark.create' && method !== 'cache.clear') return response;
+        calls.push(method);
+        if (interrupted.has(method)) return response;
+        assert.equal(typeof params['operationId'], 'string');
+        assert.equal(typeof params['sequence'], 'number');
+        interrupted.set(method, params);
+        hidden.add(params['operationId'] as string);
+        throw new Error('Core commit ACK lost');
+      },
+    }, {
+      imageResources: { clearOfflineBookImages: async (sourceId, bookId) => { confirmedImages.push([sourceId, bookId]); } },
+    });
+    const bookmarkOwner = new BookmarkOperationIntentStore(runtime as never, () => true);
+    const cacheOwner = new CacheClearOperationIntentStore(runtime as never, () => true);
+    const bookmarks = new ReadingBookmarkGateway(runtime as never, bookmarkOwner);
+    const offline = new ReadingOfflineGateway(runtime as never, cacheOwner);
+    const mark = {
+      bookName: book.title, bookAuthor: book.author, chapterIndex: 0, chapterOffset: 3, chapterTitle: 'Chapter',
+    };
+    const pending = (error: unknown): boolean => error instanceof ReadingOperationPendingError && !error.confirmed;
+    await assert.rejects(() => bookmarks.createPositionBookmark(mark, () => true, undefined, book), pending);
+    await assert.rejects(() => offline.clearBookIdentity(book.sourceId, book.bookId, () => true), pending);
+    assert.equal((await bookmarks.pendingBookmarkOperation(book))?.params['operationId'],
+      interrupted.get('bookmark.create')?.['operationId']);
+    assert.equal((await offline.pendingClearOperation(book))?.params['operationId'],
+      interrupted.get('cache.clear')?.['operationId']);
+    assert.deepEqual(confirmedImages, []);
+    assert.equal((await bookmarks.createPositionBookmark({ ...mark, bookName: other.title }, () => true, undefined, other)).chapterOffset, 3);
+    assert.deepEqual(calls, ['bookmark.create', 'cache.clear', 'bookmark.create']);
+    hidden.clear();
+
+    const markReceipt = await bookmarks.reconcileBookmarkOperation(book, () => true, undefined, true);
+    assert.equal(markReceipt?.intent.params['operationId'], interrupted.get('bookmark.create')?.['operationId']);
+    const clearReceipt = await offline.reconcileClearOperation({ sourceId: book.sourceId, bookId: book.bookId }, () => true, undefined, true);
+    assert.equal(clearReceipt?.intent.params['operationId'], interrupted.get('cache.clear')?.['operationId']);
+    assert.equal(clearReceipt?.imagesCompleted, true);
+    assert.equal((await bookmarks.listBookmarks(book.title, book.author)).length, 1);
+    assert.deepEqual(confirmedImages, [[book.sourceId, book.bookId]]);
+    assert.deepEqual(calls, ['bookmark.create', 'cache.clear', 'bookmark.create']);
+    for (const file of ['reader-bookmark-intent-v1.json', 'reader-cache-clear-intent-v1.json'])
+      await assert.rejects(readFile(path.join(filesDir, file)), { code: 'ENOENT' });
+  } finally {
+    await cli.close();
+    await rm(filesDir, { recursive: true, force: true });
+  }
+});
+
+for (const initialFailure of ['image files', 'first Core query'] as const) {
+  test(`a clear interrupted at ${initialFailure} finishes in the same runtime after its Core receipt is evicted`, async () => {
+    const filesDir = await mkdtemp(path.join(os.tmpdir(), 'reader-w3a2-live-image-ring-'));
+    const cli = await createRealCoreCliRuntime({
+      dataDirectory: path.join(filesDir, 'core'), filesDir, ErrorClass: ReaderCoreRequestError as never,
+    });
+    try {
+      const book = { sourceId: 'source', bookId: 'pinned-book' };
+      const completed: string[] = [];
+      let pinned = initialFailure === 'image files', missingReadback = initialFailure === 'first Core query';
+      const runtime = createDownloadRuntimePortFixture({
+        ...cli,
+        async request(method: string, params: NonNullable<FixtureParams> = {}) {
+          const expected = params['expected'] as NonNullable<FixtureParams> | undefined;
+          if (missingReadback && method === 'cache.clear.operation.query' && expected?.['bookId'] === book.bookId) {
+            missingReadback = false;
+            throw new Error('first exact cache clear readback interrupted');
+          }
+          return cli.request(method, params);
+        },
+      }, {
+        imageResources: {
+          storage: {
+            clearChapter: async () => assert.fail('the live image clear requires original file proofs'),
+            captureClearFiles: async scope => scope.bookId === book.bookId ? ['pinned-image-proof'] : [],
+          },
+          clearCapturedFiles: async (scope, files) => {
+            if (files.length === 0) return;
+            assert.equal(scope.bookId, book.bookId);
+            assert.deepEqual(files, ['pinned-image-proof']);
+            if (pinned) throw new Error('READING_IMAGE_CLEAR_ASSETS_DEFERRED');
+            completed.push(scope.bookId);
+          },
+        },
+      });
+      const offline = new ReadingOfflineGateway(runtime as never, new CacheClearOperationIntentStore(runtime as never, () => true));
+      await assert.rejects(() => offline.clearBookIdentity(book.sourceId, book.bookId, () => true),
+        (error: unknown) => error instanceof ReadingOperationPendingError && error.confirmed &&
+          (initialFailure === 'image files' ? error.message === 'READING_IMAGE_CLEAR_ASSETS_DEFERRED' :
+            error.message.includes('first exact cache clear readback interrupted')));
+      const operationId = (await offline.pendingClearOperation(book))?.params['operationId'];
+      assert.equal(typeof operationId, 'string');
+      const otherOwner = new ReadingOfflineGateway(runtime as never, new CacheClearOperationIntentStore(runtime as never, () => true));
+      for (let i = 0; i < 9; i += 1)
+        await otherOwner.clearBookIdentity('source', `other-${i}`, () => true);
+      const { data } = await cli.request('cache.clear.operation.query', { operationId });
+      assert.equal(data['receipt'], null);
+
+      pinned = false;
+      assert.equal((await offline.reconcileClearOperation(book, () => true))?.imagesCompleted, true);
+      assert.equal(await offline.pendingClearOperation(book), undefined);
+      assert.deepEqual(completed, [book.bookId]);
+    } finally {
+      await cli.close();
+      await rm(filesDir, { recursive: true, force: true });
+    }
+  });
+}
+
+test('cold restart finishes a matching committed image clear after the Core receipt ring advances', async () => {
+  const filesDir = await mkdtemp(path.join(os.tmpdir(), 'reader-w3a2-cold-image-clear-'));
+  const dataDirectory = path.join(filesDir, 'core');
+  const directory = path.join(filesDir, 'reader-offline', 'images-v2', '.clear');
+  const book = { sourceId: 'source', bookId: 'book' };
+  const cleared: Array<[string, string]> = [];
+  const leases: Array<Awaited<ReturnType<typeof createRealCoreCliRuntime>>> = [];
+  try {
+    const first = await createRealCoreCliRuntime({ dataDirectory, filesDir, ErrorClass: ReaderCoreRequestError as never });
+    leases.push(first);
+    let sent: NonNullable<FixtureParams> | undefined;
+    const runtime = createDownloadRuntimePortFixture({
+      ...first,
+      async request(method: string, params: NonNullable<FixtureParams> = {}, options?: { onDispatch?: () => void }) {
+        if (params['expected'] !== undefined && sent !== undefined) throw new Error('process stopped after commit');
+        if (method !== 'cache.clear') return first.request(method, params);
+        assert.equal((await readdir(directory)).length, 1, 'the image anchor is durable before Core sees the clear');
+        options?.onDispatch?.();
+        await first.request(method, params);
+        sent = params;
+        throw new Error('lost ACK before physical image deletion');
+      },
+    }, {
+      imageResources: {
+        storage: {
+          clearChapter: async () => assert.fail('cold recovery needs the original physical file proof'),
+          captureClearFiles: async scope => scope.bookId === book.bookId ? ['original-file-proof'] : [],
+        },
+        clearCapturedFiles: async ({ sourceId, bookId }, files) => {
+          if (files.length === 0) return;
+          assert.deepEqual(files, ['original-file-proof']);
+          cleared.push([sourceId, bookId]);
+        },
+      },
+    });
+    const cache = new ReadingOfflineGateway(runtime as never, new CacheClearOperationIntentStore(runtime as never, () => true));
+    await assert.rejects(() => cache.clearBookIdentity(book.sourceId, book.bookId, () => true), /process stopped after commit/);
+    assert.deepEqual(cleared, []);
+    assert.ok(sent);
+    const [file] = await readdir(directory);
+    assert.ok(file?.endsWith('.core-image-clear-v1.json'));
+    assert.equal(JSON.parse(await readFile(path.join(directory, file), 'utf8')).operationId, sent['operationId']);
+    await first.close();
+
+    const other = await createRealCoreCliRuntime({
+      dataDirectory: path.join(filesDir, 'other-core'), filesDir, ErrorClass: ReaderCoreRequestError as never,
+    });
+    leases.push(other);
+    await recoverReadingImageClears(other as never, runtime.imageResources, () => true);
+    assert.deepEqual(cleared, []);
+    assert.deepEqual(await readdir(directory), [file]);
+
+    const reopened = await createRealCoreCliRuntime({ dataDirectory, filesDir, ErrorClass: ReaderCoreRequestError as never });
+    leases.push(reopened);
+    let preservationWindow = false;
+    const newerRuntime = {
+      ...reopened, readingEntryPreparations: runtime.readingEntryPreparations,
+      async request(method: string, params: NonNullable<FixtureParams> = {}) {
+        if (method === 'cache.clear.operation.settle' || method === 'cache.clear') preservationWindow = false;
+        if (method === 'cache.clear.operation.query' && params['operationId'] === sent?.['operationId']) preservationWindow = true;
+        return reopened.request(method, params);
+      },
+      async readLibraryBackupIdentity() {
+        if (preservationWindow) throw new Error('identity reader temporarily unavailable during preservation');
+        return reopened.readLibraryBackupIdentity();
+      },
+      imageResources: {
+        ...runtime.imageResources,
+        clearOfflineBookImages: async (sourceId: string, bookId: string) => { cleared.push([sourceId, bookId]); },
+      },
+    };
+    const newer = new ReadingOfflineGateway(newerRuntime as never, new CacheClearOperationIntentStore(newerRuntime as never, () => true));
+    await newer.clearBookIdentity('source', 'other-book-first', () => true);
+    assert.match(JSON.parse(await readFile(path.join(directory, file), 'utf8')).committedFingerprint, /^[0-9a-f]{64}$/);
+    const legacy = { sourceId: 'source', bookId: 'old-v1-book' };
+    const legacyParams = await seedLegacyIntent(reopened, 'cache.clear', { ...legacy, scope: 'book' }, legacy, 'pending');
+    await reopened.request('cache.clear', legacyParams);
+    failedLegacyRead = path.join(filesDir, 'reader-cache-clear-intent-v1.json');
+    try {
+      await assert.rejects(() => newer.clearBookIdentity('source', 'other-book-with-io-error', () => true), /旧操作记录暂不可读/);
+    } finally { failedLegacyRead = undefined; }
+    const retainedHead = (await reopened.request('cache.clear.operation.query', { operationId: legacyParams?.['operationId'] })).data;
+    assert.equal((retainedHead['receipt'] as { phase: string }).phase, 'committed');
+    assert.equal((retainedHead['head'] as { operationId: string }).operationId, legacyParams?.['operationId']);
+    for (let i = 0; i < 9; i += 1)
+      await newer.clearBookIdentity('source', `other-book-${i}`, () => true);
+    assert.deepEqual(cleared, []);
+    const { data } = await reopened.request('cache.clear.operation.query', { operationId: sent['operationId'] });
+    assert.equal(data['receipt'], null);
+    assert.match(JSON.parse(await readFile(path.join(directory, file), 'utf8')).committedFingerprint, /^[0-9a-f]{64}$/);
+    const afterColdRestart = {
+      ...reopened,
+      async request(method: string, params: NonNullable<FixtureParams>) {
+        assert.notEqual(method, 'cache.clear', 'cold image recovery cannot issue a new Core clear');
+        return reopened.request(method, params);
+      },
+    };
+    await recoverReadingImageClears(afterColdRestart as never, runtime.imageResources, () => true);
+    await recoverReadingImageClears(afterColdRestart as never, runtime.imageResources, () => true);
+    assert.deepEqual(cleared, [[book.sourceId, book.bookId]]);
+    assert.deepEqual(await readdir(directory), []);
+
+    const evicted = await reopened.request('cache.clear.operation.query', { operationId: legacyParams?.['operationId'] });
+    assert.equal(evicted.data['receipt'], null);
+    const v1 = path.join(filesDir, 'reader-cache-clear-intent-v1.json');
+    assert.equal(JSON.parse(await readFile(v1, 'utf8')).phase, 'confirmed');
+    assert.equal((await newer.reconcileClearOperation(legacy, () => true))?.needsImageConfirmation, true);
+    assert.deepEqual(cleared, [[book.sourceId, book.bookId]], 'v1 proof is not consent to clear current pictures');
+    const recovered = await newer.reconcileClearOperation(legacy, () => true, undefined, true);
+    assert.equal(recovered?.imagesCompleted, true);
+    assert.deepEqual(cleared, [[book.sourceId, book.bookId], [legacy.sourceId, legacy.bookId]]);
+    assert.equal(await readFile(v1, 'utf8'), '');
+  } finally {
+    await Promise.all(leases.map(runtime => runtime.close()));
+    await rm(filesDir, { recursive: true, force: true });
+  }
+});
+
 test('M26 & M27: ReaderDirectoryHost and ReadingOfflineHost settle queued load() and unregister scope on close', async () => {
   const runtimeOwner = createDownloadRuntimePortFixture({
     getUIAbilityContext: () => ({ filesDir: path.join(os.tmpdir(), 'unused-m26') }),
@@ -584,7 +954,7 @@ test('M26 & M27: ReaderDirectoryHost and ReadingOfflineHost settle queued load()
   // M26: flushRegisteredLibraryCaches() must resolve queued load() callers immediately BEFORE active operation finishes, without replaying queued load!
   let queuedResolvedBeforeRelease = false;
   void Promise.all([pQueuedDir, pQueuedOff]).then(() => { queuedResolvedBeforeRelease = true; });
-  flushRegisteredLibraryCaches();
+  flushRegisteredLibraryCaches(undefined, scopedRuntime);
   await Promise.all([pQueuedDir, pQueuedOff]);
   assert.equal(queuedResolvedBeforeRelease, true);
   releaseDirPending();

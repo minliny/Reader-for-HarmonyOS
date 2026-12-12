@@ -526,7 +526,8 @@ test('M24: stale SharedDownloadCoordinator.restore() cannot clobber a new librar
     supportsCoreCapability: () => false,
     request: async () => ({ data: {} }),
   };
-  const coordinator = new SharedDownloadCoordinator(createDownloadRuntimePortFixture(runtime), () => true, async () => {
+  const scope = createDownloadRuntimePortFixture(runtime);
+  const coordinator = new SharedDownloadCoordinator(scope, () => true, async () => {
     shelfCalls += 1;
     if (shelfCalls === 1) {
       return await new Promise((_resolve, reject) => {
@@ -534,6 +535,7 @@ test('M24: stale SharedDownloadCoordinator.restore() cannot clobber a new librar
         markFirstStarted();
       });
     }
+    if (shelfCalls > 2) return [];
     return await new Promise((resolve) => {
       resolveSecond = resolve;
       markSecondStarted();
@@ -544,12 +546,13 @@ test('M24: stale SharedDownloadCoordinator.restore() cannot clobber a new librar
   await firstStarted;
   assert.equal(coordinator.snapshot().restoring, true);
 
-  flushRegisteredLibraryCaches();
+  flushRegisteredLibraryCaches(undefined, scope);
   assert.equal(coordinator.snapshot().restoring, false);
   assert.equal(coordinator.snapshot().error, '');
 
   const secondRestore = coordinator.restore();
   await secondStarted;
+  assert.equal(coordinator.restore(), secondRestore);
   assert.equal(coordinator.snapshot().restoring, true);
 
   // Reject the stale pre-switch restore AFTER the second restore is active.
@@ -564,5 +567,7 @@ test('M24: stale SharedDownloadCoordinator.restore() cannot clobber a new librar
   await secondRestore;
   assert.equal(coordinator.snapshot().restoring, false);
   assert.equal(coordinator.snapshot().error, '');
+  await coordinator.restore();
+  assert.equal(shelfCalls, 3);
   await coordinator.close();
 });

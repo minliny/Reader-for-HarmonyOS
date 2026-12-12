@@ -54,6 +54,22 @@ function readingImageKey(image: ReadingSessionImage): string {
   return `${image.source}\u0000${image.baseUrl ?? ''}\u0000${image.startScalar}\u0000${image.endScalar}`;
 }
 
+export function failedReaderReadingImage(image: ReadingSessionImage): ReadingSessionImage {
+  return {
+    source: image.source,
+    baseUrl: image.baseUrl,
+    startScalar: image.startScalar,
+    endScalar: image.endScalar,
+    state: 'failed',
+    pixelMap: undefined,
+    fileUri: '',
+    intrinsicWidth: image.intrinsicWidth,
+    intrinsicHeight: image.intrinsicHeight,
+    imageWidthBasisPoints: image.imageWidthBasisPoints,
+    revision: 'body-image-failed-v1',
+  };
+}
+
 function matchingOwners(chapter: ReadingSessionChapter, candidates: (ReadingSessionChapter | undefined)[]): ReadingSessionChapter[] {
   const owners: ReadingSessionChapter[] = [];
   for (const candidate of candidates) {
@@ -123,12 +139,19 @@ export class ReaderReadingImageResources {
   }
 
   async resolveMeasured(chapter: ReadingSessionChapter, requested: ReadingSessionImage, current: () => boolean,
-    load: ReaderReadingImageLoader): Promise<ReadingSessionImage | undefined> {
+    load: ReaderReadingImageLoader, onFailure?: (error: Error) => void): Promise<ReadingSessionImage | undefined> {
     const key = readingImageKey(requested);
     const admitted = (): boolean => current() && this.indexedChapter === chapter &&
       this.byStartScalar.get(requested.startScalar) === requested;
     if (!admitted()) return undefined;
-    const resolved = await load(chapter, requested, admitted);
+    let resolved: ReadingSessionImage;
+    try {
+      resolved = await load(chapter, requested, admitted);
+    } catch (error) {
+      if (!admitted()) return undefined;
+      onFailure?.(error as Error);
+      resolved = failedReaderReadingImage(requested);
+    }
     if (!admitted() || readingImageKey(resolved) !== key || resolved.state === 'pending' ||
       !this.replacePending(chapter, true, requested, resolved)) {
       this.releaseUnadmitted(resolved);

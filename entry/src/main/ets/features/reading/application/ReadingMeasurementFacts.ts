@@ -1,6 +1,31 @@
 import type { LocalReadingAnchor, LocalReadingRetainedProgressReceipt, LocalReadingToc, LocalReadingTocEntry, LocalReadingLayout } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import type { ReadingSessionChapter } from './ReadingChapterWindow';
+import type { ReadingSurfaceLayoutMap } from './ReadingSurfaceLayoutMap';
+
+export const READER_MEASUREMENT_BATCH_PARAGRAPHS = 8;
+export const READER_MEASUREMENT_BATCH_UTF16 = 12 * 1024;
+
+/** The contiguous suffix that can be shaped together. Keep a large paragraph
+ * whole so an interior anchor retains its original bidi and grapheme context. */
+export function reverseReadingBatchStart(ranges: ParagraphRange[], endIndex: number): number {
+  let index = endIndex;
+  let units = ranges[index].endUtf16 - ranges[index].startUtf16;
+  while (index > 0 && endIndex - index + 1 < READER_MEASUREMENT_BATCH_PARAGRAPHS) {
+    const previous = ranges[index - 1];
+    const length = previous.endUtf16 - previous.startUtf16;
+    if (units + length > READER_MEASUREMENT_BATCH_UTF16) break;
+    units += length;
+    index -= 1;
+  }
+  return index;
+}
+
+/** An empty resident slice says nothing about the rest of a partial chapter. */
+export function emptyReadingChapterEnd(content: string, map: ReadingSurfaceLayoutMap): number | undefined {
+  const end = map.scalarCount();
+  return map.residentStart() === 0 && map.residentEnd() === end && content.trim().length === 0 ? end : undefined;
+}
 
 /** Core-facing scalar facts only. SDK text/layout objects remain in the UI adapter. */
 export class CoreReadingAnchor implements LocalReadingAnchor {

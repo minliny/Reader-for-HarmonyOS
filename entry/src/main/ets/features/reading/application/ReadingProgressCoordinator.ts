@@ -1,4 +1,4 @@
-import { BookRequestNotDispatchedError } from '../../../app/BookRequestScheduler';
+import { BookRequestNotDispatchedError } from '../../../common/BookRequestTypes';
 import type { LocalReadingAnchor, LocalReadingLayout, LocalReadingProgress, LocalReadingProgressState } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReadingSessionChapter } from './ReadingChapterWindow';
 import { ReadingCommit } from './ReadingCommit';

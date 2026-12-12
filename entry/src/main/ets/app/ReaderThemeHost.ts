@@ -1,6 +1,9 @@
 import { ReaderRuntimeOwner } from './ReaderRuntimeOwner';
 import { ReaderWindowCoordinator, ReaderWindowChromeStyle } from './ReaderWindowCoordinator';
-import { ReaderAppearanceStore, ReaderAppearanceCommit, ReaderAppearanceSaveUnconfirmedError } from '../features/reading/application/ReaderAppearanceStore';
+import {
+  ReaderAppearanceStore, ReaderAppearanceCommit, ReaderAppearanceSaveUnconfirmedError,
+  type ReaderAppearanceRevisionListener,
+} from '../features/reading/application/ReaderAppearanceStore';
 import {
   appearanceThemeSelection, applyAppearanceThemeSelection, changeAppearanceThemeSelection,
   createDefaultReaderAppearanceSnapshot,
@@ -107,16 +110,18 @@ export class ReaderThemeHost {
     await commit.saved.catch((error: Error): void => { throw new ReaderAppearanceSaveUnconfirmedError(error); });
   }
 
-  static selectReader(theme: ReaderThemeId, isInputCurrent: () => boolean): Promise<ReaderAppearanceCommit> {
-    return ReaderThemeHost.commitSelection('reader', theme, isInputCurrent);
+  static selectReader(theme: ReaderThemeId, isInputCurrent: () => boolean,
+    onAccepted?: ReaderAppearanceRevisionListener): Promise<ReaderAppearanceCommit> {
+    return ReaderThemeHost.commitSelection('reader', theme, isInputCurrent, onAccepted);
   }
 
-  static selectReaderDefault(theme: ReaderThemeId, isInputCurrent: () => boolean): Promise<ReaderAppearanceCommit> {
-    return ReaderThemeHost.commitSelection('default', theme, isInputCurrent);
+  static selectReaderDefault(theme: ReaderThemeId, isInputCurrent: () => boolean,
+    onAccepted?: ReaderAppearanceRevisionListener): Promise<ReaderAppearanceCommit> {
+    return ReaderThemeHost.commitSelection('default', theme, isInputCurrent, onAccepted);
   }
 
   private static async commitSelection(intent: ReaderThemeIntent, value: string,
-    isInputCurrent: () => boolean): Promise<ReaderAppearanceCommit> {
+    isInputCurrent: () => boolean, onAccepted?: ReaderAppearanceRevisionListener): Promise<ReaderAppearanceCommit> {
     const generation = ReaderThemeHost.state.generation;
     if (!isInputCurrent()) throw new Error('THEME_OWNER_CHANGED');
     await ReaderThemeHost.prepareUserChange();
@@ -126,7 +131,8 @@ export class ReaderThemeHost {
     const commit = await store.change((current: ReaderAppearanceSnapshot): ReaderAppearanceSnapshot =>
       intent === 'default' && current.activeTheme !== value ? current :
         changeAppearanceThemeSelection(current, intent, value, ReaderThemeHost.state.systemScheme),
-      (): boolean => generation === ReaderThemeHost.state.generation && store === ReaderThemeHost.state.store && isInputCurrent());
+      (): boolean => generation === ReaderThemeHost.state.generation && store === ReaderThemeHost.state.store && isInputCurrent(),
+      onAccepted);
     if (commit === undefined) throw new Error('THEME_OWNER_CHANGED');
     return commit;
   }

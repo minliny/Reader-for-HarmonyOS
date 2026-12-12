@@ -11,9 +11,7 @@ import {
 } from '../helpers/atomic-file-fs-stub.ts';
 import {
   STRICT_ARKTS_UTIL_STUB,
-  STRICT_OHOS_HTTP_STUB,
   STRICT_OHOS_URL_STUB,
-  createStrictOhosHttpStub,
   createStrictOhosUtilStub,
   createStrictPerformanceKitStub,
   registerStrictHarmonyHooks,
@@ -251,7 +249,6 @@ const INLINE_KIT_STUB_RULES = [
   inlineKitRule('ohos.hilog', /['"]@ohos\.hilog['"]\s*[,:](?!\s*STRICT_HILOG_STUB\b)/, 'STRICT_HILOG_STUB'),
   inlineKitRule('ohos.util', /['"]@ohos\.util['"]\s*[,:](?!\s*(?:STRICT_OHOS_UTIL_STUB\b|createStrictOhosUtilStub\s*\())/, 'STRICT_OHOS_UTIL_STUB / createStrictOhosUtilStub(...)'),
   inlineKitRule('ohos.url', /['"]@ohos\.url['"]\s*[,:](?!\s*STRICT_OHOS_URL_STUB\b)/, 'STRICT_OHOS_URL_STUB'),
-  inlineKitRule('ohos.net.http', /['"]@ohos\.net\.http['"]\s*[,:](?!\s*(?:STRICT_OHOS_HTTP_STUB\b|createStrictOhosHttpStub\s*\())/, 'STRICT_OHOS_HTTP_STUB / createStrictOhosHttpStub(...)'),
   inlineKitRule('kit.ArkData', /['"]@kit\.ArkData['"]\s*[,:](?!\s*STRICT_ARKDATA_STUB\b)/, 'STRICT_ARKDATA_STUB'),
   inlineKitRule('kit.PerformanceAnalysisKit', /['"]@kit\.PerformanceAnalysisKit['"]\s*[,:](?!\s*(?:STRICT_PERFORMANCE_KIT_STUB\b|createStrictPerformanceKitStub\s*\())/, 'STRICT_PERFORMANCE_KIT_STUB / createStrictPerformanceKitStub(...)'),
   inlineKitRule('kit.ArkTS', /['"]@kit\.ArkTS['"]\s*[,:](?!\s*STRICT_ARKTS_UTIL_STUB\b)/, 'STRICT_ARKTS_UTIL_STUB'),
@@ -291,8 +288,6 @@ test('no HarmonyOS host test stubs @reader/core-harmony or writes inline shared 
   assert.equal(matchRule(`'${'@kit.'}RemoteCommunicationKit': 'export const rcp = {};'`), true);
   assert.equal(matchRule(`'${'@kit.'}ImageKit': 'export const image = {};'`), true);
   assert.equal(matchRule(`'${'@ohos.'}util': 'export default {};'`), true);
-  assert.equal(matchRule(`'${'@ohos.'}net.http': 'export default {};'`), true);
-  assert.equal(matchRule(`'${'@ohos.'}net.http': STRICT_OHOS_HTTP_STUB`), false);
   assert.equal(matchRule(`'${'@ohos.'}file.fs': 'export default {};'`), true);
   assert.equal(matchRule(`'${'@ohos.'}file.fs': STRICT_HARMONY_FS_STUB`), false);
   assert.equal(matchRule(`'${'@ohos.'}file.fs': ATOMIC_FILE_FS_STUB`), false);
@@ -355,30 +350,6 @@ test('shared HarmonyOS url, util, and hilog stubs preserve expected runtime sema
     assert.deepEqual((globalThis as Record<string, unknown>)[spyKey], ['msg %{public}s:ok']);
   } finally {
     delete (globalThis as Record<string, unknown>)[spyKey];
-  }
-
-  const defaultHttp = await importStub(STRICT_OHOS_HTTP_STUB);
-  assert.equal(defaultHttp.RequestMethod.GET, 'GET');
-  assert.equal(defaultHttp.HttpDataType.ARRAY_BUFFER, 2);
-  await assert.rejects(
-    () => defaultHttp.createHttp().request('https://example.test/ping', {}),
-    /Unexpected @ohos\.net\.http createHttp\(\)\.request/,
-  );
-
-  const httpStateKey = '__guardrailHttpState';
-  const httpState = {
-    httpRequestCalls: 0,
-    httpRequestImpl: async (url: string) => ({ responseCode: 200, url }),
-  };
-  try {
-    const boundHttp = await importStub(createStrictOhosHttpStub({ stateGlobal: httpStateKey }));
-    // Assign global state after import to verify lazy lookup.
-    (globalThis as Record<string, unknown>)[httpStateKey] = httpState;
-    const resp = await boundHttp.createHttp().request('https://example.test/ok', {});
-    assert.equal(resp.responseCode, 200);
-    assert.equal(httpState.httpRequestCalls, 1);
-  } finally {
-    delete (globalThis as Record<string, unknown>)[httpStateKey];
   }
 });
 

@@ -1,3 +1,4 @@
+import { LengthMetrics } from '@kit.ArkUI';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { ReaderDelayedRowPress, readerAnimatePress, readerPressOpacity, readerPressScale } from '../../../ui/foundation/ReaderPressMotion';
 import { SharedDownloadActionButton } from './SharedDownloadSheetContent';
@@ -7,6 +8,7 @@ import type { SharedDownloadReadingControl } from '../presentation/SharedDownloa
 
 @Component
 export struct SharedDownloadChapterRow {
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @StorageProp('readerAppScheme') private scheme: string = 'day';
   @Prop chapter: DownloadChapter;
   @Prop sourceId: string = '';
@@ -27,21 +29,24 @@ export struct SharedDownloadChapterRow {
   private clearPress(): void { this.rowPress.cancel(); }
 
   build() {
-    Row({ space: 8 }) {
+    Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,
+      space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(4) } }) {
       Column({ space: 3 }) {
         Text(this.chapter.title)
           .fontSize(14).lineHeight('20fp').fontWeight(FontWeight.Medium)
-          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          .maxLines(this.systemFontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis })
           .fontColor(readerAppColor('app.text.heading', this.scheme));
         if (this.chapter.navigable) {
           Text(this.chapter.label())
             .fontSize(12).lineHeight('16fp')
-            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            .maxLines(this.systemFontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis })
             .fontColor(readerAppColor('app.text.secondary', this.scheme));
         }
       }
       .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
+      .width(this.systemFontScale >= 1.6 ? '100%' : undefined)
+      .flexGrow(1)
+      .constraintSize({ minHeight: 44 })
       .padding({ top: 10, bottom: 10 })
       .id(this.titleControlId)
       .constraintSize({ minHeight: 44 })
@@ -64,7 +69,7 @@ export struct SharedDownloadChapterRow {
           scrollCancelSeq: this.scrollCancelSeq, isCurrent: this.isCurrent, onAction: this.onActions });
       }
     }
-    .padding({ left: 14, right: 14 })
+    .padding({ left: 14, right: 14, bottom: this.systemFontScale >= 1.6 ? 8 : 0 })
     .width('100%')
     .border({ width: { bottom: 1 }, color: readerAppColor('TOK_ROW_DIVIDER', this.scheme) });
   }

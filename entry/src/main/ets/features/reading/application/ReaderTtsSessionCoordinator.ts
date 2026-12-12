@@ -6,7 +6,7 @@ import { errorMessageOf } from '../../../common/ErrorMessage.ts';
 import { ReaderStartupTrace, type ReaderTtsCapsuleTiming } from '../../../common/ReaderStartupTrace.ts';
 import type {
   ReaderTtsHost, ReaderTtsHostEvent, ReaderTtsHostSpeakRequest, ReaderTtsMediaMetadata,
-  ReaderTtsNativeSpeakPoint,
+  ReaderTtsNativeSpeakPoint, ReaderTtsHostProbe,
 } from '../../../platform/contracts/ReaderTtsHostContract.ts';
 import {
   createReaderTtsState, isReaderTtsSupportedPlaybackRate, readerTtsChapterKey, readerTtsCoreRateForMultiplier,
@@ -230,6 +230,7 @@ export function resolveTtsMediaMetadata(
 export class ReaderTtsSessionCoordinator {
   private readonly lane = new AsyncSerialLane();
   private readonly progressLane = new AsyncSerialLane();
+  private readonly controlWaiters = new Set<() => void>();
   private readonly ownerToken = nextTtsCoordinatorOwnerToken();
   private engine: HostTtsTransportState['engine'] = 'system';
   private audioActive = false;
@@ -335,7 +336,25 @@ export class ReaderTtsSessionCoordinator {
   private retireRequest(): number {
     this.clearWatchdog();
     this.speaking = undefined;
-    return ++this.control;
+    this.control += 1;
+    for (const cancel of this.controlWaiters) cancel();
+    this.controlWaiters.clear();
+    return this.control;
+  }
+
+  private waitForControl<T>(work: Promise<T>, control: number): Promise<T | undefined> {
+    return new Promise<T | undefined>((resolve, reject): void => {
+      const cancel = (): void => resolve(undefined);
+      if (control === this.control) this.controlWaiters.add(cancel);
+      else cancel();
+      void work.then((value: T): void => {
+        this.controlWaiters.delete(cancel);
+        resolve(value);
+      }, (error: Error): void => {
+        this.controlWaiters.delete(cancel);
+        reject(error);
+      });
+    });
   }
 
   private updateQueue(session: SpeechSession, snapshot: ReaderTtsQueueSnapshot): ReaderTtsQueueSnapshot {
@@ -395,12 +414,14 @@ export class ReaderTtsSessionCoordinator {
 
   private probe(publish: boolean, admit: () => boolean): Promise<boolean> {
     const generation = this.state.sessionGeneration;
-    const current = (): boolean => !this.disposed && generation === this.state.sessionGeneration && admit();
+    const control = this.control;
+    const current = (): boolean => !this.disposed && generation === this.state.sessionGeneration &&
+      control === this.control && admit();
     return this.lane.enqueue(async (): Promise<boolean> => {
       if (!current()) return false;
       if (publish && this.session === undefined) this.publish({ status: 'probing' });
       try {
-        const config = await this.gateway.getConfig();
+        const config = await this.waitForControl(this.gateway.getConfig(), control);
         if (!current()) return false;
         if (this.session === undefined && this.audition === undefined) {
           this.probedConfig = config;
@@ -408,8 +429,8 @@ export class ReaderTtsSessionCoordinator {
           if (!current()) return false;
           this.engine = config?.engine?.startsWith('http-tts:') ? 'http' : 'system';
         }
-        const probe = await this.host.probe();
-        if (!current()) return false;
+        const probe = await this.waitForControl<ReaderTtsHostProbe>(this.host.probe(), control);
+        if (!current() || probe === undefined) return false;
         if (publish && this.session === undefined) {
           this.publish({ status: probe.available ? 'idle' : 'unavailable', stopReason: probe.available ? undefined : 'engineUnavailable',
             errorMessage: probe.available ? undefined : probe.reason ?? '当前朗读引擎不可用' });
@@ -446,7 +467,6 @@ export class ReaderTtsSessionCoordinator {
     return this.enqueue(async (): Promise<void> => {
       try {
         await preview;
-        await this.progressLane.enqueue(async (): Promise<void> => {});
         const error = await stopped;
         await this.stopQueue(prior);
         if (prior !== undefined) await this.release();
@@ -725,7 +745,7 @@ export class ReaderTtsSessionCoordinator {
     } else {
       this.voidLogged(this.enqueue(async (): Promise<void> => {
         if (!this.disposed && this.session === undefined && this.audition === undefined && this.engine === 'system' && admit()) {
-          await this.host.probe(normalized, person);
+          await this.waitForControl(this.host.probe(normalized, person), this.control);
         }
       }), 'voice.prepare');
     }
@@ -739,17 +759,19 @@ export class ReaderTtsSessionCoordinator {
   private resetMediaMetadata(): void { this.host.updateMediaMetadata?.(DEFAULT_TTS_MEDIA_METADATA); }
 
   setTimer(duration: number | undefined): void {
-    const deadline = duration === undefined ? undefined : Date.now() + duration;
-    if (duration !== undefined && (!Number.isSafeInteger(duration) || duration <= 0 || !Number.isSafeInteger(deadline))) {
+    const activeDuration = this.session === undefined ? undefined : duration;
+    const deadline = activeDuration === undefined ? undefined : Date.now() + activeDuration;
+    if (activeDuration !== undefined &&
+      (!Number.isSafeInteger(activeDuration) || activeDuration <= 0 || !Number.isSafeInteger(deadline))) {
       throw new Error('定时停止时长无效');
     }
     this.clearTimer();
     this.publish({ timerDeadlineMs: deadline });
-    if (duration === undefined) return;
+    if (activeDuration === undefined) return;
     const revision = this.timerRevision;
     this.timer = setTimeout((): void => {
       if (revision === this.timerRevision && !this.disposed) this.voidLogged(this.stop('timer'), 'timer');
-    }, duration);
+    }, activeDuration);
   }
 
   private clearTimer(): void {
@@ -772,16 +794,23 @@ export class ReaderTtsSessionCoordinator {
       sessionGeneration: this.state.sessionGeneration + 1 });
     this.resetMediaMetadata();
     this.host.publishPlaybackState('stopped');
-    const task = this.enqueue(async (): Promise<void> => {
+    const progress = this.progressLane.enqueue(async (): Promise<void> => {});
+    const transport = this.lane.enqueue(async (): Promise<Error | undefined> => {
       await preview;
       const stopError = await stopped;
-      await this.progressLane.enqueue(async (): Promise<void> => {});
       await this.stopQueue(session);
       await this.release();
+      return stopError;
+    });
+    const task = transport.then(async (stopError: Error | undefined): Promise<void> => {
       if (control === this.control) this.publish({ status: 'idle', chapterIndex: undefined, chapterKey: undefined,
         sliceIndex: undefined, totalSlices: 0, charStart: undefined, charEnd: undefined, audioStarted: false,
         pauseReason: undefined, errorMessage: undefined });
+      if (reason === 'lifecycle') await progress;
       if (stopError !== undefined) throw stopError;
+    }, async (error: Error): Promise<void> => {
+      if (reason === 'lifecycle') await progress;
+      throw error;
     });
     this.stopping = task;
     return task.finally((): void => { if (this.stopping === task) this.stopping = undefined; });
@@ -830,7 +859,7 @@ export class ReaderTtsSessionCoordinator {
       this.audioActive = true;
       if (!this.current(session, control)) return false;
       if (!this.desired) return this.playCurrent(session, voice);
-      await this.host.speak(this.speakInput(session, slice, request.id, voice));
+      await this.waitForControl(this.host.speak(this.speakInput(session, slice, request.id, voice)), control);
     } catch (error) {
       if (!this.current(session, control)) return false;
       if (voice !== undefined) throw error;
@@ -955,9 +984,9 @@ export class ReaderTtsSessionCoordinator {
   }
 
   private async advance(session: SpeechSession, control: number): Promise<void> {
-    await this.progressLane.enqueue(async (): Promise<void> => {});
+    await this.waitForControl(this.progressLane.enqueue(async (): Promise<void> => {}), control);
     if (!this.current(session, control)) return;
-    const next = await this.chapterAdvance?.(session.input.chapter);
+    const next = await this.waitForControl(this.chapterAdvance?.(session.input.chapter) ?? Promise.resolve(undefined), control);
     if (!this.current(session, control)) return;
     const transition = await this.gateway.chapterPlan(session.input.chapter, next?.chapter, session.queue?.drainBehavior);
     if (!this.current(session, control)) return;

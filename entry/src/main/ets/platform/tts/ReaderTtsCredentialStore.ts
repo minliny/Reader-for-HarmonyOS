@@ -30,7 +30,8 @@ export class ReaderTtsCredentialStore {
       return decoded;
     } catch (error) {
       const code = typeof error === 'object' && error !== null ? (error as Record<string, unknown>)['code'] : undefined;
-      hilog.warn(0x5244, 'Reader', 'Online TTS credential read failed code=%{public}s', String(code ?? 'unknown'));
+      hilog.warn(0x5244, 'Reader', 'Online TTS credential read failed code=%{public}s',
+        typeof code === 'number' && Number.isSafeInteger(code) ? String(code) : 'unknown');
       throw new Error('在线语音密钥无法读取，请重新填写');
     }
   }

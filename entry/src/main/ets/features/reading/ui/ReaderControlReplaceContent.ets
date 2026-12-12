@@ -4,6 +4,8 @@ import { readerPressOpacity, readerPressScale, readerPressAnimation, readerPress
   from '../../../ui/foundation/ReaderPressMotion';
 import { LengthMetrics } from '@kit.ArkUI';
 import { errorMessageOf } from '../../../common/ErrorMessage';
+import { readerActionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
+import { readerScaledBarHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { ReaderFormField } from '../../../ui/controls/ReaderFormField';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
@@ -11,6 +13,7 @@ import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { READER_FONT_NOTO_SANS_SC_UI_BOLD, READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
 import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
+import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { ReaderEditingScrollBinding } from '../../../ui/layout/ReaderEditingScrollBinding';
@@ -97,6 +100,7 @@ struct ReaderReplaceEditorFlagRow {
 
 @Component
 export struct ReaderControlReplaceContent {
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   private readonly editingHost: ReaderEditingVisibility = new ReaderEditingVisibility();
   private readonly editorScroll: ReaderEditingScrollBinding = new ReaderEditingScrollBinding();
   private readonly editorScroller: Scroller = new Scroller();
@@ -138,10 +142,13 @@ export struct ReaderControlReplaceContent {
   private presentationRevision: number = 0;
   private mounted: boolean = false;
   private lastSessionKey: string = '';
+  private readonly ruleRows = new ReaderArrayDataSource<ReaderReplaceRule>();
+  private showingFullRules: boolean = false;
 
   aboutToAppear(): void {
     this.lastSessionKey = this.state.sessionKey;
     this.mounted = true;
+    this.syncRules();
   }
 
   aboutToDisappear(): void {
@@ -151,6 +158,7 @@ export struct ReaderControlReplaceContent {
   }
 
   private onSourceChanged(): void {
+    this.syncRules();
     if (this.state.sessionKey !== this.lastSessionKey) {
       this.lastSessionKey = this.state.sessionKey;
       this.dismissTemporaryLayer();
@@ -159,6 +167,7 @@ export struct ReaderControlReplaceContent {
   }
 
   private onMotionChanged(): void {
+    if (this.showingFullRules !== this.fullView()) this.syncRules();
     if (this.motionProgress > 0 && this.motionProgress < 1) this.dismissTemporaryLayer();
   }
 
@@ -203,8 +212,22 @@ export struct ReaderControlReplaceContent {
     this.previewResult = undefined;
   }
 
-  private viewRules(): ReaderReplaceRule[] {
-    return this.fullView() ? this.state.rules : this.state.rules.slice(0, 3);
+  private syncRules(): void {
+    this.showingFullRules = this.fullView();
+    this.ruleRows.syncRows(this.showingFullRules ? this.state.rules : this.state.rules.slice(0, 3),
+      (rule: ReaderReplaceRule): string => String(rule.id),
+      (prev: ReaderReplaceRule, next: ReaderReplaceRule): boolean =>
+        prev.name !== next.name || prev.pattern !== next.pattern || prev.replacement !== next.replacement ||
+        prev.isEnabled !== next.isEnabled || this.scopeSummary(prev) !== this.scopeSummary(next));
+  }
+
+  private compactSegments(): boolean {
+    // Back control + gap, segment insets and gap, then two four-glyph labels at 12.5fp.
+    return this.systemFontScale >= 1.6 && this.availableWidth < 56 + 100 * this.systemFontScale;
+  }
+
+  private segmentHeight(): number {
+    return readerScaledBarHeight(30, 18, this.systemFontScale, 4);
   }
 
   @Builder
@@ -230,8 +253,9 @@ export struct ReaderControlReplaceContent {
           .onClick((): void => { if (this.fullInput() || this.quickInput()) this.onBack(); });
 
         Row({ space: 4 }) {
-          Button('规则列表', { type: ButtonType.Normal, stateEffect: false })
-            .layoutWeight(1).height(30).padding(0).borderRadius(8)
+          Button(this.compactSegments() ? '规则' : '规则列表', { type: ButtonType.Normal, stateEffect: false })
+            .accessibilityText('规则列表')
+            .layoutWeight(1).height(this.segmentHeight()).padding(0).borderRadius(8)
             .fontFamily(this.layer !== 'preview' ? READER_FONT_NOTO_SANS_SC_UI_BOLD : READER_FONT_NOTO_SANS_SC_UI_MEDIUM)
             .fontSize(12.5).fontWeight(this.layer !== 'preview' ? FontWeight.Bold : FontWeight.Medium)
             .fontColor(readerAppColor(this.layer !== 'preview' ? 'TOK_READ_PRIMARY' : 'TOK_READ_MUTED', this.appThemeScheme))
@@ -242,10 +266,11 @@ export struct ReaderControlReplaceContent {
             .animation(readerPressAnimation(this.reduceMotion))
             .onTouch((event: TouchEvent): void => { this.pressTarget = readerPressTarget(event, this.pressTarget, 'list', this.fullInput() || this.quickInput()); })
             .accessibilitySelected(this.layer !== 'preview')
-            .responseRegion({ x: 0, y: -7, width: '100%', height: 44 })
+            .responseRegion(readerActionTouchRegion('100%', this.segmentHeight()))
             .onClick((): void => { if (this.layer === 'preview') this.dismissTemporaryLayer(); });
-          Button('预览效果', { type: ButtonType.Normal, stateEffect: false })
-            .layoutWeight(1).height(30).padding(0).borderRadius(8)
+          Button(this.compactSegments() ? '预览' : '预览效果', { type: ButtonType.Normal, stateEffect: false })
+            .accessibilityText('预览效果')
+            .layoutWeight(1).height(this.segmentHeight()).padding(0).borderRadius(8)
             .fontFamily(this.layer === 'preview' ? READER_FONT_NOTO_SANS_SC_UI_BOLD : READER_FONT_NOTO_SANS_SC_UI_MEDIUM)
             .fontSize(12.5).fontWeight(this.layer === 'preview' ? FontWeight.Bold : FontWeight.Medium)
             .fontColor(readerAppColor(this.layer === 'preview' ? 'TOK_READ_PRIMARY' : 'TOK_READ_MUTED', this.appThemeScheme))
@@ -256,76 +281,82 @@ export struct ReaderControlReplaceContent {
             .animation(readerPressAnimation(this.reduceMotion))
             .onTouch((event: TouchEvent): void => { this.pressTarget = readerPressTarget(event, this.pressTarget, 'preview', this.readyInput()); })
             .accessibilitySelected(this.layer === 'preview')
-            .responseRegion({ x: 0, y: -7, width: '100%', height: 44 })
+            .responseRegion(readerActionTouchRegion('100%', this.segmentHeight()))
             .enabled(this.readyInput())
             .onClick((): void => { void this.preview(); });
         }
-          .layoutWeight(1).height(36).padding(3).borderRadius(10)
+          .layoutWeight(1).height(this.segmentHeight() + 6).padding(3).borderRadius(10)
           .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.appThemeScheme))
           .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appThemeScheme) });
 
-        if (!this.fullView()) {
-          ReaderButton({
-            label: '完整管理',
-            scheme: this.appThemeScheme,
-            focusId: 'reader-control-replace-expand',
-            onAction: (): void => { if (this.quickInput()) this.onExpand(); },
-          });
-        }
+        if (!this.fullView() && this.systemFontScale < 1.6) this.managementActions();
       }.width('100%').constraintSize({ minHeight: 44 }).alignItems(VerticalAlign.Center);
 
-      if (this.fullView()) {
-        Flex({
-          wrap: FlexWrap.Wrap,
-          justifyContent: FlexAlign.Start,
-          alignItems: ItemAlign.Center,
-          space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(6) },
-        }) {
-          ReaderButton({
-            label: '新增规则',
-            scheme: this.appThemeScheme,
-            primary: true,
-            actionEnabled: this.readyInput(),
-            focusId: `${this.state.sessionKey}:replace-editor:add`,
-            onAction: (): void => this.openEditor(),
-          });
-          ReaderButton({
-            label: '导入',
-            scheme: this.appThemeScheme,
-            actionEnabled: this.readyInput(),
-            onAction: (): void => this.openImport(),
-          });
-          ReaderButton({
-            label: '导出',
-            scheme: this.appThemeScheme,
-            actionEnabled: this.readyInput(),
-            onAction: (): void => { if (this.readyInput()) void this.perform(this.onExport); },
-          });
-        }.width('100%');
-      }
+      if (this.fullView() && this.systemFontScale < 1.6) this.managementActions();
     }.width('100%').padding({ bottom: 4 });
   }
 
   @Builder
+  private managementActions() {
+    if (!this.fullView()) {
+      ReaderButton({
+        label: '完整管理',
+        scheme: this.appThemeScheme,
+        focusId: 'reader-control-replace-expand',
+        onAction: (): void => { if (this.quickInput()) this.onExpand(); },
+      });
+    } else {
+      Flex({
+        wrap: FlexWrap.Wrap,
+        justifyContent: FlexAlign.Start,
+        alignItems: ItemAlign.Center,
+        space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(6) },
+      }) {
+        ReaderButton({
+          label: '新增规则',
+          scheme: this.appThemeScheme,
+          primary: true,
+          actionEnabled: this.readyInput(),
+          focusId: `${this.state.sessionKey}:replace-editor:add`,
+          onAction: (): void => this.openEditor(),
+        });
+        ReaderButton({
+          label: '导入',
+          scheme: this.appThemeScheme,
+          actionEnabled: this.readyInput(),
+          onAction: (): void => this.openImport(),
+        });
+        ReaderButton({
+          label: '导出',
+          scheme: this.appThemeScheme,
+          actionEnabled: this.readyInput(),
+          onAction: (): void => { if (this.readyInput()) void this.perform(this.onExport); },
+        });
+      }.width('100%');
+    }
+  }
+
+  @Builder
   private row(rule: ReaderReplaceRule) {
-    Row({ space: 8 }) {
+    Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(6) } }) {
       Column({ space: 3 }) {
         Text(rule.name)
           .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontWeight(FontWeight.Medium)
           .fontSize(13.5).lineHeight('18fp')
           .fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme))
-          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+          .maxLines(this.systemFontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis });
         if (this.fullView()) {
           Text(`${rule.pattern} → ${rule.replacement}`)
             .fontSize(12).lineHeight('16fp')
             .fontColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme))
-            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+            .maxLines(this.systemFontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis });
           Text(this.scopeSummary(rule))
             .fontSize(11).lineHeight('15fp')
             .fontColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme))
-            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+            .maxLines(this.systemFontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis });
         }
-      }.layoutWeight(1).alignItems(HorizontalAlign.Start);
+      }.width(this.fullView() && this.systemFontScale >= 1.6 ? '100%' : 70)
+        .flexGrow(1).alignItems(HorizontalAlign.Start);
       ReaderToggle({
         value: rule.isEnabled,
         actionEnabled: this.readyInput(),
@@ -491,16 +522,17 @@ export struct ReaderControlReplaceContent {
     Stack() {
       Column({ space: 4 }) {
         this.controls();
-        Scroll() {
-          Column({ space: 2 }) {
-            this.statusView();
-            ForEach(
-              this.viewRules(),
-              (rule: ReaderReplaceRule): void => this.row(rule),
-              (rule: ReaderReplaceRule): string =>
-                JSON.stringify([rule.id, rule.name, rule.pattern, rule.replacement, rule.isEnabled, this.scopeSummary(rule)]),
-            );
-          }.width('100%');
+        List({ space: 2 }) {
+          // Let management actions wrap and scroll without displacing the entire rule list.
+          if (this.systemFontScale >= 1.6) {
+            ListItem() { this.managementActions(); }
+          }
+          ListItem() {
+            Column() { this.statusView(); }.width('100%');
+          }
+          LazyForEach(this.ruleRows, (rule: ReaderReplaceRule): void => {
+            ListItem() { this.row(rule); }
+          }, (rule: ReaderReplaceRule): string => this.ruleRows.renderKey(rule));
         }.width('100%').layoutWeight(1).scrollBar(BarState.Auto);
       }.width('100%').height('100%').accessibilityLevel(this.layer === '' ? 'auto' : 'no-hide-descendants')
         .hitTestBehavior(this.layer === '' ? HitTestMode.Default : HitTestMode.None);

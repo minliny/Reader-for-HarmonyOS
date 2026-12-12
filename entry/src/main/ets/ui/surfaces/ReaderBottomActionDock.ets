@@ -1,9 +1,8 @@
 import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../common/HarmonyCapabilityPolicy';
-import { readerAppColor } from '../foundation/ReaderThemeRegistry';
 import type { ReaderFooterMode } from '../layout/ReaderPageChromeFrame';
 import { ReaderBackgroundEffectModifier } from '../layout/ReaderPageNativeAttributes';
-import { readerFrostedBarMaterial, readerFrostedPanelMaterial, readerFrostedSheetBorder,
-  readerFrostedSurfaceElevation, readerSurfaceElevation } from './ReaderSurfaceSpecs';
+import { readerClassicFloatingSurface, readerFrostedBarMaterial, readerFrostedSurfaceElevation,
+  readerSurfaceElevation, readerSurfaceLayerSpec } from './ReaderSurfaceSpecs';
 import { defaultNavigationPreferences, READER_NO_SHADOW, readerCustomSurfacePaint } from './ReaderSurfaceMaterial';
 
 /**
@@ -19,6 +18,7 @@ export struct ReaderBottomActionDock {
   @Prop scheme: string = '';
   @Prop mode: ReaderFooterMode = 'floatingActionBar';
   @Prop topRadius: number = 24;
+  @Prop dockStrokeWidth: number = 1;
   @Prop paddingTop: number = 12;
   @Prop paddingBottom: number = 0;
   @Prop paddingLeft: number = 0;
@@ -60,18 +60,14 @@ export struct ReaderBottomActionDock {
       })
       .borderRadius(this.effectiveRadius() > 0 ? { topLeft: this.effectiveRadius(), topRight: this.effectiveRadius() } : 0)
       .attributeModifier(new ReaderBackgroundEffectModifier(
-        this.mode === 'solid' ? readerAppColor('TOK_SURFACE_SOLID', this.effectiveScheme()) :
-          this.usesMaterialBacking() && this.material().frosted ? Color.Transparent :
-            readerAppColor('app.surface.dock', this.effectiveScheme()),
-        this.usesMaterialBacking() && this.material().frosted
-          ? (this.mode === 'floatingActionBar' ? readerFrostedPanelMaterial(this.effectiveScheme()) :
-            readerFrostedBarMaterial(this.effectiveScheme()))
-          : undefined))
-      .border(this.mode === 'solid'
-        ? { width: { top: 1 }, color: readerAppColor('TOK_LINE', this.effectiveScheme()) }
-        : (this.usesMaterialBacking() && this.material().frosted
-          ? { width: { top: 1 }, color: readerFrostedSheetBorder(this.effectiveScheme()) }
-          : { width: { top: 1 }, color: readerAppColor('app.border.control', this.effectiveScheme()) }))
+        this.usesMaterialBacking() && this.material().frosted ? Color.Transparent :
+          readerClassicFloatingSurface(this.effectiveScheme()),
+        this.usesMaterialBacking() && this.material().frosted ? readerFrostedBarMaterial(this.effectiveScheme()) : undefined))
+      .border({
+        width: this.mode === 'solid' ? { top: 1 } : this.dockStrokeWidth,
+        color: readerSurfaceLayerSpec('chromeBar', this.effectiveScheme(),
+          this.usesMaterialBacking() && this.material().frosted ? 'frosted' : 'solid').outline,
+      })
       .clip(this.effectiveRadius() > 0);
     }
     .width('100%')

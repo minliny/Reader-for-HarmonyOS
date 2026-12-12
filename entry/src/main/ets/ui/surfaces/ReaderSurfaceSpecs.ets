@@ -2,8 +2,78 @@ import { readerAppColor } from '../foundation/ReaderThemeRegistry';
 import type { ReaderAppColorRole } from '../foundation/ReaderThemeRegistry';
 import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
 import { TOK_CONTENT_MAX_W_TABLET, TOK_SCREEN_INSET } from '../foundation/ReaderLayoutTokens';
-export { readerNativeScrolledHeaderSolid } from '../layout/ReaderFrameStyle';
+import {
+  readerNativeScrolledHeaderSolid,
+  readerSurfaceDensityBucket,
+  readerSurfaceLayerSpec,
+  readerFrostedSheetBorder,
+  readerFrostedContentSheetFill,
+  readerFloatingHudShadowPaint,
+  readerFrostedPopoverShadowPaint,
+  type ReaderSurfaceShadowPaint,
+  readerSurfaceScheme,
+  ReaderSurfaceLayerSpec,
+  type ReaderSurfaceTier,
+  type ReaderSurfaceScheme,
+  type ReaderSurfaceMaterialState,
+} from './ReaderReadingPanelPaint';
+
+export {
+  readerNativeScrolledHeaderSolid,
+  readerSurfaceDensityBucket,
+  readerSurfaceLayerSpec,
+  readerFrostedSheetBorder,
+  readerSurfaceScheme,
+  ReaderSurfaceLayerSpec,
+};
 export { READER_EFFECT_SYS_OPTIONS } from '../layout/ReaderPageNativeAttributes';
+export type {
+  ReaderSurfaceLayerSpecInit,
+  ReaderSurfaceTier,
+  ReaderSurfaceScheme,
+  ReaderSurfaceMaterialState,
+} from './ReaderReadingPanelPaint';
+
+const SURFACE_EFFECT_CACHE: Map<string, BackgroundEffectOptions> = new Map<string, BackgroundEffectOptions>();
+
+export function readerSurfaceLayerEffect(tier: ReaderSurfaceTier, scheme: string,
+  material: ReaderSurfaceMaterialState = 'frosted', radiusOverride: number = 0): BackgroundEffectOptions {
+  const spec = readerSurfaceLayerSpec(tier, scheme, material);
+  const requested = Number.isFinite(radiusOverride) && radiusOverride > 0 ? radiusOverride : spec.blurRadiusVp;
+  const radius = material === 'frosted' ? Math.max(18, Math.min(22, requested)) : 0;
+  const key = `${spec.tier}:${spec.scheme}:${spec.material}:${spec.densityBucket}:${radius}`;
+  let effect = SURFACE_EFFECT_CACHE.get(key);
+  if (effect === undefined) {
+    effect = {
+      radius,
+      saturation: spec.blurSaturation,
+      brightness: spec.blurBrightness,
+      color: spec.fill,
+      inactiveColor: spec.inactiveColor,
+      policy: BlurStyleActivePolicy.FOLLOWS_WINDOW_ACTIVE_STATE,
+    };
+    SURFACE_EFFECT_CACHE.set(key, effect);
+  }
+  return effect;
+}
+
+const ELEVATION_CACHE: Map<string, ShadowOptions> = new Map<string, ShadowOptions>();
+
+export function readerSurfaceShadowOptions(paint: ReaderSurfaceShadowPaint): ShadowOptions {
+  return {
+    radius: paint.radius, offsetX: paint.offsetX, offsetY: paint.offsetY,
+    color: paint.color, fill: paint.fill, type: ShadowType.COLOR,
+  };
+}
+
+function cachedShadow(key: string, create: () => ShadowOptions): ShadowOptions {
+  let shadow = ELEVATION_CACHE.get(key);
+  if (shadow === undefined) {
+    shadow = create();
+    ELEVATION_CACHE.set(key, shadow);
+  }
+  return shadow;
+}
 
 export type ReaderSurfaceElevationKind = 'embedded' | 'fixed' | 'floating' | 'raised' | 'popover' | 'sheet' | 'card' | 'cover' | 'control' | 'dialog';
 class ReaderSurfaceElevationSpec {
@@ -45,17 +115,20 @@ function resolveSurfaceElevationSpec(kind: ReaderSurfaceElevationKind): ReaderSu
 /** ArkUI ShadowOptions radius/offset are physical px (SDK common.d.ts:7484).
  * Specs are logical vp, resolved once through the live window density. */
 export function readerSurfaceElevation(kind: ReaderSurfaceElevationKind, scheme: string): ShadowOptions {
-  const spec = resolveSurfaceElevationSpec(kind);
   const observedDensity = readerWindowMetrics().densityPixels;
-  const density = Number.isFinite(observedDensity) && observedDensity > 0 ? observedDensity : 1;
-  if (kind === 'raised' || kind === 'sheet' || kind === 'popover' || kind === 'floating' || kind === 'dialog') {
-    // The actual material node owns its native border, radius and shadow.
-    // No second bitmap, independent bounds or destination-out mask.
-    return { radius: spec.radiusVp * density, offsetX: 0, offsetY: spec.offsetYVp * density,
-      color: readerAppColor(spec.shadowRole, scheme), type: ShadowType.COLOR, fill: false };
-  }
-  return { radius: spec.radiusVp * density, offsetX: 0, offsetY: spec.offsetYVp * density,
-    color: readerAppColor(spec.shadowRole, scheme) };
+  const densityBucket = readerSurfaceDensityBucket(observedDensity);
+  const key = `elevation:${kind}:${readerSurfaceScheme(scheme)}:${densityBucket}`;
+  return cachedShadow(key, (): ShadowOptions => {
+    const spec = resolveSurfaceElevationSpec(kind);
+    if (kind === 'raised' || kind === 'sheet' || kind === 'popover' || kind === 'floating' || kind === 'dialog') {
+      // The actual material node owns its native border, radius and shadow.
+      // No second bitmap, independent bounds or destination-out mask.
+      return { radius: spec.radiusVp * densityBucket, offsetX: 0, offsetY: spec.offsetYVp * densityBucket,
+        color: readerAppColor(spec.shadowRole, scheme), type: ShadowType.COLOR, fill: false };
+    }
+    return { radius: spec.radiusVp * densityBucket, offsetX: 0, offsetY: spec.offsetYVp * densityBucket,
+      color: readerAppColor(spec.shadowRole, scheme) };
+  });
 }
 
 export function readerFrostedSurfaceElevation(
@@ -63,35 +136,31 @@ export function readerFrostedSurfaceElevation(
   scheme: string,
 ): ShadowOptions {
   const observedDensity = readerWindowMetrics().densityPixels;
-  const density = Number.isFinite(observedDensity) && observedDensity > 0 ? observedDensity : 1;
-  if (kind === 'sheet') {
+  const densityBucket = readerSurfaceDensityBucket(observedDensity);
+  const key = `frosted-elevation:${kind}:${readerSurfaceScheme(scheme)}:${densityBucket}`;
+  return cachedShadow(key, (): ShadowOptions => {
+    if (kind === 'sheet') {
+      return {
+        radius: (scheme === 'night' ? 18 : 16) * densityBucket,
+        offsetX: 0,
+        offsetY: -2 * densityBucket,
+        color: scheme === 'night' ? '#66000000' : '#1F181A18',
+        type: ShadowType.COLOR,
+        fill: false,
+      };
+    }
+    if (kind === 'popover') {
+      return readerSurfaceShadowOptions(readerFrostedPopoverShadowPaint(scheme, densityBucket));
+    }
     return {
-      radius: (scheme === 'night' ? 18 : 16) * density,
+      radius: (scheme === 'night' ? 12 : 10) * densityBucket,
       offsetX: 0,
-      offsetY: -2 * density,
-      color: scheme === 'night' ? '#66000000' : '#1F181A18',
+      offsetY: 2 * densityBucket,
+      color: scheme === 'night' ? '#59000000' : '#1C181A18',
       type: ShadowType.COLOR,
       fill: false,
     };
-  }
-  if (kind === 'popover') {
-    return {
-      radius: (scheme === 'night' ? 14 : 12) * density,
-      offsetX: 0,
-      offsetY: 3 * density,
-      color: scheme === 'night' ? '#66000000' : '#1E181A18',
-      type: ShadowType.COLOR,
-      fill: false,
-    };
-  }
-  return {
-    radius: (scheme === 'night' ? 12 : 10) * density,
-    offsetX: 0,
-    offsetY: 2 * density,
-    color: scheme === 'night' ? '#59000000' : '#1C181A18',
-    type: ShadowType.COLOR,
-    fill: false,
-  };
+  });
 }
 
 export function readerFloatingHudShadow(
@@ -100,91 +169,28 @@ export function readerFloatingHudShadow(
   frosted: boolean = false,
 ): ShadowOptions {
   const observedDensity = readerWindowMetrics().densityPixels;
-  const density = Number.isFinite(observedDensity) && observedDensity > 0 ? observedDensity : 1;
-  if (frosted) {
-    if (placement === 'bottom') {
-      return {
-        radius: (scheme === 'night' ? 20 : 18) * density,
-        offsetX: 0,
-        offsetY: -2 * density,
-        color: scheme === 'night' ? '#66000000' : '#1F181A18',
-        type: ShadowType.COLOR,
-        fill: false,
-      };
-    }
-    return {
-      radius: (scheme === 'night' ? 16 : 14) * density,
-      offsetX: 0,
-      offsetY: (scheme === 'night' ? 4 : 3) * density,
-      color: scheme === 'night' ? '#59000000' : '#1C181A18',
-      type: ShadowType.COLOR,
-      fill: false,
-    };
+  const densityBucket = readerSurfaceDensityBucket(observedDensity);
+  const key = `hud:${placement}:${frosted ? 1 : 0}:${readerSurfaceScheme(scheme)}:${densityBucket}`;
+  let shadow = ELEVATION_CACHE.get(key);
+  if (shadow === undefined) {
+    shadow = readerSurfaceShadowOptions(readerFloatingHudShadowPaint(scheme, placement, frosted, densityBucket));
+    ELEVATION_CACHE.set(key, shadow);
   }
-  if (placement === 'bottom') {
-    return {
-      radius: (scheme === 'night' ? 24 : 22) * density,
-      offsetX: 0,
-      offsetY: -3 * density,
-      color: scheme === 'night' ? '#99000000' : '#381A1610',
-      type: ShadowType.COLOR,
-      fill: false,
-    };
-  }
-  return {
-    radius: (scheme === 'night' ? 18 : 16) * density,
-    offsetX: 0,
-    offsetY: (scheme === 'night' ? 6 : 5) * density,
-    color: scheme === 'night' ? '#80000000' : '#291A1610',
-    type: ShadowType.COLOR,
-    fill: false,
-  };
+  return shadow;
 }
 
 export function readerFloatingPlateShadow(scheme: string): ShadowOptions {
   const observedDensity = readerWindowMetrics().densityPixels;
-  const density = Number.isFinite(observedDensity) && observedDensity > 0 ? observedDensity : 1;
-  return {
-    radius: 5 * density,
+  const densityBucket = readerSurfaceDensityBucket(observedDensity);
+  return cachedShadow(`plate:${readerSurfaceScheme(scheme)}:${densityBucket}`, (): ShadowOptions => ({
+    radius: 5 * densityBucket,
     offsetX: 0,
-    offsetY: 1.5 * density,
+    offsetY: 1.5 * densityBucket,
     color: scheme === 'night' ? '#40000000' : '#211A1610',
     type: ShadowType.COLOR,
     fill: false,
-  };
+  }));
 }
-
-/** Raised chrome keeps its multi-layer geometry in the same surface authority.
- * Canvas blur is px; path/spread/offset coordinates remain logical vp. */
-export class ReaderShadowLayerSpec {
-  readonly radiusVp: number;
-  readonly offsetXVp: number;
-  readonly offsetYVp: number;
-  readonly spreadVp: number;
-  readonly shadowRole: ReaderAppColorRole;
-  constructor(radiusVp: number, offsetYVp: number, spreadVp: number, shadowRole: ReaderAppColorRole) {
-    this.radiusVp = radiusVp;
-    this.offsetXVp = 0;
-    this.offsetYVp = offsetYVp;
-    this.spreadVp = spreadVp;
-    this.shadowRole = shadowRole;
-  }
-}
-
-export class ReaderRaisedSurfaceSpec {
-  readonly canvasOutsetVp: number = 18;
-  readonly casterShiftVp: number = 1024;
-  // Paint far-to-near; CSS lists the frontmost contact shadow first.
-  readonly layers: ReaderShadowLayerSpec[] = [
-    new ReaderShadowLayerSpec(CHROME_SHADOW_RADIUS_VP, CHROME_SHADOW_OFFSET_VP, 0, 'app.chrome.raisedShadowAmbient'),
-    new ReaderShadowLayerSpec(5, 1, 0, 'app.chrome.raisedShadowNear'),
-    // A zero-blur offset casts a second hard outline beside the owner's border.
-    // Keep contact depth, with a short falloff at every display density.
-    new ReaderShadowLayerSpec(1, 1, 0, 'app.chrome.raisedShadowContact'),
-  ];
-}
-const RAISED_SURFACE_SPEC = new ReaderRaisedSurfaceSpec();
-export function readerRaisedSurfaceSpec(): ReaderRaisedSurfaceSpec { return RAISED_SURFACE_SPEC; }
 
 export class ReaderHeaderVeilSpec {
   readonly borderRole: ReaderAppColorRole = 'app.header.veilBorder';
@@ -195,26 +201,11 @@ export function readerHeaderVeilBorder(scheme: string): string {
   return readerAppColor(HEADER_VEIL_SPEC.borderRole, scheme);
 }
 
-export const READER_GLASS_BLUR_VP = 28;
-export const READER_HEAVY_GLASS_BLUR_VP = 32;
+export const READER_GLASS_BLUR_VP = 20;
+export const READER_HEAVY_GLASS_BLUR_VP = 22;
 
 export function readerFrostedBarMaterial(scheme: string): BackgroundEffectOptions {
-  if (scheme === 'night') {
-    return {
-      radius: 30,
-      saturation: 1.2,
-      brightness: 1.02,
-      color: '#D1242B27',
-      policy: BlurStyleActivePolicy.ALWAYS_ACTIVE,
-    };
-  }
-  return {
-    radius: 30,
-    saturation: 1.2,
-    brightness: 1.04,
-    color: '#E6FFFDF9',
-    policy: BlurStyleActivePolicy.ALWAYS_ACTIVE,
-  };
+  return readerSurfaceLayerEffect('chromeBar', scheme, 'frosted');
 }
 
 export function readerFrostedFloatingButtonMaterial(scheme: string): BackgroundEffectOptions {
@@ -246,63 +237,22 @@ export function readerFrostedFloatingButtonShadow(scheme: string): ShadowOptions
 }
 
 export function readerClassicFloatingSurface(scheme: string): string {
-  return readerAppColor('TOK_SURFACE_SOLID', scheme);
+  return readerSurfaceLayerSpec('chromeBar', scheme, 'solid').fill;
 }
 
 export function readerFrostedPanelMaterial(scheme: string,
-  radius: number = 32): BackgroundEffectOptions {
-  if (scheme === 'night') {
-    return {
-      radius,
-      saturation: 1.2,
-      brightness: 1.02,
-      color: '#D1242B27',
-      policy: BlurStyleActivePolicy.ALWAYS_ACTIVE,
-    };
-  }
-  return {
-    radius,
-    saturation: 1.2,
-    brightness: 1.04,
-    color: '#E6FFFDF9',
-    policy: BlurStyleActivePolicy.ALWAYS_ACTIVE,
-  };
+  radius: number = READER_GLASS_BLUR_VP): BackgroundEffectOptions {
+  return readerSurfaceLayerEffect('controlPanel', scheme, 'frosted', radius);
 }
 
 export function readerFrostedSheetMaterial(scheme: string): BackgroundEffectOptions {
-  if (scheme === 'night') {
-    return {
-      radius: 32,
-      saturation: 1.15,
-      brightness: 1.0,
-      color: '#F2222824',
-      policy: BlurStyleActivePolicy.ALWAYS_ACTIVE,
-    };
-  }
-  return {
-    radius: 32,
-    saturation: 1.18,
-    brightness: 1.0,
-    color: '#F2FFFDF9',
-    policy: BlurStyleActivePolicy.ALWAYS_ACTIVE,
-  };
-}
-
-export function readerFrostedSheetBorder(scheme: string): string {
-  return scheme === 'night' ? '#24FFFFFF' : '#1A1E2421';
-}
-
-export function readerFrostedTopBarBorder(scheme: string): string {
-  return scheme === 'night' ? '#30FFFFFF' : '#E6FFFFFF';
-}
-
-export function readerFrostedTopBarOutline(scheme: string): string {
-  return scheme === 'night' ? '#24FFFFFF' : '#161E2421';
+  return readerSurfaceLayerEffect('modalSheet', scheme, 'frosted');
 }
 
 export type ReaderFrostedInnerSurfaceKind = 'card' | 'elevated' | 'emphasis' | 'soft' | 'navBar' | 'navPill' | 'navPillBorder' | 'sheetGroup' | 'contentSheet';
 
 export function readerFrostedInnerSurfaceColor(kind: ReaderFrostedInnerSurfaceKind, scheme: string): string {
+  if (kind === 'contentSheet') return readerFrostedContentSheetFill(scheme);
   if (scheme === 'night') {
     if (kind === 'elevated') return '#EB272D28';
     if (kind === 'emphasis') return '#DB292F2A';
@@ -311,18 +261,16 @@ export function readerFrostedInnerSurfaceColor(kind: ReaderFrostedInnerSurfaceKi
     if (kind === 'navPill') return '#2E7BB094';
     if (kind === 'navPillBorder') return '#427BB094';
     if (kind === 'sheetGroup') return '#FF2B322E';
-    if (kind === 'contentSheet') return '#FF2A312D';
     return '#DB272D28';
   }
-  if (kind === 'elevated') return '#EDFFFCF8';
-  if (kind === 'emphasis') return '#C7FBF6EE';
-  if (kind === 'soft') return '#8FEEE6DB';
-  if (kind === 'navBar') return '#EBFFFCF8';
+  if (kind === 'elevated') return '#EAFBF7F1';
+  if (kind === 'emphasis') return '#D9F2EADD';
+  if (kind === 'soft') return '#C7EADFD2';
+  if (kind === 'navBar') return '#E3F7F1E6';
   if (kind === 'navPill') return '#1A1F3D31';
-  if (kind === 'navPillBorder') return '#241F3D31';
-  if (kind === 'sheetGroup') return '#FFFFFFFF';
-  if (kind === 'contentSheet') return '#FFFFFFFF';
-  return '#EBFFFCF8';
+  if (kind === 'navPillBorder') return '#335C4F3F';
+  if (kind === 'sheetGroup') return '#F2FAF5EC';
+  return '#E8F8F2E9';
 }
 const READER_BOTTOM_SHEET_RADIUS_VP = 24;
 const READER_BOTTOM_SHEET_MAX_WIDTH = 390;
@@ -447,9 +395,7 @@ export interface DialogSurfaceSpecInit {
   usesKeyboardSafeArea: boolean;
   padding: number;
   borderRadius: number;
-  backgroundRole: ReaderAppColorRole;
   hasShadow: boolean;
-  hasBorder: boolean;
   headerFontSize: number;
   headerFontFamily: DialogHeaderFontFamily;
   headerTextAlign: TextAlign;
@@ -475,9 +421,7 @@ export class DialogSurfaceSpec {
   readonly usesKeyboardSafeArea: boolean;
   readonly padding: number;
   readonly borderRadius: number;
-  readonly backgroundRole: ReaderAppColorRole;
   readonly hasShadow: boolean;
-  readonly hasBorder: boolean;
   readonly headerFontSize: number;
   readonly headerFontFamily: DialogHeaderFontFamily;
   readonly headerTextAlign: TextAlign;
@@ -501,9 +445,7 @@ export class DialogSurfaceSpec {
     this.usesKeyboardSafeArea = init.usesKeyboardSafeArea;
     this.padding = init.padding;
     this.borderRadius = init.borderRadius;
-    this.backgroundRole = init.backgroundRole;
     this.hasShadow = init.hasShadow;
-    this.hasBorder = init.hasBorder;
     this.headerFontSize = init.headerFontSize;
     this.headerFontFamily = init.headerFontFamily;
     this.headerTextAlign = init.headerTextAlign;
@@ -528,7 +470,7 @@ function createSourceDialogSpec(): DialogSurfaceSpec {
   return new DialogSurfaceSpec({
     maxWidth: 392, edgeGap: 16, widthPercent: 0, frameMode: 'card-inset', usesKeyboardSafeArea: true,
     padding: 19, borderRadius: DIALOG_RADIUS,
-    backgroundRole: 'TOK_SURFACE_ELEVATED', hasShadow: true, hasBorder: true,
+    hasShadow: true,
     headerFontSize: 17, headerFontFamily: 'ReaderNotoSansSCUIBold', headerTextAlign: TextAlign.Start,
     headerLineHeight: 24, headerGap: 9, bodyActionsGap: 10, bodyActionsOwnMargin: 0,
     actionsLayout: 'row', actionHeight: 44, actionBorderRadius: DIALOG_ACTION_RADIUS, actionUsesPressFeedback: true,
@@ -546,7 +488,7 @@ const DIALOG_SPECS: Record<DialogSpecId, DialogSurfaceSpec> = {
   'download-confirmation': new DialogSurfaceSpec({
     maxWidth: 306, edgeGap: 24, widthPercent: 0, frameMode: 'cap', usesKeyboardSafeArea: false,
     padding: 19, borderRadius: DIALOG_RADIUS,
-    backgroundRole: 'TOK_SURFACE_ELEVATED', hasShadow: false, hasBorder: true,
+    hasShadow: false,
     headerFontSize: 18, headerFontFamily: 'ReaderNotoSansSCUIBold', headerTextAlign: TextAlign.Start,
     headerLineHeight: 26, headerGap: 0, bodyActionsGap: 0, bodyActionsOwnMargin: 0,
     actionsLayout: 'row', actionHeight: 44, actionBorderRadius: DIALOG_ACTION_RADIUS, actionUsesPressFeedback: true,
@@ -556,7 +498,7 @@ const DIALOG_SPECS: Record<DialogSpecId, DialogSurfaceSpec> = {
   'book-removal': new DialogSurfaceSpec({
     maxWidth: 318, edgeGap: 20, widthPercent: 0, frameMode: 'cap', usesKeyboardSafeArea: false,
     padding: 19, borderRadius: DIALOG_RADIUS,
-    backgroundRole: 'TOK_SURFACE_ELEVATED', hasShadow: true, hasBorder: true,
+    hasShadow: true,
     headerFontSize: 18, headerFontFamily: 'ReaderNotoSansSCUIBold', headerTextAlign: TextAlign.Center,
     headerLineHeight: 26, headerGap: 10, bodyActionsGap: 20, bodyActionsOwnMargin: 0,
     actionsLayout: 'row', actionHeight: 44, actionBorderRadius: DIALOG_ACTION_RADIUS, actionUsesPressFeedback: true,
@@ -566,7 +508,7 @@ const DIALOG_SPECS: Record<DialogSpecId, DialogSurfaceSpec> = {
   'json-import': new DialogSurfaceSpec({
     maxWidth: 344, edgeGap: 16, widthPercent: 0, frameMode: 'card-inset', usesKeyboardSafeArea: true,
     padding: 19, borderRadius: DIALOG_RADIUS,
-    backgroundRole: 'TOK_SURFACE_ELEVATED', hasShadow: true, hasBorder: true,
+    hasShadow: true,
     headerFontSize: 18, headerFontFamily: 'ReaderNotoSansSCUIBold', headerTextAlign: TextAlign.Start,
     headerLineHeight: 26, headerGap: 12, bodyActionsGap: 12, bodyActionsOwnMargin: 0,
     actionsLayout: 'row', actionHeight: 44, actionBorderRadius: DIALOG_ACTION_RADIUS, actionUsesPressFeedback: true,
@@ -576,7 +518,7 @@ const DIALOG_SPECS: Record<DialogSpecId, DialogSurfaceSpec> = {
   'shelf-group': new DialogSurfaceSpec({
     maxWidth: 332, edgeGap: 16, widthPercent: 0, frameMode: 'card-inset', usesKeyboardSafeArea: true,
     padding: 19, borderRadius: DIALOG_RADIUS,
-    backgroundRole: 'TOK_SURFACE_ELEVATED', hasShadow: true, hasBorder: true,
+    hasShadow: true,
     headerFontSize: 18, headerFontFamily: 'ReaderNotoSansSCUIBold', headerTextAlign: TextAlign.Start,
     headerLineHeight: 26, headerGap: 4, bodyActionsGap: 16, bodyActionsOwnMargin: 0,
     actionsLayout: 'row', actionHeight: 44, actionBorderRadius: DIALOG_ACTION_RADIUS, actionUsesPressFeedback: true,
@@ -586,7 +528,7 @@ const DIALOG_SPECS: Record<DialogSpecId, DialogSurfaceSpec> = {
   'local-import': new DialogSurfaceSpec({
     maxWidth: 344, edgeGap: 16, widthPercent: 0, frameMode: 'card-inset', usesKeyboardSafeArea: true,
     padding: 19, borderRadius: DIALOG_RADIUS,
-    backgroundRole: 'TOK_SURFACE_ELEVATED', hasShadow: true, hasBorder: true,
+    hasShadow: true,
     headerFontSize: 18, headerFontFamily: 'ReaderNotoSansSCUIBold', headerTextAlign: TextAlign.Start,
     headerLineHeight: 26, headerGap: 14, bodyActionsGap: 16, bodyActionsOwnMargin: 0,
     actionsLayout: 'row', actionHeight: 44, actionBorderRadius: DIALOG_ACTION_RADIUS, actionUsesPressFeedback: true,
@@ -613,8 +555,6 @@ export interface SheetSurfaceSpecOptions {
   readonly titleInset?: number;
   readonly titleBottom?: number;
   readonly contentBottom?: number;
-  readonly hostBackgroundRole?: ReaderAppColorRole;
-  readonly hostBorderRole?: ReaderAppColorRole;
 }
 
 /** One opaque frame and safe bottom, with naturally measured content. */
@@ -636,11 +576,8 @@ export class SheetSurfaceSpec {
   readonly borderRadius: number = READER_BOTTOM_SHEET_RADIUS_VP;
   readonly handleRole: ReaderAppColorRole = 'TOK_SS_DRAWER_HANDLE';
   readonly titleRole: ReaderAppColorRole = 'TOK_INK';
-  readonly hostBackgroundRole: ReaderAppColorRole = 'app.bookshelf.sheetSurface';
   readonly hostMaskRole: ReaderAppColorRole = 'TOK_SS_DRAWER_SCRIM';
   readonly hostElevation: ReaderSurfaceElevationKind = 'sheet';
-  readonly hostBorderWidth: number = 1;
-  readonly hostBorderRole: ReaderAppColorRole = 'app.border.modalHighlight';
   readonly compactHeader: boolean = false;
   readonly closeSize: number = 44;
   readonly closeIcon: number = 18;
@@ -661,8 +598,6 @@ export class SheetSurfaceSpec {
     else if (options?.horizontalInset !== undefined) this.titleInset = options.horizontalInset;
     if (options?.titleBottom !== undefined) this.titleBottom = options.titleBottom;
     if (options?.contentBottom !== undefined) this.contentBottom = options.contentBottom;
-    if (options?.hostBackgroundRole !== undefined) this.hostBackgroundRole = options.hostBackgroundRole;
-    if (options?.hostBorderRole !== undefined) this.hostBorderRole = options.hostBorderRole;
   }
 }
 
@@ -674,14 +609,11 @@ const SHEET_SPECS: Record<SheetSpecId, SheetSurfaceSpec> = {
     maxWidth: TOK_CONTENT_MAX_W_TABLET,
     horizontalInset: TOK_SCREEN_INSET,
     contentBottom: TOK_SCREEN_INSET,
-    hostBackgroundRole: 'app.surface.menuSolid',
   }),
   'settings-select': new SheetSurfaceSpec(true, {
     maxWidth: READER_BOTTOM_SHEET_MAX_WIDTH,
     horizontalInset: 14,
     contentBottom: 20,
-    hostBackgroundRole: 'app.surface.sheetBacking',
-    hostBorderRole: 'app.border.sheetTopSubtle',
   }),
   'source-v9-check': new SheetSurfaceSpec(true, {
     maxWidth: READER_BOTTOM_SHEET_MAX_WIDTH,

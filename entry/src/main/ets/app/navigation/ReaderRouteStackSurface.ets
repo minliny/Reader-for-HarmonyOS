@@ -12,7 +12,9 @@ import type { ReaderRoute, ReaderRouteMotionKind } from './ReaderNavigation';
 import { READER_RETAINED_DETAIL_LANE, READER_ROUTE_EDGE_BACK_COMMIT_FRACTION, READER_ROUTE_PARENT_DIM,
   readerDetailSceneOpacity, readerRouteMotionPose, type ReaderDetailSceneSnapshot } from './ReaderRouteMotionModel';
 import { ReaderPostLayoutFrame } from '../../ui/layout/ReaderPostLayoutFrame';
+import type { LayoutInvariantTag } from '../../ui/layout/LayoutInvariantEvaluator';
 import { READER_TOP_BAR_HEIGHT_VP } from '../../ui/layout/ReaderScrollLayout';
+import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_INVARIANT_PROPERTY } from '../../ui/foundation/ReaderLayoutInvariantSignals';
 import { motionAnimateParam, motionSpecGet, readerMotionStandardCurve } from '../../ui/foundation/MotionSpec';
 import { readerMotionReducedFadeParam } from '../../ui/foundation/ReaderMotionPolicy';
 import { readerMotionNowMs } from '../../ui/foundation/ReaderMotionClock';
@@ -78,6 +80,7 @@ export struct ReaderRouteStackSurface {
   @Prop rootTitleBarActions: boolean = false;
   @Prop rootTitleBarSafeTop: number = 0;
   @Prop secondaryChromeSafeTop: number = -1;
+  @Prop secondaryHeaderAuditActive: boolean = true;
   @Prop useHdsNavigation: boolean = false;
   @BuilderParam titleBarMenus: () => void = this.emptyTitleBarMenus;
   // The detail cover is a single live destination above an external retained reader.
@@ -651,6 +654,10 @@ export struct ReaderRouteStackSurface {
     }
     .id(route === 'detail' && !this.hideSecondaryTitle(chrome) && readerTransitionsEnabled() ? READER_DETAIL_TRANSITION_HEADER : undefined)
     .width('100%').height(READER_TOP_BAR_HEIGHT_VP).clip(false)
+    .customProperty(READER_LAYOUT_INVARIANT_PROPERTY,
+      READER_LAYOUT_DEBUG_BUILD && this.secondaryHeaderAuditActive && route === this.route && !this.hideSecondaryTitle(chrome) ?
+        { role: 'fixed-header', id: 'reader-secondary-title-bar',
+          expectedHeightVp: READER_TOP_BAR_HEIGHT_VP, expectedTopGapVp: 0 } as LayoutInvariantTag : undefined)
     .translate({ x: this.laneX(route, route) })
     .opacity(this.laneOpacity(route, route))
     .visibility(route === 'detail' && this.readerDetailScene?.phase === 'retired' ? Visibility.Hidden : Visibility.Visible)

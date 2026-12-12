@@ -4,11 +4,11 @@ import { readerFloatingTabBottomInset } from './ReaderFloatingBarMetrics';
 import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
 import { APP_FLOATING_HEADER_BAR_HEIGHT, APP_HEADER_BAR_HEIGHT } from '../foundation/ReaderHeaderMetrics';
 import { ReaderMeasurementStore } from './ReaderMeasurements';
-import { ReaderPageGeometry, ReaderPageGeometryInput, readerPageSafeLeft,
+import { ReaderPageGeometry, ReaderPageGeometryInput, readerActionTrayViewportHeight, readerPageSafeLeft,
   readerPageSafeRight, resolveReaderPageGeometry } from './ReaderPageGeometry';
 import { ReaderStandardPageVariant, readerStandardPageSpec,
-  readerPageAreaLength, readerStandardPageContentEndInset, readerStandardPageFooterBottom,
-  READER_STANDARD_PAGE_CONTENT_GAP } from './ReaderPageShell';
+  readerPageAreaLength, readerStandardPageFooterBottom,
+  readerStandardPageResolvedContentEndInset, READER_STANDARD_PAGE_CONTENT_GAP } from './ReaderPageShell';
 import { ReaderFrameStyle } from './ReaderFrameStyle';
 import { applyReaderPageChromeFooter, applyReaderPageChromeHeader, isReaderPageNativeChromeActive,
   resolveReaderPageChromeFrameStyle, type ReaderFooterMode, type ReaderPageChromeMode } from './ReaderPageChromeFrame';
@@ -188,16 +188,9 @@ export struct ReaderStandardPage {
     const headerInputs = JSON.stringify([width, metrics.systemFontScale, metrics.densityPixels, metrics.ready,
       readerPageSafeLeft(metrics, originX, true), readerPageSafeRight(metrics, originX, this.viewportWidth, true),
       this.variant, this.effectiveFloatingHeader(), this.routeHeaderTopInset(), this.usesImmersiveTop()]);
-    const footerInputs = JSON.stringify([headerInputs, this.contentLeadingRail > 0,
-      this.initialFooterHeight, this.footerMode,
-      this.footerSafeBottom()]);
     if (headerInputs !== this.headerInputs) {
       this.headerInputs = headerInputs;
       this.measurementKey += 1;
-    }
-    if (footerInputs !== this.footerInputs) {
-      this.footerInputs = footerInputs;
-      this.footerMeasurementKey += 1;
     }
     this.refreshGeometry();
   }
@@ -253,12 +246,23 @@ export struct ReaderStandardPage {
       }
     }
     input.footerSafeBottom = this.footerSafeBottom();
+    // The viewport or a fresh header receipt can resize a tray without changing
+    // width. Fence the old receipt before looking up this generation's height.
+    const footerInputs = JSON.stringify([this.measurementKey, this.contentLeadingRail > 0,
+      this.initialFooterHeight, this.footerMode, this.contentEndInset, this.reserveFloatingFooter,
+      input.footerSafeBottom, this.footerMode === 'floatingActionBar' ? readerActionTrayViewportHeight(input) : 0]);
+    if (footerInputs !== this.footerInputs) {
+      this.footerInputs = footerInputs;
+      this.footerMeasurementKey += 1;
+    }
     applyReaderPageChromeFooter(input, this.footerMode, this.footerHeight(), 0);
+    const footerReservedInset = input.contentEndInset;
     input.contentLeadingRail = this.contentLeadingRail;
     if (this.footerMode !== 'solid') {
       if (this.contentEndInset >= 0) input.contentEndInset = this.contentEndInset;
       else if (!this.reserveFloatingFooter) {
-        input.contentEndInset = readerStandardPageContentEndInset(this.variant, metrics, input.footerHeight);
+        input.contentEndInset = readerStandardPageResolvedContentEndInset(this.variant, metrics, this.footerMode,
+          input.footerHeight, footerReservedInset);
       }
     }
     input.contentMaxWidth = readerStandardPageSpec(this.variant).maxWidth;

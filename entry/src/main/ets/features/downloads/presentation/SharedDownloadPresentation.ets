@@ -86,15 +86,23 @@ export class SharedDownloadPresentation {
       if (!this.isCurrent(identity)) return;
       this.updateRecovery(snapshot.error);
       const previous = new Map(this.paint.jobs.map(job => [job.key, job]));
-      const changed = snapshot.jobs.filter(job => {
+      const changes = new Map<string, ShelfBook>();
+      for (const job of snapshot.jobs) {
         const old = previous.get(job.key);
-        return old?.status !== job.status || old?.completedChapters !== job.completedChapters;
-      });
+        const newBook = old === undefined && !this.paint.rows.some(row => row.key === job.key);
+        const mangaChanged = job.book.contentKind === 'manga' &&
+          (old?.status !== job.status || old?.completedChapters !== job.completedChapters);
+        if (newBook || mangaChanged) {
+          changes.set(job.key, job.book);
+        }
+      }
+      const changedBook = snapshot.changedBook;
+      if (changedBook !== undefined) changes.set(downloadKey(changedBook.sourceId, changedBook.bookId), changedBook);
       this.paint = { rows: this.paint.rows, jobs: snapshot.jobs, loading: this.paint.loading,
         error: this.paint.error, storage: this.paint.storage, policy: this.paint.policy, storageBusy: this.paint.storageBusy };
-      for (const job of changed) {
-        void this.scheduleBookRefresh(identity, job.key, job.book);
-      }
+      changes.forEach((book: ShelfBook, key: string): void => {
+        void this.scheduleBookRefresh(identity, key, book);
+      });
     });
     void this.reload(identity, readingBook);
     void this.refreshStorage(identity);
@@ -103,6 +111,7 @@ export class SharedDownloadPresentation {
   retire(): void {
     this.unbind?.();
     this.unbind = undefined;
+    this.opening?.core.dispose();
     this.opening = undefined;
     this.identity = '';
     this.bookRefreshInFlight.clear();

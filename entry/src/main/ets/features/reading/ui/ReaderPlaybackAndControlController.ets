@@ -1,4 +1,5 @@
 import type { ReaderContentSearchGateway } from '../presentation/ReaderContentSearchPublication';
+import type { ReadingPlaybackOwner } from '../application/ReadingAuxiliaryFlowBridge';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ReaderTtsPrivacyPreferences } from '../../../app/ReaderTtsPrivacyPreferences';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
@@ -106,6 +107,7 @@ export interface ReaderPlaybackEffects {
   readonly refreshChapter: () => void;
   readonly hydrateCatalog: () => Promise<void> | undefined;
   readonly advanceSpeechChapter: (index: number, offset: number) => void;
+  readonly retireStalePlaybackChapter: () => void;
   readonly commitSpeechProgress: (chapter: ReadingSessionChapter, anchor: CoreReadingAnchor,
     layout: CoreReadingLayout, current: () => boolean, selection: number) => Promise<void>;
   readonly completeEntryWindow: (chapter: ReadingSessionChapter) => Promise<void>;
@@ -187,6 +189,26 @@ export class ReaderPlaybackAndControlController {
     if (!readerControlHostVisible(current)) return;
     this.launchMotion.rememberCapsuleOriginOnHide(readerControlContentLocation(current));
     this.dismissControlShell();
+  }
+
+  hideControlAfterChapterCommit(): void {
+    if (!this.controlVisible() || this.controlShellExitArmed()) return;
+    const lifecycle = this.ctx.renderState.published.lifecycleGeneration;
+    const selection = this.ctx.route.chapterSelectionToken();
+    const openRevision = this.ctx.renderState.chrome.controlOpenRevision;
+    try {
+      this.ctx.route.uiContext().postFrameCallback(new ReaderUIFrameCallback((): void => {
+        if (this.ctx.renderState.published.mounted &&
+          lifecycle === this.ctx.renderState.published.lifecycleGeneration &&
+          selection === this.ctx.route.chapterSelectionToken() &&
+          openRevision === this.ctx.renderState.chrome.controlOpenRevision &&
+          this.controlVisible() && !this.controlShellExitArmed()) {
+          this.hideControl();
+        }
+      }));
+    } catch (_) {
+      this.hideControl();
+    }
   }
 
   dismissControlShell(): void {
@@ -399,6 +421,30 @@ export class ReaderPlaybackAndControlController {
 
   // ---- Auto-page, Prefetch & Capsule Visibility ----
 
+  retireNavigationPlayback(owner?: ReadingPlaybackOwner): void {
+    this.ctx.shared.auxiliaryFlows.retirePlayback({
+      retirePendingStarts: (): void => this.retirePendingStarts(),
+      stopSpeech: (): void => {
+        this.invalidateSpeechFollow();
+        this.clearTtsChapterEndTimer();
+        const status = this.ctx.renderState.session.ttsState.status;
+        if (status === 'playing' || status === 'preparing' || status === 'paused' ||
+          status === 'resuming' || status === 'interrupted') {
+          this.stopTtsSession('contentChanged', (error: Error): void => {
+            hilog.warn(0x5244, 'Reader', 'TTS navigation stop warning: %{private}s', errorMessageOf(error));
+          });
+        } else {
+          this.stopReaderTtsAudition();
+        }
+      },
+      stopAutomaticPage: (): void => {
+        this.ctx.shared.autoPage.reset();
+        this.effects.cancelAutomaticPageStart('autoTimer');
+        this.launchMotion.onSessionStopped('autoPage');
+      },
+    }, owner);
+  }
+
   retirePendingStarts(): void {
     const startPending = this.ttsStartGeneration;
     const autoPending = this.ctx.shared.autoPage.pendingStart();
@@ -442,7 +488,7 @@ export class ReaderPlaybackAndControlController {
       speechPauseCurrent: (_speech, start: number): (() => boolean) => (): boolean =>
         this.ctx.renderState.published.mounted && this.ctx.shared.autoPage.isStartCurrent(start),
       pauseFailed: (error: Error, isCurrent: () => boolean): void => {
-        if (isCurrent()) hilog.warn(0x5244, 'Reader', 'Auto-page TTS pause failed: %{public}s', errorMessageOf(error));
+        if (isCurrent()) hilog.warn(0x5244, 'Reader', 'Auto-page TTS pause failed: %{private}s', errorMessageOf(error));
       },
       admitStart: (start: number): boolean => this.ctx.shared.autoPage.admitStart(start),
       start: (resuming: boolean): void => {
@@ -552,6 +598,9 @@ export class ReaderPlaybackAndControlController {
       (state: ReaderTtsState): void => {
         if (!active()) return;
         this.ctx.renderState.session.ttsState = state;
+        const follow = this.ctx.renderState.published.activeTtsFollowLease;
+        if (follow !== undefined && !this.ctx.renderState.isTtsFollowCurrent(follow)) this.invalidateSpeechFollow();
+        else this.effects.retireStalePlaybackChapter();
         this.launchMotion.syncTtsLaunchState(state.status);
         this.refreshTtsWindowPolicy();
         this.syncTtsFollowState(state);
@@ -761,6 +810,7 @@ export class ReaderPlaybackAndControlController {
     this.ctx.shared.ttsFollow.positioning = undefined;
     this.ctx.renderState.published.activeTtsFollowLease = undefined;
     this.effects.cancelAutomaticPageStart('ttsFollow');
+    this.effects.retireStalePlaybackChapter();
   }
 
   scheduleTtsFollow(): void {
@@ -887,7 +937,7 @@ export class ReaderPlaybackAndControlController {
 
   pauseTts(): void {
     void this.ttsCoordinatorValue?.pause().catch((error: Error): void => {
-      hilog.warn(0x5244, 'Reader', 'TTS pause warning: %{public}s', errorMessageOf(error));
+      hilog.warn(0x5244, 'Reader', 'TTS pause warning: %{private}s', errorMessageOf(error));
     });
   }
 
@@ -902,11 +952,11 @@ export class ReaderPlaybackAndControlController {
       }
     }).catch((error: Error): void => {
       if (morphing || this.ctx.renderState.overlay.sessionLaunch?.geometry.type === 'tts') this.launchMotion.cancel('failure');
-      hilog.warn(0x5244, 'Reader', 'TTS resume warning: %{public}s', errorMessageOf(error));
+      hilog.warn(0x5244, 'Reader', 'TTS resume warning: %{private}s', errorMessageOf(error));
     });
   }
 
-  private stopTtsSession(source: 'user' | 'screenOff', onFailure: (error: Error) => void): void {
+  private stopTtsSession(source: 'user' | 'screenOff' | 'contentChanged', onFailure: (error: Error) => void): void {
     this.ttsStartGeneration += 1;
     this.launchMotion.onSessionStopped('tts');
     void this.ttsCoordinatorValue?.stop(source).catch(onFailure);
@@ -915,7 +965,7 @@ export class ReaderPlaybackAndControlController {
   stopTts(): void {
     this.invalidateSpeechFollow();
     this.stopTtsSession('user', (error: Error): void => {
-      hilog.warn(0x5244, 'Reader', 'TTS stop warning: %{public}s', errorMessageOf(error));
+      hilog.warn(0x5244, 'Reader', 'TTS stop warning: %{private}s', errorMessageOf(error));
     });
   }
 
@@ -925,19 +975,19 @@ export class ReaderPlaybackAndControlController {
 
   previousTtsParagraph(): void {
     void this.ttsCoordinatorValue?.previous().catch((error: Error): void => {
-      hilog.warn(0x5244, 'Reader', 'TTS previous warning: %{public}s', errorMessageOf(error));
+      hilog.warn(0x5244, 'Reader', 'TTS previous warning: %{private}s', errorMessageOf(error));
     });
   }
 
   nextTtsParagraph(): void {
     void this.ttsCoordinatorValue?.next().catch((error: Error): void => {
-      hilog.warn(0x5244, 'Reader', 'TTS next warning: %{public}s', errorMessageOf(error));
+      hilog.warn(0x5244, 'Reader', 'TTS next warning: %{private}s', errorMessageOf(error));
     });
   }
 
   seekTtsParagraph(index: number): void {
     void this.ttsCoordinatorValue?.seek(index).catch((error: Error): void => {
-      hilog.warn(0x5244, 'Reader', 'TTS seek warning: %{public}s', errorMessageOf(error));
+      hilog.warn(0x5244, 'Reader', 'TTS seek warning: %{private}s', errorMessageOf(error));
     });
   }
 
@@ -1148,7 +1198,7 @@ export class ReaderPlaybackAndControlController {
 
   private logTtsFailure(stage: string, error: Error): void {
     const message = errorMessageOf(error);
-    hilog.warn(0x5244, 'Reader', 'TTS %{public}s failed: %{public}s', stage, message);
+    hilog.warn(0x5244, 'Reader', 'TTS %{public}s failed: %{private}s', stage, message);
     this.ctx.renderState.session.ttsState = readerTtsStateWithError(
       this.ctx.renderState.session.ttsState,
       message || ('TTS ' + stage + ' failed'),
@@ -1157,7 +1207,7 @@ export class ReaderPlaybackAndControlController {
 
   stopReaderTtsAudition(): void {
     void this.ttsCoordinatorValue?.stopAudition().catch((error: Error): void => {
-      hilog.warn(0x5244, 'Reader', 'TTS stop audition warning: %{public}s', errorMessageOf(error));
+      hilog.warn(0x5244, 'Reader', 'TTS stop audition warning: %{private}s', errorMessageOf(error));
     });
   }
 
@@ -1282,7 +1332,7 @@ export class ReaderPlaybackAndControlController {
         selection === this.ctx.route.chapterSelectionToken() &&
         this.sourceSwitchReveal.isEpoch(revealEpoch));
     } catch (error) {
-      hilog.warn(0x5244, 'Reader', 'Source switch toast warning: %{public}s', errorMessageOf(error as Error));
+      hilog.warn(0x5244, 'Reader', 'Source switch toast warning: %{private}s', errorMessageOf(error as Error));
     }
     this.ctx.renderState.overlay.sourceSwitchRevealOpacity = 1;
     this.ctx.route.uiContext().postFrameCallback(new ReaderUIFrameCallback((): void => {
@@ -1340,6 +1390,7 @@ export class ReaderPlaybackAndControlController {
     this.ctx.shared.autoPage.reset();
     this.resetQuickSearch();
     this.invalidateSpeechFollow();
+    this.clearTtsChapterEndTimer();
     this.ttsStartGeneration += 1;
     this.ttsPreparation.reset();
     this.ttsPreferences?.retireChoiceObservations();
@@ -1353,7 +1404,7 @@ export class ReaderPlaybackAndControlController {
     this.ttsPrivacyUnsubscribe?.();
     this.ttsPrivacyUnsubscribe = undefined;
     void this.ttsBinding?.coordinator.dispose().catch((error: Error): void => {
-      hilog.warn(0x5244, 'Reader', 'TTS dispose warning: %{public}s', errorMessageOf(error));
+      hilog.warn(0x5244, 'Reader', 'TTS dispose warning: %{private}s', errorMessageOf(error));
     });
     this.ttsBinding = undefined;
     this.ctx.renderState.session.ttsState = createReaderTtsState(false);

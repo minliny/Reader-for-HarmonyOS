@@ -20,6 +20,7 @@ import { CookieSessionStore } from '../platform/network/CookieSessionStore';
 import { ArkWebExecutor, type ArkWebLoginClearOutcome } from '../platform/network/ArkWebExecutor';
 import { SourceLoginScopedState } from '../common/SourceLoginSession';
 import { sourceLoginPageUrl } from './SourceLoginPageProjection';
+import { approvedInteractiveSubresourceUrls } from '../platform/network/InteractiveNetworkPolicy';
 import { ReadingBodyImageHost } from '../platform/reading-resources/ReadingBodyImageHost';
 import type { MangaOfflineNetworkProbe } from './MangaOfflineNetworkProbe';
 import { buildReaderPublicFixtureDirectory, type ReaderPublicFixtureScope } from '../common/diagnostics/ReaderPublicFixtureScope';
@@ -66,6 +67,7 @@ export interface ReaderJsonDocumentHost {
 export interface ReaderLocalBookHost {
   selectLocalBookInputs(canOpenPicker: () => boolean): Promise<LocalBookPreparation[]>;
   prepareSystemLocalBookInput(uri: string, admitFileName?: (fileName: string) => boolean): Promise<LocalBookPreparation>;
+  assertLocalBookImportReady?(input: LocalBookInput): Promise<void>;
   commitLocalBookInput(input: LocalBookInput): Promise<LocalBookAssetCommit>;
   retainedLocalBookSourcePath(bookId: string, isCurrent: () => boolean): Promise<string | undefined>;
   discardLocalBookInput(input: LocalBookInput): Promise<void>;
@@ -78,7 +80,7 @@ export interface ReaderSourceHost {
   clearSourceCookieSession(sourceId: string): Promise<void>;
   rememberSourceLoginState(sourceId: string, header: JsonObject | undefined, info: JsonObject | undefined): void;
   openSourceLogin(sourceId: string, loginUrl: string, sourceName: string,
-    isCurrent?: () => boolean, clearReport?: () => Promise<boolean>): Promise<void>;
+    isCurrent?: () => boolean, clearReport?: () => Promise<boolean>, subresourceUrls?: string[]): Promise<void>;
   executeSourceLoginRequest(request: JsonObject, current?: () => boolean): Promise<JsonObject>;
   takeSourceHttpDiagnostics(requestId: number): SourceHttpDiagnosticRecord[];
 }
@@ -108,7 +110,7 @@ export class ReaderHostRegistry {
 
   constructor(context: common.UIAbilityContext, mangaOfflineProbe?: MangaOfflineNetworkProbe,
     publicFixture?: ReaderPublicFixtureScope, publicSearchHttpIsCurrent?: () => boolean,
-    startsNewWork: () => boolean = (): boolean => true) {
+    startsNewWork: () => boolean = (): boolean => true, scope?: object) {
     this.context = context;
     this.mangaOfflineProbe = mangaOfflineProbe;
     this.publicSearchHttpFixture = readerPublicSearchHttpFixtureMode(publicFixture?.id);
@@ -132,6 +134,7 @@ export class ReaderHostRegistry {
       this.publicSearchHttpFixture,
       publicSearchHttpIsCurrent,
       startsNewWork,
+      scope,
     );
   }
 
@@ -193,7 +196,7 @@ export class ReaderHostRegistry {
   sourceLoginInfo(sourceId: string): JsonObject | undefined { return this.sourceLoginState.info(sourceId); }
 
   async openSourceLogin(sourceId: string, loginUrl: string, sourceName: string,
-    isCurrent?: () => boolean, clearReport?: () => Promise<boolean>): Promise<void> {
+    isCurrent?: () => boolean, clearReport?: () => Promise<boolean>, subresourceUrls?: string[]): Promise<void> {
     this.requireLiveHost();
     const clearSession = clearReport === undefined ? undefined : async (): Promise<ArkWebLoginClearOutcome> => {
       let cookiesCleared = false;
@@ -217,6 +220,8 @@ export class ReaderHostRegistry {
       `${sourceName} · 登录 / 验证`,
       isCurrent,
       clearSession,
+      undefined,
+      approvedInteractiveSubresourceUrls(subresourceUrls),
     );
   }
 
@@ -360,19 +365,18 @@ export class ReaderHostRegistry {
         if (request === undefined || current === undefined) {
           return Promise.reject(new Error('PUBLIC_FIXTURE_NETWORK_DISABLED'));
         }
-        return HttpExecuteHost.instance.execute(request, event.requestId, (): boolean => !current(), sourceCheck);
-      }
-      this.mangaOfflineProbe?.beforeCoreHttp(event.requestId);
-      if (this.responseAssetBridge !== undefined && event.params['responseAsset'] === true) {
         return HttpExecuteHost.instance.executeForCore(
-          this.injectSourceLoginHeaders(event.params),
-          event.requestId,
-          event.operationId,
-          this.responseAssetBridge,
-          undefined, sourceCheck,
+          request, event.requestId, event.operationId, undefined, (): boolean => !current(), sourceCheck,
         );
       }
-      return HttpExecuteHost.instance.execute(this.injectSourceLoginHeaders(event.params), event.requestId, undefined, sourceCheck);
+      this.mangaOfflineProbe?.beforeCoreHttp(event.requestId);
+      return HttpExecuteHost.instance.executeForCore(
+        this.injectSourceLoginHeaders(event.params),
+        event.requestId,
+        event.operationId,
+        event.params['responseAsset'] === true ? this.responseAssetBridge : undefined,
+        undefined, sourceCheck,
+      );
     }, (event: ReaderCoreHostRequestEvent): void => {
       HttpExecuteHost.instance.cancel(event.requestId);
     });
@@ -402,8 +406,8 @@ export class ReaderHostRegistry {
         return executeBrowserInteractiveCapability(
           event.params,
           event.requestId,
-          (targetUrl: string, profileId: string, title: string, reqId?: number): Promise<JsonObject> =>
-            ArkWebExecutor.instance.openInteractive(targetUrl, profileId, title, undefined, undefined, reqId),
+          (targetUrl: string, profileId: string, title: string, reqId?: number, subresourceUrls?: string[]): Promise<JsonObject> =>
+            ArkWebExecutor.instance.openInteractive(targetUrl, profileId, title, undefined, undefined, reqId, subresourceUrls),
           (targetUrl: string): string => url.URL.parseURL(targetUrl).hostname,
         );
       },
@@ -415,8 +419,8 @@ export class ReaderHostRegistry {
         return executeCaptchaVerifyCapability(
           event.params,
           event.requestId,
-          (imageUrl: string, profileId: string, title: string, reqId?: number): Promise<JsonObject> =>
-            ArkWebExecutor.instance.openInteractive(imageUrl, profileId, title, undefined, undefined, reqId, undefined, true),
+          (imageUrl: string, profileId: string, title: string, reqId?: number, subresourceUrls?: string[]): Promise<JsonObject> =>
+            ArkWebExecutor.instance.openInteractive(imageUrl, profileId, title, undefined, undefined, reqId, subresourceUrls, true),
           (imageUrl: string): string => url.URL.parseURL(imageUrl).hostname,
         );
       },

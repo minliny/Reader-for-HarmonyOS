@@ -80,7 +80,6 @@ export class ReaderAutoPageCoordinator {
 
   reset(): void {
     this.dispose();
-    this.publish(createReaderAutoPageState(this.state.speedSeconds));
     this.resetSessionDuration();
   }
   start(): void { this.publish(startReaderAutoPage(this.state)); }
@@ -155,8 +154,8 @@ export class ReaderAutoPageCoordinator {
     this.requestTurn(this.state.generation);
   }
   requestTurn(generation: number): void {
-    this.turnPending = false;
     if (generation !== this.state.generation || !isReaderAutoPageTurnDue(this.state)) return;
+    this.turnPending = false;
     const result = this.host.turn();
     if (result.kind === 'boundary' && result.edge === 'end') {
       this.publish(endReaderAutoPageAtBookEnd(this.state, generation));

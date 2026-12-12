@@ -347,7 +347,9 @@ export class ReadingRenderState {
   ttsFollowActive(): boolean { return readerTtsFollowActive(this.session.ttsState); }
 
   isTtsFollowCurrent(lease: ReaderTtsFollowLease): boolean {
-    return this.published.activeTtsFollowLease === lease && this.ttsFollowActive();
+    return this.published.activeTtsFollowLease === lease && this.ttsFollowActive() &&
+      lease.sessionGeneration === this.session.ttsState.sessionGeneration &&
+      lease.positionGeneration === (this.session.ttsState.positionGeneration ?? 0);
   }
 
   pageTurnInputPhase(): ReaderPageGesturePhase {

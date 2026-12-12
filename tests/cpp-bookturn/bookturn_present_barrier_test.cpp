@@ -25,6 +25,7 @@
 #include "hilog/log.h"
 #include "native_vsync/native_vsync.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -151,7 +152,8 @@ bool PollUntil(const std::function<bool()>& predicate, int timeoutMs)
 
 struct Fixture {
     EventSink sink;
-    BookTurnHost host;
+    std::shared_ptr<BookTurnHost> owner = std::make_shared<BookTurnHost>();
+    BookTurnHost& host = *owner;
     long long vsyncTimeNs = 1'000'000'000LL;
 
     Fixture()
@@ -1095,16 +1097,58 @@ void ScenarioReaderHostReleasesQueuedVsync()
     Check("retiring reader requested VSync", PollUntil([]() { return bookturntest::RequestCount() > 0; }, 5000));
     auto late = bookturntest::TakeVsyncCallback();
     Check("retiring reader has queued VSync", static_cast<bool>(late));
-    fixture->host.Shutdown();
-    Check("retiring reader stopped its renderer while outstanding work retains the host", !fixture->host.IsReady());
-    const bool destroyed = bookturntest::DestroyCount() == 1;
-    Check("retiring reader destroyed its VSync connection", destroyed);
+
+    glmock::Reset();
+    std::mutex gate;
+    std::condition_variable condition;
+    bool entered = false;
+    bool released = false;
+    glmock::SetSurfaceDestroyHook([&]() {
+        std::unique_lock<std::mutex> lock(gate);
+        entered = true;
+        condition.notify_all();
+        condition.wait(lock, [&]() { return released; });
+    });
+    auto textureCopyOwner = fixture->owner;
+    std::weak_ptr<BookTurnHost> retiredHost = textureCopyOwner;
+    fixture->host.SetEventCallback({});
+    std::atomic<bool> retireReturned { false };
+    std::thread retire([&]() {
+        BookTurnHost::Retire(fixture->owner);
+        retireReturned.store(true);
+    });
+    {
+        std::unique_lock<std::mutex> lock(gate);
+        Check("reader retirement reaches EGL destroy", condition.wait_for(lock, std::chrono::seconds(5), [&]() { return entered; }));
+    }
+    const bool returned = PollUntil([&]() { return retireReturned.load(); }, 500);
+    Check("retirement returns while EGL teardown is blocked", returned);
+    Check("retirement immediately denies renderer access", !fixture->host.IsReady() && fixture->host.ReadyMask() == 0);
+    auto payload = Fixture::MakePayload(TextureSlot::CURRENT, "late-copy");
+    payload.surfaceEpoch = textureCopyOwner->SurfaceEpoch();
+    Check("late texture completion cannot enter retired mailbox", !textureCopyOwner->QueueTexture(std::move(payload)));
+    if (returned) {
+        retire.join();
+        fixture.reset();
+        textureCopyOwner.reset();
+        Check("worker owns retiring host until EGL teardown is complete", !retiredHost.expired());
+    }
+    {
+        std::lock_guard<std::mutex> lock(gate);
+        released = true;
+        condition.notify_all();
+    }
+    if (retire.joinable()) retire.join();
     fixture.reset();
+    textureCopyOwner.reset();
+    Check("retirement releases the last worker hold", PollUntil([&]() { return retiredHost.expired(); }, 5000));
+    const auto log = glmock::Log();
+    Check("retiring reader releases thread state exactly once", CountInRange(log, "eglReleaseThread", 0, log.size()) == 1);
+    glmock::SetSurfaceDestroyHook({});
+    Check("retiring reader destroyed its VSync connection", bookturntest::DestroyCount() == 1);
     Check("host destruction did not release VSync twice", bookturntest::DestroyCount() == 1);
-    // Do not send a callback into the old raw pointer on an unfixed revision.
-    if (!destroyed || !late) return;
     const int requests = bookturntest::RequestCount();
-    late(kVsyncIntervalNs);
+    if (late) late(kVsyncIntervalNs);
     Check("late VSync does not reactivate a retired reader", bookturntest::RequestCount() == requests);
 }
 
@@ -1147,6 +1191,109 @@ void ScenarioSharedDisplaySurvivesShutdownAndWindowUnrefsAfterEglTeardown()
     Check("Host Shutdown never terminates shared EGL display", terminateAfterShutdown == 0);
 }
 
+void ScenarioFailedInitialClearTearsDownBeforeWindowUnref()
+{
+    Fixture fixture;
+    glmock::Reset();
+    glmock::FailNextClear();
+    auto window = std::shared_ptr<void>(reinterpret_cast<void*>(0x42), [](void*) {
+        glmock::Record("window_unref", 0, 0);
+    });
+    fixture.host.AttachSurface(std::move(window), 390, 780);
+    EventRecord failure {};
+    Check("initial GL clear error refuses the surface",
+        fixture.sink.WaitFor(HostEvent::RENDER_FAILURE, kAnyGeneration, failure, 5000));
+    const auto log = glmock::Log();
+    const size_t end = log.size();
+    const auto windowUnref = std::find_if(log.begin(), log.end(), [](const glmock::Entry& entry) {
+        return std::strcmp(entry.name, "window_unref") == 0;
+    });
+    const size_t windowUnrefIndex = static_cast<size_t>(windowUnref - log.begin());
+    Check("initial clear error frees all four textures before window unref",
+        CountInRange(log, "glDeleteTexture", 0, windowUnrefIndex) == 4);
+    Check("initial clear error frees geometry buffers before window unref",
+        CountInRange(log, "glDeleteBuffer", 0, windowUnrefIndex) == 3 &&
+        CountInRange(log, "glDeleteVertexArray", 0, windowUnrefIndex) == 2);
+    Check("initial clear error frees three programs before window unref",
+        CountInRange(log, "glDeleteProgram", 0, windowUnrefIndex) == 3);
+    Check("initial clear error destroys surface, context, and EGL thread state before window unref",
+        windowUnrefIndex < end && CountInRange(log, "eglDestroySurface", 0, windowUnrefIndex) == 1 &&
+        CountInRange(log, "eglDestroyContext", 0, windowUnrefIndex) == 1 &&
+        CountInRange(log, "eglReleaseThread", 0, windowUnrefIndex) == 1);
+    fixture.host.Shutdown();
+    const auto afterStop = glmock::Log();
+    Check("shutdown does not destroy failed initialization resources again", afterStop.size() == end);
+}
+
+void ScenarioBackgroundDetachDoesNotBlockSameWindowReattach()
+{
+    Fixture fixture;
+    Check("blocked teardown attach", fixture.AttachWithTextures());
+    std::mutex gate;
+    std::condition_variable condition;
+    bool entered = false;
+    bool released = false;
+    glmock::SetSurfaceDestroyHook([&]() {
+        std::unique_lock<std::mutex> lock(gate);
+        entered = true;
+        condition.notify_all();
+        condition.wait(lock, [&]() { return released; });
+    });
+    const uint64_t detachSerial = fixture.host.RequestSurfaceDetach();
+    {
+        std::unique_lock<std::mutex> lock(gate);
+        Check("detach enters EGL destroy", condition.wait_for(lock, std::chrono::seconds(5), [&]() { return entered; }));
+    }
+    std::atomic<bool> attachReturned { false };
+    std::thread attach([&]() {
+        // Background may have left the same native window registered.
+        fixture.host.AttachSurface(reinterpret_cast<void*>(0x10), 390, 780);
+        attachReturned.store(true);
+    });
+    Check("replacement attach returns while previous EGL teardown is blocked",
+        PollUntil([&]() { return attachReturned.load(); }, 500));
+    Check("retiring surface is unavailable during EGL teardown", !fixture.host.IsReady() && fixture.host.ReadyMask() == 0);
+    {
+        std::lock_guard<std::mutex> lock(gate);
+        released = true;
+        condition.notify_all();
+    }
+    attach.join();
+    fixture.host.WaitForSurfaceDetach(detachSerial);
+    glmock::SetSurfaceDestroyHook({});
+    EventRecord record {};
+    Check("teardown reports old epoch", fixture.sink.WaitFor(HostEvent::SURFACE_LOST, kAnyGeneration, record, 5000) &&
+        record.surfaceEpoch == detachSerial);
+    Check("replacement ready after teardown", fixture.sink.WaitFor(HostEvent::SURFACE_READY, kAnyGeneration, record, 5000) &&
+        record.surfaceEpoch == fixture.host.SurfaceEpoch());
+}
+
+void ScenarioReattachGetsFreshVsyncAfterDroppedCallback()
+{
+    Fixture fixture;
+    Check("reactivation attach", fixture.AttachWithTextures());
+    fixture.UpdateInput(501, Direction::NEXT, 300);
+    Check("old surface requested VSync", PollUntil([]() { return bookturntest::RequestCount() == 1; }, 1000));
+    auto late = bookturntest::TakeVsyncCallback();
+    Check("bookturn can retain a withdrawn callback for delayed delivery", static_cast<bool>(late));
+    fixture.host.DetachSurface();
+    Check("detach destroys the old VSync connection", bookturntest::DestroyCount() == 1);
+    Check("reactivation replacement ready", fixture.AttachWithTextures());
+    fixture.UpdateInput(502, Direction::NEXT, 300);
+    Check("replacement requests a fresh first VSync without previous callback",
+        PollUntil([]() { return bookturntest::RequestCount() == 2; }, 500));
+    const size_t before = glmock::Log().size();
+    if (late) late(kVsyncIntervalNs);
+    Check("withdrawn callback cannot draw on the replacement surface", !PollUntil([&]() {
+        const auto log = glmock::Log();
+        return CountInRange(log, "eglSwapBuffers", before, log.size()) != 0;
+    }, 100));
+    fixture.PumpFrame();
+    EventRecord firstFrame {};
+    Check("replacement can produce its first frame",
+        fixture.sink.WaitFor(HostEvent::FRAME_PRESENTED, 502, firstFrame, 1000));
+}
+
 int main()
 {
     // Shrink the retain-timeout watchdog for the whole process; every scenario
@@ -1178,6 +1325,9 @@ int main()
     ScenarioWindowReflow();
     ScenarioReaderHostReleasesQueuedVsync();
     ScenarioSharedDisplaySurvivesShutdownAndWindowUnrefsAfterEglTeardown();
+    ScenarioFailedInitialClearTearsDownBeforeWindowUnref();
+    ScenarioBackgroundDetachDoesNotBlockSameWindowReattach();
+    ScenarioReattachGetsFreshVsyncAfterDroppedCallback();
 
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

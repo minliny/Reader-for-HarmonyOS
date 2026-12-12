@@ -1,3 +1,6 @@
+import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
+import type { ReaderAutoBackupRun, ReaderAutoBackupResult,
+  ReaderAutoBackupTrigger } from '../common/ReaderAutoBackupLifecycle';
 import { configureReaderFontsRoot, prepareReaderShelfFonts, prepareReaderFontFamily } from '../ui/foundation/ReaderFonts';
 import { BookCoverFailureCache } from '../app/library/BookCoverFailureCache';
 import { readerAppearanceSnapshotFontFamily } from '../features/reading/ui/ReaderAppearanceRenderStyle';
@@ -66,6 +69,7 @@ export default class EntryAbility extends UIAbility {
   private runtimeOwner: ReaderRuntimeOwner | undefined = undefined;
   private systemFileOpenHost: ReaderSystemFileOpenHost | undefined = undefined;
   private themeReady: Promise<void> = Promise.resolve();
+  private readonly foregroundLease: object = new Object();
   private recoveryReady: Promise<void> = Promise.resolve();
   private retryCoreRecovery: (() => Promise<void>) | undefined = undefined;
   private bookshelfModeReady: Promise<void> = Promise.resolve();
@@ -108,9 +112,6 @@ export default class EntryAbility extends UIAbility {
       parameters?.readerOpenSourcePilot,
       parameters?.readerStartupMainLoadFailure,
     );
-    AppStorage.setOrCreate('readerAppForeground', true);
-    ReaderDocumentPickerActivity.setForeground(true);
-    ReaderKnockShareHost.setForeground(true);
     if (this.publicFixture !== undefined) {
       CookieSessionStore.configurePublicFixture(this.publicFixture);
       ArkWebExecutor.instance.disableForPublicFixture();
@@ -156,8 +157,10 @@ export default class EntryAbility extends UIAbility {
       this.coldStartPage === 'pages/Index' ? readerMangaReadingProbeScope(DEBUG, BUILD_MODE_NAME,
         parameters?.readerMangaReadingProbe, parameters?.readerMangaOfflineSourceId,
         parameters?.readerMangaOfflineBookId, mangaSelectFlag ? true : parameters?.readerMangaOfflineProbe) : undefined,
-      mangaSelectionMode, this.publicFixture);
+      mangaSelectionMode, this.publicFixture, this.foregroundLease);
     this.runtimeOwner = owner;
+    this.configureAutoBackup(owner);
+    this.publishAppForeground(owner.hasForegroundAbility());
     ReaderSmartGesturePreferences.attach(this.context);
     ReaderTtsPrivacyPreferences.attach(this.context);
     ReaderNavigationAppearancePreferences.attach(this.context);
@@ -188,16 +191,6 @@ export default class EntryAbility extends UIAbility {
     };
     this.themeReady = trace.measure('startup.theme', (): Promise<void> => ReaderThemeHost.install(owner,
       initialSystemScheme, syncColorMode))
-      .then((): void => {
-        if (this.runtimeOwner !== owner || !ReaderRuntimeOwner.isCurrent(owner)) return;
-        void new ReaderSettingsGateway(owner).load().catch((): void => {});
-        setTimeout((): void => {
-          if (this.runtimeOwner !== owner || !ReaderRuntimeOwner.isCurrent(owner)) return;
-          const snapshot = owner.getAppearanceStore().current();
-          if (snapshot.font === 'custom') return;
-          void prepareReaderFontFamily(readerAppearanceSnapshotFontFamily(snapshot)).catch((): void => {});
-        }, 0);
-      })
       .catch((error: Error): void => {
         hilog.error(DOMAIN, 'Reader', 'Theme restoration failed: %{private}s', error.message);
       });
@@ -280,9 +273,13 @@ export default class EntryAbility extends UIAbility {
               .catch((error: Error): void => {
                 hilog.error(DOMAIN, 'Reader', 'Selected reading font preparation failed: %{private}s', error.message);
               });
-            await trace.measure('startup.reading-settings', async (): Promise<void> => {
+            // Reading settings are not first-frame data. Start the one load
+            // after recovery without holding windowStage.loadContent open.
+            void trace.measure('startup.reading-settings', async (): Promise<void> => {
               await new ReaderSettingsGateway(owner).loadAfterConfigurationRecovery(
                 (): boolean => this.runtimeOwner === owner);
+            }).catch((error: Error): void => {
+              hilog.warn(DOMAIN, 'Reader', 'Reading settings load deferred: %{private}s', error.message);
             });
           }
         }).catch((error: Error): void => {
@@ -430,13 +427,15 @@ export default class EntryAbility extends UIAbility {
         }));
       } catch (error) {
         hilog.error(DOMAIN, 'Reader', 'READER_VM_CACHE_CLEAR %{public}s', JSON.stringify({
-          result: 'failed', error: (error as Error).message,
+          result: 'failed', error: 'cache-clear-failed',
         }));
+        hilog.error(DOMAIN, 'Reader', 'Cache clear failed: %{private}s', errorMessageOf(error));
       }
     }).catch((error: Error): void => {
       hilog.error(DOMAIN, 'Reader', 'READER_VM_CACHE_CLEAR %{public}s', JSON.stringify({
-        result: 'recovery-failed', error: error.message,
+        result: 'recovery-failed', error: 'cache-clear-recovery-failed',
       }));
+      hilog.error(DOMAIN, 'Reader', 'Cache clear recovery failed: %{private}s', errorMessageOf(error));
     });
   }
 
@@ -561,37 +560,54 @@ export default class EntryAbility extends UIAbility {
 
   onForeground(): void {
     if (this.fixtureAdmissionRejected) return;
-    AppStorage.setOrCreate('readerAppForeground', true);
-    ReaderDocumentPickerActivity.setForeground(true);
-    ReaderKnockShareHost.setForeground(true);
-    this.runtimeOwner?.readingEntryPreparations().setForeground(true, false);
+    this.updateAbilityForeground(true);
     ReaderWindowCoordinator.reapplyChrome();
     ReaderWindowCoordinator.reapplyWindowPolicy();
-    this.triggerWebDavAutoBackup('foreground');
   }
 
   onBackground(): void {
     if (this.fixtureAdmissionRejected) return;
-    AppStorage.setOrCreate('readerAppForeground', false);
-    ReaderDocumentPickerActivity.setForeground(false);
-    ReaderKnockShareHost.setForeground(false);
-    this.runtimeOwner?.readingEntryPreparations().setForeground(false, false);
-    this.runtimeOwner?.trimMemory('background');
-    this.runtimeOwner?.mangaProbes.network?.release('ability-background');
-    this.triggerWebDavAutoBackup('background');
-    this.runtimeOwner?.flush().catch((error: Error): void => {
+    this.updateAbilityForeground(false);
+  }
+
+  private publishAppForeground(foreground: boolean): void {
+    AppStorage.setOrCreate('readerAppForeground', foreground);
+    ReaderDocumentPickerActivity.setForeground(foreground);
+    ReaderKnockShareHost.setForeground(foreground);
+  }
+
+  private updateAbilityForeground(foreground: boolean): void {
+    const owner = this.runtimeOwner;
+    if (owner === undefined || !owner.setAbilityForeground(this.foregroundLease, foreground)) return;
+    const visible = owner.hasForegroundAbility();
+    this.publishAppForeground(visible);
+    if (visible) {
+      owner.restoreCoreMemoryBudget();
+      return;
+    }
+    owner.trimMemory('background');
+    owner.mangaProbes.network?.release('ability-background');
+    owner.flush().catch((error: Error): void => {
       hilog.error(DOMAIN, 'Reader', 'Core storage flush failed: %{private}s', error.message);
     });
   }
 
-  private triggerWebDavAutoBackup(trigger: 'foreground' | 'background'): void {
-    const owner = this.runtimeOwner;
-    if (owner === undefined || this.publicFixture !== undefined || !ReaderRuntimeOwner.isCurrent(owner)) return;
-    void new SyncGateway(owner).runAutoLibraryBackup(trigger, (): boolean => ReaderRuntimeOwner.isCurrent(owner))
-      .catch((): void => {});
+  private configureAutoBackup(owner: ReaderRuntimeOwner): void {
+    const run: ReaderAutoBackupRun | undefined = this.publicFixture !== undefined ? undefined :
+      (trigger: ReaderAutoBackupTrigger, current: () => boolean, retryAt: number | undefined,
+        recordAttempt: (at: number) => void): Promise<ReaderAutoBackupResult> =>
+        new SyncGateway(owner).runAutoLibraryBackup(trigger, current, retryAt, recordAttempt);
+    owner.configureAutoBackup({
+      request: (reason: string, expired: () => void): number =>
+        backgroundTaskManager.requestSuspendDelay(reason, expired).requestId,
+      cancel: (requestId: number): void => backgroundTaskManager.cancelSuspendDelay(requestId),
+    }, (error: Error): void => {
+      hilog.warn(DOMAIN, 'Reader', 'Automatic backup or background delay failed: %{private}s', errorMessageOf(error));
+    }, run);
   }
 
   onMemoryLevel(level: AbilityConstant.MemoryLevel): void {
+    if (this.fixtureAdmissionRejected) return;
     switch (level) {
       case AbilityConstant.MemoryLevel.MEMORY_LEVEL_CRITICAL:
         this.runtimeOwner?.trimMemory('critical'); break;
@@ -622,13 +638,12 @@ export default class EntryAbility extends UIAbility {
       ReaderTtsPrivacyPreferences.detach();
       ReaderControlPlacementPreferences.detach(this.context);
       ReaderWindowCoordinator.destroyWindow();
-      AppStorage.setOrCreate('readerAppForeground', false);
-      ReaderDocumentPickerActivity.setForeground(false);
-      ReaderKnockShareHost.setForeground(false);
+      this.publishAppForeground(false);
       ReaderKnockShareHost.clear();
       ReaderAppShortcutHost.clear();
       ReaderContinuationState.clear();
     } else {
+      this.updateAbilityForeground(false);
       ReaderControlPlacementPreferences.detach(this.context);
     }
     if (this.systemFileOpenHost !== undefined) {
@@ -639,7 +654,7 @@ export default class EntryAbility extends UIAbility {
       this.systemFileOpenHost = undefined;
     }
     this.runtimeOwner = undefined;
-    owner?.release().catch((error: Error): void => {
+    owner?.release(this.foregroundLease).catch((error: Error): void => {
       hilog.error(DOMAIN, 'Reader', 'Core close failed: %{private}s', error.message);
     });
   }

@@ -9,6 +9,16 @@ export interface SharedDownloadActionCapabilities {
   readonly canDelete: boolean;
 }
 
+export function downloadChapterRowKey(opening: string, bookKey: string, chapter: DownloadChapter): string {
+  return JSON.stringify([opening, bookKey, chapter.index, chapter.chapterId]);
+}
+
+export function resolveDownloadChapterRow(opening: string, book: DownloadBookView, index: number,
+  key: string): DownloadChapter | undefined {
+  const current = book.chapters.find((chapter: DownloadChapter): boolean => chapter.index === index);
+  return current?.navigable && downloadChapterRowKey(opening, book.key, current) === key ? current : undefined;
+}
+
 export function downloadDeleteIdentity(books: DownloadBookView[], selection?: DownloadChapter[]): string {
   return JSON.stringify(books.map(book => ({
     sourceId: book.book.sourceId, bookId: book.book.bookId, kind: book.kind,

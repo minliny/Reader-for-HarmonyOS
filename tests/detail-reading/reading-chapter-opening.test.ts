@@ -7,6 +7,9 @@ import type {
 import { ReadingChapterWindow, type ReadingSessionChapter } from '../../entry/src/main/ets/features/reading/application/ReadingChapterWindow.ts';
 import type { LocalReadingProgress } from '../../entry/src/main/ets/common/reading/LocalReadingFlowTypes.ts';
 import { ReadingSurfaceLayoutMap } from '../../entry/src/main/ets/features/reading/application/ReadingSurfaceLayoutMap.ts';
+import { readingPlaybackChapterDisposition, type ReadingPlaybackChapterSelection } from
+  '../../entry/src/main/ets/features/reading/application/ReadingAuxiliaryFlowBridge.ts';
+import { ReaderAutoPageCoordinator } from '../../entry/src/main/ets/features/reading/ui/ReaderAutoPageCoordinator.ts';
 import {
   READING_COMMON_SPECIFIERS,
   READING_COMMON_SUFFIXES,
@@ -18,7 +21,7 @@ const hooks = registerStrictHarmonyHooks({
   suffixes: READING_COMMON_SUFFIXES,
 });
 const {
-  prepareReadingChapterOpening, resolveReadingChapterOpeningAnchor,
+  lastVisibleReadingScalar, prepareReadingChapterOpening, resolveReadingChapterOpeningAnchor,
 } = await import('../../entry/src/main/ets/features/reading/application/ReadingFirstPageOpening.ts');
 const { findReusableReadingWindowChapter, readReadingWindowChapter } =
   await import('../../entry/src/main/ets/features/reading/application/ReadingChapterWindow.ts');
@@ -236,4 +239,54 @@ test('a Core-proved target reuses a complete resident body only at the matching 
     { anchors: [], directoryTargetProof: { ...proof, bookId: 'different' } }), undefined);
   assert.equal(findReusableReadingWindowChapter(window, 5, false,
     { bodyVersion: 'other', processingVersion: 'rules', anchors: [], directoryTargetProof: proof }), undefined);
+});
+
+test('a complete empty chapter can open at scalar zero and supplies an end-of-chapter boundary', async () => {
+  const body = chapter({ content: '' });
+  const installed: number[] = [];
+  await prepareReadingChapterOpening(request(), readyWindow(body), {
+    isCurrent: current, contentCurrent: current, restartPreparedEntry: () => assert.fail('unexpected restart'),
+  }, host({
+    loadChapter: async () => body,
+    admit: (loaded, projection) => {
+      assert.equal(loaded.content, '');
+      assert.deepEqual(projection.ranges, []);
+      assert.equal(lastVisibleReadingScalar(loaded.content, projection.map), -1);
+      installed.push(resolveReadingChapterOpeningAnchor(loaded, projection.map, undefined, 0, 0).offset);
+    },
+  }));
+  assert.deepEqual(installed, [0]);
+});
+
+test('automatic chapter acquisition cancels when its timer owner is retired before the body arrives', async () => {
+  const automatic = new ReaderAutoPageCoordinator({
+    now: () => 0, schedule: () => 1, cancel: () => {}, active: () => true, ready: () => true,
+    canResumeTurn: () => true, turn: () => ({ kind: 'busy' }), changed: () => {},
+  });
+  automatic.start();
+  const generation = automatic.snapshot().generation;
+  const playback: ReadingPlaybackChapterSelection = {
+    selection: 7, lifecycle: 3, request: {
+      owner: 'automaticPage', automaticGeneration: generation,
+      current: () => automatic.snapshot().status === 'running' && automatic.snapshot().generation === generation,
+    },
+  };
+  const body = Promise.withResolvers<ReadingSessionChapter>();
+  const origin = chapter({ chapterIndex: 4 });
+  const window = new ReadingChapterWindow();
+  window.configure(origin.sourceId, origin.bookId, [4, 5]);
+  window.setCurrent(origin);
+  const opening = prepareReadingChapterOpening(request(), window, {
+    isCurrent: () => readingPlaybackChapterDisposition(playback, true, false, 7, 3, false) === 'current',
+    contentCurrent: current, restartPreparedEntry: () => assert.fail('unexpected restart'),
+  }, host({
+    loadChapter: () => body.promise,
+    admit: () => assert.fail('retired chapter may not advance to measurement'),
+  }));
+  automatic.reset();
+  body.resolve(chapter());
+  await opening;
+  assert.equal(readingPlaybackChapterDisposition(playback, true, false, 7, 3, false), 'restore');
+  assert.equal(window.get(4)?.chapterIndex, 4);
+  assert.equal(window.get(5), undefined);
 });

@@ -115,6 +115,10 @@ export interface LayoutInvariantDensityAudit {
   insetLeft?: number;
   insetRight?: number;
   maxChildGap?: number;
+  titleText?: LayoutInvariantRect;
+  readingLabel?: LayoutInvariantRect;
+  readingMeta?: LayoutInvariantRect;
+  filterTexts?: LayoutInvariantRect[];
   viewportWidth?: number;
 }
 
@@ -201,7 +205,7 @@ const DENSITY_SPECS: LayoutDensitySpec[] = [
   { id: 'settings-home-group', minHeight: 50, maxHeight: 202, lineGrowth: 104, maximumGap: 28 },
   { id: 'source-import-review', minHeight: 32, maxHeight: 112, lineGrowth: 70, maximumGap: 24 },
   { id: 'bookshelf-viewport-inset', minHeight: 200, maxHeight: 2000, lineGrowth: 0, maximumGap: 2000, expectedInsetX: 16, insetTolerance: 1.5, strict: true },
-  { id: 'bookshelf-view-pill', minHeight: 28, maxHeight: 31, lineGrowth: 0, maximumGap: 31, minWidth: 29, maxWidth: 31, strict: true },
+  { id: 'bookshelf-view-pill', minHeight: 33, maxHeight: 35, lineGrowth: 0, maximumGap: 35, minWidth: 33, maxWidth: 35, strict: true },
   { id: 'bookshelf-filter-toggle', minHeight: 33, maxHeight: 35, lineGrowth: 0, maximumGap: 35, minWidth: 33, maxWidth: 35, strict: true },
   { id: 'reader-control-island-quick', minHeight: 326, maxHeight: 334, lineGrowth: 0, maximumGap: 334, maxInternalGap: 26, strict: true },
   { id: 'reader-control-chapter-card', minHeight: 104, maxHeight: 112, lineGrowth: 24, maximumGap: 112, strict: true },
@@ -372,10 +376,81 @@ function checkPaletteContrast(checks: ReaderIslandContrastCheck[], source: strin
   if (checks.length === 0) { result.missing.push(`R11:palette:${source}`); return; }
   if (!result.observedRules.includes('R11')) result.observedRules.push('R11');
   for (const check of checks) {
-    if (!Number.isFinite(check.actual) || check.actual < check.minimum) {
-      add(result.violations, 'R11', check.id, `${source} actual=${check.actual} minimum=${check.minimum}`);
+    if (!Number.isFinite(check.actual) || check.actual < check.minimum ||
+      (check.maximum !== undefined && check.actual > check.maximum)) {
+      add(result.violations, 'R11', check.id,
+        `${source} actual=${check.actual} expected=${check.minimum}..${check.maximum ?? 'inf'}`);
     }
   }
+}
+
+// Only mounted Text boxes consistent with the authored line height can prove wrapping.
+// No growth may be inferred from a larger card, Flex or button frame.
+function measuredLines(frame: LayoutInvariantRect, text: LayoutInvariantRect | undefined, line: number): number {
+  if (text === undefined || !validRect(text) || !contains(frame, text)) return 0;
+  const lines = Math.round(text.height / line);
+  return Math.abs(text.height - lines * line) <= 2 ? lines : 0;
+}
+
+function filterHeight(frame: LayoutInvariantRect, texts: LayoutInvariantRect[], scale: number): number {
+  // Select, up to two actions, count. Flex centers text on each row and uses an 8vp cross gap.
+  if (texts.length < 2 || texts.length > 4) return 0;
+  let multiline = false;
+  let rows = 0;
+  let rowHeight = 0;
+  let center = 0;
+  for (let index = 0; index < texts.length; index++) {
+    const text = texts[index];
+    const count = index === texts.length - 1;
+    const line = (index === 0 ? 18 : count ? 16 : 20) * scale;
+    const lines = measuredLines(frame, text, line);
+    if (!lines || (index === 0 && lines !== 1)) return 0;
+    if (lines > 1) multiline = true;
+    const height = index === 0 ? Math.max(44, Math.ceil(line) + 16) : count ? Math.ceil(lines * line) :
+      Math.max(Math.ceil(38 + 20 * Math.max(0, scale - 1)), Math.ceil(lines * line));
+    const middle = text.y + text.height / 2;
+    if (index > 0 && Math.abs(middle - center) > 2) {
+      if (middle < center + (rowHeight + height) / 2 + 8 - 2) return 0;
+      rows += rowHeight + 8;
+      rowHeight = 0;
+    }
+    center = middle;
+    rowHeight = Math.max(rowHeight, height);
+  }
+  if (!multiline && rows === 0) return 0;
+  // Search, inset status chips, two 8vp gaps and 2vp border allowance.
+  const growth = Math.max(0, scale - 1);
+  return 106 + Math.ceil(20 * growth) + Math.ceil(16 * growth) + rows + rowHeight;
+}
+
+function wrappedDensityLimit(measurement: LayoutInvariantDensityAudit, frame: LayoutInvariantRect,
+  scale: number, baseline: number): number {
+  if (measurement.specId === 'source-filter-block' && measurement.filterTexts !== undefined)
+    return Math.max(baseline, filterHeight(frame, measurement.filterTexts, scale));
+  if (measurement.specId === 'detail-preview-row' && scale >= 1.6 &&
+    measuredLines(frame, measurement.titleText, 18 * scale) === 2)
+    return Math.max(baseline, Math.ceil(36 * scale) + 18);
+  if (measurement.specId !== 'detail-reading-card' && measurement.specId !== 'detail-reading-card-progress') return baseline;
+  const title = scale >= 1.6 && measuredLines(frame, measurement.titleText, 20 * scale) === 2 ? 20 * scale : 0;
+  const label = measurement.readingLabel;
+  const meta = measurement.readingMeta;
+  if (label === undefined || meta === undefined || measuredLines(frame, label, 16 * scale) !== 1)
+    return baseline + title;
+  const lines = measuredLines(frame, meta, 15 * scale);
+  const stacked = Math.abs(meta.y - bottom(label)) <= 2;
+  const centered = Math.abs(label.y + label.height / 2 - meta.y - meta.height / 2) <= 2;
+  const extra = stacked ? lines * 15 : centered ? Math.max(0, lines * 15 - 16) : 0;
+  return baseline + title + extra * scale;
+}
+
+function scaledControlChapterHeight(specId: string, scale: number): number | undefined {
+  if (specId !== 'reader-control-bookmark-lane' && specId !== 'reader-control-chapter-card') return undefined;
+  // The 15fp bookmark measure has 12vp of total padding. The lane also has
+  // room for a 13fp action label. The card reserves a separate scaled title
+  // lane, a 36vp progress lane, and two 1vp borders.
+  const bookmark = Math.max(34, Math.ceil(15 * scale) + 12, Math.ceil(13 * scale) + 12);
+  if (specId === 'reader-control-bookmark-lane') return bookmark;
+  return Math.max(108, Math.max(36, Math.ceil(34 * scale)) + bookmark + 36 + 2);
 }
 
 function checkDensity(sample: LayoutInvariantNativeSample, fontScale: number | undefined, result: LayoutInvariantResult): void {
@@ -391,11 +466,19 @@ function checkDensity(sample: LayoutInvariantNativeSample, fontScale: number | u
     if (!result.observedRules.includes('R12')) result.observedRules.push('R12');
     const reasons: string[] = [];
     const heightTol = spec.strict === true ? 0.1 : 2;
-    const maxHeight = spec.maxHeight + spec.lineGrowth * Math.max(0, fontScale - 1);
+    const growth = Math.max(0, fontScale - 1);
+    let baseline = spec.maxHeight + spec.lineGrowth * growth;
+    if (spec.id === 'source-footer-action') {
+      // The 40vp catalog button rounds its single 18fp line's growth up.
+      baseline = Math.max(baseline, Math.ceil(40 + 18 * growth));
+    }
+    const chapterHeight = fontScale > 1.05 ? scaledControlChapterHeight(spec.id, fontScale) : undefined;
+    const minHeight = chapterHeight === undefined ? spec.minHeight : chapterHeight - 2;
+    const maxHeight = chapterHeight === undefined ? wrappedDensityLimit(measurement, frame, fontScale, baseline) : chapterHeight + 2;
     const free = frame.height - content.height;
-    if (frame.height < spec.minHeight - heightTol || frame.height > maxHeight + heightTol ||
+    if (frame.height < minHeight - heightTol || frame.height > maxHeight + heightTol ||
       free > spec.maximumGap + 2 || !contains(frame, content)) {
-      reasons.push(`height=${frame.height} limit=${spec.minHeight}-${maxHeight} free=${free}`);
+      reasons.push(`height=${frame.height} limit=${minHeight}-${maxHeight} free=${free}`);
     }
     if (fontScale <= 1.05) {
       if ((spec.minWidth !== undefined && frame.width < spec.minWidth - 0.5) ||

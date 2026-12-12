@@ -36,6 +36,7 @@ export class SettingsPresentation {
   private readonly lane: AsyncSerialLane = new AsyncSerialLane();
   private revision: number = 0;
   private write: number = 0;
+  private readGeneration: number = 0;
   private resetting: boolean = false;
   private retrying: boolean = false;
 
@@ -84,7 +85,7 @@ export class SettingsPresentation {
         }
       });
     }
-    void this.lane.enqueue((): Promise<void> => this.load(opening, write));
+    void this.load(opening, write);
   }
   isCurrent(identity: string): boolean {
     const opening = this.opening;
@@ -125,7 +126,7 @@ export class SettingsPresentation {
     const receipt = this.operation.receipt;
     const read = this.operation.readFacts;
     if (generation !== receipt?.facts.generation && generation !== read?.generation) return;
-    if (!retry) { void this.lane.enqueue((): Promise<void> => this.load(opening, this.write)); return; }
+    if (!retry) { void this.load(opening, this.write); return; }
     if (!this.operation.canRetryAccepted || receipt?.facts.generation !== generation) return;
     if (this.operation.action === 'reset') {
       void this.runRestoreDefaults(opening, gateway, identity, 'retry');
@@ -142,7 +143,9 @@ export class SettingsPresentation {
   }
   private async load(opening: SettingsOpening, write: number): Promise<void> {
     const gateway = this.gateway;
-    const active = (): boolean => this.opening === opening && write === this.write && this.isCurrent(opening.identity);
+    const read = ++this.readGeneration;
+    const active = (): boolean => read === this.readGeneration && this.opening === opening &&
+      write === this.write && this.isCurrent(opening.identity);
     if (gateway === undefined || !active()) return;
     const previous = this.operation;
     this.operation = { action: previous.action, receipt: previous.receipt, canRetryAccepted: previous.canRetryAccepted,
@@ -151,12 +154,15 @@ export class SettingsPresentation {
       const snapshot = await gateway.load(active);
       if (!active()) return;
       this.snapshot = snapshot;
-      this.operation = { action: previous.action, receipt: previous.receipt, canRetryAccepted: previous.canRetryAccepted,
+      const latest = this.operation;
+      this.operation = { action: latest.action, receipt: latest.receipt, canRetryAccepted: latest.canRetryAccepted,
         readFacts: projectOperationFacts({ phase: 'succeeded', generation: ++this.revision, value: snapshot }) };
-      if (previous.receipt !== undefined) this.project(previous.action, previous.receipt.receipt.confirmation, 'succeeded');
+      if (latest.receipt !== undefined && latest.receipt === previous.receipt)
+        this.project(latest.action, latest.receipt.receipt.confirmation, 'succeeded');
     } catch (error) {
       if (!active()) return;
-      this.operation = { action: previous.action, receipt: previous.receipt, canRetryAccepted: previous.canRetryAccepted,
+      const latest = this.operation;
+      this.operation = { action: latest.action, receipt: latest.receipt, canRetryAccepted: latest.canRetryAccepted,
         readFacts: projectOperationFacts({ phase: 'failed', generation: ++this.revision, value: this.snapshot,
           message: (error as Error).message, canRetry: true }) };
     }

@@ -7,7 +7,8 @@ import { parseArgs } from 'node:util';
 import { applyVmJourneyProfile, journeySupportedDimensions, journeys } from './lib/vm-journey-cases.mjs';
 import { auditDumpLayout } from './lib/layout-size-budget-audit.mjs';
 import { renderVisualReview } from './lib/vm-visual-review.mjs';
-import { filterProfilesForJourney, layoutReports, layoutReceiptProblem, matchesVmEnvironment, matchingTransitions, records, shareReports,
+import { filterProfilesForJourney, journeyFocusWindow, layoutReports, layoutReceiptProblem, matchesVmEnvironment, matchingTransitions,
+  nativeInputMethodVisible, records, shareReports, sizeBudgetReceiptProblem,
   supportedVmDimensions, transitionReceiptProblem, transitionReports, transitionWatermark, verticalSwipeLane,
   ttsAuditionReports, vmJourneyMatrix } from './lib/vm-journey-evidence.mjs';
 import { openProbe } from '../tools/ui-contract/collectors/harmonyos/transport.mjs';
@@ -132,6 +133,7 @@ async function runJourney(id, run, candidate, options, outputDir, profile, relat
   let root;
   let sample;
   let sampleDensity;
+  let keyboardVisible;
   let canCapture = false;
   let lastReason = 'No UI observation';
   let currentStep = 'fixture setup';
@@ -223,8 +225,10 @@ async function runJourney(id, run, candidate, options, outputDir, profile, relat
       }
       catch (error) { lastReason = error.message; await delay(180); continue; }
       const observed = afterLog.sample;
+      const observedKeyboard = nativeInputMethodVisible(parsedRawTree);
       const present = (outcome.all ?? []).every(selector => matchingNodes(afterRoot, selector).length > 0);
       const absent = (outcome.none ?? []).every(selector => matchingNodes(afterRoot, selector).length === 0);
+      const alternative = outcome.any === undefined || outcome.any.some(selector => matchingNodes(afterRoot, selector).length > 0);
       const textValues = outcome.sameText?.map(selector =>
         [...new Set(matchingNodes(afterRoot, selector).map(node => node.attrs.text)
           .filter(text => typeof text === 'string' && text.length > 0))]);
@@ -244,27 +248,37 @@ async function runJourney(id, run, candidate, options, outputDir, profile, relat
         routeLanes.some(node => node.bounds[0] <= rootBounds[0] + 2 && node.bounds[2] >= rootBounds[2] - 2);
       const state = fresh && routeSettled && (outcome.route === undefined || observed.route === outcome.route) &&
         (outcome.modalOpen === undefined || observed.modalOpen === outcome.modalOpen) &&
+        (outcome.keyboardVisible === undefined || observedKeyboard === outcome.keyboardVisible) &&
         (outcome.scheme === undefined || observed.scheme === outcome.scheme) &&
         (outcome.reducedMotion === undefined || observed.environment?.reducedMotion === outcome.reducedMotion) &&
         (outcome.materialPolicy === undefined || observed.environment?.materialPolicy === outcome.materialPolicy);
-      if (present && absent && sameText && ordered && state && observed.status === 'measured' && !observed.recoveryPending &&
+      if (present && absent && alternative && sameText && ordered && state && observed.status === 'measured' && !observed.recoveryPending &&
           (!recoverModal || observed.observedRules?.includes('R6') === true)) {
         const step = { step: description, elapsedMs: Math.round(performance.now() - stepStart), actionSeq: input?.seq ?? null,
           layout: { seq: raw.seq, received: raw.received, sha256: raw.sha256, file: raw.file }, reportSeq: afterLog.seq, report: observed };
+        if (outcome.keyboardVisible !== undefined) step.keyboardVisible = observedKeyboard;
         if (textValues !== undefined) step.matchedText = textValues[0]?.[0];
         if (orderedPoints !== undefined) step.orderedNativeCenters = orderedPoints;
         if (outcome.filmstrip) step.transitionCaptures = transitionCaptures;
-        const rawRootBounds = nativeBounds(parsedRawTree?.attributes?.bounds);
+        const auditRoot = outcome.r12Budget ? afterRoot : parsedRawTree;
+        const rawRootBounds = nativeBounds(auditRoot?.attributes?.bounds);
         const density = rawRootBounds && observed.environment?.widthVp > 0
           ? (rawRootBounds[2] - rawRootBounds[0]) / observed.environment.widthVp
           : undefined;
-        let sizeProblem;
-        const sizeAudit = auditDumpLayout(parsedRawTree, {
+        const sizeAudit = auditDumpLayout(auditRoot, {
           source: description,
           density,
           fontScale: observed.environment?.fontScale ?? 1,
         });
         step.sizeAudit = sizeAudit;
+        if (outcome.r12Budget) step.r12Budget = outcome.r12Budget;
+        const pendingRule = outcome.r12Budget?.required.find(rule => sizeAudit.pendingRules.includes(rule));
+        if (pendingRule) {
+          lastStep = step;
+          lastReason = `等待布局稳定后测量 ${pendingRule}`;
+          await delay(180);
+          continue;
+        }
         if (sizeAudit.status === 'UNSUPPORTED') {
           receipt.unverifiedSizeAudits ??= [];
           const screen = sizeAudit.screen ?? null;
@@ -272,9 +286,11 @@ async function runJourney(id, run, candidate, options, outputDir, profile, relat
             receipt.unverifiedSizeAudits.push({ step: description, screen });
           }
         }
-        if (sizeAudit.status === 'FAIL') {
-          sizeProblem = `尺寸预算违规: ${sizeAudit.violations.map(v => `${v.label}(${v.actual})`).join('; ')}`;
-        }
+        const sizeProblem = sizeBudgetReceiptProblem(sizeAudit, outcome.r12Budget, {
+          fontScale: observed.environment?.fontScale,
+          expectedFontScale: profile.dimensions.fontScale,
+          density,
+        });
         lastStep = step;
         const problems = [layoutReceiptProblem(observed, outcome), sizeProblem].filter(Boolean);
         let waitingForTransition = false;
@@ -307,12 +323,13 @@ async function runJourney(id, run, candidate, options, outputDir, profile, relat
           root = afterRoot;
           sample = observed;
           sampleDensity = density;
+          keyboardVisible = observedKeyboard;
           return;
         }
       }
       const missing = (outcome.all ?? []).filter(selector => matchingNodes(afterRoot, selector).length === 0).map(showSelector);
-      lastReason = JSON.stringify({ fresh, routeSettled, present, absent, textValues, orderedPoints, missing, route: observed?.route, modal: observed?.modalOpen,
-        scheme: observed?.scheme, pending: observed?.recoveryPending, scan: observed?.status, rules: observed?.observedRules,
+      lastReason = JSON.stringify({ fresh, routeSettled, present, absent, alternative, textValues, orderedPoints, missing, route: observed?.route, modal: observed?.modalOpen,
+        keyboardVisible: observedKeyboard, scheme: observed?.scheme, pending: observed?.recoveryPending, scan: observed?.status, rules: observed?.observedRules,
         unmeasured: observed?.missing, expectedTransition: expectations });
       await delay(180);
     } while (performance.now() < until);
@@ -323,6 +340,7 @@ async function runJourney(id, run, candidate, options, outputDir, profile, relat
 
   const ui = {
     has: selector => matchingNodes(root, selector).length > 0,
+    keyboardVisible: () => keyboardVisible,
     scheme: () => sample?.scheme,
     environment: () => sample?.environment,
     density: () => sampleDensity,
@@ -463,6 +481,32 @@ async function runJourney(id, run, candidate, options, outputDir, profile, relat
     coldRestart: async (description, outcome, applyProfile = false) => {
       await launchFreshFixture(applyProfile);
       await checkpoint(description, outcome);
+    },
+    resumeDownloadFixture: async (description, outcome) => {
+      currentStep = '下载旅程切至系统桌面';
+      const initialFocus = await probe.command({ op: 'uiContractFocusWindow' });
+      const reader = journeyFocusWindow(initialFocus.stdout);
+      demand(reader?.kind === 'reader', '切换前缺少可核对的 Reader 前台窗口');
+      const home = await probe.command({ op: 'keyEvent', key: 'Home' });
+      const step = { step: currentStep, actionSeq: home.seq, fixturePid: processId, initialFocusSeq: initialFocus.seq };
+      steps.push(step);
+      const deadline = performance.now() + STEP_MS;
+      do {
+        const focus = await probe.command({ op: 'uiContractFocusWindow' });
+        if (journeyFocusWindow(focus.stdout)?.kind === 'desktop') {
+          step.backgroundFocus = { seq: focus.seq, window: 'desktop' };
+          break;
+        }
+        await delay(180);
+      } while (performance.now() < deadline);
+      demand(step.backgroundFocus, '未观察到系统桌面窗口获得前台焦点');
+      // Keep the fixture PID and log watermark. A restarted process cannot
+      // satisfy the foreground checkpoint with its layout events.
+      await checkpoint(description, outcome, () => ({ op: fixture.start }));
+      const restoredFocus = await probe.command({ op: 'uiContractFocusWindow' });
+      const restored = journeyFocusWindow(restoredFocus.stdout);
+      demand(restored?.kind === 'reader' && restored.id === reader.id, '返回前台后焦点未恢复至原 Reader 窗口');
+      step.restoredFocus = { seq: restoredFocus.seq, windowId: restored.id };
     },
   };
 

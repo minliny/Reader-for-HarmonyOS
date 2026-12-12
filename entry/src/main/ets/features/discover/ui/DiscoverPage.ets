@@ -1,3 +1,6 @@
+import { LengthMetrics } from '@kit.ArkUI';
+import { indexedListRows, type IndexedListRow } from '../../../ui/foundation/ReaderKeyedListDiff';
+import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { ReaderTransientFeedback, READER_FEEDBACK_EXTENDED_MS } from '../../../ui/feedback/ReaderTransientFeedback';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { ReaderDelayedRowPress, readerAnimatePress, readerPressOpacity, readerPressScale } from '../../../ui/foundation/ReaderPressMotion';
@@ -61,19 +64,31 @@ import {
   EMPTY_DISCOVER_PRESENTATION,
   type DiscoverPresentation,
 } from '../application/DiscoverOrchestrator';
-import { DiscoverBookDataSource, type DiscoverBookRowEntry } from './DiscoverBookDataSource';
 
+interface DiscoverBookRowEntry {
+  readonly key: string;
+  readonly book: DiscoverBook;
+  readonly coverUrl: string;
+  readonly isFirst: boolean;
+  readonly generation: number;
+  readonly scheme: string;
+}
 
 @Component
 struct DiscoverBookRowCard {
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @Prop entry: DiscoverBookRowEntry;
   @Prop pressed: boolean = false;
   @Prop reduceMotion: boolean = false;
   onPress: (event: TouchEvent) => void = (_event: TouchEvent): void => {};
   @Prop scheme: string = 'day';
-  @Prop generation: number = 0;
   onCoverError: (url: string, generation: number) => void = (_url: string, _generation: number): void => {};
   onOpen: (book: DiscoverBook) => void = (_book: DiscoverBook): void => {};
+
+  private coverFailure(entry: DiscoverBookRowEntry): () => void {
+    const url = entry.coverUrl, generation = entry.generation;
+    return (): void => this.onCoverError(url, generation);
+  }
 
   build() {
     Row({ space: TOK_SPACE_SM }) {
@@ -84,7 +99,7 @@ struct DiscoverBookRowCard {
             .height(74)
             .objectFit(ImageFit.Cover)
             .borderRadius(4)
-            .onError((): void => this.onCoverError(this.entry.coverUrl, this.generation));
+            .onError(this.coverFailure(this.entry));
         } else {
           NoCoverCover({ coverWidth: 52, coverHeight: 74, glyph: this.entry.book.name,
             kindLabel: readerSourceCategoryLabel(this.entry.book.category), cornerRadius: 4 });
@@ -107,7 +122,7 @@ struct DiscoverBookRowCard {
           .fontSize(TYPE_DISCOVER_RANK_TITLE.fontSizeFp)
           .lineHeight(readerLineHeightFp(TYPE_DISCOVER_RANK_TITLE.lineHeightFp, TYPE_DISCOVER_RANK_TITLE.fontSizeFp))
           .fontColor(readerAppColor('TOK_INK', this.scheme))
-          .maxLines(1)
+          .maxLines(this.systemFontScale >= 1.6 ? 2 : 1)
           .textOverflow({ overflow: TextOverflow.Ellipsis });
         if (this.entry.book.author !== '') {
           Text(this.entry.book.author)
@@ -117,7 +132,7 @@ struct DiscoverBookRowCard {
             .fontSize(TYPE_DISCOVER_AUTHOR.fontSizeFp)
             .lineHeight(readerLineHeightFp(TYPE_DISCOVER_AUTHOR.lineHeightFp, TYPE_DISCOVER_AUTHOR.fontSizeFp))
             .fontColor(readerAppColor('TOK_MUTED', this.scheme))
-            .maxLines(1)
+            .maxLines(this.systemFontScale >= 1.6 ? 2 : 1)
             .textOverflow({ overflow: TextOverflow.Ellipsis });
         }
         if (this.entry.book.intro !== '') {
@@ -156,13 +171,14 @@ struct DiscoverBookRowCard {
 
 @Component
 export struct DiscoverPage {
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
   @State private pressed: string = '';
   private readonly rowPress = new ReaderDelayedRowPress((key: string): void => {
     readerAnimatePress(this.getUIContext(), this.reduceMotion, (): void => { this.pressed = key; });
   });
   private readonly transientFeedback: ReaderTransientFeedback = new ReaderTransientFeedback();
-  @StorageProp('readerAppScheme') @Watch('reloadBookDataSource') private appThemeScheme: string = 'day';
+  @StorageProp('readerAppScheme') @Watch('syncBookDataSource') private appThemeScheme: string = 'day';
   @StorageProp('readerSystemScheme') private systemScheme: string = 'day';
   @StorageProp('readerNavigationAppearancePreferences') @Watch('onNavigationAppearanceChanged')
   private navigationPreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
@@ -196,7 +212,8 @@ export struct DiscoverPage {
   private scrollResetGeneration: number = 0;
   private scrollResetRequest: number = 0;
   private readonly discoverScroller: Scroller = new Scroller();
-  private readonly bookDataSource: DiscoverBookDataSource = new DiscoverBookDataSource();
+  private readonly kindRows = new ReaderArrayDataSource<IndexedListRow<DiscoverKind>>();
+  private readonly bookDataSource = new ReaderArrayDataSource<DiscoverBookRowEntry>();
   private cachedBooksRef: DiscoverBook[] | undefined = undefined;
   private cachedBookByKey: Map<string, DiscoverBook> = new Map<string, DiscoverBook>();
   private cachedFailedUrlsRef: string[] | undefined = undefined;
@@ -208,6 +225,7 @@ export struct DiscoverPage {
     this.onGeometryInputsChanged();
     this.lastReadFeedback = this.readFeedbackIdentity();
     this.scrollResetGeneration = this.presentation.scrollResetGeneration;
+    this.syncKindRows();
     this.syncBookDataSource();
     registerReaderFonts(this.getUIContext().getFont());
   }
@@ -246,6 +264,7 @@ export struct DiscoverPage {
 
   private onPresentationChanged(): void {
     this.rowPress.cancel();
+    this.syncKindRows();
     this.syncBookDataSource();
     if (this.mounted && this.scrollResetGeneration !== this.presentation.scrollResetGeneration) {
       this.scrollResetGeneration = this.presentation.scrollResetGeneration;
@@ -399,11 +418,10 @@ export struct DiscoverPage {
           ListItem() {
             DiscoverBookRowCard({
               entry,
-              pressed: this.pressed === entry.renderKey,
+              pressed: this.pressed === entry.key,
               reduceMotion: this.reduceMotion,
-              onPress: (event: TouchEvent): void => { this.rowPress.observe(event, entry.renderKey, this.mounted); },
+              onPress: (event: TouchEvent): void => { this.rowPress.observe(event, entry.key, this.mounted); },
               scheme: this.appThemeScheme,
-              generation: this.presentation.operation?.generation ?? 0,
               onCoverError: (url: string, generation: number): void => this.handleCoverError(url, generation),
               onOpen: (book: DiscoverBook): void => {
                 if (!this.mounted) return;
@@ -412,7 +430,7 @@ export struct DiscoverPage {
               },
             });
           }
-        }, (entry: DiscoverBookRowEntry): string => `${this.appThemeScheme}:${entry.renderKey}`);
+        }, (entry: DiscoverBookRowEntry): string => this.bookDataSource.renderKey(entry));
         ListItem() {
           Column() { this.paginationRow(); }
             .width('100%')
@@ -505,7 +523,7 @@ export struct DiscoverPage {
           .fontSize(TYPE_APP_SECTION_LABEL.fontSizeFp)
           .lineHeight(readerLineHeightFp(TYPE_APP_SECTION_LABEL.lineHeightFp, TYPE_APP_SECTION_LABEL.fontSizeFp))
           .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
-          .maxLines(1)
+          .maxLines(this.systemFontScale >= 1.6 ? 2 : 1)
           .textOverflow({ overflow: TextOverflow.Ellipsis });
 
         Text(this.presentation.sources.length > 0 ?
@@ -517,7 +535,7 @@ export struct DiscoverPage {
           .fontSize(TYPE_DISCOVER_SOURCE_META.fontSizeFp)
           .lineHeight(readerLineHeightFp(TYPE_DISCOVER_SOURCE_META.lineHeightFp, TYPE_DISCOVER_SOURCE_META.fontSizeFp))
           .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
-          .maxLines(1)
+          .maxLines(this.systemFontScale >= 1.6 ? 2 : 1)
           .textOverflow({ overflow: TextOverflow.Ellipsis });
       }
       .layoutWeight(1)
@@ -544,24 +562,26 @@ export struct DiscoverPage {
     .onClick((): void => { if (this.canCycle()) this.onCycleSource(); });
   }
 
+  private syncKindRows(): void {
+    const kinds = indexedListRows(this.presentation.kinds, (kind: DiscoverKind): string =>
+      JSON.stringify([kind.title, kind.url]));
+    this.kindRows.syncRows(kinds, (row: IndexedListRow<DiscoverKind>): string => row.id,
+      (prev: IndexedListRow<DiscoverKind>, next: IndexedListRow<DiscoverKind>): boolean => prev.index !== next.index);
+  }
+
   @Builder
   private categoryChips() {
-    Scroll() {
-      Row({ space: 7 }) {
-        ForEach(this.presentation.kinds, (kind: DiscoverKind, index: number) => {
-          ReaderButton({ scheme: this.appThemeScheme, specId: 'discover-category', label: kind.title,
-            primary: this.presentation.activeKindIndex === index, actionEnabled: !this.presentation.loading,
-            onAction: (): void => this.onSelectKind(index) });
-        }, (kind: DiscoverKind, index: number): string => JSON.stringify([kind.title, kind.url, index]));
-      }
-      .constraintSize({ minHeight: 32 })
-      .padding({ right: TOK_SPACE_XS })
-      .alignItems(VerticalAlign.Center);
-    }
-    .width('100%')
-    .constraintSize({ minHeight: 32 })
-    .scrollable(ScrollDirection.Horizontal)
-    .scrollBar(BarState.Off);
+    List({ space: 7 }) {
+      LazyForEach(this.kindRows, (row: IndexedListRow<DiscoverKind>): void => {
+        ListItem() {
+          ReaderButton({ scheme: this.appThemeScheme, specId: 'discover-category', label: row.value.title,
+            primary: this.presentation.activeKindIndex === row.index, actionEnabled: !this.presentation.loading,
+            onAction: (): void => this.onSelectKind(row.index) });
+        }
+      }, (row: IndexedListRow<DiscoverKind>): string => this.kindRows.renderKey(row));
+    }.width('100%').constraintSize({ minHeight: 44 })
+      .padding({ right: TOK_SPACE_XS }).listDirection(Axis.Horizontal)
+      .alignListItem(ListItemAlign.Center).scrollBar(BarState.Off);
   }
 
   @Builder
@@ -573,7 +593,7 @@ export struct DiscoverPage {
       .fontSize(TYPE_DISCOVER_FILTER_VALUE.fontSizeFp)
       .lineHeight(readerLineHeightFp(TYPE_DISCOVER_FILTER_VALUE.lineHeightFp, TYPE_DISCOVER_FILTER_VALUE.fontSizeFp))
       .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
-      .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+      .maxLines(this.systemFontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis })
       .padding({ left: 2, right: 2 });
   }
 
@@ -592,10 +612,11 @@ export struct DiscoverPage {
 
   @Builder
   private paginationRow() {
-    Row({ space: TOK_SPACE_SM }) {
+    Flex({ direction: this.systemFontScale >= 1.6 ? FlexDirection.Column : FlexDirection.Row,
+      alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(TOK_SPACE_SM) } }) {
       this.pageAction(true);
       Text(`第 ${this.presentation.page} 页`)
-        .layoutWeight(1)
+        .layoutWeight(this.systemFontScale >= 1.6 ? undefined : 1)
         .textAlign(TextAlign.Center)
         .fontFamily(TYPE_APP_SEGMENT_LABEL.fontFamily)
         .fontWeight(TYPE_APP_SEGMENT_LABEL.fontWeight)
@@ -606,13 +627,13 @@ export struct DiscoverPage {
     .width('100%')
     .constraintSize({ minHeight: 48 })
     .padding({ left: TOK_SPACE_SM, right: TOK_SPACE_SM })
-    .alignItems(VerticalAlign.Center)
     .border({ width: { top: TOK_BORDER_W }, color: readerAppColor('TOK_LINE_STRONG', this.appThemeScheme) });
   }
 
   @Builder
   private pageAction(previous: boolean) {
     ReaderButton({ scheme: this.appThemeScheme, specId: 'discover-page', label: previous ? '上一页' : '下一页',
+      layout: this.systemFontScale >= 1.6 ? 'full' : 'intrinsic',
       primary: this.pageActionAvailable(previous), actionEnabled: this.pageActionAvailable(previous) && !this.presentation.loading,
       isBusy: this.presentation.loading, onAction: (): void => {
         if (!this.mounted || this.presentation.loading || !this.pageActionAvailable(previous)) return;
@@ -644,26 +665,23 @@ export struct DiscoverPage {
 
   private syncBookDataSource(): void {
     this.ensureIndexes();
-    this.bookDataSource.sync(
-      this.presentation.books,
-      this.cachedFailedUrlSet,
-      this.presentation.operation?.generation ?? 0,
-    );
+    const generation = this.presentation.operation?.generation ?? 0;
+    const rows = this.presentation.books.map((book: DiscoverBook, index: number): DiscoverBookRowEntry => {
+      const url = book.coverUrl.trim();
+      return { key: JSON.stringify([book.sourceId, book.bookId]), book, generation,
+        coverUrl: this.cachedFailedUrlSet.has(url) ? '' : url, isFirst: index === 0, scheme: this.appThemeScheme };
+    });
+    this.bookDataSource.syncRows(rows, (row: DiscoverBookRowEntry): string => row.key,
+      (prev: DiscoverBookRowEntry, next: DiscoverBookRowEntry): boolean =>
+        (next.coverUrl.length > 0 && prev.generation !== next.generation) ||
+        prev.scheme !== next.scheme || prev.isFirst !== next.isFirst || prev.coverUrl !== next.coverUrl ||
+        prev.book.name !== next.book.name || prev.book.author !== next.book.author ||
+        prev.book.intro !== next.book.intro || prev.book.category !== next.book.category);
   }
 
   private lookupCurrentBook(snapshot: DiscoverBook): DiscoverBook | undefined {
     this.ensureIndexes();
     return this.cachedBookByKey.get(`${snapshot.sourceId}\u0000${snapshot.bookId}`);
-  }
-
-  private reloadBookDataSource(): void {
-    if (!this.mounted) return;
-    const rows: DiscoverBookRowEntry[] = [];
-    const count = this.bookDataSource.totalCount();
-    for (let index = 0; index < count; index += 1) {
-      rows.push(this.bookDataSource.getData(index));
-    }
-    this.bookDataSource.replaceRows(rows);
   }
 
   private handleCoverError(url: string, generation: number): void {

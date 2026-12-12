@@ -60,6 +60,7 @@ interface FilterEvidence {
 interface ResultLine {
   items: PaintedResult[];
   key: string;
+  rowKeys: string;
 }
 
 interface SearchViewport {
@@ -69,6 +70,7 @@ interface SearchViewport {
 
 @Component
 struct LibrarySearchResultCard {
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @StorageProp('readerAppScheme') private scheme: string = 'day';
   @Prop item: PaintedResult;
   @Prop interactive: boolean = true;
@@ -98,9 +100,10 @@ struct LibrarySearchResultCard {
         { width: 0.7, color: readerAppColor('TOK_LINE_STRONG', this.scheme) } : undefined);
 
       Column({ space: 4 }) {
-        Row({ space: 6 }) {
+        Flex({ direction: this.systemFontScale >= 1.6 ? FlexDirection.Column : FlexDirection.Row,
+          alignItems: ItemAlign.Start, space: { main: LengthMetrics.vp(6) } }) {
           Text(this.item.row.book.title)
-            .layoutWeight(1)
+            .flexGrow(this.systemFontScale >= 1.6 ? 0 : 1).flexShrink(1)
             .fontFamily(TYPE_SEARCH_RESULT_TITLE.fontFamily)
             .fontWeight(FontWeight.Bold)
             .fontSize(TYPE_SEARCH_RESULT_TITLE.fontSizeFp)
@@ -118,7 +121,7 @@ struct LibrarySearchResultCard {
               .backgroundColor(readerAppColor('TOK_PRIMARY_SOFT', this.scheme))
               .borderRadius(6).padding({ left: 6, right: 6, top: 2, bottom: 2 });
           }
-        }.width('100%').alignItems(VerticalAlign.Top);
+        }.width('100%');
 
         Text(this.authorLine())
           .fontFamily(TYPE_SEARCH_RESULT_AUTHOR.fontFamily)
@@ -190,6 +193,7 @@ struct LibrarySearchResultCard {
 
 @Component
 export struct LibrarySearchResults {
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @StorageProp('readerAppScheme') private scheme: string = 'day';
   @StorageProp('readerAppForeground') private appForeground: boolean = true;
   @ObjectLink presentation: LibrarySearchPresentation;
@@ -337,7 +341,7 @@ export struct LibrarySearchResults {
     const rows = groupedSearchResults(this.view.results, host.shelfMembership() ?? [], this.view.keyword, own.shownKeys)
       .filter((row: SearchResultRow): boolean =>
         counts.include(row.book.sourceId, row.book.category === 'comic', this.sourceFilter, this.mediaFilter));
-    own.shownKeys = rows.map((row: SearchResultRow): string => row.key);
+    own.updateShownKeys(rows.map((row: SearchResultRow): string => row.key));
     this.latestRows.clear();
     const items = rows.map((row: SearchResultRow): PaintedResult => {
       const cover = bookCoverDisplayUrl(row.book.coverUrl) ?? row.variants.map((book: SearchBook): string | undefined =>
@@ -358,9 +362,14 @@ export struct LibrarySearchResults {
     const lines: ResultLine[] = [];
     for (let at = 0; at < items.length; at += this.layout.columns) {
       const cells = items.slice(at, at + this.layout.columns);
-      lines.push({ items: cells, key: JSON.stringify(cells.map((cell: PaintedResult): string => cell.renderKey)) });
+      lines.push({
+        items: cells,
+        rowKeys: cells.map((cell: PaintedResult): string => cell.row.key).join('\u0000'),
+        key: JSON.stringify(cells.map((cell: PaintedResult): string => cell.renderKey)),
+      });
     }
-    this.data.replaceRows(lines);
+    this.data.syncRows(lines, (line: ResultLine): string => line.rowKeys,
+      (prev: ResultLine, next: ResultLine): boolean => prev.key !== next.key);
     this.count = rows.length;
     this.counts = counts;
     this.prepareVisible();
@@ -375,8 +384,7 @@ export struct LibrarySearchResults {
     const own = this.presentation.host.viewState;
     own.category = source;
     own.contentType = media;
-    own.shownKeys = [];
-    own.anchorIndex = 0;
+    own.updateShownKeys([]);
     this.visibleStart = 0;
     this.visibleEnd = 0;
     this.syncRows();
@@ -686,7 +694,8 @@ export struct LibrarySearchResults {
               .fontSize(TYPE_SEARCH_RESULT_AUTHOR.fontSizeFp)
               .lineHeight(readerLineHeightFp(TYPE_SEARCH_RESULT_AUTHOR.lineHeightFp, TYPE_SEARCH_RESULT_AUTHOR.fontSizeFp))
               .fontColor(readerAppColor('TOK_MUTED', this.scheme))
-              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+              .layoutWeight(1).maxLines(this.systemFontScale >= 1.6 ? 2 : 1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis });
             ReaderSymbolIcon({
               symbol: readerUiSymbol('chevronRight'),
               iconSize: 10,
@@ -708,7 +717,7 @@ export struct LibrarySearchResults {
           this.rowPress.observe(event, 'task', this.accepting());
         })
         .id('reader-search-task')
-        .accessibilityText('查看搜索任务详情')
+        .accessibilityText(`查看搜索任务详情，已搜索 ${this.view.scanned} / ${this.view.total} 个书源，找到 ${this.count} 本`)
         .onClick((): void => this.setPanel(this.panel === 'tasks' ? 'none' : 'tasks'));
 
         if (this.filtered()) {
@@ -858,7 +867,7 @@ export struct LibrarySearchResults {
                 }
               }.width('100%').alignItems(VerticalAlign.Top);
             }
-          }, (line: ResultLine): string => line.key);
+          }, (line: ResultLine): string => this.data.renderKey(line));
           if (this.view.hasMore && !this.view.running && !this.view.stopped) {
             ListItem() { this.resultAction('more', '加载更多', ''); }
           }

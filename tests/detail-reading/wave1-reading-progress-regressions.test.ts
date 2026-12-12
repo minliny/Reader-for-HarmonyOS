@@ -258,7 +258,7 @@ test('R18 & M28: library reset rejects queued progress and unregistering its run
   const supersededTail = owner.persistPresented('Ch 1', position(20), layout);
   const tail = owner.persistPresented('Ch 1', position(25), layout);
   await assert.rejects(supersededTail, /READING_PRESENTED_PROGRESS_SUPERSEDED/);
-  flushRegisteredLibraryCaches();
+  flushRegisteredLibraryCaches(undefined, runtime);
   await assert.rejects(first, /READING_PRESENTED_PROGRESS_INVALIDATED/);
   await assert.rejects(tail, /READING_PRESENTED_PROGRESS_INVALIDATED/);
   releaseRead.resolve();
@@ -273,7 +273,7 @@ test('R18 & M28: library reset rejects queued progress and unregistering its run
   const secondScopeCheck = nextOwner.persistPresented('Ch 1', position(30), layout);
   await waitForPhase(readStarted.promise, secondScopeCheck, 'the reopened owner Core read');
   clearLibraryActivationCacheResets(runtime);
-  flushRegisteredLibraryCaches();
+  flushRegisteredLibraryCaches(undefined, runtime);
   releaseRead.resolve();
   assert.equal((await secondScopeCheck).chapterOffset, 30, 'closed scope does not receive a later cache reset callback');
   assert.deepEqual(writes.map((params) => params.chapterOffset), [30]);

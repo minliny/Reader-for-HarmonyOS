@@ -6,6 +6,7 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'n
 import { createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { setInterval } from 'node:timers/promises';
 import { ReaderCoreRequestError } from '../../entry/vendor/core-harmony/sdk/reader_core.ts';
@@ -26,6 +27,12 @@ test('createRealCoreCliRuntime reuses one --session-ndjson process across RPCs a
     const ping1 = await runtime.request('runtime.ping', {});
     assert.equal(ping1.type, 'result');
     assert.equal(runtime.sessionPid, initialPid);
+    const retired = await runtime.request('runtime.cancel', { requestId: ping1.requestId });
+    assert.equal(retired.data['cancelled'], false);
+    const status = (await runtime.request('runtime.status', {})).data;
+    assert.deepEqual(status['activeRequestIds'], []);
+    assert.equal(status['activeRequestCount'], 0);
+    assert.equal(status['shuttingDown'], false);
 
     const opId = '12345678-1234-4234-8123-123456789abc/1';
     const applied = await runtime.request('rules.mutation.apply', {
@@ -61,6 +68,52 @@ test('createRealCoreCliRuntime reuses one --session-ndjson process across RPCs a
   } finally {
     await runtime.close();
     await rm(dataDirectory, { recursive: true, force: true });
+  }
+});
+
+test('real Core promotes Library47, Library48 and Library49 in place and retains user data', async (t) => {
+  const core = new URL('../../../Reader-Core/', import.meta.url);
+  const exact47 = await readFile(new URL('crates/reader-storage/tests/fixtures/library47-schema.sql', core), 'utf8');
+  const migrationSql = await Promise.all([48, 49].map(version => readFile(new URL(
+    `crates/reader-storage-sqlite/src/sqlite_backend/library${version}_upgrade.sql`, core), 'utf8')));
+  const libraryId = '1'.repeat(32);
+
+  for (const version of [47, 48, 49]) {
+    await t.test(`Library${version} to Library50`, async (t) => {
+      const dataDirectory = await mkdtemp(join(tmpdir(), 'reader-library50-'));
+      t.after(() => rm(dataDirectory, { recursive: true, force: true }));
+      const databasePath = join(dataDirectory, 'reader-core.sqlite3');
+      // The new Core always creates Library50. Build each predecessor from
+      // Core's exact synthetic schema and DDL, then read facts only through RPC.
+      const fixture = new DatabaseSync(databasePath);
+      try {
+        fixture.exec(exact47);
+        fixture.prepare('INSERT INTO library_identity_meta (id, library_id) VALUES (1, ?)').run(libraryId);
+        fixture.prepare('INSERT INTO library_identity_authority (id, restore_nonce) VALUES (1, ?)').run('2'.repeat(32));
+        fixture.exec("INSERT INTO bookmarks (time, book_name, content) VALUES (42, 'Saved book', 'Saved annotation')");
+        for (const sql of migrationSql.slice(0, version - 47)) fixture.exec(sql);
+        fixture.exec(`PRAGMA user_version=${version}`);
+      } finally {
+        fixture.close();
+      }
+      const before = await stat(databasePath);
+      const cli = await createRealCoreCliRuntime({ dataDirectory });
+      try {
+        const { data: info } = await cli.request('core.info');
+        assert.equal(info['sqliteUserVersion'], 50);
+        assert.equal((info['storageFormat'] as { format: string }).format, 'library50');
+        const after = await stat(databasePath);
+        assert.deepEqual([after.dev, after.ino], [before.dev, before.ino]);
+        assert.equal((await cli.readLibraryBackupIdentity())?.libraryId, libraryId);
+        const { data } = await cli.request('bookmark.list');
+        const bookmarks = data['bookmarks'] as { time: number; bookName: string; content: string }[];
+        assert.deepEqual(bookmarks.map(({ time, bookName, content }) => ({ time, bookName, content })), [
+          { time: 42, bookName: 'Saved book', content: 'Saved annotation' },
+        ]);
+      } finally {
+        await cli.close();
+      }
+    });
   }
 });
 

@@ -32,7 +32,6 @@ export interface ReaderReadingEntryActionPorts {
   afterOpening: (project: () => void) => void;
   postFrame: (action: () => void) => void;
   refreshNearEnd: (session: RemoteReadingSession, chapterIndex: number) => void;
-  confirmChapterPay: (title: string, contentKind: 'text' | 'manga', current: () => boolean, accept: () => void) => void;
 }
 
 /** Connects the reading entry owner to navigation and the retained scene. */
@@ -207,7 +206,7 @@ export class ReaderReadingEntryActions {
       book.sourceId !== download.shelfBook.sourceId || book.bookId !== download.shelfBook.bookId) return;
     // The download projection has already admitted this chapter. A local
     // resume mounts before its own directory is available.
-    this.startReadingAfterPayConfirmation(owner, download.chapterIndex, undefined, download.mangaOfflineChapterId);
+    this.startReading(owner, download.chapterIndex, undefined, download.mangaOfflineChapterId);
   }
 
   private prepareDetailRoute(owner: ReaderRuntimeOwner, resume: boolean, parent?: DetailReturnRoute): 'bookshelf' | 'detail' {
@@ -229,26 +228,7 @@ export class ReaderReadingEntryActions {
     if (owner === undefined || entry.book === undefined ||
       (entry.book.sourceId === 'local' && entry.verdict !== 'readable') ||
       (chapterIndex !== undefined && !entry.isKnownChapter(chapterIndex)) || this.ports.removalPending()) return;
-    this.startReadingAfterPayConfirmation(owner, chapterIndex, proof);
-  }
-
-  private startReadingAfterPayConfirmation(owner: ReaderRuntimeOwner, chapterIndex: number | undefined,
-    proof?: ReaderDirectoryTargetProof, mangaOfflineChapterId?: string): void {
-    const entry = this.ports.entry();
-    if (!entry.chapterRequiresPayConfirmation(chapterIndex)) {
-      this.startReading(owner, chapterIndex, proof, mangaOfflineChapterId);
-      return;
-    }
-    const routeGeneration = this.navigation.snapshot().generation;
-    const mounting = this.ports.mounting();
-    const current = (): boolean => this.ports.runtime() === owner &&
-      this.navigation.snapshot().generation === routeGeneration && this.ports.mounting() === mounting &&
-      this.ports.entry() === entry;
-    const title = chapterIndex === undefined ? entry.toc.find((item): boolean => item.navigable !== false)?.title ?? '' :
-      entry.toc.find((item): boolean => item.index === chapterIndex)?.title ?? '';
-    this.ports.confirmChapterPay(title, entry.contentKind, current, (): void => {
-      if (current()) this.startReading(owner, chapterIndex, proof, mangaOfflineChapterId);
-    });
+    this.startReading(owner, chapterIndex, proof);
   }
 
   private startReading(owner: ReaderRuntimeOwner, chapterIndex: number | undefined, proof?: ReaderDirectoryTargetProof,

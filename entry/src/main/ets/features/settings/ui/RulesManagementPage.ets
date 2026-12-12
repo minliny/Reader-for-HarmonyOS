@@ -201,7 +201,9 @@ struct RulesEditorDialogShell {
 @Component
 struct RulesPreviewDialog {
   @Consume('readerDialogViewportWidth') containerWidthVp: number;
-  @Prop preview: RuleSourceSubscriptionPreview;
+  @Consume('readerDialogViewportHeight') containerHeightVp: number;
+  @Prop @Watch('syncChanges') preview: RuleSourceSubscriptionPreview;
+  private readonly changes = new ReaderArrayDataSource<RuleSourceChange>();
   @Prop selected: string[] = [];
   @Prop busy: boolean = false;
   @Prop identity: string = '';
@@ -209,6 +211,13 @@ struct RulesPreviewDialog {
   onClose: () => void = (): void => {};
   onApply: () => void = (): void => {};
   onSelectSource: (id: string, enabled: boolean) => void = (_id: string, _enabled: boolean): void => {};
+
+  aboutToAppear(): void { this.syncChanges(); }
+
+  private syncChanges(): void {
+    this.changes.syncRows(this.preview.changes, (change: RuleSourceChange): string => change.sourceId,
+      (prev: RuleSourceChange, next: RuleSourceChange): boolean => prev.name !== next.name || prev.kind !== next.kind);
+  }
 
   build() {
     ReaderDialogSurface({ specId: 'rules-subscription-preview', containerWidthVp: this.containerWidthVp,
@@ -224,15 +233,20 @@ struct RulesPreviewDialog {
 
   @Builder
   private previewRows() {
-    ForEach(this.preview.changes, (change: RuleSourceChange): void => {
-      ReaderFormRow({ label: change.name, secondaryText: this.changeLabel(change.kind) }) {
-        if (change.kind === 'added' || change.kind === 'update') {
-          ReaderToggle({ value: this.selected.includes(change.sourceId), accessibilityLabel: change.name,
-            inputIdentity: `rules-preview:${this.identity}:${this.preview.planId}:${change.sourceId}`,
-            onToggle: (value: boolean): void => this.onSelectSource(change.sourceId, value) });
+    List() {
+      LazyForEach(this.changes, (change: RuleSourceChange): void => {
+        ListItem() {
+          ReaderFormRow({ label: change.name, secondaryText: this.changeLabel(change.kind) }) {
+            if (change.kind === 'added' || change.kind === 'update') {
+              ReaderToggle({ value: this.selected.includes(change.sourceId), accessibilityLabel: change.name,
+                inputIdentity: `rules-preview:${this.identity}:${this.preview.planId}:${change.sourceId}`,
+                onToggle: (value: boolean): void => this.onSelectSource(change.sourceId, value) });
+            }
+          };
         }
-      };
-    }, (change: RuleSourceChange): string => change.sourceId);
+      }, (change: RuleSourceChange): string => this.changes.renderKey(change));
+    }.width('100%').constraintSize({ maxHeight: Math.max(96, this.containerHeightVp - 180) })
+      .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST });
   }
 
   private changeLabel(kind: string): string {

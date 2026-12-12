@@ -67,6 +67,7 @@ test('manga maintenance clears external orphans and unowned .manga files while k
   };
   const external = {
     tracksPublishedFiles: true,
+    isLive() { return false; },
     async inventory() {
       return [
         { path: externalOrphan, owners: [], live: false },

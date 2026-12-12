@@ -37,7 +37,7 @@ const GROOVE_INSET_VP = 3;
 export struct ReaderOptionGroup {
   @StorageLink('readerAppScheme') private appThemeScheme: string = 'day';
   @StorageProp('readerReduceMotion') @Watch('syncThumb') private reduceMotion: boolean = false;
-  @StorageLink('readerWindowMetricsRevision') private windowRevision: number = 0;
+  @StorageLink('readerWindowLayoutRevision') private windowRevision: number = 0;
 
   @Prop @Watch('resetPress') variant: ReaderOptionGroupVariant = 'chips';
   @Prop radiusKind: ReaderOptionGroupRadiusKind = 'pill';

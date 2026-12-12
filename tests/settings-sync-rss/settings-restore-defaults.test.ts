@@ -98,7 +98,8 @@ const hooks = registerStrictHarmonyHooks({
         c.set('bookshelfViewMode', (c.get('bookshelfViewMode') ?? 0) + 1);
       }
     }`,
-    '/ReadingOperationIntents': `export class CacheClearOperationIntentStore {
+    '/ReadingLegacyOperationDrain': `export class ReadingOperationPendingError extends Error {}
+    export class CacheClearOperationIntentStore {
       constructor(owner) { this.owner = owner; }
       pending() { return this.owner.legacyPending?.(); }
       reconcile(...args) { return this.owner.legacyReconcile?.(...args); }
@@ -145,6 +146,7 @@ function preferences() {
   const saved = new Map<string, boolean>();
   const working = new Map<string, boolean>();
   let fail = false;
+  let beforeFlush: (() => Promise<void>) | undefined;
   let seenFile = '';
   const platform = {
     store(name: string) {
@@ -153,6 +155,7 @@ function preferences() {
         get: async (key: string, fallback: boolean) => working.get(key) ?? fallback,
         put: async (key: string, value: boolean) => { working.set(key, value); },
         async flush() {
+          await beforeFlush?.();
           if (fail) throw new Error('flush interrupted');
           for (const [key, value] of working) saved.set(key, value);
         },
@@ -165,7 +168,8 @@ function preferences() {
     },
   });
   const gateway = new SettingsGateway({ filesDir: path.join(os.tmpdir(), 'settings-contract') } as never);
-  return { gateway, saved, name: () => seenFile, interrupt: (value: boolean) => { fail = value; } };
+  return { gateway, saved, name: () => seenFile, interrupt: (value: boolean) => { fail = value; },
+    delayFlush: (before: () => Promise<void>) => { beforeFlush = before; } };
 }
 
 test('the settings reset flushes all defaults to the existing preferences file', async () => {
@@ -286,14 +290,25 @@ test('SettingsCacheCleanup recovers undispatched and pending v2 journals without
   assert.equal(continuedR15.confirmation, 'confirmed');
   assert.equal(continuedR15.canContinueOriginal, false);
 
-  const legacyOwner = {
-    legacyPending: async () => ({ version: 1, method: 'cache.clear' }),
-    readSettingsTextCleanup: async () => undefined,
+  let legacyPending = {
+    version: 1, method: 'cache.clear', params: { scope: 'cache' }, context: { sourceId: 'cache', bookId: 'global-text' },
   };
+  const legacyOwner = {
+    legacyPending: async () => legacyPending,
+    legacyReconcile: async () => undefined,
+    downloads: owner.downloads,
+  };
+  journal = undefined;
   const legacyCleanup = SettingsCacheCleanup.use(legacyOwner as never);
-  const legacyBlocked = await legacyCleanup.run(true, () => true, () => {});
-  assert.equal(legacyBlocked.confirmation, 'unknown');
-  assert.equal(legacyBlocked.canContinueOriginal, false);
+  const cleared = await legacyCleanup.run(true, () => true, () => {});
+  assert.equal(cleared.confirmation, 'confirmed');
+  assert.equal(cleared.operation.value?.removedContentBytes, 42);
+  legacyPending = { ...legacyPending, context: { sourceId: 'other', bookId: 'other-book' } };
+  let legacyQueries = 0;
+  legacyOwner.legacyReconcile = async () => { legacyQueries += 1; return undefined; };
+  await legacyCleanup.run(false, () => true, () => {});
+  assert.equal(legacyQueries, 0);
+
 });
 
 test('R18: SettingsRestoreDefaultsCursor persists per-step progress, requires beforeClear, and ignores removed legacy marker', async () => {
@@ -641,5 +656,26 @@ test('M31: SettingsRestoreDefaultsCursor.runSteps preserves prior progress when 
     assert.deepEqual(executed, [...RESTORE_DEFAULTS_STEPS]);
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('foreground settings reads return the accepted snapshot while its durable flush is blocked', async () => {
+  resetStrictHarmonyPreferences();
+  ReaderThemeHost.detach();
+  const host = preferences();
+  await host.gateway.reset(() => true);
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  host.delayFlush(async () => { entered.resolve(); await release.promise; });
+  const update = host.gateway.set('reduceMotion', true, () => true, new ReaderWriteEvidence());
+  try {
+    await entered.promise;
+    const loaded = host.gateway.load().then(snapshot => snapshot.reduceMotion);
+    assert.equal(await Promise.race([loaded, new Promise(resolve => setTimeout(resolve, 250, false))]), true);
+    assert.equal(host.saved.get('reduceMotion'), false);
+  } finally {
+    release.resolve();
+    await update;
+    delete (globalThis as Record<string, unknown>).__strictPrefsTest;
   }
 });

@@ -1,5 +1,6 @@
 import type { BookSource } from '../../../common/SourceContracts';
 import { readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
+import { readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
@@ -9,7 +10,7 @@ import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 
 @Component
-struct SourceSelectionMark {
+export struct SourceSelectionMark {
   @Prop selected: boolean = false;
   @Prop scheme: string = 'day';
   build() {
@@ -74,6 +75,7 @@ const SOURCE_ROW_ACTION_INSET = SOURCE_CHECK_INSET + 32 + 10;
 
 @Component
 export struct SourceCatalogRow {
+  @StorageProp('readerSystemFontScale') private fontScale: number = 1;
   @Prop scheme: string = 'day';
   @Prop source: BookSource;
   @Prop batch: boolean = false;
@@ -101,6 +103,12 @@ export struct SourceCatalogRow {
     return this.source.lastCheckSummary ?? this.source.group ?? this.source.baseUrl;
   }
 
+  private rowHeight(): number {
+    return this.fontScale >= 1.6
+      ? readerScaledControlHeight(88, 56, this.fontScale)
+      : readerScaledControlHeight(58, 34, this.fontScale);
+  }
+
   @Builder
   private rowContent() {
     Row({ space: 10 }) {
@@ -112,16 +120,16 @@ export struct SourceCatalogRow {
           .fontSize(13).lineHeight('18fp').fontWeight(FontWeight.Medium)
           .fontColor(readerAppColor(this.source.category === 'comic' ? 'TOK_ACCENT' : 'TOK_PRIMARY_DARK', this.scheme));
       }
-        .width(34).height(34).borderRadius(9).flexShrink(0)
+        .width(34).constraintSize({ minHeight: readerScaledControlHeight(34, 18, this.fontScale) }).borderRadius(9).flexShrink(0)
         .backgroundColor(readerAppColor(this.source.category === 'comic' ? 'TOK_SURFACE_FIELD' : 'TOK_PRIMARY_SOFT', this.scheme))
         .border({ width: 1, color: readerAppColor('TOK_LINE', this.scheme) })
         .accessibilityLevel('no');
       Column({ space: 2 }) {
         Text(this.source.name).fontSize(14.5).lineHeight('19fp').fontWeight(FontWeight.Medium)
-          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          .maxLines(this.fontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis })
           .fontColor(readerAppColor('TOK_INK', this.scheme));
         Text(this.subtitleText()).fontSize(11.5).lineHeight('15fp')
-          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          .maxLines(this.fontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis })
           .fontColor(readerAppColor('TOK_MUTED', this.scheme));
       }
         .layoutWeight(1).alignItems(HorizontalAlign.Start)
@@ -164,7 +172,8 @@ export struct SourceCatalogRow {
             iconColor: readerAppColor('TOK_PRIMARY_DARK', this.scheme),
           });
         }
-          .width(32).height(32).padding(0).margin({ right: SOURCE_CHECK_INSET })
+          .id('reader-source-check:' + this.source.sourceId)
+          .width(32).height(32).padding(0).margin({ right: SOURCE_CHECK_INSET }).zIndex(1)
           .responseRegion(readerUnionTouchRegion(32, 32))
           .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_PRIMARY_SOFT', this.scheme), this.scheme,
             16, 16, this.pressEnabled, this.pressed === 'check', false))
@@ -187,9 +196,9 @@ export struct SourceCatalogRow {
               if (!this.acceptsAction() || this.blocked) return;
               this.onSetEnabled(value);
             } });
-        }.width(44).height(44).margin({ right: SOURCE_TOGGLE_INSET })
+        }.width(44).height(44).margin({ right: SOURCE_TOGGLE_INSET }).zIndex(1)
           .onTouch((event: TouchEvent): void => event.stopPropagation());
       }
-    }.width('100%').height(58);
+    }.width('100%').height(this.rowHeight());
   }
 }

@@ -10,6 +10,7 @@ type ReaderFormRowKind = 'standard' | 'compact' | 'danger';
 /** A row either owns one native action or lays out its child control. */
 @Component
 export struct ReaderFormRow {
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
   @State private pressed: boolean = false;
   private readonly delayedPress: ReaderDelayedRowPress = new ReaderDelayedRowPress((key: string): void => {
@@ -23,8 +24,8 @@ export struct ReaderFormRow {
   @Prop @Watch('refreshContentLayout') contentMinWidth: number = 0;
   @StorageProp('readerUiConfigurationRevision') @Watch('refreshContentLayout')
   private uiConfigurationRevision: number = 0;
-  @StorageProp('readerWindowMetricsRevision') @Watch('refreshContentLayout')
-  private windowMetricsRevision: number = 0;
+  @StorageProp('readerWindowLayoutRevision') @Watch('refreshContentLayout')
+  private windowLayoutRevision: number = 0;
   @State private contentAppearanceRevision: number = 0;
   @State private contentStacked: boolean = false;
   private contentRowWidth: number = 0;
@@ -132,7 +133,7 @@ export struct ReaderFormRow {
 
   private contentLayoutKey(): string {
     return JSON.stringify([this.label, this.symbol, this.kind, this.contentMinWidth, this.uiConfigurationRevision,
-      this.windowMetricsRevision, this.contentStacked, this.contentAppearanceRevision]);
+      this.windowLayoutRevision, this.contentStacked, this.contentAppearanceRevision]);
   }
 
   private contentWidthChangeHandler(): (oldValue: Area, next: Area) => void {
@@ -201,7 +202,7 @@ export struct ReaderFormRow {
       .fontFamily(TYPE_APP_ROW_LABEL.fontFamily).fontWeight(TYPE_APP_ROW_LABEL.fontWeight)
       .fontSize(TYPE_APP_ROW_LABEL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_APP_ROW_LABEL.lineHeightFp, TYPE_APP_ROW_LABEL.fontSizeFp)).halfLeading(true)
       .fontColor(readerAppColor(this.kind === 'danger' ? 'TOK_DANGER' : 'TOK_INK', this.appThemeScheme))
-      .maxLines(this.contentMinWidth > 0 && this.contentStacked ? undefined : 1)
+      .maxLines(this.systemFontScale >= 1.6 || (this.contentMinWidth > 0 && this.contentStacked) ? undefined : 1)
       .textOverflow({ overflow: this.contentMinWidth > 0 && this.contentStacked ? TextOverflow.Clip : TextOverflow.Ellipsis });
   }
 }

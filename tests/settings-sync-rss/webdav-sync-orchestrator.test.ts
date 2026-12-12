@@ -41,7 +41,14 @@ const shim = new Map([
   }`],
   ['./WebDavConfiguration', `export class WebDavConfiguration {
     static instance = new WebDavConfiguration();
-    async loadRestoreJournal() { return undefined; }
+    async loadRestoreJournal() { return globalThis.__syncTest.restoreJournal; }
+    async loadLegacyFileRestoreAnchor() { return undefined; }
+    async saveRestoreJournal(journal) { globalThis.__syncTest.restoreJournal = journal; }
+    async clearRestoreJournal(operationId) {
+      if (globalThis.__syncTest.restoreJournal?.operationId !== operationId) throw new Error('wrong restore anchor');
+      delete globalThis.__syncTest.restoreJournal;
+    }
+    async backupConfigurationChecksum() { return globalThis.__syncTest.serializedState().savePayloadHash; }
     async loadBackupJournal() { return globalThis.__syncTest.backupJournal?.(); }
     async saveBackupJournal(j) { globalThis.__syncTest.setBackupJournal?.(j); }
     async clearBackupJournal() { globalThis.__syncTest.setBackupJournal?.(undefined); }
@@ -207,6 +214,7 @@ function webDavTestBoundary() {
   return (globalThis as Record<string, unknown>).__syncTest as {
     backupJournal?: () => unknown;
     setBackupJournal?: (journal: unknown) => void;
+    restoreJournal?: { operationId: string; checksum: string };
     onHttp?: (request: JsonObject) => unknown;
   };
 }
@@ -274,6 +282,7 @@ async function createDavFixture(t: TestContext) {
     delete boundary.onHttp;
     delete boundary.backupJournal;
     delete boundary.setBackupJournal;
+    delete boundary.restoreJournal;
     await cli?.close();
     await rm(dir, { recursive: true, force: true });
   });
@@ -303,6 +312,86 @@ function seedRemoteRetention(fixture: Awaited<ReturnType<typeof createDavFixture
   for (const address of oldBackups) fixture.remote.set(address, '');
   return oldBackups[0];
 }
+
+test('changing WebDAV credentials abandons an uncertain old publication without replaying remote requests', { timeout: 20_000 }, async (t) => {
+  const fixture = await createDavFixture(t);
+  mockCredentials('https://dav.invalid', '/ReaderBackup');
+  fixture.setStatuses(204, 401);
+  const gateway = new SyncGateway(fixture.owner as never);
+  const old = new SyncWriteObservation();
+  assert.equal((await gateway.triggerBackup(old)).ok, false);
+  assert.deepEqual(fixture.journal(), { operationId: old.operationId, checksum: 'a'.repeat(64) });
+  assert.ok(old.operationId);
+  assert.equal((await gateway.reconcileBackupReceipt(false))?.undispatched, false);
+
+  type View = Parameters<InstanceType<typeof SyncOrchestrator>['attachPresentation']>[1];
+  let snapshot: Parameters<View>[0] | undefined;
+  const blocked = Promise.withResolvers<Parameters<View>[0]>();
+  const restored = Promise.withResolvers<Parameters<View>[0]>();
+  const presentation = SyncOrchestrator.forRuntime(fixture.owner as never)!;
+  t.after(() => presentation.detachPresentation('credential-change'));
+  presentation.attachPresentation('credential-change', value => {
+    snapshot = value;
+    if (value.facts?.read.fact !== 'current') return;
+    if (value.backupReceipt !== undefined) blocked.resolve(value);
+    else restored.resolve(value);
+  }, () => snapshot as Parameters<View>[0], () => true);
+  presentation.open();
+  const pendingView = await blocked.promise;
+  assert.equal(pendingView.facts?.canConfigure, true);
+  assert.equal(pendingView.facts?.canMutate, false);
+
+  const unchanged = await gateway.saveConfig('https://dav.invalid', 'u', 'p', 'bp', '/ReaderBackup');
+  assert.equal(unchanged.ok, false);
+  const before = fixture.httpExchanges.length;
+  const changed = await gateway.saveConfig('https://dav.invalid', 'u', 'new-secret', 'bp', '/ReaderBackup');
+  assert.equal(changed.ok, true, changed.error);
+  assert.equal(fixture.httpExchanges.length, before);
+  assert.equal(fixture.journal(), undefined);
+  const oldProof = await fixture.owner.request('sync.webdav.backup.receipt.query', { transactionId: old.operationId });
+  assert.equal(oldProof.data['receiptState'], 'prepared');
+  presentation.open();
+  assert.equal((await restored.promise).facts?.canMutate, true);
+
+  mockCredentials('https://dav.invalid', '/ReaderBackup');
+  fixture.setStatuses(204, 201);
+  assert.equal((await gateway.triggerBackup()).ok, true);
+});
+
+test('concurrent recovery waits for the in-flight Core apply before examining the two-field restore anchor', async (t) => {
+  const fixture = await createDavFixture(t);
+  mockCredentials('https://dav.invalid', '/ReaderBackup');
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  const owner = {
+    __current: true,
+    async request(method: string, params: JsonObject = {}) {
+      if (method === 'runtime.storage.apply') {
+        entered.resolve();
+        await release.promise;
+      }
+      return fixture.owner.request(method, params);
+    },
+  };
+  const gateway = new SyncGateway(owner as never);
+  assert.equal((await gateway.triggerBackup()).ok, true);
+  await owner.request('source.import', { name: 'Pre-restore change', baseUrl: 'https://pre-restore.test', rules: {} });
+  const pending = await gateway.restoreLatest();
+  assert.ok(pending.conflict);
+  const apply = gateway.resolveRestore(true, pending.conflict.transactionId);
+  await entered.promise;
+  const recover = new SyncGateway(owner as never).recoverInterruptedRestore();
+  try {
+    await nextTurn();
+    assert.equal(webDavTestBoundary().restoreJournal?.operationId, pending.conflict.transactionId);
+    assert.equal(fixture.requests.some(({ params }) => params['queryOnly'] === true), false);
+  } finally {
+    release.resolve();
+    await Promise.allSettled([apply, recover]);
+  }
+  assert.equal((await apply).applied, true);
+  assert.equal(await recover, true);
+  assert.equal(webDavTestBoundary().restoreJournal, undefined);
+});
 
 test('SyncGateway resets allowInsecureTls when URL changes and performs exact owned retention DELETE', async (t) => {
   const fixture = await createDavFixture(t);
@@ -618,14 +707,14 @@ test('R24, M30, M33 & M38: PUT 507+404 rejection evidence, lazy SyncGateway rest
   // M30: SyncGateway pending restore reset callback clears pending state on flush, and clearLibraryActivationCacheResets(gatewayOwner) disposes it cleanly.
   const conflictOutcome = await gatewayOnly.restoreLatest(new SyncWriteObservation(), () => true);
   assert.ok(conflictOutcome.conflict !== undefined);
-  flushRegisteredLibraryCaches();
+  flushRegisteredLibraryCaches(undefined, fixture.owner);
   const cancelledAfterReset = await gatewayOnly.resolveRestore(false, conflictOutcome.conflict!.transactionId, new SyncWriteObservation(), () => true);
   assert.equal(cancelledAfterReset.ok, false, 'M30: activation cache reset cleared pendingRestoreTransactionId');
 
   const conflictOutcome2 = await gatewayOnly.restoreLatest(new SyncWriteObservation(), () => true);
   assert.ok(conflictOutcome2.conflict !== undefined);
   clearLibraryActivationCacheResets(fixture.owner);
-  flushRegisteredLibraryCaches();
+  flushRegisteredLibraryCaches(undefined, fixture.owner);
   const retainedAfterScopeClear = await gatewayOnly.resolveRestore(false, conflictOutcome2.conflict!.transactionId, new SyncWriteObservation(), () => true);
   assert.equal(retainedAfterScopeClear.cancelled, true, 'M30: scoped disposer cleared by clearLibraryActivationCacheResets must stop resetting retired owner');
 
@@ -654,7 +743,7 @@ test('R24, M30, M33 & M38: PUT 507+404 rejection evidence, lazy SyncGateway rest
   assert.equal(observedDirs.at(-1), '/ReaderBackup/lib1');
 
   currentDirectory = '/ReaderBackup/lib2';
-  flushRegisteredLibraryCaches();
+  flushRegisteredLibraryCaches(undefined, m33Owner);
   assert.equal((m33Snap?.facts as { read?: { fact?: string } })?.read?.fact, 'loading');
   for (let i = 0; i < 30 && observedDirs.at(-1) !== '/ReaderBackup/lib2'; i += 1) {
     await new Promise<void>((r) => setImmediate(r));
@@ -663,7 +752,7 @@ test('R24, M30, M33 & M38: PUT 507+404 rejection evidence, lazy SyncGateway rest
 
   currentDirectory = '/ReaderBackup/lib3-ignored';
   clearLibraryActivationCacheResets(m33Owner);
-  flushRegisteredLibraryCaches();
+  flushRegisteredLibraryCaches(undefined, m33Owner);
   await nextTurn();
   assert.equal(observedDirs.includes('/ReaderBackup/lib3-ignored'), false, 'M33: scoped reset disposer must stop firing after owner retires');
   m33Orch.detachPresentation('sync-m33');

@@ -1,6 +1,7 @@
 import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
 import type { BookRequestOptions, BookRequestPriority } from './BookRequestScheduler';
-import { RemoteReadingGatewayError } from '../common/reading/RemoteReadingContract';
+import { needsChapterPayConfirmation } from '../common/reading/ChapterPayActionPolicy';
+import { readCacheBookStatus, RemoteReadingGatewayError } from '../common/reading/RemoteReadingContract';
 
 export interface ReadingPreparationIntent {
   schemaVersion: number;
@@ -188,6 +189,12 @@ export class ReadingPreparationRunner {
       const chapterIndex = result.data['chapterIndex'];
       if (typeof chapterIndex !== 'number' || !Number.isSafeInteger(chapterIndex) || chapterIndex < 0 || chapterIndex >= 0xFFFFFFFF)
         throw new Error('READING_PREPARATION_INVALID_CHAPTER');
+      const status = await readCacheBookStatus((method: 'cache.book.status', query: JsonObject): Promise<ReaderCoreResultEvent> =>
+        this.adapter.request(method, query, this.options(current), 'background'), intent, false);
+      if (!current()) return 'deferred';
+      const entry = status.chapters.find(row => row.index === chapterIndex);
+      if (entry === undefined || entry.navigable === false ||
+        needsChapterPayConfirmation('text', { isVip: entry.raw['isVip'] === true, isPay: entry.raw['isPay'] === true })) return 'deferred';
       // Never force-refresh an existing original or read/write user progress.
       // The revision is rechecked by Core before any late network publication.
       await this.adapter.request('cache.book.prefetch', { sourceId: intent.sourceId, bookId: intent.bookId,

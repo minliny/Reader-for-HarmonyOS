@@ -1,200 +1,68 @@
-import { READER_EFFECT_SYS_OPTIONS, readerFrostedInnerSurfaceColor, readerFrostedPanelMaterial, readerFrostedSurfaceElevation,
-  readerSurfaceElevation } from './ReaderSurfaceSpecs';
-import { DIRECTORY_CHROME_VISUAL, mangaDirectoryColor } from '../foundation/ReaderDirectoryChromeVisual';
+import {
+  READER_EFFECT_SYS_OPTIONS,
+  readerFrostedInnerSurfaceColor,
+  readerSurfaceLayerEffect,
+  readerSurfaceLayerSpec,
+} from './ReaderSurfaceSpecs';
 import { readerAppColor } from '../foundation/ReaderThemeRegistry';
-import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
-import { TOK_BORDER_W, TOK_RADIUS_XL } from '../foundation/ReaderTokens';
+import { TOK_BORDER_W } from '../foundation/ReaderTokens';
 import type { ReaderRaisedShape } from '../layout/ReaderRaisedShape';
 import type { ReaderCustomSurfacePaint } from '../../common/HarmonyCapabilityPolicy';
 import { isReaderFrostedInnerSurfaceActive, READER_NO_SHADOW } from './ReaderSurfaceMaterial';
-import { readerIslandCardPaint, readerReadingPanelPaint } from './ReaderReadingPanelPaint';
 
-export type ReaderPanelFrameId = 'reader' | 'reader-menu' | 'reader-card' | 'reader-full-card' | 'reader-soft-control' |
-  'floating-action-dock' | 'floating-action-capsule' |
-  'reader-island-card' | 'reader-island-emphasis' |
-  'reader-quick-fill' | 'reader-full-fill' | 'manga-toolbar' | 'manga-dock' |
-  'manga-directory-sheet' | 'manga-directory-rail' | 'manga-chapter-end';
+export type ReaderPanelFrameId =
+  'reader-card' | 'floating-action-capsule' | 'reader-quick-fill' | 'reader-full-fill';
 
-export type ReaderOuterShadowFrameId = 'manga-dock' | 'floating-action-dock' | 'manga-directory-sheet';
-
-/** Resolve the outer container shadow so clipped frosted/solid inner nodes never host drop shadows. */
-export function readerPanelOuterShadow(id: ReaderOuterShadowFrameId, scheme: string,
-  material: ReaderCustomSurfacePaint | undefined, side: boolean = false): ShadowOptions {
-  if (material?.frosted === true) {
-    if (id === 'manga-dock') {
-      return readerFrostedSurfaceElevation('sheet', scheme);
-    }
-    if (id === 'floating-action-dock') {
-      return readerFrostedSurfaceElevation('raised', scheme);
-    }
-    return side ? {
-      radius: 22 * readerWindowMetrics().densityPixels,
-      color: scheme === 'night' ? '#66000000' : '#1F181A18',
-      offsetX: -8 * readerWindowMetrics().densityPixels,
-      offsetY: 0,
-      type: ShadowType.COLOR,
-      fill: false,
-    } : readerFrostedSurfaceElevation('sheet', scheme);
-  }
-  if (id === 'manga-dock') {
-    return readerSurfaceElevation('sheet', scheme);
-  }
-  if (id === 'floating-action-dock') {
-    return readerSurfaceElevation('raised', scheme);
-  }
-  return side ? {
-    radius: 32 * readerWindowMetrics().densityPixels,
-    color: readerAppColor('app.shadow.sheet', scheme),
-    offsetX: -14 * readerWindowMetrics().densityPixels,
-    offsetY: 0,
-  } : readerSurfaceElevation('sheet', scheme);
-}
-
-/** Resolve outer border radius matching the inner ReaderPanelFrame clipping geometry. */
-export function readerPanelOuterRadius(id: ReaderOuterShadowFrameId, side: boolean = false,
-  raisedShape?: ReaderRaisedShape): number | OutlineRadiuses {
-  if (id === 'manga-dock') {
-    return 24;
-  }
-  if (id === 'floating-action-dock') {
-    return raisedShape?.radius ?? TOK_RADIUS_XL;
-  }
-  const radius = side ? 0 : DIRECTORY_CHROME_VISUAL.quickSheetRadius;
-  return { topLeft: radius, topRight: radius, bottomLeft: 0, bottomRight: 0 };
-}
-
-/** Paint the host's frame in place. Measurement, positioning, input and animation
- * stay with the existing owner, so a morph keeps the same native actors. */
+/** Paint the host's frame in place. Measurement, positioning, input and
+ * animation stay with the existing owner, so a morph keeps the same native
+ * actors. */
 export class ReaderPanelFrame implements AttributeModifier<CommonAttribute> {
   private readonly id: ReaderPanelFrameId;
   private readonly scheme: string;
-  private readonly side: boolean;
-  private readonly raisedShape: ReaderRaisedShape | undefined;
   private readonly material: ReaderCustomSurfacePaint | undefined;
   private readonly frostedInner: boolean;
-  constructor(id: ReaderPanelFrameId, scheme: string, side: boolean = false, raisedShape?: ReaderRaisedShape,
+
+  constructor(id: ReaderPanelFrameId, scheme: string, _side: boolean = false, _raisedShape?: ReaderRaisedShape,
     material?: ReaderCustomSurfacePaint, frostedInner: boolean = isReaderFrostedInnerSurfaceActive()) {
     this.id = id;
     this.scheme = scheme;
-    this.side = side;
-    this.raisedShape = raisedShape;
     this.material = material;
     this.frostedInner = frostedInner;
   }
 
   applyNormalAttribute(instance: CommonAttribute): void {
-    switch (this.id) {
-      case 'floating-action-dock':
-      case 'floating-action-capsule': {
-        const borderColor = readerAppColor('app.navigation.floatingBorder', this.scheme);
-        const radius = this.id === 'floating-action-capsule' ? 999 : (this.raisedShape?.radius ?? TOK_RADIUS_XL);
-        this.applyMaterialPaint(instance, readerAppColor('app.surface.dock', this.scheme),
-          { width: TOK_BORDER_W, color: borderColor });
-        instance.borderRadius(radius).clip(true);
-        return;
-      }
-      case 'reader': {
-        const frosted = this.material?.frosted === true;
-        const paint = readerReadingPanelPaint(this.scheme, frosted);
-        instance.backgroundColor(paint.surface ?? Color.Transparent)
-          .backgroundEffect(frosted ? readerFrostedPanelMaterial(this.scheme) : undefined, READER_EFFECT_SYS_OPTIONS)
-          .borderRadius(TOK_RADIUS_XL);
-        instance.outline({ width: paint.outlineWidth, color: paint.outline, radius: TOK_RADIUS_XL });
-        return;
-      }
-      case 'reader-menu':
-        if (this.material !== undefined) {
-          this.applyMaterialPaint(instance, readerAppColor('TOK_READ_SURFACE', this.scheme),
-            { width: TOK_BORDER_W, color: readerAppColor('TOK_LINE_STRONG', this.scheme) });
-          instance.borderRadius(12).clip(true);
-          return;
-        }
-        instance.backgroundColor(this.frostedInner ?
-          readerFrostedInnerSurfaceColor('sheetGroup', this.scheme) :
-          readerAppColor('TOK_READ_SURFACE', this.scheme))
-          .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE_STRONG', this.scheme) })
-          .borderRadius(12);
-        return;
-      case 'reader-card':
-      case 'reader-full-card':
-        instance.backgroundColor(this.frostedInner ?
-          readerFrostedInnerSurfaceColor('card', this.scheme) :
-          readerAppColor('TOK_SURFACE_PANEL', this.scheme))
-          .border(this.frostedInner ?
-            { width: 0, color: Color.Transparent } :
-            { width: TOK_BORDER_W,
-              color: readerAppColor(this.id === 'reader-card' ? 'TOK_LINE_STRONG' : 'TOK_LINE', this.scheme) })
-          .borderRadius(this.frostedInner ? 14 : (this.id === 'reader-card' ? 8 : 12));
-        return;
-      case 'reader-island-card':
-      case 'reader-island-emphasis': {
-        const emphasis = this.id === 'reader-island-emphasis';
-        const paint = readerIslandCardPaint(this.scheme, emphasis);
-        instance.backgroundColor(this.frostedInner ?
-          readerFrostedInnerSurfaceColor(emphasis ? 'emphasis' : 'elevated', this.scheme) : paint.surface)
-          .border({ width: TOK_BORDER_W,
-            color: this.frostedInner ? readerAppColor('TOK_READ_STRIP_LINE', this.scheme) : paint.border })
-          .borderRadius(14);
-        return;
-      }
-      case 'reader-soft-control':
-        instance.backgroundColor(this.frostedInner ?
-          readerFrostedInnerSurfaceColor('soft', this.scheme) :
-          readerAppColor('TOK_SURFACE_PANEL_SOFT', this.scheme))
-          .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
-          .borderRadius(8);
-        return;
-      case 'reader-quick-fill':
-      case 'reader-full-fill':
-        // Direct full-height and expanded quick sheets need a luminous frosted
-        // paper backing card so dense lists stay legible above book text.
-        instance.backgroundColor(this.frostedInner ?
-          readerFrostedInnerSurfaceColor('contentSheet', this.scheme) :
-          readerAppColor('TOK_SURFACE_PANEL', this.scheme))
-          .borderRadius(this.id === 'reader-quick-fill' ? 8 : 12);
-        return;
-      default:
-        this.applyMangaFrame(instance);
+    instance.shadow(READER_NO_SHADOW);
+    if (this.id === 'floating-action-capsule') {
+      const spec = readerSurfaceLayerSpec('innerCard', this.scheme, this.material?.frosted === true ? 'frosted' : 'solid');
+      this.applyMaterialPaint(instance, spec.inactiveColor, { width: spec.outlineWidth, color: spec.outline });
+      instance.borderRadius(999).clip(true);
+      return;
     }
+    const inner = readerSurfaceLayerSpec('innerCard', this.scheme, this.frostedInner ? 'frosted' : 'solid');
+    if (this.id === 'reader-card') {
+      instance.backgroundColor(inner.fill)
+        .border({ width: TOK_BORDER_W, color: inner.outline })
+        .borderRadius(this.frostedInner ? 14 : 8)
+        .clip(true);
+      return;
+    }
+    instance.backgroundColor(this.frostedInner ?
+      readerFrostedInnerSurfaceColor('contentSheet', this.scheme) :
+      inner.fill)
+      .border({ width: TOK_BORDER_W, color: inner.outline })
+      .borderRadius(this.id === 'reader-quick-fill' ? 8 : 12)
+      .clip(true);
   }
 
-  private applyMaterialPaint(instance: CommonAttribute, background: ResourceColor, border: BorderOptions | undefined): void {
+  private applyMaterialPaint(instance: CommonAttribute, background: ResourceColor,
+    border: BorderOptions | undefined): void {
     if (this.material?.frosted) {
       instance.backgroundColor(Color.Transparent)
-        .backgroundEffect(readerFrostedPanelMaterial(this.scheme), READER_EFFECT_SYS_OPTIONS)
-        .border(border).shadow(READER_NO_SHADOW).outline(undefined);
+        .backgroundEffect(readerSurfaceLayerEffect('innerCard', this.scheme), READER_EFFECT_SYS_OPTIONS)
+        .border(border).outline(undefined);
     } else {
       instance.backgroundEffect(undefined)
-        .backgroundColor(background).border(border).shadow(READER_NO_SHADOW).outline(undefined);
-    }
-  }
-
-  private applyMangaFrame(instance: CommonAttribute): void {
-    const surface = mangaDirectoryColor('surface', this.scheme);
-    const line = mangaDirectoryColor('line', this.scheme);
-    if (this.id === 'manga-directory-sheet') {
-      const radius = this.side ? 0 : DIRECTORY_CHROME_VISUAL.quickSheetRadius;
-      const corners: OutlineRadiuses = { topLeft: radius, topRight: radius, bottomLeft: 0, bottomRight: 0 };
-      this.applyMaterialPaint(instance, surface, this.side ? { width: { left: 1 }, color: line } : undefined);
-      instance.borderRadius(corners).clip(true);
-      return;
-    }
-    if (this.id === 'manga-dock') {
-      this.applyMaterialPaint(instance, surface, { width: TOK_BORDER_W, color: line });
-      instance.borderRadius(24).clip(true);
-      return;
-    }
-    instance.backgroundColor(surface);
-    if (this.id === 'manga-directory-rail') {
-      instance.border({ width: { right: 1 }, color: line });
-      return;
-    }
-    instance.border({ width: TOK_BORDER_W, color: line });
-    if (this.id === 'manga-chapter-end') {
-      instance.borderRadius(20).shadow(readerSurfaceElevation('popover', this.scheme));
-    } else if (this.id === 'manga-toolbar') {
-      instance.borderRadius(DIRECTORY_CHROME_VISUAL.headerRadius).clip(false)
-        .shadow(readerSurfaceElevation('floating', this.scheme));
+        .backgroundColor(background).border(border).outline(undefined);
     }
   }
 }

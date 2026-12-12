@@ -17,6 +17,7 @@ const VERIFIED_DYNAMIC_PREFIXES: readonly string[] = [
   'reader-detail-shelf-action:',
   'reader-main-tab-',
   'reader-source-batch-row:',
+  'reader-source-check:',
   'reader-source-v9-import-origin-',
 ];
 

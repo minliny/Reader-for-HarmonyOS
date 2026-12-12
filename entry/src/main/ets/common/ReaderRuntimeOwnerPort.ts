@@ -24,6 +24,7 @@ export type LibraryActivationMatch = 'match' | 'mismatch' | 'unverified';
 export interface ReaderOperationRuntimePort {
   request(method: string, params?: JsonObject, options?: BookRequestOptions): Promise<ReaderCoreResultEvent>;
   getUIAbilityContext?(): common.UIAbilityContext;
+  currentLibraryActivationChecker?(): () => boolean;
   readLibraryBackupIdentity?(): Promise<{ libraryId: string; writerInstanceId: string } | undefined>;
 }
 

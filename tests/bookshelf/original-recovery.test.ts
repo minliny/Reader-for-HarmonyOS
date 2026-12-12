@@ -1067,7 +1067,7 @@ test('M13: BookshelfCatalogOwner cache reset mid-check emits idle state, clears 
   catalogOwner.automatic([], binding as never, 1000);
   assert.equal(loadCalls, 1);
 
-  flushRegisteredLibraryCaches();
+  flushRegisteredLibraryCaches(undefined, owner);
   const afterReset = snapshots.at(-1);
   assert.ok(afterReset);
   assert.equal(afterReset.manualRunning, false);
@@ -1086,4 +1086,61 @@ test('M13: BookshelfCatalogOwner cache reset mid-check emits idle state, clears 
   await withTimeout(manualFinished.promise, 5000, 'manual bookshelf catalog check');
   assert.equal(loadCalls, 2);
   assert.equal(snapshots.at(-1)?.manualRunning, false);
+});
+
+test('manual shelf refresh resumes remaining books and preserves the two in-flight results', async () => {
+  const { readerForegroundWork } = await import('../../entry/src/main/ets/common/ReaderForegroundWork.ts');
+  const inFlight = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  const finished = Promise.withResolvers<void>();
+  const books = ['first', 'second', 'third'].map(bookId => ({ sourceId: 's', bookId, title: bookId, author: '' }));
+  const calls: string[] = [];
+  const owner = {
+    mangaProbes: {},
+    bookAcquisitions: () => ({
+      visibilityChanged() {},
+      sourceRegistryRevision: () => 1,
+      async acquireBook(seed: { bookId: string }) {
+        calls.push(seed.bookId);
+        if (calls.length === 2) started.resolve();
+        await inFlight.promise;
+        return { bookId: seed.bookId };
+      },
+    }),
+  };
+  const foreground = readerForegroundWork(owner);
+  const prefetched: unknown[] = [];
+  const catalog = new BookshelfCatalogOwner(owner as never, () => true, () => ({ load: async () => ({}) }) as never);
+  let projectionCount = 0;
+  let manualStarted = false;
+  const binding = {
+    identity: 'manual-shelf',
+    current: () => true,
+    revision: () => '',
+    automaticAllowed: () => true,
+    filter: () => ({ readingState: 'all', sourceKind: 'all' }),
+    prefetch: async (book: unknown) => { prefetched.push(book); },
+    project: () => { projectionCount += 1; },
+    diagnostic: () => {},
+    emit: (snapshot: ReturnType<typeof catalog.snapshot>) => {
+      if (snapshot.manualRunning) manualStarted = true;
+      if (manualStarted && !snapshot.manualRunning) finished.resolve();
+    },
+  } as never;
+  try {
+    catalog.attach(binding);
+    catalog.manual(books as never, binding, 0);
+    await started.promise;
+    foreground.setForeground(false);
+    inFlight.resolve();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.deepEqual(calls, ['first', 'second']);
+    assert.deepEqual(prefetched, []);
+    foreground.setForeground(true);
+    await finished.promise;
+    assert.deepEqual(calls, ['first', 'second', 'third']);
+    assert.deepEqual(prefetched, books.map(({ bookId }) => ({ bookId })));
+    assert.equal(catalog.snapshot().facts?.value?.succeeded, 3);
+    assert.equal(projectionCount, 1);
+  } finally { catalog.detach('manual-shelf'); foreground.close(); }
 });

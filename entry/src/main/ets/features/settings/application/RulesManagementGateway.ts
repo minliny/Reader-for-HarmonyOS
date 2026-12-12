@@ -1,16 +1,16 @@
 import util from '@ohos.util';
 import fileIo from '@ohos.file.fs';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { readerHostFilesDirectory } from '../../../common/diagnostics/ReaderPublicFixtureScope';
 import {
-  isReaderSnapshotDurabilityError,
   quarantineCorruptSnapshotFile,
   replaceReaderAtomicSnapshot,
 } from '../../../app/ReaderAtomicSnapshotFile';
 import { matchesLibraryActivation, readLibraryActivationState } from '../../../common/ReaderRuntimeOwnerPort';
 import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
 import { isCurrentRuntimeRequestPort, currentRuntimeRequestPort } from '../../../app/ReaderRuntimePort';
-import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
-import { BookRequestNotDispatchedError } from '../../../app/BookRequestScheduler';
+import { registerLibraryActivationCacheReset } from '../../../common/ReaderLibraryActivationRegistry';
+import { BookRequestNotDispatchedError } from '../../../common/BookRequestTypes';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
 import type {
@@ -120,6 +120,18 @@ function rejectionMessage(data: JsonObject): string {
 }
 
 type RuleQualifier = (method: string, params: JsonObject, data: JsonObject) => void;
+class InvalidLegacyRulesRecord extends Error {}
+
+function readLegacyJson<T>(raw: string): T {
+  try { return JSON.parse(raw) as T; }
+  catch (_) { throw new InvalidLegacyRulesRecord('旧规则操作记录格式无效，原文件已保留'); }
+}
+
+async function readLegacyRulesFile(path: string): Promise<string> {
+  try { return await fileIo.readText(path); }
+  catch (error) { if ((error as { code?: number }).code === 13900002) return ''; throw error; }
+}
+
 type RuleFamily = 'source-management' | 'rss-management' | 'directory-rules';
 interface RuleQuery { sequence: number; receipt?: RuleReceipt; head?: JsonObject; }
 
@@ -136,8 +148,6 @@ export class RulesMutationOwner {
   private readonly runtime: ReadingGatewayRuntime;
   private pending: OriginalRuleWrite | undefined;
   private persistedRecoveryLoad?: Promise<void>;
-  private persistedJourneyActive: boolean = false;
-  private persistedJourneyStepsId: string | undefined = undefined;
   private state: RulesMutationSnapshot = { generation: 0, busy: false, confirmation: 'undispatched',
     label: '', method: '', message: '', blocked: false, canRetryOriginal: false, writeStage: 'intent' };
   private constructor(runtime: ReadingGatewayRuntime) {
@@ -145,8 +155,6 @@ export class RulesMutationOwner {
     registerLibraryActivationCacheReset((): void => {
       this.pending = undefined;
       this.persistedRecoveryLoad = undefined;
-      this.persistedJourneyActive = false;
-      this.persistedJourneyStepsId = undefined;
       this.state = {
         generation: this.state.generation + 1,
         busy: false,
@@ -158,12 +166,12 @@ export class RulesMutationOwner {
         canRetryOriginal: false,
         writeStage: 'intent',
       };
-    });
+    }, runtime);
   }
   snapshot(): RulesMutationSnapshot { return JSON.parse(JSON.stringify(this.state)) as RulesMutationSnapshot; }
 
-  /** Only the original delete identity, pending subscription recovery proof, or multi-step
-   * journey crosses a process restart. All rules share one Core sequence. */
+  /** New writes use Core's exact receipt. Old journeys can still be drained,
+   * and source cookie cleanup retains its cross-store confirmation. */
   async hasPendingPersistedRecovery(): Promise<boolean> {
     if (this.persistedRecoveryLoad === undefined) {
       this.persistedRecoveryLoad = this.loadPersistedRecovery().catch((error: Error): void => {
@@ -192,14 +200,18 @@ export class RulesMutationOwner {
     const dir = this.cookieDirectory();
     if (dir === undefined) return;
     const cookieEntry = await this.readDeletedSources(dir);
-    const journeyEntry = await this.readPersistedJourney(dir);
+    let journeyEntry: { original: OriginalRuleWrite; state: RulesMutationSnapshot } | undefined;
+    try { journeyEntry = await this.readPersistedJourney(dir); }
+    catch (error) {
+      if (!(error instanceof InvalidLegacyRulesRecord)) throw error;
+      // Invalid legacy data cannot become an active write or block new Core transactions.
+      // The original files remain available for recovery.
+      this.state.message = error.message;
+    }
     const chosen = cookieEntry !== undefined && journeyEntry !== undefined
       ? (cookieEntry.original.sequence <= journeyEntry.original.sequence ? cookieEntry : journeyEntry)
       : (cookieEntry ?? journeyEntry);
     if (chosen === undefined) return;
-    if (chosen === journeyEntry) {
-      this.persistedJourneyActive = true;
-    }
     this.pending = chosen.original;
     this.state = chosen.state;
     if (chosen.original.journey !== undefined) {
@@ -208,18 +220,27 @@ export class RulesMutationOwner {
   }
 
   private async readDeletedSources(dir: string): Promise<{ original: OriginalRuleWrite; state: RulesMutationSnapshot } | undefined> {
-    let raw: string;
-    try { raw = await fileIo.readText(dir + '/reader-source-cookie-cleanup-v1.json'); }
-    catch (error) { if ((error as {code?: number}).code === 13900002) return undefined; throw error; }
+    const path = dir + '/reader-source-cookie-cleanup-v1.json';
+    const raw = await readLegacyRulesFile(path);
     if (!raw) return undefined;
-    const proof = JSON.parse(raw) as DeletedSourceCookies;
-    const method = proof.method ?? 'source.delete';
+    let proof: DeletedSourceCookies;
+    try { proof = readLegacyJson<DeletedSourceCookies>(raw); }
+    catch (error) {
+      if (!(error instanceof InvalidLegacyRulesRecord)) throw error;
+      await quarantineCorruptSnapshotFile(path, dir);
+      hilog.warn(0x5244, 'Reader', 'Old source cookie cleanup proof could not be decoded');
+      return undefined;
+    }
+    const method = proof?.method ?? 'source.delete';
     if (!proof || !Number.isSafeInteger(proof.sequence) || proof.sequence < 1 || typeof proof.operationId !== 'string' ||
       !proof.operationId.endsWith('/' + proof.sequence) || !Array.isArray(proof.sourceIds) || proof.sourceIds.length === 0 ||
       !proof.sourceIds.every((id: string): boolean => typeof id === 'string' && id.trim().length > 0) ||
       (method !== 'source.delete' && method !== 'source.update') ||
-      (method === 'source.update' && proof.sourceIds.length !== 1))
-      throw new Error('待清理登录会话的原凭据无效，已保留');
+      (method === 'source.update' && proof.sourceIds.length !== 1)) {
+      await quarantineCorruptSnapshotFile(path, dir);
+      hilog.warn(0x5244, 'Reader', 'Old source cookie cleanup proof has an invalid identity');
+      return undefined;
+    }
     if (this.runtime.readLibraryBackupIdentity !== undefined &&
       (proof.libraryId !== undefined || proof.writerInstanceId !== undefined)) {
       const activation = await readLibraryActivationState(this.runtime);
@@ -248,26 +269,27 @@ export class RulesMutationOwner {
   }
 
   private async readPersistedJourney(dir: string): Promise<{ original: OriginalRuleWrite; state: RulesMutationSnapshot } | undefined> {
-    let raw: string;
-    try { raw = await fileIo.readText(dir + '/reader-rules-journey-v1.json'); }
-    catch (error) { if ((error as {code?: number}).code === 13900002) return undefined; throw error; }
-    if (!raw) return undefined;
-    const saved = JSON.parse(raw) as PersistedRuleJourney;
+    const cursorPath = dir + '/reader-rules-journey-v1.json';
+    const stepsPath = dir + '/reader-rules-journey-steps-v1.json';
+    const raw = await readLegacyRulesFile(cursorPath);
+    if (!raw) {
+      if (await readLegacyRulesFile(stepsPath)) await quarantineCorruptSnapshotFile(stepsPath, dir);
+      return undefined;
+    }
+    const saved = readLegacyJson<PersistedRuleJourney>(raw);
     const journey = saved?.journey;
     const delta = saved?.delta;
     if (!saved || saved.version !== 1 || !Number.isSafeInteger(saved.sequence) || saved.sequence < 1 ||
       typeof saved.operationId !== 'string' || !saved.operationId.endsWith('/' + saved.sequence) ||
       !delta || typeof delta.method !== 'string' || typeof delta.params !== 'object' || delta.params === null ||
       !RULES_MUTATION_METHODS.includes(delta.method)) {
-      throw new Error('待恢复的订阅操作记录无效，已保留');
+      throw new InvalidLegacyRulesRecord('待恢复的订阅操作记录无效，已保留');
     }
     if (this.runtime.readLibraryBackupIdentity !== undefined) {
       const activation = await readLibraryActivationState(this.runtime);
       if (matchesLibraryActivation(saved, activation) === 'mismatch') {
-        await quarantineCorruptSnapshotFile(dir + '/reader-rules-journey-v1.json', dir, '');
-        await quarantineCorruptSnapshotFile(dir + '/reader-rules-journey-steps-v1.json', dir, '');
-        this.persistedJourneyActive = false;
-        this.persistedJourneyStepsId = undefined;
+        await quarantineCorruptSnapshotFile(cursorPath, dir);
+        await quarantineCorruptSnapshotFile(stepsPath, dir);
         return undefined;
       }
     }
@@ -289,31 +311,28 @@ export class RulesMutationOwner {
       !Number.isSafeInteger(journey.cursor) || journey.cursor < 0 || journey.cursor >= journey.total ||
       !Number.isSafeInteger(journey.confirmed) || journey.confirmed < 0 ||
       !Number.isSafeInteger(journey.failed) || journey.failed < 0 || typeof journey.metadataConfirmed !== 'boolean') {
-      throw new Error('待恢复的订阅操作记录无效，已保留');
+      throw new InvalidLegacyRulesRecord('待恢复的订阅操作记录无效，已保留');
     }
-    let rawSteps: string;
-    try { rawSteps = await fileIo.readText(dir + '/reader-rules-journey-steps-v1.json'); }
-    catch (error) {
-      if ((error as { code?: number }).code === 13900002) throw new Error('待恢复的订阅步骤记录缺失，已保留');
-      throw error;
+    const rawSteps = await readLegacyRulesFile(stepsPath);
+    if (!rawSteps) throw new InvalidLegacyRulesRecord('待恢复的订阅步骤记录缺失或无效，已保留');
+    const savedSteps = readLegacyJson<PersistedRulesJourneyStepsFile>(rawSteps);
+    if (!savedSteps || savedSteps.version !== 1 || savedSteps.journeyId !== saved.journeyId ||
+      !Array.isArray(savedSteps.steps) || savedSteps.steps.length !== journey.total ||
+      !savedSteps.steps.every((step: RuleSubscriptionStep): boolean => step !== null &&
+        typeof step === 'object' && RULES_MUTATION_METHODS.includes(step.method) &&
+        typeof step.params === 'object' && step.params !== null && !Array.isArray(step.params)) ||
+      savedSteps.steps[journey.cursor].method !== delta.method ||
+      JSON.stringify(savedSteps.steps[journey.cursor].params) !== JSON.stringify(delta.params)) {
+      throw new InvalidLegacyRulesRecord('待恢复的订阅步骤记录无效，已保留');
     }
-    if (!rawSteps) throw new Error('待恢复的订阅步骤记录无效，已保留');
-    const savedSteps = JSON.parse(rawSteps) as PersistedRulesJourneyStepsFile;
     if (this.runtime.readLibraryBackupIdentity !== undefined) {
       const activation = await readLibraryActivationState(this.runtime);
       if (matchesLibraryActivation(savedSteps, activation) === 'mismatch') {
-        await quarantineCorruptSnapshotFile(dir + '/reader-rules-journey-v1.json', dir, '');
-        await quarantineCorruptSnapshotFile(dir + '/reader-rules-journey-steps-v1.json', dir, '');
-        this.persistedJourneyActive = false;
-        this.persistedJourneyStepsId = undefined;
+        await quarantineCorruptSnapshotFile(cursorPath, dir);
+        await quarantineCorruptSnapshotFile(stepsPath, dir);
         return undefined;
       }
     }
-    if (!savedSteps || savedSteps.version !== 1 || savedSteps.journeyId !== saved.journeyId ||
-      !Array.isArray(savedSteps.steps) || savedSteps.steps.length !== journey.total) {
-      throw new Error('待恢复的订阅步骤记录无效，已保留');
-    }
-    this.persistedJourneyStepsId = savedSteps.journeyId;
     const restoredJourney: RulesJourney = {
       journeyId: saved.journeyId,
       kind: journey.kind,
@@ -335,81 +354,41 @@ export class RulesMutationOwner {
     };
   }
 
-  private async writePersistedJourney(original?: OriginalRuleWrite): Promise<void> {
+  /** The existing files are opened for migration only. Advance the old cursor
+   * durably before issuing the next Core transaction because Core retains one head. */
+  private async writePersistedJourney(original: OriginalRuleWrite, next?: OriginalRuleWrite): Promise<void> {
+    if (original.persisted !== true) return;
     const dir = this.cookieDirectory();
     if (dir === undefined) return;
-    if (original === undefined) {
-      if (!this.persistedJourneyActive && this.persistedJourneyStepsId === undefined) return;
-      if (this.persistedJourneyActive) {
-        try {
-          await replaceReaderAtomicSnapshot(dir + '/reader-rules-journey-v1.json', dir, '');
-          this.persistedJourneyActive = false;
-        } catch (error) {
-          if (isReaderSnapshotDurabilityError(error)) this.persistedJourneyActive = true;
-          throw error;
-        }
-      }
-      if (this.persistedJourneyStepsId !== undefined) {
-        const previousStepsId = this.persistedJourneyStepsId;
-        try {
-          await replaceReaderAtomicSnapshot(dir + '/reader-rules-journey-steps-v1.json', dir, '');
-          this.persistedJourneyStepsId = undefined;
-        } catch (error) {
-          if (isReaderSnapshotDurabilityError(error)) this.persistedJourneyStepsId = previousStepsId;
-          throw error;
-        }
-      }
+    const path = dir + '/reader-rules-journey-v1.json';
+    if (next === undefined) {
+      await replaceReaderAtomicSnapshot(path, dir, '');
+      if (original.journey !== undefined)
+        await replaceReaderAtomicSnapshot(dir + '/reader-rules-journey-steps-v1.json', dir, '');
       return;
     }
-    const activation = await readLibraryActivationState(this.runtime);
-    const activationFields = activation.status === 'ok' && activation.identity !== undefined
-      ? { libraryId: activation.identity.libraryId, writerInstanceId: activation.identity.writerInstanceId }
-      : original.libraryId !== undefined && original.writerInstanceId !== undefined
-        ? { libraryId: original.libraryId, writerInstanceId: original.writerInstanceId }
-        : {};
-    if (original.journey !== undefined && this.persistedJourneyStepsId !== original.journey.journeyId) {
-      const stepsPayload: PersistedRulesJourneyStepsFile = {
-        version: 1,
-        journeyId: original.journey.journeyId,
-        steps: original.journey.steps,
-        ...activationFields,
-      };
-      try {
-        await replaceReaderAtomicSnapshot(dir + '/reader-rules-journey-steps-v1.json', dir, JSON.stringify(stepsPayload));
-        this.persistedJourneyStepsId = original.journey.journeyId;
-      } catch (error) {
-        if (isReaderSnapshotDurabilityError(error)) {
-          this.persistedJourneyStepsId = original.journey.journeyId;
-        }
-        throw error;
-      }
-    }
-    const journeySummary: PersistedRulesJourneySummary | undefined = original.journey === undefined ? undefined : {
-      kind: original.journey.kind,
-      total: original.journey.steps.length,
-      cursor: original.journey.cursor,
-      confirmed: original.journey.confirmed,
-      failed: original.journey.failed,
-      metadataConfirmed: original.journey.metadataConfirmed,
-    };
+    const journey = next.journey;
+    if (journey === undefined) throw new Error('旧订阅步骤记录无效');
     const payload: PersistedRuleJourney = {
-      version: 1,
-      operationId: original.operationId,
-      sequence: original.sequence,
-      delta: original.delta,
-      ...(original.journey !== undefined ? { journeyId: original.journey.journeyId, journey: journeySummary } : {}),
-      ...activationFields,
+      version: 1, operationId: next.operationId, sequence: next.sequence, delta: next.delta,
+      journeyId: journey.journeyId, journey: {
+        kind: journey.kind, total: journey.steps.length, cursor: journey.cursor,
+        confirmed: journey.confirmed, failed: journey.failed, metadataConfirmed: journey.metadataConfirmed,
+      }, libraryId: original.libraryId, writerInstanceId: original.writerInstanceId,
     };
-    try {
-      await replaceReaderAtomicSnapshot(dir + '/reader-rules-journey-v1.json', dir, JSON.stringify(payload));
-      this.persistedJourneyActive = true;
-      original.persisted = true;
-    } catch (error) {
-      if (isReaderSnapshotDurabilityError(error)) {
-        this.persistedJourneyActive = true;
-      }
-      throw error;
-    }
+    await replaceReaderAtomicSnapshot(path, dir, JSON.stringify(payload));
+    next.persisted = true;
+    next.libraryId = original.libraryId;
+    next.writerInstanceId = original.writerInstanceId;
+  }
+
+  private async retainSupersededJourney(original: OriginalRuleWrite): Promise<void> {
+    if (original.persisted !== true) return;
+    const dir = this.cookieDirectory();
+    if (dir === undefined) return;
+    await quarantineCorruptSnapshotFile(dir + '/reader-rules-journey-v1.json', dir);
+    if (original.journey !== undefined)
+      await quarantineCorruptSnapshotFile(dir + '/reader-rules-journey-steps-v1.json', dir);
   }
 
   private async writeDeletedSources(original: OriginalRuleWrite, clear: boolean): Promise<void> {
@@ -436,8 +415,7 @@ export class RulesMutationOwner {
 
   async run<T>(label: string, admitted: () => boolean,
     work: (request: (method: string, params: JsonObject) => Promise<ReaderCoreResultEvent>, confirmed: () => void) => Promise<T>,
-    evidence?: ReaderWriteEvidence, cleanup?: () => Promise<boolean>, onDispatch?: () => void,
-    persistRecovery: boolean = false): Promise<T> {
+    evidence?: ReaderWriteEvidence, cleanup?: () => Promise<boolean>, onDispatch?: () => void): Promise<T> {
     await this.hasPendingPersistedRecovery();
     const current = this.begin(label, admitted);
     let received = false;
@@ -446,15 +424,10 @@ export class RulesMutationOwner {
         if (this.pending !== undefined) throw new Error('一项规则操作只能提交一次');
         const original = await this.prepare(method, params, current);
         await this.writeDeletedSources(original, false);
-        if (persistRecovery) await this.writePersistedJourney(original);
         const event = await this.apply(original, current, evidence, onDispatch);
         const receipt = this.receipt(event.data, original);
         if (!receipt.applied) {
           await this.writeDeletedSources(original, true);
-          if (persistRecovery) {
-            try { await this.writePersistedJourney(undefined); }
-            catch (_) { /* Rejection confirmation remains authoritative in memory. */ }
-          }
           this.finish('undispatched', rejectionMessage(receipt.data));
           evidence?.rejectedBeforeExecution();
           throw new RulesMutationError(this.state.message, false);
@@ -471,56 +444,29 @@ export class RulesMutationOwner {
       if (cleanup !== undefined && !await this.cleanup(cleanup)) return value;
       if (this.pending !== undefined) {
         await this.writeDeletedSources(this.pending, true);
-        if (persistRecovery) await this.writePersistedJourney(undefined);
       }
       this.finish('confirmed');
       return value;
     } catch (error) {
-      const undispatched = this.state.confirmation === 'undispatched' ||
-        (error instanceof BookRequestNotDispatchedError && !this.state.blocked);
-      if (this.pending !== undefined && this.needsCleanup(this.pending.delta) && undispatched) {
-        try {
-          await this.writeDeletedSources(this.pending, true);
-        } catch (_) {
-          this.state.confirmation = 'unknown';
-          this.state.blocked = true;
-          this.state.canRetryOriginal = true;
-        }
-      }
-      if (persistRecovery && undispatched) {
-        try { await this.writePersistedJourney(undefined); }
-        catch (_) { this.persistedRecoveryLoad = undefined; }
-      }
+      await this.clearUndispatchedCookieCleanup(error);
       throw this.fail(error);
     } finally { this.state.busy = false; }
   }
 
-  async runSubscription(kind: 0 | 1 | 2 | 3, steps: RuleSubscriptionStep[], failures: { index: number; message: string }[],
+  async runSourceImport(steps: RuleSubscriptionStep[], failed: number,
     admitted: () => boolean, qualify: RuleQualifier, evidence?: ReaderWriteEvidence,
-    rejected?: (step: RuleSubscriptionStep, data: JsonObject) => void, identify?: (id: string) => void,
-    prepare?: () => Promise<void>): Promise<RulesMutationSnapshot> {
+    rejected?: (step: RuleSubscriptionStep, data: JsonObject) => void, identify?: (id: string) => void): Promise<RulesMutationSnapshot> {
     await this.hasPendingPersistedRecovery();
-    const current = this.begin(kind === 3 ? '书源文档导入' : '订阅更新', admitted);
+    const current = this.begin('书源文档导入', admitted);
     try {
-      if (kind === 1) throw new Error('当前版本暂未开放 RSS 订阅');
-      const expected = kind === 0 || kind === 3 ? 'source.import' : 'rule-bundle.import';
-      const importSteps = kind === 3 ? steps : steps.slice(0, -1);
-      if (importSteps.length === 0 || importSteps.length > 5000 || importSteps.some((step: RuleSubscriptionStep): boolean => step.method !== expected) ||
-        (kind !== 3 && (steps[steps.length - 1].method !== 'rule-sub.put' ||
-          this.runtime.supportsCoreCapability?.('rules.mutation.subscription.v1') !== true))) throw new Error('订阅更新方案无效');
-      await prepare?.();
-      const journey: RulesJourney = { journeyId: util.generateRandomUUID(), kind, steps: JSON.parse(JSON.stringify(steps)) as RuleSubscriptionStep[],
-        cursor: 0, confirmed: 0, failed: failures.length, metadataConfirmed: false };
+      if (steps.length === 0 || steps.length > 5000 || steps.some((step: RuleSubscriptionStep): boolean => step.method !== 'source.import'))
+        throw new Error('书源导入方案无效');
+      const journey: RulesJourney = { journeyId: util.generateRandomUUID(), kind: 3, steps,
+        cursor: 0, confirmed: 0, failed, metadataConfirmed: false };
       const first = journey.steps[0];
-      const initial = await this.prepare(first.method, first.params, current, journey);
-      await this.writePersistedJourney(initial);
+      await this.prepare(first.method, first.params, current, journey);
       await this.advanceJourney(current, qualify, true, evidence, rejected);
     } catch (error) {
-      if (this.pending?.journey !== undefined &&
-        (this.state.confirmation === 'undispatched' || (error instanceof BookRequestNotDispatchedError && !this.state.blocked))) {
-        try { await this.writePersistedJourney(undefined); }
-        catch (_) { this.persistedRecoveryLoad = undefined; }
-      }
       throw this.fail(error);
     } finally {
       this.state.busy = false;
@@ -558,8 +504,8 @@ export class RulesMutationOwner {
         if (receipt === undefined && !this.state.canRetryOriginal && owns && !inspectOnly) {
           if (!original.persistedCookieOnly) {
             await this.writeDeletedSources(original, true);
-            await this.writePersistedJourney(undefined);
-            this.finish('undispatched', '后续规则已写入，原待核对操作未执行并已释放');
+            await this.retainSupersededJourney(original);
+            this.finish('undispatched', '后续规则已写入，原待核对记录已保留');
           } else if (mayRetry && cleanup !== undefined &&
             await this.cleanup((): Promise<boolean> => cleanup(delta.method, delta.params))) {
             await this.writeDeletedSources(original, true);
@@ -605,21 +551,12 @@ export class RulesMutationOwner {
             return this.snapshot();
           }
           await this.writeDeletedSources(original, true);
-          if (!original.persistedCookieOnly) await this.writePersistedJourney(undefined);
+          if (!original.persistedCookieOnly) await this.writePersistedJourney(original);
           this.finish(this.state.confirmation, receipt.applied ? '' : rejectionMessage(receipt.data));
         }
       }
     } catch (error) {
-      if (this.pending !== undefined && this.needsCleanup(this.pending.delta) &&
-        (this.state.confirmation === 'undispatched' || (error instanceof BookRequestNotDispatchedError && !this.state.blocked))) {
-        try {
-          await this.writeDeletedSources(this.pending, true);
-        } catch (_) {
-          this.state.confirmation = 'unknown';
-          this.state.blocked = true;
-          this.state.canRetryOriginal = true;
-        }
-      }
+      await this.clearUndispatchedCookieCleanup(error);
       throw this.fail(error);
     } finally { this.state.busy = false; }
     return this.snapshot();
@@ -627,24 +564,21 @@ export class RulesMutationOwner {
 
   private async advanceJourney(current: () => boolean, qualify: RuleQualifier, retry: boolean, evidence?: ReaderWriteEvidence,
     rejected?: (step: RuleSubscriptionStep, data: JsonObject) => void): Promise<void> {
-    const journey = this.pending?.journey;
-    if (journey === undefined) throw new Error('订阅请求已失效');
     while (this.pending !== undefined) {
       const original = this.pending;
+      if (original.journey === undefined) throw new Error('订阅请求已失效');
+      const journey: RulesJourney = { ...original.journey };
       const delta = original.delta;
       const query = await this.query(current, original);
       let receipt = query.receipt;
       if (receipt === undefined) {
         this.state.canRetryOriginal = query.sequence === original.sequence - 1;
         if (!this.state.canRetryOriginal) {
-          await this.writePersistedJourney(undefined);
-          this.finish(journey.confirmed > 0 ? 'confirmed' : 'undispatched', '后续规则已写入，原订阅剩余步骤已释放');
+          await this.retainSupersededJourney(original);
+          this.finish(journey.confirmed > 0 ? 'confirmed' : 'undispatched', '后续规则已写入，原订阅剩余步骤已保留');
           return;
         }
         if (!retry) { this.state.message = '可继续未完成的订阅更新'; return; }
-        if (original.journey !== undefined && original.persisted !== true) {
-          await this.writePersistedJourney(original);
-        }
         receipt = this.receipt((await this.apply(original, current, evidence)).data, original);
       }
       if (receipt.applied) {
@@ -661,21 +595,22 @@ export class RulesMutationOwner {
       const next = journey.steps[journey.cursor + 1];
       if (next === undefined || (!receipt.applied && journey.kind !== 0 && journey.kind !== 3) ||
         (next.method === 'rule-sub.put' && journey.confirmed === 0)) {
-        await this.writePersistedJourney(undefined);
+        await this.writePersistedJourney(original);
         this.finish(receipt.applied || (journey.kind === 3 && journey.confirmed > 0) ? 'confirmed' : 'undispatched',
           receipt.applied ? '' : rejectionMessage(receipt.data));
         return;
       }
       journey.cursor += 1;
-      const updated = this.assign(next.method, next.params, original.sequence + 1, journey);
+      const updated = this.original(next.method, next.params, original.sequence + 1, journey);
       try {
-        await this.writePersistedJourney(updated);
+        await this.writePersistedJourney(original, updated);
       } catch (error) {
         this.state.blocked = true;
         this.state.confirmation = 'unknown';
         this.state.canRetryOriginal = true;
         throw error;
       }
+      this.setPending(updated);
       this.state.blocked = true;
       this.state.confirmation = 'unknown';
       if (!retry || !current()) { this.state.canRetryOriginal = true; return; }
@@ -700,21 +635,24 @@ export class RulesMutationOwner {
       throw new Error('当前版本不支持此规则操作');
     const query = await this.query(current);
     if (!current()) throw new Error('规则操作已关闭');
-    return this.assign(method, params, query.sequence + 1, journey);
+    const original = this.original(method, params, query.sequence + 1, journey);
+    this.setPending(original);
+    return original;
   }
-  private assign(method: string, params: JsonObject, sequence: number, journey?: RulesJourney): OriginalRuleWrite {
+  private original(method: string, params: JsonObject, sequence: number, journey?: RulesJourney): OriginalRuleWrite {
     if (!Number.isSafeInteger(sequence) || sequence < 1) throw new Error('规则流水已耗尽');
     const operationId = `${util.generateRandomUUID()}/${sequence}`;
     const delta: RuleDelta = { method, params: JSON.parse(JSON.stringify(params)) as JsonObject };
-    const original: OriginalRuleWrite = { operationId, sequence, delta, journey };
+    return { operationId, sequence, delta, journey };
+  }
+  private setPending(original: OriginalRuleWrite): void {
     this.pending = original;
-    this.state.operationId = operationId;
-    this.state.sequence = sequence;
-    this.state.method = method;
-    this.state.original = delta;
+    this.state.operationId = original.operationId;
+    this.state.sequence = original.sequence;
+    this.state.method = original.delta.method;
+    this.state.original = original.delta;
     this.state.canRetryOriginal = false;
-    if (journey !== undefined) this.projectJourney(journey);
-    return original;
+    if (original.journey !== undefined) this.projectJourney(original.journey);
   }
   private projectJourney(journey: RulesJourney): void {
     this.state.subscription = { kind: journey.kind, cursor: journey.cursor, total: journey.steps.length,
@@ -785,6 +723,18 @@ export class RulesMutationOwner {
   private needsCleanup(delta: RuleDelta): boolean {
     return delta.method === 'source.delete' || (delta.method === 'source.update' && delta.params['enabled'] === false);
   }
+
+  private async clearUndispatchedCookieCleanup(error: unknown): Promise<void> {
+    const undispatched = this.state.confirmation === 'undispatched' ||
+      (error instanceof BookRequestNotDispatchedError && !this.state.blocked);
+    if (this.pending === undefined || !undispatched || !this.needsCleanup(this.pending.delta)) return;
+    try { await this.writeDeletedSources(this.pending, true); }
+    catch (_) {
+      this.state.confirmation = 'unknown';
+      this.state.blocked = true;
+      this.state.canRetryOriginal = true;
+    }
+  }
   private async cleanup(cleanup: () => Promise<boolean>): Promise<boolean> {
     this.state.writeStage = 'cleanup';
     this.state.blocked = true;
@@ -794,8 +744,9 @@ export class RulesMutationOwner {
     return false;
   }
   private finish(confirmation: RulesMutationSnapshot['confirmation'], message: string = ''): void {
+    if (this.pending !== undefined && (this.pending.persisted === true || this.needsCleanup(this.pending.delta)))
+      this.persistedRecoveryLoad = undefined;
     this.pending = undefined;
-    this.persistedRecoveryLoad = undefined;
     this.state.confirmation = confirmation;
     this.state.message = message;
     this.state.blocked = false;
@@ -1041,7 +992,7 @@ export class RulesManagementGateway {
       extra?.(data);
       confirmed();
       return data;
-    }, this.evidence, undefined, undefined, method === 'rule-sub.update.apply.v1');
+    }, this.evidence);
   }
   private qualify(method: string, params: JsonObject, data: JsonObject): void {
     if (method === 'rule-bundle.import') {

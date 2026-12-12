@@ -1,5 +1,6 @@
 import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
 import {
+  BookRequestNotDispatchedError,
   type BookRequestExecutor,
   type BookRequestOptions,
   type BookRequestPriority,
@@ -15,6 +16,7 @@ type RequestJob = {
   params: JsonObject;
   options: BookRequestOptions;
   priority: BookRequestPriority;
+  acquisitionId?: number;
   queuedAt: number;
   started: boolean;
   cancellationRequested: boolean;
@@ -24,10 +26,18 @@ type RequestJob = {
   reject: (error: Error) => void;
 };
 
-export class BookRequestNotDispatchedError extends Error {}
+export { BookRequestNotDispatchedError };
 
 export function usesBackgroundSourceCheckLane(method: string): boolean {
   return method === 'source.check.run' || method === 'source.check.ephemeral.run';
+}
+
+function isIndependentBookRequest(method: string): boolean {
+  return method === 'source.supply' || method === 'reading.preparation' ||
+    method === 'cache.download.operation.query' || method === 'cache.download.operation.settle' ||
+    method === 'cache.download.pause' || method === 'cache.download.resume' || method === 'cache.download.cancel' ||
+    method === 'cache.chapter.materialization.report' || method === 'cache.book.prefetch' ||
+    method === 'manga.cache.materialization.prepare' || method === 'manga.cache.materialization.complete';
 }
 
 function priorityRank(priority: BookRequestPriority): number {
@@ -70,13 +80,17 @@ export class BookRequestScheduler {
   }
 
   request(method: string, params: JsonObject, options: BookRequestOptions,
-    version: string, priority: BookRequestPriority): Promise<ReaderCoreResultEvent> {
+    version: string, priority: BookRequestPriority, acquisitionId?: number): Promise<ReaderCoreResultEvent> {
     if (this.closed) return Promise.reject(new Error('书籍任务已关闭'));
     // Preserve rule variables and all semantic parameters in the sharing key.
     // Each check owns its original Core request and diagnostics, even when
     // two callers happen to select the same sources and capability levels.
-    const shareable = options.hostRequest === undefined && !usesBackgroundSourceCheckLane(method);
-    const key = shareable ? JSON.stringify([method, version, params]) : '';
+    const shareable = options.hostRequest === undefined && options.onCoreAccepted === undefined && options.onQueued === undefined &&
+      options.onUpdate === undefined && !usesBackgroundSourceCheckLane(method) && !isIndependentBookRequest(method);
+    // A catalog join may promote its queued work without promoting an
+    // independent read with identical wire parameters. Sharing also requires
+    // the same timeout so the first caller's budget cannot override another's.
+    const key = shareable ? JSON.stringify([method, version, params, acquisitionId, options.timeoutMs]) : '';
     let job = shareable ? this.jobs.get(key) : undefined;
     // Once Core has observed cancellation, a later same-key caller must start
     // a new request instead of reviving an operation already being unwound.
@@ -95,51 +109,29 @@ export class BookRequestScheduler {
       resolveResult = resolve;
       rejectResult = reject;
     });
-    job = { key, method, params, options, priority, queuedAt: Date.now(), started: false, cancellationRequested: false,
+    job = { key, method, params, options, priority, acquisitionId, queuedAt: Date.now(), started: false, cancellationRequested: false,
       consumers: [{ cancelled: options.shouldCancel, canContinue: options.canContinue,
         canDispatch: options.canDispatch, onDispatch: options.onDispatch }],
       promise, resolve: resolveResult, reject: rejectResult };
     if (shareable) this.jobs.set(key, job);
     this.queue.push(job);
+    const queued = job;
+    options.onQueued?.((): void => {
+      if (queued.priority !== 'background' || !this.queue.includes(queued)) return;
+      queued.priority = 'foreground';
+      this.drain();
+    });
     this.drain();
     return promise;
   }
 
-  promote(sourceId: string, bookId: string): void {
+  promote(acquisitionId: number): void {
     for (const job of this.queue) {
-      const book = job.params['book'] as JsonObject | undefined;
-      if (job.params['sourceId'] === sourceId && (job.params['bookId'] === bookId || book?.['bookId'] === bookId)) {
-        job.priority = 'foreground';
-      }
+      if (job.acquisitionId === acquisitionId) job.priority = 'foreground';
     }
-    this.drain();
   }
 
   visibilityChanged(): void { this.drain(); }
-
-  /** Wait for cancelled owned RPCs, not the caller's early cancellation race. */
-  async settleCancelledRequests(requests: Promise<ReaderCoreResultEvent>[]): Promise<void> {
-    const completions: Promise<void>[] = [];
-    for (const request of requests) {
-      let sharedLive = false;
-      for (const job of this.jobs.values()) {
-        if (job.promise === request && !this.cancelled(job)) { sharedLive = true; break; }
-      }
-      // Another live foreground consumer still owns this shared RPC. This
-      // companion must neither cancel it nor hold cleanup on its behalf.
-      if (sharedLive) continue;
-      completions.push(request.then((): void => {}, (error: Error): void => {
-        const event = (error as Error & { event?: { type?: string; requestId?: number } }).event;
-        const coreTerminal = error.name === 'ReaderCoreRequestError' && event?.type === 'error' &&
-          Number.isSafeInteger(event.requestId);
-        // SDK emits these only after synchronous native.cancelRequest returns.
-        // An arbitrary transport/cancel failure is not a termination receipt.
-        const cancelled = /^Reader-Core request (cancelled by caller|timed out): \d+$/.test(error.message);
-        if (!(error instanceof BookRequestNotDispatchedError) && !coreTerminal && !cancelled) throw error;
-      }));
-    }
-    await Promise.all(completions);
-  }
 
   close(): void {
     this.closed = true;
@@ -192,7 +184,11 @@ export class BookRequestScheduler {
       }
       const requestOptions: BookRequestOptions = { timeoutMs: job.options.timeoutMs,
         pollMs: job.options.pollMs, hostRequest: job.options.hostRequest,
+        onUpdate: job.options.onUpdate,
         onSourceCheckStage: job.options.onSourceCheckStage,
+        onCoreAccepted: job.options.onCoreAccepted,
+        canDispatch: (): boolean => job.consumers.some(consumer =>
+          consumer.cancelled?.() !== true && consumer.canContinue?.() !== false && consumer.canDispatch?.() !== false),
         shouldCancel: (): boolean => this.cancelled(job) };
       // Convert a synchronous adapter throw to the same completion path so
       // occupied slots are always released.

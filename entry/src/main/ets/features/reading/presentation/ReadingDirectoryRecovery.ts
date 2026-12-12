@@ -1,4 +1,4 @@
-import type { ReadingOperationContext } from '../application/ReadingOperationIntents';
+import type { ReadingOperationContext } from '../application/ReadingLegacyOperationDrain';
 import type { ReadingBookDetail } from '../../../common/reading/ReadingBookDetail';
 import type { ReaderDirectoryOperation, ReaderOriginalBookmarkRecovery } from '../application/ReaderDirectoryHost';
 import type { ReadingOfflineOperation } from '../application/ReadingOfflineHost';
@@ -61,12 +61,10 @@ export function readingDirectoryRecovery(presentationId: string, book: ReadingBo
     // may contain source URLs or credentials and do not belong in public copy.
     const confirmation = cached.projection.receipt.confirmation;
     cache = { ...cache, message: confirmation === 'unknown' ? '离线操作结果尚未确认，请重试核对；已有内容仍保留' :
-      confirmation === 'confirmed' ? (cached.projection.receipt.readback === 'failed' ?
-        '缓存操作已确认，状态读取失败，请重试核对' : '缓存操作已确认，正在读取离线状态…') : '离线操作未派发，请稍后重试' };
+      confirmation === 'confirmed' ? (cached.canContinueOriginal === true ? '原清理已确认，请确认是否清理当前图片缓存' :
+        cached.projection.receipt.readback === 'failed' ? '缓存操作已确认，状态读取失败，请重试核对' :
+        '缓存操作已确认，正在读取离线状态…') : '离线操作未派发，请稍后重试' };
   }
-  if (cached === undefined && offline?.action === 'clear' && offline.projection.receipt.confirmation === 'unknown' && offline.blockingClear?.active !== false) cache = {
-    message: offline.blockingClear?.scope === 'cache' ? '原全局文字缓存清理尚未确认，请返回设置核对；暂不能开始新的本书离线操作，已有正文仍可使用' :
-      '另一缓存清理操作尚未确认，请返回原内容核对；已有正文仍可使用', visible: true, canRetry: false, generation: offline.generation };
   if (cached?.materializationFailure !== undefined) cache = { ...cache, visible: true, generation: cached.generation,
     message: `${cached.projection.receipt.confirmation === 'confirmed' ? '缓存操作已确认；' : ''}${readingOfflineFailureHint(new Error(cached.materializationFailure)) || '离线操作已取消'}`,
     canRetry: cached.projection.facts.canRetry };
@@ -116,7 +114,8 @@ export function readingDirectoryRecovery(presentationId: string, book: ReadingBo
     canDiscardBookmarks: dir?.canDiscardOriginal === true || originalBookmarks !== undefined,
     canContinueOffline: cached?.canContinueOriginal === true,
     canDiscardOffline: cached?.canDiscardOriginal === true,
-    offlineBlocked: offline?.action === 'clear' && offline.projection.receipt.confirmation === 'unknown' && offline.blockingClear?.active !== false };
+    offlineBlocked: cached?.action === 'clear' && cached.projection.receipt.confirmation === 'unknown' &&
+      (cached.canContinueOriginal === true || cached.canDiscardOriginal === true || cached.projection.receipt.readback !== 'succeeded') };
 }
 
 export interface DirectoryRecoveryNoticeItem {

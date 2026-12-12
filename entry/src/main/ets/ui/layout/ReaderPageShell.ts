@@ -75,3 +75,21 @@ export function readerStandardPageContentEndInset(variant: ReaderStandardPageVar
   if (variant === 'settingsHome') return readerFloatingTabContentInset(metrics, footerHeight);
   return readerFloatingBarBottomInset(metrics, readerStandardPageSpec(variant).minimumBottom);
 }
+
+/** Standard pages must honor both the variant's authored minimum and the
+ * measured footer reserve when the caller did not provide an exact inset.
+ * Solid footers use nativeEndInset instead and therefore keep a zero tail. */
+export function readerStandardPageResolvedContentEndInset(
+  variant: ReaderStandardPageVariant,
+  metrics: ReaderWindowMetricsSnapshot,
+  footerMode: ReaderFooterMode,
+  footerHeight: number,
+  footerReservedInset: number,
+  explicitContentEndInset: number = -1,
+): number {
+  if (footerMode === 'solid') return 0;
+  if (Number.isFinite(explicitContentEndInset) && explicitContentEndInset >= 0) return explicitContentEndInset;
+  const authored = readerStandardPageContentEndInset(variant, metrics, footerHeight);
+  const reserved = Number.isFinite(footerReservedInset) ? Math.max(0, footerReservedInset) : 0;
+  return Math.max(authored, reserved);
+}

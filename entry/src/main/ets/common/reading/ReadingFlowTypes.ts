@@ -122,6 +122,7 @@ export type RemoteReadingSession = {
   book: RemoteReadingBookDetail;
   /** Search + detail variables, ready to be overridden by a TOC entry. */
   continuationVariables: RemoteReadingVariable[];
+  continuationSourceVersion?: string | null;
   entries: RemoteReadingTocEntry[];
   hostRequirements: RemoteReadingHostCapabilityId[];
   requiresContextRefresh?: boolean;
@@ -247,8 +248,8 @@ export interface ReadingDownloadCoordinatorPort {
 export interface ReadingBookAcquisitionPort {
   sourceRegistryRevision?(): number;
   presentationContentKind?(seed: RemoteReadingBookSeed): 'text' | 'manga' | 'audio' | undefined;
-  readingProjectionRevision(): number;
-  hasCurrentCatalogProjection(session: RemoteReadingSession): boolean;
+  readingProjectionRevision(sourceId: string, bookId: string): number;
+  hasCurrentCatalogProjection(session: RemoteReadingSession, current: () => boolean): Promise<boolean>;
   acquireBook(seed: RemoteReadingBookSeed, options?: BookPreparationOpenOptions, priority?: BookRequestPriority): Promise<RemoteReadingSession>;
   acquireBookWithBackgroundRefresh(
     seed: RemoteReadingBookSeed,
@@ -270,13 +271,22 @@ export interface ReadingBookAcquisitionPort {
     processingVersion: string | undefined,
     message?: string,
     checkedAt?: number,
+    isCurrent?: () => boolean,
   ): Promise<void>;
   request(method: string, params?: JsonObject, options?: BookRequestOptions, priority?: BookRequestPriority): Promise<ReaderCoreResultEvent>;
+}
+
+export interface ReadingImageClearScope {
+  sourceId: string;
+  bookId: string;
+  manga: boolean;
+  chapterIndex?: number;
 }
 
 export interface ReadingImageResourcesPort {
   readonly storage: {
     clearChapter(sourceId: string, bookId: string, chapterIndex: number): Promise<void>;
+    captureClearFiles?(scope: ReadingImageClearScope): Promise<string[]>;
   };
   loadReadingImage(sourceId: string, bookId: string, chapterIndex: number, contentVersion: string,
     imageUrl: string, baseUrl: string | undefined, allowNetwork: boolean, isCurrent?: () => boolean,
@@ -286,7 +296,7 @@ export interface ReadingImageResourcesPort {
     allowNetwork: boolean, current: () => boolean): Promise<Uint8Array | undefined>;
   prefetchReadingImage(identity: ReadingGatewayImageCacheIdentity, isCurrent?: () => boolean,
     expectedSourceVersion?: string, allowNetwork?: boolean,
-    priority?: 'foreground' | 'chapter' | 'background' | 'download'): Promise<void>;
+    priority?: 'foreground' | 'chapter' | 'background' | 'download', canDispatch?: () => boolean): Promise<void>;
   beginMangaDisplaySession(scope: MangaDisplaySessionScope, isCurrent: () => boolean): number;
   endMangaDisplaySession(sessionId: number): void;
   tryAcquireMangaPreparedImage(sessionId: number, scope: MangaDisplaySessionScope, resourceRef: string,
@@ -295,6 +305,7 @@ export interface ReadingImageResourcesPort {
     resources: ReadingGatewayImageCacheIdentity[], isCurrent?: () => boolean): Promise<void>;
   isOfflineImageChapterComplete(chapter: ReadingGatewayImageChapterIdentity, manga?: boolean,
     isCurrent?: () => boolean): Promise<boolean>;
+  clearCapturedFiles?(scope: ReadingImageClearScope, files: string[], current: () => boolean): Promise<void>;
   clearOfflineBookImages(sourceId: string, bookId: string, manga?: boolean): Promise<void>;
   listMangaDownloadChapters(sourceId: string, bookId: string, isCurrent?: () => boolean):
     Promise<Array<{ sourceId: string; bookId: string; chapterId: string; }>>;
@@ -327,9 +338,9 @@ export interface ReadingEntryPreparationsPort {
   deepReadingPrefetchNetworkAllowed(): boolean;
   canDeepReadingPrefetchWrite(current: () => boolean): Promise<boolean>;
   isMangaPreparationForeground(): boolean;
+  readingProjectionRevision?(sourceId: string, bookId: string): number;
   captureContentValidity(sourceId: string, bookId: string, allowTeardownDrain?: boolean): () => boolean;
   captureMangaImageContentValidity(sourceId: string, bookId: string): () => boolean;
-  waitForContentIdle(sourceId: string, bookId: string): Promise<void>;
 }
 
 export interface ReadingResourceRuntimePort {

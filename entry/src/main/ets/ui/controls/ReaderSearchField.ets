@@ -103,7 +103,7 @@ export struct ReaderSearchField {
   @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
   @State private pressPointer: number = -1;
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
-  @StorageProp('readerWindowMetricsRevision') @Watch('editingGeometryChanged') private readerWindowMetricsRevision: number = 0;
+  @StorageProp('readerWindowAvoidanceRevision') @Watch('editingGeometryChanged') private editingGeometryRevision: number = 0;
   @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
 
   @Prop surfaceRole: '' | 'card' = '';

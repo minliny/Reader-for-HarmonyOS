@@ -1,5 +1,5 @@
 import type { JsonObject, ReaderCoreErrorEvent, ReaderCoreResultEvent } from '@reader/core-harmony';
-import { BookRequestNotDispatchedError, type BookRequestOptions } from '../../../app/BookRequestScheduler';
+import { BookRequestNotDispatchedError, type BookRequestOptions } from '../../../common/BookRequestTypes';
 import { AsyncSerialLane } from '../../../common/AsyncSerialLane';
 import { encodeReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import { appendExpectedPositionVersions } from '../../../common/reading/RemoteReadingPositionMigration';
