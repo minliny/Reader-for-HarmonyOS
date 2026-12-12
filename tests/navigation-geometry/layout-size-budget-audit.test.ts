@@ -12,6 +12,24 @@ function node(type, id, vpRect, children = [], text = '') {
   };
 }
 
+test('auditor accepts 34vp bookshelf view pills and blocks stale 30vp dimensions', () => {
+  const audit = (width: number, height: number) => auditDumpLayout(node('Stack', 'root', [0, 0, 365.7, 809.1], [
+    node('List', 'reader.bookshelf.viewport:0', [16, 104, 349.7, 809.1]),
+    node('Button', 'reader-bookshelf-view-cover', [200, 60, 200 + width, 60 + height]),
+    node('Button', 'reader-bookshelf-view-list', [238, 60, 238 + width, 60 + height]),
+    node('Button', 'reader-bookshelf-filter-toggle', [280, 60, 314, 94]),
+  ]));
+  assert.equal(audit(34, 34).status, 'PASS');
+  for (const [width, height] of [[30, 34], [34, 30]]) {
+    const result = audit(width, height);
+    assert.equal(result.status, 'FAIL');
+    assert.deepEqual(result.violations.map(violation => violation.ruleId), [
+      'bookshelf.viewCoverPill', 'bookshelf.viewListPill',
+    ]);
+    assert.ok(result.violations.every(violation => violation.severity === 'BLOCK'));
+  }
+});
+
 test('auditor blocks historical reader control regressions and passes fixed 330vp island', () => {
   const regressed = node('Stack', 'root', [0, 0, 365.7, 809.1], [
     node('Stack', 'reader-control-motion-dock', [12.3, 418.3, 353.7, 790.3], [
@@ -375,7 +393,7 @@ test('auditor excludes retained HitTestMode.None scenes and prioritizes active r
 
   const detailWithRetainedShelf = node('Stack', 'root', [0, 0, 365.7, 809.1], [
     retainedCommon([
-      node('Button', 'reader-bookshelf-view-list', [0, 200, 30, 230]),
+      node('Button', 'reader-bookshelf-view-list', [0, 200, 34, 234]),
     ]),
     {
       attributes: {

@@ -26,6 +26,9 @@ interface DesignSizeContract {
   schemaVersion: number;
   specName: string;
   narrowViewportWidthVp: number;
+  dumpLayoutBudgets: {
+    bookshelf: Array<{ id: string; width?: [number, number]; height?: [number, number] }>;
+  };
   theme: {
     day: Record<string, string>;
     night: Record<string, string>;
@@ -58,13 +61,23 @@ const hostContractPath = fileURLToPath(new URL('./design-size-contract.json', im
 const contractRaw = readFileSync(hostContractPath, 'utf8');
 const contract = JSON.parse(contractRaw) as DesignSizeContract;
 
-test('host design-size-contract.json stays byte-identical to Reader-UI authoritative source when present', () => {
+test('host design size contract matches Reader-UI with the shipped bookshelf pill dimensions', () => {
+  const pillIds = ['bookshelf.viewCoverPill', 'bookshelf.viewListPill'];
+  for (const id of pillIds) {
+    const pill = contract.dumpLayoutBudgets.bookshelf.find(rule => rule.id === id);
+    assert.deepEqual(pill?.width, [33, 35], id);
+    assert.deepEqual(pill?.height, [33, 35], id);
+  }
   const authoritativePath = resolve(
     dirname(hostContractPath),
     '../../../Reader-UI/design/harmonyos-ui-redesign/design-size-contract.json',
   );
   if (existsSync(authoritativePath)) {
-    assert.equal(contractRaw, readFileSync(authoritativePath, 'utf8'));
+    const design = readFileSync(authoritativePath, 'utf8');
+    // PR #144 adopted the filter toggle's 34vp box for both native view pills.
+    const previousPillSizes = /(^        "id": "bookshelf\.view(?:Cover|List)Pill",\n        "label": [^\n]+\n        "match": [^\n]+\n)        "width": \[29, 31\],\n        "height": \[28, 31\],$/gm;
+    assert.equal(contractRaw, design.replace(previousPillSizes,
+      '$1        "width": [33, 35],\n        "height": [33, 35],'));
   }
   assert.equal(contract.schemaVersion, 1);
   assert.equal(contract.specName, '墨纸青松 2.0');
