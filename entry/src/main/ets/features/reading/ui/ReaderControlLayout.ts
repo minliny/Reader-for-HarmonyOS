@@ -3,6 +3,11 @@ import type { MeasureOptions } from '@ohos.measure';
 import { readerControlDockLeft, type ReaderControlAlignment } from '../../../common/reading/ReaderControlPlacement.ts';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors.ts';
 import {
+  readerReadableFontScale,
+  readerScaledBarHeight,
+  readerScaledWidth,
+} from '../../../ui/foundation/ReaderSurfaceResolvers.ts';
+import {
   consumeReaderControlKeyboardBack,
   hideReaderControlKeyboard,
   readerControlKeyboardVisible,
@@ -68,6 +73,132 @@ export function readerPlaybackStripShowsBadge(width: number, fontScale: number):
   const decorations = 2.5 + 34 + 2 * 8;
   const status = 6 + 5 + 4 * 11 * Math.max(1, fontScale);
   return Number.isFinite(width) && width >= Math.ceil(transport + frame + decorations + status);
+}
+
+export const READER_APPEARANCE_FONT_GRID_GAP = 6;
+
+export interface ReaderAppearanceFontGridLayout {
+  readonly gridWidth: number;
+  readonly columns: number;
+  readonly itemWidth: number;
+  readonly itemHeight: number;
+  readonly gap: number;
+}
+
+export interface ReaderFontDragTarget {
+  readonly inBounds: boolean;
+  readonly visibleTargetIndex: number;
+  readonly targetSlotIndex: number;
+}
+
+export interface ReaderPanelScaledControlMetrics {
+  readonly choiceVisualMinHeight: number;
+  readonly choiceTouchMinHeight: number;
+  readonly morePillMinHeight: number;
+  readonly moreTouchMinHeight: number;
+  readonly paperTileMinHeight: number;
+  readonly metricValueMinWidth: number;
+  readonly switchRowMinHeight: number;
+}
+
+/**
+ * Synchronize font grid column and slot geometry with Batch 3's module content width
+ * and the live measured grid container width (ignoring stale measurements after resize).
+ */
+export function resolveReaderAppearanceFontGridLayout(
+  availableWidthVp: number,
+  measuredGridWidthVp: number,
+  measuredForAvailableWidthVp: number,
+  horizontalInsetVp: number,
+  fontScale: number,
+): ReaderAppearanceFontGridLayout {
+  const scale = readerReadableFontScale(fontScale);
+  const gap = READER_APPEARANCE_FONT_GRID_GAP;
+  const validAvailable = Number.isFinite(availableWidthVp) && availableWidthVp > 0 ? availableWidthVp : 286;
+  const inset = Number.isFinite(horizontalInsetVp) && horizontalInsetVp >= 0 ? horizontalInsetVp : 36;
+  const measurementCurrent = Number.isFinite(measuredGridWidthVp) && measuredGridWidthVp > 0 &&
+    Number.isFinite(measuredForAvailableWidthVp) && Math.abs(validAvailable - measuredForAvailableWidthVp) <= 1;
+  const gridWidth = measurementCurrent ? measuredGridWidthVp : Math.max(48, validAvailable - inset);
+  const minSlotWidth = Math.ceil(52 * scale + 12);
+  const maxColumns = scale >= 1.6 ? 3 : 4;
+  const columns = Math.max(1, Math.min(maxColumns, Math.floor((gridWidth + gap) / (minSlotWidth + gap))));
+  const itemWidth = Math.max(48, Math.floor((gridWidth - gap * Math.max(0, columns - 1)) / columns));
+  const itemHeight = readerScaledBarHeight(44, 18, scale, 6);
+  return { gridWidth, columns, itemWidth, itemHeight, gap };
+}
+
+/** Resolve font drag target slot using rendered grid geometry; out-of-bounds drops cancel safely. */
+export function resolveReaderFontDragTarget(
+  sourceVisibleIndex: number,
+  visibleSlots: readonly string[],
+  fullFontOrder: readonly string[],
+  layout: ReaderAppearanceFontGridLayout,
+  offsetX: number,
+  offsetY: number,
+): ReaderFontDragTarget {
+  const invalid: ReaderFontDragTarget = { inBounds: false, visibleTargetIndex: -1, targetSlotIndex: -1 };
+  if (
+    !Number.isInteger(sourceVisibleIndex) ||
+    sourceVisibleIndex < 0 ||
+    sourceVisibleIndex >= visibleSlots.length ||
+    !Number.isFinite(offsetX) ||
+    !Number.isFinite(offsetY) ||
+    layout.columns <= 0 ||
+    layout.itemWidth <= 0 ||
+    layout.itemHeight <= 0
+  ) {
+    return invalid;
+  }
+  if (visibleSlots[sourceVisibleIndex] === 'import') return invalid;
+
+  const colStep = layout.itemWidth + layout.gap;
+  const rowStep = layout.itemHeight + layout.gap;
+  const sourceCol = sourceVisibleIndex % layout.columns;
+  const sourceRow = Math.floor(sourceVisibleIndex / layout.columns);
+  const dropX = sourceCol * colStep + layout.itemWidth / 2 + offsetX;
+  const dropY = sourceRow * rowStep + layout.itemHeight / 2 + offsetY;
+
+  const rows = Math.ceil(visibleSlots.length / layout.columns);
+  const totalWidth = layout.columns * layout.itemWidth + Math.max(0, layout.columns - 1) * layout.gap;
+  const totalHeight = rows * layout.itemHeight + Math.max(0, rows - 1) * layout.gap;
+  const margin = Math.min(18, Math.max(10, layout.gap + 8));
+  if (dropX < -margin || dropX > totalWidth + margin || dropY < -margin || dropY > totalHeight + margin) {
+    return invalid;
+  }
+
+  const targetCol = Math.max(0, Math.min(layout.columns - 1, Math.round((dropX - layout.itemWidth / 2) / colStep)));
+  const targetRow = Math.max(0, Math.min(rows - 1, Math.round((dropY - layout.itemHeight / 2) / rowStep)));
+  const visibleTargetIndex = targetRow * layout.columns + targetCol;
+  if (visibleTargetIndex < 0 || visibleTargetIndex >= visibleSlots.length) {
+    return invalid;
+  }
+  const targetSlot = visibleSlots[visibleTargetIndex];
+  if (targetSlot === 'import') return invalid;
+  const targetSlotIndex = fullFontOrder.indexOf(targetSlot);
+  if (targetSlotIndex < 0) return invalid;
+  return { inBounds: true, visibleTargetIndex, targetSlotIndex };
+}
+
+export function resolveReaderAppearancePaperColumns(availableWidthVp: number, fontScale: number): 2 | 4 {
+  const scale = readerReadableFontScale(fontScale);
+  if (scale >= 1.6) return 2;
+  if (scale >= 1.3 && Number.isFinite(availableWidthVp) && availableWidthVp > 0 && availableWidthVp < 300) return 2;
+  return 4;
+}
+
+export function resolveReaderPanelControlMetrics(fontScale: number): ReaderPanelScaledControlMetrics {
+  const scale = readerReadableFontScale(fontScale);
+  const choiceTouchMinHeight = readerScaledBarHeight(44, 17, scale, 5);
+  const morePillMinHeight = readerScaledBarHeight(28, 16, scale, 5);
+  return {
+    choiceVisualMinHeight: readerScaledBarHeight(34, 17, scale, 5),
+    choiceTouchMinHeight,
+    morePillMinHeight,
+    moreTouchMinHeight: Math.max(44, morePillMinHeight),
+    paperTileMinHeight: readerScaledBarHeight(44, 16, scale, 6),
+    metricValueMinWidth: readerScaledWidth(46, scale),
+    switchRowMinHeight: readerScaledBarHeight(44, 18, scale, 6),
+  };
 }
 
 export const READER_CONTROL_REGULAR_DOCK_HEIGHT = 330;
