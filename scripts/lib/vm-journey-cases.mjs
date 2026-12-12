@@ -62,6 +62,23 @@ const close = label('关闭');
 const appearance = moduleId('appearance');
 const appearanceFontGrid = id('reader-control-font-grid');
 const readerSettings = moduleId('settings');
+const homeModule = moduleId('home');
+const controlBudget = {
+  home: {
+    all: [homeModule, id('reader-control-motion-shell'), id('reader-control-island-grabber'),
+      { ...id('reader-control-chapter-progress-card'), within: homeModule }],
+    none: [id('reader-control-quick-content-surface'), id('reader-control-full-content-surface')],
+    requiredRules: ['R12', 'R13', 'R14'],
+    features: ['reader-control-quick-home'],
+    r12Budget: { required: ['readerControl.homeLayering'], largeFont: 'readerControl.controlFontBudget' },
+    screenCapture: true,
+  },
+  secondary: {
+    requiredRules: ['R12', 'R13'],
+    r12Budget: { required: ['readerControl.secondaryLayering'] },
+    screenCapture: true,
+  },
+};
 const bookshelfReady = { route: 'bookshelf', all: [searchEntry, text(LOCAL_TXT)], modalOpen: false };
 const settingsHome = { route: 'settings', all: [text('设置'), tab('settings')] };
 const settingsScroll = { type: 'Scroll' };
@@ -179,9 +196,15 @@ async function revealFontReorderPair(ui, requiredPair) {
     '当前原生字体视口未找到两张完整相邻的可操作内置字体卡片');
 }
 
-async function controls(ui, name) {
-  await ui.tap('从正文打开阅读控制', readingStage, { route: 'reading', all: [entry(name)] });
-  await ui.tap(`打开阅读控制模块 ${name}`, entry(name), { route: 'reading', all: [moduleId(name)], modalOpen: true });
+async function controls(ui, name, verifyBudget = false) {
+  const home = verifyBudget ? controlBudget.home : {};
+  await ui.tap('从正文打开阅读控制', readingStage, { route: 'reading', ...home, all: [entry(name), ...(home.all ?? [])] });
+  const target = verifyBudget
+    ? { ...moduleId(name), within: id(/^reader-control-(?:content-host|direct-sheet-content-host)$/) }
+    : moduleId(name);
+  await ui.tap(`打开阅读控制模块 ${name}`, entry(name), {
+    route: 'reading', all: [target], modalOpen: true, ...(verifyBudget ? controlBudget.secondary : {}),
+  });
 }
 
 const continuousBody = { ...stageMode('continuous'), type: 'List', enabled: 'true' };
@@ -594,8 +617,22 @@ export const journeys = {
       });
       await ui.tap('重新打开第二章操作', secondChapterActions, chapterSheet);
     }
-    await ui.tap('下载第二章并等待已保存的章节状态', downloadChapter, {
-      route: 'downloads', all: [text(SECOND_REMOTE_CHAPTER), savedChapter], modalOpen: false, requiredRules: ['R13'],
+    const pending = { ...text('下载中'), within: secondChapterActions.within };
+    const downloaded = { ...text('已下载'), within: secondChapterActions.within };
+    const downloadState = { route: 'downloads', all: [text(SECOND_REMOTE_CHAPTER)], modalOpen: false, requiredRules: ['R13'] };
+    const downloadAccepted = { ...downloadState, any: [pending, downloaded] };
+    await ui.tap('提交第二章下载，核对待处理或已保存状态', downloadChapter, downloadAccepted);
+    const pendingBefore = ui.has(pending);
+    await ui.resumeDownloadFixture('返回同一 Reader 实例，核对原章节下载状态', downloadAccepted);
+    const pendingAfter = ui.has(pending);
+    if (pendingBefore && pendingAfter) {
+      ui.note('公开样本章节在切换前后均保留待处理状态', { chapter: SECOND_REMOTE_CHAPTER, uiState: '下载中（排队或传输中）' });
+    } else {
+      ui.externalCoverage('前后两侧的待处理状态连续性', '公开样本未能在切换前后均捕捉到下载中状态');
+    }
+    ui.externalCoverage('活动传输的前后台续传', '原生下载中标签同时表示排队和传输中，缺少独立的活动传输状态证据');
+    await ui.wait('确认返回前台后第二章已保存', {
+      ...downloadState, all: [...downloadState.all, downloaded, savedChapter], screenCapture: true,
     });
     await ui.key('从章节下载返回管理首页并核对计数', 'Back', {
       route: 'downloads', all: [{ text: /^已下载 [12] \/ 2 章$/, within: novelRow }],
@@ -929,7 +966,8 @@ export const journeys = {
   async J11(ui) {
     const mode = await openLocalReader(ui);
     const changedTheme = enabled(`reader-control-theme-${ui.scheme() === 'night' ? 'day' : 'night'}`);
-    await controls(ui, 'appearance');
+    await controls(ui, 'appearance', true);
+    ui.externalCoverage('控制栏描边和层叠的视觉复核', '稳态截图与原生几何检查均已采集，描边的实际像素需复核截图');
     await ui.tap('切换并核对阅读纸面主题', changedTheme, {
       route: 'reading', all: [appearance, selected(changedTheme)], requiredRules: ['R14'], features: ['reading-appearance'],
     });
@@ -997,7 +1035,10 @@ export const journeys = {
 
   async J12(ui) {
     const mode = await openLocalReader(ui);
-    await ui.tap('从正文打开阅读控制', readingStage, { route: 'reading', all: [enabled(/^reader-control-more(?:-short)?$/)] });
+    await ui.tap('从正文打开阅读控制', readingStage, {
+      route: 'reading', ...controlBudget.home,
+      all: [enabled(/^reader-control-more(?:-short)?$/), ...controlBudget.home.all],
+    });
     const fullMore = enabled('reader-control-more');
     const more = ui.has(fullMore) ? fullMore : enabled('reader-control-more-short');
     if (more === fullMore) {
@@ -1063,18 +1104,29 @@ export const journeys = {
   async J13(ui) {
     await openSettings(ui);
     const source = id('reader-source-content');
+    const footer = id('reader-source-footer');
     const groups = id('reader-source-v9-groups');
     const imports = id('reader-source-v9-import');
     const more = { ...enabled(/^source-back:\d+:tools:header$/u), clickable: 'true' };
     const sourceName = text(/^(ReaderNovel[AB]|ReaderCatalogSourceAlpha)$/u);
+    const batchMode = { ...enabled(/^source-back:\d+:tools:footer$/u), type: 'Button', clickable: 'true', within: footer };
+    const importEntry = { ...enabled(/:import:footer$/u), within: footer };
+    const cancelBatch = { ...enabled('reader-source-batch-cancel'), within: footer };
+    const remove = { ...id('reader-source-batch-delete'), within: footer };
+    const footerBudget = {
+      route: 'source', all: [source, footer, batchMode, importEntry],
+      none: [cancelBatch, remove], requiredRules: ['R12', 'R13'],
+      r12Budget: { required: ['source.footerGeometry'], largeFont: 'source.footerFontBudget' },
+      screenCapture: true,
+    };
     await ui.tap('进入书源管理，核对公开书源', enabled('reader-settings-source-management'), {
-      route: 'source', all: [source, sourceName, more], requiredRules: ['R12', 'R13'], screenCapture: true,
+      ...footerBudget, all: [...footerBudget.all, sourceName, more],
     });
     await ui.tap('展开书源分组选择器', enabled('reader-source-group-trigger'), {
       route: 'source', all: [id('reader-source-group-panel'), id('reader-source-group-search')],
       requiredRules: ['R9', 'R10', 'R14'], features: ['source-group-select'],
     });
-    await ui.key('收起分组选择器并恢复源列表', 'Back', { route: 'source', all: [source, more] });
+    await ui.key('收起分组选择器并恢复原底栏', 'Back', { ...footerBudget, all: [...footerBudget.all, more] });
     const manage = enabled('reader-source-v9-open-groups');
     await ui.tap('打开书源更多操作', more, { route: 'source', all: [manage] });
     await ui.tap('进入分组管理', manage, {
@@ -1091,7 +1143,6 @@ export const journeys = {
     await ui.key('从分组管理返回列表', 'Back', {
       route: 'source', all: [source, more], transition: routeMotion('pop', 'source-groups'), filmstrip: true,
     });
-    const importEntry = enabled(/:import:footer$/u);
     const importOrigins = ['file', 'url', 'paste'].map(kind => enabled(`reader-source-v9-import-origin-${kind}`));
     await ui.tap('进入 V9 导入来源与解析步骤', importEntry, {
       route: 'source', all: [imports, text('导入书源'), ...importOrigins, selected(importOrigins[0]),
@@ -1147,17 +1198,77 @@ export const journeys = {
     await ui.tap('切换新源启用状态并等待写入回读', switchSource, { route: 'source', all: [{ ...switchSource, [state]: reversed }] });
     await ui.tap('恢复新源原启用状态', switchSource, { route: 'source', all: [{ ...switchSource, [state]: original }] });
     const item = enabled('reader-source-batch-row:https://v9-import.reader-journeys.invalid');
-    const remove = id('reader-source-batch-delete');
-    const batchMode = { ...enabled(/^source-back:\d+:tools:footer$/u), type: 'Button', clickable: 'true' };
-    await ui.tap('进入批量管理以仅选择测试样本', batchMode, { route: 'source', all: [remove], screenCapture: true });
-    await reveal(ui, item, { ...source, type: 'List' }, '书源批量列表');
-    await ui.tap('选定独立样本', item, { route: 'source', all: [selected(item), enabled(remove.id)] });
+    const batchBudget = {
+      route: 'source', all: [source, footer, cancelBatch], none: [batchMode, importEntry],
+      requiredRules: ['R12', 'R13'], screenCapture: true,
+      r12Budget: { required: ['source.batchFooterGeometry'], largeFont: 'source.footerFontBudget' },
+    };
+    const count = value => ({ ...text(value), within: footer });
+    const emptyCountPattern = /^已选 0 \/ ([1-9]\d*)$/u;
+    const emptyCount = count(emptyCountPattern);
+    const deleteDisabled = { ...remove, enabled: 'false' };
+    const deleteSelected = { ...remove, enabled: 'true' };
+    await ui.tap('进入批量管理，核对未选中时的双行底栏', batchMode, {
+      ...batchBudget, all: [...batchBudget.all, deleteDisabled, emptyCount],
+    });
+    const total = emptyCountPattern.exec(ui.value(emptyCount) ?? '')?.[1];
+    if (!total) ui.block('未从批量底栏读取到待选书源总数');
+    const sourceList = { ...source, type: 'List' };
+    await reveal(ui, item, sourceList, '未选中的独立样本');
+    const initialSelectionFields = ['checked', 'selected'].filter(field => ui.value(item, field) === 'false');
+    if (!initialSelectionFields.length) ui.block('独立样本没有可核对的原生未选中状态');
+    const invert = { ...enabled('reader-source-batch-invert'), within: footer };
+    const selectionScroll = { type: 'Scroll', within: [footer, { type: 'Row', nearestContaining: cancelBatch }] };
+    await reveal(ui, invert, selectionScroll, '批量选择工具', 'left');
+    await ui.tap('反选空集合，核对取消和删除入口仍可操作', invert, {
+      ...batchBudget, all: [...batchBudget.all, deleteSelected],
+    });
+    const allSelectedCount = count(`已选 ${total} / ${total}`);
+    await reveal(ui, allSelectedCount, selectionScroll, '批量选择计数', 'right');
+    await reveal(ui, item, sourceList, '书源批量列表');
+    await ui.wait('核对反选已选择全部可见书源', {
+      ...batchBudget, all: [...batchBudget.all, allSelectedCount, item, deleteSelected],
+    });
+    const selectionField = initialSelectionFields.find(field => ui.value(item, field) === 'true');
+    if (!selectionField) ui.block('独立样本没有同一原生字段的未选中到已选中变化');
+    const selectedItem = { ...item, [selectionField]: 'true' };
+    const unselectedItem = { ...item, [selectionField]: 'false' };
+    await reveal(ui, invert, selectionScroll, '批量选择工具', 'left');
+    await ui.tap('再次反选，核对独立样本已取消选中', invert, {
+      ...batchBudget, all: [...batchBudget.all, unselectedItem, deleteDisabled],
+    });
+    await reveal(ui, emptyCount, selectionScroll, '批量选择计数', 'right');
+    await ui.wait('核对反选已清空全部选择', { ...batchBudget, all: [...batchBudget.all, emptyCount, deleteDisabled] });
+    const oneSelectedCount = count(`已选 1 / ${total}`);
+    await ui.tap('选定独立样本，核对计数和原生删除按钮', item, {
+      ...batchBudget, all: [...batchBudget.all, selectedItem, deleteSelected, oneSelectedCount],
+    });
+    const batchCheck = { ...enabled('reader-source-batch-check'), within: footer };
+    const actionScroll = { type: 'Scroll', within: [footer, { type: 'Row', nearestContaining: deleteSelected }] };
+    await reveal(ui, batchCheck, actionScroll, '批量任务工具', 'left');
+    const report = id('reader-source-v9-check-sheet');
+    const reportName = { ...text(importedSource), within: report };
+    const runBatchCheck = { ...checkStart, within: report };
+    const repeatBatchCheck = { ...action('重新检测'), within: report };
+    await ui.tap('打开批量检查任务，核对检测对象为独立样本', batchCheck, {
+      route: 'source', all: [report, reportName, runBatchCheck], none: [repeatBatchCheck], requiredRules: ['R9', 'R10'],
+    });
+    await ui.tap('运行所选公开样本的批量检查并核对回执', runBatchCheck, {
+      route: 'source', all: [report, reportName, repeatBatchCheck], screenCapture: true,
+    });
+    await ui.key('关闭批量检查并核对原选择仍保留', 'Back', {
+      ...batchBudget, all: [...batchBudget.all, selectedItem, deleteSelected, oneSelectedCount],
+      none: [...batchBudget.none, report],
+    });
     const confirmDeleteSource = { ...action('删除'), excludingId: 'reader-source-batch-delete' };
-    await ui.tap('打开删除确认，要求只有一个公开样本', enabled(remove.id), {
+    await ui.tap('打开删除确认，要求只有一个公开样本', deleteSelected, {
       route: 'source', all: [text(/^确定删除所选 1 个书源/u), confirmDeleteSource], requiredRules: ['R9', 'R10'],
     });
     await ui.tap('删除独立样本并核对原始书源仍保留', confirmDeleteSource, {
-      route: 'source', all: [source, sourceName], none: [item, text(importedSource)],
+      route: 'source', all: [source, sourceName, cancelBatch], none: [item, text(importedSource)],
+    });
+    await ui.tap('退出批量管理并核对原底栏和书源', cancelBatch, {
+      ...footerBudget, all: [...footerBudget.all, sourceName], none: [...footerBudget.none, item, text(importedSource)],
     });
   },
 

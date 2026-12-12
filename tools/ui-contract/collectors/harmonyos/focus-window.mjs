@@ -3,17 +3,24 @@ import { requireEvidence } from '../../../lib/native-ui-evidence.mjs';
 export const focusWindowCommand = ['shell', 'hidumper', '-s', 'WindowManagerService', '-a', '-a'];
 
 // Match the active window ID to its row; an inactive lock-screen row is normal.
-export function classifyFocusWindow(stdout) {
-  if (typeof stdout !== 'string') return 'UNKNOWN';
+export function readFocusedWindow(stdout) {
+  if (typeof stdout !== 'string') return undefined;
   const focused = [...stdout.matchAll(/^\s*Focus window:[ \t]*(\d+)[ \t]*\r?$/gmu)];
-  if (focused.length !== 1) return 'UNKNOWN';
+  if (focused.length !== 1) return undefined;
   const id = focused[0][1];
   const rows = stdout.split(/\r?\n/u).map(line =>
     /^\s*(\S+)\s+\d+\s+\d+\s+(\d+)\s+(\d+)\s+\d+\s+\d+\s+(-?\d+)\s+\d+\s+\[\s*-?\d+\s+-?\d+\s+(\d+)\s+(\d+)\s*\]/u.exec(line));
   const matches = rows.filter(row => row?.[2] === id);
-  if (matches.length !== 1) return 'UNKNOWN';
+  if (matches.length !== 1) return undefined;
   const [, name, , type, z, width, height] = matches[0];
-  if (Number(z) < 0 || Number(width) === 0 || Number(height) === 0) return 'UNKNOWN';
+  if (Number(z) < 0 || Number(width) === 0 || Number(height) === 0) return undefined;
+  return { id, name, type };
+}
+
+export function classifyFocusWindow(stdout) {
+  const window = readFocusedWindow(stdout);
+  if (!window) return 'UNKNOWN';
+  const { name, type } = window;
   if (/^SCBScreenLock\d*$/u.test(name)) return type === '2110' ? 'LOCKED' : 'UNKNOWN';
   return type === '2110' ? 'UNKNOWN' : 'NOT_LOCKED';
 }

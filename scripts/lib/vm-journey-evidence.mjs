@@ -1,9 +1,18 @@
+import { readFocusedWindow } from '../../tools/ui-contract/collectors/harmonyos/focus-window.mjs';
+
 export const LAYOUT_MARKER = 'READER_LAYOUT_INVARIANTS ';
 export const TRANSITION_MARKER = 'READER_TRANSITION_INVARIANTS ';
 export const FRAME_MARKER = 'READER_TRANSITION_FRAMES ';
 const TRANSITION_BEGIN_MARKER = 'READER_TRANSITION_BEGIN ';
 export const SHARE_MARKER = 'READER_JOURNEY_SHARE ';
 const TTS_AUDITION_MARKER = 'READER_VM_TTS_AUDITION ';
+const FONT_SCALE_TOLERANCE = 0.05;
+
+function fontScaleMatches(expected, observed) {
+  if (!expected || expected === 'actual') return true;
+  const target = Number(expected);
+  return observed >= target - FONT_SCALE_TOLERANCE && observed <= target + FONT_SCALE_TOLERANCE;
+}
 
 export function verticalSwipeLane(viewport, fromY, toY, obstructions) {
   const [left, , right] = viewport;
@@ -97,8 +106,7 @@ export function matchesVmEnvironment(profile, report) {
   if (expected.material && expected.material !== environment.material) mismatches.push('材质模式');
   if (expected.motion && (expected.motion === 'reduced') !== environment.reducedMotion) mismatches.push('减弱动效');
   if (expected.scheme && expected.scheme !== report.scheme) mismatches.push('应用主题');
-  if (expected.fontScale && expected.fontScale !== 'actual' &&
-    Math.abs(Number(expected.fontScale) - environment.fontScale) > .05) mismatches.push('系统字号需要对应配置的 VM 或真机');
+  if (!fontScaleMatches(expected.fontScale, environment.fontScale)) mismatches.push('系统字号需要对应配置的 VM 或真机');
   const { widthVp, heightVp } = environment;
   const windowMatches = expected.window === 'portrait' ? heightVp >= widthVp :
     expected.window === 'landscape' ? widthVp > heightVp :
@@ -106,6 +114,15 @@ export function matchesVmEnvironment(profile, report) {
     expected.window === 'tablet' ? widthVp >= 600 : true;
   if (!windowMatches) mismatches.push('窗口尺寸需要对应配置的 VM 或真机');
   return mismatches;
+}
+
+export function journeyFocusWindow(stdout) {
+  const focus = readFocusedWindow(stdout);
+  if (!focus || focus.type === '2110') return undefined;
+  const { id, name } = focus;
+  if (/^minliny\d*$/u.test(name)) return { id, kind: 'reader' };
+  if (/^(?:SCBDesktop|Launcher)\d*$/u.test(name)) return { id, kind: 'desktop' };
+  return undefined;
 }
 
 export function records(text, marker) {
@@ -215,5 +232,23 @@ export function layoutReceiptProblem(receipt, outcome) {
     features.some(id => !receipt.features.some(feature => feature.id === id && feature.state === 'pass')))) {
     return '缺少要求的原生功能强断言';
   }
+  return '';
+}
+
+export function sizeBudgetReceiptProblem(audit, budget, { fontScale, expectedFontScale, density }) {
+  if (audit.status === 'FAIL') {
+    return `尺寸预算违规: ${audit.violations.map(violation => `${violation.label}(${violation.actual})`).join('; ')}`;
+  }
+  if (!budget) return '';
+  if (!Number.isFinite(fontScale) || fontScale <= 0 || !Number.isFinite(density) || density <= 0) {
+    return 'R12 尺寸预算缺少原生字号或窗口密度';
+  }
+  if (!fontScaleMatches(expectedFontScale, fontScale)) {
+    return `R12 采样字号 ${fontScale}x 与矩阵要求的 ${expectedFontScale}x 不符`;
+  }
+  const largeFont = fontScale >= 1.6 - FONT_SCALE_TOLERANCE && fontScale <= 2 + FONT_SCALE_TOLERANCE;
+  const required = largeFont && budget.largeFont ? [...budget.required, budget.largeFont] : budget.required;
+  const missing = required.filter(rule => !audit.checks.some(check => check.id === rule && check.passed === true));
+  if (audit.status === 'UNSUPPORTED' || missing.length) return `缺少通过的 R12 尺寸预算测量（${missing.join('、') || required.join('、')}）`;
   return '';
 }

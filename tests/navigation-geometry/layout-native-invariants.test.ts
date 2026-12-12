@@ -350,6 +350,40 @@ test('R12 catches historical control-island, chip, inset and stretched-cover siz
   assert.deepEqual(tabletLargeFont.violations, []);
 });
 
+test('R12 independently admits the scaled control chapter card and rejects missing or excess lane space', () => {
+  for (const [scale, cardHeight, bookmarkHeight] of [[1.6, 129, 36], [2.0, 148, 42]]) {
+    const card = { specId: 'reader-control-chapter-card', id: 'reader-control-chapter-progress-card',
+      bounds: rect(27, 345, 250, cardHeight) };
+    const bookmark = { specId: 'reader-control-bookmark-lane', id: 'reader-control-chapter-bookmark-lane',
+      bounds: rect(27, 405, 250, bookmarkHeight) };
+    const valid = gate({ density: [card, bookmark] }, scale);
+    assert.ok(valid.observedRules.includes('R12'));
+    assert.deepEqual(valid.missing, []);
+    assert.deepEqual(valid.violations, []);
+
+    for (const height of [cardHeight - 5, cardHeight + 5]) {
+      const result = gate({ density: [{ ...card, bounds: { ...card.bounds, height } }, bookmark] }, scale);
+      assert.deepEqual(result.violations.map(v => [v.rule, v.nodeId]), [['R12', card.id]]);
+    }
+    for (const height of [bookmarkHeight - 5, bookmarkHeight + 5]) {
+      const result = gate({ density: [card, { ...bookmark, bounds: { ...bookmark.bounds, height } }] }, scale);
+      assert.deepEqual(result.violations.map(v => [v.rule, v.nodeId]), [['R12', bookmark.id]]);
+    }
+    const blank = gate({ density: [{ ...card, contentBounds: rect(27, 345, 250, 10) }, bookmark] }, scale);
+    assert.deepEqual(blank.violations.map(v => [v.rule, v.nodeId]), [['R12', card.id]]);
+  }
+});
+
+test('R12 admits rounded source footer line growth near 2x without allowing an oversized footer action', () => {
+  const footer = { specId: 'source-footer-action', id: 'source-back:1:import:footer', bounds: rect(138, 500, 128, 58) };
+  const valid = gate({ density: [footer] }, 1.95);
+  assert.ok(valid.observedRules.includes('R12'));
+  assert.deepEqual(valid.missing, []);
+  assert.deepEqual(valid.violations, []);
+  const oversized = gate({ density: [{ ...footer, bounds: { ...footer.bounds, height: 62 } }] }, 1.95);
+  assert.deepEqual(oversized.violations.map(v => [v.rule, v.nodeId]), [['R12', footer.id]]);
+});
+
 test('R12 requires mounted two-line title boxes before allowing taller detail rows', () => {
   const issues = (height: number, titleText?: LayoutInvariantRect, scale = 2) =>
     gate({ density: [{ specId: 'detail-preview-row', id: 'latest', bounds: rect(16, 100, 288, height),

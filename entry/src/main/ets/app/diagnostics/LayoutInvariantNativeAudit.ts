@@ -443,6 +443,16 @@ function wrappedDensityLimit(measurement: LayoutInvariantDensityAudit, frame: La
   return baseline + title + extra * scale;
 }
 
+function scaledControlChapterHeight(specId: string, scale: number): number | undefined {
+  if (specId !== 'reader-control-bookmark-lane' && specId !== 'reader-control-chapter-card') return undefined;
+  // The 15fp bookmark measure has 12vp of total padding. The lane also has
+  // room for a 13fp action label. The card reserves a separate scaled title
+  // lane, a 36vp progress lane, and two 1vp borders.
+  const bookmark = Math.max(34, Math.ceil(15 * scale) + 12, Math.ceil(13 * scale) + 12);
+  if (specId === 'reader-control-bookmark-lane') return bookmark;
+  return Math.max(108, Math.max(36, Math.ceil(34 * scale)) + bookmark + 36 + 2);
+}
+
 function checkDensity(sample: LayoutInvariantNativeSample, fontScale: number | undefined, result: LayoutInvariantResult): void {
   for (const measurement of sample.density) {
     const spec = DENSITY_SPECS.find((item: LayoutDensitySpec): boolean => item.id === measurement.specId);
@@ -456,12 +466,19 @@ function checkDensity(sample: LayoutInvariantNativeSample, fontScale: number | u
     if (!result.observedRules.includes('R12')) result.observedRules.push('R12');
     const reasons: string[] = [];
     const heightTol = spec.strict === true ? 0.1 : 2;
-    const baseline = spec.maxHeight + spec.lineGrowth * Math.max(0, fontScale - 1);
-    const maxHeight = wrappedDensityLimit(measurement, frame, fontScale, baseline);
+    const growth = Math.max(0, fontScale - 1);
+    let baseline = spec.maxHeight + spec.lineGrowth * growth;
+    if (spec.id === 'source-footer-action') {
+      // The 40vp catalog button rounds its single 18fp line's growth up.
+      baseline = Math.max(baseline, Math.ceil(40 + 18 * growth));
+    }
+    const chapterHeight = fontScale > 1.05 ? scaledControlChapterHeight(spec.id, fontScale) : undefined;
+    const minHeight = chapterHeight === undefined ? spec.minHeight : chapterHeight - 2;
+    const maxHeight = chapterHeight === undefined ? wrappedDensityLimit(measurement, frame, fontScale, baseline) : chapterHeight + 2;
     const free = frame.height - content.height;
-    if (frame.height < spec.minHeight - heightTol || frame.height > maxHeight + heightTol ||
+    if (frame.height < minHeight - heightTol || frame.height > maxHeight + heightTol ||
       free > spec.maximumGap + 2 || !contains(frame, content)) {
-      reasons.push(`height=${frame.height} limit=${spec.minHeight}-${maxHeight} free=${free}`);
+      reasons.push(`height=${frame.height} limit=${minHeight}-${maxHeight} free=${free}`);
     }
     if (fontScale <= 1.05) {
       if ((spec.minWidth !== undefined && frame.width < spec.minWidth - 0.5) ||
