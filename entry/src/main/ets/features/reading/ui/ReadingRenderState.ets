@@ -153,6 +153,7 @@ export class ReadingOverlayState {
   @Track ttsPreferencesRecoveryBusy: boolean = false;
   @Track ttsConfigurationLoading: boolean = false;
   @Track ttsConfigurationLoadFailed: boolean = false;
+  @Track ttsConfigurationNotice: string = '';
   @Track ttsConfigurationRecovery: ReaderRecoveryView = { message: '', visible: false, canRetry: false, generation: 0 };
   @Track replaceRecovery: ReaderRecoveryView = { message: '', visible: false, canRetry: false, generation: 0 };
   @Track sessionLaunch: ReaderSessionLaunchTransaction | undefined = undefined;

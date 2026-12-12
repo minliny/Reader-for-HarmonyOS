@@ -100,10 +100,15 @@ export struct ReaderBoundedSurfaceHeader {
     } else if (this.specId === 'reader-replace-editor') {
       Row({ space: 8 }) { this.leading();
         Text(this.title).fontFamily(TYPE_READER_REPLACE_RETAINED_TEMPORARY_OVERLAY_VALUE.fontFamily)
-          .fontSize(TYPE_READER_REPLACE_RETAINED_TEMPORARY_OVERLAY_VALUE.fontSizeFp).fontWeight(TYPE_READER_REPLACE_RETAINED_TEMPORARY_OVERLAY_VALUE.fontWeight)
-          .fontColor(readerAppColor('TOK_READ_INK', this.drawerScheme())).layoutWeight(1);
+          .fontSize(TYPE_READER_REPLACE_RETAINED_TEMPORARY_OVERLAY_VALUE.fontSizeFp)
+          .lineHeight('20fp')
+          .fontWeight(TYPE_READER_REPLACE_RETAINED_TEMPORARY_OVERLAY_VALUE.fontWeight)
+          .fontColor(readerAppColor('TOK_READ_INK', this.drawerScheme())).layoutWeight(1)
+          .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
         this.accessory();
-      }.width('100%').height(this.naturalHeaderHeightVp > 0 ? Math.max(28, this.naturalHeaderHeightVp) : 28);
+      }.width('100%')
+        .constraintSize({ minHeight: Math.max(44, this.naturalHeaderHeightVp) })
+        .alignItems(VerticalAlign.Center);
     } else if (this.specId === 'bookshelf-book-action' || this.specId === 'search-result-filter' ||
       this.specId === 'search-task-status' || this.specId === 'download-sheet' ||
       this.specId === 'settings-select' || this.specId === 'source-v9-check' ||

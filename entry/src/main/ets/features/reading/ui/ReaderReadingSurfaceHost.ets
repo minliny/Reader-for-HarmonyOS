@@ -243,6 +243,7 @@ export struct ReaderMountedReadingScene {
     void this.overlayState.ttsConfigurationRecovery;
     void this.overlayState.ttsConfigurationLoading;
     void this.overlayState.ttsConfigurationLoadFailed;
+    void this.overlayState.ttsConfigurationNotice;
     void this.session.phase;
     void this.session.mounted;
     void this.session.exitRequested;

@@ -328,6 +328,8 @@ export function readerControlFrame(
     automatic: {
       status: automatic.status,
       speedSeconds: automatic.speedSeconds,
+      remainingSeconds: controlVisible || activeLaunch !== undefined ? automatic.remainingSeconds : undefined,
+      awaitingPageCommit: controlVisible || activeLaunch !== undefined ? automatic.awaitingPageCommit : false,
       timerMinutes: autoConfig.timerMinutes,
       timerSeconds: autoConfig.timerSeconds,
       timerSummary: formatReaderAutoPageFullTimerSummary(autoConfig),
@@ -349,6 +351,7 @@ export function readerControlFrame(
       configurationRecovery: overlay.ttsConfigurationRecovery,
       configurationLoading: overlay.ttsConfigurationLoading,
       configurationLoadFailed: overlay.ttsConfigurationLoadFailed,
+      configurationNotice: overlay.ttsConfigurationNotice,
       voiceOptions: session.ttsVoiceOptions,
       language: session.ttsLanguage,
       person: session.ttsPerson,
@@ -455,6 +458,8 @@ function samePreferences(first: ReaderControlPreferencesSnapshot, second: Reader
 function samePlayback(first: ReaderControlPlaybackSnapshot, second: ReaderControlPlaybackSnapshot): boolean {
   return first.automatic.status === second.automatic.status &&
     first.automatic.speedSeconds === second.automatic.speedSeconds &&
+    first.automatic.remainingSeconds === second.automatic.remainingSeconds &&
+    first.automatic.awaitingPageCommit === second.automatic.awaitingPageCommit &&
     first.automatic.timerMinutes === second.automatic.timerMinutes &&
     first.automatic.timerSeconds === second.automatic.timerSeconds &&
     first.automatic.timerSummary === second.automatic.timerSummary &&
@@ -474,6 +479,7 @@ function samePlayback(first: ReaderControlPlaybackSnapshot, second: ReaderContro
     first.speech.configurationRecovery === second.speech.configurationRecovery &&
     first.speech.configurationLoading === second.speech.configurationLoading &&
     first.speech.configurationLoadFailed === second.speech.configurationLoadFailed &&
+    first.speech.configurationNotice === second.speech.configurationNotice &&
     first.speech.voiceOptions === second.speech.voiceOptions &&
     first.speech.language === second.speech.language &&
     first.speech.person === second.speech.person;

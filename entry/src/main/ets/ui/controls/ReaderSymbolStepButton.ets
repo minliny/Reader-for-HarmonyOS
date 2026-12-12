@@ -14,6 +14,7 @@ export struct ReaderSymbolStepButton {
   @Prop symbol: Resource;
   @Prop scheme: string = 'day';
   @Prop accessibilityLabel: string = '';
+  @Prop disabledReason: string = '当前不可用';
   @Prop @Watch('resetPress') actionEnabled: boolean = true;
   onAction: () => void = (): void => {};
 
@@ -34,6 +35,7 @@ export struct ReaderSymbolStepButton {
       .width(READER_CIRCULAR_ACTION_DISC_VP).height(READER_CIRCULAR_ACTION_DISC_VP).padding(0)
       .responseRegion(readerUnionTouchRegion(READER_CIRCULAR_ACTION_DISC_VP, READER_CIRCULAR_ACTION_DISC_VP))
       .accessibilityText(this.accessibilityLabel)
+      .accessibilityDescription(this.actionEnabled ? '' : this.disabledReason)
       .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_READ_ELEVATED', this.scheme), this.scheme,
         READER_CIRCULAR_ACTION_RADIUS_VP, READER_CIRCULAR_ACTION_RADIUS_VP, this.actionEnabled))
       .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
