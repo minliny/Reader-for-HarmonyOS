@@ -517,8 +517,16 @@ export struct SourceSwitchPanel {
       }
       .height(this.refreshHeight()).constraintSize({ minWidth: this.refreshHeight() })
       .padding({ left: 10, right: 10 })
+      .responseRegion(readerUnionTouchRegion('100%', this.refreshHeight()))
       .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_PRIMARY_SOFT', this.appThemeScheme),
-        this.appThemeScheme, this.refreshHeight() / 2, this.refreshHeight() / 2, this.isCurrent($$.scopeId)))
+        this.appThemeScheme, this.refreshHeight() / 2, this.refreshHeight() / 2,
+        this.isCurrent($$.scopeId), this.press?.key === 'sweep', false))
+      .scale(readerPressScale(this.press?.key === 'sweep', this.reduceMotion))
+      .opacity(readerPressOpacity(this.press?.key === 'sweep', this.reduceMotion))
+      .animation(readerPressAnimation(this.reduceMotion))
+      .onTouch((event: TouchEvent): void => {
+        this.press = readerPressTarget(event, this.press, 'sweep', this.isCurrent($$.scopeId));
+      })
       .enabled(this.isCurrent($$.scopeId))
       .onClick((): void => {
         if (!this.isCurrent($$.scopeId)) return;
@@ -532,7 +540,14 @@ export struct SourceSwitchPanel {
         });
       }
       .width(44).height(44).padding(0).borderRadius(22)
-      .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 22, 22, this.isCurrent($$.scopeId)))
+      .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 22, 22,
+        this.isCurrent($$.scopeId), this.press?.key === 'close', false))
+      .scale(readerPressScale(this.press?.key === 'close', this.reduceMotion))
+      .opacity(readerPressOpacity(this.press?.key === 'close', this.reduceMotion))
+      .animation(readerPressAnimation(this.reduceMotion))
+      .onTouch((event: TouchEvent): void => {
+        this.press = readerPressTarget(event, this.press, 'close', this.isCurrent($$.scopeId));
+      })
       .id(`reader-source-close:${$$.scopeId}:${$$.attachment}:0`)
       .accessibilityText('关闭更换书源')
       .enabled(this.isCurrent($$.scopeId))
@@ -570,8 +585,17 @@ export struct SourceSwitchPanel {
             symbol: readerUiSymbol('close'), iconSize: 12,
             iconColor: readerAppColor('TOK_MUTED', this.appThemeScheme), iconOpacity: 0.6,
           });
-        }.width(44).height(44).padding(0).backgroundColor(Color.Transparent)
+        }.width(44).height(44).padding(0)
           .accessibilityText('清除换源筛选')
+          .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 22, 22,
+            this.isCurrent($$.scopeId), this.press?.key === 'clear', false))
+          .scale(readerPressScale(this.press?.key === 'clear', this.reduceMotion))
+          .opacity(readerPressOpacity(this.press?.key === 'clear', this.reduceMotion))
+          .animation(readerPressAnimation(this.reduceMotion))
+          .enabled(this.isCurrent($$.scopeId))
+          .onTouch((event: TouchEvent): void => {
+            this.press = readerPressTarget(event, this.press, 'clear', this.isCurrent($$.scopeId));
+          })
           .onClick((): void => { if (this.isCurrent($$.scopeId)) { ++this.anchorRevision; this.query = ''; this.refreshRows(); } });
       }
     }
@@ -601,128 +625,27 @@ export struct SourceSwitchPanel {
         }
       }.width(SOURCE_SWITCH_VISUAL.compactCoverWidth).height(SOURCE_SWITCH_VISUAL.compactCoverHeight).borderRadius(SOURCE_SWITCH_VISUAL.coverRadius).clip(true);
 
-      Column({ space: 6 }) {
-        Column({ space: 2 }) {
-          Row({ space: 6 }) {
-            Text(this.bookTitle || '更换书源')
-              .id(`reader-source-heading:${$$.scopeId}:${$$.attachment}:0`)
-              .fontFamily(TYPE_SOURCE_SWITCH_NOVEL_BOOK_TITLE.fontFamily)
-              .fontWeight(TYPE_SOURCE_SWITCH_NOVEL_BOOK_TITLE.fontWeight)
-              .fontSize(TYPE_SOURCE_SWITCH_NOVEL_BOOK_TITLE.fontSizeFp)
-              .lineHeight(readerLineHeightFp(TYPE_SOURCE_SWITCH_NOVEL_BOOK_TITLE.lineHeightFp, TYPE_SOURCE_SWITCH_NOVEL_BOOK_TITLE.fontSizeFp))
-              .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
-              .layoutWeight(1).maxLines(this.fontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis });
-
-            Button({ type: ButtonType.Normal, stateEffect: false }) {
-              Row({ space: 4 }) {
-                ReaderSymbolIcon({
-                  symbol: readerUiSymbol(this.isSweeping() ? 'close' : 'refresh'), iconSize: 12,
-                  iconColor: readerAppColor('TOK_GREEN', this.appThemeScheme),
-                });
-                Text(this.isSweeping() ? '停止' : '重查')
-                  .fontFamily(TYPE_SOURCE_SWITCH_NOVEL_ACTION.fontFamily)
-                  .fontWeight(TYPE_SOURCE_SWITCH_NOVEL_ACTION.fontWeight)
-                  .fontSize(TYPE_SOURCE_SWITCH_NOVEL_ACTION.fontSizeFp)
-                  .lineHeight(readerLineHeightFp(TYPE_SOURCE_SWITCH_NOVEL_ACTION.lineHeightFp, TYPE_SOURCE_SWITCH_NOVEL_ACTION.fontSizeFp))
-                  .fontColor(readerAppColor('TOK_GREEN', this.appThemeScheme))
-                  .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-              }.alignItems(VerticalAlign.Center);
-            }
-            .height(32).padding({ left: 10, right: 10 })
-            .responseRegion(readerUnionTouchRegion('100%', 32))
-            .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_PRIMARY_SOFT', this.appThemeScheme),
-              this.appThemeScheme, 16, 16, this.isCurrent($$.scopeId), this.press?.key === 'sweep', false))
-            .scale(readerPressScale(this.press?.key === 'sweep', this.reduceMotion))
-            .opacity(readerPressOpacity(this.press?.key === 'sweep', this.reduceMotion))
-            .animation(readerPressAnimation(this.reduceMotion))
-            .onTouch((event: TouchEvent): void => {
-              this.press = readerPressTarget(event, this.press, 'sweep', this.isCurrent($$.scopeId));
-            })
-            .enabled(this.isCurrent($$.scopeId))
-            .onClick((): void => {
-              if (!this.isCurrent($$.scopeId)) return;
-              if (this.isSweeping()) this.onStop($$.scopeId); else this.onRefresh($$.scopeId);
-            });
-
-            Button({ type: ButtonType.Circle, stateEffect: false }) {
-              ReaderSymbolIcon({
-                symbol: readerUiSymbol('close'), iconSize: 18,
-                iconColor: readerAppColor('TOK_INK', this.appThemeScheme),
-              });
-            }
-            .width(44).height(44).padding(0).borderRadius(22)
-            .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 22, 22,
-              this.isCurrent($$.scopeId), this.press?.key === 'close', false))
-            .scale(readerPressScale(this.press?.key === 'close', this.reduceMotion))
-            .opacity(readerPressOpacity(this.press?.key === 'close', this.reduceMotion))
-            .animation(readerPressAnimation(this.reduceMotion))
-            .onTouch((event: TouchEvent): void => {
-              this.press = readerPressTarget(event, this.press, 'close', this.isCurrent($$.scopeId));
-            })
-            .id(`reader-source-close:${$$.scopeId}:${$$.attachment}:0`)
-            .accessibilityText('关闭更换书源')
-            .enabled(this.isCurrent($$.scopeId))
-            .customProperty('readerLayoutInvariant', typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
-              ? { role: 'key-control', id: 'source-switch-close', modalControl: true, busy: this.state.kind === 'switching',
-                unavailable: !this.isCurrent($$.scopeId) } as LayoutInvariantTag : undefined)
-            .onClick((): void => { if (this.isCurrent($$.scopeId)) this.onClose($$.scopeId); });
-          }.width('100%').alignItems(VerticalAlign.Center);
-
-          Text(this.author.length > 0 ? this.author : '未知作者')
-            .fontFamily(TYPE_SOURCE_SWITCH_NOVEL_METADATA.fontFamily)
-            .fontSize(TYPE_SOURCE_SWITCH_NOVEL_METADATA.fontSizeFp)
-            .lineHeight(readerLineHeightFp(TYPE_SOURCE_SWITCH_NOVEL_METADATA.lineHeightFp, TYPE_SOURCE_SWITCH_NOVEL_METADATA.fontSizeFp))
-            .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
-            .maxLines(this.fontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis });
-          Text(`当前章节：${this.currentChapterTitle || this.latestChapterTitle || '暂无章节'}`)
-            .fontFamily(TYPE_SOURCE_SWITCH_NOVEL_CAPTION.fontFamily)
-            .fontSize(TYPE_SOURCE_SWITCH_NOVEL_CAPTION.fontSizeFp)
-            .lineHeight(readerLineHeightFp(TYPE_SOURCE_SWITCH_NOVEL_CAPTION.lineHeightFp, TYPE_SOURCE_SWITCH_NOVEL_CAPTION.fontSizeFp))
-            .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
-            .maxLines(this.fontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis });
-        }.width('100%').alignItems(HorizontalAlign.Start);
-
-        Row({ space: 6 }) {
-          ReaderSymbolIcon({
-            symbol: readerUiSymbol('search'), iconSize: 13,
-            iconColor: readerAppColor('TOK_MUTED', this.appThemeScheme), iconOpacity: 0.6,
-          });
-          TextInput({ text: this.query, placeholder: '筛选书源名或最新章节…' })
-            .layoutWeight(1).height(32).padding(0).margin({ right: this.query.length > 0 ? 4 : 0 })
-            .backgroundColor(Color.Transparent)
-            .fontSize(12).fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
-            .placeholderColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
-            .onChange((value: string): void => {
-              if (this.isCurrent($$.scopeId)) { this.query = value; this.refreshRows(); }
-            });
-          if (this.query.length > 0) {
-            Button({ type: ButtonType.Circle, stateEffect: false }) {
-              ReaderSymbolIcon({
-                symbol: readerUiSymbol('close'), iconSize: 12,
-                iconColor: readerAppColor('TOK_MUTED', this.appThemeScheme), iconOpacity: 0.6,
-              });
-            }.width(24).height(24).padding(0)
-              .responseRegion(readerUnionTouchRegion(24, 24))
-              .accessibilityText('清除筛选')
-              .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 12, 12,
-                this.isCurrent($$.scopeId), this.press?.key === 'clear', false))
-              .scale(readerPressScale(this.press?.key === 'clear', this.reduceMotion))
-              .opacity(readerPressOpacity(this.press?.key === 'clear', this.reduceMotion))
-              .animation(readerPressAnimation(this.reduceMotion))
-              .enabled(this.isCurrent($$.scopeId))
-              .onTouch((event: TouchEvent): void => {
-                this.press = readerPressTarget(event, this.press, 'clear', this.isCurrent($$.scopeId));
-              })
-              .onClick((): void => { if (this.isCurrent($$.scopeId)) { this.query = ''; this.refreshRows(); } });
-          }
-        }
-        .width('100%').height(34).padding({ left: 10, right: 10 })
-        .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.appThemeScheme))
-        .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appThemeScheme) })
-        .borderRadius(17)
-        .alignItems(VerticalAlign.Center);
-      }.layoutWeight(1).alignItems(HorizontalAlign.Start).justifyContent(FlexAlign.SpaceBetween)
-        .constraintSize({ minHeight: SOURCE_SWITCH_VISUAL.coverHeight });
+      Column({ space: 2 }) {
+        Text(this.bookTitle || '更换书源')
+          .fontFamily(TYPE_SOURCE_SWITCH_NOVEL_BOOK_TITLE.fontFamily)
+          .fontWeight(TYPE_SOURCE_SWITCH_NOVEL_BOOK_TITLE.fontWeight)
+          .fontSize(TYPE_SOURCE_SWITCH_NOVEL_BOOK_TITLE.fontSizeFp)
+          .lineHeight(readerLineHeightFp(TYPE_SOURCE_SWITCH_NOVEL_BOOK_TITLE.lineHeightFp, TYPE_SOURCE_SWITCH_NOVEL_BOOK_TITLE.fontSizeFp))
+          .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
+          .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
+        Text(this.author.length > 0 ? this.author : '未知作者')
+          .fontFamily(TYPE_SOURCE_SWITCH_NOVEL_METADATA.fontFamily)
+          .fontSize(TYPE_SOURCE_SWITCH_NOVEL_METADATA.fontSizeFp)
+          .lineHeight(readerLineHeightFp(TYPE_SOURCE_SWITCH_NOVEL_METADATA.lineHeightFp, TYPE_SOURCE_SWITCH_NOVEL_METADATA.fontSizeFp))
+          .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
+          .maxLines(this.fontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis });
+        Text(`当前章节：${this.currentChapterTitle || this.latestChapterTitle || '暂无章节'}`)
+          .fontFamily(TYPE_SOURCE_SWITCH_NOVEL_CAPTION.fontFamily)
+          .fontSize(TYPE_SOURCE_SWITCH_NOVEL_CAPTION.fontSizeFp)
+          .lineHeight(readerLineHeightFp(TYPE_SOURCE_SWITCH_NOVEL_CAPTION.lineHeightFp, TYPE_SOURCE_SWITCH_NOVEL_CAPTION.fontSizeFp))
+          .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
+          .maxLines(this.fontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis });
+      }.layoutWeight(1).alignItems(HorizontalAlign.Start);
     }.width('100%').padding({ top: 2, bottom: SOURCE_SWITCH_VISUAL.bookPaddingY }).alignItems(VerticalAlign.Center);
   }
 

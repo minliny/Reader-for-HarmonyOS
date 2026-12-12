@@ -29,13 +29,16 @@ const ROLLBACK_CONFIRMATION: ConfirmationText = { title: '回退未完成的恢�
 const DISCARD_SYSTEM_CORRUPT_CONFIRMATION: ConfirmationText = { title: '清除损坏迁移记录', action: '确认清除',
   message: '将清除已隔离的损坏系统迁移记录，之后可手动恢复本地备份。' };
 
-function confirmationText(dialog: LocalRecoveryDialogKind): ConfirmationText {
+const EMPTY_CONFIRMATION: ConfirmationText = { title: '', action: '', message: '' };
+
+function confirmationText(dialog?: LocalRecoveryDialogKind): ConfirmationText {
   switch (dialog) {
     case 'export': return EXPORT_CONFIRMATION;
     case 'unlock': return UNLOCK_CONFIRMATION;
     case 'apply': return APPLY_CONFIRMATION;
     case 'rollback': return ROLLBACK_CONFIRMATION;
     case 'discardSystemCorrupt': return DISCARD_SYSTEM_CORRUPT_CONFIRMATION;
+    default: return EMPTY_CONFIRMATION;
   }
 }
 
@@ -388,7 +391,7 @@ export struct LocalRecoveryPanel {
           new DialogActionView('cancel', '取消', 'default', true, true),
           new DialogActionView('confirm', confirmationText(this.dialog).action,
             this.dialog === 'apply' || this.dialog === 'rollback' || this.dialog === 'discardSystemCorrupt' ? 'danger' : 'primary',
-            this.input(this.generation) &&
+            this.dialog !== undefined && this.input(this.generation) &&
               isLocalRecoveryDialogReady(this.dialog, this.password, this.repeat, this.needsPassword)),
         ],
         onAction: (action: string): void => this.dismiss(action === 'confirm', this.generation),

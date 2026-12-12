@@ -103,6 +103,12 @@ export struct SourceCatalogRow {
     return this.source.lastCheckSummary ?? this.source.group ?? this.source.baseUrl;
   }
 
+  private rowHeight(): number {
+    return this.fontScale >= 1.6
+      ? readerScaledControlHeight(88, 56, this.fontScale)
+      : readerScaledControlHeight(58, 34, this.fontScale);
+  }
+
   @Builder
   private rowContent() {
     Row({ space: 10 }) {
@@ -166,7 +172,7 @@ export struct SourceCatalogRow {
             iconColor: readerAppColor('TOK_PRIMARY_DARK', this.scheme),
           });
         }
-          .width(32).height(32).padding(0).margin({ right: SOURCE_CHECK_INSET })
+          .width(32).height(32).padding(0).margin({ right: SOURCE_CHECK_INSET }).zIndex(1)
           .responseRegion(readerUnionTouchRegion(32, 32))
           .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_PRIMARY_SOFT', this.scheme), this.scheme,
             16, 16, this.pressEnabled, this.pressed === 'check', false))
@@ -189,9 +195,9 @@ export struct SourceCatalogRow {
               if (!this.acceptsAction() || this.blocked) return;
               this.onSetEnabled(value);
             } });
-        }.width(44).height(44).margin({ right: SOURCE_TOGGLE_INSET })
+        }.width(44).height(44).margin({ right: SOURCE_TOGGLE_INSET }).zIndex(1)
           .onTouch((event: TouchEvent): void => event.stopPropagation());
       }
-    }.width('100%').constraintSize({ minHeight: 58 });
+    }.width('100%').height(this.rowHeight());
   }
 }

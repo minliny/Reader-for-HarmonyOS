@@ -1036,7 +1036,7 @@ export struct BookshelfScene {
                   accessibilityLabel: '筛选',
                   actionEnabled: this.interactive(this.navigation),
                   scheme: this.scheme,
-                  selectionState: this.filters ? 'selected' : 'none',
+                  selectionState: this.filterOpening !== undefined ? 'selected' : 'none',
                   onTap: (): void => { if (this.interactive(this.navigation)) this.setFilters(!this.filters); } });
                 Row().width(6).height(6).borderRadius(3)
                   .margin({ top: 5, right: 5 })
