@@ -242,3 +242,211 @@ export function resolveMangaToolsPadding(
     top: Math.max(19, safeTop + READER_CONTROL_SAFE_TOP_GAP),
   };
 }
+
+export function resolveMangaRecoveryBannerTop(
+  topInset: number,
+  toolsVisible: boolean,
+  topBarHeight: number = 54,
+): number {
+  const toolsTop = resolveMangaToolsPadding(topInset).top;
+  if (!toolsVisible) return toolsTop;
+  const safeBarHeight = Number.isFinite(topBarHeight) && topBarHeight > 0 ? topBarHeight : 54;
+  return toolsTop + Math.max(54, safeBarHeight) + 10;
+}
+
+export interface MangaPageIndicatorState {
+  readonly current: number;
+  readonly total: number;
+  readonly text: string;
+  readonly sliderValue: number;
+  readonly sliderMin: number;
+  readonly sliderMax: number;
+  readonly sliderEnabled: boolean;
+  readonly canPreviousPage: boolean;
+  readonly canNextPage: boolean;
+}
+
+export function resolveMangaPageIndicator(ordinal: number, totalPages: number): MangaPageIndicatorState {
+  const safeTotal = Number.isFinite(totalPages) && totalPages > 0 ? Math.floor(totalPages) : 0;
+  if (safeTotal <= 0) {
+    return {
+      current: 0,
+      total: 0,
+      text: '0 / 0',
+      sliderValue: 1,
+      sliderMin: 1,
+      sliderMax: 2,
+      sliderEnabled: false,
+      canPreviousPage: false,
+      canNextPage: false,
+    };
+  }
+  const rawOrdinal = Number.isFinite(ordinal) ? Math.floor(ordinal) : 0;
+  const clampedOrdinal = Math.min(safeTotal - 1, Math.max(0, rawOrdinal));
+  const current = clampedOrdinal + 1;
+  return {
+    current,
+    total: safeTotal,
+    text: `${current} / ${safeTotal}`,
+    sliderValue: current,
+    sliderMin: 1,
+    sliderMax: Math.max(2, safeTotal),
+    sliderEnabled: safeTotal > 1,
+    canPreviousPage: clampedOrdinal > 0,
+    canNextPage: clampedOrdinal + 1 < safeTotal,
+  };
+}
+
+export interface MangaNavigableChapterItem {
+  readonly index: number;
+  readonly navigable?: boolean;
+  readonly url?: string;
+}
+
+export interface MangaChapterStepAvailability {
+  readonly hasPrevious: boolean;
+  readonly hasNext: boolean;
+  readonly previousIndex: number | undefined;
+  readonly nextIndex: number | undefined;
+}
+
+function isMangaChapterNavigable(item: MangaNavigableChapterItem): boolean {
+  if (item.navigable === false) return false;
+  if (item.url !== undefined && item.url.trim().length === 0) return false;
+  return true;
+}
+
+export function resolveMangaChapterStepAvailability(
+  entries: readonly MangaNavigableChapterItem[],
+  currentIndex: number,
+): MangaChapterStepAvailability {
+  if (!Number.isSafeInteger(currentIndex) || currentIndex < 0) {
+    return { hasPrevious: false, hasNext: false, previousIndex: undefined, nextIndex: undefined };
+  }
+  const pos = entries.findIndex((item: MangaNavigableChapterItem): boolean => item.index === currentIndex);
+  if (pos < 0) {
+    return { hasPrevious: false, hasNext: false, previousIndex: undefined, nextIndex: undefined };
+  }
+  let previousIndex: number | undefined = undefined;
+  for (let i = pos - 1; i >= 0; i -= 1) {
+    if (isMangaChapterNavigable(entries[i])) {
+      previousIndex = entries[i].index;
+      break;
+    }
+  }
+  let nextIndex: number | undefined = undefined;
+  for (let i = pos + 1; i < entries.length; i += 1) {
+    if (isMangaChapterNavigable(entries[i])) {
+      nextIndex = entries[i].index;
+      break;
+    }
+  }
+  return {
+    hasPrevious: previousIndex !== undefined,
+    hasNext: nextIndex !== undefined,
+    previousIndex,
+    nextIndex,
+  };
+}
+
+export type MangaScreenTimeoutResolution =
+  | { readonly kind: 'none'; readonly keepScreenOn: false; readonly durationMs: 0 }
+  | { readonly kind: 'always'; readonly keepScreenOn: true; readonly durationMs: 0 }
+  | { readonly kind: 'timed'; readonly keepScreenOn: true; readonly durationMs: number };
+
+export function resolveMangaScreenTimeout(
+  screenTimeout: string | undefined,
+  active: boolean,
+): MangaScreenTimeoutResolution {
+  if (!active || screenTimeout === undefined || screenTimeout === 'system') {
+    return { kind: 'none', keepScreenOn: false, durationMs: 0 };
+  }
+  if (screenTimeout === 'alwaysOn') {
+    return { kind: 'always', keepScreenOn: true, durationMs: 0 };
+  }
+  const minutes = screenTimeout === 'oneMinute' ? 1 : screenTimeout === 'fiveMinutes' ? 5 :
+    screenTimeout === 'tenMinutes' ? 10 : 0;
+  if (minutes <= 0) {
+    return { kind: 'none', keepScreenOn: false, durationMs: 0 };
+  }
+  return { kind: 'timed', keepScreenOn: true, durationMs: minutes * 60_000 };
+}
+
+export interface MangaScreenAwakeTimerHost {
+  schedule(callback: () => void, delayMs: number): number;
+  cancel(timerId: number): void;
+}
+
+const DEFAULT_SCREEN_AWAKE_TIMER_HOST: MangaScreenAwakeTimerHost = {
+  schedule: (callback: () => void, delayMs: number): number => setTimeout(callback, delayMs),
+  cancel: (timerId: number): void => { clearTimeout(timerId); },
+};
+
+export class MangaScreenAwakeController {
+  private readonly timerHost: MangaScreenAwakeTimerHost;
+  private timerId: number = -1;
+  private generation: number = 0;
+  private leaseActive: boolean = false;
+  private armedKey: string = '';
+
+  constructor(timerHost: MangaScreenAwakeTimerHost = DEFAULT_SCREEN_AWAKE_TIMER_HOST) {
+    this.timerHost = timerHost;
+  }
+
+  isKeepScreenOn(): boolean {
+    return this.leaseActive;
+  }
+
+  sync(screenTimeout: string | undefined, active: boolean, onExpire: () => void): boolean {
+    if (!active) {
+      return this.release();
+    }
+    const key = screenTimeout ?? 'system';
+    if (this.armedKey !== key) {
+      return this.rearm(screenTimeout, active, onExpire);
+    }
+    return this.leaseActive;
+  }
+
+  rearm(screenTimeout: string | undefined, active: boolean, onExpire: () => void): boolean {
+    this.clearTimer();
+    this.generation += 1;
+    if (!active) {
+      this.armedKey = '';
+      this.leaseActive = false;
+      return false;
+    }
+    this.armedKey = screenTimeout ?? 'system';
+    const resolution = resolveMangaScreenTimeout(screenTimeout, true);
+    if (resolution.kind === 'none') {
+      this.leaseActive = false;
+      return false;
+    }
+    this.leaseActive = true;
+    if (resolution.kind === 'timed') {
+      const armedGeneration = this.generation;
+      this.timerId = this.timerHost.schedule((): void => {
+        if (this.generation !== armedGeneration) return;
+        this.timerId = -1;
+        this.leaseActive = false;
+        onExpire();
+      }, resolution.durationMs);
+    }
+    return true;
+  }
+
+  release(): boolean {
+    this.clearTimer();
+    this.generation += 1;
+    this.armedKey = '';
+    this.leaseActive = false;
+    return false;
+  }
+
+  private clearTimer(): void {
+    if (this.timerId >= 0) {
+      this.timerHost.cancel(this.timerId);
+      this.timerId = -1;
+    }
+  }
+}
