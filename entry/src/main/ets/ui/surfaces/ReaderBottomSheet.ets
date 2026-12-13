@@ -336,37 +336,42 @@ export struct ReaderBottomSheet {
   }
 
   @Builder
+  private sheetBodyContent() {
+    if (this.hasHeader) {
+      Column() { this.header(); }.width('100%')
+        .onAreaChange((_old: Area, next: Area): void => {
+          const h = Number(next.height);
+          if (this.mounted && Number.isFinite(h) && h >= 0 && Math.abs(h - this.measuredHeaderHeight) > 0.1) {
+            this.measuredHeaderHeight = h;
+          }
+        });
+    }
+    if (this.scrollable) {
+      Scroll(this.contentScroller) { this.content(); }.width('100%').align(Alignment.TopStart).scrollBar(BarState.Auto)
+        .constraintSize({ maxHeight: this.scrollableMaxHeight() });
+    } else if (this.fillSurfaceHeight) {
+      Column() { this.content(); }.width('100%').layoutWeight(1)
+        .onAreaChange((_old: Area, next: Area): void => { this.reportContentBounds(next); });
+    } else if ((this.hasHeader || this.hasFooter) && this.scrollableMaxHeight() > 0) {
+      Column() { this.content(); }.width('100%').constraintSize({ maxHeight: this.scrollableMaxHeight() }).clip(true);
+    } else {
+      this.content();
+    }
+    if (this.hasFooter) {
+      Column() { this.footer(); }.width('100%')
+        .onAreaChange((_old: Area, next: Area): void => {
+          const h = Number(next.height);
+          if (this.mounted && Number.isFinite(h) && h >= 0 && Math.abs(h - this.measuredFooterHeight) > 0.1) {
+            this.measuredFooterHeight = h;
+          }
+        });
+    }
+  }
+
+  @Builder
   private nativeSheetBody() {
     Column() {
-      if (this.hasHeader) {
-        Column() { this.header(); }.width('100%')
-          .onAreaChange((_old: Area, next: Area): void => {
-            const h = Number(next.height);
-            if (this.mounted && Number.isFinite(h) && h >= 0 && Math.abs(h - this.measuredHeaderHeight) > 0.1) {
-              this.measuredHeaderHeight = h;
-            }
-          });
-      }
-      if (this.scrollable) {
-        Scroll(this.contentScroller) { this.content(); }.width('100%').align(Alignment.TopStart).scrollBar(BarState.Auto)
-          .constraintSize({ maxHeight: this.scrollableMaxHeight() });
-      } else if (this.fillSurfaceHeight) {
-        Column() { this.content(); }.width('100%').layoutWeight(1)
-          .onAreaChange((_old: Area, next: Area): void => { this.reportContentBounds(next); });
-      } else if ((this.hasHeader || this.hasFooter) && this.scrollableMaxHeight() > 0) {
-        Column() { this.content(); }.width('100%').constraintSize({ maxHeight: this.scrollableMaxHeight() }).clip(true);
-      } else {
-        this.content();
-      }
-      if (this.hasFooter) {
-        Column() { this.footer(); }.width('100%')
-          .onAreaChange((_old: Area, next: Area): void => {
-            const h = Number(next.height);
-            if (this.mounted && Number.isFinite(h) && h >= 0 && Math.abs(h - this.measuredFooterHeight) > 0.1) {
-              this.measuredFooterHeight = h;
-            }
-          });
-      }
+      this.sheetBodyContent();
     }
     .width('100%')
     .height(this.fillSurfaceHeight && this.maxSurfaceCapHeight() > 0 ? '100%' : undefined)
@@ -451,35 +456,7 @@ export struct ReaderBottomSheet {
   private frame(generation: number) {
     Column() {
       Column() {
-        if (this.hasHeader) {
-          Column() { this.header(); }.width('100%')
-            .onAreaChange((_old: Area, next: Area): void => {
-              const h = Number(next.height);
-              if (this.mounted && Number.isFinite(h) && h >= 0 && Math.abs(h - this.measuredHeaderHeight) > 0.1) {
-                this.measuredHeaderHeight = h;
-              }
-            });
-        }
-        if (this.scrollable) {
-          Scroll(this.contentScroller) { this.content(); }.width('100%').align(Alignment.TopStart).scrollBar(BarState.Auto)
-            .constraintSize({ maxHeight: this.scrollableMaxHeight() });
-        } else if (this.fillSurfaceHeight) {
-          Column() { this.content(); }.width('100%').layoutWeight(1)
-            .onAreaChange((_old: Area, next: Area): void => { this.reportContentBounds(next); });
-        } else if ((this.hasHeader || this.hasFooter) && this.scrollableMaxHeight() > 0) {
-          Column() { this.content(); }.width('100%').constraintSize({ maxHeight: this.scrollableMaxHeight() }).clip(true);
-        } else {
-          this.content();
-        }
-        if (this.hasFooter) {
-          Column() { this.footer(); }.width('100%')
-            .onAreaChange((_old: Area, next: Area): void => {
-              const h = Number(next.height);
-              if (this.mounted && Number.isFinite(h) && h >= 0 && Math.abs(h - this.measuredFooterHeight) > 0.1) {
-                this.measuredFooterHeight = h;
-              }
-            });
-        }
+        this.sheetBodyContent();
       }.width('100%')
         .height(this.fillSurfaceHeight && this.maxSurfaceCapHeight() > 0 ? this.maxSurfaceCapHeight() : undefined)
         .padding({ bottom: this.frameBottomPadding() })
