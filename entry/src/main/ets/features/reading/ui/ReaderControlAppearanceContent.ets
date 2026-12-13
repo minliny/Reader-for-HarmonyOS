@@ -221,7 +221,7 @@ export struct ReaderControlAppearanceContent {
   onFontReorderActivityChange: (active: boolean) => void = (_active: boolean): void => {};
   @State private reorderPending: boolean = false;
   @State private draggingFont: ReaderAppearanceFontSlot | undefined = undefined;
-  @State private dragTargetVisibleIndex: number = -1;
+  @State private dragTargetFont: ReaderAppearanceFontSlot | undefined = undefined;
   @State private dragOutOfBounds: boolean = false;
   @State private dragOffsetX: number = 0;
   @State private dragOffsetY: number = 0;
@@ -253,10 +253,14 @@ export struct ReaderControlAppearanceContent {
 
   private resetFontDragVisuals(): void {
     this.draggingFont = undefined;
-    this.dragTargetVisibleIndex = -1;
+    this.dragTargetFont = undefined;
     this.dragOutOfBounds = false;
     this.dragOffsetX = 0;
     this.dragOffsetY = 0;
+  }
+
+  private isDropTargetFont(font: ReaderAppearanceFontSlot): boolean {
+    return this.draggingFont !== undefined && this.dragTargetFont === font;
   }
 
   private moveFont(index: number, target: number): void {
@@ -325,7 +329,7 @@ export struct ReaderControlAppearanceContent {
     if (!this.actionable() || this.reorderPending || font === 'import') return;
     this.rowPress.cancel();
     this.draggingFont = font;
-    this.dragTargetVisibleIndex = this.visibleFontSlots().indexOf(font);
+    this.dragTargetFont = font;
     this.dragOutOfBounds = false;
     this.dragOffsetX = 0;
     this.dragOffsetY = 0;
@@ -350,7 +354,9 @@ export struct ReaderControlAppearanceContent {
       event.offsetY,
     );
     this.dragOutOfBounds = !target.inBounds;
-    this.dragTargetVisibleIndex = target.visibleTargetIndex;
+    this.dragTargetFont = target.inBounds && target.visibleTargetIndex >= 0 && target.visibleTargetIndex < visible.length
+      ? visible[target.visibleTargetIndex]
+      : undefined;
   }
 
   private cancelFontDrag(font: ReaderAppearanceFontSlot): void {
@@ -422,7 +428,7 @@ export struct ReaderControlAppearanceContent {
   }
 
   @Builder
-  private Font(font: ReaderAppearanceFontSlot, visibleIndex: number) {
+  private Font(font: ReaderAppearanceFontSlot) {
     Button(readerAppearanceFontSlotLabel(this.snapshot, font), { type: ButtonType.Normal, stateEffect: false })
       .id('reader-control-font-' + font)
       .width(this.fontGridLayout().itemWidth)
@@ -431,11 +437,11 @@ export struct ReaderControlAppearanceContent {
       .borderRadius(10)
       .border({
         width: this.draggingFont === font ? 2 :
-          (this.draggingFont !== undefined && this.dragTargetVisibleIndex === visibleIndex ? 1.5 :
+          (this.isDropTargetFont(font) ? 1.5 :
             (this.snapshot.font === font ? 1.5 : TOK_BORDER_W)),
         color: readerAppColor(
           this.draggingFont === font && this.dragOutOfBounds ? 'TOK_DANGER' :
-            this.draggingFont === font || (this.draggingFont !== undefined && this.dragTargetVisibleIndex === visibleIndex) ||
+            this.draggingFont === font || this.isDropTargetFont(font) ||
               this.snapshot.font === font ? 'TOK_READ_PRIMARY' : 'TOK_LINE',
           this.appScheme,
         ),
@@ -445,7 +451,7 @@ export struct ReaderControlAppearanceContent {
       .attributeModifier(new ReaderPressFeedback(
         readerAppColor(
           this.draggingFont === font ||
-            (this.draggingFont !== undefined && this.dragTargetVisibleIndex === visibleIndex) ||
+            this.isDropTargetFont(font) ||
             this.snapshot.font === font ? 'TOK_READ_ACTIVE_SOFT' : 'TOK_READ_ELEVATED',
           this.appScheme,
         ),
@@ -453,7 +459,7 @@ export struct ReaderControlAppearanceContent {
       ))
       .translate(this.draggingFont === font ? { x: this.dragOffsetX, y: this.dragOffsetY } : { x: 0, y: 0 })
       .scale(this.draggingFont === font ? { x: 1.04, y: 1.04 } :
-        (this.draggingFont !== undefined && this.dragTargetVisibleIndex === visibleIndex ? { x: 0.96, y: 0.96 } :
+        (this.isDropTargetFont(font) ? { x: 0.96, y: 0.96 } :
           readerPressScale(this.pressedKey === 'font:' + font, this.reduceMotion)))
       .opacity(this.draggingFont === font ? (this.dragOutOfBounds ? 0.65 : 0.96) :
         readerPressOpacity(this.pressedKey === 'font:' + font, this.reduceMotion))
@@ -488,8 +494,8 @@ export struct ReaderControlAppearanceContent {
       wrap: FlexWrap.Wrap,
       space: { main: LengthMetrics.vp(READER_APPEARANCE_FONT_GRID_GAP), cross: LengthMetrics.vp(READER_APPEARANCE_FONT_GRID_GAP) },
     }) {
-      ForEach(this.visibleFontSlots(), (font: ReaderAppearanceFontSlot, index: number): void => {
-        this.Font(font, index);
+      ForEach(this.visibleFontSlots(), (font: ReaderAppearanceFontSlot): void => {
+        this.Font(font);
       }, (font: ReaderAppearanceFontSlot): string => font)
     }.id('reader-control-font-grid').width('100%').clip(false)
       .onAreaChange((_old: Area, area: Area): void => { this.updateFontGridWidth(Number(area.width)); })

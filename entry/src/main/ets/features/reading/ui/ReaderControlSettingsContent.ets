@@ -129,8 +129,8 @@ export struct ReaderControlSettingsContent {
 
   @Builder
   private QuickContent() {
-    Column({ space: 6 }) {
-      Column({ space: 6 }) {
+    Column() {
+      Column({ space: 2 }) {
         this.Label('翻页方式')
         this.PageTurnFlex()
 
@@ -141,10 +141,7 @@ export struct ReaderControlSettingsContent {
             }
             this.Switch(option)
           }, (option: SettingsSwitch): string => option.key)
-        }
-          .width('100%').padding({ left: 10, right: 10, top: 2, bottom: 2 }).borderRadius(10)
-          .backgroundColor(readerAppColor('TOK_READ_ELEVATED', this.appThemeScheme))
-          .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appThemeScheme) })
+        }.width('100%')
 
         Flex({
           wrap: FlexWrap.Wrap,
@@ -164,10 +161,10 @@ export struct ReaderControlSettingsContent {
           })
         }.width('100%')
       }
-        .width('100%').padding({ left: 10, right: 10, top: 7, bottom: 7 }).borderRadius(14)
+        .width('100%').padding({ left: 10, right: 10, top: 5, bottom: 4 }).borderRadius(14)
         .backgroundColor(readerAppColor('TOK_READ_STRIP', this.appThemeScheme))
         .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appThemeScheme) })
-    }.width('100%').padding({ left: 8, right: 8, top: 0, bottom: 2 })
+    }.width('100%').padding({ left: 8, right: 8, top: 0, bottom: 0 })
   }
 
   @Builder

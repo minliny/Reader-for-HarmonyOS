@@ -237,6 +237,7 @@ export struct ReaderDirectoryList {
     .scrollBarColor(this.naturalRowHeight ? readerAppColor('TOK_SS_SCROLLBAR', this.appThemeScheme) : undefined)
     .edgeEffect(this.edgeEffectMode)
     .cachedCount(4)
+    .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST })
     // API 21 drag ownership is reported even before a positive scroll delta.
     // A Scroller.scrollTo callback is not evidence of user scroll intent.
     .onWillStartDragging((): void => this.onUserScrollIntent())

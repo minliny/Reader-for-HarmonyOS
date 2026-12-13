@@ -4,6 +4,7 @@ import {
   ReaderControlGeometryHost,
   ReaderControlPanelLayoutGeometry,
   resolveReaderControlMoreSheetBudget,
+  resolveReaderPanelControlMetrics,
 } from '../../entry/src/main/ets/features/reading/ui/ReaderControlLayout.ts';
 import { resolveReaderControlLayout } from '../../entry/src/main/ets/features/reading/ui/ReaderLayoutGeometry.ts';
 import {
@@ -363,4 +364,26 @@ test('ReaderControlGeometryHost.layout() scales consistently across 390x844, 427
   } finally {
     liveMetrics = createDefaultReaderWindowMetrics();
   }
+});
+
+test('settings quick-island budget at 390x844 @ 1.0x fits inside 214vp viewport while keeping >= 44vp touch targets', () => {
+  const metrics = makeMetrics(390, 844, { systemFontScale: 1.0 });
+  const layout = resolveReaderControlLayout(390, 844, false, metrics, 0, undefined, true);
+  const quickViewportHeight = layout.contentBudget?.quickContentHeightVp ?? 0;
+  assert.equal(quickViewportHeight, 214);
+
+  const controls = resolveReaderPanelControlMetrics(1.0);
+  assert.ok(controls.choiceTouchMinHeight >= 44);
+  assert.ok(controls.switchRowMinHeight >= 44);
+  assert.ok(controls.moreTouchMinHeight >= 44);
+
+  // Single-card settings quick-island height breakdown at 1.0x:
+  // outer vertical padding (0) + card vertical padding (5 + 4) + border (1) +
+  // 3 gaps (3 * 2 = 6) + label (18) + page-turn row (44) + 2 switch rows with divider (44 + 0.5 + 44) + more row (44).
+  const settingsQuickContentHeight = 9 + 1 + 6 + 18 + controls.choiceTouchMinHeight +
+    (2 * controls.switchRowMinHeight + 0.5) + controls.moreTouchMinHeight;
+  assert.ok(
+    settingsQuickContentHeight <= quickViewportHeight,
+    `settings quick-island content (${settingsQuickContentHeight}vp) must fit within ${quickViewportHeight}vp`,
+  );
 });

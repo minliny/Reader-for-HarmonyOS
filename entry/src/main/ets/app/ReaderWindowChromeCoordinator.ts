@@ -137,9 +137,9 @@ export class ReaderWindowChromeCoordinator<T> {
     token: string,
     style: T,
     context?: ReaderOverlayChromeLeaseContext,
-  ): ReaderOverlayChromeLease {
+  ): ReaderOverlayChromeLease<T> {
     if (!ReaderWindowChromeCoordinator.safeAccepts(context?.accepts)) {
-      return new ReaderOverlayChromeLease(token, 0, this.epoch, false);
+      return new ReaderOverlayChromeLease<T>(token, 0, this.epoch, false);
     }
     const leaseId = this.nextLeaseId++;
     const meta: ReaderOverlayChromeMeta = {
@@ -151,7 +151,7 @@ export class ReaderWindowChromeCoordinator<T> {
     this.stack.upsertLease(token, style, leaseId, meta);
     this.pruneStaleLeases();
     this.syncDesiredState();
-    return new ReaderOverlayChromeLease(
+    return new ReaderOverlayChromeLease<T>(
       token,
       leaseId,
       this.epoch,
@@ -159,7 +159,26 @@ export class ReaderWindowChromeCoordinator<T> {
       (releaseToken: string, expectedLeaseId: number, expectedEpoch: number): void => {
         this.releaseOverlayLeaseIfCurrent(releaseToken, expectedLeaseId, expectedEpoch);
       },
+      (updateToken: string, expectedLeaseId: number, expectedEpoch: number, nextStyle: T): void => {
+        this.updateOverlayLeaseStyleIfCurrent(updateToken, expectedLeaseId, expectedEpoch, nextStyle);
+      },
     );
+  }
+
+  updateOverlayLeaseStyleIfCurrent(
+    token: string,
+    expectedLeaseId: number,
+    expectedEpoch: number,
+    style: T,
+  ): void {
+    if (expectedEpoch !== this.epoch) return;
+    const isTop = this.stack.updateLeaseStyle(token, expectedLeaseId, style);
+    const pruned = this.stack.removeWhere(
+      (entry: ReaderOverlayChromeEntry<T>): boolean => !ReaderWindowChromeCoordinator.safeAccepts(entry.accepts),
+    );
+    if (isTop || pruned.changed || (this.stack.size() === 0 && this.desiredState.owner === 'overlay')) {
+      this.syncDesiredState();
+    }
   }
 
   releaseOverlayLeaseIfCurrent(token: string, expectedLeaseId: number, expectedEpoch: number): void {

@@ -1,6 +1,6 @@
 import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../common/HarmonyCapabilityPolicy';
 import { canUseReaderNativeHostSurface, resolveReaderModalScrimColor } from '../../common/HarmonyCapabilityPolicy';
-import { acquireAppOverlayChrome, ReaderOverlayChromeLease } from '../../common/ReaderOverlayChromePort';
+import { acquireAppOverlayChrome, ReaderOverlayChromeLease, type ReaderWindowChromeStyleSpec } from '../../common/ReaderOverlayChromePort';
 import { readerUiScrimmedStatusChrome } from './ReaderOverlayChromeHelper';
 import { READER_LAYOUT_DEBUG_BUILD, ReaderLayoutOverlayRoot, newReaderLayoutModalId, publishReaderLayoutModal }
   from '../../ui/foundation/ReaderLayoutInvariantSignals';
@@ -25,13 +25,13 @@ import { readerNativeSheetSurfacePaint } from './ReaderReadingPanelPaint';
 @Component
 export struct ReaderBottomSheet {
   @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
-  @StorageProp('readerSystemScheme') private systemScheme: string = 'day';
-  @StorageProp('readerNavigationAppearancePreferences') private appearancePreferences: ReaderNavigationPreferences =
-    defaultNavigationPreferences();
+  @StorageProp('readerSystemScheme') @Watch('onAppSchemeChanged') private systemScheme: string = 'day';
+  @StorageProp('readerNavigationAppearancePreferences') @Watch('onAppSchemeChanged')
+  private appearancePreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
   @Prop @Watch('onVisibilityChanged') visible: boolean = false;
   @Prop specId: SheetSpecId = 'bookshelf-book-action';
   @Prop surfaceWidth: number = 390;
-  @Prop scheme: string = 'day';
+  @Prop @Watch('onAppSchemeChanged') scheme: string = 'day';
   @Prop reduceMotion: boolean = false;
   @Prop nativeId: string = '';
   @Prop drainPendingClose: boolean = false;
@@ -122,12 +122,22 @@ export struct ReaderBottomSheet {
 
   private chromeClaimToken(): string { return `bottom-sheet:${this.layoutModalId}`; }
 
-  private claimChrome(): void {
+  private buildChromeStyle(): ReaderWindowChromeStyleSpec {
     const useNative = this.usesNativeSheet() ? this.nativeSheetMaterial().native : false;
     const scrimColor = resolveReaderModalScrimColor(this.appearancePreferences, this.scheme,
       readerAppColor(this.spec().hostMaskRole, this.scheme), false, useNative, true, false);
+    return readerUiScrimmedStatusChrome(this.scheme, scrimColor);
+  }
+
+  private onAppSchemeChanged(): void {
+    if (!this.mounted || !this.visible) return;
+    if (this.chromeClaimLease === undefined || !this.chromeClaimLease.isActive()) return;
+    this.chromeClaimLease.updateStyle(this.buildChromeStyle());
+  }
+
+  private claimChrome(): void {
     const nextLease = acquireAppOverlayChrome(this.chromeClaimToken(),
-      readerUiScrimmedStatusChrome(this.scheme, scrimColor), {
+      this.buildChromeStyle(), {
         owner: 'bottom-sheet',
         mountId: `${this.layoutModalId}`,
         accepts: (): boolean => this.mounted && this.visible,
