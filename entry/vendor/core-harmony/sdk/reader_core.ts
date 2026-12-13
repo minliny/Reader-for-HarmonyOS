@@ -1691,7 +1691,8 @@ function parsePreparedEntry(raw: string, params: JsonObject): JsonObject {
   if (data["sourceId"] !== params["sourceId"] || data["bookId"] !== params["bookId"] ||
       (data["kind"] !== "ready" && data["kind"] !== "unavailable")) throw new Error("invalid prepared entry identity or outcome");
   if (data["kind"] === "unavailable" && !["storageUnsupported", "storageBusy", "runtimeClosed", "catalogMissing",
-    "documentMissing", "sourceSwitchPending", "positionUnresolved", "resourceLimit", "corruptDocument"].includes(data["reason"] as string)) {
+    "documentMissing", "sourceSwitchPending", "positionUnresolved", "resourceLimit", "corruptDocument",
+    "directoryNodeNotReadable"].includes(data["reason"] as string)) {
     throw new Error("unknown prepared entry outcome");
   }
   return data;

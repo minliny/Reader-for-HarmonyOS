@@ -2,7 +2,7 @@
 // Generator: scripts/generate-protocol-bindings.mjs
 // Inputs and SHA-256 fingerprints:
 //   protocol/reader-command.schema.json  17f5aa36744c079ded5d999c84218908e4bc1a67c222f326c369dd645cac74fb
-//   protocol/reader-event.schema.json  2800c8ee05e0de03c28d7ec9cbbdfd502560d41ad425cfeb4923f4bac424a9bf
+//   protocol/reader-event.schema.json  3d32f95f2835f8fc1a45a68541284abf2a055ab7724765ec4bca3084a85af89e
 //   protocol/reader-runtime-config.schema.json  25a1d92ed101ee6710c23577a4e560f3e2af07f0edf811600d95d7ef538c5239
 //   protocol/reader-m2-bindings.schema.json  c0b186444af2c1e8facaa385f27393d66e6a573be1d1399ba86831be93b339aa
 //   protocol/reader-m2-host.schema.json  f74615cd4fa59a1d5b284f36cc958fa05c55432e9d9d773a1540c2114de4ea98
@@ -243,7 +243,7 @@ export interface M4RuntimeStorageBackupCreateData {
 
 export type M4RuntimeStorageBackupCreateDataFormat = "library47" | "library48" | "library49" | "library50";
 
-export type M4RuntimeStorageBackupCreateDataSchemaUserVersion = 47 | 48 | 49;
+export type M4RuntimeStorageBackupCreateDataSchemaUserVersion = 47 | 48 | 49 | 50;
 
 export interface M4RuntimeStorageBackupRestoreParams {
   readonly backupId: string;
@@ -262,7 +262,7 @@ export interface M4RuntimeStorageBackupRestoreData {
 
 export type M4RuntimeStorageBackupRestoreDataFormat = "library47" | "library48" | "library49" | "library50";
 
-export type M4RuntimeStorageBackupRestoreDataSchemaUserVersion = 47 | 48 | 49;
+export type M4RuntimeStorageBackupRestoreDataSchemaUserVersion = 47 | 48 | 49 | 50;
 
 /** M4 typed RPC method table (8 methods). */
 export interface ReaderM4RpcDescriptor {
