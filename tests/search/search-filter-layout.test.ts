@@ -2,10 +2,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { SearchHistoryWindow, SearchInputOpening } from '../../entry/src/main/ets/features/search/presentation/SearchResults.ts';
 import {
-  SearchFilterCounts, SearchFilterOpening, SearchResultListLayout, searchFilterAxisInline,
-  searchFilterContentWidth, searchFilterSummary, searchFiltersFitInline,
-  searchResultsContentEndOffset, searchResultsContentStartOffset,
+  SearchFilterCounts, SearchFilterOpening, SearchResultListLayout, buildSearchFilterSourceChoices,
+  buildSearchFilterTypeChoices, formatSearchFilterCount, searchFilterAxisChipsWidth, searchFilterAxisInline,
+  searchFilterBudgetSourceChoices, searchFilterBudgetTypeChoices, searchFilterContentWidth, searchFilterSummary,
+  searchFiltersFitInline, searchResultsContentEndOffset, searchResultsContentStartOffset,
 } from '../../entry/src/main/ets/features/search/presentation/SearchFilterLayout.ts';
+import { optionGroupMinRowWidth, shouldStackOptionGroup } from '../../entry/src/main/ets/ui/controls/ReaderOptionGroupGeometry.ts';
 
 const types = [{ id: '全部类型', label: '全部' }, { id: '小说', label: '小说' }, { id: '漫画', label: '漫画' }];
 const sources = [{ id: '全部', label: '全部' }, { id: '本地', label: '本地' }, { id: '在线', label: '在线' }];
@@ -148,36 +150,89 @@ test('inline filters budget for the toolbar, reset targets and streaming progres
   assert.equal(searchFiltersFitInline(334, 273, 1, types, sources, 1), true);
 });
 
-test('phone viewports keep both filter axes horizontal with parenthesis-free counts and degrade on large fonts', () => {
-  const countedTypes = [{ id: '全部类型', label: '全部 48' }, { id: '小说', label: '小说 26' }, { id: '漫画', label: '漫画 22' }];
-  const countedSources = [{ id: '全部', label: '全部 48' }, { id: '本地', label: '本地 3' }, { id: '在线', label: '在线 45' }];
+test('phone viewports keep both filter axes horizontal with structured counts and degrade on large fonts', () => {
+  const counts = new SearchFilterCounts();
+  for (let i = 0; i < 3; i++) counts.include('local', false, '全部', '全部类型');
+  for (let i = 0; i < 23; i++) counts.include('web1', false, '全部', '全部类型');
+  for (let i = 0; i < 22; i++) counts.include('web2', true, '全部', '全部类型');
+  const countedTypes = buildSearchFilterTypeChoices(counts);
+  const countedSources = buildSearchFilterSourceChoices(counts);
+  const budgetTypes = searchFilterBudgetTypeChoices();
+  const budgetSources = searchFilterBudgetSourceChoices();
   const content366 = searchFilterContentWidth(366, false, 1);
-  assert.equal(searchFilterAxisInline(content366, 1, countedTypes, countedSources), true);
-  assert.equal(searchFiltersFitInline(content366, 700, 1, countedTypes, countedSources, 1), true);
-  assert.equal(searchFilterAxisInline(content366, 1.5, countedTypes, countedSources), false);
+  assert.equal(searchFilterAxisInline(content366, 1, countedTypes, countedSources, budgetTypes, budgetSources), true);
+  assert.equal(searchFiltersFitInline(content366, 700, 1, countedTypes, countedSources, 1, budgetTypes, budgetSources), true);
+  assert.equal(searchFilterAxisInline(content366, 1.5, countedTypes, countedSources, budgetTypes, budgetSources), false);
 });
 
-test('streaming count growth does not destabilize inline vs sheet filter presentation', () => {
-  const counts = [0, 9, 10, 99, 100, 999, 1000];
-  for (const width of [330, 366]) {
-    const contentWidth = searchFilterContentWidth(width, false, 1);
-    const baselineInline = searchFiltersFitInline(contentWidth, 720, 1,
-      [{ id: '全部类型', label: '全部 0' }, { id: '小说', label: '小说 0' }, { id: '漫画', label: '漫画 0' }],
-      [{ id: '全部', label: '全部 0' }, { id: '本地', label: '本地 0' }, { id: '在线', label: '在线 0' }], 1);
-    const baselineAxis = searchFilterAxisInline(contentWidth, 1,
-      [{ id: '全部类型', label: '全部 0' }, { id: '小说', label: '小说 0' }, { id: '漫画', label: '漫画 0' }],
-      [{ id: '全部', label: '全部 0' }, { id: '本地', label: '本地 0' }, { id: '在线', label: '在线 0' }]);
-    const baselineParen = searchFiltersFitInline(contentWidth, 720, 1,
-      [{ id: '全部类型', label: '全部 (0)' }, { id: '小说', label: '小说 (0)' }, { id: '漫画', label: '漫画 (0)' }],
-      [{ id: '全部', label: '全部 (0)' }, { id: '本地', label: '本地 (0)' }, { id: '在线', label: '在线 (0)' }], 1);
-    for (const n of counts) {
-      const currentTypes = [{ id: '全部类型', label: `全部 ${n}` }, { id: '小说', label: `小说 ${n}` }, { id: '漫画', label: '漫画 0' }];
-      const currentSources = [{ id: '全部', label: `全部 ${n}` }, { id: '本地', label: '本地 0' }, { id: '在线', label: `在线 ${n}` }];
-      assert.equal(searchFiltersFitInline(contentWidth, 720, 1, currentTypes, currentSources, 1), baselineInline, `width=${width} count=${n}`);
-      assert.equal(searchFilterAxisInline(contentWidth, 1, currentTypes, currentSources), baselineAxis, `axis width=${width} count=${n}`);
-      assert.equal(searchFiltersFitInline(contentWidth, 720, 1,
-        [{ id: '全部类型', label: `全部 (${n})` }, { id: '小说', label: `小说 (${n})` }, { id: '漫画', label: '漫画 (0)' }],
-        [{ id: '全部', label: `全部 (${n})` }, { id: '本地', label: '本地 (0)' }, { id: '在线', label: `在线 (${n})` }], 1), baselineParen, `paren width=${width} count=${n}`);
+test('filter counts cap displayed labels at 99+ while keeping exact accessibility totals and online controlId', () => {
+  assert.equal(formatSearchFilterCount(0), '0');
+  assert.equal(formatSearchFilterCount(99), '99');
+  assert.equal(formatSearchFilterCount(100), '99+');
+  assert.equal(formatSearchFilterCount(-3), '0');
+  assert.equal(formatSearchFilterCount(Number.NaN), '0');
+
+  const counts = new SearchFilterCounts();
+  for (let i = 0; i < 120; i++) counts.include('web1', false, '全部', '全部类型');
+  for (let i = 0; i < 5; i++) counts.include('local', true, '全部', '全部类型');
+  const typeChoices = buildSearchFilterTypeChoices(counts);
+  const sourceChoices = buildSearchFilterSourceChoices(counts);
+  assert.deepEqual(typeChoices, [
+    { id: '全部类型', label: '全部 99+', accessibilityLabel: '全部 125' },
+    { id: '小说', label: '小说 99+', accessibilityLabel: '小说 120' },
+    { id: '漫画', label: '漫画 5' },
+  ]);
+  assert.deepEqual(sourceChoices, [
+    { id: '全部', label: '全部 99+', accessibilityLabel: '全部 125' },
+    { id: '本地', label: '本地 5' },
+    { id: '在线', label: '在线 99+', controlId: 'reader-search-filter-online', accessibilityLabel: '在线 120' },
+  ]);
+});
+
+test('streaming count growth stays invariant across viewports and never lets parent inline budget disagree with child wrapping', () => {
+  const countsList = [0, 1, 9, 10, 99, 100, 999, 1000, 9999];
+  const viewports = [320, 330, 350, 366, 390, 420];
+  const scales = [1, 1.25, 1.5, 2];
+  const budgetTypes = searchFilterBudgetTypeChoices();
+  const budgetSources = searchFilterBudgetSourceChoices();
+
+  for (const fontScale of scales) {
+    for (const viewportWidth of viewports) {
+      const contentWidth = searchFilterContentWidth(viewportWidth, false, 1);
+      const chipsWidth = searchFilterAxisChipsWidth(contentWidth, fontScale);
+      const zero = new SearchFilterCounts();
+      const zeroTypes = buildSearchFilterTypeChoices(zero);
+      const zeroSources = buildSearchFilterSourceChoices(zero);
+      const baselineInline = searchFiltersFitInline(contentWidth, 720, fontScale, zeroTypes, zeroSources, 1, budgetTypes, budgetSources);
+      const baselineAxis = searchFilterAxisInline(contentWidth, fontScale, zeroTypes, zeroSources, budgetTypes, budgetSources);
+
+      for (const n of countsList) {
+        const counts = new SearchFilterCounts();
+        counts.novels = n;
+        counts.online = n;
+        const currentTypes = buildSearchFilterTypeChoices(counts);
+        const currentSources = buildSearchFilterSourceChoices(counts);
+        const inline = searchFiltersFitInline(contentWidth, 720, fontScale, currentTypes, currentSources, 1, budgetTypes, budgetSources);
+        const axisInline = searchFilterAxisInline(contentWidth, fontScale, currentTypes, currentSources, budgetTypes, budgetSources);
+
+        assert.equal(inline, baselineInline, `fitInline width=${viewportWidth} scale=${fontScale} count=${n}`);
+        assert.equal(axisInline, baselineAxis, `axisInline width=${viewportWidth} scale=${fontScale} count=${n}`);
+
+        const typeRowWidth = optionGroupMinRowWidth(currentTypes, fontScale, true);
+        const sourceRowWidth = optionGroupMinRowWidth(currentSources, fontScale, true);
+        if (inline) {
+          assert.equal(shouldStackOptionGroup(fontScale, contentWidth, typeRowWidth), false,
+            `type wraps when card inline width=${viewportWidth} scale=${fontScale} count=${n}`);
+          assert.equal(shouldStackOptionGroup(fontScale, contentWidth, sourceRowWidth), false,
+            `source wraps when card inline width=${viewportWidth} scale=${fontScale} count=${n}`);
+        }
+        if (axisInline) {
+          assert.equal(shouldStackOptionGroup(fontScale, chipsWidth, typeRowWidth), false,
+            `type wraps when axis inline width=${viewportWidth} scale=${fontScale} count=${n}`);
+          assert.equal(shouldStackOptionGroup(fontScale, chipsWidth, sourceRowWidth), false,
+            `source wraps when axis inline width=${viewportWidth} scale=${fontScale} count=${n}`);
+        }
+      }
     }
   }
 });
