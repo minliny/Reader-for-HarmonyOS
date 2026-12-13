@@ -11,10 +11,31 @@ const COMPACT_TOP_GAP = 52;
 const ACTION_CLEARANCE = 60;
 
 export const DETAIL_PAPER_TOP_RADIUS = 28;
+export const DETAIL_WIDE_CONTENT_MAX_WIDTH = 880;
+export const DETAIL_PAPER_CAP_GAP = 16;
 
-interface DetailCoverSize {
+export interface DetailCoverSize {
   width: number;
   height: number;
+}
+
+export function resolveDetailViewportSize(
+  measuredWidth: number,
+  measuredHeight: number,
+  fallbackWidth: number,
+  fallbackHeight: number,
+): DetailCoverSize {
+  const width = Number.isFinite(measuredWidth) && measuredWidth > 0
+    ? measuredWidth
+    : finitePositive(fallbackWidth, 366);
+  const height = Number.isFinite(measuredHeight) && measuredHeight > 0
+    ? measuredHeight
+    : finitePositive(fallbackHeight, 809);
+  return { width, height };
+}
+
+export function resolveDetailPaperMinHeight(viewportHeight: number): number {
+  return finitePositive(viewportHeight, 809);
 }
 
 export interface DetailCoverHeroGeometry {

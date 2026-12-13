@@ -11,8 +11,12 @@ import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDif
 import { ReaderDelayedRowPress, readerAnimatePress, readerPressAnimation, readerPressOpacity, readerPressScale } from '../../../ui/foundation/ReaderPressMotion';
 import { readerMotionAnimateParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
-import { SEARCH_FILTER_CARD_GAP, SEARCH_FILTER_CARD_PADDING, SearchFilterCounts, SearchFilterOpening, SearchResultListLayout,
-  searchFilterContentWidth, searchFilterInset, searchFiltersFitInline, searchFilterSummary } from '../presentation/SearchFilterLayout';
+import {
+  SEARCH_FILTER_CARD_GAP, SEARCH_FILTER_CARD_PADDING, SEARCH_RESULTS_LIST_GAP, SEARCH_RESULTS_TAIL_IDLE,
+  SEARCH_RESULT_CARD_PADDING, SEARCH_TOOLS_GAP, SearchFilterCounts, SearchFilterOpening, SearchResultListLayout,
+  searchFilterContentWidth, searchFilterInset, searchFiltersFitInline, searchFilterSummary,
+  searchResultsContentEndOffset, searchResultsContentStartOffset,
+} from '../presentation/SearchFilterLayout';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
 import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
@@ -164,7 +168,7 @@ struct LibrarySearchResultCard {
           }
         }.width('100%').alignItems(VerticalAlign.Center).margin({ top: 2 });
       }.layoutWeight(1).alignItems(HorizontalAlign.Start);
-    }.width('100%').padding(12).borderRadius(14)
+    }.width('100%').padding(SEARCH_RESULT_CARD_PADDING).borderRadius(14)
       .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
       .scale(readerPressScale(this.pressed, this.reduceMotion))
       .opacity(readerPressOpacity(this.pressed, this.reduceMotion))
@@ -193,7 +197,7 @@ struct LibrarySearchResultCard {
 
 @Component
 export struct LibrarySearchResults {
-  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
+  @StorageProp('readerSystemFontScale') @Watch('filterLayoutChanged') private systemFontScale: number = 1;
   @StorageProp('readerAppScheme') private scheme: string = 'day';
   @StorageProp('readerAppForeground') private appForeground: boolean = true;
   @ObjectLink presentation: LibrarySearchPresentation;
@@ -202,9 +206,8 @@ export struct LibrarySearchResults {
   @Prop @Watch('filterLayoutChanged') headerBottom: number = 56;
   @Prop reduceMotion: boolean = false;
   @Prop @Watch('layoutChanged') expandedLayout: boolean = false;
-  @StorageProp('readerSystemFontScale') @Watch('filterLayoutChanged') private fontScale: number = 1;
   @State @Watch('filterLayoutChanged') private viewport: SearchViewport = { width: 0, height: 0 };
-  @State @Watch('filterLayoutChanged') private counts: SearchFilterCounts = new SearchFilterCounts();
+  @State private counts: SearchFilterCounts = new SearchFilterCounts();
   @State private view: SearchSnapshot = { kind: 'idle', keyword: '', results: [], running: false,
     retrying: false, stopped: false, scanned: 0, total: 0, failedSourceCount: 0, skippedSourceCount: 0,
     hasMore: false, localFailed: false };
@@ -280,7 +283,7 @@ export struct LibrarySearchResults {
 
   private inlineFilters(): boolean {
     const width = searchFilterContentWidth(this.viewport.width, this.expandedLayout, TOK_BORDER_W);
-    return searchFiltersFitInline(width, this.viewport.height - this.headerBottom, this.fontScale,
+    return searchFiltersFitInline(width, this.viewport.height - this.headerBottom, this.systemFontScale,
       this.typeChoices(), this.sourceChoices(), TOK_BORDER_W);
   }
 
@@ -676,7 +679,7 @@ export struct LibrarySearchResults {
 
   @Builder
   private tools() {
-    Column({ space: 8 }) {
+    Column({ space: SEARCH_TOOLS_GAP }) {
       Row({ space: 8 }) {
         Button({ type: ButtonType.Normal, stateEffect: false }) {
           Row({ space: 4 }) {
@@ -841,7 +844,7 @@ export struct LibrarySearchResults {
   @Builder
   private content() {
     if (this.count > 0 || this.view.running) {
-      List({ scroller: this.scroller, space: 10 }) {
+      List({ scroller: this.scroller, space: SEARCH_RESULTS_LIST_GAP }) {
         ListItem() { this.tools(); }
         if (this.count > 0) {
           LazyForEach(this.data, (line: ResultLine): void => {
@@ -873,15 +876,15 @@ export struct LibrarySearchResults {
           }
         } else {
           ListItem() {
-            ReaderPageState({ title: '正在并发检索书源…', message: '已响应结果会实时呈现在此处，也可随时点击右上角「停止」' })
+            ReaderPageState({ padded: false, title: '正在并发检索书源…', message: '已响应结果会实时呈现在此处，也可随时点击右上角「停止」' })
               .padding(16).backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
               .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) }).borderRadius(14);
           }
         }
       }
       .width('100%').height('100%')
-      .contentStartOffset(this.headerBottom + 6)
-      .contentEndOffset(this.view.running ? 92 : 20)
+      .contentStartOffset(searchResultsContentStartOffset(this.headerBottom))
+      .contentEndOffset(searchResultsContentEndOffset(this.view.running && this.count > 0))
       .padding({ left: searchFilterInset(this.expandedLayout), right: searchFilterInset(this.expandedLayout) })
       .scrollBar(BarState.Off)
       .maintainVisibleContentPosition(true)
@@ -895,10 +898,11 @@ export struct LibrarySearchResults {
       .id(`reader-search-result-list:${this.presentation.host.viewState.revision}`);
     } else {
       Scroll() {
-        Column({ space: 10 }) {
+        Column({ space: SEARCH_RESULTS_LIST_GAP }) {
           this.tools();
           Column() {
             ReaderPageState({
+              padded: false,
               title: this.emptyTitle(),
               message: this.view.kind === 'empty' && !this.filtered() && !this.view.stopped ?
                 `已搜索 ${this.view.scanned} 个书源，未找到「${this.view.keyword}」的相关结果` : '',
@@ -910,7 +914,7 @@ export struct LibrarySearchResults {
           .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
           .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
           .borderRadius(14);
-        }.width('100%').padding({ top: this.headerBottom + 6, bottom: 20 });
+        }.width('100%').padding({ top: searchResultsContentStartOffset(this.headerBottom), bottom: SEARCH_RESULTS_TAIL_IDLE });
       }.width('100%').layoutWeight(1).align(Alignment.Top)
         .onScrollStart((): void => this.rowPress.cancel())
         .padding({ left: searchFilterInset(this.expandedLayout), right: searchFilterInset(this.expandedLayout) });
@@ -932,7 +936,7 @@ export struct LibrarySearchResults {
       .width('100%').height('100%')
       .backgroundColor(readerAppColor('TOK_PAPER', this.scheme));
 
-      if (this.presented && this.view.running) {
+      if (this.presented && this.view.running && this.count > 0) {
         Column() {
           LoadingProgress()
             .width(28).height(28)

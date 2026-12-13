@@ -14,9 +14,17 @@ export interface SegmentThumbMetrics {
 export const OPTION_STACK_FONT_SCALE: number = 1.75;
 export const OPTION_ITEM_MIN_WIDTH_1X: number = 58;
 export const OPTION_ITEM_MAX_WIDTH_1X: number = 82;
+export const OPTION_CHIP_BASE_HEIGHT: number = 32;
+export const OPTION_CHIP_STACKED_BASE_HEIGHT: number = 36;
+export const OPTION_CHIP_LINE_HEIGHT: number = 18;
 
 function normalizeScale(fontScale: number): number {
   return Number.isFinite(fontScale) && fontScale > 0 ? Math.max(1, fontScale) : 1;
+}
+
+export function optionChipHeight(fontScale: number, stacked: boolean = false): number {
+  const base = stacked ? OPTION_CHIP_STACKED_BASE_HEIGHT : OPTION_CHIP_BASE_HEIGHT;
+  return Math.ceil(base + OPTION_CHIP_LINE_HEIGHT * Math.max(0, normalizeScale(fontScale) - 1));
 }
 
 function normalizeUnits(maxUnits: number): number {

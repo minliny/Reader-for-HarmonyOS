@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { SearchHistoryWindow, SearchInputOpening } from '../../entry/src/main/ets/features/search/presentation/SearchResults.ts';
-import { SearchFilterCounts, SearchFilterOpening, SearchResultListLayout, searchFilterContentWidth, searchFilterSummary, searchFiltersFitInline } from '../../entry/src/main/ets/features/search/presentation/SearchFilterLayout.ts';
+import {
+  SearchFilterCounts, SearchFilterOpening, SearchResultListLayout, searchFilterContentWidth,
+  searchFilterSummary, searchFiltersFitInline, searchResultsContentEndOffset, searchResultsContentStartOffset,
+} from '../../entry/src/main/ets/features/search/presentation/SearchFilterLayout.ts';
 
 const types = [{ id: '全部类型', label: '全部' }, { id: '小说', label: '小说' }, { id: '漫画', label: '漫画' }];
 const sources = [{ id: '全部', label: '全部' }, { id: '本地', label: '本地' }, { id: '在线', label: '在线' }];
@@ -141,4 +144,33 @@ test('column changes keep the anchored book in view across regrouping and live i
 
 test('inline filters budget for the toolbar, reset targets and streaming progress', () => {
   assert.equal(searchFiltersFitInline(334, 390, 1, types, sources, 1), false);
+});
+
+test('streaming count growth does not destabilize inline vs sheet filter presentation', () => {
+  const counts = [0, 9, 10, 99, 100, 999, 1000];
+  for (const width of [330, 366]) {
+    const contentWidth = searchFilterContentWidth(width, false, 1);
+    const baseline = searchFiltersFitInline(contentWidth, 720, 1,
+      [{ id: '全部类型', label: '全部 (0)' }, { id: '小说', label: '小说 (0)' }, { id: '漫画', label: '漫画 (0)' }],
+      [{ id: '全部', label: '全部 (0)' }, { id: '本地', label: '本地 (0)' }, { id: '在线', label: '在线 (0)' }], 1);
+    for (const n of counts) {
+      const current = searchFiltersFitInline(contentWidth, 720, 1,
+        [{ id: '全部类型', label: `全部 (${n})` }, { id: '小说', label: `小说 (${n})` }, { id: '漫画', label: `漫画 (0)` }],
+        [{ id: '全部', label: `全部 (${n})` }, { id: '本地', label: '本地 (0)' }, { id: '在线', label: `在线 (${n})` }], 1);
+      assert.equal(current, baseline, `width=${width} count=${n}`);
+    }
+  }
+});
+
+test('1.5x font scale uses real control growth instead of scaling fixed card padding', () => {
+  assert.equal(searchFiltersFitInline(334, 480, 1.5, types, sources, 1), true);
+  assert.equal(searchFiltersFitInline(334, 410, 1.5, types, sources, 1), false);
+});
+
+test('search result list offsets share a single calculation for start clearance and streaming tail', () => {
+  assert.equal(searchResultsContentStartOffset(56), 62);
+  assert.equal(searchResultsContentStartOffset(NaN), 6);
+  assert.equal(searchResultsContentStartOffset(-10), 6);
+  assert.equal(searchResultsContentEndOffset(false), 20);
+  assert.equal(searchResultsContentEndOffset(true), 92);
 });

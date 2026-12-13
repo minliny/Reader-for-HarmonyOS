@@ -478,9 +478,9 @@ export class ReaderNativeLayoutAudit {
   private density(viewport?: LayoutInvariantRect): LayoutInvariantDensityAudit[] {
     const result: LayoutInvariantDensityAudit[] = [];
     const bar = this.byId.get('reader-bookshelf-search-bar');
-    const lane = this.byId.get('reader-bookshelf-search-lane-row') ?? this.byId.get('reader-bookshelf-search-lane-stacked');
+    const lane = this.byId.get('reader-bookshelf-search-field');
     if (bar !== undefined) {
-      const barContent = lane?.bounds ?? union(this.nodes.filter((item: LayoutInvariantNativeNode): boolean =>
+      const barContent = union(this.nodes.filter((item: LayoutInvariantNativeNode): boolean =>
         item.parentKey === bar.key && item.opacity >= .1 && item.type !== 'Blank'));
       if (barContent !== undefined) {
         result.push({ specId: 'library-search-bar', id: bar.id, bounds: bar.bounds, contentBounds: barContent });

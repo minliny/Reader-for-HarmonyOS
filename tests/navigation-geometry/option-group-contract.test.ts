@@ -4,6 +4,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import {
   estimateOptionLabelUnits,
+  optionChipHeight,
   optionGroupMinRowWidth,
   optionItemMaxWidth,
   optionItemMinWidth,
@@ -23,6 +24,11 @@ test('ReaderOptionGroupGeometry preserves golden bounds, stacking and sliding th
   assert.equal(optionItemMaxWidth(2, 1.0), 82);
   assert.ok(optionItemMinWidth(2, 1.5) > 58);
   assert.ok(optionItemMaxWidth(3, 1.0) > 82);
+  assert.equal(optionChipHeight(1.0, false), 32);
+  assert.equal(optionChipHeight(1.0, true), 36);
+  assert.equal(optionChipHeight(1.5, false), 41);
+  assert.equal(optionChipHeight(2.0, false), 50);
+  assert.equal(optionChipHeight(2.0, true), 54);
 
   assert.equal(shouldStackOptionGroup(1.0, 320, 186), false);
   assert.equal(shouldStackOptionGroup(1.74, 320, 186), false);

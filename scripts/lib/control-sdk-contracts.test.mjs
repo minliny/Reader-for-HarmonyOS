@@ -395,8 +395,9 @@ test('search submit observes the outer hit area while its noninteractive inner r
   const [{ component, attributes: button }] = componentAttributes(method(tree, 'build'), 'Button');
   assert.equal(button.get('id')?.text, 'reader-bookshelf-search-submit');
   assert.equal(nodeProperties(component.arguments[0]).stateEffect, 'false');
-  assert.equal(button.get('height')?.getText(), '44');
+  assert.equal(button.get('height')?.getText(), 'readerSearchControlHeight(this.fontScale())');
   const [{ attributes: paint }] = componentAttributes(component.body, 'Row');
+  assert.equal(paint.get('height')?.getText(), 'readerSearchControlVisualHeight(this.fontScale())');
   assert.equal(paint.get('hitTestBehavior')?.getText(), 'HitTestMode.None');
   const feedback = controlledFeedback(paint);
   assert.equal(feedback[5].getText(), pressMotion(paint, button));

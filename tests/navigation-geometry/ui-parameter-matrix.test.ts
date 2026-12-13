@@ -827,3 +827,16 @@ test('Settings Home restores its offset only when returning to the same title la
   }
   assert.equal(readerHomeScrollRestore(undefined, true), 0);
 });
+
+test('wide detail standard page honors explicit 880vp contentMaxWidth and shrinks inside safe insets', () => {
+  const tablet = new ReaderPageGeometryInput(windowMetrics(1200, 800, 32, 20));
+  tablet.contentMaxWidth = 880;
+  tablet.contentHorizontalPadding = 16;
+  assert.equal(resolveReaderPageGeometry(tablet).content.frame.width, 880);
+
+  const narrowSplit = new ReaderPageGeometryInput(windowMetrics(1200, 800, 32, 20));
+  narrowSplit.viewportWidth = 700;
+  narrowSplit.contentMaxWidth = 880;
+  narrowSplit.contentHorizontalPadding = 16;
+  assert.equal(resolveReaderPageGeometry(narrowSplit).content.frame.width, 700 - 32);
+});

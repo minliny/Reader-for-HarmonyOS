@@ -1,8 +1,40 @@
-import { optionGroupMinRowWidth, shouldStackOptionGroup, type ReaderOptionChoice } from '../../../ui/controls/ReaderOptionGroupGeometry';
+import { optionChipHeight, optionGroupMinRowWidth, shouldStackOptionGroup, type ReaderOptionChoice } from '../../../ui/controls/ReaderOptionGroupGeometry';
+import { normalizeSearchFontScale } from '../../../ui/foundation/ReaderSearchControlGeometry';
 import type { SearchContentType } from './SearchResults';
 
 export const SEARCH_FILTER_CARD_PADDING = 12;
 export const SEARCH_FILTER_CARD_GAP = 12;
+export const SEARCH_RESULTS_START_GAP = 6;
+export const SEARCH_RESULTS_LIST_GAP = 10;
+export const SEARCH_RESULTS_TAIL_IDLE = 20;
+export const SEARCH_RESULTS_TAIL_STREAMING = 92;
+export const SEARCH_TOOLS_ROW_MIN_HEIGHT = 44;
+export const SEARCH_TOOLS_GAP = 8;
+export const SEARCH_PROGRESS_BAR_HEIGHT = 2.5;
+export const SEARCH_FILTER_HEADER_MIN_HEIGHT = 44;
+export const SEARCH_FILTER_LABEL_LINE_HEIGHT = 18;
+export const SEARCH_FILTER_LABEL_GAP = 6;
+export const SEARCH_RESULT_CARD_PADDING = 12;
+export const SEARCH_RESULT_COVER_HEIGHT = 84;
+
+export function searchResultsContentStartOffset(headerBottom: number): number {
+  return Math.max(0, Number.isFinite(headerBottom) ? headerBottom : 0) + SEARCH_RESULTS_START_GAP;
+}
+
+export function searchResultsContentEndOffset(floatingIndicatorVisible: boolean): number {
+  return floatingIndicatorVisible ? SEARCH_RESULTS_TAIL_STREAMING : SEARCH_RESULTS_TAIL_IDLE;
+}
+
+function normalizeStreamingCountChoice(choice: ReaderOptionChoice): ReaderOptionChoice {
+  const normalizedLabel = choice.label.replace(/\s*\(\d+\)$/, ' (99)');
+  if (normalizedLabel === choice.label) return choice;
+  return {
+    id: choice.id,
+    label: normalizedLabel,
+    controlId: choice.controlId,
+    accessibilityLabel: choice.accessibilityLabel,
+  };
+}
 
 export function searchFilterInset(expanded: boolean): number { return expanded ? 24 : 16; }
 
@@ -20,15 +52,25 @@ export function searchFilterSummary(source: string, media: SearchContentType): s
 export function searchFiltersFitInline(contentWidth: number, contentHeight: number, fontScale: number,
   typeChoices: readonly ReaderOptionChoice[], sourceChoices: readonly ReaderOptionChoice[], border: number): boolean {
   if (!(contentWidth > 0 && contentHeight > 0)) return false;
-  const minWidth = Math.max(optionGroupMinRowWidth(typeChoices, fontScale, true),
-    optionGroupMinRowWidth(sourceChoices, fontScale, true));
+  const stableTypes = typeChoices.map((choice: ReaderOptionChoice): ReaderOptionChoice => normalizeStreamingCountChoice(choice));
+  const stableSources = sourceChoices.map((choice: ReaderOptionChoice): ReaderOptionChoice => normalizeStreamingCountChoice(choice));
+  const minWidth = Math.max(optionGroupMinRowWidth(stableTypes, fontScale, true),
+    optionGroupMinRowWidth(stableSources, fontScale, true));
   if (shouldStackOptionGroup(fontScale, contentWidth, minWidth)) return false;
-  const scale = Number.isFinite(fontScale) ? Math.max(1, fontScale) : 1;
-  const status = 6 + 44 + 8 + 2.5;
-  const card = 8 + 2 * (SEARCH_FILTER_CARD_PADDING + border) + 44 +
-    2 * SEARCH_FILTER_CARD_GAP + 2 * (18 + 6 + 32);
-  const result = 10 + 2 * 12 + 84 + 2 * border;
-  return contentHeight >= status + card * scale + result;
+  const scale = normalizeSearchFontScale(fontScale);
+  const status = SEARCH_RESULTS_START_GAP + SEARCH_TOOLS_ROW_MIN_HEIGHT + SEARCH_TOOLS_GAP + SEARCH_PROGRESS_BAR_HEIGHT;
+  const headerHeight = Math.max(SEARCH_FILTER_HEADER_MIN_HEIGHT,
+    Math.ceil(SEARCH_FILTER_LABEL_LINE_HEIGHT * scale + 14));
+  const chipHeight = optionChipHeight(scale, false);
+  const groupHeight = Math.ceil(SEARCH_FILTER_LABEL_LINE_HEIGHT * scale) + SEARCH_FILTER_LABEL_GAP + chipHeight;
+  const card =
+    SEARCH_TOOLS_GAP +
+    2 * (SEARCH_FILTER_CARD_PADDING + border) +
+    headerHeight +
+    2 * SEARCH_FILTER_CARD_GAP +
+    2 * groupHeight;
+  const result = SEARCH_RESULTS_LIST_GAP + 2 * SEARCH_RESULT_CARD_PADDING + SEARCH_RESULT_COVER_HEIGHT + 2 * border;
+  return contentHeight >= status + card + result;
 }
 
 /** A host swap retires the old callbacks even when the same filters stay selected. */
