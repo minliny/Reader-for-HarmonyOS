@@ -285,7 +285,9 @@ export struct DetailDirectorySummary {
       Text(this.summary.latestOrderText)
         .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily).fontSize(11).lineHeight('14fp')
         .fontColor(readerAppColor('TOK_MUTED', this.scheme));
-    }.width('100%').padding({ top: 12, right: 14, bottom: 6, left: 14 });
+    }.width('100%').padding({ top: 9, right: 14, bottom: 9, left: 14 })
+      .backgroundColor(readerAppColor('TOK_SS_COLUMN_HEADER_BG', this.scheme));
+    this.fullWidthSeparator();
     Column() {
       ForEach(this.summary.latest, (target: DetailDirectorySummaryTarget, index: number): void => {
         Column() {

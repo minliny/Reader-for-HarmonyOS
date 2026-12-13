@@ -415,7 +415,7 @@ export const TYPE_BOOK_DETAIL_EMPTY = new ReaderInheritedTextStyle(
 export const TYPE_BOOK_DIRECTORY_ENTRY = new ReaderTextStyle(
   READER_FONT_NOTO_SANS_SC_UI_REGULAR, 400, 14, undefined, undefined, 'system', 'figmaNode');
 export const TYPE_BOOK_DETAIL_ACTION = new ReaderTextStyle(
-  READER_FONT_NOTO_SANS_SC_UI_BOLD, 700, 13, 14.3, undefined, 'system', 'appBaseline');
+  READER_FONT_NOTO_SANS_SC_UI_BOLD, 700, 15, 20, undefined, 'system', 'appBaseline');
 export const TYPE_FILE_IMPORT_TITLE = new ReaderTextStyle(
   READER_FONT_NOTO_SANS_SC_UI_BOLD, 700, 18, 24.75, undefined, 'system', 'appBaseline');
 export const TYPE_FILE_IMPORT_LABEL = new ReaderTextStyle(
