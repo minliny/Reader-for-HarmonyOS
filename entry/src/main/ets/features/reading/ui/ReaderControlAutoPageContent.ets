@@ -1,5 +1,5 @@
 import { LengthMetrics } from '@kit.ArkUI';
-import { readerActionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
+import { readerActionTouchRegion, readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { readerMotionAnimateParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { readerPressOpacity, readerPressScale, readerAnimatePress, ReaderDelayedRowPress }
@@ -322,6 +322,7 @@ export struct ReaderControlAutoPageContent {
         ReaderSymbolStepButton({
           symbol: readerUiSymbol('minus'), scheme: this.appScheme,
           accessibilityLabel: minutes ? '减少一分钟' : '减少一秒',
+          disabledReason: this.status !== 'stopped' ? '停止后可调整' : (minutes ? '已为 0 分钟' : '已为 0 秒'),
           actionEnabled: this.timerDomainReady(minutes, -1),
           onAction: (): void => this.editTimer(minutes, -1),
         });
@@ -332,6 +333,7 @@ export struct ReaderControlAutoPageContent {
         ReaderSymbolStepButton({
           symbol: readerUiSymbol('plus'), scheme: this.appScheme,
           accessibilityLabel: minutes ? '增加一分钟' : '增加一秒',
+          disabledReason: this.status !== 'stopped' ? '停止后可调整' : '已达最大值',
           actionEnabled: this.timerDomainReady(minutes, 1),
           onAction: (): void => this.editTimer(minutes, 1),
         });
@@ -353,7 +355,7 @@ export struct ReaderControlAutoPageContent {
             .scale(readerPressScale(this.pressedKey === 'back', this.reducedMotion))
             .opacity(readerPressOpacity(this.pressedKey === 'back', this.reducedMotion))
             .onTouch((event: TouchEvent): void => { this.rowPress.observe(event, 'back', this.actionable()); })
-            .responseRegion(readerActionTouchRegion('100%', this.fontScale >= 1.6 ? 44 : 34))
+            .responseRegion(readerUnionTouchRegion('100%', this.fontScale >= 1.6 ? 44 : 34))
             .hitTestBehavior(this.actionable() ? HitTestMode.Default : HitTestMode.None)
             .onClick((): void => {
               if (this.actionable()) {
@@ -385,6 +387,8 @@ export struct ReaderControlAutoPageContent {
             step: 1,
           })
             .width('100%')
+            .height(34)
+            .responseRegion(readerActionTouchRegion('100%', 34))
             .id('reader-control-auto-page-more-speed-slider')
             .accessibilityText('自动翻页间隔')
             .trackColor(readerAppColor('TOK_READ_SLIDER_TRACK', this.appScheme))
@@ -392,9 +396,10 @@ export struct ReaderControlAutoPageContent {
             .hitTestBehavior(this.actionable() ? HitTestMode.Default : HitTestMode.None)
             .onChange((value: number, mode: SliderChangeMode): void => this.editSpeed(value, mode));
         }
-          .width('100%').padding(12).borderRadius(14)
-          .backgroundColor(readerAppColor('TOK_READ_STRIP', this.appScheme))
-          .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appScheme) });
+          .width('100%').padding(12)
+          .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appScheme) })
+          .borderRadius(14)
+          .backgroundColor(readerAppColor('TOK_READ_STRIP', this.appScheme));
 
         Column({ space: 6 }) {
           Text(this.status === 'stopped' ? '定时停止' : '定时停止（停止后可调整）')
@@ -405,9 +410,10 @@ export struct ReaderControlAutoPageContent {
           this.Timer(true);
           this.Timer(false);
         }
-          .width('100%').padding(12).borderRadius(14)
-          .backgroundColor(readerAppColor('TOK_READ_STRIP', this.appScheme))
-          .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appScheme) });
+          .width('100%').padding(12)
+          .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appScheme) })
+          .borderRadius(14)
+          .backgroundColor(readerAppColor('TOK_READ_STRIP', this.appScheme));
 
         Flex({
           wrap: FlexWrap.Wrap,
@@ -430,12 +436,13 @@ export struct ReaderControlAutoPageContent {
                   this.onFollowHighlightChange(enabled);
                 }
               },
-            });
+            }).accessibilityDescription(this.status === 'stopped' ? '' : '停止后可调整');
           }.width(44).height(44).flexShrink(0);
         }
-          .width('100%').padding(12).borderRadius(14)
-          .backgroundColor(readerAppColor('TOK_READ_STRIP', this.appScheme))
-          .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appScheme) });
+          .width('100%').padding(12)
+          .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appScheme) })
+          .borderRadius(14)
+          .backgroundColor(readerAppColor('TOK_READ_STRIP', this.appScheme));
       }.width('100%').padding(10);
     }
       .id(this.moreSheetMode ? 'reader-control-module-autoPage-details' : 'reader-control-module-autoPage')

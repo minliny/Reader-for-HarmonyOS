@@ -79,6 +79,10 @@ export struct ReaderControlSettingsContent {
 
   private actionable(): boolean { return this.interactionEnabled && (this.inputCurrent?.() ?? true); }
 
+  private scopedId(baseId: string): string {
+    return this.moreSheetMode ? `${baseId}-more` : baseId;
+  }
+
   @Builder
   private Label(label: string) {
     Text(label)
@@ -91,18 +95,22 @@ export struct ReaderControlSettingsContent {
   private Switch(option: SettingsSwitch) {
     Row({ space: 8 }) {
       Text(option.label).fontSize(13.5).lineHeight('18fp')
-        .fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme)).layoutWeight(1)
+        .fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme))
+        .opacity(option.key === 'justifyText' || isReaderSettingsToggleAvailable(option.key) ? 1 : 0.45)
+        .layoutWeight(1)
       ReaderToggle({
         value: option.key === 'justifyText' ? this.justifyText : this.snapshot[option.key],
         accessibilityLabel: option.label,
-        inputIdentity: `reader-control-settings:${option.key}`,
+        inputIdentity: this.scopedId(`reader-control-settings:${option.key}`),
         actionEnabled: this.actionable() && (option.key === 'justifyText' || isReaderSettingsToggleAvailable(option.key)),
         onToggle: (value: boolean): void => {
           if (!this.actionable()) return;
           if (option.key === 'justifyText') this.onJustifyTextChange(value);
           else if (isReaderSettingsToggleAvailable(option.key)) this.onToggleChange(option.key, value);
         },
-      })
+      }).accessibilityDescription(
+        option.key === 'justifyText' || isReaderSettingsToggleAvailable(option.key) ? '' : '当前不可用',
+      )
     }.width('100%')
       .padding({ top: 4, bottom: 4 })
       .constraintSize({ minHeight: resolveReaderPanelControlMetrics(this.systemFontScale).switchRowMinHeight })
@@ -113,13 +121,13 @@ export struct ReaderControlSettingsContent {
     Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(8) } }) {
       ForEach(TRANSITIONS, (style: ReaderPageTurnStyle): void => {
         ReaderPanelChoiceButton({
-          wrapped: true,
           scheme: this.appThemeScheme,
           label: readerControlPageTurnOptionLabel(style),
           selected: readerPageTurnStyle(this.snapshot) === style,
           available: isReaderPageTurnStyleAvailable(style) && (style !== 'simulation' || this.pageTurnSimulationAvailable),
+          disabledReason: '当前不可用',
           actionEnabled: this.actionable(),
-          buttonId: 'reader-control-settings-pageTurn-' + style,
+          buttonId: this.scopedId('reader-control-settings-pageTurn-' + style),
           inputCurrent: (): boolean => this.actionable(),
           onChoose: (): void => this.onPageTurnStyleChange(style),
         })
@@ -161,9 +169,10 @@ export struct ReaderControlSettingsContent {
           })
         }.width('100%')
       }
-        .width('100%').padding({ left: 10, right: 10, top: 5, bottom: 4 }).borderRadius(14)
-        .backgroundColor(readerAppColor('TOK_READ_STRIP', this.appThemeScheme))
+        .width('100%').padding({ left: 10, right: 10, top: 5, bottom: 4 })
         .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appThemeScheme) })
+        .borderRadius(14)
+        .backgroundColor(readerAppColor('TOK_READ_STRIP', this.appThemeScheme))
     }.width('100%').padding({ left: 8, right: 8, top: 0, bottom: 0 })
   }
 
@@ -174,21 +183,22 @@ export struct ReaderControlSettingsContent {
         this.Label('翻页方式')
         this.PageTurnFlex()
       }
-        .width('100%').padding(12).borderRadius(14)
-        .backgroundColor(readerAppColor('TOK_READ_STRIP', this.appThemeScheme))
+        .width('100%').padding(12)
         .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appThemeScheme) })
+        .borderRadius(14)
+        .backgroundColor(readerAppColor('TOK_READ_STRIP', this.appThemeScheme))
 
       Column({ space: 8 }) {
         this.Label('屏幕方向')
         Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(8) } }) {
           ForEach(DIRECTIONS, (direction: ReaderScreenDirection): void => {
             ReaderPanelChoiceButton({
-              wrapped: true,
               scheme: this.appThemeScheme,
               label: directionLabel(direction),
               buttonId: 'reader-control-settings-direction-' + direction,
               selected: this.snapshot.screenDirection === direction,
               available: isReaderScreenDirectionAvailable(direction),
+              disabledReason: '当前不可用',
               actionEnabled: this.actionable(),
               inputCurrent: (): boolean => this.actionable(),
               onChoose: (): void => this.onScreenDirectionChange(direction),
@@ -199,12 +209,12 @@ export struct ReaderControlSettingsContent {
         Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(8) } }) {
           ForEach(TIMEOUTS, (timeout: ReaderScreenTimeout): void => {
             ReaderPanelChoiceButton({
-              wrapped: true,
               scheme: this.appThemeScheme,
               label: timeoutLabel(timeout),
               buttonId: 'reader-control-settings-timeout-' + timeout,
               selected: this.snapshot.screenTimeout === timeout,
               available: isReaderScreenTimeoutAvailable(timeout),
+              disabledReason: '当前不可用',
               actionEnabled: this.actionable(),
               inputCurrent: (): boolean => this.actionable(),
               onChoose: (): void => this.onScreenTimeoutChange(timeout),
@@ -215,7 +225,6 @@ export struct ReaderControlSettingsContent {
           this.Label('宽屏布局')
           Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(8) } }) {
             ReaderPanelChoiceButton({
-              wrapped: true,
               scheme: this.appThemeScheme, label: '双页', selected: this.widePageLayout === 'spread',
               buttonId: 'reader-control-settings-wide-spread',
               available: true, actionEnabled: this.actionable(),
@@ -223,7 +232,6 @@ export struct ReaderControlSettingsContent {
               onChoose: (): void => this.onWidePageLayoutChange('spread'),
             })
             ReaderPanelChoiceButton({
-              wrapped: true,
               scheme: this.appThemeScheme, label: '单页', selected: this.widePageLayout === 'single',
               buttonId: 'reader-control-settings-wide-single',
               available: true, actionEnabled: this.actionable(),
@@ -233,18 +241,23 @@ export struct ReaderControlSettingsContent {
           }.width('100%')
         }
       }
-        .width('100%').padding(12).borderRadius(14)
-        .backgroundColor(readerAppColor('TOK_READ_STRIP', this.appThemeScheme))
+        .width('100%').padding(12)
         .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appThemeScheme) })
+        .borderRadius(14)
+        .backgroundColor(readerAppColor('TOK_READ_STRIP', this.appThemeScheme))
 
       Column({ space: 2 }) {
-        ForEach(SWITCHES, (option: SettingsSwitch): void => {
+        ForEach(SWITCHES, (option: SettingsSwitch, index: number): void => {
+          if (index > 0) {
+            Divider().color(readerAppColor('TOK_LINE', this.appThemeScheme)).strokeWidth(TOK_BORDER_W)
+          }
           this.Switch(option)
         }, (option: SettingsSwitch): string => option.key)
       }
-        .width('100%').padding(12).borderRadius(14)
-        .backgroundColor(readerAppColor('TOK_READ_STRIP', this.appThemeScheme))
+        .width('100%').padding(12)
         .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appThemeScheme) })
+        .borderRadius(14)
+        .backgroundColor(readerAppColor('TOK_READ_STRIP', this.appThemeScheme))
     }.width('100%').padding({ left: 8, right: 8, top: 4, bottom: 12 })
   }
 

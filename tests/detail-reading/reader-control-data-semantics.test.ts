@@ -65,6 +65,9 @@ import {
   readerDirectorySignalScrollIntent,
 } from '../../entry/src/main/ets/features/reading/application/ReaderDirectoryNavigation.ts';
 import {
+  ReaderControlSelectionObservations,
+} from '../../entry/src/main/ets/features/reading/presentation/ReaderControlSelectionRouting.ts';
+import {
   readableTocCount,
   readableTocPosition,
   resolveReaderDirectoryLocateOrdinal,
@@ -1351,4 +1354,63 @@ test('readerDirectorySignalScrollIntent notifies subscribed directory surface ob
   } finally {
     unsubscribe();
   }
+});
+
+test('ReaderControlSelectionObservations.observeDirectory reads live epoch after dispatch', () => {
+  let selectionToken = 1;
+  let visualEpoch = 1;
+  const owner = {
+    sourceId: 'local',
+    bookId: 'book-1',
+    lifecycleToken: 1,
+    selectionToken: 1,
+    controlOpenRevision: 1,
+    mounted: true,
+    exitRequested: false,
+    controlVisible: true,
+    controlClosing: false,
+  };
+  let ticket: {
+    sourceId: string;
+    bookId: string;
+    lifecycleToken: number;
+    selectionToken: number;
+    controlOpenRevision: number;
+    targetChapterIndex: number;
+  } | undefined;
+  const published: Array<{ stage: string; epoch: number }> = [];
+  const observations = new ReaderControlSelectionObservations({
+    selectionToken: () => selectionToken,
+    ticket: () => ticket,
+    owner: () => owner,
+    readingIdentity: () => 'reading-1',
+    publishQuick: () => undefined,
+    publishDirectory: (stage, facts) => {
+      published.push({ stage, epoch: facts.epoch });
+    },
+  });
+
+  observations.observeDirectory(
+    {
+      readingId: 'reading-1',
+      fromChapterIndex: 0,
+      chapterIndex: 1,
+      readEpoch: () => visualEpoch,
+    },
+    () => {
+      selectionToken = 2;
+      owner.selectionToken = 2;
+      visualEpoch = 2;
+      ticket = {
+        sourceId: 'local',
+        bookId: 'book-1',
+        lifecycleToken: 1,
+        selectionToken: 2,
+        controlOpenRevision: 1,
+        targetChapterIndex: 1,
+      };
+    },
+  );
+
+  assert.deepEqual(published, [{ stage: 'selection-admitted', epoch: 2 }]);
 });

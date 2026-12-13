@@ -294,7 +294,7 @@ function ReaderControlModuleTts($$: ReaderControlPlaybackModuleProps) {
     reduceMotion: $$.scene.facts().geometry.reduceMotion,
     onMorphActorVisible: (kind: ReaderSessionMorphSourceKind): void => $$.scene.launch.visible(kind),
     dismissTemporaryRevision: $$.editorDismissRevision ?? $$.scene.facts().geometry.temporary.dismissRevision,
-    contentHeight: $$.moreSheetMode ? $$.scene.geometry.height() : undefined,
+    contentHeight: $$.scene.geometry.height(),
     onTemporaryLayerChange: $$.scene.input.temporaryLayer('tts'),
     motionProgress: $$.scene.geometry.progress(),
     form: $$.scene.geometry.location().form,

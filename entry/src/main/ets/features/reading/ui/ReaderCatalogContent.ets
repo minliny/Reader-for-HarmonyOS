@@ -205,6 +205,7 @@ export struct ReaderCatalogContent {
 
   private onInteractionEnabledChanged(): void {
     if (!this.interactionEnabled) {
+      this.pressTarget = undefined;
       this.deferredEdge = undefined;
       return;
     }
@@ -447,7 +448,10 @@ export struct ReaderCatalogContent {
       naturalRowHeight: this.manga || this.visible.length === 0, edgeEffectMode: EdgeEffect.Spring,
       onFirstLayout: (): void => this.onChapterFirstLayout(),
       onScrollOffset: (offset: number): void => this.onScrollOffset(offset),
-      onUserScrollIntent: (): void => { this.pointerMoved = true; },
+      onUserScrollIntent: (): void => {
+        this.pointerMoved = true;
+        this.pressTarget = undefined;
+      },
       rowBuilder: (item: RepeatItem<LocalReadingTocEntry>): void => this.chapterRow(item.item),
       emptyBuilder: (): void => this.emptyChapters() }).width('100%').height('100%');
   }
@@ -478,7 +482,10 @@ export struct ReaderCatalogContent {
           if (active) this.flushDeferredEdge();
         },
         onScrollOffset: (offset: number): void => this.onScrollOffset(offset),
-        onUserScrollIntent: (): void => { this.pointerMoved = true; },
+        onUserScrollIntent: (): void => {
+          this.pointerMoved = true;
+          this.pressTarget = undefined;
+        },
         onClearSearch: (): void => this.submit(''), fallbackBuilder: (): void => this.flatChapters(),
       }).width('100%').height('100%');
     } else {
@@ -501,6 +508,7 @@ export struct ReaderCatalogContent {
             else this.onReturnDirectory();
           } });
       }.width('100%').height('100%').align(Alignment.TopStart).scrollBar(BarState.Auto)
+        .onScrollStart((): void => { this.pressTarget = undefined; })
         .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST });
     } else {
       List({ space: 4, scroller: this.bookmarks }) {
@@ -525,7 +533,11 @@ export struct ReaderCatalogContent {
           const offset = readReaderScrollerOffsetY(this.bookmarks);
           if (offset !== undefined) this.onScrollOffset(offset);
         })
-        .onWillStartDragging((): void => { this.pointerMoved = true; });
+        .onScrollStart((): void => { this.pressTarget = undefined; })
+        .onWillStartDragging((): void => {
+          this.pointerMoved = true;
+          this.pressTarget = undefined;
+        });
     }
   }
 
@@ -569,9 +581,10 @@ export struct ReaderCatalogContent {
                 iconColor: readerAppColor('TOK_INK', this.scheme),
               });
             }
-            .width(36).height(36).padding(0).borderRadius(18)
+            .width(36).height(36).padding(0)
             .responseRegion({ x: -4, y: -4, width: 44, height: 44 })
             .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
+            .borderRadius(18)
             .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_SURFACE_FIELD', this.scheme), this.scheme,
               18, 18, this.current(), this.pressTarget?.key === 'cache', false))
             .readerCatalogMotion(this.pressTarget?.key === 'cache', this.reduceMotion)
@@ -593,12 +606,13 @@ export struct ReaderCatalogContent {
                 .fontColor(readerAppColor(this.ascending ? 'TOK_INK' : 'TOK_PRIMARY_DARK', this.scheme));
             }.alignItems(VerticalAlign.Center);
           }
-          .height(36).padding({ left: 12, right: 12 }).borderRadius(18)
-          .responseRegion({ x: 0, y: -4, width: '100%', height: 44 })
+          .constraintSize({ minHeight: 36 }).padding({ left: 12, right: 12, top: 6, bottom: 6 })
+          .responseRegion(readerUnionTouchRegion('100%', 36))
           .border({ width: TOK_BORDER_W, color: readerAppColor(this.ascending ? 'TOK_LINE' : 'TOK_PRIMARY_BORDER', this.scheme) })
+          .borderRadius(999)
           .attributeModifier(new ReaderPressFeedback(
             readerAppColor(this.ascending ? 'TOK_SURFACE_FIELD' : 'TOK_PRIMARY_SOFT', this.scheme),
-            this.scheme, 18, 18, this.current(), this.pressTarget?.key === 'sort', false))
+            this.scheme, 'native', 'native', this.current(), this.pressTarget?.key === 'sort', false))
           .readerCatalogMotion(this.pressTarget?.key === 'sort', this.reduceMotion)
           .onTouch((event: TouchEvent): void => { this.pressTarget = readerPressTarget(event, this.pressTarget, 'sort', this.current()); })
           .enabled(this.current())
@@ -635,7 +649,7 @@ export struct ReaderCatalogContent {
                 .fontColor(readerAppColor('TOK_MUTED', this.scheme));
             }
           }.layoutWeight(1);
-        }.width('100%').padding({ left: 12, right: 12 }).alignItems(VerticalAlign.Center);
+        }.width('100%').padding({ left: 12, right: 12, top: 6, bottom: 6 }).alignItems(VerticalAlign.Center);
       }
       .layoutWeight(1).constraintSize({ minHeight: this.systemFontScale >= 1.6 ? 44 : 40 }).padding(0).borderRadius(20)
       .responseRegion(readerUnionTouchRegion('100%', this.systemFontScale >= 1.6 ? 44 : 40))
@@ -697,19 +711,26 @@ export struct ReaderCatalogContent {
         }.alignItems(VerticalAlign.Center);
       }
       .id('reader-control-directory-add-bookmark')
-      .layoutWeight(1).height(38).padding(0).borderRadius(19)
-      .responseRegion({ x: 0, y: -3, width: '100%', height: 44 })
+      .layoutWeight(1).constraintSize({ minHeight: 38 }).padding({ left: 12, right: 12, top: 6, bottom: 6 })
+      .responseRegion(readerUnionTouchRegion('100%', 38))
       .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.scheme) })
-      .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_READ_ACTIVE_SOFT', this.scheme), this.scheme, 19, 19,
+      .borderRadius(999)
+      .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_READ_ACTIVE_SOFT', this.scheme), this.scheme, 'native', 'native',
         this.current() && this.currentChapterIndex >= 0 && this.currentPageBookmarkEnabled && this.onCreateCurrentPageBookmark !== undefined,
         this.pressTarget?.key === 'add', false))
       .readerCatalogMotion(this.pressTarget?.key === 'add', this.reduceMotion)
+      .opacity(readerPressOpacity(this.pressTarget?.key === 'add', this.reduceMotion,
+        this.currentChapterIndex >= 0 && this.currentPageBookmarkEnabled && this.onCreateCurrentPageBookmark !== undefined ? 1 : 0.45))
       .onTouch((event: TouchEvent): void => {
         this.pressTarget = readerPressTarget(event, this.pressTarget, 'add',
           this.current() && this.currentChapterIndex >= 0 && this.currentPageBookmarkEnabled && this.onCreateCurrentPageBookmark !== undefined);
       })
       .enabled(this.current() && this.currentChapterIndex >= 0 && this.currentPageBookmarkEnabled && this.onCreateCurrentPageBookmark !== undefined)
       .accessibilityText('添加当前页书签')
+      .accessibilityDescription(
+        this.currentChapterIndex >= 0 && this.currentPageBookmarkEnabled && this.onCreateCurrentPageBookmark !== undefined
+          ? '' : '当前位置无法添加书签',
+      )
       .onClick((): void => {
         if (!this.current() || this.currentChapterIndex < 0 || !this.currentPageBookmarkEnabled) return;
         this.onCreateCurrentPageBookmark?.();
@@ -763,10 +784,9 @@ export struct ReaderCatalogContent {
   private slotKey(slot: CatalogSlot): string {
     if (!this.compact) return '';
     const content: (string | number | boolean)[] = slot === 'tools'
-      ? [this.showTools, this.ascending, this.query, this.onOpenCacheManagement !== undefined] :
+      ? [this.showTools, this.ascending, this.onOpenCacheManagement !== undefined] :
       slot === 'notice' ? [this.showsNotice(), this.catalogBusy, this.catalogMessage] :
-        [this.showsLocateDock(), this.showsBookmarkDock(), this.ownerRevision, this.directoryEntriesRevision,
-          this.currentChapterIndex, this.catalogReadablePosition, this.catalogReadableChapterCount, this.currentPageBookmarkEnabled];
+        [this.showsLocateDock(), this.showsBookmarkDock(), this.currentLocateOrdinal().length > 0];
     return JSON.stringify([this.layoutEpoch, this.opening, this.sourceId, this.bookId, this.tab, this.availableWidth,
       this.systemFontScale, readerFontFamilyReady(READER_FONT_NOTO_SANS_SC_UI_REGULAR),
       readerFontFamilyReady(READER_FONT_NOTO_SANS_SC_UI_MEDIUM), slot, content]);
@@ -822,7 +842,7 @@ export struct ReaderCatalogContent {
         this.actionDock(true);
       }
     }.width('100%').height(this.catalogHeight()).padding({ left: 12, right: 12 })
-      .backgroundColor(readerAppColor(this.compact ? 'TOK_READ_SURFACE' : 'app.surface.transparent', this.scheme));
+      .backgroundColor(readerAppColor('app.surface.transparent', this.scheme));
   }
 }
 
@@ -846,6 +866,17 @@ export struct ReaderBookmarkRow {
   private cancelPress(): void { this.press.cancel(); }
   private selectable(): boolean {
     return this.actionEnabled;
+  }
+
+  private accessibleLabel(): string {
+    const parts: string[] = [this.row.chapterTitle];
+    if (this.row.identityStatus === 'pendingConfirmation' || this.row.positionStatus === 'unverified') {
+      parts.push('待确认');
+    }
+    if (this.row.positionLabel.length > 0) parts.push(this.row.positionLabel);
+    if (this.row.timeLabel.length > 0) parts.push(this.row.timeLabel);
+    if (this.row.excerpt.length > 0) parts.push(this.row.excerpt);
+    return parts.join('，');
   }
 
   build() {
@@ -879,13 +910,14 @@ export struct ReaderBookmarkRow {
             .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
         }
       }.layoutWeight(1).alignItems(HorizontalAlign.Start).padding({ left: 10, right: 12, top: 10, bottom: 10 });
-    }.width('100%').constraintSize({ minHeight: 68 }).borderRadius(12).clip(true)
+    }.width('100%').constraintSize({ minHeight: 68 })
+      .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.scheme) })
+      .borderRadius(12).clip(true)
       .scale(readerPressScale(this.pressed, this.reduceMotion))
       .opacity(readerPressOpacity(this.pressed, this.reduceMotion))
-      .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.scheme) })
       .alignItems(VerticalAlign.Center)
       .responseRegion(readerActionTouchRegion('100%', '100%'))
-      .attributeModifier(new ReaderActionAccessibility(this.row.chapterTitle, this.selectable(), false, true,
+      .attributeModifier(new ReaderActionAccessibility(this.accessibleLabel(), this.selectable(), false, true,
         new ReaderPressFeedback(readerAppColor('TOK_READ_STRIP', this.scheme), this.scheme, 12, 12, this.selectable(), this.pressed, false)))
       .onTouch((event: TouchEvent): void => { this.press.observe(event, this.row.bookmarkId, this.selectable()); })
       .onClick((): void => {
