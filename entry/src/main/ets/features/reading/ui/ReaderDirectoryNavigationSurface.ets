@@ -12,6 +12,7 @@ import { ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFee
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
+import { ReaderActionAccessibility } from '../../../ui/controls/ReaderActionAccessibility';
 import { ReaderScrollLayout, readerScrollDistanceFromTop, readerScrollEndOffset, readerScrollStartOffset } from '../../../ui/layout/ReaderScrollLayout';
 import { mangaSheetFontsReady, prepareMangaSheetFonts } from '../../../ui/foundation/ReaderFonts';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';

@@ -220,12 +220,14 @@ export class ReaderControlQuickHomeOwner {
   }
 
   chapterTitleHeight(): number {
-    return Math.ceil(TYPE_READER_CONTROL_CHAPTER_TITLE.lineHeightFp * Math.max(1, this.host.geometry.fontScale()));
+    return Math.ceil((TYPE_READER_CONTROL_CHAPTER_TITLE.lineHeightFp ?? TYPE_READER_CONTROL_CHAPTER_TITLE.fontSizeFp) *
+      Math.max(1, this.host.geometry.fontScale()));
   }
 
   chapterTitleLaneHeight(): number {
     const scale = Math.max(1, this.host.geometry.fontScale());
-    return Math.max(scale > 1 ? 44 : 36, Math.ceil(TYPE_READER_CONTROL_CHAPTER_TITLE.lineHeightFp * scale) + 10);
+    return Math.max(scale > 1 ? 44 : 36,
+      Math.ceil((TYPE_READER_CONTROL_CHAPTER_TITLE.lineHeightFp ?? TYPE_READER_CONTROL_CHAPTER_TITLE.fontSizeFp) * scale) + 10);
   }
 
   bookmarkLaneHeight(): number {

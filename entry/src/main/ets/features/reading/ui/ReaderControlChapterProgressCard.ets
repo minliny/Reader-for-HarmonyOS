@@ -73,8 +73,12 @@ export struct ReaderControlChapterProgressCard {
     return this.cachedProgressCallback;
   }
 
-  build() {
+  private resolvedCardHeight(): number {
     void this.metricsRevision;
+    return this.cardHeight;
+  }
+
+  build() {
     Column({ space: 0 }) {
       this.chapterRow();
       this.chapterBookmarkRow();
@@ -82,7 +86,7 @@ export struct ReaderControlChapterProgressCard {
     }
     .width('100%')
     .id('reader-control-chapter-progress-card')
-    .height(this.cardHeight)
+    .height(this.resolvedCardHeight())
     .alignItems(HorizontalAlign.Start)
     .attributeModifier(new ReaderPanelFrame('reader-card', this.appScheme, false, undefined, undefined, this.frosted));
   }
