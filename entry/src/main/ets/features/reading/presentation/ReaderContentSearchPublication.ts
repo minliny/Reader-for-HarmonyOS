@@ -208,8 +208,8 @@ export class ReaderContentSearchPublication {
 
   cancel(): void {
     this.cancelRequest();
-    this.resultScrollScope = 0;
-    this.resultScrollAnchorRows = 0;
+    this.bookId = '';
+    this.publish({ kind: 'idle' });
   }
 
   private cancelRequest(): void {

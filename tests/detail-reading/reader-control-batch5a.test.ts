@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { setImmediate as drainTasks } from 'node:timers/promises';
 import { RemoteReadingGatewayError } from '../../entry/src/main/ets/common/reading/RemoteReadingContract.ts';
@@ -330,7 +331,17 @@ test('Search publication & projections clarify cached scope, loadingMore, retrya
         });
       }
       return {
-        results: [],
+        results: [{
+          sourceId: 'src',
+          bookId: 'book-1',
+          bookName: 'Book',
+          chapterIndex: 1,
+          chapterOffset: 5,
+          matchLength: 2,
+          snippetStart: 0,
+          chapterTitle: '第二章',
+          snippet: '单页结果',
+        }],
         offset,
         limit: 30,
         hasMore: false,
@@ -390,13 +401,54 @@ test('Search publication & projections clarify cached scope, loadingMore, retrya
   resolvePage2({ results: [], offset: 1, limit: 30, hasMore: true, nextCursor: 'cursor-2' });
   await drainTasks();
 
-  // 5) Retiring presentation transitions cleanly to reSearch.
+  // 5) Retiring presentation transitions cleanly to reSearch while preserving loaded results and clickable scope.
+  const visit = pub.attachResultScroll();
+  const activeScope = pub.resultScrollScopeFor(retiredOrLive(pub));
+  assert.ok(activeScope > 0);
+  pub.rememberResultScroll(visit, activeScope, 6);
   assert.equal(pub.retirePresentation(), true);
   const retired = pub.stateAt(0);
   assert.equal(retired.kind, 'results');
+  assert.equal(pub.resultScrollScopeFor(retired), activeScope);
+  assert.equal(pub.resultScrollAnchor(visit, activeScope), 6);
   if (retired.kind === 'results') {
+    assert.equal(retired.results.length, 1);
     const cont = projectReaderControlSearchContinuation(retired);
     assert.equal(cont.actionKind, 'reSearch');
     assert.equal(cont.actionLabel, '重新搜索');
   }
+
+  // Retiring a single-page result set (no hasMore) also keeps results + active scope intact.
+  pub.run(gateway, 'book-1', '单页', 30, () => true, () => {});
+  await drainTasks();
+  const singlePage = pub.stateAt(0);
+  assert.equal(singlePage.kind, 'results');
+  const singleScope = pub.resultScrollScopeFor(singlePage);
+  assert.ok(singleScope > 0);
+  assert.equal(pub.retirePresentation(), false);
+  assert.equal(pub.stateAt(0), singlePage);
+  assert.equal(pub.resultScrollScopeFor(singlePage), singleScope);
+
+  // Full cancel() resets state to idle, clears results/anchors, and zeroes scroll scope.
+  pub.cancel();
+  const cancelled = pub.stateAt(0);
+  assert.deepEqual(cancelled, { kind: 'idle' });
+  assert.equal(pub.resultScrollScopeFor(cancelled), 0);
+  assert.equal(pub.resultScrollScopeFor(singlePage), 0);
+  assert.equal(pub.resultScrollAnchor(visit, singleScope), 0);
+
+  // Disabled search submit button dims cleanly and clears pressTarget when scope resets.
+  const searchContent = readFileSync(
+    new URL('../../entry/src/main/ets/features/reading/ui/ReaderControlSearchContent.ets', import.meta.url),
+    'utf8',
+  );
+  assert.match(
+    searchContent,
+    /\.opacity\(readerPressOpacity\(this\.pressTarget\?\.key === 'submit', this\.reduceMotion, this\.canSubmit\(\) \? 1 : 0\.45\)\)/,
+  );
+  assert.match(searchContent, /if \(scope === 0\) this\.pressTarget = undefined;/);
 });
+
+function retiredOrLive(pub: ReaderContentSearchPublication) {
+  return pub.stateAt(0);
+}

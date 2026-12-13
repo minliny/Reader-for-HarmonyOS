@@ -108,6 +108,7 @@ struct ReaderReplaceEditorFlagRow {
           value: this.value,
           actionEnabled: this.actionEnabled,
           inputIdentity: this.inputIdentity,
+          accessibilityLabel: this.label,
           onToggle: (enabled: boolean): void => {
             if (this.actionEnabled) this.onToggle(enabled);
           },
@@ -315,7 +316,7 @@ export struct ReaderControlReplaceContent {
             .accessibilitySelected(this.layer !== 'preview')
             .responseRegion(readerActionTouchRegion('100%', this.segmentHeight()))
             .hitTestBehavior(this.currentInputEnabled() ? HitTestMode.Default : HitTestMode.None)
-            .onClick((): void => { if (this.layer === 'preview' && (this.fullInput() || this.quickInput())) this.dismissTemporaryLayer(); });
+            .onClick((): void => { if (this.layer === 'preview' && (this.fullInput() || this.quickInput())) this.cancelTemporaryLayer(); });
           Button(this.compactSegments() ? '预览' : '预览效果', { type: ButtonType.Normal, stateEffect: false })
             .accessibilityText('预览效果')
             .layoutWeight(1).height(this.segmentHeight()).padding(0).borderRadius(8)
@@ -500,7 +501,7 @@ export struct ReaderControlReplaceContent {
       label: '返回',
       scheme: this.appThemeScheme,
       focusId: `${this.state.sessionKey}:replace-editor:back`,
-      actionEnabled: !this.localPending && !this.state.mutationPending,
+      actionEnabled: this.canCancelTemporaryLayer(),
       onAction: (): void => { if (this.temporaryInputCurrent(opening)) this.cancelTemporaryLayer(); },
     }).hitTestBehavior(this.temporaryInputCurrent(opening) ? HitTestMode.Default : HitTestMode.None);
   }
@@ -721,15 +722,25 @@ export struct ReaderControlReplaceContent {
   private reload(operationId?: string): void {
     if (this.state.mutationPending || this.localPending) return;
     if (operationId !== undefined && this.state.writeOperationId !== operationId) return;
-    this.perform(async (): Promise<void> => this.onReload(operationId));
+    void this.perform(async (): Promise<void> => this.onReload(operationId), (): void => {
+      if (this.layer !== '' && this.layer !== 'preview' && this.state.status === 'ready' &&
+        !this.state.mutationPending && !this.state.writeBlocked &&
+        !this.state.writeUncertain && !this.state.canonicalReloadRequired) {
+        this.dismissTemporaryLayer();
+      }
+    });
   }
 
   private scopeSummary(rule: ReaderReplaceRule): string {
     return `${rule.scope || '全部书籍'} · ${rule.scopeTitle ? '标题 ' : ''}${rule.scopeContent ? '正文 ' : ''}${rule.scopeSource ? '书源 ' : ''}${rule.isRegex ? '正则' : '纯文本'}`;
   }
 
+  private canCancelTemporaryLayer(): boolean {
+    return !this.state.mutationPending && (!this.localPending || (this.layer === 'preview' && this.previewLoading));
+  }
+
   private cancelTemporaryLayer(): void {
-    if (this.localPending || this.state.mutationPending) return;
+    if (!this.canCancelTemporaryLayer()) return;
     this.dismissTemporaryLayer();
   }
 

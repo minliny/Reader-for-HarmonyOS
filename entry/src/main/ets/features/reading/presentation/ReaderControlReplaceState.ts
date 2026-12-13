@@ -290,7 +290,7 @@ export function resolveReaderControlReplaceLayerStatus(
         visible: true,
         loading: localPending,
         message: layerError,
-        actionKind: state.writeBlocked === true || state.writeUncertain ? 'reload' : 'none',
+        actionKind: recoveryRequired ? 'reload' : 'none',
       };
     }
     if (recoveryRequired) {
