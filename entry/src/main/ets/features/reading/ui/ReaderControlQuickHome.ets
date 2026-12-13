@@ -13,7 +13,8 @@ import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
-import { TYPE_READER_CONTROLS_RETAINED_QUICK_ACTION_LABEL } from '../../../ui/foundation/ReaderTypography';
+import { TYPE_READER_CONTROL_CHAPTER_TITLE, TYPE_READER_CONTROLS_RETAINED_QUICK_ACTION_LABEL }
+  from '../../../ui/foundation/ReaderTypography';
 import {
   readerControlCanSeekProgress,
   readerControlCanStepChapter,
@@ -42,7 +43,6 @@ import {
   READER_CONTROL_PROGRESS_MIN,
   readerControlBrightnessAutoHitRegion,
   readerControlBrightnessAutoMarginTop,
-  readerControlBrightnessMinRailHeight,
   readerControlBrightnessTrackHeight,
   type ReaderControlMotionFrame,
 } from './ReaderControlLayout';
@@ -219,7 +219,14 @@ export class ReaderControlQuickHomeOwner {
       this.bookmarkLaneHeight() + this.progressLaneHeight() + TOK_BORDER_W * 2);
   }
 
-  chapterTitleLaneHeight(): number { return Math.max(36, this.homeMetric('chapterTitleHeight', 34)); }
+  chapterTitleHeight(): number {
+    return Math.ceil(TYPE_READER_CONTROL_CHAPTER_TITLE.lineHeightFp * Math.max(1, this.host.geometry.fontScale()));
+  }
+
+  chapterTitleLaneHeight(): number {
+    const scale = Math.max(1, this.host.geometry.fontScale());
+    return Math.max(scale > 1 ? 44 : 36, Math.ceil(TYPE_READER_CONTROL_CHAPTER_TITLE.lineHeightFp * scale) + 10);
+  }
 
   bookmarkLaneHeight(): number {
     return Math.max(34, this.bookmarkPillHeight() + 6, this.homeMetric('actionLabelHeight', 13) + 12);
@@ -234,7 +241,14 @@ export class ReaderControlQuickHomeOwner {
     return Math.max(24, Math.ceil(15 * Math.max(1, this.host.geometry.fontScale())) + 6);
   }
 
-  progressLaneHeight(): number { return Math.max(36, this.homeMetric('progressHeight', 50) - 14); }
+  progressLaneHeight(): number {
+    const scale = Math.max(1, this.host.geometry.fontScale());
+    return Math.max(scale > 1 ? 44 : 36, Math.ceil(15 * scale) + 14);
+  }
+
+  menuOccludesActions(): boolean {
+    return this.host.input.menuVisible() || this.host.input.temporaryLayer() !== '';
+  }
 
   effectiveProgressPercent(): number {
     return effectiveReaderControlProgressPercent(this.host.paint().progressPreviewPercent, -1,
@@ -261,7 +275,11 @@ export class ReaderControlQuickHomeOwner {
     if (scope === this.progressScope) return;
     this.progressScope = scope;
     this.invalidateProgressInput();
-    if (!this.brightnessInputEnabled()) this.cancelBrightnessDrag();
+    if (!this.brightnessInputEnabled()) {
+      this.brightnessAutoPointer = -1;
+      this.host.paint().brightnessAutoPressed = false;
+      this.cancelBrightnessDrag();
+    }
   }
 
   private sliderMode(mode: SliderChangeMode): ReaderControlSliderMode {
@@ -363,19 +381,33 @@ export class ReaderControlQuickHomeOwner {
     if (this.brightnessGesture === undefined) this.host.paint().brightnessPreviewPercent = -1;
   }
 
-  private resetBrightnessMotion(): void {
+  private resetBrightnessMotion(animate: boolean = false): void {
     const paint = this.host.paint();
     paint.brightnessActive = false;
     paint.brightnessDragging = false;
+    this.brightnessLastBoundaryEdge = 'none';
+    const hasOverscroll = paint.brightnessOverscrollScaleX !== 1 ||
+      paint.brightnessOverscrollScaleY !== 1 || paint.brightnessOverscrollShiftY !== 0;
+    if (animate && hasOverscroll && !this.host.geometry.reducedMotion() && this.host.input.mounted()) {
+      try {
+        this.host.effects.uiContext().animateTo({ curve: curves.springMotion(0.32, 0.78) }, (): void => {
+          paint.brightnessOverscrollScaleX = 1;
+          paint.brightnessOverscrollScaleY = 1;
+          paint.brightnessOverscrollShiftY = 0;
+        });
+        return;
+      } catch (_err) {
+        // Fall through to immediate reset when UIContext is detached.
+      }
+    }
     paint.brightnessOverscrollScaleX = 1;
     paint.brightnessOverscrollScaleY = 1;
     paint.brightnessOverscrollShiftY = 0;
-    this.brightnessLastBoundaryEdge = 'none';
   }
 
   cancelBrightnessDrag(): void {
     const gesture = this.brightnessGesture;
-    this.resetBrightnessMotion();
+    this.resetBrightnessMotion(true);
     if (gesture === undefined) return;
     this.brightnessGesture = undefined;
     this.brightnessSent = -1;
@@ -428,12 +460,11 @@ export class ReaderControlQuickHomeOwner {
   }
 
   brightnessContentHeight(): number {
-    return Math.max(this.host.geometry.frame().brightness.height,
-      readerControlBrightnessMinRailHeight(this.brightnessAutoVisualSize()));
+    return Math.max(0, this.host.geometry.frame().brightness.height);
   }
 
   brightnessTrackHeight(): number {
-    return Math.max(16, readerControlBrightnessTrackHeight(this.brightnessContentHeight(), this.brightnessAutoVisualSize()));
+    return Math.max(0, readerControlBrightnessTrackHeight(this.brightnessContentHeight(), this.brightnessAutoVisualSize()));
   }
 
   brightnessTrackVisualWidth(): number {
@@ -549,7 +580,7 @@ export class ReaderControlQuickHomeOwner {
     }
     this.brightnessGesture = undefined;
     this.brightnessSent = -1;
-    this.resetBrightnessMotion();
+    this.resetBrightnessMotion(true);
     this.host.effects.placementChanged();
   }
 
@@ -639,11 +670,16 @@ function ReaderQuickActionButton($$: ReaderQuickActionProps) {
         .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
     }.justifyContent(FlexAlign.Center)
       .scale(readerPressScale($$.quick.host.input.pressed() === $$.action, $$.quick.host.geometry.reducedMotion()))
-      .opacity(readerPressOpacity($$.quick.host.input.pressed() === $$.action, $$.quick.host.geometry.reducedMotion()));
+      .opacity(readerPressOpacity($$.quick.host.input.pressed() === $$.action, $$.quick.host.geometry.reducedMotion()))
+      .accessibilityLevel('no-hide-descendants');
   }.layoutWeight(1).height('100%').padding(0).backgroundColor(Color.Transparent).borderRadius(10)
-    .id('reader-control-entry-' + $$.action).accessibilityText($$.title)
+    .id('reader-control-entry-' + $$.action)
+    .accessibilityGroup(true)
+    .accessibilityText($$.title)
+    .accessibilityLevel($$.quick.menuOccludesActions() ? 'no-hide-descendants' : 'auto')
+    .hitTestBehavior(!$$.quick.menuOccludesActions() && $$.quick.progressInputEnabled() ? HitTestMode.Default : HitTestMode.None)
     .enabled($$.quick.progressInputEnabled(true))
-    .onTouch((event: TouchEvent): void => $$.quick.host.effects.observePress(event, $$.action, $$.quick.progressInputEnabled(true)))
+    .onTouch((event: TouchEvent): void => $$.quick.host.effects.observePress(event, $$.action, $$.quick.progressInputEnabled()))
     .onClick($$.quick.guardedAction((): void => $$.quick.activateQuickAction($$.action)));
 }
 
@@ -654,19 +690,22 @@ export function ReaderControlQuickHomeActions($$: ReaderQuickHomeProps) {
     ReaderQuickActionButton({ quick: $$.quick, title: '搜索', action: 'search' });
     ReaderQuickActionButton({ quick: $$.quick, title: '替换', action: 'replace' });
   }.width('100%').height($$.quick.homeMetric('actionHeight', READER_CONTROL_HOME_QUICK_ACTION_HEIGHT))
-    .padding({ left: 8, right: 8 }).attributeModifier(new ReaderPanelFrame('reader-card',
+    .padding({ left: 8, right: 8 })
+    .accessibilityLevel($$.quick.menuOccludesActions() ? 'no-hide-descendants' : 'auto')
+    .attributeModifier(new ReaderPanelFrame('reader-card',
       $$.quick.host.geometry.scheme(), false, undefined, undefined, $$.quick.host.geometry.frosted()));
 }
 
 @Builder
 export function ReaderControlBrightnessRail($$: ReaderQuickHomeProps) {
+  Stack({ alignContent: Alignment.Top }) {
   Column() {
     Stack({ alignContent: Alignment.Center }) {
       Stack()
         .width($$.quick.brightnessSunVisual().coreDiameterVp)
         .height($$.quick.brightnessSunVisual().coreDiameterVp)
-        .borderRadius($$.quick.brightnessSunVisual().coreDiameterVp / 2)
-        .border({ width: $$.quick.brightnessSunVisual().coreBorderWidthVp, color: $$.quick.brightnessSunColor() });
+        .border({ width: $$.quick.brightnessSunVisual().coreBorderWidthVp, color: $$.quick.brightnessSunColor() })
+        .borderRadius($$.quick.brightnessSunVisual().coreDiameterVp / 2);
       ForEach(READER_BRIGHTNESS_SUN_RAY_ANGLES, (angle: number): void => {
         Row()
           .width($$.quick.brightnessSunVisual().rayThicknessVp)
@@ -721,7 +760,7 @@ export function ReaderControlBrightnessRail($$: ReaderQuickHomeProps) {
       .enabled($$.quick.brightnessInputEnabled())
       .onTouch((event: TouchEvent): void => $$.quick.observeBrightnessTrackTouch(event))
       .gesture(GestureGroup(GestureMode.Exclusive,
-        PanGesture({ fingers: 1, direction: PanDirection.Vertical, distance: 1 })
+        PanGesture({ fingers: 1, direction: PanDirection.Vertical, distance: 5 })
           .onActionStart($$.quick.guardedAction((): void => $$.quick.beginBrightnessDrag()))
           .onActionUpdate($$.quick.guardedGesture((event: GestureEvent): void => $$.quick.updateBrightnessDrag(event.offsetY)))
           .onActionEnd($$.quick.guardedGesture((event: GestureEvent): void => $$.quick.finishBrightnessDrag(event.offsetY)))
@@ -735,8 +774,8 @@ export function ReaderControlBrightnessRail($$: ReaderQuickHomeProps) {
         Stack()
           .width($$.quick.host.paint().brightnessAutoRingSize)
           .height($$.quick.host.paint().brightnessAutoRingSize)
-          .borderRadius($$.quick.host.paint().brightnessAutoRingSize / 2)
           .border({ width: 1.5, color: readerAppColor('TOK_READ_PRIMARY', $$.quick.host.geometry.scheme()) })
+          .borderRadius($$.quick.host.paint().brightnessAutoRingSize / 2)
           .opacity($$.quick.host.paint().brightnessAutoRingOpacity)
           .hitTestBehavior(HitTestMode.None)
           .accessibilityLevel('no');
@@ -778,36 +817,26 @@ export function ReaderControlBrightnessRail($$: ReaderQuickHomeProps) {
       .enabled($$.quick.brightnessInputEnabled())
       .onTouch((event: TouchEvent): void => $$.quick.observeBrightnessAutoTouch(event))
       .onClick($$.quick.guardedAction((): void => $$.quick.toggleAutomaticBrightness()));
-    Row() {
-      ReaderControlAccessibleBrightnessActions({ quick: $$.quick });
-    }.width(1).height(1).position({ x: 0, y: 0 });
   }
-    .width(READER_CONTROL_BRIGHTNESS_RAIL_WIDTH)
-    .height($$.quick.brightnessContentHeight())
-    .alignItems(HorizontalAlign.Center)
-    .backgroundColor($$.quick.host.geometry.frosted() ?
-      readerFrostedInnerSurfaceColor('card', $$.quick.host.geometry.scheme()) :
-      readerSurfaceLayerSpec('innerCard', $$.quick.host.geometry.scheme(), 'solid').fill)
+    .width('100%')
+    .height('100%')
+    .alignItems(HorizontalAlign.Center);
+  Stack()
+    .width('100%')
+    .height('100%')
     .border({ width: TOK_BORDER_W, color: readerSurfaceLayerSpec('innerCard', $$.quick.host.geometry.scheme(),
       $$.quick.host.geometry.frosted() ? 'frosted' : 'solid').outline })
     .borderRadius(Math.min(READER_CONTROL_BRIGHTNESS_RAIL_WIDTH, $$.quick.brightnessContentHeight()) / 2)
-    .clip(true);
-}
-
-@Builder
-export function ReaderControlAccessibleBrightnessActions($$: ReaderQuickHomeProps) {
-  Text(`降低阅读亮度，当前${Math.round($$.quick.effectiveBrightnessPercent())}%`).width(1).height(1)
-    .fontColor(Color.Transparent)
-    .accessibilityRole(AccessibilityRoleType.BUTTON)
-    .enabled($$.quick.effectiveBrightnessPercent() > READER_CONTROL_BRIGHTNESS_MIN)
-    .hitTestBehavior($$.quick.brightnessInputEnabled() ? HitTestMode.Default : HitTestMode.None)
-    .accessibilityLevel($$.quick.brightnessInputEnabled() ? 'auto' : 'no')
-    .onClick($$.quick.guardedAction((): void => $$.quick.stepBrightness(-1)));
-  Text(`提高阅读亮度，当前${Math.round($$.quick.effectiveBrightnessPercent())}%`).width(1).height(1)
-    .fontColor(Color.Transparent)
-    .accessibilityRole(AccessibilityRoleType.BUTTON)
-    .enabled($$.quick.effectiveBrightnessPercent() < READER_CONTROL_BRIGHTNESS_MAX)
-    .hitTestBehavior($$.quick.brightnessInputEnabled() ? HitTestMode.Default : HitTestMode.None)
-    .accessibilityLevel($$.quick.brightnessInputEnabled() ? 'auto' : 'no')
-    .onClick($$.quick.guardedAction((): void => $$.quick.stepBrightness(1)));
+    .hitTestBehavior(HitTestMode.None)
+    .accessibilityLevel('no');
+  }
+    .width(READER_CONTROL_BRIGHTNESS_RAIL_WIDTH)
+    .height($$.quick.brightnessContentHeight())
+    .backgroundColor($$.quick.host.geometry.frosted() ?
+      readerFrostedInnerSurfaceColor('card', $$.quick.host.geometry.scheme()) :
+      readerSurfaceLayerSpec('innerCard', $$.quick.host.geometry.scheme(), 'solid').fill)
+    .borderRadius(Math.min(READER_CONTROL_BRIGHTNESS_RAIL_WIDTH, $$.quick.brightnessContentHeight()) / 2)
+    .clip(true)
+    .accessibilityLevel(!$$.quick.menuOccludesActions() && $$.quick.host.geometry.frame().brightness.opacity > 0
+      ? 'auto' : 'no-hide-descendants');
 }

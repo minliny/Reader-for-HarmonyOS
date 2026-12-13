@@ -716,7 +716,7 @@ test('QuickHome wires accessible brightness actions, bounded chapter-step and bo
   const a11yMods = findNodes(railBuilder, node => ts.isNewExpression(node) && node.expression.getText() === 'ReaderAccessibilityActions');
   assert.equal(a11yMods.length, 1);
   const accessibleCalls = findNodes(railBuilder, node => ts.isCallExpression(node) && node.expression.getText() === 'ReaderControlAccessibleBrightnessActions');
-  assert.equal(accessibleCalls.length, 1);
+  assert.equal(accessibleCalls.length, 0);
 
   const card = source('features/reading/ui/ReaderControlChapterProgressCard');
   const chapterStepButtons = findNodes(method(card, 'chapterRow'),

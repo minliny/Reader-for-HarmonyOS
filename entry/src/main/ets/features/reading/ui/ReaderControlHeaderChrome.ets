@@ -181,11 +181,11 @@ function ReaderControlHeaderActionPaint($$: ReaderControlHeaderInput) {
       .fontColor(readerAppColor('app.readerIsland.controlInk', $$.scene.read.scheme()))
       .constraintSize({ minWidth: $$.scene.read.location().module === 'tts' ? 54 : 40, minHeight: 26 })
       .padding({ left: 10, right: 10 })
+      .border({ width: TOK_BORDER_W, color: readerAppColor('app.readerIsland.controlBorder', $$.scene.read.scheme()) })
       .attributeModifier(new ReaderPressFeedback(headerActionFill('elevated', $$.scene), $$.scene.read.scheme(),
         8, 8, $$.scene.actionEnabled(), $$.scene.read.pressed(), false))
       .scale(readerPressScale($$.scene.read.pressed(), $$.scene.read.reduceMotion()))
       .opacity(readerPressOpacity($$.scene.read.pressed(), $$.scene.read.reduceMotion()))
-      .border({ width: TOK_BORDER_W, color: readerAppColor('app.readerIsland.controlBorder', $$.scene.read.scheme()) })
       .hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');
   }
 }

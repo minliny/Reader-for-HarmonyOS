@@ -142,8 +142,10 @@ export struct ReaderBoundedSurfaceHeader {
       if (this.placement === 'bottom') {
         Row() {
           Blank().width(this.drawerSpec().handleWidth).height(this.drawerSpec().handleHeight).borderRadius(3)
-            .backgroundColor(readerAppColor(this.drawerSpec().handleRole, this.drawerScheme()));
+            .backgroundColor(readerAppColor(this.drawerSpec().handleRole, this.drawerScheme()))
+            .accessibilityLevel('no');
         }.width('100%').justifyContent(FlexAlign.Center)
+          .accessibilityLevel('no')
           .padding({ top: this.drawerSpec().handleTop, bottom: this.drawerSpec().handleBottom })
           .gesture(PanGesture({ fingers: 1, direction: PanDirection.Vertical, distance: 1 })
             .onActionStart((): void => this.onHandlePanStart())
@@ -211,8 +213,10 @@ export struct ReaderBoundedSurfaceHeader {
       Row() {
         Blank().width(this.sheetSpec().handleWidth).height(this.sheetSpec().handleHeight)
           .backgroundColor(readerAppColor(this.sheetSpec().handleRole, this.drawerScheme()))
-          .borderRadius(Math.min(this.sheetSpec().handleWidth, this.sheetSpec().handleHeight) / 2);
+          .borderRadius(Math.min(this.sheetSpec().handleWidth, this.sheetSpec().handleHeight) / 2)
+          .accessibilityLevel('no');
       }.width('100%').justifyContent(FlexAlign.Center)
+        .accessibilityLevel('no')
         .margin({ top: this.sheetSpec().handleTop, bottom: this.sheetSpec().handleBottom });
       Row({ space: this.sheetSpec().compactHeader || this.showCloseButton ? this.sheetSpec().titleGap : 0 }) {
         Text(this.title).fontFamily(this.sheetSpec().titleFontFamily).fontWeight(this.sheetSpec().titleFontWeight)
