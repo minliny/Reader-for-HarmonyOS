@@ -3,8 +3,6 @@ import { LengthMetrics } from '@kit.ArkUI';
 import { ReaderNativeAlertOwner, type ReaderNativeAlertOptions } from '../../../ui/platform/ReaderNativeAlertOwner';
 import { readerAppColor, type ReaderAppColorRole } from '../../../ui/foundation/ReaderAppColors';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
-import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_SURFACE_HINT } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
-import type { LayoutInvariantRect, LayoutInvariantSurfaceHint } from '../../../ui/layout/LayoutInvariantTypes';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { readerTopFadeProgress } from '../../../ui/layout/ReaderScrollLayout';
 import { readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
@@ -234,11 +232,11 @@ struct SourceGroupsPane {
       specId: 'book-removal',
       containerWidthVp: $$.width,
       title: this.editingGroup === '' ? '新建分组' : '重命名分组',
-      nativeId: 'reader-source-v9-group-save',
       actions: [
         new DialogActionView('cancel', '取消', 'default', true, true),
         new DialogActionView('save', this.editingGroup === '' ? '创建' : '保存', 'primary',
-          this.groupDraft.trim().length > 0 && this.groupDraftError().length === 0 && !this.busy, false),
+          this.groupDraft.trim().length > 0 && this.groupDraftError().length === 0 && !this.busy, false,
+          'reader-source-v9-group-save'),
       ],
       onAction: (action: string): void => {
         if (action === 'cancel') this.editingGroup = undefined;
@@ -434,11 +432,15 @@ struct SourceImportPane {
   private checkGeneration: number = 0;
   private mounted: boolean = false;
 
+  private defaultSourceDraftTemplate(): string {
+    return '{\n  "bookSourceName": "",\n  "bookSourceUrl": "",\n  "bookSourceType": 0,\n  "searchUrl": ""\n}';
+  }
+
   aboutToAppear(): void {
     this.mounted = true;
     if (this.creating) {
       this.importMode = 2;
-      this.draft = '{\n  "bookSourceName": "",\n  "bookSourceUrl": "",\n  "bookSourceType": 0,\n  "searchUrl": ""\n}';
+      this.draft = this.defaultSourceDraftTemplate();
     }
     this.syncGroups();
   }
@@ -537,7 +539,13 @@ struct SourceImportPane {
 
   private resetImportFlow(): void {
     this.url = '';
-    this.draft = '';
+    this.draft = this.creating ? this.defaultSourceDraftTemplate() : '';
+    this.subscribeImport = false;
+    this.name = '';
+    this.importStrategy = 0;
+    this.importGroup = '';
+    this.groupDraft = '';
+    this.importedUrl = '';
     this.candidates = [];
     this.includedRows = [];
     this.importResult = undefined;
@@ -584,6 +592,7 @@ struct SourceImportPane {
         circleEnabled: !this.busy,
         circleOnLeft: true,
         viewportWidth: this.viewportWidth,
+        horizontalGutter: false,
         onPrimary: (): void => { if (this.acceptsAction()) this.onReturnToCatalog(); },
         onCircle: (): void => { if (this.acceptsAction()) this.resetImportFlow(); },
       });
@@ -598,6 +607,7 @@ struct SourceImportPane {
         primaryEnabled: this.canParseInput() && !this.busy,
         showCircle: false,
         viewportWidth: this.viewportWidth,
+        horizontalGutter: false,
         onPrimary: (): void => {
           if (this.acceptsAction() && this.canParseInput()) {
             void this.runTask((host): Promise<void> => this.previewImport(host));
@@ -619,6 +629,7 @@ struct SourceImportPane {
         circleEnabled: !this.checking && !this.busy,
         circleOnLeft: true,
         viewportWidth: this.viewportWidth,
+        horizontalGutter: false,
         onPrimary: (): void => {
           if (this.acceptsAction()) void this.runTask((host): Promise<void> => this.finishImport(host));
         },
@@ -1375,7 +1386,6 @@ export struct SourceJourneySurface {
   @State private quickGroupDraft: string = '';
   @State private more: boolean = false;
   @State @Watch('syncGroupFilter') private groupQuery: string = '';
-  @State private groupTriggerAnchor: LayoutInvariantRect | undefined = undefined;
   @State private batch: boolean = false;
   @State private visibleCount: number = 0;
   @State private focused: BookSource | undefined = undefined;
@@ -1459,24 +1469,6 @@ export struct SourceJourneySurface {
     this.metricsRevision;
     const metrics = ReaderWindowCoordinator.metrics();
     return Math.max(readerInteractiveSafeBottom(metrics), readerStableInteractiveSafeBottom(metrics));
-  }
-
-  private recordGroupTriggerAnchor(area: Area): void {
-    const x = readerPageAreaLength(area.globalPosition.x);
-    const y = readerPageAreaLength(area.globalPosition.y);
-    const width = readerPageAreaLength(area.width);
-    const height = readerPageAreaLength(area.height);
-    if (!Number.isFinite(x) || !Number.isFinite(y) || width <= 0 || height <= 0) return;
-    const prev = this.groupTriggerAnchor;
-    if (prev !== undefined && Math.abs(x - prev.x) <= 0.1 && Math.abs(y - prev.y) <= 0.1 &&
-      Math.abs(width - prev.width) <= 0.1 && Math.abs(height - prev.height) <= 0.1) return;
-    this.groupTriggerAnchor = { x, y, width, height };
-  }
-
-  private groupPanelLayoutHint(): LayoutInvariantSurfaceHint | undefined {
-    if (!(typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD)) return undefined;
-    if (this.groupTriggerAnchor === undefined) return undefined;
-    return { placement: 'anchor-overlap', anchor: this.groupTriggerAnchor };
   }
 
   private host(): SourceOrchestrator | undefined {
@@ -2017,14 +2009,13 @@ export struct SourceJourneySurface {
   }
 
   // Measure the allocated viewport, never the content that depends on it.
-  private viewportChanged(slot: 'catalog' | 'recovery' | 'group'): (_old: Area, area: Area) => void {
+  private viewportChanged(slot: 'catalog' | 'recovery'): (_old: Area, area: Area) => void {
     const revision = this.metricsRevision, scale = this.fontScale, identity = this.identity;
     const pane = slot === 'recovery' ? undefined : this.pane;
     const paneRevision = this.paneRevision;
     return (_old: Area, area: Area): void => {
       if (!this.mounted || identity !== this.identity || revision !== this.metricsRevision ||
         scale !== this.fontScale || (pane !== undefined && (pane !== this.pane || paneRevision !== this.paneRevision))) return;
-      if (slot === 'group') { this.recordGroupTriggerAnchor(area); return; }
       const width = readerPageAreaLength(area.width);
       const height = readerPageAreaLength(area.height);
       if (slot === 'catalog') {
@@ -2102,9 +2093,9 @@ export struct SourceJourneySurface {
           }
             .id('reader-source-group-trigger')
             .height(readerScaledControlHeight(30, 12, this.fontScale)).padding({ left: 10, right: 10 })
+            .responseRegion(readerUnionTouchRegion('100%', readerScaledControlHeight(30, 12, this.fontScale)))
             .backgroundColor(readerAppColor(this.group.length > 0 || this.typeIndex > 0 ? 'TOK_PRIMARY_SOFT' : 'app.surface.transparent', this.scheme))
             .enabled(!this.busy)
-            .onAreaChange(this.viewportChanged('group'))
             .onClick((): void => {
               if (!this.acceptsAction()) return;
               this.more = false;
@@ -2466,11 +2457,11 @@ export struct SourceJourneySurface {
       specId: 'book-removal',
       containerWidthVp: $$.width,
       title: '新建分组',
-      nativeId: 'reader-source-filter-group-save',
       actions: [
         new DialogActionView('cancel', '取消', 'default', true, true),
         new DialogActionView('save', '创建', 'primary',
-          this.quickGroupDraft.trim().length > 0 && this.quickGroupDraftError().length === 0 && !this.busy, false),
+          this.quickGroupDraft.trim().length > 0 && this.quickGroupDraftError().length === 0 && !this.busy, false,
+          'reader-source-filter-group-save'),
       ],
       onAction: (action: string): void => {
         if (action === 'cancel') this.closeQuickGroupCreate();
@@ -2503,6 +2494,7 @@ export struct SourceJourneySurface {
                   .fontColor(readerAppColor(this.typeIndex === idx ? 'TOK_ON_PRIMARY' : 'TOK_INK', this.scheme));
               }
                 .layoutWeight(1).height(34)
+                .responseRegion(readerUnionTouchRegion('100%', 34))
                 .backgroundColor(readerAppColor(this.typeIndex === idx ? 'TOK_PRIMARY_DARK' : 'TOK_SURFACE_FIELD', this.scheme))
                 .enabled(!this.busy)
                 .onClick((): void => {
@@ -2526,6 +2518,7 @@ export struct SourceJourneySurface {
             }
               .id('reader-source-filter-create-group')
               .height(28).padding({ left: 10, right: 10 })
+              .responseRegion(readerUnionTouchRegion('100%', 28))
               .backgroundColor(readerAppColor('TOK_PRIMARY_SOFT', this.scheme))
               .enabled(!this.busy && this.snapshot().catalog !== undefined && this.snapshot().original?.blocked !== true)
               .onClick((): void => { this.openQuickGroupCreate(); });
@@ -2535,6 +2528,7 @@ export struct SourceJourneySurface {
             }
               .id('reader-source-v9-manage-groups')
               .height(28).padding({ left: 10, right: 10 })
+              .responseRegion(readerUnionTouchRegion('100%', 28))
               .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme))
               .enabled(!this.busy)
               .onClick((): void => { this.groupPanel = false; this.open('groups'); });
@@ -2597,6 +2591,7 @@ export struct SourceJourneySurface {
                     .fontColor(readerAppColor('TOK_PRIMARY_DARK', this.scheme));
                 }
                   .height(30).padding({ left: 12, right: 12 })
+                  .responseRegion(readerUnionTouchRegion('100%', 30))
                   .backgroundColor(readerAppColor('TOK_PRIMARY_SOFT', this.scheme))
                   .enabled(!this.busy && this.snapshot().catalog !== undefined && this.snapshot().original?.blocked !== true)
                   .onClick((): void => { this.openQuickGroupCreate(this.groupQuery.trim()); });
@@ -2605,8 +2600,7 @@ export struct SourceJourneySurface {
           }.width('100%').borderRadius(12).clip(true)
             .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
             .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) });
-        }.id('reader-source-group-panel').width('100%').alignItems(HorizontalAlign.Start)
-          .customProperty(READER_LAYOUT_SURFACE_HINT, this.groupPanelLayoutHint());
+        }.id('reader-source-group-panel').width('100%').alignItems(HorizontalAlign.Start);
 
         Row({ space: 10 }) {
           SourceActionButton({

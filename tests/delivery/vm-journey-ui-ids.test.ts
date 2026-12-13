@@ -108,6 +108,7 @@ function loadUiBindingContext(): {
   optionGroup: string;
   localBookDetail: string;
   localBookDetailModel: string;
+  sourceJourneySurface: string;
   actionMenuSurface: string;
 } {
   const reachable = collectReachableUiFiles();
@@ -119,8 +120,9 @@ function loadUiBindingContext(): {
   const optionGroup = fs.readFileSync(path.join(ETS_ROOT, 'ui/controls/ReaderOptionGroup.ets'), 'utf8');
   const localBookDetail = fs.readFileSync(path.join(ETS_ROOT, 'features/reading/ui/LocalBookDetail.ets'), 'utf8');
   const localBookDetailModel = fs.readFileSync(path.join(ETS_ROOT, 'features/reading/ui/LocalBookDetailModel.ets'), 'utf8');
+  const sourceJourneySurface = fs.readFileSync(path.join(ETS_ROOT, 'features/source/ui/SourceJourneySurface.ets'), 'utf8');
   const actionMenuSurface = fs.readFileSync(path.join(ETS_ROOT, 'ui/surfaces/ReaderActionMenuSurface.ets'), 'utf8');
-  return { uiText, bookshelfScene, optionGroup, localBookDetail, localBookDetailModel, actionMenuSurface };
+  return { uiText, bookshelfScene, optionGroup, localBookDetail, localBookDetailModel, sourceJourneySurface, actionMenuSurface };
 }
 
 function hasUiIdBinding(
@@ -131,6 +133,7 @@ function hasUiIdBinding(
     optionGroup: string;
     localBookDetail: string;
     localBookDetailModel: string;
+    sourceJourneySurface: string;
     actionMenuSurface: string;
   },
 ): boolean {
@@ -152,6 +155,12 @@ function hasUiIdBinding(
     const actionId = id.slice('reader-detail-'.length);
     return ctx.localBookDetail.includes("actionIdPrefix: 'reader-detail-'") &&
       new RegExp(`new ReaderMenuActionView\\('${escapeRegExp(actionId)}'`).test(ctx.localBookDetailModel) &&
+      ctx.actionMenuSurface.includes('this.actionIdPrefix + id');
+  }
+  if (id === 'reader-source-v9-open-groups') {
+    const actionId = id.slice('reader-source-'.length);
+    return ctx.sourceJourneySurface.includes("actionIdPrefix: 'reader-source-'") &&
+      new RegExp(`new ReaderMenuActionView\\('${escapeRegExp(actionId)}'`).test(ctx.sourceJourneySurface) &&
       ctx.actionMenuSurface.includes('this.actionIdPrefix + id');
   }
 

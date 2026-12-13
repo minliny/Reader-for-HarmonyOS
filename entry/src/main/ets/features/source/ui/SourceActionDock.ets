@@ -212,6 +212,20 @@ struct SourceDockCircleButton {
   }
 }
 
+function resolveSourceSideGutter(left: boolean): number {
+  const metrics = readerWindowMetrics();
+  return Math.max(TOK_SCREEN_INSET, left ? readerInteractiveSafeLeft(metrics) : readerInteractiveSafeRight(metrics));
+}
+
+function resolveSourceDockWidth(viewportWidth: number, minWidth: number): number {
+  const hasViewport = Number.isFinite(viewportWidth) && viewportWidth > 0;
+  const available = hasViewport
+    ? viewportWidth
+    : readerWindowMetrics().windowRect.width - resolveSourceSideGutter(true) - resolveSourceSideGutter(false);
+  if (!Number.isFinite(available) || available <= 0) return Math.max(minWidth, 328);
+  return Math.max(minWidth, Math.min(SOURCE_DOCK_MAX_WIDTH_VP, available));
+}
+
 @Component
 export struct SourceActionDock {
   @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
@@ -235,6 +249,7 @@ export struct SourceActionDock {
   @Prop circleSelected: boolean = false;
   @Prop circleOnLeft: boolean = false;
   @Prop viewportWidth: number = 0;
+  @Prop horizontalGutter: boolean = true;
   onPrimary: () => void = (): void => {};
   onCircle: () => void = (): void => {};
 
@@ -245,19 +260,12 @@ export struct SourceActionDock {
 
   private sideGutter(left: boolean): number {
     this.metricsRevision;
-    const metrics = readerWindowMetrics();
-    return Math.max(TOK_SCREEN_INSET, left ? readerInteractiveSafeLeft(metrics) : readerInteractiveSafeRight(metrics));
+    return resolveSourceSideGutter(left);
   }
 
   private dockWidth(): number {
     this.metricsRevision;
-    const windowWidth: number = Number.isFinite(this.viewportWidth) && this.viewportWidth > 0
-      ? this.viewportWidth
-      : readerWindowMetrics().windowRect.width;
-    if (!Number.isFinite(windowWidth) || windowWidth <= 0) return 328;
-    const available = windowWidth - this.sideGutter(true) - this.sideGutter(false);
-    return Math.max(SOURCE_DOCK_ACTION_HEIGHT_VP * 2 + SOURCE_DOCK_NATIVE_GAP_VP,
-      Math.min(SOURCE_DOCK_MAX_WIDTH_VP, available));
+    return resolveSourceDockWidth(this.viewportWidth, SOURCE_DOCK_ACTION_HEIGHT_VP * 2 + SOURCE_DOCK_NATIVE_GAP_VP);
   }
 
   private nativePrimaryWidth(): number {
@@ -284,7 +292,10 @@ export struct SourceActionDock {
       else this.classicDock();
     }
     .width('100%')
-    .padding({ left: this.sideGutter(true), right: this.sideGutter(false) })
+    .padding({
+      left: this.horizontalGutter ? this.sideGutter(true) : 0,
+      right: this.horizontalGutter ? this.sideGutter(false) : 0,
+    })
     .alignItems(HorizontalAlign.Center)
     .clip(false)
     .hitTestBehavior(HitTestMode.Default)
@@ -500,24 +511,19 @@ export struct SourceBatchFloatingDock {
   @Prop fontScale: number = 1;
   @Prop actions: SourceBatchDockAction[] = [];
   @Prop viewportWidth: number = 0;
+  @Prop horizontalGutter: boolean = true;
 
   aboutToAppear(): void { this.mounted = true; }
   aboutToDisappear(): void { this.mounted = false; }
 
   private sideGutter(left: boolean): number {
     this.metricsRevision;
-    const metrics = readerWindowMetrics();
-    return Math.max(TOK_SCREEN_INSET, left ? readerInteractiveSafeLeft(metrics) : readerInteractiveSafeRight(metrics));
+    return resolveSourceSideGutter(left);
   }
 
   private dockWidth(): number {
     this.metricsRevision;
-    const windowWidth: number = Number.isFinite(this.viewportWidth) && this.viewportWidth > 0
-      ? this.viewportWidth
-      : readerWindowMetrics().windowRect.width;
-    if (!Number.isFinite(windowWidth) || windowWidth <= 0) return 328;
-    const available = windowWidth - this.sideGutter(true) - this.sideGutter(false);
-    return Math.max(220, Math.min(SOURCE_DOCK_MAX_WIDTH_VP, available));
+    return resolveSourceDockWidth(this.viewportWidth, 220);
   }
 
   private dockHeight(): number {
@@ -548,7 +554,8 @@ export struct SourceBatchFloatingDock {
             item,
           });
         }.layoutWeight(1);
-      }, (item: SourceBatchDockAction): string => item.focusId);
+      }, (item: SourceBatchDockAction): string =>
+        `${item.focusId}:${item.enabled ? 1 : 0}:${item.label}:${item.symbolKind}:${item.colorRole}:${this.scheme}:${this.reduceMotion ? 1 : 0}:${Math.round(this.dockHeight() * 10)}`);
     }
     .width(glass ? this.dockWidth() : '100%')
     .constraintSize(glass ? undefined : { maxWidth: SOURCE_DOCK_MAX_WIDTH_VP })
@@ -576,7 +583,10 @@ export struct SourceBatchFloatingDock {
       }
     }
     .width('100%')
-    .padding({ left: this.sideGutter(true), right: this.sideGutter(false) })
+    .padding({
+      left: this.horizontalGutter ? this.sideGutter(true) : 0,
+      right: this.horizontalGutter ? this.sideGutter(false) : 0,
+    })
     .alignItems(HorizontalAlign.Center)
     .clip(false)
     .hitTestBehavior(HitTestMode.Default)

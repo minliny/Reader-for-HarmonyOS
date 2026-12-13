@@ -123,6 +123,17 @@ export struct SourceCatalogRow {
     }
   }
 
+  private checkStatusLabel(): string {
+    switch (sourceCheckTone(this.source)) {
+      case 'checking': return '检测中';
+      case 'good': return '可用';
+      case 'partial': return '部分异常';
+      case 'deepFail':
+      case 'earlyFail': return '异常';
+      default: return '未检测';
+    }
+  }
+
   private hasLogin(): boolean {
     return this.source.loginUrl !== undefined;
   }
@@ -268,7 +279,7 @@ export struct SourceCatalogRow {
           .scale(readerPressScale(this.pressed === 'check', this.reduceMotion))
           .opacity(readerPressOpacity(this.pressed === 'check', this.reduceMotion))
           .enabled(!this.busy)
-          .accessibilityText(`检测 ${this.source.name}`)
+          .accessibilityText(`${this.checkStatusLabel()}，检测 ${this.source.name}`)
           .onTouch((event: TouchEvent): void => {
             event.stopPropagation();
             this.rowPress.observe(event, 'check', this.pressEnabled && this.acceptsAction());
