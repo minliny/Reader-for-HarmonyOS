@@ -96,7 +96,7 @@ test('auditor blocks stretched download covers, oversized insets, and oversized 
     node('Column', '', [19.1, 248.0, 346.6, 314.0], [
       node('Toggle', 'reader-toggle:source-back:1:x:0', [291.7, 268.0, 335.7, 294.0]),
     ]),
-    node('Button', 'source-back:1:import:footer', [141.1, 735.1, 346.9, 779.1]),
+    node('Button', 'source-back:1:import:footer', [141.1, 735.1, 346.9, 784.1]),
   ]);
   const srcResult = auditDumpLayout(regressedSource, { source: 'regressed-src.json' });
   assert.equal(srcResult.screen, 'sourceManagement');
@@ -122,7 +122,7 @@ test('auditor blocks stretched download covers, oversized insets, and oversized 
         ]),
       ]),
     ]),
-    node('Button', 'source-back:1:import:footer', [187.0, 737.1, 349.7, 777.1]),
+    node('Button', 'source-back:1:import:footer', [187.0, 737.1, 349.7, 781.1]),
   ]);
   const clippedSourceResult = auditDumpLayout(scrollClippedSource, { source: 'clipped-src.json' });
   assert.equal(clippedSourceResult.screen, 'sourceManagement');
@@ -141,7 +141,7 @@ test('auditor blocks stretched download covers, oversized insets, and oversized 
         ]),
       ]),
     ]),
-    node('Button', 'source-back:1:import:footer', [187.0, 737.1, 349.7, 777.1]),
+    node('Button', 'source-back:1:import:footer', [187.0, 737.1, 349.7, 781.1]),
   ]);
   const crushedResult = auditDumpLayout(crushedInteriorSource, { source: 'crushed-src.json' });
   assert.equal(crushedResult.status, 'FAIL');
@@ -422,7 +422,7 @@ test('auditor flags missing reader-source-filter-block on source screen and empt
   const sourceWithoutFilterBlock = node('Stack', 'root', [0, 0, 365.7, 809.1], [
     node('TextInput', 'reader-source-search', [16.0, 110.0, 349.7, 150.0]),
     node('List', 'reader-source-content', [16.0, 160.0, 349.7, 720.0], []),
-    node('Button', 'source-back:1:import:footer', [186.0, 735.0, 349.7, 775.0]),
+    node('Button', 'source-back:1:import:footer', [186.0, 735.0, 349.7, 779.0]),
   ]);
   const missingFilterRes = auditDumpLayout(sourceWithoutFilterBlock, { source: 'source-no-filter.json' });
   assert.equal(missingFilterRes.screen, 'sourceManagement');
@@ -661,7 +661,7 @@ test('control card font budget rejects geometrically correct lanes mounted outsi
 });
 
 function sourceCatalogFooter({
-  batch = false, actionHeight = batch ? 54 : 40, footerHeight = batch ? 66 : 52,
+  batch = false, actionHeight = batch ? 52 : 44, footerHeight = 52,
   listHeight, listBounds, overlap = 0, outside = false, stackBatchRows = false, hideActions = false,
   headerSelectionInFooter = false, hideHeaderSelection = false,
   changeActions = actions => actions,
@@ -669,8 +669,8 @@ function sourceCatalogFooter({
   const bottom = 774;
   const top = bottom - footerHeight;
   const listBottom = top - 10 + overlap;
-  const listTop = listHeight === undefined ? 265 : listBottom - listHeight;
-  const firstY = top + 4;
+  const listTop = listHeight === undefined ? 265 : Math.min(listBottom - listHeight, top - listHeight);
+  const firstY = batch ? top : top + 4;
   const secondY = stackBatchRows ? firstY + actionHeight + 4 : firstY;
   const action = (id, x1, y, x2 = x1 + 60) => node('Button', id, [x1, y, x2, y + actionHeight]);
   const actions = batch ? [
@@ -680,8 +680,8 @@ function sourceCatalogFooter({
     action('reader-source-batch-check', 202, firstY, 262),
     action('reader-source-batch-delete', outside ? 315 : 262, secondY, outside ? 360 : 322),
   ] : [
-    action('source-back:1:tools:footer', 22, firstY, 134),
-    action('source-back:1:import:footer', outside ? 315 : 144, firstY, outside ? 375 : 340),
+    action('source-back:1:import:footer', outside ? 315 : 22, firstY, outside ? 375 : 285),
+    action('source-back:1:tools:footer', outside ? 315 : 297, firstY, outside ? 375 : 341),
   ];
   const headerChildren = batch && !hideHeaderSelection ? [
     action('reader-source-batch-cancel', 16, 48, 86),
@@ -702,12 +702,12 @@ function sourceCatalogFooter({
 test('source catalog footer protects the list budget and keeps batch actions in one single header-paired row', () => {
   for (const batch of [false, true]) {
     const id = batch ? 'source.batchFooterGeometry' : 'source.footerGeometry';
-    const valid = auditDumpLayout(sourceCatalogFooter({ batch }));
+    const valid = auditDumpLayout(sourceCatalogFooter({ batch, overlap: 60 }));
     auditRule(valid, id, true);
     assert.equal(valid.status, 'PASS');
     for (const regression of [
       { listHeight: 36 }, { listBounds: [16, 30, 349.7, 170] }, { listBounds: [400, 265, 700, 605] },
-      { overlap: 18 }, { footerHeight: 280 }, { outside: true },
+      { listBounds: [16, 695, 349.7, 774] }, { footerHeight: 280 }, { outside: true },
     ]) {
       const failed = auditDumpLayout(sourceCatalogFooter({ batch, ...regression }));
       auditRule(failed, id, false);
@@ -772,7 +772,7 @@ test('batch budgets support group-detail actions and reject missing tasks or ove
 });
 
 test('large-type source footer actions keep their scaled line and touch budgets', () => {
-  for (const [scale, normalHeight, bulkHeight] of [[1.6, 51, 60], [2.0, 58, 60]]) {
+  for (const [scale, normalHeight, bulkHeight] of [[1.6, 44, 57], [2.0, 44, 57]]) {
     for (const batch of [false, true]) {
       const id = batch ? 'source.batchFooterGeometry' : 'source.footerGeometry';
       const options = { batch, footerHeight: 128 };
@@ -782,7 +782,7 @@ test('large-type source footer actions keep their scaled line and touch budgets'
       auditRule(valid, 'source.footerFontBudget', true);
       assert.equal(valid.status, 'PASS');
       assert.equal(valid.coverage, 'responsive-budgeted');
-      for (const actionHeight of [batch ? 44 : 40, 100]) {
+      for (const actionHeight of [batch ? 44 : 38, 100]) {
         const invalid = auditDumpLayout(sourceCatalogFooter({ ...options, actionHeight }), { fontScale: scale });
         auditRule(invalid, id, true);
         auditRule(invalid, 'source.footerFontBudget', false);

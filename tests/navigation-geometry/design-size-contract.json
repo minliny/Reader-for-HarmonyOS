@@ -280,7 +280,7 @@
         "id": "sourceManagement.footerButtons",
         "label": "书源底部操作按钮高度",
         "match": { "idSuffixIn": [":tools:footer", ":import:footer"] },
-        "height": [38, 42],
+        "height": [42, 46],
         "severity": "BLOCK"
       }
     ],
