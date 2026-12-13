@@ -1296,7 +1296,7 @@ export class ReaderControlPanelLayoutGeometry {
   }
 
   private quickHeight(layout: ReaderControlLayoutSnapshot, height: number): number {
-    return this.env.visualDirectSheet() ? layout.quickPanelHeight ?? this.islandHeight(height) : height;
+    return this.sheetPresentation() ? layout.quickPanelHeight ?? this.islandHeight(height) : height;
   }
 
   basePresentedDockTop(): number {

@@ -208,7 +208,6 @@ export class ReaderControlDirectorySession<Frame = object, Resources = object> {
     geometry.invalidateBackdrop();
     geometry.hideKeyboardIfVisible();
     geometry.dismissTemporaryLayers();
-    host.search().cancel();
     host.replace().advancePanel();
     host.resetSearch();
     if (host.canResumeReading()) {
