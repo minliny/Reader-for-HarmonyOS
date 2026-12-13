@@ -76,8 +76,11 @@ test('host design size contract matches Reader-UI with the shipped bookshelf pil
     const design = readFileSync(authoritativePath, 'utf8');
     // PR #144 adopted the filter toggle's 34vp box for both native view pills.
     const previousPillSizes = /(^        "id": "bookshelf\.view(?:Cover|List)Pill",\n        "label": [^\n]+\n        "match": [^\n]+\n)        "width": \[29, 31\],\n        "height": \[28, 31\],$/gm;
-    assert.equal(contractRaw, design.replace(previousPillSizes,
-      '$1        "width": [33, 35],\n        "height": [33, 35],'));
+    const previousSourceFooterHeight = /(^        "id": "sourceManagement\.footerButtons",\n        "label": [^\n]+\n        "match": [^\n]+\n)        "height": \[38, 42\],$/gm;
+    const normalizedDesign = design
+      .replace(previousPillSizes, '$1        "width": [33, 35],\n        "height": [33, 35],')
+      .replace(previousSourceFooterHeight, '$1        "height": [42, 46],');
+    assert.equal(contractRaw, normalizedDesign);
   }
   assert.equal(contract.schemaVersion, 1);
   assert.equal(contract.specName, '墨纸青松 2.0');

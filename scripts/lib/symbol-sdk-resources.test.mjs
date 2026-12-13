@@ -339,24 +339,33 @@ function assertGlyphTarget(button) {
   }
 }
 
-test('the source check glyph owns a separate target from the delayed catalog row and switch', () => {
+test('the source check glyph owns a separate target from the delayed catalog row, login pill and switch', () => {
   const nodes = files.get('features/source/ui/SourceCatalogRow.ets');
-  const check = nodes.find(node => callName(node) === 'Button' && node.body &&
-    nodesIn(node.body).some(icon => callName(icon) === 'readerUiSymbol' && literal(icon.arguments[0]) === 'check'));
-  assert.ok(check);
+  const idStartsWith = (button, prefix) => {
+    const ids = modifiers(button).get('id');
+    return ids?.length === 1 && textOf(ids[0]).includes(prefix);
+  };
+  const check = nodes.find(node => callName(node) === 'Button' && idStartsWith(node, 'reader-source-check:'));
+  const login = nodes.find(node => callName(node) === 'Button' && idStartsWith(node, 'reader-source-login:'));
+  assert.ok(check && login);
   assertGlyphTarget(check);
+  const loginAttrs = modifiers(login);
+  const loginRegion = loginAttrs.get('responseRegion')[0];
+  assert.equal(callName(loginRegion), 'readerUnionTouchRegion');
+  assert.equal(Number(loginRegion.arguments[0].text), 60);
+  assert.equal(Number(loginRegion.arguments[1].text), 28);
   let surface = check.parent;
   while (surface && callName(surface) !== 'Stack') surface = surface.parent;
   assert.ok(surface);
   const controls = nodesIn(surface.body).filter(node => ['Button', 'ReaderToggle'].includes(callName(node)));
-  assert.equal(controls.length, 3);
-  const main = controls.find(node => node !== check && callName(node) === 'Button');
+  assert.equal(controls.length, 4);
+  const main = controls.find(node => node !== check && node !== login && callName(node) === 'Button');
   const toggle = controls.find(node => callName(node) === 'ReaderToggle');
   assert.ok(main && toggle);
   assert.equal(literal(modifiers(main).get('width')[0]), '100%');
   assert.equal(literal(modifiers(main).get('height')[0]), '100%');
   const targets = new Set();
-  for (const button of [main, check]) {
+  for (const button of [main, check, login]) {
     assert.ok(!nodesIn(button.body).some(node => node !== button && controls.includes(node)));
     const attrs = modifiers(button);
     assert.ok(attrs.has('onClick') && attrs.has('accessibilityText'));
@@ -369,7 +378,7 @@ test('the source check glyph owns a separate target from the delayed catalog row
     assert.ok(key && !targets.has(key));
     targets.add(key);
     assert.ok(nodesIn(feedback.arguments[5]).some(node => literal(node) === key));
-    if (button === check) assert.ok(touch.some(call => propName(call.expression) === 'stopPropagation'));
+    if (button === check || button === login) assert.ok(touch.some(call => propName(call.expression) === 'stopPropagation'));
     assert.equal(textOf(attrs.get('scale')[0].arguments[0]), textOf(feedback.arguments[5]));
   }
   assert.ok(property(toggle.arguments[0], 'onToggle'));

@@ -3,11 +3,13 @@ import { readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessi
 import { readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
-import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
+import { readerAppColor, type ReaderAppColorRole } from '../../../ui/foundation/ReaderAppColors';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { ReaderDelayedRowPress, readerAnimatePress, readerPressOpacity, readerPressScale } from '../../../ui/foundation/ReaderPressMotion';
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
+import type { ReaderUiSymbolKind } from '../../../ui/foundation/ReaderUiSymbolCatalog';
+import { sourceCheckTone, sourceDisplayDomain } from '../application/SourceCatalogPolicy';
 
 @Component
 export struct SourceSelectionMark {
@@ -70,8 +72,10 @@ export struct SourceSelectionRow {
 }
 
 const SOURCE_TOGGLE_INSET = 12;
-const SOURCE_CHECK_INSET = SOURCE_TOGGLE_INSET + 44 + 10;
+const SOURCE_CHECK_INSET = SOURCE_TOGGLE_INSET + 44 + 8;
+const SOURCE_LOGIN_INSET = SOURCE_CHECK_INSET + 32 + 6;
 const SOURCE_ROW_ACTION_INSET = SOURCE_CHECK_INSET + 32 + 10;
+const SOURCE_ROW_ACTION_INSET_WITH_LOGIN = SOURCE_LOGIN_INSET + 60 + 8;
 
 @Component
 export struct SourceCatalogRow {
@@ -93,6 +97,7 @@ export struct SourceCatalogRow {
   acceptsAction: () => boolean = (): boolean => false;
   onToggleSelected: () => void = (): void => {};
   onOpenCheck: () => void = (): void => {};
+  onOpenLogin: () => void = (): void => {};
   onSetEnabled: (enabled: boolean) => void = (): void => {};
   onOpenActions: () => void = (): void => {};
 
@@ -100,13 +105,67 @@ export struct SourceCatalogRow {
   private clearPress(): void { this.rowPress.cancel(); }
 
   private subtitleText(): string {
-    return this.source.lastCheckSummary ?? this.source.group ?? this.source.baseUrl;
+    return sourceDisplayDomain(this.source.baseUrl) || this.source.baseUrl;
+  }
+
+  private checkSymbol(): ReaderUiSymbolKind {
+    return this.source.checkState === 'checking' ? 'refresh' : 'waveform';
+  }
+
+  private checkColorRole(): ReaderAppColorRole {
+    switch (sourceCheckTone(this.source)) {
+      case 'checking': return 'TOK_PRIMARY_DARK';
+      case 'good': return 'app.sourceUi.statusContent';
+      case 'partial': return 'app.sourceUi.statusPartial';
+      case 'deepFail': return 'app.sourceUi.statusDeepFailure';
+      case 'earlyFail': return 'app.sourceUi.statusEarlyFailure';
+      default: return 'TOK_MUTED';
+    }
+  }
+
+  private checkStatusLabel(): string {
+    switch (sourceCheckTone(this.source)) {
+      case 'checking': return '检测中';
+      case 'good': return '可用';
+      case 'partial': return '部分异常';
+      case 'deepFail':
+      case 'earlyFail': return '异常';
+      default: return '未检测';
+    }
+  }
+
+  private hasLogin(): boolean {
+    return this.source.loginUrl !== undefined;
+  }
+
+  private loginGlyph(): string {
+    if (this.source.loginState === 'verified') return '✓';
+    if (this.source.loginState === 'expired') return '!';
+    return '·';
+  }
+
+  private loginBgRole(): ReaderAppColorRole {
+    if (this.source.loginState === 'verified') return 'TOK_PRIMARY_SOFT';
+    if (this.source.loginState === 'expired') return 'app.sourceUi.dangerSurface';
+    return 'TOK_SURFACE_FIELD';
+  }
+
+  private loginTextRole(): ReaderAppColorRole {
+    if (this.source.loginState === 'verified') return 'TOK_PRIMARY_DARK';
+    if (this.source.loginState === 'expired') return 'TOK_DANGER';
+    return 'TOK_MUTED';
+  }
+
+  private loginTitle(): string {
+    if (this.source.loginState === 'verified') return '已登录';
+    if (this.source.loginState === 'expired') return '需登录验证';
+    return '未登录';
   }
 
   private rowHeight(): number {
     return this.fontScale >= 1.6
-      ? readerScaledControlHeight(88, 56, this.fontScale)
-      : readerScaledControlHeight(58, 34, this.fontScale);
+      ? readerScaledControlHeight(84, 52, this.fontScale)
+      : readerScaledControlHeight(56, 34, this.fontScale);
   }
 
   @Builder
@@ -114,16 +173,16 @@ export struct SourceCatalogRow {
     Row({ space: 10 }) {
       if (this.batch) {
         SourceSelectionMark({ selected: this.selected, scheme: this.scheme });
+      } else {
+        Stack({ alignContent: Alignment.Center }) {
+          Text(this.source.category === 'comic' ? '漫' : '文')
+            .fontSize(13).lineHeight('18fp').fontWeight(600)
+            .fontColor(readerAppColor(this.source.category === 'comic' ? 'TOK_ACCENT' : 'TOK_PRIMARY_DARK', this.scheme));
+        }
+          .width(32).constraintSize({ minHeight: readerScaledControlHeight(32, 18, this.fontScale) }).borderRadius(8).flexShrink(0)
+          .backgroundColor(readerAppColor(this.source.category === 'comic' ? 'TOK_SURFACE_FIELD' : 'TOK_PRIMARY_SOFT', this.scheme))
+          .accessibilityLevel('no');
       }
-      Stack({ alignContent: Alignment.Center }) {
-        Text(this.source.category === 'comic' ? '漫' : '文')
-          .fontSize(13).lineHeight('18fp').fontWeight(FontWeight.Medium)
-          .fontColor(readerAppColor(this.source.category === 'comic' ? 'TOK_ACCENT' : 'TOK_PRIMARY_DARK', this.scheme));
-      }
-        .width(34).constraintSize({ minHeight: readerScaledControlHeight(34, 18, this.fontScale) }).borderRadius(9).flexShrink(0)
-        .backgroundColor(readerAppColor(this.source.category === 'comic' ? 'TOK_SURFACE_FIELD' : 'TOK_PRIMARY_SOFT', this.scheme))
-        .border({ width: 1, color: readerAppColor('TOK_LINE', this.scheme) })
-        .accessibilityLevel('no');
       Column({ space: 2 }) {
         Text(this.source.name).fontSize(14.5).lineHeight('19fp').fontWeight(FontWeight.Medium)
           .maxLines(this.fontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -134,19 +193,25 @@ export struct SourceCatalogRow {
       }
         .layoutWeight(1).alignItems(HorizontalAlign.Start)
         .hitTestBehavior(HitTestMode.None);
+      if (this.batch) {
+        Text(this.source.enabled ? '已启用' : '已停用')
+          .fontSize(12).lineHeight('16fp').fontWeight(FontWeight.Medium)
+          .fontColor(readerAppColor(this.source.enabled ? 'app.sourceUi.statusContent' : 'TOK_MUTED', this.scheme))
+          .flexShrink(0);
+      }
     }.width('100%').alignItems(VerticalAlign.Center);
   }
 
   build() {
-    // The full-width native button owns the row. Check and toggle are sibling
-    // targets, so neither gesture can open the menu or press its background.
+    // The full-width native button owns the row. Login, check, and toggle are
+    // sibling targets, so none of those taps fall through into the row sheet.
     Stack({ alignContent: Alignment.End }) {
       Button({ type: ButtonType.Normal, stateEffect: false }) {
         this.rowContent();
       }
         .id(this.batch ? 'reader-source-batch-row:' + this.source.sourceId : undefined)
         .width('100%').height('100%')
-        .padding({ left: 12, right: this.batch ? 12 : SOURCE_ROW_ACTION_INSET })
+        .padding({ left: 12, right: this.batch ? 12 : (this.hasLogin() ? SOURCE_ROW_ACTION_INSET_WITH_LOGIN : SOURCE_ROW_ACTION_INSET) })
         .border({ width: TOK_BORDER_W, color: readerAppColor(this.batch && this.selected ? 'TOK_PRIMARY_BORDER' : 'TOK_LINE', this.scheme) })
         .attributeModifier(new ReaderPressFeedback(readerAppColor(this.batch && this.selected ?
           'app.sourceUi.selected' : 'TOK_CARD_BG', this.scheme), this.scheme, 14, 14, this.pressEnabled,
@@ -166,21 +231,55 @@ export struct SourceCatalogRow {
           else this.onOpenActions();
         });
       if (!this.batch) {
+        if (this.hasLogin()) {
+          Button({ type: ButtonType.Normal, stateEffect: false }) {
+            Row({ space: 4 }) {
+              Stack({ alignContent: Alignment.Center }) {
+                Text(this.loginGlyph())
+                  .fontSize(10).lineHeight('12fp').fontWeight(FontWeight.Bold)
+                  .fontColor(readerAppColor(this.loginTextRole(), this.scheme));
+              }
+                .width(14).height(14).borderRadius(7)
+                .border({ width: 1, color: readerAppColor(this.loginTextRole(), this.scheme) })
+                .accessibilityLevel('no');
+              Text('登录')
+                .fontSize(11.5).lineHeight('15fp').fontWeight(600)
+                .fontColor(readerAppColor(this.loginTextRole(), this.scheme));
+            }.width('100%').height('100%').justifyContent(FlexAlign.Center).alignItems(VerticalAlign.Center);
+          }
+            .id('reader-source-login:' + this.source.sourceId)
+            .width(60).height(28).padding(0).margin({ right: SOURCE_LOGIN_INSET }).zIndex(1)
+            .responseRegion(readerUnionTouchRegion(60, 28))
+            .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE_STRONG', this.scheme) })
+            .attributeModifier(new ReaderPressFeedback(readerAppColor(this.loginBgRole(), this.scheme), this.scheme,
+              14, 14, this.pressEnabled, this.pressed === 'login', false))
+            .scale(readerPressScale(this.pressed === 'login', this.reduceMotion))
+            .opacity(readerPressOpacity(this.pressed === 'login', this.reduceMotion))
+            .enabled(!this.busy)
+            .accessibilityText(`${this.loginTitle()}，打开 ${this.source.name} 登录页`)
+            .onTouch((event: TouchEvent): void => {
+              event.stopPropagation();
+              this.rowPress.observe(event, 'login', this.pressEnabled && this.acceptsAction());
+            })
+            .onClick((): void => {
+              if (!this.busy && this.acceptsAction()) this.onOpenLogin();
+            });
+        }
         Button({ type: ButtonType.Normal, stateEffect: false }) {
           ReaderSymbolIcon({
-            symbol: readerUiSymbol('check'), iconSize: 15,
-            iconColor: readerAppColor('TOK_PRIMARY_DARK', this.scheme),
+            symbol: readerUiSymbol(this.checkSymbol()), iconSize: 15,
+            iconColor: readerAppColor(this.checkColorRole(), this.scheme),
           });
         }
           .id('reader-source-check:' + this.source.sourceId)
           .width(32).height(32).padding(0).margin({ right: SOURCE_CHECK_INSET }).zIndex(1)
           .responseRegion(readerUnionTouchRegion(32, 32))
-          .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_PRIMARY_SOFT', this.scheme), this.scheme,
+          .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme,
             16, 16, this.pressEnabled, this.pressed === 'check', false))
           .scale(readerPressScale(this.pressed === 'check', this.reduceMotion))
           .opacity(readerPressOpacity(this.pressed === 'check', this.reduceMotion))
           .enabled(!this.busy)
-          .accessibilityText(`检测 ${this.source.name}`)
+          .accessibilityText(`${this.checkStatusLabel()}，检测 ${this.source.name}`)
           .onTouch((event: TouchEvent): void => {
             event.stopPropagation();
             this.rowPress.observe(event, 'check', this.pressEnabled && this.acceptsAction());

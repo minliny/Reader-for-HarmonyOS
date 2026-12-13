@@ -97,26 +97,31 @@ export struct DetailSynopsis {
         .backgroundColor(readerAppColor('TOK_PRIMARY_DARK', this.scheme))
         .opacity(this.scheme === 'night' ? 0.44 : 0.36)
         .accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
-      Stack({ alignContent: Alignment.Bottom }) {
-        Text(this.synopsis.text)
-          .width('100%')
-          .fontFamily(TYPE_BOOK_DETAIL_SUMMARY.fontFamily)
-          .fontWeight(TYPE_BOOK_DETAIL_SUMMARY.fontWeight)
-          .fontSize(TYPE_BOOK_DETAIL_SUMMARY.fontSizeFp)
-          .lineHeight(readerLineHeightFp(TYPE_BOOK_DETAIL_SUMMARY.lineHeightFp, TYPE_BOOK_DETAIL_SUMMARY.fontSizeFp))
-          .fontColor(readerAppColor('TOK_INK', this.scheme))
-          .opacity(0.86)
-          .maxLines(this.collapsed() ? DETAIL_SYNOPSIS_COLLAPSED_LINES : 2147483647)
-          .textOverflow({ overflow: TextOverflow.Clip });
-        if (this.collapsed()) {
-          Column().width('100%').height('18fp')
-            .linearGradient(this.paperFade())
-            .transition(TransitionEffect.OPACITY.animation(readerMotionAnimateParam('dropdown.menu.collapse', this.reduceMotion)))
-            .accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
+      Column() {
+        Stack({ alignContent: Alignment.Bottom }) {
+          Text(this.synopsis.text)
+            .width('100%')
+            .fontFamily(TYPE_BOOK_DETAIL_SUMMARY.fontFamily)
+            .fontWeight(TYPE_BOOK_DETAIL_SUMMARY.fontWeight)
+            .fontSize(TYPE_BOOK_DETAIL_SUMMARY.fontSizeFp)
+            .lineHeight(readerLineHeightFp(TYPE_BOOK_DETAIL_SUMMARY.lineHeightFp, TYPE_BOOK_DETAIL_SUMMARY.fontSizeFp))
+            .fontColor(readerAppColor('TOK_INK', this.scheme))
+            .opacity(0.86)
+            .maxLines(this.collapsed() ? DETAIL_SYNOPSIS_COLLAPSED_LINES : 2147483647)
+            .textOverflow({ overflow: TextOverflow.Clip });
+          if (this.collapsed()) {
+            Column().width('100%').height('18fp')
+              .linearGradient(this.paperFade())
+              .transition(TransitionEffect.OPACITY.animation(readerMotionAnimateParam('dropdown.menu.collapse', this.reduceMotion)))
+              .accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
+          }
         }
+        .width('100%')
+        .onAreaChange((_oldArea: Area, area: Area): void => this.updateTextWidth(readerPageAreaLength(area.width)));
+        if (this.synopsis.kind === 'long') this.toggle();
       }
       .layoutWeight(1)
-      .onAreaChange((_oldArea: Area, area: Area): void => this.updateTextWidth(readerPageAreaLength(area.width)));
+      .alignItems(HorizontalAlign.Start);
     }.width('100%');
   }
 
@@ -131,7 +136,7 @@ export struct DetailSynopsis {
         ReaderSymbolIcon({ symbol: readerUiSymbol('chevronDown'), iconSize: 12,
           iconColor: readerAppColor('TOK_GREEN', this.scheme) })
           .rotate({ angle: this.expanded ? 180 : 0 });
-      }.alignItems(VerticalAlign.Center);
+      }.width('100%').justifyContent(FlexAlign.Start).alignItems(VerticalAlign.Center);
     }
     .scale(readerPressScale(this.pressed, this.reduceMotion))
     .opacity(readerPressOpacity(this.pressed, this.reduceMotion))
@@ -157,7 +162,6 @@ export struct DetailSynopsis {
           .lineHeight(readerLineHeightFp(TYPE_CARD_SECTION_HEADING.lineHeightFp, 15))
           .fontColor(readerAppColor('TOK_INK', this.scheme)).margin({ bottom: 6 });
         this.summaryText();
-        if (this.synopsis.kind === 'long') this.toggle();
       }
       .id('reader-detail-synopsis')
       .width('100%').padding({

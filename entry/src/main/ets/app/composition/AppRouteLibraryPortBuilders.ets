@@ -9,18 +9,15 @@ import type { BookshelfDetailScenePorts, BookshelfSceneDestination, BookshelfSce
 import type { SharedDownloadPresentation } from '../../features/downloads/presentation/SharedDownloadPresentation';
 import type { RemoteReadingSession } from '../../common/reading/ReadingFlowTypes';
 import type { ReadingBookDetail } from '../../common/reading/ReadingBookDetail';
-import type { ReadingCommitPresentation } from '../../features/reading/presentation/ReadingCommitPresentation';
 import type { ReadingEntryPresentation } from '../../features/reading/presentation/ReadingEntryPresentation';
 import type { LibrarySearchPresentation } from '../../features/search/presentation/LibrarySearchPresentation';
 import type { RulesManagementPresentation } from '../../features/settings/presentation/RulesManagementPresentation';
 import type { SettingsPresentation } from '../../features/settings/presentation/SettingsPresentation';
 import type { SourceJourneyPresentation } from '../../features/source/presentation/SourceJourneyPresentation';
 import type { SourceSwitchPresentation } from '../../features/source/presentation/SourceSwitchPresentation';
-import type { MangaSourceSwitchPresentation } from '../../features/manga/presentation/MangaSourceSwitchPresentation';
 import type { ReaderSurfaceRect } from '../../ui/layout/ReaderSurfaceRect';
 import { ReaderTransientFeedback, READER_FEEDBACK_EXTENDED_MS } from '../../ui/feedback/ReaderTransientFeedback';
-import type { ReaderNativeAlertOptions, ReaderNativeAlertSpecId } from '../../ui/platform/ReaderNativeAlertOwner';
-import type { ReaderNavigation, ReaderNavigationSnapshot, ReaderBackTarget, ReaderRoute, ReaderRouteMotionKind, SettingsSection, TemporaryBackScope } from '../navigation/ReaderNavigation';
+import type { ReaderNavigation, ReaderNavigationSnapshot, ReaderBackTarget, ReaderRoute, SettingsSection, TemporaryBackScope } from '../navigation/ReaderNavigation';
 import type { SettingsDestination } from './SettingsScenes';
 import type { ReaderDownloadJourney, ReaderDownloadJourneyPorts, ReaderDownloadJourneyScope } from './ReaderDownloadJourney';
 import type { ReaderExitActions } from './ReaderExitActions';
@@ -29,7 +26,6 @@ import type { ReaderLibraryJourney, ReaderLibraryJourneyPorts, ReaderLibraryScop
 import type { ReaderReadingEntryActions } from './ReaderReadingEntryActions';
 import type { ReaderSettingsJourney, ReaderSettingsJourneyPorts, ReaderSettingsJourneyScope } from './ReaderSettingsJourney';
 import type { ReaderSourceJourney, ReaderSourceJourneyPorts, ReaderSourceJourneyScope } from './ReaderSourceJourney';
-import type { JsonImportPresentation } from './JsonImportPresentation';
 
 export class AppRouteFrameCallback extends FrameCallback {
   private readonly action: () => void;
@@ -38,98 +34,201 @@ export class AppRouteFrameCallback extends FrameCallback {
   onIdle(_remaining: number): void {}
 }
 
-export interface AppRouteLibraryPortHost {
+export interface ShelfReadPortHost {
+  readonly bookshelfProjectionScene: () => BookshelfProjectionScene | undefined;
+  readonly librarySearch: LibrarySearchPresentation;
+  readonly sourceJourney: SourceJourneyPresentation;
+  readonly libraryJourney: () => ReaderLibraryJourney;
+  readonly traceStartupStage: (stage: string, status?: string) => void;
+  readonly beginStartupStage: (stage: string) => number;
+  readonly endStartupStage: (stage: string, startedAt: number, status: string) => void;
+}
+
+export interface ShelfMutationPortHost {
   readonly ui: () => UIContext;
   readonly route: () => ReaderRoute;
   readonly navigationGeneration: () => number;
   readonly mounting: () => number;
-  readonly instanceIdentity: () => number;
+  readonly instanceIdentity: number;
+  readonly mountedOwner: () => ReaderRuntimeOwner | undefined;
+  readonly isCurrentRuntime: (owner: ReaderRuntimeOwner | undefined) => boolean;
+  readonly retired: () => boolean;
+  readonly foreground: () => boolean;
+  readonly webCapturesInput: () => boolean;
+  readonly transientFeedback: ReaderTransientFeedback;
+  readonly bookshelfHost: BookshelfHost;
+  readonly shelfRead: () => BookshelfReadPresentation;
+  readonly readingEntry: ReadingEntryPresentation;
+  readonly sourceSwitchPresentation: SourceSwitchPresentation;
+  readonly invalidateBookshelfProjection: () => void;
+  readonly refreshBookshelf: () => void;
+  readonly applyBookshelfState: (shelf: BookshelfDataState) => void;
+  readonly refreshSearchShelfMembership: () => void;
+  readonly showReadingFailure: (title: string, message: string) => void;
+  readonly openBookRemovalDialog: (message: string, action: () => void) => void;
+  readonly libraryJourney: () => ReaderLibraryJourney;
+}
+
+export interface LibraryJourneyPortHost {
+  readonly ui: () => UIContext;
+  readonly mounting: () => number;
+  readonly instanceIdentity: number;
   readonly mountedOwner: () => ReaderRuntimeOwner | undefined;
   readonly currentReadingRuntime: () => ReaderRuntimeOwner | undefined;
   readonly isCurrentRuntime: (owner: ReaderRuntimeOwner | undefined) => boolean;
   readonly retired: () => boolean;
   readonly foreground: () => boolean;
   readonly webCapturesInput: () => boolean;
-  readonly wideSettings: () => boolean;
-  readonly scheme: () => string;
-  readonly detailContentIsForeground: () => boolean;
-  readonly detailOwnsRoute: () => boolean;
-  readonly isCurrentDetailPresentation: (identity: string, owner: ReaderRuntimeOwner | undefined) => boolean;
-  readonly isCurrentBookshelfPresentation: (generation: number, owner: ReaderRuntimeOwner | undefined, mounting: number) => boolean;
-  readonly isInteractiveBookshelfPresentation: (generation: number, owner: ReaderRuntimeOwner | undefined, mounting: number) => boolean;
   readonly bookshelfContentAcceptsInput: () => boolean;
-  readonly rulesManagementInputAllowed: () => boolean;
-  readonly bookshelfProjectionScene: () => BookshelfProjectionScene | undefined;
-  readonly navigationOwner: ReaderNavigation;
   readonly transientFeedback: ReaderTransientFeedback;
-  readonly bookshelfHost: () => BookshelfHost;
-  readonly shelfRead: () => BookshelfReadPresentation;
-  readonly shelfMutations: () => BookshelfMutationPresentation;
+  readonly bookshelfHost: BookshelfHost;
+  readonly shelfManagement: BookshelfManagementPresentation;
+  readonly shelfRead: BookshelfReadPresentation;
+  readonly shelfMutations: BookshelfMutationPresentation;
+  readonly librarySearch: LibrarySearchPresentation;
+  readonly libraryAcquisition: ReaderLibraryAcquisitionBinding;
+  readonly readingEntry: ReadingEntryPresentation;
+  readonly readingEntryActions: ReaderReadingEntryActions;
   readonly checkBookshelfCatalog: (books: ShelfBook[], automatic: boolean) => void;
-  readonly reconcileBookshelfCatalog: (generation: number) => void;
-  readonly shelfManagement: () => BookshelfManagementPresentation;
-  readonly detailShelf: () => BookshelfDetailPresentation;
-  readonly readingEntry: () => ReadingEntryPresentation;
-  readonly readingEntryActions: () => ReaderReadingEntryActions;
-  readonly readingCommits: () => ReadingCommitPresentation;
-  readonly readingExitActions: () => ReaderExitActions;
-  readonly librarySearch: () => LibrarySearchPresentation;
-  readonly libraryAcquisition: () => ReaderLibraryAcquisitionBinding;
-  readonly libraryJourney: () => ReaderLibraryJourney;
-  readonly settingsPresentation: () => SettingsPresentation;
-  readonly rulesPresentation: () => RulesManagementPresentation;
-  readonly settingsNavigation: () => ReaderSettingsJourney;
-  readonly sourceJourney: () => SourceJourneyPresentation;
-  readonly sourceNavigation: () => ReaderSourceJourney;
-  readonly downloadPresentation: () => SharedDownloadPresentation;
-  readonly downloadNavigation: () => ReaderDownloadJourney;
-  readonly jsonImportPresentation: () => JsonImportPresentation;
-  readonly sourceSwitchPresentation: () => SourceSwitchPresentation;
-  readonly mangaSourceSwitch: () => MangaSourceSwitchPresentation;
+  readonly preparePersistedShelfBooks: () => void;
+  readonly traceStartupStage: (stage: string, status?: string) => void;
+  readonly sourceDisplayName: (sourceId: string) => string;
+  readonly showReadingFailure: (title: string, message: string) => void;
   readonly advanceNavigation: (publish?: boolean) => number;
   readonly publishNavigation: (snapshot: ReaderNavigationSnapshot) => void;
-  readonly navigateTo: (route: ReaderRoute, motion?: ReaderRouteMotionKind) => void;
-  readonly refreshBookshelf: () => void;
-  readonly invalidateBookshelfProjection: () => void;
-  readonly applyBookshelfState: (shelf: BookshelfDataState) => void;
   readonly refreshSearchShelfMembership: () => void;
-  readonly preparePersistedShelfBooks: () => void;
-  readonly prepareVisibleReadingBooks: (books: ShelfBook[]) => void;
-  readonly openBookRemovalDialog: (message: string, action: () => void) => void;
-  readonly showReadingFailure: (title: string, message: string) => void;
-  readonly showOfflineDownloadFeedback: (message: string) => void;
-  readonly showIndexAlert: (spec: ReaderNativeAlertSpecId, options: ReaderNativeAlertOptions, current: () => boolean) => void;
-  readonly sourceDisplayName: (sourceId: string) => string;
+  readonly refreshBookshelf: () => void;
   readonly openDiscover: (returningFromDetail?: boolean, motion?: 'tab') => void;
-  readonly openSync: () => void;
-  readonly setSettingsSection: (section: SettingsSection) => void;
-  readonly closeDirectory: () => void;
-  readonly requestReadingExit: () => void;
-  readonly handleDetailBack: () => void;
+  readonly onBackPress: () => boolean;
+}
+
+export interface SettingsNavigationPortHost {
+  readonly mounting: () => number;
+  readonly instanceIdentity: number;
+  readonly mountedOwner: () => ReaderRuntimeOwner | undefined;
+  readonly isCurrentRuntime: (owner: ReaderRuntimeOwner | undefined) => boolean;
+  readonly retired: () => boolean;
+  readonly rulesManagementInputAllowed: () => boolean;
+  readonly settingsPresentation: SettingsPresentation;
+  readonly rulesPresentation: RulesManagementPresentation;
+  readonly readingEntryActions: ReaderReadingEntryActions;
+  readonly readingEntry: ReadingEntryPresentation;
+  readonly libraryJourney: ReaderLibraryJourney;
+  readonly advanceNavigation: (publish?: boolean) => number;
+  readonly publishNavigation: (snapshot: ReaderNavigationSnapshot) => void;
+}
+
+export interface SourceNavigationPortHost {
+  readonly mounting: () => number;
+  readonly instanceIdentity: number;
+  readonly mountedOwner: () => ReaderRuntimeOwner | undefined;
+  readonly currentReadingRuntime: () => ReaderRuntimeOwner | undefined;
+  readonly isCurrentRuntime: (owner: ReaderRuntimeOwner | undefined) => boolean;
+  readonly retired: () => boolean;
+  readonly foreground: () => boolean;
+  readonly webCapturesInput: () => boolean;
+  readonly sourceJourney: SourceJourneyPresentation;
+  readonly readingEntry: ReadingEntryPresentation;
+  readonly librarySearch: LibrarySearchPresentation;
+  readonly libraryAcquisition: ReaderLibraryAcquisitionBinding;
+  readonly settingsNavigation: ReaderSettingsJourney;
+  readonly advanceNavigation: (publish?: boolean) => number;
+  readonly publishNavigation: (snapshot: ReaderNavigationSnapshot) => void;
+  readonly refreshSearchShelfMembership: () => void;
+}
+
+export interface DownloadNavigationPortHost {
+  readonly mounting: () => number;
+  readonly instanceIdentity: number;
+  readonly currentReadingRuntime: () => ReaderRuntimeOwner | undefined;
+  readonly foreground: () => boolean;
+  readonly webCapturesInput: () => boolean;
+  readonly downloadPresentation: SharedDownloadPresentation;
+  readonly readingEntry: ReadingEntryPresentation;
+  readonly readingEntryActions: ReaderReadingEntryActions;
+  readonly readingExitActions: () => ReaderExitActions;
+  readonly shelfRead: BookshelfReadPresentation;
+  readonly libraryJourney: ReaderLibraryJourney;
+  readonly settingsNavigation: ReaderSettingsJourney;
+  readonly advanceNavigation: (publish?: boolean) => number;
+  readonly publishNavigation: (snapshot: ReaderNavigationSnapshot) => void;
+  readonly openFullDirectory: () => void;
+  readonly showOfflineDownloadFeedback: (message: string) => void;
+}
+
+export interface BookshelfScenePortHost {
+  readonly route: () => ReaderRoute;
+  readonly navigationGeneration: () => number;
+  readonly mounting: () => number;
+  readonly mountedOwner: () => ReaderRuntimeOwner | undefined;
+  readonly isCurrentRuntime: (owner: ReaderRuntimeOwner | undefined) => boolean;
+  readonly retired: () => boolean;
+  readonly isCurrentBookshelfPresentation: (generation: number, owner: ReaderRuntimeOwner | undefined, mounting: number) => boolean;
+  readonly isInteractiveBookshelfPresentation: (generation: number, owner: ReaderRuntimeOwner | undefined, mounting: number) => boolean;
+  readonly navigationOwner: ReaderNavigation;
+  readonly librarySearch: LibrarySearchPresentation;
+  readonly shelfRead: BookshelfReadPresentation;
+  readonly libraryJourney: ReaderLibraryJourney;
+  readonly settingsNavigation: ReaderSettingsJourney;
+  readonly downloadNavigation: ReaderDownloadJourney;
+  readonly registerTemporaryBackBridge: (scope: TemporaryBackScope, generation: number, owner: ReaderRuntimeOwner | undefined,
+    handler: (() => boolean) | undefined, identity: string, blocksSettingsSwitch?: () => boolean) => void;
+  readonly prepareVisibleReadingBooks: (books: ShelfBook[]) => void;
+  readonly openDiscover: (returningFromDetail?: boolean, motion?: 'tab') => void;
   readonly openShelfBook: (selection: ShelfBook) => void;
   readonly openShelfBookInfo: (selection: ShelfBook) => void;
+  readonly checkBookshelfCatalog: (books: ShelfBook[], automatic: boolean) => void;
+  readonly reconcileBookshelfCatalog: (generation: number) => void;
+}
+
+export interface DetailScenePortHost {
+  readonly mounting: () => number;
+  readonly mountedOwner: () => ReaderRuntimeOwner | undefined;
+  readonly currentReadingRuntime: () => ReaderRuntimeOwner | undefined;
+  readonly isCurrentRuntime: (owner: ReaderRuntimeOwner | undefined) => boolean;
+  readonly detailOwnsRoute: () => boolean;
+  readonly isCurrentDetailPresentation: (identity: string, owner: ReaderRuntimeOwner | undefined) => boolean;
+  readonly detailShelf: BookshelfDetailPresentation;
+  readonly readingEntry: ReadingEntryPresentation;
+  readonly shelfRead: BookshelfReadPresentation;
+  readonly downloadNavigation: ReaderDownloadJourney;
   readonly openReading: (chapterIndex?: number) => void;
   readonly openFullDirectory: () => void;
   readonly openDetailSourceSwitch: (focusId?: string) => void;
   readonly openCurrentDetailGroup: (identity: string, focusId?: string) => Promise<void>;
   readonly registerDetailMoreBack: (handler: (() => boolean) | undefined, identity: string) => void;
-  readonly registerTemporaryBackBridge: (scope: TemporaryBackScope, generation: number, owner: ReaderRuntimeOwner | undefined,
-    handler: (() => boolean) | undefined, identity: string, blocksSettingsSwitch?: () => boolean) => void;
-  readonly traceStartupStage: (stage: string, status?: string) => void;
-  readonly beginStartupStage: (stage: string) => number;
-  readonly endStartupStage: (stage: string, startedAt: number, status: string) => void;
   readonly onBackPress: () => boolean;
 }
 
-export function buildShelfReadPorts(host: AppRouteLibraryPortHost): BookshelfReadPorts {
+export interface AppBackDestinationHost {
+  readonly wideSettings: () => boolean;
+  readonly libraryJourney: ReaderLibraryJourney;
+  readonly settingsNavigation: ReaderSettingsJourney;
+  readonly sourceNavigation: ReaderSourceJourney;
+  readonly downloadNavigation: ReaderDownloadJourney;
+  readonly setSettingsSection: (section: SettingsSection) => void;
+  readonly closeDirectory: () => void;
+  readonly requestReadingExit: () => void;
+  readonly handleDetailBack: () => void;
+}
+
+export interface AppSettingsDestinationHost {
+  readonly sourceNavigation: ReaderSourceJourney;
+  readonly settingsNavigation: ReaderSettingsJourney;
+  readonly downloadNavigation: ReaderDownloadJourney;
+  readonly openSync: () => void;
+  readonly openDiscover: (returningFromDetail?: boolean, motion?: 'tab') => void;
+}
+
+export function buildShelfReadPorts(host: ShelfReadPortHost): BookshelfReadPorts {
   return {
     scene: (): BookshelfProjectionScene | undefined => host.bookshelfProjectionScene(),
     sources: (): BookshelfNamedSource[][] => [
-      host.librarySearch().host.sources(),
-      host.sourceJourney().snapshot().sources,
-      host.sourceJourney().snapshot().tools.sources,
+      host.librarySearch.host.sources(),
+      host.sourceJourney.snapshot().sources,
+      host.sourceJourney.snapshot().tools.sources,
     ],
-    membership: (books: ShelfBook[]): void => host.librarySearch().host.updateShelf(books),
+    membership: (books: ShelfBook[]): void => host.librarySearch.host.updateShelf(books),
     accepted: (state: BookshelfDataState, filterOnly?: boolean): void =>
       host.libraryJourney().acceptShelfState(state, filterOnly === true),
     ready: (): void => host.traceStartupStage('shelf.model-ready', 'ready'),
@@ -138,15 +237,15 @@ export function buildShelfReadPorts(host: AppRouteLibraryPortHost): BookshelfRea
   };
 }
 
-export function buildShelfMutationScope(host: AppRouteLibraryPortHost): BookshelfMutationScope {
+export function buildShelfMutationScope(host: ShelfMutationPortHost): BookshelfMutationScope {
   return {
-    host: (): BookshelfHost => host.bookshelfHost(),
+    host: (): BookshelfHost => host.bookshelfHost,
     owner: (): ReaderRuntimeOwner | undefined => host.mountedOwner(),
     isCurrentOwner: (owner: ReaderRuntimeOwner | undefined): boolean => host.isCurrentRuntime(owner),
     route: (): string => host.route(),
     generation: (): number => host.navigationGeneration(),
     mounting: (): number => host.mounting(),
-    instance: (): number => host.instanceIdentity(),
+    instance: (): number => host.instanceIdentity,
     readRetainedImport: (): string => AppStorage.get<string>(LOCAL_IMPORT_PRESENTATION_KEY) ?? '',
     writeRetainedImport: (serialized: string): void => { AppStorage.setOrCreate<string>(LOCAL_IMPORT_PRESENTATION_KEY, serialized); },
     retired: (): boolean => host.retired(),
@@ -157,14 +256,14 @@ export function buildShelfMutationScope(host: AppRouteLibraryPortHost): Bookshel
     apply: (shelf: BookshelfDataState): void => host.applyBookshelfState(shelf),
     readSelection: (): Promise<BookshelfState | undefined> => host.shelfRead().selection(),
     shelfProjection: (): BookshelfProjectionSnapshot => host.shelfRead().snapshot,
-    readingActive: (): boolean => host.readingEntry().sessionActive,
-    detailBook: (): ReadingBookDetail | undefined => host.readingEntry().book,
-    detailSession: (): RemoteReadingSession | undefined => host.readingEntry().session,
-    inBookshelf: (): boolean => host.readingEntry().inBookshelf,
-    detailBlocked: (book: ReadingBookDetail): boolean => host.readingEntry().sessionActive ||
-      host.sourceSwitchPresentation().pending !== undefined || host.sourceSwitchPresentation().host()?.blocksExit(book) === true ||
-      host.readingEntry().offlineOperationActive,
-    setMembership: (membership: boolean): void => { host.readingEntry().inBookshelf = membership; },
+    readingActive: (): boolean => host.readingEntry.sessionActive,
+    detailBook: (): ReadingBookDetail | undefined => host.readingEntry.book,
+    detailSession: (): RemoteReadingSession | undefined => host.readingEntry.session,
+    inBookshelf: (): boolean => host.readingEntry.inBookshelf,
+    detailBlocked: (book: ReadingBookDetail): boolean => host.readingEntry.sessionActive ||
+      host.sourceSwitchPresentation.pending !== undefined || host.sourceSwitchPresentation.host()?.blocksExit(book) === true ||
+      host.readingEntry.offlineOperationActive,
+    setMembership: (membership: boolean): void => { host.readingEntry.inBookshelf = membership; },
     refreshSearchMembership: (): void => host.refreshSearchShelfMembership(),
     showFailure: (title: string, message: string): void => host.showReadingFailure(title, message),
     selectionMatches: (selection: BookshelfState, current: () => boolean, filter?: BookshelfFilter): Promise<boolean | undefined> =>
@@ -179,29 +278,29 @@ export function buildShelfMutationScope(host: AppRouteLibraryPortHost): Bookshel
   };
 }
 
-export function buildLibraryJourneyPorts(host: AppRouteLibraryPortHost): ReaderLibraryJourneyPorts {
+export function buildLibraryJourneyPorts(host: LibraryJourneyPortHost): ReaderLibraryJourneyPorts {
   return {
     scope: (): ReaderLibraryScope => ({
       owner: host.mountedOwner(),
-      instance: host.instanceIdentity(),
+      instance: host.instanceIdentity,
       mounting: host.mounting(),
       retired: host.retired(),
       inputAllowed: host.foreground() && !host.webCapturesInput(),
     }),
     ownsRuntime: (owner: ReaderRuntimeOwner): boolean => host.isCurrentRuntime(owner),
-    shelfHost: (): BookshelfHost => host.bookshelfHost(),
-    management: (): BookshelfManagementPresentation => host.shelfManagement(),
-    read: (): BookshelfReadPresentation => host.shelfRead(),
+    shelfHost: (): BookshelfHost => host.bookshelfHost,
+    management: (): BookshelfManagementPresentation => host.shelfManagement,
+    read: (): BookshelfReadPresentation => host.shelfRead,
     checkCatalog: host.checkBookshelfCatalog,
     preparePersistedShelf: (): void => host.preparePersistedShelfBooks(),
     emptyShelfReady: (): void => host.traceStartupStage('shelf.empty-model-ready', 'ready'),
-    mutations: (): BookshelfMutationPresentation => host.shelfMutations(),
+    mutations: (): BookshelfMutationPresentation => host.shelfMutations,
     runtime: (): ReaderRuntimeOwner | undefined => host.currentReadingRuntime(),
-    search: (): LibrarySearchPresentation => host.librarySearch(),
-    acquisition: (): ReaderLibraryAcquisitionBinding => host.libraryAcquisition(),
-    reading: (): ReadingEntryPresentation => host.readingEntry(),
-    readingActions: (): ReaderReadingEntryActions => host.readingEntryActions(),
-    shelfBooks: (): ShelfBook[] => host.shelfRead().snapshot.books,
+    search: (): LibrarySearchPresentation => host.librarySearch,
+    acquisition: (): ReaderLibraryAcquisitionBinding => host.libraryAcquisition,
+    reading: (): ReadingEntryPresentation => host.readingEntry,
+    readingActions: (): ReaderReadingEntryActions => host.readingEntryActions,
+    shelfBooks: (): ShelfBook[] => host.shelfRead.snapshot.books,
     sourceName: (sourceId: string): string => host.sourceDisplayName(sourceId),
     failure: (title: string, message: string): void => host.showReadingFailure(title, message),
     advance: (publish?: boolean): number => host.advanceNavigation(publish),
@@ -218,72 +317,72 @@ export function buildLibraryJourneyPorts(host: AppRouteLibraryPortHost): ReaderL
   };
 }
 
-export function buildSettingsNavigationPorts(host: AppRouteLibraryPortHost): ReaderSettingsJourneyPorts {
+export function buildSettingsNavigationPorts(host: SettingsNavigationPortHost): ReaderSettingsJourneyPorts {
   return {
     scope: (): ReaderSettingsJourneyScope => ({
       owner: host.mountedOwner(),
-      instance: host.instanceIdentity(),
+      instance: host.instanceIdentity,
       mounting: host.mounting(),
       retired: host.retired(),
       inputAllowed: host.rulesManagementInputAllowed(),
     }),
     ownsRuntime: (owner: ReaderRuntimeOwner): boolean => host.isCurrentRuntime(owner),
-    settings: (): SettingsPresentation => host.settingsPresentation(),
-    rules: (): RulesManagementPresentation => host.rulesPresentation(),
-    readingActions: (): ReaderReadingEntryActions => host.readingEntryActions(),
-    reading: (): ReadingEntryPresentation => host.readingEntry(),
+    settings: (): SettingsPresentation => host.settingsPresentation,
+    rules: (): RulesManagementPresentation => host.rulesPresentation,
+    readingActions: (): ReaderReadingEntryActions => host.readingEntryActions,
+    reading: (): ReadingEntryPresentation => host.readingEntry,
     advance: (): void => { host.advanceNavigation(); },
     publish: (snapshot: ReaderNavigationSnapshot): void => host.publishNavigation(snapshot),
-    showBookshelf: (): void => host.libraryJourney().returnToBookshelf(),
+    showBookshelf: (): void => host.libraryJourney.returnToBookshelf(),
   };
 }
 
-export function buildSourceNavigationPorts(host: AppRouteLibraryPortHost): ReaderSourceJourneyPorts {
+export function buildSourceNavigationPorts(host: SourceNavigationPortHost): ReaderSourceJourneyPorts {
   return {
     scope: (): ReaderSourceJourneyScope => ({
       owner: host.mountedOwner(),
-      instance: host.instanceIdentity(),
+      instance: host.instanceIdentity,
       mounting: host.mounting(),
       retired: host.retired(),
       inputAllowed: host.foreground() && !host.webCapturesInput(),
     }),
     ownsRuntime: (owner: ReaderRuntimeOwner): boolean => host.isCurrentRuntime(owner),
     runtime: (): ReaderRuntimeOwner | undefined => host.currentReadingRuntime(),
-    presentation: (): SourceJourneyPresentation => host.sourceJourney(),
-    reading: (): ReadingEntryPresentation => host.readingEntry(),
-    search: (): LibrarySearchPresentation => host.librarySearch(),
-    acquisition: (): ReaderLibraryAcquisitionBinding => host.libraryAcquisition(),
-    settings: (): ReaderSettingsJourney => host.settingsNavigation(),
+    presentation: (): SourceJourneyPresentation => host.sourceJourney,
+    reading: (): ReadingEntryPresentation => host.readingEntry,
+    search: (): LibrarySearchPresentation => host.librarySearch,
+    acquisition: (): ReaderLibraryAcquisitionBinding => host.libraryAcquisition,
+    settings: (): ReaderSettingsJourney => host.settingsNavigation,
     advance: (): void => { host.advanceNavigation(); },
     publish: (snapshot: ReaderNavigationSnapshot): void => host.publishNavigation(snapshot),
     refreshMembership: (): void => host.refreshSearchShelfMembership(),
   };
 }
 
-export function buildDownloadNavigationPorts(host: AppRouteLibraryPortHost): ReaderDownloadJourneyPorts {
+export function buildDownloadNavigationPorts(host: DownloadNavigationPortHost): ReaderDownloadJourneyPorts {
   return {
     scope: (): ReaderDownloadJourneyScope => ({
-      instance: host.instanceIdentity(),
+      instance: host.instanceIdentity,
       mounting: host.mounting(),
       inputAllowed: host.foreground() && !host.webCapturesInput(),
     }),
     runtime: (): ReaderRuntimeOwner | undefined => host.currentReadingRuntime(),
-    downloads: (): SharedDownloadPresentation => host.downloadPresentation(),
-    reading: (): ReadingEntryPresentation => host.readingEntry(),
-    readingActions: (): ReaderReadingEntryActions => host.readingEntryActions(),
+    downloads: (): SharedDownloadPresentation => host.downloadPresentation,
+    reading: (): ReadingEntryPresentation => host.readingEntry,
+    readingActions: (): ReaderReadingEntryActions => host.readingEntryActions,
     exitActions: (): ReaderExitActions => host.readingExitActions(),
-    shelfBooks: (): ShelfBook[] => host.shelfRead().snapshot.books,
+    shelfBooks: (): ShelfBook[] => host.shelfRead.snapshot.books,
     advance: (): void => { host.advanceNavigation(); },
     publish: (snapshot: ReaderNavigationSnapshot): void => host.publishNavigation(snapshot),
-    showBookshelf: (): void => host.libraryJourney().returnToBookshelf(),
-    showSettings: (): void => host.settingsNavigation().returnToSettings(),
+    showBookshelf: (): void => host.libraryJourney.returnToBookshelf(),
+    showSettings: (): void => host.settingsNavigation.returnToSettings(),
     openDetailDirectory: (): void => host.openFullDirectory(),
     feedback: (message: string): void => host.showOfflineDownloadFeedback(message),
   };
 }
 
 export function buildBookshelfScenePorts(
-  host: AppRouteLibraryPortHost,
+  host: BookshelfScenePortHost,
   owner: ReaderRuntimeOwner | undefined,
   mounting: number,
 ): BookshelfScenePorts {
@@ -292,7 +391,7 @@ export function buildBookshelfScenePorts(
     isInteractive: (navigation: number): boolean => host.isInteractiveBookshelfPresentation(navigation, owner, mounting),
     registerMore: (handler: (() => void) | undefined, identity: string, navigation: number): void => {
       if (handler === undefined || (owner === host.mountedOwner() && mounting === host.mounting() &&
-        navigation === host.navigationGeneration())) host.librarySearch().bindShelfMore(identity, navigation, mounting, handler);
+        navigation === host.navigationGeneration())) host.librarySearch.bindShelfMore(identity, navigation, mounting, handler);
     },
     registerBack: (handler: (() => boolean) | undefined, identity: string, navigation: number): void => {
       host.registerTemporaryBackBridge('bookshelf', navigation, owner, handler, identity);
@@ -301,32 +400,32 @@ export function buildBookshelfScenePorts(
       if (owner === undefined || owner !== host.mountedOwner() || !host.isCurrentRuntime(owner) ||
         host.retired() || mounting !== host.mounting() ||
         navigation !== host.navigationGeneration() || (host.route() !== 'bookshelf' && host.route() !== 'search')) return;
-      host.librarySearch().measureContinueCard(rect, navigation, mounting, bookKey, host.shelfRead().snapshot.continueReading);
+      host.librarySearch.measureContinueCard(rect, navigation, mounting, bookKey, host.shelfRead.snapshot.continueReading);
     },
     prepareVisibleBooks: (books: ShelfBook[]): void => host.prepareVisibleReadingBooks(books),
     openDestination: (destination: BookshelfSceneDestination): void => {
       switch (destination) {
-        case 'search': host.libraryJourney().openSearch('empty-shelf'); break;
+        case 'search': host.libraryJourney.openSearch('empty-shelf'); break;
         case 'discover': host.openDiscover(); break;
-        case 'settings': host.settingsNavigation().openSettings(); break;
-        case 'bookshelfSettings': host.settingsNavigation().openBookshelfSettings(); break;
-        case 'bookshelfManagement': host.libraryJourney().openBookshelfManagement(); break;
-        case 'downloads': host.downloadNavigation().open(); break;
+        case 'settings': host.settingsNavigation.openSettings(); break;
+        case 'bookshelfSettings': host.settingsNavigation.openBookshelfSettings(); break;
+        case 'bookshelfManagement': host.libraryJourney.openBookshelfManagement(); break;
+        case 'downloads': host.downloadNavigation.open(); break;
       }
     },
     openBook: (selection: ShelfBook): void => host.openShelfBook(selection),
-    openSelection: (book?: ShelfBook): void => host.libraryJourney().openBookshelfMultiSelect(book),
+    openSelection: (book?: ShelfBook): void => host.libraryJourney.openBookshelfMultiSelect(book),
     openBookInfo: (book: ShelfBook, focus?: BookshelfDetailReturnFocus): void =>
       host.navigationOwner.openBookshelfDetail(focus, (): void => host.openShelfBookInfo(book)),
     takeDetailReturnFocus: (navigation: number): BookshelfDetailReturnFocus | undefined =>
       host.navigationOwner.takeReturnedBookshelfFocus(navigation),
-    openGroup: (book: ShelfBook, focusTarget?: string): void => host.libraryJourney().openShelfGroup(book, focusTarget),
+    openGroup: (book: ShelfBook, focusTarget?: string): void => host.libraryJourney.openShelfGroup(book, focusTarget),
     checkCatalog: host.checkBookshelfCatalog,
     reconcileCatalog: host.reconcileBookshelfCatalog,
   };
 }
 
-export function buildDetailScenePorts(host: AppRouteLibraryPortHost): BookshelfDetailScenePorts {
+export function buildDetailScenePorts(host: DetailScenePortHost): BookshelfDetailScenePorts {
   return {
     captureAction: (identity: string): (() => boolean) => {
       const owner = host.mountedOwner();
@@ -335,7 +434,7 @@ export function buildDetailScenePorts(host: AppRouteLibraryPortHost): BookshelfD
     captureDocumentSave: (identity: string): (() => boolean) => {
       const owner = host.mountedOwner();
       return (): boolean => host.detailOwnsRoute() && owner !== undefined &&
-        host.mountedOwner() === owner && host.isCurrentRuntime(owner) && host.detailShelf().isCurrent(identity);
+        host.mountedOwner() === owner && host.isCurrentRuntime(owner) && host.detailShelf.isCurrent(identity);
     },
     retainedShareFile: async (bookId: string, current: () => boolean): Promise<string | undefined> => {
       const owner = host.currentReadingRuntime();
@@ -345,20 +444,20 @@ export function buildDetailScenePorts(host: AppRouteLibraryPortHost): BookshelfD
     openDirectory: (): void => host.openFullDirectory(),
     retryCatalog: (): void => {
       const owner = host.currentReadingRuntime();
-      if (owner !== undefined) host.readingEntry().retryDirectoryCatalog(owner);
+      if (owner !== undefined) host.readingEntry.retryDirectoryCatalog(owner);
     },
     openSourceSwitch: (focusId?: string): void => host.openDetailSourceSwitch(focusId),
-    openDownloads: (): void => host.downloadNavigation().open(),
+    openDownloads: (): void => host.downloadNavigation.open(),
     openGroup: (identity: string, focusId?: string): void => { void host.openCurrentDetailGroup(identity, focusId); },
     projectCurrentChapter: (identity: string): void => {
       const owner = host.mountedOwner();
       const current = (): boolean => host.isCurrentDetailPresentation(identity, owner);
-      if (current()) host.readingEntry().projectDetailDirectoryPosition(owner, host.shelfRead().snapshot.books, current);
+      if (current()) host.readingEntry.projectDetailDirectoryPosition(owner, host.shelfRead.snapshot.books, current);
     },
     projectGroup: (identity: string): void => {
       const owner = host.mountedOwner(), mounting = host.mounting();
-      if (owner === undefined || !host.detailShelf().isCurrent(identity)) return;
-      host.readingEntry().projectDetailGroup(owner,
+      if (owner === undefined || !host.detailShelf.isCurrent(identity)) return;
+      host.readingEntry.projectDetailGroup(owner,
         (): boolean => host.mountedOwner() === owner && host.mounting() === mounting && host.isCurrentRuntime(owner));
     },
     registerMoreBack: (handler: (() => boolean) | undefined, identity: string): void => {
@@ -368,33 +467,33 @@ export function buildDetailScenePorts(host: AppRouteLibraryPortHost): BookshelfD
   };
 }
 
-export function dispatchAppBackDestination(host: AppRouteLibraryPortHost, target: ReaderBackTarget): void {
+export function dispatchAppBackDestination(host: AppBackDestinationHost, target: ReaderBackTarget): void {
   switch (target) {
     case 'bookshelf':
-      host.libraryJourney().returnToBookshelf(undefined, !host.wideSettings() ? undefined : 'tab');
+      host.libraryJourney.returnToBookshelf(undefined, !host.wideSettings() ? undefined : 'tab');
       break;
-    case 'leaveSelection': host.libraryJourney().backFromSelection(); break;
-    case 'bookshelfSettingsOrigin': host.settingsNavigation().returnFromBookshelfSettings(); break;
+    case 'leaveSelection': host.libraryJourney.backFromSelection(); break;
+    case 'bookshelfSettingsOrigin': host.settingsNavigation.returnFromBookshelfSettings(); break;
     case 'generalSettingsHome': host.setSettingsSection('home'); break;
-    case 'settings': host.settingsNavigation().returnToSettings(); break;
-    case 'searchMode': host.libraryJourney().back(); break;
-    case 'sourceManagement': host.sourceNavigation().returnToManagement(); break;
-    case 'sourceOrigin': host.sourceNavigation().returnFromManagement(); break;
-    case 'downloadsOrigin': host.downloadNavigation().returnFromDownloads(); break;
-    case 'rulesOrigin': host.settingsNavigation().returnFromRulesManagement(); break;
+    case 'settings': host.settingsNavigation.returnToSettings(); break;
+    case 'searchMode': host.libraryJourney.back(); break;
+    case 'sourceManagement': host.sourceNavigation.returnToManagement(); break;
+    case 'sourceOrigin': host.sourceNavigation.returnFromManagement(); break;
+    case 'downloadsOrigin': host.downloadNavigation.returnFromDownloads(); break;
+    case 'rulesOrigin': host.settingsNavigation.returnFromRulesManagement(); break;
     case 'directoryOrigin': host.closeDirectory(); break;
     case 'readerExit': host.requestReadingExit(); break;
     case 'detailExit': host.handleDetailBack(); break;
   }
 }
 
-export function openAppSettingsDestination(host: AppRouteLibraryPortHost, destination: SettingsDestination): void {
+export function openAppSettingsDestination(host: AppSettingsDestinationHost, destination: SettingsDestination): void {
   switch (destination) {
-    case 'source': host.sourceNavigation().openManagement(); break;
-    case 'rulesManagement': host.settingsNavigation().openRulesManagement(); break;
+    case 'source': host.sourceNavigation.openManagement(); break;
+    case 'rulesManagement': host.settingsNavigation.openRulesManagement(); break;
     case 'sync': host.openSync(); break;
-    case 'bookshelfSettings': host.settingsNavigation().openBookshelfSettings(); break;
-    case 'downloads': host.downloadNavigation().open(); break;
+    case 'bookshelfSettings': host.settingsNavigation.openBookshelfSettings(); break;
+    case 'downloads': host.downloadNavigation.open(); break;
     case 'discover': host.openDiscover(); break;
   }
 }

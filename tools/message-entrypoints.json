@@ -1123,14 +1123,14 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets#SourceImportPane.build::shared.page-state",
+      "id": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets#SourceGroupsPane.groupEditDialog::shared.dialog-surface",
       "file": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets",
-      "owner": "SourceImportPane",
-      "member": "build",
-      "family": "shared.page-state",
-      "category": "当前页面的加载、空态或错误态占位表面",
-      "effectiveHost": "当前路由/组件渲染周期内的页面读态与重试入口。",
-      "retireRule": "离开页面、世代切换或数据就绪后替换展示并退役旧重试回调。",
+      "owner": "SourceGroupsPane",
+      "member": "groupEditDialog",
+      "family": "shared.dialog-surface",
+      "category": "自绘确认/输入的公共有限弹框外框",
+      "effectiveHost": "外层弹窗宿主组件的显式显示状态、输入校验与按钮派发。",
+      "retireRule": "外层 dialog 隐藏或组件退场时清理临时草稿并屏蔽旧操作回调。",
       "status": "registered-source-entry"
     },
     {
@@ -1178,6 +1178,17 @@
       "status": "registered-source-entry"
     },
     {
+      "id": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets#SourceJourneySurface.quickGroupDialog::shared.dialog-surface",
+      "file": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets",
+      "owner": "SourceJourneySurface",
+      "member": "quickGroupDialog",
+      "family": "shared.dialog-surface",
+      "category": "自绘确认/输入的公共有限弹框外框",
+      "effectiveHost": "外层弹窗宿主组件的显式显示状态、输入校验与按钮派发。",
+      "retireRule": "外层 dialog 隐藏或组件退场时清理临时草稿并屏蔽旧操作回调。",
+      "status": "registered-source-entry"
+    },
+    {
       "id": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets#SourceSubscriptionsPane.confirmDeleteSubscription::native.alert",
       "file": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets",
       "owner": "SourceSubscriptionsPane",
@@ -1198,6 +1209,17 @@
       "category": "原生系统确认弹窗生命周期所有权适配器",
       "effectiveHost": "当前 mounted 页面组件与明确准入检查闭包。",
       "retireRule": "组件退场或新弹窗打开前调用 retire() 失效旧确认租约。",
+      "status": "registered-source-entry"
+    },
+    {
+      "id": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets#SourceSubscriptionsPane.subscriptionDialog::shared.dialog-surface",
+      "file": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets",
+      "owner": "SourceSubscriptionsPane",
+      "member": "subscriptionDialog",
+      "family": "shared.dialog-surface",
+      "category": "自绘确认/输入的公共有限弹框外框",
+      "effectiveHost": "外层弹窗宿主组件的显式显示状态、输入校验与按钮派发。",
+      "retireRule": "外层 dialog 隐藏或组件退场时清理临时草稿并屏蔽旧操作回调。",
       "status": "registered-source-entry"
     },
     {

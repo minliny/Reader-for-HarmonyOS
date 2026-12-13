@@ -1,4 +1,4 @@
-import type { BookSource, SourceGroupCatalogData, SourceImportCandidate } from '../../../common/SourceContracts';
+import type { BookSource, SourceGroupCatalogData, SourceGroupRecord, SourceImportCandidate } from '../../../common/SourceContracts';
 
 export interface SourceCatalogFilter {
   query: string;
@@ -33,8 +33,10 @@ export function sourceCatalogChanged(old: SourceCatalogRowData, next: SourceCata
   return old.selected !== next.selected || old.batch !== next.batch || old.busy !== next.busy ||
     old.blocked !== next.blocked || old.scheme !== next.scheme ||
     a.enabled !== b.enabled || a.name !== b.name || a.category !== b.category || a.group !== b.group ||
-    a.baseUrl !== b.baseUrl || a.loginUrl !== b.loginUrl || a.lastCheckSummary !== b.lastCheckSummary ||
-    a.checkState !== b.checkState || a.sourceVersion !== b.sourceVersion;
+    a.baseUrl !== b.baseUrl || a.loginUrl !== b.loginUrl || a.loginState !== b.loginState ||
+    a.lastCheckSummary !== b.lastCheckSummary || a.checkState !== b.checkState ||
+    (a.checkLevels?.join(',') ?? '') !== (b.checkLevels?.join(',') ?? '') ||
+    a.sourceVersion !== b.sourceVersion;
 }
 
 export function sourceGroupAvailable(catalog: SourceGroupCatalogData | undefined, group: string): boolean {
@@ -198,4 +200,117 @@ export function sourceGroupKey(group: SourceGroupListRow): string {
 
 export function sourceGroupChanged(old: SourceGroupListRow, next: SourceGroupListRow): boolean {
   return old.name !== next.name || old.count !== next.count || old.selected !== next.selected;
+}
+
+export interface SourceStatusCounts {
+  readonly all: number;
+  readonly enabled: number;
+  readonly disabled: number;
+  readonly error: number;
+}
+
+export function sourceStatusCounts(sources: BookSource[], catalog: SourceGroupCatalogData | undefined,
+  query: string, type: number, group: string, adding: boolean): SourceStatusCounts {
+  if (!sourceGroupAvailable(catalog, group)) {
+    return { all: 0, enabled: 0, disabled: 0, error: 0 };
+  }
+  const q = query.trim().toLocaleLowerCase();
+  const members = new Set<string>();
+  for (const member of catalog?.memberships ?? []) {
+    if (group === 'ungrouped' ? member.groupId.length > 0 : member.groupId === group) {
+      members.add(member.sourceId);
+    }
+  }
+  let all = 0;
+  let enabled = 0;
+  let disabled = 0;
+  let error = 0;
+  for (const source of sources) {
+    if (q && ![source.name, source.baseUrl, source.group ?? ''].some((value: string): boolean =>
+      value.toLocaleLowerCase().includes(q))) continue;
+    if ((type === 1 && source.category !== 'novel') || (type === 2 && source.category !== 'comic')) continue;
+    if (group && members.has(source.sourceId) === (adding || group === 'ungrouped')) continue;
+    all += 1;
+    if (source.enabled) enabled += 1;
+    else disabled += 1;
+    if (source.checkState === 'failed') error += 1;
+  }
+  return { all, enabled, disabled, error };
+}
+
+export function sourceDisplayDomain(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+  return trimmed.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+}
+
+export type SourceCheckWaveTone = 'checking' | 'good' | 'partial' | 'deepFail' | 'earlyFail' | 'unchecked';
+
+export function sourceCheckTone(source: BookSource): SourceCheckWaveTone {
+  if (source.checkState === 'checking') return 'checking';
+  if (source.checkState === 'passed') {
+    const levels = source.checkLevels;
+    if (!levels || levels.length >= 5 || levels.includes('L5')) return 'good';
+    return 'partial';
+  }
+  if (source.checkState === 'failed') {
+    const levels = source.checkLevels ?? [];
+    const msg = source.checkMessage ?? '';
+    if (levels.includes('L4') || levels.includes('L5') || /\bL[45]\b/.test(msg)) return 'deepFail';
+    return 'earlyFail';
+  }
+  return 'unchecked';
+}
+
+export interface SourceGroupStat {
+  readonly total: number;
+  readonly enabled: number;
+}
+
+export interface SourceGroupCountSummary {
+  readonly total: number;
+  readonly enabled: number;
+  readonly ungroupedTotal: number;
+  readonly ungroupedEnabled: number;
+  readonly byGroup: Map<string, SourceGroupStat>;
+}
+
+export function sourceGroupCounts(sources: BookSource[], catalog: SourceGroupCatalogData | undefined): SourceGroupCountSummary {
+  const groupBySource = new Map<string, string>();
+  for (const member of catalog?.memberships ?? []) {
+    if (member.groupId.length > 0 && !groupBySource.has(member.sourceId)) {
+      groupBySource.set(member.sourceId, member.groupId);
+    }
+  }
+  const byGroup = new Map<string, { total: number; enabled: number }>();
+  for (const group of catalog?.groups ?? []) {
+    byGroup.set(group.groupId, { total: 0, enabled: 0 });
+  }
+  let total = 0;
+  let enabled = 0;
+  let ungroupedTotal = 0;
+  let ungroupedEnabled = 0;
+  for (const source of sources) {
+    total += 1;
+    if (source.enabled) enabled += 1;
+    const gid = groupBySource.get(source.sourceId);
+    if (gid && byGroup.has(gid)) {
+      const stat = byGroup.get(gid)!;
+      stat.total += 1;
+      if (source.enabled) stat.enabled += 1;
+    } else {
+      ungroupedTotal += 1;
+      if (source.enabled) ungroupedEnabled += 1;
+    }
+  }
+  return { total, enabled, ungroupedTotal, ungroupedEnabled, byGroup };
+}
+
+export function sourceGroupNameError(rawName: string, groups: SourceGroupRecord[], excludeGroupId?: string): string {
+  const name = rawName.trim();
+  if (name.length === 0) return '';
+  if (name === '全部分组' || name === '未分组') return '该名称为系统保留名称';
+  const duplicate = groups.some((row: SourceGroupRecord): boolean =>
+    row.name.trim() === name && row.groupId !== excludeGroupId);
+  return duplicate ? '已存在同名分组' : '';
 }

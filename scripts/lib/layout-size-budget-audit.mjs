@@ -495,17 +495,17 @@ function auditSourceFooter(nodes, viewport, fontScale, largeType, checks, violat
   const batch = taskActions.length > 0 || selectionInFooter.length > 0;
   const buttons = batch ? taskActions.concat(selectionInFooter) : standardActions;
   const failures = [];
-  const gap = footer.vp?.y1 - list.vp?.y2;
   const listVisibleWidth = Math.min(list.vp?.x2, panel?.vp?.x2, viewport?.x2) -
     Math.max(list.vp?.x1, panel?.vp?.x1, viewport?.x1);
-  const listVisibleHeight = Math.min(list.vp?.y2, panel?.vp?.y2, viewport?.y2) -
-    Math.max(list.vp?.y1, panel?.vp?.y1, viewport?.y1);
-  // The catalog keeps at least one 44vp list target and grants its footer
-  // at most 40% of the catalog's height.
+  const listVisibleTop = Math.max(list.vp?.y1, panel?.vp?.y1, viewport?.y1);
+  const listVisibleHeight = Math.min(list.vp?.y2, panel?.vp?.y2, viewport?.y2) - listVisibleTop;
+  const listVisibleAboveFooter = footer.vp?.y1 - listVisibleTop;
+  // The catalog keeps at least one 44vp unobstructed list target above the
+  // floating dock and grants the footer at most 40% of the panel's height.
   const footerLimit = Math.floor((panel?.layoutVp?.height ?? 0) * .40);
   if (!encloses(viewport, footer.vp) || !encloses(panel?.vp, footer.vp) ||
     !(Math.min(listVisibleWidth, listVisibleHeight) >= 44 - GEOMETRY_TOLERANCE_VP &&
-      gap >= -GEOMETRY_TOLERANCE_VP && footer.vp.height <= footerLimit + GEOMETRY_TOLERANCE_VP)) {
+      listVisibleAboveFooter >= 44 - GEOMETRY_TOLERANCE_VP && footer.vp.height <= footerLimit + GEOMETRY_TOLERANCE_VP)) {
     failures.push('footer exceeds its viewport allocation or consumes the list touch lane');
   }
   if (batch) {
@@ -534,8 +534,8 @@ function auditSourceFooter(nodes, viewport, fontScale, largeType, checks, violat
 
   if (largeType && visibleButtons.length > 0) {
     const height = batch
-      ? Math.ceil(54 + 14 * Math.max(0, Math.min(1.4, fontScale) - 1))
-      : Math.ceil(40 + 18 * (fontScale - 1));
+      ? Math.ceil(52 + 12 * Math.max(0, Math.min(1.4, fontScale) - 1))
+      : 44;
     const invalidButtons = visibleButtons.filter(n => !validBounds(n.layoutVp) ||
       Math.abs(n.layoutVp.height - height) > GEOMETRY_TOLERANCE_VP || n.layoutVp.width < 44 - GEOMETRY_TOLERANCE_VP);
     pushBudget(checks, violations, 'source.footerFontBudget', '书源底栏大字号操作尺寸',

@@ -15,7 +15,8 @@ import {
   SEARCH_FILTER_AXIS_GAP, SEARCH_FILTER_AXIS_LABEL_WIDTH, SEARCH_FILTER_CARD_GAP, SEARCH_FILTER_CARD_PADDING,
   SEARCH_FILTER_LABEL_GAP, SEARCH_PROGRESS_BAR_HEIGHT, SEARCH_RESULTS_LIST_GAP, SEARCH_RESULTS_TAIL_IDLE,
   SEARCH_RESULT_CARD_PADDING, SEARCH_RESULT_COVER_HEIGHT, SEARCH_TOOLS_GAP, SearchFilterCounts,
-  SearchFilterOpening, SearchResultListLayout, searchFilterAxisChipsWidth, searchFilterAxisInline,
+  SearchFilterOpening, SearchResultListLayout, buildSearchFilterSourceChoices, buildSearchFilterTypeChoices,
+  searchFilterAxisChipsWidth, searchFilterAxisInline, searchFilterBudgetSourceChoices, searchFilterBudgetTypeChoices,
   searchFilterContentWidth, searchFilterInset, searchFiltersFitInline, searchFilterSummary,
   searchResultsContentEndOffset, searchResultsContentStartOffset,
 } from '../presentation/SearchFilterLayout';
@@ -305,13 +306,15 @@ export struct LibrarySearchResults {
 
   private inlineFilterAxis(): boolean {
     const contentWidth = searchFilterContentWidth(this.viewport.width, this.expandedLayout, TOK_BORDER_W);
-    return searchFilterAxisInline(contentWidth, this.systemFontScale, this.typeChoices(), this.sourceChoices());
+    return searchFilterAxisInline(contentWidth, this.systemFontScale, this.typeChoices(), this.sourceChoices(),
+      searchFilterBudgetTypeChoices(), searchFilterBudgetSourceChoices());
   }
 
   private inlineFilters(): boolean {
     const width = searchFilterContentWidth(this.viewport.width, this.expandedLayout, TOK_BORDER_W);
     return searchFiltersFitInline(width, this.viewport.height - this.headerBottom, this.systemFontScale,
-      this.typeChoices(), this.sourceChoices(), TOK_BORDER_W);
+      this.typeChoices(), this.sourceChoices(), TOK_BORDER_W,
+      searchFilterBudgetTypeChoices(), searchFilterBudgetSourceChoices());
   }
 
   private panelChanged(): void {
@@ -505,18 +508,10 @@ export struct LibrarySearchResults {
   }
 
   private typeChoices(): ReaderOptionChoice[] {
-    return [
-      { id: '全部类型', label: `全部 ${this.counts.novels + this.counts.comics}` },
-      { id: '小说', label: `小说 ${this.counts.novels}` },
-      { id: '漫画', label: `漫画 ${this.counts.comics}` },
-    ];
+    return buildSearchFilterTypeChoices(this.counts);
   }
   private sourceChoices(): ReaderOptionChoice[] {
-    return [
-      { id: '全部', label: `全部 ${this.counts.local + this.counts.online}` },
-      { id: '本地', label: `本地 ${this.counts.local}` },
-      { id: '在线', label: `在线 ${this.counts.online}`, controlId: 'reader-search-filter-online' },
-    ];
+    return buildSearchFilterSourceChoices(this.counts, 'reader-search-filter-online');
   }
   private statusSummaryText(): string {
     if (this.view.running) {

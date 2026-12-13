@@ -22,6 +22,8 @@ export interface ShelfRowBucket {
   columns: number;
   isFirst: boolean;
   isLast: boolean;
+  isFirstRow: boolean;
+  isLastRow: boolean;
   signature: string;
 }
 
@@ -48,14 +50,16 @@ export function buildShelfBuckets(books: readonly ShelfBook[], columns: number, 
     const slice = books.slice(i, i + columns);
     const isFirst = columns === 1 && i === 0;
     const isLast = columns === 1 && i + columns >= books.length;
+    const isFirstRow = i === 0;
+    const isLastRow = i + columns >= books.length;
     const content = slice.map((book: ShelfBook): string => JSON.stringify([
       book.sourceId, book.bookId, book.title, book.author, book.kind, book.coverUrl, failures.has(book.coverUrl ?? ''),
       book.contentKind, book.group, book.readProgress, book.readingPosition, book.currentChapterTitle, book.chapterCount,
       book.unreadCount, book.lastChapter, book.contentKind === 'manga' ? MangaBookPresentation.outcome(book.sourceId, book.bookId) : '',
     ]));
     buckets.push({
-      id: bookIdentity(slice[0]), books: slice, columns, isFirst, isLast,
-      signature: JSON.stringify([columns, navigation, coverWidth, isFirst, isLast]) + content.join(''),
+      id: bookIdentity(slice[0]), books: slice, columns, isFirst, isLast, isFirstRow, isLastRow,
+      signature: JSON.stringify([columns, navigation, coverWidth, isFirst, isLast, isFirstRow, isLastRow]) + content.join(''),
     });
   }
   return buckets;
