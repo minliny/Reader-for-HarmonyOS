@@ -412,6 +412,7 @@ export interface BookTurnBridgeHost {
   readonly projection: ReadingPageTurnState;
   readonly context: () => UIContext;
   readonly mounted: () => boolean;
+  readonly sessionMounted: () => boolean;
   readonly exiting: () => boolean;
   readonly lifecycle: () => number;
   readonly surfaceMounted: () => boolean;
@@ -580,6 +581,7 @@ export class BookTurnNativeBridge<TPrepared> {
         return;
       case 'rollbackComplete':
         this.phase = 'rollback';
+        this.prepared.reset();
         this.host.finishRollback(event.generation);
         return;
       case 'slotsCommitted':
@@ -616,14 +618,21 @@ export class BookTurnNativeBridge<TPrepared> {
     this.host.projection.bookTurnSurfaceOpacity = 0;
     this.session.clearCapturedTextures();
     if (this.policy.animationFinished && this.prepared.commitStarted) {
-      if (this.prepared.commitFinished && this.prepared.commitSucceeded && this.prepared.prepared === undefined) {
-        this.requestStaticFallback(this.policy.generation);
+      switch (this.prepared.commitOutcome()) {
+        case 'promoted':
+          this.requestStaticFallback(this.policy.generation);
+          return;
+        case 'ready-to-join':
+          this.host.join(this.policy.generation);
+          return;
+        case 'failed':
+          break;
+        case 'in-flight':
+        case 'idle':
+          return;
       }
-      return;
     }
-    this.prepared.discardDestination();
-    this.prepared.releaseCommit();
-    this.prepared.clearResult();
+    this.prepared.reset();
     if (!this.host.projection.pageTurnSettlementActive && this.motion === undefined &&
       this.policy.gesture.phase !== 'dragging' && this.policy.gesture.phase !== 'settling') {
       return;
@@ -729,6 +738,16 @@ export class BookTurnNativeBridge<TPrepared> {
     this.scheduleTextures();
   }
 
+  clearActiveSurface(generation: number): void {
+    if (generation <= 0) return;
+    if (this.motion?.active === true) {
+      this.session.endGesture(bookTurnInput(stopBookTurnMotion(this.motion)), false);
+    } else if (this.phase === 'tracking' || this.phase === 'settling') {
+      this.session.settle(generation, false);
+    }
+    this.releaseHiddenSurface(generation);
+  }
+
   private releaseHiddenSurface(generation: number): void {
     // Clear also accepts an already released generation, including a lost JS ACK.
     this.session.releaseTerminalFrame(generation);
@@ -775,7 +794,7 @@ export class BookTurnNativeBridge<TPrepared> {
   }
 
   requestStaticFallback(generation: number): void {
-    if (!this.host.mounted() || this.host.exiting() || !this.host.projection.pageTurnSettlementActive ||
+    if (!this.host.sessionMounted() || this.host.exiting() || !this.host.projection.pageTurnSettlementActive ||
       generation !== this.policy.generation) {
       return;
     }

@@ -116,6 +116,19 @@ export class ReaderPreparedPageSettlement<TPrepared> {
 
   releaseCommit(): void { this.started = false; }
 
+  reset(): void {
+    this.discardDestination();
+    this.releaseCommit();
+    this.clearResult();
+  }
+
+  commitOutcome(): 'idle' | 'in-flight' | 'promoted' | 'ready-to-join' | 'failed' {
+    if (!this.started) return 'idle';
+    if (!this.finished) return 'in-flight';
+    if (!this.succeeded) return 'failed';
+    return this.destination.value === undefined ? 'promoted' : 'ready-to-join';
+  }
+
   begin(prepared: TPrepared, lifecycle: number, generation: number): void {
     if (this.started) return;
     const canPresent = this.host.canPresent(prepared) && this.host.current(prepared, lifecycle, generation);
@@ -220,6 +233,7 @@ export class ReaderPreparedPageSettlement<TPrepared> {
     const phase = evidence.phase();
     if (phase === 'surfaceHidden') return 'cleanup-surface';
     if (phase === 'logicalPromoted') return 'fallback';
+    if (phase === 'rollback') return 'finish-rollback';
     if (this.destination.value === undefined) return 'finish-rollback';
     if (this.finished) return 'finish-receipt';
     return this.started ? 'handoff-unknown' : 'rollback';
