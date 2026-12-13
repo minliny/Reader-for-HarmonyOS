@@ -73,6 +73,7 @@ export class ReaderBoundedFrameModifier implements AttributeModifier<CommonAttri
 
 @Component
 export struct ReaderBoundedSurface {
+  @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
   @StorageProp('readerNavigationAppearancePreferences') private appearancePreferences: ReaderNavigationPreferences =
     defaultNavigationPreferences();
@@ -160,6 +161,7 @@ export struct ReaderBoundedSurface {
   }
 
   private outerShadow(): ShadowOptions | undefined {
+    void this.metricsRevision;
     if (this.specId !== 'source-switch-drawer') return undefined;
     const material = this.surfaceMaterial();
     const scheme = this.effectiveScheme();

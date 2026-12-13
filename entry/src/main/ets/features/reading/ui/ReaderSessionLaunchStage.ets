@@ -2,7 +2,7 @@ import { PathShape } from '@ohos.arkui.shape';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { readerPressAnimation, readerPressOpacity, readerPressPointer, readerPressScale } from '../../../ui/foundation/ReaderPressMotion';
-import { READER_SESSION_CAPSULE_RADIUS, READER_SESSION_CAPSULE_TOGGLE_ID, ReaderSessionCapsuleFrame, ReaderSessionCapsuleLeading,
+import { READER_SESSION_CAPSULE_TOGGLE_ID, ReaderSessionCapsuleFrame, ReaderSessionCapsuleLeading,
   ReaderSessionCapsulePause, readerSessionCapsuleAccessibility, ReaderSessionCapsuleMetricsCache, type ReaderSessionCapsuleMetrics }
   from './ReaderSessionCapsule';
 import type { ReaderSessionCapsuleState } from './ReaderSessionCapsuleModel';
@@ -130,17 +130,23 @@ export struct ReaderSessionLaunchStage {
   private cachedSourceClipKey: string = '';
   private cachedSourceClipShape: PathShape = new PathShape().commands('M 0 0 H 0 V 0 H 0 Z');
 
+  private capsuleRadius(): number {
+    const height = this.sample.capsuleHeight > 0 ? this.sample.capsuleHeight : this.metrics().paintHeight;
+    return Math.max(0, height / 2);
+  }
+
   private capsuleFrameModifier(): ReaderSessionCapsuleFrame {
     const pressed = this.interactionEnabled && this.sample.pauseOpacity > 0 && this.pressPointer >= 0;
     const material = this.sample.canonicalSurfaceOpacity > 0 ? this.material : undefined;
     const density = this.paintDensity();
-    const key = `${this.themeScheme}:${this.surfaceColor}:${this.surfaceBorderColor}:${this.shadowColor}:${density}:${pressed ? 1 : 0}:${material === undefined ? 'none' : `${material.frosted ? 1 : 0}:${material.performanceMode ? 1 : 0}`}`;
+    const radius = this.capsuleRadius();
+    const key = `${this.themeScheme}:${this.surfaceColor}:${this.surfaceBorderColor}:${this.shadowColor}:${density}:${radius}:${pressed ? 1 : 0}:${material === undefined ? 'none' : `${material.frosted ? 1 : 0}:${material.performanceMode ? 1 : 0}`}`;
     if (this.cachedCapsuleFrameModifier !== undefined && this.cachedCapsuleFrameKey === key) {
       return this.cachedCapsuleFrameModifier;
     }
     const modifier = new ReaderSessionCapsuleFrame(
       this.themeScheme, this.surfaceColor, this.surfaceBorderColor, this.shadowColor,
-      density, pressed, material);
+      density, pressed, material, radius);
     this.cachedCapsuleFrameKey = key;
     this.cachedCapsuleFrameModifier = modifier;
     return modifier;
@@ -159,10 +165,33 @@ export struct ReaderSessionLaunchStage {
     const top = Math.round(s.sourceClipTop * density * 100) / 100;
     const width = Math.max(0, Math.round(Math.max(0, s.proxyWidth - s.sourceClipLeft - s.sourceClipRightInset) * density * 100) / 100);
     const height = Math.max(0, Math.round(Math.max(0, s.proxyHeight - s.sourceClipTop - s.sourceClipBottomInset) * density * 100) / 100);
-    const key = `${left}:${top}:${width}:${height}`;
+    const targetRadius = this.capsuleRadius();
+    const radiusVp = s.sourceRadius + (targetRadius - s.sourceRadius) * s.flight;
+    const r = Math.max(0, Math.round(Math.min(radiusVp * density, width / 2, height / 2) * 100) / 100);
+    const tl = r > 0.5 && s.sourceClipLeft <= 0.5 && s.sourceClipTop <= 0.5 ? r : 0;
+    const tr = r > 0.5 && s.sourceClipRightInset <= 0.5 && s.sourceClipTop <= 0.5 ? r : 0;
+    const br = r > 0.5 && s.sourceClipRightInset <= 0.5 && s.sourceClipBottomInset <= 0.5 ? r : 0;
+    const bl = r > 0.5 && s.sourceClipLeft <= 0.5 && s.sourceClipBottomInset <= 0.5 ? r : 0;
+    const key = `${left}:${top}:${width}:${height}:${tl}:${tr}:${br}:${bl}`;
     if (key !== this.cachedSourceClipKey) {
       this.cachedSourceClipKey = key;
-      this.cachedSourceClipShape = new PathShape().commands(`M ${left} ${top} h ${width} v ${height} h ${-width} Z`);
+      const right = Math.round((left + width) * 100) / 100;
+      const bottom = Math.round((top + height) * 100) / 100;
+      if (tl === 0 && tr === 0 && br === 0 && bl === 0) {
+        this.cachedSourceClipShape = new PathShape().commands(`M ${left} ${top} h ${width} v ${height} h ${-width} Z`);
+      } else {
+        const path =
+          `M ${left} ${top + tl}` +
+          (tl > 0 ? ` A ${tl} ${tl} 0 0 1 ${left + tl} ${top}` : '') +
+          ` H ${right - tr}` +
+          (tr > 0 ? ` A ${tr} ${tr} 0 0 1 ${right} ${top + tr}` : '') +
+          ` V ${bottom - br}` +
+          (br > 0 ? ` A ${br} ${br} 0 0 1 ${right - br} ${bottom}` : '') +
+          ` H ${left + bl}` +
+          (bl > 0 ? ` A ${bl} ${bl} 0 0 1 ${left} ${bottom - bl}` : '') +
+          ' Z';
+        this.cachedSourceClipShape = new PathShape().commands(path);
+      }
     }
     return this.cachedSourceClipShape;
   }
@@ -192,7 +221,7 @@ export struct ReaderSessionLaunchStage {
           .attributeModifier(this.capsuleFrameModifier());
       }
       .width('100%').height('100%')
-      .borderRadius(READER_SESSION_CAPSULE_RADIUS)
+      .borderRadius(this.capsuleRadius())
       .shadow(this.material?.frosted === true ?
         readerFrostedSurfaceElevation('popover', this.themeScheme) : READER_NO_SHADOW)
       .clip(false)
@@ -205,7 +234,7 @@ export struct ReaderSessionLaunchStage {
       }
 
       // CapsuleContent reveal clip and CapsuleTransitionContent leading row.
-      Stack({ alignContent: Alignment.TopStart }) {
+      Stack({ alignContent: Alignment.Start }) {
         ReaderSessionCapsuleLeading({ type: this.sample.type, countdown: this.countdown,
           textColor: this.textColor, primaryColor: this.primaryColor,
           onPrimaryColor: this.onPrimaryColor, themeScheme: this.themeScheme, capsuleWidth: this.sample.capsuleWidth,
@@ -214,7 +243,7 @@ export struct ReaderSessionLaunchStage {
           nativeIconId: readerTransitionsEnabled() ? READER_LAUNCH_LEADING_ICON : '',
           nativeLabelId: readerTransitionsEnabled() ? READER_LAUNCH_LEADING_LABEL : '' })
           .translate({ x: this.sample.leadingOffsetX }).opacity(this.sample.leadingOpacity);
-      }.id(READER_LAUNCH_LEADING).width('100%').height('100%').borderRadius(READER_SESSION_CAPSULE_RADIUS).clip(true).hitTestBehavior(HitTestMode.None);
+      }.id(READER_LAUNCH_LEADING).width('100%').height('100%').borderRadius(this.capsuleRadius()).clip(true).hitTestBehavior(HitTestMode.None);
 
       // The pause control keeps its own position throughout the reveal.
       ReaderSessionCapsulePause({ sessionState: this.sessionState, themeScheme: this.themeScheme, desiredPlaying: this.desiredPlaying,
@@ -260,9 +289,9 @@ export struct ReaderSessionLaunchStage {
           .linearGradient({ angle: 155, colors: [[this.sourceGradientStart.length > 0 ? this.sourceGradientStart : this.effectiveSourceSurfaceColor(), 0],
             [this.sourceGradientEnd.length > 0 ? this.sourceGradientEnd : this.effectiveSourceSurfaceColor(), 1]] })
           .border({ width: this.sourceBorderWidth, color: this.effectiveSourceBorderColor() }).borderRadius(this.sample.sourceRadius)
-          .shadow({ radius: this.sourceShadowRadius * this.paintDensity(), offsetX: 0,
+          .shadow(this.sourceShadowRadius > 0 ? { radius: this.sourceShadowRadius * this.paintDensity(), offsetX: 0,
             offsetY: this.sourceShadowOffsetY * this.paintDensity(), color: this.sourceShadowColor.length > 0 ?
-              this.sourceShadowColor : readerAppColor('app.shadow.menu', this.themeScheme) })
+              this.sourceShadowColor : readerAppColor('app.shadow.menu', this.themeScheme) } : READER_NO_SHADOW)
           .hitTestBehavior(HitTestMode.None);
         Row().width('100%').height(1).backgroundColor(this.sourceHighlightColor)
           .position({ x: 0, y: this.sourceSurfaceTopInset * (1 - this.sample.flight) }).hitTestBehavior(HitTestMode.None);

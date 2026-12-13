@@ -155,7 +155,7 @@ export struct ReaderActionMenuSurface {
           .backgroundColor(readerAppColor(this.spec().dividerRole, this.effectiveScheme()))
           .position({ x: this.spec().dividerInset, y: this.menuActionHeight() - this.spec().dividerHeight });
       }
-    }.width('100%').height(this.menuActionHeight());
+    }.width('100%').height(this.menuActionHeight()).accessibilityLevel('no-hide-descendants');
     }
       .scale(readerPressScale(this.pressed(id), this.motionReduced()))
       .opacity(readerPressOpacity(this.pressed(id), this.motionReduced(), this.action(id).enabled || this.action(id).busy ? 1 : 0.45))
@@ -166,6 +166,7 @@ export struct ReaderActionMenuSurface {
         this.action(id).enabled, this.pressed(id), false))
       .onTouch((event: TouchEvent): void => this.observePress(event, id))
       .enabled(this.action(id).enabled)
+      .accessibilityGroup(true)
       .accessibilityText(this.action(id).accessibilityLabel)
       .onClick((): void => this.commitAction(id));
   }

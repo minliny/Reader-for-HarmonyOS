@@ -62,6 +62,8 @@ export interface ReaderControlPanelRuntimeEnvironment {
   readonly hasIntent: () => boolean;
   readonly editingOffset: () => number;
   readonly setEditingOffset: (offset: number) => void;
+  readonly directSheetEditingOffset?: () => number;
+  readonly setDirectSheetEditingOffset?: (offset: number) => void;
   readonly alignmentPreference: () => string;
   readonly foreground: () => boolean;
   readonly holdsPlacement: () => boolean;
@@ -139,6 +141,7 @@ export class ReaderControlPanelRuntimeHost {
   private launchSourceVisibleKind: ReaderSessionMorphSourceKind | undefined = undefined;
   private launchSourceReadyGeneration: number = 0;
   private sessionMorphMeasurementRevision: number = 0;
+  private fallbackDirectSheetEditingOffset: number = 0;
 
   readonly layoutGeometry: ReaderControlPanelLayoutGeometry;
 
@@ -156,6 +159,7 @@ export class ReaderControlPanelRuntimeHost {
       directSheetTranslateY: (): number => this.host.paint().directSheetTranslateY,
       dockTranslateY: (): number => this.host.paint().dockTranslateY,
       editingOffset: (): number => this.host.editingOffset(),
+      directSheetEditingOffset: (): number => this.readDirectSheetEditingOffset(),
       contentLocation: (): ReaderControlLocation => this.contentLocation(),
       baseContentLocation: (): ReaderControlLocation => this.baseContentLocation(),
       rootScreenX: (): number => this.rootScreenX,
@@ -287,6 +291,9 @@ export class ReaderControlPanelRuntimeHost {
     paint.controlPresented = visual.visibilityProgress > 0 || this.launchActive();
     this.updateModuleMotion(settled);
     this.paintChrome(visual.visibilityProgress > 0, this.host.facts().geometry.reduceMotion);
+    if (!this.layoutGeometry.directSheetVisible() && this.readDirectSheetEditingOffset() !== 0) {
+      this.writeDirectSheetEditingOffset(0);
+    }
     this.syncDirectSheetPose();
     this.publishContentFrame(this.layoutGeometry.frame());
     this.publishDockBounds(paint.dockTranslateY);
@@ -439,11 +446,29 @@ export class ReaderControlPanelRuntimeHost {
     paint.directSheetScrimOpacity = scrimOpacity;
   }
 
+  private readDirectSheetEditingOffset(): number {
+    return this.host.directSheetEditingOffset !== undefined
+      ? this.host.directSheetEditingOffset()
+      : this.fallbackDirectSheetEditingOffset;
+  }
+
+  private writeDirectSheetEditingOffset(offset: number): void {
+    if (this.host.setDirectSheetEditingOffset !== undefined) {
+      this.host.setDirectSheetEditingOffset(offset);
+    } else {
+      this.fallbackDirectSheetEditingOffset = offset;
+    }
+  }
+
   private computeDirectSheetOffset(): number {
     const layout = this.host.facts().geometry.layout;
-    return layout.isExpanded()
-      ? Math.max(0, layout.viewportWidth - this.layoutGeometry.directSheetLeft())
-      : this.layoutGeometry.directSheetHeight() + this.layoutGeometry.directSheetBottom();
+    if (layout.isExpanded()) {
+      return this.host.paint().dockAlignment === 'left'
+        ? -(this.layoutGeometry.directSheetLeft() + layout.fullPanelWidth)
+        : Math.max(0, layout.viewportWidth - this.layoutGeometry.directSheetLeft());
+    }
+    return this.layoutGeometry.directSheetHeight() + this.layoutGeometry.directSheetBottom() +
+      Math.abs(this.readDirectSheetEditingOffset());
   }
 
   private syncDirectSheetPose(): void {
@@ -507,6 +532,7 @@ export class ReaderControlPanelRuntimeHost {
 
   onLayoutChanged(): void {
     this.refreshDockPlacement();
+    this.syncDirectSheetPose();
     this.publishDockBounds(this.host.paint().dockTranslateY);
   }
 
@@ -614,9 +640,17 @@ export class ReaderControlPanelRuntimeHost {
   }
 
   onEditingWindowChanged(): void {
-    if (!readerControlKeyboardVisible(readerWindowMetrics()) && this.host.editingOffset() !== 0) {
-      this.host.setEditingOffset(0);
-      this.publishDockBounds(this.host.paint().dockTranslateY);
+    if (!readerControlKeyboardVisible(readerWindowMetrics())) {
+      let changed = false;
+      if (this.host.editingOffset() !== 0) {
+        this.host.setEditingOffset(0);
+        changed = true;
+      }
+      if (this.readDirectSheetEditingOffset() !== 0) {
+        this.writeDirectSheetEditingOffset(0);
+        changed = true;
+      }
+      if (changed) this.publishDockBounds(this.host.paint().dockTranslateY);
     }
     this.editingHost.refresh();
   }
@@ -635,7 +669,9 @@ export class ReaderControlPanelRuntimeHost {
       scroll: (_delta: number): void => {},
       revealRegion: (task: ReaderRectVp): ReaderRectVp => this.layoutGeometry.editingRevealRegion(task),
       translate: (delta: number): void => {
-        this.host.setEditingOffset(this.layoutGeometry.computeEditingOffset(delta));
+        const nextOffset = this.layoutGeometry.computeEditingOffset(delta);
+        if (this.layoutGeometry.directSheetVisible()) this.writeDirectSheetEditingOffset(nextOffset);
+        else this.host.setEditingOffset(nextOffset);
         this.publishDockBounds(this.host.paint().dockTranslateY);
       },
     });

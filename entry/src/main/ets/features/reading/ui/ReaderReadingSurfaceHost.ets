@@ -221,6 +221,10 @@ export struct ReaderMountedReadingScene {
     void this.interactionBlocked;
     void this.totalChapters;
     void this.directoryEntries.length;
+    void this.sourceId;
+    void this.bookId;
+    void this.sourceName;
+    void this.bookTitle;
     void this.bookmarkLoadMessage;
     void this.bookmarkRecovery.bookmarks.generation;
     void this.bookmarkRecovery.offline.generation;
@@ -230,6 +234,14 @@ export struct ReaderMountedReadingScene {
     void this.chrome.controlOpenRevision;
     void this.chrome.controlDirectoryEntriesRevision;
     void this.chrome.tocEntries.length;
+    void this.chrome.chapterTitle;
+    void this.chrome.controlTemporaryLayerPresented;
+    void this.chrome.dismissControlTemporaryRevision;
+    void this.chrome.retireControlTemporaryRevision;
+    void this.chrome.quickSearchQuery;
+    void this.chrome.quickSearchRevision;
+    void this.chrome.controlReplaceState;
+    void this.chrome.controlBookmarkLoadFailed;
     void this.chrome.brightnessPercent;
     void this.chrome.brightnessRevision;
     void this.chrome.appearanceSnapshot;
@@ -247,6 +259,9 @@ export struct ReaderMountedReadingScene {
     void this.session.phase;
     void this.session.mounted;
     void this.session.exitRequested;
+    void this.session.entryCatalogLoading;
+    void this.session.entryCatalogLoadFailed;
+    void this.session.contentMetrics;
     void this.session.autoPageRevision;
     void this.session.autoPageStatus;
     void this.session.autoPageRemainingSeconds;
@@ -652,7 +667,8 @@ export struct ReaderMountedReadingScene {
           overlayOpacity: !this.chrome.windowControlsPresented && this.actors!.turn.bookmarkPullMounted()
             ? readerBookmarkWellOpacity(this.pageTurn.bookmarkPageOffsetY)
             : 0,
-        }).id('reader-status-bar-underlay').zIndex(10).hitTestBehavior(HitTestMode.None);
+        }).id('reader-status-bar-underlay').zIndex(readerControlHostVisible(this.chrome.controlSession) ? 6 : 10)
+          .hitTestBehavior(HitTestMode.None);
       }
 
       if (this.showChapterLoading()) {

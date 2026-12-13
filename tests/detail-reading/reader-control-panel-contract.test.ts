@@ -15,6 +15,8 @@ import {
   READER_CONTROL_MOTION_NAVIGATION_LEFT,
   READER_CONTROL_REGULAR_DOCK_HEIGHT,
   READER_ISLAND_PLAYBACK_TARGET,
+  readerControlHasFullContentSurface,
+  readerControlHasQuickContentSurface,
   readerPlaybackStripShowsBadge,
   ReaderControlGeometryHost,
   ReaderControlMotionFrameCache,
@@ -483,4 +485,49 @@ test('fallback panel layout reuses the published frame until viewport or safe me
   width = 820;
   assert.notEqual(geometry.layout(7).viewportWidth, initial.viewportWidth);
   assert.notEqual(geometry.layout(8), initial);
+});
+
+test('separated directSheetEditingOffset prevents baseDock jump and disables redundant quick/tts content fills', () => {
+  const layout = new ReaderControlLayoutSnapshot('compact', 390, 800, 24, 364, 20, 13, 364, 88, 13, 364, 690, 300);
+  const home = openReaderControlSession(createReaderControlSessionState(), 0);
+  const directory = enterReaderControlModule(home, 'directory', 0);
+  let sheet = true;
+  let baseOffset = 0;
+  let sheetOffset = -45;
+  const geometry = new ReaderControlPanelLayoutGeometry({
+    layout: () => layout,
+    visualVisibilityProgress: () => 1,
+    visualExpansionProgress: () => 0,
+    visualDirectSheet: () => sheet,
+    controlPresented: () => true,
+    directSheetEnabled: () => true,
+    reduceMotion: () => false,
+    dockAlignment: () => 'center',
+    directSheetTranslateY: () => 0,
+    dockTranslateY: () => 0,
+    editingOffset: () => baseOffset,
+    directSheetEditingOffset: () => sheetOffset,
+    contentLocation: () => readerControlContentLocation(sheet ? directory : home),
+    baseContentLocation: () => readerControlContentLocation(home),
+    rootScreenX: () => 0,
+    rootScreenY: () => 0,
+    nativeMotionActive: () => false,
+    launchActive: () => false,
+    launchFrame: () => assert.fail('unexpected launch frame'),
+  });
+
+  const baseTop = geometry.baseDockTop();
+  assert.equal(geometry.directSheetPresentedTop(), geometry.directSheetTop() - 45);
+  assert.equal(geometry.basePresentedDockTop(), baseTop);
+
+  // Closing directSheet while sheetOffset is still non-zero must not jump baseDock.
+  sheet = false;
+  assert.equal(geometry.basePresentedDockTop(), baseTop);
+  assert.equal(geometry.directSheetPresentedTop(), geometry.directSheetTop());
+
+  assert.equal(readerControlHasQuickContentSurface('appearance'), false);
+  assert.equal(readerControlHasQuickContentSurface('settings'), false);
+  assert.equal(readerControlHasQuickContentSurface('directory'), true);
+  assert.equal(readerControlHasFullContentSurface('tts'), false);
+  assert.equal(readerControlHasFullContentSurface('appearance'), true);
 });

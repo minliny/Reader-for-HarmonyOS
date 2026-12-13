@@ -17,6 +17,9 @@ import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironm
 import {
   ReaderRectVp,
   type ReaderWindowMetricsSnapshot,
+  readerInteractiveSafeBottom,
+  readerInteractiveSafeLeft,
+  readerInteractiveSafeRight,
   readerVisualSafeBottom,
   readerVisualSafeRight,
   readerVisualSafeTop,
@@ -388,11 +391,11 @@ function positive(value: number, fallback: number): number {
 }
 
 export function readerControlHasFullContentSurface(module: string | undefined): boolean {
-  return module === 'directory' || module === 'tts' || module === 'appearance' || module === 'settings';
+  return module === 'directory' || module === 'appearance' || module === 'settings';
 }
 
 export function readerControlHasQuickContentSurface(module: string | undefined): boolean {
-  return module === 'directory' || module === 'appearance' || module === 'settings';
+  return module === 'directory';
 }
 
 export function readerControlMotionBounds(
@@ -903,7 +906,7 @@ export function resolveReaderControlMoreSheetBudget(
     surfaceWidth,
     maxSurfaceHeight,
     initialNetWidth: Math.max(1, clippedWidth - 32),
-    initialNetHeight: Math.max(1, slotHeight - 16),
+    initialNetHeight: Math.max(1, slotHeight),
   };
 }
 
@@ -1117,6 +1120,7 @@ export interface ReaderControlPanelLayoutEnvironment {
   readonly directSheetTranslateY: () => number;
   readonly dockTranslateY: () => number;
   readonly editingOffset: () => number;
+  readonly directSheetEditingOffset?: () => number;
   readonly contentLocation: () => ReaderControlLocation;
   readonly baseContentLocation: () => ReaderControlLocation;
   readonly rootScreenX: () => number;
@@ -1188,7 +1192,8 @@ export class ReaderControlPanelLayoutGeometry {
   }
 
   private sheetHeight(layout: ReaderControlLayoutSnapshot): number {
-    const safeTop = readerVisualSafeTop(readerWindowMetrics());
+    const metrics = readerWindowMetrics();
+    const safeTop = Math.max(readerVisualSafeTop(metrics), metrics.statusBarRect.top + metrics.statusBarHeight);
     return layout.isExpanded()
       ? Math.max(0, layout.viewportHeight - this.sheetBottom(layout) - Math.max(12, safeTop))
       : Math.min(layout.viewportHeight * 0.78, Math.max(0, layout.viewportHeight - safeTop));
@@ -1197,7 +1202,14 @@ export class ReaderControlPanelLayoutGeometry {
   directSheetLeft(): number {
     const layout = this.env.layout();
     if (layout.isExpanded()) {
-      return Math.max(0, layout.viewportWidth - layout.fullPanelWidth - Math.max(12, readerVisualSafeRight(readerWindowMetrics())));
+      const metrics = readerWindowMetrics();
+      return readerControlDockLeft(
+        layout.viewportWidth,
+        layout.fullPanelWidth,
+        Math.max(12, readerInteractiveSafeLeft(metrics)),
+        Math.max(12, readerInteractiveSafeRight(metrics)),
+        this.env.dockAlignment(),
+      );
     }
     return this.alignedDockLeft(layout, layout.fullPanelWidth);
   }
@@ -1212,7 +1224,7 @@ export class ReaderControlPanelLayoutGeometry {
   }
 
   private sheetBottom(layout: ReaderControlLayoutSnapshot): number {
-    return layout.isExpanded() ? Math.max(12, readerVisualSafeBottom(readerWindowMetrics())) : 0;
+    return layout.isExpanded() ? Math.max(12, readerInteractiveSafeBottom(readerWindowMetrics(), false)) : 0;
   }
 
   directSheetVisible(): boolean {
@@ -1267,7 +1279,7 @@ export class ReaderControlPanelLayoutGeometry {
   private directSheetBudget(layout: ReaderControlLayoutSnapshot, height: number): ReaderControlContentBudget | undefined {
     const source = layout.contentBudget;
     if (source === undefined) return undefined;
-    const safeBottom = layout.isExpanded() ? 0 : readerVisualSafeBottom(readerWindowMetrics());
+    const safeBottom = layout.isExpanded() ? 0 : readerInteractiveSafeBottom(readerWindowMetrics(), false);
     const contentHeight = Math.max(0, source.fullContentHeightVp + height - layout.fullPanelHeight - safeBottom);
     if (this.directBudgetSource !== source || this.directBudgetAvailable !== contentHeight) {
       this.directBudgetSource = source;
@@ -1299,12 +1311,16 @@ export class ReaderControlPanelLayoutGeometry {
     return this.sheetPresentation() ? layout.quickPanelHeight ?? this.islandHeight(height) : height;
   }
 
+  directSheetEditingOffset(): number {
+    return this.env.directSheetEditingOffset !== undefined ? this.env.directSheetEditingOffset() : this.env.editingOffset();
+  }
+
   basePresentedDockTop(): number {
     return this.baseDockTop() + (this.directSheetVisible() ? 0 : this.env.editingOffset());
   }
 
   directSheetPresentedTop(): number {
-    return this.directSheetTop() + (this.directSheetVisible() ? this.env.editingOffset() : 0);
+    return this.directSheetTop() + (this.directSheetVisible() ? this.directSheetEditingOffset() : 0);
   }
 
   dockBounds(translateY: number = 0): ReaderControlBackdropRect {
@@ -1342,7 +1358,7 @@ export class ReaderControlPanelLayoutGeometry {
     const frame = direct ? this.directSheetLayoutFrame() : this.baseLayoutFrame();
     const left = direct ? this.directSheetLeft() : this.baseDockLeft();
     const top = direct ? this.directSheetPresentedTop() : this.basePresentedDockTop();
-    const translateY = direct ? this.env.directSheetTranslateY() + this.env.dockTranslateY() : frame.dock.translateY;
+    const translateY = direct ? this.env.directSheetTranslateY() + this.env.dockTranslateY() : this.env.dockTranslateY();
     const layout = this.env.layout();
     const shell = new ReaderRectVp(
       this.env.rootScreenX() + left + frame.shell.x,
@@ -1374,6 +1390,7 @@ export class ReaderControlPanelLayoutGeometry {
           new ReaderRectVp(this.env.rootScreenX(), this.env.rootScreenY(), layout.viewportWidth, layout.viewportHeight),
         ).rect.top,
     );
-    return Math.min(0, Math.max(-limit, this.env.editingOffset() - delta));
+    const current = direct ? this.directSheetEditingOffset() : this.env.editingOffset();
+    return Math.min(0, Math.max(-limit, current - delta));
   }
 }
