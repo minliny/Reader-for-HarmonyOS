@@ -881,7 +881,8 @@ export function verifyDeviceStartupAdmission({
         allowFailure: true,
       });
       const logLines = `${logResult.stdout ?? ''}`.split(/\r?\n/);
-      const pidMatcher = new RegExp(`(?:^|\\s)${pidText}\\s+\\d+\\s+[DIWEF]\\s+[A-Za-z0-9]+\\/Reader:\\s+`);
+      const escapedBundle = bundleName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const pidMatcher = new RegExp(`(?:^|\\s)${pidText}\\s+\\d+\\s+[DIWEF]\\s+[A-Za-z0-9]+\\/(?:${escapedBundle}\\/)?Reader:\\s+`);
       const remainingPrior = priorLogLineCounts instanceof Map
         ? new Map(priorLogLineCounts)
         : undefined;
