@@ -276,9 +276,6 @@ test('critical chrome, overlay, and modal surfaces enforce non-greying transient
   assert.match(source, /SourceCheckSheet\(\{/);
   assert.match(source, /if \(this\.actionEnabled && this\.acceptsAction\(\)\) this\.onAction\(\);/);
   assert.doesNotMatch(source, /(?:\.enabled\(|\.opacity\(|actionEnabled:)[^\n]*this\.(?:current|acceptsAction)\(\)/);
-
-  const checkSheet = readRel('features/source/ui/SourceCheckSheet.ets');
-  assert.doesNotMatch(checkSheet, /(?:\.enabled\(|\.opacity\(|actionEnabled:)[^\n]*this\.(?:current|acceptsAction)\(\)/);
 });
 
 test('no ArkUI component modifier chain attaches both bindSheet and bindContentCover on the same host node', () => {
@@ -889,29 +886,4 @@ test('secondary fixed headers and shared surfaces retain their existing ownershi
   assert.match(capsule, /readerPressPointer\(event, this\.pressPointer/);
   assert.match(read('features/bookshelf/ui/BookshelfSecondary.ets'), /ReaderStandardPage\(\{[^}]*chromeMode: this\.chromeMode/);
   assert.match(read('features/reading/ui/ReaderFullDirectory.ets'), /resolveReaderPageChromeFrameStyle\(\{[^}]*scrolled: this\.headerScrolled/);
-});
-
-test('primary bottom navigation uses reactive rootFooter state without ArkUI V1 $$ freeze', () => {
-  const stack = fs.readFileSync(path.join(ETS_ROOT, 'app/navigation/ReaderRouteStackSurface.ets'), 'utf8');
-  const index = fs.readFileSync(path.join(ETS_ROOT, 'pages/Index.ets'), 'utf8');
-  const turnController = fs.readFileSync(path.join(ETS_ROOT, 'features/reading/ui/ReaderPageTurnController.ets'), 'utf8');
-
-  assert.match(stack, /@BuilderParam rootFooter\?: \(\) => void;/);
-  assert.match(stack, /onRootFooterStateChange:\s*\(state:\s*ReaderRootFooterState\)\s*=>\s*void/);
-  assert.match(stack, /@State @Watch\('syncRootFooterState'\) private rootRoute:/);
-  assert.match(stack, /@State @Watch\('syncRootFooterState'\) private hasDestination:/);
-  assert.match(stack, /@Prop @Watch\('syncRootFooterState'\) readerDetailScene:/);
-  assert.doesNotMatch(stack, /this\.rootFooter\(\{/);
-
-  assert.match(index, /@State private bookRemovalConfirmation:\s*BookRemovalDialogPresentation/);
-  assert.match(index, /@State private nativeAlertPresented:\s*boolean/);
-  assert.match(index, /@State private rootFooterRoute:\s*ReaderRouteSurfaceKey/);
-  assert.match(index, /@State private rootFooterActive:\s*boolean/);
-  assert.match(index, /private primaryBottomNavigation\(\)\s*\{/);
-  assert.match(index, /onRootFooterStateChange:\s*\(state:\s*ReaderRootFooterState\):\s*void\s*=>/);
-  assert.match(index, /this\.primaryBottomNavigationInputAllowed\(\)[\s\S]*this\.bookRemovalConfirmation\.isOpen\(\)[\s\S]*this\.nativeAlertPresented[\s\S]*this\.bookshelfContentAcceptsInput\(\)/);
-  assert.match(index, /ReaderNativeAlertWindow\.subscribe\(/);
-
-  assert.match(turnController, /this\.recoverPreparation\(direction,\s*error,\s*lifecycleToken\)/);
-  assert.match(turnController, /this\.preparationQueue\.remove\(direction\);[\s\S]*?this\.coordinator\.failPreparation\(direction,\s*this\.rapidHost\(\)\)/);
 });

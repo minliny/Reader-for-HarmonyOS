@@ -1767,3 +1767,100 @@ test('search retires held pointers before panel transitions and reanchors after 
   assert.ok(anchor.end < reload.pos && reload.end < restore.pos);
   assert.equal(restore.arguments[0].getText(), 'anchor');
 });
+
+test('SourceCheckSheet keeps transient action gating free of disabled/opacity greying bindings', () => {
+  const tree = parse('entry/src/main/ets/features/source/ui/SourceCheckSheet.ets');
+  const transientRef = /(?:^|[^\w$])this\.(?:isCurrent|current|acceptsAction)\(\)/;
+  const badModifiers = descendants(tree, node => ts.isCallExpression(node) &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    ['enabled', 'opacity'].includes(node.expression.name.text) &&
+    node.arguments.some(arg => transientRef.test(arg.getText())));
+  assert.equal(badModifiers.length, 0, 'SourceCheckSheet must not drive disabled/opacity from transient action state');
+  const badProps = descendants(tree, node => ts.isPropertyAssignment(node) &&
+    node.name.getText() === 'actionEnabled' &&
+    transientRef.test(node.initializer.getText()));
+  assert.equal(badProps.length, 0, 'SourceCheckSheet actionEnabled must not depend on transient action state');
+});
+
+test('primary bottom navigation uses reactive rootFooter state without ArkUI V1 $$ freeze', () => {
+  const stackFile = 'app/navigation/ReaderRouteStackSurface.ets';
+  const stackTree = parse(`entry/src/main/ets/${stackFile}`);
+  const stackStruct = ownerDeclaration(stackTree, 'ReaderRouteStackSurface');
+  const propNamed = (owner, name) => one(owner.members.filter(node =>
+    ts.isPropertyDeclaration(node) && node.name.getText() === name), `${owner.name?.text}.${name}`);
+  const hasDecorator = (node, name) => Boolean(ts.getDecorators(node)?.some(d =>
+    (ts.isCallExpression(d.expression) ? d.expression.expression.getText() : d.expression.getText()) === name));
+  const hasWatchTarget = (node, handler) => Boolean(ts.getDecorators(node)?.some(d =>
+    ts.isCallExpression(d.expression) && d.expression.expression.getText() === 'Watch' &&
+    d.expression.arguments.length === 1 && ts.isStringLiteralLike(d.expression.arguments[0]) &&
+    d.expression.arguments[0].text === handler));
+
+  const rootFooterProp = propNamed(stackStruct, 'rootFooter');
+  assert.ok(hasDecorator(rootFooterProp, 'BuilderParam'));
+  assert.equal(rootFooterProp.type?.getText(), '() => void');
+
+  const onFooterChangeProp = propNamed(stackStruct, 'onRootFooterStateChange');
+  assert.equal(onFooterChangeProp.type?.getText(), '(state: ReaderRootFooterState) => void');
+
+  for (const stateProp of ['rootRoute', 'hasDestination']) {
+    const decl = propNamed(stackStruct, stateProp);
+    assert.ok(hasDecorator(decl, 'State'));
+    assert.ok(hasWatchTarget(decl, 'syncRootFooterState'), `${stateProp} must @Watch('syncRootFooterState')`);
+  }
+  const detailSceneProp = propNamed(stackStruct, 'readerDetailScene');
+  assert.ok(hasDecorator(detailSceneProp, 'Prop'));
+  assert.ok(hasWatchTarget(detailSceneProp, 'syncRootFooterState'), "readerDetailScene must @Watch('syncRootFooterState')");
+
+  assert.ok(descendants(method(stackFile, 'onRouteChanged'), node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.syncRootFooterState').length > 0, 'onRouteChanged syncs rootFooter state');
+  assert.ok(descendants(method(stackFile, 'syncRootFooterState'), node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.onRootFooterStateChange').length > 0, 'syncRootFooterState notifies host');
+
+  const rootFooterCalls = descendants(stackStruct, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.rootFooter');
+  assert.ok(rootFooterCalls.length > 0 && rootFooterCalls.every(call => call.arguments.length === 0),
+    'this.rootFooter must be invoked with zero arguments rather than passing object literals');
+
+  const indexFile = 'pages/Index.ets';
+  const indexTree = parse(`entry/src/main/ets/${indexFile}`);
+  const indexStruct = ownerDeclaration(indexTree, 'Index');
+  for (const [name, typePrefix] of [
+    ['bookRemovalConfirmation', 'BookRemovalDialogPresentation'],
+    ['nativeAlertPresented', 'boolean'],
+    ['rootFooterRoute', 'ReaderRouteSurfaceKey'],
+    ['rootFooterActive', 'boolean'],
+  ]) {
+    const decl = propNamed(indexStruct, name);
+    assert.ok(hasDecorator(decl, 'State'), `Index.${name} must be @State`);
+    assert.equal(decl.type?.getText(), typePrefix);
+  }
+  const navBuilder = method(indexFile, 'primaryBottomNavigation');
+  const navText = navBuilder.getText();
+  assert.match(navText, /this\.rootFooterRoute/);
+  assert.match(navText, /this\.rootFooterActive/);
+  assert.match(navText, /this\.primaryBottomNavigationInputAllowed\(\)/);
+  const inputAllowedText = method(indexFile, 'primaryBottomNavigationInputAllowed').getText();
+  assert.match(inputAllowedText, /this\.bookRemovalConfirmation\.isOpen\(\)/);
+  assert.match(inputAllowedText, /this\.nativeAlertPresented/);
+  assert.match(inputAllowedText, /this\.bookshelfContentAcceptsInput\(\)/);
+  const stackCall = one(components(privateBuilder(indexFile, 'pageSurfaces'), 'ReaderRouteStackSurface'), 'Index stack');
+  const footerChangeHandler = property(stackCall.arguments[0], 'onRootFooterStateChange').getText();
+  assert.match(footerChangeHandler, /\(state:\s*ReaderRootFooterState\):\s*void/);
+  assert.match(footerChangeHandler, /this\.rootFooterRoute\s*=\s*state\.route/);
+  assert.match(footerChangeHandler, /this\.rootFooterActive\s*=\s*state\.active/);
+  assert.ok(descendants(indexStruct, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'ReaderNativeAlertWindow.subscribe').length > 0);
+
+  const turnFile = 'features/reading/ui/ReaderPageTurnController.ets';
+  const turnStruct = ownerDeclaration(parse(`entry/src/main/ets/${turnFile}`), 'ReaderPageTurnController');
+  const recoverCalls = descendants(turnStruct, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.recoverPreparation');
+  assert.ok(recoverCalls.length > 0);
+  const recoverBody = method(turnFile, 'recoverPreparation');
+  const removeCalls = descendants(recoverBody, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.preparationQueue.remove');
+  const failCalls = descendants(recoverBody, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.coordinator.failPreparation');
+  assert.ok(removeCalls.length === 1 && failCalls.length === 1 && removeCalls[0].end < failCalls[0].pos,
+    'recoverPreparation removes direction from preparationQueue before failPreparation');
+});
