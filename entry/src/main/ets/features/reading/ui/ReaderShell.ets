@@ -573,11 +573,25 @@ export struct ReaderShell {
 
   private selectAdjacentMangaChapter(direction: number): void {
     if (direction !== -1 && direction !== 1) return;
-    const current = this.tocEntries.findIndex(entry => entry.index === (this.requestedChapterIndex ?? this.directoryCurrentChapterIndex));
+    const targetIndex = this.requestedChapterIndex ?? this.directoryCurrentChapterIndex;
+    if (this.tocEntries.length > 0) {
+      const current = this.tocEntries.findIndex(entry => entry.index === targetIndex);
+      if (current < 0) return;
+      // A historical cached group can be resumed without becoming selectable.
+      for (let next = current + direction; next >= 0 && next < this.tocEntries.length; next += direction) {
+        if (this.tocEntries[next].navigable !== false) { this.onSelectChapter(this.tocEntries[next].index); return; }
+      }
+      return;
+    }
+    const entries = this.remoteSession?.entries;
+    if (entries === undefined || entries.length === 0) return;
+    const current = entries.findIndex(entry => entry.index === targetIndex);
     if (current < 0) return;
-    // A historical cached group can be resumed without becoming selectable.
-    for (let next = current + direction; next >= 0 && next < this.tocEntries.length; next += direction) {
-      if (this.tocEntries[next].navigable !== false) { this.onSelectChapter(this.tocEntries[next].index); return; }
+    for (let next = current + direction; next >= 0 && next < entries.length; next += direction) {
+      if (entries[next].navigable !== false && entries[next].url.trim().length > 0) {
+        this.onSelectChapter(entries[next].index);
+        return;
+      }
     }
   }
 

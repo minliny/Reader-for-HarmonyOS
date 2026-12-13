@@ -7,15 +7,19 @@ import {
   MangaScreenAwakeController,
   READER_CONTROL_SAFE_TOP_GAP,
   resolveMangaBackAction,
+  resolveMangaBottomDockMaxHeight,
   resolveMangaBoundaryPullDirection,
   resolveMangaBoundaryPullRatio,
   resolveMangaBoundaryTurnDirection,
   resolveMangaChapterStepAvailability,
   resolveMangaDockWidth,
+  resolveMangaFeedbackBottomMargin,
+  resolveMangaMoreMenuMaxHeight,
   resolveMangaPageIndicator,
   resolveMangaRecoveryBannerTop,
   resolveMangaScaledContentSize,
   resolveMangaScreenTimeout,
+  resolveMangaSliderPageIndex,
   resolveMangaToolsPadding,
 } from '../../entry/src/main/ets/features/manga/presentation/MangaControlPolicy.ts';
 
@@ -78,6 +82,17 @@ test('MANGA-05 Back precedence dismisses layers strictly from topmost to exit', 
       more: false,
       directory: true,
       downloads: true,
+      controls: true,
+      zoom: 2,
+    }),
+    'downloads',
+  );
+  assert.equal(
+    resolveMangaBackAction({
+      keyboardOpen: false,
+      more: false,
+      directory: true,
+      downloads: false,
       controls: true,
       zoom: 2,
     }),
@@ -400,6 +415,51 @@ test('dock width grows monotonically across 320/390/590/600/820vp and respects l
   assert.equal(resolveMangaRecoveryBannerTop(38, false), 48);
   assert.ok(resolveMangaRecoveryBannerTop(0, true) >= resolveMangaToolsPadding(0).top + 54 + 10);
   assert.ok(resolveMangaRecoveryBannerTop(38, true) >= resolveMangaToolsPadding(38).top + 54 + 10);
+  assert.ok(resolveMangaRecoveryBannerTop(38, true, 78) >= resolveMangaToolsPadding(38).top + 78 + 10);
+
+  // Short/landscape viewport bounds keep moreMenuPopover and bottomDock clear of top bar and safe insets.
+  assert.equal(resolveMangaMoreMenuMaxHeight(360, 0, 0, 54), 265);
+  assert.equal(resolveMangaBottomDockMaxHeight(360, 0, 0, 54), 261);
+  assert.ok(resolveMangaBottomDockMaxHeight(360, 38, 28, 78) >= 120);
+
+  // Feedback bars clear bottomDock when controls are visible and clear pageBadge when hidden.
+  assert.equal(resolveMangaFeedbackBottomMargin(0, true, 180, false, 26), 208);
+  assert.equal(resolveMangaFeedbackBottomMargin(12, true, 180, true, 26), 214);
+  assert.equal(resolveMangaFeedbackBottomMargin(0, false, 180, true, 26), 52);
+  assert.equal(resolveMangaFeedbackBottomMargin(0, false, 180, false, 26), 20);
+});
+
+test('boundary pull-up is suppressed when controls are visible and slider index rounds instead of truncating', () => {
+  assert.equal(
+    resolveMangaBoundaryPullDirection({
+      horizontal: false,
+      isAtEnd: true,
+      yOffset: 1200,
+      pageIndex: 4,
+      totalPages: 5,
+      zoom: 1,
+      controlsVisible: true,
+    }),
+    0,
+  );
+  assert.equal(
+    resolveMangaBoundaryPullRatio({
+      horizontal: false,
+      boundaryDirection: 1,
+      distance: -64,
+      pageIndex: 4,
+      totalPages: 5,
+      zoom: 1,
+      controlsVisible: true,
+    }),
+    0,
+  );
+
+  assert.equal(resolveMangaSliderPageIndex(4.999, 10), 4);
+  assert.equal(resolveMangaSliderPageIndex(5.0, 10), 4);
+  assert.equal(resolveMangaSliderPageIndex(1.2, 10), 0);
+  assert.equal(resolveMangaSliderPageIndex(99, 10), 9);
+  assert.equal(resolveMangaSliderPageIndex(3, 1), 0);
 });
 
 test('MANGA-05 explicit prev/next chapter availability and 0-page safe indicator formatting', () => {
