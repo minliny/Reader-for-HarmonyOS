@@ -232,9 +232,9 @@ export struct ReaderDirectoryList {
     .contentStartOffset(this.effectiveContentStartOffset())
     .contentEndOffset(this.materializedInsets ? 0 : this.naturalRowHeight ? (this.listPaddingBottom >= 0 ? this.listPaddingBottom : this.listPaddingY) :
       readerScrollEndOffset(this.scrollLayout))
-    .scrollBar(this.naturalRowHeight ? BarState.Auto : BarState.Off)
-    .scrollBarWidth(this.naturalRowHeight ? 4 : undefined)
-    .scrollBarColor(this.naturalRowHeight ? readerAppColor('TOK_SS_SCROLLBAR', this.appThemeScheme) : undefined)
+    .scrollBar(BarState.Auto)
+    .scrollBarWidth(4)
+    .scrollBarColor(readerAppColor('TOK_SS_SCROLLBAR', this.appThemeScheme))
     .edgeEffect(this.edgeEffectMode)
     .cachedCount(4)
     .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST })

@@ -135,6 +135,12 @@ export struct ReaderDirectoryChapterRow {
         .padding({ left: (this.entry.index === this.currentChapterIndex ? 10 : 12) +
           Math.max(0, Math.min(3, (this.entry.level ?? 1) - 1)) * 10, right: 8 })
         .responseRegion(readerActionTouchRegion('100%', '100%'))
+        .attributeModifier(new ReaderActionAccessibility(
+          this.entry.navigable === false ? '卷标题：' + this.entry.title : '打开章节：' + this.entry.title,
+          true,
+          this.entry.index === this.currentChapterIndex,
+          this.entry.navigable !== false,
+        ))
         .accessibilityText(this.entry.navigable === false ? '卷标题：' + this.entry.title : '打开章节：' + this.entry.title)
         .onTouch((event: TouchEvent): void => { this.press.observe(event, 'chapter', this.current()); })
         .onClick((): void => { if (this.current()) this.onSelectChapter(this.entry.index); });

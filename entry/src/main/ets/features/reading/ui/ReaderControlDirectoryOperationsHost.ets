@@ -467,8 +467,10 @@ export class ReaderControlDirectoryOperationsHost {
   }
 
   private observeDirectorySelection(chapterIndex: number, fromChapterIndex: number, dispatch: () => void): void {
-    const visual = this.view.visualSession();
-    this.observations.observeDirectory({ readingId: '', fromChapterIndex, chapterIndex, readEpoch: (): number => visual.epoch }, dispatch);
+    this.observations.observeDirectory(
+      { readingId: '', fromChapterIndex, chapterIndex, readEpoch: (): number => this.view.visualSession().epoch },
+      dispatch,
+    );
   }
 
   observeQuickSelection(readingId: string, scope: number, ordinal: number, epoch: number, target: ReadingContentSearchResult): void {

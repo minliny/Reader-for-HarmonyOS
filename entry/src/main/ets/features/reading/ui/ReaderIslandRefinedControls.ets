@@ -76,13 +76,14 @@ struct ReaderIslandPlaybackControlButton {
             iconColor: readerAppColor(this.kind === 'toggle' ? 'TOK_ON_PRIMARY' : 'TOK_READ_INK', this.scheme),
           });
         }
-      }.width(this.controlSize()).height(this.controlSize()).borderRadius(this.controlSize() / 2)
+      }.width(this.controlSize()).height(this.controlSize())
+        .border({ width: this.kind === 'toggle' ? 0.5 : 0, color: readerAppColor('app.tts.transportHighlight', this.scheme) })
+        .borderRadius(this.controlSize() / 2)
         .attributeModifier(new ReaderPressFeedback(this.kind === 'stop' ?
           readerAppColor('TOK_READ_CLAY_DOT', this.scheme) : Color.Transparent, this.scheme,
           this.controlSize() / 2, this.controlSize() / 2, this.actionEnabled && this.available, this.pressed, false))
         .linearGradient(this.kind === 'toggle' ? { angle: 155,
           colors: [[this.playColor('TOK_READ_PLAY_START'), 0], [this.playColor('TOK_READ_PLAY_END'), 1]] } : undefined)
-        .border({ width: this.kind === 'toggle' ? 0.5 : 0, color: readerAppColor('app.tts.transportHighlight', this.scheme) })
         .shadow(this.kind === 'toggle' ? readerSurfaceElevation('popover', this.scheme) : undefined)
         .scale(readerPressScale(this.pressed, this.reduceMotion))
         .opacity(this.controlOpacity() * readerPressOpacity(this.pressed, this.reduceMotion))
@@ -136,6 +137,7 @@ export struct ReaderIslandC1PlaybackStrip {
   onNext: () => void = (): void => {};
 
   @Prop @Watch('resetPress') scrollable: boolean = false;
+  @Prop @Watch('resetPress') scrollStartRevision: number = 0;
   @State private pressedKey: string = '';
   private readonly rowPress = new ReaderDelayedRowPress((key: string): void => {
     readerAnimatePress(this.getUIContext(), this.reduceMotion, (): void => { this.pressedKey = key; });
@@ -222,7 +224,10 @@ export struct ReaderIslandC1PlaybackStrip {
                     { x: this.pulseHigh ? 1.08 : 0.9, y: this.pulseHigh ? 1.08 : 0.9 } : { x: 1, y: 1 })
                   .opacity(this.mode === 'autoPage' && this.playing && !this.pulseHigh && !this.reduceMotion ? 0.65 : 1)
                   .onVisibleAreaChange([0, 0.01, 1], (visible: boolean, ratio: number): void => {
-                    if (this.mode === 'autoPage' && this.playing) this.onPulseVisibleChange(visible && ratio > 0);
+                    if (this.mode === 'autoPage') this.onPulseVisibleChange(visible && ratio > 0);
+                  })
+                  .onDisAppear((): void => {
+                    if (this.mode === 'autoPage') this.onPulseVisibleChange(false);
                   });
               }
 
@@ -314,12 +319,12 @@ export struct ReaderIslandC1PlaybackStrip {
       const width = readerPageAreaLength(area.width);
       this.stripWidth = Number.isFinite(width) ? width : 0;
     })
+    .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.scheme) })
     .borderRadius(16)
     .clip(true)
     .backgroundColor(this.frosted ?
       readerFrostedInnerSurfaceColor('emphasis', this.scheme) :
-      readerAppColor('TOK_READ_STRIP', this.scheme))
-    .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.scheme) });
+      readerAppColor('TOK_READ_STRIP', this.scheme));
   }
 }
 
@@ -452,6 +457,7 @@ export struct ReaderIslandTealSliderRow {
     .constraintSize({ minHeight: READER_ISLAND_REFINED_ROW_HEIGHT })
     .justifyContent(FlexAlign.Center)
     .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+    .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.scheme) })
     .borderRadius(14)
     .onAreaChange((_old: Area, area: Area): void => {
       const width = readerPageAreaLength(area.width);
@@ -459,8 +465,7 @@ export struct ReaderIslandTealSliderRow {
     })
     .backgroundColor(this.frosted ?
       readerFrostedInnerSurfaceColor('emphasis', this.scheme) :
-      readerAppColor('TOK_READ_STRIP', this.scheme))
-    .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.scheme) });
+      readerAppColor('TOK_READ_STRIP', this.scheme));
   }
 }
 
@@ -486,6 +491,7 @@ export struct ReaderIslandTimerMoreRow {
   onOpenMore: () => void = (): void => {};
 
   @Prop @Watch('resetPress') scrollable: boolean = false;
+  @Prop @Watch('resetPress') scrollStartRevision: number = 0;
   @State private pressedKey: string = '';
   private readonly rowPress = new ReaderDelayedRowPress((key: string): void => {
     readerAnimatePress(this.getUIContext(), this.reduceMotion, (): void => { this.pressedKey = key; });
@@ -538,9 +544,11 @@ export struct ReaderIslandTimerMoreRow {
             iconColor: readerAppColor(timer ? 'TOK_READ_INK' : 'TOK_READ_PRIMARY', this.scheme),
             presentation: timer ? 'system' : readerMorePresentation(this.nativeChrome),
           });
-        }.height(this.actionHeight()).padding({ left: timer ? 10 : 12, right: 10 }).borderRadius(15)
+        }.height(this.actionHeight()).padding({ left: timer ? 10 : 12, right: 10 }).borderRadius(this.actionHeight() / 2)
           .attributeModifier(new ReaderPressFeedback(readerAppColor(timer ? 'TOK_READ_PILL' : 'TOK_READ_CIRCLE', this.scheme),
-            this.scheme, 15, 15, timer ? (this.timerEnabledInput && this.timerDomainEnabled) : this.enabledInput, this.pressedKey === (timer ? 'timer' : 'more'), false))
+            this.scheme, this.actionHeight() / 2, this.actionHeight() / 2,
+            timer ? (this.timerEnabledInput && this.timerDomainEnabled) : this.enabledInput,
+            this.pressedKey === (timer ? 'timer' : 'more'), false))
           .animation(readerPressAnimation(this.reduceMotion))
           .alignItems(VerticalAlign.Center);
       }.alignItems(VerticalAlign.Center)
@@ -580,9 +588,10 @@ export struct ReaderIslandTimerMoreRow {
       this.action(true);
       this.action(false);
     }.width('100%').constraintSize({ minHeight: READER_ISLAND_REFINED_ROW_HEIGHT })
-      .padding({ left: 12, right: 12, top: 2, bottom: 2 }).borderRadius(14)
+      .padding({ left: 12, right: 12, top: 2, bottom: 2 })
+      .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.scheme) })
+      .borderRadius(14)
       .backgroundColor(this.frosted ? readerFrostedInnerSurfaceColor('emphasis', this.scheme) :
-        readerAppColor('TOK_READ_STRIP', this.scheme))
-      .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.scheme) });
+        readerAppColor('TOK_READ_STRIP', this.scheme));
   }
 }

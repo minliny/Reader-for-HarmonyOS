@@ -69,6 +69,7 @@ export struct ReaderControlAutoPageIslandSection {
   @Prop speedReadoutId: string = '';
 
   scroller: Scroller = new Scroller();
+  @State private scrollStartRevision: number = 0;
 
   onMorphActorVisible: (kind: ReaderSessionMorphSourceKind) => void =
     (_kind: ReaderSessionMorphSourceKind): void => {};
@@ -91,10 +92,6 @@ export struct ReaderControlAutoPageIslandSection {
   private isFrostedInner(): boolean {
     return isReaderNativeChromeStyle(this.navigationPreferences) &&
       isReaderRealtimeBlurEnabled(this.navigationPreferences);
-  }
-
-  private shouldScrollIsland(): boolean {
-    return this.availableHeight < 188 || this.availableWidth < 300 || this.fontScale >= 1.3;
   }
 
   private cycleIslandTimerPreset(): void {
@@ -145,7 +142,8 @@ export struct ReaderControlAutoPageIslandSection {
         onSliderChange: (value: number, mode: SliderChangeMode): void => this.onSpeedSliderChange(value, mode),
       });
       ReaderIslandTimerMoreRow({
-        scrollable: this.shouldScrollIsland(),
+        scrollable: true,
+        scrollStartRevision: this.scrollStartRevision,
         scheme: this.appScheme,
         frosted: this.isFrostedInner(),
         timerText: readerControlAutoPageTimerShortLabel(
@@ -170,16 +168,11 @@ export struct ReaderControlAutoPageIslandSection {
   @Builder
   private islandContent() {
     Column() {
-      if (this.shouldScrollIsland()) {
-        Scroll(this.scroller) {
-          this.islandRows();
-        }.width('100%').height('100%').scrollBar(BarState.Off).edgeEffect(EdgeEffect.None)
-          .onDidScroll((): void => this.onReportMorphActor());
-      } else {
-        Column() {
-          this.islandRows();
-        }.width('100%').height('100%').justifyContent(FlexAlign.Start);
-      }
+      Scroll(this.scroller) {
+        this.islandRows();
+      }.width('100%').height('100%').align(Alignment.TopStart).scrollBar(BarState.Auto).edgeEffect(EdgeEffect.None)
+        .onScrollStart((): void => { this.scrollStartRevision++; })
+        .onDidScroll((): void => this.onReportMorphActor());
     }.id('reader-control-module-autoPage').width(this.availableWidth).height(this.availableHeight)
       .hitTestBehavior(this.inputReady ? HitTestMode.Default : HitTestMode.None).clip(true);
   }
@@ -200,7 +193,8 @@ export struct ReaderControlAutoPageIslandSection {
   @Builder
   private islandPlaybackContents() {
     ReaderIslandC1PlaybackStrip({
-      scrollable: this.shouldScrollIsland(),
+      scrollable: true,
+      scrollStartRevision: this.scrollStartRevision,
       scheme: this.appScheme,
       frosted: this.isFrostedInner(),
       mode: 'autoPage',
