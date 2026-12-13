@@ -1,0 +1,681 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import type { LocalReadingToc, LocalReadingTocEntry } from '../../entry/src/main/ets/common/reading/LocalReadingFlowTypes.ts';
+import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../entry/src/main/ets/common/reading/ReadingFlowTypes.ts';
+import type { ReadingGatewayRuntime } from '../../entry/src/main/ets/features/reading/application/ReadingGatewayRuntime.ts';
+import {
+  ReadingChapterWindow,
+  readingChapterWindowOrder,
+  type ReadingSessionChapter,
+} from '../../entry/src/main/ets/features/reading/application/ReadingChapterWindow.ts';
+import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
+import {
+  READING_COMMON_SPECIFIERS,
+  READING_COMMON_SUFFIXES,
+  STRICT_ARKUI_FRAME_CALLBACK_STUB,
+  STRICT_BASIC_SERVICES_DEVICE_STUB,
+  STRICT_OHOS_URL_STUB,
+  createStrictOhosUtilStub,
+  registerStrictHarmonyHooks,
+} from '../helpers/strict-harmony-hooks.ts';
+
+const hooks = registerStrictHarmonyHooks({
+  loadEts: true,
+  stripEtsDecorators: true,
+  specifiers: {
+    ...READING_COMMON_SPECIFIERS,
+    '@ohos.url': STRICT_OHOS_URL_STUB,
+    '@ohos.util': createStrictOhosUtilStub({ uuidMode: 'sequence' }),
+    '@ohos.file.fs': createStrictHarmonyFsStub(),
+    '@kit.ArkUI': STRICT_ARKUI_FRAME_CALLBACK_STUB,
+    '@kit.BasicServicesKit': STRICT_BASIC_SERVICES_DEVICE_STUB,
+    '@ohos.animator': 'export class AnimatorResult {}',
+    '@ohos.curves': 'export default { initCurve: () => ({ interpolate: (x) => x }), springMotion: () => ({}) };',
+    '@ohos.vibrator': 'export default { startVibration: async () => undefined };',
+    '../../../app/ReaderTtsPrivacyPreferences':
+      'export class ReaderTtsPrivacyPreferences { static isHidden() { return false; } static subscribe() { return () => {}; } static async read() { return {}; } }',
+    '../../../app/ReaderWindowCoordinator':
+      'export class ReaderWindowCoordinator { static metrics() { return { viewportWidth: 360, viewportHeight: 800, densityPixels: 3, scaledDensity: 3 }; } }',
+    '../../../ui/foundation/ReaderMotionPolicy':
+      'export function readerMotionReducedFadeParam() { return {}; } export function readerMotionAnimateParam() { return {}; }',
+    '../../../ui/foundation/MotionSpec':
+      'export function motionAnimateParam() { return {}; } export function readerMotionStandardCurve() { return {}; }',
+    '../../../ui/foundation/ReaderTransitionSignals':
+      'export function readerTransitionFrameSamplingEnabled() { return false; }',
+    './ReaderAppearanceRenderStyle':
+      'export function readerAppearanceSnapshotFontFamily() { return ""; } export function readerAppearanceChromeTone() { return "day"; }',
+    './BookTurnNativeBridge':
+      'export const BOOK_TURN_PROFILE_AUTOMATIC = 0; export const BOOK_TURN_PROFILE_MANUAL = 1; export const BOOK_TURN_PROFILE_RAPID = 2; ' +
+      'export class BookTurnNativeBridge { session = { isReady: () => false }; scheduleTextures() {} surfaceLoaded() {} onNativeEvent() {} } export class BookTurnNativeEvent {} ' +
+      'export function beginBookTurnMotion() {} export function bookTurnInput() { return {}; } ' +
+      'export function stopBookTurnMotion() {} export function updateBookTurnMotionInPlace() {}',
+    './ReaderPageGeometryHost':
+      'export function firstReaderParagraphStart() { return 0; }',
+    './ReaderUIFrameCallback':
+      'export class ReaderUIFrameCallback { constructor(cb) { this.cb = cb; } }',
+    '../application/ReadingPrefetchHost': 'export class ReadingPrefetchHost { static forRuntime() { return new ReadingPrefetchHost(); } }',
+    '../application/ReadingPlatformBridge':
+      'export class ReaderTtsCredentialStore { static instance = { load: async () => undefined, save: async () => {} }; }',
+    '../application/ReaderTtsPreferenceHost': 'export class ReaderTtsPreferenceHost {}',
+    '../application/ReaderTtsPreferencesGateway': 'export class ReaderTtsPreferencesGateway {}',
+  },
+  suffixes: {
+    ...READING_COMMON_SUFFIXES,
+    '/ReaderRuntimeOwner':
+      'export class ReaderRuntimeOwner { static current() { return new ReaderRuntimeOwner(); } static isCurrent() { return true; } }',
+  },
+});
+
+const { readReadingCatalog } =
+  await import('../../entry/src/main/ets/features/reading/application/ReadingEntrySnapshot.ts');
+const { ReadingSessionGateway } =
+  await import('../../entry/src/main/ets/features/reading/application/ReadingSessionGateway.ts');
+const { ReadingEntryHydrationCoordinator } =
+  await import('../../entry/src/main/ets/features/reading/application/ReadingEntryHydration.ts');
+const { ReaderPageTurnController } =
+  await import('../../entry/src/main/ets/features/reading/ui/ReaderPageTurnController.ets');
+const { ReadingRenderState } =
+  await import('../../entry/src/main/ets/features/reading/ui/ReadingRenderState.ets');
+hooks.deregister();
+
+const SOURCE_ID = 'https://api-bc.wtzw.com';
+const BOOK_ID = 'book-1805231';
+
+function remoteSeed(sourceVersion: string = 'v6'): RemoteReadingBookSeed {
+  return {
+    sourceId: SOURCE_ID,
+    bookId: BOOK_ID,
+    sourceVersion,
+    detailUrl: `${SOURCE_ID}/book/${BOOK_ID}`,
+    tocUrl: `${SOURCE_ID}/toc/${BOOK_ID}`,
+    book: { title: '重塑千禧年代', author: 'Author' },
+    searchVariables: [],
+    acquisitionMode: 'online',
+  };
+}
+
+function remoteSession(count: number, sourceVersion: string, options: {
+  catalogVersion?: string;
+  navigable?: boolean;
+  urlPrefix?: string;
+} = {}): RemoteReadingSession {
+  const catalogVersion = options.catalogVersion ?? `cat-${sourceVersion}`;
+  const urlPrefix = options.urlPrefix ?? `${SOURCE_ID}/ch/${BOOK_ID}`;
+  return {
+    identity: { sourceId: SOURCE_ID, bookId: BOOK_ID },
+    acquisitionMode: 'online',
+    sourceVersion,
+    catalogVersion,
+    contextVersion: `ctx-${sourceVersion}`,
+    detailUrl: `${SOURCE_ID}/book/${BOOK_ID}`,
+    tocUrl: `${SOURCE_ID}/toc/${BOOK_ID}`,
+    book: { title: '重塑千禧年代', author: 'Author' },
+    continuationVariables: [],
+    hostRequirements: [],
+    entries: Array.from({ length: count }, (_v, index) => ({
+      index,
+      title: `第${index + 1}章`,
+      url: `${urlPrefix}/${index}`,
+      variables: [],
+      ...(options.navigable === false ? { navigable: false } : {}),
+    })),
+  };
+}
+
+function chapterFixture(chapterIndex: number, overrides: Partial<ReadingSessionChapter> = {}): ReadingSessionChapter {
+  return {
+    sourceId: SOURCE_ID,
+    bookId: BOOK_ID,
+    chapterIndex,
+    chapterTitle: `第${chapterIndex + 1}章`,
+    chapterUrl: `${SOURCE_ID}/ch/${BOOK_ID}/${chapterIndex}`,
+    content: '正文内容测试段落。\n第二行内容。',
+    images: [],
+    bodyVersion: `body-${chapterIndex}`,
+    processingVersion: 'proc-1',
+    contentVersion: `content-${chapterIndex}`,
+    extractionVia: 'rule',
+    ...overrides,
+  };
+}
+
+for (const chapterCount of [1463, 2]) {
+  test(`cold-start ${chapterCount}-chapter dir2-stale-source persisted catalog forces refresh instead of accepting 0 readable chapters`, async () => {
+    const forceRefreshCalls: boolean[] = [];
+    const refreshed = remoteSession(chapterCount, 'v7');
+    const runtime: ReadingGatewayRuntime = {
+      supportsCoreCapability: (capability: string) => capability === 'reading.catalog.page.v1',
+      readingEntryPreparations: () => ({ captureContentValidity: () => () => true } as never),
+      bookAcquisitions: () => ({
+        acquireBook: async (_seed: RemoteReadingBookSeed, options?: { forceRefresh?: boolean }) => {
+          forceRefreshCalls.push(options?.forceRefresh === true);
+          return refreshed;
+        },
+        acquireBookWithBackgroundRefresh: async () => {
+          assert.fail('cold stale catalog must force foreground refresh, not open stale cache');
+        },
+      } as never),
+      request: async (method: string, params?: Record<string, unknown>) => {
+        if (method === 'reading.catalog.page') {
+          const offset = Number(params?.['offset'] ?? 0);
+          const limit = Number(params?.['limit'] ?? 256);
+          const slice = Array.from(
+            { length: Math.min(limit, chapterCount - offset) },
+            (_v, rel) => {
+              const index = offset + rel;
+              return { index, position: index, title: `第${index + 1}章`, navigable: false };
+            },
+          );
+          return {
+            requestId: 1,
+            ok: true,
+            data: {
+              kind: 'ready',
+              sourceId: SOURCE_ID,
+              bookId: BOOK_ID,
+              revision: `dir2-stale-source:${BOOK_ID}`,
+              chapterCount,
+              readableChapterCount: 0,
+              offset,
+              entries: slice,
+            },
+          };
+        }
+        if (method === 'cache.book.status') {
+          return {
+            requestId: 2,
+            ok: true,
+            data: {
+              sourceId: SOURCE_ID,
+              bookId: BOOK_ID,
+              catalogVersion: refreshed.catalogVersion,
+              contextVersion: refreshed.contextVersion,
+              chapters: refreshed.entries.map(entry => ({
+                chapterIndex: entry.index,
+                title: entry.title,
+                url: entry.url,
+                navigable: true,
+              })),
+            },
+          };
+        }
+        assert.fail(`unexpected RPC ${method}`);
+      },
+    };
+
+    const persisted = await readReadingCatalog(runtime, SOURCE_ID, BOOK_ID, () => true);
+    assert.ok(persisted);
+    assert.equal(persisted.entries.length, chapterCount);
+    assert.equal(persisted.readableChapterCount, 0);
+
+    const gateway = new ReadingSessionGateway(
+      SOURCE_ID,
+      BOOK_ID,
+      { kind: 'remote', seed: remoteSeed('v7') },
+      runtime,
+    );
+    const toc = await gateway.loadToc(BOOK_ID, () => true);
+    assert.deepEqual(forceRefreshCalls, [true]);
+    assert.equal(toc.entries.length, chapterCount);
+    assert.equal(toc.entries.every(entry => entry.navigable !== false), true);
+  });
+}
+
+test('warm retained source.session still forces acquireBook(forceRefresh: true) when persisted catalog has 0 readable chapters', async () => {
+  const staleRetained = remoteSession(4, 'v6', { catalogVersion: 'cat-v6', navigable: true });
+  const refreshed = remoteSession(4, 'v7', { catalogVersion: 'cat-v7', navigable: true });
+  const forceRefreshCalls: Array<{ forceRefresh?: boolean; seedVersion: string }> = [];
+  let publishedSession: RemoteReadingSession | undefined;
+
+  const runtime: ReadingGatewayRuntime = {
+    supportsCoreCapability: (capability: string) => capability === 'reading.catalog.page.v1',
+    readingEntryPreparations: () => ({ captureContentValidity: () => () => true } as never),
+    bookAcquisitions: () => ({
+      acquireBook: async (seed: RemoteReadingBookSeed, options?: { forceRefresh?: boolean }) => {
+        forceRefreshCalls.push({ forceRefresh: options?.forceRefresh, seedVersion: seed.sourceVersion });
+        return refreshed;
+      },
+      acquireBookWithBackgroundRefresh: async () => {
+        assert.fail('expected forceRefresh path rather than cache admission');
+      },
+    } as never),
+    request: async (method: string) => {
+      if (method === 'reading.catalog.page') {
+        return {
+          requestId: 1,
+          ok: true,
+          data: {
+            kind: 'ready',
+            sourceId: SOURCE_ID,
+            bookId: BOOK_ID,
+            revision: 'dir2-stale-source:retained',
+            chapterCount: 4,
+            readableChapterCount: 0,
+            offset: 0,
+            entries: [0, 1, 2, 3].map(index => ({ index, position: index, title: `第${index + 1}章`, navigable: false })),
+          },
+        };
+      }
+      if (method === 'cache.book.status') {
+        return {
+          requestId: 2,
+          ok: true,
+          data: {
+            sourceId: SOURCE_ID,
+            bookId: BOOK_ID,
+            catalogVersion: refreshed.catalogVersion,
+            contextVersion: refreshed.contextVersion,
+            chapters: refreshed.entries.map(entry => ({
+              chapterIndex: entry.index,
+              title: entry.title,
+              url: entry.url,
+              navigable: true,
+            })),
+          },
+        };
+      }
+      assert.fail(`unexpected RPC ${method}`);
+    },
+  };
+
+  const gateway = new ReadingSessionGateway(
+    SOURCE_ID,
+    BOOK_ID,
+    { kind: 'remote', session: staleRetained, onSessionReady: next => { publishedSession = next; } },
+    runtime,
+  );
+  const toc = await gateway.loadToc(BOOK_ID, () => true);
+  assert.deepEqual(forceRefreshCalls, [{ forceRefresh: true, seedVersion: 'v6' }]);
+  assert.equal(publishedSession, refreshed);
+  assert.equal(toc.entries.length, 4);
+  assert.equal(toc.entries[3].navigable, true);
+});
+
+test('warm retained source.session recovers when reading.catalog.page is missing and cache.book.status reports stale/non-navigable catalog', async () => {
+  for (const staleMode of ['sourceVersionChanged', 'zeroNavigable'] as const) {
+    const staleRetained = remoteSession(3, 'v6', { catalogVersion: 'cat-v6', navigable: false });
+    const refreshed = remoteSession(3, 'v7', { catalogVersion: 'cat-v7', navigable: true });
+    let statusCalls = 0;
+    let acquireCalls = 0;
+
+    const runtime: ReadingGatewayRuntime = {
+      supportsCoreCapability: (capability: string) => capability === 'reading.catalog.page.v1',
+      readingEntryPreparations: () => ({ captureContentValidity: () => () => true } as never),
+      bookAcquisitions: () => ({
+        acquireBook: async (_seed: RemoteReadingBookSeed, options?: { forceRefresh?: boolean }) => {
+          acquireCalls += 1;
+          assert.equal(options?.forceRefresh, true);
+          return refreshed;
+        },
+        acquireBookWithBackgroundRefresh: async () => assert.fail('unexpected non-forced acquire'),
+      } as never),
+      request: async (method: string) => {
+        if (method === 'reading.catalog.page') {
+          return { requestId: 1, ok: true, data: { kind: 'missing', sourceId: SOURCE_ID, bookId: BOOK_ID } };
+        }
+        if (method === 'cache.book.status') {
+          statusCalls += 1;
+          if (statusCalls === 1) {
+            return {
+              requestId: 2,
+              ok: true,
+              data: {
+                sourceId: SOURCE_ID,
+                bookId: BOOK_ID,
+                catalogVersion: staleMode === 'sourceVersionChanged' ? 'cat-v7-changed' : staleRetained.catalogVersion,
+                contextVersion: staleRetained.contextVersion,
+                chapters: staleRetained.entries.map(entry => ({
+                  chapterIndex: entry.index,
+                  title: entry.title,
+                  url: entry.url,
+                  navigable: false,
+                })),
+              },
+            };
+          }
+          return {
+            requestId: 3,
+            ok: true,
+            data: {
+              sourceId: SOURCE_ID,
+              bookId: BOOK_ID,
+              catalogVersion: refreshed.catalogVersion,
+              contextVersion: refreshed.contextVersion,
+              chapters: refreshed.entries.map(entry => ({
+                chapterIndex: entry.index,
+                title: entry.title,
+                url: entry.url,
+                navigable: true,
+              })),
+            },
+          };
+        }
+        assert.fail(`unexpected RPC ${method}`);
+      },
+    };
+
+    const gateway = new ReadingSessionGateway(
+      SOURCE_ID,
+      BOOK_ID,
+      { kind: 'remote', session: staleRetained },
+      runtime,
+    );
+    const toc = await gateway.loadToc(BOOK_ID, () => true);
+    assert.equal(acquireCalls, 1);
+    assert.equal(statusCalls, 2);
+    assert.equal(toc.entries.filter(entry => entry.navigable !== false).length, 3);
+  }
+});
+
+test('resumeOnly reconciliation clears resumeOnly only when chapter identity matches and keeps chapter 2 across 2 -> 3 -> 2', async () => {
+  const refreshed = remoteSession(5, 'v7', { urlPrefix: `${SOURCE_ID}/v7/${BOOK_ID}` });
+  const resumeUrl = refreshed.entries[2].url;
+  const runtime: ReadingGatewayRuntime = {
+    supportsCoreCapability: (capability: string) => capability === 'reading.catalog.page.v1',
+    readingEntryPreparations: () => ({ captureContentValidity: () => () => true } as never),
+    request: async () => assert.fail('unexpected RPC'),
+  };
+  const gateway = new ReadingSessionGateway(SOURCE_ID, BOOK_ID, { kind: 'remote', session: refreshed }, runtime);
+  const current = chapterFixture(2, { chapterUrl: resumeUrl });
+  gateway.admitPreparedEntry({
+    chapter: current,
+    progress: {
+      kind: 'restored',
+      progress: { bookId: BOOK_ID, chapterIndex: 2, chapterOffset: 2226, chapterProgress: 0.9, updatedAt: 10 },
+    },
+    navigation: {
+      revision: 'dir2-stale-source:test',
+      chapterCount: 5,
+      readableChapterCount: 0,
+      current: { index: 2, position: 2, title: '第3章', navigable: false, downloadState: 'unknown' },
+      before: [],
+      after: [],
+    },
+    resumeOnly: true,
+    isCurrent: () => true,
+  });
+
+  const window = new ReadingChapterWindow();
+  window.configure(SOURCE_ID, BOOK_ID, [2], 2);
+  window.setCurrent(current);
+
+  let resumeOnlyChapterIndex: number | undefined = 2;
+  let pending = true;
+  const refreshedEntries: LocalReadingTocEntry[] = refreshed.entries.map(entry => ({
+    index: entry.index,
+    title: entry.title,
+    navigable: true,
+    downloadState: 'unknown',
+  }));
+  const coordinator = new ReadingEntryHydrationCoordinator({
+    isSessionActive: () => true,
+    chapterWindow: window,
+    catalog: {
+      pending: () => pending,
+      startRequest: () => ({ isCurrent: () => true, load: async (): Promise<LocalReadingToc> => ({ bookId: BOOK_ID, entries: refreshedEntries }) }),
+      currentChapter: () => current,
+      resumeOnlyChapterIndex: () => resumeOnlyChapterIndex,
+      verifyResumeChapter: (entries, chapter) => gateway.reconcileResumeChapter(chapter, entries),
+      installCatalog: (entries, chapter) => {
+        if (resumeOnlyChapterIndex === chapter.chapterIndex &&
+          entries.some(entry => entry.index === chapter.chapterIndex && entry.navigable !== false)) {
+          resumeOnlyChapterIndex = undefined;
+        }
+        window.configure(SOURCE_ID, BOOK_ID, readingChapterWindowOrder(entries, resumeOnlyChapterIndex), resumeOnlyChapterIndex);
+        window.setCurrent(chapter);
+      },
+      afterAdmitted: () => undefined,
+      fail: () => assert.fail('verified resume chapter should not fail'),
+      finish: () => { pending = false; },
+      resumePaging: () => undefined,
+      reportDeferredFailure: error => { throw error; },
+    },
+    captureWindowSelection: () => () => true,
+    captureWindowRequest: chapter => ({
+      isCurrent: () => true,
+      complete: async () => chapter,
+    }),
+    applyFullCurrent: () => undefined,
+    reportDeferredFailure: error => { throw error; },
+  }, { mark: () => undefined, now: () => 0, phase: () => undefined, firstBuild: () => undefined });
+  coordinator.beginMount(1, 0);
+
+  await coordinator.hydrateCatalog();
+  assert.equal(resumeOnlyChapterIndex, undefined);
+  assert.equal((gateway as unknown as { resumeOnlyEntryScope?: unknown }).resumeOnlyEntryScope, undefined);
+  assert.equal(window.adjacentChapterIndex(2, 1), 3);
+
+  const chapter3 = chapterFixture(3, { chapterUrl: refreshed.entries[3].url });
+  window.setCurrent(chapter3);
+  assert.equal(window.adjacentChapterIndex(3, -1), 2);
+  const backToChapter2 = window.get(2);
+  assert.ok(backToChapter2, 'chapter 2 must stay in window after 2 -> 3');
+  window.setCurrent(backToChapter2);
+  assert.equal(window.adjacentChapterIndex(2, 1), 3);
+});
+
+test('resumeOnly reconciliation rejects URL identity mismatch and preserves resumeOnly for still-non-navigable entries', async () => {
+  const refreshed = remoteSession(4, 'v7', { urlPrefix: `${SOURCE_ID}/v7/${BOOK_ID}` });
+  const runtime: ReadingGatewayRuntime = {
+    readingEntryPreparations: () => ({ captureContentValidity: () => () => true } as never),
+    request: async () => assert.fail('unexpected RPC'),
+  };
+
+  // Mismatched URL case
+  const mismatchGateway = new ReadingSessionGateway(SOURCE_ID, BOOK_ID, { kind: 'remote', session: refreshed }, runtime);
+  const mismatchedCurrent = chapterFixture(2, { chapterUrl: `${SOURCE_ID}/old-v6/${BOOK_ID}/99` });
+  const mismatchWindow = new ReadingChapterWindow();
+  mismatchWindow.configure(SOURCE_ID, BOOK_ID, [2], 2);
+  mismatchWindow.setCurrent(mismatchedCurrent);
+  let mismatchResumeOnly: number | undefined = 2;
+  let installed = false;
+  let failed = false;
+  let finished = false;
+  const mismatchCoordinator = new ReadingEntryHydrationCoordinator({
+    isSessionActive: () => true,
+    chapterWindow: mismatchWindow,
+    catalog: {
+      pending: () => true,
+      startRequest: () => ({
+        isCurrent: () => true,
+        load: async () => ({
+          bookId: BOOK_ID,
+          entries: refreshed.entries.map(entry => ({
+            index: entry.index,
+            title: entry.title,
+            navigable: true,
+            downloadState: 'unknown' as const,
+          })),
+        }),
+      }),
+      currentChapter: () => mismatchedCurrent,
+      resumeOnlyChapterIndex: () => mismatchResumeOnly,
+      verifyResumeChapter: (entries, chapter) => mismatchGateway.reconcileResumeChapter(chapter, entries),
+      installCatalog: () => { installed = true; },
+      afterAdmitted: () => undefined,
+      fail: () => { failed = true; },
+      finish: () => { finished = true; },
+      resumePaging: () => assert.fail('mismatch should not resume paging'),
+      reportDeferredFailure: error => { throw error; },
+    },
+    captureWindowSelection: () => () => true,
+    captureWindowRequest: chapter => ({ isCurrent: () => true, complete: async () => chapter }),
+    applyFullCurrent: () => undefined,
+    reportDeferredFailure: error => { throw error; },
+  }, { mark: () => undefined, now: () => 0, phase: () => undefined, firstBuild: () => undefined });
+  mismatchCoordinator.beginMount(1, 0);
+
+  await assert.rejects(mismatchCoordinator.hydrateCatalog(), {
+    message: 'READING_CATALOG_CURRENT_CHAPTER_IDENTITY_MISMATCH',
+  });
+  assert.equal(installed, false);
+  assert.equal(failed, true);
+  assert.equal(finished, true);
+  assert.equal(mismatchResumeOnly, 2);
+
+  // Still non-navigable volume group preserves resumeOnly
+  const stillNonNavigableGateway = new ReadingSessionGateway(SOURCE_ID, BOOK_ID, { kind: 'remote', session: refreshed }, runtime);
+  const groupChapter = chapterFixture(2, { chapterUrl: refreshed.entries[2].url });
+  const groupEntries: LocalReadingTocEntry[] = refreshed.entries.map(entry => ({
+    index: entry.index,
+    title: entry.title,
+    navigable: entry.index !== 2,
+    downloadState: 'unknown',
+  }));
+  assert.equal(stillNonNavigableGateway.reconcileResumeChapter(groupChapter, groupEntries), 'resume-only');
+  const retainedOrder = readingChapterWindowOrder(groupEntries, 2);
+  assert.deepEqual(retainedOrder, [0, 1, 2, 3]);
+});
+
+test('offline or failed catalog recovery keeps intra-chapter turns working and retries only on manual edge turns', () => {
+  const renderState = new ReadingRenderState();
+  renderState.session.mounted = true;
+  renderState.session.entryCatalogLoadFailed = true;
+  renderState.published.mounted = true;
+  renderState.published.ready = true;
+  renderState.published.catalogPending = false;
+  renderState.published.publishedSelectionToken = 1;
+  renderState.published.materializedSelectionToken = 1;
+
+  const current = chapterFixture(2, { content: '正文内容测试段落第一页和第二页。' });
+  renderState.published.currentChapter = current;
+  renderState.published.chapterKeys.set(2, {
+    sourceId: SOURCE_ID,
+    bookId: BOOK_ID,
+    chapterIndex: 2,
+    layoutSignature: 'sig-1',
+    contentVersion: current.contentVersion,
+  });
+
+  const chapterWindow = new ReadingChapterWindow();
+  chapterWindow.configure(SOURCE_ID, BOOK_ID, [2], 2);
+  chapterWindow.setCurrent(current);
+
+  let catalogRequests = 0;
+  const measuredAt: number[] = [];
+  const route = {
+    sourceId: () => SOURCE_ID,
+    bookId: () => BOOK_ID,
+    bookKind: () => 'remote',
+    appForeground: () => true,
+    windowChromeActive: () => true,
+    interactionBlocked: () => false,
+    controlObscured: () => false,
+    externalInputCurrent: () => true,
+    reduceMotion: () => true,
+    chapterSelectionToken: () => 1,
+    bookmarkIdentity: () => ({ sourceId: SOURCE_ID, bookId: BOOK_ID }),
+  };
+
+  const controller = new ReaderPageTurnController(
+    {
+      bookTurnComponentId: 'book-turn-test',
+      route,
+      renderState,
+      shared: {
+        chapterWindow,
+        transientFeedback: { show: () => undefined },
+        exitProgress: { writeActive: false, acquireWrite: () => () => undefined },
+        progressProducers: { continuousInFlight: false },
+        pageGeometry: {
+          sessionViewportWidth: () => 360,
+          sessionViewportHeight: () => 800,
+          sessionLayout: () => ({} as never),
+        },
+      },
+    } as never,
+    () => undefined,
+    () => undefined,
+    () => undefined,
+    {
+      session: () => ({} as never),
+      handoffPendingProgress: () => undefined,
+      onProgressConfirmed: () => undefined,
+      onChapterCommitted: () => undefined,
+      requestCatalog: () => { catalogRequests += 1; },
+      openNextChapter: () => assert.fail('stale 1-chapter window has no chapter 3 yet'),
+      retireChapterPlayback: () => undefined,
+      requestExit: () => undefined,
+      applyRequestedChapter: () => undefined,
+      applyDeferredChapterSelection: () => undefined,
+      renderPage: () => ({} as never),
+      scheduleSpeechFollow: () => undefined,
+      invalidateSpeechFollow: () => undefined,
+      onPageTurnCommitted: () => undefined,
+      openControl: () => undefined,
+      stepContinuous: () => ({ kind: 'ignored' } as never),
+      discardAdjacentMeasurement: () => undefined,
+      publishDestination: () => undefined,
+      prepareNeighbour: () => undefined,
+      measurePreviousChapter: () => undefined,
+      measurePageAt: (_chapter, scalar) => { measuredAt.push(scalar); },
+      observeChapterTransition: () => undefined,
+      flushDeferredImages: () => undefined,
+      reprojectChapter: () => undefined,
+    },
+  );
+
+  // Intra-chapter turn works offline without requesting catalog or hitting book end.
+  renderState.published.currentPage = {
+    chapterIndex: 2,
+    startScalar: 0,
+    endScalar: 6,
+    layoutSignature: 'sig-1',
+    fragments: [],
+    isFirst: true,
+    isLast: false,
+  } as never;
+  assert.equal(controller.knownBoundary('next', true), undefined);
+  assert.deepEqual(controller.perform('next', 'manual'), { kind: 'preparing' });
+  assert.deepEqual(measuredAt, [6]);
+  assert.equal(catalogRequests, 0);
+
+  // Chapter end while entryCatalogLoadFailed=true: passive/autoTimer checks do not return boundary:end and do not loop catalog requests.
+  renderState.published.currentPage = {
+    chapterIndex: 2,
+    startScalar: 6,
+    endScalar: current.content.length + 1,
+    layoutSignature: 'sig-1',
+    fragments: [],
+    isFirst: false,
+    isLast: true,
+  } as never;
+  assert.equal(controller.isUnknownCatalogEdge(2, 'next'), true);
+  assert.deepEqual(controller.knownBoundary('next', false), { kind: 'preparing' });
+  assert.deepEqual(controller.perform('next', 'autoTimer', 0), { kind: 'preparing' });
+  assert.equal(catalogRequests, 0);
+
+  // Manual edge turn triggers catalog retry and avoids false book-end boundary.
+  assert.deepEqual(controller.knownBoundary('next', true), { kind: 'preparing' });
+  assert.equal(catalogRequests, 1);
+
+  assert.deepEqual(controller.perform('next', 'manual'), { kind: 'preparing' });
+  assert.equal(catalogRequests, 2);
+});
+
+test('P1 diagnostic contracts preserve valid hilog formatting in GESTURE_DROP and defer root footer state sync', () => {
+  const interactionSource = readFileSync(
+    new URL('../../entry/src/main/ets/features/reading/ui/ReaderPageInteractionLayer.ets', import.meta.url),
+    'utf8',
+  );
+  const dropStart = interactionSource.indexOf('private logGestureDrop(');
+  assert.notEqual(dropStart, -1);
+  const dropSnippet = interactionSource.slice(dropStart, dropStart + 450);
+  assert.equal(dropSnippet.includes('%{public}.1f'), false);
+  assert.equal(dropSnippet.includes('%{public}s'), true);
+  assert.equal(dropSnippet.includes('.toFixed(1)'), true);
+
+  const routeSurfaceSource = readFileSync(
+    new URL('../../entry/src/main/ets/app/navigation/ReaderRouteStackSurface.ets', import.meta.url),
+    'utf8',
+  );
+  const syncStart = routeSurfaceSource.indexOf('private syncRootFooterState(): void');
+  assert.notEqual(syncStart, -1);
+  const syncEnd = routeSurfaceSource.indexOf('private routePath(', syncStart);
+  assert.notEqual(syncEnd, -1);
+  const syncSnippet = routeSurfaceSource.slice(syncStart, syncEnd);
+  assert.equal(syncSnippet.includes('Promise.resolve().then'), true);
+  assert.equal(syncSnippet.includes('rootFooterSyncGeneration'), true);
+  assert.equal(syncSnippet.includes('this.onRootFooterStateChange({ route, active });'), true);
+});

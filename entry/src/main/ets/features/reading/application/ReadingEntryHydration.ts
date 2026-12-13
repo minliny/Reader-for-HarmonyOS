@@ -97,6 +97,7 @@ export interface ReadingEntryCatalogPort {
   startRequest(): ReadingCatalogRequest;
   currentChapter(): ReadingSessionChapter | undefined;
   resumeOnlyChapterIndex(): number | undefined;
+  verifyResumeChapter?(entries: LocalReadingTocEntry[], current: ReadingSessionChapter): 'verified' | 'resume-only' | 'mismatch';
   installCatalog(entries: LocalReadingTocEntry[], current: ReadingSessionChapter): void;
   afterAdmitted(): void;
   fail(isCurrent: () => boolean): void;
@@ -432,6 +433,10 @@ export class ReadingEntryHydrationCoordinator {
         entry.index === current.chapterIndex &&
         (entry.navigable !== false || entry.index === catalog.resumeOnlyChapterIndex()))) {
         throw new Error('READING_CATALOG_CURRENT_CHAPTER_MISSING');
+      }
+      if (catalog.resumeOnlyChapterIndex() === current.chapterIndex &&
+        catalog.verifyResumeChapter?.(toc.entries, current) === 'mismatch') {
+        throw new Error('READING_CATALOG_CURRENT_CHAPTER_IDENTITY_MISMATCH');
       }
       const readmit = retainNeighbours(window, current.chapterIndex);
       catalog.installCatalog(toc.entries, current);

@@ -1357,7 +1357,7 @@ export class ReaderPageTurnController {
       prepare: (direction: ReaderPageTurnDirection): void => this.enqueuePreparation(direction),
       prioritize: (direction: ReaderPageTurnDirection): void => this.preparationQueue.prioritize(direction),
       directBoundary: (direction: ReaderPageTurnDirection): ReaderPageTurnOutcome | undefined =>
-        this.knownBoundary(direction),
+        this.knownBoundary(direction, origin === 'manual'),
       finishDirectGesture: (): void => this.finishDirect(),
       openControl: (): void => this.effects.openControl(),
       perform: (direction: ReaderPageTurnDirection): ReaderPageTurnOutcome => this.perform(direction, origin),
@@ -1456,7 +1456,7 @@ export class ReaderPageTurnController {
       this.finishPerformance('busy');
       return { kind: 'busy' };
     }
-    const boundary = this.knownBoundary(direction);
+    const boundary = this.knownBoundary(direction, origin === 'manual');
     if (boundary !== undefined) {
       this.finishPerformance('boundary');
       return boundary;
@@ -1467,7 +1467,7 @@ export class ReaderPageTurnController {
     }
     const playbackCurrent = origin === 'autoTimer' ? (): boolean => this.autoPageGenerationCurrent(autoGeneration) :
       ttsOwner === undefined ? undefined : (): boolean => this.ctx.renderState.isTtsFollowCurrent(ttsOwner);
-    const direct = direction === 'next' ? this.turnNext(origin, autoGeneration, playbackCurrent) : this.turnPrevious(playbackCurrent);
+    const direct = direction === 'next' ? this.turnNext(origin, autoGeneration, playbackCurrent) : this.turnPrevious(origin, playbackCurrent);
     if (direct.kind === 'started') this.beginPerformance(direction, 'direct');
     else this.finishPerformance(direct.kind);
     return direct;
@@ -1484,26 +1484,24 @@ export class ReaderPageTurnController {
   isUnknownCatalogEdge(chapterIndex: number, direction: ReaderPageTurnDirection): boolean {
     const delta = direction === 'next' ? 1 : -1;
     return this.ctx.shared.chapterWindow.adjacentChapterIndex(chapterIndex, delta) === undefined &&
-      this.ctx.renderState.published.catalogPending;
+      (this.ctx.renderState.published.catalogPending || this.ctx.renderState.session.entryCatalogLoadFailed);
   }
 
   requestCatalog(): void {
     this.effects.requestCatalog();
   }
 
-  knownBoundary(direction: ReaderPageTurnDirection): ReaderPageTurnOutcome | undefined {
+  knownBoundary(direction: ReaderPageTurnDirection, retryFailedCatalog: boolean = false): ReaderPageTurnOutcome | undefined {
     const page = this.ctx.renderState.published.currentPage;
     if (page === undefined) return { kind: 'busy' };
     const chapter = this.ctx.renderState.published.requireCurrentChapter();
-    if (this.isUnknownCatalogEdge(chapter.chapterIndex, direction)) {
-      this.requestCatalog();
+    const boundary = this.ctx.renderState.published.physicalPagination.knownBoundary(
+      direction, this.adjacentEvidence(), (): number | undefined => this.firstChapterParagraphStart(chapter),
+    );
+    if (boundary !== undefined && this.isUnknownCatalogEdge(chapter.chapterIndex, direction)) {
+      if (this.ctx.renderState.published.catalogPending || retryFailedCatalog) this.requestCatalog();
       return { kind: 'preparing' };
     }
-    const boundary = this.ctx.renderState.published.physicalPagination.knownBoundary(
-      direction,
-      this.adjacentEvidence(),
-      (): number | undefined => this.firstChapterParagraphStart(chapter),
-    );
     return boundary === undefined ? undefined : { kind: 'boundary', edge: boundary };
   }
 
@@ -1527,8 +1525,8 @@ export class ReaderPageTurnController {
     }
     const nextChapter = this.ctx.shared.chapterWindow.adjacentChapterIndex(chapter.chapterIndex, 1);
     if (nextChapter === undefined) {
-      if (this.ctx.renderState.published.catalogPending) {
-        this.requestCatalog();
+      if (this.ctx.renderState.published.catalogPending || this.ctx.renderState.session.entryCatalogLoadFailed) {
+        if (this.ctx.renderState.published.catalogPending || origin === 'manual') this.requestCatalog();
         return { kind: 'preparing' };
       }
       return { kind: 'boundary', edge: 'end' };
@@ -1537,7 +1535,7 @@ export class ReaderPageTurnController {
     return { kind: 'started' };
   }
 
-  private turnPrevious(playbackCurrent?: () => boolean): ReaderPageTurnOutcome {
+  private turnPrevious(origin: ReaderPageTurnOrigin, playbackCurrent?: () => boolean): ReaderPageTurnOutcome {
     const page = this.ctx.renderState.published.requireCurrentPage();
     const chapter = this.ctx.renderState.published.requireCurrentChapter();
     const target = this.ctx.renderState.published.physicalPagination.adjacentTarget('previous', this.adjacentEvidence());
@@ -1554,8 +1552,8 @@ export class ReaderPageTurnController {
     }
     const previousChapter = this.unindexedPreviousChapter(chapter);
     if (previousChapter === undefined) {
-      if (this.ctx.renderState.published.catalogPending) {
-        this.requestCatalog();
+      if (this.ctx.renderState.published.catalogPending || this.ctx.renderState.session.entryCatalogLoadFailed) {
+        if (this.ctx.renderState.published.catalogPending || origin === 'manual') this.requestCatalog();
         return { kind: 'preparing' };
       }
       return { kind: 'boundary', edge: 'start' };
