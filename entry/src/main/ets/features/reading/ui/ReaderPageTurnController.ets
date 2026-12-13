@@ -1546,8 +1546,8 @@ export class ReaderPageTurnController {
       }
       const cached = this.ctx.shared.chapterWindow.get(target.chapterIndex) !== undefined;
       const facts = this.ctx.renderState.published;
-      const origin = facts.currentLayoutMap === undefined ? undefined : facts.captureMaterializedChapterContext();
-      this.effects.measurePreviousChapter(target.chapterIndex, chapter.chapterIndex, page.startScalar, false, origin);
+      const materializedOrigin = facts.currentLayoutMap === undefined ? undefined : facts.captureMaterializedChapterContext();
+      this.effects.measurePreviousChapter(target.chapterIndex, chapter.chapterIndex, page.startScalar, false, materializedOrigin);
       return cached ? { kind: 'started' } : { kind: 'preparing' };
     }
     const previousChapter = this.unindexedPreviousChapter(chapter);

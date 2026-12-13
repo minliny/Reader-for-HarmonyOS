@@ -679,3 +679,59 @@ test('P1 diagnostic contracts preserve valid hilog formatting in GESTURE_DROP an
   assert.equal(syncSnippet.includes('rootFooterSyncGeneration'), true);
   assert.equal(syncSnippet.includes('this.onRootFooterStateChange({ route, active });'), true);
 });
+
+test('ensureRemoteSession observes backgroundRefresh against published source.session and notifies onSessionReady', async () => {
+  const initialSession = remoteSession(3, 'v1', { catalogVersion: 'cat-v1', navigable: true });
+  const refreshedSession = remoteSession(4, 'v2', { catalogVersion: 'cat-v2', navigable: true });
+  const readySessions: RemoteReadingSession[] = [];
+  let resolveRefresh!: (session: RemoteReadingSession) => void;
+  const backgroundRefresh = new Promise<RemoteReadingSession>((resolve) => {
+    resolveRefresh = resolve;
+  });
+
+  const seed: RemoteReadingBookSeed = {
+    sourceId: SOURCE_ID,
+    sourceName: 'TestSource',
+    bookId: BOOK_ID,
+    bookUrl: BOOK_ID,
+    title: '测试书',
+    author: '测试作者',
+    kind: 'novel',
+    sourceVersion: 'v1',
+  };
+  const source: Extract<
+    import('../../entry/src/main/ets/features/reading/application/ReadingSessionGateway.ts').ReadingSessionSource,
+    { kind: 'remote' }
+  > = {
+    kind: 'remote',
+    seed,
+    onSessionReady: (next: RemoteReadingSession): void => {
+      readySessions.push(next);
+    },
+  };
+  const runtime: ReadingGatewayRuntime = {
+    supportsCoreCapability: (): boolean => true,
+    readingEntryPreparations: () => ({ captureContentValidity: () => (): boolean => true } as never),
+    bookAcquisitions: () => ({
+      acquireBook: async () => assert.fail('unexpected forceRefresh acquire'),
+      acquireBookWithBackgroundRefresh: async () => ({
+        session: initialSession,
+        backgroundRefresh,
+      }),
+    } as never),
+    request: async () => assert.fail('unexpected RPC request'),
+  };
+
+  const gateway = new ReadingSessionGateway(SOURCE_ID, BOOK_ID, source, runtime);
+  const acquired = await gateway.ensureRemoteSession((): boolean => true);
+  assert.equal(acquired, initialSession);
+  assert.equal(source.session, initialSession);
+  assert.deepEqual(readySessions, [initialSession]);
+
+  resolveRefresh(refreshedSession);
+  await backgroundRefresh;
+  await Promise.resolve();
+
+  assert.equal(source.session, refreshedSession);
+  assert.deepEqual(readySessions, [initialSession, refreshedSession]);
+});

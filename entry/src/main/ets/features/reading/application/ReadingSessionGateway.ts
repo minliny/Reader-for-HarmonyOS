@@ -1202,6 +1202,7 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
     const acquisition = this.runtimeOwner.bookAcquisitions?.();
     if (acquisition === undefined) throw new Error('READING_SESSION_ACQUISITION_UNAVAILABLE');
     let session: RemoteReadingSession;
+    let backgroundRefresh: Promise<RemoteReadingSession> | undefined;
     if (forceRefresh) {
       const seed = source.seed ?? (source.session !== undefined ?
         remoteReadingRefreshSeed(source.session, source.session.sourceVersion) : undefined);
@@ -1216,7 +1217,7 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
       if (isCurrent?.() === false) throw new Error('reading acquisition cancelled');
       if (source.session !== undefined) return source.session;
       session = admission.session;
-      observeCatalogRefresh(source, this.identity, admission.backgroundRefresh, isCurrent);
+      backgroundRefresh = admission.backgroundRefresh;
     }
     if (isCurrent?.() === false) throw new Error('reading acquisition cancelled');
     if (session.identity.sourceId !== this.sourceId || session.identity.bookId !== this.bookId) {
@@ -1225,6 +1226,9 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
     if (source.session !== session) {
       source.session = session;
       source.onSessionReady?.(session);
+    }
+    if (backgroundRefresh !== undefined) {
+      observeCatalogRefresh(source, this.identity, backgroundRefresh, isCurrent);
     }
     return session;
   }
