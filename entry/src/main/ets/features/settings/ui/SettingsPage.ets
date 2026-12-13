@@ -140,8 +140,8 @@ struct SettingsLicensePage {
 
   @Builder private content() {
     if (this.loading || this.text.length === 0) {
-      ReaderPageState({ loading: this.loading, message: this.loading ? '正在读取许可文件' : '许可文件暂时无法读取',
-        actionLabel: this.loading ? '' : '重试', onAction: (): void => { if (this.isInputAllowed()) void this.load(); } });
+      ReaderPageState({ padded: false, loading: this.loading, message: this.loading ? '正在读取许可文件' : '许可文件暂时无法读取',
+        actionLabel: this.loading ? '' : '重试', onAction: (): void => { if (this.isInputAllowed()) void this.load(); } }).padding({ top: 24, bottom: 24 });
     } else {
       Text(this.text).width('100%').padding(12).wordBreak(WordBreak.BREAK_WORD).fontColor(readerAppColor('TOK_INK', this.scheme));
     }

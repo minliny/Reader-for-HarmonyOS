@@ -497,7 +497,7 @@ export struct ReaderCatalogContent {
   private bookmarkList() {
     if (this.bookmarkCount === 0 || this.bookmarkLoadFailed) {
       Scroll() {
-        ReaderPageState({ variant: 'readingBookmark', loading: this.bookmarkLoading && !this.bookmarkLoadFailed,
+        ReaderPageState({ variant: 'readingBookmark', padded: false, loading: this.bookmarkLoading && !this.bookmarkLoadFailed,
           title: this.bookmarkLoadFailed ? '书签载入失败' : readerBookmarkEmptyCopy(this.query.length > 0).title,
           message: this.bookmarkLoadFailed ? this.bookmarkLoadMessage : readerBookmarkEmptyCopy(this.query.length > 0).message,
           actionLabel: this.bookmarkLoadFailed ? '重试' : readerBookmarkEmptyCopy(this.query.length > 0).action,
@@ -506,7 +506,7 @@ export struct ReaderCatalogContent {
             if (this.bookmarkLoadFailed) this.onRetryBookmarks();
             else if (this.query.length > 0) this.submit('');
             else this.onReturnDirectory();
-          } });
+          } }).padding({ top: 30, bottom: 30 });
       }.width('100%').height('100%').align(Alignment.TopStart).scrollBar(BarState.Auto)
         .onScrollStart((): void => { this.pressTarget = undefined; })
         .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST });

@@ -2235,7 +2235,7 @@ export struct SourceJourneySurface {
         }, (row: SourceCatalogRowData): string => this.rows.renderKey(row));
       } else {
         ListItem() {
-          ReaderPageState({ variant: 'inline', loading: this.snapshot().statusKind === 'loading',
+          ReaderPageState({ variant: 'inline', padded: false, loading: this.snapshot().statusKind === 'loading',
             title: this.snapshot().statusKind === 'error' ? '书源读取失败' : '没有符合条件的书源',
             actionLabel: this.snapshot().statusKind === 'error' ? '重新读取' : '',
             onAction: (): void => { void this.host()?.reload(this.identity); } });

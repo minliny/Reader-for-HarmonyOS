@@ -43,7 +43,7 @@ struct ReaderStartupRecovery {
     Scroll() {
       Column() {
         ForEach([this.publication], (publication: number): void => {
-          ReaderPageState({ title: this.title(), message: this.message(),
+          ReaderPageState({ title: this.title(), message: this.message(), padded: false,
             loading: this.state.loading, actionLabel: !this.state.loading && this.state.canRetry ? '重试' : '',
             actionGeneration: publication,
             onAction: this.recoveryAction(publication, false), secondaryActionLabel: !this.state.loading ? '退出应用' : '',

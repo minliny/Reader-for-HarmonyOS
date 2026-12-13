@@ -405,10 +405,11 @@ export struct DiscoverPage {
       if (this.presentation.books.length === 0) {
         ListItem() {
           Column() {
-            ReaderPageState({ title: this.presentation.loading ? '正在读取发现内容' : this.recovery().canRetry ? '内容读取失败' : '暂无发现内容',
+            ReaderPageState({ padded: false, title: this.presentation.loading ? '正在读取发现内容' : this.recovery().canRetry ? '内容读取失败' : '暂无发现内容',
               message: this.presentation.loading ? '请稍候' : this.presentation.statusMessage,
               loading: this.presentation.loading, actionLabel: this.recovery().canRetry ? '重试' : '',
-              onAction: (): void => this.onRetryRead(this.recovery().generation) });
+              onAction: (): void => this.onRetryRead(this.recovery().generation) })
+              .padding({ top: 24, bottom: 24 });
             this.paginationRow();
           }.width('100%')
             .borderRadius(8)

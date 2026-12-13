@@ -136,7 +136,7 @@ export struct SyncSurface {
         variant: 'inline',
         loading: true,
         title: '正在读取安全配置…',
-        padded: true,
+        padded: false,
       });
     }
     .width('100%').justifyContent(FlexAlign.Center);
