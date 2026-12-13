@@ -46,7 +46,26 @@ import {
 import { READER_FONT_NOTO_SANS_SC_UI_MEDIUM, READER_FONT_NOTO_SANS_SC_UI_REGULAR } from '../../../ui/foundation/ReaderFontFamilies';
 import { readerExpandedVerticalTouchBounds, readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
-import { readerMotionAnimateParam } from '../../../ui/foundation/ReaderMotionPolicy';
+import { BookshelfViewMotionContract, bookshelfViewMotionContract } from '../../../ui/foundation/MotionSpec';
+import { readerMotionAnimateParam, readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
+import {
+  projectionBookHeightForProgress,
+  projectionBookTranslateXForProgress,
+  projectionBookTranslateYForProgress,
+  projectionBookWidthForProgress,
+  projectionBucketHeightForProgress,
+  projectionBucketTopMarginForProgress,
+  projectionCoverCompXForProgress,
+  projectionCoverCompYForProgress,
+  projectionCoverRadiusForProgress,
+  projectionCoverScaleXForProgress,
+  projectionCoverScaleYForProgress,
+  projectionListSlotX,
+  projectionListSlotY,
+  resolveBookshelfProjectionMetrics,
+  resolveBookshelfViewSwitchPlan,
+  type BookshelfProjectionMetrics,
+} from '../presentation/BookshelfProjectionGeometry';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { ReaderDelayedRowPress, readerAnimatePress, readerPressScale, readerPressOpacity } from '../../../ui/foundation/ReaderPressMotion';
 import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
@@ -159,9 +178,15 @@ interface ShelfTagBadgeParams {
 }
 
 @Component
-struct BookshelfListRowCard {
+struct BookshelfProjectionCard {
   @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @Prop book: ShelfBook;
+  @Prop columnIndex: number = 0;
+  @Prop metrics: BookshelfProjectionMetrics = resolveBookshelfProjectionMetrics(328, false, 1);
+  @Prop mode: string = 'list';
+  @Prop visualListProgress: number = 1;
+  @Prop gridContentOpacity: number = 0;
+  @Prop listContentOpacity: number = 1;
   @Prop scheme: string = 'day';
   @Prop appearance: ReaderNavigationPreferences = defaultNavigationPreferences();
   @Prop navigation: number = 0;
@@ -169,9 +194,6 @@ struct BookshelfListRowCard {
   @Prop pressed: boolean = false;
   @Prop reduceMotion: boolean = false;
   @Prop coverFailed: boolean = false;
-  @Prop grouped: boolean = true;
-  @Prop isFirst: boolean = false;
-  @Prop isLast: boolean = false;
   onCoverError: (coverUrl: string) => void = (_coverUrl: string): void => {};
   onRowTouch: (event: TouchEvent, book: ShelfBook) => void = (_event: TouchEvent, _book: ShelfBook): void => {};
   onOpenBook: (book: ShelfBook) => void = (_book: ShelfBook): void => {};
@@ -190,194 +212,318 @@ struct BookshelfListRowCard {
       .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
   }
 
-  private cardBorderRadius(): BorderRadiuses {
-    if (!this.grouped) return { topLeft: 14, topRight: 14, bottomLeft: 14, bottomRight: 14 };
-    const top = this.isFirst ? 14 : 0;
-    const bottom = this.isLast ? 14 : 0;
-    return { topLeft: top, topRight: top, bottomLeft: bottom, bottomRight: bottom };
+  @Builder
+  private listAuthorText() {
+    Text(this.book.author.trim().length > 0 ? this.book.author : '未知作者')
+      .width(this.systemFontScale >= 1.6 ? '100%' : undefined)
+      .layoutWeight(this.systemFontScale >= 1.6 ? 0 : 1)
+      .constraintSize({ minWidth: 0 })
+      .fontFamily(TYPE_SHELF_LIST_AUTHOR.fontFamily).fontWeight(FontWeight.Regular)
+      .fontSize(TYPE_SHELF_LIST_AUTHOR.fontSizeFp)
+      .lineHeight(readerLineHeightFp(TYPE_SHELF_LIST_AUTHOR.lineHeightFp, TYPE_SHELF_LIST_AUTHOR.fontSizeFp))
+      .fontColor(readerAppColor('TOK_MUTED', this.scheme))
+      .maxLines(this.systemFontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis });
   }
 
-  private cardBorderWidths(): EdgeWidths {
-    if (!this.grouped) return { top: TOK_BORDER_W, bottom: TOK_BORDER_W, left: TOK_BORDER_W, right: TOK_BORDER_W };
-    return {
-      left: TOK_BORDER_W,
-      right: TOK_BORDER_W,
-      top: TOK_BORDER_W,
-      bottom: this.isLast ? TOK_BORDER_W : 0,
-    };
+  @Builder
+  private listBadges() {
+    if (ShelfBookPresentation.listUpdateBadge(this.book) !== '') {
+      this.tagBadge({ text: ShelfBookPresentation.listUpdateBadge(this.book), highlight: true });
+    }
+    this.tagBadge({ text: this.book.contentKind === 'manga' ? '漫画' : '小说', highlight: false });
+    this.tagBadge({ text: this.book.sourceId === 'local' ? '本地' : '在线', highlight: this.book.sourceId !== 'local' });
+  }
+
+  @Builder
+  private sharedCover() {
+    Stack({ alignContent: Alignment.BottomEnd }) {
+      Stack({ alignContent: Alignment.TopEnd }) {
+        BookshelfBookCover({
+          book: this.book,
+          coverWidth: this.metrics.gridCardWidth,
+          coverHeight: this.metrics.gridCoverHeight,
+          cornerRadius: 0,
+          coverFailed: this.coverFailed,
+          onCoverError: this.onCoverError,
+        });
+        if ((this.book.unreadCount ?? 0) > 0) {
+          Row() {
+            Text(`更新 ${this.book.unreadCount} 章`)
+              .fontFamily(TYPE_SHELF_UPDATE_BADGE.fontFamily).fontWeight(TYPE_SHELF_UPDATE_BADGE.fontWeight)
+              .fontSize(TYPE_SHELF_UPDATE_BADGE.fontSizeFp)
+              .lineHeight(readerLineHeightFp(TYPE_SHELF_UPDATE_BADGE.lineHeightFp, TYPE_SHELF_UPDATE_BADGE.fontSizeFp))
+              .fontColor(readerAppColor('TOK_ON_PRIMARY', this.scheme))
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+          }
+          .padding({ left: 5, right: 5, top: 2, bottom: 2 })
+          .margin({ top: 5, right: 5 })
+          .backgroundColor(readerAppColor('TOK_PRIMARY_DARK', this.scheme))
+          .borderRadius(5)
+          .opacity(this.gridContentOpacity)
+          .accessibilityLevel('no-hide-descendants')
+          .hitTestBehavior(HitTestMode.None);
+        }
+      }.width(this.metrics.gridCardWidth).height(this.metrics.gridCoverHeight);
+
+      CoverProgressBadge({
+        percent: shelfProgressPercent(this.book),
+        variant: 'pill',
+        compactScale: Math.max(0.85, Math.min(1.05, this.metrics.gridCardWidth / 100)),
+      }).margin({ right: 5, bottom: 5 })
+        .opacity(this.gridContentOpacity);
+    }
+    .width(this.metrics.gridCardWidth).height(this.metrics.gridCoverHeight)
+    .borderRadius(projectionCoverRadiusForProgress(this.metrics, this.visualListProgress))
+    .clip(true)
+    .shadow(readerSurfaceElevation('cover', this.scheme))
+    .scale({
+      x: projectionCoverScaleXForProgress(this.metrics, this.visualListProgress),
+      y: projectionCoverScaleYForProgress(this.metrics, this.visualListProgress),
+      centerX: '50%',
+      centerY: '50%',
+    })
+    .translate({
+      x: projectionCoverCompXForProgress(this.metrics, this.visualListProgress),
+      y: projectionCoverCompYForProgress(this.metrics, this.visualListProgress),
+    });
+  }
+
+  @Builder
+  private gridDetails() {
+    Column({ space: 2 }) {
+      Text(this.book.title)
+        .width('100%')
+        .fontFamily(TYPE_SHELF_LIST_TITLE.fontFamily).fontWeight(FontWeight.Medium)
+        .fontSize(13).lineHeight('17fp')
+        .fontColor(readerAppColor('TOK_INK', this.scheme))
+        .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
+      Text(shelfGridProgressText(this.book))
+        .width('100%')
+        .fontFamily(TYPE_SHELF_LIST_STATUS.fontFamily).fontWeight(FontWeight.Regular)
+        .fontSize(11).lineHeight('14fp')
+        .fontColor(readerAppColor(shelfProgressPercent(this.book) > 0 ? 'TOK_PRIMARY_DARK' : 'TOK_MUTED', this.scheme))
+        .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
+    }
+    .width(this.metrics.gridCardWidth)
+    .alignItems(HorizontalAlign.Start)
+    .translate({ y: this.metrics.gridDetailsY })
+    .opacity(this.gridContentOpacity)
+    .enabled(this.mode === 'cover')
+    .hitTestBehavior(this.mode === 'cover' ? HitTestMode.Default : HitTestMode.None)
+    .accessibilityLevel(this.mode === 'cover' ? 'auto' : 'no-hide-descendants');
+  }
+
+  @Builder
+  private listDetails() {
+    Column({ space: 2 }) {
+      Row({ space: 4 }) {
+        Text(this.book.title)
+          .layoutWeight(1).constraintSize({ minWidth: 0 })
+          .fontFamily(TYPE_SHELF_LIST_TITLE.fontFamily).fontWeight(FontWeight.Bold)
+          .fontSize(TYPE_SHELF_LIST_TITLE.fontSizeFp)
+          .lineHeight(readerLineHeightFp(TYPE_SHELF_LIST_TITLE.lineHeightFp, TYPE_SHELF_LIST_TITLE.fontSizeFp))
+          .halfLeading(true)
+          .fontColor(readerAppColor('TOK_INK', this.scheme))
+          .maxLines(this.systemFontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis });
+        ReaderIconButton({
+          specId: 'shelf-list-more',
+          symbol: readerMoreSymbol(isReaderNativeChromeStyle(this.appearance)),
+          presentation: readerMorePresentation(isReaderNativeChromeStyle(this.appearance)),
+          focusId: rowId(this.book, this.navigation, true),
+          accessibilityLabel: `更多操作 ${this.book.title}`,
+          actionEnabled: this.feedbackEnabled && this.mode === 'list',
+          scheme: this.scheme,
+          onTap: (): void => this.onOpenMenu(this.book),
+        }).hitTestBehavior(this.feedbackEnabled && this.mode === 'list' ? HitTestMode.Default : HitTestMode.None);
+      }.width('100%').alignItems(VerticalAlign.Center);
+
+      if (this.systemFontScale >= 1.6) {
+        Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,
+          space: { main: LengthMetrics.vp(4), cross: LengthMetrics.vp(4) } }) {
+          this.listAuthorText();
+          this.listBadges();
+        }.width('100%');
+      } else {
+        Row({ space: 4 }) {
+          this.listAuthorText();
+          this.listBadges();
+        }.width('100%').alignItems(VerticalAlign.Center);
+      }
+
+      Text(shelfReadingPosition(this.book))
+        .width('100%')
+        .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontWeight(FontWeight.Medium)
+        .fontSize(12).lineHeight('16fp')
+        .fontColor(readerAppColor(shelfReadingPosition(this.book) === '尚未阅读' ? 'TOK_MUTED' : 'TOK_INK', this.scheme))
+        .maxLines(this.systemFontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis });
+
+      if (ShelfBookPresentation.listSecondary(this.book) !== '') {
+        Text(ShelfBookPresentation.listSecondary(this.book))
+          .width('100%')
+          .fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(FontWeight.Regular)
+          .fontSize(11.5).lineHeight('15fp')
+          .fontColor(readerAppColor('TOK_MUTED', this.scheme))
+          .maxLines(this.systemFontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis });
+      }
+
+      Row({ space: 8 }) {
+        Progress({ value: shelfProgressPercent(this.book), total: 100, type: ProgressType.Linear })
+          .layoutWeight(1).height(4)
+          .color(readerAppColor('TOK_PRIMARY_DARK', this.scheme))
+          .backgroundColor(readerAppColor('TOK_FIELD_SURFACE', this.scheme))
+          .style({ strokeWidth: 4, strokeRadius: 2, enableSmoothEffect: false })
+          .hitTestBehavior(HitTestMode.None);
+        Text(ShelfBookPresentation.listProgress(this.book))
+          .flexShrink(0)
+          .fontFamily(TYPE_SHELF_LIST_STATUS.fontFamily).fontWeight(FontWeight.Medium)
+          .fontSize(TYPE_SHELF_LIST_STATUS.fontSizeFp).lineHeight('14fp')
+          .fontFeature('"tnum" 1')
+          .fontColor(readerAppColor(ShelfBookPresentation.listProgress(this.book) === '未读' ? 'TOK_MUTED' : 'TOK_PRIMARY_DARK', this.scheme))
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+      }.width('100%').alignItems(VerticalAlign.Center).margin({ top: 2 });
+    }
+    .width(this.metrics.listDetailsWidth)
+    .height(this.metrics.listContentHeight)
+    .justifyContent(FlexAlign.Center)
+    .alignItems(HorizontalAlign.Start)
+    .translate({ x: this.metrics.listDetailsX, y: this.metrics.listDetailsY })
+    .opacity(this.listContentOpacity)
+    .enabled(this.mode === 'list')
+    .hitTestBehavior(this.mode === 'list' ? HitTestMode.Default : HitTestMode.None)
+    .accessibilityLevel(this.mode === 'list' ? 'auto' : 'no-hide-descendants');
   }
 
   build() {
-    Row({ space: 12 }) {
-      BookshelfBookCover({
-        book: this.book,
-        coverWidth: 54,
-        coverHeight: 76,
-        cornerRadius: 6,
-        coverFailed: this.coverFailed,
-        onCoverError: this.onCoverError,
-      });
-      Column({ space: 2 }) {
-        Row({ space: 4 }) {
-          Text(this.book.title)
-            .layoutWeight(1).constraintSize({ minWidth: 0 })
-            .fontFamily(TYPE_SHELF_LIST_TITLE.fontFamily).fontWeight(FontWeight.Bold)
-            .fontSize(TYPE_SHELF_LIST_TITLE.fontSizeFp)
-            .lineHeight(readerLineHeightFp(TYPE_SHELF_LIST_TITLE.lineHeightFp, TYPE_SHELF_LIST_TITLE.fontSizeFp))
-            .halfLeading(true)
-            .fontColor(readerAppColor('TOK_INK', this.scheme))
-            .maxLines(this.systemFontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis });
-          ReaderIconButton({
-            specId: 'shelf-list-more',
-            symbol: readerMoreSymbol(isReaderNativeChromeStyle(this.appearance)),
-            presentation: readerMorePresentation(isReaderNativeChromeStyle(this.appearance)),
-            focusId: rowId(this.book, this.navigation, true),
-            accessibilityLabel: `更多操作 ${this.book.title}`,
-            actionEnabled: this.feedbackEnabled,
-            scheme: this.scheme,
-            onTap: (): void => this.onOpenMenu(this.book),
-          }).hitTestBehavior(this.feedbackEnabled ? HitTestMode.Default : HitTestMode.None);
-        }.width('100%').alignItems(VerticalAlign.Center);
-
-        Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,
-          space: { main: LengthMetrics.vp(4), cross: LengthMetrics.vp(4) } }) {
-          Text(this.book.author.trim().length > 0 ? this.book.author : '未知作者')
-            .width(this.systemFontScale >= 1.6 ? '100%' : undefined).flexGrow(1)
-            .fontFamily(TYPE_SHELF_LIST_AUTHOR.fontFamily).fontWeight(FontWeight.Regular)
-            .fontSize(TYPE_SHELF_LIST_AUTHOR.fontSizeFp)
-            .lineHeight(readerLineHeightFp(TYPE_SHELF_LIST_AUTHOR.lineHeightFp, TYPE_SHELF_LIST_AUTHOR.fontSizeFp))
-            .fontColor(readerAppColor('TOK_MUTED', this.scheme))
-            .maxLines(this.systemFontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis });
-          if (ShelfBookPresentation.listUpdateBadge(this.book) !== '') {
-            this.tagBadge({ text: ShelfBookPresentation.listUpdateBadge(this.book), highlight: true });
-          }
-          this.tagBadge({ text: this.book.contentKind === 'manga' ? '漫画' : '小说', highlight: false });
-          this.tagBadge({ text: this.book.sourceId === 'local' ? '本地' : '在线', highlight: this.book.sourceId !== 'local' });
-        }.width('100%');
-
-        Text(shelfReadingPosition(this.book))
-          .width('100%')
-          .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontWeight(FontWeight.Medium)
-          .fontSize(12).lineHeight('16fp')
-          .fontColor(readerAppColor(shelfReadingPosition(this.book) === '尚未阅读' ? 'TOK_MUTED' : 'TOK_INK', this.scheme))
-          .maxLines(this.systemFontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis });
-
-        if (ShelfBookPresentation.listSecondary(this.book) !== '') {
-          Text(ShelfBookPresentation.listSecondary(this.book))
-            .width('100%')
-            .fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(FontWeight.Regular)
-            .fontSize(11.5).lineHeight('15fp')
-            .fontColor(readerAppColor('TOK_MUTED', this.scheme))
-            .maxLines(this.systemFontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis });
-        }
-
-        Row({ space: 8 }) {
-          Progress({ value: shelfProgressPercent(this.book), total: 100, type: ProgressType.Linear })
-            .layoutWeight(1).height(4)
-            .color(readerAppColor('TOK_PRIMARY_DARK', this.scheme))
-            .backgroundColor(readerAppColor('TOK_FIELD_SURFACE', this.scheme))
-            .style({ strokeWidth: 4, strokeRadius: 2, enableSmoothEffect: false })
-            .hitTestBehavior(HitTestMode.None);
-          Text(ShelfBookPresentation.listProgress(this.book))
-            .flexShrink(0)
-            .fontFamily(TYPE_SHELF_LIST_STATUS.fontFamily).fontWeight(FontWeight.Medium)
-            .fontSize(TYPE_SHELF_LIST_STATUS.fontSizeFp).lineHeight('14fp')
-            .fontFeature('"tnum" 1')
-            .fontColor(readerAppColor(ShelfBookPresentation.listProgress(this.book) === '未读' ? 'TOK_MUTED' : 'TOK_PRIMARY_DARK', this.scheme))
-            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-        }.width('100%').alignItems(VerticalAlign.Center).margin({ top: 2 });
-      }.layoutWeight(1).alignItems(HorizontalAlign.Start);
+    Stack({ alignContent: Alignment.TopStart }) {
+      Stack({ alignContent: Alignment.TopStart }) {
+        this.sharedCover();
+        this.gridDetails();
+        this.listDetails();
+      }
+      .width('100%').height('100%')
+      .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 10, 10, this.feedbackEnabled,
+        this.pressed, false))
+      .scale(readerPressScale(this.pressed, this.reduceMotion))
+      .opacity(readerPressOpacity(this.pressed, this.reduceMotion));
     }
     .id(rowId(this.book, this.navigation, false))
-    .width('100%').padding(12)
-    .alignItems(VerticalAlign.Center)
-    .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_CARD_BG', this.scheme), this.scheme,
-      'native', 'native', this.feedbackEnabled, this.pressed, false))
-    .scale(readerPressScale(this.pressed, this.reduceMotion))
-    .opacity(readerPressOpacity(this.pressed, this.reduceMotion))
-    .border({ width: this.cardBorderWidths(), color: readerAppColor('TOK_LINE', this.scheme) })
-    .borderRadius(this.cardBorderRadius())
-    .clip(true)
+    .width(projectionBookWidthForProgress(this.metrics, this.visualListProgress))
+    .height(projectionBookHeightForProgress(this.metrics, this.visualListProgress))
+    .translate({
+      x: projectionBookTranslateXForProgress(this.metrics, this.columnIndex, this.visualListProgress),
+      y: projectionBookTranslateYForProgress(this.metrics, this.columnIndex, this.visualListProgress),
+    })
     .onTouch((event: TouchEvent): void => { this.onRowTouch(event, this.book); })
     .onClick((): void => this.onOpenBook(this.book));
   }
 }
 
 @Component
-struct BookshelfCoverGridCard {
-  @Prop book: ShelfBook;
+struct BookshelfProjectionRow {
+  @Prop bucket: ShelfRowBucket;
+  @Prop metrics: BookshelfProjectionMetrics = resolveBookshelfProjectionMetrics(328, false, 1);
+  @Prop mode: string = 'list';
+  @Prop visualListProgress: number = 1;
+  @Prop gridContentOpacity: number = 0;
+  @Prop listContentOpacity: number = 1;
   @Prop scheme: string = 'day';
-  @Prop cardWidth: number = 96;
-  @Prop coverHeight: number = 131;
-  @Prop pressed: boolean = false;
+  @Prop appearance: ReaderNavigationPreferences = defaultNavigationPreferences();
+  @Prop navigation: number = 0;
+  @Prop feedbackEnabled: boolean = true;
+  @Prop pressedKey: string = '';
   @Prop reduceMotion: boolean = false;
-  @Prop coverFailed: boolean = false;
+  @Prop coverFailures: string[] = [];
   onCoverError: (coverUrl: string) => void = (_coverUrl: string): void => {};
   onRowTouch: (event: TouchEvent, book: ShelfBook) => void = (_event: TouchEvent, _book: ShelfBook): void => {};
   onOpenBook: (book: ShelfBook) => void = (_book: ShelfBook): void => {};
+  onOpenMenu: (book: ShelfBook) => void = (_book: ShelfBook): void => {};
+
+  @Builder
+  private listBackdrop() {
+    if (this.metrics.expanded) {
+      ForEach(this.bucket.books, (book: ShelfBook, col: number): void => {
+        Row()
+          .width(this.metrics.listCardWidth)
+          .height(this.metrics.listRowHeight)
+          .translate({
+            x: projectionListSlotX(this.metrics, col),
+            y: projectionListSlotY(this.metrics, col),
+          })
+          .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
+          .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
+          .borderRadius(14)
+          .opacity(this.listContentOpacity)
+          .accessibilityLevel('no')
+          .hitTestBehavior(HitTestMode.None);
+      }, (book: ShelfBook): string => 'backdrop:' + bookIdentity(book));
+    } else {
+      Row()
+        .width('100%').height('100%')
+        .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
+        .border({
+          width: {
+            left: TOK_BORDER_W,
+            right: TOK_BORDER_W,
+            top: this.bucket.isFirstRow ? TOK_BORDER_W : 0,
+            bottom: this.bucket.isLastRow ? TOK_BORDER_W : 0,
+          },
+          color: readerAppColor('TOK_LINE', this.scheme),
+        })
+        .borderRadius({
+          topLeft: this.bucket.isFirstRow ? 14 : 0,
+          topRight: this.bucket.isFirstRow ? 14 : 0,
+          bottomLeft: this.bucket.isLastRow ? 14 : 0,
+          bottomRight: this.bucket.isLastRow ? 14 : 0,
+        })
+        .opacity(this.listContentOpacity)
+        .accessibilityLevel('no')
+        .hitTestBehavior(HitTestMode.None);
+
+      ForEach(this.bucket.books, (book: ShelfBook, col: number): void => {
+        if (!(this.bucket.isFirstRow && col === 0)) {
+          Row()
+            .width('100%').height(TOK_BORDER_W)
+            .backgroundColor(readerAppColor('TOK_LINE', this.scheme))
+            .translate({ y: projectionBookTranslateYForProgress(this.metrics, col, this.visualListProgress) })
+            .opacity(this.listContentOpacity)
+            .accessibilityLevel('no')
+            .hitTestBehavior(HitTestMode.None);
+        }
+      }, (book: ShelfBook): string => 'divider:' + bookIdentity(book));
+    }
+  }
 
   build() {
-    Column({ space: 6 }) {
-      Stack({ alignContent: Alignment.BottomEnd }) {
-        Stack({ alignContent: Alignment.TopEnd }) {
-          BookshelfBookCover({
-            book: this.book,
-            coverWidth: this.cardWidth,
-            coverHeight: this.coverHeight,
-            cornerRadius: 8,
-            coverFailed: this.coverFailed,
-            onCoverError: this.onCoverError,
-          });
-          if ((this.book.unreadCount ?? 0) > 0) {
-            Row() {
-              Text(`更新 ${this.book.unreadCount} 章`)
-                .fontFamily(TYPE_SHELF_UPDATE_BADGE.fontFamily).fontWeight(TYPE_SHELF_UPDATE_BADGE.fontWeight)
-                .fontSize(TYPE_SHELF_UPDATE_BADGE.fontSizeFp)
-                .lineHeight(readerLineHeightFp(TYPE_SHELF_UPDATE_BADGE.lineHeightFp, TYPE_SHELF_UPDATE_BADGE.fontSizeFp))
-                .fontColor(readerAppColor('TOK_ON_PRIMARY', this.scheme))
-                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-            }
-            .padding({ left: 5, right: 5, top: 2, bottom: 2 })
-            .margin({ top: 5, right: 5 })
-            .backgroundColor(readerAppColor('TOK_PRIMARY_DARK', this.scheme))
-            .borderRadius(5)
-            .hitTestBehavior(HitTestMode.None);
-          }
-        }.width(this.cardWidth).height(this.coverHeight);
-
-        CoverProgressBadge({
-          percent: shelfProgressPercent(this.book),
-          variant: 'pill',
-          compactScale: Math.max(0.85, Math.min(1.05, this.cardWidth / 100)),
-        }).margin({ right: 5, bottom: 5 });
-      }
-      .width(this.cardWidth).height(this.coverHeight)
-      .borderRadius(8).clip(true)
-      .shadow(readerSurfaceElevation('cover', this.scheme));
-
-      Column({ space: 2 }) {
-        Text(this.book.title)
-          .width('100%')
-          .fontFamily(TYPE_SHELF_LIST_TITLE.fontFamily).fontWeight(FontWeight.Medium)
-          .fontSize(13).lineHeight('17fp')
-          .fontColor(readerAppColor('TOK_INK', this.scheme))
-          .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
-        Text(shelfGridProgressText(this.book))
-          .width('100%')
-          .fontFamily(TYPE_SHELF_LIST_STATUS.fontFamily).fontWeight(FontWeight.Regular)
-          .fontSize(11).lineHeight('14fp')
-          .fontColor(readerAppColor(shelfProgressPercent(this.book) > 0 ? 'TOK_PRIMARY_DARK' : 'TOK_MUTED', this.scheme))
-          .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
-      }.width(this.cardWidth).alignItems(HorizontalAlign.Start);
+    Stack({ alignContent: Alignment.TopStart }) {
+      this.listBackdrop();
+      ForEach(this.bucket.books, (book: ShelfBook, col: number): void => {
+        BookshelfProjectionCard({
+          book,
+          columnIndex: col,
+          metrics: this.metrics,
+          mode: this.mode,
+          visualListProgress: this.visualListProgress,
+          gridContentOpacity: this.gridContentOpacity,
+          listContentOpacity: this.listContentOpacity,
+          scheme: this.scheme,
+          appearance: this.appearance,
+          navigation: this.navigation,
+          feedbackEnabled: this.feedbackEnabled,
+          pressed: this.feedbackEnabled && this.pressedKey === bookIdentity(book),
+          reduceMotion: this.reduceMotion,
+          coverFailed: this.coverFailures.includes(book.coverUrl ?? ''),
+          onCoverError: this.onCoverError,
+          onRowTouch: this.onRowTouch,
+          onOpenBook: this.onOpenBook,
+          onOpenMenu: this.onOpenMenu,
+        });
+      }, (book: ShelfBook): string => bookIdentity(book));
     }
-    .width(this.cardWidth)
-    .alignItems(HorizontalAlign.Start)
-    .padding(2)
-    .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 10, 10, true, this.pressed, false))
-    .scale(readerPressScale(this.pressed, this.reduceMotion))
-    .opacity(readerPressOpacity(this.pressed, this.reduceMotion))
-    .onTouch((event: TouchEvent): void => { this.onRowTouch(event, this.book); })
-    .onClick((): void => this.onOpenBook(this.book));
+    .width('100%')
+    .height(projectionBucketHeightForProgress(this.metrics, this.bucket.books.length, this.visualListProgress))
+    .margin({
+      top: projectionBucketTopMarginForProgress(this.metrics, !this.bucket.isFirstRow, this.visualListProgress),
+    });
   }
 }
 
@@ -410,7 +556,7 @@ export struct BookshelfScene {
   @Prop @Watch('updateRows') headerTopSafeInset: number = -1;
   @Prop @Watch('renewFilterOpening') feedbackEnabled: boolean = true;
   @Prop continueCardSuppressed: boolean = false;
-  @Prop reduceMotion: boolean = false;
+  @Prop @Watch('onReduceMotionChanged') reduceMotion: boolean = false;
   @Prop tapBottomScrollTop: boolean = false;
   @Prop sharedBottomNavigationHeight: number = -1;
   ports: BookshelfScenePorts | undefined;
@@ -422,7 +568,13 @@ export struct BookshelfScene {
   @StorageProp('readerSystemFontScale') @Watch('reloadBooks') private systemFontScale: number = 1;
   @StorageProp('readerMangaPresentationRevision') @Watch('reloadBooks') private mangaRevision: number = 0;
   @StorageLink('readerBookshelfViewMode') @Watch('viewChanged') private mode: string = 'list';
-  @State private viewOpacity: number = 1;
+  private readonly viewMotion: BookshelfViewMotionContract = bookshelfViewMotionContract();
+  @State private visualListProgress: number = 1;
+  @State private gridContentOpacity: number = 0;
+  @State private listContentOpacity: number = 1;
+  private appliedVisualMode: 'cover' | 'list' = 'list';
+  private viewSwitchToken: number = 0;
+  private viewSwitchTimer: number = -1;
   @StorageLink('readerBookshelfSourceFilter') private sourceFilter: string = 'all';
   @StorageLink('readerBookshelfContentFilter') private contentFilter: string = 'all';
   @State private menuOpen: boolean = false;
@@ -454,6 +606,9 @@ export struct BookshelfScene {
 
   aboutToAppear(): void {
     this.mounted = true;
+    const initialMode: 'cover' | 'list' = this.mode === 'cover' ? 'cover' : 'list';
+    this.appliedVisualMode = initialMode;
+    this.settleViewSwitch(initialMode);
     this.appliedScrollTop = this.read.scrollTopToken;
     this.appliedStartOffset = this.startOffset();
     this.bindNavigation();
@@ -462,6 +617,8 @@ export struct BookshelfScene {
 
   aboutToDisappear(): void {
     this.mounted = false;
+    this.viewSwitchToken += 1;
+    this.clearViewSwitchTimer();
     this.firstVisibleIndex = 0;
     this.cancelPendingScroll();
     this.restoredAnchor = false;
@@ -506,30 +663,23 @@ export struct BookshelfScene {
     return readerIsExpandedWidth(width);
   }
 
-  private columnsCount(): number {
-    return shelfColumns(this.mode === 'cover', this.isExpanded(), this.systemFontScale);
+  private gridColumnsCount(): number {
+    return shelfColumns(true, this.isExpanded(), this.systemFontScale);
   }
 
-  private coverColumnGap(): number {
-    return this.isExpanded() ? 14 : 10;
-  }
-
-  private coverCardWidth(): number {
+  private projectionMetrics(): BookshelfProjectionMetrics {
     this.metricsRevision;
-    const width = this.viewportWidth > 0 ? this.viewportWidth : Math.max(0, readerWindowMetrics().windowRect.width - TOK_SPACE_MD * 2);
-    const cols = this.columnsCount();
-    const gap = this.coverColumnGap();
-    return Math.max(76, Math.floor((Math.max(240, width) - gap * (cols - 1)) / cols));
-  }
-
-  private coverCardHeight(): number {
-    return Math.round(this.coverCardWidth() * 4.1 / 3);
+    const contentWidth = this.viewportWidth > 0
+      ? this.viewportWidth
+      : Math.max(240, readerWindowMetrics().windowRect.width - TOK_SPACE_MD * 2);
+    return resolveBookshelfProjectionMetrics(contentWidth, this.isExpanded(), this.systemFontScale);
   }
 
   private syncBuckets(): void {
     if (!this.mounted) return;
-    const buckets = buildShelfBuckets(this.read.snapshot.books, this.columnsCount(), this.navigation,
-      this.mode === 'cover' ? this.coverCardWidth() : 0, this.coverFailures);
+    const metrics = this.projectionMetrics();
+    const buckets = buildShelfBuckets(this.read.snapshot.books, metrics.gridColumns, this.navigation,
+      metrics.gridCardWidth, this.coverFailures);
     this.buckets.syncRows(buckets, shelfBucketId, shelfBucketChanged);
   }
 
@@ -542,7 +692,8 @@ export struct BookshelfScene {
 
   private reloadBooks(): void {
     if (!this.mounted) return;
-    const regrouped = this.buckets.totalCount() > 0 && this.buckets.getData(0).columns !== this.columnsCount();
+    const metrics = this.projectionMetrics();
+    const regrouped = this.buckets.totalCount() > 0 && this.buckets.getData(0).columns !== metrics.gridColumns;
     const anchor = this.read.anchorKey;
     this.syncBuckets();
     if (regrouped && anchor !== '' && this.firstVisibleIndex >= this.preambleCount() &&
@@ -551,17 +702,91 @@ export struct BookshelfScene {
     }
   }
 
+  private clearViewSwitchTimer(): void {
+    if (this.viewSwitchTimer >= 0) {
+      clearTimeout(this.viewSwitchTimer);
+      this.viewSwitchTimer = -1;
+    }
+  }
+
+  private settleViewSwitch(target: 'cover' | 'list'): void {
+    this.viewSwitchToken += 1;
+    this.clearViewSwitchTimer();
+    this.visualListProgress = target === 'list' ? 1 : 0;
+    this.gridContentOpacity = target === 'cover' ? 1 : 0;
+    this.listContentOpacity = target === 'list' ? 1 : 0;
+  }
+
+  private finishViewSwitch(token: number): void {
+    if (!this.mounted || token !== this.viewSwitchToken) return;
+    this.clearViewSwitchTimer();
+  }
+
+  private onReduceMotionChanged(): void {
+    if (!this.mounted || !this.reduceMotion || this.viewSwitchTimer < 0) return;
+    this.settleViewSwitch(this.appliedVisualMode);
+  }
+
   private viewChanged(): void {
     if (!this.mounted) return;
+    const target: 'cover' | 'list' = this.mode === 'cover' ? 'cover' : 'list';
+    if (target === this.appliedVisualMode) return;
+    this.appliedVisualMode = target;
     this.rowPress.cancel();
-    this.syncBuckets();
-    // Keep the List, its scroll anchor and the section controls mounted.
-    if (this.read.snapshot.books.length === 0) return;
-    this.viewOpacity = 0.75;
+    // Keep buckets mounted across list/cover switches so animateTo morphs covers smoothly.
+    if (this.read.snapshot.books.length === 0) {
+      this.settleViewSwitch(target);
+      return;
+    }
+    this.runViewSwitch(target);
+  }
+
+  private runViewSwitch(target: 'cover' | 'list'): void {
+    const token = ++this.viewSwitchToken;
+    this.clearViewSwitchTimer();
     try {
-      this.getUIContext().animateTo(readerMotionAnimateParam('bookshelf.view.switch', this.reduceMotion),
-        (): void => { this.viewOpacity = 1; });
-    } catch (_) { this.viewOpacity = 1; }
+      const context = this.getUIContext();
+      if (this.reduceMotion) {
+        this.visualListProgress = target === 'list' ? 1 : 0;
+        this.gridContentOpacity = target === 'cover' ? 0.65 : 0;
+        this.listContentOpacity = target === 'list' ? 0.65 : 0;
+        context.animateTo(readerMotionReducedFadeParam(), (): void => {
+          this.gridContentOpacity = target === 'cover' ? 1 : 0;
+          this.listContentOpacity = target === 'list' ? 1 : 0;
+        });
+        return;
+      }
+      const plan = resolveBookshelfViewSwitchPlan(
+        target,
+        false,
+        this.viewMotion.totalMs,
+        this.viewMotion.outgoingDurationMs,
+        this.viewMotion.contentIncomingDurationMs,
+      );
+      this.viewSwitchTimer = setTimeout((): void => { this.finishViewSwitch(token); }, plan.safetyTimeoutMs);
+      context.animateTo({ duration: plan.outgoingDurationMs, curve: this.viewMotion.contentCurve }, (): void => {
+        if (plan.outgoingTarget === 'grid') this.gridContentOpacity = plan.targetGridOpacity;
+        else this.listContentOpacity = plan.targetListOpacity;
+      });
+      context.animateTo({
+        delay: plan.incomingDelayMs,
+        duration: plan.incomingDurationMs,
+        curve: this.viewMotion.contentCurve,
+      }, (): void => {
+        if (plan.outgoingTarget === 'grid') this.listContentOpacity = plan.targetListOpacity;
+        else this.gridContentOpacity = plan.targetGridOpacity;
+      });
+      context.animateTo({
+        duration: plan.reflowDurationMs,
+        curve: this.viewMotion.coverMoveCurve,
+        onFinish: (): void => { this.finishViewSwitch(token); },
+      }, (): void => {
+        this.visualListProgress = plan.targetListProgress;
+      });
+    } catch (_detached) {
+      // A detached or tearing-down UIContext falls back directly to the resting state.
+      this.settleViewSwitch(target);
+    }
   }
 
   private filtersOpen(): boolean { return this.filterOpening !== undefined; }
@@ -667,7 +892,7 @@ export struct BookshelfScene {
         const books = this.read.snapshot.books;
         const index = books.findIndex((book: ShelfBook): boolean => bookIdentity(book) === anchor);
         if (index < 0) return;
-        this.scroller.scrollToIndex(this.preambleCount() + Math.floor(index / this.columnsCount()));
+        this.scroller.scrollToIndex(this.preambleCount() + Math.floor(index / this.gridColumnsCount()));
         if (focus !== undefined) {
           try { ui.getFocusController().requestFocus(rowId(books[index], navigation, focus.listMore)); }
           catch (_) { /* Focus may wait for List virtualization. */ }
@@ -726,7 +951,7 @@ export struct BookshelfScene {
   private visibleRows(first: number, last: number, navigation: number): void {
     if (!this.current(navigation)) return;
     const preamble = this.preambleCount();
-    const cols = this.columnsCount();
+    const cols = this.gridColumnsCount();
     const bookFirst = Math.max(0, (first - preamble) * cols);
     const bookLast = Math.max(bookFirst, (last - preamble + 1) * cols - 1);
     const book = this.read.snapshot.books[bookFirst];
@@ -1061,82 +1286,30 @@ export struct BookshelfScene {
         if (this.read.snapshot.books.length > 0) {
           LazyForEach(this.buckets, (bucket: ShelfRowBucket): void => {
             ListItem() {
-              if (this.mode === 'cover') {
-                Row({ space: this.coverColumnGap() }) {
-                  ForEach(bucket.books, (book: ShelfBook): void => {
-                    BookshelfCoverGridCard({
-                      book,
-                      scheme: this.scheme,
-                      cardWidth: this.coverCardWidth(),
-                      coverHeight: this.coverCardHeight(),
-                      pressed: this.feedbackEnabled && this.pressed === bookIdentity(book),
-                      reduceMotion: this.reduceMotion,
-                      coverFailed: this.coverFailures.includes(book.coverUrl ?? ''),
-                      onCoverError: (coverUrl: string): void => {
-                        this.coverFailures = rememberBookCoverFailure(this.coverFailures, coverUrl);
-                      },
-                      onRowTouch: (event: TouchEvent, target: ShelfBook): void => {
-                        this.rowPress.observe(event, bookIdentity(target), this.interactive(this.navigation));
-                      },
-                      onOpenBook: (target: ShelfBook): void => this.openShelfRow(target, false),
-                    });
-                  }, (book: ShelfBook): string => bookIdentity(book));
-                }.width('100%').alignItems(VerticalAlign.Top).padding({ bottom: 10 });
-              } else if (bucket.columns === 1) {
-                BookshelfListRowCard({
-                  book: bucket.books[0],
-                  scheme: this.scheme,
-                  appearance: this.appearance,
-                  navigation: this.navigation,
-                  feedbackEnabled: this.feedbackEnabled,
-                  pressed: this.feedbackEnabled && this.pressed === bookIdentity(bucket.books[0]),
-                  reduceMotion: this.reduceMotion,
-                  coverFailed: this.coverFailures.includes(bucket.books[0].coverUrl ?? ''),
-                  grouped: true,
-                  isFirst: bucket.isFirst,
-                  isLast: bucket.isLast,
-                  onCoverError: (coverUrl: string): void => {
-                    this.coverFailures = rememberBookCoverFailure(this.coverFailures, coverUrl);
-                  },
-                  onRowTouch: (event: TouchEvent, target: ShelfBook): void => {
-                    this.rowPress.observe(event, bookIdentity(target), this.interactive(this.navigation));
-                  },
-                  onOpenBook: (target: ShelfBook): void => this.openShelfRow(target, false),
-                  onOpenMenu: (target: ShelfBook): void => this.openShelfRow(target, true),
-                });
-              } else {
-                Row({ space: 10 }) {
-                  ForEach(bucket.books, (book: ShelfBook): void => {
-                    Column() {
-                      BookshelfListRowCard({
-                        book,
-                        scheme: this.scheme,
-                        appearance: this.appearance,
-                        navigation: this.navigation,
-                        feedbackEnabled: this.feedbackEnabled,
-                        pressed: this.feedbackEnabled && this.pressed === bookIdentity(book),
-                        reduceMotion: this.reduceMotion,
-                        coverFailed: this.coverFailures.includes(book.coverUrl ?? ''),
-                        grouped: false,
-                        isFirst: true,
-                        isLast: true,
-                        onCoverError: (coverUrl: string): void => {
-                          this.coverFailures = rememberBookCoverFailure(this.coverFailures, coverUrl);
-                        },
-                        onRowTouch: (event: TouchEvent, target: ShelfBook): void => {
-                          this.rowPress.observe(event, bookIdentity(target), this.interactive(this.navigation));
-                        },
-                        onOpenBook: (target: ShelfBook): void => this.openShelfRow(target, false),
-                        onOpenMenu: (target: ShelfBook): void => this.openShelfRow(target, true),
-                      });
-                    }.layoutWeight(1);
-                  }, (book: ShelfBook): string => bookIdentity(book));
-                  if (bucket.books.length < bucket.columns) {
-                    Blank().layoutWeight(bucket.columns - bucket.books.length);
-                  }
-                }.width('100%').alignItems(VerticalAlign.Top).padding({ bottom: 10 });
-              }
-            }.opacity(this.viewOpacity);
+              BookshelfProjectionRow({
+                bucket,
+                metrics: this.projectionMetrics(),
+                mode: this.mode,
+                visualListProgress: this.visualListProgress,
+                gridContentOpacity: this.gridContentOpacity,
+                listContentOpacity: this.listContentOpacity,
+                scheme: this.scheme,
+                appearance: this.appearance,
+                navigation: this.navigation,
+                feedbackEnabled: this.feedbackEnabled,
+                pressedKey: this.pressed,
+                reduceMotion: this.reduceMotion,
+                coverFailures: this.coverFailures,
+                onCoverError: (coverUrl: string): void => {
+                  this.coverFailures = rememberBookCoverFailure(this.coverFailures, coverUrl);
+                },
+                onRowTouch: (event: TouchEvent, target: ShelfBook): void => {
+                  this.rowPress.observe(event, bookIdentity(target), this.interactive(this.navigation));
+                },
+                onOpenBook: (target: ShelfBook): void => this.openShelfRow(target, false),
+                onOpenMenu: (target: ShelfBook): void => this.openShelfRow(target, true),
+              });
+            }
           }, (bucket: ShelfRowBucket): string => this.buckets.renderKey(bucket));
         } else {
           ListItem() {
@@ -1332,6 +1505,7 @@ export struct BookshelfModeControls {
   @State private status: BookshelfViewModeSnapshot = { canonical: undefined };
   allowed: (generation: number) => boolean = (_generation: number): boolean => false;
   private mounted = false;
+  private requestRevision: number = 0;
   private readonly modes = BookshelfViewModeHost.instance;
 
   aboutToAppear(): void { this.mounted = true; this.load(); }
@@ -1339,18 +1513,34 @@ export struct BookshelfModeControls {
   private current(generation: number): boolean { return this.mounted && generation === this.navigation; }
   private load(): void {
     const generation = this.navigation;
-    if (this.current(generation)) this.project(this.modes.load((): boolean => this.current(generation)), generation);
+    const revision = ++this.requestRevision;
+    if (this.current(generation)) this.project(this.modes.load((): boolean => this.current(generation)), generation, revision);
   }
-  private project(request: Promise<BookshelfViewModeSnapshot | undefined>, generation: number): void {
+  private project(request: Promise<BookshelfViewModeSnapshot | undefined>, generation: number, revision: number,
+    fallbackMode?: string): void {
     void request.then((result: BookshelfViewModeSnapshot | undefined): void => {
-      if (!this.current(generation) || result === undefined) return;
+      if (!this.current(generation) || revision !== this.requestRevision) return;
+      if (result === undefined) {
+        if (fallbackMode !== undefined) this.mode = this.status.canonical ?? fallbackMode;
+        return;
+      }
       this.status = result;
       if (result.canonical !== undefined) this.mode = result.canonical;
-    }).catch((): void => { /* The mode operation retains its own receipt. */ });
+      else if (fallbackMode !== undefined) this.mode = fallbackMode;
+    }).catch((): void => {
+      if (fallbackMode !== undefined && this.current(generation) && revision === this.requestRevision) {
+        this.mode = this.status.canonical ?? fallbackMode;
+      }
+    });
   }
   private selectMode(value: string, generation: number): void {
     const current = (): boolean => this.current(generation) && this.allowed(generation);
-    if (current() && (value === 'cover' || value === 'list')) this.project(this.modes.save(value, current), generation);
+    if (!current() || (value !== 'cover' && value !== 'list')) return;
+    if (value === this.mode && this.status.receipt?.receipt.confirmation !== 'unknown') return;
+    const previousMode = this.mode;
+    if (this.status.receipt?.receipt.confirmation !== 'unknown') this.mode = value;
+    const revision = ++this.requestRevision;
+    this.project(this.modes.save(value, current), generation, revision, previousMode);
   }
   private modeIcon(target: 'cover' | 'list'): Resource {
     return readerUiSymbol(target === 'cover' ? 'grid' : 'list');
@@ -1413,7 +1603,8 @@ export struct BookshelfModeControls {
       onSelect: (value: string): void => this.selectMode(value, this.navigation) });
     ReaderRecoveryNotice({ view: readerRecoveryView(this.status.receipt, this.status.readFacts), actionLabel: '核对',
       onReconcile: (expected: number): void => {
-        this.project(this.modes.reconcile(expected, (): boolean => this.current(this.navigation) && this.allowed(this.navigation)), this.navigation);
+        const revision = ++this.requestRevision;
+        this.project(this.modes.reconcile(expected, (): boolean => this.current(this.navigation) && this.allowed(this.navigation)), this.navigation, revision);
       } });
   }
 
