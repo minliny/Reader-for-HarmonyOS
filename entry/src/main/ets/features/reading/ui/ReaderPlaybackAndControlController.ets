@@ -229,6 +229,15 @@ export class ReaderPlaybackAndControlController {
     geometry.invalidateBackdrop();
     if (geometry.consumeKeyboardBack()) return true;
     if (geometry.consumeTemporaryBack()) return true;
+    const launch = this.ctx.renderState.overlay.sessionLaunch;
+    if (launch !== undefined) {
+      const stageOwns = launch.ownership === 'stage';
+      this.launchMotion.cancel('leave');
+      if (stageOwns && this.controlVisible()) {
+        this.dismissControlShell();
+        return true;
+      }
+    }
     const back = backReaderControlHostSession(this.controlMotionSession(), this.controlTiming());
     if (back.consumed) {
       this.requestControlSession(back.state);

@@ -1,5 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
+import {
+  READING_COMMON_SPECIFIERS,
+  READING_COMMON_SUFFIXES,
+  STRICT_ARKUI_FRAME_CALLBACK_STUB,
+  STRICT_BASIC_SERVICES_DEVICE_STUB,
+  STRICT_OHOS_URL_STUB,
+  createStrictOhosUtilStub,
+  registerStrictHarmonyHooks,
+} from '../helpers/strict-harmony-hooks.ts';
 import type { LocalReadingProgress } from '../../entry/src/main/ets/common/reading/LocalReadingFlowTypes.ts';
 import { ReaderPreparedPageSettlement } from '../../entry/src/main/ets/features/reading/application/ReaderPreparedPageSettlement.ts';
 import {
@@ -563,4 +573,127 @@ test('failPreparation in non-requested direction preserves user reverse or contr
   assert.equal(controlOutcome.kind, 'blocked');
   assert.equal(openedControl, true);
   assert.equal(coordinator.pendingDelta, 0);
+});
+
+test('ReaderPageTurnController.resolveDeferred("control") during settlement queues requestControl() and opens on settle', async () => {
+  const hooks = registerStrictHarmonyHooks({
+    loadEts: true,
+    stripEtsDecorators: true,
+    specifiers: {
+      ...READING_COMMON_SPECIFIERS,
+      '@ohos.url': STRICT_OHOS_URL_STUB,
+      '@ohos.util': createStrictOhosUtilStub({ uuidMode: 'sequence' }),
+      '@ohos.file.fs': createStrictHarmonyFsStub(),
+      '@kit.ArkUI': STRICT_ARKUI_FRAME_CALLBACK_STUB,
+      '@kit.BasicServicesKit': STRICT_BASIC_SERVICES_DEVICE_STUB,
+      '@ohos.animator': 'export class AnimatorResult {}',
+      '@ohos.curves': 'export default { cubicBezierCurve: () => ({ interpolate: (p) => p }), initCurve: () => ({ interpolate: (x) => x }), springMotion: () => ({}) };',
+      '../../../app/ReaderWindowCoordinator':
+        'export class ReaderWindowCoordinator { static metrics() { return { viewportWidth: 360, viewportHeight: 800, densityPixels: 3, scaledDensity: 3 }; } }',
+      '../../../ui/foundation/ReaderMotionPolicy':
+        'export function readerMotionReducedFadeParam() { return {}; } export function readerMotionAnimateParam() { return {}; }',
+      '../../../ui/foundation/MotionSpec':
+        'export function motionAnimateParam() { return {}; } export function readerMotionStandardCurve() { return {}; }',
+      './ReaderAppearanceRenderStyle':
+        'export function readerAppearanceSnapshotFontFamily() { return ""; } export function readerAppearanceChromeTone() { return "day"; }',
+      './BookTurnNativeBridge':
+        'export const BOOK_TURN_PROFILE_AUTOMATIC = 0; export const BOOK_TURN_PROFILE_MANUAL = 1; export const BOOK_TURN_PROFILE_RAPID = 2; ' +
+        'export class BookTurnNativeBridge { session = { isReady: () => false }; scheduleTextures() {} surfaceLoaded() {} onNativeEvent() {} } export class BookTurnNativeEvent {} ' +
+        'export function beginBookTurnMotion() {} export function bookTurnInput() { return {}; } ' +
+        'export function stopBookTurnMotion() {} export function updateBookTurnMotionInPlace() {}',
+      './ReaderPageGeometryHost': 'export function firstReaderParagraphStart() { return 0; }',
+      './ReaderUIFrameCallback': 'export class ReaderUIFrameCallback { constructor(cb) { this.cb = cb; } }',
+    },
+    suffixes: {
+      ...READING_COMMON_SUFFIXES,
+      '/ReaderRuntimeOwner':
+        'export class ReaderRuntimeOwner { static current() { return new ReaderRuntimeOwner(); } static isCurrent() { return true; } }',
+    },
+  });
+  try {
+    const { ReadingRenderState } = await import('../../entry/src/main/ets/features/reading/ui/ReadingRenderState.ets');
+    const { ReaderPageTurnController } = await import('../../entry/src/main/ets/features/reading/ui/ReaderPageTurnController.ets');
+    const renderState = new ReadingRenderState();
+    renderState.published.mounted = true;
+    renderState.published.exiting = false;
+    renderState.published.ready = true;
+    renderState.session.mounted = true;
+    renderState.session.exitRequested = false;
+    renderState.pageTurn.pageTurnSettlementActive = true;
+    const route = {
+      sourceId: () => 'local',
+      bookId: () => 'book-1',
+      appForeground: () => true,
+      windowChromeActive: () => true,
+      interactionBlocked: () => false,
+      controlObscured: () => false,
+      externalInputCurrent: () => true,
+      chapterSelectionToken: () => 1,
+      reduceMotion: () => true,
+    };
+    let openControlCalls = 0;
+    let controller: InstanceType<typeof ReaderPageTurnController>;
+    controller = new ReaderPageTurnController(
+      {
+        route,
+        renderState,
+        shared: {
+          transientFeedback: { show: () => undefined },
+          exitProgress: { writeActive: false },
+          autoPage: {
+            pageCommitted: () => undefined,
+            resumePendingTurn: () => undefined,
+            snapshot: () => ({ generation: 1, status: 'stopped' }),
+          },
+        },
+      } as never,
+      () => undefined,
+      () => undefined,
+      () => undefined,
+      {
+        session: () => ({} as never),
+        handoffPendingProgress: () => undefined,
+        onProgressConfirmed: () => undefined,
+        onChapterCommitted: () => undefined,
+        requestCatalog: () => undefined,
+        openNextChapter: () => undefined,
+        retireChapterPlayback: () => undefined,
+        requestExit: () => undefined,
+        applyRequestedChapter: () => undefined,
+        applyDeferredChapterSelection: () => undefined,
+        renderPage: () => ({} as never),
+        scheduleSpeechFollow: () => undefined,
+        invalidateSpeechFollow: () => undefined,
+        onPageTurnCommitted: () => undefined,
+        openControl: () => {
+          if (controller.beginControlOpen()) {
+            openControlCalls += 1;
+          }
+        },
+        stepContinuous: () => ({ kind: 'ignored' } as never),
+        discardAdjacentMeasurement: () => undefined,
+        publishDestination: () => undefined,
+        prepareNeighbour: () => undefined,
+        measurePreviousChapter: () => undefined,
+        measurePageAt: () => undefined,
+        observeChapterTransition: () => undefined,
+        flushDeferredImages: () => undefined,
+        reprojectChapter: () => undefined,
+      },
+    );
+
+    assert.equal(controller.reserveDeferred(), true);
+    controller.resolveDeferred('control');
+    assert.equal(openControlCalls, 0);
+    assert.equal(controller.drain().kind, 'busy');
+
+    // Settling completes -> completeDirectTurn() / drain() opens controls once.
+    renderState.pageTurn.pageTurnSettlementActive = false;
+    controller.completeDirectTurn();
+    assert.equal(openControlCalls, 1);
+    controller.drain();
+    assert.equal(openControlCalls, 1);
+  } finally {
+    hooks.deregister();
+  }
 });

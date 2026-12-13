@@ -3,6 +3,7 @@ import { resolveReaderCustomSurfacePaint, type ReaderCustomSurfacePaint, type Re
   type ReaderSurfaceMaterialRole } from '../../../common/HarmonyCapabilityPolicy';
 import { readerHarmonyCapabilities } from '../../../common/HarmonyCapabilityProbe';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
+import { readerActionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { READER_LAYOUT_DEBUG_BUILD } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
 import { readerMotionAnimateParam, readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
@@ -708,6 +709,7 @@ export struct ReaderControlPanel {
         }.width('100%').height('100%').hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');
       }.width($$.frame.shell.width).height(26).padding(0).backgroundColor(Color.Transparent)
         .position({ x: 0, y: $$.frame.shell.y })
+        .responseRegion(readerActionTouchRegion('100%', 26))
         .zIndex(3)
         .accessibilityText('展开更多配置')
         .hitTestBehavior(this.motion.contentInputEnabled() ? HitTestMode.Default : HitTestMode.None)

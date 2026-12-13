@@ -37,8 +37,17 @@ const hooks = registerStrictHarmonyHooks({
     ...READING_COMMON_SPECIFIERS,
     '@kit.ArkUI': `${STRICT_ARKUI_WINDOW_METRICS_STUB}\n${STRICT_ARKUI_FRAME_CALLBACK_STUB}`,
     '@kit.BasicServicesKit': STRICT_BASIC_SERVICES_DEVICE_STUB,
-    '@ohos.curves': 'export default { cubicBezierCurve: () => ({ interpolate: (p) => p }) };',
-    '../../../ui/foundation/ReaderMotionPolicy': 'export function readerMotionReducedFadeParam(onFinish) { return { duration: 0, onFinish }; }',
+    '@ohos.animator': 'export class AnimatorResult {}',
+    '@ohos.vibrator': 'export default { startVibration: async () => undefined };',
+    '@ohos.curves': 'export default { cubicBezierCurve: () => ({ interpolate: (p) => p }), initCurve: () => ({ interpolate: (x) => x }), springMotion: () => ({}) };',
+    '../../../app/ReaderTtsPrivacyPreferences':
+      'export class ReaderTtsPrivacyPreferences { static isHidden() { return false; } static subscribe() { return () => {}; } static async read() { return {}; } }',
+    '../application/ReadingPrefetchHost': 'export class ReadingPrefetchHost { static forRuntime() { return new ReadingPrefetchHost(); } }',
+    '../application/ReaderTtsPreferenceHost': 'export class ReaderTtsPreferenceHost {}',
+    '../application/ReaderTtsPreferencesGateway': 'export class ReaderTtsPreferencesGateway {}',
+    './ReaderUIFrameCallback': 'export class ReaderUIFrameCallback { constructor(cb) { this.cb = cb; } }',
+    '../../../ui/foundation/ReaderMotionPolicy':
+      'export function readerMotionReducedFadeParam(onFinish) { return { duration: 0, onFinish }; } export function readerMotionAnimateParam() { return {}; }',
     '../../../app/ReaderBrightnessWriter': 'export class ReaderBrightnessWriter { reset() {} }',
     '../platform/ReaderDocumentPickerActivity': 'export class ReaderDocumentPickerActivity { static bind() {} static setForeground() {} static destroy() {} }',
     '../../../ui/platform/ReaderNativeAlertWindow': 'export class ReaderNativeAlertWindow { static isPresented() { return false; } }',
@@ -60,6 +69,9 @@ const hooks = registerStrictHarmonyHooks({
         attach(_ctx, callbacks) { globalThis.__launchTestState.smartGestureDecide = callbacks.decide; }
         detach() { globalThis.__launchTestState.smartGestureDecide = undefined; }
       }
+      export class ReaderTtsCredentialStore {
+        static instance = { load: async () => undefined, save: async () => {} };
+      }
     `,
     './ReaderSessionCapsule': `
       export function measureReaderSessionCapsule() {
@@ -72,6 +84,7 @@ const hooks = registerStrictHarmonyHooks({
 const { ReaderWindowCoordinator } = await import('../../entry/src/main/ets/app/ReaderWindowCoordinator.ts');
 const { ReadingRenderState } = await import('../../entry/src/main/ets/features/reading/ui/ReadingRenderState.ets');
 const { ReaderAuxiliarySessionHost } = await import('../../entry/src/main/ets/features/reading/ui/ReaderAuxiliarySessionHost.ets');
+const { ReaderPlaybackAndControlController } = await import('../../entry/src/main/ets/features/reading/ui/ReaderPlaybackAndControlController.ets');
 const { ReaderViewportAndPrefsController } = await import('../../entry/src/main/ets/features/reading/ui/ReaderViewportAndPrefsController.ets');
 hooks.deregister();
 
@@ -247,17 +260,24 @@ function createLaunchHostFixture(options: { reduceMotion?: boolean } = {}) {
   renderState.chrome.controlSession = visibleControl;
 
   let reduceMotion = options.reduceMotion === true;
+  let controlObscured = false;
+  let interactionBlocked = false;
   let scheme = 'day';
   let layoutSignature = '360x800:paged:phone';
   const frameCallbacks: Array<() => void> = [];
   const restoredPages: ReaderControlPage[] = [];
   const requestedSessions: ReaderControlSessionState[] = [];
   let hideControlCalls = 0;
+  let createAnimatorCalls = 0;
 
   const uiContext = {
     getFont: () => ({}),
     px2vp: (v: number) => v / 3,
     fp2px: (v: number) => v * 3,
+    createAnimator: () => {
+      createAnimatorCalls += 1;
+      return { play() {}, cancel() {}, onFrame: undefined, onFinish: undefined };
+    },
     postFrameCallback: (cb: { onFrame?: (ts: number) => void }) => {
       frameCallbacks.push(() => cb.onFrame?.(0));
     },
@@ -295,8 +315,8 @@ function createLaunchHostFixture(options: { reduceMotion?: boolean } = {}) {
     appForeground: () => true,
     windowChromeActive: () => true,
     windowChromeOverlayActive: () => false,
-    interactionBlocked: () => false,
-    controlObscured: () => false,
+    interactionBlocked: () => interactionBlocked,
+    controlObscured: () => controlObscured,
     reduceMotion: () => reduceMotion,
     readerAppScheme: () => scheme,
     sharedAppearanceRevision: () => 1,
@@ -390,7 +410,10 @@ function createLaunchHostFixture(options: { reduceMotion?: boolean } = {}) {
     restoredPages,
     requestedSessions,
     getHideControlCalls: () => hideControlCalls,
+    getCreateAnimatorCalls: () => createAnimatorCalls,
     getChromeStateNotifications: () => chromeStateNotifications,
+    setControlObscured: (val: boolean) => { controlObscured = val; },
+    setInteractionBlocked: (val: boolean) => { interactionBlocked = val; },
     setReduceMotion: (val: boolean) => { reduceMotion = val; },
     setScheme: (val: string) => { scheme = val; },
     setLayoutSignature: (val: string) => { layoutSignature = val; },
@@ -467,6 +490,7 @@ test('reconcileLayout preserves flightOriginLocation before finish() clears it',
   Date.now = () => now;
   const fixture = createLaunchHostFixture();
   try {
+    fixture.renderState.session.autoPageStatus = 'running';
     assert.equal(fixture.host.beginSessionCapsuleMorph('autoPage'), true);
     now = 2016;
     await new Promise(resolve => setTimeout(resolve, 25));
@@ -525,6 +549,7 @@ test('reduceMotion toggle mid-flight settles stage and never resurrects released
   Date.now = () => now;
   const fixture = createLaunchHostFixture();
   try {
+    fixture.renderState.session.autoPageStatus = 'running';
     assert.equal(fixture.host.beginSessionCapsuleMorph('autoPage'), true);
     now = 3016;
     await new Promise(resolve => setTimeout(resolve, 25));
@@ -549,6 +574,285 @@ test('reduceMotion toggle mid-flight settles stage and never resurrects released
 
     fixture.host.onReduceMotionChanged();
     assert.equal(fixture.renderState.overlay.sessionLaunch, undefined);
+  } finally {
+    Date.now = realDateNow;
+    fixture.cleanup();
+  }
+});
+
+test('syncTtsLaunchState releases preparing TTS stage on stopping and idle, and failure cancels with failure', async () => {
+  const realDateNow = Date.now;
+  let now = 4000;
+  Date.now = () => now;
+  const fixture = createLaunchHostFixture();
+  try {
+    fixture.renderState.chrome.controlSession = setReaderControlHostPage(
+      openReaderControlSession(createReaderControlSessionState(), 0),
+      'moduleTts',
+      { showDurationMs: 0, dismissDurationMs: 0, morphDurationMs: 0, navigateDurationMs: 0 },
+    );
+    fixture.renderState.chrome.controlSession = { ...fixture.renderState.chrome.controlSession, transition: undefined };
+    fixture.host.admitSessionMorphSourceMeasurement(
+      new ReaderSessionMorphSourceMeasurement('quickTts', 'quick-tts', 16, 284, 268, 138, 3, 0, 0, 268, 138, 12),
+    );
+    assert.equal(fixture.host.beginSessionCapsuleMorph('tts'), true);
+    assert.equal(fixture.renderState.overlay.sessionLaunch?.businessStatus, 'preparing');
+    assert.equal(fixture.renderState.sessionLaunchAllowsControlInput(), false);
+
+    // Stopping while still preparing (before presenting) must release stage ownership and unblock control input.
+    fixture.host.syncTtsLaunchState('stopping');
+    assert.equal(fixture.renderState.overlay.sessionLaunch, undefined);
+    assert.equal(fixture.renderState.sessionLaunchAllowsControlInput(), true);
+
+    // Also test idle arriving directly while launch.businessStatus === 'preparing' when presenting.
+    assert.equal(fixture.host.beginSessionCapsuleMorph('tts'), true);
+    now = 4016;
+    await new Promise(resolve => setTimeout(resolve, 25));
+    now = 4032;
+    fixture.host.onOriginalSourceRetired(fixture.renderState.overlay.sessionLaunch!.generation, 'quick-tts');
+    assert.equal(fixture.renderState.overlay.sessionLaunch?.sourceTransfer, 'presenting');
+    assert.equal(fixture.renderState.overlay.sessionLaunch?.businessStatus, 'preparing');
+
+    fixture.host.syncTtsLaunchState('idle');
+    assert.equal(fixture.renderState.overlay.sessionLaunch, undefined);
+    assert.equal(fixture.renderState.sessionLaunchAllowsControlInput(), true);
+    assert.deepEqual(fixture.restoredPages, []);
+
+    // Failure during TTS launch still cancels with 'failure' handoff.
+    assert.equal(fixture.host.beginSessionCapsuleMorph('tts'), true);
+    now = 4048;
+    await new Promise(resolve => setTimeout(resolve, 25));
+    now = 4064;
+    const failGen = fixture.renderState.overlay.sessionLaunch!.generation;
+    fixture.host.onOriginalSourceRetired(failGen, 'quick-tts');
+    fixture.host.syncTtsLaunchState('error');
+    assert.equal(fixture.renderState.overlay.sessionLaunch?.ownership, 'handoffPending');
+    assert.deepEqual(fixture.restoredPages, ['moduleTts']);
+    fixture.host.onSourceReady(failGen);
+    assert.equal(fixture.renderState.overlay.sessionLaunch, undefined);
+  } finally {
+    Date.now = realDateNow;
+    fixture.cleanup();
+  }
+});
+
+test('onSessionStopped(autoPage) settles capsule and static origin on timer/end-of-book/error stop', async () => {
+  const realDateNow = Date.now;
+  let now = 5000;
+  Date.now = () => now;
+  const fixture = createLaunchHostFixture();
+  try {
+    fixture.renderState.session.autoPageStatus = 'running';
+    fixture.host.rememberStaticSessionCapsuleOrigin('autoPage', {
+      level: 'secondary', module: 'autoPage', directoryTab: 'directory', form: 'quick',
+    });
+    assert.equal(fixture.host.beginSessionCapsuleMorph('autoPage'), true);
+    now = 5016;
+    await new Promise(resolve => setTimeout(resolve, 25));
+    now = 5032;
+    fixture.host.onOriginalSourceRetired(fixture.renderState.overlay.sessionLaunch!.generation, 'quick-auto');
+    assert.equal(fixture.renderState.overlay.sessionLaunch?.ownership, 'stage');
+
+    fixture.renderState.session.autoPageStatus = 'stopped';
+    fixture.host.onSessionStopped('autoPage');
+    assert.equal(fixture.renderState.overlay.sessionLaunch, undefined);
+    assert.equal(fixture.host.sessionCapsuleType(), undefined);
+    assert.equal(fixture.host.consumeStaticCapsuleOrigin(), undefined);
+  } finally {
+    Date.now = realDateNow;
+    fixture.cleanup();
+  }
+});
+
+test('sessionCapsuleType never falls back blindly to autoPage, and presentedSessionCapsule respects surface gating', () => {
+  const fixture = createLaunchHostFixture();
+  try {
+    fixture.renderState.session.autoPageStatus = 'stopped';
+    fixture.renderState.session.ttsState = { ...createReaderTtsState(false), status: 'idle' };
+    fixture.renderState.chrome.controlSession = createReaderControlSessionState();
+
+    assert.equal(fixture.host.sessionCapsuleType(), undefined);
+    assert.equal(fixture.host.shouldShowSessionCapsule(), false);
+    assert.equal(fixture.host.presentedSessionCapsule(), undefined);
+
+    fixture.renderState.session.autoPageStatus = 'running';
+    fixture.renderState.session.autoPageRemainingSeconds = 7;
+    assert.equal(fixture.host.sessionCapsuleType(), 'autoPage');
+    assert.deepEqual(fixture.host.presentedSessionCapsule(), {
+      type: 'autoPage',
+      sessionState: 'playing',
+      countdown: 7,
+    });
+
+    // Control obscured / interaction blocked / exit requested / page not ready suppress the floating capsule.
+    fixture.setControlObscured(true);
+    assert.equal(fixture.host.presentedSessionCapsule(), undefined);
+    fixture.setControlObscured(false);
+    fixture.setInteractionBlocked(true);
+    assert.equal(fixture.host.presentedSessionCapsule(), undefined);
+    fixture.setInteractionBlocked(false);
+    fixture.renderState.published.exiting = true;
+    assert.equal(fixture.host.presentedSessionCapsule(), undefined);
+    fixture.renderState.published.exiting = false;
+    fixture.renderState.published.ready = false;
+    assert.equal(fixture.host.presentedSessionCapsule(), undefined);
+  } finally {
+    fixture.cleanup();
+  }
+});
+
+test('prepareControlOpen with non-matching module releases launch cleanly without sourceChanged handoff, and dispose avoids creating exitAnimator', async () => {
+  const realDateNow = Date.now;
+  let now = 6000;
+  Date.now = () => now;
+  const fixture = createLaunchHostFixture();
+  try {
+    fixture.renderState.session.autoPageStatus = 'running';
+    assert.equal(fixture.host.beginSessionCapsuleMorph('autoPage'), true);
+    now = 6016;
+    await new Promise(resolve => setTimeout(resolve, 25));
+    now = 6032;
+    fixture.host.onOriginalSourceRetired(fixture.renderState.overlay.sessionLaunch!.generation, 'quick-auto');
+    assert.equal(fixture.renderState.overlay.sessionLaunch?.sourceTransfer, 'presenting');
+
+    // Opening directory while autoPage launch is on stage must release sessionLaunch cleanly without handoff.
+    const prep = fixture.host.prepareControlOpen('moduleDirectory');
+    assert.deepEqual(prep, { intercepted: false, capsuleOrigin: undefined });
+    assert.equal(fixture.renderState.overlay.sessionLaunch, undefined);
+    assert.deepEqual(fixture.restoredPages, []);
+
+    // Re-launch into presenting stage and dispose: must NOT invoke createAnimator() via cancel('stop').
+    fixture.renderState.chrome.controlSession = setReaderControlHostPage(
+      openReaderControlSession(createReaderControlSessionState(), 0),
+      'quickAutoPage',
+      { showDurationMs: 0, dismissDurationMs: 0, morphDurationMs: 0, navigateDurationMs: 0 },
+    );
+    fixture.renderState.chrome.controlSession = { ...fixture.renderState.chrome.controlSession, transition: undefined };
+    assert.equal(fixture.host.beginSessionCapsuleMorph('autoPage'), true);
+    now = 6048;
+    await new Promise(resolve => setTimeout(resolve, 25));
+    now = 6064;
+    fixture.host.onOriginalSourceRetired(fixture.renderState.overlay.sessionLaunch!.generation, 'quick-auto');
+    assert.equal(fixture.renderState.overlay.sessionLaunch?.sourceTransfer, 'presenting');
+
+    fixture.host.dispose();
+    assert.equal(fixture.renderState.overlay.sessionLaunch, undefined);
+    assert.equal(fixture.getCreateAnimatorCalls(), 0);
+  } finally {
+    Date.now = realDateNow;
+    fixture.cleanup();
+  }
+});
+
+test('ReaderPlaybackAndControlController.requestBack settles in-flight sessionLaunch without dropping or misrouting Back', async () => {
+  const realDateNow = Date.now;
+  let now = 7000;
+  Date.now = () => now;
+  const fixture = createLaunchHostFixture();
+  try {
+    let exitRequested = 0;
+    const controller = new ReaderPlaybackAndControlController(
+      {
+        localSourceId: 'local',
+        renderState: fixture.renderState,
+        route: {
+          sourceId: () => 'local',
+          bookId: () => 'book-1',
+          appForeground: () => true,
+          windowChromeActive: () => true,
+          interactionBlocked: () => false,
+          controlObscured: () => false,
+          externalInputCurrent: () => true,
+          reduceMotion: () => false,
+        },
+        shared: {
+          controlDirectory: {
+            visitRevision: () => 2,
+            visualSession: () => fixture.renderState.chrome.controlSession,
+            request: (next: ReaderControlSessionState) => {
+              fixture.requestedSessions.push(next);
+              const settled = next.transition !== undefined
+                ? { ...next, location: next.transition.toLocation, transition: undefined }
+                : next;
+              fixture.renderState.chrome.controlSession = settled;
+            },
+            copyVisual: (session: ReaderControlSessionState) => {
+              fixture.renderState.chrome.controlSession = session;
+            },
+          },
+          controlGeometry: {
+            invalidateBackdrop() {},
+            consumeKeyboardBack: () => false,
+            consumeTemporaryBack: () => false,
+          },
+          autoPage: {
+            snapshot: () => ({ status: 'stopped', speedSeconds: 8, remainingSeconds: 0, generation: 1 }),
+          },
+        },
+      } as never,
+      {
+        clearStaticCapsuleOrigin: (type) => fixture.host.clearStaticCapsuleOrigin(type),
+        prepareControlOpen: (page) => fixture.host.prepareControlOpen(page),
+        rememberCapsuleOriginOnHide: (loc) => fixture.host.rememberCapsuleOriginOnHide(loc),
+        cancel: (reason) => fixture.host.cancel(reason),
+        beginSessionCapsuleMorph: (type) => fixture.host.beginSessionCapsuleMorph(type),
+        acknowledgeAutoPageLaunch: (status) => fixture.host.acknowledgeAutoPageLaunch(status),
+        rememberStaticSessionCapsuleOrigin: (type, loc) => fixture.host.rememberStaticSessionCapsuleOrigin(type, loc),
+        onSessionStopped: (type) => fixture.host.onSessionStopped(type),
+        syncTtsLaunchState: (status) => fixture.host.syncTtsLaunchState(status),
+        waitForLaunchMotion: () => fixture.host.waitForLaunchMotion(),
+      },
+      {
+        session: () => undefined,
+        beginControlOpen: () => true,
+        advanceControlRender: () => {},
+        retireTurnInput: () => {},
+        cancelAutomaticPageStart: () => {},
+        requestExit: () => { exitRequested += 1; },
+        refreshChapter: () => {},
+        hydrateCatalog: () => undefined,
+        advanceSpeechChapter: () => {},
+        retireStalePlaybackChapter: () => {},
+        commitSpeechProgress: async () => {},
+        completeEntryWindow: async () => {},
+        retryEntry: () => {},
+        followContinuousScalar: () => false,
+        followPagedSpeech: () => {},
+        requestTtsFollowTurn: () => {},
+        openRecovery: () => {},
+        stopTtsAuditionOnFailure: () => {},
+      } as never,
+      () => {},
+      () => {},
+      () => {},
+    );
+
+    // 1) In-flight stage launch while quickAutoPage control is still visible: Back cancels launch and dismisses shell (never misroutes to home).
+    assert.equal(fixture.host.beginSessionCapsuleMorph('autoPage'), true);
+    assert.equal(controller.controlVisible(), true);
+    assert.equal(controller.requestBack(), true);
+    assert.equal(fixture.renderState.overlay.sessionLaunch, undefined);
+    assert.equal(controller.controlVisible(), false);
+    assert.equal(exitRequested, 0);
+
+    // 2) Settled capsule launch (controls hidden): Back settles launch cleanly and exits reading.
+    fixture.renderState.chrome.controlSession = setReaderControlHostPage(
+      openReaderControlSession(createReaderControlSessionState(), 0),
+      'quickAutoPage',
+      { showDurationMs: 0, dismissDurationMs: 0, morphDurationMs: 0, navigateDurationMs: 0 },
+    );
+    fixture.renderState.chrome.controlSession = { ...fixture.renderState.chrome.controlSession, transition: undefined };
+    assert.equal(fixture.host.beginSessionCapsuleMorph('autoPage'), true);
+    now = 7016;
+    await new Promise(resolve => setTimeout(resolve, 25));
+    now = 7032;
+    fixture.host.onOriginalSourceRetired(fixture.renderState.overlay.sessionLaunch!.generation, 'quick-auto');
+    now = 7432;
+    await new Promise(resolve => setTimeout(resolve, 25));
+    assert.equal(controller.controlVisible(), false);
+    assert.equal(controller.requestBack(), true);
+    assert.equal(fixture.renderState.overlay.sessionLaunch, undefined);
+    assert.equal(exitRequested, 1);
   } finally {
     Date.now = realDateNow;
     fixture.cleanup();

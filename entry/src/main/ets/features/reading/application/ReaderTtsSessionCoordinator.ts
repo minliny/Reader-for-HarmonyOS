@@ -452,7 +452,7 @@ export class ReaderTtsSessionCoordinator {
     const preview = this.stopAudition();
     const stopped = prior === undefined ? undefined : this.stopHostTransportImmediately();
     const session: SpeechSession = { input: { ...input }, traceId: ReaderStartupTrace.currentTts()?.beginTtsOperation(capsuleTiming) };
-    this.retireRequest();
+    const startControl = this.retireRequest();
     this.settleStart(false);
     this.session = session;
     this.latestProgress = undefined;
@@ -493,7 +493,9 @@ export class ReaderTtsSessionCoordinator {
         await this.openQueue(session, input.scalarPosition);
         if (this.current(session)) {
           this.refreshMediaMetadata();
-          await this.playCurrent(session);
+          if (startControl === this.control && this.state.status === 'preparing') {
+            await this.playCurrent(session);
+          }
         }
       } catch (error) {
         await this.fail(session, 'startFailed', '朗读启动失败：' + errorMessageOf(error));

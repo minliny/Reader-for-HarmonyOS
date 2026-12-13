@@ -1409,6 +1409,16 @@ export class ReaderPageTurnController {
     this.coordinator.releaseDeferredPointer();
     if (intent === undefined) return;
     if (intent === 'control') {
+      if (this.ctx.renderState.pageTurn.pageTurnSettlementActive ||
+        this.inputPhase() !== 'idle' ||
+        this.coordinator.inFlightDirection !== undefined ||
+        this.ctx.renderState.published.paginationWork.busy) {
+        if (this.pageInputEnabled()) {
+          this.coordinator.requestControl();
+          this.drain();
+        }
+        return;
+      }
       this.effects.openControl();
       return;
     }
