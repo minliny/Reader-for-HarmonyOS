@@ -7,10 +7,11 @@ import { errorMessageOf } from '../../../common/ErrorMessage';
 import { registerLibraryActivationCacheReset } from '../../../common/ReaderLibraryActivationRegistry';
 import { SourceLoginSession, type SourceLoginFormState } from '../../../common/SourceLoginSession';
 import type { SourceLoginSubmission } from '../../../common/SourceLoginContracts';
-import { requireNewSource, sourceDeleteVersionCurrent, type SourceDeleteRequest } from './SourceCatalogPolicy';
-import { SourceGateway, type BookSource, type SourceCheckOutcome, type SourceGroupCatalogData, type SourceGroupMutateParams,
-  type SourceGroupedImportOutcome, type SourceGroupedImportPlan, type SourceImportCandidate, type SourceImportGroupStrategy,
-  type SourceImportGroupTarget, type SourceImportSummary } from './SourceGateway';
+import { requireNewSource, sourceDeleteVersionCurrent, sourceGroupNameError,
+  type SourceDeleteRequest } from './SourceCatalogPolicy';
+import { SourceGateway, type BookSource, type SourceCheckOutcome, type SourceGroupAction, type SourceGroupCatalogData,
+  type SourceGroupMutateParams, type SourceGroupedImportOutcome, type SourceGroupedImportPlan, type SourceImportCandidate,
+  type SourceImportGroupStrategy, type SourceImportGroupTarget, type SourceImportSummary } from './SourceGateway';
 
 export type SourceManagementStatusKind = 'idle' | 'loading' | 'success' | 'warning' | 'error';
 
@@ -44,6 +45,35 @@ export interface SourceSubscriptionReview {
   changes: RuleSourceChange[];
   plan?: RuleSourceSubscriptionPreview;
   conflicts: SourceSubscriptionConflict[];
+}
+
+export interface SourceCommitImportRequest {
+  readonly candidates: SourceImportCandidate[];
+  readonly includedIndexes: number[];
+  readonly strategy: SourceImportGroupStrategy;
+  readonly groupId?: string;
+  readonly groupName?: string;
+  readonly creating?: boolean;
+  readonly subscribe?: boolean;
+  readonly subscriptionName?: string;
+  readonly subscriptionUrl?: string;
+}
+
+export interface SourceCommitImportOutcome {
+  readonly outcome: SourceGroupedImportOutcome;
+  readonly warningMessage?: string;
+}
+
+export interface SourceGroupMutationRequest {
+  readonly action: SourceGroupAction;
+  readonly groupId?: string;
+  readonly nameDraft?: string;
+  readonly sourceIds?: string[];
+}
+
+export interface SourceSubscriptionPreviewBatchResult {
+  readonly reviews: SourceSubscriptionReview[];
+  readonly errorMessage: string;
 }
 
 interface SourceSubscriptionConflict {
@@ -299,8 +329,29 @@ export class SourceOrchestrator {
     }, true);
   }
 
-  async editGroup(identity: string, input: SourceGroupMutateParams): Promise<boolean> {
+  async editGroup(identity: string, request: SourceGroupMutationRequest): Promise<boolean> {
     return (await this.mutate(identity, async (current: () => boolean): Promise<string> => {
+      const catalog = this.snapshot.catalog;
+      if (catalog === undefined) throw new Error('请先读取分组目录');
+      const action = request.action;
+      let name: string | undefined;
+      if (action === 'create' || action === 'rename') {
+        name = (request.nameDraft ?? '').trim();
+        if (name.length === 0) throw new Error('请输入分组名称');
+        const nameError = sourceGroupNameError(name, catalog.groups, action === 'rename' ? request.groupId : undefined);
+        if (nameError.length > 0) throw new Error(nameError);
+      }
+      if ((action === 'rename' || action === 'delete') && !request.groupId) {
+        throw new Error('分组已变化，请重新选择');
+      }
+      const input: SourceGroupMutateParams = {
+        action,
+        expectedRevision: catalog.revision,
+        groupId: action === 'rename' || action === 'delete' ? request.groupId : undefined,
+        name,
+        targetGroupId: action === 'assign' ? request.groupId : undefined,
+        sourceIds: action === 'assign' ? Array.from(new Set(request.sourceIds ?? [])) : undefined,
+      };
       await this.gateway.mutateSourceGroup(input, current);
       return '分组已保存';
     }, true)) !== undefined;
@@ -364,6 +415,33 @@ export class SourceOrchestrator {
     }, true);
   }
 
+  /** Commits selected import candidates and optionally persists their online subscription. */
+  async commitImport(identity: string, request: SourceCommitImportRequest): Promise<SourceCommitImportOutcome | undefined> {
+    const catalog = this.snapshot.catalog;
+    if (catalog === undefined) throw new Error('请先读取分组目录');
+    const selected = new Set(request.includedIndexes);
+    const rows = request.candidates.filter((row: SourceImportCandidate): boolean => row.supported && selected.has(row.index));
+    const groupId = request.groupId !== undefined && request.groupId.length > 0 ? request.groupId : undefined;
+    const groupName = groupId === undefined ? request.groupName?.trim() : undefined;
+    const target: SourceImportGroupTarget | undefined = request.strategy === 'preserve' ? undefined : { groupId, groupName };
+    const outcome = await this.saveImport(identity, rows, catalog.revision, request.strategy, target, request.creating === true);
+    if (outcome === undefined) return undefined;
+    const subscriptionUrl = request.subscriptionUrl ?? '';
+    let warningMessage: string | undefined;
+    if (request.subscribe === true && subscriptionUrl !== '' && outcome.sourceIds.length > 0) {
+      const imported = rows.filter((row: SourceImportCandidate): boolean => outcome.sourceIds.includes(row.sourceId));
+      const saved = await this.saveSubscription(identity, {
+        name: request.subscriptionName?.trim() || '在线书源订阅',
+        url: subscriptionUrl,
+        type: 0,
+        autoUpdate: true,
+        customOrder: 0,
+      }, imported);
+      if (!saved && this.isCurrent(identity)) warningMessage = '书源已导入，订阅保存未确认';
+    }
+    return { outcome, warningMessage };
+  }
+
   async loadEditor(identity: string, sourceId: string): Promise<string> {
     return this.gateway.loadEditableSource(sourceId, (): boolean => this.isCurrent(identity));
   }
@@ -390,6 +468,22 @@ export class SourceOrchestrator {
     const inspection = await this.gateway.inspectLogin(source.sourceId, current);
     if (!current()) return undefined;
     return this.loginSession.begin(inspection);
+  }
+
+  /** Inspects source login mode, opens webview directly, and returns form state only for form logins. */
+  async beginLogin(identity: string, source: BookSource): Promise<SourceLoginFormState | undefined> {
+    const login = await this.login(identity, source);
+    if (login === undefined || !this.isCurrent(identity)) return undefined;
+    if (login.mode === 'webview') {
+      this.loginSession.retire();
+      await this.openLoginPage(identity, source, login.loginUrl ?? source.loginUrl ?? '');
+      return undefined;
+    }
+    if (login.mode !== 'form') {
+      this.loginSession.retire();
+      return undefined;
+    }
+    return login;
   }
 
   loginValue(form: SourceLoginFormState, name: string, value: string): SourceLoginFormState {
@@ -512,6 +606,22 @@ export class SourceOrchestrator {
       }
     }
     return { subscription: sub, plan, changes: plan.changes, conflicts };
+  }
+
+  /** Previews multiple subscriptions sequentially and aggregates per-subscription errors. */
+  async previewSubscriptions(identity: string, rows: ManagedRuleSubscription[]): Promise<SourceSubscriptionPreviewBatchResult | undefined> {
+    const reviews: SourceSubscriptionReview[] = [];
+    const failed: string[] = [];
+    for (const row of rows) {
+      if (!this.isCurrent(identity)) return undefined;
+      try {
+        reviews.push(await this.previewSubscription(identity, row));
+      } catch (error) {
+        failed.push(`${row.name}：${errorMessageOf(error)}`);
+      }
+    }
+    if (!this.isCurrent(identity)) return undefined;
+    return { reviews, errorMessage: failed.join('；') };
   }
 
   async applySubscription(identity: string, review: SourceSubscriptionReview, sourceIds: string[]): Promise<boolean> {

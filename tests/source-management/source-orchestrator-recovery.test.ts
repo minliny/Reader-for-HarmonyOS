@@ -57,6 +57,20 @@ const shim = new Map([
       globalThis.__sourceOrchTest.rulesCalls.push('applyReplace:' + sourceIds.join(','));
       return sourceIds;
     }
+    observeWrites() {}
+    async saveRuleSubscription(draft, checkDuplicate) {
+      if (checkDuplicate) await checkDuplicate();
+      if (this.owner.saveRuleSubscription) return this.owner.saveRuleSubscription(draft);
+      return { id: draft.id ?? 1, ...draft, update: draft.update ?? 0 };
+    }
+    async previewSourceSubscription(id, document, expected) {
+      if (this.owner.previewSourceSubscription) return this.owner.previewSourceSubscription(id, document, expected);
+      return { subscriptionId: id, planId: id + ':plan', remoteDigest: 'a'.repeat(64), expiresAt: Date.now() + 60000, targetKind: 'bookSource', changes: [] };
+    }
+    async applySourceSubscription(plan, sourceIds) {
+      if (this.owner.applySourceSubscription) return this.owner.applySourceSubscription(plan, sourceIds);
+      return sourceIds;
+    }
     async recoverMutation(current, retry, operationId) {
       if (!current()) throw new Error('retired');
       globalThis.__sourceOrchTest.recoveryIds.push(operationId);
@@ -88,8 +102,20 @@ const shim = new Map([
       if (!this.owner.keepOriginalBlocked?.()) globalThis.__sourceOrchTest.clearBlocked();
     }
     async inspectLogin(sourceId) {
+      if (this.owner.inspectLogin) return this.owner.inspectLogin(sourceId);
       return { sourceId, mode: 'form', fields: [{ name: 'user', type: 'text' }] };
     }
+    async mutateSourceGroup(input, current) {
+      if (this.owner.mutateSourceGroup) return this.owner.mutateSourceGroup(input, current);
+      return { version: 1, revision: input.expectedRevision + 1, action: input.action, groupId: input.groupId ?? input.targetGroupId ?? 'g-new', affectedSourceIds: input.sourceIds ?? [] };
+    }
+    async importGroupedSources(items, revision, strategy, target, current) {
+      if (this.owner.importGroupedSources) return this.owner.importGroupedSources(items, revision, strategy, target, current);
+      return { revision: revision + 1, addedCount: items.length, updatedCount: 0, failedCount: 0, sourceIds: items.map(row => row.sourceId), results: [], failures: [] };
+    }
+    sameSubscriptionProvider(left, right) { return left === right; }
+    prepareGroupedSourceDocument() { return { items: [], failures: [], filteredUnsupportedCount: 0 }; }
+    async readSourceDefinition() { return undefined; }
     async submitLogin(_sourceId, values, _action, responseBody) {
       globalThis.__sourceOrchTest.loginCalls.push({ values, responseBody });
       if (responseBody === undefined && globalThis.__sourceOrchTest.phase1Request() !== undefined) {
@@ -936,5 +962,193 @@ test('setEnabled returns exact updatedIds, stops on mid-batch failure, and honor
     assert.notEqual(host.current().statusKind, 'success');
   } finally {
     host.detach('batch-toggle');
+  }
+});
+
+test('H3: editGroup validates catalog and group names and normalizes SourceGroupMutateParams', async () => {
+  currentSnapshot = { blocked: false, method: '', message: '' };
+  const mutated: Array<Record<string, unknown>> = [];
+  const fixture = (globalThis as Record<string, unknown>).__sourceOrchTest as { nextCatalog?: () => unknown };
+  const previous = fixture.nextCatalog;
+  let allowCatalog = false;
+  const catalogPayload = {
+    version: 1, revision: 5,
+    groups: [{ groupId: 'g1', name: 'Existing' }, { groupId: 'g2', name: 'Second' }],
+    memberships: [],
+  };
+  fixture.nextCatalog = () => {
+    if (!allowCatalog) throw new Error('catalog not ready');
+    return catalogPayload;
+  };
+  const owner = {
+    ...createOwner(),
+    mutateSourceGroup: async (input: Record<string, unknown>) => {
+      mutated.push(input);
+      return { version: 1, revision: 6, action: input.action, groupId: 'g1', affectedSourceIds: [] };
+    },
+  };
+  const host = new SourceOrchestrator(owner as never);
+  host.attach('edit-group', () => true, () => {});
+  try {
+    await flushAsyncReads();
+    // Before catalog is loaded, editGroup rejects without dispatching.
+    assert.equal(await host.editGroup('edit-group', { action: 'create', nameDraft: 'New' }), false);
+    assert.match(host.current().statusMessage, /请先读取分组目录/);
+    assert.deepEqual(mutated, []);
+
+    allowCatalog = true;
+    await host.refreshCatalog('edit-group');
+    assert.equal(await host.editGroup('edit-group', { action: 'create', nameDraft: '   ' }), false);
+    assert.match(host.current().statusMessage, /请输入分组名称/);
+    assert.equal(await host.editGroup('edit-group', { action: 'create', nameDraft: '全部分组' }), false);
+    assert.match(host.current().statusMessage, /系统保留名称/);
+    assert.equal(await host.editGroup('edit-group', { action: 'rename', groupId: 'g1', nameDraft: 'Second' }), false);
+    assert.match(host.current().statusMessage, /已存在同名分组/);
+    assert.deepEqual(mutated, []);
+
+    // Renaming a group to its own trimmed name is allowed and omits assign fields.
+    assert.equal(await host.editGroup('edit-group', { action: 'rename', groupId: 'g1', nameDraft: ' Existing ' }), true);
+    assert.deepEqual(mutated[0], {
+      action: 'rename', expectedRevision: 5, groupId: 'g1', name: 'Existing',
+      targetGroupId: undefined, sourceIds: undefined,
+    });
+
+    // Assigning deduplicates sourceIds and maps groupId to targetGroupId.
+    assert.equal(await host.editGroup('edit-group', { action: 'assign', groupId: 'g2', sourceIds: ['s1', 's1', 's2'] }), true);
+    assert.deepEqual(mutated[1], {
+      action: 'assign', expectedRevision: 5, groupId: undefined, name: undefined,
+      targetGroupId: 'g2', sourceIds: ['s1', 's2'],
+    });
+  } finally {
+    host.detach('edit-group');
+    fixture.nextCatalog = previous;
+  }
+});
+
+test('H3: commitImport filters candidates, saves optional subscription, and surfaces partial-failure warning', async () => {
+  currentSnapshot = { blocked: false, method: '', message: '' };
+  const importedCalls: Array<{ items: unknown[]; revision: number; strategy: string; target: unknown }> = [];
+  let failSubSave = false;
+  const fixture = (globalThis as Record<string, unknown>).__sourceOrchTest as { nextCatalog?: () => unknown };
+  const previous = fixture.nextCatalog;
+  let allowCatalog = false;
+  fixture.nextCatalog = () => {
+    if (!allowCatalog) throw new Error('catalog not ready');
+    return { version: 1, revision: 8, groups: [], memberships: [] };
+  };
+  const owner = {
+    ...createOwner(),
+    importGroupedSources: async (items: unknown[], revision: number, strategy: string, target: unknown) => {
+      importedCalls.push({ items, revision, strategy, target });
+      return {
+        revision: 9, addedCount: items.length, updatedCount: 0, failedCount: 0,
+        sourceIds: items.map((row) => (row as { sourceId: string }).sourceId), results: [], failures: [],
+      };
+    },
+    saveRuleSubscription: async (draft: { name: string; url: string }) => {
+      if (failSubSave) throw new Error('subscription save failed');
+      return { id: 9, ...draft, type: 0, autoUpdate: true, customOrder: 0, update: 0 };
+    },
+    previewSourceSubscription: async () => ({
+      subscriptionId: 9, planId: 'p', remoteDigest: 'a'.repeat(64), expiresAt: Date.now() + 60000,
+      targetKind: 'bookSource', changes: [{ sourceId: 's1', name: 'S1', kind: 'unchanged' }],
+    }),
+  };
+  const host = new SourceOrchestrator(owner as never);
+  host.attach('commit-import', () => true, () => {});
+  const candidates = [
+    { index: 0, sourceId: 's1', name: 'S1', category: 'novel' as const, supported: true, bookSource: { bookSourceUrl: 'https://s1.example' } },
+    { index: 1, sourceId: 's2', name: 'S2', category: 'audio' as const, supported: false, bookSource: {} },
+    { index: 2, sourceId: 's3', name: 'S3', category: 'novel' as const, supported: true, bookSource: { bookSourceUrl: 'https://s3.example' } },
+  ];
+  try {
+    await flushAsyncReads();
+    await assert.rejects(
+      () => host.commitImport('commit-import', { candidates, includedIndexes: [0, 1], strategy: 'preserve' }),
+      /请先读取分组目录/,
+    );
+    allowCatalog = true;
+    await host.refreshCatalog('commit-import');
+
+    const ok = await host.commitImport('commit-import', {
+      candidates: candidates as never,
+      includedIndexes: [0, 1],
+      strategy: 'fill',
+      groupId: '',
+      groupName: '  新组  ',
+      subscribe: true,
+      subscriptionName: '',
+      subscriptionUrl: 'https://sub.example/sources.json',
+    });
+    assert.ok(ok);
+    assert.equal(ok.warningMessage, undefined);
+    assert.deepEqual(ok.outcome.sourceIds, ['s1']);
+    assert.equal(importedCalls.length, 1);
+    assert.deepEqual(importedCalls[0]?.target, { groupId: undefined, groupName: '新组' });
+
+    failSubSave = true;
+    const partial = await host.commitImport('commit-import', {
+      candidates: candidates as never,
+      includedIndexes: [0],
+      strategy: 'preserve',
+      subscribe: true,
+      subscriptionUrl: 'https://sub.example/sources.json',
+    });
+    assert.ok(partial);
+    assert.equal(partial.outcome.sourceIds[0], 's1');
+    assert.equal(partial.warningMessage, '书源已导入，订阅保存未确认');
+  } finally {
+    host.detach('commit-import');
+    fixture.nextCatalog = previous;
+  }
+});
+
+test('H3: previewSubscriptions aggregates failures and beginLogin handles webview vs form vs none', async () => {
+  currentSnapshot = { blocked: false, method: '', message: '' };
+  const openedWebviews: Array<{ sourceId: string; url: string; name: string }> = [];
+  let loginInspection: Record<string, unknown> = { sourceId: 'src-1', mode: 'webview', fields: [], loginUrl: 'https://web.example/login' };
+  const owner = {
+    ...createOwner(),
+    jsonDocuments: {
+      loadOnlineJsonDocument: async (url: string) => {
+        if (url.includes('fail')) throw new Error('network timeout');
+        return { text: '[]' };
+      },
+    },
+    inspectLogin: async () => loginInspection,
+    sourceHost: {
+      ...createOwner().sourceHost,
+      openSourceLogin: async (sourceId: string, url: string, name: string) => {
+        openedWebviews.push({ sourceId, url, name });
+      },
+    },
+  };
+  const host = new SourceOrchestrator(owner as never);
+  host.attach('h3-misc', () => true, () => {});
+  try {
+    await flushAsyncReads();
+    const batch = await host.previewSubscriptions('h3-misc', [
+      { id: 1, name: 'SubOk', url: 'https://ok.example/r.json', type: 2, autoUpdate: true, customOrder: 0, update: 0 },
+      { id: 2, name: 'SubFail', url: 'https://fail.example/r.json', type: 2, autoUpdate: true, customOrder: 0, update: 0 },
+    ]);
+    assert.ok(batch);
+    assert.equal(batch.reviews.length, 1);
+    assert.equal(batch.reviews[0]?.subscription.id, 1);
+    assert.equal(batch.errorMessage, 'SubFail：network timeout');
+
+    const src = { sourceId: 'src-1', name: 'Source 1', baseUrl: 'https://s.example', enabled: true, enabledExplore: true, category: 'novel' as const };
+    assert.equal(await host.beginLogin('h3-misc', src), undefined);
+    assert.deepEqual(openedWebviews, [{ sourceId: 'src-1', url: 'https://web.example/login', name: 'Source 1' }]);
+
+    loginInspection = { sourceId: 'src-1', mode: 'none', fields: [] };
+    assert.equal(await host.beginLogin('h3-misc', src), undefined);
+    assert.equal(openedWebviews.length, 1);
+
+    loginInspection = { sourceId: 'src-1', mode: 'form', fields: [{ name: 'user', type: 'text' }] };
+    const form = await host.beginLogin('h3-misc', src);
+    assert.equal(form?.mode, 'form');
+    assert.equal(form?.sourceId, 'src-1');
+  } finally {
+    host.detach('h3-misc');
   }
 });

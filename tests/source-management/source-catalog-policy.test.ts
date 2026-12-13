@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { BookSource, SourceCheckOutcome, SourceGroupCatalogData, SourceImportCandidate } from '../../entry/src/main/ets/common/SourceContracts.ts';
 import {
-  projectSourceCatalog, requireNewSource, sourceCatalogChanged, sourceCatalogKey, sourceCheckTone, sourceDisplayDomain,
-  sourceFooterEnabled, sourceCatalogLayout, sourceDeleteCurrent, sourceDeleteVersionCurrent, sourceGroupAvailable,
-  type SourceDeleteRequest, sourceGroupChanged, sourceGroupCounts, sourceGroupKey, sourceGroupNameError,
-  sourceGroupRows, sourceStatusCounts,
-  sourceVisibleSelection, type SourceCatalogFilter, type SourceCatalogRowData, type SourceFooterAction, type SourceFooterState,
+  projectSourceCatalog, projectSourceRecoveryNotice, requireNewSource, sourceCatalogChanged, sourceCatalogKey,
+  sourceCheckTone, sourceDisplayDomain, sourceFooterEnabled, sourceCatalogLayout, sourceDeleteCurrent,
+  sourceDeleteVersionCurrent, type SourceDeleteRequest, sourceGroupAvailable, sourceGroupChanged, sourceGroupCounts,
+  sourceGroupKey, sourceGroupNameError, sourceGroupRows, sourceMoreMenuActionEnabled, sourceReviewSelectionPolicy,
+  sourceRowActionEligibility, sourceStatusCounts, sourceVisibleSelection, type SourceCatalogFilter,
+  type SourceCatalogRowData, type SourceFooterAction, type SourceFooterState, type SourceMoreMenuAction,
 } from '../../entry/src/main/ets/features/source/application/SourceCatalogPolicy.ts';
 import {
   sourceCheckChanged, sourceCheckRows, type SourceCheckRow,
@@ -30,7 +31,7 @@ function project(filter: Partial<SourceCatalogFilter>, selection: string[], rows
     selection, true, false, false, 'day');
 }
 const commands: SourceFooterAction[] = [
-  'batch', 'import', 'create', 'more', 'all', 'cancel', 'enable', 'disable', 'group', 'check', 'delete', 'add', 'remove',
+  'batch', 'import', 'create', 'more', 'addMembers', 'all', 'cancel', 'enable', 'disable', 'group', 'check', 'delete', 'add', 'remove',
 ];
 function enabled(patch: Partial<SourceFooterState>): SourceFooterAction[] {
   const state: SourceFooterState = {
@@ -86,7 +87,11 @@ test('group-only and add-member modes never leak catalog delete, unrelated write
   assert.deepEqual(enabled({ detail: true, adding: true }), ['all', 'cancel', 'add']);
   assert.deepEqual(enabled({ detail: true, adding: true, blocked: true }), ['all', 'cancel']);
   assert.deepEqual(enabled({ detail: true, adding: true, selected: 0 }), ['all', 'cancel']);
-  assert.deepEqual(enabled({ detail: true, batch: false }), ['batch', 'import', 'create']);
+  assert.deepEqual(enabled({ detail: true, batch: false }), ['batch', 'import', 'create', 'addMembers']);
+  assert.deepEqual(enabled({ detail: true, batch: false, ungrouped: true }), ['batch', 'import', 'create']);
+  assert.deepEqual(enabled({ detail: true, batch: false, catalogReady: false }), ['batch']);
+  assert.deepEqual(enabled({ detail: true, batch: false, blocked: true }), ['batch']);
+  assert.deepEqual(enabled({ detail: true, batch: false, busy: true }), []);
 });
 
 test('filter and select-all discard stale selections and never include other groups', () => {
@@ -255,4 +260,121 @@ test('status counts, domain formatting, check tones and group counts support red
   assert.equal(sourceGroupNameError('Group', catalog.groups), '已存在同名分组');
   assert.equal(sourceGroupNameError('Group', catalog.groups, 'g'), '');
   assert.equal(sourceGroupNameError('NewGroup', catalog.groups), '');
+});
+
+test('H3: projectSourceRecoveryNotice unifies pageMessage, recoveryView, and recoveryOverlay fields', () => {
+  const unblocked = projectSourceRecoveryNotice({
+    statusMessage: '已保存 2 个书源',
+    recoveryWarning: false,
+    original: {
+      blocked: false, busy: false, generation: 4, operationId: 'op-0', message: 'stale', canRetryOriginal: true,
+    },
+  });
+  assert.equal(unblocked.blocked, false);
+  assert.equal(unblocked.pageMessage, '已保存 2 个书源');
+
+  const blockedWithWarning = projectSourceRecoveryNotice({
+    statusMessage: '核对失败',
+    recoveryWarning: true,
+    original: {
+      blocked: true, busy: false, generation: 9, operationId: 'op-9', message: '', canRetryOriginal: true,
+    },
+  });
+  assert.equal(blockedWithWarning.blocked, true);
+  assert.equal(blockedWithWarning.pageMessage, '');
+  assert.equal(blockedWithWarning.message, '核对失败');
+  assert.equal(blockedWithWarning.canRetry, true);
+  assert.equal(blockedWithWarning.canRetryOriginal, true);
+  assert.equal(blockedWithWarning.secondaryActionLabel, '继续原操作');
+  assert.equal(blockedWithWarning.generation, 9);
+  assert.equal(blockedWithWarning.operationId, 'op-9');
+  assert.equal(blockedWithWarning.originalBusy, false);
+
+  const blockedFallback = projectSourceRecoveryNotice({
+    statusMessage: '普通提示',
+    recoveryWarning: false,
+    original: {
+      blocked: true, busy: true, generation: 11, operationId: '', message: '', canRetryOriginal: false,
+    },
+  });
+  assert.equal(blockedFallback.pageMessage, '普通提示');
+  assert.equal(blockedFallback.message, '上次操作结果尚未确认');
+  assert.equal(blockedFallback.canRetry, false);
+  assert.equal(blockedFallback.canRetryOriginal, false);
+  assert.equal(blockedFallback.secondaryActionLabel, '');
+  assert.equal(blockedFallback.originalBusy, true);
+});
+
+test('H3: sourceRowActionEligibility and sourceMoreMenuActionEnabled enforce consistent write/catalog gates', () => {
+  const baseRowState = { busy: false, blocked: false, catalogReady: true, detail: false, group: '' };
+  assert.deepEqual(sourceRowActionEligibility(baseRowState, {}, 'login'), {
+    visible: false, enabled: false, label: '登录认证',
+  });
+  assert.deepEqual(sourceRowActionEligibility(baseRowState, { loginUrl: 'https://a.example/login' }, 'login'), {
+    visible: true, enabled: true, label: '登录认证',
+  });
+  assert.deepEqual(sourceRowActionEligibility({ ...baseRowState, blocked: true }, { loginUrl: 'https://a.example/login' }, 'check'), {
+    visible: true, enabled: true, label: '检测书源',
+  });
+  assert.deepEqual(sourceRowActionEligibility({ ...baseRowState, blocked: true }, {}, 'edit'), {
+    visible: true, enabled: false, label: '编辑规则',
+  });
+  assert.deepEqual(sourceRowActionEligibility({ ...baseRowState, blocked: true }, {}, 'delete'), {
+    visible: true, enabled: false, label: '删除书源',
+  });
+  assert.deepEqual(sourceRowActionEligibility({ ...baseRowState, catalogReady: false }, {}, 'moveGroup'), {
+    visible: false, enabled: false, label: '移至分组',
+  });
+  assert.deepEqual(sourceRowActionEligibility({ ...baseRowState, detail: true, group: 'ungrouped' }, {}, 'moveGroup'), {
+    visible: true, enabled: true, label: '归组',
+  });
+  assert.deepEqual(sourceRowActionEligibility({ ...baseRowState, detail: true, group: 'ungrouped' }, {}, 'removeGroup'), {
+    visible: false, enabled: false, label: '移出当前分组',
+  });
+  assert.deepEqual(sourceRowActionEligibility({ ...baseRowState, detail: true, group: 'g' }, {}, 'moveGroup'), {
+    visible: true, enabled: true, label: '移到其他分组',
+  });
+  assert.deepEqual(sourceRowActionEligibility({ ...baseRowState, detail: true, group: 'g' }, {}, 'removeGroup'), {
+    visible: true, enabled: true, label: '移出当前分组',
+  });
+  assert.deepEqual(sourceRowActionEligibility({ ...baseRowState, busy: true }, {}, 'check'), {
+    visible: true, enabled: false, label: '检测书源',
+  });
+  assert.deepEqual(sourceRowActionEligibility(baseRowState, {}, 'unknown-action'), {
+    visible: false, enabled: false, label: '',
+  });
+
+  const menuActions: SourceMoreMenuAction[] = ['subscriptions', 'groups', 'batch-check', 'create', 'export'];
+  const footerBase: SourceFooterState = {
+    batch: false, detail: false, adding: false, ungrouped: false, busy: false, blocked: false,
+    catalogReady: true, visible: 1, selected: 0, canEnable: false, canDisable: false,
+  };
+  assert.deepEqual(menuActions.filter(a => sourceMoreMenuActionEnabled(footerBase, true, a)),
+    ['subscriptions', 'groups', 'batch-check', 'create', 'export']);
+  assert.deepEqual(menuActions.filter(a => sourceMoreMenuActionEnabled(footerBase, false, a)),
+    ['subscriptions', 'groups', 'create']);
+  assert.deepEqual(menuActions.filter(a => sourceMoreMenuActionEnabled({ ...footerBase, blocked: true }, true, a)),
+    ['subscriptions', 'groups', 'batch-check', 'export']);
+  assert.deepEqual(menuActions.filter(a => sourceMoreMenuActionEnabled({ ...footerBase, catalogReady: false }, true, a)),
+    ['subscriptions', 'groups', 'batch-check', 'export']);
+  assert.deepEqual(menuActions.filter(a => sourceMoreMenuActionEnabled({ ...footerBase, detail: true }, true, a)), []);
+  assert.deepEqual(menuActions.filter(a => sourceMoreMenuActionEnabled({ ...footerBase, busy: true }, true, a)), []);
+});
+
+test('H3: sourceReviewSelectionPolicy distinguishes selectable vs default-selected rows', () => {
+  assert.deepEqual(sourceReviewSelectionPolicy(undefined), { selectableIds: [], defaultSelectedIds: [] });
+  const policy = sourceReviewSelectionPolicy({
+    changes: [
+      { sourceId: 's-add', name: 'Add', kind: 'added' },
+      { sourceId: 's-upd', name: 'Upd', kind: 'update' },
+      { sourceId: 's-conf-resolved', name: 'Conf1', kind: 'conflict' },
+      { sourceId: 's-conf-unresolved', name: 'Conf2', kind: 'conflict' },
+      { sourceId: 's-rem', name: 'Rem', kind: 'removedRemote' },
+      { sourceId: 's-local', name: 'Loc', kind: 'localOnly' },
+      { sourceId: 's-same', name: 'Same', kind: 'unchanged' },
+    ],
+    conflicts: [{ sourceId: 's-conf-resolved' }],
+  });
+  assert.deepEqual(policy.selectableIds, ['s-add', 's-upd', 's-conf-resolved']);
+  assert.deepEqual(policy.defaultSelectedIds, ['s-add', 's-upd']);
 });
