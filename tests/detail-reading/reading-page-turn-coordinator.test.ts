@@ -6,7 +6,18 @@ import {
   ReadingPageTurnCoordinator, type ReaderPageTurnNativeEvidence, type ReaderPreparedNeighbourIdentity,
   type ReaderPreparedNeighbourOwner, type ReaderRapidPageTurnHost,
 } from '../../entry/src/main/ets/features/reading/application/ReadingPageTurnCoordinator.ts';
-import { createReaderPageGestureState, type ReaderPageTurnDirection } from '../../entry/src/main/ets/features/reading/ui/ReaderPageGestureState.ts';
+import {
+  createReaderPageGestureState,
+  finishReaderPagePan,
+  readerPageGestureAdmission,
+  startReaderPagePan,
+  updateReaderPagePanInPlace,
+  type ReaderPageTurnDirection,
+} from '../../entry/src/main/ets/features/reading/ui/ReaderPageGestureState.ts';
+import {
+  readerBookmarkCommittedHint,
+  readerBookmarkGestureMatchesRelease,
+} from '../../entry/src/main/ets/features/reading/presentation/ReaderBookmarkProjection.ts';
 
 function fixture() {
   const destination: ReaderPreparedNeighbourIdentity = {
@@ -364,4 +375,98 @@ test('native animateOffset skips postFrame polling, exposes live slidePosition, 
   assert.deepEqual(finished, [8]);
   assert.equal(coordinator.hasSlide(), false);
   assert.deepEqual(offsets, []);
+});
+
+test('shared gestureState mutated in-place to dragging is still admitted by coordinator', () => {
+  const { coordinator } = fixture();
+  const baseGate = {
+    ready: true,
+    loadingChapter: false,
+    hasCurrentPage: true,
+    selectionPublished: true,
+    writeActive: false,
+    preparing: false,
+    inputEnabled: true,
+    windowPolicyPending: false,
+    settlementActive: false,
+  };
+  const shared = startReaderPagePan(400, 300, 500, 100, 800);
+  coordinator.gesture = shared;
+  assert.equal(coordinator.canAdmitPageTurn(baseGate), true);
+
+  updateReaderPagePanInPlace(shared, -18, 0, -600, 282, 500, 0, 140);
+  assert.equal(shared.owner, 'horizontalPage');
+  assert.equal(shared.phase, 'dragging');
+  assert.strictEqual(coordinator.gesture, shared);
+
+  const admission = readerPageGestureAdmission(
+    shared,
+    () => coordinator.canAdmitPageTurn(baseGate),
+    () => coordinator.canAdmitPageTurn({ ...baseGate, preparing: false }),
+  );
+  assert.equal(admission, 'admitted');
+  assert.equal(coordinator.canAdmitPageTurn({ ...baseGate, preparing: true }), false);
+  assert.equal(coordinator.canAdmitPageTurn({ ...baseGate, settlementActive: true }), false);
+  assert.equal(coordinator.canAdmitPageTurn({ ...baseGate, windowPolicyPending: true }), false);
+});
+
+test('settlement tapOnlyInput protects active turns and deferred pointer promotion releases pendingPointer', () => {
+  const run = fixture();
+  const { coordinator, settlement, destination } = run;
+  const { host, starts } = pagedHost(run);
+  coordinator.setNeighbour('next', destination);
+
+  assert.equal(coordinator.isTapOnlyInput(true, false, false), false);
+  assert.equal(coordinator.isTapOnlyInput(false, false, false), true);
+  assert.equal(coordinator.isTapOnlyInput(true, false, true), true);
+  assert.equal(coordinator.isTapOnlyInput(true, true, false), true);
+  settlement.stage(destination);
+  assert.equal(coordinator.isTapOnlyInput(true, false, false), true);
+  settlement.discardDestination();
+
+  assert.equal(coordinator.reserveDeferredPointer(), true);
+  assert.equal(coordinator.request('next', host).kind, 'busy');
+  // Promoting a deferred pointer to a live regrab must release pendingPointer so drain proceeds on release.
+  coordinator.releaseDeferredPointer();
+  assert.equal(coordinator.drain(host).kind, 'started');
+  assert.deepEqual(starts, [destination]);
+  coordinator.completeRapid('next');
+});
+
+test('completeGestureSettlement clears lingering settling phase back to idle', () => {
+  const { coordinator } = fixture();
+  const gesture = startReaderPagePan(400, 200, 300, 100, 800);
+  updateReaderPagePanInPlace(gesture, -80, 0, -800, 120, 300, 0, 160);
+  const decision = finishReaderPagePan(gesture, -80, 0, -800, 120, 300, 0, 160);
+  coordinator.gesture = decision.state;
+  assert.equal(coordinator.phase(false, coordinator.gesture.phase), 'settling');
+
+  coordinator.completeGestureSettlement();
+  assert.equal(coordinator.gesture.phase, 'idle');
+  assert.equal(coordinator.phase(false, coordinator.gesture.phase), 'idle');
+});
+
+test('bookmark release validation guards stale content/status and committed hints match initial status', () => {
+  const ticket = {
+    anchor: 'local:book:1:0:100',
+    chapterIndex: 1,
+    contentVersion: 'v1',
+    initialStatus: 'empty' as const,
+  };
+  const matching = {
+    mounted: true,
+    anchor: 'local:book:1:0:100',
+    chapterIndex: 1,
+    contentVersion: 'v1',
+    currentStatus: 'empty' as const,
+  };
+  assert.equal(readerBookmarkGestureMatchesRelease(ticket, matching), true);
+  assert.equal(readerBookmarkGestureMatchesRelease(ticket, { ...matching, mounted: false }), false);
+  assert.equal(readerBookmarkGestureMatchesRelease(ticket, { ...matching, anchor: 'local:book:1:100:200' }), false);
+  assert.equal(readerBookmarkGestureMatchesRelease(ticket, { ...matching, chapterIndex: 2 }), false);
+  assert.equal(readerBookmarkGestureMatchesRelease(ticket, { ...matching, contentVersion: 'v2' }), false);
+  assert.equal(readerBookmarkGestureMatchesRelease(ticket, { ...matching, currentStatus: 'bookmarked' }), false);
+
+  assert.deepEqual(readerBookmarkCommittedHint('empty'), { text: '已夹入书签', tone: 'primary' });
+  assert.deepEqual(readerBookmarkCommittedHint('bookmarked'), { text: '已移出书签', tone: 'accent' });
 });

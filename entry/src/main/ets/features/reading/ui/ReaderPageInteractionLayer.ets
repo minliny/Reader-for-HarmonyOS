@@ -19,6 +19,7 @@ import {
   type ReaderPageTurnOutcome,
   ReaderPageInputClock,
   ReaderPagePalmCandidate,
+  ReaderPageVelocityTracker,
   readerPageCanOfferPalmHandoff,
   readerPageGestureAdmission,
   readerPagePointerAtPalmEdge,
@@ -116,6 +117,7 @@ export struct ReaderPageInteractionLayer {
   private longPressTimer: number = -1;
   private pointerLastActivityMs: number = 0;
   private inputClock: ReaderPageInputClock = new ReaderPageInputClock();
+  private velocityTracker: ReaderPageVelocityTracker = new ReaderPageVelocityTracker();
   private pointerGeometryFrozen: boolean = false;
   private pointerTargetWidth: number = 0;
   private pointerTargetHeight: number = 0;
@@ -273,6 +275,7 @@ export struct ReaderPageInteractionLayer {
     this.lastLocalY = localY;
     this.velocityX = 0;
     this.velocityY = 0;
+    this.velocityTracker.reset(localX, localY, eventTimeMs);
     this.tapOnlyPointer = this.tapOnlyNow();
     this.pointerRejected = false;
     if (this.tapOnlyPointer) {
@@ -356,6 +359,7 @@ export struct ReaderPageInteractionLayer {
     this.lastLocalY = candidate.state.startLocalY;
     this.velocityX = 0;
     this.velocityY = 0;
+    this.velocityTracker.reset(candidate.state.startLocalX, candidate.state.startLocalY, this.pointerDownTimeMs);
     this.manualInteractionReported = false;
     return true;
   }
@@ -397,7 +401,7 @@ export struct ReaderPageInteractionLayer {
     this.lastInputX = pointer.x;
     this.lastInputY = pointer.y;
     const eventTimeMs = this.eventTimeMs(event);
-    this.updateVelocity(localX, localY, eventTimeMs);
+    this.updateVelocity(localX, localY, eventTimeMs, finalSample);
     const priorOwner = this.gestureState.owner;
     this.gestureState = updateReaderPagePanInPlace(
       this.gestureState,
@@ -441,6 +445,9 @@ export struct ReaderPageInteractionLayer {
           regrab.inputOffsetX = inputPose;
           regrab.inputOffsetY = 0;
           this.gestureState = regrab;
+          this.velocityX = 0;
+          this.velocityY = 0;
+          this.velocityTracker.reset(localX, localY, eventTimeMs);
           this.reportManualInteraction();
           this.clearLongPressTimer();
           this.onGestureStateChange(this.gestureState);
@@ -485,7 +492,6 @@ export struct ReaderPageInteractionLayer {
     const x = this.pageLocalX(event, pointer);
     const y = this.pageLocalY(event, pointer);
     const time = this.eventTimeMs(event);
-    this.updateVelocity(x, y, time);
 
     if (!this.pointerRejected && this.gestureState.phase === 'tracking') {
       const intent = this.rawTapIntent(pointer, x, this.pointerStageWidth, time);
@@ -740,14 +746,15 @@ export struct ReaderPageInteractionLayer {
     return undefined;
   }
 
-  private updateVelocity(localX: number, localY: number, eventTimeMs: number): void {
-    const elapsedMs = eventTimeMs - this.lastSampleTimeMs;
+  private updateVelocity(localX: number, localY: number, eventTimeMs: number, finalSample: boolean = false): void {
     if (this.inputClock.resetVelocity) {
+      this.velocityTracker.reset(localX, localY, eventTimeMs);
       this.velocityX = 0;
       this.velocityY = 0;
-    } else if (elapsedMs > 0) {
-      this.velocityX = (localX - this.lastLocalX) * 1000 / elapsedMs;
-      this.velocityY = (localY - this.lastLocalY) * 1000 / elapsedMs;
+    } else {
+      this.velocityTracker.addSample(localX, localY, eventTimeMs, finalSample);
+      this.velocityX = this.velocityTracker.velocityX();
+      this.velocityY = this.velocityTracker.velocityY();
     }
     if (eventTimeMs >= this.lastSampleTimeMs) {
       this.lastSampleTimeMs = eventTimeMs;
@@ -822,6 +829,7 @@ export struct ReaderPageInteractionLayer {
     this.lastLocalY = 0;
     this.velocityX = 0;
     this.velocityY = 0;
+    this.velocityTracker.reset(0, 0, 0);
     this.tapOnlyPointer = false;
     this.pointerRejected = false;
     this.deferredSegmentReserved = false;
@@ -945,6 +953,7 @@ export struct ReaderPageInteractionLayer {
     // MOVE and the eventual UP still consumes the same segment exactly once.
     this.pointerRejected = false;
     this.velocityX = 0; this.velocityY = 0;
+    this.velocityTracker.reset(this.lastLocalX, this.lastLocalY, this.lastSampleTimeMs);
     this.gestureState = updateReaderPagePanInPlace(
       this.gestureState,
       this.lastLocalX - this.gestureState.startLocalX,

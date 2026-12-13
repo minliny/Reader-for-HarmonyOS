@@ -490,3 +490,54 @@ export function readerDirectoryBookmarkMarkerState(
   }
   return { kind: 'bookmarked', bookmarkTimes };
 }
+
+export interface ReaderBookmarkGestureTicketSnapshot {
+  readonly anchor: string;
+  readonly chapterIndex: number;
+  readonly contentVersion: string;
+  readonly initialStatus: 'empty' | 'bookmarked';
+}
+
+export interface ReaderBookmarkReleaseEvidence {
+  readonly mounted: boolean;
+  readonly anchor: string;
+  readonly chapterIndex: number | undefined;
+  readonly contentVersion: string | undefined;
+  readonly currentStatus: ReaderBookmarkStatus;
+}
+
+export interface ReaderBookmarkCommittedHint {
+  readonly text: string;
+  readonly tone: 'primary' | 'accent';
+}
+
+export function readerBookmarkGestureMatchesRelease(
+  ticket: ReaderBookmarkGestureTicketSnapshot,
+  evidence: ReaderBookmarkReleaseEvidence,
+): boolean {
+  return evidence.mounted &&
+    evidence.anchor.length > 0 &&
+    evidence.anchor === ticket.anchor &&
+    evidence.chapterIndex === ticket.chapterIndex &&
+    evidence.contentVersion === ticket.contentVersion &&
+    evidence.currentStatus === ticket.initialStatus;
+}
+
+export function readerBookmarkCommittedHint(initialStatus: 'empty' | 'bookmarked'): ReaderBookmarkCommittedHint {
+  return initialStatus === 'bookmarked'
+    ? { text: '已移出书签', tone: 'accent' }
+    : { text: '已夹入书签', tone: 'primary' };
+}
+
+export function readerBookmarkInterpolateFrame(
+  start: ReaderBookmarkRibbonFrame,
+  target: ReaderBookmarkRibbonFrame,
+  remaining: number,
+): ReaderBookmarkRibbonFrame {
+  return new ReaderBookmarkRibbonFrame(
+    target.y + (start.y - target.y) * remaining,
+    target.fillHeight + (start.fillHeight - target.fillHeight) * remaining,
+    target.opacity + (start.opacity - target.opacity) * remaining,
+    target.stretchY + (start.stretchY - target.stretchY) * remaining,
+  );
+}
