@@ -571,6 +571,15 @@ export struct ReaderShell {
     this.onReadingReady(chapterIndex, this.sourceId, this.bookId, this.readingReadyGeneration);
   }
 
+  private isMangaChapterNavigable(chapterIndex: number): boolean {
+    if (this.tocEntries.length > 0) {
+      return this.tocEntries.some(entry => entry.index === chapterIndex && entry.navigable !== false);
+    }
+    const entries = this.remoteSession?.entries;
+    if (entries === undefined || entries.length === 0) return false;
+    return entries.some(entry => entry.index === chapterIndex && entry.navigable !== false && entry.url.trim().length > 0);
+  }
+
   private selectAdjacentMangaChapter(direction: number): void {
     if (direction !== -1 && direction !== 1) return;
     const targetIndex = this.requestedChapterIndex ?? this.directoryCurrentChapterIndex;
@@ -597,7 +606,7 @@ export struct ReaderShell {
 
   private onMangaAdjacentChapterReady(identity: string, chapterIndex: number, chapterTitle: string): void {
     if (this.contentKind !== 'manga' || identity !== this.mangaIdentityKey() ||
-      !Number.isSafeInteger(chapterIndex) || !this.tocEntries.some(entry => entry.index === chapterIndex && entry.navigable !== false)) return;
+      !Number.isSafeInteger(chapterIndex) || !this.isMangaChapterNavigable(chapterIndex)) return;
     // An internal transfer retains its Surface. Explicit directory/source
     // requests still increment mangaChapterRequestGeneration and remount it.
     this.onAdjacentChapterCommitted(chapterIndex, chapterTitle);

@@ -1148,13 +1148,24 @@ export struct MangaReadingSurface {
     return resolveMangaPageIndicator(ordinal, this.count(revision));
   }
 
-  private nextChapterEntry(): LocalReadingTocEntry | undefined {
+  private nextChapterTitle(): string | undefined {
     const curIndex = this.currentChapterIndex();
-    const pos = this.directoryProjection.findIndex((item: LocalReadingTocEntry): boolean => item.index === curIndex);
+    if (this.directoryProjection.length > 0) {
+      const pos = this.directoryProjection.findIndex((item: LocalReadingTocEntry): boolean => item.index === curIndex);
+      if (pos < 0) return undefined;
+      for (let i = pos + 1; i < this.directoryProjection.length; i += 1) {
+        const candidate = this.directoryProjection[i];
+        if (candidate.navigable !== false) return candidate.displayTitle ?? candidate.title;
+      }
+      return undefined;
+    }
+    const entries = this.remoteSession?.entries;
+    if (entries === undefined || entries.length === 0) return undefined;
+    const pos = entries.findIndex(item => item.index === curIndex);
     if (pos < 0) return undefined;
-    for (let i = pos + 1; i < this.directoryProjection.length; i += 1) {
-      const candidate = this.directoryProjection[i];
-      if (candidate.navigable !== false) return candidate;
+    for (let i = pos + 1; i < entries.length; i += 1) {
+      const candidate = entries[i];
+      if (candidate.navigable !== false && candidate.url.trim().length > 0) return candidate.title;
     }
     return undefined;
   }
@@ -1199,7 +1210,7 @@ export struct MangaReadingSurface {
       ? readerSurfaceLayerSpec('controlPanel', this.scheme, 'frosted').outline
       : readerAppColor(solidFallbackRole, this.scheme);
   }
-  private floatingPanelShadow(placement: 'top' | 'bottom' = 'bottom'): ShadowOptions {
+  private floatingPanelShadow(): ShadowOptions {
     return this.controlPanelMaterial().frosted
       ? readerFrostedSurfaceElevation('floating', this.scheme)
       : readerSurfaceElevation('floating', this.scheme);
@@ -1637,9 +1648,9 @@ export struct MangaReadingSurface {
           iconColor: readerAppColor('TOK_READ_PRIMARY', this.scheme),
           iconRotation: this.boundaryPullRatio >= 1 ? 180 : 0,
         });
-        Text(this.nextChapterEntry() !== undefined ?
-          (this.boundaryPullRatio >= 1 ? `释放进入下一话：${this.nextChapterEntry()?.displayTitle ?? this.nextChapterEntry()?.title ?? ''}` :
-            `上拉进入下一话：${this.nextChapterEntry()?.displayTitle ?? this.nextChapterEntry()?.title ?? ''}`) :
+        Text(this.nextChapterTitle() !== undefined ?
+          (this.boundaryPullRatio >= 1 ? `释放进入下一话：${this.nextChapterTitle() ?? ''}` :
+            `上拉进入下一话：${this.nextChapterTitle() ?? ''}`) :
           '已读至最新一话 · 返回继续')
           .constraintSize({ maxWidth: Math.max(120, this.boundaryBarMaxWidth() - 54) })
           .layoutWeight(1)

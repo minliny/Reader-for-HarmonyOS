@@ -909,7 +909,10 @@ test('Round 2 Guardrail A: control bar and shared surfaces never clear prior bor
           radiusLine = lineOf(call.getStart());
         } else if (name === 'attributeModifier') {
           const arg = call.arguments[0];
-          if (arg && ts.isNewExpression(arg) && arg.expression.getText() === 'ReaderPressFeedback' && !isZeroPressFeedback(arg)) {
+          const pressNodes = arg
+            ? findNodes(arg, n => ts.isNewExpression(n) && n.expression.getText() === 'ReaderPressFeedback' && !isZeroPressFeedback(n))
+            : [];
+          if (pressNodes.length > 0) {
             radiusLine = lineOf(call.getStart());
           }
         } else if (name === 'border' && radiusLine > 0 && !hasExplicitBorderRadiusProp(call.arguments[0])) {
@@ -928,15 +931,15 @@ test('Round 2 Guardrail A: control bar and shared surfaces never clear prior bor
       }
       return ts.isIdentifier(cur) && cur.text === 'instance' ? items.reverse() : undefined;
     };
-    const scanStatements = statements => {
-      let radiusSet = false;
+    const scanStatements = (statements, initialRadiusSet = false) => {
+      let radiusSet = initialRadiusSet;
       for (const stmt of statements) {
         if (ts.isIfStatement(stmt)) {
           const thenStmts = ts.isBlock(stmt.thenStatement) ? stmt.thenStatement.statements : [stmt.thenStatement];
           const elseStmts = stmt.elseStatement === undefined ? [] :
             (ts.isBlock(stmt.elseStatement) ? stmt.elseStatement.statements : [stmt.elseStatement]);
-          const thenRadius = scanStatements(thenStmts);
-          const elseRadius = scanStatements(elseStmts);
+          const thenRadius = scanStatements(thenStmts, radiusSet);
+          const elseRadius = scanStatements(elseStmts, radiusSet);
           const thenReturns = thenStmts.some(s => ts.isReturnStatement(s));
           const elseReturns = elseStmts.some(s => ts.isReturnStatement(s));
           if (!thenReturns && thenRadius) radiusSet = true;

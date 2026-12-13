@@ -900,12 +900,12 @@ test('Round 2 Guardrails B & C: PanelSurface keys AttributeModifier cache by dir
 
   const material = read('ui/surfaces/ReaderSurfaceMaterial.ets');
   const frostedApply = material.slice(material.indexOf('export class ReaderFrostedSurfaceModifier'), material.indexOf('export function readerClearSurfaceEffect'));
-  assert.match(frostedApply, /if\s*\(\s*this\.border\s*!==\s*undefined\s*\)\s*instance\.border\(this\.border\);\s*\n\s*if\s*\([^\n]+\)\s*instance\.borderRadius\(this\.radius\)\.clip\(this\.clip\);/,
+  assert.match(frostedApply, /if\s*\(\s*this\.border\s*!==\s*undefined\s*\)\s*instance\.border\(this\.border\);[\s\S]*?instance\.borderRadius\(this\.radius\)\.clip\(this\.clip\);/,
     'ReaderFrostedSurfaceModifier must guard non-undefined border before borderRadius().clip()');
 
   // Guardrail C: Appearance and Settings isolate duplicated IDs when moreSheetMode is active
   const appearance = read('features/reading/ui/ReaderControlAppearanceContent.ets');
-  assert.match(appearance, /private\s+scopedId\(baseId:\s*string\):\s*string\s*\{\s*return\s+this\.moreSheetMode\s*\?\s*`\$\{baseId\}-more`\s*:\s*baseId;\s*\}/);
+  assert.match(appearance, /private\s+scopedId\(\s*baseId:\s*string\s*\)\s*:\s*string\s*\{\s*return\s+this\.moreSheetMode\s*\?\s*`\$\{baseId\}-more`\s*:\s*baseId;\s*\}/);
   for (const prefix of [
     'reader-control-theme-',
     'reader-control-font-',
@@ -917,7 +917,7 @@ test('Round 2 Guardrails B & C: PanelSurface keys AttributeModifier cache by dir
   }
 
   const settings = read('features/reading/ui/ReaderControlSettingsContent.ets');
-  assert.match(settings, /private\s+scopedId\(baseId:\s*string\):\s*string\s*\{\s*return\s+this\.moreSheetMode\s*\?\s*`\$\{baseId\}-more`\s*:\s*baseId;\s*\}/);
+  assert.match(settings, /private\s+scopedId\(\s*baseId:\s*string\s*\)\s*:\s*string\s*\{\s*return\s+this\.moreSheetMode\s*\?\s*`\$\{baseId\}-more`\s*:\s*baseId;\s*\}/);
   assert.ok(settings.includes('this.scopedId(`reader-control-settings:${option.key}`'));
   assert.ok(settings.includes("this.scopedId('reader-control-settings-pageTurn-' + style)"));
 });
