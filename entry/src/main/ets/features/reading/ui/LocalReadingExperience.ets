@@ -736,10 +736,10 @@ export struct ReadingExperience {
       const nextRevision = this.sessionState.autoPageRevision + 1;
       const state = this.autoPage.snapshot(nextRevision);
       if (state.status !== 'running') this.pageTurn.cancelAutomaticPageStart('autoTimer');
-      if (state.status === 'stopped') this.auxiliarySession.clearStaticCapsuleOrigin('autoPage');
       this.sessionState.autoPageStatus = state.status;
       this.sessionState.autoPageRemainingSeconds = state.remainingSeconds ?? 0;
       this.sessionState.autoPageRevision = nextRevision;
+      if (state.status === 'stopped') this.auxiliarySession.onSessionStopped('autoPage');
       this.chapterSession.retireStalePlaybackChapter();
       if (this.pagination.retireStalePlaybackMeasurement() && state.status === 'paused') {
         this.autoPage.retryTurn(state.generation);
@@ -1109,8 +1109,9 @@ export struct ReadingExperience {
     onRetryFailedSourceSwitch: (scope: number): void => this.onRetryFailedSourceSwitch(scope),
     smartGesturesEnabled: (): boolean => this.smartGestureSettings.enabled,
     onToggleSessionCapsule: (): void => {
-      if (this.auxiliarySession.sessionCapsuleType() === 'tts') this.playbackAndControl.toggleTts();
-      else this.playbackAndControl.toggleAutoPage();
+      const capsuleType = this.auxiliarySession.sessionCapsuleType();
+      if (capsuleType === 'tts') this.playbackAndControl.toggleTts();
+      else if (capsuleType === 'autoPage') this.playbackAndControl.toggleAutoPage();
     },
     onViewportResize: (width: number, height: number): void => {
       this.viewportAndPrefs.updateViewportSize(width, height);

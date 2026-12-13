@@ -10,6 +10,9 @@ import type { ReaderTtsConfig } from '../../entry/src/main/ets/features/reading/
 import {
   readerTtsCoreRateForMultiplier, readerTtsMultiplierForConfig, readerTtsRatePercentForMultiplier,
 } from '../../entry/src/main/ets/features/reading/application/ReaderTtsState.ts';
+import {
+  normalizeTtsRatePreview, shouldClearTtsRatePreview,
+} from '../../entry/src/main/ets/features/reading/presentation/ReaderControlState.ts';
 
 const probeConfig: ReaderTtsConfig = { engine: 'system', rate: 4, ratePercent: 75, pitch: 0, followSys: false };
 
@@ -414,4 +417,27 @@ test('reconcilePending settles authoritative selection and HTTP mismatches so wr
   dropPutAck = false;
   await config.save(draft);
   assert.equal(config.snapshot().engines.length, 1);
+});
+
+test('ratePreview resets cleanly on same-rate commit or declined admission without clearing on pending reconciliation', async () => {
+  // Dragging to a different rate retains preview; committing at the existing rate clears preview (-1).
+  let ratePreview = normalizeTtsRatePreview(1.5000001);
+  assert.equal(ratePreview, 1.5);
+  assert.equal(shouldClearTtsRatePreview(ratePreview, 1.0), false);
+
+  const sameRateCommit = normalizeTtsRatePreview(1.0);
+  assert.equal(shouldClearTtsRatePreview(sameRateCommit, 1.0), true);
+
+  // Confirmed write failure declines and clears ratePreview; unconfirmed ACK retains live ratePreview during reconciliation.
+  const { calls, transport, owner } = rateFixture();
+  ratePreview = 1.25;
+  owner.declineRate = (): void => { calls.push('decline'); ratePreview = -1; };
+  owner.persistRate = async (): Promise<void> => { calls.push('persist'); throw new Error('confirmed write failed'); };
+  await admitReaderTtsRate(transport.setRate, 1.25, 1, owner);
+  assert.equal(ratePreview, -1);
+
+  ratePreview = 1.25;
+  owner.presentPendingReconciliation = (): boolean => { calls.push('pendingReconciliation'); return true; };
+  await admitReaderTtsRate(transport.setRate, 1.25, 1, owner);
+  assert.equal(ratePreview, 1.25);
 });

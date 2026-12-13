@@ -549,8 +549,15 @@ export struct ReaderControlTtsContent {
     if (!this.canControl()) return;
     const normalized = normalizeTtsRatePreview(rate);
     if (normalized < 0) return;
+    if (!this.sliderCommit(mode)) {
+      this.ratePreview = normalized;
+      return;
+    }
+    if (shouldClearTtsRatePreview(normalized, this.speech.state.rate)) {
+      this.ratePreview = -1;
+      return;
+    }
     this.ratePreview = normalized;
-    if (!this.sliderCommit(mode)) return;
     const intent = ++this.rateIntent;
     this.dispatch({
       kind: 'ttsRateChange',
@@ -648,7 +655,8 @@ export struct ReaderControlTtsContent {
       previousAccessibleLabel: '上一段',
       stopAccessibleLabel: '停止',
       nextAccessibleLabel: '下一段',
-      toggleAccessibleLabel: this.speech.state.status === 'playing' ? '暂停' : this.active() ? '继续' : '播放',
+      toggleAccessibleLabel: this.speech.state.status === 'playing' ? '暂停' :
+        this.speech.state.status === 'preparing' ? '暂停朗读' : this.active() ? '继续' : '播放',
       onPrevious: (): void => this.transport('previous'),
       onToggle: (): void => this.transport('toggle'),
       onStop: (): void => this.transport('stop'),
@@ -691,7 +699,8 @@ export struct ReaderControlTtsContent {
         max: READER_TTS_RATE_MAX,
         step: READER_TTS_RATE_STEP,
       })
-        .id('reader-control-tts-rate-slider').accessibilityText('朗读语速')
+        .id(this.moreSheetMode ? 'reader-control-tts-more-rate-slider' : 'reader-control-tts-rate-slider')
+        .accessibilityText('朗读语速')
         .enabled(true)
         .hitTestBehavior(this.canControl() ? HitTestMode.Default : HitTestMode.None)
         .trackColor(readerAppColor('TOK_READ_SLIDER_TRACK', this.appScheme))

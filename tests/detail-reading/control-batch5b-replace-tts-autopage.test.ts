@@ -33,6 +33,16 @@ import {
   effectiveReaderAutoPageSpeed,
   readerAutoPageTimerProgressPercent,
 } from '../../entry/src/main/ets/features/reading/ui/ReaderAutoPageState.ts';
+import {
+  ReaderTtsSessionCoordinator,
+  type ReaderTtsCoordinatorGateway,
+} from '../../entry/src/main/ets/features/reading/application/ReaderTtsSessionCoordinator.ts';
+import type {
+  ReaderTtsHost,
+  ReaderTtsHostEvent,
+  ReaderTtsHostSpeakRequest,
+} from '../../entry/src/main/ets/platform/contracts/ReaderTtsHostContract.ts';
+import type { ReaderTtsQueueSnapshot } from '../../entry/src/main/ets/features/reading/application/ReaderTtsGateway.ts';
 
 test('Replace preview shows a loading placeholder instead of a blank or failed state while generating', () => {
   const state = { ...createReaderControlReplaceState(), status: 'ready' as const, revision: 3 };
@@ -333,4 +343,177 @@ test('Replace canonicalReloadRequired after committed import exposes reload reco
   assert.equal(state.canonicalReloadRequired, false);
   assert.equal(state.rules.length, 1);
   assert.equal(state.rules[0].id, 11);
+});
+
+test('ReaderTtsSessionCoordinator deduplicates host.speak() across start -> pause -> resume during preparation while preserving plan and queue', async () => {
+  const chapter = { sourceId: 'local', bookId: 'book-1', chapterIndex: 0 };
+  const pendingConfig = Promise.withResolvers<undefined>();
+  let queueState: 'playing' | 'paused' = 'playing';
+  const snapshot = (): ReaderTtsQueueSnapshot => ({
+    state: queueState,
+    currentSliceIndex: 0,
+    totalSlices: 2,
+    completedSlices: 0,
+    chapter,
+    sliceStatuses: ['pending', 'pending'],
+    failurePolicy: 'stop',
+    consecutiveFailures: 0,
+    failureLimit: 1,
+    drainBehavior: 'stop-on-boundary',
+    restartPolicy: 'reset-on-core-restart',
+  });
+  let sliceCalls = 0;
+  let playCalls = 0;
+  const gateway: ReaderTtsCoordinatorGateway = {
+    getConfig: () => pendingConfig.promise,
+    slice: async () => {
+      sliceCalls += 1;
+      return {
+        chapter,
+        strategy: 'paragraph-then-sentence',
+        sourceCharCount: 10,
+        slices: [
+          { index: 0, text: 'first', charStart: 0, charEnd: 5, paragraphIndex: 0 },
+          { index: 1, text: 'second', charStart: 5, charEnd: 10, paragraphIndex: 1 },
+        ],
+      };
+    },
+    play: async () => {
+      playCalls += 1;
+      queueState = 'playing';
+      return snapshot();
+    },
+    pause: async () => {
+      queueState = 'paused';
+      return snapshot();
+    },
+    resume: async () => {
+      queueState = 'playing';
+      return snapshot();
+    },
+    stop: async () => {
+      queueState = 'playing';
+      return snapshot();
+    },
+    previous: async () => snapshot(),
+    seek: async () => snapshot(),
+    skip: async () => snapshot(),
+    setRate: async () => snapshot(),
+    chapterPlan: async () => ({ current: chapter, drainBehavior: 'stop-on-boundary' }),
+    reportCallback: async () => ({ snapshot: snapshot(), callbackDisposition: 'applied' }),
+  };
+
+  const speaks: ReaderTtsHostSpeakRequest[] = [];
+  let listener: ((event: ReaderTtsHostEvent) => void) | undefined;
+  const host: ReaderTtsHost = {
+    setEventListener(cb) { listener = cb; },
+    clearEventListener() { listener = undefined; },
+    isAvailable: async () => true,
+    selectEngine: async () => true,
+    probe: async () => ({ available: true }),
+    activateAudioSession: async () => {},
+    deactivateAudioSession: async () => {},
+    stop: async () => {},
+    publishPlaybackState() {},
+    speak: async (request) => {
+      speaks.push(request);
+      listener?.({ type: 'start', requestId: request.requestId });
+    },
+  };
+
+  const coordinator = new ReaderTtsSessionCoordinator(gateway, host);
+  try {
+    const startPromise = coordinator.start(
+      { chapter, content: 'firstsecond', contentVersion: 'v1', scalarPosition: 0 },
+      true,
+    );
+    await Promise.resolve();
+    const pausePromise = coordinator.pause();
+    assert.equal(coordinator.getState().status, 'paused');
+    const resumePromise = coordinator.resume();
+    assert.equal(coordinator.getState().status, 'preparing');
+
+    pendingConfig.resolve(undefined);
+    await Promise.all([startPromise, pausePromise, resumePromise]);
+    await coordinator.whenSettled();
+
+    assert.equal(sliceCalls, 1);
+    assert.equal(playCalls, 1);
+    assert.equal(speaks.length, 1);
+    assert.equal(coordinator.getState().status, 'playing');
+    assert.equal(coordinator.getState().totalSlices, 2);
+    assert.equal(coordinator.getState().sliceIndex, 0);
+  } finally {
+    await coordinator.dispose();
+  }
+});
+
+test('ReaderTtsSessionCoordinator start -> pause during preparation populates queue and stays paused without calling host.speak()', async () => {
+  const chapter = { sourceId: 'local', bookId: 'book-2', chapterIndex: 0 };
+  const pendingConfig = Promise.withResolvers<undefined>();
+  let queueState: 'playing' | 'paused' = 'playing';
+  const snapshot = (): ReaderTtsQueueSnapshot => ({
+    state: queueState,
+    currentSliceIndex: 0,
+    totalSlices: 1,
+    completedSlices: 0,
+    chapter,
+    sliceStatuses: ['pending'],
+    failurePolicy: 'stop',
+    consecutiveFailures: 0,
+    failureLimit: 1,
+    drainBehavior: 'stop-on-boundary',
+    restartPolicy: 'reset-on-core-restart',
+  });
+  const gateway: ReaderTtsCoordinatorGateway = {
+    getConfig: () => pendingConfig.promise,
+    slice: async () => ({
+      chapter,
+      strategy: 'paragraph-then-sentence',
+      sourceCharCount: 5,
+      slices: [{ index: 0, text: 'hello', charStart: 0, charEnd: 5, paragraphIndex: 0 }],
+    }),
+    play: async () => { queueState = 'playing'; return snapshot(); },
+    pause: async () => { queueState = 'paused'; return snapshot(); },
+    resume: async () => { queueState = 'playing'; return snapshot(); },
+    stop: async () => snapshot(),
+    previous: async () => snapshot(),
+    seek: async () => snapshot(),
+    skip: async () => snapshot(),
+    setRate: async () => snapshot(),
+    chapterPlan: async () => ({ current: chapter, drainBehavior: 'stop-on-boundary' }),
+    reportCallback: async () => ({ snapshot: snapshot(), callbackDisposition: 'applied' }),
+  };
+  let speakCount = 0;
+  const host: ReaderTtsHost = {
+    setEventListener() {},
+    clearEventListener() {},
+    isAvailable: async () => true,
+    selectEngine: async () => true,
+    probe: async () => ({ available: true }),
+    activateAudioSession: async () => {},
+    deactivateAudioSession: async () => {},
+    stop: async () => {},
+    publishPlaybackState() {},
+    speak: async () => { speakCount += 1; },
+  };
+  const coordinator = new ReaderTtsSessionCoordinator(gateway, host);
+  try {
+    const startPromise = coordinator.start(
+      { chapter, content: 'hello', contentVersion: 'v1', scalarPosition: 0 },
+      true,
+    );
+    await Promise.resolve();
+    const pausePromise = coordinator.pause();
+    pendingConfig.resolve(undefined);
+    await Promise.all([startPromise, pausePromise]);
+    await coordinator.whenSettled();
+
+    assert.equal(speakCount, 0);
+    assert.equal(coordinator.getState().status, 'paused');
+    assert.equal(coordinator.getState().totalSlices, 1);
+    assert.equal(coordinator.getState().sliceIndex, 0);
+  } finally {
+    await coordinator.dispose();
+  }
 });

@@ -98,7 +98,7 @@ export class ReaderAuxiliarySessionHost {
   private launchGeneration: number = 0;
   private layoutEpoch: number = 0;
   private layoutKey: string = '';
-  private frameScheduled: boolean = false;
+  private frameScheduledGeneration: number = -1;
   private deadlineTimer: number = -1;
   private nativeLaunchTimer: number = -1;
   private exitAnimator: AnimatorResult | undefined = undefined;
@@ -127,10 +127,12 @@ export class ReaderAuxiliarySessionHost {
   }
 
   shouldShowSessionCapsule(): boolean {
-    return !this.ctx.renderState.pageTurn.pageTurnSettlementActive && this.ctx.renderState.session.playbackCapsuleActive();
+    return !this.ctx.renderState.pageTurn.pageTurnSettlementActive &&
+      this.ctx.renderState.session.playbackCapsuleActive() &&
+      this.sessionCapsuleType() !== undefined;
   }
 
-  sessionCapsuleType(): ReaderSessionCapsuleType {
+  sessionCapsuleType(): ReaderSessionCapsuleType | undefined {
     const autoStatus = this.ctx.renderState.session.autoPageStatus;
     if (autoStatus === 'running' || autoStatus === 'paused') {
       return 'autoPage';
@@ -140,10 +142,17 @@ export class ReaderAuxiliarySessionHost {
       ttsStatus === 'preparing' || ttsStatus === 'resuming' || ttsStatus === 'interrupted') {
       return 'tts';
     }
-    return 'autoPage';
+    const launch = this.ctx.renderState.overlay.sessionLaunch;
+    if (launch !== undefined && launch.ownership === 'stage') {
+      return launch.geometry.type;
+    }
+    return undefined;
   }
 
   sessionLaunchBusinessStatus(): ReaderSessionCapsuleState {
+    if (this.sessionCapsuleType() === undefined && this.ctx.renderState.overlay.sessionLaunch !== undefined) {
+      return this.ctx.renderState.overlay.sessionLaunch.businessStatus;
+    }
     return this.sessionCapsuleState();
   }
 
@@ -162,14 +171,17 @@ export class ReaderAuxiliarySessionHost {
       if (status === 'preparing' || status === 'resuming') return 'preparing';
       return status === 'playing' ? 'playing' : 'paused';
     }
-    return this.ctx.renderState.session.autoPageStatus === 'running' ? 'playing' : 'paused';
+    if (type === 'autoPage') {
+      return this.ctx.renderState.session.autoPageStatus === 'running' ? 'playing' : 'paused';
+    }
+    return 'paused';
   }
 
   sessionCapsuleCountdown(): number {
     return this.ctx.renderState.session.autoPageRemainingSeconds;
   }
 
-  private capsuleSnapshotDuringControlClose(): ReaderSessionCapsuleSnapshot | undefined {
+  private deriveCapsuleSnapshot(controlVisible: boolean): ReaderSessionCapsuleSnapshot | undefined {
     if (!this.shouldShowSessionCapsule()) return undefined;
     return deriveReaderSessionCapsule({
       mounted: this.ctx.renderState.published.mounted,
@@ -177,15 +189,24 @@ export class ReaderAuxiliarySessionHost {
       pageReady: this.ctx.renderState.published.ready,
       controlObscured: this.ctx.route.controlObscured(),
       interactionBlocked: this.ctx.route.interactionBlocked(),
-      controlVisible: false,
+      controlVisible,
       autoPageStatus: this.ctx.renderState.session.autoPageStatus,
       autoPageRemainingSeconds: this.sessionCapsuleCountdown(),
       ttsStatus: this.ctx.renderState.session.ttsState.status,
     });
   }
 
+  presentedSessionCapsule(): ReaderSessionCapsuleSnapshot | undefined {
+    return this.deriveCapsuleSnapshot(readerControlHostVisible(this.ctx.renderState.chrome.controlSession));
+  }
+
+  private capsuleSnapshotDuringControlClose(): ReaderSessionCapsuleSnapshot | undefined {
+    return this.deriveCapsuleSnapshot(false);
+  }
+
   activeSessionCapsuleWidth(): number {
     const type = this.sessionCapsuleType();
+    if (type === undefined) return 0;
     const minimum = this.sessionCapsuleMetrics(type).width;
     const measured = this.ctx.renderState.chrome.sessionCapsuleMeasurement;
     return Math.max(measured?.kind === type ? measured.width : 0, minimum);
@@ -193,6 +214,7 @@ export class ReaderAuxiliarySessionHost {
 
   activeSessionCapsuleHeight(): number {
     const type = this.sessionCapsuleType();
+    if (type === undefined) return 0;
     const minimum = this.sessionCapsuleMetrics(type).targetHeight;
     const measured = this.ctx.renderState.chrome.sessionCapsuleMeasurement;
     return Math.max(measured?.kind === type ? measured.height : 0, minimum);
@@ -241,6 +263,7 @@ export class ReaderAuxiliarySessionHost {
 
   flushCapsuleMeasurement(): void {
     const type = this.sessionCapsuleType();
+    if (type === undefined) return;
     const expected = this.sessionCapsuleMeasurementIdentity(type);
     const accepted = this.capsuleMeasurements.flush(
       (id: string, kind: 'autoPage' | 'tts'): boolean => kind === type && id === expected,
@@ -428,11 +451,12 @@ export class ReaderAuxiliarySessionHost {
     if (launch === undefined || launch.geometry.type !== 'tts' || launch.ownership !== 'stage' ||
       this.launchController === undefined) return;
     if (status === 'error' || status === 'failed' || status === 'unavailable') {
+      this.clearStaticCapsuleOrigin('tts');
       this.cancel('failure');
       return;
     }
-    if (status === 'completed' || (status === 'idle' && launch.businessStatus !== 'preparing')) {
-      this.cancel('stop');
+    if (status === 'completed' || status === 'stopping' || status === 'idle') {
+      this.onSessionStopped('tts');
       return;
     }
     const mapped = status === 'playing' ? 'playing' :
@@ -540,18 +564,30 @@ export class ReaderAuxiliarySessionHost {
   }
 
   consumeStaticCapsuleOrigin(): ReaderControlLocation | undefined {
-    const origin = this.sessionCapsuleType() === 'tts' ? this.staticTtsOrigin : this.staticAutoPageOrigin;
-    this.clearStaticCapsuleOrigin(this.sessionCapsuleType());
+    const type = this.sessionCapsuleType();
+    if (type === undefined) return undefined;
+    const origin = type === 'tts' ? this.staticTtsOrigin : this.staticAutoPageOrigin;
+    this.clearStaticCapsuleOrigin(type);
     return origin;
   }
 
+  private pageMatchesLaunch(page: ReaderControlPage, launch: ReaderSessionLaunchTransaction): boolean {
+    if (launch.geometry.type === 'tts') {
+      return (page === 'moduleTts' && this.flightOriginLocation?.form !== 'full') ||
+        (page === 'fullTts' && this.flightOriginLocation?.form === 'full');
+    }
+    return (page === 'quickAutoPage' && this.flightOriginLocation?.form !== 'full') ||
+      (page === 'fullAutoPage' && this.flightOriginLocation?.form === 'full');
+  }
+
   prepareControlOpen(page?: ReaderControlPage): ReaderControlOpenLaunchPrep {
-    if (this.ctx.renderState.overlay.sessionLaunch !== undefined) {
-      if (page === undefined) {
+    const launch = this.ctx.renderState.overlay.sessionLaunch;
+    if (launch !== undefined) {
+      if (page === undefined || (launch.ownership === 'stage' && this.pageMatchesLaunch(page, launch))) {
         this.cancel('openControl');
         return { intercepted: true };
       }
-      this.cancel('sourceChanged');
+      this.finish(launch);
     }
     return {
       intercepted: false,
@@ -561,14 +597,16 @@ export class ReaderAuxiliarySessionHost {
 
   rememberCapsuleOriginOnHide(loc: ReaderControlLocation): void {
     const capsuleType = this.sessionCapsuleType();
-    if (this.ctx.renderState.session.playbackCapsuleActive() && loc.level === 'secondary' && loc.module === capsuleType) {
+    if (capsuleType !== undefined && this.ctx.renderState.session.playbackCapsuleActive() &&
+      loc.level === 'secondary' && loc.module === capsuleType) {
       this.rememberStaticSessionCapsuleOrigin(capsuleType, loc);
     }
   }
 
   onSessionStopped(type: ReaderSessionCapsuleType): void {
     this.clearStaticCapsuleOrigin(type);
-    if (this.ctx.renderState.overlay.sessionLaunch?.geometry.type === type) {
+    const launch = this.ctx.renderState.overlay.sessionLaunch;
+    if (launch?.geometry.type === type && launch.ownership === 'stage') {
       this.cancel('stop');
     }
   }
@@ -600,12 +638,12 @@ export class ReaderAuxiliarySessionHost {
 
   private scheduleFrame(generation: number): void {
     const active = this.ctx.renderState.overlay.sessionLaunch;
-    if (this.frameScheduled || !this.ctx.renderState.published.mounted ||
+    if (this.frameScheduledGeneration === generation || !this.ctx.renderState.published.mounted ||
       active === undefined || active.generation !== generation || active.ownership !== 'stage' ||
       (active.sourceTransfer === 'presenting' && active.sample.finished)) return;
-    this.frameScheduled = true;
+    this.frameScheduledGeneration = generation;
     const tick = (nowMs: number): void => {
-      this.frameScheduled = false;
+      if (this.frameScheduledGeneration === generation) this.frameScheduledGeneration = -1;
       if (!this.ctx.renderState.published.mounted || this.launchController === undefined) return;
       const current = this.ctx.renderState.overlay.sessionLaunch;
       if (current === undefined || current.generation !== generation || current.ownership !== 'stage') return;
@@ -689,6 +727,7 @@ export class ReaderAuxiliarySessionHost {
     this.clearDeadline();
     this.clearNativeLaunchTimer();
     this.cancelExitAnimator();
+    this.frameScheduledGeneration = -1;
     this.flightControlSession = undefined;
     this.flightOriginLocation = undefined;
     this.launchController?.clear(released?.generation);
@@ -726,6 +765,7 @@ export class ReaderAuxiliarySessionHost {
   }
 
   private clearNativeLaunchTimer(): void {
+    this.frameScheduledGeneration = -1;
     if (this.nativeLaunchTimer >= 0) {
       clearTimeout(this.nativeLaunchTimer);
       this.nativeLaunchTimer = -1;
@@ -740,8 +780,19 @@ export class ReaderAuxiliarySessionHost {
   }
 
   dispose(): void {
-    this.cancel('stop');
+    this.clearDeadline();
+    this.clearNativeLaunchTimer();
+    this.cancelExitAnimator();
+    this.frameScheduledGeneration = -1;
+    this.launchGeneration += 1;
+    this.flightControlSession = undefined;
+    this.flightOriginLocation = undefined;
+    this.capsuleMorphSource = undefined;
+    this.clearStaticCapsuleOrigin();
+    this.ctx.renderState.overlay.sessionLaunch = undefined;
+    this.ctx.renderState.overlay.sessionLaunchStageOpacity = 1;
     setReaderSessionChromeOverlayActive(false);
+    this.resolveMotionWaiters();
     this.launchController?.dispose();
     this.launchController = undefined;
     this.capsuleMeasurements.retirePending();
