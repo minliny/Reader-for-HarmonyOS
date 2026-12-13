@@ -280,7 +280,7 @@ struct BookshelfMultiSelectPage {
   @Builder
   private selectionList() {
     if (!this.ready || this.books.length === 0) {
-      ListItem() { ReaderPageState({ title: this.ready ? '没有可管理的书籍' : '', loading: !this.ready }); }
+      ListItem() { ReaderPageState({ padded: false, title: this.ready ? '没有可管理的书籍' : '', loading: !this.ready }).padding({ top: 24, bottom: 24 }); }
     } else {
       LazyForEach(this.rows, (row: ShelfSelectionRow): void => {
         this.selectionItem(row.book, row.selected, row.progress);
@@ -529,7 +529,7 @@ export struct BookshelfManagementSurface {
         onReconcile: (generation: number): void => this.presentation.host(identity)?.reconcile(generation, identity),
         onSecondaryAction: (generation: number): void => this.presentation.host(identity)?.continueOriginal(generation, identity) });
       if (this.painted!.snapshot.busy) {
-        ReaderPageState({ variant: 'inline', loading: true, message: this.painted!.snapshot.statusMessage });
+        ReaderPageState({ variant: 'inline', padded: false, loading: true, message: this.painted!.snapshot.statusMessage });
       }
 
       ReaderCard({ specId: 'bordered-list-section' }) {

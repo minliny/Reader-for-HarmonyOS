@@ -418,7 +418,7 @@ export struct LocalBookDetail {
       onOpenDirectory: this.onOpenDirectory, onSelectChapter: this.onSelectChapter, onRetryCatalog: this.onRetryCatalog,
     });
     if (!this.detailBookAvailable()) {
-      ReaderPageState({ title: '书籍已移出书架', message: this.shelfMessage || '请返回书架重新导入本地文件后继续阅读。' });
+      ReaderPageState({ padded: false, title: '书籍已移出书架', message: this.shelfMessage || '请返回书架重新导入本地文件后继续阅读。' });
     }
   }
 
@@ -549,12 +549,12 @@ export struct LocalBookDetail {
 
   @Builder
   private kindPreparationContent() {
-    ReaderPageState({ title: this.book.contentKind === 'audio' ? '暂不支持此类阅读' :
+    ReaderPageState({ padded: false, title: this.book.contentKind === 'audio' ? '暂不支持此类阅读' :
       this.catalogBusy ? '正在确认书籍类型…' : '书籍类型尚未确认',
       message: this.catalogBusy ? '' : this.loadingMessage || this.readingBlockedReason,
       loading: this.book.contentKind !== 'audio' && this.catalogBusy,
       actionLabel: this.book.contentKind === undefined && !this.catalogBusy ? '重试' : '',
-      onAction: (): void => { if (this.acceptsDetailInput() && !this.catalogBusy) this.onRetryCatalog(); } });
+      onAction: (): void => { if (this.acceptsDetailInput() && !this.catalogBusy) this.onRetryCatalog(); } }).padding({ top: 24, bottom: 24 });
   }
 
   @Builder

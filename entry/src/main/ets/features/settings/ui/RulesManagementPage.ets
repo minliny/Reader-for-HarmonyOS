@@ -517,7 +517,8 @@ export struct RulesManagementPage {
     }
     if (this.rowCount === 0) {
       ListItem() {
-        ReaderPageState({ loading: this.snapshot.busy, message: this.snapshot.busy ? '正在读取规则' : '暂无匹配的规则或订阅' });
+        ReaderPageState({ padded: false, loading: this.snapshot.busy, message: this.snapshot.busy ? '正在读取规则' : '暂无匹配的规则或订阅' })
+          .padding({ top: 16, bottom: 16 });
       };
     }
     LazyForEach(this.rows, (entry: RuleRowEntry): void => {

@@ -432,11 +432,11 @@ export struct SharedDownloadScene {
       }.transition(TransitionEffect.OPACITY);
       if (this.paint.loading && this.paint.rows.length === 0) {
         ListItem() {
-          ReaderPageState({ variant: 'inline', loading: true, title: '正在读取下载' });
+          ReaderPageState({ variant: 'inline', padded: false, loading: true, title: '正在读取下载' });
         }.transition(TransitionEffect.OPACITY);
       } else if (this.bookCount === 0) {
         ListItem() {
-          ReaderPageState({ variant: 'inline', title: this.paint.error || '暂无符合条件的书籍',
+          ReaderPageState({ variant: 'inline', padded: false, title: this.paint.error || '暂无符合条件的书籍',
             actionLabel: '刷新', actionFocusId: 'reader-download:refresh',
             onAction: (_generation: number): void => { if (this.booksCurrent()) void this.presentation.reload(this.identity); },
           });
@@ -483,7 +483,7 @@ export struct SharedDownloadScene {
       }.transition(TransitionEffect.OPACITY);
       if (this.chapterCount === 0) {
         ListItem() {
-          ReaderPageState({ variant: 'inline', title: this.detail()?.error || '暂无可显示的章节',
+          ReaderPageState({ variant: 'inline', padded: false, title: this.detail()?.error || '暂无可显示的章节',
             actionLabel: '刷新', actionFocusId: 'reader-download:chapter-refresh',
             onAction: (_generation: number): void => {
               const book = this.detail();

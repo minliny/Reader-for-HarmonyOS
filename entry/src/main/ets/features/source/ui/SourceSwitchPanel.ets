@@ -826,17 +826,17 @@ export struct SourceSwitchPanel {
         } else {
           ListItem() {
             if (this.state.kind === 'discovering') {
-              ReaderPageState({ title: '正在查找书源', loading: true,
-                message: this.state.sweep === undefined ? '' : `已检查 ${this.state.sweep.checked} / ${this.state.sweep.total}` });
+              ReaderPageState({ padded: false, title: '正在查找书源', loading: true,
+                message: this.state.sweep === undefined ? '' : `已检查 ${this.state.sweep.checked} / ${this.state.sweep.total}` }).padding({ top: 24, bottom: 24 });
             } else if (this.state.kind === 'failure' || this.state.kind === 'discoveryError') {
-              ReaderPageState({ title: this.state.kind === 'failure' ? '请核对换源结果' : '查找书源失败', message: this.state.message,
+              ReaderPageState({ padded: false, title: this.state.kind === 'failure' ? '请核对换源结果' : '查找书源失败', message: this.state.message,
                 actionLabel: this.state.kind === 'failure' && this.state.reconcile ? '核对结果' : '重试',
                 secondaryActionLabel: this.state.kind === 'failure' && this.state.transactionId !== undefined ? '换回原书源' : '',
                 onAction: (): void => { if (this.isCurrent($$.scopeId)) this.onRetry($$.scopeId); },
-                onSecondaryAction: (): void => { if (this.isCurrent($$.scopeId)) this.onRollback($$.scopeId); } });
+                onSecondaryAction: (): void => { if (this.isCurrent($$.scopeId)) this.onRollback($$.scopeId); } }).padding({ top: 24, bottom: 24 });
             } else {
-              ReaderPageState({ title: this.state.kind === 'success' ? '换源已确认' : '暂无可用书源', actionLabel: '重查',
-                onAction: (): void => { if (this.isCurrent($$.scopeId)) this.onRetry($$.scopeId); } });
+              ReaderPageState({ padded: false, title: this.state.kind === 'success' ? '换源已确认' : '暂无可用书源', actionLabel: '重查',
+                onAction: (): void => { if (this.isCurrent($$.scopeId)) this.onRetry($$.scopeId); } }).padding({ top: 24, bottom: 24 });
             }
           }
         }

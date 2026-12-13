@@ -1313,7 +1313,7 @@ export struct BookshelfScene {
           }, (bucket: ShelfRowBucket): string => this.buckets.renderKey(bucket));
         } else {
           ListItem() {
-            ReaderPageState({ title: this.read.failed ? '书架载入失败' :
+            ReaderPageState({ padded: false, title: this.read.failed ? '书架载入失败' :
               this.read.snapshot.coreEmpty ? '书架还没有书籍' : this.read.snapshot.visualAdmitted ? '没有符合条件的书籍' : '',
               loading: !this.read.snapshot.visualAdmitted && !this.read.snapshot.coreEmpty && !this.read.failed,
               actionLabel: this.read.failed ? '重试' : this.read.snapshot.coreEmpty ? '搜索书籍' :
@@ -1332,7 +1332,7 @@ export struct BookshelfScene {
                   this.read.refreshForFilter();
                 }
               },
-              onSecondaryAction: (): void => { if (this.interactive(this.navigation)) this.mutations.openImport(); } });
+              onSecondaryAction: (): void => { if (this.interactive(this.navigation)) this.mutations.openImport(); } }).padding({ top: 24, bottom: 24 });
           }
         }
         if (this.read.snapshot.books.length > 0 &&
