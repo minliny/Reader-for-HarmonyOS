@@ -23,6 +23,7 @@ import {
   sampleReaderControlSession,
   setReaderControlDirectoryTab,
   setReaderControlHostPage,
+  settleReaderControlSession,
   type ReaderControlHostTiming,
   type ReaderControlIntent,
   type ReaderControlIntentResult,
@@ -261,16 +262,7 @@ export class ReaderControlPanelRuntimeHost {
 
     if (transition === undefined) {
       this.cancelNativeMotion();
-      paint.visualExpansionProgress = visual.expansionProgress;
-      paint.visualVisibilityProgress = visual.visibilityProgress;
-      paint.visualHeldPointerId = next.heldPointerId;
-      paint.controlPresented = visual.visibilityProgress > 0 || this.launchActive();
-      this.updateModuleMotion(next);
-      this.paintChrome(visual.visibilityProgress > 0, this.host.facts().geometry.reduceMotion);
-      this.syncDirectSheetPose();
-      this.publishContentFrame(this.layoutGeometry.frame());
-      this.publishDockBounds(paint.dockTranslateY);
-      this.confirmLaunchSourceReady();
+      this.syncSettledVisualState(next);
       return;
     }
 
@@ -282,6 +274,23 @@ export class ReaderControlPanelRuntimeHost {
       targetDirect || (direct && isDirectSheetLocation(transition.fromLocation)), next.heldPointerId, false,
     );
     this.runNativeMotion(mode, next, target);
+  }
+
+  private syncSettledVisualState(settled: ReaderControlSessionState): void {
+    const paint = this.host.paint();
+    const visual = sampleReaderControlSession(settled);
+    this.rememberVisibleContentLocation(settled);
+    paint.visualSession = settled;
+    paint.visualExpansionProgress = visual.expansionProgress;
+    paint.visualVisibilityProgress = visual.visibilityProgress;
+    paint.visualHeldPointerId = settled.heldPointerId;
+    paint.controlPresented = visual.visibilityProgress > 0 || this.launchActive();
+    this.updateModuleMotion(settled);
+    this.paintChrome(visual.visibilityProgress > 0, this.host.facts().geometry.reduceMotion);
+    this.syncDirectSheetPose();
+    this.publishContentFrame(this.layoutGeometry.frame());
+    this.publishDockBounds(paint.dockTranslateY);
+    this.confirmLaunchSourceReady();
   }
 
   private nativeMotionActive(generation: number): boolean {
@@ -388,22 +397,12 @@ export class ReaderControlPanelRuntimeHost {
       }
       this.nativeMotionMode = '';
       this.host.paint().visibilityAnimating = false;
-      const settled: ReaderControlSessionState = {
-        location: session.transition?.toLocation ?? session.location,
-        transition: undefined,
-        heldPointerId: -1,
-        epoch: session.epoch,
-        closeRevision: session.closeRevision + (session.transition?.kind === 'dismiss' ? 1 : 0),
-      };
-      this.host.paint().visualSession = settled;
-      this.host.paint().directSheetClosing = false;
-      this.host.paint().controlPresented = settled.location.level !== 'hidden' || this.launchActive();
-      this.publishContentFrame(this.layoutGeometry.layoutFrame());
+      const settled = settleReaderControlSession(session);
+      this.syncSettledVisualState(settled);
       if (!readerControlSessionStateEquals(this.host.linkedSession(), settled)) {
         this.host.publishSession(settled);
       }
       this.host.intent({ kind: 'visualSessionChange', state: settled });
-      this.publishDockBounds(this.host.paint().dockTranslateY);
     };
     const reduce = this.host.facts().geometry.reduceMotion;
     if (duration <= 0 || reduce) {
@@ -468,7 +467,7 @@ export class ReaderControlPanelRuntimeHost {
     const fromDirect = transition !== undefined && isDirectSheetLocation(transition.fromLocation);
     const toDirect = isDirectSheetLocation(target);
     const paint = this.host.paint();
-    paint.visualDirectSheet = toDirect || fromDirect;
+    paint.visualDirectSheet = this.host.facts().geometry.directSheet && (toDirect || fromDirect);
     paint.directSheetClosing = this.host.facts().geometry.directSheet && fromDirect && target.level === 'home';
     const previous = this.modulePaintKey;
     this.modulePaintKey = active;

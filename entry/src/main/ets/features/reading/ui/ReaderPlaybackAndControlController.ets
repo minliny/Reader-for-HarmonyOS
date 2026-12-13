@@ -160,13 +160,14 @@ export class ReaderPlaybackAndControlController {
     if (!this.isControlInputEnabled()) return;
     const launchPrep = this.launchMotion.prepareControlOpen(page);
     if (launchPrep.intercepted) return;
-    if (this.controlVisible() && page === undefined) return;
-    if (page === undefined && !this.isReaderPageInteractionEnabled()) return;
+    const current = this.ctx.renderState.chrome.controlSession;
+    const dismissing = readerControlHostClosing(current) || current.transition?.kind === 'dismiss';
+    if (this.controlVisible() && !dismissing && page === undefined) return;
+    if (page === undefined && !(dismissing ? this.readerInputIsCurrent() : this.isReaderPageInteractionEnabled())) return;
     if (!this.effects.beginControlOpen()) return;
     const capsuleOrigin = launchPrep.capsuleOrigin;
     const timing = this.controlTiming();
-    const current = this.ctx.renderState.chrome.controlSession;
-    let next = readerControlHostVisible(current)
+    let next = readerControlHostVisible(current) && !dismissing
       ? current
       : openReaderControlSession(current, timing.showDurationMs);
     if (page !== undefined && page !== 'home') {
@@ -297,6 +298,7 @@ export class ReaderPlaybackAndControlController {
       layerDurationMs: readerMotionValueDurationMs(READER_REDUCED_FADE_MS, reduced),
       directSheetDurationMs: readerMotionValueDurationMs(READER_SHEET_OPEN_MS, reduced),
       directSheetCloseDurationMs: readerMotionValueDurationMs(READER_SHEET_CLOSE_MS, reduced),
+      fixedIsland: true,
     };
   }
 

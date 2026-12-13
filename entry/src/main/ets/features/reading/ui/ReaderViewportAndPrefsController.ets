@@ -703,9 +703,13 @@ export class ReaderViewportAndPrefsController {
 
   applyWindowPolicyForChromeOwner(): void {
     if (!this.ctx.renderState.published.mounted || !this.ctx.route.isReaderIdentityCurrent()) return;
+    const wasPresented = this.ctx.renderState.chrome.windowControlsPresented;
     const controlsPresented = readerControlHostVisible(this.ctx.shared.controlDirectory.visualSession()) ||
       this.ctx.renderState.chrome.sessionControlClosing;
     this.ctx.renderState.chrome.windowControlsPresented = controlsPresented;
+    if (wasPresented && !controlsPresented) {
+      this.requestReaderWindowChrome();
+    }
     this.syncVolumeKeyPolicy();
     setReaderTopInfoSuppressed(this.ctx.route.windowChromeActive() && controlsPresented);
     if (this.ctx.route.windowChromeActive() && this.ctx.route.appForeground()) {

@@ -655,11 +655,10 @@ function parentLocation(location: ReaderControlLocation): ReaderControlLocation 
   return defaultLocation(location.level === 'secondary' ? 'home' : 'hidden');
 }
 
-function finishIfReached(next: ReaderControlSessionState): ReaderControlSessionState {
-  const transition = next.transition;
-  if (transition === undefined || transition.progress !== transition.targetProgress) return next;
+function commitTargetLocation(next: ReaderControlSessionState): ReaderControlSessionState {
   const target = readerControlTargetLocation(next);
   next.transition = undefined;
+  next.heldPointerId = -1;
   if (target.level === 'hidden') {
     next.location = defaultLocation('hidden');
     next.closeRevision += 1;
@@ -667,6 +666,18 @@ function finishIfReached(next: ReaderControlSessionState): ReaderControlSessionS
     next.location = target;
   }
   return next;
+}
+
+function finishIfReached(next: ReaderControlSessionState): ReaderControlSessionState {
+  const transition = next.transition;
+  if (transition === undefined || transition.progress !== transition.targetProgress) return next;
+  return commitTargetLocation(next);
+}
+
+export function settleReaderControlSession(state: ReaderControlSessionState): ReaderControlSessionState {
+  const next = copyReaderControlSessionState(state);
+  if (next.transition === undefined) return next;
+  return commitTargetLocation(next);
 }
 
 function startTransition(
@@ -710,19 +721,8 @@ function startTransition(
 }
 
 export function openReaderControlSession(state: ReaderControlSessionState, durationMs: number): ReaderControlSessionState {
-  if (state.transition !== undefined && state.transition.kind === 'dismiss') {
-    const next = copyReaderControlSessionState(state);
-    next.epoch += 1;
-    if (next.transition !== undefined) {
-      next.transition.targetProgress = 0;
-      next.transition.startProgress = next.transition.progress;
-      next.transition.elapsedMs = 0;
-      next.transition.durationMs = duration(durationMs);
-      if (durationMs <= 0) next.transition.progress = 0;
-    }
-    return finishIfReached(next);
-  }
-  if (state.location.level !== 'hidden' || state.transition !== undefined) return state;
+  const dismissing = state.transition !== undefined && state.transition.kind === 'dismiss';
+  if (!dismissing && (state.location.level !== 'hidden' || state.transition !== undefined)) return state;
   return startTransition(state, defaultLocation('home'), 'open', 'forward', durationMs);
 }
 
