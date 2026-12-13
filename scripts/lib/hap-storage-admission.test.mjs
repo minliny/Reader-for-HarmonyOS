@@ -399,3 +399,64 @@ test('verifyDeviceStartupAdmission admits matching bootstrap and Core hilog mark
     },
   }), /device startup storage admission failed after install without touching user data/);
 });
+
+test('verifyDeviceStartupAdmission accepts physical 3-segment bundle-scoped hilog tags and rejects foreign bundles', () => {
+  const buildId = 'a'.repeat(64);
+  const ok = verifyDeviceStartupAdmission({
+    target: '192.0.2.10:38379',
+    bundleName,
+    expectedCoreBuildId: buildId,
+    timeoutMs: 1000,
+    intervalMs: 10,
+    runHdc: args => {
+      if (args.at(-1) === `pidof ${bundleName}`) return { status: 0, stdout: '1239\n' };
+      return {
+        status: 0,
+        stdout: [
+          `12-13 10:49:38.212  1239  1239 I A05244/${bundleName}/Reader: Storage bootstrap identity: ${JSON.stringify({ schemaVersion: 1, buildId, contractSha256: 'b'.repeat(64), coreInputFingerprint: 'c'.repeat(64), matched: true })}`,
+          `12-13 10:49:38.306  1239  1239 I A05244/${bundleName}/Reader: Core build identity: ${JSON.stringify({ schemaVersion: 1, buildId, sqliteUserVersion: 50 })}`,
+          `12-13 10:49:38.308  1239  1239 I A05244/${bundleName}/Reader: READER_STARTUP ${JSON.stringify({ stage: 'startup.runtime-published', status: 'ready' })}`,
+        ].join('\n'),
+      };
+    },
+  });
+  assert.equal(ok.status, 'PASS');
+  assert.equal(ok.pid, 1239);
+  assert.equal(ok.bootstrapIdentityMatched, true);
+  assert.equal(ok.sqliteUserVersion, 50);
+  assert.equal(ok.runtimePublished, true);
+
+  assert.throws(() => verifyDeviceStartupAdmission({
+    target: '192.0.2.10:38379',
+    bundleName,
+    expectedCoreBuildId: buildId,
+    timeoutMs: 1000,
+    intervalMs: 10,
+    runHdc: args => {
+      if (args.at(-1) === `pidof ${bundleName}`) return { status: 0, stdout: '1240\n' };
+      return {
+        status: 0,
+        stdout: `12-13 10:49:39.000  1240  1240 E A05244/${bundleName}/Reader: Core or confirmed restore recovery failed summary=code=INTERNAL`,
+      };
+    },
+  }), /device startup storage admission failed after install without touching user data/);
+
+  assert.throws(() => verifyDeviceStartupAdmission({
+    target: '192.0.2.10:38379',
+    bundleName,
+    expectedCoreBuildId: buildId,
+    timeoutMs: 40,
+    intervalMs: 5,
+    runHdc: args => {
+      if (args.at(-1) === `pidof ${bundleName}`) return { status: 0, stdout: '1241\n' };
+      return {
+        status: 0,
+        stdout: [
+          `12-13 10:49:38.212  1241  1241 I A05244/com.other.app/Reader: Storage bootstrap identity: ${JSON.stringify({ schemaVersion: 1, buildId, contractSha256: 'b'.repeat(64), coreInputFingerprint: 'c'.repeat(64), matched: true })}`,
+          `12-13 10:49:38.306  1241  1241 I A05244/com.other.app/Reader: Core build identity: ${JSON.stringify({ schemaVersion: 1, buildId, sqliteUserVersion: 50 })}`,
+          `12-13 10:49:38.308  1241  1241 I A05244/com.other.app/Reader: READER_STARTUP ${JSON.stringify({ stage: 'startup.runtime-published', status: 'ready' })}`,
+        ].join('\n'),
+      };
+    },
+  }), /pid=1241, bootstrap=false, core=false, runtimePublished=false/);
+});
