@@ -870,7 +870,7 @@ export struct ReaderSearchField {
   }
 
   private autoClearButtonVisible(): boolean {
-    return this.boundText().length > 0;
+    return this.clearable && this.boundText().length > 0;
   }
 
   private resolvedClearAccessibilityLabel(): string {

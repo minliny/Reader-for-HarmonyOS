@@ -519,6 +519,7 @@ export struct ReaderCatalogContent {
           }
         }, (row: ReaderBookmarkRowModel): string => this.bookmarkRows.renderKey(row));
       }.width('100%').height('100%').scrollBar(BarState.Auto).maintainVisibleContentPosition(true)
+        .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST })
         .onAreaChange((_old: Area, area: Area): void => { if (Number(area.height) > 0) { this.layoutReady = true; this.placeFlatList(); } })
         .onDidScroll((): void => {
           const offset = readReaderScrollerOffsetY(this.bookmarks);
@@ -849,7 +850,7 @@ export struct ReaderBookmarkRow {
 
   build() {
     Row({ space: 0 }) {
-      Row().width(2).height('100%').borderRadius(1)
+      Row().width(2).alignSelf(ItemAlign.Stretch).constraintSize({ minHeight: 48 }).borderRadius(1)
         .backgroundColor(readerAppColor('TOK_ACCENT', this.scheme))
         .accessibilityLevel('no');
       Column({ space: 5 }) {

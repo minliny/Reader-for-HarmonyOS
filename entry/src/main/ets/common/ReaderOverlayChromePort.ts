@@ -19,13 +19,14 @@ export interface ReaderOverlayChromeLeaseContext {
 }
 
 /** Opaque handle for one app overlay chrome lease; idempotent on repeated release or stale epoch. */
-export class ReaderOverlayChromeLease {
+export class ReaderOverlayChromeLease<T = ReaderWindowChromeStyleSpec> {
   readonly token: string;
   readonly leaseId: number;
   readonly installEpoch: number;
   readonly claimed: boolean;
   private released: boolean = false;
   private readonly onRelease: (token: string, leaseId: number, installEpoch: number) => void;
+  private readonly onUpdateStyle: (token: string, leaseId: number, installEpoch: number, style: T) => void;
 
   constructor(
     token: string,
@@ -33,16 +34,23 @@ export class ReaderOverlayChromeLease {
     installEpoch: number,
     claimed: boolean,
     onRelease: (token: string, leaseId: number, installEpoch: number) => void = (): void => {},
+    onUpdateStyle: (token: string, leaseId: number, installEpoch: number, style: T) => void = (): void => {},
   ) {
     this.token = token;
     this.leaseId = leaseId;
     this.installEpoch = installEpoch;
     this.claimed = claimed;
     this.onRelease = onRelease;
+    this.onUpdateStyle = onUpdateStyle;
   }
 
   isActive(): boolean {
     return this.claimed && !this.released;
+  }
+
+  updateStyle(style: T): void {
+    if (!this.claimed || this.released) return;
+    this.onUpdateStyle(this.token, this.leaseId, this.installEpoch, style);
   }
 
   release(): void {
