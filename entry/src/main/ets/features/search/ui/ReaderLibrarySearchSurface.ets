@@ -42,6 +42,7 @@ import type { LayoutInvariantTag } from '../../../ui/layout/LayoutInvariantEvalu
 import { SearchHistoryWindow, SearchInputOpening } from '../presentation/SearchResults';
 import type { SearchReadState } from '../application/SearchHost';
 import { LibrarySearchPresentation, type LibrarySearchMode } from '../presentation/LibrarySearchPresentation';
+import type { ReaderRootTitleBarActionHost } from '../../../app/navigation/ReaderRootTitleBarActionPolicy';
 
 interface HeaderEvidence {
   editorId: string;
@@ -368,7 +369,8 @@ export struct ReaderLibrarySearchSurface {
   @Prop expandedLayout: boolean = false;
   @Prop headerTopSafeInset: number = -1;
   @Prop @Watch('resetPress') interactive: boolean = true;
-  @Prop rootTitleBarActionsActive: boolean = false;
+  @Prop @Watch('resetPress') idleActionsInteractive: boolean = true;
+  @Prop floatingActionsHost: ReaderRootTitleBarActionHost = 'none';
   @Prop moreIdentity: string = '';
   @Prop continueReading: ShelfBook | undefined = undefined;
   @State private draft: string = '';
@@ -426,12 +428,13 @@ export struct ReaderLibrarySearchSurface {
     this.resetPress();
     this.scopeKey = key;
     this.measurement += 1;
-    if (this.mode !== 'idle') this.presentation.model.claim();
     this.draft = this.presentation.host.viewState.keywordDraft;
+    if (this.mode === 'idle') return;
+    this.presentation.model.claim();
     const mode = this.mode, identity = this.identity, navigation = this.navigationGeneration, mounting = this.mounting;
     setTimeout((): void => {
       if (!this.mounted || key !== this.scopeKey) return;
-      this.onHistoryCoverageChanged(mode !== 'idle' && this.presentation.hasContinueCard(navigation, mounting, this.continueReading),
+      this.onHistoryCoverageChanged(this.presentation.hasContinueCard(navigation, mounting, this.continueReading),
         identity, navigation, mounting);
       this.onSettled(mode, identity, navigation, mounting);
     }, 0);
@@ -554,18 +557,18 @@ export struct ReaderLibrarySearchSurface {
     }
     .width(44).height(44).padding(0).borderRadius(22)
     .id('reader-bookshelf-search-entry')
-    .attributeModifier(new ReaderActionAccessibility('搜索书籍', this.interactive, false, true,
-      new ReaderPressFeedback(Color.Transparent, this.scheme, 22, 22, this.interactive,
+    .attributeModifier(new ReaderActionAccessibility('搜索书籍', this.idleActionsInteractive, false, true,
+      new ReaderPressFeedback(Color.Transparent, this.scheme, 22, 22, this.idleActionsInteractive,
         this.press?.key === 'search', false), 'nativeButton'))
     .scale(readerPressScale(this.press?.key === 'search', this.reduceMotion))
     .opacity(readerPressOpacity(this.press?.key === 'search', this.reduceMotion))
     .animation(readerPressAnimation(this.reduceMotion))
     .onTouch((event: TouchEvent): void => {
-      this.press = readerPressTarget(event, this.press, 'search', this.interactive);
+      this.press = readerPressTarget(event, this.press, 'search', this.idleActionsInteractive);
     })
     .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
       ? { role: 'key-control', id: 'bookshelf-search-entry' } as LayoutInvariantTag : undefined)
-    .onClick((): void => { if (this.interactive) this.onOpen(this.identity, this.navigationGeneration, this.mounting); });
+    .onClick((): void => { if (this.idleActionsInteractive) this.onOpen(this.identity, this.navigationGeneration, this.mounting); });
   }
 
   @Builder
@@ -580,19 +583,21 @@ export struct ReaderLibrarySearchSurface {
     }
     .width(44).height(44).padding(0).borderRadius(22)
     .id(this.moreIdentity)
-    .attributeModifier(new ReaderActionAccessibility('更多操作', this.interactive && this.moreIdentity.length > 0, false, true,
-      new ReaderPressFeedback(Color.Transparent, this.scheme, 22, 22, this.interactive && this.moreIdentity.length > 0,
+    .attributeModifier(new ReaderActionAccessibility('更多操作', this.idleActionsInteractive && this.moreIdentity.length > 0, false, true,
+      new ReaderPressFeedback(Color.Transparent, this.scheme, 22, 22, this.idleActionsInteractive && this.moreIdentity.length > 0,
         this.press?.key === 'more', false), 'nativeButton'))
     .scale(readerPressScale(this.press?.key === 'more', this.reduceMotion))
     .opacity(readerPressOpacity(this.press?.key === 'more', this.reduceMotion))
     .animation(readerPressAnimation(this.reduceMotion))
     .onTouch((event: TouchEvent): void => {
-      this.press = readerPressTarget(event, this.press, 'more', this.interactive && this.moreIdentity.length > 0);
+      this.press = readerPressTarget(event, this.press, 'more', this.idleActionsInteractive && this.moreIdentity.length > 0);
     })
     .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD && this.moreIdentity.length > 0
       ? { role: 'key-control', id: 'bookshelf-more' } as LayoutInvariantTag : undefined)
     .onClick((): void => {
-      if (this.interactive && this.moreIdentity.length > 0) this.onMore(this.identity, this.navigationGeneration, this.mounting, this.moreIdentity);
+      if (this.idleActionsInteractive && this.moreIdentity.length > 0) {
+        this.onMore(this.identity, this.navigationGeneration, this.mounting, this.moreIdentity);
+      }
     });
   }
 
@@ -602,14 +607,14 @@ export struct ReaderLibrarySearchSurface {
       Row({ space: 2 }) {
         ReaderFloatingGlassButton({
           symbol: readerUiSymbol('search'),
-          identity: 'reader-bookshelf-search-entry', label: '搜索书籍', actionEnabled: this.interactive,
+          identity: 'reader-bookshelf-search-entry', label: '搜索书籍', actionEnabled: this.idleActionsInteractive,
           scheme: this.scheme, systemScheme: this.systemScheme, navigationPreferences: this.appearance,
           onAction: (): void => this.onOpen(this.identity, this.navigationGeneration, this.mounting),
         });
         ReaderFloatingGlassButton({
           symbol: readerMoreSymbol(isReaderNativeChromeStyle(this.appearance)),
           presentation: readerMorePresentation(isReaderNativeChromeStyle(this.appearance)),
-          identity: this.moreIdentity, label: '更多操作', actionEnabled: this.interactive && this.moreIdentity.length > 0,
+          identity: this.moreIdentity, label: '更多操作', actionEnabled: this.idleActionsInteractive && this.moreIdentity.length > 0,
           scheme: this.scheme, systemScheme: this.systemScheme, navigationPreferences: this.appearance,
           onAction: (): void => this.onMore(this.identity, this.navigationGeneration, this.mounting, this.moreIdentity),
         });
@@ -781,7 +786,7 @@ export struct ReaderLibrarySearchSurface {
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
       if (this.nativeChrome() && this.mode === 'idle') {
-        if (!this.rootTitleBarActionsActive) {
+        if (this.floatingActionsHost === 'floatingFallback') {
           this.floatingIdleActions();
         }
       } else {

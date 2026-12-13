@@ -5,8 +5,12 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { normalizeReaderNavigationPreferences, probeHarmonyCapabilities, resolveReaderModalScrimSpec,
   type HarmonyCapabilityPort } from '../../entry/src/main/ets/common/HarmonyCapabilityPolicy.ts';
-import { readerRootTitleBarActionKind,
-  type ReaderRootTitleBarActionInput } from '../../entry/src/main/ets/app/navigation/ReaderRootTitleBarActionPolicy.ts';
+import {
+  readerRootTitleBarActionKind,
+  resolveReaderRootTitleBarActionOwnership,
+  type ReaderRootTitleBarActionHost,
+  type ReaderRootTitleBarActionInput,
+} from '../../entry/src/main/ets/app/navigation/ReaderRootTitleBarActionPolicy.ts';
 import {
   READER_FLOATING_ACTION_DISC_MARGIN_VP,
   readerPrimaryActionRightInset,
@@ -65,7 +69,7 @@ test('Discover native chrome gives its title and refresh action one owner each',
   assert.match(discover, /private discoverBody\(\) \{\s*ReaderImmersiveTopContent\(\{\s*immersiveEnabled: this\.nativeChrome\(\),[^;]*this\.discoverContent\(\)/);
   assert.match(discover, /List\(\{ space: 0, scroller: this\.discoverScroller \}\) \{\s*if \(this\.nativeChrome\(\)\) \{\s*ListItem\(\) \{\s*ReaderTabLargeTitle\(\{ title: '发现'/);
   assert.match(discover, /overlayContent: \(\): void => \{ this\.nativeRefreshOverlay\(\); \}/);
-  assert.match(discover, /private nativeRefreshOverlay\(\) \{\s*if \(this\.nativeChrome\(\) && !this\.rootTitleBarActionsActive\) \{[\s\S]*?ReaderFloatingGlassButton\(\{[\s\S]*?identity: 'reader-discover-refresh', label: '刷新', actionEnabled: !this\.presentation\.loading/);
+  assert.match(discover, /private nativeRefreshOverlay\(\) \{\s*if \(this\.nativeChrome\(\) && this\.floatingActionsHost === 'floatingFallback'\) \{[\s\S]*?ReaderFloatingGlassButton\(\{[\s\S]*?identity: 'reader-discover-refresh', label: '刷新', actionEnabled: !this\.presentation\.loading/);
   assert.match(discover, /readerTopFadeProgress\(readerScrollDistanceFromTop\(y, this\.safeTop\(\)\)\)/);
   assert.match(discover, /scrollResetGeneration !== this\.presentation\.scrollResetGeneration[\s\S]*?scrollEdge\(Edge\.Top\);\s*this\.topFadeProgress = 0;/);
   assert.match(discover, /AppTopBar\(\{\s*title: '发现',\s*floating: true,\s*centered: true/);
@@ -146,6 +150,62 @@ test('root title bar ownership is limited to the native quality same-theme API 2
   assert.equal(readerRootTitleBarActionKind(rootTitleBarInput({ foreground: false })), 'none');
   assert.equal(readerRootTitleBarActionKind(rootTitleBarInput({ covered: true })), 'none');
   assert.equal(readerRootTitleBarActionKind(rootTitleBarInput({ modalPresented: true })), 'none');
+
+  assert.deepEqual(resolveReaderRootTitleBarActionOwnership(rootTitleBarInput()),
+    { action: 'bookshelf', host: 'nativeTitleBar' });
+  assert.deepEqual(resolveReaderRootTitleBarActionOwnership(rootTitleBarInput({ route: 'discover', bookshelfSearchMode: 'results' })),
+    { action: 'discover', host: 'nativeTitleBar' });
+  assert.deepEqual(resolveReaderRootTitleBarActionOwnership(rootTitleBarInput({ route: 'search', bookshelfSearchMode: 'idle' })),
+    { action: 'none', host: 'none' });
+  assert.deepEqual(resolveReaderRootTitleBarActionOwnership(rootTitleBarInput({
+    route: 'search',
+    bookshelfSearchMode: 'idle',
+    preferences: normalizeReaderNavigationPreferences({ override: 'systemNative', renderMode: 'performance' }),
+  })), { action: 'none', host: 'none' });
+  assert.deepEqual(resolveReaderRootTitleBarActionOwnership(rootTitleBarInput({ route: 'search', bookshelfSearchMode: 'input' })),
+    { action: 'none', host: 'none' });
+  assert.deepEqual(resolveReaderRootTitleBarActionOwnership(rootTitleBarInput({ route: 'bookshelf', bookshelfSearchMode: 'input' })),
+    { action: 'none', host: 'none' });
+  assert.deepEqual(resolveReaderRootTitleBarActionOwnership(rootTitleBarInput({ route: 'bookshelf', bookshelfSearchMode: 'results' })),
+    { action: 'none', host: 'none' });
+  assert.deepEqual(resolveReaderRootTitleBarActionOwnership(rootTitleBarInput({
+    preferences: normalizeReaderNavigationPreferences({ override: 'unset', renderMode: 'quality' }),
+  })), { action: 'none', host: 'none' });
+  for (const [override, expectedHost] of [
+    [{ preferences: normalizeReaderNavigationPreferences({ override: 'systemNative', renderMode: 'performance' }) }, 'floatingFallback'],
+    [{ immersiveMaterialAvailable: false }, 'floatingFallback'],
+    [{ systemScheme: 'night' }, 'floatingFallback'],
+    [{ appScheme: 'sepia', systemScheme: 'sepia' }, 'floatingFallback'],
+    [{ foreground: false }, 'floatingFallback'],
+    [{ covered: true }, 'floatingFallback'],
+    [{ modalPresented: true }, 'floatingFallback'],
+  ] as ReadonlyArray<[Partial<ReaderRootTitleBarActionInput>, ReaderRootTitleBarActionHost]>) {
+    assert.deepEqual(resolveReaderRootTitleBarActionOwnership(rootTitleBarInput(override)),
+      { action: 'bookshelf', host: expectedHost });
+    assert.deepEqual(resolveReaderRootTitleBarActionOwnership(rootTitleBarInput({ ...override, route: 'discover' })),
+      { action: 'discover', host: expectedHost });
+  }
+  for (const route of ['bookshelf', 'search', 'discover', 'settings', 'bookshelfMultiSelect']) {
+    for (const bookshelfSearchMode of ['idle', 'input', 'results']) {
+      for (const renderMode of ['quality', 'performance'] as const) {
+        for (const immersiveMaterialAvailable of [true, false]) {
+          for (const covered of [false, true]) {
+            const sample = rootTitleBarInput({
+              route,
+              bookshelfSearchMode,
+              preferences: normalizeReaderNavigationPreferences({ override: 'systemNative', renderMode }),
+              immersiveMaterialAvailable,
+              covered,
+            });
+            const ownership = resolveReaderRootTitleBarActionOwnership(sample);
+            const nativeKind = readerRootTitleBarActionKind(sample);
+            assert.equal(nativeKind !== 'none' && ownership.host === 'floatingFallback', false);
+            assert.equal(nativeKind !== 'none', ownership.host === 'nativeTitleBar');
+          }
+        }
+      }
+    }
+  }
 });
 
 test('the HDS capability is gated independently of immersive surface availability', () => {
@@ -231,26 +291,35 @@ test('the HDS root title bar is clear, full bleed and bound to the shared action
 
 test('root title bar host scopes the same floating buttons and hides duplicate content actions', () => {
   const index = readEts('pages/Index.ets');
+  const primary = readEts('pages/AppPrimaryRouteSurface.ets');
   const search = readEts('features/search/ui/ReaderLibrarySearchSurface.ets');
   const discover = readEts('features/discover/ui/DiscoverPage.ets');
 
   assert.match(index, /rootTitleBarActions: this\.rootTitleBarActionKind\(\) !== 'none'/);
   assert.match(index, /rootTitleBarSafeTop: this\.appContentTopInset\(\)/);
   assert.match(index, /titleBarMenus: \(\): void => \{ this\.rootTitleBarMenus\(\); \}/);
-  assert.match(index, /private rootTitleBarActionKind\(\): ReaderRootTitleBarActionKind \{\s*const capabilities = readerHarmonyCapabilities\(\);\s*return readerRootTitleBarActionKind\(\{/);
+  assert.match(index, /private rootTitleBarOwnership\(\): ReaderRootTitleBarActionOwnership \{\s*const capabilities = readerHarmonyCapabilities\(\);\s*return resolveReaderRootTitleBarActionOwnership\(\{/);
+  assert.match(index, /private bookshelfFloatingActionsHost\(\): ReaderRootTitleBarActionHost \{\s*const ownership = this\.rootTitleBarOwnership\(\);\s*return ownership\.action === 'bookshelf' \? ownership\.host : 'none';\s*\}/);
+  assert.match(index, /private discoverFloatingActionsHost\(\): ReaderRootTitleBarActionHost \{\s*const ownership = this\.rootTitleBarOwnership\(\);\s*return ownership\.action === 'discover' \? ownership\.host : 'none';\s*\}/);
   assert.match(index, /private rootTitleBarMenus\(\) \{\s*if \(this\.rootTitleBarActionKind\(\) === 'bookshelf'\) \{[\s\S]*?ReaderFloatingGlassButton\(\{\s*symbol: readerUiSymbol\('search'\),\s*identity: 'reader-bookshelf-search-entry', label: '搜索书籍'/);
   assert.match(index, /symbol: readerMoreSymbol\(true\),\s*presentation: readerMorePresentation\(true\),\s*identity: this\.rootTitleBarMoreIdentity\(\), label: '更多操作'/);
   assert.match(index, /symbol: readerUiSymbol\('refresh'\),\s*identity: 'reader-discover-refresh', label: '刷新'/);
-  assert.match(index, /rootTitleBarActionsActive: this\.rootTitleBarActionKind\(\) !== 'none'/);
+  assert.match(index, /floatingActionsHost: this\.bookshelfFloatingActionsHost\(\)/);
+  assert.match(index, /floatingActionsHost: this\.discoverFloatingActionsHost\(\)/);
+  assert.match(primary, /idleActionsInteractive: \$\$\.scope\.foreground && !\$\$\.scope\.covered && \$\$\.actions\.bookshelfAcceptsInput/);
 
   const nativeIdleBranch = search.match(
     /if \(this\.nativeChrome\(\) && this\.mode === 'idle'\) \{([\s\S]*?)\} else \{/,
   )?.[1] ?? '';
-  assert.match(nativeIdleBranch, /if \(!this\.rootTitleBarActionsActive\) \{\s*this\.floatingIdleActions\(\);\s*\}/);
+  assert.match(nativeIdleBranch, /if \(this\.floatingActionsHost === 'floatingFallback'\) \{\s*this\.floatingIdleActions\(\);\s*\}/);
   assert.doesNotMatch(nativeIdleBranch, /ReaderFixedHeaderHost/);
-  assert.match(discover, /if \(this\.nativeChrome\(\) && !this\.rootTitleBarActionsActive\) \{/);
+  assert.match(discover, /if \(this\.nativeChrome\(\) && this\.floatingActionsHost === 'floatingFallback'\) \{/);
   assert.match(search, /private classicLibraryBar\(\) \{[\s\S]*?this\.libraryMoreAction\(\)/);
   assert.match(search, /private libraryMoreAction\(\) \{[\s\S]*?readerMoreSymbol\(isReaderNativeChromeStyle\(this\.appearance\)\)/);
+  assert.match(search, /private scopeChanged\(\): void \{[\s\S]*?if \(this\.mode === 'idle'\) return;[\s\S]*?setTimeout\(/);
+  assert.match(search, /private surfaceTransition\(submit: boolean, dropdown: boolean\): TransitionEffect \{[\s\S]*?readerMotionAnimateParam\('search\.surface\.back', this\.reduceMotion\)/);
+  assert.match(search, /this\.results\(\);[\s\S]*?\.transition\(this\.surfaceTransition\(true, false\)\)/);
+  assert.match(search, /!this\.nativeChrome\(\)[\s\S]*?\.transition\(this\.surfaceTransition\(false, false\)\)[\s\S]*?\.transition\(this\.surfaceTransition\(false, true\)\)/);
 });
 
 test('manga catalog is a sibling of the viewport and does not block child hit-testing', () => {
