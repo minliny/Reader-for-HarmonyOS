@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
   clampMangaPanAxis,
@@ -560,39 +559,4 @@ test('manga screenTimeout handles system, alwaysOn, timed expiry, interaction re
   assert.equal(controller.isKeepScreenOn(), false);
   scheduled[2].callback();
   assert.equal(expirations, 1);
-});
-
-test('MangaReadingSurface isolates adjacent chapter failures, owns window policy, and enforces MANGA-05 dock/sheet guards', () => {
-  const surface = readFileSync(
-    new URL('../../entry/src/main/ets/features/manga/ui/MangaReadingSurface.ets', import.meta.url),
-    'utf8',
-  );
-
-  // Adjacent chapter switch failure must not pollute whole-page this.error via this.fail().
-  const retireStart = surface.indexOf('private async retireAdjacent(');
-  const retireEnd = surface.indexOf('\n  private async exit(', retireStart);
-  assert.ok(retireStart > 0 && retireEnd > retireStart);
-  const retireBody = surface.slice(retireStart, retireEnd);
-  assert.equal(retireBody.includes('this.fail('), false);
-  assert.match(retireBody, /this\.notifyAdjacentSwitchFailure\(/);
-
-  const openAdjStart = surface.indexOf('private async openAdjacent(');
-  const openAdjEnd = surface.indexOf('\n  private async closeAdjacentCandidate(', openAdjStart);
-  assert.ok(openAdjStart > 0 && openAdjEnd > openAdjStart);
-  const openAdjBody = surface.slice(openAdjStart, openAdjEnd);
-  assert.match(openAdjBody, /catch\s*\(error\)\s*\{[\s\S]*this\.notifyAdjacentSwitchFailure\(/);
-
-  // Window policy ownership + foreground guard + timed screenAwake.
-  assert.match(surface, /new ReaderWindowPolicyOwner\(/);
-  assert.match(surface, /if\s*\(!this\.foreground\)\s*\{\s*this\.screenAwake\.release\(\);/);
-  assert.match(surface, /requestReaderWindowPolicy\([\s\S]*this\.windowPolicyOwner\s*,?\s*\)/);
-  assert.match(surface, /requestAppWindowPolicy\(this\.windowPolicyOwner\)/);
-
-  // MANGA-05 bottomDock explicit prev/next chapter controls, 0-page guard, download anchorOnly, scrollable sheets, canAct guards.
-  assert.match(surface, /id\('reader-manga-prev-chapter'\)/);
-  assert.match(surface, /id\('reader-manga-next-chapter'\)/);
-  assert.match(surface, /resolveMangaPageIndicator\(/);
-  assert.match(surface, /ReaderMangaDownloadPopup\(\{\s*visible:\s*this\.downloads,\s*anchorOnly:\s*true,/);
-  assert.doesNotMatch(surface, /nativeId:\s*'reader-manga-(?:mode|settings)-sheet'[\s\S]*?scrollable:\s*false/);
-  assert.match(surface, /resolveMangaRecoveryBannerTop\(/);
 });

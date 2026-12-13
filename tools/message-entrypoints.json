@@ -515,6 +515,17 @@
       "status": "registered-source-entry"
     },
     {
+      "id": "entry/src/main/ets/features/manga/ui/MangaReadingSurface.ets#MangaReadingSurface.notifyAdjacentSwitchFailure::shared.transient",
+      "file": "entry/src/main/ets/features/manga/ui/MangaReadingSurface.ets",
+      "owner": "MangaReadingSurface",
+      "member": "notifyAdjacentSwitchFailure",
+      "family": "shared.transient",
+      "category": "当前组件/控制器发起的短时反馈提示",
+      "effectiveHost": "绑定当前 mounted/foreground MangaReadingSurface 宿主，在相邻章节切换失败并回退至有效原章节后提示用户。",
+      "retireRule": "组件卸载、离场或新会话切换时调用 transientFeedback.reset() 并拒绝过期提示。",
+      "status": "registered-source-entry"
+    },
+    {
       "id": "entry/src/main/ets/features/manga/ui/MangaReadingSurface.ets#MangaTileItem.build::shared.page-state",
       "file": "entry/src/main/ets/features/manga/ui/MangaReadingSurface.ets",
       "owner": "MangaTileItem",
