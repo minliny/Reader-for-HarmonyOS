@@ -835,3 +835,141 @@ test('Batch 6: grabber stays 36x4 with sub-module tap-to-More, auto-brightness p
     assert.equal(storageLinks.length, 0, `${rel} must not retain read-only @StorageLink`);
   }
 });
+
+test('Round 2 Guardrail A: control bar and shared surfaces never clear prior borderRadius or press radius with border()', () => {
+  const controlBarAndSurfacePaths = [
+    'features/reading/ui/ReaderControlPanelHost',
+    'features/reading/ui/ReaderControlPanelSurface',
+    'features/reading/ui/ReaderControlPanelModuleContent',
+    'features/reading/ui/ReaderControlDirectoryHost',
+    'features/reading/ui/ReaderControlDirectoryOperationsHost',
+    'features/reading/ui/ReaderControlTopBar',
+    'features/reading/ui/ReaderControlHeaderChrome',
+    'features/reading/ui/ReaderControlQuickHome',
+    'features/reading/ui/ReaderControlChapterProgressCard',
+    'features/reading/ui/ReaderControlModuleNavigation',
+    'features/reading/ui/ReaderControlAutoPageContent',
+    'features/reading/ui/ReaderControlAutoPageIslandSection',
+    'features/reading/ui/ReaderIslandRefinedControls',
+    'features/reading/ui/ReaderControlTtsContent',
+    'features/reading/ui/ReaderControlAppearanceContent',
+    'features/reading/ui/ReaderControlSettingsContent',
+    'features/reading/ui/ReaderControlDirectoryContent',
+    'features/reading/ui/ReaderCatalogContent',
+    'features/reading/ui/ReaderDirectoryNavigationSurface',
+    'features/reading/ui/ReaderDirectoryChapterRow',
+    'features/reading/ui/ReaderControlSearchContent',
+    'features/reading/ui/ReaderControlReplaceContent',
+    'features/reading/ui/ReaderSessionCapsule',
+    'features/reading/ui/ReaderSessionLaunchStage',
+    'features/reading/ui/ReaderReadingSurfaceHost',
+    'features/manga/ui/MangaReadingSurface',
+    'features/manga/ui/ReaderMangaDownloadPopup',
+    'ui/chrome/ReaderReadingTopBar',
+    'ui/patterns/ReaderDirectoryList',
+    'ui/surfaces/ReaderBottomSheet',
+    'ui/surfaces/ReaderPanelFrame',
+    'ui/surfaces/ReaderSurfaceMaterial',
+    'ui/surfaces/ReaderActionMenuSurface',
+    'ui/surfaces/ReaderBoundedSurface',
+    'ui/surfaces/ReaderBoundedSurfaceHeader',
+  ];
+
+  const isZeroPressFeedback = callNode => {
+    if (!ts.isNewExpression(callNode) || callNode.expression.getText() !== 'ReaderPressFeedback') return true;
+    const args = callNode.arguments ?? [];
+    if (args.length < 4) return false;
+    return args[2].getText() === '0' && args[3].getText() === '0';
+  };
+
+  const hasExplicitBorderRadiusProp = borderArg => {
+    if (!borderArg || !ts.isObjectLiteralExpression(borderArg)) return false;
+    return borderArg.properties.some(prop => ts.isPropertyAssignment(prop) && prop.name.getText() === 'radius');
+  };
+
+  const violations = [];
+  for (const rel of controlBarAndSurfacePaths) {
+    const tree = source(rel);
+    const lineOf = pos => tree.getLineAndCharacterOfPosition(pos).line + 1;
+
+    // 1. Check every EtsComponentExpression outer modifier chain
+    const components = findNodes(tree, node => node.kind === ts.SyntaxKind.EtsComponentExpression);
+    for (const component of components) {
+      const chain = [];
+      let cur = component;
+      while (cur.parent && ts.isPropertyAccessExpression(cur.parent) && cur.parent.expression === cur &&
+          cur.parent.parent && ts.isCallExpression(cur.parent.parent) && cur.parent.parent.expression === cur.parent) {
+        cur = cur.parent.parent;
+        chain.push(cur);
+      }
+      let radiusLine = -1;
+      for (const call of chain) {
+        const name = attributeName(call);
+        if (name === 'borderRadius') {
+          radiusLine = lineOf(call.getStart());
+        } else if (name === 'attributeModifier') {
+          const arg = call.arguments[0];
+          if (arg && ts.isNewExpression(arg) && arg.expression.getText() === 'ReaderPressFeedback' && !isZeroPressFeedback(arg)) {
+            radiusLine = lineOf(call.getStart());
+          }
+        } else if (name === 'border' && radiusLine > 0 && !hasExplicitBorderRadiusProp(call.arguments[0])) {
+          violations.push(`${rel}.ets:${lineOf(call.getStart())} calls .border() without radius after line ${radiusLine}`);
+        }
+      }
+    }
+
+    // 2. Check AttributeModifier applyNormalAttribute / apply* methods on instance.* chains
+    const unwindChain = callNode => {
+      const items = [];
+      let cur = callNode;
+      while (ts.isCallExpression(cur) && ts.isPropertyAccessExpression(cur.expression)) {
+        items.push(cur);
+        cur = cur.expression.expression;
+      }
+      return ts.isIdentifier(cur) && cur.text === 'instance' ? items.reverse() : undefined;
+    };
+    const scanStatements = statements => {
+      let radiusSet = false;
+      for (const stmt of statements) {
+        if (ts.isIfStatement(stmt)) {
+          const thenStmts = ts.isBlock(stmt.thenStatement) ? stmt.thenStatement.statements : [stmt.thenStatement];
+          const elseStmts = stmt.elseStatement === undefined ? [] :
+            (ts.isBlock(stmt.elseStatement) ? stmt.elseStatement.statements : [stmt.elseStatement]);
+          const thenRadius = scanStatements(thenStmts);
+          const elseRadius = scanStatements(elseStmts);
+          const thenReturns = thenStmts.some(s => ts.isReturnStatement(s));
+          const elseReturns = elseStmts.some(s => ts.isReturnStatement(s));
+          if (!thenReturns && thenRadius) radiusSet = true;
+          if (!elseReturns && elseRadius) radiusSet = true;
+          continue;
+        }
+        const text = stmt.getText();
+        if (ts.isExpressionStatement(stmt)) {
+          const chain = unwindChain(stmt.expression);
+          if (chain !== undefined) {
+            for (const call of chain) {
+              const name = call.expression.name.text;
+              if (name === 'borderRadius') {
+                radiusSet = true;
+              } else if (name === 'border' && radiusSet && !hasExplicitBorderRadiusProp(call.arguments[0])) {
+                violations.push(`${rel}.ets:${lineOf(call.expression.name.getStart())} instance.border() clears prior borderRadius`);
+              }
+            }
+            continue;
+          }
+          if (/\.applyNormalAttribute\s*\(\s*instance\s*\)/.test(text) && text.includes('ReaderPressFeedback')) {
+            const newExprs = findNodes(stmt, n => ts.isNewExpression(n) && n.expression.getText() === 'ReaderPressFeedback');
+            if (newExprs.some(n => !isZeroPressFeedback(n))) radiusSet = true;
+          }
+        }
+      }
+      return radiusSet;
+    };
+    const methods = findNodes(tree, node => ts.isMethodDeclaration(node) && node.body);
+    for (const m of methods) {
+      const paramName = m.parameters[0]?.name.getText();
+      if (paramName === 'instance') scanStatements(m.body.statements);
+    }
+  }
+  assert.deepEqual(violations, [], `border() without radius clears prior borderRadius:\n${violations.join('\n')}`);
+});

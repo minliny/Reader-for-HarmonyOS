@@ -129,6 +129,7 @@ export struct ReaderControlModuleNavigation {
     .backgroundColor(Color.Transparent)
     .borderRadius(MODULE_CIRCLE_RADIUS)
     .opacity(module === 'tts' && this.ttsUnavailable ? 0.72 : 1)
+    .accessibilityDescription(module === 'tts' && this.ttsUnavailable ? '当前不支持朗读，点击查看原因' : '')
     .attributeModifier(new ReaderActionAccessibility(label, this.actionEnabled, this.isActiveModule(module), true, undefined, 'nativeButton'))
     .onTouch((event: TouchEvent): void => this.observePress(event, module))
     .onClick(this.moduleClickHandler(module, this.actionScope));

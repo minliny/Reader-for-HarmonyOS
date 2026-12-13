@@ -887,3 +887,37 @@ test('secondary fixed headers and shared surfaces retain their existing ownershi
   assert.match(read('features/bookshelf/ui/BookshelfSecondary.ets'), /ReaderStandardPage\(\{[^}]*chromeMode: this\.chromeMode/);
   assert.match(read('features/reading/ui/ReaderFullDirectory.ets'), /resolveReaderPageChromeFrameStyle\(\{[^}]*scrolled: this\.headerScrolled/);
 });
+
+test('Round 2 Guardrails B & C: PanelSurface keys AttributeModifier cache by direct and MoreDetailsSheet scopes shared IDs', () => {
+  const read = (relative: string): string => fs.readFileSync(path.join(ETS_ROOT, relative), 'utf8');
+
+  // Guardrail B: direct vs base shells never share one AttributeModifier instance, and ReaderFrostedSurfaceModifier guards undefined border before borderRadius
+  const host = read('features/reading/ui/ReaderControlPanelHost.ets');
+  const paintFn = host.slice(host.indexOf('private panelSurfacePaint('), host.indexOf('private scrimModifier('));
+  assert.match(paintFn, /direct:\s*boolean/);
+  assert.match(paintFn, /\$\{direct\s*\?\s*1\s*:\s*0\}/, 'shellPaintCache key must isolate direct vs base dock AttributeModifiers');
+  assert.match(paintFn, /style:\s*OutlineStyle\.SOLID/, 'PanelSurface outer outline must specify OutlineStyle.SOLID');
+
+  const material = read('ui/surfaces/ReaderSurfaceMaterial.ets');
+  const frostedApply = material.slice(material.indexOf('export class ReaderFrostedSurfaceModifier'), material.indexOf('export function readerClearSurfaceEffect'));
+  assert.match(frostedApply, /if\s*\(\s*this\.border\s*!==\s*undefined\s*\)\s*instance\.border\(this\.border\);\s*\n\s*if\s*\([^\n]+\)\s*instance\.borderRadius\(this\.radius\)\.clip\(this\.clip\);/,
+    'ReaderFrostedSurfaceModifier must guard non-undefined border before borderRadius().clip()');
+
+  // Guardrail C: Appearance and Settings isolate duplicated IDs when moreSheetMode is active
+  const appearance = read('features/reading/ui/ReaderControlAppearanceContent.ets');
+  assert.match(appearance, /private\s+scopedId\(baseId:\s*string\):\s*string\s*\{\s*return\s+this\.moreSheetMode\s*\?\s*`\$\{baseId\}-more`\s*:\s*baseId;\s*\}/);
+  for (const prefix of [
+    'reader-control-theme-',
+    'reader-control-font-',
+    'reader-control-font-grid',
+    'reader-control-appearance-metric-step-',
+    'reader-control-appearance-metric-value-',
+  ]) {
+    assert.ok(appearance.includes(`this.scopedId('${prefix}`), `ReaderControlAppearanceContent must scope ${prefix} with scopedId`);
+  }
+
+  const settings = read('features/reading/ui/ReaderControlSettingsContent.ets');
+  assert.match(settings, /private\s+scopedId\(baseId:\s*string\):\s*string\s*\{\s*return\s+this\.moreSheetMode\s*\?\s*`\$\{baseId\}-more`\s*:\s*baseId;\s*\}/);
+  assert.ok(settings.includes('this.scopedId(`reader-control-settings:${option.key}`'));
+  assert.ok(settings.includes("this.scopedId('reader-control-settings-pageTurn-' + style)"));
+});
