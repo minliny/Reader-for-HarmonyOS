@@ -801,9 +801,10 @@ export struct ReaderPageInteractionLayer {
   private logGestureDrop(reason: ReaderPageGestureDropReason, startX: number, startY: number,
     dx: number, dy: number, durationMs: number, left: number, right: number, bottom: number): void {
     hilog.info(0x5244, 'Reader',
-      'GESTURE_DROP reason=%{public}s startX=%{public}.1f startY=%{public}.1f dx=%{public}.1f dy=%{public}.1f ' +
-      'durationMs=%{public}.1f insets=%{public}.1f/%{public}.1f/%{public}.1f',
-      reason, startX, startY, dx, dy, durationMs, left, right, bottom);
+      'GESTURE_DROP reason=%{public}s startX=%{public}s startY=%{public}s dx=%{public}s dy=%{public}s ' +
+      'durationMs=%{public}s insets=%{public}s/%{public}s/%{public}s',
+      reason, startX.toFixed(1), startY.toFixed(1), dx.toFixed(1), dy.toFixed(1),
+      durationMs.toFixed(1), left.toFixed(1), right.toFixed(1), bottom.toFixed(1));
   }
 
   private ownPointer(event: TouchEvent): void {

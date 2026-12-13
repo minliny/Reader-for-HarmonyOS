@@ -242,13 +242,13 @@ function integer(raw: JsonObject, key: string): number {
 /** Legacy directory UI can collect bounded projections after the visible entry.
  * Every page is bound to one revision; never concatenate changed catalogs. */
 export async function readReadingCatalog(runtime: ReadingGatewayRuntime, sourceId: string, bookId: string,
-  isCurrent: () => boolean): Promise<{ bookId: string; entries: LocalReadingTocEntry[]; revision: string } | undefined> {
+  isCurrent: () => boolean): Promise<{ bookId: string; entries: LocalReadingTocEntry[]; revision: string; readableChapterCount: number } | undefined> {
   if (runtime.supportsCoreCapability?.('reading.catalog.page.v1') !== true) return undefined;
   const valid = runtime.readingEntryPreparations?.().captureContentValidity(sourceId, bookId);
   const current = (): boolean => isCurrent() && valid?.() !== false;
   const entries: LocalReadingTocEntry[] = [];
   const ids = new Set<number>();
-  let revision: string | undefined, count: number | undefined;
+  let revision: string | undefined, count: number | undefined, readableCount: number | undefined;
   while (true) {
     if (!current()) throw new Error('reading catalog was cancelled');
     const params: JsonObject = { sourceId, bookId, offset: entries.length, limit: 256 };
@@ -261,8 +261,13 @@ export async function readReadingCatalog(runtime: ReadingGatewayRuntime, sourceI
     if (data['kind'] === 'changed') throw new Error('READING_CATALOG_REVISION_CHANGED');
     if (data['kind'] !== 'ready') throw new Error('invalid reading catalog result');
     const nextRevision = string(data, 'revision'), nextCount = integer(data, 'chapterCount');
-    if (!nextRevision || (revision !== undefined && nextRevision !== revision) || (count !== undefined && nextCount !== count)) throw new Error('READING_CATALOG_REVISION_CHANGED');
+    const nextReadableCount = data['readableChapterCount'] === undefined ? undefined : integer(data, 'readableChapterCount');
+    if (!nextRevision || (revision !== undefined && nextRevision !== revision) || (count !== undefined && nextCount !== count) ||
+      (readableCount !== undefined && nextReadableCount !== undefined && nextReadableCount !== readableCount)) {
+      throw new Error('READING_CATALOG_REVISION_CHANGED');
+    }
     revision = nextRevision; count = nextCount;
+    if (nextReadableCount !== undefined) readableCount = nextReadableCount;
     const rawEntries = data['entries'];
     if (integer(data, 'offset') !== entries.length || !Array.isArray(rawEntries) || rawEntries.length > 256 ||
       entries.length + rawEntries.length > count || (rawEntries.length === 0 && entries.length < count)) throw new Error('invalid reading catalog page');
@@ -271,7 +276,14 @@ export async function readReadingCatalog(runtime: ReadingGatewayRuntime, sourceI
       if (entry.position !== entries.length || ids.has(entry.index)) throw new Error('invalid reading catalog order');
       ids.add(entry.index); entries.push(entry);
     }
-    if (entries.length === count) return { bookId, entries, revision };
+    if (entries.length === count) {
+      return {
+        bookId,
+        entries,
+        revision,
+        readableChapterCount: readableCount ?? entries.filter((entry): boolean => entry.navigable !== false).length,
+      };
+    }
     await new Promise<void>((resolve): void => { setTimeout(resolve, 0); });
   }
 }

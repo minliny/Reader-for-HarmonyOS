@@ -166,7 +166,21 @@ export class ReaderChapterSessionController {
           }),
           currentChapter: (): ReadingSessionChapter | undefined => this.ctx.renderState.published.currentChapter,
           resumeOnlyChapterIndex: (): number | undefined => this.resumeOnlyChapterIndex,
-          installCatalog: (entries, current): void => this.installEntryCatalog(entries, current, this.resumeOnlyChapterIndex),
+          verifyResumeChapter: (entries: LocalReadingTocEntry[], current: ReadingSessionChapter): 'verified' | 'resume-only' | 'mismatch' =>
+            this.gateway?.reconcileResumeChapter(current, entries) ??
+              (entries.some((entry: LocalReadingTocEntry): boolean => entry.index === current.chapterIndex && entry.navigable !== false) ?
+                'verified' : 'resume-only'),
+          installCatalog: (entries, current): void => {
+            if (this.resumeOnlyChapterIndex === current.chapterIndex &&
+              entries.some((entry: LocalReadingTocEntry): boolean => entry.index === current.chapterIndex && entry.navigable !== false)) {
+              this.resumeOnlyChapterIndex = undefined;
+            }
+            if (this.ctx.renderState.published.catalogNavigation?.readableChapterCount === 0 &&
+              entries.some((entry: LocalReadingTocEntry): boolean => entry.navigable !== false)) {
+              this.ctx.renderState.published.catalogNavigation = undefined;
+            }
+            this.installEntryCatalog(entries, current, this.resumeOnlyChapterIndex);
+          },
           afterAdmitted: (): void => {
             this.effects.drainTurnPreparation();
             this.loadVisibleContentMetrics();
@@ -635,9 +649,16 @@ export class ReaderChapterSessionController {
         admitSession: (): boolean => this.mountedState && this.ctx.route.isReaderIdentityCurrent(),
         beginCatalogUpdate: (): void => {
           this.ctx.renderState.published.catalogPending = false;
+          this.ctx.renderState.session.entryCatalogLoadFailed = false;
           this.ctx.renderState.published.catalogNavigation = undefined;
         },
-        installCatalog: (newEntries, chapter): void => this.installEntryCatalog(newEntries, chapter),
+        installCatalog: (newEntries, chapter): void => {
+          if (this.resumeOnlyChapterIndex === chapter.chapterIndex &&
+            this.gateway?.reconcileResumeChapter(chapter, newEntries) === 'verified') {
+            this.resumeOnlyChapterIndex = undefined;
+          }
+          this.installEntryCatalog(newEntries, chapter, this.resumeOnlyChapterIndex);
+        },
         afterAdmitted: this.effects.onCatalogUpdated,
       },
     );
@@ -1175,6 +1196,7 @@ export class ReaderChapterSessionController {
 
   scheduleCatalog(): void {
     if (this.ctx.renderState.published.catalogPending || !this.mountedState) return;
+    this.ctx.renderState.session.entryCatalogLoadFailed = false;
     this.ctx.renderState.published.catalogPending = true;
     this.ctx.renderState.session.entryCatalogLoading = true;
     this.hydration.scheduleCatalog();

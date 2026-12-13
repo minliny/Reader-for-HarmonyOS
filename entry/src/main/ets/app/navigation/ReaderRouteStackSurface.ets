@@ -118,6 +118,7 @@ export struct ReaderRouteStackSurface {
   private mounted: boolean = false;
   private lastRootFooterRoute: ReaderRouteSurfaceKey | undefined = undefined;
   private lastRootFooterActive: boolean | undefined = undefined;
+  private rootFooterSyncGeneration: number = 0;
   private routeUpdate: number = 0;
   private animationGeneration: number = 0;
   private tabGeneration: number = 0;
@@ -165,7 +166,12 @@ export struct ReaderRouteStackSurface {
     if (this.lastRootFooterRoute === route && this.lastRootFooterActive === active) return;
     this.lastRootFooterRoute = route;
     this.lastRootFooterActive = active;
-    this.onRootFooterStateChange({ route, active });
+    const generation = ++this.rootFooterSyncGeneration;
+    // Defer parent @State updates past the current ArkUI render/@Watch pass.
+    void Promise.resolve().then((): void => {
+      if (generation !== this.rootFooterSyncGeneration) return;
+      this.onRootFooterStateChange({ route, active });
+    });
   }
 
   private routePath(route: ReaderRouteSurfaceKey): NavPathInfo {

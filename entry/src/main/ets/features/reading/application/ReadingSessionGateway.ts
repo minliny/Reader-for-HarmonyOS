@@ -1192,21 +1192,34 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
   }
 
   async ensureRemoteSession(isCurrent?: () => boolean,
-    priority: BookRequestPriority = 'foreground'): Promise<RemoteReadingSession> {
+    priority: BookRequestPriority = 'foreground',
+    forceRefresh: boolean = false): Promise<RemoteReadingSession> {
     if (this.source.kind !== 'remote') throw new Error('local reader has no remote acquisition');
     if (isCurrent?.() === false) throw new Error('reading acquisition cancelled');
     if (this.pendingSourceSwitchResolver !== undefined) await this.ensureSourceSwitchAdmission(isCurrent);
-    if (this.source.session !== undefined) return this.source.session;
     const source = this.source;
-    const seed = source.seed;
+    if (!forceRefresh && source.session !== undefined) return source.session;
     const acquisition = this.runtimeOwner.bookAcquisitions?.();
-    if (seed === undefined || acquisition === undefined) throw new Error('READING_SESSION_ACQUISITION_UNAVAILABLE');
-    const admission = await acquisition.acquireBookWithBackgroundRefresh(seed, {
-      isCurrent,
-    }, priority, (): boolean => this.initialChapterSettled);
+    if (acquisition === undefined) throw new Error('READING_SESSION_ACQUISITION_UNAVAILABLE');
+    let session: RemoteReadingSession;
+    let backgroundRefresh: Promise<RemoteReadingSession> | undefined;
+    if (forceRefresh) {
+      const seed = source.seed ?? (source.session !== undefined ?
+        remoteReadingRefreshSeed(source.session, source.session.sourceVersion) : undefined);
+      if (seed === undefined) throw new Error('READING_SESSION_ACQUISITION_UNAVAILABLE');
+      session = await acquisition.acquireBook(seed, { forceRefresh: true, isCurrent }, priority);
+    } else {
+      const seed = source.seed;
+      if (seed === undefined) throw new Error('READING_SESSION_ACQUISITION_UNAVAILABLE');
+      const admission = await acquisition.acquireBookWithBackgroundRefresh(seed, {
+        isCurrent,
+      }, priority, (): boolean => this.initialChapterSettled);
+      if (isCurrent?.() === false) throw new Error('reading acquisition cancelled');
+      if (source.session !== undefined) return source.session;
+      session = admission.session;
+      backgroundRefresh = admission.backgroundRefresh;
+    }
     if (isCurrent?.() === false) throw new Error('reading acquisition cancelled');
-    if (source.session !== undefined) return source.session;
-    const session = admission.session;
     if (session.identity.sourceId !== this.sourceId || session.identity.bookId !== this.bookId) {
       throw new Error('READING_SESSION_IDENTITY_MISMATCH');
     }
@@ -1214,7 +1227,9 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
       source.session = session;
       source.onSessionReady?.(session);
     }
-    observeCatalogRefresh(source, this.identity, admission.backgroundRefresh, isCurrent);
+    if (backgroundRefresh !== undefined) {
+      observeCatalogRefresh(source, this.identity, backgroundRefresh, isCurrent);
+    }
     return session;
   }
 
@@ -1263,18 +1278,57 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
     return toc;
   }
 
+  reconcileResumeChapter(chapter: ReadingSessionChapter, entries: LocalReadingTocEntry[]): 'verified' | 'resume-only' | 'mismatch' {
+    const entry = entries.find((item): boolean => item.index === chapter.chapterIndex);
+    if (entry === undefined) return 'mismatch';
+    if (entry.navigable === false) return 'resume-only';
+    if (this.source.kind === 'remote' && chapter.chapterUrl !== undefined && chapter.chapterUrl.trim().length > 0 &&
+      this.source.session !== undefined) {
+      const remoteEntry = this.source.session.entries.find((item): boolean => item.index === chapter.chapterIndex);
+      if (remoteEntry === undefined || remoteEntry.url !== chapter.chapterUrl) return 'mismatch';
+    }
+    if (this.resumeOnlyEntryScope?.chapterIndex === chapter.chapterIndex) {
+      this.resumeOnlyEntryScope = undefined;
+    }
+    return 'verified';
+  }
+
   private async loadTocProjection(bookId: string, isCurrent?: () => boolean): Promise<LocalReadingToc> {
     this.assertBook(bookId);
+    let stalePersistedCatalog = false;
     if (!this.hasPendingSourceSwitch()) {
       const catalog = await readReadingCatalog(this.runtimeOwner, this.sourceId, bookId, (): boolean => isCurrent?.() !== false);
-      if (catalog !== undefined) return catalog;
+      if (catalog !== undefined && (this.source.kind === 'local' ||
+        (catalog.readableChapterCount > 0 && catalog.entries.some((entry): boolean => entry.navigable !== false)))) {
+        return catalog;
+      }
+      stalePersistedCatalog = catalog !== undefined && this.source.kind === 'remote';
     }
     if (this.source.kind === 'local') {
       return ReadingSessionGateway.loadLocalToc(this.runtimeOwner, bookId, isCurrent);
     }
     if (isCurrent?.() === false) throw new Error('reading catalog request was cancelled');
-    const session = await this.ensureRemoteSession(isCurrent);
-    const entries = await ReadingSessionGateway.loadCachedTocProjection(this.runtimeOwner, session, isCurrent);
+    let session = await this.ensureRemoteSession(isCurrent, 'foreground', stalePersistedCatalog);
+    let entries: RemoteReadingTocEntry[];
+    try {
+      entries = await ReadingSessionGateway.loadCachedTocProjection(this.runtimeOwner, session, isCurrent);
+    } catch (error) {
+      if (stalePersistedCatalog || isCurrent?.() === false || !(error instanceof RemoteReadingGatewayError) ||
+        (error.code !== 'sourceVersionChanged' && error.code !== 'cachedSessionUnavailable')) {
+        throw error;
+      }
+      session = await this.ensureRemoteSession(isCurrent, 'foreground', true);
+      entries = await ReadingSessionGateway.loadCachedTocProjection(this.runtimeOwner, session, isCurrent);
+    }
+    if (!entries.some((entry): boolean => entry.navigable !== false && entry.url.trim().length > 0)) {
+      if (!stalePersistedCatalog) {
+        session = await this.ensureRemoteSession(isCurrent, 'foreground', true);
+        entries = await ReadingSessionGateway.loadCachedTocProjection(this.runtimeOwner, session, isCurrent);
+      }
+      if (!entries.some((entry): boolean => entry.navigable !== false && entry.url.trim().length > 0)) {
+        throw new RemoteReadingGatewayError('cachedSessionUnavailable', 'REMOTE_TOC_NOT_DOWNLOADED', 'cache.book.status');
+      }
+    }
     return { bookId, entries: entries.map(entry => remoteReadingDirectoryRow(entry, 'unknown', true)) };
   }
 
