@@ -373,7 +373,6 @@ export class ReadingPageTurnCoordinator<TLayout, TPage, TPrepared extends Reader
   }
 
   deferExit(pending: boolean): void { this.deferred.exit = pending; }
-  get exitPending(): boolean { return this.deferred.exit; }
   deferRequestedChapter(): void { this.deferred.requestChanged = true; }
   deferChapterSelection(selection: TSelection): void { this.deferred.selection = selection; }
   discardDeferredSelectionIf(stale: (selection: TSelection) => boolean): void {
@@ -578,10 +577,6 @@ export class ReadingPageTurnCoordinator<TLayout, TPage, TPrepared extends Reader
     if (destination === undefined) return 'rollback';
     this.settlement.begin(destination, lifecycle, generation);
     return 'persisting';
-  }
-
-  beginPersistence(candidate: TPrepared, lifecycle: number, generation: number): void {
-    if (generation === this.generation) this.settlement.begin(candidate, lifecycle, generation);
   }
 
   joinPersistence(generation: number, presented: boolean,

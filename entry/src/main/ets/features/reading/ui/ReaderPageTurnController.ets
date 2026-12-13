@@ -20,7 +20,6 @@ import {
   readerThemeDefinition,
   type ReaderThemeDefinition,
 } from '../../../ui/foundation/ReaderThemeRegistry';
-import { readerTransitionFrameSamplingEnabled } from '../../../ui/foundation/ReaderTransitionSignals';
 import type { ReaderAppearanceSnapshot, ReaderAppearanceTheme } from '../application/ReaderAppearanceState';
 import { lastVisibleReadingScalar, persistReaderMeasuredProgress, type ReaderMeasuredProgressGateway } from '../application/ReadingFirstPageOpening';
 import {
@@ -37,7 +36,6 @@ import {
   ReadingPageTurnCoordinator,
   type ReaderFrozenPageTurnProjection,
   type ReaderPageTurnDeferredWork,
-  type ReaderPageTurnFrameEvidence,
   type ReaderPageTurnGestureRenderer,
   type ReaderPageTurnSlideHost,
   type ReaderPreparedNeighbourOwner,
@@ -47,7 +45,6 @@ import { readingChapterLayoutMap } from '../application/ReadingSurfaceLayoutMap'
 import type { ReadingSessionChapter } from '../application/ReadingChapterWindow';
 import type { ReaderDeferredChapterSelection } from '../presentation/ReaderChapterSelectionOwner';
 import {
-  READER_BOOKMARK_RIBBON_REST_EXPOSED_VP,
   ReaderBookmarkRibbonFrame,
   ReaderPageBookmarkSnapshot,
   readerBookmarkCommittedHint,
@@ -58,7 +55,6 @@ import {
   readerBookmarkPageStatus,
   readerBookmarkRibbonPull,
   readerBookmarkRibbonRest,
-  type ReaderBookmarkStatus,
   type ReaderCurrentPageBookmarkRequest,
   type ReaderPageBookmarkToggleRequest,
 } from '../presentation/ReaderBookmarkProjection';
@@ -72,7 +68,6 @@ import {
 import type { ReaderPageTurnOrigin, ReaderTtsFollowLease } from '../presentation/ReaderReadingFollowTypes';
 import type { PhysicalReadingPage, ReadingSurfacePageFragment } from '../presentation/ReadingPhysicalPageModels';
 import {
-  readerAppearanceSnapshotFontFamily,
   readerAppearanceChromeTone,
 } from './ReaderAppearanceRenderStyle';
 import {
@@ -85,11 +80,10 @@ import {
   bookTurnInput,
   stopBookTurnMotion,
   updateBookTurnMotionInPlace,
+  type BookTurnMotionState,
 } from './BookTurnNativeBridge';
 import type { ReaderReadingLayoutSnapshot } from './ReaderLayoutGeometry';
 import {
-  READER_PAGE_CHROME_BATTERY_GAP,
-  READER_PAGE_CHROME_BATTERY_WIDTH,
   type ReaderPageChromeLayoutSnapshot,
 } from './ReaderPageChromeLayout';
 import { firstReaderParagraphStart, type ReaderPageGeometryHost } from './ReaderPageGeometryHost';
@@ -133,13 +127,6 @@ interface ReaderCapturedPageBookmarkAnchor {
 }
 
 export type ReaderBookmarkUnavailableReason = 'busy' | 'unavailable';
-
-interface ReaderSlidingOrigin {
-  readonly target: number;
-  readonly generation: number;
-  readonly chapterIndex: number;
-  readonly pageStartScalar: number;
-}
 
 interface ReaderSettlementTimer {
   set: (delayMs: number, callback: () => void) => number;
@@ -206,34 +193,24 @@ export class ReaderPageTurnController {
 
   private activePreparation: ReaderPageTurnPreparation | undefined = undefined;
   private automaticStart: ReaderAutomaticPageStart | undefined = undefined;
-  private automaticPresentationGeneration: number = 0;
   private activePreparedOrigin: ReaderPageTurnOrigin = 'manual';
   private activePreparedAutoGeneration: number = 0;
 
   private activePointerId: number = -1;
   private pointerDown: boolean = false;
   private rollbackRevisionGeneration: number = -1;
+  private pendingRollbackRearmAuto: boolean = true;
   private pointerCompletionTimer: number = -1;
-  private deferredResolutionPending: boolean = false;
-  private pendingPointerDirection: ReaderPageTurnDirection | undefined = undefined;
-  private pendingAutomaticDirection: ReaderPageTurnDirection | undefined = undefined;
-  private slideCancelTimer: number = -1;
   private nativeSlideTimer: number = -1;
   private nativeSlideToken: number = 0;
   private dragOriginOffsetX: number | undefined = undefined;
-  private frozenLayout: ReaderReadingLayoutSnapshot | undefined = undefined;
   private originReceipt: ReaderPageTurnOriginReceipt | undefined = undefined;
-  private slidingOrigin: ReaderSlidingOrigin | undefined = undefined;
-  private activePerformanceTrace: string = '';
 
   // Bookmark pull gesture & ribbon state
   private bookmarkGeneration: number = 0;
   private activeBookmarkGesture: ReaderBookmarkGestureTicket | undefined = undefined;
-  private bookmarkPreviewStatus: ReaderBookmarkStatus = 'unknown';
-  private bookmarkPreviewAnchor: string = '';
   private bookmarkLastLatchedTarget: boolean | undefined = undefined;
   private bookmarkRollbackAnimator: AnimatorResult | undefined = undefined;
-  private bookmarkRollbackTimer: number = -1;
   private bookmarkLatchTimer: number = -1;
   private bookmarkUnavailableTimer: number = -1;
   private bookmarkUnavailableGeneration: number = 0;
@@ -296,6 +273,7 @@ export class ReaderPageTurnController {
         projection: ctx.renderState.pageTurn,
         context: (): UIContext => this.ctx.route.uiContext(),
         mounted: (): boolean => this.ctx.renderState.published.mounted && this.ctx.route.appForeground(),
+        sessionMounted: (): boolean => this.ctx.renderState.published.mounted,
         exiting: (): boolean => this.ctx.renderState.published.exiting,
         lifecycle: (): number => this.ctx.renderState.published.lifecycleGeneration,
         surfaceMounted: (): boolean => this.shouldMountBookTurnSurface(),
@@ -322,7 +300,7 @@ export class ReaderPageTurnController {
         finishRollback: (generation: number): void => this.finishRollback(generation),
         finishSuccessfulPresentation: (generation: number): void => this.finishPresentation(generation),
         automaticStartPending: (): boolean => this.automaticStart !== undefined && !this.automaticStart.started,
-        clearAutomaticStart: (): void => this.setAutomaticStart(undefined),
+        clearAutomaticStart: (): void => this.clearAutomaticStart(),
         cancelAutomaticStart: (): void => this.cancelAutomaticPageStart(),
         animateRollback: (): void => {
           this.rollback(false);
@@ -350,16 +328,46 @@ export class ReaderPageTurnController {
     const active = this.ctx.renderState.pageTurn.pageTurnSettlementActive || this.bridge.motion !== undefined;
     const uncommitted = active && !this.settlement.commitStarted;
     this.retirePointer();
-    this.bridge.session.release(true);
-    this.bridge.releaseContent();
+    if (this.shouldMountBookTurnSurface()) {
+      this.bridge.session.release(true);
+      this.bridge.releaseContent();
+      if (uncommitted) {
+        this.coordinator.cancelRapid();
+        this.completeRollback(this.coordinator.generation, false);
+      } else if (active) {
+        this.pendingRollbackRearmAuto = false;
+        this.bridge.fail();
+        if (this.ctx.renderState.pageTurn.pageTurnSettlementActive) {
+          this.effects.handoffPendingProgress();
+          this.releaseRecoveryInput();
+        }
+      }
+      return;
+    }
     if (uncommitted) {
-      this.retryUncommittedAutomaticPage();
-      this.clearAutomaticStart();
-      this.coordinator.clearProjection();
       this.coordinator.cancelRapid();
       this.completeRollback(this.coordinator.generation, false);
     } else if (active) {
-      this.bridge.fail();
+      switch (this.settlement.commitOutcome()) {
+        case 'ready-to-join':
+          this.join(this.coordinator.generation);
+          if (this.ctx.renderState.pageTurn.pageTurnSettlementActive) {
+            this.finishPresentation(this.coordinator.generation);
+          }
+          return;
+        case 'promoted':
+          this.finishPresentation(this.coordinator.generation);
+          return;
+        case 'failed':
+          this.coordinator.cancelRapid();
+          this.completeRollback(this.coordinator.generation, false);
+          return;
+        case 'in-flight':
+        case 'idle':
+          this.effects.handoffPendingProgress();
+          this.releaseRecoveryInput();
+          return;
+      }
     }
   }
 
@@ -526,10 +534,6 @@ export class ReaderPageTurnController {
     return this.activePreparation;
   }
 
-  setAutomaticStart(start: ReaderAutomaticPageStart | undefined): void {
-    this.automaticStart = start;
-  }
-
   clearAutomaticStart(): void {
     this.automaticStart = undefined;
   }
@@ -582,7 +586,6 @@ export class ReaderPageTurnController {
       }
       pending.started = true;
       pending.startedAtMs = Date.now();
-      this.automaticPresentationGeneration = pending.generation;
       this.automaticStart = undefined;
       this.bridge.armDeadline(pending.generation);
     }));
@@ -591,15 +594,12 @@ export class ReaderPageTurnController {
   cancelAutomaticPageStart(origin?: ReaderPageTurnOrigin): void {
     const start = this.automaticStart;
     const activeOrigin = start?.origin ?? this.activePreparedOrigin;
-    if (start !== undefined && (origin === undefined || start.origin === origin)) this.clearAutomaticStart();
-    if (!this.coordinator.canRetireAutomaticTurn(this.ctx.renderState.pageTurn.pageTurnSettlementActive, activeOrigin, origin)) return;
-    if (start !== undefined && start.generation !== this.coordinator.generation) return;
-    const autoGeneration = start?.autoGeneration ?? this.activePreparedAutoGeneration;
-    this.rollback(true);
-    if (activeOrigin === 'autoTimer') {
-      this.ctx.shared.autoPage.retryTurn(autoGeneration);
-      this.rearmAutomaticAfterRollback();
+    if (!this.coordinator.canRetireAutomaticTurn(this.ctx.renderState.pageTurn.pageTurnSettlementActive, activeOrigin, origin)) {
+      if (start !== undefined && (origin === undefined || start.origin === origin)) this.clearAutomaticStart();
+      return;
     }
+    if (start !== undefined && start.generation !== this.coordinator.generation) return;
+    this.rollback(true, true);
   }
 
   scheduleBookTurnTextures(): void {
@@ -699,15 +699,46 @@ export class ReaderPageTurnController {
     this.interruptBookmarkGesture();
   }
 
-  beginPerformance(direction: ReaderPageTurnDirection, path: string): void {
-    this.activePerformanceTrace = `${direction}:${path}`;
-  }
-
-  finishPerformance(_outcome: string): void {
-    this.activePerformanceTrace = '';
-  }
-
   // ---- Invalidation & teardown ----
+
+  private resetTurnSettlement(
+    reason: 'committed' | 'rollback' | 'invalidate' | 'unknown-handoff',
+    snapOffset: number = 0,
+  ): void {
+    const activeSurfaceGeneration =
+      (reason === 'invalidate' || reason === 'unknown-handoff') &&
+      this.bridge.surfaceGeneration > 0 &&
+      this.bridge.phase !== 'idle' &&
+      this.bridge.phase !== 'released'
+        ? this.bridge.surfaceGeneration
+        : 0;
+    if (activeSurfaceGeneration > 0) {
+      this.bridge.clearActiveSurface(activeSurfaceGeneration);
+    }
+    this.coordinator.generation += 1;
+    this.coordinator.animationFinished = false;
+    this.cancelSlideAnimation(snapOffset);
+    this.coordinator.clearProjection();
+    this.clearOrigin();
+    this.clearAutomaticStart();
+    this.rollbackRevisionGeneration = -1;
+    this.pendingRollbackRearmAuto = true;
+    this.activePreparedOrigin = 'manual';
+    this.activePreparedAutoGeneration = 0;
+    this.dragOriginOffsetX = undefined;
+    this.settlement.cancelDeadline();
+    this.settlement.reset();
+    this.bridge.motion = undefined;
+    this.bridge.surfaceGeneration = 0;
+    this.bridge.phase = 'idle';
+    this.bridge.awaitingSlots = false;
+    this.bridge.staticFallbackPending = false;
+    this.ctx.renderState.pageTurn.pageTurnSettlementActive = false;
+    this.ctx.renderState.pageTurn.pageTurnOffsetX = snapOffset;
+    this.ctx.renderState.pageTurn.pageTurnPresentationWidth = 0;
+    this.ctx.renderState.pageTurn.pageTurnDirection = undefined;
+    this.ctx.renderState.pageTurn.bookTurnSurfaceOpacity = 0;
+  }
 
   invalidate(
     restorePreparation: boolean,
@@ -716,62 +747,31 @@ export class ReaderPageTurnController {
   ): void {
     this.interruptAdjacentMeasurement(!preserveRapidPageTarget);
     this.activePreparation = undefined;
-    this.coordinator.clearProjection();
     this.coordinator.clearNeighbours();
     this.preparationQueue.reset(restorePreparation ? this.bridge.preferredDirection : undefined);
     this.preparationQueue.cancelRetry();
-    this.cancelSlideAnimation(0);
-    this.clearAutomaticStart();
     if (!preserveRapidPageTarget) {
       this.coordinator.cancelRapid();
-      this.pendingPointerDirection = undefined;
-      this.pendingAutomaticDirection = undefined;
       this.coordinator.releaseDeferredPointer();
-      this.deferredResolutionPending = false;
     }
     if (!preserveTtsFollow) {
       this.effects.invalidateSpeechFollow();
     }
-    this.activePreparedOrigin = 'manual';
-    this.activePreparedAutoGeneration = 0;
     this.bridge.invalidateTextures();
-    this.settlement.cancelDeadline();
-    this.settlement.discardDestination();
-    this.settlement.releaseCommit();
-    this.settlement.clearResult();
-    this.bridge.motion = undefined;
-    this.bridge.phase = 'idle';
-    this.bridge.awaitingSlots = false;
-    this.nativeSlideToken += 1;
-    this.dragOriginOffsetX = undefined;
-    this.ctx.renderState.pageTurn.pageTurnSettlementActive = false;
-    this.ctx.renderState.pageTurn.pageTurnOffsetX = 0;
-    this.ctx.renderState.pageTurn.pageTurnPresentationWidth = 0;
-    this.ctx.renderState.pageTurn.pageTurnDirection = undefined;
-    this.ctx.renderState.pageTurn.bookTurnSurfaceOpacity = 0;
-    this.ctx.renderState.pageTurn.pageTurnInputRevision += 1;
+    this.resetTurnSettlement('invalidate');
     this.retirePointer();
     this.finishInterruptedBookmark();
   }
 
   releaseRecoveryInput(): void {
-    this.pointerDown = false;
-    this.activePointerId = -1;
-    this.ctx.renderState.pageTurn.pageTurnInputOwned = false;
-    this.ctx.renderState.pageTurn.pageTurnInputRevision += 1;
-  }
-
-  rollbackForDeferredMutation(): void {
-    if (this.ctx.renderState.pageTurn.pageTurnSettlementActive || this.bridge.motion !== undefined) {
-      this.rollback(true);
-    }
+    this.resetTurnSettlement('unknown-handoff');
+    this.coordinator.cancelRapid();
+    this.retirePointer();
   }
 
   rollbackUncommittedBookTurnSettlement(): boolean {
     if (!this.ctx.renderState.pageTurn.pageTurnSettlementActive || this.settlement.commitStarted) return false;
-    const retryAuto = this.retryUncommittedAutomaticPage();
-    this.rollback(true);
-    if (retryAuto) this.rearmAutomaticAfterRollback();
+    this.rollback(true, false);
     return true;
   }
 
@@ -781,9 +781,11 @@ export class ReaderPageTurnController {
       this.ctx.shared.autoPage.retryTurn(start.autoGeneration);
       return true;
     }
-    if (this.activePreparedOrigin !== 'autoTimer') return false;
-    this.ctx.shared.autoPage.retryTurn(this.activePreparedAutoGeneration);
-    return true;
+    if (this.activePreparedOrigin === 'autoTimer') {
+      this.ctx.shared.autoPage.retryTurn(this.activePreparedAutoGeneration);
+      return true;
+    }
+    return false;
   }
 
   retireForReduceMotion(): void {
@@ -809,20 +811,8 @@ export class ReaderPageTurnController {
 
   // ---- Preparation Queue ----
 
-  containsDirection(direction: ReaderPageTurnDirection): boolean {
-    return this.preparationQueue.contains(direction);
-  }
-
-  hasQueuedPreparation(): boolean {
-    return this.preparationQueue.hasQueued();
-  }
-
-  removePreparedDirection(direction: ReaderPageTurnDirection): void {
-    this.preparationQueue.remove(direction);
-  }
-
-  promoteQueuedDirection(direction: ReaderPageTurnDirection): void {
-    this.preparationQueue.promoteQueued(direction);
+  cancelRapid(): void {
+    this.coordinator.cancelRapid();
   }
 
   cancelPreparationRetry(): void {
@@ -841,16 +831,12 @@ export class ReaderPageTurnController {
     this.drainPreparation();
   }
 
-  requeuePreviousDiscovery(): void {
-    this.preparationQueue.restoreFront('previous');
-    this.drainPreparation();
-  }
-
   private preparationPort(): ReaderPagePreparationPort {
     return {
       renderWorkBlocked: (): boolean => this.ctx.renderState.overlay.launchRenderWorkBlocked(),
       laneBlocked: (): boolean =>
         !this.ctx.renderState.published.mounted ||
+        !this.ctx.route.appForeground() ||
         !this.ctx.renderState.published.ready ||
         this.ctx.renderState.continuousActive() ||
         this.activePreparation !== undefined ||
@@ -953,11 +939,6 @@ export class ReaderPageTurnController {
     this.coordinator.setNeighbour(prepared.direction, prepared);
     this.coordinator.admitPrepared(prepared);
     this.advanceRenderRevision();
-    if (this.pendingAutomaticDirection === prepared.direction) {
-      this.pendingAutomaticDirection = undefined;
-    } else if (this.pendingPointerDirection === prepared.direction) {
-      this.pendingPointerDirection = undefined;
-    }
     this.drain();
     this.resumePendingPlayback();
     this.scheduleBookTurnTextures();
@@ -1002,8 +983,6 @@ export class ReaderPageTurnController {
     }
     hilog.warn(0x5244, 'Reader', 'Adjacent page preparation failed: %{private}s', errorMessageOf(error));
     this.preparationQueue.remove(direction);
-    if (this.pendingAutomaticDirection === direction) this.pendingAutomaticDirection = undefined;
-    if (this.pendingPointerDirection === direction) this.pendingPointerDirection = undefined;
     this.advanceRenderRevision();
     this.coordinator.failPreparation(direction, this.rapidHost());
     this.resumePendingPlayback();
@@ -1124,7 +1103,6 @@ export class ReaderPageTurnController {
       previous: this.prepared('previous')?.page,
       next: this.prepared('next')?.page,
     }));
-    this.frozenLayout = layout;
   }
 
   regrab(
@@ -1141,11 +1119,12 @@ export class ReaderPageTurnController {
       return undefined;
     }
     let offset = this.ctx.renderState.pageTurn.pageTurnOffsetX;
+    let motion: BookTurnMotionState | undefined = undefined;
     if (this.usesBookTurnSimulation()) {
-      const motion = beginBookTurnMotion(
+      motion = beginBookTurnMotion(
         this.coordinator.generation + 1,
         direction,
-        this.usesVerticalPrevious(),
+        false,
         width,
         height,
         x,
@@ -1157,29 +1136,25 @@ export class ReaderPageTurnController {
       const frame = this.bridge.session.regrab(bookTurnInput(motion), this.coordinator.generation);
       if (frame === undefined) return undefined;
       offset = frame.edgeX - (direction === 'next' ? width : 0);
-      this.bridge.motion = motion;
-      this.bridge.surfaceGeneration = motion.generation;
     } else if (!this.coordinator.hasSlide()) {
       return undefined;
     } else {
       const liveOffset = this.coordinator.slidePosition(time);
       if (liveOffset !== undefined) offset = liveOffset;
     }
-    this.coordinator.cancelSlide();
-    if (!this.usesBookTurnSimulation()) this.cancelSlideAnimation(offset);
-    this.settlement.cancelDeadline();
-    this.coordinator.generation += 1;
-    this.ctx.renderState.pageTurn.pageTurnSettlementActive = false;
-    this.settlement.discardDestination();
-    this.settlement.clearResult();
+    const preserveOpacity = motion !== undefined ? this.ctx.renderState.pageTurn.bookTurnSurfaceOpacity : 0;
+    this.resetTurnSettlement('rollback', motion === undefined ? offset : 0);
     this.coordinator.completeRapid(direction);
-    this.bridge.phase = 'tracking';
     this.dragOriginOffsetX = 0;
+    if (motion !== undefined) {
+      this.bridge.motion = motion;
+      this.bridge.surfaceGeneration = motion.generation;
+      this.bridge.phase = 'tracking';
+      this.ctx.renderState.pageTurn.pageTurnDirection = direction;
+      this.ctx.renderState.pageTurn.pageTurnSettlementActive = true;
+      this.ctx.renderState.pageTurn.bookTurnSurfaceOpacity = preserveOpacity;
+    }
     return resumeReaderPagePan(direction, offset, width, height, x, y, time);
-  }
-
-  private usesVerticalPrevious(): boolean {
-    return false;
   }
 
   private completeGestureSettlement(): void {
@@ -1206,7 +1181,6 @@ export class ReaderPageTurnController {
       return;
     }
     if (state.phase === 'dragging' && state.direction !== undefined) {
-      this.beginPerformance(state.direction, 'gesture');
       this.bridge.preferredDirection = state.direction;
       this.ctx.renderState.pageTurn.pageTurnInputOwned = true;
     }
@@ -1226,7 +1200,7 @@ export class ReaderPageTurnController {
     if (action === 'slideDrag' && state.direction !== undefined) {
       const prepared = this.prepared(state.direction);
       if (prepared === undefined) {
-        this.queueMissingDragDirection(state.direction);
+        this.enqueuePreparation(state.direction);
         return;
       }
       if (this.dragOriginOffsetX === undefined) {
@@ -1267,7 +1241,7 @@ export class ReaderPageTurnController {
         const nextMotion = beginBookTurnMotion(
           generation,
           state.direction,
-          this.usesVerticalPrevious(),
+          false,
           width,
           height,
           state.startLocalX,
@@ -1323,11 +1297,6 @@ export class ReaderPageTurnController {
   private clampOffset(direction: ReaderPageTurnDirection, offset: number): number {
     const width = Math.max(1, this.ctx.shared.pageGeometry.sessionViewportWidth(this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics()));
     return direction === 'next' ? Math.max(-width, Math.min(0, offset)) : Math.max(0, Math.min(width, offset));
-  }
-
-  private queueMissingDragDirection(direction: ReaderPageTurnDirection): void {
-    this.pendingPointerDirection = direction;
-    this.enqueuePreparation(direction);
   }
 
   private drainIdlePreparation(_state: ReaderPageGestureState): void {
@@ -1395,17 +1364,14 @@ export class ReaderPageTurnController {
   }
 
   reserveDeferred(): boolean {
-    this.deferredResolutionPending = this.coordinator.reserveDeferredPointer();
-    return this.deferredResolutionPending;
+    return this.coordinator.reserveDeferredPointer();
   }
 
   promoteDeferred(): void {
-    this.deferredResolutionPending = false;
     this.coordinator.releaseDeferredPointer();
   }
 
   resolveDeferred(intent: ReaderPageTapIntent | undefined): void {
-    this.deferredResolutionPending = false;
     this.coordinator.releaseDeferredPointer();
     if (intent === undefined) return;
     if (intent === 'control') {
@@ -1433,32 +1399,26 @@ export class ReaderPageTurnController {
   ): ReaderPageTurnOutcome {
     const host = this.rapidHost(origin);
     if (!host.lifecycleActive()) {
-      this.finishPerformance('blocked');
       return { kind: 'blocked', reason: 'lifecycle' };
     }
     if (origin === 'ttsFollow' && (ttsOwner === undefined || !this.ctx.renderState.isTtsFollowCurrent(ttsOwner))) {
-      this.finishPerformance('blocked');
       return { kind: 'blocked', reason: 'lifecycle' };
     }
     if (origin === 'manual' && !host.interactionEnabled()) {
-      this.finishPerformance('blocked');
       return { kind: 'blocked', reason: host.controlVisible() ? 'control' : 'overlay' };
     }
     if (origin !== 'manual' && (!host.interactionEnabled() || this.automaticSurfaceBlocked() ||
       this.coordinator.deferredPointerReserved || this.progressInFlight() || this.coordinator.hasRapidWork())) {
-      this.finishPerformance('busy');
       return { kind: 'busy' };
     }
     if (this.ctx.renderState.continuousActive()) {
       return this.effects.stepContinuous(direction);
     }
     if (this.ctx.renderState.pageTurn.pageTurnSettlementActive || this.ctx.renderState.published.paginationWork.busy) {
-      this.finishPerformance('busy');
       return { kind: 'busy' };
     }
     const boundary = this.knownBoundary(direction, origin === 'manual');
     if (boundary !== undefined) {
-      this.finishPerformance('boundary');
       return boundary;
     }
     const prepared = this.prepared(direction);
@@ -1467,10 +1427,7 @@ export class ReaderPageTurnController {
     }
     const playbackCurrent = origin === 'autoTimer' ? (): boolean => this.autoPageGenerationCurrent(autoGeneration) :
       ttsOwner === undefined ? undefined : (): boolean => this.ctx.renderState.isTtsFollowCurrent(ttsOwner);
-    const direct = direction === 'next' ? this.turnNext(origin, autoGeneration, playbackCurrent) : this.turnPrevious(origin, playbackCurrent);
-    if (direct.kind === 'started') this.beginPerformance(direction, 'direct');
-    else this.finishPerformance(direct.kind);
-    return direct;
+    return direction === 'next' ? this.turnNext(origin, autoGeneration, playbackCurrent) : this.turnPrevious(origin, playbackCurrent);
   }
 
   finishDirect(): void {
@@ -1580,9 +1537,8 @@ export class ReaderPageTurnController {
   cancelSlideAnimation(snapOffset?: number): void {
     this.nativeSlideToken += 1;
     this.coordinator.cancelSlide();
-    if (this.slideCancelTimer >= 0) { clearTimeout(this.slideCancelTimer); this.slideCancelTimer = -1; }
     this.clearNativeSlideTimer();
-    if (snapOffset === undefined) return;
+    if (snapOffset === undefined || this.ctx.renderState.pageTurn.pageTurnOffsetX === snapOffset) return;
     try {
       this.ctx.route.uiContext().animateTo({ duration: 0 }, (): void => { this.ctx.renderState.pageTurn.pageTurnOffsetX = snapOffset; });
     } catch (_error) {
@@ -1600,11 +1556,6 @@ export class ReaderPageTurnController {
 
   clearOrigin(): void {
     this.originReceipt = undefined;
-    this.slidingOrigin = undefined;
-  }
-
-  clearLayout(): void {
-    this.frozenLayout = undefined;
   }
 
   start(
@@ -1616,7 +1567,6 @@ export class ReaderPageTurnController {
   ): ReaderPageTurnOutcome {
     const width = this.ctx.shared.pageGeometry.sessionViewportWidth(this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics());
     if (!this.coordinator.canStagePrepared(this.preparedIsFresh(prepared), width)) {
-      this.finishPerformance('busy');
       return { kind: 'busy' };
     }
     const currentChapter = this.ctx.renderState.published.requireCurrentChapter();
@@ -1627,19 +1577,11 @@ export class ReaderPageTurnController {
         currentChapter.chapterIndex,
       );
     }
-    this.beginPerformance(direction, 'prepared');
     this.activePreparedOrigin = origin;
     this.activePreparedAutoGeneration = autoGeneration;
     this.coordinator.generation += 1;
     const generation = this.coordinator.generation;
-    const currentPage = this.ctx.renderState.published.requireCurrentPage();
     this.captureOriginReceipt();
-    this.slidingOrigin = {
-      target: direction === 'next' ? -width : width,
-      generation,
-      chapterIndex: currentChapter.chapterIndex,
-      pageStartScalar: currentPage.startScalar,
-    };
     this.freeze();
     this.settlement.stage(prepared);
     this.coordinator.animationFinished = false;
@@ -1671,7 +1613,8 @@ export class ReaderPageTurnController {
         };
       }
       if (!this.bridge.session.startProgrammatic(generation, direction, profile)) {
-        this.rollback(true);
+        this.ctx.renderState.pageTurn.bookTurnRuntimeFailed = true;
+        this.rollback(true, true);
         return { kind: 'busy' };
       }
       this.bridge.armDeadline(generation);
@@ -1684,10 +1627,6 @@ export class ReaderPageTurnController {
     return { kind: 'started' };
   }
 
-  private commitCurrent(prepared: PreparedReaderPageTurn, lifecycle: number, generation: number): boolean {
-    return this.settlementCurrent(prepared, lifecycle, generation);
-  }
-
   join(generation: number, presentedPersistence: boolean = false): void {
     const result = this.coordinator.joinPersistence(
       generation,
@@ -1696,12 +1635,7 @@ export class ReaderPageTurnController {
     );
     if (result.action === 'wait') return;
     if (result.action === 'rollback') {
-      const automaticRollback = this.activePreparedOrigin === 'autoTimer';
-      const autoGeneration = this.activePreparedAutoGeneration;
-      if (automaticRollback) {
-        this.ctx.shared.autoPage.retryTurn(autoGeneration);
-      }
-      this.rollback(false);
+      this.rollback(false, true);
       return;
     }
     if (result.action === 'promote') {
@@ -1755,12 +1689,11 @@ export class ReaderPageTurnController {
     }
   }
 
-  rollback(preserveGeneration: boolean = false): void {
+  rollback(preserveGeneration: boolean = false, rearmAuto: boolean = true): void {
     const generation = this.coordinator.generation;
+    this.pendingRollbackRearmAuto = rearmAuto;
     this.clearAutomaticStart();
-    this.settlement.discardDestination();
-    this.settlement.releaseCommit();
-    this.settlement.clearResult();
+    this.settlement.reset();
     if (this.usesBookTurnSimulation() && this.bridge.surfaceGeneration === generation && this.bridge.phase !== 'released') {
       if (this.bridge.phase === 'rollback') return;
       const motion = this.bridge.motion;
@@ -1779,36 +1712,22 @@ export class ReaderPageTurnController {
       this.startSlide(0, generation);
       return;
     }
-    this.completeRollback(generation, !preserveGeneration);
+    this.completeRollback(generation, rearmAuto);
   }
 
-  private completeRollback(generation: number, rearm: boolean): void {
+  private completeRollback(generation: number, rearmAuto: boolean): void {
     if (generation !== this.coordinator.generation) return;
-    this.coordinator.generation += 1;
-    this.clearOrigin();
-    this.clearLayout();
-    this.cancelSlideAnimation(0);
-    this.settlement.cancelDeadline();
-    this.settlement.discardDestination();
-    this.settlement.releaseCommit();
-    this.settlement.clearResult();
-    this.activePreparedOrigin = 'manual';
-    this.activePreparedAutoGeneration = 0;
-    this.bridge.motion = undefined;
-    this.bridge.phase = 'idle';
-    this.bridge.awaitingSlots = false;
-    this.ctx.renderState.pageTurn.pageTurnOffsetX = 0;
-    this.ctx.renderState.pageTurn.pageTurnPresentationWidth = 0;
-    this.ctx.renderState.pageTurn.pageTurnDirection = undefined;
-    this.ctx.renderState.pageTurn.pageTurnSettlementActive = false;
-    this.ctx.renderState.pageTurn.bookTurnSurfaceOpacity = 0;
+    if (!this.settlement.commitSucceeded) {
+      this.retryUncommittedAutomaticPage();
+    }
+    this.resetTurnSettlement('rollback');
     this.completeGestureSettlement();
     this.bridge.recoverIfIdle();
     this.retryRapid();
-    this.finishPerformance('rollback');
-    if (rearm) this.rearmAutomaticAfterRollback();
     this.flushDeferredAfterSettlement();
     this.resumeDeferred();
+    if (this.ctx.renderState.published.exiting) return;
+    if (rearmAuto) this.rearmAutomaticAfterRollback();
     this.drain();
     this.resumePendingPlayback();
     this.drainPreparation();
@@ -1877,51 +1796,33 @@ export class ReaderPageTurnController {
     this.nativeSlideToken += 1;
     this.clearNativeSlideTimer();
     if (this.usesBookTurnSimulation() && this.bridge.phase !== 'released' && this.bridge.surfaceGeneration === generation) {
-      if (this.bridge.session.retainedTerminalGeneration() === generation) {
+      if (this.bridge.session.retainedTerminalGeneration() === generation &&
+        this.rollbackRevisionGeneration !== generation) {
         this.ctx.renderState.pageTurn.pageTurnOffsetX = 0;
         this.ctx.renderState.pageTurn.pageTurnDirection = undefined;
-        if (this.rollbackRevisionGeneration !== generation) {
-          this.rollbackRevisionGeneration = generation;
-          this.ctx.renderState.pageTurn.pageTurnRenderRevision += 1;
-        }
+        this.rollbackRevisionGeneration = generation;
+        this.ctx.renderState.pageTurn.pageTurnRenderRevision += 1;
         this.bridge.armDeadline(generation);
         this.bridge.scheduleSurfaceRelease(generation);
         return;
       }
       this.ctx.renderState.pageTurn.bookTurnRuntimeFailed = true;
+      this.bridge.clearActiveSurface(generation);
     }
-    this.completeRollback(generation, true);
+    this.completeRollback(generation, this.pendingRollbackRearmAuto);
   }
 
   finishPresentation(generation: number): void {
     if (generation !== this.coordinator.generation) return;
-    this.nativeSlideToken += 1;
-    this.clearNativeSlideTimer();
-    this.finishPerformance('committed');
     const direction = this.ctx.renderState.pageTurn.pageTurnDirection;
-    this.settlement.cancelDeadline();
-    this.settlement.discardDestination();
-    this.settlement.releaseCommit();
-    this.settlement.clearResult();
-    this.activePreparedOrigin = 'manual';
-    this.activePreparedAutoGeneration = 0;
-    this.bridge.motion = undefined;
-    this.bridge.phase = 'idle';
-    this.bridge.awaitingSlots = false;
-    this.ctx.renderState.pageTurn.pageTurnOffsetX = 0;
-    this.ctx.renderState.pageTurn.pageTurnPresentationWidth = 0;
-    this.ctx.renderState.pageTurn.pageTurnDirection = undefined;
-    this.ctx.renderState.pageTurn.pageTurnSettlementActive = false;
-    this.ctx.renderState.pageTurn.bookTurnSurfaceOpacity = 0;
+    this.resetTurnSettlement('committed');
     this.completeGestureSettlement();
-    this.coordinator.clearProjection();
-    this.clearOrigin();
-    this.clearLayout();
     if (direction !== undefined) {
       this.coordinator.completeRapid(direction);
     }
     this.flushDeferredAfterSettlement();
     this.resumeDeferred();
+    if (this.ctx.renderState.published.exiting) return;
     this.schedulePreparation();
     this.drain();
     this.resumePendingPlayback();
@@ -1963,16 +1864,9 @@ export class ReaderPageTurnController {
     this.applyDeferredViewport(work);
   }
 
-  clearDeferred(): void {
-    this.coordinator.clearDeferredWork();
-  }
-
   deferExit(pending: boolean): void { this.coordinator.deferExit(pending); }
   deferRequestedChapter(): void { this.coordinator.deferRequestedChapter(); }
   deferChapterSelection(selection: ReaderDeferredChapterSelection): void { this.coordinator.deferChapterSelection(selection); }
-  discardDeferredSelectionIf(stale: (selection: ReaderDeferredChapterSelection) => boolean): void {
-    this.coordinator.discardDeferredSelectionIf(stale);
-  }
   deferReplaceReload(): void { this.coordinator.deferReplaceReload(); }
   deferAppearance(appearance: ReaderAppearanceSnapshot): void { this.coordinator.deferAppearance(appearance); }
   deferViewport(width: number, height: number): void { this.coordinator.deferViewport(width, height); }
@@ -1982,10 +1876,6 @@ export class ReaderPageTurnController {
   // ---- Bookmark pull interaction & chrome snapshot ----
 
   private clearBookmarkTimers(): void {
-    if (this.bookmarkRollbackTimer >= 0) {
-      clearTimeout(this.bookmarkRollbackTimer);
-      this.bookmarkRollbackTimer = -1;
-    }
     if (this.bookmarkLatchTimer >= 0) {
       clearTimeout(this.bookmarkLatchTimer);
       this.bookmarkLatchTimer = -1;
@@ -2042,8 +1932,6 @@ export class ReaderPageTurnController {
         contentVersion: chapter.contentVersion,
         initialStatus: currentStatus,
       };
-      this.bookmarkPreviewAnchor = this.activeBookmarkGesture.anchor;
-      this.bookmarkPreviewStatus = currentStatus;
       this.bookmarkLastLatchedTarget = undefined;
     }
     const pull = Math.max(0, state.bookmarkOffsetY);
@@ -2176,8 +2064,6 @@ export class ReaderPageTurnController {
     this.ctx.renderState.pageTurn.bookmarkPreviewChanged = false;
     this.ctx.renderState.pageTurn.bookmarkRibbonLatchScale = 1;
     this.ctx.renderState.pageTurn.bookmarkRibbonFrame = undefined;
-    this.bookmarkPreviewAnchor = '';
-    this.bookmarkPreviewStatus = 'unknown';
     this.bookmarkLastLatchedTarget = undefined;
   }
 
@@ -2186,7 +2072,6 @@ export class ReaderPageTurnController {
   }
 
   invalidateBookmarkPageTurn(): void {
-    this.clearBookmarkPreview();
     this.clearBookmarkUnavailable();
   }
 
@@ -2205,11 +2090,6 @@ export class ReaderPageTurnController {
     this.stopBookmarkRollbackAnimator();
     this.clearBookmarkMotion();
     this.completeGestureSettlement();
-  }
-
-  clearBookmarkPreview(): void {
-    this.bookmarkPreviewAnchor = '';
-    this.bookmarkPreviewStatus = 'unknown';
   }
 
   retireBookmark(): void {
@@ -2238,8 +2118,8 @@ export class ReaderPageTurnController {
     if (anchor.length > 0 && anchor === this.ctx.renderState.published.bookmarkPendingAnchor && target.length > 0) {
       return target === 'bookmarked';
     }
-    if (this.activeBookmarkGesture !== undefined && this.bookmarkPreviewAnchor === anchor) {
-      const initialBookmarked = this.bookmarkPreviewStatus === 'bookmarked';
+    if (this.activeBookmarkGesture !== undefined && this.activeBookmarkGesture.anchor === anchor) {
+      const initialBookmarked = this.activeBookmarkGesture.initialStatus === 'bookmarked';
       return this.ctx.renderState.pageTurn.bookmarkPreviewChanged ? !initialBookmarked : initialBookmarked;
     }
     return this.ctx.renderState.pageBookmarkStatus(this.ctx.route) === 'bookmarked';
@@ -2257,7 +2137,7 @@ export class ReaderPageTurnController {
     const projection = this.ctx.renderState.pageTurn;
     const frame = projection.bookmarkRibbonFrame;
     if (frame === undefined && projection.bookmarkPullMounted) {
-      return readerBookmarkRibbonPull(projection.bookmarkPageOffsetY, this.bookmarkPreviewStatus === 'bookmarked', true);
+      return readerBookmarkRibbonPull(projection.bookmarkPageOffsetY, this.activeBookmarkGesture?.initialStatus === 'bookmarked', true);
     }
     return frame;
   }

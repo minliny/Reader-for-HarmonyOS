@@ -889,7 +889,10 @@ export struct ReadingExperience {
     onBookmarkDirectoryChanged: (): void => this.pageTurn.onBookmarkDirectoryChanged(),
     deferRequestedChapter: (): void => this.pageTurn.deferRequestedChapter(),
     deferChapterSelection: (selection): void => this.pageTurn.deferChapterSelection(selection),
-    cancelTurnPreparationRetry: (): void => this.pageTurn.cancelPreparationRetry(),
+    cancelTurnPreparationRetry: (): void => {
+      this.pageTurn.cancelRapid();
+      this.pageTurn.cancelPreparationRetry();
+    },
     deferExit: (pending): void => this.pageTurn.deferExit(pending),
     releaseTurnRecoveryInput: (): void => this.pageTurn.releaseRecoveryInput(),
     cancelTracking: (): boolean => {
