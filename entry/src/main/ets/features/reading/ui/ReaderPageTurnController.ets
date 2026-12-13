@@ -934,7 +934,7 @@ export class ReaderPageTurnController {
       (error: Error): void => {
         if (this.activePreparation !== prep) return;
         this.activePreparation = undefined;
-        this.recoverPreparation(error, lifecycleToken);
+        this.recoverPreparation(direction, error, lifecycleToken);
       },
     );
     return 'begun';
@@ -995,14 +995,17 @@ export class ReaderPageTurnController {
     this.completePreparedTurn(prepared, selection, lifecycle);
   }
 
-  recoverPreparation(error: Error, lifecycle: number): void {
+  recoverPreparation(direction: ReaderPageTurnDirection, error: Error, lifecycle: number): void {
     if (!this.ctx.renderState.published.mounted ||
       lifecycle !== this.ctx.renderState.published.lifecycleGeneration) {
       return;
     }
     hilog.warn(0x5244, 'Reader', 'Adjacent page preparation failed: %{private}s', errorMessageOf(error));
+    this.preparationQueue.remove(direction);
+    if (this.pendingAutomaticDirection === direction) this.pendingAutomaticDirection = undefined;
+    if (this.pendingPointerDirection === direction) this.pendingPointerDirection = undefined;
     this.advanceRenderRevision();
-    this.drain();
+    this.coordinator.failPreparation(direction, this.rapidHost());
     this.resumePendingPlayback();
     this.ctx.route.uiContext().postFrameCallback(new ReaderUIFrameCallback((): void => {
       if (this.ctx.renderState.published.mounted &&

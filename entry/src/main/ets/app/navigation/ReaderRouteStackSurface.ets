@@ -98,23 +98,26 @@ export struct ReaderRouteStackSurface {
   @BuilderParam titleBarMenus: () => void = this.emptyTitleBarMenus;
   // The detail cover is a single live destination above an external retained reader.
   @Prop @Watch('onRouteChanged') readerDetailActive: boolean = false;
-  @Prop readerDetailScene: ReaderDetailSceneSnapshot | undefined = undefined;
+  @Prop @Watch('syncRootFooterState') readerDetailScene: ReaderDetailSceneSnapshot | undefined = undefined;
   @BuilderParam content: (route: ReaderRouteSurfaceKey, secondaryChrome?: ReaderSecondaryChrome,
     isActiveRootLane?: () => boolean, isActiveDestinationLane?: () => boolean) => void;
-  @BuilderParam rootFooter?: (state: ReaderRootFooterState) => void;
+  @BuilderParam rootFooter?: () => void;
+  onRootFooterStateChange: (state: ReaderRootFooterState) => void = (_state: ReaderRootFooterState): void => {};
   onBack: () => boolean = (): boolean => false;
   onDestinationPresenceChange: (present: boolean) => void = (_present: boolean): void => {};
 
   private readonly pathStack: NavPathStack = new NavPathStack();
-  @State private rootRoute: ReaderRouteSurfaceKey = 'settings';
+  @State @Watch('syncRootFooterState') private rootRoute: ReaderRouteSurfaceKey = 'settings';
   @State private previousTab: ReaderRouteSurfaceKey | undefined = undefined;
   @State private tabProgress: number = 1;
-  @State private hasDestination: boolean = false;
+  @State @Watch('syncRootFooterState') private hasDestination: boolean = false;
   @State private topDestinationChrome: ReaderSecondaryChrome | undefined = undefined;
   @State private paint: ReaderRoutePaint | undefined = undefined;
   @State private pendingPushLane: string | undefined = undefined;
   @State private progress: number = 1;
   private mounted: boolean = false;
+  private lastRootFooterRoute: ReaderRouteSurfaceKey | undefined = undefined;
+  private lastRootFooterActive: boolean | undefined = undefined;
   private routeUpdate: number = 0;
   private animationGeneration: number = 0;
   private tabGeneration: number = 0;
@@ -134,6 +137,7 @@ export struct ReaderRouteStackSurface {
       this.pathStack.pushPath(this.routePath(this.route), false);
     }
     this.publishDestinationPresence(this.pathStack.size() > 0);
+    this.syncRootFooterState();
   }
 
   aboutToDisappear(): void {
@@ -152,6 +156,16 @@ export struct ReaderRouteStackSurface {
     this.paint = undefined;
     this.finishTabTransition();
     this.publishDestinationPresence(false);
+    this.syncRootFooterState();
+  }
+
+  private syncRootFooterState(): void {
+    const route = this.rootRoute;
+    const active = this.mounted && !this.hasDestination && this.laneAcceptsInput(this.rootRoute);
+    if (this.lastRootFooterRoute === route && this.lastRootFooterActive === active) return;
+    this.lastRootFooterRoute = route;
+    this.lastRootFooterActive = active;
+    this.onRootFooterStateChange({ route, active });
   }
 
   private routePath(route: ReaderRouteSurfaceKey): NavPathInfo {
@@ -173,6 +187,7 @@ export struct ReaderRouteStackSurface {
 
   private onRouteChanged(): void {
     if (!this.mounted) return;
+    this.syncRootFooterState();
     const update = ++this.routeUpdate;
     // Let the other props from the same Index publication reach the host first.
     void Promise.resolve().then((): void => {
@@ -793,7 +808,7 @@ export struct ReaderRouteStackSurface {
       }, (route: ReaderRouteSurfaceKey): string => route);
       if (this.rootFooter !== undefined) {
         Stack() {
-          this.rootFooter({ route: this.rootRoute, active: !this.hasDestination && this.laneAcceptsInput(this.rootRoute) });
+          this.rootFooter();
         }.width('100%').height('100%').zIndex(2)
           .translate({ x: this.laneX(this.rootRoute, ROOT_LANE) })
           .opacity(this.laneOpacity(this.rootRoute, ROOT_LANE))

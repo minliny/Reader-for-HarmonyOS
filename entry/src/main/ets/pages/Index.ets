@@ -9,6 +9,7 @@ import type { ReaderNativeAlertOptions } from '../ui/platform/ReaderNativeAlertO
 import { ReaderNativeAlertWindow } from '../ui/platform/ReaderNativeAlertWindow';
 import { readerAppColor } from '../ui/foundation/ReaderAppColors';
 import {
+  BookRemovalDialogPresentation,
   BookshelfGroupPresentation,
   BookshelfDetailPresentation,
   BookshelfMutationPresentation,
@@ -305,9 +306,17 @@ struct Index {
   @State private librarySearch: LibrarySearchPresentation = this.journeys.librarySearch;
 
   @State private syncPresentation: SyncPresentation = this.journeys.syncPresentation;
+  @State private bookRemovalConfirmation: BookRemovalDialogPresentation = this.journeys.bookRemovalConfirmation;
+  @State private nativeAlertPresented: boolean = ReaderNativeAlertWindow.isPresented();
+  private unsubscribeNativeAlert: (() => void) | undefined = undefined;
+  @State private rootFooterRoute: ReaderRouteSurfaceKey = this.appRouteLane();
+  @State private rootFooterActive: boolean = this.appRouteLane() === this.route;
 
   aboutToAppear(): void {
     ReaderWindowCoordinator.setReaderChromeAllowed(retainedReaderRoute(this.route, this.directoryReturnTarget) !== undefined);
+    this.unsubscribeNativeAlert = ReaderNativeAlertWindow.subscribe((): void => {
+      this.nativeAlertPresented = ReaderNativeAlertWindow.isPresented();
+    });
     this.journeys.mount((): void => {
       this.arkWebCapturesInput = false;
       this.detailShelfAdmissionMount += 1;
@@ -315,6 +324,8 @@ struct Index {
   }
 
   aboutToDisappear(): void {
+    this.unsubscribeNativeAlert?.();
+    this.unsubscribeNativeAlert = undefined;
     ReaderWindowCoordinator.setReaderChromeAllowed(false);
     this.journeys.retireOpening();
     this.readerParentAnimated = false;
@@ -344,11 +355,11 @@ struct Index {
 
   private primaryBottomNavigationInputAllowed(): boolean {
     if (!this.settingsViewportPlan().primaryFooter || !this.searchAppForeground || this.arkWebCapturesInput ||
-      this.journeys.bookRemovalConfirmation.isOpen() || this.jsonImportPresentation.opening !== undefined ||
-      ReaderNativeAlertWindow.isPresented()) return false;
+      this.bookRemovalConfirmation.isOpen() || this.jsonImportPresentation.opening !== undefined ||
+      this.nativeAlertPresented || ReaderNativeAlertWindow.isPresented()) return false;
     if (this.route === 'bookshelf') {
-      return this.journeys.isInteractiveBookshelfPresentation(this.navigationGeneration,
-        this.journeys.runtime(), this.detailShelfAdmissionMount);
+      return this.bookshelfContentAcceptsInput() && this.journeys.isInteractiveBookshelfPresentation(
+        this.navigationGeneration, this.journeys.runtime(), this.detailShelfAdmissionMount);
     }
     if (this.route === 'discover') {
       return this.discoverPresentation.operations(this.routeCoordinator.extensionIdentity(
@@ -383,7 +394,7 @@ struct Index {
     Stack({ alignContent: Alignment.TopStart }) {
       this.pageSurfaces();
       AppWindowOverlays({
-        bookRemoval: this.journeys.bookRemovalConfirmation,
+        bookRemoval: this.bookRemovalConfirmation,
         webBounds: this.wideSettingsPane() === 'source' && this.route === 'source' ? this.sourcePaneBounds : undefined,
         topInset: this.overlaySafeTop(),
         onWebBack: (handler: (() => boolean) | undefined): void => { this.journeys.bindWebBack(handler); },
@@ -424,8 +435,12 @@ struct Index {
             isActiveDestinationLane?: () => boolean): void => {
             this.appRouteContent(route as ReaderRoute, chrome, isActiveRootLane, isActiveDestinationLane);
           },
-          rootFooter: ($$: ReaderRootFooterState): void => {
-            this.primaryBottomNavigation($$);
+          rootFooter: (): void => {
+            this.primaryBottomNavigation();
+          },
+          onRootFooterStateChange: (state: ReaderRootFooterState): void => {
+            if (this.rootFooterRoute !== state.route) this.rootFooterRoute = state.route;
+            if (this.rootFooterActive !== state.active) this.rootFooterActive = state.active;
           },
           titleBarMenus: (): void => { this.rootTitleBarMenus(); },
           onBack: (): boolean => this.onBackPress(),
@@ -460,13 +475,13 @@ struct Index {
   }
 
   @Builder
-  private primaryBottomNavigation($$: ReaderRootFooterState) {
-    if (this.settingsViewportPlan($$.route as ReaderRoute, $$.route === 'settings').primaryFooter &&
-      ($$.route !== 'bookshelf' || this.route !== 'search')) {
+  private primaryBottomNavigation() {
+    if (this.settingsViewportPlan(this.rootFooterRoute as ReaderRoute, this.rootFooterRoute === 'settings').primaryFooter &&
+      (this.rootFooterRoute !== 'bookshelf' || this.route !== 'search')) {
       Stack({ alignContent: Alignment.Bottom }) {
         Column() {
-          ReaderBottomNavigation({ current: $$.route,
-            inputEnabled: $$.active && this.primaryBottomNavigationInputAllowed(),
+          ReaderBottomNavigation({ current: this.rootFooterRoute,
+            inputEnabled: this.rootFooterActive && this.primaryBottomNavigationInputAllowed(),
             actionGeneration: this.navigationGeneration,
             onSelect: (key: string): void => this.selectPrimaryBottomTab(key),
             onCurrentTap: (key: string): void => this.retapPrimaryBottomTab(key),
@@ -475,8 +490,8 @@ struct Index {
           .hitTestBehavior(HitTestMode.Default).responseRegion(readerLayoutCarrierResponseRegion());
       }.width('100%').height('100%')
         .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
-        .accessibilityLevel($$.active && this.primaryBottomNavigationInputAllowed() ? 'auto' : 'no-hide-descendants')
-        .hitTestBehavior($$.active && this.primaryBottomNavigationInputAllowed() ? HitTestMode.Default : HitTestMode.None)
+        .accessibilityLevel(this.rootFooterActive && this.primaryBottomNavigationInputAllowed() ? 'auto' : 'no-hide-descendants')
+        .hitTestBehavior(this.rootFooterActive && this.primaryBottomNavigationInputAllowed() ? HitTestMode.Default : HitTestMode.None)
         .responseRegion(readerLayoutCarrierResponseRegion());
     }
   }
@@ -645,6 +660,14 @@ struct Index {
 
   private bookshelfContentAcceptsInput(): boolean {
     // Read the root's observed presentations so both rendered input gates update on dismissal.
+    void this.route;
+    void this.arkWebCapturesInput;
+    void this.readingEntryActions.shelfPreparing;
+    void this.readingEntry.sessionActive;
+    void this.bookRemovalConfirmation.isOpen();
+    void this.jsonImportPresentation.opening;
+    void this.sourceSwitchPresentation.isSurfacePresented();
+    void this.mangaSourceSwitch.selectionVisible;
     const modalVisible = this.shelfMutations.snapshot.importPresentation !== undefined ||
       this.shelfGroupPresentation.groupIdentity.length > 0;
     return this.journeys.bookshelfContentAcceptsInput(modalVisible);
@@ -658,12 +681,13 @@ struct Index {
   }
 
   private rootTitleBarOverlayPresented(): boolean {
-    return this.journeys.bookRemovalConfirmation.isOpen() ||
+    return this.bookRemovalConfirmation.isOpen() ||
       this.jsonImportPresentation.opening !== undefined ||
       this.shelfMutations.snapshot.importPresentation !== undefined ||
       this.shelfGroupPresentation.groupIdentity.length > 0 ||
       this.sourceSwitchPresentation.isSurfacePresented() ||
       this.mangaSourceSwitch.selectionVisible ||
+      this.nativeAlertPresented ||
       ReaderNativeAlertWindow.isPresented();
   }
 
@@ -779,7 +803,7 @@ struct Index {
           !this.sourceSwitchPresentation.isSurfacePresented() && !this.mangaSourceSwitch.selectionVisible,
         canRestoreImportFocus: (): boolean => this.journeys.isInteractiveBookshelfPresentation(
           this.navigationGeneration, this.journeys.runtime(), this.detailShelfAdmissionMount) &&
-          !this.journeys.bookRemovalConfirmation.isOpen() && this.jsonImportPresentation.opening === undefined &&
+          !this.bookRemovalConfirmation.isOpen() && this.jsonImportPresentation.opening === undefined &&
           this.shelfGroupPresentation.groupIdentity.length === 0 &&
           !this.sourceSwitchPresentation.isSurfacePresented() && !this.mangaSourceSwitch.selectionVisible,
         canUseJson: (): boolean => this.journeys.canUseJsonImport(),
@@ -819,7 +843,7 @@ struct Index {
 
   private wideSettingsInputAllowed(): boolean {
     return this.wideSettingsPane() !== undefined && this.journeys.rulesManagementInputAllowed() &&
-      !this.journeys.bookRemovalConfirmation.isOpen() && !ReaderNativeAlertWindow.isPresented() &&
+      !this.bookRemovalConfirmation.isOpen() && !this.nativeAlertPresented && !ReaderNativeAlertWindow.isPresented() &&
       this.navigationOwner.canSwitchSettingsPane(this.journeys.currentReadingRuntime());
   }
 
