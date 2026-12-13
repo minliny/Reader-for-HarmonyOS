@@ -2,18 +2,19 @@ import { optionChipHeight, optionGroupMinRowWidth, shouldStackOptionGroup, type 
 import { normalizeSearchFontScale } from '../../../ui/foundation/ReaderSearchControlGeometry';
 import type { SearchContentType } from './SearchResults';
 
-export const SEARCH_FILTER_CARD_PADDING = 12;
-export const SEARCH_FILTER_CARD_GAP = 12;
-export const SEARCH_RESULTS_START_GAP = 6;
-export const SEARCH_RESULTS_LIST_GAP = 10;
+export const SEARCH_FILTER_CARD_PADDING = 10;
+export const SEARCH_FILTER_CARD_GAP = 8;
+export const SEARCH_FILTER_AXIS_LABEL_WIDTH = 34;
+export const SEARCH_FILTER_AXIS_GAP = 8;
+export const SEARCH_RESULTS_START_GAP = 2;
+export const SEARCH_RESULTS_LIST_GAP = 8;
 export const SEARCH_RESULTS_TAIL_IDLE = 20;
 export const SEARCH_RESULTS_TAIL_STREAMING = 92;
 export const SEARCH_TOOLS_ROW_MIN_HEIGHT = 44;
-export const SEARCH_TOOLS_GAP = 8;
+export const SEARCH_TOOLS_GAP = 6;
 export const SEARCH_PROGRESS_BAR_HEIGHT = 2.5;
-export const SEARCH_FILTER_HEADER_MIN_HEIGHT = 44;
 export const SEARCH_FILTER_LABEL_LINE_HEIGHT = 18;
-export const SEARCH_FILTER_LABEL_GAP = 6;
+export const SEARCH_FILTER_LABEL_GAP = 4;
 export const SEARCH_RESULT_CARD_PADDING = 12;
 export const SEARCH_RESULT_COVER_HEIGHT = 84;
 
@@ -26,7 +27,8 @@ export function searchResultsContentEndOffset(floatingIndicatorVisible: boolean)
 }
 
 function normalizeStreamingCountChoice(choice: ReaderOptionChoice): ReaderOptionChoice {
-  const normalizedLabel = choice.label.replace(/\s*\(\d+\)$/, ' (99)');
+  const normalizedLabel = choice.label.replace(/\s*(?:\(\d+\)|\d+)$/, (suffix: string): string =>
+    suffix.includes('(') ? ' (99)' : ' 99');
   if (normalizedLabel === choice.label) return choice;
   return {
     id: choice.id,
@@ -40,6 +42,23 @@ export function searchFilterInset(expanded: boolean): number { return expanded ?
 
 export function searchFilterContentWidth(viewportWidth: number, expanded: boolean, border: number): number {
   return viewportWidth - 2 * (searchFilterInset(expanded) + SEARCH_FILTER_CARD_PADDING + border);
+}
+
+export function searchFilterAxisChipsWidth(contentWidth: number, fontScale: number): number {
+  const scale = normalizeSearchFontScale(fontScale);
+  return contentWidth - (Math.ceil(SEARCH_FILTER_AXIS_LABEL_WIDTH * scale) + SEARCH_FILTER_AXIS_GAP);
+}
+
+export function searchFilterAxisInline(contentWidth: number, fontScale: number,
+  typeChoices: readonly ReaderOptionChoice[], sourceChoices: readonly ReaderOptionChoice[]): boolean {
+  if (!(contentWidth > 0)) return false;
+  const chipsWidth = searchFilterAxisChipsWidth(contentWidth, fontScale);
+  if (chipsWidth <= 0) return false;
+  const stableTypes = typeChoices.map((choice: ReaderOptionChoice): ReaderOptionChoice => normalizeStreamingCountChoice(choice));
+  const stableSources = sourceChoices.map((choice: ReaderOptionChoice): ReaderOptionChoice => normalizeStreamingCountChoice(choice));
+  const minWidth = Math.max(optionGroupMinRowWidth(stableTypes, fontScale, true),
+    optionGroupMinRowWidth(stableSources, fontScale, true));
+  return !shouldStackOptionGroup(fontScale, chipsWidth, minWidth);
 }
 
 export function searchFilterSummary(source: string, media: SearchContentType): string {
@@ -58,17 +77,17 @@ export function searchFiltersFitInline(contentWidth: number, contentHeight: numb
     optionGroupMinRowWidth(stableSources, fontScale, true));
   if (shouldStackOptionGroup(fontScale, contentWidth, minWidth)) return false;
   const scale = normalizeSearchFontScale(fontScale);
+  const inlineAxis = searchFilterAxisInline(contentWidth, fontScale, stableTypes, stableSources);
   const status = SEARCH_RESULTS_START_GAP + SEARCH_TOOLS_ROW_MIN_HEIGHT + SEARCH_TOOLS_GAP + SEARCH_PROGRESS_BAR_HEIGHT;
-  const headerHeight = Math.max(SEARCH_FILTER_HEADER_MIN_HEIGHT,
-    Math.ceil(SEARCH_FILTER_LABEL_LINE_HEIGHT * scale + 14));
   const chipHeight = optionChipHeight(scale, false);
-  const groupHeight = Math.ceil(SEARCH_FILTER_LABEL_LINE_HEIGHT * scale) + SEARCH_FILTER_LABEL_GAP + chipHeight;
+  const axisHeight = inlineAxis
+    ? chipHeight
+    : Math.ceil(SEARCH_FILTER_LABEL_LINE_HEIGHT * scale) + SEARCH_FILTER_LABEL_GAP + chipHeight;
   const card =
     SEARCH_TOOLS_GAP +
     2 * (SEARCH_FILTER_CARD_PADDING + border) +
-    headerHeight +
-    2 * SEARCH_FILTER_CARD_GAP +
-    2 * groupHeight;
+    SEARCH_FILTER_CARD_GAP +
+    2 * axisHeight;
   const result = SEARCH_RESULTS_LIST_GAP + 2 * SEARCH_RESULT_CARD_PADDING + SEARCH_RESULT_COVER_HEIGHT + 2 * border;
   return contentHeight >= status + card + result;
 }

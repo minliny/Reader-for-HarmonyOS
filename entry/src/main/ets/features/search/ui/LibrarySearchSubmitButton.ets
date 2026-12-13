@@ -3,9 +3,7 @@ import {
   readerSearchControlVisualHeight,
   readerSearchSubmitLabelFontScale,
   SEARCH_SUBMIT_MAX_WIDTH,
-  SEARCH_SUBMIT_MIN_WIDTH,
   SEARCH_SUBMIT_RUNNING_MAX_WIDTH,
-  SEARCH_SUBMIT_RUNNING_MIN_WIDTH,
 } from '../../../ui/foundation/ReaderSearchControlGeometry';
 import { readerReadableFontScale } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
@@ -47,11 +45,11 @@ export struct LibrarySearchSubmitButton {
 
   build() {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
-      Row({ space: 5 }) {
+      Row({ space: 4 }) {
         if (this.isRunning()) {
           LoadingProgress()
-            .width(14).height(14)
-            .color(readerAppColor('app.action.stop', this.scheme))
+            .width(18).height(18)
+            .color(readerAppColor('TOK_PRIMARY_DARK', this.scheme))
             .enableLoading(this.foreground && !this.reduceMotion)
             .accessibilityLevel('no')
             .hitTestBehavior(HitTestMode.None);
@@ -73,17 +71,17 @@ export struct LibrarySearchSubmitButton {
       }
       .height(readerSearchControlVisualHeight(this.fontScale()))
       .constraintSize({
-        minWidth: this.isRunning() ? SEARCH_SUBMIT_RUNNING_MIN_WIDTH : SEARCH_SUBMIT_MIN_WIDTH,
+        minWidth: 68,
         maxWidth: this.isRunning() ? SEARCH_SUBMIT_RUNNING_MAX_WIDTH : SEARCH_SUBMIT_MAX_WIDTH,
       })
-      .padding({ left: this.isRunning() ? 12 : 14, right: 14 })
+      .padding({ left: this.isRunning() ? 10 : 14, right: this.isRunning() ? 10 : 14 })
       .borderRadius(readerSearchControlVisualHeight(this.fontScale()) / 2)
       .border({ width: this.isRunning() ? TOK_BORDER_W : 0,
-        color: readerAppColor('app.readerIsland.controlStopBorder', this.scheme) })
+        color: readerAppColor('TOK_LINE', this.scheme) })
       .alignItems(VerticalAlign.Center)
       .justifyContent(FlexAlign.Center)
       .attributeModifier(new ReaderPressFeedback(readerAppColor(
-        this.isRunning() ? 'app.readerIsland.controlStopSurface' : 'TOK_PRIMARY_DARK', this.scheme), this.scheme,
+        this.isRunning() ? 'TOK_SURFACE_ELEVATED' : 'TOK_PRIMARY_DARK', this.scheme), this.scheme,
         readerSearchControlVisualHeight(this.fontScale()) / 2, readerSearchControlVisualHeight(this.fontScale()) / 2,
         this.enabledState(), this.pressed(), false))
       .scale(readerPressScale(this.pressed(), this.reduceMotion))
@@ -92,7 +90,7 @@ export struct LibrarySearchSubmitButton {
       .hitTestBehavior(HitTestMode.None);
     }
     .height(readerSearchControlHeight(this.fontScale()))
-    .constraintSize({ minWidth: SEARCH_SUBMIT_MIN_WIDTH })
+    .constraintSize({ minWidth: 68 })
     .padding(0)
     .backgroundColor(Color.Transparent)
     .borderRadius(0)

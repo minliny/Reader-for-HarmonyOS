@@ -22,6 +22,7 @@ import { bookAuthorLabel } from '../../../app/library/BookAuthorMetadata';
 import { ReaderStandardPage } from '../../../ui/layout/ReaderStandardPage';
 import { ReaderImmersiveTopContent } from '../../../ui/layout/ReaderImmersiveTopVeil';
 import { readReaderScrollerOffsetY } from '../../../ui/layout/ReaderPageScrollHost';
+import { READER_STANDARD_PAGE_CONTENT_GAP } from '../../../ui/layout/ReaderPageShell';
 import { READER_FLOATING_ACTION_DISC_MARGIN_VP, READER_PRIMARY_ACTION_TOP_GAP_VP,
   ReaderScrollLayout, readerScrollBottomPadding, readerScrollTopPadding, readerTopFadeProgress } from '../../../ui/layout/ReaderScrollLayout';
 import { READER_CIRCULAR_ACTION_RADIUS_VP } from '../../../ui/foundation/ReaderSurfaceResolvers';
@@ -231,9 +232,11 @@ export struct LocalBookDetail {
 
   private heroGeometry(): DetailCoverHeroGeometry {
     const viewport = this.resolvedViewport();
-    const headerInset = this.secondaryNativeTitle() ? 0 : readerScrollTopPadding(this.heroInsets);
+    const classicHeader = !this.secondaryNativeTitle();
+    const headerBottom = classicHeader ?
+      Math.max(0, readerScrollTopPadding(this.heroInsets) - READER_STANDARD_PAGE_CONTENT_GAP) : 0;
     return resolveDetailCoverHeroGeometry(viewport.width, viewport.height,
-      Math.max(this.safeHeroTop(), headerInset), this.coverRatio);
+      Math.max(this.safeHeroTop(), headerBottom), this.coverRatio, classicHeader);
   }
 
   private coverKind(): string { return bookCoverKindLabel(this.book.sourceId, this.book.contentKind, this.book.kind); }
@@ -438,7 +441,7 @@ export struct LocalBookDetail {
       Column() {
         Blank().width('100%').height(this.heroGeometry().sheetTop)
           .hitTestBehavior(HitTestMode.None).accessibilityLevel('no');
-        Column({ space: 14 }) {
+        Column({ space: 12 }) {
           this.bookHeading();
           this.bodyCards();
         }

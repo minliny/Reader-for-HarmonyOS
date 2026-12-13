@@ -366,7 +366,8 @@ test('the search stop capsule leads with a decorative native spinner that respec
   assert.ok(ts.isIfStatement(running));
   expectCall(running.expression, 'isRunning', 'this');
   const spinner = component(running.thenStatement, 'LoadingProgress');
-  for (const size of ['width', 'height']) assert.equal(modifier(spinner, size)[0].text, '14');
+  for (const size of ['width', 'height']) assert.equal(modifier(spinner, size)[0].text, '18');
+  assert.equal(expectCall(modifier(spinner, 'color')[0], 'readerAppColor')[0].text, 'TOK_PRIMARY_DARK');
   assert.equal(modifier(spinner, 'hitTestBehavior')[0].getText(), 'HitTestMode.None');
   assert.equal(modifier(spinner, 'accessibilityLevel')[0].text, 'no');
   const [active] = modifier(spinner, 'enableLoading');
@@ -1595,7 +1596,7 @@ test('detail synopsis toggle compresses its visual lane and retains the shared 4
   const layout = component(method(file, 'build'), 'Column');
   assert.equal(layout.arguments.length, 0, 'the heading and button own their distinct vertical gaps');
   assert.equal(property(modifier(layout, 'padding')[0], 'bottom').getText(),
-    '(READER_ACTION_MIN_TARGET - DETAIL_SYNOPSIS_TOGGLE_HEIGHT) / 2');
+    "this.synopsis.kind === 'long' ? (READER_ACTION_MIN_TARGET - DETAIL_SYNOPSIS_TOGGLE_HEIGHT) / 2 : 0");
   const targets = parse('entry/src/main/ets/ui/controls/ReaderActionAccessibility.ets');
   const target = one(descendants(targets, node => ts.isVariableDeclaration(node) &&
     node.name.getText() === 'READER_ACTION_MIN_TARGET'), 'shared minimum touch target');
@@ -1716,7 +1717,7 @@ test('search measures a whole viewport in one update and the status row travels 
   const list = component(method(file, 'content'), 'List');
   assert.equal(modifier(list, 'height')[0].text, '100%');
   assert.equal(modifier(list, 'contentStartOffset')[0].getText(), 'searchResultsContentStartOffset(this.headerBottom)');
-  assert.equal(modifier(list, 'contentEndOffset')[0].getText(), 'searchResultsContentEndOffset(this.view.running && this.count > 0)');
+  assert.equal(modifier(list, 'contentEndOffset')[0].getText(), 'searchResultsContentEndOffset(false)');
   const [header] = components(list.body, 'ListItem');
   expectCall(header.body.statements[0].expression, 'tools', 'this');
   assert.equal(components(list.body, 'LazyForEach').length, 1);
@@ -1731,27 +1732,19 @@ test('search measures a whole viewport in one update and the status row travels 
   assert.equal(property(fallback.arguments[0], 'coverHeight').text, '84');
 });
 
-test('streaming search uses native indicators and the raised footer cannot capture a tap', () => {
+test('streaming search uses native indicators in tools without a bottom floating spinner', () => {
   const file = 'features/search/ui/LibrarySearchResults.ets';
   const tools = method(file, 'tools');
   const build = method(file, 'build');
-  const footer = component(build, 'LoadingProgress');
+  assert.equal(components(build, 'LoadingProgress').length, 0);
   const inline = component(tools, 'LoadingProgress');
-  for (const [spinner, size] of [[inline, '14'], [footer, '28']]) {
-    assert.equal(modifier(spinner, 'width')[0].text, size);
-    assert.equal(modifier(spinner, 'height')[0].text, size);
-    assert.equal(modifier(spinner, 'accessibilityLevel')[0].text, 'no');
-    assert.equal(modifier(spinner, 'enableLoading')[0].getText(), 'this.appForeground && !this.reduceMotion');
-  }
+  assert.equal(modifier(inline, 'width')[0].text, '14');
+  assert.equal(modifier(inline, 'height')[0].text, '14');
+  assert.equal(modifier(inline, 'accessibilityLevel')[0].text, 'no');
+  assert.equal(modifier(inline, 'enableLoading')[0].getText(), 'this.appForeground && !this.reduceMotion');
   const linear = component(tools, 'Progress');
   assert.equal(property(linear.arguments[0], 'type').getText(), 'ProgressType.Linear');
   assert.equal(modifier(linear, 'height')[0].getText(), '2.5');
-  const holder = one(components(build, 'Column').filter(node =>
-    components(node.body, 'LoadingProgress').includes(footer)), 'raised ring');
-  assert.equal(modifier(holder, 'width')[0].text, '46');
-  assert.equal(modifier(holder, 'height')[0].text, '46');
-  assert.equal(modifier(holder, 'hitTestBehavior')[0].getText(), 'HitTestMode.None');
-  assert.equal(expectCall(modifier(holder, 'shadow')[0], 'readerSurfaceElevation')[0].text, 'raised');
 });
 
 test('search retires held pointers before panel transitions and reanchors after column changes', () => {

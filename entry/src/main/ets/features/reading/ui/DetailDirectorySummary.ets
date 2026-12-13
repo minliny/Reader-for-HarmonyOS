@@ -149,7 +149,7 @@ export struct DetailDirectorySummary {
         this.rowPress.observe(event, 'directory', this.directoryEnabled && this.canOpenDirectory());
       })
       .onClick((): void => { if (this.canOpenDirectory()) this.onOpenDirectory(); });
-    }.width('100%').padding({ top: 8, right: 14, bottom: 6, left: 14 });
+    }.width('100%').padding({ top: 4, right: 14, bottom: 2, left: 14 });
   }
 
   @Builder

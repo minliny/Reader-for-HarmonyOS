@@ -540,7 +540,10 @@ export const journeys = {
       route: 'search', all: [searchField, history, searchedBook],
       none: [searchRow(SHELF_NOVEL)], requiredRules: ['R12'], screenCapture: true,
     });
-    await ui.tap('清空公开夹具的搜索历史', { ...action('清空'), within: history }, {
+    await ui.tap('进入搜索历史管理状态', { ...action('管理'), within: history }, {
+      route: 'search', all: [{ ...action('全部清空'), within: history }, { ...action('完成'), within: history }],
+    });
+    await ui.tap('清空公开夹具的搜索历史', { ...action('全部清空'), within: history }, {
       route: 'search', all: [text('暂无搜索历史'), searchField],
       none: [searchedBook], requiredRules: ['R12'],
     });
