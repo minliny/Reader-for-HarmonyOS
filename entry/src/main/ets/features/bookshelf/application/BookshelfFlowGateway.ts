@@ -1076,6 +1076,7 @@ export class BookshelfViewModeHost {
   static readonly instance = new BookshelfViewModeHost();
   private readonly lane = new AsyncSerialLane();
   private snapshot: BookshelfViewModeSnapshot = { canonical: undefined };
+  private snapshotContextGeneration: number | undefined = undefined;
   private generation = 0;
   private resetGeneration = 0;
   private readonly store: BookshelfViewModePort;
@@ -1094,6 +1095,7 @@ export class BookshelfViewModeHost {
     await this.store.save(DEFAULT_BOOKSHELF_VIEW, { isCurrent: current });
     if (!current() || reset !== this.resetGeneration) throw new Error('BOOKSHELF_VIEW_MODE_RETIRED');
     this.snapshot = { canonical: DEFAULT_BOOKSHELF_VIEW };
+    this.snapshotContextGeneration = context;
     AppStorage.setOrCreate('readerBookshelfViewMode', DEFAULT_BOOKSHELF_VIEW);
   }
   load(current: () => boolean): Promise<BookshelfViewModeSnapshot | undefined> { return this.run(current); }
@@ -1106,7 +1108,12 @@ export class BookshelfViewModeHost {
     return this.lane.enqueue(async (): Promise<BookshelfViewModeSnapshot | undefined> => {
       let owner: ReaderRuntimeOwner;
       try { owner = ReaderRuntimeOwner.current(); } catch (_) { return undefined; }
-      const context = this.store.contextGeneration(), last = this.snapshot.receipt;
+      const context = this.store.contextGeneration();
+      if (this.snapshotContextGeneration !== context) {
+        this.snapshot = { canonical: undefined };
+        this.snapshotContextGeneration = context;
+      }
+      const last = this.snapshot.receipt;
       const owns = (): boolean => ReaderRuntimeOwner.isCurrent(owner) && reset === this.resetGeneration &&
         context === this.store.contextGeneration();
       const admitted = (): boolean => owns() && current();
@@ -1126,7 +1133,10 @@ export class BookshelfViewModeHost {
         try { canonical = await this.store.load(last === undefined && mode === undefined); }
         catch (error) { readError = errorMessageOf(error); }
       }
-      if (!owns() && (confirmation !== 'unknown' || reset !== this.resetGeneration)) return undefined;
+      if (!owns() && (confirmation !== 'unknown' || reset !== this.resetGeneration || context !== this.store.contextGeneration())) {
+        return undefined;
+      }
+      this.snapshotContextGeneration = context;
       this.snapshot = confirmation === undefined ? { canonical, readFacts: projectOperationFacts({
         phase: readError === undefined ? 'succeeded' : 'failed', value: canonical, generation, canRetry: readError !== undefined, message: readError,
       }) } : { canonical: owns() ? canonical : undefined, receipt: projectPersistedReceipt({

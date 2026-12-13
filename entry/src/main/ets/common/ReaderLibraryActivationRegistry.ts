@@ -32,6 +32,7 @@ export class ReaderLibraryActivationScope {
 type CacheReset = () => void;
 const cacheResetCallbacks = new Set<CacheReset>();
 const scopedResetDisposers = new WeakMap<object, Set<CacheReset>>();
+const runtimeCloseResets = new WeakMap<object, Set<CacheReset>>();
 
 export function registerLibraryActivationCacheReset(callback: CacheReset, scope?: object): CacheReset {
   const callbacks = scope === undefined ? cacheResetCallbacks :
@@ -44,6 +45,20 @@ export function registerLibraryActivationCacheReset(callback: CacheReset, scope?
 export function clearLibraryActivationCacheResets(scope: object): void {
   scopedResetDisposers.get(scope)?.clear();
   scopedResetDisposers.delete(scope);
+}
+
+export function registerRuntimeCloseReset(scope: object, callback: CacheReset): void {
+  const callbacks = runtimeCloseResets.get(scope) ?? new Set<CacheReset>();
+  runtimeCloseResets.set(scope, callbacks);
+  callbacks.add(callback);
+}
+
+export function flushRuntimeCloseResets(scope: object, onError?: (error: unknown) => void): void {
+  const callbacks = runtimeCloseResets.get(scope);
+  if (callbacks === undefined) return;
+  runtimeCloseResets.delete(scope);
+  flushCacheResets(callbacks, onError);
+  callbacks.clear();
 }
 
 export function flushRegisteredLibraryCaches(onError?: (error: unknown) => void, scope?: object): void {

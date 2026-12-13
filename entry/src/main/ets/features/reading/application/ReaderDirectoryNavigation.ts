@@ -273,11 +273,20 @@ export function isReaderDirectoryViewStale(error: Error): boolean {
 
 export class ReaderDirectoryNavigationGateway implements ReaderDirectoryNavigationPort {
   private readonly runtime: ReadingGatewayRuntime;
-  private static readonly views: Map<string, ReaderDirectoryIdentity> = new Map<string, ReaderDirectoryIdentity>();
+  private static readonly views: WeakMap<ReadingGatewayRuntime, Map<string, ReaderDirectoryIdentity>> = new WeakMap();
   constructor(runtime: ReadingGatewayRuntime) { this.runtime = runtime; }
 
+  private runtimeViews(create: boolean = false): Map<string, ReaderDirectoryIdentity> | undefined {
+    let views = ReaderDirectoryNavigationGateway.views.get(this.runtime);
+    if (views === undefined && create) {
+      views = new Map<string, ReaderDirectoryIdentity>();
+      ReaderDirectoryNavigationGateway.views.set(this.runtime, views);
+    }
+    return views;
+  }
+
   private viewIdentity(bookId: string, viewId: string): ReaderDirectoryIdentity | undefined {
-    const identity = ReaderDirectoryNavigationGateway.views.get(viewId);
+    const identity = this.runtimeViews()?.get(viewId);
     if (identity !== undefined && identity.bookId !== bookId) throw new Error('directory scope changed');
     if (identity === undefined && this.runtime.supportsCoreCapability?.('reading.directory.view.v2') === true)
       throw new Error('directory view was evicted');
@@ -304,9 +313,9 @@ export class ReaderDirectoryNavigationGateway implements ReaderDirectoryNavigati
       const identity = decodeDirectoryIdentity(response.data, query.sourceId ?? 'local', query.bookId);
       if (opened.navigationRevision !== identity.structureRevision) throw new Error('directory structure changed');
       opened.identity = identity;
-      ReaderDirectoryNavigationGateway.views.set(opened.viewId, identity);
-      if (ReaderDirectoryNavigationGateway.views.size > 4)
-        ReaderDirectoryNavigationGateway.views.delete(ReaderDirectoryNavigationGateway.views.keys().next().value as string);
+      const views = this.runtimeViews(true)!;
+      views.set(opened.viewId, identity);
+      if (views.size > 4) views.delete(views.keys().next().value as string);
     }
     return opened;
   }
@@ -538,7 +547,10 @@ export function readerDirectoryBookState(scope: string, create: boolean = false)
   if (books.size > 8) books.delete(books.keys().next().value as string);
   return state;
 }
-export function clearReaderDirectoryBookStates(): void { books.clear(); }
+export function clearReaderDirectoryBookStates(): void {
+  books.clear();
+  pendingNavigationBackfill.clear();
+}
 
 const scrollIntentObservers: Map<string, Set<() => void>> = new Map<string, Set<() => void>>();
 const scrollCommandObservers: Map<string, Set<() => void>> = new Map<string, Set<() => void>>();

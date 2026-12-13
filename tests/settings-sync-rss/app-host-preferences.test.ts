@@ -2,10 +2,15 @@ import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { ATOMIC_FILE_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
 import {
+  READING_COMMON_SPECIFIERS,
   registerStrictHarmonyHooks,
   STRICT_ABILITY_KIT_STUB,
+  STRICT_ARKUI_WINDOW_METRICS_STUB,
+  STRICT_OHOS_UTIL_STUB,
   STRICT_PERFORMANCE_KIT_STUB,
+  STRICT_SHA256_CRYPTO_STUB,
 } from '../helpers/strict-harmony-hooks.ts';
 import {
   persistedPreferenceMap,
@@ -95,6 +100,8 @@ const { createDefaultReaderAppearanceSnapshot } =
   await import('../../entry/src/main/ets/features/reading/application/ReaderAppearanceState.ts');
 const { DEFAULT_READER_SMART_GESTURES } =
   await import('../../entry/src/main/ets/features/reading/application/ReaderSmartGesturePolicy.ts');
+const { flushRuntimeCloseResets } =
+  await import('../../entry/src/main/ets/common/ReaderLibraryActivationRegistry.ts');
 hooks.deregister();
 
 function resetAllTestState(): void {
@@ -640,4 +647,236 @@ test('ReaderTtsPreferencesGateway persists snapshot under reader_tts_preferences
   const retried = await failingGw.retryAccepted();
   assert.equal(retried.followHighlight, false);
   assert.equal(failingGw.writeFacts().pendingReconciliation, false);
+});
+
+test('H4: ReaderAppearancePreferences, ReaderSettingsGateway, and ReaderTtsPreferencesGateway isolate state by filesDir and reset on close', async () => {
+  resetAllTestState();
+  const dirA = join(tmpdir(), 'h4-prefs-iso-a');
+  const dirB = join(tmpdir(), 'h4-prefs-iso-b');
+  const ctxA = { filesDir: dirA } as never;
+  const ctxB = { filesDir: dirB } as never;
+  const ownerA = { getUIAbilityContext: () => ctxA };
+  const ownerB = { getUIAbilityContext: () => ctxB };
+  (ReaderRuntimeOwner as unknown as { currentOwner: unknown }).currentOwner = ownerA;
+
+  // 1. ReaderAppearancePreferences: failed save in dirA does not bleed into dirB and clearForContext resets dirA only.
+  const globals = globalThis as Record<string, unknown>;
+  let failFlushDirA = true;
+  globals['__strictPrefsTest'] = {
+    storeOverride: (ctx: { filesDir: string }) => ({
+      get: async (k: string, fallback: unknown) => persistedPreferenceMap(ctx.filesDir, 'reader_appearance_v1').get(k) ?? fallback,
+      put: async () => {},
+      flush: async () => {
+        if (ctx.filesDir === dirA && failFlushDirA) throw new Error('DIR_A_FLUSH_ERR');
+      },
+    }),
+  };
+  const appA = new ReaderAppearancePreferences(ctxA);
+  const appB = new ReaderAppearancePreferences(ctxB);
+  const customA = { ...createDefaultReaderAppearanceSnapshot(), activeTheme: 'night', nightTheme: 'night' };
+  await assert.rejects(() => appA.save(customA), /DIR_A_FLUSH_ERR/);
+  assert.equal(appA.hasUnconfirmedSave(), true);
+  assert.equal(appB.hasUnconfirmedSave(), false);
+  assert.equal((await appB.load()).activeTheme, createDefaultReaderAppearanceSnapshot().activeTheme);
+
+  ReaderAppearancePreferences.clearForContext(ctxA);
+  assert.equal(new ReaderAppearancePreferences(ctxA).hasUnconfirmedSave(), false);
+  delete globals['__strictPrefsTest'];
+
+  // 2. ReaderSettingsGateway & ReaderTtsPreferencesGateway: isolated per filesDir and reset via flushRuntimeCloseResets.
+  const settingsA = new ReaderSettingsGateway(ownerA as never);
+  await settingsA.update({ ...createDefaultReaderSettingsSnapshot(), hideStatusBar: true });
+  (ReaderRuntimeOwner as unknown as { currentOwner: unknown }).currentOwner = ownerB;
+  const settingsB = new ReaderSettingsGateway(ownerB as never);
+  assert.equal(settingsB.current(), undefined);
+  assert.equal((await settingsB.load()).hideStatusBar, false);
+
+  const ttsB = new ReaderTtsPreferencesGateway(ownerB as never);
+  await ttsB.patch({ keepScreenOn: true });
+  (ReaderRuntimeOwner as unknown as { currentOwner: unknown }).currentOwner = ownerA;
+  const ttsA = new ReaderTtsPreferencesGateway(ownerA as never);
+  assert.equal(ttsA.writeFacts().accepted, undefined);
+  assert.equal((await ttsA.load()).keepScreenOn, false);
+
+  // Close ownerA via flushRuntimeCloseResets -> clears dirA's cached gateway states while keeping dirB intact.
+  flushRuntimeCloseResets(ownerA);
+  assert.equal(new ReaderSettingsGateway(ownerA as never).current(), undefined);
+  assert.equal(new ReaderSettingsGateway(ownerA as never).writeFacts().acceptedRevision, 0);
+  assert.equal(new ReaderTtsPreferencesGateway(ownerA as never).writeFacts().accepted, undefined);
+  assert.equal(settingsB.current()?.hideStatusBar, false);
+  assert.equal(ttsB.writeFacts().accepted?.keepScreenOn, true);
+});
+
+test('H4: multi-ability context-matched detach and TTS privacy publish snapshot-iteration preserve surviving ability', async () => {
+  resetAllTestState();
+  const dir = join(tmpdir(), 'h4-multi-ability');
+  const ctxA = { filesDir: dir } as never;
+  const ctxB = { filesDir: dir } as never;
+
+  // Listener snapshot iteration: first listener unsubscribes itself and second listener during publish().
+  const seen: boolean[] = [];
+  let unsubSelf: (() => void) | undefined;
+  let unsubSecond: (() => void) | undefined;
+  unsubSelf = ReaderTtsPrivacyPreferences.subscribe((hidden: boolean) => {
+    seen.push(hidden);
+    unsubSelf?.();
+    unsubSecond?.();
+  });
+  unsubSecond = ReaderTtsPrivacyPreferences.subscribe((hidden: boolean) => {
+    seen.push(hidden);
+  });
+
+  ReaderTtsPrivacyPreferences.attach(ctxA);
+  ReaderSmartGesturePreferences.attach(ctxA);
+  let aliveA = true;
+  let aliveB = true;
+  await ReaderControlPlacementPreferences.install(ctxA, () => aliveA);
+
+  // Attach second ability B, then destroy A: B must survive.
+  ReaderTtsPrivacyPreferences.attach(ctxB);
+  ReaderSmartGesturePreferences.attach(ctxB);
+  await ReaderControlPlacementPreferences.install(ctxB, () => aliveB);
+
+  aliveA = false;
+  ReaderTtsPrivacyPreferences.detach(ctxA);
+  ReaderSmartGesturePreferences.detach(ctxA);
+  ReaderControlPlacementPreferences.detach(ctxA);
+
+  await ReaderTtsPrivacyPreferences.setHidden(true, () => true);
+  assert.equal(ReaderTtsPrivacyPreferences.isHidden(), true);
+  assert.equal(seen.length, 2); // Both listeners from initial snapshot ran despite self/sibling unsubscribe.
+  await ReaderSmartGesturePreferences.select({ enabled: true, tapAction: 'menu' }, () => true);
+  assert.equal(await ReaderControlPlacementPreferences.select('right', () => true), 'confirmed');
+
+  // Re-attach A, then destroy B (last attached): surviving A must remain active without pinning dead ctxB.
+  aliveA = true;
+  await ReaderControlPlacementPreferences.install(ctxA, () => aliveA);
+  ReaderTtsPrivacyPreferences.attach(ctxA);
+  ReaderSmartGesturePreferences.attach(ctxA);
+  ReaderTtsPrivacyPreferences.attach(ctxB);
+  ReaderSmartGesturePreferences.attach(ctxB);
+  await ReaderControlPlacementPreferences.install(ctxB, () => aliveB);
+
+  aliveB = false;
+  ReaderTtsPrivacyPreferences.detach(ctxB);
+  ReaderSmartGesturePreferences.detach(ctxB);
+  ReaderControlPlacementPreferences.detach(ctxB);
+
+  await ReaderTtsPrivacyPreferences.setHidden(false, () => true);
+  assert.equal(ReaderTtsPrivacyPreferences.isHidden(), false);
+  await ReaderSmartGesturePreferences.select({ enabled: false, tapAction: 'next' }, () => true);
+  assert.equal(await ReaderControlPlacementPreferences.select('left', () => true), 'confirmed');
+
+  // Destroy final surviving A -> everything detaches cleanly.
+  aliveA = false;
+  ReaderTtsPrivacyPreferences.detach(ctxA);
+  ReaderSmartGesturePreferences.detach(ctxA);
+  ReaderControlPlacementPreferences.detach(ctxA);
+  assert.equal(await ReaderControlPlacementPreferences.select('right', () => true), 'ignored');
+});
+
+test('H4: BookshelfViewModePreferences, WebDavConfiguration, BookshelfViewModeHost, and ReaderThemeHost detach/context-generation lifecycle', async () => {
+  resetAllTestState();
+  const h4Hooks = registerStrictHarmonyHooks({
+    loadEts: true,
+    stripEtsDecorators: true,
+    specifiers: {
+      ...READING_COMMON_SPECIFIERS,
+      '@ohos.data.preferences': STRICT_HARMONY_PREFERENCES_STUB,
+      '@ohos.app.ability.common': 'export default {};',
+      '@kit.AbilityKit': STRICT_ABILITY_KIT_STUB,
+      '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
+      '@kit.ArkUI': STRICT_ARKUI_WINDOW_METRICS_STUB,
+      '@ohos.file.fs': ATOMIC_FILE_FS_STUB,
+      '@ohos.util': STRICT_OHOS_UTIL_STUB,
+      '@ohos.security.cryptoFramework': STRICT_SHA256_CRYPTO_STUB,
+      '@ohos.security.asset': 'export default { async query() { return []; }, async add() {}, async update() {}, async remove() {} };',
+    },
+    suffixes: {
+      '/ReaderRuntimeOwner': `
+        export class ReaderRuntimeOwner {
+          static current() { return globalThis.__h4FakeOwner; }
+          static isCurrent(owner) { return owner !== undefined && owner === globalThis.__h4FakeOwner; }
+        }
+      `,
+      '/ReaderWindowCoordinator': 'export class ReaderWindowChromeStyle { constructor() {} } export class ReaderWindowCoordinator { static updateAppChromeStyle() {} }',
+      '/ReaderAppearanceStore': 'export class ReaderAppearanceCommit {} export class ReaderAppearanceSaveUnconfirmedError extends Error {} export class ReaderAppearanceStore {}',
+      '/LocalBookImportGateway': 'export class LocalBookImportGateway {}',
+      '/SourceGateway': 'export class SourceGateway {}',
+      '/BundledBookSourceSupply': 'export async function sha256Hex() { return "0".repeat(64); }',
+    },
+  });
+  try {
+    const { BookshelfViewModePreferences } =
+      await import('../../entry/src/main/ets/app/BookshelfViewModePreferences.ts?h4=1');
+    const { WebDavConfiguration } =
+      await import('../../entry/src/main/ets/features/sync/application/WebDavConfiguration.ts?h4=1');
+    const { BookshelfViewModeHost } =
+      await import('../../entry/src/main/ets/features/bookshelf/application/BookshelfFlowGateway.ts?h4=1');
+    const { ReaderThemeHost } =
+      await import('../../entry/src/main/ets/app/ReaderThemeHost.ts?h4=1');
+
+    const dir = join(tmpdir(), 'h4-viewmode-webdav');
+    const ctx1 = { filesDir: dir } as never;
+    const ctx2 = { filesDir: dir } as never;
+
+    // 1. WebDavConfiguration.detachContext only detaches matching context.
+    const webdav = new WebDavConfiguration();
+    webdav.attachContext(ctx1);
+    webdav.detachContext(ctx2); // mismatch -> no-op
+    assert.equal(await webdav.loadRestoreJournal(), undefined);
+    webdav.detachContext(ctx1); // match -> clears context
+    await assert.rejects(() => webdav.loadRestoreJournal(), /本机配置尚未就绪/);
+
+    // 2. BookshelfViewModePreferences.detachContext & BookshelfViewModeHost contextGeneration invalidation.
+    const viewPrefs = new BookshelfViewModePreferences(async () => null);
+    viewPrefs.attachContext(ctx1);
+    viewPrefs.detachContext(ctx2); // mismatch -> keeps ctx1
+    assert.equal(await viewPrefs.load(), 'list');
+    viewPrefs.detachContext(ctx1); // match -> clears ctx1
+    await assert.rejects(() => viewPrefs.load(), /本机配置尚未就绪/);
+
+    // Simulate unknown save receipt in contextGeneration N, then attach ctx2 (N+1) -> stale 'unknown' must be discarded.
+    let failFlush = true;
+    let contextGen = 1;
+    let storedMode: 'cover' | 'list' = 'list';
+    const fakePort = {
+      current: () => storedMode,
+      contextGeneration: () => contextGen,
+      load: async () => storedMode,
+      save: async (mode: 'cover' | 'list', options?: { observation?: { dispatched: () => void; confirmed: () => void } }) => {
+        options?.observation?.dispatched();
+        if (failFlush) throw new Error('VIEWMODE_FLUSH_ERR');
+        storedMode = mode;
+        options?.observation?.confirmed();
+      },
+    };
+    const fakeOwner = {};
+    (globalThis as Record<string, unknown>)['__h4FakeOwner'] = fakeOwner;
+    const host = new BookshelfViewModeHost(fakePort as never, async () => {});
+
+    const failedSnap = await host.save('cover', () => true);
+    assert.equal(failedSnap?.receipt?.receipt.confirmation, 'unknown');
+
+    // Without context change, another save returns the existing unknown receipt.
+    const blockedSnap = await host.save('cover', () => true);
+    assert.equal(blockedSnap?.receipt?.receipt.confirmation, 'unknown');
+
+    // Context generation advances -> stale unknown snapshot/receipt is discarded and save succeeds!
+    contextGen = 2;
+    failFlush = false;
+    const recoveredSnap = await host.save('cover', () => true);
+    assert.equal(recoveredSnap?.canonical, 'cover');
+    assert.equal(recoveredSnap?.receipt?.receipt.confirmation, 'confirmed');
+
+    // 3. ReaderThemeHost tracks appliedColorMode on ReaderThemeHostState and resets on detach().
+    assert.equal(ReaderThemeHost.appliedColorMode(), 'system');
+    ReaderThemeHost.setAppliedColorMode('night');
+    assert.equal(ReaderThemeHost.appliedColorMode(), 'night');
+    ReaderThemeHost.detach();
+    assert.equal(ReaderThemeHost.appliedColorMode(), 'system');
+  } finally {
+    delete (globalThis as Record<string, unknown>)['__h4FakeOwner'];
+    h4Hooks.deregister();
+  }
 });

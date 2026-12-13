@@ -78,7 +78,6 @@ export default class EntryAbility extends UIAbility {
   private mangaPlatformDiagnostic: ReaderMangaPlatformDiagnostic | undefined = undefined;
   private preparedReadingFontOwner: ReaderRuntimeOwner | undefined = undefined;
   private preparedReadingFontSnapshot: ReaderAppearanceSnapshot | undefined = undefined;
-  private appliedColorMode: ConfigurationConstant.ColorMode = ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET;
 
   onCreate(want: Want, _launchParam: AbilityConstant.LaunchParam): void {
     try {
@@ -177,12 +176,12 @@ export default class EntryAbility extends UIAbility {
       const targetMode = mode === 'day' ? ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT :
         mode === 'night' ? ConfigurationConstant.ColorMode.COLOR_MODE_DARK :
         ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET;
-      if (targetMode !== this.appliedColorMode) {
+      if (mode !== ReaderThemeHost.appliedColorMode()) {
         try {
           appContext.setColorMode(targetMode);
-          this.appliedColorMode = targetMode;
+          ReaderThemeHost.setAppliedColorMode(mode);
         } catch (error) {
-          this.appliedColorMode = ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET;
+          ReaderThemeHost.setAppliedColorMode('system');
           hilog.warn(DOMAIN, 'Reader', 'App colorMode sync failed: %{private}s', errorMessageOf(error));
           return false;
         }
@@ -545,7 +544,7 @@ export default class EntryAbility extends UIAbility {
 
   onConfigurationUpdate(newConfig: Configuration): void {
     if (this.fixtureAdmissionRejected) return;
-    if (this.appliedColorMode === ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET &&
+    if (ReaderThemeHost.appliedColorMode() === 'system' &&
         (newConfig.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK ||
          newConfig.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT)) {
       void ReaderThemeHost.systemChanged(newConfig.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK ? 'night' : 'day')
@@ -625,7 +624,6 @@ export default class EntryAbility extends UIAbility {
     this.mangaPlatformDiagnostic?.stop(); this.mangaPlatformDiagnostic = undefined;
     this.startupContent?.close();
     this.startupContent = undefined;
-    this.appliedColorMode = ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET;
     this.windowStageGeneration += 1;
     this.activeWindowStage = undefined;
     const owner = this.runtimeOwner;
@@ -634,9 +632,6 @@ export default class EntryAbility extends UIAbility {
       ReaderThemeHost.detach();
       ReaderNavigationAppearancePreferences.detach();
       HarmonySmartGestureHost.detachCurrent();
-      ReaderSmartGesturePreferences.detach();
-      ReaderTtsPrivacyPreferences.detach();
-      ReaderControlPlacementPreferences.detach(this.context);
       ReaderWindowCoordinator.destroyWindow();
       this.publishAppForeground(false);
       ReaderKnockShareHost.clear();
@@ -644,8 +639,12 @@ export default class EntryAbility extends UIAbility {
       ReaderContinuationState.clear();
     } else {
       this.updateAbilityForeground(false);
-      ReaderControlPlacementPreferences.detach(this.context);
     }
+    ReaderSmartGesturePreferences.detach(this.context);
+    ReaderTtsPrivacyPreferences.detach(this.context);
+    ReaderControlPlacementPreferences.detach(this.context);
+    BookshelfViewModePreferences.instance.detachContext(this.context);
+    WebDavConfiguration.instance.detachContext(this.context);
     if (this.systemFileOpenHost !== undefined) {
       if (owner?.systemFileOpenHost === this.systemFileOpenHost) {
         owner.systemFileOpenHost = undefined;

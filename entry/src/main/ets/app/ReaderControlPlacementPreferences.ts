@@ -18,6 +18,7 @@ export type ReaderControlPlacementSaveResult = 'ignored' | 'notDispatched' | 'pe
 
 class ReaderControlPlacementPreferencesState {
   active: ReaderControlPlacementPreferences | undefined = undefined;
+  readonly retainedOwners: ReaderControlPlacementPreferences[] = [];
   readonly ioLane: AsyncSerialLane = new AsyncSerialLane();
   generation: number = 0;
   readonly pendingWrites: Map<string, ReaderControlPlacementSave> = new Map();
@@ -37,6 +38,14 @@ export class ReaderControlPlacementPreferences {
   static async install(context: common.UIAbilityContext, ownerCurrent: () => boolean): Promise<void> {
     if (!ownerCurrent()) return;
     const owner = new ReaderControlPlacementPreferences(context, ownerCurrent);
+    const retained = ReaderControlPlacementPreferences.state.retainedOwners;
+    for (let i = retained.length - 1; i >= 0; i -= 1) {
+      if (retained[i].context === context) {
+        retained[i].store = undefined;
+        retained.splice(i, 1);
+      }
+    }
+    retained.push(owner);
     const sameDirectory = ReaderControlPlacementPreferences.state.active?.context.filesDir === context.filesDir;
     ReaderControlPlacementPreferences.state.active = owner;
     if (!sameDirectory) AppStorage.setOrCreate(STORAGE_KEY, 'center');
@@ -52,12 +61,32 @@ export class ReaderControlPlacementPreferences {
   }
 
   static detach(context?: common.UIAbilityContext): void {
-    const active = ReaderControlPlacementPreferences.state.active;
-    if (active === undefined) return;
-    if (context === undefined || active.context === context) {
-      active.store = undefined;
-      ReaderControlPlacementPreferences.state.active = undefined;
+    const state = ReaderControlPlacementPreferences.state;
+    if (context === undefined) {
+      for (const entry of state.retainedOwners) entry.store = undefined;
+      state.retainedOwners.length = 0;
+      if (state.active !== undefined) {
+        state.active.store = undefined;
+        state.active = undefined;
+      }
+      return;
     }
+    for (let i = state.retainedOwners.length - 1; i >= 0; i -= 1) {
+      if (state.retainedOwners[i].context === context) {
+        state.retainedOwners[i].store = undefined;
+        state.retainedOwners.splice(i, 1);
+      }
+    }
+    if (state.active?.context !== context) return;
+    state.active.store = undefined;
+    let fallback: ReaderControlPlacementPreferences | undefined = undefined;
+    for (let i = state.retainedOwners.length - 1; i >= 0; i -= 1) {
+      if (state.retainedOwners[i].ownerCurrent()) {
+        fallback = state.retainedOwners[i];
+        break;
+      }
+    }
+    state.active = fallback;
   }
 
   static async select(alignment: ReaderControlAlignment, inputCurrent: () => boolean): Promise<ReaderControlPlacementSaveResult> {

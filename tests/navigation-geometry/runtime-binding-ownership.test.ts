@@ -247,9 +247,9 @@ const hooks = registerStrictHarmonyHooks({
     '/ArkWebExecutor': 'export class ArkWebExecutor { static instance = { openInteractive() { return Promise.resolve(); } }; }',
     '/CookieSessionStore': 'export class CookieSessionStore { static instance = { flushPendingPersist() { return Promise.resolve(); } }; }',
     '/SourceLoginPageProjection': 'export function sourceLoginPageUrl() { return ""; }',
-    '/HttpExecuteHost': 'export class HttpExecuteHost {}',
+    '/HttpExecuteHost': 'export class HttpExecuteHost { static instance = { clearRuntimeState() {} }; }',
     '/ReaderAppearanceStore': 'export class ReaderAppearanceStore { flush() { return Promise.resolve(); } }',
-    '/ReaderAppearancePreferences': 'export class ReaderAppearancePreferences {}',
+    '/ReaderAppearancePreferences': 'export class ReaderAppearancePreferences { static clearForContext() {} }',
     '/NetworkRoutePolicy': `
       export function registerNetworkMetadataInvalidatedListener() { return () => {}; }
       export async function readPreparationNetworkAdmission() { return { allowed: false, deep: false }; }

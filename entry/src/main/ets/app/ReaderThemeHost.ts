@@ -18,6 +18,7 @@ import { readerAppColor, readerThemeDefinition, type ReaderThemeId, type ReaderT
 class ReaderThemeHostState {
   store: ReaderAppearanceStore | undefined = undefined;
   systemScheme: ReaderThemeScheme = 'day';
+  appliedColorMode: ReaderAppThemeMode = 'system';
   generation: number = 0;
   recoveryBarrier: (() => Promise<void>) | undefined = undefined;
   unsubscribe: (() => void) | undefined = undefined;
@@ -66,6 +67,15 @@ export class ReaderThemeHost {
     ReaderThemeHost.state.store = undefined;
     ReaderThemeHost.state.recoveryBarrier = undefined;
     ReaderThemeHost.state.colorModeSync = undefined;
+    ReaderThemeHost.state.appliedColorMode = 'system';
+  }
+
+  static appliedColorMode(): ReaderAppThemeMode {
+    return ReaderThemeHost.state.appliedColorMode;
+  }
+
+  static setAppliedColorMode(mode: ReaderAppThemeMode): void {
+    ReaderThemeHost.state.appliedColorMode = mode;
   }
 
   static setRecoveryBarrier(barrier: () => Promise<void>): void {

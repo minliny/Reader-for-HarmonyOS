@@ -7,7 +7,7 @@ import { registerRuntimeOwnerAccessors } from './ReaderRuntimeIdentity';
 import { registerRuntimeRequestPort, type ReaderRuntimeRequestPort } from './ReaderRuntimePort';
 import { readLibraryActivationState, type ReaderRuntimeOwnerPort } from '../common/ReaderRuntimeOwnerPort';
 import { ReaderLibraryActivationScope, reconcileLibraryScopedIntents } from './ReaderLibraryActivationFence';
-import { clearLibraryActivationCacheResets, flushRegisteredLibraryCaches, registerLibraryActivationCacheReset } from './ReaderLibraryActivationRegistry';
+import { clearLibraryActivationCacheResets, flushRegisteredLibraryCaches, flushRuntimeCloseResets, registerLibraryActivationCacheReset } from './ReaderLibraryActivationRegistry';
 import { ReaderRuntimeImageResources } from './ReaderRuntimeImageResources';
 import { BookAcquisitionCoordinator } from '../features/reading/application/BookAcquisitionCoordinator';
 import { BookRequestNotDispatchedError, type BookRequestOptions } from './BookRequestScheduler';
@@ -36,12 +36,14 @@ import { HarmonyTtsHostRouter } from '../platform/tts/HarmonyTtsHostRouter';
 import { HarmonyTtsMediaSession } from '../platform/tts/HarmonyTtsMediaSession';
 import { HarmonyTtsBackgroundSession } from '../platform/tts/HarmonyTtsBackgroundSession';
 import { ReadingBodyImageHost, type ReadingBodyImagePayload } from '../platform/reading-resources/ReadingBodyImageHost';
+import { HttpExecuteHost } from '../platform/network/HttpExecuteHost';
 import { CookieSessionStore } from '../platform/network/CookieSessionStore';
 import { ReaderAppearanceStore } from '../features/reading/application/ReaderAppearanceStore';
 import { ReaderAppearancePreferences } from './ReaderAppearancePreferences';
 import { ReadingEntryPreparation } from '../features/reading/application/ReadingEntryPreparation';
 import { releaseReadingEntryMemory } from '../features/reading/application/ReadingEntryHandoff';
 import { ReaderStartupTrace } from '../common/ReaderStartupTrace';
+import { MangaBookPresentation } from '../common/MangaBookPresentation';
 import type { MangaOfflineProbeScope, MangaProbeSelectionMode } from './MangaOfflineNetworkProbe';
 import { MangaChapterPreparationCoordinator, MangaRetainedTileCache } from '../features/manga/application/MangaSession';
 import { MangaNeighborMemoryAdmission, notifyReaderMemoryTrim } from './ReaderMemoryTrim';
@@ -193,7 +195,10 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     publicFixture?: ReaderPublicFixtureScope) {
     this.predecessorClose = predecessorClose;
     registerLibraryActivationCacheReset((): void => {
-      if (ReaderRuntimeOwner.isCurrent(this)) clearReaderDirectoryBookStates();
+      if (ReaderRuntimeOwner.isCurrent(this)) {
+        clearReaderDirectoryBookStates();
+        MangaBookPresentation.resetForOwner(this);
+      }
     }, this);
     this.optionalEntryMemoryEnabled = !disableOptionalEntryMemory;
     this.fixtures = new ReaderPublicFixtureBridge(publicFixture,
@@ -823,7 +828,14 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     } finally {
       clearLibraryActivationCacheResets(this);
       if (ReaderRuntimeOwner.isCurrent(this)) clearReaderDirectoryBookStates();
+      MangaBookPresentation.resetForOwner(this);
       MangaRetainedTileCache.trimUnprotectedAll(this);
+      HttpExecuteHost.instance.clearRuntimeState();
+      this.appearanceStore = undefined;
+      ReaderAppearancePreferences.clearForContext(this.hostRegistry.getContext());
+      flushRuntimeCloseResets(this, (error: unknown): void => {
+        hilog.warn(LOG_DOMAIN, 'Reader', 'Runtime close reset warning: %{private}s', errorMessageOf(error));
+      });
       this.imageResources.retireAllDisplaySessions();
       ReadingBodyImageHost.instance.releaseAllDisplayFiles(this.imageResources.storage);
       // Runs even when flush throws, so a rebuilt UIAbility in the same

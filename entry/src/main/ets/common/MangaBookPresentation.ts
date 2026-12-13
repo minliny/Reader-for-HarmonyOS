@@ -29,7 +29,20 @@ export class MangaBookPresentation {
 
   static useOwner(owner: object): void {
     if (this.store.owner === owner) return;
-    this.store.owner = owner; this.store.positions.clear(); this.store.tokens.clear(); this.store.outcomes.clear(); this.store.revision += 1;
+    this.resetStore(owner);
+  }
+
+  static resetForOwner(owner: object): void {
+    if (this.store.owner !== owner) return;
+    this.resetStore(undefined);
+  }
+
+  private static resetStore(owner: object | undefined): void {
+    this.store.owner = owner;
+    this.store.positions.clear();
+    this.store.tokens.clear();
+    this.store.outcomes.clear();
+    this.store.revision += 1;
   }
 
   /** Retain the bounded admitted shelf window and current reader/detail. This

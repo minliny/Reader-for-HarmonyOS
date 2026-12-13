@@ -65,6 +65,14 @@ export class BookshelfViewModePreferences implements BookshelfViewModePort {
     this.store.resetContext();
   }
 
+  detachContext(context: common.UIAbilityContext): void {
+    if (this.context !== context) return;
+    this.context = undefined;
+    this.localPreferences = undefined;
+    this.localPreferencesNeedsReload = false;
+    this.store.resetContext();
+  }
+
   current(): BookshelfViewMode | undefined {
     return this.store.current();
   }
