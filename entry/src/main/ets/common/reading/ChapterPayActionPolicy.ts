@@ -37,7 +37,6 @@ export async function admitChapterPay(
     new RemoteReadingGatewayError('sourceVersionChanged', '目录章节已更新，请重新打开本章', 'cache.book.status');
   if (!current()) throw changed();
   if (row === undefined || row.navigable === false || !row.url?.trim()) {
-    if (allowCached) return false;
     throw changed();
   }
   const facts = { isVip: row.raw['isVip'] === true, isPay: row.raw['isPay'] === true };

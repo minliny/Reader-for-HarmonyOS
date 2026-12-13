@@ -260,3 +260,90 @@ test('H-4169-2: ReaderChapterSessionController.commitCurrentProgress guards admi
   (controller as unknown as { lifecycleToken: number }).lifecycleToken += 1;
   assert.equal(capturedAdmitted(), false);
 });
+
+test('ReaderChapterSessionController preserves directory recovery retry callback and updates failureHint behaviorally', () => {
+  let restarted = false;
+  let retriedTarget = -1;
+  const sessionResources = {
+    route: {
+      sourceId: () => 'src-1',
+      bookId: () => 'book-1',
+      chapterSelectionToken: () => 1,
+      isReaderIdentityCurrent: () => true,
+    },
+    renderState: {
+      session: { loadingChapterIndex: 10, phase: 'loading' },
+      overlay: {
+        failureCode: '',
+        failureHint: '',
+        readerRecoveryActionLabel: '重试',
+        readerRecoveryView: { message: '', visible: false, canRetry: true, generation: 0 },
+      },
+      published: {},
+    },
+    shared: {
+      pageGeometry: { sessionLayout: () => ({ viewportWidth: 400, viewportHeight: 800 }) },
+    },
+  };
+  const unexpectedEntryWork = (): never => { assert.fail('unexpected call'); };
+  const controller = new ReaderChapterSessionController(sessionResources as never, {
+    admitCached: unexpectedEntryWork,
+    fontReady: unexpectedEntryWork,
+    loadAppearance: unexpectedEntryWork,
+    loadSettings: unexpectedEntryWork,
+    onChapterReady: unexpectedEntryWork,
+    restartEntry: () => { restarted = true; },
+  }, unexpectedEntryWork, {
+    measureEntry: unexpectedEntryWork,
+    admitExpandedWindow: unexpectedEntryWork,
+    invalidateChapterTurn: unexpectedEntryWork,
+    discardCatalogPreparations: unexpectedEntryWork,
+    drainTurnPreparation: unexpectedEntryWork,
+    resumePaging: unexpectedEntryWork,
+    onCatalogUpdated: unexpectedEntryWork,
+    onChapterWindowExpanded: unexpectedEntryWork,
+    finishChapterTurn: unexpectedEntryWork,
+    onBookmarkDirectoryChanged: unexpectedEntryWork,
+    deferRequestedChapter: unexpectedEntryWork,
+    deferChapterSelection: unexpectedEntryWork,
+    cancelTurnPreparationRetry: unexpectedEntryWork,
+    deferExit: unexpectedEntryWork,
+    releaseTurnRecoveryInput: unexpectedEntryWork,
+    cancelTracking: unexpectedEntryWork,
+    retireBookmarkGesture: unexpectedEntryWork,
+    rollbackUncommittedTurn: unexpectedEntryWork,
+    retirePointer: unexpectedEntryWork,
+    rebuildContinuous: unexpectedEntryWork,
+    beginChapterPresentation: unexpectedEntryWork,
+    chapterBodyReady: unexpectedEntryWork,
+    finishChapterPresentation: unexpectedEntryWork,
+    observePrefetch: unexpectedEntryWork,
+    captureExitSpeech: unexpectedEntryWork,
+  });
+  (controller as unknown as { mountedState: boolean }).mountedState = true;
+
+  controller.publishDirectoryFailure('err_toc', '目录拉取失败');
+  assert.equal(sessionResources.renderState.overlay.failureHint, '目录拉取失败');
+  assert.equal(sessionResources.renderState.overlay.readerRecoveryView.canRetry, true);
+
+  controller.showDirectoryRecovery('网络恢复后重试第100章', '重试跳转', () => { retriedTarget = 100; });
+  assert.equal(sessionResources.renderState.overlay.readerRecoveryActionLabel, '重试跳转');
+  assert.equal(sessionResources.renderState.overlay.readerRecoveryView.canRetry, true);
+  controller.retryLoad();
+  assert.equal(retriedTarget, 100);
+  assert.equal(restarted, false);
+
+  retriedTarget = -1;
+  controller.showDirectoryRecovery('stale', '重试跳转', () => { retriedTarget = 200; });
+  (controller as unknown as { lifecycleToken: number }).lifecycleToken += 1;
+  controller.retryLoad();
+  assert.equal(retriedTarget, -1);
+
+  controller.showDirectoryRecovery('无可重试动作', '关闭');
+  assert.equal(sessionResources.renderState.overlay.readerRecoveryActionLabel, '关闭');
+  assert.equal(sessionResources.renderState.overlay.readerRecoveryView.canRetry, false);
+
+  controller.publishDirectoryFailure('err_toc_after_close', '目录重试恢复');
+  assert.equal(sessionResources.renderState.overlay.readerRecoveryActionLabel, '重试');
+  assert.equal(sessionResources.renderState.overlay.readerRecoveryView.canRetry, true);
+});

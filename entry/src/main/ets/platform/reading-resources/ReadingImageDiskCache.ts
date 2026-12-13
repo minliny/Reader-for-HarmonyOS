@@ -53,6 +53,9 @@ export interface MangaDisplayRemoval {
 export interface MangaWriteReservation { release(): void; }
 export type SharedDownloadStoragePolicy = { capacityBytes: number; expiryDays: number; };
 export type ReadingTextStorageChapter = MangaStorageScope & { chapterIndex: number; };
+export function projectTextOwner(owner: ReadingTextStorageChapter): ReadingTextStorageChapter {
+  return { sourceId: owner.sourceId, bookId: owner.bookId, chapterIndex: owner.chapterIndex };
+}
 export interface ReadingStorageLimits { capacityBytes?: number; expiryDays: number; }
 export type ReadingImageCleanupFile = { path: string; physicalKey: string; size: number; mtime: string;
   textOwner?: ReadingTextStorageChapter; };
@@ -617,10 +620,10 @@ export class ReadingImageDiskCache {
       const metadata = `${location.folder}/text-identity.json`, known = await this.manifest(metadata, current, true, value.priority === 'background');
       if (known === undefined || !matches(known, value) || !known.resourceHashes.includes(hash))
         await this.writeJson(metadata, tags(value, (known !== undefined && matches(known, value) ? known.resourceHashes : []).concat(hash)),
-          current, { textOwner: value });
+          current, { textOwner: projectTextOwner(value) });
     }
     if (location.owner === undefined) {
-      await this.write(path, bytes, current, { textOwner: value });
+      await this.write(path, bytes, current, { textOwner: projectTextOwner(value) });
       return;
     }
     this.publishingManga.add(path);
@@ -729,7 +732,7 @@ export class ReadingImageDiskCache {
         }
         await this.writeJson(`${address.folder}/${manifestFile(identity.mangaDecodeRevision)}`,
           tags(identity, Array.from(hashes).sort(), owner, owner === undefined ? undefined : digests),
-          current, owner !== undefined ? { owners: [owner] } : { textOwner: identity });
+          current, owner !== undefined ? { owners: [owner] } : { textOwner: projectTextOwner(identity) });
       });
     } finally { reservation?.release(); }
   }
@@ -919,7 +922,10 @@ export class ReadingImageDiskCache {
           if (dir !== (record.formatVersion === 1 ? address.legacy : address.ordinal)) continue;
           if (record.manga === true && record.chapterId !== undefined) owners.push({ sourceId: record.sourceId, bookId: record.bookId,
             chapterId: record.chapterId, contentVersion: record.contentVersion });
-          else if (record.manga !== true) for (const name of record.resourceHashes.map(hash => `${hash}.bin`).concat(file)) text.set(name, record);
+          else if (record.manga !== true) {
+            const textOwner = projectTextOwner(record);
+            for (const name of record.resourceHashes.map(hash => `${hash}.bin`).concat(file)) text.set(name, textOwner);
+          }
         }
       }
       for (const name of entries) await add({ path: `${dir}/${name}`, owners, live: false }, false, text.get(name), corrupt);

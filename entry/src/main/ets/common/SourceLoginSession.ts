@@ -76,6 +76,24 @@ type SourceLoginStoredState = {
   info?: JsonObject;
 };
 
+/** Case-insensitive header merge preserving last-writer-wins casing across both inputs. */
+function mergeHeadersCaseInsensitively(base: JsonObject | undefined, override: JsonObject): JsonObject {
+  const byLower = new Map<string, string>();
+  const merged: JsonObject = {};
+  const apply = (source: JsonObject): void => {
+    for (const [name, value] of Object.entries(source)) {
+      const lower = name.toLowerCase();
+      const previous = byLower.get(lower);
+      if (previous !== undefined && previous !== name) delete merged[previous];
+      byLower.set(lower, name);
+      merged[name] = value;
+    }
+  };
+  if (base !== undefined) apply(base);
+  apply(override);
+  return merged;
+}
+
 /** Process/session-scoped Host storage for Core's updated login callbacks.
  * Values are bounded and never serialized into Core snapshots or source JSON. */
 export class SourceLoginScopedState {
@@ -108,7 +126,7 @@ export class SourceLoginScopedState {
     const header = this.bounded(submission.updatedLoginHeader);
     const info = this.bounded(submission.updatedLoginInfo);
     this.bySource.set(sourceId, {
-      header: header === undefined ? prior?.header : { ...prior?.header, ...header },
+      header: header === undefined ? prior?.header : mergeHeadersCaseInsensitively(prior?.header, header),
       info: info === undefined ? prior?.info : { ...prior?.info, ...info },
     });
   }
@@ -128,7 +146,6 @@ export class SourceLoginScopedState {
   /** Merge login headers without allowing a stale source entry to leak into
    * another source's request. Explicit request headers keep their precedence. */
   injectHeaders(sourceId: string, headers: JsonObject): JsonObject {
-    const stored = this.header(sourceId);
-    return stored === undefined ? { ...headers } : { ...stored, ...headers };
+    return mergeHeadersCaseInsensitively(this.bySource.get(sourceId)?.header, headers);
   }
 }

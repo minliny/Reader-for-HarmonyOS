@@ -733,6 +733,7 @@ export struct ReaderMountedReadingScene {
           sourceSwitchScopeId: this.sourceSwitchScopeId,
           recoveryGeneration: this.overlayState.readerRecoveryView.generation,
           recoveryActionLabel: this.overlayState.readerRecoveryActionLabel,
+          canRetryRecovery: this.overlayState.readerRecoveryView.canRetry,
           rollbackInFlight: this.sourceSwitchRollbackInFlight,
           rollbackTarget: this.sourceSwitchTransactionId !== undefined
             ? {

@@ -57,6 +57,7 @@ export class HttpDnsLookupCoordinator {
   private readonly negativeCache = new Map<string, HttpDnsNegativeCacheEntry>();
   private readonly waiters: (() => void)[] = [];
   private activeCount: number = 0;
+  private generation: number = 0;
 
   constructor(options: HttpDnsLookupCoordinatorOptions = {}) {
     this.maxConcurrent = Math.max(1, options.maxConcurrent ?? 6);
@@ -68,8 +69,10 @@ export class HttpDnsLookupCoordinator {
   }
 
   clearCache(): void {
+    this.generation += 1;
     this.cache.clear();
     this.negativeCache.clear();
+    this.inFlight.clear();
   }
 
   resolve(key: string, lookup: () => Promise<string[]>, onAsyncResolution?: () => void): Promise<string[]> {
@@ -86,7 +89,8 @@ export class HttpDnsLookupCoordinator {
     }
 
     onAsyncResolution?.();
-    const execution = this.executeWithRetry(key, lookup).finally((): void => {
+    const generation = this.generation;
+    const execution = this.executeWithRetry(key, generation, lookup).finally((): void => {
       if (this.inFlight.get(key) === execution) {
         this.inFlight.delete(key);
       }
@@ -146,21 +150,23 @@ export class HttpDnsLookupCoordinator {
     });
   }
 
-  private async executeWithRetry(key: string, lookup: () => Promise<string[]>): Promise<string[]> {
+  private async executeWithRetry(key: string, generation: number, lookup: () => Promise<string[]>): Promise<string[]> {
     try {
       const addresses = await this.runBounded(lookup);
-      this.writePositiveCache(key, addresses);
+      if (this.generation === generation) this.writePositiveCache(key, addresses);
       return addresses;
-    } catch (_) {
+    } catch (firstError) {
+      if (this.generation !== generation) throw firstError;
       if (this.retryDelayMs > 0) {
         await new Promise<void>((resolve): void => { setTimeout(resolve, this.retryDelayMs); });
       }
+      if (this.generation !== generation) throw firstError;
       try {
         const addresses = await this.runBounded(lookup);
-        this.writePositiveCache(key, addresses);
+        if (this.generation === generation) this.writePositiveCache(key, addresses);
         return addresses;
       } catch (error) {
-        this.writeNegativeCache(key, error);
+        if (this.generation === generation) this.writeNegativeCache(key, error);
         throw error;
       }
     }

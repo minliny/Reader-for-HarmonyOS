@@ -74,6 +74,7 @@ export const CORE_CLI_HOST_TESTS = new Set([
   'tests/downloads/download-receipt-behavior.test.ts',
   'tests/downloads/download-restore-cleanup-interleaving.test.ts',
   'tests/downloads/storage-ownership-recovery.test.ts',
+  'tests/downloads/text-owner-projection-cleanup.test.ts',
   'tests/downloads/wave8-download-regressions.test.ts',
   'tests/manga/manga-actions.test.ts',
   'tests/settings-sync-rss/rules-management.test.ts',

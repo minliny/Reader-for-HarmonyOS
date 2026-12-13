@@ -7,6 +7,7 @@ import { quarantineCorruptSnapshotFile, replaceReaderAtomicSnapshot } from '../.
 import { registerLibraryActivationCacheReset } from '../../../common/ReaderLibraryActivationRegistry';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
+import { projectTextOwner } from '../../../platform/reading-resources/ReadingImageDiskCache';
 import type {
   ReadingImageDiskCache, ReadingImageStorageSnapshot, ReadingImageStorageFacts, ReadingTextStorageChapter,
   ReadingImageCleanupFile, ReadingInventoryFile, ReadingStorageLimits, SharedDownloadStoragePolicy,
@@ -1124,10 +1125,10 @@ export class SharedDownloadStorageGateway {
       this.disk.captureReadingStorageInventory(), this.completedQueue(), this.protection.readDownloadStorageBindings(),
     ]);
     const facts = await this.disk.readingStorageFacts(inventory);
-    const protectedText = this.unique(binding.protectedChapters.concat(legacyProtection));
+    const protectedText = this.unique(binding.protectedChapters.concat(legacyProtection).map(projectTextOwner));
     const images = this.projectImages(facts, new Set(binding.retainedChapters.map(chapter => this.key(chapter))),
       new Set(protectedText.map(chapter => this.key(chapter))));
-    const bindings: SharedDownloadStorageBindings = { retainedChapters: this.unique(binding.retainedChapters),
+    const bindings: SharedDownloadStorageBindings = { retainedChapters: this.unique(binding.retainedChapters.map(projectTextOwner)),
       protectedChapters: this.unique(protectedText.concat(images.protectedChapters)) };
     return { inventory, bindings, images, availableBytes: facts.availableBytes, current };
   }
@@ -1154,7 +1155,9 @@ export class SharedDownloadStorageGateway {
           }
           chapters.set(key, row); textChapters.add(key);
           books.add(JSON.stringify([chapter.sourceId, chapter.bookId]));
-          if (file.live || aliases.length > 1 || this.protection.protectsDownloadStorageChapter?.(chapter) === true) active.set(key, chapter);
+          if (file.live || aliases.length > 1 || this.protection.protectsDownloadStorageChapter?.(chapter) === true) {
+            active.set(key, projectTextOwner(chapter));
+          }
           if (chapter.sourceId === 'local' || retained.has(key)) keep = true;
           if (protectedText.has(key) || active.has(key)) release = false;
         } else if (file.owners.length > 0) {

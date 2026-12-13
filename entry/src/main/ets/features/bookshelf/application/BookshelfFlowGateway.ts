@@ -1,3 +1,4 @@
+import { isPreDispatchReadableAddFailure } from '../../../common/BookRequestTypes';
 import { readerForegroundWork } from '../../../common/ReaderForegroundWork';
 import {
   type BookshelfState,
@@ -1007,7 +1008,8 @@ export class BookshelfOperationOwner {
     } catch (error) {
       if (task.cancel === 'idle') {
         duplicate = error instanceof ReaderCoreRequestError && error.event.error.code === 'BOOK_ALREADY_ON_SHELF';
-        view.confirmation = duplicate ? 'rejected' : 'unknown';
+        const preDispatch = isPreDispatchReadableAddFailure(error);
+        view.confirmation = duplicate || preDispatch ? 'rejected' : 'unknown';
         view.message = duplicate ? '这本书已加入书架，请从书架打开已有书籍后换源。' : `加入书架未完成：${errorMessageOf(error)}`;
       }
     } finally { task.pending = false; this.settle(task, duplicate, current, completed); }

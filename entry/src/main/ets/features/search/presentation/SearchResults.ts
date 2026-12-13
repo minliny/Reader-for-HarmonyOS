@@ -48,9 +48,14 @@ export function searchBookKey(book: SearchBook): string { return searchIdentity(
 function searchIdentity(sourceId: string, bookId: string): string { return JSON.stringify([sourceId, bookId]); }
 
 export function searchWorkKey(book: SearchBook): string {
-  return book.sourceId === 'local' ? `local:${book.bookId}` :
-    `online:${readerMediaIdentity(book.category === 'comic',
-      bookTitleAuthorKey(book.title, book.author, book.authorIdentity, book.sourceRuleVersion))}`;
+  if (book.sourceId === 'local') return `local:${book.bookId}`;
+  const isManga = book.category === 'comic';
+  const title = bookIdentityText(book.title);
+  const author = bookAuthorIdentity(book.author, book.authorIdentity, book.sourceRuleVersion);
+  if (title.length === 0 || author.length === 0) {
+    return `online:${readerMediaIdentity(isManga, `unique:${searchIdentity(book.sourceId, book.bookId)}`)}`;
+  }
+  return `online:${readerMediaIdentity(isManga, `${title}\u0000${author}`)}`;
 }
 
 export function searchCandidateRank(book: SearchBook): number {

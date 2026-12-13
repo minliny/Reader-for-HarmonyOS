@@ -27,6 +27,7 @@ export struct ReaderReadingFailureSurface {
   @Prop sourceSwitchScopeId: number = 0;
   @Prop recoveryGeneration: number | undefined = undefined;
   @Prop recoveryActionLabel: string = '';
+  @Prop canRetryRecovery: boolean = true;
   @Prop rollbackInFlight: boolean = false;
   @Prop rollbackTarget: ReaderSourceSwitchRecoveryTarget | undefined = undefined;
   @Prop switchSourceFocusId: string | undefined = undefined;
@@ -47,12 +48,12 @@ export struct ReaderReadingFailureSurface {
           ReaderRecoveryAction({ label: '重试', onReconcile: (): void => this.onRetryFailedSourceSwitch(scopeId) });
         }, (scopeId: number): string => `${scopeId}`);
       } else {
-        if (this.recoveryGeneration !== undefined) {
+        if (this.recoveryGeneration !== undefined && this.canRetryRecovery) {
           ForEach([this.recoveryGeneration], (generation: number): void => {
             ReaderRecoveryAction({ label: this.recoveryActionLabel,
               onReconcile: (): void => this.onRetryRecovery(generation) });
           }, (generation: number): string => `${generation}`);
-        } else {
+        } else if (this.recoveryGeneration === undefined) {
           ReaderRecoveryAction({ label: '重试', actionEnabled: !this.rollbackInFlight,
             onReconcile: (): void => this.onRetryReading() });
         }
