@@ -39,6 +39,7 @@ export struct ReaderStandardPage {
   @Prop @Watch('onLayoutInputsChanged') headerTopSafeInset: number = 0;
   @Prop @Watch('onLayoutInputsChanged') immersiveTitle: string = '';
   @Prop @Watch('onLayoutInputsChanged') contentLeadingRail: number = 0;
+  @Prop @Watch('onLayoutInputsChanged') contentMaxWidth: number = -1;
   @Prop @Watch('onLayoutInputsChanged') contentEndInset: number = -1;
   @Prop @Watch('onLayoutInputsChanged') initialFooterHeight: number = 0;
   @Prop @Watch('onLayoutInputsChanged') footerMode: ReaderFooterMode = 'floating';
@@ -265,7 +266,7 @@ export struct ReaderStandardPage {
           input.footerHeight, footerReservedInset);
       }
     }
-    input.contentMaxWidth = readerStandardPageSpec(this.variant).maxWidth;
+    input.contentMaxWidth = this.contentMaxWidth > 0 ? this.contentMaxWidth : readerStandardPageSpec(this.variant).maxWidth;
     input.contentHorizontalPadding = TOK_SCREEN_INSET;
     this.geometry = resolveReaderPageGeometry(input);
     this.requestCustomScrollLayout();

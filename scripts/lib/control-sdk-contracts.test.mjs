@@ -422,7 +422,6 @@ test('search tools, history chips and shelf actions keep hit and paint ownership
     ['search/ui/ReaderLibrarySearchSurface', 'libraryMoreAction'],
     ['search/ui/ReaderLibrarySearchSurface', 'searchBarContent'],
     ['search/ui/LibrarySearchResults', 'tools'],
-    ['search/ui/LibrarySearchResults', 'filterCard'],
   ]) {
     const buttons = componentAttributes(method(source('features/' + page), builder), 'Button');
     assert.ok(buttons.length > 0, builder);
@@ -443,7 +442,7 @@ test('search tools, history chips and shelf actions keep hit and paint ownership
   const [scroll] = history;
   assert.ok(scroll.attributes.has('onScrollStart'));
   const chips = componentAttributes(scroll.component.body, 'Button');
-  assert.equal(chips.length, 2);
+  assert.equal(chips.length, 1);
   for (const [page, builder] of [
     ['bookshelf/ui/BookshelfScene', 'continueButton'],
     ['bookshelf/ui/BookshelfScene', 'filterCard'],
@@ -524,9 +523,9 @@ test('short search windows retain a scrollable retry action and an independent r
 });
 
 test('scrolling filter choices share the page press owner and drive motion and paint from the same key', () => {
-  for (const [page, expected, key] of [
-    ['bookshelf/ui/BookshelfScene', 1, 'this.pressed'],
-    ['search/ui/LibrarySearchResults', 2, 'this.pressedKey'],
+  for (const [page, expected, key, actionEnabled] of [
+    ['bookshelf/ui/BookshelfScene', 1, 'this.pressed', 'this.filterCurrent(opening)'],
+    ['search/ui/LibrarySearchResults', 1, 'this.pressedKey', 'this.filterCurrent($$.opening)'],
   ]) {
     const groups = findNodes(source('features/' + page), node => ts.isCallExpression(node) &&
       node.expression.getText() === 'ReaderOptionGroup').map(node => nodeProperties(node.arguments[0]))
@@ -535,7 +534,7 @@ test('scrolling filter choices share the page press owner and drive motion and p
     for (const group of groups) {
       assert.equal(group.scrollPress, 'this.rowPress');
       assert.equal(group.scrollPressedKey, key);
-      assert.equal(group.actionEnabled, 'this.filterCurrent(opening)');
+      assert.equal(group.actionEnabled, actionEnabled);
     }
   }
   const choices = source('ui/controls/ReaderOptionGroup');

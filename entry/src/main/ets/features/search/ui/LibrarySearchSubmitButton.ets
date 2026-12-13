@@ -35,11 +35,11 @@ export struct LibrarySearchSubmitButton {
 
   build() {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
-      Row({ space: 5 }) {
+      Row({ space: 4 }) {
         if (this.isRunning()) {
           LoadingProgress()
-            .width(14).height(14)
-            .color(readerAppColor('app.action.stop', this.scheme))
+            .width(18).height(18)
+            .color(readerAppColor('TOK_PRIMARY_DARK', this.scheme))
             .enableLoading(this.foreground && !this.reduceMotion)
             .accessibilityLevel('no')
             .hitTestBehavior(HitTestMode.None);
@@ -58,15 +58,15 @@ export struct LibrarySearchSubmitButton {
         }
       }
       .height(36)
-      .constraintSize({ minWidth: this.isRunning() ? 64 : 56 })
-      .padding({ left: this.isRunning() ? 12 : 14, right: 14 })
+      .constraintSize({ minWidth: 68 })
+      .padding({ left: this.isRunning() ? 10 : 14, right: this.isRunning() ? 10 : 14 })
       .borderRadius(18)
       .border({ width: this.isRunning() ? TOK_BORDER_W : 0,
-        color: readerAppColor('app.readerIsland.controlStopBorder', this.scheme) })
+        color: readerAppColor('TOK_LINE', this.scheme) })
       .alignItems(VerticalAlign.Center)
       .justifyContent(FlexAlign.Center)
       .attributeModifier(new ReaderPressFeedback(readerAppColor(
-        this.isRunning() ? 'app.readerIsland.controlStopSurface' : 'TOK_PRIMARY_DARK', this.scheme), this.scheme,
+        this.isRunning() ? 'TOK_SURFACE_ELEVATED' : 'TOK_PRIMARY_DARK', this.scheme), this.scheme,
         18, 18, this.enabledState(), this.pressed(), false))
       .scale(readerPressScale(this.pressed(), this.reduceMotion))
       .opacity(readerPressOpacity(this.pressed(), this.reduceMotion, this.enabledState() ? 1 : 0.45))
@@ -74,7 +74,7 @@ export struct LibrarySearchSubmitButton {
       .hitTestBehavior(HitTestMode.None);
     }
     .height(44)
-    .constraintSize({ minWidth: 56 })
+    .constraintSize({ minWidth: 68 })
     .padding(0)
     .backgroundColor(Color.Transparent)
     .borderRadius(0)

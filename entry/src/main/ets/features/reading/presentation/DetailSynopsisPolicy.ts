@@ -1,6 +1,6 @@
 import { bookIntroText } from '../../../app/library/BookIntroText.ts';
 
-export const DETAIL_SYNOPSIS_COLLAPSED_LINES = 8;
+export const DETAIL_SYNOPSIS_COLLAPSED_LINES = 4;
 const DETAIL_SYNOPSIS_SHORT_LINES = 2;
 
 export type DetailSynopsisKind = 'hidden' | 'short' | 'regular' | 'long';

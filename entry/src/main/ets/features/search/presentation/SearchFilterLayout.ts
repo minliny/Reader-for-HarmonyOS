@@ -1,13 +1,30 @@
 import { optionGroupMinRowWidth, shouldStackOptionGroup, type ReaderOptionChoice } from '../../../ui/controls/ReaderOptionGroupGeometry';
 import type { SearchContentType } from './SearchResults';
 
-export const SEARCH_FILTER_CARD_PADDING = 12;
-export const SEARCH_FILTER_CARD_GAP = 12;
+export const SEARCH_FILTER_CARD_PADDING = 10;
+export const SEARCH_FILTER_CARD_GAP = 8;
+export const SEARCH_FILTER_AXIS_LABEL_WIDTH = 34;
+export const SEARCH_FILTER_AXIS_GAP = 8;
 
 export function searchFilterInset(expanded: boolean): number { return expanded ? 24 : 16; }
 
 export function searchFilterContentWidth(viewportWidth: number, expanded: boolean, border: number): number {
   return viewportWidth - 2 * (searchFilterInset(expanded) + SEARCH_FILTER_CARD_PADDING + border);
+}
+
+export function searchFilterAxisChipsWidth(contentWidth: number, fontScale: number): number {
+  const scale = Number.isFinite(fontScale) ? Math.max(1, fontScale) : 1;
+  return contentWidth - (Math.ceil(SEARCH_FILTER_AXIS_LABEL_WIDTH * scale) + SEARCH_FILTER_AXIS_GAP);
+}
+
+export function searchFilterAxisInline(contentWidth: number, fontScale: number,
+  typeChoices: readonly ReaderOptionChoice[], sourceChoices: readonly ReaderOptionChoice[]): boolean {
+  if (!(contentWidth > 0)) return false;
+  const chipsWidth = searchFilterAxisChipsWidth(contentWidth, fontScale);
+  if (chipsWidth <= 0) return false;
+  const minWidth = Math.max(optionGroupMinRowWidth(typeChoices, fontScale, true),
+    optionGroupMinRowWidth(sourceChoices, fontScale, true));
+  return !shouldStackOptionGroup(fontScale, chipsWidth, minWidth);
 }
 
 export function searchFilterSummary(source: string, media: SearchContentType): string {
@@ -24,10 +41,11 @@ export function searchFiltersFitInline(contentWidth: number, contentHeight: numb
     optionGroupMinRowWidth(sourceChoices, fontScale, true));
   if (shouldStackOptionGroup(fontScale, contentWidth, minWidth)) return false;
   const scale = Number.isFinite(fontScale) ? Math.max(1, fontScale) : 1;
-  const status = 6 + 44 + 8 + 2.5;
-  const card = 8 + 2 * (SEARCH_FILTER_CARD_PADDING + border) + 44 +
-    2 * SEARCH_FILTER_CARD_GAP + 2 * (18 + 6 + 32);
-  const result = 10 + 2 * 12 + 84 + 2 * border;
+  const inlineAxis = searchFilterAxisInline(contentWidth, fontScale, typeChoices, sourceChoices);
+  const status = 2 + 44 + 6 + 2.5;
+  const axisHeight = inlineAxis ? 32 : (18 + 4 + 32);
+  const card = 6 + 2 * (SEARCH_FILTER_CARD_PADDING + border) + SEARCH_FILTER_CARD_GAP + 2 * axisHeight;
+  const result = 8 + 2 * 12 + 84 + 2 * border;
   return contentHeight >= status + card * scale + result;
 }
 

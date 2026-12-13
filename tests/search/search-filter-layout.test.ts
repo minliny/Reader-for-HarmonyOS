@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { SearchHistoryWindow, SearchInputOpening } from '../../entry/src/main/ets/features/search/presentation/SearchResults.ts';
-import { SearchFilterCounts, SearchFilterOpening, SearchResultListLayout, searchFilterContentWidth, searchFilterSummary, searchFiltersFitInline } from '../../entry/src/main/ets/features/search/presentation/SearchFilterLayout.ts';
+import { SearchFilterCounts, SearchFilterOpening, SearchResultListLayout, searchFilterAxisInline,
+  searchFilterContentWidth, searchFilterSummary, searchFiltersFitInline } from '../../entry/src/main/ets/features/search/presentation/SearchFilterLayout.ts';
 
 const types = [{ id: '全部类型', label: '全部' }, { id: '小说', label: '小说' }, { id: '漫画', label: '漫画' }];
 const sources = [{ id: '全部', label: '全部' }, { id: '本地', label: '本地' }, { id: '在线', label: '在线' }];
@@ -16,12 +17,12 @@ test('quick reset describes only active dimensions and keeps type and source ind
 
 test('the inline card leaves room for a result and yields to the scrollable sheet on small windows', () => {
   assert.equal(searchFiltersFitInline(334, 720, 1, types, sources, 1), true);
-  assert.equal(searchFiltersFitInline(334, 320, 1, types, sources, 1), false);
+  assert.equal(searchFiltersFitInline(334, 270, 1, types, sources, 1), false);
   assert.equal(searchFiltersFitInline(140, 720, 1, types, sources, 1), false);
   assert.equal(searchFiltersFitInline(0, 720, 1, types, sources, 1), false);
   assert.equal(searchFiltersFitInline(334, 0, 1, types, sources, 1), false);
-  assert.equal(searchFiltersFitInline(334, 410, 1, types, sources, 1), true);
-  assert.equal(searchFiltersFitInline(334, 410, 1.5, types, sources, 1), false);
+  assert.equal(searchFiltersFitInline(334, 320, 1, types, sources, 1), true);
+  assert.equal(searchFiltersFitInline(334, 320, 1.5, types, sources, 1), false);
   assert.equal(searchFiltersFitInline(900, 900, 2, types, sources, 1), false);
 });
 
@@ -46,13 +47,13 @@ test('only the current filter host may update selection or reset results', () =>
 });
 
 test('inline choice rows pay both card borders at the stacking threshold', () => {
-  const width = searchFilterContentWidth(242, false, 1);
+  const width = searchFilterContentWidth(238, false, 1);
   assert.equal(width, 184);
   assert.equal(searchFiltersFitInline(width, 720, 1, types, sources, 1), false);
-  const fitting = searchFilterContentWidth(244, false, 1);
+  const fitting = searchFilterContentWidth(240, false, 1);
   assert.equal(fitting, 186);
   assert.equal(searchFiltersFitInline(fitting, 720, 1, types, sources, 1), true);
-  assert.equal(searchFilterContentWidth(260, true, 1), fitting);
+  assert.equal(searchFilterContentWidth(256, true, 1), fitting);
 });
 
 test('long search history grows on demand and keyword IDs follow their current positions after deletion', () => {
@@ -140,5 +141,15 @@ test('column changes keep the anchored book in view across regrouping and live i
 });
 
 test('inline filters budget for the toolbar, reset targets and streaming progress', () => {
-  assert.equal(searchFiltersFitInline(334, 390, 1, types, sources, 1), false);
+  assert.equal(searchFiltersFitInline(334, 272, 1, types, sources, 1), false);
+  assert.equal(searchFiltersFitInline(334, 273, 1, types, sources, 1), true);
+});
+
+test('phone viewports keep both filter axes horizontal with parenthesis-free counts and degrade on large fonts', () => {
+  const countedTypes = [{ id: '全部类型', label: '全部 48' }, { id: '小说', label: '小说 26' }, { id: '漫画', label: '漫画 22' }];
+  const countedSources = [{ id: '全部', label: '全部 48' }, { id: '本地', label: '本地 3' }, { id: '在线', label: '在线 45' }];
+  const content366 = searchFilterContentWidth(366, false, 1);
+  assert.equal(searchFilterAxisInline(content366, 1, countedTypes, countedSources), true);
+  assert.equal(searchFiltersFitInline(content366, 700, 1, countedTypes, countedSources, 1), true);
+  assert.equal(searchFilterAxisInline(content366, 1.5, countedTypes, countedSources), false);
 });

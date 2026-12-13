@@ -407,7 +407,7 @@ export const TYPE_BOOK_DETAIL_SOURCE_ACTION = new ReaderTextStyle(
 export const TYPE_BOOK_DETAIL_DESCRIPTION = new ReaderTextStyle(
   READER_FONT_NOTO_SANS_SC_UI_REGULAR, 400, 13, 21.45, undefined, 'system', 'appBaseline');
 export const TYPE_BOOK_DETAIL_SUMMARY = new ReaderTextStyle(
-  READER_FONT_NOTO_SANS_SC_UI_REGULAR, 400, 13, 24, undefined, 'system', 'appBaseline');
+  READER_FONT_NOTO_SANS_SC_UI_REGULAR, 400, 13, 21, undefined, 'system', 'appBaseline');
 export const TYPE_APP_COMPACT_PRIMARY_ACTION = new ReaderTextStyle(
   READER_FONT_NOTO_SANS_SC_UI_BOLD, 700, 12, undefined, undefined, 'system', 'appBaseline');
 export const TYPE_BOOK_DETAIL_EMPTY = new ReaderInheritedTextStyle(
