@@ -149,7 +149,7 @@ export struct DetailDirectorySummary {
         this.rowPress.observe(event, 'directory', this.directoryEnabled && this.canOpenDirectory());
       })
       .onClick((): void => { if (this.canOpenDirectory()) this.onOpenDirectory(); });
-    }.width('100%').padding({ top: 8, right: 14, bottom: 6, left: 14 });
+    }.width('100%').padding({ top: 4, right: 14, bottom: 2, left: 14 });
   }
 
   @Builder
@@ -300,10 +300,12 @@ export struct DetailDirectorySummary {
     Column() {
       this.heading();
       if (this.summary.chapterCount === 0 || this.catalogBusy) {
-        ReaderPageState({ variant: 'inline', loading: this.catalogBusy,
-          message: detailChapterEmptyText(this.loadingMessage, this.readingEnabled, this.readingBlockedReason),
-          actionLabel: !this.catalogBusy && !this.readingEnabled ? '重试加载' : '',
-          onAction: (): void => { if (this.canOpenDirectory()) this.onRetryCatalog(); } });
+        Column() {
+          ReaderPageState({ variant: 'inline', padded: false, loading: this.catalogBusy,
+            message: detailChapterEmptyText(this.loadingMessage, this.readingEnabled, this.readingBlockedReason),
+            actionLabel: !this.catalogBusy && !this.readingEnabled ? '重试加载' : '',
+            onAction: (): void => { if (this.canOpenDirectory()) this.onRetryCatalog(); } });
+        }.width('100%').padding({ left: 14, right: 14, top: 8, bottom: 16 });
       } else {
         Column() {
           this.chapterShortcuts({ opening: this.directoryFocusId });

@@ -6,7 +6,18 @@ import {
   ReadingPageTurnCoordinator, type ReaderPageTurnNativeEvidence, type ReaderPreparedNeighbourIdentity,
   type ReaderPreparedNeighbourOwner, type ReaderRapidPageTurnHost,
 } from '../../entry/src/main/ets/features/reading/application/ReadingPageTurnCoordinator.ts';
-import { createReaderPageGestureState, type ReaderPageTurnDirection } from '../../entry/src/main/ets/features/reading/ui/ReaderPageGestureState.ts';
+import {
+  createReaderPageGestureState,
+  finishReaderPagePan,
+  readerPageGestureAdmission,
+  startReaderPagePan,
+  updateReaderPagePanInPlace,
+  type ReaderPageTurnDirection,
+} from '../../entry/src/main/ets/features/reading/ui/ReaderPageGestureState.ts';
+import {
+  readerBookmarkCommittedHint,
+  readerBookmarkGestureMatchesRelease,
+} from '../../entry/src/main/ets/features/reading/presentation/ReaderBookmarkProjection.ts';
 
 function fixture() {
   const destination: ReaderPreparedNeighbourIdentity = {
@@ -364,4 +375,192 @@ test('native animateOffset skips postFrame polling, exposes live slidePosition, 
   assert.deepEqual(finished, [8]);
   assert.equal(coordinator.hasSlide(), false);
   assert.deepEqual(offsets, []);
+});
+
+test('shared gestureState mutated in-place to dragging is still admitted by coordinator', () => {
+  const { coordinator } = fixture();
+  const baseGate = {
+    ready: true,
+    loadingChapter: false,
+    hasCurrentPage: true,
+    selectionPublished: true,
+    writeActive: false,
+    preparing: false,
+    inputEnabled: true,
+    windowPolicyPending: false,
+    settlementActive: false,
+  };
+  const shared = startReaderPagePan(400, 300, 500, 100, 800);
+  coordinator.gesture = shared;
+  assert.equal(coordinator.canAdmitPageTurn(baseGate), true);
+
+  updateReaderPagePanInPlace(shared, -18, 0, -600, 282, 500, 0, 140);
+  assert.equal(shared.owner, 'horizontalPage');
+  assert.equal(shared.phase, 'dragging');
+  assert.strictEqual(coordinator.gesture, shared);
+
+  const admission = readerPageGestureAdmission(
+    shared,
+    () => coordinator.canAdmitPageTurn(baseGate),
+    () => coordinator.canAdmitPageTurn({ ...baseGate, preparing: false }),
+  );
+  assert.equal(admission, 'admitted');
+  assert.equal(coordinator.canAdmitPageTurn({ ...baseGate, preparing: true }), false);
+  assert.equal(coordinator.canAdmitPageTurn({ ...baseGate, settlementActive: true }), false);
+  assert.equal(coordinator.canAdmitPageTurn({ ...baseGate, windowPolicyPending: true }), false);
+});
+
+test('settlement tapOnlyInput protects active turns and deferred pointer promotion releases pendingPointer', () => {
+  const run = fixture();
+  const { coordinator, settlement, destination } = run;
+  const { host, starts } = pagedHost(run);
+  coordinator.setNeighbour('next', destination);
+
+  assert.equal(coordinator.isTapOnlyInput(true, false, false), false);
+  assert.equal(coordinator.isTapOnlyInput(false, false, false), true);
+  assert.equal(coordinator.isTapOnlyInput(true, false, true), true);
+  assert.equal(coordinator.isTapOnlyInput(true, true, false), true);
+  settlement.stage(destination);
+  assert.equal(coordinator.isTapOnlyInput(true, false, false), true);
+  settlement.discardDestination();
+
+  assert.equal(coordinator.reserveDeferredPointer(), true);
+  assert.equal(coordinator.request('next', host).kind, 'busy');
+  // Promoting a deferred pointer to a live regrab must release pendingPointer so drain proceeds on release.
+  coordinator.releaseDeferredPointer();
+  assert.equal(coordinator.drain(host).kind, 'started');
+  assert.deepEqual(starts, [destination]);
+  coordinator.completeRapid('next');
+});
+
+test('completeGestureSettlement clears lingering settling phase back to idle', () => {
+  const { coordinator } = fixture();
+  const gesture = startReaderPagePan(400, 200, 300, 100, 800);
+  updateReaderPagePanInPlace(gesture, -80, 0, -800, 120, 300, 0, 160);
+  const decision = finishReaderPagePan(gesture, -80, 0, -800, 120, 300, 0, 160);
+  coordinator.gesture = decision.state;
+  assert.equal(coordinator.phase(false, coordinator.gesture.phase), 'settling');
+
+  coordinator.completeGestureSettlement();
+  assert.equal(coordinator.gesture.phase, 'idle');
+  assert.equal(coordinator.phase(false, coordinator.gesture.phase), 'idle');
+});
+
+test('bookmark release validation guards stale content/status and committed hints match initial status', () => {
+  const ticket = {
+    anchor: 'local:book:1:0:100',
+    chapterIndex: 1,
+    contentVersion: 'v1',
+    initialStatus: 'empty' as const,
+  };
+  const matching = {
+    mounted: true,
+    anchor: 'local:book:1:0:100',
+    chapterIndex: 1,
+    contentVersion: 'v1',
+    currentStatus: 'empty' as const,
+  };
+  assert.equal(readerBookmarkGestureMatchesRelease(ticket, matching), true);
+  assert.equal(readerBookmarkGestureMatchesRelease(ticket, { ...matching, mounted: false }), false);
+  assert.equal(readerBookmarkGestureMatchesRelease(ticket, { ...matching, anchor: 'local:book:1:100:200' }), false);
+  assert.equal(readerBookmarkGestureMatchesRelease(ticket, { ...matching, chapterIndex: 2 }), false);
+  assert.equal(readerBookmarkGestureMatchesRelease(ticket, { ...matching, contentVersion: 'v2' }), false);
+  assert.equal(readerBookmarkGestureMatchesRelease(ticket, { ...matching, currentStatus: 'bookmarked' }), false);
+
+  assert.deepEqual(readerBookmarkCommittedHint('empty'), { text: '已夹入书签', tone: 'primary' });
+  assert.deepEqual(readerBookmarkCommittedHint('bookmarked'), { text: '已移出书签', tone: 'accent' });
+});
+
+test('failPreparation stops retry storms and falls back to direct chapter navigation for explicit turns', () => {
+  const { coordinator } = fixture();
+  let preparedNext = false;
+  let prepareCalls = 0;
+  let performCalls: ReaderPageTurnDirection[] = [];
+  let recordedStarts = 0;
+  const host: ReaderRapidPageTurnHost = {
+    invalidateSpeechFollow: () => undefined,
+    lifecycleActive: () => true,
+    interactionEnabled: () => true,
+    controlVisible: () => false,
+    directBoundary: () => undefined,
+    finishDirectGesture: () => undefined,
+    pointerHeld: () => false,
+    workInFlight: () => false,
+    openControl: () => assert.fail('control should not open'),
+    canTurnPage: () => true,
+    continuous: () => false,
+    requiresPreparedPage: () => true,
+    prepared: (direction) => direction === 'next' ? preparedNext : false,
+    prepare: () => { prepareCalls += 1; },
+    prioritize: () => undefined,
+    perform: (direction) => {
+      performCalls.push(direction);
+      return { kind: 'preparing' };
+    },
+    recordStarted: () => { recordedStarts += 1; },
+  };
+
+  assert.equal(coordinator.request('next', host).kind, 'preparing');
+  assert.equal(coordinator.pendingDelta, 1);
+  assert.equal(prepareCalls, 1);
+
+  // Adjacent preparation fails: clears rapidDelta so prepare() is never re-entered
+  // in an infinite loop, and falls back directly to host.perform('next').
+  const recovered = coordinator.failPreparation('next', host);
+  assert.equal(recovered.kind, 'preparing');
+  assert.equal(coordinator.pendingDelta, 0);
+  assert.equal(coordinator.hasRapidWork(), false);
+  assert.equal(prepareCalls, 1);
+  assert.deepEqual(performCalls, ['next']);
+  assert.equal(recordedStarts, 0);
+
+  // Speculative background preparation failure without pending user turn does NOT trigger navigation.
+  const idleOutcome = coordinator.failPreparation('next', host);
+  assert.equal(idleOutcome.kind, 'busy');
+  assert.deepEqual(performCalls, ['next']);
+  assert.equal(prepareCalls, 1);
+});
+
+test('failPreparation in non-requested direction preserves user reverse or control intent', () => {
+  const { coordinator } = fixture();
+  let prepareCalls: ReaderPageTurnDirection[] = [];
+  let openedControl = false;
+  const host: ReaderRapidPageTurnHost = {
+    invalidateSpeechFollow: () => undefined,
+    lifecycleActive: () => true,
+    interactionEnabled: () => true,
+    controlVisible: () => false,
+    directBoundary: () => undefined,
+    finishDirectGesture: () => undefined,
+    pointerHeld: () => false,
+    workInFlight: () => false,
+    openControl: () => { openedControl = true; },
+    canTurnPage: () => true,
+    continuous: () => false,
+    requiresPreparedPage: () => true,
+    prepared: () => false,
+    prepare: (direction) => { prepareCalls.push(direction); },
+    prioritize: () => undefined,
+    perform: () => assert.fail('perform should not run when preparing opposite direction'),
+    recordStarted: () => undefined,
+  };
+
+  assert.equal(coordinator.request('previous', host).kind, 'preparing');
+  assert.equal(coordinator.pendingDelta, -1);
+  assert.deepEqual(prepareCalls, ['previous']);
+
+  // An unrelated 'next' prefetch failure must keep the user's 'previous' intent.
+  const previousOutcome = coordinator.failPreparation('next', host);
+  assert.equal(previousOutcome.kind, 'preparing');
+  assert.equal(coordinator.pendingDelta, -1);
+  assert.deepEqual(prepareCalls, ['previous', 'previous']);
+
+  // When controlRequested is active, failing 'next' still clears matching rapidDelta and opens control.
+  coordinator.cancelRapid();
+  assert.equal(coordinator.request('next', host).kind, 'preparing');
+  coordinator.requestControl();
+  const controlOutcome = coordinator.failPreparation('next', host);
+  assert.equal(controlOutcome.kind, 'blocked');
+  assert.equal(openedControl, true);
+  assert.equal(coordinator.pendingDelta, 0);
 });

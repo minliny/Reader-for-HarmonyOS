@@ -1,4 +1,5 @@
 import {
+  completeReaderPageGestureSettlement,
   createReaderPageGestureState, type ReaderPageGesturePhase, type ReaderPageGestureState,
   type ReaderPageTurnDirection, type ReaderPageTurnOutcome,
 } from './ReaderPageGestureModel.ts';
@@ -173,6 +174,18 @@ export type ReaderPageTurnDeferredChapterAction = 'requested' | 'selected' | 're
 /** Owns one manual rapid destination, the currently measured gesture receipt,
  * and the slide clock. ArkUI still owns frame scheduling and pointer events;
  * the prepared settlement owner continues to serialize Core writes. */
+export interface ReaderPageTurnAdmissionGate {
+  readonly ready: boolean;
+  readonly loadingChapter: boolean;
+  readonly hasCurrentPage: boolean;
+  readonly selectionPublished: boolean;
+  readonly writeActive: boolean;
+  readonly preparing: boolean;
+  readonly inputEnabled: boolean;
+  readonly windowPolicyPending: boolean;
+  readonly settlementActive: boolean;
+}
+
 export class ReaderPageTurnInput {
   gesture: ReaderPageGestureState = createReaderPageGestureState();
   rapidTurn: ReaderPageTurnDirection | undefined;
@@ -290,6 +303,35 @@ export class ReadingPageTurnCoordinator<TLayout, TPage, TPrepared extends Reader
       this.reachBoundary(direction);
     } else if (result.kind === 'blocked') {
       this.cancelRapid();
+    }
+    return result;
+  }
+
+  failPreparation(direction: ReaderPageTurnDirection, host: ReaderRapidPageTurnHost): ReaderPageTurnOutcome {
+    if (!host.interactionEnabled()) {
+      this.cancelRapid();
+      return { kind: 'blocked', reason: !host.lifecycleActive() ? 'lifecycle' : (host.controlVisible() ? 'control' : 'overlay') };
+    }
+    if (this.controlRequested) {
+      if (this.direction() === direction) this.reachBoundary(direction);
+      return this.drain(host);
+    }
+    if (this.direction() !== direction) {
+      return this.drain(host);
+    }
+    // Consume the explicit rapid intent so a failed adjacent preparation never
+    // re-enters an unbounded prepare->recover->drain retry loop, then fall back
+    // to direct chapter/page execution so standard loading/retry UI can surface.
+    this.reachBoundary(direction);
+    if (host.pointerHeld() || this.pendingPointer || this.input.rapidTurn !== undefined || host.workInFlight()) {
+      return { kind: 'busy' };
+    }
+    if (!host.canTurnPage() && !host.continuous()) {
+      return { kind: 'busy' };
+    }
+    const result = host.perform(direction);
+    if (result.kind === 'started') {
+      host.recordStarted();
     }
     return result;
   }
@@ -433,6 +475,34 @@ export class ReadingPageTurnCoordinator<TLayout, TPage, TPrepared extends Reader
 
   phase(settlementActive: boolean, gesture: ReaderPageGesturePhase): ReaderPageGesturePhase {
     return settlementActive || this.settlement.prepared !== undefined ? 'settling' : gesture;
+  }
+
+  canAdmitPageTurn(gate: ReaderPageTurnAdmissionGate): boolean {
+    return gate.ready &&
+      !gate.loadingChapter &&
+      gate.hasCurrentPage &&
+      gate.selectionPublished &&
+      !gate.writeActive &&
+      !gate.preparing &&
+      gate.inputEnabled &&
+      !gate.windowPolicyPending &&
+      !gate.settlementActive &&
+      this.settlement.prepared === undefined;
+  }
+
+  isTapOnlyInput(
+    inputEnabled: boolean,
+    windowPolicyPending: boolean,
+    settlementActive: boolean,
+  ): boolean {
+    return !inputEnabled ||
+      windowPolicyPending ||
+      settlementActive ||
+      this.settlement.prepared !== undefined;
+  }
+
+  completeGestureSettlement(): void {
+    this.input.gesture = completeReaderPageGestureSettlement(this.input.gesture);
   }
 
   neighbour(direction: ReaderPageTurnDirection): TPrepared | undefined {

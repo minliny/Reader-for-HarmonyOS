@@ -1,3 +1,11 @@
+import {
+  readerSearchControlHeight,
+  readerSearchControlVisualHeight,
+  readerSearchSubmitLabelFontScale,
+  SEARCH_SUBMIT_MAX_WIDTH,
+  SEARCH_SUBMIT_RUNNING_MAX_WIDTH,
+} from '../../../ui/foundation/ReaderSearchControlGeometry';
+import { readerReadableFontScale } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { readerPressAnimation, readerPressOpacity, readerPressPointer, readerPressScale } from '../../../ui/foundation/ReaderPressMotion';
 import { readerMotionAnimateParam } from '../../../ui/foundation/ReaderMotionPolicy';
@@ -14,6 +22,7 @@ export struct LibrarySearchSubmitButton {
   @State private pressPointer: number = -1;
   @StorageProp('readerAppScheme') private scheme: string = 'day';
   @StorageProp('readerAppForeground') private foreground: boolean = true;
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @ObjectLink presentation: LibrarySearchPresentation;
   @Prop @Watch('resetPress') mode: LibrarySearchMode = 'idle';
   @Prop @Watch('resetPress') interactive: boolean = true;
@@ -23,6 +32,7 @@ export struct LibrarySearchSubmitButton {
   aboutToDisappear(): void { this.resetPress(); }
   private resetPress(): void { this.pressPointer = -1; }
   private pressed(): boolean { return this.pressPointer >= 0 && this.enabledState(); }
+  private fontScale(): number { return readerReadableFontScale(this.systemFontScale); }
 
   private isRunning(): boolean {
     this.presentation.publicationRevision;
@@ -35,11 +45,11 @@ export struct LibrarySearchSubmitButton {
 
   build() {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
-      Row({ space: 5 }) {
+      Row({ space: 4 }) {
         if (this.isRunning()) {
           LoadingProgress()
-            .width(14).height(14)
-            .color(readerAppColor('app.action.stop', this.scheme))
+            .width(18).height(18)
+            .color(readerAppColor('TOK_PRIMARY_DARK', this.scheme))
             .enableLoading(this.foreground && !this.reduceMotion)
             .accessibilityLevel('no')
             .hitTestBehavior(HitTestMode.None);
@@ -51,30 +61,36 @@ export struct LibrarySearchSubmitButton {
               .fontWeight(TYPE_APP_PRIMARY_ACTION.fontWeight)
               .fontSize(TYPE_APP_PRIMARY_ACTION.fontSizeFp)
               .lineHeight(readerLineHeightFp(TYPE_APP_PRIMARY_ACTION.lineHeightFp, TYPE_APP_PRIMARY_ACTION.fontSizeFp))
+              .minFontScale(1)
+              .maxFontScale(readerSearchSubmitLabelFontScale(this.fontScale()))
               .fontColor(readerAppColor(this.isRunning() ? 'app.action.stop' : 'TOK_ON_PRIMARY', this.scheme))
               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
               .transition(TransitionEffect.OPACITY.animation(readerMotionAnimateParam('search.surface.submit', this.reduceMotion)));
           }, (label: string): string => label);
         }
       }
-      .height(36)
-      .constraintSize({ minWidth: this.isRunning() ? 64 : 56 })
-      .padding({ left: this.isRunning() ? 12 : 14, right: 14 })
-      .borderRadius(18)
+      .height(readerSearchControlVisualHeight(this.fontScale()))
+      .constraintSize({
+        minWidth: 68,
+        maxWidth: this.isRunning() ? SEARCH_SUBMIT_RUNNING_MAX_WIDTH : SEARCH_SUBMIT_MAX_WIDTH,
+      })
+      .padding({ left: this.isRunning() ? 10 : 14, right: this.isRunning() ? 10 : 14 })
+      .borderRadius(readerSearchControlVisualHeight(this.fontScale()) / 2)
       .border({ width: this.isRunning() ? TOK_BORDER_W : 0,
-        color: readerAppColor('app.readerIsland.controlStopBorder', this.scheme) })
+        color: readerAppColor('TOK_LINE', this.scheme) })
       .alignItems(VerticalAlign.Center)
       .justifyContent(FlexAlign.Center)
       .attributeModifier(new ReaderPressFeedback(readerAppColor(
-        this.isRunning() ? 'app.readerIsland.controlStopSurface' : 'TOK_PRIMARY_DARK', this.scheme), this.scheme,
-        18, 18, this.enabledState(), this.pressed(), false))
+        this.isRunning() ? 'TOK_SURFACE_ELEVATED' : 'TOK_PRIMARY_DARK', this.scheme), this.scheme,
+        readerSearchControlVisualHeight(this.fontScale()) / 2, readerSearchControlVisualHeight(this.fontScale()) / 2,
+        this.enabledState(), this.pressed(), false))
       .scale(readerPressScale(this.pressed(), this.reduceMotion))
       .opacity(readerPressOpacity(this.pressed(), this.reduceMotion, this.enabledState() ? 1 : 0.45))
       .animation(readerPressAnimation(this.reduceMotion))
       .hitTestBehavior(HitTestMode.None);
     }
-    .height(44)
-    .constraintSize({ minWidth: 56 })
+    .height(readerSearchControlHeight(this.fontScale()))
+    .constraintSize({ minWidth: 68 })
     .padding(0)
     .backgroundColor(Color.Transparent)
     .borderRadius(0)

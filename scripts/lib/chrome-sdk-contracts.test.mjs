@@ -366,7 +366,8 @@ test('the search stop capsule leads with a decorative native spinner that respec
   assert.ok(ts.isIfStatement(running));
   expectCall(running.expression, 'isRunning', 'this');
   const spinner = component(running.thenStatement, 'LoadingProgress');
-  for (const size of ['width', 'height']) assert.equal(modifier(spinner, size)[0].text, '14');
+  for (const size of ['width', 'height']) assert.equal(modifier(spinner, size)[0].text, '18');
+  assert.equal(expectCall(modifier(spinner, 'color')[0], 'readerAppColor')[0].text, 'TOK_PRIMARY_DARK');
   assert.equal(modifier(spinner, 'hitTestBehavior')[0].getText(), 'HitTestMode.None');
   assert.equal(modifier(spinner, 'accessibilityLevel')[0].text, 'no');
   const [active] = modifier(spinner, 'enableLoading');
@@ -1595,7 +1596,7 @@ test('detail synopsis toggle compresses its visual lane and retains the shared 4
   const layout = component(method(file, 'build'), 'Column');
   assert.equal(layout.arguments.length, 0, 'the heading and button own their distinct vertical gaps');
   assert.equal(property(modifier(layout, 'padding')[0], 'bottom').getText(),
-    '(READER_ACTION_MIN_TARGET - DETAIL_SYNOPSIS_TOGGLE_HEIGHT) / 2');
+    "this.synopsis.kind === 'long' ? (READER_ACTION_MIN_TARGET - DETAIL_SYNOPSIS_TOGGLE_HEIGHT) / 2 : 0");
   const targets = parse('entry/src/main/ets/ui/controls/ReaderActionAccessibility.ets');
   const target = one(descendants(targets, node => ts.isVariableDeclaration(node) &&
     node.name.getText() === 'READER_ACTION_MIN_TARGET'), 'shared minimum touch target');
@@ -1715,8 +1716,8 @@ test('search measures a whole viewport in one update and the status row travels 
   assert.deepEqual(update.right.properties.map(node => node.name.getText()), ['width', 'height']);
   const list = component(method(file, 'content'), 'List');
   assert.equal(modifier(list, 'height')[0].text, '100%');
-  assert.equal(modifier(list, 'contentStartOffset')[0].getText(), 'this.headerBottom + 6');
-  assert.equal(modifier(list, 'contentEndOffset')[0].getText(), 'this.view.running ? 92 : 20');
+  assert.equal(modifier(list, 'contentStartOffset')[0].getText(), 'searchResultsContentStartOffset(this.headerBottom)');
+  assert.equal(modifier(list, 'contentEndOffset')[0].getText(), 'searchResultsContentEndOffset(false)');
   const [header] = components(list.body, 'ListItem');
   expectCall(header.body.statements[0].expression, 'tools', 'this');
   assert.equal(components(list.body, 'LazyForEach').length, 1);
@@ -1731,27 +1732,19 @@ test('search measures a whole viewport in one update and the status row travels 
   assert.equal(property(fallback.arguments[0], 'coverHeight').text, '84');
 });
 
-test('streaming search uses native indicators and the raised footer cannot capture a tap', () => {
+test('streaming search uses native indicators in tools without a bottom floating spinner', () => {
   const file = 'features/search/ui/LibrarySearchResults.ets';
   const tools = method(file, 'tools');
   const build = method(file, 'build');
-  const footer = component(build, 'LoadingProgress');
+  assert.equal(components(build, 'LoadingProgress').length, 0);
   const inline = component(tools, 'LoadingProgress');
-  for (const [spinner, size] of [[inline, '14'], [footer, '28']]) {
-    assert.equal(modifier(spinner, 'width')[0].text, size);
-    assert.equal(modifier(spinner, 'height')[0].text, size);
-    assert.equal(modifier(spinner, 'accessibilityLevel')[0].text, 'no');
-    assert.equal(modifier(spinner, 'enableLoading')[0].getText(), 'this.appForeground && !this.reduceMotion');
-  }
+  assert.equal(modifier(inline, 'width')[0].text, '14');
+  assert.equal(modifier(inline, 'height')[0].text, '14');
+  assert.equal(modifier(inline, 'accessibilityLevel')[0].text, 'no');
+  assert.equal(modifier(inline, 'enableLoading')[0].getText(), 'this.appForeground && !this.reduceMotion');
   const linear = component(tools, 'Progress');
   assert.equal(property(linear.arguments[0], 'type').getText(), 'ProgressType.Linear');
   assert.equal(modifier(linear, 'height')[0].getText(), '2.5');
-  const holder = one(components(build, 'Column').filter(node =>
-    components(node.body, 'LoadingProgress').includes(footer)), 'raised ring');
-  assert.equal(modifier(holder, 'width')[0].text, '46');
-  assert.equal(modifier(holder, 'height')[0].text, '46');
-  assert.equal(modifier(holder, 'hitTestBehavior')[0].getText(), 'HitTestMode.None');
-  assert.equal(expectCall(modifier(holder, 'shadow')[0], 'readerSurfaceElevation')[0].text, 'raised');
 });
 
 test('search retires held pointers before panel transitions and reanchors after column changes', () => {
@@ -1773,4 +1766,101 @@ test('search retires held pointers before panel transitions and reanchors after 
   const restore = one(calls.filter(node => node.expression.getText() === 'this.restorePosition'), 'reanchor');
   assert.ok(anchor.end < reload.pos && reload.end < restore.pos);
   assert.equal(restore.arguments[0].getText(), 'anchor');
+});
+
+test('SourceCheckSheet keeps transient action gating free of disabled/opacity greying bindings', () => {
+  const tree = parse('entry/src/main/ets/features/source/ui/SourceCheckSheet.ets');
+  const transientRef = /(?:^|[^\w$])this\.(?:isCurrent|current|acceptsAction)\(\)/;
+  const badModifiers = descendants(tree, node => ts.isCallExpression(node) &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    ['enabled', 'opacity'].includes(node.expression.name.text) &&
+    node.arguments.some(arg => transientRef.test(arg.getText())));
+  assert.equal(badModifiers.length, 0, 'SourceCheckSheet must not drive disabled/opacity from transient action state');
+  const badProps = descendants(tree, node => ts.isPropertyAssignment(node) &&
+    node.name.getText() === 'actionEnabled' &&
+    transientRef.test(node.initializer.getText()));
+  assert.equal(badProps.length, 0, 'SourceCheckSheet actionEnabled must not depend on transient action state');
+});
+
+test('primary bottom navigation uses reactive rootFooter state without ArkUI V1 $$ freeze', () => {
+  const stackFile = 'app/navigation/ReaderRouteStackSurface.ets';
+  const stackTree = parse(`entry/src/main/ets/${stackFile}`);
+  const stackStruct = ownerDeclaration(stackTree, 'ReaderRouteStackSurface');
+  const propNamed = (owner, name) => one(owner.members.filter(node =>
+    ts.isPropertyDeclaration(node) && node.name.getText() === name), `${owner.name?.text}.${name}`);
+  const hasDecorator = (node, name) => Boolean(ts.getDecorators(node)?.some(d =>
+    (ts.isCallExpression(d.expression) ? d.expression.expression.getText() : d.expression.getText()) === name));
+  const hasWatchTarget = (node, handler) => Boolean(ts.getDecorators(node)?.some(d =>
+    ts.isCallExpression(d.expression) && d.expression.expression.getText() === 'Watch' &&
+    d.expression.arguments.length === 1 && ts.isStringLiteralLike(d.expression.arguments[0]) &&
+    d.expression.arguments[0].text === handler));
+
+  const rootFooterProp = propNamed(stackStruct, 'rootFooter');
+  assert.ok(hasDecorator(rootFooterProp, 'BuilderParam'));
+  assert.equal(rootFooterProp.type?.getText(), '() => void');
+
+  const onFooterChangeProp = propNamed(stackStruct, 'onRootFooterStateChange');
+  assert.equal(onFooterChangeProp.type?.getText(), '(state: ReaderRootFooterState) => void');
+
+  for (const stateProp of ['rootRoute', 'hasDestination']) {
+    const decl = propNamed(stackStruct, stateProp);
+    assert.ok(hasDecorator(decl, 'State'));
+    assert.ok(hasWatchTarget(decl, 'syncRootFooterState'), `${stateProp} must @Watch('syncRootFooterState')`);
+  }
+  const detailSceneProp = propNamed(stackStruct, 'readerDetailScene');
+  assert.ok(hasDecorator(detailSceneProp, 'Prop'));
+  assert.ok(hasWatchTarget(detailSceneProp, 'syncRootFooterState'), "readerDetailScene must @Watch('syncRootFooterState')");
+
+  assert.ok(descendants(method(stackFile, 'onRouteChanged'), node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.syncRootFooterState').length > 0, 'onRouteChanged syncs rootFooter state');
+  assert.ok(descendants(method(stackFile, 'syncRootFooterState'), node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.onRootFooterStateChange').length > 0, 'syncRootFooterState notifies host');
+
+  const rootFooterCalls = descendants(stackStruct, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.rootFooter');
+  assert.ok(rootFooterCalls.length > 0 && rootFooterCalls.every(call => call.arguments.length === 0),
+    'this.rootFooter must be invoked with zero arguments rather than passing object literals');
+
+  const indexFile = 'pages/Index.ets';
+  const indexTree = parse(`entry/src/main/ets/${indexFile}`);
+  const indexStruct = ownerDeclaration(indexTree, 'Index');
+  for (const [name, typePrefix] of [
+    ['bookRemovalConfirmation', 'BookRemovalDialogPresentation'],
+    ['nativeAlertPresented', 'boolean'],
+    ['rootFooterRoute', 'ReaderRouteSurfaceKey'],
+    ['rootFooterActive', 'boolean'],
+  ]) {
+    const decl = propNamed(indexStruct, name);
+    assert.ok(hasDecorator(decl, 'State'), `Index.${name} must be @State`);
+    assert.equal(decl.type?.getText(), typePrefix);
+  }
+  const navBuilder = method(indexFile, 'primaryBottomNavigation');
+  const navText = navBuilder.getText();
+  assert.match(navText, /this\.rootFooterRoute/);
+  assert.match(navText, /this\.rootFooterActive/);
+  assert.match(navText, /this\.primaryBottomNavigationInputAllowed\(\)/);
+  const inputAllowedText = method(indexFile, 'primaryBottomNavigationInputAllowed').getText();
+  assert.match(inputAllowedText, /this\.bookRemovalConfirmation\.isOpen\(\)/);
+  assert.match(inputAllowedText, /this\.nativeAlertPresented/);
+  assert.match(inputAllowedText, /this\.bookshelfContentAcceptsInput\(\)/);
+  const stackCall = one(components(privateBuilder(indexFile, 'pageSurfaces'), 'ReaderRouteStackSurface'), 'Index stack');
+  const footerChangeHandler = property(stackCall.arguments[0], 'onRootFooterStateChange').getText();
+  assert.match(footerChangeHandler, /\(state:\s*ReaderRootFooterState\):\s*void/);
+  assert.match(footerChangeHandler, /this\.rootFooterRoute\s*=\s*state\.route/);
+  assert.match(footerChangeHandler, /this\.rootFooterActive\s*=\s*state\.active/);
+  assert.ok(descendants(indexStruct, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'ReaderNativeAlertWindow.subscribe').length > 0);
+
+  const turnFile = 'features/reading/ui/ReaderPageTurnController.ets';
+  const turnStruct = ownerDeclaration(parse(`entry/src/main/ets/${turnFile}`), 'ReaderPageTurnController');
+  const recoverCalls = descendants(turnStruct, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.recoverPreparation');
+  assert.ok(recoverCalls.length > 0);
+  const recoverBody = method(turnFile, 'recoverPreparation');
+  const removeCalls = descendants(recoverBody, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.preparationQueue.remove');
+  const failCalls = descendants(recoverBody, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.coordinator.failPreparation');
+  assert.ok(removeCalls.length === 1 && failCalls.length === 1 && removeCalls[0].end < failCalls[0].pos,
+    'recoverPreparation removes direction from preparationQueue before failPreparation');
 });

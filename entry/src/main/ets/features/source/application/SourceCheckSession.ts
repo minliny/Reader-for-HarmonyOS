@@ -1,0 +1,799 @@
+import { runBookSourceWorkers } from '../../../app/BookRequestScheduler';
+import type {
+  BookSource,
+  SourceCheckOutcome,
+  SourceCheckReportStep,
+  SourceDebugLog,
+} from '../../../common/SourceContracts';
+
+export const SOURCE_CHECK_BATCH_CONCURRENCY: number = 2;
+
+export const SOURCE_CHECK_DEPTH_LEVELS: readonly string[][] = [
+  ['L1'],
+  ['L1', 'L2'],
+  ['L1', 'L2', 'L3'],
+  ['L1', 'L2', 'L3', 'L4'],
+  ['L1', 'L2', 'L3', 'L4', 'L5'],
+];
+
+export const SOURCE_CHECK_DEPTH_LABELS: readonly string[] = [
+  'L1 规则',
+  'L1–L2 搜书/发现',
+  'L1–L3 详情',
+  'L1–L4 目录',
+  'L1–L5 正文',
+];
+
+export const SOURCE_CHECK_DEPTH_SHORT: readonly string[] = [
+  'L1',
+  'L1–L2',
+  'L1–L3',
+  'L1–L4',
+  'L1–L5',
+];
+
+export const SOURCE_CHECK_KEYWORD_PRESETS: readonly string[] = [
+  '默认',
+  '我的',
+  '斗破',
+  '海贼',
+];
+
+export type SourceCheckFilter = 'all' | 'fail' | 'pass';
+
+export type SourceCheckFailureCategory =
+  | 'pending'
+  | 'passed'
+  | 'incomplete'
+  | 'network'
+  | 'auth'
+  | 'rule'
+  | 'other';
+
+export interface SourceCheckItemState {
+  readonly source: BookSource;
+  readonly outcome?: SourceCheckOutcome;
+  readonly error?: string;
+  readonly active: boolean;
+}
+
+export interface SourceCheckSummary {
+  readonly total: number;
+  readonly done: number;
+  readonly passed: number;
+  readonly failed: number;
+  readonly incomplete: number;
+  readonly network: number;
+  readonly auth: number;
+  readonly rule: number;
+  readonly other: number;
+  readonly recheckIds: string[];
+  readonly recommendedDisableIds: string[];
+  readonly allFailedEnabledIds: string[];
+}
+
+export type SourceCheckRowKind = 'summary' | 'step' | 'log-toggle' | 'log' | 'actions' | 'error';
+
+export interface SourceCheckSheetRow {
+  readonly id: string;
+  readonly kind: SourceCheckRowKind;
+  readonly sourceId: string;
+  readonly title: string;
+  readonly subtitle: string;
+  readonly detail: string;
+  readonly status: string;
+  readonly durationText: string;
+  readonly category: string;
+  readonly enabled: boolean;
+  readonly expanded: boolean;
+  readonly active: boolean;
+  readonly done: boolean;
+  readonly isFirst: boolean;
+  readonly isLast: boolean;
+  readonly logCount: number;
+  readonly scheme: string;
+  readonly reduceMotion: boolean;
+  readonly batchMode: boolean;
+  readonly actionBlocked: boolean;
+  readonly actionBusy: boolean;
+}
+
+export interface SourceCheckSheetBuildParams {
+  readonly batch: boolean;
+  readonly items: SourceCheckItemState[];
+  readonly mode: 'search' | 'explore';
+  readonly requestedLevels: string[];
+  readonly filter: SourceCheckFilter;
+  readonly expandedId: string;
+  readonly logsExpandedId: string;
+  readonly currentStage: string;
+  readonly scheme?: string;
+  readonly reduceMotion?: boolean;
+  readonly actionBlocked?: boolean;
+  readonly actionBusy?: boolean;
+}
+
+export function resolveSourceCheckKeyword(raw: string): string {
+  const trimmed = raw.trim();
+  return trimmed === '默认' ? '' : trimmed;
+}
+
+function clampDepthIndex(depthIndex: number): number {
+  const normalized = Number.isFinite(depthIndex) ? Math.trunc(depthIndex) : 1;
+  return Math.max(0, Math.min(SOURCE_CHECK_DEPTH_LEVELS.length - 1, normalized));
+}
+
+export function sourceCheckLevelsForDepth(depthIndex: number): string[] {
+  return SOURCE_CHECK_DEPTH_LEVELS[clampDepthIndex(depthIndex)].slice();
+}
+
+export function sourceCheckConfigSummary(mode: 'search' | 'explore', depthIndex: number, keyword: string): string {
+  const modeLabel = mode === 'explore' ? '发现' : '搜索';
+  const clamped = Math.min(SOURCE_CHECK_DEPTH_SHORT.length - 1, clampDepthIndex(depthIndex));
+  const depthLabel = SOURCE_CHECK_DEPTH_SHORT[clamped];
+  if (mode === 'explore') {
+    return `${modeLabel} · ${depthLabel}`;
+  }
+  const kw = resolveSourceCheckKeyword(keyword);
+  return `${modeLabel} · ${depthLabel} · ${kw.length > 0 ? kw : '默认关键词'}`;
+}
+
+export function sourceCheckStepTitle(level: string, mode: 'search' | 'explore'): string {
+  if (level === 'L1') return '规则校验';
+  if (level === 'L2') return mode === 'explore' ? '发现' : '搜索';
+  if (level === 'L3') return '书籍详情';
+  if (level === 'L4') return '目录';
+  if (level === 'L5') return '正文';
+  return level;
+}
+
+export function formatSourceCheckDuration(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return '0ms';
+  return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms)}ms`;
+}
+
+export function sourceCheckTotalDurationMs(outcome: SourceCheckOutcome | undefined): number {
+  if (outcome === undefined) return 0;
+  const steps = outcome.report?.steps;
+  if (steps === undefined || steps.length === 0) return outcome.durationMs;
+  let total = 0;
+  for (const step of steps) {
+    if (step.executed) total += step.durationMs;
+  }
+  return total > 0 ? total : outcome.durationMs;
+}
+
+export function displaySourceHost(baseUrl: string, sourceId: string): string {
+  const candidate = (baseUrl.trim().length > 0 ? baseUrl : sourceId).trim();
+  const schemeIdx = candidate.indexOf('://');
+  const withoutScheme = schemeIdx >= 0 ? candidate.slice(schemeIdx + 3) : candidate;
+  const slashIdx = withoutScheme.indexOf('/');
+  const host = slashIdx >= 0 ? withoutScheme.slice(0, slashIdx) : withoutScheme;
+  return host.length > 0 ? host : candidate;
+}
+
+export function initCheckItems(checkIds: string[], sources: BookSource[]): SourceCheckItemState[] {
+  const byId = new Map<string, BookSource>();
+  for (const source of sources) {
+    byId.set(source.sourceId, source);
+  }
+  const items: SourceCheckItemState[] = [];
+  const seen = new Set<string>();
+  for (const id of checkIds) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const found = byId.get(id);
+    if (found !== undefined) {
+      items.push({ source: found, active: false });
+    }
+  }
+  return items;
+}
+
+export function mergeCheckItemsWithSources(items: SourceCheckItemState[], sources: BookSource[]): SourceCheckItemState[] {
+  const byId = new Map<string, BookSource>();
+  for (const source of sources) {
+    byId.set(source.sourceId, source);
+  }
+  return items.map((item: SourceCheckItemState): SourceCheckItemState => {
+    const updated = byId.get(item.source.sourceId);
+    if (updated === undefined || updated === item.source) return item;
+    return {
+      source: updated,
+      outcome: item.outcome,
+      error: item.error,
+      active: item.active,
+    };
+  });
+}
+
+export function updateCheckItem(items: SourceCheckItemState[], nextItem: SourceCheckItemState): SourceCheckItemState[] {
+  return items.map((item: SourceCheckItemState): SourceCheckItemState =>
+    item.source.sourceId === nextItem.source.sourceId ? nextItem : item);
+}
+
+const RULE_STEP_REASONS: readonly string[] = [
+  'rule_syntax',
+  'parse',
+  'empty',
+  'invalid_rule',
+  'missing_rule',
+  'rule_invalid',
+  'missing_url',
+];
+
+const AUTH_STEP_REASONS: readonly string[] = [
+  'auth',
+  'login_required',
+  'cookie_auth',
+];
+
+const RULE_LOG_ERROR_KINDS: readonly string[] = [
+  'rule_syntax',
+  'parse',
+  'charset',
+];
+
+export function classifySourceCheckItem(item: SourceCheckItemState): SourceCheckFailureCategory {
+  if (item.active) return 'pending';
+  const hasError = item.error !== undefined && item.error.length > 0;
+  if (item.outcome === undefined) {
+    return hasError ? 'incomplete' : 'pending';
+  }
+  if (item.outcome.available) return 'passed';
+
+  const steps = item.outcome.report?.steps ?? [];
+  const logs = item.outcome.logs;
+
+  if (steps.some((step: SourceCheckReportStep): boolean => step.requested && step.status === 'cancelled')) {
+    return 'incomplete';
+  }
+  if (
+    steps.some((step: SourceCheckReportStep): boolean =>
+      (step.status === 'fail' || step.status === 'blocked') && step.reason === 'network') ||
+    logs.some((log: SourceDebugLog): boolean => log.errorKind === 'network' || log.errorKind === 'HOST_HTTP')
+  ) {
+    return 'network';
+  }
+  if (
+    steps.some((step: SourceCheckReportStep): boolean =>
+      (step.status === 'fail' || step.status === 'blocked') &&
+      step.reason !== undefined && AUTH_STEP_REASONS.includes(step.reason)) ||
+    logs.some((log: SourceDebugLog): boolean => log.errorKind === 'cookie_auth')
+  ) {
+    return 'auth';
+  }
+  if (
+    steps.some((step: SourceCheckReportStep): boolean =>
+      step.status === 'not_supported' ||
+      (step.status === 'fail' && step.reason !== undefined && RULE_STEP_REASONS.includes(step.reason))) ||
+    logs.some((log: SourceDebugLog): boolean =>
+      log.errorKind !== undefined && RULE_LOG_ERROR_KINDS.includes(log.errorKind))
+  ) {
+    return 'rule';
+  }
+  return 'other';
+}
+
+export function sourceCheckFailureCategoryLabel(category: SourceCheckFailureCategory): string {
+  switch (category) {
+    case 'pending': return '待检';
+    case 'passed': return '通过';
+    case 'incomplete': return '检测未完成';
+    case 'network': return '网络异常';
+    case 'auth': return '需要登录';
+    case 'rule': return '规则失效';
+    default: return '未通过';
+  }
+}
+
+export function summarizeSourceCheckItems(items: SourceCheckItemState[]): SourceCheckSummary {
+  let done = 0;
+  let passed = 0;
+  let failed = 0;
+  let incomplete = 0;
+  let network = 0;
+  let auth = 0;
+  let rule = 0;
+  let other = 0;
+  const recheckIds: string[] = [];
+  const recommendedDisableIds: string[] = [];
+  const allFailedEnabledIds: string[] = [];
+
+  for (const item of items) {
+    const category = classifySourceCheckItem(item);
+    if (category === 'pending') continue;
+    done += 1;
+    if (category === 'passed') {
+      passed += 1;
+      continue;
+    }
+    failed += 1;
+    recheckIds.push(item.source.sourceId);
+    if (category === 'incomplete') {
+      incomplete += 1;
+      continue;
+    }
+    if (category === 'network') network += 1;
+    else if (category === 'auth') auth += 1;
+    else if (category === 'rule') rule += 1;
+    else other += 1;
+
+    if (item.source.enabled) {
+      allFailedEnabledIds.push(item.source.sourceId);
+      if (category === 'rule' || category === 'other') {
+        recommendedDisableIds.push(item.source.sourceId);
+      }
+    }
+  }
+
+  return {
+    total: items.length,
+    done,
+    passed,
+    failed,
+    incomplete,
+    network,
+    auth,
+    rule,
+    other,
+    recheckIds,
+    recommendedDisableIds,
+    allFailedEnabledIds,
+  };
+}
+
+interface SourceCheckRowEnv {
+  readonly scheme: string;
+  readonly reduceMotion: boolean;
+  readonly batchMode: boolean;
+  readonly actionBlocked: boolean;
+  readonly actionBusy: boolean;
+}
+
+function rowEnvFromParams(params: SourceCheckSheetBuildParams): SourceCheckRowEnv {
+  return {
+    scheme: params.scheme ?? 'day',
+    reduceMotion: params.reduceMotion ?? false,
+    batchMode: params.batch,
+    actionBlocked: params.actionBlocked ?? false,
+    actionBusy: params.actionBusy ?? false,
+  };
+}
+
+function appendErrorAndLogRows(
+  rows: SourceCheckSheetRow[],
+  env: SourceCheckRowEnv,
+  prefix: string,
+  item: SourceCheckItemState,
+  category: SourceCheckFailureCategory,
+  passed: boolean,
+  done: boolean,
+  includeLogs: boolean,
+): void {
+  const sourceId = item.source.sourceId;
+  if (item.error !== undefined && item.error.length > 0) {
+    rows.push({
+      id: `${prefix}-error:${sourceId}`,
+      kind: 'error',
+      sourceId,
+      title: '执行异常',
+      subtitle: '',
+      detail: item.error,
+      status: 'fail',
+      durationText: '',
+      category: '',
+      enabled: item.source.enabled,
+      expanded: false,
+      active: false,
+      done,
+      isFirst: false,
+      isLast: false,
+      logCount: 0,
+      scheme: env.scheme,
+      reduceMotion: env.reduceMotion,
+      batchMode: env.batchMode,
+      actionBlocked: false,
+      actionBusy: false,
+    });
+  } else if (done && !passed && item.outcome?.failureReason !== undefined && item.outcome.failureReason.trim().length > 0) {
+    rows.push({
+      id: `${prefix}-error:${sourceId}`,
+      kind: 'error',
+      sourceId,
+      title: '失败说明',
+      subtitle: '',
+      detail: item.outcome.failureReason,
+      status: category,
+      durationText: '',
+      category: '',
+      enabled: item.source.enabled,
+      expanded: false,
+      active: false,
+      done,
+      isFirst: false,
+      isLast: false,
+      logCount: 0,
+      scheme: env.scheme,
+      reduceMotion: env.reduceMotion,
+      batchMode: env.batchMode,
+      actionBlocked: false,
+      actionBusy: false,
+    });
+  }
+  if (!includeLogs) return;
+  const logs = item.outcome?.logs ?? [];
+  for (let i = 0; i < logs.length; i += 1) {
+    const log = logs[i];
+    rows.push({
+      id: `${prefix}-log:${sourceId}:${i}`,
+      kind: 'log',
+      sourceId,
+      title: log.message,
+      subtitle: log.step ?? '',
+      detail: log.errorKind ?? '',
+      status: log.state < 0 ? 'fail' : '',
+      durationText: log.durationMs !== undefined ? formatSourceCheckDuration(log.durationMs) : '',
+      category: '',
+      enabled: item.source.enabled,
+      expanded: false,
+      active: false,
+      done,
+      isFirst: false,
+      isLast: false,
+      logCount: 0,
+      scheme: env.scheme,
+      reduceMotion: env.reduceMotion,
+      batchMode: env.batchMode,
+      actionBlocked: false,
+      actionBusy: false,
+    });
+  }
+}
+
+function buildSingleSourceRows(params: SourceCheckSheetBuildParams): SourceCheckSheetRow[] {
+  const item = params.items[0];
+  if (item === undefined) return [];
+  const env = rowEnvFromParams(params);
+  const sourceId = item.source.sourceId;
+  const category = classifySourceCheckItem(item);
+  const done = category !== 'pending';
+  const passed = category === 'passed';
+  const logs = item.outcome?.logs ?? [];
+  const steps = item.outcome?.report?.steps ?? [];
+  const rows: SourceCheckSheetRow[] = [];
+
+  rows.push({
+    id: `single-summary:${sourceId}`,
+    kind: 'summary',
+    sourceId,
+    title: item.source.name,
+    subtitle: displaySourceHost(item.source.baseUrl, sourceId),
+    detail: item.active ? '检测中' : !done ? '待检' : passed ? '通过' : sourceCheckFailureCategoryLabel(category),
+    status: item.active ? 'running' : !done ? 'pending' : passed ? 'pass' : category,
+    durationText: done && item.outcome !== undefined ? formatSourceCheckDuration(sourceCheckTotalDurationMs(item.outcome)) : '',
+    category: item.source.category,
+    enabled: item.source.enabled,
+    expanded: true,
+    active: item.active,
+    done,
+    isFirst: true,
+    isLast: false,
+    logCount: logs.length,
+    scheme: env.scheme,
+    reduceMotion: env.reduceMotion,
+    batchMode: env.batchMode,
+    actionBlocked: false,
+    actionBusy: false,
+  });
+
+  const stageLevels = params.requestedLevels.length > 0 ? params.requestedLevels : ['L1', 'L2'];
+  const activeStageIndex = item.active
+    ? Math.max(0, stageLevels.indexOf(params.currentStage))
+    : -1;
+
+  for (let index = 0; index < stageLevels.length; index += 1) {
+    const level = stageLevels[index];
+    const step = steps.find((candidate: SourceCheckReportStep): boolean => candidate.level === level);
+    let stepStatus = 'pending';
+    let stepDetail = '等待检测';
+    let stepDuration = '';
+
+    if (item.active) {
+      if (index < activeStageIndex) {
+        stepStatus = 'pass';
+        stepDetail = '已完成';
+      } else if (index === activeStageIndex) {
+        stepStatus = 'running';
+        stepDetail = '正在检测…';
+      }
+    } else if (done) {
+      if (step !== undefined) {
+        stepStatus = step.status;
+        stepDetail = step.reason ? `${step.status} · ${step.reason}` : step.status;
+        stepDuration = step.executed ? formatSourceCheckDuration(step.durationMs) : '';
+      } else {
+        stepStatus = item.error !== undefined && item.error.length > 0 ? 'fail' : 'not_supported';
+        stepDetail = item.error !== undefined && item.error.length > 0 ? '未获取报告' : '未执行';
+      }
+    }
+
+    rows.push({
+      id: `single-step:${sourceId}:${level}`,
+      kind: 'step',
+      sourceId,
+      title: sourceCheckStepTitle(level, params.mode),
+      subtitle: level,
+      detail: stepDetail,
+      status: stepStatus,
+      durationText: stepDuration,
+      category: '',
+      enabled: item.source.enabled,
+      expanded: false,
+      active: stepStatus === 'running',
+      done,
+      isFirst: false,
+      isLast: false,
+      logCount: 0,
+      scheme: env.scheme,
+      reduceMotion: env.reduceMotion,
+      batchMode: env.batchMode,
+      actionBlocked: false,
+      actionBusy: false,
+    });
+  }
+
+  appendErrorAndLogRows(rows, env, 'single', item, category, passed, done, true);
+
+  if (done) {
+    rows.push({
+      id: `single-actions:${sourceId}`,
+      kind: 'actions',
+      sourceId,
+      title: item.source.name,
+      subtitle: '',
+      detail: '',
+      status: category,
+      durationText: '',
+      category: '',
+      enabled: item.source.enabled,
+      expanded: true,
+      active: item.active,
+      done: true,
+      isFirst: false,
+      isLast: true,
+      logCount: logs.length,
+      scheme: env.scheme,
+      reduceMotion: env.reduceMotion,
+      batchMode: env.batchMode,
+      actionBlocked: env.actionBlocked,
+      actionBusy: env.actionBusy,
+    });
+  } else if (rows.length > 0) {
+    const last = rows[rows.length - 1];
+    rows[rows.length - 1] = {
+      id: last.id,
+      kind: last.kind,
+      sourceId: last.sourceId,
+      title: last.title,
+      subtitle: last.subtitle,
+      detail: last.detail,
+      status: last.status,
+      durationText: last.durationText,
+      category: last.category,
+      enabled: last.enabled,
+      expanded: last.expanded,
+      active: last.active,
+      done: last.done,
+      isFirst: last.isFirst,
+      isLast: true,
+      logCount: last.logCount,
+      scheme: last.scheme,
+      reduceMotion: last.reduceMotion,
+      batchMode: last.batchMode,
+      actionBlocked: last.actionBlocked,
+      actionBusy: last.actionBusy,
+    };
+  }
+
+  return rows;
+}
+
+export function buildSourceCheckSheetRows(params: SourceCheckSheetBuildParams): SourceCheckSheetRow[] {
+  if (!params.batch) {
+    return buildSingleSourceRows(params);
+  }
+  const env = rowEnvFromParams(params);
+  const visible: SourceCheckItemState[] = [];
+  for (const item of params.items) {
+    const category = classifySourceCheckItem(item);
+    if (params.filter === 'all') {
+      visible.push(item);
+    } else if (params.filter === 'pass') {
+      if (category === 'passed') visible.push(item);
+    } else if (category !== 'pending' && category !== 'passed') {
+      visible.push(item);
+    }
+  }
+
+  const rows: SourceCheckSheetRow[] = [];
+  for (let index = 0; index < visible.length; index += 1) {
+    const item = visible[index];
+    const sourceId = item.source.sourceId;
+    const category = classifySourceCheckItem(item);
+    const done = category !== 'pending';
+    const passed = category === 'passed';
+    const expanded = done && params.expandedId === sourceId;
+    const logs = item.outcome?.logs ?? [];
+    const host = displaySourceHost(item.source.baseUrl, sourceId);
+    const durationText = done && item.outcome !== undefined
+      ? formatSourceCheckDuration(sourceCheckTotalDurationMs(item.outcome))
+      : '';
+
+    rows.push({
+      id: `batch-summary:${sourceId}`,
+      kind: 'summary',
+      sourceId,
+      title: item.source.name,
+      subtitle: durationText.length > 0 ? `${host} · ${durationText}` : host,
+      detail: item.active ? '检测中' : !done ? '待检' : passed ? '通过' : sourceCheckFailureCategoryLabel(category),
+      status: item.active ? 'running' : !done ? 'pending' : passed ? 'pass' : category,
+      durationText,
+      category: item.source.category,
+      enabled: item.source.enabled,
+      expanded,
+      active: item.active,
+      done,
+      isFirst: index === 0,
+      isLast: index === visible.length - 1 && !expanded,
+      logCount: logs.length,
+      scheme: env.scheme,
+      reduceMotion: env.reduceMotion,
+      batchMode: env.batchMode,
+      actionBlocked: false,
+      actionBusy: false,
+    });
+
+    if (!expanded) continue;
+
+    const steps = (item.outcome?.report?.steps ?? []).filter((step: SourceCheckReportStep): boolean =>
+      step.requested || step.executed);
+    for (const step of steps) {
+      rows.push({
+        id: `batch-step:${sourceId}:${step.level}`,
+        kind: 'step',
+        sourceId,
+        title: sourceCheckStepTitle(step.level, params.mode),
+        subtitle: step.level,
+        detail: step.reason ? `${step.status} · ${step.reason}` : step.status,
+        status: step.status,
+        durationText: step.executed ? formatSourceCheckDuration(step.durationMs) : '',
+        category: '',
+        enabled: item.source.enabled,
+        expanded: false,
+        active: false,
+        done: true,
+        isFirst: false,
+        isLast: false,
+        logCount: 0,
+        scheme: env.scheme,
+        reduceMotion: env.reduceMotion,
+        batchMode: env.batchMode,
+        actionBlocked: false,
+        actionBusy: false,
+      });
+    }
+
+    if (logs.length > 0) {
+      const logsOpen = params.logsExpandedId === sourceId;
+      rows.push({
+        id: `batch-log-toggle:${sourceId}`,
+        kind: 'log-toggle',
+        sourceId,
+        title: logsOpen ? '收起日志' : `展开日志 (${logs.length})`,
+        subtitle: '',
+        detail: '',
+        status: '',
+        durationText: '',
+        category: '',
+        enabled: item.source.enabled,
+        expanded: logsOpen,
+        active: false,
+        done: true,
+        isFirst: false,
+        isLast: false,
+        logCount: logs.length,
+        scheme: env.scheme,
+        reduceMotion: env.reduceMotion,
+        batchMode: env.batchMode,
+        actionBlocked: false,
+        actionBusy: false,
+      });
+    }
+    appendErrorAndLogRows(rows, env, 'batch', item, category, passed, true, params.logsExpandedId === sourceId);
+
+    rows.push({
+      id: `batch-actions:${sourceId}`,
+      kind: 'actions',
+      sourceId,
+      title: item.source.name,
+      subtitle: '',
+      detail: '',
+      status: category,
+      durationText: '',
+      category: '',
+      enabled: item.source.enabled,
+      expanded: true,
+      active: false,
+      done: true,
+      isFirst: false,
+      isLast: index === visible.length - 1,
+      logCount: logs.length,
+      scheme: env.scheme,
+      reduceMotion: env.reduceMotion,
+      batchMode: env.batchMode,
+      actionBlocked: env.actionBlocked,
+      actionBusy: env.actionBusy,
+    });
+  }
+
+  return rows;
+}
+
+export function sourceCheckSheetRowKey(row: SourceCheckSheetRow): string {
+  return row.id;
+}
+
+export function sourceCheckSheetRowChanged(old: SourceCheckSheetRow, next: SourceCheckSheetRow): boolean {
+  return old.kind !== next.kind ||
+    old.title !== next.title ||
+    old.subtitle !== next.subtitle ||
+    old.detail !== next.detail ||
+    old.status !== next.status ||
+    old.durationText !== next.durationText ||
+    old.category !== next.category ||
+    old.enabled !== next.enabled ||
+    old.expanded !== next.expanded ||
+    old.active !== next.active ||
+    old.done !== next.done ||
+    old.isFirst !== next.isFirst ||
+    old.isLast !== next.isLast ||
+    old.logCount !== next.logCount ||
+    old.scheme !== next.scheme ||
+    old.reduceMotion !== next.reduceMotion ||
+    old.batchMode !== next.batchMode ||
+    old.actionBlocked !== next.actionBlocked ||
+    old.actionBusy !== next.actionBusy;
+}
+
+export async function runSourceCheckBatch(
+  sources: BookSource[],
+  concurrency: number,
+  isCurrent: () => boolean,
+  checkOne: (source: BookSource) => Promise<SourceCheckOutcome | undefined>,
+  onItemStart: (sourceId: string) => void,
+  onItemFinish: (source: BookSource, outcome?: SourceCheckOutcome, error?: string) => void,
+): Promise<void> {
+  if (sources.length === 0 || !isCurrent()) return;
+  const effectiveConcurrency = Math.max(1, Math.trunc(concurrency));
+  await runBookSourceWorkers(
+    sources,
+    effectiveConcurrency,
+    async (source: BookSource): Promise<void> => {
+      if (!isCurrent()) return;
+      onItemStart(source.sourceId);
+      try {
+        const outcome = await checkOne(source);
+        if (isCurrent()) {
+          onItemFinish(source, outcome, undefined);
+        }
+      } catch (error) {
+        if (isCurrent()) {
+          const message = error instanceof Error ? error.message : String(error);
+          onItemFinish(source, undefined, message);
+        }
+      }
+    },
+    async (): Promise<boolean> => isCurrent(),
+  );
+}

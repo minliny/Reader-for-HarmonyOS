@@ -661,33 +661,45 @@ test('control card font budget rejects geometrically correct lanes mounted outsi
 });
 
 function sourceCatalogFooter({
-  batch = false, actionHeight = batch ? 44 : 40, footerHeight = batch ? 108 : 60,
-  listHeight, listBounds, overlap = 0, outside = false, flattenRows = false, hideActions = false,
+  batch = false, actionHeight = batch ? 54 : 40, footerHeight = batch ? 66 : 52,
+  listHeight, listBounds, overlap = 0, outside = false, stackBatchRows = false, hideActions = false,
+  headerSelectionInFooter = false, hideHeaderSelection = false,
   changeActions = actions => actions,
 } = {}) {
   const bottom = 774;
   const top = bottom - footerHeight;
   const listBottom = top - 10 + overlap;
   const listTop = listHeight === undefined ? 265 : listBottom - listHeight;
-  const firstY = top + 10;
-  const secondY = flattenRows ? firstY : firstY + actionHeight + 6;
-  const action = (id, x, y) => node('Button', id, [x, y, x + 70, y + actionHeight]);
+  const firstY = top + 4;
+  const secondY = stackBatchRows ? firstY + actionHeight + 4 : firstY;
+  const action = (id, x1, y, x2 = x1 + 60) => node('Button', id, [x1, y, x2, y + actionHeight]);
   const actions = batch ? [
-    action('reader-source-batch-all', 28, firstY), action('reader-source-batch-cancel', 250, firstY),
-    action('reader-source-batch-group', 28, secondY), action('reader-source-batch-delete', outside ? 315 : 250, secondY),
+    action('reader-source-batch-enable', 22, firstY, 82),
+    action('reader-source-batch-disable', 82, firstY, 142),
+    action('reader-source-batch-group', 142, firstY, 202),
+    action('reader-source-batch-check', 202, firstY, 262),
+    action('reader-source-batch-delete', outside ? 315 : 262, secondY, outside ? 360 : 322),
   ] : [
-    action('source-back:1:tools:footer', 28, firstY), action('source-back:1:import:footer', outside ? 315 : 150, firstY),
+    action('source-back:1:tools:footer', 22, firstY, 134),
+    action('source-back:1:import:footer', outside ? 315 : 144, firstY, outside ? 375 : 340),
   ];
+  const headerChildren = batch && !hideHeaderSelection ? [
+    action('reader-source-batch-cancel', 16, 48, 86),
+    action('reader-source-batch-all', 278, 48, 349),
+  ] : [];
+  const footerChildren = hideActions ? [] : changeActions(
+    headerSelectionInFooter ? [action('reader-source-batch-all', 22, firstY, 82), ...actions] : actions);
   return node('Stack', 'root', [0, 0, 365.7, 809.1], [
+    ...headerChildren,
     node('Column', '', [16, 140, 349.7, 785], [
       node('Column', 'reader-source-filter-block', [16, 140, 349.7, listTop]),
       node('List', 'reader-source-content', listBounds ?? [16, listTop, 349.7, listBottom]),
-      node('Column', 'reader-source-footer', [28, top, 337.7, bottom], hideActions ? [] : changeActions(actions)),
+      node('Column', 'reader-source-footer', [16, top, 349.7, bottom], footerChildren),
     ]),
   ]);
 }
 
-test('source catalog footer protects the list budget and batch actions occupy a separate row', () => {
+test('source catalog footer protects the list budget and keeps batch actions in one single header-paired row', () => {
   for (const batch of [false, true]) {
     const id = batch ? 'source.batchFooterGeometry' : 'source.footerGeometry';
     const valid = auditDumpLayout(sourceCatalogFooter({ batch }));
@@ -704,8 +716,12 @@ test('source catalog footer protects the list budget and batch actions occupy a 
   }
   const missing = auditDumpLayout(sourceCatalogFooter({ hideActions: true }));
   auditRule(missing, 'source.footerGeometry', false);
-  const flat = auditDumpLayout(sourceCatalogFooter({ batch: true, flattenRows: true }));
-  auditRule(flat, 'source.batchFooterGeometry', false);
+  const stacked = auditDumpLayout(sourceCatalogFooter({ batch: true, stackBatchRows: true, footerHeight: 128 }));
+  auditRule(stacked, 'source.batchFooterGeometry', false);
+  const leakedSelection = auditDumpLayout(sourceCatalogFooter({ batch: true, headerSelectionInFooter: true }));
+  auditRule(leakedSelection, 'source.batchFooterGeometry', false);
+  const missingHeader = auditDumpLayout(sourceCatalogFooter({ batch: true, hideHeaderSelection: true }));
+  auditRule(missingHeader, 'source.batchFooterGeometry', false);
 });
 
 test('source footer bounds use the bottom of a viewport starting below the status bar', () => {
@@ -734,32 +750,32 @@ test('a visible download row near an inset viewport bottom still has its cover m
   assert.match(result.checks.find(check => check.id === 'downloads.bookCover').actual, /48×66vp/);
 });
 
-test('batch budgets require working selection and task lanes even when footer actions scroll horizontally', () => {
+test('batch budgets support group-detail actions and reject missing tasks or overlapping dock buttons', () => {
   const audit = changeActions => auditDumpLayout(sourceCatalogFooter({ batch: true, changeActions }));
-  const groupPane = audit(([all, cancel, group]) => [
-    withAttributes(all, {
-      origBounds: all.attributes.bounds,
-      bounds: node('Button', '', [28, 676, 38, 720]).attributes.bounds,
-    }),
-    cancel,
-    withAttributes(group, { id: 'reader-source-group-add-selected' }),
+  const groupPane = audit(([enable]) => [
+    withAttributes(enable, { id: 'reader-source-group-add-selected' }),
   ]);
   auditRule(groupPane, 'source.batchFooterGeometry', true);
   assert.equal(groupPane.status, 'PASS');
 
-  const missingSelection = audit(([, cancel, group, remove]) => [cancel, group, remove]);
-  auditRule(missingSelection, 'source.batchFooterGeometry', false);
-  const missingTask = audit(([all, cancel, , remove]) => [all, cancel, remove]);
+  const overlapped = audit(([enable, disable]) => [
+    enable,
+    node('Button', disable.attributes.id, [50, 712, 110, 766]),
+  ]);
+  auditRule(overlapped, 'source.batchFooterGeometry', false);
+  const missingTask = audit(([, , , , remove]) => [remove]);
   auditRule(missingTask, 'source.batchFooterGeometry', false);
-  const noBatchControls = audit(([, cancel, , remove]) => [cancel, remove]);
-  auditRule(noBatchControls, 'source.batchFooterGeometry', false);
+  const leakedCancelOnly = audit(() => [node('Button', 'reader-source-batch-cancel', [22, 712, 82, 766])]);
+  auditRule(leakedCancelOnly, 'source.batchFooterGeometry', false);
+  const emptyFooter = audit(() => []);
+  auditRule(emptyFooter, 'source.footerGeometry', false);
 });
 
 test('large-type source footer actions keep their scaled line and touch budgets', () => {
-  for (const [scale, normalHeight, bulkHeight] of [[1.6, 51, 55], [2.0, 58, 62]]) {
+  for (const [scale, normalHeight, bulkHeight] of [[1.6, 51, 60], [2.0, 58, 60]]) {
     for (const batch of [false, true]) {
       const id = batch ? 'source.batchFooterGeometry' : 'source.footerGeometry';
-      const options = { batch, footerHeight: batch ? 232 : 128 };
+      const options = { batch, footerHeight: 128 };
       const valid = auditDumpLayout(sourceCatalogFooter({ ...options, actionHeight: batch ? bulkHeight : normalHeight }),
         { fontScale: scale });
       auditRule(valid, id, true);

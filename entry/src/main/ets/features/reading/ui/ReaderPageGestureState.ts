@@ -1,6 +1,7 @@
 import { READER_BOOKMARK_TRIGGER_VP } from '../presentation/ReaderBookmarkProjection.ts';
 import { readerPaperPullOffset } from '../../../common/reading/ReaderPaperPullMotion.ts';
 import {
+  completeReaderPageGestureSettlement,
   createIdleReaderPageGestureState,
   createReaderPageGestureState,
   type ReaderPageGestureAxis,
@@ -15,6 +16,7 @@ import {
 } from '../application/ReaderPageGestureModel.ts';
 
 export {
+  completeReaderPageGestureSettlement,
   createIdleReaderPageGestureState,
   createReaderPageGestureState,
   type ReaderPageGestureAxis,
@@ -32,10 +34,44 @@ export const READER_PAGE_GESTURE_TOUCH_SLOP = 8;
 export const READER_PAGE_GESTURE_DIRECTION_CONFIRM_SLOP = 12;
 export const READER_PAGE_GESTURE_LONG_PRESS_MS = 500;
 /** Raw slop for terminal owner admission and unavailable feedback. */
-export const READER_PAGE_GESTURE_BOOKMARK_SLOP = 48;
-const READER_PAGE_GESTURE_BOOKMARK_START_SLOP = 24;
-const READER_PAGE_GESTURE_VERTICAL_CONE_RATIO = 1.8;
-const READER_PAGE_GESTURE_BOOKMARK_WITHDRAWAL_RATIO = 1.5;
+export const READER_PAGE_GESTURE_BOOKMARK_SLOP = 56;
+const READER_PAGE_GESTURE_BOOKMARK_START_SLOP = 36;
+const READER_PAGE_GESTURE_VERTICAL_CONE_RATIO = 2.2;
+const READER_PAGE_GESTURE_UPWARD_CONE_RATIO = 1.8;
+const READER_PAGE_GESTURE_BOOKMARK_WITHDRAWAL_RATIO = 0.65;
+export const READER_PAGE_GESTURE_FLICK_VELOCITY_VP_PER_SEC = 450;
+export const READER_PAGE_GESTURE_COMMIT_DISTANCE_RATIO = 0.2;
+export const READER_PAGE_GESTURE_COMMIT_DISTANCE_MAX_VP = 64;
+
+export function readerPageHorizontalCommitThreshold(viewportWidth: number): number {
+  if (!Number.isFinite(viewportWidth) || viewportWidth <= 0) {
+    return READER_PAGE_GESTURE_COMMIT_DISTANCE_MAX_VP;
+  }
+  return Math.min(
+    READER_PAGE_GESTURE_COMMIT_DISTANCE_MAX_VP,
+    Math.max(READER_PAGE_GESTURE_DIRECTION_CONFIRM_SLOP, viewportWidth * READER_PAGE_GESTURE_COMMIT_DISTANCE_RATIO),
+  );
+}
+
+export function readerPageDragVisualOffset(
+  direction: ReaderPageTurnDirection,
+  currentOffsetX: number,
+  dragOriginOffsetX: number,
+): number {
+  if (!Number.isFinite(currentOffsetX) || !Number.isFinite(dragOriginOffsetX)) return 0;
+  const adjusted = currentOffsetX - dragOriginOffsetX;
+  return direction === 'next' ? Math.min(0, adjusted) : Math.max(0, adjusted);
+}
+
+export function readerPageDragStartOrigin(
+  direction: ReaderPageTurnDirection,
+  currentOffsetX: number,
+  publishedOffsetX: number,
+): number {
+  if (publishedOffsetX !== 0) return 0;
+  const sign = direction === 'next' ? -1 : 1;
+  return sign * Math.min(Math.abs(currentOffsetX), READER_PAGE_GESTURE_DIRECTION_CONFIRM_SLOP);
+}
 
 export function readerPageGestureIsHorizontal(
   inputOffsetX: number,
@@ -43,7 +79,8 @@ export function readerPageGestureIsHorizontal(
   horizontalSlop: number = READER_PAGE_GESTURE_DIRECTION_CONFIRM_SLOP,
 ): boolean {
   const absoluteX = Math.abs(inputOffsetX);
-  return absoluteX >= horizontalSlop && Math.abs(inputOffsetY) < absoluteX * READER_PAGE_GESTURE_VERTICAL_CONE_RATIO;
+  const ratio = inputOffsetY > 0 ? READER_PAGE_GESTURE_VERTICAL_CONE_RATIO : READER_PAGE_GESTURE_UPWARD_CONE_RATIO;
+  return absoluteX >= horizontalSlop && Math.abs(inputOffsetY) < absoluteX * ratio;
 }
 
 export function readerPagePointerCoordinate(
@@ -119,10 +156,6 @@ export function settleReaderPageGesture(
     direction,
     bookmarkChanged,
   };
-}
-
-export function completeReaderPageGestureSettlement(state: ReaderPageGestureState): ReaderPageGestureState {
-  return state.phase === 'settling' ? idleReaderPageGestureState(false) : state;
 }
 
 export function abandonReaderPageGestureTracking(state: ReaderPageGestureState): ReaderPageGestureState {
@@ -237,15 +270,29 @@ export function cancelReaderPagePan(state: ReaderPageGestureState): ReaderPageGe
 }
 
 function committedDirection(state: ReaderPageGestureState): ReaderPageTurnDirection | undefined {
-  if (state.owner === 'horizontalPage' && state.direction !== undefined) {
-    const signedDistance = directionSign(state.direction) * state.inputOffsetX;
-    return signedDistance >= READER_PAGE_GESTURE_TOUCH_SLOP ? state.direction : undefined;
+  if (state.owner !== 'horizontalPage' || state.direction === undefined) {
+    return undefined;
   }
-  return undefined;
+  const sign = directionSign(state.direction);
+  const signedDistance = sign * state.inputOffsetX;
+  if (signedDistance < READER_PAGE_GESTURE_TOUCH_SLOP) {
+    return undefined;
+  }
+  const signedVelocity = sign * state.velocityX;
+  if (signedVelocity <= -READER_PAGE_GESTURE_FLICK_VELOCITY_VP_PER_SEC) {
+    return undefined;
+  }
+  if (signedVelocity >= READER_PAGE_GESTURE_FLICK_VELOCITY_VP_PER_SEC) {
+    return state.direction;
+  }
+  return signedDistance >= readerPageHorizontalCommitThreshold(state.viewportWidth) ? state.direction : undefined;
 }
 
 function shouldCommitBookmark(state: ReaderPageGestureState): boolean {
-  return state.owner === 'bookmark' && state.bookmarkPreviewChanged;
+  return state.owner === 'bookmark' &&
+    state.bookmarkPreviewChanged &&
+    state.inputOffsetY >= READER_PAGE_GESTURE_BOOKMARK_SLOP &&
+    Math.abs(state.inputOffsetX) < state.inputOffsetY * READER_PAGE_GESTURE_BOOKMARK_WITHDRAWAL_RATIO;
 }
 
 function applyReaderPageGestureSample(
@@ -310,7 +357,8 @@ function applyReaderPageGestureSample(
   if (owner === 'bookmark') {
     bookmarkOffsetY = readerPaperPullOffset(Math.max(0, inputY - READER_PAGE_GESTURE_BOOKMARK_START_SLOP));
     bookmarkPreviewChanged = bookmarkOffsetY >= READER_BOOKMARK_TRIGGER_VP &&
-      absoluteX < absoluteY * READER_PAGE_GESTURE_BOOKMARK_WITHDRAWAL_RATIO;
+      inputY >= READER_PAGE_GESTURE_BOOKMARK_SLOP &&
+      absoluteX < inputY * READER_PAGE_GESTURE_BOOKMARK_WITHDRAWAL_RATIO;
   }
 
   const currentDirection = owner === 'bookmark' ? undefined : directionForOffset(inputX);
@@ -538,6 +586,80 @@ export class ReaderPageInputClock {
     }
     this.lastReceivedMs = received;
     return this.timeMs;
+  }
+}
+
+interface ReaderVelocitySample {
+  readonly x: number;
+  readonly y: number;
+  readonly timeMs: number;
+}
+
+const VELOCITY_WINDOW_MS = 80;
+const VELOCITY_MAX_SAMPLES = 8;
+const VELOCITY_FINAL_DUPLICATE_PRESERVE_MS = 50;
+
+/**
+ * Sliding-window pointer velocity tracker.
+ *
+ * Preserves pre-lift flick velocity when TouchType.Up reports the exact same
+ * coordinates as the immediately preceding MOVE within 50ms, while decaying to
+ * zero if the pointer paused >= 80ms before lifting.
+ */
+export class ReaderPageVelocityTracker {
+  private samples: ReaderVelocitySample[] = [];
+
+  reset(x: number, y: number, timeMs: number): void {
+    this.samples = [];
+    if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(timeMs) && timeMs >= 0) {
+      this.samples.push({ x, y, timeMs });
+    }
+  }
+
+  addSample(x: number, y: number, timeMs: number, isFinal: boolean = false): void {
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(timeMs) || timeMs < 0) return;
+    if (this.samples.length === 0) {
+      this.samples.push({ x, y, timeMs });
+      return;
+    }
+    const last = this.samples[this.samples.length - 1];
+    if (timeMs < last.timeMs) {
+      this.reset(x, y, timeMs);
+      return;
+    }
+    if (isFinal && x === last.x && y === last.y) {
+      const pauseMs = timeMs - last.timeMs;
+      if (pauseMs < VELOCITY_FINAL_DUPLICATE_PRESERVE_MS) {
+        return;
+      }
+      if (pauseMs >= VELOCITY_WINDOW_MS) {
+        this.reset(x, y, timeMs);
+        return;
+      }
+    }
+    this.samples.push({ x, y, timeMs });
+    while (this.samples.length > 1 &&
+      (timeMs - this.samples[0].timeMs > VELOCITY_WINDOW_MS || this.samples.length > VELOCITY_MAX_SAMPLES)) {
+      this.samples.shift();
+    }
+  }
+
+  velocityX(): number {
+    return this.axisVelocity(true);
+  }
+
+  velocityY(): number {
+    return this.axisVelocity(false);
+  }
+
+  private axisVelocity(horizontal: boolean): number {
+    if (this.samples.length < 2) return 0;
+    const oldest = this.samples[0];
+    const newest = this.samples[this.samples.length - 1];
+    const dt = newest.timeMs - oldest.timeMs;
+    if (dt <= 0) return 0;
+    const delta = horizontal ? newest.x - oldest.x : newest.y - oldest.y;
+    return delta * 1000 / dt;
   }
 }
 

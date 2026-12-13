@@ -18,6 +18,7 @@ import { readerPageAreaLength } from '../layout/ReaderPageShell';
 import { ReaderActionAccessibility, readerUnionTouchRegion } from './ReaderActionAccessibility';
 import { triggerReaderHaptic } from './ReaderTouchHaptic';
 import {
+  optionChipHeight,
   optionGroupMinRowWidth,
   resolveSegmentThumbMetrics,
   shouldStackOptionGroup,
@@ -94,9 +95,7 @@ export struct ReaderOptionGroup {
   }
 
   private chipHeight(stacked: boolean): number {
-    const scale = this.systemFontScale();
-    const lh = TYPE_SHELF_FILTER_LABEL.lineHeightFp ?? 18;
-    return readerScaledControlHeight(stacked ? 36 : 32, lh, scale);
+    return optionChipHeight(this.systemFontScale(), stacked);
   }
 
   private grooveHeight(): number {

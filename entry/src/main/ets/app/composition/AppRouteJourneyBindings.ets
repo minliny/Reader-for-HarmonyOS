@@ -367,7 +367,7 @@ export class AppRouteJourneyBindings {
       jsonImportPresentation: (): JsonImportPresentation => this.jsonImportPresentation,
       sourceSwitchPresentation: (): SourceSwitchPresentation => this.sourceSwitchPresentation,
       mangaSourceSwitch: (): MangaSourceSwitchPresentation => this.mangaSourceSwitch,
-      advanceNavigation: (): number => this.nextNavigationGeneration(),
+      advanceNavigation: (publish: boolean = true): number => this.nextNavigationGeneration(publish),
       publishNavigation: (snapshot: ReaderNavigationSnapshot): void => this.publishNavigation(snapshot),
       navigateTo: (route: ReaderRoute, motion?: ReaderRouteMotionKind): void =>
         this.publishNavigation(this.navigationOwner.show(route, motion)),
@@ -999,7 +999,7 @@ export class AppRouteJourneyBindings {
     }
   }
 
-  private nextNavigationGeneration(): number {
+  private nextNavigationGeneration(publish: boolean = true): number {
     this.transientFeedback.reset();
     this.downloadPresentation.retire();
     this.readingCommits.retire();
@@ -1015,8 +1015,9 @@ export class AppRouteJourneyBindings {
     this.syncPresentation.retire();
     this.nativeAlertOwner.retire();
     this.readingEntryActions.retirePreparation();
-    this.publishNavigation(this.navigationOwner.advance());
-    return this.navigationGeneration;
+    const snapshot = this.navigationOwner.advance();
+    if (publish) this.publishNavigation(snapshot);
+    return snapshot.generation;
   }
 
   private isCurrentRoute(generation: number, route: ReaderRoute): boolean {

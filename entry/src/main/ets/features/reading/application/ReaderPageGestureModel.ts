@@ -73,3 +73,7 @@ export function createIdleReaderPageGestureState(consumed: boolean = false): Rea
 export function createReaderPageGestureState(): ReaderPageGestureState {
   return createIdleReaderPageGestureState(false);
 }
+
+export function completeReaderPageGestureSettlement(state: ReaderPageGestureState): ReaderPageGestureState {
+  return state.phase === 'settling' ? createIdleReaderPageGestureState(false) : state;
+}

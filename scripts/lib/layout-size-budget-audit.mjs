@@ -349,9 +349,9 @@ function auditGenericStructuralInvariants(nodes, checks, violations, viewportBot
 
 const GEOMETRY_TOLERANCE_VP = 2;
 const CONTROL_FILL_IDS = ['reader-control-quick-content-surface', 'reader-control-full-content-surface'];
-const BATCH_SELECTION_ACTIONS = new Set(['reader-source-batch-all', 'reader-source-batch-invert', 'reader-source-batch-cancel']);
-const BATCH_TASK_ACTION = /^reader-source-(?:batch-(?:enable|disable|group|check|export|delete)|group-(?:add-selected|assign|remove))$/;
-const STANDARD_FOOTER_ACTION = /(?::(?:tools|import):footer$|^reader-source-(?:create|more|v9-group-batch-ungrouped)$)/;
+const BATCH_SELECTION_ACTIONS = new Set(['reader-source-batch-all', 'reader-source-batch-cancel']);
+const BATCH_TASK_ACTION = /^reader-source-(?:batch-(?:enable|disable|group|check|delete)|group-(?:add-selected|assign|remove))$/;
+const STANDARD_FOOTER_ACTION = /(?::(?:tools|import):footer$|^reader-source-v9-group-batch-ungrouped$)/;
 
 function validBounds(rect) {
   return rect && rect.width > 0 && rect.height > 0;
@@ -489,19 +489,19 @@ function auditSourceFooter(nodes, viewport, fontScale, largeType, checks, violat
 
   const panel = footer.ancestors.slice().reverse().find(n => list.ancestors.includes(n) && n.type === 'Column');
   const footerButtons = nodes.filter(n => n.type === 'Button' && n.ancestors.includes(footer));
-  const selectionActions = footerButtons.filter(n => BATCH_SELECTION_ACTIONS.has(n.id));
+  const selectionInFooter = footerButtons.filter(n => BATCH_SELECTION_ACTIONS.has(n.id));
   const taskActions = footerButtons.filter(n => BATCH_TASK_ACTION.test(n.id));
   const standardActions = footerButtons.filter(n => STANDARD_FOOTER_ACTION.test(n.id));
-  const batch = selectionActions.length > 0 || taskActions.length > 0;
-  const buttons = batch ? selectionActions.concat(taskActions) : standardActions;
+  const batch = taskActions.length > 0 || selectionInFooter.length > 0;
+  const buttons = batch ? taskActions.concat(selectionInFooter) : standardActions;
   const failures = [];
   const gap = footer.vp?.y1 - list.vp?.y2;
   const listVisibleWidth = Math.min(list.vp?.x2, panel?.vp?.x2, viewport?.x2) -
     Math.max(list.vp?.x1, panel?.vp?.x1, viewport?.x1);
   const listVisibleHeight = Math.min(list.vp?.y2, panel?.vp?.y2, viewport?.y2) -
     Math.max(list.vp?.y1, panel?.vp?.y1, viewport?.y1);
-  // The catalog keeps at least one 44vp list target and grants its independent
-  // footer scroll at most 40% of the catalog's height.
+  // The catalog keeps at least one 44vp list target and grants its footer
+  // at most 40% of the catalog's height.
   const footerLimit = Math.floor((panel?.layoutVp?.height ?? 0) * .40);
   if (!encloses(viewport, footer.vp) || !encloses(panel?.vp, footer.vp) ||
     !(Math.min(listVisibleWidth, listVisibleHeight) >= 44 - GEOMETRY_TOLERANCE_VP &&
@@ -509,13 +509,18 @@ function auditSourceFooter(nodes, viewport, fontScale, largeType, checks, violat
     failures.push('footer exceeds its viewport allocation or consumes the list touch lane');
   }
   if (batch) {
-    const selectionBottom = Math.max(...selectionActions.map(n => n.layoutVp?.y2 ?? Infinity));
-    const cancel = selectionActions.find(n => n.id === 'reader-source-batch-cancel');
-    const hasSelectionControl = selectionActions.some(n => n !== cancel && validBounds(n.layoutVp));
+    const cancel = nodes.find(n => n.id === 'reader-source-batch-cancel' && !n.ancestors.includes(footer) && validBounds(n.layoutVp));
+    const selectAll = nodes.find(n => n.id === 'reader-source-batch-all' && !n.ancestors.includes(footer) && validBounds(n.layoutVp));
     const hasTaskControl = taskActions.some(n => n.id !== 'reader-source-batch-delete' && validBounds(n.layoutVp));
-    if (!validBounds(cancel?.layoutVp) || !hasSelectionControl || !hasTaskControl || standardActions.length > 0 ||
-      taskActions.some(n => !validBounds(n.layoutVp) || n.layoutVp.y1 < selectionBottom - GEOMETRY_TOLERANCE_VP)) {
-      failures.push('selection controls and non-delete batch actions must occupy separate rows');
+    const sortedTasks = taskActions.slice().sort((a, b) => (a.layoutVp?.x1 ?? 0) - (b.layoutVp?.x1 ?? 0));
+    const rowTops = taskActions.map(n => n.layoutVp?.y1 ?? Infinity);
+    const sameRow = taskActions.length > 0 &&
+      Math.max(...rowTops) - Math.min(...rowTops) <= GEOMETRY_TOLERANCE_VP &&
+      sortedTasks.every((n, i) => validBounds(n.layoutVp) &&
+        (i === 0 || n.layoutVp.x1 >= sortedTasks[i - 1].layoutVp.x2 - GEOMETRY_TOLERANCE_VP));
+    if (!cancel || !selectAll || selectionInFooter.length > 0 || standardActions.length > 0 ||
+      !hasTaskControl || !sameRow) {
+      failures.push('batch selection must stay in header and batch task actions must occupy one single non-overlapping row');
     }
   }
   const visibleButtons = buttons.filter(n => validBounds(n.vp));
@@ -524,13 +529,13 @@ function auditSourceFooter(nodes, viewport, fontScale, largeType, checks, violat
   }
   const rule = batch ? 'source.batchFooterGeometry' : 'source.footerGeometry';
   pushBudget(checks, violations, rule, batch ? '书源管理批量底栏布局预算' : '书源管理底栏布局预算',
-    '底栏留在窗口内并保留 44×44vp 列表区域，批量操作独立分行', failures,
+    '底栏留在窗口内并保留 44×44vp 列表区域，批量选择位于顶栏且操作单行排列', failures,
     `${visibleButtons.length} visible actions; footer=${round1(footer.vp?.height)}vp <= ${footerLimit}vp`);
 
   if (largeType && visibleButtons.length > 0) {
-    // Short catalog action labels use intrinsic width and horizontal scroll.
-    // Measure the original one-line frame even when the visible width is clipped.
-    const height = Math.ceil((batch ? 44 : 40) + 18 * (fontScale - 1));
+    const height = batch
+      ? Math.ceil(54 + 14 * Math.max(0, Math.min(1.4, fontScale) - 1))
+      : Math.ceil(40 + 18 * (fontScale - 1));
     const invalidButtons = visibleButtons.filter(n => !validBounds(n.layoutVp) ||
       Math.abs(n.layoutVp.height - height) > GEOMETRY_TOLERANCE_VP || n.layoutVp.width < 44 - GEOMETRY_TOLERANCE_VP);
     pushBudget(checks, violations, 'source.footerFontBudget', '书源底栏大字号操作尺寸',

@@ -100,9 +100,8 @@ export function projectSourceCatalog(sources: BookSource[], catalog: SourceGroup
   return result;
 }
 
-export function sourceVisibleSelection(rows: SourceCatalogRowData[], invert: boolean): string[] {
-  return rows.filter((row: SourceCatalogRowData): boolean => !invert || !row.selected)
-    .map((row: SourceCatalogRowData): string => row.source.sourceId);
+export function sourceVisibleSelection(rows: SourceCatalogRowData[]): string[] {
+  return rows.map((row: SourceCatalogRowData): string => row.source.sourceId);
 }
 
 export interface SourceCatalogLayout {
@@ -127,8 +126,8 @@ export function sourceCatalogLayout(viewport: number): SourceCatalogLayout {
   return { height, gap, filterLimit, footerLimit };
 }
 
-export type SourceFooterAction = 'batch' | 'import' | 'create' | 'more' | 'all' | 'invert' | 'cancel' |
-  'enable' | 'disable' | 'group' | 'check' | 'export' | 'delete' | 'add' | 'remove';
+export type SourceFooterAction = 'batch' | 'import' | 'create' | 'more' | 'all' | 'cancel' |
+  'enable' | 'disable' | 'group' | 'check' | 'delete' | 'add' | 'remove';
 
 export interface SourceFooterState {
   batch: boolean;
@@ -154,14 +153,13 @@ export function sourceFooterEnabled(state: SourceFooterState, action: SourceFoot
     return (action === 'import' || action === 'create') && !state.blocked && state.catalogReady;
   }
   if (action === 'cancel') return true;
-  if (action === 'all') return state.visible > state.selected;
-  if (action === 'invert') return state.visible > 0;
+  if (action === 'all') return state.visible > 0;
   if (state.selected <= 0 || state.selected > state.visible) return false;
   if (state.adding) return action === 'add' && state.detail && !state.ungrouped && state.catalogReady && !state.blocked;
   if (action === 'group') return state.catalogReady && !state.blocked;
   if (state.detail) return action === 'remove' && !state.ungrouped && state.catalogReady && !state.blocked;
   // Diagnostics keep the gateway's write barrier and never settle a pending configuration change.
-  if (action === 'export' || action === 'check') return true;
+  if (action === 'check') return true;
   if (state.blocked) return false;
   if (action === 'enable') return state.canEnable;
   if (action === 'disable') return state.canDisable;

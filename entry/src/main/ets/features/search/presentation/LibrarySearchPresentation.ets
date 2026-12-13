@@ -150,9 +150,7 @@ export class LibrarySearchPresentation {
     if (this.model.keyboardBack?.() === true) { observe?.('keyboard'); return false; }
     if (this.model.temporaryBack?.() === true) { observe?.('temporary'); return false; }
     observe?.('route');
-    if (this.mode === 'idle') return true;
-    this.mode = 'idle';
-    return false;
+    return true;
   }
 
   edit(): void {

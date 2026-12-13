@@ -1,17 +1,15 @@
-import { TOK_SPACE_XS, TOK_BORDER_W, TOK_SPACE_MD, TOK_SPACE_CARD_PADDING, TOK_SPACE_SM, TOK_SPACE_LG, TOK_SPACE_CONTROL_INLINE } from '../foundation/ReaderTokens';
+import { TOK_BORDER_W, TOK_SPACE_MD, TOK_SPACE_SM } from '../foundation/ReaderTokens';
 import type { ReaderAppColorRole } from '../foundation/ReaderAppColors';
 import { readerIslandControlPaint } from '../foundation/ReaderIslandControlPaint';
-import { SEARCH_CONTROL_MIN_TARGET, SEARCH_HISTORY_HORIZONTAL_PADDING, SEARCH_HISTORY_VISUAL_HEIGHT } from '../foundation/ReaderSearchControlGeometry';
-import { MESSAGE_ACTION } from '../foundation/ReaderMessageStyle';
 import { SOURCE_FOOTER_ACTION_HEIGHT } from '../foundation/ReaderLayoutTokens';
 import {
-  TYPE_APP_FILTER_OPTION, TYPE_SEARCH_FIELD_ACTION_WIDE, TYPE_SEARCH_HISTORY_KEYWORD, TYPE_SEARCH_PROGRESS_META, TYPE_SEARCH_RETRY_ACTION, TYPE_SEARCH_SCOPE_LABEL, TYPE_SEARCH_SCOPE_SELECTED, TYPE_DISCOVER_CATEGORY, TYPE_SYNC_BACKUP_ACTION,
+  TYPE_DISCOVER_CATEGORY, TYPE_SYNC_BACKUP_ACTION,
   ReaderTextStyle, ReaderInheritedTextStyle, TYPE_READER_SEARCH_RETAINED_SEARCH_FIELD_INPUT, TYPE_READER_SEARCH_RETAINED_SEARCH_FIELD_PLACEHOLDER, TYPE_FORM_HINT, TYPE_SOURCE_TOOLS_ACTION,
   TYPE_SOURCE_TOOLS_COMPACT_ACTION,
   TYPE_RULES_MANAGEMENT_ACTION, TYPE_RULES_COMPACT_ACTION,
   TYPE_APP_COMPACT_PRIMARY_ACTION,
   TYPE_FORM_BODY_INPUT, TYPE_FORM_LABEL_ACTION, TYPE_FORM_COMPACT_ACTION, TYPE_FORM_URL_INPUT,
-  TYPE_APP_PRIMARY_ACTION, TYPE_APP_SECONDARY_ACTION, TYPE_APP_SMALL_LABEL, TYPE_RSS_STATE_ACTION, TYPE_RSS_LINK_ACTION,
+  TYPE_APP_SMALL_LABEL, TYPE_RSS_STATE_ACTION, TYPE_RSS_LINK_ACTION,
   TYPE_SHELF_MANAGEMENT_BUTTON, TYPE_SHELF_MANAGEMENT_SMALL_ACTION, TYPE_SHELF_MANAGEMENT_ROW_ACTION, TYPE_RSS_BOTTOM_ACTION, TYPE_SOURCE_TOOLS_CODE_INPUT,
 } from '../foundation/ReaderTypography';
 
@@ -67,7 +65,7 @@ export function resolveReaderIconButtonSpec(id: ReaderIconButtonSpecId): ReaderI
   throw new Error('Unknown ReaderIconButton specification');
 }
 
-export type ReaderButtonSpecId = 'source-tools-action' | 'source-tools-compact' | 'source-action' | 'source-compact' | 'rules-action' | 'rules-compact' | 'sync-action' | 'form-action' | 'form-busy-action' | 'form-document-action' | 'search-primary' | 'search-secondary' | 'discover-page' | 'rss-mode-tab' | 'rss-state' | 'rss-source-link' | 'shelf-action' | 'shelf-small' | 'shelf-row-edit' | 'shelf-row-select' | 'rss-detail-bottom' | 'rss-filter' | 'sync-config-test' | 'sync-config-save' | 'source-management-retry' | 'source-management-category' | 'source-management-status-compact' | 'source-management-status-wide' | 'source-management-detect' | 'source-management-login' | 'source-management-manage' | 'search-field-wide' | 'search-history-keyword' | 'search-filter-option' | 'search-retry-progress' | 'search-error-retry' | 'search-error-source' | 'discover-category' | 'sync-empty-backup';
+export type ReaderButtonSpecId = 'source-tools-action' | 'source-tools-compact' | 'source-action' | 'source-compact' | 'rules-action' | 'rules-compact' | 'sync-action' | 'form-action' | 'form-busy-action' | 'form-document-action' | 'discover-page' | 'rss-mode-tab' | 'rss-state' | 'rss-source-link' | 'shelf-action' | 'shelf-small' | 'shelf-row-edit' | 'shelf-row-select' | 'rss-detail-bottom' | 'rss-filter' | 'sync-config-test' | 'sync-config-save' | 'source-management-retry' | 'source-management-category' | 'source-management-status-compact' | 'source-management-status-wide' | 'source-management-detect' | 'source-management-login' | 'source-management-manage' | 'discover-category' | 'sync-empty-backup';
 export type ReaderButtonLayout = 'intrinsic' | 'equal' | 'full';
 export type ReaderButtonVariant = 'primary' | 'tonal' | 'reader-tonal' | 'subtle' | 'danger' |
   'reader-island' | 'reader-island-selected';
@@ -152,7 +150,6 @@ export interface ReaderButtonSpec {
   selectedWeight: number | undefined;
   textEllipsis: boolean;
   verticalOnlyPadding: boolean;
-  maxWidthKind: 'none' | 'history' | 'scope';
   responseHeight: number;
   leadingSlot: boolean;
   responsiveStatusWidth: boolean;
@@ -161,7 +158,7 @@ const SOURCE_ACTION: ReaderButtonSpec = {
   text: TYPE_SOURCE_TOOLS_ACTION, height: 44, minWidth: 44, radius: 8, horizontalPadding: 14, stacked: false,
   primarySurface: 'TOK_PRIMARY_DARK', secondarySurface: 'TOK_SURFACE_PANEL_SOFT',
   primaryBorder: 'TOK_PRIMARY_DARK', secondaryBorder: 'TOK_BORDER', disabledOpacity: 1, primaryDisabledOpacity: undefined, hasBorder: true, primaryHasBorder: true, hasSurface: true, outerRadius: true,
-  primaryText: 'TOK_ON_PRIMARY', secondaryText: 'TOK_PRIMARY_TEXT', verticalPadding: 0, allPadding: undefined, maxLines: 0, fixedWidth: 0, responseOffset: undefined, busyOpacity: 1, centerText: true, outerMargin: undefined, selectedWeight: undefined, textEllipsis: false, verticalOnlyPadding: false, maxWidthKind: 'none', responseHeight: 44, leadingSlot: false, responsiveStatusWidth: false,
+  primaryText: 'TOK_ON_PRIMARY', secondaryText: 'TOK_PRIMARY_TEXT', verticalPadding: 0, allPadding: undefined, maxLines: 0, fixedWidth: 0, responseOffset: undefined, busyOpacity: 1, centerText: true, outerMargin: undefined, selectedWeight: undefined, textEllipsis: false, verticalOnlyPadding: false, responseHeight: 44, leadingSlot: false, responsiveStatusWidth: false,
 };
 // Named variants retain current physical tuples; callers receive no style bag.
 function copyReaderButtonSpec(): ReaderButtonSpec {
@@ -174,7 +171,7 @@ function copyReaderButtonSpec(): ReaderButtonSpec {
     disabledOpacity: SOURCE_ACTION.disabledOpacity, primaryDisabledOpacity: SOURCE_ACTION.primaryDisabledOpacity, hasBorder: SOURCE_ACTION.hasBorder, primaryHasBorder: SOURCE_ACTION.primaryHasBorder,
     hasSurface: SOURCE_ACTION.hasSurface, outerRadius: SOURCE_ACTION.outerRadius,
     primaryText: SOURCE_ACTION.primaryText, secondaryText: SOURCE_ACTION.secondaryText, verticalPadding: SOURCE_ACTION.verticalPadding, allPadding: SOURCE_ACTION.allPadding,
-    maxLines: SOURCE_ACTION.maxLines, fixedWidth: SOURCE_ACTION.fixedWidth, responseOffset: SOURCE_ACTION.responseOffset, busyOpacity: SOURCE_ACTION.busyOpacity, centerText: SOURCE_ACTION.centerText, outerMargin: SOURCE_ACTION.outerMargin, selectedWeight: SOURCE_ACTION.selectedWeight, textEllipsis: SOURCE_ACTION.textEllipsis, verticalOnlyPadding: SOURCE_ACTION.verticalOnlyPadding, maxWidthKind: SOURCE_ACTION.maxWidthKind, responseHeight: SOURCE_ACTION.responseHeight, leadingSlot: SOURCE_ACTION.leadingSlot, responsiveStatusWidth: SOURCE_ACTION.responsiveStatusWidth };
+    maxLines: SOURCE_ACTION.maxLines, fixedWidth: SOURCE_ACTION.fixedWidth, responseOffset: SOURCE_ACTION.responseOffset, busyOpacity: SOURCE_ACTION.busyOpacity, centerText: SOURCE_ACTION.centerText, outerMargin: SOURCE_ACTION.outerMargin, selectedWeight: SOURCE_ACTION.selectedWeight, textEllipsis: SOURCE_ACTION.textEllipsis, verticalOnlyPadding: SOURCE_ACTION.verticalOnlyPadding, responseHeight: SOURCE_ACTION.responseHeight, leadingSlot: SOURCE_ACTION.leadingSlot, responsiveStatusWidth: SOURCE_ACTION.responsiveStatusWidth };
 }
 const SOURCE_COMPACT: ReaderButtonSpec = copyReaderButtonSpec();
 SOURCE_COMPACT.text = TYPE_SOURCE_TOOLS_COMPACT_ACTION;
@@ -219,18 +216,6 @@ const FORM_DOCUMENT_ACTION: ReaderButtonSpec = copyReaderButtonSpec();
 FORM_DOCUMENT_ACTION.text = TYPE_FORM_COMPACT_ACTION; FORM_DOCUMENT_ACTION.height = undefined; FORM_DOCUMENT_ACTION.minHeight = 44; FORM_DOCUMENT_ACTION.minWidth = 44; FORM_DOCUMENT_ACTION.verticalPadding = 12;
 FORM_DOCUMENT_ACTION.hasBorder = false; FORM_DOCUMENT_ACTION.disabledOpacity = 1;
 FORM_DOCUMENT_ACTION.secondarySurface = 'TOK_PRIMARY_SOFT';
-const SEARCH_PRIMARY: ReaderButtonSpec = copyReaderButtonSpec();
-SEARCH_PRIMARY.centerText = false; SEARCH_PRIMARY.text = TYPE_APP_PRIMARY_ACTION; SEARCH_PRIMARY.height = undefined;
-SEARCH_PRIMARY.radius = 999; SEARCH_PRIMARY.horizontalPadding = 18; SEARCH_PRIMARY.verticalPadding = 11.5;
-SEARCH_PRIMARY.hasBorder = false; SEARCH_PRIMARY.disabledOpacity = 1; SEARCH_PRIMARY.responseOffset = -4;
-SEARCH_PRIMARY.minWidth = 44; SEARCH_PRIMARY.minHeight = 44;
-SEARCH_PRIMARY.primarySurface = 'app.action.fill';
-const SEARCH_SECONDARY: ReaderButtonSpec = copyReaderButtonSpec();
-SEARCH_SECONDARY.centerText = false; SEARCH_SECONDARY.text = TYPE_APP_SECONDARY_ACTION; SEARCH_SECONDARY.height = undefined;
-SEARCH_SECONDARY.radius = 999; SEARCH_SECONDARY.horizontalPadding = 18.5; SEARCH_SECONDARY.verticalPadding = 11.5;
-SEARCH_SECONDARY.disabledOpacity = 1; SEARCH_SECONDARY.responseOffset = -4;
-SEARCH_SECONDARY.minHeight = 44; SEARCH_SECONDARY.minWidth = 44;
-SEARCH_SECONDARY.secondarySurface = 'TOK_CARD_BG'; SEARCH_SECONDARY.secondaryText = 'TOK_MUTED';
 const DISCOVER_PAGE: ReaderButtonSpec = copyReaderButtonSpec();
 DISCOVER_PAGE.centerText = false; DISCOVER_PAGE.text = TYPE_APP_SMALL_LABEL; DISCOVER_PAGE.height = undefined;
 DISCOVER_PAGE.minHeight = 44; DISCOVER_PAGE.minWidth = 44;
@@ -334,52 +319,12 @@ SOURCE_MANAGEMENT_MANAGE.maxLines = 1; SOURCE_MANAGEMENT_MANAGE.disabledOpacity 
 SOURCE_MANAGEMENT_MANAGE.secondarySurface = 'TOK_CARD_BG'; SOURCE_MANAGEMENT_MANAGE.secondaryBorder = 'TOK_LINE';
 SOURCE_MANAGEMENT_MANAGE.secondaryText = 'TOK_INK';
 
-// Remaining actual Search/Discover/Sync actions retain their authored tuples.
+// Remaining actual Discover/Sync actions retain their authored tuples.
 function bareReaderButton(text: ReaderTextStyle | ReaderInheritedTextStyle): ReaderButtonSpec {
   const spec = copyReaderButtonSpec(); spec.text = text; spec.height = undefined;
   spec.radius = 0; spec.horizontalPadding = 0; spec.hasBorder = false; spec.hasSurface = false;
   spec.outerRadius = false; spec.centerText = false; spec.disabledOpacity = 1; spec.secondaryText = 'TOK_MUTED'; return spec;
 }
-const SEARCH_FIELD_WIDE: ReaderButtonSpec = bareReaderButton(TYPE_SEARCH_FIELD_ACTION_WIDE);
-SEARCH_FIELD_WIDE.stacked = true; SEARCH_FIELD_WIDE.height = 44; SEARCH_FIELD_WIDE.radius = 18;
-SEARCH_FIELD_WIDE.horizontalPadding = 0; SEARCH_FIELD_WIDE.secondarySurface = 'app.action.fill';
-SEARCH_FIELD_WIDE.secondaryText = 'TOK_ON_PRIMARY'; SEARCH_FIELD_WIDE.disabledOpacity = 0.38;
-SEARCH_FIELD_WIDE.hasSurface = true; SEARCH_FIELD_WIDE.hasBorder = false; SEARCH_FIELD_WIDE.leadingSlot = false;
-const SEARCH_HISTORY_KEYWORD: ReaderButtonSpec = bareReaderButton(TYPE_SEARCH_HISTORY_KEYWORD);
-SEARCH_HISTORY_KEYWORD.height = SEARCH_HISTORY_VISUAL_HEIGHT;
-SEARCH_HISTORY_KEYWORD.minWidth = SEARCH_CONTROL_MIN_TARGET;
-SEARCH_HISTORY_KEYWORD.radius = 999; SEARCH_HISTORY_KEYWORD.horizontalPadding = SEARCH_HISTORY_HORIZONTAL_PADDING;
-SEARCH_HISTORY_KEYWORD.hasSurface = true; SEARCH_HISTORY_KEYWORD.hasBorder = false; SEARCH_HISTORY_KEYWORD.secondarySurface = 'TOK_SURFACE_FIELD';
-SEARCH_HISTORY_KEYWORD.secondaryText = 'TOK_INK'; SEARCH_HISTORY_KEYWORD.maxLines = 1;
-SEARCH_HISTORY_KEYWORD.textEllipsis = true; SEARCH_HISTORY_KEYWORD.centerText = true;
-const SEARCH_SCOPE: ReaderButtonSpec = bareReaderButton(new ReaderTextStyle(
-  TYPE_SEARCH_SCOPE_LABEL.fontFamily, TYPE_SEARCH_SCOPE_LABEL.fontWeight,
-  TYPE_SEARCH_SCOPE_LABEL.fontSizeFp, 17, TYPE_SEARCH_SCOPE_LABEL.letterSpacingFp,
-  TYPE_SEARCH_SCOPE_LABEL.scalePolicy, 'appBaseline'));
-SEARCH_SCOPE.selectedWeight = TYPE_SEARCH_SCOPE_SELECTED.fontWeight; SEARCH_SCOPE.radius = 999;
-SEARCH_SCOPE.horizontalPadding = 10; SEARCH_SCOPE.verticalPadding = 5; SEARCH_SCOPE.hasSurface = true; SEARCH_SCOPE.hasBorder = true;
-SEARCH_SCOPE.primarySurface = 'app.action.fill'; SEARCH_SCOPE.secondarySurface = 'TOK_PAPER'; SEARCH_SCOPE.primaryBorder = 'TOK_GREEN';
-SEARCH_SCOPE.secondaryBorder = 'TOK_BORDER'; SEARCH_SCOPE.secondaryText = 'TOK_INK'; SEARCH_SCOPE.maxLines = 1;
-// Search filter choices match Paper & Pine 2.0 solid capsule tokens inside the bounded sheet.
-const SEARCH_FILTER_OPTION: ReaderButtonSpec = bareReaderButton(SEARCH_SCOPE.text);
-SEARCH_FILTER_OPTION.selectedWeight = SEARCH_SCOPE.selectedWeight; SEARCH_FILTER_OPTION.radius = 999;
-SEARCH_FILTER_OPTION.horizontalPadding = 10; SEARCH_FILTER_OPTION.verticalPadding = 5;
-SEARCH_FILTER_OPTION.hasSurface = true; SEARCH_FILTER_OPTION.hasBorder = true;
-SEARCH_FILTER_OPTION.primarySurface = 'TOK_PRIMARY_DARK'; SEARCH_FILTER_OPTION.secondarySurface = 'TOK_PAPER';
-SEARCH_FILTER_OPTION.primaryBorder = 'TOK_PRIMARY_DARK'; SEARCH_FILTER_OPTION.secondaryBorder = 'TOK_LINE';
-SEARCH_FILTER_OPTION.primaryText = 'TOK_ON_PRIMARY'; SEARCH_FILTER_OPTION.secondaryText = 'TOK_INK'; SEARCH_FILTER_OPTION.maxLines = 1;
-const SEARCH_RETRY_PROGRESS: ReaderButtonSpec = bareReaderButton(MESSAGE_ACTION);
-SEARCH_RETRY_PROGRESS.minWidth = 44; SEARCH_RETRY_PROGRESS.minHeight = 44;
-SEARCH_RETRY_PROGRESS.secondaryText = 'TOK_GREEN'; SEARCH_RETRY_PROGRESS.maxLines = 1;
-SEARCH_RETRY_PROGRESS.disabledOpacity = 0.4;
-const SEARCH_ERROR_RETRY: ReaderButtonSpec = bareReaderButton(TYPE_SEARCH_RETRY_ACTION);
-SEARCH_ERROR_RETRY.stacked = true; SEARCH_ERROR_RETRY.height = 40; SEARCH_ERROR_RETRY.radius = 999; SEARCH_ERROR_RETRY.horizontalPadding = 28;
-SEARCH_ERROR_RETRY.hasSurface = true; SEARCH_ERROR_RETRY.secondarySurface = 'app.action.fill'; SEARCH_ERROR_RETRY.secondaryText = 'TOK_ON_PRIMARY';
-SEARCH_ERROR_RETRY.outerMargin = { top: TOK_SPACE_LG }; SEARCH_ERROR_RETRY.responseOffset = -4; SEARCH_ERROR_RETRY.responseHeight = 48;
-const SEARCH_ERROR_SOURCE: ReaderButtonSpec = bareReaderButton(TYPE_APP_SECONDARY_ACTION);
-SEARCH_ERROR_SOURCE.radius = 999; SEARCH_ERROR_SOURCE.horizontalPadding = 18.5; SEARCH_ERROR_SOURCE.verticalPadding = 11.5;
-SEARCH_ERROR_SOURCE.hasSurface = true; SEARCH_ERROR_SOURCE.hasBorder = true; SEARCH_ERROR_SOURCE.secondarySurface = 'TOK_CARD_BG';
-SEARCH_ERROR_SOURCE.secondaryBorder = 'TOK_BORDER'; SEARCH_ERROR_SOURCE.outerMargin = { top: TOK_SPACE_CONTROL_INLINE }; SEARCH_ERROR_SOURCE.responseOffset = -4;
 const DISCOVER_CATEGORY: ReaderButtonSpec = bareReaderButton(TYPE_DISCOVER_CATEGORY);
 DISCOVER_CATEGORY.stacked = true; DISCOVER_CATEGORY.height = undefined; DISCOVER_CATEGORY.minHeight = 44; DISCOVER_CATEGORY.verticalPadding = 8; DISCOVER_CATEGORY.radius = 999; DISCOVER_CATEGORY.horizontalPadding = TOK_SPACE_SM;
 DISCOVER_CATEGORY.hasSurface = true; DISCOVER_CATEGORY.maxLines = 0; DISCOVER_CATEGORY.primarySurface = 'app.action.fill';
@@ -391,12 +336,12 @@ SYNC_EMPTY_BACKUP.hasSurface = true; SYNC_EMPTY_BACKUP.secondarySurface = 'app.a
 SYNC_EMPTY_BACKUP.outerMargin = { bottom: TOK_SPACE_MD, left: TOK_SPACE_MD, right: TOK_SPACE_MD };
 
 const BUTTONS: Record<ReaderButtonSpecId, ReaderButtonSpec> = {
-  'search-field-wide': SEARCH_FIELD_WIDE, 'search-history-keyword': SEARCH_HISTORY_KEYWORD, 'search-filter-option': SEARCH_FILTER_OPTION, 'search-retry-progress': SEARCH_RETRY_PROGRESS, 'search-error-retry': SEARCH_ERROR_RETRY, 'search-error-source': SEARCH_ERROR_SOURCE, 'discover-category': DISCOVER_CATEGORY, 'sync-empty-backup': SYNC_EMPTY_BACKUP,
+  'discover-category': DISCOVER_CATEGORY, 'sync-empty-backup': SYNC_EMPTY_BACKUP,
   'source-tools-action': SOURCE_TOOLS_ACTION, 'source-tools-compact': SOURCE_TOOLS_COMPACT,
   'source-action': SOURCE_ACTION, 'source-compact': SOURCE_COMPACT,
   'rules-action': RULES_ACTION, 'rules-compact': RULES_COMPACT, 'sync-action': SYNC_ACTION,
   'form-action': FORM_ACTION, 'form-busy-action': FORM_BUSY_ACTION, 'form-document-action': FORM_DOCUMENT_ACTION,
-  'search-primary': SEARCH_PRIMARY, 'search-secondary': SEARCH_SECONDARY, 'discover-page': DISCOVER_PAGE,
+  'discover-page': DISCOVER_PAGE,
   'rss-mode-tab': RSS_MODE, 'rss-state': RSS_STATE, 'rss-source-link': RSS_SOURCE_LINK,
   'shelf-action': SHELF_ACTION, 'shelf-small': SHELF_SMALL, 'shelf-row-edit': SHELF_ROW_EDIT, 'shelf-row-select': SHELF_ROW_SELECT, 'rss-detail-bottom': RSS_DETAIL_BOTTOM,
   'rss-filter': RSS_FILTER, 'sync-config-test': SYNC_CONFIG_TEST, 'sync-config-save': SYNC_CONFIG_SAVE,

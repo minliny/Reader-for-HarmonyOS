@@ -43,6 +43,7 @@ import { ReaderIconButton } from '../../../ui/controls/ReaderIconButton';
 import { ReaderFloatingGlassButton } from '../../../ui/controls/ReaderFloatingGlassButton';
 import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
+import type { ReaderRootTitleBarActionHost } from '../../../app/navigation/ReaderRootTitleBarActionPolicy';
 import { AppTopBar } from '../../../ui/chrome/AppTopBar';
 import { isReaderNativeChromeStyle, isReaderRealtimeBlurEnabled,
   type ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
@@ -194,7 +195,7 @@ export struct DiscoverPage {
   @Prop @Watch('onGeometryInputsChanged') expandedLayout: boolean;
   @Prop headerTopSafeInset: number = 0;
   @Prop sharedBottomNavigationHeight: number = -1;
-  @Prop rootTitleBarActionsActive: boolean = false;
+  @Prop floatingActionsHost: ReaderRootTitleBarActionHost = 'none';
   onBack: () => void = (): void => {};
   onSettingsRequested: () => void = (): void => {};
   onRetryRead: (generation: number) => void = (_generation: number): void => {};
@@ -337,7 +338,7 @@ export struct DiscoverPage {
 
   @Builder
   private nativeRefreshOverlay() {
-    if (this.nativeChrome() && !this.rootTitleBarActionsActive) {
+    if (this.nativeChrome() && this.floatingActionsHost === 'floatingFallback') {
       Stack({ alignContent: Alignment.TopEnd }) {
         ReaderFloatingGlassButton({
           symbol: readerUiSymbol('refresh'),

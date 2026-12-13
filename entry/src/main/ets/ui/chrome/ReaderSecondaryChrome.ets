@@ -23,6 +23,8 @@ export interface ReaderSecondaryAction {
   symbol?: Resource;
   presentation?: ReaderSymbolPresentation;
   enabled?: boolean;
+  emphasized?: boolean;
+  borderless?: boolean;
 }
 
 export interface ReaderSecondaryHeader {
@@ -95,7 +97,8 @@ function measureActionLabel(context: UIContext, label: string, fontSize: number,
 
 function measureAction(context: UIContext, action: ReaderSecondaryAction): ReaderSecondaryActionSize {
   if (action.symbol !== undefined) return { width: CIRCULAR_SLOT_VP, height: CIRCULAR_SLOT_VP };
-  const label = measureActionLabel(context, action.label, LABEL_SIZE_FP, LABEL_LINE_HEIGHT_FP);
+  const label = measureActionLabel(context, action.label, LABEL_SIZE_FP, LABEL_LINE_HEIGHT_FP,
+    action.emphasized ? FontWeight.Medium : undefined);
   const sideInset = NATIVE_LABEL_SIDE_PADDING_VP + READER_FLOATING_ACTION_DISC_MARGIN_VP;
   return { width: Math.max(CIRCULAR_SLOT_VP, Math.ceil(label.width + 2 * sideInset)), height: Math.ceil(label.height + 8) };
 }
@@ -150,7 +153,7 @@ struct ReaderSecondaryTitleAction {
   @Styles
   private labelPress() {
     .scale(readerPressScale(this.pressPointer >= 0, this.reduceMotion))
-    .opacity(readerPressOpacity(this.pressPointer >= 0, this.reduceMotion))
+    .opacity(readerPressOpacity(this.pressPointer >= 0, this.reduceMotion, this.action.enabled === false ? 0.45 : 1))
     .animation(readerPressAnimation(this.reduceMotion))
     .onTouch((event: TouchEvent): void => {
       this.pressPointer = readerPressPointer(event, this.pressPointer, this.active && this.action.enabled !== false);
@@ -165,8 +168,13 @@ struct ReaderSecondaryTitleAction {
 
   @Builder
   private actionLabel() {
-    Text(this.action.label).fontSize(LABEL_SIZE_FP).lineHeight(LABEL_LINE_HEIGHT_FP + 'fp')
-      .fontColor(readerAppColor('TOK_INK', this.scheme));
+    Text(this.action.label)
+      .fontSize(LABEL_SIZE_FP)
+      .lineHeight(LABEL_LINE_HEIGHT_FP + 'fp')
+      .fontWeight(this.action.emphasized ? FontWeight.Medium : FontWeight.Normal)
+      .maxLines(1)
+      .textOverflow({ overflow: TextOverflow.Ellipsis })
+      .fontColor(readerAppColor(this.action.emphasized ? 'TOK_PRIMARY_DARK' : 'TOK_INK', this.scheme));
   }
 
   @Builder
@@ -190,6 +198,19 @@ struct ReaderSecondaryTitleAction {
   }
 
   @Builder
+  private borderlessLabelAction() {
+    Button({ type: ButtonType.Capsule, stateEffect: false }) { this.actionLabel(); }
+      .labelPress()
+      .id(this.action.id).width(this.actionWidth()).height(CIRCULAR_SLOT_VP)
+      .padding({ left: 6, right: 6 })
+      .backgroundColor(Color.Transparent)
+      .hitTestBehavior(this.nativeTitle ? HitTestMode.Block : HitTestMode.Default)
+      .enabled(this.active && this.action.enabled !== false)
+      .accessibilityText(this.action.label)
+      .onClick((): void => this.onAction());
+  }
+
+  @Builder
   private classicLabelAction() {
     Button({ type: ButtonType.Capsule, stateEffect: false }) { this.actionLabel(); }
       .labelPress()
@@ -208,6 +229,8 @@ struct ReaderSecondaryTitleAction {
         scheme: this.scheme, systemScheme: this.systemScheme, navigationPreferences: this.navigationPreferences,
         inNativeTitleBar: true, overDarkBackdrop: this.overDarkBackdrop, onAction: this.onAction,
       });
+    } else if (this.action.borderless) {
+      this.borderlessLabelAction();
     } else if (this.nativeTitle) {
       this.nativeLabelAction();
     } else {

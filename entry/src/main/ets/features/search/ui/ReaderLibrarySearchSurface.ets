@@ -1,5 +1,5 @@
 import { LengthMetrics } from '@kit.ArkUI';
-import { readerSearchControlHeight, readerSearchHistoryRowHeight }
+import { readerSearchHistoryChipMinHeight, SEARCH_HISTORY_GAP }
   from '../../../ui/foundation/ReaderSearchControlGeometry';
 import inputMethod from '@ohos.inputMethod';
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
@@ -21,7 +21,7 @@ import { consumeReaderControlKeyboardBack, hideReaderControlKeyboard, type Reade
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { AppTopBar, ReaderClassicFloatingPillModifier } from '../../../ui/chrome/AppTopBar';
-import { APP_FLOATING_HEADER_TOP_GAP } from '../../../ui/foundation/ReaderHeaderMetrics';
+import { APP_FLOATING_HEADER_TOP_GAP, readerLibrarySearchBarHeight, SEARCH_BAR_GAP } from '../../../ui/foundation/ReaderHeaderMetrics';
 import {
   TYPE_APP_ROW_DETAIL,
   TYPE_APP_SECTION_LABEL,
@@ -42,6 +42,7 @@ import type { LayoutInvariantTag } from '../../../ui/layout/LayoutInvariantEvalu
 import { SearchHistoryWindow, SearchInputOpening } from '../presentation/SearchResults';
 import type { SearchReadState } from '../application/SearchHost';
 import { LibrarySearchPresentation, type LibrarySearchMode } from '../presentation/LibrarySearchPresentation';
+import type { ReaderRootTitleBarActionHost } from '../../../app/navigation/ReaderRootTitleBarActionPolicy';
 
 interface HeaderEvidence {
   editorId: string;
@@ -69,11 +70,11 @@ struct LibrarySearchHistoryBody {
   @StorageProp('readerAppScheme') private scheme: string = 'day';
   @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
   @ObjectLink @Watch('refreshHistory') presentation: LibrarySearchPresentation;
-  @Prop mode: LibrarySearchMode = 'idle';
+  @Prop @Watch('resetHistoryManagement') mode: LibrarySearchMode = 'idle';
   @Prop identity: number = 0;
   @Prop navigationGeneration: number = 0;
   @Prop mounting: number = 0;
-  @Prop scopeKey: string = '';
+  @Prop @Watch('resetHistoryManagement') scopeKey: string = '';
   opening?: SearchInputOpening;
   @Prop expandedLayout: boolean = false;
   @Prop @Watch('clearPress') interactive: boolean = true;
@@ -81,6 +82,7 @@ struct LibrarySearchHistoryBody {
   @Prop reduceMotion: boolean = false;
   @State private clearTarget: ReaderPressTarget | undefined = undefined;
   @State private pressed: string = '';
+  @State private managingHistory: boolean = false;
   private readonly rowPress = new ReaderDelayedRowPress((key: string): void => {
     readerAnimatePress(this.getUIContext(), this.reduceMotion, (): void => { this.pressed = key; });
   });
@@ -98,6 +100,11 @@ struct LibrarySearchHistoryBody {
   }
   aboutToDisappear(): void {
     this.mounted = false;
+    this.managingHistory = false;
+    this.clearPress();
+  }
+  private resetHistoryManagement(): void {
+    this.managingHistory = false;
     this.clearPress();
   }
   private clearPress(): void {
@@ -119,7 +126,18 @@ struct LibrarySearchHistoryBody {
     this.historyState = this.presentation.host.historyState;
     this.sourceState = this.presentation.host.sourceState;
     this.historyWindow = new SearchHistoryWindow(this.presentation.host.history, this.historyWindow.words.length);
+    if (this.historyWindow.words.length === 0) this.managingHistory = false;
     if (this.mode === 'input') this.observeHistory('viewport');
+  }
+  private chipPressKey(word: string): string {
+    return `${this.managingHistory ? 'delete' : 'keyword'}:${word}`;
+  }
+  private chipBackgroundColor(): string {
+    return readerAppColor(this.classicDropdown ? 'TOK_SURFACE_FIELD' : 'TOK_CARD_BG', this.scheme);
+  }
+  private deleteHistoryWord(word: string): void {
+    if (!this.eligible()) return;
+    void this.presentation.host.deleteHistory(word);
   }
   private observeHistory(stage: 'opening-end' | 'viewport'): void {
     const probe = this.presentation.model.verification;
@@ -130,6 +148,9 @@ struct LibrarySearchHistoryBody {
       stage, historyStatus: state === 'ready' && this.historyWindow.words.length === 0 ? 'empty' : state,
       feedbackEligible: state !== 'ready' || this.historyWindow.words.length === 0 };
     probe.emit('search-entry-history-state', 'business', facts);
+  }
+  private chipMinHeight(): number {
+    return readerSearchHistoryChipMinHeight(this.systemFontScale);
   }
   private horizontal(left: boolean): number {
     if (this.classicDropdown) return 14;
@@ -163,79 +184,148 @@ struct LibrarySearchHistoryBody {
             .fontSize(13).lineHeight('18fp')
             .fontColor(readerAppColor('TOK_INK', this.scheme));
           Blank();
-          Button({ type: ButtonType.Normal, stateEffect: false }) {
+          if (this.managingHistory) {
             Row({ space: 4 }) {
-              ReaderSymbolIcon({
-                symbol: readerUiSymbol('trash'),
-                iconSize: 13,
-                iconColor: readerAppColor('TOK_MUTED', this.scheme),
-                iconOpacity: 0.65,
-              });
-              Text('清空')
+              Button({ type: ButtonType.Normal, stateEffect: false }) {
+                Row({ space: 4 }) {
+                  ReaderSymbolIcon({
+                    symbol: readerUiSymbol('trash'),
+                    iconSize: 13,
+                    iconColor: readerAppColor('TOK_MUTED', this.scheme),
+                    iconOpacity: 0.72,
+                  });
+                  Text('全部清空')
+                    .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily)
+                    .fontWeight(FontWeight.Medium)
+                    .fontSize(12).lineHeight('16fp')
+                    .fontColor(readerAppColor('TOK_MUTED', this.scheme));
+                }.alignItems(VerticalAlign.Center);
+              }.constraintSize({ minWidth: 44, minHeight: 32 }).padding({ left: 8, right: 8 })
+                .responseRegion(readerUnionTouchRegion('100%', 32))
+                .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 16, 16, this.interactive,
+                  this.clearTarget?.key === 'clear', false))
+                .scale(readerPressScale(this.clearTarget?.key === 'clear', this.reduceMotion))
+                .opacity(readerPressOpacity(this.clearTarget?.key === 'clear', this.reduceMotion))
+                .animation(readerPressAnimation(this.reduceMotion))
+                .id('reader-search-history-clear')
+                .accessibilityText('清空搜索历史')
+                .enabled(this.interactive)
+                .onTouch((event: TouchEvent): void => {
+                  this.clearTarget = readerPressTarget(event, this.clearTarget, 'clear', this.eligible());
+                })
+                .onClick((): void => {
+                  if (this.eligible()) {
+                    this.managingHistory = false;
+                    this.presentation.host.clearHistory();
+                  }
+                });
+
+              Button({ type: ButtonType.Normal, stateEffect: false }) {
+                Text('完成')
+                  .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily)
+                  .fontWeight(FontWeight.Medium)
+                  .fontSize(12).lineHeight('16fp')
+                  .fontColor(readerAppColor('TOK_PRIMARY_DARK', this.scheme));
+              }.constraintSize({ minWidth: 44, minHeight: 32 }).padding({ left: 8, right: 4 })
+                .responseRegion(readerUnionTouchRegion('100%', 32))
+                .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 16, 16, this.interactive,
+                  this.clearTarget?.key === 'done', false))
+                .scale(readerPressScale(this.clearTarget?.key === 'done', this.reduceMotion))
+                .opacity(readerPressOpacity(this.clearTarget?.key === 'done', this.reduceMotion))
+                .animation(readerPressAnimation(this.reduceMotion))
+                .id('reader-search-history-done')
+                .accessibilityText('完成管理搜索历史')
+                .enabled(this.interactive)
+                .onTouch((event: TouchEvent): void => {
+                  this.clearTarget = readerPressTarget(event, this.clearTarget, 'done', this.eligible());
+                })
+                .onClick((): void => {
+                  if (this.eligible()) {
+                    this.clearPress();
+                    this.managingHistory = false;
+                  }
+                });
+            }.alignItems(VerticalAlign.Center);
+          } else {
+            Button({ type: ButtonType.Normal, stateEffect: false }) {
+              Text('管理')
                 .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily)
                 .fontWeight(FontWeight.Medium)
                 .fontSize(12).lineHeight('16fp')
                 .fontColor(readerAppColor('TOK_MUTED', this.scheme));
-            }.alignItems(VerticalAlign.Center);
-          }.constraintSize({ minWidth: 44, minHeight: 32 }).padding({ left: 8, right: 4 })
-            .responseRegion(readerUnionTouchRegion('100%', 32))
-            .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 16, 16, this.interactive,
-              this.clearTarget !== undefined, false))
-            .scale(readerPressScale(this.clearTarget !== undefined, this.reduceMotion))
-            .opacity(readerPressOpacity(this.clearTarget !== undefined, this.reduceMotion))
-            .animation(readerPressAnimation(this.reduceMotion))
-            .accessibilityText('清空搜索历史')
-            .enabled(this.interactive)
-            .onTouch((event: TouchEvent): void => {
-              this.clearTarget = readerPressTarget(event, this.clearTarget, 'clear', this.eligible());
-            })
-            .onClick((): void => { if (this.eligible()) this.presentation.host.clearHistory(); });
-        }.width('100%').padding({ left: this.horizontal(true), right: this.horizontal(false), top: 10, bottom: 6 });
+            }.constraintSize({ minWidth: 44, minHeight: 32 }).padding({ left: 8, right: 4 })
+              .responseRegion(readerUnionTouchRegion('100%', 32))
+              .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 16, 16, this.interactive,
+                this.clearTarget?.key === 'manage', false))
+              .scale(readerPressScale(this.clearTarget?.key === 'manage', this.reduceMotion))
+              .opacity(readerPressOpacity(this.clearTarget?.key === 'manage', this.reduceMotion))
+              .animation(readerPressAnimation(this.reduceMotion))
+              .id('reader-search-history-manage')
+              .accessibilityText('管理搜索历史')
+              .enabled(this.interactive)
+              .onTouch((event: TouchEvent): void => {
+                this.clearTarget = readerPressTarget(event, this.clearTarget, 'manage', this.eligible());
+              })
+              .onClick((): void => {
+                if (this.eligible()) {
+                  this.clearPress();
+                  this.managingHistory = true;
+                }
+              });
+          }
+        }.width('100%').padding({ left: this.horizontal(true), right: this.horizontal(false), top: 6, bottom: 4 });
         Scroll() {
-          Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(10) } }) {
+          Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(SEARCH_HISTORY_GAP), cross: LengthMetrics.vp(SEARCH_HISTORY_GAP) } }) {
             ForEach(this.historyWindow.words, (word: string): void => {
-              Row() {
-                Button({ type: ButtonType.Normal, stateEffect: false }) {
+              Button({ type: ButtonType.Normal, stateEffect: false }) {
+                Row({ space: 6 }) {
                   Text(word)
+                    .flexShrink(1)
                     .fontFamily(TYPE_SEARCH_HISTORY_KEYWORD.fontFamily)
                     .fontWeight(TYPE_SEARCH_HISTORY_KEYWORD.fontWeight)
                     .fontSize(TYPE_SEARCH_HISTORY_KEYWORD.fontSizeFp)
                     .lineHeight(readerLineHeightFp(TYPE_SEARCH_HISTORY_KEYWORD.lineHeightFp, TYPE_SEARCH_HISTORY_KEYWORD.fontSizeFp))
                     .fontColor(readerAppColor('TOK_INK', this.scheme))
                     .maxLines(this.systemFontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis });
-                }
-                .padding({ left: 12, right: 2, top: 6, bottom: 6 })
-                .constraintSize({ minWidth: 44, maxWidth: 220, minHeight: this.systemFontScale >= 1.6 ? Math.max(36, readerSearchHistoryRowHeight(this.systemFontScale)) : 36 }).flexShrink(1)
-                .responseRegion(readerUnionTouchRegion('100%', 36))
-                .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 12, 12,
-                  this.interactive, this.pressed === `keyword:${word}`, false))
-                .scale(readerPressScale(this.pressed === `keyword:${word}`, this.reduceMotion))
-                .opacity(readerPressOpacity(this.pressed === `keyword:${word}`, this.reduceMotion))
-                .id(`reader-search-history-item-${this.historyWindow.indices.get(word)}`).enabled(this.interactive)
-                .onTouch((event: TouchEvent): void => { this.rowPress.observe(event, `keyword:${word}`, this.eligible()); })
-                .onClick((): void => { if (this.eligible()) this.onSubmitHistory(word); });
-
-                Button({ type: ButtonType.Normal, stateEffect: false }) {
-                  ReaderSymbolIcon({
-                    symbol: readerUiSymbol('close'), iconSize: 11,
-                    iconColor: readerAppColor('TOK_MUTED', this.scheme), iconOpacity: 0.72,
-                  });
-                }
-                .width(44).constraintSize({ minHeight: 36 }).padding(0)
-                .responseRegion(readerUnionTouchRegion(44, 36))
-                .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 12, 12,
-                  this.interactive, this.pressed === `delete:${word}`, false))
-                .scale(readerPressScale(this.pressed === `delete:${word}`, this.reduceMotion))
-                .opacity(readerPressOpacity(this.pressed === `delete:${word}`, this.reduceMotion))
-                .accessibilityText(`删除搜索历史 ${word}`)
-                .id(`reader-search-history-delete-${this.historyWindow.indices.get(word)}`).enabled(this.interactive)
-                .onTouch((event: TouchEvent): void => { this.rowPress.observe(event, `delete:${word}`, this.eligible()); })
-                .onClick((): void => { if (this.eligible()) void this.presentation.host.deleteHistory(word); });
+                  if (this.managingHistory) {
+                    ReaderSymbolIcon({
+                      symbol: readerUiSymbol('close'), iconSize: 11,
+                      iconColor: readerAppColor('TOK_MUTED', this.scheme), iconOpacity: 0.72,
+                    });
+                  }
+                }.alignItems(VerticalAlign.Center);
               }
-              .constraintSize({ maxWidth: '100%' }).borderRadius(10)
-              .backgroundColor(readerAppColor(this.classicDropdown ? 'TOK_SURFACE_FIELD' : 'TOK_CARD_BG', this.scheme))
+              .padding({ left: 12, right: this.managingHistory ? 10 : 12, top: 6, bottom: 6 })
+              .constraintSize({
+                minWidth: 44,
+                maxWidth: this.managingHistory ? 240 : 220,
+                minHeight: this.chipMinHeight(),
+              })
+              .borderRadius(10)
               .border({ width: this.classicDropdown ? 0 : TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
-              .alignItems(VerticalAlign.Center);
+              .responseRegion(readerUnionTouchRegion('100%', this.chipMinHeight()))
+              .attributeModifier(new ReaderPressFeedback(this.chipBackgroundColor(), this.scheme, 10, 10,
+                this.interactive, this.pressed === this.chipPressKey(word), false))
+              .scale(readerPressScale(this.pressed === this.chipPressKey(word), this.reduceMotion))
+              .opacity(readerPressOpacity(this.pressed === this.chipPressKey(word), this.reduceMotion))
+              .accessibilityText(this.managingHistory ? `删除搜索历史 ${word}` : word)
+              .id(this.managingHistory
+                ? `reader-search-history-delete-${this.historyWindow.indices.get(word)}`
+                : `reader-search-history-item-${this.historyWindow.indices.get(word)}`)
+              .enabled(this.interactive)
+              .onTouch((event: TouchEvent): void => {
+                this.rowPress.observe(event, this.chipPressKey(word), this.eligible());
+              })
+              .onClick((): void => {
+                if (!this.eligible()) return;
+                if (this.managingHistory) this.deleteHistoryWord(word);
+                else this.onSubmitHistory(word);
+              })
+              .priorityGesture(LongPressGesture({ repeat: false }).onAction((): void => {
+                if (!this.eligible() || this.managingHistory) return;
+                this.rowPress.cancel();
+                this.deleteHistoryWord(word);
+              }));
             }, (word: string): string => word);
             if (this.historyWindow.hasMore) {
               ForEach([this.historyWindow.words.length], (count: number): void => {
@@ -249,7 +339,7 @@ struct LibrarySearchHistoryBody {
               }, (count: number): string => String(count));
             }
           }.width('100%').padding({
-            left: this.horizontal(true), right: this.horizontal(false), top: 4, bottom: this.classicDropdown ? 14 : 16,
+            left: this.horizontal(true), right: this.horizontal(false), top: 4, bottom: this.classicDropdown ? 12 : 16,
           });
         }
         .onScrollStart((): void => this.rowPress.cancel())
@@ -279,7 +369,8 @@ export struct ReaderLibrarySearchSurface {
   @Prop expandedLayout: boolean = false;
   @Prop headerTopSafeInset: number = -1;
   @Prop @Watch('resetPress') interactive: boolean = true;
-  @Prop rootTitleBarActionsActive: boolean = false;
+  @Prop @Watch('resetPress') idleActionsInteractive: boolean = true;
+  @Prop floatingActionsHost: ReaderRootTitleBarActionHost = 'none';
   @Prop moreIdentity: string = '';
   @Prop continueReading: ShelfBook | undefined = undefined;
   @State private draft: string = '';
@@ -337,12 +428,13 @@ export struct ReaderLibrarySearchSurface {
     this.resetPress();
     this.scopeKey = key;
     this.measurement += 1;
-    if (this.mode !== 'idle') this.presentation.model.claim();
     this.draft = this.presentation.host.viewState.keywordDraft;
+    if (this.mode === 'idle') return;
+    this.presentation.model.claim();
     const mode = this.mode, identity = this.identity, navigation = this.navigationGeneration, mounting = this.mounting;
     setTimeout((): void => {
       if (!this.mounted || key !== this.scopeKey) return;
-      this.onHistoryCoverageChanged(mode !== 'idle' && this.presentation.hasContinueCard(navigation, mounting, this.continueReading),
+      this.onHistoryCoverageChanged(this.presentation.hasContinueCard(navigation, mounting, this.continueReading),
         identity, navigation, mounting);
       this.onSettled(mode, identity, navigation, mounting);
     }, 0);
@@ -465,18 +557,18 @@ export struct ReaderLibrarySearchSurface {
     }
     .width(44).height(44).padding(0).borderRadius(22)
     .id('reader-bookshelf-search-entry')
-    .attributeModifier(new ReaderActionAccessibility('搜索书籍', this.interactive, false, true,
-      new ReaderPressFeedback(Color.Transparent, this.scheme, 22, 22, this.interactive,
+    .attributeModifier(new ReaderActionAccessibility('搜索书籍', this.idleActionsInteractive, false, true,
+      new ReaderPressFeedback(Color.Transparent, this.scheme, 22, 22, this.idleActionsInteractive,
         this.press?.key === 'search', false), 'nativeButton'))
     .scale(readerPressScale(this.press?.key === 'search', this.reduceMotion))
     .opacity(readerPressOpacity(this.press?.key === 'search', this.reduceMotion))
     .animation(readerPressAnimation(this.reduceMotion))
     .onTouch((event: TouchEvent): void => {
-      this.press = readerPressTarget(event, this.press, 'search', this.interactive);
+      this.press = readerPressTarget(event, this.press, 'search', this.idleActionsInteractive);
     })
     .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
       ? { role: 'key-control', id: 'bookshelf-search-entry' } as LayoutInvariantTag : undefined)
-    .onClick((): void => { if (this.interactive) this.onOpen(this.identity, this.navigationGeneration, this.mounting); });
+    .onClick((): void => { if (this.idleActionsInteractive) this.onOpen(this.identity, this.navigationGeneration, this.mounting); });
   }
 
   @Builder
@@ -491,19 +583,21 @@ export struct ReaderLibrarySearchSurface {
     }
     .width(44).height(44).padding(0).borderRadius(22)
     .id(this.moreIdentity)
-    .attributeModifier(new ReaderActionAccessibility('更多操作', this.interactive && this.moreIdentity.length > 0, false, true,
-      new ReaderPressFeedback(Color.Transparent, this.scheme, 22, 22, this.interactive && this.moreIdentity.length > 0,
+    .attributeModifier(new ReaderActionAccessibility('更多操作', this.idleActionsInteractive && this.moreIdentity.length > 0, false, true,
+      new ReaderPressFeedback(Color.Transparent, this.scheme, 22, 22, this.idleActionsInteractive && this.moreIdentity.length > 0,
         this.press?.key === 'more', false), 'nativeButton'))
     .scale(readerPressScale(this.press?.key === 'more', this.reduceMotion))
     .opacity(readerPressOpacity(this.press?.key === 'more', this.reduceMotion))
     .animation(readerPressAnimation(this.reduceMotion))
     .onTouch((event: TouchEvent): void => {
-      this.press = readerPressTarget(event, this.press, 'more', this.interactive && this.moreIdentity.length > 0);
+      this.press = readerPressTarget(event, this.press, 'more', this.idleActionsInteractive && this.moreIdentity.length > 0);
     })
     .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD && this.moreIdentity.length > 0
       ? { role: 'key-control', id: 'bookshelf-more' } as LayoutInvariantTag : undefined)
     .onClick((): void => {
-      if (this.interactive && this.moreIdentity.length > 0) this.onMore(this.identity, this.navigationGeneration, this.mounting, this.moreIdentity);
+      if (this.idleActionsInteractive && this.moreIdentity.length > 0) {
+        this.onMore(this.identity, this.navigationGeneration, this.mounting, this.moreIdentity);
+      }
     });
   }
 
@@ -513,14 +607,14 @@ export struct ReaderLibrarySearchSurface {
       Row({ space: 2 }) {
         ReaderFloatingGlassButton({
           symbol: readerUiSymbol('search'),
-          identity: 'reader-bookshelf-search-entry', label: '搜索书籍', actionEnabled: this.interactive,
+          identity: 'reader-bookshelf-search-entry', label: '搜索书籍', actionEnabled: this.idleActionsInteractive,
           scheme: this.scheme, systemScheme: this.systemScheme, navigationPreferences: this.appearance,
           onAction: (): void => this.onOpen(this.identity, this.navigationGeneration, this.mounting),
         });
         ReaderFloatingGlassButton({
           symbol: readerMoreSymbol(isReaderNativeChromeStyle(this.appearance)),
           presentation: readerMorePresentation(isReaderNativeChromeStyle(this.appearance)),
-          identity: this.moreIdentity, label: '更多操作', actionEnabled: this.interactive && this.moreIdentity.length > 0,
+          identity: this.moreIdentity, label: '更多操作', actionEnabled: this.idleActionsInteractive && this.moreIdentity.length > 0,
           scheme: this.scheme, systemScheme: this.systemScheme, navigationPreferences: this.appearance,
           onAction: (): void => this.onMore(this.identity, this.navigationGeneration, this.mounting, this.moreIdentity),
         });
@@ -615,13 +709,12 @@ export struct ReaderLibrarySearchSurface {
   }
 
   private searchBarHeight(): number {
-    const base = this.nativeChrome() ? 56 : 52;
-    return this.systemFontScale >= 1.6 ? Math.max(base, readerSearchControlHeight(this.systemFontScale) + 12) : base;
+    return readerLibrarySearchBarHeight(this.nativeChrome(), this.systemFontScale);
   }
 
   @Builder
   private searchBar() {
-    Row({ space: 8 }) {
+    Row({ space: SEARCH_BAR_GAP }) {
       this.searchBarContent();
     }
     .width('100%')
@@ -693,7 +786,7 @@ export struct ReaderLibrarySearchSurface {
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
       if (this.nativeChrome() && this.mode === 'idle') {
-        if (!this.rootTitleBarActionsActive) {
+        if (this.floatingActionsHost === 'floatingFallback') {
           this.floatingIdleActions();
         }
       } else {

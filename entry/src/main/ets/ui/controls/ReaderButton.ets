@@ -1,12 +1,11 @@
 import { ReaderButtonLayout, ReaderButtonMatrixPaint, ReaderButtonMatrixSize, ReaderButtonSize, ReaderButtonSpecId, ReaderButtonVariant,
   READER_DIALOG_FORM_ACTION_SIZE, resolveReaderButtonMatrixPaint, resolveReaderButtonMatrixSize, resolveReaderButtonSpec } from './ReaderControlSpecs';
-import { readerSearchHistoryControlHeight,
-  SEARCH_CONTROL_MIN_TARGET, SEARCH_HISTORY_GAP } from '../foundation/ReaderSearchControlGeometry';
+import { SEARCH_CONTROL_MIN_TARGET } from '../foundation/ReaderSearchControlGeometry';
 import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
 import { readerPressAnimation, readerPressOpacity, readerPressPointer, readerPressScale } from '../foundation/ReaderPressMotion';
 import { readerAppColor } from '../foundation/ReaderAppColors';
 import { TOK_BORDER_W, TOK_SPACE_XS } from '../foundation/ReaderTokens';
-import { readerExpandedVerticalTouchBounds, readerReadableFontScale, readerScaledControlHeight } from '../foundation/ReaderSurfaceResolvers';
+import { readerReadableFontScale, readerScaledControlHeight } from '../foundation/ReaderSurfaceResolvers';
 import { TYPE_APP_COMPACT_PRIMARY_ACTION, TYPE_APP_SEGMENT_LABEL } from '../foundation/ReaderTypography';
 import { READER_LAYOUT_INVARIANT_PROPERTY } from '../foundation/ReaderLayoutInvariantSignals';
 import type { LayoutInvariantTag } from '../layout/LayoutInvariantEvaluator';
@@ -32,14 +31,14 @@ class ReaderButtonLabelModifier implements AttributeModifier<TextAttribute> {
     const weight = this.primary ? (spec.selectedWeight ?? text.fontWeight) : text.fontWeight;
     if (weight !== undefined) instance.fontWeight(weight);
     instance.fontSize(text.fontSizeFp);
-    if (this.id.startsWith('search-') || this.id.startsWith('source-management-') ||
+    if (this.id.startsWith('source-management-') ||
       this.id === 'source-tools-action' || this.id === 'source-tools-compact') {
       instance.minFontScale(Math.min(1, this.fontScale));
       instance.maxFontScale(Math.max(1, this.fontScale));
     }
     if (text.lineHeightFp !== undefined) instance.lineHeight(`${text.lineHeightFp}fp`);
     // Split the line leading above/below the CJK glyphs inside compact actions.
-    if (spec.leadingSlot || this.id === 'search-history-keyword') {
+    if (spec.leadingSlot) {
       instance.halfLeading(true);
       if (text.lineHeightFp === undefined) instance.lineHeight(`${Math.round(text.fontSizeFp * 1.5)}fp`);
     }
@@ -84,8 +83,6 @@ class ReaderButtonFrameModifier implements AttributeModifier<CommonAttribute> {
     if (spec.minWidth !== undefined || spec.minHeight !== undefined) instance.constraintSize({
       minWidth: spec.minWidth, minHeight: spec.minHeight === undefined ? undefined :
         readerScaledControlHeight(spec.minHeight, lineHeight, this.fontScale) });
-    if (spec.maxWidthKind === 'scope') instance.constraintSize({ maxWidth: 160 });
-    else if (spec.maxWidthKind === 'history') instance.constraintSize({ maxWidth: this.availableWidth > 0 ? Math.max(0, this.availableWidth - TOK_SPACE_XS) : '100%' });
     if (spec.outerMargin !== undefined) instance.margin(spec.outerMargin);
     if (spec.allPadding !== undefined) instance.padding(spec.allPadding);
     else if (spec.verticalOnlyPadding) instance.padding({ top: spec.verticalPadding, bottom: spec.verticalPadding });
@@ -109,45 +106,6 @@ class ReaderButtonFrameModifier implements AttributeModifier<CommonAttribute> {
     return new ReaderPressFeedback(readerAppColor(this.primary ? spec.primarySurface : spec.secondarySurface, this.scheme),
       this.scheme, spec.radius, spec.radius, this.enabled);
   }
-}
-// Compact capsules keep their painted frame inside the separate 44vp target.
-// Their Text receives one combined modifier; ordinary actions put their frame
-// on the native Button and keep only the label recipe on the child Text.
-class ReaderButtonTextModifier implements AttributeModifier<TextAttribute> {
-  private id: ReaderButtonSpecId;
-  private primary: boolean;
-  private enabled: boolean;
-  private layout: ReaderButtonLayout;
-  private scheme: string;
-  private fontScale: number;
-  private busy: boolean;
-  private availableWidth: number;
-  private pressed: boolean;
-  constructor(id: ReaderButtonSpecId, primary: boolean, enabled: boolean, layout: ReaderButtonLayout, scheme: string,
-    busy: boolean = false, availableWidth: number = 0, fontScale: number = 1, pressed: boolean = false) {
-    this.id = id;
-    this.primary = primary;
-    this.enabled = enabled;
-    this.layout = layout;
-    this.scheme = scheme;
-    this.fontScale = fontScale;
-    this.busy = busy;
-    this.availableWidth = availableWidth;
-    this.pressed = pressed;
-  }
-  applyNormalAttribute(instance: TextAttribute): void {
-    new ReaderButtonLabelModifier(this.id, this.primary, this.scheme, this.fontScale).applyNormalAttribute(instance);
-    const frame = new ReaderButtonFrameModifier(this.id, this.primary, this.enabled, this.layout, this.scheme, this.busy,
-      this.availableWidth, this.fontScale);
-    if (this.enabled && this.pressed) frame.applyPressedAttribute(instance);
-    else frame.applyNormalAttribute(instance);
-    if (this.id === 'search-history-keyword') instance.align(Alignment.Center);
-  }
-  applyPressedAttribute(instance: TextAttribute): void {
-    new ReaderButtonLabelModifier(this.id, this.primary, this.scheme, this.fontScale).applyNormalAttribute(instance);
-    new ReaderButtonFrameModifier(this.id, this.primary, this.enabled, this.layout, this.scheme, this.busy, this.availableWidth, this.fontScale).applyPressedAttribute(instance);
-  }
-  applyDisabledAttribute(instance: TextAttribute): void { this.applyNormalAttribute(instance); }
 }
 /** Native Button keeps its default semantics until a caller declares a choice. */
 class ReaderButtonSelectionModifier implements AttributeModifier<CommonAttribute> {
@@ -196,8 +154,6 @@ export struct ReaderButton {
   private cachedLabelModifier: ReaderButtonLabelModifier | undefined = undefined;
   private cachedFrameModifierKey: string = '';
   private cachedFrameModifier: ReaderButtonFrameModifier | undefined = undefined;
-  private cachedTextModifierKey: string = '';
-  private cachedTextModifier: ReaderButtonTextModifier | undefined = undefined;
   private cachedMatrixPressKey: string = '';
   private cachedMatrixPressModifier: ReaderPressFeedback | undefined = undefined;
   private cachedSelectionKey: string = '';
@@ -228,16 +184,6 @@ export struct ReaderButton {
     }
     return this.cachedFrameModifier;
   }
-  private textModifier(layout: ReaderButtonLayout, fontScale: number, pressed: boolean): ReaderButtonTextModifier {
-    const scheme = this.effectiveScheme();
-    const key = `${this.specId}:${this.primary ? 1 : 0}:${this.actionEnabled ? 1 : 0}:${layout}:${scheme}:${this.isBusy ? 1 : 0}:${this.availableWidth}:${fontScale}:${pressed ? 1 : 0}`;
-    if (this.cachedTextModifier === undefined || this.cachedTextModifierKey !== key) {
-      this.cachedTextModifierKey = key;
-      this.cachedTextModifier = new ReaderButtonTextModifier(this.specId, this.primary, this.actionEnabled, layout,
-        scheme, this.isBusy, this.availableWidth, fontScale, pressed);
-    }
-    return this.cachedTextModifier;
-  }
   private matrixPressModifier(pressed: boolean): ReaderPressFeedback {
     const surface = this.matrixPaint().surface;
     const scheme = this.effectiveScheme();
@@ -257,39 +203,9 @@ export struct ReaderButton {
     }
     return this.cachedSelectionModifier;
   }
-  private historyTouchRegion(): Rectangle {
-    const bounds = readerExpandedVerticalTouchBounds(readerSearchHistoryControlHeight(this.fontScale()),
-      SEARCH_CONTROL_MIN_TARGET);
-    return { x: 0, y: bounds.y, width: '100%', height: bounds.height };
-  }
   build() {
     if (this.variant !== undefined || this.specId === 'form-action' || this.visualSize !== 'medium') {
       this.matrixButton();
-    } else if (this.specId === 'search-history-keyword') {
-      // A history chip fills its packed slot. Only the vertical touch target
-      // borrows the free space between rows.
-      Button({ type: ButtonType.Normal, stateEffect: false }) {
-        Stack({ alignContent: Alignment.Center }) {
-          Text(this.label, this.textLayoutOptions)
-            .scale(readerPressScale(this.pressPointer >= 0, this.reduceMotion))
-            .opacity(readerPressOpacity(this.pressPointer >= 0, this.reduceMotion))
-            .animation(readerPressAnimation(this.reduceMotion))
-            .attributeModifier(this.textModifier(this.layout, this.fontScale(), this.pressPointer >= 0));
-        }.accessibilityLevel('no-hide-descendants').hitTestBehavior(HitTestMode.None);
-      }.padding(0).backgroundColor(Color.Transparent).borderRadius(0).opacity(1)
-        .width(this.layout === 'full' ? '100%' : undefined)
-        .height(readerSearchHistoryControlHeight(this.fontScale()))
-        .constraintSize({ minWidth: SEARCH_CONTROL_MIN_TARGET })
-        .responseRegion(this.historyTouchRegion())
-        .enabled(this.actionEnabled)
-        .id(this.focusId)
-        .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, this.layoutInvariantTag)
-        .onFocus((): void => { if (this.mounted) this.onFocused(); })
-        .accessibilityRole(AccessibilityRoleType.BUTTON)
-        .attributeModifier(this.selectionModifier())
-        .accessibilityText(this.actionAccessibilityLabel.length > 0 ? this.actionAccessibilityLabel : this.label)
-        .onTouch((event: TouchEvent): void => this.observePress(event))
-        .onClick((): void => this.commit());
     } else if (resolveReaderButtonSpec(this.specId).stacked) {
       Button({ type: ButtonType.Normal, stateEffect: false }) {
         Stack({ alignContent: Alignment.Center }) {

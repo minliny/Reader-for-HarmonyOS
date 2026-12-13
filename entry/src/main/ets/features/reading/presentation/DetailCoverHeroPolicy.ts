@@ -1,20 +1,42 @@
-const PORTRAIT_WIDTH = 158;
-const PORTRAIT_HEIGHT = 220;
-const MIN_TALL_WIDTH = 136;
-const SQUARE_EDGE = 180;
-const ALBUM_WIDTH = 208;
-const MIN_ALBUM_HEIGHT = 140;
+const PORTRAIT_WIDTH = 135;
+const PORTRAIT_HEIGHT = 188;
+const MIN_TALL_WIDTH = 120;
+const SQUARE_EDGE = 160;
+const ALBUM_WIDTH = 188;
+const MIN_ALBUM_HEIGHT = 128;
 const ALBUM_EDGE_INSET = 4;
-const TOP_GAP = 24;
-const ALBUM_TOP_GAP = 40;
-const COMPACT_TOP_GAP = 52;
+const TOP_GAP = 16;
+const ALBUM_TOP_GAP = 28;
+const COMPACT_TOP_GAP = 44;
+const CLASSIC_TOP_GAP = 14;
 const ACTION_CLEARANCE = 60;
 
 export const DETAIL_PAPER_TOP_RADIUS = 28;
+export const DETAIL_WIDE_CONTENT_MAX_WIDTH = 880;
+export const DETAIL_PAPER_CAP_GAP = 12;
 
-interface DetailCoverSize {
+export interface DetailCoverSize {
   width: number;
   height: number;
+}
+
+export function resolveDetailViewportSize(
+  measuredWidth: number,
+  measuredHeight: number,
+  fallbackWidth: number,
+  fallbackHeight: number,
+): DetailCoverSize {
+  const width = Number.isFinite(measuredWidth) && measuredWidth > 0
+    ? measuredWidth
+    : finitePositive(fallbackWidth, 366);
+  const height = Number.isFinite(measuredHeight) && measuredHeight > 0
+    ? measuredHeight
+    : finitePositive(fallbackHeight, 809);
+  return { width, height };
+}
+
+export function resolveDetailPaperMinHeight(viewportHeight: number): number {
+  return finitePositive(viewportHeight, 809);
 }
 
 export interface DetailCoverHeroGeometry {
@@ -48,6 +70,7 @@ export function resolveDetailCoverHeroGeometry(
   viewportHeight: number,
   safeTop: number,
   naturalRatio: number = 0,
+  classicHeader: boolean = false,
 ): DetailCoverHeroGeometry {
   const width = finitePositive(viewportWidth, 366);
   const height = finitePositive(viewportHeight, 809);
@@ -60,7 +83,7 @@ export function resolveDetailCoverHeroGeometry(
   const belowActions = sideLimit <= 0 || (album && coverWidthAtHeight > sideLimit);
   const coverSlotWidth = belowActions ? Math.max(width * 0.5, width - ALBUM_EDGE_INSET * 2) : sideLimit;
   const widthLimit = Math.min(album ? ALBUM_WIDTH : width * 0.5, coverSlotWidth);
-  const topGap = belowActions ? COMPACT_TOP_GAP : album ? ALBUM_TOP_GAP : TOP_GAP;
+  const topGap = classicHeader ? (belowActions ? 16 : CLASSIC_TOP_GAP) : belowActions ? COMPACT_TOP_GAP : album ? ALBUM_TOP_GAP : TOP_GAP;
   const coverStart = finitePositive(safeTop, 0) + topGap;
   const visibleHeight = Math.min(heightLimit, Math.max(1, height - coverStart));
   const scale = Math.min(1, widthLimit / size.width, visibleHeight / size.height);

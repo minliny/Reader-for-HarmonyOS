@@ -22,6 +22,7 @@ import { bookAuthorLabel } from '../../../app/library/BookAuthorMetadata';
 import { ReaderStandardPage } from '../../../ui/layout/ReaderStandardPage';
 import { ReaderImmersiveTopContent } from '../../../ui/layout/ReaderImmersiveTopVeil';
 import { readReaderScrollerOffsetY } from '../../../ui/layout/ReaderPageScrollHost';
+import { READER_STANDARD_PAGE_CONTENT_GAP } from '../../../ui/layout/ReaderPageShell';
 import { READER_FLOATING_ACTION_DISC_MARGIN_VP, READER_PRIMARY_ACTION_TOP_GAP_VP,
   ReaderScrollLayout, readerScrollBottomPadding, readerScrollTopPadding, readerTopFadeProgress } from '../../../ui/layout/ReaderScrollLayout';
 import { READER_CIRCULAR_ACTION_RADIUS_VP } from '../../../ui/foundation/ReaderSurfaceResolvers';
@@ -29,8 +30,10 @@ import { readerFloatingTabBottomInset } from '../../../ui/layout/ReaderFloatingB
 import { readerInteractiveSafeTop, readerInteractiveSafeLeft,
   readerInteractiveSafeRight } from '../../../ui/foundation/ReaderWindowMetrics';
 import { DetailClippedCover, DetailCoverHeroStage } from './DetailCoverHeroStage';
-import { DETAIL_PAPER_TOP_RADIUS, detailCoverUsesDarkBackdrop, resolveDetailCoverHeroGeometry,
-  type DetailCoverHeroGeometry } from '../presentation/DetailCoverHeroPolicy';
+import { DETAIL_PAPER_CAP_GAP, DETAIL_PAPER_TOP_RADIUS, DETAIL_WIDE_CONTENT_MAX_WIDTH,
+  detailCoverUsesDarkBackdrop, resolveDetailCoverHeroGeometry, resolveDetailPaperMinHeight,
+  resolveDetailViewportSize, type DetailCoverHeroGeometry, type DetailCoverSize }
+  from '../presentation/DetailCoverHeroPolicy';
 import { detailInfoCacheText, detailInfoGroupText } from '../presentation/DetailDirectorySummaryPolicy';
 import { DetailDirectorySummary } from './DetailDirectorySummary';
 import { DetailSynopsis } from './DetailSynopsis';
@@ -123,6 +126,8 @@ export struct LocalBookDetail {
   onCancelAdd: (identity?: string) => void = (_identity?: string): void => {};
   onBack: () => void = (): void => {};
   @State private cacheLabel: string = '';
+  @State private viewportWidth: number = 0;
+  @State private viewportHeight: number = 0;
   @State private heroScrollOffset: number = 0;
   @State private heroInsets: ReaderScrollLayout = new ReaderScrollLayout(0, 0, 'padding');
   @State private overDarkBackdrop: boolean = false;
@@ -199,9 +204,22 @@ export struct LocalBookDetail {
 
   private readingEnabledNow(): boolean { return this.detailKindConfirmed() && this.readingActionAvailable(); }
 
-  private wideDetail(): boolean {
+  private acceptViewport(width: number, height: number): void {
+    if (!this.mounted || !Number.isFinite(width) || width <= 0 || !Number.isFinite(height) || height <= 0) return;
+    if (Math.abs(width - this.viewportWidth) <= 0.1 && Math.abs(height - this.viewportHeight) <= 0.1) return;
+    this.viewportWidth = width;
+    this.viewportHeight = height;
+    this.updateDetailContrast();
+  }
+
+  private resolvedViewport(): DetailCoverSize {
     this.metricsRevision;
-    return readerIsExpandedWidth(readerWindowMetrics().windowRect.width);
+    const windowRect = readerWindowMetrics().windowRect;
+    return resolveDetailViewportSize(this.viewportWidth, this.viewportHeight, windowRect.width, windowRect.height);
+  }
+
+  private wideDetail(): boolean {
+    return readerIsExpandedWidth(this.resolvedViewport().width);
   }
 
   private narrowHero(): boolean { return !this.wideDetail() && this.detailKindConfirmed(); }
@@ -213,11 +231,12 @@ export struct LocalBookDetail {
   }
 
   private heroGeometry(): DetailCoverHeroGeometry {
-    this.metricsRevision;
-    const viewport = readerWindowMetrics().windowRect;
-    const headerInset = this.secondaryNativeTitle() ? 0 : readerScrollTopPadding(this.heroInsets);
+    const viewport = this.resolvedViewport();
+    const classicHeader = !this.secondaryNativeTitle();
+    const headerBottom = classicHeader ?
+      Math.max(0, readerScrollTopPadding(this.heroInsets) - READER_STANDARD_PAGE_CONTENT_GAP) : 0;
     return resolveDetailCoverHeroGeometry(viewport.width, viewport.height,
-      Math.max(this.safeHeroTop(), headerInset), this.coverRatio);
+      Math.max(this.safeHeroTop(), headerBottom), this.coverRatio, classicHeader);
   }
 
   private coverKind(): string { return bookCoverKindLabel(this.book.sourceId, this.book.contentKind, this.book.kind); }
@@ -408,7 +427,7 @@ export struct LocalBookDetail {
     Row({ space: 20 }) {
       Column() { this.widePinnedHero(); }.flexShrink(0).alignItems(HorizontalAlign.Start);
       Column({ space: 12 }) { this.bodyCards(); }.layoutWeight(1).alignItems(HorizontalAlign.Start);
-    }.width('100%').constraintSize({ maxWidth: 880 }).alignItems(VerticalAlign.Top)
+    }.width('100%').alignItems(VerticalAlign.Top)
       .padding({ top: 12, bottom: 16 });
   }
 
@@ -422,14 +441,14 @@ export struct LocalBookDetail {
       Column() {
         Blank().width('100%').height(this.heroGeometry().sheetTop)
           .hitTestBehavior(HitTestMode.None).accessibilityLevel('no');
-        Column({ space: 14 }) {
+        Column({ space: 12 }) {
           this.bookHeading();
           this.bodyCards();
         }
-        .width('100%').constraintSize({ minHeight: readerWindowMetrics().windowRect.height })
+        .width('100%').constraintSize({ minHeight: resolveDetailPaperMinHeight(this.resolvedViewport().height) })
         .alignItems(HorizontalAlign.Center)
         .padding({
-          top: this.heroGeometry().capHeight + 16, bottom: readerScrollBottomPadding(this.heroInsets) + 12,
+          top: this.heroGeometry().capHeight + DETAIL_PAPER_CAP_GAP, bottom: readerScrollBottomPadding(this.heroInsets) + 12,
           left: Math.max(TOK_SCREEN_INSET, readerInteractiveSafeLeft(readerWindowMetrics())),
           right: Math.max(TOK_SCREEN_INSET, readerInteractiveSafeRight(readerWindowMetrics())),
         })
@@ -480,6 +499,7 @@ export struct LocalBookDetail {
     if (this.detailKindConfirmed()) {
       DetailActionDock({ preferences: this.navigationPreferences, scheme: this.appThemeScheme, readingLabel: this.readingActionLabel(),
         readingEnabled: this.readingEnabledNow(), removing: this.removing, shelfAction: this.shelfAction(), adding: this.adding,
+        viewportWidth: this.resolvedViewport().width,
         onContinue: (): void => { if (this.acceptsDetailInput() && this.readingEnabledNow()) this.onContinue(); },
         onShelfAction: (): void => { if (this.acceptsDetailInput()) this.commitShelfAction(this.admissionIdentity); } });
     }
@@ -496,9 +516,11 @@ export struct LocalBookDetail {
       ReaderStandardPage({ headerTopSafeInset: Number.isFinite(this.headerTopSafeInset) ? Math.max(0, this.headerTopSafeInset) : 0, floatingHeader: true,
         secondaryChrome: this.secondaryChrome, scrollOwner: this.narrowHero() ? 'custom' : 'page',
         scrollResetKey: this.detailScrollIdentity(),
+        contentMaxWidth: DETAIL_WIDE_CONTENT_MAX_WIDTH,
         footerMode: 'floating', floatingFooterVeil: this.heroQuality() && this.detailKindConfirmed(),
         reserveFloatingFooter: this.detailKindConfirmed(),
         initialFooterHeight: this.detailKindConfirmed() ? detailActionDockHeight() : 0,
+        onViewportChange: (width: number, height: number): void => this.acceptViewport(width, height),
         header: (): void => this.detailHeader(),
         content: (): void => { this.standardContent(); },
         customScrollBody: (): void => { this.immersionBody(); },

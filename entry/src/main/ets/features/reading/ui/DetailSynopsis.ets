@@ -72,9 +72,9 @@ export struct DetailSynopsis {
       const context = this.getUIContext();
       const size = context.getMeasureUtils().measureTextSize({ textContent: text, constraintWidth: `${this.textWidth}vp`,
         fontFamily: TYPE_BOOK_DETAIL_SUMMARY.fontFamily, fontWeight: TYPE_BOOK_DETAIL_SUMMARY.fontWeight,
-        fontSize: `${TYPE_BOOK_DETAIL_SUMMARY.fontSizeFp}fp`, lineHeight: `${TYPE_BOOK_DETAIL_SUMMARY.lineHeightFp ?? 24}fp`,
+        fontSize: `${TYPE_BOOK_DETAIL_SUMMARY.fontSizeFp}fp`, lineHeight: `${TYPE_BOOK_DETAIL_SUMMARY.lineHeightFp ?? 21}fp`,
         maxLines: DETAIL_SYNOPSIS_COLLAPSED_LINES + 1 });
-      const lineHeight = context.fp2px(TYPE_BOOK_DETAIL_SUMMARY.lineHeightFp ?? 24);
+      const lineHeight = context.fp2px(TYPE_BOOK_DETAIL_SUMMARY.lineHeightFp ?? 21);
       const lines = Number(size.height) / lineHeight;
       if (Number.isFinite(lines) && lines > 0) return Math.max(1, Math.round(lines));
     } catch (_) { /* Use the plain-text estimate while no native measurement is available. */ }
@@ -155,12 +155,15 @@ export struct DetailSynopsis {
           .fontFamily(TYPE_CARD_SECTION_HEADING.fontFamily)
           .fontWeight(FontWeight.Bold).fontSize(15)
           .lineHeight(readerLineHeightFp(TYPE_CARD_SECTION_HEADING.lineHeightFp, 15))
-          .fontColor(readerAppColor('TOK_INK', this.scheme)).margin({ bottom: 8 });
+          .fontColor(readerAppColor('TOK_INK', this.scheme)).margin({ bottom: 6 });
         this.summaryText();
         if (this.synopsis.kind === 'long') this.toggle();
       }
       .id('reader-detail-synopsis')
-      .width('100%').padding({ top: 4, bottom: (READER_ACTION_MIN_TARGET - DETAIL_SYNOPSIS_TOGGLE_HEIGHT) / 2 })
+      .width('100%').padding({
+        top: 2,
+        bottom: this.synopsis.kind === 'long' ? (READER_ACTION_MIN_TARGET - DETAIL_SYNOPSIS_TOGGLE_HEIGHT) / 2 : 0,
+      })
       .alignItems(HorizontalAlign.Start);
     }
   }
