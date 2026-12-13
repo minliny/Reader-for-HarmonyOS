@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  admitReaderControlReplaceImport,
+  admitReaderControlReplaceLoad,
   assignReaderControlReplaceScopedError,
+  beginReaderControlReplaceLoad,
+  beginReaderControlReplaceMutation,
   clearReaderControlReplaceScopedErrors,
   createReaderControlReplaceScopedErrors,
   createReaderControlReplaceState,
@@ -10,6 +14,10 @@ import {
   resolveReaderControlReplaceLayerStatus,
   ruleRowErrorMessage,
 } from '../../entry/src/main/ets/features/reading/presentation/ReaderControlReplaceState.ts';
+import {
+  ReaderControlReplacePanel,
+  type ReaderControlReplacePanelGateway,
+} from '../../entry/src/main/ets/features/reading/presentation/ReaderControlReplacePanel.ts';
 import {
   READER_TTS_DISABLED_OPACITY,
   readerTtsControlAccessibilityDescription,
@@ -189,4 +197,140 @@ test('AutoPage speed preview clears cleanly on cancel and playback progress refl
   assert.equal(readerAutoPageTimerProgressPercent('running', 10, 6, false), 40);
   assert.equal(readerAutoPageTimerProgressPercent('paused', 10, 2.5, false), 75);
   assert.equal(readerAutoPageTimerProgressPercent('running', 10, 0, true), 100);
+});
+
+test('Replace canonicalReloadRequired after committed import exposes reload recovery in confirm layer and never re-imports', async () => {
+  const base = { ...createReaderControlReplaceState('s1', '测试书', 'src1'), status: 'ready' as const, revision: 1 };
+  const mutating = beginReaderControlReplaceMutation(base);
+  const committedImport = admitReaderControlReplaceImport(mutating, readerControlReplaceTicket(mutating));
+  assert.equal(committedImport.status, 'idle');
+  assert.equal(committedImport.canonicalReloadRequired, true);
+  assert.equal(committedImport.writeUncertain, false);
+  assert.throws(() => beginReaderControlReplaceMutation(committedImport));
+
+  // Subsequent canonical reload failure sets importError while canonicalReloadRequired remains true.
+  const reloadTicket = readerControlReplaceTicket(beginReaderControlReplaceLoad(committedImport));
+  const reloadStart = beginReaderControlReplaceLoad(committedImport);
+  const reloadFailed = failReaderControlReplaceRequest(reloadStart, reloadTicket, '规则列表刷新失败');
+  assert.equal(reloadFailed.canonicalReloadRequired, true);
+  assert.equal(reloadFailed.writeUncertain, false);
+
+  for (const layer of ['import-confirm', 'editor', 'delete'] as const) {
+    const errors = assignReaderControlReplaceScopedError(
+      createReaderControlReplaceScopedErrors(),
+      layer,
+      '规则列表刷新失败',
+    );
+    const view = resolveReaderControlReplaceLayerStatus(layer, reloadFailed, errors, false, false, false);
+    assert.deepEqual(view, {
+      visible: true,
+      loading: false,
+      message: '规则列表刷新失败',
+      actionKind: 'reload',
+    });
+  }
+
+  // Real ReaderControlReplacePanel flow: importJson succeeds once -> initial reload fails -> recovery reload() only calls loadRules.
+  let state = { ...createReaderControlReplaceState('local:book-1:1', '测试书', 'local'), status: 'ready' as const };
+  let importCalls = 0;
+  let loadCalls = 0;
+  const importedRule = {
+    id: 11,
+    name: '导入规则',
+    pattern: 'foo',
+    replacement: 'bar',
+    scopeTitle: false,
+    scopeContent: true,
+    isEnabled: true,
+    isRegex: false,
+    timeoutMillisecond: 3000,
+    order: 0,
+  };
+  const gateway: ReaderControlReplacePanelGateway = {
+    recoverMutation: async () => ({
+      busy: false,
+      blocked: false,
+      confirmation: 'confirmed',
+      canRetryOriginal: false,
+      operationId: undefined,
+    }),
+    loadRules: async () => {
+      loadCalls += 1;
+      if (loadCalls === 1) throw new Error('网络超时');
+      return [importedRule];
+    },
+    save: async () => { throw new Error('unexpected save'); },
+    toggle: async () => { throw new Error('unexpected toggle'); },
+    deleteRule: async () => { throw new Error('unexpected delete'); },
+    preview: async () => { throw new Error('unexpected preview'); },
+    importJson: async () => {
+      importCalls += 1;
+      return 1;
+    },
+    exportJson: async () => '[]',
+  };
+  const panel = new ReaderControlReplacePanel(
+    {
+      snapshot: () => ({
+        busy: false,
+        blocked: false,
+        confirmation: 'confirmed',
+        canRetryOriginal: false,
+        operationId: undefined,
+      }),
+    },
+    gateway,
+    {
+      readState: () => state,
+      publishState: (next) => { state = next; },
+      recovery: () => ({ message: '', visible: false, canRetry: false, generation: 0 }),
+      publishRecovery: () => undefined,
+      panelOpen: () => true,
+      committedPresentationIdentity: () => 'id-1',
+      controlInputEnabled: () => true,
+    },
+    {
+      session: () => ({ lifecycleToken: 1, sourceId: 'local', bookId: 'book-1' }),
+      runtimeCurrent: () => true,
+      sessionActive: () => true,
+      chapter: () => undefined,
+      selectionToken: () => 1,
+      selectionActive: () => true,
+      persistPosition: async () => () => true,
+      reloadContent: () => undefined,
+    },
+    () => false,
+  );
+  panel.open(() => '测试书');
+  state = admitReaderControlReplaceLoad(
+    beginReaderControlReplaceLoad(state),
+    { sessionKey: state.sessionKey, revision: state.revision + 1 },
+    [],
+  );
+
+  await assert.rejects(
+    panel.importBundle(async () => ({ text: '[{"name":"导入规则"}]', displayName: 'rules.json' })),
+    /网络超时/,
+  );
+  assert.equal(importCalls, 1);
+  assert.equal(loadCalls, 1);
+  assert.equal(state.canonicalReloadRequired, true);
+  assert.equal(state.writeUncertain, false);
+  const confirmErr = assignReaderControlReplaceScopedError(
+    createReaderControlReplaceScopedErrors(),
+    'import-confirm',
+    '网络超时',
+  );
+  assert.equal(
+    resolveReaderControlReplaceLayerStatus('import-confirm', state, confirmErr, false, false, false).actionKind,
+    'reload',
+  );
+
+  await panel.reload();
+  assert.equal(importCalls, 1);
+  assert.equal(loadCalls, 2);
+  assert.equal(state.status, 'ready');
+  assert.equal(state.canonicalReloadRequired, false);
+  assert.equal(state.rules.length, 1);
+  assert.equal(state.rules[0].id, 11);
 });

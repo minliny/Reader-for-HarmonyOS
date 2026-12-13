@@ -202,6 +202,7 @@ export struct ReaderDirectoryNavigationSurface {
   });
 
   private treeGeneration: number = 0;
+  private positionGeneration: number = 0;
   private layoutReady: boolean = false;
   private mangaViewportHeight: number = 0;
   private chapterByIndex: Map<number, LocalReadingTocEntry> = new Map<number, LocalReadingTocEntry>();
@@ -339,6 +340,9 @@ export struct ReaderDirectoryNavigationSurface {
   }
 
   private userScroll(): void {
+    this.positionGeneration += 1;
+    this.initialPositionPending = false;
+    this.positionPlan = undefined;
     if (this.pending || this.timer >= 0) {
       this.invalidateRead();
       if (this.view === undefined && !this.rulesPending) this.flat = true;
@@ -507,6 +511,7 @@ export struct ReaderDirectoryNavigationSurface {
     this.clearChapterPress();
     this.view = undefined;
     this.treeGeneration += 1;
+    this.positionGeneration += 1;
     this.selectionGeneration += 1;
     this.pendingPages = [];
     this.positionPlan = undefined;
@@ -537,6 +542,7 @@ export struct ReaderDirectoryNavigationSurface {
     this.view = view;
     this.treeScope = this.scope();
     this.treeGeneration += 1;
+    this.positionGeneration += 1;
     this.selectionGeneration += 1;
     this.pendingPages = [];
     this.positionPlan = this.planPosition(true);
@@ -552,10 +558,12 @@ export struct ReaderDirectoryNavigationSurface {
     this.clearChapterPress();
     this.selectionGeneration += 1;
     const generation = this.treeGeneration;
+    const positionGeneration = ++this.positionGeneration;
     this.captureViewportAnchor();
     if (!this.treeInteractive()) return;
     setTimeout((): void => {
-      if (!this.mounted || generation !== this.treeGeneration || !this.treeInteractive()) return;
+      if (!this.mounted || generation !== this.treeGeneration || positionGeneration !== this.positionGeneration ||
+        !this.treeInteractive()) return;
       const pages = this.takePendingViewportPages();
       for (const item of pages) this.dataSource.admit(item.offset, item.page);
       if (pages.length > 0) this.rowPresentationRevision += 1;
@@ -567,7 +575,9 @@ export struct ReaderDirectoryNavigationSurface {
 
   private onPrefixReveal(): void {
     if (!this.mounted || this.view === undefined || this.prefixRevealRevision <= 0) return;
+    this.positionGeneration += 1;
     this.initialPositionPending = false;
+    this.positionPlan = undefined;
     if (!this.layoutReady) return;
     try {
       this.scroller?.scrollEdge(Edge.Top);
@@ -590,8 +600,6 @@ export struct ReaderDirectoryNavigationSurface {
   private drag(): void {
     this.clearChapterPress();
     this.mangaDragging = this.mangaDisplay;
-    this.initialPositionPending = false;
-    this.positionPlan = undefined;
     this.userScroll();
   }
 
@@ -751,8 +759,11 @@ export struct ReaderDirectoryNavigationSurface {
 
   private schedulePosition(): void {
     const generation = this.treeGeneration;
+    const positionGeneration = this.positionGeneration;
     setTimeout((): void => {
-      if (this.mounted && generation === this.treeGeneration) this.positionInitialCurrent();
+      if (this.mounted && generation === this.treeGeneration && positionGeneration === this.positionGeneration) {
+        this.positionInitialCurrent();
+      }
     }, 0);
   }
 

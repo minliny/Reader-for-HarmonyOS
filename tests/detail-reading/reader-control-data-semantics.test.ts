@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -21,9 +21,13 @@ import {
 import { readerTtsSupportedPlaybackRates } from '../../foundation-contracts/src/main/ets/contracts/ReaderTtsPlaybackRates.ts';
 import {
   admitTtsDeleteConfirm,
+  backReaderControlPanel,
   cancelTtsDeleteConfirmation,
   createReaderControlSessionState,
+  dismissReaderControlSession,
+  enterReaderControlModule,
   normalizeTtsRatePreview,
+  openReaderControlSession,
   readerControlAutoPageTimerEditable,
   readerControlCanStepChapter,
   readerControlHostClosing,
@@ -34,6 +38,10 @@ import {
   shouldClearTtsRatePreview,
   syncTtsDeleteCandidate,
 } from '../../entry/src/main/ets/features/reading/presentation/ReaderControlState.ts';
+import {
+  ReaderContentSearchPublication,
+  type ReaderContentSearchGateway,
+} from '../../entry/src/main/ets/features/reading/presentation/ReaderContentSearchPublication.ts';
 import {
   ReaderControlDirectorySession,
   resolveReaderControlCatalogDocumentFacts,
@@ -51,6 +59,11 @@ import {
   ReaderWindowMetricsSnapshot,
   createDefaultReaderWindowMetrics,
 } from '../../entry/src/main/ets/ui/foundation/ReaderWindowMetrics.ts';
+import {
+  readerDirectoryObserveScrollIntent,
+  readerDirectoryScopeKey,
+  readerDirectorySignalScrollIntent,
+} from '../../entry/src/main/ets/features/reading/application/ReaderDirectoryNavigation.ts';
 import {
   readableTocCount,
   readableTocPosition,
@@ -1238,4 +1251,188 @@ test('ReaderPlaybackAndControlController.setTtsRate drives the full 31-step TTS 
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.equal(renderState.session.ttsState.rate, READER_TTS_RATE_MAX);
   assert.equal(persistedCalls.at(-1)?.ratePercent, 200);
+});
+
+test('ReaderControlDirectorySession preserves search results on subpanel back-to-home and fully resets on control close', async () => {
+  const pub = new ReaderContentSearchPublication();
+  let closeCalls = 0;
+  let resetSearchCalls = 0;
+  let searchBumpCalls = 0;
+  const gateway: ReaderContentSearchGateway = {
+    readContentSearchCacheScope: async () => ({ cachedChapters: 3, totalChapters: 10 }),
+    searchContentPage: async (_bookId, _keyword, limit, offset) => ({
+      results: [{
+        sourceId: 'src',
+        bookId: 'book-1',
+        bookName: 'Book',
+        chapterIndex: 0,
+        chapterOffset: 12,
+        matchLength: 2,
+        snippetStart: 0,
+        chapterTitle: '第一章',
+        snippet: '关键词测试',
+      }],
+      offset,
+      limit,
+      hasMore: true,
+      nextCursor: 'cur-1',
+    }),
+    closeContentSearch: async () => { closeCalls += 1; },
+  };
+
+  let session = openReaderControlSession(createReaderControlSessionState(), 0);
+  const directory = new ReaderControlDirectorySession(
+    session,
+    {
+      geometry: () => ({
+        invalidateBackdrop: () => undefined,
+        hideKeyboardIfVisible: () => undefined,
+        dismissTemporaryLayers: () => undefined,
+      }) as never,
+      publish: (next) => { session = next; },
+      applyWindowPolicy: () => undefined,
+      cancelAutomaticStart: () => undefined,
+      scheduleSpeechFollow: () => undefined,
+      publishClosing: () => undefined,
+      windowOwnedByControl: () => true,
+      preparation: () => ({ suspend: () => undefined, drain: () => undefined }),
+      search: () => pub,
+      bumpSearchRevision: () => { searchBumpCalls += 1; },
+      replace: () => ({ advancePanel: () => undefined }) as never,
+      preparePage: () => undefined,
+      resetSearch: () => { pub.cancel(); resetSearchCalls += 1; },
+      canResumeReading: () => true,
+      resumeAutomatic: () => undefined,
+    },
+    {} as never,
+  );
+
+  session = enterReaderControlModule(session, 'search', 0);
+  directory.admit(session);
+  pub.run(gateway, 'book-1', '关键词', 30, () => true, () => undefined);
+  await new Promise(resolve => setImmediate(resolve));
+
+  const live = pub.stateAt(0);
+  assert.equal(live.kind, 'results');
+  const liveScope = pub.resultScrollScopeFor(live);
+  assert.ok(liveScope > 0);
+
+  // Backing out from search subpanel to home retires cursor while keeping results & clickable scope.
+  session = backReaderControlPanel(
+    session,
+    { showDurationMs: 0, dismissDurationMs: 0, morphDurationMs: 0, navigateDurationMs: 0 },
+    '',
+  ).state;
+  directory.admit(session);
+  assert.equal(closeCalls, 1);
+  assert.equal(searchBumpCalls, 1);
+  const afterBack = pub.stateAt(0);
+  assert.equal(afterBack.kind, 'results');
+  assert.equal(pub.resultScrollScopeFor(afterBack), liveScope);
+
+  // Full control bar close commits cancel() + resetSearch(), clearing state to idle & scope === 0.
+  session = enterReaderControlModule(session, 'search', 0);
+  directory.admit(session);
+  session = dismissReaderControlSession(session, 0);
+  directory.admit(session);
+  assert.equal(resetSearchCalls, 1);
+  assert.deepEqual(pub.stateAt(0), { kind: 'idle' });
+  assert.equal(pub.resultScrollScopeFor(pub.stateAt(0)), 0);
+  assert.equal(pub.resultScrollScopeFor(live), 0);
+});
+
+function readEtsSource(relPath: string): string {
+  return readFileSync(new URL(`../../entry/src/main/ets/${relPath}`, import.meta.url), 'utf8');
+}
+
+function extractMethodBlock(source: string, signaturePrefix: string): string {
+  const start = source.indexOf(signaturePrefix);
+  assert.ok(start >= 0, `expected method ${signaturePrefix}`);
+  const openBrace = source.indexOf('{', start);
+  assert.ok(openBrace >= 0, `expected body for ${signaturePrefix}`);
+  let depth = 0;
+  for (let i = openBrace; i < source.length; i += 1) {
+    if (source[i] === '{') depth += 1;
+    else if (source[i] === '}') {
+      depth -= 1;
+      if (depth === 0) return source.slice(start, i + 1);
+    }
+  }
+  assert.fail(`unterminated method block for ${signaturePrefix}`);
+}
+
+test('Directory tree onFirstLayout, deferredEdge priority, stale invalidation, and bookmark clear accessibility contracts hold', () => {
+  const catalog = readEtsSource('features/reading/ui/ReaderCatalogContent.ets');
+  const navSurface = readEtsSource('features/reading/ui/ReaderDirectoryNavigationSurface.ets');
+
+  const flatChapters = extractMethodBlock(catalog, 'private flatChapters(');
+  const chapterList = extractMethodBlock(catalog, 'private chapterList(');
+  assert.match(flatChapters, /onFirstLayout:\s*\(\):\s*void\s*=>\s*this\.onChapterFirstLayout\(\)/);
+  assert.match(chapterList, /onFirstLayout:\s*\(\):\s*void\s*=>\s*this\.onChapterFirstLayout\(\)/);
+
+  const onFirstLayout = extractMethodBlock(catalog, 'private onChapterFirstLayout(');
+  const flushDeferred = extractMethodBlock(catalog, 'private flushDeferredEdge(');
+  const placeFlat = extractMethodBlock(catalog, 'private placeFlatList(');
+  assert.match(onFirstLayout, /this\.layoutReady\s*=\s*true;[\s\S]*if\s*\(!this\.flushDeferredEdge\(\)\)\s*this\.placeFlatList\(\)/);
+  assert.match(flushDeferred, /const edge = this\.deferredEdge;[\s\S]*this\.deferredEdge = undefined;[\s\S]*this\.executeScrollEdge\(edge\)/);
+  assert.match(placeFlat, /this\.deferredEdge !== undefined/);
+
+  for (const invalidator of [
+    'aboutToDisappear(',
+    'private changeTab(',
+    'private onInteractionEnabledChanged(',
+    'private submit(',
+    'private sort(',
+    'private locate(',
+  ]) {
+    assert.match(
+      extractMethodBlock(catalog, invalidator),
+      /this\.deferredEdge\s*=\s*undefined/,
+      `${invalidator} must invalidate stale deferredEdge`,
+    );
+  }
+
+  const tools = extractMethodBlock(catalog, 'private catalogTools(');
+  assert.match(
+    tools,
+    /clearAccessibilityLabel:\s*this\.tab === 'bookmarks'\s*\?\s*'清空书签搜索'\s*:\s*'清空章节搜索'/,
+  );
+
+  const observeViewport = extractMethodBlock(navSurface, 'private observeDirectoryViewport(');
+  const userScroll = extractMethodBlock(navSurface, 'private userScroll(');
+  const relayout = extractMethodBlock(navSurface, 'private relayout(');
+  const schedulePosition = extractMethodBlock(navSurface, 'private schedulePosition(');
+  assert.match(observeViewport, /this\.onFirstLayout\(\);[\s\S]*this\.positionInitialCurrent\(\);/);
+  assert.match(userScroll, /this\.positionGeneration \+= 1;[\s\S]*this\.initialPositionPending = false;[\s\S]*this\.positionPlan = undefined;/);
+  assert.match(relayout, /positionGeneration !== this\.positionGeneration/);
+  assert.match(schedulePosition, /positionGeneration === this\.positionGeneration/);
+
+  // Real scope scroll intent signal synchronously delivers intent to directory surface observer.
+  const scope = readerDirectoryScopeKey('src-1', 'book-1');
+  let intentObserved = 0;
+  const unsubscribe = readerDirectoryObserveScrollIntent(scope, () => { intentObserved += 1; });
+  try {
+    readerDirectorySignalScrollIntent(scope);
+    assert.equal(intentObserved, 1);
+  } finally {
+    unsubscribe();
+  }
+});
+
+test('Replace switches expose accessibility labels, preview loading permits back cancel, and reload dismisses resolved layers', () => {
+  const replace = readEtsSource('features/reading/ui/ReaderControlReplaceContent.ets');
+
+  assert.match(replace, /struct ReaderReplaceEditorFlagRow[\s\S]*?ReaderToggle\(\{[\s\S]*?accessibilityLabel:\s*this\.label,/);
+
+  const canCancel = extractMethodBlock(replace, 'private canCancelTemporaryLayer(');
+  const cancelLayer = extractMethodBlock(replace, 'private cancelTemporaryLayer(');
+  const headerLeading = extractMethodBlock(replace, 'private editorHeaderLeading(');
+  const reload = extractMethodBlock(replace, 'private reload(');
+  assert.match(
+    canCancel,
+    /!this\.state\.mutationPending\s*&&\s*\(!this\.localPending\s*\|\|\s*\(this\.layer === 'preview' && this\.previewLoading\)\)/,
+  );
+  assert.match(cancelLayer, /if\s*\(!this\.canCancelTemporaryLayer\(\)\)\s*return;/);
+  assert.match(headerLeading, /actionEnabled:\s*this\.canCancelTemporaryLayer\(\)/);
+  assert.match(reload, /this\.dismissTemporaryLayer\(\)/);
 });

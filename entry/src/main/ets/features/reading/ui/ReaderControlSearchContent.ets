@@ -191,6 +191,7 @@ export struct ReaderControlSearchContent {
     if (resetScroll) {
       this.visibleStart = -1;
       this.visibleEnd = -1;
+      if (scope === 0) this.pressTarget = undefined;
     }
     this.resultScope = scope;
     if (state.kind === 'results') {
@@ -355,7 +356,7 @@ export struct ReaderControlSearchContent {
         .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_READ_PRIMARY', this.appScheme),
           this.appScheme, 18, 18, this.canSubmit(), this.pressTarget?.key === 'submit', false))
         .scale(readerPressScale(this.pressTarget?.key === 'submit', this.reduceMotion))
-        .opacity(readerPressOpacity(this.pressTarget?.key === 'submit', this.reduceMotion))
+        .opacity(readerPressOpacity(this.pressTarget?.key === 'submit', this.reduceMotion, this.canSubmit() ? 1 : 0.45))
         .animation(readerPressAnimation(this.reduceMotion))
         .onTouch((event: TouchEvent): void => { this.pressTarget = readerPressTarget(event, this.pressTarget, 'submit', this.canSubmit()); })
         .responseRegion(readerActionTouchRegion('100%', this.searchHeight()))

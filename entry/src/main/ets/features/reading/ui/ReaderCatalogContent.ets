@@ -166,6 +166,7 @@ export struct ReaderCatalogContent {
     this.pressTarget = undefined;
     this.active = false;
     this.pendingRowsRefresh = false;
+    this.deferredEdge = undefined;
     this.rowRevision += 1;
     this.editingHost?.dismiss();
   }
@@ -194,6 +195,7 @@ export struct ReaderCatalogContent {
     this.layoutReady = false;
     this.positioned = false;
     this.pointerMoved = false;
+    this.deferredEdge = undefined;
     this.navigationActive = false;
     this.onScrollOffset(0);
     this.updateRows(this.query, this.ascending, false, true);
@@ -202,7 +204,11 @@ export struct ReaderCatalogContent {
   private onRowsChanged(): void { this.updateRows(); }
 
   private onInteractionEnabledChanged(): void {
-    if (this.active && this.interactionEnabled && this.pendingRowsRefresh) {
+    if (!this.interactionEnabled) {
+      this.deferredEdge = undefined;
+      return;
+    }
+    if (this.active && this.pendingRowsRefresh) {
       this.pendingRowsRefresh = false;
       this.updateRows();
     }
@@ -242,20 +248,15 @@ export struct ReaderCatalogContent {
       this.bookmarkLoading = readerBookmarkLoadState(entries) === 'loading';
     }
     if (scrollTop && this.layoutReady) {
+      this.deferredEdge = undefined;
       try {
         (tab === 'bookmarks' ? this.bookmarks : this.chapters).scrollEdge(Edge.Top);
       } catch (_error) {
         // Scroller may be detached during tab transition.
       }
-    } else if (this.deferredEdge !== undefined && this.catalogComplete && tab === 'directory' && this.layoutReady) {
-      const edge = this.deferredEdge;
-      this.deferredEdge = undefined;
-      try {
-        this.chapters.scrollEdge(edge);
-      } catch (_error) {
-        // Scroller may still be attaching before first layout.
-      }
-    } else this.placeFlatList();
+    } else if (!this.flushDeferredEdge()) {
+      this.placeFlatList();
+    }
   }
 
   private updateRows(query: string = this.query, ascending: boolean = this.ascending,
@@ -302,6 +303,7 @@ export struct ReaderCatalogContent {
 
   private submit(query: string, fromEditor: boolean = false): void {
     if (!(fromEditor ? this.editorAllowed() : this.current())) return;
+    this.deferredEdge = undefined;
     this.query = query;
     if (this.tab === 'directory' && !this.catalogComplete && !this.navigationActive) this.onRequireCatalog();
     this.updateRows(query, this.ascending, true);
@@ -309,6 +311,7 @@ export struct ReaderCatalogContent {
 
   private sort(): void {
     if (!this.current()) return;
+    this.deferredEdge = undefined;
     const ascending = !this.ascending;
     this.ascending = ascending;
     if (!this.catalogComplete && !this.navigationActive) this.onRequireCatalog();
@@ -317,6 +320,7 @@ export struct ReaderCatalogContent {
 
   private locate(): void {
     if (!this.current() || this.currentChapterIndex < 0) return;
+    this.deferredEdge = undefined;
     this.query = '';
     this.pointerMoved = false;
     this.positioned = false;
@@ -324,18 +328,7 @@ export struct ReaderCatalogContent {
     this.updateRows('');
   }
 
-  private scrollEdge(edge: Edge): void {
-    if (!this.current()) return;
-    if (!this.catalogComplete && !this.navigationActive) {
-      this.deferredEdge = edge;
-      this.onRequireCatalog();
-      return;
-    }
-    this.pointerMoved = true;
-    if (!this.layoutReady) {
-      this.deferredEdge = edge;
-      return;
-    }
+  private executeScrollEdge(edge: Edge): void {
     const scope = readerDirectoryScopeKey(this.sourceId, this.bookId);
     readerDirectorySignalScrollIntent(scope);
     try {
@@ -346,9 +339,38 @@ export struct ReaderCatalogContent {
     readerDirectorySignalScrollCommand(scope);
   }
 
+  private flushDeferredEdge(): boolean {
+    if (!this.active || this.tab !== 'directory' || !this.layoutReady || this.deferredEdge === undefined ||
+      (!this.catalogComplete && !this.navigationActive)) {
+      return false;
+    }
+    const edge = this.deferredEdge;
+    this.deferredEdge = undefined;
+    this.pointerMoved = true;
+    this.executeScrollEdge(edge);
+    return true;
+  }
+
+  private onChapterFirstLayout(): void {
+    this.layoutReady = true;
+    if (!this.flushDeferredEdge()) this.placeFlatList();
+  }
+
+  private scrollEdge(edge: Edge): void {
+    if (!this.current()) return;
+    this.pointerMoved = true;
+    if ((!this.catalogComplete && !this.navigationActive) || !this.layoutReady) {
+      this.deferredEdge = edge;
+      if (!this.catalogComplete && !this.navigationActive) this.onRequireCatalog();
+      return;
+    }
+    this.deferredEdge = undefined;
+    this.executeScrollEdge(edge);
+  }
+
   private placeFlatList(): void {
     if (!this.active || !this.layoutReady || this.pointerMoved || this.positioned || this.navigationActive ||
-      this.currentChapterIndex < 0 || this.manga && this.locateRevision === 0) return;
+      this.deferredEdge !== undefined || this.currentChapterIndex < 0 || this.manga && this.locateRevision === 0) return;
     const index = this.tab === 'bookmarks' ? this.bookmarkTarget : this.manga ?
       this.flatIndices.get(this.currentChapterIndex) ?? -1 :
       this.visible.findIndex((entry: LocalReadingTocEntry): boolean => entry.index === this.currentChapterIndex);
@@ -423,7 +445,7 @@ export struct ReaderCatalogContent {
     ReaderDirectoryList({ entries: this.visible, scroller: this.chapters, rowHeight: this.chapterRowHeight(),
       // The empty state is a single natural-height ListItem, even for text chapters.
       naturalRowHeight: this.manga || this.visible.length === 0, edgeEffectMode: EdgeEffect.Spring,
-      onFirstLayout: (): void => { this.layoutReady = true; this.placeFlatList(); },
+      onFirstLayout: (): void => this.onChapterFirstLayout(),
       onScrollOffset: (offset: number): void => this.onScrollOffset(offset),
       onUserScrollIntent: (): void => { this.pointerMoved = true; },
       rowBuilder: (item: RepeatItem<LocalReadingTocEntry>): void => this.chapterRow(item.item),
@@ -447,7 +469,14 @@ export struct ReaderCatalogContent {
         chapterStartBookmarkCreationEnabled: this.bookmarkCreationEnabled, bookmarkActionsEnabled: this.bookmarkWriteEnabled,
         onDownloadChapter: this.onDownloadChapter, onDeleteBookmarks: this.onDeleteBookmarks,
         onCreateChapterStartBookmark: this.onCreateBookmark, onSelectTarget: this.onSelectTarget,
-        onTreeStateChange: (active: boolean): void => { this.navigationActive = active; },
+        onFirstLayout: (): void => this.onChapterFirstLayout(),
+        onTreeStateChange: (active: boolean): void => {
+          if (this.navigationActive !== active) {
+            this.layoutReady = false;
+            this.navigationActive = active;
+          }
+          if (active) this.flushDeferredEdge();
+        },
         onScrollOffset: (offset: number): void => this.onScrollOffset(offset),
         onUserScrollIntent: (): void => { this.pointerMoved = true; },
         onClearSearch: (): void => this.submit(''), fallbackBuilder: (): void => this.flatChapters(),
@@ -522,6 +551,7 @@ export struct ReaderCatalogContent {
         editingCurrent: (): boolean => this.editorAllowed(), variant: 'readerDirectory', mode: 'live',
         compactSheet: this.compact, readingPalette: !this.manga, text: this.query,
         placeholder: this.tab === 'bookmarks' ? '搜索书签' : '搜索章节名称', clearable: true,
+        clearAccessibilityLabel: this.tab === 'bookmarks' ? '清空书签搜索' : '清空章节搜索',
         submitEnabled: this.editorAllowed(), directoryFocusId: this.focusId(), directoryFocusAllowed: this.editorAllowed(),
         directoryDismissRevision: this.searchDismissRevision,
         directoryFocusCurrent: (id: string): boolean => id === this.focusId() && this.editorAllowed(),
