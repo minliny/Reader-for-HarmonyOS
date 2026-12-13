@@ -18,6 +18,7 @@ import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { ReaderEditingScrollBinding } from '../../../ui/layout/ReaderEditingScrollBinding';
 import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
+import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
 import { ReaderBoundedSurface } from '../../../ui/surfaces/ReaderBoundedSurface';
 import { ReaderBoundedSurfaceHeader } from '../../../ui/surfaces/ReaderBoundedSurfaceHeader';
 import type { ReaderReplacePreview } from '../application/ReaderReplaceContracts';
@@ -74,7 +75,7 @@ struct ReaderReplaceEditorTextField {
 
   build() {
     Column({ space: 3 }) {
-      Text(this.label).fontColor(readerAppColor('TOK_READ_MUTED', this.scheme));
+      Text(this.label).fontSize(12).lineHeight('16fp').fontColor(readerAppColor('TOK_READ_MUTED', this.scheme));
       ReaderFormField({
         editingHost: this.editingHost,
         inputIdentity: this.inputIdentity,
@@ -102,12 +103,13 @@ struct ReaderReplaceEditorFlagRow {
 
   build() {
     Row({ space: 8 }) {
-      Text(this.label).layoutWeight(1).fontColor(readerAppColor('TOK_READ_INK', this.scheme));
+      Text(this.label).fontSize(13.5).lineHeight('18fp').layoutWeight(1).fontColor(readerAppColor('TOK_READ_INK', this.scheme));
       Stack({ alignContent: Alignment.Center }) {
         ReaderToggle({
           value: this.value,
           actionEnabled: this.actionEnabled,
           inputIdentity: this.inputIdentity,
+          accessibilityLabel: this.label,
           onToggle: (enabled: boolean): void => {
             if (this.actionEnabled) this.onToggle(enabled);
           },
@@ -184,10 +186,19 @@ export struct ReaderControlReplaceContent {
       this.scopedErrors = createReaderControlReplaceScopedErrors();
       this.previewLoading = false;
     }
+    if (this.layer === 'delete' && !this.localPending && !this.state.mutationPending &&
+      (this.deleteCandidate === undefined ||
+        !this.state.rules.some((item: ReaderReplaceRule): boolean => item.id === this.deleteCandidate?.id))) {
+      this.dismissTemporaryLayer();
+    }
+    if (this.layer === 'editor' && this.state.errorMessage.length > 0) {
+      this.scrollEditorStatusIntoView();
+    }
     this.syncRules();
   }
 
   private onMotionChanged(): void {
+    if (!this.currentInputEnabled()) this.pressTarget = undefined;
     if (this.showingFullRules !== this.fullView()) this.syncRules();
     if (this.motionProgress > 0 && this.motionProgress < 1) this.dismissTemporaryLayer();
   }
@@ -223,6 +234,7 @@ export struct ReaderControlReplaceContent {
   }
 
   private dismissTemporaryLayer(): void {
+    this.editingHost.dismiss();
     if (this.layer === '' && !this.localPending && !this.previewLoading) return;
     const previousLayer = this.layer;
     this.presentationRevision += 1;
@@ -315,7 +327,7 @@ export struct ReaderControlReplaceContent {
             .accessibilitySelected(this.layer !== 'preview')
             .responseRegion(readerActionTouchRegion('100%', this.segmentHeight()))
             .hitTestBehavior(this.currentInputEnabled() ? HitTestMode.Default : HitTestMode.None)
-            .onClick((): void => { if (this.layer === 'preview' && (this.fullInput() || this.quickInput())) this.dismissTemporaryLayer(); });
+            .onClick((): void => { if (this.layer === 'preview' && (this.fullInput() || this.quickInput())) this.cancelTemporaryLayer(); });
           Button(this.compactSegments() ? '预览' : '预览效果', { type: ButtonType.Normal, stateEffect: false })
             .accessibilityText('预览效果')
             .layoutWeight(1).height(this.segmentHeight()).padding(0).borderRadius(8)
@@ -325,18 +337,21 @@ export struct ReaderControlReplaceContent {
             .attributeModifier(new ReaderPressFeedback(readerAppColor(this.layer === 'preview' ? 'TOK_READ_ELEVATED' : 'app.surface.transparent', this.appThemeScheme),
               this.appThemeScheme, 8, 8, this.readyInput(), this.pressTarget?.key === 'preview', false))
             .scale(readerPressScale(this.pressTarget?.key === 'preview', this.reduceMotion))
-            .opacity(readerPressOpacity(this.pressTarget?.key === 'preview', this.reduceMotion))
+            .opacity(readerPressOpacity(this.pressTarget?.key === 'preview', this.reduceMotion,
+              this.readyBusinessState() ? 1 : 0.45))
             .animation(readerPressAnimation(this.reduceMotion))
             .onTouch((event: TouchEvent): void => { this.pressTarget = readerPressTarget(event, this.pressTarget, 'preview', this.readyInput()); })
             .accessibilitySelected(this.layer === 'preview')
+            .accessibilityDescription(this.readyBusinessState() ? '' : '当前不可预览')
             .responseRegion(readerActionTouchRegion('100%', this.segmentHeight()))
             .enabled(this.readyBusinessState())
             .hitTestBehavior(this.readyInput() ? HitTestMode.Default : HitTestMode.None)
             .onClick((): void => { if (this.readyInput()) void this.preview(); });
         }
-          .layoutWeight(1).height(this.segmentHeight() + 6).padding(3).borderRadius(10)
-          .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.appThemeScheme))
-          .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appThemeScheme) });
+          .layoutWeight(1).height(this.segmentHeight() + 6).padding(3)
+          .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appThemeScheme) })
+          .borderRadius(10)
+          .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.appThemeScheme));
 
         if (!this.fullView() && this.systemFontScale < 1.6) this.managementActions();
       }.width('100%').constraintSize({ minHeight: 44 }).alignItems(VerticalAlign.Center);
@@ -454,9 +469,9 @@ export struct ReaderControlReplaceContent {
     }
       .width('100%').constraintSize({ minHeight: this.fullView() ? 64 : 60 })
       .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+      .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appThemeScheme) })
       .borderRadius(14)
       .backgroundColor(readerAppColor('TOK_READ_STRIP', this.appThemeScheme))
-      .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appThemeScheme) })
       .margin({ bottom: 6 });
   }
 
@@ -500,7 +515,7 @@ export struct ReaderControlReplaceContent {
       label: '返回',
       scheme: this.appThemeScheme,
       focusId: `${this.state.sessionKey}:replace-editor:back`,
-      actionEnabled: !this.localPending && !this.state.mutationPending,
+      actionEnabled: this.canCancelTemporaryLayer(),
       onAction: (): void => { if (this.temporaryInputCurrent(opening)) this.cancelTemporaryLayer(); },
     }).hitTestBehavior(this.temporaryInputCurrent(opening) ? HitTestMode.Default : HitTestMode.None);
   }
@@ -528,7 +543,8 @@ export struct ReaderControlReplaceContent {
           onAction: (): void => { if (this.temporaryInputCurrent(opening)) void this.saveEditor(); },
         }).hitTestBehavior(this.temporaryInputCurrent(opening) ? HitTestMode.Default : HitTestMode.None);
       } else if (this.layer === 'delete') {
-        Text(`确定删除“${this.deleteCandidate?.name ?? ''}”吗？`).fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme));
+        Text(`确定删除“${this.deleteCandidate?.name ?? ''}”吗？`).fontSize(14).lineHeight('20fp')
+          .fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme));
         ReaderButton({
           label: '确认删除',
           variant: 'danger',
@@ -543,7 +559,8 @@ export struct ReaderControlReplaceContent {
           },
         }).hitTestBehavior(this.temporaryInputCurrent(opening) ? HitTestMode.Default : HitTestMode.None);
       } else if (this.layer === 'import-confirm') {
-        Text('导入将合并替换规则，相同规则将被覆盖。').fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme));
+        Text('导入将合并替换规则，相同规则将被覆盖。').fontSize(14).lineHeight('20fp')
+          .fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme));
         ReaderButton({
           label: '选择文件并导入',
           scheme: this.appThemeScheme,
@@ -551,13 +568,19 @@ export struct ReaderControlReplaceContent {
           onAction: (): void => { if (this.temporaryInputCurrent(opening)) void this.confirmImport(); },
         }).hitTestBehavior(this.temporaryInputCurrent(opening) ? HitTestMode.Default : HitTestMode.None);
       } else if (this.previewResult !== undefined) {
-        Text(this.previewResult.chapterTitle).fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme));
+        Text(this.previewResult.chapterTitle).fontSize(14.5).lineHeight('20fp').fontWeight(FontWeight.Medium)
+          .fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme));
         Text(`已保存 ${this.previewResult.storedRuleCount} 条，启用 ${this.previewResult.enabledRuleCount} 条${this.previewResult.truncated ? '；仅展示截取片段' : ''}`)
+          .fontSize(12).lineHeight('17fp')
           .fontColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme));
-        Text('替换前').fontWeight(FontWeight.Medium).fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme));
-        Text(this.previewResult.before).fontColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme));
-        Text('替换后').fontWeight(FontWeight.Medium).fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme));
-        Text(this.previewResult.after).fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme));
+        Text('替换前').fontSize(13).lineHeight('18fp').fontWeight(FontWeight.Medium)
+          .fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme));
+        Text(this.previewResult.before).fontSize(13).lineHeight('19fp')
+          .fontColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme));
+        Text('替换后').fontSize(13).lineHeight('18fp').fontWeight(FontWeight.Medium)
+          .fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme));
+        Text(this.previewResult.after).fontSize(13).lineHeight('19fp')
+          .fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme));
       }
       this.statusView();
     }.width('100%').alignItems(HorizontalAlign.Start)
@@ -581,9 +604,7 @@ export struct ReaderControlReplaceContent {
     Scroll(this.editorScroller) { this.editBody(opening); }.width('100%').layoutWeight(1)
       .id(this.editorScroll.idFor(String(opening))).scrollBar(BarState.Auto)
       .onAppear((): void => {
-        if (this.temporaryInputCurrent(opening)) {
-          this.editorScroll.mount(this.getUIContext(), this.editingHost, this.editorScroller, (): number => 0, String(opening));
-        }
+        this.editorScroll.mount(this.getUIContext(), this.editingHost, this.editorScroller, (): number => 0, String(opening));
       })
       .onDisAppear((): void => this.editorScroll.unmount(String(opening)))
       .onAreaChange((): void => this.editingHost.refresh())
@@ -599,7 +620,7 @@ export struct ReaderControlReplaceContent {
           if (this.systemFontScale >= 1.6) {
             ListItem() { this.managementActions(); }
           }
-          if (this.layer === '') {
+          if (this.layer === '' && this.statusViewState().visible) {
             ListItem() {
               Column() { this.statusView(); }.width('100%');
             }
@@ -694,6 +715,7 @@ export struct ReaderControlReplaceContent {
         this.scopedErrors = assignReaderControlReplaceScopedError(
           this.scopedErrors, targetLayer, errorMessageOf(error), ruleId, suppress);
         this.syncRules();
+        if (targetLayer === 'editor') this.scrollEditorStatusIntoView();
       }
     } finally {
       if (current()) this.localPending = false;
@@ -721,16 +743,37 @@ export struct ReaderControlReplaceContent {
   private reload(operationId?: string): void {
     if (this.state.mutationPending || this.localPending) return;
     if (operationId !== undefined && this.state.writeOperationId !== operationId) return;
-    this.perform(async (): Promise<void> => this.onReload(operationId));
+    void this.perform(async (): Promise<void> => this.onReload(operationId), (): void => {
+      if (this.layer !== '' && this.layer !== 'preview' && this.state.status === 'ready' &&
+        !this.state.mutationPending && !this.state.writeBlocked &&
+        !this.state.writeUncertain && !this.state.canonicalReloadRequired) {
+        this.dismissTemporaryLayer();
+      }
+    });
   }
 
   private scopeSummary(rule: ReaderReplaceRule): string {
     return `${rule.scope || '全部书籍'} · ${rule.scopeTitle ? '标题 ' : ''}${rule.scopeContent ? '正文 ' : ''}${rule.scopeSource ? '书源 ' : ''}${rule.isRegex ? '正则' : '纯文本'}`;
   }
 
+  private canCancelTemporaryLayer(): boolean {
+    return !this.state.mutationPending && (!this.localPending || (this.layer === 'preview' && this.previewLoading));
+  }
+
   private cancelTemporaryLayer(): void {
-    if (this.localPending || this.state.mutationPending) return;
+    if (!this.canCancelTemporaryLayer()) return;
     this.dismissTemporaryLayer();
+  }
+
+  private scrollEditorStatusIntoView(): void {
+    if (this.layer !== 'editor') return;
+    try {
+      const context = this.getUIContext();
+      context.postFrameCallback(new ReaderPostLayoutFrame(context, (): void => {
+        if (!this.mounted || this.layer !== 'editor') return;
+        try { this.editorScroller.scrollEdge(Edge.Bottom); } catch (_) { /* Scroller may detach before layout settles. */ }
+      }));
+    } catch (_) { /* Detached test hosts have no UIContext frame callback. */ }
   }
 
   private async saveEditor(): Promise<void> {
@@ -738,11 +781,13 @@ export struct ReaderControlReplaceContent {
     const orderParsed = parseReaderReplaceDraftInt(this.orderDraftText, -2147483648, 2147483647);
     if (!orderParsed.valid) {
       this.scopedErrors = assignReaderControlReplaceScopedError(this.scopedErrors, 'editor', '排序必须为有效整数');
+      this.scrollEditorStatusIntoView();
       return;
     }
     const timeoutParsed = parseReaderReplaceDraftInt(this.timeoutDraftText, 1);
     if (!timeoutParsed.valid) {
       this.scopedErrors = assignReaderControlReplaceScopedError(this.scopedErrors, 'editor', '执行超时必须为大于 0 的整数');
+      this.scrollEditorStatusIntoView();
       return;
     }
     this.draft.order = orderParsed.value;
@@ -779,7 +824,7 @@ export struct ReaderControlReplaceContent {
       isEditable: this.editorDomainEnabled(),
       editingHost: this.editingHost,
       onTextChange: (value: string): void => {
-        if (this.editorTextEnabled(opening)) { this.draft.name = value; this.clearEditorError(); }
+        if (this.editorTextEnabled(opening)) this.updateDraft((d: ReaderControlReplaceDraft): void => { d.name = value; });
       },
     });
     ReaderReplaceEditorTextField({
@@ -790,7 +835,7 @@ export struct ReaderControlReplaceContent {
       isEditable: this.editorDomainEnabled(),
       editingHost: this.editingHost,
       onTextChange: (value: string): void => {
-        if (this.editorTextEnabled(opening)) { this.draft.pattern = value; this.clearEditorError(); }
+        if (this.editorTextEnabled(opening)) this.updateDraft((d: ReaderControlReplaceDraft): void => { d.pattern = value; });
       },
     });
     ReaderReplaceEditorTextField({
@@ -801,7 +846,7 @@ export struct ReaderControlReplaceContent {
       isEditable: this.editorDomainEnabled(),
       editingHost: this.editingHost,
       onTextChange: (value: string): void => {
-        if (this.editorTextEnabled(opening)) { this.draft.replacement = value; this.clearEditorError(); }
+        if (this.editorTextEnabled(opening)) this.updateDraft((d: ReaderControlReplaceDraft): void => { d.replacement = value; });
       },
     });
     ReaderReplaceEditorTextField({
@@ -812,7 +857,7 @@ export struct ReaderControlReplaceContent {
       isEditable: this.editorDomainEnabled(),
       editingHost: this.editingHost,
       onTextChange: (value: string): void => {
-        if (this.editorTextEnabled(opening)) { this.draft.group = value; this.clearEditorError(); }
+        if (this.editorTextEnabled(opening)) this.updateDraft((d: ReaderControlReplaceDraft): void => { d.group = value; });
       },
     });
     ReaderReplaceEditorTextField({
@@ -823,7 +868,7 @@ export struct ReaderControlReplaceContent {
       isEditable: this.editorDomainEnabled(),
       editingHost: this.editingHost,
       onTextChange: (value: string): void => {
-        if (this.editorTextEnabled(opening)) { this.draft.scope = value; this.clearEditorError(); }
+        if (this.editorTextEnabled(opening)) this.updateDraft((d: ReaderControlReplaceDraft): void => { d.scope = value; });
       },
     });
     ReaderReplaceEditorTextField({
@@ -834,7 +879,7 @@ export struct ReaderControlReplaceContent {
       isEditable: this.editorDomainEnabled(),
       editingHost: this.editingHost,
       onTextChange: (value: string): void => {
-        if (this.editorTextEnabled(opening)) { this.draft.excludeScope = value; this.clearEditorError(); }
+        if (this.editorTextEnabled(opening)) this.updateDraft((d: ReaderControlReplaceDraft): void => { d.excludeScope = value; });
       },
     });
     ReaderReplaceEditorTextField({

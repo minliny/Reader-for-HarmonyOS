@@ -22,6 +22,7 @@ import {
  * press/preview state, and binds actions to the current control session. */
 @Component
 export struct ReaderControlChapterProgressCard {
+  @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
   @Prop appScheme: string = 'day';
   @Prop frosted: boolean = false;
   @Prop chapterTitle: string = '';
@@ -40,7 +41,6 @@ export struct ReaderControlChapterProgressCard {
   @Prop sliderEnabled: boolean = true;
   @Prop pageBookmarkStatus: 'unknown' | 'empty' | 'bookmarked' = 'unknown';
   @Prop pageBookmarkEnabled: boolean = false;
-  @Prop bookmarkInputEnabled: boolean = false;
   // Observe the panel's own animation targets, including its shared press state.
   @Link quickOrModulePress: string;
   @Link pageBookmarkFill: number;
@@ -73,6 +73,11 @@ export struct ReaderControlChapterProgressCard {
     return this.cachedProgressCallback;
   }
 
+  private resolvedCardHeight(): number {
+    void this.metricsRevision;
+    return this.cardHeight;
+  }
+
   build() {
     Column({ space: 0 }) {
       this.chapterRow();
@@ -81,7 +86,7 @@ export struct ReaderControlChapterProgressCard {
     }
     .width('100%')
     .id('reader-control-chapter-progress-card')
-    .height(this.cardHeight)
+    .height(this.resolvedCardHeight())
     .alignItems(HorizontalAlign.Start)
     .attributeModifier(new ReaderPanelFrame('reader-card', this.appScheme, false, undefined, undefined, this.frosted));
   }
@@ -179,7 +184,7 @@ export struct ReaderControlChapterProgressCard {
             .fontWeight(TYPE_READER_CONTROLS_RETAINED_QUICK_ACTION_LABEL.fontWeight)
             .fontSize(11).lineHeight(`${15 * Math.max(1, this.sessionFontScale)}vp`).halfLeading(true).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             .fontColor(readerAppColor(this.pageBookmarkStatus === 'bookmarked' ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.appScheme));
-        }.width(this.bookmarkWidth).height(this.bookmarkHeight).justifyContent(FlexAlign.Center).borderRadius(14)
+        }.width(this.bookmarkWidth).height(this.bookmarkHeight).justifyContent(FlexAlign.Center)
           .backgroundColor(readerPressSurface(this.pageBookmarkStatus === 'bookmarked' ?
             readerAppColor('TOK_READ_ACTIVE_SOFT', this.appScheme) :
             this.frosted ? readerFrostedInnerSurfaceColor('elevated', this.appScheme) :
@@ -189,8 +194,10 @@ export struct ReaderControlChapterProgressCard {
           .opacity(readerPressOpacity(this.quickOrModulePress === 'bookmark', this.reduceMotion))
           .border({ width: 1, color: readerAppColor(this.pageBookmarkStatus === 'bookmarked' ? 'TOK_READ_PRIMARY' :
             'app.border.readerConfig', this.appScheme) })
+          .borderRadius(this.bookmarkHeight / 2)
           .shadow(this.frosted && this.pageBookmarkStatus !== 'bookmarked' ?
-            readerFloatingPlateShadow(this.appScheme) : READER_NO_SHADOW);
+            readerFloatingPlateShadow(this.appScheme) : READER_NO_SHADOW)
+          .accessibilityLevel('no-hide-descendants');
       }.id('novel-bookmark-pill').width(this.bookmarkWidth).height(this.bookmarkHeight)
         .responseRegion({
           x: 0,
@@ -199,12 +206,15 @@ export struct ReaderControlChapterProgressCard {
           height: readerControlBookmarkPillHitBounds(this.bookmarkHeight, this.bookmarkLaneHeight).height,
         })
         .padding(0).backgroundColor(Color.Transparent)
+        .accessibilityGroup(true)
         .accessibilityText(this.pageBookmarkStatus === 'bookmarked' ? '已加书签，点击移除' : '加书签')
         .enabled(this.pageBookmarkEnabled)
         .onTouch(this.onBookmarkPress)
         .opacity(this.pageBookmarkEnabled ? 1 : .45)
         .onClick(this.bookmarkClickHandler(this.actionScope));
-    }.width('100%').id('reader-control-chapter-bookmark-lane').height(this.bookmarkLaneHeight).padding({ left: 11, right: 11 });
+    }.width('100%').id('reader-control-chapter-bookmark-lane').height(this.bookmarkLaneHeight).padding({ left: 11, right: 11 })
+      .hitTestBehavior(this.menuOccludesActions ? HitTestMode.None : HitTestMode.Default)
+      .accessibilityLevel(this.menuOccludesActions ? 'no-hide-descendants' : 'auto');
   }
 
   @Builder
@@ -259,6 +269,7 @@ export struct ReaderControlChapterProgressCard {
     .id('reader-control-chapter-progress-lane')
     .height(this.progressLaneHeight)
     .padding({ left: 11, right: 11 })
-    .alignItems(VerticalAlign.Center);
+    .alignItems(VerticalAlign.Center)
+    .accessibilityLevel(this.menuOccludesActions ? 'no-hide-descendants' : 'auto');
   }
 }

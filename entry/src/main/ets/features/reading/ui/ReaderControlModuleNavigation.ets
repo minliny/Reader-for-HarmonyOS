@@ -28,13 +28,20 @@ export struct ReaderControlModuleNavigation {
   @Prop hasMeasuredProfile: boolean = false;
   @Prop ttsUnavailable: boolean = false;
   @Prop reduceMotion: boolean = false;
-  @Prop actionEnabled: boolean = false;
+  @Prop @Watch('onActionEnabledChanged') actionEnabled: boolean = false;
   @Prop actionScope: string = '';
   @State private pressedModule: string = '';
   private pressedPointer: number = -1;
   // Rebind the panel's guard when its presented action scope changes.
   moduleClickHandler: (module: ReaderControlNavigationModule, scope: string) => () => void =
     (_module: ReaderControlNavigationModule, _scope: string): (() => void) => (): void => {};
+
+  private onActionEnabledChanged(): void {
+    if (!this.actionEnabled) {
+      this.pressedModule = '';
+      this.pressedPointer = -1;
+    }
+  }
 
   aboutToDisappear(): void {
     this.pressedModule = '';
@@ -72,7 +79,6 @@ export struct ReaderControlModuleNavigation {
         }
         .width(MODULE_CIRCLE_SIZE)
         .height(MODULE_CIRCLE_SIZE)
-        .borderRadius(MODULE_CIRCLE_RADIUS)
         .backgroundColor(this.isActiveModule(module) ?
           readerAppColor('TOK_READ_PRIMARY', this.appScheme) :
           (this.frosted ?
@@ -85,7 +91,8 @@ export struct ReaderControlModuleNavigation {
             color: this.frosted ?
               readerFrostedInnerSurfaceColor('navPillBorder', this.appScheme) :
               readerAppColor('TOK_READ_STRIP_LINE', this.appScheme),
-          });
+          })
+        .borderRadius(MODULE_CIRCLE_RADIUS);
 
         Text(label)
           .width('100%')
@@ -122,6 +129,7 @@ export struct ReaderControlModuleNavigation {
     .backgroundColor(Color.Transparent)
     .borderRadius(MODULE_CIRCLE_RADIUS)
     .opacity(module === 'tts' && this.ttsUnavailable ? 0.72 : 1)
+    .accessibilityDescription(module === 'tts' && this.ttsUnavailable ? '当前不支持朗读，点击查看原因' : '')
     .attributeModifier(new ReaderActionAccessibility(label, this.actionEnabled, this.isActiveModule(module), true, undefined, 'nativeButton'))
     .onTouch((event: TouchEvent): void => this.observePress(event, module))
     .onClick(this.moduleClickHandler(module, this.actionScope));

@@ -55,7 +55,7 @@ export class ReaderFrostedSurfaceModifier implements AttributeModifier<CommonAtt
 
   applyNormalAttribute(instance: CommonAttribute): void {
     new ReaderBackgroundEffectModifier(this.fill, this.effect).applyNormalAttribute(instance);
-    instance.border(this.border);
+    if (this.border !== undefined) instance.border(this.border);
     if (typeof this.radius !== 'number' || this.radius > 0) instance.borderRadius(this.radius).clip(this.clip);
     if (this.shadow !== undefined) instance.shadow(this.shadow);
   }
@@ -248,14 +248,17 @@ export class ReaderImmersiveMaterialModifier implements AttributeModifier<Common
 }
 
 export function applyReaderPopupMaterial(options: CustomPopupOptions, decision: ReaderSurfaceMaterialDecision): boolean {
-  if (!decision.native) return false;
   if (deviceInfo.distributionOSApiVersion >= 260000) {
     try {
       if (deviceInfo.apiAvailable('26.0.0')) {
-        const material = readerImmersiveMaterial(decision);
-        if (material === undefined) return false;
-        options.systemMaterial = material;
-        return true;
+        if (decision.native) {
+          const material = readerImmersiveMaterial(decision);
+          if (material !== undefined) {
+            options.systemMaterial = material;
+            return true;
+          }
+        }
+        options.systemMaterial = uiMaterial.Material.empty;
       }
     } catch (_) { /* Use the popup's regular background. */ }
   }
@@ -263,14 +266,17 @@ export function applyReaderPopupMaterial(options: CustomPopupOptions, decision: 
 }
 
 export function applyReaderSheetMaterial(options: SheetOptions, decision: ReaderSurfaceMaterialDecision): boolean {
-  if (!decision.native) return false;
   if (deviceInfo.distributionOSApiVersion >= 260000) {
     try {
       if (deviceInfo.apiAvailable('26.0.0')) {
-        const material = readerImmersiveMaterial(decision);
-        if (material === undefined) return false;
-        options.systemMaterial = material;
-        return true;
+        if (decision.native) {
+          const material = readerImmersiveMaterial(decision);
+          if (material !== undefined) {
+            options.systemMaterial = material;
+            return true;
+          }
+        }
+        options.systemMaterial = uiMaterial.Material.empty;
       }
     } catch (_) { /* Use the sheet's regular background. */ }
   }

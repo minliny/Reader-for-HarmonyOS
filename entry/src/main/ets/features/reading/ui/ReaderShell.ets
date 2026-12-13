@@ -571,19 +571,42 @@ export struct ReaderShell {
     this.onReadingReady(chapterIndex, this.sourceId, this.bookId, this.readingReadyGeneration);
   }
 
+  private isMangaChapterNavigable(chapterIndex: number): boolean {
+    if (this.tocEntries.length > 0) {
+      return this.tocEntries.some(entry => entry.index === chapterIndex && entry.navigable !== false);
+    }
+    const entries = this.remoteSession?.entries;
+    if (entries === undefined || entries.length === 0) return false;
+    return entries.some(entry => entry.index === chapterIndex && entry.navigable !== false && entry.url.trim().length > 0);
+  }
+
   private selectAdjacentMangaChapter(direction: number): void {
     if (direction !== -1 && direction !== 1) return;
-    const current = this.tocEntries.findIndex(entry => entry.index === (this.requestedChapterIndex ?? this.directoryCurrentChapterIndex));
+    const targetIndex = this.requestedChapterIndex ?? this.directoryCurrentChapterIndex;
+    if (this.tocEntries.length > 0) {
+      const current = this.tocEntries.findIndex(entry => entry.index === targetIndex);
+      if (current < 0) return;
+      // A historical cached group can be resumed without becoming selectable.
+      for (let next = current + direction; next >= 0 && next < this.tocEntries.length; next += direction) {
+        if (this.tocEntries[next].navigable !== false) { this.onSelectChapter(this.tocEntries[next].index); return; }
+      }
+      return;
+    }
+    const entries = this.remoteSession?.entries;
+    if (entries === undefined || entries.length === 0) return;
+    const current = entries.findIndex(entry => entry.index === targetIndex);
     if (current < 0) return;
-    // A historical cached group can be resumed without becoming selectable.
-    for (let next = current + direction; next >= 0 && next < this.tocEntries.length; next += direction) {
-      if (this.tocEntries[next].navigable !== false) { this.onSelectChapter(this.tocEntries[next].index); return; }
+    for (let next = current + direction; next >= 0 && next < entries.length; next += direction) {
+      if (entries[next].navigable !== false && entries[next].url.trim().length > 0) {
+        this.onSelectChapter(entries[next].index);
+        return;
+      }
     }
   }
 
   private onMangaAdjacentChapterReady(identity: string, chapterIndex: number, chapterTitle: string): void {
     if (this.contentKind !== 'manga' || identity !== this.mangaIdentityKey() ||
-      !Number.isSafeInteger(chapterIndex) || !this.tocEntries.some(entry => entry.index === chapterIndex && entry.navigable !== false)) return;
+      !Number.isSafeInteger(chapterIndex) || !this.isMangaChapterNavigable(chapterIndex)) return;
     // An internal transfer retains its Surface. Explicit directory/source
     // requests still increment mangaChapterRequestGeneration and remount it.
     this.onAdjacentChapterCommitted(chapterIndex, chapterTitle);

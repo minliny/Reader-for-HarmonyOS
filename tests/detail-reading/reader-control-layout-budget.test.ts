@@ -4,6 +4,7 @@ import {
   ReaderControlGeometryHost,
   ReaderControlPanelLayoutGeometry,
   resolveReaderControlMoreSheetBudget,
+  resolveReaderPanelControlMetrics,
 } from '../../entry/src/main/ets/features/reading/ui/ReaderControlLayout.ts';
 import { resolveReaderControlLayout } from '../../entry/src/main/ets/features/reading/ui/ReaderLayoutGeometry.ts';
 import {
@@ -243,10 +244,10 @@ test('resolveReaderControlMoreSheetBudget() keeps initial net slot dimensions wi
 
     assert.ok(budget.initialNetWidth <= clippedSlotWidth - 32,
       `netWidth ${budget.initialNetWidth} > ${clippedSlotWidth - 32}`);
-    assert.ok(budget.initialNetHeight <= Math.max(1, clippedSlotHeight - 16),
-      `netHeight ${budget.initialNetHeight} > ${clippedSlotHeight - 16}`);
-    assert.ok(budget.initialNetHeight < clippedSlotHeight || clippedSlotHeight <= 1,
-      `netHeight ${budget.initialNetHeight} must stay strictly below clippedSlotHeight ${clippedSlotHeight}`);
+    assert.ok(budget.initialNetHeight <= Math.max(1, clippedSlotHeight),
+      `netHeight ${budget.initialNetHeight} > ${clippedSlotHeight}`);
+    assert.equal(budget.initialNetHeight, Math.max(1, clippedSlotHeight),
+      `netHeight ${budget.initialNetHeight} must equal clippedSlotHeight ${clippedSlotHeight}`);
   }
 });
 
@@ -360,6 +361,75 @@ test('ReaderControlGeometryHost.layout() scales consistently across 390x844, 427
         assert.equal(tight.fullPanelTop, tight.topBarTop);
       }
     }
+  } finally {
+    liveMetrics = createDefaultReaderWindowMetrics();
+  }
+});
+
+test('settings quick-island budget at 390x844 @ 1.0x fits inside 214vp viewport while keeping >= 44vp touch targets', () => {
+  const metrics = makeMetrics(390, 844, { systemFontScale: 1.0 });
+  const layout = resolveReaderControlLayout(390, 844, false, metrics, 0, undefined, true);
+  const quickViewportHeight = layout.contentBudget?.quickContentHeightVp ?? 0;
+  assert.equal(quickViewportHeight, 214);
+
+  const controls = resolveReaderPanelControlMetrics(1.0);
+  assert.ok(controls.choiceTouchMinHeight >= 44);
+  assert.ok(controls.switchRowMinHeight >= 44);
+  assert.ok(controls.moreTouchMinHeight >= 44);
+
+  // Single-card settings quick-island height breakdown at 1.0x:
+  // outer vertical padding (0) + card vertical padding (5 + 4) + border (1) +
+  // 3 gaps (3 * 2 = 6) + label (18) + page-turn row (44) + 2 switch rows with divider (44 + 0.5 + 44) + more row (44).
+  const settingsQuickContentHeight = 9 + 1 + 6 + 18 + controls.choiceTouchMinHeight +
+    (2 * controls.switchRowMinHeight + 0.5) + controls.moreTouchMinHeight;
+  assert.ok(
+    settingsQuickContentHeight <= quickViewportHeight,
+    `settings quick-island content (${settingsQuickContentHeight}vp) must fit within ${quickViewportHeight}vp`,
+  );
+});
+
+test('expanded directSheet respects statusBarRect, interactive safe margins, and dockAlignment', () => {
+  const session = openReaderControlSession(createReaderControlSessionState(), 0);
+  const directory = enterReaderControlModule(session, 'directory', 0);
+  try {
+    const metrics = makeMetrics(900, 720, { safeTop: 10, safeBottom: 16 });
+    metrics.statusBarRect = new ReaderRectVp(0, 6, 900, 28);
+    metrics.statusBarHeight = 28;
+    metrics.gestureInsets = new ReaderInsetsVp(18, 0, 24, 28);
+    liveMetrics = metrics;
+
+    const layout = resolveReaderControlLayout(900, 720, true, liveMetrics, 0, undefined, true);
+    let alignment: 'left' | 'center' | 'right' = 'right';
+    const geometry = new ReaderControlPanelLayoutGeometry({
+      layout: (): typeof layout => layout,
+      visualVisibilityProgress: (): number => 1,
+      visualExpansionProgress: (): number => 1,
+      visualDirectSheet: (): boolean => true,
+      controlPresented: (): boolean => true,
+      directSheetEnabled: (): boolean => true,
+      reduceMotion: (): boolean => false,
+      dockAlignment: () => alignment,
+      directSheetTranslateY: (): number => 0,
+      dockTranslateY: (): number => 0,
+      editingOffset: (): number => 0,
+      contentLocation: () => readerControlContentLocation(directory),
+      baseContentLocation: () => readerControlContentLocation(session),
+      rootScreenX: (): number => 0,
+      rootScreenY: (): number => 0,
+      nativeMotionActive: (): boolean => false,
+      launchActive: (): boolean => false,
+      launchFrame: () => assert.fail('unexpected launch frame'),
+    });
+
+    assert.equal(geometry.directSheetBottom(), 28);
+    assert.equal(geometry.directSheetHeight(), 720 - 28 - (6 + 28));
+    assert.equal(geometry.directSheetLeft(), 900 - layout.fullPanelWidth - 24);
+
+    alignment = 'left';
+    assert.equal(geometry.directSheetLeft(), 18);
+
+    alignment = 'center';
+    assert.equal(geometry.directSheetLeft(), (900 - layout.fullPanelWidth) / 2);
   } finally {
     liveMetrics = createDefaultReaderWindowMetrics();
   }

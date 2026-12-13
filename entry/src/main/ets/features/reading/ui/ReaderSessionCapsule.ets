@@ -95,9 +95,10 @@ export class ReaderSessionCapsuleFrame implements AttributeModifier<CommonAttrib
   private readonly density: number;
   private readonly pressed: boolean;
   private readonly material: ReaderCustomSurfacePaint | undefined;
+  private readonly radius: number;
 
   constructor(scheme: string, surface: string, border: string, shadow: string, density: number = 1, pressed: boolean = false,
-    material?: ReaderCustomSurfacePaint) {
+    material?: ReaderCustomSurfacePaint, radius: number = READER_SESSION_CAPSULE_RADIUS) {
     this.scheme = scheme;
     this.surface = surface;
     this.border = border;
@@ -105,6 +106,7 @@ export class ReaderSessionCapsuleFrame implements AttributeModifier<CommonAttrib
     this.density = density;
     this.pressed = pressed;
     this.material = material;
+    this.radius = radius;
   }
 
   applyNormalAttribute(instance: CommonAttribute): void {
@@ -112,18 +114,19 @@ export class ReaderSessionCapsuleFrame implements AttributeModifier<CommonAttrib
     const paint = readerSessionCapsuleSurfacePaint(this.scheme, frosted, this.density, this.shadow, this.border);
     const border: BorderOptions = { width: paint.border.width, color: paint.border.color };
     if (frosted) {
-      const press = new ReaderPressFeedback(Color.Transparent, this.scheme, READER_SESSION_CAPSULE_RADIUS,
-        READER_SESSION_CAPSULE_RADIUS, true, this.pressed, false);
+      const press = new ReaderPressFeedback(Color.Transparent, this.scheme, this.radius,
+        this.radius, true, this.pressed, false);
       new ReaderFrostedSurfaceModifier(this.pressed ? press.pressedSurface() : Color.Transparent,
         readerSurfaceLayerEffect('innerCard', this.scheme),
-        border, READER_SESSION_CAPSULE_RADIUS, paint.innerClip, readerSurfaceShadowOptions(paint.innerShadow)).applyNormalAttribute(instance);
+        border, this.radius, paint.innerClip, readerSurfaceShadowOptions(paint.innerShadow)).applyNormalAttribute(instance);
       return;
     }
     const fill = readerSessionCapsuleColor('surface', this.scheme, this.surface);
     readerClearSurfaceEffect(instance);
-    new ReaderPressFeedback(fill, this.scheme, READER_SESSION_CAPSULE_RADIUS,
-      READER_SESSION_CAPSULE_RADIUS, true, this.pressed, false).applyNormalAttribute(instance);
-    instance.border(border)
+    instance.border(border);
+    new ReaderPressFeedback(fill, this.scheme, this.radius,
+      this.radius, true, this.pressed, false).applyNormalAttribute(instance);
+    instance
       .shadow(readerSurfaceShadowOptions(paint.innerShadow))
       .clip(paint.innerClip);
   }
@@ -285,13 +288,13 @@ export struct ReaderSessionCapsule {
         .width('100%').height('100%')
         .attributeModifier(new ReaderSessionCapsuleFrame(this.themeScheme, this.surfaceColor, this.surfaceBorderColor, this.shadowColor,
           this.metricsRevision < 0 ? 1 : readerWindowMetrics().densityPixels, this.interactionEnabled && this.pressPointer >= 0,
-          this.capsuleMaterial()));
+          this.capsuleMaterial(), this.metrics().paintHeight / 2));
       }
       .scale(readerPressScale(this.pressPointer >= 0, this.reduceMotion))
       .opacity(readerPressOpacity(this.pressPointer >= 0, this.reduceMotion))
       .animation(readerPressAnimation(this.reduceMotion))
       .width(this.finalWidth()).height(this.metrics().paintHeight)
-      .borderRadius(READER_SESSION_CAPSULE_RADIUS)
+      .borderRadius(this.metrics().paintHeight / 2)
       .shadow(readerSurfaceShadowOptions(this.capsuleLayers().outerShadow))
       .clip(this.capsuleLayers().outerClip)
       .hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');

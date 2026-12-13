@@ -62,7 +62,7 @@ import { ReaderPageTurnStage, type ReaderPageTurnRenderPage } from './ReaderPage
 import { ReaderReadingFailureSurface, type ReaderSourceSwitchRecoveryTarget } from './ReaderReadingFailureSurface';
 import { ReaderRecoveryOverlay } from './ReaderRecoveryOverlay';
 import { ReaderSessionCapsule } from './ReaderSessionCapsule';
-import type { ReaderSessionCapsuleType } from './ReaderSessionCapsuleModel';
+import type { ReaderSessionCapsuleSnapshot, ReaderSessionCapsuleType } from './ReaderSessionCapsuleModel';
 import { ReaderSessionLaunchStage } from './ReaderSessionLaunchStage';
 import { ReaderStatusBarPaper } from './ReaderStatusBarPaper';
 import type { ReaderAuxiliarySessionHost } from './ReaderAuxiliarySessionHost';
@@ -221,6 +221,10 @@ export struct ReaderMountedReadingScene {
     void this.interactionBlocked;
     void this.totalChapters;
     void this.directoryEntries.length;
+    void this.sourceId;
+    void this.bookId;
+    void this.sourceName;
+    void this.bookTitle;
     void this.bookmarkLoadMessage;
     void this.bookmarkRecovery.bookmarks.generation;
     void this.bookmarkRecovery.offline.generation;
@@ -230,6 +234,14 @@ export struct ReaderMountedReadingScene {
     void this.chrome.controlOpenRevision;
     void this.chrome.controlDirectoryEntriesRevision;
     void this.chrome.tocEntries.length;
+    void this.chrome.chapterTitle;
+    void this.chrome.controlTemporaryLayerPresented;
+    void this.chrome.dismissControlTemporaryRevision;
+    void this.chrome.retireControlTemporaryRevision;
+    void this.chrome.quickSearchQuery;
+    void this.chrome.quickSearchRevision;
+    void this.chrome.controlReplaceState;
+    void this.chrome.controlBookmarkLoadFailed;
     void this.chrome.brightnessPercent;
     void this.chrome.brightnessRevision;
     void this.chrome.appearanceSnapshot;
@@ -247,6 +259,9 @@ export struct ReaderMountedReadingScene {
     void this.session.phase;
     void this.session.mounted;
     void this.session.exitRequested;
+    void this.session.entryCatalogLoading;
+    void this.session.entryCatalogLoadFailed;
+    void this.session.contentMetrics;
     void this.session.autoPageRevision;
     void this.session.autoPageStatus;
     void this.session.autoPageRemainingSeconds;
@@ -266,6 +281,38 @@ export struct ReaderMountedReadingScene {
     void this.session.ttsFailurePolicy;
     void this.session.ttsHttpEngines;
     return this.actors!.controlDirectory.syncPanelFrame(this.view!.resources);
+  }
+
+  private presentedSessionCapsule(): ReaderSessionCapsuleSnapshot | undefined {
+    void this.session.mounted;
+    void this.session.exitRequested;
+    void this.session.phase;
+    void this.session.autoPageStatus;
+    void this.session.autoPageRemainingSeconds;
+    void this.session.autoPageRevision;
+    void this.session.ttsState;
+    void this.pageTurn.pageTurnSettlementActive;
+    void this.controlObscured;
+    void this.interactionBlocked;
+    void this.chrome.controlSession;
+    return this.actors!.capsule.presentedSessionCapsule();
+  }
+
+  @Builder
+  private standingSessionCapsule() {
+    ReaderSessionCapsule({
+      type: this.presentedSessionCapsule()!.type,
+      sessionState: this.presentedSessionCapsule()!.sessionState,
+      countdown: this.presentedSessionCapsule()!.countdown,
+      themeScheme: this.view!.scheme(),
+      fontScale: this.actors!.viewport.layoutSnapshot().systemFontScale,
+      measurementIdentity: this.actors!.capsule.sessionCapsuleMeasurementIdentity(this.presentedSessionCapsule()!.type),
+      interactionEnabled: !this.pageTurn.pageTurnInputOwned,
+      onToggle: (): void => this.view!.onToggleSessionCapsule(),
+      onMeasured: (width: number, height: number, identity: string, type: ReaderSessionCapsuleType): void =>
+        this.actors!.capsule.onSessionCapsuleMeasured(identity, type, width, height),
+    }).position({ x: this.actors!.capsule.sessionCapsuleLayout().sessionX,
+      y: this.actors!.capsule.sessionCapsuleLayout().sessionY }).zIndex(8);
   }
 
   @Builder
@@ -620,7 +667,8 @@ export struct ReaderMountedReadingScene {
           overlayOpacity: !this.chrome.windowControlsPresented && this.actors!.turn.bookmarkPullMounted()
             ? readerBookmarkWellOpacity(this.pageTurn.bookmarkPageOffsetY)
             : 0,
-        }).id('reader-status-bar-underlay').zIndex(10).hitTestBehavior(HitTestMode.None);
+        }).id('reader-status-bar-underlay').zIndex(readerControlHostVisible(this.chrome.controlSession) ? 6 : 10)
+          .hitTestBehavior(HitTestMode.None);
       }
 
       if (this.showChapterLoading()) {
@@ -642,21 +690,8 @@ export struct ReaderMountedReadingScene {
         }).zIndex(6);
       }
 
-      if (this.overlayState.sessionLaunch === undefined &&
-        !this.actors!.playback.controlVisible() && this.actors!.capsule.shouldShowSessionCapsule()) {
-        ReaderSessionCapsule({
-          type: this.actors!.capsule.sessionCapsuleType(),
-          sessionState: this.actors!.capsule.sessionCapsuleState(),
-          countdown: this.actors!.capsule.sessionCapsuleCountdown(),
-          themeScheme: this.view!.scheme(),
-          fontScale: this.actors!.viewport.layoutSnapshot().systemFontScale,
-          measurementIdentity: this.actors!.capsule.sessionCapsuleMeasurementIdentity(this.actors!.capsule.sessionCapsuleType()),
-          interactionEnabled: !this.pageTurn.pageTurnInputOwned,
-          onToggle: (): void => this.view!.onToggleSessionCapsule(),
-          onMeasured: (width: number, height: number, identity: string, type: ReaderSessionCapsuleType): void =>
-            this.actors!.capsule.onSessionCapsuleMeasured(identity, type, width, height),
-        }).position({ x: this.actors!.capsule.sessionCapsuleLayout().sessionX,
-          y: this.actors!.capsule.sessionCapsuleLayout().sessionY }).zIndex(8);
+      if (this.overlayState.sessionLaunch === undefined && this.presentedSessionCapsule() !== undefined) {
+        this.standingSessionCapsule();
       }
 
       if (this.showSourceSwitchPreparation()) {

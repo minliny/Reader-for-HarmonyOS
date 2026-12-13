@@ -47,6 +47,7 @@ import {
   defaultReaderControlIntent,
   openReaderControlMoreSheet,
   readerControlContentLocation,
+  readerControlTargetLocation,
   readerMoreDismissTarget,
   readerMoreSheetIntentHandler,
   type ReaderControlDocumentSnapshot,
@@ -146,6 +147,7 @@ export struct ReaderControlPanel {
   @State private moreSheetNetHeight: number = 0;
   private moreSheetGeneration: number = 0;
   @State private editingOffsetY: number = 0;
+  @State private directSheetEditingOffsetY: number = 0;
   @StorageProp('readerControlAlignment') @Watch('refreshDockPlacement') private manualControlAlignment: string = 'center';
   @StorageProp('readerAppForeground') @Watch('refreshDockPlacement') private gripForeground: boolean = true;
   @StorageProp('readerWindowMetricsRevision') @Watch('onEditingWindowChanged') private editingMetricsRevision: number = 0;
@@ -168,6 +170,8 @@ export struct ReaderControlPanel {
     hasIntent: (): boolean => this.onIntent !== defaultReaderControlIntent,
     editingOffset: (): number => this.editingOffsetY,
     setEditingOffset: (offset: number): void => { this.editingOffsetY = offset; },
+    directSheetEditingOffset: (): number => this.directSheetEditingOffsetY,
+    setDirectSheetEditingOffset: (offset: number): void => { this.directSheetEditingOffsetY = offset; },
     alignmentPreference: (): string => this.manualControlAlignment,
     foreground: (): boolean => this.gripForeground,
     holdsPlacement: (): boolean => this.quickHome.holdingPlacement(),
@@ -343,6 +347,7 @@ export struct ReaderControlPanel {
     const resolved: ReaderControlMoreSheetMode = mode !== '' ? mode : module;
     // Retain the current presentation, including its input reservation, through onClosed.
     if (this.moreSheetMode !== '') return;
+    this.clearQuickOrModulePress();
     this.moreSheetGeneration++;
     this.moreSheetVisible = true;
     this.moreEditorOpen = false;
@@ -392,6 +397,10 @@ export struct ReaderControlPanel {
 
   private onControlSessionChanged(): void {
     this.motion.onControlSessionChanged();
+    const target = readerControlTargetLocation(this.controlSession);
+    if (target.level === 'hidden' || this.geometry.directSheetVisible()) {
+      this.clearQuickOrModulePress();
+    }
     const loc = readerControlContentLocation(this.controlSession);
     if (this.moreSheetMode !== '' && (loc.level !== 'secondary' || loc.module !== this.moreSheetMode)) {
       this.closeMoreSheet();
@@ -406,6 +415,7 @@ export struct ReaderControlPanel {
   }
 
   aboutToDisappear(): void {
+    this.clearQuickOrModulePress();
     this.closeMoreSheet();
     this.finishMoreSheet(this.moreSheetGeneration);
     this.cachedMoreSheetPresentation = undefined;
@@ -417,6 +427,9 @@ export struct ReaderControlPanel {
     const previous = this.deliveredFrame;
     const next = this.panelFrame;
     this.deliveredFrame = next;
+    if (next.geometry.temporary.layer !== '' || !next.geometry.inputEnabled || next.geometry.obscured) {
+      this.clearQuickOrModulePress();
+    }
     if (next.geometry.temporary.dismissRevision !== this.lastDismissRevision ||
       next.geometry.temporary.retireRevision !== this.lastRetireRevision) {
       const retired = next.geometry.temporary.retireRevision !== this.lastRetireRevision;
@@ -451,13 +464,13 @@ export struct ReaderControlPanel {
     return readerCustomSurfacePaint(role, this.navigationPreferences);
   }
 
-  private panelSurfacePaint(topOnlyCorners: boolean = false): ReaderControlShellPaint {
+  private panelSurfacePaint(topOnlyCorners: boolean = false, direct: boolean = false): ReaderControlShellPaint {
     this.editingMetricsRevision;
     const scheme = this.appScheme;
     const preferences = this.navigationPreferences;
     const capabilities = readerHarmonyCapabilities();
     const densityBucket = readerSurfaceDensityBucket(readerWindowMetrics().densityPixels);
-    const key = `${scheme}:${preferences.override}:${preferences.renderMode}:${capabilities.materialLevel}:${densityBucket}:${topOnlyCorners ? 1 : 0}`;
+    const key = `${direct ? 1 : 0}|${scheme}:${preferences.override}:${preferences.renderMode}:${capabilities.materialLevel}:${densityBucket}:${topOnlyCorners ? 1 : 0}`;
     let paint = this.shellPaintCache.get(key);
     if (paint === undefined) {
       const frosted = resolveReaderCustomSurfacePaint('controlPanel', preferences, capabilities).frosted;
@@ -466,12 +479,20 @@ export struct ReaderControlPanel {
       const radius: number | OutlineRadiuses = topOnlyCorners
         ? { topLeft: TOK_RADIUS_XL, topRight: TOK_RADIUS_XL, bottomLeft: 0, bottomRight: 0 }
         : TOK_RADIUS_XL;
+      const outerRadius: number | OutlineRadiuses = topOnlyCorners
+        ? {
+            topLeft: TOK_RADIUS_XL + spec.outlineWidth,
+            topRight: TOK_RADIUS_XL + spec.outlineWidth,
+            bottomLeft: 0,
+            bottomRight: 0,
+          }
+        : TOK_RADIUS_XL + spec.outlineWidth;
       paint = {
         inner: new ReaderFrostedSurfaceModifier(frosted ? Color.Transparent : spec.fill,
           frosted ? readerFrostedPanelMaterial(spec.scheme) : undefined, undefined, radius, layers.innerClip,
           readerSurfaceShadowOptions(layers.innerShadow)),
         outer: new ReaderControlShellElevation(
-          { width: spec.outlineWidth, color: spec.outline, radius },
+          { width: spec.outlineWidth, color: spec.outline, radius: outerRadius, style: OutlineStyle.SOLID },
           readerSurfaceShadowOptions(layers.outerShadow), layers.outerClip),
       };
       this.shellPaintCache.set(key, paint);
@@ -499,6 +520,11 @@ export struct ReaderControlPanel {
     if (direct) return !this.motionPaint.directSheetClosing && this.motionPaint.visualVisibilityProgress > 0;
     return !this.geometry.directSheetVisible() &&
       (this.motionPaint.visualVisibilityProgress > 0 || this.motionPaint.visualHeldPointerId >= 0);
+  }
+
+  private clearQuickOrModulePress(): void {
+    this.quickOrModulePointer = -1;
+    if (this.quickOrModulePress.length > 0) this.quickOrModulePress = '';
   }
 
   private observeQuickOrModulePress(event: TouchEvent, key: string, enabled: boolean): void {
@@ -549,7 +575,6 @@ export struct ReaderControlPanel {
     ReaderBoundedSurface({
       specId: 'bookshelf-book-action',
       scheme: this.topBarOwner.effectiveScheme(),
-      header: (): void => { this.controlMoreSheetHeader(); },
       actions: (): void => { this.controlMoreSheetActions(presentationId); },
     });
   }
@@ -602,10 +627,11 @@ export struct ReaderControlPanel {
     }
       .width('100%')
       .height('100%')
-      .padding({ left: 16, right: 16, bottom: 16 })
+      .padding({ left: 16, right: 16 })
   }
 
   private moreSheetBudget(): ReaderControlMoreSheetBudget {
+    this.editingMetricsRevision;
     const spec = resolveSheetSpec('reader-control-details');
     const metrics = readerWindowMetrics();
     const scale = Math.max(1, this.currentFacts().geometry.fontScale);
@@ -646,7 +672,7 @@ export struct ReaderControlPanel {
       onContentBoundsChange: (width: number, height: number): void => {
         if (this.moreSheetMode === '') return;
         const netWidth = Math.max(0, width - 32);
-        const netHeight = Math.max(0, height - 16);
+        const netHeight = Math.max(0, height);
         if (Math.abs(netWidth - this.moreSheetNetWidth) > 0.5 ||
           Math.abs(netHeight - this.moreSheetNetHeight) > 0.5) {
           this.moreSheetNetWidth = netWidth;
@@ -662,14 +688,14 @@ export struct ReaderControlPanel {
   private PanelSurface($$: ReaderPanelSurfaceProps) {
     Stack() {
       Stack().width('100%').height('100%')
-        .attributeModifier(this.panelSurfacePaint($$.direct && this.geometry.directSheetBottom() === 0).inner)
+        .attributeModifier(this.panelSurfacePaint($$.direct && this.geometry.directSheetBottom() === 0, $$.direct).inner)
     }.id($$.direct ? 'reader-control-direct-sheet-shell' : 'reader-control-motion-shell')
       .width($$.frame.shell.width).height($$.frame.shell.height).position({ x: 0, y: $$.frame.shell.y })
       .borderRadius($$.direct && this.geometry.directSheetBottom() === 0
         ? { topLeft: TOK_RADIUS_XL, topRight: TOK_RADIUS_XL, bottomLeft: 0, bottomRight: 0 }
         : TOK_RADIUS_XL)
       .opacity($$.direct ? 1 : $$.frame.shell.opacity)
-      .attributeModifier(this.panelSurfacePaint($$.direct && this.geometry.directSheetBottom() === 0).outer)
+      .attributeModifier(this.panelSurfacePaint($$.direct && this.geometry.directSheetBottom() === 0, $$.direct).outer)
       .hitTestBehavior(HitTestMode.None)
   }
 
@@ -683,6 +709,8 @@ export struct ReaderControlPanel {
       y: $$.frame.header.y - Math.max(0, (READER_CONTROL_HEADER_TOUCH_SIZE - $$.frame.header.height) / 2),
     })
       .opacity($$.direct && this.motion.contentLocation().module === 'replace' ? 1 : $$.frame.header.opacity)
+      .accessibilityLevel(($$.direct && this.motion.contentLocation().module === 'replace' ? 1 : $$.frame.header.opacity) > 0
+        ? 'auto' : 'no-hide-descendants')
       .hitTestBehavior(HitTestMode.Transparent).zIndex(2)
   }
 
@@ -706,10 +734,12 @@ export struct ReaderControlPanel {
             .margin({ top: 11 })
             .id('reader-control-island-grabber');
         }.width('100%').height('100%').hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');
-      }.width($$.frame.shell.width).height(26).padding(0).backgroundColor(Color.Transparent)
-        .position({ x: 0, y: $$.frame.shell.y })
+      }.width(Math.min(120, Math.max(44, $$.frame.shell.width * 0.4))).height(26).padding(0).backgroundColor(Color.Transparent)
+        .position({ x: ($$.frame.shell.width - Math.min(120, Math.max(44, $$.frame.shell.width * 0.4))) / 2, y: $$.frame.shell.y })
+        .responseRegion({ x: 0, y: 0, width: '100%', height: 26 })
         .zIndex(3)
         .accessibilityText('展开更多配置')
+        .accessibilityLevel(this.motion.contentInputEnabled() ? 'auto' : 'no-hide-descendants')
         .hitTestBehavior(this.motion.contentInputEnabled() ? HitTestMode.Default : HitTestMode.None)
         .onClick(this.motion.controlActionHandler((): void => {
           const target = this.grabberMoreModule();
@@ -732,7 +762,8 @@ export struct ReaderControlPanel {
           .opacity(this.geometry.directSheetVisible() ? 1 : this.motionPaint.moduleMotionOpacity)
       }
     }.width($$.frame.content.width).height($$.frame.content.height)
-      .position({ x: $$.frame.content.x, y: $$.frame.content.y }).borderRadius(8 + 4 * $$.frame.progress).clip(true)
+      .position({ x: $$.frame.content.x, y: $$.frame.content.y })
+      .borderRadius(Math.max(0, TOK_RADIUS_XL - $$.frame.content.x)).clip(true)
       .id($$.direct ? 'reader-control-direct-sheet-content-clip' : 'reader-control-motion-content-clip')
       .opacity($$.direct ? 1 : $$.frame.content.opacity)
       .enabled(this.surfaceActive($$.direct) && this.motion.contentInputEnabled())
@@ -764,7 +795,7 @@ export struct ReaderControlPanel {
       if (!$$.direct && this.motion.baseContentLocation().level === 'secondary') {
         if ($$.frame.progress < 0.5 && readerControlHasQuickContentSurface(this.motion.baseContentLocation().module)) {
           this.ContentFill({ frame: $$.frame, full: false })
-        } else if (readerControlHasFullContentSurface(this.motion.baseContentLocation().module)) {
+        } else if ($$.frame.progress >= 0.5 && readerControlHasFullContentSurface(this.motion.baseContentLocation().module)) {
           this.ContentFill({ frame: $$.frame, full: true })
         }
       }
@@ -813,6 +844,7 @@ export struct ReaderControlPanel {
   private BaseDockControls($$: ReaderPanelFrameProps) {
     Stack({ alignContent: Alignment.TopStart }) { ReaderControlBrightnessRail({ quick: this.quickHome }) }
       .width($$.frame.brightness.width).height($$.frame.brightness.height).position({ x: $$.frame.brightness.x, y: $$.frame.brightness.y })
+      .clip(true)
       .opacity($$.frame.brightness.opacity).enabled(this.surfaceActive(false) && $$.frame.brightness.opacity > 0)
       .hitTestBehavior(this.surfaceActive(false) && this.currentFacts().geometry.temporary.layer === '' &&
         $$.frame.brightness.opacity > 0 ? HitTestMode.Default : HitTestMode.None)
@@ -856,6 +888,8 @@ export struct ReaderControlPanel {
             reduceMotion: this.currentFacts().geometry.reduceMotion,
             nativeId: 'reader-control-more-menu',
             drainPendingClose: true,
+            hasHeader: true,
+            header: (): void => { this.controlMoreSheetHeader(); },
             content: (): void => { this.controlMoreMenu(id); },
             onRequestClose: (): void => { this.topBarOwner.requestCloseMoreSheet(id); },
             onClosed: (): void => { this.topBarOwner.finishMoreSheet(id); },
@@ -877,6 +911,7 @@ export struct ReaderControlPanel {
           .id('reader-control-module-home')
           .width($$.frame.content.width).height($$.frame.content.height)
           .edgeEffect(EdgeEffect.None)
+          .onScrollStart((): void => this.clearQuickOrModulePress())
           .enableScrollInteraction(!readerControlExtentFits(this.quickHome.homeContentMinimumHeight(), $$.frame.content.height));
       } else {
         ReaderControlPanelModuleContent({
@@ -903,12 +938,12 @@ export struct ReaderControlPanel {
       appScheme: this.appScheme,
       frosted: this.surfaceMaterial('controlPanel').frosted,
       chapterTitle: this.currentFacts().document.chapterTitle,
-      titleHeight: this.quickHome.homeMetric('chapterTitleHeight', 34),
+      titleHeight: Math.min(this.quickHome.chapterTitleLaneHeight(), this.quickHome.chapterTitleHeight()),
       titleLaneHeight: this.quickHome.chapterTitleLaneHeight(),
       cardHeight: this.quickHome.homeChapterCardHeight(),
       totalChapters: this.currentFacts().document.totalChapters,
       readableChapterPosition: this.currentFacts().document.readableChapterPosition,
-      menuOccludesActions: this.topBarOwner.menuVisible() || this.currentFacts().geometry.temporary.layer === 'moreMenu',
+      menuOccludesActions: this.topBarOwner.menuVisible() || this.currentFacts().geometry.temporary.layer !== '',
       previousEnabled: this.quickHome.canStepChapter(-1),
       nextEnabled: this.quickHome.canStepChapter(1),
       actionScope: this.motion.controlActionScope(),
@@ -921,7 +956,6 @@ export struct ReaderControlPanel {
       sliderEnabled: this.quickHome.canSeekProgress(),
       pageBookmarkStatus: this.currentFacts().document.bookmarks.pageStatus,
       pageBookmarkEnabled: this.currentFacts().document.bookmarks.pageEnabled,
-      bookmarkInputEnabled: this.currentFacts().document.bookmarks.pageEnabled,
       quickOrModulePress: $quickOrModulePress,
       pageBookmarkFill: $pageBookmarkFill,
       pageBookmarkTuck: $pageBookmarkTuck,
@@ -962,11 +996,11 @@ export struct ReaderControlPanel {
       frosted: this.surfaceMaterial('controlPanel').frosted,
       activeModule: this.motion.activeNavigationModule(),
       navHeight: this.currentFacts().geometry.layout.contentBudget?.navigationHeightVp ?? READER_CONTROL_MOTION_NAVIGATION_HEIGHT,
-      labelHeight: Math.max(1, this.currentFacts().geometry.fontScale) <= 1 ? 13.889 : 15 * Math.max(1, this.currentFacts().geometry.fontScale),
+      labelHeight: 15 * Math.max(1, this.currentFacts().geometry.fontScale),
       hasMeasuredProfile: true,
       ttsUnavailable: this.currentFacts().playback.speech.state.status === 'unavailable',
       reduceMotion: this.currentFacts().geometry.reduceMotion,
-      actionEnabled: true,
+      actionEnabled: this.motion.navigationInputEnabled(),
       actionScope: this.motion.controlActionScope(),
       moduleClickHandler: (module: ReaderControlNavigationModule, _scope: string): (() => void) =>
         this.motion.controlActionHandler((): void => {

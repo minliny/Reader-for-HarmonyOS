@@ -46,6 +46,24 @@ export class ReaderOverlayChromeStack<T> {
     return entry;
   }
 
+  updateLeaseStyle(token: string, expectedLeaseId: number, style: T): boolean {
+    const index = this.entries.findIndex((entry: ReaderOverlayChromeEntry<T>): boolean => entry.token === token);
+    if (index < 0 || this.entries[index].leaseId !== expectedLeaseId) {
+      return false;
+    }
+    const current = this.entries[index];
+    this.entries[index] = {
+      token: current.token,
+      style,
+      leaseId: current.leaseId,
+      owner: current.owner,
+      routeGeneration: current.routeGeneration,
+      mountId: current.mountId,
+      accepts: current.accepts,
+    };
+    return index === this.entries.length - 1;
+  }
+
   remove(token: string): { changed: boolean; active: T | undefined } {
     return this.removeLease(token);
   }

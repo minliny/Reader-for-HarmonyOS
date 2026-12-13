@@ -100,6 +100,7 @@ export struct ReaderControlDirectoryContent {
   }
 
   private onInputChanged(): void {
+    if (!this.canAct()) this.pressTarget = undefined;
     if (this.editorFocused && this.editorInputCurrent?.() === false) this.dismissDirectoryEditing();
   }
 
@@ -184,9 +185,10 @@ export struct ReaderControlDirectoryContent {
   private directoryBody() {
     Column({ space: 6 }) {
       Stack({ alignContent: Alignment.Start }) {
-        Row().width('100%').height(this.tabHeight() + 6).borderRadius(11)
-          .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.appThemeScheme))
+        Row().width('100%').height(this.tabHeight() + 6)
           .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appThemeScheme) })
+          .borderRadius(11)
+          .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.appThemeScheme))
           .hitTestBehavior(HitTestMode.None);
         Stack({ alignContent: Alignment.Start }) {
           if (this.reduceMotion) {

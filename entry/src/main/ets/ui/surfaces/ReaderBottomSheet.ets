@@ -1,6 +1,6 @@
 import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../common/HarmonyCapabilityPolicy';
 import { canUseReaderNativeHostSurface, resolveReaderModalScrimColor } from '../../common/HarmonyCapabilityPolicy';
-import { acquireAppOverlayChrome, ReaderOverlayChromeLease } from '../../common/ReaderOverlayChromePort';
+import { acquireAppOverlayChrome, ReaderOverlayChromeLease, type ReaderWindowChromeStyleSpec } from '../../common/ReaderOverlayChromePort';
 import { readerUiScrimmedStatusChrome } from './ReaderOverlayChromeHelper';
 import { READER_LAYOUT_DEBUG_BUILD, ReaderLayoutOverlayRoot, newReaderLayoutModalId, publishReaderLayoutModal }
   from '../../ui/foundation/ReaderLayoutInvariantSignals';
@@ -25,13 +25,13 @@ import { readerNativeSheetSurfacePaint } from './ReaderReadingPanelPaint';
 @Component
 export struct ReaderBottomSheet {
   @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
-  @StorageProp('readerSystemScheme') private systemScheme: string = 'day';
-  @StorageProp('readerNavigationAppearancePreferences') private appearancePreferences: ReaderNavigationPreferences =
-    defaultNavigationPreferences();
+  @StorageProp('readerSystemScheme') @Watch('onAppSchemeChanged') private systemScheme: string = 'day';
+  @StorageProp('readerNavigationAppearancePreferences') @Watch('onAppSchemeChanged')
+  private appearancePreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
   @Prop @Watch('onVisibilityChanged') visible: boolean = false;
   @Prop specId: SheetSpecId = 'bookshelf-book-action';
   @Prop surfaceWidth: number = 390;
-  @Prop scheme: string = 'day';
+  @Prop @Watch('onAppSchemeChanged') scheme: string = 'day';
   @Prop reduceMotion: boolean = false;
   @Prop nativeId: string = '';
   @Prop drainPendingClose: boolean = false;
@@ -82,6 +82,11 @@ export struct ReaderBottomSheet {
     this.onVisibilityChanged();
   }
 
+  private resetMeasuredBounds(): void {
+    this.measuredHeaderHeight = 0;
+    this.measuredFooterHeight = 0;
+  }
+
   aboutToDisappear(): void {
     const pendingClose = !this.visible && (this.closeTimeout !== undefined ||
       this.activePresentationMode !== 'none' || this.coverVisible || this.nativeSheetVisible);
@@ -92,6 +97,7 @@ export struct ReaderBottomSheet {
     this.nativeSheetVisible = false;
     this.nativeSheetHostMounted = false;
     this.activePresentationMode = 'none';
+    this.resetMeasuredBounds();
     this.clearCloseTimeout();
     this.releaseChromeClaim();
     this.layoutOverlay?.unmount();
@@ -122,12 +128,22 @@ export struct ReaderBottomSheet {
 
   private chromeClaimToken(): string { return `bottom-sheet:${this.layoutModalId}`; }
 
-  private claimChrome(): void {
+  private buildChromeStyle(): ReaderWindowChromeStyleSpec {
     const useNative = this.usesNativeSheet() ? this.nativeSheetMaterial().native : false;
     const scrimColor = resolveReaderModalScrimColor(this.appearancePreferences, this.scheme,
       readerAppColor(this.spec().hostMaskRole, this.scheme), false, useNative, true, false);
+    return readerUiScrimmedStatusChrome(this.scheme, scrimColor);
+  }
+
+  private onAppSchemeChanged(): void {
+    if (!this.mounted || !this.visible) return;
+    if (this.chromeClaimLease === undefined || !this.chromeClaimLease.isActive()) return;
+    this.chromeClaimLease.updateStyle(this.buildChromeStyle());
+  }
+
+  private claimChrome(): void {
     const nextLease = acquireAppOverlayChrome(this.chromeClaimToken(),
-      readerUiScrimmedStatusChrome(this.scheme, scrimColor), {
+      this.buildChromeStyle(), {
         owner: 'bottom-sheet',
         mountId: `${this.layoutModalId}`,
         accepts: (): boolean => this.mounted && this.visible,
@@ -149,6 +165,7 @@ export struct ReaderBottomSheet {
     this.clearCloseTimeout();
     if (this.visible) {
       this.closedReported = false;
+      if (this.activePresentationMode === 'none') this.resetMeasuredBounds();
       if (this.activePresentationMode === 'sheet' || (this.activePresentationMode === 'none' && this.usesNativeSheet())) {
         this.activePresentationMode = 'sheet';
         this.nativeSheetHostMounted = true;
@@ -168,6 +185,7 @@ export struct ReaderBottomSheet {
           this.opened = false;
           this.nativeSheetHostMounted = false;
           if (this.activePresentationMode === 'sheet') this.activePresentationMode = 'none';
+          this.resetMeasuredBounds();
           this.reportLayoutModal();
           this.emitClosedOnce();
         }, this.closeDurationMs() + 240);
@@ -248,7 +266,10 @@ export struct ReaderBottomSheet {
         if (this.activePresentationMode === 'cover') this.activePresentationMode = 'none';
         this.reportLayoutModal();
         if (!this.mounted) return;
-        if (!this.visible) this.emitClosedOnce();
+        if (!this.visible) {
+          this.resetMeasuredBounds();
+          this.emitClosedOnce();
+        }
         else {
           // Reopen after native retirement if visibility changed during dismissal.
           void Promise.resolve().then((): void => {
@@ -270,6 +291,9 @@ export struct ReaderBottomSheet {
       preferType: SheetType.BOTTOM,
       dragBar: false,
       showClose: false,
+      radius: { topLeft: this.spec().borderRadius, topRight: this.spec().borderRadius },
+      borderWidth: paint.border !== undefined ? { top: paint.border.width, left: paint.border.width, right: paint.border.width, bottom: 0 } : undefined,
+      borderColor: paint.border?.color,
       blurStyle: paint.material === 'frosted' ? BlurStyle.COMPONENT_THICK : BlurStyle.NONE,
       backgroundColor: paint.fill ?? Color.Transparent,
       maskColor: scrimColor,
@@ -298,6 +322,7 @@ export struct ReaderBottomSheet {
         if (!this.mounted) return;
         if (!this.visible) {
           this.nativeSheetHostMounted = false;
+          this.resetMeasuredBounds();
           this.emitClosedOnce();
         } else {
           void Promise.resolve().then((): void => {
@@ -347,7 +372,6 @@ export struct ReaderBottomSheet {
     .height(this.fillSurfaceHeight && this.maxSurfaceCapHeight() > 0 ? '100%' : undefined)
     .constraintSize({ maxHeight: this.maxSurfaceCapHeight() })
     .padding({ bottom: this.frameBottomPadding() })
-    .border(this.nativeSheetFrameBorder())
     .id(this.layoutOverlay?.id(this.transitionNativeId()) ?? this.transitionNativeId())
     .onAppear((): void => this.layoutOverlay?.mount(this.getUIContext(), this.transitionNativeId()))
     .onDisAppear((): void => this.layoutOverlay?.unmount());
@@ -459,11 +483,11 @@ export struct ReaderBottomSheet {
       }.width('100%')
         .height(this.fillSurfaceHeight && this.maxSurfaceCapHeight() > 0 ? this.maxSurfaceCapHeight() : undefined)
         .padding({ bottom: this.frameBottomPadding() })
-        .borderRadius({ topLeft: this.spec().borderRadius, topRight: this.spec().borderRadius })
         .backgroundColor(this.frameMaterial().frosted ? Color.Transparent :
           readerSurfaceLayerSpec('modalSheet', this.scheme, 'solid').fill)
         .backgroundEffect(this.frameMaterial().frosted ? readerFrostedSheetMaterial(this.scheme) : undefined, READER_EFFECT_SYS_OPTIONS)
         .border(this.frameBorder())
+        .borderRadius({ topLeft: this.spec().borderRadius, topRight: this.spec().borderRadius })
         .clip(true);
     }.id(this.transitionNativeId()).width(Math.min(this.surfaceWidth, this.spec().maxWidth, this.frameViewport().width))
       .renderGroup(!this.frameMaterial().frosted && (!this.opened || !this.visible))
@@ -526,11 +550,6 @@ export struct ReaderBottomSheet {
   private solidFrameBorder(): BorderOptions {
     const spec = readerSurfaceLayerSpec('modalSheet', this.scheme, 'solid');
     return { width: { top: spec.outlineWidth }, color: spec.outline };
-  }
-
-  private nativeSheetFrameBorder(): BorderOptions | undefined {
-    const border = readerNativeSheetSurfacePaint(this.nativeSheetMaterial(), this.scheme).border;
-    return border === undefined ? undefined : { width: { top: border.width }, color: border.color };
   }
 
   private sheetViewport(): ReaderBottomSheetViewport {

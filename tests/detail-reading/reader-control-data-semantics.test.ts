@@ -21,9 +21,13 @@ import {
 import { readerTtsSupportedPlaybackRates } from '../../foundation-contracts/src/main/ets/contracts/ReaderTtsPlaybackRates.ts';
 import {
   admitTtsDeleteConfirm,
+  backReaderControlPanel,
   cancelTtsDeleteConfirmation,
   createReaderControlSessionState,
+  dismissReaderControlSession,
+  enterReaderControlModule,
   normalizeTtsRatePreview,
+  openReaderControlSession,
   readerControlAutoPageTimerEditable,
   readerControlCanStepChapter,
   readerControlHostClosing,
@@ -34,6 +38,10 @@ import {
   shouldClearTtsRatePreview,
   syncTtsDeleteCandidate,
 } from '../../entry/src/main/ets/features/reading/presentation/ReaderControlState.ts';
+import {
+  ReaderContentSearchPublication,
+  type ReaderContentSearchGateway,
+} from '../../entry/src/main/ets/features/reading/presentation/ReaderContentSearchPublication.ts';
 import {
   ReaderControlDirectorySession,
   resolveReaderControlCatalogDocumentFacts,
@@ -51,6 +59,14 @@ import {
   ReaderWindowMetricsSnapshot,
   createDefaultReaderWindowMetrics,
 } from '../../entry/src/main/ets/ui/foundation/ReaderWindowMetrics.ts';
+import {
+  readerDirectoryObserveScrollIntent,
+  readerDirectoryScopeKey,
+  readerDirectorySignalScrollIntent,
+} from '../../entry/src/main/ets/features/reading/application/ReaderDirectoryNavigation.ts';
+import {
+  ReaderControlSelectionObservations,
+} from '../../entry/src/main/ets/features/reading/presentation/ReaderControlSelectionRouting.ts';
 import {
   readableTocCount,
   readableTocPosition,
@@ -1238,4 +1254,163 @@ test('ReaderPlaybackAndControlController.setTtsRate drives the full 31-step TTS 
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.equal(renderState.session.ttsState.rate, READER_TTS_RATE_MAX);
   assert.equal(persistedCalls.at(-1)?.ratePercent, 200);
+});
+
+test('ReaderControlDirectorySession preserves search results on subpanel back-to-home and fully resets on control close', async () => {
+  const pub = new ReaderContentSearchPublication();
+  let closeCalls = 0;
+  let resetSearchCalls = 0;
+  let searchBumpCalls = 0;
+  const gateway: ReaderContentSearchGateway = {
+    readContentSearchCacheScope: async () => ({ cachedChapters: 3, totalChapters: 10 }),
+    searchContentPage: async (_bookId, _keyword, limit, offset) => ({
+      results: [{
+        sourceId: 'src',
+        bookId: 'book-1',
+        bookName: 'Book',
+        chapterIndex: 0,
+        chapterOffset: 12,
+        matchLength: 2,
+        snippetStart: 0,
+        chapterTitle: '第一章',
+        snippet: '关键词测试',
+      }],
+      offset,
+      limit,
+      hasMore: true,
+      nextCursor: 'cur-1',
+    }),
+    closeContentSearch: async () => { closeCalls += 1; },
+  };
+
+  let session = openReaderControlSession(createReaderControlSessionState(), 0);
+  const directory = new ReaderControlDirectorySession(
+    session,
+    {
+      geometry: () => ({
+        invalidateBackdrop: () => undefined,
+        hideKeyboardIfVisible: () => undefined,
+        dismissTemporaryLayers: () => undefined,
+      }) as never,
+      publish: (next) => { session = next; },
+      applyWindowPolicy: () => undefined,
+      cancelAutomaticStart: () => undefined,
+      scheduleSpeechFollow: () => undefined,
+      publishClosing: () => undefined,
+      windowOwnedByControl: () => true,
+      preparation: () => ({ suspend: () => undefined, drain: () => undefined }),
+      search: () => pub,
+      bumpSearchRevision: () => { searchBumpCalls += 1; },
+      replace: () => ({ advancePanel: () => undefined }) as never,
+      preparePage: () => undefined,
+      resetSearch: () => { pub.cancel(); resetSearchCalls += 1; },
+      canResumeReading: () => true,
+      resumeAutomatic: () => undefined,
+    },
+    {} as never,
+  );
+
+  session = enterReaderControlModule(session, 'search', 0);
+  directory.admit(session);
+  pub.run(gateway, 'book-1', '关键词', 30, () => true, () => undefined);
+  await new Promise(resolve => setImmediate(resolve));
+
+  const live = pub.stateAt(0);
+  assert.equal(live.kind, 'results');
+  const liveScope = pub.resultScrollScopeFor(live);
+  assert.ok(liveScope > 0);
+
+  // Backing out from search subpanel to home retires cursor while keeping results & clickable scope.
+  session = backReaderControlPanel(
+    session,
+    { showDurationMs: 0, dismissDurationMs: 0, morphDurationMs: 0, navigateDurationMs: 0 },
+    '',
+  ).state;
+  directory.admit(session);
+  assert.equal(closeCalls, 1);
+  assert.equal(searchBumpCalls, 1);
+  const afterBack = pub.stateAt(0);
+  assert.equal(afterBack.kind, 'results');
+  assert.equal(pub.resultScrollScopeFor(afterBack), liveScope);
+
+  // Full control bar close commits cancel() + resetSearch(), clearing state to idle & scope === 0.
+  session = enterReaderControlModule(session, 'search', 0);
+  directory.admit(session);
+  session = dismissReaderControlSession(session, 0);
+  directory.admit(session);
+  assert.equal(resetSearchCalls, 1);
+  assert.deepEqual(pub.stateAt(0), { kind: 'idle' });
+  assert.equal(pub.resultScrollScopeFor(pub.stateAt(0)), 0);
+  assert.equal(pub.resultScrollScopeFor(live), 0);
+});
+
+test('readerDirectorySignalScrollIntent notifies subscribed directory surface observers', () => {
+  const scope = readerDirectoryScopeKey('src-1', 'book-1');
+  let intentObserved = 0;
+  const unsubscribe = readerDirectoryObserveScrollIntent(scope, () => { intentObserved += 1; });
+  try {
+    readerDirectorySignalScrollIntent(scope);
+    assert.equal(intentObserved, 1);
+  } finally {
+    unsubscribe();
+  }
+});
+
+test('ReaderControlSelectionObservations.observeDirectory reads live epoch after dispatch', () => {
+  let selectionToken = 1;
+  let visualEpoch = 1;
+  const owner = {
+    sourceId: 'local',
+    bookId: 'book-1',
+    lifecycleToken: 1,
+    selectionToken: 1,
+    controlOpenRevision: 1,
+    mounted: true,
+    exitRequested: false,
+    controlVisible: true,
+    controlClosing: false,
+  };
+  let ticket: {
+    sourceId: string;
+    bookId: string;
+    lifecycleToken: number;
+    selectionToken: number;
+    controlOpenRevision: number;
+    targetChapterIndex: number;
+  } | undefined;
+  const published: Array<{ stage: string; epoch: number }> = [];
+  const observations = new ReaderControlSelectionObservations({
+    selectionToken: () => selectionToken,
+    ticket: () => ticket,
+    owner: () => owner,
+    readingIdentity: () => 'reading-1',
+    publishQuick: () => undefined,
+    publishDirectory: (stage, facts) => {
+      published.push({ stage, epoch: facts.epoch });
+    },
+  });
+
+  observations.observeDirectory(
+    {
+      readingId: 'reading-1',
+      fromChapterIndex: 0,
+      chapterIndex: 1,
+      readEpoch: () => visualEpoch,
+    },
+    () => {
+      selectionToken = 2;
+      owner.selectionToken = 2;
+      visualEpoch = 2;
+      ticket = {
+        sourceId: 'local',
+        bookId: 'book-1',
+        lifecycleToken: 1,
+        selectionToken: 2,
+        controlOpenRevision: 1,
+        targetChapterIndex: 1,
+      };
+    },
+  );
+
+  assert.deepEqual(published, [{ stage: 'selection-admitted', epoch: 2 }]);
 });

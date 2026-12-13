@@ -166,6 +166,7 @@ export struct ReaderCatalogContent {
     this.pressTarget = undefined;
     this.active = false;
     this.pendingRowsRefresh = false;
+    this.deferredEdge = undefined;
     this.rowRevision += 1;
     this.editingHost?.dismiss();
   }
@@ -194,6 +195,7 @@ export struct ReaderCatalogContent {
     this.layoutReady = false;
     this.positioned = false;
     this.pointerMoved = false;
+    this.deferredEdge = undefined;
     this.navigationActive = false;
     this.onScrollOffset(0);
     this.updateRows(this.query, this.ascending, false, true);
@@ -202,7 +204,12 @@ export struct ReaderCatalogContent {
   private onRowsChanged(): void { this.updateRows(); }
 
   private onInteractionEnabledChanged(): void {
-    if (this.active && this.interactionEnabled && this.pendingRowsRefresh) {
+    if (!this.interactionEnabled) {
+      this.pressTarget = undefined;
+      this.deferredEdge = undefined;
+      return;
+    }
+    if (this.active && this.pendingRowsRefresh) {
       this.pendingRowsRefresh = false;
       this.updateRows();
     }
@@ -242,20 +249,15 @@ export struct ReaderCatalogContent {
       this.bookmarkLoading = readerBookmarkLoadState(entries) === 'loading';
     }
     if (scrollTop && this.layoutReady) {
+      this.deferredEdge = undefined;
       try {
         (tab === 'bookmarks' ? this.bookmarks : this.chapters).scrollEdge(Edge.Top);
       } catch (_error) {
         // Scroller may be detached during tab transition.
       }
-    } else if (this.deferredEdge !== undefined && this.catalogComplete && tab === 'directory' && this.layoutReady) {
-      const edge = this.deferredEdge;
-      this.deferredEdge = undefined;
-      try {
-        this.chapters.scrollEdge(edge);
-      } catch (_error) {
-        // Scroller may still be attaching before first layout.
-      }
-    } else this.placeFlatList();
+    } else if (!this.flushDeferredEdge()) {
+      this.placeFlatList();
+    }
   }
 
   private updateRows(query: string = this.query, ascending: boolean = this.ascending,
@@ -302,6 +304,7 @@ export struct ReaderCatalogContent {
 
   private submit(query: string, fromEditor: boolean = false): void {
     if (!(fromEditor ? this.editorAllowed() : this.current())) return;
+    this.deferredEdge = undefined;
     this.query = query;
     if (this.tab === 'directory' && !this.catalogComplete && !this.navigationActive) this.onRequireCatalog();
     this.updateRows(query, this.ascending, true);
@@ -309,6 +312,7 @@ export struct ReaderCatalogContent {
 
   private sort(): void {
     if (!this.current()) return;
+    this.deferredEdge = undefined;
     const ascending = !this.ascending;
     this.ascending = ascending;
     if (!this.catalogComplete && !this.navigationActive) this.onRequireCatalog();
@@ -317,6 +321,7 @@ export struct ReaderCatalogContent {
 
   private locate(): void {
     if (!this.current() || this.currentChapterIndex < 0) return;
+    this.deferredEdge = undefined;
     this.query = '';
     this.pointerMoved = false;
     this.positioned = false;
@@ -324,18 +329,7 @@ export struct ReaderCatalogContent {
     this.updateRows('');
   }
 
-  private scrollEdge(edge: Edge): void {
-    if (!this.current()) return;
-    if (!this.catalogComplete && !this.navigationActive) {
-      this.deferredEdge = edge;
-      this.onRequireCatalog();
-      return;
-    }
-    this.pointerMoved = true;
-    if (!this.layoutReady) {
-      this.deferredEdge = edge;
-      return;
-    }
+  private executeScrollEdge(edge: Edge): void {
     const scope = readerDirectoryScopeKey(this.sourceId, this.bookId);
     readerDirectorySignalScrollIntent(scope);
     try {
@@ -346,9 +340,38 @@ export struct ReaderCatalogContent {
     readerDirectorySignalScrollCommand(scope);
   }
 
+  private flushDeferredEdge(): boolean {
+    if (!this.active || this.tab !== 'directory' || !this.layoutReady || this.deferredEdge === undefined ||
+      (!this.catalogComplete && !this.navigationActive)) {
+      return false;
+    }
+    const edge = this.deferredEdge;
+    this.deferredEdge = undefined;
+    this.pointerMoved = true;
+    this.executeScrollEdge(edge);
+    return true;
+  }
+
+  private onChapterFirstLayout(): void {
+    this.layoutReady = true;
+    if (!this.flushDeferredEdge()) this.placeFlatList();
+  }
+
+  private scrollEdge(edge: Edge): void {
+    if (!this.current()) return;
+    this.pointerMoved = true;
+    if ((!this.catalogComplete && !this.navigationActive) || !this.layoutReady) {
+      this.deferredEdge = edge;
+      if (!this.catalogComplete && !this.navigationActive) this.onRequireCatalog();
+      return;
+    }
+    this.deferredEdge = undefined;
+    this.executeScrollEdge(edge);
+  }
+
   private placeFlatList(): void {
     if (!this.active || !this.layoutReady || this.pointerMoved || this.positioned || this.navigationActive ||
-      this.currentChapterIndex < 0 || this.manga && this.locateRevision === 0) return;
+      this.deferredEdge !== undefined || this.currentChapterIndex < 0 || this.manga && this.locateRevision === 0) return;
     const index = this.tab === 'bookmarks' ? this.bookmarkTarget : this.manga ?
       this.flatIndices.get(this.currentChapterIndex) ?? -1 :
       this.visible.findIndex((entry: LocalReadingTocEntry): boolean => entry.index === this.currentChapterIndex);
@@ -423,9 +446,12 @@ export struct ReaderCatalogContent {
     ReaderDirectoryList({ entries: this.visible, scroller: this.chapters, rowHeight: this.chapterRowHeight(),
       // The empty state is a single natural-height ListItem, even for text chapters.
       naturalRowHeight: this.manga || this.visible.length === 0, edgeEffectMode: EdgeEffect.Spring,
-      onFirstLayout: (): void => { this.layoutReady = true; this.placeFlatList(); },
+      onFirstLayout: (): void => this.onChapterFirstLayout(),
       onScrollOffset: (offset: number): void => this.onScrollOffset(offset),
-      onUserScrollIntent: (): void => { this.pointerMoved = true; },
+      onUserScrollIntent: (): void => {
+        this.pointerMoved = true;
+        this.pressTarget = undefined;
+      },
       rowBuilder: (item: RepeatItem<LocalReadingTocEntry>): void => this.chapterRow(item.item),
       emptyBuilder: (): void => this.emptyChapters() }).width('100%').height('100%');
   }
@@ -447,9 +473,19 @@ export struct ReaderCatalogContent {
         chapterStartBookmarkCreationEnabled: this.bookmarkCreationEnabled, bookmarkActionsEnabled: this.bookmarkWriteEnabled,
         onDownloadChapter: this.onDownloadChapter, onDeleteBookmarks: this.onDeleteBookmarks,
         onCreateChapterStartBookmark: this.onCreateBookmark, onSelectTarget: this.onSelectTarget,
-        onTreeStateChange: (active: boolean): void => { this.navigationActive = active; },
+        onFirstLayout: (): void => this.onChapterFirstLayout(),
+        onTreeStateChange: (active: boolean): void => {
+          if (this.navigationActive !== active) {
+            this.layoutReady = false;
+            this.navigationActive = active;
+          }
+          if (active) this.flushDeferredEdge();
+        },
         onScrollOffset: (offset: number): void => this.onScrollOffset(offset),
-        onUserScrollIntent: (): void => { this.pointerMoved = true; },
+        onUserScrollIntent: (): void => {
+          this.pointerMoved = true;
+          this.pressTarget = undefined;
+        },
         onClearSearch: (): void => this.submit(''), fallbackBuilder: (): void => this.flatChapters(),
       }).width('100%').height('100%');
     } else {
@@ -472,6 +508,7 @@ export struct ReaderCatalogContent {
             else this.onReturnDirectory();
           } });
       }.width('100%').height('100%').align(Alignment.TopStart).scrollBar(BarState.Auto)
+        .onScrollStart((): void => { this.pressTarget = undefined; })
         .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST });
     } else {
       List({ space: 4, scroller: this.bookmarks }) {
@@ -490,12 +527,17 @@ export struct ReaderCatalogContent {
           }
         }, (row: ReaderBookmarkRowModel): string => this.bookmarkRows.renderKey(row));
       }.width('100%').height('100%').scrollBar(BarState.Auto).maintainVisibleContentPosition(true)
+        .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST })
         .onAreaChange((_old: Area, area: Area): void => { if (Number(area.height) > 0) { this.layoutReady = true; this.placeFlatList(); } })
         .onDidScroll((): void => {
           const offset = readReaderScrollerOffsetY(this.bookmarks);
           if (offset !== undefined) this.onScrollOffset(offset);
         })
-        .onWillStartDragging((): void => { this.pointerMoved = true; });
+        .onScrollStart((): void => { this.pressTarget = undefined; })
+        .onWillStartDragging((): void => {
+          this.pointerMoved = true;
+          this.pressTarget = undefined;
+        });
     }
   }
 
@@ -522,6 +564,7 @@ export struct ReaderCatalogContent {
         editingCurrent: (): boolean => this.editorAllowed(), variant: 'readerDirectory', mode: 'live',
         compactSheet: this.compact, readingPalette: !this.manga, text: this.query,
         placeholder: this.tab === 'bookmarks' ? '搜索书签' : '搜索章节名称', clearable: true,
+        clearAccessibilityLabel: this.tab === 'bookmarks' ? '清空书签搜索' : '清空章节搜索',
         submitEnabled: this.editorAllowed(), directoryFocusId: this.focusId(), directoryFocusAllowed: this.editorAllowed(),
         directoryDismissRevision: this.searchDismissRevision,
         directoryFocusCurrent: (id: string): boolean => id === this.focusId() && this.editorAllowed(),
@@ -538,9 +581,10 @@ export struct ReaderCatalogContent {
                 iconColor: readerAppColor('TOK_INK', this.scheme),
               });
             }
-            .width(36).height(36).padding(0).borderRadius(18)
+            .width(36).height(36).padding(0)
             .responseRegion({ x: -4, y: -4, width: 44, height: 44 })
             .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
+            .borderRadius(18)
             .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_SURFACE_FIELD', this.scheme), this.scheme,
               18, 18, this.current(), this.pressTarget?.key === 'cache', false))
             .readerCatalogMotion(this.pressTarget?.key === 'cache', this.reduceMotion)
@@ -562,12 +606,13 @@ export struct ReaderCatalogContent {
                 .fontColor(readerAppColor(this.ascending ? 'TOK_INK' : 'TOK_PRIMARY_DARK', this.scheme));
             }.alignItems(VerticalAlign.Center);
           }
-          .height(36).padding({ left: 12, right: 12 }).borderRadius(18)
-          .responseRegion({ x: 0, y: -4, width: '100%', height: 44 })
+          .constraintSize({ minHeight: 36 }).padding({ left: 12, right: 12, top: 6, bottom: 6 })
+          .responseRegion(readerUnionTouchRegion('100%', 36))
           .border({ width: TOK_BORDER_W, color: readerAppColor(this.ascending ? 'TOK_LINE' : 'TOK_PRIMARY_BORDER', this.scheme) })
+          .borderRadius(999)
           .attributeModifier(new ReaderPressFeedback(
             readerAppColor(this.ascending ? 'TOK_SURFACE_FIELD' : 'TOK_PRIMARY_SOFT', this.scheme),
-            this.scheme, 18, 18, this.current(), this.pressTarget?.key === 'sort', false))
+            this.scheme, 'native', 'native', this.current(), this.pressTarget?.key === 'sort', false))
           .readerCatalogMotion(this.pressTarget?.key === 'sort', this.reduceMotion)
           .onTouch((event: TouchEvent): void => { this.pressTarget = readerPressTarget(event, this.pressTarget, 'sort', this.current()); })
           .enabled(this.current())
@@ -604,7 +649,7 @@ export struct ReaderCatalogContent {
                 .fontColor(readerAppColor('TOK_MUTED', this.scheme));
             }
           }.layoutWeight(1);
-        }.width('100%').padding({ left: 12, right: 12 }).alignItems(VerticalAlign.Center);
+        }.width('100%').padding({ left: 12, right: 12, top: 6, bottom: 6 }).alignItems(VerticalAlign.Center);
       }
       .layoutWeight(1).constraintSize({ minHeight: this.systemFontScale >= 1.6 ? 44 : 40 }).padding(0).borderRadius(20)
       .responseRegion(readerUnionTouchRegion('100%', this.systemFontScale >= 1.6 ? 44 : 40))
@@ -666,19 +711,26 @@ export struct ReaderCatalogContent {
         }.alignItems(VerticalAlign.Center);
       }
       .id('reader-control-directory-add-bookmark')
-      .layoutWeight(1).height(38).padding(0).borderRadius(19)
-      .responseRegion({ x: 0, y: -3, width: '100%', height: 44 })
+      .layoutWeight(1).constraintSize({ minHeight: 38 }).padding({ left: 12, right: 12, top: 6, bottom: 6 })
+      .responseRegion(readerUnionTouchRegion('100%', 38))
       .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.scheme) })
-      .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_READ_ACTIVE_SOFT', this.scheme), this.scheme, 19, 19,
+      .borderRadius(999)
+      .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_READ_ACTIVE_SOFT', this.scheme), this.scheme, 'native', 'native',
         this.current() && this.currentChapterIndex >= 0 && this.currentPageBookmarkEnabled && this.onCreateCurrentPageBookmark !== undefined,
         this.pressTarget?.key === 'add', false))
       .readerCatalogMotion(this.pressTarget?.key === 'add', this.reduceMotion)
+      .opacity(readerPressOpacity(this.pressTarget?.key === 'add', this.reduceMotion,
+        this.currentChapterIndex >= 0 && this.currentPageBookmarkEnabled && this.onCreateCurrentPageBookmark !== undefined ? 1 : 0.45))
       .onTouch((event: TouchEvent): void => {
         this.pressTarget = readerPressTarget(event, this.pressTarget, 'add',
           this.current() && this.currentChapterIndex >= 0 && this.currentPageBookmarkEnabled && this.onCreateCurrentPageBookmark !== undefined);
       })
       .enabled(this.current() && this.currentChapterIndex >= 0 && this.currentPageBookmarkEnabled && this.onCreateCurrentPageBookmark !== undefined)
       .accessibilityText('添加当前页书签')
+      .accessibilityDescription(
+        this.currentChapterIndex >= 0 && this.currentPageBookmarkEnabled && this.onCreateCurrentPageBookmark !== undefined
+          ? '' : '当前位置无法添加书签',
+      )
       .onClick((): void => {
         if (!this.current() || this.currentChapterIndex < 0 || !this.currentPageBookmarkEnabled) return;
         this.onCreateCurrentPageBookmark?.();
@@ -732,10 +784,9 @@ export struct ReaderCatalogContent {
   private slotKey(slot: CatalogSlot): string {
     if (!this.compact) return '';
     const content: (string | number | boolean)[] = slot === 'tools'
-      ? [this.showTools, this.ascending, this.query, this.onOpenCacheManagement !== undefined] :
+      ? [this.showTools, this.ascending, this.onOpenCacheManagement !== undefined] :
       slot === 'notice' ? [this.showsNotice(), this.catalogBusy, this.catalogMessage] :
-        [this.showsLocateDock(), this.showsBookmarkDock(), this.ownerRevision, this.directoryEntriesRevision,
-          this.currentChapterIndex, this.catalogReadablePosition, this.catalogReadableChapterCount, this.currentPageBookmarkEnabled];
+        [this.showsLocateDock(), this.showsBookmarkDock(), this.currentLocateOrdinal().length > 0];
     return JSON.stringify([this.layoutEpoch, this.opening, this.sourceId, this.bookId, this.tab, this.availableWidth,
       this.systemFontScale, readerFontFamilyReady(READER_FONT_NOTO_SANS_SC_UI_REGULAR),
       readerFontFamilyReady(READER_FONT_NOTO_SANS_SC_UI_MEDIUM), slot, content]);
@@ -791,7 +842,7 @@ export struct ReaderCatalogContent {
         this.actionDock(true);
       }
     }.width('100%').height(this.catalogHeight()).padding({ left: 12, right: 12 })
-      .backgroundColor(readerAppColor(this.compact ? 'TOK_READ_SURFACE' : 'app.surface.transparent', this.scheme));
+      .backgroundColor(readerAppColor('app.surface.transparent', this.scheme));
   }
 }
 
@@ -817,9 +868,20 @@ export struct ReaderBookmarkRow {
     return this.actionEnabled;
   }
 
+  private accessibleLabel(): string {
+    const parts: string[] = [this.row.chapterTitle];
+    if (this.row.identityStatus === 'pendingConfirmation' || this.row.positionStatus === 'unverified') {
+      parts.push('待确认');
+    }
+    if (this.row.positionLabel.length > 0) parts.push(this.row.positionLabel);
+    if (this.row.timeLabel.length > 0) parts.push(this.row.timeLabel);
+    if (this.row.excerpt.length > 0) parts.push(this.row.excerpt);
+    return parts.join('，');
+  }
+
   build() {
     Row({ space: 0 }) {
-      Row().width(2).height('100%').borderRadius(1)
+      Row().width(2).alignSelf(ItemAlign.Stretch).constraintSize({ minHeight: 48 }).borderRadius(1)
         .backgroundColor(readerAppColor('TOK_ACCENT', this.scheme))
         .accessibilityLevel('no');
       Column({ space: 5 }) {
@@ -848,13 +910,14 @@ export struct ReaderBookmarkRow {
             .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
         }
       }.layoutWeight(1).alignItems(HorizontalAlign.Start).padding({ left: 10, right: 12, top: 10, bottom: 10 });
-    }.width('100%').constraintSize({ minHeight: 68 }).borderRadius(12).clip(true)
+    }.width('100%').constraintSize({ minHeight: 68 })
+      .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.scheme) })
+      .borderRadius(12).clip(true)
       .scale(readerPressScale(this.pressed, this.reduceMotion))
       .opacity(readerPressOpacity(this.pressed, this.reduceMotion))
-      .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.scheme) })
       .alignItems(VerticalAlign.Center)
       .responseRegion(readerActionTouchRegion('100%', '100%'))
-      .attributeModifier(new ReaderActionAccessibility(this.row.chapterTitle, this.selectable(), false, true,
+      .attributeModifier(new ReaderActionAccessibility(this.accessibleLabel(), this.selectable(), false, true,
         new ReaderPressFeedback(readerAppColor('TOK_READ_STRIP', this.scheme), this.scheme, 12, 12, this.selectable(), this.pressed, false)))
       .onTouch((event: TouchEvent): void => { this.press.observe(event, this.row.bookmarkId, this.selectable()); })
       .onClick((): void => {

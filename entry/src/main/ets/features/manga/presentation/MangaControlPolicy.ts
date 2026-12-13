@@ -35,15 +35,15 @@ export interface MangaBackState {
 
 /**
  * MANGA-05 Back precedence:
- * IME keyboard -> more menu -> modal sheets -> directory -> downloads -> controls -> zoom reset -> exit.
+ * IME keyboard -> more menu -> modal sheets -> downloads -> directory -> controls -> zoom reset -> exit.
  */
 export function resolveMangaBackAction(state: MangaBackState): MangaBackAction {
   if (state.keyboardOpen) return 'keyboard';
   if (state.more) return 'more';
   if (state.modeSheet === true) return 'modeSheet';
   if (state.settingsSheet === true) return 'settingsSheet';
-  if (state.directory) return 'directory';
   if (state.downloads) return 'downloads';
+  if (state.directory) return 'directory';
   if (state.controls && state.errorActive !== true) return 'controls';
   if (Number.isFinite(state.zoom) && state.zoom > 1) return 'resetZoom';
   return 'exit';
@@ -56,6 +56,7 @@ export interface MangaBoundaryPullStartInput {
   readonly pageIndex: number;
   readonly totalPages: number;
   readonly zoom: number;
+  readonly controlsVisible?: boolean;
 }
 
 export interface MangaBoundaryPullUpdateInput {
@@ -66,6 +67,7 @@ export interface MangaBoundaryPullUpdateInput {
   readonly totalPages: number;
   readonly zoom: number;
   readonly thresholdVp?: number;
+  readonly controlsVisible?: boolean;
 }
 
 export interface MangaBoundaryPullEndInput {
@@ -81,12 +83,15 @@ export interface MangaBoundaryPullEndInput {
 /**
  * Resolves the initial boundary pull direction on PanGesture start.
  * MANGA-05 prohibits pull-down previous chapter (`-1` at vertical top when `pageIndex <= 0`),
- * while preserving pull-up next page/chapter at bottom `isAtEnd()` and intra-chapter previous page.
+ * while preserving pull-up next page/chapter at bottom `isAtEnd()` (when controls are hidden)
+ * and intra-chapter previous page.
  */
 export function resolveMangaBoundaryPullDirection(input: MangaBoundaryPullStartInput): -1 | 0 | 1 {
   if (!Number.isFinite(input.zoom) || input.zoom > 1) return 0;
   if (input.horizontal) return 1;
-  if (input.isAtEnd) return 1;
+  if (input.isAtEnd) {
+    return input.controlsVisible === true ? 0 : 1;
+  }
   if (Number.isFinite(input.yOffset) && input.yOffset <= 1 && input.pageIndex > 0) {
     return -1;
   }
@@ -95,11 +100,11 @@ export function resolveMangaBoundaryPullDirection(input: MangaBoundaryPullStartI
 
 /**
  * Computes the normalized [0, 1] pull ratio for the chapter-end pull-up feedback bar.
- * Never activates for pull-down (`boundaryDirection < 0`) or zoomed panning.
+ * Never activates for pull-down (`boundaryDirection < 0`), zoomed panning, or visible controls.
  */
 export function resolveMangaBoundaryPullRatio(input: MangaBoundaryPullUpdateInput): number {
   if (!Number.isFinite(input.zoom) || input.zoom > 1) return 0;
-  if (input.horizontal) return 0;
+  if (input.horizontal || input.controlsVisible === true) return 0;
   if (input.boundaryDirection <= 0 || input.distance >= 0) return 0;
   if (input.totalPages <= 0 || input.pageIndex < input.totalPages - 1) return 0;
   const threshold = input.thresholdVp !== undefined && Number.isFinite(input.thresholdVp) && input.thresholdVp > 0
@@ -241,4 +246,265 @@ export function resolveMangaToolsPadding(
     right: Math.max(8, safeRight + 8),
     top: Math.max(19, safeTop + READER_CONTROL_SAFE_TOP_GAP),
   };
+}
+
+export function resolveMangaRecoveryBannerTop(
+  topInset: number,
+  toolsVisible: boolean,
+  topBarHeight: number = 54,
+): number {
+  const toolsTop = resolveMangaToolsPadding(topInset).top;
+  if (!toolsVisible) return toolsTop;
+  const safeBarHeight = Number.isFinite(topBarHeight) && topBarHeight > 0 ? topBarHeight : 54;
+  return toolsTop + Math.max(54, safeBarHeight) + 10;
+}
+
+export function resolveMangaMoreMenuMaxHeight(
+  viewportHeight: number,
+  topInset: number,
+  bottomInset: number,
+  topBarHeight: number = 54,
+): number {
+  const vpH = Number.isFinite(viewportHeight) && viewportHeight > 0 ? viewportHeight : 0;
+  if (vpH <= 0) return 240;
+  const safeBottom = Number.isFinite(bottomInset) && bottomInset > 0 ? bottomInset : 0;
+  const topOccupied = resolveMangaRecoveryBannerTop(topInset, true, topBarHeight);
+  return Math.max(120, Math.floor(vpH - topOccupied - Math.max(12, safeBottom + 12)));
+}
+
+export function resolveMangaBottomDockMaxHeight(
+  viewportHeight: number,
+  topInset: number,
+  bottomInset: number,
+  topBarHeight: number = 54,
+): number {
+  const vpH = Number.isFinite(viewportHeight) && viewportHeight > 0 ? viewportHeight : 0;
+  if (vpH <= 0) return 320;
+  const safeBottom = Number.isFinite(bottomInset) && bottomInset > 0 ? bottomInset : 0;
+  const topOccupied = resolveMangaRecoveryBannerTop(topInset, true, topBarHeight);
+  const dockBottomMargin = Math.max(16, safeBottom + 10);
+  return Math.max(120, Math.floor(vpH - topOccupied - dockBottomMargin));
+}
+
+export function resolveMangaFeedbackBottomMargin(
+  bottomInset: number,
+  dockVisible: boolean,
+  dockHeight: number,
+  pageBadgeVisible: boolean,
+  pageBadgeHeight: number = 26,
+): number {
+  const safeBottom = Number.isFinite(bottomInset) && bottomInset > 0 ? bottomInset : 0;
+  const baseMargin = Math.max(16, safeBottom + 10);
+  if (dockVisible) {
+    const safeDockHeight = Number.isFinite(dockHeight) && dockHeight > 0 ? dockHeight : 188;
+    return baseMargin + safeDockHeight + 12;
+  }
+  if (pageBadgeVisible) {
+    const safeBadgeHeight = Number.isFinite(pageBadgeHeight) && pageBadgeHeight > 0 ? pageBadgeHeight : 26;
+    return baseMargin + safeBadgeHeight + 10;
+  }
+  return Math.max(20, safeBottom + 14);
+}
+
+export function resolveMangaSliderPageIndex(value: number, totalPages: number): number {
+  const safeTotal = Number.isFinite(totalPages) && totalPages > 0 ? Math.floor(totalPages) : 0;
+  if (safeTotal <= 1 || !Number.isFinite(value)) return 0;
+  return Math.min(safeTotal - 1, Math.max(0, Math.round(value) - 1));
+}
+
+export interface MangaPageIndicatorState {
+  readonly current: number;
+  readonly total: number;
+  readonly text: string;
+  readonly sliderValue: number;
+  readonly sliderMin: number;
+  readonly sliderMax: number;
+  readonly sliderEnabled: boolean;
+  readonly canPreviousPage: boolean;
+  readonly canNextPage: boolean;
+}
+
+export function resolveMangaPageIndicator(ordinal: number, totalPages: number): MangaPageIndicatorState {
+  const safeTotal = Number.isFinite(totalPages) && totalPages > 0 ? Math.floor(totalPages) : 0;
+  if (safeTotal <= 0) {
+    return {
+      current: 0,
+      total: 0,
+      text: '0 / 0',
+      sliderValue: 1,
+      sliderMin: 1,
+      sliderMax: 2,
+      sliderEnabled: false,
+      canPreviousPage: false,
+      canNextPage: false,
+    };
+  }
+  const rawOrdinal = Number.isFinite(ordinal) ? Math.floor(ordinal) : 0;
+  const clampedOrdinal = Math.min(safeTotal - 1, Math.max(0, rawOrdinal));
+  const current = clampedOrdinal + 1;
+  return {
+    current,
+    total: safeTotal,
+    text: `${current} / ${safeTotal}`,
+    sliderValue: current,
+    sliderMin: 1,
+    sliderMax: Math.max(2, safeTotal),
+    sliderEnabled: safeTotal > 1,
+    canPreviousPage: clampedOrdinal > 0,
+    canNextPage: clampedOrdinal + 1 < safeTotal,
+  };
+}
+
+export interface MangaNavigableChapterItem {
+  readonly index: number;
+  readonly navigable?: boolean;
+  readonly url?: string;
+}
+
+export interface MangaChapterStepAvailability {
+  readonly hasPrevious: boolean;
+  readonly hasNext: boolean;
+  readonly previousIndex: number | undefined;
+  readonly nextIndex: number | undefined;
+}
+
+function isMangaChapterNavigable(item: MangaNavigableChapterItem): boolean {
+  if (item.navigable === false) return false;
+  if (item.url !== undefined && item.url.trim().length === 0) return false;
+  return true;
+}
+
+export function resolveMangaChapterStepAvailability(
+  entries: readonly MangaNavigableChapterItem[],
+  currentIndex: number,
+): MangaChapterStepAvailability {
+  if (!Number.isSafeInteger(currentIndex) || currentIndex < 0) {
+    return { hasPrevious: false, hasNext: false, previousIndex: undefined, nextIndex: undefined };
+  }
+  const pos = entries.findIndex((item: MangaNavigableChapterItem): boolean => item.index === currentIndex);
+  if (pos < 0) {
+    return { hasPrevious: false, hasNext: false, previousIndex: undefined, nextIndex: undefined };
+  }
+  let previousIndex: number | undefined = undefined;
+  for (let i = pos - 1; i >= 0; i -= 1) {
+    if (isMangaChapterNavigable(entries[i])) {
+      previousIndex = entries[i].index;
+      break;
+    }
+  }
+  let nextIndex: number | undefined = undefined;
+  for (let i = pos + 1; i < entries.length; i += 1) {
+    if (isMangaChapterNavigable(entries[i])) {
+      nextIndex = entries[i].index;
+      break;
+    }
+  }
+  return {
+    hasPrevious: previousIndex !== undefined,
+    hasNext: nextIndex !== undefined,
+    previousIndex,
+    nextIndex,
+  };
+}
+
+export type MangaScreenTimeoutResolution =
+  | { readonly kind: 'none'; readonly keepScreenOn: false; readonly durationMs: 0 }
+  | { readonly kind: 'always'; readonly keepScreenOn: true; readonly durationMs: 0 }
+  | { readonly kind: 'timed'; readonly keepScreenOn: true; readonly durationMs: number };
+
+export function resolveMangaScreenTimeout(
+  screenTimeout: string | undefined,
+  active: boolean,
+): MangaScreenTimeoutResolution {
+  if (!active || screenTimeout === undefined || screenTimeout === 'system') {
+    return { kind: 'none', keepScreenOn: false, durationMs: 0 };
+  }
+  if (screenTimeout === 'alwaysOn') {
+    return { kind: 'always', keepScreenOn: true, durationMs: 0 };
+  }
+  const minutes = screenTimeout === 'oneMinute' ? 1 : screenTimeout === 'fiveMinutes' ? 5 :
+    screenTimeout === 'tenMinutes' ? 10 : 0;
+  if (minutes <= 0) {
+    return { kind: 'none', keepScreenOn: false, durationMs: 0 };
+  }
+  return { kind: 'timed', keepScreenOn: true, durationMs: minutes * 60_000 };
+}
+
+export interface MangaScreenAwakeTimerHost {
+  schedule(callback: () => void, delayMs: number): number;
+  cancel(timerId: number): void;
+}
+
+const DEFAULT_SCREEN_AWAKE_TIMER_HOST: MangaScreenAwakeTimerHost = {
+  schedule: (callback: () => void, delayMs: number): number => setTimeout(callback, delayMs),
+  cancel: (timerId: number): void => { clearTimeout(timerId); },
+};
+
+export class MangaScreenAwakeController {
+  private readonly timerHost: MangaScreenAwakeTimerHost;
+  private timerId: number = -1;
+  private generation: number = 0;
+  private leaseActive: boolean = false;
+  private armedKey: string = '';
+
+  constructor(timerHost: MangaScreenAwakeTimerHost = DEFAULT_SCREEN_AWAKE_TIMER_HOST) {
+    this.timerHost = timerHost;
+  }
+
+  isKeepScreenOn(): boolean {
+    return this.leaseActive;
+  }
+
+  sync(screenTimeout: string | undefined, active: boolean, onExpire: () => void): boolean {
+    if (!active) {
+      return this.release();
+    }
+    const key = screenTimeout ?? 'system';
+    if (this.armedKey !== key) {
+      return this.rearm(screenTimeout, active, onExpire);
+    }
+    return this.leaseActive;
+  }
+
+  rearm(screenTimeout: string | undefined, active: boolean, onExpire: () => void): boolean {
+    this.clearTimer();
+    this.generation += 1;
+    if (!active) {
+      this.armedKey = '';
+      this.leaseActive = false;
+      return false;
+    }
+    this.armedKey = screenTimeout ?? 'system';
+    const resolution = resolveMangaScreenTimeout(screenTimeout, true);
+    if (resolution.kind === 'none') {
+      this.leaseActive = false;
+      return false;
+    }
+    this.leaseActive = true;
+    if (resolution.kind === 'timed') {
+      const armedGeneration = this.generation;
+      this.timerId = this.timerHost.schedule((): void => {
+        if (this.generation !== armedGeneration) return;
+        this.timerId = -1;
+        this.leaseActive = false;
+        onExpire();
+      }, resolution.durationMs);
+    }
+    return true;
+  }
+
+  release(): boolean {
+    this.clearTimer();
+    this.generation += 1;
+    this.armedKey = '';
+    this.leaseActive = false;
+    return false;
+  }
+
+  private clearTimer(): void {
+    if (this.timerId >= 0) {
+      this.timerHost.cancel(this.timerId);
+      this.timerId = -1;
+    }
+  }
 }

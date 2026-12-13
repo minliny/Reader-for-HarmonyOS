@@ -20,8 +20,8 @@ import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback'
 import { readerPressAnimation, readerPressOpacity, readerPressPointer, readerPressScale }
   from '../../../ui/foundation/ReaderPressMotion';
 import { readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
-import { readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
-import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import { readerFrostedSurfaceElevation, readerSurfaceElevation, readerSurfaceLayerSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import { defaultNavigationPreferences, readerCustomSurfacePaint } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import type { MangaDownloadAction, MangaDownloadActionId } from '../../../common/MangaDownloadContracts';
 
 /** Layout for the manga catalog download popup.
@@ -99,7 +99,7 @@ export struct ReaderMangaDownloadPopup {
       .accessibilityText('漫画下载管理')
       .onClick((): void => { if (this.mounted && !this.anchorOnly) this.onOpen(); })
       .onAreaChange((_old: Area, current: Area): void => this.recordAnchor(current))
-      .bindPopup(this.mounted && this.visible, this.popupOptions(this.generation));
+      .bindPopup(this.mounted && this.visible && this.anchor !== undefined, this.popupOptions(this.generation));
   }
 
   private recordAnchor(area: Area): void {
@@ -125,18 +125,21 @@ export struct ReaderMangaDownloadPopup {
 
   private popupOptions(generation: number): CustomPopupOptions {
     const spec = this.spec();
-    const border = readerAppColor('app.border.menu', this.appThemeScheme);
+    const frosted = readerCustomSurfacePaint('controlPanel', this.navigationAppearance).frosted;
+    const layer = readerSurfaceLayerSpec('controlPanel', this.appThemeScheme, frosted ? 'frosted' : 'solid');
+    const border = layer.outline;
     const rect = this.popupRect();
     const anchor = this.anchor;
     return { builder: (): void => { this.popupContent(generation); },
       placement: anchor !== undefined && rect.top < anchor.top ? Placement.TopLeft : Placement.BottomLeft,
       width: rect.width, targetSpace: 8, enableArrow: false,
       offset: anchor === undefined ? undefined : { x: rect.left - anchor.left, y: 0 },
-      popupColor: readerAppColor('TOK_CARD_BG', this.appThemeScheme),
-      backgroundBlurStyle: BlurStyle.NONE,
-      radius: spec.radius, borderWidth: spec.borderWidth,
+      popupColor: frosted ? Color.Transparent : layer.fill,
+      backgroundBlurStyle: frosted ? BlurStyle.COMPONENT_THICK : BlurStyle.NONE,
+      radius: spec.radius, borderWidth: layer.outlineWidth,
       borderLinearGradient: { colors: [[border, 0], [border, 1]] },
-      shadow: readerSurfaceElevation('popover', this.appThemeScheme),
+      shadow: frosted ? readerFrostedSurfaceElevation('popover', this.appThemeScheme) :
+        readerSurfaceElevation('popover', this.appThemeScheme),
       mask: true, autoCancel: true, focusable: true, followTransformOfTarget: true,
       transition: this.reduceMotion ? TransitionEffect.OPACITY.animation(readerMotionReducedFadeParam()) : undefined,
       onStateChange: (event: PopupStateChangeParam): void => {
@@ -169,6 +172,9 @@ export struct ReaderMangaDownloadPopup {
             message: this.loading ? '正在读取下载状态…' : this.failureMessage,
             actionLabel: this.loading ? '' : '重试', actionEnabled: !this.loading,
             onAction: (): void => { if (this.isCurrent(generation) && this.visible) this.onRetry(generation); } });
+        } else if (this.actions.length === 0) {
+          ReaderPageState({ padded: false, loading: false, loadingActive: false,
+            message: '暂无可用的下载操作' });
         } else {
           ReaderActionMenuSurface({ variant: 'grouped', actions: this.menuActions(), scheme: this.appThemeScheme === 'night' ? 'night' : 'day',
             reduceMotion: this.reduceMotion, onAction: (id: string): void => {
@@ -177,7 +183,7 @@ export struct ReaderMangaDownloadPopup {
             } });
         }
       }.width('100%');
-    }.id(this.layoutOverlay?.id()).width(this.popupRect().width).constraintSize({ maxHeight: this.popupRect().height })
+    }.id(this.layoutOverlay?.id()).width('100%').constraintSize({ maxHeight: this.popupRect().height })
       .customProperty(READER_LAYOUT_SURFACE_HINT, this.popupLayoutHint()).padding(this.spec().padding).scrollBar(BarState.Auto)
       .onAppear((): void => this.layoutOverlay?.mount(this.getUIContext()))
       .onDisAppear((): void => this.layoutOverlay?.unmount());

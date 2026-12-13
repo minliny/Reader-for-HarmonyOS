@@ -30,7 +30,7 @@ export function readerReadingTopBarHeight(context: UIContext, variant: ReaderRea
   minimumHeight: number, systemFontScale: number = readerWindowMetrics().systemFontScale): number {
   const height = (size: number, family: string | undefined, weight: number, line?: number): number => {
     try {
-      const measured = context.getMeasureUtils().measureTextSize({ textContent: '字', fontSize: size,
+      const measured = context.getMeasureUtils().measureTextSize({ textContent: '字', fontSize: `${size}fp`,
         fontFamily: family, fontWeight: weight, lineHeight: line === undefined ? undefined : `${line}fp`, maxLines: 1 });
       const value = context.px2vp(Number(measured.height));
       if (Number.isFinite(value) && value > 0) return value;
@@ -43,7 +43,7 @@ export function readerReadingTopBarHeight(context: UIContext, variant: ReaderRea
   const title = height(primary.fontSizeFp, primary.fontFamily, primary.fontWeight, primary.lineHeightFp) +
     height(secondary.fontSizeFp, secondary.fontFamily, secondary.fontWeight, secondary.lineHeightFp) +
     (reading ? 5 : 6);
-  return Math.max(minimumHeight, title + 9, 44 + 8);
+  return Math.max(minimumHeight, Math.ceil(title + 9), 44 + 8);
 }
 
 export class ReaderReadingTopBarTitle implements AttributeModifier<TextAttribute> {
@@ -82,6 +82,7 @@ export class ReaderReadingTopBarTitle implements AttributeModifier<TextAttribute
 /** Reading and its directory share a two-line chrome. The host supplies its own actions and frame bounds. */
 @Component
 export struct ReaderReadingTopBar {
+  @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
   @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @StorageProp('readerNavigationAppearancePreferences') private navigationPreferences: ReaderNavigationPreferences =
     defaultNavigationPreferences();
@@ -108,7 +109,8 @@ export struct ReaderReadingTopBar {
   private subtitleLayoutKey: string = '';
   private subtitleLayout: ReaderReadingTopBarSubtitleLayout = { primary: '', sourceTail: '', showSource: false };
   private resolvedHeight(): number {
-    const key = `${this.variant}|${this.barHeight}|${this.systemFontScale}`;
+    if (this.variant === 'reading' && this.barHeight > 0) return this.barHeight;
+    const key = `${this.variant}|${this.barHeight}|${this.systemFontScale}|${this.metricsRevision}`;
     const ready = readerReadingTopBarFontsReady(this.variant);
     if (!ready || this.measuredHeightKey !== key) {
       this.measuredHeight = readerReadingTopBarHeight(this.getUIContext(), this.variant, this.barHeight, this.systemFontScale);
@@ -124,7 +126,7 @@ export struct ReaderReadingTopBar {
       const context = this.getUIContext();
       const width = context.px2vp(context.getMeasureUtils().measureText({
         textContent: text,
-        fontSize: style.fontSizeFp,
+        fontSize: `${style.fontSizeFp}fp`,
         fontFamily: style.fontFamily,
         fontWeight: style.fontWeight,
         letterSpacing: style.letterSpacingFp === undefined ? undefined : `${style.letterSpacingFp}fp`,
@@ -139,7 +141,7 @@ export struct ReaderReadingTopBar {
     if (!isReadingControlTopBarVariant(this.variant) || this.subtitleSource.trim().length === 0) {
       return { primary: this.subtitle, sourceTail: '', showSource: false };
     }
-    const key = `${this.subtitle}|${this.subtitleSource}|${Math.round(this.subtitleWidthVp * 2)}|${this.systemFontScale}`;
+    const key = `${this.subtitle}|${this.subtitleSource}|${Math.round(this.subtitleWidthVp * 2)}|${this.systemFontScale}|${this.metricsRevision}`;
     const ready = readerReadingTopBarFontsReady(this.variant);
     if (!ready || this.subtitleLayoutKey !== key) {
       this.subtitleLayout = resolveReaderReadingTopBarSubtitle(
@@ -184,7 +186,7 @@ export struct ReaderReadingTopBar {
                   .attributeModifier(new ReaderReadingTopBarTitle(this.variant, false, this.scheme, this.titleFontScale(), true))
                   .layoutWeight(1)
                   .constraintSize({ minWidth: 0 });
-              }.width('100%').alignItems(VerticalAlign.Center);
+              }.width('100%').alignItems(VerticalAlign.Center).accessibilityGroup(true);
             } else {
               Text(this.resolvedSubtitle().primary)
                 .attributeModifier(new ReaderReadingTopBarTitle(this.variant, false, this.scheme, this.titleFontScale()));

@@ -12,6 +12,7 @@ import { ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFee
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
+import { ReaderActionAccessibility } from '../../../ui/controls/ReaderActionAccessibility';
 import { ReaderScrollLayout, readerScrollDistanceFromTop, readerScrollEndOffset, readerScrollStartOffset } from '../../../ui/layout/ReaderScrollLayout';
 import { mangaSheetFontsReady, prepareMangaSheetFonts } from '../../../ui/foundation/ReaderFonts';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
@@ -202,6 +203,7 @@ export struct ReaderDirectoryNavigationSurface {
   });
 
   private treeGeneration: number = 0;
+  private positionGeneration: number = 0;
   private layoutReady: boolean = false;
   private mangaViewportHeight: number = 0;
   private chapterByIndex: Map<number, LocalReadingTocEntry> = new Map<number, LocalReadingTocEntry>();
@@ -339,6 +341,9 @@ export struct ReaderDirectoryNavigationSurface {
   }
 
   private userScroll(): void {
+    this.positionGeneration += 1;
+    this.initialPositionPending = false;
+    this.positionPlan = undefined;
     if (this.pending || this.timer >= 0) {
       this.invalidateRead();
       if (this.view === undefined && !this.rulesPending) this.flat = true;
@@ -507,6 +512,7 @@ export struct ReaderDirectoryNavigationSurface {
     this.clearChapterPress();
     this.view = undefined;
     this.treeGeneration += 1;
+    this.positionGeneration += 1;
     this.selectionGeneration += 1;
     this.pendingPages = [];
     this.positionPlan = undefined;
@@ -537,6 +543,7 @@ export struct ReaderDirectoryNavigationSurface {
     this.view = view;
     this.treeScope = this.scope();
     this.treeGeneration += 1;
+    this.positionGeneration += 1;
     this.selectionGeneration += 1;
     this.pendingPages = [];
     this.positionPlan = this.planPosition(true);
@@ -552,10 +559,12 @@ export struct ReaderDirectoryNavigationSurface {
     this.clearChapterPress();
     this.selectionGeneration += 1;
     const generation = this.treeGeneration;
+    const positionGeneration = ++this.positionGeneration;
     this.captureViewportAnchor();
     if (!this.treeInteractive()) return;
     setTimeout((): void => {
-      if (!this.mounted || generation !== this.treeGeneration || !this.treeInteractive()) return;
+      if (!this.mounted || generation !== this.treeGeneration || positionGeneration !== this.positionGeneration ||
+        !this.treeInteractive()) return;
       const pages = this.takePendingViewportPages();
       for (const item of pages) this.dataSource.admit(item.offset, item.page);
       if (pages.length > 0) this.rowPresentationRevision += 1;
@@ -567,7 +576,9 @@ export struct ReaderDirectoryNavigationSurface {
 
   private onPrefixReveal(): void {
     if (!this.mounted || this.view === undefined || this.prefixRevealRevision <= 0) return;
+    this.positionGeneration += 1;
     this.initialPositionPending = false;
+    this.positionPlan = undefined;
     if (!this.layoutReady) return;
     try {
       this.scroller?.scrollEdge(Edge.Top);
@@ -590,8 +601,6 @@ export struct ReaderDirectoryNavigationSurface {
   private drag(): void {
     this.clearChapterPress();
     this.mangaDragging = this.mangaDisplay;
-    this.initialPositionPending = false;
-    this.positionPlan = undefined;
     this.userScroll();
   }
 
@@ -673,9 +682,16 @@ export struct ReaderDirectoryNavigationSurface {
         .layoutWeight(1)
         .height(this.rowMetrics().rowHeight)
         .padding({ left: 10 + Math.min(20, Math.max(0, node.depth - 1) * 10), right: 10 })
-        .attributeModifier(new ReaderPressFeedback(node.hasChildren ?
-          readerAppColor('TOK_SURFACE_FIELD', this.appThemeScheme) : Color.Transparent,
-          this.appThemeScheme, 10, 10, node.hasChildren && this.rowInput(), this.chapterPressKey === 'group:' + item.key, false))
+        .attributeModifier(new ReaderActionAccessibility(
+          node.hasChildren ? `${this.expanded(node, this.rowPresentationRevision) ? '折叠' : '展开'} ${node.displayTitle ?? node.title}` :
+            `${node.displayTitle ?? node.title}，不可达`,
+          node.hasChildren,
+          this.expanded(node, this.rowPresentationRevision),
+          node.hasChildren,
+          new ReaderPressFeedback(node.hasChildren ?
+            readerAppColor('TOK_SURFACE_FIELD', this.appThemeScheme) : Color.Transparent,
+            this.appThemeScheme, 10, 10, node.hasChildren && this.rowInput(), this.chapterPressKey === 'group:' + item.key, false),
+        ))
         .scale(readerPressScale(this.chapterPressKey === 'group:' + item.key, this.reduceMotion))
         .opacity(readerPressOpacity(this.chapterPressKey === 'group:' + item.key, this.reduceMotion, node.hasChildren ? 1 : 0.6))
         .onTouch((event: TouchEvent): void =>
@@ -701,7 +717,7 @@ export struct ReaderDirectoryNavigationSurface {
         .opacity(readerPressOpacity(this.chapterPressKey === 'fold:' + item.key, this.reduceMotion))
         .onTouch((event: TouchEvent): void => this.observeChapterPress(event, 'fold:' + item.key, this.rowInput()))
         .enabled(this.rowInput())
-        .accessibilityText(this.expanded(node, this.rowPresentationRevision) ? '折叠' : '展开')
+        .accessibilityText(`${this.expanded(node, this.rowPresentationRevision) ? '折叠' : '展开'} ${node.displayTitle ?? node.title}`)
         .onClick((): void => { if (this.rowInput()) this.toggle(this.currentPaintNode(node)); });
       }
     }.width('100%').height(this.rowMetrics().rowHeight);
@@ -751,8 +767,11 @@ export struct ReaderDirectoryNavigationSurface {
 
   private schedulePosition(): void {
     const generation = this.treeGeneration;
+    const positionGeneration = this.positionGeneration;
     setTimeout((): void => {
-      if (this.mounted && generation === this.treeGeneration) this.positionInitialCurrent();
+      if (this.mounted && generation === this.treeGeneration && positionGeneration === this.positionGeneration) {
+        this.positionInitialCurrent();
+      }
     }, 0);
   }
 
@@ -1263,6 +1282,7 @@ export struct ReaderDirectoryNavigationSurface {
         .contentEndOffset(this.nativeHeaderCount() === 1 ? 0 : this.mangaContentEndOffset())
         .scrollBar(BarState.Auto).scrollBarWidth(MANGA_DIRECTORY_VISUAL.scrollbarWidth).scrollBarColor(this.mangaColor('scrollbar')).edgeEffect(this.edgeEffectMode)
         .enableScrollInteraction(this.treeInteractive()).cachedCount(4)
+        .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST })
         .onWillStartDragging((): void => this.drag())
         .onScrollStart((): void => this.clearChapterPress())
         .onScrollIndex((start: number, end: number): void => this.observeScroll(start, end))
@@ -1293,9 +1313,10 @@ export struct ReaderDirectoryNavigationSurface {
       bottom: this.listPaddingBottom >= 0 ? this.listPaddingBottom : this.listPaddingY })
     .contentStartOffset(readerScrollStartOffset(this.scrollLayout))
     .contentEndOffset(readerScrollEndOffset(this.scrollLayout))
-    .scrollBar(BarState.Off).edgeEffect(this.edgeEffectMode)
+    .scrollBar(BarState.Auto).edgeEffect(this.edgeEffectMode)
     .enableScrollInteraction(this.treeInteractive())
     .cachedCount(4)
+    .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST })
     .onWillStartDragging((): void => this.drag())
     .onScrollStart((): void => this.clearChapterPress())
     .onScrollIndex((start: number, end: number): void => this.observeScroll(start, end))
@@ -1380,7 +1401,7 @@ struct ReaderMangaDirectoryPaintRow {
           .opacity(readerPressOpacity(this.foldPressed, this.reduceMotion))
           .onTouch((event: TouchEvent): void => this.onAccessoryPress(event, 'fold:' + this.paint.key, this.foldEnabled))
           .accessibilityRole(AccessibilityRoleType.BUTTON)
-          .accessibilityText(this.paint.node.expanded ? '折叠' : '展开')
+          .accessibilityText(`${this.paint.node.expanded ? '折叠' : '展开'} ${this.paint.label}`)
           .onClick((): void => this.onFold(this.paint.node));
         }
         Column({ space: 2 }) {
@@ -1409,6 +1430,10 @@ struct ReaderMangaDirectoryPaintRow {
           }
         }.layoutWeight(1).alignItems(this.paint.grid ? HorizontalAlign.Center : HorizontalAlign.Start)
           .constraintSize({ minHeight: this.paint.grid ? this.cellHeight : 44, minWidth: 0 })
+          .accessibilityRole(AccessibilityRoleType.BUTTON)
+          .accessibilitySelected(this.paint.node.kind === 'group' ? this.paint.node.expanded : this.paint.current)
+          .focusable(this.paint.node.kind !== 'disabled')
+          .enabled(this.paint.node.kind !== 'disabled')
           .accessibilityText(this.paint.accessibility)
           .onTouch((event: TouchEvent): void => this.onPress(event, 'title:' + this.paint.key, this.paint.node))
           .onClick((): void => this.onSelect(this.paint.node));
@@ -1444,17 +1469,17 @@ struct ReaderMangaDirectoryPaintRow {
     }
       .width('100%')
       .margin({ top: this.paint.top, bottom: this.paint.bottom })
-      .attributeModifier(new ReaderPressFeedback(this.surface(), this.buttonScheme(), this.radius(), this.radius(),
-        this.paint.node.kind !== 'disabled', this.pressed, false))
-      .scale(readerPressScale(this.pressed, this.reduceMotion))
-      .opacity(readerPressOpacity(this.pressed, this.reduceMotion,
-        this.paint.node.kind === 'disabled' ? MANGA_DIRECTORY_VISUAL.disabledOpacity : 1))
       .border(this.paint.grid ? {
         width: MANGA_DIRECTORY_VISUAL.gridBorder,
         color: this.color(this.paint.current ? 'green' : 'line'),
       } : (this.paint.node.kind !== 'group' ? {
         width: { bottom: MANGA_DIRECTORY_VISUAL.gridBorder },
         color: this.color('line'),
-      } : undefined));
+      } : undefined))
+      .attributeModifier(new ReaderPressFeedback(this.surface(), this.buttonScheme(), this.radius(), this.radius(),
+        this.paint.node.kind !== 'disabled', this.pressed, false))
+      .scale(readerPressScale(this.pressed, this.reduceMotion))
+      .opacity(readerPressOpacity(this.pressed, this.reduceMotion,
+        this.paint.node.kind === 'disabled' ? MANGA_DIRECTORY_VISUAL.disabledOpacity : 1));
   }
 }

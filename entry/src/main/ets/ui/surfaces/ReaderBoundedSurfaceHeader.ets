@@ -79,6 +79,9 @@ export struct ReaderBoundedSurfaceHeader {
 
   aboutToDisappear(): void { this.resetPress(); }
   private resetPress(): void { this.pressPointer = -1; }
+  private resolvedCloseFocusId(): string | undefined {
+    return this.closeFocusId.length > 0 ? this.closeFocusId : undefined;
+  }
 
   @Styles
   private closePress() {
@@ -139,8 +142,10 @@ export struct ReaderBoundedSurfaceHeader {
       if (this.placement === 'bottom') {
         Row() {
           Blank().width(this.drawerSpec().handleWidth).height(this.drawerSpec().handleHeight).borderRadius(3)
-            .backgroundColor(readerAppColor(this.drawerSpec().handleRole, this.drawerScheme()));
+            .backgroundColor(readerAppColor(this.drawerSpec().handleRole, this.drawerScheme()))
+            .accessibilityLevel('no');
         }.width('100%').justifyContent(FlexAlign.Center)
+          .accessibilityLevel('no')
           .padding({ top: this.drawerSpec().handleTop, bottom: this.drawerSpec().handleBottom })
           .gesture(PanGesture({ fingers: 1, direction: PanDirection.Vertical, distance: 1 })
             .onActionStart((): void => this.onHandlePanStart())
@@ -169,7 +174,7 @@ export struct ReaderBoundedSurfaceHeader {
         iconSize: this.drawerSpec().closeIcon,
         iconColor: readerAppColor('TOK_INK', this.drawerScheme()),
       });
-    }.closePress().id(this.closeFocusId).width(this.drawerSpec().closeSize).height(this.drawerSpec().closeSize).padding(0)
+    }.closePress().id(this.resolvedCloseFocusId()).width(this.drawerSpec().closeSize).height(this.drawerSpec().closeSize).padding(0)
       .enabled(this.actionEnabled)
       .attributeModifier(new ReaderDrawerCloseFocusModifier(this.placement, this.actionEnabled, this.drawerScheme()))
       .accessibilityText(this.placement === 'side' ? '关闭宽屏面板' : '关闭面板')
@@ -208,8 +213,10 @@ export struct ReaderBoundedSurfaceHeader {
       Row() {
         Blank().width(this.sheetSpec().handleWidth).height(this.sheetSpec().handleHeight)
           .backgroundColor(readerAppColor(this.sheetSpec().handleRole, this.drawerScheme()))
-          .borderRadius(Math.min(this.sheetSpec().handleWidth, this.sheetSpec().handleHeight) / 2);
+          .borderRadius(Math.min(this.sheetSpec().handleWidth, this.sheetSpec().handleHeight) / 2)
+          .accessibilityLevel('no');
       }.width('100%').justifyContent(FlexAlign.Center)
+        .accessibilityLevel('no')
         .margin({ top: this.sheetSpec().handleTop, bottom: this.sheetSpec().handleBottom });
       Row({ space: this.sheetSpec().compactHeader || this.showCloseButton ? this.sheetSpec().titleGap : 0 }) {
         Text(this.title).fontFamily(this.sheetSpec().titleFontFamily).fontWeight(this.sheetSpec().titleFontWeight)
@@ -237,7 +244,7 @@ export struct ReaderBoundedSurfaceHeader {
         iconSize: this.sheetSpec().closeIcon,
         iconColor: readerAppColor('TOK_INK', this.drawerScheme()),
       });
-    }.closePress().id(this.closeFocusId).width(this.sheetSpec().closeSize).height(this.sheetSpec().closeSize).padding(0)
+    }.closePress().id(this.resolvedCloseFocusId()).width(this.sheetSpec().closeSize).height(this.sheetSpec().closeSize).padding(0)
       .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.drawerScheme(), 999, 999, this.actionEnabled))
       .enabled(this.actionEnabled).accessibilityText('关闭面板')
       .onClick((): void => { if (this.actionEnabled) this.onClose(); });
@@ -294,7 +301,7 @@ export struct ReaderBoundedSurfaceHeader {
         }.width(22).height(22).borderRadius(8).backgroundColor(readerAppColor('TOK_SS_CLOSE_BG', this.drawerScheme()));
       }.closePress().width(44).height(44).padding(0).margin({ left: 1 })
         .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.drawerScheme(), 8, 8, this.actionEnabled))
-        .id(this.closeFocusId).enabled(this.actionEnabled).focusable(this.actionEnabled)
+        .id(this.resolvedCloseFocusId()).enabled(this.actionEnabled).focusable(this.actionEnabled)
         .accessibilityText('关闭换源')
         .onClick((): void => { if (this.actionEnabled) this.onClose(); });
     } else {
@@ -306,7 +313,7 @@ export struct ReaderBoundedSurfaceHeader {
         });
       }.closePress().width(44).height(44).padding(0)
         .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.drawerScheme(), 999, 999, this.actionEnabled))
-        .id(this.closeFocusId)
+        .id(this.resolvedCloseFocusId())
         .enabled(this.actionEnabled)
         .accessibilityText('关闭 TTS 配置').onClick((): void => { if (this.actionEnabled) this.onClose(); });
     }

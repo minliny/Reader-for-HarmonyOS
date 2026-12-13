@@ -420,9 +420,33 @@ export class ReaderWindowCoordinator {
     ReaderWindowCoordinator.chromeCoordinator.requestOverlayChrome(inheritedReaderStyle);
   }
 
-  static acquireAppOverlayChrome(token: string, style: ReaderWindowChromeStyle,
+  private static toWindowChromeStyle(spec: ReaderWindowChromeStyleSpec): ReaderWindowChromeStyle {
+    if (spec instanceof ReaderWindowChromeStyle) return spec;
+    const style = new ReaderWindowChromeStyle(
+      spec.underlayColor, spec.tone, spec.contentColor, spec.paperThemeId, spec.transparentSystemBars,
+    );
+    style.navigationUnderlayColor = spec.navigationUnderlayColor;
+    style.navigationContentColor = spec.navigationContentColor;
+    return style;
+  }
+
+  static acquireAppOverlayChrome(token: string, style: ReaderWindowChromeStyleSpec,
     context?: ReaderOverlayChromeLeaseContext): ReaderOverlayChromeLease {
-    return ReaderWindowCoordinator.chromeCoordinator.acquireAppOverlayChrome(token, style, context);
+    const inner = ReaderWindowCoordinator.chromeCoordinator.acquireAppOverlayChrome(
+      token,
+      ReaderWindowCoordinator.toWindowChromeStyle(style),
+      context,
+    );
+    return new ReaderOverlayChromeLease(
+      inner.token,
+      inner.leaseId,
+      inner.installEpoch,
+      inner.claimed,
+      (): void => inner.release(),
+      (_token: string, _leaseId: number, _epoch: number, nextStyle: ReaderWindowChromeStyleSpec): void => {
+        inner.updateStyle(ReaderWindowCoordinator.toWindowChromeStyle(nextStyle));
+      },
+    );
   }
 
   static pruneStaleAppOverlayChrome(): void {
@@ -1195,13 +1219,4 @@ registerOverlayChromeAcquirer((
   token: string,
   spec: ReaderWindowChromeStyleSpec,
   context?: ReaderOverlayChromeLeaseContext,
-): ReaderOverlayChromeLease => {
-  const style = spec instanceof ReaderWindowChromeStyle
-    ? spec
-    : new ReaderWindowChromeStyle(spec.underlayColor, spec.tone, spec.contentColor, spec.paperThemeId, spec.transparentSystemBars);
-  if (!(spec instanceof ReaderWindowChromeStyle)) {
-    style.navigationUnderlayColor = spec.navigationUnderlayColor;
-    style.navigationContentColor = spec.navigationContentColor;
-  }
-  return ReaderWindowCoordinator.acquireAppOverlayChrome(token, style, context);
-});
+): ReaderOverlayChromeLease => ReaderWindowCoordinator.acquireAppOverlayChrome(token, spec, context));

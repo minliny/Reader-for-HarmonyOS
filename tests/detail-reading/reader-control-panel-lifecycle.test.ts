@@ -5,11 +5,16 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   READING_COMMON_SPECIFIERS,
+  READING_COMMON_SUFFIXES,
+  STRICT_ARKUI_FRAME_CALLBACK_STUB,
   STRICT_ARKUI_WINDOW_METRICS_STUB,
   STRICT_BASIC_SERVICES_DEVICE_STUB,
+  STRICT_OHOS_URL_STUB,
+  createStrictOhosUtilStub,
   registerStrictHarmonyHooks,
 } from '../helpers/strict-harmony-hooks.ts';
 import {
+  advanceReaderControlSession,
   createReaderControlSessionState,
   dismissReaderControlSession,
   openReaderControlSession,
@@ -46,12 +51,61 @@ const hooks = registerStrictHarmonyHooks({
   stripEtsDecorators: true,
   specifiers: {
     ...READING_COMMON_SPECIFIERS,
-    '@kit.ArkUI': STRICT_ARKUI_WINDOW_METRICS_STUB,
+    '@ohos.url': STRICT_OHOS_URL_STUB,
+    '@ohos.util': createStrictOhosUtilStub({ uuidMode: 'sequence' }),
+    '@kit.ArkUI': `${STRICT_ARKUI_WINDOW_METRICS_STUB}\n${STRICT_ARKUI_FRAME_CALLBACK_STUB}`,
     '@kit.BasicServicesKit': STRICT_BASIC_SERVICES_DEVICE_STUB,
-    '@ohos.curves': 'export default { cubicBezierCurve: () => ({ interpolate: (p) => p }) };',
+    '@ohos.animator': 'export class AnimatorResult {}',
+    '@ohos.curves': 'export default { cubicBezierCurve: () => ({ interpolate: (p) => p }), initCurve: () => ({ interpolate: (p) => p }), springMotion: () => ({}) };',
     '@ohos.vibrator': 'export default { startVibration: async () => {} };',
-    '../../../ui/foundation/ReaderMotionPolicy': 'export function readerMotionReducedFadeParam(onFinish) { return { duration: 150, onFinish }; }',
-    '../application/ReadingPlatformBridge': 'export function subscribeReaderHoldingHand() { return () => {}; }',
+    '../../../app/ReaderTtsPrivacyPreferences':
+      'export class ReaderTtsPrivacyPreferences { static isHidden() { return false; } static subscribe() { return () => {}; } static async read() { return {}; } }',
+    '../../../app/ReaderReadingSystemEventHost': `
+      export class ReaderReadingSystemEventHost {
+        setVolumeTurnEnabled() {}
+        setVolumeKeyHandler() {}
+        setVolumeTurnHandler() {}
+        setScreenOffHandler() {}
+        setScreenLockHandler() {}
+        dispose() {}
+        detach() {}
+      }
+    `,
+    '../../../app/ReaderBrightnessWriter': 'export class ReaderBrightnessWriter { reset() {} }',
+    '../../../ui/platform/ReaderNativeAlertWindow': 'export class ReaderNativeAlertWindow { static bind() {} static destroy() {} static isPresented() { return false; } }',
+    '../platform/ReaderDocumentPickerActivity': 'export class ReaderDocumentPickerActivity { static bind() {} static setForeground() {} static destroy() {} }',
+    '../../../ui/foundation/ReaderFonts': 'export async function prepareReaderFontFamily() {} export function readerFontFamilyReady() { return true; }',
+    '../../../ui/foundation/ReaderMotionPolicy':
+      'export function readerMotionReducedFadeParam(onFinish) { return { duration: 150, onFinish }; } export function readerMotionAnimateParam() { return {}; }',
+    '../../../ui/foundation/MotionSpec':
+      'export function motionAnimateParam() { return {}; } export function readerMotionStandardCurve() { return {}; }',
+    '../../../ui/foundation/ReaderTransitionSignals':
+      'export function readerTransitionFrameSamplingEnabled() { return false; }',
+    './BookTurnNativeBridge':
+      'export const BOOK_TURN_PROFILE_AUTOMATIC = 0; export const BOOK_TURN_PROFILE_MANUAL = 1; export const BOOK_TURN_PROFILE_RAPID = 2; ' +
+      'export class BookTurnNativeBridge { session = { isReady: () => false }; scheduleTextures() {} surfaceLoaded() {} onNativeEvent() {} } export class BookTurnNativeEvent {} ' +
+      'export function beginBookTurnMotion() {} export function bookTurnInput() { return {}; } ' +
+      'export function stopBookTurnMotion() {} export function updateBookTurnMotionInPlace() {}',
+    './ReaderPageGeometryHost': 'export function firstReaderParagraphStart() { return 0; }',
+    '../application/ReadingPrefetchHost': 'export class ReadingPrefetchHost { static forRuntime() { return new ReadingPrefetchHost(); } }',
+    '../application/ReadingMeasurementPipeline': 'export function readingGestureInset(floor, gesture, nav) { return Math.max(floor, gesture, nav); }',
+    '../application/ReaderAppearanceGateway':
+      'export class ReaderAppearanceGateway { constructor() {} current() { return globalThis.__lifecycleAppearance; } currentRevision() { return 1; } async load() { return globalThis.__lifecycleAppearance; } saveState() { return { unconfirmed: false, canRetry: false, saving: false, retrying: false }; } subscribeSaveState() { return () => {}; } }',
+    '../application/ReaderChineseConversionGateway': 'export class ReaderChineseConversionGateway {}',
+    '../application/ReaderSettingsGateway':
+      'export class ReaderSettingsGateway { constructor() {} current() { return globalThis.__lifecycleSettings; } async load() { return globalThis.__lifecycleSettings; } saveState() { return { unconfirmed: false, canRetry: false, saving: false, retrying: false }; } subscribeSaveState() { return () => {}; } }',
+    '../application/ReaderTtsPreferenceHost': 'export class ReaderTtsPreferenceHost {}',
+    '../application/ReaderTtsPreferencesGateway': 'export class ReaderTtsPreferencesGateway {}',
+    '../application/ReadingPlatformBridge': `
+      export function subscribeReaderHoldingHand() { return () => {}; }
+      export class HarmonySmartGestureHost { attach() {} detach() {} }
+      export class ReaderTtsCredentialStore { static instance = { load: async () => undefined, save: async () => {} }; }
+    `,
+  },
+  suffixes: {
+    ...READING_COMMON_SUFFIXES,
+    '/ReaderRuntimeOwner':
+      'export class ReaderRuntimeOwner { static current() { return new ReaderRuntimeOwner(); } static isCurrent() { return true; } }',
   },
   load(url) {
     const parsed = new URL(url);
@@ -67,11 +121,26 @@ const hooks = registerStrictHarmonyHooks({
   },
 });
 
+globalThis['__lifecycleAppearance'] = createDefaultReaderAppearanceSnapshot();
+globalThis['__lifecycleSettings'] = createDefaultReaderSettingsSnapshot();
+
 const { ReaderControlPanelMotionPaint, ReaderControlPanelRuntimeHost } = await import(
   '../../entry/src/main/ets/features/reading/ui/ReaderControlPanelSurface.ets'
 );
 const { ReaderControlDirectorySession } = await import(
   '../../entry/src/main/ets/features/reading/presentation/ReaderControlDirectorySession.ts'
+);
+const { ReaderPlaybackAndControlController } = await import(
+  '../../entry/src/main/ets/features/reading/ui/ReaderPlaybackAndControlController.ets'
+);
+const { ReaderViewportAndPrefsController } = await import(
+  '../../entry/src/main/ets/features/reading/ui/ReaderViewportAndPrefsController.ets'
+);
+const { ReadingRenderState } = await import(
+  '../../entry/src/main/ets/features/reading/ui/ReadingRenderState.ets'
+);
+const { ReaderWindowCoordinator } = await import(
+  '../../entry/src/main/ets/app/ReaderWindowCoordinator.ts'
 );
 hooks.deregister();
 
@@ -542,4 +611,462 @@ test('ReaderSessionLaunchController + ReaderControlDirectorySession coordinate c
   launchController.clear(started.generation);
   assert.equal(launchController.snapshot(), undefined);
   harness.host.unmount();
+});
+
+function createIntegratedControlHarness(options: { reduceMotion: boolean }) {
+  const prevAppStorage = globalThis['AppStorage'];
+  const storageMap = new Map<string, unknown>();
+  globalThis['AppStorage'] = {
+    get: (k: string) => storageMap.get(k),
+    setOrCreate: (k: string, v: unknown) => { storageMap.set(k, v); },
+  };
+
+  let reduceMotion = options.reduceMotion;
+  const renderState = new ReadingRenderState();
+  renderState.session.mounted = true;
+  renderState.published.mounted = true;
+  renderState.published.lifecycleGeneration = 1;
+  renderState.chrome.appearanceSnapshot = createDefaultReaderAppearanceSnapshot();
+  renderState.chrome.readerSettingsSnapshot = createDefaultReaderSettingsSnapshot();
+
+  const paint = new ReaderControlPanelMotionPaint();
+  let facts = makeFacts(reduceMotion);
+  const pendingOnFinish: Array<() => void> = [];
+  let searchCancelCount = 0;
+  let resetSearchCount = 0;
+  let searchCancelledByReset = 0;
+  const searchPublication = new ReaderContentSearchPublication();
+  const originalSearchCancel = searchPublication.cancel.bind(searchPublication);
+  searchPublication.cancel = () => {
+    searchCancelCount += 1;
+    originalSearchCancel();
+  };
+
+  let runtimeHost!: InstanceType<typeof ReaderControlPanelRuntimeHost>;
+  let controller!: InstanceType<typeof ReaderPlaybackAndControlController>;
+  let viewportController!: InstanceType<typeof ReaderViewportAndPrefsController>;
+
+  const fakeWin = {
+    getWindowProperties: () => ({ id: 1, isKeepScreenOn: false, windowRect: { left: 0, top: 0, width: 1080, height: 2400 } }),
+    getPreferredOrientation: () => 0,
+    setWindowLayoutFullScreen: async () => {},
+    setWindowSystemBarEnable: async () => {},
+    setWindowSystemBarProperties: async () => {},
+    setWindowKeepScreenOn: async () => {},
+    setPreferredOrientation: async () => {},
+    setWindowPrivacyMode: async () => {},
+    on: () => {},
+    off: () => {},
+    getWindowAvoidArea: () => ({ visible: true, leftRect: { left: 0, top: 0, width: 0, height: 0 }, topRect: { left: 0, top: 0, width: 1080, height: 96 }, rightRect: { left: 0, top: 0, width: 0, height: 0 }, bottomRect: { left: 0, top: 2328, width: 1080, height: 72 } }),
+    getUIContext: () => ({
+      getKeyboardAvoidMode: () => 0,
+      setKeyboardAvoidMode: () => {},
+      getFont: () => ({}),
+      px2vp: (v: number) => v / 3,
+      fp2px: (v: number) => v * 3,
+    }),
+  };
+
+  const controlDirectory = new ReaderControlDirectorySession(renderState.chrome.controlSession, {
+    publish: (session: ReaderControlSessionState) => {
+      renderState.chrome.controlSession = session;
+    },
+    applyWindowPolicy: () => {
+      viewportController.applyWindowPolicyForChromeOwner();
+    },
+    geometry: () => ({
+      invalidateBackdrop: () => {},
+      hideKeyboardIfVisible: () => {},
+      dismissTemporaryLayers: () => {},
+    }) as never,
+    cancelAutomaticStart: () => {},
+    scheduleSpeechFollow: () => {},
+    publishClosing: (closing: boolean) => {
+      controller.admitSessionControlClosing(closing);
+    },
+    windowOwnedByControl: () => renderState.chrome.windowControlsPresented,
+    preparation: () => ({ suspend: () => {}, drain: () => {} }),
+    search: () => searchPublication,
+    bumpSearchRevision: () => {
+      renderState.chrome.quickSearchRevision += 1;
+    },
+    replace: () => ({ advancePanel: () => {} }) as never,
+    preparePage: (page: ReaderControlPage) => {
+      controller.prepareControlPage(page);
+    },
+    resetSearch: () => {
+      resetSearchCount += 1;
+      const before = searchCancelCount;
+      controller.resetQuickSearch();
+      if (searchCancelCount > before) searchCancelledByReset += 1;
+    },
+    canResumeReading: () => true,
+    resumeAutomatic: () => {},
+  });
+
+  const disconnectNative = controlDirectory.connect((session: ReaderControlSessionState) => {
+    runtimeHost.onControlSessionChanged();
+    void session;
+  });
+
+  const route = {
+    sourceId: () => 'local',
+    bookId: () => 'book-1',
+    bookTitle: () => 'Test Book',
+    expandedLayout: () => false,
+    paneWidthHint: () => 360,
+    paneHeightHint: () => 800,
+    appForeground: () => true,
+    windowChromeActive: () => true,
+    windowChromeOverlayActive: () => false,
+    interactionBlocked: () => false,
+    controlObscured: () => false,
+    reduceMotion: () => reduceMotion,
+    isReaderIdentityCurrent: () => true,
+    externalInputCurrent: () => true,
+    chapterSelectionToken: () => 1,
+    smartGestureSettings: () => ({ enabled: false }),
+    sourceSwitchPresentationVisible: () => false,
+    sourceSwitchRollbackInFlight: () => false,
+    sourceSwitchFailureMessage: () => '',
+    onSwitchSource: () => {},
+    uiContext: () => ({
+      getFont: () => ({}),
+      px2vp: (v: number) => v / 3,
+      fp2px: (v: number) => v * 3,
+      postFrameCallback: () => {},
+    }),
+  };
+
+  const ctx = {
+    renderState,
+    route,
+    shared: {
+      replaceRuntime: {},
+      brightnessSession: { cancel: () => {} },
+      replacePanel: { open: () => {}, prepare: () => {} },
+      directoryOps: { retainDirectory: () => {}, loadBookmarks: () => {} },
+      quickSearchPublication: searchPublication,
+      controlGeometry: {
+        invalidateBackdrop: () => {},
+        consumeKeyboardBack: () => false,
+        consumeTemporaryBack: () => false,
+      },
+      pageGeometry: { sessionLayout: () => ({ contentWidth: 320, contentHeight: 704 }) },
+      controlDirectory,
+    },
+  };
+
+  viewportController = new ReaderViewportAndPrefsController(ctx as never, {
+    rememberWindowLayout() {},
+    reflowWindow() {},
+    reprojectChapter() {},
+    deferViewport() {},
+    invalidateTurn() {},
+    deferAppearance() {},
+    refreshPageAppearance() {},
+    async settleContinuousProgress() {},
+    deferWindowSettings() {},
+    resumeAutomaticPlayback() {},
+    retireNavigationPlayback() {},
+    stopTtsOnScreenOff() {},
+    pauseAutomaticForScreenLock() {},
+    observePrefetchActivity() {},
+    dispatchSmartGesture() {},
+    requestPageTurn() {},
+    onConversionChanged() {},
+    async awaitOrdinaryFirstPagePersistence() {},
+    deferReplaceReload() {},
+    reloadCurrentChapter() {},
+  });
+
+  controller = new ReaderPlaybackAndControlController(
+    ctx as never,
+    {
+      prepareControlOpen: () => ({ intercepted: false, capsuleOrigin: undefined }),
+      cancel: () => {},
+      rememberCapsuleOriginOnHide: () => {},
+    } as never,
+    {
+      beginControlOpen: () => true,
+      advanceControlRender: () => {},
+      requestExit: () => {},
+    } as never,
+    (syncVolumeKey: boolean) => viewportController.syncControlWindowChrome(syncVolumeKey),
+    () => {},
+    () => {},
+  );
+
+  runtimeHost = new ReaderControlPanelRuntimeHost({
+    facts: () => facts,
+    paint: () => paint,
+    context: () => ({
+      animateTo: (param: { onFinish?: () => void }, apply: () => void) => {
+        apply();
+        if (param.onFinish) pendingOnFinish.push(param.onFinish);
+      },
+    }),
+    linkedSession: () => renderState.chrome.controlSession,
+    publishSession: (session: ReaderControlSessionState) => {
+      controlDirectory.admit(session);
+    },
+    intent: (intent: ReaderControlIntent) => {
+      if (intent.kind === 'visualSessionChange') {
+        controlDirectory.admitVisual(intent.state);
+      }
+      return undefined;
+    },
+    hasIntent: () => true,
+    editingOffset: () => 0,
+    setEditingOffset: () => {},
+    alignmentPreference: () => 'center',
+    foreground: () => true,
+    holdsPlacement: () => false,
+    syncProgress: () => {},
+    admitInitialBookmark: () => {},
+    canStepChapter: () => true,
+    topBarMenuVisible: () => false,
+    dismissTopBarMenu: () => {},
+    topBarRectangle: () => ({ x: 0, y: 0, width: 360, height: 56 }),
+  } as never);
+
+  return {
+    renderState,
+    paint,
+    runtimeHost,
+    controller,
+    viewportController,
+    controlDirectory,
+    pendingOnFinish,
+    getSearchCancelCount: () => searchCancelCount,
+    getResetSearchCount: () => resetSearchCount,
+    getSearchCancelledByReset: () => searchCancelledByReset,
+    async setup() {
+      await ReaderWindowCoordinator.install(fakeWin as never);
+      ReaderWindowCoordinator.setReaderChromeAllowed(true);
+      viewportController.attachSystemEvents();
+      runtimeHost.mount();
+    },
+    flushNextAnimation() {
+      const fn = pendingOnFinish.shift();
+      assert.ok(fn, 'expected pending native animation callback');
+      fn();
+    },
+    cleanup() {
+      disconnectNative();
+      runtimeHost.unmount();
+      viewportController.dispose();
+      ReaderWindowCoordinator.destroyWindow();
+      if (prevAppStorage === undefined) delete globalThis['AppStorage'];
+      else globalThis['AppStorage'] = prevAppStorage;
+    },
+  };
+}
+
+test('direct sheet open -> requestBack() -> animation finish settles cleanly back to home for catalog, search, and replace under both reduceMotion settings', async () => {
+  const directPages: Array<{ page: ReaderControlPage; module: string }> = [
+    { page: 'moduleDirectory', module: 'directory' },
+    { page: 'quickSearch', module: 'search' },
+    { page: 'quickReplace', module: 'replace' },
+  ];
+
+  for (const reduceMotion of [false, true]) {
+    for (const entry of directPages) {
+      const h = createIntegratedControlHarness({ reduceMotion });
+      await h.setup();
+      try {
+        h.controller.openControl();
+        if (!reduceMotion) h.flushNextAnimation();
+        assert.equal(h.paint.visualSession.location.level, 'home');
+        assert.equal(h.runtimeHost.navigationInputEnabled(), true);
+
+        h.controller.setControlPage(entry.page);
+        if (!reduceMotion) {
+          assert.equal(h.paint.visualDirectSheet, true);
+          h.flushNextAnimation();
+        }
+        assert.equal(h.paint.visualSession.location.level, 'secondary');
+        assert.equal(h.paint.visualSession.location.module, entry.module);
+        assert.equal(h.paint.visualDirectSheet, true);
+        assert.equal(h.paint.visualExpansionProgress, 1);
+        assert.equal(h.paint.directSheetOpacity, 1);
+        assert.equal(h.paint.directSheetScrimOpacity, 1);
+        assert.equal(h.runtimeHost.navigationInputEnabled(), false);
+
+        assert.equal(h.controller.requestBack(), true);
+        if (!reduceMotion) {
+          assert.equal(h.paint.directSheetClosing, true);
+          h.flushNextAnimation();
+        }
+
+        assert.equal(h.paint.visualSession.location.level, 'home', `${entry.page} reduceMotion=${reduceMotion}`);
+        assert.equal(h.paint.visualSession.transition, undefined);
+        assert.equal(h.paint.visualDirectSheet, false);
+        assert.equal(h.paint.directSheetClosing, false);
+        assert.equal(h.paint.visualExpansionProgress, 0);
+        assert.equal(h.paint.visualVisibilityProgress, 1);
+        assert.equal(h.paint.directSheetOpacity, 0);
+        assert.equal(h.paint.directSheetScrimOpacity, 0);
+        assert.equal(h.runtimeHost.layoutGeometry.directSheetVisible(), false);
+        assert.equal(h.runtimeHost.navigationInputEnabled(), true);
+        assert.equal(h.paint.visualSession.closeRevision, 0);
+        assert.equal(h.pendingOnFinish.length, 0);
+      } finally {
+        h.cleanup();
+      }
+    }
+  }
+});
+
+test('direct sheet open and direct-sheet-to-direct-sheet switch settle with visualDirectSheet=true and visualExpansionProgress=1', async () => {
+  for (const reduceMotion of [false, true]) {
+    const h = createIntegratedControlHarness({ reduceMotion });
+    await h.setup();
+    try {
+      h.controller.openControl();
+      if (!reduceMotion) h.flushNextAnimation();
+
+      h.controller.setControlPage('moduleDirectory');
+      if (!reduceMotion) h.flushNextAnimation();
+      assert.equal(h.paint.visualSession.location.module, 'directory');
+      assert.equal(h.paint.visualDirectSheet, true);
+      assert.equal(h.paint.visualExpansionProgress, 1);
+
+      h.controller.setControlPage('quickSearch');
+      if (!reduceMotion) h.flushNextAnimation();
+      assert.equal(h.paint.visualSession.location.module, 'search');
+      assert.equal(h.paint.visualDirectSheet, true);
+      assert.equal(h.paint.visualExpansionProgress, 1);
+      assert.equal(h.paint.directSheetOpacity, 1);
+
+      h.controller.setControlPage('quickReplace');
+      if (!reduceMotion) h.flushNextAnimation();
+      assert.equal(h.paint.visualSession.location.module, 'replace');
+      assert.equal(h.paint.visualDirectSheet, true);
+      assert.equal(h.paint.visualExpansionProgress, 1);
+      assert.equal(h.paint.visualSession.closeRevision, 0);
+    } finally {
+      h.cleanup();
+    }
+  }
+});
+
+test('openReaderControlSession reverses mid-dismiss cleanly in state machine without incrementing closeRevision', () => {
+  const opened = openReaderControlSession(createReaderControlSessionState(), 0);
+  const dismissing = dismissReaderControlSession(opened, 200);
+  assert.equal(dismissing.transition?.kind, 'dismiss');
+  assert.equal(dismissing.transition?.progress, 0);
+
+  // Case 1: Native animation in flight (progress stays 0) -> reopen switches cleanly to open -> home
+  const reopenedFromZero = openReaderControlSession(dismissing, 220);
+  assert.equal(reopenedFromZero.transition?.kind, 'open');
+  assert.equal(reopenedFromZero.transition?.intent, 'forward');
+  assert.equal(reopenedFromZero.transition?.toLocation.level, 'home');
+  assert.equal(reopenedFromZero.transition?.targetProgress, 1);
+  assert.equal(reopenedFromZero.closeRevision, 0);
+
+  const settledFromZero = advanceReaderControlSession(reopenedFromZero, 220, reopenedFromZero.epoch);
+  assert.equal(settledFromZero.location.level, 'home');
+  assert.equal(settledFromZero.transition, undefined);
+  assert.equal(settledFromZero.closeRevision, 0);
+
+  // Case 2: Frame-loop mid-dismiss progress > 0 -> reopen interpolates back to home without incrementing closeRevision
+  const midDismiss = advanceReaderControlSession(dismissing, 120, dismissing.epoch);
+  assert.ok(midDismiss.transition !== undefined && midDismiss.transition.progress > 0);
+  const reopenedMid = openReaderControlSession(midDismiss, 220);
+  assert.equal(reopenedMid.transition?.kind, 'open');
+  assert.equal(reopenedMid.transition?.toLocation.level, 'home');
+  const settledMid = advanceReaderControlSession(reopenedMid, 220, reopenedMid.epoch);
+  assert.equal(settledMid.location.level, 'home');
+  assert.equal(settledMid.transition, undefined);
+  assert.equal(settledMid.closeRevision, 0);
+
+  // Case 3: durationMs <= 0 during dismiss settles synchronously at home with closeRevision unchanged
+  const reopenedInstant = openReaderControlSession(dismissing, 0);
+  assert.equal(reopenedInstant.location.level, 'home');
+  assert.equal(reopenedInstant.transition, undefined);
+  assert.equal(reopenedInstant.closeRevision, 0);
+});
+
+test('openControl() interrupts active dismiss animation, restores interactive home UI, and controlTiming includes fixedIsland=true', async () => {
+  const h = createIntegratedControlHarness({ reduceMotion: false });
+  await h.setup();
+  try {
+    assert.equal(h.controller.controlTiming().fixedIsland, true);
+
+    h.controller.openControl();
+    h.flushNextAnimation();
+    assert.equal(h.paint.visualSession.location.level, 'home');
+
+    h.controller.hideControl();
+    assert.equal(h.controller.controlVisible(), true);
+    assert.equal(h.controller.controlShellExitArmed(), true);
+    assert.equal(h.renderState.chrome.controlSession.transition?.kind, 'dismiss');
+
+    // Interrupt dismiss via openControl() -> must NOT return early
+    h.controller.openControl();
+    assert.equal(h.controller.controlShellExitArmed(), false);
+    assert.equal(h.renderState.chrome.controlSession.transition?.kind, 'open');
+    assert.equal(h.renderState.chrome.controlSession.transition?.toLocation.level, 'home');
+
+    // Finish the reopen animation (and confirm stale dismiss callback was superseded by generation)
+    while (h.pendingOnFinish.length > 0) {
+      h.flushNextAnimation();
+    }
+    assert.equal(h.paint.visualSession.location.level, 'home');
+    assert.equal(h.paint.visualSession.transition, undefined);
+    assert.equal(h.paint.visualSession.closeRevision, 0);
+    assert.equal(h.paint.controlPresented, true);
+    assert.equal(h.paint.topBarOpacity, 1);
+    assert.equal(h.paint.dockOpacity, 1);
+    assert.equal(h.runtimeHost.navigationInputEnabled(), true);
+
+    // Interrupt dismiss with explicit page target -> routes cleanly to module without incrementing closeRevision
+    h.controller.hideControl();
+    assert.equal(h.controller.controlShellExitArmed(), true);
+
+    // Non-dismiss guards remain enforced even during active dismiss
+    h.renderState.overlay.readerRecoveryRequested = true;
+    h.controller.openControl();
+    assert.equal(h.controller.controlShellExitArmed(), true);
+    h.renderState.overlay.readerRecoveryRequested = false;
+
+    h.controller.openControl('quickAutoPage');
+    while (h.pendingOnFinish.length > 0) {
+      h.flushNextAnimation();
+    }
+    assert.equal(h.paint.visualSession.location.level, 'secondary');
+    assert.equal(h.paint.visualSession.location.module, 'autoPage');
+    assert.equal(h.paint.visualSession.closeRevision, 0);
+    assert.equal(h.runtimeHost.navigationInputEnabled(), true);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('window chrome resets from overlay to reader when controls finish dismissing and search cancel runs once via resetSearch', async () => {
+  const h = createIntegratedControlHarness({ reduceMotion: false });
+  await h.setup();
+  try {
+    h.controller.openControl();
+    h.flushNextAnimation();
+    assert.equal(h.renderState.chrome.windowControlsPresented, true);
+    assert.equal(ReaderWindowCoordinator['chromeCoordinator'].desired().owner, 'overlay');
+
+    h.controller.hideControl();
+    assert.equal(h.renderState.chrome.windowControlsPresented, true);
+    assert.equal(ReaderWindowCoordinator['chromeCoordinator'].desired().owner, 'overlay');
+
+    // Finish dismiss animation -> controls settle hidden, chrome owner resets to 'reader', search reset runs once
+    h.flushNextAnimation();
+    assert.equal(h.paint.visualSession.location.level, 'hidden');
+    assert.equal(h.paint.visualSession.closeRevision, 1);
+    assert.equal(h.renderState.chrome.windowControlsPresented, false);
+    assert.equal(ReaderWindowCoordinator['chromeCoordinator'].desired().owner, 'reader');
+    assert.equal(h.getResetSearchCount(), 1);
+    assert.equal(h.getSearchCancelCount(), 1);
+    assert.equal(h.getSearchCancelledByReset(), 1);
+  } finally {
+    h.cleanup();
+  }
 });

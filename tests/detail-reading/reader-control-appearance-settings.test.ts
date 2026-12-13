@@ -182,3 +182,44 @@ test('large font scales (1.3x-2.0x) expand control heights without clipping text
   assert.equal(resolveReaderAppearancePaperColumns(338, 1.6), 2);
   assert.equal(resolveReaderAppearancePaperColumns(338, 2.0), 2);
 });
+
+test('consecutive font drag-reorders resolve target font keys accurately without stale visible-index drift', () => {
+  const quickLayout = resolveReaderAppearanceFontGridLayout(338, 302, 338, 36, 1.0);
+  const colStep = quickLayout.itemWidth + quickLayout.gap;
+
+  // First drag: move 'system' (visible index 0) onto 'serif' (visible index 1).
+  const initialOrder = READER_APPEARANCE_DEFAULT_FONT_ORDER.slice();
+  const quickBefore = quickReaderAppearanceFontSlots(initialOrder);
+  const drag1 = resolveReaderFontDragTarget(quickBefore.indexOf('system'), quickBefore, initialOrder, quickLayout, colStep, 0);
+  assert.equal(drag1.inBounds, true);
+  assert.equal(quickBefore[drag1.visibleTargetIndex], 'serif');
+
+  const orderAfterDrag1 = moveReaderAppearanceFontSlot(
+    initialOrder,
+    initialOrder.indexOf('system'),
+    drag1.targetSlotIndex,
+  );
+  const quickAfterDrag1 = quickReaderAppearanceFontSlots(orderAfterDrag1);
+  assert.deepEqual(quickAfterDrag1, ['serif', 'system', 'sans', 'kai']);
+
+  // Second drag: drag 'sans' (visible index 2) leftwards onto 'system' (now at visible index 1).
+  // Resolving target by visible key must select 'system' (not 'serif', which previously held index 1).
+  const drag2 = resolveReaderFontDragTarget(
+    quickAfterDrag1.indexOf('sans'),
+    quickAfterDrag1,
+    orderAfterDrag1,
+    quickLayout,
+    -colStep,
+    0,
+  );
+  assert.equal(drag2.inBounds, true);
+  assert.equal(drag2.visibleTargetIndex, 1);
+  assert.equal(quickAfterDrag1[drag2.visibleTargetIndex], 'system');
+
+  const orderAfterDrag2 = moveReaderAppearanceFontSlot(
+    orderAfterDrag1,
+    orderAfterDrag1.indexOf('sans'),
+    drag2.targetSlotIndex,
+  );
+  assert.deepEqual(quickReaderAppearanceFontSlots(orderAfterDrag2), ['serif', 'sans', 'system', 'kai']);
+});
