@@ -1,0 +1,1343 @@
+import { LengthMetrics } from '@kit.ArkUI';
+import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
+import { errorMessageOf } from '../../../common/ErrorMessage';
+import type { BookSource, SourceCheckOutcome } from '../../../common/SourceContracts';
+import { readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
+import { ReaderButton } from '../../../ui/controls/ReaderButton';
+import { ReaderInlineSelect } from '../../../ui/controls/ReaderInlineSelect';
+import { StatusBadge, type ReaderStatusBadgeStatus } from '../../../ui/controls/StatusBadge';
+import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
+import {
+  READER_FEEDBACK_ACTION_LONG_MS,
+  READER_FEEDBACK_ACTION_MS,
+  READER_FEEDBACK_BRIEF_MS,
+  ReaderTransientFeedback,
+} from '../../../ui/feedback/ReaderTransientFeedback';
+import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
+import { readerAppColor, type ReaderAppColorRole } from '../../../ui/foundation/ReaderAppColors';
+import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
+import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
+import {
+  ReaderDelayedRowPress,
+  readerAnimatePress,
+  readerPressAnimation,
+  readerPressOpacity,
+  readerPressScale,
+} from '../../../ui/foundation/ReaderPressMotion';
+import { readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
+import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
+import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
+import type { ReaderUiSymbolKind } from '../../../ui/foundation/ReaderUiSymbolCatalog';
+import { ReaderBottomSheet } from '../../../ui/surfaces/ReaderBottomSheet';
+import { ReaderBoundedSurfaceHeader } from '../../../ui/surfaces/ReaderBoundedSurfaceHeader';
+import { resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import {
+  buildSourceCheckSheetRows,
+  formatSourceCheckDuration,
+  initCheckItems,
+  mergeCheckItemsWithSources,
+  resolveSourceCheckKeyword,
+  runSourceCheckBatch,
+  SOURCE_CHECK_BATCH_CONCURRENCY,
+  SOURCE_CHECK_DEPTH_LABELS,
+  SOURCE_CHECK_KEYWORD_PRESETS,
+  sourceCheckConfigSummary,
+  sourceCheckLevelsForDepth,
+  sourceCheckSheetRowChanged,
+  sourceCheckSheetRowKey,
+  sourceCheckTotalDurationMs,
+  summarizeSourceCheckItems,
+  updateCheckItem,
+  type SourceCheckFilter,
+  type SourceCheckItemState,
+  type SourceCheckSheetRow,
+  type SourceCheckSummary,
+} from '../application/SourceCheckSession';
+import type { SourceOrchestrator, SourceToggleBatchResult, SourceV9CheckOptions } from '../application/SourceOrchestrator';
+
+const EMPTY_CHECK_SUMMARY: SourceCheckSummary = summarizeSourceCheckItems([]);
+
+@Component
+struct SourceCheckFilterChip {
+  @Prop filterId: SourceCheckFilter = 'all';
+  @Prop label: string = '';
+  @Prop selected: boolean = false;
+  @Prop enabledChip: boolean = false;
+  @Prop scheme: string = 'day';
+  @Prop fontScale: number = 1;
+  onSelect: (id: SourceCheckFilter) => void = (): void => {};
+
+  build() {
+    Button({ type: ButtonType.Capsule, stateEffect: false }) {
+      Text(this.label)
+        .fontSize(12)
+        .lineHeight('16fp')
+        .fontWeight(this.selected ? FontWeight.Medium : FontWeight.Normal)
+        .fontFeature('"tnum" 1')
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .fontColor(readerAppColor(this.selected ? 'app.sourceUi.onPrimary' : 'TOK_INK', this.scheme));
+    }
+      .height(readerScaledControlHeight(30, 16, this.fontScale))
+      .constraintSize({ minWidth: 56 })
+      .padding({ left: 12, right: 12 })
+      .responseRegion(readerUnionTouchRegion('100%', readerScaledControlHeight(30, 16, this.fontScale)))
+      .attributeModifier(new ReaderPressFeedback(
+        readerAppColor(this.selected ? 'app.sourceUi.primary' : 'TOK_CARD_BG', this.scheme),
+        this.scheme, 'native', 'native', this.enabledChip))
+      .border({
+        width: this.selected ? 0 : TOK_BORDER_W,
+        color: readerAppColor('TOK_LINE_STRONG', this.scheme),
+      })
+      .opacity(this.enabledChip ? 1 : 0.5)
+      .enabled(this.enabledChip)
+      .accessibilitySelected(this.selected)
+      .onClick((): void => {
+        if (this.enabledChip) {
+          this.onSelect(this.filterId);
+        }
+      });
+  }
+}
+
+@Component
+struct SourceCheckRowView {
+  @StorageProp('readerSystemFontScale') private fontScale: number = 1;
+  @Prop row: SourceCheckSheetRow;
+  @Prop @Watch('clearPress') scrollCancelSeq: number = 0;
+  @State private pressed: boolean = false;
+  private readonly rowPress = new ReaderDelayedRowPress((key: string): void => {
+    readerAnimatePress(this.getUIContext(), this.row.reduceMotion, (): void => {
+      this.pressed = key.length > 0;
+    });
+  });
+  onToggleExpand: (sourceId: string) => void = (): void => {};
+  onToggleLogs: (sourceId: string) => void = (): void => {};
+  onRecheckOne: (sourceId: string) => void = (): void => {};
+  onToggleSingle: (sourceId: string, enabled: boolean) => void = (): void => {};
+
+  aboutToDisappear(): void {
+    this.clearPress();
+  }
+
+  private clearPress(): void {
+    this.rowPress.cancel();
+  }
+
+  private statusBadgeFor(status: string): ReaderStatusBadgeStatus {
+    if (status === 'pass') return 'success';
+    if (status === 'running') return 'enabled';
+    if (status === 'pending') return 'pending';
+    if (status === 'cancelled' || status === 'incomplete' || status === 'not_supported') return 'neutral';
+    return 'error';
+  }
+
+  private summaryIcon(status: string): ReaderUiSymbolKind {
+    if (status === 'pass') return 'check';
+    if (status === 'pending') return 'clock';
+    return 'error';
+  }
+
+  private summaryIconColor(status: string): ReaderAppColorRole {
+    if (status === 'pass') return 'app.status.good';
+    if (status === 'pending') return 'TOK_MUTED';
+    if (status === 'incomplete') return 'app.sourceUi.statusDeepFailure';
+    return 'app.status.checkError';
+  }
+
+  private summaryIconBg(status: string): ReaderAppColorRole {
+    if (status === 'pass') return 'app.status.goodSoft';
+    if (status === 'pending') return 'app.sourceUi.field';
+    return 'app.status.checkErrorSoft';
+  }
+
+  private stepStatusColor(status: string): ReaderAppColorRole {
+    if (status === 'pass') return 'app.status.good';
+    if (status === 'running') return 'TOK_PRIMARY_DARK';
+    if (status === 'fail' || status === 'blocked') return 'app.status.checkError';
+    return 'TOK_MUTED';
+  }
+
+  private stepStatusBg(status: string): ReaderAppColorRole {
+    if (status === 'pass') return 'app.status.goodSoft';
+    if (status === 'running') return 'TOK_PRIMARY_SOFT';
+    if (status === 'fail' || status === 'blocked') return 'app.status.checkErrorSoft';
+    return 'app.sourceUi.field';
+  }
+
+  @Builder
+  private summaryView() {
+    Row({ space: 8 }) {
+      Stack({ alignContent: Alignment.Center }) {
+        if (this.row.active) {
+          LoadingProgress()
+            .width(16)
+            .height(16)
+            .color(readerAppColor('app.sourceUi.primary', this.row.scheme))
+            .enableLoading(!this.row.reduceMotion)
+            .accessibilityLevel('no');
+        } else if (this.row.batchMode) {
+          ReaderSymbolIcon({
+            symbol: readerUiSymbol(this.summaryIcon(this.row.status)),
+            iconSize: 13,
+            iconColor: readerAppColor(this.summaryIconColor(this.row.status), this.row.scheme),
+          });
+        } else {
+          Text(this.row.category === 'comic' ? '漫' : '文')
+            .fontSize(12.5)
+            .lineHeight('17fp')
+            .fontWeight(FontWeight.Medium)
+            .fontColor(readerAppColor(this.row.category === 'comic' ? 'TOK_ACCENT' : 'TOK_PRIMARY_DARK', this.row.scheme));
+        }
+      }
+      .width(28)
+      .height(28)
+      .borderRadius(14)
+      .flexShrink(0)
+      .backgroundColor(this.row.active ? Color.Transparent : readerAppColor(
+        this.row.batchMode ? this.summaryIconBg(this.row.status) :
+          this.row.category === 'comic' ? 'TOK_SURFACE_FIELD' : 'TOK_PRIMARY_SOFT',
+        this.row.scheme));
+
+      Column({ space: 2 }) {
+        Row({ space: 6 }) {
+          Text(this.row.title)
+            .layoutWeight(1)
+            .fontSize(14)
+            .lineHeight('19fp')
+            .fontWeight(FontWeight.Medium)
+            .maxLines(this.fontScale >= 1.6 ? 2 : 1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .fontColor(readerAppColor(this.row.enabled ? 'TOK_INK' : 'TOK_MUTED', this.row.scheme));
+          if (!this.row.enabled) {
+            StatusBadge({ status: 'paused', text: '已停用', label: '已停用' });
+          }
+        }.width('100%').alignItems(VerticalAlign.Center);
+
+        Text(this.row.subtitle)
+          .width('100%')
+          .fontSize(11.5)
+          .lineHeight('15fp')
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .fontColor(readerAppColor('TOK_MUTED', this.row.scheme));
+      }.layoutWeight(1).alignItems(HorizontalAlign.Start);
+
+      StatusBadge({
+        status: this.statusBadgeFor(this.row.status),
+        text: this.row.detail,
+        label: this.row.detail,
+      });
+
+      if (this.row.batchMode && this.row.done) {
+        ReaderSymbolIcon({
+          symbol: readerUiSymbol(this.row.expanded ? 'chevronUp' : 'chevronDown'),
+          iconSize: 13,
+          iconColor: readerAppColor('TOK_MUTED', this.row.scheme),
+        });
+      }
+    }
+    .width('100%')
+    .constraintSize({ minHeight: readerScaledControlHeight(54, 24, this.fontScale) })
+    .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+    .borderRadius(12)
+    .attributeModifier(new ReaderPressFeedback(
+      readerAppColor('TOK_CARD_BG', this.row.scheme),
+      this.row.scheme,
+      12,
+      12,
+      this.row.batchMode && this.row.done,
+      this.pressed,
+      false,
+    ))
+    .scale(readerPressScale(this.pressed, this.row.reduceMotion))
+    .opacity(readerPressOpacity(this.pressed, this.row.reduceMotion))
+    .animation(readerPressAnimation(this.row.reduceMotion))
+    .border({ width: TOK_BORDER_W, color: readerAppColor(this.row.expanded ? 'TOK_PRIMARY_BORDER' : 'TOK_LINE', this.row.scheme) })
+    .onTouch((event: TouchEvent): void => {
+      this.rowPress.observe(event, this.row.id, this.row.batchMode && this.row.done);
+    })
+    .onClick((): void => {
+      if (this.row.batchMode && this.row.done) {
+        this.onToggleExpand(this.row.sourceId);
+      }
+    });
+  }
+
+  @Builder
+  private stepView() {
+    Row({ space: 8 }) {
+      Stack({ alignContent: Alignment.Center }) {
+        if (this.row.active) {
+          LoadingProgress()
+            .width(14)
+            .height(14)
+            .color(readerAppColor('TOK_PRIMARY_DARK', this.row.scheme))
+            .enableLoading(!this.row.reduceMotion)
+            .accessibilityLevel('no');
+        } else {
+          ReaderSymbolIcon({
+            symbol: readerUiSymbol(this.row.status === 'pass' ? 'check' :
+              (this.row.status === 'fail' || this.row.status === 'blocked') ? 'close' : 'clock'),
+            iconSize: 11,
+            iconColor: readerAppColor(this.stepStatusColor(this.row.status), this.row.scheme),
+          });
+        }
+      }
+      .width(20)
+      .height(20)
+      .borderRadius(10)
+      .flexShrink(0)
+      .backgroundColor(this.row.active ? Color.Transparent : readerAppColor(this.stepStatusBg(this.row.status), this.row.scheme));
+
+      Column({ space: 2 }) {
+        Row({ space: 6 }) {
+          Text(this.row.title)
+            .fontSize(13)
+            .lineHeight('18fp')
+            .fontWeight(FontWeight.Medium)
+            .fontColor(readerAppColor('TOK_INK', this.row.scheme));
+          Text(this.row.subtitle)
+            .fontSize(11)
+            .lineHeight('15fp')
+            .fontColor(readerAppColor('TOK_MUTED', this.row.scheme));
+        }.alignItems(VerticalAlign.Center);
+
+        Text(this.row.detail)
+          .fontSize(11.5)
+          .lineHeight('16fp')
+          .fontColor(readerAppColor(this.stepStatusColor(this.row.status), this.row.scheme));
+      }.layoutWeight(1).alignItems(HorizontalAlign.Start);
+
+      if (this.row.durationText.length > 0) {
+        Text(this.row.durationText)
+          .fontSize(11.5)
+          .lineHeight('16fp')
+          .fontFeature('"tnum" 1')
+          .fontColor(readerAppColor('TOK_MUTED', this.row.scheme));
+      }
+    }
+    .width('100%')
+    .padding({ left: 14, right: 12, top: 6, bottom: 6 })
+    .borderRadius(10)
+    .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.row.scheme));
+  }
+
+  @Builder
+  private errorView() {
+    Column({ space: 2 }) {
+      Text(this.row.detail)
+        .width('100%')
+        .fontSize(12)
+        .lineHeight('17fp')
+        .fontColor(readerAppColor('app.status.checkError', this.row.scheme))
+        .textSelectable(TextSelectableMode.SELECTABLE_UNFOCUSABLE);
+    }
+    .width('100%')
+    .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+    .borderRadius(10)
+    .backgroundColor(readerAppColor('app.status.checkErrorSoft', this.row.scheme));
+  }
+
+  @Builder
+  private logToggleView() {
+    Row() {
+      ReaderButton({
+        label: this.row.title,
+        variant: 'subtle',
+        visualSize: 'small',
+        controlHeight: 30,
+        scheme: this.row.scheme,
+        onAction: (): void => { this.onToggleLogs(this.row.sourceId); },
+      });
+    }.width('100%').padding({ left: 8, right: 8, top: 2, bottom: 2 });
+  }
+
+  @Builder
+  private logView() {
+    Text(this.row.title)
+      .width('100%')
+      .padding({ left: 10, right: 10, top: 2, bottom: 2 })
+      .fontSize(11.5)
+      .lineHeight('16fp')
+      .fontColor(readerAppColor(this.row.status === 'fail' ? 'app.status.checkError' : 'TOK_MUTED', this.row.scheme))
+      .textSelectable(TextSelectableMode.SELECTABLE_UNFOCUSABLE);
+  }
+
+  @Builder
+  private actionsView() {
+    Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
+      if (this.row.batchMode) {
+        ReaderButton({
+          label: '重测此源',
+          variant: 'subtle',
+          visualSize: 'small',
+          controlHeight: 32,
+          scheme: this.row.scheme,
+          actionEnabled: !this.row.actionBusy,
+          onAction: (): void => { this.onRecheckOne(this.row.sourceId); },
+        });
+      }
+      ReaderButton({
+        label: this.row.enabled ? '禁用此源' : '重新启用',
+        variant: this.row.enabled ? 'danger' : 'primary',
+        visualSize: 'small',
+        controlHeight: 32,
+        scheme: this.row.scheme,
+        actionEnabled: !this.row.actionBusy && !this.row.actionBlocked,
+        onAction: (): void => { this.onToggleSingle(this.row.sourceId, this.row.enabled); },
+      });
+    }
+    .width('100%')
+    .padding({ left: 8, right: 8, top: 4, bottom: 6 });
+  }
+
+  build() {
+    if (this.row.kind === 'summary') {
+      this.summaryView();
+    } else if (this.row.kind === 'step') {
+      this.stepView();
+    } else if (this.row.kind === 'error') {
+      this.errorView();
+    } else if (this.row.kind === 'log-toggle') {
+      this.logToggleView();
+    } else if (this.row.kind === 'log') {
+      this.logView();
+    } else {
+      this.actionsView();
+    }
+  }
+}
+
+@Component
+export struct SourceCheckSheet {
+  @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
+  @StorageProp('readerSystemFontScale') private fontScale: number = 1;
+  @Prop @Watch('onSessionInputsChanged') visible: boolean = false;
+  @Prop @Watch('onUiStateChanged') scheme: string = 'day';
+  @Prop @Watch('onUiStateChanged') reduceMotion: boolean = false;
+  @Prop @Watch('onUiStateChanged') busy: boolean = false;
+  @Prop @Watch('onUiStateChanged') blocked: boolean = false;
+  @Prop identity: string = '';
+  @Prop @Watch('onSessionInputsChanged') checkIds: string[] = [];
+  @Prop @Watch('onSourcesChanged') sources: BookSource[] = [];
+  @Prop errorMessage: string = '';
+  host: () => SourceOrchestrator | undefined = (): SourceOrchestrator | undefined => undefined;
+  isCurrent: () => boolean = (): boolean => false;
+  acceptsAction: () => boolean = (): boolean => false;
+  onError: (message: string) => void = (): void => {};
+  onTogglingChange: (toggling: boolean) => void = (): void => {};
+  onClose: () => void = (): void => {};
+
+  @State private checkMode: number = 0;
+  @State private checkDepth: number = 1;
+  @State private checkKeyword: string = '';
+  @State private cfgOpen: boolean = false;
+  @State private running: boolean = false;
+  @State private recheckingId: string = '';
+  @State private toggling: boolean = false;
+  @State private currentStage: string = '';
+  @State private filter: SourceCheckFilter = 'all';
+  @State private expandedId: string = '';
+  @State private logsExpandedId: string = '';
+  @State private runError: string = '';
+  @State private summary: SourceCheckSummary = EMPTY_CHECK_SUMMARY;
+  @State private visibleRowCount: number = 0;
+  @State private scrollCancelSeq: number = 0;
+
+  private items: SourceCheckItemState[] = [];
+  private readonly rows = new ReaderArrayDataSource<SourceCheckSheetRow>();
+  private readonly transientFeedback = new ReaderTransientFeedback();
+  private checkGeneration: number = 0;
+  private mounted: boolean = false;
+  private activeSessionKey: string = '';
+
+  aboutToAppear(): void {
+    this.mounted = true;
+    this.onSessionInputsChanged();
+  }
+
+  aboutToDisappear(): void {
+    this.mounted = false;
+    this.scrollCancelSeq += 1;
+    ++this.checkGeneration;
+    this.running = false;
+    this.recheckingId = '';
+    this.toggling = false;
+    this.onTogglingChange(false);
+    this.transientFeedback.reset();
+  }
+
+  private onSessionInputsChanged(): void {
+    if (!this.mounted) return;
+    if (!this.visible || this.checkIds.length === 0) {
+      if (this.activeSessionKey.length > 0) {
+        this.activeSessionKey = '';
+        this.scrollCancelSeq += 1;
+        ++this.checkGeneration;
+        this.running = false;
+        this.recheckingId = '';
+        this.toggling = false;
+        this.currentStage = '';
+        this.onTogglingChange(false);
+        this.transientFeedback.reset();
+        this.items = [];
+        this.syncRows();
+      }
+      return;
+    }
+    const nextKey = JSON.stringify(this.checkIds);
+    if (nextKey === this.activeSessionKey) return;
+    this.activeSessionKey = nextKey;
+    this.scrollCancelSeq += 1;
+    ++this.checkGeneration;
+    this.running = false;
+    this.recheckingId = '';
+    this.toggling = false;
+    this.currentStage = '';
+    this.cfgOpen = false;
+    this.filter = 'all';
+    this.expandedId = '';
+    this.logsExpandedId = '';
+    this.runError = '';
+    this.onTogglingChange(false);
+    this.transientFeedback.reset();
+    this.items = initCheckItems(this.checkIds, this.sources);
+    this.syncRows();
+  }
+
+  private onUiStateChanged(): void {
+    if (!this.mounted || this.items.length === 0) return;
+    this.syncRows();
+  }
+
+  private onSourcesChanged(): void {
+    if (!this.mounted || this.items.length === 0) return;
+    this.items = mergeCheckItemsWithSources(this.items, this.sources);
+    this.syncRows();
+  }
+
+  private syncRows(): void {
+    const mode: 'search' | 'explore' = this.checkMode === 0 ? 'search' : 'explore';
+    const levels = sourceCheckLevelsForDepth(this.checkDepth);
+    this.summary = summarizeSourceCheckItems(this.items);
+    const projected = buildSourceCheckSheetRows({
+      batch: this.isBatchMode(),
+      items: this.items,
+      mode,
+      requestedLevels: levels,
+      filter: this.filter,
+      expandedId: this.expandedId,
+      logsExpandedId: this.logsExpandedId,
+      currentStage: this.currentStage,
+      scheme: this.scheme,
+      reduceMotion: this.reduceMotion,
+      actionBlocked: this.blocked,
+      actionBusy: this.isBusy(),
+    });
+    this.visibleRowCount = projected.length;
+    this.rows.syncRows(projected, sourceCheckSheetRowKey, sourceCheckSheetRowChanged);
+  }
+
+  private isBatchMode(): boolean {
+    return this.items.length > 1 || this.checkIds.length > 1;
+  }
+
+  private isBusy(): boolean {
+    return this.running || this.recheckingId.length > 0 || this.toggling || this.busy;
+  }
+
+  private canClose(): boolean {
+    return this.mounted && !this.toggling && !this.busy;
+  }
+
+  private closeSheet(): void {
+    if (!this.canClose()) return;
+    this.scrollCancelSeq += 1;
+    ++this.checkGeneration;
+    this.running = false;
+    this.recheckingId = '';
+    this.currentStage = '';
+    this.onTogglingChange(false);
+    this.transientFeedback.reset();
+    this.onClose();
+  }
+
+  private sheetWidth(): number {
+    this.metricsRevision;
+    const width = ReaderWindowCoordinator.metrics().windowRect.width;
+    const maxW = resolveSheetSpec('source-v9-check').maxWidth;
+    return width > 0 ? Math.min(width, maxW) : Math.min(390, maxW);
+  }
+
+  private sheetMaxHeight(): number {
+    this.metricsRevision;
+    const height = ReaderWindowCoordinator.metrics().windowRect.height;
+    return Math.round((height > 0 ? height : 780) * 0.84);
+  }
+
+  private checkOptions(): SourceV9CheckOptions {
+    const mode: 'search' | 'explore' = this.checkMode === 0 ? 'search' : 'explore';
+    return {
+      mode,
+      levels: sourceCheckLevelsForDepth(this.checkDepth),
+      keyword: mode === 'search' ? resolveSourceCheckKeyword(this.checkKeyword) : '',
+    };
+  }
+
+  private startChecks(): void {
+    if (this.isBatchMode()) {
+      void this.runBatch(this.items.map((item: SourceCheckItemState): BookSource => item.source), true);
+    } else {
+      void this.runSingle();
+    }
+  }
+
+  private recheckFailed(): void {
+    const recheckSet = new Set(this.summary.recheckIds);
+    const targets = this.items
+      .filter((item: SourceCheckItemState): boolean => recheckSet.has(item.source.sourceId))
+      .map((item: SourceCheckItemState): BookSource => item.source);
+    if (targets.length > 0) {
+      void this.runBatch(targets, false);
+    }
+  }
+
+  private stopChecks(): void {
+    if (!this.mounted) return;
+    ++this.checkGeneration;
+    this.running = false;
+    this.recheckingId = '';
+    this.currentStage = '';
+    this.items = this.items.map((item: SourceCheckItemState): SourceCheckItemState =>
+      item.active ? { source: item.source, outcome: item.outcome, error: item.error, active: false } : item);
+    this.syncRows();
+  }
+
+  private async runSingle(): Promise<void> {
+    const orchestrator = this.host();
+    const target = this.items[0]?.source;
+    if (!this.isCurrent() || orchestrator === undefined || this.isBusy() || target === undefined) return;
+    const generation = ++this.checkGeneration;
+    const active = (): boolean => this.mounted && this.visible && this.isCurrent() &&
+      this.host() === orchestrator && this.checkGeneration === generation;
+    const options = this.checkOptions();
+    this.transientFeedback.reset();
+    this.running = true;
+    this.cfgOpen = false;
+    this.runError = '';
+    this.currentStage = options.levels[0] ?? 'L1';
+    this.onError('');
+    this.items = [{ source: target, active: true }];
+    this.syncRows();
+
+    let nextItem: SourceCheckItemState = { source: target, active: false };
+    try {
+      const outcome = await orchestrator.check(
+        this.identity,
+        target.sourceId,
+        options,
+        active,
+        (stage: string): void => {
+          if (active()) {
+            this.currentStage = stage;
+            this.syncRows();
+          }
+        },
+      );
+      if (!active()) return;
+      nextItem = outcome !== undefined
+        ? { source: target, outcome, active: false }
+        : { source: target, error: '未取得有效检测报告', active: false };
+      this.items = [nextItem];
+      this.syncRows();
+      await orchestrator.reload(this.identity);
+    } catch (error) {
+      if (active()) {
+        const message = errorMessageOf(error);
+        this.runError = message;
+        this.items = [{ source: target, error: message, active: false }];
+        this.syncRows();
+      }
+    } finally {
+      if (active()) {
+        this.running = false;
+        this.currentStage = '';
+        this.syncRows();
+      }
+    }
+  }
+
+  private async runBatch(targets: BookSource[], resetAll: boolean): Promise<void> {
+    const orchestrator = this.host();
+    if (!this.isCurrent() || orchestrator === undefined || this.isBusy() || targets.length === 0) return;
+    const generation = ++this.checkGeneration;
+    const active = (): boolean => this.mounted && this.visible && this.isCurrent() &&
+      this.host() === orchestrator && this.checkGeneration === generation;
+    const options = this.checkOptions();
+    const targetIds = new Set(targets.map((source: BookSource): string => source.sourceId));
+    this.transientFeedback.reset();
+    this.running = true;
+    this.cfgOpen = false;
+    this.runError = '';
+    if (resetAll) {
+      this.expandedId = '';
+      this.logsExpandedId = '';
+      this.filter = 'all';
+      this.items = this.items.map((item: SourceCheckItemState): SourceCheckItemState =>
+        ({ source: item.source, active: false }));
+    } else {
+      if (targetIds.has(this.expandedId)) {
+        this.expandedId = '';
+        this.logsExpandedId = '';
+      }
+      this.items = this.items.map((item: SourceCheckItemState): SourceCheckItemState =>
+        targetIds.has(item.source.sourceId) ? { source: item.source, active: false } : item);
+    }
+    this.onError('');
+    this.syncRows();
+
+    try {
+      await runSourceCheckBatch(
+        targets,
+        SOURCE_CHECK_BATCH_CONCURRENCY,
+        active,
+        async (source: BookSource): Promise<SourceCheckOutcome | undefined> =>
+          orchestrator.check(this.identity, source.sourceId, options, active),
+        (sourceId: string): void => {
+          if (!active()) return;
+          const existing = this.items.find((item: SourceCheckItemState): boolean => item.source.sourceId === sourceId);
+          if (existing !== undefined) {
+            this.items = updateCheckItem(this.items, { source: existing.source, active: true });
+            this.syncRows();
+          }
+        },
+        (source: BookSource, outcome?: SourceCheckOutcome, error?: string): void => {
+          if (!active()) return;
+          const nextState: SourceCheckItemState = error !== undefined
+            ? { source, error, active: false }
+            : outcome !== undefined
+              ? { source, outcome, active: false }
+              : { source, error: '未取得有效检测报告', active: false };
+          this.items = updateCheckItem(this.items, nextState);
+          this.syncRows();
+        },
+      );
+      if (active()) {
+        await orchestrator.reload(this.identity);
+      }
+    } catch (error) {
+      if (active()) {
+        this.runError = errorMessageOf(error);
+      }
+    } finally {
+      if (active()) {
+        this.running = false;
+        this.syncRows();
+        this.onRunFinished();
+      }
+    }
+  }
+
+  private async recheckOne(sourceId: string): Promise<void> {
+    const orchestrator = this.host();
+    const target = this.items.find((item: SourceCheckItemState): boolean => item.source.sourceId === sourceId)?.source;
+    if (!this.isCurrent() || orchestrator === undefined || this.isBusy() || target === undefined) return;
+    const generation = ++this.checkGeneration;
+    const active = (): boolean => this.mounted && this.visible && this.isCurrent() &&
+      this.host() === orchestrator && this.checkGeneration === generation;
+    const options = this.checkOptions();
+    this.transientFeedback.reset();
+    this.runError = '';
+    this.onError('');
+    this.recheckingId = sourceId;
+    this.items = updateCheckItem(this.items, { source: target, active: true });
+    this.syncRows();
+
+    try {
+      const outcome = await orchestrator.check(this.identity, sourceId, options, active);
+      if (!active()) return;
+      this.items = updateCheckItem(this.items, outcome !== undefined
+        ? { source: target, outcome, active: false }
+        : { source: target, error: '未取得有效检测报告', active: false });
+      this.expandedId = sourceId;
+      this.syncRows();
+      await orchestrator.reload(this.identity);
+    } catch (error) {
+      if (active()) {
+        this.items = updateCheckItem(this.items, { source: target, error: errorMessageOf(error), active: false });
+        this.expandedId = sourceId;
+        this.syncRows();
+      }
+    } finally {
+      if (active() && this.recheckingId === sourceId) {
+        this.recheckingId = '';
+        this.syncRows();
+      }
+    }
+  }
+
+  private batchDisableTargetIds(): string[] {
+    return this.summary.recommendedDisableIds.length > 0
+      ? this.summary.recommendedDisableIds
+      : this.summary.allFailedEnabledIds;
+  }
+
+  private batchDisableLabel(): string {
+    if (this.summary.recommendedDisableIds.length > 0) {
+      return `禁用失效项 (${this.summary.recommendedDisableIds.length})`;
+    }
+    return `禁用失败项 (${this.summary.allFailedEnabledIds.length})`;
+  }
+
+  private setToggling(value: boolean): void {
+    if (this.toggling === value) return;
+    this.toggling = value;
+    this.onTogglingChange(value);
+    if (this.mounted && this.items.length > 0) {
+      this.syncRows();
+    }
+  }
+
+  private onRunFinished(): void {
+    if (!this.mounted || !this.visible || !this.isCurrent() || !this.isBatchMode()) return;
+    const targetIds = this.batchDisableTargetIds();
+    if (targetIds.length === 0 || this.blocked) return;
+    const generation = this.checkGeneration;
+    const message = this.summary.recommendedDisableIds.length > 0
+      ? `${this.summary.recommendedDisableIds.length} 个规则失效书源仍在启用`
+      : `${this.summary.allFailedEnabledIds.length} 个未通过检测的书源仍在启用`;
+    this.transientFeedback.show(
+      (): Object => this.getUIContext(),
+      {
+        message,
+        mark: '!',
+        key: `source-check:failed:${generation}:${targetIds.length}`,
+        duration: READER_FEEDBACK_ACTION_LONG_MS,
+        action: {
+          label: this.summary.recommendedDisableIds.length > 0 ? '禁用失效项' : '禁用失败项',
+          onAction: (): void => {
+            if (this.checkGeneration === generation && this.acceptsAction()) {
+              void this.disableSources(targetIds);
+            }
+          },
+        },
+      },
+      (): boolean => this.mounted && this.visible && this.isCurrent() &&
+        this.checkGeneration === generation && !this.blocked,
+    );
+  }
+
+  private async runToggle(
+    targetIds: string[],
+    nextEnabled: boolean,
+    blockedMessage: string,
+    onUpdated: (result: SourceToggleBatchResult, generation: number) => void,
+  ): Promise<void> {
+    const orchestrator = this.host();
+    if (!this.mounted || !this.visible || !this.isCurrent() ||
+      orchestrator === undefined || this.isBusy() || this.blocked || targetIds.length === 0) return;
+    const generation = this.checkGeneration;
+    this.runError = '';
+    this.onError('');
+    this.setToggling(true);
+    try {
+      const result = await orchestrator.setEnabled(this.identity, targetIds, nextEnabled, true);
+      if (!this.mounted || !this.visible || !this.isCurrent() || this.checkGeneration !== generation) return;
+      if (result.blocked) {
+        this.runError = blockedMessage;
+        return;
+      }
+      if (result.updatedIds.length > 0) {
+        onUpdated(result, generation);
+      } else if (result.errorMessage !== undefined && result.errorMessage.length > 0) {
+        this.runError = result.errorMessage;
+      }
+    } finally {
+      if (this.mounted && this.checkGeneration === generation) {
+        this.setToggling(false);
+      }
+    }
+  }
+
+  private async disableSources(targetIds: string[]): Promise<void> {
+    const single = !this.isBatchMode();
+    await this.runToggle(
+      targetIds,
+      false,
+      '部分书源状态待核对，请关闭检测面板后在页面顶部核对原操作',
+      (result: SourceToggleBatchResult, generation: number): void => {
+        const disabledIds = result.updatedIds.slice();
+        const message = result.failedCount > 0
+          ? `已禁用 ${disabledIds.length} 个书源，${result.failedCount} 个失败`
+          : single ? '已禁用此书源' : `已禁用 ${disabledIds.length} 个书源`;
+        this.transientFeedback.show(
+          (): Object => this.getUIContext(),
+          {
+            message,
+            tone: 'success',
+            mark: '✓',
+            key: `source-check:disabled:${generation}:${disabledIds.join(',')}`,
+            duration: READER_FEEDBACK_ACTION_MS,
+            action: {
+              label: '撤销',
+              onAction: (): void => {
+                if (this.checkGeneration === generation && this.acceptsAction()) {
+                  void this.undoDisable(disabledIds);
+                }
+              },
+            },
+          },
+          (): boolean => this.mounted && this.visible && this.isCurrent() && this.checkGeneration === generation,
+        );
+      },
+    );
+  }
+
+  private async undoDisable(disabledIds: string[]): Promise<void> {
+    await this.runToggle(
+      disabledIds,
+      true,
+      '恢复启用状态待核对，请关闭检测面板后在页面顶部核对原操作',
+      (result: SourceToggleBatchResult, generation: number): void => {
+        const message = result.failedCount > 0
+          ? `已恢复启用 ${result.updatedIds.length} 个书源，${result.failedCount} 个失败`
+          : `已恢复启用 ${result.updatedIds.length} 个书源`;
+        this.transientFeedback.show(
+          (): Object => this.getUIContext(),
+          {
+            message,
+            tone: 'success',
+            key: `source-check:undo:${generation}:${result.updatedIds.join(',')}`,
+            duration: READER_FEEDBACK_BRIEF_MS,
+          },
+          (): boolean => this.mounted && this.visible && this.isCurrent() && this.checkGeneration === generation,
+        );
+      },
+    );
+  }
+
+  private async toggleSingleSource(sourceId: string, currentEnabled: boolean): Promise<void> {
+    const targetName = this.items.find((item: SourceCheckItemState): boolean => item.source.sourceId === sourceId)?.source.name ?? '书源';
+    const nextEnabled = !currentEnabled;
+    await this.runToggle(
+      [sourceId],
+      nextEnabled,
+      '书源状态待核对，请关闭检测面板后在页面顶部核对原操作',
+      (_result: SourceToggleBatchResult, generation: number): void => {
+        this.transientFeedback.show(
+          (): Object => this.getUIContext(),
+          {
+            message: nextEnabled ? `已启用「${targetName}」` : `已禁用「${targetName}」`,
+            tone: 'success',
+            key: `source-check:toggle-one:${generation}:${sourceId}:${nextEnabled}`,
+            duration: READER_FEEDBACK_BRIEF_MS,
+          },
+          (): boolean => this.mounted && this.visible && this.isCurrent() && this.checkGeneration === generation,
+        );
+      },
+    );
+  }
+
+  private headerAccessoryText(): string {
+    if (this.isBatchMode()) {
+      return `${this.summary.done}/${this.summary.total}`;
+    }
+    const first = this.items[0];
+    if (first !== undefined && !first.active && first.outcome !== undefined) {
+      return formatSourceCheckDuration(sourceCheckTotalDurationMs(first.outcome));
+    }
+    return this.running ? '检测中' : '';
+  }
+
+  private failureBreakdownText(): string {
+    const parts: string[] = [];
+    if (this.summary.rule > 0) parts.push(`规则失效 ${this.summary.rule}`);
+    if (this.summary.network > 0) parts.push(`网络异常 ${this.summary.network}`);
+    if (this.summary.auth > 0) parts.push(`需要登录 ${this.summary.auth}`);
+    if (this.summary.other > 0) parts.push(`其他失败 ${this.summary.other}`);
+    if (this.summary.incomplete > 0) parts.push(`未完成 ${this.summary.incomplete}`);
+    return parts.join(' · ');
+  }
+
+  private effectiveError(): string {
+    return this.runError.length > 0 ? this.runError : this.errorMessage;
+  }
+
+  @Builder
+  private headerAccessory() {
+    if (this.headerAccessoryText().length > 0) {
+      Text(this.headerAccessoryText())
+        .fontSize(12)
+        .lineHeight('16fp')
+        .fontWeight(FontWeight.Medium)
+        .fontFeature('"tnum" 1')
+        .fontColor(readerAppColor('TOK_MUTED', this.scheme))
+        .margin({ right: 4 });
+    }
+  }
+
+  @Builder
+  private sheetHeader() {
+    ReaderBoundedSurfaceHeader({
+      specId: 'source-v9-check',
+      title: '书源检测报告',
+      surfaceWidth: this.sheetWidth(),
+      actionEnabled: this.canClose(),
+      closeFocusId: 'reader-source-v9-check-close',
+      scheme: this.scheme === 'night' ? 'night' : 'day',
+      accessory: (): void => { this.headerAccessory(); },
+      onClose: (): void => { this.closeSheet(); },
+    });
+  }
+
+  @Builder
+  private configSection() {
+    Column({ space: 8 }) {
+      Row({ space: 8 }) {
+        Text(sourceCheckConfigSummary(this.checkMode === 0 ? 'search' : 'explore', this.checkDepth, this.checkKeyword))
+          .layoutWeight(1)
+          .fontSize(12.5)
+          .lineHeight('17fp')
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .fontColor(readerAppColor('TOK_MUTED', this.scheme));
+        ReaderButton({
+          label: this.cfgOpen ? '收起' : '配置',
+          variant: 'subtle',
+          visualSize: 'small',
+          controlHeight: 30,
+          scheme: this.scheme,
+          actionEnabled: !this.running && this.recheckingId.length === 0,
+          onAction: (): void => { this.cfgOpen = !this.cfgOpen; },
+        });
+      }.width('100%').alignItems(VerticalAlign.Center);
+
+      if (this.cfgOpen) {
+        Column({ space: 10 }) {
+          Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
+            ForEach([0, 1], (idx: number): void => {
+              ReaderButton({
+                label: idx === 0 ? '搜索' : '发现',
+                variant: this.checkMode === idx ? 'primary' : 'subtle',
+                selectionSemantic: true,
+                primary: this.checkMode === idx,
+                visualSize: 'small',
+                controlHeight: 34,
+                scheme: this.scheme,
+                actionEnabled: !this.running && this.recheckingId.length === 0,
+                onAction: (): void => {
+                  this.checkMode = idx;
+                  this.syncRows();
+                },
+              });
+            }, (idx: number): string => `mode:${idx}`);
+
+            ReaderInlineSelect({
+              value: SOURCE_CHECK_DEPTH_LABELS[this.checkDepth] ?? 'L1–L2 搜书/发现',
+              options: SOURCE_CHECK_DEPTH_LABELS.slice(),
+              selectedIndex: this.checkDepth,
+              actionEnabled: !this.running && this.recheckingId.length === 0,
+              onSelect: (index: number): void => {
+                this.checkDepth = index;
+                this.syncRows();
+              },
+            });
+          }.width('100%');
+
+          if (this.checkMode === 0) {
+            TextInput({ text: this.checkKeyword, placeholder: '检测关键字（留空使用书源默认）' })
+              .enabled(!this.running && this.recheckingId.length === 0)
+              .height(readerScaledControlHeight(40, 20, this.fontScale))
+              .borderRadius(12)
+              .padding({ left: 12, right: 12 })
+              .fontSize(13.5)
+              .fontColor(readerAppColor('TOK_INK', this.scheme))
+              .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
+              .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
+              .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
+              .onChange((value: string): void => { this.checkKeyword = value; });
+
+            Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(6) } }) {
+              ForEach(SOURCE_CHECK_KEYWORD_PRESETS.slice(), (preset: string): void => {
+                ReaderButton({
+                  label: preset,
+                  variant: resolveSourceCheckKeyword(this.checkKeyword) === resolveSourceCheckKeyword(preset) ? 'primary' : 'subtle',
+                  selectionSemantic: true,
+                  primary: resolveSourceCheckKeyword(this.checkKeyword) === resolveSourceCheckKeyword(preset),
+                  visualSize: 'small',
+                  controlHeight: 30,
+                  scheme: this.scheme,
+                  actionEnabled: !this.running && this.recheckingId.length === 0,
+                  onAction: (): void => {
+                    this.checkKeyword = resolveSourceCheckKeyword(preset);
+                  },
+                });
+              }, (preset: string): string => `kw:${preset}`);
+            }.width('100%');
+          }
+        }
+        .width('100%')
+        .padding(10)
+        .borderRadius(12)
+        .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
+        .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) });
+      }
+    }
+    .width('100%')
+    .padding({ left: 20, right: 20, bottom: 8 })
+    .border({ width: { bottom: TOK_BORDER_W }, color: readerAppColor('TOK_LINE', this.scheme) });
+  }
+
+  @Builder
+  private batchControls() {
+    Column({ space: 8 }) {
+      Scroll() {
+        Row({ space: 6 }) {
+          SourceCheckFilterChip({
+            filterId: 'all',
+            label: `全部 ${this.summary.total}`,
+            selected: this.filter === 'all',
+            enabledChip: this.summary.done > 0,
+            scheme: this.scheme,
+            fontScale: this.fontScale,
+            onSelect: (id: SourceCheckFilter): void => {
+              this.filter = id;
+              this.syncRows();
+            },
+          });
+          SourceCheckFilterChip({
+            filterId: 'fail',
+            label: `未通过 ${this.summary.failed}`,
+            selected: this.filter === 'fail',
+            enabledChip: this.summary.done > 0,
+            scheme: this.scheme,
+            fontScale: this.fontScale,
+            onSelect: (id: SourceCheckFilter): void => {
+              this.filter = id;
+              this.syncRows();
+            },
+          });
+          SourceCheckFilterChip({
+            filterId: 'pass',
+            label: `通过 ${this.summary.passed}`,
+            selected: this.filter === 'pass',
+            enabledChip: this.summary.done > 0,
+            scheme: this.scheme,
+            fontScale: this.fontScale,
+            onSelect: (id: SourceCheckFilter): void => {
+              this.filter = id;
+              this.syncRows();
+            },
+          });
+        }
+      }
+      .width('100%')
+      .align(Alignment.Start)
+      .scrollable(ScrollDirection.Horizontal)
+      .scrollBar(BarState.Off);
+
+      if (!this.running && this.recheckingId.length === 0 && this.summary.failed > 0) {
+        Row({ space: 8 }) {
+          Column({ space: 2 }) {
+            Text(`${this.summary.failed} 个书源未通过检测`)
+              .fontSize(12.5)
+              .lineHeight('17fp')
+              .fontWeight(FontWeight.Medium)
+              .fontColor(readerAppColor('TOK_INK', this.scheme));
+            if (this.failureBreakdownText().length > 0) {
+              Text(this.failureBreakdownText())
+                .fontSize(11)
+                .lineHeight('15fp')
+                .maxLines(2)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .fontColor(readerAppColor('TOK_MUTED', this.scheme));
+            }
+          }.layoutWeight(1).alignItems(HorizontalAlign.Start);
+
+          if (this.batchDisableTargetIds().length > 0 && !this.blocked) {
+            ReaderButton({
+              label: this.batchDisableLabel(),
+              variant: 'danger',
+              visualSize: 'small',
+              controlHeight: 32,
+              scheme: this.scheme,
+              actionEnabled: !this.isBusy(),
+              onAction: (): void => {
+                if (this.acceptsAction()) {
+                  void this.disableSources(this.batchDisableTargetIds());
+                }
+              },
+            });
+          }
+        }
+        .width('100%')
+        .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+        .borderRadius(12)
+        .alignItems(VerticalAlign.Center)
+        .backgroundColor(readerAppColor('app.status.checkErrorSoft', this.scheme))
+        .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) });
+      }
+    }
+    .width('100%')
+    .padding({ left: 20, right: 20, top: 8, bottom: 4 });
+  }
+
+  @Builder
+  private sheetContent() {
+    Column({ space: 0 }) {
+      this.configSection();
+      if (this.isBatchMode()) {
+        this.batchControls();
+      }
+      if (this.effectiveError().length > 0) {
+        Column() {
+          ReaderPageState({ variant: 'inline', message: this.effectiveError(), padded: false });
+        }.width('100%').padding({ left: 20, right: 20, top: 8 });
+      }
+      if (this.visibleRowCount === 0) {
+        Column() {
+          ReaderPageState({
+            variant: 'inline',
+            title: this.filter === 'fail' ? '没有未通过的书源' : this.filter === 'pass' ? '暂无通过的书源' : '没有可检测的书源',
+            message: this.filter === 'fail' ? '本轮检测的书源都已通过' : '检测完成后会显示在这里',
+            padded: false,
+          });
+        }.width('100%').layoutWeight(1).padding({ left: 20, right: 20, top: 24, bottom: 24 });
+      } else {
+        List({ space: 6 }) {
+          LazyForEach(this.rows, (row: SourceCheckSheetRow): void => {
+            ListItem() {
+              SourceCheckRowView({
+                row,
+                scrollCancelSeq: this.scrollCancelSeq,
+                onToggleExpand: (sourceId: string): void => {
+                  if (this.expandedId === sourceId) {
+                    this.expandedId = '';
+                    this.logsExpandedId = '';
+                  } else {
+                    this.expandedId = sourceId;
+                    this.logsExpandedId = '';
+                  }
+                  this.syncRows();
+                },
+                onToggleLogs: (sourceId: string): void => {
+                  this.logsExpandedId = this.logsExpandedId === sourceId ? '' : sourceId;
+                  this.syncRows();
+                },
+                onRecheckOne: (sourceId: string): void => {
+                  if (this.acceptsAction()) {
+                    void this.recheckOne(sourceId);
+                  }
+                },
+                onToggleSingle: (sourceId: string, enabled: boolean): void => {
+                  if (this.acceptsAction()) {
+                    void this.toggleSingleSource(sourceId, enabled);
+                  }
+                },
+              });
+            }.width('100%');
+          }, (row: SourceCheckSheetRow): string => this.rows.renderKey(row));
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .padding({ left: 20, right: 20, top: 8, bottom: 12 })
+        .scrollBar(BarState.Auto)
+        .cachedCount(8)
+        .onScrollStart((): void => { this.scrollCancelSeq += 1; });
+      }
+    }.width('100%').layoutWeight(1);
+  }
+
+  @Builder
+  private sheetFooter() {
+    Row({ space: 10 }) {
+      if (this.running || this.recheckingId.length > 0) {
+        ReaderButton({
+          label: '停止检测',
+          variant: 'danger',
+          visualSize: 'large',
+          layout: 'equal',
+          scheme: this.scheme,
+          actionEnabled: !this.toggling,
+          onAction: (): void => { this.stopChecks(); },
+        });
+      } else if (this.summary.done === 0) {
+        ReaderButton({
+          label: '开始检测',
+          focusId: 'reader-source-v9-check-run',
+          variant: 'primary',
+          visualSize: 'large',
+          layout: 'equal',
+          scheme: this.scheme,
+          actionEnabled: !this.isBusy() && this.summary.total > 0,
+          onAction: (): void => {
+            if (this.acceptsAction()) this.startChecks();
+          },
+        });
+      } else if (this.isBatchMode() && this.summary.recheckIds.length > 0) {
+        ReaderButton({
+          label: `重测失败 (${this.summary.recheckIds.length})`,
+          variant: 'subtle',
+          visualSize: 'large',
+          layout: 'equal',
+          scheme: this.scheme,
+          actionEnabled: !this.isBusy(),
+          onAction: (): void => {
+            if (this.acceptsAction()) this.recheckFailed();
+          },
+        });
+        ReaderButton({
+          label: '重新检测',
+          focusId: 'reader-source-v9-check-run',
+          variant: 'primary',
+          visualSize: 'large',
+          layout: 'equal',
+          scheme: this.scheme,
+          actionEnabled: !this.isBusy(),
+          onAction: (): void => {
+            if (this.acceptsAction()) this.startChecks();
+          },
+        });
+      } else {
+        ReaderButton({
+          label: '重新检测',
+          focusId: 'reader-source-v9-check-run',
+          variant: 'primary',
+          visualSize: 'large',
+          layout: 'equal',
+          scheme: this.scheme,
+          actionEnabled: !this.isBusy() && this.summary.total > 0,
+          onAction: (): void => {
+            if (this.acceptsAction()) this.startChecks();
+          },
+        });
+      }
+    }
+    .width('100%')
+    .padding({ left: 20, right: 20, top: 10, bottom: 4 })
+    .border({ width: { top: TOK_BORDER_W }, color: readerAppColor('TOK_LINE', this.scheme) });
+  }
+
+  build() {
+    ReaderBottomSheet({
+      visible: this.visible,
+      specId: 'source-v9-check',
+      nativeId: 'reader-source-v9-check-sheet',
+      scheme: this.scheme,
+      reduceMotion: this.reduceMotion,
+      surfaceWidth: this.sheetWidth(),
+      scrollable: false,
+      hasHeader: true,
+      hasFooter: true,
+      fillSurfaceHeight: true,
+      maxSurfaceHeight: this.sheetMaxHeight(),
+      drainPendingClose: true,
+      hostTransientToast: true,
+      header: (): void => { this.sheetHeader(); },
+      content: (): void => { this.sheetContent(); },
+      footer: (): void => { this.sheetFooter(); },
+      onRequestClose: (): void => { this.closeSheet(); },
+    });
+  }
+}

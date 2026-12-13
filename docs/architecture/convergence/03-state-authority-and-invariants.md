@@ -17,7 +17,7 @@
 | **书架与分组** | **Core SQLite**（`bookshelf_store.rs` + `bookshelf_management_receipts.rs`） | `BookshelfManagementIntentStore.ts`（棘轮已列 5 个剩余旁路之一） | 已具 Core 幂等回执，后续按 Step 3 证明三态等价后收敛退场。 |
 | **目录 / 章节正文缓存** | **Core SQLite**（`chapter_cache_store.rs` / `directory_revision.rs`） | 无（禁止 Host 维护第二份目录/正文权威） | 允许内存 LRU，严禁 `warm` 抢跑预投影覆写权威坐标。 |
 | **离线缓存（正文/漫画）** | **Core 队列状态 + 租约 + Host 图片文件字节** | `SharedDownloadStorageGateway.ts` + `ReadingImageDiskCache` 图片文件 | Core 发租约 → Host 物化本地图片并显式返回完成/失败 → 回报 Core 结算；`31606e5a1` 已收口 `SharedDownloadStorageGateway` 批间崩恢复，严禁 `skipProjection` 假完成。 |
-| **书源规则与订阅** | **Core SQLite**（`rules_mutation_receipts.rs` + `rule_subscription_update.rs`） | 无长久业务账本；禁用书源需清理关联 Cookie 文件 | 遵循 `sourceVersion` 校验；`31606e5a1` 已修复预派发清 Cookie 与禁用源清 Cookie 持久化。 |
+| **书源规则与订阅** | **Core SQLite**（`rules_mutation_receipts.rs` + `rule_subscription_update.rs`） | 无长久业务账本；仅删除书源时清理关联 Cookie 文件 | 遵循 `sourceVersion` 校验；停用书源（`source.update`）保留登录 Cookie，删除书源（`source.delete`）保留持久化 Cookie 清理恢复账本（`reader-source-cookie-cleanup-v1.json`）。 |
 | **换源（正文 & 漫画）** | **Core 换源事务**（`source_switch_store.rs` / `manga_switch.rs`） | 极薄原操作查询记录（`SourceSwitchIntentStore.ts` / 漫画冷启动原操作 ID 查询） | 换源正典进度与漫画换源冷启动查询依赖原 `operationId`/序号对账，不可在无 Core 替代查询口前盲删。 |
 | **阅读时长统计** | **Core SQLite**（`read_record_receipts.rs`） | 旧 Preferences `delta-outbox-v2`（待 P3 排空退场） | Core 已支持单库幂等累加，启动安全排空后在 `P3` 收敛 `ReadingRecordGateway.ts`。 |
 | **WebDAV 凭据、配置与恢复锚点** | **Core 库内容 + Host `AssetStore` 凭据 + 两字段恢复锚点** | `WebDavCredentialStore`（凭据）+ `WebDavRestoreAnchor.ts`（`operationId` + `checksum`） | `WebDavRestoreAnchor.ts` 已拆出（**`LANDED_IN_HEAD`**）；但 `WebDavConfiguration.ts` 仍混有 `bookshelfViewMode` 等非 WebDAV 字段（**`OPEN`**，按 `ADR-C` 在 `P3` 尾项迁出）。 |

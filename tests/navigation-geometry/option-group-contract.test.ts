@@ -116,8 +116,13 @@ test('critical test automation IDs remain preserved across refactored controls',
   for (const id of ['reader-source-group-trigger', 'reader-source-group-panel', 'reader-source-group-search',
     'reader-source-v9-import-origin', 'reader-source-v9-import-parse', 'reader-source-v9-import-review',
     'reader-source-v9-import-commit', 'reader-source-v9-import-result', 'reader-source-v9-import-return',
-    'reader-source-v9-check-run', 'reader-source-batch-delete']) {
+    'reader-source-batch-delete']) {
     assert.ok(source.includes(id), `Source journey is missing ${id}`);
   }
   assert.match(source, /selectionSemantic: true, primary: this.importMode === index/);
+
+  const checkSheet = readEts('entry/src/main/ets/features/source/ui/SourceCheckSheet.ets');
+  for (const id of ['reader-source-v9-check-sheet', 'reader-source-v9-check-run', 'reader-source-v9-check-close']) {
+    assert.ok(checkSheet.includes(id), `Source check sheet is missing ${id}`);
+  }
 });

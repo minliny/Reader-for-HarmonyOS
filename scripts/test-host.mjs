@@ -79,6 +79,7 @@ export const CORE_CLI_HOST_TESTS = new Set([
   'tests/settings-sync-rss/rules-management.test.ts',
   'tests/settings-sync-rss/webdav-restore-cross-version.test.ts',
   'tests/settings-sync-rss/webdav-sync-orchestrator.test.ts',
+  'tests/source-management/source-toggle-cookie-policy.test.ts',
   'tests/source-management/wave8-cookie-and-reading-regressions.test.ts',
   'tests/source-switch/intent-store-and-settle.test.ts',
 ]);

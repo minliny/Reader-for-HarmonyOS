@@ -128,6 +128,7 @@ test('all managed scrollable row surfaces use ReaderDelayedRowPress and avoid im
     'features/source/ui/SourceSwitchPanel.ets',
     'features/source/ui/SourceJourneySurface.ets',
     'features/source/ui/SourceCatalogRow.ets',
+    'features/source/ui/SourceCheckSheet.ets',
   ];
 
   for (const file of delayedPressFiles) {

@@ -273,9 +273,12 @@ test('critical chrome, overlay, and modal surfaces enforce non-greying transient
 
   const source = readRel('features/source/ui/SourceJourneySurface.ets');
   assert.match(source, /\.hitTestBehavior\(this\.paneMoving \? HitTestMode\.None : HitTestMode\.Default\)/);
-  assert.match(source, /ReaderDialogHost\(\{ transitionSubject: 'source-check'/);
+  assert.match(source, /SourceCheckSheet\(\{/);
   assert.match(source, /if \(this\.actionEnabled && this\.acceptsAction\(\)\) this\.onAction\(\);/);
   assert.doesNotMatch(source, /(?:\.enabled\(|\.opacity\(|actionEnabled:)[^\n]*this\.(?:current|acceptsAction)\(\)/);
+
+  const checkSheet = readRel('features/source/ui/SourceCheckSheet.ets');
+  assert.doesNotMatch(checkSheet, /(?:\.enabled\(|\.opacity\(|actionEnabled:)[^\n]*this\.(?:current|acceptsAction)\(\)/);
 });
 
 test('no ArkUI component modifier chain attaches both bindSheet and bindContentCover on the same host node', () => {
@@ -594,7 +597,7 @@ test('unbounded search, download and discover lists use LazyForEach and hot-path
 });
 
 const GUARDRAIL_DSL_RE =
-  /\b(?:Text|Column|Row|Stack|Flex|Button|Image|SymbolGlyph|Toggle|TextInput|TextArea|List|ListItem|Scroll|Grid|GridItem|ForEach|LazyForEach|PageBackBar|ReaderButton|ReaderIconButton|ReaderDialogSurface|ReaderActionMenuSurface|ReaderBoundedSurfaceHeader|ReaderRecoveryNotice|SourceCheckDialog|ReaderOptionGroup|ReaderSegmentedControl|ReaderToggle)\s*\(|(?:^|[^\w$.])if\s*\(/;
+  /\b(?:Text|Column|Row|Stack|Flex|Button|Image|SymbolGlyph|Toggle|TextInput|TextArea|List|ListItem|Scroll|Grid|GridItem|ForEach|LazyForEach|PageBackBar|ReaderButton|ReaderIconButton|ReaderDialogSurface|ReaderActionMenuSurface|ReaderBoundedSurfaceHeader|ReaderRecoveryNotice|SourceCheckSheet|ReaderOptionGroup|ReaderSegmentedControl|ReaderToggle)\s*\(|(?:^|[^\w$.])if\s*\(/;
 const GUARDRAIL_BUILDER_PARAMS = new Set([
   'header', 'content', 'body', 'footer', 'overlayContent', 'boundedOverlayContent',
   'empty', 'controls', 'accessory', 'trailing', 'leading', 'pane', 'detail',

@@ -155,7 +155,7 @@ test('ReadingLegacyOperationDrain handles durability errors, corrupt quarantine,
   }
 });
 
-test('RulesManagementGateway clears pre-dispatch cookie file and persists disabled-source cookie cleanup', async () => {
+test('RulesManagementGateway preserves cookies on disabled-source update and persists source.delete cookie cleanup', async () => {
   resetFsControl();
   const root = makeTempDir('reader-stage2a-rules-');
   const dir = join(root, 'host-files');
@@ -195,22 +195,30 @@ test('RulesManagementGateway clears pre-dispatch cookie file and persists disabl
     const owner = RulesMutationOwner.forRuntime(runtime as never);
     const cookiePath = join(dir, 'reader-source-cookie-cleanup-v1.json');
 
-    // 1. Pre-dispatch failure cleans up the pre-written cookie file.
-    await assert.rejects(() => owner.run('禁用书源', () => true, async (req, confirmed) => {
-      await req('source.update', { sourceId: 'https://reader.example', enabled: false });
+    // 1. Pre-dispatch failure cleans up the pre-written cookie file for source.delete.
+    await assert.rejects(() => owner.run('删除书源', () => true, async (req, confirmed) => {
+      await req('source.delete', { sourceIds: ['https://reader.example'] });
       confirmed();
     }, undefined, async () => true), /cancelled before dispatch/);
     assert.equal(readFileSync(cookiePath, 'utf8'), '');
     assert.equal(await owner.hasPendingPersistedRecovery(), false);
 
-    // 2. Confirmed source.update({ enabled: false }) whose cleanup initially fails persists cleanup intent and recovers.
+    // 2. Confirmed source.update({ enabled: false }) preserves cookies and does NOT write cleanup intent.
     failBeforeDispatch = false;
-    await owner.run('禁用书源', () => true, async (req, confirmed) => {
+    await owner.run('书源开关', () => true, async (req, confirmed) => {
       await req('source.update', { sourceId: 'https://reader.example', enabled: false });
+      confirmed();
+    }, undefined, undefined);
+    assert.equal(readFileSync(cookiePath, 'utf8'), '');
+    assert.equal(await owner.hasPendingPersistedRecovery(), false);
+
+    // 3. Confirmed source.delete whose cleanup initially fails persists cleanup intent and recovers.
+    await owner.run('删除书源', () => true, async (req, confirmed) => {
+      await req('source.delete', { sourceIds: ['https://reader.example'] });
       confirmed();
     }, undefined, async () => false);
     const saved = JSON.parse(readFileSync(cookiePath, 'utf8')) as { method?: string; sourceIds?: string[] };
-    assert.equal(saved.method, 'source.update');
+    assert.equal(saved.method, 'source.delete');
     assert.deepEqual(saved.sourceIds, ['https://reader.example']);
     assert.equal(await owner.hasPendingPersistedRecovery(), true);
   } finally {

@@ -616,7 +616,7 @@ const SHEET_SPECS: Record<SheetSpecId, SheetSurfaceSpec> = {
     contentBottom: 20,
   }),
   'source-v9-check': new SheetSurfaceSpec(true, {
-    maxWidth: READER_BOTTOM_SHEET_MAX_WIDTH,
+    maxWidth: TOK_CONTENT_MAX_W_TABLET,
     horizontalInset: 20,
     titleInset: 20,
     titleBottom: 0,

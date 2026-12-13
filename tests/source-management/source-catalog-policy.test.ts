@@ -29,7 +29,7 @@ function project(filter: Partial<SourceCatalogFilter>, selection: string[], rows
     selection, true, false, false, 'day');
 }
 const commands: SourceFooterAction[] = [
-  'batch', 'import', 'create', 'more', 'all', 'invert', 'cancel', 'enable', 'disable', 'group', 'check', 'export', 'delete', 'add', 'remove',
+  'batch', 'import', 'create', 'more', 'all', 'cancel', 'enable', 'disable', 'group', 'check', 'delete', 'add', 'remove',
 ];
 function enabled(patch: Partial<SourceFooterState>): SourceFooterAction[] {
   const state: SourceFooterState = {
@@ -58,41 +58,40 @@ test('catalog, empty, busy and unconfirmed states expose only valid entries', ()
   assert.deepEqual(enabled({ batch: false, catalogReady: false }), ['batch', 'more']);
   assert.deepEqual(enabled({ busy: true, batch: false }), []);
   assert.deepEqual(enabled({ busy: true }), []);
-  assert.deepEqual(enabled({ blocked: true }), ['all', 'invert', 'cancel', 'check', 'export']);
+  assert.deepEqual(enabled({ blocked: true }), ['all', 'cancel', 'check']);
   assert.deepEqual(enabled({ visible: 0, selected: 0 }), ['cancel']);
-  assert.deepEqual(enabled({ selected: 0 }), ['all', 'invert', 'cancel']);
-  assert.deepEqual(enabled({ selected: 4 }), ['invert', 'cancel']);
+  assert.deepEqual(enabled({ selected: 0 }), ['all', 'cancel']);
+  assert.deepEqual(enabled({ selected: 4 }), ['all', 'cancel']);
 });
 
 test('unknown writes keep independent checks available but cannot authorize a second write', () => {
   const pending = { blocked: true, canEnable: true, canDisable: true, selected: 2 };
-  assert.deepEqual(enabled(pending), ['all', 'invert', 'cancel', 'check', 'export']);
-  assert.deepEqual(enabled({ ...pending, selected: 0 }), ['all', 'invert', 'cancel']);
+  assert.deepEqual(enabled(pending), ['all', 'cancel', 'check']);
+  assert.deepEqual(enabled({ ...pending, selected: 0 }), ['all', 'cancel']);
   assert.deepEqual(enabled({ ...pending, busy: true }), []);
 });
 
 test('catalog batch commands target only changed enabled states and require a live group catalog', () => {
-  assert.deepEqual(enabled({}), ['all', 'invert', 'cancel', 'enable', 'group', 'check', 'export', 'delete']);
+  assert.deepEqual(enabled({}), ['all', 'cancel', 'enable', 'group', 'check', 'delete']);
   assert.deepEqual(enabled({ selected: 3, canEnable: false, canDisable: true }),
-    ['invert', 'cancel', 'disable', 'group', 'check', 'export', 'delete']);
+    ['all', 'cancel', 'disable', 'group', 'check', 'delete']);
   assert.deepEqual(enabled({ canDisable: true, catalogReady: false }),
-    ['all', 'invert', 'cancel', 'enable', 'disable', 'check', 'export', 'delete']);
+    ['all', 'cancel', 'enable', 'disable', 'check', 'delete']);
 });
 
 test('group-only and add-member modes never leak catalog delete, unrelated writes, or moving out of ungrouped', () => {
-  assert.deepEqual(enabled({ detail: true }), ['all', 'invert', 'cancel', 'group', 'remove']);
-  assert.deepEqual(enabled({ detail: true, ungrouped: true }), ['all', 'invert', 'cancel', 'group']);
-  assert.deepEqual(enabled({ detail: true, adding: true }), ['all', 'invert', 'cancel', 'add']);
-  assert.deepEqual(enabled({ detail: true, adding: true, blocked: true }), ['all', 'invert', 'cancel']);
-  assert.deepEqual(enabled({ detail: true, adding: true, selected: 0 }), ['all', 'invert', 'cancel']);
+  assert.deepEqual(enabled({ detail: true }), ['all', 'cancel', 'group', 'remove']);
+  assert.deepEqual(enabled({ detail: true, ungrouped: true }), ['all', 'cancel', 'group']);
+  assert.deepEqual(enabled({ detail: true, adding: true }), ['all', 'cancel', 'add']);
+  assert.deepEqual(enabled({ detail: true, adding: true, blocked: true }), ['all', 'cancel']);
+  assert.deepEqual(enabled({ detail: true, adding: true, selected: 0 }), ['all', 'cancel']);
   assert.deepEqual(enabled({ detail: true, batch: false }), ['batch', 'import', 'create']);
 });
 
-test('filter, all and invert discard stale selections and never include other groups', () => {
+test('filter and select-all discard stale selections and never include other groups', () => {
   const group = project({ group: 'g' }, ['missing', 'd', 'c', 'b', 'c']);
   assert.deepEqual(group.selected, ['c']);
-  assert.deepEqual(sourceVisibleSelection(group.rows, false), ['a', 'c']);
-  assert.deepEqual(sourceVisibleSelection(group.rows, true), ['a']);
+  assert.deepEqual(sourceVisibleSelection(group.rows), ['a', 'c']);
   assert.deepEqual(project({ group: 'ungrouped' }, ['a', 'b', 'c', 'd']).selected, ['b', 'd']);
   assert.deepEqual(project({ group: 'g', adding: true }, ['a', 'b', 'c', 'd']).selected, ['b', 'd']);
   assert.deepEqual(project({ query: ' SOURCE C ', type: 2, status: 2 }, ['a', 'b', 'c']).selected, ['c']);
@@ -100,7 +99,7 @@ test('filter, all and invert discard stale selections and never include other gr
   const selected = project({}, ['a', 'b', 'c']);
   assert.deepEqual(selected.enable, ['b', 'c']);
   assert.deepEqual(selected.disable, ['a']);
-  assert.deepEqual(sourceVisibleSelection(selected.rows, true), ['d']);
+  assert.deepEqual(sourceVisibleSelection(selected.rows), ['a', 'b', 'c', 'd']);
 });
 
 test('missing group facts do not turn the entire catalog into ungrouped sources or candidate members', () => {

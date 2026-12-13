@@ -136,7 +136,7 @@ async function reveal(ui, selector, scroll, name, direction = 'up', swipeOptions
 }
 
 const sourceCheckReport = id('reader-source-v9-check-sheet');
-const closeSourceCheck = { ...action('关闭'), clickable: 'true', within: sourceCheckReport };
+const closeSourceCheck = { type: 'Button', id: 'reader-source-v9-check-close', clickable: 'true', within: sourceCheckReport };
 const sourceCheckAction = label => ({
   ...action(label), id: 'reader-source-v9-check-run', within: sourceCheckReport,
 });
@@ -157,8 +157,10 @@ export async function checkPublicSourceReport(ui, description, sourceName) {
       { ...text('fail · network'), within: sourceCheckReport }],
     none: [start],
   });
-  const dialogScroll = { type: 'Scroll', within: id(/^reader-layout-overlay:dialog-host:\d+$/u) };
-  await reveal(ui, repeat, dialogScroll, '检测报告操作区', 'up', { avoid: { type: 'List', within: sourceCheckReport } });
+  const sheetScroll = { type: 'Scroll', within: id(/^reader-layout-overlay:bottom-sheet:\d+$/u) };
+  if (!ui.has(repeat) && ui.has(sheetScroll)) {
+    await reveal(ui, repeat, sheetScroll, '检测报告操作区', 'up', { avoid: { type: 'List', within: sourceCheckReport } });
+  }
   await ui.wait('核对检测报告的重新检测操作可用', {
     ...reportLayout, all: [sourceCheckReport, repeat], none: [start],
   });
@@ -1169,7 +1171,9 @@ export const journeys = {
     const sourceName = text(/^(ReaderNovel[AB]|ReaderCatalogSourceAlpha)$/u);
     const batchMode = { ...enabled(/^source-back:\d+:tools:footer$/u), type: 'Button', clickable: 'true', within: footer };
     const importEntry = { ...enabled(/:import:footer$/u), within: footer };
-    const cancelBatch = { ...enabled('reader-source-batch-cancel'), within: footer };
+    const cancelBatch = enabled('reader-source-batch-cancel');
+    const selectAll = { ...enabled('reader-source-batch-all'), label: '全选' };
+    const deselectAll = { ...enabled('reader-source-batch-all'), label: '取消全选' };
     const remove = { ...id('reader-source-batch-delete'), within: footer };
     const footerBudget = {
       route: 'source', all: [source, footer, batchMode, importEntry],
@@ -1266,48 +1270,35 @@ export const journeys = {
       requiredRules: ['R12', 'R13'], screenCapture: true,
       r12Budget: { required: ['source.batchFooterGeometry'], largeFont: 'source.footerFontBudget' },
     };
-    const count = value => ({ ...text(value), within: footer });
-    const emptyCountPattern = /^已选 0 \/ ([1-9]\d*)$/u;
-    const emptyCount = count(emptyCountPattern);
+    const emptyCount = text('已选 0 项');
     const deleteDisabled = { ...remove, enabled: 'false' };
     const deleteSelected = { ...remove, enabled: 'true' };
-    await ui.tap('进入批量管理，核对未选中时的双行底栏', batchMode, {
-      ...batchBudget, all: [...batchBudget.all, deleteDisabled, emptyCount],
+    await ui.tap('进入批量管理，核对顶栏选框与单行悬浮胶囊底栏', batchMode, {
+      ...batchBudget, all: [...batchBudget.all, selectAll, deleteDisabled, emptyCount],
     });
-    const total = emptyCountPattern.exec(ui.value(emptyCount) ?? '')?.[1];
-    if (!total) ui.block('未从批量底栏读取到待选书源总数');
     await reveal(ui, item, sourceList, '未选中的独立样本');
     const initialSelectionFields = ['checked', 'selected'].filter(field => ui.value(item, field) === 'false');
     if (!initialSelectionFields.length) ui.block('独立样本没有可核对的原生未选中状态');
-    const invert = { ...enabled('reader-source-batch-invert'), within: footer };
-    const selectionScroll = { type: 'Scroll', within: [footer, { type: 'Row', nearestContaining: cancelBatch }] };
-    await reveal(ui, invert, selectionScroll, '批量选择工具', 'left');
-    await ui.tap('反选空集合，核对取消和删除入口仍可操作', invert, {
-      ...batchBudget, all: [...batchBudget.all, deleteSelected],
+    await ui.tap('全选可见书源，核对取消与删除入口均可用', selectAll, {
+      ...batchBudget, all: [...batchBudget.all, deselectAll, deleteSelected],
     });
-    const allSelectedCount = count(`已选 ${total} / ${total}`);
-    await reveal(ui, allSelectedCount, selectionScroll, '批量选择计数', 'right');
+    const allSelectedCount = text(/^已选 [1-9]\d* 项$/u);
     await reveal(ui, item, sourceList, '书源批量列表');
-    await ui.wait('核对反选已选择全部可见书源', {
+    await ui.wait('核对全选已选择全部可见书源', {
       ...batchBudget, all: [...batchBudget.all, allSelectedCount, item, deleteSelected],
     });
     const selectionField = initialSelectionFields.find(field => ui.value(item, field) === 'true');
     if (!selectionField) ui.block('独立样本没有同一原生字段的未选中到已选中变化');
     const selectedItem = { ...item, [selectionField]: 'true' };
     const unselectedItem = { ...item, [selectionField]: 'false' };
-    await reveal(ui, invert, selectionScroll, '批量选择工具', 'left');
-    await ui.tap('再次反选，核对独立样本已取消选中', invert, {
-      ...batchBudget, all: [...batchBudget.all, unselectedItem, deleteDisabled],
+    await ui.tap('取消全选，核对独立样本已取消选中', deselectAll, {
+      ...batchBudget, all: [...batchBudget.all, selectAll, unselectedItem, emptyCount, deleteDisabled],
     });
-    await reveal(ui, emptyCount, selectionScroll, '批量选择计数', 'right');
-    await ui.wait('核对反选已清空全部选择', { ...batchBudget, all: [...batchBudget.all, emptyCount, deleteDisabled] });
-    const oneSelectedCount = count(`已选 1 / ${total}`);
+    const oneSelectedCount = text('已选 1 项');
     await ui.tap('选定独立样本，核对计数和原生删除按钮', item, {
       ...batchBudget, all: [...batchBudget.all, selectedItem, deleteSelected, oneSelectedCount],
     });
     const batchCheck = { ...enabled('reader-source-batch-check'), within: footer };
-    const actionScroll = { type: 'Scroll', within: [footer, { type: 'Row', nearestContaining: deleteSelected }] };
-    await reveal(ui, batchCheck, actionScroll, '批量任务工具', 'left');
     const reportName = { ...text(importedSource), within: sourceCheckReport };
     await ui.tap('打开批量检查任务，核对检测对象为独立样本', batchCheck, {
       route: 'source', all: [sourceCheckReport, reportName, sourceCheckAction('开始检测')],
@@ -1328,10 +1319,8 @@ export const journeys = {
     await ui.tap('删除独立样本并核对原始书源仍保留', confirmDeleteSource, {
       route: 'source', modalOpen: false, all: [source, sourceName, cancelBatch], none: [deleteDialog, item, text(importedSource)],
     });
-    const remainingCount = count(`已选 0 / ${total - 1}`);
-    await reveal(ui, remainingCount, selectionScroll, '删除后的书源计数', 'right');
     await ui.wait('核对批量删除只移除一个书源并清空选择', {
-      ...batchBudget, all: [...batchBudget.all, remainingCount, deleteDisabled], modalOpen: false,
+      ...batchBudget, all: [...batchBudget.all, emptyCount, selectAll, deleteDisabled], modalOpen: false,
     });
     await ui.tap('退出批量管理并核对原底栏和书源', cancelBatch, {
       ...footerBudget, all: [...footerBudget.all, sourceName], none: [...footerBudget.none, item, text(importedSource)],

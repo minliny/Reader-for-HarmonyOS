@@ -204,14 +204,8 @@ export class SourceGateway {
   handlesSourceCleanup(): boolean { return this.supportsOriginalSourceManagement(); }
 
   private async finishOriginalSourceCleanup(method: string, params: JsonObject): Promise<boolean> {
-    let ids: string[];
-    if (method === 'source.delete') {
-      ids = params['sourceIds'] as string[];
-    } else if (method === 'source.update' && params['enabled'] === false && typeof params['sourceId'] === 'string') {
-      ids = [params['sourceId']];
-    } else {
-      return true;
-    }
+    if (method !== 'source.delete') return true;
+    const ids = params['sourceIds'] as string[];
     let complete = true;
     for (const id of ids) {
       if (!ReaderRuntimeOwner.isCurrent(this.runtimeOwner)) return false;
@@ -574,10 +568,7 @@ export class SourceGateway {
           const event = await request('source.update', params);
           this.qualifyOriginalSource('source.update', params, event.data);
           confirmed();
-        }, this.writeEvidence, patch.enabled === false ? async (): Promise<boolean> => {
-          if (!ReaderRuntimeOwner.isCurrent(this.runtimeOwner)) return false;
-          try { await this.runtimeOwner.sourceHost.clearSourceCookieSession(sourceId); return true; } catch (_) { return false; }
-        } : undefined);
+        }, this.writeEvidence, undefined);
       return;
     }
     const result = await this.runtimeOwner.request('source.update', {
@@ -601,13 +592,6 @@ export class SourceGateway {
       );
     }
     this.writeEvidence?.confirmed();
-    if (patch.enabled === false) {
-      try {
-        await this.runtimeOwner.sourceHost.clearSourceCookieSession(sourceId);
-      } catch (_) {
-        // Core update is already durable; cookie cleanup failure must not roll back the source toggle.
-      }
-    }
   }
 
   /** Delete sources in Core, then idempotently remove their Host sessions. */
