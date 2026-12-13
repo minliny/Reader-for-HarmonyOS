@@ -449,20 +449,6 @@ export class ReaderWindowCoordinator {
     );
   }
 
-  static updateAppOverlayChromeStyle(
-    token: string,
-    expectedLeaseId: number,
-    expectedEpoch: number,
-    style: ReaderWindowChromeStyleSpec,
-  ): void {
-    ReaderWindowCoordinator.chromeCoordinator.updateOverlayLeaseStyleIfCurrent(
-      token,
-      expectedLeaseId,
-      expectedEpoch,
-      ReaderWindowCoordinator.toWindowChromeStyle(style),
-    );
-  }
-
   static pruneStaleAppOverlayChrome(): void {
     ReaderWindowCoordinator.chromeCoordinator.pruneStaleLeases();
   }

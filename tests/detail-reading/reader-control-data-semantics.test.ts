@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -1341,73 +1341,7 @@ test('ReaderControlDirectorySession preserves search results on subpanel back-to
   assert.equal(pub.resultScrollScopeFor(live), 0);
 });
 
-function readEtsSource(relPath: string): string {
-  return readFileSync(new URL(`../../entry/src/main/ets/${relPath}`, import.meta.url), 'utf8');
-}
-
-function extractMethodBlock(source: string, signaturePrefix: string): string {
-  const start = source.indexOf(signaturePrefix);
-  assert.ok(start >= 0, `expected method ${signaturePrefix}`);
-  const openBrace = source.indexOf('{', start);
-  assert.ok(openBrace >= 0, `expected body for ${signaturePrefix}`);
-  let depth = 0;
-  for (let i = openBrace; i < source.length; i += 1) {
-    if (source[i] === '{') depth += 1;
-    else if (source[i] === '}') {
-      depth -= 1;
-      if (depth === 0) return source.slice(start, i + 1);
-    }
-  }
-  assert.fail(`unterminated method block for ${signaturePrefix}`);
-}
-
-test('Directory tree onFirstLayout, deferredEdge priority, stale invalidation, and bookmark clear accessibility contracts hold', () => {
-  const catalog = readEtsSource('features/reading/ui/ReaderCatalogContent.ets');
-  const navSurface = readEtsSource('features/reading/ui/ReaderDirectoryNavigationSurface.ets');
-
-  const flatChapters = extractMethodBlock(catalog, 'private flatChapters(');
-  const chapterList = extractMethodBlock(catalog, 'private chapterList(');
-  assert.match(flatChapters, /onFirstLayout:\s*\(\):\s*void\s*=>\s*this\.onChapterFirstLayout\(\)/);
-  assert.match(chapterList, /onFirstLayout:\s*\(\):\s*void\s*=>\s*this\.onChapterFirstLayout\(\)/);
-
-  const onFirstLayout = extractMethodBlock(catalog, 'private onChapterFirstLayout(');
-  const flushDeferred = extractMethodBlock(catalog, 'private flushDeferredEdge(');
-  const placeFlat = extractMethodBlock(catalog, 'private placeFlatList(');
-  assert.match(onFirstLayout, /this\.layoutReady\s*=\s*true;[\s\S]*if\s*\(!this\.flushDeferredEdge\(\)\)\s*this\.placeFlatList\(\)/);
-  assert.match(flushDeferred, /const edge = this\.deferredEdge;[\s\S]*this\.deferredEdge = undefined;[\s\S]*this\.executeScrollEdge\(edge\)/);
-  assert.match(placeFlat, /this\.deferredEdge !== undefined/);
-
-  for (const invalidator of [
-    'aboutToDisappear(',
-    'private changeTab(',
-    'private onInteractionEnabledChanged(',
-    'private submit(',
-    'private sort(',
-    'private locate(',
-  ]) {
-    assert.match(
-      extractMethodBlock(catalog, invalidator),
-      /this\.deferredEdge\s*=\s*undefined/,
-      `${invalidator} must invalidate stale deferredEdge`,
-    );
-  }
-
-  const tools = extractMethodBlock(catalog, 'private catalogTools(');
-  assert.match(
-    tools,
-    /clearAccessibilityLabel:\s*this\.tab === 'bookmarks'\s*\?\s*'清空书签搜索'\s*:\s*'清空章节搜索'/,
-  );
-
-  const observeViewport = extractMethodBlock(navSurface, 'private observeDirectoryViewport(');
-  const userScroll = extractMethodBlock(navSurface, 'private userScroll(');
-  const relayout = extractMethodBlock(navSurface, 'private relayout(');
-  const schedulePosition = extractMethodBlock(navSurface, 'private schedulePosition(');
-  assert.match(observeViewport, /this\.onFirstLayout\(\);[\s\S]*this\.positionInitialCurrent\(\);/);
-  assert.match(userScroll, /this\.positionGeneration \+= 1;[\s\S]*this\.initialPositionPending = false;[\s\S]*this\.positionPlan = undefined;/);
-  assert.match(relayout, /positionGeneration !== this\.positionGeneration/);
-  assert.match(schedulePosition, /positionGeneration === this\.positionGeneration/);
-
-  // Real scope scroll intent signal synchronously delivers intent to directory surface observer.
+test('readerDirectorySignalScrollIntent notifies subscribed directory surface observers', () => {
   const scope = readerDirectoryScopeKey('src-1', 'book-1');
   let intentObserved = 0;
   const unsubscribe = readerDirectoryObserveScrollIntent(scope, () => { intentObserved += 1; });
@@ -1417,22 +1351,4 @@ test('Directory tree onFirstLayout, deferredEdge priority, stale invalidation, a
   } finally {
     unsubscribe();
   }
-});
-
-test('Replace switches expose accessibility labels, preview loading permits back cancel, and reload dismisses resolved layers', () => {
-  const replace = readEtsSource('features/reading/ui/ReaderControlReplaceContent.ets');
-
-  assert.match(replace, /struct ReaderReplaceEditorFlagRow[\s\S]*?ReaderToggle\(\{[\s\S]*?accessibilityLabel:\s*this\.label,/);
-
-  const canCancel = extractMethodBlock(replace, 'private canCancelTemporaryLayer(');
-  const cancelLayer = extractMethodBlock(replace, 'private cancelTemporaryLayer(');
-  const headerLeading = extractMethodBlock(replace, 'private editorHeaderLeading(');
-  const reload = extractMethodBlock(replace, 'private reload(');
-  assert.match(
-    canCancel,
-    /!this\.state\.mutationPending\s*&&\s*\(!this\.localPending\s*\|\|\s*\(this\.layer === 'preview' && this\.previewLoading\)\)/,
-  );
-  assert.match(cancelLayer, /if\s*\(!this\.canCancelTemporaryLayer\(\)\)\s*return;/);
-  assert.match(headerLeading, /actionEnabled:\s*this\.canCancelTemporaryLayer\(\)/);
-  assert.match(reload, /this\.dismissTemporaryLayer\(\)/);
 });

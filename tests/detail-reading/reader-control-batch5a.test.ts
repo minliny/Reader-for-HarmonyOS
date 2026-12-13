@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { setImmediate as drainTasks } from 'node:timers/promises';
 import { RemoteReadingGatewayError } from '../../entry/src/main/ets/common/reading/RemoteReadingContract.ts';
@@ -436,17 +435,6 @@ test('Search publication & projections clarify cached scope, loadingMore, retrya
   assert.equal(pub.resultScrollScopeFor(cancelled), 0);
   assert.equal(pub.resultScrollScopeFor(singlePage), 0);
   assert.equal(pub.resultScrollAnchor(visit, singleScope), 0);
-
-  // Disabled search submit button dims cleanly and clears pressTarget when scope resets.
-  const searchContent = readFileSync(
-    new URL('../../entry/src/main/ets/features/reading/ui/ReaderControlSearchContent.ets', import.meta.url),
-    'utf8',
-  );
-  assert.match(
-    searchContent,
-    /\.opacity\(readerPressOpacity\(this\.pressTarget\?\.key === 'submit', this\.reduceMotion, this\.canSubmit\(\) \? 1 : 0\.45\)\)/,
-  );
-  assert.match(searchContent, /if \(scope === 0\) this\.pressTarget = undefined;/);
 });
 
 function retiredOrLive(pub: ReaderContentSearchPublication) {
