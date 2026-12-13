@@ -154,6 +154,12 @@ function hasUiIdBinding(
       new RegExp(`new ReaderMenuActionView\\('${escapeRegExp(actionId)}'`).test(ctx.localBookDetailModel) &&
       ctx.actionMenuSurface.includes('this.actionIdPrefix + id');
   }
+  if (id === 'reader-source-v9-open-groups') {
+    const actionId = id.slice('reader-source-'.length);
+    return ctx.uiText.includes("actionIdPrefix: 'reader-source-'") &&
+      new RegExp(`new ReaderMenuActionView\\('${escapeRegExp(actionId)}'`).test(ctx.uiText) &&
+      ctx.actionMenuSurface.includes('this.actionIdPrefix + id');
+  }
 
   if (new RegExp(`['"\`]${escapeRegExp(id)}['"\`]`).test(ctx.uiText)) {
     return true;

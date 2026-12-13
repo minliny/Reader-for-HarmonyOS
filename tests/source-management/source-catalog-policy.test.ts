@@ -2,10 +2,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { BookSource, SourceCheckOutcome, SourceGroupCatalogData, SourceImportCandidate } from '../../entry/src/main/ets/common/SourceContracts.ts';
 import {
-  projectSourceCatalog, requireNewSource, sourceCatalogChanged, sourceCatalogKey, sourceFooterEnabled,
-  sourceCatalogLayout, sourceDeleteCurrent, sourceDeleteVersionCurrent, sourceGroupAvailable, type SourceDeleteRequest,
-  sourceGroupChanged, sourceGroupKey, sourceGroupRows, sourceVisibleSelection,
-  type SourceCatalogFilter, type SourceCatalogRowData, type SourceFooterAction, type SourceFooterState,
+  projectSourceCatalog, requireNewSource, sourceCatalogChanged, sourceCatalogKey, sourceCheckTone, sourceDisplayDomain,
+  sourceFooterEnabled, sourceCatalogLayout, sourceDeleteCurrent, sourceDeleteVersionCurrent, sourceGroupAvailable,
+  type SourceDeleteRequest, sourceGroupChanged, sourceGroupCounts, sourceGroupKey, sourceGroupNameError,
+  sourceGroupRows, sourceStatusCounts,
+  sourceVisibleSelection, type SourceCatalogFilter, type SourceCatalogRowData, type SourceFooterAction, type SourceFooterState,
 } from '../../entry/src/main/ets/features/source/application/SourceCatalogPolicy.ts';
 import {
   sourceCheckChanged, sourceCheckRows, type SourceCheckRow,
@@ -207,4 +208,51 @@ test('create accepts exactly one supported novel or comic and rejects duplicates
   assert.throws(() => requireNewSource([{ ...candidate, supported: false }], catalog, sources), /小说或漫画/);
   assert.throws(() => requireNewSource([{ ...candidate, sourceId: 'a' }], catalog, []), /已存在/);
   assert.throws(() => requireNewSource([{ ...candidate, sourceId: 'd' }], catalog, sources), /已存在/);
+});
+
+test('status counts, domain formatting, check tones and group counts support redesigned UI', () => {
+  assert.deepEqual(sourceStatusCounts(sources, catalog, '', 0, '', false), {
+    all: 4, enabled: 1, disabled: 3, error: 1,
+  });
+  assert.deepEqual(sourceStatusCounts(sources, catalog, '', 2, 'g', false), {
+    all: 1, enabled: 0, disabled: 1, error: 0,
+  });
+  assert.deepEqual(sourceStatusCounts(sources, undefined, '', 0, 'ungrouped', false), {
+    all: 0, enabled: 0, disabled: 0, error: 0,
+  });
+
+  assert.equal(sourceDisplayDomain(' https://m.bqg99.cc/ '), 'm.bqg99.cc');
+  assert.equal(sourceDisplayDomain('http://comic.example.org/app/v2/'), 'comic.example.org/app/v2');
+  assert.equal(sourceDisplayDomain('  '), '');
+
+  assert.equal(sourceCheckTone({ ...sources[0], checkState: 'checking' }), 'checking');
+  assert.equal(sourceCheckTone({ ...sources[0], checkState: 'passed', checkLevels: ['L1', 'L2', 'L3', 'L4', 'L5'] }), 'good');
+  assert.equal(sourceCheckTone({ ...sources[0], checkState: 'passed', checkLevels: ['L1', 'L2'] }), 'partial');
+  assert.equal(sourceCheckTone({ ...sources[0], checkState: 'failed', checkLevels: ['L1', 'L2', 'L3', 'L4'] }), 'deepFail');
+  assert.equal(sourceCheckTone({ ...sources[0], checkState: 'failed', checkMessage: 'L5 内容提取为空' }), 'deepFail');
+  assert.equal(sourceCheckTone({ ...sources[0], checkState: 'failed', checkLevels: ['L1'] }), 'earlyFail');
+  assert.equal(sourceCheckTone({ ...sources[0], checkState: 'unchecked' }), 'unchecked');
+
+  const summary = sourceGroupCounts(sources, catalog);
+  assert.equal(summary.total, 4);
+  assert.equal(summary.enabled, 1);
+  assert.equal(summary.ungroupedTotal, 2);
+  assert.equal(summary.ungroupedEnabled, 0);
+  assert.deepEqual(summary.byGroup.get('g'), { total: 2, enabled: 1 });
+  assert.deepEqual(summary.byGroup.get('h'), { total: 0, enabled: 0 });
+
+  const first = project({}, []).rows;
+  const loginChanged = structuredClone(first[0]);
+  loginChanged.source.loginState = 'verified';
+  assert.equal(sourceCatalogChanged(first[0], loginChanged), true);
+  const levelChanged = structuredClone(first[0]);
+  levelChanged.source.checkLevels = ['L1', 'L2'];
+  assert.equal(sourceCatalogChanged(first[0], levelChanged), true);
+
+  assert.equal(sourceGroupNameError('  ', catalog.groups), '');
+  assert.equal(sourceGroupNameError('全部分组', catalog.groups), '该名称为系统保留名称');
+  assert.equal(sourceGroupNameError('未分组', catalog.groups), '该名称为系统保留名称');
+  assert.equal(sourceGroupNameError('Group', catalog.groups), '已存在同名分组');
+  assert.equal(sourceGroupNameError('Group', catalog.groups, 'g'), '');
+  assert.equal(sourceGroupNameError('NewGroup', catalog.groups), '');
 });
