@@ -12,7 +12,7 @@ import { readerPressAnimation, readerPressOpacity, readerPressPointer, readerPre
   from '../../../ui/foundation/ReaderPressMotion';
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
-import { TYPE_APP_PRIMARY_ACTION, readerLineHeightFp } from '../../../ui/foundation/ReaderTypography';
+import { TYPE_BOOK_DETAIL_ACTION, readerLineHeightFp } from '../../../ui/foundation/ReaderTypography';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { readerInteractiveSafeLeft, readerInteractiveSafeRight } from '../../../ui/foundation/ReaderWindowMetrics';
 import type { LayoutInvariantTag } from '../../../ui/layout/LayoutInvariantEvaluator';
@@ -22,15 +22,16 @@ import { readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs'
 import { readingDetailShelfControl,
   type ReadingDetailShelfAction, type ReadingDetailShelfControl } from '../presentation/ReadingDetailShelfActionPolicy';
 
-const DETAIL_ACTION_HEIGHT_VP = 56;
+const DETAIL_ACTION_HEIGHT_VP = 44;
 const DETAIL_ACTION_RADIUS_VP = DETAIL_ACTION_HEIGHT_VP / 2;
 const DETAIL_DOCK_MAX_WIDTH_VP = 440;
 const DETAIL_NATIVE_DOCK_GAP_VP = 12;
 const DETAIL_CLASSIC_DOCK_PADDING_VP = 4;
-const DETAIL_CLASSIC_INNER_HEIGHT_VP = DETAIL_ACTION_HEIGHT_VP - 2 * DETAIL_CLASSIC_DOCK_PADDING_VP;
-const DETAIL_CLASSIC_INNER_RADIUS_VP = DETAIL_CLASSIC_INNER_HEIGHT_VP / 2;
+const DETAIL_CLASSIC_OUTER_HEIGHT_VP = DETAIL_ACTION_HEIGHT_VP + 2 * DETAIL_CLASSIC_DOCK_PADDING_VP;
+const DETAIL_CLASSIC_OUTER_RADIUS_VP = DETAIL_CLASSIC_OUTER_HEIGHT_VP / 2;
 const DETAIL_SHELF_ICON_WEIGHT = 600;
 const DETAIL_PRIMARY_GLASS_ICON_SIZE_VP = 18;
+const DETAIL_SHELF_ICON_SIZE_VP = 18;
 
 type DetailDockSurfaceStyle = 'glass' | 'solidFloating' | 'classic';
 
@@ -136,7 +137,7 @@ struct DetailShelfButton {
   @Prop glass: boolean = false;
   @Prop solidFloating: boolean = false;
   @Prop buttonSize: number = DETAIL_ACTION_HEIGHT_VP;
-  @Prop iconSize: number = 24;
+  @Prop iconSize: number = DETAIL_SHELF_ICON_SIZE_VP;
   onShelfAction: () => void = (): void => {};
 
   private restingSurface(): ResourceColor {
@@ -278,8 +279,8 @@ export struct DetailActionDock {
       this.shelfButton('classic');
     }
     .width('100%').constraintSize({ maxWidth: DETAIL_DOCK_MAX_WIDTH_VP })
-    .height(detailActionDockHeight()).padding(DETAIL_CLASSIC_DOCK_PADDING_VP)
-    .borderRadius(DETAIL_ACTION_RADIUS_VP)
+    .height(DETAIL_CLASSIC_OUTER_HEIGHT_VP).padding(DETAIL_CLASSIC_DOCK_PADDING_VP)
+    .borderRadius(DETAIL_CLASSIC_OUTER_RADIUS_VP)
     .backgroundColor(readerAppColor('TOK_SURFACE_SOLID', this.scheme))
     .border({ width: 1, color: readerAppColor('TOK_LINE', this.scheme) })
     .shadow(readerSurfaceElevation('floating', this.scheme))
@@ -301,10 +302,10 @@ export struct DetailActionDock {
           });
         }
         Text(this.readingLabel)
-          .fontFamily(TYPE_APP_PRIMARY_ACTION.fontFamily)
-          .fontWeight(TYPE_APP_PRIMARY_ACTION.fontWeight)
-          .fontSize(TYPE_APP_PRIMARY_ACTION.fontSizeFp)
-          .lineHeight(readerLineHeightFp(TYPE_APP_PRIMARY_ACTION.lineHeightFp, TYPE_APP_PRIMARY_ACTION.fontSizeFp))
+          .fontFamily(TYPE_BOOK_DETAIL_ACTION.fontFamily)
+          .fontWeight(TYPE_BOOK_DETAIL_ACTION.fontWeight)
+          .fontSize(TYPE_BOOK_DETAIL_ACTION.fontSizeFp)
+          .lineHeight(readerLineHeightFp(TYPE_BOOK_DETAIL_ACTION.lineHeightFp, TYPE_BOOK_DETAIL_ACTION.fontSizeFp))
           .fontColor(readerAppColor(surface === 'glass' ? 'TOK_PRIMARY_DARK' : 'TOK_ON_PRIMARY', this.scheme))
           .flexShrink(1)
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
@@ -318,14 +319,13 @@ export struct DetailActionDock {
     .id('reader-detail-primary-action')
     .width(surface !== 'classic' ? this.nativePrimaryWidth() : '100%')
     .layoutWeight(surface !== 'classic' ? 0 : 1)
-    .height(surface !== 'classic' ? DETAIL_ACTION_HEIGHT_VP : DETAIL_CLASSIC_INNER_HEIGHT_VP)
+    .height(DETAIL_ACTION_HEIGHT_VP)
     .padding({ left: 16, right: 16 })
     .allowForceDark(false)
     .enabled(this.readingEnabled)
     .border(surface === 'solidFloating' ? { width: 1, color: readerAppColor('TOK_PRIMARY_BORDER', this.scheme) } : undefined)
     .attributeModifier(new ReaderPressFeedback(surface === 'glass' ? Color.Transparent : readerAppColor('TOK_PRIMARY_DARK', this.scheme),
-      this.scheme, surface !== 'classic' ? DETAIL_ACTION_RADIUS_VP : DETAIL_CLASSIC_INNER_RADIUS_VP,
-      surface !== 'classic' ? DETAIL_ACTION_RADIUS_VP : DETAIL_CLASSIC_INNER_RADIUS_VP, this.readingEnabled, this.pressPointer >= 0, false))
+      this.scheme, DETAIL_ACTION_RADIUS_VP, DETAIL_ACTION_RADIUS_VP, this.readingEnabled, this.pressPointer >= 0, false))
     .shadow(surface === 'solidFloating' ? readerSurfaceElevation('floating', this.scheme) : undefined)
     .clip(false)
     .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, READER_LAYOUT_DEBUG_BUILD
@@ -341,8 +341,8 @@ export struct DetailActionDock {
   private shelfButton(surface: DetailDockSurfaceStyle) {
     DetailShelfButton({ scheme: this.scheme, control: readingDetailShelfControl(this.shelfAction, this.adding),
       busy: this.shelfAction.busy, glass: surface === 'glass', solidFloating: surface === 'solidFloating',
-      buttonSize: surface !== 'classic' ? DETAIL_ACTION_HEIGHT_VP : DETAIL_CLASSIC_INNER_HEIGHT_VP,
-      iconSize: surface !== 'classic' ? 24 : 22,
+      buttonSize: DETAIL_ACTION_HEIGHT_VP,
+      iconSize: DETAIL_SHELF_ICON_SIZE_VP,
       onShelfAction: (): void => this.onShelfAction() });
   }
 }

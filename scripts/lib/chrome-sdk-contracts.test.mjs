@@ -962,18 +962,23 @@ test('detail reserves a floating footer for both layouts and preserves the actio
   assert.equal(expectCall(modifier(carrier, 'responseRegion')[0], 'readerLayoutCarrierResponseRegion').length, 0);
   const classic = component(privateBuilder(dockFile, 'classicDock'), 'Row');
   assert.equal(modifier(classic, 'constraintSize')[0].getText(), '{ maxWidth: DETAIL_DOCK_MAX_WIDTH_VP }');
-  assert.equal(modifier(classic, 'height')[0].getText(), 'detailActionDockHeight()');
+  assert.equal(modifier(classic, 'height')[0].getText(), 'DETAIL_CLASSIC_OUTER_HEIGHT_VP');
   assert.equal(modifier(classic, 'padding')[0].getText(), 'DETAIL_CLASSIC_DOCK_PADDING_VP');
-  assert.equal(modifier(classic, 'borderRadius')[0].getText(), 'DETAIL_ACTION_RADIUS_VP');
+  assert.equal(modifier(classic, 'borderRadius')[0].getText(), 'DETAIL_CLASSIC_OUTER_RADIUS_VP');
   assert.equal(expectCall(modifier(classic, 'backgroundColor')[0], 'readerAppColor')[0].text, 'TOK_SURFACE_SOLID');
   assert.equal(property(modifier(classic, 'customProperty')[1].whenTrue.expression, 'role').text, 'primary-dock');
 
   const primary = component(privateBuilder(dockFile, 'primaryButton'), 'Button');
   assert.equal(property(primary.arguments[0], 'type').getText(), 'ButtonType.Capsule');
   assert.equal(modifier(primary, 'id')[0].text, 'reader-detail-primary-action');
-  assert.equal(modifier(primary, 'height')[0].getText(),
-    "surface !== 'classic' ? DETAIL_ACTION_HEIGHT_VP : DETAIL_CLASSIC_INNER_HEIGHT_VP");
-  assert.equal(expectCall(modifier(component(primary.body, 'Text'), 'fontColor')[0], 'readerAppColor')[0].getText(),
+  assert.equal(modifier(primary, 'height')[0].getText(), 'DETAIL_ACTION_HEIGHT_VP');
+  const primaryText = component(primary.body, 'Text');
+  assert.equal(modifier(primaryText, 'fontFamily')[0].getText(), 'TYPE_BOOK_DETAIL_ACTION.fontFamily');
+  assert.equal(modifier(primaryText, 'fontWeight')[0].getText(), 'TYPE_BOOK_DETAIL_ACTION.fontWeight');
+  assert.equal(modifier(primaryText, 'fontSize')[0].getText(), 'TYPE_BOOK_DETAIL_ACTION.fontSizeFp');
+  assert.equal(modifier(primaryText, 'lineHeight')[0].getText(),
+    'readerLineHeightFp(TYPE_BOOK_DETAIL_ACTION.lineHeightFp, TYPE_BOOK_DETAIL_ACTION.fontSizeFp)');
+  assert.equal(expectCall(modifier(primaryText, 'fontColor')[0], 'readerAppColor')[0].getText(),
     "surface === 'glass' ? 'TOK_PRIMARY_DARK' : 'TOK_ON_PRIMARY'");
   const primaryRow = component(primary.body, 'Row');
   assert.equal(property(primaryRow.arguments[0], 'space').text, '8');
@@ -1012,19 +1017,23 @@ test('detail reserves a floating footer for both layouts and preserves the actio
   for (const dimension of ['width', 'height']) {
     assert.equal(modifier(shelf, dimension)[0].getText(), 'this.buttonSize');
   }
+  const shelfCall = component(privateBuilder(dockFile, 'shelfButton'), 'DetailShelfButton').arguments[0];
+  assert.equal(property(shelfCall, 'buttonSize').getText(), 'DETAIL_ACTION_HEIGHT_VP');
+  assert.equal(property(shelfCall, 'iconSize').getText(), 'DETAIL_SHELF_ICON_SIZE_VP');
   const tree = parse(`entry/src/main/ets/${dockFile}`);
   const constant = name => one(descendants(tree, node => ts.isVariableDeclaration(node) &&
     node.name.getText() === name), name).initializer.getText();
-  assert.equal(constant('DETAIL_ACTION_HEIGHT_VP'), '56');
+  assert.equal(constant('DETAIL_ACTION_HEIGHT_VP'), '44');
   assert.equal(constant('DETAIL_DOCK_MAX_WIDTH_VP'), '440');
   assert.equal(constant('DETAIL_SHELF_ICON_WEIGHT'), '600');
   assert.equal(constant('DETAIL_PRIMARY_GLASS_ICON_SIZE_VP'), '18');
+  assert.equal(constant('DETAIL_SHELF_ICON_SIZE_VP'), '18');
   assert.equal(constant('DETAIL_NATIVE_DOCK_GAP_VP'), '12');
   assert.equal(constant('NATIVE_FLOATING_SHADOW_BLEED_X'), '48');
   assert.equal(constant('NATIVE_FLOATING_SHADOW_BLEED_TOP'), '40');
   assert.equal(constant('NATIVE_FLOATING_SHADOW_BLEED_BOTTOM'), '56');
   assert.equal(modifier(carrier, 'padding')[0].properties.some(prop => prop.name?.text === 'bottom'), false);
-  assert.equal(constant('DETAIL_CLASSIC_INNER_HEIGHT_VP'), 'DETAIL_ACTION_HEIGHT_VP - 2 * DETAIL_CLASSIC_DOCK_PADDING_VP');
+  assert.equal(constant('DETAIL_CLASSIC_OUTER_HEIGHT_VP'), 'DETAIL_ACTION_HEIGHT_VP + 2 * DETAIL_CLASSIC_DOCK_PADDING_VP');
   const height = one(tree.statements.filter(node => ts.isFunctionDeclaration(node) &&
     node.name?.text === 'detailActionDockHeight'), 'shared slot height');
   assert.equal(height.body.statements[0].expression.getText(), 'DETAIL_ACTION_HEIGHT_VP');
@@ -1175,6 +1184,13 @@ test('detail directory summary renders partitioned reading subcard and divided l
     'chapterShortcuts', 'this');
 
   const shortcuts = privateBuilder(file, 'chapterShortcuts');
+  const fullSeparators = descendants(shortcuts, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.fullWidthSeparator');
+  assert.equal(fullSeparators.length, 2, 'reading/latest divider and latest header bottom boundary');
+  const latestHeader = component(shortcuts, 'Flex');
+  assert.equal(expectCall(modifier(latestHeader, 'backgroundColor')[0], 'readerAppColor')[0].text, 'TOK_SS_COLUMN_HEADER_BG');
+  assert.equal(property(modifier(latestHeader, 'padding')[0], 'top').text, '9');
+  assert.equal(property(modifier(latestHeader, 'padding')[0], 'bottom').text, '9');
   const loops = descendants(shortcuts, node => ts.isCallExpression(node) && node.expression.getText() === 'ForEach');
   assert.equal(loops.length, 2);
   assert.equal(loops[0].arguments[0].getText(), '[this.summary.reading]');
@@ -1529,7 +1545,7 @@ test('detail synopsis aligns its quote rule beside the measured body and keeps t
   const row = component(privateBuilder(file, 'summaryText'), 'Row');
   assert.equal(property(row.arguments[0], 'space').text, '10');
   assert.equal(row.body.statements.length, 2);
-  const [quoteChild, textChild] = row.body.statements;
+  const [quoteChild, contentChild] = row.body.statements;
   const quote = component(quoteChild, 'Column');
   assert.equal(modifier(quote, 'width')[0].text, '2.5');
   assert.equal(modifier(quote, 'borderRadius')[0].text, '1.25');
@@ -1545,12 +1561,17 @@ test('detail synopsis aligns its quote rule beside the measured body and keeps t
   assert.equal(modifier(quote, 'accessibilityLevel')[0].text, 'no');
   assert.equal(modifier(quote, 'hitTestBehavior')[0].getText(), 'HitTestMode.None');
 
-  const body = component(textChild, 'Stack');
-  assert.equal(modifier(body, 'layoutWeight')[0].text, '1');
+  const contentColumn = one(components(contentChild, 'Column').filter(node => node.body !== undefined), 'content column');
+  assert.equal(modifier(contentColumn, 'layoutWeight')[0].text, '1');
+  assert.equal(modifier(contentColumn, 'alignItems')[0].getText(), 'HorizontalAlign.Start');
+  const body = component(contentColumn.body, 'Stack');
+  assert.equal(modifier(body, 'width')[0].text, '100%');
   const [areaChanged] = modifier(body, 'onAreaChange');
   assert.ok(ts.isArrowFunction(areaChanged));
   expectCall(expectCall(areaChanged.body, 'updateTextWidth', 'this')[0], 'readerPageAreaLength');
   expectCall(modifier(component(body, 'Column'), 'linearGradient')[0], 'paperFade', 'this');
+  const toggleIf = one(contentColumn.body.statements.filter(ts.isIfStatement), 'toggle inside quote column');
+  expectCall(toggleIf.thenStatement.expression, 'toggle', 'this');
 });
 
 test('detail hero backdrop follows the paper seam and only expands into the top safe area', () => {
@@ -1588,6 +1609,9 @@ test('detail synopsis toggle compresses its visual lane and retains the shared 4
     node.name.getText() === 'DETAIL_SYNOPSIS_TOGGLE_HEIGHT'), 'toggle visual height');
   assert.equal(height.initializer.text, '26');
   const button = component(privateBuilder(file, 'toggle'), 'Button');
+  const toggleRow = component(button.body, 'Row');
+  assert.equal(modifier(toggleRow, 'width')[0].text, '100%');
+  assert.equal(modifier(toggleRow, 'justifyContent')[0].getText(), 'FlexAlign.Start');
   const minHeight = property(modifier(button, 'constraintSize')[0], 'minHeight');
   assert.equal(minHeight.getText(), height.name.getText());
   assert.equal(property(modifier(button, 'margin')[0], 'top').text, '3');
