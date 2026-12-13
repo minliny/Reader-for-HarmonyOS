@@ -36,7 +36,7 @@ import { ReaderBottomSheet } from '../../../ui/surfaces/ReaderBottomSheet';
 import { ReaderDialogHost } from '../../../ui/surfaces/ReaderDialogHost';
 import { DialogActionView, ReaderDialogSurface, readerDialogCardTransition, readerDialogScrimTransition } from '../../../ui/surfaces/ReaderDialogSurface';
 import { errorMessageOf } from '../../../common/ErrorMessage';
-import type { BookSource, SourceCheckOutcome, SourceGroupCatalogData, SourceGroupRecord, SourceGroupAction, SourceGroupMutateParams,
+import type { BookSource, SourceCheckOutcome, SourceGroupCatalogData, SourceGroupRecord, SourceGroupAction,
   SourceImportCandidate, SourceImportGroupStrategy, SourceGroupedImportOutcome, SourceGroupedImportRow,
   SourceImportFailure } from '../../../common/SourceContracts';
 import type { SourceLoginFormState } from '../../../common/SourceLoginSession';
@@ -45,11 +45,14 @@ import { SourceOrchestrator, type SourceV9CheckOptions, type SourceSubscriptionR
   type SourceManagementSnapshot } from '../application/SourceOrchestrator';
 import { EMPTY_SOURCE_JOURNEY, SourceJourneyPresentation, type SourceJourneySnapshot } from '../presentation/SourceJourneyPresentation';
 
-import { projectSourceCatalog, sourceCatalogKey, sourceCatalogChanged, sourceVisibleSelection, sourceFooterEnabled,
-  sourceGroupAvailable, sourceDeleteCurrent, type SourceDeleteRequest, sourceDisplayDomain,
-  sourceGroupRows, sourceGroupKey, sourceGroupChanged, sourceGroupCounts, sourceGroupNameError, sourceStatusCounts,
-  type SourceGroupListRow, type SourceGroupCountSummary, type SourceStatusCounts,
-  type SourceCatalogRowData, type SourceCatalogProjection, type SourceFooterAction, type SourceFooterState } from '../application/SourceCatalogPolicy';
+import { projectSourceCatalog, projectSourceRecoveryNotice, sourceCatalogKey, sourceCatalogChanged,
+  sourceVisibleSelection, sourceFooterEnabled, sourceGroupAvailable, sourceDeleteCurrent, type SourceDeleteRequest,
+  sourceDisplayDomain, sourceGroupRows, sourceGroupKey, sourceGroupChanged, sourceGroupCounts, sourceGroupNameError,
+  sourceMoreMenuActionEnabled, sourceReviewSelectionPolicy, sourceRowActionEligibility, sourceStatusCounts,
+  type SourceGroupListRow, type SourceGroupCountSummary, type SourceMoreMenuAction,
+  type SourceRecoveryNoticeProjection, type SourceRowActionState, type SourceStatusCounts,
+  type SourceCatalogRowData, type SourceCatalogProjection, type SourceFooterAction,
+  type SourceFooterState } from '../application/SourceCatalogPolicy';
 import { SourceActionDock, sourceActionDockHeight, SourceBatchDockAction, SourceBatchFloatingDock } from './SourceActionDock';
 import { SourceCatalogRow, SourceSelectionMark, SourceSelectionRow } from './SourceCatalogRow';
 import { SourceCheckReportsView } from './SourceCheckReportsView';
@@ -59,7 +62,7 @@ import { SourceJourneyPageChrome } from './SourceJourneyPageChrome';
 import { ReaderBoundedSurfaceHeader } from '../../../ui/surfaces/ReaderBoundedSurfaceHeader';
 
 type SourcePane = 'catalog' | 'groups' | 'group-detail' | 'import' | 'subscriptions' | 'review' | 'editor';
-type SourceJourneyMenuAction = 'subscriptions' | 'groups' | 'batch-check' | 'create' | 'export';
+type SourceJourneyMenuAction = SourceMoreMenuAction;
 let sourceFocusGeneration: number = 0;
 
 interface SourceRecoveryRef { identity: string; pane: SourcePane; operationId: string; }
@@ -479,22 +482,23 @@ struct SourceImportPane {
   }
 
   private async finishImport(orchestrator: SourceOrchestrator): Promise<void> {
-    if (this.catalog === undefined) throw new Error('请先读取分组目录');
     const strategy: SourceImportGroupStrategy = this.importStrategy === 0 ? 'preserve' : this.importStrategy === 1 ? 'fill' : 'all';
-    const selected = new Set(this.includedRows);
-    const rows = this.candidates.filter((row: SourceImportCandidate): boolean => row.supported && selected.has(row.index));
     const search = this.captureImportSearchAction?.();
-    const result = await orchestrator.saveImport(this.identity, rows, this.catalog.revision, strategy,
-      strategy === 'preserve' ? undefined : { groupId: this.importGroup.length > 0 ? this.importGroup : undefined,
-        groupName: this.importGroup.length === 0 ? this.groupDraft.trim() : undefined }, this.creating);
+    const result = await orchestrator.commitImport(this.identity, {
+      candidates: this.candidates,
+      includedIndexes: this.includedRows,
+      strategy,
+      groupId: this.importGroup,
+      groupName: this.groupDraft,
+      creating: this.creating,
+      subscribe: this.subscribeImport,
+      subscriptionName: this.name,
+      subscriptionUrl: this.importedUrl,
+    });
     if (result === undefined || orchestrator !== this.host()) return;
-    this.importResult = result;
-    this.offerSearchAction(result.sourceIds.length > 0 ? search : undefined);
-    if (this.subscribeImport && this.importedUrl !== '' && result.sourceIds.length > 0 &&
-      !await orchestrator.saveSubscription(this.identity, { name: this.name.trim() || '在线书源订阅',
-        url: this.importedUrl, type: 0, autoUpdate: true, customOrder: 0 },
-        rows.filter((row: SourceImportCandidate): boolean => result.sourceIds.includes(row.sourceId))) && this.host() === orchestrator)
-      this.onError('书源已导入，订阅保存未确认');
+    this.importResult = result.outcome;
+    this.offerSearchAction(result.outcome.sourceIds.length > 0 ? search : undefined);
+    if (result.warningMessage !== undefined) this.onError(result.warningMessage);
   }
 
   private async runPreImportChecks(): Promise<void> {
@@ -1158,10 +1162,10 @@ struct SourceSubscriptionReviewPane {
   private syncReviewRows(): void {
     const review = this.activeReview();
     const selected = new Set(this.reviewIds);
-    const conflicts = new Set(review?.conflicts.map((row): string => row.sourceId) ?? []);
+    const selectable = new Set(sourceReviewSelectionPolicy(review).selectableIds);
     const rows = review?.changes.map((row: RuleSourceChange): ReviewListRow => ({
       generation: this.reviewGeneration, subscription: review.subscription.id, sourceId: row.sourceId, name: row.name, kind: row.kind,
-      selectable: row.kind === 'added' || row.kind === 'update' || conflicts.has(row.sourceId),
+      selectable: selectable.has(row.sourceId),
       selected: selected.has(row.sourceId),
     })) ?? [];
     this.rows.syncRows(rows, (row: ReviewListRow): string => `${row.subscription}:${row.sourceId}`,
@@ -1185,8 +1189,7 @@ struct SourceSubscriptionReviewPane {
       return;
     }
     this.reviewIndex = index;
-    this.reviewIds = review.changes.filter((row: RuleSourceChange): boolean => row.kind === 'added' || row.kind === 'update')
-      .map((row: RuleSourceChange): string => row.sourceId);
+    this.reviewIds = sourceReviewSelectionPolicy(review).defaultSelectedIds;
   }
 
   private activeReview(): SourceSubscriptionReview | undefined {
@@ -1760,12 +1763,10 @@ export struct SourceJourneySurface {
 
   private loginSource(source: BookSource): void {
     void this.run(async (host): Promise<void> => {
-      const login = await host.login(this.identity, source);
-      if (login?.mode === 'form') {
+      const login = await host.beginLogin(this.identity, source);
+      if (login !== undefined && this.host() === host) {
         this.login = login;
         this.publishBack();
-      } else if (login?.mode === 'webview') {
-        await host.openLoginPage(this.identity, source, login.loginUrl ?? source.loginUrl ?? '');
       }
     });
   }
@@ -1805,14 +1806,10 @@ export struct SourceJourneySurface {
   }
 
   private groupMutation(action: SourceGroupAction, groupId?: string, nameDraft?: string, sourceIds: string[] = this.ids()): void {
-    const catalog = this.snapshot().catalog;
-    if (catalog === undefined || this.snapshot().original?.blocked === true) return;
-    const input: SourceGroupMutateParams = { action, expectedRevision: catalog.revision,
-      groupId: action === 'rename' || action === 'delete' ? groupId : undefined,
-      name: action === 'create' || action === 'rename' ? (nameDraft ?? '').trim() : undefined,
-      targetGroupId: action === 'assign' ? groupId : undefined, sourceIds: action === 'assign' ? sourceIds : undefined };
+    if (this.snapshot().catalog === undefined || this.snapshot().original?.blocked === true) return;
     void this.run(async (host): Promise<void> => {
-      if (await host.editGroup(this.identity, input) && this.host() === host && action === 'assign') {
+      if (await host.editGroup(this.identity, { action, groupId, nameDraft, sourceIds }) &&
+        this.host() === host && action === 'assign') {
         if (this.addingGroupMembers) this.editGroupMembers(false);
         else this.selection = [];
       }
@@ -1821,16 +1818,11 @@ export struct SourceJourneySurface {
 
   private checkSubscriptions(rows: ManagedRuleSubscription[]): void {
     void this.run(async (host): Promise<void> => {
-      const reviews: SourceSubscriptionReview[] = [], failed: string[] = [];
-      for (const row of rows) {
-        if (!this.current() || this.host() !== host) return;
-        try { reviews.push(await host.previewSubscription(this.identity, row)); }
-        catch (error) { failed.push(`${row.name}：${errorMessageOf(error)}`); }
-      }
-      if (!this.current() || this.host() !== host) return;
-      this.error = failed.join('；');
-      if (reviews.length === 0) return;
-      this.reviews = reviews;
+      const result = await host.previewSubscriptions(this.identity, rows);
+      if (result === undefined || !this.current() || this.host() !== host) return;
+      this.error = result.errorMessage;
+      if (result.reviews.length === 0) return;
+      this.reviews = result.reviews;
       this.transitionTo('review');
     });
   }
@@ -1846,9 +1838,8 @@ export struct SourceJourneySurface {
   }
 
   private openHeaderMenuAction(action: SourceJourneyMenuAction): void {
-    if (!this.more || this.pane !== 'catalog' || !this.acceptsAction() || !this.footerEnabled('more')) return;
-    if ((action === 'export' || action === 'batch-check') && this.snapshot().sources.length === 0) return;
-    if (action === 'create' && !this.footerEnabled('create')) return;
+    if (!this.more || this.pane !== 'catalog' || !this.acceptsAction() ||
+      !sourceMoreMenuActionEnabled(this.footerState(), this.snapshot().sources.length > 0, action)) return;
     this.more = false;
     if (action === 'export') {
       this.publishBack();
@@ -1867,36 +1858,53 @@ export struct SourceJourneySurface {
     }
   }
 
+  private rowActionState(): SourceRowActionState {
+    const snapshot = this.snapshot();
+    return {
+      busy: this.busy,
+      blocked: snapshot.original?.blocked === true,
+      catalogReady: snapshot.catalog !== undefined,
+      detail: this.pane === 'group-detail',
+      group: this.group,
+    };
+  }
+
   private rowMenuActions(source: BookSource): ReaderMenuActionView[] {
-    const writable = !this.busy && this.snapshot().original?.blocked !== true;
+    const state = this.rowActionState();
+    const check = sourceRowActionEligibility(state, source, 'check');
+    const edit = sourceRowActionEligibility(state, source, 'edit');
+    const login = sourceRowActionEligibility(state, source, 'login');
+    const moveGroup = sourceRowActionEligibility(state, source, 'moveGroup');
+    const removeGroup = sourceRowActionEligibility(state, source, 'removeGroup');
+    const remove = sourceRowActionEligibility(state, source, 'delete');
     const actions: ReaderMenuActionView[] = [
-      new ReaderMenuActionView('check', '检测书源', !this.busy, readerUiSymbol('waveform'), '检测书源', '', '', '', 'default', true),
-      new ReaderMenuActionView('edit', '编辑规则', writable, readerUiSymbol('edit'), '编辑规则', '', '', '', 'default', true),
+      new ReaderMenuActionView('check', check.label, check.enabled, readerUiSymbol('waveform'), check.label, '', '', '', 'default', true),
+      new ReaderMenuActionView('edit', edit.label, edit.enabled, readerUiSymbol('edit'), edit.label, '', '', '', 'default', true),
     ];
-    if (source.loginUrl !== undefined) {
-      actions.push(new ReaderMenuActionView('login', '登录认证', writable, readerUiSymbol('lock'), '登录认证', '', '', '', 'default', true));
+    if (login.visible) {
+      actions.push(new ReaderMenuActionView('login', login.label, login.enabled, readerUiSymbol('lock'), login.label, '', '', '', 'default', true));
     }
-    if (this.snapshot().catalog !== undefined) {
-      const moveLabel = this.pane === 'group-detail' ? (this.group === 'ungrouped' ? '归组' : '移到其他分组') : '移至分组';
-      actions.push(new ReaderMenuActionView('moveGroup', moveLabel, writable,
-        readerUiSymbol('folder'), moveLabel, '', '', '', 'default', true));
-      if (this.pane === 'group-detail' && this.group !== 'ungrouped') {
-        actions.push(new ReaderMenuActionView('removeGroup', '移出当前分组', writable, readerUiSymbol('folder')));
+    if (moveGroup.visible) {
+      actions.push(new ReaderMenuActionView('moveGroup', moveGroup.label, moveGroup.enabled,
+        readerUiSymbol('folder'), moveGroup.label, '', '', '', 'default', true));
+      if (removeGroup.visible) {
+        actions.push(new ReaderMenuActionView('removeGroup', removeGroup.label, removeGroup.enabled, readerUiSymbol('folder')));
       }
     }
-    actions.push(new ReaderMenuActionView('delete', '删除书源', writable, readerUiSymbol('trash'),
-      '删除书源', '', '', '', 'danger'));
+    actions.push(new ReaderMenuActionView('delete', remove.label, remove.enabled, readerUiSymbol('trash'),
+      remove.label, '', '', '', 'danger'));
     return actions;
   }
 
   private moreMenuActions(): ReaderMenuActionView[] {
+    const footer = this.footerState();
     const hasSources = this.snapshot().sources.length > 0;
     return [
-      new ReaderMenuActionView('subscriptions', '书源订阅', this.footerEnabled('more'), readerUiSymbol('sync'), '书源订阅', '', '', '', 'default', true),
-      new ReaderMenuActionView('v9-open-groups', '分组管理', this.footerEnabled('more'), readerUiSymbol('folder'), '分组管理', '', '', '', 'default', true),
-      new ReaderMenuActionView('menu-batch-check', '批量检测', this.footerEnabled('more') && hasSources, readerUiSymbol('waveform'), '批量检测', '', '', '', 'default', true),
-      new ReaderMenuActionView('create', '新建书源', this.footerEnabled('create'), readerUiSymbol('plus'), '新建书源', '', '', '', 'default', true),
-      new ReaderMenuActionView('export', '导出全部书源', this.footerEnabled('more') && hasSources, readerUiSymbol('share')),
+      new ReaderMenuActionView('subscriptions', '书源订阅', sourceMoreMenuActionEnabled(footer, hasSources, 'subscriptions'), readerUiSymbol('sync'), '书源订阅', '', '', '', 'default', true),
+      new ReaderMenuActionView('v9-open-groups', '分组管理', sourceMoreMenuActionEnabled(footer, hasSources, 'groups'), readerUiSymbol('folder'), '分组管理', '', '', '', 'default', true),
+      new ReaderMenuActionView('menu-batch-check', '批量检测', sourceMoreMenuActionEnabled(footer, hasSources, 'batch-check'), readerUiSymbol('waveform'), '批量检测', '', '', '', 'default', true),
+      new ReaderMenuActionView('create', '新建书源', sourceMoreMenuActionEnabled(footer, hasSources, 'create'), readerUiSymbol('plus'), '新建书源', '', '', '', 'default', true),
+      new ReaderMenuActionView('export', '导出全部书源', sourceMoreMenuActionEnabled(footer, hasSources, 'export'), readerUiSymbol('share')),
     ];
   }
 
@@ -1913,7 +1921,7 @@ export struct SourceJourneySurface {
     this.rowActionSource = undefined;
     this.publishBack();
     if (source === undefined || !this.acceptsAction() ||
-      !this.rowMenuActions(source).some((action: ReaderMenuActionView): boolean => action.id === id && action.enabled)) return;
+      !sourceRowActionEligibility(this.rowActionState(), source, id).enabled) return;
     if (id === 'check') this.openCheck([source.sourceId]);
     else if (id === 'edit') this.openEditor(source);
     else if (id === 'login') this.loginSource(source);
@@ -2239,15 +2247,18 @@ export struct SourceJourneySurface {
       .onDidScroll((): void => this.updateTopFade(this.listScroller));
   }
 
-  private footerEnabled(action: SourceFooterAction): boolean {
+  private footerState(): SourceFooterState {
     const snapshot = this.snapshot();
-    const state: SourceFooterState = {
+    return {
       batch: this.batch, detail: this.pane === 'group-detail', adding: this.addingGroupMembers,
       ungrouped: this.group === 'ungrouped', busy: this.busy || snapshot.statusKind === 'loading',
       blocked: snapshot.original?.blocked === true, catalogReady: snapshot.catalog !== undefined,
       visible: this.visibleCount, selected: this.selection.length, canEnable: this.canEnable, canDisable: this.canDisable,
     };
-    return sourceFooterEnabled(state, action);
+  }
+
+  private footerEnabled(action: SourceFooterAction): boolean {
+    return sourceFooterEnabled(this.footerState(), action);
   }
 
   private performFooterAction(action: SourceFooterAction): void {
@@ -2285,6 +2296,7 @@ export struct SourceJourneySurface {
       case 'group': this.moveGroupMembers(this.ids()); break;
       case 'check': this.openCheck(this.ids()); break;
       case 'delete': this.deleteSources(this.ids()); break;
+      case 'addMembers': this.editGroupMembers(true); break;
       case 'add': this.groupMutation('assign', this.group); break;
       case 'remove': this.groupMutation('assign', ''); break;
     }
@@ -2343,22 +2355,18 @@ export struct SourceJourneySurface {
           primaryLabel: this.group === 'ungrouped' ? '批量归组' : '添加书源',
           primaryFocusId: this.group === 'ungrouped' ? 'reader-source-v9-group-batch-ungrouped' : 'reader-source-v9-group-add',
           primaryIcon: this.group === 'ungrouped' ? 'folder' : 'plus',
-          primaryEnabled: this.group === 'ungrouped'
-            ? (this.footerEnabled('batch') && !this.busy)
-            : (!this.busy && this.snapshot().original?.blocked !== true),
+          primaryEnabled: this.footerEnabled(this.group === 'ungrouped' ? 'batch' : 'addMembers'),
           showCircle: true,
           circleFocusId: 'reader-source-group-batch-check',
           circleLabel: '整组检测',
           circleIcon: 'waveform',
-          circleEnabled: this.visibleCount > 0 && !this.busy,
+          circleEnabled: this.footerEnabled('batch'),
           viewportWidth: this.viewportWidth,
           onPrimary: (): void => {
-            if (!this.acceptsAction()) return;
-            if (this.group === 'ungrouped') this.performFooterAction('batch');
-            else this.editGroupMembers(true);
+            this.performFooterAction(this.group === 'ungrouped' ? 'batch' : 'addMembers');
           },
           onCircle: (): void => {
-            if (this.acceptsAction() && this.visibleCount > 0) this.openCheck(sourceVisibleSelection(this.projection.rows));
+            if (this.acceptsAction() && this.footerEnabled('batch')) this.openCheck(sourceVisibleSelection(this.projection.rows));
           },
         });
       } else {
@@ -2768,35 +2776,42 @@ export struct SourceJourneySurface {
     });
   }
 
-  private pageMessage(): string {
-    const snapshot = this.snapshot();
-    return this.error || (snapshot.original?.blocked === true && snapshot.recoveryWarning ? '' : snapshot.statusMessage);
+  private recoveryNotice(): SourceRecoveryNoticeProjection {
+    return projectSourceRecoveryNotice(this.snapshot());
   }
 
-  private recoveryVisible(): boolean {
-    return this.snapshot().original?.blocked === true && this.appForeground && this.current() && !this.paneMoving &&
+  private pageMessage(): string {
+    return this.error || this.recoveryNotice().pageMessage;
+  }
+
+  private recoverySurfaceVisible(): boolean {
+    return this.appForeground && this.current() && !this.paneMoving &&
       !this.headerObscured() && !this.more && !this.groupPanel && !this.quickGroupCreateOpen &&
       this.rowActionSource === undefined;
   }
 
+  private recoveryVisible(): boolean {
+    return this.recoveryNotice().blocked && this.recoverySurfaceVisible();
+  }
+
   private recoveryView(): ReaderRecoveryView {
-    const snapshot = this.snapshot();
-    const original = snapshot.original;
-    return { visible: this.recoveryVisible(), generation: original?.generation ?? 0,
-      canRetry: !!original?.operationId, message: original?.message ||
-        (snapshot.recoveryWarning ? snapshot.statusMessage : '') || '上次操作结果尚未确认' };
+    const notice = this.recoveryNotice();
+    return {
+      visible: notice.blocked && this.recoverySurfaceVisible(),
+      generation: notice.generation,
+      canRetry: notice.canRetry,
+      message: notice.message,
+    };
   }
 
   private recoveryRef(): SourceRecoveryRef {
-    return { identity: this.identity, pane: this.pane, operationId: this.snapshot().original?.operationId ?? '' };
+    return { identity: this.identity, pane: this.pane, operationId: this.recoveryNotice().operationId };
   }
 
   private async recoverOriginal(ref: SourceRecoveryRef, generation: number, retry: boolean): Promise<void> {
     const visible = (): boolean => {
-      const original = this.snapshot().original;
       return this.activeRecovery === ref && this.identity === ref.identity && this.pane === ref.pane &&
-        this.recoveryVisible() && original?.operationId === ref.operationId && original.generation === generation &&
-        !original.busy && (!retry || original.canRetryOriginal);
+        this.recoverySurfaceVisible();
     };
     if (!this.acceptsAction() || !visible()) return;
     this.recovering = { operationId: ref.operationId, retry };
@@ -2812,11 +2827,11 @@ export struct SourceJourneySurface {
     ForEach([this.recoveryRef()], (ref: SourceRecoveryRef): void => {
       ReaderRecoveryNotice({
         tag: '核对上次操作', view: this.recoveryView(), maxHeightVp: this.recoveryHeight,
-        actionLabel: '核对结果', secondaryActionLabel: this.snapshot().original?.canRetryOriginal ? '继续原操作' : '',
+        actionLabel: '核对结果', secondaryActionLabel: this.recoveryNotice().secondaryActionLabel,
         busy: this.recovering?.operationId === ref.operationId && this.recovering?.retry === false,
         secondaryBusy: this.recovering?.operationId === ref.operationId && this.recovering?.retry === true,
-        actionEnabled: !this.busy && this.snapshot().original?.busy !== true,
-        secondaryActionEnabled: !this.busy && this.snapshot().original?.busy !== true,
+        actionEnabled: !this.busy && !this.recoveryNotice().originalBusy,
+        secondaryActionEnabled: !this.busy && !this.recoveryNotice().originalBusy,
         onReconcile: (generation: number): void => { void this.recoverOriginal(ref, generation, false); },
         onSecondaryAction: (generation: number): void => { void this.recoverOriginal(ref, generation, true); },
       })

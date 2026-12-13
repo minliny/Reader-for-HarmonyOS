@@ -1,3 +1,4 @@
+import type { RuleSourceChange } from '../../../common/RulesManagementContracts';
 import type { BookSource, SourceGroupCatalogData, SourceGroupRecord, SourceImportCandidate } from '../../../common/SourceContracts';
 
 export interface SourceCatalogFilter {
@@ -128,7 +129,7 @@ export function sourceCatalogLayout(viewport: number): SourceCatalogLayout {
   return { height, gap, filterLimit, footerLimit };
 }
 
-export type SourceFooterAction = 'batch' | 'import' | 'create' | 'more' | 'all' | 'cancel' |
+export type SourceFooterAction = 'batch' | 'import' | 'create' | 'more' | 'addMembers' | 'all' | 'cancel' |
   'enable' | 'disable' | 'group' | 'check' | 'delete' | 'add' | 'remove';
 
 export interface SourceFooterState {
@@ -152,6 +153,7 @@ export function sourceFooterEnabled(state: SourceFooterState, action: SourceFoot
   if (!state.batch) {
     if (action === 'batch') return state.visible > 0;
     if (action === 'more') return !state.detail;
+    if (action === 'addMembers') return state.detail && !state.ungrouped && state.catalogReady && !state.blocked;
     return (action === 'import' || action === 'create') && !state.blocked && state.catalogReady;
   }
   if (action === 'cancel') return true;
@@ -313,4 +315,159 @@ export function sourceGroupNameError(rawName: string, groups: SourceGroupRecord[
   const duplicate = groups.some((row: SourceGroupRecord): boolean =>
     row.name.trim() === name && row.groupId !== excludeGroupId);
   return duplicate ? '已存在同名分组' : '';
+}
+
+export interface SourceRecoveryOriginalState {
+  readonly blocked: boolean;
+  readonly busy: boolean;
+  readonly generation: number;
+  readonly operationId?: string;
+  readonly message: string;
+  readonly canRetryOriginal: boolean;
+}
+
+export interface SourceRecoverySnapshotInput {
+  readonly original?: SourceRecoveryOriginalState;
+  readonly statusMessage: string;
+  readonly recoveryWarning?: boolean;
+}
+
+export interface SourceRecoveryNoticeProjection {
+  readonly blocked: boolean;
+  readonly operationId: string;
+  readonly generation: number;
+  readonly canRetry: boolean;
+  readonly canRetryOriginal: boolean;
+  readonly originalBusy: boolean;
+  readonly pageMessage: string;
+  readonly message: string;
+  readonly secondaryActionLabel: string;
+}
+
+/** Single source of truth for recovery notice banner and page message projection. */
+export function projectSourceRecoveryNotice(snapshot: SourceRecoverySnapshotInput): SourceRecoveryNoticeProjection {
+  const original = snapshot.original;
+  const blocked = original?.blocked === true;
+  const operationId = original?.operationId ?? '';
+  const generation = original?.generation ?? 0;
+  const canRetry = operationId.length > 0;
+  const canRetryOriginal = original?.canRetryOriginal === true;
+  const originalBusy = original?.busy === true;
+  const pageMessage = blocked && snapshot.recoveryWarning === true ? '' : snapshot.statusMessage;
+  const message = original?.message || (snapshot.recoveryWarning === true ? snapshot.statusMessage : '') || '上次操作结果尚未确认';
+  const secondaryActionLabel = canRetryOriginal ? '继续原操作' : '';
+  return {
+    blocked,
+    operationId,
+    generation,
+    canRetry,
+    canRetryOriginal,
+    originalBusy,
+    pageMessage,
+    message,
+    secondaryActionLabel,
+  };
+}
+
+export type SourceRowAction = 'check' | 'edit' | 'login' | 'moveGroup' | 'removeGroup' | 'delete';
+
+export interface SourceRowActionState {
+  readonly busy: boolean;
+  readonly blocked: boolean;
+  readonly catalogReady: boolean;
+  readonly detail: boolean;
+  readonly group: string;
+}
+
+export interface SourceRowActionSource {
+  readonly loginUrl?: string;
+}
+
+export interface SourceRowActionDecision {
+  readonly visible: boolean;
+  readonly enabled: boolean;
+  readonly label: string;
+}
+
+/** Shared visibility, label, and enabled policy for row menu presentation and execution. */
+export function sourceRowActionEligibility(
+  state: SourceRowActionState,
+  source: SourceRowActionSource,
+  action: SourceRowAction | string,
+): SourceRowActionDecision {
+  const writable = !state.busy && !state.blocked;
+  switch (action) {
+    case 'check':
+      return { visible: true, enabled: !state.busy, label: '检测书源' };
+    case 'edit':
+      return { visible: true, enabled: writable, label: '编辑规则' };
+    case 'login': {
+      const visible = source.loginUrl !== undefined;
+      return { visible, enabled: visible && writable, label: '登录认证' };
+    }
+    case 'moveGroup': {
+      const label = state.detail ? (state.group === 'ungrouped' ? '归组' : '移到其他分组') : '移至分组';
+      return { visible: state.catalogReady, enabled: state.catalogReady && writable, label };
+    }
+    case 'removeGroup': {
+      const visible = state.catalogReady && state.detail && state.group !== 'ungrouped';
+      return { visible, enabled: visible && writable, label: '移出当前分组' };
+    }
+    case 'delete':
+      return { visible: true, enabled: writable, label: '删除书源' };
+    default:
+      return { visible: false, enabled: false, label: '' };
+  }
+}
+
+export type SourceMoreMenuAction = 'subscriptions' | 'groups' | 'batch-check' | 'create' | 'export';
+
+/** Shared enabled policy for header overflow menu presentation and execution. */
+export function sourceMoreMenuActionEnabled(
+  footer: SourceFooterState,
+  hasSources: boolean,
+  action: SourceMoreMenuAction,
+): boolean {
+  if (!sourceFooterEnabled(footer, 'more')) return false;
+  switch (action) {
+    case 'subscriptions':
+    case 'groups':
+      return true;
+    case 'batch-check':
+    case 'export':
+      return hasSources;
+    case 'create':
+      return sourceFooterEnabled(footer, 'create');
+  }
+}
+
+export interface SourceReviewConflictRef {
+  readonly sourceId: string;
+}
+
+export interface SourceReviewPolicyInput {
+  readonly changes: RuleSourceChange[];
+  readonly conflicts: SourceReviewConflictRef[];
+}
+
+export interface SourceReviewSelectionPolicy {
+  readonly selectableIds: string[];
+  readonly defaultSelectedIds: string[];
+}
+
+/** Classifies subscription review rows into selectable vs default-checked source IDs. */
+export function sourceReviewSelectionPolicy(review: SourceReviewPolicyInput | undefined): SourceReviewSelectionPolicy {
+  if (review === undefined) return { selectableIds: [], defaultSelectedIds: [] };
+  const conflictIds = new Set(review.conflicts.map((row: SourceReviewConflictRef): string => row.sourceId));
+  const selectableIds: string[] = [];
+  const defaultSelectedIds: string[] = [];
+  for (const row of review.changes) {
+    if (row.kind === 'added' || row.kind === 'update') {
+      selectableIds.push(row.sourceId);
+      defaultSelectedIds.push(row.sourceId);
+    } else if (conflictIds.has(row.sourceId)) {
+      selectableIds.push(row.sourceId);
+    }
+  }
+  return { selectableIds, defaultSelectedIds };
 }
