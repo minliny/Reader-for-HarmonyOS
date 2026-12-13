@@ -835,3 +835,33 @@ test('Batch 6: grabber stays 36x4 with sub-module tap-to-More, auto-brightness p
     assert.equal(storageLinks.length, 0, `${rel} must not retain read-only @StorageLink`);
   }
 });
+
+test('bookshelf view switch preserves mounted projection buckets, drives BOOKSHELF_VIEW_MOTION, and gates list-only actions', () => {
+  const shelf = source('features/bookshelf/ui/BookshelfScene');
+  const motionCalls = findNodes(shelf, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'bookshelfViewMotionContract');
+  assert.equal(motionCalls.length, 1);
+
+  const runSwitch = method(shelf, 'runViewSwitch');
+  const planCalls = findNodes(runSwitch, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'resolveBookshelfViewSwitchPlan');
+  assert.equal(planCalls.length, 1);
+  assert.equal(findNodes(runSwitch, node => ts.isCallExpression(node) &&
+    attributeName(node) === 'animateTo').length, 4);
+
+  const syncBuckets = method(shelf, 'syncBuckets');
+  assert.equal(findNodes(syncBuckets, node => ts.isPropertyAccessExpression(node) &&
+    node.getText() === 'this.mode').length, 0);
+
+  const viewChanged = method(shelf, 'viewChanged');
+  assert.equal(findNodes(viewChanged, node => ts.isCallExpression(node) &&
+    attributeName(node) === 'syncBuckets').length, 0);
+
+  const moreButtons = findNodes(shelf, node =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    node.expression.getText() === 'ReaderIconButton')
+    .map(node => nodeProperties(node.arguments[0]))
+    .filter(props => props.specId === "'shelf-list-more'");
+  assert.equal(moreButtons.length, 1);
+  assert.equal(moreButtons[0].actionEnabled, "this.feedbackEnabled && this.mode === 'list'");
+});
