@@ -1,16 +1,22 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
   clampMangaPanAxis,
   clampMangaPanOffset,
   clampMangaZoom,
+  MangaScreenAwakeController,
   READER_CONTROL_SAFE_TOP_GAP,
   resolveMangaBackAction,
   resolveMangaBoundaryPullDirection,
   resolveMangaBoundaryPullRatio,
   resolveMangaBoundaryTurnDirection,
+  resolveMangaChapterStepAvailability,
   resolveMangaDockWidth,
+  resolveMangaPageIndicator,
+  resolveMangaRecoveryBannerTop,
   resolveMangaScaledContentSize,
+  resolveMangaScreenTimeout,
   resolveMangaToolsPadding,
 } from '../../entry/src/main/ets/features/manga/presentation/MangaControlPolicy.ts';
 
@@ -389,4 +395,204 @@ test('dock width grows monotonically across 320/390/590/600/820vp and respects l
   assert.equal(READER_CONTROL_SAFE_TOP_GAP, 10);
   assert.deepEqual(resolveMangaToolsPadding(0, 0, 0), { left: 8, right: 8, top: 19 });
   assert.deepEqual(resolveMangaToolsPadding(38, 44, 12), { left: 52, right: 20, top: 48 });
+
+  // Recovery banner clears the 54vp top bar when tools are visible and sits in safe top when hidden.
+  assert.equal(resolveMangaRecoveryBannerTop(0, false), 19);
+  assert.equal(resolveMangaRecoveryBannerTop(38, false), 48);
+  assert.ok(resolveMangaRecoveryBannerTop(0, true) >= resolveMangaToolsPadding(0).top + 54 + 10);
+  assert.ok(resolveMangaRecoveryBannerTop(38, true) >= resolveMangaToolsPadding(38).top + 54 + 10);
+});
+
+test('MANGA-05 explicit prev/next chapter availability and 0-page safe indicator formatting', () => {
+  const toc = [
+    { index: 0, navigable: false }, // Volume header
+    { index: 1, navigable: true },
+    { index: 2, navigable: false }, // Volume header between chapters
+    { index: 3, navigable: true },
+    { index: 4, navigable: true, url: '' }, // Non-navigable empty url
+    { index: 5, navigable: true, url: 'https://example.invalid/ch5' },
+  ];
+
+  assert.deepEqual(resolveMangaChapterStepAvailability(toc, -1), {
+    hasPrevious: false,
+    hasNext: false,
+    previousIndex: undefined,
+    nextIndex: undefined,
+  });
+  assert.deepEqual(resolveMangaChapterStepAvailability(toc, 99), {
+    hasPrevious: false,
+    hasNext: false,
+    previousIndex: undefined,
+    nextIndex: undefined,
+  });
+  assert.deepEqual(resolveMangaChapterStepAvailability(toc, 1), {
+    hasPrevious: false,
+    hasNext: true,
+    previousIndex: undefined,
+    nextIndex: 3,
+  });
+  assert.deepEqual(resolveMangaChapterStepAvailability(toc, 3), {
+    hasPrevious: true,
+    hasNext: true,
+    previousIndex: 1,
+    nextIndex: 5,
+  });
+  assert.deepEqual(resolveMangaChapterStepAvailability(toc, 5), {
+    hasPrevious: true,
+    hasNext: false,
+    previousIndex: 3,
+    nextIndex: undefined,
+  });
+
+  // 0-page guard: never displays "1 / 0" and keeps slider bounds valid and disabled.
+  assert.deepEqual(resolveMangaPageIndicator(0, 0), {
+    current: 0,
+    total: 0,
+    text: '0 / 0',
+    sliderValue: 1,
+    sliderMin: 1,
+    sliderMax: 2,
+    sliderEnabled: false,
+    canPreviousPage: false,
+    canNextPage: false,
+  });
+  assert.deepEqual(resolveMangaPageIndicator(-1, Number.NaN), {
+    current: 0,
+    total: 0,
+    text: '0 / 0',
+    sliderValue: 1,
+    sliderMin: 1,
+    sliderMax: 2,
+    sliderEnabled: false,
+    canPreviousPage: false,
+    canNextPage: false,
+  });
+
+  // Single-page and multi-page formatting + ordinal clamping.
+  assert.deepEqual(resolveMangaPageIndicator(0, 1), {
+    current: 1,
+    total: 1,
+    text: '1 / 1',
+    sliderValue: 1,
+    sliderMin: 1,
+    sliderMax: 2,
+    sliderEnabled: false,
+    canPreviousPage: false,
+    canNextPage: false,
+  });
+  assert.deepEqual(resolveMangaPageIndicator(2, 5), {
+    current: 3,
+    total: 5,
+    text: '3 / 5',
+    sliderValue: 3,
+    sliderMin: 1,
+    sliderMax: 5,
+    sliderEnabled: true,
+    canPreviousPage: true,
+    canNextPage: true,
+  });
+  assert.equal(resolveMangaPageIndicator(99, 5).text, '5 / 5');
+  assert.equal(resolveMangaPageIndicator(-5, 5).text, '1 / 5');
+});
+
+test('manga screenTimeout handles system, alwaysOn, timed expiry, interaction re-arm, and background release', () => {
+  assert.deepEqual(resolveMangaScreenTimeout('system', true), { kind: 'none', keepScreenOn: false, durationMs: 0 });
+  assert.deepEqual(resolveMangaScreenTimeout(undefined, true), { kind: 'none', keepScreenOn: false, durationMs: 0 });
+  assert.deepEqual(resolveMangaScreenTimeout('alwaysOn', false), { kind: 'none', keepScreenOn: false, durationMs: 0 });
+  assert.deepEqual(resolveMangaScreenTimeout('alwaysOn', true), { kind: 'always', keepScreenOn: true, durationMs: 0 });
+  assert.deepEqual(resolveMangaScreenTimeout('oneMinute', true), { kind: 'timed', keepScreenOn: true, durationMs: 60_000 });
+  assert.deepEqual(resolveMangaScreenTimeout('fiveMinutes', true), { kind: 'timed', keepScreenOn: true, durationMs: 300_000 });
+  assert.deepEqual(resolveMangaScreenTimeout('tenMinutes', true), { kind: 'timed', keepScreenOn: true, durationMs: 600_000 });
+
+  let nextTimerId = 1;
+  const scheduled: Array<{ id: number; delayMs: number; callback: () => void }> = [];
+  const cancelled: number[] = [];
+  const controller = new MangaScreenAwakeController({
+    schedule: (callback: () => void, delayMs: number): number => {
+      const id = nextTimerId++;
+      scheduled.push({ id, delayMs, callback });
+      return id;
+    },
+    cancel: (timerId: number): void => {
+      cancelled.push(timerId);
+    },
+  });
+
+  let expirations = 0;
+  // 'system' never keeps screen on or schedules timers.
+  assert.equal(controller.sync('system', true, () => { expirations++; }), false);
+  assert.equal(scheduled.length, 0);
+
+  // 'alwaysOn' keeps screen on without scheduling a timer; background releases it; foreground restores it.
+  assert.equal(controller.sync('alwaysOn', true, () => { expirations++; }), true);
+  assert.equal(scheduled.length, 0);
+  assert.equal(controller.sync('alwaysOn', false, () => { expirations++; }), false);
+  assert.equal(controller.isKeepScreenOn(), false);
+  assert.equal(controller.sync('alwaysOn', true, () => { expirations++; }), true);
+
+  // Timed option ('oneMinute'): sync arms timer once; subsequent sync with same key does not reset it.
+  assert.equal(controller.sync('oneMinute', true, () => { expirations++; }), true);
+  assert.equal(scheduled.length, 1);
+  assert.equal(scheduled[0].delayMs, 60_000);
+  assert.equal(controller.sync('oneMinute', true, () => { expirations++; }), true);
+  assert.equal(scheduled.length, 1);
+
+  // Interaction re-arm cancels prior timer and schedules a fresh one; stale callback is ignored.
+  assert.equal(controller.rearm('oneMinute', true, () => { expirations++; }), true);
+  assert.deepEqual(cancelled, [1]);
+  assert.equal(scheduled.length, 2);
+  scheduled[0].callback();
+  assert.equal(controller.isKeepScreenOn(), true);
+  assert.equal(expirations, 0);
+
+  // Active timer expiry releases keepScreenOn and invokes onExpire; same-key sync keeps it off until re-armed.
+  scheduled[1].callback();
+  assert.equal(controller.isKeepScreenOn(), false);
+  assert.equal(expirations, 1);
+  assert.equal(controller.sync('oneMinute', true, () => { expirations++; }), false);
+
+  // Re-arming after expiry restores keepScreenOn; backgrounding cancels timer and releases lease.
+  assert.equal(controller.rearm('fiveMinutes', true, () => { expirations++; }), true);
+  assert.equal(scheduled.length, 3);
+  assert.equal(scheduled[2].delayMs, 300_000);
+  assert.equal(controller.sync('fiveMinutes', false, () => { expirations++; }), false);
+  assert.deepEqual(cancelled, [1, 3]);
+  assert.equal(controller.isKeepScreenOn(), false);
+  scheduled[2].callback();
+  assert.equal(expirations, 1);
+});
+
+test('MangaReadingSurface isolates adjacent chapter failures, owns window policy, and enforces MANGA-05 dock/sheet guards', () => {
+  const surface = readFileSync(
+    new URL('../../entry/src/main/ets/features/manga/ui/MangaReadingSurface.ets', import.meta.url),
+    'utf8',
+  );
+
+  // Adjacent chapter switch failure must not pollute whole-page this.error via this.fail().
+  const retireStart = surface.indexOf('private async retireAdjacent(');
+  const retireEnd = surface.indexOf('\n  private async exit(', retireStart);
+  assert.ok(retireStart > 0 && retireEnd > retireStart);
+  const retireBody = surface.slice(retireStart, retireEnd);
+  assert.equal(retireBody.includes('this.fail('), false);
+  assert.match(retireBody, /this\.notifyAdjacentSwitchFailure\(/);
+
+  const openAdjStart = surface.indexOf('private async openAdjacent(');
+  const openAdjEnd = surface.indexOf('\n  private async closeAdjacentCandidate(', openAdjStart);
+  assert.ok(openAdjStart > 0 && openAdjEnd > openAdjStart);
+  const openAdjBody = surface.slice(openAdjStart, openAdjEnd);
+  assert.match(openAdjBody, /catch\s*\(error\)\s*\{[\s\S]*this\.notifyAdjacentSwitchFailure\(/);
+
+  // Window policy ownership + foreground guard + timed screenAwake.
+  assert.match(surface, /new ReaderWindowPolicyOwner\(/);
+  assert.match(surface, /if\s*\(!this\.foreground\)\s*\{\s*this\.screenAwake\.release\(\);/);
+  assert.match(surface, /requestReaderWindowPolicy\([\s\S]*this\.windowPolicyOwner\s*,?\s*\)/);
+  assert.match(surface, /requestAppWindowPolicy\(this\.windowPolicyOwner\)/);
+
+  // MANGA-05 bottomDock explicit prev/next chapter controls, 0-page guard, download anchorOnly, scrollable sheets, canAct guards.
+  assert.match(surface, /id\('reader-manga-prev-chapter'\)/);
+  assert.match(surface, /id\('reader-manga-next-chapter'\)/);
+  assert.match(surface, /resolveMangaPageIndicator\(/);
+  assert.match(surface, /ReaderMangaDownloadPopup\(\{\s*visible:\s*this\.downloads,\s*anchorOnly:\s*true,/);
+  assert.doesNotMatch(surface, /nativeId:\s*'reader-manga-(?:mode|settings)-sheet'[\s\S]*?scrollable:\s*false/);
+  assert.match(surface, /resolveMangaRecoveryBannerTop\(/);
 });
