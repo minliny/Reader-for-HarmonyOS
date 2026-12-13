@@ -72,7 +72,7 @@ type RuntimeState = 'new' | 'starting' | 'ready' | 'closing' | 'closed';
 // narrower explicit limit.
 const LOG_DOMAIN = 0x5244;
 // BEGIN bundled-source-integrity (managed by tools/refresh-source-supply-manifest.mjs)
-const BUNDLED_RAW_FILE_SHA256 = '1de7565434d3cc55b3ef10c6bdf435f8a5893af1f3f7b0139af2d5f5c7c0be92';
+const BUNDLED_RAW_FILE_SHA256 = 'f8edb36cfa5572656c65007736b33a533f5f808bbaa5bf001a5aacea4b6299d6';
 // END bundled-source-integrity
 
 const READER_HOST_CAPABILITIES: string[] = [

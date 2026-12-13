@@ -17,7 +17,7 @@ export class MangaAdmissionGateway {
   }
 
   async admit(session: RemoteReadingSession, book: JsonObject, revision: number,
-    current: () => boolean): Promise<ReaderCoreResultEvent> {
+    current: () => boolean, onBeforeShelfAdd?: () => void): Promise<ReaderCoreResultEvent> {
     const prepared = await this.prepare(session, current, revision);
     const chapter = prepared.chapter;
     const image = prepared.image;
@@ -31,6 +31,7 @@ export class MangaAdmissionGateway {
         width: image.width, height: image.height };
       const params: JsonObject = { requireReadable: true, preparationRevision: revision, mangaFirstImage: receipt as unknown as JsonObject };
       for (const key of Object.keys(book)) if (!(key in params)) params[key] = book[key];
+      onBeforeShelfAdd?.();
       return await this.runtime.request('bookshelf.add', params, { shouldCancel: (): boolean => !current() });
     } finally { new MangaResourceGateway(this.runtime).release(image); }
   }

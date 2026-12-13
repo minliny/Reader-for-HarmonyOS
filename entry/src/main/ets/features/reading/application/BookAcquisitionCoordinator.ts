@@ -8,7 +8,7 @@ import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
 import { MangaAdmissionGateway } from '../../manga/application/MangaAdmissionGateway';
 import { acquisitionFailureCategoryConfirmed } from '../../../app/library/BookAcquisitionPresentation';
 import type { JsonObject, ReaderCoreResultEvent, RequestOptions } from '@reader/core-harmony';
-import { BookRequestNotDispatchedError } from '../../../common/BookRequestTypes';
+import { BookRequestNotDispatchedError, markPreDispatchReadableAddFailure } from '../../../common/BookRequestTypes';
 import { BookRequestScheduler, usesBackgroundSourceCheckLane, type BookRequestExecutor, type BookRequestPriority, type BookRequestOptions } from '../../../app/BookRequestScheduler';
 import { bookAdmissionNeedsBackgroundRefresh } from './BookAdmissionRefreshPolicy';
 import { errorMessageOf, isDomainResolutionFailure } from '../../../common/ErrorMessage';
@@ -477,19 +477,38 @@ export class BookAcquisitionCoordinator {
       generation === this.preparationGeneration && addition.active &&
       this.additionEpochs.get(key) === additionEpoch;
     const run = async (): Promise<ReaderCoreResultEvent> => {
-      await this.settleCancelledPreparations([{ kind: 'book', sourceId: seed.sourceId, bookId: seed.bookId }], true);
-      if (!current()) throw new RemoteReadingGatewayError('cancelled', '书籍准备已取消');
+      try {
+        await this.settleCancelledPreparations([{ kind: 'book', sourceId: seed.sourceId, bookId: seed.bookId }], true);
+        if (!current()) throw new RemoteReadingGatewayError('cancelled', '书籍准备已取消');
+      } catch (error) {
+        markPreDispatchReadableAddFailure(error);
+        throw error;
+      }
       // Publish the begin owner before dispatch, including reentrant adapters.
       // Cancel waits for this metadata request only, never for chapter HTTP.
+      let beginDispatched = false;
       addition.begin = Promise.resolve().then((): Promise<ReaderCoreResultEvent> => {
         if (!current()) throw new RemoteReadingGatewayError('cancelled', '书籍准备已取消');
+        beginDispatched = true;
         return this.request('reading.preparation', { action: 'begin', sourceId: seed.sourceId,
           bookId: seed.bookId, reason: 'add', pendingAdd: book });
       });
-      const result = await addition.begin;
+      let result: ReaderCoreResultEvent;
+      try {
+        result = await addition.begin;
+      } catch (error) {
+        if (!beginDispatched || error instanceof BookRequestNotDispatchedError) {
+          markPreDispatchReadableAddFailure(error);
+        }
+        throw error;
+      }
       const intent = decodeReadingPreparationIntents(result.data).find((row: ReadingPreparationIntent): boolean =>
         row.sourceId === seed.sourceId && row.bookId === seed.bookId && row.state === 'active');
-      if (intent === undefined) throw new Error('READING_PREPARATION_ADD_INTENT_MISSING');
+      if (intent === undefined) {
+        const missing = new Error('READING_PREPARATION_ADD_INTENT_MISSING');
+        markPreDispatchReadableAddFailure(missing);
+        throw missing;
+      }
       try { return await this.completeReadableAdd(intent, current, 'foreground'); }
       catch (error) { await this.readingPreparations.block(intent, error as Error, current); throw error; }
     };
@@ -563,28 +582,38 @@ export class BookAcquisitionCoordinator {
     const epoch = this.additionEpochs.get(key);
     const ownerCurrent = current;
     current = (): boolean => ownerCurrent() && this.additionEpochs.get(key) === epoch;
-    const book = intent.pendingAdd;
-    if (book === undefined) throw new Error('READING_PREPARATION_PENDING_ADD_MISSING');
-    const options: BookPreparationOpenOptions = { isCurrent: current, canDispatch: current,
-      preparationRevision: intent.revision };
-    const session = await this.acquireBook(this.preparationSeed(book), options, priority);
-    this.assertCandidateCurrent(options, Number.POSITIVE_INFINITY);
-    if (session.contentKind === 'manga') {
-      return this.mangaGateway(options, priority, current).admit(session, book, intent.revision, current);
+    let shelfAddDispatched = false;
+    try {
+      const book = intent.pendingAdd;
+      if (book === undefined) throw new Error('READING_PREPARATION_PENDING_ADD_MISSING');
+      const options: BookPreparationOpenOptions = { isCurrent: current, canDispatch: current,
+        preparationRevision: intent.revision };
+      const session = await this.acquireBook(this.preparationSeed(book), options, priority);
+      this.assertCandidateCurrent(options, Number.POSITIVE_INFINITY);
+      if (session.contentKind === 'manga') {
+        return await this.mangaGateway(options, priority, current).admit(session, book, intent.revision, current,
+          (): void => { shelfAddDispatched = true; });
+      }
+      if (session.contentKind === 'audio') throw new Error('UNSUPPORTED_CONTENT_KIND');
+      const readable = await this.verifyCandidateBody(session, options, priority);
+      this.assertCandidateCurrent(options, Number.POSITIVE_INFINITY);
+      const chapterIndex = readable.preparedChapter?.chapter.chapterIndex;
+      if (chapterIndex === undefined) throw new Error('READING_PREPARATION_READABLE_BODY_MISSING');
+      const prepared = await this.request('reading.entry.prepare', { sourceId: intent.sourceId, bookId: intent.bookId,
+        chapterIndex, neighborOffset: 0 }, { shouldCancel: (): boolean => !current(), canContinue: current, canDispatch: current }, priority);
+      this.assertCandidateCurrent(options, Number.POSITIVE_INFINITY);
+      if (prepared.data['sourceId'] !== intent.sourceId || prepared.data['bookId'] !== intent.bookId ||
+        prepared.data['chapterIndex'] !== chapterIndex || prepared.data['kind'] !== 'ready')
+        throw new Error(`READING_PREPARATION_ADD_NOT_READY:${prepared.data['reason'] ?? 'invalidResult'}`);
+      shelfAddDispatched = true;
+      return await this.request('bookshelf.add', { ...book, requireReadable: true, preparationRevision: intent.revision },
+        { shouldCancel: (): boolean => !current(), canContinue: current, canDispatch: current }, priority);
+    } catch (error) {
+      if (!shelfAddDispatched || error instanceof BookRequestNotDispatchedError) {
+        markPreDispatchReadableAddFailure(error);
+      }
+      throw error;
     }
-    if (session.contentKind === 'audio') throw new Error('UNSUPPORTED_CONTENT_KIND');
-    const readable = await this.verifyCandidateBody(session, options, priority);
-    this.assertCandidateCurrent(options, Number.POSITIVE_INFINITY);
-    const chapterIndex = readable.preparedChapter?.chapter.chapterIndex;
-    if (chapterIndex === undefined) throw new Error('READING_PREPARATION_READABLE_BODY_MISSING');
-    const prepared = await this.request('reading.entry.prepare', { sourceId: intent.sourceId, bookId: intent.bookId,
-      chapterIndex, neighborOffset: 0 }, { shouldCancel: (): boolean => !current(), canContinue: current, canDispatch: current }, priority);
-    this.assertCandidateCurrent(options, Number.POSITIVE_INFINITY);
-    if (prepared.data['sourceId'] !== intent.sourceId || prepared.data['bookId'] !== intent.bookId ||
-      prepared.data['chapterIndex'] !== chapterIndex || prepared.data['kind'] !== 'ready')
-      throw new Error(`READING_PREPARATION_ADD_NOT_READY:${prepared.data['reason'] ?? 'invalidResult'}`);
-    return this.request('bookshelf.add', { ...book, requireReadable: true, preparationRevision: intent.revision },
-      { shouldCancel: (): boolean => !current(), canContinue: current, canDispatch: current }, priority);
   }
 
   prepare(seeds: RemoteReadingBookSeed[], forceRefresh: boolean = false): void {
@@ -796,7 +825,9 @@ export class BookAcquisitionCoordinator {
         this.request(method, this.withPreparationRevision(method, params, options.preparationRevision), { ...requestOptions, canContinue: isCurrent,
           canDispatch: options.canDispatch }, priority),
     };
-    const entries = session.entries.filter((entry): boolean => entry.url.trim().length > 0).slice(0, 3);
+    const entries = session.entries
+      .filter((entry): boolean => entry.navigable !== false && entry.url.trim().length > 0)
+      .slice(0, 3);
     for (let index = 0; index < entries.length; index += 1) {
       try {
         const chapter = await ReadingSessionGateway.loadRemoteChapter(gatewayRuntime, session, entries[index].index, isCurrent);

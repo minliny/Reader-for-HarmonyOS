@@ -99,7 +99,7 @@ test('all 5 wtzw built-in sources self-heal missing headers and bid without thro
   for (const id of wtzwIds) {
     const source = sources.find((entry) => entry['bookSourceUrl'] === id)!;
     assert.ok(source, `Missing wtzw source ${id}`);
-    assert.ok((source['builtinVersion'] as number) >= 7);
+    assert.ok((source['builtinVersion'] as number) >= 8);
 
     // 1. ruleBookInfo.tocUrl with cold empty java.get("headers")
     const tocRule = ((source['ruleBookInfo'] as Record<string, string>)['tocUrl'])
@@ -110,7 +110,9 @@ test('all 5 wtzw built-in sources self-heal missing headers and bid without thro
     assert.match(tocResult, /^https:\/\/api-ks\.wtzw\.com\/api\/v1\/chapter\/chapter-list\?.*app-version/);
     const parsedHeaders = JSON.parse(tocCtx.vars['headers']);
     assert.equal(parsedHeaders['headers']['app-version'], '51110');
-    assert.ok(parsedHeaders['headers']['sign'].length > 0);
+    assert.equal(parsedHeaders['headers']['AUTHORIZATION'], undefined);
+    assert.equal(parsedHeaders['headers']['qm-params'], undefined);
+    assert.equal(parsedHeaders['headers']['sign'], '9a6db5ba38d52d8015020e9e5c3fac31');
 
     // 2. ruleContent.content with cold empty java.get("headers") and empty java.get("bid") (recovered from book.bookUrl)
     const contentRule = ((source['ruleContent'] as Record<string, string>)['content']).replace(/^@js:/, '');

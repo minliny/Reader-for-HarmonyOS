@@ -108,6 +108,7 @@ export class SearchHost {
   private readonly metadataTokens: Map<string, number> = new Map();
   private sleepers: (() => void)[] = [];
   private readonly cooldown: Map<string, number> = new Map();
+  private readonly transportCooldowns: Set<string> = new Set();
 
   private readonly core: () => SearchCore;
   private readonly isVisible: () => boolean;
@@ -259,7 +260,13 @@ export class SearchHost {
     run.pending = 0;
     run.stopped = false;
     run.transportFailures.clear();
+    this.clearTransportCooldowns();
     this.begin(run, 'retry');
+  }
+
+  clearTransportCooldowns(): void {
+    for (const key of this.transportCooldowns) this.cooldown.delete(key);
+    this.transportCooldowns.clear();
   }
 
   needMoreResults(): void {
@@ -338,7 +345,7 @@ export class SearchHost {
     const skippedSourceCount = cursors.filter((cursor: SourceCursor): boolean => cursor.skipped).length;
     const kind: SearchSnapshot['kind'] = run === undefined ? (this.sourceState === 'failed' ? 'sourceLoadError' : 'idle') :
       results.length > 0 ? 'results' : running ? 'loading' :
-      (run.localFailed || run.sourcesFailed || failedSourceCount > 0 || (skippedSourceCount > 0 && scanned === 0)) ? 'error' : 'empty';
+      (run.localFailed || run.sourcesFailed || failedSourceCount > 0 || skippedSourceCount > 0) ? 'error' : 'empty';
     return { kind, keyword: run?.keyword ?? '', results, running, retrying: run?.retrying ?? false, stopped: run?.stopped ?? false,
       scanned, total: cursors.length, failedSourceCount, skippedSourceCount,
       hasMore: cursors.some((cursor: SourceCursor): boolean => ready(cursor) && !cursor.failed && !cursor.skipped),
@@ -571,9 +578,14 @@ export class SearchHost {
     if (!outcome.ok) {
       cursor.failed = true;
       this.cooldown.set(key, Date.now() + 30_000);
+      if (outcome.transportFailure === true) this.transportCooldowns.add(key);
+      else this.transportCooldowns.delete(key);
       if (this.cooldown.size > 512) {
         const first = this.cooldown.keys().next().value;
-        if (first !== undefined) this.cooldown.delete(first);
+        if (first !== undefined) {
+          this.cooldown.delete(first);
+          this.transportCooldowns.delete(first);
+        }
       }
       if (outcome.transportFailure === true && host.length > 0) {
         run.transportFailures.set(host, (run.transportFailures.get(host) ?? 0) + 1);
@@ -582,6 +594,7 @@ export class SearchHost {
     }
     cursor.progress.accept(outcome.pageReceipt, outcome.results.map((book: SearchBook): string => book.bookId));
     this.cooldown.delete(key);
+    this.transportCooldowns.delete(key);
     return this.admit(run, outcome.results);
   }
 

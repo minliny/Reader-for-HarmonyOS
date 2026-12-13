@@ -702,8 +702,8 @@ export struct ReadingExperience {
     publishFailure: (code: string, hint: (admittedCode: string) => string): void =>
       this.chapterSession.publishDirectoryFailure(code, hint(code)),
     retireFailedTurn: (): void => this.pageTurn.invalidate(false),
-    showRecovery: (message: string, _label: string, _retry: () => void): void =>
-      this.chapterSession.showDirectoryRecovery(message),
+    showRecovery: (message: string, label: string, retry: () => void): void =>
+      this.chapterSession.showDirectoryRecovery(message, label, retry),
     restoreVerified: (display: ReaderControlSelectionDisplay, _stored: ReaderControlSelectionStoredProgress): void =>
       this.pagination.restoreMaterializedChapterContext(display.context, display.page, this.chapterSelectionToken),
     releaseImages: (): void => this.pagination.releaseUnretainedReadingImages(),

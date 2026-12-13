@@ -65,6 +65,7 @@ import { ReadingSessionGateway, type ReadingSessionSource } from '../application
 import { readingChapterLayoutMap, type ReadingSurfaceLayoutMap } from '../application/ReadingSurfaceLayoutMap';
 import type { ReadingGatewayRuntime } from '../application/ReadingGatewayRuntime';
 import { remoteReadingFailureKindOf } from '../../../common/reading/RemoteContentAdmission';
+import { readingFailureHint } from '../presentation/ReadingFailurePresentation';
 import type { ReaderChapterLoadSource } from '../presentation/ReaderChapterPresentationGate';
 import { ReaderUIFrameCallback } from './ReaderUIFrameCallback';
 import { readerRenderStageKind } from './ReaderPageGestureState';
@@ -348,9 +349,12 @@ export class ReaderChapterSessionController {
   }
 
   publishDirectoryFailure(code: string, message: string): void {
+    this.retryCachedChapter = undefined;
     this.ctx.renderState.session.loadingChapterIndex = undefined;
     this.ctx.renderState.session.phase = 'failed';
     this.ctx.renderState.overlay.failureCode = code;
+    this.ctx.renderState.overlay.failureHint = message;
+    this.ctx.renderState.overlay.readerRecoveryActionLabel = '重试';
     this.ctx.renderState.overlay.readerRecoveryView = {
       message,
       visible: true,
@@ -394,11 +398,17 @@ export class ReaderChapterSessionController {
     );
   }
 
-  showDirectoryRecovery(message: string): void {
+  showDirectoryRecovery(message: string, label?: string, retry?: () => void): void {
+    const expectedLifecycle = this.lifecycleToken;
+    this.retryCachedChapter = retry === undefined ? undefined : (): void => {
+      if (!this.mountedState || this.exitingState || this.lifecycleToken !== expectedLifecycle) return;
+      retry();
+    };
+    this.ctx.renderState.overlay.readerRecoveryActionLabel = label !== undefined && label.trim().length > 0 ? label : '重试';
     this.ctx.renderState.overlay.readerRecoveryView = {
       message,
       visible: true,
-      canRetry: true,
+      canRetry: retry !== undefined,
       generation: this.ctx.renderState.overlay.readerRecoveryView.generation + 1,
     };
   }
@@ -432,6 +442,7 @@ export class ReaderChapterSessionController {
     this.syncPublishedLifecycle();
     this.ctx.renderState.overlay.readerRecoveryRequested = false;
     this.ctx.renderState.overlay.failureCode = '';
+    this.ctx.renderState.overlay.readerRecoveryActionLabel = '重试';
     this.ctx.renderState.overlay.readerRecoveryView = { message: '', visible: false, canRetry: false, generation: 0 };
 
     this.exitRegistrationCleanup = this.ctx.route.registerExit();
@@ -476,6 +487,7 @@ export class ReaderChapterSessionController {
     this.ctx.renderState.session.loadingChapterIndex = undefined;
     this.ctx.renderState.overlay.readerRecoveryRequested = false;
     this.ctx.renderState.overlay.failureCode = '';
+    this.ctx.renderState.overlay.readerRecoveryActionLabel = '重试';
     this.ctx.renderState.overlay.readerRecoveryView = { message: '', visible: false, canRetry: false, generation: 0 };
     this.mountedState = false;
     this.readyState = false;
@@ -899,6 +911,7 @@ export class ReaderChapterSessionController {
   openChapterByIndex(chapterIndex: number, offset: number = 0, source: string = 'navigation',
     automaticGeneration?: number): void {
     if (!this.mountedState || this.exitingState) return;
+    this.retryCachedChapter = undefined;
     const request = this.playbackChapterRequest(source, automaticGeneration);
     if (request?.current() === false) return;
     if (source !== 'tts') this.ctx.renderState.published.suppressInitialUnverifiedPersist = false;
@@ -1430,13 +1443,17 @@ export class ReaderChapterSessionController {
     if (!this.mountedState || lifecycle !== this.lifecycleToken) return;
     this.retryCachedChapter = undefined;
     this.ctx.shared.autoPage.stop('lifecycle');
-    const message = errorMessageOf(error);
-    hilog.warn(0x5244, 'Reader', 'Reading startup failure trace=%{public}d message=%{private}s', this.startupTraceId, message);
+    const rawMessage = errorMessageOf(error);
+    const kind = remoteReadingFailureKindOf(error);
+    const hint = readingFailureHint(rawMessage, kind);
+    hilog.warn(0x5244, 'Reader', 'Reading startup failure trace=%{public}d message=%{private}s', this.startupTraceId, rawMessage);
     this.ctx.renderState.session.loadingChapterIndex = undefined;
     this.ctx.renderState.session.phase = 'failed';
-    this.ctx.renderState.overlay.failureCode = message;
+    this.ctx.renderState.overlay.failureCode = rawMessage;
+    this.ctx.renderState.overlay.failureHint = hint;
+    this.ctx.renderState.overlay.readerRecoveryActionLabel = '重试';
     this.ctx.renderState.overlay.readerRecoveryView = {
-      message,
+      message: hint,
       visible: true,
       canRetry,
       generation: this.ctx.renderState.overlay.readerRecoveryView.generation + 1,
@@ -1444,8 +1461,8 @@ export class ReaderChapterSessionController {
     this.ctx.route.onReadingFailure(
       this.ctx.route.sourceId(),
       this.ctx.route.bookId(),
-      message,
-      remoteReadingFailureKindOf(error),
+      rawMessage,
+      kind,
     );
   }
 

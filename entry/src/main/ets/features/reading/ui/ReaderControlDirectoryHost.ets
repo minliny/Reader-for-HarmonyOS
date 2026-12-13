@@ -65,9 +65,6 @@ export struct ReaderControlDirectoryHost {
     this.frameSync;
     const next = this.owner?.currentPanelFrame();
     if (next !== undefined && next !== this.panelFrame) this.panelFrame = next;
-    if (this.owner !== undefined && this.controlSession !== this.owner.read()) {
-      this.onNativeControlSessionChanged();
-    }
   }
 
   aboutToAppear(): void {

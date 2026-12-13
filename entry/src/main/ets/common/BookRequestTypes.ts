@@ -2,6 +2,16 @@ import type { JsonObject, ReaderCoreResultEvent, RequestOptions } from '@reader/
 
 export class BookRequestNotDispatchedError extends Error {}
 
+const preDispatchReadableAddErrors = new WeakSet<object>();
+
+export function markPreDispatchReadableAddFailure(error: unknown): void {
+  if (error !== null && typeof error === 'object') preDispatchReadableAddErrors.add(error);
+}
+
+export function isPreDispatchReadableAddFailure(error: unknown): boolean {
+  return error !== null && typeof error === 'object' && preDispatchReadableAddErrors.has(error);
+}
+
 export type BookRequestPriority = 'foreground' | 'search' | 'background';
 export type BookRequestExecutor = (
   method: string,

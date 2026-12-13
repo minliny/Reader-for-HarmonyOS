@@ -107,13 +107,20 @@ export class ReaderRuntimeDownloadsBridge {
     if (chapterIndex !== undefined && (!Number.isSafeInteger(chapterIndex) || chapterIndex < 0)) {
       throw new Error('DOWNLOAD_READING_PROTECTION_INVALID');
     }
+    const normalizedSource = sourceId === undefined ? undefined : sourceId.trim();
+    const normalizedBook = bookId === undefined ? undefined : bookId.trim();
+    if ((sourceId !== undefined && normalizedSource === '') ||
+      (bookId !== undefined && normalizedBook === '')) {
+      throw new Error('DOWNLOAD_READING_PROTECTION_INVALID');
+    }
     const previous = this.downloadReadingProtection;
-    if (previous?.sourceId === sourceId && previous?.bookId === bookId && previous?.chapterIndex === chapterIndex) {
+    if (previous?.sourceId === normalizedSource && previous?.bookId === normalizedBook &&
+      previous?.chapterIndex === chapterIndex) {
       return;
     }
-    this.downloadReadingProtection = sourceId === undefined || bookId === undefined
+    this.downloadReadingProtection = normalizedSource === undefined || normalizedBook === undefined
       ? undefined
-      : { sourceId, bookId, chapterIndex };
+      : { sourceId: normalizedSource, bookId: normalizedBook, chapterIndex };
     this.downloadProtectionRevision += 1;
   }
 

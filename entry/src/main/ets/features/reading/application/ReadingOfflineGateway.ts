@@ -124,6 +124,7 @@ export class ReadingOfflineGateway {
 
   private readonly clearIntents?: CacheClearOperationIntentStore;
   private readonly downloadOwned: boolean;
+  private readonly backgroundWindowMode: boolean;
   private readonly downloadRequest?: ReadingGatewayRuntime['request'];
 
   constructor(runtime: ReadingGatewayRuntime, clearIntents?: CacheClearOperationIntentStore, downloadOwned: boolean = false,
@@ -133,6 +134,7 @@ export class ReadingOfflineGateway {
     this.images = readingImageResourcesOf(runtime);
     this.preparations = readingEntryPreparationsOf(runtime);
     this.downloadOwned = downloadOwned;
+    this.backgroundWindowMode = background;
     const coordinator = background ? runtime.bookAcquisitions?.() : undefined;
     // Route only Core requests into the scheduler lane. Exact image resources
     // and their native lifetime still belong to the real runtime.
@@ -508,11 +510,21 @@ export class ReadingOfflineGateway {
     const current = gateway.contentGuard(session, isCurrent);
     this.assertRange(session, startInclusive, endExclusive);
     const proofs = new Map<string, OfflineChapterProof>();
+    let availability: TextPrefetchAvailability | undefined;
+    if (session.contentKind !== 'manga') {
+      availability = await gateway.loadTextPrefetchAvailability(session, current);
+      this.assertCurrent(current);
+    }
     let materialized = session;
     let start = startInclusive;
     for (let index = start; index <= endExclusive; index += 1) {
-      if (index !== endExclusive && !needsChapterPayConfirmation(session.contentKind ?? 'text', session.entries[index])) continue;
-      if (start < index) materialized = await gateway.materializeRange(materialized, start, index, current, proofs, undefined, undefined, canDispatch);
+      const skip = index < endExclusive &&
+        (needsChapterPayConfirmation(session.contentKind ?? 'text', session.entries[index]) ||
+          availability?.cached.has(index) === true || availability?.reserved.has(index) === true);
+      if (!skip && index < endExclusive) continue;
+      if (start < index) {
+        materialized = await gateway.materializeRange(materialized, start, index, current, proofs, undefined, undefined, canDispatch);
+      }
       start = index + 1;
     }
     const window = { ...materialized, entries: materialized.entries.slice(startInclusive, endExclusive) };
@@ -996,7 +1008,7 @@ export class ReadingOfflineGateway {
     if (session.entries.slice(start, end).some(entry => needsChapterPayConfirmation(session.contentKind ?? 'text', entry)))
       throw new Error('请先在阅读器确认购买该章节');
     return { sourceId: session.identity.sourceId, bookId: session.identity.bookId,
-      chapterRange: [start, end], priority: 0, requestedAt: Date.now() };
+      chapterRange: [start, end], priority: this.backgroundWindowMode ? -1 : 0, requestedAt: Date.now() };
   }
 
   private requireObject(value: unknown, context: string): JsonObject {

@@ -858,7 +858,7 @@ export class HttpExecuteHost {
                 stopOnLimit(`http.execute: response exceeds ${maxResponseBytes} byte limit`);
                 return byteLength;
               }
-              receivedChunks.push(incomingData);
+              receivedChunks.push(incomingData.slice(0));
               receivedBytes += byteLength;
               return byteLength;
             },

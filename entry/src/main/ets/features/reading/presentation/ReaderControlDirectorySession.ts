@@ -12,6 +12,7 @@ import {
   readerControlHostClosing,
   readerControlHostPage,
   readerControlHostVisible,
+  readerControlSessionStateEquals,
   type ReaderControlPage,
   type ReaderControlSessionState,
 } from './ReaderControlState';
@@ -160,12 +161,12 @@ export class ReaderControlDirectorySession<Frame = object, Resources = object> {
   }
 
   request(session: ReaderControlSessionState): void {
-    if (!this.hasAdmitted || this.session !== session) this.admit(session);
+    if (!this.hasAdmitted || !readerControlSessionStateEquals(this.session, session)) this.admit(session);
     if (this.nativeWrite !== undefined) this.nativeWrite(session);
   }
 
   admit(session: ReaderControlSessionState): void {
-    if ((this.hasAdmitted && this.session === session) || this.admitting) return;
+    if ((this.hasAdmitted && readerControlSessionStateEquals(this.session, session)) || this.admitting) return;
     this.admitting = true;
     try {
       this.hasAdmitted = true;
