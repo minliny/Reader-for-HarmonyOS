@@ -1,5 +1,8 @@
+import type common from '@ohos.app.ability.common';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { AsyncSerialLane } from '../../../common/AsyncSerialLane';
+import { readerHostPreferencesName } from '../../../common/diagnostics/ReaderPublicFixtureScope';
+import { registerRuntimeCloseReset } from '../../../common/ReaderLibraryActivationRegistry';
 import { openReaderHostPreferences, type ReaderHostPreferencesStore } from '../../../app/ReaderHostPreferences';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderThemeHost } from '../../../app/ReaderThemeHost';
@@ -38,6 +41,7 @@ export interface ReaderSettingsWriteFacts {
 class ReaderSettingsGatewayState {
   readonly writeLane: AsyncSerialLane = new AsyncSerialLane();
   readonly startupLoads = new WeakMap<ReaderRuntimeOwner, Promise<ReaderSettingsSnapshot>>();
+  owner: ReaderRuntimeOwner | undefined = undefined;
   accepted: ReaderSettingsSnapshot | undefined = undefined;
   saved: ReaderSettingsSnapshot | undefined = undefined;
   acceptedRevision: number = 0;
@@ -46,25 +50,66 @@ class ReaderSettingsGatewayState {
 
 export class ReaderSettingsGateway {
   private readonly runtimeOwner: ReaderRuntimeOwner;
+  private readonly state: ReaderSettingsGatewayState;
   private store: ReaderHostPreferencesStore | undefined = undefined;
-  private static readonly state: ReaderSettingsGatewayState = new ReaderSettingsGatewayState();
+  private static readonly sharedStates: Map<string, ReaderSettingsGatewayState> = new Map();
+  private static readonly registeredOwners: WeakSet<object> = new WeakSet();
+
+  private static stateKey(context: common.UIAbilityContext | undefined): string {
+    const filesDir = context?.filesDir ?? '';
+    return `${filesDir}\u0000${readerHostPreferencesName(filesDir, READER_SETTINGS_PREFERENCES_NAME)}`;
+  }
+
+  private static stateForContext(context: common.UIAbilityContext | undefined): ReaderSettingsGatewayState {
+    const key = ReaderSettingsGateway.stateKey(context);
+    let existing = ReaderSettingsGateway.sharedStates.get(key);
+    if (existing === undefined) {
+      existing = new ReaderSettingsGatewayState();
+      ReaderSettingsGateway.sharedStates.set(key, existing);
+    }
+    return existing;
+  }
+
+  static clearForContext(context: common.UIAbilityContext | undefined, owner?: ReaderRuntimeOwner): void {
+    if (context === undefined) return;
+    const key = ReaderSettingsGateway.stateKey(context);
+    const state = ReaderSettingsGateway.sharedStates.get(key);
+    if (state === undefined) return;
+    if (owner !== undefined) state.startupLoads.delete(owner);
+    if (owner !== undefined && state.owner !== undefined && state.owner !== owner) return;
+    state.owner = undefined;
+    state.accepted = undefined;
+    state.saved = undefined;
+    state.acceptedRevision = 0;
+    state.savedRevision = 0;
+    ReaderSettingsGateway.sharedStates.delete(key);
+  }
 
   constructor(runtimeOwner: ReaderRuntimeOwner = ReaderRuntimeOwner.current()) {
     this.runtimeOwner = runtimeOwner;
+    const context = runtimeOwner.getUIAbilityContext();
+    this.state = ReaderSettingsGateway.stateForContext(context);
+    this.state.owner = runtimeOwner;
+    if (!ReaderSettingsGateway.registeredOwners.has(runtimeOwner)) {
+      ReaderSettingsGateway.registeredOwners.add(runtimeOwner);
+      registerRuntimeCloseReset(runtimeOwner, (): void => {
+        ReaderSettingsGateway.clearForContext(runtimeOwner.getUIAbilityContext(), runtimeOwner);
+      });
+    }
   }
 
   /** Last admitted application snapshot, available before the reader's first build. */
   current(): ReaderSettingsSnapshot | undefined {
-    const snapshot = ReaderSettingsGateway.state.accepted;
+    const snapshot = this.state.accepted;
     return snapshot === undefined ? undefined : copyReaderSettingsSnapshot(snapshot);
   }
 
   writeFacts(): ReaderSettingsWriteFacts {
-    return { acceptedRevision: ReaderSettingsGateway.state.acceptedRevision,
-      savedRevision: ReaderSettingsGateway.state.savedRevision,
-      pendingReconciliation: ReaderSettingsGateway.state.acceptedRevision !== ReaderSettingsGateway.state.savedRevision,
-      accepted: this.current(), saved: ReaderSettingsGateway.state.saved === undefined ? undefined :
-        copyReaderSettingsSnapshot(ReaderSettingsGateway.state.saved) };
+    return { acceptedRevision: this.state.acceptedRevision,
+      savedRevision: this.state.savedRevision,
+      pendingReconciliation: this.state.acceptedRevision !== this.state.savedRevision,
+      accepted: this.current(), saved: this.state.saved === undefined ? undefined :
+        copyReaderSettingsSnapshot(this.state.saved) };
   }
 
   async load(): Promise<ReaderSettingsSnapshot> {
@@ -75,7 +120,7 @@ export class ReaderSettingsGateway {
   /** Startup has already completed configuration recovery. Re-entering its
    * user-change barrier here would recursively wait on the same recovery. */
   loadAfterConfigurationRecovery(isCurrentOwner: () => boolean): Promise<ReaderSettingsSnapshot> {
-    const state = ReaderSettingsGateway.state;
+    const state = this.state;
     const existing = state.startupLoads.get(this.runtimeOwner);
     if (existing !== undefined) return existing;
     const load = this.loadAdmittedSnapshot(isCurrentOwner);
@@ -88,7 +133,7 @@ export class ReaderSettingsGateway {
 
   async waitForMangaSettings(current: () => boolean): Promise<boolean> {
     if (!this.admitted(current)) return false;
-    const state = ReaderSettingsGateway.state;
+    const state = this.state;
     try {
       await (state.startupLoads.get(this.runtimeOwner) ?? this.load());
     } catch (error) {
@@ -165,21 +210,21 @@ export class ReaderSettingsGateway {
   async retryAccepted(isAdmitted?: () => boolean): Promise<ReaderSettingsSnapshot> {
     const snapshot = this.current();
     if (snapshot === undefined) return this.load();
-    const revision = ReaderSettingsGateway.state.acceptedRevision;
-    return this.update(snapshot, false, (): boolean => revision === ReaderSettingsGateway.state.acceptedRevision && isAdmitted?.() !== false);
+    const revision = this.state.acceptedRevision;
+    return this.update(snapshot, false, (): boolean => revision === this.state.acceptedRevision && isAdmitted?.() !== false);
   }
 
   /** Initial migration and writes reuse the same file-local lane. Retirement
    * rejects first dispatch, while an actual put retains the lane through flush. */
   private withSettingsAccess<T>(operation: () => Promise<T>): Promise<T> {
-    return ReaderSettingsGateway.state.writeLane.enqueue(operation);
+    return this.state.writeLane.enqueue(operation);
   }
 
   private async readSnapshot(store: ReaderHostPreferencesStore, isCurrentOwner: () => boolean): Promise<ReaderSettingsSnapshot> {
     const fallback = createDefaultReaderSettingsSnapshot();
     const raw = (await store.get(READER_SETTINGS_SNAPSHOT_KEY, '')) as string;
     this.assertAdmitted(isCurrentOwner);
-    if (raw.length === 0) { ReaderSettingsGateway.state.accepted = fallback; return copyReaderSettingsSnapshot(fallback); }
+    if (raw.length === 0) { this.state.accepted = fallback; return copyReaderSettingsSnapshot(fallback); }
     let decoded: ReaderSettingsSnapshot | ReaderSettingsSnapshotV4 | ReaderSettingsSnapshotV3 | ReaderSettingsSnapshotV2 | ReaderSettingsSnapshotV1;
     try {
       decoded = JSON.parse(raw) as
@@ -187,11 +232,11 @@ export class ReaderSettingsGateway {
     } catch (error) {
       hilog.warn(0x5244, 'Reader', 'Corrupt reader settings JSON; resetting to defaults: %{private}s',
         error instanceof Error ? error.message : String(error));
-      ReaderSettingsGateway.state.accepted = fallback; return copyReaderSettingsSnapshot(fallback);
+      this.state.accepted = fallback; return copyReaderSettingsSnapshot(fallback);
     }
     const normalized = normalizeReaderSettingsSnapshot(decoded);
     this.assertAdmitted(isCurrentOwner);
-    ReaderSettingsGateway.state.accepted = copyReaderSettingsSnapshot(normalized);
+    this.state.accepted = copyReaderSettingsSnapshot(normalized);
     if (decoded !== null && decoded.version !== 5) {
       try { await this.writeSnapshot(store, normalized); }
       catch (error) {
@@ -203,14 +248,14 @@ export class ReaderSettingsGateway {
   }
 
   private async writeSnapshot(store: ReaderHostPreferencesStore, snapshot: ReaderSettingsSnapshot): Promise<ReaderSettingsSnapshot> {
-    if (ReaderSettingsGateway.state.acceptedRevision >= Number.MAX_SAFE_INTEGER)
+    if (this.state.acceptedRevision >= Number.MAX_SAFE_INTEGER)
       throw new Error('READER_SETTINGS_REVISION_EXHAUSTED');
-    const revision = ++ReaderSettingsGateway.state.acceptedRevision;
-    ReaderSettingsGateway.state.accepted = copyReaderSettingsSnapshot(snapshot);
+    const revision = ++this.state.acceptedRevision;
+    this.state.accepted = copyReaderSettingsSnapshot(snapshot);
     await store.put(READER_SETTINGS_SNAPSHOT_KEY, JSON.stringify(snapshot));
     await store.flush();
-    ReaderSettingsGateway.state.saved = copyReaderSettingsSnapshot(snapshot);
-    ReaderSettingsGateway.state.savedRevision = revision;
+    this.state.saved = copyReaderSettingsSnapshot(snapshot);
+    this.state.savedRevision = revision;
     return copyReaderSettingsSnapshot(snapshot);
   }
 

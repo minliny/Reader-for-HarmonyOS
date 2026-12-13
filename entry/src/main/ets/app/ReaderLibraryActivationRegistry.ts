@@ -3,4 +3,6 @@ export {
   registerLibraryActivationCacheReset,
   clearLibraryActivationCacheResets,
   flushRegisteredLibraryCaches,
+  registerRuntimeCloseReset,
+  flushRuntimeCloseResets,
 } from '../common/ReaderLibraryActivationRegistry';

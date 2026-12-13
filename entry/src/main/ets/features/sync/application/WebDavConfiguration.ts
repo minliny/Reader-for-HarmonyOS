@@ -121,6 +121,15 @@ export class WebDavConfiguration {
     this.contextGeneration += 1;
     this.context = context;
     this.localPreferences = undefined;
+    this.localPreferencesNeedsReload = false;
+  }
+
+  detachContext(context: common.UIAbilityContext): void {
+    if (this.context !== context) return;
+    this.contextGeneration += 1;
+    this.context = undefined;
+    this.localPreferences = undefined;
+    this.localPreferencesNeedsReload = false;
   }
 
   async load(): Promise<StoredWebDavConfig | null> {

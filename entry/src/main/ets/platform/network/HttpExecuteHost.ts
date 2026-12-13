@@ -101,6 +101,7 @@ export class HttpExecuteHost {
   static readonly instance: HttpExecuteHost = new HttpExecuteHost();
   private readonly activeByRequestId = new HttpActiveRequests<DeadlineState>();
   private readonly sourceDiagnosticsByRequestId = new Map<number, SourceHttpDiagnosticRecord[]>();
+  private runtimeEpoch: number = 0;
 
   async execute(params: JsonObject, requestId?: number, isCancelled?: () => boolean,
     sourceCheck: boolean = false): Promise<JsonObject> {
@@ -227,6 +228,7 @@ export class HttpExecuteHost {
     // recorder metadata keep their original transport budget.
     const diagnostic = parseSourceDiagnostic(params['diagnostic']);
     const diagnosticStartedAt = Date.now();
+    const requestEpoch = this.runtimeEpoch;
     const requestedTimeout = params['timeoutMs'];
     if (requestedTimeout !== undefined && (typeof requestedTimeout !== 'number' ||
       !Number.isSafeInteger(requestedTimeout) || requestedTimeout <= 0)) {
@@ -284,13 +286,15 @@ export class HttpExecuteHost {
         ),
         deadline.expired,
       ]);
-      this.recordSourceDiagnostic(
-        diagnostic,
-        parsedMethod.wireMethod,
-        requestUrl,
-        diagnosticStartedAt,
-        response,
-      );
+      if (requestEpoch === this.runtimeEpoch) {
+        this.recordSourceDiagnostic(
+          diagnostic,
+          parsedMethod.wireMethod,
+          requestUrl,
+          diagnosticStartedAt,
+          response,
+        );
+      }
       return response;
     } catch (error) {
       if (error instanceof SourceHttpTransportError && !deadline.cancelled) {
@@ -307,14 +311,16 @@ export class HttpExecuteHost {
           'http.execute failure requestId=%{public}d stage=request.dispatch code=%{public}s elapsedMs=%{public}d transient=%{public}s',
           safeRequestId, typeof code === 'number' ? `${code}` : 'none', elapsedMs, `${error.retryable}`);
       }
-      this.recordSourceDiagnostic(
-        diagnostic,
-        parsedMethod.wireMethod,
-        requestUrl,
-        diagnosticStartedAt,
-        undefined,
-        errorMessageOf(error),
-      );
+      if (requestEpoch === this.runtimeEpoch) {
+        this.recordSourceDiagnostic(
+          diagnostic,
+          parsedMethod.wireMethod,
+          requestUrl,
+          diagnosticStartedAt,
+          undefined,
+          errorMessageOf(error),
+        );
+      }
       throw error;
     } finally {
       if (cancellationPoll !== undefined) {
@@ -328,6 +334,15 @@ export class HttpExecuteHost {
   cancel(requestId: number): void {
     this.activeByRequestId.forEach(requestId, (state: DeadlineState): void => {
       this.cancelDeadline(state, 'http.execute: cancelled by Core request');
+    });
+  }
+
+  /** Clear per-runtime diagnostics and cancel any remaining in-flight requests on runtime close. */
+  clearRuntimeState(): void {
+    this.runtimeEpoch += 1;
+    this.sourceDiagnosticsByRequestId.clear();
+    this.activeByRequestId.drainAll((state: DeadlineState): void => {
+      this.cancelDeadline(state, 'http.execute: runtime closed');
     });
   }
 

@@ -20,6 +20,16 @@ export class HttpActiveRequests<T> {
   forEach(id: number, visit: (operation: T) => void): void {
     this.byId.get(id)?.forEach(visit);
   }
+
+  drainAll(visit: (operation: T) => void): void {
+    const groups = Array.from(this.byId.values());
+    this.byId.clear();
+    for (const operations of groups) {
+      for (const operation of operations) {
+        visit(operation);
+      }
+    }
+  }
 }
 
 export interface HttpDnsLookupCoordinatorOptions {

@@ -660,38 +660,48 @@ export interface MangaTile extends MangaTileRequest { image?: ReadingGatewayImag
 export interface MangaVisiblePage { ordinal: number; pageId: string; status: 'pending' | 'ready' | 'failed'; error?: string; }
 export interface MangaPageGeometry { width: number; height: number; tileHeight: number; }
 interface MangaKeptTile { owner: MangaRetainedTileCache; key: string; tile: MangaTile; bytes: number; }
+interface MangaRetainedScope { tiles: Set<MangaKeptTile>; limit: number; }
 
 /** Reusable inactive tiles share memory pressure. The controller owns the live viewport. */
 export class MangaRetainedTileCache {
-  private static readonly scopes = new WeakMap<object, Set<MangaKeptTile>>();
-  private readonly retained: Set<MangaKeptTile>;
-  private static readonly limits: number[] = [1];
+  private static readonly scopes = new WeakMap<object, MangaRetainedScope>();
+  private readonly scopeState: MangaRetainedScope;
+  private get retained(): Set<MangaKeptTile> { return this.scopeState.tiles; }
   private readonly release: (tile: MangaTile) => void;
   constructor(release: (tile: MangaTile) => void, scope?: object) {
     this.release = release;
-    this.retained = (scope !== undefined ? MangaRetainedTileCache.scopes.get(scope) : undefined) ?? new Set<MangaKeptTile>();
-    if (scope !== undefined) MangaRetainedTileCache.scopes.set(scope, this.retained);
+    const existing = scope !== undefined ? MangaRetainedTileCache.scopes.get(scope) : undefined;
+    this.scopeState = existing ?? { tiles: new Set<MangaKeptTile>(), limit: 1 };
+    if (scope !== undefined && existing === undefined) MangaRetainedTileCache.scopes.set(scope, this.scopeState);
   }
 
   static setMemoryBudget(level: 'normal' | 'low' | 'critical', scope: object): void {
-    this.limits[0] = level === 'critical' ? 4 : level === 'low' ? 2 : 1;
-    const retained = this.scopes.get(scope);
-    if (retained !== undefined) this.trim(retained);
+    const limit = level === 'critical' ? 4 : level === 'low' ? 2 : 1;
+    let entry = this.scopes.get(scope);
+    if (entry === undefined) {
+      entry = { tiles: new Set<MangaKeptTile>(), limit };
+      this.scopes.set(scope, entry);
+    } else {
+      entry.limit = limit;
+    }
+    this.trim(entry);
   }
 
   static trimUnprotectedAll(scope: object): void {
-    const retained = this.scopes.get(scope);
-    if (retained !== undefined) for (const entry of retained) this.drop(retained, entry);
+    const entry = this.scopes.get(scope);
+    if (entry !== undefined) for (const tile of entry.tiles) this.drop(entry.tiles, tile);
   }
 
   private static drop(retained: Set<MangaKeptTile>, entry: MangaKeptTile): void {
     if (retained.delete(entry)) entry.owner.release(entry.tile);
   }
 
-  private static trim(retained: Set<MangaKeptTile>): void {
+  private static trim(scopeState: MangaRetainedScope): void {
+    const retained = scopeState.tiles;
+    const limit = scopeState.limit;
     let bytes = Array.from(retained).reduce((sum, entry) => sum + entry.bytes, 0);
     for (const entry of retained) {
-      if (retained.size <= 64 / this.limits[0] && bytes <= 96 * 1024 * 1024 / this.limits[0]) return;
+      if (retained.size <= 64 / limit && bytes <= 96 * 1024 * 1024 / limit) return;
       bytes -= entry.bytes;
       this.drop(retained, entry);
     }
@@ -703,7 +713,7 @@ export class MangaRetainedTileCache {
     if (tile.image === undefined) return;
     const bytes = tile.image.width * tile.image.height * 4;
     this.retained.add({ owner: this, key, tile, bytes });
-    MangaRetainedTileCache.trim(this.retained);
+    MangaRetainedTileCache.trim(this.scopeState);
   }
 
   take(key: string): MangaTile | undefined {
