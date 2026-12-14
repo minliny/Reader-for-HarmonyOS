@@ -34,10 +34,12 @@ import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurface
 import { resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { SourceActionDock } from './SourceActionDock';
 import {
+  applyCheckItemResult,
   buildSourceCheckSheetRows,
   formatSourceCheckDuration,
   initCheckItems,
   mergeCheckItemsWithSources,
+  resolveSourceCheckEmptyState,
   resolveSourceCheckKeyword,
   runSourceCheckBatch,
   SOURCE_CHECK_BATCH_CONCURRENCY,
@@ -91,7 +93,6 @@ struct SourceCheckFilterChip {
         width: this.selected ? 0 : TOK_BORDER_W,
         color: readerAppColor('TOK_LINE_STRONG', this.scheme),
       })
-      .opacity(this.enabledChip ? 1 : 0.5)
       .enabled(this.enabledChip)
       .accessibilitySelected(this.selected)
       .onClick((): void => {
@@ -134,7 +135,6 @@ struct SourceCheckConfigChip {
         width: this.selected ? 0 : TOK_BORDER_W,
         color: readerAppColor('TOK_LINE_STRONG', this.scheme),
       })
-      .opacity(this.enabledChip ? 1 : 0.45)
       .enabled(this.enabledChip)
       .accessibilitySelected(this.selected)
       .onClick((): void => {
@@ -508,6 +508,7 @@ export struct SourceCheckSheet {
   @State private scrollCancelSeq: number = 0;
 
   private items: SourceCheckItemState[] = [];
+  private retestIds: string[] = [];
   private readonly rows = new ReaderArrayDataSource<SourceCheckSheetRow>();
   private readonly transientFeedback = new ReaderTransientFeedback();
   private checkGeneration: number = 0;
@@ -525,6 +526,7 @@ export struct SourceCheckSheet {
     ++this.checkGeneration;
     this.running = false;
     this.recheckingId = '';
+    this.retestIds = [];
     this.toggling = false;
     this.onTogglingChange(false);
     this.transientFeedback.reset();
@@ -539,6 +541,7 @@ export struct SourceCheckSheet {
         ++this.checkGeneration;
         this.running = false;
         this.recheckingId = '';
+        this.retestIds = [];
         this.toggling = false;
         this.currentStage = '';
         this.onTogglingChange(false);
@@ -555,6 +558,7 @@ export struct SourceCheckSheet {
     ++this.checkGeneration;
     this.running = false;
     this.recheckingId = '';
+    this.retestIds = [];
     this.toggling = false;
     this.currentStage = '';
     this.cfgOpen = false;
@@ -583,6 +587,7 @@ export struct SourceCheckSheet {
     const mode: 'search' | 'explore' = this.checkMode === 0 ? 'search' : 'explore';
     const levels = sourceCheckLevelsForDepth(this.checkDepth);
     this.summary = summarizeSourceCheckItems(this.items);
+    const retestingIds = this.recheckingId.length > 0 ? this.retestIds.concat(this.recheckingId) : this.retestIds;
     const projected = buildSourceCheckSheetRows({
       batch: this.isBatchMode(),
       items: this.items,
@@ -592,6 +597,7 @@ export struct SourceCheckSheet {
       expandedId: this.expandedId,
       logsExpandedId: this.logsExpandedId,
       currentStage: this.currentStage,
+      retestingIds,
       scheme: this.scheme,
       reduceMotion: this.reduceMotion,
       actionBlocked: this.blocked,
@@ -619,6 +625,7 @@ export struct SourceCheckSheet {
     ++this.checkGeneration;
     this.running = false;
     this.recheckingId = '';
+    this.retestIds = [];
     this.currentStage = '';
     this.onTogglingChange(false);
     this.transientFeedback.reset();
@@ -670,6 +677,7 @@ export struct SourceCheckSheet {
     ++this.checkGeneration;
     this.running = false;
     this.recheckingId = '';
+    this.retestIds = [];
     this.currentStage = '';
     this.items = this.items.map((item: SourceCheckItemState): SourceCheckItemState =>
       item.active ? { source: item.source, outcome: item.outcome, error: item.error, active: false } : item);
@@ -688,12 +696,12 @@ export struct SourceCheckSheet {
     this.running = true;
     this.cfgOpen = false;
     this.runError = '';
+    this.retestIds = [];
     this.currentStage = options.levels[0] ?? 'L1';
     this.onError('');
     this.items = [{ source: target, active: true }];
     this.syncRows();
 
-    let nextItem: SourceCheckItemState = { source: target, active: false };
     try {
       const outcome = await orchestrator.check(
         this.identity,
@@ -708,17 +716,14 @@ export struct SourceCheckSheet {
         },
       );
       if (!active()) return;
-      nextItem = outcome !== undefined
-        ? { source: target, outcome, active: false }
-        : { source: target, error: '未取得有效检测报告', active: false };
-      this.items = [nextItem];
+      this.items = applyCheckItemResult(this.items, target.sourceId, target, outcome);
       this.syncRows();
       await orchestrator.reload(this.identity);
     } catch (error) {
       if (active()) {
         const message = errorMessageOf(error);
         this.runError = message;
-        this.items = [{ source: target, error: message, active: false }];
+        this.items = applyCheckItemResult(this.items, target.sourceId, target, undefined, message);
         this.syncRows();
       }
     } finally {
@@ -743,12 +748,14 @@ export struct SourceCheckSheet {
     this.cfgOpen = false;
     this.runError = '';
     if (resetAll) {
+      this.retestIds = [];
       this.expandedId = '';
       this.logsExpandedId = '';
       this.filter = 'all';
       this.items = this.items.map((item: SourceCheckItemState): SourceCheckItemState =>
         ({ source: item.source, active: false }));
     } else {
+      this.retestIds = targets.map((source: BookSource): string => source.sourceId);
       if (targetIds.has(this.expandedId)) {
         this.expandedId = '';
         this.logsExpandedId = '';
@@ -776,12 +783,7 @@ export struct SourceCheckSheet {
         },
         (source: BookSource, outcome?: SourceCheckOutcome, error?: string): void => {
           if (!active()) return;
-          const nextState: SourceCheckItemState = error !== undefined
-            ? { source, error, active: false }
-            : outcome !== undefined
-              ? { source, outcome, active: false }
-              : { source, error: '未取得有效检测报告', active: false };
-          this.items = updateCheckItem(this.items, nextState);
+          this.items = applyCheckItemResult(this.items, source.sourceId, source, outcome, error);
           this.syncRows();
         },
       );
@@ -795,6 +797,7 @@ export struct SourceCheckSheet {
     } finally {
       if (active()) {
         this.running = false;
+        this.retestIds = [];
         this.syncRows();
         this.onRunFinished();
       }
@@ -819,15 +822,13 @@ export struct SourceCheckSheet {
     try {
       const outcome = await orchestrator.check(this.identity, sourceId, options, active);
       if (!active()) return;
-      this.items = updateCheckItem(this.items, outcome !== undefined
-        ? { source: target, outcome, active: false }
-        : { source: target, error: '未取得有效检测报告', active: false });
+      this.items = applyCheckItemResult(this.items, sourceId, target, outcome);
       this.expandedId = sourceId;
       this.syncRows();
       await orchestrator.reload(this.identity);
     } catch (error) {
       if (active()) {
-        this.items = updateCheckItem(this.items, { source: target, error: errorMessageOf(error), active: false });
+        this.items = applyCheckItemResult(this.items, sourceId, target, undefined, errorMessageOf(error));
         this.expandedId = sourceId;
         this.syncRows();
       }
@@ -1012,6 +1013,7 @@ export struct SourceCheckSheet {
     if (this.summary.auth > 0) parts.push(`需要登录 ${this.summary.auth}`);
     if (this.summary.storage > 0) parts.push(`存储异常 ${this.summary.storage}`);
     if (this.summary.request > 0) parts.push(`请求构建失败 ${this.summary.request}`);
+    if (this.summary.noResults > 0) parts.push(`无搜索结果 ${this.summary.noResults}`);
     if (this.summary.other > 0) parts.push(`其他失败 ${this.summary.other}`);
     return parts.join(' · ');
   }
@@ -1091,7 +1093,6 @@ export struct SourceCheckSheet {
           .attributeModifier(new ReaderPressFeedback(
             readerAppColor(this.cfgOpen || this.hasCustomConfig() ? 'TOK_PRIMARY_SOFT' : 'TOK_SURFACE_FIELD', this.scheme),
             this.scheme, 'native', 'native', this.configEditable()))
-          .opacity(this.configEditable() ? 1 : 0.45)
           .enabled(this.configEditable())
           .accessibilitySelected(this.cfgOpen)
           .onClick((): void => {
@@ -1324,12 +1325,8 @@ export struct SourceCheckSheet {
         Column() {
           ReaderPageState({
             variant: 'inline',
-            title: this.filter === 'fail' ? '没有未通过的书源' : this.filter === 'pass' ? '暂无通过的书源' : '没有可检测的书源',
-            message: this.filter === 'fail'
-              ? (this.summary.notSupported > 0 || this.summary.incomplete > 0
-                ? '本轮未发现失败项（能力不支持与未完成项不计入失败）'
-                : '本轮检测的书源都已通过')
-              : '检测完成后会显示在这里',
+            title: resolveSourceCheckEmptyState(this.filter, this.summary, this.running, this.recheckingId).title,
+            message: resolveSourceCheckEmptyState(this.filter, this.summary, this.running, this.recheckingId).message,
             padded: false,
           });
         }.width('100%').layoutWeight(1).padding({ left: 20, right: 20, top: 24, bottom: 24 });

@@ -9,7 +9,7 @@ import { readingOfflineFailureHint } from '../../reading/presentation/ReadingOff
 import { DownloadCore, DownloadBookView, DownloadChapter, downloadKey } from '../application/DownloadCore';
 import type { DownloadStorageSummary } from '../application/SharedDownloadStorageGateway';
 import type { SharedDownloadAction, SharedDownloadCoordinatorSnapshot, SharedDownloadExpectedChapter, SharedDownloadJob } from '../application/SharedDownloadCoordinator';
-import { compareDownloadBookViews } from './SharedDownloadActionPolicy';
+import { compareDownloadBookViews, downloadDeleteIdentity } from './SharedDownloadActionPolicy';
 import {
   SHARED_DOWNLOAD_SCROLL_TOP, type SharedDownloadOpeningIntent, type SharedDownloadViewState,
   type SharedDownloadReturnState, type SharedDownloadReadingFocus, type SharedDownloadReadingControl,
@@ -41,6 +41,139 @@ export interface DownloadPaint {
   policy?: DownloadPolicy;
   storageBusy: boolean;
   hydratingKeys: readonly string[];
+}
+
+export interface DownloadChapterTarget {
+  readonly index: number;
+  readonly chapterId: string;
+}
+
+export interface DownloadRangeSnapshotEntry {
+  readonly index: number;
+  readonly chapterId: string;
+  readonly navigable: boolean;
+}
+
+export interface DownloadChapterTargetResolution {
+  readonly chapters: DownloadChapter[];
+  readonly drifted: boolean;
+}
+
+export interface DownloadActionTargetValidation {
+  readonly ok: boolean;
+  readonly drifted: boolean;
+  readonly books: DownloadBookView[];
+  readonly chapters?: DownloadChapter[];
+}
+
+export function freezeDownloadChapterTargets(chapters: readonly DownloadChapter[]): DownloadChapterTarget[] {
+  return chapters
+    .filter((chapter: DownloadChapter): boolean => chapter.navigable)
+    .map((chapter: DownloadChapter): DownloadChapterTarget => ({
+      index: chapter.index,
+      chapterId: chapter.chapterId,
+    }));
+}
+
+export function freezeDownloadRangeSnapshot(chapters: readonly DownloadChapter[]): DownloadRangeSnapshotEntry[] {
+  return chapters.map((chapter: DownloadChapter): DownloadRangeSnapshotEntry => ({
+    index: chapter.index,
+    chapterId: chapter.chapterId,
+    navigable: chapter.navigable,
+  }));
+}
+
+export function resolveDownloadChapterTargets(
+  book: DownloadBookView | undefined,
+  targets: readonly DownloadChapterTarget[],
+): DownloadChapterTargetResolution {
+  if (targets.length === 0) {
+    return { chapters: [], drifted: false };
+  }
+  if (book === undefined) {
+    return { chapters: [], drifted: true };
+  }
+  const chapters: DownloadChapter[] = [];
+  for (const target of targets) {
+    const match = book.chapters.find((row: DownloadChapter): boolean =>
+      row.index === target.index && row.chapterId === target.chapterId && row.navigable);
+    if (match === undefined) {
+      return { chapters: [], drifted: true };
+    }
+    chapters.push(match);
+  }
+  return { chapters, drifted: false };
+}
+
+export interface DownloadRangeTargetResolution {
+  readonly targets: DownloadChapterTarget[];
+  readonly drifted: boolean;
+  readonly empty: boolean;
+}
+
+export function resolveDownloadRangeTargets(
+  book: DownloadBookView | undefined,
+  snapshot: readonly DownloadRangeSnapshotEntry[],
+  first: number,
+  last: number,
+): DownloadRangeTargetResolution {
+  if (book === undefined || snapshot.length === 0 || book.chapters.length !== snapshot.length) {
+    return { targets: [], drifted: true, empty: false };
+  }
+  const targets: DownloadChapterTarget[] = [];
+  for (const entry of snapshot.slice(first - 1, last)) {
+    if (entry.navigable) {
+      targets.push({ index: entry.index, chapterId: entry.chapterId });
+    }
+  }
+  if (targets.length === 0) {
+    return { targets: [], drifted: false, empty: true };
+  }
+  if (resolveDownloadChapterTargets(book, targets).drifted) {
+    return { targets: [], drifted: true, empty: false };
+  }
+  return { targets, drifted: false, empty: false };
+}
+
+export function validateDownloadActionTargets(
+  rows: readonly DownloadBookView[],
+  targetBook: string,
+  selectedBooks: readonly string[],
+  selecting: boolean,
+  selectedTargets: readonly DownloadChapterTarget[],
+  expectedDeleteIdentity?: string,
+): DownloadActionTargetValidation {
+  let books: DownloadBookView[];
+  if (selecting && targetBook.length === 0) {
+    books = rows.filter((row: DownloadBookView): boolean => selectedBooks.includes(row.key));
+  } else if (targetBook.length > 0) {
+    const found = rows.find((row: DownloadBookView): boolean => row.key === targetBook);
+    books = found === undefined ? [] : [found];
+  } else {
+    books = [];
+  }
+
+  if (selectedTargets.length > 0) {
+    if (books.length !== 1) {
+      return { ok: false, drifted: true, books: [] };
+    }
+    const resolution = resolveDownloadChapterTargets(books[0], selectedTargets);
+    if (resolution.drifted) {
+      return { ok: false, drifted: true, books: [] };
+    }
+    if (expectedDeleteIdentity !== undefined && expectedDeleteIdentity !== downloadDeleteIdentity(books, resolution.chapters)) {
+      return { ok: false, drifted: true, books: [] };
+    }
+    return { ok: true, drifted: false, books, chapters: resolution.chapters };
+  }
+
+  if (targetBook.length > 0 && books.length === 0) {
+    return { ok: false, drifted: true, books: [] };
+  }
+  if (expectedDeleteIdentity !== undefined && expectedDeleteIdentity !== downloadDeleteIdentity(books, undefined)) {
+    return { ok: false, drifted: true, books: [] };
+  }
+  return { ok: books.length > 0, drifted: false, books, chapters: undefined };
 }
 
 export function downloadInitialView(): SharedDownloadViewState {

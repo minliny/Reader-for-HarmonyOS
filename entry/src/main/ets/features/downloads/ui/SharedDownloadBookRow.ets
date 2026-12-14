@@ -108,7 +108,6 @@ export struct SharedDownloadBookRow {
           .backgroundColor(readerAppColor(this.selected ? 'TOK_PRIMARY_DARK' : 'app.surface.transparent', this.scheme))
           .border({ width: this.selected ? 0 : 1.5, color: readerAppColor('TOK_LINE_STRONG', this.scheme) })
           .accessibilityLevel('no')
-          .opacity(this.canOpen() ? 1 : 0.55)
           .transition(TransitionEffect.OPACITY.animation(readerMotionAnimateParam('app.navigation.tab', this.reduceMotion)));
       }
       Stack() {

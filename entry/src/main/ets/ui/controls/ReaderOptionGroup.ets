@@ -246,7 +246,7 @@ export struct ReaderOptionGroup {
         .accessibilityLevel('no');
     }
     .scale(readerPressScale(this.choicePressed(choice), this.reduceMotion))
-    .opacity(readerPressOpacity(this.choicePressed(choice), this.reduceMotion, this.actionEnabled ? 1 : 0.45))
+    .opacity(readerPressOpacity(this.choicePressed(choice), this.reduceMotion))
     .animation(readerPressAnimation(this.reduceMotion))
     .layoutWeight(stacked ? 0 : 1)
     .padding({ left: stacked ? 12 : 8, right: stacked ? 12 : 8, top: 4, bottom: 4 })
@@ -464,7 +464,6 @@ export struct ReaderOptionGroup {
     }
     .width(this.controlWidth > 0 ? this.controlWidth : '100%')
     .height(this.grooveHeight())
-    .opacity(this.actionEnabled ? 1 : 0.45)
     .onAreaChange((_oldArea: Area, newArea: Area): void => {
       const w = readerPageAreaLength(newArea.width);
       if (Number.isFinite(w) && w > 0 && Math.abs(w - this.measuredTrackWidth) >= 0.1) {

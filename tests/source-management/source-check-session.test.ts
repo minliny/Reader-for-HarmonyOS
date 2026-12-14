@@ -2,12 +2,15 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { BookSource, SourceCheckOutcome } from '../../entry/src/main/ets/common/SourceContracts.ts';
 import {
+  applyCheckItemResult,
   buildSourceCheckSheetRows,
   classifySourceCheckItem,
   classifySourceCheckOutcome,
   formatSourceCheckDuration,
   initCheckItems,
+  isCheckOutcomeCurrent,
   mergeCheckItemsWithSources,
+  resolveSourceCheckEmptyState,
   resolveSourceCheckKeyword,
   runSourceCheckBatch,
   SOURCE_CHECK_BATCH_CONCURRENCY,
@@ -691,4 +694,152 @@ test('two-phase outcome classification closes blocked, log-fallback, and request
   assert.equal(comicReportRow?.status, 'not_supported');
   assert.equal(comicL5Step?.detail, 'not_supported');
   assert.equal(cancelReportRow?.status, 'cancelled');
+});
+
+test('no_results/no_match, non-failing logs, unexecuted failures, and version-drifted outcomes stay excluded from recommendedDisableIds', () => {
+  const sNoResults = { ...makeSource('https://no-results.example/', 'NoResults'), sourceVersion: 'v1' };
+  const sNoMatch = { ...makeSource('https://no-match.example/', 'NoMatch'), sourceVersion: 'v1' };
+  const sVersionDrifted = { ...makeSource('https://drifted.example/', 'Drifted'), sourceVersion: 'v2' };
+  const sInfoLogRule = { ...makeSource('https://info-log.example/', 'InfoLog'), sourceVersion: 'v1' };
+  const sInterruptedParseLog = { ...makeSource('https://interrupted-parse.example/', 'InterruptedParse'), sourceVersion: 'v1' };
+  const sCurrentRule = { ...makeSource('https://current-rule.example/', 'CurrentRule'), sourceVersion: 'v1' };
+
+  const noResultsOutcome = makeOutcome(sNoResults.sourceId, false, coreSteps({ level: 'L2', status: 'fail', reason: 'no_results' }), [
+    { state: -1, message: 'L2: no results for keyword', timestampMs: 20, step: 'search', errorKind: 'no_results' },
+  ], 'L2: no results');
+  noResultsOutcome.report!.ruleDigest = 'v1';
+
+  const noMatchOutcome = makeOutcome(sNoMatch.sourceId, false, coreSteps({ level: 'L2', status: 'fail', reason: 'no_match' }), [], 'L2: no match');
+  noMatchOutcome.report!.ruleDigest = 'v1';
+
+  // Outcome was recorded against ruleDigest v1, but sourceVersion has drifted to v2.
+  const driftedOutcome = coreFailureOutcome(sVersionDrifted.sourceId, 'L2', 'parse', 'L2: parse failed');
+  driftedOutcome.report!.ruleDigest = 'v1';
+
+  // Informational (state >= 0) network log must NOT override an executed fail(parse) step.
+  const infoLogOutcome = makeOutcome(sInfoLogRule.sourceId, false, coreSteps({ level: 'L2', status: 'fail', reason: 'parse' }), [
+    { state: 1, message: 'retry succeeded', timestampMs: 10, step: 'search', errorKind: 'network' },
+  ], 'L2: parse failed');
+  infoLogOutcome.report!.ruleDigest = 'v1';
+
+  // No executed fail step (only blocked) + parse error log must NOT promote to 'rule'.
+  const interruptedParseOutcome = makeOutcome(sInterruptedParseLog.sourceId, false, [
+    { level: 'L1', requested: true, executed: true, status: 'pass', durationMs: 10 },
+    { level: 'L2', requested: true, executed: false, status: 'blocked', durationMs: 0 },
+  ], [
+    { state: -1, message: 'stale parse log', timestampMs: 10, step: 'search', errorKind: 'parse' },
+  ]);
+  interruptedParseOutcome.report!.ruleDigest = 'v1';
+
+  const currentRuleOutcome = coreFailureOutcome(sCurrentRule.sourceId, 'L2', 'parse', 'L2: parse failed');
+  currentRuleOutcome.report!.ruleDigest = 'v1';
+
+  const items: SourceCheckItemState[] = [
+    { source: sNoResults, outcome: noResultsOutcome, active: false },
+    { source: sNoMatch, outcome: noMatchOutcome, active: false },
+    { source: sVersionDrifted, outcome: driftedOutcome, active: false },
+    { source: sInfoLogRule, outcome: infoLogOutcome, active: false },
+    { source: sInterruptedParseLog, outcome: interruptedParseOutcome, active: false },
+    { source: sCurrentRule, outcome: currentRuleOutcome, active: false },
+  ];
+
+  assert.equal(classifySourceCheckItem(items[0]), 'noResults');
+  assert.equal(sourceCheckFailureCategoryLabel('noResults'), '无搜索结果');
+  assert.equal(classifySourceCheckItem(items[1]), 'noResults');
+  assert.equal(isCheckOutcomeCurrent(items[2]), false);
+  assert.equal(classifySourceCheckItem(items[3]), 'rule');
+  assert.equal(classifySourceCheckItem(items[4]), 'other');
+  assert.equal(isCheckOutcomeCurrent(items[5]), true);
+
+  const summary = summarizeSourceCheckItems(items);
+  assert.equal(summary.noResults, 2);
+  assert.deepEqual(summary.recommendedDisableIds, [sInfoLogRule.sourceId, sCurrentRule.sourceId]);
+  assert.equal(summary.recommendedDisableIds.includes(sNoResults.sourceId), false);
+  assert.equal(summary.recommendedDisableIds.includes(sNoMatch.sourceId), false);
+  assert.equal(summary.recommendedDisableIds.includes(sVersionDrifted.sourceId), false);
+  assert.equal(summary.recommendedDisableIds.includes(sInterruptedParseLog.sourceId), false);
+
+  // mergeCheckItemsWithSources drops deleted inactive sources, keeps deleted active sources,
+  // and clears stale outcome/error when sourceVersion changes.
+  const activeDeleted = { source: { ...makeSource('https://active-del.example/', 'ActiveDel'), sourceVersion: 'v1' }, active: true };
+  const merged = mergeCheckItemsWithSources(
+    [items[0], items[5], activeDeleted],
+    [{ ...sCurrentRule, sourceVersion: 'v2', enabled: false }],
+  );
+  assert.equal(merged.length, 2);
+  assert.equal(merged[0].source.sourceId, sCurrentRule.sourceId);
+  assert.equal(merged[0].source.enabled, false);
+  assert.equal(merged[0].outcome, undefined);
+  assert.equal(merged[0].error, undefined);
+  assert.equal(merged[1].source.sourceId, activeDeleted.source.sourceId);
+
+  // applyCheckItemResult preserves latest existing.source flags and discards outcome if sourceVersion drifted mid-check.
+  const inFlight: SourceCheckItemState[] = [
+    { source: { ...sCurrentRule, sourceVersion: 'v2', enabled: false }, active: true },
+  ];
+  const applied = applyCheckItemResult(inFlight, sCurrentRule.sourceId, sCurrentRule, currentRuleOutcome);
+  assert.equal(applied[0].source.enabled, false);
+  assert.equal(applied[0].source.sourceVersion, 'v2');
+  assert.equal(applied[0].outcome, undefined);
+});
+
+test('retest-failed keeps pending retest rows visible and never reports all passed when running or stopped early', () => {
+  const sA = makeSource('https://a-retest.example/', 'SourceA');
+  const sB = makeSource('https://b-retest.example/', 'SourceB');
+  const passA = makeOutcome(sA.sourceId, true, coreSteps(undefined, 'L2'));
+
+  // Counterexample: total=2, done=1, pass=1, fail=0 while retesting B under filter='fail'.
+  const runningItems: SourceCheckItemState[] = [
+    { source: sA, outcome: passA, active: false },
+    { source: sB, active: true },
+  ];
+  const runningSummary = summarizeSourceCheckItems(runningItems);
+  assert.equal(runningSummary.total, 2);
+  assert.equal(runningSummary.done, 1);
+  assert.equal(runningSummary.passed, 1);
+  assert.equal(runningSummary.failed, 0);
+
+  const runningFailRows = buildSourceCheckSheetRows({
+    batch: true,
+    items: runningItems,
+    mode: 'search',
+    requestedLevels: ['L1', 'L2'],
+    filter: 'fail',
+    expandedId: '',
+    logsExpandedId: '',
+    currentStage: '',
+    retestingIds: [sA.sourceId, sB.sourceId],
+  });
+  assert.equal(runningFailRows.length, 1);
+  assert.equal(runningFailRows[0].sourceId, sB.sourceId);
+  assert.equal(runningFailRows[0].status, 'running');
+
+  const runningEmpty = resolveSourceCheckEmptyState('fail', runningSummary, true, '');
+  assert.equal(runningEmpty.title, '正在重测未通过书源…');
+  assert.equal(runningEmpty.message.includes('都已通过'), false);
+
+  // Counterexample: user stops early when total=2, done=1, pass=1, fail=0.
+  const stoppedItems: SourceCheckItemState[] = [
+    { source: sA, outcome: passA, active: false },
+    { source: sB, active: false },
+  ];
+  const stoppedSummary = summarizeSourceCheckItems(stoppedItems);
+  assert.equal(stoppedSummary.total, 2);
+  assert.equal(stoppedSummary.done, 1);
+  assert.equal(stoppedSummary.passed, 1);
+  assert.equal(stoppedSummary.failed, 0);
+
+  const stoppedEmpty = resolveSourceCheckEmptyState('fail', stoppedSummary, false, '');
+  assert.equal(stoppedEmpty.message, '检测已停止，仍有未完成书源');
+  assert.equal(stoppedEmpty.message.includes('都已通过'), false);
+
+  // Only when finished (done === total > 0 && failed === 0 && !running) does it report all passed.
+  const allPassedItems: SourceCheckItemState[] = [
+    { source: sA, outcome: passA, active: false },
+    { source: sB, outcome: makeOutcome(sB.sourceId, true, coreSteps(undefined, 'L2')), active: false },
+  ];
+  const allPassedSummary = summarizeSourceCheckItems(allPassedItems);
+  const doneEmpty = resolveSourceCheckEmptyState('fail', allPassedSummary, false, '');
+  assert.equal(doneEmpty.title, '没有未通过的书源');
+  assert.equal(doneEmpty.message, '本轮检测的书源都已通过');
 });

@@ -100,10 +100,8 @@ class ReaderButtonFrameModifier implements AttributeModifier<CommonAttribute> {
     else if (spec.verticalPadding > 0) instance.padding({ left: spec.horizontalPadding, right: spec.horizontalPadding, top: spec.verticalPadding, bottom: spec.verticalPadding });
     else if (spec.horizontalPadding > 0) instance.padding({ left: spec.horizontalPadding, right: spec.horizontalPadding });
     if (spec.hasBorder && (!this.primary || spec.primaryHasBorder)) instance.border({ width: TOK_BORDER_W, color: readerAppColor(this.primary ? spec.primaryBorder : spec.secondaryBorder, this.scheme) });
-    const disabledOpacity = this.primary ? (spec.primaryDisabledOpacity ?? spec.disabledOpacity) : spec.disabledOpacity;
-    const effectiveOpacity = !this.enabled && disabledOpacity < 1 ? disabledOpacity :
-      (this.busy && spec.busyOpacity < 1 ? spec.busyOpacity : 1);
-    if (effectiveOpacity < 1 || disabledOpacity < 1 || spec.busyOpacity < 1) instance.opacity(effectiveOpacity);
+    const effectiveOpacity = this.busy && spec.busyOpacity < 1 ? spec.busyOpacity : 1;
+    if (effectiveOpacity < 1 || spec.busyOpacity < 1) instance.opacity(effectiveOpacity);
     instance.responseRegion(readerUnionTouchRegion('100%', visualHeight));
     if (spec.hasSurface) this.feedback().applyNormalAttribute(instance);
     else if (spec.outerRadius) instance.borderRadius(spec.radius);
@@ -359,8 +357,7 @@ export struct ReaderButton {
 
   private matrixOpacity(): number {
     const specBusy = resolveReaderButtonSpec(this.specId).busyOpacity;
-    const busyOpacity = this.isBusy ? (specBusy < 1 ? specBusy : 0.72) : 1;
-    return !this.actionEnabled && busyOpacity === 1 && this.matrixPaint().border === undefined ? 0.45 : busyOpacity;
+    return this.isBusy ? (specBusy < 1 ? specBusy : 0.72) : 1;
   }
 
   private fontScale(): number {

@@ -79,6 +79,8 @@ const { ReaderPageTurnController } =
   await import('../../entry/src/main/ets/features/reading/ui/ReaderPageTurnController.ets');
 const { ReadingRenderState } =
   await import('../../entry/src/main/ets/features/reading/ui/ReadingRenderState.ets');
+const { decodeBookSearchResult } =
+  await import('../../entry/src/main/ets/features/search/application/SearchGateway.ts');
 hooks.deregister();
 
 const SOURCE_ID = 'https://api-bc.wtzw.com';
@@ -1282,4 +1284,193 @@ test('resolveFreshDetailTarget refuses ambiguous candidates sharing title/author
     assert.deepEqual(detailUrls, [scenario.legacyBookId], `${scenario.label} must not pick ambiguous candidate`);
     coordinator.close();
   }
+});
+
+test('resolveFreshDetailTarget hard-rejects single same-title/same-author candidates with conflicting GET id or POST body', async () => {
+  const scenarios: Array<{ label: string; legacyBookId: string; candidateUrl: string }> = [
+    {
+      label: 'single GET candidate with different id',
+      legacyBookId: `${SOURCE_ID}/api/book/detail?id=1805231,{"headers":{"sign":"old"}}`,
+      candidateUrl: `${SOURCE_ID}/api/book/detail?id=2222222`,
+    },
+    {
+      label: 'single GET candidate without inline options and different id',
+      legacyBookId: `${SOURCE_ID}/api/book/detail?id=1805231`,
+      candidateUrl: `${SOURCE_ID}/api/book/detail?id=2222222`,
+    },
+    {
+      label: 'single POST candidate with different body',
+      legacyBookId: `${SOURCE_ID}/api/book,{"method":"POST","body":"id=000"}`,
+      candidateUrl: `${SOURCE_ID}/api/book,{"method":"POST","body":"id=111"}`,
+    },
+  ];
+
+  for (const scenario of scenarios) {
+    let searchCalls = 0;
+    const detailUrls: string[] = [];
+    let seq = 0;
+    const coordinator = new BookAcquisitionCoordinator(async (method, params) => {
+      const id = ++seq;
+      const result = (data: Record<string, unknown>) => ({ protocolVersion: 1, requestId: id, type: 'result' as const, data });
+      if (method === 'source.list') {
+        return result({ sources: [{ sourceId: SOURCE_ID, sourceVersion: 'v7', enabled: true }] });
+      }
+      if (method === 'search-book.get') {
+        return result({
+          book: { origin: SOURCE_ID, bookUrl: scenario.legacyBookId, name: '重塑千禧年代', author: 'Author', acquisition: { sourceVersion: 'v6' } },
+        });
+      }
+      if (method === 'book.search') {
+        searchCalls += 1;
+        return result({
+          sourceId: SOURCE_ID,
+          sourceVersion: 'v7',
+          books: [{ bookId: scenario.candidateUrl, title: '重塑千禧年代', author: 'Author' }],
+        });
+      }
+      if (method === 'book.detail') {
+        detailUrls.push(String(params['bookUrl'] ?? ''));
+        throw Object.assign(new Error('HTTP 401'), {
+          code: 'INTERNAL',
+          details: { category: 'SOURCE_HTTP_FAILED', stage: 'book.detail', httpStatus: 401 },
+        });
+      }
+      if (method === 'cache.book.status') {
+        return result({ sourceId: SOURCE_ID, bookId: scenario.legacyBookId, tocAvailable: false, chapters: [] });
+      }
+      if (method === 'search-book.put') return result({});
+      assert.fail(`unexpected RPC ${method}`);
+    });
+
+    await assert.rejects(
+      coordinator.acquireBook({
+        sourceId: SOURCE_ID,
+        bookId: scenario.legacyBookId,
+        detailUrl: scenario.legacyBookId,
+        title: '重塑千禧年代',
+        author: 'Author',
+        searchVariables: [],
+      }, { forceRefresh: true }, 'foreground'),
+      `expected hard rejection for ${scenario.label}`,
+    );
+    assert.equal(searchCalls, 1, `${scenario.label} should inspect search results once`);
+    assert.equal(detailUrls.includes(scenario.candidateUrl), false,
+      `${scenario.label} must never dispatch book.detail for conflicting candidate`);
+    assert.deepEqual(detailUrls, [scenario.legacyBookId]);
+    coordinator.close();
+  }
+});
+
+test('resolveFreshDetailTarget matches rotated GET auth params and rotated POST headers while preserving SearchGateway detailUrl', async () => {
+  const scenarios: Array<{ label: string; legacyBookId: string; candidateUrl: string; expectPreSearch: boolean }> = [
+    {
+      label: 'rotated GET sign param',
+      legacyBookId: `${SOURCE_ID}/api/book/detail?id=1805231&sign=old`,
+      candidateUrl: `${SOURCE_ID}/api/book/detail?id=1805231&sign=new`,
+      expectPreSearch: false,
+    },
+    {
+      label: 'rotated POST headers with same body',
+      legacyBookId: `${SOURCE_ID}/api/book,{"method":"POST","body":"id=000","headers":{"sign":"old"}}`,
+      candidateUrl: `${SOURCE_ID}/api/book,{"method":"POST","body":"id=000","headers":{"sign":"new"}}`,
+      expectPreSearch: true,
+    },
+  ];
+
+  for (const scenario of scenarios) {
+    let searchCalls = 0;
+    const detailUrls: string[] = [];
+    let seq = 0;
+    const coordinator = new BookAcquisitionCoordinator(async (method, params) => {
+      const id = ++seq;
+      const result = (data: Record<string, unknown>) => ({ protocolVersion: 1, requestId: id, type: 'result' as const, data });
+      if (method === 'source.list') {
+        return result({ sources: [{ sourceId: SOURCE_ID, sourceVersion: 'v7', enabled: true }] });
+      }
+      if (method === 'search-book.get') {
+        return result({
+          book: { origin: SOURCE_ID, bookUrl: scenario.legacyBookId, name: '重塑千禧年代', author: 'Author', acquisition: { sourceVersion: 'v6' } },
+        });
+      }
+      if (method === 'book.search') {
+        searchCalls += 1;
+        return result({
+          sourceId: SOURCE_ID,
+          sourceVersion: 'v7',
+          books: [{
+            bookId: 'canonical-book-id',
+            detailUrl: scenario.candidateUrl,
+            title: '重塑千禧年代',
+            author: 'Author',
+          }],
+        });
+      }
+      if (method === 'book.detail') {
+        const bookUrl = String(params['bookUrl'] ?? '');
+        detailUrls.push(bookUrl);
+        if (bookUrl === scenario.legacyBookId) {
+          throw Object.assign(new Error('HTTP 401'), {
+            code: 'INTERNAL',
+            details: { category: 'SOURCE_HTTP_FAILED', stage: 'book.detail', httpStatus: 401 },
+          });
+        }
+        assert.equal(bookUrl, scenario.candidateUrl);
+        return result({
+          sourceId: SOURCE_ID,
+          sourceVersion: 'v7',
+          contentKind: 'text',
+          tocUrl: `${SOURCE_ID}/toc/1805231`,
+          book: { bookId: scenario.legacyBookId, title: '重塑千禧年代', author: 'Author' },
+        });
+      }
+      if (method === 'book.toc') {
+        return result({
+          sourceId: SOURCE_ID,
+          bookId: scenario.legacyBookId,
+          sourceVersion: 'v7',
+          catalogVersion: 'cat-v7',
+          contextVersion: 'ctx-v7',
+          catalogInstalled: true,
+          toc: [{ index: 0, title: '第1章', url: `${SOURCE_ID}/ch/1805231/0` }],
+        });
+      }
+      if (method === 'cache.book.status') {
+        return result({ sourceId: SOURCE_ID, bookId: scenario.legacyBookId, tocAvailable: false, chapters: [] });
+      }
+      assert.fail(`unexpected RPC ${method}`);
+    });
+
+    const session = await coordinator.acquireBook({
+      sourceId: SOURCE_ID,
+      bookId: scenario.legacyBookId,
+      detailUrl: scenario.legacyBookId,
+      title: '重塑千禧年代',
+      author: 'Author',
+      searchVariables: [],
+    }, { forceRefresh: true }, 'foreground');
+    assert.equal(searchCalls, 1, scenario.label);
+    assert.deepEqual(
+      detailUrls,
+      scenario.expectPreSearch ? [scenario.candidateUrl] : [scenario.legacyBookId, scenario.candidateUrl],
+      scenario.label,
+    );
+    assert.equal(session.detailUrl, scenario.candidateUrl, scenario.label);
+    coordinator.close();
+  }
+
+  const decodedExplicit = decodeBookSearchResult(
+    { bookId: 'canonical-1805231', detailUrl: `${SOURCE_ID}/api/book/detail?id=1805231&sign=new`, title: '重塑千禧年代', author: 'Author' },
+    { sourceId: SOURCE_ID, name: 'Test', enabled: true, category: 'novel', baseUrl: SOURCE_ID },
+    { searchRequestId: 'req-1', bookSourceUrl: SOURCE_ID, sourceRuleVersion: 'v7' },
+  );
+  assert.equal(decodedExplicit.bookId, 'canonical-1805231');
+  assert.equal(decodedExplicit.detailUrl, `${SOURCE_ID}/api/book/detail?id=1805231&sign=new`);
+
+  const decodedFallback = decodeBookSearchResult(
+    { bookId: 'canonical-1805231', detailUrl: '   ', title: '重塑千禧年代', author: 'Author' },
+    { sourceId: SOURCE_ID, name: 'Test', enabled: true, category: 'novel', baseUrl: SOURCE_ID },
+    { searchRequestId: 'req-2', bookSourceUrl: SOURCE_ID, sourceRuleVersion: 'v7' },
+  );
+  assert.equal(decodedFallback.bookId, 'canonical-1805231');
+  assert.equal(decodedFallback.detailUrl, 'canonical-1805231');
 });

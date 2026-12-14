@@ -61,10 +61,12 @@ export function decodeBookSearchResult(value: unknown, source: SearchSource, ide
       variables.push({ name, value });
     }
   }
+  const rawDetailUrl = stringField(row, 'detailUrl')?.trim();
+  const detailUrl = rawDetailUrl !== undefined && rawDetailUrl.length > 0 ? rawDetailUrl : bookId;
   const acquisition = objectField(row['acquisition']);
   return {
     sourceId: source.sourceId, sourceName: source.name, bookSourceUrl: identity.bookSourceUrl,
-    bookId, detailUrl: bookId, searchRequestId: identity.searchRequestId, sourceRuleVersion: identity.sourceRuleVersion,
+    bookId, detailUrl, searchRequestId: identity.searchRequestId, sourceRuleVersion: identity.sourceRuleVersion,
     category, title, author, authorIdentity, variables, intro: stringField(row, 'intro'), kind: stringField(row, 'kind'),
     coverUrl: stringField(row, 'coverUrl'), latestChapterTitle: stringField(row, 'lastChapter'),
     groupKey: readerMediaIdentity(category === 'comic', bookTitleAuthorKey(title, author, authorIdentity, identity.sourceRuleVersion)),

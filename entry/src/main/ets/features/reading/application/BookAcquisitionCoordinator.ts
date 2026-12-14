@@ -53,8 +53,54 @@ type ResolvedDetailTarget = { detailUrl: string; searchVariables: RemoteReadingV
 
 const LEGACY_METHOD_PREFIX_RE = /^\s*(?:GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)\s*,/i;
 
-/** Returns the base URL when `raw` carries generic Legado inline `,{...}` options, else `undefined`. */
-function stripLegadoInlineUrlOptions(raw: string): string | undefined {
+const VOLATILE_AUTH_PARAM_KEYS = new Set<string>([
+  'sign', 'signature', 'sig',
+  'token', 'access_token', 'accesstoken', 'refresh_token',
+  'auth', 'authorization',
+  'timestamp', 'time', 't', 'ts', '_t', '_ts', '_',
+  'nonce', 'noncestr', 'nonce_str',
+  'qm-params', 'm-request-id', 'request_id', 'requestid', 'reqid',
+  'x-sign', 'x-timestamp', 'x-token', 'x-nonce',
+  'expires', 'expire', 'rnd', 'rand', 'random', 'hmac', 'checksum',
+]);
+
+const BOOK_ID_PARAM_KEYS = new Set<string>([
+  'id', 'bookid', 'book_id', 'bid', 'aid', 'articleid', 'article_id',
+  'novelid', 'novel_id', 'nid', 'tid', 'storyid', 'story_id',
+  'comicid', 'comic_id', 'mid', 'worksid', 'works_id', 'bookno', 'book_no',
+]);
+
+const GENERIC_PATH_SEGMENTS = new Set<string>([
+  'book', 'books', 'novel', 'novels', 'detail', 'info', 'index', 'index.html', 'api', 'v1', 'v2', 'v3',
+]);
+
+interface LegadoRequestDescriptor {
+  baseUrl: string;
+  pathname: string;
+  queryParams: Array<[string, string]>;
+  method: string;
+  body: string | undefined;
+  bodyParams: Array<[string, string]>;
+  explicitBookIds: Array<[string, string]>;
+  hasInlineOptions: boolean;
+}
+
+function findClosedJsonObjectEnd(text: string): number {
+  let inDouble = false, inSingle = false, escaped = false, depth = 0;
+  for (let index = 0; index < text.length; index += 1) {
+    const ch = text[index];
+    if (escaped) { escaped = false; continue; }
+    if (ch === '\\' && (inDouble || inSingle)) { escaped = true; continue; }
+    if (ch === '"' && !inSingle) { inDouble = !inDouble; continue; }
+    if (ch === '\'' && !inDouble) { inSingle = !inSingle; continue; }
+    if (inDouble || inSingle) continue;
+    if (ch === '{') depth += 1;
+    else if (ch === '}' && --depth === 0) return index;
+  }
+  return -1;
+}
+
+function splitLegadoInlineOptions(raw: string): { urlPart: string; optionsText: string } | undefined {
   const trimmed = raw.trim();
   if (trimmed.length === 0 || LEGACY_METHOD_PREFIX_RE.test(trimmed)) return undefined;
   let inDouble = false, inSingle = false, escaped = false, bracketDepth = 0, braceDepth = 0, inJsTemplate = false;
@@ -75,33 +121,273 @@ function stripLegadoInlineUrlOptions(raw: string): string | undefined {
     if (ch === '{') { braceDepth += 1; continue; }
     if (ch === '}' && braceDepth > 0) { braceDepth -= 1; continue; }
     if (ch === ',' && bracketDepth === 0 && braceDepth === 0) {
-      const baseUrl = trimmed.slice(0, index).trim();
-      const rest = trimmed.slice(index + 1).trimStart();
-      if (baseUrl.length > 0 && rest.startsWith('{') && !rest.startsWith('{{') && hasClosedJsonObject(rest)) {
-        return baseUrl;
+      const urlPart = trimmed.slice(0, index).trim();
+      const rest = trimmed.slice(index + 1).trim();
+      if (urlPart.length > 0 && rest.startsWith('{') && !rest.startsWith('{{')) {
+        const closeIdx = findClosedJsonObjectEnd(rest);
+        if (closeIdx >= 0 && rest.slice(closeIdx + 1).trim().length === 0) {
+          return { urlPart, optionsText: rest };
+        }
       }
     }
   }
   return undefined;
 }
 
-function hasClosedJsonObject(text: string): boolean {
-  let inDouble = false, inSingle = false, escaped = false, depth = 0;
-  for (let index = 0; index < text.length; index += 1) {
-    const ch = text[index];
-    if (escaped) { escaped = false; continue; }
-    if (ch === '\\' && (inDouble || inSingle)) { escaped = true; continue; }
-    if (ch === '"' && !inSingle) { inDouble = !inDouble; continue; }
-    if (ch === '\'' && !inDouble) { inSingle = !inSingle; continue; }
-    if (inDouble || inSingle) continue;
-    if (ch === '{') depth += 1;
-    else if (ch === '}' && --depth === 0) return true;
+function safeDecodeComponent(raw: string): string {
+  const normalized = raw.replace(/\+/g, ' ');
+  try { return decodeURIComponent(normalized); }
+  catch (_error) { return normalized; }
+}
+
+function sortPairs(pairs: Array<[string, string]>): Array<[string, string]> {
+  return pairs.slice().sort((a, b): number => (a[0] === b[0] ? a[1].localeCompare(b[1]) : a[0].localeCompare(b[0])));
+}
+
+function samePairs(left: ReadonlyArray<readonly [string, string]>, right: ReadonlyArray<readonly [string, string]>): boolean {
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i += 1) {
+    if (left[i][0] !== right[i][0] || left[i][1] !== right[i][1]) return false;
+  }
+  return true;
+}
+
+function collectIdentityPairs(
+  rawEntries: ReadonlyArray<readonly [string, string]>,
+  paramsOut: Array<[string, string]>,
+  explicitBookIdsOut: Array<[string, string]>,
+): void {
+  for (const [rawKey, rawValue] of rawEntries) {
+    const key = rawKey.trim().toLowerCase();
+    if (key.length === 0 || VOLATILE_AUTH_PARAM_KEYS.has(key)) continue;
+    const value = rawValue.trim();
+    paramsOut.push([key, value]);
+    if (BOOK_ID_PARAM_KEYS.has(key) && value.length > 0) {
+      explicitBookIdsOut.push([key, value]);
+    }
+  }
+}
+
+function parseKeyValuePairs(text: string): Array<[string, string]> {
+  const pairs: Array<[string, string]> = [];
+  for (const part of text.split('&')) {
+    if (part.length === 0) continue;
+    const eqIdx = part.indexOf('=');
+    const key = safeDecodeComponent(eqIdx >= 0 ? part.slice(0, eqIdx) : part);
+    const value = eqIdx >= 0 ? safeDecodeComponent(part.slice(eqIdx + 1)) : '';
+    pairs.push([key, value]);
+  }
+  return pairs;
+}
+
+function extractObjectEntries(obj: JsonObject): Array<[string, string]> {
+  const entries: Array<[string, string]> = [];
+  for (const key of Object.keys(obj)) {
+    const val = obj[key];
+    if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
+      entries.push([key, String(val)]);
+    }
+  }
+  return entries;
+}
+
+function stripFragment(rawUrl: string): string {
+  let inJsTemplate = false;
+  for (let i = 0; i < rawUrl.length; i += 1) {
+    const ch = rawUrl[i];
+    if (inJsTemplate) {
+      if (ch === '}' && rawUrl[i + 1] === '}') { inJsTemplate = false; i += 1; }
+      continue;
+    }
+    if (ch === '{' && rawUrl[i + 1] === '{') { inJsTemplate = true; i += 1; continue; }
+    if (ch === '#') return rawUrl.slice(0, i);
+  }
+  return rawUrl;
+}
+
+function parseLegadoRequestDescriptor(raw: string): LegadoRequestDescriptor {
+  const split = splitLegadoInlineOptions(raw);
+  let method = 'GET';
+  let body: string | undefined;
+  let bodyObject: JsonObject | undefined;
+  let hasInlineOptions = false;
+  if (split !== undefined) {
+    try {
+      const parsed = JSON.parse(split.optionsText) as unknown;
+      const obj = objectValue(parsed);
+      if (obj !== undefined) {
+        hasInlineOptions = true;
+        const rawMethod = stringValue(obj['method'])?.trim().toUpperCase();
+        if (rawMethod !== undefined && rawMethod.length > 0) method = rawMethod;
+        const rawBody = obj['body'];
+        if (typeof rawBody === 'string') {
+          const trimmedBody = rawBody.trim();
+          if (trimmedBody.length > 0) body = trimmedBody;
+        } else {
+          const rawBodyObj = objectValue(rawBody);
+          if (rawBodyObj !== undefined) {
+            bodyObject = rawBodyObj;
+            body = JSON.stringify(rawBodyObj);
+          }
+        }
+        void objectValue(obj['headers']);
+      }
+    } catch (_invalidInlineJson) {
+      hasInlineOptions = false;
+    }
+  }
+  const urlPart = hasInlineOptions && split !== undefined ? split.urlPart : raw.trim();
+  const withoutFragment = stripFragment(urlPart);
+  const queryIdx = withoutFragment.indexOf('?');
+  const baseRaw = (queryIdx >= 0 ? withoutFragment.slice(0, queryIdx) : withoutFragment).trim();
+  const queryRaw = queryIdx >= 0 ? withoutFragment.slice(queryIdx + 1) : '';
+
+  let baseUrl = baseRaw;
+  let pathname = baseRaw;
+  const httpMatch = /^(https?:\/\/)([^/?#]+)(\/.*)?$/i.exec(baseRaw);
+  if (httpMatch !== null) {
+    pathname = httpMatch[3] ?? '/';
+    baseUrl = (httpMatch[1] + httpMatch[2]).toLowerCase() + pathname;
+  }
+
+  const queryParamsRaw: Array<[string, string]> = [];
+  const explicitBookIds: Array<[string, string]> = [];
+  if (queryRaw.length > 0) {
+    collectIdentityPairs(parseKeyValuePairs(queryRaw), queryParamsRaw, explicitBookIds);
+  }
+
+  const bodyParamsRaw: Array<[string, string]> = [];
+  if (bodyObject !== undefined) {
+    collectIdentityPairs(extractObjectEntries(bodyObject), bodyParamsRaw, explicitBookIds);
+  } else if (body !== undefined) {
+    if (body.startsWith('{') && body.endsWith('}')) {
+      try {
+        const parsedBody = objectValue(JSON.parse(body) as unknown);
+        if (parsedBody !== undefined) {
+          collectIdentityPairs(extractObjectEntries(parsedBody), bodyParamsRaw, explicitBookIds);
+        }
+      } catch (_nonJsonBody) { /* Raw non-JSON body stays on `body`. */ }
+    } else if (!body.startsWith('<') && body.includes('=')) {
+      collectIdentityPairs(parseKeyValuePairs(body), bodyParamsRaw, explicitBookIds);
+    }
+  }
+
+  return {
+    baseUrl,
+    pathname,
+    queryParams: sortPairs(queryParamsRaw),
+    method,
+    body,
+    bodyParams: sortPairs(bodyParamsRaw),
+    explicitBookIds: sortPairs(explicitBookIds),
+    hasInlineOptions,
+  };
+}
+
+function pathSegmentsOf(pathname: string): string[] {
+  return pathname.split('/').map((seg): string => seg.trim()).filter((seg): boolean => seg.length > 0);
+}
+
+function hasExplicitBookIdConflict(oldDesc: LegadoRequestDescriptor, candDesc: LegadoRequestDescriptor): boolean {
+  for (const [oldKey, oldVal] of oldDesc.explicitBookIds) {
+    for (const [candKey, candVal] of candDesc.explicitBookIds) {
+      if (oldKey === candKey && oldVal !== candVal) return true;
+    }
+  }
+  if (oldDesc.explicitBookIds.length > 0 && candDesc.explicitBookIds.length > 0) {
+    const oldValues = new Set(oldDesc.explicitBookIds.map((entry): string => entry[1]));
+    const sharesAny = candDesc.explicitBookIds.some((entry): boolean => oldValues.has(entry[1]));
+    if (!sharesAny) return true;
+  }
+  if (oldDesc.explicitBookIds.length > 0 && candDesc.explicitBookIds.length === 0) {
+    const candSegments = new Set(pathSegmentsOf(candDesc.pathname));
+    if (!oldDesc.explicitBookIds.some((entry): boolean => candSegments.has(entry[1]))) return true;
+  }
+  if (candDesc.explicitBookIds.length > 0 && oldDesc.explicitBookIds.length === 0) {
+    const oldSegments = new Set(pathSegmentsOf(oldDesc.pathname));
+    if (!candDesc.explicitBookIds.some((entry): boolean => oldSegments.has(entry[1]))) return true;
   }
   return false;
 }
 
-function canonicalLegadoUrlBase(raw: string): string {
-  return stripLegadoInlineUrlOptions(raw) ?? raw.trim();
+function hasNonAuthParamConflict(left: ReadonlyArray<readonly [string, string]>, right: ReadonlyArray<readonly [string, string]>): boolean {
+  for (const [k1, v1] of left) {
+    for (const [k2, v2] of right) {
+      if (k1 === k2 && v1 !== v2) return true;
+    }
+  }
+  return false;
+}
+
+function hasBodyIdentityMatch(oldDesc: LegadoRequestDescriptor, candDesc: LegadoRequestDescriptor): boolean {
+  if (oldDesc.bodyParams.length > 0 || candDesc.bodyParams.length > 0) {
+    if (oldDesc.bodyParams.length > 0 && candDesc.bodyParams.length > 0) {
+      return samePairs(oldDesc.bodyParams, candDesc.bodyParams);
+    }
+    return oldDesc.bodyParams.length === 0 && candDesc.bodyParams.length === 0;
+  }
+  return (oldDesc.body ?? '') === (candDesc.body ?? '');
+}
+
+function hasBodyIdentityConflict(oldDesc: LegadoRequestDescriptor, candDesc: LegadoRequestDescriptor): boolean {
+  if (oldDesc.method !== 'POST' && candDesc.method !== 'POST' &&
+    oldDesc.body === undefined && candDesc.body === undefined) {
+    return false;
+  }
+  if (oldDesc.method === 'POST' && candDesc.method === 'POST') {
+    return !hasBodyIdentityMatch(oldDesc, candDesc);
+  }
+  if (oldDesc.bodyParams.length > 0 && candDesc.bodyParams.length > 0) {
+    return !samePairs(oldDesc.bodyParams, candDesc.bodyParams);
+  }
+  if (oldDesc.body !== undefined && candDesc.body !== undefined) {
+    return oldDesc.body !== candDesc.body;
+  }
+  return false;
+}
+
+function classifyDetailCandidateMatch(
+  oldDesc: LegadoRequestDescriptor,
+  candDesc: LegadoRequestDescriptor,
+): 'exact' | 'fallback' | 'reject' {
+  if (hasExplicitBookIdConflict(oldDesc, candDesc)) return 'reject';
+  if (hasBodyIdentityConflict(oldDesc, candDesc)) return 'reject';
+  if (hasNonAuthParamConflict(oldDesc.queryParams, candDesc.queryParams)) return 'reject';
+
+  const sameBase = oldDesc.baseUrl.length > 0 && candDesc.baseUrl === oldDesc.baseUrl;
+  const sameMethod = oldDesc.method === candDesc.method;
+  const sameQuery = samePairs(oldDesc.queryParams, candDesc.queryParams);
+  const sameBody = oldDesc.method !== 'POST' && oldDesc.body === undefined && candDesc.body === undefined
+    ? true : hasBodyIdentityMatch(oldDesc, candDesc);
+  if (sameBase && sameMethod && sameQuery && sameBody) {
+    return 'exact';
+  }
+
+  // Fallback requires positive identity proof and no conflicting path identifiers.
+  if (oldDesc.explicitBookIds.length > 0 && candDesc.explicitBookIds.length > 0) {
+    return 'fallback';
+  }
+  if (oldDesc.method === 'POST' && candDesc.method === 'POST' &&
+    (oldDesc.bodyParams.length > 0 || (oldDesc.body !== undefined && oldDesc.body.length > 0)) && sameBody) {
+    return 'fallback';
+  }
+  const oldSegs = pathSegmentsOf(oldDesc.pathname);
+  const candSegs = pathSegmentsOf(candDesc.pathname);
+  const oldNumeric = oldSegs.filter((seg): boolean => /^\d+$/.test(seg));
+  const candNumeric = candSegs.filter((seg): boolean => /^\d+$/.test(seg));
+  if (oldNumeric.length > 0 && candNumeric.length > 0) {
+    const candNumSet = new Set(candNumeric);
+    if (!oldNumeric.some((num): boolean => candNumSet.has(num))) return 'reject';
+  }
+  const oldTail = oldSegs.length > 0 ? oldSegs[oldSegs.length - 1] : undefined;
+  const candTail = candSegs.length > 0 ? candSegs[candSegs.length - 1] : undefined;
+  if (oldTail !== undefined && oldTail === candTail && !GENERIC_PATH_SEGMENTS.has(oldTail.toLowerCase())) {
+    return 'fallback';
+  }
+  if (oldDesc.pathname.length > 0 && oldDesc.pathname === candDesc.pathname && sameQuery && sameBody) {
+    return 'fallback';
+  }
+  return 'reject';
 }
 
 function nestedBookDetailHttpStatus(error: unknown): number | undefined {
@@ -1225,7 +1511,7 @@ export class BookAcquisitionCoordinator {
     }
     let targetSeed = actual;
     let searchedFreshDetail = false;
-    if (!current && stripLegadoInlineUrlOptions(actual.detailUrl) !== undefined) {
+    if (!current && parseLegadoRequestDescriptor(actual.detailUrl).hasInlineOptions) {
       searchedFreshDetail = true;
       const fresh = await this.tryResolveFreshDetailTarget(gatewayRuntime, seed, actual, version, isCurrent, job);
       if (fresh !== undefined) {
@@ -1313,7 +1599,7 @@ export class BookAcquisitionCoordinator {
     }
     const rawBooks = searchResult.data['books'];
     if (!Array.isArray(rawBooks)) return undefined;
-    const oldCanonical = canonicalLegadoUrlBase(actual.detailUrl);
+    const oldDescriptor = parseLegadoRequestDescriptor(actual.detailUrl);
     const exactCanonicalMatches: ResolvedDetailTarget[] = [];
     const fallbackMatches: ResolvedDetailTarget[] = [];
     for (const item of rawBooks) {
@@ -1334,9 +1620,11 @@ export class BookAcquisitionCoordinator {
       } catch (_invalidVars) {
         continue;
       }
-      const candCanonical = canonicalLegadoUrlBase(candDetailUrl);
+      const candDescriptor = parseLegadoRequestDescriptor(candDetailUrl);
+      const matchKind = classifyDetailCandidateMatch(oldDescriptor, candDescriptor);
+      if (matchKind === 'reject') continue;
       const target: ResolvedDetailTarget = { detailUrl: candDetailUrl, searchVariables: candVariables };
-      if (oldCanonical.length > 0 && candCanonical === oldCanonical) {
+      if (matchKind === 'exact') {
         exactCanonicalMatches.push(target);
       } else {
         fallbackMatches.push(target);

@@ -158,7 +158,7 @@ export struct ReaderActionMenuSurface {
     }.width('100%').height(this.menuActionHeight()).accessibilityLevel('no-hide-descendants');
     }
       .scale(readerPressScale(this.pressed(id), this.motionReduced()))
-      .opacity(readerPressOpacity(this.pressed(id), this.motionReduced(), this.action(id).enabled || this.action(id).busy ? 1 : 0.45))
+      .opacity(readerPressOpacity(this.pressed(id), this.motionReduced()))
       .animation(readerPressAnimation(this.motionReduced()))
       .width('100%').height(this.menuActionHeight()).padding(0).borderRadius(0)
       .id(this.actionIdPrefix.length > 0 ? this.actionIdPrefix + id : this.nativeId.length > 0 ? this.nativeId + '-item-' + id : '')
@@ -229,7 +229,7 @@ export struct ReaderActionMenuSurface {
           top: this.actionSheetSpec().rowPaddingY, bottom: this.actionSheetSpec().rowPaddingY });
       }
         .scale(readerPressScale(this.pressed(id), this.motionReduced()))
-        .opacity(readerPressOpacity(this.pressed(id), this.motionReduced(), this.action(id).enabled ? 1 : 0.45))
+        .opacity(readerPressOpacity(this.pressed(id), this.motionReduced()))
         .animation(readerPressAnimation(this.motionReduced()))
         .id(this.actionIdPrefix.length > 0 ? this.actionIdPrefix + id : '').width('100%').padding(0)
         .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.effectiveScheme(), 0, 0,
