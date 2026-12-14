@@ -377,6 +377,7 @@ export struct ReaderLibrarySearchSurface {
   @State private measurement: number = 0;
   @State private scopeKey: string = '';
   private mounted = false;
+  private lastScopeMode: LibrarySearchMode | undefined = undefined;
   private keyboardBack: () => boolean = (): boolean => this.consumeKeyboardBack();
 
   onHistoryCoverageChanged: (suppressed: boolean, identity: number, generation: number, mounting: number) => void =
@@ -426,8 +427,10 @@ export struct ReaderLibrarySearchSurface {
     const key = JSON.stringify([this.identity, this.navigationGeneration, this.mounting, this.mode]);
     if (this.scopeKey === key) return;
     this.resetPress();
+    const stayedIdle = this.mode === 'idle' && this.lastScopeMode === 'idle';
+    this.lastScopeMode = this.mode;
     this.scopeKey = key;
-    this.measurement += 1;
+    if (!stayedIdle) this.measurement += 1;
     this.draft = this.presentation.host.viewState.keywordDraft;
     if (this.mode === 'idle') return;
     this.presentation.model.claim();
@@ -557,7 +560,9 @@ export struct ReaderLibrarySearchSurface {
     }
     .width(44).height(44).padding(0).borderRadius(22)
     .id('reader-bookshelf-search-entry')
-    .attributeModifier(new ReaderActionAccessibility('搜索书籍', this.idleActionsInteractive, false, true,
+    .hitTestBehavior(this.idleActionsInteractive ? HitTestMode.Default : HitTestMode.None)
+    .accessibilityLevel(this.idleActionsInteractive ? 'auto' : 'no-hide-descendants')
+    .attributeModifier(new ReaderActionAccessibility('搜索书籍', true, false, true,
       new ReaderPressFeedback(Color.Transparent, this.scheme, 22, 22, this.idleActionsInteractive,
         this.press?.key === 'search', false), 'nativeButton'))
     .scale(readerPressScale(this.press?.key === 'search', this.reduceMotion))
@@ -583,7 +588,9 @@ export struct ReaderLibrarySearchSurface {
     }
     .width(44).height(44).padding(0).borderRadius(22)
     .id(this.moreIdentity)
-    .attributeModifier(new ReaderActionAccessibility('更多操作', this.idleActionsInteractive && this.moreIdentity.length > 0, false, true,
+    .hitTestBehavior(this.idleActionsInteractive && this.moreIdentity.length > 0 ? HitTestMode.Default : HitTestMode.None)
+    .accessibilityLevel(this.idleActionsInteractive && this.moreIdentity.length > 0 ? 'auto' : 'no-hide-descendants')
+    .attributeModifier(new ReaderActionAccessibility('更多操作', true, false, true,
       new ReaderPressFeedback(Color.Transparent, this.scheme, 22, 22, this.idleActionsInteractive && this.moreIdentity.length > 0,
         this.press?.key === 'more', false), 'nativeButton'))
     .scale(readerPressScale(this.press?.key === 'more', this.reduceMotion))
@@ -829,7 +836,8 @@ export struct ReaderLibrarySearchSurface {
         .expandSafeArea(this.nativeChrome() && this.topInset() > 0 ? [SafeAreaType.SYSTEM, SafeAreaType.CUTOUT] : [],
           this.nativeChrome() && this.topInset() > 0 ? [SafeAreaEdge.TOP] : [])
         .backgroundColor(this.mode === 'input' && this.nativeChrome() ? readerAppColor('TOK_PAPER', this.scheme) : Color.Transparent)
-        .hitTestBehavior(this.mode === 'input' && this.nativeChrome() ? HitTestMode.Default : HitTestMode.Transparent);
+        .hitTestBehavior(this.mode === 'input' && this.nativeChrome() ? HitTestMode.Default :
+          this.mode === 'idle' && !this.idleActionsInteractive ? HitTestMode.None : HitTestMode.Transparent);
       }
     }.width('100%').height('100%').hitTestBehavior(HitTestMode.Transparent);
   }

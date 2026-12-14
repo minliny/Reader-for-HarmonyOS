@@ -182,18 +182,29 @@ export interface SourceGroupListRow {
   groupId: string;
   name: string;
   count: number;
+  enabled: number;
   selected: boolean;
 }
 
-export function sourceGroupRows(catalog: SourceGroupCatalogData | undefined, selected: string = ''): SourceGroupListRow[] {
-  const counts = new Map<string, number>();
-  for (const member of catalog?.memberships ?? []) {
-    counts.set(member.groupId, (counts.get(member.groupId) ?? 0) + 1);
+export function sourceGroupRows(catalog: SourceGroupCatalogData | undefined, selected: string = '',
+  counts?: SourceGroupCountSummary): SourceGroupListRow[] {
+  let membershipCounts: Map<string, number> | undefined;
+  if (counts === undefined) {
+    membershipCounts = new Map<string, number>();
+    for (const member of catalog?.memberships ?? []) {
+      membershipCounts.set(member.groupId, (membershipCounts.get(member.groupId) ?? 0) + 1);
+    }
   }
-  return (catalog?.groups ?? []).map((group): SourceGroupListRow => ({
-    groupId: group.groupId, name: group.name, count: counts.get(group.groupId) ?? 0,
-    selected: group.groupId === selected,
-  }));
+  return (catalog?.groups ?? []).map((group): SourceGroupListRow => {
+    const stat = counts?.byGroup.get(group.groupId);
+    return {
+      groupId: group.groupId,
+      name: group.name,
+      count: stat !== undefined ? stat.total : (membershipCounts?.get(group.groupId) ?? 0),
+      enabled: stat?.enabled ?? 0,
+      selected: group.groupId === selected,
+    };
+  });
 }
 
 export function sourceGroupKey(group: SourceGroupListRow): string {
@@ -201,7 +212,7 @@ export function sourceGroupKey(group: SourceGroupListRow): string {
 }
 
 export function sourceGroupChanged(old: SourceGroupListRow, next: SourceGroupListRow): boolean {
-  return old.name !== next.name || old.count !== next.count || old.selected !== next.selected;
+  return old.name !== next.name || old.count !== next.count || old.enabled !== next.enabled || old.selected !== next.selected;
 }
 
 export interface SourceStatusCounts {
@@ -306,6 +317,26 @@ export function sourceGroupCounts(sources: BookSource[], catalog: SourceGroupCat
     }
   }
   return { total, enabled, ungroupedTotal, ungroupedEnabled, byGroup };
+}
+
+/** Caches `sourceGroupCounts` per `(sources, catalog)` snapshot reference so callers never rescan per row. */
+export function createSourceGroupCountsCache(
+  compute: (sources: BookSource[], catalog: SourceGroupCatalogData | undefined) => SourceGroupCountSummary = sourceGroupCounts,
+): (sources: BookSource[], catalog: SourceGroupCatalogData | undefined) => SourceGroupCountSummary {
+  let cachedSources: BookSource[] | undefined;
+  let cachedCatalog: SourceGroupCatalogData | undefined;
+  let hasCache = false;
+  let cachedSummary: SourceGroupCountSummary | undefined;
+  return (sources: BookSource[], catalog: SourceGroupCatalogData | undefined): SourceGroupCountSummary => {
+    if (hasCache && cachedSources === sources && cachedCatalog === catalog && cachedSummary !== undefined) {
+      return cachedSummary;
+    }
+    cachedSources = sources;
+    cachedCatalog = catalog;
+    cachedSummary = compute(sources, catalog);
+    hasCache = true;
+    return cachedSummary;
+  };
 }
 
 export function sourceGroupNameError(rawName: string, groups: SourceGroupRecord[], excludeGroupId?: string): string {
