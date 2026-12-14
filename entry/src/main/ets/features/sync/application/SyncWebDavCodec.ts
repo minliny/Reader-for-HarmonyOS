@@ -389,6 +389,47 @@ export function isAlreadyClosedWebDavTransactionError(error: unknown): boolean {
     message.includes('unknown or completed WebDAV transaction');
 }
 
+function canonicalWebDavComparisonUrl(raw: string): string {
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  try {
+    const parsed = url.URL.parseURL(trimmed);
+    const port = parsed.port && parsed.port !== '443' ? `:${parsed.port}` : '';
+    const pathname = parsed.pathname.replace(/\/+$/, '');
+    return `${parsed.protocol.toLowerCase()}//${parsed.hostname.toLowerCase()}${port}${pathname}`;
+  } catch (_) {
+    return trimmed;
+  }
+}
+
+export function canReuseSavedWebDavBackupPassword(
+  urlInput: string,
+  userInput: string,
+  savedUrl: string,
+  savedUser: string,
+  hasSavedBackupPassword: boolean,
+): boolean {
+  if (!hasSavedBackupPassword) {
+    return false;
+  }
+  let normalizedInput: string;
+  let normalizedSaved: string;
+  try {
+    normalizedInput = requireWebDavBaseUrl(urlInput);
+    normalizedSaved = requireWebDavBaseUrl(savedUrl);
+  } catch (_) {
+    return false;
+  }
+  const stored: StoredWebDavConfig = {
+    url: canonicalWebDavComparisonUrl(normalizedSaved),
+    directory: DEFAULT_WEBDAV_DIRECTORY,
+    user: savedUser.trim(),
+    password: '',
+    backupPassword: 'saved',
+    allowInsecureTls: false,
+  };
+  return reuseWebDavSecret('', stored, canonicalWebDavComparisonUrl(normalizedInput), userInput.trim(), true) === 'saved';
+}
+
 export function reuseWebDavSecret(
   entered: string,
   existing: StoredWebDavConfig | null,
@@ -399,7 +440,9 @@ export function reuseWebDavSecret(
   if (entered.length > 0) {
     return entered;
   }
-  if (existing !== null && existing.url === normalizedUrl && existing.user === user) {
+  if (existing !== null &&
+    canonicalWebDavComparisonUrl(existing.url) === canonicalWebDavComparisonUrl(normalizedUrl) &&
+    existing.user === user) {
     return backup ? existing.backupPassword : existing.password;
   }
   return '';

@@ -14,6 +14,7 @@ import { ReaderStandardPage } from '../../../ui/layout/ReaderStandardPage';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { CategorySection } from '../../../ui/patterns/CategorySection';
 import { SyncGateway } from '../application/SyncGateway';
+import { canReuseSavedWebDavBackupPassword } from '../application/SyncWebDavCodec';
 
 @Component
 export struct ReaderWebDavConfigPage {
@@ -174,7 +175,13 @@ export struct WebDavConfigurationForm {
   private ready(): boolean { return this.current(this.revision) && !this.loading && this.action === undefined; }
 
   private backupPasswordPlaceholder(): string {
-    return this.hasSavedBackupPassword && this.url.trim() === this.savedUrl && this.user.trim() === this.savedUser
+    return canReuseSavedWebDavBackupPassword(
+      this.url,
+      this.user,
+      this.savedUrl,
+      this.savedUser,
+      this.hasSavedBackupPassword,
+    )
       ? '留空保持原备份密码'
       : '必填，用于加密备份';
   }

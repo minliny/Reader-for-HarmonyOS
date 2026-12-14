@@ -1511,7 +1511,6 @@ export class ReaderPageTurnController {
         this.effects.measurePageAt(chapter, target.chapterOffset, playbackCurrent);
         return { kind: 'preparing' };
       }
-      const cached = this.ctx.shared.chapterWindow.get(target.chapterIndex) !== undefined;
       const facts = this.ctx.renderState.published;
       const materializedOrigin = facts.currentLayoutMap === undefined ? undefined : facts.captureMaterializedChapterContext();
       this.effects.measurePreviousChapter(
@@ -1522,7 +1521,7 @@ export class ReaderPageTurnController {
         materializedOrigin,
         target.chapterOffset,
       );
-      return cached ? { kind: 'started' } : { kind: 'preparing' };
+      return { kind: 'preparing' };
     }
     const previousChapter = this.unindexedPreviousChapter(chapter);
     if (previousChapter === undefined) {

@@ -36,6 +36,7 @@ import { SourceActionDock } from './SourceActionDock';
 import {
   applyCheckItemResult,
   buildSourceCheckSheetRows,
+  collectDisableExpectedVersions,
   formatSourceCheckDuration,
   initCheckItems,
   mergeCheckItemsWithSources,
@@ -874,7 +875,10 @@ export struct SourceCheckSheet {
           label: '禁用失效项',
           onAction: (): void => {
             if (this.checkGeneration === generation && this.acceptsAction()) {
-              void this.disableSources(targetIds);
+              const liveIds = targetIds.filter((id: string): boolean => this.summary.recommendedDisableIds.includes(id));
+              if (liveIds.length > 0) {
+                void this.disableSources(liveIds);
+              }
             }
           },
         },
@@ -889,6 +893,7 @@ export struct SourceCheckSheet {
     nextEnabled: boolean,
     blockedMessage: string,
     onUpdated: (result: SourceToggleBatchResult, generation: number) => void,
+    expectedSourceVersions?: Record<string, string>,
   ): Promise<void> {
     const orchestrator = this.host();
     if (!this.mounted || !this.visible || !this.isCurrent() ||
@@ -898,7 +903,13 @@ export struct SourceCheckSheet {
     this.onError('');
     this.setToggling(true);
     try {
-      const result = await orchestrator.setEnabled(this.identity, targetIds, nextEnabled, true);
+      const result = await orchestrator.setEnabled(
+        this.identity,
+        targetIds,
+        nextEnabled,
+        true,
+        expectedSourceVersions,
+      );
       if (!this.mounted || !this.visible || !this.isCurrent() || this.checkGeneration !== generation) return;
       if (result.blocked) {
         this.runError = blockedMessage;
@@ -908,6 +919,7 @@ export struct SourceCheckSheet {
         onUpdated(result, generation);
       } else if (result.errorMessage !== undefined && result.errorMessage.length > 0) {
         this.runError = result.errorMessage;
+        this.onError(result.errorMessage);
       }
     } finally {
       if (this.mounted && this.checkGeneration === generation) {
@@ -917,13 +929,26 @@ export struct SourceCheckSheet {
   }
 
   private async disableSources(targetIds: string[]): Promise<void> {
+    const expectedVersions = collectDisableExpectedVersions(this.items, targetIds);
+    const qualifiedIds = targetIds.filter((id: string): boolean => expectedVersions[id] !== undefined);
+    if (qualifiedIds.length === 0) {
+      this.runError = '书源规则已变化，请重新检测后再禁用';
+      this.onError(this.runError);
+      return;
+    }
     const single = !this.isBatchMode();
     await this.runToggle(
-      targetIds,
+      qualifiedIds,
       false,
       '部分书源状态待核对，请关闭检测面板后在页面顶部核对原操作',
       (result: SourceToggleBatchResult, generation: number): void => {
         const disabledIds = result.updatedIds.slice();
+        const undoVersions: Record<string, string> = {};
+        if (result.updatedVersions !== undefined) {
+          for (const entry of Object.entries(result.updatedVersions)) {
+            undoVersions[entry[0]] = entry[1];
+          }
+        }
         const message = result.failedCount > 0
           ? `已禁用 ${disabledIds.length} 个书源，${result.failedCount} 个失败`
           : single ? '已禁用此书源' : `已禁用 ${disabledIds.length} 个书源`;
@@ -939,7 +964,7 @@ export struct SourceCheckSheet {
               label: '撤销',
               onAction: (): void => {
                 if (this.checkGeneration === generation && this.acceptsAction()) {
-                  void this.undoDisable(disabledIds);
+                  void this.undoDisable(disabledIds, undoVersions);
                 }
               },
             },
@@ -947,10 +972,14 @@ export struct SourceCheckSheet {
           (): boolean => this.mounted && this.visible && this.isCurrent() && this.checkGeneration === generation,
         );
       },
+      expectedVersions,
     );
   }
 
-  private async undoDisable(disabledIds: string[]): Promise<void> {
+  private async undoDisable(
+    disabledIds: string[],
+    expectedSourceVersions?: Record<string, string>,
+  ): Promise<void> {
     await this.runToggle(
       disabledIds,
       true,
@@ -970,6 +999,7 @@ export struct SourceCheckSheet {
           (): boolean => this.mounted && this.visible && this.isCurrent() && this.checkGeneration === generation,
         );
       },
+      expectedSourceVersions,
     );
   }
 
@@ -1110,7 +1140,7 @@ export struct SourceCheckSheet {
               .lineHeight('15fp')
               .fontWeight(FontWeight.Medium)
               .fontColor(readerAppColor('TOK_MUTED', this.scheme));
-            Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(6) } }) {
+            Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(16) } }) {
               ForEach([0, 1], (idx: number): void => {
                 SourceCheckConfigChip({
                   label: idx === 0 ? '搜索' : '发现',
@@ -1133,7 +1163,7 @@ export struct SourceCheckSheet {
               .lineHeight('15fp')
               .fontWeight(FontWeight.Medium)
               .fontColor(readerAppColor('TOK_MUTED', this.scheme));
-            Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(6) } }) {
+            Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(16) } }) {
               ForEach(SOURCE_CHECK_DEPTH_LABELS.slice(), (label: string, idx: number): void => {
                 SourceCheckConfigChip({
                   label,
@@ -1164,7 +1194,7 @@ export struct SourceCheckSheet {
                 .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
                 .onChange((value: string): void => { this.checkKeyword = value; });
 
-              Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(6) } }) {
+              Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(16) } }) {
                 ForEach(SOURCE_CHECK_KEYWORD_PRESETS.slice(), (preset: string): void => {
                   SourceCheckConfigChip({
                     label: preset,

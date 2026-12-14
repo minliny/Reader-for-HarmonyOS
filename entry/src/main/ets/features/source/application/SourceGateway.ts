@@ -556,25 +556,32 @@ export class SourceGateway {
    * or when Core echoes a mismatched state — the page keeps a non-optimistic
    * toggle and reloads the list only after a confirmed success.
    */
-  async updateSource(sourceId: string, patch: SourcePatch, current?: () => boolean): Promise<void> {
+  async updateSource(sourceId: string, patch: SourcePatch, current?: () => boolean): Promise<string | undefined> {
     if (patch.enabled === undefined) {
       throw new Error('source.update requires an enabled flag');
     }
+    const params: JsonObject = { sourceId, enabled: patch.enabled };
+    if (typeof patch.expectedSourceVersion === 'string' && patch.expectedSourceVersion.trim().length > 0) {
+      params['expectedSourceVersion'] = patch.expectedSourceVersion.trim();
+    }
     if (this.supportsOriginalSourceManagement()) {
-      const params: JsonObject = { sourceId, enabled: patch.enabled };
+      let updatedSourceVersion: string | undefined = undefined;
       await RulesMutationOwner.forRuntime(this.runtimeOwner).run('书源开关',
         current ?? ((): boolean => ReaderRuntimeOwner.isCurrent(this.runtimeOwner)),
         async (request, confirmed): Promise<void> => {
           const event = await request('source.update', params);
           this.qualifyOriginalSource('source.update', params, event.data);
+          const source = event.data['source'] as JsonObject | undefined;
+          const version = source?.['sourceVersion'];
+          updatedSourceVersion = typeof version === 'string' && version.trim().length > 0 ? version.trim() : undefined;
           confirmed();
         }, this.writeEvidence, undefined);
-      return;
+      return updatedSourceVersion;
     }
-    const result = await this.runtimeOwner.request('source.update', {
-      sourceId,
-      enabled: patch.enabled,
-    }, { canDispatch: current, onDispatch: (): void => this.writeEvidence?.dispatched() }).catch((error: Error) => {
+    const result = await this.runtimeOwner.request('source.update', params, {
+      canDispatch: current,
+      onDispatch: (): void => this.writeEvidence?.dispatched(),
+    }).catch((error: Error) => {
       // Typed Core admission refusal happens before executing this command.
       // Generic transport/echo errors retain the actual dispatched evidence.
       if (isReaderCoreTransactionPendingError(error)) this.writeEvidence?.rejectedBeforeExecution();
@@ -592,6 +599,8 @@ export class SourceGateway {
       );
     }
     this.writeEvidence?.confirmed();
+    const version = source['sourceVersion'];
+    return typeof version === 'string' && version.trim().length > 0 ? version.trim() : undefined;
   }
 
   /** Delete sources in Core, then idempotently remove their Host sessions. */

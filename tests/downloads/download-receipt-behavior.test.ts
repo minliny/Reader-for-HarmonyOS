@@ -2006,3 +2006,79 @@ test('foreground replay waits for the completing text prefetch owner and settles
       await coordinator.close();
     }
   });
+
+test('real Core cache.clear rejects stale expectedCatalogVersion/expectedChapterId with 0 deletes and replays committed receipt', async (t) => {
+  const cli = await openDownloadCore(t);
+  const targetBook = { sourceId: 'src-clear-guard', bookId: 'book-clear-guard', title: 'Clear Guard Book', author: 'Author' };
+  await importDownloadSource(cli, targetBook.sourceId);
+  await installDownloadCatalog(cli, targetBook, 2);
+  await cacheDownloadChapter(cli, targetBook, 0, 'Cached body 0');
+  await cacheDownloadChapter(cli, targetBook, 1, 'Cached body 1');
+
+  const openRes = await cli.request('cache.book.status', {
+    sourceId: targetBook.sourceId,
+    bookId: targetBook.bookId,
+    includeGlobalStats: false,
+    includeChapterStates: true,
+  });
+  const catalogVersion = openRes.data['catalogVersion'] as string;
+  assert.ok(typeof catalogVersion === 'string' && catalogVersion.length > 0);
+  const ch0Url = downloadChapterUrl(targetBook.bookId, 0);
+
+  // Stale catalogVersion & stale chapterId must reject atomically with 0 deleted chapters.
+  const offline = new ReadingOfflineGateway(createDownloadRuntimePortFixture(cli));
+  const sessionStub = {
+    identity: { sourceId: targetBook.sourceId, bookId: targetBook.bookId },
+    contentKind: 'text',
+    catalogVersion,
+    entries: [
+      { index: 0, title: 'Chapter 0', url: ch0Url, navigable: true },
+      { index: 1, title: 'Chapter 1', url: downloadChapterUrl(targetBook.bookId, 1), navigable: true },
+    ],
+  };
+
+  const isCatalogStaleError = (err: unknown): boolean => {
+    const details = (err as { event?: { error?: { details?: Record<string, unknown> } } }).event?.error?.details;
+    return details?.['reason'] === 'catalog_stale' || (err instanceof Error && /catalog_stale/.test(err.message));
+  };
+  await assert.rejects(
+    offline.clearChapter(sessionStub as never, 0, () => true, undefined, {
+      expectedCatalogVersion: `${catalogVersion}-stale`,
+      expectedChapterId: ch0Url,
+    }),
+    isCatalogStaleError,
+  );
+  await assert.rejects(
+    offline.clearChapter(sessionStub as never, 0, () => true, undefined, {
+      expectedCatalogVersion: catalogVersion,
+      expectedChapterId: 'https://example.test/wrong-chapter',
+    }),
+    isCatalogStaleError,
+  );
+  const statusAfterDrift = await cli.request('cache.book.status', {
+    sourceId: targetBook.sourceId,
+    bookId: targetBook.bookId,
+    includeGlobalStats: false,
+    includeChapterStates: true,
+  });
+  const chaptersAfterDrift = statusAfterDrift.data['chapters'] as Array<{ chapterIndex: number; cachedBytes?: number }>;
+  assert.ok((chaptersAfterDrift.find(c => c.chapterIndex === 0)?.cachedBytes ?? 0) > 0);
+  assert.ok((chaptersAfterDrift.find(c => c.chapterIndex === 1)?.cachedBytes ?? 0) > 0);
+
+  // Matching identity clears chapter 0, and retrying with the same M2 binding replays the committed receipt.
+  const operationId = '00000000-0014-7d1a-8123-000000000099/1';
+  const clearParams = {
+    operationId,
+    sequence: 1,
+    scope: 'chapter',
+    sourceId: targetBook.sourceId,
+    bookId: targetBook.bookId,
+    chapterIndex: 0,
+    expectedCatalogVersion: catalogVersion,
+    expectedChapterId: ch0Url,
+  };
+  const cleared = await cli.request('cache.clear', clearParams);
+  assert.ok(Number(cleared.data['chapterEntriesRemoved'] ?? 0) >= 1);
+  const replayed = await cli.request('cache.clear', clearParams);
+  assert.deepEqual(replayed.data, cleared.data);
+});

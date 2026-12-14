@@ -765,26 +765,37 @@ export class ReadingOfflineGateway {
     await Promise.all(workers);
   }
 
-  async clearBook(session: RemoteReadingSession, isCurrent?: OfflineRequestGuard, evidence?: ReaderWriteEvidence): Promise<void> {
+  async clearBook(session: RemoteReadingSession, isCurrent?: OfflineRequestGuard, evidence?: ReaderWriteEvidence,
+    expected?: { expectedCatalogVersion?: string }): Promise<void> {
+    const expectedCatalogVersion = expected?.expectedCatalogVersion ??
+      (session.identity.sourceId !== 'local' && typeof session.catalogVersion === 'string' && session.catalogVersion.trim().length > 0
+        ? session.catalogVersion : undefined);
     return this.clearBookIdentity(
       session.identity.sourceId,
       session.identity.bookId,
       isCurrent,
       evidence,
       session.contentKind === 'manga',
+      expectedCatalogVersion === undefined ? undefined : { expectedCatalogVersion },
     );
   }
 
   /** Uses the existing receipt/position transaction with an exact chapter
    * scope; callers must withdraw and settle the corresponding downloader. */
   async clearChapter(session: RemoteReadingSession, chapterIndex: number, isCurrent?: OfflineRequestGuard,
-    evidence?: ReaderWriteEvidence): Promise<void> {
-    if (!session.entries.some(entry => entry.index === chapterIndex && entry.navigable !== false)) throw new Error('目标章节不可用');
+    evidence?: ReaderWriteEvidence, expected?: { expectedCatalogVersion?: string; expectedChapterId?: string }): Promise<void> {
+    const entry = session.entries.find(candidate => candidate.index === chapterIndex && candidate.navigable !== false);
+    if (entry === undefined) throw new Error('目标章节不可用');
     if (session.identity.sourceId === 'local') throw new Error('本地导入正文不是临时下载内容');
     this.assertCurrent(isCurrent);
     const identity = { ...session.identity };
     const manga = session.contentKind === 'manga';
     const params: JsonObject = { scope: 'chapter', ...identity, chapterIndex };
+    const expectedCatalogVersion = expected?.expectedCatalogVersion ??
+      (typeof session.catalogVersion === 'string' && session.catalogVersion.trim().length > 0 ? session.catalogVersion : undefined);
+    const expectedChapterId = expected?.expectedChapterId ?? (entry.url.trim().length > 0 ? entry.url : undefined);
+    if (expectedCatalogVersion !== undefined) params['expectedCatalogVersion'] = expectedCatalogVersion;
+    if (expectedChapterId !== undefined) params['expectedChapterId'] = expectedChapterId;
     await this.clearWithImages(params, identity, 'chapter', isCurrent, evidence, manga ? undefined : false, chapterIndex);
   }
 
@@ -794,12 +805,16 @@ export class ReadingOfflineGateway {
     isCurrent?: OfflineRequestGuard,
     evidence?: ReaderWriteEvidence,
     manga: boolean = false,
+    expected?: { expectedCatalogVersion?: string },
   ): Promise<void> {
     if (sourceId.trim().length === 0 || bookId.trim().length === 0) {
       throw new Error('offline book identity must be non-blank');
     }
     this.assertCurrent(isCurrent);
     const params: JsonObject = { scope: 'book', sourceId, bookId };
+    if (sourceId !== 'local' && typeof expected?.expectedCatalogVersion === 'string' && expected.expectedCatalogVersion.trim().length > 0) {
+      params['expectedCatalogVersion'] = expected.expectedCatalogVersion;
+    }
     await this.clearWithImages(params, { sourceId, bookId }, 'book', isCurrent, evidence, manga);
   }
 

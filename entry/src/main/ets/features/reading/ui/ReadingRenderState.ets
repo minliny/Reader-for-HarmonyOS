@@ -230,6 +230,7 @@ interface PendingAdjacentPrepareJob {
   readonly preparation: ReaderPageTurnPreparation;
   readonly selectionToken: number;
   readonly lifecycleToken: number;
+  readonly canonicalEndWalk?: boolean;
   readonly onReady: (prepared: PreparedReaderPageTurn) => void;
   readonly onError: (error: Error) => void;
 }

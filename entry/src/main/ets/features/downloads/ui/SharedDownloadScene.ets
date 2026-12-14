@@ -20,15 +20,18 @@ import { ReaderBottomActionDock } from '../../../ui/surfaces/ReaderBottomActionD
 import { DownloadBookView, DownloadChapter } from '../application/DownloadCore';
 import type { SharedDownloadAction, SharedDownloadJob } from '../application/SharedDownloadCoordinator';
 import {
-  canSelectDownloadBook, downloadChapterRowKey, resolveDownloadChapterRow, downloadDeleteIdentity,
-  isSharedDownloadActionAllowed, resolveSharedDownloadActionCapabilities, sortDownloadBookViews,
+  canSelectDownloadBook, downloadChapterRowKey, resolveDownloadChapterRow, sortDownloadBookViews,
   type SharedDownloadActionCapabilities,
 } from '../presentation/SharedDownloadActionPolicy';
 import {
-  SharedDownloadPresentation, downloadInitialView, freezeDownloadChapterTargets, freezeDownloadRangeSnapshot,
-  resolveDownloadChapterTargets, resolveDownloadRangeTargets, validateDownloadActionTargets,
-  type DownloadChapterTarget, type DownloadPaint, type DownloadPolicy, type DownloadRangeSnapshotEntry,
-  type DownloadReadingEntry,
+  clearFrozenChapterMenu, confirmFrozenChapterDelete, dispatchFrozenChapterAction,
+  freezeDownloadRangeDialog, openFrozenChapterMenu, reconcileFrozenChapterMenu,
+  requestFrozenChapterDelete, resolveFrozenChapterCapabilities, resolveFrozenChapterRead,
+  resolveFrozenDownloadRange,
+  type DownloadChapterMenuState, type DownloadSheetKind, type FrozenDownloadChapterSelection,
+} from '../presentation/SharedDownloadChapterSelection';
+import {
+  SharedDownloadPresentation, downloadInitialView, type DownloadPaint, type DownloadPolicy, type DownloadReadingEntry,
 } from '../presentation/SharedDownloadPresentation';
 import { DownloadBookRowModel, DownloadChapterRowModel } from '../presentation/SharedDownloadRowModels';
 import {
@@ -47,7 +50,7 @@ import { SharedDownloadSheetContent } from './SharedDownloadSheetContent';
 import { ReaderSearchField } from '../../../ui/controls/ReaderSearchField';
 import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 
-type Sheet = '' | 'filter' | 'storage' | 'actions' | 'range' | 'delete' | 'cleanup';
+type Sheet = DownloadSheetKind;
 
 const DOWNLOAD_TYPE_TABS: ReaderOptionChoice[] = [
   { id: 'all', label: '全部', controlId: 'reader-download:tab-all' },
@@ -82,7 +85,7 @@ export struct SharedDownloadScene {
   @State private paint: DownloadPaint = { rows: [], jobs: [], loading: false, error: '', storage: {}, storageBusy: false, hydratingKeys: [] };
   @State private recovery: ReaderRecoveryView = { message: '', visible: false, canRetry: false, generation: 0 };
   @State private sheet: Sheet = '';
-  @State private selected: DownloadChapterTarget[] = [];
+  @State private selected: number[] = [];
   @State private targetBook: string = '';
   @State private rangeFirst: string = '';
   @State private rangeLast: string = '';
@@ -96,7 +99,8 @@ export struct SharedDownloadScene {
   @State private viewportWidth: number = 0;
   private identity: string = '';
   private deleteIdentity: string = '';
-  private rangeFrozenTargets: DownloadRangeSnapshotEntry[] = [];
+  private frozenChapters: FrozenDownloadChapterSelection | undefined = undefined;
+  private rangeFrozenBook: FrozenDownloadChapterSelection | undefined = undefined;
   private mounted: boolean = false;
   private readonly books: ReaderArrayDataSource<DownloadBookRowModel> = new ReaderArrayDataSource();
   private readonly chapters: ReaderArrayDataSource<DownloadChapterRowModel> = new ReaderArrayDataSource();
@@ -122,18 +126,37 @@ export struct SharedDownloadScene {
     this.scrollRestoreRequest += 1;
   }
 
-  private dismissSheet(): void {
-    this.sheet = '';
-    this.targetBook = '';
-    this.selected = [];
-    this.deleteIdentity = '';
-    this.rangeFrozenTargets = [];
+  private menuState(): DownloadChapterMenuState {
+    return {
+      sheet: this.sheet,
+      targetBook: this.targetBook,
+      selected: this.selected,
+      frozenChapters: this.frozenChapters,
+      rangeFrozenBook: this.rangeFrozenBook,
+      deleteIdentity: this.deleteIdentity,
+    };
+  }
+
+  private applyMenuState(next: DownloadChapterMenuState, clearBookSelection: boolean = false): void {
+    this.sheet = next.sheet;
+    this.targetBook = next.targetBook;
+    this.selected = next.selected.slice();
+    this.frozenChapters = next.frozenChapters;
+    this.rangeFrozenBook = next.rangeFrozenBook;
+    this.deleteIdentity = next.deleteIdentity;
+    if (clearBookSelection) {
+      this.selecting = false;
+      this.selectedBooks = [];
+    }
   }
 
   private resetSelectionState(): void {
-    this.dismissSheet();
-    this.selecting = false;
-    this.selectedBooks = [];
+    this.applyMenuState(clearFrozenChapterMenu(), true);
+  }
+
+  private closeSheet(saveView: boolean = false): void {
+    this.applyMenuState(clearFrozenChapterMenu());
+    if (saveView) this.saveView();
   }
 
   private capturePaint(): void {
@@ -151,6 +174,11 @@ export struct SharedDownloadScene {
     }
     this.paint = this.presentation.paint;
     this.recovery = this.presentation.recovery;
+    const reconciled = reconcileFrozenChapterMenu(this.menuState(), this.identity, this.paint.rows);
+    if (reconciled.stale) {
+      this.applyMenuState(reconciled.state);
+      this.onFeedback('目录已更新，请重新选择');
+    }
     this.reloadRows();
   }
 
@@ -276,8 +304,11 @@ export struct SharedDownloadScene {
   }
 
   private showDetail(detailKey: string): void {
-    this.dismissSheet();
     this.saveView();
+    if (this.sheet.length > 0 || this.frozenChapters !== undefined || this.rangeFrozenBook !== undefined ||
+      this.selected.length > 0 || this.targetBook.length > 0) {
+      this.applyMenuState(clearFrozenChapterMenu());
+    }
     // Only branch replacement supplies an animation clock. The page, its input
     // surface and the Scroller stay mounted while ListItem transitions run.
     const change = (): void => {
@@ -308,7 +339,7 @@ export struct SharedDownloadScene {
 
   private consumeBack(): boolean {
     if (!this.current()) return false;
-    if (this.sheet !== '') { this.dismissSheet(); return true; }
+    if (this.sheet !== '') { this.closeSheet(); return true; }
     if (this.selecting) { this.resetSelectionState(); return true; }
     if (this.view.detailKey.length === 0) return false;
     this.showDetail('');
@@ -325,15 +356,8 @@ export struct SharedDownloadScene {
       : book === undefined ? [] : [book];
   }
 
-  private targetChapters(book: DownloadBookView | undefined): DownloadChapter[] | undefined {
-    if (this.selected.length === 0) return undefined;
-    return resolveDownloadChapterTargets(book, this.selected).chapters;
-  }
-
   private actionCapabilities(): SharedDownloadActionCapabilities {
-    const books = this.targetBooks();
-    const chapters = books.length === 1 ? this.targetChapters(books[0]) : undefined;
-    return resolveSharedDownloadActionCapabilities(books, this.paint.jobs, chapters);
+    return resolveFrozenChapterCapabilities(this.menuState(), this.identity, this.paint.rows, this.paint.jobs, this.targetBooks());
   }
 
   private chapterKey(book: string, chapter: number): string {
@@ -353,6 +377,20 @@ export struct SharedDownloadScene {
   private activateChapterByKey(index: number, key: string, control?: SharedDownloadReadingControl): void {
     const book = this.detail();
     if (!this.current() || book === undefined) return;
+    if (control !== undefined && this.frozenChapters !== undefined) {
+      const readResult = resolveFrozenChapterRead(this.menuState(), this.identity, this.paint.rows);
+      if (readResult.stale) {
+        this.applyMenuState(readResult.nextState);
+        this.onFeedback('目录已更新，请重新选择');
+        return;
+      }
+      if (readResult.accepted && readResult.book !== undefined && readResult.chapter !== undefined) {
+        this.applyMenuState(readResult.nextState);
+        this.saveView();
+        void this.presentation.read(this.identity, readResult.book, readResult.chapter, control, this.onRead, this.onFeedback);
+      }
+      return;
+    }
     const chapter = resolveDownloadChapterRow(this.identity, book, index, key);
     if (chapter === undefined) return;
     if (control !== undefined) {
@@ -361,10 +399,8 @@ export struct SharedDownloadScene {
       void this.presentation.read(this.identity, book, chapter, control, this.onRead, this.onFeedback);
       return;
     }
-    this.dismissSheet();
-    this.selected = freezeDownloadChapterTargets([chapter]);
-    this.targetBook = book.key;
-    this.sheet = 'actions';
+    const opened = openFrozenChapterMenu(this.identity, book, chapter);
+    if (opened !== undefined) this.applyMenuState(opened);
   }
 
   private openBookActionsByKey(key: string): void {
@@ -374,8 +410,7 @@ export struct SharedDownloadScene {
 
   private openBookActions(book: DownloadBookView): void {
     if (!this.current()) return;
-    this.dismissSheet();
-    this.targetBook = book.key;
+    this.applyMenuState(clearFrozenChapterMenu(book.key));
     this.sheet = 'actions';
   }
 
@@ -414,43 +449,41 @@ export struct SharedDownloadScene {
 
   private perform(action: SharedDownloadAction): void {
     if (!this.current()) return;
-    const validation = validateDownloadActionTargets(
-      this.paint.rows, this.targetBook, this.selectedBooks, this.selecting, this.selected,
-    );
-    if (validation.drifted) {
-      this.dismissSheet();
-      this.onFeedback('书籍或章节已变化，请重新选择');
+    const result = dispatchFrozenChapterAction(this.menuState(), this.identity, this.paint.rows, this.paint.jobs, action, this.targetBooks());
+    if (result.stale) {
+      this.applyMenuState(result.nextState);
+      this.onFeedback('目录已更新，请重新选择');
       return;
     }
-    const books = validation.books;
-    const chapters = validation.chapters;
-    const capabilities = resolveSharedDownloadActionCapabilities(books, this.paint.jobs, chapters);
-    if (!isSharedDownloadActionAllowed(action, capabilities)) return;
-    this.resetSelectionState();
-    if (books.length > 0) void this.presentation.operate(this.identity, action, books, chapters, this.onFeedback);
+    if (!result.accepted) return;
+    this.applyMenuState(result.nextState, true);
+    if (result.books.length > 0) void this.presentation.operate(this.identity, action, result.books, result.chapters, this.onFeedback);
   }
 
   private setRange(): void {
-    const book = this.chosenBook();
-    if (book === undefined) {
-      this.dismissSheet();
-      this.onFeedback('书籍或章节已变化，请重新选择');
+    const result = resolveFrozenDownloadRange(
+      this.identity,
+      this.paint.rows,
+      this.rangeFrozenBook,
+      Number(this.rangeFirst),
+      Number(this.rangeLast),
+    );
+    if (result.stale) {
+      this.closeSheet();
+      this.onFeedback('目录已更新，请重新选择');
       return;
     }
-    const first = Number(this.rangeFirst), last = Number(this.rangeLast);
-    const maxCount = this.rangeFrozenTargets.length > 0 ? this.rangeFrozenTargets.length : book.chapters.length;
-    if (!Number.isInteger(first) || !Number.isInteger(last) || first < 1 || first > last || last > maxCount) {
+    if (result.invalidRange) {
       this.onFeedback('请输入有效的起始章和结束章');
       return;
     }
-    const resolved = resolveDownloadRangeTargets(book, this.rangeFrozenTargets, first, last);
-    if (resolved.drifted) {
-      this.dismissSheet();
-      this.onFeedback('书籍或章节已变化，请重新选择');
+    if (result.empty || result.frozenChapters === undefined) {
+      this.onFeedback('此范围没有可下载的章节');
       return;
     }
-    if (resolved.empty) { this.onFeedback('此范围没有可下载的章节'); return; }
-    this.selected = resolved.targets;
+    this.frozenChapters = result.frozenChapters;
+    this.rangeFrozenBook = undefined;
+    this.selected = result.frozenChapters.chapters.map(row => row.index);
     this.perform('download');
   }
 
@@ -620,16 +653,23 @@ export struct SharedDownloadScene {
               variant: 'tonal',
               visualSize: 'small',
               scheme: this.scheme,
-              actionEnabled: this.detail()?.ready === true && (this.detail()?.chapters.length ?? 0) > 0,
+              actionEnabled: this.detail()?.confirmed === true && this.detail()?.ready === true && (this.detail()?.chapters.length ?? 0) > 0,
               onAction: (): void => {
                 const book = this.detail();
-                if (!this.chaptersCurrent() || book === undefined || !book.ready || book.chapters.length === 0) return;
-                this.dismissSheet();
-                this.targetBook = this.view.detailKey;
-                this.rangeFrozenTargets = freezeDownloadRangeSnapshot(book.chapters);
+                if (!this.chaptersCurrent() || book === undefined) return;
+                const frozenRange = freezeDownloadRangeDialog(this.identity, book);
+                if (frozenRange === undefined) return;
+                const cleared = clearFrozenChapterMenu(this.view.detailKey);
+                this.applyMenuState({
+                  sheet: 'range',
+                  targetBook: cleared.targetBook,
+                  selected: cleared.selected,
+                  frozenChapters: cleared.frozenChapters,
+                  rangeFrozenBook: frozenRange,
+                  deleteIdentity: cleared.deleteIdentity,
+                });
                 this.rangeFirst = '1';
-                this.rangeLast = String(book.chapters.length);
-                this.sheet = 'range';
+                this.rangeLast = String(frozenRange.chapters.length);
               },
             });
           }
@@ -688,28 +728,23 @@ export struct SharedDownloadScene {
       rangeLast: this.rangeLast,
       capabilities: this.actionCapabilities(),
       isCurrent: (): boolean => this.current(),
-      onClose: (): void => { if (this.current()) { this.dismissSheet(); this.saveView(); } },
+      onClose: (): void => { if (this.current()) this.closeSheet(true); },
       onSelectState: (state: SharedDownloadFilterState): void => this.updateListFilter({ state }),
       onSelectType: (type: SharedDownloadFilterType): void => this.updateListFilter({ type }),
-      onDoneFilter: (): void => { this.dismissSheet(); this.saveView(); },
+      onDoneFilter: (): void => { this.closeSheet(true); },
       onConfigurePolicy: (policy: DownloadPolicy): void => {
         void this.presentation.storageAction(this.identity, policy, this.onFeedback);
       },
       onRequestCleanup: (): void => { this.sheet = 'cleanup'; },
       onPerformAction: (action: SharedDownloadAction): void => this.perform(action),
       onRequestDelete: (): void => {
-        const validation = validateDownloadActionTargets(
-          this.paint.rows, this.targetBook, this.selectedBooks, this.selecting, this.selected,
-        );
-        if (validation.drifted) {
-          this.dismissSheet();
-          this.onFeedback('书籍或章节已变化，请重新选择');
+        const result = requestFrozenChapterDelete(this.menuState(), this.identity, this.paint.rows, this.paint.jobs, this.targetBooks());
+        if (result.stale) {
+          this.applyMenuState(result.nextState);
+          this.onFeedback('目录已更新，请重新选择');
           return;
         }
-        const capabilities = resolveSharedDownloadActionCapabilities(validation.books, this.paint.jobs, validation.chapters);
-        if (!capabilities.canDelete) return;
-        this.deleteIdentity = downloadDeleteIdentity(validation.books, validation.chapters);
-        this.sheet = 'delete';
+        if (result.accepted) this.applyMenuState(result.nextState);
       },
       onChangeRangeFirst: (value: string): void => { this.rangeFirst = value; },
       onChangeRangeLast: (value: string): void => { this.rangeLast = value; },
@@ -724,21 +759,24 @@ export struct SharedDownloadScene {
 
   private confirm(action: string): void {
     if (!this.current()) return;
-    if (action !== 'confirm') { this.dismissSheet(); return; }
+    if (action !== 'confirm') { this.closeSheet(); return; }
     if (this.sheet === 'cleanup') {
-      this.dismissSheet();
+      this.closeSheet();
       void this.presentation.storageAction(this.identity, undefined, this.onFeedback);
     } else if (this.sheet === 'delete') {
-      const frozen = this.deleteIdentity;
-      const validation = validateDownloadActionTargets(
-        this.paint.rows, this.targetBook, this.selectedBooks, this.selecting, this.selected, frozen,
-      );
-      if (validation.drifted) {
-        this.dismissSheet();
-        this.onFeedback('书籍或章节已变化，请重新选择');
+      const wasChapterSelection = this.frozenChapters !== undefined;
+      const result = confirmFrozenChapterDelete(this.menuState(), this.identity, this.paint.rows, this.paint.jobs, this.targetBooks());
+      if (result.stale) {
+        this.applyMenuState(result.nextState);
+        this.onFeedback(wasChapterSelection ? '目录已更新，请重新选择' : '书籍或章节已变化，请重新选择要删除的内容');
         return;
       }
-      this.perform('delete');
+      if (!result.accepted) {
+        this.applyMenuState(result.nextState);
+        return;
+      }
+      this.applyMenuState(result.nextState, true);
+      if (result.books.length > 0) void this.presentation.operate(this.identity, 'delete', result.books, result.chapters, this.onFeedback);
     }
   }
 
@@ -760,7 +798,7 @@ export struct SharedDownloadScene {
       scheme: this.scheme, scrimRole: 'modal',
       overlayChromeToken: 'downloads:' + this.identity, overlayChromeOwner: 'downloads',
       overlayChromeMountId: this.identity, overlayChromeAccepts: (): boolean => this.current(),
-      onDismiss: (): void => { if (this.current()) this.dismissSheet(); },
+      onDismiss: (): void => { if (this.current()) this.closeSheet(); },
       content: (width: number, _height: number): void => {
         this.confirmationCard({ width });
       },
@@ -813,8 +851,7 @@ export struct SharedDownloadScene {
 
   private startSelection(): void {
     if (!this.current() || this.view.detailKey.length > 0) return;
-    this.targetBook = '';
-    this.selected = [];
+    this.applyMenuState(clearFrozenChapterMenu());
     this.selecting = true;
   }
 
@@ -880,8 +917,7 @@ export struct SharedDownloadScene {
         actionEnabled: this.selectedBooks.length > 0,
         onAction: (): void => {
           if (this.current() && this.selectedBooks.length > 0) {
-            this.targetBook = '';
-            this.selected = [];
+            this.applyMenuState(clearFrozenChapterMenu());
             this.sheet = 'actions';
           }
         },
@@ -962,7 +998,7 @@ export struct SharedDownloadScene {
         specId: 'download-sheet', nativeId: 'reader-download:sheet', scheme: this.scheme, reduceMotion: this.reduceMotion,
         surfaceWidth: this.sheetWidth(), drainPendingClose: true,
         hostTransientToast: true, content: (): void => { this.sheetBody(); },
-        onRequestClose: (): void => { if (this.current()) { this.dismissSheet(); this.saveView(); } },
+        onRequestClose: (): void => { if (this.current()) this.closeSheet(true); },
       });
       if ((this.sheet === 'delete' || this.sheet === 'cleanup') && this.active && !this.covered) {
         this.confirmation();

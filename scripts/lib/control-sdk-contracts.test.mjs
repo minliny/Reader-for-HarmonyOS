@@ -525,7 +525,7 @@ test('short search windows retain a scrollable retry action and an independent r
 
 test('scrolling filter choices share the page press owner and drive motion and paint from the same key', () => {
   for (const [page, expected, key, actionEnabled] of [
-    ['bookshelf/ui/BookshelfScene', 1, 'this.pressed', 'this.filterCurrent($$.opening)'],
+    ['bookshelf/ui/BookshelfScene', 1, 'this.pressed', 'true'],
     ['search/ui/LibrarySearchResults', 1, 'this.pressedKey', 'this.filterCurrent($$.opening)'],
   ]) {
     const groups = findNodes(source('features/' + page), node => ts.isCallExpression(node) &&

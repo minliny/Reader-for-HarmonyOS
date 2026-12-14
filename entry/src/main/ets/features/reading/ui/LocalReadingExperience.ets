@@ -811,8 +811,8 @@ export struct ReadingExperience {
       publishDestination: (prepared): void => this.pagination.publishPreparedDestination(prepared),
       prepareNeighbour: (target, direction, preparation, selection, lifecycle, ready, error): void =>
         this.pagination.prepareAdjacentTarget(target, direction, preparation, selection, lifecycle, ready, error),
-      measurePreviousChapter: (chapter, origin, offset, prepareOnly, context): void =>
-        this.pagination.discoverPreviousChapterLastPage(chapter, origin, offset, prepareOnly, context),
+      measurePreviousChapter: (chapter, origin, offset, prepareOnly, context, targetOffset): void =>
+        this.pagination.discoverPreviousChapterLastPage(chapter, origin, offset, prepareOnly, context, targetOffset),
       measurePageAt: (chapter, scalar, playbackCurrent): void => this.pagination.measureNextSlice(chapter, scalar, playbackCurrent),
       observeChapterTransition: (source, chapter, origin): void =>
         this.pageChromeAndContinuous.observeChapterTransition(source, chapter, origin),

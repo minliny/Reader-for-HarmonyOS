@@ -450,8 +450,11 @@ const {
   PhysicalReadingPage,
   ReadingSurfacePageFragment,
 } = await import('../../entry/src/main/ets/features/reading/presentation/ReadingPhysicalPageModels.ets');
-const { ReaderPaginationController } =
-  await import('../../entry/src/main/ets/features/reading/ui/ReaderPaginationController.ets');
+const { qualifyReadingEntryWindow } =
+  await import('../../entry/src/main/ets/features/reading/application/ReadingEntrySnapshot.ts');
+const {
+  ReaderPaginationController,
+} = await import('../../entry/src/main/ets/features/reading/ui/ReaderPaginationController.ets');
 const { ReaderPageTurnController } =
   await import('../../entry/src/main/ets/features/reading/ui/ReaderPageTurnController.ets');
 const { ReaderPlaybackAndControlController } =
@@ -612,6 +615,7 @@ function createHarness(options: {
     },
     progressProducers: {
       async persistPresented(intent: { anchor: { chapterIndex: number; chapterOffset: number }; publish: (s: unknown) => void }) {
+        persistCalls.push({ chapterIndex: intent.anchor.chapterIndex, chapterOffset: intent.anchor.chapterOffset });
         const stored = {
           bookId: 'book-canonical',
           chapterIndex: intent.anchor.chapterIndex,
@@ -637,12 +641,16 @@ function createHarness(options: {
   let persistHandler: ((chapterOffset: number, chapterIndex: number) => Promise<void>) | undefined;
   let loadAdjacentHandler: ((chIdx: number, ready: (ch: ReadingSessionChapter) => void, fail: (err: Error) => void) => void) | undefined;
   let reversePreparedHandler: ((page: InstanceType<typeof PhysicalReadingPage>) => void) | undefined;
+  let reverseCommittedCalls: boolean[] = [];
+  let visibleCommits: Array<{ chapterIndex: number; scalar: number }> = [];
+  let persistCalls: Array<{ chapterIndex: number; chapterOffset: number }> = [];
   const gateway = {
     hasPendingSourceSwitch: () => false,
     canPersistPresentedProgress: () => true,
     runProgressCommitSerial: (op: () => Promise<void>) => op(),
     loadProgress: async () => ({ kind: 'none' }),
     persistPresentedProgress: async (bookId: string, _title: string | undefined, anchor: { chapterIndex: number; chapterOffset: number; chapterProgress: number }) => {
+      persistCalls.push({ chapterIndex: anchor.chapterIndex, chapterOffset: anchor.chapterOffset });
       if (persistHandler) await persistHandler(anchor.chapterOffset, anchor.chapterIndex);
       return {
         bookId,
@@ -683,14 +691,16 @@ function createHarness(options: {
     },
     onMeasurementFailed: (err) => { failures.push(err); },
     onProgressConfirmed: () => {},
-    commitVisibleProgress: () => {},
+    commitVisibleProgress: (chapter, scalar) => {
+      visibleCommits.push({ chapterIndex: chapter.chapterIndex, scalar });
+    },
     onPagePublished: (chapter, page) => {
       publishedPages.push({ chapterIndex: chapter.chapterIndex, page });
     },
     onPreparedDestination: () => {},
     onReverseMeasurementFailed: () => {},
     onReversePrepared: (page) => { reversePreparedHandler?.(page); },
-    onReverseCommitted: () => {},
+    onReverseCommitted: (chapterChanged) => { reverseCommittedCalls.push(chapterChanged); },
     onFirstPagePublishing: () => {},
     onFirstPagePublished: () => {},
     onImageResolved: () => {},
@@ -761,6 +771,9 @@ function createHarness(options: {
     failures,
     expandedCalls,
     frameQueue,
+    reverseCommittedCalls,
+    visibleCommits,
+    persistCalls,
     getFrameCallbacksScheduled: () => frameCallbacksScheduled,
     setPersistHandler: (fn: typeof persistHandler) => { persistHandler = fn; },
     setLoadAdjacentHandler: (fn: typeof loadAdjacentHandler) => { loadAdjacentHandler = fn; },
@@ -2219,7 +2232,7 @@ test('15) #7 Omission 2: no-animation cross-chapter previous from Ch1 P0 (1-page
     }
 
     const turnBack1 = h.pageTurn.perform('previous', 'manual');
-    assert.equal(turnBack1.kind, scenario.evictCh0 ? 'preparing' : 'started', scenario.name);
+    assert.equal(turnBack1.kind, 'preparing', scenario.name);
     await h.flushMicrotasksAndFrames();
 
     // Must land on exact [112, 166), NOT reverse-packed [56, 166).
@@ -2261,4 +2274,199 @@ test('15) #7 Omission 2: no-animation cross-chapter previous from Ch1 P0 (1-page
   assert.ok(reversePrepared);
   assert.equal(reversePrepared.startScalar, 112);
   assert.equal(reversePrepared.endScalar, 166);
+});
+
+test('16) #5/#7: cold-start Ch1 -> unindexed Ch0 walks canonically for both animated and non-animated turns, writes 0 temp progress, and never fires onReverseCommitted before commit', async () => {
+  testHarness.nowMs = 1000;
+  testHarness.charsPerLine = 54;
+  testHarness.lineHeightVp = 25;
+  testHarness.titleHeightVp = 12;
+  testHarness.onMeasureParagraph = undefined;
+  testHarness.onPackForward = undefined;
+
+  const ch0 = makeChapter(0, `${'A'.repeat(54)}\n\n${'B'.repeat(54)}\n\n${'C'.repeat(54)}`, { title: 'Unindexed Ch0' });
+  const ch1 = makeChapter(1, 'D'.repeat(54), { title: 'Cold Ch1' });
+
+  // 1) Non-animated cold-start Ch1 -> unindexed Ch0 walks forward canonically to [112, 166),
+  //    writes 0 intermediate progress entries, and fires onReverseCommitted only after publish.
+  const hNoAnim = createHarness({
+    bodyHeight: 100,
+    paragraphSpacing: 10,
+    pageTransition: 'none',
+    chapterOrder: [0, 1],
+    fullChapters: new Map([[0, ch0], [1, ch1]]),
+  });
+  hNoAnim.chapterWindow.setCurrent(ch1);
+  hNoAnim.pagination.measureAndPublishFirstPage(ch1, 0, 0, 1, 1);
+  await hNoAnim.flushMicrotasksAndFrames();
+  hNoAnim.visibleCommits.length = 0;
+  hNoAnim.persistCalls.length = 0;
+  hNoAnim.reverseCommittedCalls.length = 0;
+
+  // Also test that onReverseCommitted stays empty immediately after starting previous turn before frames flush.
+  assert.equal(hNoAnim.pageTurn.perform('previous', 'manual').kind, 'preparing');
+  assert.deepEqual(hNoAnim.reverseCommittedCalls, []);
+  await hNoAnim.flushMicrotasksAndFrames();
+
+  assert.equal(hNoAnim.renderState.published.currentChapter?.chapterIndex, 0);
+  assert.equal(hNoAnim.renderState.published.currentPage!.startScalar, 112);
+  assert.equal(hNoAnim.renderState.published.currentPage!.endScalar, 166);
+  assert.deepEqual(hNoAnim.reverseCommittedCalls, [true]);
+  assert.deepEqual(hNoAnim.visibleCommits, []);
+  assert.deepEqual(hNoAnim.persistCalls, [{ chapterIndex: 0, chapterOffset: 112 }]);
+
+  // 2) Animated cold-start Ch1 -> unindexed Ch0 (prepareOnly=true) delivers canonical [112, 166) via onReversePrepared with 0 progress writes.
+  const hPrep = createHarness({
+    bodyHeight: 100,
+    paragraphSpacing: 10,
+    pageTransition: 'simulation',
+    chapterOrder: [0, 1],
+    fullChapters: new Map([[0, ch0], [1, ch1]]),
+  });
+  hPrep.chapterWindow.setCurrent(ch1);
+  hPrep.pagination.measureAndPublishFirstPage(ch1, 0, 0, 1, 1);
+  await hPrep.flushMicrotasksAndFrames();
+  hPrep.visibleCommits.length = 0;
+  hPrep.persistCalls.length = 0;
+  let preparedPage: InstanceType<typeof PhysicalReadingPage> | undefined;
+  hPrep.setReversePreparedHandler((page) => { preparedPage = page; });
+  hPrep.pagination.discoverPreviousChapterLastPage(0, 1, 0, true, hPrep.renderState.published.materializedContext());
+  await hPrep.flushMicrotasksAndFrames();
+  assert.ok(preparedPage);
+  assert.equal(preparedPage.startScalar, 112);
+  assert.equal(preparedPage.endScalar, 166);
+  assert.deepEqual(hPrep.persistCalls, []);
+
+  // 3) Cancellation mid-walk clears draft cleanly without indexing partial Ch0.
+  const ch0Long = makeChapter(0, Array.from({ length: 90 }, (_, idx) => String.fromCharCode(65 + (idx % 26)).repeat(54)).join('\n\n'), { title: 'Long Ch0' });
+  const hCancel = createHarness({
+    bodyHeight: 100,
+    paragraphSpacing: 10,
+    pageTransition: 'simulation',
+    chapterOrder: [0, 1],
+    fullChapters: new Map([[0, ch0Long], [1, ch1]]),
+  });
+  hCancel.chapterWindow.setCurrent(ch1);
+  hCancel.pagination.measureAndPublishFirstPage(ch1, 0, 0, 1, 1);
+  await hCancel.flushMicrotasksAndFrames();
+  hCancel.persistCalls.length = 0;
+  let cancelledPrepared: InstanceType<typeof PhysicalReadingPage> | undefined;
+  hCancel.setReversePreparedHandler((page) => { cancelledPrepared = page; });
+  hCancel.pagination.discoverPreviousChapterLastPage(0, 1, 0, true, hCancel.renderState.published.materializedContext());
+  hCancel.pagination.interruptAdjacentMeasurement();
+  await hCancel.flushMicrotasksAndFrames();
+  assert.equal(cancelledPrepared, undefined);
+  assert.equal(hCancel.renderState.published.physicalPagination.draft, undefined);
+  assert.equal(hCancel.renderState.published.physicalPagination.index.has({
+    sourceId: 'local',
+    bookId: 'book-canonical',
+    chapterIndex: 0,
+    layoutSignature: 'sig-canonical-v1',
+    contentVersion: 'ver-0',
+  }), false);
+  assert.deepEqual(hCancel.persistCalls, []);
+
+  // 4) Even when Ch0 IS already indexed, onReverseCommitted fires only after measurement commits, NOT before.
+  const hCommitTiming = createHarness({
+    bodyHeight: 100,
+    paragraphSpacing: 10,
+    pageTransition: 'none',
+    chapterOrder: [0, 1],
+    fullChapters: new Map([[0, ch0], [1, ch1]]),
+  });
+  hCommitTiming.chapterWindow.setCurrent(ch0);
+  hCommitTiming.pagination.measureAndPublishFirstPage(ch0, 0, 0, 1, 1);
+  await hCommitTiming.flushMicrotasksAndFrames();
+  assert.equal(hCommitTiming.pageTurn.perform('next', 'manual').kind, 'preparing');
+  await hCommitTiming.flushMicrotasksAndFrames();
+  hCommitTiming.chapterWindow.setCurrent(ch1);
+  hCommitTiming.pagination.measureAndPublishFirstPage(ch1, 0, 0, 1, 1);
+  await hCommitTiming.flushMicrotasksAndFrames();
+  hCommitTiming.reverseCommittedCalls.length = 0;
+  let seenDuringAsyncPersist = false;
+  hCommitTiming.setPersistHandler(async () => {
+    // Pause commit until next tick; onReverseCommitted must still be false during measurement/persist.
+    if (hCommitTiming.reverseCommittedCalls.length > 0) seenDuringAsyncPersist = true;
+    await new Promise<void>(resolve => setImmediate(resolve));
+  });
+  const backIndexed = hCommitTiming.pageTurn.perform('previous', 'manual');
+  assert.equal(backIndexed.kind, 'preparing');
+  assert.deepEqual(hCommitTiming.reverseCommittedCalls, []);
+  await hCommitTiming.flushMicrotasksAndFrames();
+  assert.equal(seenDuringAsyncPersist, false);
+  assert.deepEqual(hCommitTiming.reverseCommittedCalls, [true]);
+});
+
+test('17) #8: 9,920-char qualifyReadingEntryWindow recovery produces full page [9760, 9920) with 0 temp writes, and recovery bounds/first-frame chunking enforce 32768 and 4096 caps', async () => {
+  testHarness.nowMs = 1000;
+  testHarness.charsPerLine = 20;
+  testHarness.lineHeightVp = 20;
+  testHarness.titleHeightVp = 0;
+  testHarness.onMeasureParagraph = undefined;
+  testHarness.onPackForward = undefined;
+
+  // Build 9,920-char chapter where full page fits 8 lines * 20 = 160 chars (`bodyHeight: 160`) while enforcing
+  // 32,768 recovery window cap and 4,096 first-frame canonical chunking.
+  const paraBody = Array.from({ length: 123 }, () => `${'X'.repeat(79)}\n`).join('') + 'X'.repeat(80);
+  assert.equal(paraBody.length, 9920);
+  const full9920 = makeChapter(0, paraBody, { title: '9920 Long Chapter' });
+  const rawSlice = makeChapter(0, paraBody.slice(4200, 9920), {
+    title: '9920 Long Chapter',
+    documentRange: { startScalar: 4200, endScalar: 9920, totalScalars: 9920 },
+  });
+  const qualifiedSnapshot = qualifyReadingEntryWindow({
+    chapter: rawSlice,
+    progress: { kind: 'restored', sourceId: 'local', bookId: 'book-canonical', chapterIndex: 0, chapterOffset: 9888, chapterProgress: 0.99 },
+    requestedScalar: 9888,
+    isCurrent: () => true,
+  }, 'lineSeparated');
+  assert.ok(qualifiedSnapshot !== undefined);
+
+  const h9920 = createHarness({
+    bodyHeight: 160,
+    paragraphSpacing: 0,
+    chapterOrder: [0],
+    fullChapters: new Map([[0, full9920]]),
+  });
+  h9920.chapterWindow.setCurrent(qualifiedSnapshot.chapter);
+  h9920.pagination.measureAndPublishFirstPage(qualifiedSnapshot.chapter, 9888, 9888 / 9920, 1, 1);
+  await new Promise<void>(resolve => setTimeout(resolve, 10));
+  await h9920.flushMicrotasksAndFrames(256);
+  assert.deepEqual(h9920.failures, []);
+  const recovered = h9920.renderState.published.currentPage!;
+  assert.equal(recovered.startScalar, 9760);
+  assert.equal(recovered.endScalar, 9920);
+  assert.deepEqual(h9920.persistCalls, [{ chapterIndex: 0, chapterOffset: 9760 }]);
+
+  // Anchor beyond CANONICAL_RECOVERY_WINDOW_LIMIT (32768) avoids unbounded expansion from 0 while staying functional.
+  const hugeContent = Array.from({ length: 500 }, () => `${'Y'.repeat(79)}\n`).join('');
+  const hugeFull = makeChapter(0, hugeContent, { title: 'Huge 40K Chapter' });
+  const hugePartial = makeChapter(0, hugeFull.content.slice(30000, 40000), {
+    title: 'Huge 40K Chapter',
+    documentRange: { startScalar: 30000, endScalar: 40000, totalScalars: 40000 },
+  });
+  const hBounded = createHarness({
+    bodyHeight: 160,
+    paragraphSpacing: 0,
+    chapterOrder: [0],
+    fullChapters: new Map([[0, hugeFull]]),
+  });
+  hBounded.chapterWindow.setCurrent(hugePartial);
+  hBounded.pagination.measureAndPublishFirstPage(hugePartial, 36000, 0.9, 1, 1);
+  await new Promise<void>(resolve => setTimeout(resolve, 10));
+  await hBounded.flushMicrotasksAndFrames(256);
+  assert.deepEqual(hBounded.expandedCalls, []);
+
+  // Full 10,000-char canonical walk yields at CANONICAL_PREFIX_FIRST_FRAME_LIMIT (4096) via postFrameCallback across multiple frames even when clock stays still.
+  const chunkedCh = makeChapter(0, Array.from({ length: 125 }, () => `${'Z'.repeat(79)}\n`).join(''), { title: 'Chunked 10K' });
+  const hChunked = createHarness({
+    bodyHeight: 200,
+    paragraphSpacing: 0,
+    chapterOrder: [0],
+    fullChapters: new Map([[0, chunkedCh]]),
+  });
+  hChunked.chapterWindow.setCurrent(chunkedCh);
+  hChunked.pagination.measureAndPublishFirstPage(chunkedCh, 9900, 0.99, 1, 1);
+  await hChunked.flushMicrotasksAndFrames(64);
+  assert.ok(hChunked.getFrameCallbacksScheduled() >= 2, `expected multi-frame chunking at 4096 scalars, got ${hChunked.getFrameCallbacksScheduled()}`);
 });

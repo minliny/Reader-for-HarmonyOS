@@ -809,7 +809,9 @@ export struct BookshelfScene {
 
   private renewFilterOpening(): void {
     this.rowPress.cancel();
-    if (this.filtersOpen()) this.filterOpening = new ShelfFilterOpening(this.navigation, ++this.filterGeneration);
+    if (this.filterOpening !== undefined) {
+      this.filterOpening = new ShelfFilterOpening(this.navigation, this.filterOpening.generation);
+    }
   }
 
   private setFilters(open: boolean): void {
@@ -1095,7 +1097,8 @@ export struct BookshelfScene {
         .height(this.continueButtonHeight())
         .responseRegion(this.continueButtonRegion())
         .padding({ left: 8, right: 8 })
-        .enabled(this.interactive(this.navigation) && !this.continueCardSuppressed)
+        .enabled(!this.continueCardSuppressed)
+        .hitTestBehavior(this.interactive(this.navigation) && !this.continueCardSuppressed ? HitTestMode.Default : HitTestMode.None)
         .attributeModifier(new ReaderPressFeedback(readerAppColor('app.action.fill', this.scheme),
           this.scheme, 18, 18, this.interactive(this.navigation) && !this.continueCardSuppressed,
           this.pressed === 'continue', false))
@@ -1459,7 +1462,7 @@ export struct BookshelfScene {
   private filter($$: BookshelfFilterAxisParams) {
     ReaderOptionGroup({
       surfaceContext: 'card',
-      actionEnabled: this.filterCurrent($$.opening),
+      actionEnabled: true,
       scrollPress: this.rowPress,
       scrollPressedKey: this.pressed,
       choices: $$.axis === 'source' ? SOURCE_FILTERS : CONTENT_FILTERS,
@@ -1479,7 +1482,7 @@ export struct BookshelfScene {
   @Builder
   private pageAction($$: BookshelfPageActionParams) {
     ReaderButton({ specId: 'source-action', label: $$.previous ? '上一页' : '下一页', scheme: this.scheme,
-      actionEnabled: this.interactive(this.navigation) && !this.read.snapshot.pageLoading && ($$.previous ? this.read.snapshot.offset > 0 :
+      actionEnabled: !this.read.snapshot.pageLoading && ($$.previous ? this.read.snapshot.offset > 0 :
         this.read.snapshot.offset + this.read.snapshot.books.length < this.read.snapshot.matchedTotal),
       onAction: (): void => { if (this.interactive(this.navigation)) this.read.page($$.previous); } });
   }

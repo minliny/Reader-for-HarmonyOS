@@ -15,6 +15,15 @@ import { coreHttpResponseStatus, errorMessageOf, isDomainResolutionFailure } fro
 import { ReadingPreparationRunner, decodeReadingPreparationIntents, type ReadingPreparationIntent } from '../../../app/ReadingPreparationRunner';
 import { isRemoteSourceFailureKind, remoteReadingFailureKindOf, RemoteReadingSourceError } from '../../../common/reading/RemoteContentAdmission';
 import { preparedRemoteChapterMatches, withPreparedRemoteChapter } from './RemoteReadingEvidence';
+import {
+  canonicalLegadoBookRequestIdentity,
+  decodeQueryComponentSafe,
+  hasLegadoInlineUrlOptions,
+  isSameLegadoBookRequestIdentity,
+  parseLegadoBookRequestIdentityDetails,
+  type ParsedLegadoBookRequestDetails,
+} from './LegadoBookRequestIdentity';
+import { BookSearchPageProgress, readBookSearchPageReceipt } from '../../../app/library/BookSearchPageProgress';
 import { ReadingSessionGateway } from './ReadingSessionGateway';
 import { decodeRemoteReadingVariables, RemoteReadingGatewayError, classifyRemoteReadingCommandFailure,
   isRemoteReadingCacheRecoveryEligible,
@@ -51,7 +60,7 @@ type ReadableBookAddition = { active: boolean; promise: Promise<ReaderCoreResult
 type PreparationRequest = { sourceId: string; bookId: string; requestId?: number; uncertain: boolean; recovery?: Promise<void> };
 type ResolvedDetailTarget = { detailUrl: string; searchVariables: RemoteReadingVariable[] };
 
-const LEGACY_METHOD_PREFIX_RE = /^\s*(?:GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)\s*,/i;
+const MAX_REBIND_SEARCH_PAGES = 5;
 
 const VOLATILE_AUTH_PARAM_KEYS = new Set<string>([
   'sign', 'signature', 'sig',
@@ -70,324 +79,75 @@ const BOOK_ID_PARAM_KEYS = new Set<string>([
   'comicid', 'comic_id', 'mid', 'worksid', 'works_id', 'bookno', 'book_no',
 ]);
 
-const GENERIC_PATH_SEGMENTS = new Set<string>([
-  'book', 'books', 'novel', 'novels', 'detail', 'info', 'index', 'index.html', 'api', 'v1', 'v2', 'v3',
-]);
-
-interface LegadoRequestDescriptor {
-  baseUrl: string;
-  pathname: string;
-  queryParams: Array<[string, string]>;
-  method: string;
-  body: string | undefined;
-  bodyParams: Array<[string, string]>;
-  explicitBookIds: Array<[string, string]>;
-  hasInlineOptions: boolean;
+interface ParsedIdentityUrl {
+  details: ParsedLegadoBookRequestDetails;
+  urlWithoutVolatileAuth: string;
+  explicitIds: Map<string, string>;
 }
 
-function findClosedJsonObjectEnd(text: string): number {
-  let inDouble = false, inSingle = false, escaped = false, depth = 0;
-  for (let index = 0; index < text.length; index += 1) {
-    const ch = text[index];
-    if (escaped) { escaped = false; continue; }
-    if (ch === '\\' && (inDouble || inSingle)) { escaped = true; continue; }
-    if (ch === '"' && !inSingle) { inDouble = !inDouble; continue; }
-    if (ch === '\'' && !inDouble) { inSingle = !inSingle; continue; }
-    if (inDouble || inSingle) continue;
-    if (ch === '{') depth += 1;
-    else if (ch === '}' && --depth === 0) return index;
+function extractExplicitIdsAndCleanQuery(query: string, explicitIds: Map<string, string>): string {
+  if (query.length === 0) return '';
+  const keptPairs: Array<[string, string]> = [];
+  for (const seg of query.split('&')) {
+    if (seg.length === 0) continue;
+    const eq = seg.indexOf('=');
+    const k = decodeQueryComponentSafe(eq >= 0 ? seg.slice(0, eq) : seg).trim().toLowerCase();
+    const v = decodeQueryComponentSafe(eq >= 0 ? seg.slice(eq + 1) : '').trim();
+    if (BOOK_ID_PARAM_KEYS.has(k) && v.length > 0) explicitIds.set(k, v);
+    if (!VOLATILE_AUTH_PARAM_KEYS.has(k)) keptPairs.push([k, v]);
   }
-  return -1;
+  return keptPairs.map((pair): string => `${encodeURIComponent(pair[0])}=${encodeURIComponent(pair[1])}`).join('&');
 }
 
-function splitLegadoInlineOptions(raw: string): { urlPart: string; optionsText: string } | undefined {
-  const trimmed = raw.trim();
-  if (trimmed.length === 0 || LEGACY_METHOD_PREFIX_RE.test(trimmed)) return undefined;
-  let inDouble = false, inSingle = false, escaped = false, bracketDepth = 0, braceDepth = 0, inJsTemplate = false;
-  for (let index = 0; index < trimmed.length; index += 1) {
-    const ch = trimmed[index];
-    if (inJsTemplate) {
-      if (ch === '}' && trimmed[index + 1] === '}') { inJsTemplate = false; index += 1; }
-      continue;
-    }
-    if (escaped) { escaped = false; continue; }
-    if (ch === '\\' && (inDouble || inSingle)) { escaped = true; continue; }
-    if (ch === '"' && !inSingle) { inDouble = !inDouble; continue; }
-    if (ch === '\'' && !inDouble) { inSingle = !inSingle; continue; }
-    if (inDouble || inSingle) continue;
-    if (ch === '{' && trimmed[index + 1] === '{') { inJsTemplate = true; index += 1; continue; }
-    if (ch === '[') { bracketDepth += 1; continue; }
-    if (ch === ']' && bracketDepth > 0) { bracketDepth -= 1; continue; }
-    if (ch === '{') { braceDepth += 1; continue; }
-    if (ch === '}' && braceDepth > 0) { braceDepth -= 1; continue; }
-    if (ch === ',' && bracketDepth === 0 && braceDepth === 0) {
-      const urlPart = trimmed.slice(0, index).trim();
-      const rest = trimmed.slice(index + 1).trim();
-      if (urlPart.length > 0 && rest.startsWith('{') && !rest.startsWith('{{')) {
-        const closeIdx = findClosedJsonObjectEnd(rest);
-        if (closeIdx >= 0 && rest.slice(closeIdx + 1).trim().length === 0) {
-          return { urlPart, optionsText: rest };
-        }
-      }
+function parseIdentityUrlForMatch(rawUrl: string): ParsedIdentityUrl | undefined {
+  const details = parseLegadoBookRequestIdentityDetails(rawUrl);
+  if (details === undefined) return undefined;
+  const qIdx = details.url.indexOf('?');
+  const base = qIdx >= 0 ? details.url.slice(0, qIdx) : details.url;
+  const query = qIdx >= 0 ? details.url.slice(qIdx + 1) : '';
+  const explicitIds = new Map<string, string>();
+  const rebuiltQuery = extractExplicitIdsAndCleanQuery(query, explicitIds);
+  if (details.body !== undefined && details.body.includes('=')) {
+    for (const seg of details.body.split('&')) {
+      if (seg.length === 0) continue;
+      const eq = seg.indexOf('=');
+      const k = decodeQueryComponentSafe(eq >= 0 ? seg.slice(0, eq) : seg).trim().toLowerCase();
+      const v = decodeQueryComponentSafe(eq >= 0 ? seg.slice(eq + 1) : '').trim();
+      if (BOOK_ID_PARAM_KEYS.has(k) && v.length > 0) explicitIds.set(`body:${k}`, v);
     }
   }
-  return undefined;
+  const withoutAuth = rebuiltQuery.length > 0 ? `${base}?${rebuiltQuery}` : base;
+  return { details, urlWithoutVolatileAuth: withoutAuth, explicitIds };
 }
 
-function safeDecodeComponent(raw: string): string {
-  const normalized = raw.replace(/\+/g, ' ');
-  try { return decodeURIComponent(normalized); }
-  catch (_error) { return normalized; }
-}
-
-function sortPairs(pairs: Array<[string, string]>): Array<[string, string]> {
-  return pairs.slice().sort((a, b): number => (a[0] === b[0] ? a[1].localeCompare(b[1]) : a[0].localeCompare(b[0])));
-}
-
-function samePairs(left: ReadonlyArray<readonly [string, string]>, right: ReadonlyArray<readonly [string, string]>): boolean {
-  if (left.length !== right.length) return false;
-  for (let i = 0; i < left.length; i += 1) {
-    if (left[i][0] !== right[i][0] || left[i][1] !== right[i][1]) return false;
-  }
-  return true;
-}
-
-function collectIdentityPairs(
-  rawEntries: ReadonlyArray<readonly [string, string]>,
-  paramsOut: Array<[string, string]>,
-  explicitBookIdsOut: Array<[string, string]>,
-): void {
-  for (const [rawKey, rawValue] of rawEntries) {
-    const key = rawKey.trim().toLowerCase();
-    if (key.length === 0 || VOLATILE_AUTH_PARAM_KEYS.has(key)) continue;
-    const value = rawValue.trim();
-    paramsOut.push([key, value]);
-    if (BOOK_ID_PARAM_KEYS.has(key) && value.length > 0) {
-      explicitBookIdsOut.push([key, value]);
-    }
-  }
-}
-
-function parseKeyValuePairs(text: string): Array<[string, string]> {
-  const pairs: Array<[string, string]> = [];
-  for (const part of text.split('&')) {
-    if (part.length === 0) continue;
-    const eqIdx = part.indexOf('=');
-    const key = safeDecodeComponent(eqIdx >= 0 ? part.slice(0, eqIdx) : part);
-    const value = eqIdx >= 0 ? safeDecodeComponent(part.slice(eqIdx + 1)) : '';
-    pairs.push([key, value]);
-  }
-  return pairs;
-}
-
-function extractObjectEntries(obj: JsonObject): Array<[string, string]> {
-  const entries: Array<[string, string]> = [];
-  for (const key of Object.keys(obj)) {
-    const val = obj[key];
-    if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
-      entries.push([key, String(val)]);
-    }
-  }
-  return entries;
-}
-
-function stripFragment(rawUrl: string): string {
-  let inJsTemplate = false;
-  for (let i = 0; i < rawUrl.length; i += 1) {
-    const ch = rawUrl[i];
-    if (inJsTemplate) {
-      if (ch === '}' && rawUrl[i + 1] === '}') { inJsTemplate = false; i += 1; }
-      continue;
-    }
-    if (ch === '{' && rawUrl[i + 1] === '{') { inJsTemplate = true; i += 1; continue; }
-    if (ch === '#') return rawUrl.slice(0, i);
-  }
-  return rawUrl;
-}
-
-function parseLegadoRequestDescriptor(raw: string): LegadoRequestDescriptor {
-  const split = splitLegadoInlineOptions(raw);
-  let method = 'GET';
-  let body: string | undefined;
-  let bodyObject: JsonObject | undefined;
-  let hasInlineOptions = false;
-  if (split !== undefined) {
-    try {
-      const parsed = JSON.parse(split.optionsText) as unknown;
-      const obj = objectValue(parsed);
-      if (obj !== undefined) {
-        hasInlineOptions = true;
-        const rawMethod = stringValue(obj['method'])?.trim().toUpperCase();
-        if (rawMethod !== undefined && rawMethod.length > 0) method = rawMethod;
-        const rawBody = obj['body'];
-        if (typeof rawBody === 'string') {
-          const trimmedBody = rawBody.trim();
-          if (trimmedBody.length > 0) body = trimmedBody;
-        } else {
-          const rawBodyObj = objectValue(rawBody);
-          if (rawBodyObj !== undefined) {
-            bodyObject = rawBodyObj;
-            body = JSON.stringify(rawBodyObj);
-          }
-        }
-        void objectValue(obj['headers']);
-      }
-    } catch (_invalidInlineJson) {
-      hasInlineOptions = false;
-    }
-  }
-  const urlPart = hasInlineOptions && split !== undefined ? split.urlPart : raw.trim();
-  const withoutFragment = stripFragment(urlPart);
-  const queryIdx = withoutFragment.indexOf('?');
-  const baseRaw = (queryIdx >= 0 ? withoutFragment.slice(0, queryIdx) : withoutFragment).trim();
-  const queryRaw = queryIdx >= 0 ? withoutFragment.slice(queryIdx + 1) : '';
-
-  let baseUrl = baseRaw;
-  let pathname = baseRaw;
-  const httpMatch = /^(https?:\/\/)([^/?#]+)(\/.*)?$/i.exec(baseRaw);
-  if (httpMatch !== null) {
-    pathname = httpMatch[3] ?? '/';
-    baseUrl = (httpMatch[1] + httpMatch[2]).toLowerCase() + pathname;
-  }
-
-  const queryParamsRaw: Array<[string, string]> = [];
-  const explicitBookIds: Array<[string, string]> = [];
-  if (queryRaw.length > 0) {
-    collectIdentityPairs(parseKeyValuePairs(queryRaw), queryParamsRaw, explicitBookIds);
-  }
-
-  const bodyParamsRaw: Array<[string, string]> = [];
-  if (bodyObject !== undefined) {
-    collectIdentityPairs(extractObjectEntries(bodyObject), bodyParamsRaw, explicitBookIds);
-  } else if (body !== undefined) {
-    if (body.startsWith('{') && body.endsWith('}')) {
-      try {
-        const parsedBody = objectValue(JSON.parse(body) as unknown);
-        if (parsedBody !== undefined) {
-          collectIdentityPairs(extractObjectEntries(parsedBody), bodyParamsRaw, explicitBookIds);
-        }
-      } catch (_nonJsonBody) { /* Raw non-JSON body stays on `body`. */ }
-    } else if (!body.startsWith('<') && body.includes('=')) {
-      collectIdentityPairs(parseKeyValuePairs(body), bodyParamsRaw, explicitBookIds);
-    }
-  }
-
-  return {
-    baseUrl,
-    pathname,
-    queryParams: sortPairs(queryParamsRaw),
-    method,
-    body,
-    bodyParams: sortPairs(bodyParamsRaw),
-    explicitBookIds: sortPairs(explicitBookIds),
-    hasInlineOptions,
-  };
-}
-
-function pathSegmentsOf(pathname: string): string[] {
-  return pathname.split('/').map((seg): string => seg.trim()).filter((seg): boolean => seg.length > 0);
-}
-
-function hasExplicitBookIdConflict(oldDesc: LegadoRequestDescriptor, candDesc: LegadoRequestDescriptor): boolean {
-  for (const [oldKey, oldVal] of oldDesc.explicitBookIds) {
-    for (const [candKey, candVal] of candDesc.explicitBookIds) {
-      if (oldKey === candKey && oldVal !== candVal) return true;
-    }
-  }
-  if (oldDesc.explicitBookIds.length > 0 && candDesc.explicitBookIds.length > 0) {
-    const oldValues = new Set(oldDesc.explicitBookIds.map((entry): string => entry[1]));
-    const sharesAny = candDesc.explicitBookIds.some((entry): boolean => oldValues.has(entry[1]));
-    if (!sharesAny) return true;
-  }
-  if (oldDesc.explicitBookIds.length > 0 && candDesc.explicitBookIds.length === 0) {
-    const candSegments = new Set(pathSegmentsOf(candDesc.pathname));
-    if (!oldDesc.explicitBookIds.some((entry): boolean => candSegments.has(entry[1]))) return true;
-  }
-  if (candDesc.explicitBookIds.length > 0 && oldDesc.explicitBookIds.length === 0) {
-    const oldSegments = new Set(pathSegmentsOf(oldDesc.pathname));
-    if (!candDesc.explicitBookIds.some((entry): boolean => oldSegments.has(entry[1]))) return true;
+function hasExplicitIdConflict(left: ParsedIdentityUrl | undefined, right: ParsedIdentityUrl | undefined): boolean {
+  if (left === undefined || right === undefined) return false;
+  for (const [k, v] of left.explicitIds) {
+    const other = right.explicitIds.get(k);
+    if (other !== undefined && other !== v) return true;
   }
   return false;
 }
 
-function hasNonAuthParamConflict(left: ReadonlyArray<readonly [string, string]>, right: ReadonlyArray<readonly [string, string]>): boolean {
-  for (const [k1, v1] of left) {
-    for (const [k2, v2] of right) {
-      if (k1 === k2 && v1 !== v2) return true;
-    }
+function matchesStrongDetailCandidate(
+  oldDetailUrl: string,
+  seedBookId: string,
+  candDetailUrl: string,
+  candBookId: string | undefined,
+): boolean {
+  if (isSameLegadoBookRequestIdentity(oldDetailUrl, candDetailUrl)) return true;
+  const oldParsed = parseIdentityUrlForMatch(oldDetailUrl);
+  const candParsed = parseIdentityUrlForMatch(candDetailUrl);
+  if (hasExplicitIdConflict(oldParsed, candParsed)) return false;
+  if (candBookId !== undefined && candBookId.length > 0 && isSameLegadoBookRequestIdentity(candBookId, seedBookId)) {
+    return true;
   }
-  return false;
-}
-
-function hasBodyIdentityMatch(oldDesc: LegadoRequestDescriptor, candDesc: LegadoRequestDescriptor): boolean {
-  if (oldDesc.bodyParams.length > 0 || candDesc.bodyParams.length > 0) {
-    if (oldDesc.bodyParams.length > 0 && candDesc.bodyParams.length > 0) {
-      return samePairs(oldDesc.bodyParams, candDesc.bodyParams);
-    }
-    return oldDesc.bodyParams.length === 0 && candDesc.bodyParams.length === 0;
-  }
-  return (oldDesc.body ?? '') === (candDesc.body ?? '');
-}
-
-function hasBodyIdentityConflict(oldDesc: LegadoRequestDescriptor, candDesc: LegadoRequestDescriptor): boolean {
-  if (oldDesc.method !== 'POST' && candDesc.method !== 'POST' &&
-    oldDesc.body === undefined && candDesc.body === undefined) {
-    return false;
-  }
-  if (oldDesc.method === 'POST' && candDesc.method === 'POST') {
-    return !hasBodyIdentityMatch(oldDesc, candDesc);
-  }
-  if (oldDesc.bodyParams.length > 0 && candDesc.bodyParams.length > 0) {
-    return !samePairs(oldDesc.bodyParams, candDesc.bodyParams);
-  }
-  if (oldDesc.body !== undefined && candDesc.body !== undefined) {
-    return oldDesc.body !== candDesc.body;
-  }
-  return false;
-}
-
-function classifyDetailCandidateMatch(
-  oldDesc: LegadoRequestDescriptor,
-  candDesc: LegadoRequestDescriptor,
-): 'exact' | 'fallback' | 'reject' {
-  if (hasExplicitBookIdConflict(oldDesc, candDesc)) return 'reject';
-  if (hasBodyIdentityConflict(oldDesc, candDesc)) return 'reject';
-  if (hasNonAuthParamConflict(oldDesc.queryParams, candDesc.queryParams)) return 'reject';
-
-  const sameBase = oldDesc.baseUrl.length > 0 && candDesc.baseUrl === oldDesc.baseUrl;
-  const sameMethod = oldDesc.method === candDesc.method;
-  const sameQuery = samePairs(oldDesc.queryParams, candDesc.queryParams);
-  const sameBody = oldDesc.method !== 'POST' && oldDesc.body === undefined && candDesc.body === undefined
-    ? true : hasBodyIdentityMatch(oldDesc, candDesc);
-  if (sameBase && sameMethod && sameQuery && sameBody) {
-    return 'exact';
-  }
-
-  // Fallback requires positive identity proof and no conflicting path identifiers.
-  if (oldDesc.explicitBookIds.length > 0 && candDesc.explicitBookIds.length > 0) {
-    return 'fallback';
-  }
-  if (oldDesc.method === 'POST' && candDesc.method === 'POST' &&
-    (oldDesc.bodyParams.length > 0 || (oldDesc.body !== undefined && oldDesc.body.length > 0)) && sameBody) {
-    return 'fallback';
-  }
-  const oldSegs = pathSegmentsOf(oldDesc.pathname);
-  const candSegs = pathSegmentsOf(candDesc.pathname);
-  const oldNumeric = oldSegs.filter((seg): boolean => /^\d+$/.test(seg));
-  const candNumeric = candSegs.filter((seg): boolean => /^\d+$/.test(seg));
-  if (oldNumeric.length > 0 && candNumeric.length > 0) {
-    const candNumSet = new Set(candNumeric);
-    if (!oldNumeric.some((num): boolean => candNumSet.has(num))) return 'reject';
-  }
-  const oldTail = oldSegs.length > 0 ? oldSegs[oldSegs.length - 1] : undefined;
-  const candTail = candSegs.length > 0 ? candSegs[candSegs.length - 1] : undefined;
-  if (oldTail !== undefined && oldTail === candTail && !GENERIC_PATH_SEGMENTS.has(oldTail.toLowerCase())) {
-    return 'fallback';
-  }
-  if (oldDesc.pathname.length > 0 && oldDesc.pathname === candDesc.pathname && sameQuery && sameBody) {
-    return 'fallback';
-  }
-  return 'reject';
+  if (oldParsed === undefined || candParsed === undefined) return false;
+  if (oldParsed.details.method !== candParsed.details.method) return false;
+  if ((oldParsed.details.body ?? '') !== (candParsed.details.body ?? '')) return false;
+  if ((oldParsed.details.bodyJs ?? '') !== (candParsed.details.bodyJs ?? '')) return false;
+  return oldParsed.urlWithoutVolatileAuth.length > 0 &&
+    oldParsed.urlWithoutVolatileAuth === candParsed.urlWithoutVolatileAuth;
 }
 
 function nestedBookDetailHttpStatus(error: unknown): number | undefined {
@@ -1449,10 +1209,15 @@ export class BookAcquisitionCoordinator {
     const current = version !== undefined && facts?.['sourceVersion'] === version;
     const currentRow = current ? row : undefined;
     const persistedDetailUrl = current ? stringValue(facts?.['detailUrl'])?.trim() : undefined;
-    const effectiveDetailUrl = persistedDetailUrl !== undefined && persistedDetailUrl.length > 0 &&
-      seed.detailUrl === seed.bookId ? persistedDetailUrl : seed.detailUrl;
+    const seedDetailVersion = seed.detailUrlSourceVersion ?? seed.sourceVersion;
+    const seedDetailCurrent = version !== undefined && seedDetailVersion === version;
+    const effectiveDetailUrl = persistedDetailUrl !== undefined && persistedDetailUrl.length > 0 ?
+      persistedDetailUrl : (seedDetailCurrent ? seed.detailUrl : seed.bookId);
     const actual: RemoteReadingBookSeed = { sourceId: seed.sourceId, bookId: seed.bookId,
-      detailUrl: effectiveDetailUrl, contentKind: seed.contentKind,
+      detailUrl: effectiveDetailUrl,
+      detailUrlSourceVersion: persistedDetailUrl !== undefined && persistedDetailUrl.length > 0 ?
+        version : (seedDetailCurrent ? version : undefined),
+      contentKind: seed.contentKind,
       title: stringValue(currentRow?.['name']) ?? seed.title, author: stringValue(currentRow?.['author']) ?? seed.author,
       coverUrl: stringValue(currentRow?.['coverUrl']) ?? seed.coverUrl, intro: stringValue(currentRow?.['intro']) ?? seed.intro,
       kind: stringValue(currentRow?.['kind']) ?? seed.kind, lastChapter: stringValue(currentRow?.['latestChapterTitle']) ?? seed.lastChapter,
@@ -1511,7 +1276,7 @@ export class BookAcquisitionCoordinator {
     }
     let targetSeed = actual;
     let searchedFreshDetail = false;
-    if (!current && parseLegadoRequestDescriptor(actual.detailUrl).hasInlineOptions) {
+    if (!current && hasLegadoInlineUrlOptions(actual.detailUrl)) {
       searchedFreshDetail = true;
       const fresh = await this.tryResolveFreshDetailTarget(gatewayRuntime, seed, actual, version, isCurrent, job);
       if (fresh !== undefined) {
@@ -1584,56 +1349,69 @@ export class BookAcquisitionCoordinator {
     const expectedTitle = bookIdentityText(actual.title);
     const expectedAuthor = bookAuthorIdentity(actual.author, actual.authorIdentity, version);
     if (expectedTitle.length === 0 || expectedAuthor.length === 0) return undefined;
-    const searchResult = await gatewayRuntime.request('book.search', {
-      sourceId: seed.sourceId,
-      keyword: actual.title,
-      page: 1,
-    });
-    if (!isCurrent() || this.bookJobCancelled(job)) {
-      throw new RemoteReadingGatewayError('cancelled', '书籍请求已取消');
-    }
-    if (searchResult.data['sourceId'] !== undefined && searchResult.data['sourceId'] !== seed.sourceId) return undefined;
-    const searchVersion = stringValue(searchResult.data['sourceVersion']);
-    if (searchVersion !== undefined && searchVersion !== version) {
-      throw new RemoteReadingGatewayError('sourceVersionChanged', '书源规则已更新，请重试');
-    }
-    const rawBooks = searchResult.data['books'];
-    if (!Array.isArray(rawBooks)) return undefined;
-    const oldDescriptor = parseLegadoRequestDescriptor(actual.detailUrl);
-    const exactCanonicalMatches: ResolvedDetailTarget[] = [];
-    const fallbackMatches: ResolvedDetailTarget[] = [];
-    for (const item of rawBooks) {
-      const row = objectValue(item);
-      if (row === undefined) continue;
-      const candDetailUrl = (stringValue(row['detailUrl']) ?? stringValue(row['bookUrl']) ?? stringValue(row['bookId']))?.trim();
-      if (candDetailUrl === undefined || candDetailUrl.length === 0) continue;
-      const candTitle = stringValue(row['title']);
-      if (candTitle === undefined || bookIdentityText(candTitle) !== expectedTitle) continue;
-      const candAuthorRaw = stringValue(row['author']) ?? '';
-      const candAuthorProof = readBookAuthorIdentity(row['authorIdentity'], candAuthorRaw, searchVersion ?? version);
-      const candAuthor = bookAuthorIdentity(candAuthorRaw, candAuthorProof, searchVersion ?? version);
-      if (candAuthor.length === 0 || candAuthor !== expectedAuthor) continue;
-      if (typeof row['contentKind'] === 'string' && actual.contentKind !== undefined && row['contentKind'] !== actual.contentKind) continue;
-      let candVariables: RemoteReadingVariable[];
-      try {
-        candVariables = decodeRemoteReadingVariables(row['variables'], 'book.detail', true);
-      } catch (_invalidVars) {
-        continue;
+    const pageProgress = new BookSearchPageProgress();
+    const visitedPages = new Set<number>();
+    while (pageProgress.state === 'ready' && pageProgress.page <= MAX_REBIND_SEARCH_PAGES && !visitedPages.has(pageProgress.page)) {
+      const currentPage = pageProgress.page;
+      visitedPages.add(currentPage);
+      const searchResult = await gatewayRuntime.request('book.search', {
+        sourceId: seed.sourceId,
+        keyword: actual.title,
+        page: currentPage,
+      });
+      if (!isCurrent() || this.bookJobCancelled(job)) {
+        throw new RemoteReadingGatewayError('cancelled', '书籍请求已取消');
       }
-      const candDescriptor = parseLegadoRequestDescriptor(candDetailUrl);
-      const matchKind = classifyDetailCandidateMatch(oldDescriptor, candDescriptor);
-      if (matchKind === 'reject') continue;
-      const target: ResolvedDetailTarget = { detailUrl: candDetailUrl, searchVariables: candVariables };
-      if (matchKind === 'exact') {
-        exactCanonicalMatches.push(target);
-      } else {
-        fallbackMatches.push(target);
+      if (searchResult.data['sourceId'] !== undefined && searchResult.data['sourceId'] !== seed.sourceId) return undefined;
+      const searchVersion = stringValue(searchResult.data['sourceVersion']);
+      if (searchVersion !== undefined && searchVersion !== version) {
+        throw new RemoteReadingGatewayError('sourceVersionChanged', '书源规则已更新，请重试');
       }
+      const declaredKind = searchResult.data['contentKind'];
+      if (declaredKind !== undefined && declaredKind !== null) {
+        if (declaredKind !== 'text' && declaredKind !== 'manga' && declaredKind !== 'audio') {
+          throw new RemoteReadingGatewayError('invalidResponse', 'book.search returned an invalid contentKind', 'book.search');
+        }
+        if (actual.contentKind !== undefined && declaredKind !== actual.contentKind) return undefined;
+      }
+      const rawBooks = searchResult.data['books'];
+      if (!Array.isArray(rawBooks)) return undefined;
+      const strongMatches: ResolvedDetailTarget[] = [];
+      const pageBookIds: string[] = [];
+      for (const item of rawBooks) {
+        const row = objectValue(item);
+        if (row === undefined) continue;
+        const candBookId = stringValue(row['bookId'])?.trim();
+        if (candBookId !== undefined && candBookId.length > 0) {
+          pageBookIds.push(canonicalLegadoBookRequestIdentity(candBookId));
+        }
+        const candDetailUrl = (stringValue(row['detailUrl']) ?? stringValue(row['bookUrl']) ?? candBookId)?.trim();
+        if (candDetailUrl === undefined || candDetailUrl.length === 0) continue;
+        const candTitle = stringValue(row['title']);
+        if (candTitle === undefined || bookIdentityText(candTitle) !== expectedTitle) continue;
+        const candAuthorRaw = stringValue(row['author']) ?? '';
+        const candAuthorProof = readBookAuthorIdentity(row['authorIdentity'], candAuthorRaw, searchVersion ?? version);
+        const candAuthor = bookAuthorIdentity(candAuthorRaw, candAuthorProof, searchVersion ?? version);
+        if (candAuthor.length === 0 || candAuthor !== expectedAuthor) continue;
+        if (typeof row['contentKind'] === 'string' && actual.contentKind !== undefined && row['contentKind'] !== actual.contentKind) continue;
+        let candVariables: RemoteReadingVariable[];
+        try {
+          candVariables = decodeRemoteReadingVariables(row['variables'], 'book.detail', true);
+        } catch (_invalidVars) {
+          continue;
+        }
+        if (!matchesStrongDetailCandidate(actual.detailUrl, seed.bookId, candDetailUrl, candBookId)) continue;
+        strongMatches.push({ detailUrl: candDetailUrl, searchVariables: candVariables });
+      }
+      if (strongMatches.length > 0) {
+        return pickUnambiguousDetailTarget(strongMatches);
+      }
+      const rawReceipt = searchResult.data['pageReceipt'];
+      const receipt = rawReceipt === undefined ? undefined :
+        readBookSearchPageReceipt(rawReceipt, seed.sourceId, searchVersion ?? version, actual.title, currentPage);
+      pageProgress.accept(receipt, pageBookIds);
     }
-    if (exactCanonicalMatches.length > 0) {
-      return pickUnambiguousDetailTarget(exactCanonicalMatches);
-    }
-    return pickUnambiguousDetailTarget(fallbackMatches);
+    return undefined;
   }
 
   private drainPreparations(): void {

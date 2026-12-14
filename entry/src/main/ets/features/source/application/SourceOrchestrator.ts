@@ -38,6 +38,7 @@ export interface SourceV9CheckOptions {
 
 export interface SourceToggleBatchResult {
   readonly updatedIds: string[];
+  readonly updatedVersions?: Record<string, string>;
   readonly failedCount: number;
   readonly blocked: boolean;
   readonly errorMessage?: string;
@@ -294,17 +295,23 @@ export class SourceOrchestrator {
   }
 
   async setEnabled(identity: string, sourceIds: string[], enabled: boolean,
-    suppressSuccessStatus: boolean = false): Promise<SourceToggleBatchResult> {
+    suppressSuccessStatus: boolean = false,
+    expectedSourceVersions?: Record<string, string>): Promise<SourceToggleBatchResult> {
     const uniqueIds = Array.from(new Set(sourceIds));
     return this.writes.enqueue(async (): Promise<SourceToggleBatchResult> => {
       const current = (): boolean => this.isCurrent(identity);
       if (!current()) return { updatedIds: [], failedCount: 0, blocked: false };
       const updatedIds: string[] = [];
+      const updatedVersions: Record<string, string> = {};
       try {
         for (const id of uniqueIds) {
           if (!current()) break;
-          await this.gateway.updateSource(id, { enabled }, current);
+          const expectedSourceVersion = expectedSourceVersions?.[id];
+          const confirmedVersion = await this.gateway.updateSource(id, { enabled, expectedSourceVersion }, current);
           updatedIds.push(id);
+          if (typeof confirmedVersion === 'string' && confirmedVersion.trim().length > 0) {
+            updatedVersions[id] = confirmedVersion.trim();
+          }
         }
         if (current()) {
           this.observe('source.toggle', identity, updatedIds.length);
@@ -313,7 +320,11 @@ export class SourceOrchestrator {
           }
           await this.reload(identity);
         }
-        return { updatedIds, failedCount: 0, blocked: false };
+        const result: SourceToggleBatchResult = { updatedIds, failedCount: 0, blocked: false };
+        if (Object.keys(updatedVersions).length > 0) {
+          return { ...result, updatedVersions };
+        }
+        return result;
       } catch (error) {
         const blocked = this.gateway.originalMutationSnapshot()?.blocked === true;
         const message = errorMessageOf(error);
@@ -323,12 +334,16 @@ export class SourceOrchestrator {
             await this.reload(identity);
           }
         }
-        return {
+        const failureResult: SourceToggleBatchResult = {
           updatedIds,
           failedCount: Math.max(1, uniqueIds.length - updatedIds.length),
           blocked,
           errorMessage: message,
         };
+        if (Object.keys(updatedVersions).length > 0) {
+          return { ...failureResult, updatedVersions };
+        }
+        return failureResult;
       }
     });
   }

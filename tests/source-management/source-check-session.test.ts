@@ -6,6 +6,7 @@ import {
   buildSourceCheckSheetRows,
   classifySourceCheckItem,
   classifySourceCheckOutcome,
+  collectDisableExpectedVersions,
   formatSourceCheckDuration,
   initCheckItems,
   isCheckOutcomeCurrent,
@@ -51,8 +52,8 @@ function coreSteps(
   });
 }
 
-/** Core `source_check_run_failure_kind` vocabulary: the only reasons Core emits. */
-type CoreFailureKind = 'network' | 'login' | 'storage' | 'request' | 'parse';
+/** Core `source_check_run_failure_kind` vocabulary + definite rule reasons. */
+type CoreFailureKind = 'network' | 'login' | 'storage' | 'request' | 'rule_syntax' | 'missing_rule' | 'parse_unknown' | 'source_version_changed';
 
 function coreFailureOutcome(sourceId: string, level: string, kind: CoreFailureKind, failureReason: string): SourceCheckOutcome {
   const outcome = makeOutcome(sourceId, false, coreSteps({ level, status: 'fail', reason: kind }), [
@@ -70,13 +71,14 @@ function coreNotSupportedOutcome(sourceId: string, contentKind: 'image' | 'url_o
   return outcome;
 }
 
-function makeSource(id: string, name: string, enabled: boolean = true): BookSource {
+function makeSource(id: string, name: string, enabled: boolean = true, sourceVersion: string | undefined = 'a'.repeat(64)): BookSource {
   return {
     sourceId: id,
     name,
     baseUrl: id,
     enabled,
     enabledExplore: true,
+    sourceVersion,
     category: 'novel',
   };
 }
@@ -164,7 +166,7 @@ test('structured failure classification distinguishes incomplete, network, auth,
       source: sRule,
       active: false,
       outcome: makeOutcome(sRule.sourceId, false, [
-        { level: 'L1', requested: true, executed: true, status: 'fail', durationMs: 5, reason: 'parse' },
+        { level: 'L1', requested: true, executed: true, status: 'fail', durationMs: 5, reason: 'rule_syntax' },
       ]),
     },
     {
@@ -184,7 +186,7 @@ test('structured failure classification distinguishes incomplete, network, auth,
       source: sRuleDisabled,
       active: false,
       outcome: makeOutcome(sRuleDisabled.sourceId, false, [
-        { level: 'L1', requested: true, executed: true, status: 'fail', durationMs: 5, reason: 'parse' },
+        { level: 'L1', requested: true, executed: true, status: 'fail', durationMs: 5, reason: 'rule_syntax' },
       ]),
     },
   ];
@@ -417,7 +419,9 @@ test('classification follows the Core step.reason vocabulary instead of guessing
     { id: 'network', outcome: coreFailureOutcome('https://network.example/', 'L2', 'network', 'L2: host HTTP failed: connection reset'), expected: 'network', label: '网络异常' },
     { id: 'storage', outcome: coreFailureOutcome('https://storage.example/', 'L1', 'storage', 'L1: source not found (https://storage.example/)'), expected: 'storage', label: '存储异常' },
     { id: 'request', outcome: coreFailureOutcome('https://request.example/', 'L2', 'request', 'L2: cannot build search request: missing url'), expected: 'request', label: '请求构建失败' },
-    { id: 'parse', outcome: coreFailureOutcome('https://parse.example/', 'L4', 'parse', 'L4: toc returned 0 chapters (目录失效)'), expected: 'rule', label: '规则失效' },
+    { id: 'rule_syntax', outcome: coreFailureOutcome('https://rule-syntax.example/', 'L4', 'rule_syntax', 'L4: invalid selector syntax'), expected: 'rule', label: '规则失效' },
+    { id: 'missing_rule', outcome: coreFailureOutcome('https://missing-rule.example/', 'L2', 'missing_rule', 'L2: missing search rule'), expected: 'rule', label: '规则失效' },
+    { id: 'parse_unknown', outcome: coreFailureOutcome('https://parse-unknown.example/', 'L4', 'parse_unknown', 'L4: runtime JS error'), expected: 'other', label: '未通过' },
     { id: 'not-supported-image', outcome: coreNotSupportedOutcome('https://comic.example/', 'image'), expected: 'notSupported', label: '能力不支持' },
     { id: 'not-supported-url-only', outcome: coreNotSupportedOutcome('https://urlonly.example/', 'url_only'), expected: 'notSupported', label: '能力不支持' },
     {
@@ -468,8 +472,8 @@ test('batch disable recommendation is a strict whitelist of enabled, confirmed r
     itemOf(login, coreFailureOutcome(login.sourceId, 'L2', 'login', 'L2: source login required')),
     itemOf(storage, coreFailureOutcome(storage.sourceId, 'L1', 'storage', `L1: source not found (${storage.sourceId})`)),
     itemOf(request, coreFailureOutcome(request.sourceId, 'L2', 'request', 'L2: cannot build search request: missing url')),
-    itemOf(rule, coreFailureOutcome(rule.sourceId, 'L2', 'parse', 'L2: search returned 0 books (搜索失效)')),
-    itemOf(ruleDisabled, coreFailureOutcome(ruleDisabled.sourceId, 'L2', 'parse', 'L2: search returned 0 books (搜索失效)')),
+    itemOf(rule, coreFailureOutcome(rule.sourceId, 'L2', 'rule_syntax', 'L2: invalid search rule syntax')),
+    itemOf(ruleDisabled, coreFailureOutcome(ruleDisabled.sourceId, 'L2', 'missing_rule', 'L2: missing required search rule')),
     itemOf(notSupported, coreNotSupportedOutcome(notSupported.sourceId, 'image')),
     itemOf(unknown, coreFailureOutcome(unknown.sourceId, 'L3', 'quantum_flux' as CoreFailureKind, 'L3: quantum_flux')),
     itemOf(passed, makeOutcome(passed.sourceId, true, coreSteps(undefined, 'L5'), [])),
@@ -487,7 +491,7 @@ test('batch disable recommendation is a strict whitelist of enabled, confirmed r
   assert.equal(pureLogin.auth, 1);
   assert.deepEqual(pureLogin.recommendedDisableIds, []);
 
-  // Mixed batch: only the enabled source with a confirmed `parse` rule failure is listed.
+  // Mixed batch: only the enabled source with a confirmed `rule_syntax`/`missing_rule` failure is listed.
   // `notSupported` counts in `done` + `notSupported` only, never in `failed` or `recheckIds`.
   const mixed = summarizeSourceCheckItems(mixedItems);
   assert.equal(mixed.total, 9);
@@ -621,8 +625,8 @@ test('verdict precedence: a failed step beats a later cancellation and unfinishe
 });
 
 test('two-phase outcome classification closes blocked, log-fallback, and requested=false loopholes and aligns SourceCheckRows', () => {
-  // fail(parse) + cancelled -> 'rule' (fail beats cancelled)
-  const failParseCancelled = coreSteps({ level: 'L2', status: 'fail', reason: 'parse' });
+  // fail(rule_syntax) + cancelled -> 'rule' (fail beats cancelled)
+  const failParseCancelled = coreSteps({ level: 'L2', status: 'fail', reason: 'rule_syntax' });
   failParseCancelled[2] = { ...failParseCancelled[2], status: 'cancelled' };
   const outcomeFailCancelled = makeOutcome('https://fail-cancel.example/', false, failParseCancelled, [], 'L2 failed');
   assert.equal(classifySourceCheckOutcome(outcomeFailCancelled), 'rule');
@@ -643,11 +647,11 @@ test('two-phase outcome classification closes blocked, log-fallback, and request
   ], 'L5 unsupported');
   assert.equal(classifySourceCheckOutcome(outcomeNoReasonUnsupported), 'other');
 
-  // fail(no reason) + parse log (without not_supported) -> 'rule'
+  // fail(no reason) + parse log -> 'other' (log-level fallback must NOT promote to 'rule' or disable)
   const outcomeNoReasonRuleLog = makeOutcome('https://noreason-rule.example/', false, coreSteps({ level: 'L2', status: 'fail' }), [
     { state: -1, message: 'L2 parse failed', timestampMs: 10, step: 'search', errorKind: 'parse' },
   ], 'L2 parse failed');
-  assert.equal(classifySourceCheckOutcome(outcomeNoReasonRuleLog), 'rule');
+  assert.equal(classifySourceCheckOutcome(outcomeNoReasonRuleLog), 'other');
 
   // not_supported(image / url_only) with parse log -> 'notSupported'
   for (const kind of ['image', 'url_only'] as const) {
@@ -696,13 +700,16 @@ test('two-phase outcome classification closes blocked, log-fallback, and request
   assert.equal(cancelReportRow?.status, 'cancelled');
 });
 
-test('no_results/no_match, non-failing logs, unexecuted failures, and version-drifted outcomes stay excluded from recommendedDisableIds', () => {
-  const sNoResults = { ...makeSource('https://no-results.example/', 'NoResults'), sourceVersion: 'v1' };
-  const sNoMatch = { ...makeSource('https://no-match.example/', 'NoMatch'), sourceVersion: 'v1' };
-  const sVersionDrifted = { ...makeSource('https://drifted.example/', 'Drifted'), sourceVersion: 'v2' };
-  const sInfoLogRule = { ...makeSource('https://info-log.example/', 'InfoLog'), sourceVersion: 'v1' };
-  const sInterruptedParseLog = { ...makeSource('https://interrupted-parse.example/', 'InterruptedParse'), sourceVersion: 'v1' };
-  const sCurrentRule = { ...makeSource('https://current-rule.example/', 'CurrentRule'), sourceVersion: 'v1' };
+test('no_results/parse_unknown/source_version_changed/missing-digest and version-drifted outcomes stay excluded from recommendedDisableIds', () => {
+  const sNoResults = makeSource('https://no-results.example/', 'NoResults', true, 'v1');
+  const sNoMatch = makeSource('https://no-match.example/', 'NoMatch', true, 'v1');
+  const sParseUnknown = makeSource('https://parse-unknown.example/', 'ParseUnknown', true, 'v1');
+  const sRuntimeChanged = makeSource('https://runtime-changed.example/', 'RuntimeChanged', true, 'v1');
+  const sVersionDrifted = makeSource('https://drifted.example/', 'Drifted', true, 'v2');
+  const sNoDigest = makeSource('https://nodigest.example/', 'NoDigest', true, 'v1');
+  const sInfoLogRule = makeSource('https://info-log.example/', 'InfoLog', true, 'v1');
+  const sInterruptedParseLog = makeSource('https://interrupted-parse.example/', 'InterruptedParse', true, 'v1');
+  const sCurrentRule = makeSource('https://current-rule.example/', 'CurrentRule', true, 'v1');
 
   const noResultsOutcome = makeOutcome(sNoResults.sourceId, false, coreSteps({ level: 'L2', status: 'fail', reason: 'no_results' }), [
     { state: -1, message: 'L2: no results for keyword', timestampMs: 20, step: 'search', errorKind: 'no_results' },
@@ -712,14 +719,24 @@ test('no_results/no_match, non-failing logs, unexecuted failures, and version-dr
   const noMatchOutcome = makeOutcome(sNoMatch.sourceId, false, coreSteps({ level: 'L2', status: 'fail', reason: 'no_match' }), [], 'L2: no match');
   noMatchOutcome.report!.ruleDigest = 'v1';
 
+  const parseUnknownOutcome = coreFailureOutcome(sParseUnknown.sourceId, 'L2', 'parse_unknown', 'L2: JS TypeError');
+  parseUnknownOutcome.report!.ruleDigest = 'v1';
+
+  const runtimeChangedOutcome = coreFailureOutcome(sRuntimeChanged.sourceId, 'L2', 'source_version_changed', 'L2: source version changed mid-run');
+  runtimeChangedOutcome.report!.ruleDigest = 'v1';
+
   // Outcome was recorded against ruleDigest v1, but sourceVersion has drifted to v2.
-  const driftedOutcome = coreFailureOutcome(sVersionDrifted.sourceId, 'L2', 'parse', 'L2: parse failed');
+  const driftedOutcome = coreFailureOutcome(sVersionDrifted.sourceId, 'L2', 'rule_syntax', 'L2: syntax error');
   driftedOutcome.report!.ruleDigest = 'v1';
 
-  // Informational (state >= 0) network log must NOT override an executed fail(parse) step.
-  const infoLogOutcome = makeOutcome(sInfoLogRule.sourceId, false, coreSteps({ level: 'L2', status: 'fail', reason: 'parse' }), [
+  // Empty ruleDigest cannot prove report version matches current rule -> excluded from disable.
+  const noDigestOutcome = coreFailureOutcome(sNoDigest.sourceId, 'L2', 'rule_syntax', 'L2: syntax error');
+  noDigestOutcome.report!.ruleDigest = '';
+
+  // Informational (state >= 0) network log must NOT override an executed fail(rule_syntax) step.
+  const infoLogOutcome = makeOutcome(sInfoLogRule.sourceId, false, coreSteps({ level: 'L2', status: 'fail', reason: 'rule_syntax' }), [
     { state: 1, message: 'retry succeeded', timestampMs: 10, step: 'search', errorKind: 'network' },
-  ], 'L2: parse failed');
+  ], 'L2: syntax error');
   infoLogOutcome.report!.ruleDigest = 'v1';
 
   // No executed fail step (only blocked) + parse error log must NOT promote to 'rule'.
@@ -731,13 +748,16 @@ test('no_results/no_match, non-failing logs, unexecuted failures, and version-dr
   ]);
   interruptedParseOutcome.report!.ruleDigest = 'v1';
 
-  const currentRuleOutcome = coreFailureOutcome(sCurrentRule.sourceId, 'L2', 'parse', 'L2: parse failed');
+  const currentRuleOutcome = coreFailureOutcome(sCurrentRule.sourceId, 'L2', 'missing_rule', 'L2: missing search rule');
   currentRuleOutcome.report!.ruleDigest = 'v1';
 
   const items: SourceCheckItemState[] = [
     { source: sNoResults, outcome: noResultsOutcome, active: false },
     { source: sNoMatch, outcome: noMatchOutcome, active: false },
+    { source: sParseUnknown, outcome: parseUnknownOutcome, active: false },
+    { source: sRuntimeChanged, outcome: runtimeChangedOutcome, active: false },
     { source: sVersionDrifted, outcome: driftedOutcome, active: false },
+    { source: sNoDigest, outcome: noDigestOutcome, active: false },
     { source: sInfoLogRule, outcome: infoLogOutcome, active: false },
     { source: sInterruptedParseLog, outcome: interruptedParseOutcome, active: false },
     { source: sCurrentRule, outcome: currentRuleOutcome, active: false },
@@ -746,24 +766,34 @@ test('no_results/no_match, non-failing logs, unexecuted failures, and version-dr
   assert.equal(classifySourceCheckItem(items[0]), 'noResults');
   assert.equal(sourceCheckFailureCategoryLabel('noResults'), '无搜索结果');
   assert.equal(classifySourceCheckItem(items[1]), 'noResults');
-  assert.equal(isCheckOutcomeCurrent(items[2]), false);
-  assert.equal(classifySourceCheckItem(items[3]), 'rule');
-  assert.equal(classifySourceCheckItem(items[4]), 'other');
-  assert.equal(isCheckOutcomeCurrent(items[5]), true);
+  assert.equal(classifySourceCheckItem(items[2]), 'other');
+  assert.equal(classifySourceCheckItem(items[3]), 'incomplete');
+  assert.equal(isCheckOutcomeCurrent(items[4]), false);
+  assert.deepEqual(summarizeSourceCheckItems([items[5]]).recommendedDisableIds, []);
+  assert.equal(classifySourceCheckItem(items[6]), 'rule');
+  assert.equal(classifySourceCheckItem(items[7]), 'other');
+  assert.equal(isCheckOutcomeCurrent(items[8]), true);
 
   const summary = summarizeSourceCheckItems(items);
   assert.equal(summary.noResults, 2);
   assert.deepEqual(summary.recommendedDisableIds, [sInfoLogRule.sourceId, sCurrentRule.sourceId]);
   assert.equal(summary.recommendedDisableIds.includes(sNoResults.sourceId), false);
   assert.equal(summary.recommendedDisableIds.includes(sNoMatch.sourceId), false);
+  assert.equal(summary.recommendedDisableIds.includes(sParseUnknown.sourceId), false);
+  assert.equal(summary.recommendedDisableIds.includes(sRuntimeChanged.sourceId), false);
   assert.equal(summary.recommendedDisableIds.includes(sVersionDrifted.sourceId), false);
+  assert.equal(summary.recommendedDisableIds.includes(sNoDigest.sourceId), false);
   assert.equal(summary.recommendedDisableIds.includes(sInterruptedParseLog.sourceId), false);
+  assert.deepEqual(collectDisableExpectedVersions(items, summary.recommendedDisableIds), {
+    [sInfoLogRule.sourceId]: 'v1',
+    [sCurrentRule.sourceId]: 'v1',
+  });
 
   // mergeCheckItemsWithSources drops deleted inactive sources, keeps deleted active sources,
   // and clears stale outcome/error when sourceVersion changes.
-  const activeDeleted = { source: { ...makeSource('https://active-del.example/', 'ActiveDel'), sourceVersion: 'v1' }, active: true };
+  const activeDeleted = { source: makeSource('https://active-del.example/', 'ActiveDel', true, 'v1'), active: true };
   const merged = mergeCheckItemsWithSources(
-    [items[0], items[5], activeDeleted],
+    [items[0], items[8], activeDeleted],
     [{ ...sCurrentRule, sourceVersion: 'v2', enabled: false }],
   );
   assert.equal(merged.length, 2);

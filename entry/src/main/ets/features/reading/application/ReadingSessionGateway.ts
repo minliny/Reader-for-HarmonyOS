@@ -3,6 +3,7 @@ import type { image } from '@kit.ImageKit';
 import type { JsonObject, ReaderCoreResultEvent, RequestOptions } from '@reader/core-harmony';
 import { BookRequestNotDispatchedError, type BookRequestPriority } from '../../../common/BookRequestTypes';
 import { readBookAuthorIdentity } from '../../../app/library/BookAuthorMetadata';
+import { isSameLegadoBookRequestIdentity, isStaticLegadoBookUrl } from './LegadoBookRequestIdentity';
 import { diagnosticCodeOf } from '../../../app/LogPrivacy';
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import {
@@ -364,11 +365,13 @@ function observeCatalogRefresh(source: Extract<ReadingSessionSource, { kind: 're
 }
 
 export function remoteReadingRefreshSeed(session: RemoteReadingSession, currentVersion: string | undefined): RemoteReadingBookSeed {
+  const detailCurrent = currentVersion !== undefined && session.sourceVersion === currentVersion;
   const variableVersion = session.continuationSourceVersion === undefined ? session.sourceVersion : session.continuationSourceVersion;
   return {
     ...session.book,
     ...session.identity,
-    detailUrl: session.detailUrl,
+    detailUrl: detailCurrent ? session.detailUrl : session.identity.bookId,
+    detailUrlSourceVersion: detailCurrent ? session.sourceVersion : undefined,
     sourceVersion: currentVersion,
     searchVariables: currentVersion !== undefined && variableVersion === currentVersion ? session.continuationVariables : [],
   };
@@ -554,6 +557,10 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
     options: RemoteReadingOpenOptions = {},
   ): Promise<RemoteReadingSession> {
     const identity = validateRemoteSeed(seed, 'book.detail', options.allowMangaCatalog === true);
+    if (options.authorizedDetailUrl !== undefined &&
+      !isSameLegadoBookRequestIdentity(seed.detailUrl, options.authorizedDetailUrl)) {
+      throw new RemoteReadingGatewayError('identityMismatch', 'book.detail target conflicts with authorized book identity', 'book.detail');
+    }
     const hostRequirements = options.hostRequirements === undefined ?
       ['httpExecute'] as RemoteReadingHostCapabilityId[] : options.hostRequirements.slice();
     assertRemoteReadingHostRequirements(hostRequirements);
@@ -576,6 +583,16 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
     }
     if (requireNonBlankString(rawBook, 'bookId', 'book.detail book', detailFail) !== identity.bookId) {
       throw new RemoteReadingGatewayError('identityMismatch', 'book.detail returned a mismatched bookId', 'book.detail');
+    }
+    if (rawBook['bookUrl'] !== undefined &&
+      requireNonBlankString(rawBook, 'bookUrl', 'book.detail book', detailFail) !== identity.bookId) {
+      throw new RemoteReadingGatewayError('identityMismatch', 'book.detail returned a mismatched bookUrl', 'book.detail');
+    }
+    const returnedDetailUrl = optionalString(detailResult.data, 'detailUrl', 'book.detail', detailFail) ??
+      optionalString(rawBook, 'detailUrl', 'book.detail book', detailFail);
+    if (returnedDetailUrl !== undefined && returnedDetailUrl.trim().length > 0 && isStaticLegadoBookUrl(seed.detailUrl) &&
+      !isSameLegadoBookRequestIdentity(returnedDetailUrl, seed.detailUrl)) {
+      throw new RemoteReadingGatewayError('identityMismatch', 'book.detail returned a mismatched detailUrl', 'book.detail');
     }
     assertTextContentKind(detailResult.data['contentKind'], 'book.detail', options.allowMangaCatalog === true);
     const book = decodeRemoteBookDetail(rawBook);

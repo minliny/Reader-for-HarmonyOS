@@ -960,6 +960,36 @@ test('setEnabled returns exact updatedIds, stops on mid-batch failure, and honor
     assert.deepEqual(updated, ['src-1', 'src-2']);
     // suppressSuccessStatus=true avoids pushing a duplicate success banner onto the parent page.
     assert.notEqual(host.current().statusKind, 'success');
+
+    // expectedSourceVersions passes through to updateSource and returns confirmed updatedVersions for undo binding.
+    const capturedPatches: Array<{ id: string; patch: Record<string, unknown> }> = [];
+    const guardedOwner = {
+      ...createOwner(),
+      async updateSource(sourceId: string, patch: { enabled?: boolean; expectedSourceVersion?: string }) {
+        capturedPatches.push({ id: sourceId, patch });
+        if (patch.expectedSourceVersion === 'stale-v') throw new Error('SOURCE_VERSION_DRIFT');
+        return patch.enabled === false ? 'disabled-v2' : 'enabled-v3';
+      },
+    };
+    const guardedHost = new SourceOrchestrator(guardedOwner as never);
+    guardedHost.attach('guarded-toggle', () => true, () => {});
+    try {
+      await flushAsyncReads();
+      const disabled = await guardedHost.setEnabled('guarded-toggle', ['src-1'], false, true, { 'src-1': 'v1' });
+      assert.deepEqual(disabled, {
+        updatedIds: ['src-1'],
+        updatedVersions: { 'src-1': 'disabled-v2' },
+        failedCount: 0,
+        blocked: false,
+      });
+      assert.deepEqual(capturedPatches[0], { id: 'src-1', patch: { enabled: false, expectedSourceVersion: 'v1' } });
+      const driftedUndo = await guardedHost.setEnabled('guarded-toggle', ['src-1'], true, true, { 'src-1': 'stale-v' });
+      assert.equal(driftedUndo.failedCount, 1);
+      assert.deepEqual(driftedUndo.updatedIds, []);
+      assert.equal(driftedUndo.errorMessage, 'SOURCE_VERSION_DRIFT');
+    } finally {
+      guardedHost.detach('guarded-toggle');
+    }
   } finally {
     host.detach('batch-toggle');
   }

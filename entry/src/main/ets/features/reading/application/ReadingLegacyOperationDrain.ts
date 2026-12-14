@@ -115,6 +115,8 @@ class ReadingOperationReceipts {
         writerInstanceId === undefined || files === undefined || files.length === 0 ? undefined : {
           operationId: intent.params['operationId'] as string, sequence, libraryId, writerInstanceId, files,
           sourceId: context.sourceId, bookId: context.bookId, chapterIndex: params['chapterIndex'] as number | undefined, manga,
+          expectedCatalogVersion: typeof params['expectedCatalogVersion'] === 'string' ? params['expectedCatalogVersion'] : undefined,
+          expectedChapterId: typeof params['expectedChapterId'] === 'string' ? params['expectedChapterId'] : undefined,
         };
       const live: LiveReadingMutation = { intent, writing: true, complete, imageAnchor };
       this.live.set(scope, live);

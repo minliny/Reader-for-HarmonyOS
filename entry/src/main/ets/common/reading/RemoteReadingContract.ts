@@ -5,7 +5,7 @@ import type { LocalReadingDownloadState, LocalReadingLayout, LocalReadingResolve
 export const READING_CATALOG_SOURCE_SWITCH_PENDING = '正在处理换源，请在换源完成后重试打开目录。';
 
 export type RemoteReadingCommand =
-  'book.detail' | 'book.toc' | 'chapter.content' |
+  'book.search' | 'book.detail' | 'book.toc' | 'chapter.content' |
   'reading.progress.get' | 'reader.location.resolve' | 'reading.progress.update' |
   'reading.progress.operation.query' | 'cache.book.status' | 'search.content' | 'source.list';
 

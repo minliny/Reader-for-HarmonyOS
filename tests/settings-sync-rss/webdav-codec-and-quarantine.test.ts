@@ -537,3 +537,31 @@ test('N07d WebDavConfiguration preserves .corrupt evidence, catches empty-string
   assert.equal(existsSync(intentPath), false);
   assert.ok((await readdir(filesDir)).some((name) => name.startsWith('reader-webdav-config-intent-v1.json.corrupt.')));
 });
+
+test('canReuseSavedWebDavBackupPassword and reuseWebDavSecret normalize trailing slashes, host/scheme case, and default port 443', async () => {
+  const { canReuseSavedWebDavBackupPassword, reuseWebDavSecret } = await import(
+    '../../entry/src/main/ets/features/sync/application/SyncWebDavCodec.ts'
+  );
+  const saved = {
+    url: 'https://dav.example.com/root',
+    directory: '/Reader/',
+    user: 'alice',
+    password: 'p1',
+    backupPassword: 'bp1',
+    allowInsecureTls: false,
+  };
+
+  // Trailing slash, uppercase host/scheme, explicit :443, and user whitespace keep reuse eligible.
+  assert.equal(
+    canReuseSavedWebDavBackupPassword('HTTPS://DAV.Example.COM:443/root/', ' alice ', saved.url, saved.user, true),
+    true,
+  );
+  assert.equal(reuseWebDavSecret('', saved, 'HTTPS://DAV.Example.COM/root/', 'alice', true), 'bp1');
+
+  // Switching server path, port, host, account, missing saved password, or invalid URL blocks reuse.
+  assert.equal(canReuseSavedWebDavBackupPassword('https://dav.example.com/other', 'alice', saved.url, saved.user, true), false);
+  assert.equal(canReuseSavedWebDavBackupPassword('https://dav.example.com/root', 'bob', saved.url, saved.user, true), false);
+  assert.equal(canReuseSavedWebDavBackupPassword('https://dav.example.com/root', 'alice', saved.url, saved.user, false), false);
+  assert.equal(canReuseSavedWebDavBackupPassword('http://dav.example.com/root', 'alice', saved.url, saved.user, true), false);
+  assert.equal(reuseWebDavSecret('', saved, 'https://other.example.com/root', 'alice', true), '');
+});

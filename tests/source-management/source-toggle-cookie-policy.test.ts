@@ -162,3 +162,93 @@ test('stale pre-upgrade source.update cookie cleanup file is drained cleanly wit
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('real Core source.update rejects stale expectedSourceVersion with 0 mutations, returns new version on match, and replays M2 receipt', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'reader-source-update-guard-'));
+  const filesDir = join(root, 'host-files');
+  const dataDirectory = join(root, 'core-data');
+  mkdirSync(filesDir, { recursive: true });
+  let cli: Awaited<ReturnType<typeof createRealCoreCliRuntime>> | undefined;
+
+  try {
+    cli = await createRealCoreCliRuntime({ dataDirectory, filesDir });
+    const activeCli = cli;
+    const sourceId = 'https://guard-test.example/';
+    await activeCli.request('source.import', {
+      sourceId,
+      baseUrl: sourceId,
+      bookSource: {
+        bookSourceName: 'Guard Source',
+        bookSourceUrl: sourceId,
+        enabled: true,
+        bookSourceType: 0,
+        searchUrl: `${sourceId}search?q={{key}}`,
+        ruleSearch: { bookList: 'li', name: 'a@text', bookUrl: 'a@href' },
+      },
+    });
+    const listBefore = (await activeCli.request('source.list', { sourceId, includeBookSource: false })).data['sources'] as Array<Record<string, unknown>>;
+    const initialVersion = String(listBefore[0]['sourceVersion']);
+    assert.ok(initialVersion.length > 0);
+
+    const runtime = {
+      _alive: true,
+      getUIAbilityContext: () => ({ filesDir }),
+      supportsCoreCapability: () => false,
+      request: (method: string, params: Record<string, unknown>, opts?: unknown) =>
+        activeCli.request(method, params, opts as never),
+    };
+    const gateway = new SourceGateway(runtime as never);
+
+    const isSourceVersionConflict = (err: unknown): boolean => {
+      const details = (err as { event?: { error?: { details?: Record<string, unknown> } } }).event?.error?.details;
+      return details?.['reason'] === 'sourceVersionConflict' ||
+        (err instanceof Error && /source changed since the edit was opened/.test(err.message));
+    };
+
+    // 1. Stale expectedSourceVersion must reject and leave enabled=true untouched.
+    const staleVersion = initialVersion.startsWith('0') ? '1'.repeat(64) : '0'.repeat(64);
+    await assert.rejects(
+      gateway.updateSource(sourceId, { enabled: false, expectedSourceVersion: staleVersion }, () => true),
+      isSourceVersionConflict,
+    );
+    const listAfterReject = (await activeCli.request('source.list', { sourceId, includeBookSource: false })).data['sources'] as Array<Record<string, unknown>>;
+    assert.equal(listAfterReject[0]['enabled'], true);
+    assert.equal(listAfterReject[0]['sourceVersion'], initialVersion);
+
+    // 2. Matching expectedSourceVersion updates enabled=false and returns the new confirmed sourceVersion (which enables undo binding).
+    const disabledVersion = await gateway.updateSource(sourceId, { enabled: false, expectedSourceVersion: initialVersion }, () => true);
+    assert.equal(typeof disabledVersion, 'string');
+    assert.ok((disabledVersion ?? '').length > 0);
+    assert.notEqual(disabledVersion, initialVersion);
+
+    // 3. Stale undo using pre-disable version fails, while undo bound to disabledVersion succeeds.
+    await assert.rejects(
+      gateway.updateSource(sourceId, { enabled: true, expectedSourceVersion: initialVersion }, () => true),
+      isSourceVersionConflict,
+    );
+    const reenabledVersion = await gateway.updateSource(sourceId, { enabled: true, expectedSourceVersion: disabledVersion }, () => true);
+    assert.ok(typeof reenabledVersion === 'string' && reenabledVersion.length > 0);
+
+    // 4. Direct M2 receipt replay on source.update via rules.mutation.apply succeeds even after sourceVersion advances.
+    const mutationEnvelope = {
+      operationId: '00000000-0014-7d1a-8123-000000000101/1',
+      sequence: 1,
+      mutation: {
+        method: 'source.update',
+        params: {
+          sourceId,
+          enabled: false,
+          expectedSourceVersion: reenabledVersion,
+        },
+      },
+    };
+    const first = await activeCli.request('rules.mutation.apply', mutationEnvelope);
+    assert.equal(first.data['outcome'], 'applied');
+    const replay = await activeCli.request('rules.mutation.apply', mutationEnvelope);
+    assert.equal(replay.data['outcome'], 'applied');
+    assert.deepEqual(replay.data['data'], first.data['data']);
+  } finally {
+    await cli?.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});

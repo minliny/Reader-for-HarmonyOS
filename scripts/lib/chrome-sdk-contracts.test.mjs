@@ -1810,6 +1810,16 @@ test('SourceCheckSheet keeps transient action gating free of disabled/opacity gr
     node.name.getText() === 'actionEnabled' &&
     transientRef.test(node.initializer.getText()));
   assert.equal(badProps.length, 0, 'SourceCheckSheet actionEnabled must not depend on transient action state');
+
+  const configSection = method('features/source/ui/SourceCheckSheet.ets', 'configSection');
+  const wrappedFlexes = components(configSection, 'Flex');
+  assert.equal(wrappedFlexes.length, 3, 'SourceCheckSheet.configSection wrapped chip Flex count');
+  for (const flex of wrappedFlexes) {
+    const spaceProp = property(flex.arguments[0], 'space');
+    const crossProp = property(spaceProp, 'cross');
+    assert.equal(crossProp.getText(), 'LengthMetrics.vp(16)',
+      'wrapped chip rows must keep vertical pitch >= 44vp to prevent touch target overlap');
+  }
 });
 
 test('primary bottom navigation uses reactive rootFooter state without ArkUI V1 $$ freeze', () => {
@@ -2096,6 +2106,20 @@ test('SourceCheckSheet, StatusBadge, and SourceJourneySurface sheets uphold SDK 
     assert.equal(property(sheet.arguments[0], 'surfaceWidth').getText(),
       "resolveSheetSpec('bookshelf-book-action').maxWidth");
   }
+  const filterSheet = one(components(method(journeyFile, 'build'), 'ReaderBottomSheet').filter(node =>
+    property(node.arguments[0], 'nativeId').text === 'reader-source-filter-sheet'), 'reader-source-filter-sheet');
+  assert.equal(property(filterSheet.arguments[0], 'surfaceWidth').getText(),
+    "resolveSheetSpec('download-sheet').maxWidth");
+
+  const bookshelfFile = 'features/bookshelf/ui/BookshelfScene.ets';
+  const renewMethod = method(bookshelfFile, 'renewFilterOpening');
+  assert.equal(descendants(renewMethod, node => ts.isPrefixUnaryExpression(node) &&
+    node.operator === ts.SyntaxKind.PlusPlusToken).length, 0,
+  'BookshelfScene.renewFilterOpening must preserve filterOpening.generation on navigation leave');
+  const continueButtonMethod = method(bookshelfFile, 'continueButton');
+  const continueBtnNode = component(continueButtonMethod, 'Button');
+  const continueEnabled = modifier(continueBtnNode, 'enabled');
+  assert.equal(continueEnabled[0].getText(), '!this.continueCardSuppressed');
   assert.ok(descendants(journeyTree, node => ts.isPropertyAccessExpression(node) &&
     node.getText() === "resolveSheetSpec('bookshelf-book-action').horizontalInset").length >= 2);
 
@@ -2170,8 +2194,8 @@ test('WebDAV backup password placeholder reflects saved credential reuse vs requ
   const placeholderMethod = method(file, 'backupPasswordPlaceholder', 'WebDavConfigurationForm');
   const ret = one(descendants(placeholderMethod, ts.isReturnStatement), 'backupPasswordPlaceholder return');
   assert.ok(ts.isConditionalExpression(ret.expression));
-  assert.equal(ret.expression.condition.getText(),
-    'this.hasSavedBackupPassword && this.url.trim() === this.savedUrl && this.user.trim() === this.savedUser');
+  assert.equal(ret.expression.condition.getText().replace(/\s+/g, ' '),
+    'canReuseSavedWebDavBackupPassword( this.url, this.user, this.savedUrl, this.savedUser, this.hasSavedBackupPassword, )');
   assert.equal(ret.expression.whenTrue.text, '留空保持原备份密码');
   assert.equal(ret.expression.whenFalse.text, '必填，用于加密备份');
 
@@ -2179,6 +2203,26 @@ test('WebDAV backup password placeholder reflects saved credential reuse vs requ
   const backupRow = one(components(buildBody, 'WebDavConfigFieldRow').filter(node =>
     property(node.arguments[0], 'label').text === '备份密码'), '备份密码 row');
   assert.equal(property(backupRow.arguments[0], 'placeholder').getText(), 'this.backupPasswordPlaceholder()');
+
+  // Migrated from tests/settings-sync-rss/sync-and-rss.test.ts (SDK AST replaces .ets regex check)
+  const pageContent = method(file, 'content', 'ReaderWebDavConfigPage');
+  const category = one(components(pageContent, 'CategorySection'), 'WebDAV CategorySection');
+  assert.equal(property(category.arguments[0], 'title').text, 'WebDAV 配置');
+  assert.equal(descendants(tree, node => ts.isPropertyAssignment(node) && node.name.getText() === 'contentMinWidth' &&
+    node.initializer.getText() === '156').length, 0);
+
+  const rowBuild = method(file, 'build', 'WebDavConfigFieldRow');
+  const stackCol = one(components(rowBuild, 'Column'), 'WebDavConfigFieldRow Column');
+  assert.equal(property(stackCol.arguments[0], 'space').getText(), 'TOK_SPACE_SM');
+  assert.equal(components(stackCol, 'Text').length, 1);
+  assert.equal(components(stackCol, 'ReaderFormField').length, 1);
+  assert.ok(descendants(stackCol, node => ts.isPropertyAccessExpression(node) &&
+    node.expression.getText() === 'TYPE_SYNC_ROW_LABEL').length >= 1);
+
+  const serverRow = one(components(buildBody, 'WebDavConfigFieldRow').filter(node =>
+    property(node.arguments[0], 'label').text === '服务器地址'), '服务器地址 row');
+  assert.equal(property(serverRow.arguments[0], 'showTopDivider').getText(), 'false');
+  assert.equal(property(serverRow.arguments[0], 'placeholder').text, 'https://dav.example.com');
 });
 
 test('ReadingSurface, ReaderReadingSurfaceHost, and ReaderPageTurnController wire runtime status bar visibility into bookmark ribbon and StatusBarPaper', () => {

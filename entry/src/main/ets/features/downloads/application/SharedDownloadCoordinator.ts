@@ -484,7 +484,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
       let item = this.work.get(key);
       // Every control is qualified against the presently published chapter URLs.
       const session = await this.resolve(book, action !== 'resume' && item !== undefined);
-      this.verifyChapters(session, target.chapterIndexes, target.expectedChapters);
+      this.verifyChapters(session, target.chapterIndexes, target.expectedChapters, target.expectedCatalogVersion);
       const current = (): boolean => this.current();
       let coldPendingReceipt = false;
       if (item === undefined && session.contentKind !== 'manga') {
@@ -526,7 +526,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
       const selected = this.selected(session, destination).filter(index => !withdrawn?.has(index));
       if (action !== 'delete' && selected.length === 0) throw new SharedDownloadAdmissionError('没有可操作的章节');
       const selectedSet = new Set(selected);
-      const expectedManga = action === 'delete' && session.contentKind === 'manga' ? target.expectedChapters : undefined;
+      const expectedDeleteChapters = action === 'delete' ? target.expectedChapters : undefined;
       const queueAction: DownloadControl = action === 'delete' ? 'cancel' : action;
       let withdrawing = false;
       if (item !== undefined) {
@@ -542,7 +542,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
       }
       try {
         if (withdrawing) {
-          await this.controlSelected(book, session, selectedSet, queueAction, expectedManga, item);
+          await this.controlSelected(book, session, selectedSet, queueAction, expectedDeleteChapters, item);
           if (session.contentKind === 'manga') {
             this.foreground.recheckWaiters();
             this.runtime.bookAcquisitions?.().visibilityChanged?.();
@@ -552,12 +552,16 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
         // Its lease is independent of controls for the other chapters of this book.
         if (item?.busy !== undefined && (session.contentKind !== 'manga' || withdrawing)) await item.busy;
         this.assertCurrent();
-        if (action === 'resume' && item !== undefined && session.contentKind !== 'manga' &&
+        const latestSession = action === 'delete' ? await this.resolve(book, item !== undefined) : session;
+        if (action === 'delete') {
+          this.verifyChapters(latestSession, target.chapterIndexes, target.expectedChapters, target.expectedCatalogVersion);
+        }
+        if (action === 'resume' && item !== undefined && latestSession.contentKind !== 'manga' &&
           (item.pausedTextRange === undefined || this.deferredRecovery.has(key)))
           await this.recoverForAdmission(book, (): boolean => this.current(), false);
         const pending = coldPendingReceipt && action === 'delete' && target.chapterIndexes !== undefined
           ? await this.core.pendingTextPrefetchChapters(book, current) : [];
-        const status = await this.controlSelected(book, session, selectedSet, queueAction, expectedManga);
+        const status = await this.controlSelected(book, latestSession, selectedSet, queueAction, expectedDeleteChapters);
         if (pending.some(chapter => selectedSet.has(chapter.chapterIndex))) {
           // Deleting a task row invalidates replay of the original Core range.
           // Retain only the still-active, matching rows before the clear settles it.
@@ -622,9 +626,11 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
         }
         if (action === 'delete') {
           const cleared: number[] = [];
+          const expectedCatalogVersion = target.expectedCatalogVersion ?? latestSession.catalogVersion;
+          const expectedChapterIdByIndex = new Map((target.expectedChapters ?? []).map(row => [row.chapterIndex, row.chapterId]));
           try {
-            if (session.contentKind === 'manga') {
-              const result = await this.manga.deleteSelectedDownloads(session,
+            if (latestSession.contentKind === 'manga') {
+              const result = await this.manga.deleteSelectedDownloads(latestSession,
                 target.chapterIndexes === undefined ? undefined : selected, target.expectedChapters, current);
               if (result.protectedVersions > 0) throw new SharedDownloadAdmissionError('受保护的漫画下载已保留');
               if (item !== undefined) {
@@ -634,7 +640,8 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
               }
             } else {
               if (target.chapterIndexes === undefined) {
-                await this.offline.clearBook(session, current);
+                await this.offline.clearBook(latestSession, current, undefined,
+                  expectedCatalogVersion === undefined ? undefined : { expectedCatalogVersion });
                 await this.downloads.releaseLegacyDownloadProtection(book.sourceId, book.bookId, undefined);
                 if (item !== undefined) {
                   item.job.retainedIndexes = item.job.retainedIndexes.filter(index => !selectedSet.has(index));
@@ -643,7 +650,10 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
                 }
               } else {
                 for (const index of selected) {
-                  await this.offline.clearChapter(session, index, current);
+                  await this.offline.clearChapter(latestSession, index, current, undefined, {
+                    expectedCatalogVersion,
+                    expectedChapterId: expectedChapterIdByIndex.get(index),
+                  });
                   cleared.push(index);
                   if (item !== undefined) {
                     item.job.retainedIndexes = item.job.retainedIndexes.filter(retained => retained !== index);
@@ -741,7 +751,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
         const row = byIndex.get(proof.chapterIndex);
         if (row?.url !== proof.chapterId ||
           (proof.manifestVersion !== undefined && proof.manifestVersion !== (row?.mangaManifestVersion ?? null))) {
-          throw new SharedDownloadAdmissionError('漫画目录或下载版本已变化，请重新选择章节');
+          throw new SharedDownloadAdmissionError('目录或下载版本已变化，请重新选择章节');
         }
       }
     }
@@ -987,7 +997,15 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
     return this.merge([], indexes);
   }
 
-  private verifyChapters(session: RemoteReadingSession, indexes?: number[], expected?: SharedDownloadExpectedChapter[]): void {
+  private verifyChapters(
+    session: RemoteReadingSession,
+    indexes?: number[],
+    expected?: SharedDownloadExpectedChapter[],
+    expectedCatalogVersion?: string,
+  ): void {
+    if (expectedCatalogVersion !== undefined && session.catalogVersion !== expectedCatalogVersion) {
+      throw new SharedDownloadAdmissionError('目录已变化，请重新选择章节');
+    }
     if (expected === undefined) return;
     const selected = this.selected(session, indexes);
     const proofs = new Map(expected.map(row => [row.chapterIndex, row.chapterId]));

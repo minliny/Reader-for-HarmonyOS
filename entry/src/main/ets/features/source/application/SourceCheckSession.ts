@@ -269,17 +269,12 @@ export function updateCheckItem(items: SourceCheckItemState[], nextItem: SourceC
     item.source.sourceId === nextItem.source.sourceId ? nextItem : item);
 }
 
-// Core emits `step.reason` / log `errorKind` only from
-// `source_check_run_failure_kind`: network, login, storage, request, parse.
-// The remaining entries are aliases kept for Host-side producers.
+// Core emits definite rule failure reasons `rule_syntax` and `missing_rule`.
+// Generic fallback reasons such as `parse_unknown` or `source_version_changed`
+// must never auto-promote into rule failure or disable recommendations.
 const RULE_STEP_REASONS: readonly string[] = [
   'rule_syntax',
-  'parse',
-  'empty',
-  'invalid_rule',
   'missing_rule',
-  'rule_invalid',
-  'missing_url',
 ];
 
 const AUTH_STEP_REASONS: readonly string[] = [
@@ -300,10 +295,8 @@ const NO_RESULTS_STEP_REASONS: readonly string[] = [
   'no_match',
 ];
 
-const RULE_LOG_ERROR_KINDS: readonly string[] = [
-  'rule_syntax',
-  'parse',
-  'charset',
+const VERSION_DRIFT_STEP_REASONS: readonly string[] = [
+  'source_version_changed',
 ];
 
 function hasFailedStepWithReason(
@@ -322,10 +315,52 @@ function hasFailingLogErrorKind(
     log.state < 0 && log.errorKind !== undefined && errorKinds.includes(log.errorKind));
 }
 
-function hasExecutedFailedStep(outcome: SourceCheckOutcome | undefined): boolean {
-  const steps = outcome?.report?.steps;
+function hasVerifiedRuleVersionMatch(item: SourceCheckItemState): boolean {
+  const ruleDigest = nonEmptyVersion(item.outcome?.report?.ruleDigest);
+  const sourceVersion = nonEmptyVersion(item.source.sourceVersion);
+  return ruleDigest !== undefined && sourceVersion !== undefined && ruleDigest === sourceVersion;
+}
+
+function hasCapabilityMatchingRuleFailure(outcome: SourceCheckOutcome | undefined): boolean {
+  if (outcome === undefined || outcome.available) return false;
+  const steps = outcome.report?.steps;
   if (steps === undefined) return false;
-  return steps.some((step: SourceCheckReportStep): boolean => step.status === 'fail' && step.executed);
+  const mode = outcome.report?.mode ?? outcome.mode;
+  const requestedLevels = outcome.requestedLevels;
+  return steps.some((step: SourceCheckReportStep): boolean => {
+    if (!step.requested || !step.executed || step.status !== 'fail') return false;
+    if (requestedLevels !== undefined && !requestedLevels.includes(step.level)) return false;
+    if (step.reason === 'rule_syntax') return true;
+    if (step.reason === 'missing_rule') {
+      if (step.level === 'L2') {
+        return mode === 'search' || mode === 'explore';
+      }
+      return step.level === 'L1' || step.level === 'L3' || step.level === 'L4' || step.level === 'L5';
+    }
+    return false;
+  });
+}
+
+function isRuleFailureRecommendedForDisable(item: SourceCheckItemState): boolean {
+  if (!item.source.enabled || item.active || item.error !== undefined) return false;
+  if (!hasVerifiedRuleVersionMatch(item)) return false;
+  return hasCapabilityMatchingRuleFailure(item.outcome);
+}
+
+export function collectDisableExpectedVersions(
+  items: readonly SourceCheckItemState[],
+  targetIds: readonly string[],
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const id of targetIds) {
+    const item = items.find((candidate: SourceCheckItemState): boolean => candidate.source.sourceId === id);
+    const version = item === undefined ? undefined :
+      nonEmptyVersion(item.outcome?.report?.ruleDigest) ?? nonEmptyVersion(item.source.sourceVersion);
+    if (version !== undefined) {
+      out[id] = version;
+    }
+  }
+  return out;
 }
 
 export function sourceCheckStepDetail(step: SourceCheckReportStep): string {
@@ -346,6 +381,9 @@ export function classifySourceCheckOutcome(outcome: SourceCheckOutcome): SourceC
 
   // Phase 1: any executed failed step settles the failure category before cancelled / not_supported.
   if (failedSteps.length > 0) {
+    if (hasFailedStepWithReason(failedSteps, VERSION_DRIFT_STEP_REASONS)) {
+      return 'incomplete';
+    }
     if (
       hasFailedStepWithReason(failedSteps, NETWORK_STEP_REASONS) ||
       hasFailingLogErrorKind(logs, ['network', 'HOST_HTTP'])
@@ -367,15 +405,6 @@ export function classifySourceCheckOutcome(outcome: SourceCheckOutcome): SourceC
       return 'noResults';
     }
     if (hasFailedStepWithReason(failedSteps, RULE_STEP_REASONS)) return 'rule';
-
-    // Only allow log-level parse fallback when every failed step lacks a reason
-    // and no requested step is `not_supported` (prevents L5 not_supported + parse log from
-    // being misclassified as a rule failure).
-    const allFailStepsLackReason = failedSteps.every((step: SourceCheckReportStep): boolean =>
-      step.reason === undefined || step.reason.length === 0);
-    if (allFailStepsLackReason && !hasUnsupported && hasFailingLogErrorKind(logs, RULE_LOG_ERROR_KINDS)) {
-      return 'rule';
-    }
     return 'other';
   }
 
@@ -461,7 +490,7 @@ export function summarizeSourceCheckItems(items: SourceCheckItemState[]): Source
     else if (category === 'rule') rule += 1;
     else other += 1;
 
-    if (item.source.enabled && category === 'rule' && isCheckOutcomeCurrent(item) && hasExecutedFailedStep(item.outcome)) {
+    if (category === 'rule' && isRuleFailureRecommendedForDisable(item)) {
       recommendedDisableIds.push(item.source.sourceId);
     }
   }

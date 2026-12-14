@@ -15,6 +15,8 @@ export interface ReadingImageClearAnchor extends ReadingImageClearScope {
   libraryId: string;
   writerInstanceId: string;
   files: string[];
+  expectedCatalogVersion?: string;
+  expectedChapterId?: string;
   committedFingerprint?: string;
   committedResult?: JsonObject;
 }
@@ -67,6 +69,8 @@ async function readAnchor(parent: string, name: string): Promise<ReadingImageCle
     typeof anchor.bookId !== 'string' || anchor.bookId.trim().length === 0 || typeof anchor.manga !== 'boolean' ||
     (anchor.committedFingerprint !== undefined && !/^[0-9a-f]{64}$/.test(anchor.committedFingerprint)) ||
     !Array.isArray(anchor.files) || anchor.files.length === 0 || anchor.files.some(file => typeof file !== 'string') ||
+    (anchor.expectedCatalogVersion !== undefined && (typeof anchor.expectedCatalogVersion !== 'string' || anchor.expectedCatalogVersion.trim().length === 0)) ||
+    (anchor.expectedChapterId !== undefined && (typeof anchor.expectedChapterId !== 'string' || anchor.expectedChapterId.trim().length === 0)) ||
     (anchor.chapterIndex !== undefined && (!Number.isSafeInteger(anchor.chapterIndex) ||
       anchor.chapterIndex < 0 || anchor.sourceId === 'local' || anchor.manga))) return undefined;
   return anchor;
@@ -79,6 +83,8 @@ async function exactReceipt(runtime: ReaderOperationRuntimePort, anchor: Reading
     scope: anchor.chapterIndex === undefined ? 'book' : 'chapter',
   };
   if (anchor.chapterIndex !== undefined) expected['chapterIndex'] = anchor.chapterIndex;
+  if (anchor.expectedCatalogVersion !== undefined) expected['expectedCatalogVersion'] = anchor.expectedCatalogVersion;
+  if (anchor.expectedChapterId !== undefined) expected['expectedChapterId'] = anchor.expectedChapterId;
   const result = await runtime.request('cache.clear.operation.query', { operationId: anchor.operationId, expected }, { canDispatch: current });
   if (result.data['receipt'] === null) return undefined;
   const receipt = operationObject(result.data['receipt']);
@@ -113,6 +119,7 @@ export async function readRetainedImageClearReceipt(runtime: ReaderOperationRunt
   if (anchor?.committedFingerprint === undefined || anchor.committedResult === undefined ||
     anchor.sequence !== original.sequence || anchor.libraryId !== original.libraryId || anchor.writerInstanceId !== original.writerInstanceId ||
     anchor.sourceId !== original.sourceId || anchor.bookId !== original.bookId || anchor.chapterIndex !== original.chapterIndex ||
+    anchor.expectedCatalogVersion !== original.expectedCatalogVersion || anchor.expectedChapterId !== original.expectedChapterId ||
     anchor.manga !== original.manga || JSON.stringify(anchor.files) !== JSON.stringify(original.files)) return undefined;
   return { binding: { operationId: anchor.operationId, sequence: anchor.sequence, payloadFingerprint: anchor.committedFingerprint },
     phase: 'settled', data: operationObject(anchor.committedResult) };

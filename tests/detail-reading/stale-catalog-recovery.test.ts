@@ -69,12 +69,16 @@ const hooks = registerStrictHarmonyHooks({
 
 const { readReadingCatalog } =
   await import('../../entry/src/main/ets/features/reading/application/ReadingEntrySnapshot.ts');
-const { ReadingSessionGateway } =
+const { ReadingSessionGateway, remoteReadingRefreshSeed } =
   await import('../../entry/src/main/ets/features/reading/application/ReadingSessionGateway.ts');
 const { BookAcquisitionCoordinator } =
   await import('../../entry/src/main/ets/features/reading/application/BookAcquisitionCoordinator.ts');
 const { ReadingEntryHydrationCoordinator } =
   await import('../../entry/src/main/ets/features/reading/application/ReadingEntryHydration.ts');
+const {
+  canonicalLegadoBookRequestIdentity,
+  isSameLegadoBookRequestIdentity,
+} = await import('../../entry/src/main/ets/features/reading/application/LegadoBookRequestIdentity.ts');
 const { ReaderPageTurnController } =
   await import('../../entry/src/main/ets/features/reading/ui/ReaderPageTurnController.ets');
 const { ReadingRenderState } =
@@ -744,10 +748,10 @@ test('cross-version legacy inline-option bookId and 401 detailUrl recover via fo
   for (const mode of ['inline-options', 'http-401-no-inline'] as const) {
     const legacyBookId = mode === 'inline-options'
       ? `${SOURCE_ID}/api/book/detail?id=1805231,{"headers":{"AUTHORIZATION":"","qm-params":"","sign":"<old>"}}`
-      : `${SOURCE_ID}/v1/book/1805231?sign=old`;
+      : `${SOURCE_ID}/api/book/detail?id=1805231&from=app`;
     const freshCleanUrl = mode === 'inline-options'
       ? `${SOURCE_ID}/api/book/detail?id=1805231`
-      : `${SOURCE_ID}/v2/book/1805231?sign=new`;
+      : `${SOURCE_ID}/api/book/detail?from=app&id=1805231,{"headers":{"Authorization":"fresh-v7"}}`;
     const chapterPrefix = `${SOURCE_ID}/ch/1805231`;
     let persistedAcquisition: Record<string, unknown> = { sourceVersion: 'v6' };
     let persistedVariable: string | undefined;
@@ -1137,8 +1141,8 @@ test('book.detail transient failures (HTTP 500, 429, 408, NETWORK_ENVIRONMENT) n
 });
 
 test('nested JS HTTP 401 on book.detail triggers foreground book.search recovery', async () => {
-  const legacyBookId = `${SOURCE_ID}/v1/book/nested-401`;
-  const freshCleanUrl = `${SOURCE_ID}/v2/book/nested-401`;
+  const legacyBookId = `${SOURCE_ID}/api/book/nested-401?id=401`;
+  const freshCleanUrl = `${SOURCE_ID}/api/book/nested-401?id=401,{"headers":{"Authorization":"fresh"}}`;
   const detailUrls: string[] = [];
   let searchCalls = 0;
   let seq = 0;
@@ -1473,4 +1477,405 @@ test('resolveFreshDetailTarget matches rotated GET auth params and rotated POST 
   );
   assert.equal(decodedFallback.bookId, 'canonical-1805231');
   assert.equal(decodedFallback.detailUrl, 'canonical-1805231');
+});
+
+test('canonicalLegadoBookRequestIdentity separates query/method/body identity from transport options across all 6 Core rules', () => {
+  assert.equal(
+    isSameLegadoBookRequestIdentity(
+      'HTTPS://API-BC.WTZW.COM:443/api/book/detail?b=2&id=1805231#chapter-list',
+      'https://api-bc.wtzw.com/api/book/detail?id=1805231&b=2,{"headers":{"sign":"new"}}',
+    ),
+    true,
+  );
+  assert.equal(
+    isSameLegadoBookRequestIdentity(
+      `${SOURCE_ID}/search?q=hello+world&tag=%E4%B8%AD%E6%96%87&a=2&a=1`,
+      `${SOURCE_ID}/search?a=1&a=2&tag=中文&q=hello%20world#frag`,
+    ),
+    true,
+  );
+  assert.equal(
+    isSameLegadoBookRequestIdentity(
+      `${SOURCE_ID}/api/book,{"method":"POST","bodyJs":"computeBody()","customKey":"v1","headers":{"a":"1"},"webView":true,"webJs":"x()","webViewDelayTime":500,"charset":"gbk","retry":2,"type":1,"js":"y()","referer":"https://a","referrer":"https://b","follow_redirects":false,"followRedirects":false}`,
+      `${SOURCE_ID}/api/book,{"method":"POST","bodyJs":"computeBody()","customKey":"v1"}`,
+    ),
+    true,
+  );
+  assert.equal(
+    isSameLegadoBookRequestIdentity(
+      `${SOURCE_ID}/api/book?id=1,{"method":"GET","body":"   "}`,
+      `${SOURCE_ID}/api/book?id=1`,
+    ),
+    true,
+  );
+  assert.equal(
+    isSameLegadoBookRequestIdentity(
+      `${SOURCE_ID}/api/book,{"method":"POST","body":{"b":2,"a":{"y":1,"x":2}}}`,
+      `${SOURCE_ID}/api/book,{"method":"POST","body":"  { \\"a\\" : { \\"x\\": 2, \\"y\\": 1 }, \\"b\\": 2 }  "}`,
+    ),
+    true,
+  );
+  assert.equal(
+    isSameLegadoBookRequestIdentity(
+      `${SOURCE_ID}/api/book,{"method":"POST",broken`,
+      `${SOURCE_ID}/api/book`,
+    ),
+    false,
+  );
+  assert.equal(
+    isSameLegadoBookRequestIdentity(
+      'POST,https://example.test/book?b=2&a=1#top',
+      'https://example.test/book?a=1&b=2,{"method":"post"}',
+    ),
+    true,
+  );
+  assert.equal(
+    canonicalLegadoBookRequestIdentity(`${SOURCE_ID}/api/book/detail?id=1805231,{"headers":{"sign":"old"}}`),
+    canonicalLegadoBookRequestIdentity(`${SOURCE_ID}/api/book/detail?id=1805231,{"headers":{"sign":"new"}}`),
+  );
+  assert.equal(
+    isSameLegadoBookRequestIdentity(
+      'https://example.test/book,{"headers":{"X":"1"}}@js:foo()',
+      'https://example.test/book',
+    ),
+    false,
+  );
+  assert.notEqual(
+    canonicalLegadoBookRequestIdentity('https://example.test/book,{"headers":{"X":"1"}}@js:foo()'),
+    canonicalLegadoBookRequestIdentity('https://example.test/book'),
+  );
+});
+
+test('remoteReadingRefreshSeed drops stale session detailUrl/variables on sourceVersion change and persistedDetailUrl beats stale session url', async () => {
+  const staleSession: RemoteReadingSession = {
+    sourceVersion: 'v7',
+    acquisitionMode: 'online',
+    identity: { sourceId: SOURCE_ID, bookId: `${SOURCE_ID}/api/book/detail?id=1805231,{"headers":{"sign":"v6"}}` },
+    detailUrl: `${SOURCE_ID}/api/book/detail?id=1805231&v=v7`,
+    tocUrl: `${SOURCE_ID}/toc/v7`,
+    book: { title: '重塑千禧年代', author: 'Author' },
+    continuationVariables: [{ key: 'token', value: 'v7-token' }],
+    entries: [],
+    hostRequirements: ['httpExecute'],
+  };
+  const refreshSeed = remoteReadingRefreshSeed(staleSession, 'v8');
+  assert.equal(refreshSeed.detailUrl, staleSession.identity.bookId);
+  assert.equal(refreshSeed.detailUrlSourceVersion, undefined);
+  assert.deepEqual(refreshSeed.searchVariables, []);
+
+  // Same version keeps session's verified detailUrl & version tag.
+  const sameVersionSeed = remoteReadingRefreshSeed(staleSession, 'v7');
+  assert.equal(sameVersionSeed.detailUrl, staleSession.detailUrl);
+  assert.equal(sameVersionSeed.detailUrlSourceVersion, 'v7');
+
+  // Persisted v8 detailUrl in Core storage overrides stale v7 session seed.detailUrl without searching.
+  const persistedV8Url = `${SOURCE_ID}/api/book/detail?id=1805231&v=v8`;
+  const detailUrls: string[] = [];
+  let searchCalls = 0;
+  let seq = 0;
+  const coordinator = new BookAcquisitionCoordinator(async (method, params) => {
+    const id = ++seq;
+    const result = (data: Record<string, unknown>) => ({ protocolVersion: 1, requestId: id, type: 'result' as const, data });
+    if (method === 'source.list') {
+      return result({ sources: [{ sourceId: SOURCE_ID, sourceVersion: 'v8', enabled: true, bookSource: { bookSourceType: 0 } }] });
+    }
+    if (method === 'cache.chapter.open') {
+      throw new Error('NO_CACHE');
+    }
+    if (method === 'search-book.get') {
+      return result({
+        book: {
+          bookUrl: staleSession.identity.bookId,
+          acquisition: { sourceVersion: 'v8', detailUrl: persistedV8Url },
+        },
+      });
+    }
+    if (method === 'book.search') {
+      searchCalls += 1;
+      assert.fail('must use persisted v8 detailUrl instead of searching');
+    }
+    if (method === 'book.detail') {
+      detailUrls.push(String(params['bookUrl'] ?? ''));
+      return result({
+        sourceId: SOURCE_ID,
+        sourceVersion: 'v8',
+        contentKind: 'text',
+        tocUrl: `${SOURCE_ID}/toc/v8`,
+        book: { bookId: staleSession.identity.bookId, title: '重塑千禧年代', author: 'Author' },
+        variables: {},
+      });
+    }
+    if (method === 'book.toc') {
+      return result({
+        sourceId: SOURCE_ID,
+        bookId: staleSession.identity.bookId,
+        sourceVersion: 'v8',
+        catalogVersion: 'cat-v8',
+        contextVersion: 'ctx-v8',
+        catalogInstalled: true,
+        toc: [{ index: 0, title: '第1章', url: `${SOURCE_ID}/ch/0` }],
+      });
+    }
+    if (method === 'cache.book.status') {
+      return result({ sourceId: SOURCE_ID, bookId: staleSession.identity.bookId, tocAvailable: false, chapters: [] });
+    }
+    assert.fail(`unexpected RPC ${method}`);
+  });
+
+  const session = await coordinator.acquireBook({
+    ...refreshSeed,
+    detailUrl: staleSession.detailUrl,
+    detailUrlSourceVersion: 'v7',
+    sourceVersion: 'v8',
+  }, { forceRefresh: true }, 'foreground');
+  assert.equal(searchCalls, 0);
+  assert.deepEqual(detailUrls, [persistedV8Url]);
+  assert.equal(session.detailUrl, persistedV8Url);
+  coordinator.close();
+});
+
+test('resolveFreshDetailTarget supports bounded multi-page search via BookSearchPageProgress, rejects wrong contentKind, and preserves no-match refusal', async () => {
+  const pagesRequested: number[] = [];
+  const legacyUrl = `${SOURCE_ID}/api/book/detail?id=1805231`;
+  const freshV7Page2 = `${SOURCE_ID}/api/book/detail?id=1805231&sign=page2`;
+  let seq = 0;
+  const pagedCoordinator = new BookAcquisitionCoordinator(async (method, params) => {
+    const id = ++seq;
+    const result = (data: Record<string, unknown>) => ({ protocolVersion: 1, requestId: id, type: 'result' as const, data });
+    if (method === 'source.list') {
+      return result({ sources: [{ sourceId: SOURCE_ID, sourceVersion: 'v7', enabled: true, bookSource: { bookSourceType: 0 } }] });
+    }
+    if (method === 'cache.chapter.open') throw new Error('NO_CACHE');
+    if (method === 'search-book.get') {
+      return result({ book: { bookUrl: legacyUrl, acquisition: { sourceVersion: 'v6', detailUrl: legacyUrl } } });
+    }
+    if (method === 'book.search') {
+      const page = Number(params['page'] ?? 1);
+      pagesRequested.push(page);
+      if (page === 1) {
+        return result({
+          sourceId: SOURCE_ID,
+          sourceVersion: 'v7',
+          books: [{ bookId: `${SOURCE_ID}/api/book/detail?id=999`, title: '重塑千禧年代', author: 'Author' }],
+          pageReceipt: {
+            sourceId: SOURCE_ID,
+            sourceVersion: 'v7',
+            query: '重塑千禧年代',
+            requestedPage: 1,
+            state: 'next',
+            nextPage: 2,
+            requestFingerprint: 'a'.repeat(64),
+            responseFingerprint: 'b'.repeat(64),
+            candidateFingerprint: 'c'.repeat(64),
+          },
+        });
+      }
+      return result({
+        sourceId: SOURCE_ID,
+        sourceVersion: 'v7',
+        books: [{ bookId: freshV7Page2, title: '重塑千禧年代', author: 'Author' }],
+      });
+    }
+    if (method === 'book.detail') {
+      if (params['bookUrl'] === legacyUrl) {
+        throw Object.assign(new Error('HTTP 401'), {
+          category: 'SOURCE_HTTP_FAILED',
+          details: { category: 'SOURCE_HTTP_FAILED', stage: 'book.detail', httpStatus: 401 },
+        });
+      }
+      return result({
+        sourceId: SOURCE_ID,
+        sourceVersion: 'v7',
+        contentKind: 'text',
+        tocUrl: `${SOURCE_ID}/toc/1805231`,
+        book: { bookId: legacyUrl, title: '重塑千禧年代', author: 'Author' },
+        variables: {},
+      });
+    }
+    if (method === 'book.toc') {
+      return result({
+        sourceId: SOURCE_ID,
+        bookId: legacyUrl,
+        sourceVersion: 'v7',
+        catalogVersion: 'cat-v7',
+        contextVersion: 'ctx-v7',
+        catalogInstalled: true,
+        toc: [{ index: 0, title: '第1章', url: `${SOURCE_ID}/ch/0` }],
+      });
+    }
+    if (method === 'cache.book.status') {
+      return result({ sourceId: SOURCE_ID, bookId: legacyUrl, tocAvailable: false, chapters: [] });
+    }
+    assert.fail(`unexpected RPC ${method}`);
+  });
+  const pagedSession = await pagedCoordinator.acquireBook({
+    sourceId: SOURCE_ID,
+    bookId: legacyUrl,
+    detailUrl: legacyUrl,
+    title: '重塑千禧年代',
+    author: 'Author',
+    searchVariables: [],
+  }, { forceRefresh: true }, 'foreground');
+  assert.deepEqual(pagesRequested, [1, 2]);
+  assert.equal(pagedSession.detailUrl, freshV7Page2);
+  pagedCoordinator.close();
+
+  // Duplicate page stops bounded search; manga contentKind on text book fails closed.
+  const wrongKindPages: number[] = [];
+  let seq2 = 0;
+  const rejectCoordinator = new BookAcquisitionCoordinator(async (method, params) => {
+    const id = ++seq2;
+    const result = (data: Record<string, unknown>) => ({ protocolVersion: 1, requestId: id, type: 'result' as const, data });
+    if (method === 'source.list') {
+      return result({ sources: [{ sourceId: SOURCE_ID, sourceVersion: 'v7', enabled: true, bookSource: { bookSourceType: 0 } }] });
+    }
+    if (method === 'cache.chapter.open') throw new Error('NO_CACHE');
+    if (method === 'search-book.get') return result({ book: null });
+    if (method === 'book.detail') {
+      throw Object.assign(new Error('HTTP 401'), {
+        category: 'SOURCE_HTTP_FAILED',
+        details: { category: 'SOURCE_HTTP_FAILED', stage: 'book.detail', httpStatus: 401 },
+      });
+    }
+    if (method === 'book.search') {
+      wrongKindPages.push(Number(params['page'] ?? 1));
+      return result({
+        sourceId: SOURCE_ID,
+        sourceVersion: 'v7',
+        contentKind: 'manga',
+        books: [{ bookId: legacyUrl, title: '重塑千禧年代', author: 'Author' }],
+      });
+    }
+    assert.fail(`unexpected RPC ${method}`);
+  });
+  await assert.rejects(
+    rejectCoordinator.acquireBook({
+      sourceId: SOURCE_ID,
+      bookId: legacyUrl,
+      detailUrl: legacyUrl,
+      title: '重塑千禧年代',
+      author: 'Author',
+      searchVariables: [],
+    }, { forceRefresh: true }, 'foreground'),
+    (err: unknown) => err instanceof Error && /HTTP 401/i.test(err.message),
+  );
+  assert.deepEqual(wrongKindPages, [1]);
+  rejectCoordinator.close();
+});
+
+test('ReadingSessionGateway.openRemoteSession rejects detail responses with request identity conflicts and checks authorizedDetailUrl', async () => {
+  const seed: RemoteReadingBookSeed = {
+    sourceId: SOURCE_ID,
+    bookId: BOOK_ID,
+    sourceVersion: 'v7',
+    detailUrl: `${SOURCE_ID}/api/book/detail?id=1805231`,
+    title: '重塑千禧年代',
+    author: 'Author',
+    searchVariables: [],
+  };
+  const cases: Array<{ label: string; detailData: Record<string, unknown> }> = [
+    {
+      label: 'mismatched returned detailUrl',
+      detailData: {
+        sourceId: SOURCE_ID,
+        sourceVersion: 'v7',
+        contentKind: 'text',
+        detailUrl: `${SOURCE_ID}/api/book/detail?id=2222222`,
+        tocUrl: `${SOURCE_ID}/toc/other`,
+        book: { bookId: BOOK_ID, title: '重塑千禧年代', author: 'Author' },
+      },
+    },
+    {
+      label: 'mismatched bookUrl in book payload',
+      detailData: {
+        sourceId: SOURCE_ID,
+        sourceVersion: 'v7',
+        contentKind: 'text',
+        tocUrl: `${SOURCE_ID}/toc/other`,
+        book: { bookId: BOOK_ID, bookUrl: `${SOURCE_ID}/api/book/detail?id=2222222`, title: '重塑千禧年代', author: 'Author' },
+      },
+    },
+  ];
+  for (const item of cases) {
+    let tocCalls = 0;
+    const runtime: ReadingGatewayRuntime = {
+      request: async (method: string) => {
+        if (method === 'book.detail') return { requestId: 1, ok: true, data: item.detailData } as never;
+        if (method === 'book.toc') {
+          tocCalls += 1;
+          assert.fail(`${item.label}: book.toc must not run`);
+        }
+        assert.fail(`unexpected RPC ${method}`);
+      },
+    };
+    await assert.rejects(
+      ReadingSessionGateway.openRemoteSession(runtime, seed),
+      (err: unknown) => (err as { code?: string }).code === 'identityMismatch',
+    );
+    assert.equal(tocCalls, 0);
+  }
+
+  let detailCalls = 0;
+  const authRuntime: ReadingGatewayRuntime = {
+    request: async () => {
+      detailCalls += 1;
+      assert.fail('authorizedDetailUrl mismatch must reject before book.detail');
+    },
+  };
+  await assert.rejects(
+    ReadingSessionGateway.openRemoteSession(authRuntime, seed, {
+      authorizedDetailUrl: `${SOURCE_ID}/api/book/detail?id=9999999`,
+    }),
+    (err: unknown) => (err as { code?: string }).code === 'identityMismatch',
+  );
+  assert.equal(detailCalls, 0);
+});
+
+test('ReadingSessionGateway.openRemoteSession allows shelf books when detail returns empty author, suffix, or cross-version cleaned author', async () => {
+  for (const detailAuthor of ['', '唐家三少 著', '唐家三少(大神)']) {
+    const seed: RemoteReadingBookSeed = {
+      sourceId: SOURCE_ID,
+      bookId: BOOK_ID,
+      sourceVersion: 'v7',
+      detailUrl: `${SOURCE_ID}/api/book/detail?id=1805231`,
+      title: '斗罗大陆',
+      author: '唐家三少',
+      searchVariables: [],
+    };
+    const runtime: ReadingGatewayRuntime = {
+      request: async (method: string) => {
+        if (method === 'book.detail') {
+          return {
+            requestId: 1,
+            ok: true,
+            data: {
+              sourceId: SOURCE_ID,
+              sourceVersion: 'v7',
+              contentKind: 'text',
+              tocUrl: `${SOURCE_ID}/toc/1805231`,
+              book: { bookId: BOOK_ID, title: '斗罗大陆', author: detailAuthor },
+            },
+          } as never;
+        }
+        if (method === 'book.toc') {
+          return {
+            requestId: 2,
+            ok: true,
+            data: {
+              sourceId: SOURCE_ID,
+              bookId: BOOK_ID,
+              sourceVersion: 'v7',
+              catalogVersion: 'cat-v7',
+              contextVersion: 'ctx-v7',
+              toc: [{ index: 0, title: '第1章', url: `${SOURCE_ID}/ch/1805231/0` }],
+            },
+          } as never;
+        }
+        assert.fail(`unexpected RPC ${method}`);
+      },
+    };
+    const session = await ReadingSessionGateway.openRemoteSession(runtime, seed);
+    assert.equal(session.identity.bookId, BOOK_ID);
+    assert.equal(session.book.author, detailAuthor);
+  }
 });

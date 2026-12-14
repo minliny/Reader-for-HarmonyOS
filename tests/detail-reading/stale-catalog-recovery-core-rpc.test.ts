@@ -4,6 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { ReaderCoreRequestError, type JsonObject, type ReaderCoreResultEvent } from '../../entry/vendor/core-harmony/sdk/reader_core.ts';
+import {
+  ReadingChapterWindow,
+  readingChapterWindowOrder,
+} from '../../entry/src/main/ets/features/reading/application/ReadingChapterWindow.ts';
 import { createRealCoreCliRuntime } from '../helpers/real-core-cli-runtime.ts';
 import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
 import {
@@ -32,6 +36,10 @@ const { ReadingSessionGateway } =
   await import('../../entry/src/main/ets/features/reading/application/ReadingSessionGateway.ts');
 const { decodeBookSearchResult } =
   await import('../../entry/src/main/ets/features/search/application/SearchGateway.ts');
+const { ReadingEntryHydrationCoordinator } =
+  await import('../../entry/src/main/ets/features/reading/application/ReadingEntryHydration.ts');
+const { ReadingPositionGateway } =
+  await import('../../entry/src/main/ets/features/reading/application/ReadingPositionGateway.ts');
 const { classifySourceCheckOutcome, summarizeSourceCheckItems } =
   await import('../../entry/src/main/ets/features/source/application/SourceCheckSession.ts');
 hooks.deregister();
@@ -374,3 +382,230 @@ test('SourceCheckSession keeps Core no_results step reason out of recommendedDis
   assert.equal(summary.rule, 0);
   assert.deepEqual(summary.recommendedDisableIds, []);
 });
+
+test(
+  'real reader-cli T1: cross-version rebind rejects id=2222222, rebinds exact id=1805231, preserves Ch3->Ch4 across restart, and deduplicates legacy shelf entry on re-search',
+  { skip: process.env['READER_HOST_TEST_TIER'] === 't0' ? 'requires real reader-cli (T1)' : false },
+  async (t) => {
+    const dataDirectory = await mkdtemp(join(tmpdir(), 'reader-rebind-t1-'));
+    t.after(() => rm(dataDirectory, { recursive: true, force: true }));
+
+    const wrongCandidateUrl = `${SOURCE_ID}/api/book/detail?id=2222222`;
+    const freshCleanUrl = `${SOURCE_ID}/api/book/detail?id=1805231`;
+    const tocUrl = `${SOURCE_ID}/api/book/toc?id=1805231`;
+    const chapterUrl = (idx: number) => `${SOURCE_ID}/ch/1805231/${idx}`;
+
+    const cliV1 = await createRealCoreCliRuntime({ dataDirectory, filesDir: dataDirectory });
+    t.after(() => cliV1.close().catch(() => {}));
+    await cliV1.request('source.import', {
+      sourceId: SOURCE_ID,
+      baseUrl: SOURCE_ID,
+      bookSource: buildBookSource('v6'),
+    });
+    const v1Version = String(((await cliV1.request('source.list', { sourceId: SOURCE_ID, includeBookSource: false })).data['sources'] as JsonObject[])[0]['sourceVersion']);
+
+    await cliV1.request('bookshelf.add', {
+      sourceId: SOURCE_ID,
+      bookId: LEGACY_RAW_URL,
+      title: '重塑千禧年代',
+      author: 'Author',
+    });
+    await cliV1.request('book.detail', {
+      sourceId: SOURCE_ID,
+      book: { bookId: LEGACY_RAW_URL, title: '重塑千禧年代', author: 'Author' },
+      bookUrl: LEGACY_RAW_URL,
+      detailResponse: `<h1>重塑千禧年代</h1><span class="author">Author</span><a class="toc" href="${tocUrl}">目录</a>`,
+    });
+    await cliV1.request('book.toc', {
+      sourceId: SOURCE_ID,
+      bookId: LEGACY_RAW_URL,
+      tocUrl,
+      tocResponse: `<ol class="toc">${[0, 1, 2, 3, 4].map(i => `<li><a href="${chapterUrl(i)}">第${i + 1}章</a></li>`).join('')}</ol>`,
+    });
+    const posV1 = new ReadingPositionGateway(cliV1 as unknown as ReadingGatewayRuntime);
+    await posV1.write(
+      { sourceId: SOURCE_ID, bookId: LEGACY_RAW_URL },
+      { chapterIndex: 2, chapterOffset: 120, chapterProgress: 0.5 },
+      () => true,
+      { chapterTitle: '第3章', anchor: { chapterIndex: 2, chapterOffset: 120, chapterProgress: 0.5 }, layout: { viewportWidth: 360, viewportHeight: 800, fontScale: 1 } },
+    );
+    await cliV1.request('source.import', {
+      sourceId: SOURCE_ID,
+      baseUrl: SOURCE_ID,
+      bookSource: buildBookSource('v7'),
+    });
+    const v2Version = String(((await cliV1.request('source.list', { sourceId: SOURCE_ID, includeBookSource: false })).data['sources'] as JsonObject[])[0]['sourceVersion']);
+    assert.notEqual(v2Version, v1Version);
+
+    // Search returns decoy id=2222222 only -> must refuse rebind.
+    const rejectedUrls: string[] = [];
+    const rejectCoordinator = new BookAcquisitionCoordinator(async (method, params, options) => {
+      if (method === 'book.search') {
+        return cliV1.request(method, {
+          ...params,
+          searchResponse: `<ul class="results"><li class="book"><span class="name">重塑千禧年代</span><span class="author">Author</span><a class="detail" data-url="${escapeHtmlAttr(wrongCandidateUrl)}">wrong</a></li></ul>`,
+        }, options);
+      }
+      if (method === 'book.detail') {
+        const u = String(params['bookUrl'] ?? '');
+        rejectedUrls.push(u);
+        assert.notEqual(u, wrongCandidateUrl);
+        throw Object.assign(new Error('HTTP 401'), { code: 'INTERNAL', details: { category: 'SOURCE_HTTP_FAILED', stage: 'book.detail', httpStatus: 401 } });
+      }
+      return cliV1.request(method, params, options);
+    });
+    const seed: RemoteReadingBookSeed = {
+      sourceId: SOURCE_ID,
+      bookId: LEGACY_RAW_URL,
+      detailUrl: LEGACY_RAW_URL,
+      title: '重塑千禧年代',
+      author: 'Author',
+      searchVariables: [],
+    };
+    await assert.rejects(
+      rejectCoordinator.acquireBook(seed, { forceRefresh: true }, 'foreground'),
+      (err: unknown) => err instanceof Error && /HTTP 401/i.test(err.message),
+    );
+    assert.deepEqual(rejectedUrls, [LEGACY_RAW_URL]);
+    rejectCoordinator.close();
+    await cliV1.close();
+
+    // Restart #2: search has wrong id=2222222 + matching id=1805231 -> recovers, re-anchors Ch3->Ch4, and cold-reopens without searching.
+    const cliRecover = await createRealCoreCliRuntime({ dataDirectory, filesDir: dataDirectory });
+    t.after(() => cliRecover.close().catch(() => {}));
+    const recoveredDetailUrls: string[] = [];
+    let recoverSearchCalls = 0;
+    const recoverCoordinator = new BookAcquisitionCoordinator(async (method, params, options) => {
+      if (method === 'book.search') {
+        recoverSearchCalls += 1;
+        return cliRecover.request(method, {
+          ...params,
+          searchResponse: [
+            '<ul class="results">',
+            `<li class="book"><span class="name">重塑千禧年代</span><span class="author">Author</span><a class="detail" data-url="${escapeHtmlAttr(wrongCandidateUrl)}">wrong</a></li>`,
+            `<li class="book"><span class="name">重塑千禧年代</span><span class="author">Author</span><a class="detail" data-url="${escapeHtmlAttr(freshCleanUrl)}">match</a></li>`,
+            '</ul>',
+          ].join(''),
+        }, options);
+      }
+      if (method === 'book.detail') {
+        recoveredDetailUrls.push(String(params['bookUrl'] ?? ''));
+        return cliRecover.request(method, {
+          ...params,
+          detailResponse: `<h1>重塑千禧年代</h1><span class="author">Author</span><a class="toc" href="${tocUrl}">目录</a>`,
+        }, options);
+      }
+      if (method === 'book.toc') {
+        return cliRecover.request(method, {
+          ...params,
+          tocResponse: `<ol class="toc">${[0, 1, 2, 3, 4].map(i => `<li><a href="${chapterUrl(i)}">第${i + 1}章</a></li>`).join('')}</ol>`,
+        }, options);
+      }
+      return cliRecover.request(method, params, options);
+    });
+    const recoverRuntime: ReadingGatewayRuntime = {
+      supportsCoreCapability: (cap: string) => cliRecover.supportsCoreCapability(cap),
+      readingEntryPreparations: () => ({ captureContentValidity: () => () => true } as never),
+      bookAcquisitions: () => recoverCoordinator,
+      request: (method, params, options) => recoverCoordinator.request(method, params, options),
+    };
+    const gateway = new ReadingSessionGateway(SOURCE_ID, LEGACY_RAW_URL, { kind: 'remote', seed }, recoverRuntime);
+    const resumeChapter = {
+      sourceId: SOURCE_ID,
+      bookId: LEGACY_RAW_URL,
+      chapterIndex: 2,
+      chapterTitle: '第3章',
+      chapterUrl: chapterUrl(2),
+      content: CH3_PROSE,
+      images: [],
+      bodyVersion: 'body-2',
+      processingVersion: 'proc-1',
+      contentVersion: 'content-2',
+      extractionVia: 'rule' as const,
+    };
+    const window = new ReadingChapterWindow();
+    window.configure(SOURCE_ID, LEGACY_RAW_URL, [2], 2);
+    window.setCurrent(resumeChapter);
+    let resumeOnlyChapterIndex: number | undefined = 2;
+    let pending = true;
+    const hydration = new ReadingEntryHydrationCoordinator({
+      isSessionActive: () => true,
+      chapterWindow: window,
+      catalog: {
+        pending: () => pending,
+        startRequest: () => ({ isCurrent: () => true, load: () => gateway.loadToc(LEGACY_RAW_URL, () => true) }),
+        currentChapter: () => resumeChapter,
+        resumeOnlyChapterIndex: () => resumeOnlyChapterIndex,
+        verifyResumeChapter: (entries, chapter) => gateway.reconcileResumeChapter(chapter, entries),
+        installCatalog: (entries, chapter) => {
+          if (resumeOnlyChapterIndex === chapter.chapterIndex &&
+            entries.some(entry => entry.index === chapter.chapterIndex && entry.navigable !== false)) {
+            resumeOnlyChapterIndex = undefined;
+          }
+          window.configure(SOURCE_ID, LEGACY_RAW_URL, readingChapterWindowOrder(entries, resumeOnlyChapterIndex), resumeOnlyChapterIndex);
+          window.setCurrent(chapter);
+        },
+        afterAdmitted: () => undefined,
+        fail: () => assert.fail('catalog recovery must succeed'),
+        finish: () => { pending = false; },
+        resumePaging: () => undefined,
+        reportDeferredFailure: error => { throw error; },
+      },
+      captureWindowSelection: () => () => true,
+      captureWindowRequest: chapter => ({ isCurrent: () => true, complete: async () => chapter }),
+      applyFullCurrent: () => undefined,
+      reportDeferredFailure: error => { throw error; },
+    }, { mark: () => undefined, now: () => 0, phase: () => undefined, firstBuild: () => undefined });
+    hydration.beginMount(1, 0);
+    await hydration.hydrateCatalog();
+    assert.equal(recoverSearchCalls, 1);
+    assert.deepEqual(recoveredDetailUrls, [freshCleanUrl]);
+    assert.equal(gateway.remoteSession()?.detailUrl, freshCleanUrl);
+    assert.equal(resumeOnlyChapterIndex, undefined);
+
+    // Core defense-in-depth: direct openRemoteSession with id=2222222 rejects with detailUrlBookIdentifierConflict.
+    let conflictTocCalls = 0;
+    const conflictRuntime: ReadingGatewayRuntime = {
+      request: async (method, params) => {
+        if (method === 'book.detail') {
+          return cliRecover.request(method, {
+            ...params,
+            detailResponse: `<h1>重塑千禧年代</h1><span class="author">Author</span><a class="toc" href="${tocUrl}">目录</a>`,
+          });
+        }
+        if (method === 'book.toc') {
+          conflictTocCalls += 1;
+          assert.fail('book.toc must not run after Core identity conflict');
+        }
+        return cliRecover.request(method, params);
+      },
+    };
+    await assert.rejects(
+      ReadingSessionGateway.openRemoteSession(conflictRuntime, { ...seed, detailUrl: wrongCandidateUrl }),
+      (err: unknown) => {
+        const cause = (err as { causeValue?: { event?: { error?: { details?: Record<string, unknown> } } } }).causeValue;
+        return cause?.event?.error?.details?.['reason'] === 'detailUrlBookIdentifierConflict';
+      },
+    );
+    assert.equal(conflictTocCalls, 0);
+
+    // Re-searching the shelved legacy book deduplicates against the legacy shelf book_id while preserving freshCleanUrl as detailUrl.
+    const searchRes = await cliRecover.request('book.search', {
+      sourceId: SOURCE_ID,
+      keyword: '重塑千禧年代',
+      page: 1,
+      searchResponse: `<ul class="results"><li class="book"><span class="name">重塑千禧年代</span><span class="author">Author</span><a class="detail" data-url="${escapeHtmlAttr(freshCleanUrl)}">match</a></li></ul>`,
+    });
+    const books = searchRes.data['books'] as JsonObject[];
+    assert.equal(books.length, 1);
+    assert.equal(books[0]['bookId'], LEGACY_RAW_URL);
+    assert.equal(books[0]['detailUrl'], freshCleanUrl);
+    const shelfRes = await cliRecover.request('bookshelf.list', {});
+    const shelfBooks = (shelfRes.data['books'] as JsonObject[]).filter(b => b['sourceId'] === SOURCE_ID);
+    assert.equal(shelfBooks.length, 1);
+    assert.equal(shelfBooks[0]['bookId'], LEGACY_RAW_URL);
+
+    recoverCoordinator.close();
+    await cliRecover.close();
+  },
+);

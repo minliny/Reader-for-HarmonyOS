@@ -32,7 +32,8 @@ export function remoteShelfDetailInput(book: ShelfBook, sourceName: string, resu
 export function remoteReadingSeedForSession(session: RemoteReadingSession): RemoteReadingBookSeed {
   return {
     ...session.book, contentKind: session.contentKind, sourceId: session.identity.sourceId, bookId: session.identity.bookId,
-    detailUrl: session.detailUrl, sourceVersion: session.sourceVersion, searchVariables: session.continuationVariables,
+    detailUrl: session.detailUrl, detailUrlSourceVersion: session.sourceVersion,
+    sourceVersion: session.sourceVersion, searchVariables: session.continuationVariables,
   };
 }
 

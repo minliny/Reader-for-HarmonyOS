@@ -58,6 +58,7 @@ export type ReadingGatewayImageChapterIdentity = {
 export type RemoteReadingBookSeed = {
   contentKind?: 'text' | 'manga' | 'audio';
   sourceVersion?: string;
+  detailUrlSourceVersion?: string;
   sourceId: string;
   bookId: string;
   /** Exact detail URL/path produced by the source search result. */
@@ -172,6 +173,7 @@ export type RemoteReadingOpenOptions = {
   forceRefresh?: boolean;
   /** The admitted manga coordinator requests a catalog only, never a text body. */
   allowMangaCatalog?: boolean;
+  authorizedDetailUrl?: string;
   isCurrent?: () => boolean;
   /** Pause an owned queued acquisition without cancelling a started chain. */
   canDispatch?: () => boolean;
@@ -232,6 +234,7 @@ export interface ReadingDownloadTarget {
   book: ShelfBook;
   chapterIndexes?: number[];
   expectedChapters?: ReadingDownloadExpectedChapter[];
+  expectedCatalogVersion?: string;
 }
 export interface ReadingDownloadAcceptance {
   key: string;

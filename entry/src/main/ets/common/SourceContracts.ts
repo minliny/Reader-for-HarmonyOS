@@ -30,6 +30,7 @@ export type BookSource = {
 
 export type SourcePatch = {
   enabled?: boolean;
+  expectedSourceVersion?: string;
 };
 
 export type SourceImportFailure = {

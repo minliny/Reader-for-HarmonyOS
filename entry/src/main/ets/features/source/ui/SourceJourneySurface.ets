@@ -3145,7 +3145,7 @@ export struct SourceJourneySurface {
         nativeId: 'reader-source-filter-sheet',
         scheme: this.scheme,
         reduceMotion: this.reduceMotion,
-        surfaceWidth: Math.min(460, ReaderWindowCoordinator.metrics().windowRect.width || 390),
+        surfaceWidth: resolveSheetSpec('download-sheet').maxWidth,
         drainPendingClose: true,
         hostTransientToast: true,
         content: (): void => { this.groupSelectorSheetBody(); },
