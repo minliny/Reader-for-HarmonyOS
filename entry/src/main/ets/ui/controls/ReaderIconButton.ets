@@ -23,6 +23,7 @@ export struct ReaderIconButton {
   @Prop minimumTargetSize: number = 0;
   @Prop verticalTargetLimit: number = 0;
   @Prop @Watch('resetPress') actionEnabled: boolean = true;
+  @Prop @Watch('resetPress') interactive: boolean = true;
   @Prop @Watch('resetPress') actionScope: string = '';
   @Prop scheme: string = 'auto';
   @Prop selectionState: ReaderIconSelectionState = 'none';
@@ -48,7 +49,9 @@ export struct ReaderIconButton {
     .width(resolveReaderIconButtonSpec(this.specId).boxSize)
     .height(resolveReaderIconButtonSpec(this.specId).boxSize)
     .backgroundColor(Color.Transparent).borderRadius(this.restingRadius())
-    .enabled(this.canAct())
+    .enabled(this.actionEnabled)
+    .hitTestBehavior(this.interactive ? HitTestMode.Default : HitTestMode.None)
+    .accessibilityLevel(this.interactive ? 'auto' : 'no-hide-descendants')
     .id(this.focusId.length > 0 ? this.focusId : undefined)
     .onFocus((): void => { if (this.mounted) this.onFocused(); })
     .accessibilityText(this.accessibilityLabel)
@@ -93,7 +96,7 @@ export struct ReaderIconButton {
 
   private resetPress(): void { this.pressPointer = -1; }
 
-  private canAct(): boolean { return this.mounted && this.actionEnabled; }
+  private canAct(): boolean { return this.mounted && this.actionEnabled && this.interactive; }
   private verticalHitSize(): number {
     const box = resolveReaderIconButtonSpec(this.specId).boxSize;
     const base = Math.max(44, this.minimumTargetSize, box);

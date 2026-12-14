@@ -343,7 +343,8 @@ struct BookshelfProjectionCard {
           presentation: readerMorePresentation(isReaderNativeChromeStyle(this.appearance)),
           focusId: rowId(this.book, this.navigation, true),
           accessibilityLabel: `更多操作 ${this.book.title}`,
-          actionEnabled: this.feedbackEnabled && this.mode === 'list',
+          actionEnabled: this.mode === 'list',
+          interactive: this.feedbackEnabled,
           scheme: this.scheme,
           onTap: (): void => this.onOpenMenu(this.book),
         }).hitTestBehavior(this.feedbackEnabled && this.mode === 'list' ? HitTestMode.Default : HitTestMode.None);
@@ -566,7 +567,7 @@ export struct BookshelfScene {
   @Prop @Watch('bindNavigation') navigation: number = 0;
   @Prop @Watch('updateRows') searchIdle: boolean = true;
   @Prop @Watch('updateRows') headerTopSafeInset: number = -1;
-  @Prop @Watch('renewFilterOpening') feedbackEnabled: boolean = true;
+  @Prop @Watch('onFeedbackChanged') feedbackEnabled: boolean = true;
   @Prop continueCardSuppressed: boolean = false;
   @Prop @Watch('onReduceMotionChanged') reduceMotion: boolean = false;
   @Prop tapBottomScrollTop: boolean = false;
@@ -802,6 +803,10 @@ export struct BookshelfScene {
 
   private filtersOpen(): boolean { return this.filterOpening !== undefined; }
 
+  private onFeedbackChanged(): void {
+    this.rowPress.cancel();
+  }
+
   private renewFilterOpening(): void {
     this.rowPress.cancel();
     if (this.filtersOpen()) this.filterOpening = new ShelfFilterOpening(this.navigation, ++this.filterGeneration);
@@ -832,8 +837,12 @@ export struct BookshelfScene {
       this.interactive(opening.navigation);
   }
 
+  private hasActiveFilter(): boolean {
+    return this.sourceFilter !== 'all' || this.contentFilter !== 'all';
+  }
+
   private canReset(opening: ShelfFilterOpening): boolean {
-    return this.filterCurrent(opening) && (this.sourceFilter !== 'all' || this.contentFilter !== 'all');
+    return this.filterCurrent(opening) && this.hasActiveFilter();
   }
 
   private filterCardContentWidth(): number {
@@ -1209,13 +1218,15 @@ export struct BookshelfScene {
             .fontColor(readerAppColor('TOK_PRIMARY_DARK', this.scheme));
         }.padding({ left: 8, right: 8 }).constraintSize({ minWidth: 44, minHeight: 32 })
           .responseRegion(readerUnionTouchRegion('100%', 32))
-          .enabled(this.canReset(opening))
-          .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 16, 16, this.canReset(opening),
-            this.pressed === 'reset', false))
+          .enabled(this.hasActiveFilter())
+          .hitTestBehavior(this.filterCurrent(opening) ? HitTestMode.Default : HitTestMode.None)
+          .accessibilityLevel(this.filterCurrent(opening) ? 'auto' : 'no-hide-descendants')
+          .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 16, 16,
+            this.hasActiveFilter() && this.filterCurrent(opening), this.pressed === 'reset', false))
           .scale(readerPressScale(this.pressed === 'reset', this.reduceMotion))
-          .opacity(readerPressOpacity(this.pressed === 'reset', this.reduceMotion, this.canReset(opening) ? 1 : 0.45))
+          .opacity(readerPressOpacity(this.pressed === 'reset', this.reduceMotion, this.hasActiveFilter() ? 1 : 0.45))
           .onTouch((event: TouchEvent): void => {
-            if (this.filterCurrent(opening)) this.rowPress.observe(event, 'reset', this.canReset(opening));
+            if (this.filterCurrent(opening)) this.rowPress.observe(event, 'reset', this.hasActiveFilter());
           })
           .onClick((): void => {
             if (!this.canReset(opening)) return;
@@ -1277,7 +1288,8 @@ export struct BookshelfScene {
                   symbol: readerUiSymbol('filter'),
                   focusId: 'reader-bookshelf-filter-toggle',
                   accessibilityLabel: '筛选',
-                  actionEnabled: this.interactive(this.navigation),
+                  actionEnabled: true,
+                  interactive: this.interactive(this.navigation),
                   scheme: this.scheme,
                   selectionState: this.filterOpening !== undefined ? 'selected' : 'none',
                   onTap: (): void => { if (this.interactive(this.navigation)) this.setFilters(!this.filtersOpen()); } });

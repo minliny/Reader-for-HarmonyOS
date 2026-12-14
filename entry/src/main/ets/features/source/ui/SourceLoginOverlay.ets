@@ -228,7 +228,7 @@ export struct SourceLoginOverlay {
             });
           }
         }, (row: IndexedListRow<SourceLoginField>): string => this.fields.renderKey(row));
-      }.width('100%').constraintSize({ maxHeight: '60%' }).flexShrink(1).scrollBar(BarState.Auto);
+      }.width('100%').constraintSize({ maxHeight: '60%' }).flexShrink(1).scrollBar(BarState.Off);
       if (!this.state.fields.some((field: SourceLoginField): boolean => field.type === 'button')) {
         ReaderButton({ label: '提交', variant: 'tonal', layout: 'full', scheme: this.appThemeScheme,
           actionEnabled: this.inputEnabled && !this.state.submitting,

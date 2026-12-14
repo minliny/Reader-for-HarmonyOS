@@ -725,8 +725,8 @@ function createHarness(options: {
       publishDestination: (prepared) => pagination.publishPreparedDestination(prepared),
       prepareNeighbour: (target, direction, prep, sel, life, ready, fail) =>
         pagination.prepareAdjacentTarget(target, direction, prep, sel, life, ready, fail),
-      measurePreviousChapter: (ch, origin, off, prepOnly, originCtx) =>
-        pagination.discoverPreviousChapterLastPage(ch, origin, off, prepOnly, originCtx),
+      measurePreviousChapter: (ch, origin, off, prepOnly, originCtx, targetOffset) =>
+        pagination.discoverPreviousChapterLastPage(ch, origin, off, prepOnly, originCtx, targetOffset),
       measurePageAt: (chapter, scalar, playback) => pagination.measureNextSlice(chapter, scalar, playback),
       observeChapterTransition: () => {},
       flushDeferredImages: () => pagination.flushDeferredReadingImagePixels(),
@@ -2066,4 +2066,199 @@ test('13) preemption re-entrancy: superseded.onError observes busy === true and 
   assert.deepEqual(loadCallsBInterrupt, [2]);
   assert.equal(hBInterrupt.renderState.published.paginationWork.busy, false);
   assert.equal(hBInterrupt.pageTurn.perform('previous', 'manual').kind, 'preparing');
+});
+
+test('14) #7 Omission 1: partial window [4096, 10540) at anchor 10508 expands before to match full-chapter canonical page, indexed fast path uses 0 expansions, and admitExpandedEntryWindow re-canonicalizes', async () => {
+  testHarness.nowMs = 1000;
+  testHarness.charsPerLine = 54;
+  testHarness.lineHeightVp = 25;
+  testHarness.titleHeightVp = 12;
+  testHarness.onMeasureParagraph = undefined;
+  testHarness.onPackForward = undefined;
+
+  const fullContent = `${Array.from({ length: 188 }, () => 'A'.repeat(54)).join('\n\n')}${'Z'.repeat(14)}`;
+  assert.equal(fullContent.length, 10540);
+  const fullChapter = makeChapter(0, fullContent, { title: 'Long Chapter' });
+  const partialChapter = makeChapter(0, fullContent.slice(4096, 10540), {
+    title: 'Long Chapter',
+    documentRange: { startScalar: 4096, endScalar: 10540, totalScalars: 10540 },
+  });
+
+  // 1) Baseline: full-chapter canonical page containing anchor 10508.
+  const hFull = createHarness({
+    bodyHeight: 200,
+    paragraphSpacing: 10,
+    chapterOrder: [0],
+    fullChapters: new Map([[0, fullChapter]]),
+  });
+  hFull.chapterWindow.setCurrent(fullChapter);
+  hFull.pagination.measureAndPublishFirstPage(fullChapter, 10508, 10508 / 10540, 1, 1);
+  await hFull.flushMicrotasksAndFrames(256);
+  assert.deepEqual(hFull.failures, []);
+  const expectedPage = hFull.renderState.published.currentPage!;
+  assert.ok(expectedPage.startScalar >= 4096, `expected canonical last page (${expectedPage.startScalar}) to lie inside [4096, 10540)`);
+  assert.ok(expectedPage.endScalar <= 10540);
+  assert.ok(expectedPage.startScalar <= 10508 && 10508 < expectedPage.endScalar);
+  assert.ok(expectedPage.contentHeight >= 120, `expected full canonical page without massive whitespace, got contentHeight=${expectedPage.contentHeight}`);
+
+  // 2) Partial window [4096, 10540) at anchor 10508 must expand 'before' and match full-chapter canonical page identically.
+  const hPartial = createHarness({
+    bodyHeight: 200,
+    paragraphSpacing: 10,
+    chapterOrder: [0],
+    fullChapters: new Map([[0, fullChapter]]),
+  });
+  hPartial.chapterWindow.setCurrent(partialChapter);
+  hPartial.pagination.measureAndPublishFirstPage(partialChapter, 10508, 10508 / 10540, 1, 1);
+  await new Promise<void>(resolve => setTimeout(resolve, 10));
+  await hPartial.flushMicrotasksAndFrames(256);
+  assert.deepEqual(hPartial.failures, []);
+  assert.deepEqual(hPartial.expandedCalls, [{ anchor: 4096, direction: 'before' }]);
+  const recoveredPage = hPartial.renderState.published.currentPage!;
+  assert.equal(recoveredPage.startScalar, expectedPage.startScalar);
+  assert.equal(recoveredPage.endScalar, expectedPage.endScalar);
+  assert.equal(recoveredPage.fragments.length, expectedPage.fragments.length);
+  assert.equal(recoveredPage.contentHeight, expectedPage.contentHeight);
+
+  // 3) Already-indexed fast path: re-entering partial window when canonical page start is within [4096, 10540) uses 0 expansions.
+  hPartial.expandedCalls.length = 0;
+  hPartial.pagination.measureAndPublishFirstPage(partialChapter, 10508, 10508 / 10540, 1, 1);
+  await hPartial.flushMicrotasksAndFrames(256);
+  assert.equal(hPartial.expandedCalls.length, 0);
+  assert.equal(hPartial.renderState.published.currentPage!.startScalar, expectedPage.startScalar);
+  assert.equal(hPartial.renderState.published.currentPage!.endScalar, expectedPage.endScalar);
+
+  // 4) Defense-in-depth in admitExpandedEntryWindow: non-canonical partial page re-canonicalizes preserving anchor 10508.
+  const hDefense = createHarness({
+    bodyHeight: 200,
+    paragraphSpacing: 10,
+    chapterOrder: [0],
+    fullChapters: new Map([[0, fullChapter]]),
+  });
+  hDefense.chapterWindow.setCurrent(partialChapter);
+  hDefense.pagination.measureAndPublishFirstPage(partialChapter, 10508, 10508 / 10540, 1, 1, undefined, false);
+  await hDefense.flushMicrotasksAndFrames(256);
+  const nonCanonicalPage = hDefense.renderState.published.currentPage!;
+  assert.notEqual(nonCanonicalPage.startScalar, expectedPage.startScalar);
+  assert.ok(expectedPage.contentHeight > nonCanonicalPage.contentHeight);
+  hDefense.renderState.published.activeRequestedAnchor = 10508;
+  const fullMap = readingChapterLayoutMap(fullChapter);
+  const fullRanges = [new ParagraphRange('p-0-0', 0, fullContent.length, 0, fullContent.length)];
+  const admitted = hDefense.pagination.admitExpandedEntryWindow(partialChapter, fullChapter, fullRanges, fullMap);
+  assert.equal(admitted, true);
+  await hDefense.flushMicrotasksAndFrames(256);
+  assert.equal(hDefense.renderState.published.currentPage!.startScalar, expectedPage.startScalar);
+  assert.equal(hDefense.renderState.published.currentPage!.endScalar, expectedPage.endScalar);
+  assert.equal(hDefense.renderState.published.currentPage!.contentHeight, expectedPage.contentHeight);
+});
+
+test('15) #7 Omission 2: no-animation cross-chapter previous from Ch1 P0 (1-page & multi-page unindexed, cached & evicted Ch0) lands on exact [112, 166) then [0, 110)', async () => {
+  testHarness.nowMs = 1000;
+  testHarness.charsPerLine = 54;
+  testHarness.lineHeightVp = 25;
+  testHarness.titleHeightVp = 12;
+  testHarness.onMeasureParagraph = undefined;
+  testHarness.onPackForward = undefined;
+
+  const ch0 = makeChapter(0, `${'A'.repeat(54)}\n\n${'B'.repeat(54)}\n\n${'C'.repeat(54)}`, { title: 'Short Last Page Ch0' });
+  const ch1Single = makeChapter(1, 'D'.repeat(54), { title: 'Single Page Ch1' });
+  const ch1Multi = makeChapter(1, `${'D'.repeat(54)}\n\n${'E'.repeat(54)}\n\n${'F'.repeat(54)}`, { title: 'Multi Page Ch1' });
+
+  for (const scenario of [
+    { name: '1-page Ch1 + cached Ch0', ch1: ch1Single, evictCh0: false },
+    { name: 'multi-page unindexed Ch1 + cached Ch0', ch1: ch1Multi, evictCh0: false },
+    { name: '1-page Ch1 + evicted Ch0', ch1: ch1Single, evictCh0: true },
+    { name: 'multi-page unindexed Ch1 + evicted Ch0', ch1: ch1Multi, evictCh0: true },
+  ]) {
+    const fullChapters = new Map<number, ReadingSessionChapter>([[0, ch0], [1, scenario.ch1]]);
+    const h = createHarness({
+      bodyHeight: 100,
+      paragraphSpacing: 10,
+      pageTransition: 'none',
+      chapterOrder: [0, 1],
+      fullChapters,
+    });
+
+    // Forward through Ch0 P0 [0, 110) -> Ch0 P1 [112, 166) to index Ch0 canonically.
+    h.chapterWindow.setCurrent(ch0);
+    h.pagination.measureAndPublishFirstPage(ch0, 0, 0, 1, 1);
+    await h.flushMicrotasksAndFrames();
+    assert.equal(h.renderState.published.currentPage!.startScalar, 0, scenario.name);
+    assert.equal(h.renderState.published.currentPage!.endScalar, 110, scenario.name);
+
+    assert.equal(h.pageTurn.perform('next', 'manual').kind, 'preparing', scenario.name);
+    await h.flushMicrotasksAndFrames();
+    assert.equal(h.renderState.published.currentPage!.startScalar, 112, scenario.name);
+    assert.equal(h.renderState.published.currentPage!.endScalar, 166, scenario.name);
+    const ch0Key = h.renderState.published.chapterKeys.get(0)!;
+    assert.equal(h.renderState.published.physicalPagination.index.has(ch0Key), true, scenario.name);
+
+    // Move into Ch1 P0.
+    h.chapterWindow.setCurrent(scenario.ch1);
+    h.pagination.measureAndPublishFirstPage(scenario.ch1, 0, 0, 1, 1);
+    await h.flushMicrotasksAndFrames();
+    assert.equal(h.renderState.published.currentChapter?.chapterIndex, 1, scenario.name);
+    assert.equal(h.renderState.published.currentPage!.startScalar, 0, scenario.name);
+    assert.equal(h.renderState.published.currentPage!.endScalar, scenario.ch1 === ch1Single ? 54 : 110, scenario.name);
+
+    if (scenario.evictCh0) {
+      // Simulate Ch0 body eviction while chapterKeys & pagination index retain Ch0 manifest;
+      // loadAdjacent delivers Ch0 asynchronously WITHOUT calling chapterWindow.setCurrent(ch0) first.
+      h.chapterWindow.configure('local', 'book-canonical', [0, 1, 99]);
+      h.chapterWindow.configure('local', 'book-canonical', [0, 1]);
+      h.chapterWindow.setCurrent(scenario.ch1);
+      assert.equal(h.chapterWindow.get(0), undefined, scenario.name);
+      h.setLoadAdjacentHandler((chIdx, ready, fail) => {
+        const loaded = fullChapters.get(chIdx);
+        if (!loaded) {
+          fail(new Error(`missing ${chIdx}`));
+          return;
+        }
+        queueMicrotask(() => ready(loaded));
+      });
+    }
+
+    const turnBack1 = h.pageTurn.perform('previous', 'manual');
+    assert.equal(turnBack1.kind, scenario.evictCh0 ? 'preparing' : 'started', scenario.name);
+    await h.flushMicrotasksAndFrames();
+
+    // Must land on exact [112, 166), NOT reverse-packed [56, 166).
+    assert.equal(h.renderState.published.currentChapter?.chapterIndex, 0, scenario.name);
+    assert.equal(h.renderState.published.currentPage!.startScalar, 112, scenario.name);
+    assert.equal(h.renderState.published.currentPage!.endScalar, 166, scenario.name);
+    assert.equal(h.renderState.published.physicalPagination.draft, undefined, scenario.name);
+    assert.equal(h.chapterWindow.currentIndex(), 0, scenario.name);
+
+    // Next previous turn must land on Ch0 P0 [0, 110).
+    assert.equal(h.pageTurn.perform('previous', 'manual').kind, 'preparing', scenario.name);
+    await h.flushMicrotasksAndFrames();
+    assert.equal(h.renderState.published.currentChapter?.chapterIndex, 0, scenario.name);
+    assert.equal(h.renderState.published.currentPage!.startScalar, 0, scenario.name);
+    assert.equal(h.renderState.published.currentPage!.endScalar, 110, scenario.name);
+    assert.equal(h.renderState.published.physicalPagination.draft, undefined, scenario.name);
+  }
+
+  // Also verify prepareOnly=true on an already-indexed previous chapter routes forward and delivers [112, 166) via onReversePrepared.
+  const hPrep = createHarness({
+    bodyHeight: 100,
+    paragraphSpacing: 10,
+    pageTransition: 'none',
+    chapterOrder: [0, 1],
+    fullChapters: new Map([[0, ch0], [1, ch1Multi]]),
+  });
+  hPrep.chapterWindow.setCurrent(ch0);
+  hPrep.pagination.measureAndPublishFirstPage(ch0, 0, 0, 1, 1);
+  await hPrep.flushMicrotasksAndFrames();
+  assert.equal(hPrep.pageTurn.perform('next', 'manual').kind, 'preparing');
+  await hPrep.flushMicrotasksAndFrames();
+  hPrep.chapterWindow.setCurrent(ch1Multi);
+  hPrep.pagination.measureAndPublishFirstPage(ch1Multi, 0, 0, 1, 1);
+  await hPrep.flushMicrotasksAndFrames();
+  let reversePrepared: InstanceType<typeof PhysicalReadingPage> | undefined;
+  hPrep.setReversePreparedHandler((page) => { reversePrepared = page; });
+  hPrep.pagination.discoverPreviousChapterLastPage(0, 1, 0, true, hPrep.renderState.published.materializedContext());
+  await hPrep.flushMicrotasksAndFrames();
+  assert.ok(reversePrepared);
+  assert.equal(reversePrepared.startScalar, 112);
+  assert.equal(reversePrepared.endScalar, 166);
 });

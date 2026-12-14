@@ -172,7 +172,8 @@ export struct ReaderControlDirectoryContent {
       .id('reader-control-directory-tab-' + tab)
       .accessibilityText(title)
       .accessibilitySelected(this.tab === tab)
-      .enabled(this.canAct())
+      .hitTestBehavior(this.canAct() ? HitTestMode.Default : HitTestMode.None)
+      .accessibilityLevel(this.canAct() ? 'auto' : 'no-hide-descendants')
       .responseRegion(readerActionTouchRegion('100%', this.tabHeight()))
       .onClick((): void => {
         if (!this.canAct()) return;
@@ -271,6 +272,6 @@ export struct ReaderControlDirectoryContent {
     Scroll() {
       this.directoryBody();
     }.id('reader-control-module-directory').width(this.availableWidth).height(this.availableHeight)
-      .align(Alignment.TopStart).scrollBar(BarState.Auto).edgeEffect(EdgeEffect.None);
+      .align(Alignment.TopStart).scrollBar(BarState.Off).edgeEffect(EdgeEffect.None);
   }
 }

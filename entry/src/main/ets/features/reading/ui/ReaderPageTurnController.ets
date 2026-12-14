@@ -62,6 +62,7 @@ import {
   PreparedReaderPageTurn,
   ReaderPageTurnPreparation,
   ReaderPageTurnTarget,
+  readerStatusBarTemporarilyVisible,
   type ReaderAutomaticPageStart,
   type ReaderMaterializedChapterContext,
 } from '../presentation/ReaderPagePresentationModels';
@@ -165,7 +166,7 @@ export interface ReaderPageTurnEffects {
     preparation: ReaderPageTurnPreparation, selection: number, lifecycle: number,
     onReady: (prepared: PreparedReaderPageTurn) => void, onError: (error: Error) => void) => void;
   readonly measurePreviousChapter: (chapterIndex: number, originChapter: number, originOffset: number,
-    prepareOnly: boolean, origin?: ReaderMaterializedChapterContext) => void;
+    prepareOnly: boolean, origin?: ReaderMaterializedChapterContext, targetOffset?: number) => void;
   readonly measurePageAt: (chapter: ReadingSessionChapter, scalar: number, playbackCurrent?: () => boolean) => void;
   readonly observeChapterTransition: (source: 'local' | 'cache', chapterIndex: number, originChapter: number) => void;
   readonly flushDeferredImages: () => void;
@@ -668,6 +669,7 @@ export class ReaderPageTurnController {
       currentKey: () => geometry.chapterKey(renderState, route, ReaderWindowCoordinator.metrics(), chapter.chapterIndex, chapter.contentVersion),
       chapterKey: (chapterIndex: number) => geometry.existingChapterKey(renderState, route, ReaderWindowCoordinator.metrics(), chapterIndex),
       lastVisibleScalar: () => lastVisibleReadingScalar(chapter.content, map),
+      chapterStartsAtPage: (): boolean => renderState.published.chapterStartsAt(page.startScalar),
       gapText: (startScalar: number, endScalar: number): string | undefined => {
         if (startScalar < map.residentStart() || endScalar > map.residentEnd() || startScalar > endScalar) {
           return undefined;
@@ -1512,7 +1514,14 @@ export class ReaderPageTurnController {
       const cached = this.ctx.shared.chapterWindow.get(target.chapterIndex) !== undefined;
       const facts = this.ctx.renderState.published;
       const materializedOrigin = facts.currentLayoutMap === undefined ? undefined : facts.captureMaterializedChapterContext();
-      this.effects.measurePreviousChapter(target.chapterIndex, chapter.chapterIndex, page.startScalar, false, materializedOrigin);
+      this.effects.measurePreviousChapter(
+        target.chapterIndex,
+        chapter.chapterIndex,
+        page.startScalar,
+        false,
+        materializedOrigin,
+        target.chapterOffset,
+      );
       return cached ? { kind: 'started' } : { kind: 'preparing' };
     }
     const previousChapter = this.unindexedPreviousChapter(chapter);
@@ -2382,8 +2391,12 @@ export class ReaderPageTurnController {
   private effectiveHideStatusBar(): boolean {
     return readerEffectiveHideStatusBar(
       this.ctx.renderState.chrome.readerSettingsSnapshot.hideStatusBar,
-      this.ctx.renderState.chrome.windowControlsPresented ||
-        readerControlHostVisible(this.ctx.renderState.chrome.controlSession),
+      readerStatusBarTemporarilyVisible({
+        controlSession: this.ctx.renderState.chrome.controlSession,
+        sessionControlClosing: this.ctx.renderState.chrome.sessionControlClosing,
+        launchRenderWorkBlocked: this.ctx.renderState.overlay.launchRenderWorkBlocked(),
+        windowControlsPresented: this.ctx.renderState.chrome.windowControlsPresented,
+      }),
     );
   }
 

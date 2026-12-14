@@ -353,7 +353,7 @@ export struct ReaderDirectoryRules {
             readerScaledControlHeight(240, 36, readerReadableFontScale(this.readerWindowMetricsRevision < 0 ? 1 : readerWindowMetrics().systemFontScale)),
             this.rules.length * readerScaledControlHeight(94, 36, readerReadableFontScale(this.readerWindowMetricsRevision < 0 ? 1 : readerWindowMetrics().systemFontScale)),
             this.availableHeightVp >= 0 ? this.availableHeightVp : 240)).width('100%')
-          .scrollBar(BarState.Auto)
+          .scrollBar(BarState.Off)
           .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST })
           .id(this.editingScroll.id)
           .onAppear((): void => this.editingScroll.mount(this.getUIContext(), this.editingHost, this.editingScroller))

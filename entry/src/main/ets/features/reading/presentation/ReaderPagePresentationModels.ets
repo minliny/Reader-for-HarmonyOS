@@ -8,6 +8,7 @@ import type { ReadingCommit } from '../application/ReadingCommit';
 import type { ParagraphRange } from '../application/ReadingMeasurementFacts';
 import type { PhysicalReadingPage } from './ReadingPhysicalPageModels';
 import type { ReaderPageTurnDirection } from '../application/ReaderPageGestureModel';
+import { readerControlHostVisible, type ReaderControlSessionState } from './ReaderControlState';
 import type { ReaderTtsFollowLease, ReaderPageTurnOrigin } from './ReaderReadingFollowTypes';
 import { ReaderPageTurnTarget } from './ReaderPageTurnTarget';
 export { ReaderPageTurnTarget } from './ReaderPageTurnTarget';
@@ -203,6 +204,7 @@ export class PreviousChapterMeasurement {
   prepareOnly: boolean;
   origin: ReaderMaterializedChapterContext | undefined;
   pageTurnGeneration: number;
+  targetOffset: number | undefined;
   /** Exclusive original-text boundary; immutable during one reverse page. */
   endScalar: number = -1;
   nextRangeIndex: number = -1;
@@ -214,6 +216,7 @@ export class PreviousChapterMeasurement {
     prepareOnly: boolean = false,
     origin?: ReaderMaterializedChapterContext,
     pageTurnGeneration: number = 0,
+    targetOffset?: number,
   ) {
     this.originalChapterIndex = originalChapterIndex;
     this.originalChapterOffset = originalChapterOffset;
@@ -221,6 +224,22 @@ export class PreviousChapterMeasurement {
     this.prepareOnly = prepareOnly;
     this.origin = origin;
     this.pageTurnGeneration = pageTurnGeneration;
+    this.targetOffset = targetOffset;
   }
+}
+
+export interface ReaderTemporaryStatusBarState {
+  readonly controlSession: ReaderControlSessionState;
+  readonly sessionControlClosing: boolean;
+  readonly launchRenderWorkBlocked: boolean;
+  readonly windowControlsPresented?: boolean;
+}
+
+/** Canonical predicate for temporary system status bar visibility across reading chrome, surface host, and bookmark pull. */
+export function readerStatusBarTemporarilyVisible(state: ReaderTemporaryStatusBarState): boolean {
+  const controlsPresented = state.windowControlsPresented === true ||
+    readerControlHostVisible(state.controlSession) ||
+    state.sessionControlClosing;
+  return controlsPresented || state.launchRenderWorkBlocked;
 }
 

@@ -898,9 +898,22 @@ test('Round 2 Guardrail A: control bar and shared surfaces never clear prior bor
     return borderArg.properties.some(prop => ts.isPropertyAssignment(prop) && prop.name.getText() === 'radius');
   };
 
-  const hasUndefinedLiteral = expr =>
-    expr !== undefined && (expr.kind === ts.SyntaxKind.UndefinedKeyword ||
-      findNodes(expr, n => n.kind === ts.SyntaxKind.UndefinedKeyword).length > 0);
+  const isUndefinedExpression = n => {
+    if (n.kind === ts.SyntaxKind.UndefinedKeyword || ts.isVoidExpression(n)) return true;
+    if (!ts.isIdentifier(n) || n.text !== 'undefined') return false;
+    const parent = n.parent;
+    if (parent && (
+      (ts.isPropertyAccessExpression(parent) && parent.name === n) ||
+      (ts.isPropertyAssignment(parent) && parent.name === n) ||
+      (ts.isBindingElement(parent) && parent.propertyName === n)
+    )) {
+      return false;
+    }
+    return true;
+  };
+
+  const hasUndefinedExpression = expr =>
+    expr !== undefined && (isUndefinedExpression(expr) || findNodes(expr, isUndefinedExpression).length > 0);
 
   const isCircleOrCapsuleButton = component => {
     if (component.expression?.getText() !== 'Button') return false;
@@ -909,9 +922,8 @@ test('Round 2 Guardrail A: control bar and shared surfaces never clear prior bor
         (prop.initializer.getText() === 'ButtonType.Circle' || prop.initializer.getText() === 'ButtonType.Capsule')));
   };
 
-  const violations = [];
-  for (const rel of controlBarAndSurfacePaths) {
-    const tree = source(rel);
+  const collectBorderRadiusViolations = (tree, rel) => {
+    const violations = [];
     const lineOf = pos => tree.getLineAndCharacterOfPosition(pos).line + 1;
 
     // 1. Check every EtsComponentExpression outer modifier chain
@@ -953,7 +965,7 @@ test('Round 2 Guardrail A: control bar and shared surfaces never clear prior bor
             radiusLine = lineOf(call.getStart());
           }
         } else if (name === 'border') {
-          if (roundButton && hasUndefinedLiteral(call.arguments[0])) {
+          if (roundButton && hasUndefinedExpression(call.arguments[0])) {
             borderUndefinedLine = lineOf(call.getStart());
           }
           if (radiusLine > 0 && !hasExplicitBorderRadiusProp(call.arguments[0])) {
@@ -1015,8 +1027,85 @@ test('Round 2 Guardrail A: control bar and shared surfaces never clear prior bor
       const paramName = m.parameters[0]?.name.getText();
       if (paramName === 'instance') scanStatements(m.body.statements);
     }
+    return violations;
+  };
+
+  const violations = [];
+  for (const rel of controlBarAndSurfacePaths) {
+    violations.push(...collectBorderRadiusViolations(source(rel), rel));
   }
   assert.deepEqual(violations, [], `border() without radius clears prior borderRadius:\n${violations.join('\n')}`);
+
+  const brokenConditionalTree = parse('synthetic/BrokenDock.ets', `
+    @Component struct BrokenDock {
+      @Prop cond: boolean = true;
+      build() {
+        Button({ type: ButtonType.Capsule, stateEffect: false }) {
+          Text('阅读')
+        }
+          .border(this.cond ? { width: 1, color: Color.Red } : undefined)
+          .attributeModifier(new ReaderPressFeedback(Color.Transparent, 'day', 22, 22, true, false, false));
+      }
+    }
+  `);
+  const brokenConditionalViolations = collectBorderRadiusViolations(brokenConditionalTree, 'synthetic/BrokenDock');
+  assert.equal(brokenConditionalViolations.length, 1);
+  assert.match(brokenConditionalViolations[0], /passes undefined to \.border\(\) before ReaderPressFeedback/);
+
+  const brokenDirectTree = parse('synthetic/BrokenDirect.ets', `
+    @Component struct BrokenDirect {
+      build() {
+        Button({ type: ButtonType.Circle, stateEffect: false }) {
+          Text('X')
+        }
+          .border(undefined)
+          .attributeModifier(new ReaderPressFeedback(Color.Transparent, 'day', 'native', 'native', true, false, false));
+      }
+    }
+  `);
+  const brokenDirectViolations = collectBorderRadiusViolations(brokenDirectTree, 'synthetic/BrokenDirect');
+  assert.equal(brokenDirectViolations.length, 1);
+  assert.match(brokenDirectViolations[0], /passes undefined to \.border\(\) before ReaderPressFeedback/);
+
+  const brokenVoidTree = parse('synthetic/BrokenVoid.ets', `
+    @Component struct BrokenVoid {
+      build() {
+        Button({ type: ButtonType.Circle, stateEffect: false }) {
+          Text('X')
+        }
+          .border(void 0)
+          .attributeModifier(new ReaderPressFeedback(Color.Transparent, 'day', 22, 22, true, false, false));
+      }
+    }
+  `);
+  assert.equal(collectBorderRadiusViolations(brokenVoidTree, 'synthetic/BrokenVoid').length, 1);
+
+  const fixedDockTree = parse('synthetic/FixedDock.ets', `
+    @Component struct FixedDock {
+      @Prop cond: boolean = true;
+      build() {
+        Button({ type: ButtonType.Capsule, stateEffect: false }) {
+          Text('阅读')
+        }
+          .border({ width: this.cond ? 1 : 0, color: this.cond ? Color.Red : Color.Transparent, radius: 22 })
+          .attributeModifier(new ReaderPressFeedback(Color.Transparent, 'day', 22, 22, true, false, false));
+      }
+    }
+  `);
+  assert.deepEqual(collectBorderRadiusViolations(fixedDockTree, 'synthetic/FixedDock'), []);
+
+  const propertyUndefinedTree = parse('synthetic/PropertyUndefined.ets', `
+    @Component struct PropertyUndefined {
+      build() {
+        Button({ type: ButtonType.Capsule, stateEffect: false }) {
+          Text('OK')
+        }
+          .border({ width: 1, color: this.palette.undefined, radius: 22 })
+          .attributeModifier(new ReaderPressFeedback(Color.Transparent, 'day', 22, 22, true, false, false));
+      }
+    }
+  `);
+  assert.deepEqual(collectBorderRadiusViolations(propertyUndefinedTree, 'synthetic/PropertyUndefined'), []);
 });
 
 test('bookshelf view switch preserves mounted projection buckets, drives BOOKSHELF_VIEW_MOTION, and gates list-only actions', () => {
@@ -1040,13 +1129,40 @@ test('bookshelf view switch preserves mounted projection buckets, drives BOOKSHE
   assert.equal(findNodes(viewChanged, node => ts.isCallExpression(node) &&
     attributeName(node) === 'syncBuckets').length, 0);
 
-  const moreButtons = findNodes(shelf, node =>
+  const iconButtons = findNodes(shelf, node =>
     (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
     node.expression.getText() === 'ReaderIconButton')
-    .map(node => nodeProperties(node.arguments[0]))
-    .filter(props => props.specId === "'shelf-list-more'");
+    .map(node => nodeProperties(node.arguments[0]));
+  const moreButtons = iconButtons.filter(props => props.specId === "'shelf-list-more'");
   assert.equal(moreButtons.length, 1);
-  assert.equal(moreButtons[0].actionEnabled, "this.feedbackEnabled && this.mode === 'list'");
+  assert.equal(moreButtons[0].actionEnabled, "this.mode === 'list'");
+  assert.equal(moreButtons[0].interactive, 'this.feedbackEnabled');
+
+  const filterButtons = iconButtons.filter(props => props.specId === "'shelf-section'");
+  assert.equal(filterButtons.length, 1);
+  assert.equal(filterButtons[0].actionEnabled, 'true');
+  assert.equal(filterButtons[0].interactive, 'this.interactive(this.navigation)');
+
+  const onFeedbackChanged = method(shelf, 'onFeedbackChanged');
+  assert.equal(findNodes(onFeedbackChanged, node => ts.isCallExpression(node) &&
+    attributeName(node) === 'renewFilterOpening').length, 0);
+  assert.ok(findNodes(onFeedbackChanged, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.rowPress.cancel').length === 1);
+
+  const [resetBtn] = componentAttributes(method(shelf, 'filterCard'), 'Button');
+  assert.equal(resetBtn.attributes.get('enabled')?.getText(), 'this.hasActiveFilter()');
+  assert.equal(resetBtn.attributes.get('hitTestBehavior')?.getText(),
+    'this.filterCurrent(opening) ? HitTestMode.Default : HitTestMode.None');
+  assert.equal(resetBtn.attributes.get('accessibilityLevel')?.getText(),
+    "this.filterCurrent(opening) ? 'auto' : 'no-hide-descendants'");
+
+  const iconTree = source('ui/controls/ReaderIconButton');
+  const [iconStackBtn] = componentAttributes(method(iconTree, 'iconStack'), 'Button');
+  assert.equal(iconStackBtn.attributes.get('enabled')?.getText(), 'this.actionEnabled');
+  assert.equal(iconStackBtn.attributes.get('hitTestBehavior')?.getText(),
+    'this.interactive ? HitTestMode.Default : HitTestMode.None');
+  assert.equal(iconStackBtn.attributes.get('accessibilityLevel')?.getText(),
+    "this.interactive ? 'auto' : 'no-hide-descendants'");
 });
 
 function readSpecFields(tree, varName) {
@@ -1215,6 +1331,7 @@ test('SourceSwitchPanel restores compact control visual geometry, native radii, 
     responseRegion: 'readerUnionTouchRegion(24, 24)',
     hitTestBehavior: 'this.isCurrent($$.scopeId) ? HitTestMode.Default : HitTestMode.None',
   });
+  assert.deepEqual(nodeProperties(clearBtn.attributes.get('margin')), { left: '4' });
 
   for (const btn of [sortBtn, closeBtn, clearBtn]) {
     const args = callArgs(btn.attributes.get('attributeModifier'), 'ReaderPressFeedback');
@@ -1230,4 +1347,23 @@ test('SourceSwitchPanel restores compact control visual geometry, native radii, 
     n => attributeName(n) === 'hitTestBehavior');
   assert.ok(candidateHitGates.some(c =>
     c.arguments[0]?.getText() === 'this.isCurrent($$.scopeId) ? HitTestMode.Default : HitTestMode.None'));
+});
+
+test('ReaderControlReplaceContent and ReaderFullDirectory pass explicit variant and visualSize to every ReaderButton', () => {
+  for (const rel of [
+    'features/reading/ui/ReaderControlReplaceContent',
+    'features/reading/ui/ReaderFullDirectory',
+  ]) {
+    const tree = source(rel);
+    const buttons = findNodes(tree, node =>
+      (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+      node.expression.getText() === 'ReaderButton');
+    assert.ok(buttons.length > 0, rel);
+    for (const btn of buttons) {
+      const props = nodeProperties(btn.arguments[0]);
+      assert.ok('variant' in props, `${rel} ReaderButton(${props.label}) missing explicit variant`);
+      assert.ok('visualSize' in props || props.variant === "'danger'",
+        `${rel} ReaderButton(${props.label}) missing explicit visualSize`);
+    }
+  }
 });

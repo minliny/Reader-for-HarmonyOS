@@ -479,6 +479,7 @@ export class ReaderPaginationController {
     originChapterOffset: number,
     prepareOnly: boolean,
     origin?: ReaderMaterializedChapterContext,
+    targetOffset?: number,
   ): void {
     const supersededOnError = this.retireSupersededMeasurement();
     const generation = this.activePreparationGeneration;
@@ -489,6 +490,7 @@ export class ReaderPaginationController {
       prepareOnly,
       origin,
       generation,
+      targetOffset,
     );
     this.work.previousChapterMeasurement = pending;
     if (supersededOnError !== undefined) {
@@ -522,6 +524,54 @@ export class ReaderPaginationController {
     if (pending === undefined) return;
     const selectionToken = this.ctx.route.chapterSelectionToken();
     const lifecycleToken = this.ctx.renderState.published.lifecycleGeneration;
+    const key = this.chapterKey(chapter.chapterIndex, chapter.contentVersion);
+    const canonicalOffset = pending.targetOffset ?? (pending.targetChapterIndex !== pending.originalChapterIndex ?
+      this.physicalPagination.index.findLastPage(key)?.startScalar : undefined);
+    if (canonicalOffset !== undefined) {
+      if (pending.prepareOnly) {
+        const origin = pending.origin ?? this.published.materializedContext() as ReaderMaterializedChapterContext;
+        const preparation = new ReaderPageTurnPreparation(
+          'previous',
+          origin,
+          pending.originalChapterIndex,
+          pending.originalChapterOffset,
+          pending.pageTurnGeneration,
+        );
+        const target = new ReaderPageTurnTarget(chapter.chapterIndex, canonicalOffset);
+        this.work.previousChapterMeasurement = undefined;
+        this.work.pendingAdjacentJob = {
+          target,
+          direction: 'previous',
+          preparation,
+          selectionToken,
+          lifecycleToken,
+          onReady: (prepared: PreparedReaderPageTurn): void => {
+            this.effects.onReversePrepared(
+              prepared.page,
+              prepared.context,
+              prepared.key,
+              prepared.originChapterIndex,
+              prepared.originPageStartScalar,
+              prepared.generation,
+              selectionToken,
+              lifecycleToken,
+            );
+          },
+          onError: (error: Error): void => {
+            this.recoverPreviousChapterMeasurement(error, lifecycleToken);
+          },
+        };
+        this.runAdjacentMeasurement(chapter, target, 'previous', preparation, selectionToken, lifecycleToken);
+        return;
+      }
+      const map = readingChapterLayoutMap(chapter);
+      const progress = Math.max(0, Math.min(1, canonicalOffset / Math.max(1, map.scalarCount())));
+      if (chapter.chapterIndex !== pending.originalChapterIndex) {
+        this.effects.onReverseCommitted(true);
+      }
+      this.measureAndPublishFirstPage(chapter, canonicalOffset, progress, selectionToken, lifecycleToken, undefined, true);
+      return;
+    }
     this.activeMeasurementGeneration += 1;
     this.work.activeChapter = chapter;
     this.activeLayoutMap = readingChapterLayoutMap(chapter);
@@ -644,6 +694,7 @@ export class ReaderPaginationController {
             content: chapter.content,
             map,
             ranges: this.activeRanges,
+            requireChapterStart: this.requiresCanonicalChapterStart(chapter, map, this.activeOffset),
           }),
           expand: (direction: 'before' | 'after'): void => this.expandMeasurementParagraphWindow(direction),
           measureForward: (start: ReadingMeasurementStart): void => this.beginForwardMeasurement(start, lifecycleToken),
@@ -1043,11 +1094,11 @@ export class ReaderPaginationController {
       previousChapterMeasurement: false,
       lastVisibleScalar: lastVisibleReadingScalar(chapter.content, map),
       contentScalarLength: map.scalarCount(),
-      partialDocument: map.residentEnd() < map.scalarCount(),
+      partialDocument: !map.isComplete(),
     });
     if (isPendingAdjacent) {
       if (sameAsPublishedChapter) {
-        this.physicalPagination.draft = admission.draft;
+        this.physicalPagination.draft = this.physicalPagination.index.has(key) ? undefined : admission.draft;
         this.syncPublishedState();
       }
       this.work.pendingAdjacentJob = undefined;
@@ -1075,7 +1126,7 @@ export class ReaderPaginationController {
       pendingJob.onReady(prepared);
       return;
     }
-    this.physicalPagination.draft = admission.draft;
+    this.physicalPagination.draft = this.physicalPagination.index.has(key) ? undefined : admission.draft;
     if (this.continueCanonicalWalk(page, chapter, map, generation, selectionToken, lifecycleToken)) {
       return;
     }
@@ -1104,18 +1155,41 @@ export class ReaderPaginationController {
     return scalar;
   }
 
+  private requiresCanonicalChapterStart(
+    chapter: ReadingSessionChapter,
+    map: ReadingSurfaceLayoutMap,
+    offset: number,
+  ): boolean {
+    if (!this.activeCanonicalize || this.activeCanonicalAnchor >= 0 ||
+      this.work.pendingAdjacentJob !== undefined || this.work.previousChapterMeasurement !== undefined ||
+      map.residentStart() <= 0) {
+      return false;
+    }
+    const key = this.chapterKey(chapter.chapterIndex, chapter.contentVersion);
+    const known = this.physicalPagination.index.findContainingPage(key, offset);
+    return known === undefined || known.startScalar < map.residentStart();
+  }
+
   private chapterStartRequest(): number | undefined {
     return this.activeLayoutMap?.residentStart() === 0 && this.activeRanges.length > 0 ?
       this.activeRanges[0].startScalar : undefined;
   }
 
   private canonicalForwardRequest(target: number, chapter: ReadingSessionChapter): number {
-    const chapterStart = this.chapterStartRequest();
-    if (!this.activeCanonicalize || this.activeCanonicalAnchor >= 0 || chapterStart === undefined ||
+    if (!this.activeCanonicalize || this.activeCanonicalAnchor >= 0 ||
       this.work.pendingAdjacentJob !== undefined || this.work.previousChapterMeasurement !== undefined) {
       return target;
     }
     const key = this.chapterKey(chapter.chapterIndex, chapter.contentVersion);
+    const known = this.physicalPagination.index.findContainingPage(key, target);
+    if (known !== undefined) {
+      this.activeCanonicalAnchor = -1;
+      return known.startScalar;
+    }
+    const chapterStart = this.chapterStartRequest();
+    if (chapterStart === undefined) {
+      return target;
+    }
     const plan = this.physicalPagination.canonicalMeasuredPageRequest(
       key,
       (): number => chapterStart,
@@ -1182,9 +1256,10 @@ export class ReaderPaginationController {
   admitExpandedEntryWindow(previous: ReadingSessionChapter, expanded: ReadingSessionChapter,
     ranges: ParagraphRange[], map: ReadingSurfaceLayoutMap): boolean {
     const priorMap = this.published.currentLayoutMap;
+    const currentPage = this.published.currentPage;
     if (!sameReadingImageChapter(this.published.currentChapter, previous) || !sameReadingImageChapter(expanded, previous) ||
       priorMap === undefined || map.residentStart() > priorMap.residentStart() || map.residentEnd() < priorMap.residentEnd() ||
-      this.published.currentPage === undefined || this.published.renderedChapterIndex !== previous.chapterIndex ||
+      currentPage === undefined || this.published.renderedChapterIndex !== previous.chapterIndex ||
       this.published.renderedBookId !== previous.bookId || !this.ctx.renderState.published.mounted ||
       (this.ctx.route.sourceId() !== previous.sourceId || this.ctx.route.bookId() !== previous.bookId ||
         !this.ctx.route.isReaderIdentityCurrent())) return false;
@@ -1194,6 +1269,26 @@ export class ReaderPaginationController {
     this.syncPublishedState();
     this.ctx.shared.chapterWindow.setCurrent(expanded);
     if (this.work.activeChapter === undefined) this.imageResources.indexChapter(expanded);
+    const key = this.chapterKey(expanded.chapterIndex, expanded.contentVersion);
+    if (priorMap.residentStart() > 0 && map.residentStart() === 0 &&
+      !this.ctx.renderState.continuousActive() &&
+      !this.physicalPagination.index.has(key) &&
+      !this.ctx.renderState.pageTurn.pageTurnSettlementActive &&
+      !this.work.busy) {
+      const requested = this.published.activeRequestedAnchor;
+      const anchor = requested >= currentPage.startScalar && requested < currentPage.endScalar
+        ? requested : currentPage.startScalar;
+      const progress = Math.max(0, Math.min(1, anchor / Math.max(1, map.scalarCount())));
+      this.measureAndPublishFirstPage(
+        expanded,
+        anchor,
+        progress,
+        this.ctx.route.chapterSelectionToken(),
+        this.ctx.renderState.published.lifecycleGeneration,
+        undefined,
+        true,
+      );
+    }
     return true;
   }
 
@@ -1379,6 +1474,7 @@ export class ReaderPaginationController {
       this.published.currentLayoutMap = map;
       this.published.currentContentVersion = chapter.contentVersion;
       this.published.currentParagraphRanges = ranges;
+      this.ctx.shared.chapterWindow?.setCurrent?.(chapter);
       this.syncPublishedState();
     };
     if (playback === undefined) {

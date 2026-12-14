@@ -1894,3 +1894,289 @@ test('primary bottom navigation uses reactive rootFooter state without ArkUI V1 
   assert.ok(removeCalls.length === 1 && failCalls.length === 1 && removeCalls[0].end < failCalls[0].pos,
     'recoverPreparation removes direction from preparationQueue before failPreparation');
 });
+
+test('route stack lifecycle keeps root title bar active until push covers root and restores presence on pop initiation', () => {
+  const indexFile = 'pages/Index.ets';
+  const rootTitleBarRoute = method(indexFile, 'rootTitleBarRoute');
+  const rootTitleText = rootTitleBarRoute.getText();
+  assert.ok(descendants(rootTitleBarRoute, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.appRouteLane').length === 1);
+  assert.match(rootTitleText, /lane !== this\.rootFooterRoute && !this\.rootDestinationCovered &&/);
+  assert.match(rootTitleText, /this\.visibleRouteMotion === 'push' && this\.searchAppForeground/);
+  assert.ok(descendants(rootTitleBarRoute, node => ts.isReturnStatement(node) &&
+    node.expression?.getText() === 'this.rootFooterRoute as ReaderRoute').length === 1);
+
+  const stackFile = 'app/navigation/ReaderRouteStackSurface.ets';
+  const stackStruct = ownerDeclaration(parse(`entry/src/main/ets/${stackFile}`), 'ReaderRouteStackSurface');
+  const hasStateAndWatch = (propName, watchHandler) => {
+    const decl = one(stackStruct.members.filter(node =>
+      ts.isPropertyDeclaration(node) && node.name.getText() === propName), propName);
+    const decorators = ts.getDecorators(decl) ?? [];
+    assert.ok(decorators.some(d => d.expression.getText() === 'State'), `${propName} @State`);
+    assert.ok(decorators.some(d => ts.isCallExpression(d.expression) &&
+      d.expression.expression.getText() === 'Watch' &&
+      d.expression.arguments[0]?.text === watchHandler), `${propName} @Watch(${watchHandler})`);
+  };
+  for (const field of ['paint', 'pendingPushLane', 'pendingPushFromRoot']) {
+    hasStateAndWatch(field, 'syncRootFooterState');
+  }
+
+  const rootPushUncovered = method(stackFile, 'rootPushUncovered');
+  assert.equal(descendants(rootPushUncovered, node => ts.isIdentifier(node) &&
+    node.text === 'readerDetailScene').length, 0);
+  assert.ok(descendants(rootPushUncovered, node => ts.isIfStatement(node) &&
+    node.expression.getText() === 'this.pendingPushLane !== undefined && this.pendingPushFromRoot' &&
+    ts.isReturnStatement(node.thenStatement) && node.thenStatement.expression?.kind === ts.SyntaxKind.TrueKeyword).length === 1);
+  assert.ok(descendants(rootPushUncovered, node => ts.isIfStatement(node) &&
+    node.expression.getText() === 'this.paint !== undefined' &&
+    node.thenStatement.getText() === "return this.paint.motion === 'push' && this.paint.from === ROOT_LANE;").length === 1);
+  assert.equal(rootPushUncovered.statements.at(-1).getText(),
+    "return !this.hasDestination && this.route !== this.rootRoute && this.routeMotion === 'push';");
+
+  const syncRootFooterState = method(stackFile, 'syncRootFooterState');
+  const destinationCoveredVar = one(descendants(syncRootFooterState, node => ts.isVariableDeclaration(node) &&
+    node.name.getText() === 'destinationCovered'), 'destinationCovered');
+  assert.equal(destinationCoveredVar.initializer.getText(),
+    'this.mounted && this.hasDestination && !this.rootPushUncovered()');
+  assert.ok(descendants(syncRootFooterState, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.onRootFooterStateChange').length === 1);
+
+  const reconcile = method(stackFile, 'reconcile');
+  assert.ok(descendants(reconcile, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.setPendingPushLane' &&
+    node.arguments[0]?.getText() === 'this.route' &&
+    node.arguments[1]?.getText() === 'names.length === 0 && !this.hasDestination').length === 1);
+
+  const setPendingPushLane = method(stackFile, 'setPendingPushLane');
+  assert.ok(descendants(setPendingPushLane, node => ts.isBinaryExpression(node) &&
+    node.left.getText() === 'this.pendingPushFromRoot' &&
+    node.right.getText() === 'lane !== undefined && fromRoot').length === 1);
+  assert.ok(descendants(setPendingPushLane, node => ts.isBinaryExpression(node) &&
+    node.left.getText() === 'this.pendingPushFromRoot' &&
+    node.right.kind === ts.SyntaxKind.FalseKeyword).length === 1);
+
+  const clearRoot = method(stackFile, 'clearRootDestinations');
+  assert.ok(descendants(clearRoot, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.pathStack.clear' &&
+    node.arguments[0]?.getText() === 'animate').length === 1);
+  assert.ok(descendants(clearRoot, node => ts.isIfStatement(node) &&
+    node.expression.getText() === '!switchesTab && this.pathStack.size() === 0' &&
+    descendants(node.thenStatement, call => ts.isCallExpression(call) &&
+      call.expression.getText() === 'this.onDestinationPresenceChange' &&
+      call.arguments[0]?.kind === ts.SyntaxKind.FalseKeyword).length === 1).length === 1);
+
+  const resolvePreview = method(stackFile, 'resolvePreview');
+  assert.ok(descendants(resolvePreview, node => ts.isIfStatement(node) &&
+    node.expression.getText() === "result === 'commit' && this.pathStack.size() === 0" &&
+    descendants(node.thenStatement, call => ts.isCallExpression(call) &&
+      call.expression.getText() === 'this.onDestinationPresenceChange' &&
+      call.arguments[0]?.kind === ts.SyntaxKind.FalseKeyword).length === 1).length === 1);
+});
+
+test('SourceJourneySurface uses one motion actor for groups/group-detail/import, single catalogViewport branch, and direct consumeBack dialogs', () => {
+  const file = 'features/source/ui/SourceJourneySurface.ets';
+  const tree = parse(`entry/src/main/ets/${file}`);
+  const stringValues = new Set(descendants(tree, ts.isStringLiteralLike).map(node => node.text));
+  for (const pane of ['groups', 'group-detail', 'import']) {
+    assert.ok(stringValues.has(pane), `missing pane ${pane}`);
+  }
+  assert.ok(descendants(tree, node => ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateExpression(node))
+    .some(node => node.getText().includes('reader-source-v9-${actor}-motion')));
+  assert.ok(descendants(tree, node => ts.isConditionalExpression(node) &&
+    node.getText() === "popping ? 'app.navigation.pop' : 'app.navigation.push'").length >= 1);
+  assert.ok(descendants(tree, node => ts.isConditionalExpression(node) &&
+    node.getText() === "this.pane === 'group-detail' ? 'groups' : 'catalog'").length >= 1);
+
+  const body = method(file, 'pageContent');
+  const outerIfs = descendants(body, ts.isIfStatement);
+  assert.ok(outerIfs.some(stmt => stmt.expression.getText() === "this.pane === 'catalog' || this.underPane === 'catalog'" &&
+    descendants(stmt.thenStatement, node => ts.isCallExpression(node) &&
+      node.expression.getText() === 'this.catalogViewport').length === 1));
+  assert.equal(descendants(tree, node => ts.isBinaryExpression(node) &&
+    node.getText() === "this.underPane === 'catalog' || this.underPane === 'group-detail'").length, 0);
+  const motionCol = one(components(body, 'Column').filter(col => {
+    try {
+      const [idArg] = modifier(col, 'id');
+      return idArg.getText() === '`reader-source-v9-${this.pane}-motion`';
+    } catch {
+      return false;
+    }
+  }), 'pane motion actor Column');
+  assert.ok(motionCol);
+
+  for (const removed of ['groupsBackHandler', 'subsBackHandler', 'onRegisterBack', 'onDismissGroupEditor', 'onDismissSubscriptionEditor']) {
+    assert.equal(descendants(tree, node => ts.isIdentifier(node) && node.text === removed).length, 0, removed);
+  }
+
+  const consumeBack = method(file, 'consumeBack');
+  assert.ok(descendants(consumeBack, node => ts.isIfStatement(node) &&
+    node.expression.getText() === 'this.editingGroup !== undefined' &&
+    descendants(node.thenStatement, inner => ts.isIfStatement(inner) &&
+      inner.expression.getText() === '!this.busy' &&
+      inner.thenStatement.getText() === 'this.closeGroupEditor();').length === 1).length === 1);
+  assert.ok(descendants(consumeBack, node => ts.isIfStatement(node) &&
+    node.expression.getText() === 'this.subscriptionDialogOpen' &&
+    descendants(node.thenStatement, inner => ts.isIfStatement(inner) &&
+      inner.expression.getText() === '!this.busy' &&
+      inner.thenStatement.getText() === 'this.closeSubscriptionEditor();').length === 1).length === 1);
+
+  const buildDialogs = components(method(file, 'build'), 'ReaderDialogHost').map(node => node.arguments[0]);
+  for (const subject of ["'source-group-edit'", "'source-subscription-edit'"]) {
+    const dialog = one(buildDialogs.filter(obj => property(obj, 'transitionSubject').getText() === subject), subject);
+    assert.equal(property(dialog, 'dismissible').getText(), '!this.busy', subject);
+  }
+});
+
+test('SourceCheckSheet, StatusBadge, and SourceJourneySurface sheets uphold SDK assembly contracts', () => {
+  const checkFile = 'features/source/ui/SourceCheckSheet.ets';
+  const checkTree = parse(`entry/src/main/ets/${checkFile}`);
+  const batchControls = method(checkFile, 'batchControls');
+  const filterChips = components(batchControls, 'SourceCheckFilterChip').map(node => node.arguments[0]);
+  assert.equal(property(one(filterChips.filter(c => property(c, 'filterId').getText() === "'all'"), 'all chip'), 'enabledChip').getText(), 'true');
+  assert.match(property(one(filterChips.filter(c => property(c, 'filterId').getText() === "'fail'"), 'fail chip'), 'enabledChip').getText(), /this\.summary\.failed > 0/);
+  assert.match(property(one(filterChips.filter(c => property(c, 'filterId').getText() === "'pass'"), 'pass chip'), 'enabledChip').getText(), /this\.summary\.passed > 0/);
+
+  const footer = method(checkFile, 'sheetFooter');
+  const dock = component(footer, 'SourceActionDock');
+  const dockObj = dock.arguments[0];
+  assert.equal(property(dockObj, 'preferences').getText(), 'this.navigationAppearance');
+  assert.equal(property(dockObj, 'primaryLabel').getText(), "'开始检测'");
+  assert.equal(property(dockObj, 'primaryFocusId').getText(), "'reader-source-v9-check-run'");
+
+  const navPrefDecl = one(ownerDeclaration(checkTree, 'SourceCheckSheet').members.filter(node =>
+    ts.isPropertyDeclaration(node) && node.name.getText() === 'navigationAppearance'), 'navigationAppearance');
+  assert.ok(ts.getDecorators(navPrefDecl)?.some(d => d.expression.getText() === "StorageProp('readerNavigationAppearancePreferences')"));
+
+  assert.equal(components(checkTree, 'ReaderInlineSelect').length, 0);
+  const configSection = method(checkFile, 'configSection');
+  assert.ok(descendants(configSection, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'readerUiSymbol' && node.arguments[0]?.text === 'filter').length === 1);
+  assert.ok(descendants(configSection, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'readerAppColor' && node.arguments[0]?.text === 'TOK_DANGER').length === 1);
+  assert.ok(ownerDeclaration(checkTree, 'SourceCheckConfigChip'));
+
+  const summaryView = method(checkFile, 'summaryView', 'SourceCheckRowView');
+  const badgeRow = one(components(summaryView, 'Row').filter(row =>
+    row.arguments.length > 0 && ts.isObjectLiteralExpression(row.arguments[0]) &&
+    row.arguments[0].properties.some(p => ts.isPropertyAssignment(p) && p.name.getText() === 'space' && p.initializer.getText() === '6') &&
+    components(row.body, 'StatusBadge').length === 2), 'row badge container');
+  assert.equal(modifier(badgeRow, 'alignItems')[0].getText(), 'VerticalAlign.Center');
+  assert.equal(modifier(badgeRow, 'flexShrink')[0].text, '0');
+  const [pausedBadge, resultBadge] = components(badgeRow.body, 'StatusBadge');
+  assert.equal(property(pausedBadge.arguments[0], 'status').text, 'paused');
+  assert.equal(property(pausedBadge.arguments[0], 'text').text, '已停用');
+  assert.equal(modifier(pausedBadge, 'flexShrink')[0].text, '0');
+  assert.equal(modifier(resultBadge, 'flexShrink')[0].text, '0');
+
+  for (const field of ['recommendedDisableIds', 'notSupported', 'incomplete', 'failureBreakdownText']) {
+    assert.ok(descendants(checkTree, node => ts.isIdentifier(node) && node.text === field).length > 0, field);
+  }
+
+  const badgeFile = 'ui/controls/StatusBadge.ets';
+  const badgeTree = parse(`entry/src/main/ets/${badgeFile}`);
+  assert.equal(components(badgeTree, 'Path').length, 0);
+  assert.equal(descendants(badgeTree, node => ts.isIdentifier(node) && node.text === 'symbolPath').length, 0);
+  assert.equal(components(method(badgeFile, 'mark'), 'ReaderSymbolIcon').length, 1);
+  assert.ok(descendants(method(badgeFile, 'symbolKind'), node => ts.isReturnStatement(node) &&
+    node.expression?.text === 'info').length === 1);
+  const badgeText = component(method(badgeFile, 'build'), 'Text');
+  assert.equal(modifier(badgeText, 'lineHeight')[0].text, '15fp');
+  assert.equal(modifier(badgeText, 'halfLeading')[0].kind, ts.SyntaxKind.TrueKeyword);
+
+  const journeyFile = 'features/source/ui/SourceJourneySurface.ets';
+  const journeyTree = parse(`entry/src/main/ets/${journeyFile}`);
+  for (const [builderName, sheetId] of [
+    ['rowActionSheetBody', 'reader-source-row-actions'],
+    ['moreActionSheetBody', 'reader-source-more-sheet'],
+  ]) {
+    const surface = component(method(journeyFile, builderName), 'ReaderBoundedSurface');
+    assert.equal(property(surface.arguments[0], 'specId').text, 'bookshelf-book-action');
+    const sheet = one(components(method(journeyFile, 'build'), 'ReaderBottomSheet').filter(node =>
+      property(node.arguments[0], 'nativeId').text === sheetId), sheetId);
+    assert.equal(property(sheet.arguments[0], 'surfaceWidth').getText(),
+      "resolveSheetSpec('bookshelf-book-action').maxWidth");
+  }
+  assert.ok(descendants(journeyTree, node => ts.isPropertyAccessExpression(node) &&
+    node.getText() === "resolveSheetSpec('bookshelf-book-action').horizontalInset").length >= 2);
+
+  const subsView = method(journeyFile, 'build', 'SourceSubscriptionsPane');
+  assert.ok(descendants(subsView, node => ts.isBinaryExpression(node) &&
+    node.getText() === 'this.subscriptionsLoading && !this.subscriptionsLoaded').length === 1);
+  const emptySubState = one(components(subsView, 'ReaderPageState').filter(node =>
+    property(node.arguments[0], 'title').text === '暂无订阅'), 'empty subscription state');
+  assert.equal(property(emptySubState.arguments[0], 'actionLabel').text, '新建订阅');
+  const subStrings = new Set(descendants(journeyTree, ts.isStringLiteralLike).map(n => n.text));
+  assert.ok(subStrings.has('替换规则订阅') && subStrings.has('书源订阅'));
+  const subCard = method(journeyFile, 'subscriptionCard', 'SourceSubscriptionsPane');
+  const subPaused = component(subCard, 'StatusBadge');
+  assert.equal(property(subPaused.arguments[0], 'status').text, 'paused');
+  assert.equal(property(subPaused.arguments[0], 'text').text, '已停用');
+});
+
+test('directory and source vertical scroll containers unify on scrollBar(BarState.Off) and ReaderBottomSheet removes 390vp phone cap', () => {
+  const scrollFiles = [
+    'features/reading/ui/ReaderCatalogContent.ets',
+    'features/reading/ui/ReaderDirectoryNavigationSurface.ets',
+    'ui/patterns/ReaderDirectoryList.ets',
+    'features/reading/ui/ReaderFullDirectory.ets',
+    'features/source/ui/SourceJourneySurface.ets',
+    'features/source/ui/SourceCheckSheet.ets',
+    'features/reading/ui/ReaderControlDirectoryContent.ets',
+    'features/reading/ui/ReaderDirectoryRules.ets',
+    'features/source/ui/SourceCheckReportsView.ets',
+    'features/source/ui/SourceLoginOverlay.ets',
+  ];
+  for (const rel of scrollFiles) {
+    const tree = parse(`entry/src/main/ets/${rel}`);
+    const scrollBarCalls = descendants(tree, node => ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'scrollBar');
+    assert.ok(scrollBarCalls.some(call => call.arguments[0]?.getText() === 'BarState.Off'),
+      `${rel} must set .scrollBar(BarState.Off)`);
+    assert.equal(scrollBarCalls.some(call => call.arguments[0]?.getText() === 'BarState.Auto'), false,
+      `${rel} must not use BarState.Auto`);
+    assert.equal(descendants(tree, node => ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      ['scrollBarWidth', 'scrollBarColor'].includes(node.expression.name.text)).length, 0,
+    `${rel} must not override scrollBarWidth/scrollBarColor`);
+  }
+
+  const specsTree = parse('entry/src/main/ets/ui/surfaces/ReaderSurfaceSpecs.ets');
+  const maxWidthDecl = one(descendants(specsTree, node => ts.isVariableDeclaration(node) &&
+    node.name.getText() === 'READER_BOTTOM_SHEET_MAX_WIDTH'), 'READER_BOTTOM_SHEET_MAX_WIDTH');
+  assert.equal(maxWidthDecl.initializer.getText(), 'TOK_CONTENT_MAX_W_TABLET');
+
+  const bottomSheetFile = 'ui/surfaces/ReaderBottomSheet.ets';
+  const bottomSheetStruct = ownerDeclaration(parse(`entry/src/main/ets/${bottomSheetFile}`), 'ReaderBottomSheet');
+  const surfaceWidthProp = one(bottomSheetStruct.members.filter(node =>
+    ts.isPropertyDeclaration(node) && node.name.getText() === 'surfaceWidth'), 'ReaderBottomSheet.surfaceWidth');
+  assert.equal(surfaceWidthProp.initializer?.getText(), 'TOK_CONTENT_MAX_W_TABLET');
+  const frameCol = components(method(bottomSheetFile, 'frame'), 'Column')[0];
+  assert.equal(modifier(frameCol, 'width')[0].getText(), 'this.resolvedSheetWidth()');
+});
+
+test('WebDAV backup password placeholder reflects saved credential reuse vs required entry', () => {
+  const file = 'features/sync/ui/ReaderWebDavConfigPage.ets';
+  const tree = parse(`entry/src/main/ets/${file}`);
+  const strings = new Set(descendants(tree, ts.isStringLiteralLike).map(node => node.text));
+  assert.equal(strings.has('选填，用于加密备份'), false);
+  assert.ok(strings.has('留空保持原备份密码'));
+  assert.ok(strings.has('必填，用于加密备份'));
+
+  const loadBody = method(file, 'load', 'WebDavConfigurationForm');
+  assert.ok(descendants(loadBody, node => ts.isBinaryExpression(node) &&
+    node.left.getText() === 'this.hasSavedBackupPassword' &&
+    node.right.getText() === 'config.url.length > 0 && !config.backupPasswordMissing').length === 1);
+
+  const placeholderMethod = method(file, 'backupPasswordPlaceholder', 'WebDavConfigurationForm');
+  const ret = one(descendants(placeholderMethod, ts.isReturnStatement), 'backupPasswordPlaceholder return');
+  assert.ok(ts.isConditionalExpression(ret.expression));
+  assert.equal(ret.expression.condition.getText(),
+    'this.hasSavedBackupPassword && this.url.trim() === this.savedUrl && this.user.trim() === this.savedUser');
+  assert.equal(ret.expression.whenTrue.text, '留空保持原备份密码');
+  assert.equal(ret.expression.whenFalse.text, '必填，用于加密备份');
+
+  const buildBody = method(file, 'build', 'WebDavConfigurationForm');
+  const backupRow = one(components(buildBody, 'WebDavConfigFieldRow').filter(node =>
+    property(node.arguments[0], 'label').text === '备份密码'), '备份密码 row');
+  assert.equal(property(backupRow.arguments[0], 'placeholder').getText(), 'this.backupPasswordPlaceholder()');
+});

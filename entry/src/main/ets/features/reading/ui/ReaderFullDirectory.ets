@@ -351,8 +351,8 @@ export struct ReaderFullDirectory {
       this.mangaDownloadMenu({ opening, anchorOnly: false });
     } else if (!this.manga && (this.sourceId !== 'local' || this.canEditRules())) {
       if (this.canEditRules()) {
-        ReaderButton({ label: '目录规则', scheme: this.scheme, actionEnabled: this.catalogCurrent(opening),
-          onAction: (): void => this.openDirectoryActions(opening) });
+        ReaderButton({ label: '目录规则', variant: 'tonal', visualSize: 'small', scheme: this.scheme,
+          actionEnabled: this.catalogCurrent(opening), onAction: (): void => this.openDirectoryActions(opening) });
       } else {
         ReaderIconButton({
           symbol: readerMoreSymbol(this.moreUsesSystemSymbol()),
@@ -410,12 +410,14 @@ export struct ReaderFullDirectory {
       alignItems: ItemAlign.Center,
       space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(6) },
     }) {
-      ReaderButton({ label: '目录', scheme: this.scheme, selectionSemantic: true, primary: this.tab === 'directory',
+      ReaderButton({ label: '目录', variant: this.tab === 'directory' ? 'primary' : 'subtle', visualSize: 'small',
+        scheme: this.scheme, selectionSemantic: true, primary: this.tab === 'directory',
         onAction: (): void => { if (this.catalogCurrent(opening)) this.tab = 'directory'; } });
-      ReaderButton({ label: '书签', scheme: this.scheme, selectionSemantic: true, primary: this.tab === 'bookmarks',
+      ReaderButton({ label: '书签', variant: this.tab === 'bookmarks' ? 'primary' : 'subtle', visualSize: 'small',
+        scheme: this.scheme, selectionSemantic: true, primary: this.tab === 'bookmarks',
         onAction: (): void => { if (this.catalogCurrent(opening)) this.tab = 'bookmarks'; } });
       if (this.sourceId !== 'local' && this.catalogContext === 'reader') {
-        ReaderButton({ label: '换源', scheme: this.scheme, onAction: (): void => {
+        ReaderButton({ label: '换源', variant: 'tonal', visualSize: 'small', scheme: this.scheme, onAction: (): void => {
           if (this.catalogCurrent(opening)) this.onSwitchSource();
         } });
       }
@@ -464,9 +466,9 @@ export struct ReaderFullDirectory {
           alignItems: ItemAlign.Center,
           space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(6) },
         }) {
-          ReaderButton({ label: '下载本书', scheme: this.scheme, actionEnabled: this.offlineReady(),
-            onAction: (): void => this.offlineAction(opening, true, this.onDownloadBook) });
-          ReaderButton({ label: '缓存管理', scheme: this.scheme,
+          ReaderButton({ label: '下载本书', variant: 'tonal', visualSize: 'medium', scheme: this.scheme,
+            actionEnabled: this.offlineReady(), onAction: (): void => this.offlineAction(opening, true, this.onDownloadBook) });
+          ReaderButton({ label: '缓存管理', variant: 'subtle', visualSize: 'medium', scheme: this.scheme,
             onAction: (): void => this.offlineAction(opening, false, this.onOpenCacheManagement) });
           ReaderButton({ label: '清除本书离线', scheme: this.scheme, variant: 'danger', actionEnabled: this.offlineReady(),
             onAction: (): void => this.offlineAction(opening, true, this.onClearBookOffline) });

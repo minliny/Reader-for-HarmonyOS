@@ -162,6 +162,20 @@ test('forward measurement requests missing context and clamps whitespace EOF in 
   assert.deepEqual(planForwardReadingMeasurement(14, text, map, ranges), { expand: undefined, offset: 12, progress: 0.4 });
   assert.throws(() => planForwardReadingMeasurement(13, text, map, [new ParagraphRange('blank', 4, 6, 13, 15)]),
     /READING_CONTENT_EMPTY/);
+  assert.deepEqual(
+    planForwardReadingMeasurement(14, text, map, ranges, true),
+    { expand: 'before', offset: 14, progress: 0 },
+  );
+  assert.deepEqual(
+    planForwardReadingMeasurement(13, text, map, [new ParagraphRange('blank', 4, 6, 13, 15)], true),
+    { expand: 'before', offset: 13, progress: 0 },
+  );
+  const headMap = new ReadingSurfaceLayoutMap(text);
+  const headRanges = [new ParagraphRange('only', 0, text.length, 0, 5)];
+  assert.deepEqual(
+    planForwardReadingMeasurement(4, text, headMap, headRanges, true),
+    { expand: undefined, offset: 2, progress: 0.4 },
+  );
 });
 
 test('forward image defers decode on a full page and reverse capacity is read only for eligible geometry', () => {

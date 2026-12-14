@@ -70,6 +70,6 @@ export struct SourceCheckReportsView {
       }, (row: SourceCheckRow): string => this.rows.renderKey(row));
     }.width('100%').constraintSize({ maxHeight: this.maxHeight })
       .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST })
-      .scrollBar(BarState.Auto);
+      .scrollBar(BarState.Off);
   }
 }
