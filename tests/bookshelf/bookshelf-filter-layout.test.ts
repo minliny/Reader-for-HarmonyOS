@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
   optionFilterAxisLabelWidth,
@@ -47,13 +46,4 @@ test('SearchFilterLayout re-exports the exact shared ReaderOptionGroupGeometry h
   assert.equal(optionFilterAxisLabelWidth(1.0), 34);
   assert.equal(optionFilterAxisLabelWidth(1.3), 45);
   assert.equal(searchFilterAxisChipsWidth(332, 1.0), 290);
-
-  const bookshelfSrc = readFileSync(
-    new URL('../../entry/src/main/ets/features/bookshelf/ui/BookshelfScene.ets', import.meta.url),
-    'utf8',
-  );
-  assert.equal(/features\/search\//.test(bookshelfSrc), false, 'BookshelfScene must not import from features/search');
-  assert.match(bookshelfSrc, /from '\.\.\/\.\.\/\.\.\/ui\/controls\/ReaderOptionGroupGeometry'/);
-  assert.match(bookshelfSrc, /ReaderOptionGroup\(\{[\s\S]*?surfaceContext:\s*'card'/);
-  assert.match(bookshelfSrc, /\.transition\(this\.filterTransition\(\)\)/);
 });

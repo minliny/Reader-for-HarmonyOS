@@ -145,7 +145,7 @@ function hasUiIdBinding(
   if (id === 'reader-bookshelf-filter-source-all' || id === 'reader-bookshelf-filter-source-local') {
     const choice = id.slice('reader-bookshelf-filter-source-'.length);
     return new RegExp(`id:\\s*'${escapeRegExp(choice)}'`).test(ctx.bookshelfScene) &&
-      /idPrefix:\s*`reader-bookshelf-filter-\$\{axis\}`/.test(ctx.bookshelfScene) &&
+      /idPrefix:\s*`reader-bookshelf-filter-\$\{(?:\$\$\.)?axis\}`/.test(ctx.bookshelfScene) &&
       ctx.optionGroup.includes('`${this.idPrefix}-${choice.id}`');
   }
   if (id === 'reader-detail-share-book' || id === 'reader-detail-share-copy' || id === 'reader-detail-share-file') {

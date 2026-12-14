@@ -106,6 +106,10 @@ test('critical test automation IDs remain preserved across refactored controls',
   const shelf = readEts('entry/src/main/ets/features/bookshelf/ui/BookshelfScene.ets');
   assert.match(shelf, /ReaderOptionGroup\(\{[^;]*idPrefix: `reader-bookshelf-filter-/);
   assert.match(shelf, /focusId: 'reader-bookshelf-filter-toggle'/);
+  assert.equal(/features\/search\//.test(shelf), false, 'BookshelfScene must not import from features/search');
+  assert.match(shelf, /from '\.\.\/\.\.\/\.\.\/ui\/controls\/ReaderOptionGroupGeometry'/);
+  assert.match(shelf, /ReaderOptionGroup\(\{[\s\S]*?surfaceContext:\s*'card'/);
+  assert.match(shelf, /\.transition\(this\.filterTransition\(\)\)/);
 
   const search = readEts('entry/src/main/ets/features/search/ui/LibrarySearchResults.ets');
   assert.match(search, /\bReaderOptionGroup\s*\(/);

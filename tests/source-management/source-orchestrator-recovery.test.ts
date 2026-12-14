@@ -1342,4 +1342,29 @@ test('loadSubscriptions publishes three-state loading, loaded, empty, populated,
     pendingRead = undefined;
     detachHost.detach('sub-detach');
   }
+
+  // 5. Lease becoming inactive mid-flight resets subscriptionsLoading in finally
+  const inactiveDeferred = Promise.withResolvers<typeof rowsToReturn>();
+  pendingRead = inactiveDeferred.promise;
+  let leaseActive = true;
+  const inactiveHost = new SourceOrchestrator({
+    ...createOwner(),
+    async listRuleSubscriptions() {
+      return inactiveDeferred.promise;
+    },
+  } as never);
+  inactiveHost.attach('sub-inactive', () => leaseActive, () => {});
+  try {
+    await flushAsyncReads();
+    const pending = inactiveHost.loadSubscriptions('sub-inactive');
+    assert.equal(inactiveHost.current().subscriptionsLoading, true);
+    leaseActive = false;
+    inactiveDeferred.resolve([]);
+    await pending;
+    assert.equal(inactiveHost.current().subscriptionsLoading, false);
+    assert.equal(inactiveHost.current().subscriptionsLoaded, false);
+  } finally {
+    pendingRead = undefined;
+    inactiveHost.detach('sub-inactive');
+  }
 });

@@ -572,6 +572,16 @@ export class SourceOrchestrator {
       else if (this.explicitActionRevision === explicitActionRevision && this.status.recoveryWarning !== true &&
         this.listReadError === undefined) this.publish('error', errorMessageOf(error), undefined, { subscriptionLoadError: true });
       else this.publishSnapshot();
+    } finally {
+      if (this.subscriptionGeneration === generation && this.snapshot.subscriptionsLoading) {
+        this.snapshot = {
+          ...this.snapshot,
+          subscriptionsLoading: false,
+        };
+        if (this.isCurrent(identity)) {
+          this.publishSnapshot();
+        }
+      }
     }
   }
 
