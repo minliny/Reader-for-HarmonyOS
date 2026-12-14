@@ -43,6 +43,7 @@ export const STATIC_HOST_TESTS = new Set([
   'tests/source-management/chapter-pay-confirmation.test.ts',
   'tests/source-management/cookie-sso-policy.test.ts',
   'tests/source-management/host-capabilities.test.ts',
+  'tests/source-management/source-check-sheet-contract.test.ts',
   'tests/source-management/source-login-session.test.ts',
   'tests/source-switch/core-receipt.test.ts',
   'tests/source-switch/filter-geometry.test.ts',

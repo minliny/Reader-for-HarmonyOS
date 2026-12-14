@@ -19,6 +19,8 @@ export interface SourceManagementSnapshot {
   readonly sources: BookSource[];
   readonly catalog?: SourceGroupCatalogData;
   readonly subscriptions: ManagedRuleSubscription[];
+  readonly subscriptionsLoading: boolean;
+  readonly subscriptionsLoaded: boolean;
   readonly original?: RulesMutationSnapshot;
   readonly statusKind: SourceManagementStatusKind;
   readonly statusMessage: string;
@@ -84,7 +86,8 @@ interface SourceSubscriptionConflict {
 }
 
 export const EMPTY_SOURCE_MANAGEMENT: SourceManagementSnapshot = {
-  sources: [], subscriptions: [], statusKind: 'idle', statusMessage: '', revision: 0,
+  sources: [], subscriptions: [], subscriptionsLoading: false, subscriptionsLoaded: false,
+  statusKind: 'idle', statusMessage: '', revision: 0,
 };
 
 interface SourceStatusOrigin {
@@ -128,6 +131,7 @@ export class SourceOrchestrator {
   private readGeneration: number = 0;
   private explicitActionRevision: number = 0;
   private catalogGeneration: number = 0;
+  private subscriptionGeneration: number = 0;
   private snapshot: SourceManagementSnapshot = EMPTY_SOURCE_MANAGEMENT;
   private pendingImport: PendingGroupedImport | undefined;
   private prewarmRead: Promise<BookSource[]> | undefined;
@@ -155,6 +159,7 @@ export class SourceOrchestrator {
     this.snapshot = EMPTY_SOURCE_MANAGEMENT;
     this.readGeneration += 1;
     this.catalogGeneration += 1;
+    this.subscriptionGeneration += 1;
     if (this.scheduledRefresh >= 0) {
       clearTimeout(this.scheduledRefresh);
       this.scheduledRefresh = -1;
@@ -221,6 +226,10 @@ export class SourceOrchestrator {
     this.loginSession.retire();
     ++this.readGeneration;
     ++this.catalogGeneration;
+    ++this.subscriptionGeneration;
+    if (this.snapshot.subscriptionsLoading) {
+      this.snapshot = { ...this.snapshot, subscriptionsLoading: false };
+    }
   }
 
   isCurrent(identity: string): boolean {
@@ -537,19 +546,42 @@ export class SourceOrchestrator {
   }
 
   async loadSubscriptions(identity: string, explicitActionRevision?: number): Promise<void> {
-    const current = (): boolean => this.isCurrent(identity);
+    const generation = ++this.subscriptionGeneration;
+    const current = (): boolean => this.isCurrent(identity) && this.subscriptionGeneration === generation;
+    if (!current()) return;
+    this.snapshot = { ...this.snapshot, subscriptionsLoading: true };
+    this.publishSnapshot();
     try {
       const rows = await this.rules.listRuleSubscriptions(current);
       if (!current()) return;
       if (this.status.subscriptionLoadError === true) this.status = { kind: 'idle', message: '' };
-      this.snapshot = { ...this.snapshot,
-        subscriptions: rows.filter((row: ManagedRuleSubscription): boolean => row.type === 0 || row.type === 2) };
+      this.snapshot = {
+        ...this.snapshot,
+        subscriptions: rows.filter((row: ManagedRuleSubscription): boolean => row.type === 0 || row.type === 2),
+        subscriptionsLoading: false,
+        subscriptionsLoaded: true,
+      };
       this.publishSnapshot();
     } catch (error) {
       if (!current()) return;
+      this.snapshot = {
+        ...this.snapshot,
+        subscriptionsLoading: false,
+      };
       if (explicitActionRevision === undefined) this.publishUserStatus('error', errorMessageOf(error));
       else if (this.explicitActionRevision === explicitActionRevision && this.status.recoveryWarning !== true &&
         this.listReadError === undefined) this.publish('error', errorMessageOf(error), undefined, { subscriptionLoadError: true });
+      else this.publishSnapshot();
+    } finally {
+      if (this.subscriptionGeneration === generation && this.snapshot.subscriptionsLoading) {
+        this.snapshot = {
+          ...this.snapshot,
+          subscriptionsLoading: false,
+        };
+        if (this.isCurrent(identity)) {
+          this.publishSnapshot();
+        }
+      }
     }
   }
 
@@ -811,6 +843,7 @@ export class SourceOrchestrator {
   private publishSnapshot(sources?: BookSource[]): void {
     const s = this.snapshot;
     this.snapshot = { sources: sources ?? s.sources, catalog: s.catalog, subscriptions: s.subscriptions,
+      subscriptionsLoading: s.subscriptionsLoading, subscriptionsLoaded: s.subscriptionsLoaded,
       original: this.gateway.originalMutationSnapshot(), statusKind: this.listReadError === undefined ? this.status.kind : 'error',
       statusMessage: this.listReadError ?? this.status.message,
       statusRevision: this.explicitActionRevision,

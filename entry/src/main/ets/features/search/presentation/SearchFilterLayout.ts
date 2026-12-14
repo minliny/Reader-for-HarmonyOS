@@ -1,11 +1,21 @@
-import { optionChipHeight, optionGroupMinRowWidth, shouldStackOptionGroup, type ReaderOptionChoice } from '../../../ui/controls/ReaderOptionGroupGeometry';
+import {
+  OPTION_FILTER_AXIS_GAP,
+  OPTION_FILTER_AXIS_LABEL_WIDTH,
+  optionChipHeight,
+  optionGroupMinRowWidth,
+  searchFilterAxisChipsWidth,
+  searchFilterAxisInline,
+  shouldStackOptionGroup,
+  type ReaderOptionChoice,
+} from '../../../ui/controls/ReaderOptionGroupGeometry';
 import { normalizeSearchFontScale } from '../../../ui/foundation/ReaderSearchControlGeometry';
 import type { SearchContentType } from './SearchResults';
 
 export const SEARCH_FILTER_CARD_PADDING = 10;
 export const SEARCH_FILTER_CARD_GAP = 8;
-export const SEARCH_FILTER_AXIS_LABEL_WIDTH = 34;
-export const SEARCH_FILTER_AXIS_GAP = 8;
+export const SEARCH_FILTER_AXIS_LABEL_WIDTH = OPTION_FILTER_AXIS_LABEL_WIDTH;
+export const SEARCH_FILTER_AXIS_GAP = OPTION_FILTER_AXIS_GAP;
+export { searchFilterAxisChipsWidth, searchFilterAxisInline };
 export const SEARCH_RESULTS_START_GAP = 2;
 export const SEARCH_RESULTS_LIST_GAP = 8;
 export const SEARCH_RESULTS_TAIL_IDLE = 20;
@@ -99,11 +109,6 @@ export function searchFilterContentWidth(viewportWidth: number, expanded: boolea
   return viewportWidth - 2 * (searchFilterInset(expanded) + SEARCH_FILTER_CARD_PADDING + border);
 }
 
-export function searchFilterAxisChipsWidth(contentWidth: number, fontScale: number): number {
-  const scale = normalizeSearchFontScale(fontScale);
-  return contentWidth - (Math.ceil(SEARCH_FILTER_AXIS_LABEL_WIDTH * scale) + SEARCH_FILTER_AXIS_GAP);
-}
-
 function maxFilterRowWidth(fontScale: number, typeChoices: readonly ReaderOptionChoice[],
   sourceChoices: readonly ReaderOptionChoice[], budgetTypeChoices?: readonly ReaderOptionChoice[],
   budgetSourceChoices?: readonly ReaderOptionChoice[]): number {
@@ -116,16 +121,6 @@ function maxFilterRowWidth(fontScale: number, typeChoices: readonly ReaderOption
     minWidth = Math.max(minWidth, optionGroupMinRowWidth(budgetSourceChoices, fontScale, true));
   }
   return minWidth;
-}
-
-export function searchFilterAxisInline(contentWidth: number, fontScale: number,
-  typeChoices: readonly ReaderOptionChoice[], sourceChoices: readonly ReaderOptionChoice[],
-  budgetTypeChoices?: readonly ReaderOptionChoice[], budgetSourceChoices?: readonly ReaderOptionChoice[]): boolean {
-  if (!(contentWidth > 0)) return false;
-  const chipsWidth = searchFilterAxisChipsWidth(contentWidth, fontScale);
-  if (chipsWidth <= 0) return false;
-  const minWidth = maxFilterRowWidth(fontScale, typeChoices, sourceChoices, budgetTypeChoices, budgetSourceChoices);
-  return !shouldStackOptionGroup(fontScale, chipsWidth, minWidth);
 }
 
 export function searchFilterSummary(source: string, media: SearchContentType): string {

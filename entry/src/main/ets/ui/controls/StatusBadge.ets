@@ -1,5 +1,8 @@
+import { readerUiSymbol } from '../foundation/ReaderActionIconResources';
 import { readerAppColor } from '../foundation/ReaderAppColors';
 import { READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../foundation/ReaderFontFamilies';
+import { ReaderSymbolIcon } from '../foundation/ReaderSymbolIcon';
+import type { ReaderUiSymbolKind } from '../foundation/ReaderUiSymbolCatalog';
 
 export type ReaderStatusBadgeStatus = 'success' | 'error' | 'pending' | 'neutral' | 'enabled' | 'paused' | 'unknown';
 
@@ -8,7 +11,6 @@ export type ReaderStatusBadgeStatus = 'success' | 'error' | 'pending' | 'neutral
 @Component
 export struct StatusBadge {
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
-  @StorageProp('readerUiConfigurationRevision') private configurationRevision: number = 0;
   @Prop status: ReaderStatusBadgeStatus = 'unknown';
   @Prop label: string = '';
   @Prop text: string = '';
@@ -21,6 +23,7 @@ export struct StatusBadge {
         Row({ space: 4 }) {
           this.mark();
           Text(this.text).fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(11).fontWeight(500)
+            .lineHeight('15fp').halfLeading(true)
             .fontColor(this.symbolColor())
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             .accessibilityLevel('no');
@@ -46,10 +49,11 @@ export struct StatusBadge {
         Row().width(14).height(14).borderRadius(7).border({ width: 1, color: this.symbolColor() })
           .accessibilityLevel('no');
       }
-      Path().width(12).height(12).commands(this.symbolPath())
-        .fill(Color.Transparent).stroke(this.symbolColor()).strokeWidth(1.6)
-        .strokeLineCap(LineCapStyle.Round).strokeLineJoin(LineJoinStyle.Round)
-        .accessibilityLevel('no');
+      ReaderSymbolIcon({
+        symbol: readerUiSymbol(this.symbolKind()),
+        iconSize: this.symbolOnly && this.status !== 'pending' ? 10 : 11,
+        iconColor: this.symbolColor(),
+      });
     }.width(14).height(14).accessibilityLevel('no');
   }
 
@@ -71,17 +75,13 @@ export struct StatusBadge {
     return readerAppColor('app.status.mutedDot', this.appThemeScheme);
   }
 
-  private symbolPath(): string {
-    if (this.configurationRevision < 0) return '';
-    // Path commands use px; the 12vp vector and its stroke keep native density
-    // conversion, independent of system text scaling. Configuration invalidates it.
-    const u = this.getUIContext().vp2px(1);
-    if (this.status === 'success') return `M ${2*u} ${6*u} L ${5*u} ${9*u} L ${10*u} ${3*u}`;
-    if (this.status === 'error') return `M ${3*u} ${3*u} L ${9*u} ${9*u} M ${9*u} ${3*u} L ${3*u} ${9*u}`;
-    if (this.status === 'pending') return `M ${6*u} ${1*u} C ${3*u} ${1*u} ${1*u} ${3*u} ${1*u} ${6*u} C ${1*u} ${9*u} ${3*u} ${11*u} ${6*u} ${11*u} C ${9*u} ${11*u} ${11*u} ${9*u} ${11*u} ${6*u} C ${11*u} ${3*u} ${9*u} ${1*u} ${6*u} ${1*u} M ${6*u} ${3*u} L ${6*u} ${6*u} L ${8*u} ${7*u}`;
-    if (this.status === 'neutral') return `M ${3*u} ${6*u} L ${9*u} ${6*u}`;
-    if (this.status === 'enabled') return `M ${3*u} ${2*u} L ${10*u} ${6*u} L ${3*u} ${10*u} Z`;
-    if (this.status === 'paused') return `M ${4*u} ${2*u} L ${4*u} ${10*u} M ${8*u} ${2*u} L ${8*u} ${10*u}`;
-    return `M ${3*u} ${4*u} C ${3*u} ${1*u} ${9*u} ${1*u} ${9*u} ${4*u} C ${9*u} ${6*u} ${6*u} ${6*u} ${6*u} ${8*u} M ${6*u} ${10*u} L ${6.1*u} ${10*u}`;
+  private symbolKind(): ReaderUiSymbolKind {
+    if (this.status === 'success') return 'check';
+    if (this.status === 'error') return 'close';
+    if (this.status === 'pending') return 'clock';
+    if (this.status === 'neutral') return 'minus';
+    if (this.status === 'enabled') return 'play';
+    if (this.status === 'paused') return 'pause';
+    return 'info';
   }
 }

@@ -507,7 +507,7 @@ export struct ReaderCatalogContent {
             else if (this.query.length > 0) this.submit('');
             else this.onReturnDirectory();
           } }).padding({ top: 30, bottom: 30 });
-      }.width('100%').height('100%').align(Alignment.TopStart).scrollBar(BarState.Auto)
+      }.width('100%').height('100%').align(Alignment.TopStart).scrollBar(BarState.Off)
         .onScrollStart((): void => { this.pressTarget = undefined; })
         .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST });
     } else {
@@ -526,7 +526,7 @@ export struct ReaderCatalogContent {
             });
           }
         }, (row: ReaderBookmarkRowModel): string => this.bookmarkRows.renderKey(row));
-      }.width('100%').height('100%').scrollBar(BarState.Auto).maintainVisibleContentPosition(true)
+      }.width('100%').height('100%').scrollBar(BarState.Off).maintainVisibleContentPosition(true)
         .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST })
         .onAreaChange((_old: Area, area: Area): void => { if (Number(area.height) > 0) { this.layoutReady = true; this.placeFlatList(); } })
         .onDidScroll((): void => {

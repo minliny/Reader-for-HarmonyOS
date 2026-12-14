@@ -2,9 +2,9 @@ import { LengthMetrics } from '@kit.ArkUI';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import type { BookSource, SourceCheckOutcome } from '../../../common/SourceContracts';
+import type { ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import { readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
-import { ReaderInlineSelect } from '../../../ui/controls/ReaderInlineSelect';
 import { StatusBadge, type ReaderStatusBadgeStatus } from '../../../ui/controls/StatusBadge';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import {
@@ -30,7 +30,9 @@ import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import type { ReaderUiSymbolKind } from '../../../ui/foundation/ReaderUiSymbolCatalog';
 import { ReaderBottomSheet } from '../../../ui/surfaces/ReaderBottomSheet';
 import { ReaderBoundedSurfaceHeader } from '../../../ui/surfaces/ReaderBoundedSurfaceHeader';
+import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import { SourceActionDock } from './SourceActionDock';
 import {
   buildSourceCheckSheetRows,
   formatSourceCheckDuration,
@@ -95,6 +97,49 @@ struct SourceCheckFilterChip {
       .onClick((): void => {
         if (this.enabledChip) {
           this.onSelect(this.filterId);
+        }
+      });
+  }
+}
+
+@Component
+struct SourceCheckConfigChip {
+  @Prop label: string = '';
+  @Prop selected: boolean = false;
+  @Prop enabledChip: boolean = true;
+  @Prop scheme: string = 'day';
+  @Prop fontScale: number = 1;
+  @Prop compact: boolean = false;
+  onSelect: () => void = (): void => {};
+
+  build() {
+    Button({ type: ButtonType.Capsule, stateEffect: false }) {
+      Text(this.label)
+        .fontSize(12)
+        .lineHeight('16fp')
+        .halfLeading(true)
+        .fontWeight(this.selected ? FontWeight.Medium : FontWeight.Normal)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .fontColor(readerAppColor(this.selected ? 'app.sourceUi.onPrimary' : 'TOK_INK', this.scheme));
+    }
+      .height(readerScaledControlHeight(this.compact ? 28 : 30, 16, this.fontScale))
+      .constraintSize({ minWidth: 48 })
+      .padding({ left: 12, right: 12 })
+      .responseRegion(readerUnionTouchRegion('100%', readerScaledControlHeight(this.compact ? 28 : 30, 16, this.fontScale)))
+      .attributeModifier(new ReaderPressFeedback(
+        readerAppColor(this.selected ? 'app.sourceUi.primary' : 'TOK_SURFACE_FIELD', this.scheme),
+        this.scheme, 'native', 'native', this.enabledChip))
+      .border({
+        width: this.selected ? 0 : TOK_BORDER_W,
+        color: readerAppColor('TOK_LINE_STRONG', this.scheme),
+      })
+      .opacity(this.enabledChip ? 1 : 0.45)
+      .enabled(this.enabledChip)
+      .accessibilitySelected(this.selected)
+      .onClick((): void => {
+        if (this.enabledChip) {
+          this.onSelect();
         }
       });
   }
@@ -214,19 +259,14 @@ struct SourceCheckRowView {
         this.row.scheme));
 
       Column({ space: 2 }) {
-        Row({ space: 6 }) {
-          Text(this.row.title)
-            .layoutWeight(1)
-            .fontSize(14)
-            .lineHeight('19fp')
-            .fontWeight(FontWeight.Medium)
-            .maxLines(this.fontScale >= 1.6 ? 2 : 1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .fontColor(readerAppColor(this.row.enabled ? 'TOK_INK' : 'TOK_MUTED', this.row.scheme));
-          if (!this.row.enabled) {
-            StatusBadge({ status: 'paused', text: '已停用', label: '已停用' });
-          }
-        }.width('100%').alignItems(VerticalAlign.Center);
+        Text(this.row.title)
+          .width('100%')
+          .fontSize(14)
+          .lineHeight('19fp')
+          .fontWeight(FontWeight.Medium)
+          .maxLines(this.fontScale >= 1.6 ? 2 : 1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .fontColor(readerAppColor(this.row.enabled ? 'TOK_INK' : 'TOK_MUTED', this.row.scheme));
 
         Text(this.row.subtitle)
           .width('100%')
@@ -237,21 +277,27 @@ struct SourceCheckRowView {
           .fontColor(readerAppColor('TOK_MUTED', this.row.scheme));
       }.layoutWeight(1).alignItems(HorizontalAlign.Start);
 
-      StatusBadge({
-        status: this.statusBadgeFor(this.row.status),
-        text: this.row.detail,
-        label: this.row.detail,
-      });
-
-      if (this.row.batchMode && this.row.done) {
-        ReaderSymbolIcon({
-          symbol: readerUiSymbol(this.row.expanded ? 'chevronUp' : 'chevronDown'),
-          iconSize: 13,
-          iconColor: readerAppColor('TOK_MUTED', this.row.scheme),
-        });
-      }
+      Row({ space: 6 }) {
+        if (!this.row.enabled) {
+          StatusBadge({ status: 'paused', text: '已停用', label: '已停用' })
+            .flexShrink(0);
+        }
+        StatusBadge({
+          status: this.statusBadgeFor(this.row.status),
+          text: this.row.detail,
+          label: this.row.detail,
+        }).flexShrink(0);
+        if (this.row.batchMode && this.row.done) {
+          ReaderSymbolIcon({
+            symbol: readerUiSymbol(this.row.expanded ? 'chevronUp' : 'chevronDown'),
+            iconSize: 13,
+            iconColor: readerAppColor('TOK_MUTED', this.row.scheme),
+          });
+        }
+      }.alignItems(VerticalAlign.Center).flexShrink(0);
     }
     .width('100%')
+    .alignItems(VerticalAlign.Center)
     .constraintSize({ minHeight: readerScaledControlHeight(54, 24, this.fontScale) })
     .padding({ left: 12, right: 12, top: 8, bottom: 8 })
     .borderRadius(12)
@@ -427,6 +473,8 @@ struct SourceCheckRowView {
 export struct SourceCheckSheet {
   @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
   @StorageProp('readerSystemFontScale') private fontScale: number = 1;
+  @StorageProp('readerNavigationAppearancePreferences')
+  private navigationAppearance: ReaderNavigationPreferences = defaultNavigationPreferences();
   @Prop @Watch('onSessionInputsChanged') visible: boolean = false;
   @Prop @Watch('onUiStateChanged') scheme: string = 'day';
   @Prop @Watch('onUiStateChanged') reduceMotion: boolean = false;
@@ -999,6 +1047,14 @@ export struct SourceCheckSheet {
     });
   }
 
+  private configEditable(): boolean {
+    return !this.running && this.recheckingId.length === 0;
+  }
+
+  private hasCustomConfig(): boolean {
+    return this.checkMode !== 0 || this.checkDepth !== 1 || resolveSourceCheckKeyword(this.checkKeyword).length > 0;
+  }
+
   @Builder
   private configSection() {
     Column({ space: 8 }) {
@@ -1010,79 +1066,119 @@ export struct SourceCheckSheet {
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .fontColor(readerAppColor('TOK_MUTED', this.scheme));
-        ReaderButton({
-          label: this.cfgOpen ? '收起' : '配置',
-          variant: 'subtle',
-          visualSize: 'small',
-          controlHeight: 30,
-          scheme: this.scheme,
-          actionEnabled: !this.running && this.recheckingId.length === 0,
-          onAction: (): void => { this.cfgOpen = !this.cfgOpen; },
-        });
+        Button({ type: ButtonType.Capsule, stateEffect: false }) {
+          Row({ space: 4 }) {
+            ReaderSymbolIcon({
+              symbol: readerUiSymbol('filter'),
+              iconSize: 14,
+              iconColor: readerAppColor(this.cfgOpen || this.hasCustomConfig() ? 'TOK_PRIMARY_DARK' : 'TOK_MUTED', this.scheme),
+            });
+            Text(this.cfgOpen ? '收起' : '筛选')
+              .fontSize(12)
+              .lineHeight('16fp')
+              .halfLeading(true)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(readerAppColor(this.cfgOpen || this.hasCustomConfig() ? 'TOK_PRIMARY_DARK' : 'TOK_MUTED', this.scheme));
+            if (this.hasCustomConfig()) {
+              Row().width(6).height(6).borderRadius(3).backgroundColor(readerAppColor('TOK_DANGER', this.scheme));
+            }
+          }.alignItems(VerticalAlign.Center);
+        }
+          .id('reader-source-v9-check-config-trigger')
+          .height(readerScaledControlHeight(30, 12, this.fontScale))
+          .padding({ left: 10, right: 10 })
+          .responseRegion(readerUnionTouchRegion('100%', readerScaledControlHeight(30, 12, this.fontScale)))
+          .attributeModifier(new ReaderPressFeedback(
+            readerAppColor(this.cfgOpen || this.hasCustomConfig() ? 'TOK_PRIMARY_SOFT' : 'TOK_SURFACE_FIELD', this.scheme),
+            this.scheme, 'native', 'native', this.configEditable()))
+          .opacity(this.configEditable() ? 1 : 0.45)
+          .enabled(this.configEditable())
+          .accessibilitySelected(this.cfgOpen)
+          .onClick((): void => {
+            if (this.configEditable()) {
+              this.cfgOpen = !this.cfgOpen;
+            }
+          });
       }.width('100%').alignItems(VerticalAlign.Center);
 
       if (this.cfgOpen) {
         Column({ space: 10 }) {
-          Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
-            ForEach([0, 1], (idx: number): void => {
-              ReaderButton({
-                label: idx === 0 ? '搜索' : '发现',
-                variant: this.checkMode === idx ? 'primary' : 'subtle',
-                selectionSemantic: true,
-                primary: this.checkMode === idx,
-                visualSize: 'small',
-                controlHeight: 34,
-                scheme: this.scheme,
-                actionEnabled: !this.running && this.recheckingId.length === 0,
-                onAction: (): void => {
-                  this.checkMode = idx;
-                  this.syncRows();
-                },
-              });
-            }, (idx: number): string => `mode:${idx}`);
-
-            ReaderInlineSelect({
-              value: SOURCE_CHECK_DEPTH_LABELS[this.checkDepth] ?? 'L1–L2 搜书/发现',
-              options: SOURCE_CHECK_DEPTH_LABELS.slice(),
-              selectedIndex: this.checkDepth,
-              actionEnabled: !this.running && this.recheckingId.length === 0,
-              onSelect: (index: number): void => {
-                this.checkDepth = index;
-                this.syncRows();
-              },
-            });
-          }.width('100%');
-
-          if (this.checkMode === 0) {
-            TextInput({ text: this.checkKeyword, placeholder: '检测关键字（留空使用书源默认）' })
-              .enabled(!this.running && this.recheckingId.length === 0)
-              .height(readerScaledControlHeight(40, 20, this.fontScale))
-              .borderRadius(12)
-              .padding({ left: 12, right: 12 })
-              .fontSize(13.5)
-              .fontColor(readerAppColor('TOK_INK', this.scheme))
-              .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
-              .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
-              .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
-              .onChange((value: string): void => { this.checkKeyword = value; });
-
+          Column({ space: 6 }) {
+            Text('检测方式')
+              .fontSize(11.5)
+              .lineHeight('15fp')
+              .fontWeight(FontWeight.Medium)
+              .fontColor(readerAppColor('TOK_MUTED', this.scheme));
             Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(6) } }) {
-              ForEach(SOURCE_CHECK_KEYWORD_PRESETS.slice(), (preset: string): void => {
-                ReaderButton({
-                  label: preset,
-                  variant: resolveSourceCheckKeyword(this.checkKeyword) === resolveSourceCheckKeyword(preset) ? 'primary' : 'subtle',
-                  selectionSemantic: true,
-                  primary: resolveSourceCheckKeyword(this.checkKeyword) === resolveSourceCheckKeyword(preset),
-                  visualSize: 'small',
-                  controlHeight: 30,
+              ForEach([0, 1], (idx: number): void => {
+                SourceCheckConfigChip({
+                  label: idx === 0 ? '搜索' : '发现',
+                  selected: this.checkMode === idx,
+                  enabledChip: this.configEditable(),
                   scheme: this.scheme,
-                  actionEnabled: !this.running && this.recheckingId.length === 0,
-                  onAction: (): void => {
-                    this.checkKeyword = resolveSourceCheckKeyword(preset);
+                  fontScale: this.fontScale,
+                  onSelect: (): void => {
+                    this.checkMode = idx;
+                    this.syncRows();
                   },
                 });
-              }, (preset: string): string => `kw:${preset}`);
+              }, (idx: number): string => `mode:${idx}`);
             }.width('100%');
+          }.width('100%').alignItems(HorizontalAlign.Start);
+
+          Column({ space: 6 }) {
+            Text('检测深度')
+              .fontSize(11.5)
+              .lineHeight('15fp')
+              .fontWeight(FontWeight.Medium)
+              .fontColor(readerAppColor('TOK_MUTED', this.scheme));
+            Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(6) } }) {
+              ForEach(SOURCE_CHECK_DEPTH_LABELS.slice(), (label: string, idx: number): void => {
+                SourceCheckConfigChip({
+                  label,
+                  selected: this.checkDepth === idx,
+                  enabledChip: this.configEditable(),
+                  scheme: this.scheme,
+                  fontScale: this.fontScale,
+                  onSelect: (): void => {
+                    this.checkDepth = idx;
+                    this.syncRows();
+                  },
+                });
+              }, (label: string, idx: number): string => `depth:${idx}:${label}`);
+            }.width('100%');
+          }.width('100%').alignItems(HorizontalAlign.Start);
+
+          if (this.checkMode === 0) {
+            Column({ space: 6 }) {
+              TextInput({ text: this.checkKeyword, placeholder: '检测关键字（留空使用书源默认）' })
+                .enabled(this.configEditable())
+                .height(readerScaledControlHeight(40, 20, this.fontScale))
+                .borderRadius(12)
+                .padding({ left: 12, right: 12 })
+                .fontSize(13.5)
+                .fontColor(readerAppColor('TOK_INK', this.scheme))
+                .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
+                .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
+                .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
+                .onChange((value: string): void => { this.checkKeyword = value; });
+
+              Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(6) } }) {
+                ForEach(SOURCE_CHECK_KEYWORD_PRESETS.slice(), (preset: string): void => {
+                  SourceCheckConfigChip({
+                    label: preset,
+                    selected: resolveSourceCheckKeyword(this.checkKeyword) === resolveSourceCheckKeyword(preset),
+                    enabledChip: this.configEditable(),
+                    scheme: this.scheme,
+                    fontScale: this.fontScale,
+                    compact: true,
+                    onSelect: (): void => {
+                      this.checkKeyword = resolveSourceCheckKeyword(preset);
+                    },
+                  });
+                }, (preset: string): string => `kw:${preset}`);
+              }.width('100%');
+            }.width('100%').alignItems(HorizontalAlign.Start);
           }
         }
         .width('100%')
@@ -1106,7 +1202,7 @@ export struct SourceCheckSheet {
             filterId: 'all',
             label: `全部 ${this.summary.total}`,
             selected: this.filter === 'all',
-            enabledChip: this.summary.done > 0,
+            enabledChip: true,
             scheme: this.scheme,
             fontScale: this.fontScale,
             onSelect: (id: SourceCheckFilter): void => {
@@ -1118,7 +1214,7 @@ export struct SourceCheckSheet {
             filterId: 'fail',
             label: `未通过 ${this.summary.failed}`,
             selected: this.filter === 'fail',
-            enabledChip: this.summary.done > 0,
+            enabledChip: this.summary.failed > 0 || this.filter === 'fail',
             scheme: this.scheme,
             fontScale: this.fontScale,
             onSelect: (id: SourceCheckFilter): void => {
@@ -1130,7 +1226,7 @@ export struct SourceCheckSheet {
             filterId: 'pass',
             label: `通过 ${this.summary.passed}`,
             selected: this.filter === 'pass',
-            enabledChip: this.summary.done > 0,
+            enabledChip: this.summary.passed > 0 || this.filter === 'pass',
             scheme: this.scheme,
             fontScale: this.fontScale,
             onSelect: (id: SourceCheckFilter): void => {
@@ -1275,7 +1371,7 @@ export struct SourceCheckSheet {
         .width('100%')
         .layoutWeight(1)
         .padding({ left: 20, right: 20, top: 8, bottom: 12 })
-        .scrollBar(BarState.Auto)
+        .scrollBar(BarState.Off)
         .cachedCount(8)
         .onScrollStart((): void => { this.scrollCancelSeq += 1; });
       }
@@ -1296,15 +1392,17 @@ export struct SourceCheckSheet {
           onAction: (): void => { this.stopChecks(); },
         });
       } else if (this.summary.done === 0) {
-        ReaderButton({
-          label: '开始检测',
-          focusId: 'reader-source-v9-check-run',
-          variant: 'primary',
-          visualSize: 'large',
-          layout: 'equal',
+        SourceActionDock({
+          preferences: this.navigationAppearance,
           scheme: this.scheme,
-          actionEnabled: !this.isBusy() && this.summary.total > 0,
-          onAction: (): void => {
+          primaryLabel: '开始检测',
+          primaryFocusId: 'reader-source-v9-check-run',
+          primaryIcon: 'play',
+          primaryEnabled: !this.isBusy() && this.summary.total > 0,
+          showCircle: false,
+          viewportWidth: Math.max(0, this.sheetWidth() - 40),
+          horizontalGutter: false,
+          onPrimary: (): void => {
             if (this.acceptsAction()) this.startChecks();
           },
         });
