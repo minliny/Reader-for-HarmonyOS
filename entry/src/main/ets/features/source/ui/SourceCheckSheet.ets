@@ -134,20 +134,34 @@ struct SourceCheckRowView {
 
   private summaryIcon(status: string): ReaderUiSymbolKind {
     if (status === 'pass') return 'check';
-    if (status === 'pending') return 'clock';
+    if (status === 'pending' || status === 'incomplete') return 'clock';
+    if (status === 'notSupported') return 'info';
     return 'error';
   }
 
   private summaryIconColor(status: string): ReaderAppColorRole {
     if (status === 'pass') return 'app.status.good';
-    if (status === 'pending') return 'TOK_MUTED';
-    if (status === 'incomplete') return 'app.sourceUi.statusDeepFailure';
+    if (status === 'pending' || status === 'notSupported') return 'TOK_MUTED';
+    if (status === 'incomplete') return 'app.status.warning';
     return 'app.status.checkError';
   }
 
   private summaryIconBg(status: string): ReaderAppColorRole {
     if (status === 'pass') return 'app.status.goodSoft';
-    if (status === 'pending') return 'app.sourceUi.field';
+    if (status === 'pending' || status === 'notSupported') return 'app.sourceUi.field';
+    if (status === 'incomplete') return 'app.status.warningSoft';
+    return 'app.status.checkErrorSoft';
+  }
+
+  private errorTextColor(status: string): ReaderAppColorRole {
+    if (status === 'notSupported') return 'TOK_MUTED';
+    if (status === 'incomplete') return 'app.status.warning';
+    return 'app.status.checkError';
+  }
+
+  private errorBgColor(status: string): ReaderAppColorRole {
+    if (status === 'notSupported') return 'app.sourceUi.field';
+    if (status === 'incomplete') return 'app.status.warningSoft';
     return 'app.status.checkErrorSoft';
   }
 
@@ -330,13 +344,13 @@ struct SourceCheckRowView {
         .width('100%')
         .fontSize(12)
         .lineHeight('17fp')
-        .fontColor(readerAppColor('app.status.checkError', this.row.scheme))
+        .fontColor(readerAppColor(this.errorTextColor(this.row.status), this.row.scheme))
         .textSelectable(TextSelectableMode.SELECTABLE_UNFOCUSABLE);
     }
     .width('100%')
     .padding({ left: 12, right: 12, top: 8, bottom: 8 })
     .borderRadius(10)
-    .backgroundColor(readerAppColor('app.status.checkErrorSoft', this.row.scheme));
+    .backgroundColor(readerAppColor(this.errorBgColor(this.row.status), this.row.scheme));
   }
 
   @Builder
@@ -950,9 +964,7 @@ export struct SourceCheckSheet {
     if (this.summary.auth > 0) parts.push(`需要登录 ${this.summary.auth}`);
     if (this.summary.storage > 0) parts.push(`存储异常 ${this.summary.storage}`);
     if (this.summary.request > 0) parts.push(`请求构建失败 ${this.summary.request}`);
-    if (this.summary.notSupported > 0) parts.push(`能力不支持 ${this.summary.notSupported}`);
     if (this.summary.other > 0) parts.push(`其他失败 ${this.summary.other}`);
-    if (this.summary.incomplete > 0) parts.push(`未完成 ${this.summary.incomplete}`);
     return parts.join(' · ');
   }
 
@@ -1174,6 +1186,27 @@ export struct SourceCheckSheet {
         .backgroundColor(readerAppColor('app.status.checkErrorSoft', this.scheme))
         .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) });
       }
+
+      if (!this.running && this.recheckingId.length === 0 && this.summary.notSupported > 0) {
+        Row({ space: 8 }) {
+          ReaderSymbolIcon({
+            symbol: readerUiSymbol('info'),
+            iconSize: 13,
+            iconColor: readerAppColor('TOK_MUTED', this.scheme),
+          });
+          Text(`${this.summary.notSupported} 个书源当前能力不支持纯文本校验，不计入失败`)
+            .layoutWeight(1)
+            .fontSize(11.5)
+            .lineHeight('16fp')
+            .fontColor(readerAppColor('TOK_MUTED', this.scheme));
+        }
+        .width('100%')
+        .padding({ left: 10, right: 10, top: 7, bottom: 7 })
+        .borderRadius(12)
+        .alignItems(VerticalAlign.Center)
+        .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
+        .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) });
+      }
     }
     .width('100%')
     .padding({ left: 20, right: 20, top: 8, bottom: 4 });
@@ -1196,7 +1229,11 @@ export struct SourceCheckSheet {
           ReaderPageState({
             variant: 'inline',
             title: this.filter === 'fail' ? '没有未通过的书源' : this.filter === 'pass' ? '暂无通过的书源' : '没有可检测的书源',
-            message: this.filter === 'fail' ? '本轮检测的书源都已通过' : '检测完成后会显示在这里',
+            message: this.filter === 'fail'
+              ? (this.summary.notSupported > 0 || this.summary.incomplete > 0
+                ? '本轮未发现失败项（能力不支持与未完成项不计入失败）'
+                : '本轮检测的书源都已通过')
+              : '检测完成后会显示在这里',
             padded: false,
           });
         }.width('100%').layoutWeight(1).padding({ left: 20, right: 20, top: 24, bottom: 24 });

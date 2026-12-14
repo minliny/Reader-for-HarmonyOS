@@ -255,49 +255,84 @@ function hasFailedStepWithReason(
   reasons: readonly string[],
 ): boolean {
   return steps.some((step: SourceCheckReportStep): boolean =>
-    (step.status === 'fail' || step.status === 'blocked') && step.reason !== undefined && reasons.includes(step.reason));
+    step.status === 'fail' && step.reason !== undefined && reasons.includes(step.reason));
+}
+
+function hasLogErrorKind(
+  logs: SourceDebugLog[],
+  errorKinds: readonly string[],
+): boolean {
+  return logs.some((log: SourceDebugLog): boolean =>
+    log.errorKind !== undefined && errorKinds.includes(log.errorKind));
+}
+
+export function sourceCheckStepDetail(step: SourceCheckReportStep): string {
+  if (step.status === 'not_supported') {
+    return step.status;
+  }
+  return step.reason ? `${step.status} · ${step.reason}` : step.status;
+}
+
+export function classifySourceCheckOutcome(outcome: SourceCheckOutcome): SourceCheckFailureCategory {
+  if (outcome.available) return 'passed';
+
+  const steps = outcome.report?.steps ?? [];
+  const logs = outcome.logs;
+  const failedSteps = steps.filter((step: SourceCheckReportStep): boolean => step.status === 'fail');
+  const hasUnsupported = steps.some((step: SourceCheckReportStep): boolean =>
+    step.requested && step.status === 'not_supported');
+
+  // Phase 1: any failed step settles the failure category before cancelled / not_supported.
+  if (failedSteps.length > 0) {
+    if (
+      hasFailedStepWithReason(failedSteps, NETWORK_STEP_REASONS) ||
+      hasLogErrorKind(logs, ['network', 'HOST_HTTP'])
+    ) {
+      return 'network';
+    }
+    if (
+      hasFailedStepWithReason(failedSteps, AUTH_STEP_REASONS) ||
+      hasLogErrorKind(logs, AUTH_STEP_REASONS)
+    ) {
+      return 'auth';
+    }
+    if (hasFailedStepWithReason(failedSteps, STORAGE_STEP_REASONS)) return 'storage';
+    if (hasFailedStepWithReason(failedSteps, REQUEST_STEP_REASONS)) return 'request';
+    if (hasFailedStepWithReason(failedSteps, RULE_STEP_REASONS)) return 'rule';
+
+    // Only allow log-level parse fallback when every failed step lacks a reason
+    // and no requested step is `not_supported` (prevents L5 not_supported + parse log from
+    // being misclassified as a rule failure).
+    const allFailStepsLackReason = failedSteps.every((step: SourceCheckReportStep): boolean =>
+      step.reason === undefined || step.reason.length === 0);
+    if (allFailStepsLackReason && !hasUnsupported && hasLogErrorKind(logs, RULE_LOG_ERROR_KINDS)) {
+      return 'rule';
+    }
+    return 'other';
+  }
+
+  // Phase 2: no failed step; requested cancelled beats requested not_supported.
+  if (steps.some((step: SourceCheckReportStep): boolean => step.requested && step.status === 'cancelled')) {
+    return 'incomplete';
+  }
+  if (hasUnsupported) {
+    return 'notSupported';
+  }
+
+  // Phase 3: no steps or interrupted blocked steps fall back to diagnostic logs, else 'other'.
+  if (hasLogErrorKind(logs, ['network', 'HOST_HTTP'])) return 'network';
+  if (hasLogErrorKind(logs, AUTH_STEP_REASONS)) return 'auth';
+  if (hasLogErrorKind(logs, RULE_LOG_ERROR_KINDS)) return 'rule';
+  return 'other';
 }
 
 export function classifySourceCheckItem(item: SourceCheckItemState): SourceCheckFailureCategory {
   if (item.active) return 'pending';
   const hasError = item.error !== undefined && item.error.length > 0;
   if (item.outcome === undefined) {
-    return hasError ? 'incomplete' : 'pending';
+    return hasError ? 'other' : 'pending';
   }
-  if (item.outcome.available) return 'passed';
-
-  const steps = item.outcome.report?.steps ?? [];
-  const logs = item.outcome.logs;
-
-  // Same order as the Android / iOS report summary: a failed step wins over a
-  // cancelled or unsupported one, then cancelled, then not_supported.
-  if (
-    hasFailedStepWithReason(steps, NETWORK_STEP_REASONS) ||
-    logs.some((log: SourceDebugLog): boolean => log.errorKind === 'network' || log.errorKind === 'HOST_HTTP')
-  ) {
-    return 'network';
-  }
-  if (
-    hasFailedStepWithReason(steps, AUTH_STEP_REASONS) ||
-    logs.some((log: SourceDebugLog): boolean => log.errorKind === 'cookie_auth')
-  ) {
-    return 'auth';
-  }
-  if (hasFailedStepWithReason(steps, STORAGE_STEP_REASONS)) return 'storage';
-  if (hasFailedStepWithReason(steps, REQUEST_STEP_REASONS)) return 'request';
-  if (steps.some((step: SourceCheckReportStep): boolean => step.requested && step.status === 'cancelled')) {
-    return 'incomplete';
-  }
-  // A capability the text reader cannot verify is never a rule failure.
-  if (steps.some((step: SourceCheckReportStep): boolean => step.status === 'not_supported')) return 'notSupported';
-  if (
-    hasFailedStepWithReason(steps, RULE_STEP_REASONS) ||
-    logs.some((log: SourceDebugLog): boolean =>
-      log.errorKind !== undefined && RULE_LOG_ERROR_KINDS.includes(log.errorKind))
-  ) {
-    return 'rule';
-  }
-  return 'other';
+  return classifySourceCheckOutcome(item.outcome);
 }
 
 export function sourceCheckFailureCategoryLabel(category: SourceCheckFailureCategory): string {
@@ -338,18 +373,21 @@ export function summarizeSourceCheckItems(items: SourceCheckItemState[]): Source
       passed += 1;
       continue;
     }
-    failed += 1;
-    recheckIds.push(item.source.sourceId);
     if (category === 'incomplete') {
       incomplete += 1;
       continue;
     }
+    if (category === 'notSupported') {
+      notSupported += 1;
+      continue;
+    }
+    failed += 1;
+    recheckIds.push(item.source.sourceId);
     if (category === 'network') network += 1;
     else if (category === 'auth') auth += 1;
     else if (category === 'storage') storage += 1;
     else if (category === 'request') request += 1;
     else if (category === 'rule') rule += 1;
-    else if (category === 'notSupported') notSupported += 1;
     else other += 1;
 
     if (item.source.enabled && category === 'rule') {
@@ -464,7 +502,7 @@ function appendErrorAndLogRows(
       title: log.message,
       subtitle: log.step ?? '',
       detail: log.errorKind ?? '',
-      status: log.state < 0 ? 'fail' : '',
+      status: log.state < 0 && category !== 'notSupported' && category !== 'incomplete' ? 'fail' : '',
       durationText: log.durationMs !== undefined ? formatSourceCheckDuration(log.durationMs) : '',
       category: '',
       enabled: item.source.enabled,
@@ -542,7 +580,7 @@ function buildSingleSourceRows(params: SourceCheckSheetBuildParams): SourceCheck
     } else if (done) {
       if (step !== undefined) {
         stepStatus = step.status;
-        stepDetail = step.reason ? `${step.status} · ${step.reason}` : step.status;
+        stepDetail = sourceCheckStepDetail(step);
         stepDuration = step.executed ? formatSourceCheckDuration(step.durationMs) : '';
       } else {
         stepStatus = item.error !== undefined && item.error.length > 0 ? 'fail' : 'not_supported';
@@ -643,7 +681,12 @@ export function buildSourceCheckSheetRows(params: SourceCheckSheetBuildParams): 
       visible.push(item);
     } else if (params.filter === 'pass') {
       if (category === 'passed') visible.push(item);
-    } else if (category !== 'pending' && category !== 'passed') {
+    } else if (
+      category !== 'pending' &&
+      category !== 'passed' &&
+      category !== 'notSupported' &&
+      category !== 'incomplete'
+    ) {
       visible.push(item);
     }
   }
@@ -697,7 +740,7 @@ export function buildSourceCheckSheetRows(params: SourceCheckSheetBuildParams): 
         sourceId,
         title: sourceCheckStepTitle(step.level, params.mode),
         subtitle: step.level,
-        detail: step.reason ? `${step.status} · ${step.reason}` : step.status,
+        detail: sourceCheckStepDetail(step),
         status: step.status,
         durationText: step.executed ? formatSourceCheckDuration(step.durationMs) : '',
         category: '',
