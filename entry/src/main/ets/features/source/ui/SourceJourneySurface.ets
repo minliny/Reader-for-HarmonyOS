@@ -132,9 +132,7 @@ struct SourceGroupsPane {
   @Prop totalSourceCount: number = 0;
   @Prop selectionCount: number = 0;
   acceptsAction: () => boolean = (): boolean => false;
-  onRegisterBack: (handler: (() => boolean) | undefined) => void = (): void => {};
   onOpenGroupEditor: (groupId: string, nameDraft: string) => void = (): void => {};
-  onDismissGroupEditor: () => boolean = (): boolean => false;
   onMutateGroup: (action: SourceGroupAction, groupId?: string, nameDraft?: string) => void = (): void => {};
   onOpenGroupDetail: (groupId: string) => void = (): void => {};
   @State private groupSummary: SourceGroupCountSummary = sourceGroupCounts([], undefined);
@@ -142,12 +140,10 @@ struct SourceGroupsPane {
 
   aboutToAppear(): void {
     this.syncGroups();
-    this.onRegisterBack((): boolean => this.onDismissGroupEditor());
   }
 
   aboutToDisappear(): void {
     this.alertOwner.retire();
-    this.onRegisterBack(undefined);
   }
 
   private confirmDeleteGroup(group: SourceGroupListRow): void {
@@ -836,21 +832,17 @@ struct SourceSubscriptionsPane {
   @Prop focusPrefix: string = '';
   acceptsAction: () => boolean = (): boolean => false;
   runTask: (action: (host: SourceOrchestrator) => Promise<void>) => Promise<void> = async (): Promise<void> => {};
-  onRegisterBack: (handler: (() => boolean) | undefined) => void = (): void => {};
   onOpenSubscriptionEditor: (sub?: ManagedRuleSubscription) => void = (): void => {};
-  onDismissSubscriptionEditor: () => boolean = (): boolean => false;
   onCheckSubscriptions: (rows: ManagedRuleSubscription[]) => void = (): void => {};
 
   private readonly alertOwner: ReaderNativeAlertOwner = new ReaderNativeAlertOwner();
 
   aboutToDisappear(): void {
     this.alertOwner.retire();
-    this.onRegisterBack(undefined);
   }
 
   aboutToAppear(): void {
     this.syncSubscriptions();
-    this.onRegisterBack((): boolean => this.onDismissSubscriptionEditor());
   }
 
   private syncSubscriptions(): void {
@@ -1245,8 +1237,6 @@ export struct SourceJourneySurface {
   @State private rowActionSource: BookSource | undefined = undefined;
   @State private scrollCancelSeq: number = 0;
   @State private topFadeProgress: number = 0;
-  private groupsBackHandler: (() => boolean) | undefined = undefined;
-  private subsBackHandler: (() => boolean) | undefined = undefined;
   private mounted: boolean = false;
   private projectingRows: boolean = false;
   private preImportSourceIds: string[] = [];
@@ -1534,6 +1524,14 @@ export struct SourceJourneySurface {
     if (this.login !== undefined) { this.closeLogin(); return true; }
     if (this.pendingDelete !== undefined) { this.closeDeleteConfirm(); return true; }
     if (this.quickGroupCreateOpen) { this.closeQuickGroupCreate(); return true; }
+    if (this.editingGroup !== undefined) {
+      if (!this.busy) this.closeGroupEditor();
+      return true;
+    }
+    if (this.subscriptionDialogOpen) {
+      if (!this.busy) this.closeSubscriptionEditor();
+      return true;
+    }
     if (this.rowActionSource !== undefined) { this.rowActionSource = undefined; this.publishBack(); return true; }
     if (this.checkIds.length > 0) {
       if (!this.busy && !this.checkBusy) this.closeCheck();
@@ -1546,7 +1544,6 @@ export struct SourceJourneySurface {
       return true;
     }
     if (this.busy || this.paneMoving) return true;
-    if (this.groupsBackHandler?.() === true || this.subsBackHandler?.() === true) return true;
     if (this.batch && this.pane === 'group-detail') { this.editGroupMembers(false); return true; }
     if (this.pane !== 'catalog') {
       this.open(this.pane === 'review' ? 'subscriptions' : this.pane === 'group-detail' ? 'groups' : 'catalog');
@@ -2651,15 +2648,7 @@ export struct SourceJourneySurface {
           totalSourceCount: this.snapshot().sources.length,
           selectionCount: this.selection.length,
           acceptsAction: (): boolean => this.acceptsAction(),
-          onRegisterBack: $$.passive === true
-            ? (_handler: (() => boolean) | undefined): void => {}
-            : (handler: (() => boolean) | undefined): void => { this.groupsBackHandler = handler; },
           onOpenGroupEditor: (groupId: string, nameDraft: string): void => this.openGroupEditor(groupId, nameDraft),
-          onDismissGroupEditor: (): boolean => {
-            if (this.editingGroup === undefined) return false;
-            this.closeGroupEditor();
-            return true;
-          },
           onMutateGroup: (action: SourceGroupAction, groupId?: string, nameDraft?: string): void =>
             this.groupMutation(action, groupId, nameDraft),
           onOpenGroupDetail: (groupId: string): void => {
@@ -2704,15 +2693,7 @@ export struct SourceJourneySurface {
           focusPrefix: this.focus,
           acceptsAction: (): boolean => this.acceptsAction(),
           runTask: (action: (host: SourceOrchestrator) => Promise<void>): Promise<void> => this.run(action),
-          onRegisterBack: $$.passive === true
-            ? (_handler: (() => boolean) | undefined): void => {}
-            : (handler: (() => boolean) | undefined): void => { this.subsBackHandler = handler; },
           onOpenSubscriptionEditor: (sub?: ManagedRuleSubscription): void => this.openSubscriptionEditor(sub),
-          onDismissSubscriptionEditor: (): boolean => {
-            if (!this.subscriptionDialogOpen) return false;
-            this.closeSubscriptionEditor();
-            return true;
-          },
           onCheckSubscriptions: (rows: ManagedRuleSubscription[]): void => this.checkSubscriptions(rows),
         });
       } else if ($$.pane === 'review' && this.reviews.length > 0) {
@@ -2910,12 +2891,18 @@ export struct SourceJourneySurface {
         }.width('100%');
       }.width('100%').constraintSize({ maxHeight: '28%' }).scrollBar(BarState.Auto);
     }
-    if (this.pane === 'catalog') this.catalogViewport();
-    else {
-      Stack({ alignContent: Alignment.TopStart }) {
-        if (this.underPane !== undefined) {
+    Stack({ alignContent: Alignment.TopStart }) {
+      if (this.pane === 'catalog' || this.underPane === 'catalog') {
+        Column() {
+          this.catalogViewport();
+        }.width('100%').height('100%')
+          .hitTestBehavior(this.pane === 'catalog' ? HitTestMode.Default : HitTestMode.None)
+          .accessibilityLevel(this.pane === 'catalog' ? 'auto' : 'no-hide-descendants');
+      }
+      if (this.pane !== 'catalog') {
+        if (this.underPane !== undefined && this.underPane !== 'catalog') {
           Column() {
-            if (this.underPane === 'catalog' || this.underPane === 'group-detail') this.catalogViewport();
+            if (this.underPane === 'group-detail') this.catalogViewport();
             else this.details({ pane: this.underPane, passive: true });
           }.width('100%').height('100%')
             .hitTestBehavior(HitTestMode.None)
@@ -2932,8 +2919,8 @@ export struct SourceJourneySurface {
           .translate({ x: this.reduceMotion ? 0 : (1 - this.paneCoverage) * ReaderWindowCoordinator.metrics().windowRect.width })
           .opacity(this.reduceMotion ? this.paneCoverage : 1)
           .hitTestBehavior(this.paneMoving ? HitTestMode.None : HitTestMode.Default);
-      }.width('100%').layoutWeight(1);
-    }
+      }
+    }.width('100%').layoutWeight(1);
   }
 
   build() {
@@ -3033,6 +3020,7 @@ export struct SourceJourneySurface {
       if (this.editingGroup !== undefined) {
         ReaderDialogHost({
           transitionSubject: 'source-group-edit',
+          dismissible: !this.busy,
           scrimTransition: readerDialogScrimTransition(this.reduceMotion),
           cardTransition: readerDialogCardTransition(this.reduceMotion),
           overlayChromeToken: `source-group-edit:${this.identity}`,
@@ -3046,6 +3034,7 @@ export struct SourceJourneySurface {
       if (this.subscriptionDialogOpen) {
         ReaderDialogHost({
           transitionSubject: 'source-subscription-edit',
+          dismissible: !this.busy,
           scrimTransition: readerDialogScrimTransition(this.reduceMotion),
           cardTransition: readerDialogCardTransition(this.reduceMotion),
           overlayChromeToken: `source-subscription-edit:${this.identity}`,

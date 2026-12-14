@@ -99,7 +99,7 @@ export struct ReaderRouteStackSurface {
   @BuilderParam titleBarMenus: () => void = this.emptyTitleBarMenus;
   // The detail cover is a single live destination above an external retained reader.
   @Prop @Watch('onRouteChanged') readerDetailActive: boolean = false;
-  @Prop @Watch('syncRootFooterState') readerDetailScene: ReaderDetailSceneSnapshot | undefined = undefined;
+  @Prop readerDetailScene: ReaderDetailSceneSnapshot | undefined = undefined;
   @BuilderParam content: (route: ReaderRouteSurfaceKey, secondaryChrome?: ReaderSecondaryChrome,
     isActiveRootLane?: () => boolean, isActiveDestinationLane?: () => boolean) => void;
   @BuilderParam rootFooter?: () => void;
@@ -115,6 +115,7 @@ export struct ReaderRouteStackSurface {
   @State private topDestinationChrome: ReaderSecondaryChrome | undefined = undefined;
   @State @Watch('syncRootFooterState') private paint: ReaderRoutePaint | undefined = undefined;
   @State @Watch('syncRootFooterState') private pendingPushLane: string | undefined = undefined;
+  @State @Watch('syncRootFooterState') private pendingPushFromRoot: boolean = false;
   @State private progress: number = 1;
   private mounted: boolean = false;
   private lastRootFooterRoute: ReaderRouteSurfaceKey | undefined = undefined;
@@ -279,7 +280,7 @@ export struct ReaderRouteStackSurface {
     } else if (names.includes(this.route)) {
       this.pathStack.popToName(this.route, animate);
     } else {
-      if (animate) this.setPendingPushLane(this.route);
+      if (animate) this.setPendingPushLane(this.route, names.length === 0 && !this.hasDestination);
       this.pathStack.pushPath(this.routePath(this.route), animate);
     }
     this.publishDestinationPresence(this.pathStack.size() > 0);
@@ -358,9 +359,7 @@ export struct ReaderRouteStackSurface {
   }
 
   private rootPushUncovered(): boolean {
-    const detail = this.readerDetailScene;
-    if (detail !== undefined && detail.phase !== 'covered' && detail.phase !== 'retired') return true;
-    if (this.pendingPushLane !== undefined) return true;
+    if (this.pendingPushLane !== undefined && this.pendingPushFromRoot) return true;
     if (this.paint !== undefined) return this.paint.motion === 'push' && this.paint.from === ROOT_LANE;
     return !this.hasDestination && this.route !== this.rootRoute && this.routeMotion === 'push';
   }
@@ -399,13 +398,15 @@ export struct ReaderRouteStackSurface {
   }
 
   // ArkUI can mount the destination before it supplies the native transition proxy.
-  private setPendingPushLane(lane: string | undefined): void {
+  private setPendingPushLane(lane: string | undefined, fromRoot: boolean = false): void {
     if (this.pendingPushTimer >= 0) clearTimeout(this.pendingPushTimer);
     this.pendingPushTimer = -1;
+    this.pendingPushFromRoot = lane !== undefined && fromRoot;
     this.pendingPushLane = lane;
     if (lane !== undefined) {
       this.pendingPushTimer = setTimeout((): void => {
         this.pendingPushTimer = -1;
+        this.pendingPushFromRoot = false;
         this.pendingPushLane = undefined;
       }, NATIVE_START_TIMEOUT_MS);
     }

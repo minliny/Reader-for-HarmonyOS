@@ -590,7 +590,7 @@ export struct ReaderLibrarySearchSurface {
     .id(this.moreIdentity)
     .hitTestBehavior(this.idleActionsInteractive && this.moreIdentity.length > 0 ? HitTestMode.Default : HitTestMode.None)
     .accessibilityLevel(this.idleActionsInteractive && this.moreIdentity.length > 0 ? 'auto' : 'no-hide-descendants')
-    .attributeModifier(new ReaderActionAccessibility('更多操作', this.moreIdentity.length > 0, false, true,
+    .attributeModifier(new ReaderActionAccessibility('更多操作', true, false, true,
       new ReaderPressFeedback(Color.Transparent, this.scheme, 22, 22, this.idleActionsInteractive && this.moreIdentity.length > 0,
         this.press?.key === 'more', false), 'nativeButton'))
     .scale(readerPressScale(this.press?.key === 'more', this.reduceMotion))
