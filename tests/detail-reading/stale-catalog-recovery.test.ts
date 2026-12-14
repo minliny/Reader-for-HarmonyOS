@@ -71,6 +71,8 @@ const { readReadingCatalog } =
   await import('../../entry/src/main/ets/features/reading/application/ReadingEntrySnapshot.ts');
 const { ReadingSessionGateway } =
   await import('../../entry/src/main/ets/features/reading/application/ReadingSessionGateway.ts');
+const { BookAcquisitionCoordinator } =
+  await import('../../entry/src/main/ets/features/reading/application/BookAcquisitionCoordinator.ts');
 const { ReadingEntryHydrationCoordinator } =
   await import('../../entry/src/main/ets/features/reading/application/ReadingEntryHydration.ts');
 const { ReaderPageTurnController } =
@@ -734,4 +736,320 @@ test('ensureRemoteSession observes backgroundRefresh against published source.se
 
   assert.equal(source.session, refreshedSession);
   assert.deepEqual(readySessions, [initialSession, refreshedSession]);
+});
+
+test('cross-version legacy inline-option bookId and 401 detailUrl recover via foreground book.search, preserve bookId, exit resumeOnly, and reuse facts.detailUrl on reopen', async () => {
+  for (const mode of ['inline-options', 'http-401-no-inline'] as const) {
+    const legacyBookId = mode === 'inline-options'
+      ? `${SOURCE_ID}/api/book/detail?id=1805231,{"headers":{"AUTHORIZATION":"","qm-params":"","sign":"<old>"}}`
+      : `${SOURCE_ID}/v1/book/1805231?sign=old`;
+    const freshCleanUrl = mode === 'inline-options'
+      ? `${SOURCE_ID}/api/book/detail?id=1805231`
+      : `${SOURCE_ID}/v2/book/1805231?sign=new`;
+    const chapterPrefix = `${SOURCE_ID}/ch/1805231`;
+    let persistedAcquisition: Record<string, unknown> = { sourceVersion: 'v6' };
+    let persistedVariable: string | undefined;
+    let catalogRecovered = false;
+    let searchCalls = 0;
+    const detailBookUrls: string[] = [];
+    const detailBookIds: string[] = [];
+    let requestSeq = 0;
+    const heldSearchGates = Array.from({ length: 8 }, () => Promise.withResolvers<void>());
+    let heldSearchDispatched = 0;
+    let allHeldDispatched = Promise.withResolvers<void>();
+
+    const coordinator = new BookAcquisitionCoordinator(async (method, params) => {
+      const id = ++requestSeq;
+      const result = (data: Record<string, unknown>) => ({ protocolVersion: 1, requestId: id, type: 'result' as const, data });
+      if (method === 'source.list') {
+        return result({
+          sources: [{ sourceId: SOURCE_ID, sourceVersion: 'v7', enabled: true, bookSourceType: 0 }],
+        });
+      }
+      if (method === 'search-book.get') {
+        return result({
+          book: {
+            origin: SOURCE_ID,
+            bookUrl: legacyBookId,
+            name: '重塑千禧年代',
+            author: 'Author',
+            acquisition: persistedAcquisition,
+            ...(persistedVariable === undefined ? {} : { variable: persistedVariable }),
+          },
+        });
+      }
+      if (method === 'book.search') {
+        const keyword = String(params['keyword'] ?? '');
+        if (keyword.startsWith('bg-saturation-')) {
+          const slot = Number(keyword.slice('bg-saturation-'.length));
+          heldSearchDispatched += 1;
+          if (heldSearchDispatched === 8) allHeldDispatched.resolve();
+          await heldSearchGates[slot].promise;
+          return result({ sourceId: SOURCE_ID, sourceVersion: 'v7', books: [] });
+        }
+        searchCalls += 1;
+        assert.equal(params['sourceId'], SOURCE_ID);
+        assert.equal(keyword, '重塑千禧年代');
+        assert.equal(params['page'], 1);
+        return result({
+          sourceId: SOURCE_ID,
+          sourceVersion: 'v7',
+          books: [
+            { bookId: `${SOURCE_ID}/blank-author`, title: '重塑千禧年代', author: '' },
+            { bookId: `${SOURCE_ID}/wrong-author`, title: '重塑千禧年代', author: 'OtherAuthor' },
+            {
+              bookId: freshCleanUrl,
+              title: '重塑千禧年代',
+              author: 'Author',
+              variables: { token: 'v7-fresh' },
+            },
+          ],
+        });
+      }
+      if (method === 'book.detail') {
+        const book = params['book'] as Record<string, unknown>;
+        const bookUrl = String(params['bookUrl'] ?? '');
+        detailBookIds.push(String(book['bookId']));
+        detailBookUrls.push(bookUrl);
+        if (bookUrl === legacyBookId) {
+          throw Object.assign(new Error('HTTP 401'), {
+            code: 'INTERNAL',
+            details: { category: 'SOURCE_HTTP_FAILED', stage: 'book.detail', httpStatus: 401 },
+          });
+        }
+        assert.equal(book['bookId'], legacyBookId);
+        assert.equal(bookUrl, freshCleanUrl);
+        assert.deepEqual(book['variables'], { token: 'v7-fresh' });
+        persistedAcquisition = { sourceVersion: 'v7', detailUrl: freshCleanUrl, catalogAt: Date.now() };
+        persistedVariable = JSON.stringify({ token: 'v7-fresh' });
+        return result({
+          sourceId: SOURCE_ID,
+          sourceVersion: 'v7',
+          contentKind: 'text',
+          tocUrl: `${SOURCE_ID}/toc/1805231`,
+          variables: { token: 'v7-fresh' },
+          book: { bookId: legacyBookId, title: '重塑千禧年代', author: 'Author' },
+        });
+      }
+      if (method === 'book.toc') {
+        catalogRecovered = true;
+        return result({
+          sourceId: SOURCE_ID,
+          bookId: legacyBookId,
+          sourceVersion: 'v7',
+          catalogVersion: 'cat-v7',
+          contextVersion: 'ctx-v7',
+          catalogAt: Date.now(),
+          catalogInstalled: true,
+          toc: [0, 1, 2, 3, 4].map(index => ({
+            index,
+            title: `第${index + 1}章`,
+            url: `${chapterPrefix}/${index}`,
+          })),
+        });
+      }
+      if (method === 'cache.book.status') {
+        return result({
+          sourceId: SOURCE_ID,
+          bookId: legacyBookId,
+          tocAvailable: catalogRecovered,
+          sourceVersion: 'v7',
+          catalogVersion: 'cat-v7',
+          contextVersion: 'ctx-v7',
+          chapters: catalogRecovered
+            ? [0, 1, 2, 3, 4].map(index => ({
+                chapterIndex: index,
+                title: `第${index + 1}章`,
+                url: `${chapterPrefix}/${index}`,
+                navigable: true,
+              }))
+            : [],
+        });
+      }
+      assert.fail(`unexpected coordinator RPC ${method}`);
+    });
+
+    // Occupy all 8 non-foreground slots in BookRequestScheduler; if recovery book.search
+    // defaulted to 'search' priority, it would starve instead of entering the foreground lane.
+    const saturationTasks = heldSearchGates.map((_gate, slot) =>
+      coordinator.request('book.search', { sourceId: SOURCE_ID, keyword: `bg-saturation-${slot}`, page: 1 }),
+    );
+    await allHeldDispatched.promise;
+
+    const runtime: ReadingGatewayRuntime = {
+      supportsCoreCapability: (capability: string) => capability === 'reading.catalog.page.v1',
+      readingEntryPreparations: () => ({ captureContentValidity: () => () => true } as never),
+      bookAcquisitions: () => coordinator,
+      request: async (method: string, params?: Record<string, unknown>) => {
+        if (method === 'reading.catalog.page') {
+          return {
+            requestId: 1,
+            ok: true,
+            data: {
+              kind: 'ready',
+              sourceId: SOURCE_ID,
+              bookId: legacyBookId,
+              revision: 'dir2-stale-source:cross-version',
+              chapterCount: 5,
+              readableChapterCount: 0,
+              offset: 0,
+              entries: [0, 1, 2, 3, 4].map(index => ({
+                index,
+                position: index,
+                title: `第${index + 1}章`,
+                navigable: false,
+              })),
+            },
+          };
+        }
+        return coordinator.request(method, params as never);
+      },
+    };
+
+    const seed: RemoteReadingBookSeed = {
+      sourceId: SOURCE_ID,
+      bookId: legacyBookId,
+      detailUrl: legacyBookId,
+      title: '重塑千禧年代',
+      author: 'Author',
+      searchVariables: [],
+    };
+    const gateway = new ReadingSessionGateway(SOURCE_ID, legacyBookId, { kind: 'remote', seed }, runtime);
+    const current = chapterFixture(2, { bookId: legacyBookId, chapterUrl: `${chapterPrefix}/2` });
+    gateway.admitPreparedEntry({
+      chapter: current,
+      progress: {
+        kind: 'restored',
+        progress: { bookId: legacyBookId, chapterIndex: 2, chapterOffset: 120, chapterProgress: 0.5, updatedAt: 10 },
+      },
+      navigation: {
+        revision: 'dir2-stale-source:cross-version',
+        chapterCount: 5,
+        readableChapterCount: 0,
+        current: { index: 2, position: 2, title: '第3章', navigable: false, downloadState: 'unknown' },
+        before: [],
+        after: [],
+      },
+      resumeOnly: true,
+      isCurrent: () => true,
+    });
+
+    const window = new ReadingChapterWindow();
+    window.configure(SOURCE_ID, legacyBookId, [2], 2);
+    window.setCurrent(current);
+
+    let resumeOnlyChapterIndex: number | undefined = 2;
+    let pending = true;
+    const hydration = new ReadingEntryHydrationCoordinator({
+      isSessionActive: () => true,
+      chapterWindow: window,
+      catalog: {
+        pending: () => pending,
+        startRequest: () => ({
+          isCurrent: () => true,
+          load: () => gateway.loadToc(legacyBookId, () => true),
+        }),
+        currentChapter: () => current,
+        resumeOnlyChapterIndex: () => resumeOnlyChapterIndex,
+        verifyResumeChapter: (entries, chapter) => gateway.reconcileResumeChapter(chapter, entries),
+        installCatalog: (entries, chapter) => {
+          if (resumeOnlyChapterIndex === chapter.chapterIndex &&
+            entries.some(entry => entry.index === chapter.chapterIndex && entry.navigable !== false)) {
+            resumeOnlyChapterIndex = undefined;
+          }
+          window.configure(SOURCE_ID, legacyBookId, readingChapterWindowOrder(entries, resumeOnlyChapterIndex), resumeOnlyChapterIndex);
+          window.setCurrent(chapter);
+        },
+        afterAdmitted: () => undefined,
+        fail: () => assert.fail('cross-version catalog recovery should succeed'),
+        finish: () => { pending = false; },
+        resumePaging: () => undefined,
+        reportDeferredFailure: error => { throw error; },
+      },
+      captureWindowSelection: () => () => true,
+      captureWindowRequest: chapter => ({ isCurrent: () => true, complete: async () => chapter }),
+      applyFullCurrent: () => undefined,
+      reportDeferredFailure: error => { throw error; },
+    }, { mark: () => undefined, now: () => 0, phase: () => undefined, firstBuild: () => undefined });
+    hydration.beginMount(1, 0);
+
+    await hydration.hydrateCatalog();
+    for (const gate of heldSearchGates) gate.resolve();
+    await Promise.all(saturationTasks);
+
+    assert.equal(searchCalls, 1);
+    assert.deepEqual(
+      detailBookUrls,
+      mode === 'inline-options' ? [freshCleanUrl] : [legacyBookId, freshCleanUrl],
+    );
+    assert.ok(detailBookIds.every(id => id === legacyBookId), 'bookId must remain invariant');
+    assert.equal(gateway.remoteSession()?.identity.bookId, legacyBookId);
+    assert.equal(gateway.remoteSession()?.detailUrl, freshCleanUrl);
+    assert.equal(resumeOnlyChapterIndex, undefined);
+    assert.equal(window.adjacentChapterIndex(2, 1), 3, 'chapter 4 (index 3) must be navigable after recovery');
+    const chapter3 = chapterFixture(3, { bookId: legacyBookId, chapterUrl: `${chapterPrefix}/3` });
+    window.setCurrent(chapter3);
+    assert.equal(window.currentIndex(), 3);
+
+    // Same-version second open must directly use persisted facts.detailUrl without re-searching.
+    const reopenSession = await coordinator.acquireBook(seed, { forceRefresh: true }, 'foreground');
+    assert.equal(searchCalls, 1, 'same-version reopen must not invoke book.search');
+    assert.equal(reopenSession.identity.bookId, legacyBookId);
+    assert.equal(reopenSession.detailUrl, freshCleanUrl);
+    assert.equal(detailBookUrls.at(-1), freshCleanUrl);
+    coordinator.close();
+  }
+});
+
+test('cross-version book.search recovery rejects blank-author candidates instead of impersonating a match', async () => {
+  const legacyBookId = `${SOURCE_ID}/api/book/detail?id=99,{"headers":{"sign":"old"}}`;
+  const detailUrls: string[] = [];
+  let searchCalls = 0;
+  let seq = 0;
+  const coordinator = new BookAcquisitionCoordinator(async (method, params) => {
+    const id = ++seq;
+    const result = (data: Record<string, unknown>) => ({ protocolVersion: 1, requestId: id, type: 'result' as const, data });
+    if (method === 'source.list') {
+      return result({ sources: [{ sourceId: SOURCE_ID, sourceVersion: 'v7', enabled: true }] });
+    }
+    if (method === 'search-book.get') {
+      return result({
+        book: { origin: SOURCE_ID, bookUrl: legacyBookId, name: '空作者书籍', author: '', acquisition: { sourceVersion: 'v6' } },
+      });
+    }
+    if (method === 'book.search') {
+      searchCalls += 1;
+      return result({
+        sourceId: SOURCE_ID,
+        sourceVersion: 'v7',
+        books: [{ bookId: `${SOURCE_ID}/hijack`, title: '空作者书籍', author: '' }],
+      });
+    }
+    if (method === 'book.detail') {
+      detailUrls.push(String(params['bookUrl'] ?? ''));
+      throw Object.assign(new Error('HTTP 401'), {
+        code: 'INTERNAL',
+        details: { category: 'SOURCE_HTTP_FAILED', stage: 'book.detail', httpStatus: 401 },
+      });
+    }
+    if (method === 'cache.book.status') {
+      return result({ sourceId: SOURCE_ID, bookId: legacyBookId, tocAvailable: false, chapters: [] });
+    }
+    if (method === 'search-book.put') return result({});
+    assert.fail(`unexpected RPC ${method}`);
+  });
+
+  await assert.rejects(
+    coordinator.acquireBook({
+      sourceId: SOURCE_ID,
+      bookId: legacyBookId,
+      detailUrl: legacyBookId,
+      title: '空作者书籍',
+      author: '',
+      searchVariables: [],
+    }, { forceRefresh: true }, 'foreground'),
+  );
+  assert.equal(searchCalls, 0);
+  assert.deepEqual(detailUrls, [legacyBookId]);
+  coordinator.close();
 });

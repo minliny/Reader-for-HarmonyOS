@@ -11,14 +11,14 @@ import type { JsonObject, ReaderCoreResultEvent, RequestOptions } from '@reader/
 import { BookRequestNotDispatchedError, markPreDispatchReadableAddFailure } from '../../../common/BookRequestTypes';
 import { BookRequestScheduler, usesBackgroundSourceCheckLane, type BookRequestExecutor, type BookRequestPriority, type BookRequestOptions } from '../../../app/BookRequestScheduler';
 import { bookAdmissionNeedsBackgroundRefresh } from './BookAdmissionRefreshPolicy';
-import { errorMessageOf, isDomainResolutionFailure } from '../../../common/ErrorMessage';
+import { coreHttpResponseStatus, errorMessageOf, isDomainResolutionFailure } from '../../../common/ErrorMessage';
 import { ReadingPreparationRunner, decodeReadingPreparationIntents, type ReadingPreparationIntent } from '../../../app/ReadingPreparationRunner';
 import { isRemoteSourceFailureKind, remoteReadingFailureKindOf, RemoteReadingSourceError } from '../../../common/reading/RemoteContentAdmission';
 import { preparedRemoteChapterMatches, withPreparedRemoteChapter } from './RemoteReadingEvidence';
 import { ReadingSessionGateway } from './ReadingSessionGateway';
 import { decodeRemoteReadingVariables, RemoteReadingGatewayError, classifyRemoteReadingCommandFailure,
   isRemoteReadingCacheRecoveryEligible,
-  type RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
+  type RemoteReadingIdentity, type RemoteReadingVariable } from '../../../common/reading/RemoteReadingContract';
 import type { BookAcquisitionAdmission, BookAcquisitionCandidate, BookAcquisitionChange, BookPreparationOpenOptions, RemoteReadingBookSeed, RemoteReadingOpenOptions, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
 export type {
   BookAcquisitionAdmission,
@@ -49,6 +49,78 @@ type BookJob = { id: number; promise: Promise<RemoteReadingSession>; priority: B
 type ReadableBookAddition = { active: boolean; promise: Promise<ReaderCoreResultEvent>;
   begin?: Promise<ReaderCoreResultEvent> };
 type PreparationRequest = { sourceId: string; bookId: string; requestId?: number; uncertain: boolean; recovery?: Promise<void> };
+type ResolvedDetailTarget = { detailUrl: string; searchVariables: RemoteReadingVariable[] };
+
+const LEGACY_METHOD_PREFIX_RE = /^\s*(?:GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)\s*,/i;
+
+/** Returns the base URL when `raw` carries generic Legado inline `,{...}` options, else `undefined`. */
+function stripLegadoInlineUrlOptions(raw: string): string | undefined {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0 || LEGACY_METHOD_PREFIX_RE.test(trimmed)) return undefined;
+  let inDouble = false, inSingle = false, escaped = false, bracketDepth = 0, braceDepth = 0, inJsTemplate = false;
+  for (let index = 0; index < trimmed.length; index += 1) {
+    const ch = trimmed[index];
+    if (inJsTemplate) {
+      if (ch === '}' && trimmed[index + 1] === '}') { inJsTemplate = false; index += 1; }
+      continue;
+    }
+    if (escaped) { escaped = false; continue; }
+    if (ch === '\\' && (inDouble || inSingle)) { escaped = true; continue; }
+    if (ch === '"' && !inSingle) { inDouble = !inDouble; continue; }
+    if (ch === '\'' && !inDouble) { inSingle = !inSingle; continue; }
+    if (inDouble || inSingle) continue;
+    if (ch === '{' && trimmed[index + 1] === '{') { inJsTemplate = true; index += 1; continue; }
+    if (ch === '[') { bracketDepth += 1; continue; }
+    if (ch === ']' && bracketDepth > 0) { bracketDepth -= 1; continue; }
+    if (ch === '{') { braceDepth += 1; continue; }
+    if (ch === '}' && braceDepth > 0) { braceDepth -= 1; continue; }
+    if (ch === ',' && bracketDepth === 0 && braceDepth === 0) {
+      const baseUrl = trimmed.slice(0, index).trim();
+      const rest = trimmed.slice(index + 1).trimStart();
+      if (baseUrl.length > 0 && rest.startsWith('{') && !rest.startsWith('{{') && hasClosedJsonObject(rest)) {
+        return baseUrl;
+      }
+    }
+  }
+  return undefined;
+}
+
+function hasClosedJsonObject(text: string): boolean {
+  let inDouble = false, inSingle = false, escaped = false, depth = 0;
+  for (let index = 0; index < text.length; index += 1) {
+    const ch = text[index];
+    if (escaped) { escaped = false; continue; }
+    if (ch === '\\' && (inDouble || inSingle)) { escaped = true; continue; }
+    if (ch === '"' && !inSingle) { inDouble = !inDouble; continue; }
+    if (ch === '\'' && !inDouble) { inSingle = !inSingle; continue; }
+    if (inDouble || inSingle) continue;
+    if (ch === '{') depth += 1;
+    else if (ch === '}' && --depth === 0) return true;
+  }
+  return false;
+}
+
+function canonicalLegadoUrlBase(raw: string): string {
+  return stripLegadoInlineUrlOptions(raw) ?? raw.trim();
+}
+
+function isBookDetailHttpAuthRejection(error: unknown): boolean {
+  if (!(error instanceof RemoteReadingGatewayError) || error.command !== 'book.detail') return false;
+  if (error.category === 'SOURCE_AUTH_REQUIRED') return true;
+  if (error.category !== 'SOURCE_HTTP_FAILED') return false;
+  const status = error.diagnostic?.httpStatus ?? coreHttpResponseStatus(error.causeValue, 'book.detail');
+  return status !== undefined && status >= 400 && status < 500 && status !== 429;
+}
+
+function sameRemoteVariables(left: RemoteReadingVariable[] | undefined, right: RemoteReadingVariable[] | undefined): boolean {
+  const a = left ?? [];
+  const b = right ?? [];
+  if (a.length !== b.length) return false;
+  for (let index = 0; index < a.length; index += 1) {
+    if (a[index].name !== b[index].name || a[index].value !== b[index].value) return false;
+  }
+  return true;
+}
 
 export function acquisitionBookKey(sourceId: string, bookId: string): string {
   return JSON.stringify([sourceId, bookId]);
@@ -1062,8 +1134,11 @@ export class BookAcquisitionCoordinator {
     const facts = objectValue(row?.['acquisition']);
     const current = version !== undefined && facts?.['sourceVersion'] === version;
     const currentRow = current ? row : undefined;
+    const persistedDetailUrl = current ? stringValue(facts?.['detailUrl'])?.trim() : undefined;
+    const effectiveDetailUrl = persistedDetailUrl !== undefined && persistedDetailUrl.length > 0 &&
+      seed.detailUrl === seed.bookId ? persistedDetailUrl : seed.detailUrl;
     const actual: RemoteReadingBookSeed = { sourceId: seed.sourceId, bookId: seed.bookId,
-      detailUrl: seed.detailUrl, contentKind: seed.contentKind,
+      detailUrl: effectiveDetailUrl, contentKind: seed.contentKind,
       title: stringValue(currentRow?.['name']) ?? seed.title, author: stringValue(currentRow?.['author']) ?? seed.author,
       coverUrl: stringValue(currentRow?.['coverUrl']) ?? seed.coverUrl, intro: stringValue(currentRow?.['intro']) ?? seed.intro,
       kind: stringValue(currentRow?.['kind']) ?? seed.kind, lastChapter: stringValue(currentRow?.['latestChapterTitle']) ?? seed.lastChapter,
@@ -1120,10 +1195,35 @@ export class BookAcquisitionCoordinator {
       throw new RemoteReadingGatewayError('cachedSessionUnavailable', '书源已停用或删除，且本机没有可读目录',
         'cache.book.status', undefined, undefined, cacheFailure);
     }
+    let targetSeed = actual;
+    let searchedFreshDetail = false;
+    if (!current && stripLegadoInlineUrlOptions(actual.detailUrl) !== undefined) {
+      searchedFreshDetail = true;
+      const fresh = await this.tryResolveFreshDetailTarget(gatewayRuntime, seed, actual, version, isCurrent, job);
+      if (fresh !== undefined) {
+        targetSeed = { ...actual, detailUrl: fresh.detailUrl, searchVariables: fresh.searchVariables };
+      }
+    }
     let session: RemoteReadingSession;
     try {
-      session = await ReadingSessionGateway.openRemoteSession(
-        gatewayRuntime, actual, { isCurrent, allowMangaCatalog: seed.contentKind === 'manga' });
+      try {
+        session = await ReadingSessionGateway.openRemoteSession(
+          gatewayRuntime, targetSeed, { isCurrent, allowMangaCatalog: seed.contentKind === 'manga' });
+      } catch (detailError) {
+        if (this.bookJobCancelled(job)) throw new RemoteReadingGatewayError('cancelled', '书籍请求已取消');
+        if (searchedFreshDetail || !isCurrent() || !isBookDetailHttpAuthRejection(detailError)) {
+          throw detailError;
+        }
+        searchedFreshDetail = true;
+        const fresh = await this.tryResolveFreshDetailTarget(gatewayRuntime, seed, actual, version, isCurrent, job);
+        if (fresh === undefined || (fresh.detailUrl === targetSeed.detailUrl &&
+          sameRemoteVariables(fresh.searchVariables, targetSeed.searchVariables))) {
+          throw detailError;
+        }
+        targetSeed = { ...actual, detailUrl: fresh.detailUrl, searchVariables: fresh.searchVariables };
+        session = await ReadingSessionGateway.openRemoteSession(
+          gatewayRuntime, targetSeed, { isCurrent, allowMangaCatalog: seed.contentKind === 'manga' });
+      }
     } catch (error) {
       if (this.bookJobCancelled(job)) throw new RemoteReadingGatewayError('cancelled', '书籍请求已取消');
       const classified = classifyRemoteReadingCommandFailure('book.toc', error);
@@ -1149,6 +1249,76 @@ export class BookAcquisitionCoordinator {
       throw new RemoteReadingGatewayError('sourceVersionChanged', '书源规则已更新，请重试');
     }
     return this.withCatalogFreshness({ ...session, sourceVersion: version, catalogAt: session.catalogAt ?? started });
+  }
+
+  private async tryResolveFreshDetailTarget(gatewayRuntime: ReadingGatewayRuntime, seed: RemoteReadingBookSeed,
+    actual: RemoteReadingBookSeed, version: string, isCurrent: () => boolean, job: BookJob): Promise<ResolvedDetailTarget | undefined> {
+    try {
+      return await this.resolveFreshDetailTarget(gatewayRuntime, seed, actual, version, isCurrent, job);
+    } catch (searchError) {
+      if (this.bookJobCancelled(job)) throw new RemoteReadingGatewayError('cancelled', '书籍请求已取消');
+      if (searchError instanceof RemoteReadingGatewayError &&
+        (searchError.code === 'cancelled' || searchError.code === 'sourceVersionChanged')) {
+        throw searchError;
+      }
+      return undefined;
+    }
+  }
+
+  private async resolveFreshDetailTarget(gatewayRuntime: ReadingGatewayRuntime, seed: RemoteReadingBookSeed,
+    actual: RemoteReadingBookSeed, version: string, isCurrent: () => boolean, job: BookJob): Promise<ResolvedDetailTarget | undefined> {
+    const expectedTitle = bookIdentityText(actual.title);
+    const expectedAuthor = bookAuthorIdentity(actual.author, actual.authorIdentity, version);
+    if (expectedTitle.length === 0 || expectedAuthor.length === 0) return undefined;
+    const searchResult = await gatewayRuntime.request('book.search', {
+      sourceId: seed.sourceId,
+      keyword: actual.title,
+      page: 1,
+    });
+    if (!isCurrent() || this.bookJobCancelled(job)) {
+      throw new RemoteReadingGatewayError('cancelled', '书籍请求已取消');
+    }
+    if (searchResult.data['sourceId'] !== undefined && searchResult.data['sourceId'] !== seed.sourceId) return undefined;
+    const searchVersion = stringValue(searchResult.data['sourceVersion']);
+    if (searchVersion !== undefined && searchVersion !== version) {
+      throw new RemoteReadingGatewayError('sourceVersionChanged', '书源规则已更新，请重试');
+    }
+    const rawBooks = searchResult.data['books'];
+    if (!Array.isArray(rawBooks)) return undefined;
+    const oldCanonical = canonicalLegadoUrlBase(actual.detailUrl);
+    const fallbackMatches: Array<{ target: ResolvedDetailTarget; canonical: string }> = [];
+    for (const item of rawBooks) {
+      const row = objectValue(item);
+      if (row === undefined) continue;
+      const candDetailUrl = (stringValue(row['detailUrl']) ?? stringValue(row['bookUrl']) ?? stringValue(row['bookId']))?.trim();
+      if (candDetailUrl === undefined || candDetailUrl.length === 0) continue;
+      const candTitle = stringValue(row['title']);
+      if (candTitle === undefined || bookIdentityText(candTitle) !== expectedTitle) continue;
+      const candAuthorRaw = stringValue(row['author']) ?? '';
+      const candAuthorProof = readBookAuthorIdentity(row['authorIdentity'], candAuthorRaw, searchVersion ?? version);
+      const candAuthor = bookAuthorIdentity(candAuthorRaw, candAuthorProof, searchVersion ?? version);
+      if (candAuthor.length === 0 || candAuthor !== expectedAuthor) continue;
+      if (typeof row['contentKind'] === 'string' && actual.contentKind !== undefined && row['contentKind'] !== actual.contentKind) continue;
+      let candVariables: RemoteReadingVariable[];
+      try {
+        candVariables = decodeRemoteReadingVariables(row['variables'], 'book.detail', true);
+      } catch (_invalidVars) {
+        continue;
+      }
+      const candCanonical = canonicalLegadoUrlBase(candDetailUrl);
+      const target: ResolvedDetailTarget = { detailUrl: candDetailUrl, searchVariables: candVariables };
+      if (oldCanonical.length > 0 && candCanonical === oldCanonical) {
+        return target;
+      }
+      fallbackMatches.push({ target, canonical: candCanonical });
+    }
+    if (fallbackMatches.length > 0) {
+      const firstCanonical = fallbackMatches[0].canonical;
+      if (fallbackMatches.every((entry): boolean => entry.canonical === firstCanonical)) {
+        return fallbackMatches[0].target;
+      }
+    }
+    return undefined;
   }
 
   private drainPreparations(): void {
