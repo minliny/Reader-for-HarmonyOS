@@ -53,6 +53,10 @@ import { ReaderThemeHost } from '../../../app/ReaderThemeHost';
 import { DEFAULT_BOOKSHELF_VIEW, type BookshelfViewMode, type BookshelfViewModePort } from '../../../common/BookshelfViewMode.ts';
 
 export type BookshelfFilter = { readingState: string; sourceKind: string; contentKind?: string };
+export function sameBookshelfFilter(left: BookshelfFilter, right: BookshelfFilter): boolean {
+  return left.sourceKind === right.sourceKind && left.readingState === right.readingState &&
+    (left.contentKind ?? 'all') === (right.contentKind ?? 'all');
+}
 export const BOOKSHELF_PAGE_SIZE = 48;
 
 export type BookshelfDataState =
@@ -360,8 +364,9 @@ export interface BookshelfCatalogBinding {
   automaticAllowed: () => boolean;
   revision: () => string;
   filter: () => BookshelfFilter;
+  readGeneration?: () => number;
   emit: (snapshot: BookshelfCatalogSnapshot) => void;
-  project: (state: BookshelfDataState) => void;
+  project: (state: BookshelfDataState, filter?: BookshelfFilter) => void;
   prefetch: (session: RemoteReadingSession, current: () => boolean, canDispatch?: () => boolean) => Promise<void>;
   diagnostic: (message: string) => void;
 }
@@ -373,6 +378,7 @@ export class BookshelfCatalogOwner {
   private queued?: CatalogScan = undefined;
   private token = 0;
   private registry = -1;
+  private readbackCutoff?: number = undefined;
   private readonly failed = new Map<string, number>();
   private readonly view: MutableCatalogSnapshot = { generation: 0, manualRunning: false,
     automaticRunning: false, reconciling: false, done: 0, total: 0, readbackFailed: false };
@@ -389,6 +395,7 @@ export class BookshelfCatalogOwner {
     registerLibraryActivationCacheReset((): void => {
       this.failed.clear();
       this.retireActiveWork();
+      this.readbackCutoff = undefined;
       const s = this.view;
       s.readbackFailed = false;
       s.facts = undefined;
@@ -449,8 +456,9 @@ export class BookshelfCatalogOwner {
     void this.check({ books, binding, intervalMs }, false, false);
     this.owner.bookAcquisitions().visibilityChanged();
   }
-  noteShelfRefreshed(binding: BookshelfCatalogBinding): void {
+  noteShelfRefreshed(binding: BookshelfCatalogBinding, readGeneration?: number): void {
     if (this.work !== undefined || !this.current(binding) || !this.view.readbackFailed || this.view.facts?.value === undefined) return;
+    if (this.readbackCutoff !== undefined && (readGeneration === undefined || readGeneration <= this.readbackCutoff)) return;
     this.finish(this.view.facts.value, false);
     this.emit();
   }
@@ -472,7 +480,7 @@ export class BookshelfCatalogOwner {
     const canDispatch = (): boolean => current() && (automatic || foreground.isForeground());
     const result: BookshelfCatalogProgress = { total: 0, attempted: 0, succeeded: 0, failed: 0, preparationFailed: 0, cancelled: false };
     this.work = automatic ? 'automatic' : 'manual';
-    if (!automatic) { s.generation += 1; s.facts = undefined; s.readbackFailed = false; }
+    if (!automatic) { s.generation += 1; s.facts = undefined; s.readbackFailed = false; this.readbackCutoff = undefined; }
     s.manualRunning = !automatic;
     s.automaticRunning = false;
     s.reconciling = false;
@@ -534,10 +542,11 @@ export class BookshelfCatalogOwner {
         }
       };
       await Promise.all([worker(), worker()]);
+      const readbackCutoff = !automatic ? binding.readGeneration?.() : undefined;
       if (current() && result.total > 0 && (automatic || await waitForeground()))
         projected = await this.readback(binding, current, automatic);
       result.cancelled = !current() || foregroundStopped;
-      if (!automatic && alive()) this.finish(result, !result.cancelled && result.total > 0 && !projected);
+      if (!automatic && alive()) this.finish(result, !result.cancelled && result.total > 0 && !projected, readbackCutoff);
       else if (automatic && projected && alive() && this.view.readbackFailed && this.view.facts?.value !== undefined)
         this.finish(this.view.facts.value, false);
     } catch (error) {
@@ -559,8 +568,9 @@ export class BookshelfCatalogOwner {
       }
     }
   }
-  private finish(result: BookshelfCatalogProgress, readbackFailed: boolean): void {
+  private finish(result: BookshelfCatalogProgress, readbackFailed: boolean, readbackCutoff?: number): void {
     this.view.readbackFailed = readbackFailed;
+    this.readbackCutoff = readbackFailed ? readbackCutoff : undefined;
     this.view.facts = projectOperationFacts({ value: result, generation: -this.view.generation, canRetry: readbackFailed,
       phase: readbackFailed ? 'refreshFailed' : result.cancelled || result.failed > 0 || result.preparationFailed > 0 ? 'partial' : 'succeeded',
       message: result.total === 0 ? '没有可检查的在线书籍' :
@@ -571,10 +581,15 @@ export class BookshelfCatalogOwner {
   private async readback(binding: BookshelfCatalogBinding, current: () => boolean,
     background: boolean = false): Promise<boolean> {
     try {
-      const state = await this.gateway(binding.filter(), background).load(current);
-      if (!current()) return false;
-      binding.project(state);
-      return true;
+      for (let attempt = 0; attempt < 3 && current(); attempt += 1) {
+        const filter = binding.filter();
+        const state = await this.gateway(filter, background).load(current);
+        if (!current()) return false;
+        if (!sameBookshelfFilter(filter, binding.filter())) continue;
+        binding.project(state, filter);
+        return true;
+      }
+      return false;
     } catch (_) { return false; }
   }
   async reconcile(generation: number, binding: BookshelfCatalogBinding): Promise<void> {

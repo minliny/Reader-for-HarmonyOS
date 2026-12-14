@@ -30,12 +30,13 @@ import { ReaderEntryStartupTrace, ReaderStartupTrace, type ReaderShelfEntryPhase
 import { ReaderExitActions } from './ReaderExitActions';
 import { errorMessageOf } from '../../common/ErrorMessage';
 import type { ShelfBook } from '../ReaderCoreGatewayTypes';
-import type {
-  BookshelfDataState,
-  BookshelfCatalogBinding,
-  BookshelfCatalogSnapshot,
-  BookshelfFilter,
-  BookshelfCatalogOwner,
+import {
+  sameBookshelfFilter,
+  type BookshelfDataState,
+  type BookshelfCatalogBinding,
+  type BookshelfCatalogSnapshot,
+  type BookshelfFilter,
+  type BookshelfCatalogOwner,
 } from '../../features/bookshelf/application/BookshelfFlowGateway';
 import { BookshelfCatalogFeedbackProjection } from '../../features/bookshelf/application/BookshelfCatalogFeedback';
 import type { BookshelfDetailScenePorts, BookshelfScenePorts } from '../../features/bookshelf/ui/BookshelfScene';
@@ -287,7 +288,7 @@ export class AppRouteJourneyBindings {
       librarySearch: this.librarySearch,
       sourceJourney: this.sourceJourney,
       libraryJourney: (): ReaderLibraryJourney => this.libraryJourney,
-      shelfRefreshed: (): void => this.noteBookshelfRefreshed(),
+      shelfRefreshed: (readGeneration?: number): void => this.noteBookshelfRefreshed(readGeneration),
       traceStartupStage: (stage: string, status: string = 'event'): void => {
         ReaderStartupTrace.current()?.mark(stage, status);
       },
@@ -1158,6 +1159,7 @@ export class AppRouteJourneyBindings {
         !this.readingEntry.sessionActive && this.searchAppForeground,
       revision: (): string => this.shelfRead.snapshot.revision,
       filter: (): BookshelfFilter => this.shelfRead.filter(),
+      readGeneration: (): number => this.shelfRead.readGeneration,
       emit: (snapshot: BookshelfCatalogSnapshot): void => {
         if (!current()) return;
         this.shelfRead.catalogSnapshot = snapshot;
@@ -1167,9 +1169,10 @@ export class AppRouteJourneyBindings {
           { message: notice.message, key: notice.key, tone: notice.tone, duration: READER_FEEDBACK_EXTENDED_MS },
           (): boolean => this.searchAppForeground && current());
       },
-      project: (shelf: BookshelfDataState): void => {
+      project: (shelf: BookshelfDataState, filter?: BookshelfFilter): void => {
+        if (filter !== undefined && !sameBookshelfFilter(filter, this.shelfRead.filter())) return;
         this.shelfRead.invalidate();
-        this.shelfRead.accept(shelf, true);
+        this.shelfRead.accept(shelf, true, true, filter);
       },
       prefetch: (session: RemoteReadingSession, live: () => boolean, canDispatch?: () => boolean): Promise<void> =>
         this.readingCommits.prefetch(session, undefined, live, scene.owner, canDispatch),
@@ -1180,9 +1183,9 @@ export class AppRouteJourneyBindings {
     return this.catalog;
   }
 
-  private noteBookshelfRefreshed(): void {
+  private noteBookshelfRefreshed(readGeneration?: number): void {
     const active = this.currentShelfCatalog();
-    if (active !== undefined) active.owner.noteShelfRefreshed(active.binding);
+    if (active !== undefined) active.owner.noteShelfRefreshed(active.binding, readGeneration);
   }
 
   private checkBookshelfCatalog(books: ShelfBook[], automatic: boolean): void {

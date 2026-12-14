@@ -45,6 +45,7 @@ const hooks = registerStrictHarmonyHooks({
 const {
   BookshelfCatalogOwner,
   bookshelfLibraryClock,
+  sameBookshelfFilter,
 } = await import('../../entry/src/main/ets/features/bookshelf/application/BookshelfFlowGateway.ts');
 const { BookshelfCatalogFeedbackProjection } =
   await import('../../entry/src/main/ets/features/bookshelf/application/BookshelfCatalogFeedback.ts');
@@ -115,8 +116,10 @@ function createCatalogHarness(options: {
   const transientToasts: ReaderTransientToastState[] = [];
   const acquired: Array<{ bookId: string; priority: string }> = [];
   const loadAllFilters: Array<{ readingState: string; sourceKind: string; background: boolean }> = [];
-  const loadFilters: Array<{ readingState: string; sourceKind: string; background: boolean }> = [];
+  const loadFilters: Array<{ readingState: string; sourceKind: string; contentKind?: string; background: boolean }> = [];
   const projected: ShelfState[] = [];
+  const projectedFilters: Array<unknown> = [];
+  const diagnostics: string[] = [];
   let visibilityChangedCalls = 0;
 
   const store = new Map<string, unknown>();
@@ -197,13 +200,14 @@ function createCatalogHarness(options: {
         notifyWaiters();
       }
     },
-    project: (state) => {
+    project: (state, filter) => {
       projected.push((state as unknown as { shelf: ShelfState }).shelf ?? (state as unknown as ShelfState));
+      projectedFilters.push(filter);
     },
     prefetch: async (session) => {
       if (options.prefetch) await options.prefetch(session);
     },
-    diagnostic: () => {},
+    diagnostic: (message) => { diagnostics.push(message); },
   });
 
   const waitUntil = async (predicate: () => boolean, label: string, timeoutMs = 2000) => {
@@ -235,6 +239,9 @@ function createCatalogHarness(options: {
     loadAllFilters,
     loadFilters,
     projected,
+    projectedFilters,
+    diagnostics,
+    store,
     get visibilityChangedCalls() { return visibilityChangedCalls; },
     rebindFeedback() { feedback = new BookshelfCatalogFeedbackProjection(); },
     makeBinding,
@@ -333,6 +340,7 @@ test('1. filtered shelf manual check checks all online books, survives clock dri
       h.catalogOwner.snapshot().facts !== undefined, `manual check completion (${activeFilter.sourceKind}/${activeFilter.contentKind})`);
 
     assert.deepEqual(h.loadAllFilters.at(-1), { readingState: 'all', sourceKind: 'all', background: false });
+    assert.deepEqual(h.loadFilters.at(-1), { ...activeFilter, background: false });
     assert.deepEqual(h.acquired, [
       { bookId: 'online-text-1', priority: 'foreground' },
       { bookId: 'online-manga-1', priority: 'foreground' },
@@ -424,12 +432,29 @@ test('2. terminal feedback tones (success/info/error), consecutive identical run
   assert.equal(h.transientToasts.at(-1)?.tone, 'error');
   assert.match(h.transientToasts.at(-1)?.message ?? '', /刷新失败，保留原书架，可只读刷新/);
 
-  // Automatic scan: always silent even on failure or success.
+  // Automatic scan: always silent across success, failure, and load error (wait for real completion).
   const countBeforeAuto = h.transientToasts.length;
   mode = 'success';
+  const acquiredBeforeAutoSuccess = h.acquired.length;
+  const projectedBeforeAutoSuccess = h.projected.length;
   h.catalogOwner.automatic([] as never, binding, 0);
-  await h.waitUntil(() => !h.catalogOwner.snapshot().automaticRunning, 'auto');
-  await new Promise(resolve => setTimeout(resolve, 10));
+  await h.waitUntil(() => h.acquired.length === acquiredBeforeAutoSuccess + 2 &&
+    h.projected.length === projectedBeforeAutoSuccess + 1 &&
+    !h.catalogOwner.snapshot().automaticRunning, 'auto success completion');
+  assert.equal(h.transientToasts.length, countBeforeAuto);
+
+  mode = 'allFailed';
+  const acquiredBeforeAutoFail = h.acquired.length;
+  h.catalogOwner.automatic([] as never, binding, 0);
+  await h.waitUntil(() => h.acquired.length === acquiredBeforeAutoFail + 2 &&
+    !h.catalogOwner.snapshot().automaticRunning, 'auto allFailed completion');
+  assert.equal(h.transientToasts.length, countBeforeAuto);
+
+  mode = 'loadFail';
+  const diagBeforeAutoLoadFail = h.diagnostics.length;
+  h.catalogOwner.automatic([] as never, binding, 0);
+  await h.waitUntil(() => h.diagnostics.length === diagBeforeAutoLoadFail + 1 &&
+    !h.catalogOwner.snapshot().automaticRunning, 'auto loadFail completion');
   assert.equal(h.transientToasts.length, countBeforeAuto);
 });
 
@@ -563,8 +588,10 @@ test('4. reconcile after rebind tracks reconciling state, preempts automatic, em
       // Fail reconcile twice in a row -> each failure emits with an independent key.
       await h.catalogOwner.reconcile(retryGen, binding2);
       autoLoadGate.resolve();
+      await new Promise<void>(resolve => setImmediate(resolve));
       assert.deepEqual(reconcileStates, [true, false]);
       assert.equal(h.acquired.length, 0, 'preempted automatic check must not acquire books');
+      assert.equal(h.catalogOwner.snapshot().automaticRunning, false);
 
       await h.catalogOwner.reconcile(retryGen, binding2);
       const failToast1 = h.transientToasts.at(-2)!;
@@ -676,6 +703,44 @@ test('5. detach resets active work immediately, allows immediate re-attach manua
   await reconcilePromise;
   await h2.waitUntil(() => !h2.catalogOwner.snapshot().manualRunning, 'post-detach manual');
   assert.equal(h2.catalogOwner.snapshot().facts?.fact, 'current');
+
+  // 5c. Direct attach(d2) without prior detach() retires active manual check on d1 cleanly.
+  const d1Gate = Promise.withResolvers<void>();
+  let dRound = 1;
+  const h3 = createCatalogHarness({
+    revision: () => 'scope/5',
+    loadAll: async () => makeShelf(books, 'all/5'),
+    acquireBook: async (seed) => {
+      if (dRound === 1) {
+        await d1Gate.promise;
+        throw new Error('D1_LATE_ERROR');
+      }
+      return { bookId: seed.bookId };
+    },
+    load: async () => makeShelf(books, 'scope/5'),
+  });
+  context.after(() => h3.cleanup());
+
+  const d1 = h3.makeBinding('direct-1');
+  h3.catalogOwner.attach(d1);
+  h3.catalogOwner.manual([] as never, d1, 0);
+  await h3.waitUntil(() => h3.catalogOwner.snapshot().total === 2 && h3.catalogOwner.snapshot().manualRunning, 'd1 running');
+
+  dRound = 2;
+  h3.rebindFeedback();
+  const d2 = h3.makeBinding('direct-2');
+  assert.equal(h3.catalogOwner.attach(d2), true);
+  const afterDirectAttach = h3.catalogOwner.snapshot();
+  assert.equal(afterDirectAttach.manualRunning, false);
+  assert.equal(afterDirectAttach.reconciling, false);
+  assert.equal(afterDirectAttach.done, 0);
+  assert.equal(afterDirectAttach.total, 0);
+
+  h3.catalogOwner.manual([] as never, d2, 0);
+  d1Gate.resolve();
+  await h3.waitUntil(() => !h3.catalogOwner.snapshot().manualRunning && h3.catalogOwner.snapshot().facts?.generation === -2, 'd2 manual finished');
+  assert.equal(h3.catalogOwner.snapshot().facts?.fact, 'current');
+  assert.equal(h3.catalogOwner.snapshot().facts?.value?.succeeded, 2);
 });
 
 test('6. noteShelfRefreshed & automatic readback silently clear refreshFailed, accept forwards refreshOnly, trailing slash never matches, foreground.close marks cancelled', async context => {
@@ -819,4 +884,217 @@ test('7. cache reset calls retireActiveWork and clears retained facts cleanly', 
   assert.ok(h.visibilityChangedCalls > prevVis);
   gate.resolve();
   await new Promise(resolve => setImmediate(resolve));
+});
+
+test('8. Finding 1: readback retries mid-flight filter changes up to 3 times, drops stale projections, and accept ignores staleFilter', async context => {
+  const onlineBooks = [makeBook('src', 'b1', 'text')];
+  const localBooks = [makeBook('local', 'loc1', 'text')];
+
+  // 8a. Filter shifts during attempt 1 of readback -> retries with new filter and projects only matching filter.
+  let activeFilter = { readingState: 'all', sourceKind: 'online', contentKind: 'all' };
+  let loadAttempt = 0;
+  const h1 = createCatalogHarness({
+    revision: () => 'scope/10',
+    filter: () => ({ ...activeFilter }),
+    loadAll: async () => makeShelf(onlineBooks, 'all/10'),
+    load: async (filter) => {
+      loadAttempt += 1;
+      if (loadAttempt === 1) {
+        assert.equal(filter.sourceKind, 'online');
+        activeFilter = { readingState: 'all', sourceKind: 'local', contentKind: 'all' };
+        return makeShelf(onlineBooks, 'online/10');
+      }
+      assert.equal(filter.sourceKind, 'local');
+      return makeShelf(localBooks, 'local/10');
+    },
+  });
+  context.after(() => h1.cleanup());
+
+  const b1 = h1.makeBinding('f1-retry');
+  h1.catalogOwner.attach(b1);
+  h1.catalogOwner.manual([] as never, b1, 0);
+  await h1.waitUntil(() => !h1.catalogOwner.snapshot().manualRunning && h1.catalogOwner.snapshot().facts !== undefined, 'f1 retry finish');
+  assert.equal(loadAttempt, 2);
+  assert.equal(h1.projected.length, 1);
+  assert.deepEqual(h1.projected[0].books, localBooks);
+  assert.deepEqual(h1.projectedFilters[0], { readingState: 'all', sourceKind: 'local', contentKind: 'all' });
+  assert.equal(h1.catalogOwner.snapshot().readbackFailed, false);
+  assert.equal(h1.catalogOwner.snapshot().facts?.fact, 'current');
+
+  // 8b. 3 consecutive filter drifts exhaust retries without calling project() and leave readbackFailed = true.
+  let driftIndex = 0;
+  const driftFilters = [
+    { readingState: 'all', sourceKind: 'online', contentKind: 'all' },
+    { readingState: 'all', sourceKind: 'local', contentKind: 'all' },
+    { readingState: 'all', sourceKind: 'all', contentKind: 'manga' },
+    { readingState: 'all', sourceKind: 'all', contentKind: 'text' },
+  ];
+  let driftFilter = driftFilters[0];
+  const h2 = createCatalogHarness({
+    revision: () => 'scope/11',
+    filter: () => ({ ...driftFilter }),
+    loadAll: async () => makeShelf(onlineBooks, 'all/11'),
+    load: async () => {
+      driftIndex += 1;
+      driftFilter = driftFilters[driftIndex];
+      return makeShelf(onlineBooks, `drift/${driftIndex}`);
+    },
+  });
+  context.after(() => h2.cleanup());
+
+  const b2 = h2.makeBinding('f1-exhaust');
+  h2.catalogOwner.attach(b2);
+  h2.catalogOwner.manual([] as never, b2, 0);
+  await h2.waitUntil(() => !h2.catalogOwner.snapshot().manualRunning && h2.catalogOwner.snapshot().facts !== undefined, 'f1 exhaust finish');
+  assert.equal(h2.loadFilters.length, 3);
+  assert.equal(h2.projected.length, 0);
+  assert.equal(h2.catalogOwner.snapshot().readbackFailed, true);
+  assert.equal(h2.catalogOwner.snapshot().facts?.fact, 'refreshFailed');
+
+  // 8c. BookshelfReadPresentation.accept(..., expectedFilter) ignores stale filter without bumping readGeneration or overwriting snapshot.
+  assert.equal(sameBookshelfFilter({ readingState: 'all', sourceKind: 'online' }, { readingState: 'all', sourceKind: 'online', contentKind: 'all' }), true);
+  assert.equal(sameBookshelfFilter({ readingState: 'all', sourceKind: 'online' }, { readingState: 'all', sourceKind: 'local', contentKind: 'all' }), false);
+
+  h2.store.set('readerBookshelfSourceFilter', 'online');
+  h2.store.set('readerBookshelfContentFilter', 'all');
+  let acceptedCalls = 0;
+  const scene = { owner: { __current: true } as never, instance: 1, mounting: 1, navigation: 1, route: 'bookshelf' };
+  const readPres = new BookshelfReadPresentation(buildShelfReadPorts({
+    bookshelfProjectionScene: () => scene,
+    librarySearch: { host: { sources: () => [], updateShelf: () => {} } } as never,
+    sourceJourney: { snapshot: () => ({ sources: [], tools: { sources: [] } }) } as never,
+    libraryJourney: () => ({ acceptShelfState: () => { acceptedCalls += 1; } }) as never,
+    traceStartupStage: () => {},
+    beginStartupStage: () => 0,
+    endStartupStage: () => {},
+  }));
+  const onlineShelfState = {
+    kind: 'populated' as const,
+    shelf: makeShelf(onlineBooks, 'online/10') as never,
+    continueReading: undefined,
+  };
+  readPres.accept(onlineShelfState, false, true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(acceptedCalls, 1);
+  assert.equal(readPres.snapshot.filter.sourceKind, 'online');
+
+  h2.store.set('readerBookshelfSourceFilter', 'local');
+  const genBeforeStaleAccept = readPres.readGeneration;
+  readPres.accept(
+    { kind: 'populated' as const, shelf: makeShelf(localBooks, 'local/10') as never, continueReading: undefined },
+    true,
+    true,
+    { readingState: 'all', sourceKind: 'online', contentKind: 'all' },
+  );
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(readPres.readGeneration, genBeforeStaleAccept);
+  assert.equal(acceptedCalls, 1);
+  assert.equal(readPres.snapshot.filter.sourceKind, 'online');
+  assert.deepEqual(readPres.snapshot.books.map(book => book.bookId), ['b1']);
+});
+
+test('9. Finding 2: readbackCutoff blocks pre-check and mid-check stale refreshes and clears silently on post-write or rebuilt presentation reads', async context => {
+  const books = [makeBook('src', 'b1')];
+  let failReadback = true;
+  const workerGate = Promise.withResolvers<void>();
+  let holdWorkers = true;
+  let readPres: InstanceType<typeof BookshelfReadPresentation>;
+
+  const h = createCatalogHarness({
+    revision: () => 'scope/12',
+    loadAll: async () => makeShelf(books, 'all/12'),
+    acquireBook: async (seed) => {
+      if (holdWorkers) await workerGate.promise;
+      return { bookId: seed.bookId };
+    },
+    load: async () => {
+      if (failReadback) throw new Error('READBACK_FAIL');
+      return makeShelf(books, 'scope/12');
+    },
+  });
+  context.after(() => h.cleanup());
+
+  const scene = { owner: { __current: true } as never, instance: 1, mounting: 1, navigation: 1, route: 'bookshelf' };
+  const makeReadPres = (getBinding: () => CatalogBinding) => new BookshelfReadPresentation(buildShelfReadPorts({
+    bookshelfProjectionScene: () => scene,
+    librarySearch: { host: { sources: () => [], updateShelf: () => {} } } as never,
+    sourceJourney: { snapshot: () => ({ sources: [], tools: { sources: [] } }) } as never,
+    libraryJourney: () => ({ acceptShelfState: () => {} }) as never,
+    shelfRefreshed: (readGeneration?: number) => {
+      h.catalogOwner.noteShelfRefreshed(getBinding(), readGeneration);
+    },
+    traceStartupStage: () => {},
+    beginStartupStage: () => 0,
+    endStartupStage: () => {},
+  }));
+
+  let activeBinding: CatalogBinding;
+  readPres = makeReadPres(() => activeBinding);
+  activeBinding = {
+    ...h.makeBinding('f2-page1'),
+    readGeneration: () => readPres.readGeneration,
+  };
+  h.catalogOwner.attach(activeBinding);
+
+  // Pre-check read captures G1 before manual check writes.
+  const preShelf = { kind: 'populated' as const, shelf: makeShelf(books, 'scope/12') as never, continueReading: undefined };
+  readPres.accept(preShelf, true);
+  await new Promise(resolve => setImmediate(resolve));
+  const g1 = readPres.readGeneration;
+
+  // Start manual check; while workers are in flight, trigger another read capturing G2.
+  h.catalogOwner.manual([] as never, activeBinding, 0);
+  await h.waitUntil(() => h.acquired.length === 1 && h.catalogOwner.snapshot().manualRunning, 'worker paused');
+  readPres.accept(preShelf, true);
+  await new Promise(resolve => setImmediate(resolve));
+  const g2 = readPres.readGeneration;
+  assert.ok(g2 > g1);
+
+  // Workers finish -> readbackCutoff = g2, readback fails -> refreshFailed active.
+  holdWorkers = false;
+  workerGate.resolve();
+  await h.waitUntil(() => !h.catalogOwner.snapshot().manualRunning && h.catalogOwner.snapshot().readbackFailed, 'manual readback failed');
+  const toastsAtFail = h.transientToasts.length;
+
+  // Late G1 (<= readbackCutoff) and G2 (<= readbackCutoff) completions must NOT clear readbackFailed.
+  h.catalogOwner.noteShelfRefreshed(activeBinding, g1);
+  assert.equal(h.catalogOwner.snapshot().readbackFailed, true);
+  assert.equal(h.catalogOwner.snapshot().facts?.canRetry, true);
+
+  h.catalogOwner.noteShelfRefreshed(activeBinding, g2);
+  assert.equal(h.catalogOwner.snapshot().readbackFailed, true);
+  assert.equal(h.catalogOwner.snapshot().facts?.canRetry, true);
+
+  // Post-write G3 (> readbackCutoff) silently clears readbackFailed with 0 Toast.
+  readPres.accept(preShelf, true);
+  await new Promise(resolve => setImmediate(resolve));
+  const g3 = readPres.readGeneration;
+  assert.ok(g3 > g2);
+  assert.equal(h.catalogOwner.snapshot().readbackFailed, false);
+  assert.equal(h.catalogOwner.snapshot().facts?.canRetry, false);
+  assert.equal(h.transientToasts.length, toastsAtFail);
+
+  // Cross-instance monotonic readGeneration: seed another readback failure, rebuild BookshelfReadPresentation, and clear silently.
+  h.catalogOwner.manual([] as never, activeBinding, 0);
+  await h.waitUntil(() => !h.catalogOwner.snapshot().manualRunning && h.catalogOwner.snapshot().readbackFailed, 'second manual readback failed');
+  const toastsAtFail2 = h.transientToasts.length;
+
+  h.catalogOwner.detach('f2-page1');
+  h.rebindFeedback();
+  const rebuiltReadPres = makeReadPres(() => activeBinding);
+  readPres = rebuiltReadPres;
+  activeBinding = {
+    ...h.makeBinding('f2-page2'),
+    readGeneration: () => rebuiltReadPres.readGeneration,
+  };
+  h.catalogOwner.attach(activeBinding);
+  assert.equal(h.catalogOwner.snapshot().readbackFailed, true);
+  assert.equal(h.transientToasts.length, toastsAtFail2);
+
+  rebuiltReadPres.accept(preShelf, true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(rebuiltReadPres.readGeneration > g3);
+  assert.equal(h.catalogOwner.snapshot().readbackFailed, false);
+  assert.equal(h.catalogOwner.snapshot().facts?.canRetry, false);
+  assert.equal(h.transientToasts.length, toastsAtFail2);
 });
