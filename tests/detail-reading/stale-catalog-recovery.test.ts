@@ -679,7 +679,7 @@ test('P1 diagnostic contracts preserve valid hilog formatting in GESTURE_DROP an
   const syncSnippet = routeSurfaceSource.slice(syncStart, syncEnd);
   assert.equal(syncSnippet.includes('Promise.resolve().then'), true);
   assert.equal(syncSnippet.includes('rootFooterSyncGeneration'), true);
-  assert.equal(syncSnippet.includes('this.onRootFooterStateChange({ route, active });'), true);
+  assert.equal(syncSnippet.includes('this.onRootFooterStateChange({ route, active, destinationCovered });'), true);
 });
 
 test('ensureRemoteSession observes backgroundRefresh against published source.session and notifies onSessionReady', async () => {

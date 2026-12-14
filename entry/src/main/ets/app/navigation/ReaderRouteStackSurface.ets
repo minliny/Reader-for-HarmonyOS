@@ -99,7 +99,7 @@ export struct ReaderRouteStackSurface {
   @BuilderParam titleBarMenus: () => void = this.emptyTitleBarMenus;
   // The detail cover is a single live destination above an external retained reader.
   @Prop @Watch('onRouteChanged') readerDetailActive: boolean = false;
-  @Prop readerDetailScene: ReaderDetailSceneSnapshot | undefined = undefined;
+  @Prop @Watch('syncRootFooterState') readerDetailScene: ReaderDetailSceneSnapshot | undefined = undefined;
   @BuilderParam content: (route: ReaderRouteSurfaceKey, secondaryChrome?: ReaderSecondaryChrome,
     isActiveRootLane?: () => boolean, isActiveDestinationLane?: () => boolean) => void;
   @BuilderParam rootFooter?: () => void;
