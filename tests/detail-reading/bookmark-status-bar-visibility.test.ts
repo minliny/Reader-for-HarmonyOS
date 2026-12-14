@@ -1,15 +1,10 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import {
   READING_COMMON_SPECIFIERS,
   STRICT_BASIC_SERVICES_DEVICE_STUB,
   registerStrictHarmonyHooks,
 } from '../helpers/strict-harmony-hooks.ts';
-
-const ETS_ROOT = fileURLToPath(new URL('../../entry/src/main/ets', import.meta.url));
 
 const hooks = registerStrictHarmonyHooks({
   loadEts: true,
@@ -29,6 +24,9 @@ const { READER_BOOKMARK_RIBBON_WIDTH } = await import(
 const { createReaderControlSessionState, openReaderControlSession } = await import(
   '../../entry/src/main/ets/features/reading/presentation/ReaderControlState.ts'
 );
+const { readerStatusBarTemporarilyVisible } = await import(
+  '../../entry/src/main/ets/features/reading/presentation/ReaderPagePresentationModels.ets'
+);
 const {
   READER_PAGE_CHROME_BATTERY_GAP,
   READER_PAGE_CHROME_BATTERY_HEIGHT,
@@ -42,7 +40,7 @@ const {
   readerBookmarkFeedbackTopBoundary,
   readerBookmarkRibbonSuppressed,
 } = await import('../../entry/src/main/ets/features/reading/ui/ReaderPageGeometryHost.ets');
-const { ReadingChromeState } = await import(
+const { ReadingChromeState, ReadingOverlayState } = await import(
   '../../entry/src/main/ets/features/reading/ui/ReadingRenderState.ets'
 );
 const { ReaderInsetsVp, ReaderRectVp, ReaderWindowMetricsSnapshot } = await import(
@@ -205,16 +203,61 @@ test('toggling control bar never mutates readingLayout().contentTop or sessionPa
   assert.equal(openSig, closedSig);
 });
 
-test('ReadingSurface and ReaderReadingSurfaceHost wire runtime status bar visibility into bookmark ribbon and StatusBarPaper', () => {
-  const readingSurface = fs.readFileSync(path.join(ETS_ROOT, 'features/reading/ui/ReadingSurface.ets'), 'utf8');
-  assert.match(readingSurface, /@StorageProp\('readerTopInfoSuppressed'\)\s+private\s+topInfoSuppressed:\s*boolean\s*=\s*false;/);
-  assert.match(readingSurface, /readerBookmarkRibbonSuppressed\(this\.topInfoSuppressed,\s*this\.bookmark\.topAccessoryY,\s*this\.layout\)/);
+test('canonical readerStatusBarTemporarilyVisible reveals status bar during stageFlying even when hideStatusBar is enabled', () => {
+  const closedSession = createReaderControlSessionState();
+  const openSession = openReaderControlSession(closedSession, {
+    showDurationMs: 0, dismissDurationMs: 0, morphDurationMs: 0, navigateDurationMs: 0,
+  });
+  const overlay = new ReadingOverlayState();
+  assert.equal(overlay.launchRenderWorkBlocked(), false);
+  assert.equal(readerStatusBarTemporarilyVisible({
+    controlSession: closedSession,
+    sessionControlClosing: false,
+    launchRenderWorkBlocked: overlay.launchRenderWorkBlocked(),
+    windowControlsPresented: false,
+  }), false);
+  assert.equal(readerEffectiveHideStatusBar(true, false), true);
 
-  const surfaceHost = fs.readFileSync(path.join(ETS_ROOT, 'features/reading/ui/ReaderReadingSurfaceHost.ets'), 'utf8');
-  assert.match(surfaceHost, /private\s+effectiveStatusBarVisible\(\):\s*boolean/);
-  assert.match(surfaceHost, /if\s*\(\s*this\.effectiveStatusBarVisible\(\)\s*\)\s*\{\s*ReaderStatusBarPaper\(/);
+  overlay.sessionLaunch = {
+    ownership: 'stage',
+    sample: { finished: false },
+  } as never;
+  assert.equal(overlay.launchRenderWorkBlocked(), true);
+  const visibleDuringStageFlying = readerStatusBarTemporarilyVisible({
+    controlSession: closedSession,
+    sessionControlClosing: false,
+    launchRenderWorkBlocked: overlay.launchRenderWorkBlocked(),
+    windowControlsPresented: false,
+  });
+  assert.equal(visibleDuringStageFlying, true);
+  assert.equal(readerEffectiveHideStatusBar(true, visibleDuringStageFlying), false);
 
-  const turnController = fs.readFileSync(path.join(ETS_ROOT, 'features/reading/ui/ReaderPageTurnController.ets'), 'utf8');
-  assert.match(turnController, /bookmarkPullPaperTop\(\):\s*number[\s\S]*?bookmarkPullPaperTop\(layout,\s*hideStatusBar\)/);
-  assert.match(turnController, /buildBookmarkSnapshot\([\s\S]*?bookmarkRibbonPaperTop\(layout,\s*hideStatusBar,\s*cornerLayout\)/);
+  overlay.sessionLaunch = {
+    ownership: 'stage',
+    sample: { finished: true },
+  } as never;
+  assert.equal(overlay.launchRenderWorkBlocked(), false);
+  assert.equal(readerStatusBarTemporarilyVisible({
+    controlSession: closedSession,
+    sessionControlClosing: false,
+    launchRenderWorkBlocked: overlay.launchRenderWorkBlocked(),
+    windowControlsPresented: false,
+  }), false);
+
+  assert.equal(readerStatusBarTemporarilyVisible({
+    controlSession: openSession,
+    sessionControlClosing: false,
+    launchRenderWorkBlocked: false,
+  }), true);
+  assert.equal(readerStatusBarTemporarilyVisible({
+    controlSession: closedSession,
+    sessionControlClosing: true,
+    launchRenderWorkBlocked: false,
+  }), true);
+  assert.equal(readerStatusBarTemporarilyVisible({
+    controlSession: closedSession,
+    sessionControlClosing: false,
+    launchRenderWorkBlocked: false,
+    windowControlsPresented: true,
+  }), true);
 });

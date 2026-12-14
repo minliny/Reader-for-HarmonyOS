@@ -30,6 +30,7 @@ import {
   readerBookmarkWellTint,
 } from '../presentation/ReaderBookmarkProjection';
 import type { ReaderPageChromeSnapshot } from '../presentation/ReaderPageChromeModel';
+import { readerStatusBarTemporarilyVisible } from '../presentation/ReaderPagePresentationModels';
 import { readerAppearanceThemeStyle } from './ReaderAppearanceRenderStyle';
 import { formatReaderAutoPageFullTimerSummary } from './ReaderAutoPageState';
 import { READER_BOOK_TURN_CURRENT_PAGE_SNAPSHOT_ID } from './BookTurnNativeBridge';
@@ -173,7 +174,12 @@ export struct ReaderMountedReadingScene {
   private effectiveStatusBarVisible(): boolean {
     return !readerEffectiveHideStatusBar(
       this.chrome.readerSettingsSnapshot.hideStatusBar,
-      this.chrome.windowControlsPresented || readerControlHostVisible(this.chrome.controlSession),
+      readerStatusBarTemporarilyVisible({
+        controlSession: this.chrome.controlSession,
+        sessionControlClosing: this.chrome.sessionControlClosing,
+        launchRenderWorkBlocked: this.overlayState.launchRenderWorkBlocked(),
+        windowControlsPresented: this.chrome.windowControlsPresented,
+      }),
     );
   }
 

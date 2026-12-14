@@ -65,6 +65,7 @@ import {
 import type { ReaderReadingLayoutSnapshot } from './ReaderLayoutGeometry';
 import type { ReaderPageTurnDirection } from './ReaderPageGestureState';
 import { readerControlContentLocation, readerControlHostVisible } from '../presentation/ReaderControlState';
+import { readerStatusBarTemporarilyVisible } from '../presentation/ReaderPagePresentationModels';
 import type { ReadingSessionResources } from './ReadingSessionContext';
 
 export interface ReaderViewportEffects {
@@ -704,17 +705,23 @@ export class ReaderViewportAndPrefsController {
   applyWindowPolicyForChromeOwner(): void {
     if (!this.ctx.renderState.published.mounted || !this.ctx.route.isReaderIdentityCurrent()) return;
     const wasPresented = this.ctx.renderState.chrome.windowControlsPresented;
-    const controlsPresented = readerControlHostVisible(this.ctx.shared.controlDirectory.visualSession()) ||
+    const visualSession = this.ctx.shared.controlDirectory.visualSession();
+    const controlsPresented = readerControlHostVisible(visualSession) ||
       this.ctx.renderState.chrome.sessionControlClosing;
     this.ctx.renderState.chrome.windowControlsPresented = controlsPresented;
     if (wasPresented && !controlsPresented) {
       this.requestReaderWindowChrome();
     }
     this.syncVolumeKeyPolicy();
-    setReaderTopInfoSuppressed(this.ctx.route.windowChromeActive() && controlsPresented);
+    const statusBarTemporarilyVisible = readerStatusBarTemporarilyVisible({
+      controlSession: visualSession,
+      sessionControlClosing: this.ctx.renderState.chrome.sessionControlClosing,
+      launchRenderWorkBlocked: this.ctx.renderState.overlay.launchRenderWorkBlocked(),
+      windowControlsPresented: controlsPresented,
+    });
+    setReaderTopInfoSuppressed(this.ctx.route.windowChromeActive() && statusBarTemporarilyVisible);
     if (this.ctx.route.windowChromeActive() && this.ctx.route.appForeground()) {
-      const stageFlying = this.ctx.renderState.overlay.launchRenderWorkBlocked();
-      void this.applyReaderWindowPolicy(this.settingsSnapshot(), controlsPresented || stageFlying)
+      void this.applyReaderWindowPolicy(this.settingsSnapshot(), statusBarTemporarilyVisible)
         .catch((_error: Error): void => { /* Window policy update is best-effort on transition. */ });
       return;
     }
@@ -730,7 +737,12 @@ export class ReaderViewportAndPrefsController {
   }
 
   private shouldForceStatusBarVisible(): boolean {
-    return readerControlHostVisible(this.ctx.renderState.chrome.controlSession);
+    return readerStatusBarTemporarilyVisible({
+      controlSession: this.ctx.shared.controlDirectory.visualSession(),
+      sessionControlClosing: this.ctx.renderState.chrome.sessionControlClosing,
+      launchRenderWorkBlocked: this.ctx.renderState.overlay.launchRenderWorkBlocked(),
+      windowControlsPresented: this.ctx.renderState.chrome.windowControlsPresented,
+    });
   }
 
   applyReaderWindowPolicy(

@@ -98,6 +98,7 @@ export interface ReaderAdjacentPageEvidence {
   readonly currentKey: () => ReadingPaginationKey;
   readonly chapterKey: (chapterIndex: number) => ReadingPaginationKey | undefined;
   readonly lastVisibleScalar: () => number;
+  readonly chapterStartsAtPage?: () => boolean;
   readonly gapText?: (startScalar: number, endScalar: number) => string | undefined;
 }
 
@@ -367,7 +368,19 @@ export class ReaderPhysicalPaginationOwner<TFragment> {
       const prefix = this.draft;
       const previousRequest = prefix !== undefined && prefix.matches(key) ?
         prefix.previousRequestForPageStart(page.startScalar) : undefined;
-      return previousRequest === undefined ? undefined : new ReaderPageTurnTarget(page.chapterIndex, previousRequest);
+      if (previousRequest !== undefined) {
+        return new ReaderPageTurnTarget(page.chapterIndex, previousRequest);
+      }
+      if (page.chapterStartsAtPage?.() === true && previousChapterIndex !== undefined) {
+        const candidatePreviousKey = page.chapterKey(previousChapterIndex);
+        if (candidatePreviousKey !== undefined && candidatePreviousKey.layoutSignature === key.layoutSignature) {
+          const prevLast = this.index.findLastPage(candidatePreviousKey);
+          if (prevLast !== undefined) {
+            return new ReaderPageTurnTarget(prevLast.key.chapterIndex, prevLast.startScalar);
+          }
+        }
+      }
+      return undefined;
     }
     const candidatePreviousKey = containingPage.pageIndex === 0 && previousChapterIndex !== undefined ?
       page.chapterKey(previousChapterIndex) : undefined;

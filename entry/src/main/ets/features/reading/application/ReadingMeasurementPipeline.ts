@@ -83,6 +83,7 @@ export interface ReadingMeasurementDocument {
   readonly map: ReadingSurfaceLayoutMap;
   readonly ranges: ParagraphRange[];
   readonly offset: number;
+  readonly requireChapterStart?: boolean;
 }
 
 export interface ReadingMeasurementContent {
@@ -229,11 +230,15 @@ export function planForwardReadingMeasurement(
   content: string,
   map: ReadingSurfaceLayoutMap,
   ranges: ParagraphRange[],
+  requireChapterStart: boolean = false,
 ): ReadingMeasurementStart {
   const scalarCount = map.scalarCount();
   if (requested < map.residentStart()) return { expand: 'before', offset: requested, progress: 0 };
   if (requested >= map.residentEnd() && map.residentEnd() < scalarCount) {
     return { expand: 'after', offset: requested, progress: 0 };
+  }
+  if (requireChapterStart && map.residentStart() > 0) {
+    return { expand: 'before', offset: requested, progress: 0 };
   }
   const last = lastMeasurableParagraphScalar(content, map, ranges);
   const offset = Math.max(ranges[0].startScalar, Math.min(last, requested));
@@ -589,7 +594,13 @@ export class ReadingMeasurementCoordinator {
         content.presentEmpty(emptyEnd);
         return;
       }
-      const start = planForwardReadingMeasurement(document.offset, document.content, document.map, document.ranges);
+      const start = planForwardReadingMeasurement(
+        document.offset,
+        document.content,
+        document.map,
+        document.ranges,
+        document.requireChapterStart === true,
+      );
       if (start.expand !== undefined) content.expand(start.expand);
       else content.measureForward(start);
     } catch (error) {

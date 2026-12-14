@@ -111,7 +111,7 @@ const hooks = registerStrictHarmonyHooks({
     '../platform/ReaderDocumentPickerActivity': 'export class ReaderDocumentPickerActivity { static bind() {} static setForeground() {} static destroy() {} }',
     '../../../app/ReaderBrightnessWriter': 'export class ReaderBrightnessWriter { reset() {} }',
     '../../../ui/foundation/ReaderFonts': 'export async function prepareReaderFontFamily() {} export function readerFontFamilyReady() { return true; }',
-    '../presentation/ReaderPageChromeModel': 'export class ReaderPageChromeSnapshot {} export function setReaderTopInfoSuppressed() {}',
+    '../presentation/ReaderPageChromeModel': 'export class ReaderPageChromeSnapshot {} export function setReaderTopInfoSuppressed(suppressed) { globalThis.__readerTestDeps?.onTopInfoSuppressed?.(suppressed); }',
     '../application/ReaderAppearanceGateway': 'export class ReaderAppearanceGateway { constructor() { return globalThis.__readerTestDeps.makeAppearanceGateway(); } }',
     '../application/ReaderChineseConversionGateway': 'export class ReaderChineseConversionGateway {}',
     '../application/ReadingMeasurementPipeline': 'export function readingGestureInset(floor, gesture, nav) { return Math.max(floor, gesture, nav); }',
@@ -428,6 +428,57 @@ test('concurrent ensureAppearanceLoaded and ensureSettingsLoaded do not cancel e
   } finally {
     deferredSettingsResolver = undefined;
     deferredAppearanceResolver = undefined;
+    ReaderWindowCoordinator.destroyWindow();
+    if (prevAppStorage === undefined) delete globalThis['AppStorage'];
+    else globalThis['AppStorage'] = prevAppStorage;
+  }
+});
+
+test('stageFlying (launchRenderWorkBlocked === true) keeps system status bar visible and suppresses page-owned top info even when hideStatusBar is enabled', async () => {
+  const prevAppStorage = globalThis['AppStorage'];
+  const storageMap = new Map<string, unknown>();
+  globalThis['AppStorage'] = {
+    get: (k: string) => storageMap.get(k),
+    setOrCreate: (k: string, v: unknown) => { storageMap.set(k, v); },
+  };
+  const topInfoSuppressedCalls: boolean[] = [];
+  globalThis['__readerTestDeps'].onTopInfoSuppressed = (suppressed: boolean) => {
+    topInfoSuppressedCalls.push(suppressed);
+  };
+  const fakeWin = makeFakeWindow();
+  try {
+    await ReaderWindowCoordinator.install(fakeWin);
+    await flushMicrotasks();
+
+    let stageFlying = true;
+    const flags = {
+      mounted: true,
+      identityCurrent: true,
+      windowChromeActive: true,
+      appForeground: true,
+      hideStatusBar: true,
+    };
+    const { ctx, state, effects } = makeControllerContext(flags);
+    state.overlay.launchRenderWorkBlocked = () => stageFlying;
+    const controller = new ReaderViewportAndPrefsController(ctx, effects);
+    controller.beginWindowPolicyOwnership(1);
+
+    controller.applyWindowPolicyForChromeOwner();
+    await flushMicrotasks();
+    assert.equal(topInfoSuppressedCalls.at(-1), true);
+    assert.equal(fakeWin.barWrites.filter(entry => entry.bar === 'status').at(-1)?.enable, true);
+
+    await controller.applyReaderWindowPolicy();
+    await flushMicrotasks();
+    assert.equal(fakeWin.barWrites.filter(entry => entry.bar === 'status').at(-1)?.enable, true);
+
+    stageFlying = false;
+    controller.applyWindowPolicyForChromeOwner();
+    await flushMicrotasks();
+    assert.equal(topInfoSuppressedCalls.at(-1), false);
+    assert.equal(fakeWin.barWrites.filter(entry => entry.bar === 'status').at(-1)?.enable, false);
+  } finally {
+    delete globalThis['__readerTestDeps'].onTopInfoSuppressed;
     ReaderWindowCoordinator.destroyWindow();
     if (prevAppStorage === undefined) delete globalThis['AppStorage'];
     else globalThis['AppStorage'] = prevAppStorage;
