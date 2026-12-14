@@ -22,6 +22,7 @@ export interface SourceManagementSnapshot {
   readonly original?: RulesMutationSnapshot;
   readonly statusKind: SourceManagementStatusKind;
   readonly statusMessage: string;
+  readonly statusRevision?: number;
   /** A recovery warning belongs to the original notice, not the list's error slot. */
   readonly recoveryWarning?: boolean;
   readonly revision: number;
@@ -226,32 +227,38 @@ export class SourceOrchestrator {
     return this.lease?.identity === identity && this.lease.active() && ReaderRuntimeOwner.isCurrent(this.owner);
   }
 
-  async reload(identity: string, explicitActionRevision: number = this.explicitActionRevision): Promise<void> {
-    if (!this.isCurrent(identity)) return;
-    const generation = ++this.readGeneration;
+  private async readSourcesSnapshot(identity: string, generation: number): Promise<BookSource[]> {
     const current = (): boolean => this.isCurrent(identity) && this.readGeneration === generation;
     const warm = this.owner.sourceManagementCatalogRevision() === this.prewarmRevision ? this.prewarmRead : undefined;
     this.prewarmRead = undefined;
+    if (warm !== undefined) {
+      try {
+        const warmSources = await warm;
+        if (current() && this.owner.sourceManagementCatalogRevision() !== this.prewarmRevision) {
+          return await this.gateway.loadSources(undefined, true, current);
+        }
+        return warmSources;
+      } catch (_) {
+        return await this.gateway.loadSources(undefined, true, current);
+      }
+    }
+    return await this.gateway.loadSources(undefined, true, current);
+  }
+
+  async reload(identity: string, explicitActionRevision: number = this.explicitActionRevision): Promise<void> {
+    if (!this.isCurrent(identity)) return;
+    const generation = ++this.readGeneration;
     if (this.snapshot.revision === 0 && this.status.kind === 'idle') this.publish('loading', '');
     try {
-      let sources: BookSource[];
-      if (warm !== undefined) {
-        try {
-          sources = await warm;
-          if (current() && this.owner.sourceManagementCatalogRevision() !== this.prewarmRevision)
-            sources = await this.gateway.loadSources(undefined, true, current);
-        }
-        catch (_) { sources = await this.gateway.loadSources(undefined, true, current); }
-      } else {
-        sources = await this.gateway.loadSources(undefined, true, current);
-      }
-      if (!current()) return;
+      const sources = await this.readSourcesSnapshot(identity, generation);
+      if (!this.isCurrent(identity) || this.readGeneration !== generation) return;
       this.listReadError = undefined;
       if (this.status.kind === 'loading') this.publish('idle', '', sources);
       else this.publishSnapshot(sources);
       this.observe('source.readback', identity, sources.length);
     } catch (error) {
-      if (current() && this.explicitActionRevision === explicitActionRevision) {
+      if (this.isCurrent(identity) && this.readGeneration === generation &&
+        this.explicitActionRevision === explicitActionRevision) {
         this.listReadError = errorMessageOf(error);
         this.publishSnapshot();
       }
@@ -725,6 +732,49 @@ export class SourceOrchestrator {
     }
   }
 
+  private async refreshAfterMutation(identity: string, message: string, includeCatalog: boolean): Promise<void> {
+    if (this.scheduledRefresh >= 0) {
+      clearTimeout(this.scheduledRefresh);
+      this.scheduledRefresh = -1;
+    }
+    const actionRevision = ++this.explicitActionRevision;
+    this.listReadError = undefined;
+    this.status = { kind: 'success', message };
+    const readGen = ++this.readGeneration;
+    const catalogGen = includeCatalog ? ++this.catalogGeneration : this.catalogGeneration;
+    const sourcesPromise = this.readSourcesSnapshot(identity, readGen);
+    const catalogPromise: Promise<SourceGroupCatalogData | undefined> = includeCatalog
+      ? this.gateway.loadSourceGroupCatalog((): boolean => this.isCurrent(identity) && this.catalogGeneration === catalogGen)
+      : Promise.resolve(undefined);
+    const results = await Promise.allSettled([sourcesPromise, catalogPromise]);
+    if (!this.isCurrent(identity)) return;
+    const sourcesResult = results[0];
+    const catalogResult = results[1];
+    if (includeCatalog && this.catalogGeneration === catalogGen) {
+      if (catalogResult.status === 'fulfilled' && catalogResult.value !== undefined) {
+        this.snapshot = { ...this.snapshot, catalog: catalogResult.value };
+      } else if (catalogResult.status === 'rejected' && this.explicitActionRevision === actionRevision &&
+        this.status.recoveryWarning !== true &&
+        (sourcesResult.status === 'fulfilled' || this.listReadError === undefined)) {
+        this.status = { kind: 'warning', message: errorMessageOf(catalogResult.reason), catalogWarning: true };
+      }
+    }
+    if (this.readGeneration === readGen) {
+      if (sourcesResult.status === 'fulfilled') {
+        this.listReadError = undefined;
+        this.publishSnapshot(sourcesResult.value);
+        this.observe('source.readback', identity, sourcesResult.value.length);
+      } else {
+        if (this.explicitActionRevision === actionRevision) {
+          this.listReadError = errorMessageOf(sourcesResult.reason);
+        }
+        this.publishSnapshot();
+      }
+    } else if (includeCatalog && this.catalogGeneration === catalogGen) {
+      this.publishSnapshot();
+    }
+  }
+
   private mutate<T>(identity: string, work: (current: () => boolean) => Promise<T>,
     groups: boolean = false): Promise<T | undefined> {
     return this.writes.enqueue(async (): Promise<T | undefined> => {
@@ -733,9 +783,7 @@ export class SourceOrchestrator {
       try {
         const result = await work(current);
         if (current()) {
-          this.publishUserStatus('success', typeof result === 'string' ? result : '');
-          await this.reload(identity);
-          if (groups) await this.refreshCatalog(identity);
+          await this.refreshAfterMutation(identity, typeof result === 'string' ? result : '', groups);
         }
         return result;
       } catch (error) {
@@ -765,6 +813,7 @@ export class SourceOrchestrator {
     this.snapshot = { sources: sources ?? s.sources, catalog: s.catalog, subscriptions: s.subscriptions,
       original: this.gateway.originalMutationSnapshot(), statusKind: this.listReadError === undefined ? this.status.kind : 'error',
       statusMessage: this.listReadError ?? this.status.message,
+      statusRevision: this.explicitActionRevision,
       recoveryWarning: this.listReadError === undefined && this.status.recoveryWarning === true,
       revision: sources === undefined ? s.revision : s.revision + 1 };
     this.lease?.emit(this.snapshot);

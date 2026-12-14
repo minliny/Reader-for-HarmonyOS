@@ -1152,3 +1152,70 @@ test('H3: previewSubscriptions aggregates failures and beginLogin handles webvie
     host.detach('h3-misc');
   }
 });
+
+test('editGroup refreshes sources and catalog in a single combined snapshot without double reload', async () => {
+  currentSnapshot = { blocked: false, method: '', message: '' };
+  const fixture = (globalThis as Record<string, unknown>).__sourceOrchTest as { nextCatalog?: () => unknown };
+  const previous = fixture.nextCatalog;
+  let catalogVersion = 10;
+  let loadSourcesCalls = 0;
+  let loadCatalogCalls = 0;
+  let notifyCatalogChange: (() => void) | undefined;
+  fixture.nextCatalog = () => {
+    loadCatalogCalls += 1;
+    return {
+      version: 1,
+      revision: catalogVersion,
+      groups: [{ groupId: 'g1', name: 'Renamed' }],
+      memberships: [],
+    };
+  };
+  const owner = {
+    ...createOwner(),
+    observeSourceManagementChanges(callback: () => void) {
+      notifyCatalogChange = callback;
+      return () => {};
+    },
+    async loadSources() {
+      loadSourcesCalls += 1;
+      return [{ sourceId: 's1', name: 'S1', baseUrl: 'https://s1.example', category: 'novel', enabled: true, enabledExplore: true }];
+    },
+    async mutateSourceGroup(input: Record<string, unknown>) {
+      catalogVersion += 1;
+      notifyCatalogChange?.();
+      return { version: 1, revision: catalogVersion, action: input.action, groupId: 'g1', affectedSourceIds: [] };
+    },
+  };
+  const emitted: Array<{ revision: number; statusKind: string; statusMessage: string; catalogRevision?: number }> = [];
+  const host = new SourceOrchestrator(owner as never);
+  host.attach('single-emit', () => true, (snap) => {
+    emitted.push({
+      revision: snap.revision,
+      statusKind: snap.statusKind,
+      statusMessage: snap.statusMessage,
+      catalogRevision: snap.catalog?.revision,
+    });
+  });
+  try {
+    await flushAsyncReads();
+    const sourcesBefore = loadSourcesCalls;
+    const catalogBefore = loadCatalogCalls;
+    const emittedBefore = emitted.length;
+
+    const ok = await host.editGroup('single-emit', { action: 'rename', groupId: 'g1', nameDraft: 'Renamed' });
+    assert.equal(ok, true);
+    assert.equal(loadSourcesCalls - sourcesBefore, 1);
+    assert.equal(loadCatalogCalls - catalogBefore, 1);
+    assert.equal(emitted.length - emittedBefore, 1);
+    assert.equal(emitted[emitted.length - 1]?.statusKind, 'success');
+    assert.equal(emitted[emitted.length - 1]?.statusMessage, '分组已保存');
+    assert.equal(emitted[emitted.length - 1]?.catalogRevision, 11);
+
+    // Wait past the 150ms observer debounce window to ensure no duplicate reload fires.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.equal(loadSourcesCalls - sourcesBefore, 1);
+  } finally {
+    host.detach('single-emit');
+    fixture.nextCatalog = previous;
+  }
+});
