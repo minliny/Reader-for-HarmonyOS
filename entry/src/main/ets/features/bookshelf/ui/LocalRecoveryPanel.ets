@@ -3,9 +3,14 @@ import {
   LocalRecoveryGateway as LocalRecoveryClient,
   type LocalRecoveryLiveDatabaseProof,
   type LocalRecoveryOutcome,
-  type LocalRecoveryRollbackDecision,
 } from '../application/LocalRecoveryGateway';
-import { isLocalRecoveryDialogReady, type LocalRecoveryDialogKind } from '../../../common/LocalRecoveryFormat';
+import {
+  formatLocalRecoveryOutcomeMessage,
+  isLocalRecoveryDialogReady,
+  localRecoveryConfirmationText,
+  type LocalRecoveryDialogKind,
+  type LocalRecoveryRollbackDecision,
+} from '../../../common/LocalRecoveryFormat';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { ReaderFormField } from '../../../ui/controls/ReaderFormField';
 import { ReaderFormRow } from '../../../ui/controls/ReaderFormRow';
@@ -39,47 +44,6 @@ interface PendingRollbackDecision {
   password: string;
   confirmedProof?: LocalRecoveryLiveDatabaseProof;
 }
-
-interface ConfirmationText { title: string; action: string; message: string; }
-const EXPORT_CONFIRMATION: ConfirmationText = { title: '立即备份', action: '确认备份', message: '' };
-const UNLOCK_CONFIRMATION: ConfirmationText = { title: '输入恢复包口令', action: '确认', message: '' };
-const APPLY_CONFIRMATION: ConfirmationText = { title: '恢复本地阅读库', action: '确认恢复',
-  message: '恢复包将替换当前阅读库。导入的联网书源和自动更新需重新启用。' };
-const ROLLBACK_CONFIRMATION: ConfirmationText = { title: '回退未完成的恢复', action: '确认回退',
-  message: '将用恢复前的检查点替换当前阅读库。' };
-const CONFIRM_DISCARD_ROLLBACK_CONFIRMATION: ConfirmationText = { title: '确认回退', action: '确认回退',
-  message: '备份之后的更改将被丢弃，是否继续回退到恢复前的检查点？' };
-const NOT_COMMITTED_DECISION_CONFIRMATION: ConfirmationText = { title: '上次回退未完成', action: '重新回滚',
-  message: '上次物理回退尚未提交。您可以重新回滚，或保留当前书库。' };
-const UNKNOWN_DECISION_CONFIRMATION: ConfirmationText = { title: '无法确认上次回退状态', action: '重新回滚',
-  message: '无法确认上次回退是否完成。您可以重新回滚，或保留当前书库。' };
-const DISCARD_SYSTEM_CORRUPT_CONFIRMATION: ConfirmationText = { title: '清除损坏迁移记录', action: '确认清除',
-  message: '将清除已隔离的损坏系统迁移记录，之后可手动恢复本地备份。' };
-
-const EMPTY_CONFIRMATION: ConfirmationText = { title: '', action: '', message: '' };
-
-function confirmationText(dialog?: LocalRecoveryDialogKind, decision?: LocalRecoveryRollbackDecision): ConfirmationText {
-  switch (dialog) {
-    case 'export': return EXPORT_CONFIRMATION;
-    case 'unlock': return UNLOCK_CONFIRMATION;
-    case 'apply': return APPLY_CONFIRMATION;
-    case 'rollback': return ROLLBACK_CONFIRMATION;
-    case 'confirmDiscardRollback': return CONFIRM_DISCARD_ROLLBACK_CONFIRMATION;
-    case 'rollbackDecision':
-      return decision === 'notCommitted' ? NOT_COMMITTED_DECISION_CONFIRMATION : UNKNOWN_DECISION_CONFIRMATION;
-    case 'discardSystemCorrupt': return DISCARD_SYSTEM_CORRUPT_CONFIRMATION;
-    default: return EMPTY_CONFIRMATION;
-  }
-}
-
-const MESSAGES: ReadonlyMap<string, string> = new Map<string, string>([
-  ['exported', '恢复包已导出。'],
-  ['restored', '阅读库已恢复。'],
-  ['rolledBack', '已回退到恢复前的阅读库。'],
-  ['rejected', '恢复包未通过校验，请核对口令与文件完整性。'],
-  ['tooLarge', '备份超过恢复包大小限制。'],
-  ['failed', '备份或恢复操作未完成，请重试。'],
-]);
 
 interface LocalRecoveryDialogWidth {
   width: number;
@@ -142,7 +106,7 @@ export struct LocalRecoveryPanel {
     return this.current(generation) && this.foreground && !this.externalBusy && !this.running && this.isInputAllowed();
   }
 
-  private async readPending(generation: number): Promise<void> {
+  private async readPending(generation: number): Promise<boolean> {
     this.phase = 'loading';
     try {
       const status = await this.gateway.pendingRecovery();
@@ -153,8 +117,13 @@ export struct LocalRecoveryPanel {
         this.systemCorrupt = systemCorrupt;
         this.needsPassword = status?.needsPassphrase === true;
         this.phase = 'ready';
+        return true;
       }
-    } catch (_) { if (this.current(generation)) this.phase = 'failed'; }
+      return false;
+    } catch (_) {
+      if (this.current(generation)) this.phase = 'failed';
+      return false;
+    }
   }
 
   private async discardSystemCorrupt(opening: number): Promise<void> {
@@ -224,7 +193,7 @@ export struct LocalRecoveryPanel {
       } else if (dialog === 'confirmDiscardRollback') {
         this.password = this.pendingDecision?.password ?? '';
         void this.run('confirmDiscardRollback', generation);
-      } else {
+      } else if (dialog !== 'rollbackDecision') {
         void this.run(dialog, generation);
       }
       return;
@@ -267,17 +236,19 @@ export struct LocalRecoveryPanel {
       else if (result.state === 'passphraseRequired') {
         this.dialog = 'unlock';
         this.dialogVisible = true;
-      } else if (result.rollbackDecision === 'liveProofStale') {
-        this.pendingDecision = {
-          decision: 'liveProofStale',
-          password,
-          confirmedProof: result.rollbackReobservedProof,
-        };
-        this.dialog = 'confirmDiscardRollback';
-        this.dialogVisible = true;
-      } else if (result.rollbackDecision === 'notCommitted' || result.rollbackDecision === 'unknown') {
-        this.pendingDecision = { decision: result.rollbackDecision, password };
-        this.dialog = 'rollbackDecision';
+      } else if (result.rollbackDecision === 'liveProofStale' ||
+        result.rollbackDecision === 'notCommitted' ||
+        result.rollbackDecision === 'unknown') {
+        const decision: LocalRecoveryRollbackDecision = result.rollbackDecision;
+        const ready = await this.readPending(generation);
+        if (!current() || !ready) {
+          this.clearPendingRollbackDecision();
+          return;
+        }
+        this.pendingDecision = decision === 'liveProofStale'
+          ? { decision, password, confirmedProof: result.rollbackReobservedProof }
+          : { decision, password };
+        this.dialog = decision === 'liveProofStale' ? 'confirmDiscardRollback' : 'rollbackDecision';
         this.dialogVisible = true;
       } else {
         this.clearPendingRollbackDecision();
@@ -329,15 +300,8 @@ export struct LocalRecoveryPanel {
   }
 
   private report(result: LocalRecoveryOutcome, current: () => boolean): void {
-    let message = MESSAGES.get(result.state);
-    if (result.state === 'rolledBack' && result.rollbackSuperseded === true) {
-      message = '已回退到恢复前的阅读库，书库已被之后的恢复操作替换。';
-    } else if (result.rollbackKeptCurrent === true) {
-      message = '已保留当前阅读库。';
-    }
+    const message = formatLocalRecoveryOutcomeMessage(result);
     if (message === undefined) return;
-    if (result.included !== undefined && result.missing !== undefined)
-      message += `包含原书 ${result.included} 本，缺少原书 ${result.missing} 本。`;
     this.feedback.show(() => this.getUIContext(), { message, duration: READER_FEEDBACK_ACTION_MS },
       (): boolean => current() && this.foreground);
   }
@@ -459,8 +423,8 @@ export struct LocalRecoveryPanel {
     if (this.dialog === 'export' && this.password !== '') {
       this.repeatCredentialField();
     }
-    if (this.dialog !== undefined && confirmationText(this.dialog, this.pendingDecision?.decision).message !== '') {
-      Text(confirmationText(this.dialog, this.pendingDecision?.decision).message).fontColor(readerAppColor('TOK_MESSAGE_MUTED', this.scheme));
+    if (this.dialog !== undefined && localRecoveryConfirmationText(this.dialog, this.pendingDecision?.decision).message !== '') {
+      Text(localRecoveryConfirmationText(this.dialog, this.pendingDecision?.decision).message).fontColor(readerAppColor('TOK_MESSAGE_MUTED', this.scheme));
     }
   }
 
@@ -469,7 +433,7 @@ export struct LocalRecoveryPanel {
       ReaderDialogSurface({
         specId: 'json-import',
         containerWidthVp: $$.width,
-        title: confirmationText(this.dialog, this.pendingDecision?.decision).title,
+        title: localRecoveryConfirmationText(this.dialog, this.pendingDecision?.decision).title,
         showCloseButton: this.dialog === 'rollbackDecision',
         closeEnabled: this.input(this.generation),
         onClose: (): void => this.dismissAction('cancel', this.generation),
@@ -478,7 +442,7 @@ export struct LocalRecoveryPanel {
           new DialogActionView('rerollback', '重新回滚', 'danger', this.input(this.generation)),
         ] : [
           new DialogActionView('cancel', '取消', 'default', true, true),
-          new DialogActionView('confirm', confirmationText(this.dialog, this.pendingDecision?.decision).action,
+          new DialogActionView('confirm', localRecoveryConfirmationText(this.dialog, this.pendingDecision?.decision).action,
             this.dialog === 'apply' || this.dialog === 'rollback' ||
               this.dialog === 'confirmDiscardRollback' || this.dialog === 'discardSystemCorrupt' ? 'danger' : 'primary',
             this.dialog !== undefined && this.input(this.generation) &&

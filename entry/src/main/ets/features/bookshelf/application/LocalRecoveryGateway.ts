@@ -23,8 +23,12 @@ import {
   recoveryReserve, recoveryText, recoveryUtf8, recoveryVisitFile, recoveryWithFile, sealPlainRecoveryFile,
   sealRecoveryFile, selectRecoveryDocument,
 } from '../../../platform/backup/LocalRecoveryFile';
-import { readLocalRecoveryFileErrorReason, resolveCoreRecoveryPassphrase } from '../../../common/LocalRecoveryFormat';
-export type LocalRecoveryRollbackDecision = 'liveProofStale' | 'notCommitted' | 'unknown';
+import {
+  type LocalRecoveryRollbackDecision,
+  readLocalRecoveryFileErrorReason,
+  resolveCoreRecoveryPassphrase,
+} from '../../../common/LocalRecoveryFormat';
+export type { LocalRecoveryRollbackDecision };
 
 export interface LocalRecoveryRollbackOptions {
   confirmDiscardChanges?: boolean;
@@ -496,15 +500,18 @@ export class LocalRecoveryGateway {
   }
 
   preparePhysicalRollbackConfirmation(passphrase: string, admit?: Admission): Promise<LocalRecoveryOutcome> {
-    return this.runDispatchedPhysicalDecision(passphrase, admit, async (): Promise<LocalRecoveryOutcome> => {
-      const reobservedProof = await this.observeLiveDatabaseProof();
-      if (!this.validLiveDatabaseProof(reobservedProof)) return { state: 'interrupted' };
-      return {
-        state: 'interrupted',
-        rollbackDecision: 'liveProofStale',
-        rollbackReobservedProof: reobservedProof,
-      };
-    });
+    return this.runDispatchedPhysicalDecision(passphrase, admit, (): Promise<LocalRecoveryOutcome> =>
+      this.reobserveLiveProofOutcome());
+  }
+
+  private async reobserveLiveProofOutcome(): Promise<LocalRecoveryOutcome> {
+    const reobservedProof = await this.observeLiveDatabaseProof();
+    if (!this.validLiveDatabaseProof(reobservedProof)) return { state: 'interrupted' };
+    return {
+      state: 'interrupted',
+      rollbackDecision: 'liveProofStale',
+      rollbackReobservedProof: reobservedProof,
+    };
   }
 
   keepCurrentLibrary(passphrase: string, admit?: Admission): Promise<LocalRecoveryOutcome> {
@@ -626,13 +633,7 @@ export class LocalRecoveryGateway {
           journal.rollbackDispatched = undefined;
           journal.rollbackDispatchLiveDb = undefined;
           await this.saveJournal(journal);
-          const reobservedProof = await this.observeLiveDatabaseProof();
-          if (!this.validLiveDatabaseProof(reobservedProof)) return { state: 'interrupted' };
-          return {
-            state: 'interrupted',
-            rollbackDecision: 'liveProofStale',
-            rollbackReobservedProof: reobservedProof,
-          };
+          return this.reobserveLiveProofOutcome();
         }
         throw error;
       }
@@ -1069,24 +1070,18 @@ export class LocalRecoveryGateway {
 
   private allocatePhysicalRollbackOperationId(journal: Journal, isRetryAfterConfirmation: boolean): string {
     const previous = journal.rollbackOperationId;
+    if (isRetryAfterConfirmation && journal.rollbackDispatched === true) {
+      const prior = previous ?? this.fallbackPhysicalRollbackOperationId(journal.operationId);
+      const candidate = `rollback-v1-${util.generateRandomUUID(true)}`;
+      if (candidate !== prior && this.validRollbackOperationId(candidate)) {
+        return candidate;
+      }
+      return `rollback-v1-${util.generateRandomUUID(true)}`;
+    }
     if (previous === undefined) {
       return this.fallbackPhysicalRollbackOperationId(journal.operationId);
     }
-    if (!isRetryAfterConfirmation || journal.rollbackDispatched !== true) {
-      return previous;
-    }
-    const candidate = `rollback-v1-${util.generateRandomUUID(true)}`;
-    if (candidate !== previous && this.validRollbackOperationId(candidate)) {
-      return candidate;
-    }
-    const base = previous.replace(/-r[0-9]+$/, '');
-    const match = /-r([0-9]+)$/.exec(previous);
-    const nextAttempt = match ? Number.parseInt(match[1], 10) + 1 : 2;
-    const suffixed = `${base}-r${nextAttempt}`;
-    if (this.validRollbackOperationId(suffixed)) {
-      return suffixed;
-    }
-    return `rollback-v1-${util.generateRandomUUID(true)}`;
+    return previous;
   }
 
   private async resolveInitialPhysicalRollbackProof(journal: Journal): Promise<

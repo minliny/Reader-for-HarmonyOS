@@ -362,6 +362,14 @@ test('S-03 / Q7 #10: rollbackDispatched cold-start reconciles current, historica
       assert.equal(restoreOpIds.length, 0);
       assert.equal(await readFile(file, 'utf8'), raw);
 
+      // Choice 1: keep current library deletes restore.json without calling restore.
+      assert.deepEqual(await gateway.keepCurrentLibrary(''), { state: 'cancelled', rollbackKeptCurrent: true });
+      assert.equal(restoreOpIds.length, 0);
+      assert.equal(await gateway.pendingRecovery(), undefined);
+      await assert.rejects(readFile(file, 'utf8'));
+
+      // Choice 2: re-observe & confirm discard changes allocates a distinct operationId on re-rollback.
+      await writeFile(file, raw);
       const prepared = await gateway.preparePhysicalRollbackConfirmation('');
       assert.deepEqual(await gateway.rollbackPackage('', undefined, {
         confirmDiscardChanges: true,
@@ -370,6 +378,77 @@ test('S-03 / Q7 #10: rollbackDispatched cold-start reconciles current, historica
       assert.equal(restoreOpIds.length, 1);
       assert.notEqual(restoreOpIds[0], rollbackOpId);
       assert.ok(Buffer.byteLength(restoreOpIds[0], 'utf8') <= 128);
+      assert.equal(await gateway.pendingRecovery(), undefined);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  await t.test('legacy rollbackDispatched journal without rollbackOperationId allocates new UUID on unknown re-rollback', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'reader-q7-legacy-rerollback-'));
+    const directory = join(root, 'reader-local-recovery');
+    await mkdir(directory);
+    const file = join(directory, 'restore.json');
+    const fallbackOpId = 'rollback-v1-11111111-2222-3333-4444-555555555555';
+    const journal = {
+      ...samplePhysicalJournal(true),
+      rollbackDispatched: true,
+    };
+    const raw = JSON.stringify(journal);
+    const statusOpIds: string[] = [];
+    const restoreOpIds: string[] = [];
+    const runtime = {
+      getUIAbilityContext: () => ({ filesDir: root }),
+      observeLiveDatabaseProof: async () => updatedProof,
+      async request(method: string, params: Record<string, unknown>) {
+        if (method === 'library.package.restore.status') {
+          return { data: { operationId: journal.operationId, packageSha256: journal.packageSha256, status: 'missing' } };
+        }
+        if (method === 'runtime.storage.backup.restore.status') {
+          statusOpIds.push(params['operationId'] as string);
+          return { data: { operationId: params['operationId'], status: 'unknown' } };
+        }
+        if (method === 'runtime.storage.backup.restore') {
+          restoreOpIds.push(params['operationId'] as string);
+          return {
+            data: {
+              operationId: params['operationId'],
+              restored: true,
+              backupId: journal.rollbackId,
+              sha256: journal.rollbackSha256,
+              format: 'library50',
+              schemaUserVersion: 50,
+              revokedResourceGrants: 0,
+              resourceEvidenceRequiringValidation: 0,
+            },
+          };
+        }
+        throw new Error(`Unexpected method ${method}`);
+      },
+    };
+    try {
+      await writeFile(file, raw);
+      const gateway = new LocalRecoveryGateway(runtime as never);
+      assert.deepEqual(await gateway.resumePackage(''), {
+        state: 'interrupted',
+        rollbackDecision: 'unknown',
+      });
+      assert.deepEqual(statusOpIds, [fallbackOpId]);
+      assert.equal(restoreOpIds.length, 0);
+
+      const prepared = await gateway.preparePhysicalRollbackConfirmation('');
+      assert.deepEqual(prepared, {
+        state: 'interrupted',
+        rollbackDecision: 'liveProofStale',
+        rollbackReobservedProof: updatedProof,
+      });
+      assert.deepEqual(await gateway.rollbackPackage('', undefined, {
+        confirmDiscardChanges: true,
+        expectedLiveProof: prepared.rollbackReobservedProof,
+      }), { state: 'rolledBack' });
+      assert.equal(restoreOpIds.length, 1);
+      assert.notEqual(restoreOpIds[0], fallbackOpId);
+      assert.match(restoreOpIds[0], /^rollback-v1-[0-9a-f-]{36}$/);
       assert.equal(await gateway.pendingRecovery(), undefined);
     } finally {
       await rm(root, { recursive: true, force: true });
