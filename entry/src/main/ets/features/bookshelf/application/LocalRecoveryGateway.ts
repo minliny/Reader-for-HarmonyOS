@@ -24,10 +24,21 @@ import {
   sealRecoveryFile, selectRecoveryDocument,
 } from '../../../platform/backup/LocalRecoveryFile';
 import { readLocalRecoveryFileErrorReason, resolveCoreRecoveryPassphrase } from '../../../common/LocalRecoveryFormat';
+export type LocalRecoveryRollbackDecision = 'liveProofStale' | 'notCommitted' | 'unknown';
+
+export interface LocalRecoveryRollbackOptions {
+  confirmDiscardChanges?: boolean;
+  expectedLiveProof?: LocalRecoveryLiveDatabaseProof;
+}
+
 export interface LocalRecoveryOutcome {
   state: 'cancelled' | 'passphraseRequired' | 'preview' | 'exported' | 'restored' | 'rolledBack' | 'interrupted' | 'rejected' | 'failed' | 'tooLarge';
   included?: number;
   missing?: number;
+  rollbackSuperseded?: boolean;
+  rollbackKeptCurrent?: boolean;
+  rollbackDecision?: LocalRecoveryRollbackDecision;
+  rollbackReobservedProof?: LocalRecoveryLiveDatabaseProof;
 }
 
 export interface LocalRecoveryPending {
@@ -96,6 +107,8 @@ interface Journal extends Preview {
   rollbackLiveDb?: LocalRecoveryLiveDatabaseProof;
   rollbackRequested?: boolean;
   rollbackDispatched?: true;
+  rollbackOperationId?: string;
+  rollbackDispatchLiveDb?: LocalRecoveryLiveDatabaseProof;
   rollbackCompleted?: true;
   postApplyLiveDb?: LocalRecoveryLiveDatabaseProof;
   origin?: 'system';
@@ -113,8 +126,21 @@ const MAX_ORIGINALS = 10000;
 const HASH = /^[a-f0-9]{64}$/;
 const LIBRARY_ID = /^[a-f0-9]{32}$/;
 const WRITE_GENERATION = /^[0-9]{1,20}:[a-f0-9]{64}$/;
+const MAX_ROLLBACK_OPERATION_ID_BYTES = 128;
+const CONTROL_CHARACTER = /[\u0000-\u001f\u007f-\u009f]/;
 const PACKAGE_REQUEST_TIMEOUT_MS = 120_000;
 const LOG_DOMAIN = 0x5244;
+
+function isPhysicalRestoreLiveProofStaleError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const candidate = error as { event?: { error?: { code?: unknown; details?: unknown } } };
+  const coreError = candidate.event?.error;
+  if (coreError?.code !== 'INVALID_PARAMS') return false;
+  const details = coreError.details;
+  if (typeof details !== 'object' || details === null || Array.isArray(details)) return false;
+  const record = details as Record<string, unknown>;
+  return record['reason'] === 'physicalRestoreLiveProofStale' && record['recoverable'] === true;
+}
 
 function systemRecoveryOperationId(digest: string): string {
   return `quarantined-v1-${digest.slice(0, 8)}-${digest.slice(8, 12)}-${digest.slice(12, 16)}-` +
@@ -465,11 +491,55 @@ export class LocalRecoveryGateway {
     return this.continuePackage(passphrase, false, admit);
   }
 
-  rollbackPackage(passphrase: string, admit?: Admission): Promise<LocalRecoveryOutcome> {
-    return this.continuePackage(passphrase, true, admit);
+  rollbackPackage(passphrase: string, admit?: Admission, options?: LocalRecoveryRollbackOptions): Promise<LocalRecoveryOutcome> {
+    return this.continuePackage(passphrase, true, admit, options);
   }
 
-  private continuePackage(passphrase: string, rollback: boolean, admit?: Admission): Promise<LocalRecoveryOutcome> {
+  preparePhysicalRollbackConfirmation(passphrase: string, admit?: Admission): Promise<LocalRecoveryOutcome> {
+    return this.runDispatchedPhysicalDecision(passphrase, admit, async (): Promise<LocalRecoveryOutcome> => {
+      const reobservedProof = await this.observeLiveDatabaseProof();
+      if (!this.validLiveDatabaseProof(reobservedProof)) return { state: 'interrupted' };
+      return {
+        state: 'interrupted',
+        rollbackDecision: 'liveProofStale',
+        rollbackReobservedProof: reobservedProof,
+      };
+    });
+  }
+
+  keepCurrentLibrary(passphrase: string, admit?: Admission): Promise<LocalRecoveryOutcome> {
+    return this.runDispatchedPhysicalDecision(passphrase, admit, async (): Promise<LocalRecoveryOutcome> => {
+      await this.finishJournal();
+      return { state: 'cancelled', rollbackKeptCurrent: true };
+    });
+  }
+
+  private runDispatchedPhysicalDecision(
+    passphrase: string,
+    admit: Admission | undefined,
+    action: () => Promise<LocalRecoveryOutcome>,
+  ): Promise<LocalRecoveryOutcome> {
+    return this.perform(passphrase, async (work): Promise<LocalRecoveryOutcome> => {
+      const journal = await this.readJournal();
+      if (journal === undefined) return { state: 'cancelled' };
+      if (isSystemRecovery(journal) || journal.rollbackKind !== 'physical' || journal.rollbackDispatched !== true) {
+        return { state: 'interrupted' };
+      }
+      if ((journal.unprotected === true) !== (passphrase.length === 0)) this.reject();
+      if (journal.unprotected !== true) {
+        await this.openPending(work, passphrase, journal);
+      }
+      await admit?.();
+      if (journal.rollbackCompleted === true) {
+        await this.finishJournal();
+        return { state: 'rolledBack' };
+      }
+      return action();
+    }, true);
+  }
+
+  private continuePackage(passphrase: string, rollback: boolean, admit?: Admission,
+    options?: LocalRecoveryRollbackOptions): Promise<LocalRecoveryOutcome> {
     return this.perform(passphrase, async (work): Promise<LocalRecoveryOutcome> => {
       const journal = await this.readJournal();
       if (journal === undefined) return { state: 'cancelled' };
@@ -479,22 +549,16 @@ export class LocalRecoveryGateway {
         if (journal.rollbackKind === 'physical' && journal.unprotected !== true) {
           await this.openPending(work, passphrase, journal);
         }
-        return this.rollback(work, journal, passphrase, admit);
+        return this.rollback(work, journal, passphrase, admit, undefined, options);
       }
       if (rollback) {
-        if (journal.rollbackKind === 'physical' && !(await this.canAuthorizePhysicalRollback(journal))) {
-          return { state: 'interrupted' };
-        }
         // Authenticate before publishing the user's compensating choice.
         const portable = journal.rollbackKind === 'portable' ? await this.loadPortableRollback(journal, passphrase) : undefined;
         if (portable === undefined) await this.openPending(work, passphrase, journal);
         await admit?.();
-        if (journal.rollbackKind === 'physical' && !(await this.canAuthorizePhysicalRollback(journal))) {
-          return { state: 'interrupted' };
-        }
         journal.rollbackRequested = true;
         await this.saveJournal(journal);
-        return this.rollback(work, journal, passphrase, admit, portable);
+        return this.rollback(work, journal, passphrase, admit, portable, options);
       }
       if (journal.rollbackKind === 'portable' && await recoveryHashFile(this.rollbackPath()) !== journal.rollbackSha256)
         throw new Error('Core rollback snapshot changed');
@@ -508,26 +572,74 @@ export class LocalRecoveryGateway {
   }
 
   private async rollback(work: string, journal: Journal, passphrase: string, admit?: Admission,
-    portable?: Archive): Promise<LocalRecoveryOutcome> {
+    portable?: Archive, options?: LocalRecoveryRollbackOptions): Promise<LocalRecoveryOutcome> {
     if (journal.rollbackKind === 'physical') {
       await admit?.();
       if (journal.rollbackCompleted === true) {
         await this.finishJournal();
         return { state: 'rolledBack' };
       }
-      if (journal.rollbackDispatched === true) {
+      if (journal.rollbackDispatched === true && options?.confirmDiscardChanges !== true) {
+        return this.reconcileDispatchedPhysicalRollback(journal);
+      }
+      let expectedLiveProof: LocalRecoveryLiveDatabaseProof | undefined;
+      if (options?.confirmDiscardChanges === true) {
+        if (options.expectedLiveProof !== undefined) {
+          if (!this.validLiveDatabaseProof(options.expectedLiveProof)) return { state: 'interrupted' };
+          expectedLiveProof = options.expectedLiveProof;
+        } else {
+          expectedLiveProof = await this.observeLiveDatabaseProof();
+        }
+      } else {
+        const initial = await this.resolveInitialPhysicalRollbackProof(journal);
+        if (initial.kind === 'interrupted') return { state: 'interrupted' };
+        if (initial.kind === 'needsConfirmation') {
+          return {
+            state: 'interrupted',
+            rollbackDecision: 'liveProofStale',
+            rollbackReobservedProof: initial.reobservedProof,
+          };
+        }
+        expectedLiveProof = initial.expectedLiveProof;
+      }
+      if (!this.validLiveDatabaseProof(expectedLiveProof)) {
         return { state: 'interrupted' };
       }
-      if (!(await this.canAuthorizePhysicalRollback(journal))) {
+      const operationId = this.allocatePhysicalRollbackOperationId(journal, options?.confirmDiscardChanges === true);
+      if (!this.validRollbackOperationId(operationId)) {
         return { state: 'interrupted' };
       }
+      journal.rollbackOperationId = operationId;
+      journal.rollbackDispatchLiveDb = expectedLiveProof;
       journal.rollbackDispatched = true;
       await this.saveJournal(journal);
-      const receipt = await this.request('runtime.storage.backup.restore', {
-        backupId: journal.rollbackId, expectedSha256: journal.rollbackSha256,
-      });
-      if (receipt['restored'] !== true || receipt['backupId'] !== journal.rollbackId ||
-        receipt['sha256'] !== journal.rollbackSha256) return { state: 'interrupted' };
+      let receipt: JsonObject;
+      try {
+        receipt = await this.request('runtime.storage.backup.restore', {
+          operationId,
+          backupId: journal.rollbackId,
+          expectedSha256: journal.rollbackSha256,
+          expectedLiveProof: expectedLiveProof as unknown as JsonObject,
+        });
+      } catch (error) {
+        if (isPhysicalRestoreLiveProofStaleError(error)) {
+          journal.rollbackDispatched = undefined;
+          journal.rollbackDispatchLiveDb = undefined;
+          await this.saveJournal(journal);
+          const reobservedProof = await this.observeLiveDatabaseProof();
+          if (!this.validLiveDatabaseProof(reobservedProof)) return { state: 'interrupted' };
+          return {
+            state: 'interrupted',
+            rollbackDecision: 'liveProofStale',
+            rollbackReobservedProof: reobservedProof,
+          };
+        }
+        throw error;
+      }
+      if (receipt['operationId'] !== operationId || receipt['restored'] !== true ||
+        receipt['backupId'] !== journal.rollbackId || receipt['sha256'] !== journal.rollbackSha256) {
+        return { state: 'interrupted' };
+      }
       journal.rollbackCompleted = true;
       await this.saveJournal(journal);
     } else {
@@ -560,7 +672,7 @@ export class LocalRecoveryGateway {
     if (!applied.dispatched) {
       await this.runtime?.reconcileLibraryActivationFence?.(true);
     }
-    if (journal.rollbackKind === 'physical' && applied.dispatched) {
+    if (journal.rollbackKind === 'physical' && (applied.dispatched || journal.postApplyLiveDb === undefined)) {
       journal.postApplyLiveDb = await this.observeLiveDatabaseProof();
       await this.saveJournal(journal);
     }
@@ -616,8 +728,13 @@ export class LocalRecoveryGateway {
   private async prepareJournal(packageSha256: string, bundleSha256: string, passphrase: string,
     operationId: string = `quarantined-v1-${util.generateRandomUUID(true)}`): Promise<Journal> {
     const storage = this.object((await this.request('core.info', {}))['storageFormat']);
-    const physical = this.object(storage['capabilities'])['physicalBackup'];
-    if (typeof physical !== 'boolean') throw new Error('Core rollback capabilities are unavailable');
+    const capabilities = this.object(storage['capabilities']);
+    const physicalBackup = capabilities['physicalBackup'];
+    const physicalRestore = capabilities['physicalRestore'];
+    if (typeof physicalBackup !== 'boolean' || typeof physicalRestore !== 'boolean') {
+      throw new Error('Core rollback capabilities are unavailable');
+    }
+    const physical = physicalBackup && physicalRestore;
     let rollbackId: string | undefined;
     let rollbackSha256: string;
     let rollbackLiveDb: LocalRecoveryLiveDatabaseProof | undefined;
@@ -625,7 +742,7 @@ export class LocalRecoveryGateway {
       const reply = await this.request('runtime.storage.backup.create', {});
       if (typeof reply['backupId'] !== 'string' || !LIBRARY_ID.test(reply['backupId']) ||
         typeof reply['sha256'] !== 'string' || !HASH.test(reply['sha256'])) throw new Error('Core physical rollback point is unconfirmed');
-      const liveDb = await this.observeLiveDatabaseProof();
+      const liveDb = reply['liveProof'];
       if (!this.validLiveDatabaseProof(liveDb)) throw new Error('Core physical rollback live database proof is unavailable');
       rollbackId = reply['backupId'];
       rollbackSha256 = reply['sha256'];
@@ -911,6 +1028,8 @@ export class LocalRecoveryGateway {
         journal.operationId === systemRecoveryOperationId(journal.bundleSha256)) &&
       (journal.rollbackRequested === undefined || journal.rollbackRequested === true) &&
       (journal.rollbackDispatched === undefined || journal.rollbackDispatched === true) &&
+      (journal.rollbackOperationId === undefined || this.validRollbackOperationId(journal.rollbackOperationId)) &&
+      (journal.rollbackDispatchLiveDb === undefined || this.validLiveDatabaseProof(journal.rollbackDispatchLiveDb)) &&
       (journal.rollbackCompleted === undefined || journal.rollbackCompleted === true) &&
       (journal.unprotected === undefined || journal.unprotected === true) &&
       (journal.rollbackLiveDb === undefined || this.validLiveDatabaseProof(journal.rollbackLiveDb)) &&
@@ -936,30 +1055,100 @@ export class LocalRecoveryGateway {
       typeof candidate.writeGeneration === 'string' && WRITE_GENERATION.test(candidate.writeGeneration);
   }
 
-  private sameLiveDatabaseProof(left: LocalRecoveryLiveDatabaseProof, right: LocalRecoveryLiveDatabaseProof): boolean {
-    return left.schemaVersion === right.schemaVersion &&
-      left.databaseIdentity === right.databaseIdentity &&
-      left.libraryId === right.libraryId &&
-      left.writerInstanceId === right.writerInstanceId &&
-      left.writeGeneration === right.writeGeneration;
+  private validRollbackOperationId(operationId: unknown): operationId is string {
+    if (typeof operationId !== 'string' || operationId.trim().length === 0 || CONTROL_CHARACTER.test(operationId)) {
+      return false;
+    }
+    const bytes = recoveryUtf8(operationId).length;
+    return bytes >= 1 && bytes <= MAX_ROLLBACK_OPERATION_ID_BYTES;
   }
 
-  private async canAuthorizePhysicalRollback(journal: Journal): Promise<boolean> {
-    if (journal.rollbackKind !== 'physical') return true;
-    if (!this.validLiveDatabaseProof(journal.rollbackLiveDb)) return false;
-    const currentProof = await this.observeLiveDatabaseProof();
-    if (currentProof === undefined) return false;
+  private fallbackPhysicalRollbackOperationId(journalOperationId: string): string {
+    return 'rollback-v1-' + journalOperationId.slice('quarantined-v1-'.length);
+  }
+
+  private allocatePhysicalRollbackOperationId(journal: Journal, isRetryAfterConfirmation: boolean): string {
+    const previous = journal.rollbackOperationId;
+    if (previous === undefined) {
+      return this.fallbackPhysicalRollbackOperationId(journal.operationId);
+    }
+    if (!isRetryAfterConfirmation || journal.rollbackDispatched !== true) {
+      return previous;
+    }
+    const candidate = `rollback-v1-${util.generateRandomUUID(true)}`;
+    if (candidate !== previous && this.validRollbackOperationId(candidate)) {
+      return candidate;
+    }
+    const base = previous.replace(/-r[0-9]+$/, '');
+    const match = /-r([0-9]+)$/.exec(previous);
+    const nextAttempt = match ? Number.parseInt(match[1], 10) + 1 : 2;
+    const suffixed = `${base}-r${nextAttempt}`;
+    if (this.validRollbackOperationId(suffixed)) {
+      return suffixed;
+    }
+    return `rollback-v1-${util.generateRandomUUID(true)}`;
+  }
+
+  private async resolveInitialPhysicalRollbackProof(journal: Journal): Promise<
+    | { kind: 'ready'; expectedLiveProof: LocalRecoveryLiveDatabaseProof }
+    | { kind: 'needsConfirmation'; reobservedProof: LocalRecoveryLiveDatabaseProof }
+    | { kind: 'interrupted' }
+  > {
     const status = await this.parentStatus(journal.operationId, journal.packageSha256);
-    if (status === 'committedCurrent') {
-      return this.validLiveDatabaseProof(journal.postApplyLiveDb) &&
-        this.sameLiveDatabaseProof(journal.postApplyLiveDb, currentProof) &&
-        currentProof.databaseIdentity === journal.rollbackLiveDb.databaseIdentity &&
-        currentProof.libraryId === journal.rollbackLiveDb.libraryId;
+    if (status === 'committedCurrent' && this.validLiveDatabaseProof(journal.postApplyLiveDb)) {
+      if (this.validLiveDatabaseProof(journal.rollbackLiveDb) &&
+        (journal.postApplyLiveDb.databaseIdentity !== journal.rollbackLiveDb.databaseIdentity ||
+          journal.postApplyLiveDb.libraryId !== journal.rollbackLiveDb.libraryId)) {
+        return { kind: 'interrupted' };
+      }
+      return { kind: 'ready', expectedLiveProof: journal.postApplyLiveDb };
     }
-    if (status === 'missing') {
-      return this.sameLiveDatabaseProof(journal.rollbackLiveDb, currentProof);
+    if (status !== 'committedCurrent' && status !== 'missing' && status !== 'committedHistorical') {
+      return { kind: 'interrupted' };
     }
-    return false;
+    if (this.validLiveDatabaseProof(journal.rollbackLiveDb)) {
+      return { kind: 'ready', expectedLiveProof: journal.rollbackLiveDb };
+    }
+    const currentProof = await this.observeLiveDatabaseProof();
+    if (!this.validLiveDatabaseProof(currentProof)) return { kind: 'interrupted' };
+    return { kind: 'needsConfirmation', reobservedProof: currentProof };
+  }
+
+  private async reconcileDispatchedPhysicalRollback(journal: Journal): Promise<LocalRecoveryOutcome> {
+    const operationId = journal.rollbackOperationId ?? this.fallbackPhysicalRollbackOperationId(journal.operationId);
+    if (!this.validRollbackOperationId(operationId)) {
+      return { state: 'interrupted' };
+    }
+    let expectedLiveProof: LocalRecoveryLiveDatabaseProof | undefined;
+    if (this.validLiveDatabaseProof(journal.rollbackDispatchLiveDb)) {
+      expectedLiveProof = journal.rollbackDispatchLiveDb;
+    } else {
+      const parentStatus = await this.parentStatus(journal.operationId, journal.packageSha256);
+      if (parentStatus === 'committedCurrent' && this.validLiveDatabaseProof(journal.postApplyLiveDb)) {
+        expectedLiveProof = journal.postApplyLiveDb;
+      } else if (parentStatus === 'missing' && this.validLiveDatabaseProof(journal.rollbackLiveDb)) {
+        expectedLiveProof = journal.rollbackLiveDb;
+      }
+    }
+    const params: JsonObject = { operationId };
+    if (expectedLiveProof !== undefined) {
+      params['expectedLiveProof'] = expectedLiveProof as unknown as JsonObject;
+    }
+    const reply = await this.request('runtime.storage.backup.restore.status', params);
+    if (reply['operationId'] !== operationId) {
+      throw new Error('Physical restore status identity changed');
+    }
+    const status = reply['status'];
+    if (status === 'current' || status === 'historical') {
+      journal.rollbackCompleted = true;
+      await this.saveJournal(journal);
+      await this.finishJournal();
+      return status === 'historical' ? { state: 'rolledBack', rollbackSuperseded: true } : { state: 'rolledBack' };
+    }
+    if (status === 'notCommitted' || status === 'unknown') {
+      return { state: 'interrupted', rollbackDecision: status };
+    }
+    return { state: 'interrupted' };
   }
 
   private async syncDirectory(): Promise<void> {

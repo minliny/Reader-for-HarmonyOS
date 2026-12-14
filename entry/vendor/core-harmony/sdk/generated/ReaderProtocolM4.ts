@@ -1,8 +1,8 @@
 // GENERATED FILE — DO NOT EDIT.
 // Generator: scripts/generate-protocol-bindings.mjs
 // Inputs and SHA-256 fingerprints:
-//   protocol/reader-command.schema.json  17f5aa36744c079ded5d999c84218908e4bc1a67c222f326c369dd645cac74fb
-//   protocol/reader-event.schema.json  3d32f95f2835f8fc1a45a68541284abf2a055ab7724765ec4bca3084a85af89e
+//   protocol/reader-command.schema.json  359671c6a466fbb427cf2a9c7727bd429aba31a57f5e5eeb7fff959c539765a7
+//   protocol/reader-event.schema.json  71f92173f23d32147e7e8a7a3df5479dc1e81bfd223683d5cad6392e4861623f
 //   protocol/reader-runtime-config.schema.json  25a1d92ed101ee6710c23577a4e560f3e2af07f0edf811600d95d7ef538c5239
 //   protocol/reader-m2-bindings.schema.json  c0b186444af2c1e8facaa385f27393d66e6a573be1d1399ba86831be93b339aa
 //   protocol/reader-m2-host.schema.json  f74615cd4fa59a1d5b284f36cc958fa05c55432e9d9d773a1540c2114de4ea98
@@ -15,7 +15,7 @@
 //   protocol/reader-m3-manga.schema.json  6b4f2724126b1beddd69192908ee690aca37f2b9775d2297c98fcabb49d115a7
 //   protocol/reader-m3-speech.schema.json  2b4f58a59c1329782fa90bd271217d2187a292171577cc9cb89cac1dbc54fed4
 //   protocol/reader-m3-reading-entry.schema.json  cb9f04605baf3975d109703c32da3e955aed6957d0f481757645be7a1691641e
-//   protocol/reader-m4-bindings.schema.json  04efa843744517f9f71d53804deb0a7ed908f3ac1f70fa4f0190875ce5c2066d
+//   protocol/reader-m4-bindings.schema.json  bb78c962b91c0a02fae8ceef042595650c739f6fc96a0f57cffedfb3b8a5c60f
 
 import type { JsonValue } from '../reader_core.ts';
 
@@ -239,18 +239,30 @@ export interface M4RuntimeStorageBackupCreateData {
   readonly format: M4RuntimeStorageBackupCreateDataFormat;
   readonly schemaUserVersion: M4RuntimeStorageBackupCreateDataSchemaUserVersion;
   readonly bytes: number;
+  readonly liveProof: M4RuntimeStorageLiveDatabaseProof;
 }
 
 export type M4RuntimeStorageBackupCreateDataFormat = "library47" | "library48" | "library49" | "library50";
 
 export type M4RuntimeStorageBackupCreateDataSchemaUserVersion = 47 | 48 | 49 | 50;
 
+export interface M4RuntimeStorageLiveDatabaseProof {
+  readonly schemaVersion: number;
+  readonly databaseIdentity: string;
+  readonly libraryId: string;
+  readonly writerInstanceId: string;
+  readonly writeGeneration: string;
+}
+
 export interface M4RuntimeStorageBackupRestoreParams {
+  readonly operationId: string;
   readonly backupId: string;
   readonly expectedSha256: string;
+  readonly expectedLiveProof: M4RuntimeStorageLiveDatabaseProof;
 }
 
 export interface M4RuntimeStorageBackupRestoreData {
+  readonly operationId: string;
   readonly backupId: string;
   readonly sha256: string;
   readonly format: M4RuntimeStorageBackupRestoreDataFormat;
@@ -264,7 +276,37 @@ export type M4RuntimeStorageBackupRestoreDataFormat = "library47" | "library48" 
 
 export type M4RuntimeStorageBackupRestoreDataSchemaUserVersion = 47 | 48 | 49 | 50;
 
-/** M4 typed RPC method table (8 methods). */
+export interface M4RuntimeStorageBackupRestoreStatusParams {
+  readonly operationId: string;
+  readonly expectedLiveProof?: M4RuntimeStorageLiveDatabaseProof | null;
+}
+
+export interface M4RuntimeStorageBackupRestoreStatusData {
+  readonly operationId: string;
+  readonly status: M4RuntimeStorageBackupRestoreStatusDataStatus;
+  readonly liveProof?: M4RuntimeStorageLiveDatabaseProof | null;
+  readonly receipt?: M4RuntimeStorageBackupRestoreReceipt | null;
+}
+
+export type M4RuntimeStorageBackupRestoreStatusDataStatus = "current" | "historical" | "notCommitted" | "unknown";
+
+export interface M4RuntimeStorageBackupRestoreReceipt {
+  readonly backupId: string;
+  readonly sha256: string;
+  readonly format: M4RuntimeStorageBackupRestoreReceiptFormat;
+  readonly schemaUserVersion: M4RuntimeStorageBackupRestoreReceiptSchemaUserVersion;
+  readonly revokedResourceGrants: number;
+  readonly resourceEvidenceRequiringValidation: number;
+  readonly committedLibraryId: string;
+  readonly committedWriterInstanceId: string;
+  readonly committedAt: number;
+}
+
+export type M4RuntimeStorageBackupRestoreReceiptFormat = "library47" | "library48" | "library49" | "library50";
+
+export type M4RuntimeStorageBackupRestoreReceiptSchemaUserVersion = 47 | 48 | 49 | 50;
+
+/** M4 typed RPC method table (9 methods). */
 export interface ReaderM4RpcDescriptor {
   readonly method: string;
   readonly hasParams: boolean;
@@ -279,6 +321,7 @@ export interface ReaderM4RpcMethodMap {
   readonly "library.resource.restore.status": { readonly params: M4LibraryResourceRestoreStatusParams; readonly result: M4LibraryResourceRestoreData };
   readonly "runtime.storage.backup.create": { readonly params: M4RuntimeStorageBackupCreateParams; readonly result: M4RuntimeStorageBackupCreateData };
   readonly "runtime.storage.backup.restore": { readonly params: M4RuntimeStorageBackupRestoreParams; readonly result: M4RuntimeStorageBackupRestoreData };
+  readonly "runtime.storage.backup.restore.status": { readonly params: M4RuntimeStorageBackupRestoreStatusParams; readonly result: M4RuntimeStorageBackupRestoreStatusData };
 }
 
 export type ReaderM4MethodName = keyof ReaderM4RpcMethodMap;
@@ -292,4 +335,5 @@ export const READER_M4_RPC_DESCRIPTORS: Readonly<Record<ReaderM4MethodName, Read
   "library.resource.restore.status": { method: "library.resource.restore.status", hasParams: true },
   "runtime.storage.backup.create": { method: "runtime.storage.backup.create", hasParams: true },
   "runtime.storage.backup.restore": { method: "runtime.storage.backup.restore", hasParams: true },
+  "runtime.storage.backup.restore.status": { method: "runtime.storage.backup.restore.status", hasParams: true },
 };

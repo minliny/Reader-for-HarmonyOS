@@ -41,6 +41,21 @@ test('isLocalRecoveryDialogReady enforces optional export, mandatory unlock, and
   assert.equal(isLocalRecoveryDialogReady('rollback', '', '', false), true);
   assert.equal(isLocalRecoveryDialogReady('rollback', '', '', true), false);
   assert.equal(isLocalRecoveryDialogReady('rollback', 'abc', '', true), true);
+
+  assert.equal(isLocalRecoveryDialogReady('confirmDiscardRollback', '', '', true), true);
+  assert.equal(isLocalRecoveryDialogReady('rollbackDecision', '', '', true), true);
+});
+
+test('LocalRecoveryPanel exposes required S-02/S-03 confirmation and recovery exit copy', async () => {
+  const { readFileSync } = await import('node:fs');
+  const source = readFileSync(
+    new URL('../../entry/src/main/ets/features/bookshelf/ui/LocalRecoveryPanel.ets', import.meta.url),
+    'utf8',
+  );
+  assert.match(source, /备份之后的更改将被丢弃/);
+  assert.match(source, /重新回滚/);
+  assert.match(source, /保留当前书库/);
+  assert.match(source, /书库已被之后的恢复操作替换/);
 });
 
 function asciiBytes(text: string): Uint8Array {

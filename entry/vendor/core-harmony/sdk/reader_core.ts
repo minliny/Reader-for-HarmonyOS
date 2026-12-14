@@ -123,12 +123,16 @@ export type RuntimeStorageBackupCreateData = {
   bytes: number;
   format: "library47" | "library48" | "library49" | "library50";
   schemaUserVersion: 47 | 48 | 49 | 50;
+  liveProof: ReaderLiveDatabaseProof;
 };
 export type RuntimeStorageBackupRestoreParams = {
+  operationId: string;
   backupId: string;
   expectedSha256: string;
+  expectedLiveProof: ReaderLiveDatabaseProof;
 };
 export type RuntimeStorageBackupRestoreData = {
+  operationId: string;
   restored: boolean;
   backupId: string;
   sha256: string;
@@ -136,6 +140,32 @@ export type RuntimeStorageBackupRestoreData = {
   schemaUserVersion: 47 | 48 | 49 | 50;
   revokedResourceGrants: number;
   resourceEvidenceRequiringValidation: number;
+};
+export type RuntimeStorageBackupRestoreStatusParams = {
+  operationId: string;
+  expectedLiveProof?: ReaderLiveDatabaseProof | null;
+};
+export type RuntimeStorageBackupRestoreStatus =
+  | "current"
+  | "historical"
+  | "notCommitted"
+  | "unknown";
+export type RuntimeStorageBackupRestoreReceipt = {
+  backupId: string;
+  sha256: string;
+  format: "library47" | "library48" | "library49" | "library50";
+  schemaUserVersion: 47 | 48 | 49 | 50;
+  revokedResourceGrants: number;
+  resourceEvidenceRequiringValidation: number;
+  committedLibraryId: string;
+  committedWriterInstanceId: string;
+  committedAt: number;
+};
+export type RuntimeStorageBackupRestoreStatusData = {
+  operationId: string;
+  status: RuntimeStorageBackupRestoreStatus;
+  liveProof?: ReaderLiveDatabaseProof | null;
+  receipt?: RuntimeStorageBackupRestoreReceipt | null;
 };
 
 /** Compiled operation support; concrete data still needs Core preflight. */
@@ -380,7 +410,7 @@ export type ReaderCoreTerminalMetadata = {
 const TERMINAL_DIAGNOSTIC_METHODS = new Set<string>([
   "core.info", "runtime.ping", "runtime.hostSmoke", "runtime.status",
   "runtime.storage.restore", "runtime.storage.flush", "runtime.storage.export", "runtime.storage.apply",
-  "runtime.storage.backup.create", "runtime.storage.backup.restore",
+  "runtime.storage.backup.create", "runtime.storage.backup.restore", "runtime.storage.backup.restore.status",
   "source.group.catalog", "source.list", "source.import", "source.supply", "source.update", "source.delete",
   "source.check.run", "source.check.ephemeral.run", "source.check.report.clear",
   "book.search", "book.detail", "book.toc", "chapter.content",

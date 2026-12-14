@@ -3,7 +3,14 @@ export const LOCAL_RECOVERY_PLAIN_MAGIC = 'ReaderLocalRecovery/1-plain\n';
 export const LOCAL_RECOVERY_PLAIN_CORE_PASSPHRASE = 'reader.local.recovery.plain.v1';
 
 export type LocalRecoveryFileFormat = 'encrypted' | 'plain' | 'invalid';
-export type LocalRecoveryDialogKind = 'export' | 'unlock' | 'apply' | 'rollback' | 'discardSystemCorrupt';
+export type LocalRecoveryDialogKind =
+  | 'export'
+  | 'unlock'
+  | 'apply'
+  | 'rollback'
+  | 'confirmDiscardRollback'
+  | 'rollbackDecision'
+  | 'discardSystemCorrupt';
 export type LocalRecoveryFileErrorReason = 'rejected' | 'tooLarge' | 'cancelled';
 
 export function readLocalRecoveryFileErrorReason(error: unknown): LocalRecoveryFileErrorReason | undefined {
@@ -58,6 +65,8 @@ export function isLocalRecoveryDialogReady(
       return true;
     case 'rollback':
       return !pendingNeedsPassphrase || passphrase.length > 0;
+    case 'confirmDiscardRollback':
+    case 'rollbackDecision':
     case 'discardSystemCorrupt':
       return true;
   }
