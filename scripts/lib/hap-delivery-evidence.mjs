@@ -1,8 +1,9 @@
 import { readFileSync, writeFileSync, mkdirSync, copyFileSync, lstatSync, renameSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { digest, gateInputs, validateGateReceipt } from '../../../Reader-Core/scripts/lib/gate-receipt.mjs';
-import * as coreGateStages from '../../../Reader-Core/scripts/lib/core-gate-stages.mjs';
+import { coreModuleUrl } from './workspace-repositories.mjs';
+const { digest, gateInputs, validateGateReceipt } = await import(coreModuleUrl('scripts/lib/gate-receipt.mjs'));
+const coreGateStages = await import(coreModuleUrl('scripts/lib/core-gate-stages.mjs'));
 
 const configPath = fileURLToPath(new URL('./hap-required-resources.json', import.meta.url));
 

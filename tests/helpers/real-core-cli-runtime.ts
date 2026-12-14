@@ -6,6 +6,7 @@ import { isAbsolute, join, relative, resolve } from 'node:path';
 import { createInterface, type Interface as ReadlineInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { resolveCargoBuildDir, resolveCargoTargetDir } from '../../scripts/lib/cargo-target-dir.mjs';
+import { resolveReaderCoreRoot } from '../../scripts/lib/workspace-repositories.mjs';
 import {
   parseReaderCoreEvent,
   ReaderCoreRequestError,
@@ -16,7 +17,7 @@ import {
 } from '../../entry/vendor/core-harmony/sdk/reader_core.ts';
 
 const CLI_EXECUTABLE = process.platform === 'win32' ? 'reader-cli.exe' : 'reader-cli';
-const DEFAULT_CORE_ROOT = fileURLToPath(new URL('../../../Reader-Core', import.meta.url));
+const DEFAULT_CORE_ROOT = resolveReaderCoreRoot();
 
 function newestSourceMtimeMs(dirPath: string, extRe: RegExp, { skipInlineTestRs = false } = {}): number {
   if (!existsSync(dirPath)) return 0;

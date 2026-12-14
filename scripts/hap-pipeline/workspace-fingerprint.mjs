@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { contentSnapshot } from '../../../Reader-Core/scripts/build-input-snapshot.mjs';
+import { coreModuleUrl, resolveReaderCoreRoot, resolveWorkspaceRoot } from '../lib/workspace-repositories.mjs';
+const { contentSnapshot } = await import(coreModuleUrl('scripts/build-input-snapshot.mjs'));
 import { APP_RELEASE_LEDGER } from '../lib/app-build-identity.mjs';
 import { regularInputSnapshot, snapshotFileRecords as snapshottedFiles } from '../lib/regular-input-snapshot.mjs';
 
@@ -10,8 +11,8 @@ import { regularInputSnapshot, snapshotFileRecords as snapshottedFiles } from '.
 export const HAP_PIPELINE_ENTRY = new URL('../hap-pipeline.mjs', import.meta.url);
 const SCRIPT_PATH = fileURLToPath(HAP_PIPELINE_ENTRY);
 export const REPO_ROOT = resolve(dirname(SCRIPT_PATH), '..');
-export const WORKSPACE_ROOT = resolve(REPO_ROOT, '..');
-export const CORE_ROOT = resolve(WORKSPACE_ROOT, 'Reader-Core');
+export const WORKSPACE_ROOT = resolveWorkspaceRoot(REPO_ROOT);
+export const CORE_ROOT = resolveReaderCoreRoot({ repoRoot: REPO_ROOT });
 
 const FOUNDATION_CONTRACT_INPUTS = [
   'foundation-contracts/src',
@@ -62,7 +63,8 @@ export const HAP_PIPELINE_INPUTS = [
 // Identity-generation/build code is an effective input, but the ledger's
 // assigned version fields are deliberately outside the app content domain.
 export const APP_CONTENT_INPUTS = [...BUILD_INPUTS, ...HAP_PIPELINE_INPUTS,
-  'scripts/lib/app-build-identity.mjs', 'scripts/lib/app-build-context.mjs', 'scripts/lib/harmony-toolchain.mjs'];
+  'scripts/lib/app-build-identity.mjs', 'scripts/lib/app-build-context.mjs',
+  'scripts/lib/harmony-toolchain.mjs', 'scripts/lib/workspace-repositories.mjs'];
 export const HARMONY_GATE_INPUTS = [
   'scripts/test-host.mjs',
   'scripts/reader-ts-module-loader.mjs',

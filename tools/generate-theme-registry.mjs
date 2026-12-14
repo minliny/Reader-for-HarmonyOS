@@ -1,8 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-const root=path.resolve(import.meta.dirname,'../..');
-const source=path.join(root,'Reader-UI/theme/registry.json');
+import { HARMONY_REPO_ROOT, resolveReaderUiRoot } from '../scripts/lib/workspace-repositories.mjs';
+const harmonyRoot = HARMONY_REPO_ROOT;
+const uiRoot = resolveReaderUiRoot({ repoRoot: harmonyRoot });
+const source=path.join(uiRoot,'theme/registry.json');
 const check=process.argv.includes('--check');
 let raw=fs.readFileSync(source,'utf8');
 const registry=JSON.parse(raw);
@@ -73,12 +75,12 @@ const uiRegistryCode=header+`export type ReaderThemeScheme = 'day' | 'night';\ne
   `export interface ReaderThemeDefinition {\n  id: ReaderThemeId; scheme: ReaderThemeScheme; order: number; displayName: string;\n  paperStart: string; paperEnd: string; ink: string; chromeMeta: string;\n  statusBackground: string; statusForeground: string; swatch: string; selection: string; paperBack: string; turnShadow: string;\n  paperTexture: boolean; sourcePaperLighting: boolean;\n}\n`+
   `export const READER_THEME_DEFINITIONS: ReaderThemeDefinition[] = ${JSON.stringify(ids.map(id=>{const d=registry.reader[id];return {id,scheme:d.scheme,order:d.order,displayName:d.displayName,...Object.fromEntries(readerKeys.map(k=>[k,argb(d.roles[k])])),...d.effects}}),null,2)};\n`+
   `export function findReaderTheme(id: string): ReaderThemeDefinition | undefined {\n  return READER_THEME_DEFINITIONS.find((theme: ReaderThemeDefinition): boolean => theme.id === id);\n}\nexport function readerThemeDefinition(id: string): ReaderThemeDefinition {\n  return findReaderTheme(id) ?? READER_THEME_DEFINITIONS[0];\n}\n`;
-const harmonyColorsOutput=path.join(root,'Reader-for-HarmonyOS/entry/src/main/ets/ui/foundation/ReaderAppColors.ts');
-const harmonyRegistryOutput=path.join(root,'Reader-for-HarmonyOS/entry/src/main/ets/ui/foundation/ReaderThemeRegistry.ts');
-const uiRegistryOutput=path.join(root,'Reader-UI/theme/ReaderThemeRegistry.ts');
+const harmonyColorsOutput=path.join(harmonyRoot,'entry/src/main/ets/ui/foundation/ReaderAppColors.ts');
+const harmonyRegistryOutput=path.join(harmonyRoot,'entry/src/main/ets/ui/foundation/ReaderThemeRegistry.ts');
+const uiRegistryOutput=path.join(uiRoot,'theme/ReaderThemeRegistry.ts');
 
-const selectionSource=fs.readFileSync(path.join(root,'Reader-UI/theme/ReaderThemeSelection.ts'),'utf8');
-const selectionOutput=path.join(root,'Reader-for-HarmonyOS/entry/src/main/ets/app/ReaderThemeSelection.ts');
+const selectionSource=fs.readFileSync(path.join(uiRoot,'theme/ReaderThemeSelection.ts'),'utf8');
+const selectionOutput=path.join(harmonyRoot,'entry/src/main/ets/app/ReaderThemeSelection.ts');
 const canonicalSelectionImport="from './ReaderThemeRegistry.ts';";
 if(!selectionSource.includes(canonicalSelectionImport))throw Error('THEME_SELECTION_REGISTRY_IMPORT_MISSING');
 const selectionCode='// Generated copy of Reader-UI/theme/ReaderThemeSelection.ts. Do not edit.\n'+

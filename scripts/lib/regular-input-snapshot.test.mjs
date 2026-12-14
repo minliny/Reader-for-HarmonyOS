@@ -4,7 +4,8 @@ import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { contentSnapshot } from '../../../Reader-Core/scripts/build-input-snapshot.mjs';
+import { coreModuleUrl } from './workspace-repositories.mjs';
+const { contentSnapshot } = await import(coreModuleUrl('scripts/build-input-snapshot.mjs'));
 import { captureSealedInputSnapshot, regularInputSnapshot, startRegularInputSnapshots } from './regular-input-snapshot.mjs';
 
 async function fixture(action) {

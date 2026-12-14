@@ -1,4 +1,5 @@
 .hvigor/
+.worktrees/
 node_modules/
 oh_modules/
 build/

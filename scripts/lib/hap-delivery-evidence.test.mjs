@@ -4,8 +4,9 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
-import { GATE_SCHEMA, digest } from '../../../Reader-Core/scripts/lib/gate-receipt.mjs';
-import * as coreGateStages from '../../../Reader-Core/scripts/lib/core-gate-stages.mjs';
+import { coreModuleUrl, resolveReaderCoreRoot } from './workspace-repositories.mjs';
+const { GATE_SCHEMA, digest } = await import(coreModuleUrl('scripts/lib/gate-receipt.mjs'));
+const coreGateStages = await import(coreModuleUrl('scripts/lib/core-gate-stages.mjs'));
 import { assertSameTargetBoot, targetReadiness, verifyPublishedCoreGate } from './hap-delivery-evidence.mjs';
 
 const DEFAULT_MILESTONES = ['2623453', '8668823', '8718142', '12297933', '14781138', '24474769'];
@@ -443,7 +444,7 @@ test('verifyPublishedCoreGate accepts historical 18-stage receipt and rejects ta
 
 test('HarmonyOS tools/scripts do not use lockstep named ESM imports absent from pinned Reader-Core coreCommit', () => {
   const repoRoot = resolve(import.meta.dirname, '../..');
-  const coreRepo = resolve(repoRoot, '../Reader-Core');
+  const coreRepo = resolveReaderCoreRoot({ repoRoot });
   assert.equal(existsSync(join(coreRepo, '.git')), true, `Sibling Reader-Core repository must exist at ${coreRepo}`);
   const coreDep = JSON.parse(readFileSync(join(repoRoot, 'scripts/core-dependency.json'), 'utf8'));
   const coreCommit = coreDep.coreCommit;
@@ -460,22 +461,29 @@ test('HarmonyOS tools/scripts do not use lockstep named ESM imports absent from 
   };
   for (const rel of roots) walk(resolve(repoRoot, rel));
 
-  const namedImportRe = /import\s*\{([^}]+)\}\s*from\s*['"]([^'"]*Reader-Core\/[^'"]+)['"]/g;
+  const staticImportRe = /import\s*\{([^}]+)\}\s*from\s*['"]([^'"]*Reader-Core\/[^'"]+)['"]/g;
+  const dynamicCoreImportRe = /const\s*\{([^}]+)\}\s*=\s*await\s+import\s*\(\s*coreModuleUrl\(\s*['"]([^'"]+)['"]\s*\)\s*\)/g;
+  const parseBindings = (rawBindings) => rawBindings
+    .split(',')
+    .map(s => s.trim().replace(/^type\s+/, '').split(/\s+as\s+|\s*:\s*/)[0].trim())
+    .filter(Boolean);
+
+  let auditedImportCount = 0;
   for (const file of scanFiles) {
     const src = readFileSync(file, 'utf8');
-    namedImportRe.lastIndex = 0;
-    let m;
-    while ((m = namedImportRe.exec(src)) !== null) {
+    const checks = [];
+    for (const m of src.matchAll(staticImportRe)) {
       const targetAbs = resolve(dirname(file), m[2]).replaceAll('\\', '/');
       const marker = '/Reader-Core/';
       const idx = targetAbs.indexOf(marker);
-      if (idx === -1) continue;
-      const coreRel = targetAbs.slice(idx + marker.length);
+      if (idx !== -1) checks.push({ coreRel: targetAbs.slice(idx + marker.length), symbols: parseBindings(m[1]) });
+    }
+    for (const m of src.matchAll(dynamicCoreImportRe)) {
+      checks.push({ coreRel: m[2].replace(/^\/+/, ''), symbols: parseBindings(m[1]) });
+    }
+    for (const { coreRel, symbols } of checks) {
+      auditedImportCount += 1;
       const lockedText = execFileSync('git', ['-C', coreRepo, 'show', `${coreCommit}:${coreRel}`], { encoding: 'utf8' });
-      const symbols = m[1]
-        .split(',')
-        .map(s => s.trim().replace(/^type\s+/, '').split(/\s+as\s+/)[0].trim())
-        .filter(Boolean);
       for (const sym of symbols) {
         const exportRe = new RegExp(
           `export\\s+(?:const|let|var|function|async\\s+function|class|type|interface|enum)\\s+${sym}\\b|export\\s*\\{[^}]*\\b${sym}\\b`,
@@ -488,4 +496,5 @@ test('HarmonyOS tools/scripts do not use lockstep named ESM imports absent from 
       }
     }
   }
+  assert.ok(auditedImportCount > 0, 'Expected at least one Reader-Core named import to audit');
 });

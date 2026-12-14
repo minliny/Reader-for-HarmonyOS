@@ -1,4 +1,5 @@
-import { storageSha256, requireStorageSha, validateStorageContract } from '../../../Reader-Core/scripts/storage-build-contract.mjs';
+import { coreModuleUrl } from './workspace-repositories.mjs';
+const { storageSha256, requireStorageSha, validateStorageContract } = await import(coreModuleUrl('scripts/storage-build-contract.mjs'));
 
 // Only a live session created by the canonical, in-process device collector can
 // authorize install. A saved receipt or JSON {status: 'PASS'} cannot acquire it.

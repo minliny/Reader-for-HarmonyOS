@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { isHermeticHarmonyT0Ci, resolveSiblingRepository } from '../../scripts/lib/workspace-repositories.mjs';
 import {
   DIRECTORY_SHEET_FIELD_HEIGHT,
   DIRECTORY_SHEET_TOOL_GAP,
@@ -61,29 +62,35 @@ const hostContractPath = fileURLToPath(new URL('./design-size-contract.json', im
 const contractRaw = readFileSync(hostContractPath, 'utf8');
 const contract = JSON.parse(contractRaw) as DesignSizeContract;
 
-test('host design size contract matches Reader-UI with the shipped bookshelf pill dimensions', () => {
+test('host design size contract matches Reader-UI with the shipped bookshelf pill dimensions', t => {
   const pillIds = ['bookshelf.viewCoverPill', 'bookshelf.viewListPill'];
   for (const id of pillIds) {
     const pill = contract.dumpLayoutBudgets.bookshelf.find(rule => rule.id === id);
     assert.deepEqual(pill?.width, [33, 35], id);
     assert.deepEqual(pill?.height, [33, 35], id);
   }
-  const authoritativePath = resolve(
-    dirname(hostContractPath),
-    '../../../Reader-UI/design/harmonyos-ui-redesign/design-size-contract.json',
-  );
-  if (existsSync(authoritativePath)) {
-    const design = readFileSync(authoritativePath, 'utf8');
-    // PR #144 adopted the filter toggle's 34vp box for both native view pills.
-    const previousPillSizes = /(^        "id": "bookshelf\.view(?:Cover|List)Pill",\n        "label": [^\n]+\n        "match": [^\n]+\n)        "width": \[29, 31\],\n        "height": \[28, 31\],$/gm;
-    const previousSourceFooterHeight = /(^        "id": "sourceManagement\.footerButtons",\n        "label": [^\n]+\n        "match": [^\n]+\n)        "height": \[38, 42\],$/gm;
-    const normalizedDesign = design
-      .replace(previousPillSizes, '$1        "width": [33, 35],\n        "height": [33, 35],')
-      .replace(previousSourceFooterHeight, '$1        "height": [42, 46],');
-    assert.equal(contractRaw, normalizedDesign);
-  }
   assert.equal(contract.schemaVersion, 1);
   assert.equal(contract.specName, '墨纸青松 2.0');
+  const uiResolution = resolveSiblingRepository('Reader-UI');
+  const authoritativePath = resolve(
+    uiResolution.root,
+    'design/harmonyos-ui-redesign/design-size-contract.json',
+  );
+  if (!existsSync(authoritativePath)) {
+    if (isHermeticHarmonyT0Ci({ explicitKey: uiResolution.explicitKey })) {
+      t.skip(`Reader-UI design contract absent in hermetic T0 CI: ${authoritativePath}`);
+      return;
+    }
+    assert.fail(`Missing Reader-UI design-size-contract.json at ${authoritativePath}`);
+  }
+  const design = readFileSync(authoritativePath, 'utf8');
+  // PR #144 adopted the filter toggle's 34vp box for both native view pills.
+  const previousPillSizes = /(^        "id": "bookshelf\.view(?:Cover|List)Pill",\n        "label": [^\n]+\n        "match": [^\n]+\n)        "width": \[29, 31\],\n        "height": \[28, 31\],$/gm;
+  const previousSourceFooterHeight = /(^        "id": "sourceManagement\.footerButtons",\n        "label": [^\n]+\n        "match": [^\n]+\n)        "height": \[38, 42\],$/gm;
+  const normalizedDesign = design
+    .replace(previousPillSizes, '$1        "width": [33, 35],\n        "height": [33, 35],')
+    .replace(previousSourceFooterHeight, '$1        "height": [42, 46],');
+  assert.equal(contractRaw, normalizedDesign);
 });
 
 test('production layout tokens and geometry constants match the single-source design contract', () => {

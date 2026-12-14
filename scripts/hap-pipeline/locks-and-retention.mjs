@@ -2,7 +2,8 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
   rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
-import { acquireBuildLease, acquireBuildWorkspace } from '../../../Reader-Core/scripts/lib/build-resource-lock.mjs';
+import { coreModuleUrl } from '../lib/workspace-repositories.mjs';
+const { acquireBuildLease, acquireBuildWorkspace } = await import(coreModuleUrl('scripts/lib/build-resource-lock.mjs'));
 import { latestSignedRun } from '../lib/hap-mainline-provenance.mjs';
 import { assertPrivateDirectoryPermissions, restrictPrivateDirectoryPermissions } from '../lib/private-file.cjs';
 import { REPO_ROOT, fail, sha256Bytes } from './workspace-fingerprint.mjs';

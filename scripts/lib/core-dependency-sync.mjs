@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { isHermeticHarmonyT0Ci, resolveSiblingRepository } from './workspace-repositories.mjs';
 
 const COMMIT_RE = /^[0-9a-f]{40}$/;
 const SHA256_RE = /^[0-9a-f]{64}$/;
@@ -39,14 +40,21 @@ function parseGeneratedSchemaHeader(text, label) {
 
 export function assertVendoredProtocolBindingsParity({
   repoRoot,
-  coreRoot = resolve(repoRoot, '../Reader-Core'),
+  coreRoot,
+  env = process.env,
 }) {
   const vendorGeneratedDir = resolve(repoRoot, 'entry/vendor/core-harmony/sdk/generated');
   if (!existsSync(vendorGeneratedDir)) {
     throw new Error(`Missing vendored protocol bindings directory: ${vendorGeneratedDir}`);
   }
-  const coreGeneratedDir = resolve(coreRoot, 'bindings/harmony/sdk/generated');
+  const resolvedCore = coreRoot !== undefined
+    ? { root: resolve(coreRoot), explicitKey: 'coreRoot' }
+    : resolveSiblingRepository('Reader-Core', { repoRoot, env });
+  const coreGeneratedDir = resolve(resolvedCore.root, 'bindings/harmony/sdk/generated');
   const hasCoreCheckout = existsSync(coreGeneratedDir);
+  if (!hasCoreCheckout && !isHermeticHarmonyT0Ci({ repoRoot, env, explicitKey: resolvedCore.explicitKey })) {
+    throw new Error(`Missing Reader-Core protocol bindings directory: ${coreGeneratedDir}`);
+  }
   let canonicalSchemas = null;
   let canonicalKey = null;
 
@@ -137,7 +145,7 @@ export function computeCoreDependencyUpdate({
   };
 }
 
-export function assertCoreDependencyParity({ repoRoot, coreRoot, checkProtocolBindings = true }) {
+export function assertCoreDependencyParity({ repoRoot, coreRoot, env = process.env, checkProtocolBindings = true }) {
   const lockPath = resolve(repoRoot, 'scripts/core-dependency.json');
   const contractPath = resolve(repoRoot, 'entry/vendor/core-harmony/storage-contract.v1.json');
   const lock = JSON.parse(readFileSync(lockPath, 'utf8'));
@@ -174,7 +182,7 @@ export function assertCoreDependencyParity({ repoRoot, coreRoot, checkProtocolBi
     );
   }
   const protocolBindings = checkProtocolBindings
-    ? assertVendoredProtocolBindingsParity({ repoRoot, coreRoot })
+    ? assertVendoredProtocolBindingsParity({ repoRoot, coreRoot, env })
     : null;
   return {
     coreCommit: lock.coreCommit,

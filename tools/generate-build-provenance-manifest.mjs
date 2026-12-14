@@ -2,7 +2,8 @@
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { withHapZip } from '../scripts/lib/hap-zip-reader.mjs';
-import { verifyStorageBuildContract } from '../../Reader-Core/scripts/storage-build-contract.mjs';
+import { coreModuleUrl } from '../scripts/lib/workspace-repositories.mjs';
+const { verifyStorageBuildContract } = await import(coreModuleUrl('scripts/storage-build-contract.mjs'));
 import { verifyStorageBootstrapIdentity, STORAGE_BOOTSTRAP_RESOURCE } from '../scripts/lib/storage-delivery-contract.mjs';
 import {
   assertRegularFile as assertSharedRegularFile,
@@ -32,7 +33,7 @@ import {
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { verifyCoreBuildSnapshot } from '../../Reader-Core/scripts/build-input-snapshot.mjs';
+const { verifyCoreBuildSnapshot } = await import(coreModuleUrl('scripts/build-input-snapshot.mjs'));
 
 function sdkSmokeEvidence(value) {
   const states = { pass: 'PASS', PASS: 'PASS', fail: 'FAIL', failed: 'FAIL', FAIL: 'FAIL', NOT_RUN: 'NOT_RUN' };

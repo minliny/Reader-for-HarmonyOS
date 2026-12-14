@@ -1,6 +1,7 @@
 import { lstatSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { storageSha256, verifyStorageBuildContract } from '../../../Reader-Core/scripts/storage-build-contract.mjs';
+import { coreModuleUrl } from './workspace-repositories.mjs';
+const { storageSha256, verifyStorageBuildContract } = await import(coreModuleUrl('scripts/storage-build-contract.mjs'));
 
 export const STORAGE_BOOTSTRAP_RESOURCE = 'reader-core-storage-identity.v1.json';
 export function storageBootstrapIdentityBytes(companion) {

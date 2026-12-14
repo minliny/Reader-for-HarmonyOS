@@ -3,7 +3,8 @@ import { chmodSync, constants, cpSync, existsSync, lstatSync, mkdirSync, mkdtemp
   readdirSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { contentSnapshot } from '../../../Reader-Core/scripts/build-input-snapshot.mjs';
+import { coreModuleUrl } from '../lib/workspace-repositories.mjs';
+const { contentSnapshot } = await import(coreModuleUrl('scripts/build-input-snapshot.mjs'));
 import { assertBuildTools } from '../../tools/reader-build-tools.mjs';
 import { resolveHarmonyTool } from '../lib/harmony-toolchain.mjs';
 import { assertPrivateFilePermissions, restrictPrivateFilePermissions } from '../lib/private-file.cjs';

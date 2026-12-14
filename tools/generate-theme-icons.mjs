@@ -4,6 +4,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { svgAssetRecipes } from './svg-provenance.config.mjs';
 import { renderSvgSource, svgBuildColor, svgThemeColorRole, syncThemeSvgAssets } from './sync-svg-assets.mjs';
+import { resolveReaderUiRoot } from '../scripts/lib/workspace-repositories.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const media = path.join(root, 'entry/src/main/resources/base/media');
@@ -65,7 +66,7 @@ if (process.argv.includes('--list')) {
 if (!selectedFiles) for (const name of registeredVariants) names.add(name);
 const check = process.argv.includes('--check');
 const manifest = new Set(registeredVariants);
-const registrySource = readFileSync(path.join(root, '../Reader-UI/theme/registry.json'));
+const registrySource = readFileSync(path.join(resolveReaderUiRoot({ repoRoot: root }), 'theme/registry.json'));
 const registryAdapter = readFileSync(path.join(root, 'entry/src/main/ets/ui/foundation/ReaderThemeRegistry.ts'), 'utf8');
 const registryHash = createHash('sha256').update(registrySource).digest('hex');
 assert.equal(registryAdapter.split('\n')[1], `// SHA256 ${registryHash}`,

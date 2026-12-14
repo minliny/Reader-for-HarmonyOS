@@ -3,9 +3,10 @@ import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync
 import { homedir } from 'node:os';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { contentSnapshot, coreBuildSnapshot } from '../../../Reader-Core/scripts/build-input-snapshot.mjs';
-import { acquireBuildLease } from '../../../Reader-Core/scripts/lib/build-resource-lock.mjs';
-import { assertWorkspaceLayout, harmonySdkContainerRoot } from '../../../Reader-Core/scripts/lib/development-environment.mjs';
+import { coreModuleUrl } from '../lib/workspace-repositories.mjs';
+const { contentSnapshot, coreBuildSnapshot } = await import(coreModuleUrl('scripts/build-input-snapshot.mjs'));
+const { acquireBuildLease } = await import(coreModuleUrl('scripts/lib/build-resource-lock.mjs'));
+const { assertWorkspaceLayout, harmonySdkContainerRoot } = await import(coreModuleUrl('scripts/lib/development-environment.mjs'));
 import { assertSigningMaterialAuthority, readSigningAuthority } from '../../tools/reader-signing-authority.mjs';
 import { generateBuildProvenance } from '../../tools/generate-build-provenance-manifest.mjs';
 import { APP_IDENTITY_SCHEMA, assertAppVersion } from '../lib/app-build-identity.mjs';

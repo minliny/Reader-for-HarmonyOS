@@ -3,6 +3,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { SDK_KEYS } from '../../scripts/lib/development-environment.mjs';
+import {
+  DEFAULT_FIX_INVARIANT_BASELINE_PATH,
+  TRANSIENT_INPUT_TOKENS,
+  isOuterChromeBarFile,
+  runFixInvariantProbes,
+} from '../../scripts/lib/fix-invariant-probes.mjs';
+import { resolveHarmonyTool } from '../../scripts/lib/harmony-toolchain.mjs';
+import { isHermeticHarmonyT0Ci } from '../../scripts/lib/workspace-repositories.mjs';
 import { readerAppColor } from '../../entry/src/main/ets/ui/foundation/ReaderAppColors.ts';
 
 const ETS_ROOT = fileURLToPath(new URL('../../entry/src/main/ets', import.meta.url));
@@ -185,42 +194,99 @@ function lineNumberAt(source: string, offset: number): number {
   return line;
 }
 
+function extractBalancedBraceBody(source: string, openBraceIndex: number): string {
+  let depth = 0;
+  for (let i = openBraceIndex; i < source.length; i += 1) {
+    const ch = source[i];
+    if (ch === '{') depth += 1;
+    else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) return source.slice(openBraceIndex + 1, i);
+    }
+  }
+  return source.slice(openBraceIndex + 1);
+}
+
+function collectSameFileHelperBodies(source: string): Map<string, string> {
+  const bodies = new Map<string, string>();
+  const declRe = /\b(?:(?:private|public|protected|static|export)\s+)*(?:function\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\([^)]*\)\s*(?::[^{=]+)?\{/g;
+  for (let m = declRe.exec(source); m !== null; m = declRe.exec(source)) {
+    const name = m[1];
+    if (['if', 'for', 'while', 'switch', 'catch', 'constructor'].includes(name)) continue;
+    const openBrace = m.index + m[0].length - 1;
+    bodies.set(name, extractBalancedBraceBody(source, openBrace));
+  }
+  return bodies;
+}
+
+function referencesTransientToken(arg: string, helpers: Map<string, string>, tokenRe: RegExp): string | undefined {
+  if (tokenRe.test(arg)) return 'direct';
+  const callRe = /(?:this\.)?([A-Za-z_][A-Za-z0-9_]*)(?:\s*\(|\b)/g;
+  for (let m = callRe.exec(arg); m !== null; m = callRe.exec(arg)) {
+    const body = helpers.get(m[1]);
+    if (body !== undefined && tokenRe.test(body)) return `helper:${m[1]}`;
+  }
+  return undefined;
+}
+
+function checkEnabledCallSites(rel: string, content: string, helpers: Map<string, string>, allowed: Set<string>, tokenRe: RegExp): void {
+  const enabledPattern = new RegExp('[.]enabled\\s*\\(', 'g');
+  for (let match = enabledPattern.exec(content); match !== null; match = enabledPattern.exec(content)) {
+    const arg = extractBalancedParenBody(content, match.index + match[0].length - 1).trim();
+    const via = referencesTransientToken(arg, helpers, tokenRe);
+    if (via === undefined || allowed.has(`${rel}:${arg}`)) continue;
+    assert.fail(`${rel}:${lineNumberAt(content, match.index)} couples transient input gating (${via}) to enabled(${arg})`);
+  }
+}
+
+function checkAccessibilityCallSites(rel: string, content: string, helpers: Map<string, string>, allowed: Set<string>, tokenRe: RegExp): void {
+  const a11yPattern = /new\s+ReaderActionAccessibility\s*\(/g;
+  for (let match = a11yPattern.exec(content); match !== null; match = a11yPattern.exec(content)) {
+    const args = splitTopLevelArguments(extractBalancedParenBody(content, match.index + match[0].length - 1));
+    if (args.length < 2) continue;
+    const enabledArg = args[1].trim();
+    const via = referencesTransientToken(enabledArg, helpers, tokenRe);
+    if (via === undefined || allowed.has(`${rel}:${enabledArg}`)) continue;
+    assert.fail(`${rel}:${lineNumberAt(content, match.index)} couples transient input gating (${via}) to ReaderActionAccessibility(..., ${enabledArg})`);
+  }
+}
+
 test('transient input gating must not be wired into .enabled(...) or ReaderActionAccessibility', () => {
-  const transientInputTokens =
-    /\b(inputCurrent|interactionEnabled|inputEnabled|foreground|showing|panelPhase|exitRequested|closing|isInputAllowed|canAcceptInput|inputAllowed|controlsInteractive|chromeInteractive)\b/;
-  const allowedEnabledExceptions = new Set<string>([
-    'features/reading/ui/ReaderContinuousReadingStage.ets:this.interactionEnabled',
-    'features/reading/ui/ReaderRecoveryOverlay.ets:this.interactionEnabled',
-    'features/reading/ui/ReaderSessionCapsule.ets:this.interactionEnabled',
-    'features/reading/ui/ReaderSessionLaunchStage.ets:this.interactionEnabled && this.sample.pauseOpacity > 0',
-  ]);
+  const transientInputTokens = new RegExp(`\\b(${[...TRANSIENT_INPUT_TOKENS].join('|')})\\b`);
+  const baseline = JSON.parse(fs.readFileSync(DEFAULT_FIX_INVARIANT_BASELINE_PATH, 'utf8')) as {
+    transientInputGatingExceptions: string[];
+  };
+  const allowedEnabledExceptions = new Set<string>(baseline.transientInputGatingExceptions);
 
   for (const file of ALL_FILES) {
     if (!file.endsWith('.ets')) continue;
     const rel = path.relative(ETS_ROOT, file).split(path.sep).join('/');
     const content = fs.readFileSync(file, 'utf8');
-
-    const enabledPattern = /\.enabled\s*\(/g;
-    for (let match = enabledPattern.exec(content); match !== null; match = enabledPattern.exec(content)) {
-      const openIdx = match.index + match[0].length - 1;
-      const arg = extractBalancedParenBody(content, openIdx).trim();
-      if (!transientInputTokens.test(arg)) continue;
-      if (allowedEnabledExceptions.has(`${rel}:${arg}`)) continue;
-      const line = lineNumberAt(content, match.index);
-      assert.fail(`${rel}:${line} couples transient input gating to .enabled(${arg})`);
+    if (isOuterChromeBarFile(rel)) {
+      assert.equal(/\bhasDestination\b/.test(content), false, `${rel} outer chrome bar must not consume transient hasDestination`);
     }
-
-    const a11yPattern = /new\s+ReaderActionAccessibility\s*\(/g;
-    for (let match = a11yPattern.exec(content); match !== null; match = a11yPattern.exec(content)) {
-      const openIdx = match.index + match[0].length - 1;
-      const args = splitTopLevelArguments(extractBalancedParenBody(content, openIdx));
-      if (args.length < 2) continue;
-      const enabledArg = args[1].trim();
-      if (!transientInputTokens.test(enabledArg)) continue;
-      const line = lineNumberAt(content, match.index);
-      assert.fail(`${rel}:${line} couples transient input gating to ReaderActionAccessibility(..., ${enabledArg})`);
-    }
+    const helpers = collectSameFileHelperBodies(content);
+    checkEnabledCallSites(rel, content, helpers, allowedEnabledExceptions, transientInputTokens);
+    checkAccessibilityCallSites(rel, content, helpers, allowedEnabledExceptions, transientInputTokens);
   }
+});
+
+test('P1-P4 AST invariant probes pass on shipping source when Harmony SDK grammar is available', (t) => {
+  const repoRoot = path.resolve(ETS_ROOT, '../../../..');
+  const etsLoader = resolveHarmonyTool('etsLoader', { cwd: repoRoot, required: false });
+  if (etsLoader === undefined && isHermeticHarmonyT0Ci({
+    repoRoot,
+    explicitKeys: [...SDK_KEYS, 'READER_ETS_LOADER_ROOT', 'READER_DEVECO_HOME', 'DEVECO_HOME'],
+  })) {
+    t.skip('NOT_RUN: Harmony SDK etsLoader unavailable in hermetic CI T0');
+    return;
+  }
+  const summary = runFixInvariantProbes({
+    rootDir: repoRoot,
+    probe: 'all',
+    baselinePath: DEFAULT_FIX_INVARIANT_BASELINE_PATH,
+  });
+  assert.equal(summary.ok, true, summary.violations.join('\n'));
 });
 
 test('critical chrome, overlay, and modal surfaces enforce non-greying transient input contracts', () => {

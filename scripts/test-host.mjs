@@ -100,7 +100,9 @@ export const SDK_DEPENDENT_SCRIPTS_LIB_TESTS = new Set([
   'scripts/lib/check-message-entrypoints.test.mjs',
   'scripts/lib/chrome-sdk-contracts.test.mjs',
   'scripts/lib/control-sdk-contracts.test.mjs',
+  'scripts/lib/fix-invariant-probes.test.mjs',
   'scripts/lib/symbol-sdk-resources.test.mjs',
+  'scripts/lib/verification-impact-ast.test.mjs',
 ]);
 
 export function isStaticHostTest(file) {
@@ -135,24 +137,24 @@ export function listScriptsLibTests(tier = 'all', { skipSdkGates = false } = {})
 // the full selection unless they are documentation or scoped Host tests.
 const featureDomains = new Map([
   ['bookshelf', {
-    hostDomains: ['bookshelf', 'contracts', 'search', 'detail-reading', 'downloads'],
+    hostDomains: ['bookshelf', 'contracts', 'search', 'detail-reading', 'downloads', 'navigation-geometry', 'settings-sync-rss', 'source-management'],
     vmJourneys: ['J1', 'J2', 'J3', 'J14'],
   }],
   ['discover', { hostDomains: ['search', 'bookshelf'], vmJourneys: ['J7', 'J8'] }],
-  ['downloads', { hostDomains: ['detail-reading', 'downloads', 'manga', 'navigation-geometry'], vmJourneys: ['J5'] }],
+  ['downloads', { hostDomains: ['delivery', 'detail-reading', 'downloads', 'manga', 'navigation-geometry'], vmJourneys: ['J5'] }],
   ['manga', {
-    hostDomains: ['manga', 'detail-reading', 'source-switch', 'downloads', 'navigation-geometry'],
+    hostDomains: ['delivery', 'manga', 'detail-reading', 'source-management', 'source-switch', 'downloads', 'navigation-geometry'],
     vmJourneys: ['J6'],
   }],
   ['reading', {
-    hostDomains: ['detail-reading', 'bookshelf', 'manga', 'downloads', 'source-switch', 'settings-sync-rss', 'navigation-geometry'],
+    hostDomains: ['delivery', 'detail-reading', 'bookshelf', 'manga', 'downloads', 'source-management', 'source-switch', 'settings-sync-rss', 'navigation-geometry'],
     vmJourneys: ['J2', 'J4', 'J6', 'J8', 'J9', 'J10', 'J11', 'J12', 'J14'],
   }],
   ['search', {
-    hostDomains: ['search', 'bookshelf', 'contracts', 'detail-reading', 'source-switch', 'navigation-geometry'],
+    hostDomains: ['delivery', 'search', 'bookshelf', 'contracts', 'detail-reading', 'source-switch', 'navigation-geometry'],
     vmJourneys: ['J2', 'J3', 'J6', 'J8'],
   }],
-  ['settings', { hostDomains: ['settings-sync-rss', 'navigation-geometry'], vmJourneys: ['J7', 'J8', 'J11', 'J12', 'J14'] }],
+  ['settings', { hostDomains: ['delivery', 'detail-reading', 'settings-sync-rss', 'source-management', 'navigation-geometry'], vmJourneys: ['J7', 'J8', 'J11', 'J12', 'J14'] }],
   ['source', {
     hostDomains: ['bookshelf', 'contracts', 'detail-reading', 'search', 'source-management', 'source-switch'],
     vmJourneys: ['J2', 'J6', 'J7', 'J12', 'J13'],
@@ -361,7 +363,7 @@ function main(args) {
       return;
     }
     console.log(`Host scripts/lib tests (tier: ${parsed.tier}): ${libFiles.length} files`);
-    const status = runNodeTestFiles(['--test', ...libFiles], testEnv);
+    const status = runNodeTestFiles(['--test', ...libFiles], { ...testEnv, READER_HOST_TEST_TIER: parsed.tier });
     writeTestReport(parsed.reportJson, {
       tier: parsed.tier, layerMode: parsed.layerMode, selector: parsed.selector,
       selectedDomains: [], selectedFiles: [], executedFiles: [],
@@ -447,7 +449,7 @@ function main(args) {
   }
   if (scriptsLibFiles.length > 0) {
     console.log(`Host scripts/lib tests (tier: ${parsed.tier}): ${scriptsLibFiles.length} files`);
-    const libStatus = runNodeTestFiles(['--test', ...scriptsLibFiles], testEnv);
+    const libStatus = runNodeTestFiles(['--test', ...scriptsLibFiles], { ...testEnv, READER_HOST_TEST_TIER: parsed.tier });
     if (libStatus !== 0) {
       writeTestReport(parsed.reportJson, {
         tier: parsed.tier, layerMode: parsed.layerMode, selector: parsed.selector,

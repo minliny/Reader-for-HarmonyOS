@@ -6,6 +6,7 @@ import { resolveHdcServer, runTargetHdc, withDeploymentHdcSession } from './depl
 import { timestampId, writeJson } from './locks-and-retention.mjs';
 import { REPO_ROOT, fail } from './workspace-fingerprint.mjs';
 import { resolveHarmonyTool } from '../lib/harmony-toolchain.mjs';
+import { resolveReaderUiRoot } from '../lib/workspace-repositories.mjs';
 
 const DEVICE_FONTS_ROOT = 'data/storage/el2/base/haps/entry/files/fonts';
 
@@ -28,7 +29,7 @@ function resolveFontPackAssetPath(packDir, fileName, repo) {
     }
     return localPath;
   }
-  const uiRoot = process.env.READER_UI_DIR ? resolve(process.env.READER_UI_DIR) : resolve(repo, '..', 'Reader-UI');
+  const uiRoot = resolveReaderUiRoot({ repoRoot: repo });
   const fallbackPath = resolve(uiRoot, 'fonts', fileName);
   const fallbackStat = lstatSync(fallbackPath, { throwIfNoEntry: false });
   if (fallbackStat && !fallbackStat.isSymbolicLink() && fallbackStat.isFile()) {

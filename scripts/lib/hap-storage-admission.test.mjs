@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { resolveReaderCoreRoot } from './workspace-repositories.mjs';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -56,7 +57,7 @@ test('post-install UID and ABI must be established before any launch', () => {
 });
 
 test('actual deployment resolution never reads live headers or logs and revalidates the bound source', () => {
-  const contractBytes = readFileSync(new URL('../../../Reader-Core/storage/storage-contract.v1.json', import.meta.url));
+  const contractBytes = readFileSync(resolve(resolveReaderCoreRoot(), 'storage/storage-contract.v1.json'));
   const candidateSha256 = '1'.repeat(64), nativeSha256 = '2'.repeat(64);
   const artifact = {
     kind: 'signed',

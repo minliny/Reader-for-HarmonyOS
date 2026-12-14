@@ -67,12 +67,12 @@ function collectReachableUiFiles(): Set<string> {
   };
   const seeds = ['entryability/EntryAbility.ets'];
   const mainPagesPath = path.join(ROOT, 'entry/src/main/resources/base/profile/main_pages.json');
-  if (fs.existsSync(mainPagesPath)) {
-    const pages = JSON.parse(fs.readFileSync(mainPagesPath, 'utf8'))?.src ?? [];
-    for (const page of pages) {
-      for (const ext of ['.ets', '.ts']) {
-        if (fileSet.has(`${page}${ext}`)) seeds.push(`${page}${ext}`);
-      }
+  assert.equal(fs.existsSync(mainPagesPath), true, `Missing main_pages.json at ${mainPagesPath}`);
+  const pages = JSON.parse(fs.readFileSync(mainPagesPath, 'utf8'))?.src;
+  assert.ok(Array.isArray(pages) && pages.length > 0, `main_pages.json must list non-empty src pages: ${mainPagesPath}`);
+  for (const page of pages) {
+    for (const ext of ['.ets', '.ts']) {
+      if (fileSet.has(`${page}${ext}`)) seeds.push(`${page}${ext}`);
     }
   }
   const visited = new Set<string>();

@@ -12,10 +12,11 @@ import { parseConnectedTargets } from './hap-pipeline/deploy-and-verify.mjs';
 import { resolveCargoBuildDir, resolveCargoTargetDir } from './lib/cargo-target-dir.mjs';
 import { parsePackageManifest } from './lib/native-package-manifest.mjs';
 import { portableSpawnSync, resolveHarmonyTool } from './lib/harmony-toolchain.mjs';
+import { resolveReaderCoreRoot, resolveWorkspaceRoot } from './lib/workspace-repositories.mjs';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const WORKSPACE_ROOT = resolve(REPO_ROOT, '..');
-const CORE_ROOT = resolve(WORKSPACE_ROOT, 'Reader-Core');
+const WORKSPACE_ROOT = resolveWorkspaceRoot(REPO_ROOT);
+const CORE_ROOT = resolveReaderCoreRoot({ repoRoot: REPO_ROOT });
 
 function usage() {
   console.log(`Usage: node scripts/deliver-local.mjs [options]

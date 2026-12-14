@@ -2,8 +2,9 @@ import { chmodSync, cpSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdt
   readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, relative, resolve, sep } from 'node:path';
-import { acquireBuildLease } from '../../../Reader-Core/scripts/lib/build-resource-lock.mjs';
-import { assertWorkspaceLayout } from '../../../Reader-Core/scripts/lib/development-environment.mjs';
+import { coreModuleUrl } from '../lib/workspace-repositories.mjs';
+const { acquireBuildLease } = await import(coreModuleUrl('scripts/lib/build-resource-lock.mjs'));
+const { assertWorkspaceLayout } = await import(coreModuleUrl('scripts/lib/development-environment.mjs'));
 import { generateBuildProvenance } from '../../tools/generate-build-provenance-manifest.mjs';
 import { completeNativeSyncBackup, nativeSyncBackupLimit } from '../lib/build-artifact-retention.mjs';
 import { resolveCargoBuildDir, resolveCargoTargetDir } from '../lib/cargo-target-dir.mjs';

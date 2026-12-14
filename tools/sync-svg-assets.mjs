@@ -19,6 +19,7 @@ import {
 } from './svg-provenance.config.mjs';
 
 import { readerAppColor } from '../entry/src/main/ets/ui/foundation/ReaderThemeRegistry.ts';
+import { resolveReaderUiRoot } from '../scripts/lib/workspace-repositories.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MEDIA_DIR = path.join(ROOT, 'entry/src/main/resources/base/media');
@@ -66,7 +67,7 @@ function renderPaperPrimitive(recipe) {
   return `<svg viewBox="0 0 ${recipe.width} ${recipe.height}" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none"><rect x="0" y="0" height="100%" width="100%" fill="url(#grad)" opacity="1"/><defs><radialGradient id="grad" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="10" gradientTransform="${recipe.gradientTransform}">${stops}</radialGradient></defs></svg>\n`;
 }
 
-const SVG_BUILD_COLORS_PATH = path.resolve(ROOT, '../Reader-UI/theme/svg-build-colors.json');
+const SVG_BUILD_COLORS_PATH = path.resolve(resolveReaderUiRoot({ repoRoot: ROOT }), 'theme/svg-build-colors.json');
 const SVG_BUILD_ICON_ROLES = JSON.parse(readFileSync(SVG_BUILD_COLORS_PATH, 'utf8')).iconRoles ?? {};
 
 function svgArgb(c) {

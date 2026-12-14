@@ -6,10 +6,12 @@ import { chmod, copyFile, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile
 import { createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { setInterval } from 'node:timers/promises';
 import { ReaderCoreRequestError } from '../../entry/vendor/core-harmony/sdk/reader_core.ts';
+import { resolveReaderCoreRoot } from '../../scripts/lib/workspace-repositories.mjs';
 import { createRealCoreCliRuntime, type RealCoreCliRuntimeOptions } from '../helpers/real-core-cli-runtime.ts';
 
 test('createRealCoreCliRuntime reuses one --session-ndjson process across RPCs and errors', async () => {
@@ -72,7 +74,7 @@ test('createRealCoreCliRuntime reuses one --session-ndjson process across RPCs a
 });
 
 test('real Core promotes Library47, Library48 and Library49 in place and retains user data', async (t) => {
-  const core = new URL('../../../Reader-Core/', import.meta.url);
+  const core = pathToFileURL(`${resolveReaderCoreRoot()}/`);
   const exact47 = await readFile(new URL('crates/reader-storage/tests/fixtures/library47-schema.sql', core), 'utf8');
   const migrationSql = await Promise.all([48, 49].map(version => readFile(new URL(
     `crates/reader-storage-sqlite/src/sqlite_backend/library${version}_upgrade.sql`, core), 'utf8')));
@@ -194,7 +196,7 @@ test('shared reader-cli stays bound to verified checkout bytes across runtime an
   await mkdir(deps, { recursive: true });
   await mkdir(snapshots);
   const coreCommit = execFileSync('git', ['rev-parse', 'HEAD'], {
-    cwd: new URL('../../../Reader-Core/', import.meta.url), encoding: 'utf8',
+    cwd: resolveReaderCoreRoot(), encoding: 'utf8',
   }).trim();
   const otherCommit = (coreCommit.startsWith('0') ? '1' : '0').repeat(coreCommit.length);
   const writeCli = (gitCommit: string, libraryId: string) => {
