@@ -161,6 +161,13 @@ function hasUiIdBinding(
       ctx.actionMenuSurface.includes('this.actionIdPrefix + id');
   }
 
+  if (id.startsWith('reader-download:sheet-action:')) {
+    const actionId = id.slice('reader-download:sheet-action:'.length);
+    return ctx.uiText.includes("actionIdPrefix: 'reader-download:sheet-action:'") &&
+      new RegExp(`new ReaderMenuActionView\\(\\s*'${escapeRegExp(actionId)}'`).test(ctx.uiText) &&
+      ctx.actionMenuSurface.includes('this.actionIdPrefix + id');
+  }
+
   if (new RegExp(`['"\`]${escapeRegExp(id)}['"\`]`).test(ctx.uiText)) {
     return true;
   }
