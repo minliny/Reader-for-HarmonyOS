@@ -30,17 +30,24 @@ function attributeName(node) {
   return ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) ? node.expression.name.text : undefined;
 }
 
+function componentChainCalls(component) {
+  const calls = [];
+  let node = component;
+  while (node.parent && ts.isPropertyAccessExpression(node.parent) && node.parent.expression === node &&
+      node.parent.parent && ts.isCallExpression(node.parent.parent) && node.parent.parent.expression === node.parent) {
+    node = node.parent.parent;
+    calls.push({ name: attributeName(node), args: node.arguments });
+  }
+  return calls;
+}
+
 function componentAttributes(root, name) {
   const components = findNodes(root, node => node.kind === ts.SyntaxKind.EtsComponentExpression && node.expression.getText() === name);
   return components.map(component => {
     const attributes = new Map();
-    let node = component;
-    while (node.parent && ts.isPropertyAccessExpression(node.parent) && node.parent.expression === node &&
-        node.parent.parent && ts.isCallExpression(node.parent.parent) && node.parent.parent.expression === node.parent) {
-      node = node.parent.parent;
-      const attribute = attributeName(node);
+    for (const { name: attribute, args } of componentChainCalls(component)) {
       assert.ok(!attributes.has(attribute), `Unexpected repeated ${name}.${attribute} attribute`);
-      attributes.set(attribute, node.arguments[0]);
+      attributes.set(attribute, args[0]);
     }
     return { component, attributes };
   });
@@ -1040,4 +1047,187 @@ test('bookshelf view switch preserves mounted projection buckets, drives BOOKSHE
     .filter(props => props.specId === "'shelf-list-more'");
   assert.equal(moreButtons.length, 1);
   assert.equal(moreButtons[0].actionEnabled, "this.feedbackEnabled && this.mode === 'list'");
+});
+
+function readSpecFields(tree, varName) {
+  const fields = new Map();
+  for (const node of findNodes(tree, () => true)) {
+    if (ts.isVariableDeclaration(node) && node.name.getText() === varName &&
+      node.initializer && ts.isObjectLiteralExpression(node.initializer)) {
+      for (const prop of node.initializer.properties) {
+        if (ts.isPropertyAssignment(prop)) fields.set(prop.name.getText(), prop.initializer.getText());
+      }
+    }
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      ts.isPropertyAccessExpression(node.left) && node.left.expression.getText() === varName) {
+      fields.set(node.left.name.getText(), node.right.getText());
+    }
+  }
+  return fields;
+}
+
+test('compact button matrix sizes and compact ReaderControlSpecs keep visual heights decoupled from 44vp touch targets', () => {
+  const specsTree = source('ui/controls/ReaderControlSpecs');
+
+  const [matrixSizesDecl] = findNodes(specsTree, n => ts.isVariableDeclaration(n) && n.name.getText() === 'BUTTON_MATRIX_SIZES');
+  assert.ok(matrixSizesDecl && ts.isObjectLiteralExpression(matrixSizesDecl.initializer));
+  const matrixProps = Object.fromEntries(matrixSizesDecl.initializer.properties.map(prop => {
+    assert.ok(ts.isPropertyAssignment(prop));
+    return [prop.name.getText().replaceAll("'", ''), prop.initializer];
+  }));
+  const matrixHeight = key => {
+    const fields = Object.fromEntries(matrixProps[key].properties.map(p => [p.name.getText(), p.initializer.getText()]));
+    return fields.height;
+  };
+  assert.equal(matrixHeight('small'), '30');
+  assert.equal(matrixHeight('medium'), '38');
+  assert.equal(matrixHeight('large'), '44');
+  assert.equal(readSpecFields(specsTree, 'READER_DIALOG_FORM_ACTION_SIZE').get('height'), '44');
+
+  const compactFixedSpecs = [
+    ['SOURCE_COMPACT', '30'],
+    ['SOURCE_TOOLS_COMPACT', '30'],
+    ['RULES_COMPACT', '30'],
+    ['SOURCE_MANAGEMENT_CATEGORY', '32'],
+    ['SOURCE_MANAGEMENT_STATUS', '32'],
+    ['SOURCE_MANAGEMENT_DETECT', '32'],
+    ['SOURCE_MANAGEMENT_LOGIN', '28'],
+    ['SOURCE_MANAGEMENT_MANAGE', 'SOURCE_FOOTER_ACTION_HEIGHT'],
+  ];
+  for (const [varName, expectedHeight] of compactFixedSpecs) {
+    assert.equal(readSpecFields(specsTree, varName).get('height'), expectedHeight, `${varName} visual height`);
+  }
+  assert.equal(readSpecFields(specsTree, 'SOURCE_MANAGEMENT_STATUS_WIDE').get('height'), 'SOURCE_MANAGEMENT_STATUS.height');
+
+  for (const varName of ['DISCOVER_PAGE', 'DISCOVER_CATEGORY', 'RSS_MODE', 'RSS_STATE', 'RSS_SOURCE_LINK', 'RSS_FILTER',
+    'SHELF_SMALL', 'SHELF_ROW_EDIT', 'SHELF_ROW_SELECT']) {
+    const fields = readSpecFields(specsTree, varName);
+    assert.equal(fields.get('height'), 'undefined', `${varName} keeps natural height`);
+    assert.equal(fields.get('minHeight'), undefined, `${varName} must not hard-clamp visual minHeight to 44vp`);
+  }
+
+  assert.equal(readSpecFields(specsTree, 'SOURCE_ACTION').get('height'), '44');
+  assert.equal(readSpecFields(specsTree, 'FORM_ACTION').get('height'), '44');
+  assert.equal(readSpecFields(specsTree, 'RSS_DETAIL_BOTTOM').get('minHeight'), '44');
+  assert.equal(readSpecFields(specsTree, 'SYNC_EMPTY_BACKUP').get('minHeight'), '44');
+  assert.equal(readSpecFields(specsTree, 'SHELF_LIST_MORE_ICON').get('boxSize'), '18');
+  assert.equal(readSpecFields(specsTree, 'NAVIGATION_BACK_ICON').get('boxSize'), '32');
+});
+
+test('ReaderButton, ReaderIconButton, and ReaderRecoveryAction decouple compact visual boxes with ControlSize.SMALL, >=44vp responseRegion, and inner press tint', () => {
+  const buttonTree = source('ui/controls/ReaderButton');
+  const [matrixBtn] = componentAttributes(method(buttonTree, 'matrixButton'), 'Button');
+  assert.equal(matrixBtn.attributes.get('controlSize')?.getText(),
+    'this.matrixVisualHeight() < SEARCH_CONTROL_MIN_TARGET ? ControlSize.SMALL : ControlSize.NORMAL');
+  assert.equal(matrixBtn.attributes.get('responseRegion')?.getText(), "readerUnionTouchRegion('100%', this.matrixVisualHeight())");
+  assert.equal(matrixBtn.attributes.get('constraintSize')?.getText(),
+    '{ minWidth: SEARCH_CONTROL_MIN_TARGET, minHeight: this.matrixVisualHeight() }');
+  const [matrixRow] = componentAttributes(matrixBtn.component.body, 'Row');
+  assert.ok(matrixRow.attributes.get('border').getStart() < matrixRow.attributes.get('attributeModifier').getStart(),
+    'Guardrail A: matrixBorder precedes matrixPressModifier');
+
+  const legacyButtons = findNodes(method(buttonTree, 'build'),
+    node => node.kind === ts.SyntaxKind.EtsComponentExpression && node.expression.getText() === 'Button');
+  assert.equal(legacyButtons.length, 2);
+  for (const btn of legacyButtons) {
+    const controlSizeCalls = componentChainCalls(btn).filter(call => call.name === 'controlSize');
+    assert.equal(controlSizeCalls.length, 1);
+    assert.equal(controlSizeCalls[0].args[0]?.getText(), 'this.legacyControlSize()');
+  }
+  const [frameClass] = findNodes(buttonTree, n => ts.isClassDeclaration(n) && n.name?.getText() === 'ReaderButtonFrameModifier');
+  const [frameResponse] = findNodes(method(frameClass, 'applyNormalAttribute'),
+    n => attributeName(n) === 'responseRegion');
+  assert.equal(frameResponse.arguments[0].getText(), "readerUnionTouchRegion('100%', visualHeight)");
+
+  const iconTree = source('ui/controls/ReaderIconButton');
+  const [iconBtn] = componentAttributes(method(iconTree, 'iconStack'), 'Button');
+  assert.equal(iconBtn.attributes.get('controlSize')?.getText(),
+    'resolveReaderIconButtonSpec(this.specId).boxSize < 44 ? ControlSize.SMALL : ControlSize.NORMAL');
+
+  const recoveryTree = source('ui/feedback/ReaderRecoveryAction');
+  const [recBtn] = componentAttributes(method(recoveryTree, 'build'), 'Button');
+  assert.equal(recBtn.attributes.get('controlSize')?.getText(),
+    'this.visualHeight() < 44 ? ControlSize.SMALL : ControlSize.NORMAL');
+  assert.equal(recBtn.attributes.get('responseRegion')?.getText(), "readerUnionTouchRegion('100%', this.visualHeight())");
+  const [recStack] = componentAttributes(recBtn.component.body, 'Stack');
+  assert.equal(recStack.attributes.get('attributeModifier')?.getText(), 'this.pressFeedback()');
+  assert.equal(recStack.attributes.get('hitTestBehavior')?.getText(), 'HitTestMode.None');
+  const [feedbackCall] = findNodes(method(recoveryTree, 'pressFeedback'),
+    n => ts.isNewExpression(n) && n.expression.getText() === 'ReaderPressFeedback');
+  assert.equal(feedbackCall.arguments[5]?.getText(), 'this.pressPointer >= 0',
+    'inner non-hit-tested Stack must drive pressed tint via paintPressed');
+  assert.equal(feedbackCall.arguments[6]?.kind, ts.SyntaxKind.FalseKeyword);
+});
+
+test('SourceSwitchPanel restores compact control visual geometry, native radii, R5 hitTargetVp, and P1-1 hitTestBehavior', () => {
+  const tree = source('features/source/ui/SourceSwitchPanel');
+
+  for (const [name, expectedExpr] of [
+    ['refreshHeight', 'readerScaledControlHeight(32, SOURCE_SWITCH_VISUAL.discoveryActionLineHeight, this.fontScale)'],
+    ['filterHeight', 'sourceSwitchNovelFilterRowHeight(this.fontScale)'],
+    ['sortHeight', 'readerScaledControlHeight(22, 16, this.fontScale)'],
+  ]) {
+    const [ret] = findNodes(method(tree, name), ts.isReturnStatement);
+    assert.equal(ret.expression.getText(), expectedExpr, `${name} return expression`);
+  }
+
+  const assertPanelButton = (btn, expected) => {
+    for (const [attr, value] of Object.entries(expected)) {
+      assert.equal(btn.attributes.get(attr)?.getText(), value, attr);
+    }
+  };
+
+  const [sortBtn] = componentAttributes(method(tree, 'sortPill'), 'Button');
+  assertPanelButton(sortBtn, {
+    controlSize: 'this.sortHeight() < 44 ? ControlSize.SMALL : ControlSize.NORMAL',
+    height: 'this.sortHeight()',
+    responseRegion: "readerUnionTouchRegion('100%', this.sortHeight())",
+    hitTestBehavior: 'this.isCurrent($$.scope.scopeId) ? HitTestMode.Default : HitTestMode.None',
+  });
+
+  const heading = method(tree, 'drawerHeading');
+  const headingBtns = componentAttributes(heading, 'Button');
+  assert.equal(headingBtns.length, 2);
+  const [refreshBtn, closeBtn] = headingBtns;
+  assertPanelButton(refreshBtn, {
+    controlSize: 'this.refreshHeight() < 44 ? ControlSize.SMALL : ControlSize.NORMAL',
+    height: 'this.refreshHeight()',
+    responseRegion: "readerUnionTouchRegion('100%', this.refreshHeight())",
+    hitTestBehavior: 'this.isCurrent($$.scopeId) ? HitTestMode.Default : HitTestMode.None',
+  });
+  assertPanelButton(closeBtn, {
+    controlSize: 'ControlSize.SMALL',
+    width: '32',
+    height: '32',
+    responseRegion: 'readerUnionTouchRegion(32, 32)',
+    hitTestBehavior: 'this.isCurrent($$.scopeId) ? HitTestMode.Default : HitTestMode.None',
+  });
+  const closeCustomProp = componentChainCalls(closeBtn.component).find(call => call.name === 'customProperty');
+  const [closeHitTarget] = findNodes(closeCustomProp?.args[1],
+    n => ts.isPropertyAssignment(n) && n.name.getText() === 'hitTargetVp');
+  assert.equal(closeHitTarget?.initializer.getText(), '44');
+
+  const [clearBtn] = componentAttributes(method(tree, 'drawerFilter'), 'Button');
+  assertPanelButton(clearBtn, {
+    controlSize: 'ControlSize.SMALL',
+    width: '24',
+    height: '24',
+    responseRegion: 'readerUnionTouchRegion(24, 24)',
+    hitTestBehavior: 'this.isCurrent($$.scopeId) ? HitTestMode.Default : HitTestMode.None',
+  });
+
+  for (const btn of [sortBtn, closeBtn, clearBtn]) {
+    const args = callArgs(btn.attributes.get('attributeModifier'), 'ReaderPressFeedback');
+    assert.equal(args[2]?.getText(), "'native'");
+    assert.equal(args[3]?.getText(), "'native'");
+  }
+
+  const candidateFeedbacks = findNodes(method(tree, 'drawer'),
+    n => ts.isNewExpression(n) && n.expression.getText() === 'ReaderPressFeedback');
+  assert.equal(candidateFeedbacks.length, 1);
+  assert.equal(candidateFeedbacks[0].arguments[6]?.kind, ts.SyntaxKind.FalseKeyword);
+  const candidateHitGates = findNodes(method(tree, 'drawer'),
+    n => attributeName(n) === 'hitTestBehavior');
+  assert.ok(candidateHitGates.some(c =>
+    c.arguments[0]?.getText() === 'this.isCurrent($$.scopeId) ? HitTestMode.Default : HitTestMode.None'));
 });
