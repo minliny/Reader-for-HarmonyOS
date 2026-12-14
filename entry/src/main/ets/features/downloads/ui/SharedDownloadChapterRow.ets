@@ -1,8 +1,13 @@
 import { LengthMetrics } from '@kit.ArkUI';
+import { isReaderNativeChromeStyle, type ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
+import { ReaderButton } from '../../../ui/controls/ReaderButton';
+import { ReaderIconButton } from '../../../ui/controls/ReaderIconButton';
+import { readerMoreSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { ReaderDelayedRowPress, readerAnimatePress, readerPressOpacity, readerPressScale } from '../../../ui/foundation/ReaderPressMotion';
-import { SharedDownloadActionButton } from './SharedDownloadSheetContent';
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
+import { readerMorePresentation } from '../../../ui/foundation/ReaderUiSymbolCatalog';
+import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { DownloadChapterRowModel } from '../presentation/SharedDownloadRowModels';
 import type { SharedDownloadReadingControl } from '../presentation/SharedDownloadUiContract';
 
@@ -10,6 +15,8 @@ import type { SharedDownloadReadingControl } from '../presentation/SharedDownloa
 export struct SharedDownloadChapterRow {
   @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @StorageProp('readerAppScheme') private scheme: string = 'day';
+  @StorageProp('readerNavigationAppearancePreferences')
+  private appearance: ReaderNavigationPreferences = defaultNavigationPreferences();
   @ObjectLink model: DownloadChapterRowModel;
   @Prop sourceId: string = '';
   @Prop titleControlId: string = '';
@@ -60,13 +67,28 @@ export struct SharedDownloadChapterRow {
       })
       .onClick((): void => { if (this.isCurrent()) this.onRead('title'); });
       if (this.model.readable) {
-        SharedDownloadActionButton({ label: '阅读', variant: 'read', controlId: this.actionControlId,
-          actionEnabled: this.model.navigable, scrollCancelSeq: this.scrollCancelSeq,
-          isCurrent: this.isCurrent, onAction: (): void => this.onRead('action') });
+        ReaderButton({
+          label: '阅读',
+          focusId: this.actionControlId,
+          variant: 'tonal',
+          visualSize: 'small',
+          scheme: this.scheme,
+          actionEnabled: this.model.navigable,
+          onAction: (): void => { if (this.isCurrent()) this.onRead('action'); },
+        });
       }
       if (this.model.navigable && this.sourceId !== 'local') {
-        SharedDownloadActionButton({ label: '操作', variant: 'menu', controlId: this.menuControlId,
-          scrollCancelSeq: this.scrollCancelSeq, isCurrent: this.isCurrent, onAction: this.onActions });
+        ReaderIconButton({
+          specId: 'toolbar-compact',
+          symbol: readerMoreSymbol(isReaderNativeChromeStyle(this.appearance)),
+          presentation: readerMorePresentation(isReaderNativeChromeStyle(this.appearance)),
+          symbolColor: readerAppColor('TOK_MUTED', this.scheme),
+          focusId: this.menuControlId,
+          accessibilityLabel: `${this.model.title}操作`,
+          actionEnabled: true,
+          scheme: this.scheme,
+          onTap: (): void => { if (this.isCurrent()) this.onActions(); },
+        });
       }
     }
     .padding({ left: 14, right: 14, bottom: this.systemFontScale >= 1.6 ? 8 : 0 })

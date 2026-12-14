@@ -15,7 +15,7 @@ import { defaultNavigationPreferences, isReaderFrostedInnerSurfaceActive, reader
   READER_NO_SHADOW } from './ReaderSurfaceMaterial';
 
 export type ReaderBoundedSurfaceId = 'source-switch-drawer' | 'reader-replace-editor' |
-  'bookshelf-book-action' | 'search-result-filter' | 'search-task-status';
+  'bookshelf-book-action' | 'search-result-filter' | 'search-task-status' | 'download-sheet';
 
 /** Bounded existing modal/popup frames only. Width/height are the original
  * owner's measured viewport geometry; visual choices are finite spec IDs.
@@ -65,7 +65,8 @@ export class ReaderBoundedFrameModifier implements AttributeModifier<CommonAttri
         .clip(true);
       return;
     }
-    if (this.id === 'bookshelf-book-action' || this.id === 'search-result-filter' || this.id === 'search-task-status') {
+    if (this.id === 'bookshelf-book-action' || this.id === 'search-result-filter' ||
+      this.id === 'search-task-status' || this.id === 'download-sheet') {
       instance.width('100%');
     }
   }
@@ -122,7 +123,7 @@ export struct ReaderBoundedSurface {
 
   build() {
     if (this.specId === 'bookshelf-book-action' || this.specId === 'search-result-filter' ||
-      this.specId === 'search-task-status') {
+      this.specId === 'search-task-status' || this.specId === 'download-sheet') {
       Column({ space: 0 }) { this.header(); this.body(); this.actions(); }.alignItems(HorizontalAlign.Start)
         .attributeModifier(this.frameModifier()).id(this.transitionNativeId()).onAppear((): void => this.observeMount());
     } else if (this.outerShadow() !== undefined) {
