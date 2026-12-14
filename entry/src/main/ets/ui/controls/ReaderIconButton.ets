@@ -44,6 +44,7 @@ export struct ReaderIconButton {
       this.iconPaint();
     }
     .padding(0)
+    .controlSize(resolveReaderIconButtonSpec(this.specId).boxSize < 44 ? ControlSize.SMALL : ControlSize.NORMAL)
     .width(resolveReaderIconButtonSpec(this.specId).boxSize)
     .height(resolveReaderIconButtonSpec(this.specId).boxSize)
     .backgroundColor(Color.Transparent).borderRadius(this.restingRadius())

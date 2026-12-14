@@ -1184,13 +1184,17 @@ test('detail directory summary renders partitioned reading subcard and divided l
     'chapterShortcuts', 'this');
 
   const shortcuts = privateBuilder(file, 'chapterShortcuts');
-  const fullSeparators = descendants(shortcuts, node => ts.isCallExpression(node) &&
-    node.expression.getText() === 'this.fullWidthSeparator');
-  assert.equal(fullSeparators.length, 2, 'reading/latest divider and latest header bottom boundary');
+  assert.equal(descendants(shortcuts, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.fullWidthSeparator').length, 0,
+  'no full-width table header sandwich around latest header');
+  assert.equal(descendants(shortcuts, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.separator').length, 2,
+  'one 14vp-inset divider above latest header and one conditional divider between latest rows');
   const latestHeader = component(shortcuts, 'Flex');
-  assert.equal(expectCall(modifier(latestHeader, 'backgroundColor')[0], 'readerAppColor')[0].text, 'TOK_SS_COLUMN_HEADER_BG');
-  assert.equal(property(modifier(latestHeader, 'padding')[0], 'top').text, '9');
-  assert.equal(property(modifier(latestHeader, 'padding')[0], 'bottom').text, '9');
+  assert.throws(() => modifier(latestHeader, 'backgroundColor'),
+    'latest header stays directly on paper card surface without TOK_SS_COLUMN_HEADER_BG');
+  assert.equal(property(modifier(latestHeader, 'padding')[0], 'top').text, '12');
+  assert.equal(property(modifier(latestHeader, 'padding')[0], 'bottom').text, '4');
   const loops = descendants(shortcuts, node => ts.isCallExpression(node) && node.expression.getText() === 'ForEach');
   assert.equal(loops.length, 2);
   assert.equal(loops[0].arguments[0].getText(), '[this.summary.reading]');
@@ -1227,6 +1231,8 @@ test('detail directory summary renders partitioned reading subcard and divided l
   const sourceText = parse(`entry/src/main/ets/${file}`).getText();
   assert.equal(sourceText.includes('directoryFooter'), false);
   assert.equal(sourceText.includes('reader-detail-all-chapters'), false);
+  assert.equal(sourceText.includes('TOK_SS_COLUMN_HEADER_BG'), false);
+  assert.equal(sourceText.includes('fullWidthSeparator'), false);
 });
 
 test('the scaffold paints a non-interactive gradient between scrolling content and the measured footer', () => {
