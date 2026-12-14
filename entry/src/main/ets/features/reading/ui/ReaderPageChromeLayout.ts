@@ -21,6 +21,38 @@ export const READER_PAGE_CHROME_BATTERY_WIDTH = 21;
 export const READER_PAGE_CHROME_BATTERY_HEIGHT = 10;
 export const READER_PAGE_CHROME_BATTERY_GAP = 5;
 
+export interface ReaderPageChromeTopEndSize {
+  readonly width: number;
+  readonly height: number;
+}
+
+export function readerPageChromeHasBattery(batteryPercent: number): boolean {
+  return Number.isFinite(batteryPercent) && batteryPercent >= 0;
+}
+
+export function resolveReaderPageChromeTopEndSize(
+  clockText: string,
+  clockWidth: number,
+  clockHeight: number,
+  batteryPercent: number,
+): ReaderPageChromeTopEndSize {
+  const hasBattery = readerPageChromeHasBattery(batteryPercent);
+  const batteryWidth = hasBattery
+    ? (clockText.length > 0 ? READER_PAGE_CHROME_BATTERY_GAP : 0) + READER_PAGE_CHROME_BATTERY_WIDTH
+    : 0;
+  return {
+    width: finiteLength(clockWidth) + batteryWidth,
+    height: Math.max(finiteLength(clockHeight), hasBattery ? READER_PAGE_CHROME_BATTERY_HEIGHT : 0),
+  };
+}
+
+export function readerEffectiveHideStatusBar(
+  hideStatusBarSetting: boolean | undefined,
+  statusBarTemporarilyVisible: boolean,
+): boolean {
+  return hideStatusBarSetting === true && !statusBarTemporarilyVisible;
+}
+
 /** With the navigation bar hidden there is no indicator to clear; keep a balanced optical gap. */
 export const READER_PAGE_CHROME_HIDDEN_NAV_BOTTOM_INSET = 14;
 

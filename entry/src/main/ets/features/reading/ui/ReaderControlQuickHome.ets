@@ -680,7 +680,6 @@ function ReaderQuickActionButton($$: ReaderQuickActionProps) {
     .accessibilityText($$.title)
     .accessibilityLevel($$.quick.menuOccludesActions() ? 'no-hide-descendants' : 'auto')
     .hitTestBehavior(!$$.quick.menuOccludesActions() && $$.quick.progressInputEnabled() ? HitTestMode.Default : HitTestMode.None)
-    .enabled($$.quick.progressInputEnabled(true))
     .onTouch((event: TouchEvent): void => $$.quick.host.effects.observePress(event, $$.action, $$.quick.progressInputEnabled()))
     .onClick($$.quick.guardedAction((): void => $$.quick.activateQuickAction($$.action)));
 }
@@ -759,7 +758,7 @@ export function ReaderControlBrightnessRail($$: ReaderQuickHomeProps) {
         '',
         (): boolean => $$.quick.brightnessInputEnabled(),
       ))
-      .enabled($$.quick.brightnessInputEnabled())
+      .hitTestBehavior($$.quick.brightnessInputEnabled() ? HitTestMode.Default : HitTestMode.None)
       .onTouch((event: TouchEvent): void => $$.quick.observeBrightnessTrackTouch(event))
       .gesture(GestureGroup(GestureMode.Exclusive,
         PanGesture({ fingers: 1, direction: PanDirection.Vertical, distance: 5 })
@@ -816,7 +815,7 @@ export function ReaderControlBrightnessRail($$: ReaderQuickHomeProps) {
       .id('reader-control-brightness-auto')
       .accessibilityText($$.quick.host.reading.brightness().automatic ? '跟随系统亮度，已开启，点击改为手动' : '手动亮度，点击跟随系统')
       .accessibilitySelected($$.quick.host.reading.brightness().automatic)
-      .enabled($$.quick.brightnessInputEnabled())
+      .hitTestBehavior($$.quick.brightnessInputEnabled() ? HitTestMode.Default : HitTestMode.None)
       .onTouch((event: TouchEvent): void => $$.quick.observeBrightnessAutoTouch(event))
       .onClick($$.quick.guardedAction((): void => $$.quick.toggleAutomaticBrightness()));
   }

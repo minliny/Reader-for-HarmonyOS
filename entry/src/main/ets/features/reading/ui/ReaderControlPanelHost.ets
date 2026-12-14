@@ -766,8 +766,7 @@ export struct ReaderControlPanel {
       .borderRadius(Math.max(0, TOK_RADIUS_XL - $$.frame.content.x)).clip(true)
       .id($$.direct ? 'reader-control-direct-sheet-content-clip' : 'reader-control-motion-content-clip')
       .opacity($$.direct ? 1 : $$.frame.content.opacity)
-      .enabled(this.surfaceActive($$.direct) && this.motion.contentInputEnabled())
-      .hitTestBehavior(this.surfaceActive($$.direct) ? HitTestMode.Default : HitTestMode.None)
+      .hitTestBehavior(this.surfaceActive($$.direct) && this.motion.contentInputEnabled() ? HitTestMode.Default : HitTestMode.None)
   }
 
   @Builder
@@ -833,7 +832,6 @@ export struct ReaderControlPanel {
         if ($$.direct) event.stopPropagation();
         this.motion.onDockPlacementTouch(event);
       })
-      .enabled(this.surfaceActive($$.direct))
       .accessibilityLevel(($$.direct ? this.surfaceActive(true) : !this.geometry.directSheetVisible()) ? 'auto' : 'no-hide-descendants')
       .hitTestBehavior(this.surfaceActive($$.direct) && this.currentFacts().geometry.inputEnabled
         ? ($$.direct ? HitTestMode.Default : HitTestMode.Transparent) : HitTestMode.None)
@@ -845,12 +843,12 @@ export struct ReaderControlPanel {
     Stack({ alignContent: Alignment.TopStart }) { ReaderControlBrightnessRail({ quick: this.quickHome }) }
       .width($$.frame.brightness.width).height($$.frame.brightness.height).position({ x: $$.frame.brightness.x, y: $$.frame.brightness.y })
       .clip(true)
-      .opacity($$.frame.brightness.opacity).enabled(this.surfaceActive(false) && $$.frame.brightness.opacity > 0)
+      .opacity($$.frame.brightness.opacity)
       .hitTestBehavior(this.surfaceActive(false) && this.currentFacts().geometry.temporary.layer === '' &&
         $$.frame.brightness.opacity > 0 ? HitTestMode.Default : HitTestMode.None)
     Stack({ alignContent: Alignment.TopStart }) { this.moduleNavBar() }
       .width($$.frame.navigation.width).height($$.frame.navigation.height).position({ x: $$.frame.navigation.x, y: $$.frame.navigation.y })
-      .opacity($$.frame.navigation.opacity).enabled(this.surfaceActive(false) && $$.frame.navigation.height > 0)
+      .opacity($$.frame.navigation.opacity)
       .accessibilityLevel(!this.topBarOwner.menuVisible() && !this.motion.hasCurrentModalInput() && $$.frame.navigation.opacity > 0
         ? 'auto' : 'no-hide-descendants')
       .hitTestBehavior(this.motion.navigationInputEnabled() && $$.frame.navigation.opacity > 0

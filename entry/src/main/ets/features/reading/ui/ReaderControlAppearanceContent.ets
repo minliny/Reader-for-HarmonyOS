@@ -1,4 +1,5 @@
 import { LengthMetrics } from '@kit.ArkUI';
+import { readerScaledBarHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { readerActionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { readerPressOpacity, readerPressScale, readerAnimatePress, ReaderDelayedRowPress }
@@ -413,6 +414,13 @@ export struct ReaderControlAppearanceContent {
       .fontColor(readerAppColor('TOK_READ_INK', this.appScheme)).width('100%')
   }
 
+  private paperTileHeight(): number {
+    const metrics = resolveReaderPanelControlMetrics(this.systemFontScale);
+    return this.systemFontScale >= 1.3
+      ? Math.max(metrics.paperTileMinHeight, readerScaledBarHeight(44, 32, this.systemFontScale, 4))
+      : metrics.paperTileMinHeight;
+  }
+
   @Builder
   private Paper(theme: ReaderThemeDefinition) {
     Stack({ alignContent: Alignment.Center }) {
@@ -426,6 +434,7 @@ export struct ReaderControlAppearanceContent {
         .textOverflow({ overflow: TextOverflow.Ellipsis })
     }.id(this.scopedId('reader-control-theme-' + theme.id))
       .width(resolveReaderAppearancePaperColumns(this.availableWidth, this.systemFontScale) === 2 ? '46%' : '22%')
+      .height(this.paperTileHeight())
       .constraintSize({
         minWidth: 44,
         minHeight: resolveReaderPanelControlMetrics(this.systemFontScale).paperTileMinHeight,

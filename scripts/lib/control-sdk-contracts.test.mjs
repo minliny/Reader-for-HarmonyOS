@@ -865,6 +865,9 @@ test('Round 2 Guardrail A: control bar and shared surfaces never clear prior bor
     'features/reading/ui/ReaderReadingSurfaceHost',
     'features/manga/ui/MangaReadingSurface',
     'features/manga/ui/ReaderMangaDownloadPopup',
+    'features/reading/ui/DetailActionDock',
+    'features/source/ui/SourceActionDock',
+    'ui/controls/ReaderButton',
     'ui/chrome/ReaderReadingTopBar',
     'ui/patterns/ReaderDirectoryList',
     'ui/surfaces/ReaderBottomSheet',
@@ -909,10 +912,16 @@ test('Round 2 Guardrail A: control bar and shared surfaces never clear prior bor
           radiusLine = lineOf(call.getStart());
         } else if (name === 'attributeModifier') {
           const arg = call.arguments[0];
-          const pressNodes = arg
-            ? findNodes(arg, n => ts.isNewExpression(n) && n.expression.getText() === 'ReaderPressFeedback' && !isZeroPressFeedback(n))
-            : [];
-          if (pressNodes.length > 0) {
+          const hasNonZeroPressFeedback = node =>
+            findNodes(node, n => ts.isNewExpression(n) && n.expression.getText() === 'ReaderPressFeedback' && !isZeroPressFeedback(n)).length > 0;
+          let setsRadius = arg ? hasNonZeroPressFeedback(arg) : false;
+          if (!setsRadius && arg && ts.isCallExpression(arg) && ts.isPropertyAccessExpression(arg.expression) &&
+            arg.expression.expression.kind === ts.SyntaxKind.ThisKeyword) {
+            const helperName = arg.expression.name.text;
+            const helperMethods = findNodes(tree, n => ts.isMethodDeclaration(n) && n.name.getText() === helperName && n.body);
+            setsRadius = helperMethods.some(helper => hasNonZeroPressFeedback(helper.body));
+          }
+          if (setsRadius) {
             radiusLine = lineOf(call.getStart());
           }
         } else if (name === 'border' && radiusLine > 0 && !hasExplicitBorderRadiusProp(call.arguments[0])) {
