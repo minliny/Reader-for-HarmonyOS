@@ -365,6 +365,8 @@ export struct ReaderControlReplaceContent {
     if (!this.fullView()) {
       ReaderButton({
         label: '完整管理',
+        variant: 'tonal',
+        visualSize: 'small',
         scheme: this.appThemeScheme,
         focusId: 'reader-control-replace-expand',
         onAction: (): void => { if (this.quickInput()) this.onExpand(); },
@@ -378,20 +380,25 @@ export struct ReaderControlReplaceContent {
       }) {
         ReaderButton({
           label: '新增规则',
+          variant: 'primary',
+          visualSize: 'small',
           scheme: this.appThemeScheme,
-          primary: true,
           actionEnabled: this.readyBusinessState(),
           focusId: `${this.state.sessionKey}:replace-editor:add`,
           onAction: (): void => this.openEditor(),
         }).hitTestBehavior(this.readyInput() ? HitTestMode.Default : HitTestMode.None);
         ReaderButton({
           label: '导入',
+          variant: 'tonal',
+          visualSize: 'small',
           scheme: this.appThemeScheme,
           actionEnabled: this.readyBusinessState(),
           onAction: (): void => this.openImport(),
         }).hitTestBehavior(this.readyInput() ? HitTestMode.Default : HitTestMode.None);
         ReaderButton({
           label: '导出',
+          variant: 'tonal',
+          visualSize: 'small',
           scheme: this.appThemeScheme,
           actionEnabled: this.readyBusinessState(),
           onAction: (): void => { if (this.readyInput()) void this.perform(this.onExport); },
@@ -440,6 +447,8 @@ export struct ReaderControlReplaceContent {
         if (this.fullView()) {
           ReaderButton({
             label: '编辑',
+            variant: 'subtle',
+            visualSize: 'medium',
             scheme: this.appThemeScheme,
             actionEnabled: this.readyBusinessState(),
             focusId: `${this.state.sessionKey}:replace-editor:edit:${item.rule.id}`,
@@ -513,6 +522,8 @@ export struct ReaderControlReplaceContent {
   private editorHeaderLeading(opening: number) {
     ReaderButton({
       label: '返回',
+      variant: 'subtle',
+      visualSize: 'small',
       scheme: this.appThemeScheme,
       focusId: `${this.state.sessionKey}:replace-editor:back`,
       actionEnabled: this.canCancelTemporaryLayer(),
@@ -537,8 +548,9 @@ export struct ReaderControlReplaceContent {
         this.editorFields(opening);
         ReaderButton({
           label: '保存',
+          variant: 'primary',
+          visualSize: 'medium',
           scheme: this.appThemeScheme,
-          primary: true,
           actionEnabled: this.readyBusinessState(),
           onAction: (): void => { if (this.temporaryInputCurrent(opening)) void this.saveEditor(); },
         }).hitTestBehavior(this.temporaryInputCurrent(opening) ? HitTestMode.Default : HitTestMode.None);
@@ -563,6 +575,8 @@ export struct ReaderControlReplaceContent {
           .fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme));
         ReaderButton({
           label: '选择文件并导入',
+          variant: 'primary',
+          visualSize: 'medium',
           scheme: this.appThemeScheme,
           actionEnabled: this.readyBusinessState(),
           onAction: (): void => { if (this.temporaryInputCurrent(opening)) void this.confirmImport(); },

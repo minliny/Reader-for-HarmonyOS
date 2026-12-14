@@ -590,6 +590,7 @@ export struct SourceSwitchPanel {
             iconColor: readerAppColor('TOK_MUTED', this.appThemeScheme), iconOpacity: 0.6,
           });
         }.controlSize(ControlSize.SMALL).width(24).height(24).padding(0)
+          .margin({ left: 4 })
           .responseRegion(readerUnionTouchRegion(24, 24))
           .accessibilityText('清除换源筛选')
           .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 'native', 'native',

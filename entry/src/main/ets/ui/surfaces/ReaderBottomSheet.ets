@@ -10,6 +10,7 @@ import { READER_REDUCED_FADE_MS, READER_SHEET_CLOSE_MS } from '../foundation/Pro
 import { readerAppColor } from '../foundation/ReaderThemeRegistry';
 import { readerMotionAnimateParam, readerMotionReducedFadeParam } from '../foundation/ReaderMotionPolicy';
 import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
+import { TOK_CONTENT_MAX_W_TABLET } from '../foundation/ReaderLayoutTokens';
 import { ReaderRectVp } from '../foundation/ReaderWindowMetrics';
 import { readerBottomSheetBottomPadding, readerBottomSheetViewport, type ReaderBottomSheetViewport } from '../layout/ReaderOverlayGeometry';
 import { READER_EFFECT_SYS_OPTIONS, readerFloatingHudShadow, readerFrostedSheetBorder, readerFrostedSheetMaterial, readerSurfaceElevation,
@@ -30,7 +31,7 @@ export struct ReaderBottomSheet {
   private appearancePreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
   @Prop @Watch('onVisibilityChanged') visible: boolean = false;
   @Prop specId: SheetSpecId = 'bookshelf-book-action';
-  @Prop surfaceWidth: number = 390;
+  @Prop surfaceWidth: number = TOK_CONTENT_MAX_W_TABLET;
   @Prop @Watch('onAppSchemeChanged') scheme: string = 'day';
   @Prop reduceMotion: boolean = false;
   @Prop nativeId: string = '';
@@ -466,7 +467,7 @@ export struct ReaderBottomSheet {
         .border(this.frameBorder())
         .borderRadius({ topLeft: this.spec().borderRadius, topRight: this.spec().borderRadius })
         .clip(true);
-    }.id(this.transitionNativeId()).width(Math.min(this.surfaceWidth, this.spec().maxWidth, this.frameViewport().width))
+    }.id(this.transitionNativeId()).width(this.resolvedSheetWidth())
       .renderGroup(!this.frameMaterial().frosted && (!this.opened || !this.visible))
       .constraintSize({ maxHeight: this.maxSurfaceCapHeight() })
       .borderRadius({ topLeft: this.spec().borderRadius, topRight: this.spec().borderRadius })

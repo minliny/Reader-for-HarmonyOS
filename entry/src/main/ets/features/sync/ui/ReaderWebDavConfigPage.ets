@@ -108,6 +108,9 @@ export struct WebDavConfigurationForm {
   @StorageProp('readerAppScheme') private scheme: string = 'day';
   @State private url: string = '';
   @State private user: string = '';
+  @State private savedUrl: string = '';
+  @State private savedUser: string = '';
+  @State private hasSavedBackupPassword: boolean = false;
   @State private password: string = '';
   @State private backupPassword: string = '';
   @State private directory: string = '';
@@ -128,6 +131,9 @@ export struct WebDavConfigurationForm {
     if (this.mounted && this.formActive) { void this.load(++this.revision); return; }
     this.revision++;
     this.action = undefined;
+    this.savedUrl = '';
+    this.savedUser = '';
+    this.hasSavedBackupPassword = false;
     this.password = '';
     this.backupPassword = '';
     this.feedback.reset();
@@ -139,11 +145,17 @@ export struct WebDavConfigurationForm {
   private async load(revision: number): Promise<void> {
     this.loading = true;
     this.onBusy(true);
+    this.savedUrl = '';
+    this.savedUser = '';
+    this.hasSavedBackupPassword = false;
     try {
       const config = await this.gateway.library.libraryBackupConfiguration();
       if (this.current(revision)) {
         this.url = config.url;
         this.user = config.user;
+        this.savedUrl = config.url;
+        this.savedUser = config.user;
+        this.hasSavedBackupPassword = config.url.length > 0 && !config.backupPasswordMissing;
         this.directory = config.directory;
         this.allowInsecureTls = config.allowInsecureTls;
         this.pendingId = config.pendingConfigId ?? '';
@@ -160,6 +172,12 @@ export struct WebDavConfigurationForm {
   }
 
   private ready(): boolean { return this.current(this.revision) && !this.loading && this.action === undefined; }
+
+  private backupPasswordPlaceholder(): string {
+    return this.hasSavedBackupPassword && this.url.trim() === this.savedUrl && this.user.trim() === this.savedUser
+      ? '留空保持原备份密码'
+      : '必填，用于加密备份';
+  }
 
   private async submit(action: 'test' | 'save'): Promise<void> {
     if (!this.ready() || (this.url.trim().length === 0 &&
@@ -217,7 +235,7 @@ export struct WebDavConfigurationForm {
         WebDavConfigFieldRow({ scheme: this.scheme, label: '密码', placeholder: '请输入密码',
           value: this.password, secret: true, isEditable: this.ready(), editingHost: this.editingHost,
           onValueChange: (value: string): void => { this.password = value; } });
-        WebDavConfigFieldRow({ scheme: this.scheme, label: '备份密码', placeholder: '选填，用于加密备份',
+        WebDavConfigFieldRow({ scheme: this.scheme, label: '备份密码', placeholder: this.backupPasswordPlaceholder(),
           value: this.backupPassword, secret: true, isEditable: this.ready(), editingHost: this.editingHost,
           onValueChange: (value: string): void => { this.backupPassword = value; } });
         WebDavConfigFieldRow({ scheme: this.scheme, label: '备份目录', placeholder: '例如 /Reader',
