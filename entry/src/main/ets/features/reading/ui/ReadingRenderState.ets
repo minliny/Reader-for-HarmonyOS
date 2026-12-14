@@ -30,7 +30,7 @@ import {
 } from '../presentation/ReaderPagePresentationModels';
 import type { ReaderTtsFollowLease } from '../presentation/ReaderReadingFollowTypes';
 import { ReaderContinuousReadingProjection } from './ReaderContinuousReadingProjection';
-import { ReaderPhysicalPaginationOwner } from './ReaderPhysicalPaginationOwner';
+import { readerPageOpensChapter, ReaderPhysicalPaginationOwner } from './ReaderPhysicalPaginationOwner';
 import { readerTtsFollowActive } from './ReaderTtsPageFollow';
 import type { PhysicalReadingPage } from '../presentation/ReadingPhysicalPageModels';
 import { readingFailureHint } from '../presentation/ReadingFailurePresentation';
@@ -301,8 +301,11 @@ export class ReadingPublishedSessionFacts {
   }
 
   chapterStartsAt(startScalar: number): boolean {
-    return (this.currentLayoutMap?.residentStart() ?? 0) === 0 &&
-      startScalar <= (this.currentParagraphRanges[0]?.startScalar ?? 0);
+    return readerPageOpensChapter(
+      startScalar,
+      this.currentLayoutMap?.residentStart(),
+      this.currentParagraphRanges[0]?.startScalar,
+    );
   }
 
   requireCurrentPage(): PhysicalReadingPage {

@@ -110,9 +110,12 @@ test('optical quote indent, bottom justify cap, and top chrome vertical centerin
   assert.equal(readerAppearanceParagraphOpticalIndent(18, 'single', '「测试'), 9);
   assert.equal(readerAppearanceParagraphOpticalIndent(18, 'none', '“这是糖葫芦'), 0);
 
-  assert.equal(readerPageBottomJustifyGap(true, 6, 480, 520, 32, false), 6);
-  assert.equal(readerPageBottomJustifyGap(true, 6, 495, 520, 32, false), 5);
-  assert.equal(readerPageBottomJustifyGap(true, 6, 420, 520, 32, false), 0);
+  assert.equal(readerPageBottomJustifyGap(true, 6, 480, 520, 32, false, 0), 6);
+  assert.equal(readerPageBottomJustifyGap(true, 6, 495, 520, 32, false, 0), 5);
+  assert.equal(readerPageBottomJustifyGap(true, 6, 420, 520, 32, false, 0), 0);
+  assert.equal(readerPageBottomJustifyGap(true, 6, 445, 520, 32, false, 0), 0);
+  assert.equal(readerPageBottomJustifyGap(true, 6, 445, 520, 32, false, 12), 6);
+  assert.equal(readerPageBottomJustifyGap(true, 6, 445, 520, 32, false, Number.NaN), 0);
 
   const mateMetrics = new ReaderWindowMetricsSnapshot(
     1, true, false, 3.5,

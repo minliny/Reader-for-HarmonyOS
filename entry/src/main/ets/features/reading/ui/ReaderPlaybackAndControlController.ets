@@ -1261,7 +1261,7 @@ export class ReaderPlaybackAndControlController {
 
   recoveryOverlayMaxHeight(): number {
     const layout = this.ctx.shared.pageGeometry.sessionLayout(this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics());
-    return Math.max(120, layout.contentBottom - layout.contentTop);
+    return Math.max(120, layout.viewportHeight - layout.contentBottom - layout.contentTop);
   }
 
   retryReading(): void {

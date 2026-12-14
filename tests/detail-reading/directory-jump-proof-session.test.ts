@@ -21,7 +21,7 @@ const hooks = registerStrictHarmonyHooks({
     './ReaderPageTurnStage': 'export class ReaderPageTurnRenderPage {}',
     './ReaderPageTurnSurface': 'export {}',
     './ReaderNativeParagraph': 'export class ReaderNativeParagraphResources { retain() {} close() {} }',
-    './ReaderPhysicalPaginationOwner': 'export class ReaderPhysicalPaginationOwner { reset() {} }',
+    './ReaderPhysicalPaginationOwner': 'export class ReaderPhysicalPaginationOwner { reset() {} } export function readerPageOpensChapter() { return false; }',
     './ReaderReadingMeasurementNative': 'export class ReaderReadingMeasurementNative {}',
     './ReaderUIFrameCallback': 'export class ReaderUIFrameCallback {}',
     '@kit.ArkUI': STRICT_ARKUI_FRAME_CALLBACK_STUB,

@@ -117,6 +117,7 @@ import {
 } from '../presentation/ReaderControlState';
 import { ReaderPageChromeAndContinuousController } from './ReaderPageChromeAndContinuousController';
 import { readerPageBottomJustifyGap } from './ReaderPageChromeLayout';
+import { readerPageOpensChapter } from './ReaderPhysicalPaginationOwner';
 import { ReaderPageGeometryHost } from './ReaderPageGeometryHost';
 import type { ReaderPageTurnDirection } from './ReaderPageGestureState';
 import { ReaderPageTurnRenderPage } from './ReaderPageTurnStage';
@@ -152,7 +153,7 @@ const LOCAL_READING_SOURCE_ID = 'local';
 type ReaderTurnPageChromeProjection = (chapterIndex: number, title: string, start: number, end: number,
   map: ReadingSurfaceLayoutMap | undefined) => ReaderPageChromeSnapshot;
 
-function currentReaderTurnRenderPage(render: ReadingRenderState, route: ReadingSessionRoute,
+export function currentReaderTurnRenderPage(render: ReadingRenderState, route: ReadingSessionRoute,
   chrome: ReaderTurnPageChromeProjection, bookmark: () => ReaderPageBookmarkSnapshot): ReaderPageTurnRenderPage {
   const facts = render.published;
   const page = facts.currentPage;
@@ -165,17 +166,21 @@ function currentReaderTurnRenderPage(render: ReadingRenderState, route: ReadingS
     );
   }
   const identity = `${route.sourceId()}:${route.bookId()}:${chapter.chapterIndex}:${page.startScalar}:${page.endScalar}`;
-  return buildReaderTurnPage(render, identity, revision, chapter, page, facts.chapterStartsAt(page.startScalar),
+  return buildReaderTurnPage(render, identity, revision, chapter, page,
+    readerPageOpensChapter(page.startScalar, facts.currentLayoutMap?.residentStart(),
+      facts.currentParagraphRanges[0]?.startScalar),
     chrome(chapter.chapterIndex, chapter.chapterTitle, page.startScalar, page.endScalar, facts.currentLayoutMap), bookmark());
 }
 
-function preparedReaderTurnRenderPage(render: ReadingRenderState, prepared: PreparedReaderPageTurn,
+export function preparedReaderTurnRenderPage(render: ReadingRenderState, prepared: PreparedReaderPageTurn,
   chrome: ReaderTurnPageChromeProjection, bookmark: () => ReaderPageBookmarkSnapshot): ReaderPageTurnRenderPage {
   const page = prepared.page;
   const chapter = prepared.context.chapter;
   const key = prepared.key;
   const identity = `${key.sourceId}:${key.bookId}:${key.chapterIndex}:${page.startScalar}:${page.endScalar}`;
-  return buildReaderTurnPage(render, identity, prepared.generation, chapter, page, page.startScalar === 0,
+  return buildReaderTurnPage(render, identity, prepared.generation, chapter, page,
+    readerPageOpensChapter(page.startScalar, prepared.context.layoutMap.residentStart(),
+      prepared.context.paragraphRanges[0]?.startScalar),
     chrome(key.chapterIndex, chapter.chapterTitle, page.startScalar, page.endScalar, prepared.context.layoutMap), bookmark(), key.chapterIndex);
 }
 
@@ -183,9 +188,10 @@ function buildReaderTurnPage(render: ReadingRenderState, identity: string, revis
   page: PhysicalReadingPage, showTitle: boolean, chrome: ReaderPageChromeSnapshot, bookmark: ReaderPageBookmarkSnapshot,
   chapterIndex: number = chapter.chapterIndex): ReaderPageTurnRenderPage {
   const last = page.fragments.length > 0 ? page.fragments[page.fragments.length - 1] : undefined;
-  const gap = readerPageBottomJustifyGap(render.chrome.readerSettingsSnapshot.alignPageBottom, page.fragments.length,
-    page.contentHeight, page.bodyCapacity, last?.layoutHeight ?? 0, (last?.imageHeight ?? 0) > 0);
   const appearance = resolveMeasuredReaderAppearanceSnapshot(page.measuredAppearance, render.chrome.appearanceSnapshot);
+  const gap = readerPageBottomJustifyGap(render.chrome.readerSettingsSnapshot.alignPageBottom, page.fragments.length,
+    page.contentHeight, page.bodyCapacity, last?.layoutHeight ?? 0, (last?.imageHeight ?? 0) > 0,
+    appearance.paragraphSpacing);
   return new ReaderPageTurnRenderPage(identity, `${identity}:${revision}:${appearance.activeTheme}`, revision, chapter.chapterTitle,
     showTitle, page.fragments, gap, chrome, appearance,
     bookmark, undefined, chapterIndex);

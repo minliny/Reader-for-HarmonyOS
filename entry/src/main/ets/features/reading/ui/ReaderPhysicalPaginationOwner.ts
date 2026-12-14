@@ -98,6 +98,15 @@ export interface ReaderAdjacentPageEvidence {
   readonly currentKey: () => ReadingPaginationKey;
   readonly chapterKey: (chapterIndex: number) => ReadingPaginationKey | undefined;
   readonly lastVisibleScalar: () => number;
+  readonly gapText?: (startScalar: number, endScalar: number) => string | undefined;
+}
+
+export function readerPageOpensChapter(
+  startScalar: number,
+  residentStart: number | undefined,
+  firstParagraphStart: number | undefined,
+): boolean {
+  return residentStart === 0 && firstParagraphStart !== undefined && startScalar <= firstParagraphStart;
 }
 
 
@@ -284,14 +293,17 @@ export class ReaderPhysicalPaginationOwner<TFragment> {
 
   canonicalMeasuredPageRequest(
     key: ReadingPaginationKey, chapterStart: () => number, target: number,
+    nextCoveredScalar: (endScalar: number) => number = (endScalar: number): number => endScalar,
   ): ReaderCanonicalPageRequest {
     const known = this.index.findContainingPage(key, target);
     const prefix = this.draft;
-    const headPrefix = prefix !== undefined && prefix.matches(key) && prefix.startsAtRequest(chapterStart()) ? prefix : undefined;
+    const headPrefix = prefix !== undefined && prefix.matches(key) &&
+      prefix.isCanonicalPrefixForChapterStart(chapterStart()) ? prefix : undefined;
     // Keep gaps between page requests and visible glyphs on the preceding
     // page, matching the admitted complete index's lookup rule.
-    const knownStart = known?.startScalar ?? (headPrefix !== undefined && target < headPrefix.nextRequestScalar() ?
-      headPrefix.pageStartScalars()[Math.max(0, headPrefix.pageIndexAtOrBefore(target))] : undefined);
+    const knownStart = known?.startScalar ??
+      (headPrefix !== undefined && target < nextCoveredScalar(headPrefix.nextRequestScalar()) ?
+        headPrefix.pageStartScalars()[Math.max(0, headPrefix.pageIndexAtOrBefore(target))] : undefined);
     return {
       offset: knownStart ?? headPrefix?.nextRequestScalar() ?? chapterStart(),
       unresolvedAnchor: knownStart === undefined ? target : -1,
@@ -300,7 +312,7 @@ export class ReaderPhysicalPaginationOwner<TFragment> {
 
   observe(page: ReaderPhysicalPageReceipt, input: ReaderPhysicalPageAdmission): ReaderPhysicalPageAdmissionResult {
     const key = input.key;
-    if (input.chapterStartRequest === undefined || input.requestedAnchor < 0) {
+    if (input.requestedAnchor < 0) {
       return { draft: undefined, completed: true };
     }
     const observation: ReadingPaginationPrefixObservation = {
@@ -323,8 +335,10 @@ export class ReaderPhysicalPaginationOwner<TFragment> {
       page.paginationKey = draft.key;
       page.paginationObservation = observation;
     }
-    if (page.endScalar <= input.lastVisibleScalar || input.partialDocument ||
-      !draft.isCanonicalPrefixForChapterStart(input.chapterStartRequest)) return { draft, completed: false };
+    if (input.chapterStartRequest === undefined || page.endScalar <= input.lastVisibleScalar ||
+      input.partialDocument || !draft.isCanonicalPrefixForChapterStart(input.chapterStartRequest)) {
+      return { draft, completed: false };
+    }
     this.index.recordChapter({ key, contentScalarLength: input.contentScalarLength,
       pageStartScalars: draft.pageStartScalars() });
     return { draft: undefined, completed: true };
@@ -388,7 +402,13 @@ export class ReaderPhysicalPaginationOwner<TFragment> {
 
   private exactContainingPage(key: ReadingPaginationKey, page: ReaderAdjacentPageEvidence): ReadingIndexedPage | undefined {
     const indexed = this.index.findContainingPage(key, page.startScalar);
-    return indexed?.startScalar === page.startScalar && indexed.endScalarExclusive === page.endScalar ? indexed : undefined;
+    if (indexed === undefined || indexed.startScalar !== page.startScalar) return undefined;
+    if (indexed.endScalarExclusive === page.endScalar) return indexed;
+    if (page.endScalar < indexed.endScalarExclusive) {
+      const gap = page.gapText?.(page.endScalar, indexed.endScalarExclusive);
+      if (gap !== undefined && gap.trim().length === 0) return indexed;
+    }
+    return undefined;
   }
 
   sameKey(left: ReadingPaginationKey, right: ReadingPaginationKey): boolean {
