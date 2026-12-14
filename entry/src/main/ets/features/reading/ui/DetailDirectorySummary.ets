@@ -259,12 +259,6 @@ export struct DetailDirectorySummary {
   }
 
   @Builder
-  private fullWidthSeparator() {
-    Divider().strokeWidth(TOK_BORDER_W).color(readerAppColor('TOK_LINE', this.scheme))
-      .accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
-  }
-
-  @Builder
   private separator() {
     Divider().strokeWidth(TOK_BORDER_W).color(readerAppColor('TOK_LINE', this.scheme))
       .margin({ left: 14, right: 14 }).accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
@@ -277,7 +271,7 @@ export struct DetailDirectorySummary {
         this.readingCard({ opening: $$.opening, target });
       }, (target: DetailDirectorySummaryTarget): string => this.shortcutKey(target, $$.opening));
     }.width('100%').padding({ left: 12, right: 12, bottom: 14 }).alignItems(HorizontalAlign.Start);
-    this.fullWidthSeparator();
+    this.separator();
     Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, justifyContent: FlexAlign.SpaceBetween }) {
       Text('最新更新')
         .fontFamily(TYPE_APP_SEGMENT_LABEL.fontFamily).fontWeight(FontWeight.Medium).fontSize(12).lineHeight('16fp')
@@ -285,9 +279,7 @@ export struct DetailDirectorySummary {
       Text(this.summary.latestOrderText)
         .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily).fontSize(11).lineHeight('14fp')
         .fontColor(readerAppColor('TOK_MUTED', this.scheme));
-    }.width('100%').padding({ top: 9, right: 14, bottom: 9, left: 14 })
-      .backgroundColor(readerAppColor('TOK_SS_COLUMN_HEADER_BG', this.scheme));
-    this.fullWidthSeparator();
+    }.width('100%').padding({ top: 12, right: 14, bottom: 4, left: 14 });
     Column() {
       ForEach(this.summary.latest, (target: DetailDirectorySummaryTarget, index: number): void => {
         Column() {

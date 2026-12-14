@@ -1,6 +1,7 @@
-import { ReaderButtonLayout, ReaderButtonMatrixPaint, ReaderButtonMatrixSize, ReaderButtonSize, ReaderButtonSpecId, ReaderButtonVariant,
+import { ReaderButtonLayout, ReaderButtonMatrixPaint, ReaderButtonMatrixSize, ReaderButtonSize, ReaderButtonSpec, ReaderButtonSpecId, ReaderButtonVariant,
   READER_DIALOG_FORM_ACTION_SIZE, resolveReaderButtonMatrixPaint, resolveReaderButtonMatrixSize, resolveReaderButtonSpec } from './ReaderControlSpecs';
 import { SEARCH_CONTROL_MIN_TARGET } from '../foundation/ReaderSearchControlGeometry';
+import { readerUnionTouchRegion } from './ReaderActionAccessibility';
 import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
 import { readerPressAnimation, readerPressOpacity, readerPressPointer, readerPressScale } from '../foundation/ReaderPressMotion';
 import { readerAppColor } from '../foundation/ReaderAppColors';
@@ -9,6 +10,15 @@ import { readerReadableFontScale, readerScaledControlHeight } from '../foundatio
 import { TYPE_APP_COMPACT_PRIMARY_ACTION, TYPE_APP_SEGMENT_LABEL } from '../foundation/ReaderTypography';
 import { READER_LAYOUT_INVARIANT_PROPERTY } from '../foundation/ReaderLayoutInvariantSignals';
 import type { LayoutInvariantTag } from '../layout/LayoutInvariantEvaluator';
+
+function readerButtonVisualHeight(spec: ReaderButtonSpec, fontScale: number): number {
+  const lineHeight = spec.text.lineHeightFp ?? spec.text.fontSizeFp * 1.5;
+  if (spec.height !== undefined) return readerScaledControlHeight(spec.height, lineHeight, fontScale);
+  const vPad = spec.allPadding ?? spec.verticalPadding;
+  const contentHeight = Math.ceil(lineHeight * fontScale + vPad * 2);
+  const minHeight = spec.minHeight === undefined ? 0 : readerScaledControlHeight(spec.minHeight, lineHeight, fontScale);
+  return Math.max(minHeight, contentHeight);
+}
 
 /** Shared action presentation. Admission and business work stay at the owner;
  * ArkUI owns pointer release/cancel and pressed state. A retained intent must
@@ -73,9 +83,10 @@ class ReaderButtonFrameModifier implements AttributeModifier<CommonAttribute> {
   applyNormalAttribute(instance: CommonAttribute): void {
     const spec = resolveReaderButtonSpec(this.id);
     const lineHeight = spec.text.lineHeightFp ?? spec.text.fontSizeFp * 1.5;
+    const visualHeight = readerButtonVisualHeight(spec, this.fontScale);
     if (this.layout === 'equal') instance.layoutWeight(1);
     if (this.layout === 'full') instance.width('100%');
-    if (spec.height !== undefined) instance.height(readerScaledControlHeight(spec.height, lineHeight, this.fontScale));
+    if (spec.height !== undefined) instance.height(visualHeight);
     if (spec.fixedWidth > 0) {
       const width = spec.scaleWidth ? spec.fixedWidth * this.fontScale : spec.fixedWidth;
       instance.width(spec.responsiveStatusWidth ? width * Math.min(1, Math.max(0, this.availableWidth - TOK_SPACE_XS * 4) / 318) : width);
@@ -93,8 +104,7 @@ class ReaderButtonFrameModifier implements AttributeModifier<CommonAttribute> {
     const effectiveOpacity = !this.enabled && disabledOpacity < 1 ? disabledOpacity :
       (this.busy && spec.busyOpacity < 1 ? spec.busyOpacity : 1);
     if (effectiveOpacity < 1 || disabledOpacity < 1 || spec.busyOpacity < 1) instance.opacity(effectiveOpacity);
-    if (spec.responseOffset !== undefined) instance.responseRegion({ x: 0, y: spec.responseOffset,
-      width: '100%', height: Math.max(44, readerScaledControlHeight(spec.responseHeight, lineHeight, this.fontScale)) });
+    instance.responseRegion(readerUnionTouchRegion('100%', visualHeight));
     if (spec.hasSurface) this.feedback().applyNormalAttribute(instance);
     else if (spec.outerRadius) instance.borderRadius(spec.radius);
     if (this.selectionSemantic) instance.accessibilityRole(AccessibilityRoleType.RADIO).accessibilitySelected(this.primary);
@@ -219,6 +229,7 @@ export struct ReaderButton {
           .animation(readerPressAnimation(this.reduceMotion))
           .accessibilityLevel('no-hide-descendants').hitTestBehavior(HitTestMode.None);
       }.padding(0).backgroundColor(Color.Transparent).borderRadius(0).opacity(1)
+        .controlSize(this.legacyControlSize())
         .type(resolveReaderButtonSpec(this.specId).radius === 999 ? ButtonType.Capsule : ButtonType.Normal)
         .accessibilityRole(AccessibilityRoleType.BUTTON)
         .attributeModifier(this.frameModifier(this.fontScale()))
@@ -240,6 +251,7 @@ export struct ReaderButton {
             .attributeModifier(this.labelModifier(this.fontScale()));
         }.accessibilityLevel('no-hide-descendants').hitTestBehavior(HitTestMode.None);
       }.padding(0).backgroundColor(Color.Transparent).borderRadius(0).opacity(1)
+        .controlSize(this.legacyControlSize())
         .type(resolveReaderButtonSpec(this.specId).radius === 999 ? ButtonType.Capsule : ButtonType.Normal)
         .accessibilityRole(AccessibilityRoleType.BUTTON)
         .attributeModifier(this.frameModifier(this.fontScale()))
@@ -273,8 +285,7 @@ export struct ReaderButton {
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .textAlign(TextAlign.Center);
       }.width(this.layout === 'intrinsic' && this.matrixWidth() === undefined ? undefined : '100%')
-        .constraintSize({ minHeight: readerScaledControlHeight(this.matrixSize().height,
-          this.matrixSize().lineHeight, this.fontScale()) })
+        .constraintSize({ minHeight: this.matrixVisualHeight() })
         .padding({ left: this.matrixPadding(), right: this.matrixPadding() })
         .alignItems(VerticalAlign.Center).justifyContent(FlexAlign.Center)
         .scale(readerPressScale(this.pressPointer >= 0, this.reduceMotion))
@@ -284,19 +295,11 @@ export struct ReaderButton {
         .attributeModifier(this.matrixPressModifier(this.pressPointer >= 0))
         .accessibilityLevel('no-hide-descendants').hitTestBehavior(HitTestMode.None);
     }.padding(0).backgroundColor(Color.Transparent).borderRadius(0)
+      .controlSize(this.matrixVisualHeight() < SEARCH_CONTROL_MIN_TARGET ? ControlSize.SMALL : ControlSize.NORMAL)
       .layoutWeight(this.layout === 'equal' ? 1 : undefined)
       .width(this.layout === 'full' ? '100%' : this.matrixWidth())
-      .constraintSize({ minWidth: SEARCH_CONTROL_MIN_TARGET,
-        minHeight: this.controlHeight > 0
-          ? Math.max(this.fontScale() >= 1.6 ? SEARCH_CONTROL_MIN_TARGET : 0,
-            readerScaledControlHeight(this.controlHeight, this.matrixSize().lineHeight, this.fontScale()))
-          : SEARCH_CONTROL_MIN_TARGET })
-      .responseRegion(this.controlHeight > 0 && this.fontScale() < 1.6 ? {
-        x: 0,
-        y: -Math.max(0, SEARCH_CONTROL_MIN_TARGET - readerScaledControlHeight(this.controlHeight, this.matrixSize().lineHeight, this.fontScale())) / 2,
-        width: '100%',
-        height: Math.max(SEARCH_CONTROL_MIN_TARGET, readerScaledControlHeight(this.controlHeight, this.matrixSize().lineHeight, this.fontScale())),
-      } : {})
+      .constraintSize({ minWidth: SEARCH_CONTROL_MIN_TARGET, minHeight: this.matrixVisualHeight() })
+      .responseRegion(readerUnionTouchRegion('100%', this.matrixVisualHeight()))
       .enabled(this.actionEnabled)
       .id(this.focusId)
       .defaultFocus(this.preferDefaultFocus)
@@ -314,6 +317,14 @@ export struct ReaderButton {
     return this.variant === undefined && this.specId === 'form-action' && this.visualSize === 'medium'
       ? READER_DIALOG_FORM_ACTION_SIZE
       : resolveReaderButtonMatrixSize(this.visualSize);
+  }
+  private matrixVisualHeight(): number {
+    const baseHeight = this.controlHeight > 0 ? this.controlHeight : this.matrixSize().height;
+    return readerScaledControlHeight(baseHeight, this.matrixSize().lineHeight, this.fontScale());
+  }
+  private legacyControlSize(): ControlSize {
+    return readerButtonVisualHeight(resolveReaderButtonSpec(this.specId), this.fontScale()) < SEARCH_CONTROL_MIN_TARGET
+      ? ControlSize.SMALL : ControlSize.NORMAL;
   }
   private matrixPaint(): ReaderButtonMatrixPaint { return resolveReaderButtonMatrixPaint(this.matrixVariant(), this.actionEnabled); }
 

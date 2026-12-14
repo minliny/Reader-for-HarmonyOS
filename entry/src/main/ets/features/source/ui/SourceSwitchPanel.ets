@@ -380,15 +380,15 @@ export struct SourceSwitchPanel {
   }
 
   private refreshHeight(): number {
-    return Math.max(44, readerScaledControlHeight(32, SOURCE_SWITCH_VISUAL.discoveryActionLineHeight, this.fontScale));
+    return readerScaledControlHeight(32, SOURCE_SWITCH_VISUAL.discoveryActionLineHeight, this.fontScale);
   }
 
   private filterHeight(): number {
-    return Math.max(44, sourceSwitchNovelFilterRowHeight(this.fontScale));
+    return sourceSwitchNovelFilterRowHeight(this.fontScale);
   }
 
   private sortHeight(): number {
-    return Math.max(44, readerScaledControlHeight(22, 16, this.fontScale));
+    return readerScaledControlHeight(22, 16, this.fontScale);
   }
 
   private resetCover(): void { this.coverFailed = false; }
@@ -469,11 +469,12 @@ export struct SourceSwitchPanel {
         .fontColor(readerAppColor(this.latestFirst === $$.latest ? 'TOK_GREEN' : 'TOK_MUTED', this.appThemeScheme))
         .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
     }
+    .controlSize(this.sortHeight() < 44 ? ControlSize.SMALL : ControlSize.NORMAL)
     .height(this.sortHeight()).constraintSize({ minWidth: 44 }).padding({ left: 9, right: 9 })
     .responseRegion(readerUnionTouchRegion('100%', this.sortHeight()))
     .attributeModifier(new ReaderPressFeedback(readerAppColor(this.latestFirst === $$.latest ?
       'TOK_PRIMARY_SOFT' : 'app.surface.transparent', this.appThemeScheme), this.appThemeScheme,
-      this.sortHeight() / 2, this.sortHeight() / 2,
+      'native', 'native',
       this.isCurrent($$.scope.scopeId), this.press?.key === $$.label, false))
     .scale(readerPressScale(this.press?.key === $$.label, this.reduceMotion))
     .opacity(readerPressOpacity(this.press?.key === $$.label, this.reduceMotion))
@@ -515,7 +516,8 @@ export struct SourceSwitchPanel {
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
         }.alignItems(VerticalAlign.Center);
       }
-      .height(this.refreshHeight()).constraintSize({ minWidth: this.refreshHeight() })
+      .controlSize(this.refreshHeight() < 44 ? ControlSize.SMALL : ControlSize.NORMAL)
+      .height(this.refreshHeight()).constraintSize({ minWidth: Math.max(44, this.refreshHeight()) })
       .padding({ left: 10, right: 10 })
       .responseRegion(readerUnionTouchRegion('100%', this.refreshHeight()))
       .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_PRIMARY_SOFT', this.appThemeScheme),
@@ -539,8 +541,10 @@ export struct SourceSwitchPanel {
           iconColor: readerAppColor('TOK_INK', this.appThemeScheme),
         });
       }
-      .width(44).height(44).padding(0).borderRadius(22)
-      .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 22, 22,
+      .controlSize(ControlSize.SMALL)
+      .width(32).height(32).padding(0)
+      .responseRegion(readerUnionTouchRegion(32, 32))
+      .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 'native', 'native',
         this.isCurrent($$.scopeId), this.press?.key === 'close', false))
       .scale(readerPressScale(this.press?.key === 'close', this.reduceMotion))
       .opacity(readerPressOpacity(this.press?.key === 'close', this.reduceMotion))
@@ -552,8 +556,8 @@ export struct SourceSwitchPanel {
       .accessibilityText('关闭更换书源')
       .hitTestBehavior(this.isCurrent($$.scopeId) ? HitTestMode.Default : HitTestMode.None)
       .customProperty('readerLayoutInvariant', typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
-        ? { role: 'key-control', id: 'source-switch-close', modalControl: true, busy: this.state.kind === 'switching',
-          unavailable: !this.isCurrent($$.scopeId) } as LayoutInvariantTag : undefined)
+        ? { role: 'key-control', id: 'source-switch-close', modalControl: true, hitTargetVp: 44,
+          busy: this.state.kind === 'switching', unavailable: !this.isCurrent($$.scopeId) } as LayoutInvariantTag : undefined)
       .onClick((): void => { if (this.isCurrent($$.scopeId)) this.onClose($$.scopeId); });
     }.width('100%').alignItems(VerticalAlign.Center);
   }
@@ -585,9 +589,10 @@ export struct SourceSwitchPanel {
             symbol: readerUiSymbol('close'), iconSize: 12,
             iconColor: readerAppColor('TOK_MUTED', this.appThemeScheme), iconOpacity: 0.6,
           });
-        }.width(44).height(44).padding(0)
+        }.controlSize(ControlSize.SMALL).width(24).height(24).padding(0)
+          .responseRegion(readerUnionTouchRegion(24, 24))
           .accessibilityText('清除换源筛选')
-          .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 22, 22,
+          .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 'native', 'native',
             this.isCurrent($$.scopeId), this.press?.key === 'clear', false))
           .scale(readerPressScale(this.press?.key === 'clear', this.reduceMotion))
           .opacity(readerPressOpacity(this.press?.key === 'clear', this.reduceMotion))

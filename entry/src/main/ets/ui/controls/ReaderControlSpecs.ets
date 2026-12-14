@@ -143,14 +143,12 @@ export interface ReaderButtonSpec {
   scaleWidth?: boolean;
   minWidth?: number;
   minHeight?: number;
-  responseOffset: number | undefined;
   busyOpacity: number;
   centerText: boolean;
   outerMargin: ReaderButtonMargin | undefined;
   selectedWeight: number | undefined;
   textEllipsis: boolean;
   verticalOnlyPadding: boolean;
-  responseHeight: number;
   leadingSlot: boolean;
   responsiveStatusWidth: boolean;
 }
@@ -158,7 +156,7 @@ const SOURCE_ACTION: ReaderButtonSpec = {
   text: TYPE_SOURCE_TOOLS_ACTION, height: 44, minWidth: 44, radius: 8, horizontalPadding: 14, stacked: false,
   primarySurface: 'TOK_PRIMARY_DARK', secondarySurface: 'TOK_SURFACE_PANEL_SOFT',
   primaryBorder: 'TOK_PRIMARY_DARK', secondaryBorder: 'TOK_BORDER', disabledOpacity: 1, primaryDisabledOpacity: undefined, hasBorder: true, primaryHasBorder: true, hasSurface: true, outerRadius: true,
-  primaryText: 'TOK_ON_PRIMARY', secondaryText: 'TOK_PRIMARY_TEXT', verticalPadding: 0, allPadding: undefined, maxLines: 0, fixedWidth: 0, responseOffset: undefined, busyOpacity: 1, centerText: true, outerMargin: undefined, selectedWeight: undefined, textEllipsis: false, verticalOnlyPadding: false, responseHeight: 44, leadingSlot: false, responsiveStatusWidth: false,
+  primaryText: 'TOK_ON_PRIMARY', secondaryText: 'TOK_PRIMARY_TEXT', verticalPadding: 0, allPadding: undefined, maxLines: 0, fixedWidth: 0, busyOpacity: 1, centerText: true, outerMargin: undefined, selectedWeight: undefined, textEllipsis: false, verticalOnlyPadding: false, leadingSlot: false, responsiveStatusWidth: false,
 };
 // Named variants retain current physical tuples; callers receive no style bag.
 function copyReaderButtonSpec(): ReaderButtonSpec {
@@ -171,12 +169,12 @@ function copyReaderButtonSpec(): ReaderButtonSpec {
     disabledOpacity: SOURCE_ACTION.disabledOpacity, primaryDisabledOpacity: SOURCE_ACTION.primaryDisabledOpacity, hasBorder: SOURCE_ACTION.hasBorder, primaryHasBorder: SOURCE_ACTION.primaryHasBorder,
     hasSurface: SOURCE_ACTION.hasSurface, outerRadius: SOURCE_ACTION.outerRadius,
     primaryText: SOURCE_ACTION.primaryText, secondaryText: SOURCE_ACTION.secondaryText, verticalPadding: SOURCE_ACTION.verticalPadding, allPadding: SOURCE_ACTION.allPadding,
-    maxLines: SOURCE_ACTION.maxLines, fixedWidth: SOURCE_ACTION.fixedWidth, responseOffset: SOURCE_ACTION.responseOffset, busyOpacity: SOURCE_ACTION.busyOpacity, centerText: SOURCE_ACTION.centerText, outerMargin: SOURCE_ACTION.outerMargin, selectedWeight: SOURCE_ACTION.selectedWeight, textEllipsis: SOURCE_ACTION.textEllipsis, verticalOnlyPadding: SOURCE_ACTION.verticalOnlyPadding, responseHeight: SOURCE_ACTION.responseHeight, leadingSlot: SOURCE_ACTION.leadingSlot, responsiveStatusWidth: SOURCE_ACTION.responsiveStatusWidth };
+    maxLines: SOURCE_ACTION.maxLines, fixedWidth: SOURCE_ACTION.fixedWidth, busyOpacity: SOURCE_ACTION.busyOpacity, centerText: SOURCE_ACTION.centerText, outerMargin: SOURCE_ACTION.outerMargin, selectedWeight: SOURCE_ACTION.selectedWeight, textEllipsis: SOURCE_ACTION.textEllipsis, verticalOnlyPadding: SOURCE_ACTION.verticalOnlyPadding, leadingSlot: SOURCE_ACTION.leadingSlot, responsiveStatusWidth: SOURCE_ACTION.responsiveStatusWidth };
 }
 const SOURCE_COMPACT: ReaderButtonSpec = copyReaderButtonSpec();
 SOURCE_COMPACT.text = TYPE_SOURCE_TOOLS_COMPACT_ACTION;
 SOURCE_COMPACT.height = 30; SOURCE_COMPACT.radius = 7; SOURCE_COMPACT.horizontalPadding = 10;
-SOURCE_COMPACT.minWidth = 44; SOURCE_COMPACT.responseOffset = -7; SOURCE_COMPACT.responseHeight = 44;
+SOURCE_COMPACT.minWidth = 44;
 // Tools actions pay their own target width without changing retained source variants.
 const SOURCE_TOOLS_ACTION: ReaderButtonSpec = copyReaderButtonSpec();
 SOURCE_TOOLS_ACTION.height = undefined;
@@ -186,7 +184,8 @@ SOURCE_TOOLS_ACTION.horizontalPadding = 10;
 SOURCE_TOOLS_ACTION.minWidth = 44;
 const SOURCE_TOOLS_COMPACT: ReaderButtonSpec = copyReaderButtonSpec();
 SOURCE_TOOLS_COMPACT.text = TYPE_SOURCE_TOOLS_COMPACT_ACTION;
-SOURCE_TOOLS_COMPACT.height = 44;
+SOURCE_TOOLS_COMPACT.height = 30;
+SOURCE_TOOLS_COMPACT.radius = 7;
 SOURCE_TOOLS_COMPACT.fixedWidth = 44;
 SOURCE_TOOLS_COMPACT.horizontalPadding = 0;
 SOURCE_TOOLS_COMPACT.minWidth = 44;
@@ -198,8 +197,8 @@ RULES_ACTION.minHeight = 44; RULES_ACTION.minWidth = 44;
 RULES_ACTION.verticalPadding = 12; RULES_ACTION.horizontalPadding = 10;
 const RULES_COMPACT: ReaderButtonSpec = copyReaderButtonSpec();
 RULES_COMPACT.text = TYPE_RULES_COMPACT_ACTION;
-RULES_COMPACT.height = undefined; RULES_COMPACT.minHeight = 44; RULES_COMPACT.minWidth = 44;
-RULES_COMPACT.verticalPadding = 10; RULES_COMPACT.radius = 7; RULES_COMPACT.horizontalPadding = 12;
+RULES_COMPACT.height = 30; RULES_COMPACT.minWidth = 44;
+RULES_COMPACT.verticalPadding = 0; RULES_COMPACT.radius = 7; RULES_COMPACT.horizontalPadding = 12;
 const SYNC_ACTION: ReaderButtonSpec = copyReaderButtonSpec();
 SYNC_ACTION.text = TYPE_APP_COMPACT_PRIMARY_ACTION;
 SYNC_ACTION.height = undefined; SYNC_ACTION.minHeight = 44; SYNC_ACTION.minWidth = 44; SYNC_ACTION.verticalPadding = 12; SYNC_ACTION.radius = 10; SYNC_ACTION.stacked = true;
@@ -218,39 +217,39 @@ FORM_DOCUMENT_ACTION.hasBorder = false; FORM_DOCUMENT_ACTION.disabledOpacity = 1
 FORM_DOCUMENT_ACTION.secondarySurface = 'TOK_PRIMARY_SOFT';
 const DISCOVER_PAGE: ReaderButtonSpec = copyReaderButtonSpec();
 DISCOVER_PAGE.centerText = false; DISCOVER_PAGE.text = TYPE_APP_SMALL_LABEL; DISCOVER_PAGE.height = undefined;
-DISCOVER_PAGE.minHeight = 44; DISCOVER_PAGE.minWidth = 44;
+DISCOVER_PAGE.minWidth = 44;
 DISCOVER_PAGE.radius = 999; DISCOVER_PAGE.horizontalPadding = 12; DISCOVER_PAGE.verticalPadding = 8;
 DISCOVER_PAGE.hasBorder = false; DISCOVER_PAGE.disabledOpacity = 1; DISCOVER_PAGE.busyOpacity = 0.6;
 DISCOVER_PAGE.primarySurface = 'app.action.fill'; DISCOVER_PAGE.secondarySurface = 'app.discover.categorySurface';
 DISCOVER_PAGE.secondaryText = 'TOK_MUTED';
 const RSS_MODE: ReaderButtonSpec = copyReaderButtonSpec();
-RSS_MODE.text = TYPE_APP_COMPACT_PRIMARY_ACTION; RSS_MODE.height = undefined; RSS_MODE.minHeight = 44; RSS_MODE.verticalPadding = 8; RSS_MODE.radius = 999;
+RSS_MODE.text = TYPE_APP_COMPACT_PRIMARY_ACTION; RSS_MODE.height = undefined; RSS_MODE.verticalPadding = 8; RSS_MODE.radius = 999;
 RSS_MODE.horizontalPadding = 10; RSS_MODE.stacked = true; RSS_MODE.maxLines = 0;
-RSS_MODE.hasBorder = false; RSS_MODE.disabledOpacity = 1; RSS_MODE.responseOffset = undefined;
+RSS_MODE.hasBorder = false; RSS_MODE.disabledOpacity = 1;
 RSS_MODE.primarySurface = 'app.action.fill'; RSS_MODE.secondarySurface = 'app.feed.actionSoft';
 RSS_MODE.secondaryText = 'app.text.feedTab';
 const RSS_STATE: ReaderButtonSpec = copyReaderButtonSpec();
-RSS_STATE.centerText = false; RSS_STATE.text = TYPE_RSS_STATE_ACTION; RSS_STATE.height = undefined; RSS_STATE.minHeight = 44; RSS_STATE.verticalPadding = 8; RSS_STATE.radius = 999;
+RSS_STATE.centerText = false; RSS_STATE.text = TYPE_RSS_STATE_ACTION; RSS_STATE.height = undefined; RSS_STATE.verticalPadding = 8; RSS_STATE.radius = 999;
 RSS_STATE.stacked = true; RSS_STATE.maxLines = 0; RSS_STATE.fixedWidth = 0; RSS_STATE.horizontalPadding = 12;
-RSS_STATE.hasBorder = false; RSS_STATE.disabledOpacity = 1; RSS_STATE.responseOffset = undefined;
+RSS_STATE.hasBorder = false; RSS_STATE.disabledOpacity = 1;
 RSS_STATE.primarySurface = 'app.action.fill'; RSS_STATE.secondarySurface = 'TOK_PRIMARY_SOFT';
 const RSS_SOURCE_LINK: ReaderButtonSpec = copyReaderButtonSpec();
-RSS_SOURCE_LINK.text = TYPE_RSS_LINK_ACTION; RSS_SOURCE_LINK.height = undefined; RSS_SOURCE_LINK.minHeight = 44; RSS_SOURCE_LINK.verticalPadding = 8; RSS_SOURCE_LINK.radius = 999;
+RSS_SOURCE_LINK.text = TYPE_RSS_LINK_ACTION; RSS_SOURCE_LINK.height = undefined; RSS_SOURCE_LINK.verticalPadding = 8; RSS_SOURCE_LINK.radius = 999;
 RSS_SOURCE_LINK.horizontalPadding = 9; RSS_SOURCE_LINK.hasBorder = false; RSS_SOURCE_LINK.disabledOpacity = 1;
-RSS_SOURCE_LINK.secondarySurface = 'TOK_PRIMARY_SOFT'; RSS_SOURCE_LINK.responseOffset = undefined;
+RSS_SOURCE_LINK.secondarySurface = 'TOK_PRIMARY_SOFT';
 
 const SHELF_ACTION: ReaderButtonSpec = copyReaderButtonSpec();
 SHELF_ACTION.text = TYPE_SHELF_MANAGEMENT_BUTTON; SHELF_ACTION.height = undefined; SHELF_ACTION.minHeight = 44; SHELF_ACTION.minWidth = 44; SHELF_ACTION.verticalPadding = 12; SHELF_ACTION.hasBorder = false;
 const SHELF_SMALL: ReaderButtonSpec = copyReaderButtonSpec();
-SHELF_SMALL.text = TYPE_SHELF_MANAGEMENT_SMALL_ACTION; SHELF_SMALL.height = undefined; SHELF_SMALL.minWidth = 44; SHELF_SMALL.minHeight = 44;
+SHELF_SMALL.text = TYPE_SHELF_MANAGEMENT_SMALL_ACTION; SHELF_SMALL.height = undefined; SHELF_SMALL.minWidth = 44;
 SHELF_SMALL.centerText = false; SHELF_SMALL.horizontalPadding = 9; SHELF_SMALL.verticalPadding = 7;
 SHELF_SMALL.disabledOpacity = 1; SHELF_SMALL.secondarySurface = 'TOK_SURFACE_SOLID';
 const SHELF_ROW_EDIT: ReaderButtonSpec = copyReaderButtonSpec();
-SHELF_ROW_EDIT.text = TYPE_SHELF_MANAGEMENT_ROW_ACTION; SHELF_ROW_EDIT.height = undefined; SHELF_ROW_EDIT.minWidth = 44; SHELF_ROW_EDIT.minHeight = 44;
+SHELF_ROW_EDIT.text = TYPE_SHELF_MANAGEMENT_ROW_ACTION; SHELF_ROW_EDIT.height = undefined; SHELF_ROW_EDIT.minWidth = 44;
 SHELF_ROW_EDIT.centerText = false; SHELF_ROW_EDIT.allPadding = 8;
 SHELF_ROW_EDIT.hasBorder = false; SHELF_ROW_EDIT.disabledOpacity = 1; SHELF_ROW_EDIT.hasSurface = false; SHELF_ROW_EDIT.outerRadius = false;
 const SHELF_ROW_SELECT: ReaderButtonSpec = copyReaderButtonSpec();
-SHELF_ROW_SELECT.text = TYPE_SHELF_MANAGEMENT_ROW_ACTION; SHELF_ROW_SELECT.height = undefined; SHELF_ROW_SELECT.minWidth = 44; SHELF_ROW_SELECT.minHeight = 44;
+SHELF_ROW_SELECT.text = TYPE_SHELF_MANAGEMENT_ROW_ACTION; SHELF_ROW_SELECT.height = undefined; SHELF_ROW_SELECT.minWidth = 44;
 SHELF_ROW_SELECT.centerText = false; SHELF_ROW_SELECT.allPadding = 8;
 SHELF_ROW_SELECT.hasBorder = false; SHELF_ROW_SELECT.disabledOpacity = 1;
 const RSS_DETAIL_BOTTOM: ReaderButtonSpec = copyReaderButtonSpec();
@@ -258,7 +257,7 @@ RSS_DETAIL_BOTTOM.text = TYPE_RSS_BOTTOM_ACTION; RSS_DETAIL_BOTTOM.height = unde
 RSS_DETAIL_BOTTOM.disabledOpacity = 0.38; RSS_DETAIL_BOTTOM.primaryDisabledOpacity = 1; RSS_DETAIL_BOTTOM.primaryHasBorder = false;
 RSS_DETAIL_BOTTOM.secondarySurface = 'TOK_CARD_BG_HI'; RSS_DETAIL_BOTTOM.secondaryBorder = 'app.border.contentCard';
 const RSS_FILTER: ReaderButtonSpec = copyReaderButtonSpec();
-RSS_FILTER.text = TYPE_APP_COMPACT_PRIMARY_ACTION; RSS_FILTER.height = undefined; RSS_FILTER.minHeight = 44; RSS_FILTER.verticalPadding = 8; RSS_FILTER.radius = 999;
+RSS_FILTER.text = TYPE_APP_COMPACT_PRIMARY_ACTION; RSS_FILTER.height = undefined; RSS_FILTER.verticalPadding = 8; RSS_FILTER.radius = 999;
 RSS_FILTER.horizontalPadding = 10; RSS_FILTER.stacked = true; RSS_FILTER.maxLines = 0;
 RSS_FILTER.hasBorder = false; RSS_FILTER.disabledOpacity = 1;
 RSS_FILTER.primarySurface = 'app.action.fill'; RSS_FILTER.secondarySurface = 'app.feed.actionSoft';
@@ -286,7 +285,7 @@ SOURCE_MANAGEMENT_CATEGORY.centerText = true; SOURCE_MANAGEMENT_CATEGORY.hasBord
 SOURCE_MANAGEMENT_CATEGORY.disabledOpacity = 1; SOURCE_MANAGEMENT_CATEGORY.secondarySurface = 'TOK_CARD_BG';
 SOURCE_MANAGEMENT_CATEGORY.secondaryText = 'TOK_INK';
 const SOURCE_MANAGEMENT_STATUS: ReaderButtonSpec = copyReaderButtonSpec();
-SOURCE_MANAGEMENT_STATUS.text = TYPE_FORM_COMPACT_ACTION; SOURCE_MANAGEMENT_STATUS.height = 44;
+SOURCE_MANAGEMENT_STATUS.text = TYPE_FORM_COMPACT_ACTION; SOURCE_MANAGEMENT_STATUS.height = 32;
 SOURCE_MANAGEMENT_STATUS.radius = 16; SOURCE_MANAGEMENT_STATUS.maxLines = 1;
 SOURCE_MANAGEMENT_STATUS.disabledOpacity = 0.45; SOURCE_MANAGEMENT_STATUS.secondarySurface = 'TOK_CARD_BG';
 SOURCE_MANAGEMENT_STATUS.fixedWidth = 54; SOURCE_MANAGEMENT_STATUS.scaleWidth = true; SOURCE_MANAGEMENT_STATUS.horizontalPadding = 0;
@@ -298,7 +297,7 @@ SOURCE_MANAGEMENT_STATUS_WIDE.disabledOpacity = SOURCE_MANAGEMENT_STATUS.disable
 SOURCE_MANAGEMENT_STATUS_WIDE.secondaryBorder = SOURCE_MANAGEMENT_STATUS.secondaryBorder; SOURCE_MANAGEMENT_STATUS_WIDE.secondaryText = SOURCE_MANAGEMENT_STATUS.secondaryText;
 SOURCE_MANAGEMENT_STATUS_WIDE.fixedWidth = 66; SOURCE_MANAGEMENT_STATUS_WIDE.scaleWidth = true; SOURCE_MANAGEMENT_STATUS_WIDE.horizontalPadding = 0;
 const SOURCE_MANAGEMENT_DETECT: ReaderButtonSpec = copyReaderButtonSpec();
-SOURCE_MANAGEMENT_DETECT.text = TYPE_FORM_COMPACT_ACTION; SOURCE_MANAGEMENT_DETECT.height = 44;
+SOURCE_MANAGEMENT_DETECT.text = TYPE_FORM_COMPACT_ACTION; SOURCE_MANAGEMENT_DETECT.height = 32;
 SOURCE_MANAGEMENT_DETECT.scaleWidth = true;
 SOURCE_MANAGEMENT_DETECT.radius = 7; SOURCE_MANAGEMENT_DETECT.fixedWidth = 62; SOURCE_MANAGEMENT_DETECT.stacked = true;
 SOURCE_MANAGEMENT_DETECT.centerText = true; SOURCE_MANAGEMENT_DETECT.maxLines = 1;
@@ -326,7 +325,7 @@ function bareReaderButton(text: ReaderTextStyle | ReaderInheritedTextStyle): Rea
   spec.outerRadius = false; spec.centerText = false; spec.disabledOpacity = 1; spec.secondaryText = 'TOK_MUTED'; return spec;
 }
 const DISCOVER_CATEGORY: ReaderButtonSpec = bareReaderButton(TYPE_DISCOVER_CATEGORY);
-DISCOVER_CATEGORY.stacked = true; DISCOVER_CATEGORY.height = undefined; DISCOVER_CATEGORY.minHeight = 44; DISCOVER_CATEGORY.verticalPadding = 8; DISCOVER_CATEGORY.radius = 999; DISCOVER_CATEGORY.horizontalPadding = TOK_SPACE_SM;
+DISCOVER_CATEGORY.stacked = true; DISCOVER_CATEGORY.height = undefined; DISCOVER_CATEGORY.verticalPadding = 8; DISCOVER_CATEGORY.radius = 999; DISCOVER_CATEGORY.horizontalPadding = TOK_SPACE_SM;
 DISCOVER_CATEGORY.hasSurface = true; DISCOVER_CATEGORY.maxLines = 0; DISCOVER_CATEGORY.primarySurface = 'app.action.fill';
 DISCOVER_CATEGORY.secondarySurface = 'app.discover.categorySurface'; DISCOVER_CATEGORY.secondaryText = 'app.text.filter';
 const SYNC_EMPTY_BACKUP: ReaderButtonSpec = bareReaderButton(TYPE_SYNC_BACKUP_ACTION);

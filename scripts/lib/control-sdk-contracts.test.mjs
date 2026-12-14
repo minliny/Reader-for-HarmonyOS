@@ -230,7 +230,8 @@ test('the back, recovery and choice controls each bind shared press motion to th
     callArgs(feedback, 'ReaderPressFeedback');
   }
   const [recovery] = componentAttributes(source('ui/feedback/ReaderRecoveryAction'), 'Button');
-  assert.equal(pressMotion(recovery.attributes), 'this.pressPointer >= 0');
+  const [recoveryPaint] = componentAttributes(recovery.component.body, 'Stack');
+  assert.equal(pressMotion(recoveryPaint.attributes, recovery.attributes), 'this.pressPointer >= 0');
   const choice = source('ui/controls/ReaderChoiceRow');
   for (const [builder, node] of [['flowRow', 'Button'], ['normalRow', 'Row']]) {
     const [option] = componentAttributes(method(choice, builder), node);
