@@ -70,6 +70,7 @@ export const CORE_CLI_HOST_TESTS = new Set([
   'tests/detail-reading/reading-progress-three-state.test.ts',
   'tests/detail-reading/reading-record-gateway-recovery.test.ts',
   'tests/detail-reading/stage2a-durability-regressions.test.ts',
+  'tests/detail-reading/stale-catalog-recovery-core-rpc.test.ts',
   'tests/detail-reading/wave1-reading-progress-regressions.test.ts',
   'tests/downloads/download-cleanup-operation-recovery.test.ts',
   'tests/downloads/download-receipt-behavior.test.ts',

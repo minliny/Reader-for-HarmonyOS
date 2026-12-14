@@ -2068,7 +2068,7 @@ test('SourceCheckSheet, StatusBadge, and SourceJourneySurface sheets uphold SDK 
   assert.equal(modifier(pausedBadge, 'flexShrink')[0].text, '0');
   assert.equal(modifier(resultBadge, 'flexShrink')[0].text, '0');
 
-  for (const field of ['recommendedDisableIds', 'notSupported', 'incomplete', 'failureBreakdownText']) {
+  for (const field of ['recommendedDisableIds', 'notSupported', 'resolveSourceCheckEmptyState', 'failureBreakdownText']) {
     assert.ok(descendants(checkTree, node => ts.isIdentifier(node) && node.text === field).length > 0, field);
   }
 
