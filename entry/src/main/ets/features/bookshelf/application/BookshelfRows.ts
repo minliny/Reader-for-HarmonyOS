@@ -41,7 +41,7 @@ export function shelfBucketChanged(previous: ShelfRowBucket, next: ShelfRowBucke
 
 // Anchor a row on its leading book, including a partially filled last row. Other
 // members, their order and first/last card decoration only affect rendering.
-export function buildShelfBuckets(books: readonly ShelfBook[], columns: number, navigation: number,
+export function buildShelfBuckets(books: readonly ShelfBook[], columns: number, _navigation: number,
   coverWidth: number, coverFailures: readonly string[]): ShelfRowBucket[] {
   const buckets: ShelfRowBucket[] = [];
   if (!Number.isInteger(columns) || columns < 1) return buckets;
@@ -59,7 +59,7 @@ export function buildShelfBuckets(books: readonly ShelfBook[], columns: number, 
     ]));
     buckets.push({
       id: bookIdentity(slice[0]), books: slice, columns, isFirst, isLast, isFirstRow, isLastRow,
-      signature: JSON.stringify([columns, navigation, coverWidth, isFirst, isLast, isFirstRow, isLastRow]) + content.join(''),
+      signature: JSON.stringify([columns, coverWidth, isFirst, isLast, isFirstRow, isLastRow]) + content.join(''),
     });
   }
   return buckets;

@@ -2,7 +2,7 @@ import { bookCoverDisplayUrl, bookCoverKindLabel } from '../../../app/library/Bo
 import { readerMotionAnimateParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { ReaderDelayedRowPress, readerAnimatePress, readerPressOpacity, readerPressScale } from '../../../ui/foundation/ReaderPressMotion';
-import { SharedDownloadActionButton } from './SharedDownloadSheetContent';
+import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
 import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
@@ -166,10 +166,23 @@ export struct SharedDownloadBookRow {
       .layoutWeight(1)
       .alignItems(HorizontalAlign.Start);
       if (!this.selecting && this.model.sourceId !== 'local') {
-        SharedDownloadActionButton({ label: this.actionLabel(), variant: 'book',
-          controlId: 'reader-download:book-menu:' + this.model.key,
-          selected: this.model.jobStatus === 'downloading', destructive: this.model.jobStatus === 'failed',
-          scrollCancelSeq: this.scrollCancelSeq, isCurrent: this.isCurrent, onAction: this.onActions });
+        Row() {
+          ReaderButton({
+            label: this.actionLabel(),
+            focusId: 'reader-download:book-menu:' + this.model.key,
+            variant: this.model.jobStatus === 'failed' ? 'danger' :
+              this.model.jobStatus === 'downloading' ? 'primary' : 'tonal',
+            visualSize: 'small',
+            scheme: this.scheme,
+            actionEnabled: true,
+            onAction: (): void => { if (this.isCurrent()) this.onActions(); },
+          });
+        }
+        .flexShrink(0)
+        // Isolate touch events so pressing the trailing action never triggers row press motion.
+        .onTouch((event: TouchEvent): void => {
+          event.stopPropagation();
+        });
       }
     }
     .id('reader-download:book-title:' + this.model.key)

@@ -241,7 +241,8 @@ test('the capability-gated root navigation preserves the standard fallback and t
   assert.match(index, /useHdsNavigation: readerHarmonyCapabilities\(\)\.nativeNavigation/);
   assert.match(routeStack, /@Prop useHdsNavigation: boolean = false;/);
   assert.match(routeStack, /if \(this\.useHdsNavigation\) \{\s*this\.hdsNavigation\(\);\s*\} else \{\s*this\.standardNavigation\(\);\s*\}/);
-  assert.match(routeStack, /private rootTitleBarActive\(\): boolean \{\s*return this\.rootTitleBarActions && !this\.hasDestination;/);
+  assert.match(routeStack, /private rootTitleBarActive\(\): boolean \{\s*return this\.rootTitleBarActions && \(!this\.hasDestination \|\| this\.rootPushUncovered\(\)\);/);
+  assert.match(routeStack, /private rootPushUncovered\(\): boolean \{[\s\S]*?this\.pendingPushLane !== undefined[\s\S]*?this\.paint\.motion === 'push' && this\.paint\.from === ROOT_LANE/);
   assert.match(standard, /\bNavigation\(this\.pathStack\) \{\s*this\.rootContent\(\);\s*\}/);
   assert.match(hds, /\bHdsNavigation\(this\.pathStack\) \{\s*this\.rootContent\(\);\s*\}/);
   for (const navigator of [hds, standard]) {
@@ -298,7 +299,7 @@ test('root title bar host scopes the same floating buttons and hides duplicate c
   assert.match(index, /rootTitleBarActions: this\.rootTitleBarActionKind\(\) !== 'none'/);
   assert.match(index, /rootTitleBarSafeTop: this\.appContentTopInset\(\)/);
   assert.match(index, /titleBarMenus: \(\): void => \{ this\.rootTitleBarMenus\(\); \}/);
-  assert.match(index, /private rootTitleBarOwnership\(\): ReaderRootTitleBarActionOwnership \{\s*const capabilities = readerHarmonyCapabilities\(\);\s*return resolveReaderRootTitleBarActionOwnership\(\{/);
+  assert.match(index, /private rootTitleBarOwnership\(\): ReaderRootTitleBarActionOwnership \{\s*const capabilities = readerHarmonyCapabilities\(\);\s*return resolveReaderRootTitleBarActionOwnership\(\{\s*route: this\.rootTitleBarRoute\(\)/);
   assert.match(index, /private bookshelfFloatingActionsHost\(\): ReaderRootTitleBarActionHost \{\s*const ownership = this\.rootTitleBarOwnership\(\);\s*return ownership\.action === 'bookshelf' \? ownership\.host : 'none';\s*\}/);
   assert.match(index, /private discoverFloatingActionsHost\(\): ReaderRootTitleBarActionHost \{\s*const ownership = this\.rootTitleBarOwnership\(\);\s*return ownership\.action === 'discover' \? ownership\.host : 'none';\s*\}/);
   assert.match(index, /private rootTitleBarMenus\(\) \{\s*if \(this\.rootTitleBarActionKind\(\) === 'bookshelf'\) \{[\s\S]*?ReaderFloatingGlassButton\(\{\s*symbol: readerUiSymbol\('search'\),\s*identity: 'reader-bookshelf-search-entry', label: '搜索书籍'/);

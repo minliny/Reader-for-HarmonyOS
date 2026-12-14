@@ -37,6 +37,7 @@ export type ReaderRouteSurfaceKey = ReaderRoute |
 export interface ReaderRootFooterState {
   readonly route: ReaderRouteSurfaceKey;
   readonly active: boolean;
+  readonly destinationCovered?: boolean;
 }
 
 interface ReaderRoutePaint {
@@ -98,7 +99,7 @@ export struct ReaderRouteStackSurface {
   @BuilderParam titleBarMenus: () => void = this.emptyTitleBarMenus;
   // The detail cover is a single live destination above an external retained reader.
   @Prop @Watch('onRouteChanged') readerDetailActive: boolean = false;
-  @Prop @Watch('syncRootFooterState') readerDetailScene: ReaderDetailSceneSnapshot | undefined = undefined;
+  @Prop readerDetailScene: ReaderDetailSceneSnapshot | undefined = undefined;
   @BuilderParam content: (route: ReaderRouteSurfaceKey, secondaryChrome?: ReaderSecondaryChrome,
     isActiveRootLane?: () => boolean, isActiveDestinationLane?: () => boolean) => void;
   @BuilderParam rootFooter?: () => void;
@@ -112,12 +113,14 @@ export struct ReaderRouteStackSurface {
   @State private tabProgress: number = 1;
   @State @Watch('syncRootFooterState') private hasDestination: boolean = false;
   @State private topDestinationChrome: ReaderSecondaryChrome | undefined = undefined;
-  @State private paint: ReaderRoutePaint | undefined = undefined;
-  @State private pendingPushLane: string | undefined = undefined;
+  @State @Watch('syncRootFooterState') private paint: ReaderRoutePaint | undefined = undefined;
+  @State @Watch('syncRootFooterState') private pendingPushLane: string | undefined = undefined;
+  @State @Watch('syncRootFooterState') private pendingPushFromRoot: boolean = false;
   @State private progress: number = 1;
   private mounted: boolean = false;
   private lastRootFooterRoute: ReaderRouteSurfaceKey | undefined = undefined;
   private lastRootFooterActive: boolean | undefined = undefined;
+  private lastRootDestinationCovered: boolean | undefined = undefined;
   private rootFooterSyncGeneration: number = 0;
   private routeUpdate: number = 0;
   private animationGeneration: number = 0;
@@ -163,14 +166,17 @@ export struct ReaderRouteStackSurface {
   private syncRootFooterState(): void {
     const route = this.rootRoute;
     const active = this.mounted && !this.hasDestination && this.laneAcceptsInput(this.rootRoute);
-    if (this.lastRootFooterRoute === route && this.lastRootFooterActive === active) return;
+    const destinationCovered = this.mounted && this.hasDestination && !this.rootPushUncovered();
+    if (this.lastRootFooterRoute === route && this.lastRootFooterActive === active &&
+      this.lastRootDestinationCovered === destinationCovered) return;
     this.lastRootFooterRoute = route;
     this.lastRootFooterActive = active;
+    this.lastRootDestinationCovered = destinationCovered;
     const generation = ++this.rootFooterSyncGeneration;
     // Defer parent @State updates past the current ArkUI render/@Watch pass.
     void Promise.resolve().then((): void => {
       if (generation !== this.rootFooterSyncGeneration) return;
-      this.onRootFooterStateChange({ route, active });
+      this.onRootFooterStateChange({ route, active, destinationCovered });
     });
   }
 
@@ -274,7 +280,7 @@ export struct ReaderRouteStackSurface {
     } else if (names.includes(this.route)) {
       this.pathStack.popToName(this.route, animate);
     } else {
-      if (animate) this.setPendingPushLane(this.route);
+      if (animate) this.setPendingPushLane(this.route, names.length === 0 && !this.hasDestination);
       this.pathStack.pushPath(this.routePath(this.route), animate);
     }
     this.publishDestinationPresence(this.pathStack.size() > 0);
@@ -304,7 +310,12 @@ export struct ReaderRouteStackSurface {
       });
     }
     this.pathStack.clear(animate);
-    if (!animate) this.publishDestinationPresence(this.pathStack.size() > 0);
+    if (!animate) {
+      this.publishDestinationPresence(this.pathStack.size() > 0);
+    } else if (!switchesTab && this.pathStack.size() === 0) {
+      // Allow nested root chrome (e.g. Settings home bottom navigation) to reappear at pop initiation.
+      this.onDestinationPresenceChange(false);
+    }
   }
 
   private finishTabTransition(): void {
@@ -347,8 +358,14 @@ export struct ReaderRouteStackSurface {
     return this.reduceMotion || route !== this.rootRoute ? 1 : .992 + .008 * this.tabProgress;
   }
 
+  private rootPushUncovered(): boolean {
+    if (this.pendingPushLane !== undefined && this.pendingPushFromRoot) return true;
+    if (this.paint !== undefined) return this.paint.motion === 'push' && this.paint.from === ROOT_LANE;
+    return !this.hasDestination && this.route !== this.rootRoute && this.routeMotion === 'push';
+  }
+
   private rootTitleBarActive(): boolean {
-    return this.rootTitleBarActions && !this.hasDestination;
+    return this.rootTitleBarActions && (!this.hasDestination || this.rootPushUncovered());
   }
 
   @Builder
@@ -381,13 +398,15 @@ export struct ReaderRouteStackSurface {
   }
 
   // ArkUI can mount the destination before it supplies the native transition proxy.
-  private setPendingPushLane(lane: string | undefined): void {
+  private setPendingPushLane(lane: string | undefined, fromRoot: boolean = false): void {
     if (this.pendingPushTimer >= 0) clearTimeout(this.pendingPushTimer);
     this.pendingPushTimer = -1;
+    this.pendingPushFromRoot = lane !== undefined && fromRoot;
     this.pendingPushLane = lane;
     if (lane !== undefined) {
       this.pendingPushTimer = setTimeout((): void => {
         this.pendingPushTimer = -1;
+        this.pendingPushFromRoot = false;
         this.pendingPushLane = undefined;
       }, NATIVE_START_TIMEOUT_MS);
     }
@@ -654,6 +673,9 @@ export struct ReaderRouteStackSurface {
     preview.result = result;
     const remaining = (result === 'cancel' ? preview.progress : 1 - preview.progress) * preview.width;
     this.observeRouteMotion(result === 'cancel' ? 'cancel' : 'pop', preview.from, preview.originX, remaining <= 2);
+    if (result === 'commit' && this.pathStack.size() === 0) {
+      this.onDestinationPresenceChange(false);
+    }
     if (this.mounted) {
       this.armRouteDeadline(PREVIEW_END_TIMEOUT_MS, (): void => {
         if (this.preview !== preview) return;

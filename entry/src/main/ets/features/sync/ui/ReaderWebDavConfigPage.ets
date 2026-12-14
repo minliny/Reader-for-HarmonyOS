@@ -6,7 +6,9 @@ import { ReaderFormRow } from '../../../ui/controls/ReaderFormRow';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFeedback';
-import { TOK_SPACE_MD, TOK_SPACE_SM } from '../../../ui/foundation/ReaderTokens';
+import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
+import { readerLineHeightFp, TYPE_SYNC_ROW_LABEL } from '../../../ui/foundation/ReaderTypography';
+import { TOK_BORDER_W, TOK_SPACE_MD, TOK_SPACE_SM } from '../../../ui/foundation/ReaderTokens';
 import type { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 import { ReaderStandardPage } from '../../../ui/layout/ReaderStandardPage';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
@@ -43,7 +45,7 @@ export struct ReaderWebDavConfigPage {
 
   @Builder
   private content() {
-    CategorySection({ title: '' }) {
+    CategorySection({ title: 'WebDAV 配置' }) {
       WebDavConfigurationForm({ formActive: this.current, editingHost: this.editingHost,
         onBusy: (busy: boolean): void => { this.busy = busy; this.onBusy(busy); },
         onSaved: (): void => { if (this.current) this.onSaved(); } });
@@ -65,18 +67,33 @@ export struct ReaderWebDavConfigPage {
 struct WebDavConfigFieldRow {
   @Prop scheme: string = 'day';
   @Prop label: string = '';
+  @Prop placeholder: string = '';
   @Prop value: string = '';
   @Prop secret: boolean = false;
   @Prop isEditable: boolean = true;
+  @Prop showTopDivider: boolean = true;
   editingHost: ReaderEditingVisibility | undefined = undefined;
   onValueChange: (value: string) => void = (_value: string): void => {};
 
   build() {
-    ReaderFormRow({ label: this.label, contentMinWidth: 156 }) {
+    Column({ space: TOK_SPACE_SM }) {
+      Text(this.label)
+        .fontColor(readerAppColor('TOK_INK', this.scheme))
+        .fontFamily(TYPE_SYNC_ROW_LABEL.fontFamily)
+        .fontWeight(TYPE_SYNC_ROW_LABEL.fontWeight)
+        .fontSize(TYPE_SYNC_ROW_LABEL.fontSizeFp)
+        .lineHeight(readerLineHeightFp(TYPE_SYNC_ROW_LABEL.lineHeightFp, TYPE_SYNC_ROW_LABEL.fontSizeFp))
+        .halfLeading(true);
       ReaderFormField({ scheme: this.scheme, specId: 'sync-credential', editingHost: this.editingHost,
-        text: this.value, password: this.secret, fieldAccessibilityLabel: this.label, isEditable: this.isEditable,
+        text: this.value, placeholder: this.placeholder, password: this.secret,
+        fieldAccessibilityLabel: this.label, isEditable: this.isEditable,
         onTextChange: (text: string): void => { if (this.isEditable) this.onValueChange(text); } });
     }
+    .padding(TOK_SPACE_MD).width('100%').alignItems(HorizontalAlign.Start)
+    .border({
+      width: { top: this.showTopDivider ? TOK_BORDER_W : 0 },
+      color: readerAppColor('TOK_ROW_DIVIDER', this.scheme),
+    });
   }
 }
 
@@ -188,23 +205,23 @@ export struct WebDavConfigurationForm {
       if (this.loading) {
         ReaderPageState({ variant: 'inline', loading: true, padded: true, title: '正在读取安全配置…' });
       } else {
-        WebDavConfigFieldRow({ scheme: this.scheme, label: '服务器地址', value: this.url, secret: false,
-          isEditable: this.ready(), editingHost: this.editingHost,
+        WebDavConfigFieldRow({ scheme: this.scheme, label: '服务器地址', placeholder: 'https://dav.example.com',
+          value: this.url, secret: false, isEditable: this.ready(), showTopDivider: false, editingHost: this.editingHost,
           onValueChange: (value: string): void => {
             if (value.trim() !== this.url.trim()) this.allowInsecureTls = false;
             this.url = value;
           } });
-        WebDavConfigFieldRow({ scheme: this.scheme, label: '账号', value: this.user, secret: false,
-          isEditable: this.ready(), editingHost: this.editingHost,
+        WebDavConfigFieldRow({ scheme: this.scheme, label: '账号', placeholder: '请输入账号',
+          value: this.user, secret: false, isEditable: this.ready(), editingHost: this.editingHost,
           onValueChange: (value: string): void => { this.user = value; } });
-        WebDavConfigFieldRow({ scheme: this.scheme, label: '密码', value: this.password, secret: true,
-          isEditable: this.ready(), editingHost: this.editingHost,
+        WebDavConfigFieldRow({ scheme: this.scheme, label: '密码', placeholder: '请输入密码',
+          value: this.password, secret: true, isEditable: this.ready(), editingHost: this.editingHost,
           onValueChange: (value: string): void => { this.password = value; } });
-        WebDavConfigFieldRow({ scheme: this.scheme, label: '备份密码', value: this.backupPassword, secret: true,
-          isEditable: this.ready(), editingHost: this.editingHost,
+        WebDavConfigFieldRow({ scheme: this.scheme, label: '备份密码', placeholder: '选填，用于加密备份',
+          value: this.backupPassword, secret: true, isEditable: this.ready(), editingHost: this.editingHost,
           onValueChange: (value: string): void => { this.backupPassword = value; } });
-        WebDavConfigFieldRow({ scheme: this.scheme, label: '备份目录', value: this.directory, secret: false,
-          isEditable: this.ready(), editingHost: this.editingHost,
+        WebDavConfigFieldRow({ scheme: this.scheme, label: '备份目录', placeholder: '例如 /Reader',
+          value: this.directory, secret: false, isEditable: this.ready(), editingHost: this.editingHost,
           onValueChange: (value: string): void => { this.directory = value; } });
         ReaderFormRow({ label: '信任自签证书', actionEnabled: this.ready(),
           onLabelAction: (): void => { if (this.ready()) this.allowInsecureTls = !this.allowInsecureTls; } }) {

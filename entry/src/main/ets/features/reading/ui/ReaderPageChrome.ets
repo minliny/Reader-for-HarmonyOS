@@ -22,7 +22,9 @@ import {
   READER_PAGE_CHROME_BATTERY_WIDTH,
   READER_PAGE_CHROME_BOOKMARK_SIZE,
   READER_PAGE_CHROME_TOP_TITLE_LINES,
+  readerPageChromeHasBattery,
   resolveReaderPageChromeLayout,
+  resolveReaderPageChromeTopEndSize,
   type ReaderPageChromeLayoutSnapshot,
 } from './ReaderPageChromeLayout';
 
@@ -195,10 +197,14 @@ export struct ReaderPageChrome {
     const topStart = this.textMeasure(this.topStartText, topTitleStyle);
     const titleTrackHeight = this.titleTrackHeight();
     const topEnd = this.textMeasure(this.topEndText, topStyle);
-    const batteryWidth = hasBattery ?
-      (this.topEndText.length > 0 ? READER_PAGE_CHROME_BATTERY_GAP : 0) + READER_PAGE_CHROME_BATTERY_WIDTH : 0;
-    const topEndWidth = topEnd.width + batteryWidth;
-    const topEndHeight = Math.max(topEnd.height, hasBattery ? READER_PAGE_CHROME_BATTERY_HEIGHT : 0);
+    const topEndSize = resolveReaderPageChromeTopEndSize(
+      this.topEndText,
+      topEnd.width,
+      topEnd.height,
+      this.batteryPercent,
+    );
+    const topEndWidth = topEndSize.width;
+    const topEndHeight = topEndSize.height;
     const bottomStart = this.textMeasure(this.bottomStartText, TYPE_READER_IMMERSIVE_PAGE_ORDINAL);
     const bottomEnd = this.textMeasure(this.bottomEndText, TYPE_READER_IMMERSIVE_PROGRESS);
     const result = resolveReaderPageChromeLayout(layout, new ReaderPageChromeMeasurements(
@@ -244,7 +250,7 @@ export struct ReaderPageChrome {
   }
 
   private hasBattery(): boolean {
-    return Number.isFinite(this.batteryPercent) && this.batteryPercent >= 0;
+    return readerPageChromeHasBattery(this.batteryPercent);
   }
 
   private batteryFillWidth(): number {

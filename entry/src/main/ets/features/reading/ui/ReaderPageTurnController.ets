@@ -84,6 +84,7 @@ import {
 } from './BookTurnNativeBridge';
 import type { ReaderReadingLayoutSnapshot } from './ReaderLayoutGeometry';
 import {
+  readerEffectiveHideStatusBar,
   type ReaderPageChromeLayoutSnapshot,
 } from './ReaderPageChromeLayout';
 import { firstReaderParagraphStart, type ReaderPageGeometryHost } from './ReaderPageGeometryHost';
@@ -2174,12 +2175,16 @@ export class ReaderPageTurnController {
   }
 
   private buildBookmarkSnapshot(bookmarked: boolean): ReaderPageBookmarkSnapshot {
-    const x = this.bookmarkSpineRibbonX();
+    const layout = this.ctx.shared.pageGeometry.sessionLayout(this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics());
+    const hideStatusBar = this.restingHideStatusBar();
+    const cornerLayout = this.bookmarkCornerLayout();
+    const x = this.ctx.shared.pageGeometry.bookmarkRibbonX(cornerLayout, layout, hideStatusBar);
+    const y = this.ctx.shared.pageGeometry.bookmarkRibbonPaperTop(layout, hideStatusBar, cornerLayout);
     return new ReaderPageBookmarkSnapshot(
       bookmarked ? 'filled' : 'hidden',
       bookmarked ? 1 : 0,
       x,
-      this.bookmarkPullPaperTop(),
+      y,
     );
   }
 
@@ -2370,15 +2375,27 @@ export class ReaderPageTurnController {
     return this.ctx.renderState.pageTurn.bookmarkPullMounted;
   }
 
+  private restingHideStatusBar(): boolean {
+    return this.ctx.renderState.chrome.readerSettingsSnapshot.hideStatusBar === true;
+  }
+
+  private effectiveHideStatusBar(): boolean {
+    return readerEffectiveHideStatusBar(
+      this.ctx.renderState.chrome.readerSettingsSnapshot.hideStatusBar,
+      this.ctx.renderState.chrome.windowControlsPresented ||
+        readerControlHostVisible(this.ctx.renderState.chrome.controlSession),
+    );
+  }
+
   bookmarkPullPaperTop(): number {
     const layout = this.ctx.shared.pageGeometry.sessionLayout(this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics());
-    const hideStatusBar = this.ctx.renderState.chrome.readerSettingsSnapshot.hideStatusBar === true;
-    return this.ctx.shared.pageGeometry.bookmarkRibbonPaperTop(layout, hideStatusBar);
+    const hideStatusBar = this.effectiveHideStatusBar();
+    return this.ctx.shared.pageGeometry.bookmarkPullPaperTop(layout, hideStatusBar);
   }
 
   bookmarkPullHintTopInset(): number {
     const layout = this.ctx.shared.pageGeometry.sessionLayout(this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics());
-    const hideStatusBar = this.ctx.renderState.chrome.readerSettingsSnapshot.hideStatusBar === true;
+    const hideStatusBar = this.effectiveHideStatusBar();
     return this.ctx.shared.pageGeometry.bookmarkPullHintTopInset(layout, hideStatusBar);
   }
 
@@ -2390,12 +2407,13 @@ export class ReaderPageTurnController {
       this.ctx.route.bookTitle(),
       this.ctx.renderState.chrome.pageChromeClockText,
       this.ctx.renderState.chrome.readerSettingsSnapshot,
+      this.ctx.renderState.chrome.pageChromeBatteryPercent,
     );
   }
 
   bookmarkSpineRibbonX(): number {
     const layout = this.ctx.shared.pageGeometry.sessionLayout(this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics());
-    const hideStatusBar = this.ctx.renderState.chrome.readerSettingsSnapshot.hideStatusBar === true;
+    const hideStatusBar = this.effectiveHideStatusBar();
     return this.ctx.shared.pageGeometry.bookmarkRibbonX(this.bookmarkCornerLayout(), layout, hideStatusBar);
   }
 

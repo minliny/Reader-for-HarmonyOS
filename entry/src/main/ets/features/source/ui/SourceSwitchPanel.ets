@@ -479,7 +479,7 @@ export struct SourceSwitchPanel {
     .opacity(readerPressOpacity(this.press?.key === $$.label, this.reduceMotion))
     .animation(readerPressAnimation(this.reduceMotion))
     .accessibilitySelected(this.latestFirst === $$.latest)
-    .enabled(this.isCurrent($$.scope.scopeId))
+    .hitTestBehavior(this.isCurrent($$.scope.scopeId) ? HitTestMode.Default : HitTestMode.None)
     .onTouch((event: TouchEvent): void => {
       this.press = readerPressTarget(event, this.press, $$.label, this.isCurrent($$.scope.scopeId));
     })
@@ -527,7 +527,7 @@ export struct SourceSwitchPanel {
       .onTouch((event: TouchEvent): void => {
         this.press = readerPressTarget(event, this.press, 'sweep', this.isCurrent($$.scopeId));
       })
-      .enabled(this.isCurrent($$.scopeId))
+      .hitTestBehavior(this.isCurrent($$.scopeId) ? HitTestMode.Default : HitTestMode.None)
       .onClick((): void => {
         if (!this.isCurrent($$.scopeId)) return;
         if (this.isSweeping()) this.onStop($$.scopeId); else this.onRefresh($$.scopeId);
@@ -550,7 +550,7 @@ export struct SourceSwitchPanel {
       })
       .id(`reader-source-close:${$$.scopeId}:${$$.attachment}:0`)
       .accessibilityText('关闭更换书源')
-      .enabled(this.isCurrent($$.scopeId))
+      .hitTestBehavior(this.isCurrent($$.scopeId) ? HitTestMode.Default : HitTestMode.None)
       .customProperty('readerLayoutInvariant', typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
         ? { role: 'key-control', id: 'source-switch-close', modalControl: true, busy: this.state.kind === 'switching',
           unavailable: !this.isCurrent($$.scopeId) } as LayoutInvariantTag : undefined)
@@ -592,7 +592,7 @@ export struct SourceSwitchPanel {
           .scale(readerPressScale(this.press?.key === 'clear', this.reduceMotion))
           .opacity(readerPressOpacity(this.press?.key === 'clear', this.reduceMotion))
           .animation(readerPressAnimation(this.reduceMotion))
-          .enabled(this.isCurrent($$.scopeId))
+          .hitTestBehavior(this.isCurrent($$.scopeId) ? HitTestMode.Default : HitTestMode.None)
           .onTouch((event: TouchEvent): void => {
             this.press = readerPressTarget(event, this.press, 'clear', this.isCurrent($$.scopeId));
           })
@@ -810,7 +810,7 @@ export struct SourceSwitchPanel {
               .alignItems(VerticalAlign.Center)
               .border({ width: { bottom: TOK_BORDER_W }, color: readerAppColor('TOK_ROW_DIVIDER', this.appThemeScheme) })
               .accessibilityGroup(true).accessibilityText(item.source.sourceName || item.source.sourceId).accessibilitySelected(false)
-              .enabled(this.isCurrent($$.scopeId))
+              .hitTestBehavior(this.isCurrent($$.scopeId) ? HitTestMode.Default : HitTestMode.None)
               .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 0, 0,
                 this.isCurrent($$.scopeId), this.pressed === sourceSwitchCandidateKey(item.source.sourceId, item.source.bookUrl), false))
               .scale(readerPressScale(this.pressed === sourceSwitchCandidateKey(item.source.sourceId, item.source.bookUrl), this.reduceMotion))

@@ -226,7 +226,7 @@ function collectMethodsInOwnerBody(ownerBody: string): { methods: Map<string, st
 function collectSameFileHelperBodies(cleanedSource: string): ScopedGuardrailHelpers {
   const topLevel = new Map<string, string>();
   const owners: ScopedGuardrailHelpers['owners'] = [];
-  const ownerRe = /(?:^|\n)[ \t]*(?:export\s+)?(?:abstract\s+)?(?:class|struct)\s+[A-Za-z_][A-Za-z0-9_]*(?:\s*<[^>{}]*>)?(?:\s+(?:extends|implements)[^{]+)?\{/g;
+  const ownerRe = /(?:^|\n)[ \t]*(?:export\s+)?(?:abstract\s+)?(?:class|struct)\s+[A-Za-z_][A-Za-z0-9_]*(?:\s*<[^>{}]*>)?(?:\s+(?:extends|implements)[^{]+)?\s*\{/g;
   for (let m = ownerRe.exec(cleanedSource); m !== null; m = ownerRe.exec(cleanedSource)) {
     const openBrace = m.index + m[0].length - 1;
     const body = extractBalancedBraceBodyForGuardrail(cleanedSource, openBrace);
@@ -252,6 +252,7 @@ function referencesTransientToken(
   helpers: ScopedGuardrailHelpers,
   callOffset: number,
   tokenRe: RegExp,
+  visited: Set<string> = new Set<string>(),
 ): string | undefined {
   if (tokenRe.test(arg)) return 'direct';
   const owner = helpers.owners.find(entry => callOffset >= entry.start && callOffset <= entry.end);
@@ -260,14 +261,45 @@ function referencesTransientToken(
     const name = m[1];
     const isCall = m[2] !== undefined;
     if (owner !== undefined && (isCall || owner.getters.has(name))) {
+      const visitKey = `owner:${owner.start}:${name}`;
+      if (visited.has(visitKey)) continue;
       const body = owner.methods.get(name);
-      if (body !== undefined && tokenRe.test(body)) return `helper:${name}`;
+      if (body !== undefined) {
+        visited.add(visitKey);
+        if (tokenRe.test(body)) return `helper:${name}`;
+        const nested = referencesTransientToken(body, helpers, callOffset, tokenRe, visited);
+        if (nested !== undefined) return `helper:${name}->${nested}`;
+      }
+    }
+  }
+  const dollarAccessRe = /\$\$\.[A-Za-z_][A-Za-z0-9_]*\.([A-Za-z_][A-Za-z0-9_]*)(\s*\()?/g;
+  for (let m = dollarAccessRe.exec(arg); m !== null; m = dollarAccessRe.exec(arg)) {
+    const name = m[1];
+    const isCall = m[2] !== undefined;
+    for (const candidateOwner of helpers.owners) {
+      if (!isCall && !candidateOwner.getters.has(name)) continue;
+      const visitKey = `dollar:${candidateOwner.start}:${name}`;
+      if (visited.has(visitKey)) continue;
+      const body = candidateOwner.methods.get(name);
+      if (body !== undefined) {
+        visited.add(visitKey);
+        if (tokenRe.test(body)) return `helper:$$.${name}`;
+        const nested = referencesTransientToken(body, helpers, candidateOwner.start + 1, tokenRe, visited);
+        if (nested !== undefined) return `helper:$$.${name}->${nested}`;
+      }
     }
   }
   const bareCallRe = /(?<!\.)\b([A-Za-z_][A-Za-z0-9_]*)\s*\(/g;
   for (let m = bareCallRe.exec(arg); m !== null; m = bareCallRe.exec(arg)) {
+    const visitKey = `top:${m[1]}`;
+    if (visited.has(visitKey)) continue;
     const body = helpers.topLevel.get(m[1]);
-    if (body !== undefined && tokenRe.test(body)) return `helper:${m[1]}`;
+    if (body !== undefined) {
+      visited.add(visitKey);
+      if (tokenRe.test(body)) return `helper:${m[1]}`;
+      const nested = referencesTransientToken(body, helpers, callOffset, tokenRe, visited);
+      if (nested !== undefined) return `helper:${m[1]}->${nested}`;
+    }
   }
   return undefined;
 }
@@ -316,7 +348,17 @@ function checkAccessibilityCallSites(
 }
 
 test('transient input gating must not be wired into .enabled(...) or ReaderActionAccessibility', () => {
-  const transientInputTokens = new RegExp(`\\b(${[...TRANSIENT_INPUT_TOKENS].join('|')})\\b`);
+  const transientEnabledTokens = new RegExp(
+    `\\b(${[
+      ...TRANSIENT_INPUT_TOKENS,
+      'surfaceActive',
+      'directSheetVisible',
+      'topBarPresented',
+      'visualVisibilityProgress',
+      'directSheetClosing',
+      '[A-Za-z_][A-Za-z0-9_]*InputEnabled',
+    ].join('|')})\\b`,
+  );
   const baseline = JSON.parse(fs.readFileSync(DEFAULT_FIX_INVARIANT_BASELINE_PATH, 'utf8')) as {
     transientInputGatingExceptions: string[];
   };
@@ -331,8 +373,8 @@ test('transient input gating must not be wired into .enabled(...) or ReaderActio
       assert.equal(/\bhasDestination\b/.test(cleaned), false, `${rel} outer chrome bar must not consume transient hasDestination`);
     }
     const helpers = collectSameFileHelperBodies(cleaned);
-    checkEnabledCallSites(rel, rawContent, cleaned, helpers, allowedEnabledExceptions, transientInputTokens);
-    checkAccessibilityCallSites(rel, rawContent, cleaned, helpers, allowedEnabledExceptions, transientInputTokens);
+    checkEnabledCallSites(rel, rawContent, cleaned, helpers, allowedEnabledExceptions, transientEnabledTokens);
+    checkAccessibilityCallSites(rel, rawContent, cleaned, helpers, allowedEnabledExceptions, transientEnabledTokens);
   }
 });
 

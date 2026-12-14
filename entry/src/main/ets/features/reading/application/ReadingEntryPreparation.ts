@@ -108,6 +108,11 @@ interface VisibleBookPreparation {
   snapshot?: PreparedReadingEntrySnapshot;
 }
 
+// Mirrors BookshelfFlowGateway.bookshelfLibraryClock locally to stay within the reading->bookshelf edge ratchet.
+function libraryClockRevision(revision: string): string {
+  return revision.slice(revision.lastIndexOf('/') + 1);
+}
+
 const VISIBLE_BOOK_LIMIT = 6;
 const PREPARATION_CONCURRENCY = 2;
 const PREPARATION_ITEM_BYTES = 1024 * 1024;
@@ -165,12 +170,13 @@ export class ReadingEntryPreparation {
     allowed: () => boolean): Promise<void> {
     // The diagnostic disables retained bodies, not durable content maintenance.
     // Legacy catalog/image upgrades must still run without an in-memory cache.
-    if (this.closed || this.paused || revision.length === 0 ||
-      this.persistedCompletedRevision === revision ||
+    const libraryClock = libraryClockRevision(revision);
+    if (this.closed || this.paused || libraryClock.length === 0 ||
+      this.persistedCompletedRevision === libraryClock ||
       this.runtime.supportsCoreCapability?.('reading.entry.prepare.v1') !== true) return;
     // Keep only the latest admission, including one arriving while cancelled
     // work is settling. Callers share the drain, never spawn another sweep.
-    this.persistedPending = { revision, loadSeeds, allowed };
+    this.persistedPending = { revision: libraryClock, loadSeeds, allowed };
     if (this.persistedTask === undefined) {
       this.persistedTask = this.drainPersistedShelf();
     }

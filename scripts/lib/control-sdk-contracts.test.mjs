@@ -865,6 +865,9 @@ test('Round 2 Guardrail A: control bar and shared surfaces never clear prior bor
     'features/reading/ui/ReaderReadingSurfaceHost',
     'features/manga/ui/MangaReadingSurface',
     'features/manga/ui/ReaderMangaDownloadPopup',
+    'features/reading/ui/DetailActionDock',
+    'features/source/ui/SourceActionDock',
+    'ui/controls/ReaderButton',
     'ui/chrome/ReaderReadingTopBar',
     'ui/patterns/ReaderDirectoryList',
     'ui/surfaces/ReaderBottomSheet',
@@ -887,6 +890,17 @@ test('Round 2 Guardrail A: control bar and shared surfaces never clear prior bor
     return borderArg.properties.some(prop => ts.isPropertyAssignment(prop) && prop.name.getText() === 'radius');
   };
 
+  const hasUndefinedLiteral = expr =>
+    expr !== undefined && (expr.kind === ts.SyntaxKind.UndefinedKeyword ||
+      findNodes(expr, n => n.kind === ts.SyntaxKind.UndefinedKeyword).length > 0);
+
+  const isCircleOrCapsuleButton = component => {
+    if (component.expression?.getText() !== 'Button') return false;
+    return (component.arguments ?? []).some(arg => ts.isObjectLiteralExpression(arg) &&
+      arg.properties.some(prop => ts.isPropertyAssignment(prop) && prop.name.getText() === 'type' &&
+        (prop.initializer.getText() === 'ButtonType.Circle' || prop.initializer.getText() === 'ButtonType.Capsule')));
+  };
+
   const violations = [];
   for (const rel of controlBarAndSurfacePaths) {
     const tree = source(rel);
@@ -902,21 +916,41 @@ test('Round 2 Guardrail A: control bar and shared surfaces never clear prior bor
         cur = cur.parent.parent;
         chain.push(cur);
       }
+      const roundButton = isCircleOrCapsuleButton(component);
       let radiusLine = -1;
+      let borderUndefinedLine = -1;
       for (const call of chain) {
         const name = attributeName(call);
         if (name === 'borderRadius') {
           radiusLine = lineOf(call.getStart());
         } else if (name === 'attributeModifier') {
           const arg = call.arguments[0];
-          const pressNodes = arg
-            ? findNodes(arg, n => ts.isNewExpression(n) && n.expression.getText() === 'ReaderPressFeedback' && !isZeroPressFeedback(n))
-            : [];
-          if (pressNodes.length > 0) {
+          const hasAnyPressFeedback = node =>
+            findNodes(node, n => ts.isNewExpression(n) && n.expression.getText() === 'ReaderPressFeedback').length > 0;
+          const hasNonZeroPressFeedback = node =>
+            findNodes(node, n => ts.isNewExpression(n) && n.expression.getText() === 'ReaderPressFeedback' && !isZeroPressFeedback(n)).length > 0;
+          let setsRadius = arg ? hasNonZeroPressFeedback(arg) : false;
+          let usesPressFeedback = arg ? hasAnyPressFeedback(arg) : false;
+          if (arg && ts.isCallExpression(arg) && ts.isPropertyAccessExpression(arg.expression) &&
+            arg.expression.expression.kind === ts.SyntaxKind.ThisKeyword) {
+            const helperName = arg.expression.name.text;
+            const helperMethods = findNodes(tree, n => ts.isMethodDeclaration(n) && n.name.getText() === helperName && n.body);
+            if (!setsRadius) setsRadius = helperMethods.some(helper => hasNonZeroPressFeedback(helper.body));
+            if (!usesPressFeedback) usesPressFeedback = helperMethods.some(helper => hasAnyPressFeedback(helper.body));
+          }
+          if (roundButton && usesPressFeedback && borderUndefinedLine > 0) {
+            violations.push(`${rel}.ets:${borderUndefinedLine} passes undefined to .border() before ReaderPressFeedback on ButtonType.Circle/Capsule`);
+          }
+          if (setsRadius) {
             radiusLine = lineOf(call.getStart());
           }
-        } else if (name === 'border' && radiusLine > 0 && !hasExplicitBorderRadiusProp(call.arguments[0])) {
-          violations.push(`${rel}.ets:${lineOf(call.getStart())} calls .border() without radius after line ${radiusLine}`);
+        } else if (name === 'border') {
+          if (roundButton && hasUndefinedLiteral(call.arguments[0])) {
+            borderUndefinedLine = lineOf(call.getStart());
+          }
+          if (radiusLine > 0 && !hasExplicitBorderRadiusProp(call.arguments[0])) {
+            violations.push(`${rel}.ets:${lineOf(call.getStart())} calls .border() without radius after line ${radiusLine}`);
+          }
         }
       }
     }

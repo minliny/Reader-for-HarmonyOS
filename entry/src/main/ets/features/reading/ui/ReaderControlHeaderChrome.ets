@@ -149,7 +149,7 @@ function ReaderControlHeaderAction($$: ReaderControlHeaderInput) {
       .padding(0)
       .backgroundColor(Color.Transparent)
       .onTouch((event: TouchEvent): void => $$.scene.read.observePress(event, $$.scene.actionEnabled()))
-      .id('reader-control-collapse').enabled($$.scene.actionEnabled())
+      .id('reader-control-collapse')
       .hitTestBehavior($$.scene.actionEnabled() ? HitTestMode.Block : HitTestMode.None)
       .accessibilityText($$.scene.read.directSheetVisible() ? '关闭' + headerTitle($$.scene.read.location()) : '返回阅读主控')
       .accessibilityLevel($$.scene.actionEnabled() ? 'auto' : 'no-hide-descendants')

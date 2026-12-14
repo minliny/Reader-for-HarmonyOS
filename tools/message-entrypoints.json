@@ -1123,9 +1123,9 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets#SourceGroupsPane.groupEditDialog::shared.dialog-surface",
+      "id": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets#SourceJourneySurface.groupEditDialog::shared.dialog-surface",
       "file": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets",
-      "owner": "SourceGroupsPane",
+      "owner": "SourceJourneySurface",
       "member": "groupEditDialog",
       "family": "shared.dialog-surface",
       "category": "自绘确认/输入的公共有限弹框外框",
@@ -1212,9 +1212,20 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets#SourceSubscriptionsPane.subscriptionDialog::shared.dialog-surface",
+      "id": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets#SourceJourneySurface.showSuccessToast::shared.transient",
       "file": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets",
-      "owner": "SourceSubscriptionsPane",
+      "owner": "SourceJourneySurface",
+      "member": "showSuccessToast",
+      "family": "shared.transient",
+      "category": "书源管理与分组操作完成短反馈",
+      "effectiveHost": "SourceJourneySurface 当前 mounted/foreground 且 isCurrent 有效的读写宿主，仅在显式 statusRevision 推进时通过 ReaderTransientFeedback 发布。",
+      "retireRule": "组件退场或身份切换时调用 transientFeedback.reset()，过期状态或 attach 重放不弹重复提示。",
+      "status": "registered-source-entry"
+    },
+    {
+      "id": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets#SourceJourneySurface.subscriptionDialog::shared.dialog-surface",
+      "file": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets",
+      "owner": "SourceJourneySurface",
       "member": "subscriptionDialog",
       "family": "shared.dialog-surface",
       "category": "自绘确认/输入的公共有限弹框外框",

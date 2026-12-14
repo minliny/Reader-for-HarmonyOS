@@ -549,7 +549,7 @@ test('real Core text reader gates VIP recovery and replaces a rejected cached bo
     assert.deepEqual(requests[1], {
       sourceId: book.sourceId, bookId: book.bookId,
       chapterIndex: 0, chapterTitle: 'Chapter 0', chapterUrl, forceRefresh: true,
-      variables: { book: JSON.stringify({ author: book.author, bookUrl: book.bookId, name: book.title }) },
+      variables: { book: JSON.stringify({ author: book.author, bookUrl: detailUrl, name: book.title }) },
       positionContext: position,
     });
     assert.equal(refreshed.content, replacement);

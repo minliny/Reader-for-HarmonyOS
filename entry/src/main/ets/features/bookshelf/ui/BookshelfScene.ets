@@ -654,7 +654,6 @@ export struct BookshelfScene {
       this.menuOpen = false;
       return true;
     }, identity, navigation);
-    this.syncBuckets();
   }
 
   private isExpanded(): boolean {
@@ -1346,7 +1345,7 @@ export struct BookshelfScene {
             }.padding({ top: 10 });
           }
         }
-      }.id('reader.bookshelf.viewport:' + this.navigation.toString())
+      }.id('reader.bookshelf.viewport:0')
         .width('100%').layoutWeight(1)
         .contentStartOffset(this.startOffset())
         .contentEndOffset(this.footerHeight + TOK_SPACE_XS)

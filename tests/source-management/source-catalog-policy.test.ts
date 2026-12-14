@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { BookSource, SourceCheckOutcome, SourceGroupCatalogData, SourceImportCandidate } from '../../entry/src/main/ets/common/SourceContracts.ts';
 import {
+  createSourceGroupCountsCache,
   projectSourceCatalog, projectSourceRecoveryNotice, requireNewSource, sourceCatalogChanged, sourceCatalogKey,
   sourceCheckTone, sourceDisplayDomain, sourceFooterEnabled, sourceCatalogLayout, sourceDeleteCurrent,
   sourceDeleteVersionCurrent, type SourceDeleteRequest, sourceGroupAvailable, sourceGroupChanged, sourceGroupCounts,
@@ -377,4 +378,38 @@ test('H3: sourceReviewSelectionPolicy distinguishes selectable vs default-select
   });
   assert.deepEqual(policy.selectableIds, ['s-add', 's-upd', 's-conf-resolved']);
   assert.deepEqual(policy.defaultSelectedIds, ['s-add', 's-upd']);
+});
+
+test('sourceGroupCounts cache computes once per snapshot and sourceGroupChanged detects enabled-count updates', () => {
+  let calls = 0;
+  const cachedCounts = createSourceGroupCountsCache((list, cat) => {
+    calls += 1;
+    return sourceGroupCounts(list, cat);
+  });
+
+  const firstSummary = cachedCounts(sources, catalog);
+  const repeatedSummary = cachedCounts(sources, catalog);
+  assert.equal(calls, 1);
+  assert.equal(repeatedSummary, firstSummary);
+
+  const rowsA = sourceGroupRows(catalog, '', firstSummary);
+  assert.deepEqual(rowsA.map(r => [r.groupId, r.count, r.enabled]), [
+    ['g', 2, 1],
+    ['h', 0, 0],
+  ]);
+
+  const toggledSources = sources.map(s => (s.sourceId === 'c' ? { ...s, enabled: true } : s));
+  const nextSummary = cachedCounts(toggledSources, catalog);
+  assert.equal(calls, 2);
+  const rowsB = sourceGroupRows(catalog, '', nextSummary);
+  assert.deepEqual(rowsB.map(r => [r.groupId, r.count, r.enabled]), [
+    ['g', 2, 2],
+    ['h', 0, 0],
+  ]);
+
+  const store = new KeyedListRows<ReturnType<typeof sourceGroupRows>[number]>();
+  const ops: KeyedListDiffOp[] = [];
+  store.sync(rowsA, sourceGroupKey, sourceGroupChanged, () => {});
+  store.sync(rowsB, sourceGroupKey, sourceGroupChanged, (_snap, delta) => ops.push(...delta));
+  assert.deepEqual(ops, [{ type: 'change', index: 0, key: store.renderKey(rowsB[0]) }]);
 });

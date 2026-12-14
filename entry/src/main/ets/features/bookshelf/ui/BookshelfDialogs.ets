@@ -119,9 +119,13 @@ struct BookshelfGroupDialogCard {
   aboutToDisappear(): void { this.clearPress(); }
   private clearPress(): void { this.rowPress.cancel(); }
 
-  private canAssign(): boolean {
-    return this.current() && !this.presentation.assigning && !this.presentation.snapshot.busy &&
+  private canAssignBusiness(): boolean {
+    return !this.presentation.assigning && !this.presentation.snapshot.busy &&
       !this.presentation.snapshot.mutationBlocked;
+  }
+
+  private canAssign(): boolean {
+    return this.current() && this.canAssignBusiness();
   }
 
   private choicePressed(name: string): boolean {
@@ -178,7 +182,7 @@ struct BookshelfGroupDialogCard {
     .accessibilitySelected(this.presentation.currentGroup() === name)
     .attributeModifier(new ReaderActionAccessibility(
       name === '' ? '默认分组' : name,
-      this.canAssign(),
+      this.canAssignBusiness(),
       this.presentation.currentGroup() === name,
       true,
       new ReaderPressFeedback(
@@ -187,6 +191,8 @@ struct BookshelfGroupDialogCard {
       ),
       'nativeButton',
     ))
+    .hitTestBehavior(this.canAssign() ? HitTestMode.Default : HitTestMode.None)
+    .accessibilityLevel(this.current() ? 'auto' : 'no-hide-descendants')
     .scale(readerPressScale(this.choicePressed(name), this.reduceMotion))
     .opacity(readerPressOpacity(this.choicePressed(name), this.reduceMotion))
     .animation(readerPressAnimation(this.reduceMotion))

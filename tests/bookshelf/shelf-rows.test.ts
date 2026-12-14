@@ -74,7 +74,7 @@ test('a partial cover row keeps its identity as members, order, layout and navig
   const swapped = update(reordered, 3, 88);
   assert.deepEqual(swapped.ops, [{ type: 'change', index: 0, key: swapped.rendered[0] }]);
   assert.deepEqual(update(reordered, 3, 100).ops.map(op => op.type), ['change', 'change']);
-  assert.deepEqual(update(reordered, 3, 100, [], 2).ops.map(op => op.type), ['change', 'change']);
+  assert.deepEqual(update(reordered, 3, 100, [], 2).ops, []);
   const resized = update(reordered, 2, 136, [], 2);
   assert.deepEqual(resized.rows.flatMap(row => row.books), reordered);
   assert.ok(!resized.ops.some(op => op.type === 'reload'));

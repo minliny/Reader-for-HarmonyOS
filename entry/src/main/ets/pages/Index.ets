@@ -315,6 +315,7 @@ struct Index {
   private unsubscribeNativeAlert: (() => void) | undefined = undefined;
   @State private rootFooterRoute: ReaderRouteSurfaceKey = this.appRouteLane();
   @State private rootFooterActive: boolean = this.appRouteLane() === this.route;
+  @State private rootDestinationCovered: boolean = false;
 
   aboutToAppear(): void {
     ReaderWindowCoordinator.setReaderChromeAllowed(retainedReaderRoute(this.route, this.directoryReturnTarget) !== undefined);
@@ -445,6 +446,8 @@ struct Index {
           onRootFooterStateChange: (state: ReaderRootFooterState): void => {
             if (this.rootFooterRoute !== state.route) this.rootFooterRoute = state.route;
             if (this.rootFooterActive !== state.active) this.rootFooterActive = state.active;
+            const covered = state.destinationCovered === true;
+            if (this.rootDestinationCovered !== covered) this.rootDestinationCovered = covered;
           },
           titleBarMenus: (): void => { this.rootTitleBarMenus(); },
           onBack: (): boolean => this.onBackPress(),
@@ -695,10 +698,19 @@ struct Index {
       ReaderNativeAlertWindow.isPresented();
   }
 
+  private rootTitleBarRoute(): ReaderRoute {
+    const lane = this.appRouteLane();
+    if (lane !== this.rootFooterRoute && !this.rootDestinationCovered &&
+      this.visibleRouteMotion === 'push' && this.searchAppForeground) {
+      return this.rootFooterRoute as ReaderRoute;
+    }
+    return this.route;
+  }
+
   private rootTitleBarOwnership(): ReaderRootTitleBarActionOwnership {
     const capabilities = readerHarmonyCapabilities();
     return resolveReaderRootTitleBarActionOwnership({
-      route: this.route,
+      route: this.rootTitleBarRoute(),
       bookshelfSearchMode: this.librarySearch.mode,
       preferences: this.navigationPreferences,
       appScheme: this.appThemeScheme,

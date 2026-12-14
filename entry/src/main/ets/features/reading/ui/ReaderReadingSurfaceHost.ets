@@ -41,6 +41,7 @@ import {
   ReaderControlDirectoryHost,
   type ReaderControlDirectorySession,
 } from './ReaderControlDirectoryHost';
+import { readerEffectiveHideStatusBar } from './ReaderPageChromeLayout';
 import type { ReaderControlGeometryHost } from './ReaderControlLayout';
 import { readerControlHostVisible, type ReaderControlIntentHandler } from '../presentation/ReaderControlState';
 import {
@@ -167,6 +168,13 @@ export struct ReaderMountedReadingScene {
 
   private isContinuousActive(): boolean {
     return readerRenderStageKind(this.chrome.readerSettingsSnapshot.navigationMode, this.hasContinuousContent()) === 'continuous';
+  }
+
+  private effectiveStatusBarVisible(): boolean {
+    return !readerEffectiveHideStatusBar(
+      this.chrome.readerSettingsSnapshot.hideStatusBar,
+      this.chrome.windowControlsPresented || readerControlHostVisible(this.chrome.controlSession),
+    );
   }
 
   private hasContinuousContent(): boolean {
@@ -589,6 +597,7 @@ export struct ReaderMountedReadingScene {
         paperWell: false,
         visible: this.actors!.turn.bookmarkPullMounted() || this.actors!.turn.bookmarkUnavailableCurrent(this.pageTurn.bookmarkPresentationRevision),
         continuous: this.isContinuousActive(),
+        controlVisible: this.actors!.playback.controlVisible() || this.controlObscured,
         reducedMotion: this.reduceMotion,
         revision: this.pageTurn.bookmarkPresentationRevision,
         host: this.actors!.turn,
@@ -653,7 +662,7 @@ export struct ReaderMountedReadingScene {
 
       this.sourceSwitchOverlay();
 
-      if (this.chrome.readerSettingsSnapshot.hideStatusBar !== true) {
+      if (this.effectiveStatusBarVisible()) {
         ReaderStatusBarPaper({
           theme: this.chrome.appearanceSnapshot.activeTheme,
           fallbackColor: readerAppearanceThemeStyle(this.chrome.appearanceSnapshot.activeTheme).paperStart,
@@ -667,7 +676,8 @@ export struct ReaderMountedReadingScene {
           overlayOpacity: !this.chrome.windowControlsPresented && this.actors!.turn.bookmarkPullMounted()
             ? readerBookmarkWellOpacity(this.pageTurn.bookmarkPageOffsetY)
             : 0,
-        }).id('reader-status-bar-underlay').zIndex(readerControlHostVisible(this.chrome.controlSession) ? 6 : 10)
+        }).id('reader-status-bar-underlay')
+          .zIndex(readerControlHostVisible(this.chrome.controlSession) || this.chrome.windowControlsPresented ? 6 : 10)
           .hitTestBehavior(HitTestMode.None);
       }
 
@@ -924,6 +934,7 @@ export interface ReaderBookmarkCornerFeedbackInput {
   readonly paperWell: boolean;
   readonly visible: boolean;
   readonly continuous: boolean;
+  readonly controlVisible?: boolean;
   readonly reducedMotion: boolean;
   readonly revision: number;
   readonly host: ReaderPageTurnController;
@@ -931,7 +942,7 @@ export interface ReaderBookmarkCornerFeedbackInput {
 
 @Builder
 export function ReaderBookmarkCornerFeedback($$: ReaderBookmarkCornerFeedbackInput) {
-  if (!$$.paperWell && $$.visible && $$.continuous) {
+  if (!$$.paperWell && $$.visible && $$.continuous && $$.controlVisible !== true) {
     // Paged slots own their own ribbons; the continuous List uses this marker.
     ReaderPageBookmarkRibbon({
       x: $$.host.bookmarkSpineRibbonX(),

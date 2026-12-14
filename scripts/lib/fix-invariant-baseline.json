@@ -92,9 +92,7 @@
     "entry/src/main/ets/features/bookshelf/application/BookshelfFlowGateway.ts#BookshelfCatalogOwner.check",
     "entry/src/main/ets/features/reading/application/ReadingEntryLifecycle.ts#ReadingEntryHost.preparePersisted"
   ],
-  "transientSignatureKeyExceptions": [
-    "entry/src/main/ets/features/bookshelf/application/BookshelfRows.ts#buildShelfBuckets"
-  ],
+  "transientSignatureKeyExceptions": [],
   "transientInputGatingExceptions": [
     "features/bookshelf/ui/BookshelfDialogs.ets:this.canDropSelect()",
     "features/reading/ui/ReaderCatalogContent.ets:this.current()",

@@ -34,13 +34,23 @@ import {
   type SharedDownloadReadingControl, type SharedDownloadReadingFocus, type SharedDownloadScrollSnapshot,
   type SharedDownloadViewState,
 } from '../presentation/SharedDownloadUiContract';
+import { ReaderButton } from '../../../ui/controls/ReaderButton';
+import { ReaderOptionGroup, type ReaderOptionChoice } from '../../../ui/controls/ReaderOptionGroup';
+import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
+import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { SharedDownloadBookRow } from './SharedDownloadBookRow';
 import { SharedDownloadChapterRow } from './SharedDownloadChapterRow';
-import { SharedDownloadActionButton, SharedDownloadSheetContent } from './SharedDownloadSheetContent';
+import { SharedDownloadSheetContent } from './SharedDownloadSheetContent';
 import { ReaderSearchField } from '../../../ui/controls/ReaderSearchField';
 import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 
 type Sheet = '' | 'filter' | 'storage' | 'actions' | 'range' | 'delete' | 'cleanup';
+
+const DOWNLOAD_TYPE_TABS: ReaderOptionChoice[] = [
+  { id: 'all', label: '全部', controlId: 'reader-download:tab-all' },
+  { id: 'text', label: '小说', controlId: 'reader-download:tab-text' },
+  { id: 'manga', label: '漫画', controlId: 'reader-download:tab-manga' },
+];
 
 interface DownloadDialogSize {
   width: number;
@@ -423,10 +433,37 @@ export struct SharedDownloadScene {
   private chaptersCurrent(): boolean { return this.current() && this.view.detailKey.length > 0; }
 
   @Builder
+  private filterButtonIcon() {
+    ReaderSymbolIcon({
+      symbol: readerUiSymbol('filter'),
+      iconSize: 14,
+      iconColor: readerAppColor(this.view.state !== 'all' ? 'TOK_PRIMARY_DARK' : 'TOK_INK', this.scheme),
+    });
+  }
+
+  @Builder
+  private sortButtonIcon() {
+    ReaderSymbolIcon({
+      symbol: readerUiSymbol(this.sortTitle ? 'list' : 'clock'),
+      iconSize: 14,
+      iconColor: readerAppColor('TOK_INK', this.scheme),
+    });
+  }
+
+  @Builder
+  private storageButtonIcon() {
+    ReaderSymbolIcon({
+      symbol: readerUiSymbol('storage'),
+      iconSize: 14,
+      iconColor: readerAppColor('TOK_INK', this.scheme),
+    });
+  }
+
+  @Builder
   listItems() {
     if (this.view.detailKey.length === 0) {
       ListItem() {
-        Column({ space: 8 }) {
+        Column({ space: 10 }) {
           ReaderSearchField({
             editingHost: this.editingHost,
             variant: 'pageForm',
@@ -440,21 +477,71 @@ export struct SharedDownloadScene {
             onTextChange: (query: string): void => { if (this.booksCurrent()) this.updateListFilter({ query }); },
             onClear: (): void => { if (this.booksCurrent()) this.updateListFilter({ query: '' }); },
           });
-          Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(10) } }) {
-            SharedDownloadActionButton({ label: '筛选', controlId: 'reader-download:filter',
-              scrollCancelSeq: this.scrollCancelSeq,
-              isCurrent: (): boolean => this.booksCurrent(), onAction: (): void => { this.sheet = 'filter'; } });
-            SharedDownloadActionButton({ label: this.sortTitle ? '按书名' : '最近阅读', controlId: 'reader-download:sort',
-              scrollCancelSeq: this.scrollCancelSeq,
-              isCurrent: (): boolean => this.booksCurrent(), onAction: (): void => {
-                this.sortTitle = !this.sortTitle;
-                this.updateListFilter({});
-              } });
-            SharedDownloadActionButton({ label: '存储管理', controlId: 'reader-download:storage',
-              scrollCancelSeq: this.scrollCancelSeq,
-              isCurrent: (): boolean => this.booksCurrent(), onAction: (): void => {
-                this.sheet = 'storage'; void this.presentation.refreshStorage(this.identity);
-              } });
+          ReaderOptionGroup({
+            variant: 'groove',
+            radiusKind: 'rect',
+            choices: DOWNLOAD_TYPE_TABS,
+            selectedId: this.view.type,
+            groupAccessibilityLabel: '书籍类型',
+            actionEnabled: true,
+            onSelect: (type: string): void => {
+              if (this.booksCurrent()) this.updateListFilter({ type: type as SharedDownloadFilterType });
+            },
+          });
+          Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.SpaceBetween, alignItems: ItemAlign.Center,
+            space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(6) } }) {
+            Row({ space: 8 }) {
+              ReaderButton({
+                label: '筛选',
+                focusId: 'reader-download:filter',
+                variant: this.view.state !== 'all' ? 'tonal' : 'subtle',
+                visualSize: 'small',
+                scheme: this.scheme,
+                actionEnabled: true,
+                actionAccessibilityLabel: this.view.state !== 'all' ? '筛选，已启用状态过滤' : '筛选',
+                leading: (): void => { this.filterButtonIcon(); },
+                onAction: (): void => { if (this.booksCurrent()) this.sheet = 'filter'; },
+              });
+              ReaderButton({
+                label: this.sortTitle ? '按书名' : '最近阅读',
+                focusId: 'reader-download:sort',
+                variant: 'subtle',
+                visualSize: 'small',
+                scheme: this.scheme,
+                actionEnabled: true,
+                actionAccessibilityLabel: this.sortTitle ? '当前按书名排序，点击切换为最近阅读' : '当前按最近阅读排序，点击切换为按书名',
+                leading: (): void => { this.sortButtonIcon(); },
+                onAction: (): void => {
+                  if (!this.booksCurrent()) return;
+                  this.sortTitle = !this.sortTitle;
+                  this.updateListFilter({});
+                },
+              });
+            }.alignItems(VerticalAlign.Center);
+
+            Row({ space: 8 }) {
+              if (!this.paint.loading || this.paint.rows.length > 0) {
+                Text(`${this.bookCount} 本`)
+                  .fontSize(12)
+                  .lineHeight('16fp')
+                  .fontFeature('"tnum" 1')
+                  .fontColor(readerAppColor('TOK_MUTED', this.scheme));
+              }
+              ReaderButton({
+                label: '存储管理',
+                focusId: 'reader-download:storage',
+                variant: 'subtle',
+                visualSize: 'small',
+                scheme: this.scheme,
+                actionEnabled: true,
+                leading: (): void => { this.storageButtonIcon(); },
+                onAction: (): void => {
+                  if (!this.booksCurrent()) return;
+                  this.sheet = 'storage';
+                  void this.presentation.refreshStorage(this.identity);
+                },
+              });
+            }.alignItems(VerticalAlign.Center);
           }.width('100%');
         }.padding({ bottom: 8 });
       }.transition(TransitionEffect.OPACITY);
@@ -496,12 +583,21 @@ export struct SharedDownloadScene {
               .fontColor(readerAppColor('app.text.secondary', this.scheme));
           }.width(this.systemFontScale >= 1.6 ? '100%' : undefined).flexGrow(1).alignItems(HorizontalAlign.Start);
           if (this.detail()?.book.sourceId !== 'local') {
-            SharedDownloadActionButton({ label: '选择区间', controlId: 'reader-download:range',
-              scrollCancelSeq: this.scrollCancelSeq,
-              isCurrent: (): boolean => this.chaptersCurrent(), onAction: (): void => {
-                this.targetBook = this.view.detailKey; this.rangeFirst = '1';
-                this.rangeLast = String(this.detail()?.chapters.length ?? 0); this.sheet = 'range';
-              } });
+            ReaderButton({
+              label: '选择区间',
+              focusId: 'reader-download:range',
+              variant: 'tonal',
+              visualSize: 'small',
+              scheme: this.scheme,
+              actionEnabled: true,
+              onAction: (): void => {
+                if (!this.chaptersCurrent()) return;
+                this.targetBook = this.view.detailKey;
+                this.rangeFirst = '1';
+                this.rangeLast = String(this.detail()?.chapters.length ?? 0);
+                this.sheet = 'range';
+              },
+            });
           }
         }.width('100%').padding(14).borderRadius(14)
           .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
@@ -558,6 +654,7 @@ export struct SharedDownloadScene {
       rangeLast: this.rangeLast,
       capabilities: this.actionCapabilities(),
       isCurrent: (): boolean => this.current(),
+      onClose: (): void => { if (this.current()) { this.sheet = ''; this.saveView(); } },
       onSelectState: (state: SharedDownloadFilterState): void => this.updateListFilter({ state }),
       onSelectType: (type: SharedDownloadFilterType): void => this.updateListFilter({ type }),
       onDoneFilter: (): void => { this.sheet = ''; this.saveView(); },
@@ -629,10 +726,15 @@ export struct SharedDownloadScene {
 
   @Builder
   private selectAllButton() {
-    SharedDownloadActionButton({ label: this.allVisibleSelected() ? '取消全选' : '全选',
-      controlId: 'reader-download:select-all', selected: this.allVisibleSelected(),
+    ReaderButton({
+      label: this.allVisibleSelected() ? '取消全选' : '全选',
+      focusId: 'reader-download:select-all',
+      variant: this.allVisibleSelected() ? 'primary' : 'tonal',
+      visualSize: 'small',
+      scheme: this.scheme,
       actionEnabled: this.visibleSelectableBookKeys().length > 0,
-      isCurrent: (): boolean => this.current(), onAction: (): void => this.toggleSelectAllBooks() });
+      onAction: (): void => { if (this.current()) this.toggleSelectAllBooks(); },
+    });
   }
 
   @Builder
@@ -641,14 +743,26 @@ export struct SharedDownloadScene {
       if (this.selecting) {
         Row({ space: 8 }) {
           if (this.systemFontScale < 1.6) { this.selectAllButton(); }
-          SharedDownloadActionButton({ fixed: true, label: '取消', controlId: 'reader-download:manage-cancel',
-            isCurrent: (): boolean => this.current(), onAction: (): void => {
-              this.resetSelectionState();
-            } });
+          ReaderButton({
+            label: '取消',
+            focusId: 'reader-download:manage-cancel',
+            variant: 'subtle',
+            visualSize: 'small',
+            scheme: this.scheme,
+            actionEnabled: true,
+            onAction: (): void => { if (this.current()) this.resetSelectionState(); },
+          });
         }
       } else {
-        SharedDownloadActionButton({ fixed: true, label: '管理', controlId: 'reader-download:manage',
-          isCurrent: (): boolean => this.current(), onAction: (): void => this.startSelection() });
+        ReaderButton({
+          label: '管理',
+          focusId: 'reader-download:manage',
+          variant: 'tonal',
+          visualSize: 'small',
+          scheme: this.scheme,
+          actionEnabled: true,
+          onAction: (): void => { if (this.current()) this.startSelection(); },
+        });
       }
     }
   }
@@ -663,17 +777,19 @@ export struct SharedDownloadScene {
   private headerActions(): ReaderSecondaryAction[] {
     if (this.view.detailKey.length > 0) return [];
     if (!this.selecting) {
-      return [{ label: '管理', id: 'reader-download:manage', enabled: this.current(),
-        onAction: (): void => this.startSelection() }];
+      return [{ label: '管理', id: 'reader-download:manage', borderless: true, emphasized: true,
+        enabled: this.current(), onAction: (): void => this.startSelection() }];
     }
     const cancel: ReaderSecondaryAction = {
-      label: '取消', id: 'reader-download:manage-cancel', enabled: this.current(),
+      label: '取消', id: 'reader-download:manage-cancel', borderless: true, enabled: this.current(),
       onAction: (): void => { if (this.current() && this.selecting) this.resetSelectionState(); },
     };
     if (this.systemFontScale >= 1.6) return [cancel];
     return [
       {
         label: this.allVisibleSelected() ? '取消全选' : '全选', id: 'reader-download:select-all',
+        borderless: true,
+        emphasized: this.allVisibleSelected(),
         enabled: this.current() && this.visibleSelectableBookKeys().length > 0,
         onAction: (): void => { if (this.selecting) this.toggleSelectAllBooks(); },
       },
@@ -689,20 +805,43 @@ export struct SharedDownloadScene {
         .fontFeature('"tnum" 1').fontColor(readerAppColor('app.text.heading', this.scheme)).flexGrow(1);
       if (this.systemFontScale >= 1.6) { this.selectAllButton(); }
       if (this.actionCapabilities().canPause) {
-        SharedDownloadActionButton({ fixed: true, label: '暂停', controlId: 'reader-download:dock-pause',
-          isCurrent: (): boolean => this.current(), onAction: (): void => this.perform('pause') });
+        ReaderButton({
+          label: '暂停',
+          focusId: 'reader-download:dock-pause',
+          variant: 'tonal',
+          visualSize: 'small',
+          scheme: this.scheme,
+          actionEnabled: true,
+          onAction: (): void => { if (this.current()) this.perform('pause'); },
+        });
       } else if (this.actionCapabilities().canResume || this.actionCapabilities().canDownload) {
-        SharedDownloadActionButton({ fixed: true, label: '继续', controlId: 'reader-download:dock-resume', selected: true,
-          isCurrent: (): boolean => this.current(),
-          onAction: (): void => this.perform(this.actionCapabilities().canResume ? 'resume' : 'download') });
+        ReaderButton({
+          label: '继续',
+          focusId: 'reader-download:dock-resume',
+          variant: 'primary',
+          visualSize: 'small',
+          scheme: this.scheme,
+          actionEnabled: true,
+          onAction: (): void => {
+            if (this.current()) this.perform(this.actionCapabilities().canResume ? 'resume' : 'download');
+          },
+        });
       }
-      SharedDownloadActionButton({ fixed: true, label: '操作', controlId: 'reader-download:dock-actions',
-        selected: this.selectedBooks.length > 0, actionEnabled: this.selectedBooks.length > 0,
-        isCurrent: (): boolean => this.current(), onAction: (): void => {
-          if (this.selectedBooks.length > 0) {
-            this.targetBook = ''; this.selected = []; this.sheet = 'actions';
+      ReaderButton({
+        label: '操作',
+        focusId: 'reader-download:dock-actions',
+        variant: this.selectedBooks.length > 0 ? 'primary' : 'subtle',
+        visualSize: 'small',
+        scheme: this.scheme,
+        actionEnabled: this.selectedBooks.length > 0,
+        onAction: (): void => {
+          if (this.current() && this.selectedBooks.length > 0) {
+            this.targetBook = '';
+            this.selected = [];
+            this.sheet = 'actions';
           }
-        } });
+        },
+      });
     }.width('100%').constraintSize({ maxWidth: 420 }).padding({ left: 16, right: 16 });
   }
 
