@@ -198,6 +198,12 @@ export class ReadingPaginationPrefix {
       if (known.requestScalar === observation.requestScalar) {
         return samePrefixObservation(known, observation);
       }
+      if (known.startScalar === observation.startScalar &&
+        known.endScalarExclusive === observation.endScalarExclusive &&
+        observation.requestScalar >= known.requestScalar &&
+        observation.requestScalar <= known.startScalar) {
+        return true;
+      }
     }
     const first = this.observations[0];
     if (observation.endScalarExclusive === Math.min(first.requestScalar, first.startScalar)) {

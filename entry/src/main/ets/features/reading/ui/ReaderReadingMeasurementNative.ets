@@ -307,7 +307,8 @@ export class ReaderReadingMeasurementNative {
     let base = this.cachedBaseStyle;
     if (base === undefined || this.cachedBaseStyleKey !== cacheKey) {
       base = {
-        widthVp, fontFamily: readerAppearanceSnapshotFontFamily(appearance),
+        widthVp, fontFamily: readerRegisteredFontFamily(this.surface.context().getFont(),
+          readerAppearanceSnapshotFontFamily(appearance)),
         fontSize: appearance.fontSize, fontWeight: FontWeight.Regular,
         lineHeight: readerAppearanceLineHeight(appearance), letterSpacing: appearance.letterSpacing,
         color: readerAppearanceThemeStyle(appearance.activeTheme).ink,
@@ -366,7 +367,7 @@ export class ReaderReadingMeasurementNative {
     if (!this.run.paragraphHasLayout(paragraph.rangeIndex, (): number => paragraph.controller.getLayoutManager().getLineCount())) {
       return 'waiting';
     }
-    const extents = readerNativeParagraphLineExtents(paragraph.controller.getLayoutManager());
+    const extents = readerNativeParagraphLineExtents(paragraph.controller.getLayoutManager(), this.paragraphText(paragraph));
     const lines = this.measuredReverseLines(paragraph, host.endScalar, extents);
     const result = page.selectReverseMeasuredLines(lines,
       (firstLine: number, lastLine: number): number => this.surface.context().px2vp(

@@ -658,6 +658,7 @@ export class ReaderPageTurnController {
     const geometry = this.ctx.shared.pageGeometry;
     const page = renderState.published.requireCurrentPage();
     const chapter = renderState.published.requireCurrentChapter();
+    const map = renderState.published.currentLayoutMap ?? readingChapterLayoutMap(chapter);
     return {
       chapterIndex: chapter.chapterIndex,
       startScalar: page.startScalar,
@@ -665,7 +666,13 @@ export class ReaderPageTurnController {
       window: this.ctx.shared.chapterWindow,
       currentKey: () => geometry.chapterKey(renderState, route, ReaderWindowCoordinator.metrics(), chapter.chapterIndex, chapter.contentVersion),
       chapterKey: (chapterIndex: number) => geometry.existingChapterKey(renderState, route, ReaderWindowCoordinator.metrics(), chapterIndex),
-      lastVisibleScalar: () => lastVisibleReadingScalar(chapter.content, readingChapterLayoutMap(chapter)),
+      lastVisibleScalar: () => lastVisibleReadingScalar(chapter.content, map),
+      gapText: (startScalar: number, endScalar: number): string | undefined => {
+        if (startScalar < map.residentStart() || endScalar > map.residentEnd() || startScalar > endScalar) {
+          return undefined;
+        }
+        return map.sliceByScalar(startScalar, endScalar);
+      },
     };
   }
 

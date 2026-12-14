@@ -724,7 +724,7 @@ export struct ReaderMountedReadingScene {
           theme: this.chrome.appearanceSnapshot.activeTheme,
           layout: {
             width: this.actors!.controlGeometry.layout(this.metricsRevision).topBarWidth,
-            height: Math.max(120, this.actors!.viewport.layoutSnapshot().contentBottom - this.actors!.viewport.layoutSnapshot().contentTop),
+            height: this.actors!.playback.recoveryOverlayMaxHeight(),
             left: (this.chrome.viewportWidth - this.actors!.controlGeometry.layout(this.metricsRevision).topBarWidth) / 2,
             top: this.actors!.viewport.layoutSnapshot().contentTop,
           },
