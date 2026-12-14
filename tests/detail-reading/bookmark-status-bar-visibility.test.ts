@@ -144,10 +144,19 @@ test('bookmarkCornerLayout uses hasBattery() rather than clockText presence and 
   assert.equal(restingPaperTop, Math.max(layout.pageChromeVisualSafeTop, withBattery.topAccessoryY));
   assert.ok(restingPaperTop < readerBookmarkFeedbackTopBoundary(layout));
 
+  // Pull-down paper clip top boundary must stay at pageChromeVisualSafeTop when hideStatusBar === true
+  // so dragging the page down does not clip the book title (~2vp above topAccessoryY) or misplace the paper edge.
+  const pullClipTopAtRest = host.bookmarkPullPaperTop(layout, true);
+  assert.equal(pullClipTopAtRest, layout.pageChromeVisualSafeTop);
+  assert.ok(pullClipTopAtRest <= restingPaperTop);
+  assert.equal(host.bookmarkPullHintTopInset(layout, true), 0);
+
   // When controls reveal the system status bar, effective hideStatusBar becomes false:
-  // both paperTop and ribbon X move cleanly outside the system status bar region.
+  // resting ribbon Y, pull clip boundary, and ribbon X all clear the system status bar region.
   const revealedPaperTop = host.bookmarkRibbonPaperTop(layout, false, withBattery);
+  const pullClipTopRevealed = host.bookmarkPullPaperTop(layout, false);
   assert.equal(revealedPaperTop, readerBookmarkFeedbackTopBoundary(layout));
+  assert.equal(pullClipTopRevealed, readerBookmarkFeedbackTopBoundary(layout));
   assert.ok(revealedPaperTop >= metrics.statusBarRect.top + metrics.statusBarRect.height);
 
   const revealedX = host.bookmarkRibbonX(withBattery, layout, false);
@@ -204,4 +213,8 @@ test('ReadingSurface and ReaderReadingSurfaceHost wire runtime status bar visibi
   const surfaceHost = fs.readFileSync(path.join(ETS_ROOT, 'features/reading/ui/ReaderReadingSurfaceHost.ets'), 'utf8');
   assert.match(surfaceHost, /private\s+effectiveStatusBarVisible\(\):\s*boolean/);
   assert.match(surfaceHost, /if\s*\(\s*this\.effectiveStatusBarVisible\(\)\s*\)\s*\{\s*ReaderStatusBarPaper\(/);
+
+  const turnController = fs.readFileSync(path.join(ETS_ROOT, 'features/reading/ui/ReaderPageTurnController.ets'), 'utf8');
+  assert.match(turnController, /bookmarkPullPaperTop\(\):\s*number[\s\S]*?bookmarkPullPaperTop\(layout,\s*hideStatusBar\)/);
+  assert.match(turnController, /buildBookmarkSnapshot\([\s\S]*?bookmarkRibbonPaperTop\(layout,\s*hideStatusBar,\s*cornerLayout\)/);
 });

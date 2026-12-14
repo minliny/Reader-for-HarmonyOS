@@ -226,7 +226,7 @@ function collectMethodsInOwnerBody(ownerBody: string): { methods: Map<string, st
 function collectSameFileHelperBodies(cleanedSource: string): ScopedGuardrailHelpers {
   const topLevel = new Map<string, string>();
   const owners: ScopedGuardrailHelpers['owners'] = [];
-  const ownerRe = /(?:^|\n)[ \t]*(?:export\s+)?(?:abstract\s+)?(?:class|struct)\s+[A-Za-z_][A-Za-z0-9_]*(?:\s*<[^>{}]*>)?(?:\s+(?:extends|implements)[^{]+)?\{/g;
+  const ownerRe = /(?:^|\n)[ \t]*(?:export\s+)?(?:abstract\s+)?(?:class|struct)\s+[A-Za-z_][A-Za-z0-9_]*(?:\s*<[^>{}]*>)?(?:\s+(?:extends|implements)[^{]+)?\s*\{/g;
   for (let m = ownerRe.exec(cleanedSource); m !== null; m = ownerRe.exec(cleanedSource)) {
     const openBrace = m.index + m[0].length - 1;
     const body = extractBalancedBraceBodyForGuardrail(cleanedSource, openBrace);
@@ -269,6 +269,23 @@ function referencesTransientToken(
         if (tokenRe.test(body)) return `helper:${name}`;
         const nested = referencesTransientToken(body, helpers, callOffset, tokenRe, visited);
         if (nested !== undefined) return `helper:${name}->${nested}`;
+      }
+    }
+  }
+  const dollarAccessRe = /\$\$\.[A-Za-z_][A-Za-z0-9_]*\.([A-Za-z_][A-Za-z0-9_]*)(\s*\()?/g;
+  for (let m = dollarAccessRe.exec(arg); m !== null; m = dollarAccessRe.exec(arg)) {
+    const name = m[1];
+    const isCall = m[2] !== undefined;
+    for (const candidateOwner of helpers.owners) {
+      if (!isCall && !candidateOwner.getters.has(name)) continue;
+      const visitKey = `dollar:${candidateOwner.start}:${name}`;
+      if (visited.has(visitKey)) continue;
+      const body = candidateOwner.methods.get(name);
+      if (body !== undefined) {
+        visited.add(visitKey);
+        if (tokenRe.test(body)) return `helper:$$.${name}`;
+        const nested = referencesTransientToken(body, helpers, candidateOwner.start + 1, tokenRe, visited);
+        if (nested !== undefined) return `helper:$$.${name}->${nested}`;
       }
     }
   }
@@ -331,7 +348,6 @@ function checkAccessibilityCallSites(
 }
 
 test('transient input gating must not be wired into .enabled(...) or ReaderActionAccessibility', () => {
-  const transientInputTokens = new RegExp(`\\b(${[...TRANSIENT_INPUT_TOKENS].join('|')})\\b`);
   const transientEnabledTokens = new RegExp(
     `\\b(${[
       ...TRANSIENT_INPUT_TOKENS,
@@ -358,7 +374,7 @@ test('transient input gating must not be wired into .enabled(...) or ReaderActio
     }
     const helpers = collectSameFileHelperBodies(cleaned);
     checkEnabledCallSites(rel, rawContent, cleaned, helpers, allowedEnabledExceptions, transientEnabledTokens);
-    checkAccessibilityCallSites(rel, rawContent, cleaned, helpers, allowedEnabledExceptions, transientInputTokens);
+    checkAccessibilityCallSites(rel, rawContent, cleaned, helpers, allowedEnabledExceptions, transientEnabledTokens);
   }
 });
 

@@ -2390,13 +2390,13 @@ export class ReaderPageTurnController {
   bookmarkPullPaperTop(): number {
     const layout = this.ctx.shared.pageGeometry.sessionLayout(this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics());
     const hideStatusBar = this.effectiveHideStatusBar();
-    return this.ctx.shared.pageGeometry.bookmarkRibbonPaperTop(layout, hideStatusBar, this.bookmarkCornerLayout());
+    return this.ctx.shared.pageGeometry.bookmarkPullPaperTop(layout, hideStatusBar);
   }
 
   bookmarkPullHintTopInset(): number {
     const layout = this.ctx.shared.pageGeometry.sessionLayout(this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics());
     const hideStatusBar = this.effectiveHideStatusBar();
-    return this.ctx.shared.pageGeometry.bookmarkPullHintTopInset(layout, hideStatusBar, this.bookmarkCornerLayout());
+    return this.ctx.shared.pageGeometry.bookmarkPullHintTopInset(layout, hideStatusBar);
   }
 
   private bookmarkCornerLayout(): ReaderPageChromeLayoutSnapshot {

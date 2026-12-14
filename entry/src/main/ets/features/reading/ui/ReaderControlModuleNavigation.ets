@@ -130,7 +130,9 @@ export struct ReaderControlModuleNavigation {
     .borderRadius(MODULE_CIRCLE_RADIUS)
     .opacity(module === 'tts' && this.ttsUnavailable ? 0.72 : 1)
     .accessibilityDescription(module === 'tts' && this.ttsUnavailable ? '当前不支持朗读，点击查看原因' : '')
-    .attributeModifier(new ReaderActionAccessibility(label, this.actionEnabled, this.isActiveModule(module), true, undefined, 'nativeButton'))
+    .attributeModifier(new ReaderActionAccessibility(label, true, this.isActiveModule(module), true, undefined, 'nativeButton'))
+    .hitTestBehavior(this.actionEnabled ? HitTestMode.Default : HitTestMode.None)
+    .accessibilityLevel(this.actionEnabled ? 'auto' : 'no-hide-descendants')
     .onTouch((event: TouchEvent): void => this.observePress(event, module))
     .onClick(this.moduleClickHandler(module, this.actionScope));
   }

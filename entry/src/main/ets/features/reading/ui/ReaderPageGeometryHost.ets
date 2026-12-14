@@ -271,8 +271,8 @@ export class ReaderPageGeometryHost {
     return cornerLayout.topAccessoryX + Math.max(0, (cornerLayout.topAccessoryWidth - READER_BOOKMARK_RIBBON_WIDTH) / 2);
   }
 
-  private bookmarkFeedbackTopBoundary(layout: ReaderReadingLayoutSnapshot): number {
-    return readerBookmarkFeedbackTopBoundary(layout);
+  bookmarkPullPaperTop(layout: ReaderReadingLayoutSnapshot, hideStatusBar: boolean): number {
+    return hideStatusBar ? layout.pageChromeVisualSafeTop : readerBookmarkFeedbackTopBoundary(layout);
   }
 
   bookmarkRibbonPaperTop(
@@ -280,7 +280,7 @@ export class ReaderPageGeometryHost {
     hideStatusBar: boolean,
     cornerLayout?: ReaderPageChromeLayoutSnapshot,
   ): number {
-    if (!hideStatusBar) return this.bookmarkFeedbackTopBoundary(layout);
+    if (!hideStatusBar) return readerBookmarkFeedbackTopBoundary(layout);
     return cornerLayout !== undefined
       ? Math.max(layout.pageChromeVisualSafeTop, cornerLayout.topAccessoryY)
       : layout.pageChromeVisualSafeTop;
@@ -289,7 +289,6 @@ export class ReaderPageGeometryHost {
   bookmarkPullHintTopInset(
     layout: ReaderReadingLayoutSnapshot,
     hideStatusBar: boolean,
-    cornerLayout?: ReaderPageChromeLayoutSnapshot,
   ): number {
     if (!hideStatusBar) return 0;
     const metrics = layout.pageChromeStatusMetrics;
@@ -298,7 +297,7 @@ export class ReaderPageGeometryHost {
     const overlapsCenter = cutout.left < layout.viewportWidth * 0.65 &&
       cutout.left + cutout.width > layout.viewportWidth * 0.35;
     if (!overlapsCenter) return 0;
-    return Math.max(0, cutout.top + cutout.height - this.bookmarkRibbonPaperTop(layout, hideStatusBar, cornerLayout));
+    return Math.max(0, cutout.top + cutout.height - this.bookmarkPullPaperTop(layout, hideStatusBar));
   }
 
   bookmarkCornerLayout(layout: ReaderReadingLayoutSnapshot, context: UIContext,
