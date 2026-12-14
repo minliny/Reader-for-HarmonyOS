@@ -15,6 +15,7 @@ import {
   type BookshelfFilter,
   BookshelfFlowGateway,
   BookshelfProjectionSnapshot,
+  sameBookshelfFilter,
   type BookshelfRemovalTarget,
   EMPTY_BOOKSHELF_OPERATION_SNAPSHOT,
   type BookshelfOperationOwner,
@@ -224,35 +225,33 @@ export interface BookshelfReadPorts {
   scene: () => BookshelfProjectionScene | undefined;
   sources: () => BookshelfNamedSource[][];
   membership: (books: ShelfBook[]) => void;
-  accepted: (state: BookshelfDataState, filterOnly?: boolean) => void;
+  accepted: (state: BookshelfDataState, filterOnly?: boolean, readGeneration?: number) => void;
   ready: () => void;
   beginRead: () => number;
   endRead: (startedAt: number, status: string) => void;
 }
 
 const ALL_BOOKS: BookshelfFilter = { readingState: 'all', sourceKind: 'all', contentKind: 'all' };
-
-function shelfFilterMatches(left: BookshelfFilter, right: BookshelfFilter): boolean {
-  return left.sourceKind === right.sourceKind && left.readingState === right.readingState &&
-    (left.contentKind ?? 'all') === (right.contentKind ?? 'all');
-}
+let nextBookshelfReadRequest: number = 0;
 
 @Observed
 export class BookshelfReadPresentation {
   snapshot: BookshelfProjectionSnapshot = new BookshelfProjectionSnapshot(0, ALL_BOOKS, false);
   catalogSnapshot: BookshelfCatalogSnapshot = { generation: 0, manualRunning: false, automaticRunning: false,
-    done: 0, total: 0, readbackFailed: false };
+    reconciling: false, done: 0, total: 0, readbackFailed: false };
   anchorKey: string = '';
   headerBottom: number = APP_FLOATING_HEADER_BAR_HEIGHT + APP_FLOATING_HEADER_TOP_GAP;
   headerScrolled: boolean = false;
   scrollTopToken: number = 0;
   private attached: BookshelfProjectionScene | undefined;
-  private request: number = 0;
+  private request: number = nextBookshelfReadRequest;
   private membershipRequest: number = 0;
 
   private readonly ports: BookshelfReadPorts;
 
   constructor(ports: BookshelfReadPorts) { this.ports = ports; }
+
+  get readGeneration(): number { return this.request; }
 
   preambleCount(hasLargeTitle: boolean, filtersVisible: boolean): number {
     const toolbar = this.snapshot.visualAdmitted;
@@ -290,7 +289,7 @@ export class BookshelfReadPresentation {
   }
 
   retire(): void { this.attached = undefined; this.invalidate(); }
-  invalidate(): void { ++this.request; if (this.snapshot.pageLoading) this.updateSnapshot(false); }
+  invalidate(): void { this.request = ++nextBookshelfReadRequest; if (this.snapshot.pageLoading) this.updateSnapshot(false); }
   refresh(): void { void this.read(); }
 
   refreshAndWait(timeoutMs: number = 120): Promise<boolean> {
@@ -321,7 +320,7 @@ export class BookshelfReadPresentation {
   }
 
   containsVisibleBook(book: ShelfBook): boolean {
-    return shelfFilterMatches(this.snapshot.filter, this.filter()) && this.snapshot.books.some(
+    return sameBookshelfFilter(this.snapshot.filter, this.filter()) && this.snapshot.books.some(
       (row: ShelfBook): boolean => row.sourceId === book.sourceId && row.bookId === book.bookId && row.addedAt === book.addedAt);
   }
 
@@ -336,12 +335,16 @@ export class BookshelfReadPresentation {
     }).catch((): void => { /* A missing membership read leaves existing search labels. */ });
   }
 
-  accept(value: BookshelfDataState, refreshOnly: boolean = false, preserveAnchor: boolean = true): void {
+  accept(value: BookshelfDataState, refreshOnly: boolean = false, preserveAnchor: boolean = true,
+    expectedFilter?: BookshelfFilter): void {
     this.attach();
-    const scene = this.attached;
-    if (scene === undefined || refreshOnly && value.kind === 'empty' && this.snapshot.visualAdmitted) return;
-    const generation = ++this.request, filter = this.filter();
-    void this.publish(value, scene, filter, generation, preserveAnchor, false);
+    const scene = this.attached, filter = this.filter();
+    if (scene === undefined ||
+      (expectedFilter !== undefined && !sameBookshelfFilter(expectedFilter, filter)) ||
+      (refreshOnly && value.kind === 'empty' && this.snapshot.visualAdmitted)) return;
+    const generation = ++nextBookshelfReadRequest;
+    this.request = generation;
+    void this.publish(value, scene, filter, generation, preserveAnchor, refreshOnly);
   }
 
   recovery(): ReaderRecoveryView {
@@ -362,8 +365,9 @@ export class BookshelfReadPresentation {
     this.attach();
     const scene = this.attached, old = this.snapshot;
     if (scene === undefined) return false;
-    const filter = this.filter(), generation = ++this.request;
-    const current = (): boolean => this.current(scene, generation) && shelfFilterMatches(this.filter(), filter);
+    const filter = this.filter(), generation = ++nextBookshelfReadRequest;
+    this.request = generation;
+    const current = (): boolean => this.current(scene, generation) && sameBookshelfFilter(this.filter(), filter);
     const gateway = new BookshelfFlowGateway(scene.owner, filter);
     const start = page ? -1 : this.ports.beginRead();
     if (page) this.updateSnapshot(true);
@@ -411,7 +415,7 @@ export class BookshelfReadPresentation {
 
   private async publish(value: BookshelfDataState, scene: BookshelfProjectionScene, filter: BookshelfFilter,
     generation: number, preserveAnchor: boolean, filterOnly: boolean, enrich: boolean = true): Promise<void> {
-    const current = (): boolean => this.current(scene, generation) && shelfFilterMatches(this.filter(), filter);
+    const current = (): boolean => this.current(scene, generation) && sameBookshelfFilter(this.filter(), filter);
     const gateway = new BookshelfFlowGateway(scene.owner, filter);
     let shelf = value.shelf;
     const anchor = this.anchorKey;
@@ -430,10 +434,10 @@ export class BookshelfReadPresentation {
     this.snapshot = new BookshelfProjectionSnapshot(generation, filter, false, state,
       projectOperationFacts({ phase: state.kind === 'empty' ? 'empty' : 'succeeded', generation, value: state }));
     if (newlyAdmitted) this.ports.ready();
-    if (this.snapshot.revision === '' || shelfFilterMatches(filter, ALL_BOOKS) && shelf.books.length === shelf.total)
+    if (this.snapshot.revision === '' || sameBookshelfFilter(filter, ALL_BOOKS) && shelf.books.length === shelf.total)
       this.ports.membership(shelf.books);
     else if (scene.route === 'search') this.refreshMembership();
-    this.ports.accepted(state, filterOnly);
+    this.ports.accepted(state, filterOnly, generation);
     if (!enrich || shelf.books.length === 0 || !current()) return;
     void gateway.resolveNames(shelf.books, this.ports.sources(), current).then((books: ShelfBook[]): void => {
       if (current() && books !== shelf.books) this.updateSnapshot(false, books);
@@ -767,7 +771,7 @@ export class BookshelfMutationPresentation {
     return this.bound() && captureBookshelfRoute(this.scope, owner, 'bookshelf', navigation)() &&
       this.snapshot.importIdentity === identity && this.snapshot.importPresentation !== undefined;
   }
-  private filterCurrent(filter: BookshelfFilter): boolean { return shelfFilterMatches(this.scope.filter(), filter); }
+  private filterCurrent(filter: BookshelfFilter): boolean { return sameBookshelfFilter(this.scope.filter(), filter); }
   private visible(books: ShelfBook[], filter: BookshelfFilter): ShelfBook[] {
     return ShelfBookPresentation.visible(books, '', filter.readingState, filter.sourceKind, filter.contentKind);
   }

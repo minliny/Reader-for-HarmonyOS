@@ -45,9 +45,9 @@
       "owner": "AppRouteJourneyBindings",
       "member": "currentShelfCatalog",
       "family": "shared.transient",
-      "category": "当前组件/控制器发起的短时反馈提示",
-      "effectiveHost": "绑定当前 mounted/visible 组件或前台交互宿主，退场后不再派发。",
-      "retireRule": "组件卸载、导航离开或世代轮转时调用 reset() 并拒绝过期提示。",
+      "category": "书架手动检查更新与读回恢复的边沿短反馈（开始、完成、零在线书、部分/全失败、读回核对结果）",
+      "effectiveHost": "绑定当前 mounted/visible 书架宿主与前台交互准入（searchAppForeground && current），通过 BookshelfCatalogFeedbackProjection 按状态边沿跃迁发布；attach 重放与后台自动检查保持静默。",
+      "retireRule": "离开书架、导航世代轮转、runtime/library 切换或组件卸载时通过 retireShelfCatalog/detach 退役在途检查与反馈绑定，并调用 transientFeedback.reset() 拒绝过期提示。",
       "status": "registered-source-entry"
     },
     {
