@@ -446,7 +446,7 @@ export struct ReaderFullDirectory {
             }
           } });
       }.width('100%');
-    }.width('100%').layoutWeight(1)
+    }.width('100%').layoutWeight(1).scrollBar(BarState.Off)
       .onDidScroll((): void => {
         const offset = readReaderScrollerOffsetY(this.rulesScroller);
         if (offset !== undefined) this.updateHeaderScrolled(offset, true);

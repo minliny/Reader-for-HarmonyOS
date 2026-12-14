@@ -502,7 +502,7 @@ export struct ReaderDirectoryNavigationSurface {
   private stateViewport() {
     Scroll() {
       this.pageState();
-    }.width('100%').constraintSize({ maxHeight: '100%' }).align(Alignment.TopStart).scrollBar(BarState.Auto)
+    }.width('100%').constraintSize({ maxHeight: '100%' }).align(Alignment.TopStart).scrollBar(BarState.Off)
       .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST });
   }
 
@@ -1280,7 +1280,7 @@ export struct ReaderDirectoryNavigationSurface {
           top: 0, bottom: 0 })
         .contentStartOffset(this.nativeHeaderCount() === 1 ? 0 : this.mangaContentStartOffset())
         .contentEndOffset(this.nativeHeaderCount() === 1 ? 0 : this.mangaContentEndOffset())
-        .scrollBar(BarState.Auto).scrollBarWidth(MANGA_DIRECTORY_VISUAL.scrollbarWidth).scrollBarColor(this.mangaColor('scrollbar')).edgeEffect(this.edgeEffectMode)
+        .scrollBar(BarState.Off).edgeEffect(this.edgeEffectMode)
         .enableScrollInteraction(this.treeInteractive()).cachedCount(4)
         .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST })
         .onWillStartDragging((): void => this.drag())
@@ -1313,7 +1313,7 @@ export struct ReaderDirectoryNavigationSurface {
       bottom: this.listPaddingBottom >= 0 ? this.listPaddingBottom : this.listPaddingY })
     .contentStartOffset(readerScrollStartOffset(this.scrollLayout))
     .contentEndOffset(readerScrollEndOffset(this.scrollLayout))
-    .scrollBar(BarState.Auto).edgeEffect(this.edgeEffectMode)
+    .scrollBar(BarState.Off).edgeEffect(this.edgeEffectMode)
     .enableScrollInteraction(this.treeInteractive())
     .cachedCount(4)
     .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST })

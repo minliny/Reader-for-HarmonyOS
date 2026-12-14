@@ -19,6 +19,12 @@ import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { READER_SHELF_SECTION_CONTROL_SIZE, READER_SHELF_SEGMENT_SELECTION_HEIGHT } from '../../../ui/controls/ReaderControlSpecs';
 import { ReaderIconButton } from '../../../ui/controls/ReaderIconButton';
 import { ReaderOptionGroup, type ReaderOptionChoice } from '../../../ui/controls/ReaderOptionGroup';
+import {
+  OPTION_FILTER_AXIS_GAP,
+  optionFilterAxisLabelWidth,
+  searchFilterAxisChipsWidth,
+  searchFilterAxisInline,
+} from '../../../ui/controls/ReaderOptionGroupGeometry';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
 import { ReaderImmersiveTopContent, ReaderTabLargeTitle } from '../../../ui/layout/ReaderImmersiveTopVeil';
 import { readerScrollDistanceFromTop, readerScrollHeaderScrolled, readerTopFadeProgress } from
@@ -127,6 +133,12 @@ function shelfGridProgressText(book: ShelfBook): string {
 
 interface BookshelfPageActionParams {
   previous: boolean;
+}
+
+interface BookshelfFilterAxisParams {
+  readonly axis: 'source' | 'content';
+  readonly opening: ShelfFilterOpening;
+  readonly inline: boolean;
 }
 
 @Component
@@ -824,6 +836,27 @@ export struct BookshelfScene {
     return this.filterCurrent(opening) && (this.sourceFilter !== 'all' || this.contentFilter !== 'all');
   }
 
+  private filterCardContentWidth(): number {
+    this.metricsRevision;
+    const cardWidth = this.viewportWidth > 0
+      ? this.viewportWidth
+      : Math.max(240, readerWindowMetrics().windowRect.width - TOK_SPACE_MD * 2);
+    return cardWidth - 2 * (12 + TOK_BORDER_W);
+  }
+
+  private filterAxisChipsWidth(): number {
+    return Math.max(0, searchFilterAxisChipsWidth(this.filterCardContentWidth(), this.systemFontScale));
+  }
+
+  private inlineFilterAxis(): boolean {
+    return searchFilterAxisInline(
+      this.filterCardContentWidth(),
+      this.systemFontScale,
+      CONTENT_FILTERS,
+      SOURCE_FILTERS,
+    );
+  }
+
   private nativeChrome(): boolean {
     return isReaderNativeChromeStyle(this.appearance);
   }
@@ -1192,23 +1225,8 @@ export struct BookshelfScene {
           });
       }.width('100%').alignItems(VerticalAlign.Center);
 
-      Column({ space: 6 }) {
-        Text('类型')
-          .fontFamily(TYPE_SHELF_FILTER_LABEL.fontFamily).fontWeight(FontWeight.Medium)
-          .fontSize(TYPE_SHELF_FILTER_LABEL.fontSizeFp)
-          .lineHeight(readerLineHeightFp(TYPE_SHELF_FILTER_LABEL.lineHeightFp, TYPE_SHELF_FILTER_LABEL.fontSizeFp))
-          .fontColor(readerAppColor('TOK_MUTED', this.scheme));
-        this.filter('content', opening);
-      }.width('100%').alignItems(HorizontalAlign.Start);
-
-      Column({ space: 6 }) {
-        Text('来源')
-          .fontFamily(TYPE_SHELF_FILTER_LABEL.fontFamily).fontWeight(FontWeight.Medium)
-          .fontSize(TYPE_SHELF_FILTER_LABEL.fontSizeFp)
-          .lineHeight(readerLineHeightFp(TYPE_SHELF_FILTER_LABEL.lineHeightFp, TYPE_SHELF_FILTER_LABEL.fontSizeFp))
-          .fontColor(readerAppColor('TOK_MUTED', this.scheme));
-        this.filter('source', opening);
-      }.width('100%').alignItems(HorizontalAlign.Start);
+      this.filterAxisRow({ axis: 'content', opening, inline: this.inlineFilterAxis() });
+      this.filterAxisRow({ axis: 'source', opening, inline: this.inlineFilterAxis() });
     }
     .width('100%')
     .padding(12)
@@ -1399,18 +1417,47 @@ export struct BookshelfScene {
   }
 
   @Builder
-  private filter(axis: 'source' | 'content', opening: ShelfFilterOpening) {
+  private filterAxisLabel($$: BookshelfFilterAxisParams) {
+    Text($$.axis === 'content' ? '类型' : '来源')
+      .fontFamily(TYPE_SHELF_FILTER_LABEL.fontFamily).fontWeight(FontWeight.Medium)
+      .fontSize(TYPE_SHELF_FILTER_LABEL.fontSizeFp)
+      .lineHeight(readerLineHeightFp(TYPE_SHELF_FILTER_LABEL.lineHeightFp, TYPE_SHELF_FILTER_LABEL.fontSizeFp))
+      .fontColor(readerAppColor('TOK_MUTED', this.scheme))
+      .width($$.inline ? optionFilterAxisLabelWidth(this.systemFontScale) : undefined);
+  }
+
+  @Builder
+  private filterAxisRow($$: BookshelfFilterAxisParams) {
+    if ($$.inline) {
+      Row({ space: OPTION_FILTER_AXIS_GAP }) {
+        this.filterAxisLabel($$);
+        Column() {
+          this.filter($$);
+        }.layoutWeight(1).alignItems(HorizontalAlign.Start);
+      }.width('100%').alignItems(VerticalAlign.Center);
+    } else {
+      Column({ space: 6 }) {
+        this.filterAxisLabel($$);
+        this.filter($$);
+      }.width('100%').alignItems(HorizontalAlign.Start);
+    }
+  }
+
+  @Builder
+  private filter($$: BookshelfFilterAxisParams) {
     ReaderOptionGroup({
-      actionEnabled: this.filterCurrent(opening),
+      surfaceContext: 'card',
+      actionEnabled: this.filterCurrent($$.opening),
       scrollPress: this.rowPress,
       scrollPressedKey: this.pressed,
-      choices: axis === 'source' ? SOURCE_FILTERS : CONTENT_FILTERS,
-      selectedId: axis === 'source' ? this.sourceFilter : this.contentFilter,
-      idPrefix: `reader-bookshelf-filter-${axis}`,
-      groupAccessibilityLabel: axis === 'source' ? '书籍来源' : '书籍类型',
+      choices: $$.axis === 'source' ? SOURCE_FILTERS : CONTENT_FILTERS,
+      selectedId: $$.axis === 'source' ? this.sourceFilter : this.contentFilter,
+      availableWidth: $$.inline ? this.filterAxisChipsWidth() : 0,
+      idPrefix: `reader-bookshelf-filter-${$$.axis}`,
+      groupAccessibilityLabel: $$.axis === 'source' ? '书籍来源' : '书籍类型',
       onSelect: (value: string): void => {
-        if (!this.filterCurrent(opening)) return;
-        if (axis === 'source') this.sourceFilter = value;
+        if (!this.filterCurrent($$.opening)) return;
+        if ($$.axis === 'source') this.sourceFilter = value;
         else this.contentFilter = value;
         this.read.refreshForFilter();
       },

@@ -1219,3 +1219,127 @@ test('editGroup refreshes sources and catalog in a single combined snapshot with
     fixture.nextCatalog = previous;
   }
 });
+
+test('loadSubscriptions publishes three-state loading, loaded, empty, populated, and error transitions without stalling', async () => {
+  currentSnapshot = { blocked: false, method: '', message: '' };
+  let rowsToReturn: Array<{
+    id: number;
+    name: string;
+    url: string;
+    type: number;
+    autoUpdate: boolean;
+    customOrder: number;
+    update: number;
+  }> = [];
+  let shouldFail = false;
+  let pendingRead: Promise<typeof rowsToReturn> | undefined;
+
+  const makeHost = (identity: string, emitted: Array<{
+    subscriptionsLoading: boolean;
+    subscriptionsLoaded: boolean;
+    count: number;
+    statusKind: string;
+    statusMessage: string;
+  }>) => {
+    const owner = {
+      ...createOwner(),
+      async listRuleSubscriptions() {
+        if (pendingRead !== undefined) return pendingRead;
+        if (shouldFail) throw new Error('subscription read failed');
+        return rowsToReturn;
+      },
+    };
+    const host = new SourceOrchestrator(owner as never);
+    host.attach(identity, () => true, (snap) => {
+      emitted.push({
+        subscriptionsLoading: snap.subscriptionsLoading,
+        subscriptionsLoaded: snap.subscriptionsLoaded,
+        count: snap.subscriptions.length,
+        statusKind: snap.statusKind,
+        statusMessage: snap.statusMessage,
+      });
+    });
+    return host;
+  };
+
+  // 1. Initial empty load: loading false -> true -> false, loaded false -> true, count 0
+  const emptyStates: Array<{
+    subscriptionsLoading: boolean;
+    subscriptionsLoaded: boolean;
+    count: number;
+    statusKind: string;
+    statusMessage: string;
+  }> = [];
+  const emptyHost = makeHost('sub-empty', emptyStates);
+  try {
+    await flushAsyncReads();
+    assert.equal(emptyHost.current().subscriptionsLoading, false);
+    assert.equal(emptyHost.current().subscriptionsLoaded, false);
+
+    const beforeCount = emptyStates.length;
+    await emptyHost.loadSubscriptions('sub-empty');
+    const transitions = emptyStates.slice(beforeCount);
+    assert.equal(transitions[0]?.subscriptionsLoading, true);
+    assert.equal(transitions[0]?.subscriptionsLoaded, false);
+    assert.equal(transitions[transitions.length - 1]?.subscriptionsLoading, false);
+    assert.equal(transitions[transitions.length - 1]?.subscriptionsLoaded, true);
+    assert.equal(transitions[transitions.length - 1]?.count, 0);
+
+    // 2. Populated load filters type 0 & 2 while excluding type 1
+    rowsToReturn = [
+      { id: 1, name: 'Source Sub', url: 'https://a.example/s.json', type: 0, autoUpdate: true, customOrder: 0, update: 0 },
+      { id: 2, name: 'Rss Sub', url: 'https://b.example/rss.xml', type: 1, autoUpdate: true, customOrder: 1, update: 0 },
+      { id: 3, name: 'Replace Sub', url: 'https://c.example/r.json', type: 2, autoUpdate: false, customOrder: 2, update: 0 },
+    ];
+    await emptyHost.loadSubscriptions('sub-empty');
+    assert.equal(emptyHost.current().subscriptionsLoading, false);
+    assert.equal(emptyHost.current().subscriptionsLoaded, true);
+    assert.deepEqual(emptyHost.current().subscriptions.map((row) => row.id), [1, 3]);
+  } finally {
+    emptyHost.detach('sub-empty');
+  }
+
+  // 3. Initial failure does not stay stuck in loading and exposes error state
+  shouldFail = true;
+  const errStates: Array<{
+    subscriptionsLoading: boolean;
+    subscriptionsLoaded: boolean;
+    count: number;
+    statusKind: string;
+    statusMessage: string;
+  }> = [];
+  const errHost = makeHost('sub-err', errStates);
+  try {
+    await flushAsyncReads();
+    const beforeErr = errStates.length;
+    await errHost.loadSubscriptions('sub-err');
+    const transitions = errStates.slice(beforeErr);
+    assert.equal(transitions[0]?.subscriptionsLoading, true);
+    assert.equal(errHost.current().subscriptionsLoading, false);
+    assert.equal(errHost.current().subscriptionsLoaded, false);
+    assert.equal(errHost.current().statusKind, 'error');
+    assert.equal(errHost.current().statusMessage, 'subscription read failed');
+  } finally {
+    errHost.detach('sub-err');
+  }
+
+  // 4. Detach while a load is in flight clears subscriptionsLoading
+  shouldFail = false;
+  const deferred = Promise.withResolvers<typeof rowsToReturn>();
+  pendingRead = deferred.promise;
+  const detachHost = makeHost('sub-detach', []);
+  try {
+    await flushAsyncReads();
+    const pending = detachHost.loadSubscriptions('sub-detach');
+    assert.equal(detachHost.current().subscriptionsLoading, true);
+    detachHost.detach('sub-detach');
+    assert.equal(detachHost.current().subscriptionsLoading, false);
+    deferred.resolve([]);
+    await pending;
+    assert.equal(detachHost.current().subscriptionsLoading, false);
+    assert.equal(detachHost.current().subscriptionsLoaded, false);
+  } finally {
+    pendingRead = undefined;
+    detachHost.detach('sub-detach');
+  }
+});

@@ -17,6 +17,8 @@ export const OPTION_ITEM_MAX_WIDTH_1X: number = 82;
 export const OPTION_CHIP_BASE_HEIGHT: number = 32;
 export const OPTION_CHIP_STACKED_BASE_HEIGHT: number = 36;
 export const OPTION_CHIP_LINE_HEIGHT: number = 18;
+export const OPTION_FILTER_AXIS_LABEL_WIDTH: number = 34;
+export const OPTION_FILTER_AXIS_GAP: number = 8;
 
 function normalizeScale(fontScale: number): number {
   return Number.isFinite(fontScale) && fontScale > 0 ? Math.max(1, fontScale) : 1;
@@ -135,4 +137,57 @@ export function resolveSegmentThumbMetrics(
     offsetX: selectedIndex * slotWidth,
     visible: slotWidth > 0,
   };
+}
+
+export function optionFilterAxisLabelWidth(fontScale: number): number {
+  return Math.ceil(OPTION_FILTER_AXIS_LABEL_WIDTH * normalizeScale(fontScale));
+}
+
+export function searchFilterAxisChipsWidth(contentWidth: number, fontScale: number): number {
+  return contentWidth - (optionFilterAxisLabelWidth(fontScale) + OPTION_FILTER_AXIS_GAP);
+}
+
+function maxOptionFilterRowWidth(
+  fontScale: number,
+  typeChoices: readonly ReaderOptionChoice[],
+  sourceChoices: readonly ReaderOptionChoice[],
+  budgetTypeChoices?: readonly ReaderOptionChoice[],
+  budgetSourceChoices?: readonly ReaderOptionChoice[],
+): number {
+  let minWidth = Math.max(
+    optionGroupMinRowWidth(typeChoices, fontScale, true),
+    optionGroupMinRowWidth(sourceChoices, fontScale, true),
+  );
+  if (budgetTypeChoices !== undefined && budgetTypeChoices.length > 0) {
+    minWidth = Math.max(minWidth, optionGroupMinRowWidth(budgetTypeChoices, fontScale, true));
+  }
+  if (budgetSourceChoices !== undefined && budgetSourceChoices.length > 0) {
+    minWidth = Math.max(minWidth, optionGroupMinRowWidth(budgetSourceChoices, fontScale, true));
+  }
+  return minWidth;
+}
+
+export function searchFilterAxisInline(
+  contentWidth: number,
+  fontScale: number,
+  typeChoices: readonly ReaderOptionChoice[],
+  sourceChoices: readonly ReaderOptionChoice[],
+  budgetTypeChoices?: readonly ReaderOptionChoice[],
+  budgetSourceChoices?: readonly ReaderOptionChoice[],
+): boolean {
+  if (!(contentWidth > 0)) {
+    return false;
+  }
+  const chipsWidth = searchFilterAxisChipsWidth(contentWidth, fontScale);
+  if (chipsWidth <= 0) {
+    return false;
+  }
+  const minWidth = maxOptionFilterRowWidth(
+    fontScale,
+    typeChoices,
+    sourceChoices,
+    budgetTypeChoices,
+    budgetSourceChoices,
+  );
+  return !shouldStackOptionGroup(fontScale, chipsWidth, minWidth);
 }
