@@ -280,8 +280,8 @@ export struct ReaderButton {
         .scale(readerPressScale(this.pressPointer >= 0, this.reduceMotion))
         .opacity(readerPressOpacity(this.pressPointer >= 0, this.reduceMotion, this.matrixOpacity()))
         .animation(readerPressAnimation(this.reduceMotion))
-        .attributeModifier(this.matrixPressModifier(this.pressPointer >= 0))
         .border(this.matrixBorder())
+        .attributeModifier(this.matrixPressModifier(this.pressPointer >= 0))
         .accessibilityLevel('no-hide-descendants').hitTestBehavior(HitTestMode.None);
     }.padding(0).backgroundColor(Color.Transparent).borderRadius(0)
       .layoutWeight(this.layout === 'equal' ? 1 : undefined)
@@ -319,8 +319,11 @@ export struct ReaderButton {
 
   private matrixBorder(): BorderOptions {
     const border = this.matrixPaint().border;
-    return { width: border === undefined ? 0 : 1,
-      color: border === undefined ? Color.Transparent : readerAppColor(border, this.effectiveScheme()) };
+    return {
+      width: border === undefined ? 0 : 1,
+      color: border === undefined ? Color.Transparent : readerAppColor(border, this.effectiveScheme()),
+      radius: 999,
+    };
   }
 
   private matrixLabelStyle() {

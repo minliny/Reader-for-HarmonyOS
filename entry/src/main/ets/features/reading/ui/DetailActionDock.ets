@@ -166,9 +166,13 @@ struct DetailShelfButton {
     .width(this.buttonSize).height(this.buttonSize).padding(0)
     .allowForceDark(false)
     .enabled(this.control.enabled)
-    .border(this.solidFloating ? { width: 1, color: readerAppColor('TOK_PRIMARY_BORDER', this.scheme) } : undefined)
+    .border({
+      width: this.solidFloating ? 1 : 0,
+      color: this.solidFloating ? readerAppColor('TOK_PRIMARY_BORDER', this.scheme) : Color.Transparent,
+      radius: this.buttonSize / 2,
+    })
     .attributeModifier(new ReaderPressFeedback(this.restingSurface(), this.scheme,
-      this.buttonSize / 2, this.buttonSize / 2, this.control.enabled, this.pressPointer >= 0, false))
+      'native', undefined, this.control.enabled, this.pressPointer >= 0, false))
     .shadow(this.solidFloating ? readerSurfaceElevation('floating', this.scheme) : undefined)
     .clip(false)
     .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, READER_LAYOUT_DEBUG_BUILD
@@ -280,9 +284,9 @@ export struct DetailActionDock {
     }
     .width('100%').constraintSize({ maxWidth: DETAIL_DOCK_MAX_WIDTH_VP })
     .height(DETAIL_CLASSIC_OUTER_HEIGHT_VP).padding(DETAIL_CLASSIC_DOCK_PADDING_VP)
+    .border({ width: 1, color: readerAppColor('TOK_LINE', this.scheme), radius: DETAIL_CLASSIC_OUTER_RADIUS_VP })
     .borderRadius(DETAIL_CLASSIC_OUTER_RADIUS_VP)
     .backgroundColor(readerAppColor('TOK_SURFACE_SOLID', this.scheme))
-    .border({ width: 1, color: readerAppColor('TOK_LINE', this.scheme) })
     .shadow(readerSurfaceElevation('floating', this.scheme))
     .clip(false)
     .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, READER_LAYOUT_DEBUG_BUILD
@@ -323,9 +327,13 @@ export struct DetailActionDock {
     .padding({ left: 16, right: 16 })
     .allowForceDark(false)
     .enabled(this.readingEnabled)
-    .border(surface === 'solidFloating' ? { width: 1, color: readerAppColor('TOK_PRIMARY_BORDER', this.scheme) } : undefined)
+    .border({
+      width: surface === 'solidFloating' ? 1 : 0,
+      color: surface === 'solidFloating' ? readerAppColor('TOK_PRIMARY_BORDER', this.scheme) : Color.Transparent,
+      radius: DETAIL_ACTION_RADIUS_VP,
+    })
     .attributeModifier(new ReaderPressFeedback(surface === 'glass' ? Color.Transparent : readerAppColor('TOK_PRIMARY_DARK', this.scheme),
-      this.scheme, DETAIL_ACTION_RADIUS_VP, DETAIL_ACTION_RADIUS_VP, this.readingEnabled, this.pressPointer >= 0, false))
+      this.scheme, 'native', undefined, this.readingEnabled, this.pressPointer >= 0, false))
     .shadow(surface === 'solidFloating' ? readerSurfaceElevation('floating', this.scheme) : undefined)
     .clip(false)
     .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, READER_LAYOUT_DEBUG_BUILD

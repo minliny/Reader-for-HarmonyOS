@@ -197,9 +197,13 @@ struct SourceDockCircleButton {
     .width(SOURCE_DOCK_ACTION_HEIGHT_VP).height(SOURCE_DOCK_ACTION_HEIGHT_VP).padding(0)
     .allowForceDark(false)
     .enabled(this.actionEnabled)
-    .border(this.solidFloating ? { width: 1, color: readerAppColor('TOK_PRIMARY_BORDER', this.scheme) } : undefined)
+    .border({
+      width: this.solidFloating ? 1 : 0,
+      color: this.solidFloating ? readerAppColor('TOK_PRIMARY_BORDER', this.scheme) : Color.Transparent,
+      radius: SOURCE_DOCK_ACTION_RADIUS_VP,
+    })
     .attributeModifier(new ReaderPressFeedback(this.restingSurface(), this.scheme,
-      SOURCE_DOCK_ACTION_RADIUS_VP, SOURCE_DOCK_ACTION_RADIUS_VP, this.actionEnabled, this.pressPointer >= 0, false))
+      'native', undefined, this.actionEnabled, this.pressPointer >= 0, false))
     .shadow(this.solidFloating ? readerSurfaceElevation('floating', this.scheme) : undefined)
     .clip(false)
     .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, READER_LAYOUT_DEBUG_BUILD
@@ -363,9 +367,9 @@ export struct SourceActionDock {
     }
     .width('100%').constraintSize({ maxWidth: SOURCE_DOCK_MAX_WIDTH_VP })
     .height(SOURCE_DOCK_CLASSIC_OUTER_HEIGHT_VP).padding(SOURCE_DOCK_CLASSIC_PADDING_VP)
+    .border({ width: 1, color: readerAppColor('TOK_LINE', this.scheme), radius: SOURCE_DOCK_CLASSIC_OUTER_RADIUS_VP })
     .borderRadius(SOURCE_DOCK_CLASSIC_OUTER_RADIUS_VP)
     .backgroundColor(readerAppColor('TOK_SURFACE_SOLID', this.scheme))
-    .border({ width: 1, color: readerAppColor('TOK_LINE', this.scheme) })
     .shadow(readerSurfaceElevation('floating', this.scheme))
     .clip(false)
     .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, READER_LAYOUT_DEBUG_BUILD
@@ -414,10 +418,14 @@ export struct SourceActionDock {
     .padding({ left: 16, right: 16 })
     .allowForceDark(false)
     .enabled(this.primaryEnabled)
-    .border(surface === 'solidFloating' ? { width: 1, color: readerAppColor('TOK_PRIMARY_BORDER', this.scheme) } : undefined)
+    .border({
+      width: surface === 'solidFloating' ? 1 : 0,
+      color: surface === 'solidFloating' ? readerAppColor('TOK_PRIMARY_BORDER', this.scheme) : Color.Transparent,
+      radius: SOURCE_DOCK_ACTION_RADIUS_VP,
+    })
     .attributeModifier(new ReaderPressFeedback(
       surface === 'glass' ? Color.Transparent : readerAppColor('TOK_PRIMARY_DARK', this.scheme),
-      this.scheme, SOURCE_DOCK_ACTION_RADIUS_VP, SOURCE_DOCK_ACTION_RADIUS_VP,
+      this.scheme, 'native', undefined,
       this.primaryEnabled, this.pressPointer >= 0, false))
     .shadow(surface === 'solidFloating' ? readerSurfaceElevation('floating', this.scheme) : undefined)
     .clip(false)
@@ -561,9 +569,13 @@ export struct SourceBatchFloatingDock {
     .constraintSize(glass ? undefined : { maxWidth: SOURCE_DOCK_MAX_WIDTH_VP })
     .height(this.dockHeight())
     .padding({ left: 6, right: 6 })
+    .border({
+      width: glass ? 0 : 1,
+      color: glass ? Color.Transparent : readerAppColor('TOK_LINE', this.scheme),
+      radius: this.dockHeight() / 2,
+    })
     .borderRadius(this.dockHeight() / 2)
     .backgroundColor(glass ? Color.Transparent : readerAppColor('TOK_SURFACE_SOLID', this.scheme))
-    .border(glass ? undefined : { width: 1, color: readerAppColor('TOK_LINE', this.scheme) })
     .shadow(glass ? undefined : readerSurfaceElevation('floating', this.scheme))
     .alignItems(VerticalAlign.Center);
   }

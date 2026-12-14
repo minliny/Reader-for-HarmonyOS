@@ -325,7 +325,6 @@ export function ReaderControlTopBar($$: ReaderControlTopBarSlot) {
       y: $$.owner.layout().topBarTop })
     .translate({ y: $$.owner.topBarTranslateY() })
     .opacity($$.owner.layout().topBarVisible ? $$.owner.topBarOpacity() : 0)
-    .enabled(!$$.owner.directSheetVisible() && $$.owner.layout().topBarVisible && $$.owner.topBarPresented())
     .hitTestBehavior(!$$.owner.directSheetVisible() && $$.owner.layout().topBarVisible && $$.owner.topBarPresented() && $$.owner.topBarInputEnabled() ?
       HitTestMode.Transparent : HitTestMode.None)
     .accessibilityLevel($$.owner.layout().topBarVisible && $$.owner.topBarPresented() &&

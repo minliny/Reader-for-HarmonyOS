@@ -23,6 +23,7 @@ import {
   createDefaultReaderReadingLayout,
 } from './ReaderLayoutGeometry';
 import { ReaderPageChrome } from './ReaderPageChrome';
+import { readerBookmarkRibbonSuppressed } from './ReaderPageGeometryHost';
 import { ReaderBookmarkRibbonFrame, readerBookmarkRibbonRest, type ReaderPageBookmarkMode,
   type ReaderPageBookmarkSnapshot } from '../presentation/ReaderBookmarkProjection';
 import { ReaderPageBookmarkRibbon } from './ReaderPageBookmarkRibbon';
@@ -111,6 +112,7 @@ export struct ReadingSurface {
   selectionInputCurrent: (() => boolean) | undefined = undefined;
   quoteCardAction: ReaderQuoteCardAction | undefined = undefined;
   onSelectionActivity: ((owner: string, active: boolean) => void) | undefined = undefined;
+  @StorageProp('readerTopInfoSuppressed') private topInfoSuppressed: boolean = false;
   @Prop pageChrome: ReaderPageChromeSnapshot = new ReaderPageChromeSnapshot();
   @Prop showSessionChrome: boolean = true;
   @Prop chromeTopTranslateY: number = 0;
@@ -246,7 +248,8 @@ export struct ReadingSurface {
         layout: this.layout,
         appearance: this.appearance,
       });
-      if (this.bookmark !== undefined && !this.bookmarkRibbonHidden) {
+      if (this.bookmark !== undefined && !this.bookmarkRibbonHidden &&
+        !readerBookmarkRibbonSuppressed(this.topInfoSuppressed, this.bookmark.topAccessoryY, this.layout)) {
         ReaderPageBookmarkRibbon({
           x: this.bookmark.topAccessoryX,
           paperTop: this.bookmark.topAccessoryY,
