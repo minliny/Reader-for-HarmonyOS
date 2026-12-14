@@ -34,6 +34,12 @@ export function downloadScrollRestoreDelta(snapshot: SharedDownloadScrollSnapsho
   return readerScrollRawOffsetForDistance(snapshot.distance, startInset) - currentRaw;
 }
 
+export const DOWNLOAD_BOOK_ROW_TRACK_HEIGHT_VP = 3.5;
+
+export function downloadBookRowHasTrack(sourceId: string, contentKind: 'text' | 'manga' | 'audio'): boolean {
+  return sourceId !== 'local' && contentKind !== 'audio';
+}
+
 export interface SharedDownloadViewState {
   query: string;
   type: SharedDownloadFilterType;

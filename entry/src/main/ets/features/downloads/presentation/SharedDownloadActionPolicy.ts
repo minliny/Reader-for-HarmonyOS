@@ -40,9 +40,13 @@ export function sortDownloadBookViews(rows: DownloadBookView[], sortTitle: boole
   return rows.sort((left: DownloadBookView, right: DownloadBookView): number => compareDownloadBookViews(left, right, sortTitle));
 }
 
+export function canSelectDownloadBook(book: DownloadBookView): boolean {
+  return book.book.sourceId !== 'local' && book.kind !== 'audio' && book.book.contentKind !== 'audio';
+}
+
 function bookCapabilities(book: DownloadBookView, job: SharedDownloadJob | undefined,
   chapters?: readonly DownloadChapter[]): SharedDownloadActionCapabilities {
-  if (book.book.sourceId === 'local' || book.kind === 'audio' || book.book.contentKind === 'audio') {
+  if (!canSelectDownloadBook(book)) {
     return { canDownload: false, canPause: false, canResume: false, canCancel: false, canDelete: false };
   }
   const navigable = book.chapters.filter((chapter: DownloadChapter): boolean => chapter.navigable);

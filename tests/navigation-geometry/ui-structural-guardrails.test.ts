@@ -1048,3 +1048,26 @@ test('Round 2 Guardrails B & C: PanelSurface keys AttributeModifier cache by dir
   assert.ok(settings.includes('this.scopedId(`reader-control-settings:${option.key}`'));
   assert.ok(settings.includes("this.scopedId('reader-control-settings-pageTurn-' + style)"));
 });
+
+test('download rows use in-place @ObjectLink models, stable track geometry, and zero-rebuild KeyedListRows callbacks', () => {
+  const read = (relative: string): string => fs.readFileSync(path.join(ETS_ROOT, relative), 'utf8');
+
+  const bookRow = read('features/downloads/ui/SharedDownloadBookRow.ets');
+  assert.match(bookRow, /@ObjectLink\s+model:\s*DownloadBookRowModel\b/);
+  assert.match(bookRow, /\bdownloadBookRowHasTrack\s*\(/);
+  assert.match(bookRow, /\bDOWNLOAD_BOOK_ROW_TRACK_HEIGHT_VP\b/);
+  assert.match(bookRow, /\.maxLines\s*\(\s*this\.systemFontScale\s*>=\s*1\.6\s*\?\s*2\s*:\s*1\s*\)/);
+  assert.match(bookRow, /\benableSmoothEffect\s*:\s*!this\.reduceMotion\b/);
+
+  const chapterRow = read('features/downloads/ui/SharedDownloadChapterRow.ets');
+  assert.match(chapterRow, /@ObjectLink\s+model:\s*DownloadChapterRowModel\b/);
+
+  const scene = read('features/downloads/ui/SharedDownloadScene.ets');
+  assert.match(scene, /this\.books\.syncRows\([\s\S]*?\(\s*\)\s*:\s*boolean\s*=>\s*false\s*\)/);
+  assert.match(scene, /this\.chapters\.syncRows\([\s\S]*?\(\s*\)\s*:\s*boolean\s*=>\s*false\s*\)/);
+  assert.match(scene, /onOpen:\s*\(\s*\)\s*:\s*void\s*=>\s*this\.openBookByKey\s*\(\s*row\.key\s*\)/);
+  assert.match(scene, /onActions:\s*\(\s*\)\s*:\s*void\s*=>\s*this\.openBookActionsByKey\s*\(\s*row\.key\s*\)/);
+  assert.match(scene, /onRead:\s*\(\s*control:\s*SharedDownloadReadingControl\s*\)\s*:\s*void\s*=>\s*this\.activateChapterByKey\s*\(\s*row\.index\s*,\s*row\.key\s*,\s*control\s*\)/);
+  assert.match(scene, /this\.paint\.hydratingKeys\.includes\s*\(/);
+  assert.match(scene, /private\s+detailSavedSummary\s*\([\s\S]*?if\s*\(\s*this\.paint\.hydratingKeys\.includes\s*\(\s*book\.key\s*\)\s*\)\s*return\s*'正在读取章节';[\s\S]*?'暂无可显示的章节'/);
+});
