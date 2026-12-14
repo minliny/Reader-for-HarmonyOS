@@ -3,10 +3,12 @@ import test from 'node:test';
 import {
   classifyRecoveryFileHeader,
   classifyRecoveryFileHeaderBytes,
+  formatLocalRecoveryOutcomeMessage,
   isLocalRecoveryDialogReady,
   LOCAL_RECOVERY_ENCRYPTED_MAGIC,
   LOCAL_RECOVERY_PLAIN_CORE_PASSPHRASE,
   LOCAL_RECOVERY_PLAIN_MAGIC,
+  localRecoveryConfirmationText,
   resolveCoreRecoveryPassphrase,
 } from '../../entry/src/main/ets/common/LocalRecoveryFormat.ts';
 
@@ -41,6 +43,36 @@ test('isLocalRecoveryDialogReady enforces optional export, mandatory unlock, and
   assert.equal(isLocalRecoveryDialogReady('rollback', '', '', false), true);
   assert.equal(isLocalRecoveryDialogReady('rollback', '', '', true), false);
   assert.equal(isLocalRecoveryDialogReady('rollback', 'abc', '', true), true);
+
+  assert.equal(isLocalRecoveryDialogReady('confirmDiscardRollback', '', '', true), true);
+  assert.equal(isLocalRecoveryDialogReady('rollbackDecision', '', '', true), true);
+});
+
+test('localRecoveryConfirmationText and formatLocalRecoveryOutcomeMessage cover S-02/S-03 confirmation and outcome copy', () => {
+  const stale = localRecoveryConfirmationText('confirmDiscardRollback');
+  assert.equal(stale.action, '确认回退');
+  assert.match(stale.message, /备份之后的更改将被丢弃/);
+
+  const notCommitted = localRecoveryConfirmationText('rollbackDecision', 'notCommitted');
+  assert.equal(notCommitted.action, '重新回滚');
+  assert.match(notCommitted.message, /保留当前书库/);
+
+  const unknown = localRecoveryConfirmationText('rollbackDecision', 'unknown');
+  assert.equal(unknown.action, '重新回滚');
+  assert.match(unknown.message, /保留当前书库/);
+
+  assert.equal(
+    formatLocalRecoveryOutcomeMessage({ state: 'rolledBack', rollbackSuperseded: true }),
+    '已回退到恢复前的阅读库，书库已被之后的恢复操作替换。',
+  );
+  assert.equal(
+    formatLocalRecoveryOutcomeMessage({ state: 'cancelled', rollbackKeptCurrent: true }),
+    '已保留当前阅读库。',
+  );
+  assert.equal(
+    formatLocalRecoveryOutcomeMessage({ state: 'restored', included: 2, missing: 1 }),
+    '阅读库已恢复。包含原书 2 本，缺少原书 1 本。',
+  );
 });
 
 function asciiBytes(text: string): Uint8Array {

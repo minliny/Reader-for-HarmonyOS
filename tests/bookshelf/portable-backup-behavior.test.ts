@@ -89,19 +89,23 @@ async function openFixture(t: TestContext) {
   assert.match(backupId, /^[0-9a-f]{32}$/);
   assert.ok(typeof sha256 === 'string');
   assert.match(sha256, /^[0-9a-f]{64}$/);
+  const initialProof = backup['liveProof'] as LiveProof;
+  assert.equal(initialProof?.schemaVersion, 1);
+  assert.match(initialProof.databaseIdentity, /^[0-9a-f]{64}$/);
+  assert.match(initialProof.libraryId, /^[0-9a-f]{32}$/);
+  assert.match(initialProof.writerInstanceId, /^[0-9a-f]{64}$/);
+  assert.match(initialProof.writeGeneration, /^[0-9]{1,20}:[0-9a-f]{64}$/);
 
-  // The locked CLI exposes library/writer identity, but the live proof's database identity
-  // and write generation come from the HarmonyOS native observer. Inject only those fields.
-  async function observeProof(database = '1', generation = 42): Promise<LiveProof> {
-    const identity = await cli?.readLibraryBackupIdentity();
-    assert.ok(identity);
-    return {
-      schemaVersion: 1, ...identity, databaseIdentity: database.repeat(64),
-      writeGeneration: `${generation}:${'4'.repeat(64)}`,
-    };
+  async function observeProof(): Promise<LiveProof> {
+    assert.ok(cli);
+    const { data } = await cli.request('runtime.storage.backup.restore.status', {
+      operationId: `probe-${randomUUID()}`,
+    });
+    const liveProof = data['liveProof'] as LiveProof | null | undefined;
+    assert.ok(liveProof);
+    return liveProof;
   }
 
-  const initialProof = await observeProof();
   const originalArchive = await exportPackage(cli);
   let journal: PhysicalJournal = {
     schemaVersion: 1,
@@ -133,7 +137,7 @@ async function openFixture(t: TestContext) {
     journal = { ...journal, packageSha256: incoming.packageSha256, bundleSha256: incoming.packageSha256 };
     await applyPackage(cli, journal.operationId, incoming);
     assert.ok((await shelfBookIds(cli)).includes('imported-book'));
-    const proof = await observeProof('1', 44);
+    const proof = await observeProof();
     assert.equal(proof.libraryId, initialProof.libraryId);
     return proof;
   }
@@ -164,6 +168,7 @@ async function openFixture(t: TestContext) {
           statuses.push(event.data['status']);
         }
         if (method === 'runtime.storage.backup.restore') {
+          assert.equal(event.data['operationId'], params['operationId']);
           assert.equal(event.data['restored'], true);
           assert.equal(event.data['backupId'], journal.rollbackId);
           assert.equal(event.data['sha256'], journal.rollbackSha256);
@@ -173,7 +178,7 @@ async function openFixture(t: TestContext) {
     } as never);
   }
 
-  async function writeJournal(value: PhysicalJournal): Promise<string> {
+  async function writeJournal(value: PhysicalJournal & Record<string, unknown>): Promise<string> {
     const raw = JSON.stringify(value);
     await writeFile(file, raw);
     return raw;
@@ -181,6 +186,7 @@ async function openFixture(t: TestContext) {
 
   return {
     file, calls, statuses, observeProof, commitRestore, commitNewerRestore, gateway, writeJournal,
+    get cli() { assert.ok(cli); return cli; },
     get journal() { return journal; },
     get persistedBeforeRestore() { return persistedBeforeRestore; },
     async addBook(bookId: string) {
@@ -201,28 +207,40 @@ async function openFixture(t: TestContext) {
   };
 }
 
-test('physical rollback rejects live-DB writeGeneration drift and preserves restore journal', async (t) => {
+test('S-02 (real Core): physical rollback triggers physicalRestoreLiveProofStale on post-backup write, re-observes, and succeeds after confirmation', async (t) => {
   const fixture = await openFixture(t);
-  const raw = await fixture.writeJournal(fixture.journal);
+  await fixture.writeJournal(fixture.journal);
   await fixture.addBook('written-after-backup');
-  const current = await fixture.observeProof('1', 43);
-  assert.deepEqual(current, { ...fixture.journal.rollbackLiveDb, writeGeneration: current.writeGeneration });
+  const current = await fixture.observeProof();
+  assert.equal(current.databaseIdentity, fixture.journal.rollbackLiveDb.databaseIdentity);
   assert.notEqual(current.writeGeneration, fixture.journal.rollbackLiveDb.writeGeneration);
   const gateway = fixture.gateway(async () => current);
-  assert.deepEqual(await gateway.rollbackPackage(''), { state: 'interrupted' });
-  assert.deepEqual(fixture.calls.map(c => c.method), ['library.package.restore.status']);
+  const first = await gateway.rollbackPackage('');
+  assert.deepEqual(first, {
+    state: 'interrupted',
+    rollbackDecision: 'liveProofStale',
+    rollbackReobservedProof: current,
+  });
+  assert.deepEqual(fixture.calls.map(c => c.method), ['library.package.restore.status', 'runtime.storage.backup.restore']);
   assert.deepEqual(fixture.statuses, ['missing']);
-  assert.equal(await readFile(fixture.file, 'utf8'), raw);
   assert.deepEqual(await fixture.shelf(), ['before-restore', 'written-after-backup']);
+  assert.deepEqual(await gateway.pendingRecovery(), { action: 'rollback', needsPassphrase: false });
+
+  assert.deepEqual(await gateway.rollbackPackage('', undefined, {
+    confirmDiscardChanges: true,
+    expectedLiveProof: first.rollbackReobservedProof,
+  }), { state: 'rolledBack' });
+  assert.deepEqual(await fixture.shelf(), ['before-restore']);
+  assert.equal(await gateway.pendingRecovery(), undefined);
 });
 
-test('R13: physical rollback succeeds for committedCurrent when postApplyLiveDb matches and rejects drift or missing postApplyLiveDb', async (t) => {
+test('R13 (real Core): physical rollback succeeds for committedCurrent when postApplyLiveDb matches and resolves missingPostApply or postApplyDrifted via Core stale confirmation', async (t) => {
   await t.test('matching post-apply proof restores the exact backup', async (t) => {
     const fixture = await openFixture(t);
     const postApplyLiveDb = await fixture.commitRestore();
     await fixture.writeJournal({ ...fixture.journal, postApplyLiveDb });
     await fixture.reopen();
-    const gateway = fixture.gateway(() => fixture.observeProof('1', 44));
+    const gateway = fixture.gateway(() => fixture.observeProof());
     assert.deepEqual(await gateway.rollbackPackage(''), { state: 'rolledBack' });
     assert.deepEqual(fixture.calls.map(c => [c.method, c.timeoutMs]), [
       ['library.package.restore.status', 120_000],
@@ -230,6 +248,8 @@ test('R13: physical rollback succeeds for committedCurrent when postApplyLiveDb 
     ]);
     assert.deepEqual(fixture.statuses, ['committedCurrent']);
     assert.equal(fixture.persistedBeforeRestore?.rollbackDispatched, true);
+    assert.equal(typeof fixture.persistedBeforeRestore?.rollbackOperationId, 'string');
+    assert.deepEqual(fixture.persistedBeforeRestore?.rollbackDispatchLiveDb, postApplyLiveDb);
     assert.deepEqual(await fixture.shelf(), ['before-restore']);
     assert.equal(await gateway.pendingRecovery(), undefined);
   });
@@ -239,52 +259,68 @@ test('R13: physical rollback succeeds for committedCurrent when postApplyLiveDb 
       const fixture = await openFixture(t);
       const postApplyLiveDb = await fixture.commitRestore();
       const journal = scenario === 'missingPostApply' ? fixture.journal : { ...fixture.journal, postApplyLiveDb };
-      const raw = await fixture.writeJournal(journal);
+      await fixture.writeJournal(journal);
       let current = postApplyLiveDb;
       if (scenario === 'postApplyDrifted') {
         await fixture.addBook('written-after-apply');
-        current = await fixture.observeProof('1', 45);
-        assert.deepEqual(current, { ...postApplyLiveDb, writeGeneration: current.writeGeneration });
+        current = await fixture.observeProof();
         assert.notEqual(current.writeGeneration, postApplyLiveDb.writeGeneration);
       }
       const shelfBeforeRejection = await fixture.shelf();
       const gateway = fixture.gateway(async () => current);
-      assert.deepEqual(await gateway.rollbackPackage(''), { state: 'interrupted' });
-      assert.deepEqual(fixture.calls.map(c => c.method), ['library.package.restore.status']);
+      const first = await gateway.rollbackPackage('');
+      assert.deepEqual(first, {
+        state: 'interrupted',
+        rollbackDecision: 'liveProofStale',
+        rollbackReobservedProof: current,
+      });
+      assert.deepEqual(fixture.calls.map(c => c.method), ['library.package.restore.status', 'runtime.storage.backup.restore']);
       assert.deepEqual(fixture.statuses, ['committedCurrent']);
-      assert.equal(await readFile(fixture.file, 'utf8'), raw);
       assert.deepEqual(await fixture.shelf(), shelfBeforeRejection);
+
+      assert.deepEqual(await gateway.rollbackPackage('', undefined, {
+        confirmDiscardChanges: true,
+        expectedLiveProof: first.rollbackReobservedProof,
+      }), { state: 'rolledBack' });
+      assert.deepEqual(await fixture.shelf(), ['before-restore']);
+      assert.equal(await gateway.pendingRecovery(), undefined);
     });
   }
 });
 
-test('physical rollback rejects a real historical receipt and databaseIdentity mismatch, and preserves journal', async (t) => {
+test('Core historical parent receipt requires confirmation and databaseIdentity mismatch fails closed', async (t) => {
   await t.test('Core historical receipt', async (t) => {
     const fixture = await openFixture(t);
     await fixture.commitRestore();
     await fixture.commitNewerRestore();
-    const current = await fixture.observeProof('1', 45);
+    const current = await fixture.observeProof();
     assert.equal(current.libraryId, fixture.journal.rollbackLiveDb.libraryId);
-    // Even a matching live proof cannot let a historical parent authorize the rollback.
-    const raw = await fixture.writeJournal({ ...fixture.journal, postApplyLiveDb: current });
+    // Even a matching postApplyLiveDb cannot silently overwrite a newer restore without user confirmation.
+    await fixture.writeJournal({ ...fixture.journal, postApplyLiveDb: current });
     const shelfBeforeRejection = await fixture.shelf();
     const gateway = fixture.gateway(async () => current);
-    assert.deepEqual(await gateway.rollbackPackage(''), { state: 'interrupted' });
-    assert.equal(await readFile(fixture.file, 'utf8'), raw);
+    const first = await gateway.rollbackPackage('');
+    assert.deepEqual(first, {
+      state: 'interrupted',
+      rollbackDecision: 'liveProofStale',
+      rollbackReobservedProof: current,
+    });
     assert.deepEqual(await fixture.shelf(), shelfBeforeRejection);
-    assert.deepEqual(fixture.calls.map(c => c.method), ['library.package.restore.status']);
+    assert.deepEqual(fixture.calls.map(c => c.method), ['library.package.restore.status', 'runtime.storage.backup.restore']);
     assert.deepEqual(fixture.statuses, ['committedHistorical']);
+    assert.deepEqual(await gateway.pendingRecovery(), { action: 'rollback', needsPassphrase: false });
+    const persisted = JSON.parse(await readFile(fixture.file, 'utf8')) as Record<string, unknown>;
+    assert.equal(persisted['rollbackRequested'], true);
+    assert.equal(persisted['rollbackDispatched'], undefined);
   });
 
   await t.test('database identity mismatch despite an otherwise matching post-apply proof', async (t) => {
     const fixture = await openFixture(t);
-    await fixture.commitRestore();
-    const current = await fixture.observeProof('f', 44);
-    assert.notEqual(current.databaseIdentity, fixture.journal.rollbackLiveDb.databaseIdentity);
-    assert.equal(current.libraryId, fixture.journal.rollbackLiveDb.libraryId);
-    const raw = await fixture.writeJournal({ ...fixture.journal, postApplyLiveDb: current });
+    const realPostApply = await fixture.commitRestore();
+    const mismatched = { ...realPostApply, databaseIdentity: 'f'.repeat(64) };
+    const raw = await fixture.writeJournal({ ...fixture.journal, postApplyLiveDb: mismatched });
     const shelfBeforeRejection = await fixture.shelf();
-    const gateway = fixture.gateway(async () => current);
+    const gateway = fixture.gateway(async () => mismatched);
     assert.deepEqual(await gateway.rollbackPackage(''), { state: 'interrupted' });
     assert.deepEqual(fixture.calls.map(c => c.method), ['library.package.restore.status']);
     assert.deepEqual(fixture.statuses, ['committedCurrent']);
@@ -302,8 +338,80 @@ test('physical rollback succeeds when live-DB proof matches and parent status is
   assert.deepEqual(fixture.calls.map(c => c.method), ['library.package.restore.status', 'runtime.storage.backup.restore']);
   assert.deepEqual(fixture.statuses, ['missing']);
   assert.deepEqual(fixture.calls[1].params, {
-    backupId: fixture.journal.rollbackId, expectedSha256: fixture.journal.rollbackSha256,
+    operationId: `rollback-v1-${fixture.journal.operationId.slice('quarantined-v1-'.length)}`,
+    backupId: fixture.journal.rollbackId,
+    expectedSha256: fixture.journal.rollbackSha256,
+    expectedLiveProof: fixture.journal.rollbackLiveDb,
   });
   assert.deepEqual(await fixture.shelf(), ['before-restore']);
   assert.equal(await gateway.pendingRecovery(), undefined);
+});
+
+test('S-03 / Q7 #10 (real Core): rollbackDispatched reconciles current, historical, and notCommitted against real Core across reopen', async (t) => {
+  await t.test('current status after commit-before-journal-finish', async (t) => {
+    const fixture = await openFixture(t);
+    const rollbackOpId = `rollback-v1-${randomUUID()}`;
+    await fixture.cli.request('runtime.storage.backup.restore', {
+      operationId: rollbackOpId,
+      backupId: fixture.journal.rollbackId,
+      expectedSha256: fixture.journal.rollbackSha256,
+      expectedLiveProof: fixture.journal.rollbackLiveDb,
+    });
+    await fixture.reopen();
+    await fixture.writeJournal({
+      ...fixture.journal,
+      rollbackDispatched: true,
+      rollbackOperationId: rollbackOpId,
+      rollbackDispatchLiveDb: fixture.journal.rollbackLiveDb,
+    });
+    const gateway = fixture.gateway(() => fixture.observeProof());
+    assert.deepEqual(await gateway.resumePackage(''), { state: 'rolledBack' });
+    assert.deepEqual(fixture.calls.map(c => c.method), ['runtime.storage.backup.restore.status']);
+    assert.equal(await gateway.pendingRecovery(), undefined);
+  });
+
+  await t.test('historical status after a newer restore replaced the rolled-back library', async (t) => {
+    const fixture = await openFixture(t);
+    const rollbackOpId = `rollback-v1-${randomUUID()}`;
+    await fixture.cli.request('runtime.storage.backup.restore', {
+      operationId: rollbackOpId,
+      backupId: fixture.journal.rollbackId,
+      expectedSha256: fixture.journal.rollbackSha256,
+      expectedLiveProof: fixture.journal.rollbackLiveDb,
+    });
+    await fixture.commitNewerRestore();
+    await fixture.reopen();
+    await fixture.writeJournal({
+      ...fixture.journal,
+      rollbackDispatched: true,
+      rollbackOperationId: rollbackOpId,
+      rollbackDispatchLiveDb: fixture.journal.rollbackLiveDb,
+    });
+    const gateway = fixture.gateway(() => fixture.observeProof());
+    assert.deepEqual(await gateway.resumePackage(''), { state: 'rolledBack', rollbackSuperseded: true });
+    assert.deepEqual(fixture.calls.map(c => c.method), ['runtime.storage.backup.restore.status']);
+    assert.equal(await gateway.pendingRecovery(), undefined);
+  });
+
+  await t.test('notCommitted status allows keeping current library without re-dispatching restore', async (t) => {
+    const fixture = await openFixture(t);
+    await fixture.addBook('kept-after-uncommitted-dispatch');
+    const current = await fixture.observeProof();
+    const rollbackOpId = `rollback-v1-${randomUUID()}`;
+    await fixture.writeJournal({
+      ...fixture.journal,
+      rollbackDispatched: true,
+      rollbackOperationId: rollbackOpId,
+      rollbackDispatchLiveDb: current,
+    });
+    await fixture.reopen();
+    const gateway = fixture.gateway(() => fixture.observeProof());
+    assert.deepEqual(await gateway.resumePackage(''), { state: 'interrupted', rollbackDecision: 'notCommitted' });
+    assert.deepEqual(fixture.calls.map(c => c.method), ['runtime.storage.backup.restore.status']);
+    assert.deepEqual(await fixture.shelf(), ['before-restore', 'kept-after-uncommitted-dispatch']);
+
+    assert.deepEqual(await gateway.keepCurrentLibrary(''), { state: 'cancelled', rollbackKeptCurrent: true });
+    assert.equal(await gateway.pendingRecovery(), undefined);
+    assert.deepEqual(await fixture.shelf(), ['before-restore', 'kept-after-uncommitted-dispatch']);
+  });
 });
