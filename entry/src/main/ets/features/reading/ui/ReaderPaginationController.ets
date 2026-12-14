@@ -383,6 +383,24 @@ export class ReaderPaginationController {
     return true;
   }
 
+  private retireSupersededMeasurement(): ((error: Error) => void) | undefined {
+    const supersededOnError = this.work.pendingAdjacentJob?.onError;
+    const hadActiveWork = supersededOnError !== undefined ||
+      this.work.previousChapterMeasurement !== undefined ||
+      this.previousChapterLayoutPreparation !== undefined ||
+      this.work.activeChapter !== undefined;
+    this.work.pendingAdjacentJob = undefined;
+    this.work.previousChapterMeasurement = undefined;
+    this.previousChapterLayoutPreparation?.();
+    this.previousChapterLayoutPreparation = undefined;
+    if (hadActiveWork) {
+      this.activePlaybackCurrent = undefined;
+      this.retireActiveMeasurementState();
+      this.work.activeChapter = undefined;
+    }
+    return supersededOnError;
+  }
+
   prepareAdjacentTarget(
     target: ReaderPageTurnTarget,
     direction: ReaderPageTurnDirection,
@@ -392,6 +410,7 @@ export class ReaderPaginationController {
     onReady: (prepared: PreparedReaderPageTurn) => void,
     onError: (error: Error) => void,
   ): void {
+    const supersededOnError = this.retireSupersededMeasurement();
     this.work.pendingAdjacentJob = {
       target,
       direction,
@@ -401,6 +420,11 @@ export class ReaderPaginationController {
       onReady,
       onError,
     };
+    const job = this.work.pendingAdjacentJob;
+    if (supersededOnError !== undefined) {
+      supersededOnError(new Error('PAGINATION_ADJACENT_SUPERSEDED'));
+      if (this.work.pendingAdjacentJob !== job) return;
+    }
     const existingChapter = this.ctx.shared.chapterWindow.get(target.chapterIndex);
     if (existingChapter !== undefined) {
       this.runAdjacentMeasurement(existingChapter, target, direction, preparation, selectionToken, lifecycleToken);
@@ -411,12 +435,14 @@ export class ReaderPaginationController {
       selectionToken,
       lifecycleToken,
       (chapter: ReadingSessionChapter): void => {
-        if (this.work.pendingAdjacentJob?.preparation !== preparation) return;
+        if (this.work.pendingAdjacentJob !== job) return;
         this.runAdjacentMeasurement(chapter, target, direction, preparation, selectionToken, lifecycleToken);
       },
       (error: Error): void => {
-        if (this.work.pendingAdjacentJob?.preparation !== preparation) return;
+        if (this.work.pendingAdjacentJob !== job) return;
         this.work.pendingAdjacentJob = undefined;
+        this.retireActiveMeasurementState();
+        this.work.activeChapter = undefined;
         onError(error);
       },
     );
@@ -454,13 +480,7 @@ export class ReaderPaginationController {
     prepareOnly: boolean,
     origin?: ReaderMaterializedChapterContext,
   ): void {
-    const supersededAdjacent = this.work.pendingAdjacentJob;
-    if (supersededAdjacent !== undefined) {
-      this.work.pendingAdjacentJob = undefined;
-      this.retireActiveMeasurementState();
-      this.work.activeChapter = undefined;
-      supersededAdjacent.onError(new Error('PAGINATION_ADJACENT_SUPERSEDED'));
-    }
+    const supersededOnError = this.retireSupersededMeasurement();
     const generation = this.activePreparationGeneration;
     const pending = new PreviousChapterMeasurement(
       originChapterIndex,
@@ -471,6 +491,10 @@ export class ReaderPaginationController {
       generation,
     );
     this.work.previousChapterMeasurement = pending;
+    if (supersededOnError !== undefined) {
+      supersededOnError(new Error('PAGINATION_ADJACENT_SUPERSEDED'));
+      if (this.work.previousChapterMeasurement !== pending) return;
+    }
     const existing = previousChapterIndex === origin?.chapter.chapterIndex ? origin.chapter :
       this.ctx.shared.chapterWindow.get(previousChapterIndex);
     if (existing !== undefined) {
@@ -603,6 +627,7 @@ export class ReaderPaginationController {
         return {
           prepare: (): void => {
             this.physicalPagination.resetPage();
+            this.nativeMeasurement.resetTitle();
             this.nativeMeasurement.chapterRanges = this.activeRanges;
           },
           presentEmpty: (endScalar: number): void => {
@@ -959,6 +984,10 @@ export class ReaderPaginationController {
     );
     this.work.previousChapterMeasurement = undefined;
     this.work.activeChapter = undefined;
+    if (page.fragments[0]?.nativeTitle === undefined) {
+      const unusedTitleKey = this.nativeMeasurement.title()?.key;
+      if (unusedTitleKey !== undefined) this.nativeParagraphResources.release(unusedTitleKey);
+    }
     this.clearTransferredPageBuffers();
     if (pending.prepareOnly) {
       this.effects.onReversePrepared(
@@ -1050,6 +1079,7 @@ export class ReaderPaginationController {
     if (this.continueCanonicalWalk(page, chapter, map, generation, selectionToken, lifecycleToken)) {
       return;
     }
+    this.clearTransferredPageBuffers();
     void this.completeFirstPage(page, chapter, map, generation, selectionToken, lifecycleToken);
   }
 
@@ -1240,16 +1270,13 @@ export class ReaderPaginationController {
     const anchor = direction === 'before' ? range.startScalar : range.endScalar;
     this.expandingChapter = chapter;
     if (pending === undefined) {
-      for (const fragment of this.physicalPagination.fragments) {
-        const key = fragment.nativeParagraph?.key;
-        if (key !== undefined) this.nativeParagraphResources.release(key);
-      }
-      const title = this.nativeMeasurement.title();
-      if (title !== undefined) this.nativeParagraphResources.release(title.key);
+      this.releaseAbortedTrialResources();
+      this.clearTransferredPageBuffers();
+    } else {
+      this.nativeMeasurement.clear();
+      this.nativeMeasurement.clearBatch();
     }
     this.measurementRun.cancelDeadline();
-    this.nativeMeasurement.clear();
-    this.nativeMeasurement.clearBatch();
     void readMeasuredParagraphWindow(this.effects.session(), chapter, anchor, direction,
       readingParagraphBoundaryMode(chapter.sourceId, this.ctx.route.bookKind()), current,
       (expanded: ReadingSessionChapter, projection: ReadingChapterMeasurementProjection): void => {

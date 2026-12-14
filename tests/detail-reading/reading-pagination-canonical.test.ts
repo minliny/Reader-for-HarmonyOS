@@ -1537,6 +1537,48 @@ test('10) yielding mid-walk clears batch/title/fragments, blocks external captur
   await h.flushMicrotasksAndFrames();
   assert.equal(h.renderState.published.currentPage!.startScalar, 336);
   assert.equal(h.renderState.published.currentPage!.endScalar, 446);
+
+  // Subcase B: 'next-batch' yield (18 paragraphs = 8 + 8 + 2 on 1 page) keeps hasBatch === true, blocks shouldRerun at batch 2 paragraph 8 & external captureMeasurementAfterLayout() during yield
+  testHarness.nowMs = 1000;
+  testHarness.charsPerLine = 54;
+  testHarness.lineHeightVp = 10;
+  testHarness.titleHeightVp = 12;
+  const multiBatchContent = Array.from({ length: 18 }, (_, idx) => String.fromCharCode(65 + idx).repeat(20)).join('\n\n');
+  const multiBatchChapter = makeChapter(0, multiBatchContent, { title: 'Next Batch Yield' });
+  const hNextBatch = createHarness({ bodyHeight: 600, paragraphSpacing: 5 });
+  hNextBatch.chapterWindow.setCurrent(multiBatchChapter);
+
+  let batchMeasureCount = 0;
+  let batch2ReentryTriggered = false;
+  testHarness.onMeasureParagraph = () => {
+    testHarness.nowMs += 7;
+    batchMeasureCount += 1;
+  };
+  testHarness.onPackForward = () => {
+    // onPackForward fires right before onMeasureParagraph for the 16th paragraph (batch 2 paragraph 8)
+    if (!batch2ReentryTriggered && batchMeasureCount === 15) {
+      batch2ReentryTriggered = true;
+      hNextBatch.pagination.captureMeasurementAfterLayout();
+    }
+    return undefined;
+  };
+
+  hNextBatch.pagination.measureAndPublishFirstPage(multiBatchChapter, 0, 0, 1, 1);
+  assert.equal(batch2ReentryTriggered, true);
+  assert.equal(batchMeasureCount, 16);
+  assert.equal(hNextBatch.pagination.nativeMeasurement.hasBatch, true);
+  assert.equal(hNextBatch.frameQueue.length, 1);
+
+  const scheduledBeforeYieldCapture = hNextBatch.getFrameCallbacksScheduled();
+  hNextBatch.pagination.captureMeasurementAfterLayout();
+  assert.equal(batchMeasureCount, 16);
+  assert.equal(hNextBatch.getFrameCallbacksScheduled(), scheduledBeforeYieldCapture);
+
+  testHarness.onPackForward = undefined;
+  await hNextBatch.flushMicrotasksAndFrames();
+  testHarness.onMeasureParagraph = undefined;
+  assert.equal(batchMeasureCount, 18);
+  assert.equal(hNextBatch.renderState.published.currentPage!.fragments.length, 18);
 });
 
 test('11) measureNextSlice with offset < residentStart preserves work.requestedAnchor === offset before expand(before)', async () => {
@@ -1671,10 +1713,12 @@ test('12) ordinary/adjacent/reverse failures during queued continuation bump mea
     if (frag.nativeTitle?.key) visibleKeysBefore.add(frag.nativeTitle.key);
   }
   assert.ok(visibleKeysBefore.size > 0);
-  // Ensure physicalPagination.fragments still holds references to visible page nodes before loadAdjacent fails
-  assert.ok(hRev.renderState.published.physicalPagination.fragments.length > 0);
+  // After completeFirstPage hands off page ownership, measurement buffers must be reset while visible keys remain retained
+  assert.equal(hRev.renderState.published.physicalPagination.fragments.length, 0);
+  assert.equal(hRev.pagination.nativeMeasurement.title(), undefined);
+  assert.equal(hRev.pagination.nativeMeasurement.hasBatch, false);
 
-  // First verify loadAdjacent failure while physicalPagination.fragments holds visibleFragments leaves visible resources alive
+  // 1) Verify reverse loadAdjacent failure leaves live visible keys intact
   testHarness.releasedKeys.length = 0;
   const genRevBefore = hRev.pagination.measurementGeneration();
   hRev.pagination.discoverPreviousChapterLastPage(0, 1, 0, true);
@@ -1685,6 +1729,36 @@ test('12) ordinary/adjacent/reverse failures during queued continuation bump mea
     assert.ok(hRev.pagination.nativeParagraphResources.get(key), `visible resource ${key} must remain alive`);
   }
   assert.equal(hRev.renderState.pageTurn.visibleFragments.length, visibleFragsBefore.length);
+
+  // 2) Verify forward expandMeasurementParagraphWindow releases aborted trial keys while preserving published visible keys
+  const hExpandLive = createHarness({
+    bodyHeight: 600,
+    paragraphSpacing: 10,
+    chapterOrder: [1],
+    fullChapters: new Map([[1, chVisible]]),
+  });
+  hExpandLive.chapterWindow.setCurrent(chVisible);
+  hExpandLive.pagination.measureAndPublishFirstPage(chVisible, 0, 0, 1, 1);
+  await hExpandLive.flushMicrotasksAndFrames();
+  const expandVisibleKeys = new Set<string>();
+  for (const frag of hExpandLive.renderState.pageTurn.visibleFragments) {
+    if (frag.nativeParagraph?.key) expandVisibleKeys.add(frag.nativeParagraph.key);
+    if (frag.nativeTitle?.key) expandVisibleKeys.add(frag.nativeTitle.key);
+  }
+  assert.ok(expandVisibleKeys.size > 0);
+  const partialForExpand = makeChapter(1, 'V'.repeat(54) + '\n\n' + 'W'.repeat(44), {
+    title: 'Visible Chapter',
+    documentRange: { startScalar: 0, endScalar: 100, totalScalars: 110 },
+  });
+  testHarness.releasedKeys.length = 0;
+  hExpandLive.pagination.measureNextSlice(partialForExpand, 0);
+  assert.deepEqual(hExpandLive.expandedCalls, [{ anchor: 100, direction: 'after' }]);
+  assert.ok(testHarness.releasedKeys.length > 0, 'expandMeasurementParagraphWindow must release aborted trial keys');
+  for (const key of expandVisibleKeys) {
+    assert.equal(testHarness.releasedKeys.includes(key), false, `visible key ${key} must survive expandMeasurementParagraphWindow`);
+    assert.ok(hExpandLive.pagination.nativeParagraphResources.get(key));
+  }
+  await hExpandLive.flushMicrotasksAndFrames();
 
   // Also test interrupting a yielded adjacent preparation cleans buffers & trial keys without disturbing visibleFragments
   const ch2MultiBatch = makeChapter(2, multiBatchContent, { title: 'Multi Batch 2' });
@@ -1773,7 +1847,25 @@ test('12) ordinary/adjacent/reverse failures during queued continuation bump mea
     assert.ok(hRev.pagination.nativeParagraphResources.get(k));
   }
 
-  // Also verify completed prepareOnly reverse page native resources survive a subsequent forward adjacent loadAdjacent failure
+  // Also verify completed prepareOnly reverse page native resources survive a subsequent forward adjacent loadAdjacent failure & interrupt, AND multi-page prepareOnly releases unused title key immediately
+  const ch0MultiReverse = makeChapter(0, 'X'.repeat(54) + '\n\n' + 'Y'.repeat(54) + '\n\n' + 'Z'.repeat(54), { title: 'Prev Multi Reverse' });
+  const hRevMulti = createHarness({ bodyHeight: 45, paragraphSpacing: 10, chapterOrder: [0, 1, 3] });
+  hRevMulti.chapterWindow.setCurrent(ch0MultiReverse);
+  let preparedMultiPrevPage!: InstanceType<typeof PhysicalReadingPage>;
+  hRevMulti.setReversePreparedHandler((page) => { preparedMultiPrevPage = page; });
+  testHarness.releasedKeys.length = 0;
+  hRevMulti.pagination.discoverPreviousChapterLastPage(0, 1, 0, true);
+  await hRevMulti.flushMicrotasksAndFrames();
+  hRevMulti.setReversePreparedHandler(undefined);
+  assert.ok(preparedMultiPrevPage);
+  assert.ok(preparedMultiPrevPage.startScalar > 0);
+  assert.equal(preparedMultiPrevPage.fragments[0]?.nativeTitle, undefined);
+  const releasedTitles = testHarness.releasedKeys.filter(k => k.startsWith('native-title-'));
+  assert.equal(releasedTitles.length, 1, 'multi-page prepareOnly reverse pre-layout must release unused title key immediately');
+  assert.equal(hRevMulti.pagination.nativeParagraphResources.get(releasedTitles[0]), undefined);
+  const preparedMultiPrevParaKey = preparedMultiPrevPage.fragments[0]!.nativeParagraph!.key;
+  assert.ok(hRevMulti.pagination.nativeParagraphResources.get(preparedMultiPrevParaKey));
+
   const ch0Ready = makeChapter(0, 'P'.repeat(54) + '\n\n' + 'Q'.repeat(54), { title: 'Prev Ready' });
   hRev.chapterWindow.setCurrent(ch0Ready);
   let preparedPrevPage!: InstanceType<typeof PhysicalReadingPage>;
@@ -1788,8 +1880,11 @@ test('12) ordinary/adjacent/reverse failures during queued continuation bump mea
     if (f.nativeTitle?.key) preparedPrevKeys.add(f.nativeTitle.key);
   }
   assert.ok(preparedPrevKeys.size > 0);
+
+  // C5a: prepareAdjacentTarget loadAdjacent failure bumps measurementGeneration, keeps busy === false, and preserves preparedPrevKeys
   testHarness.releasedKeys.length = 0;
   let ch3Err: Error | undefined;
+  const genBeforeSyncFail = hRev.pagination.measurementGeneration();
   hRev.pagination.prepareAdjacentTarget(
     new ReaderPageTurnTarget(3, 0),
     'next',
@@ -1799,10 +1894,36 @@ test('12) ordinary/adjacent/reverse failures during queued continuation bump mea
     () => {},
     (err) => { ch3Err = err; },
   );
-  hRev.pagination.interruptAdjacentMeasurement();
   assert.ok(ch3Err);
+  assert.ok(hRev.pagination.measurementGeneration() > genBeforeSyncFail);
+  assert.equal(hRev.renderState.published.paginationWork.busy, false);
   for (const k of preparedPrevKeys) {
-    assert.equal(testHarness.releasedKeys.includes(k), false, `completed prepared reverse key ${k} must survive subsequent adjacent loadAdjacent failure`);
+    assert.equal(testHarness.releasedKeys.includes(k), false, `completed prepared reverse key ${k} must survive failed adjacent loadAdjacent`);
+    assert.ok(hRev.pagination.nativeParagraphResources.get(k));
+  }
+
+  // C5b: suspended async loadAdjacent + interruptAdjacentMeasurement() bumps measurementGeneration, clears busy, and preserves preparedPrevKeys
+  testHarness.releasedKeys.length = 0;
+  hRev.setLoadAdjacentHandler(() => {
+    // Keep async loadAdjacent pending without invoking ready or fail
+  });
+  const genBeforeAsyncInterrupt = hRev.pagination.measurementGeneration();
+  hRev.pagination.prepareAdjacentTarget(
+    new ReaderPageTurnTarget(3, 0),
+    'next',
+    { originChapterIndex: 1, originPageStartScalar: 0, generation: 2 } as never,
+    1,
+    1,
+    () => {},
+    () => {},
+  );
+  assert.equal(hRev.renderState.published.paginationWork.busy, true);
+  hRev.pagination.interruptAdjacentMeasurement();
+  hRev.setLoadAdjacentHandler(undefined);
+  assert.ok(hRev.pagination.measurementGeneration() > genBeforeAsyncInterrupt);
+  assert.equal(hRev.renderState.published.paginationWork.busy, false);
+  for (const k of preparedPrevKeys) {
+    assert.equal(testHarness.releasedKeys.includes(k), false, `completed prepared reverse key ${k} must survive interrupted pending loadAdjacent`);
     assert.ok(hRev.pagination.nativeParagraphResources.get(k));
   }
 
@@ -1810,4 +1931,139 @@ test('12) ordinary/adjacent/reverse failures during queued continuation bump mea
   await hRev.flushMicrotasksAndFrames();
   assert.equal(hRev.renderState.published.currentChapter?.chapterIndex, 2);
   assert.equal(hRev.renderState.published.currentPage!.fragments.length, 18);
+});
+
+test('13) preemption re-entrancy: superseded.onError observes busy === true and interruptAdjacentMeasurement() inside onError aborts incoming loadAdjacent', async () => {
+  testHarness.nowMs = 1000;
+  testHarness.charsPerLine = 54;
+  testHarness.lineHeightVp = 25;
+  testHarness.titleHeightVp = 12;
+  testHarness.onMeasureParagraph = undefined;
+  testHarness.onPackForward = undefined;
+
+  const ch1Active = makeChapter(1, 'M'.repeat(54), { title: 'Active Ch1' });
+
+  // A) discoverPreviousChapterLastPage preempts active pendingAdjacentJob
+  const hA = createHarness({ bodyHeight: 600, paragraphSpacing: 10, chapterOrder: [0, 1, 2] });
+  hA.chapterWindow.setCurrent(ch1Active);
+  hA.pagination.measureAndPublishFirstPage(ch1Active, 0, 0, 1, 1);
+  await hA.flushMicrotasksAndFrames();
+  assert.ok(hA.renderState.published.currentPage);
+  const loadCallsA: number[] = [];
+  hA.setLoadAdjacentHandler((chIdx) => { loadCallsA.push(chIdx); });
+
+  let busyInDiscoverError: boolean | undefined;
+  let performKindInDiscoverError: string | undefined;
+  hA.pagination.prepareAdjacentTarget(
+    new ReaderPageTurnTarget(2, 0),
+    'next',
+    { originChapterIndex: 1, originPageStartScalar: 0, generation: 1 } as never,
+    1,
+    1,
+    () => {},
+    () => {
+      busyInDiscoverError = hA.renderState.published.paginationWork.busy;
+      performKindInDiscoverError = hA.pageTurn.perform('previous', 'manual').kind;
+    },
+  );
+  assert.deepEqual(loadCallsA, [2]);
+  hA.pagination.discoverPreviousChapterLastPage(0, 1, 0, true);
+  assert.equal(busyInDiscoverError, true);
+  assert.equal(performKindInDiscoverError, 'busy');
+  assert.deepEqual(loadCallsA, [2, 0]);
+
+  // Interrupting inside superseded.onError aborts the incoming discoverPreviousChapterLastPage before loadAdjacent(0)
+  const hAInterrupt = createHarness({ bodyHeight: 600, paragraphSpacing: 10, chapterOrder: [0, 1, 2] });
+  hAInterrupt.chapterWindow.setCurrent(ch1Active);
+  hAInterrupt.pagination.measureAndPublishFirstPage(ch1Active, 0, 0, 1, 1);
+  await hAInterrupt.flushMicrotasksAndFrames();
+  const loadCallsAInterrupt: number[] = [];
+  hAInterrupt.setLoadAdjacentHandler((chIdx) => { loadCallsAInterrupt.push(chIdx); });
+  hAInterrupt.pagination.prepareAdjacentTarget(
+    new ReaderPageTurnTarget(2, 0),
+    'next',
+    { originChapterIndex: 1, originPageStartScalar: 0, generation: 1 } as never,
+    1,
+    1,
+    () => {},
+    () => {
+      assert.equal(hAInterrupt.renderState.published.paginationWork.busy, true);
+      assert.equal(hAInterrupt.pageTurn.perform('previous', 'manual').kind, 'busy');
+      hAInterrupt.pagination.interruptAdjacentMeasurement();
+    },
+  );
+  hAInterrupt.pagination.discoverPreviousChapterLastPage(0, 1, 0, true);
+  assert.deepEqual(loadCallsAInterrupt, [2]);
+  assert.equal(hAInterrupt.renderState.published.paginationWork.busy, false);
+  // Proves currentPage is published and pageTurn.perform is non-vacuous once busy clears
+  assert.equal(hAInterrupt.pageTurn.perform('previous', 'manual').kind, 'preparing');
+
+  // B) prepareAdjacentTarget preempts active pendingAdjacentJob
+  const hB = createHarness({ bodyHeight: 600, paragraphSpacing: 10, chapterOrder: [0, 1, 2, 3] });
+  hB.chapterWindow.setCurrent(ch1Active);
+  hB.pagination.measureAndPublishFirstPage(ch1Active, 0, 0, 1, 1);
+  await hB.flushMicrotasksAndFrames();
+  assert.ok(hB.renderState.published.currentPage);
+  const loadCallsB: number[] = [];
+  hB.setLoadAdjacentHandler((chIdx) => { loadCallsB.push(chIdx); });
+
+  let busyInPrepareError: boolean | undefined;
+  let performKindInPrepareError: string | undefined;
+  hB.pagination.prepareAdjacentTarget(
+    new ReaderPageTurnTarget(2, 0),
+    'next',
+    { originChapterIndex: 1, originPageStartScalar: 0, generation: 1 } as never,
+    1,
+    1,
+    () => {},
+    () => {
+      busyInPrepareError = hB.renderState.published.paginationWork.busy;
+      performKindInPrepareError = hB.pageTurn.perform('previous', 'manual').kind;
+    },
+  );
+  hB.pagination.prepareAdjacentTarget(
+    new ReaderPageTurnTarget(3, 0),
+    'next',
+    { originChapterIndex: 1, originPageStartScalar: 0, generation: 2 } as never,
+    1,
+    1,
+    () => {},
+    () => {},
+  );
+  assert.equal(busyInPrepareError, true);
+  assert.equal(performKindInPrepareError, 'busy');
+  assert.deepEqual(loadCallsB, [2, 3]);
+
+  // Interrupting inside superseded.onError aborts the incoming prepareAdjacentTarget before loadAdjacent(3)
+  const hBInterrupt = createHarness({ bodyHeight: 600, paragraphSpacing: 10, chapterOrder: [0, 1, 2, 3] });
+  hBInterrupt.chapterWindow.setCurrent(ch1Active);
+  hBInterrupt.pagination.measureAndPublishFirstPage(ch1Active, 0, 0, 1, 1);
+  await hBInterrupt.flushMicrotasksAndFrames();
+  const loadCallsBInterrupt: number[] = [];
+  hBInterrupt.setLoadAdjacentHandler((chIdx) => { loadCallsBInterrupt.push(chIdx); });
+  hBInterrupt.pagination.prepareAdjacentTarget(
+    new ReaderPageTurnTarget(2, 0),
+    'next',
+    { originChapterIndex: 1, originPageStartScalar: 0, generation: 1 } as never,
+    1,
+    1,
+    () => {},
+    () => {
+      assert.equal(hBInterrupt.renderState.published.paginationWork.busy, true);
+      assert.equal(hBInterrupt.pageTurn.perform('previous', 'manual').kind, 'busy');
+      hBInterrupt.pagination.interruptAdjacentMeasurement();
+    },
+  );
+  hBInterrupt.pagination.prepareAdjacentTarget(
+    new ReaderPageTurnTarget(3, 0),
+    'next',
+    { originChapterIndex: 1, originPageStartScalar: 0, generation: 2 } as never,
+    1,
+    1,
+    () => {},
+    () => {},
+  );
+  assert.deepEqual(loadCallsBInterrupt, [2]);
+  assert.equal(hBInterrupt.renderState.published.paginationWork.busy, false);
+  assert.equal(hBInterrupt.pageTurn.perform('previous', 'manual').kind, 'preparing');
 });
