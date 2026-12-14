@@ -128,7 +128,7 @@ struct SourceCheckRowView {
     if (status === 'pass') return 'success';
     if (status === 'running') return 'enabled';
     if (status === 'pending') return 'pending';
-    if (status === 'cancelled' || status === 'incomplete' || status === 'not_supported') return 'neutral';
+    if (status === 'cancelled' || status === 'incomplete' || status === 'not_supported' || status === 'notSupported') return 'neutral';
     return 'error';
   }
 
@@ -777,17 +777,12 @@ export struct SourceCheckSheet {
     }
   }
 
-  private batchDisableTargetIds(): string[] {
-    return this.summary.recommendedDisableIds.length > 0
-      ? this.summary.recommendedDisableIds
-      : this.summary.allFailedEnabledIds;
-  }
-
+  // Disable offers are the strict whitelist from summarizeSourceCheckItems:
+  // only enabled sources with a confirmed rule failure. There is no fallback
+  // to every failed source, because network, login, storage, request and
+  // unsupported-capability failures do not prove the rule is broken.
   private batchDisableLabel(): string {
-    if (this.summary.recommendedDisableIds.length > 0) {
-      return `禁用失效项 (${this.summary.recommendedDisableIds.length})`;
-    }
-    return `禁用失败项 (${this.summary.allFailedEnabledIds.length})`;
+    return `禁用失效项 (${this.summary.recommendedDisableIds.length})`;
   }
 
   private setToggling(value: boolean): void {
@@ -801,12 +796,10 @@ export struct SourceCheckSheet {
 
   private onRunFinished(): void {
     if (!this.mounted || !this.visible || !this.isCurrent() || !this.isBatchMode()) return;
-    const targetIds = this.batchDisableTargetIds();
+    const targetIds = this.summary.recommendedDisableIds;
     if (targetIds.length === 0 || this.blocked) return;
     const generation = this.checkGeneration;
-    const message = this.summary.recommendedDisableIds.length > 0
-      ? `${this.summary.recommendedDisableIds.length} 个规则失效书源仍在启用`
-      : `${this.summary.allFailedEnabledIds.length} 个未通过检测的书源仍在启用`;
+    const message = `${targetIds.length} 个规则失效书源仍在启用`;
     this.transientFeedback.show(
       (): Object => this.getUIContext(),
       {
@@ -815,7 +808,7 @@ export struct SourceCheckSheet {
         key: `source-check:failed:${generation}:${targetIds.length}`,
         duration: READER_FEEDBACK_ACTION_LONG_MS,
         action: {
-          label: this.summary.recommendedDisableIds.length > 0 ? '禁用失效项' : '禁用失败项',
+          label: '禁用失效项',
           onAction: (): void => {
             if (this.checkGeneration === generation && this.acceptsAction()) {
               void this.disableSources(targetIds);
@@ -955,6 +948,9 @@ export struct SourceCheckSheet {
     if (this.summary.rule > 0) parts.push(`规则失效 ${this.summary.rule}`);
     if (this.summary.network > 0) parts.push(`网络异常 ${this.summary.network}`);
     if (this.summary.auth > 0) parts.push(`需要登录 ${this.summary.auth}`);
+    if (this.summary.storage > 0) parts.push(`存储异常 ${this.summary.storage}`);
+    if (this.summary.request > 0) parts.push(`请求构建失败 ${this.summary.request}`);
+    if (this.summary.notSupported > 0) parts.push(`能力不支持 ${this.summary.notSupported}`);
     if (this.summary.other > 0) parts.push(`其他失败 ${this.summary.other}`);
     if (this.summary.incomplete > 0) parts.push(`未完成 ${this.summary.incomplete}`);
     return parts.join(' · ');
@@ -1155,7 +1151,7 @@ export struct SourceCheckSheet {
             }
           }.layoutWeight(1).alignItems(HorizontalAlign.Start);
 
-          if (this.batchDisableTargetIds().length > 0 && !this.blocked) {
+          if (this.summary.recommendedDisableIds.length > 0 && !this.blocked) {
             ReaderButton({
               label: this.batchDisableLabel(),
               variant: 'danger',
@@ -1165,7 +1161,7 @@ export struct SourceCheckSheet {
               actionEnabled: !this.isBusy(),
               onAction: (): void => {
                 if (this.acceptsAction()) {
-                  void this.disableSources(this.batchDisableTargetIds());
+                  void this.disableSources(this.summary.recommendedDisableIds);
                 }
               },
             });

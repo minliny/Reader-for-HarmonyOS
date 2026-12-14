@@ -47,7 +47,10 @@ export type SourceCheckFailureCategory =
   | 'incomplete'
   | 'network'
   | 'auth'
+  | 'storage'
+  | 'request'
   | 'rule'
+  | 'notSupported'
   | 'other';
 
 export interface SourceCheckItemState {
@@ -65,11 +68,14 @@ export interface SourceCheckSummary {
   readonly incomplete: number;
   readonly network: number;
   readonly auth: number;
+  readonly storage: number;
+  readonly request: number;
   readonly rule: number;
+  readonly notSupported: number;
   readonly other: number;
   readonly recheckIds: string[];
+  /** Strict whitelist: enabled sources whose failure is a confirmed rule failure. */
   readonly recommendedDisableIds: string[];
-  readonly allFailedEnabledIds: string[];
 }
 
 export type SourceCheckRowKind = 'summary' | 'step' | 'log-toggle' | 'log' | 'actions' | 'error';
@@ -212,6 +218,9 @@ export function updateCheckItem(items: SourceCheckItemState[], nextItem: SourceC
     item.source.sourceId === nextItem.source.sourceId ? nextItem : item);
 }
 
+// Core emits `step.reason` / log `errorKind` only from
+// `source_check_run_failure_kind`: network, login, storage, request, parse.
+// The remaining entries are aliases kept for Host-side producers.
 const RULE_STEP_REASONS: readonly string[] = [
   'rule_syntax',
   'parse',
@@ -223,16 +232,31 @@ const RULE_STEP_REASONS: readonly string[] = [
 ];
 
 const AUTH_STEP_REASONS: readonly string[] = [
+  'login',
   'auth',
   'login_required',
   'cookie_auth',
 ];
+
+const NETWORK_STEP_REASONS: readonly string[] = ['network'];
+
+const STORAGE_STEP_REASONS: readonly string[] = ['storage'];
+
+const REQUEST_STEP_REASONS: readonly string[] = ['request'];
 
 const RULE_LOG_ERROR_KINDS: readonly string[] = [
   'rule_syntax',
   'parse',
   'charset',
 ];
+
+function hasFailedStepWithReason(
+  steps: SourceCheckReportStep[],
+  reasons: readonly string[],
+): boolean {
+  return steps.some((step: SourceCheckReportStep): boolean =>
+    (step.status === 'fail' || step.status === 'blocked') && step.reason !== undefined && reasons.includes(step.reason));
+}
 
 export function classifySourceCheckItem(item: SourceCheckItemState): SourceCheckFailureCategory {
   if (item.active) return 'pending';
@@ -245,28 +269,29 @@ export function classifySourceCheckItem(item: SourceCheckItemState): SourceCheck
   const steps = item.outcome.report?.steps ?? [];
   const logs = item.outcome.logs;
 
-  if (steps.some((step: SourceCheckReportStep): boolean => step.requested && step.status === 'cancelled')) {
-    return 'incomplete';
-  }
+  // Same order as the Android / iOS report summary: a failed step wins over a
+  // cancelled or unsupported one, then cancelled, then not_supported.
   if (
-    steps.some((step: SourceCheckReportStep): boolean =>
-      (step.status === 'fail' || step.status === 'blocked') && step.reason === 'network') ||
+    hasFailedStepWithReason(steps, NETWORK_STEP_REASONS) ||
     logs.some((log: SourceDebugLog): boolean => log.errorKind === 'network' || log.errorKind === 'HOST_HTTP')
   ) {
     return 'network';
   }
   if (
-    steps.some((step: SourceCheckReportStep): boolean =>
-      (step.status === 'fail' || step.status === 'blocked') &&
-      step.reason !== undefined && AUTH_STEP_REASONS.includes(step.reason)) ||
+    hasFailedStepWithReason(steps, AUTH_STEP_REASONS) ||
     logs.some((log: SourceDebugLog): boolean => log.errorKind === 'cookie_auth')
   ) {
     return 'auth';
   }
+  if (hasFailedStepWithReason(steps, STORAGE_STEP_REASONS)) return 'storage';
+  if (hasFailedStepWithReason(steps, REQUEST_STEP_REASONS)) return 'request';
+  if (steps.some((step: SourceCheckReportStep): boolean => step.requested && step.status === 'cancelled')) {
+    return 'incomplete';
+  }
+  // A capability the text reader cannot verify is never a rule failure.
+  if (steps.some((step: SourceCheckReportStep): boolean => step.status === 'not_supported')) return 'notSupported';
   if (
-    steps.some((step: SourceCheckReportStep): boolean =>
-      step.status === 'not_supported' ||
-      (step.status === 'fail' && step.reason !== undefined && RULE_STEP_REASONS.includes(step.reason))) ||
+    hasFailedStepWithReason(steps, RULE_STEP_REASONS) ||
     logs.some((log: SourceDebugLog): boolean =>
       log.errorKind !== undefined && RULE_LOG_ERROR_KINDS.includes(log.errorKind))
   ) {
@@ -282,7 +307,10 @@ export function sourceCheckFailureCategoryLabel(category: SourceCheckFailureCate
     case 'incomplete': return '检测未完成';
     case 'network': return '网络异常';
     case 'auth': return '需要登录';
+    case 'storage': return '存储异常';
+    case 'request': return '请求构建失败';
     case 'rule': return '规则失效';
+    case 'notSupported': return '能力不支持';
     default: return '未通过';
   }
 }
@@ -294,11 +322,13 @@ export function summarizeSourceCheckItems(items: SourceCheckItemState[]): Source
   let incomplete = 0;
   let network = 0;
   let auth = 0;
+  let storage = 0;
+  let request = 0;
   let rule = 0;
+  let notSupported = 0;
   let other = 0;
   const recheckIds: string[] = [];
   const recommendedDisableIds: string[] = [];
-  const allFailedEnabledIds: string[] = [];
 
   for (const item of items) {
     const category = classifySourceCheckItem(item);
@@ -316,14 +346,14 @@ export function summarizeSourceCheckItems(items: SourceCheckItemState[]): Source
     }
     if (category === 'network') network += 1;
     else if (category === 'auth') auth += 1;
+    else if (category === 'storage') storage += 1;
+    else if (category === 'request') request += 1;
     else if (category === 'rule') rule += 1;
+    else if (category === 'notSupported') notSupported += 1;
     else other += 1;
 
-    if (item.source.enabled) {
-      allFailedEnabledIds.push(item.source.sourceId);
-      if (category === 'rule' || category === 'other') {
-        recommendedDisableIds.push(item.source.sourceId);
-      }
+    if (item.source.enabled && category === 'rule') {
+      recommendedDisableIds.push(item.source.sourceId);
     }
   }
 
@@ -335,11 +365,13 @@ export function summarizeSourceCheckItems(items: SourceCheckItemState[]): Source
     incomplete,
     network,
     auth,
+    storage,
+    request,
     rule,
+    notSupported,
     other,
     recheckIds,
     recommendedDisableIds,
-    allFailedEnabledIds,
   };
 }
 
