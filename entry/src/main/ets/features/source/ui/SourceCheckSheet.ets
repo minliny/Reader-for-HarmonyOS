@@ -128,26 +128,40 @@ struct SourceCheckRowView {
     if (status === 'pass') return 'success';
     if (status === 'running') return 'enabled';
     if (status === 'pending') return 'pending';
-    if (status === 'cancelled' || status === 'incomplete' || status === 'not_supported') return 'neutral';
+    if (status === 'cancelled' || status === 'incomplete' || status === 'not_supported' || status === 'notSupported') return 'neutral';
     return 'error';
   }
 
   private summaryIcon(status: string): ReaderUiSymbolKind {
     if (status === 'pass') return 'check';
-    if (status === 'pending') return 'clock';
+    if (status === 'pending' || status === 'incomplete') return 'clock';
+    if (status === 'notSupported') return 'info';
     return 'error';
   }
 
   private summaryIconColor(status: string): ReaderAppColorRole {
     if (status === 'pass') return 'app.status.good';
-    if (status === 'pending') return 'TOK_MUTED';
-    if (status === 'incomplete') return 'app.sourceUi.statusDeepFailure';
+    if (status === 'pending' || status === 'notSupported') return 'TOK_MUTED';
+    if (status === 'incomplete') return 'app.status.warning';
     return 'app.status.checkError';
   }
 
   private summaryIconBg(status: string): ReaderAppColorRole {
     if (status === 'pass') return 'app.status.goodSoft';
-    if (status === 'pending') return 'app.sourceUi.field';
+    if (status === 'pending' || status === 'notSupported') return 'app.sourceUi.field';
+    if (status === 'incomplete') return 'app.status.warningSoft';
+    return 'app.status.checkErrorSoft';
+  }
+
+  private errorTextColor(status: string): ReaderAppColorRole {
+    if (status === 'notSupported') return 'TOK_MUTED';
+    if (status === 'incomplete') return 'app.status.warning';
+    return 'app.status.checkError';
+  }
+
+  private errorBgColor(status: string): ReaderAppColorRole {
+    if (status === 'notSupported') return 'app.sourceUi.field';
+    if (status === 'incomplete') return 'app.status.warningSoft';
     return 'app.status.checkErrorSoft';
   }
 
@@ -330,13 +344,13 @@ struct SourceCheckRowView {
         .width('100%')
         .fontSize(12)
         .lineHeight('17fp')
-        .fontColor(readerAppColor('app.status.checkError', this.row.scheme))
+        .fontColor(readerAppColor(this.errorTextColor(this.row.status), this.row.scheme))
         .textSelectable(TextSelectableMode.SELECTABLE_UNFOCUSABLE);
     }
     .width('100%')
     .padding({ left: 12, right: 12, top: 8, bottom: 8 })
     .borderRadius(10)
-    .backgroundColor(readerAppColor('app.status.checkErrorSoft', this.row.scheme));
+    .backgroundColor(readerAppColor(this.errorBgColor(this.row.status), this.row.scheme));
   }
 
   @Builder
@@ -777,17 +791,12 @@ export struct SourceCheckSheet {
     }
   }
 
-  private batchDisableTargetIds(): string[] {
-    return this.summary.recommendedDisableIds.length > 0
-      ? this.summary.recommendedDisableIds
-      : this.summary.allFailedEnabledIds;
-  }
-
+  // Disable offers are the strict whitelist from summarizeSourceCheckItems:
+  // only enabled sources with a confirmed rule failure. There is no fallback
+  // to every failed source, because network, login, storage, request and
+  // unsupported-capability failures do not prove the rule is broken.
   private batchDisableLabel(): string {
-    if (this.summary.recommendedDisableIds.length > 0) {
-      return `禁用失效项 (${this.summary.recommendedDisableIds.length})`;
-    }
-    return `禁用失败项 (${this.summary.allFailedEnabledIds.length})`;
+    return `禁用失效项 (${this.summary.recommendedDisableIds.length})`;
   }
 
   private setToggling(value: boolean): void {
@@ -801,12 +810,10 @@ export struct SourceCheckSheet {
 
   private onRunFinished(): void {
     if (!this.mounted || !this.visible || !this.isCurrent() || !this.isBatchMode()) return;
-    const targetIds = this.batchDisableTargetIds();
+    const targetIds = this.summary.recommendedDisableIds;
     if (targetIds.length === 0 || this.blocked) return;
     const generation = this.checkGeneration;
-    const message = this.summary.recommendedDisableIds.length > 0
-      ? `${this.summary.recommendedDisableIds.length} 个规则失效书源仍在启用`
-      : `${this.summary.allFailedEnabledIds.length} 个未通过检测的书源仍在启用`;
+    const message = `${targetIds.length} 个规则失效书源仍在启用`;
     this.transientFeedback.show(
       (): Object => this.getUIContext(),
       {
@@ -815,7 +822,7 @@ export struct SourceCheckSheet {
         key: `source-check:failed:${generation}:${targetIds.length}`,
         duration: READER_FEEDBACK_ACTION_LONG_MS,
         action: {
-          label: this.summary.recommendedDisableIds.length > 0 ? '禁用失效项' : '禁用失败项',
+          label: '禁用失效项',
           onAction: (): void => {
             if (this.checkGeneration === generation && this.acceptsAction()) {
               void this.disableSources(targetIds);
@@ -955,8 +962,9 @@ export struct SourceCheckSheet {
     if (this.summary.rule > 0) parts.push(`规则失效 ${this.summary.rule}`);
     if (this.summary.network > 0) parts.push(`网络异常 ${this.summary.network}`);
     if (this.summary.auth > 0) parts.push(`需要登录 ${this.summary.auth}`);
+    if (this.summary.storage > 0) parts.push(`存储异常 ${this.summary.storage}`);
+    if (this.summary.request > 0) parts.push(`请求构建失败 ${this.summary.request}`);
     if (this.summary.other > 0) parts.push(`其他失败 ${this.summary.other}`);
-    if (this.summary.incomplete > 0) parts.push(`未完成 ${this.summary.incomplete}`);
     return parts.join(' · ');
   }
 
@@ -1155,7 +1163,7 @@ export struct SourceCheckSheet {
             }
           }.layoutWeight(1).alignItems(HorizontalAlign.Start);
 
-          if (this.batchDisableTargetIds().length > 0 && !this.blocked) {
+          if (this.summary.recommendedDisableIds.length > 0 && !this.blocked) {
             ReaderButton({
               label: this.batchDisableLabel(),
               variant: 'danger',
@@ -1165,7 +1173,7 @@ export struct SourceCheckSheet {
               actionEnabled: !this.isBusy(),
               onAction: (): void => {
                 if (this.acceptsAction()) {
-                  void this.disableSources(this.batchDisableTargetIds());
+                  void this.disableSources(this.summary.recommendedDisableIds);
                 }
               },
             });
@@ -1176,6 +1184,27 @@ export struct SourceCheckSheet {
         .borderRadius(12)
         .alignItems(VerticalAlign.Center)
         .backgroundColor(readerAppColor('app.status.checkErrorSoft', this.scheme))
+        .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) });
+      }
+
+      if (!this.running && this.recheckingId.length === 0 && this.summary.notSupported > 0) {
+        Row({ space: 8 }) {
+          ReaderSymbolIcon({
+            symbol: readerUiSymbol('info'),
+            iconSize: 13,
+            iconColor: readerAppColor('TOK_MUTED', this.scheme),
+          });
+          Text(`${this.summary.notSupported} 个书源当前能力不支持纯文本校验，不计入失败`)
+            .layoutWeight(1)
+            .fontSize(11.5)
+            .lineHeight('16fp')
+            .fontColor(readerAppColor('TOK_MUTED', this.scheme));
+        }
+        .width('100%')
+        .padding({ left: 10, right: 10, top: 7, bottom: 7 })
+        .borderRadius(12)
+        .alignItems(VerticalAlign.Center)
+        .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
         .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) });
       }
     }
@@ -1200,7 +1229,11 @@ export struct SourceCheckSheet {
           ReaderPageState({
             variant: 'inline',
             title: this.filter === 'fail' ? '没有未通过的书源' : this.filter === 'pass' ? '暂无通过的书源' : '没有可检测的书源',
-            message: this.filter === 'fail' ? '本轮检测的书源都已通过' : '检测完成后会显示在这里',
+            message: this.filter === 'fail'
+              ? (this.summary.notSupported > 0 || this.summary.incomplete > 0
+                ? '本轮未发现失败项（能力不支持与未完成项不计入失败）'
+                : '本轮检测的书源都已通过')
+              : '检测完成后会显示在这里',
             padded: false,
           });
         }.width('100%').layoutWeight(1).padding({ left: 20, right: 20, top: 24, bottom: 24 });

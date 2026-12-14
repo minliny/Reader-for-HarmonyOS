@@ -4,6 +4,7 @@ import type { BookSource, SourceCheckOutcome } from '../../entry/src/main/ets/co
 import {
   buildSourceCheckSheetRows,
   classifySourceCheckItem,
+  classifySourceCheckOutcome,
   formatSourceCheckDuration,
   initCheckItems,
   mergeCheckItemsWithSources,
@@ -12,12 +13,59 @@ import {
   SOURCE_CHECK_BATCH_CONCURRENCY,
   SOURCE_CHECK_DEPTH_LEVELS,
   sourceCheckConfigSummary,
+  sourceCheckFailureCategoryLabel,
   sourceCheckLevelsForDepth,
   sourceCheckSheetRowChanged,
   sourceCheckSheetRowKey,
   summarizeSourceCheckItems,
   type SourceCheckItemState,
 } from '../../entry/src/main/ets/features/source/application/SourceCheckSession.ts';
+import { sourceCheckRows } from '../../entry/src/main/ets/features/source/application/SourceCheckRows.ts';
+
+type CheckStep = NonNullable<SourceCheckOutcome['report']>['steps'][number];
+
+// Core always reports L1..L5. Requested levels after the failing one are never
+// executed and keep the initial `blocked` status without a reason, matching
+// `source_check_report::start` + `source_check_report::record`.
+const CORE_LEVELS = ['L1', 'L2', 'L3', 'L4', 'L5'] as const;
+
+function coreSteps(
+  failing?: { level: string; status: 'fail' | 'not_supported' | 'cancelled'; reason?: string },
+  requestedThrough: string = 'L5',
+): CheckStep[] {
+  const failIndex = failing === undefined ? CORE_LEVELS.length : CORE_LEVELS.indexOf(failing.level as (typeof CORE_LEVELS)[number]);
+  return CORE_LEVELS.map((level, index): CheckStep => {
+    if (index > CORE_LEVELS.indexOf(requestedThrough as (typeof CORE_LEVELS)[number])) {
+      return { level, requested: false, executed: false, status: 'not_requested', durationMs: 0 };
+    }
+    if (index < failIndex) {
+      return { level, requested: true, executed: true, status: 'pass', durationMs: 20 };
+    }
+    if (index === failIndex && failing !== undefined) {
+      return { level, requested: true, executed: true, status: failing.status, durationMs: 300, reason: failing.reason };
+    }
+    return { level, requested: true, executed: false, status: 'blocked', durationMs: 0 };
+  });
+}
+
+/** Core `source_check_run_failure_kind` vocabulary: the only reasons Core emits. */
+type CoreFailureKind = 'network' | 'login' | 'storage' | 'request' | 'parse';
+
+function coreFailureOutcome(sourceId: string, level: string, kind: CoreFailureKind, failureReason: string): SourceCheckOutcome {
+  const outcome = makeOutcome(sourceId, false, coreSteps({ level, status: 'fail', reason: kind }), [
+    { state: 1, message: 'L1 书源已从持久化存储加载', timestampMs: 12, step: 'import' },
+    { state: -1, message: failureReason, timestampMs: 312, step: 'content', errorKind: kind },
+  ], failureReason);
+  return outcome;
+}
+
+function coreNotSupportedOutcome(sourceId: string, contentKind: 'image' | 'url_only'): SourceCheckOutcome {
+  const outcome = makeOutcome(sourceId, false, coreSteps({ level: 'L5', status: 'not_supported', reason: 'parse' }), [
+    { state: -1, message: `L5: unsupported content kind ${contentKind}; not verified as readable text`, timestampMs: 912, step: 'content', errorKind: 'parse' },
+  ], `L5: unsupported content kind ${contentKind}; not verified as readable text`);
+  outcome.report!.contentKind = contentKind;
+  return outcome;
+}
 
 function makeSource(id: string, name: string, enabled: boolean = true): BookSource {
   return {
@@ -105,14 +153,15 @@ test('structured failure classification distinguishes incomplete, network, auth,
       active: false,
       outcome: makeOutcome(sAuth.sourceId, false, [
         { level: 'L1', requested: true, executed: true, status: 'pass', durationMs: 10 },
-        { level: 'L2', requested: true, executed: true, status: 'blocked', durationMs: 50, reason: 'auth' },
+        { level: 'L2', requested: true, executed: true, status: 'fail', durationMs: 50, reason: 'login' },
+        { level: 'L3', requested: true, executed: false, status: 'blocked', durationMs: 0 },
       ]),
     },
     {
       source: sRule,
       active: false,
       outcome: makeOutcome(sRule.sourceId, false, [
-        { level: 'L1', requested: true, executed: true, status: 'fail', durationMs: 5, reason: 'rule_syntax' },
+        { level: 'L1', requested: true, executed: true, status: 'fail', durationMs: 5, reason: 'parse' },
       ]),
     },
     {
@@ -141,27 +190,27 @@ test('structured failure classification distinguishes incomplete, network, auth,
   assert.equal(classifySourceCheckItem(items[1]), 'network');
   assert.equal(classifySourceCheckItem(items[2]), 'auth');
   assert.equal(classifySourceCheckItem(items[3]), 'rule');
-  assert.equal(classifySourceCheckItem(items[4]), 'incomplete');
+  assert.equal(classifySourceCheckItem(items[4]), 'other');
   assert.equal(classifySourceCheckItem(items[5]), 'incomplete');
 
   const summary = summarizeSourceCheckItems(items);
   assert.equal(summary.total, 7);
   assert.equal(summary.done, 7);
   assert.equal(summary.passed, 1);
-  assert.equal(summary.failed, 6);
+  assert.equal(summary.failed, 5);
   assert.equal(summary.network, 1);
   assert.equal(summary.auth, 1);
   assert.equal(summary.rule, 2);
-  assert.equal(summary.incomplete, 2);
-  // Incomplete items are never eligible for batch disable; already-disabled sources are excluded.
+  assert.equal(summary.other, 1);
+  assert.equal(summary.incomplete, 1);
+  // Error/incomplete items are never eligible for batch disable; already-disabled sources are excluded.
+  // Cancelled ('incomplete') items are excluded from failed and recheckIds.
   assert.deepEqual(summary.recommendedDisableIds, [sRule.sourceId]);
-  assert.deepEqual(summary.allFailedEnabledIds, [sNetwork.sourceId, sAuth.sourceId, sRule.sourceId]);
   assert.deepEqual(summary.recheckIds, [
     sNetwork.sourceId,
     sAuth.sourceId,
     sRule.sourceId,
     sIncomplete.sourceId,
-    sCancelled.sourceId,
     sRuleDisabled.sourceId,
   ]);
 
@@ -356,4 +405,290 @@ test('runSourceCheckBatch caps concurrency, isolates single-source errors, and h
   );
   assert.deepEqual(cancelledStarted, ['https://a.example/', 'https://b.example/']);
   assert.deepEqual(cancelledFinished, []);
+});
+
+test('classification follows the Core step.reason vocabulary instead of guessing rule failures', () => {
+  const cases: Array<{ id: string; outcome: SourceCheckOutcome; source?: BookSource; expected: ReturnType<typeof classifySourceCheckItem>; label: string }> = [
+    { id: 'login', outcome: coreFailureOutcome('https://login.example/', 'L2', 'login', 'L2: source login required'), expected: 'auth', label: '需要登录' },
+    { id: 'auth-alias', outcome: coreFailureOutcome('https://auth-alias.example/', 'L3', 'auth' as CoreFailureKind, 'L3: auth alias'), expected: 'auth', label: '需要登录' },
+    { id: 'network', outcome: coreFailureOutcome('https://network.example/', 'L2', 'network', 'L2: host HTTP failed: connection reset'), expected: 'network', label: '网络异常' },
+    { id: 'storage', outcome: coreFailureOutcome('https://storage.example/', 'L1', 'storage', 'L1: source not found (https://storage.example/)'), expected: 'storage', label: '存储异常' },
+    { id: 'request', outcome: coreFailureOutcome('https://request.example/', 'L2', 'request', 'L2: cannot build search request: missing url'), expected: 'request', label: '请求构建失败' },
+    { id: 'parse', outcome: coreFailureOutcome('https://parse.example/', 'L4', 'parse', 'L4: toc returned 0 chapters (目录失效)'), expected: 'rule', label: '规则失效' },
+    { id: 'not-supported-image', outcome: coreNotSupportedOutcome('https://comic.example/', 'image'), expected: 'notSupported', label: '能力不支持' },
+    { id: 'not-supported-url-only', outcome: coreNotSupportedOutcome('https://urlonly.example/', 'url_only'), expected: 'notSupported', label: '能力不支持' },
+    {
+      id: 'cancelled',
+      outcome: makeOutcome('https://cancelled.example/', false, coreSteps({ level: 'L2', status: 'cancelled' }, 'L2'), [], 'L2: cancelled'),
+      expected: 'incomplete',
+      label: '检测未完成',
+    },
+    {
+      id: 'pass',
+      outcome: makeOutcome('https://pass.example/', true, coreSteps(undefined, 'L2'), [
+        { state: 1000, message: '真实检测完成（220ms）', timestampMs: 220, step: 'search' },
+      ]),
+      expected: 'passed',
+      label: '通过',
+    },
+  ];
+
+  for (const testCase of cases) {
+    const item: SourceCheckItemState = { source: makeSource(testCase.id, testCase.id), outcome: testCase.outcome, active: false };
+    assert.equal(classifySourceCheckItem(item), testCase.expected, testCase.id);
+    assert.equal(sourceCheckFailureCategoryLabel(classifySourceCheckItem(item)), testCase.label, testCase.id);
+  }
+
+  // An unknown/future Core reason is never promoted to "规则失效".
+  const unknown = coreFailureOutcome('https://unknown.example/', 'L3', 'quantum_flux' as CoreFailureKind, 'L3: quantum_flux');
+  const unknownItem: SourceCheckItemState = { source: makeSource('https://unknown.example/', 'Unknown'), outcome: unknown, active: false };
+  assert.equal(classifySourceCheckItem(unknownItem), 'other');
+  assert.equal(sourceCheckFailureCategoryLabel('other'), '未通过');
+});
+
+test('batch disable recommendation is a strict whitelist of enabled, confirmed rule failures', () => {
+  const network = makeSource('https://b-network.example/', 'BNetwork');
+  const login = makeSource('https://b-login.example/', 'BLogin');
+  const storage = makeSource('https://b-storage.example/', 'BStorage');
+  const request = makeSource('https://b-request.example/', 'BRequest');
+  const rule = makeSource('https://b-rule.example/', 'BRule');
+  const ruleDisabled = makeSource('https://b-rule-disabled.example/', 'BRuleDisabled', false);
+  const notSupported = makeSource('https://b-comic.example/', 'BComic');
+  const unknown = makeSource('https://b-unknown.example/', 'BUnknown');
+  const passed = makeSource('https://b-pass.example/', 'BPass');
+
+  const itemOf = (source: BookSource, outcome: SourceCheckOutcome): SourceCheckItemState => ({ source, outcome, active: false });
+  const networkItems = [itemOf(network, coreFailureOutcome(network.sourceId, 'L2', 'network', 'L2: host HTTP failed: timeout'))];
+  const loginItems = [itemOf(login, coreFailureOutcome(login.sourceId, 'L2', 'login', 'L2: source login required'))];
+  const mixedItems = [
+    itemOf(network, coreFailureOutcome(network.sourceId, 'L2', 'network', 'L2: host HTTP failed: timeout')),
+    itemOf(login, coreFailureOutcome(login.sourceId, 'L2', 'login', 'L2: source login required')),
+    itemOf(storage, coreFailureOutcome(storage.sourceId, 'L1', 'storage', `L1: source not found (${storage.sourceId})`)),
+    itemOf(request, coreFailureOutcome(request.sourceId, 'L2', 'request', 'L2: cannot build search request: missing url')),
+    itemOf(rule, coreFailureOutcome(rule.sourceId, 'L2', 'parse', 'L2: search returned 0 books (搜索失效)')),
+    itemOf(ruleDisabled, coreFailureOutcome(ruleDisabled.sourceId, 'L2', 'parse', 'L2: search returned 0 books (搜索失效)')),
+    itemOf(notSupported, coreNotSupportedOutcome(notSupported.sourceId, 'image')),
+    itemOf(unknown, coreFailureOutcome(unknown.sourceId, 'L3', 'quantum_flux' as CoreFailureKind, 'L3: quantum_flux')),
+    itemOf(passed, makeOutcome(passed.sourceId, true, coreSteps(undefined, 'L5'), [])),
+  ];
+
+  // Pure network failure: nothing is recommended for disabling.
+  const pureNetwork = summarizeSourceCheckItems(networkItems);
+  assert.equal(pureNetwork.failed, 1);
+  assert.equal(pureNetwork.network, 1);
+  assert.deepEqual(pureNetwork.recommendedDisableIds, []);
+
+  // Pure login-required failure: nothing is recommended for disabling.
+  const pureLogin = summarizeSourceCheckItems(loginItems);
+  assert.equal(pureLogin.failed, 1);
+  assert.equal(pureLogin.auth, 1);
+  assert.deepEqual(pureLogin.recommendedDisableIds, []);
+
+  // Mixed batch: only the enabled source with a confirmed `parse` rule failure is listed.
+  // `notSupported` counts in `done` + `notSupported` only, never in `failed` or `recheckIds`.
+  const mixed = summarizeSourceCheckItems(mixedItems);
+  assert.equal(mixed.total, 9);
+  assert.equal(mixed.done, 9);
+  assert.equal(mixed.passed, 1);
+  assert.equal(mixed.failed, 7);
+  assert.equal(mixed.network, 1);
+  assert.equal(mixed.auth, 1);
+  assert.equal(mixed.storage, 1);
+  assert.equal(mixed.request, 1);
+  assert.equal(mixed.rule, 2);
+  assert.equal(mixed.notSupported, 1);
+  assert.equal(mixed.other, 1);
+  assert.equal(mixed.incomplete, 0);
+  assert.deepEqual(mixed.recommendedDisableIds, [rule.sourceId]);
+  assert.deepEqual(mixed.recheckIds, [
+    network.sourceId,
+    login.sourceId,
+    storage.sourceId,
+    request.sourceId,
+    rule.sourceId,
+    ruleDisabled.sourceId,
+    unknown.sourceId,
+  ]);
+
+  // The whitelist is recomputed from live enabled state after a manual toggle.
+  const afterDisable = summarizeSourceCheckItems(mixedItems.map((item) =>
+    item.source.sourceId === rule.sourceId ? { ...item, source: { ...item.source, enabled: false } } : item));
+  assert.deepEqual(afterDisable.recommendedDisableIds, []);
+  // ... and a previously disabled rule-failure source joins it once the user re-enables it.
+  const afterEnable = summarizeSourceCheckItems(mixedItems.map((item) =>
+    item.source.sourceId === ruleDisabled.sourceId ? { ...item, source: { ...item.source, enabled: true } } : item));
+  assert.deepEqual(afterEnable.recommendedDisableIds, [rule.sourceId, ruleDisabled.sourceId]);
+
+  // `filter: 'fail'` excludes `notSupported` as well as `passed`.
+  const rows = buildSourceCheckSheetRows({
+    batch: true,
+    items: mixedItems,
+    mode: 'search',
+    requestedLevels: ['L1', 'L2', 'L3', 'L4', 'L5'],
+    filter: 'fail',
+    expandedId: '',
+    logsExpandedId: '',
+    currentStage: '',
+  });
+  const summaryRows = rows.filter((row) => row.kind === 'summary');
+  assert.deepEqual(
+    summaryRows.map((row) => `${row.title}=${row.status}/${row.detail}`),
+    [
+      'BNetwork=network/网络异常',
+      'BLogin=auth/需要登录',
+      'BStorage=storage/存储异常',
+      'BRequest=request/请求构建失败',
+      'BRule=rule/规则失效',
+      'BRuleDisabled=rule/规则失效',
+      'BUnknown=other/未通过',
+    ],
+  );
+  // `notSupported` stays visible under `filter: 'all'`, without turning its step or logs red.
+  const allRows = buildSourceCheckSheetRows({
+    batch: true,
+    items: mixedItems,
+    mode: 'search',
+    requestedLevels: ['L1', 'L2', 'L3', 'L4', 'L5'],
+    filter: 'all',
+    expandedId: notSupported.sourceId,
+    logsExpandedId: notSupported.sourceId,
+    currentStage: '',
+  });
+  assert.equal(allRows.some((row) => row.kind === 'summary' && row.title === 'BComic' && row.status === 'notSupported'), true);
+  assert.equal(allRows.find((row) => row.id === `batch-step:${notSupported.sourceId}:L5`)?.detail, 'not_supported');
+  assert.equal(allRows.find((row) => row.id === `batch-log:${notSupported.sourceId}:0`)?.status, '');
+  // Every failed row keeps its own manual actions (recheck / disable / re-enable) when expanded.
+  for (const item of mixedItems) {
+    if (item.source.sourceId === passed.sourceId) continue;
+    const expanded = buildSourceCheckSheetRows({
+      batch: true,
+      items: mixedItems,
+      mode: 'search',
+      requestedLevels: ['L1', 'L2', 'L3', 'L4', 'L5'],
+      filter: item.source.sourceId === notSupported.sourceId ? 'all' : 'fail',
+      expandedId: item.source.sourceId,
+      logsExpandedId: '',
+      currentStage: '',
+    }).filter((row) => row.sourceId === item.source.sourceId);
+    const actions = expanded.filter((row) => row.kind === 'actions');
+    assert.equal(actions.length, 1, item.source.sourceId);
+    assert.equal(actions[0].enabled, item.source.enabled, item.source.sourceId);
+    assert.equal(actions[0].actionBlocked, false, item.source.sourceId);
+    assert.equal(expanded.filter((row) => row.kind === 'step').length > 0, true, item.source.sourceId);
+  }
+});
+
+test('verdict precedence: a failed step beats a later cancellation and unfinished rows never join the disable whitelist', () => {
+  const itemOf = (source: BookSource, steps: CheckStep[], logs: SourceCheckOutcome['logs'] = [], failureReason?: string): SourceCheckItemState => ({
+    source,
+    outcome: makeOutcome(source.sourceId, false, steps, logs, failureReason),
+    active: false,
+  });
+
+  // A network failure at L2 with a requested L3 that was cancelled: the failure wins, matching the
+  // Android / iOS order (fail before cancelled).
+  const failThenCancelled = coreSteps({ level: 'L2', status: 'fail', reason: 'network' });
+  failThenCancelled[2] = { ...failThenCancelled[2], status: 'cancelled' };
+  const sNetworkCancelled = makeSource('https://net-cancel.example/', 'NetCancel');
+  assert.equal(classifySourceCheckItem(itemOf(sNetworkCancelled, failThenCancelled)), 'network');
+
+  // A Host HTTP failure is reported by the HarmonyOS Host producer as a `HOST_HTTP` log
+  // (SourceWire), without any step reason: it stays a network failure.
+  const sHostHttp = makeSource('https://host-http.example/', 'HostHttp');
+  const hostHttp = itemOf(sHostHttp, coreSteps({ level: 'L2', status: 'fail' }), [
+    { state: -1, message: 'L2 GET https://host-http.example/ → PUBLIC_FIXTURE_NETWORK_DISABLED', timestampMs: 100, step: 'search', errorKind: 'HOST_HTTP' },
+  ], 'L2 GET failed');
+  assert.equal(classifySourceCheckItem(hostHttp), 'network');
+
+  // L1 passed and L2 was requested but never executed: no failure reason anywhere. This row is not a
+  // confirmed rule failure, so it is an ordinary failure outside the whitelist.
+  const sInterrupted = makeSource('https://interrupted.example/', 'Interrupted');
+  const interrupted = itemOf(sInterrupted, [
+    { level: 'L1', requested: true, executed: true, status: 'pass', durationMs: 10 },
+    { level: 'L2', requested: true, executed: false, status: 'blocked', durationMs: 0 },
+  ], [], undefined);
+  assert.equal(classifySourceCheckItem(interrupted), 'other');
+
+  const summary = summarizeSourceCheckItems([hostHttp, interrupted]);
+  assert.equal(summary.failed, 2);
+  assert.equal(summary.network, 1);
+  assert.equal(summary.other, 1);
+  assert.equal(summary.rule, 0);
+  assert.deepEqual(summary.recommendedDisableIds, []);
+});
+
+test('two-phase outcome classification closes blocked, log-fallback, and requested=false loopholes and aligns SourceCheckRows', () => {
+  // fail(parse) + cancelled -> 'rule' (fail beats cancelled)
+  const failParseCancelled = coreSteps({ level: 'L2', status: 'fail', reason: 'parse' });
+  failParseCancelled[2] = { ...failParseCancelled[2], status: 'cancelled' };
+  const outcomeFailCancelled = makeOutcome('https://fail-cancel.example/', false, failParseCancelled, [], 'L2 failed');
+  assert.equal(classifySourceCheckOutcome(outcomeFailCancelled), 'rule');
+
+  // fail(unknown) + not_supported + parse log -> 'other' (never promoted to 'rule')
+  const failUnknownUnsupported = coreSteps({ level: 'L2', status: 'fail', reason: 'quantum_flux' });
+  failUnknownUnsupported[4] = { level: 'L5', requested: true, executed: true, status: 'not_supported', durationMs: 10, reason: 'parse' };
+  const outcomeUnknownUnsupported = makeOutcome('https://unknown-unsupported.example/', false, failUnknownUnsupported, [
+    { state: -1, message: 'parse error log', timestampMs: 10, step: 'content', errorKind: 'parse' },
+  ], 'L2: quantum_flux');
+  assert.equal(classifySourceCheckOutcome(outcomeUnknownUnsupported), 'other');
+
+  // fail(no reason) + not_supported + parse log -> 'other' (blocked log-fallback when not_supported exists)
+  const failNoReasonUnsupported = coreSteps({ level: 'L2', status: 'fail' });
+  failNoReasonUnsupported[4] = { level: 'L5', requested: true, executed: true, status: 'not_supported', durationMs: 10, reason: 'parse' };
+  const outcomeNoReasonUnsupported = makeOutcome('https://noreason-unsupported.example/', false, failNoReasonUnsupported, [
+    { state: -1, message: 'L5 unsupported', timestampMs: 10, step: 'content', errorKind: 'parse' },
+  ], 'L5 unsupported');
+  assert.equal(classifySourceCheckOutcome(outcomeNoReasonUnsupported), 'other');
+
+  // fail(no reason) + parse log (without not_supported) -> 'rule'
+  const outcomeNoReasonRuleLog = makeOutcome('https://noreason-rule.example/', false, coreSteps({ level: 'L2', status: 'fail' }), [
+    { state: -1, message: 'L2 parse failed', timestampMs: 10, step: 'search', errorKind: 'parse' },
+  ], 'L2 parse failed');
+  assert.equal(classifySourceCheckOutcome(outcomeNoReasonRuleLog), 'rule');
+
+  // not_supported(image / url_only) with parse log -> 'notSupported'
+  for (const kind of ['image', 'url_only'] as const) {
+    const unsupported = coreNotSupportedOutcome(`https://${kind}.example/`, kind);
+    assert.equal(classifySourceCheckOutcome(unsupported), 'notSupported', kind);
+    // Single-source sheet: L5 step detail does not append `· parse`, log status is not `'fail'`.
+    const singleRows = buildSourceCheckSheetRows({
+      batch: false,
+      items: [{ source: makeSource(`https://${kind}.example/`, kind), outcome: unsupported, active: false }],
+      mode: 'search',
+      requestedLevels: ['L1', 'L2', 'L3', 'L4', 'L5'],
+      filter: 'all',
+      expandedId: '',
+      logsExpandedId: '',
+      currentStage: '',
+    });
+    assert.equal(singleRows.find((r) => r.id.endsWith(':L5'))?.detail, 'not_supported');
+    assert.equal(singleRows.find((r) => r.kind === 'log')?.status, '');
+  }
+
+  // requested=false with not_supported -> not treated as requested not_supported
+  const unrequestedUnsupported = makeOutcome('https://unrequested.example/', false, [
+    { level: 'L1', requested: true, executed: true, status: 'pass', durationMs: 10 },
+    { level: 'L5', requested: false, executed: true, status: 'not_supported', durationMs: 0, reason: 'parse' },
+  ], [], 'unrequested');
+  assert.equal(classifySourceCheckOutcome(unrequestedUnsupported), 'other');
+
+  // blocked(parse) without fail step -> 'other' (blocked cannot trigger rule classification)
+  const blockedParse = makeOutcome('https://blocked-parse.example/', false, [
+    { level: 'L1', requested: true, executed: true, status: 'pass', durationMs: 10 },
+    { level: 'L2', requested: true, executed: false, status: 'blocked', durationMs: 0, reason: 'parse' },
+  ], [], 'blocked');
+  assert.equal(classifySourceCheckOutcome(blockedParse), 'other');
+
+  // SourceCheckRows aligns with classifySourceCheckOutcome and strips `· parse` on not_supported
+  const sComic = makeSource('https://comic-rows.example/', 'ComicRows');
+  const sCancel = makeSource('https://cancel-rows.example/', 'CancelRows');
+  const comicOutcome = coreNotSupportedOutcome(sComic.sourceId, 'image');
+  const cancelOutcome = makeOutcome(sCancel.sourceId, false, coreSteps({ level: 'L2', status: 'cancelled' }, 'L2'), [], 'L2: cancelled');
+  const flatRows = sourceCheckRows([sComic, sCancel], [sComic.sourceId, sCancel.sourceId], [comicOutcome, cancelOutcome]);
+  const comicReportRow = flatRows.find((r) => r.kind === 'report' && r.text === sComic.sourceId);
+  const comicL5Step = flatRows.find((r) => r.kind === 'step' && r.text === 'L5' && r.id.includes(sComic.sourceId));
+  const cancelReportRow = flatRows.find((r) => r.kind === 'report' && r.text === sCancel.sourceId);
+  assert.equal(comicReportRow?.status, 'not_supported');
+  assert.equal(comicL5Step?.detail, 'not_supported');
+  assert.equal(cancelReportRow?.status, 'cancelled');
 });

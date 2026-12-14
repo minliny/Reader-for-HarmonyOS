@@ -162,6 +162,24 @@ export function decodeSourceLoginSubmission(rawData: unknown, expectedSourceId: 
   };
 }
 
+function summarizeRequestedCheckSteps(
+  requested: SourceCheckReportStep[],
+): { checkState: 'unchecked' | 'passed' | 'failed'; label: string } {
+  if (requested.length > 0 && requested.every((step: SourceCheckReportStep): boolean => step.status === 'pass')) {
+    return { checkState: 'passed', label: '通过' };
+  }
+  if (requested.some((step: SourceCheckReportStep): boolean => step.status === 'fail')) {
+    return { checkState: 'failed', label: '未通过' };
+  }
+  if (requested.some((step: SourceCheckReportStep): boolean => step.status === 'cancelled')) {
+    return { checkState: 'unchecked', label: '未完成' };
+  }
+  if (requested.some((step: SourceCheckReportStep): boolean => step.status === 'not_supported')) {
+    return { checkState: 'unchecked', label: '能力不支持' };
+  }
+  return { checkState: 'unchecked', label: '未完成' };
+}
+
 export function decodeSourceList(
   rawSources: unknown,
   includeReports: boolean,
@@ -214,15 +232,17 @@ export function decodeSourceList(
       : undefined;
     const latest = checkReports !== undefined && checkReports.length > 0 ? checkReports[0] : undefined;
     let lastCheckSummary: string | undefined = undefined;
+    let latestCheckState: 'unchecked' | 'passed' | 'failed' = 'unchecked';
     if (latest !== undefined) {
       const selected = latest.report.steps.filter((step: SourceCheckReportStep): boolean => step.requested);
       const levels = selected.map((step: SourceCheckReportStep): string => step.level).join('、');
-      const passed = selected.every((step: SourceCheckReportStep): boolean => step.status === 'pass');
+      const verdict = summarizeRequestedCheckSteps(selected);
+      latestCheckState = verdict.checkState;
       const mode = latest.report.mode === 'explore' ? '发现' : latest.report.mode === 'search' ? '搜索' : '旧版';
       const budget = latest.report.executionOptions === undefined
         ? '预算未知（旧版记录）'
         : `超时预算 ${latest.report.executionOptions.timeoutMs}ms`;
-      lastCheckSummary = `${latest.stale ? '已过期' : '历史'} · ${mode} ${levels} ${passed ? '通过' : '未通过'} · ${budget} · ` +
+      lastCheckSummary = `${latest.stale ? '已过期' : '历史'} · ${mode} ${levels} ${verdict.label} · ${budget} · ` +
         new Date(latest.checkedAtMs).toLocaleString();
     }
     const entry: BookSource = {
@@ -245,12 +265,9 @@ export function decodeSourceList(
     if (checkReports !== undefined) entry.checkReports = checkReports;
     if (lastCheckSummary !== undefined) entry.lastCheckSummary = lastCheckSummary;
     // Current-rule persisted diagnostics drive the unified status filter.
-    // Expired/cancelled reports do not make a source look freshly checked.
+    // Expired/cancelled/unsupported reports do not make a source look freshly failed.
     if (latest !== undefined && !latest.stale) {
-      const requested = latest.report.steps.filter((step: SourceCheckReportStep): boolean => step.requested);
-      if (requested.length > 0 && requested.every((step: SourceCheckReportStep): boolean => step.status === 'pass')) entry.checkState = 'passed';
-      else if (requested.some((step: SourceCheckReportStep): boolean => step.status === 'fail' || step.status === 'blocked' || step.status === 'not_supported')) entry.checkState = 'failed';
-      else entry.checkState = 'unchecked';
+      entry.checkState = latestCheckState;
     }
     sources.push(entry);
   }

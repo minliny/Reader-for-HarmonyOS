@@ -1,4 +1,9 @@
 import type { BookSource, SourceCheckOutcome } from '../../../common/SourceContracts';
+import {
+  classifySourceCheckOutcome,
+  sourceCheckFailureCategoryLabel,
+  sourceCheckStepDetail,
+} from './SourceCheckSession';
 
 export interface SourceCheckRow {
   id: string;
@@ -24,12 +29,24 @@ export function sourceCheckRows(sources: BookSource[], checkIds: string[], repor
     const occurrence = occurrences.get(trace) ?? 0;
     occurrences.set(trace, occurrence + 1);
     const root = `${trace}:${occurrence}`;
-    rows.push({ id: root, kind: 'report', text: report.sourceId, status: report.available ? 'pass' : 'fail',
-      detail: report.available ? '通过' : report.failureReason ?? '失败' });
+    const category = classifySourceCheckOutcome(report);
+    const rowStatus = category === 'passed'
+      ? 'pass'
+      : category === 'notSupported'
+        ? 'not_supported'
+        : category === 'incomplete'
+          ? 'cancelled'
+          : 'fail';
+    const rowDetail = category === 'passed'
+      ? '通过'
+      : category === 'notSupported' || category === 'incomplete'
+        ? (report.failureReason ?? sourceCheckFailureCategoryLabel(category))
+        : (report.failureReason ?? '失败');
+    rows.push({ id: root, kind: 'report', text: report.sourceId, status: rowStatus, detail: rowDetail });
     let index = 0;
     for (const step of report.report?.steps ?? []) {
       rows.push({ id: `${root}:step:${index++}`, kind: 'step', text: step.level, status: step.status,
-        detail: step.reason ? `${step.status} · ${step.reason}` : step.status });
+        detail: sourceCheckStepDetail(step) });
     }
     index = 0;
     for (const log of report.logs) {
