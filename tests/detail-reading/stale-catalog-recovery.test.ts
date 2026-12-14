@@ -1053,3 +1053,233 @@ test('cross-version book.search recovery rejects blank-author candidates instead
   assert.deepEqual(detailUrls, [legacyBookId]);
   coordinator.close();
 });
+
+test('book.detail transient failures (HTTP 500, 429, 408, NETWORK_ENVIRONMENT) never trigger book.search', async () => {
+  const legacyBookId = `${SOURCE_ID}/v1/book/1805231?sign=old`;
+  const transientErrors: Array<{ label: string; error: Error }> = [
+    {
+      label: 'HTTP 500',
+      error: Object.assign(new Error('HTTP 500'), {
+        code: 'INTERNAL',
+        details: { category: 'SOURCE_HTTP_FAILED', stage: 'book.detail', httpStatus: 500 },
+      }),
+    },
+    {
+      label: 'HTTP 429',
+      error: Object.assign(new Error('HTTP 429'), {
+        code: 'INTERNAL',
+        details: { category: 'SOURCE_HTTP_FAILED', stage: 'book.detail', httpStatus: 429 },
+      }),
+    },
+    {
+      label: 'HTTP 408',
+      error: Object.assign(new Error('HTTP 408'), {
+        code: 'INTERNAL',
+        details: { category: 'SOURCE_HTTP_FAILED', stage: 'book.detail', httpStatus: 408 },
+      }),
+    },
+    {
+      label: 'NETWORK_ENVIRONMENT timeout',
+      error: Object.assign(new Error('request timed out'), {
+        code: 'TIMEOUT',
+        details: { category: 'NETWORK_ENVIRONMENT', phase: 'transport', stage: 'request.dispatch', transient: true },
+      }),
+    },
+  ];
+
+  for (const scenario of transientErrors) {
+    let searchCalls = 0;
+    let detailCalls = 0;
+    let seq = 0;
+    const coordinator = new BookAcquisitionCoordinator(async (method) => {
+      const id = ++seq;
+      const result = (data: Record<string, unknown>) => ({ protocolVersion: 1, requestId: id, type: 'result' as const, data });
+      if (method === 'source.list') {
+        return result({ sources: [{ sourceId: SOURCE_ID, sourceVersion: 'v7', enabled: true }] });
+      }
+      if (method === 'search-book.get') {
+        return result({
+          book: { origin: SOURCE_ID, bookUrl: legacyBookId, name: '重塑千禧年代', author: 'Author', acquisition: { sourceVersion: 'v6' } },
+        });
+      }
+      if (method === 'book.search') {
+        searchCalls += 1;
+        return result({ sourceId: SOURCE_ID, sourceVersion: 'v7', books: [] });
+      }
+      if (method === 'book.detail') {
+        detailCalls += 1;
+        throw scenario.error;
+      }
+      if (method === 'cache.book.status') {
+        return result({ sourceId: SOURCE_ID, bookId: legacyBookId, tocAvailable: false, chapters: [] });
+      }
+      if (method === 'search-book.put') return result({});
+      assert.fail(`unexpected RPC ${method}`);
+    });
+
+    await assert.rejects(
+      coordinator.acquireBook({
+        sourceId: SOURCE_ID,
+        bookId: legacyBookId,
+        detailUrl: legacyBookId,
+        title: '重塑千禧年代',
+        author: 'Author',
+        searchVariables: [],
+      }, { forceRefresh: true }, 'foreground'),
+      `expected failure for ${scenario.label}`,
+    );
+    assert.equal(detailCalls, 1, `${scenario.label} should attempt book.detail once`);
+    assert.equal(searchCalls, 0, `${scenario.label} must never trigger book.search`);
+    coordinator.close();
+  }
+});
+
+test('nested JS HTTP 401 on book.detail triggers foreground book.search recovery', async () => {
+  const legacyBookId = `${SOURCE_ID}/v1/book/nested-401`;
+  const freshCleanUrl = `${SOURCE_ID}/v2/book/nested-401`;
+  const detailUrls: string[] = [];
+  let searchCalls = 0;
+  let seq = 0;
+  const coordinator = new BookAcquisitionCoordinator(async (method, params) => {
+    const id = ++seq;
+    const result = (data: Record<string, unknown>) => ({ protocolVersion: 1, requestId: id, type: 'result' as const, data });
+    if (method === 'source.list') {
+      return result({ sources: [{ sourceId: SOURCE_ID, sourceVersion: 'v7', enabled: true }] });
+    }
+    if (method === 'search-book.get') {
+      return result({
+        book: { origin: SOURCE_ID, bookUrl: legacyBookId, name: '嵌套鉴权书籍', author: 'Author', acquisition: { sourceVersion: 'v6' } },
+      });
+    }
+    if (method === 'book.search') {
+      searchCalls += 1;
+      return result({
+        sourceId: SOURCE_ID,
+        sourceVersion: 'v7',
+        books: [{ bookId: freshCleanUrl, title: '嵌套鉴权书籍', author: 'Author' }],
+      });
+    }
+    if (method === 'book.detail') {
+      const bookUrl = String(params['bookUrl'] ?? '');
+      detailUrls.push(bookUrl);
+      if (bookUrl === legacyBookId) {
+        throw Object.assign(new Error('nested JS HTTP 401'), {
+          code: 'INTERNAL',
+          details: {
+            category: 'SOURCE_HTTP_FAILED',
+            outerStage: 'book.detail',
+            stage: 'js.http',
+            cause: { phase: 'response', httpStatus: 401 },
+          },
+        });
+      }
+      assert.equal(bookUrl, freshCleanUrl);
+      return result({
+        sourceId: SOURCE_ID,
+        sourceVersion: 'v7',
+        contentKind: 'text',
+        tocUrl: `${SOURCE_ID}/toc/nested-401`,
+        book: { bookId: legacyBookId, title: '嵌套鉴权书籍', author: 'Author' },
+      });
+    }
+    if (method === 'book.toc') {
+      return result({
+        sourceId: SOURCE_ID,
+        bookId: legacyBookId,
+        sourceVersion: 'v7',
+        catalogVersion: 'cat-v7',
+        contextVersion: 'ctx-v7',
+        catalogInstalled: true,
+        toc: [{ index: 0, title: '第1章', url: `${SOURCE_ID}/ch/nested-401/0` }],
+      });
+    }
+    if (method === 'cache.book.status') {
+      return result({ sourceId: SOURCE_ID, bookId: legacyBookId, tocAvailable: false, chapters: [] });
+    }
+    assert.fail(`unexpected RPC ${method}`);
+  });
+
+  const session = await coordinator.acquireBook({
+    sourceId: SOURCE_ID,
+    bookId: legacyBookId,
+    detailUrl: legacyBookId,
+    title: '嵌套鉴权书籍',
+    author: 'Author',
+    searchVariables: [],
+  }, { forceRefresh: true }, 'foreground');
+  assert.equal(searchCalls, 1);
+  assert.deepEqual(detailUrls, [legacyBookId, freshCleanUrl]);
+  assert.equal(session.identity.bookId, legacyBookId);
+  assert.equal(session.detailUrl, freshCleanUrl);
+  coordinator.close();
+});
+
+test('resolveFreshDetailTarget refuses ambiguous candidates sharing title/author or canonical URL base with distinct POST options', async () => {
+  const scenarios: Array<{ label: string; legacyBookId: string; candidates: Array<Record<string, unknown>> }> = [
+    {
+      label: 'distinct URLs',
+      legacyBookId: `${SOURCE_ID}/v1/book/ambig`,
+      candidates: [
+        { bookId: `${SOURCE_ID}/v2/book/ambig-a`, title: '重名书', author: 'Author' },
+        { bookId: `${SOURCE_ID}/v2/book/ambig-b`, title: '重名书', author: 'Author' },
+      ],
+    },
+    {
+      label: 'distinct POST inline options sharing canonical URL base',
+      legacyBookId: `${SOURCE_ID}/api/book,{"method":"POST","body":"id=000"}`,
+      candidates: [
+        { bookId: `${SOURCE_ID}/api/book,{"method":"POST","body":"id=111"}`, title: '重名书', author: 'Author' },
+        { bookId: `${SOURCE_ID}/api/book,{"method":"POST","body":"id=222"}`, title: '重名书', author: 'Author' },
+      ],
+    },
+  ];
+
+  for (const scenario of scenarios) {
+    let searchCalls = 0;
+    const detailUrls: string[] = [];
+    let seq = 0;
+    const coordinator = new BookAcquisitionCoordinator(async (method, params) => {
+      const id = ++seq;
+      const result = (data: Record<string, unknown>) => ({ protocolVersion: 1, requestId: id, type: 'result' as const, data });
+      if (method === 'source.list') {
+        return result({ sources: [{ sourceId: SOURCE_ID, sourceVersion: 'v7', enabled: true }] });
+      }
+      if (method === 'search-book.get') {
+        return result({
+          book: { origin: SOURCE_ID, bookUrl: scenario.legacyBookId, name: '重名书', author: 'Author', acquisition: { sourceVersion: 'v6' } },
+        });
+      }
+      if (method === 'book.search') {
+        searchCalls += 1;
+        return result({ sourceId: SOURCE_ID, sourceVersion: 'v7', books: scenario.candidates });
+      }
+      if (method === 'book.detail') {
+        detailUrls.push(String(params['bookUrl'] ?? ''));
+        throw Object.assign(new Error('HTTP 401'), {
+          code: 'INTERNAL',
+          details: { category: 'SOURCE_HTTP_FAILED', stage: 'book.detail', httpStatus: 401 },
+        });
+      }
+      if (method === 'cache.book.status') {
+        return result({ sourceId: SOURCE_ID, bookId: scenario.legacyBookId, tocAvailable: false, chapters: [] });
+      }
+      if (method === 'search-book.put') return result({});
+      assert.fail(`unexpected RPC ${method}`);
+    });
+
+    await assert.rejects(
+      coordinator.acquireBook({
+        sourceId: SOURCE_ID,
+        bookId: scenario.legacyBookId,
+        detailUrl: scenario.legacyBookId,
+        title: '重名书',
+        author: 'Author',
+        searchVariables: [],
+      }, { forceRefresh: true }, 'foreground'),
+      `expected ambiguity rejection for ${scenario.label}`,
+    );
+    assert.equal(searchCalls, 1, `${scenario.label} should inspect search results once`);
+    assert.deepEqual(detailUrls, [scenario.legacyBookId], `${scenario.label} must not pick ambiguous candidate`);
+    coordinator.close();
+  }
+});

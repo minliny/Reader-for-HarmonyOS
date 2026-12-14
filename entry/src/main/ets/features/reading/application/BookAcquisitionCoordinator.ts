@@ -104,12 +104,40 @@ function canonicalLegadoUrlBase(raw: string): string {
   return stripLegadoInlineUrlOptions(raw) ?? raw.trim();
 }
 
+function nestedBookDetailHttpStatus(error: unknown): number | undefined {
+  const raw = objectValue(error);
+  const event = objectValue(raw?.['event']);
+  const failure = objectValue(event?.['error']) ?? objectValue(raw?.['error']) ?? raw;
+  const details = objectValue(failure?.['details']);
+  if (details?.['category'] !== 'SOURCE_HTTP_FAILED') return undefined;
+  const outer = details['outerStage'] ?? details['stage'];
+  if (outer !== 'book.detail') return undefined;
+  const cause = objectValue(details['cause']);
+  if (cause !== undefined && cause['phase'] === 'response') {
+    const nested = cause['httpStatus'] ?? cause['status'];
+    if (typeof nested === 'number' && Number.isInteger(nested) && nested >= 400 && nested <= 599) return nested;
+  }
+  const top = details['httpStatus'] ?? details['status'];
+  return typeof top === 'number' && Number.isInteger(top) && top >= 400 && top <= 599 ? top : undefined;
+}
+
 function isBookDetailHttpAuthRejection(error: unknown): boolean {
   if (!(error instanceof RemoteReadingGatewayError) || error.command !== 'book.detail') return false;
   if (error.category === 'SOURCE_AUTH_REQUIRED') return true;
   if (error.category !== 'SOURCE_HTTP_FAILED') return false;
-  const status = error.diagnostic?.httpStatus ?? coreHttpResponseStatus(error.causeValue, 'book.detail');
-  return status !== undefined && status >= 400 && status < 500 && status !== 429;
+  const status = error.diagnostic?.httpStatus ??
+    coreHttpResponseStatus(error.causeValue, 'book.detail') ??
+    nestedBookDetailHttpStatus(error.causeValue);
+  return status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429;
+}
+
+function pickUnambiguousDetailTarget(matches: ResolvedDetailTarget[]): ResolvedDetailTarget | undefined {
+  if (matches.length === 0) return undefined;
+  const first = matches[0];
+  return matches.every((candidate): boolean =>
+    candidate.detailUrl === first.detailUrl &&
+    sameRemoteVariables(candidate.searchVariables, first.searchVariables))
+    ? first : undefined;
 }
 
 function sameRemoteVariables(left: RemoteReadingVariable[] | undefined, right: RemoteReadingVariable[] | undefined): boolean {
@@ -1286,7 +1314,8 @@ export class BookAcquisitionCoordinator {
     const rawBooks = searchResult.data['books'];
     if (!Array.isArray(rawBooks)) return undefined;
     const oldCanonical = canonicalLegadoUrlBase(actual.detailUrl);
-    const fallbackMatches: Array<{ target: ResolvedDetailTarget; canonical: string }> = [];
+    const exactCanonicalMatches: ResolvedDetailTarget[] = [];
+    const fallbackMatches: ResolvedDetailTarget[] = [];
     for (const item of rawBooks) {
       const row = objectValue(item);
       if (row === undefined) continue;
@@ -1308,17 +1337,15 @@ export class BookAcquisitionCoordinator {
       const candCanonical = canonicalLegadoUrlBase(candDetailUrl);
       const target: ResolvedDetailTarget = { detailUrl: candDetailUrl, searchVariables: candVariables };
       if (oldCanonical.length > 0 && candCanonical === oldCanonical) {
-        return target;
-      }
-      fallbackMatches.push({ target, canonical: candCanonical });
-    }
-    if (fallbackMatches.length > 0) {
-      const firstCanonical = fallbackMatches[0].canonical;
-      if (fallbackMatches.every((entry): boolean => entry.canonical === firstCanonical)) {
-        return fallbackMatches[0].target;
+        exactCanonicalMatches.push(target);
+      } else {
+        fallbackMatches.push(target);
       }
     }
-    return undefined;
+    if (exactCanonicalMatches.length > 0) {
+      return pickUnambiguousDetailTarget(exactCanonicalMatches);
+    }
+    return pickUnambiguousDetailTarget(fallbackMatches);
   }
 
   private drainPreparations(): void {

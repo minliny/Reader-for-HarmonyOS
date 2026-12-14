@@ -207,3 +207,40 @@ test('ReadingEntryPreparation normalizes persistedCompletedRevision and persiste
 
   prep.close();
 });
+
+test('empty and trailing-slash shelf projectionRevisions are safely ignored without scanning', async () => {
+  let loadSeedsCalls = 0;
+  let coordinatorCalls = 0;
+  let prep!: InstanceType<typeof ReadingEntryPreparation>;
+  const runtime = {
+    supportsCoreCapability: (cap: string) => cap === 'reading.entry.prepare.v1',
+    readingEntryPreparations: () => prep,
+    bookAcquisitions: () => ({
+      visibilityChanged: () => {},
+      request: async () => {
+        coordinatorCalls += 1;
+        assert.fail('empty or trailing-slash clock must not dispatch RPC');
+      },
+    }),
+  } as unknown as ReaderRuntimeOwner;
+
+  prep = new ReadingEntryPreparation(runtime as never);
+  const host = new ReadingEntryHost(runtime);
+  const loadSeeds = async () => {
+    loadSeedsCalls += 1;
+    return [{ sourceId: 'src-1', bookId: 'b1' }];
+  };
+
+  for (const invalidRevision of ['', 'filter-a/']) {
+    await prep.preparePersistedShelf(invalidRevision, loadSeeds, () => true);
+    const diagnostics: string[] = [];
+    host.preparePersisted(makePreparationContext({ value: invalidRevision }, diagnostics));
+    await new Promise(resolve => setTimeout(resolve, 300));
+    assert.deepEqual(diagnostics, []);
+  }
+  assert.equal(loadSeedsCalls, 0);
+  assert.equal(coordinatorCalls, 0);
+
+  prep.close();
+  host.retire();
+});
