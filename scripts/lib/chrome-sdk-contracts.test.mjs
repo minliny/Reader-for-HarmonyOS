@@ -2180,3 +2180,45 @@ test('WebDAV backup password placeholder reflects saved credential reuse vs requ
     property(node.arguments[0], 'label').text === '备份密码'), '备份密码 row');
   assert.equal(property(backupRow.arguments[0], 'placeholder').getText(), 'this.backupPasswordPlaceholder()');
 });
+
+test('ReadingSurface, ReaderReadingSurfaceHost, and ReaderPageTurnController wire runtime status bar visibility into bookmark ribbon and StatusBarPaper', () => {
+  const surfaceFile = 'features/reading/ui/ReadingSurface.ets';
+  const surfaceTree = parse(`entry/src/main/ets/${surfaceFile}`);
+  const surfaceStruct = ownerDeclaration(surfaceTree, 'ReadingSurface');
+  const topInfoProp = one(surfaceStruct.members.filter(node =>
+    ts.isPropertyDeclaration(node) && node.name.getText() === 'topInfoSuppressed'), 'ReadingSurface.topInfoSuppressed');
+  assert.ok(ts.getDecorators(topInfoProp)?.some(d => d.expression.getText() === "StorageProp('readerTopInfoSuppressed')"));
+  assert.equal(topInfoProp.initializer?.getText(), 'false');
+  const surfaceBuild = method(surfaceFile, 'build', 'ReadingSurface');
+  const ribbonSuppressedCall = one(descendants(surfaceBuild, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'readerBookmarkRibbonSuppressed'), 'readerBookmarkRibbonSuppressed call');
+  assert.deepEqual(
+    ribbonSuppressedCall.arguments.map(arg => arg.getText()),
+    ['this.topInfoSuppressed', 'this.bookmark.topAccessoryY', 'this.layout'],
+  );
+
+  const hostFile = 'features/reading/ui/ReaderReadingSurfaceHost.ets';
+  const effectiveStatusDecl = methodDeclaration(hostFile, 'effectiveStatusBarVisible', 'ReaderMountedReadingScene');
+  assert.equal(effectiveStatusDecl.type?.getText(), 'boolean');
+  assert.ok(descendants(effectiveStatusDecl.body, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'readerStatusBarTemporarilyVisible').length === 1);
+  const hostBuild = method(hostFile, 'build', 'ReaderMountedReadingScene');
+  const statusGuardIf = one(descendants(hostBuild, node => ts.isIfStatement(node) &&
+    node.expression.getText() === 'this.effectiveStatusBarVisible()' &&
+    components(node.thenStatement, 'ReaderStatusBarPaper').length === 1), 'effectiveStatusBarVisible -> ReaderStatusBarPaper');
+  assert.ok(statusGuardIf);
+
+  const turnFile = 'features/reading/ui/ReaderPageTurnController.ets';
+  const pullPaperTopDecl = methodDeclaration(turnFile, 'bookmarkPullPaperTop', 'ReaderPageTurnController');
+  assert.equal(pullPaperTopDecl.type?.getText(), 'number');
+  const pullCall = one(descendants(pullPaperTopDecl.body, node => ts.isCallExpression(node) &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    node.expression.name.text === 'bookmarkPullPaperTop'), 'pageGeometry.bookmarkPullPaperTop');
+  assert.deepEqual(pullCall.arguments.map(arg => arg.getText()), ['layout', 'hideStatusBar']);
+
+  const snapshotMethod = method(turnFile, 'buildBookmarkSnapshot', 'ReaderPageTurnController');
+  const ribbonCall = one(descendants(snapshotMethod, node => ts.isCallExpression(node) &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    node.expression.name.text === 'bookmarkRibbonPaperTop'), 'pageGeometry.bookmarkRibbonPaperTop');
+  assert.deepEqual(ribbonCall.arguments.map(arg => arg.getText()), ['layout', 'hideStatusBar', 'cornerLayout']);
+});
