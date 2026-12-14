@@ -929,8 +929,8 @@ test('download rows use in-place @ObjectLink models, stable track geometry, and 
   assert.match(bookRow, /@ObjectLink\s+model:\s*DownloadBookRowModel\b/);
   assert.match(bookRow, /\bdownloadBookRowHasTrack\s*\(/);
   assert.match(bookRow, /\bDOWNLOAD_BOOK_ROW_TRACK_HEIGHT_VP\b/);
-  assert.match(bookRow, /\.maxLines\s*\(/);
-  assert.match(bookRow, /\benableSmoothEffect\s*:/);
+  assert.match(bookRow, /\.maxLines\s*\(\s*this\.systemFontScale\s*>=\s*1\.6\s*\?\s*2\s*:\s*1\s*\)/);
+  assert.match(bookRow, /\benableSmoothEffect\s*:\s*!this\.reduceMotion\b/);
 
   const chapterRow = read('features/downloads/ui/SharedDownloadChapterRow.ets');
   assert.match(chapterRow, /@ObjectLink\s+model:\s*DownloadChapterRowModel\b/);
@@ -942,4 +942,5 @@ test('download rows use in-place @ObjectLink models, stable track geometry, and 
   assert.match(scene, /onActions:\s*\(\s*\)\s*:\s*void\s*=>\s*this\.openBookActionsByKey\s*\(\s*row\.key\s*\)/);
   assert.match(scene, /onRead:\s*\(\s*control:\s*SharedDownloadReadingControl\s*\)\s*:\s*void\s*=>\s*this\.activateChapterByKey\s*\(\s*row\.index\s*,\s*row\.key\s*,\s*control\s*\)/);
   assert.match(scene, /this\.paint\.hydratingKeys\.includes\s*\(/);
+  assert.match(scene, /private\s+detailSavedSummary\s*\([\s\S]*?if\s*\(\s*this\.paint\.hydratingKeys\.includes\s*\(\s*book\.key\s*\)\s*\)\s*return\s*'正在读取章节';[\s\S]*?'暂无可显示的章节'/);
 });

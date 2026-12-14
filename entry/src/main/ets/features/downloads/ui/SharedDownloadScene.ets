@@ -382,7 +382,10 @@ export struct SharedDownloadScene {
 
   private detailSavedSummary(book: DownloadBookView | undefined): string {
     if (book === undefined) return '';
-    if (!book.ready) return '正在读取章节';
+    if (!book.ready) {
+      if (this.paint.hydratingKeys.includes(book.key)) return '正在读取章节';
+      return book.error.length > 0 ? book.error : '暂无可显示的章节';
+    }
     if (book.book.sourceId === 'local') return `本地 ${book.chapters.length} 章`;
     return `已下载 ${book.saved()} / ${book.chapters.length} 章`;
   }

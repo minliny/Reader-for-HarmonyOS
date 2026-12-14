@@ -126,6 +126,7 @@ function makeCacheStatusData(sourceId: string, bookId: string, options: {
 
 interface MockOwnerOptions {
   shelfBooks?: () => ShelfBook[];
+  onShelfList?: () => Promise<ShelfBook[]> | ShelfBook[];
   coordinatorBooks?: () => ShelfBook[];
   completedBooks?: () => Promise<Array<{ sourceId: string; bookId: string }>>;
   onStatus?: (sourceId: string, bookId: string) => Promise<JsonObject> | JsonObject;
@@ -137,11 +138,13 @@ function createMockOwner(options: MockOwnerOptions = {}) {
   let jobs: SharedDownloadJob[] = [];
   let listener: ((snapshot: SharedDownloadCoordinatorSnapshot) => void) | undefined;
   const statusCalls: string[] = [];
+  const shelfListCalls: number[] = [];
 
   const handleRequest = async (method: string, params: JsonObject = {}): Promise<ReaderCoreResultEvent> => {
     if (options.onRequest) return options.onRequest(method, params);
     if (method === 'bookshelf.list') {
-      const books = options.shelfBooks ? options.shelfBooks() : [];
+      shelfListCalls.push(Date.now());
+      const books = options.onShelfList ? await options.onShelfList() : (options.shelfBooks ? options.shelfBooks() : []);
       const offset = Number(params['offset'] ?? 0);
       const limit = Number(params['limit'] ?? 48);
       const page = books.slice(offset, offset + limit);
@@ -215,6 +218,7 @@ function createMockOwner(options: MockOwnerOptions = {}) {
   return {
     owner,
     statusCalls,
+    shelfListCalls,
     emitJobs(nextJobs: SharedDownloadJob[], changedBook?: ShelfBook) {
       jobs = nextJobs.slice();
       listener?.({
@@ -700,4 +704,398 @@ test('downloadBookRowHasTrack and canSelectDownloadBook enforce track/selection 
   assert.equal(canSelectDownloadBook(new DownloadBookView(makeShelfBook(1, { sourceId: 's1', contentKind: 'manga' }))), true);
   assert.equal(canSelectDownloadBook(new DownloadBookView(makeShelfBook(2, { sourceId: 'local', contentKind: 'text' }))), false);
   assert.equal(canSelectDownloadBook(new DownloadBookView(makeShelfBook(3, { sourceId: 's1', contentKind: 'audio' }))), false);
+});
+
+test('HIGH-1a: retire -> open(fresh/readerRequest) keeps warm ready/chapters/kind with fresh metadata and transient loadAll error keeps savedRows', async () => {
+  let shelf = [
+    makeShelfBook(0, {
+      title: 'Old Title',
+      author: 'Old Author',
+      coverUrl: 'https://example.test/old.jpg',
+      contentKind: undefined,
+    }),
+  ];
+  let shelfGate: Deferred<ShelfBook[]> | undefined;
+  let statusGate: Deferred<JsonObject> | undefined;
+  let failShelf = false;
+
+  const { owner } = createMockOwner({
+    onShelfList: async () => {
+      if (failShelf) throw new Error('TRANSIENT_SHELF_FAIL');
+      if (shelfGate !== undefined) return shelfGate.promise;
+      return shelf;
+    },
+    onStatus: (sourceId, bookId) => {
+      if (statusGate !== undefined) return statusGate.promise;
+      return makeCacheStatusData(sourceId, bookId, {
+        chapters: [{ index: 0, title: 'Ep 1', url: 'https://example.test/b0/0', state: 'missing', mangaManifestVersion: 'm1' }],
+      });
+    },
+  });
+
+  const presentation = new SharedDownloadPresentation();
+  presentation.open(owner as never, 'open-1', () => true, { kind: 'fresh', detailKey: '' }, undefined, () => {});
+  await flushMicrotasks(20);
+  assert.equal(presentation.paint.rows[0].ready, true);
+  assert.equal(presentation.paint.rows[0].kind, 'manga');
+
+  // retire -> open('fresh') retains warm ready/chapters/kind while updating metadata
+  presentation.retire();
+  shelf = [
+    makeShelfBook(0, {
+      title: 'Fresh Title',
+      author: 'Fresh Author',
+      coverUrl: 'https://example.test/fresh.jpg',
+      contentKind: undefined,
+    }),
+  ];
+  statusGate = deferred<JsonObject>();
+  presentation.open(owner as never, 'open-2', () => true, { kind: 'fresh', detailKey: '' }, undefined, () => {});
+  await flushMicrotasks(15);
+
+  assert.equal(presentation.paint.rows.length, 1);
+  assert.equal(presentation.paint.rows[0].book.title, 'Fresh Title');
+  assert.equal(presentation.paint.rows[0].book.author, 'Fresh Author');
+  assert.equal(presentation.paint.rows[0].book.coverUrl, 'https://example.test/fresh.jpg');
+  assert.equal(presentation.paint.rows[0].ready, true);
+  assert.equal(presentation.paint.rows[0].kind, 'manga');
+  assert.equal(presentation.paint.rows[0].chapters.length, 1);
+  statusGate.resolve(makeCacheStatusData('s1', 'b0', {
+    chapters: [{ index: 0, title: 'Ep 1', url: 'https://example.test/b0/0', state: 'missing', mangaManifestVersion: 'm1' }],
+  }));
+  await flushMicrotasks(15);
+
+  // retire -> open('readerRequest') also retains warm cache with fresh metadata
+  presentation.retire();
+  shelf = [makeShelfBook(0, { title: 'ReaderRequest Title', contentKind: undefined })];
+  statusGate = deferred<JsonObject>();
+  presentation.open(owner as never, 'open-3', () => true, { kind: 'readerRequest', detailKey: downloadKey('s1', 'b0') }, undefined, () => {});
+  await flushMicrotasks(15);
+  assert.equal(presentation.paint.rows[0].book.title, 'ReaderRequest Title');
+  assert.equal(presentation.paint.rows[0].ready, true);
+  assert.equal(presentation.paint.rows[0].kind, 'manga');
+  statusGate.resolve(makeCacheStatusData('s1', 'b0', {
+    chapters: [{ index: 0, title: 'Ep 1', url: 'https://example.test/b0/0', state: 'missing', mangaManifestVersion: 'm1' }],
+  }));
+  await flushMicrotasks(15);
+
+  // Transient loadAll() error on open('fresh') must NOT wipe prior savedRows
+  statusGate = undefined;
+  failShelf = true;
+  presentation.open(owner as never, 'open-4', () => true, { kind: 'fresh', detailKey: '' }, undefined, () => {});
+  await flushMicrotasks(20);
+  assert.equal(presentation.paint.loading, false);
+  assert.ok(presentation.paint.error.length > 0);
+  assert.equal(presentation.captureReturn(owner as never).rows.length, 1, 'transient loadAll error must not wipe savedRows');
+
+  // Even during Phase-A while loadAll() is still pending, savedRows stays intact
+  failShelf = false;
+  shelfGate = deferred<ShelfBook[]>();
+  presentation.open(owner as never, 'open-5', () => true, { kind: 'fresh', detailKey: '' }, undefined, () => {});
+  await flushMicrotasks(10);
+  assert.equal(presentation.captureReturn(owner as never).rows.length, 1, 'Phase-A publishPaintOnly must not wipe savedRows');
+  shelfGate.resolve(shelf);
+  await flushMicrotasks(20);
+  presentation.dispose();
+});
+
+test('HIGH-1b: switching from ownerA to ownerB leaks zero warm rows and dispose -> restoreReturn restores validState', async () => {
+  const { owner: ownerA } = createMockOwner({
+    shelfBooks: () => [makeShelfBook(0, { title: 'Owner A Book', contentKind: undefined })],
+    onStatus: (sourceId, bookId) => makeCacheStatusData(sourceId, bookId, {
+      chapters: [{ index: 0, title: 'A Ep 1', url: 'https://example.test/b0/0', state: 'missing', mangaManifestVersion: 'a1' }],
+    }),
+  });
+  const ownerBShelfGate = deferred<ShelfBook[]>();
+  const ownerBStatusGate = deferred<JsonObject>();
+  const { owner: ownerB } = createMockOwner({
+    onShelfList: () => ownerBShelfGate.promise,
+    onStatus: () => ownerBStatusGate.promise,
+  });
+
+  const presentation = new SharedDownloadPresentation();
+  presentation.open(ownerA as never, 'open-a', () => true, { kind: 'fresh', detailKey: '' }, undefined, () => {});
+  await flushMicrotasks(20);
+  const savedFromA = presentation.captureReturn(ownerA as never);
+  assert.equal(savedFromA.rows.length, 1);
+  assert.equal(savedFromA.rows[0].ready, true);
+
+  // Switch directly to ownerB with open('fresh')
+  presentation.open(ownerB as never, 'open-b', () => true, { kind: 'fresh', detailKey: '' }, undefined, () => {});
+  assert.deepEqual(presentation.captureReturn(ownerB as never).rows, [], 'ownerB must not inherit ownerA savedRows');
+  ownerBShelfGate.resolve([makeShelfBook(0, { title: 'Owner B Book', contentKind: 'text' })]);
+  await flushMicrotasks(15);
+
+  assert.equal(presentation.paint.rows.length, 1);
+  assert.equal(presentation.paint.rows[0].book.title, 'Owner B Book');
+  assert.equal(presentation.paint.rows[0].ready, false, 'ownerB same-key row must not warm-backfill from ownerA');
+  assert.equal(presentation.paint.rows[0].chapters.length, 0);
+
+  ownerBStatusGate.resolve(makeCacheStatusData('s1', 'b0'));
+  await flushMicrotasks(15);
+
+  // dispose() -> restoreReturn(ownerA, validState) must restore ownerA savedRows
+  presentation.dispose();
+  assert.deepEqual(presentation.captureReturn(ownerA as never).rows, []);
+  presentation.restoreReturn(ownerA as never, savedFromA);
+  const restored = presentation.captureReturn(ownerA as never);
+  assert.equal(restored.rows.length, 1, 'restoreReturn after dispose must restore valid savedRows');
+  assert.equal(restored.rows[0].book.title, 'Owner A Book');
+  presentation.dispose();
+});
+
+test('HIGH-1c: holdForRestore + flushRegisteredLibraryCaches clears mounted state without auto-reload and fences in-flight callbacks', async () => {
+  const scope = new ReaderLibraryActivationScope();
+  let shelf = [makeShelfBook(0), makeShelfBook(1)];
+  let reloadGate: Deferred<JsonObject> | undefined;
+  let refreshGate: Deferred<JsonObject> | undefined;
+  const { owner, shelfListCalls, emitJobs } = createMockOwner({
+    shelfBooks: () => shelf,
+    activationScope: scope,
+    onStatus: (_sourceId, bookId) => {
+      if (bookId === 'b0' && reloadGate !== undefined) return reloadGate.promise;
+      if (bookId === 'b1' && refreshGate !== undefined) return refreshGate.promise;
+      return makeCacheStatusData('s1', bookId);
+    },
+  });
+
+  const presentation = new SharedDownloadPresentation();
+  reloadGate = deferred<JsonObject>();
+  presentation.open(owner as never, 'mounted-id', () => true, { kind: 'fresh', detailKey: '' }, undefined, () => {});
+  await flushMicrotasks(10);
+  const shelfCallsBeforeReset = shelfListCalls.length;
+
+  refreshGate = deferred<JsonObject>();
+  const staleRefresh = presentation.refreshBook('mounted-id', shelf[1]);
+  assert.equal(presentation.paint.hydratingKeys.includes(downloadKey('s1', 'b1')), true);
+
+  // Simulate library replacement holdForRestore + cache flush while mounted with in-flight reload & refreshBook
+  const release = scope.holdForRestore()!;
+  assert.ok(release);
+  flushRegisteredLibraryCaches(undefined, owner);
+
+  assert.deepEqual(presentation.paint.rows, []);
+  assert.deepEqual(presentation.paint.jobs, []);
+  assert.equal(presentation.paint.loading, false);
+  assert.equal(presentation.paint.error, '');
+  assert.deepEqual(presentation.paint.hydratingKeys, []);
+  assert.equal(shelfListCalls.length, shelfCallsBeforeReset, 'resetActivationCache must not auto-trigger reload()');
+
+  // Coordinator emit during holdForRestore / after resetActivationCache must NOT repopulate paint.jobs
+  emitJobs([{
+    key: downloadKey('s1', 'b0'),
+    sourceId: 's1',
+    bookId: 'b0',
+    book: shelf[0],
+    status: 'downloading',
+    requestedIndexes: [0],
+    retainedIndexes: [],
+    pausedIndexes: [],
+    completedChapters: 0,
+    processedChapters: 0,
+    totalChapters: 1,
+    error: '',
+    revision: 99,
+  }]);
+  assert.deepEqual(presentation.paint.jobs, [], 'subscribe emit after activation reset must be ignored');
+
+  // Settle stale in-flight callbacks while retired/reset -> must NOT pollute paint or refreshingCounts
+  reloadGate.resolve(makeCacheStatusData('s1', 'b0'));
+  refreshGate.resolve(makeCacheStatusData('s1', 'b1'));
+  await staleRefresh;
+  await flushMicrotasks(15);
+  assert.deepEqual(presentation.paint.rows, []);
+  assert.deepEqual(presentation.paint.hydratingKeys, []);
+
+  // Complete library replacement and trigger reload on the same opening
+  release(true);
+  shelf = [makeShelfBook(2)];
+  reloadGate = undefined;
+  refreshGate = undefined;
+  await presentation.reload('mounted-id');
+  assert.equal(presentation.paint.rows.length, 1);
+  assert.equal(presentation.paint.rows[0].key, downloadKey('s1', 'b2'));
+
+  // Second reset on the same opening must still work (reload re-bound savedOwner reset)
+  flushRegisteredLibraryCaches(undefined, owner);
+  assert.deepEqual(presentation.paint.rows, []);
+  assert.deepEqual(presentation.captureReturn(owner as never).rows, []);
+  presentation.dispose();
+});
+
+test('HIGH-2: stale Opening 1 scheduleBookRefresh does not clear Opening 2 lock or steal queued refresh', async () => {
+  const b0 = makeShelfBook(0);
+  const key0 = downloadKey(b0.sourceId, b0.bookId);
+  let statusCall = 0;
+  const open1RefreshGate = deferred<JsonObject>();
+  const open2FirstGate = deferred<JsonObject>();
+  const open2QueuedGate = deferred<JsonObject>();
+
+  const { owner, emitJobs } = createMockOwner({
+    shelfBooks: () => [b0],
+    onStatus: (sourceId, bookId) => {
+      statusCall += 1;
+      if (statusCall === 2) return open1RefreshGate.promise;
+      if (statusCall === 4) return open2FirstGate.promise;
+      if (statusCall === 5) return open2QueuedGate.promise;
+      return makeCacheStatusData(sourceId, bookId);
+    },
+  });
+
+  const makeChangedJob = (rev: number): SharedDownloadJob => ({
+    key: key0,
+    sourceId: b0.sourceId,
+    bookId: b0.bookId,
+    book: b0,
+    status: 'downloading',
+    requestedIndexes: [0],
+    retainedIndexes: [],
+    pausedIndexes: [],
+    completedChapters: rev,
+    processedChapters: rev,
+    totalChapters: 3,
+    error: '',
+    revision: rev,
+  });
+
+  const presentation = new SharedDownloadPresentation();
+  let currentId = 'open-1';
+  presentation.open(owner as never, 'open-1', () => currentId === 'open-1', { kind: 'fresh', detailKey: '' }, undefined, () => {});
+  await flushMicrotasks(15); // statusCall 1 (reload)
+
+  // Opening 1 triggers slow scheduleBookRefresh via subscribe
+  emitJobs([makeChangedJob(1)], b0); // statusCall 2 (open1RefreshGate)
+  await flushMicrotasks(5);
+
+  // Switch to Opening 2 while Opening 1's scheduleBookRefresh is still pending
+  currentId = 'open-2';
+  presentation.open(owner as never, 'open-2', () => currentId === 'open-2', { kind: 'fresh', detailKey: '' }, undefined, () => {});
+  await flushMicrotasks(15); // statusCall 3 (reload)
+
+  // Opening 2 gets in-flight + queued scheduleBookRefresh on the SAME key
+  emitJobs([makeChangedJob(2)], b0); // statusCall 4 (open2FirstGate)
+  await flushMicrotasks(5);
+  emitJobs([makeChangedJob(3)], b0); // queued in Opening 2's bookRefreshQueued!
+  await flushMicrotasks(5);
+
+  // Now settle Opening 1's stale refresh -> must NOT clear Opening 2's lock or drop Opening 2's queued refresh
+  open1RefreshGate.resolve(makeCacheStatusData(b0.sourceId, b0.bookId, {
+    chapters: [{ index: 0, title: 'Open1 Stale', url: 'https://example.test/b0/0', state: 'missing', cachedBytes: 0 }],
+  }));
+  await flushMicrotasks(15);
+
+  // Trigger another emit on Opening 2 while open2FirstGate is STILL in-flight: must queue, NOT start parallel call #6
+  emitJobs([makeChangedJob(4)], b0);
+  await flushMicrotasks(5);
+  assert.equal(statusCall, 4, 'Opening 1 finally must not have cleared Opening 2 bookRefreshInFlight lock');
+
+  open2FirstGate.resolve(makeCacheStatusData(b0.sourceId, b0.bookId, {
+    chapters: [{ index: 0, title: 'Open2 First', url: 'https://example.test/b0/0', state: 'completed', cachedBytes: 10 }],
+  }));
+  await flushMicrotasks(15);
+  assert.equal(statusCall, 5, 'Opening 2 queued refresh must run after Opening 2 first refresh finishes');
+
+  open2QueuedGate.resolve(makeCacheStatusData(b0.sourceId, b0.bookId, {
+    chapters: [
+      { index: 0, title: 'Open2 Queued 0', url: 'https://example.test/b0/0', state: 'completed', cachedBytes: 10 },
+      { index: 1, title: 'Open2 Queued 1', url: 'https://example.test/b0/1', state: 'completed', cachedBytes: 10 },
+    ],
+  }));
+  await flushMicrotasks(20);
+  assert.equal(presentation.paint.rows[0].chapters.length, 2);
+  presentation.dispose();
+});
+
+test('MEDIUM-1: <=4 books and 6-book tail batch publish all fast books without waiting on slow manga', async () => {
+  // Case A: <= 4 books (1 slow manga + 3 fast text books)
+  const fourBooks = [
+    makeShelfBook(0, { contentKind: 'manga' }),
+    makeShelfBook(1),
+    makeShelfBook(2),
+    makeShelfBook(3),
+  ];
+  const mangaGateA = deferred<JsonObject>();
+  const { owner: ownerA } = createMockOwner({
+    shelfBooks: () => fourBooks,
+    onStatus: (sourceId, bookId) => (bookId === 'b0' ? mangaGateA.promise : makeCacheStatusData(sourceId, bookId)),
+  });
+  const presA = new SharedDownloadPresentation();
+  presA.open(ownerA as never, 'm1-four', () => true, { kind: 'fresh', detailKey: '' }, undefined, () => {});
+  await flushMicrotasks(20);
+
+  assert.equal(presA.paint.loading, true);
+  assert.deepEqual(presA.paint.hydratingKeys, [downloadKey('s1', 'b0')]);
+  for (let i = 1; i <= 3; i += 1) {
+    assert.equal(presA.paint.rows.find((r) => r.key === downloadKey('s1', `b${i}`))?.ready, true, `b${i} must publish immediately`);
+  }
+  mangaGateA.resolve(makeCacheStatusData('s1', 'b0'));
+  await flushMicrotasks(20);
+  assert.equal(presA.paint.loading, false);
+  presA.dispose();
+
+  // Case B: 6 books tail batch (1 slow manga + 5 fast text books -> 5th fast book is tail < 4)
+  const sixBooks = Array.from({ length: 6 }, (_, i) => makeShelfBook(i, i === 0 ? { contentKind: 'manga' } : {}));
+  const mangaGateB = deferred<JsonObject>();
+  const { owner: ownerB } = createMockOwner({
+    shelfBooks: () => sixBooks,
+    onStatus: (sourceId, bookId) => (bookId === 'b0' ? mangaGateB.promise : makeCacheStatusData(sourceId, bookId)),
+  });
+  const presB = new SharedDownloadPresentation();
+  presB.open(ownerB as never, 'm1-six', () => true, { kind: 'fresh', detailKey: '' }, undefined, () => {});
+  await flushMicrotasks(25);
+
+  assert.equal(presB.paint.loading, true);
+  assert.deepEqual(presB.paint.hydratingKeys, [downloadKey('s1', 'b0')]);
+  for (let i = 1; i <= 5; i += 1) {
+    assert.equal(presB.paint.rows.find((r) => r.key === downloadKey('s1', `b${i}`))?.ready, true, `b${i} tail fast book must publish immediately`);
+  }
+  mangaGateB.resolve(makeCacheStatusData('s1', 'b0'));
+  await flushMicrotasks(20);
+  assert.equal(presB.paint.loading, false);
+  presB.dispose();
+});
+
+test('MEDIUM-2: non-shelf download admitted while awaiting completedBooks keeps real title over fallback', async () => {
+  const coordinatorList: ShelfBook[] = [];
+  const completedGate = deferred<Array<{ sourceId: string; bookId: string }>>();
+  const { owner } = createMockOwner({
+    shelfBooks: () => [],
+    coordinatorBooks: () => coordinatorList,
+    completedBooks: () => completedGate.promise,
+  });
+
+  const presentation = new SharedDownloadPresentation();
+  presentation.open(owner as never, 'm2-completed', () => true, { kind: 'fresh', detailKey: '' }, undefined, () => {});
+  await flushMicrotasks(10);
+
+  // Admitted during await completedBooks()
+  coordinatorList.push(makeShelfBook(7, { title: 'Live Non-Shelf Title', author: 'Live Author' }));
+  completedGate.resolve([{ sourceId: 's1', bookId: 'b7' }]);
+  await flushMicrotasks(20);
+
+  assert.equal(presentation.paint.rows.length, 1);
+  assert.equal(presentation.paint.rows[0].book.title, 'Live Non-Shelf Title');
+  assert.equal(presentation.paint.rows[0].book.author, 'Live Author');
+  presentation.dispose();
+});
+
+test('MEDIUM-3: detail view Phase-A includes detailKey in hydratingKeys while loadAll is pending', async () => {
+  const detailKey = downloadKey('s1', 'b0');
+  const shelfGate = deferred<ShelfBook[]>();
+  const { owner } = createMockOwner({
+    onShelfList: () => shelfGate.promise,
+  });
+
+  const presentation = new SharedDownloadPresentation();
+  presentation.open(owner as never, 'm3-phase-a', () => true, { kind: 'fresh', detailKey }, undefined, () => {});
+  await flushMicrotasks(5);
+
+  assert.equal(presentation.paint.loading, true);
+  assert.equal(presentation.paint.hydratingKeys.includes(detailKey), true,
+    'detailKey must be in hydratingKeys during Phase-A before loadAll resolves');
+
+  shelfGate.resolve([makeShelfBook(0)]);
+  await flushMicrotasks(20);
+  assert.equal(presentation.paint.hydratingKeys.includes(detailKey), false);
+  presentation.dispose();
 });
