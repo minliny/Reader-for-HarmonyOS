@@ -20,32 +20,27 @@ import { ReaderBottomActionDock } from '../../../ui/surfaces/ReaderBottomActionD
 import { DownloadBookView, DownloadChapter } from '../application/DownloadCore';
 import type { SharedDownloadAction, SharedDownloadJob } from '../application/SharedDownloadCoordinator';
 import {
-  downloadChapterRowKey, resolveDownloadChapterRow, downloadDeleteIdentity,
+  canSelectDownloadBook, downloadChapterRowKey, resolveDownloadChapterRow, downloadDeleteIdentity,
   isSharedDownloadActionAllowed, resolveSharedDownloadActionCapabilities, sortDownloadBookViews,
   type SharedDownloadActionCapabilities,
 } from '../presentation/SharedDownloadActionPolicy';
 import {
   SharedDownloadPresentation, downloadInitialView, type DownloadPaint, type DownloadPolicy, type DownloadReadingEntry,
 } from '../presentation/SharedDownloadPresentation';
+import { DownloadBookRowModel, DownloadChapterRowModel } from '../presentation/SharedDownloadRowModels';
 import {
   captureDownloadScroll, downloadScrollLayoutKey, downloadScrollRestoreDelta, SHARED_DOWNLOAD_SCROLL_TOP,
   type SharedDownloadFilterState, type SharedDownloadFilterType,
   type SharedDownloadReadingControl, type SharedDownloadReadingFocus, type SharedDownloadScrollSnapshot,
   type SharedDownloadViewState,
 } from '../presentation/SharedDownloadUiContract';
-import { canSelectDownloadBook, SharedDownloadBookRow } from './SharedDownloadBookRow';
+import { SharedDownloadBookRow } from './SharedDownloadBookRow';
 import { SharedDownloadChapterRow } from './SharedDownloadChapterRow';
 import { SharedDownloadActionButton, SharedDownloadSheetContent } from './SharedDownloadSheetContent';
 import { ReaderSearchField } from '../../../ui/controls/ReaderSearchField';
 import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 
 type Sheet = '' | 'filter' | 'storage' | 'actions' | 'range' | 'delete' | 'cleanup';
-
-interface DownloadRow<T> {
-  key: string;
-  value: T;
-  signature: string;
-}
 
 interface DownloadDialogSize {
   width: number;
@@ -71,7 +66,7 @@ export struct SharedDownloadScene {
   onFeedback: (message: string) => void = (_message): void => {};
 
   @State private view: SharedDownloadViewState = downloadInitialView();
-  @State private paint: DownloadPaint = { rows: [], jobs: [], loading: false, error: '', storage: {}, storageBusy: false };
+  @State private paint: DownloadPaint = { rows: [], jobs: [], loading: false, error: '', storage: {}, storageBusy: false, hydratingKeys: [] };
   @State private recovery: ReaderRecoveryView = { message: '', visible: false, canRetry: false, generation: 0 };
   @State private sheet: Sheet = '';
   @State private selected: number[] = [];
@@ -89,8 +84,10 @@ export struct SharedDownloadScene {
   private identity: string = '';
   private deleteIdentity: string = '';
   private mounted: boolean = false;
-  private readonly books: ReaderArrayDataSource<DownloadRow<DownloadBookView>> = new ReaderArrayDataSource();
-  private readonly chapters: ReaderArrayDataSource<DownloadRow<DownloadChapter>> = new ReaderArrayDataSource();
+  private readonly books: ReaderArrayDataSource<DownloadBookRowModel> = new ReaderArrayDataSource();
+  private readonly chapters: ReaderArrayDataSource<DownloadChapterRowModel> = new ReaderArrayDataSource();
+  private readonly bookModels: Map<string, DownloadBookRowModel> = new Map();
+  private readonly chapterModels: Map<string, DownloadChapterRowModel> = new Map();
   private readonly dialogModalId: number = newReaderLayoutModalId();
   private readonly scroll: Scroller = new Scroller();
   private startInset: number = 0;
@@ -167,23 +164,42 @@ export struct SharedDownloadScene {
       return this.view.state === 'all';
     });
     sortDownloadBookViews(matches, this.sortTitle);
-    const books = matches.map((book: DownloadBookView): DownloadRow<DownloadBookView> => ({
-      key: book.key, value: book,
-      signature: JSON.stringify([book.ready, book.error, book.book.title, book.book.author, book.book.kind,
-        book.book.coverUrl, book.kind, book.saved(), book.total(), jobs.get(book.key)?.revision,
-        jobs.get(book.key)?.status]),
-    }));
-    this.books.syncRows(books, (row: DownloadRow<DownloadBookView>): string => row.key,
-      (prev: DownloadRow<DownloadBookView>, next: DownloadRow<DownloadBookView>): boolean => prev.signature !== next.signature);
+    const activeBookKeys = new Set<string>();
+    const bookModels = matches.map((book: DownloadBookView): DownloadBookRowModel => {
+      activeBookKeys.add(book.key);
+      const job = jobs.get(book.key);
+      const existing = this.bookModels.get(book.key);
+      if (existing !== undefined) {
+        existing.syncFrom(book, job);
+        return existing;
+      }
+      const created = new DownloadBookRowModel(book, job);
+      this.bookModels.set(book.key, created);
+      return created;
+    });
+    for (const key of Array.from(this.bookModels.keys())) {
+      if (!activeBookKeys.has(key)) this.bookModels.delete(key);
+    }
+    this.books.syncRows(bookModels, (row: DownloadBookRowModel): string => row.key, (): boolean => false);
     this.bookCount = matches.length;
     const chapters = this.detail()?.chapters ?? [];
-    const chapterRows = chapters.map((chapter: DownloadChapter): DownloadRow<DownloadChapter> => ({
-      key: downloadChapterRowKey(this.identity, this.view.detailKey, chapter), value: chapter,
-      signature: JSON.stringify([chapter.title, chapter.state, chapter.saved, chapter.readable(), chapter.navigable,
-        chapter.manifestVersion]),
-    }));
-    this.chapters.syncRows(chapterRows, (row: DownloadRow<DownloadChapter>): string => row.key,
-      (prev: DownloadRow<DownloadChapter>, next: DownloadRow<DownloadChapter>): boolean => prev.signature !== next.signature);
+    const activeChapterKeys = new Set<string>();
+    const chapterModels = chapters.map((chapter: DownloadChapter): DownloadChapterRowModel => {
+      const key = downloadChapterRowKey(this.identity, this.view.detailKey, chapter);
+      activeChapterKeys.add(key);
+      const existing = this.chapterModels.get(key);
+      if (existing !== undefined) {
+        existing.syncFrom(chapter);
+        return existing;
+      }
+      const created = new DownloadChapterRowModel(key, chapter);
+      this.chapterModels.set(key, created);
+      return created;
+    });
+    for (const key of Array.from(this.chapterModels.keys())) {
+      if (!activeChapterKeys.has(key)) this.chapterModels.delete(key);
+    }
+    this.chapters.syncRows(chapterModels, (row: DownloadChapterRowModel): string => row.key, (): boolean => false);
     this.chapterCount = chapters.length;
     const focus = this.focus;
     if (focus !== undefined && this.view.detailKey === focus.bookKey &&
@@ -279,7 +295,6 @@ export struct SharedDownloadScene {
   }
 
   private detail(): DownloadBookView | undefined { return this.paint.rows.find(book => book.key === this.view.detailKey); }
-  private job(book: DownloadBookView): SharedDownloadJob | undefined { return this.paint.jobs.find(job => job.key === book.key); }
   private chosenBook(): DownloadBookView | undefined { return this.paint.rows.find(book => book.key === this.targetBook); }
 
   private targetBooks(): DownloadBookView[] {
@@ -309,10 +324,15 @@ export struct SharedDownloadScene {
     return 'reader-download:chapter-reading:' + JSON.stringify([this.chapterKey(book, chapter), chapterId, control]);
   }
 
-  private activateChapter(row: DownloadRow<DownloadChapter>, control?: SharedDownloadReadingControl): void {
+  private openBookByKey(key: string): void {
+    const book = this.paint.rows.find((row: DownloadBookView): boolean => row.key === key);
+    if (book !== undefined) this.openBook(book);
+  }
+
+  private activateChapterByKey(index: number, key: string, control?: SharedDownloadReadingControl): void {
     const book = this.detail();
     if (!this.current() || book === undefined) return;
-    const chapter = resolveDownloadChapterRow(this.identity, book, row.value.index, row.key);
+    const chapter = resolveDownloadChapterRow(this.identity, book, index, key);
     if (chapter === undefined) return;
     if (control !== undefined) {
       if (!chapter.readable()) return;
@@ -325,6 +345,11 @@ export struct SharedDownloadScene {
     this.sheet = 'actions';
   }
 
+  private openBookActionsByKey(key: string): void {
+    const book = this.paint.rows.find((row: DownloadBookView): boolean => row.key === key);
+    if (book !== undefined) this.openBookActions(book);
+  }
+
   private openBookActions(book: DownloadBookView): void {
     if (!this.current()) return;
     this.selected = [];
@@ -335,8 +360,8 @@ export struct SharedDownloadScene {
   private visibleSelectableBookKeys(): string[] {
     const keys: string[] = [];
     for (let index = 0; index < this.books.totalCount(); index++) {
-      const row = this.books.getData(index).value;
-      if (canSelectDownloadBook(row)) {
+      const row = this.books.getData(index);
+      if (row.selectable) {
         keys.push(row.key);
       }
     }
@@ -442,20 +467,19 @@ export struct SharedDownloadScene {
           });
         }.transition(TransitionEffect.OPACITY);
       }
-      LazyForEach(this.books, (row: DownloadRow<DownloadBookView>) => {
+      LazyForEach(this.books, (row: DownloadBookRowModel) => {
         ListItem() {
           SharedDownloadBookRow({
             scrollCancelSeq: this.scrollCancelSeq, reduceMotion: this.reduceMotion,
-            book: row.value,
-            job: this.job(row.value),
+            model: row,
             selecting: this.selecting,
-            selected: this.selectedBooks.includes(row.value.key),
+            selected: this.selectedBooks.includes(row.key),
             isCurrent: (): boolean => this.booksCurrent(),
-            onOpen: (): void => this.openBook(row.value),
-            onActions: (): void => this.openBookActions(row.value),
+            onOpen: (): void => this.openBookByKey(row.key),
+            onActions: (): void => this.openBookActionsByKey(row.key),
           });
         }.transition(TransitionEffect.OPACITY);
-      }, (row: DownloadRow<DownloadBookView>): string => this.books.renderKey(row));
+      }, (row: DownloadBookRowModel): string => this.books.renderKey(row));
     } else {
       ListItem() {
         Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,
@@ -483,30 +507,35 @@ export struct SharedDownloadScene {
       }.transition(TransitionEffect.OPACITY);
       if (this.chapterCount === 0) {
         ListItem() {
-          ReaderPageState({ variant: 'inline', padded: false, title: this.detail()?.error || '暂无可显示的章节',
-            actionLabel: '刷新', actionFocusId: 'reader-download:chapter-refresh',
-            onAction: (_generation: number): void => {
-              const book = this.detail();
-              if (book !== undefined && this.chaptersCurrent()) void this.presentation.refreshBook(this.identity, book.book);
-            },
-          });
+          if ((this.detail() === undefined && this.paint.loading) ||
+            (this.detail() !== undefined && this.paint.hydratingKeys.includes(this.detail()!.key))) {
+            ReaderPageState({ variant: 'inline', padded: false, loading: true, title: '正在读取章节' });
+          } else {
+            ReaderPageState({ variant: 'inline', padded: false, title: this.detail()?.error || '暂无可显示的章节',
+              actionLabel: '刷新', actionFocusId: 'reader-download:chapter-refresh',
+              onAction: (_generation: number): void => {
+                const book = this.detail();
+                if (book !== undefined && this.chaptersCurrent()) void this.presentation.refreshBook(this.identity, book.book);
+              },
+            });
+          }
         }.transition(TransitionEffect.OPACITY);
       }
-      LazyForEach(this.chapters, (row: DownloadRow<DownloadChapter>) => {
+      LazyForEach(this.chapters, (row: DownloadChapterRowModel) => {
         ListItem() {
           SharedDownloadChapterRow({
             scrollCancelSeq: this.scrollCancelSeq, reduceMotion: this.reduceMotion,
-            chapter: row.value,
+            model: row,
             sourceId: this.detail()?.book.sourceId ?? '',
-            titleControlId: this.readingId(this.view.detailKey, row.value.index, row.value.chapterId, 'title'),
-            actionControlId: this.readingId(this.view.detailKey, row.value.index, row.value.chapterId, 'action'),
-            menuControlId: 'reader-download:chapter-menu:' + this.chapterKey(this.view.detailKey, row.value.index),
+            titleControlId: this.readingId(this.view.detailKey, row.index, row.chapterId, 'title'),
+            actionControlId: this.readingId(this.view.detailKey, row.index, row.chapterId, 'action'),
+            menuControlId: 'reader-download:chapter-menu:' + this.chapterKey(this.view.detailKey, row.index),
             isCurrent: (): boolean => this.chaptersCurrent(),
-            onRead: (control: SharedDownloadReadingControl): void => this.activateChapter(row, control),
-            onActions: (): void => this.activateChapter(row),
+            onRead: (control: SharedDownloadReadingControl): void => this.activateChapterByKey(row.index, row.key, control),
+            onActions: (): void => this.activateChapterByKey(row.index, row.key),
           });
         }.transition(TransitionEffect.OPACITY);
-      }, (row: DownloadRow<DownloadChapter>): string => this.chapters.renderKey(row));
+      }, (row: DownloadChapterRowModel): string => this.chapters.renderKey(row));
     }
   }
 

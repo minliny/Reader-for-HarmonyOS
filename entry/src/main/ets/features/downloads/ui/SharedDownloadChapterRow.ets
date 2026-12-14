@@ -3,14 +3,14 @@ import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback'
 import { ReaderDelayedRowPress, readerAnimatePress, readerPressOpacity, readerPressScale } from '../../../ui/foundation/ReaderPressMotion';
 import { SharedDownloadActionButton } from './SharedDownloadSheetContent';
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
-import type { DownloadChapter } from '../application/DownloadCore';
+import { DownloadChapterRowModel } from '../presentation/SharedDownloadRowModels';
 import type { SharedDownloadReadingControl } from '../presentation/SharedDownloadUiContract';
 
 @Component
 export struct SharedDownloadChapterRow {
   @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @StorageProp('readerAppScheme') private scheme: string = 'day';
-  @Prop chapter: DownloadChapter;
+  @ObjectLink model: DownloadChapterRowModel;
   @Prop sourceId: string = '';
   @Prop titleControlId: string = '';
   @Prop actionControlId: string = '';
@@ -32,12 +32,12 @@ export struct SharedDownloadChapterRow {
     Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,
       space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(4) } }) {
       Column({ space: 3 }) {
-        Text(this.chapter.title)
+        Text(this.model.title)
           .fontSize(14).lineHeight('20fp').fontWeight(FontWeight.Medium)
           .maxLines(this.systemFontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis })
           .fontColor(readerAppColor('app.text.heading', this.scheme));
-        if (this.chapter.navigable) {
-          Text(this.chapter.label())
+        if (this.model.navigable) {
+          Text(this.model.statusLabel)
             .fontSize(12).lineHeight('16fp')
             .maxLines(this.systemFontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis })
             .fontColor(readerAppColor('app.text.secondary', this.scheme));
@@ -50,21 +50,21 @@ export struct SharedDownloadChapterRow {
       .padding({ top: 10, bottom: 10 })
       .id(this.titleControlId)
       .constraintSize({ minHeight: 44 })
-      .focusable(this.chapter.readable())
+      .focusable(this.model.readable)
       .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 10, 10,
-        this.chapter.readable() && this.chapter.navigable, this.pressed, false))
+        this.model.readable && this.model.navigable, this.pressed, false))
       .scale(readerPressScale(this.pressed, this.reduceMotion))
       .opacity(readerPressOpacity(this.pressed, this.reduceMotion))
       .onTouch((event: TouchEvent): void => {
-        this.rowPress.observe(event, this.titleControlId, this.isCurrent() && this.chapter.readable() && this.chapter.navigable);
+        this.rowPress.observe(event, this.titleControlId, this.isCurrent() && this.model.readable && this.model.navigable);
       })
       .onClick((): void => { if (this.isCurrent()) this.onRead('title'); });
-      if (this.chapter.readable()) {
+      if (this.model.readable) {
         SharedDownloadActionButton({ label: '阅读', variant: 'read', controlId: this.actionControlId,
-          actionEnabled: this.chapter.navigable, scrollCancelSeq: this.scrollCancelSeq,
+          actionEnabled: this.model.navigable, scrollCancelSeq: this.scrollCancelSeq,
           isCurrent: this.isCurrent, onAction: (): void => this.onRead('action') });
       }
-      if (this.chapter.navigable && this.sourceId !== 'local') {
+      if (this.model.navigable && this.sourceId !== 'local') {
         SharedDownloadActionButton({ label: '操作', variant: 'menu', controlId: this.menuControlId,
           scrollCancelSeq: this.scrollCancelSeq, isCurrent: this.isCurrent, onAction: this.onActions });
       }

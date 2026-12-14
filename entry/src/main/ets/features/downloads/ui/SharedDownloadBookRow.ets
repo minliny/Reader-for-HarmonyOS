@@ -8,8 +8,8 @@ import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { NoCoverCover, noCoverGlyph } from '../../../ui/patterns/NoCoverCover';
-import type { DownloadBookView } from '../application/DownloadCore';
-import type { SharedDownloadJob } from '../application/SharedDownloadCoordinator';
+import { DownloadBookRowModel } from '../presentation/SharedDownloadRowModels';
+import { DOWNLOAD_BOOK_ROW_TRACK_HEIGHT_VP, downloadBookRowHasTrack } from '../presentation/SharedDownloadUiContract';
 
 @Component
 export struct SharedDownloadBookCover {
@@ -51,16 +51,11 @@ export struct SharedDownloadBookCover {
   }
 }
 
-export function canSelectDownloadBook(book: DownloadBookView): boolean {
-  return book.book.sourceId !== 'local' && book.kind !== 'audio' && book.book.contentKind !== 'audio';
-}
-
 @Component
 export struct SharedDownloadBookRow {
   @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @StorageProp('readerAppScheme') private scheme: string = 'day';
-  @Prop book: DownloadBookView;
-  @Prop job: SharedDownloadJob | undefined = undefined;
+  @ObjectLink model: DownloadBookRowModel;
   @Prop selecting: boolean = false;
   @Prop selected: boolean = false;
   @Prop reduceMotion: boolean = false;
@@ -76,26 +71,26 @@ export struct SharedDownloadBookRow {
   aboutToDisappear(): void { this.clearPress(); }
   private clearPress(): void { this.rowPress.cancel(); }
 
-  private canOpen(): boolean { return !this.selecting || canSelectDownloadBook(this.book); }
+  private canOpen(): boolean { return !this.selecting || this.model.selectable; }
 
   private bookCount(): string {
-    if (this.book.error.length > 0) return this.book.error;
-    if (!this.book.ready) return '等待读取章节';
-    if (this.book.book.sourceId === 'local') return `本地 ${this.book.total()} 章`;
-    return `已下载 ${this.book.saved()} / ${this.book.total()} 章`;
+    if (this.model.error.length > 0) return this.model.error;
+    if (!this.model.ready) return '等待读取章节';
+    if (this.model.sourceId === 'local') return `本地 ${this.model.totalCount} 章`;
+    return `已下载 ${this.model.savedCount} / ${this.model.totalCount} 章`;
   }
 
   private actionLabel(): string {
-    if (this.job?.status === 'failed') return '重试';
-    if (this.job?.status === 'downloading') return '暂停';
-    if (this.job?.status === 'paused') return '继续';
-    if (this.book.ready && this.book.total() > 0 && this.book.saved() >= this.book.total()) return '管理';
+    if (this.model.jobStatus === 'failed') return '重试';
+    if (this.model.jobStatus === 'downloading') return '暂停';
+    if (this.model.jobStatus === 'paused') return '继续';
+    if (this.model.ready && this.model.totalCount > 0 && this.model.savedCount >= this.model.totalCount) return '管理';
     return '操作';
   }
 
   private progressValue(): number {
-    const total = Math.max(1, this.book.total());
-    return Math.min(total, Math.max(0, this.book.saved()));
+    const total = Math.max(1, this.model.totalCount);
+    return Math.min(total, Math.max(0, this.model.savedCount));
   }
 
   build() {
@@ -118,12 +113,12 @@ export struct SharedDownloadBookRow {
       }
       Stack() {
         SharedDownloadBookCover({
-          coverUrl: this.book.book.coverUrl,
-          title: this.book.book.title,
-          author: this.book.book.author ?? '',
-          sourceId: this.book.book.sourceId,
-          contentKind: this.book.kind,
-          kind: this.book.book.kind,
+          coverUrl: this.model.coverUrl,
+          title: this.model.title,
+          author: this.model.author,
+          sourceId: this.model.sourceId,
+          contentKind: this.model.contentKind,
+          kind: this.model.bookKind,
         });
       }
       .width(48)
@@ -131,14 +126,14 @@ export struct SharedDownloadBookRow {
       .borderRadius(5)
       .clip(true);
       Column({ space: 5 }) {
-        Text(this.book.book.title)
+        Text(this.model.title)
           .fontSize(15).lineHeight('20fp')
           .fontWeight(FontWeight.Medium)
           .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .fontColor(readerAppColor('app.text.heading', this.scheme));
-        if ((this.book.book.author ?? '').length > 0) {
-          Text(this.book.book.author ?? '')
+        if (this.model.author.length > 0) {
+          Text(this.model.author)
             .fontSize(12.5).lineHeight('17fp')
             .maxLines(this.systemFontScale >= 1.6 ? 2 : 1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -146,20 +141,23 @@ export struct SharedDownloadBookRow {
         }
         Text(this.bookCount())
           .fontSize(12).lineHeight('16fp').fontFeature('"tnum" 1')
+          .maxLines(this.systemFontScale >= 1.6 ? 2 : 1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
           .fontColor(readerAppColor('app.text.secondary', this.scheme));
-        if (this.book.book.sourceId !== 'local' && this.book.ready && this.book.total() > 0) {
-          Progress({ value: this.progressValue(), total: Math.max(1, this.book.total()), type: ProgressType.Linear })
-            .width('100%').height(3.5)
-            .style({ strokeWidth: 3.5 })
-            .color(readerAppColor(this.job?.status === 'failed' ? 'app.action.destructive' : 'TOK_PRIMARY_DARK', this.scheme))
+        if (downloadBookRowHasTrack(this.model.sourceId, this.model.contentKind)) {
+          Progress({ value: this.progressValue(), total: Math.max(1, this.model.totalCount), type: ProgressType.Linear })
+            .width('100%').height(DOWNLOAD_BOOK_ROW_TRACK_HEIGHT_VP)
+            .style({ strokeWidth: DOWNLOAD_BOOK_ROW_TRACK_HEIGHT_VP, enableSmoothEffect: !this.reduceMotion })
+            .color(readerAppColor(this.model.jobStatus === 'failed' ? 'app.action.destructive' : 'TOK_PRIMARY_DARK', this.scheme))
             .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme));
         }
-        if (this.job?.status === 'downloading') {
-          Text(`下载中 · 已处理 ${this.job?.processedChapters ?? 0} / ${this.job?.totalChapters ?? 0} 章`)
+        if (this.model.jobStatus === 'downloading') {
+          Text(`下载中 · 已处理 ${this.model.jobProcessedChapters} / ${this.model.jobTotalChapters} 章`)
             .fontSize(12).lineHeight('16fp').fontFeature('"tnum" 1')
+            .maxLines(this.systemFontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis })
             .fontColor(readerAppColor('app.status.good', this.scheme));
-        } else if (this.job?.status === 'failed') {
-          Text(this.job?.error ?? '下载失败')
+        } else if (this.model.jobStatus === 'failed') {
+          Text(this.model.jobError.length > 0 ? this.model.jobError : '下载失败')
             .fontSize(12).lineHeight('16fp')
             .maxLines(this.systemFontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis })
             .fontColor(readerAppColor('app.action.destructive', this.scheme));
@@ -167,18 +165,18 @@ export struct SharedDownloadBookRow {
       }
       .layoutWeight(1)
       .alignItems(HorizontalAlign.Start);
-      if (!this.selecting && this.book.book.sourceId !== 'local') {
+      if (!this.selecting && this.model.sourceId !== 'local') {
         SharedDownloadActionButton({ label: this.actionLabel(), variant: 'book',
-          controlId: 'reader-download:book-menu:' + this.book.key,
-          selected: this.job?.status === 'downloading', destructive: this.job?.status === 'failed',
+          controlId: 'reader-download:book-menu:' + this.model.key,
+          selected: this.model.jobStatus === 'downloading', destructive: this.model.jobStatus === 'failed',
           scrollCancelSeq: this.scrollCancelSeq, isCurrent: this.isCurrent, onAction: this.onActions });
       }
     }
-    .id('reader-download:book-title:' + this.book.key)
+    .id('reader-download:book-title:' + this.model.key)
     .focusable(this.canOpen()).enabled(this.canOpen())
     .accessibilityGroup(this.selecting)
     .accessibilityRole(this.selecting ? AccessibilityRoleType.CHECKBOX : AccessibilityRoleType.BUTTON)
-    .accessibilityText(this.book.book.title)
+    .accessibilityText(this.model.title)
     .accessibilityDescription(this.bookCount())
     .accessibilityChecked(this.selecting ? this.selected : undefined)
     .width('100%')
@@ -188,7 +186,7 @@ export struct SharedDownloadBookRow {
     .scale(readerPressScale(this.pressed, this.reduceMotion))
     .opacity(readerPressOpacity(this.pressed, this.reduceMotion))
     .border({ width: TOK_BORDER_W, color: readerAppColor(this.selecting && this.selected ? 'TOK_PRIMARY_BORDER' : 'TOK_LINE', this.scheme) })
-    .onTouch((event: TouchEvent): void => { this.rowPress.observe(event, this.book.key, this.canOpen() && this.isCurrent()); })
+    .onTouch((event: TouchEvent): void => { this.rowPress.observe(event, this.model.key, this.canOpen() && this.isCurrent()); })
     .onClick((): void => { if (this.canOpen() && this.isCurrent()) this.onOpen(); });
   }
 }
