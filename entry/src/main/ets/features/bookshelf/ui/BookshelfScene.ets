@@ -989,7 +989,8 @@ export struct BookshelfScene {
       new ReaderMenuActionView(prefix + 'import', '本地导入', true, readerUiSymbol('import')),
       new ReaderMenuActionView(prefix + 'refresh', this.read.catalogSnapshot.manualRunning ?
         `检查更新 ${this.read.catalogSnapshot.done}/${this.read.catalogSnapshot.total}` : '检查更新',
-        this.read.canCheckUpdates() && !this.read.catalogSnapshot.manualRunning, readerUiSymbol('refresh')),
+        this.read.canCheckUpdates() && !this.read.catalogSnapshot.manualRunning && !this.read.catalogSnapshot.reconciling,
+        readerUiSymbol('refresh')),
       new ReaderMenuActionView(prefix + 'downloads', '下载管理', true, readerUiSymbol('download')),
       new ReaderMenuActionView(prefix + 'bookshelfSettings', '书架设置', true, readerUiSymbol('settings')),
       new ReaderMenuActionView(prefix + 'bookshelfManagement', '书架数据管理', true, readerUiSymbol('folder')),
@@ -1389,6 +1390,7 @@ export struct BookshelfScene {
       } });
     if (this.feedbackEnabled && this.read.catalogSnapshot.facts?.canRetry === true) {
       ReaderRecoveryNotice({ view: readerRecoveryView(undefined, this.read.catalogSnapshot.facts), actionLabel: '刷新书架',
+        busy: this.read.catalogSnapshot.reconciling,
         onReconcile: (generation: number): void => {
           if (this.interactive(this.navigation)) this.ports?.reconcileCatalog(generation);
         } });

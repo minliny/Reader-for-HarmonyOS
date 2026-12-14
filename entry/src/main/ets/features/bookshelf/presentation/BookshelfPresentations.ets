@@ -241,7 +241,7 @@ function shelfFilterMatches(left: BookshelfFilter, right: BookshelfFilter): bool
 export class BookshelfReadPresentation {
   snapshot: BookshelfProjectionSnapshot = new BookshelfProjectionSnapshot(0, ALL_BOOKS, false);
   catalogSnapshot: BookshelfCatalogSnapshot = { generation: 0, manualRunning: false, automaticRunning: false,
-    done: 0, total: 0, readbackFailed: false };
+    reconciling: false, done: 0, total: 0, readbackFailed: false };
   anchorKey: string = '';
   headerBottom: number = APP_FLOATING_HEADER_BAR_HEIGHT + APP_FLOATING_HEADER_TOP_GAP;
   headerScrolled: boolean = false;
@@ -341,7 +341,7 @@ export class BookshelfReadPresentation {
     const scene = this.attached;
     if (scene === undefined || refreshOnly && value.kind === 'empty' && this.snapshot.visualAdmitted) return;
     const generation = ++this.request, filter = this.filter();
-    void this.publish(value, scene, filter, generation, preserveAnchor, false);
+    void this.publish(value, scene, filter, generation, preserveAnchor, refreshOnly);
   }
 
   recovery(): ReaderRecoveryView {
