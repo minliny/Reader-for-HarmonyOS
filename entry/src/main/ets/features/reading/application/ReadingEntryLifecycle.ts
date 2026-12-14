@@ -6,7 +6,7 @@ import type { JsonObject } from '@reader/core-harmony';
 import { bookCoverDisplayUrl } from '../../../app/library/BookCoverDisplay';
 import { ReaderCoreGateway, type ShelfBook } from '../../../app/ReaderCoreGateway';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
-import { BookshelfFlowGateway } from '../../bookshelf/application/BookshelfFlowGateway';
+import { BookshelfFlowGateway, bookshelfLibraryClock } from '../../bookshelf/application/BookshelfFlowGateway';
 import { LocalBookImportGateway } from '../../bookshelf/application/LocalBookImportGateway';
 import { MangaAdmissionGateway } from '../../manga/application/MangaAdmissionGateway';
 import { SourceGateway } from '../../source/application/SourceGateway';
@@ -856,18 +856,29 @@ export class ReadingEntryHost {
     const revision = context.revision();
     const generation = this.preparationGeneration;
     if (revision === undefined || revision.length === 0) return;
-    const allowed = (): boolean => this.runtimeCurrent() && generation === this.preparationGeneration && context.isCurrent() &&
-      context.shelfVisible() && !context.readingActive() && context.foreground() && context.settingsAvailable() &&
-      revision === context.revision();
+    const clock = bookshelfLibraryClock(revision);
+    if (clock.length === 0) return;
+    const allowed = (): boolean => {
+      if (!this.runtimeCurrent() || generation !== this.preparationGeneration || !context.isCurrent() ||
+        !context.shelfVisible() || context.readingActive() || !context.foreground() || !context.settingsAvailable()) {
+        return false;
+      }
+      const currentRevision = context.revision();
+      return currentRevision !== undefined && bookshelfLibraryClock(currentRevision) === clock;
+    };
     if (!allowed()) return;
     void this.runtime.readingEntryPreparations().preparePersistedShelf(revision, async (current): Promise<ReadingEntrySeed[] | undefined> => {
-      if (shared !== undefined && shared.runtime === this.runtime && shared.revision === revision) {
+      if (shared !== undefined && shared.runtime === this.runtime &&
+        (shared.revision === revision || bookshelfLibraryClock(shared.revision) === clock)) {
         const seeds = await shared.seeds;
         if (!current()) return undefined;
         if (seeds !== undefined) return seeds;
       }
       const shelf = await new BookshelfFlowGateway(this.runtime, { readingState: 'all', sourceKind: 'all' }, true).loadAll(current);
-      if (!current() || (shelf !== undefined && shelf.projectionRevision !== revision)) return undefined;
+      if (!current() || (shelf !== undefined &&
+        (shelf.projectionRevision === undefined || bookshelfLibraryClock(shelf.projectionRevision) !== clock))) {
+        return undefined;
+      }
       return shelf?.books.filter((book: ShelfBook): boolean => book.contentKind === undefined || book.contentKind === 'text')
         .map((book: ShelfBook): ReadingEntrySeed => ({
           sourceId: book.sourceId,

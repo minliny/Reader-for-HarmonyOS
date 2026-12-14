@@ -232,7 +232,8 @@ export function createRealCoreHarmonyIndexResolver(importMetaUrl: string): HookR
 
 export const READING_COMMON_SUFFIXES: Readonly<Record<string, string>> = {
   '/SourceGateway': 'export class SourceGateway {}',
-  '/BookshelfFlowGateway': 'export class BookshelfFlowGateway {}',
+  '/BookshelfFlowGateway':
+    "export class BookshelfFlowGateway {} export function bookshelfLibraryClock(revision) { return revision.slice(revision.lastIndexOf('/') + 1); }",
   '/ReaderRuntimeOwner':
     'export class ReaderRuntimeOwner { static current() { return new ReaderRuntimeOwner(); } static isCurrent() { return true; } }',
 };
