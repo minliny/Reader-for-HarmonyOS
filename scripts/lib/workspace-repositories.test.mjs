@@ -47,6 +47,20 @@ test('workspace-repositories resolves main repo and sibling checkouts from linke
     });
     assert.equal(resolved.root, resolve(customCore));
     assert.equal(resolved.explicitKey, 'READER_CORE_ROOT');
+
+    const prevCwd = process.cwd();
+    const relTarget = '../custom-rel-core';
+    try {
+      process.chdir(worktree);
+      const relResolved = resolveSiblingRepository('Reader-Core', {
+        repoRoot: worktree,
+        env: { READER_CORE_ROOT: relTarget },
+      });
+      assert.equal(relResolved.root, resolve(process.cwd(), relTarget));
+      assert.equal(relResolved.explicitKey, 'READER_CORE_ROOT');
+    } finally {
+      process.chdir(prevCwd);
+    }
     assert.equal(
       isHermeticHarmonyT0Ci({
         repoRoot: mainHarmony,

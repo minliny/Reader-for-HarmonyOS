@@ -104,7 +104,6 @@
     "features/reading/ui/ReaderControlAppearanceContent.ets:this.actionable()",
     "features/reading/ui/ReaderControlAppearanceContent.ets:this.actionable() && !this.reorderPending",
     "features/reading/ui/ReaderControlDirectoryContent.ets:this.canAct()",
-    "features/reading/ui/ReaderControlSearchContent.ets:this.actionable",
     "features/reading/ui/ReaderControlSearchContent.ets:this.actionable()",
     "features/reading/ui/ReaderDirectoryNavigationSurface.ets:this.rowInput()",
     "features/reading/ui/ReaderPageInteractionLayer.ets:this.accessibleActionsAvailable() && !this.tapOnly",

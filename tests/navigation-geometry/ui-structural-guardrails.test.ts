@@ -169,8 +169,8 @@ function extractBalancedParenBody(source: string, openParenIndex: number): strin
   return source.slice(openParenIndex + 1);
 }
 
-function splitTopLevelArguments(argList: string): string[] {
-  const args: string[] = [];
+function splitTopLevelArgumentSpans(argList: string): Array<[number, number]> {
+  const spans: Array<[number, number]> = [];
   let depth = 0;
   let start = 0;
   for (let i = 0; i < argList.length; i += 1) {
@@ -178,12 +178,12 @@ function splitTopLevelArguments(argList: string): string[] {
     if (ch === '(' || ch === '[' || ch === '{') depth += 1;
     else if (ch === ')' || ch === ']' || ch === '}') depth = Math.max(0, depth - 1);
     else if (ch === ',' && depth === 0) {
-      args.push(argList.slice(start, i));
+      spans.push([start, i]);
       start = i + 1;
     }
   }
-  args.push(argList.slice(start));
-  return args;
+  spans.push([start, argList.length]);
+  return spans;
 }
 
 function lineNumberAt(source: string, offset: number): number {
@@ -194,60 +194,124 @@ function lineNumberAt(source: string, offset: number): number {
   return line;
 }
 
-function extractBalancedBraceBody(source: string, openBraceIndex: number): string {
-  let depth = 0;
-  for (let i = openBraceIndex; i < source.length; i += 1) {
-    const ch = source[i];
-    if (ch === '{') depth += 1;
-    else if (ch === '}') {
-      depth -= 1;
-      if (depth === 0) return source.slice(openBraceIndex + 1, i);
+interface ScopedGuardrailHelpers {
+  topLevel: Map<string, string>;
+  owners: Array<{ start: number; end: number; methods: Map<string, string>; getters: Set<string> }>;
+}
+
+function collectMethodsInOwnerBody(ownerBody: string): { methods: Map<string, string>; getters: Set<string> } {
+  const methods = new Map<string, string>();
+  const getters = new Set<string>();
+  const memberHeaderRe = /(?:^|\n)[ \t]*(?:(?:private|public|protected|readonly|static)\s+)*(?:(get)\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*(?:\([^)]*\)(?:\s*:[^{=]+)?|(?::[^=]+)?=\s*(?:async\s*)?\([^)]*\)(?:\s*:[^{=]+)?\s*=>)\s*$/;
+  let stmtStart = 0;
+  for (let i = 0; i < ownerBody.length; i += 1) {
+    const ch = ownerBody[i];
+    if (ch === ';') {
+      stmtStart = i + 1;
+    } else if (ch === '{') {
+      const header = ownerBody.slice(stmtStart, i);
+      const body = extractBalancedBraceBodyForGuardrail(ownerBody, i);
+      const m = memberHeaderRe.exec(header);
+      if (m !== null && !['if', 'for', 'while', 'switch', 'catch', 'constructor'].includes(m[2])) {
+        methods.set(m[2], body);
+        if (m[1] !== undefined) getters.add(m[2]);
+      }
+      i += body.length + 1;
+      stmtStart = i + 1;
     }
   }
-  return source.slice(openBraceIndex + 1);
+  return { methods, getters };
 }
 
-function collectSameFileHelperBodies(source: string): Map<string, string> {
-  const bodies = new Map<string, string>();
-  const declRe = /\b(?:(?:private|public|protected|static|export)\s+)*(?:function\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\([^)]*\)\s*(?::[^{=]+)?\{/g;
-  for (let m = declRe.exec(source); m !== null; m = declRe.exec(source)) {
-    const name = m[1];
-    if (['if', 'for', 'while', 'switch', 'catch', 'constructor'].includes(name)) continue;
+function collectSameFileHelperBodies(cleanedSource: string): ScopedGuardrailHelpers {
+  const topLevel = new Map<string, string>();
+  const owners: ScopedGuardrailHelpers['owners'] = [];
+  const ownerRe = /(?:^|\n)[ \t]*(?:export\s+)?(?:abstract\s+)?(?:class|struct)\s+[A-Za-z_][A-Za-z0-9_]*(?:\s*<[^>{}]*>)?(?:\s+(?:extends|implements)[^{]+)?\{/g;
+  for (let m = ownerRe.exec(cleanedSource); m !== null; m = ownerRe.exec(cleanedSource)) {
     const openBrace = m.index + m[0].length - 1;
-    bodies.set(name, extractBalancedBraceBody(source, openBrace));
+    const body = extractBalancedBraceBodyForGuardrail(cleanedSource, openBrace);
+    const { methods, getters } = collectMethodsInOwnerBody(body);
+    const end = openBrace + body.length + 1;
+    owners.push({ start: openBrace, end, methods, getters });
+    ownerRe.lastIndex = end + 1;
   }
-  return bodies;
+  const fnRe = /(?:^|\n)[ \t]*(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_][A-Za-z0-9_]*)\s*\([^)]*\)\s*(?::[^{=]+)?\{/g;
+  for (let m = fnRe.exec(cleanedSource); m !== null; m = fnRe.exec(cleanedSource)) {
+    const openBrace = m.index + m[0].length - 1;
+    const inOwner = owners.some(owner => openBrace >= owner.start && openBrace <= owner.end);
+    if (inOwner) continue;
+    const body = extractBalancedBraceBodyForGuardrail(cleanedSource, openBrace);
+    topLevel.set(m[1], body);
+    fnRe.lastIndex = openBrace + body.length + 1;
+  }
+  return { topLevel, owners };
 }
 
-function referencesTransientToken(arg: string, helpers: Map<string, string>, tokenRe: RegExp): string | undefined {
+function referencesTransientToken(
+  arg: string,
+  helpers: ScopedGuardrailHelpers,
+  callOffset: number,
+  tokenRe: RegExp,
+): string | undefined {
   if (tokenRe.test(arg)) return 'direct';
-  const callRe = /(?:this\.)?([A-Za-z_][A-Za-z0-9_]*)(?:\s*\(|\b)/g;
-  for (let m = callRe.exec(arg); m !== null; m = callRe.exec(arg)) {
-    const body = helpers.get(m[1]);
+  const owner = helpers.owners.find(entry => callOffset >= entry.start && callOffset <= entry.end);
+  const thisAccessRe = /\bthis\.([A-Za-z_][A-Za-z0-9_]*)(\s*\()?/g;
+  for (let m = thisAccessRe.exec(arg); m !== null; m = thisAccessRe.exec(arg)) {
+    const name = m[1];
+    const isCall = m[2] !== undefined;
+    if (owner !== undefined && (isCall || owner.getters.has(name))) {
+      const body = owner.methods.get(name);
+      if (body !== undefined && tokenRe.test(body)) return `helper:${name}`;
+    }
+  }
+  const bareCallRe = /(?<!\.)\b([A-Za-z_][A-Za-z0-9_]*)\s*\(/g;
+  for (let m = bareCallRe.exec(arg); m !== null; m = bareCallRe.exec(arg)) {
+    const body = helpers.topLevel.get(m[1]);
     if (body !== undefined && tokenRe.test(body)) return `helper:${m[1]}`;
   }
   return undefined;
 }
 
-function checkEnabledCallSites(rel: string, content: string, helpers: Map<string, string>, allowed: Set<string>, tokenRe: RegExp): void {
+function checkEnabledCallSites(
+  rel: string,
+  rawContent: string,
+  cleaned: string,
+  helpers: ScopedGuardrailHelpers,
+  allowed: Set<string>,
+  tokenRe: RegExp,
+): void {
   const enabledPattern = new RegExp('[.]enabled\\s*\\(', 'g');
-  for (let match = enabledPattern.exec(content); match !== null; match = enabledPattern.exec(content)) {
-    const arg = extractBalancedParenBody(content, match.index + match[0].length - 1).trim();
-    const via = referencesTransientToken(arg, helpers, tokenRe);
-    if (via === undefined || allowed.has(`${rel}:${arg}`)) continue;
-    assert.fail(`${rel}:${lineNumberAt(content, match.index)} couples transient input gating (${via}) to enabled(${arg})`);
+  for (let match = enabledPattern.exec(cleaned); match !== null; match = enabledPattern.exec(cleaned)) {
+    const openIdx = match.index + match[0].length - 1;
+    const cleanedArg = extractBalancedParenBody(cleaned, openIdx);
+    const rawArg = rawContent.slice(openIdx + 1, openIdx + 1 + cleanedArg.length).trim();
+    const via = referencesTransientToken(cleanedArg, helpers, match.index, tokenRe);
+    if (via === undefined || allowed.has(`${rel}:${rawArg}`)) continue;
+    assert.fail(`${rel}:${lineNumberAt(rawContent, match.index)} couples transient input gating (${via}) to enabled(${rawArg})`);
   }
 }
 
-function checkAccessibilityCallSites(rel: string, content: string, helpers: Map<string, string>, allowed: Set<string>, tokenRe: RegExp): void {
+function checkAccessibilityCallSites(
+  rel: string,
+  rawContent: string,
+  cleaned: string,
+  helpers: ScopedGuardrailHelpers,
+  allowed: Set<string>,
+  tokenRe: RegExp,
+): void {
   const a11yPattern = /new\s+ReaderActionAccessibility\s*\(/g;
-  for (let match = a11yPattern.exec(content); match !== null; match = a11yPattern.exec(content)) {
-    const args = splitTopLevelArguments(extractBalancedParenBody(content, match.index + match[0].length - 1));
-    if (args.length < 2) continue;
-    const enabledArg = args[1].trim();
-    const via = referencesTransientToken(enabledArg, helpers, tokenRe);
-    if (via === undefined || allowed.has(`${rel}:${enabledArg}`)) continue;
-    assert.fail(`${rel}:${lineNumberAt(content, match.index)} couples transient input gating (${via}) to ReaderActionAccessibility(..., ${enabledArg})`);
+  for (let match = a11yPattern.exec(cleaned); match !== null; match = a11yPattern.exec(cleaned)) {
+    const openIdx = match.index + match[0].length - 1;
+    const cleanedBody = extractBalancedParenBody(cleaned, openIdx);
+    const rawBody = rawContent.slice(openIdx + 1, openIdx + 1 + cleanedBody.length);
+    const spans = splitTopLevelArgumentSpans(cleanedBody);
+    if (spans.length < 2) continue;
+    const [argStart, argEnd] = spans[1];
+    const cleanedArg = cleanedBody.slice(argStart, argEnd).trim();
+    const rawArg = rawBody.slice(argStart, argEnd).trim();
+    const via = referencesTransientToken(cleanedArg, helpers, match.index, tokenRe);
+    if (via === undefined || allowed.has(`${rel}:${rawArg}`)) continue;
+    assert.fail(`${rel}:${lineNumberAt(rawContent, match.index)} couples transient input gating (${via}) to ReaderActionAccessibility(..., ${rawArg})`);
   }
 }
 
@@ -261,13 +325,14 @@ test('transient input gating must not be wired into .enabled(...) or ReaderActio
   for (const file of ALL_FILES) {
     if (!file.endsWith('.ets')) continue;
     const rel = path.relative(ETS_ROOT, file).split(path.sep).join('/');
-    const content = fs.readFileSync(file, 'utf8');
+    const rawContent = fs.readFileSync(file, 'utf8');
+    const cleaned = stripCommentsAndStringsForGuardrail(rawContent);
     if (isOuterChromeBarFile(rel)) {
-      assert.equal(/\bhasDestination\b/.test(content), false, `${rel} outer chrome bar must not consume transient hasDestination`);
+      assert.equal(/\bhasDestination\b/.test(cleaned), false, `${rel} outer chrome bar must not consume transient hasDestination`);
     }
-    const helpers = collectSameFileHelperBodies(content);
-    checkEnabledCallSites(rel, content, helpers, allowedEnabledExceptions, transientInputTokens);
-    checkAccessibilityCallSites(rel, content, helpers, allowedEnabledExceptions, transientInputTokens);
+    const helpers = collectSameFileHelperBodies(cleaned);
+    checkEnabledCallSites(rel, rawContent, cleaned, helpers, allowedEnabledExceptions, transientInputTokens);
+    checkAccessibilityCallSites(rel, rawContent, cleaned, helpers, allowedEnabledExceptions, transientInputTokens);
   }
 });
 
@@ -668,12 +733,8 @@ const GUARDRAIL_BUILDER_PARAMS = new Set([
 
 function stripCommentsAndStringsForGuardrail(src: string): string {
   return src.replace(
-    /\/\*[\s\S]*?\*\/|\/\/[^\n]*|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"/g,
-    (match) => {
-      if (match.startsWith('/*')) return match.replace(/[^\n]/g, ' ');
-      if (match.startsWith('//')) return '';
-      return match.startsWith("'") ? "''" : '""';
-    },
+    /\/\*[\s\S]*?\*\/|\/\/[^\n]*|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`/g,
+    (match) => match.replace(/[^\n]/g, ' '),
   );
 }
 

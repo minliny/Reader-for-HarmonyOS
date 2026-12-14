@@ -29,10 +29,10 @@ function withFixture(files, fn) {
   }
 }
 
-function runProbeCli(dir, probe, baselinePath = 'none') {
+function runProbeCli(dir, probe, baselinePath = 'none', extraArgs = []) {
   return spawnSync(
     process.execPath,
-    [PROBE_CLI, '--root', dir, '--probe', probe, '--baseline', baselinePath],
+    [PROBE_CLI, '--root', dir, '--probe', probe, '--baseline', baselinePath, ...extraArgs],
     { encoding: 'utf8' },
   );
 }
@@ -228,6 +228,123 @@ test('P4 probe catches 1-hop helper forwarding into enabled/ReaderActionAccessib
       const passResult = runProbeCli(dir, 'p4');
       assert.equal(passResult.status, 0, passResult.stderr);
       assert.match(passResult.stdout, /P4:PASS/);
+    },
+  );
+});
+
+test('P2 handles cross-closure revision(), default/local BookshelfFlowGateway, and exempts contentKind manga', () => {
+  withFixture(
+    {
+      'entry/src/main/ets/CrossClosure.ts': [
+        'export class EntryHost {',
+        '  run(runtime: any, context: any) {',
+        '    const revision = context.revision();',
+        '    return runtime.prepare(async (current: () => boolean) => {',
+        '      const gw = new BookshelfFlowGateway(runtime);',
+        '      const shelf = await gw.loadAll(current);',
+        '      if (shelf?.projectionRevision !== revision) return undefined;',
+        '      return shelf;',
+        '    });',
+        '  }',
+        '}',
+      ].join('\n'),
+      'entry/src/main/ets/MangaFiltered.ts': [
+        'export class MangaHost {',
+        '  async run(host: any, binding: any) {',
+        '    const revision = binding.revision();',
+        "    const shelf = await host.gateway({ readingState: 'all', sourceKind: 'all', contentKind: 'manga' }, true).loadAll(() => true);",
+        '    if (shelf?.projectionRevision !== revision) return;',
+        '  }',
+        '}',
+      ].join('\n'),
+    },
+    (dir) => {
+      const result = runProbeCli(dir, 'p2');
+      assert.equal(result.status, 1, result.stderr);
+      assert.match(result.stderr, /CrossClosure\.ts#EntryHost\.run/);
+      assert.doesNotMatch(result.stderr, /MangaFiltered\.ts/);
+    },
+  );
+});
+
+test('P3 catches shorthand { signature } via local binding and ignores this.signature = signature cache pattern', () => {
+  withFixture(
+    {
+      'entry/src/main/ets/ShorthandRow.ts': [
+        'export function makeRow(title: string, navigation: number) {',
+        '  const signature = JSON.stringify([title, navigation]);',
+        '  return { id: title, signature };',
+        '}',
+      ].join('\n'),
+      'entry/src/main/ets/HydratorCache.ts': [
+        'export class HydratorCache {',
+        "  private signature: string = '';",
+        '  update(navigation: number) {',
+        '    const signature = JSON.stringify([navigation]);',
+        '    if (signature !== this.signature) this.signature = signature;',
+        '  }',
+        '}',
+      ].join('\n'),
+    },
+    (dir) => {
+      const result = runProbeCli(dir, 'p3');
+      assert.equal(result.status, 1, result.stderr);
+      assert.match(result.stderr, /ShorthandRow\.ts#makeRow/);
+      assert.doesNotMatch(result.stderr, /HydratorCache\.ts/);
+    },
+  );
+});
+
+test('P4 isolates helpers per struct/class so same-named @Prop field in sibling struct is not flagged', () => {
+  withFixture(
+    {
+      'entry/src/main/ets/features/reading/ui/TwoStructs.ets': [
+        'struct SafeRow {',
+        '  @Prop actionable: boolean = true;',
+        "  build() { Button('Safe').enabled(this.actionable); }",
+        '}',
+        'struct UnsafeHost {',
+        '  private interactionEnabled: boolean = true;',
+        '  private actionable(): boolean { return this.interactionEnabled; }',
+        "  build() { Button('Unsafe').enabled(this.actionable()); }",
+        '}',
+      ].join('\n'),
+    },
+    (dir) => {
+      const result = runProbeCli(dir, 'p4');
+      assert.equal(result.status, 1, result.stderr);
+      assert.match(result.stderr, /TwoStructs\.ets:8 .*enabled\(this\.actionable\(\)\)/);
+      assert.doesNotMatch(result.stderr, /TwoStructs\.ets:3/);
+    },
+  );
+});
+
+test('strict-baseline rejects stale headroom while default mode allows monotonic tightening', () => {
+  withFixture(
+    {
+      'entry/src/main/ets/Rows.ts': [
+        'export function makeRow(title: string) {',
+        '  return { id: title, signature: JSON.stringify([title]) };',
+        '}',
+      ].join('\n'),
+      'baseline.json': JSON.stringify({
+        maxDetailUrlBookId: 1,
+        transientSignatureKeyExceptions: ['entry/src/main/ets/Rows.ts#makeRow'],
+      }),
+    },
+    (dir) => {
+      const baselinePath = join(dir, 'baseline.json');
+      const monotonic = runProbeCli(dir, 'all', baselinePath, ['--json']);
+      assert.equal(monotonic.status, 0, monotonic.stderr);
+      const monotonicJson = JSON.parse(monotonic.stdout);
+      assert.equal(monotonicJson.ok, true);
+      assert.equal(monotonicJson.headroom, 2);
+      assert.deepEqual(monotonicJson.staleBaselineEntries, ['entry/src/main/ets/Rows.ts#makeRow']);
+
+      const strict = runProbeCli(dir, 'all', baselinePath, ['--strict-baseline']);
+      assert.equal(strict.status, 1, strict.stdout);
+      assert.match(strict.stderr, /unused ratchet headroom 1/);
+      assert.match(strict.stderr, /P3 stale baseline entry not observed: entry\/src\/main\/ets\/Rows\.ts#makeRow/);
     },
   );
 });

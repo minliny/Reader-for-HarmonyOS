@@ -47,11 +47,18 @@ export const TRANSIENT_INPUT_TOKENS = new Set([
 ]);
 
 const OUTER_BAR_STATIC_REL_FILES = new Set([
+  'app/navigation/MainNavigationOverlay.ets',
+  'app/navigation/MainNavigationRail.ets',
   'app/navigation/MainTabBar.ets',
+  'app/navigation/MainTabShell.ets',
   'app/navigation/ReaderBottomNavigation.ets',
   'app/navigation/ReaderSystemNavigationBar.ets',
+  'features/reading/ui/DetailActionDock.ets',
+  'features/source/ui/SourceActionDock.ets',
   'ui/layout/ReaderFixedHeaderHost.ets',
+  'ui/layout/ReaderFooterHost.ets',
   'ui/surfaces/ReaderBottomActionDock.ets',
+  'ui/surfaces/ReaderBoundedSurfaceHeader.ets',
 ]);
 
 function collectFiles(dir, extensions) {
@@ -69,6 +76,15 @@ function lineNumber(sourceFile, node) {
   return sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1;
 }
 
+function isOwnerDeclaration(ts, node) {
+  return ts.isClassDeclaration(node) || node.kind === ts.SyntaxKind.StructDeclaration;
+}
+
+function isFunctionBoundary(ts, node) {
+  return ts.isMethodDeclaration(node) || ts.isFunctionDeclaration(node) ||
+    ts.isArrowFunction(node) || ts.isFunctionExpression(node);
+}
+
 function enclosingScopeName(ts, node) {
   let cur = node.parent;
   let methodOrFn = null;
@@ -77,7 +93,7 @@ function enclosingScopeName(ts, node) {
     if (!methodOrFn && (ts.isMethodDeclaration(cur) || ts.isFunctionDeclaration(cur)) && cur.name && ts.isIdentifier(cur.name)) {
       methodOrFn = cur.name.text;
     }
-    if (!owner && (ts.isClassDeclaration(cur) || cur.kind === ts.SyntaxKind.StructDeclaration) && cur.name) {
+    if (!owner && isOwnerDeclaration(ts, cur) && cur.name) {
       owner = cur.name.text;
     }
     cur = cur.parent;
@@ -126,6 +142,33 @@ function hasPrivateModifier(ts, node) {
   );
 }
 
+/** Collect const/let variable initializers visible via lexical ancestors up to owner/file. */
+function collectLexicalVarBindings(ts, fromNode) {
+  const bindings = new Map();
+  const chain = [];
+  let cur = fromNode;
+  while (cur) {
+    chain.push(cur);
+    if (isOwnerDeclaration(ts, cur) || ts.isSourceFile(cur)) break;
+    cur = cur.parent;
+  }
+  for (let i = chain.length - 1; i >= 0; i -= 1) {
+    const scopeNode = chain[i];
+    const body = isFunctionBoundary(ts, scopeNode) ? scopeNode.body : scopeNode;
+    if (!body) continue;
+    const statements = body.statements ?? (ts.isBlock(body) ? body.statements : []);
+    for (const stmt of statements) {
+      if (!ts.isVariableStatement(stmt)) continue;
+      for (const decl of stmt.declarationList.declarations) {
+        if (ts.isIdentifier(decl.name) && decl.initializer && decl.getStart() <= fromNode.getStart()) {
+          bindings.set(decl.name.text, decl.initializer);
+        }
+      }
+    }
+  }
+  return bindings;
+}
+
 /** P1: Detect exported production functions/methods referenced only by tests/. */
 export function scanOrphanProductionExports(ctx) {
   const { ts, prodFiles, testFiles } = ctx;
@@ -142,7 +185,7 @@ export function scanOrphanProductionExports(ctx) {
         if ((prodCounts.get(name) ?? 0) === 1 && (testCounts.get(name) ?? 0) >= 1) {
           orphans.push({ id: `${rel}#${name}`, file: rel, line: lineNumber(sf, stmt), symbol: name, kind: 'function' });
         }
-      } else if ((ts.isClassDeclaration(stmt) || stmt.kind === ts.SyntaxKind.StructDeclaration) && stmt.members) {
+      } else if (isOwnerDeclaration(ts, stmt) && stmt.members) {
         const owner = stmt.name?.text ?? '<anonymous>';
         for (const member of stmt.members) {
           if (!ts.isMethodDeclaration(member) || !member.name || !ts.isIdentifier(member.name)) continue;
@@ -164,56 +207,134 @@ export function scanOrphanProductionExports(ctx) {
   return orphans;
 }
 
-export function probeOrphanProductionExports(ctx, baseline = {}) {
-  const allowed = new Set(baseline.orphanProductionExports ?? []);
+/** Evaluate observed items against a monotonic baseline set, reporting stale entries and strict-baseline failures. */
+function evaluateSetBaseline({ observed, allowedIds, strictBaseline, probeName, formatViolation }) {
+  const observedIds = new Set(observed.map(item => item.id));
+  const staleBaselineEntries = [...allowedIds].filter(id => !observedIds.has(id)).sort();
+  const headroom = staleBaselineEntries.length;
+  const violations = observed.filter(item => !allowedIds.has(item.id)).map(formatViolation);
+  if (strictBaseline) {
+    for (const staleId of staleBaselineEntries) {
+      violations.push(`${probeName} stale baseline entry not observed: ${staleId}`);
+    }
+  }
+  return { staleBaselineEntries, headroom, violations };
+}
+
+/** P1: Enforce monotonic baseline on orphan test-only production exports. */
+export function probeOrphanProductionExports(ctx, baseline = {}, { strictBaseline = false } = {}) {
+  const allowedIds = new Set(baseline.orphanProductionExports ?? []);
   const observed = scanOrphanProductionExports(ctx);
-  const violations = observed.filter(item => !allowed.has(item.id));
+  const { staleBaselineEntries, headroom, violations } = evaluateSetBaseline({
+    observed,
+    allowedIds,
+    strictBaseline,
+    probeName: 'P1',
+    formatViolation: v => `${v.file}:${v.line} orphan exported ${v.kind} "${v.symbol}" (${v.id}) is referenced in tests/ but unused in production`,
+  });
+
   return {
     probe: 'P1',
     ok: violations.length === 0,
     observedCount: observed.length,
-    baselineCount: allowed.size,
+    baselineCount: allowedIds.size,
+    staleBaselineEntries,
+    headroom,
     observed,
-    violations: violations.map(v => `${v.file}:${v.line} orphan exported ${v.kind} "${v.symbol}" (${v.id}) is referenced in tests/ but unused in production`),
+    violations,
   };
 }
 
-function isUnfilteredLoadAllCall(ts, node) {
+function isUnfilteredFilterExpr(ts, filterArg) {
+  if (!filterArg) return true;
+  if (ts.isIdentifier(filterArg) && filterArg.text === 'ALL_BOOKS') return true;
+  if (!ts.isObjectLiteralExpression(filterArg)) return false;
+
+  let allReading = false;
+  let allSource = false;
+  let contentKindFiltered = false;
+  for (const prop of filterArg.properties) {
+    if (!ts.isPropertyAssignment(prop) || !ts.isIdentifier(prop.name)) continue;
+    const key = prop.name.text;
+    const val = prop.initializer;
+    if (key === 'readingState' && ts.isStringLiteral(val) && val.text === 'all') allReading = true;
+    else if (key === 'sourceKind' && ts.isStringLiteral(val) && val.text === 'all') allSource = true;
+    else if (key === 'contentKind') {
+      const isUnfilteredKind = val.kind === ts.SyntaxKind.UndefinedKeyword ||
+        (ts.isStringLiteral(val) && val.text === 'all');
+      if (!isUnfilteredKind) contentKindFiltered = true;
+    }
+  }
+  return allReading && allSource && !contentKindFiltered;
+}
+
+function resolveGatewayExpr(ts, expr, localBindings) {
+  let cur = expr;
+  const seen = new Set();
+  while (cur && ts.isIdentifier(cur) && localBindings.has(cur.text) && !seen.has(cur.text)) {
+    seen.add(cur.text);
+    cur = localBindings.get(cur.text);
+  }
+  return cur;
+}
+
+function isUnfilteredLoadAllCall(ts, node, localBindings) {
   if (!ts.isCallExpression(node)) return false;
   if (!ts.isPropertyAccessExpression(node.expression) || node.expression.name.text !== 'loadAll') return false;
   if (node.arguments.length >= 2 && node.arguments[1].kind === ts.SyntaxKind.TrueKeyword) return false;
-  const receiver = node.expression.expression;
-  if (!ts.isCallExpression(receiver) && !ts.isNewExpression(receiver)) return false;
-  const args = receiver.arguments ?? [];
-  for (const arg of args) {
-    if (ts.isIdentifier(arg) && arg.text === 'ALL_BOOKS') return true;
-    if (ts.isObjectLiteralExpression(arg)) {
-      let allReading = false;
-      let allSource = false;
-      for (const prop of arg.properties) {
-        if (!ts.isPropertyAssignment(prop) || !ts.isIdentifier(prop.name) || !ts.isStringLiteral(prop.initializer)) continue;
-        if (prop.name.text === 'readingState' && prop.initializer.text === 'all') allReading = true;
-        if (prop.name.text === 'sourceKind' && prop.initializer.text === 'all') allSource = true;
-      }
-      if (allReading && allSource) return true;
-    }
+
+  const receiver = resolveGatewayExpr(ts, node.expression.expression, localBindings);
+  if (!receiver) return false;
+
+  if (ts.isNewExpression(receiver)) {
+    if (!ts.isIdentifier(receiver.expression) || receiver.expression.text !== 'BookshelfFlowGateway') return false;
+    const args = receiver.arguments ?? [];
+    if (args.length <= 1 || args[1].kind === ts.SyntaxKind.UndefinedKeyword) return true;
+    return isUnfilteredFilterExpr(ts, args[1]);
+  }
+  if (ts.isCallExpression(receiver)) {
+    const calleeName = ts.isIdentifier(receiver.expression)
+      ? receiver.expression.text
+      : ts.isPropertyAccessExpression(receiver.expression)
+        ? receiver.expression.name.text
+        : null;
+    if (calleeName !== 'gateway') return false;
+    const args = receiver.arguments ?? [];
+    return args.length >= 1 && isUnfilteredFilterExpr(ts, args[0]);
   }
   return false;
 }
 
-function isFunctionBoundary(ts, node) {
-  return ts.isMethodDeclaration(node) || ts.isFunctionDeclaration(node) ||
-    ts.isArrowFunction(node) || ts.isFunctionExpression(node);
+function hasRevisionCallInDirectBody(ts, fnNode) {
+  let found = false;
+  const visit = (node) => {
+    if (found) return;
+    if (node !== fnNode && (isFunctionBoundary(ts, node) || isOwnerDeclaration(ts, node))) return;
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'revision') {
+      found = true;
+      return;
+    }
+    ts.forEachChild(node, visit);
+  };
+  if (fnNode.body) visit(fnNode.body);
+  return found;
 }
 
-function containsBindingRevisionAndProjectionCompare(ts, fnNode) {
-  let hasBindingRevision = false;
-  let hasProjectionCompare = false;
+function hasRevisionInLexicalAncestors(ts, fnNode) {
+  let cur = fnNode;
+  while (cur) {
+    if (isOwnerDeclaration(ts, cur) || ts.isSourceFile(cur)) break;
+    if (isFunctionBoundary(ts, cur) && hasRevisionCallInDirectBody(ts, cur)) return true;
+    cur = cur.parent;
+  }
+  return false;
+}
+
+function hasProjectionRevisionCompareInSubtree(ts, fnNode) {
+  let found = false;
   const visit = (node) => {
-    if (node !== fnNode && isFunctionBoundary(ts, node)) return;
-    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'revision') {
-      hasBindingRevision = true;
-    }
+    if (found) return;
+    if (isOwnerDeclaration(ts, node)) return;
     if (
       ts.isBinaryExpression(node) &&
       [
@@ -224,19 +345,30 @@ function containsBindingRevisionAndProjectionCompare(ts, fnNode) {
       ].includes(node.operatorToken.kind)
     ) {
       const hasProjRev = (expr) => ts.isPropertyAccessExpression(expr) && expr.name.text === 'projectionRevision';
-      if (hasProjRev(node.left) || hasProjRev(node.right)) hasProjectionCompare = true;
+      if (hasProjRev(node.left) || hasProjRev(node.right)) {
+        found = true;
+        return;
+      }
     }
     ts.forEachChild(node, visit);
   };
   if (fnNode.body) visit(fnNode.body);
-  return hasBindingRevision && hasProjectionCompare;
+  return found;
 }
 
 function findDirectUnfilteredLoadAll(ts, fnNode) {
+  const localBindings = collectLexicalVarBindings(ts, fnNode);
   let match = null;
   const visit = (inner) => {
-    if (inner !== fnNode && isFunctionBoundary(ts, inner)) return;
-    if (!match && isUnfilteredLoadAllCall(ts, inner)) match = inner;
+    if (match) return;
+    if (inner !== fnNode && (isFunctionBoundary(ts, inner) || isOwnerDeclaration(ts, inner))) return;
+    if (ts.isVariableDeclaration(inner) && ts.isIdentifier(inner.name) && inner.initializer) {
+      localBindings.set(inner.name.text, inner.initializer);
+    }
+    if (isUnfilteredLoadAllCall(ts, inner, localBindings)) {
+      match = inner;
+      return;
+    }
     ts.forEachChild(inner, visit);
   };
   if (fnNode.body) visit(fnNode.body);
@@ -247,7 +379,7 @@ function findDirectUnfilteredLoadAll(ts, fnNode) {
 export function scanIdentityAndRevisionScope(ctx) {
   const { ts, prodFiles } = ctx;
   const detailUrlBookIds = [];
-  const loadAllMismatches = [];
+  const mismatchById = new Map();
 
   for (const { rel, sf } of prodFiles) {
     const visit = (node) => {
@@ -261,34 +393,46 @@ export function scanIdentityAndRevisionScope(ctx) {
         detailUrlBookIds.push({ file: rel, line: lineNumber(sf, node), text: node.getText(sf) });
       } else if (isFunctionBoundary(ts, node) && node.body) {
         const unfilteredCall = findDirectUnfilteredLoadAll(ts, node);
-        if (unfilteredCall && containsBindingRevisionAndProjectionCompare(ts, node)) {
+        if (
+          unfilteredCall &&
+          hasRevisionInLexicalAncestors(ts, node) &&
+          hasProjectionRevisionCompareInSubtree(ts, node)
+        ) {
           const scope = enclosingScopeName(ts, unfilteredCall);
-          loadAllMismatches.push({ id: `${rel}#${scope}`, file: rel, line: lineNumber(sf, unfilteredCall), scope });
+          const id = `${rel}#${scope}`;
+          if (!mismatchById.has(id)) {
+            mismatchById.set(id, { id, file: rel, line: lineNumber(sf, unfilteredCall), scope });
+          }
         }
       }
       ts.forEachChild(node, visit);
     };
     visit(sf);
   }
-  return { detailUrlBookIds, loadAllMismatches };
+  return { detailUrlBookIds, loadAllMismatches: [...mismatchById.values()] };
 }
 
-export function probeIdentityAndRevisionScope(ctx, baseline = {}) {
+/** P2: Enforce detailUrl: *.bookId ratchet and block unfiltered loadAll vs binding.revision() mismatches. */
+export function probeIdentityAndRevisionScope(ctx, baseline = {}, { strictBaseline = false } = {}) {
   const maxDetailUrlBookId = baseline.maxDetailUrlBookId ?? 0;
-  const allowedMismatches = new Set(baseline.loadAllRevisionScopeExceptions ?? []);
+  const allowedIds = new Set(baseline.loadAllRevisionScopeExceptions ?? []);
   const { detailUrlBookIds, loadAllMismatches } = scanIdentityAndRevisionScope(ctx);
-  const violations = [];
+  const { staleBaselineEntries, headroom: mismatchHeadroom, violations } = evaluateSetBaseline({
+    observed: loadAllMismatches,
+    allowedIds,
+    strictBaseline,
+    probeName: 'P2',
+    formatViolation: m => `${m.file}:${m.line} (${m.id}) compares unfiltered loadAll projectionRevision against binding.revision()`,
+  });
+  const detailUrlBookIdHeadroom = Math.max(0, maxDetailUrlBookId - detailUrlBookIds.length);
+  const headroom = detailUrlBookIdHeadroom + mismatchHeadroom;
 
   if (detailUrlBookIds.length > maxDetailUrlBookId) {
     const sample = detailUrlBookIds.map(hit => `${hit.file}:${hit.line} (${hit.text})`).join(', ');
-    violations.push(`detailUrl: *.bookId count ${detailUrlBookIds.length} exceeds ratchet budget ${maxDetailUrlBookId}: ${sample}`);
+    violations.unshift(`detailUrl: *.bookId count ${detailUrlBookIds.length} exceeds ratchet budget ${maxDetailUrlBookId}: ${sample}`);
   }
-  for (const mismatch of loadAllMismatches) {
-    if (!allowedMismatches.has(mismatch.id)) {
-      violations.push(
-        `${mismatch.file}:${mismatch.line} (${mismatch.id}) compares unfiltered loadAll projectionRevision against binding.revision()`,
-      );
-    }
+  if (strictBaseline && detailUrlBookIdHeadroom > 0) {
+    violations.push(`P2 detailUrl: *.bookId has unused ratchet headroom ${detailUrlBookIdHeadroom} (observed ${detailUrlBookIds.length} < max ${maxDetailUrlBookId})`);
   }
 
   return {
@@ -296,20 +440,58 @@ export function probeIdentityAndRevisionScope(ctx, baseline = {}) {
     ok: violations.length === 0,
     detailUrlBookIdCount: detailUrlBookIds.length,
     maxDetailUrlBookId,
+    detailUrlBookIdHeadroom,
+    staleBaselineEntries,
+    headroom,
     loadAllMismatches,
     violations,
   };
 }
 
-function collectTransientSignatureTokens(ts, expr) {
+function collectTransientSignatureTokens(ts, expr, localBindings) {
   const hits = new Set();
+  const resolved = new Set();
   const visit = (node) => {
-    if (ts.isIdentifier(node) && TRANSIENT_SIGNATURE_TOKENS.has(node.text)) hits.add(node.text);
-    else if (ts.isPropertyAccessExpression(node) && TRANSIENT_SIGNATURE_TOKENS.has(node.name.text)) hits.add(node.name.text);
+    if (ts.isIdentifier(node)) {
+      const isPropertyName = ts.isPropertyAccessExpression(node.parent) && node.parent.name === node;
+      if (TRANSIENT_SIGNATURE_TOKENS.has(node.text)) {
+        hits.add(node.text);
+      } else if (!isPropertyName && localBindings.has(node.text) && !resolved.has(node.text)) {
+        resolved.add(node.text);
+        visit(localBindings.get(node.text));
+      }
+    } else if (ts.isPropertyAccessExpression(node) && TRANSIENT_SIGNATURE_TOKENS.has(node.name.text)) {
+      hits.add(node.name.text);
+    }
     ts.forEachChild(node, visit);
   };
   visit(expr);
   return [...hits].sort();
+}
+
+function extractSignatureExpression(ts, node) {
+  if (ts.isPropertyAssignment(node) && ts.isIdentifier(node.name) && node.name.text === 'signature') {
+    return node.initializer;
+  }
+  if (ts.isShorthandPropertyAssignment(node) && node.name.text === 'signature') {
+    return node.name;
+  }
+  if (ts.isPropertyDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === 'signature' && node.initializer) {
+    return node.initializer;
+  }
+  if (
+    ts.isBinaryExpression(node) &&
+    node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    ts.isPropertyAccessExpression(node.left) &&
+    node.left.name.text === 'signature'
+  ) {
+    // Preserve this.signature = signature cache pattern (e.g. MangaPositionHydrator).
+    if (node.left.expression.kind === ts.SyntaxKind.ThisKeyword && ts.isIdentifier(node.right) && node.right.text === 'signature') {
+      return null;
+    }
+    return node.right;
+  }
+  return null;
 }
 
 /** P3: Detect transient navigation/tabGeneration tokens inside entity row signature expressions. */
@@ -318,22 +500,10 @@ export function scanTransientSignatureKeys(ctx) {
   const hits = [];
   for (const { rel, sf } of prodFiles) {
     const visit = (node) => {
-      let expr = null;
-      if (ts.isPropertyAssignment(node) && ts.isIdentifier(node.name) && node.name.text === 'signature') {
-        expr = node.initializer;
-      } else if (ts.isPropertyDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === 'signature' && node.initializer) {
-        expr = node.initializer;
-      } else if (
-        ts.isBinaryExpression(node) &&
-        node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-        ts.isPropertyAccessExpression(node.left) &&
-        node.left.name.text === 'signature' &&
-        !ts.isIdentifier(node.right)
-      ) {
-        expr = node.right;
-      }
+      const expr = extractSignatureExpression(ts, node);
       if (expr) {
-        const tokens = collectTransientSignatureTokens(ts, expr);
+        const localBindings = collectLexicalVarBindings(ts, node);
+        const tokens = collectTransientSignatureTokens(ts, expr, localBindings);
         if (tokens.length > 0) {
           const scope = enclosingScopeName(ts, node);
           hits.push({
@@ -352,32 +522,65 @@ export function scanTransientSignatureKeys(ctx) {
   return hits;
 }
 
-export function probeTransientSignatureKeys(ctx, baseline = {}) {
-  const allowed = new Set(baseline.transientSignatureKeyExceptions ?? []);
+/** P3: Enforce absence of transient navigation/tabGeneration tokens in entity row signatures. */
+export function probeTransientSignatureKeys(ctx, baseline = {}, { strictBaseline = false } = {}) {
+  const allowedIds = new Set(baseline.transientSignatureKeyExceptions ?? []);
   const observed = scanTransientSignatureKeys(ctx);
-  const violations = observed.filter(hit => !allowed.has(hit.id));
+  const { staleBaselineEntries, headroom, violations } = evaluateSetBaseline({
+    observed,
+    allowedIds,
+    strictBaseline,
+    probeName: 'P3',
+    formatViolation: v => `${v.file}:${v.line} (${v.id}) encodes transient navigation tokens [${v.tokens.join(', ')}] into row signature`,
+  });
+
   return {
     probe: 'P3',
     ok: violations.length === 0,
+    staleBaselineEntries,
+    headroom,
     observed,
-    violations: violations.map(v => `${v.file}:${v.line} (${v.id}) encodes transient navigation tokens [${v.tokens.join(', ')}] into row signature`),
+    violations,
   };
 }
 
-function collectSameFileHelpers(ts, sf) {
-  const helpers = new Map();
-  const visit = (node) => {
-    if ((ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node) || ts.isGetAccessorDeclaration(node)) && node.name && ts.isIdentifier(node.name) && node.body) {
-      helpers.set(node.name.text, node.body);
-    } else if ((ts.isPropertyDeclaration(node) || ts.isVariableDeclaration(node)) && ts.isIdentifier(node.name) && node.initializer) {
-      if (ts.isArrowFunction(node.initializer) || ts.isFunctionExpression(node.initializer)) {
-        helpers.set(node.name.text, node.initializer.body);
+function collectScopedHelpers(ts, sf) {
+  const topLevel = new Map();
+  const byOwner = new Map();
+
+  for (const stmt of sf.statements) {
+    if (ts.isFunctionDeclaration(stmt) && stmt.name && stmt.body) {
+      topLevel.set(stmt.name.text, stmt.body);
+    } else if (ts.isVariableStatement(stmt)) {
+      for (const decl of stmt.declarationList.declarations) {
+        if (ts.isIdentifier(decl.name) && decl.initializer &&
+          (ts.isArrowFunction(decl.initializer) || ts.isFunctionExpression(decl.initializer))) {
+          topLevel.set(decl.name.text, decl.initializer.body);
+        }
       }
+    } else if (isOwnerDeclaration(ts, stmt)) {
+      const ownerHelpers = new Map();
+      for (const member of stmt.members ?? []) {
+        if ((ts.isMethodDeclaration(member) || ts.isGetAccessorDeclaration(member)) && member.name && ts.isIdentifier(member.name) && member.body) {
+          ownerHelpers.set(member.name.text, { body: member.body, isGetter: ts.isGetAccessorDeclaration(member) });
+        } else if (ts.isPropertyDeclaration(member) && ts.isIdentifier(member.name) && member.initializer &&
+          (ts.isArrowFunction(member.initializer) || ts.isFunctionExpression(member.initializer))) {
+          ownerHelpers.set(member.name.text, { body: member.initializer.body, isGetter: false });
+        }
+      }
+      byOwner.set(stmt, ownerHelpers);
     }
-    ts.forEachChild(node, visit);
-  };
-  visit(sf);
-  return helpers;
+  }
+  return { topLevel, byOwner };
+}
+
+function enclosingOwnerNode(ts, node) {
+  let cur = node.parent;
+  while (cur) {
+    if (isOwnerDeclaration(ts, cur)) return cur;
+    cur = cur.parent;
+  }
+  return null;
 }
 
 function collectTransientInputTokensInSubtree(ts, subtree) {
@@ -391,32 +594,51 @@ function collectTransientInputTokensInSubtree(ts, subtree) {
   return found;
 }
 
-function collectDirectAndOneHopTransientTokens(ts, argNode, helpers) {
+function collectDirectAndOneHopTransientTokens(ts, argNode, scopedHelpers, ownerNode) {
   const direct = collectTransientInputTokensInSubtree(ts, argNode);
-  const viaHelpers = [];
-  const referencedHelpers = new Set();
+  const ownerHelpers = ownerNode ? (scopedHelpers.byOwner.get(ownerNode) ?? new Map()) : new Map();
+  const referenced = new Map();
+
   const visit = (node) => {
     if (ts.isCallExpression(node)) {
-      let fnName = null;
-      if (ts.isIdentifier(node.expression)) fnName = node.expression.text;
-      else if (ts.isPropertyAccessExpression(node.expression) && node.expression.expression.kind === ts.SyntaxKind.ThisKeyword) {
-        fnName = node.expression.name.text;
+      if (ts.isIdentifier(node.expression) && scopedHelpers.topLevel.has(node.expression.text)) {
+        referenced.set(`top:${node.expression.text}`, {
+          helperName: node.expression.text,
+          body: scopedHelpers.topLevel.get(node.expression.text),
+        });
+      } else if (
+        ts.isPropertyAccessExpression(node.expression) &&
+        node.expression.expression.kind === ts.SyntaxKind.ThisKeyword &&
+        ownerHelpers.has(node.expression.name.text)
+      ) {
+        referenced.set(`this:${node.expression.name.text}`, {
+          helperName: node.expression.name.text,
+          body: ownerHelpers.get(node.expression.name.text).body,
+        });
       }
-      if (fnName && helpers.has(fnName)) referencedHelpers.add(fnName);
-    } else if (ts.isPropertyAccessExpression(node) && node.expression.kind === ts.SyntaxKind.ThisKeyword) {
-      if (helpers.has(node.name.text)) referencedHelpers.add(node.name.text);
+    } else if (
+      ts.isPropertyAccessExpression(node) &&
+      node.expression.kind === ts.SyntaxKind.ThisKeyword &&
+      ownerHelpers.get(node.name.text)?.isGetter
+    ) {
+      referenced.set(`this:${node.name.text}`, {
+        helperName: node.name.text,
+        body: ownerHelpers.get(node.name.text).body,
+      });
     }
     ts.forEachChild(node, visit);
   };
   visit(argNode);
 
-  for (const helperName of referencedHelpers) {
-    const tokens = collectTransientInputTokensInSubtree(ts, helpers.get(helperName));
+  const viaHelpers = [];
+  for (const { helperName, body } of referenced.values()) {
+    const tokens = collectTransientInputTokensInSubtree(ts, body);
     if (tokens.size > 0) viaHelpers.push({ helperName, tokens: [...tokens].sort() });
   }
   return { direct: [...direct].sort(), viaHelpers };
 }
 
+/** Return true if a relative path under `entry/src/main/ets` is an outer navigation/chrome bar. */
 export function isOuterChromeBarFile(relFromEts) {
   if (OUTER_BAR_STATIC_REL_FILES.has(relFromEts)) return true;
   if (relFromEts.startsWith('ui/chrome/')) return true;
@@ -432,7 +654,7 @@ export function scanTransientInputAndRouteLifecycle(ctx) {
 
   for (const { rel, relFromEts, sf } of prodFiles) {
     if (!rel.endsWith('.ets')) continue;
-    const helpers = collectSameFileHelpers(ts, sf);
+    const scopedHelpers = collectScopedHelpers(ts, sf);
     const outerBar = isOuterChromeBarFile(relFromEts);
 
     const visit = (node) => {
@@ -454,7 +676,8 @@ export function scanTransientInputAndRouteLifecycle(ctx) {
       }
       if (targetKind && argNode) {
         const argText = argNode.getText(sf).trim();
-        const { direct, viaHelpers } = collectDirectAndOneHopTransientTokens(ts, argNode, helpers);
+        const ownerNode = enclosingOwnerNode(ts, node);
+        const { direct, viaHelpers } = collectDirectAndOneHopTransientTokens(ts, argNode, scopedHelpers, ownerNode);
         if (direct.length > 0 || viaHelpers.length > 0) {
           inputGatingHits.push({
             id: `${relFromEts}:${argText}`,
@@ -475,20 +698,24 @@ export function scanTransientInputAndRouteLifecycle(ctx) {
   return { inputGatingHits, outerBarHasDestinationHits };
 }
 
-export function probeTransientInputAndRouteLifecycle(ctx, baseline = {}) {
-  const allowed = new Set(baseline.transientInputGatingExceptions ?? []);
+/** P4: Enforce direct/1-hop transient input gating rules and forbid hasDestination in outer bars. */
+export function probeTransientInputAndRouteLifecycle(ctx, baseline = {}, { strictBaseline = false } = {}) {
+  const allowedIds = new Set(baseline.transientInputGatingExceptions ?? []);
   const { inputGatingHits, outerBarHasDestinationHits } = scanTransientInputAndRouteLifecycle(ctx);
-  const violations = [];
-
-  for (const hit of inputGatingHits) {
-    if (!allowed.has(hit.id)) {
+  const { staleBaselineEntries, headroom, violations } = evaluateSetBaseline({
+    observed: inputGatingHits,
+    allowedIds,
+    strictBaseline,
+    probeName: 'P4',
+    formatViolation: (hit) => {
       const via = hit.viaHelpers.length > 0
         ? ` via 1-hop helper(s) ${hit.viaHelpers.map(h => `${h.helperName}[${h.tokens.join(',')}]`).join(', ')}`
         : '';
       const directPart = hit.direct.length > 0 ? ` directly [${hit.direct.join(',')}]` : '';
-      violations.push(`${hit.file}:${hit.line} couples transient input gating to ${hit.targetKind}(${hit.argText})${directPart}${via}`);
-    }
-  }
+      return `${hit.file}:${hit.line} couples transient input gating to ${hit.targetKind}(${hit.argText})${directPart}${via}`;
+    },
+  });
+
   for (const hit of outerBarHasDestinationHits) {
     violations.push(`${hit.file}:${hit.line} outer chrome bar consumes transient hasDestination`);
   }
@@ -496,6 +723,8 @@ export function probeTransientInputAndRouteLifecycle(ctx, baseline = {}) {
   return {
     probe: 'P4',
     ok: violations.length === 0,
+    staleBaselineEntries,
+    headroom,
     inputGatingHits,
     outerBarHasDestinationHits,
     violations,
@@ -507,20 +736,23 @@ export function loadBaseline(baselinePath) {
   return JSON.parse(readFileSync(baselinePath, 'utf8'));
 }
 
+/** Run selected fix-invariant probes (P1-P4) against a repository root and baseline. */
 export function runFixInvariantProbes({
   rootDir = REPO_ROOT,
   probe = 'all',
   baselinePath = DEFAULT_FIX_INVARIANT_BASELINE_PATH,
   baseline,
+  strictBaseline = false,
   parser,
 } = {}) {
   const effectiveBaseline = baseline ?? loadBaseline(baselinePath);
   const ctx = collectAstContext(rootDir, parser);
+  const options = { strictBaseline };
   const runners = new Map([
-    ['p1', () => probeOrphanProductionExports(ctx, effectiveBaseline)],
-    ['p2', () => probeIdentityAndRevisionScope(ctx, effectiveBaseline)],
-    ['p3', () => probeTransientSignatureKeys(ctx, effectiveBaseline)],
-    ['p4', () => probeTransientInputAndRouteLifecycle(ctx, effectiveBaseline)],
+    ['p1', () => probeOrphanProductionExports(ctx, effectiveBaseline, options)],
+    ['p2', () => probeIdentityAndRevisionScope(ctx, effectiveBaseline, options)],
+    ['p3', () => probeTransientSignatureKeys(ctx, effectiveBaseline, options)],
+    ['p4', () => probeTransientInputAndRouteLifecycle(ctx, effectiveBaseline, options)],
   ]);
   const keys = probe === 'all' ? ['p1', 'p2', 'p3', 'p4'] : [probe.toLowerCase()];
   for (const key of keys) {
@@ -528,7 +760,9 @@ export function runFixInvariantProbes({
   }
   const results = keys.map(key => runners.get(key)());
   const violations = results.flatMap(result => result.violations);
-  return { ok: violations.length === 0, results, violations };
+  const staleBaselineEntries = results.flatMap(result => result.staleBaselineEntries);
+  const headroom = results.reduce((sum, result) => sum + result.headroom, 0);
+  return { ok: violations.length === 0, strictBaseline, staleBaselineEntries, headroom, results, violations };
 }
 
 function main(argv) {
@@ -538,22 +772,28 @@ function main(argv) {
       root: { type: 'string', default: REPO_ROOT },
       probe: { type: 'string', default: 'all' },
       baseline: { type: 'string', default: DEFAULT_FIX_INVARIANT_BASELINE_PATH },
+      'strict-baseline': { type: 'boolean', default: false },
       json: { type: 'boolean', default: false },
       help: { type: 'boolean', default: false },
     },
   });
   if (values.help) {
-    console.log('Usage: node scripts/lib/fix-invariant-probes.mjs [--root <dir>] [--probe <all|p1|p2|p3|p4>] [--baseline <path|none>] [--json]');
+    console.log('Usage: node scripts/lib/fix-invariant-probes.mjs [--root <dir>] [--probe <all|p1|p2|p3|p4>] [--baseline <path|none>] [--strict-baseline] [--json]');
     return;
   }
   const rootDir = resolve(values.root);
   const baselineArg = values.baseline === 'none' ? 'none' : resolve(values.baseline);
-  const summary = runFixInvariantProbes({ rootDir, probe: values.probe, baselinePath: baselineArg });
+  const summary = runFixInvariantProbes({
+    rootDir,
+    probe: values.probe,
+    baselinePath: baselineArg,
+    strictBaseline: values['strict-baseline'],
+  });
   if (values.json) {
     console.log(JSON.stringify(summary, null, 2));
   } else if (summary.ok) {
     const counts = summary.results.map(r => `${r.probe}:PASS`).join(' ');
-    console.log(`Fix invariant probes PASS (${counts})`);
+    console.log(`Fix invariant probes PASS (${counts}; headroom=${summary.headroom})`);
   } else {
     console.error(`Fix invariant probes FAIL (${summary.violations.length} violations):`);
     for (const message of summary.violations) console.error(`  - ${message}`);
