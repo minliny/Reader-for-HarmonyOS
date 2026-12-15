@@ -67,6 +67,10 @@ import {
   type ReaderControlTemporaryInputKind,
 } from '../presentation/ReaderControlState';
 import {
+  resolveMoreSheetClosePlan,
+  resolveMoreSheetTemporaryLayerDispatch,
+} from '../presentation/ReaderControlMoreSheetState';
+import {
   ReaderControlTopBar,
   ReaderControlTopBarActions,
   ReaderControlTopBarBack,
@@ -316,9 +320,10 @@ export struct ReaderControlPanel {
         editorCurrent: (module: 'search' | 'directory' | 'tts'): boolean => activeSurface() && this.motion.secondaryModuleInputEnabled(module),
         temporaryLayer: (module: string): ((active: boolean, kind?: ReaderControlTemporaryInputKind, endEditing?: () => void | Promise<void>) => void) =>
           isMoreSheet ? (active: boolean): void => {
-            if (!activeSurface() || this.moreSheetMode !== module) return;
-            this.moreEditorOpen = active;
-            this.onIntent({ kind: 'temporaryLayerChange', active: true, layer: 'modal' });
+            const dispatch = resolveMoreSheetTemporaryLayerDispatch(activeSurface(), this.moreSheetMode, module, active);
+            if (!dispatch.accept) return;
+            this.moreEditorOpen = dispatch.moreEditorOpen;
+            if (dispatch.intent !== undefined) this.onIntent(dispatch.intent);
           } : this.motion.moduleTemporaryLayerHandler(module),
         editingHost: (): ReaderEditingVisibility => this.motion.editingVisibility(),
         listSessionKey: (): string => this.listSessionKey(),
@@ -359,11 +364,19 @@ export struct ReaderControlPanel {
   }
 
   private closeMoreSheet(generation: number = this.moreSheetGeneration): void {
-    if (generation !== this.moreSheetGeneration || !this.moreSheetVisible) return;
+    const plan = resolveMoreSheetClosePlan({
+      generation,
+      activeGeneration: this.moreSheetGeneration,
+      visible: this.moreSheetVisible,
+      mode: this.moreSheetMode,
+      editorOpen: this.moreEditorOpen,
+    });
+    if (!plan.close) return;
     // Retiring content loses dispatch immediately, including the editor's later unmount callback.
-    if (this.moreSheetMode === 'tts' && this.moreEditorOpen) this.onIntent({ kind: 'ttsAuditionStop' });
-    this.moreSheetVisible = false;
-    this.moreEditorOpen = false;
+    if (plan.stopTtsAudition) this.onIntent({ kind: 'ttsAuditionStop' });
+    if (plan.dismissEditor) this.moreEditorDismissRevision += 1;
+    if (!plan.nextVisible) this.moreSheetVisible = false;
+    this.moreEditorOpen = plan.nextEditorOpen;
   }
 
   private finishMoreSheet(generation: number): void {
@@ -736,7 +749,7 @@ export struct ReaderControlPanel {
         }.width('100%').height('100%').hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');
       }.width(Math.min(120, Math.max(44, $$.frame.shell.width * 0.4))).height(26).padding(0).backgroundColor(Color.Transparent)
         .position({ x: ($$.frame.shell.width - Math.min(120, Math.max(44, $$.frame.shell.width * 0.4))) / 2, y: $$.frame.shell.y })
-        .responseRegion({ x: 0, y: 0, width: '100%', height: 26 })
+        .responseRegion({ x: 0, y: -15, width: '100%', height: 44 })
         .zIndex(3)
         .accessibilityText('展开更多配置')
         .accessibilityLevel(this.motion.contentInputEnabled() ? 'auto' : 'no-hide-descendants')

@@ -38,6 +38,7 @@ import {
   type ReaderControlPlaybackMeasuredRect,
 } from './ReaderControlLayout';
 import { readerControlAutoPageTimerEditable, type ReaderControlForm } from '../presentation/ReaderControlState';
+import { resolveAutoPageMountEffect, shouldRunAutoPagePulse } from '../presentation/ReaderControlMoreSheetState';
 import { readerSessionMorphActorId, type ReaderSessionMorphSourceKind } from './ReaderSessionMorphState';
 
 function readerControlAutoPagePageTurnStyleName(style: ReaderPageTurnStyle): string {
@@ -111,8 +112,10 @@ export struct ReaderControlAutoPageContent {
   private readonly scroller: Scroller = new Scroller();
 
   aboutToAppear(): void {
-    if (this.sourceOnly !== 'none' || this.moreSheetMode) return;
+    const mount = resolveAutoPageMountEffect(this.sourceOnly, this.moreSheetMode);
+    if (!mount.markMounted) return;
     this.mounted = true;
+    if (!mount.prepareFonts) return;
     const generation = ++this.mounting;
     const families: string[] = [READER_FONT_NOTO_SANS_SC_UI_REGULAR, READER_FONT_NOTO_SANS_SC_UI_MEDIUM, READER_FONT_INTER];
     void Promise.all(families.map((family: string): Promise<void> => prepareReaderFontFamily(family)))
@@ -149,14 +152,27 @@ export struct ReaderControlAutoPageContent {
   }
 
   private syncPulse(): void {
-    const running = this.mounted && this.pulsingVisible && this.foreground && !this.reducedMotion &&
-      !this.sourceDetached && this.status === 'running' && this.actionable();
+    const running = shouldRunAutoPagePulse({
+      mounted: this.mounted,
+      moreSheetMode: this.moreSheetMode,
+      pulsingVisible: this.pulsingVisible,
+      foreground: this.foreground,
+      reducedMotion: this.reducedMotion,
+      sourceDetached: this.sourceDetached,
+      status: this.status,
+      actionable: this.actionable(),
+    });
     if (running === this.pulse) return;
     const timing = motionAnimateParam('reader.autoPage.pulse.half');
-    this.getUIContext().animateTo(
-      running ? { duration: timing.duration, curve: timing.curve, iterations: -1, playMode: PlayMode.Alternate } : { duration: 0 },
-      (): void => { this.pulse = running; },
-    );
+    try {
+      this.getUIContext().animateTo(
+        running ? { duration: timing.duration, curve: timing.curve, iterations: -1, playMode: PlayMode.Alternate } : { duration: 0 },
+        (): void => { this.pulse = running; },
+      );
+    } catch (_detached) {
+      // A detached or tearing-down UIContext falls back directly to the target pulse state.
+      this.pulse = running;
+    }
   }
 
   private kind(): ReaderSessionMorphSourceKind {
@@ -175,7 +191,7 @@ export struct ReaderControlAutoPageContent {
   }
 
   private emitHandoffVisibleIfReady(): void {
-    if (!this.mounted || this.sourceOnly !== 'none' || this.sourceDetached || !this.sourceHandoffPending ||
+    if (!this.mounted || this.moreSheetMode || this.sourceOnly !== 'none' || this.sourceDetached || !this.sourceHandoffPending ||
       !this.actorVisible || this.measured === undefined || this.measured.width <= 0 || this.measured.height <= 0) {
       return;
     }

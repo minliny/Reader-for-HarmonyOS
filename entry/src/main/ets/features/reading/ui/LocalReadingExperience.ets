@@ -48,7 +48,6 @@ import type {
   ReaderDeferredChapterSelection,
 } from '../presentation/ReaderChapterSelectionOwner';
 import { ReadingCommit } from '../application/ReadingCommit';
-import { ReadingInteractiveChapterPreparation } from '../application/ReadingInteractiveChapterPreparation';
 import type { ReadingPrefetchActivity } from '../application/ReadingPrefetchHost';
 import type { ReadingRecordGateway } from '../application/ReadingRecordGateway';
 import type { ReadingSurfaceLayoutMap } from '../application/ReadingSurfaceLayoutMap';
@@ -312,8 +311,6 @@ export struct ReadingExperience {
   private readonly progressProducers: ReaderProgressProducerHost = new ReaderProgressProducerHost();
   private readonly exitProgress: ReadingExitProgressCoordinator = new ReadingExitProgressCoordinator(this.progressProducers);
   private readonly chapterWindow: ReadingChapterWindow = new ReadingChapterWindow();
-  private readonly interactiveChapterPreparation: ReadingInteractiveChapterPreparation =
-    new ReadingInteractiveChapterPreparation();
   private readonly textSelectionActivity: ReaderTextSelectionActivity = new ReaderTextSelectionActivity();
   private readonly readingRecordHost: ReaderReadingRecordHost = new ReaderReadingRecordHost(
     this.readingRecordGateway,
@@ -351,18 +348,13 @@ export struct ReadingExperience {
     controlObscured: (): boolean => this.controlObscured,
     reduceMotion: (): boolean => this.reduceMotion,
     readerAppScheme: (): string => this.readerAppScheme,
-    launchNavigationPreferences: (): ReaderNavigationPreferences => this.launchNavigationPreferences,
-    sessionLaunchMaterial: (): ReaderCustomSurfacePaint =>
-      readerCustomSurfacePaint('sessionCapsule', this.launchNavigationPreferences),
     sharedAppearanceRevision: (): number => this.sharedAppearanceRevision,
     readerWindowMetricsRevision: (): number => this.readerWindowMetricsRevision,
     smartGestureSettings: (): ReaderSmartGestureSettings => this.smartGestureSettings,
     sourceSwitchTransactionId: (): string | undefined => this.sourceSwitchTransactionId,
     sourceSwitchFailureMessage: (): string => this.sourceSwitchFailureMessage,
-    sourceSwitchScopeId: (): number => this.sourceSwitchScopeId,
     sourceSwitchRollbackInFlight: (): boolean => this.sourceSwitchRollbackInFlight,
     sourceSwitchCompletion: (): SourceSwitchCompletionPresentation | undefined => this.sourceSwitchCompletion,
-    readingReadyGeneration: (): number => this.readingReadyGeneration,
     sourceSwitchCompletionVisible: (): boolean => this.sourceSwitchCompletionVisible,
     sourceSwitchPresentationVisible: (): boolean => this.sourceSwitchPresentationVisible,
     requestedChapterIndex: (): number | undefined => this.requestedChapterIndex,
@@ -386,21 +378,17 @@ export struct ReadingExperience {
         if (intent === 'navigation') this.chapterSession.requestExit();
         else this.playbackAndControl.requestBack();
       }),
-    quoteCardAction: (): ReaderQuoteCardAction => this.quoteCardAction(),
     positionContextForScope: (scope, chapterIndex, offset, proof) =>
       this.positionContextForScope(scope, chapterIndex, offset, proof),
     resolveSourceSwitchTransactionId: (src, bk) => this.resolveSourceSwitchTransactionId(src, bk),
     onRemoteSessionReady: (session) => this.onRemoteSessionReady(session),
     onDirectoryProjectionChanged: (entries) => this.onDirectoryProjectionChanged(entries),
     onChapterCommitted: (chapter, title) => this.onChapterCommitted(chapter, title),
-    onLoadControlBookmarks: (src, bk, cur) => this.onLoadControlBookmarks(src, bk, cur),
     onOpenBookInfo: () => this.onOpenBookInfo(),
     onDeleteBookmarks: (times) => this.onDeleteBookmarks(times),
     onCreateChapterStartBookmark: (req) => this.onCreateChapterStartBookmark(req),
     onCreateCurrentPageBookmark: (req) => this.onCreateCurrentPageBookmark(req),
     onTogglePageBookmark: (req) => this.onTogglePageBookmark(req),
-    onDownloadBook: () => this.onDownloadBook(),
-    onDownloadChapter: (ch) => this.onDownloadChapter(ch),
     onReadingReady: (ch) => this.onReadingReady(ch),
     onReadingCommitted: (commit) => this.onReadingCommitted(commit),
     confirmChapterPay: (title, kind, current) => this.confirmChapterPay(title, kind, current),
@@ -408,8 +396,6 @@ export struct ReadingExperience {
     hasPrefetchListener: (): boolean => this.onReadingPrefetchActivity !== undefined,
     publishPrefetchActivity: (activity) => this.onReadingPrefetchActivity?.(activity),
     onSwitchSource: (focusId) => this.onSwitchSource(focusId),
-    onDismissSourceSwitchFailure: (scope) => this.onDismissSourceSwitchFailure(scope),
-    onRetryFailedSourceSwitch: (scope) => this.onRetryFailedSourceSwitch(scope),
     onRollbackReaderTarget: (tx, scope) => this.onRollbackReaderTarget(tx, scope),
     onReconcileBookmarks: (gen, pres) => this.onReconcileBookmarks(gen, pres),
     onContinueBookmarks: (gen, pres) => this.onContinueBookmarks(gen, pres),
@@ -762,12 +748,9 @@ export struct ReadingExperience {
     directoryJumpProof: this.directoryJumpProof,
     quickSearchPublication: this.quickSearchPublication,
     replaceRuntime: this.replaceRuntime,
-    readingRecordGateway: this.readingRecordGateway,
     progressProducers: this.progressProducers,
     exitProgress: this.exitProgress,
     chapterWindow: this.chapterWindow,
-    interactiveChapterPreparation: this.interactiveChapterPreparation,
-    textSelectionActivity: this.textSelectionActivity,
     readingRecordHost: this.readingRecordHost,
     brightnessSession: this.brightnessSession,
     replacePanel: this.replacePanel,
