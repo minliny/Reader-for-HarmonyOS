@@ -3483,3 +3483,362 @@ test('Batch D/E H2: write rejection, duplicate click, cancel, reopen, A-after-B 
     fixture.nextCatalog = previousCatalog;
   }
 });
+
+test('Spec Fit Review: pendingBaseline drift guards, applySubscription validation/partial/H2 readback, pendingCatalogRefresh, and secondary fixes', async () => {
+  currentSnapshot = { blocked: false, method: '', message: '' };
+  const fixture = (globalThis as Record<string, unknown>).__sourceOrchTest as { nextCatalog?: () => unknown };
+  const previousCatalog = fixture.nextCatalog;
+
+  // 1. Finding 1: stale expectedSourceVersion after readback-failed saveEditor / saveImport must reject with SOURCE_VERSION_DRIFT (0 writes).
+  let failList = false;
+  let updateWrites = 0;
+  let overwriteWrites = 0;
+  let applySourceWrites = 0;
+  let applyReplaceWrites = 0;
+  let groupWrites = 0;
+  let editorWrites = 0;
+  let failCatalog = false;
+  let failSubList = false;
+
+  const s1 = {
+    sourceId: 'https://sf-1.example', name: 'SF1', baseUrl: 'https://sf-1.example',
+    enabled: true, enabledExplore: false, category: 'novel' as const, group: 'G1', sourceVersion: 'sha-sf1-v1',
+  };
+  const s2 = {
+    sourceId: 'https://sf-2.example', name: 'SF2', baseUrl: 'https://sf-2.example',
+    enabled: true, enabledExplore: false, category: 'novel' as const, group: 'G1', sourceVersion: 'sha-sf2-v1',
+  };
+  let serverSources: Array<Record<string, unknown>> = [s1, s2];
+  let serverCatalog = {
+    version: 1,
+    revision: 40,
+    groups: [{ groupId: 'g1', name: 'G1' }],
+    memberships: [
+      { sourceId: s1.sourceId, groupId: 'g1', locallyAssigned: true },
+      { sourceId: s2.sourceId, groupId: 'g1', locallyAssigned: true },
+    ],
+  };
+
+  fixture.nextCatalog = () => {
+    if (failCatalog) throw new Error('catalog readback failed');
+    return serverCatalog;
+  };
+
+  let failOverwriteOnId: string | undefined;
+  let throwApplySource = false;
+  const appliedSourceIdsLog: string[][] = [];
+
+  const owner = {
+    ...createOwner(),
+    async loadSources() {
+      if (failList) throw new Error('sources readback failed');
+      return serverSources;
+    },
+    async saveEditableSource(sourceId: string, draft: string) {
+      editorWrites += 1;
+      const parsed = JSON.parse(draft) as Record<string, unknown>;
+      serverSources = serverSources.map((s) => s.sourceId === sourceId ? {
+        ...s,
+        name: parsed.bookSourceName as string,
+        sourceVersion: 'sha-sf1-v2',
+      } : s);
+    },
+    async updateSource(sourceId: string, patch: { enabled?: boolean }) {
+      updateWrites += 1;
+      return patch.enabled === false ? `ver-${sourceId}-off` : `ver-${sourceId}-on`;
+    },
+    async applySourceSubscription(_plan: unknown, sourceIds: string[]) {
+      applySourceWrites += 1;
+      if (throwApplySource) throw new Error('applySourceSubscription failed');
+      appliedSourceIdsLog.push(sourceIds.slice());
+      return sourceIds.slice();
+    },
+    async overwriteSubscriptionSource(sourceId: string) {
+      if (failOverwriteOnId === sourceId) throw new Error('conflict overwrite rejected');
+      overwriteWrites += 1;
+    },
+    async previewSourceSubscription(id: number) {
+      return {
+        subscriptionId: id,
+        planId: `${id}:plan`,
+        remoteDigest: 'a'.repeat(64),
+        expiresAt: Date.now() + 60000,
+        targetKind: 'bookSource',
+        changes: [
+          { sourceId: s1.sourceId, name: 'SF1', kind: 'conflict' },
+          { sourceId: s2.sourceId, name: 'SF2 Update', kind: 'update' },
+          { sourceId: 'https://sf-added.example', name: 'SF Added', kind: 'added' },
+        ],
+      };
+    },
+    async readSourceDefinition(sourceId: string) {
+      return { sourceId, sourceVersion: 'sha-sf1-v1', hasRawBookSource: true, text: '{}', identity: 'id-sf1' };
+    },
+    async listRuleSubscriptions() {
+      if (failSubList) throw new Error('sub list readback failed');
+      return [{ id: 1, name: 'Sub 1', url: 'https://sub1.example/s.json', type: 0, autoUpdate: true, customOrder: 0, update: 1 }];
+    },
+    async mutateSourceGroup(input: Record<string, unknown>) {
+      groupWrites += 1;
+      serverCatalog = {
+        ...serverCatalog,
+        revision: (input.expectedRevision as number) + 1,
+        groups: [...serverCatalog.groups, { groupId: 'g-created', name: input.name as string }],
+      };
+      return { version: 1, revision: serverCatalog.revision, action: input.action, groupId: 'g-created', affectedSourceIds: [] };
+    },
+    async deleteSources(ids: string[]) {
+      return { deletedCount: Math.max(0, ids.length - 1), cookieCleanupFailures: 0 };
+    },
+    jsonDocuments: {
+      loadOnlineJsonDocument: async () => ({
+        text: JSON.stringify([{ bookSourceUrl: s1.sourceId, bookSourceName: 'SF1' }]),
+      }),
+    },
+    prepareGroupedSourceDocument: () => ({
+      items: [{ index: 0, sourceId: s1.sourceId, name: 'SF1', category: 'novel', supported: true, bookSource: { bookSourceUrl: s1.sourceId, bookSourceName: 'SF1' } }],
+      failures: [],
+      filteredUnsupportedCount: 0,
+    }),
+  };
+
+  const host = new SourceOrchestrator(owner as never);
+  host.attach('spec-fit-1', () => true, () => {});
+  try {
+    await flushAsyncReads();
+
+    // Preview conflict at sha-sf1-v1 BEFORE saveEditor.
+    const review = await host.previewSubscription('spec-fit-1', {
+      id: 1, name: 'Sub 1', url: 'https://sub1.example/s.json', type: 0, autoUpdate: true, customOrder: 0, update: 1,
+    });
+
+    // saveEditor succeeds, readback fails -> s1 is now in pendingBaselineIds with sourceVersion=undefined.
+    failList = true;
+    assert.equal(await host.saveEditor('spec-fit-1', s1.sourceId, JSON.stringify({
+      bookSourceUrl: s1.sourceId, bookSourceName: 'SF1 Edited', bookSourceType: 0,
+    })), true);
+    assert.deepEqual(host.current().pendingBaselineSourceIds, [s1.sourceId]);
+
+    // Stale expectedSourceVersions on setEnabled and stale conflict overwrite on applySubscription MUST reject with 0 writes!
+    const staleToggle = await host.setEnabled('spec-fit-1', [s1.sourceId], false, true, { [s1.sourceId]: 'sha-sf1-v1' });
+    assert.equal(updateWrites, 0);
+    assert.equal(staleToggle.errorMessage, 'SOURCE_VERSION_DRIFT');
+
+    const staleConflictApply = await host.applySubscription('spec-fit-1', review, [s1.sourceId]);
+    assert.equal(staleConflictApply, false);
+    assert.equal(overwriteWrites, 0);
+    assert.equal(host.current().statusMessage, 'SOURCE_VERSION_DRIFT');
+
+    // Non-conflict changes in applySubscription must ALSO reject when a target is in pendingBaselineIds (0 writes!).
+    const baselineApply = await host.applySubscription('spec-fit-1', review, [s1.sourceId, s2.sourceId]);
+    assert.equal(baselineApply, false);
+    assert.equal(applySourceWrites, 0);
+    assert.equal(overwriteWrites, 0);
+
+    // Finding 7: subscriptionListReadFailed stays true when listRuleSubscriptions fails while listReadError is already set!
+    failSubList = true;
+    await host.loadSubscriptions('spec-fit-1', host.current().statusRevision);
+    assert.equal(host.current().listReadFailed, true);
+    assert.equal(host.current().subscriptionListReadFailed, true);
+
+    // Recover readback.
+    failList = false;
+    failSubList = false;
+    await host.reload('spec-fit-1');
+    await host.loadSubscriptions('spec-fit-1');
+    assert.deepEqual(host.current().pendingBaselineSourceIds, []);
+    assert.equal(host.current().subscriptionListReadFailed, false);
+
+    // Finding 2: applySubscription validation (empty, expired plan, mismatched sub id, out-of-review id -> 0 writes).
+    assert.equal(await host.applySubscription('spec-fit-1', review, []), false);
+    assert.equal(await host.applySubscription('spec-fit-1', review, ['']), false);
+    assert.equal(await host.applySubscription('spec-fit-1', review, ['https://unknown.example']), false);
+    assert.equal(await host.applySubscription('spec-fit-1', {
+      ...review,
+      plan: { ...review.plan!, expiresAt: Date.now() - 1000 },
+    }, [s2.sourceId]), false);
+    assert.equal(await host.applySubscription('spec-fit-1', {
+      ...review,
+      subscription: { ...review.subscription, id: 999 },
+    }, [s2.sourceId]), false);
+    assert.equal(applySourceWrites, 0);
+
+    // Finding 2 partial-batch protection + readback failure for 'added' & 'update':
+    // s2 (update) and sf-added (added) succeed in applySourceSubscription, then conflict overwrite for s1 throws,
+    // AND loadSources fails -> already-confirmed s2 & sf-added MUST be in pendingBaselineIds, sf-added projected, revision bumped!
+    failList = true;
+    failOverwriteOnId = s1.sourceId;
+    const revBeforePartial = host.current().revision;
+    const review2 = await host.previewSubscription('spec-fit-1', {
+      id: 1, name: 'Sub 1', url: 'https://sub1.example/s.json', type: 0, autoUpdate: true, customOrder: 0, update: 1,
+    });
+    // Update review2 conflict expectedVersion to match s1's recovered server version sha-sf1-v2.
+    review2.conflicts[0]!.expectedVersion = 'sha-sf1-v2';
+    const partialOk = await host.applySubscription('spec-fit-1', review2, [s2.sourceId, 'https://sf-added.example', s1.sourceId]);
+    assert.equal(partialOk, false);
+    assert.equal(applySourceWrites, 1);
+    assert.equal(host.current().revision > revBeforePartial, true);
+    assert.equal(host.current().sources.some((s) => s.sourceId === 'https://sf-added.example'), true);
+    assert.equal(host.current().pendingBaselineSourceIds?.includes(s2.sourceId), true);
+    assert.equal(host.current().pendingBaselineSourceIds?.includes('https://sf-added.example'), true);
+    assert.equal(host.current().listReadFailed, true);
+
+    // Read-only retry recovers cleanly without re-running applySourceSubscription!
+    failList = false;
+    failOverwriteOnId = undefined;
+    serverSources = [
+      ...serverSources,
+      { sourceId: 'https://sf-added.example', name: 'SF Added', baseUrl: 'https://sf-added.example', enabled: true, enabledExplore: false, category: 'novel', sourceVersion: 'sha-added-v1' },
+    ];
+    await host.reload('spec-fit-1');
+    assert.equal(applySourceWrites, 1);
+    assert.deepEqual(host.current().pendingBaselineSourceIds, []);
+    assert.equal(host.current().listReadFailed, false);
+
+    // Finding 3: editGroup catalog readback fails -> subsequent saveEditor (groups=false) MUST NOT silently clear listReadFailed while catalog is still failing!
+    failCatalog = true;
+    assert.equal(await host.editGroup('spec-fit-1', { action: 'create', nameDraft: 'CatalogRetryGroup' }), true);
+    assert.equal(host.current().listReadFailed, true);
+    assert.equal(await host.saveEditor('spec-fit-1', s1.sourceId, JSON.stringify({
+      bookSourceUrl: s1.sourceId, bookSourceName: 'SF1 Edited Again', bookSourceType: 0,
+    })), true);
+    assert.equal(host.current().listReadFailed, true, 'listReadFailed must remain true while pendingCatalogRefresh still fails');
+    failCatalog = false;
+    await host.reload('spec-fit-1');
+    assert.equal(host.current().listReadFailed, false);
+
+    // Finding 5: editGroup assign rejects empty strings in sourceIds and missing groupId with 0 writes.
+    const gwBefore = groupWrites;
+    assert.equal(await host.editGroup('spec-fit-1', { action: 'assign', groupId: undefined, sourceIds: [s1.sourceId] }), false);
+    assert.equal(await host.editGroup('spec-fit-1', { action: 'assign', groupId: 'g1', sourceIds: [s1.sourceId, '  '] }), false);
+    assert.equal(groupWrites, gwBefore);
+
+    // Finding 4: partial deleteSources bumps revision and marks pendingBaselineSourceIds.
+    const revBeforePartialDel = host.current().revision;
+    await host.deleteSources('spec-fit-1', {
+      ids: [s1.sourceId, s2.sourceId],
+      revision: revBeforePartialDel,
+      catalogRevision: host.current().catalog?.revision,
+      group: 'g1',
+      batch: true,
+    });
+    assert.equal(host.current().revision > revBeforePartialDel, true);
+  } finally {
+    host.detach('spec-fit-1');
+    fixture.nextCatalog = previousCatalog;
+  }
+});
+
+test('Spec Fit Review: setEnabled mid-flight detach commits internal state, mid-batch reload fail keeps listReadFailed, type=2 applySubscription H2, and submitLogin serialized', async () => {
+  currentSnapshot = { blocked: false, method: '', message: '' };
+  rulesCalls.length = 0;
+
+  let toggleGate = Promise.withResolvers<void>();
+  let toggleEntered = Promise.withResolvers<void>();
+  let holdToggle = false;
+  let failReload = false;
+  let replaceApplyWrites = 0;
+  let failSubList = false;
+  const orderLog: string[] = [];
+
+  let updateRelease: (() => void) | undefined;
+  const owner = {
+    ...createOwner(),
+    async loadSources() {
+      if (failReload) throw new Error('reload failed');
+      return [
+        { sourceId: 's-a', name: 'SA', baseUrl: 'https://sa.example', enabled: true, enabledExplore: false, category: 'novel', sourceVersion: 'va-1' },
+        { sourceId: 's-b', name: 'SB', baseUrl: 'https://sb.example', enabled: true, enabledExplore: false, category: 'novel', sourceVersion: 'vb-1' },
+      ];
+    },
+    async updateSource(sourceId: string) {
+      if (holdToggle) {
+        holdToggle = false;
+        toggleEntered.resolve();
+        await toggleGate.promise;
+      }
+      if (sourceId === 's-b') throw new Error('s-b failed');
+      return 'va-2';
+    },
+    async listRuleSubscriptions() {
+      if (failSubList) throw new Error('sub list failed');
+      return [{ id: 44, name: 'ReplaceSub', url: 'https://example.test/r.json', type: 2, autoUpdate: false, customOrder: 0, update: 1 }];
+    },
+    async applyReplaceRuleSubscription(_plan: unknown, sourceIds: string[]) {
+      replaceApplyWrites += 1;
+      return sourceIds;
+    },
+    jsonDocuments: {
+      loadOnlineJsonDocument: async () => ({ text: '[{"id":1,"name":"RuleA","pattern":"alpha","replacement":"beta"}]' }),
+    },
+  };
+
+  // Override shim rules gateway for type=2 apply count via rulesCalls & owner hooks? Notice shim calls owner.applySourceSubscription,
+  // while applyReplaceRuleSubscription logs to rulesCalls ('applyReplace:...'). Let's count via rulesCalls!
+  const host = new SourceOrchestrator(owner as never);
+  host.attach('spec-fit-2', () => true, () => {});
+  try {
+    await flushAsyncReads();
+
+    // Finding 6a: mid-flight detach during setEnabled still commits confirmed toggle to internal snapshot.
+    holdToggle = true;
+    const pToggle = host.setEnabled('spec-fit-2', ['s-a'], false, true, { 's-a': 'va-1' });
+    await toggleEntered.promise;
+    host.detach('spec-fit-2');
+    toggleGate.resolve();
+    await pToggle;
+    assert.equal(host.current().sources[0]?.enabled, false);
+    assert.equal(host.current().sources[0]?.sourceVersion, 'va-2');
+
+    // Finding 6b: mid-batch failure on s-b where follow-up reload fails -> listReadFailed MUST be true!
+    host.attach('spec-fit-2b', () => true, () => {});
+    await flushAsyncReads();
+    failReload = true;
+    const midBatchFail = await host.setEnabled('spec-fit-2b', ['s-a', 's-b'], false, false, { 's-a': 'va-1', 's-b': 'vb-1' });
+    assert.deepEqual(midBatchFail.updatedIds, ['s-a']);
+    assert.equal(host.current().listReadFailed, true);
+    assert.match(host.current().statusMessage, /s-b failed/);
+
+    failReload = false;
+    await host.reload('spec-fit-2b');
+    assert.equal(host.current().listReadFailed, false);
+
+    // Finding 2 (type=2): replaceRule applySubscription with listRuleSubscriptions readback failure + read-only retry (writeCount === 1).
+    rulesCalls.length = 0;
+    const sub2 = { id: 44, name: 'ReplaceSub', url: 'https://example.test/r.json', type: 2 as const, autoUpdate: false, customOrder: 0, update: 1 };
+    const review2 = await host.previewSubscription('spec-fit-2b', sub2);
+    failSubList = true;
+    assert.equal(await host.applySubscription('spec-fit-2b', review2, ['RuleA\u001falpha']), true);
+    assert.equal(rulesCalls.filter((c) => c.startsWith('applyReplace:')).length, 1);
+    assert.equal(host.current().subscriptionListReadFailed, true);
+    assert.match(host.current().statusMessage, /已应用 1 项替换规则订阅更新，列表刷新失败：sub list failed/);
+
+    failSubList = false;
+    await host.loadSubscriptions('spec-fit-2b');
+    assert.equal(rulesCalls.filter((c) => c.startsWith('applyReplace:')).length, 1);
+    assert.equal(host.current().subscriptionListReadFailed, false);
+
+    // Finding 9: submitLogin is serialized behind writes.enqueue (waits for active write before starting).
+    loginCalls.length = 0;
+    const form = await host.login('spec-fit-2b', { sourceId: 's-a', name: 'SA', enabled: false, group: '', hasExplore: false } as never);
+    assert.ok(form);
+    const updatedForm = host.loginValue(form, 'user', 'alice');
+    holdToggle = true;
+    toggleEntered = Promise.withResolvers<void>();
+    toggleGate = Promise.withResolvers<void>();
+    const firstWrite = host.setEnabled('spec-fit-2b', ['s-a'], true, true).then(() => { orderLog.push('write'); });
+    await toggleEntered.promise;
+    const loginPromise = host.submitLogin('spec-fit-2b', updatedForm).then((res) => { orderLog.push('login'); return res; });
+    await flushAsyncReads();
+    assert.equal(loginCalls.length, 0, 'submitLogin must wait behind in-flight writes.enqueue');
+    toggleGate.resolve();
+    await Promise.all([firstWrite, loginPromise]);
+    assert.deepEqual(orderLog, ['write', 'login']);
+  } finally {
+    toggleGate.resolve();
+    host.detach('spec-fit-2');
+    host.detach('spec-fit-2b');
+    void replaceApplyWrites;
+    void updateRelease;
+  }
+});

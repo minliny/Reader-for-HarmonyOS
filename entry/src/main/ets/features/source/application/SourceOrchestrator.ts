@@ -144,6 +144,11 @@ interface InternalSaveResult {
   readonly baselineStatus: SourceSubscriptionBaselineStatus;
   readonly statusKind: 'success' | 'warning';
 }
+interface InternalApplySubscriptionResult {
+  readonly message: string;
+  readonly statusKind: 'success' | 'warning';
+  readonly partialFailure: boolean;
+}
 interface SourceMutationSpec {
   readonly message: string;
   readonly statusKind?: 'success' | 'warning';
@@ -546,7 +551,7 @@ export class SourceOrchestrator {
     const callerRaw = expectedSourceVersions?.[id]?.trim();
     const current = currentRaw !== undefined && currentRaw.length > 0 ? currentRaw : undefined;
     const caller = callerRaw !== undefined && callerRaw.length > 0 ? callerRaw : undefined;
-    if (caller !== undefined && current !== undefined && caller !== current) {
+    if (caller !== undefined && (this.pendingBaselineIds.has(id) || (current !== undefined && caller !== current))) {
       throw new Error('SOURCE_VERSION_DRIFT');
     }
     return caller ?? current;
@@ -607,8 +612,8 @@ export class SourceOrchestrator {
           if (typeof confirmedVersion === 'string' && confirmedVersion.trim().length > 0) {
             updatedVersions[id] = confirmedVersion.trim();
           }
+          this.applyConfirmedSourceToggle([id], enabled, updatedVersions);
           if (current()) {
-            this.applyConfirmedSourceToggle([id], enabled, updatedVersions);
             this.listReadError = undefined;
             this.publish('idle', '');
           }
@@ -645,7 +650,11 @@ export class SourceOrchestrator {
           this.publishUserStatus(blocked ? 'warning' : 'error', message, blocked);
           if (updatedIds.length > 0) {
             this.clearScheduledRefresh();
-            await this.reload(identity, this.explicitActionRevision, { preserveExistingStatusOnError: true });
+            const reloadOutcome = await this.performReload(identity, this.explicitActionRevision, { preserveExistingStatusOnError: true });
+            if (reloadOutcome === 'failed' && current()) {
+              this.listNeedsRefresh = true;
+              this.publishSnapshot();
+            }
           }
         }
         const failureResult: SourceToggleBatchResult = {
@@ -693,7 +702,12 @@ export class SourceOrchestrator {
         this.listReadError = undefined;
         this.publish('idle', '', nextSources);
       } else {
-        this.snapshot = { ...this.snapshot, sources: nextSources, revision: this.snapshot.revision + 1 };
+        this.snapshot = {
+          ...this.snapshot,
+          sources: nextSources,
+          pendingBaselineSourceIds: Array.from(this.pendingBaselineIds),
+          revision: this.snapshot.revision + 1,
+        };
         this.checkSessionInstance?.updateSources(nextSources);
       }
       return;
@@ -701,6 +715,11 @@ export class SourceOrchestrator {
     for (const id of deletedIds) {
       this.pendingBaselineIds.add(id);
     }
+    this.snapshot = {
+      ...this.snapshot,
+      pendingBaselineSourceIds: Array.from(this.pendingBaselineIds),
+      revision: this.snapshot.revision + 1,
+    };
   }
 
   async deleteSources(identity: string, request: SourceDeleteRequest,
@@ -848,11 +867,15 @@ export class SourceOrchestrator {
       }
       let sourceIds: string[] | undefined = undefined;
       if (action === 'assign') {
-        if (request.groupId !== undefined && request.groupId !== '' &&
-          !catalog.groups.some((g: SourceGroupRecord): boolean => g.groupId === request.groupId)) {
+        if (request.groupId === undefined ||
+          (request.groupId !== '' && !catalog.groups.some((g: SourceGroupRecord): boolean => g.groupId === request.groupId))) {
           throw new Error('分组已变化，请重新选择');
         }
-        sourceIds = Array.from(new Set((request.sourceIds ?? []).map((id: string): string => id.trim()).filter((id: string): boolean => id.length > 0)));
+        const rawSourceIds = request.sourceIds ?? [];
+        if (rawSourceIds.some((id: string): boolean => id.trim().length === 0)) {
+          throw new Error('书源或分组已变化，请重新选择');
+        }
+        sourceIds = Array.from(new Set(rawSourceIds.map((id: string): string => id.trim())));
         if (sourceIds.length === 0 || sourceIds.some((id: string): boolean => this.confirmedDeletedIds.has(id))) {
           throw new Error('书源或分组已变化，请重新选择');
         }
@@ -984,7 +1007,12 @@ export class SourceOrchestrator {
       this.listReadError = undefined;
       this.publish('idle', '', nextSources);
     } else {
-      this.snapshot = { ...this.snapshot, sources: nextSources, revision: this.snapshot.revision + 1 };
+      this.snapshot = {
+        ...this.snapshot,
+        sources: nextSources,
+        pendingBaselineSourceIds: Array.from(this.pendingBaselineIds),
+        revision: this.snapshot.revision + 1,
+      };
       this.checkSessionInstance?.updateSources(nextSources);
     }
   }
@@ -1345,33 +1373,36 @@ export class SourceOrchestrator {
   async submitLogin(identity: string, form: SourceLoginFormState, action?: string): Promise<SourceLoginSubmission | undefined> {
     const active = (): boolean => this.isCurrent(identity) && this.loginSession.isCurrent(form.sourceId, form.generation);
     if (!active()) return undefined;
-    try {
-      const values = this.loginSession.beginSubmit(form.sourceId, form.generation);
-      let result = await this.gateway.submitLogin(form.sourceId, values, action, undefined, active);
+    return this.writes.enqueue(async (): Promise<SourceLoginSubmission | undefined> => {
       if (!active()) return undefined;
-      this.owner.sourceHost.rememberSourceLoginState(form.sourceId, result.updatedLoginHeader, result.updatedLoginInfo);
-      if (result.request !== undefined) {
-        const httpResp = await this.owner.sourceHost.executeSourceLoginRequest(result.request, active);
-        if (!active()) return undefined;
-        const responseBody = typeof httpResp['body'] === 'string' ? httpResp['body'] : undefined;
-        result = await this.gateway.submitLogin(form.sourceId, values, action, responseBody, active);
+      try {
+        const values = this.loginSession.beginSubmit(form.sourceId, form.generation);
+        let result = await this.gateway.submitLogin(form.sourceId, values, action, undefined, active);
         if (!active()) return undefined;
         this.owner.sourceHost.rememberSourceLoginState(form.sourceId, result.updatedLoginHeader, result.updatedLoginInfo);
+        if (result.request !== undefined) {
+          const httpResp = await this.owner.sourceHost.executeSourceLoginRequest(result.request, active);
+          if (!active()) return undefined;
+          const responseBody = typeof httpResp['body'] === 'string' ? httpResp['body'] : undefined;
+          result = await this.gateway.submitLogin(form.sourceId, values, action, responseBody, active);
+          if (!active()) return undefined;
+          this.owner.sourceHost.rememberSourceLoginState(form.sourceId, result.updatedLoginHeader, result.updatedLoginInfo);
+        }
+        await this.gateway.clearSourceCheckReports([form.sourceId], active).catch((): void => {
+          /* Report clearing failure does not undo an accepted login. */
+        });
+        if (!active()) return undefined;
+        this.invalidateStaleReadsOnConfirmedWrite(false);
+        const actionRevision = ++this.explicitActionRevision;
+        this.listReadError = undefined;
+        this.status = { kind: 'success', message: '登录请求已完成' };
+        await this.performReload(identity, actionRevision, { confirmedMessage: '登录请求已完成' });
+        if (!active()) return undefined;
+        return result;
+      } finally {
+        if (active()) this.loginSession.finishSubmit(form.sourceId, form.generation);
       }
-      await this.gateway.clearSourceCheckReports([form.sourceId], active).catch((): void => {
-        /* Report clearing failure does not undo an accepted login. */
-      });
-      if (!active()) return undefined;
-      this.invalidateStaleReadsOnConfirmedWrite(false);
-      const actionRevision = ++this.explicitActionRevision;
-      this.listReadError = undefined;
-      this.status = { kind: 'success', message: '登录请求已完成' };
-      await this.performReload(identity, actionRevision, { confirmedMessage: '登录请求已完成' });
-      if (!active()) return undefined;
-      return result;
-    } finally {
-      if (active()) this.loginSession.finishSubmit(form.sourceId, form.generation);
-    }
+    });
   }
 
   private formatSubscriptionReadError(confirmedMessage: string | undefined, raw: string): string {
@@ -1391,7 +1422,13 @@ export class SourceOrchestrator {
     try {
       const rows = await this.rules.listRuleSubscriptions(current);
       if (!current()) return undefined;
-      if (this.status.subscriptionLoadError === true) this.status = { kind: 'idle', message: '' };
+      if (this.status.subscriptionLoadError === true) {
+        if (this.listReadError === undefined && !this.listNeedsRefresh && this.status.kind === 'error') {
+          this.status = { kind: 'idle', message: '' };
+        } else {
+          this.status = { ...this.status, subscriptionLoadError: false };
+        }
+      }
       this.snapshot = {
         ...this.snapshot,
         subscriptions: rows.filter((row: ManagedRuleSubscription): boolean => row.type === 0 || row.type === 2),
@@ -1409,6 +1446,7 @@ export class SourceOrchestrator {
         subscriptionsLoaded: false,
       };
       if (options?.preserveExistingStatusOnError === true) {
+        this.status = { ...this.status, subscriptionLoadError: true };
         this.publishSnapshot();
         return raw;
       }
@@ -1420,6 +1458,7 @@ export class SourceOrchestrator {
         this.listReadError === undefined) {
         this.publish('error', message, undefined, { subscriptionLoadError: true });
       } else {
+        this.status = { ...this.status, subscriptionLoadError: true };
         this.publishSnapshot();
       }
       return raw;
@@ -1631,46 +1670,141 @@ export class SourceOrchestrator {
     return { reviews, errorMessage: failed.join('；') };
   }
 
+  private applyConfirmedSubscriptionSources(
+    appliedIds: readonly string[],
+    conflicts: readonly SourceSubscriptionConflict[],
+    changeById: Map<string, RuleSourceChange>,
+    isActive: boolean,
+  ): void {
+    if (appliedIds.length === 0) return;
+    this.invalidateStaleReadsOnConfirmedWrite(true);
+    const conflictById = new Map<string, SourceSubscriptionConflict>();
+    for (const conflict of conflicts) {
+      conflictById.set(conflict.sourceId, conflict);
+    }
+    const existingById = new Map<string, BookSource>();
+    for (const source of this.snapshot.sources) {
+      existingById.set(source.sourceId, source);
+    }
+    const updates: BookSource[] = [];
+    for (const id of appliedIds) {
+      const conflict = conflictById.get(id);
+      const change = changeById.get(id);
+      const existing = existingById.get(id);
+      updates.push(this.buildProjectedSourceFromPayload(
+        id,
+        conflict?.candidate,
+        existing,
+        change?.name,
+      ));
+    }
+    this.upsertProjectedSources(updates, isActive);
+  }
+
   async applySubscription(identity: string, review: SourceSubscriptionReview, sourceIds: string[]): Promise<boolean> {
-    const applied = await this.mutateWithRevision(identity, async (current: () => boolean): Promise<string> => {
-      const plan = review.plan;
-      if (plan === undefined) throw new Error('请重新核对订阅更新预览');
-      if (review.subscription.type === 2) {
-        const appliedIds = await this.rules.applyReplaceRuleSubscription(plan, sourceIds, current);
-        return `已应用 ${appliedIds.length} 项替换规则订阅更新`;
-      }
-      const conflicts = review.conflicts.filter((row: SourceSubscriptionConflict): boolean => sourceIds.includes(row.sourceId));
-      const changes = sourceIds.filter((id: string): boolean => !conflicts.some((row: SourceSubscriptionConflict): boolean => row.sourceId === id));
-      for (const row of conflicts) {
-        this.resolveExpectedSourceVersion(row.sourceId, { [row.sourceId]: row.expectedVersion });
-      }
-      const result = changes.length > 0 ? await this.rules.applySourceSubscription(plan, changes, current) : [];
-      const appliedIds: string[] = result.slice();
-      let count = result.length;
-      for (const row of conflicts) {
-        if (!current()) break;
-        this.resolveExpectedSourceVersion(row.sourceId, { [row.sourceId]: row.expectedVersion });
-        await this.gateway.overwriteSubscriptionSource(row.sourceId, row.candidate, row.expectedVersion, current);
-        appliedIds.push(row.sourceId);
-        ++count;
-      }
-      if (appliedIds.length > 0) {
-        this.invalidateStaleReadsOnConfirmedWrite(true);
-        const appliedSet = new Set<string>(appliedIds);
-        const nextSources = this.snapshot.sources.map((source: BookSource): BookSource => {
-          if (!appliedSet.has(source.sourceId)) return source;
-          this.pendingBaselineIds.add(source.sourceId);
-          return { ...source, sourceVersion: undefined };
-        });
-        for (const id of appliedIds) {
-          this.confirmedDeletedIds.delete(id);
+    const applied = await this.mutateWithRevision<InternalApplySubscriptionResult>(
+      identity,
+      async (current: () => boolean): Promise<InternalApplySubscriptionResult> => {
+        const plan = review.plan;
+        if (plan === undefined || plan.subscriptionId !== review.subscription.id || Date.now() >= plan.expiresAt) {
+          throw new Error('请重新核对订阅更新预览');
         }
-        this.snapshot = { ...this.snapshot, sources: nextSources };
-      }
-      return `已应用 ${count} 项订阅更新`;
-    }, true);
-    await this.readSubscriptionsAfterMutation(identity, applied?.actionRevision, applied?.value);
-    return applied !== undefined;
+        if (sourceIds.some((id: string): boolean => id.trim().length === 0)) {
+          throw new Error('请选择要应用的订阅更新');
+        }
+        const uniqueIds = Array.from(new Set(sourceIds));
+        if (uniqueIds.length === 0) {
+          throw new Error('请选择要应用的订阅更新');
+        }
+        const changeById = new Map<string, RuleSourceChange>();
+        for (const change of review.changes) {
+          changeById.set(change.sourceId, change);
+        }
+        for (const id of uniqueIds) {
+          if (this.confirmedDeletedIds.has(id) || this.pendingBaselineIds.has(id)) {
+            throw new Error('SOURCE_VERSION_DRIFT');
+          }
+        }
+        if (review.subscription.type === 2) {
+          for (const id of uniqueIds) {
+            const change = changeById.get(id);
+            if (change === undefined || (change.kind !== 'added' && change.kind !== 'update')) {
+              throw new Error('请重新核对订阅更新预览');
+            }
+          }
+          const appliedIds = await this.rules.applyReplaceRuleSubscription(plan, uniqueIds, current);
+          return {
+            message: `已应用 ${appliedIds.length} 项替换规则订阅更新`,
+            statusKind: 'success',
+            partialFailure: false,
+          };
+        }
+        const conflicts = review.conflicts.filter((row: SourceSubscriptionConflict): boolean => uniqueIds.includes(row.sourceId));
+        const conflictIds = new Set<string>(conflicts.map((row: SourceSubscriptionConflict): string => row.sourceId));
+        const changes = uniqueIds.filter((id: string): boolean => !conflictIds.has(id));
+        for (const id of changes) {
+          const change = changeById.get(id);
+          if (change === undefined || (change.kind !== 'added' && change.kind !== 'update')) {
+            throw new Error('请重新核对订阅更新预览');
+          }
+          if (change.kind === 'update' && this.snapshot.revision > 0 &&
+            !this.snapshot.sources.some((s: BookSource): boolean => s.sourceId === id)) {
+            throw new Error('SOURCE_VERSION_DRIFT');
+          }
+        }
+        for (const row of conflicts) {
+          this.resolveExpectedSourceVersion(row.sourceId, { [row.sourceId]: row.expectedVersion });
+        }
+        const result = changes.length > 0 ? await this.rules.applySourceSubscription(plan, changes, current) : [];
+        const appliedIds: string[] = result.slice();
+        let count = result.length;
+        let partialError: unknown = undefined;
+        for (const row of conflicts) {
+          if (!current()) {
+            partialError = new Error('订阅更新已中断');
+            break;
+          }
+          try {
+            this.resolveExpectedSourceVersion(row.sourceId, { [row.sourceId]: row.expectedVersion });
+            await this.gateway.overwriteSubscriptionSource(row.sourceId, row.candidate, row.expectedVersion, current);
+            appliedIds.push(row.sourceId);
+            ++count;
+          } catch (error) {
+            partialError = error;
+            break;
+          }
+        }
+        if (appliedIds.length > 0) {
+          this.applyConfirmedSubscriptionSources(appliedIds, conflicts, changeById, current());
+        }
+        if (partialError !== undefined) {
+          if (appliedIds.length === 0) {
+            throw partialError as Error;
+          }
+          return {
+            message: `已应用 ${count} 项订阅更新，部分冲突覆盖失败：${errorMessageOf(partialError)}`,
+            statusKind: 'warning',
+            partialFailure: true,
+          };
+        }
+        return {
+          message: `已应用 ${count} 项订阅更新`,
+          statusKind: 'success',
+          partialFailure: false,
+        };
+      },
+      true,
+      (res: InternalApplySubscriptionResult): SourceMutationSpec => ({
+        message: res.message,
+        statusKind: res.statusKind,
+      }),
+    );
+    await this.readSubscriptionsAfterMutation(
+      identity,
+      applied?.value.partialFailure ? undefined : applied?.actionRevision,
+      applied?.value.partialFailure ? undefined : applied?.value.message,
+    );
+    return applied !== undefined && !applied.value.partialFailure;
   }
 
   loadOriginal(identity: string, retry: boolean, operationId: string, generation: number,
@@ -1762,10 +1896,11 @@ export class SourceOrchestrator {
     this.pendingToggleRefresh = undefined;
     this.listReadError = undefined;
     this.status = { kind: statusKind, message };
+    const refreshCatalog = includeCatalog || this.pendingCatalogRefresh;
     const readGen = ++this.readGeneration;
-    const catalogGen = includeCatalog ? ++this.catalogGeneration : this.catalogGeneration;
+    const catalogGen = refreshCatalog ? ++this.catalogGeneration : this.catalogGeneration;
     const sourcesPromise = this.readSourcesSnapshot(identity, readGen);
-    const catalogPromise: Promise<SourceGroupCatalogData | undefined> = includeCatalog
+    const catalogPromise: Promise<SourceGroupCatalogData | undefined> = refreshCatalog
       ? this.gateway.loadSourceGroupCatalog((): boolean => this.isCurrent(identity) && this.catalogGeneration === catalogGen)
       : Promise.resolve(undefined);
     const results = await Promise.allSettled([sourcesPromise, catalogPromise]);
@@ -1773,7 +1908,7 @@ export class SourceOrchestrator {
     const sourcesResult = results[0];
     const catalogResult = results[1];
     let catalogError: string | undefined = undefined;
-    if (includeCatalog && this.catalogGeneration === catalogGen) {
+    if (refreshCatalog && this.catalogGeneration === catalogGen) {
       if (catalogResult.status === 'fulfilled' && catalogResult.value !== undefined) {
         this.pendingCatalogRefresh = false;
         this.snapshot = { ...this.snapshot, catalog: catalogResult.value };
@@ -1791,9 +1926,12 @@ export class SourceOrchestrator {
       if (sourcesResult.status === 'fulfilled') {
         this.confirmedDeletedIds.clear();
         this.pendingBaselineIds.clear();
-        if (catalogError === undefined) {
+        if (catalogError === undefined && !this.pendingCatalogRefresh) {
           this.listReadError = undefined;
           this.listNeedsRefresh = false;
+        } else if (this.pendingCatalogRefresh && this.explicitActionRevision === actionRevision &&
+          this.status.recoveryWarning !== true) {
+          this.listNeedsRefresh = true;
         }
         this.publishSnapshot(sourcesResult.value);
         this.observe('source.readback', identity, sourcesResult.value.length);
@@ -1804,7 +1942,7 @@ export class SourceOrchestrator {
         }
         this.publishSnapshot();
       }
-    } else if (includeCatalog && this.catalogGeneration === catalogGen) {
+    } else if (refreshCatalog && this.catalogGeneration === catalogGen) {
       this.publishSnapshot();
     }
     return actionRevision;
