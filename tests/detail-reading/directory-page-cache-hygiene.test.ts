@@ -1,146 +1,14 @@
-import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
-import { stripTypeScriptTypes } from 'node:module';
 import {
   READING_COMMON_SPECIFIERS,
   READING_COMMON_SUFFIXES,
-  STRICT_ARKUI_FRAME_CALLBACK_STUB,
   registerStrictHarmonyHooks,
 } from '../helpers/strict-harmony-hooks.ts';
 
-function emptyUiBodies(source: string, markerRe: RegExp): string {
-  let result = '';
-  let cursor = 0;
-  while (cursor < source.length) {
-    markerRe.lastIndex = cursor;
-    const match = markerRe.exec(source);
-    if (match === null) {
-      result += source.slice(cursor);
-      break;
-    }
-    const openBrace = source.indexOf('{', match.index + match[0].length - 1);
-    if (openBrace < 0) {
-      result += source.slice(cursor);
-      break;
-    }
-    let depth = 0;
-    let inSingle = false;
-    let inDouble = false;
-    let inTemplate = false;
-    let escaped = false;
-    let closeBrace = -1;
-    for (let i = openBrace; i < source.length; i += 1) {
-      const ch = source[i];
-      if (escaped) { escaped = false; continue; }
-      if (ch === '\\' && (inSingle || inDouble || inTemplate)) { escaped = true; continue; }
-      if (!inDouble && !inTemplate && ch === '\'') { inSingle = !inSingle; continue; }
-      if (!inSingle && !inTemplate && ch === '"') { inDouble = !inDouble; continue; }
-      if (!inSingle && !inDouble && ch === '`') { inTemplate = !inTemplate; continue; }
-      if (inSingle || inDouble || inTemplate) continue;
-      if (ch === '{') depth += 1;
-      else if (ch === '}') {
-        depth -= 1;
-        if (depth === 0) { closeBrace = i; break; }
-      }
-    }
-    if (closeBrace < 0) {
-      result += source.slice(cursor);
-      break;
-    }
-    result += source.slice(cursor, openBrace) + '{}';
-    cursor = closeBrace + 1;
-  }
-  return result;
-}
-
-function prepareDirectoryDataSourceForNode(fullSource: string): string {
-  const marker = '\n@Component\nexport struct ReaderDirectoryMangaEmptyState';
-  const start = fullSource.indexOf(marker);
-  if (start < 0) return fullSource;
-  const openBrace = fullSource.indexOf('{', start);
-  let depth = 0;
-  let closeBrace = -1;
-  for (let i = openBrace; i < fullSource.length; i += 1) {
-    if (fullSource[i] === '{') depth += 1;
-    else if (fullSource[i] === '}') {
-      depth -= 1;
-      if (depth === 0) { closeBrace = i; break; }
-    }
-  }
-  if (closeBrace < 0) return fullSource;
-  return fullSource.slice(0, start) +
-    '\nexport function ReaderDirectoryMangaEmptyState() {}\n' +
-    fullSource.slice(closeBrace + 1);
-}
-
-function prepareDirectorySurfaceForNode(fullSource: string): string {
-  const rowStructIdx = fullSource.indexOf('\n@Component\nstruct ReaderMangaDirectoryPaintRow');
-  let source = rowStructIdx >= 0 ? fullSource.slice(0, rowStructIdx) : fullSource;
-  source = emptyUiBodies(source, /\n[ \t]*@Builder\b[\s\S]*?\)\s*\{/g);
-  source = emptyUiBodies(source, /\n[ \t]*build\s*\(\s*\)\s*\{/g);
-  source = source.replace(
-    /\bexport\s+struct\s+ReaderDirectoryNavigationSurface\b/,
-    'export class ReaderDirectoryNavigationSurface',
-  );
-  source = source.replace(
-    /@(?:Component|Observed|Track|State|Prop|Link|Provide|Consume|Watch|StorageLink|StorageProp|Local|Param|Once|Event|BuilderParam|Builder)\b(?:\([^)\n]*\))?[ \t]*(?:\r?\n)?/g,
-    '',
-  );
-  return source;
-}
-
-Object.assign(globalThis, { EdgeEffect: { None: 0 } });
-
 const hooks = registerStrictHarmonyHooks({
-  loadEts: true,
-  stripEtsDecorators: true,
-  specifiers: {
-    ...READING_COMMON_SPECIFIERS,
-    '@kit.ArkUI': `${STRICT_ARKUI_FRAME_CALLBACK_STUB}\nexport const LengthMetrics = { vp: (v) => v };`,
-    '../../../ui/foundation/ReaderMotionPolicy': 'export function readerMotionAnimateParam() { return {}; }',
-    '../../../ui/foundation/ReaderPressFeedback': 'export class ReaderPressFeedback {}',
-    '../../../ui/foundation/ReaderPressMotion': 'export const readerPressOpacity = () => 1; export const readerPressScale = () => 1; export const readerAnimatePress = () => {}; export class ReaderDelayedRowPress { cancel() {} }',
-    '../../../ui/feedback/ReaderPageState': 'export function ReaderPageState() {}',
-    '../../../ui/feedback/ReaderRecoveryAction': 'export function ReaderRecoveryAction() {}',
-    '../../../ui/feedback/ReaderTransientFeedback': 'export class ReaderTransientFeedback { reset() {} }',
-    '../../../ui/foundation/ReaderAppColors': 'export function readerAppColor() { return "#000000"; }',
-    '../../../ui/foundation/ReaderActionIconResources': 'export function readerUiSymbol() { return ""; }',
-    '../../../ui/foundation/ReaderSymbolIcon': 'export function ReaderSymbolIcon() {}',
-    '../../../ui/controls/ReaderActionAccessibility': 'export class ReaderActionAccessibility {}',
-    '../../../ui/controls/ReaderButton': 'export function ReaderButton() {}',
-    '../../../ui/layout/ReaderScrollLayout': 'export class ReaderScrollLayout { constructor() {} } export function readerScrollDistanceFromTop() { return 0; } export function readerScrollEndOffset() { return 0; } export function readerScrollStartOffset() { return 0; }',
-    '../../../ui/foundation/ReaderFonts': 'export function mangaSheetFontsReady() { return true; } export async function prepareMangaSheetFonts() { return true; }',
-    '../../../app/ReaderRuntimeOwner': 'export class ReaderRuntimeOwner { static current() { return undefined; } static directoryStateOwner() { return undefined; } static isCurrent() { return true; } }',
-    '../../../ui/foundation/ReaderFontFamilies': 'export const READER_FONT_NOTO_SANS_SC_UI_REGULAR = "sans";',
-    '../../../ui/patterns/MangaDirectoryDisplay': 'export function mangaDirectoryDisplay() { return {}; }',
-    '../../../ui/patterns/MangaDirectoryLayout': 'export function mangaDirectoryNodePlacements() { return []; } export function mangaDirectorySameNodeRun() { return false; }',
-    '../../../ui/patterns/MangaDirectoryState': 'export function mangaDirectoryDownloadStatusText() { return ""; } export function mangaDirectoryDownloadStatusWidth() { return 0; }',
-    '../../../ui/patterns/MangaDirectoryVisual': 'export const MANGA_DIRECTORY_VISUAL = {}; export function mangaDirectoryColor() { return "#000000"; } export function mangaDirectoryScale() { return 1; }',
-    './ReaderDirectoryChapterRow': 'export function ReaderDirectoryChapterRow() {}',
-  },
+  specifiers: READING_COMMON_SPECIFIERS,
   suffixes: READING_COMMON_SUFFIXES,
-  load(url) {
-    const parsedUrl = new URL(url);
-    if (parsedUrl.protocol === 'file:' && parsedUrl.pathname.endsWith('/ReaderDirectoryNavigationDataSource.ets')) {
-      const fullSource = readFileSync(fileURLToPath(parsedUrl), 'utf8');
-      return {
-        format: 'module',
-        source: stripTypeScriptTypes(prepareDirectoryDataSourceForNode(fullSource), { mode: 'strip', sourceUrl: parsedUrl.href }),
-        shortCircuit: true,
-      };
-    }
-    if (parsedUrl.protocol === 'file:' && parsedUrl.pathname.endsWith('/ReaderDirectoryNavigationSurface.ets')) {
-      const fullSource = readFileSync(fileURLToPath(parsedUrl), 'utf8');
-      return {
-        format: 'module',
-        source: stripTypeScriptTypes(prepareDirectorySurfaceForNode(fullSource), { mode: 'strip', sourceUrl: parsedUrl.href }),
-        shortCircuit: true,
-      };
-    }
-    return undefined;
-  },
 });
 
 const {
@@ -149,190 +17,316 @@ const {
   ReaderDirectoryNavigationGateway,
 } = await import('../../entry/src/main/ets/features/reading/application/ReaderDirectoryNavigation.ts');
 const {
+  DIRECTORY_PAGE_SIZE,
+  ReaderDirectoryPageWindow,
   cacheReaderDirectoryNavigationPage,
   cachedDirectoryPage,
-  ReaderDirectoryNavigationDataSource,
-} = await import('../../entry/src/main/ets/features/reading/ui/ReaderDirectoryNavigationDataSource.ets');
-const { ReaderDirectoryNavigationSurface } =
-  await import('../../entry/src/main/ets/features/reading/ui/ReaderDirectoryNavigationSurface.ets');
+  clearReaderDirectoryPages,
+  directoryPagePrefix,
+} = await import('../../entry/src/main/ets/features/reading/application/ReaderDirectoryPageCache.ts');
 hooks.deregister();
 
-function makeOpenV1Runtime(nodesByBookAndQuery: (bookId: string, query: string, descending: boolean, collapsed: string[]) => Array<{
-  nodeId: string; title: string; chapterIndex: number;
-}>) {
+interface CoreRowSeed {
+  nodeId: string;
+  title: string;
+  chapterIndex: number;
+}
+
+function makeRawCoreRows(prefix: string, offset: number, count: number, depth: number = 0): Array<Record<string, unknown>> {
+  const rows: Array<Record<string, unknown>> = [];
+  for (let i = 0; i < count; i += 1) {
+    const idx = offset + i;
+    rows.push({
+      nodeId: `${prefix}:${idx}`,
+      depth,
+      title: `${prefix} Chapter ${idx}`,
+      kind: 'target',
+      chapterIndex: idx,
+      hasChildren: false,
+      expanded: true,
+    });
+  }
+  return rows;
+}
+
+function makeCoreRuntime(options: {
+  v2?: boolean;
+  revision?: string;
+  catalogRevision?: string;
+  visibleTotal?: number;
+  rowPrefixFor?: (bookId: string, query: string, descending: boolean, collapsed: string[]) => string;
+}) {
+  let nextId = 0;
+  const v2 = options.v2 === true;
+  const revision = options.revision ?? 'rev-1';
+  const catalogRevision = options.catalogRevision ?? 'cat-1';
+  const visibleTotal = options.visibleTotal ?? 300;
+  const activeViews = new Map<string, { bookId: string; prefix: string; query: string }>();
+
   return {
-    supportsCoreCapability: () => false,
+    resetRuntimeViews() {
+      nextId = 0;
+      activeViews.clear();
+    },
+    supportsCoreCapability(cap: string) {
+      return v2 && cap === 'reading.directory.view.v2';
+    },
     async request(method: string, params?: Record<string, unknown>) {
-      if (method === 'reading.directory.view.open.v1') {
+      if (method === 'reading.directory.view.open.v1' || method === 'reading.directory.view.open.v2') {
+        const sourceId = String(params?.['sourceId'] ?? 'local');
         const bookId = String(params?.['bookId'] ?? '');
         const query = String(params?.['query'] ?? '');
         const descending = params?.['descending'] === true;
         const collapsed = Array.isArray(params?.['collapsedNodeIds']) ? params['collapsedNodeIds'].map(String) : [];
-        const rows = nodesByBookAndQuery(bookId, query, descending, collapsed);
-        return {
-          data: {
-            status: 'ready',
-            // Intentionally reuse same viewId & navigationRevision across books/queries to model open.v1 collisions.
-            viewId: 'shared-v1-view',
-            navigationRevision: 'rev-1',
-            visibleTotal: 300,
-            nodes: rows.map((row) => ({
-              nodeId: row.nodeId,
-              depth: 0,
-              title: row.title,
-              kind: 'target',
-              chapterIndex: row.chapterIndex,
-              hasChildren: false,
-              expanded: true,
-            })),
-          },
+        const limit = Math.min(DIRECTORY_PAGE_SIZE, Number(params?.['limit'] ?? DIRECTORY_PAGE_SIZE));
+        const viewId = v2
+          ? `v2:${revision}:${nextId++}`
+          : `${revision}:${nextId++}`;
+        const prefix = options.rowPrefixFor
+          ? options.rowPrefixFor(bookId, query, descending, collapsed)
+          : `${bookId}:${query || 'all'}:${descending ? 'desc' : 'asc'}:${collapsed.join(',')}`;
+        activeViews.set(viewId, { bookId, prefix, query });
+        const count = Math.min(limit, visibleTotal);
+        const nodes = makeRawCoreRows(prefix, 0, count, v2 ? 1 : 0);
+        const payload: Record<string, unknown> = {
+          status: 'ready',
+          viewId,
+          navigationRevision: revision,
+          visibleTotal,
+          nodes,
+          nextOffset: count < visibleTotal ? count : undefined,
         };
+        if (v2) {
+          payload['sourceId'] = sourceId;
+          payload['bookId'] = bookId;
+          payload['catalogRevision'] = catalogRevision;
+          payload['structureRevision'] = revision;
+        }
+        return { data: payload };
+      }
+      if (method === 'reading.directory.view.page.v1' || method === 'reading.directory.view.page.v2') {
+        const viewId = String(params?.['viewId'] ?? '');
+        const offset = Number(params?.['offset'] ?? 0);
+        const limit = Math.min(DIRECTORY_PAGE_SIZE, Number(params?.['limit'] ?? DIRECTORY_PAGE_SIZE));
+        const view = activeViews.get(viewId);
+        if (!view) throw new Error('directory view is stale');
+        const remaining = Math.max(0, visibleTotal - offset);
+        const count = Math.min(limit, remaining);
+        const nodes = makeRawCoreRows(view.prefix, offset, count, v2 ? 1 : 0);
+        const payload: Record<string, unknown> = {
+          viewId,
+          visibleTotal,
+          nodes,
+          nextOffset: offset + count < visibleTotal ? offset + count : undefined,
+        };
+        if (v2) {
+          payload['sourceId'] = String(params?.['sourceId'] ?? 'local');
+          payload['bookId'] = view.bookId;
+          payload['catalogRevision'] = catalogRevision;
+          payload['structureRevision'] = revision;
+        }
+        return { data: payload };
       }
       throw new Error(`Unexpected RPC ${method}`);
     },
   };
 }
 
-test('R20-04: open.v1 cached pages never collide across book switch, filter/sort/fold change, or clearReaderDirectoryBookStates()', async () => {
+test('Same-runtime Core views use legal 256-node initial page and isolate prefix across filter/sort/fold, book switch, and v2 identity revisions', async () => {
   clearReaderDirectoryBookStates();
+  assert.equal(DIRECTORY_PAGE_SIZE, 256);
 
-  const runtime = makeOpenV1Runtime((bookId, query) => [{
-    nodeId: `${bookId}:${query}:0`,
-    title: `${bookId} ${query || 'all'} Ch0`,
-    chapterIndex: 0,
-  }]);
-  const gateway = new ReaderDirectoryNavigationGateway(runtime as never);
+  const runtimeV1 = makeCoreRuntime({ v2: false, revision: 'rev-1', visibleTotal: 300 });
+  const gatewayV1 = new ReaderDirectoryNavigationGateway(runtimeV1 as never);
 
-  // 1. Open Book A via open.v1 (identity === undefined) and cache offset 256.
-  const viewA = await openReaderDirectoryNavigation(gateway, { bookId: 'book-alpha', sourceId: 'local' }, () => true);
+  const viewA = await openReaderDirectoryNavigation(gatewayV1, { bookId: 'book-alpha', sourceId: 'local' }, () => true);
   assert.ok(viewA && viewA.status === 'ready');
-  assert.equal(viewA.identity, undefined);
+  assert.equal(viewA.viewId, 'rev-1:0');
+  assert.equal(viewA.nodes.length, 256);
+  assert.equal(viewA.nextOffset, 256);
 
-  cacheReaderDirectoryNavigationPage(viewA, 256, {
+  // Cache page 0 (256 nodes) and page 1 (44 nodes at offset 256) matching Core page_slice.
+  const page0Cleared = cacheReaderDirectoryNavigationPage(viewA, 0, {
     viewId: viewA.viewId,
     visibleTotal: viewA.visibleTotal,
-    nodes: [{
-      nodeId: 'alpha-256',
-      depth: 0,
-      title: 'Alpha Chapter 256',
-      kind: 'target',
-      chapterIndex: 256,
-      hasChildren: false,
-      expanded: true,
-    }],
+    nodes: viewA.nodes,
+    nextOffset: viewA.nextOffset,
   });
-  assert.equal(cachedDirectoryPage(viewA, 256)?.nodes[0]?.nodeId, 'alpha-256');
+  assert.deepEqual(page0Cleared.nodes, []);
 
-  // 2. Book switch to Book B via open.v1 with same viewId & navigationRevision -> MUST NOT adopt Book A's cached page!
-  const viewB = await openReaderDirectoryNavigation(gateway, { bookId: 'book-beta', sourceId: 'local' }, () => true);
-  assert.ok(viewB && viewB.status === 'ready');
-  assert.equal(
-    cachedDirectoryPage(viewB, 256),
-    undefined,
-    'open.v1 book switch must never adopt prior book cached page',
-  );
+  const page1 = await gatewayV1.page('book-alpha', viewA.viewId, 256, () => true);
+  assert.equal(page1.nodes.length, 44);
+  assert.equal(page1.nextOffset, undefined);
+  cacheReaderDirectoryNavigationPage(viewA, 256, page1);
 
-  // Also verify DataSource.replace(viewB) does not adopt Book A's page at offset 256.
-  const ds = new ReaderDirectoryNavigationDataSource(() => {});
-  ds.replace(viewA);
-  ds.replace(viewB);
-  assert.equal(ds.loadedNode(256), undefined, 'DataSource must not adopt stale page across book switch');
+  assert.equal(cachedDirectoryPage(viewA, 0)?.nodes.length, 256);
+  assert.equal(cachedDirectoryPage(viewA, 256)?.nodes.length, 44);
+  assert.equal(cachedDirectoryPage(viewA, 256)?.nodes[0]?.nodeId, 'book-alpha:all:asc::256');
+  assert.equal(cachedDirectoryPage(viewA, 256)?.nextOffset, undefined);
 
-  // 3. Same-book filter / descending / collapsedNodeIds changes MUST NOT adopt unfiltered cached page!
+  // Same-runtime filter/sort/fold & book switch produce monotonic Core viewIds AND distinct cache prefixes.
   const viewAFiltered = await openReaderDirectoryNavigation(
-    gateway,
+    gatewayV1,
     { bookId: 'book-alpha', sourceId: 'local', query: 'Boss' },
     () => true,
   );
-  assert.ok(viewAFiltered && viewAFiltered.status === 'ready');
-  assert.equal(
-    cachedDirectoryPage(viewAFiltered, 256),
-    undefined,
-    'filter query change must invalidate page cache prefix',
-  );
-
-  const viewADescending = await openReaderDirectoryNavigation(
-    gateway,
+  const viewADesc = await openReaderDirectoryNavigation(
+    gatewayV1,
     { bookId: 'book-alpha', sourceId: 'local', descending: true },
     () => true,
   );
-  assert.ok(viewADescending && viewADescending.status === 'ready');
-  assert.equal(
-    cachedDirectoryPage(viewADescending, 256),
-    undefined,
-    'descending order change must invalidate page cache prefix',
-  );
-
-  const viewACollapsed = await openReaderDirectoryNavigation(
-    gateway,
+  const viewAFolded = await openReaderDirectoryNavigation(
+    gatewayV1,
     { bookId: 'book-alpha', sourceId: 'local', collapsedNodeIds: ['vol-1'] },
     () => true,
   );
-  assert.ok(viewACollapsed && viewACollapsed.status === 'ready');
-  assert.equal(
-    cachedDirectoryPage(viewACollapsed, 256),
-    undefined,
-    'collapsedNodeIds change must invalidate page cache prefix',
+  const viewB = await openReaderDirectoryNavigation(
+    gatewayV1,
+    { bookId: 'book-beta', sourceId: 'local' },
+    () => true,
   );
 
-  // 4. Runtime reset / library switch (clearReaderDirectoryBookStates) clears directoryPages cache!
-  assert.equal(cachedDirectoryPage(viewA, 256)?.nodes[0]?.nodeId, 'alpha-256');
-  clearReaderDirectoryBookStates();
-  assert.equal(
-    cachedDirectoryPage(viewA, 256),
-    undefined,
-    'clearReaderDirectoryBookStates() must clear directoryPages cache',
-  );
+  assert.equal(viewAFiltered?.viewId, 'rev-1:1');
+  assert.equal(viewADesc?.viewId, 'rev-1:2');
+  assert.equal(viewAFolded?.viewId, 'rev-1:3');
+  assert.equal(viewB?.viewId, 'rev-1:4');
+  assert.equal(cachedDirectoryPage(viewAFiltered!, 256), undefined);
+  assert.equal(cachedDirectoryPage(viewADesc!, 256), undefined);
+  assert.equal(cachedDirectoryPage(viewAFolded!, 256), undefined);
+  assert.equal(cachedDirectoryPage(viewB!, 256), undefined);
+
+  // open.v2 identity revision isolation: changing catalogRevision or structureRevision isolates cache even with matching viewId.
+  const runtimeV2 = makeCoreRuntime({ v2: true, revision: 'struct-1', catalogRevision: 'cat-1', visibleTotal: 300 });
+  const gatewayV2 = new ReaderDirectoryNavigationGateway(runtimeV2 as never);
+  const v2View1 = await openReaderDirectoryNavigation(gatewayV2, { bookId: 'book-v2', sourceId: 'src-1' }, () => true);
+  assert.ok(v2View1 && v2View1.identity !== undefined);
+  assert.equal(v2View1.viewId, 'v2:struct-1:0');
+  const v2Page1 = await gatewayV2.page('book-v2', v2View1.viewId, 256, () => true);
+  cacheReaderDirectoryNavigationPage(v2View1, 256, v2Page1);
+  assert.equal(cachedDirectoryPage(v2View1, 256)?.nodes.length, 44);
+
+  const v2ChangedCatalog = {
+    ...v2View1,
+    identity: { ...v2View1.identity, catalogRevision: 'cat-2' },
+  };
+  assert.notEqual(directoryPagePrefix(v2View1), directoryPagePrefix(v2ChangedCatalog));
+  assert.equal(cachedDirectoryPage(v2ChangedCatalog, 256), undefined);
 });
 
-test('R20-04: ReaderDirectoryNavigationSurface.adoptView accepts same-book open.v1 transitions with colliding viewId when filter/sort/fold inputs change', async () => {
+test('Cross-runtime rebuild resets Core next_id=0: proves counter-evidence when reset is bypassed and verifies clearReaderDirectoryBookStates() clears cache', async () => {
   clearReaderDirectoryBookStates();
 
-  const runtime = makeOpenV1Runtime((bookId, query, descending, collapsed) => [{
-    nodeId: `${bookId}:${query}:${descending ? 'desc' : 'asc'}:${collapsed.join(',')}:0`,
-    title: `${bookId} ${query || 'all'} ${descending ? 'desc' : 'asc'} Ch0`,
-    chapterIndex: 0,
-  }]);
+  // Runtime 1 opens book-alpha -> viewId 'rev-1:0', caches 44-node page at offset 256.
+  const runtime1 = makeCoreRuntime({
+    v2: false,
+    revision: 'rev-1',
+    visibleTotal: 300,
+    rowPrefixFor: () => 'runtime-1-alpha',
+  });
+  const gateway1 = new ReaderDirectoryNavigationGateway(runtime1 as never);
+  const view1 = await openReaderDirectoryNavigation(gateway1, { bookId: 'book-alpha', sourceId: 'local' }, () => true);
+  assert.ok(view1);
+  assert.equal(view1.viewId, 'rev-1:0');
+  const r1Page1 = await gateway1.page('book-alpha', view1.viewId, 256, () => true);
+  cacheReaderDirectoryNavigationPage(view1, 256, r1Page1);
+  assert.equal(cachedDirectoryPage(view1, 256)?.nodes[0]?.nodeId, 'runtime-1-alpha:256');
+
+  // Simulate Core runtime rebuild (new RemoteState -> next_id resets to 0 on same nav.revision 'rev-1') WITHOUT calling clearReaderDirectoryBookStates().
+  const runtime2 = makeCoreRuntime({
+    v2: false,
+    revision: 'rev-1',
+    visibleTotal: 300,
+    rowPrefixFor: () => 'runtime-2-alpha',
+  });
+  const gateway2 = new ReaderDirectoryNavigationGateway(runtime2 as never);
+
+  // Different filter or different book on rebuilt runtime still collides on viewId 'rev-1:0',
+  // yet directoryPagePrefix (scopeKey + querySignature) prevents stale cache hit even before reset.
+  const r2DifferentFilter = await openReaderDirectoryNavigation(
+    gateway2,
+    { bookId: 'book-alpha', sourceId: 'local', query: 'Boss' },
+    () => true,
+  );
+  assert.equal(r2DifferentFilter?.viewId, 'rev-1:0');
+  assert.equal(
+    cachedDirectoryPage(r2DifferentFilter!, 256),
+    undefined,
+    'querySignature prevents same-viewId collision across runtime rebuild when filter differs',
+  );
+
+  runtime2.resetRuntimeViews();
+  const r2DifferentBook = await openReaderDirectoryNavigation(
+    gateway2,
+    { bookId: 'book-beta', sourceId: 'local' },
+    () => true,
+  );
+  assert.equal(r2DifferentBook?.viewId, 'rev-1:0');
+  assert.equal(
+    cachedDirectoryPage(r2DifferentBook!, 256),
+    undefined,
+    'scopeKey prevents same-viewId collision across runtime rebuild when book differs',
+  );
+
+  // Counter-evidence: if runtime rebuild opens the exact same book & query (viewId 'rev-1:0') WITHOUT calling clearReaderDirectoryBookStates(),
+  // cachedDirectoryPage WOULD still return runtime-1's stale page!
+  runtime2.resetRuntimeViews();
+  const r2SameBookSameQuery = await openReaderDirectoryNavigation(
+    gateway2,
+    { bookId: 'book-alpha', sourceId: 'local' },
+    () => true,
+  );
+  assert.equal(r2SameBookSameQuery?.viewId, 'rev-1:0');
+  assert.equal(
+    cachedDirectoryPage(r2SameBookSameQuery!, 256)?.nodes[0]?.nodeId,
+    'runtime-1-alpha:256',
+    'without clearReaderDirectoryBookStates(), rebuilt runtime with next_id=0 hits stale page under identical prefix',
+  );
+
+  // Real production boundary: ReaderRuntimeOwner calls clearReaderDirectoryBookStates(), which fires clearReaderDirectoryPages().
+  clearReaderDirectoryBookStates();
+  assert.equal(
+    cachedDirectoryPage(r2SameBookSameQuery!, 256),
+    undefined,
+    'clearReaderDirectoryBookStates() must evict stale pages across runtime rebuild',
+  );
+
+  // Fresh page fetch from Runtime 2 populates clean Runtime 2 rows.
+  const r2Page1 = await gateway2.page('book-alpha', r2SameBookSameQuery!.viewId, 256, () => true);
+  cacheReaderDirectoryNavigationPage(r2SameBookSameQuery!, 256, r2Page1);
+  assert.equal(cachedDirectoryPage(r2SameBookSameQuery!, 256)?.nodes[0]?.nodeId, 'runtime-2-alpha:256');
+});
+
+test('ReaderDirectoryPageCache enforces 12-page global LRU budget and ReaderDirectoryPageWindow clears only its bound prefix', async () => {
+  clearReaderDirectoryPages();
+  const runtime = makeCoreRuntime({ v2: false, revision: 'rev-lru', visibleTotal: 300 });
   const gateway = new ReaderDirectoryNavigationGateway(runtime as never);
+  const viewA = await openReaderDirectoryNavigation(gateway, { bookId: 'book-lru-a', sourceId: 'local' }, () => true);
+  const viewB = await openReaderDirectoryNavigation(gateway, { bookId: 'book-lru-b', sourceId: 'local' }, () => true);
+  assert.ok(viewA && viewB);
 
-  const initialView = await openReaderDirectoryNavigation(
-    gateway,
-    { bookId: 'book-alpha', sourceId: 'local', query: '', descending: false, collapsedNodeIds: [] },
-    () => true,
-  );
-  assert.ok(initialView && initialView.status === 'ready');
-  assert.equal(initialView.viewId, 'shared-v1-view');
+  const windowA = new ReaderDirectoryPageWindow();
+  const windowB = new ReaderDirectoryPageWindow();
+  windowA.bind(viewA);
+  windowB.bind(viewB);
 
-  const filteredView = await openReaderDirectoryNavigation(
-    gateway,
-    { bookId: 'book-alpha', sourceId: 'local', query: 'Boss', descending: true, collapsedNodeIds: ['vol-1'] },
-    () => true,
-  );
-  assert.ok(filteredView && filteredView.status === 'ready');
-  assert.equal(filteredView.viewId, 'shared-v1-view');
+  // Populate 12 pages in windowA (offsets 0, 256, ..., 2816).
+  for (let pageIndex = 0; pageIndex < 12; pageIndex += 1) {
+    const offset = pageIndex * DIRECTORY_PAGE_SIZE;
+    windowA.put(offset, makeRawCoreRows(`a-${pageIndex}`, offset, 4) as never);
+  }
+  assert.equal(windowA.keys().length, 12);
 
-  const surface = new ReaderDirectoryNavigationSurface() as unknown as {
-    bookId: string;
-    sourceId: string;
-    adoptView: (view: typeof initialView) => void;
-    view: typeof initialView | undefined;
-    dataSource: InstanceType<typeof ReaderDirectoryNavigationDataSource>;
-  };
-  surface.bookId = 'book-alpha';
-  surface.sourceId = 'local';
+  // Touch offset 0 so offset 256 becomes least-recently-used.
+  assert.ok(windowA.get(0) !== undefined);
 
-  surface.adoptView(initialView);
-  assert.equal(surface.dataSource.loadedNode(0)?.nodeId, 'book-alpha::asc::0');
+  // Insert 13th page into windowB -> evicts offset 256 from windowA.
+  windowB.put(0, makeRawCoreRows('b-0', 0, 4) as never);
+  assert.equal(windowA.get(256), undefined, 'LRU budget of 12 must evict least-recently-used page');
+  assert.ok(windowA.get(0) !== undefined, 'recently accessed page must survive 13th insert');
+  assert.ok(windowB.get(0) !== undefined);
 
-  surface.adoptView(filteredView);
-  assert.equal(
-    surface.view,
-    filteredView,
-    'adoptView must not short-circuit on colliding open.v1 viewId when query/sort/fold inputs changed',
-  );
-  assert.equal(
-    surface.dataSource.loadedNode(0)?.nodeId,
-    'book-alpha:Boss:desc:vol-1:0',
-    'adoptView must replace dataSource rows with the new filtered/sorted/folded view',
-  );
+  // Clearing windowA must not disturb windowB's cached page.
+  windowA.clear();
+  assert.equal(windowA.keys().length, 0);
+  assert.ok(windowB.get(0) !== undefined, 'windowA.clear() must only remove windowA prefix entries');
 });

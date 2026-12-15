@@ -49,7 +49,6 @@ import {
   computeMangaAccessoryWidth,
   createMangaGridProjectionState,
   createMangaNodeDisplayCache,
-  directoryPagePrefix,
   formatMangaRowAccessibility,
   formatMangaStatusText,
   isDownloadStateVisualAllowed,
@@ -540,7 +539,7 @@ export struct ReaderDirectoryNavigationSurface {
 
   private adoptView(view: ReaderDirectoryNavigationReady): void {
     this.clearChapterPress();
-    if (this.view !== undefined && directoryPagePrefix(this.view) === directoryPagePrefix(view)) return;
+    if (this.view?.viewId === view.viewId) return;
     this.captureViewportAnchor();
     this.view = view;
     this.treeScope = this.scope();

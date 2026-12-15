@@ -4,9 +4,14 @@ import {
   resolveReaderButtonEffectiveEnabled,
   resolveReaderLegacyMinWidth,
 } from '../../entry/src/main/ets/common/ReaderButtonState.ts';
-import { resolveReaderNativeSheetFallbackDecision } from '../../entry/src/main/ets/common/ReaderBottomSheetFallback.ts';
+import {
+  resolveReaderBottomSheetChromeScrimNative,
+  resolveReaderBottomSheetMaterialAndScrim,
+  resolveReaderNativeSheetFallbackDecision,
+} from '../../entry/src/main/ets/common/ReaderBottomSheetFallback.ts';
 import {
   probeHarmonyCapabilities,
+  resolveReaderModalScrimColor,
   resolveReaderSurfaceMaterial,
   type HarmonyCapabilityPort,
   type ReaderNavigationPreferences,
@@ -75,4 +80,65 @@ test('ReaderBottomSheet fallback resolves frosted or solid non-native paint when
   // Non-native requests stay unchanged regardless of appliedNative.
   const nonNativeFrosted = { ...requestedNative, native: false, frosted: true };
   assert.deepEqual(resolveReaderNativeSheetFallbackDecision(nonNativeFrosted, false, false), nonNativeFrosted);
+});
+
+test('ReaderBottomSheet maskColor and window chrome share the exact effective useNativeScrim decision on native success and fallback', () => {
+  const capabilities = probeHarmonyCapabilities(API26_PORT);
+  const requestedNative = resolveReaderSurfaceMaterial('modalSheet', NATIVE_PREFS, capabilities, 'day', 'day');
+  assert.equal(requestedNative.native, true);
+
+  const standardScrim = '#3D000000';
+
+  // 1. Native sheet application succeeds: both maskColor and window chrome receive useNativeScrim = true.
+  const nativeApplied = resolveReaderBottomSheetMaterialAndScrim(true, requestedNative, true, true);
+  assert.equal(nativeApplied.effectiveMaterial.native, true);
+  assert.equal(nativeApplied.useNativeScrim, true);
+  const chromeNativeSuccess = resolveReaderBottomSheetChromeScrimNative(
+    true,
+    requestedNative,
+    nativeApplied.useNativeScrim,
+  );
+  assert.equal(chromeNativeSuccess, nativeApplied.useNativeScrim);
+  assert.equal(
+    resolveReaderModalScrimColor(NATIVE_PREFS, 'day', standardScrim, false, nativeApplied.useNativeScrim, true, false),
+    resolveReaderModalScrimColor(NATIVE_PREFS, 'day', standardScrim, false, chromeNativeSuccess, true, false),
+  );
+
+  // 2. Native sheet application fails (appliedNative = false) with frosted fallback: both useNativeScrim = false (scrim blur/tint enabled, not suppressed as native).
+  const frostedFallback = resolveReaderBottomSheetMaterialAndScrim(true, requestedNative, false, true);
+  assert.equal(frostedFallback.effectiveMaterial.native, false);
+  assert.equal(frostedFallback.effectiveMaterial.frosted, true);
+  assert.equal(frostedFallback.useNativeScrim, false);
+  const chromeFrostedFallback = resolveReaderBottomSheetChromeScrimNative(
+    true,
+    requestedNative,
+    frostedFallback.useNativeScrim,
+  );
+  assert.equal(chromeFrostedFallback, frostedFallback.useNativeScrim);
+  assert.equal(chromeFrostedFallback, false);
+  assert.equal(
+    resolveReaderModalScrimColor(NATIVE_PREFS, 'day', standardScrim, false, frostedFallback.useNativeScrim, true, false),
+    resolveReaderModalScrimColor(NATIVE_PREFS, 'day', standardScrim, false, chromeFrostedFallback, true, false),
+  );
+  assert.notEqual(
+    resolveReaderModalScrimColor(NATIVE_PREFS, 'day', standardScrim, false, chromeFrostedFallback, true, false),
+    resolveReaderModalScrimColor(NATIVE_PREFS, 'day', standardScrim, false, true, true, false),
+    'fallback scrim must differ from native scrim so status bar chrome stays synced with sheet mask',
+  );
+
+  // 3. Native sheet application fails (appliedNative = false) with solid frame fallback: both useNativeScrim = false.
+  const solidFallback = resolveReaderBottomSheetMaterialAndScrim(true, requestedNative, false, false);
+  assert.equal(solidFallback.effectiveMaterial.native, false);
+  assert.equal(solidFallback.effectiveMaterial.frosted, false);
+  assert.equal(solidFallback.useNativeScrim, false);
+  assert.equal(
+    resolveReaderBottomSheetChromeScrimNative(true, requestedNative, solidFallback.useNativeScrim),
+    solidFallback.useNativeScrim,
+  );
+
+  // 4. Non-native cover presentation (usesNativeSheet = false): chrome always receives false even if effectiveNativeMaterial is undefined or stale true.
+  const nonNativeRes = resolveReaderBottomSheetMaterialAndScrim(false, requestedNative, true, true);
+  assert.equal(nonNativeRes.useNativeScrim, false);
+  assert.equal(resolveReaderBottomSheetChromeScrimNative(false, requestedNative, undefined), false);
+  assert.equal(resolveReaderBottomSheetChromeScrimNative(false, requestedNative, true), false);
 });
