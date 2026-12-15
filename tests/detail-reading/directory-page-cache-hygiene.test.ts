@@ -26,12 +26,6 @@ const {
 } = await import('../../entry/src/main/ets/features/reading/application/ReaderDirectoryPageCache.ts');
 hooks.deregister();
 
-interface CoreRowSeed {
-  nodeId: string;
-  title: string;
-  chapterIndex: number;
-}
-
 function makeRawCoreRows(prefix: string, offset: number, count: number, depth: number = 0): Array<Record<string, unknown>> {
   const rows: Array<Record<string, unknown>> = [];
   for (let i = 0; i < count; i += 1) {

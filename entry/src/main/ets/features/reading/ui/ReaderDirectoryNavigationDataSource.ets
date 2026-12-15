@@ -23,16 +23,12 @@ import {
   ReaderDirectoryPageWindow,
   cacheReaderDirectoryNavigationPage,
   cachedDirectoryPage,
-  clearReaderDirectoryPages,
-  directoryPagePrefix,
 } from '../application/ReaderDirectoryPageCache';
 
 export {
   DIRECTORY_PAGE_SIZE,
   cacheReaderDirectoryNavigationPage,
   cachedDirectoryPage,
-  clearReaderDirectoryPages,
-  directoryPagePrefix,
 };
 
 export interface ReaderDirectoryNavigationItem {
@@ -194,7 +190,7 @@ export class ReaderDirectoryNavigationDataSource extends ReaderBaseDataSource<Re
   }
 
   replace(view: ReaderDirectoryNavigationReady): void {
-    if (this.view !== undefined && directoryPagePrefix(this.view) === directoryPagePrefix(view)) return;
+    if (this.view?.viewId === view.viewId) return;
     const previousResident = this.residentOrderedNodes();
     this.itemsById.clear();
     this.deferredChanges.clear();
