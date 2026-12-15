@@ -1,9 +1,7 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { stripTypeScriptTypes } from 'node:module';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
-import { STRICT_PERFORMANCE_KIT_STUB, registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
+import type { SyncGateway } from '../../entry/src/main/ets/features/sync/application/SyncGateway.ts';
+import { WebDavLibraryPanelController } from '../../entry/src/main/ets/features/sync/presentation/WebDavLibraryPanelController.ts';
 
 interface LibraryHarness {
   configError?: Error;
@@ -15,113 +13,60 @@ interface LibraryHarness {
   feedbackMessages: string[];
 }
 
-const harness: LibraryHarness = {
-  config: {
-    url: 'https://dav.example',
-    user: 'reader',
-    directory: '/Backup',
-    allowInsecureTls: false,
-    autoBackupFrequency: 'off',
-    includeOriginals: false,
-    configured: true,
-    backupPasswordMissing: false,
-    providerIdentity: 'prov-1',
-  },
-  archives: [
-    { providerIdentity: 'prov-1', fileName: 'archive-1.zip', canDelete: true },
-    { providerIdentity: 'prov-1', fileName: 'archive-2.zip', canDelete: true },
-  ],
-  feedbackMessages: [],
-};
+function createHarness(): { harness: LibraryHarness; gateway: SyncGateway } {
+  const harness: LibraryHarness = {
+    config: {
+      url: 'https://dav.example',
+      user: 'reader',
+      directory: '/Backup',
+      allowInsecureTls: false,
+      autoBackupFrequency: 'off',
+      includeOriginals: false,
+      configured: true,
+      backupPasswordMissing: false,
+      providerIdentity: 'prov-1',
+    },
+    archives: [
+      { providerIdentity: 'prov-1', fileName: 'archive-1.zip', canDelete: true },
+      { providerIdentity: 'prov-1', fileName: 'archive-2.zip', canDelete: true },
+    ],
+    feedbackMessages: [],
+  };
 
-(globalThis as Record<string, unknown>).__webdavPanelTest = harness;
+  const gateway = {
+    library: {
+      async libraryBackupConfiguration() {
+        if (harness.configError) throw harness.configError;
+        return { ...harness.config };
+      },
+      async sweepLibraryPayloads() {
+        return 'done';
+      },
+      cancelLibraryPreview() {},
+      async listLibraryArchives() {
+        if (harness.listError) throw harness.listError;
+        if (harness.listResult) return harness.listResult;
+        return { state: 'listed', archives: harness.archives.slice() };
+      },
+      async removeLibraryArchive(row: { fileName: string }) {
+        if (harness.removeResult) return harness.removeResult;
+        harness.archives = harness.archives.filter(a => a.fileName !== row.fileName);
+        return { state: 'retirementCompleted' };
+      },
+    },
+  } as unknown as SyncGateway;
 
-const hooks = registerStrictHarmonyHooks({
-  specifiers: {
-    '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
-  },
-  suffixes: {
-    '/LocalRecoveryGateway': 'export class LocalRecoveryGateway {}',
-    '/ReaderButton': 'export function ReaderButton() {}',
-    '/ReaderFormRow': 'export function ReaderFormRow() {}',
-    '/ReaderToggle': 'export function ReaderToggle() {}',
-    '/ReaderControlSpecs': 'export function resolveReaderButtonMatrixPaint() { return { surface: "", ink: "" }; }',
-    '/ReaderPageState': 'export function ReaderPageState() {}',
-    '/ReaderRecoveryNotice': 'export function ReaderRecoveryNotice() {}',
-    '/ReaderTransientFeedback': 'export class ReaderTransientFeedback { show() {} reset() {} }',
-    '/ReaderKeyedListDiffArkUI': 'export class ReaderArrayDataSource {}',
-    '/ReaderThemeRegistry': 'export function readerAppColor() { return "#000000"; }',
-    '/ReaderTokens': 'export const TOK_SPACE_SM = 8;',
-    '/ReaderWindowEnvironment': 'export function readerWindowMetrics() { return { windowRect: { width: 390, height: 844 } }; }',
-    '/ReaderSurfaceResolvers': 'export function readerDynamicSurfaceWidth() { return 360; }',
-    '/ReaderPageShell': 'export function readerPageAreaLength(v) { return Number(v); }',
-    '/CategorySection': 'export function CategorySection() {}',
-    '/ReaderNativeAlertOwner': 'export class ReaderNativeAlertOwner {}',
-    '/ReaderBottomSheet': 'export function ReaderBottomSheet() {}',
-    '/ReaderBoundedSurfaceHeader': 'export function ReaderBoundedSurfaceHeader() {}',
-    '/ReaderWebDavConfigPage': 'export function WebDavConfigurationForm() {}',
-    '/WebDavAutoBackupPolicy': 'export function formatWebDavBackupDisplayTime(n) { return n; } export function webDavAutoBackupLabel(o) { return String(o); }',
-    '/SyncGateway': `
-      export class SyncGateway {
-        library = {
-          async libraryBackupConfiguration() {
-            const h = globalThis.__webdavPanelTest;
-            if (h.configError) throw h.configError;
-            return { ...h.config };
-          },
-          async sweepLibraryPayloads() { return 'done'; },
-          cancelLibraryPreview() {},
-          async listLibraryArchives() {
-            const h = globalThis.__webdavPanelTest;
-            if (h.listError) throw h.listError;
-            if (h.listResult) return h.listResult;
-            return { state: 'listed', archives: h.archives.slice() };
-          },
-          async removeLibraryArchive(row) {
-            const h = globalThis.__webdavPanelTest;
-            if (h.removeResult) return h.removeResult;
-            h.archives = h.archives.filter(a => a.fileName !== row.fileName);
-            return { state: 'retirementCompleted' };
-          },
-        };
-      }
-    `,
-  },
-  load(url) {
-    const parsedUrl = new URL(url);
-    if (parsedUrl.protocol === 'file:' && parsedUrl.pathname.endsWith('/ReaderWebDavLibraryPanel.ets')) {
-      let source = readFileSync(fileURLToPath(parsedUrl), 'utf8');
-      const componentIdx = source.indexOf('@Component');
-      if (componentIdx >= 0) {
-        source = source.slice(0, componentIdx);
-      }
-      return {
-        format: 'module',
-        source: stripTypeScriptTypes(source, { mode: 'strip', sourceUrl: parsedUrl.href }),
-        shortCircuit: true,
-      };
-    }
-    return undefined;
-  },
-});
-
-const { SyncGateway } = await import('../../entry/src/main/ets/features/sync/application/SyncGateway.ts');
-const { WebDavLibraryPanelController } = await import('../../entry/src/main/ets/features/sync/ui/ReaderWebDavLibraryPanel.ets');
-hooks.deregister();
+  return { harness, gateway };
+}
 
 test('Audit A 7.3/7.4/7.5: WebDavLibraryPanelController preserves prior valid config on load() failure and isolates delete ACK from listLibraryArchives() failure', async () => {
-  harness.configError = undefined;
-  harness.listError = undefined;
-  harness.listResult = undefined;
-  harness.removeResult = undefined;
-  harness.feedbackMessages.length = 0;
-  harness.archives = [
-    { providerIdentity: 'prov-1', fileName: 'archive-1.zip', canDelete: true },
-    { providerIdentity: 'prov-1', fileName: 'archive-2.zip', canDelete: true },
-  ];
+  const { harness, gateway } = createHarness();
+  let openConfigCalls = 0;
+  let openConfigHandled = true;
+  let syncCalls = 0;
 
   const controller = new WebDavLibraryPanelController({
-    gateway: new SyncGateway(),
+    gateway,
     recovery: {} as never,
     isInputAllowed: () => true,
     isExternalBusy: () => false,
@@ -130,8 +75,12 @@ test('Audit A 7.3/7.4/7.5: WebDavLibraryPanelController preserves prior valid co
     onRetireAlert: () => {},
     onRestoreStateChanged: () => {},
     onConfigurationChanged: () => {},
-    onSyncState: () => {},
-    onEditInline: () => {},
+    onSyncState: () => { syncCalls += 1; },
+    onOpenConfig: () => {
+      if (!openConfigHandled) return false;
+      openConfigCalls += 1;
+      return true;
+    },
   });
   controller.mounted = true;
 
@@ -169,4 +118,15 @@ test('Audit A 7.3/7.4/7.5: WebDavLibraryPanelController preserves prior valid co
   assert.deepEqual(controller.archives.map(a => a.fileName), []);
   assert.deepEqual(harness.feedbackMessages, ['所选旧备份已清理']);
   assert.equal(controller.archiveRefreshError, true);
+
+  // 4. edit() delegates to onOpenConfig when handled, or flips editing inline + syncs when unhandled.
+  controller.edit();
+  assert.equal(openConfigCalls, 1);
+  assert.equal(controller.editing, false);
+
+  openConfigHandled = false;
+  const beforeSyncCalls = syncCalls;
+  controller.edit();
+  assert.equal(controller.editing, true);
+  assert.equal(syncCalls > beforeSyncCalls, true);
 });

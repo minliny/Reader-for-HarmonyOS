@@ -18,332 +18,17 @@ import { ReaderNativeAlertOwner, type ReaderNativeAlertOptions } from '../../../
 import { ReaderBottomSheet } from '../../../ui/surfaces/ReaderBottomSheet';
 import { ReaderBoundedSurfaceHeader } from '../../../ui/surfaces/ReaderBoundedSurfaceHeader';
 import { SyncGateway } from '../application/SyncGateway';
-import type { SyncLibraryArchiveRow, SyncLibraryBackupConfiguration, SyncLibraryBackupResult,
-  SyncLibraryBackupState } from '../application/SyncWebDavCodec';
+import type { SyncLibraryArchiveRow, SyncLibraryBackupConfiguration, SyncLibraryBackupResult } from '../application/SyncWebDavCodec';
 import { formatWebDavBackupDisplayTime, webDavAutoBackupLabel, type WebDavAutoBackupFrequency } from '../application/WebDavAutoBackupPolicy';
+import {
+  WebDavLibraryPanelController,
+  type WebDavLibraryAction,
+  type WebDavLibrarySheet,
+} from '../presentation/WebDavLibraryPanelController';
 import { WebDavConfigurationForm } from './ReaderWebDavConfigPage';
 
-type LibraryAction = 'export' | 'list' | 'inspect' | 'apply' | 'remove';
-type LibrarySheet = 'archives' | 'schedule';
-
-export interface WebDavLibraryPanelPorts {
-  readonly gateway: SyncGateway;
-  readonly recovery: LocalRecoveryClient;
-  readonly isInputAllowed: () => boolean;
-  readonly isExternalBusy: () => boolean;
-  readonly onNotice: (message: string) => void;
-  readonly onResetFeedback: () => void;
-  readonly onRetireAlert: () => void;
-  readonly onRestoreStateChanged: () => void;
-  readonly onConfigurationChanged: () => void;
-  readonly onSyncState: () => void;
-  readonly onEditInline: () => void;
-  readonly onOpenConfig?: () => void;
-}
-
-export class WebDavLibraryPanelController {
-  config: SyncLibraryBackupConfiguration | undefined = undefined;
-  archives: SyncLibraryArchiveRow[] = [];
-  loading: boolean = false;
-  readOnly: boolean = false;
-  deletionUnavailable: boolean = false;
-  stagingPending: boolean = false;
-  sheet: LibrarySheet = 'archives';
-  sheetVisible: boolean = false;
-  editing: boolean = false;
-  action: LibraryAction | 'configure' | 'preferences' | undefined = undefined;
-  preview: SyncLibraryBackupResult | undefined = undefined;
-  confirmation: boolean = false;
-  previewTime: string = '';
-  configReadError: boolean = false;
-  archiveRefreshError: boolean = false;
-  mounted: boolean = false;
-  formBusy: boolean = false;
-  opening: number = 0;
-
-  private readonly ports: WebDavLibraryPanelPorts;
-
-  constructor(ports: WebDavLibraryPanelPorts) {
-    this.ports = ports;
-  }
-
-  refresh(): void {
-    if (!this.mounted) return;
-    this.retire();
-    void this.load(this.opening);
-  }
-
-  retire(): void {
-    ++this.opening;
-    this.ports.onRetireAlert();
-    this.ports.onResetFeedback();
-    this.confirmation = false;
-    this.loading = false;
-    this.formBusy = false;
-    this.sheetVisible = false;
-    this.editing = false;
-    this.action = undefined;
-    this.preview = undefined;
-    this.archives = [];
-    this.stagingPending = false;
-    this.readOnly = false;
-    this.deletionUnavailable = false;
-    this.configReadError = false;
-    this.archiveRefreshError = false;
-    this.ports.gateway.library.cancelLibraryPreview(this.ports.recovery);
-    this.ports.onSyncState();
-  }
-
-  requestInFlight(): boolean { return this.loading || this.formBusy || this.action !== undefined; }
-  current(opening: number): boolean { return this.mounted && this.opening === opening; }
-  admitted(opening: number): boolean {
-    return this.current(opening) && !this.ports.isExternalBusy() && this.ports.isInputAllowed();
-  }
-  canAct(): boolean {
-    return this.admitted(this.opening) && !this.loading && !this.confirmation && this.action === undefined;
-  }
-
-  async load(opening: number): Promise<void> {
-    this.loading = true;
-    this.ports.onSyncState();
-    let loaded = false;
-    try {
-      const config = await this.ports.gateway.library.libraryBackupConfiguration();
-      if (!this.current(opening)) return;
-      if (config.providerIdentity !== this.config?.providerIdentity) {
-        this.archives = [];
-        this.archiveRefreshError = false;
-        this.readOnly = false;
-        this.deletionUnavailable = false;
-        this.stagingPending = false;
-      }
-      this.config = config;
-      this.configReadError = false;
-      loaded = true;
-    } catch (_) {
-      if (this.current(opening)) this.configReadError = true;
-    } finally {
-      if (this.current(opening)) {
-        this.loading = false;
-        this.ports.onSyncState();
-      }
-    }
-    if (loaded && this.current(opening)) void this.sweep();
-  }
-
-  async sweep(): Promise<void> {
-    const opening = this.opening;
-    const provider = this.config?.providerIdentity;
-    if (provider === undefined) return;
-    const current = (): boolean => this.admitted(opening) && !this.editing &&
-      this.config?.pendingConfigId === undefined && this.config?.providerIdentity === provider;
-    if (!current()) return;
-    const status = await this.ports.gateway.library.sweepLibraryPayloads(provider, current);
-    if (current()) {
-      this.stagingPending = status !== 'done';
-      this.ports.onSyncState();
-    }
-  }
-
-  async setAutoBackup(value: WebDavAutoBackupFrequency | boolean): Promise<void> {
-    if (!this.canAct()) return;
-    const opening = this.opening;
-    this.action = 'preferences';
-    this.sheetVisible = false;
-    this.ports.onSyncState();
-    try {
-      const saved = typeof value === 'boolean' ?
-        await this.ports.gateway.library.setLibraryIncludeOriginals(value) :
-        await this.ports.gateway.library.setLibraryAutoBackupFrequency(value);
-      if (!this.admitted(opening)) return;
-      if (saved) await this.load(opening);
-      else this.ports.onNotice('自动备份设置保存失败');
-    } finally {
-      if (this.current(opening)) {
-        this.action = undefined;
-        this.ports.onSyncState();
-      }
-    }
-  }
-
-  canUseServer(): boolean {
-    if (!this.canAct() || this.config?.pendingConfigId !== undefined || this.editing) return false;
-    if (this.config?.configured === true) return true;
-    this.ports.onNotice(this.config?.backupPasswordMissing === true ? '请先在服务器配置中补充备份密码' : '请先配置 WebDAV 服务器');
-    return false;
-  }
-
-  openSheet(sheet: LibrarySheet): void {
-    if (!this.canUseServer()) return;
-    this.sheet = sheet;
-    this.sheetVisible = true;
-    if (sheet === 'archives') this.archiveRefreshError = false;
-    this.ports.onSyncState();
-    if (sheet === 'archives') void this.run('list');
-  }
-
-  async run(action: LibraryAction, row?: SyncLibraryArchiveRow): Promise<void> {
-    if (!this.canUseServer() || (this.preview !== undefined) !== (action === 'apply')) return;
-    if (action === 'remove' && (row?.canDelete !== true || this.readOnly || this.deletionUnavailable)) return;
-    const opening = this.opening;
-    const current = (): boolean => this.admitted(opening);
-    this.action = action;
-    this.ports.onResetFeedback();
-    this.ports.onSyncState();
-    const library = this.ports.gateway.library;
-    let shouldReloadConfig = false;
-    let shouldRefreshArchives = false;
-    try {
-      let outcome: SyncLibraryBackupResult;
-      switch (action) {
-        case 'export': outcome = await library.backupLibrary(this.ports.recovery, this.config?.includeOriginals === true, current); break;
-        case 'list': outcome = await library.listLibraryArchives(current); break;
-        case 'inspect': outcome = await library.previewLibraryBackup(this.ports.recovery, current, row); break;
-        case 'apply': outcome = await library.restoreLibraryBackup(this.ports.recovery, current); break;
-        default: outcome = await library.removeLibraryArchive(row as SyncLibraryArchiveRow, current);
-      }
-      if (!current()) return;
-      if (action === 'inspect' && outcome.state === 'preview') {
-        this.previewTime = row === undefined ? '备份已校验' : formatWebDavBackupDisplayTime(row.fileName);
-        this.preview = outcome;
-        return;
-      }
-      if (action === 'list') {
-        if (outcome.state === 'listed' || outcome.state === 'empty') {
-          this.archives = outcome.archives ?? [];
-          this.archiveRefreshError = false;
-        } else {
-          this.archiveRefreshError = true;
-        }
-      }
-      if (action === 'remove' && outcome.state === 'retirementCompleted') {
-        this.archives = this.archives.filter((candidate: SyncLibraryArchiveRow): boolean =>
-          !(candidate.providerIdentity === row?.providerIdentity && candidate.fileName === row?.fileName));
-        this.ports.onSyncState();
-      }
-      if (action === 'apply' || outcome.state === 'interrupted') this.ports.onRestoreStateChanged();
-      this.preview = undefined;
-      if (outcome.state === 'readOnly' && action !== 'remove') this.readOnly = true;
-      if (outcome.state === 'readOnly' && action === 'remove') {
-        this.deletionUnavailable = true;
-      }
-      if (outcome.state !== 'listed') this.ports.onNotice(MESSAGES.get(outcome.state) ?? 'WebDAV 操作未完成，请重试');
-      shouldReloadConfig = (action === 'export' && outcome.state === 'exported') ||
-        (action === 'remove' && outcome.state === 'retirementCompleted');
-      shouldRefreshArchives = action === 'remove' && outcome.state === 'retirementCompleted';
-    } catch (_) {
-      if (current()) this.ports.onNotice('WebDAV 操作未完成，请重试');
-    }
-    try {
-      if (shouldReloadConfig && current()) await this.load(opening);
-      if (shouldRefreshArchives && current()) {
-        try {
-          const list = await library.listLibraryArchives(current);
-          if (current()) {
-            if (list.state === 'listed' || list.state === 'empty') {
-              this.archives = list.archives ?? [];
-              this.archiveRefreshError = false;
-            } else {
-              this.archiveRefreshError = true;
-            }
-          }
-        } catch (_) {
-          if (current()) this.archiveRefreshError = true;
-        }
-      }
-    } finally {
-      if (this.current(opening)) {
-        this.action = undefined;
-        this.ports.onSyncState();
-      }
-    }
-  }
-
-  edit(): void {
-    if (!this.canAct()) return;
-    if (this.ports.onOpenConfig !== undefined) this.ports.onOpenConfig();
-    else {
-      this.editing = true;
-      this.ports.onEditInline();
-    }
-  }
-
-  async resume(): Promise<void> {
-    const pending = this.config?.pendingConfigId;
-    if (!this.canAct() || pending === undefined) return;
-    if (this.config?.configNeedsOriginal === true) {
-      this.editing = true;
-      this.ports.onEditInline();
-      return;
-    }
-    const opening = this.opening;
-    this.action = 'configure';
-    this.ports.onSyncState();
-    try {
-      if (await this.ports.gateway.resumeLibraryConfiguration(pending, () => this.admitted(opening))) {
-        if (this.admitted(opening)) this.saved();
-      } else if (this.admitted(opening)) this.ports.onNotice('原配置尚未恢复，请核对原服务器信息');
-    } finally {
-      if (this.current(opening)) {
-        this.action = undefined;
-        this.ports.onSyncState();
-      }
-    }
-  }
-
-  async abandonPendingConfig(): Promise<void> {
-    const pending = this.config?.pendingConfigId;
-    if (!this.canAct() || pending === undefined) return;
-    const opening = this.opening;
-    this.action = 'configure';
-    this.ports.onSyncState();
-    try {
-      await this.ports.gateway.abandonConfigSave(pending, () => this.admitted(opening));
-      if (!this.admitted(opening)) return;
-      await this.load(opening);
-      this.ports.onConfigurationChanged();
-      this.ports.onNotice('已放弃未确认的 WebDAV 配置保存');
-    } catch (_) {
-      if (this.admitted(opening)) this.ports.onNotice('原配置记录尚未清除，请重试');
-    } finally {
-      if (this.current(opening)) {
-        this.action = undefined;
-        this.ports.onSyncState();
-      }
-    }
-  }
-
-  saved(): void {
-    this.refresh();
-    this.ports.onConfigurationChanged();
-    this.ports.onNotice('WebDAV 配置已保存');
-  }
-
-  cancelPreview(): void {
-    this.ports.gateway.library.cancelLibraryPreview(this.ports.recovery);
-    this.preview = undefined;
-    this.ports.onSyncState();
-  }
-}
-
-const MESSAGES: ReadonlyMap<SyncLibraryBackupState, string> = new Map<SyncLibraryBackupState, string>([
-  ['exported', '新备份已上传并完成校验，旧备份已保留'],
-  ['retirementCompleted', '所选旧备份已清理'],
-  ['cleanupFailed', '远端旧包清理未完成，请重试'],
-  ['restored', '阅读库已恢复'],
-  ['cancelled', '已取消 WebDAV 操作'],
-  ['notConfigured', '请先保存 WebDAV 配置'],
-  ['authentication', 'WebDAV 认证失效，请更新账号和密码'],
-  ['readOnly', 'WebDAV 缺少可靠的安全写入，仍可读取已有备份'],
-  ['empty', '该 WebDAV 目录暂无可恢复的 Reader 书库备份'],
-  ['missingDirectory', 'WebDAV 目录无法创建，请在已有共享目录下设置路径（如 /Backup/Reader）'],
-  ['providerChanged', 'WebDAV 配置已变更，请重新选择备份'],
-  ['conflict', '远端内容与本次操作冲突，已有文件已保留'],
-  ['unconfirmed', '远端写入尚未确认，请核对此次备份'],
-  ['tooLarge', '元数据压缩包超过 1 MB 上限'],
-  ['rejected', '备份校验未通过，请核对密码和文件完整性'],
-  ['interrupted', '请在本地备份中核对未完成的恢复'],
-]);
+type LibraryAction = WebDavLibraryAction;
+type LibrarySheet = WebDavLibrarySheet;
 
 @Component
 export struct ReaderWebDavLibraryPanel {
@@ -397,8 +82,11 @@ export struct ReaderWebDavLibraryPanel {
     onRestoreStateChanged: (): void => this.onRestoreStateChanged(),
     onConfigurationChanged: (): void => this.onConfigurationChanged(),
     onSyncState: (): void => this.syncFromController(),
-    onEditInline: (): void => this.syncFromController(),
-    onOpenConfig: (): void => { this.onOpenConfig?.(); },
+    onOpenConfig: (): boolean => {
+      if (this.onOpenConfig === undefined) return false;
+      this.onOpenConfig();
+      return true;
+    },
   });
 
   aboutToAppear(): void {
@@ -489,12 +177,7 @@ export struct ReaderWebDavLibraryPanel {
   }
 
   private edit(): void {
-    if (!this.canAct()) return;
-    if (this.onOpenConfig !== undefined) this.onOpenConfig();
-    else {
-      this.controller.editing = true;
-      this.syncFromController();
-    }
+    this.controller.edit();
   }
 
   private async resume(): Promise<void> {
@@ -523,8 +206,9 @@ export struct ReaderWebDavLibraryPanel {
     if (this.requestInFlight()) return true;
     if (this.confirmation) {
       this.alert.retire();
+      this.confirmation = false;
       this.controller.confirmation = false;
-      this.syncFromController();
+      this.reportBusy();
     } else if (this.sheetVisible) {
       this.controller.sheetVisible = false;
       this.syncFromController();
@@ -541,11 +225,11 @@ export struct ReaderWebDavLibraryPanel {
       this.archives.some((candidate: SyncLibraryArchiveRow): boolean => candidate.canDelete &&
         candidate.fileName === row?.fileName && candidate.providerIdentity === row?.providerIdentity));
     if (!current()) return;
+    this.confirmation = true;
     this.controller.confirmation = true;
-    this.syncFromController();
     const close = (): void => {
+      this.confirmation = false;
       this.controller.confirmation = false;
-      this.syncFromController();
     };
     const recover = (): void => {
       if (!this.current(opening)) return;
@@ -615,7 +299,9 @@ export struct ReaderWebDavLibraryPanel {
               }
             }
             if (this.archives.length === 0) {
-              ListItem() { ReaderFormRow({ label: '暂无备份' }); }
+              if (!this.archiveRefreshError) {
+                ListItem() { ReaderFormRow({ label: '暂无备份' }); }
+              }
             } else {
               LazyForEach(this.archiveRows, (row: SyncLibraryArchiveRow): void => {
                 ListItem() {
