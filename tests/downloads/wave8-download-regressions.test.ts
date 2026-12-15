@@ -1,9 +1,10 @@
+import type { ShelfBook } from '../../entry/src/main/ets/app/ReaderCoreGatewayTypes.ts';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { cacheDownloadChapter, importDownloadSource, installDownloadCatalog } from '../helpers/download-book-fixture.ts';
+import { cacheDownloadChapter, downloadChapterUrl, importDownloadSource, installDownloadCatalog } from '../helpers/download-book-fixture.ts';
 import { createDownloadRuntimePortFixture } from '../helpers/download-runtime-ports-fixture.ts';
 import { createRealCoreCliRuntime, type RealCoreCliRuntimeOptions } from '../helpers/real-core-cli-runtime.ts';
 import { STRICT_HARMONY_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
@@ -23,8 +24,12 @@ const hooks = registerStrictHarmonyHooks({
   },
 });
 
+const { readerForegroundWork } = await import('../../entry/src/main/ets/common/ReaderForegroundWork.ts');
+const { DownloadCore } = await import('../../entry/src/main/ets/features/downloads/application/DownloadCore.ts');
+const { resolveEligibleBookCapabilities, resolveVisibleSelectableBookKeys } =
+  await import('../../entry/src/main/ets/features/downloads/presentation/SharedDownloadActionPolicy.ts');
 const { SharedDownloadStorageGateway } = await import('../../entry/src/main/ets/features/downloads/application/SharedDownloadStorageGateway.ts');
-const { SharedDownloadCoordinator } = await import('../../entry/src/main/ets/features/downloads/application/SharedDownloadCoordinator.ts');
+const { SharedDownloadCoordinator, SharedDownloadAdmissionError } = await import('../../entry/src/main/ets/features/downloads/application/SharedDownloadCoordinator.ts');
 const { ReaderWriteEvidence } = await import('../../entry/src/main/ets/app/ReaderWriteEvidence.ts');
 const { flushRegisteredLibraryCaches } = await import('../../entry/src/main/ets/app/ReaderLibraryActivationRegistry.ts');
 const { ReaderCoreRequestError } = await import('@reader/core-harmony');
@@ -616,4 +621,334 @@ test('Audit A 5.2: SharedDownloadStorageGateway.configurePolicy decouples confir
   };
   assert.equal(persisted.limitMb, 256);
   assert.equal(persisted.cleanupAfterDays, 14);
+});
+
+test('download rows require an admitted media kind even with a real TOC or bytes cached before a source change', async (t) => {
+  const { openCore } = await makeCleanupFixture(t);
+  const cli = await openCore();
+  const cases = [['sA', 3, false], ['sB', 99, true], ['sC', 'text', true], ['sD', 1, true],
+    ['sE', 'manga', false], ['sF', 0, false], ['sG', 3, false]] as const;
+  for (const [sourceId, kind, cached] of cases) {
+    const baseUrl = 'https://' + sourceId.toLowerCase() + '.example.test';
+    const bookId = baseUrl + '/foo';
+    const pair = { sourceId, bookId };
+    const book = { title: 'Book ' + sourceId, author: 'Writer' };
+    const install = (bookSourceType: string | number) => cli.request('source.import', {
+      sourceId, baseUrl, bookSource: { bookSourceName: sourceId, bookSourceUrl: baseUrl, bookSourceType,
+        ruleToc: { chapterList: 'ol li', chapterName: 'a@text', chapterUrl: 'a@href' },
+        ruleContent: { content: 'article@text' } },
+    });
+    const catalog = () => cli.request('book.toc', { ...pair, tocUrl: bookId,
+      tocResponse: '<ol><li><a href="/1">One</a></li></ol>' });
+    await install(cached ? 0 : kind);
+    if (sourceId !== 'sE') {
+      await cli.request('book.detail', { sourceId, book: { bookId, ...book }, bookUrl: bookId, detailResponse: '<article>info</article>' });
+    }
+    await cli.request('bookshelf.add', { ...pair, ...book });
+    if (sourceId !== 'sG' && sourceId !== 'sE') await catalog();
+    if (cached) {
+      await cli.request('chapter.content', { ...pair, chapterIndex: 0, chapterTitle: 'One',
+        chapterUrl: baseUrl + '/1', chapterResponse: '<article>First chapter</article>' });
+      await install(kind);
+      if (sourceId !== 'sC') await catalog();
+    }
+  }
+  const { data } = await cli.request('bookshelf.list', { pageProjection: true, limit: 48, contentKind: 'all' });
+  const books = data.books as ShelfBook[];
+  assert.equal(books.length, 7);
+  const core = new DownloadCore(createDownloadRuntimePortFixture(cli));
+  t.after(() => core.dispose());
+  const rows = await Promise.all(books.map(book => core.rows(book, () => true)));
+  const bySource = (id: string) => rows.find(row => row.book.sourceId === id)!;
+  const text = bySource('sF');
+  assert.equal(text.book.contentKind, 'text');
+  assert.equal(bySource('sG').ready, false);
+  assert.equal(bySource('sA').chapters[0].navigable, true);
+  for (const id of ['sB', 'sD']) {
+    const row = bySource(id);
+    assert.equal(row.chapters[0].navigable, true);
+    const status = await core.status(row.book, () => true);
+    assert.equal(status.chapters[0].cachedBytes, 13);
+    await assert.rejects(cli.request('chapter.content', {
+      sourceId: id, bookId: row.book.bookId, chapterIndex: 0, cacheOnly: true,
+    }), (error: unknown) => {
+      assert.ok(error instanceof ReaderCoreRequestError);
+      assert.equal(error.event.error.code, 'INVALID_PARAMS');
+      assert.deepEqual(error.event.error.details, {
+        contentKind: id === 'sD' ? 'audio' : null, stage: 'chapter.content', reason: 'contentKindUnsupported',
+      });
+      return true;
+    });
+  }
+  assert.deepEqual(resolveVisibleSelectableBookKeys(rows, [], { type: 'all', query: '', state: 'all' }), [text.key]);
+  assert.equal(resolveEligibleBookCapabilities(text, undefined).canDownload, true);
+  for (const row of rows.filter(row => row !== text)) {
+    assert.equal(row.kind, row.book.sourceId === 'sD' ? 'audio' : undefined, row.book.sourceId);
+    assert.equal(row.saved(), 0);
+    assert.equal(row.chapters.some(chapter => chapter.readable()), false);
+    for (const chapters of [undefined, row.chapters]) {
+      const actions = resolveEligibleBookCapabilities(row, undefined, chapters);
+      assert.equal(actions.canDownload || actions.canResume || actions.canDelete, false);
+    }
+  }
+});
+
+test('a targeted lightweight remote book recovers current Core text identity, never a rebuilt book or source aliases', async (t) => {
+  const { openCore } = await makeCleanupFixture(t);
+  const calls: string[] = [];
+  const cli = await openCore({ beforeDispatch(method) { calls.push(method); } });
+  const book = { sourceId: 'legacy', bookId: 'novel', title: 'Novel', author: 'Writer' };
+  await importDownloadSource(cli, book.sourceId, null);
+  await installDownloadCatalog(cli, book, 1);
+  await cacheDownloadChapter(cli, book, 0, 'offline');
+  await cli.request('bookshelf.add', book);
+  const { data } = await cli.request('bookshelf.get', { sourceId: book.sourceId, bookId: book.bookId });
+  const current = data.book as ShelfBook;
+  assert.equal(current.contentKind, 'text');
+  const light = { ...current, contentKind: undefined };
+  const core = new DownloadCore(createDownloadRuntimePortFixture(cli));
+  t.after(() => core.dispose());
+  calls.length = 0;
+  const row = await core.rows(light, () => true);
+  assert.equal(row.book.contentKind, 'text');
+  assert.equal(row.chapters[0].readable(), true);
+  assert.equal(resolveEligibleBookCapabilities(row, undefined).canDelete, true);
+  assert.equal(calls.filter(m => m === 'bookshelf.get').length, 1);
+  assert.equal(light.contentKind, undefined);
+  calls.length = 0;
+  const full = await core.rows(current, () => true);
+  assert.equal(full.chapters[0].readable(), true);
+  assert.deepEqual(calls, ['cache.book.status']);
+  await assert.rejects(core.rows({ ...light, addedAt: current.addedAt - 1 }, () => true), /重建/);
+  const pair = { sourceId: current.sourceId, bookId: current.bookId };
+  assert.equal((await cli.request('bookshelf.remove', pair)).data.removed, true);
+  // A vanished shelf target must not acquire authority from an unrelated queue fallback.
+  calls.length = 0;
+  const removed = await core.rows(light, () => true);
+  assert.equal(removed.book.contentKind, undefined);
+  assert.equal(removed.chapters.some(chapter => chapter.readable()), false);
+  assert.equal(calls.includes('source.list'), false);
+  const retained = await core.rows({ ...light, addedAt: 0 }, () => true);
+  assert.equal(retained.kind, 'text');
+  assert.equal(retained.chapters[0].readable(), true);
+  assert.equal(resolveEligibleBookCapabilities(retained, undefined).canDelete, true);
+});
+
+test('unknown and changed shelf media reject download, resume and reader submission before any catalog or queue work', async (t) => {
+  const { openCore } = await makeCleanupFixture(t);
+  const calls: string[] = [];
+  const cli = await openCore({ beforeDispatch(method) { calls.push(method); } });
+  const sourceId = 'alias';
+  const bookId = 'https://alias.example.test/book';
+  const pair = { sourceId, bookId };
+  await importDownloadSource(cli, sourceId);
+  await cli.request('bookshelf.add', { ...pair, title: 'Title', author: 'Writer' });
+  const before = (await cli.request('bookshelf.get', pair)).data.book as ShelfBook;
+  assert.equal(before.contentKind, 'text');
+  await cli.request('source.import', { sourceId, baseUrl: 'https://alias.example.test',
+    bookSource: { bookSourceName: 'Alias', bookSourceUrl: 'https://alias.example.test', bookSourceType: 'text' } });
+  const now = (await cli.request('bookshelf.get', pair)).data.book as ShelfBook;
+  assert.equal(now.contentKind, undefined);
+  assert.equal(now.addedAt, before.addedAt);
+  const coordinator = new SharedDownloadCoordinator(createDownloadRuntimePortFixture(cli), () => true, async () => [now]);
+  t.after(() => coordinator.close());
+  calls.length = 0;
+  for (const action of ['download', 'resume'] as const) {
+    await assert.rejects(coordinator.operate(action, { book: now }), SharedDownloadAdmissionError);
+    await assert.rejects(coordinator.operate(action, { book: before, expectedAddedAt: before.addedAt }), SharedDownloadAdmissionError);
+  }
+  await assert.rejects(coordinator.submit({
+    identity: pair, book: now, entries: [{ index: 0, title: 'First', url: bookId + '/1', variables: [] }],
+    acquisitionMode: 'offline', hostRequirements: [], continuationVariables: [], tocUrl: bookId, detailUrl: bookId,
+  }), SharedDownloadAdmissionError);
+  assert.deepEqual(calls.filter(method => method !== 'bookshelf.get' && method !== 'source.list'), []);
+  assert.equal(coordinator.jobs().length, 0);
+});
+
+test('a late bookshelf.get proof cannot start work after a library reset', async (t) => {
+  const { openCore } = await makeCleanupFixture(t);
+  const calls: string[] = [];
+  let retire: (() => void) | undefined;
+  const cli = await openCore({
+    beforeDispatch(method) {
+      calls.push(method);
+      if (retire && method !== 'bookshelf.get') throw new Error('stale lookup attempted ' + method);
+    },
+    onResult(method) { if (method === 'bookshelf.get') retire?.(); },
+  });
+  const pair = { sourceId: 'legacy', bookId: 'legacy-title' };
+  await importDownloadSource(cli, pair.sourceId, null);
+  await cli.request('bookshelf.add', { ...pair, title: 'Legacy', author: 'A' });
+  const stored = (await cli.request('bookshelf.get', pair)).data.book as ShelfBook;
+  assert.equal(stored.contentKind, 'text');
+  const scope = createDownloadRuntimePortFixture(cli);
+  const coordinator = new SharedDownloadCoordinator(scope, () => true);
+  t.after(() => coordinator.close());
+  calls.length = 0;
+  retire = () => flushRegisteredLibraryCaches(undefined, scope);
+  await assert.rejects(coordinator.submitBook({ ...stored, contentKind: undefined }), /已取消/);
+  assert.deepEqual(calls, ['bookshelf.get']);
+  assert.equal(coordinator.jobs().length, 0);
+});
+
+for (const scenario of ['listed', 'unlisted', 'rebuilt'] as const) {
+  test('reader submission retains its shelf identity across reopening and withdrawal: ' + scenario, async (t) => {
+    const listed = scenario !== 'unlisted';
+    const { openCore } = await makeCleanupFixture(t);
+    const pair = { sourceId: 'session', bookId: 'from-reader' };
+    const book = { ...pair, title: 'Reader', author: 'Author' };
+    const calls: string[] = [];
+    let suspend: (() => void) | undefined;
+    const cli = await openCore({
+      beforeDispatch(method) {
+        calls.push(method);
+        if (method === 'cache.book.prefetch') throw new Error('unexpected prefetch');
+      },
+      onResult(method) { if (method === 'cache.book.status') suspend?.(); },
+    });
+    await importDownloadSource(cli, pair.sourceId);
+    await installDownloadCatalog(cli, book, 1);
+    if (listed) await cli.request('bookshelf.add', book);
+    const lookup = async () => (await cli.request('bookshelf.get', pair)).data.book as ShelfBook | null;
+    const original = await lookup();
+    assert.equal(original !== null, listed);
+    const scope = createDownloadRuntimePortFixture(cli);
+    let broadReads = 0;
+    const coordinator = new SharedDownloadCoordinator(scope, () => true, async () => {
+      broadReads++;
+      const current = await lookup();
+      return current ? [current] : [];
+    });
+    t.after(() => coordinator.close());
+    suspend = () => readerForegroundWork(scope).setForeground(false);
+    const detailUrl = 'https://example.test/' + pair.bookId;
+    calls.length = 0;
+    const submit = () => coordinator.submit({
+      identity: pair, book, contentKind: 'text', acquisitionMode: 'online',
+      hostRequirements: [], continuationVariables: [], tocUrl: detailUrl, detailUrl,
+      entries: [{ index: 0, title: 'First', url: downloadChapterUrl(pair.bookId, 0), variables: [] }],
+    });
+    await submit();
+    assert.equal(broadReads, 0);
+    assert.equal(calls.filter(method => method === 'bookshelf.get').length, 1);
+    const task = coordinator.job(pair.sourceId, pair.bookId)!;
+    assert.equal(task.status, 'queued');
+    if (scenario === 'rebuilt') {
+      assert.equal((await cli.request('bookshelf.remove', pair)).data.removed, true);
+      await cli.request('bookshelf.add', { ...book, title: 'Replacement' });
+      const rebuilt = (await lookup())!;
+      assert.notEqual(rebuilt.addedAt, task.book.addedAt);
+      await assert.rejects(coordinator.operate('cancel', { book: rebuilt, expectedAddedAt: rebuilt.addedAt }), /重建/);
+      await assert.rejects(submit(), /重建/);
+      assert.equal(task.status, 'queued');
+      assert.equal(task.book.addedAt, original!.addedAt);
+      return;
+    }
+    const fresh = (await lookup()) ?? { ...book, contentKind: 'text' as const, addedAt: 0 };
+    await coordinator.operate('cancel', { book: fresh, expectedAddedAt: fresh.addedAt });
+    assert.equal(task.book.addedAt, fresh.addedAt);
+    assert.equal(task.status, 'cancelled');
+    assert.equal(calls.includes('cache.book.prefetch'), false);
+    assert.equal(calls.includes('bookshelf.list'), false);
+  });
+}
+
+test('unlisted text tasks require current source media before reading cached bytes or starting new work', async (t) => {
+  const { openCore } = await makeCleanupFixture(t);
+  const calls: string[] = [];
+  const cli = await openCore({ beforeDispatch(method) {
+    calls.push(method);
+    if (method === 'cache.book.prefetch') throw new Error('unexpected prefetch');
+  } });
+  const scope = createDownloadRuntimePortFixture(cli);
+  const core = new DownloadCore(scope);
+  const coordinator = new SharedDownloadCoordinator(scope, () => true);
+  t.after(async () => { await coordinator.close(); core.dispose(); });
+  for (const bookSourceType of [99, 1]) {
+    const pair = { sourceId: 'unlisted-' + bookSourceType, bookId: 'book-' + bookSourceType };
+    const old: ShelfBook = { ...pair, title: 'Old', author: 'Writer', addedAt: 0, contentKind: 'text' };
+    await importDownloadSource(cli, pair.sourceId, null);
+    await installDownloadCatalog(cli, old, 1);
+    await cacheDownloadChapter(cli, old, 0, 'First chapter');
+    assert.equal((await core.rows(old, () => true)).chapters[0].readable(), true);
+    await importDownloadSource(cli, pair.sourceId, bookSourceType);
+    await installDownloadCatalog(cli, old, 1);
+    assert.equal((await cli.request('bookshelf.get', pair)).data.book, null);
+    const status = await core.status(old, () => true);
+    assert.equal(status.chapters[0].cachedBytes, 13);
+    assert.equal(status.chapters[0].navigable, true);
+    await assert.rejects(cli.request('chapter.content', { ...pair, chapterIndex: 0, cacheOnly: true }), (error: unknown) => {
+      assert.ok(error instanceof ReaderCoreRequestError);
+      assert.deepEqual(error.event.error.details, {
+        contentKind: bookSourceType === 1 ? 'audio' : null, stage: 'chapter.content', reason: 'contentKindUnsupported',
+      });
+      return true;
+    });
+    const row = await core.rows(old, () => true);
+    assert.equal(row.chapters[0].readable(), false);
+    assert.equal(row.kind, bookSourceType === 1 ? 'audio' : undefined);
+    assert.equal(resolveEligibleBookCapabilities(row, undefined).canDownload, false);
+    calls.length = 0;
+    for (const action of ['download', 'resume'] as const) {
+      await assert.rejects(coordinator.operate(action, { book: old, expectedAddedAt: 0 }), SharedDownloadAdmissionError);
+    }
+    await assert.rejects(coordinator.submit({
+      identity: pair, book: old, contentKind: 'text', acquisitionMode: 'online',
+      hostRequirements: [], continuationVariables: [], detailUrl: pair.bookId, tocUrl: pair.bookId,
+      entries: [{ index: 0, title: 'Chapter 0', url: downloadChapterUrl(pair.bookId, 0), variables: [] }],
+    }), SharedDownloadAdmissionError);
+    assert.deepEqual(calls.filter(method => method !== 'bookshelf.get' && method !== 'source.list'), []);
+    assert.deepEqual(coordinator.jobs(), []);
+  }
+});
+
+test('unlisted media respects Core Unicode whitespace on both sides of a source type', async (t) => {
+  const { openCore } = await makeCleanupFixture(t);
+  const cli = await openCore();
+  const core = new DownloadCore(createDownloadRuntimePortFixture(cli));
+  t.after(() => core.dispose());
+  const sourceId = 'sB', baseUrl = 'https://sB.example.test';
+  const bookId = 'https://sb.example.test/foo';
+  const pair = { sourceId, bookId };
+  const old: ShelfBook = { ...pair, title: 'Book sB', author: 'Writer', addedAt: 0, contentKind: 'text' };
+  const install = (bookSourceType: string | number) => cli.request('source.import', {
+    sourceId, baseUrl, bookSource: { bookSourceName: sourceId, bookSourceUrl: baseUrl, enabled: true, bookSourceType,
+      ruleToc: { chapterList: 'ol li', chapterName: 'a@text', chapterUrl: 'a@href' },
+      ruleContent: { content: 'article@text' } },
+  });
+  const catalog = () => cli.request('book.toc', { ...pair, tocUrl: bookId,
+    tocResponse: '<ol><li><a href="/1">One</a></li></ol>' });
+  await install(0);
+  await cli.request('book.detail', { sourceId, book: { bookId, title: old.title, author: old.author },
+    bookUrl: bookId, detailResponse: '<article>info</article>' });
+  await catalog();
+  await cli.request('chapter.content', { ...pair, chapterIndex: 0, chapterTitle: 'One',
+    chapterUrl: 'https://sb.example.test/1', chapterResponse: '<article>First chapter</article>' });
+  const observations: boolean[][] = [];
+  for (const value of ['0', '+0', '\u00850', '0\u0085', '\uFEFF0', '0\uFEFF']) {
+    await install(value);
+    await catalog();
+    const cmd = { ...pair, chapterIndex: 0, cacheOnly: true };
+    if (value.includes('\uFEFF')) {
+      await assert.rejects(cli.request('chapter.content', cmd), (error: unknown) => {
+        assert.ok(error instanceof ReaderCoreRequestError);
+        assert.deepEqual(error.event.error.details, {
+          contentKind: null, stage: 'chapter.content', reason: 'contentKindUnsupported',
+        });
+        return true;
+      });
+    } else {
+      assert.equal((await cli.request('chapter.content', cmd)).data.content, 'First chapter');
+    }
+    const row = await core.rows(old, () => true);
+    assert.equal(row.chapters[0].navigable, !value.includes('\uFEFF'));
+    const job = { key: row.key, sourceId, bookId, book: old, status: 'paused' as const, requestedIndexes: [0],
+      pausedIndexes: [0], retainedIndexes: [0], totalChapters: 1, completedChapters: 0, processedChapters: 0, error: '', revision: 1 };
+    const actions = resolveEligibleBookCapabilities(row, job);
+    assert.equal(actions.canCancel, true);
+    const select = resolveVisibleSelectableBookKeys([row], [job], { type: 'all', query: '', state: 'all' });
+    observations.push([row.chapters[0].readable(), select.length > 0, actions.canDownload, actions.canResume, actions.canDelete]);
+  }
+  const yes = [true, true, true, true, true], no = [false, false, false, false, false];
+  assert.deepEqual(observations, [yes, yes, yes, yes, no, no]);
 });

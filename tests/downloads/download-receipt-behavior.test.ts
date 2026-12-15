@@ -1902,6 +1902,32 @@ for (const action of ['resume', 'cancel'] as const) {
       const status = await cli.request('cache.book.status', identity);
       assert.deepEqual((status.data.chapters as Payload[]).map(row => row.state),
         [action === 'cancel' ? 'cancelled' : 'completed']);
+      if (action === 'resume') {
+        const core = new DownloadCore(runtime);
+        try {
+          const unlisted = coordinator.job(comic.sourceId, comic.bookId)!.book;
+          assert.equal(unlisted.addedAt, 0);
+          const installed = await core.rows(unlisted, () => true);
+          assert.equal(installed.book.contentKind, 'manga');
+          assert.equal(installed.chapters[0].readable(), true);
+          marked = false;
+          assert.equal((await core.rows(unlisted, () => true)).chapters[0].readable(), false);
+          marked = true;
+          await cli.request('source.delete', { sourceIds: [comic.sourceId] });
+          // The retained manifest still exists, but a resume-only entry cannot authorize
+          // a fresh directory jump when the real Core retires navigation on deletion.
+          const entry = (await cli.request('manga.entry.get', { ...identity, chapterIndex: 0 })).data.entry as Payload;
+          assert.equal((entry.chapter as Payload).resumeOnly, true);
+          const offline = await core.rows(unlisted, () => true);
+          assert.equal(offline.book.contentKind, undefined);
+          assert.equal(offline.kind, 'manga');
+          assert.equal(offline.chapters[0].manifestVersion, manifest.manifestVersion);
+          assert.equal(offline.chapters[0].navigable, false);
+          assert.equal(offline.chapters[0].readable(), false);
+          const caps = resolveSharedDownloadActionCapabilities([offline], []);
+          assert.equal(caps.canDownload || caps.canDelete || caps.canResume, false);
+        } finally { core.dispose(); }
+      }
     } finally { unsubscribe(); foreground.setForeground(true); await coordinator.close(); }
   });
 }

@@ -70,6 +70,8 @@ const {
 } = await import('../../entry/src/main/ets/features/downloads/presentation/SharedDownloadUiContract.ts');
 const {
   dispatchFrozenChapterAction,
+  freezeDownloadRangeDialog,
+  openFrozenChapterMenu,
   resolveFrozenChapterCapabilities,
 } = await import('../../entry/src/main/ets/features/downloads/presentation/SharedDownloadChapterSelection.ts');
 const {
@@ -132,6 +134,7 @@ interface MockOwnerOptions {
   shelfBooks?: () => ShelfBook[];
   onShelfList?: () => Promise<ShelfBook[]> | ShelfBook[];
   coordinatorBooks?: () => ShelfBook[];
+  sourceSummaries?: (params: JsonObject) => JsonObject[];
   completedBooks?: () => Promise<Array<{ sourceId: string; bookId: string }>>;
   onStatus?: (sourceId: string, bookId: string) => Promise<JsonObject> | JsonObject;
   onRequest?: (method: string, params: JsonObject) => Promise<ReaderCoreResultEvent>;
@@ -146,6 +149,15 @@ function createMockOwner(options: MockOwnerOptions = {}) {
 
   const handleRequest = async (method: string, params: JsonObject = {}): Promise<ReaderCoreResultEvent> => {
     if (options.onRequest) return options.onRequest(method, params);
+    if (method === 'source.list' && options.sourceSummaries) {
+      assert.equal(params.includeBookSource, false);
+      const sources = options.sourceSummaries(params);
+      return { type: 'result', protocolVersion: 1, requestId: 4, data: { sources, total: sources.length } };
+    }
+    if (method === 'bookshelf.get') {
+      const book = options.shelfBooks?.().find(item => item.sourceId === params.sourceId && item.bookId === params.bookId);
+      return { type: 'result', protocolVersion: 1, requestId: 3, data: { book: (book as JsonObject | undefined) ?? null } };
+    }
     if (method === 'bookshelf.list') {
       shelfListCalls.push(Date.now());
       const books = options.onShelfList ? await options.onShelfList() : (options.shelfBooks ? options.shelfBooks() : []);
@@ -1381,3 +1393,275 @@ test('Audit A 5.2: SharedDownloadPresentation.storageAction surfaces refreshStor
   assert.notEqual(feedback[0], '暂时无法更新存储，请稍后重试', 'must not mask confirmed write as write failure');
   presentation.dispose();
 });
+
+test('a media change retires warm text actions, keeps only the exact live withdrawal, and never re-reads the entire shelf by key', async (t) => {
+  const original = makeShelfBook(0);
+  let shelf = [original];
+  let statusGate: Deferred<void> | undefined;
+  const { owner } = createMockOwner({
+    shelfBooks: () => shelf,
+    onStatus: async (sourceId, bookId) => { await statusGate?.promise; return makeCacheStatusData(sourceId, bookId); },
+  });
+  const presentation = new SharedDownloadPresentation();
+  t.after(() => presentation.dispose());
+  presentation.open(owner as never, 'media', () => true, { kind: 'fresh', detailKey: '' }, undefined, () => {});
+  await flushMicrotasks(20);
+  const old = presentation.paint.rows[0];
+  assert.equal(old.chapters[0].readable(), true);
+  const model = new DownloadBookRowModel(old, undefined);
+  assert.equal(model.selectable, true);
+  const requests: string[] = [];
+  const send = owner.request;
+  owner.request = owner.requestBook = async (method, params) => {
+    requests.push(method);
+    return send(method, params);
+  };
+  shelf = Array.from({ length: 8 }, (_, i) => makeShelfBook(i, { contentKind: undefined }));
+  statusGate = deferred<void>();
+  const reload = presentation.reload('media');
+  await flushMicrotasks();
+  const warming = presentation.paint.rows[0];
+  assert.equal(warming.confirmed, false);
+  assert.equal(warming.kind, undefined);
+  assert.equal(warming.chapters.some(chapter => chapter.readable()), false);
+  statusGate.resolve();
+  await reload;
+  assert.equal(requests.filter(method => method === 'bookshelf.get').length, 0);
+  const row = presentation.paint.rows[0];
+  assert.equal(row.confirmed, true);
+  model.syncFrom(row, undefined);
+  assert.equal(model.contentKind, undefined);
+  assert.equal(model.selectable, false);
+  assert.equal(downloadBookRowHasTrack(row.book.sourceId, row.kind), false);
+  assert.equal(freezeDownloadRangeDialog('media', row), undefined);
+  assert.equal(openFrozenChapterMenu('media', row, row.chapters[0]), undefined);
+  const job: SharedDownloadJob = {
+    key: row.key, sourceId: original.sourceId, bookId: original.bookId, book: original,
+    status: 'downloading', requestedIndexes: [0], retainedIndexes: [0], pausedIndexes: [],
+    completedChapters: 0, processedChapters: 0, totalChapters: 1, error: '', revision: 1,
+  };
+  const menu = { sheet: 'actions' as const, targetBook: row.key, selected: [], deleteIdentity: '' };
+  const caps = (live: SharedDownloadJob) =>
+    resolveFrozenChapterCapabilities(menu, 'media', [row], [live], [row]);
+  assert.deepEqual(caps(job), { canDownload: false, canPause: true, canResume: false, canCancel: true, canDelete: false });
+  assert.equal(caps({ ...job, status: 'paused', pausedIndexes: [0] }).canResume, false);
+  assert.equal(caps({ ...job, book: { ...original, addedAt: original.addedAt + 1 } }).canCancel, false);
+});
+
+for (const kind of [undefined, 'audio'] as const) {
+  test('a late failed text job cannot restore text after the shelf changed to ' + (kind ?? 'unknown'), async (t) => {
+    const text = makeShelfBook(0);
+    let current = text;
+    const { owner, emitJobs } = createMockOwner({ shelfBooks: () => [current] });
+    const presentation = new SharedDownloadPresentation();
+    t.after(() => presentation.dispose());
+    const identity = 'media-owner';
+    presentation.open(owner as never, identity, () => true, { kind: 'fresh', detailKey: '' }, undefined, () => {});
+    await flushMicrotasks(20);
+    assert.equal(presentation.paint.rows[0].chapters[0].readable(), true);
+    const key = downloadKey(text.sourceId, text.bookId);
+    const failed: SharedDownloadJob = {
+      key, sourceId: text.sourceId, bookId: text.bookId, book: text, status: 'failed',
+      requestedIndexes: [0], retainedIndexes: [0], pausedIndexes: [], completedChapters: 0,
+      processedChapters: 0, totalChapters: 1, error: 'failed', revision: 2,
+    };
+    const menu = { sheet: 'actions' as const, targetBook: key, selected: [], deleteIdentity: '' };
+    current = { ...text, title: 'Current', contentKind: kind };
+    await presentation.reload(identity);
+    assert.equal(presentation.paint.rows[0].chapters[0].readable(), false);
+    emitJobs([failed], text);
+    await flushMicrotasks(20);
+    const refreshed = presentation.paint.rows[0];
+    const opened: string[] = [];
+    await presentation.read(identity, refreshed, refreshed.chapters[0], 'title',
+      entry => opened.push(String(entry.shelfBook.contentKind)), error => opened.push(error));
+    assert.deepEqual(opened, []);
+    assert.equal(refreshed.book.title, 'Current');
+    assert.equal(refreshed.kind, kind);
+    assert.equal(refreshed.confirmed, true);
+    assert.equal(refreshed.chapters[0].readable(), false);
+    const allowed = (action: 'download' | 'delete' | 'resume' | 'cancel') =>
+      dispatchFrozenChapterAction(menu, identity, presentation.paint.rows, presentation.paint.jobs,
+        action, presentation.paint.rows).accepted;
+    assert.deepEqual([allowed('download'), allowed('delete'), allowed('resume'), allowed('cancel')], [false, false, false, true]);
+    current = { ...current, addedAt: text.addedAt + 1, title: 'Rebuilt' };
+    await presentation.reload(identity);
+    emitJobs([failed], text);
+    await flushMicrotasks(20);
+    const rebuilt = presentation.paint.rows[0];
+    assert.equal(rebuilt.book.addedAt, current.addedAt);
+    assert.equal(rebuilt.book.title, 'Rebuilt');
+    assert.equal(allowed('cancel'), false);
+    assert.equal(new DownloadBookRowModel(rebuilt, failed).jobStatus, undefined);
+  });
+}
+
+test('removing a listed book cannot restore its retired media from a retained job or reader seed', async (t) => {
+  const removed = makeShelfBook(1);
+  const unlisted = makeShelfBook(2, { addedAt: 0 });
+  const { owner } = createMockOwner({
+    shelfBooks: () => [],
+    coordinatorBooks: () => [removed, unlisted],
+    sourceSummaries: () => [{ sourceId: unlisted.sourceId, sourceVersion: 'v1', enabled: true }],
+  });
+  const presentation = new SharedDownloadPresentation();
+  t.after(() => presentation.dispose());
+  presentation.open(owner as never, 'removed', () => true, { kind: 'fresh', detailKey: '' }, undefined, () => {});
+  await flushMicrotasks(20);
+  for (const reader of [undefined, removed]) {
+    await presentation.reload('removed', reader);
+    const oldRow = presentation.paint.rows.find(row => row.book.bookId === removed.bookId)!;
+    assert.equal(oldRow.book.contentKind, undefined);
+    assert.equal(oldRow.chapters[0].readable(), false);
+    assert.equal(canSelectDownloadBook(oldRow), false);
+    const other = presentation.paint.rows.find(row => row.book.bookId === unlisted.bookId)!;
+    assert.equal(other.book.contentKind, 'text');
+    assert.equal(other.chapters[0].readable(), true);
+  }
+});
+
+test('unlisted jobs and reader seeds share a fresh source summary on open and reload, then recheck each changed source', async (t) => {
+  const books = ['unknown', 'audio', 'text', 'text', 'missing', 'comic'].map((sourceId, i) =>
+    makeShelfBook(i, { sourceId, addedAt: 0 }));
+  const calls: Array<string | undefined> = [];
+  let type: string | number = 99;
+  const { owner, emitJobs } = createMockOwner({
+    shelfBooks: () => [],
+    coordinatorBooks: () => books.slice(1),
+    sourceSummaries: params => {
+      const target = params.sourceId as string | undefined;
+      calls.push(target);
+      return [['unknown', type], ['audio', '01'], ['text', '00'], ['comic', 2]]
+        .map(([sourceId, bookSourceType]) => ({ sourceId, bookSourceType, sourceVersion: 'v1', enabled: true }))
+        .filter(source => !target || source.sourceId === target);
+    },
+  });
+  const presentation = new SharedDownloadPresentation();
+  t.after(() => presentation.dispose());
+  const id = 'source-snapshot';
+  presentation.open(owner as never, id, () => true, { kind: 'fresh', detailKey: '' }, books[0], () => {});
+  await flushMicrotasks(20);
+  const row = (index: number) => presentation.paint.rows.find(item => item.book.bookId === books[index].bookId)!;
+  assert.equal(presentation.paint.rows.length, 6);
+  assert.deepEqual(books.map((_, index) => row(index).chapters[0].readable()), [false, false, true, true, false, false]);
+  assert.deepEqual(books.map((_, index) => canSelectDownloadBook(row(index))), [false, false, true, true, false, false]);
+  assert.equal(row(1).kind, 'audio');
+  assert.deepEqual(calls, [undefined]);
+  type = 0;
+  await presentation.reload(id);
+  assert.equal(row(0).chapters[0].readable(), true);
+  assert.deepEqual(calls, [undefined, undefined]);
+  type = 'text';
+  const old = books[0];
+  const key = downloadKey(old.sourceId, old.bookId);
+  const job: SharedDownloadJob = {
+    key, sourceId: old.sourceId, bookId: old.bookId, book: old, status: 'failed', requestedIndexes: [0],
+    retainedIndexes: [0], pausedIndexes: [], completedChapters: 0, processedChapters: 0, totalChapters: 1, error: '', revision: 1,
+  };
+  emitJobs([job], old);
+  await flushMicrotasks(20);
+  assert.equal(row(0).confirmed, true);
+  assert.equal(row(0).chapters[0].readable(), false);
+  const opened: string[] = [];
+  await presentation.read(id, row(0), row(0).chapters[0], 'title', entry => opened.push(entry.shelfBook.bookId), msg => opened.push(msg));
+  assert.deepEqual(opened, []);
+  const menu = { sheet: 'actions' as const, targetBook: key, selected: [], deleteIdentity: '' };
+  const allowed = (action: 'download' | 'delete' | 'resume' | 'cancel') =>
+    dispatchFrozenChapterAction(menu, id, presentation.paint.rows, presentation.paint.jobs, action, [row(0)]).accepted;
+  assert.deepEqual([allowed('download'), allowed('delete'), allowed('resume'), allowed('cancel')], [false, false, false, true]);
+  assert.deepEqual(calls, [undefined, undefined, 'unknown']);
+});
+
+test('a source summary outage invalidates warm unlisted text without dropping a verified shelf book', async (t) => {
+  const listed = makeShelfBook(0);
+  const unlisted = makeShelfBook(1, { sourceId: 'uncertain', addedAt: 0 });
+  let unavailable = false;
+  const { owner } = createMockOwner({
+    shelfBooks: () => [listed],
+    coordinatorBooks: () => [unlisted],
+    sourceSummaries: () => {
+      if (unavailable) throw new Error('registry unavailable');
+      return [{ sourceId: unlisted.sourceId, enabled: true, sourceVersion: 'v1', bookSourceType: 0 }];
+    },
+  });
+  const presentation = new SharedDownloadPresentation();
+  t.after(() => presentation.dispose());
+  presentation.open(owner as never, 'outage', () => true, { kind: 'fresh', detailKey: '' }, undefined, () => {});
+  await flushMicrotasks(20);
+  const row = (book: ShelfBook) => presentation.paint.rows.find(item => item.book.bookId === book.bookId)!;
+  assert.equal(row(unlisted).chapters[0].readable(), true);
+  unavailable = true;
+  await presentation.reload('outage');
+  assert.equal(row(listed).chapters[0].readable(), true);
+  assert.equal(row(unlisted).chapters[0].readable(), false);
+  assert.equal(canSelectDownloadBook(row(unlisted)), false);
+  unavailable = false;
+  await presentation.reload('outage');
+  assert.equal(row(unlisted).chapters[0].readable(), true);
+});
+
+for (const mode of ['retry', 'read'] as const) {
+  test('download detail ' + mode + ' rechecks the shelf after a source changes, including a failed job lookup', async (t) => {
+    for (const contentKind of [undefined, 'audio'] as const) {
+      const original = makeShelfBook(0);
+      const key = downloadKey(original.sourceId, original.bookId);
+      let current = original;
+      const { owner, emitJobs } = createMockOwner({ shelfBooks: () => [current] });
+      const request = owner.request;
+      let failOnce = false;
+      let reads = 0;
+      owner.request = async (method, params) => {
+        if (method === 'bookshelf.get') {
+          reads++;
+          if (failOnce) { failOnce = false; throw new Error('EIO'); }
+        }
+        return request(method, params);
+      };
+      const identity = 'detail-' + mode;
+      const presentation = new SharedDownloadPresentation();
+      t.after(() => presentation.dispose());
+      presentation.open(owner as never, identity, () => true, { kind: 'fresh', detailKey: key }, undefined, () => {});
+      await flushMicrotasks(20);
+      assert.equal(presentation.initialView().detailKey, key);
+      const old = presentation.paint.rows[0];
+      assert.equal(old.chapters[0].readable(), true);
+      const job: SharedDownloadJob = {
+        key, sourceId: original.sourceId, bookId: original.bookId, book: original, status: 'failed',
+        requestedIndexes: [0], retainedIndexes: [0], pausedIndexes: [], completedChapters: 0,
+        processedChapters: 0, totalChapters: 1, error: 'failed', revision: 2,
+      };
+      current = { ...original, contentKind };
+      if (mode === 'retry') {
+        failOnce = true;
+        emitJobs([job], original);
+        await flushMicrotasks(20);
+        const recovery = presentation.detailRecoveries.get(key)!;
+        assert.equal(recovery.view.canRetry, true);
+        assert.equal(presentation.paint.rows[0].confirmed, false);
+        assert.equal(reads, 1);
+        await presentation.retryDetailRefresh(identity, key, recovery.view.generation);
+      }
+      const opened: string[] = [];
+      const row = presentation.paint.rows[0];
+      await presentation.read(identity, row, row.chapters[0], 'title',
+        entry => opened.push(String(entry.shelfBook.contentKind)), error => opened.push(error));
+      assert.deepEqual(opened, []);
+      assert.equal(reads, mode === 'retry' ? 2 : 1);
+      const live = presentation.paint.rows[0];
+      assert.equal(live.confirmed, true);
+      assert.equal(live.kind, contentKind);
+      assert.equal(live.chapters[0].readable(), false);
+      const menu = { sheet: 'actions' as const, targetBook: key, selected: [], deleteIdentity: '' };
+      const allowed = (action: 'download' | 'resume' | 'delete' | 'cancel') =>
+        dispatchFrozenChapterAction(menu, identity, [live], [job], action, [live]).accepted;
+      assert.deepEqual([allowed('download'), allowed('resume'), allowed('delete'), allowed('cancel')], [false, false, false, true]);
+      current = original;
+      await presentation.reload(identity);
+      const restored = presentation.paint.rows[0];
+      await presentation.read(identity, restored, restored.chapters[0], 'title',
+        entry => opened.push(String(entry.shelfBook.contentKind)), error => opened.push(error));
+      assert.deepEqual(opened, ['text']);
+      assert.equal(reads, mode === 'retry' ? 3 : 2);
+    }
+  });
+}

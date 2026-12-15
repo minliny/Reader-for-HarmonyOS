@@ -2,6 +2,7 @@ import type { DownloadBookView, DownloadChapter } from '../application/DownloadC
 import type { SharedDownloadAction, SharedDownloadJob } from '../application/SharedDownloadCoordinator';
 import {
   areSharedDownloadActionCapabilitiesEqual,
+  canSelectDownloadBook,
   downloadBookFilterSignature,
   downloadDeleteIdentity,
   filterDownloadBookViews,
@@ -25,7 +26,7 @@ export interface FrozenDownloadDispatchTarget {
   readonly bookKey: string;
   readonly sourceId: string;
   readonly bookId: string;
-  readonly contentKind: 'text' | 'manga' | 'audio';
+  readonly contentKind: 'text' | 'manga' | 'audio' | undefined;
   readonly addedAt?: number;
   readonly ready: boolean;
   readonly confirmed: boolean;
@@ -50,7 +51,7 @@ export interface FrozenDownloadBookSnapshot {
   readonly key: string;
   readonly sourceId: string;
   readonly bookId: string;
-  readonly kind: 'text' | 'manga' | 'audio';
+  readonly kind: 'text' | 'manga' | 'audio' | undefined;
   readonly addedAt?: number;
   readonly ready: boolean;
   readonly confirmed: boolean;
@@ -415,7 +416,7 @@ function freezeDownloadChapterSelection(
   book: DownloadBookView,
   chapters: readonly DownloadChapter[],
 ): FrozenDownloadChapterSelection | undefined {
-  if (!book.confirmed) return undefined;
+  if (!book.confirmed || !canSelectDownloadBook(book)) return undefined;
   const navigable = chapters.filter((chapter: DownloadChapter): boolean => chapter.navigable);
   if (navigable.length === 0) return undefined;
   return {
@@ -439,7 +440,7 @@ export function freezeDownloadRangeDialog(
   openingIdentity: string,
   book: DownloadBookView,
 ): FrozenDownloadChapterSelection | undefined {
-  if (!book.confirmed || !book.ready || book.chapters.length === 0) return undefined;
+  if (!book.confirmed || !canSelectDownloadBook(book) || !book.ready || book.chapters.length === 0) return undefined;
   return {
     openingIdentity,
     bookKey: book.key,

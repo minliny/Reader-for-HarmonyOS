@@ -121,6 +121,10 @@ function createOwner(options: {
         },
       };
     }
+    if (method === 'bookshelf.get') {
+      const book = options.books.find(item => item.sourceId === params.sourceId && item.bookId === params.bookId);
+      return { type: 'result', protocolVersion: 1, requestId: 3, data: { book: (book as JsonObject | undefined) ?? null } };
+    }
     if (method === 'cache.book.status') {
       const sourceId = String(params['sourceId'] ?? '');
       const bookId = String(params['bookId'] ?? '');
