@@ -3,6 +3,8 @@
  * Uses only self-contained TypeScript so Node `--experimental-strip-types` can test it directly.
  */
 
+import { errorMessageOf, isLoginCancelledError } from '../../../common/ErrorMessage';
+
 /** Optical clearance below a live status/cutout edge for the 54vp control top bar. */
 export const READER_CONTROL_SAFE_TOP_GAP = 10;
 
@@ -507,4 +509,26 @@ export class MangaScreenAwakeController {
       this.timerId = -1;
     }
   }
+}
+
+export interface MangaLoginRetryRecovery {
+  readonly cancelled: boolean;
+  readonly preservedErrorCode: string;
+}
+
+export function resolveMangaLoginRetryRecovery(
+  originalErrorCode: string,
+  error: unknown,
+): MangaLoginRetryRecovery {
+  const isMangaCancelled =
+    (error instanceof Error && error.message === 'MANGA_SESSION_CANCELLED') ||
+    isLoginCancelledError(error);
+  if (isMangaCancelled) {
+    return { cancelled: true, preservedErrorCode: originalErrorCode };
+  }
+  const raw = errorMessageOf(error).trim();
+  return {
+    cancelled: false,
+    preservedErrorCode: raw.length > 0 ? raw : 'MANGA_IMAGE_FAILED',
+  };
 }

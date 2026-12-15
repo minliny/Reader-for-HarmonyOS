@@ -509,18 +509,23 @@ export class SourceOrchestrator {
 
   /** Inspects source login mode, opens webview directly, and returns form state only for form logins. */
   async beginLogin(identity: string, source: BookSource): Promise<SourceLoginFormState | undefined> {
-    const login = await this.login(identity, source);
-    if (login === undefined || !this.isCurrent(identity)) return undefined;
-    if (login.mode === 'webview') {
-      this.loginSession.retire();
-      await this.openLoginPage(identity, source, login.loginUrl ?? source.loginUrl ?? '');
-      return undefined;
+    try {
+      const login = await this.login(identity, source);
+      if (login === undefined || !this.isCurrent(identity)) return undefined;
+      if (login.mode === 'webview') {
+        this.loginSession.retire();
+        await this.openLoginPage(identity, source, login.loginUrl ?? source.loginUrl ?? '');
+        return undefined;
+      }
+      if (login.mode !== 'form') {
+        this.loginSession.retire();
+        return undefined;
+      }
+      return login;
+    } catch (error) {
+      if (isLoginCancelledError(error)) return undefined;
+      throw error;
     }
-    if (login.mode !== 'form') {
-      this.loginSession.retire();
-      return undefined;
-    }
-    return login;
   }
 
   loginValue(form: SourceLoginFormState, name: string, value: string): SourceLoginFormState {

@@ -218,3 +218,31 @@ function networkEnvironmentEnvelope(value: Object, depth: number, phase?: string
   }
   return false;
 }
+
+export function isLoginCancelledError(error: unknown): boolean {
+  if (typeof error === 'string') return error === 'CANCELLED';
+  if (error === null || typeof error !== 'object') return false;
+  if (error instanceof Error && (
+    error.message === 'CANCELLED' ||
+    error.message === 'SOURCE_LOGIN_SESSION_RETIRED' ||
+    error.message === 'webview.evaluateJavaScript cancelled'
+  )) {
+    return true;
+  }
+  const raw = error as Record<string, unknown>;
+  if (raw['code'] === 'CANCELLED') return true;
+  const nestedError = raw['error'];
+  if (nestedError !== null && typeof nestedError === 'object' &&
+    (nestedError as Record<string, unknown>)['code'] === 'CANCELLED') {
+    return true;
+  }
+  const event = raw['event'];
+  if (event !== null && typeof event === 'object') {
+    const eventError = (event as Record<string, unknown>)['error'];
+    if (eventError !== null && typeof eventError === 'object' &&
+      (eventError as Record<string, unknown>)['code'] === 'CANCELLED') {
+      return true;
+    }
+  }
+  return false;
+}

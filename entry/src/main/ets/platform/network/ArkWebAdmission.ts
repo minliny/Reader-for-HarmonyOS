@@ -1,9 +1,17 @@
 import { httpUrlHostname, isPrivateNetworkTarget } from './HttpTransportPolicy.ts';
+export interface ArkWebQueuedJobOptions {
+  readonly key?: unknown;
+  readonly deadlineAt?: number;
+  readonly onTimeout?: () => unknown;
+}
+
 interface PendingArkWebJob<T> {
   run: () => Promise<T>;
   resolve: (result: T) => void;
   reject: (error: unknown) => void;
   preempt?: () => void;
+  key?: unknown;
+  queueTimer?: ReturnType<typeof setTimeout>;
 }
 
 /** Interactive work cancels a background owner and takes over after its teardown. */
@@ -12,9 +20,31 @@ export class ArkWebJobQueue<T> {
   private readonly background: PendingArkWebJob<T>[] = [];
   private running?: PendingArkWebJob<T>;
 
-  submit(interactive: boolean, run: () => Promise<T>, preempt?: () => void): Promise<T> {
+  submit(
+    interactive: boolean,
+    run: () => Promise<T>,
+    preempt?: () => void,
+    options?: ArkWebQueuedJobOptions,
+  ): Promise<T> {
     return new Promise<T>((resolve, reject): void => {
-      (interactive ? this.interactive : this.background).push({ run, resolve, reject, preempt: interactive ? undefined : preempt });
+      const queue = interactive ? this.interactive : this.background;
+      const entry: PendingArkWebJob<T> = {
+        run,
+        resolve,
+        reject,
+        preempt: interactive ? undefined : preempt,
+        key: options?.key,
+      };
+      if (options?.deadlineAt !== undefined && options.onTimeout !== undefined) {
+        const onTimeout = options.onTimeout;
+        const delayMs = Math.max(0, options.deadlineAt - Date.now());
+        entry.queueTimer = setTimeout((): void => {
+          if (this.removeQueuedEntry(entry)) {
+            entry.reject(onTimeout());
+          }
+        }, delayMs);
+      }
+      queue.push(entry);
       if (interactive && this.running?.preempt !== undefined) {
         const cancel = this.running.preempt;
         this.running.preempt = undefined;
@@ -24,10 +54,44 @@ export class ArkWebJobQueue<T> {
     });
   }
 
+  cancelQueued(key: unknown, error: unknown): boolean {
+    if (key === undefined) return false;
+    for (const queue of [this.interactive, this.background]) {
+      const index = queue.findIndex((entry): boolean => entry.key === key);
+      if (index >= 0) {
+        const [entry] = queue.splice(index, 1);
+        this.clearEntryTimer(entry);
+        entry.reject(error);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private removeQueuedEntry(target: PendingArkWebJob<T>): boolean {
+    for (const queue of [this.interactive, this.background]) {
+      const index = queue.indexOf(target);
+      if (index >= 0) {
+        queue.splice(index, 1);
+        this.clearEntryTimer(target);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private clearEntryTimer(entry: PendingArkWebJob<T>): void {
+    if (entry.queueTimer !== undefined) {
+      clearTimeout(entry.queueTimer);
+      entry.queueTimer = undefined;
+    }
+  }
+
   private startNext(): void {
     if (this.running) return;
     const job = this.interactive.shift() ?? this.background.shift();
     if (job === undefined) return;
+    this.clearEntryTimer(job);
     this.running = job;
     void Promise.resolve().then(job.run).then(job.resolve, job.reject).finally((): void => {
       this.running = undefined;

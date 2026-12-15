@@ -1,5 +1,6 @@
 import inputMethod from '@ohos.inputMethod';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { isLoginCancelledError } from '../../../common/ErrorMessage';
 import type { ChapterPayDecision } from '../../../common/reading/ChapterPayActionPolicy';
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import { isReaderNativeChromeStyle, resolveReaderModalScrimColor, type ReaderCustomSurfacePaint, type ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
@@ -58,6 +59,7 @@ import {
   resolveMangaChapterStepAvailability,
   resolveMangaDockWidth,
   resolveMangaFeedbackBottomMargin,
+  resolveMangaLoginRetryRecovery,
   resolveMangaMoreMenuMaxHeight,
   resolveMangaPageIndicator,
   resolveMangaRecoveryBannerTop,
@@ -664,7 +666,12 @@ export struct MangaReadingSurface {
     this.rearmScreenAwake();
     this.busy = true;
     try { if ((!save || await this.saveVisible(false)) && this.canAct()) await action(); }
-    catch (error) { if (this.current()) this.fail(error instanceof Error ? error.message : 'MANGA_IMAGE_FAILED'); }
+    catch (error) {
+      if (this.current() && !isLoginCancelledError(error) &&
+        !(error instanceof Error && error.message === 'MANGA_SESSION_CANCELLED')) {
+        this.fail(error instanceof Error ? error.message : 'MANGA_IMAGE_FAILED');
+      }
+    }
     finally { if (this.current()) this.busy = false; }
   }
 
@@ -892,8 +899,30 @@ export struct MangaReadingSurface {
   }
   private retry(page: number, region: number, code: string): void {
     void this.act(async (): Promise<void> => {
-      if (this.requiresLogin(code)) await this.onLoginSource();
-      if (!this.canAct()) return;
+      if (this.requiresLogin(code)) {
+        try {
+          await this.onLoginSource();
+        } catch (error) {
+          const outcome = resolveMangaLoginRetryRecovery(code, error);
+          if (outcome.cancelled) {
+            if (this.current()) {
+              if (this.geometry(this.revision) !== undefined) {
+                if (this.actionError.length === 0) this.actionError = outcome.preservedErrorCode;
+              } else if (this.error.length === 0) {
+                this.error = outcome.preservedErrorCode;
+              }
+            }
+            return;
+          }
+          throw new Error(outcome.preservedErrorCode);
+        }
+      }
+      if (!this.current()) return;
+      if (this.error.length > 0 && this.geometry(this.revision) === undefined) {
+        this.error = '';
+        await this.open();
+        return;
+      }
       if (this.geometry(this.revision) === undefined) await this.controller?.retry(page);
       else await this.controller?.retryTile(page, region, this.failedRegion === region);
       if (this.current()) { this.failedRegion = -1; this.error = ''; this.actionError = ''; this.revision++; }
@@ -2145,7 +2174,7 @@ export struct MangaReadingSurface {
           .enabled(!this.busy)
           .onClick((): void => {
             const code = this.actionError;
-            this.actionError = '';
+            if (!this.requiresLogin(code)) this.actionError = '';
             this.retry(this.ordinal(this.revision), Math.max(0, this.firstActiveTile()), code);
           });
         Button('关闭', { type: ButtonType.Normal, stateEffect: false })
@@ -2188,11 +2217,16 @@ export struct MangaReadingSurface {
           ReaderPageState({ loading: this.opening || this.error.length === 0 && this.tileError(this.ordinal(this.revision), 0, this.revision).length === 0,
             message: this.opening ? '正在打开漫画' :
               mangaUserError(this.error || this.tileError(this.ordinal(this.revision), 0, this.revision)),
-            actionLabel: '重试', actionEnabled: !this.opening,
+            actionLabel: this.requiresLogin(this.error || this.tileError(this.ordinal(this.revision), 0, this.revision)) ? '登录书源' : '重试',
+            actionEnabled: !this.opening,
             onAction: (): void => {
               if (this.error.length > 0) {
-                this.error = '';
-                void this.open();
+                if (this.requiresLogin(this.error)) {
+                  this.retry(this.ordinal(this.revision), 0, this.error);
+                } else {
+                  this.error = '';
+                  void this.open();
+                }
               } else {
                 this.retry(this.ordinal(this.revision), 0, this.tileError(this.ordinal(this.revision), 0, this.revision));
               }

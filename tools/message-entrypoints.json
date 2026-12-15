@@ -1500,6 +1500,17 @@
       "status": "registered-source-entry"
     },
     {
+      "id": "entry/src/main/ets/ui/platform/ArkWebExecutionHost.ets#ArkWebExecutionHost.submitInteractiveCompletion::shared.transient",
+      "file": "entry/src/main/ets/ui/platform/ArkWebExecutionHost.ets",
+      "owner": "ArkWebExecutionHost",
+      "member": "submitInteractiveCompletion",
+      "family": "shared.transient",
+      "category": "验证码留空点击完成时的页内前置校验提示",
+      "effectiveHost": "当前可交互验证码 ArkWeb 会话及未退场表面，保持弹窗不关闭并由能力适配器保留兜底校验。",
+      "retireRule": "表面退场、切换、输入非空验证码或用户取消后不再展示。",
+      "status": "registered-source-entry"
+    },
+    {
       "id": "entry/src/main/ets/ui/surfaces/ReaderBottomSheet.ets#ReaderBottomSheet.nativeSheetContent::shared.transient-presentation",
       "file": "entry/src/main/ets/ui/surfaces/ReaderBottomSheet.ets",
       "owner": "ReaderBottomSheet",

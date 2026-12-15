@@ -30,6 +30,7 @@ const state = {
   loadUrlCalls: [] as Array<{ url: string; headers: unknown }>,
   navigation: new EventEmitter(),
   stopCalls: 0,
+  canGoBack: false,
   controllerAttached: false,
   proxyApply: undefined as ((ack: () => void) => void) | undefined,
   proxyRemove: undefined as ((ack: () => void) => void) | undefined,
@@ -73,7 +74,7 @@ const hooks = registerStrictHarmonyHooks({
           refresh() { s.navigation.emit('refresh'); }
           backward() { s.navigation.emit('backward'); }
           forward() { s.navigation.emit('forward'); }
-          accessBackward() { return false; }
+          accessBackward() { return s.canGoBack; }
           accessForward() { return false; }
           static setHostIP(host, ip, ttl) { s.setHostIpCalls.push({ host, ip, ttl }); }
           static clearHostIP(host) { s.clearHostIpCalls.push(host); }
@@ -784,4 +785,368 @@ test('P0-B: relative loginUrl passed to openInteractive throws clear diagnosable
     (error: Error & { code?: string }) =>
       error.code === 'RELATIVE_LOGIN_URL' && /相对路径|loginUrl/.test(error.message),
   );
+});
+
+test('P0-B2 Defect 1: stopping before first pageEnd does not deadlock finish, clear, refresh, or cancel', async () => {
+  state.dnsTargets.set('stop-deadlock.example', { route: 'direct', host: 'stop-deadlock.example', port: 443, addresses: ['203.0.113.61'] });
+  state.cookies = [];
+  const executor = new ArkWebExecutor();
+  const harness = attachInteractiveHarness(executor);
+  try {
+    // Part A: Initial load -> Stop before pageEnd -> Finish -> Cancel MUST immediately cancel (no 601s lock-out).
+    const load1 = nextLoadUrl();
+    const p1 = executor.openInteractive('https://stop-deadlock.example/login', 'p0b2-stop-cancel', 'Login', () => true, undefined, 8601);
+    const rejected1 = assert.rejects(p1, { code: 'CANCELLED' });
+    await load1;
+    const s1 = harness.surface!;
+    assert.ok(s1);
+    executor.observeDiagnosticPageBegin('https://stop-deadlock.example/login', s1);
+    assert.equal(executor.navigateInteractive(s1, 'stop'), true);
+    // Tap finish while page is stopped (no pageEnd), then tap cancel -> must not lock out cancel!
+    executor.finishInteractive(s1);
+    executor.cancelInteractive(s1);
+    await Promise.race([
+      rejected1,
+      new Promise<never>((_, rej) => setTimeout(() => rej(new Error('DEADLOCK_CANCEL_AFTER_FINISH')), 500)),
+    ]);
+
+    // Part B: Initial load -> Stop before pageEnd -> Finish (without further action) must NOT hang 601s waiting for a dead pageEnd.
+    harness.reset();
+    const load2 = nextLoadUrl();
+    const p2 = executor.openInteractive('https://stop-deadlock.example/login', 'p0b2-stop-finish', 'Login', () => true, undefined, 8602);
+    await load2;
+    const s2 = harness.surface!;
+    executor.observeDiagnosticPageBegin('https://stop-deadlock.example/login', s2);
+    assert.equal(executor.navigateInteractive(s2, 'stop'), true);
+    executor.finishInteractive(s2);
+    await Promise.race([
+      p2,
+      new Promise<never>((_, rej) => setTimeout(() => rej(new Error('DEADLOCK_FINISH_AFTER_STOP')), 1000)),
+    ]);
+
+    // Part C: Tap finish while initial load is still in-flight (before pageEnd) -> Clear session interrupts wait immediately and reopens.
+    harness.reset();
+    let clearCalls = 0;
+    const load3 = nextLoadUrl();
+    const p3 = executor.openInteractive(
+      'https://stop-deadlock.example/login',
+      'p0b2-finish-then-clear',
+      'Login',
+      () => true,
+      async () => {
+        clearCalls += 1;
+        await CookieSessionStore.instance.clearSession('p0b2-finish-then-clear');
+        return { cookiesCleared: true, report: 'cleared' };
+      },
+      8603,
+    );
+    const rejected3 = assert.rejects(p3, { code: 'CANCELLED' });
+    await load3;
+    const s3 = harness.surface!;
+    executor.observeDiagnosticPageBegin('https://stop-deadlock.example/login', s3);
+    executor.finishInteractive(s3);
+    const reopened = nextLoadUrl();
+    assert.equal(executor.requestInteractiveSessionClear(s3), true);
+    await Promise.race([
+      reopened,
+      new Promise<never>((_, rej) => setTimeout(() => rej(new Error('DEADLOCK_CLEAR_AFTER_FINISH')), 1000)),
+    ]);
+    assert.equal(clearCalls, 1);
+    assert.ok(harness.surface && harness.surface.id !== s3.id);
+    executor.cancelInteractive(harness.surface!);
+    await rejected3;
+
+    // Part D: Tap finish while initial load is in-flight -> Refresh still works, cancels premature finish, then real pageEnd + finish succeeds.
+    harness.reset();
+    const load4 = nextLoadUrl();
+    const p4 = executor.openInteractive('https://stop-deadlock.example/login', 'p0b2-finish-then-refresh', 'Login', () => true, undefined, 8604);
+    await load4;
+    const s4 = harness.surface!;
+    executor.observeDiagnosticPageBegin('https://stop-deadlock.example/login', s4);
+    executor.finishInteractive(s4);
+    const refreshed = once(state.navigation, 'refresh', { signal: AbortSignal.timeout(1000) });
+    assert.equal(executor.navigateInteractive(s4, 'refresh'), true);
+    await refreshed;
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(harness.latest?.visible, true);
+    assert.equal(executor.onPageEnd('https://stop-deadlock.example/login', s4), true);
+    executor.finishInteractive(s4);
+    await p4;
+
+    // Part E: Stop before first pageEnd -> Refresh MUST reload the stopped URL, accept pageBegin/pageEnd, and complete.
+    harness.reset();
+    const load5 = nextLoadUrl();
+    const p5 = executor.openInteractive('https://stop-deadlock.example/login', 'p0b2-stop-then-refresh', 'Login', () => true, undefined, 8605);
+    await load5;
+    const s5 = harness.surface!;
+    executor.observeDiagnosticPageBegin('https://stop-deadlock.example/login', s5);
+    assert.equal(executor.navigateInteractive(s5, 'stop'), true);
+    const reloadAfterStop = nextLoadUrl();
+    assert.equal(executor.navigateInteractive(s5, 'refresh'), true);
+    await reloadAfterStop;
+    assert.equal(executor.observeDiagnosticPageBegin('https://stop-deadlock.example/login', s5), true);
+    assert.equal(executor.onPageEnd('https://stop-deadlock.example/login', s5), true);
+    executor.finishInteractive(s5);
+    await p5;
+  } finally {
+    executor.cancel(8601);
+    executor.cancel(8602);
+    executor.cancel(8603);
+    executor.cancel(8604);
+    executor.cancel(8605);
+    state.dnsTargets.delete('stop-deadlock.example');
+    harness.detach();
+  }
+});
+
+test('P0-B2 Defect 2A/2B: late A callbacks (-3, -107, HTTP 403, pageEnd, pageBegin) cannot defeat or prematurely ready B in interactive or background execute', async () => {
+  state.dnsTargets.set('origin-a.example', { route: 'direct', host: 'origin-a.example', port: 443, addresses: ['203.0.113.71'] });
+  state.dnsTargets.set('target-b.example', { route: 'direct', host: 'target-b.example', port: 443, addresses: ['203.0.113.72'] });
+  state.dnsTargets.set('bg-nav.example', { route: 'direct', host: 'bg-nav.example', port: 443, addresses: ['203.0.113.73'] });
+
+  const executor = new ArkWebExecutor();
+  const harness = attachInteractiveHarness(executor);
+  try {
+    // Part 1: Interactive mode — A superseded by B
+    const loadA = nextLoadUrl();
+    let settled = false;
+    const loginPromise = executor.openInteractive('https://origin-a.example/step1', 'p0b2-nav-int', 'Login', () => true, undefined, 8611)
+      .finally(() => { settled = true; });
+    await loadA;
+    const surface = harness.surface!;
+    executor.observeDiagnosticPageBegin('https://origin-a.example/step1', surface);
+
+    const loadB = nextLoadUrl();
+    assert.equal(executor.blockNetworkUrl('https://target-b.example/step2', surface, true, 'GET'), true);
+    await loadB;
+    executor.observeDiagnosticPageBegin('https://target-b.example/step2', surface);
+
+    // Late A pageEnd & pageBegin must be rejected and NOT prematurely ready B or overwrite active URL.
+    assert.equal(executor.onPageEnd('https://origin-a.example/step1', surface), false);
+    assert.equal(executor.observeDiagnosticPageBegin('https://origin-a.example/step1', surface), false);
+    // Late A -3, -107 (TLS), HTTP 403, HTTP 407 must be discarded and NOT put B into error state.
+    executor.onNativeError('https://origin-a.example/step1', true, -3, 'net::ERR_ABORTED', surface);
+    executor.onNativeError('https://origin-a.example/step1', true, -107, 'net::ERR_SSL_PROTOCOL_ERROR', surface);
+    executor.onNativeHttpError('https://origin-a.example/step1', true, 403, surface);
+    executor.onNativeHttpError('https://origin-a.example/step1', true, 407, surface);
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(settled, false);
+    assert.equal(harness.latest?.navigationError, undefined);
+
+    // B finishes cleanly; late A -107 even after B pageEnd is still ignored!
+    assert.equal(executor.onPageEnd('https://target-b.example/step2', surface), true);
+    executor.onNativeError('https://origin-a.example/step1', true, -107, 'net::ERR_SSL_PROTOCOL_ERROR', surface);
+    assert.equal(harness.latest?.navigationError, undefined);
+    executor.finishInteractive(surface);
+    await loginPromise;
+
+    // Part 2: Non-interactive background execute() — same-host A -> B
+    harness.reset();
+    const bgLoad = nextLoadUrl();
+    const bgPromise = executor.execute({ document: { kind: 'url', url: 'https://bg-nav.example/a' }, javaScript: 'document.title', timeoutMillis: 5000 }, 8612);
+    await bgLoad;
+    const bgSurface = harness.surface!;
+    executor.observeDiagnosticPageBegin('https://bg-nav.example/a', bgSurface);
+    // Same-host redirect from /a to /b
+    assert.equal(executor.blockNetworkUrl('https://bg-nav.example/b', bgSurface, true, 'GET'), false);
+    executor.observeDiagnosticPageBegin('https://bg-nav.example/b', bgSurface);
+
+    // Late A pageEnd must NOT prematurely ready B; late A -3, -107, HTTP 403 must NOT kill B!
+    assert.equal(executor.onPageEnd('https://bg-nav.example/a', bgSurface), false);
+    executor.onNativeError('https://bg-nav.example/a', true, -3, 'net::ERR_ABORTED', bgSurface);
+    executor.onNativeError('https://bg-nav.example/a', true, -107, 'net::ERR_SSL_PROTOCOL_ERROR', bgSurface);
+    executor.onNativeHttpError('https://bg-nav.example/a', true, 403, bgSurface);
+
+    // B finishes cleanly and resolves!
+    assert.equal(executor.onPageEnd('https://bg-nav.example/b', bgSurface), true);
+    const bgResult = await bgPromise;
+    assert.equal(bgResult['value'], '<html></html>');
+
+    // Part 3: Strict security preserved — real -107 on CURRENT navigation B still fails!
+    harness.reset();
+    const bgTlsLoad = nextLoadUrl();
+    const bgTlsPromise = executor.execute({ document: { kind: 'url', url: 'https://bg-nav.example/tls' }, javaScript: 'document.title', timeoutMillis: 5000 }, 8613);
+    const bgTlsRejected = assert.rejects(bgTlsPromise, (err: { code?: string }) => err?.code === 'TLS_ERROR');
+    await bgTlsLoad;
+    const bgTlsSurface = harness.surface!;
+    executor.observeDiagnosticPageBegin('https://bg-nav.example/tls', bgTlsSurface);
+    executor.onNativeError('https://bg-nav.example/tls', true, -107, 'net::ERR_SSL_PROTOCOL_ERROR', bgTlsSurface);
+    await bgTlsRejected;
+  } finally {
+    executor.cancel(8611);
+    executor.cancel(8612);
+    executor.cancel(8613);
+    state.dnsTargets.delete('origin-a.example');
+    state.dnsTargets.delete('target-b.example');
+    state.dnsTargets.delete('bg-nav.example');
+    harness.detach();
+  }
+});
+
+test('P0-B2 Defect 2C: late async DNS success or failure for superseded redirect A does not reload B back to A or kill B', async () => {
+  state.dnsTargets.set('dns-origin.example', { route: 'direct', host: 'dns-origin.example', port: 443, addresses: ['203.0.113.81'] });
+  state.dnsTargets.set('dns-b.example', { route: 'direct', host: 'dns-b.example', port: 443, addresses: ['203.0.113.82'] });
+
+  const executor = new ArkWebExecutor();
+  const harness = attachInteractiveHarness(executor);
+  try {
+    // Subcase 1: Late async DNS SUCCESS for A must NOT setHostIP or loadUrl(A) after B starts.
+    const load1 = nextLoadUrl();
+    const p1 = executor.openInteractive('https://dns-origin.example/start', 'p0b2-dns-succ', 'Login', () => true, undefined, 8621);
+    await load1;
+    const s1 = harness.surface!;
+
+    const heldDnsA = Promise.withResolvers<DnsRecord>();
+    const dnsADelivered = Promise.withResolvers<void>();
+    (state.dnsTargets as Map<string, unknown>).set('slow-a.example', {
+      then(onFulfilled: (v: DnsRecord) => void) {
+        return heldDnsA.promise.then((v) => { onFulfilled(v); dnsADelivered.resolve(); });
+      },
+    });
+    assert.equal(executor.blockNetworkUrl('https://slow-a.example/oauth', s1, true, 'GET'), true);
+    // Before slow-a DNS completes, redirect B supersedes it and loads.
+    const loadB = nextLoadUrl();
+    assert.equal(executor.blockNetworkUrl('https://dns-b.example/step2', s1, true, 'GET'), true);
+    await loadB;
+    const loadsBefore = state.loadUrlCalls.length;
+    const setIpBefore = state.setHostIpCalls.length;
+
+    // Now stale slow-a DNS resolves!
+    heldDnsA.resolve({ route: 'direct', host: 'slow-a.example', port: 443, addresses: ['203.0.113.83'] });
+    await dnsADelivered.promise;
+    await nextTurn();
+    assert.equal(state.setHostIpCalls.slice(setIpBefore).some((c) => c.host === 'slow-a.example'), false);
+    assert.equal(state.loadUrlCalls.slice(loadsBefore).some((c) => c.url === 'https://slow-a.example/oauth'), false);
+    assert.equal(executor.onPageEnd('https://dns-b.example/step2', s1), true);
+    executor.finishInteractive(s1);
+    await p1;
+
+    // Subcase 2: Late async DNS FAILURE for A must NOT failNativeJob on B.
+    harness.reset();
+    const load2 = nextLoadUrl();
+    let settled2 = false;
+    const p2 = executor.openInteractive('https://dns-origin.example/start', 'p0b2-dns-fail', 'Login', () => true, undefined, 8622)
+      .finally(() => { settled2 = true; });
+    await load2;
+    const s2 = harness.surface!;
+
+    const heldFailA = Promise.withResolvers<DnsRecord>();
+    const failADelivered = Promise.withResolvers<void>();
+    (state.dnsTargets as Map<string, unknown>).set('slow-fail-a.example', {
+      then(_onFulfilled: (v: DnsRecord) => void, onRejected: (e: unknown) => void) {
+        return heldFailA.promise.then(_onFulfilled, (e) => { onRejected(e); failADelivered.resolve(); });
+      },
+    });
+    assert.equal(executor.blockNetworkUrl('https://slow-fail-a.example/oauth', s2, true, 'GET'), true);
+    const loadB2 = nextLoadUrl();
+    assert.equal(executor.blockNetworkUrl('https://dns-b.example/step2', s2, true, 'GET'), true);
+    await loadB2;
+
+    heldFailA.reject(new Error('DNS_FAILED'));
+    await failADelivered.promise;
+    await nextTurn();
+    assert.equal(settled2, false);
+    assert.equal(harness.latest?.visible, true);
+    assert.equal(executor.onPageEnd('https://dns-b.example/step2', s2), true);
+    executor.finishInteractive(s2);
+    await p2;
+  } finally {
+    executor.cancel(8621);
+    executor.cancel(8622);
+    state.dnsTargets.delete('dns-origin.example');
+    state.dnsTargets.delete('dns-b.example');
+    state.dnsTargets.delete('slow-a.example');
+    state.dnsTargets.delete('slow-fail-a.example');
+    harness.detach();
+  }
+});
+
+test('P0-B2 Boundary 3.5: queued background execute honors cancel and timeout while interactive login occupies ArkWebExecutor', async () => {
+  state.dnsTargets.set('queue-host.example', { route: 'direct', host: 'queue-host.example', port: 443, addresses: ['203.0.113.91'] });
+  const executor = new ArkWebExecutor();
+  const harness = attachInteractiveHarness(executor);
+  try {
+    const loginLoad = nextLoadUrl();
+    const loginPromise = executor.openInteractive('https://queue-host.example/login', 'p0b2-queue-login', 'Login', () => true, undefined, 8631);
+    await loginLoad;
+    const loginSurface = harness.surface!;
+
+    // 1. Background execute with short timeout rejects with TIMEOUT while interactive login stays open.
+    const timedOut = executor.execute({ document: { kind: 'url', url: 'https://queue-host.example/bg1' }, javaScript: '1', timeoutMillis: 50 }, 8632);
+    await Promise.race([
+      assert.rejects(timedOut, (err: { code?: string }) => err?.code === 'TIMEOUT'),
+      new Promise<never>((_, rej) => setTimeout(() => rej(new Error('QUEUED_BG_TIMEOUT_STALLED')), 500)),
+    ]);
+
+    // 2. Background execute cancelled while queued rejects immediately with CANCELLED while interactive login stays open.
+    const cancelled = executor.execute({ document: { kind: 'url', url: 'https://queue-host.example/bg2' }, javaScript: '1', timeoutMillis: 30_000 }, 8633);
+    executor.cancel(8633);
+    await Promise.race([
+      assert.rejects(cancelled, (err: { code?: string }) => err?.code === 'CANCELLED'),
+      new Promise<never>((_, rej) => setTimeout(() => rej(new Error('QUEUED_BG_CANCEL_STALLED')), 500)),
+    ]);
+
+    // Interactive login is unaffected and completes cleanly.
+    assert.equal(executor.onPageEnd('https://queue-host.example/login', loginSurface), true);
+    executor.finishInteractive(loginSurface);
+    await loginPromise;
+  } finally {
+    executor.cancel(8631);
+    executor.cancel(8632);
+    executor.cancel(8633);
+    state.dnsTargets.delete('queue-host.example');
+    harness.detach();
+  }
+});
+
+test('P0-B2: onInterceptRequest after onPageBegin and history back to prior URL do not swallow real ERR_ABORTED', async () => {
+  state.dnsTargets.set('revisit.example', { route: 'direct', host: 'revisit.example', port: 443, addresses: ['203.0.113.92'] });
+  const executor = new ArkWebExecutor();
+  const harness = attachInteractiveHarness(executor);
+  try {
+    // Subcase 1: onPageBegin followed by onInterceptRequest (blockNetworkUrl) for the same in-flight URL
+    // must NOT falsely push a self-superseded entry that swallows a real -3.
+    const load1 = nextLoadUrl();
+    const p1 = executor.openInteractive('https://revisit.example/step1', 'p0b2-self-abort', 'Login', () => true, undefined, 8641);
+    const rejected1 = assert.rejects(p1, { code: 'CANCELLED' });
+    await load1;
+    const s1 = harness.surface!;
+    assert.equal(executor.observeDiagnosticPageBegin('https://revisit.example/step1', s1), true);
+    assert.equal(executor.blockNetworkUrl('https://revisit.example/step1', s1, true, 'GET'), false);
+    executor.onNativeError('https://revisit.example/step1', true, -3, 'net::ERR_ABORTED', s1);
+    await nextTurn();
+    assert.equal(harness.latest?.navigationError?.kind, 'network');
+    executor.cancelInteractive(s1);
+    await rejected1;
+
+    // Subcase 2: Navigating A -> B -> Back to A accepts A and does NOT let A's ancient gen-1 superseded entry swallow a real -3 on A.
+    harness.reset();
+    const load2 = nextLoadUrl();
+    const p2 = executor.openInteractive('https://revisit.example/a', 'p0b2-back-abort', 'Login', () => true, undefined, 8642);
+    const rejected2 = assert.rejects(p2, { code: 'CANCELLED' });
+    await load2;
+    const s2 = harness.surface!;
+    assert.equal(executor.observeDiagnosticPageBegin('https://revisit.example/a', s2), true);
+    assert.equal(executor.onPageEnd('https://revisit.example/a', s2), true);
+    assert.equal(executor.blockNetworkUrl('https://revisit.example/b', s2, true, 'GET'), false);
+    assert.equal(executor.observeDiagnosticPageBegin('https://revisit.example/b', s2), true);
+    assert.equal(executor.onPageEnd('https://revisit.example/b', s2), true);
+
+    state.canGoBack = true;
+    const backNav = once(state.navigation, 'backward', { signal: AbortSignal.timeout(1000) });
+    assert.equal(executor.navigateInteractive(s2, 'back'), true);
+    await backNav;
+    assert.equal(executor.observeDiagnosticPageBegin('https://revisit.example/a', s2), true);
+    executor.onNativeError('https://revisit.example/a', true, -3, 'net::ERR_ABORTED', s2);
+    await nextTurn();
+    assert.equal(harness.latest?.navigationError?.kind, 'network');
+    executor.cancelInteractive(s2);
+    await rejected2;
+  } finally {
+    state.canGoBack = false;
+    executor.cancel(8641);
+    executor.cancel(8642);
+    state.dnsTargets.delete('revisit.example');
+    harness.detach();
+  }
 });
