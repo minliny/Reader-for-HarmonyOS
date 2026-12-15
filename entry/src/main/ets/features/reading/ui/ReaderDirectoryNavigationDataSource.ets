@@ -34,7 +34,7 @@ export function clearReaderDirectoryPages(): void {
 }
 registerReaderDirectoryStateReset(clearReaderDirectoryPages);
 
-function directoryPagePrefix(view: ReaderDirectoryNavigationReady): string {
+export function directoryPagePrefix(view: ReaderDirectoryNavigationReady): string {
   const identity = view.identity;
   const scope = identity !== undefined
     ? readerDirectoryScopeKey(identity.sourceId, identity.bookId)

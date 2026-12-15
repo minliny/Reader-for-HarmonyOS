@@ -72,7 +72,7 @@ export class ReaderTtsPreferencesGateway {
         }, owner);
         existing.unregisterCallbacks.add(unregister);
         registerRuntimeCloseReset(owner, (): void => {
-          ReaderTtsPreferencesGateway.retireStoreState(storeKey, target);
+          ReaderTtsPreferencesGateway.retireStoreState(storeKey, target, owner);
         });
       }
     }
@@ -92,9 +92,17 @@ export class ReaderTtsPreferencesGateway {
     }
   }
 
-  private static retireStoreState(storeKey: string, target?: ReaderTtsPreferencesGatewayState): void {
+  private static retireStoreState(
+    storeKey: string,
+    target?: ReaderTtsPreferencesGatewayState,
+    expectedOwner?: ReaderRuntimeOwner,
+  ): void {
     const existing = ReaderTtsPreferencesGateway.sharedStates.get(storeKey);
     if (existing === undefined || (target !== undefined && existing !== target)) return;
+    if (expectedOwner !== undefined && existing.owner !== undefined && existing.owner !== expectedOwner) {
+      existing.owners.delete(expectedOwner);
+      return;
+    }
     existing.epoch += 1;
     existing.retired = true;
     existing.owner = undefined;
@@ -114,8 +122,7 @@ export class ReaderTtsPreferencesGateway {
     const key = ReaderTtsPreferencesGateway.stateKey(context);
     const state = ReaderTtsPreferencesGateway.sharedStates.get(key);
     if (state === undefined) return;
-    if (owner !== undefined && state.owner !== undefined && state.owner !== owner) return;
-    ReaderTtsPreferencesGateway.retireStoreState(key, state);
+    ReaderTtsPreferencesGateway.retireStoreState(key, state, owner);
   }
 
   constructor(runtimeOwner: ReaderRuntimeOwner = ReaderRuntimeOwner.current()) {

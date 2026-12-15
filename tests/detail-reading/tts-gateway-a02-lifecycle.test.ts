@@ -76,6 +76,9 @@ const { ReaderThemeHost } = await import('../../entry/src/main/ets/app/ReaderThe
 const { ReaderTtsPreferencesGateway } = await import(
   '../../entry/src/main/ets/features/reading/application/ReaderTtsPreferencesGateway.ts'
 );
+const { ReaderTtsPreferenceHost } = await import(
+  '../../entry/src/main/ets/features/reading/application/ReaderTtsPreferenceHost.ts'
+);
 hooks.deregister();
 
 test('Audit A02: ReaderTtsPreferencesGateway handles dispose(), same-library close/rebuild, library switch, hook re-registration, and late-load epoch fencing', async (t) => {
@@ -204,5 +207,86 @@ test('Audit A02: ReaderTtsPreferencesGateway handles dispose(), same-library clo
   assert.equal(
     Array.from(sharedStates.keys()).some(k => k.startsWith(`${dirB}\u0000`)),
     false,
+  );
+});
+
+test('Audit A02: overlapping runtime close on same filesDir preserves successor owner2 live state, and ReaderTtsPreferenceHost.dispose() retires activeInstances cleanly', async (t) => {
+  resetStrictHarmonyPreferences();
+  ReaderThemeHost.detach();
+  const dir = await mkdtemp(join(tmpdir(), 'reader-tts-a02-overlap-'));
+  t.after(async () => {
+    ReaderThemeHost.detach();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const sharedStates = (ReaderTtsPreferencesGateway as unknown as {
+    sharedStates: Map<string, {
+      epoch: number;
+      retired: boolean;
+      activeInstances: number;
+      owner: unknown;
+      owners: WeakSet<object>;
+    }>;
+  }).sharedStates;
+  const keyPrefix = `${dir}\u0000`;
+
+  // 1. Overlapping runtimes: owner1 creates gw1, then successor owner2 opens gw2 BEFORE owner1 closes (without gw1.dispose()).
+  const owner1 = new FakeRuntimeOwner(dir);
+  const gw1 = new ReaderTtsPreferencesGateway(owner1 as never);
+  await gw1.patch({ keepScreenOn: true });
+
+  const owner2 = new FakeRuntimeOwner(dir);
+  const gw2 = new ReaderTtsPreferencesGateway(owner2 as never);
+  await gw2.patch({ backgroundPlayback: true });
+
+  const liveEntry = Array.from(sharedStates.entries()).find(([k]) => k.startsWith(keyPrefix))?.[1];
+  assert.ok(liveEntry);
+  assert.equal(liveEntry.owner, owner2);
+  assert.equal(liveEntry.owners.has(owner1), true);
+  assert.equal(liveEntry.owners.has(owner2), true);
+
+  // Closing owner1 prematurely must NOT retire or evict active owner2's live state!
+  flushRuntimeCloseResets(owner1);
+  assert.equal(liveEntry.retired, false, 'closing predecessor owner1 must not retire active successor owner2 state');
+  assert.equal(liveEntry.owners.has(owner1), false, 'closing predecessor owner1 must remove owner1 from owners');
+  assert.equal(
+    Array.from(sharedStates.keys()).some(k => k.startsWith(keyPrefix)),
+    true,
+    'sharedStates entry for active owner2 must remain live after owner1 closes',
+  );
+  assert.equal(gw2.writeFacts().accepted?.backgroundPlayback, true);
+
+  // Closing owner2 later retires and removes the sharedStates entry cleanly.
+  flushRuntimeCloseResets(owner2);
+  assert.equal(liveEntry.retired, true);
+  assert.equal(
+    Array.from(sharedStates.keys()).some(k => k.startsWith(keyPrefix)),
+    false,
+    'closing active owner2 must retire and remove sharedStates entry',
+  );
+
+  // 2. ReaderTtsPreferenceHost.dispose() calls store.dispose(), decrementing activeInstances to 0 so library switch evicts cleanly.
+  const owner3 = new FakeRuntimeOwner(dir);
+  const gw3 = new ReaderTtsPreferencesGateway(owner3 as never);
+  const prefHost = new ReaderTtsPreferenceHost(gw3, {
+    captureOwner: () => () => true,
+    voices: () => [],
+    publishVoices: () => {},
+    admit: () => {},
+    notice: () => {},
+    log: () => {},
+  });
+  await gw3.patch({ followHighlight: false });
+  const entry3 = Array.from(sharedStates.entries()).find(([k]) => k.startsWith(keyPrefix))?.[1];
+  assert.ok(entry3);
+  assert.equal(entry3.activeInstances, 1);
+
+  (prefHost as unknown as { dispose: () => void }).dispose();
+  assert.equal(entry3.activeInstances, 0, 'ReaderTtsPreferenceHost.dispose() must decrement gateway activeInstances to 0');
+  assert.equal(entry3.retired, true);
+  assert.equal(
+    Array.from(sharedStates.keys()).some(k => k.startsWith(keyPrefix)),
+    false,
+    'disposing last ReaderTtsPreferenceHost must retire sharedStates entry without leak',
   );
 });

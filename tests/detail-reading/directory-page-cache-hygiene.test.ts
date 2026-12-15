@@ -10,33 +10,132 @@ import {
   registerStrictHarmonyHooks,
 } from '../helpers/strict-harmony-hooks.ts';
 
+function emptyUiBodies(source: string, markerRe: RegExp): string {
+  let result = '';
+  let cursor = 0;
+  while (cursor < source.length) {
+    markerRe.lastIndex = cursor;
+    const match = markerRe.exec(source);
+    if (match === null) {
+      result += source.slice(cursor);
+      break;
+    }
+    const openBrace = source.indexOf('{', match.index + match[0].length - 1);
+    if (openBrace < 0) {
+      result += source.slice(cursor);
+      break;
+    }
+    let depth = 0;
+    let inSingle = false;
+    let inDouble = false;
+    let inTemplate = false;
+    let escaped = false;
+    let closeBrace = -1;
+    for (let i = openBrace; i < source.length; i += 1) {
+      const ch = source[i];
+      if (escaped) { escaped = false; continue; }
+      if (ch === '\\' && (inSingle || inDouble || inTemplate)) { escaped = true; continue; }
+      if (!inDouble && !inTemplate && ch === '\'') { inSingle = !inSingle; continue; }
+      if (!inSingle && !inTemplate && ch === '"') { inDouble = !inDouble; continue; }
+      if (!inSingle && !inDouble && ch === '`') { inTemplate = !inTemplate; continue; }
+      if (inSingle || inDouble || inTemplate) continue;
+      if (ch === '{') depth += 1;
+      else if (ch === '}') {
+        depth -= 1;
+        if (depth === 0) { closeBrace = i; break; }
+      }
+    }
+    if (closeBrace < 0) {
+      result += source.slice(cursor);
+      break;
+    }
+    result += source.slice(cursor, openBrace) + '{}';
+    cursor = closeBrace + 1;
+  }
+  return result;
+}
+
+function prepareDirectoryDataSourceForNode(fullSource: string): string {
+  const marker = '\n@Component\nexport struct ReaderDirectoryMangaEmptyState';
+  const start = fullSource.indexOf(marker);
+  if (start < 0) return fullSource;
+  const openBrace = fullSource.indexOf('{', start);
+  let depth = 0;
+  let closeBrace = -1;
+  for (let i = openBrace; i < fullSource.length; i += 1) {
+    if (fullSource[i] === '{') depth += 1;
+    else if (fullSource[i] === '}') {
+      depth -= 1;
+      if (depth === 0) { closeBrace = i; break; }
+    }
+  }
+  if (closeBrace < 0) return fullSource;
+  return fullSource.slice(0, start) +
+    '\nexport function ReaderDirectoryMangaEmptyState() {}\n' +
+    fullSource.slice(closeBrace + 1);
+}
+
+function prepareDirectorySurfaceForNode(fullSource: string): string {
+  const rowStructIdx = fullSource.indexOf('\n@Component\nstruct ReaderMangaDirectoryPaintRow');
+  let source = rowStructIdx >= 0 ? fullSource.slice(0, rowStructIdx) : fullSource;
+  source = emptyUiBodies(source, /\n[ \t]*@Builder\b[\s\S]*?\)\s*\{/g);
+  source = emptyUiBodies(source, /\n[ \t]*build\s*\(\s*\)\s*\{/g);
+  source = source.replace(
+    /\bexport\s+struct\s+ReaderDirectoryNavigationSurface\b/,
+    'export class ReaderDirectoryNavigationSurface',
+  );
+  source = source.replace(
+    /@(?:Component|Observed|Track|State|Prop|Link|Provide|Consume|Watch|StorageLink|StorageProp|Local|Param|Once|Event|BuilderParam|Builder)\b(?:\([^)\n]*\))?[ \t]*(?:\r?\n)?/g,
+    '',
+  );
+  return source;
+}
+
+Object.assign(globalThis, { EdgeEffect: { None: 0 } });
+
 const hooks = registerStrictHarmonyHooks({
   loadEts: true,
   stripEtsDecorators: true,
   specifiers: {
     ...READING_COMMON_SPECIFIERS,
-    '@kit.ArkUI': STRICT_ARKUI_FRAME_CALLBACK_STUB,
+    '@kit.ArkUI': `${STRICT_ARKUI_FRAME_CALLBACK_STUB}\nexport const LengthMetrics = { vp: (v) => v };`,
+    '../../../ui/foundation/ReaderMotionPolicy': 'export function readerMotionAnimateParam() { return {}; }',
     '../../../ui/foundation/ReaderPressFeedback': 'export class ReaderPressFeedback {}',
     '../../../ui/foundation/ReaderPressMotion': 'export const readerPressOpacity = () => 1; export const readerPressScale = () => 1; export const readerAnimatePress = () => {}; export class ReaderDelayedRowPress { cancel() {} }',
     '../../../ui/feedback/ReaderPageState': 'export function ReaderPageState() {}',
+    '../../../ui/feedback/ReaderRecoveryAction': 'export function ReaderRecoveryAction() {}',
+    '../../../ui/feedback/ReaderTransientFeedback': 'export class ReaderTransientFeedback { reset() {} }',
     '../../../ui/foundation/ReaderAppColors': 'export function readerAppColor() { return "#000000"; }',
+    '../../../ui/foundation/ReaderActionIconResources': 'export function readerUiSymbol() { return ""; }',
+    '../../../ui/foundation/ReaderSymbolIcon': 'export function ReaderSymbolIcon() {}',
+    '../../../ui/controls/ReaderActionAccessibility': 'export class ReaderActionAccessibility {}',
+    '../../../ui/controls/ReaderButton': 'export function ReaderButton() {}',
+    '../../../ui/layout/ReaderScrollLayout': 'export class ReaderScrollLayout { constructor() {} } export function readerScrollDistanceFromTop() { return 0; } export function readerScrollEndOffset() { return 0; } export function readerScrollStartOffset() { return 0; }',
+    '../../../ui/foundation/ReaderFonts': 'export function mangaSheetFontsReady() { return true; } export async function prepareMangaSheetFonts() { return true; }',
+    '../../../app/ReaderRuntimeOwner': 'export class ReaderRuntimeOwner { static current() { return undefined; } static directoryStateOwner() { return undefined; } static isCurrent() { return true; } }',
     '../../../ui/foundation/ReaderFontFamilies': 'export const READER_FONT_NOTO_SANS_SC_UI_REGULAR = "sans";',
     '../../../ui/patterns/MangaDirectoryDisplay': 'export function mangaDirectoryDisplay() { return {}; }',
     '../../../ui/patterns/MangaDirectoryLayout': 'export function mangaDirectoryNodePlacements() { return []; } export function mangaDirectorySameNodeRun() { return false; }',
     '../../../ui/patterns/MangaDirectoryState': 'export function mangaDirectoryDownloadStatusText() { return ""; } export function mangaDirectoryDownloadStatusWidth() { return 0; }',
-    '../../../ui/patterns/MangaDirectoryVisual': 'export const MANGA_DIRECTORY_VISUAL = {};',
+    '../../../ui/patterns/MangaDirectoryVisual': 'export const MANGA_DIRECTORY_VISUAL = {}; export function mangaDirectoryColor() { return "#000000"; } export function mangaDirectoryScale() { return 1; }',
+    './ReaderDirectoryChapterRow': 'export function ReaderDirectoryChapterRow() {}',
   },
   suffixes: READING_COMMON_SUFFIXES,
   load(url) {
     const parsedUrl = new URL(url);
     if (parsedUrl.protocol === 'file:' && parsedUrl.pathname.endsWith('/ReaderDirectoryNavigationDataSource.ets')) {
       const fullSource = readFileSync(fileURLToPath(parsedUrl), 'utf8');
-      const marker = '\n@Component\nexport struct ReaderDirectoryMangaEmptyState';
-      const cutAt = fullSource.indexOf(marker);
-      const source = cutAt >= 0 ? fullSource.slice(0, cutAt) : fullSource;
       return {
         format: 'module',
-        source: stripTypeScriptTypes(source, { mode: 'strip', sourceUrl: parsedUrl.href }),
+        source: stripTypeScriptTypes(prepareDirectoryDataSourceForNode(fullSource), { mode: 'strip', sourceUrl: parsedUrl.href }),
+        shortCircuit: true,
+      };
+    }
+    if (parsedUrl.protocol === 'file:' && parsedUrl.pathname.endsWith('/ReaderDirectoryNavigationSurface.ets')) {
+      const fullSource = readFileSync(fileURLToPath(parsedUrl), 'utf8');
+      return {
+        format: 'module',
+        source: stripTypeScriptTypes(prepareDirectorySurfaceForNode(fullSource), { mode: 'strip', sourceUrl: parsedUrl.href }),
         shortCircuit: true,
       };
     }
@@ -54,6 +153,8 @@ const {
   cachedDirectoryPage,
   ReaderDirectoryNavigationDataSource,
 } = await import('../../entry/src/main/ets/features/reading/ui/ReaderDirectoryNavigationDataSource.ets');
+const { ReaderDirectoryNavigationSurface } =
+  await import('../../entry/src/main/ets/features/reading/ui/ReaderDirectoryNavigationSurface.ets');
 hooks.deregister();
 
 function makeOpenV1Runtime(nodesByBookAndQuery: (bookId: string, query: string, descending: boolean, collapsed: string[]) => Array<{
@@ -181,5 +282,57 @@ test('R20-04: open.v1 cached pages never collide across book switch, filter/sort
     cachedDirectoryPage(viewA, 256),
     undefined,
     'clearReaderDirectoryBookStates() must clear directoryPages cache',
+  );
+});
+
+test('R20-04: ReaderDirectoryNavigationSurface.adoptView accepts same-book open.v1 transitions with colliding viewId when filter/sort/fold inputs change', async () => {
+  clearReaderDirectoryBookStates();
+
+  const runtime = makeOpenV1Runtime((bookId, query, descending, collapsed) => [{
+    nodeId: `${bookId}:${query}:${descending ? 'desc' : 'asc'}:${collapsed.join(',')}:0`,
+    title: `${bookId} ${query || 'all'} ${descending ? 'desc' : 'asc'} Ch0`,
+    chapterIndex: 0,
+  }]);
+  const gateway = new ReaderDirectoryNavigationGateway(runtime as never);
+
+  const initialView = await openReaderDirectoryNavigation(
+    gateway,
+    { bookId: 'book-alpha', sourceId: 'local', query: '', descending: false, collapsedNodeIds: [] },
+    () => true,
+  );
+  assert.ok(initialView && initialView.status === 'ready');
+  assert.equal(initialView.viewId, 'shared-v1-view');
+
+  const filteredView = await openReaderDirectoryNavigation(
+    gateway,
+    { bookId: 'book-alpha', sourceId: 'local', query: 'Boss', descending: true, collapsedNodeIds: ['vol-1'] },
+    () => true,
+  );
+  assert.ok(filteredView && filteredView.status === 'ready');
+  assert.equal(filteredView.viewId, 'shared-v1-view');
+
+  const surface = new ReaderDirectoryNavigationSurface() as unknown as {
+    bookId: string;
+    sourceId: string;
+    adoptView: (view: typeof initialView) => void;
+    view: typeof initialView | undefined;
+    dataSource: InstanceType<typeof ReaderDirectoryNavigationDataSource>;
+  };
+  surface.bookId = 'book-alpha';
+  surface.sourceId = 'local';
+
+  surface.adoptView(initialView);
+  assert.equal(surface.dataSource.loadedNode(0)?.nodeId, 'book-alpha::asc::0');
+
+  surface.adoptView(filteredView);
+  assert.equal(
+    surface.view,
+    filteredView,
+    'adoptView must not short-circuit on colliding open.v1 viewId when query/sort/fold inputs changed',
+  );
+  assert.equal(
+    surface.dataSource.loadedNode(0)?.nodeId,
+    'book-alpha:Boss:desc:vol-1:0',
+    'adoptView must replace dataSource rows with the new filtered/sorted/folded view',
   );
 });

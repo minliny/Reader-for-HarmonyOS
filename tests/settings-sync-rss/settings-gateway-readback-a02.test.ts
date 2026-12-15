@@ -89,7 +89,7 @@ const hooks = registerStrictHarmonyHooks({
     '/ReaderSmartGesturePreferences': 'export class ReaderSmartGesturePreferences { static async resetDefaults() {} }',
     '/ReaderTtsPrivacyPreferences': 'export class ReaderTtsPrivacyPreferences { static async resetDefaults() {} }',
     '/ReaderSettingsGateway': 'export class ReaderSettingsGateway { async update() {} }',
-    '/ReaderTtsPreferencesGateway': 'export class ReaderTtsPreferencesGateway { async update() {} }',
+    '/ReaderTtsPreferencesGateway': 'export class ReaderTtsPreferencesGateway { async update() {} dispose() {} }',
     '/BookshelfFlowGateway': 'export class BookshelfViewModeHost { static instance = { resetDefaults: async () => {} }; }',
     '/ReadingLegacyOperationDrain': 'export class ReadingOperationPendingError extends Error {} export class CacheClearOperationIntentStore {}',
     '/BookCoverFailureCache': 'export class BookCoverFailureCache { static clear() {} }',

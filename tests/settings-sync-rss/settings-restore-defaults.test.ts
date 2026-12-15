@@ -87,8 +87,14 @@ const hooks = registerStrictHarmonyHooks({
     }`,
     '/ReaderTtsPreferencesGateway': `export class ReaderTtsPreferencesGateway {
       async update() {
+        const fail = globalThis.__readerTtsFailUpdate;
+        if (typeof fail === 'function') await fail();
         const c = globalThis.__readerResetCounts;
         c.set('ttsPreferences', (c.get('ttsPreferences') ?? 0) + 1);
+      }
+      dispose() {
+        const c = globalThis.__readerResetCounts;
+        c.set('ttsPreferencesDispose', (c.get('ttsPreferencesDispose') ?? 0) + 1);
       }
     }`,
     '/BookshelfFlowGateway': `export class BookshelfViewModeHost {
@@ -678,4 +684,29 @@ test('foreground settings reads return the accepted snapshot while its durable f
     await update;
     delete (globalThis as Record<string, unknown>).__strictPrefsTest;
   }
+});
+
+test('SettingsRestoreDefaultsCoordinator ttsPreferences step disposes ReaderTtsPreferencesGateway on both success and failure', async (t) => {
+  resetStrictHarmonyPreferences();
+  ReaderThemeHost.detach();
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'reader-tts-restore-dispose-'));
+  const owner = new FakeRuntimeOwner(dir);
+  t.after(async () => {
+    delete (globalThis as Record<string, unknown>).__readerTtsFailUpdate;
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const counts = (globalThis as Record<string, unknown>).__readerResetCounts as Map<string, number>;
+  counts.clear();
+  const steps = buildRestoreDefaultsSteps(owner as never, {} as never, () => true);
+
+  await steps.ttsPreferences();
+  assert.equal(counts.get('ttsPreferences'), 1);
+  assert.equal(counts.get('ttsPreferencesDispose'), 1, 'ttsPreferences step must dispose gateway after success');
+
+  (globalThis as Record<string, unknown>).__readerTtsFailUpdate = async () => {
+    throw new Error('TTS_RESTORE_WRITE_FAILED');
+  };
+  await assert.rejects(() => steps.ttsPreferences(), /TTS_RESTORE_WRITE_FAILED/);
+  assert.equal(counts.get('ttsPreferencesDispose'), 2, 'ttsPreferences step must dispose gateway in finally when update throws');
 });
