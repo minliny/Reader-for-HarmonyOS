@@ -7,11 +7,106 @@ import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { verifyCachedNativePackage } from '../../scripts/ci/verify-cached-native.mjs';
+import { CORE_CLI_HOST_TESTS, CORE_DEPENDENT_SCRIPTS_LIB_TESTS } from '../../scripts/test-host.mjs';
 
 const repoRoot = resolve(fileURLToPath(new URL('../../', import.meta.url)));
 const ciWorkflowPath = resolve(repoRoot, '.github/workflows/ci.yml');
 const buildScriptPath = resolve(repoRoot, 'scripts/ci/build-unsigned-hap.sh');
-const ciText = readFileSync(ciWorkflowPath, 'utf8');
+const ciText = readFileSync(ciWorkflowPath, 'utf8').replace(/\r\n/g, '\n');
+const bash = process.env.READER_BASH || 'bash';
+
+function trustedStep(id: string) {
+  const job = ciText.split('\n  core-cli-contracts:\n')[1].split('\n  unsigned-hap-build:\n')[0];
+  const step = job.split('\n      - ').find(block => block.includes('\n        id: ' + id + '\n'));
+  assert.ok(step, 'Missing trusted step ' + id);
+  const body = step.split('\n        run: |\n')[1];
+  assert.ok(body, 'Missing run block for ' + id);
+  return body.split('\n').map(line => line.slice(10)).join('\n');
+}
+
+test('trusted T1 reports portability, propagates failure and skips unrelated changes', t => {
+  const root = mkdtempSync(join(tmpdir(), 'reader CI portability '));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const scripts = join(root, 'Reader-for-HarmonyOS/scripts');
+  mkdirSync(scripts, { recursive: true });
+  const script = trustedStep('portability');
+  assert.match(ciText, /toolchain_portability: \$\{\{ steps\.impact\.outputs\.toolchain_portability \}\}/);
+  assert.match(ciText, /TOOLCHAIN_PORTABILITY: \$\{\{ needs\.host-fast-checks\.outputs\.toolchain_portability \}\}/);
+  for (const [selected, status, outcome] of [
+    ['true', 0, 'PASS'], ['true', 17, 'FAIL'], ['false', 17, 'NOT_RUN'], ['', 0, 'PASS'],
+  ] as const) {
+    const summary = join(root, 'summary');
+    writeFileSync(summary, '');
+    writeFileSync(join(scripts, 'test-toolchain-portability.mjs'),
+      'console.log("toolchain fixture invoked"); process.exitCode = ' + status + ';\n');
+    const result = spawnSync(bash, ['-eo', 'pipefail', '-c', script], {
+      cwd: root, encoding: 'utf8',
+      env: { ...process.env, GITHUB_STEP_SUMMARY: summary, TOOLCHAIN_PORTABILITY: selected },
+    });
+    assert.equal(result.status, outcome === 'FAIL' ? status : 0, result.stderr);
+    assert.equal(result.stdout.includes('toolchain fixture invoked'), outcome !== 'NOT_RUN');
+    assert.match(readFileSync(summary, 'utf8'), new RegExp('Toolchain portability: ' + outcome));
+  }
+});
+
+test('T1 workflow publishes evidence only for the exact selected and executed registry entries', t => {
+  const root = mkdtempSync(join(tmpdir(), 'reader T1 report '));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  symlinkSync(repoRoot, join(root, 'Reader-for-HarmonyOS'), 'junction');
+  const block = trustedStep('t1');
+  const offset = block.indexOf('REPORT_PATH="$report_path"');
+  assert.ok(offset > block.indexOf('node scripts/test-host.mjs') && block.includes('node scripts/test-host.mjs'));
+  const verify = (overrides = {}) => {
+    const output = join(root, 'output');
+    const summary = join(root, 'summary');
+    const reportPath = join(root, 'report.json');
+    const host = [...CORE_CLI_HOST_TESTS];
+    const lib = [...CORE_DEPENDENT_SCRIPTS_LIB_TESTS];
+    const total = host.length + lib.length;
+    writeFileSync(reportPath, JSON.stringify({
+      tier: 't1', layerMode: 'all', selector: 'all', status: 'PASS',
+      selectedFiles: host, executedFiles: [...host].reverse(),
+      scriptsLibFiles: lib, executedScriptsLibFiles: [...lib].reverse(), skippedSdkScriptsLibFiles: [],
+      totalTests: total, passedTests: total, failedTests: 0, skippedTests: 0,
+      ...overrides,
+    }));
+    writeFileSync(output, '');
+    writeFileSync(summary, '');
+    const run = spawnSync(bash, ['-eo', 'pipefail', '-c', block.slice(offset)], {
+      cwd: root, encoding: 'utf8',
+      env: { ...process.env, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary, report_path: reportPath },
+    });
+    return { status: run.status, stderr: run.stderr, output: readFileSync(output, 'utf8'), summary: readFileSync(summary, 'utf8') };
+  };
+  const valid = verify();
+  assert.equal(valid.status, 0, valid.stderr);
+  assert.equal(valid.output.trim(), 'executed_count=' + CORE_CLI_HOST_TESTS.size);
+  assert.match(valid.summary, /T1 Host contracts executed/);
+  assert.match(valid.summary, /T1 scripts\/lib tests executed/);
+  const reject = (overrides, diagnostic: RegExp) => {
+    const result = verify(overrides);
+    assert.equal(result.status, 1, JSON.stringify(overrides));
+    assert.match(result.stderr, diagnostic);
+    assert.equal(result.output, '');
+    assert.equal(result.summary, '');
+  };
+  for (const [field, registry] of [
+    ['executedFiles', CORE_CLI_HOST_TESTS], ['selectedFiles', CORE_CLI_HOST_TESTS],
+    ['executedScriptsLibFiles', CORE_DEPENDENT_SCRIPTS_LIB_TESTS], ['scriptsLibFiles', CORE_DEPENDENT_SCRIPTS_LIB_TESTS],
+  ] as const) {
+    const files = [...registry];
+    assert.ok(files.length > 1);
+    for (const wrong of [[...files.slice(1), 'other.test.ts'], [...files.slice(1), files[1]], [...files, files[0]]]) {
+      reject({ [field]: wrong }, new RegExp(field));
+    }
+  }
+  reject({ tier: 't0' }, /T1/);
+  reject({ status: 'FAIL' }, /FAIL/);
+  reject({ passedTests: 0, skippedTests: 1, totalTests: 1 }, /skipped/);
+  reject({ failedTests: 1 }, /failed/);
+  reject({ passedTests: 1, totalTests: 1 }, /passing test per file/);
+  reject({ totalTests: 1 }, /exceed the total/);
+});
 
 function sha256(bytes) {
   return createHash('sha256').update(bytes).digest('hex');
@@ -51,7 +146,7 @@ function runGateScript(overrides = {}) {
     DELETED_PUSH: 'false',
     ...overrides,
   };
-  return spawnSync('bash', ['-c', script], { env, encoding: 'utf8' });
+  return spawnSync(bash, ['-c', script], { env, encoding: 'utf8' });
 }
 
 function buildSyntheticCacheFixture(tempRoot) {
@@ -214,7 +309,7 @@ test('harmonyos-ci-gate script enforces draft PR, ready PR, docs-only PR, and pu
 });
 
 test('build-unsigned-hap.sh passes bash syntax check', () => {
-  execFileSync('bash', ['-n', buildScriptPath], { stdio: 'pipe' });
+  execFileSync(bash, ['-n', buildScriptPath], { stdio: 'pipe' });
 });
 
 test('verifyCachedNativePackage validates exact lock/manifest/evidence and fails closed on tampering', async () => {

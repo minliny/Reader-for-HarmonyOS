@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { devNull, tmpdir } from 'node:os';
 import { join, posix, relative, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -37,6 +37,10 @@ function walkFiles(dir, exts) {
 
 function childEnv(extra = {}) {
   const env = { ...process.env, ...extra };
+  // A hook can pass an external working tree, index or config to this fixture.
+  for (const key of Object.keys(env)) if (/^GIT_/i.test(key)) delete env[key];
+  env.GIT_CONFIG_NOSYSTEM = '1';
+  env.GIT_CONFIG_GLOBAL = devNull;
   delete env.NODE_TEST_CONTEXT;
   delete env.NODE_CHANNEL_FD;
   delete env.NODE_CHANNEL_SERIALIZATION_MODE;
@@ -44,11 +48,11 @@ function childEnv(extra = {}) {
 }
 
 function runGit(cwd, args) {
-  return execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+  return execFileSync('git', args, { cwd, encoding: 'utf8', env: childEnv() }).trim();
 }
 
 function initGitRepo(dir) {
-  runGit(dir, ['init']);
+  runGit(dir, ['init', '--quiet', '--template=']);
   runGit(dir, ['config', 'user.email', 'ci@example.invalid']);
   runGit(dir, ['config', 'user.name', 'Reader CI']);
   runGit(dir, ['add', '-A']);
@@ -75,6 +79,7 @@ function createIsolatedHostFixture({ withTamperedRunner = undefined } = {}) {
 
   copyFromRepo('scripts/test-host.mjs');
   copyFromRepo('scripts/lib/host-test-selection.mjs');
+  copyFromRepo('scripts/lib/t1-file-evidence.mjs');
   copyFromRepo('scripts/ci/run-impact-checks.mjs');
   copyFromRepo('scripts/check-architecture-ratchet.mjs');
   copyFromRepo('scripts/lib/register-reader-ts-module-loader.mjs');
@@ -437,6 +442,114 @@ test('test-host.mjs CLI selectors and flags select and execute matching files in
     assert.match(brokenRes.stdout + brokenRes.stderr, /missing height\(/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('T0 CI selects portability for T1 from the toolchain inputs and never loads Core itself', t => {
+  const dir = createIsolatedHostFixture();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const entry = 'scripts/test-toolchain-portability.mjs';
+  const helper = 'scripts/lib/tool-input.mjs';
+  writeFileSync(join(dir, entry), "import './lib/tool-input.mjs'; throw new Error('requires trusted checkout');\n");
+  writeFileSync(join(dir, 'scripts/deveco-build.mjs'), "new URL('.', import.meta.url);\n");
+  writeFileSync(join(dir, helper), 'export const input = 1;\n');
+  let base = initGitRepo(dir);
+  const check = (path, contents, expected) => {
+    const head = commitChange(dir, path, contents);
+    const output = join(dir, '.git', 'output-' + head);
+    const impact = spawnSync(process.execPath, [
+      'scripts/ci/run-impact-checks.mjs', '--base', base, '--tier', 't0',
+      '--skip-sdk-gates', '--output-file', output,
+    ], { cwd: dir, encoding: 'utf8', env: childEnv() });
+    assert.equal(impact.status, 0, impact.stderr + impact.stdout);
+    assert.doesNotMatch(impact.stdout + impact.stderr, /requires trusted checkout/);
+    const lines = readFileSync(output, 'utf8').split(/\r?\n/);
+    assert.ok(lines.includes('toolchain_portability=' + expected), lines.join('\n'));
+    base = head;
+  };
+  check(helper, 'export const input = 2;\n', true);
+  assert.equal(affectedHostSelection(['scripts.ts'], { rootDir: dir }).toolchainPortability, false);
+  check('scripts/deveco-build.mjs', 'export const build = 1;\n', true);
+  check('scripts/core-dependency.json', '{"coreCommit":"new"}\n', true);
+  check('.github/workflows/ci.yml', 'name: test\n', true);
+  check('docs/note.md', '# Note\n', false);
+  check('entry/src/main/ets/features/downloads/application/DownloadCore.ts',
+    "export function downloadStatus(): string { return 'idle'; }\n", false);
+});
+
+for (const [operation, dep] of [
+  ['rm', 'scripts/deliver-local.mjs'],
+  ['mv', 'scripts/lib/cargo-target-dir.mjs'],
+]) {
+  test('T0 retains the T1 toolchain trigger after git ' + operation + ' ' + dep, t => {
+    const dir = createIsolatedHostFixture();
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const entry = 'scripts/test-toolchain-portability.mjs';
+    writeFileSync(join(dir, entry), "import './deliver-local.mjs';\n");
+    writeFileSync(join(dir, 'scripts/deliver-local.mjs'), "import './lib/cargo-target-dir.mjs';\n");
+    writeFileSync(join(dir, 'scripts/lib/cargo-target-dir.mjs'), 'export const input = 1;\n');
+    initGitRepo(dir);
+    runGit(dir, operation === 'rm' ? ['rm', dep] : ['mv', dep, dep + '.moved']);
+    runGit(dir, ['commit', '-m', operation]);
+    const run = args => spawnSync(process.execPath, args, { cwd: dir, encoding: 'utf8', env: childEnv() });
+    const t0 = run(['scripts/ci/run-impact-checks.mjs', '--base', 'HEAD~1', '--tier', 't0',
+      '--skip-sdk-gates', '--output-file', 'out']);
+    assert.equal(t0.status, 0, t0.stderr + t0.stdout);
+    assert.match(readFileSync(join(dir, 'out'), 'utf8'), /^toolchain_portability=true$/m);
+    const t1 = run([entry]);
+    assert.equal(t1.status, 1);
+    assert.match(t1.stderr, /ERR_MODULE_NOT_FOUND/);
+    assert.ok(t1.stderr.replaceAll('\\', '/').includes(dep), t1.stderr);
+  });
+}
+
+test('deleting a feature file keeps its cross-domain imports and explicit reads without widening to all domains', t => {
+  const dir = createIsolatedHostFixture();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = 'entry/src/main/ets/features/downloads/application/DownloadCore.ts';
+  writeFileSync(join(dir, 'entry/src/main/ets/app/RuntimeHub.ts'),
+    "export { downloadStatus as hubStatus } from '../features/downloads/application/DownloadCore';\n");
+  const reader = 'tests/source-switch/read-input.test.ts';
+  writeFileSync(join(dir, reader), "import { readFileSync } from 'node:fs';\nreadFileSync('" + file + "');\n");
+  const base = initGitRepo(dir);
+  rmSync(join(dir, file));
+  const report = join(dir, 'report.json');
+  const run = spawnSync(process.execPath, ['scripts/test-host.mjs', '--changed-from', base,
+    '--tier', 't0', '--no-scripts-lib', '--report-json', report], { cwd: dir, encoding: 'utf8', env: childEnv() });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout + run.stderr, /DownloadCore/);
+  const { targetedTests, selectedFiles } = JSON.parse(readFileSync(report, 'utf8'));
+  assert.ok(targetedTests.includes('tests/bookshelf/transitive-consumer.test.ts'), targetedTests.join(', '));
+  assert.ok(targetedTests.includes(reader), targetedTests.join(', '));
+  assert.ok(!selectedFiles.includes('tests/source-switch/cursor-stale-retry.test.ts'));
+});
+
+test('T1 evidence cannot credit a skipped or empty file on the strength of another passing file', t => {
+  const dir = createIsolatedHostFixture();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const [file, selector, field] of [
+    ['tests/source-switch/intent-store-and-settle.test.ts', '--all', 'executedFiles'],
+    ['scripts/lib/hap-native-preparation.test.mjs', '--scripts-lib', 'executedScriptsLibFiles'],
+  ]) {
+    const report = join(dir, 't1.json');
+    const run = source => {
+      writeFileSync(join(dir, file), source);
+      return spawnSync(process.execPath, [
+        'scripts/test-host.mjs', selector, '--tier', 't1', '--require-non-empty', '--report-json', report,
+      ], { cwd: dir, encoding: 'utf8', env: childEnv() });
+    };
+    for (const noPass of ["import test from 'node:test'; test.skip('not executed', () => {});", 'export const unused = 1;']) {
+      const negative = run(noPass);
+      assert.equal(negative.status, 1, negative.stderr + negative.stdout);
+      assert.match(negative.stderr, /T1.*no passing test/);
+      assert.ok(negative.stderr.includes(file), negative.stderr);
+      const failed = JSON.parse(readFileSync(report, 'utf8'));
+      assert.equal(failed.status, 'FAIL_INCOMPLETE_FILES');
+      assert.equal(failed[field].includes(file), false);
+    }
+    const valid = run("import test from 'node:test'; test('executed', () => {});");
+    assert.equal(valid.status, 0, valid.stderr + valid.stdout);
+    assert.ok(JSON.parse(readFileSync(report, 'utf8'))[field].includes(file));
   }
 });
 

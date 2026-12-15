@@ -31,6 +31,7 @@ jobs:
       non_document: ${{ steps.impact.outputs.non_document }}
       selected: ${{ steps.impact.outputs.selected }}
       executed: ${{ steps.impact.outputs.executed }}
+      toolchain_portability: ${{ steps.impact.outputs.toolchain_portability }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -167,6 +168,22 @@ jobs:
       - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de
         with:
           toolchain: ${{ steps.core.outputs.rust_toolchain }}
+      - name: Verify toolchain portability with the locked Core modules
+        id: portability
+        shell: bash
+        env:
+          TOOLCHAIN_PORTABILITY: ${{ needs.host-fast-checks.outputs.toolchain_portability }}
+        run: |
+          # Scheduled and manual runs have no impact selection and include this check.
+          if [[ "$TOOLCHAIN_PORTABILITY" == false ]]; then
+            echo 'Toolchain portability: NOT_RUN (unaffected)' >> "$GITHUB_STEP_SUMMARY"
+          elif node Reader-for-HarmonyOS/scripts/test-toolchain-portability.mjs; then
+            echo 'Toolchain portability: PASS' >> "$GITHUB_STEP_SUMMARY"
+          else
+            status=$?
+            echo 'Toolchain portability: FAIL' >> "$GITHUB_STEP_SUMMARY"
+            exit "$status"
+          fi
       - name: Build reader-cli and run Core-dependent T1 Host contracts
         id: t1
         shell: bash
@@ -191,17 +208,23 @@ jobs:
           report_path="$RUNNER_TEMP/t1-report.json"
           (cd Reader-for-HarmonyOS && node scripts/test-host.mjs --tier t1 --all --require-non-empty --report-json "$report_path")
           REPORT_PATH="$report_path" node --input-type=module <<'EOF'
+            import assert from "node:assert/strict";
             import fs from "node:fs";
-            import { CORE_CLI_HOST_TESTS, listScriptsLibTests } from "./Reader-for-HarmonyOS/scripts/test-host.mjs";
+            import { CORE_CLI_HOST_TESTS, CORE_DEPENDENT_SCRIPTS_LIB_TESTS, listScriptsLibTests } from "./Reader-for-HarmonyOS/scripts/test-host.mjs";
+            import { domainOfHostTest, validateHostTestReport } from "./Reader-for-HarmonyOS/scripts/lib/host-test-selection.mjs";
             const report = JSON.parse(fs.readFileSync(process.env.REPORT_PATH, "utf8"));
-            const expectedT1Host = CORE_CLI_HOST_TESTS.size;
-            const expectedT1Lib = listScriptsLibTests("t1").length;
-            if (!Array.isArray(report.executedFiles) || report.executedFiles.length !== expectedT1Host) {
-              throw new Error("Expected " + expectedT1Host + " T1 CORE_CLI_HOST_TESTS, got " + report.executedFiles?.length);
+            assert.ok(report.tier === "t1" && report.selector === "all" && report.layerMode === "all", "Expected full T1 report");
+            const selectedFiles = [...CORE_CLI_HOST_TESTS];
+            const result = validateHostTestReport(report, { selectedFiles, domains: selectedFiles.map(domainOfHostTest) });
+            if (!result.ok) throw new Error("T1 selectedFiles/executedFiles validation failed: " + result.reason);
+            const expectedLib = [...CORE_DEPENDENT_SCRIPTS_LIB_TESTS].sort();
+            assert.ok(expectedLib.length, "No Core-dependent scripts/lib tests registered");
+            assert.deepEqual(listScriptsLibTests("t1"), expectedLib, "T1 scripts/lib registry differs from disk");
+            for (const field of ["scriptsLibFiles", "executedScriptsLibFiles"]) {
+              assert.ok(Array.isArray(report[field]), "Expected array for " + field);
+              assert.deepEqual([...report[field]].sort(), expectedLib, "T1 file set mismatch for " + field);
             }
-            if (!Array.isArray(report.executedScriptsLibFiles) || report.executedScriptsLibFiles.length !== expectedT1Lib) {
-              throw new Error("Expected " + expectedT1Lib + " T1 scripts/lib tests, got " + report.executedScriptsLibFiles?.length);
-            }
+            assert.ok(report.passedTests >= selectedFiles.length + expectedLib.length, "Expected a passing test per file");
             fs.appendFileSync(process.env.GITHUB_OUTPUT, "executed_count=" + report.executedFiles.length + "\n");
             const summary = [
               "## Core-CLI T1 Contracts (coreCommit " + process.env.CORE_COMMIT + ")",

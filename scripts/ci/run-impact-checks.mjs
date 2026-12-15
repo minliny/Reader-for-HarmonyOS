@@ -211,6 +211,7 @@ function main() {
   if (values['summary-file']) appendFileSync(values['summary-file'], `\n## ${report}\n`);
   if (values['output-file']) appendFileSync(values['output-file'],
     `non_document=${nonDocument.length > 0}\nselected=${selected.length}\nexecuted=${executed}\n` +
+    `toolchain_portability=${expectedSelection.toolchainPortability}\n` +
     `design_contract_changed=${designContractChanged}\n` +
     `suggested_vm_journeys=${suggested.join(',') || 'none'}\n` +
     (journeyArgs ? `suggested_vm_journey_args=${journeyArgs}\n` : ''));

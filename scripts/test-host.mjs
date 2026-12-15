@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   FEATURE_DOMAINS,
@@ -349,6 +349,38 @@ function parseNodeTestSpecSummary(stdoutText) {
 }
 
 function runNodeTestSuite(nodeArgs, testEnv) {
+  const selected = nodeArgs.slice(nodeArgs.indexOf('--test') + 1);
+  if (testEnv.READER_HOST_TEST_TIER !== 't1') {
+    return { ...runNodeTests(nodeArgs, testEnv), executed: selected };
+  }
+  const directory = mkdtempSync(join(tmpdir(), 'reader-t1-'));
+  try {
+    const path = join(directory, 'files.ndjson');
+    const run = runNodeTests([
+      '--test-reporter-destination=stdout',
+      '--test-reporter=./scripts/lib/t1-file-evidence.mjs',
+      '--test-reporter-destination=' + path,
+      ...nodeArgs,
+    ], testEnv);
+    const executed = readFileSync(path, 'utf8').split('\n').filter(Boolean)
+      .map(line => relative(root, JSON.parse(line)).split(sep).join('/')).sort();
+    if (run.status === 0) {
+      const observed = new Set(executed);
+      const missing = selected.filter(file => !observed.has(file));
+      if (missing.length || executed.length !== selected.length) {
+        return {
+          status: 1, counts: run.counts, executed, failStatus: 'FAIL_INCOMPLETE_FILES',
+          invalidReason: missing.length ? `T1 files with no passing test: ${missing.join(', ')}` : 'Unexpected T1 worker summaries',
+        };
+      }
+    }
+    return { ...run, executed };
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+function runNodeTests(nodeArgs, testEnv) {
   const args = ['--test-reporter=spec', ...nodeArgs];
   const result = spawnSync(process.execPath, args, {
     cwd: root,
@@ -448,7 +480,7 @@ function main(args) {
       tier: parsed.tier, layerMode: parsed.layerMode, selector: parsed.selector,
       selectedDomains: [], behavioralDomains: [], globalStructuralTests: [], targetedTests: [],
       selectedFiles: [], executedFiles: [],
-      scriptsLibFiles: libFiles, executedScriptsLibFiles: libFiles, skippedSdkScriptsLibFiles,
+      scriptsLibFiles: libFiles, executedScriptsLibFiles: run.executed, skippedSdkScriptsLibFiles,
       ...run.counts,
       status: run.status === 0 ? 'PASS' : run.failStatus,
     });
@@ -462,6 +494,7 @@ function main(args) {
   let globalStructuralTests = [];
   let targetedTests = [];
   let changedPaths = [];
+  let changedBuildToolchain = false;
   const filterOptions = {
     layerMode: parsed.layerMode,
     tier: parsed.tier,
@@ -486,6 +519,7 @@ function main(args) {
       layerMode: parsed.layerMode,
     });
     domains = selection.domains;
+    changedBuildToolchain = selection.toolchainPortability;
     files = selection.selectedFiles;
     behavioralDomains = selection.behavioralDomains;
     globalStructuralTests = selection.globalStructuralTests;
@@ -560,7 +594,7 @@ function main(args) {
       writeTestReport(parsed.reportJson, {
         tier: parsed.tier, layerMode: parsed.layerMode, selector: parsed.selector,
         selectedDomains: domains, behavioralDomains, globalStructuralTests, targetedTests,
-        selectedFiles: files, executedFiles: files,
+        selectedFiles: files, executedFiles: run.executed,
         scriptsLibFiles, executedScriptsLibFiles: [], skippedSdkScriptsLibFiles,
         ...totals,
         status: run.failStatus,
@@ -568,7 +602,7 @@ function main(args) {
       process.exitCode = run.status;
       return;
     }
-    executedFiles = files;
+    executedFiles = run.executed;
   }
   if (scriptsLibFiles.length > 0) {
     console.log(`Host scripts/lib tests (tier: ${parsed.tier}): ${scriptsLibFiles.length} files`);
@@ -582,21 +616,15 @@ function main(args) {
         tier: parsed.tier, layerMode: parsed.layerMode, selector: parsed.selector,
         selectedDomains: domains, behavioralDomains, globalStructuralTests, targetedTests,
         selectedFiles: files, executedFiles,
-        scriptsLibFiles, executedScriptsLibFiles: scriptsLibFiles, skippedSdkScriptsLibFiles,
+        scriptsLibFiles, executedScriptsLibFiles: libRun.executed, skippedSdkScriptsLibFiles,
         ...totals,
         status: libRun.failStatus,
       });
       process.exitCode = libRun.status;
       return;
     }
-    executedScriptsLibFiles = scriptsLibFiles;
+    executedScriptsLibFiles = libRun.executed;
   }
-  const changedBuildToolchain = changedPaths.some(path =>
-    !isHostDocument(path) && (
-      path === 'scripts/deveco-build.mjs' ||
-      path === 'scripts/test-toolchain-portability.mjs' ||
-      path.startsWith('tools/')
-    ));
   if (parsed.selector === 'changed-from' && parsed.layerMode !== 'static' && parsed.tier !== 't0' && changedBuildToolchain) {
     console.log('Host toolchain portability check: scripts/test-toolchain-portability.mjs');
     const tcStatus = runNodeScript(['scripts/test-toolchain-portability.mjs'], testEnv);

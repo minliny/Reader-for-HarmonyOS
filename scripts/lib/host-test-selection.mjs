@@ -144,11 +144,11 @@ function isRegularFile(rootDir, relPath) {
   }
 }
 
-function resolveRelativeTarget(rootDir, fromRel, specifier) {
-  if (!specifier.startsWith('.')) return undefined;
+function collectRelativeTargets(rootDir, fromRel, specifier, targets, includeMissing) {
+  if (!specifier.startsWith('.')) return;
   const cleanSpec = specifier.split(/[?#]/)[0];
   const base = posix.normalize(posix.join(posix.dirname(fromRel), cleanSpec));
-  if (base.startsWith('..')) return undefined;
+  if (base.startsWith('..')) return;
   const candidates = [
     base,
     `${base}.ts`,
@@ -161,10 +161,17 @@ function resolveRelativeTarget(rootDir, fromRel, specifier) {
     `${base}/index.ets`,
     `${base}/index.mjs`,
   ];
+  // --no-renames supplies deleted paths even though HEAD can no longer
+  // resolve them. Keep the literal or the missing extensionless candidates
+  // up to the current match, including a removed higher-priority module.
+  const directory = cleanSpec.endsWith('/') || ['.', '..'].includes(posix.basename(cleanSpec));
+  const extensionless = !posix.extname(base);
+  if (includeMissing && !directory && !extensionless) targets.add(base);
   for (const candidate of candidates) {
-    if (isRegularFile(rootDir, candidate)) return candidate;
+    const exists = isRegularFile(rootDir, candidate);
+    if (exists || (includeMissing && !directory && extensionless && candidate !== base)) targets.add(candidate);
+    if (exists) break;
   }
-  return undefined;
 }
 
 const IDENT = '[A-Za-z_$][A-Za-z0-9_$]*';
@@ -178,7 +185,7 @@ const SIDE_EFFECT_IMPORT_RE = /(?:^|\n)[ \t]*import\s+['"]([^'"]+)['"]/g;
 const DYNAMIC_IMPORT_RE = /\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g;
 const NEW_URL_RE = /\bnew\s+URL\s*\(\s*['"]([^'"]+)['"]\s*,\s*import\.meta\.url\s*\)/g;
 
-export function extractDirectModuleImports(rootDir, relPath, sourceText) {
+export function extractDirectModuleImports(rootDir, relPath, sourceText, { includeMissing = false } = {}) {
   const cleaned = stripCommentsPreservingStrings(sourceText);
   const resolved = new Set();
 
@@ -189,16 +196,14 @@ export function extractDirectModuleImports(rootDir, relPath, sourceText) {
       const clause = match[1];
       const spec = match[2];
       if (isExport ? isTypeOnlyExportClause(clause) : isTypeOnlyImportClause(clause)) continue;
-      const target = resolveRelativeTarget(rootDir, relPath, spec);
-      if (target) resolved.add(target);
+      collectRelativeTargets(rootDir, relPath, spec, resolved, includeMissing);
     }
   }
   for (const re of [SIDE_EFFECT_IMPORT_RE, DYNAMIC_IMPORT_RE, NEW_URL_RE]) {
     re.lastIndex = 0;
     let match;
     while ((match = re.exec(cleaned)) !== null) {
-      const target = resolveRelativeTarget(rootDir, relPath, match[1]);
-      if (target) resolved.add(target);
+      collectRelativeTargets(rootDir, relPath, match[1], resolved, includeMissing);
     }
   }
   return [...resolved].sort();
@@ -207,19 +212,18 @@ export function extractDirectModuleImports(rootDir, relPath, sourceText) {
 function extractExplicitFileReferences(rootDir, relPath, sourceText) {
   const cleaned = stripCommentsPreservingStrings(sourceText);
   const refs = new Set();
-  const dir = posix.dirname(relPath);
 
   const tryAdd = (candidate) => {
     const norm = posix.normalize(candidate);
-    if (!norm.startsWith('..') && isRegularFile(rootDir, norm)) refs.add(norm);
+    if (!norm.startsWith('..')) refs.add(norm);
   };
 
   // Relative paths inside repo (e.g. '../../entry/src/main/ets/...' or '../contracts/rpc-projections.json').
   const relLitRe = /['"`](\.\.?\/[^'"`\s$]+(?:\.(?:ets|ts|mts|mjs|cjs|js|json|svg|png))?)['"`]/g;
   for (const match of cleaned.matchAll(relLitRe)) {
-    const resolved = resolveRelativeTarget(rootDir, relPath, match[1]);
-    if (resolved) refs.add(resolved);
-    else tryAdd(posix.join(dir, match[1]));
+    // Runtime imports above handle extension inference. A literal file
+    // read cannot fall back to other extensions when its target disappears.
+    collectRelativeTargets(rootDir, relPath, match[1], refs, Boolean(posix.extname(match[1])));
   }
 
   // Repo-root or entry/src/main/ets-relative path literals used by fs.readFileSync helpers.
@@ -319,7 +323,7 @@ export function buildHostTestGraph(rootDir, { useCache = true } = {}) {
   const getDirectImports = (relPath) => {
     if (!directImportsCache.has(relPath)) {
       const text = readText(relPath);
-      directImportsCache.set(relPath, text ? extractDirectModuleImports(resolvedRoot, relPath, text) : []);
+      directImportsCache.set(relPath, text ? extractDirectModuleImports(resolvedRoot, relPath, text, { includeMissing: true }) : []);
     }
     return directImportsCache.get(relPath);
   };
@@ -344,19 +348,14 @@ export function buildHostTestGraph(rootDir, { useCache = true } = {}) {
     set.add(testFile);
   };
 
-  for (const testFile of allTests) {
+  function transitiveImports(testFile) {
     const visited = new Set([testFile]);
     const queue = [testFile];
     const transitiveDeps = new Set();
-    const directScriptTexts = getDirectImports(testFile)
-      .filter(dep => (dep.startsWith('scripts/') || dep.startsWith('tools/')) && !TEST_RUNNER_INFRA_SCRIPTS.has(dep))
-      .map(dep => ({ rel: dep, text: readText(dep) }));
-
     while (queue.length > 0) {
       const current = queue.pop();
       for (const dep of getDirectImports(current)) {
         transitiveDeps.add(dep);
-        recordFileConsumer(dep, testFile);
         if (!visited.has(dep) && (dep.endsWith('.ts') || dep.endsWith('.ets') || dep.endsWith('.mts') || dep.endsWith('.mjs') || dep.endsWith('.cjs') || dep.endsWith('.js'))) {
           visited.add(dep);
           queue.push(dep);
@@ -364,6 +363,15 @@ export function buildHostTestGraph(rootDir, { useCache = true } = {}) {
       }
     }
 
+    return transitiveDeps;
+  }
+
+  for (const testFile of allTests) {
+    const directScriptTexts = getDirectImports(testFile)
+      .filter(dep => (dep.startsWith('scripts/') || dep.startsWith('tools/')) && !TEST_RUNNER_INFRA_SCRIPTS.has(dep))
+      .map(dep => ({ rel: dep, text: readText(dep) }));
+    const transitiveDeps = transitiveImports(testFile);
+    for (const dep of transitiveDeps) recordFileConsumer(dep, testFile);
     const testText = readText(testFile);
     for (const ref of extractExplicitFileReferences(resolvedRoot, testFile, testText)) {
       recordFileConsumer(ref, testFile);
@@ -385,8 +393,18 @@ export function buildHostTestGraph(rootDir, { useCache = true } = {}) {
     transitiveImportsByTest.set(testFile, transitiveDeps);
   }
 
+  // Trace modules without loading the Core-dependent pipeline in a T0 checkout.
+  // The CLI exercised through spawn is an input even without a static import.
+  const toolchainInputs = new Set(['scripts/test-toolchain-portability.mjs', 'scripts/deveco-build.mjs']);
+  for (const file of [...toolchainInputs]) {
+    for (const dep of transitiveImports(file)) toolchainInputs.add(dep);
+  }
+  // The workflow and the lock choose the checkout supplying the Core modules.
+  toolchainInputs.add('scripts/core-dependency.json');
+  toolchainInputs.add('.github/workflows/ci.yml');
   const graph = {
     rootDir: resolvedRoot,
+    toolchainInputs,
     testsByDomain,
     allTests,
     transitiveImportsByTest,
@@ -449,6 +467,7 @@ export function affectedHostSelection(paths, options = {}) {
 
   const graph = providedGraph ?? buildHostTestGraph(rootDir, { useCache });
   const { testsByDomain, allTests, testsByImportedOrReadFile, scannerTestsByScope } = graph;
+  let toolchainPortability = false;
 
   const behavioralDomains = new Set();
   const globalStructuralTests = new Set();
@@ -464,6 +483,7 @@ export function affectedHostSelection(paths, options = {}) {
   for (const rawPath of paths) {
     const filePath = normalizeRepoPath(rawPath);
     if (!filePath || isHostDocument(filePath)) continue;
+    if (filePath.startsWith('tools/') || graph.toolchainInputs.has(filePath)) toolchainPortability = true;
 
     // Direct or transitive import / explicit fs consumers always apply regardless of path category.
     for (const consumer of testsByImportedOrReadFile.get(filePath) ?? []) {
@@ -546,6 +566,7 @@ export function affectedHostSelection(paths, options = {}) {
   const domains = [...new Set(selectedFiles.map(domainOfHostTest).filter(Boolean))].sort();
 
   return {
+    toolchainPortability,
     behavioralDomains: [...behavioralDomains].sort(),
     globalStructuralTests: filteredGlobal,
     targetedTests: filteredTargeted,
@@ -575,6 +596,9 @@ export function validateHostTestReport(report, expectedSelection, { requireNonEm
   const expectedFiles = [...new Set(expectedSelection?.selectedFiles ?? [])].sort();
   const reportedSelectedFiles = [...new Set(report.selectedFiles)].sort();
   const executedFiles = [...new Set(report.executedFiles)].sort();
+  if (reportedSelectedFiles.length !== report.selectedFiles.length || executedFiles.length !== report.executedFiles.length) {
+    return { ok: false, reason: 'duplicate entry in selectedFiles or executedFiles' };
+  }
   const executedDomains = [...new Set(executedFiles.map(domainOfHostTest).filter(Boolean))].sort();
 
   if (requireNonEmpty && (expectedFiles.length === 0 || executedFiles.length === 0)) {
@@ -639,6 +663,9 @@ export function validateHostTestReport(report, expectedSelection, { requireNonEm
   }
   if (passedTests <= 0) {
     return { ok: false, reason: `executed ${totalTests} test case(s) with 0 passed (all skipped, todo, or cancelled)` };
+  }
+  if (passedTests + skippedTests > totalTests) {
+    return { ok: false, reason: 'passed and skipped counts exceed the total' };
   }
 
   return { ok: true };
