@@ -3,15 +3,17 @@ import { mkdirSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  FEATURE_DOMAINS,
+  affectedHostSelection as computeAffectedHostSelection,
+  filterHostTestFiles,
+  isHostDocument,
+  listHostTestsByDomain,
+} from './lib/host-test-selection.mjs';
 import { journeys } from './lib/vm-journey-cases.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const testRoot = new URL('../tests/', import.meta.url);
-const testsByDomain = new Map(readdirSync(testRoot, { withFileTypes: true })
-  .filter(entry => entry.isDirectory() && entry.name !== 'helpers')
-  .map(entry => [entry.name, readdirSync(new URL(`${entry.name}/`, testRoot))
-    .filter(name => name.endsWith('.test.ts')).sort().map(name => `tests/${entry.name}/${name}`)])
-  .filter(([, files]) => files.length > 0).sort(([left], [right]) => left.localeCompare(right)));
+const testsByDomain = listHostTestsByDomain(root);
 
 // L0 static / source-scanning / structural guardrail host test files.
 // Behavioral L1 host tests exclude these when running with `--behavioral`.
@@ -155,33 +157,6 @@ export function listScriptsLibTests(tier = 'all', { skipSdkGates = false, onlySd
 
 // These features share production seams. Paths outside known features need
 // the full selection unless they are documentation or scoped Host tests.
-const featureDomains = new Map([
-  ['bookshelf', {
-    hostDomains: ['bookshelf', 'contracts', 'search', 'detail-reading', 'downloads', 'navigation-geometry', 'settings-sync-rss', 'source-management'],
-    vmJourneys: ['J1', 'J2', 'J3', 'J14'],
-  }],
-  ['discover', { hostDomains: ['search', 'bookshelf'], vmJourneys: ['J7', 'J8'] }],
-  ['downloads', { hostDomains: ['delivery', 'detail-reading', 'downloads', 'manga', 'navigation-geometry'], vmJourneys: ['J5'] }],
-  ['manga', {
-    hostDomains: ['delivery', 'manga', 'detail-reading', 'source-management', 'source-switch', 'downloads', 'navigation-geometry'],
-    vmJourneys: ['J6'],
-  }],
-  ['reading', {
-    hostDomains: ['delivery', 'detail-reading', 'bookshelf', 'manga', 'downloads', 'source-management', 'source-switch', 'settings-sync-rss', 'navigation-geometry'],
-    vmJourneys: ['J2', 'J4', 'J6', 'J8', 'J9', 'J10', 'J11', 'J12', 'J14'],
-  }],
-  ['search', {
-    hostDomains: ['delivery', 'search', 'bookshelf', 'contracts', 'detail-reading', 'source-switch', 'navigation-geometry'],
-    vmJourneys: ['J2', 'J3', 'J6', 'J8'],
-  }],
-  ['settings', { hostDomains: ['delivery', 'detail-reading', 'settings-sync-rss', 'source-management', 'navigation-geometry'], vmJourneys: ['J7', 'J8', 'J11', 'J12', 'J14'] }],
-  ['source', {
-    hostDomains: ['bookshelf', 'contracts', 'detail-reading', 'search', 'source-management', 'source-switch'],
-    vmJourneys: ['J2', 'J6', 'J7', 'J12', 'J13'],
-  }],
-  ['sync', { hostDomains: ['settings-sync-rss'], vmJourneys: ['J7', 'J8', 'J14'] }],
-]);
-
 function git(args) {
   return execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
 }
@@ -204,30 +179,26 @@ function workingHostChanges(baseRef) {
   return [...tracked.split('\0'), ...untracked.split('\0')].filter(Boolean);
 }
 
-export function isHostDocument(path) {
-  return path.endsWith('.md') || path.startsWith('docs/') || path.startsWith('.reader-artifacts/');
-}
+export { isHostDocument };
 
 function featureImpact(path) {
   const feature = /^entry\/src\/main\/ets\/features\/([^/]+)\//.exec(path)?.[1];
-  return featureDomains.get(feature);
+  return FEATURE_DOMAINS.get(feature);
 }
 
-export function affectedHostDomains(paths) {
-  const selected = new Set();
-  for (const path of paths) {
-    if (isHostDocument(path)) continue;
-    if (path.startsWith('tests/helpers/')) return [...testsByDomain.keys()];
-    const ownDomain = /^tests\/([^/]+)\//.exec(path)?.[1];
-    if (ownDomain && testsByDomain.has(ownDomain)) {
-      selected.add(ownDomain);
-      continue;
-    }
-    const affected = featureImpact(path)?.hostDomains;
-    if (affected === undefined) return [...testsByDomain.keys()];
-    for (const domain of affected) selected.add(domain);
-  }
-  return [...selected].sort();
+export function affectedHostSelection(paths, options = {}) {
+  return computeAffectedHostSelection(paths, {
+    rootDir: root,
+    isStaticHostTest,
+    isCoreCliHostTest,
+    wave0HostTriageTest: WAVE_0_HOST_TRIAGE_TEST,
+    useCache: true,
+    ...options,
+  });
+}
+
+export function affectedHostDomains(paths, options = {}) {
+  return affectedHostSelection(paths, options).domains;
 }
 
 export function suggestedVmJourneys(paths) {
@@ -354,7 +325,71 @@ function writeTestReport(reportPath, payload) {
   writeFileSync(resolved, JSON.stringify(payload, null, 2) + '\n');
 }
 
-function runNodeTestFiles(nodeArgs, testEnv) {
+function stripAnsiAndCr(text) {
+  const esc = '\u001b';
+  const ansiRe = new RegExp(`${esc}\\[[0-9;?]*[ -/]*[@-~]|${esc}\\][^\\u0007]*\\u0007`, 'g');
+  return text.replace(ansiRe, '').replace(/\r/g, '');
+}
+
+function parseNodeTestSpecSummary(stdoutText) {
+  const cleanText = stripAnsiAndCr(stdoutText);
+  const extractLast = (label) => {
+    const matches = [...cleanText.matchAll(new RegExp(`^ℹ\\s+${label}\\s+(\\d+)\\s*$`, 'gm'))];
+    if (matches.length === 0) return 0;
+    return Number(matches[matches.length - 1][1]);
+  };
+  return {
+    totalTests: extractLast('tests'),
+    passedTests: extractLast('pass'),
+    failedTests: extractLast('fail'),
+    skippedTests: extractLast('skipped'),
+  };
+}
+
+function runNodeTestSuite(nodeArgs, testEnv) {
+  const args = ['--test-reporter=spec', ...nodeArgs];
+  const result = spawnSync(process.execPath, args, {
+    cwd: root,
+    encoding: 'utf8',
+    env: testEnv,
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  if (result.stdout) process.stdout.write(result.stdout);
+  if (result.stderr) process.stderr.write(result.stderr);
+  if (result.error) throw result.error;
+  const counts = parseNodeTestSpecSummary(result.stdout ?? '');
+  const status = result.status ?? 1;
+  if (status !== 0) {
+    return { status, counts, invalidReason: undefined, failStatus: 'FAIL' };
+  }
+  if (counts.totalTests === 0) {
+    return {
+      status: 1,
+      counts,
+      invalidReason: 'executed 0 test cases across selected files',
+      failStatus: 'FAIL_EMPTY_TESTS',
+    };
+  }
+  if (counts.skippedTests >= counts.totalTests) {
+    return {
+      status: 1,
+      counts,
+      invalidReason: `all ${counts.totalTests} executed test case(s) were skipped`,
+      failStatus: 'FAIL_ALL_SKIPPED',
+    };
+  }
+  if (counts.passedTests <= 0) {
+    return {
+      status: 1,
+      counts,
+      invalidReason: `executed ${counts.totalTests} test case(s) with 0 passed (all skipped, todo, or cancelled)`,
+      failStatus: 'FAIL_ZERO_PASSED',
+    };
+  }
+  return { status: 0, counts, invalidReason: undefined, failStatus: 'PASS' };
+}
+
+function runNodeScript(nodeArgs, testEnv) {
   const result = spawnSync(process.execPath, nodeArgs, {
     cwd: root,
     stdio: 'inherit',
@@ -372,7 +407,8 @@ function main(args) {
   }
   if (testsByDomain.size === 0) throw new Error('No Host tests found');
   const compileCacheDir = process.env.NODE_COMPILE_CACHE || join(tmpdir(), 'reader-harmony-node-compile-cache');
-  const testEnv = { ...process.env, NODE_COMPILE_CACHE: compileCacheDir };
+  const testEnv = { ...process.env, NODE_COMPILE_CACHE: compileCacheDir, NO_COLOR: '1' };
+  delete testEnv.FORCE_COLOR;
 
   if (parsed.selector === 'scripts-lib') {
     const libFiles = listScriptsLibTests(parsed.tier, {
@@ -387,52 +423,84 @@ function main(args) {
     }
     if (libFiles.length === 0) {
       console.log(`Host scripts/lib tests NOT_RUN (tier: ${parsed.tier}, no matching test files)`);
+      if (parsed.requireNonEmpty) {
+        console.error(`Host scripts/lib tests failed: zero matching test files (tier: ${parsed.tier})`);
+      }
       writeTestReport(parsed.reportJson, {
         tier: parsed.tier, layerMode: parsed.layerMode, selector: parsed.selector,
-        selectedDomains: [], selectedFiles: [], executedFiles: [],
+        selectedDomains: [], behavioralDomains: [], globalStructuralTests: [], targetedTests: [],
+        selectedFiles: [], executedFiles: [],
         scriptsLibFiles: [], executedScriptsLibFiles: [], skippedSdkScriptsLibFiles,
+        totalTests: 0, passedTests: 0, failedTests: 0, skippedTests: 0,
         status: parsed.requireNonEmpty ? 'FAIL_EMPTY' : 'NOT_RUN',
       });
       process.exitCode = parsed.requireNonEmpty ? 1 : 0;
       return;
     }
     console.log(`Host scripts/lib${parsed.sdkGatesOnly ? ' SDK-gate' : ''} tests (tier: ${parsed.tier}): ${libFiles.length} files`);
-    const status = runNodeTestFiles(['--test', ...libFiles], { ...testEnv, READER_HOST_TEST_TIER: parsed.tier });
+    const run = runNodeTestSuite(['--test', ...libFiles], { ...testEnv, READER_HOST_TEST_TIER: parsed.tier });
+    if (run.invalidReason) {
+      console.error(`Host scripts/lib tests failed: ${run.invalidReason}`);
+    }
     writeTestReport(parsed.reportJson, {
       tier: parsed.tier, layerMode: parsed.layerMode, selector: parsed.selector,
-      selectedDomains: [], selectedFiles: [], executedFiles: [],
+      selectedDomains: [], behavioralDomains: [], globalStructuralTests: [], targetedTests: [],
+      selectedFiles: [], executedFiles: [],
       scriptsLibFiles: libFiles, executedScriptsLibFiles: libFiles, skippedSdkScriptsLibFiles,
-      status: status === 0 ? 'PASS' : 'FAIL',
+      ...run.counts,
+      status: run.status === 0 ? 'PASS' : run.failStatus,
     });
-    process.exitCode = status;
+    process.exitCode = run.status;
     return;
   }
 
   let domains;
+  let files;
+  let behavioralDomains = [];
+  let globalStructuralTests = [];
+  let targetedTests = [];
   let changedPaths = [];
-  if (parsed.selector === 'all') domains = [...testsByDomain.keys()];
-  else if (parsed.selector === 'domain' && parsed.value && testsByDomain.has(parsed.value)) domains = [parsed.value];
-  else if (parsed.selector === 'changed-from' && parsed.value) {
+  const filterOptions = {
+    layerMode: parsed.layerMode,
+    tier: parsed.tier,
+    isStaticHostTest,
+    isCoreCliHostTest,
+    wave0HostTriageTest: WAVE_0_HOST_TRIAGE_TEST,
+  };
+  if (parsed.selector === 'all') {
+    domains = [...testsByDomain.keys()];
+    behavioralDomains = [...domains];
+    const candidateFiles = domains.flatMap(domain => testsByDomain.get(domain) ?? []);
+    files = filterHostTestFiles(candidateFiles, filterOptions);
+  } else if (parsed.selector === 'domain' && parsed.value && testsByDomain.has(parsed.value)) {
+    domains = [parsed.value];
+    behavioralDomains = [parsed.value];
+    const candidateFiles = testsByDomain.get(parsed.value) ?? [];
+    files = filterHostTestFiles(candidateFiles, filterOptions);
+  } else if (parsed.selector === 'changed-from' && parsed.value) {
     changedPaths = parsed.committed ? committedHostChanges(parsed.value).paths : workingHostChanges(parsed.value);
-    domains = affectedHostDomains(changedPaths);
+    const selection = affectedHostSelection(changedPaths, {
+      tier: parsed.tier,
+      layerMode: parsed.layerMode,
+    });
+    domains = selection.domains;
+    files = selection.selectedFiles;
+    behavioralDomains = selection.behavioralDomains;
+    globalStructuralTests = selection.globalStructuralTests;
+    targetedTests = selection.targetedTests;
   }
   else throw new Error(`${usage}\nDomains: ${[...testsByDomain.keys()].join(', ')}`);
 
-  const candidateFiles = domains.flatMap(domain => testsByDomain.get(domain) ?? []);
-  const layerFiltered = parsed.layerMode === 'static'
-    ? candidateFiles.filter(file => isStaticHostTest(file))
-    : parsed.layerMode === 'behavioral'
-      ? candidateFiles.filter(file => !isStaticHostTest(file))
-      : candidateFiles;
-  const files = parsed.tier === 't0'
-    ? layerFiltered.filter(file => file === WAVE_0_HOST_TRIAGE_TEST || !isCoreCliHostTest(file))
-    : parsed.tier === 't1'
-      ? layerFiltered.filter(file => isCoreCliHostTest(file))
-      : layerFiltered;
   const staticCount = files.filter(file => isStaticHostTest(file)).length;
   const behavioralCount = files.length - staticCount;
   const changedToolingPaths = changedPaths.some(path =>
-    !isHostDocument(path) && (path.startsWith('scripts/') || path.startsWith('tools/')));
+    !isHostDocument(path) && (
+      path.startsWith('scripts/') ||
+      path.startsWith('tools/') ||
+      path.startsWith('entry/src/main/ets/') ||
+      path.startsWith('entry/src/main/resources/') ||
+      path.startsWith('.github/workflows/')
+    ));
   const includeScriptsLib =
     !parsed.noScriptsLib &&
     parsed.layerMode !== 'static' &&
@@ -450,10 +518,15 @@ function main(args) {
   if (files.length === 0 && scriptsLibFiles.length === 0) {
     const emptyIsFailure = parsed.requireNonEmpty;
     console.log(`Host tests NOT_RUN (mode: ${parsed.layerMode}, tier: ${parsed.tier}, no matching test files)`);
+    if (emptyIsFailure) {
+      console.error(`Host tests failed: zero matching test files (selector: ${parsed.selector}, mode: ${parsed.layerMode}, tier: ${parsed.tier})`);
+    }
     writeTestReport(parsed.reportJson, {
       tier: parsed.tier, layerMode: parsed.layerMode, selector: parsed.selector,
-      selectedDomains: domains, selectedFiles: [], executedFiles: [],
+      selectedDomains: domains, behavioralDomains, globalStructuralTests, targetedTests,
+      selectedFiles: [], executedFiles: [],
       scriptsLibFiles, executedScriptsLibFiles: [], skippedSdkScriptsLibFiles,
+      totalTests: 0, passedTests: 0, failedTests: 0, skippedTests: 0,
       status: emptyIsFailure ? 'FAIL_EMPTY' : 'NOT_RUN',
     });
     process.exitCode = emptyIsFailure ? 1 : 0;
@@ -462,36 +535,56 @@ function main(args) {
 
   let executedFiles = [];
   let executedScriptsLibFiles = [];
+  const totals = { totalTests: 0, passedTests: 0, failedTests: 0, skippedTests: 0 };
+  const addCounts = (counts) => {
+    totals.totalTests += counts.totalTests;
+    totals.passedTests += counts.passedTests;
+    totals.failedTests += counts.failedTests;
+    totals.skippedTests += counts.skippedTests;
+  };
+
   if (files.length > 0) {
     console.log(`Host domains: ${domains.join(', ')}`);
     console.log(`Host test layer: ${parsed.layerMode}, tier: ${parsed.tier} (static: ${staticCount} files, behavioral: ${behavioralCount} files)`);
-    const status = runNodeTestFiles(
+    const run = runNodeTestSuite(
       ['--import', './scripts/lib/register-reader-ts-module-loader.mjs', '--test', ...files],
       { ...testEnv, READER_HOST_TEST_TIER: parsed.tier },
     );
-    if (status !== 0) {
+    addCounts(run.counts);
+    if (run.invalidReason) {
+      console.error(`Host tests failed: ${run.invalidReason}`);
+    }
+    if (run.status !== 0) {
       writeTestReport(parsed.reportJson, {
         tier: parsed.tier, layerMode: parsed.layerMode, selector: parsed.selector,
-        selectedDomains: domains, selectedFiles: files, executedFiles: files,
+        selectedDomains: domains, behavioralDomains, globalStructuralTests, targetedTests,
+        selectedFiles: files, executedFiles: files,
         scriptsLibFiles, executedScriptsLibFiles: [], skippedSdkScriptsLibFiles,
-        status: 'FAIL',
+        ...totals,
+        status: run.failStatus,
       });
-      process.exitCode = status;
+      process.exitCode = run.status;
       return;
     }
     executedFiles = files;
   }
   if (scriptsLibFiles.length > 0) {
     console.log(`Host scripts/lib tests (tier: ${parsed.tier}): ${scriptsLibFiles.length} files`);
-    const libStatus = runNodeTestFiles(['--test', ...scriptsLibFiles], { ...testEnv, READER_HOST_TEST_TIER: parsed.tier });
-    if (libStatus !== 0) {
+    const libRun = runNodeTestSuite(['--test', ...scriptsLibFiles], { ...testEnv, READER_HOST_TEST_TIER: parsed.tier });
+    addCounts(libRun.counts);
+    if (libRun.invalidReason) {
+      console.error(`Host scripts/lib tests failed: ${libRun.invalidReason}`);
+    }
+    if (libRun.status !== 0) {
       writeTestReport(parsed.reportJson, {
         tier: parsed.tier, layerMode: parsed.layerMode, selector: parsed.selector,
-        selectedDomains: domains, selectedFiles: files, executedFiles,
+        selectedDomains: domains, behavioralDomains, globalStructuralTests, targetedTests,
+        selectedFiles: files, executedFiles,
         scriptsLibFiles, executedScriptsLibFiles: scriptsLibFiles, skippedSdkScriptsLibFiles,
-        status: 'FAIL',
+        ...totals,
+        status: libRun.failStatus,
       });
-      process.exitCode = libStatus;
+      process.exitCode = libRun.status;
       return;
     }
     executedScriptsLibFiles = scriptsLibFiles;
@@ -504,12 +597,14 @@ function main(args) {
     ));
   if (parsed.selector === 'changed-from' && parsed.layerMode !== 'static' && parsed.tier !== 't0' && changedBuildToolchain) {
     console.log('Host toolchain portability check: scripts/test-toolchain-portability.mjs');
-    const tcStatus = runNodeTestFiles(['scripts/test-toolchain-portability.mjs'], testEnv);
+    const tcStatus = runNodeScript(['scripts/test-toolchain-portability.mjs'], testEnv);
     if (tcStatus !== 0) {
       writeTestReport(parsed.reportJson, {
         tier: parsed.tier, layerMode: parsed.layerMode, selector: parsed.selector,
-        selectedDomains: domains, selectedFiles: files, executedFiles,
+        selectedDomains: domains, behavioralDomains, globalStructuralTests, targetedTests,
+        selectedFiles: files, executedFiles,
         scriptsLibFiles, executedScriptsLibFiles, skippedSdkScriptsLibFiles,
+        ...totals,
         status: 'FAIL',
       });
       process.exitCode = tcStatus;
@@ -518,8 +613,10 @@ function main(args) {
   }
   writeTestReport(parsed.reportJson, {
     tier: parsed.tier, layerMode: parsed.layerMode, selector: parsed.selector,
-    selectedDomains: domains, selectedFiles: files, executedFiles,
+    selectedDomains: domains, behavioralDomains, globalStructuralTests, targetedTests,
+    selectedFiles: files, executedFiles,
     scriptsLibFiles, executedScriptsLibFiles, skippedSdkScriptsLibFiles,
+    ...totals,
     status: 'PASS',
   });
   process.exitCode = 0;

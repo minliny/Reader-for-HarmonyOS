@@ -6,12 +6,14 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { checkArchitectureRatchet, DEFAULT_BASELINE_RELATIVE } from '../check-architecture-ratchet.mjs';
+import { validateHostTestReport } from '../lib/host-test-selection.mjs';
 import { journeys } from '../lib/vm-journey-cases.mjs';
 import {
   CORE_CLI_HOST_TESTS,
-  affectedHostDomains,
+  affectedHostSelection,
   committedHostChanges,
   isHostDocument,
+  listScriptsLibTests,
   suggestedVmJourneys,
 } from '../test-host.mjs';
 
@@ -64,7 +66,8 @@ function main() {
     'entry/src/main/ets/app/diagnostics/LayoutInvariantNativeAudit.ts',
   ];
   const designContractChanged = nonDocument.some(path => designContractPaths.includes(path));
-  const selected = affectedHostDomains(nonDocument);
+  const expectedSelection = affectedHostSelection(nonDocument, { tier: values.tier });
+  const selected = expectedSelection.domains;
   const suggested = suggestedVmJourneys(nonDocument);
   const journeyArgs = suggested.length === Object.keys(journeys).length ? '--all' :
     suggested.map(journey => `--journey ${journey}`).join(' ');
@@ -107,7 +110,6 @@ function main() {
     if (designContractChanged) {
       console.log('NOTICE: Design contract / R12 budget modified — confirm approved design spec before merging.');
     }
-    let executedFilesCount = 0;
     if (selected.length > 0) {
       const reportDir = mkdtempSync(join(tmpdir(), 'reader-impact-report-'));
       const reportPath = join(reportDir, 'host-report.json');
@@ -128,10 +130,12 @@ function main() {
         }
         const executedDomains = new Set((report?.executedFiles ?? []).map(file => /^tests\/([^/]+)\//.exec(file)?.[1]).filter(Boolean));
         executed = executedDomains.size;
-        executedFilesCount = (report?.executedFiles ?? []).length;
-        if (outcome.status !== 0) throw new Error(outcome.signal ? `received ${outcome.signal}` : `exit ${outcome.status}`);
-        if (executedFilesCount === 0 || executed < selected.length) {
-          throw new Error(`selected Host domains ${selected.join(', ')} executed ${executed}/${selected.length} domains (${executedFilesCount} files)`);
+        if (outcome.status !== 0) {
+          throw new Error(outcome.signal ? `received ${outcome.signal}` : `exit ${outcome.status}${report?.status ? ` (${report.status})` : ''}`);
+        }
+        const validation = validateHostTestReport(report, expectedSelection, { requireNonEmpty: true });
+        if (!validation.ok) {
+          throw new Error(`Host impact completeness check failed: ${validation.reason}`);
         }
       } finally {
         rmSync(reportDir, { recursive: true, force: true });
@@ -154,8 +158,33 @@ function main() {
         }
         const libReport = JSON.parse(readFileSync(libReportPath, 'utf8'));
         skippedSdkLibFiles = libReport.skippedSdkScriptsLibFiles ?? [];
-        if (!Array.isArray(libReport.executedScriptsLibFiles) || libReport.executedScriptsLibFiles.length === 0) {
+        const expectedLibFiles = listScriptsLibTests(values.tier, { skipSdkGates: values['skip-sdk-gates'] });
+        const executedLibFiles = Array.isArray(libReport.executedScriptsLibFiles) ? [...new Set(libReport.executedScriptsLibFiles)].sort() : [];
+        if (executedLibFiles.length === 0) {
           throw new Error('scripts-lib executed 0 files under --require-non-empty');
+        }
+        const executedLibSet = new Set(executedLibFiles);
+        const expectedLibSet = new Set(expectedLibFiles);
+        const missingLib = expectedLibFiles.filter(file => !executedLibSet.has(file));
+        const unexpectedLib = executedLibFiles.filter(file => !expectedLibSet.has(file));
+        if (missingLib.length > 0 || unexpectedLib.length > 0) {
+          const parts = [];
+          if (missingLib.length > 0) parts.push(`missed [${missingLib.join(', ')}]`);
+          if (unexpectedLib.length > 0) parts.push(`unexpected [${unexpectedLib.join(', ')}]`);
+          throw new Error(`scripts-lib file set mismatch (${parts.join('; ')})`);
+        }
+        const total = libReport.totalTests;
+        const passed = libReport.passedTests;
+        const failed = libReport.failedTests;
+        const skipped = libReport.skippedTests;
+        if (
+          libReport.status !== 'PASS' ||
+          !Number.isInteger(total) || total <= 0 ||
+          !Number.isInteger(passed) || passed <= 0 ||
+          !Number.isInteger(failed) || failed !== 0 ||
+          !Number.isInteger(skipped) || skipped < 0 || skipped >= total
+        ) {
+          throw new Error(`scripts-lib execution invalid (${libReport.status}, passed=${passed}, skipped=${skipped}, total=${total})`);
         }
       } finally {
         rmSync(libReportDir, { recursive: true, force: true });

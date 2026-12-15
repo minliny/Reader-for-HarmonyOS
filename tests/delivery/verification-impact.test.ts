@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { journeys } from '../../scripts/lib/vm-journey-cases.mjs';
-import { affectedHostDomains, suggestedVmJourneys } from '../../scripts/test-host.mjs';
+import {
+  affectedHostDomains,
+  affectedHostSelection,
+  suggestedVmJourneys,
+} from '../../scripts/test-host.mjs';
 
 const featurePath = (feature: string) => `entry/src/main/ets/features/${feature}/Example.ts`;
 const featureImpact: [string, string[], string[]][] = [
@@ -17,11 +21,33 @@ const featureImpact: [string, string[], string[]][] = [
   ['sync', ['settings-sync-rss'], ['J7', 'J8', 'J14']],
 ];
 
-test('feature paths select their Host domains and recommend existing VM journeys', () => {
+const GLOBAL_TS_SCANNERS = [
+  'tests/delivery/architecture-ratchet.test.ts',
+  'tests/delivery/vm-journey-ui-ids.test.ts',
+  'tests/navigation-geometry/ui-structural-guardrails.test.ts',
+];
+
+const GLOBAL_ETS_SCANNERS = [
+  'tests/contracts/arkts-builder-binding.test.ts',
+  ...GLOBAL_TS_SCANNERS,
+  'tests/navigation-geometry/page-chrome-adoption.test.ts',
+  'tests/settings-sync-rss/harmony-capability-policy.test.ts',
+  'tests/source-switch/filter-geometry.test.ts',
+].sort();
+
+test('feature paths separate behavioral domains from global structural scanners and recommend existing VM journeys', () => {
   const mappedJourneys = new Set<string>();
-  for (const [feature, domains, expectedJourneys] of featureImpact) {
+  for (const [feature, behavioralDomains, expectedJourneys] of featureImpact) {
     const paths = [featurePath(feature)];
-    assert.deepEqual(affectedHostDomains(paths), domains, feature);
+    const selection = affectedHostSelection(paths);
+    assert.deepEqual(selection.behavioralDomains, behavioralDomains, feature);
+    for (const scanner of GLOBAL_TS_SCANNERS) {
+      assert.ok(selection.globalStructuralTests.includes(scanner), `${feature} missing global scanner ${scanner}`);
+      assert.ok(selection.selectedFiles.includes(scanner), `${feature} selectedFiles missing ${scanner}`);
+    }
+    const expectedDomains = [...new Set([...behavioralDomains, 'delivery', 'navigation-geometry'])].sort();
+    assert.deepEqual(selection.domains, expectedDomains, feature);
+    assert.deepEqual(affectedHostDomains(paths), expectedDomains, feature);
     const suggested = suggestedVmJourneys(paths);
     assert.deepEqual(suggested, expectedJourneys, feature);
     for (const journey of suggested) mappedJourneys.add(journey);
@@ -29,11 +55,23 @@ test('feature paths select their Host domains and recommend existing VM journeys
   assert.deepEqual([...mappedJourneys].sort(), Object.keys(journeys).sort());
 });
 
-test('documentation is ignored and test changes select their Host domain without VM journeys', () => {
+test('SharedDownloadBookRow.ets selects all 7 global structural scanners including filter-geometry linear progress check', () => {
+  const selection = affectedHostSelection(['entry/src/main/ets/features/downloads/ui/SharedDownloadBookRow.ets']);
+  for (const scanner of GLOBAL_ETS_SCANNERS) {
+    assert.ok(selection.globalStructuralTests.includes(scanner), `Missing global scanner ${scanner}`);
+    assert.ok(selection.selectedFiles.includes(scanner), `selectedFiles missing ${scanner}`);
+  }
+  assert.ok(selection.domains.includes('source-switch'));
+  assert.ok(selection.domains.includes('contracts'));
+  assert.ok(selection.domains.includes('settings-sync-rss'));
+  assert.ok(selection.domains.includes('downloads'));
+});
+
+test('documentation is ignored and test changes select their Host domain plus test-tree guardrails without VM journeys', () => {
   const docs = ['README.md', 'docs/example.json', '.reader-artifacts/result.json'];
   const tests = ['tests/delivery/verification-impact.test.ts', 'tests/search/search.test.ts'];
   assert.deepEqual(affectedHostDomains(docs), []);
-  assert.deepEqual(affectedHostDomains([...docs, ...tests]), ['delivery', 'search']);
+  assert.deepEqual(affectedHostDomains([...docs, ...tests]), ['contracts', 'delivery', 'navigation-geometry', 'search']);
   assert.deepEqual(suggestedVmJourneys([...docs, ...tests, 'tests/new-domain/helper.ts']), []);
   assert.deepEqual(suggestedVmJourneys([]), []);
 });
@@ -42,7 +80,8 @@ test('combined feature and test changes keep recommendations sorted and deduplic
   const paths = [featurePath('reading'), 'tests/delivery/verification-impact.test.ts',
     featurePath('downloads'), featurePath('reading'), 'README.md'];
   assert.deepEqual(affectedHostDomains(paths), [
-    'bookshelf', 'delivery', 'detail-reading', 'downloads', 'manga', 'navigation-geometry', 'settings-sync-rss', 'source-management', 'source-switch',
+    'bookshelf', 'contracts', 'delivery', 'detail-reading', 'downloads', 'manga',
+    'navigation-geometry', 'settings-sync-rss', 'source-management', 'source-switch',
   ]);
   assert.deepEqual(suggestedVmJourneys(paths), ['J2', 'J4', 'J5', 'J6', 'J8', 'J9', 'J10', 'J11', 'J12', 'J14']);
 });

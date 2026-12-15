@@ -12,6 +12,7 @@ import {
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('../../', import.meta.url)));
 const TEST_HOST_PATH = join(REPO_ROOT, 'scripts/test-host.mjs');
+const HOST_SELECTION_PATH = join(REPO_ROOT, 'scripts/lib/host-test-selection.mjs');
 const BUILD_UNSIGNED_HAP_SH = join(REPO_ROOT, 'scripts/ci/build-unsigned-hap.sh');
 
 function withSdkGateFixture(fn) {
@@ -20,6 +21,7 @@ function withSdkGateFixture(fn) {
     mkdirSync(join(dir, 'scripts/lib'), { recursive: true });
     mkdirSync(join(dir, 'tests/delivery'), { recursive: true });
     copyFileSync(TEST_HOST_PATH, join(dir, 'scripts/test-host.mjs'));
+    copyFileSync(HOST_SELECTION_PATH, join(dir, 'scripts/lib/host-test-selection.mjs'));
     writeFileSync(join(dir, 'scripts/lib/vm-journey-cases.mjs'), 'export const journeys = {};\n');
     writeFileSync(join(dir, 'tests/delivery/placeholder.test.ts'), 'export {};\n');
     writeFileSync(
