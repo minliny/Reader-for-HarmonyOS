@@ -11,13 +11,13 @@ const featurePath = (feature: string) => `entry/src/main/ets/features/${feature}
 const featureImpact: [string, string[], string[]][] = [
   ['bookshelf', ['bookshelf', 'contracts', 'detail-reading', 'downloads', 'navigation-geometry', 'search', 'settings-sync-rss', 'source-management'], ['J1', 'J2', 'J3', 'J14']],
   ['discover', ['bookshelf', 'search'], ['J7', 'J8']],
-  ['downloads', ['delivery', 'detail-reading', 'downloads', 'manga', 'navigation-geometry'], ['J5']],
+  ['downloads', ['contracts', 'delivery', 'detail-reading', 'downloads', 'manga', 'navigation-geometry', 'settings-sync-rss'], ['J5']],
   ['manga', ['delivery', 'detail-reading', 'downloads', 'manga', 'navigation-geometry', 'source-management', 'source-switch'], ['J6']],
-  ['reading', ['bookshelf', 'delivery', 'detail-reading', 'downloads', 'manga', 'navigation-geometry', 'settings-sync-rss', 'source-management', 'source-switch'],
+  ['reading', ['bookshelf', 'contracts', 'delivery', 'detail-reading', 'downloads', 'manga', 'navigation-geometry', 'settings-sync-rss', 'source-management', 'source-switch'],
     ['J2', 'J4', 'J6', 'J8', 'J9', 'J10', 'J11', 'J12', 'J14']],
   ['search', ['bookshelf', 'contracts', 'delivery', 'detail-reading', 'navigation-geometry', 'search', 'source-switch'], ['J2', 'J3', 'J6', 'J8']],
   ['settings', ['delivery', 'detail-reading', 'navigation-geometry', 'settings-sync-rss', 'source-management'], ['J7', 'J8', 'J11', 'J12', 'J14']],
-  ['source', ['bookshelf', 'contracts', 'detail-reading', 'search', 'source-management', 'source-switch'], ['J2', 'J6', 'J7', 'J12', 'J13']],
+  ['source', ['bookshelf', 'contracts', 'detail-reading', 'navigation-geometry', 'search', 'settings-sync-rss', 'source-management', 'source-switch'], ['J2', 'J6', 'J7', 'J12', 'J13']],
   ['sync', ['settings-sync-rss'], ['J7', 'J8', 'J14']],
 ];
 

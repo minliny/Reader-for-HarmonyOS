@@ -8,13 +8,13 @@ export const FEATURE_DOMAINS = new Map([
     vmJourneys: ['J1', 'J2', 'J3', 'J14'],
   }],
   ['discover', { hostDomains: ['search', 'bookshelf'], vmJourneys: ['J7', 'J8'] }],
-  ['downloads', { hostDomains: ['delivery', 'detail-reading', 'downloads', 'manga', 'navigation-geometry'], vmJourneys: ['J5'] }],
+  ['downloads', { hostDomains: ['contracts', 'delivery', 'detail-reading', 'downloads', 'manga', 'navigation-geometry', 'settings-sync-rss'], vmJourneys: ['J5'] }],
   ['manga', {
     hostDomains: ['delivery', 'manga', 'detail-reading', 'source-management', 'source-switch', 'downloads', 'navigation-geometry'],
     vmJourneys: ['J6'],
   }],
   ['reading', {
-    hostDomains: ['delivery', 'detail-reading', 'bookshelf', 'manga', 'downloads', 'source-management', 'source-switch', 'settings-sync-rss', 'navigation-geometry'],
+    hostDomains: ['delivery', 'detail-reading', 'bookshelf', 'contracts', 'manga', 'downloads', 'source-management', 'source-switch', 'settings-sync-rss', 'navigation-geometry'],
     vmJourneys: ['J2', 'J4', 'J6', 'J8', 'J9', 'J10', 'J11', 'J12', 'J14'],
   }],
   ['search', {
@@ -23,7 +23,7 @@ export const FEATURE_DOMAINS = new Map([
   }],
   ['settings', { hostDomains: ['delivery', 'detail-reading', 'settings-sync-rss', 'source-management', 'navigation-geometry'], vmJourneys: ['J7', 'J8', 'J11', 'J12', 'J14'] }],
   ['source', {
-    hostDomains: ['bookshelf', 'contracts', 'detail-reading', 'search', 'source-management', 'source-switch'],
+    hostDomains: ['bookshelf', 'contracts', 'detail-reading', 'navigation-geometry', 'search', 'settings-sync-rss', 'source-management', 'source-switch'],
     vmJourneys: ['J2', 'J6', 'J7', 'J12', 'J13'],
   }],
   ['sync', { hostDomains: ['settings-sync-rss'], vmJourneys: ['J7', 'J8', 'J14'] }],

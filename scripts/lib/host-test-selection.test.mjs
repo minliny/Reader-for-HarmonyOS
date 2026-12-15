@@ -724,3 +724,55 @@ test('affectedHostDomains preserves exact compatibility with test-host.mjs expor
   assert.ok(domains.includes('source-switch'));
   assert.ok(domains.includes('downloads'));
 });
+
+test('FEATURE_DOMAINS routes source, reading, and downloads changes to added behavioral and contract domains', () => {
+  const sourceSel = affectedHostSelection(
+    ['entry/src/main/ets/features/source/application/SourceOrchestrator.ts'],
+    { rootDir: REPO_ROOT, isStaticHostTest, isCoreCliHostTest },
+  );
+  for (const expectedDomain of ['navigation-geometry', 'settings-sync-rss', 'source-management', 'contracts']) {
+    assert.ok(sourceSel.behavioralDomains.includes(expectedDomain), `source missing behavioralDomain ${expectedDomain}`);
+    assert.ok(sourceSel.domains.includes(expectedDomain), `source missing selected domain ${expectedDomain}`);
+  }
+  assert.equal(sourceSel.behavioralDomains.includes('downloads'), false);
+
+  const readingSel = affectedHostSelection(
+    ['entry/src/main/ets/features/reading/application/ReaderSettingsGateway.ts'],
+    { rootDir: REPO_ROOT, isStaticHostTest, isCoreCliHostTest },
+  );
+  assert.ok(readingSel.behavioralDomains.includes('contracts'));
+  assert.ok(readingSel.domains.includes('contracts'));
+
+  const downloadsSelAll = affectedHostSelection(
+    ['entry/src/main/ets/features/downloads/application/DownloadCoordinator.ts'],
+    { rootDir: REPO_ROOT, isStaticHostTest, isCoreCliHostTest },
+  );
+  const downloadsSelT0 = affectedHostSelection(
+    ['entry/src/main/ets/features/downloads/application/DownloadCoordinator.ts'],
+    { rootDir: REPO_ROOT, tier: 't0', isStaticHostTest, isCoreCliHostTest },
+  );
+  for (const expectedDomain of ['contracts', 'settings-sync-rss']) {
+    assert.ok(downloadsSelAll.behavioralDomains.includes(expectedDomain), `downloads missing behavioralDomain ${expectedDomain}`);
+    assert.ok(downloadsSelT0.domains.includes(expectedDomain), `downloads t0 missing domain ${expectedDomain}`);
+  }
+  assert.ok(downloadsSelAll.selectedFiles.includes('tests/settings-sync-rss/webdav-sync-orchestrator.test.ts'));
+  assert.equal(downloadsSelT0.selectedFiles.includes('tests/settings-sync-rss/webdav-sync-orchestrator.test.ts'), false);
+  assert.ok(downloadsSelT0.selectedFiles.includes('tests/contracts/core-wire.test.ts'));
+
+  // Negative/mutation check: validateHostTestReport must fail if any newly mapped domain is dropped.
+  const withoutAddedDomain = downloadsSelT0.selectedFiles.filter(f => !f.startsWith('tests/settings-sync-rss/'));
+  const missingAddedDomain = validateHostTestReport(
+    {
+      status: 'PASS',
+      selectedFiles: withoutAddedDomain,
+      executedFiles: withoutAddedDomain,
+      totalTests: 1,
+      passedTests: 1,
+      failedTests: 0,
+      skippedTests: 0,
+    },
+    downloadsSelT0,
+  );
+  assert.equal(missingAddedDomain.ok, false);
+  assert.match(missingAddedDomain.reason, /missing domains \[settings-sync-rss\]/);
+});

@@ -105,7 +105,9 @@ export const SDK_DEPENDENT_SCRIPTS_LIB_TESTS = new Set([
   'scripts/lib/chrome-sdk-contracts.test.mjs',
   'scripts/lib/control-sdk-contracts.test.mjs',
   'scripts/lib/fix-invariant-probes.test.mjs',
+  'scripts/lib/module-mutable-state-audit.test.mjs',
   'scripts/lib/symbol-sdk-resources.test.mjs',
+  'scripts/lib/ui-consumption-guardrails.test.mjs',
   'scripts/lib/verification-impact-ast.test.mjs',
 ]);
 
