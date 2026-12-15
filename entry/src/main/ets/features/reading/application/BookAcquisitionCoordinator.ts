@@ -1349,33 +1349,54 @@ export class BookAcquisitionCoordinator {
     const expectedTitle = bookIdentityText(actual.title);
     const expectedAuthor = bookAuthorIdentity(actual.author, actual.authorIdentity, version);
     if (expectedTitle.length === 0 || expectedAuthor.length === 0) return undefined;
+    const negotiated = this.supportsCapability('book.search.page-receipt.v1');
     const pageProgress = new BookSearchPageProgress();
     const visitedPages = new Set<number>();
     while (pageProgress.state === 'ready' && pageProgress.page <= MAX_REBIND_SEARCH_PAGES && !visitedPages.has(pageProgress.page)) {
       const currentPage = pageProgress.page;
       visitedPages.add(currentPage);
-      const searchResult = await gatewayRuntime.request('book.search', {
+      const searchParams: JsonObject = {
         sourceId: seed.sourceId,
         keyword: actual.title,
         page: currentPage,
-      });
+      };
+      if (negotiated) {
+        searchParams['pageReceipt'] = true;
+        searchParams['expectedSourceVersion'] = version;
+      }
+      const searchResult = await gatewayRuntime.request('book.search', searchParams);
       if (!isCurrent() || this.bookJobCancelled(job)) {
         throw new RemoteReadingGatewayError('cancelled', '书籍请求已取消');
       }
-      if (searchResult.data['sourceId'] !== undefined && searchResult.data['sourceId'] !== seed.sourceId) return undefined;
-      const searchVersion = stringValue(searchResult.data['sourceVersion']);
-      if (searchVersion !== undefined && searchVersion !== version) {
-        throw new RemoteReadingGatewayError('sourceVersionChanged', '书源规则已更新，请重试');
+      const data = searchResult.data;
+      if (data['sourceId'] !== seed.sourceId) return undefined;
+      const rawVersion = data['sourceVersion'];
+      let searchVersion: string | undefined;
+      if (rawVersion !== undefined && rawVersion !== null) {
+        if (typeof rawVersion !== 'string' || rawVersion.length === 0) {
+          throw new RemoteReadingGatewayError('invalidResponse', 'book.search returned an invalid sourceVersion', 'book.search');
+        }
+        if (rawVersion !== version) {
+          throw new RemoteReadingGatewayError('sourceVersionChanged', '书源规则已更新，请重试');
+        }
+        searchVersion = rawVersion;
       }
-      const declaredKind = searchResult.data['contentKind'];
+      const responseQuery = data['query'] ?? data['keyword'];
+      if (responseQuery !== undefined && responseQuery !== actual.title) return undefined;
+      const responsePage = data['requestedPage'] ?? data['page'];
+      if (responsePage !== undefined && responsePage !== currentPage) return undefined;
+      const declaredKind = data['contentKind'];
       if (declaredKind !== undefined && declaredKind !== null) {
         if (declaredKind !== 'text' && declaredKind !== 'manga' && declaredKind !== 'audio') {
           throw new RemoteReadingGatewayError('invalidResponse', 'book.search returned an invalid contentKind', 'book.search');
         }
         if (actual.contentKind !== undefined && declaredKind !== actual.contentKind) return undefined;
       }
-      const rawBooks = searchResult.data['books'];
+      const rawBooks = data['books'];
       if (!Array.isArray(rawBooks)) return undefined;
+      const receipt = negotiated
+        ? readBookSearchPageReceipt(data['pageReceipt'], seed.sourceId, searchVersion ?? version, actual.title, currentPage)
+        : undefined;
       const strongMatches: ResolvedDetailTarget[] = [];
       const pageBookIds: string[] = [];
       for (const item of rawBooks) {
@@ -1403,13 +1424,13 @@ export class BookAcquisitionCoordinator {
         if (!matchesStrongDetailCandidate(actual.detailUrl, seed.bookId, candDetailUrl, candBookId)) continue;
         strongMatches.push({ detailUrl: candDetailUrl, searchVariables: candVariables });
       }
+      pageProgress.accept(receipt, pageBookIds);
+      if (negotiated && (pageProgress.reason === 'noProgress' || pageProgress.reason === 'noNewCandidates')) {
+        return undefined;
+      }
       if (strongMatches.length > 0) {
         return pickUnambiguousDetailTarget(strongMatches);
       }
-      const rawReceipt = searchResult.data['pageReceipt'];
-      const receipt = rawReceipt === undefined ? undefined :
-        readBookSearchPageReceipt(rawReceipt, seed.sourceId, searchVersion ?? version, actual.title, currentPage);
-      pageProgress.accept(receipt, pageBookIds);
     }
     return undefined;
   }
