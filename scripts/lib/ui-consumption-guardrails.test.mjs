@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
@@ -11,21 +11,185 @@ import {
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('../../', import.meta.url)));
 
-const TARGET_FILES = [
-  'entry/src/main/ets/ui/controls/ReaderButton.ets',
-  'entry/src/main/ets/ui/surfaces/ReaderBottomSheet.ets',
-  'entry/src/main/ets/features/reading/ui/ReaderControlAutoPageContent.ets',
-  'entry/src/main/ets/features/reading/ui/ReaderControlPanelHost.ets',
-  'entry/src/main/ets/features/sync/ui/SyncSurface.ets',
-  'entry/src/main/ets/features/bookshelf/ui/BookshelfScene.ets',
-];
+// Self-contained baseline ArkTS fixtures keep mutation tests independent of cross-branch helper extraction in REPO_ROOT.
+const BASELINE_FIXTURE_FILES = {
+  'entry/src/main/ets/ui/controls/ReaderButton.ets': [
+    '@Component',
+    'export struct ReaderButton {',
+    '  private observePress(_event: TouchEvent): void {}',
+    '  private commit(): void {}',
+    '  @Builder',
+    '  private matrixButton() {',
+    "    Button('Matrix')",
+    '      .controlSize(ControlSize.SMALL)',
+    '      .padding(8)',
+    '      .backgroundColor(Color.Transparent)',
+    '      .borderRadius(8)',
+    '      .accessibilityRole(AccessibilityRoleType.BUTTON)',
+    '      .enabled(true)',
+    '      .onTouch((event: TouchEvent): void => this.observePress(event))',
+    '      .onClick((): void => this.commit())',
+    '  }',
+    '  build() {',
+    '    if (true) {',
+    "      Button('A')",
+    '        .controlSize(ControlSize.SMALL)',
+    '        .padding(8)',
+    '        .backgroundColor(Color.Transparent)',
+    '        .borderRadius(8)',
+    '        .accessibilityRole(AccessibilityRoleType.BUTTON)',
+    '        .enabled(true)',
+    '        .onTouch((event: TouchEvent): void => this.observePress(event))',
+    '        .onClick((): void => this.commit())',
+    '    } else {',
+    "      Button('B')",
+    '        .controlSize(ControlSize.SMALL)',
+    '        .padding(8)',
+    '        .backgroundColor(Color.Transparent)',
+    '        .borderRadius(8)',
+    '        .accessibilityRole(AccessibilityRoleType.BUTTON)',
+    '        .enabled(true)',
+    '        .onTouch((event: TouchEvent): void => this.observePress(event))',
+    '        .onClick((): void => this.commit())',
+    '    }',
+    '  }',
+    '}',
+    'export class ReaderButtonFrameModifier {',
+    '  applyNormalAttribute(): void {',
+    '    readerUnionTouchRegion();',
+    '    readerScaledControlHeight();',
+    '  }',
+    '}',
+    '',
+  ].join('\n'),
+  'entry/src/main/ets/ui/surfaces/ReaderBottomSheet.ets': [
+    "import { canUseReaderNativeHostSurface, resolveReaderModalScrimColor } from '../../common/HarmonyCapabilityPolicy';",
+    '@Component',
+    'export struct ReaderBottomSheet {',
+    '  private chromeClaimLease: ReaderOverlayChromeLease | undefined = undefined;',
+    '  private buildChromeStyle(): ReaderWindowChromeStyleSpec {',
+    '    const useNative = this.usesNativeSheet() ? this.nativeSheetMaterial().native : false;',
+    '    const scrimColor = resolveReaderModalScrimColor(this.appearancePreferences, this.scheme,',
+    '      readerAppColor(this.spec().hostMaskRole, this.scheme), false, useNative, true, false);',
+    '    return readerUiScrimmedStatusChrome(this.scheme, scrimColor);',
+    '  }',
+    '  private onAppSchemeChanged(): void {}',
+    '  private claimChrome(): void { this.chromeClaimLease = acquireAppOverlayChrome(); }',
+    '  private nativeSheetOptions(): SheetOptions {',
+    '    const material = this.nativeSheetMaterial();',
+    '    const paint = readerNativeSheetSurfacePaint(material, this.scheme);',
+    '    const scrimColor = resolveReaderModalScrimColor(this.appearancePreferences, this.scheme,',
+    '      readerAppColor(this.spec().hostMaskRole, this.scheme), false, material.native, true, false);',
+    '    const options: SheetOptions = {',
+    '      maskColor: scrimColor,',
+    '      backgroundColor: paint.fill ?? Color.Transparent,',
+    '    };',
+    '    applyReaderSheetMaterial(options, material);',
+    '    return options;',
+    '  }',
+    '  build() { Column() {} }',
+    '}',
+    '',
+  ].join('\n'),
+  'entry/src/main/ets/features/reading/ui/ReaderControlAutoPageContent.ets': [
+    '@Component',
+    'export struct ReaderControlAutoPageContent {',
+    '  aboutToAppear(): void {}',
+    '  aboutToDisappear(): void {',
+    '    this.clearSpeedPreview();',
+    '    this.syncPulse();',
+    '  }',
+    '  private clearSpeedPreview(): void {}',
+    '  private syncPulse(): void {}',
+    '  private measureActor(): void {}',
+    '  private observeVisible(): void {}',
+    '  @Builder',
+    '  private Playback() {',
+    '    ReaderControlAutoPageIslandSection();',
+    '    ReaderToggle();',
+    '  }',
+    '  @Builder',
+    '  private Timer() {',
+    '    ReaderSymbolStepButton();',
+    '    ReaderSymbolStepButton();',
+    '  }',
+    '  build() { Column() {} }',
+    '}',
+    '',
+  ].join('\n'),
+  'entry/src/main/ets/features/reading/ui/ReaderControlPanelHost.ets': [
+    '@Component',
+    'export struct ReaderControlPanel {',
+    '  private closeMoreSheet(): void {',
+    "    if (this.moreSheetMode === 'tts' && this.moreEditorOpen) this.onIntent({ kind: 'ttsAuditionStop' });",
+    '  }',
+    '  private finishMoreSheet(): void {}',
+    '  private openMoreSheet(): void {}',
+    '  @Builder',
+    '  private MoreDetailsSheet() {',
+    '    ReaderBottomSheet({ onRequestClose: (): void => {}, onClosed: (): void => {} });',
+    '  }',
+    '  @Builder private Grip() {}',
+    '  @Builder private PanelContent() {}',
+    '  build() { Column() {} }',
+    '}',
+    '',
+  ].join('\n'),
+  'entry/src/main/ets/features/sync/ui/SyncSurface.ets': [
+    '@Component export struct SyncSurface { build() { Column() {} } }',
+    '@Component',
+    'export struct SyncPage {',
+    '  build() { ReaderStandardPage(); }',
+    '  @Builder',
+    '  private content() {',
+    '    LocalRecoveryPanel();',
+    '    ReaderWebDavLibraryPanel({',
+    '      isInputAllowed: true,',
+    '      onBusyChange: (): void => {},',
+    '      onConfigurationChanged: (): void => {},',
+    '      onRestoreStateChanged: (): void => { if (this.operations() !== undefined) this.libraryRestoreRevision += 1; }',
+    '    });',
+    '    List().constraintSize({ maxHeight: 360 }).nestedScroll({});',
+    '  }',
+    '}',
+    '',
+  ].join('\n'),
+  'entry/src/main/ets/features/bookshelf/ui/BookshelfScene.ets': [
+    '@Component',
+    'export struct BookshelfScene {',
+    '  @Builder',
+    '  private shelfContent() {',
+    '    if (this.interactive(this.navigation)) {}',
+    "    ReaderIconButton({ specId: 'shelf-list-more' });",
+    "    ReaderIconButton({ specId: 'shelf-section' });",
+    '  }',
+    '  build() { Column() {} }',
+    '}',
+    '@Component export struct BookshelfProjectionCard { build() { Column() {} } }',
+    '@Component',
+    'export struct BookshelfModeControls {',
+    '  private selectMode(generation: number): void {',
+    '    const current = (): boolean => this.current(generation) && this.allowed(generation);',
+    '    if (current()) {}',
+    '  }',
+    '  build() {',
+    "    ReaderIconButton({ specId: 'shelf-view-segment' });",
+    '  }',
+    '}',
+    '',
+  ].join('\n'),
+};
+
+function writeBaselineFile(root, rel) {
+  const dest = join(root, rel);
+  mkdirSync(dirname(dest), { recursive: true });
+  writeFileSync(dest, BASELINE_FIXTURE_FILES[rel]);
+}
 
 function createFixtureCopy() {
   const dir = mkdtempSync(join(tmpdir(), 'ui-consumption-guardrails-'));
-  for (const rel of TARGET_FILES) {
-    const dest = join(dir, rel);
-    mkdirSync(dirname(dest), { recursive: true });
-    copyFileSync(join(REPO_ROOT, rel), dest);
+  for (const rel of Object.keys(BASELINE_FIXTURE_FILES)) {
+    writeBaselineFile(dir, rel);
   }
   return dir;
 }
@@ -57,8 +221,10 @@ test('auditUiConsumptionBoundaries passes on REPO_ROOT and declares static-assem
 });
 
 test('ReaderButton guardrail rejects dropped click/touch wiring and unwired ReaderButtonState', () => {
-  const dir = createFixtureCopy();
-  try {
+  withFixtureCopy(dir => {
+    const baseline = auditUiConsumptionBoundaries(dir);
+    assert.equal(baseline.ok, true, JSON.stringify(baseline.violations));
+
     // 1. Breaking onClick -> commit() fails.
     mutateFile(dir, 'entry/src/main/ets/ui/controls/ReaderButton.ets', src =>
       src.replace('.onClick((): void => this.commit())', '.onClick((): void => {})'));
@@ -67,10 +233,7 @@ test('ReaderButton guardrail rejects dropped click/touch wiring and unwired Read
     assert.ok(brokenClick.violations.some(v => v.component === 'ReaderButton' && /commit/.test(v.reason)));
 
     // 2. Restoring and adding ReaderButtonState.ts without wiring ReaderButton.ets fails.
-    copyFileSync(
-      join(REPO_ROOT, 'entry/src/main/ets/ui/controls/ReaderButton.ets'),
-      join(dir, 'entry/src/main/ets/ui/controls/ReaderButton.ets'),
-    );
+    writeBaselineFile(dir, 'entry/src/main/ets/ui/controls/ReaderButton.ets');
     mkdirSync(join(dir, 'entry/src/main/ets/common'), { recursive: true });
     writeFileSync(
       join(dir, 'entry/src/main/ets/common/ReaderButtonState.ts'),
@@ -80,9 +243,7 @@ test('ReaderButton guardrail rejects dropped click/touch wiring and unwired Read
     assert.equal(unwiredState.ok, false);
     assert.ok(unwiredState.violations.some(v => v.component === 'ReaderButton' && /resolveReaderButtonEffectiveEnabled/.test(v.reason)));
     assert.ok(unwiredState.violations.some(v => v.component === 'ReaderButton' && /resolveReaderLegacyMinWidth/.test(v.reason)));
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  });
 });
 
 function writeValidG4Fallback(dir) {
@@ -316,8 +477,7 @@ test('ReaderBottomSheet guardrail rejects raw native chrome reads, fallback bypa
 });
 
 test('ReaderControlAutoPageContent and ReaderControlPanelHost guardrails catch missing lifecycle/more-sheet wiring', () => {
-  const dir = createFixtureCopy();
-  try {
+  withFixtureCopy(dir => {
     mutateFile(dir, 'entry/src/main/ets/features/reading/ui/ReaderControlAutoPageContent.ets', src =>
       src.replace('this.clearSpeedPreview();\n    this.syncPulse();', ''));
     mutateFile(dir, 'entry/src/main/ets/features/reading/ui/ReaderControlPanelHost.ets', src =>
@@ -329,14 +489,8 @@ test('ReaderControlAutoPageContent and ReaderControlPanelHost guardrails catch m
     assert.ok(missingLifecycle.violations.some(v => v.component === 'ReaderControlPanelHost' && /ttsAuditionStop/.test(v.reason)));
 
     // Adding ReaderControlMoreSheetState.ts without wiring both reading UI components fails both.
-    copyFileSync(
-      join(REPO_ROOT, 'entry/src/main/ets/features/reading/ui/ReaderControlAutoPageContent.ets'),
-      join(dir, 'entry/src/main/ets/features/reading/ui/ReaderControlAutoPageContent.ets'),
-    );
-    copyFileSync(
-      join(REPO_ROOT, 'entry/src/main/ets/features/reading/ui/ReaderControlPanelHost.ets'),
-      join(dir, 'entry/src/main/ets/features/reading/ui/ReaderControlPanelHost.ets'),
-    );
+    writeBaselineFile(dir, 'entry/src/main/ets/features/reading/ui/ReaderControlAutoPageContent.ets');
+    writeBaselineFile(dir, 'entry/src/main/ets/features/reading/ui/ReaderControlPanelHost.ets');
     mkdirSync(join(dir, 'entry/src/main/ets/features/reading/presentation'), { recursive: true });
     writeFileSync(
       join(dir, 'entry/src/main/ets/features/reading/presentation/ReaderControlMoreSheetState.ts'),
@@ -346,14 +500,11 @@ test('ReaderControlAutoPageContent and ReaderControlPanelHost guardrails catch m
     assert.equal(unwiredMoreState.ok, false);
     assert.ok(unwiredMoreState.violations.some(v => v.component === 'ReaderControlAutoPageContent' && /resolveAutoPageMountEffect/.test(v.reason)));
     assert.ok(unwiredMoreState.violations.some(v => v.component === 'ReaderControlPanelHost' && /resolveMoreSheetClosePlan/.test(v.reason)));
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  });
 });
 
 test('SyncSurface and BookshelfScene guardrails reject hardcoded history maxHeight, dropped WebDAV ports, and bypassed badge/gating', () => {
-  const dir = createFixtureCopy();
-  try {
+  withFixtureCopy(dir => {
     mkdirSync(join(dir, 'entry/src/main/ets/features/sync/presentation'), { recursive: true });
     writeFileSync(
       join(dir, 'entry/src/main/ets/features/sync/presentation/SyncHistoryBudget.ts'),
@@ -378,7 +529,5 @@ test('SyncSurface and BookshelfScene guardrails reject hardcoded history maxHeig
     assert.ok(res.violations.some(v => v.component === 'SyncSurface' && /hardcode numeric maxHeight \(360\)/.test(v.reason)));
     assert.ok(res.violations.some(v => v.component === 'BookshelfScene' && /this\.allowed\(generation\)/.test(v.reason)));
     assert.ok(res.violations.some(v => v.component === 'BookshelfScene' && /formatBookshelfUnreadBadge/.test(v.reason)));
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  });
 });
