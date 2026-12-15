@@ -1,5 +1,12 @@
 import type { DownloadBookView, DownloadChapter } from '../application/DownloadCore';
 import type { SharedDownloadAction, SharedDownloadJob } from '../application/SharedDownloadCoordinator';
+import type { SharedDownloadFilterState, SharedDownloadFilterType } from './SharedDownloadUiContract';
+
+export interface SharedDownloadBookFilter {
+  readonly query: string;
+  readonly type: SharedDownloadFilterType | 'audio';
+  readonly state: SharedDownloadFilterState;
+}
 
 export interface SharedDownloadActionCapabilities {
   readonly canDownload: boolean;
@@ -42,6 +49,100 @@ export function sortDownloadBookViews(rows: DownloadBookView[], sortTitle: boole
 
 export function canSelectDownloadBook(book: DownloadBookView): boolean {
   return book.book.sourceId !== 'local' && book.kind !== 'audio' && book.book.contentKind !== 'audio';
+}
+
+export function downloadBookFilterSignature(view: SharedDownloadBookFilter): string {
+  return JSON.stringify([view.type, view.state, view.query.trim().toLowerCase()]);
+}
+
+export function filterDownloadBookViews(
+  rows: readonly DownloadBookView[],
+  jobs: readonly SharedDownloadJob[],
+  view: SharedDownloadBookFilter,
+): DownloadBookView[] {
+  const query = view.query.trim().toLowerCase();
+  const jobMap = new Map<string, SharedDownloadJob>();
+  for (const job of jobs) {
+    jobMap.set(job.key, job);
+  }
+  return rows.filter((book: DownloadBookView): boolean => {
+    if (view.type !== 'all' && view.type !== book.kind) return false;
+    if (query.length > 0 && !`${book.book.title} ${book.book.author ?? ''}`.toLowerCase().includes(query)) return false;
+    if (view.state === 'active') return jobMap.get(book.key)?.status === 'downloading' || book.running();
+    if (view.state === 'saved') return book.saved() > 0;
+    if (view.state === 'missing') return book.ready && book.saved() < book.total();
+    return view.state === 'all';
+  });
+}
+
+export function resolveVisibleSelectableBookKeys(
+  rows: readonly DownloadBookView[],
+  jobs: readonly SharedDownloadJob[],
+  view: SharedDownloadBookFilter,
+  sortTitle: boolean = false,
+): string[] {
+  const visible = sortDownloadBookViews(filterDownloadBookViews(rows, jobs, view), sortTitle);
+  const keys: string[] = [];
+  for (const book of visible) {
+    if (canSelectDownloadBook(book)) {
+      keys.push(book.key);
+    }
+  }
+  return keys;
+}
+
+export function resolveVisibleSelectedDownloadBooks(
+  rows: readonly DownloadBookView[],
+  jobs: readonly SharedDownloadJob[],
+  view: SharedDownloadBookFilter,
+  selectedBooks: readonly string[],
+  sortTitle: boolean = false,
+): DownloadBookView[] {
+  if (selectedBooks.length === 0) return [];
+  const selectedSet = new Set<string>(selectedBooks);
+  const visible = sortDownloadBookViews(filterDownloadBookViews(rows, jobs, view), sortTitle);
+  return visible.filter((book: DownloadBookView): boolean => canSelectDownloadBook(book) && selectedSet.has(book.key));
+}
+
+export function resolveVisibleSelectedBookKeys(
+  rows: readonly DownloadBookView[],
+  jobs: readonly SharedDownloadJob[],
+  view: SharedDownloadBookFilter,
+  selectedBooks: readonly string[],
+): string[] {
+  if (selectedBooks.length === 0) return [];
+  const selectedSet = new Set<string>(selectedBooks);
+  const visible = filterDownloadBookViews(rows, jobs, view);
+  const keys: string[] = [];
+  for (const book of visible) {
+    if (canSelectDownloadBook(book) && selectedSet.has(book.key)) {
+      keys.push(book.key);
+    }
+  }
+  return keys;
+}
+
+export function toggleVisibleSelectAllBookKeys(
+  visibleSelectableKeys: readonly string[],
+  selectedBooks: readonly string[],
+): string[] {
+  if (visibleSelectableKeys.length === 0) {
+    return selectedBooks.slice();
+  }
+  const selectedSet = new Set<string>(selectedBooks);
+  const allVisibleSelected = visibleSelectableKeys.every((key: string): boolean => selectedSet.has(key));
+  const visibleSet = new Set<string>(visibleSelectableKeys);
+  if (allVisibleSelected) {
+    return selectedBooks.filter((key: string): boolean => !visibleSet.has(key));
+  }
+  const next = selectedBooks.slice();
+  for (const key of visibleSelectableKeys) {
+    if (!selectedSet.has(key)) {
+      selectedSet.add(key);
+      next.push(key);
+    }
+  }
+  return next;
 }
 
 const EMPTY_ACTION_CAPABILITIES: SharedDownloadActionCapabilities = {
@@ -176,4 +277,15 @@ export function isSharedDownloadActionAllowed(action: SharedDownloadAction, capa
     case 'cancel': return capabilities.canCancel;
     case 'delete': return capabilities.canDelete;
   }
+}
+
+export function areSharedDownloadActionCapabilitiesEqual(
+  left: SharedDownloadActionCapabilities,
+  right: SharedDownloadActionCapabilities,
+): boolean {
+  return left.canDownload === right.canDownload &&
+    left.canPause === right.canPause &&
+    left.canResume === right.canResume &&
+    left.canCancel === right.canCancel &&
+    left.canDelete === right.canDelete;
 }

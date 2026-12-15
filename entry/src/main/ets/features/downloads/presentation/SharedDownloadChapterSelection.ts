@@ -1,11 +1,15 @@
 import type { DownloadBookView, DownloadChapter } from '../application/DownloadCore';
 import type { SharedDownloadAction, SharedDownloadJob } from '../application/SharedDownloadCoordinator';
 import {
+  areSharedDownloadActionCapabilitiesEqual,
+  downloadBookFilterSignature,
   downloadDeleteIdentity,
+  filterDownloadBookViews,
   isSharedDownloadActionAllowed,
   resolveEligibleBookCapabilities,
   resolveSharedDownloadActionCapabilities,
   type SharedDownloadActionCapabilities,
+  type SharedDownloadBookFilter,
 } from './SharedDownloadActionPolicy';
 
 export type DownloadSheetKind = '' | 'filter' | 'storage' | 'actions' | 'range' | 'delete' | 'cleanup';
@@ -22,9 +26,29 @@ export interface FrozenDownloadChapterSelection {
   readonly bookKey: string;
   readonly sourceId: string;
   readonly bookId: string;
+  readonly addedAt?: number;
   readonly catalogVersion?: string;
   readonly catalogRevision: string;
   readonly chapters: readonly FrozenDownloadChapterSnapshot[];
+}
+
+export interface FrozenDownloadBookSnapshot {
+  readonly key: string;
+  readonly sourceId: string;
+  readonly bookId: string;
+  readonly kind: 'text' | 'manga' | 'audio';
+  readonly addedAt?: number;
+  readonly ready: boolean;
+  readonly confirmed: boolean;
+  readonly catalogVersion?: string;
+  readonly catalogRevision: string;
+  readonly capabilities: SharedDownloadActionCapabilities;
+}
+
+export interface FrozenDownloadBookSelection {
+  readonly openingIdentity: string;
+  readonly filterSignature?: string;
+  readonly books: readonly FrozenDownloadBookSnapshot[];
 }
 
 export interface DownloadChapterMenuState {
@@ -32,6 +56,7 @@ export interface DownloadChapterMenuState {
   readonly targetBook: string;
   readonly selected: readonly number[];
   readonly frozenChapters?: FrozenDownloadChapterSelection;
+  readonly frozenBooks?: FrozenDownloadBookSelection;
   readonly rangeFrozenBook?: FrozenDownloadChapterSelection;
   readonly deleteIdentity: string;
   readonly deleteBookCount?: number;
@@ -93,12 +118,58 @@ function matchFrozenBook(
     !book.confirmed ||
     book.book.sourceId !== snap.sourceId ||
     book.book.bookId !== snap.bookId ||
+    book.book.addedAt !== snap.addedAt ||
     book.catalogVersion !== snap.catalogVersion ||
     downloadCatalogRevision(book) !== snap.catalogRevision
   ) {
     return undefined;
   }
   return book;
+}
+
+function matchFrozenBookSelection(
+  openingIdentity: string,
+  rows: readonly DownloadBookView[],
+  jobs: readonly SharedDownloadJob[],
+  frozen: FrozenDownloadBookSelection | undefined,
+  view?: SharedDownloadBookFilter,
+): DownloadBookView[] | undefined {
+  if (frozen === undefined || openingIdentity !== frozen.openingIdentity) return undefined;
+  if (frozen.filterSignature !== undefined) {
+    if (view === undefined || downloadBookFilterSignature(view) !== frozen.filterSignature) {
+      return undefined;
+    }
+  }
+  const visibleRows = view === undefined ? rows : filterDownloadBookViews(rows, jobs, view);
+  const visibleMap = new Map<string, DownloadBookView>(
+    visibleRows.map((row: DownloadBookView): [string, DownloadBookView] => [row.key, row]),
+  );
+  const jobMap = new Map<string, SharedDownloadJob>(
+    jobs.map((job: SharedDownloadJob): [string, SharedDownloadJob] => [job.key, job]),
+  );
+  const matched: DownloadBookView[] = [];
+  for (const snap of frozen.books) {
+    const book = visibleMap.get(snap.key);
+    if (
+      book === undefined ||
+      book.book.sourceId !== snap.sourceId ||
+      book.book.bookId !== snap.bookId ||
+      book.kind !== snap.kind ||
+      book.book.addedAt !== snap.addedAt ||
+      book.ready !== snap.ready ||
+      book.confirmed !== snap.confirmed ||
+      book.catalogVersion !== snap.catalogVersion ||
+      downloadCatalogRevision(book) !== snap.catalogRevision
+    ) {
+      return undefined;
+    }
+    const currentCaps = resolveEligibleBookCapabilities(book, jobMap.get(book.key));
+    if (!areSharedDownloadActionCapabilitiesEqual(currentCaps, snap.capabilities)) {
+      return undefined;
+    }
+    matched.push(book);
+  }
+  return matched;
 }
 
 function matchFrozenSelection(
@@ -125,11 +196,35 @@ function matchFrozenSelection(
   return matched.length === frozen.chapters.length ? { book, chapters: matched } : undefined;
 }
 
+function intersectVisibleFallbackBooks(
+  rows: readonly DownloadBookView[],
+  jobs: readonly SharedDownloadJob[],
+  fallbackBooks: readonly DownloadBookView[],
+  view?: SharedDownloadBookFilter,
+): DownloadBookView[] {
+  if (view === undefined) {
+    return fallbackBooks.slice();
+  }
+  const visibleMap = new Map<string, DownloadBookView>(
+    filterDownloadBookViews(rows, jobs, view).map((row: DownloadBookView): [string, DownloadBookView] => [row.key, row]),
+  );
+  const resolved: DownloadBookView[] = [];
+  for (const book of fallbackBooks) {
+    const current = visibleMap.get(book.key);
+    if (current !== undefined) {
+      resolved.push(current);
+    }
+  }
+  return resolved;
+}
+
 function resolveActionSelection(
   state: DownloadChapterMenuState,
   openingIdentity: string,
   rows: readonly DownloadBookView[],
+  jobs: readonly SharedDownloadJob[],
   fallbackBooks: readonly DownloadBookView[],
+  view?: SharedDownloadBookFilter,
 ): ResolvedActionSelection {
   if (state.frozenChapters !== undefined) {
     const matched = matchFrozenSelection(openingIdentity, rows, state.frozenChapters);
@@ -138,7 +233,19 @@ function resolveActionSelection(
     }
     return { stale: false, hasConfirmedBook: matched.book.confirmed, books: [matched.book], chapters: matched.chapters };
   }
-  const books = fallbackBooks.slice();
+  if (state.frozenBooks !== undefined) {
+    const matchedBooks = matchFrozenBookSelection(openingIdentity, rows, jobs, state.frozenBooks, view);
+    if (matchedBooks === undefined) {
+      return { stale: true, hasConfirmedBook: false, books: [], chapters: undefined };
+    }
+    return {
+      stale: false,
+      hasConfirmedBook: matchedBooks.some((book: DownloadBookView): boolean => book.confirmed),
+      books: matchedBooks,
+      chapters: undefined,
+    };
+  }
+  const books = intersectVisibleFallbackBooks(rows, jobs, fallbackBooks, view);
   return {
     stale: false,
     hasConfirmedBook: books.some((book: DownloadBookView): boolean => book.confirmed),
@@ -153,6 +260,56 @@ export function clearFrozenChapterMenu(targetBook: string = ''): DownloadChapter
     targetBook,
     selected: [],
     frozenChapters: undefined,
+    frozenBooks: undefined,
+    rangeFrozenBook: undefined,
+    deleteIdentity: '',
+    deleteBookCount: undefined,
+  };
+}
+
+function freezeDownloadBookSelection(
+  openingIdentity: string,
+  books: readonly DownloadBookView[],
+  jobs: readonly SharedDownloadJob[],
+  view?: SharedDownloadBookFilter,
+): FrozenDownloadBookSelection | undefined {
+  if (books.length === 0) return undefined;
+  const jobMap = new Map<string, SharedDownloadJob>(
+    jobs.map((job: SharedDownloadJob): [string, SharedDownloadJob] => [job.key, job]),
+  );
+  return {
+    openingIdentity,
+    filterSignature: view === undefined ? undefined : downloadBookFilterSignature(view),
+    books: books.map((book: DownloadBookView): FrozenDownloadBookSnapshot => ({
+      key: book.key,
+      sourceId: book.book.sourceId,
+      bookId: book.book.bookId,
+      kind: book.kind,
+      addedAt: book.book.addedAt,
+      ready: book.ready,
+      confirmed: book.confirmed,
+      catalogVersion: book.catalogVersion,
+      catalogRevision: downloadCatalogRevision(book),
+      capabilities: resolveEligibleBookCapabilities(book, jobMap.get(book.key)),
+    })),
+  };
+}
+
+export function openFrozenBookMenu(
+  openingIdentity: string,
+  books: readonly DownloadBookView[],
+  jobs: readonly SharedDownloadJob[],
+  view?: SharedDownloadBookFilter,
+  targetBook: string = '',
+): DownloadChapterMenuState | undefined {
+  const frozen = freezeDownloadBookSelection(openingIdentity, books, jobs, view);
+  if (frozen === undefined) return undefined;
+  return {
+    sheet: 'actions',
+    targetBook,
+    selected: [],
+    frozenChapters: undefined,
+    frozenBooks: frozen,
     rangeFrozenBook: undefined,
     deleteIdentity: '',
     deleteBookCount: undefined,
@@ -172,6 +329,7 @@ function freezeDownloadChapterSelection(
     bookKey: book.key,
     sourceId: book.book.sourceId,
     bookId: book.book.bookId,
+    addedAt: book.book.addedAt,
     catalogVersion: book.catalogVersion,
     catalogRevision: downloadCatalogRevision(book),
     chapters: navigable.map((chapter: DownloadChapter): FrozenDownloadChapterSnapshot => ({
@@ -193,6 +351,7 @@ export function freezeDownloadRangeDialog(
     bookKey: book.key,
     sourceId: book.book.sourceId,
     bookId: book.book.bookId,
+    addedAt: book.book.addedAt,
     catalogVersion: book.catalogVersion,
     catalogRevision: downloadCatalogRevision(book),
     chapters: book.chapters.map((chapter: DownloadChapter): FrozenDownloadChapterSnapshot => ({
@@ -251,6 +410,8 @@ export function reconcileFrozenChapterMenu(
   state: DownloadChapterMenuState,
   openingIdentity: string,
   rows: readonly DownloadBookView[],
+  jobs: readonly SharedDownloadJob[] = [],
+  view?: SharedDownloadBookFilter,
 ): { readonly state: DownloadChapterMenuState; readonly stale: boolean } {
   if (state.sheet === 'range' && state.rangeFrozenBook !== undefined) {
     if (matchFrozenBook(openingIdentity, rows, state.rangeFrozenBook) === undefined) {
@@ -258,11 +419,32 @@ export function reconcileFrozenChapterMenu(
     }
     return { state, stale: false };
   }
-  if (state.frozenChapters === undefined || (state.sheet !== 'actions' && state.sheet !== 'delete')) {
+  if (state.sheet !== 'actions' && state.sheet !== 'delete') {
     return { state, stale: false };
   }
-  if (matchFrozenSelection(openingIdentity, rows, state.frozenChapters) === undefined) {
-    return { state: clearFrozenChapterMenu(), stale: true };
+  if (state.frozenChapters !== undefined) {
+    if (matchFrozenSelection(openingIdentity, rows, state.frozenChapters) === undefined) {
+      return { state: clearFrozenChapterMenu(), stale: true };
+    }
+    return { state, stale: false };
+  }
+  if (state.frozenBooks !== undefined) {
+    const matchedBooks = matchFrozenBookSelection(openingIdentity, rows, jobs, state.frozenBooks, view);
+    if (matchedBooks === undefined) {
+      return { state: clearFrozenChapterMenu(), stale: true };
+    }
+    if (state.sheet === 'delete') {
+      const jobMap = new Map<string, SharedDownloadJob>(
+        jobs.map((job: SharedDownloadJob): [string, SharedDownloadJob] => [job.key, job]),
+      );
+      const deleteBooks = matchedBooks.filter((book: DownloadBookView): boolean =>
+        isSharedDownloadActionAllowed('delete', resolveEligibleBookCapabilities(book, jobMap.get(book.key))),
+      );
+      if (deleteBooks.length === 0 || state.deleteIdentity !== downloadDeleteIdentity(deleteBooks)) {
+        return { state: clearFrozenChapterMenu(), stale: true };
+      }
+    }
+    return { state, stale: false };
   }
   return { state, stale: false };
 }
@@ -273,8 +455,9 @@ export function resolveFrozenChapterCapabilities(
   rows: readonly DownloadBookView[],
   jobs: readonly SharedDownloadJob[],
   fallbackBooks: readonly DownloadBookView[],
+  view?: SharedDownloadBookFilter,
 ): SharedDownloadActionCapabilities {
-  const resolved = resolveActionSelection(state, openingIdentity, rows, fallbackBooks);
+  const resolved = resolveActionSelection(state, openingIdentity, rows, jobs, fallbackBooks, view);
   if (resolved.stale) return EMPTY_CAPABILITIES;
   return resolveSharedDownloadActionCapabilities(resolved.books, jobs, resolved.chapters, true);
 }
@@ -287,8 +470,9 @@ function resolveActionGate(
   action: SharedDownloadAction,
   fallbackBooks: readonly DownloadBookView[],
   expectedDeleteIdentity?: string,
+  view?: SharedDownloadBookFilter,
 ): ActionGateResult {
-  const resolved = resolveActionSelection(state, openingIdentity, rows, fallbackBooks);
+  const resolved = resolveActionSelection(state, openingIdentity, rows, jobs, fallbackBooks, view);
   const requiresConfirmed = state.frozenChapters !== undefined || action === 'download' || action === 'delete';
   const jobMap = new Map<string, SharedDownloadJob>(
     jobs.map((job: SharedDownloadJob): [string, SharedDownloadJob] => [job.key, job]),
@@ -301,7 +485,9 @@ function resolveActionGate(
     resolved.stale ||
     (requiresConfirmed && !resolved.hasConfirmedBook) ||
     (expectedDeleteIdentity !== undefined &&
-      expectedDeleteIdentity !== downloadDeleteIdentity(books, resolved.chapters))
+      (expectedDeleteIdentity.length === 0 ||
+        books.length === 0 ||
+        expectedDeleteIdentity !== downloadDeleteIdentity(books, resolved.chapters)))
   ) {
     return { stale: true, allowed: false, books: [], chapters: undefined };
   }
@@ -320,6 +506,7 @@ export function dispatchFrozenChapterAction(
   jobs: readonly SharedDownloadJob[],
   action: SharedDownloadAction,
   fallbackBooks: readonly DownloadBookView[],
+  view?: SharedDownloadBookFilter,
 ): {
   readonly accepted: boolean;
   readonly stale: boolean;
@@ -327,7 +514,7 @@ export function dispatchFrozenChapterAction(
   readonly books: DownloadBookView[];
   readonly chapters?: DownloadChapter[];
 } {
-  const gated = resolveActionGate(state, openingIdentity, rows, jobs, action, fallbackBooks);
+  const gated = resolveActionGate(state, openingIdentity, rows, jobs, action, fallbackBooks, undefined, view);
   if (gated.stale) {
     return { accepted: false, stale: true, nextState: clearFrozenChapterMenu(), books: [], chapters: undefined };
   }
@@ -349,14 +536,21 @@ export function requestFrozenChapterDelete(
   rows: readonly DownloadBookView[],
   jobs: readonly SharedDownloadJob[],
   fallbackBooks: readonly DownloadBookView[],
+  view?: SharedDownloadBookFilter,
 ): { readonly accepted: boolean; readonly stale: boolean; readonly nextState: DownloadChapterMenuState } {
-  const gated = resolveActionGate(state, openingIdentity, rows, jobs, 'delete', fallbackBooks);
+  const gated = resolveActionGate(state, openingIdentity, rows, jobs, 'delete', fallbackBooks, undefined, view);
   if (gated.stale) {
     return { accepted: false, stale: true, nextState: clearFrozenChapterMenu() };
   }
   if (!gated.allowed) {
     return { accepted: false, stale: false, nextState: state };
   }
+  const resolved = resolveActionSelection(state, openingIdentity, rows, jobs, fallbackBooks, view);
+  const frozenBooks = state.frozenBooks ?? (
+    state.frozenChapters === undefined
+      ? freezeDownloadBookSelection(openingIdentity, resolved.books, jobs, view)
+      : undefined
+  );
   return {
     accepted: true,
     stale: false,
@@ -365,6 +559,7 @@ export function requestFrozenChapterDelete(
       targetBook: state.targetBook,
       selected: state.selected,
       frozenChapters: state.frozenChapters,
+      frozenBooks,
       rangeFrozenBook: state.rangeFrozenBook,
       deleteIdentity: downloadDeleteIdentity(gated.books, gated.chapters),
       deleteBookCount: gated.chapters === undefined ? gated.books.length : undefined,
@@ -378,6 +573,7 @@ export function confirmFrozenChapterDelete(
   rows: readonly DownloadBookView[],
   jobs: readonly SharedDownloadJob[],
   fallbackBooks: readonly DownloadBookView[],
+  view?: SharedDownloadBookFilter,
 ): {
   readonly accepted: boolean;
   readonly stale: boolean;
@@ -393,6 +589,7 @@ export function confirmFrozenChapterDelete(
     'delete',
     fallbackBooks,
     state.deleteIdentity,
+    view,
   );
   if (gated.stale) {
     return { accepted: false, stale: true, nextState: clearFrozenChapterMenu(), books: [], chapters: undefined };

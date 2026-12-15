@@ -24,15 +24,18 @@ import { ReaderBottomActionDock } from '../../../ui/surfaces/ReaderBottomActionD
 import { DownloadBookView, DownloadChapter } from '../application/DownloadCore';
 import type { SharedDownloadAction, SharedDownloadJob } from '../application/SharedDownloadCoordinator';
 import {
-  canSelectDownloadBook, downloadChapterRowKey, resolveDownloadChapterRow, sortDownloadBookViews,
+  canSelectDownloadBook, downloadChapterRowKey, filterDownloadBookViews, resolveDownloadChapterRow,
+  resolveVisibleSelectableBookKeys, resolveVisibleSelectedBookKeys, resolveVisibleSelectedDownloadBooks,
+  sortDownloadBookViews, toggleVisibleSelectAllBookKeys,
   type SharedDownloadActionCapabilities,
 } from '../presentation/SharedDownloadActionPolicy';
 import {
   clearFrozenChapterMenu, confirmFrozenChapterDelete, dispatchFrozenChapterAction,
-  freezeDownloadRangeDialog, openFrozenChapterMenu, reconcileFrozenChapterMenu,
+  freezeDownloadRangeDialog, openFrozenBookMenu, openFrozenChapterMenu, reconcileFrozenChapterMenu,
   requestFrozenChapterDelete, resolveFrozenChapterCapabilities, resolveFrozenChapterRead,
   resolveFrozenDownloadRange,
-  type DownloadChapterMenuState, type DownloadSheetKind, type FrozenDownloadChapterSelection,
+  type DownloadChapterMenuState, type DownloadSheetKind, type FrozenDownloadBookSelection,
+  type FrozenDownloadChapterSelection,
 } from '../presentation/SharedDownloadChapterSelection';
 import {
   SharedDownloadPresentation, downloadInitialView, type DownloadDetailRecoveryView, type DownloadPaint,
@@ -113,6 +116,7 @@ export struct SharedDownloadScene {
   private identity: string = '';
   private deleteIdentity: string = '';
   private frozenChapters: FrozenDownloadChapterSelection | undefined = undefined;
+  private frozenBooks: FrozenDownloadBookSelection | undefined = undefined;
   private rangeFrozenBook: FrozenDownloadChapterSelection | undefined = undefined;
   private mounted: boolean = false;
   private publishedRefreshFeedbackKey: string = '';
@@ -157,8 +161,10 @@ export struct SharedDownloadScene {
       targetBook: this.targetBook,
       selected: this.selected,
       frozenChapters: this.frozenChapters,
+      frozenBooks: this.frozenBooks,
       rangeFrozenBook: this.rangeFrozenBook,
       deleteIdentity: this.deleteIdentity,
+      deleteBookCount: this.deleteBookCount > 0 ? this.deleteBookCount : undefined,
     };
   }
 
@@ -167,6 +173,7 @@ export struct SharedDownloadScene {
     this.targetBook = next.targetBook;
     this.selected = next.selected.slice();
     this.frozenChapters = next.frozenChapters;
+    this.frozenBooks = next.frozenBooks;
     this.rangeFrozenBook = next.rangeFrozenBook;
     this.deleteIdentity = next.deleteIdentity;
     this.deleteBookCount = next.deleteBookCount ?? 0;
@@ -211,10 +218,17 @@ export struct SharedDownloadScene {
     this.refreshRecovery = this.presentation.refreshRecovery;
     this.refreshRecoveryBusy = this.presentation.refreshRecoveryBusy;
     this.detailRecoveries = this.presentation.detailRecoveries;
-    const reconciled = reconcileFrozenChapterMenu(this.menuState(), this.identity, this.paint.rows);
+    const wasBookDelete = this.sheet === 'delete' && this.frozenChapters === undefined;
+    const reconciled = reconcileFrozenChapterMenu(
+      this.menuState(),
+      this.identity,
+      this.paint.rows,
+      this.paint.jobs,
+      this.activeMenuFilter(),
+    );
     if (reconciled.stale) {
       this.applyMenuState(reconciled.state);
-      this.onFeedback('目录已更新，请重新选择');
+      this.onFeedback(wasBookDelete ? '书籍或章节已变化，请重新选择要删除的内容' : '目录已更新，请重新选择');
     }
     this.reloadRows();
     this.publishRefreshFeedback();
@@ -238,18 +252,9 @@ export struct SharedDownloadScene {
   }
 
   private reloadRows(): void {
-    const query = this.view.query.trim().toLowerCase();
     const jobs = new Map<string, SharedDownloadJob>();
     for (const job of this.paint.jobs) jobs.set(job.key, job);
-    const matches = this.paint.rows.filter((book: DownloadBookView): boolean => {
-      if (this.view.type !== 'all' && this.view.type !== book.kind) return false;
-      if (query.length > 0 && !`${book.book.title} ${book.book.author ?? ''}`.toLowerCase().includes(query)) return false;
-      if (this.view.state === 'active') return jobs.get(book.key)?.status === 'downloading' || book.running();
-      if (this.view.state === 'saved') return book.saved() > 0;
-      if (this.view.state === 'missing') return book.ready && book.saved() < book.total();
-      return this.view.state === 'all';
-    });
-    sortDownloadBookViews(matches, this.sortTitle);
+    const matches = sortDownloadBookViews(filterDownloadBookViews(this.paint.rows, this.paint.jobs, this.view), this.sortTitle);
     const activeBookKeys = new Set<string>();
     const bookModels = matches.map((book: DownloadBookView): DownloadBookRowModel => {
       activeBookKeys.add(book.key);
@@ -336,6 +341,18 @@ export struct SharedDownloadScene {
     const next = this.assignView({
       query: patch.query, state: patch.state, type: patch.type, listScroll: SHARED_DOWNLOAD_SCROLL_TOP,
     });
+    const wasBookDelete = this.sheet === 'delete' && this.frozenChapters === undefined;
+    const reconciled = reconcileFrozenChapterMenu(
+      this.menuState(),
+      this.identity,
+      this.paint.rows,
+      this.paint.jobs,
+      next.detailKey.length === 0 ? next : undefined,
+    );
+    if (reconciled.stale) {
+      this.applyMenuState(reconciled.state);
+      this.onFeedback(wasBookDelete ? '书籍或章节已变化，请重新选择要删除的内容' : '目录已更新，请重新选择');
+    }
     this.reloadRows();
     this.presentation.updateView(this.identity, next);
     if (next.detailKey.length === 0) this.restoreScroll(SHARED_DOWNLOAD_SCROLL_TOP);
@@ -343,8 +360,8 @@ export struct SharedDownloadScene {
 
   private showDetail(detailKey: string): void {
     this.saveView();
-    if (this.sheet.length > 0 || this.frozenChapters !== undefined || this.rangeFrozenBook !== undefined ||
-      this.selected.length > 0 || this.targetBook.length > 0) {
+    if (this.sheet.length > 0 || this.frozenChapters !== undefined || this.frozenBooks !== undefined ||
+      this.rangeFrozenBook !== undefined || this.selected.length > 0 || this.targetBook.length > 0) {
       this.applyMenuState(clearFrozenChapterMenu());
     }
     // Only branch replacement supplies an animation clock. The page, its input
@@ -388,15 +405,50 @@ export struct SharedDownloadScene {
   private detail(): DownloadBookView | undefined { return this.paint.rows.find(book => book.key === this.view.detailKey); }
   private chosenBook(): DownloadBookView | undefined { return this.paint.rows.find(book => book.key === this.targetBook); }
 
+  private activeMenuFilter(): SharedDownloadViewState | undefined {
+    return this.view.detailKey.length === 0 ? this.view : undefined;
+  }
+
+  private visibleSelectedBooks(): DownloadBookView[] {
+    return resolveVisibleSelectedDownloadBooks(
+      this.paint.rows,
+      this.paint.jobs,
+      this.view,
+      this.selectedBooks,
+      this.sortTitle,
+    );
+  }
+
+  private visibleSelectedBookCount(): number {
+    return resolveVisibleSelectedBookKeys(
+      this.paint.rows,
+      this.paint.jobs,
+      this.view,
+      this.selectedBooks,
+    ).length;
+  }
+
   private targetBooks(): DownloadBookView[] {
+    if (this.selecting && this.targetBook.length === 0) {
+      return this.visibleSelectedBooks();
+    }
     const book = this.chosenBook();
-    return this.selecting && this.targetBook.length === 0
-      ? this.paint.rows.filter(row => this.selectedBooks.includes(row.key))
-      : book === undefined ? [] : [book];
+    if (book === undefined) return [];
+    if (this.view.detailKey.length === 0) {
+      return filterDownloadBookViews([book], this.paint.jobs, this.view);
+    }
+    return [book];
   }
 
   private actionCapabilities(): SharedDownloadActionCapabilities {
-    return resolveFrozenChapterCapabilities(this.menuState(), this.identity, this.paint.rows, this.paint.jobs, this.targetBooks());
+    return resolveFrozenChapterCapabilities(
+      this.menuState(),
+      this.identity,
+      this.paint.rows,
+      this.paint.jobs,
+      this.targetBooks(),
+      this.activeMenuFilter(),
+    );
   }
 
   private chapterKey(book: string, chapter: number): string {
@@ -453,19 +505,27 @@ export struct SharedDownloadScene {
 
   private openBookActions(book: DownloadBookView): void {
     if (!this.current()) return;
-    this.applyMenuState(clearFrozenChapterMenu(book.key));
-    this.sheet = 'actions';
+    const filter = this.activeMenuFilter();
+    const visible = filter === undefined ? [book] : filterDownloadBookViews([book], this.paint.jobs, filter);
+    if (visible.length === 0) return;
+    const opened = openFrozenBookMenu(this.identity, visible, this.paint.jobs, filter, book.key);
+    if (opened !== undefined) {
+      this.applyMenuState(opened);
+    }
+  }
+
+  private openSelectedBooksActions(): void {
+    if (!this.current()) return;
+    const visibleTargets = this.visibleSelectedBooks();
+    if (visibleTargets.length === 0) return;
+    const opened = openFrozenBookMenu(this.identity, visibleTargets, this.paint.jobs, this.activeMenuFilter());
+    if (opened !== undefined) {
+      this.applyMenuState(opened);
+    }
   }
 
   private visibleSelectableBookKeys(): string[] {
-    const keys: string[] = [];
-    for (let index = 0; index < this.books.totalCount(); index++) {
-      const row = this.books.getData(index);
-      if (row.selectable) {
-        keys.push(row.key);
-      }
-    }
-    return keys;
+    return resolveVisibleSelectableBookKeys(this.paint.rows, this.paint.jobs, this.view, this.sortTitle);
   }
 
   private allVisibleSelected(): boolean {
@@ -477,7 +537,7 @@ export struct SharedDownloadScene {
     if (!this.current()) return;
     const keys = this.visibleSelectableBookKeys();
     if (keys.length === 0) return;
-    this.selectedBooks = this.allVisibleSelected() ? [] : keys;
+    this.selectedBooks = toggleVisibleSelectAllBookKeys(keys, this.selectedBooks);
   }
 
   private detailSavedSummary(book: DownloadBookView | undefined): string {
@@ -492,7 +552,15 @@ export struct SharedDownloadScene {
 
   private perform(action: SharedDownloadAction): void {
     if (!this.current()) return;
-    const result = dispatchFrozenChapterAction(this.menuState(), this.identity, this.paint.rows, this.paint.jobs, action, this.targetBooks());
+    const result = dispatchFrozenChapterAction(
+      this.menuState(),
+      this.identity,
+      this.paint.rows,
+      this.paint.jobs,
+      action,
+      this.targetBooks(),
+      this.activeMenuFilter(),
+    );
     if (result.stale) {
       this.applyMenuState(result.nextState);
       this.onFeedback('目录已更新，请重新选择');
@@ -771,7 +839,7 @@ export struct SharedDownloadScene {
       storageBusy: this.paint.storageBusy,
       selectedCount: this.selected.length,
       selecting: this.selecting,
-      selectedBookCount: this.selectedBooks.length,
+      selectedBookCount: this.visibleSelectedBookCount(),
       rangeFirst: this.rangeFirst,
       rangeLast: this.rangeLast,
       capabilities: this.actionCapabilities(),
@@ -786,7 +854,14 @@ export struct SharedDownloadScene {
       onRequestCleanup: (): void => { this.sheet = 'cleanup'; },
       onPerformAction: (action: SharedDownloadAction): void => this.perform(action),
       onRequestDelete: (): void => {
-        const result = requestFrozenChapterDelete(this.menuState(), this.identity, this.paint.rows, this.paint.jobs, this.targetBooks());
+        const result = requestFrozenChapterDelete(
+          this.menuState(),
+          this.identity,
+          this.paint.rows,
+          this.paint.jobs,
+          this.targetBooks(),
+          this.activeMenuFilter(),
+        );
         if (result.stale) {
           this.applyMenuState(result.nextState);
           this.onFeedback('目录已更新，请重新选择');
@@ -814,7 +889,14 @@ export struct SharedDownloadScene {
       void this.presentation.storageAction(this.identity, undefined, this.onFeedback);
     } else if (this.sheet === 'delete') {
       const wasChapterSelection = this.frozenChapters !== undefined;
-      const result = confirmFrozenChapterDelete(this.menuState(), this.identity, this.paint.rows, this.paint.jobs, this.targetBooks());
+      const result = confirmFrozenChapterDelete(
+        this.menuState(),
+        this.identity,
+        this.paint.rows,
+        this.paint.jobs,
+        this.targetBooks(),
+        this.activeMenuFilter(),
+      );
       if (result.stale) {
         this.applyMenuState(result.nextState);
         this.onFeedback(wasChapterSelection ? '目录已更新，请重新选择' : '书籍或章节已变化，请重新选择要删除的内容');
@@ -943,7 +1025,7 @@ export struct SharedDownloadScene {
   private selectionDockContent() {
     Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,
       space: { main: LengthMetrics.vp(10), cross: LengthMetrics.vp(6) } }) {
-      Text(`已选 ${this.selectedBooks.length} 项`).fontSize(13.5).lineHeight('18fp').fontWeight(FontWeight.Medium)
+      Text(`已选 ${this.visibleSelectedBookCount()} 项`).fontSize(13.5).lineHeight('18fp').fontWeight(FontWeight.Medium)
         .fontFeature('"tnum" 1').fontColor(readerAppColor('app.text.heading', this.scheme)).flexGrow(1);
       if (this.systemFontScale >= 1.6) { this.selectAllButton(); }
       if (this.actionCapabilities().canPause) {
@@ -972,15 +1054,12 @@ export struct SharedDownloadScene {
       ReaderButton({
         label: '操作',
         focusId: 'reader-download:dock-actions',
-        variant: this.selectedBooks.length > 0 ? 'primary' : 'subtle',
+        variant: this.visibleSelectedBookCount() > 0 ? 'primary' : 'subtle',
         visualSize: 'small',
         scheme: this.scheme,
-        actionEnabled: this.selectedBooks.length > 0,
+        actionEnabled: this.visibleSelectedBookCount() > 0,
         onAction: (): void => {
-          if (this.current() && this.selectedBooks.length > 0) {
-            this.applyMenuState(clearFrozenChapterMenu());
-            this.sheet = 'actions';
-          }
+          this.openSelectedBooksActions();
         },
       });
     }.width('100%').constraintSize({ maxWidth: 420 }).padding({ left: 16, right: 16 });
