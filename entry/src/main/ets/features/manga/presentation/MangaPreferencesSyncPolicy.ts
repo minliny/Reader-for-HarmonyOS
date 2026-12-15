@@ -1,3 +1,4 @@
+import { errorMessageOf } from '../../../common/ErrorMessage';
 import type { ReaderSettingsSnapshot } from '../../../common/reading/ReaderSettingsState';
 
 export interface MangaReadingPreferencesView {
@@ -12,6 +13,23 @@ export interface MangaPreferenceWriteTicket {
   readonly previous: MangaReadingPreferencesView;
 }
 
+export interface MangaSettingsWriteFactsSnapshot {
+  readonly pendingReconciliation: boolean;
+  readonly accepted?: ReaderSettingsSnapshot;
+  readonly saved?: ReaderSettingsSnapshot;
+}
+
+export interface MangaBackgroundSelectionCoordination {
+  readonly previousScheme: 'day' | 'night';
+  readonly targetScheme: 'day' | 'night';
+  readonly background: 'paper' | 'ink';
+  readonly isCurrent: () => boolean;
+  readonly selectTheme: (scheme: 'day' | 'night') => Promise<void>;
+  readonly persistBackground: (background: 'paper' | 'ink') => Promise<void>;
+  readonly onRevertFailure?: (reason: string) => void;
+  readonly onFailure: (message: string, reason: string) => void;
+}
+
 export function mangaPreferencesFromSettings(snapshot: ReaderSettingsSnapshot | undefined): MangaReadingPreferencesView {
   const fitMode = snapshot?.mangaFit ?? 'source';
   return {
@@ -20,6 +38,45 @@ export function mangaPreferencesFromSettings(snapshot: ReaderSettingsSnapshot | 
     fit: fitMode === 'contain',
     showPageNumbers: snapshot?.mangaPageNumbers ?? true,
   };
+}
+
+/** Prefers the durable `saved` snapshot so failed optimistic `accepted` state never overwrites rolled-back UI. */
+export function readConfirmedGatewaySettings(
+  facts: MangaSettingsWriteFactsSnapshot | undefined,
+  acceptedFallback: ReaderSettingsSnapshot | undefined,
+): ReaderSettingsSnapshot | undefined {
+  if (facts === undefined) return acceptedFallback;
+  if (facts.saved !== undefined) return facts.saved;
+  return facts.pendingReconciliation ? undefined : (facts.accepted ?? acceptedFallback);
+}
+
+/** Coordinates theme selection and mangaBackground persistence, reverting theme if background persistence fails. */
+export async function coordinateMangaBackgroundSelection(
+  options: MangaBackgroundSelectionCoordination,
+): Promise<'saved' | 'failed'> {
+  try {
+    await options.selectTheme(options.targetScheme);
+  } catch (error) {
+    if (options.isCurrent()) {
+      options.onFailure('漫画底色设置保存失败', errorMessageOf(error));
+    }
+    return 'failed';
+  }
+  if (!options.isCurrent()) return 'failed';
+  try {
+    await options.persistBackground(options.background);
+    return 'saved';
+  } catch (error) {
+    if (options.isCurrent()) {
+      try {
+        await options.selectTheme(options.previousScheme);
+      } catch (revertError) {
+        options.onRevertFailure?.(errorMessageOf(revertError));
+      }
+      options.onFailure('漫画底色设置保存失败', errorMessageOf(error));
+    }
+    return 'failed';
+  }
 }
 
 function sameMangaPreferencesView(a: MangaReadingPreferencesView, b: MangaReadingPreferencesView): boolean {

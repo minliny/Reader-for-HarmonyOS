@@ -29,7 +29,7 @@ import { ReaderNativeAlertOwner, type ReaderNativeAlertOptions } from '../../../
 import { ReaderDialogHost } from '../../../ui/surfaces/ReaderDialogHost';
 import { DialogActionView, ReaderDialogSurface, readerDialogCardTransition, readerDialogScrimTransition } from '../../../ui/surfaces/ReaderDialogSurface';
 import { emptyRulesManagementSnapshot, projectRulesRecoveryNotice, RulesManagementPresentation,
-  validateRulesSubscriptionPreviewApply, type RulesManagementSnapshot } from '../presentation/RulesManagementPresentation';
+  type RulesManagementSnapshot } from '../presentation/RulesManagementPresentation';
 import { RULES_MANAGEMENT_SETTINGS_ACTION_ID } from '../presentation/SettingsNavigationItems';
 
 type RulesTab = 'replace' | 'txt' | 'dict' | 'subscription';
@@ -440,12 +440,8 @@ export struct RulesManagementPage {
       }
     }
   }
-  private canApplyPreview(): boolean {
-    return this.current(true) && validateRulesSubscriptionPreviewApply(this.snapshot, this.selected, {
-      expectedPlanId: this.previewPlan,
-      expectedReadGeneration: this.previewReadGeneration,
-      expectedSubscriptionId: this.previewSubscriptionId,
-    }).ok;
+  private canApplyPreviewSurface(): boolean {
+    return this.current(true) && this.snapshot.baselinePending !== true;
   }
   private refreshRows(): void {
     let rows: RuleRow[] = [];
@@ -701,12 +697,11 @@ export struct RulesManagementPage {
         preview: this.snapshot.preview,
         selected: this.selected,
         busy: this.snapshot.busy,
-        applyEnabled: this.canApplyPreview(),
+        applyEnabled: this.canApplyPreviewSurface(),
         identity: this.identity,
-        canWrite: (): boolean => this.canApplyPreview(),
+        canWrite: (): boolean => this.current(true),
         onClose: (): void => this.closeDialog(),
         onApply: (): void => {
-          if (!this.canApplyPreview()) return;
           this.actions()?.applySubscriptionPreview(this.selected.slice(), this.identity, {
             expectedPlanId: this.previewPlan,
             expectedReadGeneration: this.previewReadGeneration,

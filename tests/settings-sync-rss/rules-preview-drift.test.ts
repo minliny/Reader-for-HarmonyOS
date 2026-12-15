@@ -64,7 +64,7 @@ const hooks = registerStrictHarmonyHooks({
   stripEtsDecorators: true,
 });
 
-const { RulesManagementPresentation } =
+const { RulesManagementPresentation, validateRulesSubscriptionPreviewApply } =
   await import('../../entry/src/main/ets/features/settings/presentation/RulesManagementPresentation.ets');
 hooks.deregister();
 
@@ -154,9 +154,35 @@ test('§3: applySubscriptionPreview blocks drifted subscription, expired preview
   await waitUntil(() => !presentation.snapshot.busy, 'missing subscription blocked');
   assert.equal(harness.applyCalls, 0);
 
-  // 4. Restore subscription & refresh preview with expired deadline -> 0 writes.
+  // 4. Restore subscription & refresh preview, then verify baselinePending === true blocks with 0 writes.
   harness.subscriptions = [sub];
   await presentation.refreshLists(id, presentation.snapshot.readGeneration);
+  presentation.refreshRuleSubscription(sub, id);
+  await waitUntil(() => !presentation.snapshot.busy && presentation.snapshot.preview !== undefined, 'preview ready for baselinePending test');
+  const pendingPlanId = presentation.snapshot.preview!.planId;
+  const pendingReadGen = presentation.snapshot.readGeneration ?? 0;
+
+  assert.equal(
+    validateRulesSubscriptionPreviewApply({ ...presentation.snapshot, baselinePending: true }, ['r-add'], {
+      expectedSubscriptionId: 10,
+      expectedPlanId: pendingPlanId,
+      expectedReadGeneration: pendingReadGen,
+    }).ok,
+    false,
+  );
+  const internalSnap = (presentation as unknown as { snapshot: { baselinePending?: boolean } }).snapshot;
+  const savedBaselinePending = internalSnap.baselinePending;
+  internalSnap.baselinePending = true;
+  presentation.applySubscriptionPreview(['r-add'], id, {
+    expectedSubscriptionId: 10,
+    expectedPlanId: pendingPlanId,
+    expectedReadGeneration: pendingReadGen,
+  });
+  await waitUntil(() => !presentation.snapshot.busy, 'baselinePending blocked');
+  assert.equal(harness.applyCalls, 0);
+  internalSnap.baselinePending = savedBaselinePending;
+
+  // 5. Expired preview deadline -> 0 writes and honest expired message.
   harness.preview = {
     subscriptionId: 10,
     planId: '10:plan-expired',
@@ -174,6 +200,7 @@ test('§3: applySubscriptionPreview blocks drifted subscription, expired preview
   });
   await waitUntil(() => !presentation.snapshot.busy, 'expired preview blocked');
   assert.equal(harness.applyCalls, 0);
+  assert.equal(presentation.snapshot.message, '订阅预览已过期，请重新核对');
 
   // 5. Fresh valid preview succeeds once when fence matches.
   harness.preview = {

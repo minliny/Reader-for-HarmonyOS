@@ -4,6 +4,7 @@ import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingF
 import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
 import type { RemoteReadingPositionContext, RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
+import type { SourceSwitchCompletionPresentation } from '../../../common/SourceSwitchCompletionPresentation';
 import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import type { ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFeedback';
 import type {

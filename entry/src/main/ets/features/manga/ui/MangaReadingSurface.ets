@@ -12,6 +12,7 @@ import { EMPTY_READING_DIRECTORY_RECOVERY, type ReadingDirectoryRecovery } from 
 import { ReaderWindowCoordinator, ReaderWindowChromeStyle, ReaderWindowPolicy, ReaderWindowPolicyOwner } from '../../../app/ReaderWindowCoordinator';
 import { ReaderThemeHost } from '../../../app/ReaderThemeHost';
 import type { ReaderMangaPreferences, ReaderSettingsGateway } from '../../reading/application/ReaderSettingsGateway';
+import type { ReaderSettingsSnapshot } from '../../../common/reading/ReaderSettingsState';
 import { ReadingSessionGateway } from '../../reading/application/ReadingSessionGateway';
 import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
 import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
@@ -73,7 +74,9 @@ import {
 import { publishMangaPresentationRevision } from '../presentation/MangaSourceSwitchPresentation';
 import {
   MangaReadingPreferencesCoordinator,
+  coordinateMangaBackgroundSelection,
   mangaPreferencesFromSettings,
+  readConfirmedGatewaySettings,
   type MangaReadingPreferencesView,
 } from '../presentation/MangaPreferencesSyncPolicy';
 import { ReaderMangaDownloadPopup } from './ReaderMangaDownloadPopup';
@@ -290,8 +293,9 @@ export struct MangaReadingSurface {
     this.windowPolicyOwner = new ReaderWindowPolicyOwner((): boolean =>
       this.mounted && this.isReaderIdentityCurrent() && this.foreground && this.windowChromeActive);
     const appearGeneration = this.generation;
-    const initial = mangaPreferencesFromSettings(this.settingsGateway?.current());
-    this.prefsCoordinator.syncFromGateway(this.settingsGateway?.current());
+    const confirmed = this.readConfirmedSettingsSnapshot();
+    const initial = mangaPreferencesFromSettings(confirmed);
+    this.prefsCoordinator.syncFromGateway(confirmed);
     this.applyMangaPreferencesView(initial);
     void this.settingsGateway?.waitForMangaSettings((): boolean => this.current(appearGeneration))
       .then((ready: boolean): void => {
@@ -1216,6 +1220,21 @@ export struct MangaReadingSurface {
     return undefined;
   }
 
+  private notifyPreferenceSaveFailure(message: string, key: string = 'manga-prefs-save-fail'): void {
+    if (!this.current()) return;
+    this.transientFeedback.show(
+      (): Object => this.getUIContext(),
+      { message, tone: 'error', key },
+      (): boolean => this.current() && this.foreground,
+    );
+  }
+
+  private readConfirmedSettingsSnapshot(): ReaderSettingsSnapshot | undefined {
+    const gateway = this.settingsGateway;
+    if (gateway === undefined) return undefined;
+    return readConfirmedGatewaySettings(gateway.writeFacts(), gateway.current());
+  }
+
   private applyMangaPreferencesView(view: MangaReadingPreferencesView): void {
     const fitChanged = this.fit !== view.fit;
     if (this.horizontal !== view.horizontal) this.horizontal = view.horizontal;
@@ -1226,7 +1245,7 @@ export struct MangaReadingSurface {
   }
 
   private syncMangaSettingsFromGateway(): void {
-    const synced = this.prefsCoordinator.syncFromGateway(this.settingsGateway?.current());
+    const synced = this.prefsCoordinator.syncFromGateway(this.readConfirmedSettingsSnapshot());
     if (synced !== undefined) {
       this.applyMangaPreferencesView(synced);
     }
@@ -1256,21 +1275,20 @@ export struct MangaReadingSurface {
     try {
       await gateway.updateMangaPreferences(patch, (): boolean => this.current(generation));
       if (this.current(generation)) {
-        const saved = gateway.writeFacts().saved ?? gateway.current();
-        const settled = this.prefsCoordinator.succeedWrite(ticket, saved);
+        const settled = this.prefsCoordinator.succeedWrite(ticket, this.readConfirmedSettingsSnapshot());
         if (settled !== undefined) this.applyMangaPreferencesView(settled);
       }
     } catch (error) {
       const message = errorMessageOf(error);
-      if (!this.current(generation) || message === 'READER_SETTINGS_OWNER_SUPERSEDED') {
+      if (!this.current(generation)) {
         return;
       }
-      const rollback = this.prefsCoordinator.failWrite(ticket, gateway.writeFacts().saved);
+      const rollback = this.prefsCoordinator.failWrite(ticket, this.readConfirmedSettingsSnapshot());
       if (rollback !== undefined) {
         this.applyMangaPreferencesView(rollback);
       }
       hilog.warn(0x5244, 'Reader', 'Manga preference persist failed: %{private}s', message);
-      this.onSaveFailure('漫画设置保存失败，已恢复原设置');
+      this.notifyPreferenceSaveFailure('漫画设置保存失败，已恢复原设置');
     }
   }
 
@@ -1278,29 +1296,29 @@ export struct MangaReadingSurface {
     if (!this.canAct()) return;
     this.rearmScreenAwake();
     const generation = this.generation;
-    try {
-      await ReaderThemeHost.selectManga(targetScheme, (): boolean => this.current(generation));
-    } catch (error) {
-      const message = errorMessageOf(error);
-      if (message !== 'THEME_OWNER_CHANGED' && this.current(generation)) {
-        hilog.warn(0x5244, 'Reader', 'Manga theme selection failed: %{private}s', message);
-        this.onSaveFailure('漫画底色设置保存失败');
-      }
-      return;
-    }
-    if (!this.current(generation) || this.settingsGateway === undefined) return;
-    try {
-      await this.settingsGateway.updateMangaPreferences(
-        { mangaBackground: background },
-        (): boolean => this.current(generation),
-      );
-    } catch (error) {
-      const message = errorMessageOf(error);
-      if (message !== 'READER_SETTINGS_OWNER_SUPERSEDED' && this.current(generation)) {
-        hilog.warn(0x5244, 'Reader', 'Manga background persist failed: %{private}s', message);
-        this.onSaveFailure('漫画底色设置保存失败');
-      }
-    }
+    const previousScheme: 'day' | 'night' = this.scheme === 'night' ? 'night' : 'day';
+    const gateway = this.settingsGateway;
+    await coordinateMangaBackgroundSelection({
+      previousScheme,
+      targetScheme,
+      background,
+      isCurrent: (): boolean => this.current(generation),
+      selectTheme: (scheme: 'day' | 'night'): Promise<void> =>
+        ReaderThemeHost.selectManga(scheme, (): boolean => this.current(generation)),
+      persistBackground: (bg: 'paper' | 'ink'): Promise<void> =>
+        gateway === undefined
+          ? Promise.resolve()
+          : gateway.updateMangaPreferences({ mangaBackground: bg }, (): boolean => this.current(generation)),
+      onRevertFailure: (reason: string): void => {
+        hilog.warn(0x5244, 'Reader', 'Manga theme revert failed: %{private}s', reason);
+      },
+      onFailure: (feedbackMessage: string, reason: string): void => {
+        hilog.warn(0x5244, 'Reader', 'Manga background persist failed: %{private}s', reason);
+        if (this.current(generation)) {
+          this.notifyPreferenceSaveFailure(feedbackMessage, 'manga-bg-save-fail');
+        }
+      },
+    });
   }
 
   private setFitMode(mode: 'source' | 'width' | 'contain'): void {
@@ -2411,6 +2429,7 @@ export struct MangaReadingSurface {
         nativeId: 'reader-manga-mode-sheet',
         hasHeader: true,
         scrollable: true,
+        hostTransientToast: true,
         header: (): void => { this.modeSheetHeader(); },
         content: (): void => { this.modeSheetBody(); },
         onRequestClose: (): void => { this.modeSheet = false; this.syncWindow(); },
@@ -2424,6 +2443,7 @@ export struct MangaReadingSurface {
         nativeId: 'reader-manga-settings-sheet',
         hasHeader: true,
         scrollable: true,
+        hostTransientToast: true,
         header: (): void => { this.settingsSheetHeader(); },
         content: (): void => { this.settingsSheetBody(); },
         onRequestClose: (): void => { this.settingsSheet = false; this.syncWindow(); },
