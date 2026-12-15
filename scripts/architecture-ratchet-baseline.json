@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "featureUiToPlatform": {
     "count": 0,
     "edges": []
@@ -29,6 +29,121 @@
     "source->settings": 2,
     "sync->bookshelf": 3
   },
+  "crossFeatureEdgesByFile": {
+    "features/bookshelf/application/BookshelfFlowGateway.ts": {
+      "bookshelf->source": 1
+    },
+    "features/bookshelf/application/LocalBookImportGateway.ts": {
+      "bookshelf->reading": 1
+    },
+    "features/bookshelf/ui/BookshelfScene.ets": {
+      "bookshelf->reading": 2
+    },
+    "features/discover/application/DiscoverOrchestrator.ets": {
+      "discover->source": 1
+    },
+    "features/downloads/application/DownloadCore.ts": {
+      "downloads->manga": 1,
+      "downloads->reading": 1
+    },
+    "features/downloads/application/SharedDownloadCoordinator.ts": {
+      "downloads->manga": 1,
+      "downloads->reading": 4
+    },
+    "features/downloads/presentation/SharedDownloadPresentation.ets": {
+      "downloads->bookshelf": 1,
+      "downloads->reading": 2
+    },
+    "features/manga/presentation/MangaSourceSwitchPresentation.ets": {
+      "manga->reading": 1,
+      "manga->source": 2
+    },
+    "features/manga/ui/MangaReadingSurface.ets": {
+      "manga->reading": 3
+    },
+    "features/manga/ui/ReaderMangaDownloadPopup.ets": {
+      "manga->reading": 2
+    },
+    "features/reading/application/BookAcquisitionCoordinator.ts": {
+      "reading->manga": 1
+    },
+    "features/reading/application/ReaderChineseConversionGateway.ts": {
+      "reading->settings": 1
+    },
+    "features/reading/application/ReaderControlReplaceGateway.ts": {
+      "reading->settings": 1
+    },
+    "features/reading/application/ReaderDirectoryRulesGateway.ts": {
+      "reading->settings": 1
+    },
+    "features/reading/application/ReadingEntryLifecycle.ts": {
+      "reading->bookshelf": 2,
+      "reading->manga": 1,
+      "reading->source": 1
+    },
+    "features/reading/application/ReadingOfflineGateway.ts": {
+      "reading->manga": 1
+    },
+    "features/reading/application/ReadingOfflineHost.ts": {
+      "reading->manga": 1
+    },
+    "features/reading/presentation/ReaderDirectoryOperations.ts": {
+      "reading->downloads": 1
+    },
+    "features/reading/ui/LocalReadingExperience.ets": {
+      "reading->settings": 1
+    },
+    "features/reading/ui/ReaderFullDirectory.ets": {
+      "reading->manga": 1
+    },
+    "features/reading/ui/ReaderReadingSurfaceHost.ets": {
+      "reading->source": 2
+    },
+    "features/reading/ui/ReaderShell.ets": {
+      "reading->manga": 1,
+      "reading->source": 1
+    },
+    "features/search/presentation/LibrarySearchPresentation.ets": {
+      "search->reading": 2
+    },
+    "features/settings/application/SettingsGateway.ts": {
+      "settings->downloads": 1,
+      "settings->reading": 1
+    },
+    "features/settings/presentation/SettingsRestoreDefaultsCoordinator.ts": {
+      "settings->bookshelf": 1,
+      "settings->reading": 2
+    },
+    "features/settings/ui/SettingsPage.ets": {
+      "settings->bookshelf": 1,
+      "settings->sync": 2
+    },
+    "features/source/application/SourceGateway.ts": {
+      "source->settings": 1
+    },
+    "features/source/application/SourceOrchestrator.ts": {
+      "source->settings": 1
+    },
+    "features/source/application/SourceSwitchGateway.ts": {
+      "source->search": 1
+    },
+    "features/source/application/SourceSwitchHost.ts": {
+      "source->manga": 2,
+      "source->reading": 1
+    },
+    "features/source/ui/SourceSwitchCompletionOverlay.ets": {
+      "source->reading": 1
+    },
+    "features/sync/application/SyncGateway.ts": {
+      "sync->bookshelf": 1
+    },
+    "features/sync/ui/ReaderWebDavLibraryPanel.ets": {
+      "sync->bookshelf": 1
+    },
+    "features/sync/ui/SyncSurface.ets": {
+      "sync->bookshelf": 1
+    }
+  },
   "bareEmptyCatches": {
     "total": 0,
     "fileCount": 0,
@@ -42,23 +157,290 @@
       ]
     },
     "mutableStaticFiles": {
-      "count": 5,
+      "count": 6,
       "files": [
         "app/ReaderRuntimeOwner.ts",
         "app/ReaderStartupContentOwner.ts",
         "common/ReaderStartupTrace.ts",
         "entryability/EntryAbility.ets",
-        "platform/interaction/HarmonySmartGestureHost.ets"
+        "platform/interaction/HarmonySmartGestureHost.ets",
+        "ui/platform/ReaderNativeAlertWindow.ts"
       ]
     },
     "nonComponentUiFiles": {
-      "count": 131
+      "count": 130,
+      "files": [
+        "features/reading/ui/BookTurnTextureCapture.ts",
+        "features/reading/ui/LocalBookDetailModel.ets",
+        "features/reading/ui/ReaderAppearanceRenderStyle.ts",
+        "features/reading/ui/ReaderAutoPageCoordinator.ts",
+        "features/reading/ui/ReaderAutoPageState.ts",
+        "features/reading/ui/ReaderAuxiliarySessionHost.ets",
+        "features/reading/ui/ReaderBrightnessSession.ts",
+        "features/reading/ui/ReaderChapterSessionController.ets",
+        "features/reading/ui/ReaderContentSearchDataSource.ets",
+        "features/reading/ui/ReaderContinuousReadingProjection.ts",
+        "features/reading/ui/ReaderControlDirectoryGeometry.ts",
+        "features/reading/ui/ReaderControlDirectoryOperationsHost.ets",
+        "features/reading/ui/ReaderControlLayout.ts",
+        "features/reading/ui/ReaderControlListPositioning.ts",
+        "features/reading/ui/ReaderDynamicHighlight.ts",
+        "features/reading/ui/ReaderLayoutGeometry.ts",
+        "features/reading/ui/ReaderNativeParagraph.ets",
+        "features/reading/ui/ReaderNativeTextMeasurement.ets",
+        "features/reading/ui/ReaderPageChromeAndContinuousController.ets",
+        "features/reading/ui/ReaderPageChromeLayout.ts",
+        "features/reading/ui/ReaderPageGeometryHost.ets",
+        "features/reading/ui/ReaderPageGestureState.ts",
+        "features/reading/ui/ReaderPageTurnController.ets",
+        "features/reading/ui/ReaderPaginationController.ets",
+        "features/reading/ui/ReaderPhysicalPaginationOwner.ts",
+        "features/reading/ui/ReaderPlaybackAndControlController.ets",
+        "features/reading/ui/ReaderReadingMeasurementNative.ets",
+        "features/reading/ui/ReaderSessionCapsuleModel.ts",
+        "features/reading/ui/ReaderSessionLaunchController.ts",
+        "features/reading/ui/ReaderSessionLaunchPresentation.ts",
+        "features/reading/ui/ReaderSessionMorphState.ts",
+        "features/reading/ui/ReaderTextSelectionPolicy.ts",
+        "features/reading/ui/ReaderTtsPageFollow.ts",
+        "features/reading/ui/ReaderUIFrameCallback.ets",
+        "features/reading/ui/ReaderViewportAndPrefsController.ets",
+        "features/reading/ui/ReadingRenderState.ets",
+        "features/reading/ui/ReadingSessionContext.ets",
+        "features/source/ui/SourceSwitchNovelPresentation.ts",
+        "ui/chrome/ReaderReadingTopBarSubtitle.ts",
+        "ui/controls/ReaderAccessibilityActions.ets",
+        "ui/controls/ReaderActionAccessibility.ets",
+        "ui/controls/ReaderControlSpecs.ets",
+        "ui/controls/ReaderLabeledIconActionSpecs.ets",
+        "ui/controls/ReaderOptionGroupGeometry.ts",
+        "ui/controls/ReaderTouchHaptic.ets",
+        "ui/controls/ReaderTouchHapticPolicy.ts",
+        "ui/feedback/ReaderRecoveryView.ts",
+        "ui/feedback/ReaderTransientAnnouncement.ets",
+        "ui/feedback/ReaderTransientFeedback.ts",
+        "ui/foundation/MangaDirectoryPressFeedback.ets",
+        "ui/foundation/MotionSpec.ets",
+        "ui/foundation/MotionTimeline.ts",
+        "ui/foundation/ProductMotionTiming.ts",
+        "ui/foundation/ReaderActionIconResources.ets",
+        "ui/foundation/ReaderAppColors.ts",
+        "ui/foundation/ReaderColorArgb.ts",
+        "ui/foundation/ReaderDelayedRowPress.ts",
+        "ui/foundation/ReaderDirectoryChromeVisual.ts",
+        "ui/foundation/ReaderFontFamilies.ts",
+        "ui/foundation/ReaderFonts.ets",
+        "ui/foundation/ReaderHeaderMetrics.ts",
+        "ui/foundation/ReaderIslandControlPaint.ts",
+        "ui/foundation/ReaderKeyboardBack.ts",
+        "ui/foundation/ReaderKeyedListDiff.ts",
+        "ui/foundation/ReaderKeyedListDiffArkUI.ets",
+        "ui/foundation/ReaderLayoutInvariantSignals.ets",
+        "ui/foundation/ReaderLayoutTokens.ts",
+        "ui/foundation/ReaderMessageStyle.ets",
+        "ui/foundation/ReaderMotionClock.ets",
+        "ui/foundation/ReaderMotionDurationPolicy.ts",
+        "ui/foundation/ReaderMotionPolicy.ets",
+        "ui/foundation/ReaderPaperMaterial.ets",
+        "ui/foundation/ReaderPressFeedback.ets",
+        "ui/foundation/ReaderPressMotion.ets",
+        "ui/foundation/ReaderSearchControlGeometry.ts",
+        "ui/foundation/ReaderSelectGeometry.ts",
+        "ui/foundation/ReaderSurfaceResolvers.ts",
+        "ui/foundation/ReaderThemeRegistry.ts",
+        "ui/foundation/ReaderTokens.ets",
+        "ui/foundation/ReaderTransitionSignals.ets",
+        "ui/foundation/ReaderTypography.ets",
+        "ui/foundation/ReaderUiSymbolCatalog.ts",
+        "ui/foundation/ReaderWidthClass.ts",
+        "ui/foundation/ReaderWindowEnvironment.ts",
+        "ui/foundation/ReaderWindowMetrics.ts",
+        "ui/layout/LayoutInvariantEvaluator.ts",
+        "ui/layout/LayoutInvariantTypes.ts",
+        "ui/layout/ReaderEditableTarget.ets",
+        "ui/layout/ReaderEditingScrollBinding.ets",
+        "ui/layout/ReaderEditingVisibility.ts",
+        "ui/layout/ReaderFloatingBarMetrics.ts",
+        "ui/layout/ReaderFrameChildQueryRange.ts",
+        "ui/layout/ReaderFrameStyle.ts",
+        "ui/layout/ReaderIslandContrastEvaluator.ts",
+        "ui/layout/ReaderKeyboardGeometry.ts",
+        "ui/layout/ReaderLayoutCapability.ts",
+        "ui/layout/ReaderLayoutOverlayRoots.ts",
+        "ui/layout/ReaderMeasurements.ts",
+        "ui/layout/ReaderNativeMaterialPaint.ts",
+        "ui/layout/ReaderNativeSlotMeasurement.ets",
+        "ui/layout/ReaderNativeTextSliceAudit.ts",
+        "ui/layout/ReaderOverlayGeometry.ts",
+        "ui/layout/ReaderPageChromeFrame.ets",
+        "ui/layout/ReaderPageGeometry.ts",
+        "ui/layout/ReaderPageNativeAttributes.ets",
+        "ui/layout/ReaderPageShell.ts",
+        "ui/layout/ReaderPostLayoutFrame.ets",
+        "ui/layout/ReaderRaisedShape.ts",
+        "ui/layout/ReaderScrollLayout.ts",
+        "ui/layout/ReaderSurfaceRect.ts",
+        "ui/layout/ReaderSurfaceRectMeasurement.ets",
+        "ui/layout/SurfaceHorizontalGeometry.ts",
+        "ui/layout/TransitionInvariantEvaluator.ts",
+        "ui/patterns/MangaDirectoryDisplay.ts",
+        "ui/patterns/MangaDirectoryLayout.ts",
+        "ui/patterns/MangaDirectoryState.ts",
+        "ui/patterns/MangaDirectoryVisual.ts",
+        "ui/patterns/NoCoverLayout.ts",
+        "ui/patterns/SourceSwitchVisual.ts",
+        "ui/platform/ReaderFontLoadHost.ts",
+        "ui/platform/ReaderNativeAlertOwner.ets",
+        "ui/platform/ReaderNativeAlertWindow.ts",
+        "ui/surfaces/ReaderCardSpecs.ets",
+        "ui/surfaces/ReaderImportDialogStyle.ets",
+        "ui/surfaces/ReaderOverlayChromeHelper.ets",
+        "ui/surfaces/ReaderPanelFrame.ets",
+        "ui/surfaces/ReaderReadingPanelPaint.ts",
+        "ui/surfaces/ReaderScrimColor.ets",
+        "ui/surfaces/ReaderSurfaceMaterial.ets",
+        "ui/surfaces/ReaderSurfaceSpecs.ets"
+      ]
     },
     "preferencesFiles": {
       "count": 1,
       "files": [
         "app/ReaderHostPreferences.ts"
       ]
+    },
+    "moduleMutableStateFiles": {
+      "total": 100,
+      "fileCount": 60,
+      "byFile": {
+        "app/composition/AppRouteJourneyBindings.ets": 1,
+        "app/diagnostics/ReaderTransitionRecorder.ets": 1,
+        "app/diagnostics/ReaderVmLayoutObserver.ets": 1,
+        "app/library/BookCoverDisplay.ts": 1,
+        "app/library/BookCoverFailureCache.ts": 1,
+        "app/ReaderMemoryTrim.ts": 1,
+        "app/ReaderRuntimeIdentity.ts": 2,
+        "app/ReaderRuntimePort.ts": 2,
+        "backup/ReaderSystemMigrationFiles.ts": 1,
+        "common/BookRequestTypes.ts": 1,
+        "common/diagnostics/ReaderPublicFixtureScope.ts": 3,
+        "common/diagnostics/ReaderVmJourneyDocuments.ts": 2,
+        "common/HarmonyCapabilityPolicy.ts": 1,
+        "common/HarmonyCapabilityProbe.ets": 1,
+        "common/LocalBookImportContracts.ts": 1,
+        "common/network/ArkWebExecutionPort.ts": 1,
+        "common/ReaderForegroundWork.ts": 1,
+        "common/ReaderLibraryActivationRegistry.ts": 2,
+        "common/ReaderOverlayChromePort.ts": 1,
+        "features/bookshelf/application/BookshelfFlowGateway.ts": 2,
+        "features/bookshelf/application/BookshelfManagementOrchestrator.ts": 1,
+        "features/bookshelf/presentation/BookshelfPresentations.ets": 1,
+        "features/bookshelf/ui/BookshelfScene.ets": 1,
+        "features/discover/application/DiscoverOrchestrator.ets": 1,
+        "features/reading/application/ReaderDirectoryNavigation.ts": 5,
+        "features/reading/application/ReaderTtsSessionCoordinator.ts": 2,
+        "features/reading/application/ReadingChapterWindow.ts": 1,
+        "features/reading/application/ReadingEntryHandoff.ts": 1,
+        "features/reading/application/ReadingSessionProgressOwner.ts": 1,
+        "features/reading/application/ReadingSurfaceLayoutMap.ts": 2,
+        "features/reading/presentation/ReaderRetainedPresentationHost.ets": 1,
+        "features/reading/ui/ReaderControlSearchContent.ets": 1,
+        "features/reading/ui/ReaderControlTtsContent.ets": 1,
+        "features/reading/ui/ReaderFullDirectory.ets": 1,
+        "features/reading/ui/ReaderNativeParagraph.ets": 2,
+        "features/reading/ui/ReaderNativeTextMeasurement.ets": 3,
+        "features/reading/ui/ReaderSharePresentation.ets": 1,
+        "features/settings/application/SettingsGateway.ts": 1,
+        "features/source/ui/SourceJourneySurface.ets": 1,
+        "features/sync/application/SyncOperationProjection.ts": 1,
+        "features/sync/application/SyncOrchestrator.ets": 1,
+        "platform/interaction/HarmonyReaderGrip.ets": 1,
+        "platform/network/HttpExecuteCodec.ts": 1,
+        "platform/network/NetworkRoutePolicy.ts": 9,
+        "platform/reading-resources/ReadingImageDiskCache.ts": 2,
+        "platform/share/ReaderSystemShareHost.ts": 1,
+        "ui/controls/ReaderTouchHaptic.ets": 1,
+        "ui/feedback/ReaderTransientFeedback.ts": 8,
+        "ui/foundation/ReaderFonts.ets": 3,
+        "ui/foundation/ReaderLayoutInvariantSignals.ets": 3,
+        "ui/foundation/ReaderSurfaceResolvers.ts": 1,
+        "ui/foundation/ReaderTransitionSignals.ets": 1,
+        "ui/foundation/ReaderWindowEnvironment.ts": 1,
+        "ui/layout/ReaderEditableTarget.ets": 1,
+        "ui/layout/ReaderEditingScrollBinding.ets": 1,
+        "ui/layout/ReaderNativeSlotMeasurement.ets": 1,
+        "ui/platform/ReaderFontLoadHost.ts": 4,
+        "ui/surfaces/ReaderReadingPanelPaint.ts": 1,
+        "ui/surfaces/ReaderSurfaceMaterial.ets": 1,
+        "ui/surfaces/ReaderSurfaceSpecs.ets": 2
+      }
+    },
+    "readonlyMutableStateFiles": {
+      "total": 78,
+      "fileCount": 54,
+      "byFile": {
+        "app/BookshelfViewModePreferences.ts": 1,
+        "app/composition/ReaderAppShortcutHost.ts": 1,
+        "app/composition/system-open/ReaderSystemFileOpenQueue.ts": 1,
+        "app/diagnostics/ReaderUIVerificationProbe.ts": 1,
+        "app/ReaderAppearancePreferences.ts": 1,
+        "app/ReaderContinuationState.ts": 1,
+        "app/ReaderControlPlacementPreferences.ts": 1,
+        "app/ReaderCustomFontHost.ts": 1,
+        "app/ReaderHostLocalBookAssets.ts": 7,
+        "app/ReaderNavigationAppearancePreferences.ts": 1,
+        "app/ReaderRuntimeOwner.ts": 1,
+        "app/ReaderSmartGesturePreferences.ts": 1,
+        "app/ReaderThemeHost.ts": 1,
+        "app/ReaderTtsPrivacyPreferences.ts": 1,
+        "app/ReaderWindowCoordinator.ts": 4,
+        "common/MangaBookPresentation.ts": 1,
+        "features/bookshelf/application/BookshelfFlowGateway.ts": 2,
+        "features/bookshelf/application/BookshelfHost.ets": 1,
+        "features/bookshelf/application/BookshelfManagementGateway.ts": 1,
+        "features/bookshelf/application/LocalBookImportGateway.ts": 1,
+        "features/bookshelf/application/LocalRecoveryGateway.ts": 1,
+        "features/discover/application/DiscoverOrchestrator.ets": 1,
+        "features/manga/application/MangaSession.ts": 4,
+        "features/reading/application/ReaderDirectoryHost.ts": 1,
+        "features/reading/application/ReaderDirectoryNavigation.ts": 1,
+        "features/reading/application/ReaderSettingsGateway.ts": 2,
+        "features/reading/application/ReaderTtsPreferencesGateway.ts": 2,
+        "features/reading/application/ReadingEntryLifecycle.ts": 1,
+        "features/reading/application/ReadingOfflineHost.ts": 1,
+        "features/reading/application/ReadingPrefetchHost.ts": 1,
+        "features/reading/ui/ReadingRenderState.ets": 1,
+        "features/settings/application/RulesManagementGateway.ts": 1,
+        "features/settings/application/SettingsGateway.ts": 2,
+        "features/source/application/SourceOrchestrator.ts": 1,
+        "features/source/application/SourceSwitchHost.ts": 1,
+        "features/sync/application/SyncGateway.ts": 1,
+        "features/sync/application/SyncLibraryBackupCoordinator.ts": 3,
+        "features/sync/application/SyncOrchestrator.ets": 1,
+        "features/sync/application/WebDavConfiguration.ts": 1,
+        "platform/network/ArkWebExecutor.ts": 1,
+        "platform/network/CookieSessionStore.ts": 1,
+        "platform/network/HttpExecuteHost.ts": 3,
+        "platform/ReaderDocumentPickerActivity.ts": 1,
+        "platform/reading-resources/MangaImagePlatform.ts": 2,
+        "platform/reading-resources/ReadingBodyImageHost.ts": 1,
+        "platform/share/ReaderDocumentSaveHost.ts": 1,
+        "platform/share/ReaderKnockShareHost.ts": 1,
+        "platform/tts/HarmonyHttpTtsHost.ts": 2,
+        "platform/tts/HarmonySystemTtsHost.ts": 1,
+        "platform/tts/HarmonyTtsAudioListenerRegistry.ts": 1,
+        "platform/tts/HarmonyTtsBackgroundSession.ts": 1,
+        "platform/tts/HarmonyTtsMediaSession.ts": 3,
+        "platform/tts/ReaderTtsCredentialStore.ts": 1,
+        "ui/platform/ReaderNativeAlertWindow.ts": 1
+      }
+    },
+    "silentVoidCatches": {
+      "total": 2,
+      "fileCount": 2,
+      "byFile": {
+        "backup/ReaderBackupExtensionAbility.ets": 1,
+        "platform/tts/HarmonyTtsBackgroundSession.ts": 1
+      }
     },
     "readingCtxControllersCalls": {
       "total": 0,
@@ -82,6 +464,47 @@
     "commonToFeatures": {
       "count": 0,
       "edges": []
+    },
+    "commonToApp": {
+      "count": 2,
+      "edges": [
+        "common/BookshelfBookIdentity.ts -> app/library/BookAuthorMetadata",
+        "common/SourceSwitchContracts.ts -> app/library/BookSearchTiming"
+      ]
+    },
+    "commonToUi": {
+      "count": 2,
+      "edges": [
+        "common/reading/ReaderControlPlacement.ts -> ui/foundation/ReaderWidthClass.ts",
+        "common/SourceSwitchSurfaceLifecycle.ts -> ui/foundation/ProductMotionTiming.ts"
+      ]
+    },
+    "commonToPlatformOrOther": {
+      "count": 0,
+      "edges": []
+    },
+    "platformToUpperLayers": {
+      "count": 0,
+      "edges": []
+    },
+    "uiToOtherLayers": {
+      "count": 0,
+      "edges": []
+    },
+    "featuresToBackup": {
+      "count": 1,
+      "edges": [
+        "features/bookshelf/application/LocalRecoveryGateway.ts -> backup/ReaderSystemMigrationFiles"
+      ]
+    },
+    "featurePresentationToPlatform": {
+      "count": 4,
+      "edges": [
+        "features/reading/presentation/ReadingOfflineFailurePresentation.ts -> platform/contracts/ReadingOfflineContract",
+        "features/settings/presentation/SettingsPresentation.ets -> platform/accessibility/ReaderSystemReduceMotion",
+        "features/settings/presentation/SettingsPresentation.ets -> platform/bundle/ReaderAppBuildInfo",
+        "features/settings/presentation/SettingsPresentation.ets -> platform/clipboard/ReaderClipboardHost"
+      ]
     },
     "duplicateImports": {
       "count": 0,
