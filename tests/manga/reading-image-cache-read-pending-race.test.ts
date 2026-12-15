@@ -456,3 +456,116 @@ test('library switch via setMangaStorageAuthority supersedes in-flight pending()
   const afterStale = await cache.reserveExternalWrite(chapter, 64);
   afterStale.release();
 });
+
+test('close() during in-flight readPending() fails closed with MANGA_CACHE_EVICTING on both late resolve and late reject without re-invoking pending()', async (t) => {
+  // Case A: in-flight pending() resolves late with [] after cache.close()
+  {
+    const filesDir = await mkdtemp(join(tmpdir(), 'reader-read-pending-close-resolve-'));
+    const cache = new ReadingImageDiskCache(
+      { filesDir } as ConstructorParameters<typeof ReadingImageDiskCache>[0],
+      { getFreeBytes: async (): Promise<number> => 2 * 1024 ** 3 },
+    );
+    t.after(async () => {
+      cache.close();
+      await rm(filesDir, { recursive: true, force: true });
+    });
+
+    const chapter = {
+      sourceId: 'source',
+      bookId: 'book-close-resolve',
+      chapterId: 'ch-close-1',
+      chapterIndex: 0,
+      contentVersion: 'v1',
+      mangaDecodeRevision: 'identity-v1',
+      imageUrl: 'https://fixture.invalid/close1.png',
+      resourceRef: 'manga:mp1:' + '6'.repeat(64),
+    };
+
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let pendingCalls = 0;
+    cache.setMangaStorageAuthority({
+      async classify() { return 'cache'; },
+      async candidates() { return []; },
+      async claim(item) { return { ...item, grantToken: 'g-close' }; },
+      async complete() {},
+      async pending() {
+        pendingCalls += 1;
+        entered.resolve();
+        await release.promise;
+        return [];
+      },
+    });
+
+    const internal = cache as unknown as {
+      restoreBlocked: boolean;
+      pending: Map<string, unknown>;
+    };
+    internal.restoreBlocked = true;
+
+    const inFlightWrite = cache.reserveExternalWrite(chapter, 64);
+    await entered.promise;
+
+    // Close while readPending() is still awaiting authority.pending().
+    cache.close();
+
+    // Late resolution with [] must NOT clear restoreBlocked or re-invoke pending().
+    release.resolve();
+    await assert.rejects(inFlightWrite, /MANGA_CACHE_EVICTING/);
+    assert.equal(pendingCalls, 1, 'pending() must never be re-invoked after close()');
+    assert.equal(internal.restoreBlocked, true, 'late resolve after close() must not clear restoreBlocked');
+    assert.equal(internal.pending.size, 0);
+
+    // Subsequent reserveExternalWrite after close() also fails closed with MANGA_CACHE_EVICTING without calling pending().
+    await assert.rejects(cache.reserveExternalWrite(chapter, 64), /MANGA_CACHE_EVICTING/);
+    assert.equal(pendingCalls, 1);
+  }
+
+  // Case B: in-flight pending() rejects late after cache.close()
+  {
+    const filesDir = await mkdtemp(join(tmpdir(), 'reader-read-pending-close-reject-'));
+    const cache = new ReadingImageDiskCache(
+      { filesDir } as ConstructorParameters<typeof ReadingImageDiskCache>[0],
+      { getFreeBytes: async (): Promise<number> => 2 * 1024 ** 3 },
+    );
+    t.after(async () => {
+      cache.close();
+      await rm(filesDir, { recursive: true, force: true });
+    });
+
+    const chapter = {
+      sourceId: 'source',
+      bookId: 'book-close-reject',
+      chapterId: 'ch-close-2',
+      chapterIndex: 0,
+      contentVersion: 'v1',
+      mangaDecodeRevision: 'identity-v1',
+      imageUrl: 'https://fixture.invalid/close2.png',
+      resourceRef: 'manga:mp1:' + '7'.repeat(64),
+    };
+
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let pendingCalls = 0;
+    cache.setMangaStorageAuthority({
+      async classify() { return 'cache'; },
+      async candidates() { return []; },
+      async claim(item) { return { ...item, grantToken: 'g-close-reject' }; },
+      async complete() {},
+      async pending() {
+        pendingCalls += 1;
+        entered.resolve();
+        await release.promise;
+        throw new Error('TEARDOWN_ERROR_AFTER_CLOSE');
+      },
+    });
+
+    const inFlightWrite = cache.reserveExternalWrite(chapter, 64);
+    await entered.promise;
+    cache.close();
+
+    release.resolve();
+    await assert.rejects(inFlightWrite, /MANGA_CACHE_EVICTING/);
+    assert.equal(pendingCalls, 1, 'pending() must never be re-invoked after close() rejection');
+  }
+});

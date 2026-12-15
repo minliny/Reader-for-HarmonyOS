@@ -1067,6 +1067,7 @@ export class ReadingImageDiskCache {
 
   private async readPending(): Promise<void> {
     while (true) {
+      if (this.closed) throw new Error('MANGA_CACHE_EVICTING');
       const authority = this.authority;
       const epoch = this.restoreEpoch;
       if (this.authorityReadyEpoch !== epoch ||
@@ -1083,7 +1084,8 @@ export class ReadingImageDiskCache {
         this.authorityReadyAuthority = authority;
         const created = (async (): Promise<void> => {
           const grants = await authority?.pending() ?? [];
-          if (authority !== this.authority ||
+          if (this.closed ||
+            authority !== this.authority ||
             epoch !== this.restoreEpoch ||
             seq !== this.activeAuthorityReadSeq ||
             this.authorityReady !== created) {
@@ -1098,6 +1100,7 @@ export class ReadingImageDiskCache {
       }
       try {
         await request;
+        if (this.closed) throw new Error('MANGA_CACHE_EVICTING');
         if (authority !== this.authority || epoch !== this.restoreEpoch || seq !== this.activeAuthorityReadSeq) {
           if (this.authorityReady === request) this.authorityReady = undefined;
           continue;
@@ -1105,6 +1108,7 @@ export class ReadingImageDiskCache {
         return;
       } catch (error) {
         if (this.authorityReady === request) this.authorityReady = undefined;
+        if (this.closed) throw new Error('MANGA_CACHE_EVICTING');
         if (authority !== this.authority || epoch !== this.restoreEpoch || seq !== this.activeAuthorityReadSeq) {
           continue;
         }

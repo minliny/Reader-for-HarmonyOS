@@ -31,10 +31,15 @@ import { DownloadCore, downloadChapterKey, downloadKey, type DownloadChapterIden
 
 export type SharedDownloadAction = ReadingDownloadAction;
 export type SharedDownloadExpectedChapter = ReadingDownloadExpectedChapter;
-export type SharedDownloadTarget = ReadingDownloadTarget & {
+export interface SharedDownloadTarget extends ReadingDownloadTarget {
   expectedAddedAt?: number;
   admitBeforeDispatch?: () => boolean;
-};
+}
+export interface SharedDownloadSubmitBookOptions {
+  expectedCatalogVersion?: string;
+  expectedAddedAt?: number;
+  admitBeforeDispatch?: () => boolean;
+}
 export type SharedDownloadAcceptance = ReadingDownloadAcceptance;
 export type SharedDownloadJobStatus = 'queued' | 'downloading' | 'paused' | 'completed' | 'failed' | 'cancelled';
 
@@ -417,11 +422,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
     book: ShelfBook,
     indexes?: number[],
     expectedChapters?: SharedDownloadExpectedChapter[],
-    options?: {
-      expectedCatalogVersion?: string;
-      expectedAddedAt?: number;
-      admitBeforeDispatch?: () => boolean;
-    },
+    options?: SharedDownloadSubmitBookOptions,
   ): Promise<SharedDownloadAcceptance> {
     this.assertBook(book);
     this.assertSyncTargetAdmission(book, options?.expectedAddedAt, options?.admitBeforeDispatch);
@@ -579,7 +580,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
       }
       try {
         if (withdrawing) {
-          await this.controlSelected(book, session, selectedSet, queueAction, expectedDeleteChapters, item);
+          await this.controlSelected(book, session, selectedSet, queueAction, expectedDeleteChapters, item, target.admitBeforeDispatch);
           if (session.contentKind === 'manga') {
             this.foreground.recheckWaiters();
             this.runtime.bookAcquisitions?.().visibilityChanged?.();
@@ -603,7 +604,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
         const pending = coldPendingReceipt && action === 'delete' && target.chapterIndexes !== undefined
           ? await this.core.pendingTextPrefetchChapters(book, current) : [];
         this.assertDispatchAdmitted(target.admitBeforeDispatch);
-        const status = await this.controlSelected(book, latestSession, selectedSet, queueAction, expectedDeleteChapters);
+        const status = await this.controlSelected(book, latestSession, selectedSet, queueAction, expectedDeleteChapters, undefined, target.admitBeforeDispatch);
         if (pending.some(chapter => selectedSet.has(chapter.chapterIndex))) {
           // Deleting a task row invalidates replay of the original Core range.
           // Retain only the still-active, matching rows before the clear settles it.
@@ -785,8 +786,10 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
   }
 
   private async controlSelected(book: ShelfBook, session: RemoteReadingSession,
-    selected: Set<number>, action: DownloadControl, expected?: SharedDownloadExpectedChapter[], active?: Work): Promise<CacheBookStatus> {
+    selected: Set<number>, action: DownloadControl, expected?: SharedDownloadExpectedChapter[], active?: Work,
+    admitBeforeDispatch?: () => boolean): Promise<CacheBookStatus> {
     const status = await this.core.status(book, (): boolean => this.current(), false);
+    this.assertDispatchAdmitted(admitBeforeDispatch);
     if (expected !== undefined) {
       const byIndex = new Map(status.chapters.map(row => [row.index, row]));
       for (const proof of expected) {
@@ -825,6 +828,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
           : (chapter.state === 'queued' || chapter.state === 'inProgress' || chapter.state === 'paused' || chapter.state === 'failed');
       if (!selected.has(chapter.index) || !eligible) continue;
       if (catalog.get(chapter.index) !== chapter.url) throw new SharedDownloadAdmissionError('目录已变化，请重新选择章节');
+      this.assertDispatchAdmitted(admitBeforeDispatch);
       await this.core.control(book, chapter.index, action);
       // A later failure in this batch cannot undo an acknowledged chapter control.
       if (action !== 'resume') withdraw(chapter.index);

@@ -7,7 +7,7 @@ import type {
   SharedDownloadJob,
   SharedDownloadTarget,
 } from '../../entry/src/main/ets/features/downloads/application/SharedDownloadCoordinator.ts';
-import type { SharedDownloadViewState } from '../../entry/src/main/ets/features/downloads/presentation/SharedDownloadUiContract.ts';
+import type { SharedDownloadOperateOptions } from '../../entry/src/main/ets/features/downloads/presentation/SharedDownloadPresentation.ets';
 import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
 import { createDownloadRuntimePortFixture } from '../helpers/download-runtime-ports-fixture.ts';
 import { createReadingImageResourcesFixture } from '../helpers/reading-image-resources-fixture.ts';
@@ -51,14 +51,16 @@ const hooks = registerStrictHarmonyHooks({
   },
 });
 
-const { DownloadBookView, DownloadChapter, downloadKey } =
+const { downloadKey } =
   await import('../../entry/src/main/ets/features/downloads/application/DownloadCore.ts');
 const {
   resolveVisibleSelectedBookKeys,
   resolveVisibleSelectedDownloadBooks,
 } = await import('../../entry/src/main/ets/features/downloads/presentation/SharedDownloadActionPolicy.ts');
-const chapterSelection =
-  await import('../../entry/src/main/ets/features/downloads/presentation/SharedDownloadChapterSelection.ts');
+const {
+  dispatchFrozenChapterAction,
+  openFrozenBookMenu,
+} = await import('../../entry/src/main/ets/features/downloads/presentation/SharedDownloadChapterSelection.ts');
 const { SharedDownloadCoordinator, SharedDownloadAdmissionError } =
   await import('../../entry/src/main/ets/features/downloads/application/SharedDownloadCoordinator.ts');
 const { SharedDownloadPresentation, downloadInitialView } =
@@ -251,20 +253,6 @@ function makeActiveJob(book: ShelfBook, status: 'downloading' | 'paused' = 'down
 }
 
 test('Task 1.2: per-book dispatch re-check skips B (0 coordinator dispatches) across all 6 mutations while A is in-flight, and dispatches B 1x when unchanged', async () => {
-  const {
-    clearFrozenChapterMenu,
-    dispatchFrozenChapterAction,
-    openFrozenBookMenu,
-  } = chapterSelection as typeof chapterSelection & {
-    openFrozenBookMenu: (
-      openingIdentity: string,
-      books: readonly InstanceType<typeof DownloadBookView>[],
-      jobs: readonly SharedDownloadJob[],
-      view?: Pick<SharedDownloadViewState, 'query' | 'type' | 'state'>,
-    ) => ReturnType<typeof chapterSelection.clearFrozenChapterMenu> | undefined;
-    freezeDownloadDispatchTargets?: unknown;
-  };
-
   type MutationCase = {
     name: string;
     action: SharedDownloadAction;
@@ -391,25 +379,17 @@ test('Task 1.2: per-book dispatch re-check skips B (0 coordinator dispatches) ac
       });
 
       const feedbacks: string[] = [];
-      const operatePromise = (harness.presentation as unknown as {
-        operate: (
-          identity: string,
-          action: SharedDownloadAction,
-          books: typeof dispatched.books,
-          chapters: typeof dispatched.chapters,
-          feedback: (msg: string) => void,
-          options?: { checkLiveView?: boolean; targets?: unknown },
-        ) => Promise<void>;
-      }).operate(
+      const operateOptions: SharedDownloadOperateOptions = {
+        checkLiveView: true,
+        targets: dispatched.targets,
+      };
+      const operatePromise = harness.presentation.operate(
         'open-recheck',
         tc.action,
         dispatched.books,
         dispatched.chapters,
         (msg) => feedbacks.push(msg),
-        {
-          checkLiveView: true,
-          targets: (dispatched as { targets?: unknown }).targets,
-        },
+        operateOptions,
       );
 
       await aEntered.promise;
@@ -440,25 +420,17 @@ test('Task 1.2: per-book dispatch re-check skips B (0 coordinator dispatches) ac
       assert.equal(dispatched.accepted, true);
 
       const feedbacks: string[] = [];
-      await (harness.presentation as unknown as {
-        operate: (
-          identity: string,
-          action: SharedDownloadAction,
-          books: typeof dispatched.books,
-          chapters: typeof dispatched.chapters,
-          feedback: (msg: string) => void,
-          options?: { checkLiveView?: boolean; targets?: unknown },
-        ) => Promise<void>;
-      }).operate(
+      const operateOptions: SharedDownloadOperateOptions = {
+        checkLiveView: true,
+        targets: dispatched.targets,
+      };
+      await harness.presentation.operate(
         'open-recheck',
         'download',
         dispatched.books,
         dispatched.chapters,
         (msg) => feedbacks.push(msg),
-        {
-          checkLiveView: true,
-          targets: (dispatched as { targets?: unknown }).targets,
-        },
+        operateOptions,
       );
 
       assert.deepEqual(
@@ -542,7 +514,7 @@ test('Task 1.2: SharedDownloadCoordinator.operate enforces admitBeforeDispatch &
         () => coordinator.operate(action, {
           book,
           expectedAddedAt: 100,
-        } as SharedDownloadTarget),
+        }),
         (err: unknown) => err instanceof SharedDownloadAdmissionError,
         `expectedAddedAt mismatch must reject ${action}`,
       );
@@ -559,7 +531,7 @@ test('Task 1.2: SharedDownloadCoordinator.operate enforces admitBeforeDispatch &
         book,
         expectedAddedAt: 100,
         admitBeforeDispatch: () => admitted,
-      } as SharedDownloadTarget);
+      });
       admitted = false;
       waitGate.resolve();
       await assert.rejects(
@@ -622,12 +594,65 @@ test('Task 1.2: SharedDownloadCoordinator.operate enforces admitBeforeDispatch &
             book,
             expectedAddedAt: 100,
             admitBeforeDispatch: () => admitted,
-          } as SharedDownloadTarget),
+          }),
           (err: unknown) => err instanceof SharedDownloadAdmissionError,
           `post-resolve admitBeforeDispatch=false must reject ${action}`,
         );
       } finally {
         await coord2.close();
+      }
+    }
+    assert.deepEqual(mutatedRpcCalls, []);
+
+    // 4. admitBeforeDispatch flipping false inside controlSelected (right after its core.status read) rejects before core.control.
+    for (const action of ['pause', 'resume', 'cancel'] as const) {
+      let admitted = true;
+      let statusCallCount = 0;
+      const chapterState = action === 'resume' ? 'paused' : 'inProgress';
+      const runtimeControlFlip = createDownloadRuntimePortFixture({
+        async request(method: string) {
+          if (method === 'cache.book.status') {
+            statusCallCount += 1;
+            // Call 1 = resolve(book); Call 2 (for resume) = operate pre-filter; final call = controlSelected status read.
+            const flipOnCall = action === 'resume' ? 3 : 2;
+            if (statusCallCount >= flipOnCall) {
+              admitted = false;
+            }
+            return {
+              data: {
+                sourceId: book.sourceId,
+                bookId: book.bookId,
+                tocAvailable: true,
+                catalogVersion: 'cat-v1',
+                chapters: [
+                  { chapterIndex: 0, title: 'Ch 1', url: 'https://synthetic.test/a/0', state: chapterState, cachedBytes: 0 },
+                ],
+              },
+            };
+          }
+          if (method === 'cache.download.operation.query') {
+            return { data: { head: null, receipt: null, canResumeOriginal: false } };
+          }
+          if (method === 'cache.download.pause' || method === 'cache.download.resume' || method === 'cache.download.cancel' || method === 'cache.download.control') {
+            mutatedRpcCalls.push(method);
+            return { data: {} };
+          }
+          throw new Error(`Unexpected Core RPC: ${method}`);
+        },
+      });
+      const coord3 = new SharedDownloadCoordinator(runtimeControlFlip as never, () => true, async () => [liveShelfBook]);
+      try {
+        await assert.rejects(
+          () => coord3.operate(action, {
+            book,
+            expectedAddedAt: 100,
+            admitBeforeDispatch: () => admitted,
+          }),
+          (err: unknown) => err instanceof SharedDownloadAdmissionError,
+          `controlSelected post-status admitBeforeDispatch=false must reject ${action}`,
+        );
+      } finally {
+        await coord3.close();
       }
     }
     assert.deepEqual(mutatedRpcCalls, []);
