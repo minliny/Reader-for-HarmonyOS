@@ -17,6 +17,22 @@ export function readerSettingsPresentationPlan(route: ReaderRoute, settingsOwned
   };
 }
 
+export function readerRootPrimaryFooterVisible(
+  rootFooterRoute: ReaderRoute,
+  route: ReaderRoute,
+  bookshelfSearchMode: 'idle' | 'input' | 'results',
+  wide: boolean,
+  settingsHome: boolean,
+  bottomMode: boolean,
+): boolean {
+  const plan = readerSettingsPresentationPlan(rootFooterRoute, rootFooterRoute === 'settings', wide, settingsHome, bottomMode);
+  if (!plan.primaryFooter) return false;
+  if (rootFooterRoute === 'bookshelf') {
+    return bookshelfSearchMode === 'idle' && route !== 'search';
+  }
+  return true;
+}
+
 export function readerRebaseSettingsViewport(previousWide: boolean, wide: boolean, settingsOwned: boolean): boolean {
   return settingsOwned && previousWide !== wide;
 }

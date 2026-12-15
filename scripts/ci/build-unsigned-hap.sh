@@ -1,60 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if (( $# != 1 )); then
-  printf 'Select --prepare, --package-offline, or --native-only\n' >&2
-  exit 2
-fi
-case "$1" in
-  --prepare|--package-offline|--native-only) readonly phase=${1#--} ;;
-  *) exit 2 ;;
-esac
-
-readonly workspace=/reader-ci/workspace
-readonly host="$workspace/Reader-for-HarmonyOS"
-readonly core="$workspace/Reader-Core"
-readonly output=/reader-ci
-readonly cli=/opt/command-line-tools
-readonly abi=arm64-v8a
-readonly rust_target=aarch64-unknown-linux-ohos
-# The pinned api26r Hvigor wrapper resolves its own pnpm under wrapper/tools/<version>.
-readonly wrapper_pnpm=10.28.2
-readonly lock="$host/scripts/core-dependency.json"
-
-readonly private="$output/private"
-[[ -d "$output" && ! -L "$output" ]]
-if [[ "$phase" == package-offline ]]; then
-  [[ -d "$private" && ! -L "$private" ]]
-else
-  mkdir -m 0700 "$private"
-fi
-readonly summary="$private/build-summary.txt"
-umask 022
-
-export HOME="$private/home"
-export TMPDIR="$private/tmp"
-export READER_LOCK_DIR="$private/locks"
-export CARGO_HOME="$private/cargo"
-export RUSTUP_HOME="$private/rustup"
-export CARGO_TARGET_DIR="$private/target"
-export CARGO_INCREMENTAL=0 CARGO_PROFILE_RELEASE_DEBUG=0
-export READER_HARMONY_ABI="$abi"
-export READER_HARMONY_SDK_HOME="$cli/sdk"
-export DEVECO_SDK_HOME="$READER_HARMONY_SDK_HOME"
-export HOS_SDK_HOME="$READER_HARMONY_SDK_HOME"
-export OHOS_NATIVE_HOME="$READER_HARMONY_SDK_HOME/default/openharmony/native"
-export LIBCLANG_PATH="$OHOS_NATIVE_HOME/llvm/lib"
-export NODE_HOME=/reader-ci/node READER_NODE=/reader-ci/node/bin/node
-export PATH="$NODE_HOME/bin:$CARGO_HOME/bin:$cli/bin:$PATH"
-if [[ "$phase" != native-only ]]; then
-  export HVIGORW="$cli/bin/hvigorw" OHPM="$cli/bin/ohpm"
-  export READER_HVIGOR_PLUGIN_PACKAGE="$cli/hvigor/hvigor-ohos-plugin/package.json"
-  export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
-  export HVIGOR_SHARED_TOOLS="$HOME/.hvigor/wrapper/tools"
-  export npm_config_cache="$private/npm-cache"
-fi
-unset READER_HARMONY_SIGNING_PROFILE
-
 run_stage() {
   local name=$1 started=$SECONDS result
   local log="$private/$name.log"
@@ -128,6 +74,15 @@ console.log(`Host ${process.env.GITHUB_SHA}, Core ${dependency.coreCommit}, SDK 
 NODE
 }
 
+run_sdk_scripts_lib_tests() {
+  local host_dir=${1:-$host}
+  local node_bin=${2:-$READER_NODE}
+  (
+    cd "$host_dir"
+    "$node_bin" scripts/test-host.mjs --scripts-lib --tier t0 --sdk-gates-only --require-non-empty
+  )
+}
+
 prepare_workspace() {
   mkdir -p "$HOME" "$TMPDIR" "$READER_LOCK_DIR"
   git config --global --add safe.directory "$host"
@@ -138,11 +93,7 @@ prepare_workspace() {
   "$READER_NODE" Reader-Core/scripts/sync-workspace.mjs --check
   "$READER_NODE" "$host/tools/check-message-entrypoints.mjs" --check
   if [[ "$phase" == prepare ]]; then
-    (
-      cd "$host"
-      "$READER_NODE" --test scripts/lib/chrome-sdk-contracts.test.mjs \
-        scripts/lib/control-sdk-contracts.test.mjs scripts/lib/symbol-sdk-resources.test.mjs
-    )
+    run_sdk_scripts_lib_tests "$host" "$READER_NODE"
   fi
   require_clean_checkout "$host"
   require_clean_checkout "$core"
@@ -394,30 +345,90 @@ admit_offline_inputs() {
   cmp "$private/prepared-inputs" "$private/offline-inputs"
 }
 
-RUSTUP_TOOLCHAIN=$("$READER_NODE" -p 'require(process.argv[1]).rustToolchain' "$lock")
-export RUSTUP_TOOLCHAIN
-if [[ "$phase" == package-offline ]]; then
-  export npm_config_offline=true
-  run_stage offline-admission admit_offline_inputs
-  run_stage unsigned-hap-build build_hap
-  run_stage public-evidence stage_public_evidence
-elif [[ "$phase" == native-only && "${CORE_NATIVE_CACHE_HIT:-false}" == true ]]; then
-  printf 'CORE_NATIVE_CACHE_HIT is unsupported with --native-only\n' >&2
-  exit 2
-elif [[ "$phase" == prepare && "${CORE_NATIVE_CACHE_HIT:-false}" == true ]]; then
-  run_stage workspace-admission prepare_workspace
-  run_stage toolchain-setup prepare_hap_tools
-  run_stage core-native-cache-restore restore_cached_native
-  printf 'core-native-napi REUSED (0s, cache hit)\n' | tee -a "$summary"
-  prepared_inputs > "$private/prepared-inputs"
-else
-  run_stage workspace-admission prepare_workspace
-  run_stage toolchain-setup prepare_tools
-  run_stage core-native-napi build_native
-  if [[ "$phase" == prepare ]]; then
-    if [[ -n "${CORE_NATIVE_CACHE_DIR:-}" ]]; then
-      run_stage core-native-cache-export export_native_cache
-    fi
-    prepared_inputs > "$private/prepared-inputs"
+main() {
+  if (( $# != 1 )); then
+    printf 'Select --prepare, --package-offline, or --native-only\n' >&2
+    exit 2
   fi
+  case "$1" in
+    --prepare|--package-offline|--native-only) readonly phase=${1#--} ;;
+    *) exit 2 ;;
+  esac
+
+  readonly workspace=/reader-ci/workspace
+  readonly host="$workspace/Reader-for-HarmonyOS"
+  readonly core="$workspace/Reader-Core"
+  readonly output=/reader-ci
+  readonly cli=/opt/command-line-tools
+  readonly abi=arm64-v8a
+  readonly rust_target=aarch64-unknown-linux-ohos
+  # The pinned api26r Hvigor wrapper resolves its own pnpm under wrapper/tools/<version>.
+  readonly wrapper_pnpm=10.28.2
+  readonly lock="$host/scripts/core-dependency.json"
+
+  readonly private="$output/private"
+  [[ -d "$output" && ! -L "$output" ]]
+  if [[ "$phase" == package-offline ]]; then
+    [[ -d "$private" && ! -L "$private" ]]
+  else
+    mkdir -m 0700 "$private"
+  fi
+  readonly summary="$private/build-summary.txt"
+  umask 022
+
+  export HOME="$private/home"
+  export TMPDIR="$private/tmp"
+  export READER_LOCK_DIR="$private/locks"
+  export CARGO_HOME="$private/cargo"
+  export RUSTUP_HOME="$private/rustup"
+  export CARGO_TARGET_DIR="$private/target"
+  export CARGO_INCREMENTAL=0 CARGO_PROFILE_RELEASE_DEBUG=0
+  export READER_HARMONY_ABI="$abi"
+  export READER_HARMONY_SDK_HOME="$cli/sdk"
+  export DEVECO_SDK_HOME="$READER_HARMONY_SDK_HOME"
+  export HOS_SDK_HOME="$READER_HARMONY_SDK_HOME"
+  export OHOS_NATIVE_HOME="$READER_HARMONY_SDK_HOME/default/openharmony/native"
+  export LIBCLANG_PATH="$OHOS_NATIVE_HOME/llvm/lib"
+  export NODE_HOME=/reader-ci/node READER_NODE=/reader-ci/node/bin/node
+  export PATH="$NODE_HOME/bin:$CARGO_HOME/bin:$cli/bin:$PATH"
+  if [[ "$phase" != native-only ]]; then
+    export HVIGORW="$cli/bin/hvigorw" OHPM="$cli/bin/ohpm"
+    export READER_HVIGOR_PLUGIN_PACKAGE="$cli/hvigor/hvigor-ohos-plugin/package.json"
+    export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
+    export HVIGOR_SHARED_TOOLS="$HOME/.hvigor/wrapper/tools"
+    export npm_config_cache="$private/npm-cache"
+  fi
+  unset READER_HARMONY_SIGNING_PROFILE
+
+  RUSTUP_TOOLCHAIN=$("$READER_NODE" -p 'require(process.argv[1]).rustToolchain' "$lock")
+  export RUSTUP_TOOLCHAIN
+  if [[ "$phase" == package-offline ]]; then
+    export npm_config_offline=true
+    run_stage offline-admission admit_offline_inputs
+    run_stage unsigned-hap-build build_hap
+    run_stage public-evidence stage_public_evidence
+  elif [[ "$phase" == native-only && "${CORE_NATIVE_CACHE_HIT:-false}" == true ]]; then
+    printf 'CORE_NATIVE_CACHE_HIT is unsupported with --native-only\n' >&2
+    exit 2
+  elif [[ "$phase" == prepare && "${CORE_NATIVE_CACHE_HIT:-false}" == true ]]; then
+    run_stage workspace-admission prepare_workspace
+    run_stage toolchain-setup prepare_hap_tools
+    run_stage core-native-cache-restore restore_cached_native
+    printf 'core-native-napi REUSED (0s, cache hit)\n' | tee -a "$summary"
+    prepared_inputs > "$private/prepared-inputs"
+  else
+    run_stage workspace-admission prepare_workspace
+    run_stage toolchain-setup prepare_tools
+    run_stage core-native-napi build_native
+    if [[ "$phase" == prepare ]]; then
+      if [[ -n "${CORE_NATIVE_CACHE_DIR:-}" ]]; then
+        run_stage core-native-cache-export export_native_cache
+      fi
+      prepared_inputs > "$private/prepared-inputs"
+    fi
+  fi
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  main "$@"
 fi

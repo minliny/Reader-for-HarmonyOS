@@ -211,10 +211,14 @@ struct BookshelfGroupDialogCard {
         .lineHeight(readerLineHeightFp(TYPE_APP_ROW_DETAIL.lineHeightFp, TYPE_APP_ROW_DETAIL.fontSizeFp))
         .fontColor(readerAppColor('TOK_MUTED', this.scheme));
       ReaderRecoveryNotice({
-        view: this.presentation.recovery(this.presentation.snapshot.receipt?.facts.generation ?? 0),
-        actionLabel: '核对分组',
-        busy: this.presentation.snapshot.busy,
-        secondaryActionLabel: this.presentation.canContinue(this.presentation.snapshot.receipt?.facts.generation ?? 0) ? '继续原分组操作' : '',
+        view: this.presentation.recoveryNoticeProps().view,
+        tag: this.presentation.recoveryNoticeProps().tag,
+        actionLabel: this.presentation.recoveryNoticeProps().actionLabel,
+        busy: false,
+        secondaryBusy: false,
+        actionEnabled: !this.presentation.snapshot.busy,
+        secondaryActionEnabled: !this.presentation.snapshot.busy,
+        secondaryActionLabel: this.presentation.recoveryNoticeProps().secondaryActionLabel,
         onReconcile: (generation: number): void => {
           if (this.current()) this.presentation.reconcile(this.identity, generation);
         },

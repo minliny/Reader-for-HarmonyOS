@@ -2,6 +2,7 @@ import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
 import { readerPressAnimation, readerPressOpacity, readerPressPointer, readerPressScale } from '../foundation/ReaderPressMotion';
 import { readerAppColor } from '../foundation/ReaderAppColors';
 import { ReaderSymbolIcon } from '../foundation/ReaderSymbolIcon';
+import { resolveReaderIconResponseRegion } from '../foundation/ReaderSurfaceResolvers';
 import type { ReaderSymbolPresentation } from '../foundation/ReaderUiSymbolCatalog';
 import { ReaderIconButtonSpecId, resolveReaderIconButtonSpec } from './ReaderControlSpecs';
 
@@ -22,6 +23,10 @@ export struct ReaderIconButton {
   @Prop focusId: string = '';
   @Prop minimumTargetSize: number = 0;
   @Prop verticalTargetLimit: number = 0;
+  @Prop leadingOverhang: number = -1;
+  @Prop trailingOverhang: number = -1;
+  @Prop topOverhang: number = -1;
+  @Prop bottomOverhang: number = -1;
   @Prop @Watch('resetPress') actionEnabled: boolean = true;
   @Prop @Watch('resetPress') interactive: boolean = true;
   @Prop @Watch('resetPress') actionScope: string = '';
@@ -57,12 +62,7 @@ export struct ReaderIconButton {
     .accessibilityText(this.accessibilityLabel)
     .accessibilityRole(AccessibilityRoleType.BUTTON)
     .accessibilitySelected(this.selectionState === 'selected')
-    .responseRegion({
-      x: Math.min(0, (resolveReaderIconButtonSpec(this.specId).boxSize - Math.max(44, this.minimumTargetSize)) / 2),
-      y: Math.min(0, (resolveReaderIconButtonSpec(this.specId).boxSize - this.verticalHitSize()) / 2),
-      width: Math.max(44, this.minimumTargetSize, resolveReaderIconButtonSpec(this.specId).boxSize),
-      height: this.verticalHitSize(),
-    })
+    .responseRegion(this.hitRegion())
     .onTouch((event: TouchEvent): void => this.observePress(event))
     .onClick(this.actionHandler());
   }
@@ -97,10 +97,16 @@ export struct ReaderIconButton {
   private resetPress(): void { this.pressPointer = -1; }
 
   private canAct(): boolean { return this.mounted && this.actionEnabled && this.interactive; }
-  private verticalHitSize(): number {
-    const box = resolveReaderIconButtonSpec(this.specId).boxSize;
-    const base = Math.max(44, this.minimumTargetSize, box);
-    return this.verticalTargetLimit > 0 ? Math.max(box, Math.min(base, this.verticalTargetLimit)) : base;
+  private hitRegion(): Rectangle {
+    const region = resolveReaderIconResponseRegion(resolveReaderIconButtonSpec(this.specId).boxSize, {
+      minimumTargetSize: this.minimumTargetSize,
+      verticalTargetLimit: this.verticalTargetLimit,
+      leadingOverhang: this.leadingOverhang,
+      trailingOverhang: this.trailingOverhang,
+      topOverhang: this.topOverhang,
+      bottomOverhang: this.bottomOverhang,
+    });
+    return { x: region.x, y: region.y, width: region.width, height: region.height };
   }
   private restingRadius(): number {
     const spec = resolveReaderIconButtonSpec(this.specId);

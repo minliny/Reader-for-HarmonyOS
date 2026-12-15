@@ -961,9 +961,9 @@
       "owner": "RulesManagementPage",
       "member": "recoveryNotice",
       "family": "shared.recovery-notice",
-      "category": "原操作待核对/待继续或明确结果的消息表面",
-      "effectiveHost": "规则与订阅页 ReaderStandardPage 顶部有界覆盖槽；绑定当前 RulesManagementSurface 原打开身份与 snapshot.ruleMutation/receipt/readFacts。",
-      "retireRule": "页面退场、弹层遮挡或身份代次变化停用操作；核对重读动作交给原 onReconcile，写入与事实继续由 RulesManagementOrchestrator 持有。",
+      "category": "原操作待核对/待继续或明确结果与列表刷新失败恢复表面",
+      "effectiveHost": "规则与订阅页 ReaderStandardPage 顶部有界覆盖槽；绑定当前 RulesManagementSurface 原打开身份与 RulesManagementPresentation 快照（mutation 待处理按 mutation.generation 核对或继续，写入确认后 refreshFailed 按 readGeneration 纯重试读取）。",
+      "retireRule": "页面退场、弹层遮挡或身份/代次变化停用操作；refreshOnly 只调用 refreshLists(identity, generation) 不重派写入，核对或继续交由原 reconcile(identity, retry, generation) 并由 RulesManagementGateway 持有原回执。",
       "status": "registered-source-entry"
     },
     {
@@ -1150,9 +1150,9 @@
       "owner": "SourceJourneySurface",
       "member": "pageContent",
       "family": "shared.page-state",
-      "category": "当前页面的加载、空态或错误态占位表面",
-      "effectiveHost": "当前路由/组件渲染周期内的页面读态与重试入口。",
-      "retireRule": "离开页面、世代切换或数据就绪后替换展示并退役旧重试回调。",
+      "category": "当前页面的读取失败提示与只重试读取或搜索内联入口",
+      "effectiveHost": "当前挂载且可见的 SourceJourneySurface 顶部内联状态区；当 listReadFailed 时保留既有列表并按 readGeneration 绑定纯只读重新读取动作（搜索动作继续使用 searchActionRevision 独立挂载）。",
+      "retireRule": "离开页面、身份切换、正在忙碌或 readGeneration / searchActionRevision 推进后退役旧回调，纯重试读取不重派写入。",
       "status": "registered-source-entry"
     },
     {
@@ -1162,8 +1162,8 @@
       "member": "catalog",
       "family": "shared.page-state",
       "category": "当前页面的加载、空态或错误态占位表面",
-      "effectiveHost": "当前路由/组件渲染周期内的页面读态与重试入口。",
-      "retireRule": "离开页面、世代切换或数据就绪后替换展示并退役旧重试回调。",
+      "effectiveHost": "当前路由/组件渲染周期内的书源列表读态与按 readGeneration 门控的只读重新读取入口。",
+      "retireRule": "离开页面、readGeneration 推进、正在忙碌或数据就绪后替换展示并退役旧重试回调。",
       "status": "registered-source-entry"
     },
     {
@@ -1497,6 +1497,17 @@
       "category": "登录态清理完成反馈及报告清理能力提示",
       "effectiveHost": "当前前景书源登录重新打开后的独立 ArkWeb 会话。由 ReaderRuntimeOwner 提供已确认的 Cookie 和报告各自的结果。",
       "retireRule": "每个浏览器面只消费一次结果。视图替换、退场、后台或当前会话失效后拒绝呈现，原清理与重试仍由各自 owner 持有。",
+      "status": "registered-source-entry"
+    },
+    {
+      "id": "entry/src/main/ets/ui/platform/ArkWebExecutionHost.ets#ArkWebExecutionHost.submitInteractiveCompletion::shared.transient",
+      "file": "entry/src/main/ets/ui/platform/ArkWebExecutionHost.ets",
+      "owner": "ArkWebExecutionHost",
+      "member": "submitInteractiveCompletion",
+      "family": "shared.transient",
+      "category": "验证码留空点击完成时的页内前置校验提示",
+      "effectiveHost": "当前可交互验证码 ArkWeb 会话及未退场表面，保持弹窗不关闭并由能力适配器保留兜底校验。",
+      "retireRule": "表面退场、切换、输入非空验证码或用户取消后不再展示。",
       "status": "registered-source-entry"
     },
     {

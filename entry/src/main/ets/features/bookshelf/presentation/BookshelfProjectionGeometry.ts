@@ -5,6 +5,7 @@ export const BOOKSHELF_LIST_COVER_HEIGHT = 76;
 export const BOOKSHELF_LIST_COVER_RADIUS = 6;
 export const BOOKSHELF_GRID_COVER_RADIUS = 8;
 export const BOOKSHELF_LIST_CARD_PADDING = 12;
+export const BOOKSHELF_LIST_TITLE_MORE_GAP = 4;
 export const BOOKSHELF_LIST_COVER_GAP = 12;
 export const BOOKSHELF_LIST_COLUMN_GAP = 10;
 export const BOOKSHELF_LIST_ROW_GAP_EXPANDED = 10;
@@ -227,6 +228,30 @@ export function projectionCoverCompYForProgress(
 ): number {
   const p = clampUnitProgress(progress);
   return p === 0 ? 0 : metrics.coverCompY * p;
+}
+
+export interface BookshelfListMoreHitLimits {
+  readonly leadingOverhang: number;
+  readonly trailingOverhang: number;
+  readonly topOverhang: number;
+  readonly bottomOverhang: number;
+}
+
+/** Constrains the 18vp list-more icon's responseRegion so it stays clear of the book title and card edges. */
+export function resolveBookshelfListMoreHitLimits(
+  titleGapVp: number = BOOKSHELF_LIST_TITLE_MORE_GAP,
+  cardPaddingVp: number = BOOKSHELF_LIST_CARD_PADDING,
+  bottomGapVp: number = 2,
+): BookshelfListMoreHitLimits {
+  const safeGap = Math.max(0, Number.isFinite(titleGapVp) ? titleGapVp : 0);
+  const safePadding = Math.max(0, Number.isFinite(cardPaddingVp) ? cardPaddingVp : 0);
+  const safeBottom = Math.max(0, Number.isFinite(bottomGapVp) ? bottomGapVp : 0);
+  return {
+    leadingOverhang: Math.max(0, safeGap - 2),
+    trailingOverhang: safePadding,
+    topOverhang: safePadding,
+    bottomOverhang: Math.min(safeBottom + 2, 4),
+  };
 }
 
 export function resolveBookshelfViewSwitchPlan(

@@ -19,8 +19,9 @@ import { ReaderPageState } from '../feedback/ReaderPageState';
 import { ReaderTransientFeedback } from '../feedback/ReaderTransientFeedback';
 import { ReaderTransientToast } from '../feedback/ReaderTransientToast';
 import { ReaderNativeAlertOwner, type ReaderNativeAlertOptions } from './ReaderNativeAlertOwner';
-import { requireArkWebExecutionHost, type ArkWebInteractiveNavigation, type ArkWebInteractiveNavigationError,
-  type ArkWebLoginClearOutcome, type ArkWebPresentation, type ArkWebSurface } from '../../common/network/ArkWebExecutionPort';
+import { requireArkWebExecutionHost, validateInteractiveCompletion, type ArkWebInteractiveNavigation,
+  type ArkWebInteractiveNavigationError, type ArkWebLoginClearOutcome, type ArkWebPresentation,
+  type ArkWebSurface } from '../../common/network/ArkWebExecutionPort';
 import { httpUrlHostname, redactedHttpUrl } from '../../common/network/HttpUrlSanitizer';
 import { READER_FONT_NOTO_SANS_SC_UI_REGULAR, READER_FONT_NOTO_SANS_SC_UI_MEDIUM,
   READER_FONT_NOTO_SANS_SC_UI_BOLD } from '../foundation/ReaderFontFamilies';
@@ -115,6 +116,7 @@ export struct ArkWebExecutionHost {
   @State @Watch('resetToolbarPress') private clearing: boolean = false;
   @State private requireCodeInput: boolean = false;
   @State private captchaCodeInput: string = '';
+  @State private codeRequiredHint: boolean = false;
   @State private navigationError: ArkWebInteractiveNavigationError | undefined = undefined;
   @State private surfaceId: number = 0;
   private currentSurface: ArkWebSurface | undefined = undefined;
@@ -139,6 +141,7 @@ export struct ArkWebExecutionHost {
     this.clearing = false;
     this.requireCodeInput = false;
     this.captchaCodeInput = '';
+    this.codeRequiredHint = false;
     this.navigationError = undefined;
     this.feedbackHostSurface = undefined;
     this.lastClearOutcome = undefined;
@@ -163,10 +166,14 @@ export struct ArkWebExecutionHost {
     const nextRequireCode = presentation.requireCodeInput === true;
     if (this.requireCodeInput !== nextRequireCode) {
       this.requireCodeInput = nextRequireCode;
-      if (!nextRequireCode) this.captchaCodeInput = '';
+      if (!nextRequireCode) {
+        this.captchaCodeInput = '';
+        this.codeRequiredHint = false;
+      }
     }
     if (!presentation.visible) {
       this.captchaCodeInput = '';
+      this.codeRequiredHint = false;
       this.navigationError = undefined;
     } else {
       this.navigationError = presentation.navigationError;
@@ -281,6 +288,23 @@ export struct ArkWebExecutionHost {
     } catch (_) {
       /* UIContext may already be retired. */
     }
+  }
+
+  private submitInteractiveCompletion(surface: ArkWebSurface): void {
+    if (!this.interactive || this.clearing || this.navigationError !== undefined || this.currentSurface !== surface) return;
+    const validation = validateInteractiveCompletion(this.requireCodeInput, this.captchaCodeInput);
+    if (!validation.ok) {
+      this.codeRequiredHint = true;
+      this.transientFeedback.show(() => this.getUIContext(), {
+        message: validation.message ?? '请输入验证码后再点击完成',
+        tone: 'error',
+        key: `captcha-required:${surface.id}`,
+      }, () => this.mounted && this.interactive && this.currentSurface === surface &&
+        requireArkWebExecutionHost().isSurfaceCurrent(surface));
+      return;
+    }
+    this.codeRequiredHint = false;
+    requireArkWebExecutionHost().finishInteractive(surface, validation.code);
   }
 
   private showClearFeedback(surface: ArkWebSurface): void {
@@ -482,7 +506,7 @@ export struct ArkWebExecutionHost {
             return denied;
           })
           .onPageBegin((event): void => {
-            requireArkWebExecutionHost().observeDiagnosticPageBegin(event.url, surface);
+            if (!requireArkWebExecutionHost().observeDiagnosticPageBegin(event.url, surface)) return;
             if (!requireArkWebExecutionHost().isSurfaceCurrent(surface)) return;
             if (httpUrlHostname(event.url) !== undefined) {
               this.updateAddress(event.url);
@@ -585,10 +609,7 @@ export struct ArkWebExecutionHost {
                 new ReaderPressFeedback(this.color('app.sourceUi.primary'), this.appThemeScheme, 'native', undefined, !this.clearing && this.navigationError === undefined),
                 'nativeButton'))
               .onTouch((event: TouchEvent): void => this.observeToolbarPress(event, 'finish'))
-              .onClick((): void => requireArkWebExecutionHost().finishInteractive(
-                surface,
-                this.requireCodeInput ? this.captchaCodeInput.trim() : undefined,
-              ));
+              .onClick((): void => this.submitInteractiveCompletion(surface));
           }
           .width(this.safeWidth())
           .constraintSize({ minHeight: 44 })
@@ -655,13 +676,13 @@ export struct ArkWebExecutionHost {
                   .placeholderColor(this.color('app.sourceUi.muted'))
                   .backgroundColor(this.color('TOK_SURFACE_FIELD'))
                   .borderRadius(8)
-                  .border({ width: 1, color: this.color('TOK_LINE') })
+                  .border({ width: 1, color: this.color(this.codeRequiredHint ? 'TOK_DANGER' : 'TOK_LINE') })
                   .enabled(!this.clearing && this.navigationError === undefined)
-                  .onChange((value: string): void => { this.captchaCodeInput = value; })
-                  .onSubmit((): void => requireArkWebExecutionHost().finishInteractive(
-                    surface,
-                    this.captchaCodeInput.trim(),
-                  ));
+                  .onChange((value: string): void => {
+                    this.captchaCodeInput = value;
+                    if (this.codeRequiredHint && value.trim().length > 0) this.codeRequiredHint = false;
+                  })
+                  .onSubmit((): void => this.submitInteractiveCompletion(surface));
               }
               Flex({ direction: FlexDirection.Row, wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center }) {
                 ArkWebBrowserActionButton({ scheme: this.appThemeScheme, text: '后退',

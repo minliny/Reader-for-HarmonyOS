@@ -5,7 +5,12 @@ import {
   SourceLoginScopedState,
   SourceLoginSession,
   diagnoseInteractiveLoginUrl,
+  isLoginCancelledError,
+  resolveSourceLoginFailureMessage,
 } from '../../entry/src/main/ets/common/SourceLoginSession.ts';
+import {
+  validateInteractiveCompletion,
+} from '../../entry/src/main/ets/common/network/ArkWebExecutionPort.ts';
 
 test('dynamic login form keeps text/password values and routes button action', () => {
   const session = new SourceLoginSession();
@@ -88,4 +93,36 @@ test('diagnoseInteractiveLoginUrl distinguishes valid, empty, relative, and unsu
   const unsupported = diagnoseInteractiveLoginUrl('javascript:alert(1)');
   assert.equal(unsupported.ok, false);
   if (!unsupported.ok) assert.equal(unsupported.code, 'UNSUPPORTED_LOGIN_URL');
+});
+
+test('P0-B2 Boundary 3.1: login cancellation envelopes are recognized and never formatted as English technical errors', () => {
+  assert.equal(isLoginCancelledError({ code: 'CANCELLED', message: 'webview.evaluateJavaScript cancelled' }), true);
+  assert.equal(isLoginCancelledError({ error: { code: 'CANCELLED', message: 'webview.evaluateJavaScript cancelled' } }), true);
+  assert.equal(isLoginCancelledError({ event: { error: { code: 'CANCELLED' } } }), true);
+  assert.equal(isLoginCancelledError(new Error('CANCELLED')), true);
+  assert.equal(isLoginCancelledError(new Error('SOURCE_LOGIN_SESSION_RETIRED')), true);
+  assert.equal(isLoginCancelledError(new Error('network timeout')), false);
+
+  assert.equal(resolveSourceLoginFailureMessage({ code: 'CANCELLED', message: 'webview.evaluateJavaScript cancelled' }), undefined);
+  assert.equal(resolveSourceLoginFailureMessage({ error: { code: 'CANCELLED' } }), undefined);
+  assert.equal(resolveSourceLoginFailureMessage(new Error('书源登录地址无效')), '书源登录地址无效');
+});
+
+test('P0-B2 Boundary 3.4: interactive captcha completion validates blank code before closing popup', () => {
+  assert.deepEqual(validateInteractiveCompletion(true, ''), {
+    ok: false,
+    message: '请输入验证码后再点击完成',
+  });
+  assert.deepEqual(validateInteractiveCompletion(true, '   \t  '), {
+    ok: false,
+    message: '请输入验证码后再点击完成',
+  });
+  assert.deepEqual(validateInteractiveCompletion(true, ' AB12 '), {
+    ok: true,
+    code: 'AB12',
+  });
+  assert.deepEqual(validateInteractiveCompletion(false, undefined), {
+    ok: true,
+    code: undefined,
+  });
 });

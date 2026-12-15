@@ -13,13 +13,24 @@ import { STRICT_PERFORMANCE_KIT_STUB, registerStrictHarmonyHooks } from '../help
 const hooks = registerStrictHarmonyHooks({
   specifiers: {
     '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
-    '../../../app/ReaderRuntimeOwner': 'export class ReaderRuntimeOwner {}',
+    '../../../app/ReaderRuntimeOwner': 'export class ReaderRuntimeOwner { static isCurrent() { return true; } }',
     '../../../app/ReaderCoreGateway': 'export class ReaderCoreGateway {}',
     '../../../app/BundledBookSourceSupply':
       'export function sha256Hex() { throw new Error("Queue test uses its injected port"); }',
+    './LocalBookImportGateway': 'export class LocalBookImportGateway {}',
+    '../../../app/BookshelfViewModePreferences': 'export class BookshelfViewModePreferences { static instance = {}; }',
+    '../../../app/ReaderThemeHost': 'export class ReaderThemeHost {}',
+    '../../source/application/SourceGateway': 'export class SourceGateway {}',
   },
+  suffixes: {
+    '/ReaderHeaderMetrics': 'export const APP_FLOATING_HEADER_BAR_HEIGHT = 56; export const APP_FLOATING_HEADER_TOP_GAP = 8;',
+    '/ReadingEntryLifecycle': 'export class ReadingEntryLifecycle {}',
+  },
+  loadEts: true,
+  stripEtsDecorators: true,
 });
 const { BookshelfManagementOrchestrator, recoveredShelfGroup } = await import('../../entry/src/main/ets/features/bookshelf/application/BookshelfManagementOrchestrator.ts');
+const { BookshelfManagementPresentation } = await import('../../entry/src/main/ets/features/bookshelf/presentation/BookshelfPresentations.ets');
 hooks.deregister();
 
 const NONE: BookshelfManagementMutationState = { confirmation: 'undispatched', blocked: false, canContinueOriginal: false, message: '' };
@@ -188,3 +199,46 @@ for (const continuing of [false, true]) {
     assert.deepEqual(port.dispatched, []);
   });
 }
+
+test('P1-G: BookshelfManagementPresentation exposes initial group read failure without write receipt and retries on read generation', async () => {
+  let failLoad = true;
+  let loadCalls = 0;
+  let lastIncludeRecords: boolean | undefined;
+  const groups: BookGroup[] = [{ groupId: 1, groupName: '玄幻', order: 0, show: true, enableRefresh: true }];
+  const port = {
+    writesBlocked: () => false,
+    mutationSnapshot: () => NONE,
+    recoverWrites: async () => NONE,
+    async load(includeRecords?: boolean): Promise<BookshelfManagementData> {
+      loadCalls += 1;
+      lastIncludeRecords = includeRecords;
+      if (failLoad) throw new Error('initial group list read failed');
+      return { groups, books: [FIRST], records: [], totalReadTime: 0, latestReadAt: 0 };
+    },
+    write: async () => {},
+  };
+  const owner = new BookshelfManagementOrchestrator(() => {}, () => true, {} as ReaderRuntimeOwner, port, () => true);
+  const presentation = new BookshelfManagementPresentation();
+  const identity = 'group-read-retry';
+  presentation.open({} as ReaderRuntimeOwner, { management: () => owner } as never, identity, () => true);
+  owner.open(identity, false);
+  while (owner.currentSnapshot().busy) await new Promise(resolve => setImmediate(resolve));
+
+  assert.equal(loadCalls >= 1, true);
+  assert.equal(lastIncludeRecords, false);
+  assert.equal(presentation.snapshot.receipt, undefined);
+  const failed = presentation.recovery();
+  assert.equal(failed.visible, true);
+  assert.equal(failed.canRetry, true);
+  assert.match(failed.message, /initial group list read failed/);
+  assert.equal(presentation.canContinue(), false);
+
+  const callsBeforeRetry = loadCalls;
+  failLoad = false;
+  presentation.reconcile(identity, failed.generation);
+  while (owner.currentSnapshot().busy) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(loadCalls, callsBeforeRetry + 1);
+  assert.deepEqual(presentation.snapshot.data.groups.map(g => g.groupName), ['玄幻']);
+  assert.equal(presentation.recovery().visible, false);
+  presentation.retire();
+});

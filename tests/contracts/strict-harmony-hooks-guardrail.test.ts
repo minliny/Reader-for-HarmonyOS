@@ -163,7 +163,12 @@ test('CORE_CLI_HOST_TESTS, scripts/lib tests, and HarmonyOS gates have zero orph
     .map(name => `scripts/lib/${name}`)
     .sort();
   assert.deepEqual([...libTests].sort(), actualLibTests);
+  const t0All = listScriptsLibTests('t0');
   const t0SkipSdk = listScriptsLibTests('t0', { skipSdkGates: true });
+  const t0OnlySdk = listScriptsLibTests('t0', { onlySdkGates: true });
+  assert.deepEqual(t0OnlySdk, [...SDK_DEPENDENT_SCRIPTS_LIB_TESTS].sort());
+  assert.deepEqual([...new Set([...t0SkipSdk, ...t0OnlySdk])].sort(), t0All);
+  assert.deepEqual(t0SkipSdk.filter(file => t0OnlySdk.includes(file)), []);
   for (const sdkTest of SDK_DEPENDENT_SCRIPTS_LIB_TESTS) {
     assert.equal(existsSync(join(REPO_ROOT, sdkTest)), true, `Missing SDK_DEPENDENT_SCRIPTS_LIB_TESTS entry: ${sdkTest}`);
     assert.equal(t0SkipSdk.includes(sdkTest), false, `skipSdkGates must exclude ${sdkTest}`);
@@ -207,6 +212,8 @@ test('CORE_CLI_HOST_TESTS, scripts/lib tests, and HarmonyOS gates have zero orph
   assert.doesNotMatch(devecoSource, /check-message-entrypoints\.mjs/);
   assert.match(buildAndSignSource, /check-arkts-compiled-lowering\.mjs/);
   assert.match(hapBuildSh, /check-message-entrypoints\.mjs/);
+  assert.match(hapBuildSh, /scripts\/test-host\.mjs\s+--scripts-lib\s+--tier\s+t0\s+--sdk-gates-only\s+--require-non-empty/);
+  assert.doesNotMatch(hapBuildSh, /scripts\/lib\/[A-Za-z0-9_.-]+\.test\.mjs/);
 });
 
 test('registerStrictHarmonyHooks strips ArkUI decorators and handles .ets imports with URL query parameters', async () => {

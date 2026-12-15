@@ -135,7 +135,7 @@ export interface ReaderControlPlaybackModuleProps extends ReaderControlPanelModu
 }
 
 function sourceDetached(launch: ReaderControlLaunchSnapshot, module: 'tts' | 'autoPage'): boolean {
-  return launch.sample?.type === module && (launch.ownsControls || launch.recovering);
+  return launch.sample?.type === module && launch.ownsControls;
 }
 
 @Builder

@@ -1210,3 +1210,62 @@ test('manual shelf refresh resumes remaining books and preserves the two in-flig
     assert.equal(projectionCount, 1);
   } finally { catalog.detach('manual-shelf'); foreground.close(); }
 });
+
+test('P1-G: BookshelfManagementPresentation exposes initial group read failure without write receipt, retries via read generation, and isolates read-record.list failures', async context => {
+  const env = await createRealTestEnv('reader-bookshelf-p1g-group-read-');
+  context.after(() => env.close());
+  await BookshelfManagementGateway.forRuntime(bookshelfRuntime(env.filesDir, env.cli).owner).write(
+    CREATE, { groupName: '奇幻', order: 0, enableRefresh: true, show: true }, new ReaderWriteEvidence(), current,
+  );
+  const target: ShelfBook = { sourceId: 'local', bookId: 'p1g-book', title: 'Book', author: '', addedAt: 1 };
+  await env.cli.request('bookshelf.add', { sourceId: target.sourceId, bookId: target.bookId, title: target.title, author: '' });
+
+  let failGroupList = true;
+  let failReadRecords = true;
+  let groupListCalls = 0;
+  let readRecordCalls = 0;
+  const { owner } = bookshelfRuntime(env.filesDir, env.cli, {
+    async request(method, params, options) {
+      if (method === 'book-group.list') {
+        groupListCalls += 1;
+        if (failGroupList) throw new Error('group list read failed');
+      }
+      if (method === 'read-record.list') {
+        readRecordCalls += 1;
+        if (failReadRecords) throw new Error('unrelated read-record failure');
+      }
+      return env.cli.request(method, params, options);
+    },
+  });
+
+  const presentation = new BookshelfManagementPresentation();
+  presentation.openGroup(owner, target, 'bookshelf', current, () => {}, () => {});
+  const identity = presentation.groupIdentity;
+  assert.ok(identity.length > 0);
+  while (presentation.snapshot.busy) await nextTurn();
+
+  // 1. Initial read failed with NO write receipt -> recovery() must be visible and retryable!
+  assert.equal(presentation.snapshot.receipt, undefined);
+  assert.equal(groupListCalls, 1);
+  assert.equal(readRecordCalls, 0, 'group dialog opening must not query read-record.list');
+  const failedView = presentation.recovery();
+  assert.equal(failedView.visible, true);
+  assert.equal(failedView.canRetry, true);
+  assert.ok(failedView.generation > 0);
+  assert.match(failedView.message, /group list read failed/);
+  assert.equal(presentation.canContinue(), false);
+
+  // Stale generation must be ignored; matching read generation triggers a second read.
+  presentation.reconcile(identity, failedView.generation + 999);
+  await nextTurn();
+  assert.equal(groupListCalls, 1);
+
+  failGroupList = false;
+  presentation.reconcile(identity, failedView.generation);
+  while (presentation.snapshot.busy) await nextTurn();
+  assert.equal(groupListCalls, 2);
+  assert.equal(readRecordCalls, 0);
+  assert.deepEqual(presentation.snapshot.data.groups.map(g => g.groupName), ['奇幻']);
+  assert.equal(presentation.recovery().visible, false);
+  presentation.retire();
+});

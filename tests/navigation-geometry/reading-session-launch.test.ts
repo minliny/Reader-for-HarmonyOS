@@ -986,3 +986,131 @@ test('onSessionStopped drives 200ms reader.session.capsule.exit with footer exit
     fixture.cleanup();
   }
 });
+
+test('reverse handoff invokes restoreControlAfterHandoff at most once per generation across normal ready, timeout fallback, layout reconcile, and reduceMotion for both autoPage and tts', () => {
+  const realDateNow = Date.now;
+  const realSetTimeout = globalThis.setTimeout;
+  const realClearTimeout = globalThis.clearTimeout;
+  let now = 10000;
+  Date.now = () => now;
+  let nextTimerId = 1;
+  const timers = new Map<number, () => void>();
+  globalThis.setTimeout = ((fn: () => void, _delay?: number) => {
+    const id = nextTimerId++;
+    timers.set(id, fn);
+    return id as unknown as ReturnType<typeof setTimeout>;
+  }) as typeof setTimeout;
+  globalThis.clearTimeout = ((id: ReturnType<typeof setTimeout>) => {
+    timers.delete(id as unknown as number);
+  }) as typeof clearTimeout;
+
+  const fixture = createLaunchHostFixture();
+  try {
+    const setupModuleLaunch = (module: 'autoPage' | 'tts') => {
+      const page: ReaderControlPage = module === 'tts' ? 'moduleTts' : 'quickAutoPage';
+      const sourceKind = module === 'tts' ? 'quickTts' : 'quickAutoPage';
+      const actorId = module === 'tts' ? 'quick-tts' : 'quick-auto';
+      let ctrl = setReaderControlHostPage(
+        openReaderControlSession(createReaderControlSessionState(), 0),
+        page,
+        { showDurationMs: 0, dismissDurationMs: 0, morphDurationMs: 0, navigateDurationMs: 0 },
+      );
+      ctrl = { ...ctrl, transition: undefined };
+      fixture.renderState.chrome.controlSession = ctrl;
+      if (module === 'tts') {
+        fixture.renderState.session.autoPageStatus = 'stopped';
+        fixture.renderState.session.ttsState = { ...createReaderTtsState(false), status: 'playing' };
+      } else {
+        fixture.renderState.session.ttsState = createReaderTtsState(false);
+        fixture.renderState.session.autoPageStatus = 'running';
+      }
+      fixture.host.admitSessionMorphSourceMeasurement(
+        new ReaderSessionMorphSourceMeasurement(sourceKind, actorId, 16, 284, 268, 138, 3, 0, 0, 268, 138, 12),
+      );
+      assert.equal(fixture.host.beginSessionCapsuleMorph(module), true);
+      now += 16;
+      fixture.flushFrames();
+      now += 16;
+      const gen = fixture.renderState.overlay.sessionLaunch!.generation;
+      fixture.host.onOriginalSourceRetired(gen, actorId);
+      assert.equal(fixture.renderState.overlay.sessionLaunch?.sourceTransfer, 'presenting');
+      now += 400;
+      fixture.flushFrames();
+      assert.equal(fixture.renderState.overlay.sessionLaunch?.sample.finished, true);
+      return gen;
+    };
+
+    for (const module of ['autoPage', 'tts'] as const) {
+      // 1) Normal onSourceReady path
+      const normalGen = setupModuleLaunch(module);
+      const revBeforeNormal = fixture.renderState.chrome.controlOpenRevision;
+      fixture.restoredPages.length = 0;
+      fixture.host.cancel('openControl');
+      assert.equal(fixture.renderState.overlay.sessionLaunch?.ownership, 'handoffPending');
+      assert.equal(fixture.renderState.chrome.controlOpenRevision, revBeforeNormal + 1);
+      fixture.host.onSourceReady(normalGen);
+      assert.equal(fixture.renderState.overlay.sessionLaunch, undefined);
+      assert.equal(fixture.renderState.chrome.controlOpenRevision, revBeforeNormal + 1);
+      assert.equal(fixture.restoredPages.length, 1);
+
+      // 2) Timeout fallback path (deadlineTimer fires because real bar did not report ready in time)
+      setupModuleLaunch(module);
+      const revBeforeTimeout = fixture.renderState.chrome.controlOpenRevision;
+      fixture.restoredPages.length = 0;
+      timers.clear();
+      fixture.host.cancel('openControl');
+      assert.equal(fixture.renderState.overlay.sessionLaunch?.ownership, 'handoffPending');
+      assert.equal(fixture.renderState.chrome.controlOpenRevision, revBeforeTimeout + 1);
+      assert.equal(timers.size, 1, `expected handoff deadline timer for ${module}`);
+      const [timeoutFn] = [...timers.values()];
+      timers.clear();
+      timeoutFn();
+      assert.equal(fixture.renderState.overlay.sessionLaunch, undefined);
+      assert.equal(
+        fixture.renderState.chrome.controlOpenRevision,
+        revBeforeTimeout + 1,
+        `${module} timeout fallback must NOT increment controlOpenRevision a second time`,
+      );
+      assert.equal(fixture.restoredPages.length, 1);
+
+      // 3) Mid-handoff reconcileLayout path
+      setupModuleLaunch(module);
+      const revBeforeLayout = fixture.renderState.chrome.controlOpenRevision;
+      fixture.restoredPages.length = 0;
+      fixture.host.cancel('openControl');
+      assert.equal(fixture.renderState.chrome.controlOpenRevision, revBeforeLayout + 1);
+      fixture.setLayoutSignature(`720x1000:paged:tablet:${module}`);
+      fixture.host.reconcileLayout();
+      assert.equal(fixture.renderState.overlay.sessionLaunch, undefined);
+      assert.equal(
+        fixture.renderState.chrome.controlOpenRevision,
+        revBeforeLayout + 1,
+        `${module} reconcileLayout during handoffPending must NOT increment controlOpenRevision a second time`,
+      );
+      assert.equal(fixture.restoredPages.length, 1);
+
+      // 4) Mid-handoff reduceMotion toggle path
+      fixture.setReduceMotion(false);
+      setupModuleLaunch(module);
+      const revBeforeReduce = fixture.renderState.chrome.controlOpenRevision;
+      fixture.restoredPages.length = 0;
+      fixture.host.cancel('openControl');
+      assert.equal(fixture.renderState.chrome.controlOpenRevision, revBeforeReduce + 1);
+      fixture.setReduceMotion(true);
+      fixture.host.onReduceMotionChanged();
+      assert.equal(fixture.renderState.overlay.sessionLaunch, undefined);
+      assert.equal(
+        fixture.renderState.chrome.controlOpenRevision,
+        revBeforeReduce + 1,
+        `${module} reduceMotion toggle during handoffPending must NOT increment controlOpenRevision a second time`,
+      );
+      assert.equal(fixture.restoredPages.length, 1);
+      fixture.setReduceMotion(false);
+    }
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+    globalThis.clearTimeout = realClearTimeout;
+    Date.now = realDateNow;
+    fixture.cleanup();
+  }
+});

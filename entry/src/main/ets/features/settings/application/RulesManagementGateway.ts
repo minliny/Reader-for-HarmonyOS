@@ -783,16 +783,9 @@ export class RulesManagementGateway {
     return list(event.data[key], method);
   }
   async listReplaceRules(current?: () => boolean): Promise<ManagedReplaceRule[]> {
-    return (await this.rows('replace-rule.list', 'rules', current)).map((row: JsonObject): ManagedReplaceRule => ({
-      id: field<number>(row, 'id', 'number'), name: field<string>(row, 'name', 'string'), group: optionalText(row, 'group'),
-      pattern: field<string>(row, 'pattern', 'string'), replacement: field<string>(row, 'replacement', 'string'),
-      scope: optionalText(row, 'scope'), excludeScope: optionalText(row, 'excludeScope'), scopeTitle: row['scopeTitle'] === true,
-      scopeSource: row['scopeSource'] === true, scopeContent: row['scopeContent'] !== false,
-      timeoutMillisecond: typeof row['timeoutMillisecond'] === 'number' ? field<number>(row, 'timeoutMillisecond', 'number') : 3000,
-      isEnabled: field<boolean>(row, 'isEnabled', 'boolean'), isRegex: field<boolean>(row, 'isRegex', 'boolean'), order: field<number>(row, 'order', 'number'),
-    }));
+    return (await this.rows('replace-rule.list', 'rules', current)).map((row: JsonObject): ManagedReplaceRule => this.replaceRule(row));
   }
-  async saveReplaceRule(draft: ReplaceRuleDraft): Promise<void> {
+  async saveReplaceRule(draft: ReplaceRuleDraft): Promise<ManagedReplaceRule> {
     const scope: string[] = [];
     if (draft.scopeTitle) scope.push('title');
     if (draft.scopeSource) scope.push('source');
@@ -807,23 +800,21 @@ export class RulesManagementGateway {
     if (draft.group !== undefined) params['group'] = draft.group;
     if (draft.scope !== undefined) params['scope'] = draft.scope;
     if (draft.excludeScope !== undefined) params['excludeScope'] = draft.excludeScope;
-    await this.mutate('replace.persist', { operation: draft.id === undefined ? 'create' : 'update', params });
+    const data = await this.mutate('replace.persist', { operation: draft.id === undefined ? 'create' : 'update', params });
+    return this.replaceRule(record(record(data['data'], 'data')['rule'], 'rule'));
   }
   async deleteReplaceRule(id: number): Promise<void> {
     await this.mutate('replace.persist', { operation: 'delete', params: { id } });
   }
   async listTxtTocRules(current?: () => boolean): Promise<ManagedTxtTocRule[]> {
-    return (await this.rows('txt-toc-rule.list', 'rules', current)).map((row: JsonObject): ManagedTxtTocRule => ({
-      id: field<number>(row, 'id', 'number'), name: field<string>(row, 'name', 'string'), rule: field<string>(row, 'rule', 'string'),
-      example: optionalText(row, 'example') ?? '', enable: field<boolean>(row, 'enable', 'boolean'),
-      serialNumber: field<number>(row, 'serialNumber', 'number'),
-    }));
+    return (await this.rows('txt-toc-rule.list', 'rules', current)).map((row: JsonObject): ManagedTxtTocRule => this.txtTocRule(row));
   }
-  async saveTxtTocRule(draft: TxtTocRuleDraft): Promise<void> {
+  async saveTxtTocRule(draft: TxtTocRuleDraft): Promise<ManagedTxtTocRule> {
     const params: JsonObject = { name: draft.name.trim(), rule: draft.rule, example: draft.example,
       serialNumber: draft.serialNumber, enable: draft.enable };
     if (draft.id !== undefined) params['id'] = draft.id;
-    await this.mutate(draft.id === undefined ? 'txt-toc-rule.create' : 'txt-toc-rule.update', params);
+    const data = await this.mutate(draft.id === undefined ? 'txt-toc-rule.create' : 'txt-toc-rule.update', params);
+    return this.txtTocRule(record(data['rule'], 'rule'));
   }
   async deleteTxtTocRule(id: number): Promise<void> { await this.mutate('txt-toc-rule.delete', { id }); }
   async listDictRules(current?: () => boolean): Promise<ManagedDictRule[]> {
@@ -960,6 +951,23 @@ export class RulesManagementGateway {
       txtTocRules: [],
       ruleSubscriptions: [],
     });
+  }
+  private replaceRule(row: JsonObject): ManagedReplaceRule {
+    return {
+      id: field<number>(row, 'id', 'number'), name: field<string>(row, 'name', 'string'), group: optionalText(row, 'group'),
+      pattern: field<string>(row, 'pattern', 'string'), replacement: field<string>(row, 'replacement', 'string'),
+      scope: optionalText(row, 'scope'), excludeScope: optionalText(row, 'excludeScope'), scopeTitle: row['scopeTitle'] === true,
+      scopeSource: row['scopeSource'] === true, scopeContent: row['scopeContent'] !== false,
+      timeoutMillisecond: typeof row['timeoutMillisecond'] === 'number' ? field<number>(row, 'timeoutMillisecond', 'number') : 3000,
+      isEnabled: field<boolean>(row, 'isEnabled', 'boolean'), isRegex: field<boolean>(row, 'isRegex', 'boolean'), order: field<number>(row, 'order', 'number'),
+    };
+  }
+  private txtTocRule(row: JsonObject): ManagedTxtTocRule {
+    return {
+      id: field<number>(row, 'id', 'number'), name: field<string>(row, 'name', 'string'), rule: field<string>(row, 'rule', 'string'),
+      example: optionalText(row, 'example') ?? '', enable: field<boolean>(row, 'enable', 'boolean'),
+      serialNumber: field<number>(row, 'serialNumber', 'number'),
+    };
   }
   private subscription(row: JsonObject): ManagedRuleSubscription {
     return { id: field<number>(row, 'id', 'number'), name: field<string>(row, 'name', 'string'),

@@ -1446,7 +1446,225 @@ test('P0-B: beginLogin and openLoginPage surface diagnosable errors for relative
     loginInspection = { sourceId: 'src-rel', mode: 'webview', fields: [], loginUrl: 'https://book.example/login' };
     assert.equal(await host.beginLogin('p0b-login', { ...src, loginUrl: 'https://book.example/login' }), undefined);
     assert.equal(openedCount, 1);
+
+    // P0-B2 Boundary 3.1: plain ArkWeb CANCELLED hostFailure object and inspectLogin cancellation also settle cleanly.
+    const cancelHost = new SourceOrchestrator({
+      ...createOwner(),
+      inspectLogin: async () => loginInspection,
+      sourceHost: {
+        ...createOwner().sourceHost,
+        openSourceLogin: async () => {
+          throw { code: 'CANCELLED', message: 'webview.evaluateJavaScript cancelled', retryable: false };
+        },
+      },
+    } as never);
+    cancelHost.attach('p0b2-cancel-obj', () => true, () => {});
+    try {
+      await flushAsyncReads();
+      assert.equal(await cancelHost.beginLogin('p0b2-cancel-obj', { ...src, loginUrl: 'https://book.example/login' }), undefined);
+      assert.notEqual(cancelHost.current().statusKind, 'error');
+    } finally {
+      cancelHost.detach('p0b2-cancel-obj');
+    }
+
+    const inspectCancelHost = new SourceOrchestrator({
+      ...createOwner(),
+      inspectLogin: async () => {
+        throw { error: { code: 'CANCELLED', message: 'webview.evaluateJavaScript cancelled' } };
+      },
+    } as never);
+    inspectCancelHost.attach('p0b2-inspect-cancel', () => true, () => {});
+    try {
+      await flushAsyncReads();
+      assert.equal(await inspectCancelHost.beginLogin('p0b2-inspect-cancel', { ...src, loginUrl: 'https://book.example/login' }), undefined);
+      assert.notEqual(inspectCancelHost.current().statusKind, 'error');
+    } finally {
+      inspectCancelHost.detach('p0b2-inspect-cancel');
+    }
   } finally {
     host.detach('p0b-login');
+  }
+});
+
+test('P1-G: setEnabled updates confirmed enabled/version immediately, preserves UI state on list reload failure, and guards single/batch drift', async () => {
+  currentSnapshot = { blocked: false, method: '', message: '' };
+  let failReload = false;
+  let loadCalls = 0;
+  let updateCalls = 0;
+  let currentVersion = 'v1';
+  let currentEnabled = true;
+  const seenPatches: Array<{ id: string; patch: { enabled?: boolean; expectedSourceVersion?: string } }> = [];
+  const emitted: Array<{ enabled: boolean; version?: string; statusKind: string; statusMessage: string; listReadFailed?: boolean }> = [];
+  const owner = {
+    ...createOwner(),
+    async loadSources() {
+      loadCalls += 1;
+      if (failReload) throw new Error('source list refresh timeout');
+      return [{ sourceId: 'src-1', name: 'Source 1', enabled: currentEnabled, sourceVersion: currentVersion, group: '', hasExplore: false }];
+    },
+    async updateSource(sourceId: string, patch: { enabled?: boolean; expectedSourceVersion?: string }) {
+      updateCalls += 1;
+      seenPatches.push({ id: sourceId, patch });
+      if (patch.expectedSourceVersion !== undefined && patch.expectedSourceVersion !== currentVersion) {
+        throw new Error('SOURCE_VERSION_DRIFT');
+      }
+      currentEnabled = patch.enabled ?? currentEnabled;
+      currentVersion = currentEnabled ? 'v3' : 'v2';
+      return currentVersion;
+    },
+  };
+  const host = new SourceOrchestrator(owner as never);
+  host.attach('p1g-toggle', () => true, (snap) => {
+    const src = snap.sources.find((row) => row.sourceId === 'src-1');
+    if (src !== undefined) {
+      emitted.push({
+        enabled: src.enabled,
+        version: src.sourceVersion,
+        statusKind: snap.statusKind,
+        statusMessage: snap.statusMessage,
+        listReadFailed: (snap as { listReadFailed?: boolean }).listReadFailed,
+      });
+    }
+  });
+  try {
+    await flushAsyncReads();
+    assert.equal(host.current().sources[0]?.enabled, true);
+    assert.equal(host.current().sources[0]?.sourceVersion, 'v1');
+
+    // 1. Confirmed write + subsequent reload failure preserves new enabled & sourceVersion,
+    // exposes listReadFailed without emitting a pure 'success' status that hides the refresh failure.
+    failReload = true;
+    const emittedBefore = emitted.length;
+    const toggleResult = await host.setEnabled('p1g-toggle', ['src-1'], false, false, { 'src-1': 'v1' });
+    assert.deepEqual(toggleResult.updatedIds, ['src-1']);
+    assert.equal(toggleResult.failedCount, 0);
+    assert.equal(toggleResult.updatedVersions?.['src-1'], 'v2');
+    assert.equal(host.current().sources[0]?.enabled, false);
+    assert.equal(host.current().sources[0]?.sourceVersion, 'v2');
+    assert.equal(host.current().statusKind, 'error');
+    assert.match(host.current().statusMessage, /列表刷新失败/);
+    assert.equal((host.current() as { listReadFailed?: boolean }).listReadFailed, true);
+    assert.equal(emitted.slice(emittedBefore).some((item) => item.statusKind === 'success'), false);
+    assert.equal(emitted.slice(emittedBefore).every((item) => item.enabled === false && item.version === 'v2'), true);
+
+    // 2. Pure read-only retry via reload recovers without re-dispatching updateSource.
+    failReload = false;
+    const updatesBeforeRetry = updateCalls;
+    await host.reload('p1g-toggle');
+    assert.equal(updateCalls, updatesBeforeRetry);
+    assert.equal(loadCalls >= 3, true);
+    assert.equal(host.current().sources[0]?.enabled, false);
+    assert.equal(host.current().sources[0]?.sourceVersion, 'v2');
+    assert.equal((host.current() as { listReadFailed?: boolean }).listReadFailed, false);
+
+    // 3. Stale expectedSourceVersion is rejected with SOURCE_VERSION_DRIFT and 0 writes.
+    const drift = await host.setEnabled('p1g-toggle', ['src-1'], true, false, { 'src-1': 'v1' });
+    assert.equal(drift.failedCount, 1);
+    assert.deepEqual(drift.updatedIds, []);
+    assert.equal(drift.errorMessage, 'SOURCE_VERSION_DRIFT');
+    assert.equal(updateCalls, updatesBeforeRetry);
+
+    // 4. Omitting expectedSourceVersions still carries snapshot sourceVersion to Core.
+    const fallbackOk = await host.setEnabled('p1g-toggle', ['src-1'], true);
+    assert.deepEqual(fallbackOk.updatedIds, ['src-1']);
+    assert.equal(seenPatches.at(-1)?.patch.expectedSourceVersion, 'v2');
+    assert.equal(host.current().sources[0]?.enabled, true);
+    assert.equal(host.current().sources[0]?.sourceVersion, 'v3');
+  } finally {
+    host.detach('p1g-toggle');
+  }
+});
+
+test('P1-G: saveSubscription keeps confirmed autoUpdate state when reload subscriptions fails', async () => {
+  currentSnapshot = { blocked: false, method: '', message: '' };
+  let failSubLoad = false;
+  let persistedAutoUpdate = false;
+  const owner = {
+    ...createOwner(),
+    async listRuleSubscriptions() {
+      if (failSubLoad) throw new Error('subscription read failed');
+      return [{ id: 7, name: 'Sub 7', url: 'https://sub7.example/s.json', type: 0, autoUpdate: persistedAutoUpdate, customOrder: 0, update: 1 }];
+    },
+    async saveRuleSubscription(draft: { id?: number; name: string; url: string; type: number; autoUpdate: boolean; customOrder: number }) {
+      persistedAutoUpdate = draft.autoUpdate;
+      failSubLoad = true;
+      return { id: draft.id ?? 7, ...draft, update: 2 };
+    },
+  };
+  const host = new SourceOrchestrator(owner as never);
+  host.attach('p1g-sub-toggle', () => true, () => {});
+  try {
+    await flushAsyncReads();
+    await host.loadSubscriptions('p1g-sub-toggle');
+    assert.equal(host.current().subscriptions[0]?.autoUpdate, false);
+
+    const saved = await host.saveSubscription('p1g-sub-toggle', {
+      id: 7, name: 'Sub 7', url: 'https://sub7.example/s.json', type: 0, autoUpdate: true, customOrder: 0,
+    });
+    assert.equal(saved, true);
+    assert.equal(host.current().subscriptions[0]?.autoUpdate, true);
+  } finally {
+    host.detach('p1g-sub-toggle');
+  }
+});
+
+test('P1-G: setEnabled emits confirmed enabled/version before reload settles and avoids raw intermediate error flash', async () => {
+  currentSnapshot = { blocked: false, method: '', message: '' };
+  let loadCalls = 0;
+  let releaseReload!: () => void;
+  let rejectReload = false;
+  const reloadWaiters: Array<() => void> = [];
+  const snapshots: Array<{ enabled?: boolean; version?: string; statusKind: string; statusMessage: string; listReadFailed?: boolean }> = [];
+  const owner = {
+    ...createOwner(),
+    async loadSources() {
+      loadCalls += 1;
+      if (loadCalls === 1) {
+        return [{ sourceId: 'src-1', name: 'Source 1', enabled: true, sourceVersion: 'v1', group: '', hasExplore: false }];
+      }
+      await new Promise<void>((resolve) => {
+        releaseReload = resolve;
+        const waiter = reloadWaiters.shift();
+        waiter?.();
+      });
+      if (rejectReload) throw new Error('reload timeout');
+      return [{ sourceId: 'src-1', name: 'Source 1', enabled: false, sourceVersion: 'v2', group: '', hasExplore: false }];
+    },
+    async updateSource() {
+      return 'v2';
+    },
+  };
+  const host = new SourceOrchestrator(owner as never);
+  host.attach('p1g-immediate', () => true, (snap) => {
+    const src = snap.sources.find((row) => row.sourceId === 'src-1');
+    snapshots.push({
+      enabled: src?.enabled,
+      version: src?.sourceVersion,
+      statusKind: snap.statusKind,
+      statusMessage: snap.statusMessage,
+      listReadFailed: snap.listReadFailed,
+    });
+  });
+  try {
+    await flushAsyncReads();
+    const beforeToggleCount = snapshots.length;
+    const reloadStarted = new Promise<void>((resolve) => {
+      reloadWaiters.push(resolve);
+    });
+    rejectReload = true;
+    const pendingToggle = host.setEnabled('p1g-immediate', ['src-1'], false, false, { 'src-1': 'v1' });
+    await reloadStarted;
+    // Before reload settles, confirmed state MUST already be emitted to the UI.
+    assert.equal(host.current().sources[0]?.enabled, false);
+    assert.equal(host.current().sources[0]?.sourceVersion, 'v2');
+    assert.equal(snapshots.slice(beforeToggleCount).some((s) => s.enabled === false && s.version === 'v2'), true);
+
+    releaseReload();
+    await pendingToggle;
+    const errorSnapshots = snapshots.slice(beforeToggleCount).filter((s) => s.statusKind === 'error');
+    assert.equal(errorSnapshots.length, 1);
+    assert.match(errorSnapshots[0]!.statusMessage, /^已更新 1 个书源，列表刷新失败：reload timeout$/);
+  } finally {
+    host.detach('p1g-immediate');
   }
 });

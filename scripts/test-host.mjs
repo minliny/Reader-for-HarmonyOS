@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -123,13 +123,31 @@ export function isSdkDependentScriptsLibTest(file) {
   return SDK_DEPENDENT_SCRIPTS_LIB_TESTS.has(file);
 }
 
-export function listScriptsLibTests(tier = 'all', { skipSdkGates = false } = {}) {
+export function listScriptsLibTests(tier = 'all', { skipSdkGates = false, onlySdkGates = false } = {}) {
+  if (skipSdkGates && onlySdkGates) {
+    throw new Error('Cannot combine skipSdkGates and onlySdkGates');
+  }
   const libDir = new URL('../scripts/lib/', import.meta.url);
   let all = readdirSync(libDir)
     .filter(name => name.endsWith('.test.mjs'))
     .sort()
     .map(name => `scripts/lib/${name}`);
-  if (skipSdkGates) all = all.filter(file => !isSdkDependentScriptsLibTest(file));
+  const allSet = new Set(all);
+  const missingSdkTests = [...SDK_DEPENDENT_SCRIPTS_LIB_TESTS].filter(file => !allSet.has(file)).sort();
+  if (missingSdkTests.length > 0) {
+    throw new Error(`SDK_DEPENDENT_SCRIPTS_LIB_TESTS entries missing from scripts/lib: ${missingSdkTests.join(', ')}`);
+  }
+  if (onlySdkGates) {
+    if (tier === 't0') {
+      const coreOverlap = [...SDK_DEPENDENT_SCRIPTS_LIB_TESTS].filter(file => isCoreDependentScriptsLibTest(file)).sort();
+      if (coreOverlap.length > 0) {
+        throw new Error(`SDK_DEPENDENT_SCRIPTS_LIB_TESTS entries overlap CORE_DEPENDENT_SCRIPTS_LIB_TESTS under tier t0: ${coreOverlap.join(', ')}`);
+      }
+    }
+    all = all.filter(file => isSdkDependentScriptsLibTest(file));
+  } else if (skipSdkGates) {
+    all = all.filter(file => !isSdkDependentScriptsLibTest(file));
+  }
   if (tier === 't0') return all.filter(file => !isCoreDependentScriptsLibTest(file));
   if (tier === 't1') return all.filter(file => isCoreDependentScriptsLibTest(file));
   return all;
@@ -223,7 +241,7 @@ export function suggestedVmJourneys(paths) {
   return Object.keys(journeys).filter(journey => selected.has(journey));
 }
 
-const usage = 'Usage: node scripts/test-host.mjs (--all | --static | --behavioral | --scripts-lib | --domain <name> | --changed-from <baseRef> [--committed]) [--static | --behavioral] [--tier <all|t0|t1>] [--skip-sdk-gates] [--no-scripts-lib] [--require-non-empty] [--report-json <path>]';
+const usage = 'Usage: node scripts/test-host.mjs (--all | --static | --behavioral | --scripts-lib | --domain <name> | --changed-from <baseRef> [--committed]) [--static | --behavioral] [--tier <all|t0|t1>] [--skip-sdk-gates | --sdk-gates-only] [--no-scripts-lib] [--require-non-empty] [--report-json <path>]';
 
 function parseHostTestArgs(args) {
   let layerMode = 'all';
@@ -232,6 +250,7 @@ function parseHostTestArgs(args) {
   let value;
   let committed = false;
   let skipSdkGates = false;
+  let sdkGatesOnly = false;
   let noScriptsLib = false;
   let requireNonEmpty = false;
   let reportJson;
@@ -290,6 +309,10 @@ function parseHostTestArgs(args) {
       skipSdkGates = true;
       continue;
     }
+    if (arg === '--sdk-gates-only') {
+      sdkGatesOnly = true;
+      continue;
+    }
     if (arg === '--no-scripts-lib') {
       noScriptsLib = true;
       continue;
@@ -308,6 +331,12 @@ function parseHostTestArgs(args) {
 
   tier ??= 'all';
   if (committed && selector !== 'changed-from') throw new Error(usage);
+  if (skipSdkGates && sdkGatesOnly) {
+    throw new Error(`Cannot combine --skip-sdk-gates and --sdk-gates-only\n${usage}`);
+  }
+  if (sdkGatesOnly && selector !== 'scripts-lib') {
+    throw new Error(`--sdk-gates-only requires --scripts-lib\n${usage}`);
+  }
   if (selector === 'scripts-lib' && layerMode !== 'all') {
     throw new Error(`--scripts-lib cannot be combined with --static or --behavioral\n${usage}`);
   }
@@ -315,7 +344,7 @@ function parseHostTestArgs(args) {
     if (layerMode === 'all' && tier === 'all') throw new Error(`${usage}\nDomains: ${[...testsByDomain.keys()].join(', ')}`);
     selector = 'all';
   }
-  return { help: false, layerMode, tier, selector, value, committed, skipSdkGates, noScriptsLib, requireNonEmpty, reportJson };
+  return { help: false, layerMode, tier, selector, value, committed, skipSdkGates, sdkGatesOnly, noScriptsLib, requireNonEmpty, reportJson };
 }
 
 function writeTestReport(reportPath, payload) {
@@ -346,7 +375,10 @@ function main(args) {
   const testEnv = { ...process.env, NODE_COMPILE_CACHE: compileCacheDir };
 
   if (parsed.selector === 'scripts-lib') {
-    const libFiles = listScriptsLibTests(parsed.tier, { skipSdkGates: parsed.skipSdkGates });
+    const libFiles = listScriptsLibTests(parsed.tier, {
+      skipSdkGates: parsed.skipSdkGates,
+      onlySdkGates: parsed.sdkGatesOnly,
+    });
     const skippedSdkScriptsLibFiles = parsed.skipSdkGates
       ? listScriptsLibTests(parsed.tier).filter(file => isSdkDependentScriptsLibTest(file))
       : [];
@@ -364,7 +396,7 @@ function main(args) {
       process.exitCode = parsed.requireNonEmpty ? 1 : 0;
       return;
     }
-    console.log(`Host scripts/lib tests (tier: ${parsed.tier}): ${libFiles.length} files`);
+    console.log(`Host scripts/lib${parsed.sdkGatesOnly ? ' SDK-gate' : ''} tests (tier: ${parsed.tier}): ${libFiles.length} files`);
     const status = runNodeTestFiles(['--test', ...libFiles], { ...testEnv, READER_HOST_TEST_TIER: parsed.tier });
     writeTestReport(parsed.reportJson, {
       tier: parsed.tier, layerMode: parsed.layerMode, selector: parsed.selector,
@@ -493,7 +525,17 @@ function main(args) {
   process.exitCode = 0;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+function isDirectCliInvocation() {
+  if (!process.argv[1]) return false;
+  const selfPath = fileURLToPath(import.meta.url);
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(selfPath);
+  } catch {
+    return resolve(process.argv[1]) === selfPath;
+  }
+}
+
+if (isDirectCliInvocation()) {
   try { main(process.argv.slice(2)); }
   catch (error) {
     console.error(error.message);

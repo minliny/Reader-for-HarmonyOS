@@ -9,6 +9,85 @@ export const READER_CIRCULAR_ACTION_RADIUS_VP = READER_CIRCULAR_ACTION_DISC_VP /
 export const READER_CIRCULAR_ACTION_TARGET_OFFSET_VP =
   (READER_CIRCULAR_ACTION_DISC_VP - READER_CIRCULAR_ACTION_TARGET_VP) / 2;
 
+export const READER_SHELF_SECTION_CONTROL_SIZE = 34;
+export const READER_SHELF_SEGMENT_SELECTION_HEIGHT = 28;
+export const READER_CHAPTER_STEP_CONTROL_SIZE = 34;
+export const READER_SHELF_LIST_MORE_CONTROL_SIZE = 18;
+
+export interface ReaderIconHitLimits {
+  readonly minimumTargetSize?: number;
+  readonly verticalTargetLimit?: number;
+  readonly leadingOverhang?: number;
+  readonly trailingOverhang?: number;
+  readonly topOverhang?: number;
+  readonly bottomOverhang?: number;
+}
+
+export interface ReaderIconResponseRegion {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface ReaderAdjacentSegmentHitConstraints {
+  readonly leadingOverhang: number;
+  readonly trailingOverhang: number;
+}
+
+/** Decouples a compact icon button's visual box from its declared responseRegion with optional edge overhang limits. */
+export function resolveReaderIconResponseRegion(
+  boxSize: number,
+  limits: ReaderIconHitLimits = {},
+): ReaderIconResponseRegion {
+  const safeBox = finiteNonNegative(boxSize);
+  const minTarget = finiteNonNegative(limits.minimumTargetSize ?? 0);
+  const baseTarget = Math.max(44, minTarget, safeBox);
+  const defaultHorizontalOverhang = Math.max(0, (baseTarget - safeBox) / 2);
+  const verticalLimit = limits.verticalTargetLimit ?? 0;
+  const defaultVerticalTarget = verticalLimit > 0 ? Math.max(safeBox, Math.min(baseTarget, verticalLimit)) : baseTarget;
+  const defaultVerticalOverhang = Math.max(0, (defaultVerticalTarget - safeBox) / 2);
+  const left = limits.leadingOverhang !== undefined && Number.isFinite(limits.leadingOverhang) && limits.leadingOverhang >= 0
+    ? limits.leadingOverhang
+    : defaultHorizontalOverhang;
+  const right = limits.trailingOverhang !== undefined && Number.isFinite(limits.trailingOverhang) && limits.trailingOverhang >= 0
+    ? limits.trailingOverhang
+    : defaultHorizontalOverhang;
+  const top = limits.topOverhang !== undefined && Number.isFinite(limits.topOverhang) && limits.topOverhang >= 0
+    ? limits.topOverhang
+    : defaultVerticalOverhang;
+  const bottom = limits.bottomOverhang !== undefined && Number.isFinite(limits.bottomOverhang) && limits.bottomOverhang >= 0
+    ? limits.bottomOverhang
+    : defaultVerticalOverhang;
+  return {
+    x: -left,
+    y: -top,
+    width: safeBox + left + right,
+    height: safeBox + top + bottom,
+  };
+}
+
+/** Allocates non-overlapping horizontal overhang limits for adjacent controls inside a segmented container. */
+export function resolveAdjacentIconSegmentHitConstraints(
+  segmentCount: number,
+  index: number,
+  containerPadding: number,
+  gap: number = 0,
+  neighborLeadingOverhang: number = 0,
+  outerGap: number = 0,
+): ReaderAdjacentSegmentHitConstraints {
+  const safeCount = Math.max(1, Math.floor(segmentCount));
+  const safePadding = finiteNonNegative(containerPadding);
+  const halfGap = finiteNonNegative(gap) / 2;
+  const leadingOverhang = index <= 0 ? safePadding : halfGap;
+  let trailingOverhang = index >= safeCount - 1 ? safePadding : halfGap;
+  if (index >= safeCount - 1 && Number.isFinite(neighborLeadingOverhang) && neighborLeadingOverhang > 0) {
+    const maxTrailing = Math.max(0, safePadding + finiteNonNegative(outerGap) - neighborLeadingOverhang);
+    trailingOverhang = Math.min(trailingOverhang, maxTrailing);
+  }
+  return { leadingOverhang, trailingOverhang };
+}
+
 function finiteNonNegative(value: number): number {
   return Number.isFinite(value) ? Math.max(0, value) : 0;
 }

@@ -368,8 +368,8 @@ export struct ReaderControlTtsContent {
   @Prop fixedIsland: boolean = false;
   @Prop sourceOnly: 'none' | 'quick' | 'full' = 'none';
   @Prop reduceMotion: boolean = false;
-  @Prop @Watch('updateActor') sourceDetached: boolean = false;
-  @Prop sourceHandoffPending: boolean = false;
+  @Prop @Watch('sourceChanged') sourceDetached: boolean = false;
+  @Prop @Watch('sourceChanged') sourceHandoffPending: boolean = false;
   @Prop sourceTransferGeneration: number = 0;
   onMorphActorRetired: (generation: number, actorId: string) => void = (_generation: number, _actorId: string): void => {};
   onMorphActorVisible: (kind: ReaderSessionMorphSourceKind) => void = (_kind: ReaderSessionMorphSourceKind): void => {};
@@ -459,6 +459,8 @@ export struct ReaderControlTtsContent {
     this.closeButtonMounts = 0;
     this.closeButtonMountGen++;
     this.mounted = false;
+    this.actor = undefined;
+    this.actorVisible = false;
     ++this.rateIntent;
   }
 
@@ -571,13 +573,21 @@ export struct ReaderControlTtsContent {
     this.updateActor();
   }
 
+  private sourceChanged(): void {
+    if (this.sourceDetached) {
+      this.actor = undefined;
+      this.actorVisible = false;
+    }
+    this.updateActor();
+  }
+
   private updateActor(): void {
     if (!this.mounted || this.moreSheetMode || this.sourceDetached || this.actor === undefined) return;
     const rect = this.actor;
     const scroll = this.readBodyScrollY() - this.actorScrollY;
     const kind = readerControlPlaybackSourceKind('tts', this.form);
     this.onMorphActorMeasured(kind, rect.left, rect.top - scroll, rect.width, rect.height);
-    if (this.actorVisible) this.onMorphActorVisible(kind);
+    if (this.actorVisible && this.sourceHandoffPending) this.onMorphActorVisible(kind);
   }
 
   private active(state: ReaderTtsState = this.speech.state): boolean {
@@ -1674,15 +1684,12 @@ export struct ReaderControlTtsContent {
           this.updateActor();
         })
         .onDisAppear((): void => {
+          this.actor = undefined;
+          this.actorVisible = false;
           if (this.sourceDetached && this.sourceTransferGeneration > 0) {
             this.onMorphActorRetired(this.sourceTransferGeneration,
               readerSessionMorphActorId(readerControlPlaybackSourceKind('tts', this.form)));
           }
-        });
-    } else if (this.sourceHandoffPending) {
-      Blank().width('100%').height(READER_ISLAND_C1_STRIP_HEIGHT)
-        .onVisibleAreaChange([0, 0.01, 1], (visible: boolean, ratio: number): void => {
-          if (visible && ratio > 0) this.onMorphActorVisible(readerControlPlaybackSourceKind('tts', this.form));
         });
     } else {
       Blank().height(READER_ISLAND_C1_STRIP_HEIGHT);

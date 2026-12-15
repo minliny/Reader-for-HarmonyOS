@@ -96,6 +96,7 @@ export class ReaderAuxiliarySessionHost {
   private topExit: number = 0;
   private dockExit: number = 0;
   private launchGeneration: number = 0;
+  private handoffControlRestoredGeneration: number = 0;
   private layoutEpoch: number = 0;
   private layoutKey: string = '';
   private frameScheduledGeneration: number = -1;
@@ -118,6 +119,7 @@ export class ReaderAuxiliarySessionHost {
 
   prepareOnMount(): void {
     this.launchGeneration = 0;
+    this.handoffControlRestoredGeneration = 0;
     this.topExit = 0;
     this.dockExit = 0;
   }
@@ -424,14 +426,16 @@ export class ReaderAuxiliarySessionHost {
   private finishHandoff(generation: number): void {
     const current = this.ctx.renderState.overlay.sessionLaunch;
     if (current?.generation !== generation || current.ownership !== 'handoffPending') return;
-    this.restoreControlAfterHandoff(0);
+    this.restoreControlAfterHandoff(generation, 0);
     this.finish(current);
   }
 
-  private restoreControlAfterHandoff(durationMs: number): void {
+  private restoreControlAfterHandoff(generation: number, durationMs: number): void {
+    if (generation <= 0 || this.handoffControlRestoredGeneration === generation) return;
     const base = this.flightControlSession ?? this.ctx.renderState.chrome.controlSession;
     const origin = this.flightOriginLocation;
     if (origin === undefined || origin.level !== 'secondary') return;
+    this.handoffControlRestoredGeneration = generation;
     const hidden = dismissReaderControlSession(base, 0);
     const restored = resumeReaderControlSessionTarget(hidden, origin, durationMs);
     if (restored.transition !== undefined) {
@@ -517,7 +521,7 @@ export class ReaderAuxiliarySessionHost {
         this.deadlineTimer = -1;
         this.finishHandoff(next.generation);
       }, duration + 160);
-      this.restoreControlAfterHandoff(duration);
+      this.restoreControlAfterHandoff(next.generation, duration);
     } else {
       this.fadeExit(next.generation, reason === 'stop');
     }
@@ -766,6 +770,7 @@ export class ReaderAuxiliarySessionHost {
     this.clearNativeLaunchTimer();
     this.cancelExitAnimator();
     this.frameScheduledGeneration = -1;
+    this.handoffControlRestoredGeneration = 0;
     this.flightControlSession = undefined;
     this.flightOriginLocation = undefined;
     this.launchController?.clear(released?.generation);
@@ -826,6 +831,7 @@ export class ReaderAuxiliarySessionHost {
     this.cancelExitAnimator();
     this.frameScheduledGeneration = -1;
     this.launchGeneration += 1;
+    this.handoffControlRestoredGeneration = 0;
     this.flightControlSession = undefined;
     this.flightOriginLocation = undefined;
     this.capsuleMorphSource = undefined;
