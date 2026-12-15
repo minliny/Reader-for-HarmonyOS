@@ -1639,7 +1639,7 @@ test('P1-A #3 SourceJourneySurface and SourceCheckSheet unify filter chips, tags
   const [catalogSearch] = componentAttributes(filterSection, 'TextInput');
   assert.match(catalogSearch.attributes.get('height')?.getText() ?? '', /resolveSourceControlHeight\('searchField'/);
 
-  const filterSheet = method(journeyTree, 'groupSelectorSheetBody');
+  const filterSheet = method(journeyTree, 'groupSelectorSheetHeader');
   const [groupSearch] = componentAttributes(filterSheet, 'TextInput');
   assert.match(groupSearch.attributes.get('height')?.getText() ?? '', /resolveSourceControlHeight\('searchField'/);
 
@@ -1731,4 +1731,58 @@ test('P1-D #14: ReaderOptionGroup groove Control resolves fallback width and ren
     ts.isPropertyAccessExpression(n) && n.getText() === 'this.thumbLane');
   assert.ok(thumbLaneReads.length >= 2,
     'fallback Layer 4 must bind this.thumbLane directly across leading/trailing spacers');
+});
+
+test('P1-B #5 SourceJourneySurface filter trigger restores press feedback and filter sheet splits into fixed header, bounded virtualized List, and fixed footer', () => {
+  const journeyTree = source('features/source/ui/SourceJourneySurface');
+  const filterSection = method(journeyTree, 'filterSection');
+  const groupTrigger = componentAttributes(filterSection, 'Button')
+    .find(({ attributes }) => attributes.get('id')?.getText() === "'reader-source-group-trigger'");
+  assert.ok(groupTrigger, 'reader-source-group-trigger Button must exist');
+  assert.equal(pressMotion(groupTrigger.attributes), "this.press?.key === 'filterTrigger'");
+  const triggerFeedback = callArgs(groupTrigger.attributes.get('attributeModifier'), 'ReaderPressFeedback');
+  assert.equal(triggerFeedback[2]?.getText(), "'native'");
+  assert.equal(triggerFeedback[6]?.getText(), 'false');
+
+  const surfaceStruct = findNodes(journeyTree, n => n.kind === ts.SyntaxKind.StructDeclaration && n.name?.text === 'SourceJourneySurface')[0];
+  assert.ok(surfaceStruct, 'SourceJourneySurface struct must exist');
+  const buildMethod = method(surfaceStruct, 'build');
+  const filterSheetCall = componentsInNode(buildMethod, 'ReaderBottomSheet')
+    .find(node => propertyValue(node.arguments[0], 'nativeId')?.getText() === "'reader-source-filter-sheet'");
+  assert.ok(filterSheetCall, 'reader-source-filter-sheet ReaderBottomSheet must exist');
+  const sheetOpts = filterSheetCall.arguments[0];
+  assert.equal(propertyValue(sheetOpts, 'scrollable')?.getText(), 'false');
+  assert.equal(propertyValue(sheetOpts, 'hasHeader')?.getText(), 'true');
+  assert.equal(propertyValue(sheetOpts, 'hasFooter')?.getText(), 'true');
+  assert.equal(propertyValue(sheetOpts, 'fillSurfaceHeight'), undefined,
+    'filter sheet must keep native FIT_CONTENT and classic cover sheet modes intact');
+  assert.ok(propertyValue(sheetOpts, 'maxSurfaceHeight')?.getText().includes('groupFilterSheetLayout'));
+  assert.ok(propertyValue(sheetOpts, 'header')?.getText().includes('groupSelectorSheetHeader'));
+  assert.ok(propertyValue(sheetOpts, 'content')?.getText().includes('groupSelectorSheetBody'));
+  assert.ok(propertyValue(sheetOpts, 'footer')?.getText().includes('groupSelectorSheetFooter'));
+
+  const headerMethod = method(journeyTree, 'groupSelectorSheetHeader');
+  assert.equal(componentsInNode(headerMethod, 'ReaderBoundedSurfaceHeader').length, 1);
+  assert.equal(componentsInNode(headerMethod, 'TextInput').length, 1);
+
+  const bodyMethod = method(journeyTree, 'groupSelectorSheetBody');
+  assert.equal(componentsInNode(bodyMethod, 'Scroll').length, 0,
+    'filter sheet body must not wrap LazyForEach in Scroll -> Column');
+  const [groupList] = componentAttributes(bodyMethod, 'List');
+  assert.ok(groupList, 'filter sheet body must render a virtualized List');
+  assert.ok(componentsInNode(groupList.component, 'LazyForEach').length === 1);
+  assert.ok(componentsInNode(groupList.component, 'ListItem').length >= 3);
+  assert.equal(groupList.attributes.get('scrollBar')?.getText(), 'BarState.Off');
+  assert.ok(groupList.attributes.has('cachedCount'), 'filter sheet List must configure cachedCount');
+  assert.ok(
+    groupList.attributes.get('constraintSize')?.getText().includes('groupFilterSheetLayout'),
+    'filter sheet List must bind explicit maxHeight from groupFilterSheetLayout',
+  );
+  assert.ok(
+    findNodes(bodyMethod, n => ts.isCallExpression(n) && n.expression.getText() === 'this.groupSheetSummary').length >= 1,
+    'filter sheet must retain existing createSourceGroupCountsCache via groupSheetSummary()',
+  );
+
+  const footerMethod = method(journeyTree, 'groupSelectorSheetFooter');
+  assert.equal(componentsInNode(footerMethod, 'SourceActionButton').length, 2);
 });

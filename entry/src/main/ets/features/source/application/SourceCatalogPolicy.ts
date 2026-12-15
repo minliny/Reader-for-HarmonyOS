@@ -502,3 +502,32 @@ export function sourceReviewSelectionPolicy(review: SourceReviewPolicyInput | un
   }
   return { selectableIds, defaultSelectedIds };
 }
+
+/** Only the active non-transitioning catalog/group-detail layer may accept input. */
+export function resolveSourceCatalogLayerInteractive(
+  activePane: string,
+  targetPane: 'catalog' | 'group-detail',
+  paneMoving: boolean,
+): boolean {
+  return activePane === targetPane && !paneMoving;
+}
+
+export interface SourceFilterSheetLayout {
+  readonly maxSurfaceHeight: number;
+  readonly listMaxHeight: number;
+}
+
+/** Bounds the source filter sheet and its virtualized group List to viewport, safe bottom, and font scale. */
+export function resolveSourceFilterSheetLayout(
+  viewportHeight: number,
+  bottomSafeInset: number,
+  fontScale: number,
+): SourceFilterSheetLayout {
+  const safeHeight = Number.isFinite(viewportHeight) && viewportHeight > 0 ? Math.floor(viewportHeight) : 780;
+  const safeBottom = Math.max(16, Number.isFinite(bottomSafeInset) && bottomSafeInset > 0 ? Math.floor(bottomSafeInset) : 0);
+  const scale = Number.isFinite(fontScale) ? Math.max(1, Math.min(1.4, fontScale)) : 1;
+  const reservedChrome = Math.round(320 * scale) + safeBottom + 2;
+  const maxSurfaceHeight = Math.min(safeHeight, Math.max(reservedChrome + 96, Math.round(safeHeight * 0.78)));
+  const listMaxHeight = Math.max(0, Math.min(360, maxSurfaceHeight - reservedChrome));
+  return { maxSurfaceHeight, listMaxHeight };
+}

@@ -4,7 +4,13 @@ import { ReaderNativeAlertOwner, type ReaderNativeAlertOptions } from '../../../
 import { readerAppColor, type ReaderAppColorRole } from '../../../ui/foundation/ReaderAppColors';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
-import { readerTopFadeProgress } from '../../../ui/layout/ReaderScrollLayout';
+import { ReaderPageFooterGeometry } from '../../../ui/layout/ReaderPageGeometry';
+import { readerLayoutCarrierResponseRegion, ReaderTopBlurAttachment, ReaderTopBlurModifier }
+  from '../../../ui/layout/ReaderPageNativeAttributes';
+import { readerBottomSheetViewport } from '../../../ui/layout/ReaderOverlayGeometry';
+import { READER_TOP_BAR_HEIGHT_VP, READER_TOP_FEATHER_VP, readerFloatingFooterVeilPaint, readerTopFadeProgress,
+  readerTopGradientBlurOptions, type ReaderFloatingFooterVeilPaint, type ReaderTopGradientBlur }
+  from '../../../ui/layout/ReaderScrollLayout';
 import {
   readerScaledControlHeight,
   resolveSourceControlHeight,
@@ -15,7 +21,7 @@ import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDif
 import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import type { ReaderUiSymbolKind } from '../../../ui/foundation/ReaderUiSymbolCatalog';
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
-import type { ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
+import { isReaderRealtimeBlurEnabled, type ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
@@ -56,9 +62,9 @@ import { EMPTY_SOURCE_JOURNEY, SourceJourneyPresentation, type SourceJourneySnap
 import { projectSourceCatalog, projectSourceRecoveryNotice, sourceCatalogKey, sourceCatalogChanged,
   sourceVisibleSelection, sourceFooterEnabled, sourceGroupAvailable, sourceDeleteCurrent, type SourceDeleteRequest,
   sourceDisplayDomain, sourceGroupRows, sourceGroupKey, sourceGroupChanged, sourceGroupCounts, sourceGroupNameError,
-  createSourceGroupCountsCache,
+  createSourceGroupCountsCache, resolveSourceCatalogLayerInteractive, resolveSourceFilterSheetLayout,
   sourceMoreMenuActionEnabled, sourceReviewSelectionPolicy, sourceRowActionEligibility, sourceStatusCounts,
-  type SourceGroupListRow, type SourceGroupCountSummary, type SourceMoreMenuAction,
+  type SourceFilterSheetLayout, type SourceGroupListRow, type SourceGroupCountSummary, type SourceMoreMenuAction,
   type SourceRecoveryNoticeProjection, type SourceRowActionState, type SourceStatusCounts,
   type SourceCatalogRowData, type SourceCatalogProjection, type SourceFooterAction,
   type SourceFooterState } from '../application/SourceCatalogPolicy';
@@ -1264,11 +1270,16 @@ struct SourceEditorPane {
 struct SourceFilterSheetGroupRow {
   @Prop label: string = '';
   @Prop subtitle: string = '';
-  @Prop selected: boolean = false;
+  @Prop groupId: string = '';
+  @Link activeGroup: string;
   @Prop rowEnabled: boolean = true;
   @Prop scheme: string = 'day';
   @Prop iconKind: ReaderUiSymbolKind = 'folder';
   onSelect: () => void = (): void => {};
+
+  private isSelected(): boolean {
+    return this.activeGroup === this.groupId;
+  }
 
   build() {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
@@ -1276,20 +1287,20 @@ struct SourceFilterSheetGroupRow {
         Stack({ alignContent: Alignment.Center }) {
           ReaderSymbolIcon({
             symbol: readerUiSymbol(this.iconKind), iconSize: 15,
-            iconColor: readerAppColor(this.selected ? 'TOK_PRIMARY_DARK' : 'TOK_MUTED', this.scheme),
+            iconColor: readerAppColor(this.isSelected() ? 'TOK_PRIMARY_DARK' : 'TOK_MUTED', this.scheme),
           });
         }
           .width(30).height(30).borderRadius(8).flexShrink(0)
-          .backgroundColor(readerAppColor(this.selected ? 'TOK_PRIMARY_SOFT' : 'TOK_SURFACE_FIELD', this.scheme))
+          .backgroundColor(readerAppColor(this.isSelected() ? 'TOK_PRIMARY_SOFT' : 'TOK_SURFACE_FIELD', this.scheme))
           .accessibilityLevel('no');
         Column({ space: 2 }) {
-          Text(this.label).fontSize(13.5).lineHeight('18fp').fontWeight(this.selected ? 600 : FontWeight.Medium)
+          Text(this.label).fontSize(13.5).lineHeight('18fp').fontWeight(this.isSelected() ? 600 : FontWeight.Medium)
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            .fontColor(readerAppColor(this.selected ? 'TOK_PRIMARY_DARK' : 'TOK_INK', this.scheme));
+            .fontColor(readerAppColor(this.isSelected() ? 'TOK_PRIMARY_DARK' : 'TOK_INK', this.scheme));
           Text(this.subtitle).fontSize(11.5).lineHeight('15fp').fontFeature('"tnum" 1')
             .fontColor(readerAppColor('TOK_MUTED', this.scheme));
         }.layoutWeight(1).alignItems(HorizontalAlign.Start);
-        if (this.selected) {
+        if (this.isSelected()) {
           ReaderSymbolIcon({
             symbol: readerUiSymbol('check'), iconSize: 15,
             iconColor: readerAppColor('TOK_PRIMARY_DARK', this.scheme),
@@ -1298,7 +1309,7 @@ struct SourceFilterSheetGroupRow {
       }.width('100%').padding({ left: 12, right: 12, top: 8, bottom: 8 }).alignItems(VerticalAlign.Center);
     }
       .width('100%').constraintSize({ minHeight: 48 })
-      .backgroundColor(readerAppColor(this.selected ? 'TOK_PRIMARY_SOFT' : 'TOK_CARD_BG', this.scheme))
+      .backgroundColor(readerAppColor(this.isSelected() ? 'TOK_PRIMARY_SOFT' : 'TOK_CARD_BG', this.scheme))
       .enabled(this.rowEnabled)
       .onClick((): void => this.onSelect());
   }
@@ -1307,6 +1318,14 @@ struct SourceFilterSheetGroupRow {
 interface SourceSelectedFilterTagParams {
   label: string;
   onRemove: () => void;
+}
+
+interface SourceCatalogViewportParams {
+  readonly interactive: boolean;
+}
+
+interface SourceFooterVeilSlot {
+  readonly paint: ReaderFloatingFooterVeilPaint;
 }
 
 @Component
@@ -1388,6 +1407,7 @@ export struct SourceJourneySurface {
   private unsubscribe: (() => void) | undefined;
   private readonly listScroller: Scroller = new Scroller();
   private readonly detailScroller: Scroller = new Scroller();
+  private readonly catalogBlurAttachment: ReaderTopBlurAttachment = new ReaderTopBlurAttachment();
   private readonly rows = new ReaderArrayDataSource<SourceCatalogRowData>();
   private readonly filterGroups = new ReaderArrayDataSource<SourceGroupRecord>();
   private readonly cachedGroupCounts = createSourceGroupCountsCache();
@@ -1395,6 +1415,7 @@ export struct SourceJourneySurface {
   private lastToastRevision: number | undefined = undefined;
   private projection: SourceCatalogProjection = { rows: [], selected: [], enable: [], disable: [] };
   @State private viewportWidth: number = 0;
+  @State private catalogViewportHeight: number = 0;
   @State private canEnable: boolean = false;
   @State private canDisable: boolean = false;
   @State private creating: boolean = false;
@@ -2066,14 +2087,36 @@ export struct SourceJourneySurface {
     }
   }
 
-  private hasCatalogFooter(): boolean {
-    return this.pane === 'catalog' || this.pane === 'group-detail';
+  private catalogBottomBlurBand(): number {
+    const dock = this.batch ? this.batchDockHeight() : sourceActionDockHeight();
+    return dock + 18;
   }
 
-  private catalogBottomBlurBand(): number {
-    if (!this.hasCatalogFooter()) return 0;
-    const dock = this.batch ? this.batchDockHeight() : sourceActionDockHeight();
-    return dock + 18 + this.bottomSafeInset();
+  private catalogBottomBlur(): ReaderTopGradientBlur | undefined {
+    if (!this.nativeSecondaryTitle() || !isReaderRealtimeBlurEnabled(this.navigationAppearance) ||
+      this.catalogViewportHeight <= 0) {
+      return undefined;
+    }
+    return readerTopGradientBlurOptions(this.catalogViewportHeight, 0, 0,
+      READER_TOP_BAR_HEIGHT_VP, READER_TOP_FEATHER_VP, this.catalogBottomBlurBand());
+  }
+
+  private catalogFooterVeilPaint(): ReaderFloatingFooterVeilPaint {
+    if (!this.nativeSecondaryTitle() || !isReaderRealtimeBlurEnabled(this.navigationAppearance)) {
+      return { height: 0, colors: [] };
+    }
+    const geometry = new ReaderPageFooterGeometry();
+    geometry.height = this.catalogBottomBlurBand();
+    geometry.bottom = 0;
+    geometry.mode = 'floating';
+    geometry.surface = 'transparent';
+    return readerFloatingFooterVeilPaint(geometry, this.scheme, true);
+  }
+
+  private groupFilterSheetLayout(): SourceFilterSheetLayout {
+    this.metricsRevision;
+    const viewport = readerBottomSheetViewport(ReaderWindowCoordinator.metrics());
+    return resolveSourceFilterSheetLayout(viewport.viewport.height, viewport.bottomSafeInset, this.fontScale);
   }
 
   // Measure the allocated viewport, never the content that depends on it.
@@ -2090,6 +2133,9 @@ export struct SourceJourneySurface {
         if (Number.isFinite(width) && width > 0 && Math.abs(width - this.viewportWidth) > 0.5) {
           this.viewportWidth = width;
         }
+        if (Number.isFinite(height) && height > 0 && Math.abs(height - this.catalogViewportHeight) > 0.5) {
+          this.catalogViewportHeight = height;
+        }
       } else if (Number.isFinite(height)) {
         this.recoveryHeight = Math.max(0, Math.floor(height * 0.48));
       }
@@ -2097,9 +2143,42 @@ export struct SourceJourneySurface {
   }
 
   @Builder
-  private catalogViewport() {
-    Column() {
-      this.catalog();
+  private catalogFooterVeil($$: SourceFooterVeilSlot) {
+    if ($$.paint.height > 0) {
+      Column().id('reader-source-floating-footer-veil')
+        .width('100%').height($$.paint.height)
+        .layoutGravity(LocalizedAlignment.BOTTOM).zIndex(19)
+        .linearGradient({ direction: GradientDirection.Bottom, colors: $$.paint.colors })
+        .hitTestBehavior(HitTestMode.None)
+        .accessibilityLevel('no');
+    }
+  }
+
+  @Builder
+  private catalogViewport($$: SourceCatalogViewportParams) {
+    Stack({ alignContent: Alignment.TopStart }) {
+      Column() {
+        this.catalog();
+      }.width('100%').height('100%');
+      this.catalogFooterVeil({ paint: this.catalogFooterVeilPaint() });
+      Column() {
+        this.catalogFooterContent();
+      }
+        .width('100%')
+        .padding({ bottom: 18 })
+        .layoutGravity(LocalizedAlignment.BOTTOM)
+        .zIndex(20)
+        .hitTestBehavior($$.interactive ? HitTestMode.Default : HitTestMode.None)
+        .responseRegion(readerLayoutCarrierResponseRegion());
+      if (!$$.interactive) {
+        Column()
+          .id('reader-source-catalog-input-shield')
+          .width('100%')
+          .height('100%')
+          .zIndex(30)
+          .hitTestBehavior(HitTestMode.Block)
+          .accessibilityLevel('no');
+      }
     }.width('100%').layoutWeight(1).onAreaChange(this.viewportChanged('catalog'));
   }
 
@@ -2185,10 +2264,19 @@ export struct SourceJourneySurface {
             .constraintSize({ minWidth: SOURCE_FILTER_CHIP_MIN_WIDTH })
             .padding({ left: 12, right: 12 })
             .responseRegion(readerUnionTouchRegion('100%', resolveSourceControlHeight('filterChip', this.fontScale)))
-            .backgroundColor(readerAppColor(this.group.length > 0 || this.typeIndex > 0 ? 'TOK_PRIMARY_SOFT' : 'app.surface.transparent', this.scheme))
+            .attributeModifier(new ReaderPressFeedback(
+              readerAppColor(this.group.length > 0 || this.typeIndex > 0 ? 'TOK_PRIMARY_SOFT' : 'app.surface.transparent', this.scheme),
+              this.scheme, 'native', undefined, !this.busy, this.press?.key === 'filterTrigger', false))
+            .scale(readerPressScale(this.press?.key === 'filterTrigger', this.reduceMotion))
+            .opacity(readerPressOpacity(this.press?.key === 'filterTrigger', this.reduceMotion))
+            .animation(readerPressAnimation(this.reduceMotion))
+            .onTouch((event: TouchEvent): void => {
+              this.press = readerPressTarget(event, this.press, 'filterTrigger', this.acceptsAction());
+            })
             .enabled(!this.busy)
             .onClick((): void => {
               if (!this.acceptsAction()) return;
+              this.press = undefined;
               this.more = false;
               this.groupPanel = true;
               this.publishBack();
@@ -2288,7 +2376,7 @@ export struct SourceJourneySurface {
               blocked: row.blocked,
               reduceMotion: this.reduceMotion,
               focusPrefix: this.focus,
-              pressEnabled: this.current() && !this.busy,
+              pressEnabled: this.current() && !this.busy && !this.paneMoving,
               scrollCancelSeq: this.scrollCancelSeq,
               acceptsAction: (): boolean => !this.groupPanel && this.acceptsAction(),
               onToggleSelected: (): void => this.toggleSelected(row.source.sourceId),
@@ -2315,7 +2403,8 @@ export struct SourceJourneySurface {
         }
       }
     }.id('reader-source-content').width('100%').height('100%')
-      .contentEndOffset(this.hasCatalogFooter() ? 92 : 16)
+      .contentEndOffset(92)
+      .attributeModifier(new ReaderTopBlurModifier(this.catalogBottomBlur(), this.catalogBlurAttachment))
       .scrollBar(BarState.Off)
       .onScrollStart((): void => { this.scrollCancelSeq += 1; })
       .onDidScroll((): void => this.updateTopFade(this.listScroller));
@@ -2703,7 +2792,7 @@ export struct SourceJourneySurface {
   }
 
   @Builder
-  private groupSelectorSheetBody() {
+  private groupSelectorSheetHeader() {
     Column({ space: 12 }) {
       ReaderBoundedSurfaceHeader({
         specId: 'download-sheet',
@@ -2795,49 +2884,61 @@ export struct SourceJourneySurface {
             .padding({ left: 14, right: 14 }).borderRadius(999)
             .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme))
             .alignItems(VerticalAlign.Center);
+        }.id('reader-source-group-panel').width('100%').alignItems(HorizontalAlign.Start);
+      }.width('100%').padding({ left: 16, right: 16, bottom: 12 });
+    }.width('100%');
+  }
 
-          Column() {
-            if (this.groupQuery.trim().length === 0 || '全部分组'.includes(this.groupQuery.trim().toLocaleLowerCase())) {
+  @Builder
+  private groupSelectorSheetBody() {
+    Column() {
+      Column() {
+        List({ space: 0 }) {
+          if (this.groupQuery.trim().length === 0 || '全部分组'.includes(this.groupQuery.trim().toLocaleLowerCase())) {
+            ListItem() {
               SourceFilterSheetGroupRow({
                 label: '全部分组',
                 subtitle: `共 ${this.groupSheetSummary().total} 个 · 已启用 ${this.groupSheetSummary().enabled} 个`,
-                selected: this.group === '',
+                groupId: '',
+                activeGroup: this.group,
                 rowEnabled: !this.busy,
                 scheme: this.scheme,
                 iconKind: 'sourceStack',
                 onSelect: (): void => this.chooseGroup(''),
               });
             }
-            if (this.groupQuery.trim().length === 0 || '未分组'.includes(this.groupQuery.trim().toLocaleLowerCase())) {
-              if (this.groupQuery.trim().length === 0 || '全部分组'.includes(this.groupQuery.trim().toLocaleLowerCase())) {
-                Row().width('100%').height(TOK_BORDER_W).backgroundColor(readerAppColor('TOK_LINE', this.scheme));
-              }
+          }
+          if (this.groupQuery.trim().length === 0 || '未分组'.includes(this.groupQuery.trim().toLocaleLowerCase())) {
+            ListItem() {
               SourceFilterSheetGroupRow({
                 label: '未分组',
                 subtitle: this.snapshot().catalog === undefined ? '分组目录不可用' :
                   `共 ${this.groupSheetSummary().ungroupedTotal} 个 · 已启用 ${this.groupSheetSummary().ungroupedEnabled} 个`,
-                selected: this.group === 'ungrouped',
+                groupId: 'ungrouped',
+                activeGroup: this.group,
                 rowEnabled: !this.busy && this.snapshot().catalog !== undefined,
                 scheme: this.scheme,
                 iconKind: 'source',
                 onSelect: (): void => this.chooseGroup('ungrouped'),
               });
             }
-            LazyForEach(this.filterGroups, (row: SourceGroupRecord): void => {
-              Column() {
-                Row().width('100%').height(TOK_BORDER_W).backgroundColor(readerAppColor('TOK_LINE', this.scheme));
-                SourceFilterSheetGroupRow({
-                  label: row.name,
-                  subtitle: `共 ${this.groupSheetSummary().byGroup.get(row.groupId)?.total ?? 0} 个 · 已启用 ${this.groupSheetSummary().byGroup.get(row.groupId)?.enabled ?? 0} 个`,
-                  selected: this.group === row.groupId,
-                  rowEnabled: !this.busy,
-                  scheme: this.scheme,
-                  iconKind: 'folder',
-                  onSelect: (): void => this.chooseGroup(row.groupId),
-                });
-              }.width('100%');
-            }, (row: SourceGroupRecord): string => this.filterGroups.renderKey(row));
-            if (!this.hasFilteredGroupMatches()) {
+          }
+          LazyForEach(this.filterGroups, (row: SourceGroupRecord): void => {
+            ListItem() {
+              SourceFilterSheetGroupRow({
+                label: row.name,
+                subtitle: `共 ${this.groupSheetSummary().byGroup.get(row.groupId)?.total ?? 0} 个 · 已启用 ${this.groupSheetSummary().byGroup.get(row.groupId)?.enabled ?? 0} 个`,
+                groupId: row.groupId,
+                activeGroup: this.group,
+                rowEnabled: !this.busy,
+                scheme: this.scheme,
+                iconKind: 'folder',
+                onSelect: (): void => this.chooseGroup(row.groupId),
+              });
+            }
+          }, (row: SourceGroupRecord): string => this.filterGroups.renderKey(row));
+          if (!this.hasFilteredGroupMatches()) {
+            ListItem() {
               Column({ space: 8 }) {
                 Text('未找到匹配分组').fontSize(12.5).lineHeight('17fp').fontColor(readerAppColor('TOK_MUTED', this.scheme));
                 Button({ type: ButtonType.Capsule, stateEffect: false }) {
@@ -2855,25 +2956,32 @@ export struct SourceJourneySurface {
                   .onClick((): void => { this.openQuickGroupCreate(this.groupQuery.trim()); });
               }.width('100%').padding(16).alignItems(HorizontalAlign.Center);
             }
-          }.width('100%').borderRadius(12).clip(true)
-            .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
-            .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) });
-        }.id('reader-source-group-panel').width('100%').alignItems(HorizontalAlign.Start);
+          }
+        }.width('100%')
+          .constraintSize({ maxHeight: this.groupFilterSheetLayout().listMaxHeight })
+          .cachedCount(8)
+          .scrollBar(BarState.Off)
+          .divider({ strokeWidth: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) });
+      }.width('100%').borderRadius(12).clip(true)
+        .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
+        .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) });
+    }.width('100%').padding({ left: 16, right: 16 });
+  }
 
-        Row({ space: 10 }) {
-          SourceActionButton({
-            label: '重置', layout: 'full', variant: 'subtle', scheme: this.scheme, busy: this.busy,
-            acceptsAction: (): boolean => this.acceptsAction(),
-            onAction: (): void => { this.group = ''; this.typeIndex = 0; this.projectRows(); this.resetCatalogScroll(); },
-          }).layoutWeight(1);
-          SourceActionButton({
-            label: `查看 ${this.visibleCount} 个书源`, layout: 'full', primary: true, scheme: this.scheme, busy: this.busy,
-            acceptsAction: (): boolean => this.acceptsAction(),
-            onAction: (): void => { this.groupPanel = false; this.publishBack(); },
-          }).layoutWeight(1);
-        }.width('100%');
-      }.width('100%').padding({ left: 16, right: 16, bottom: 16 });
-    }.width('100%');
+  @Builder
+  private groupSelectorSheetFooter() {
+    Row({ space: 10 }) {
+      SourceActionButton({
+        label: '重置', layout: 'full', variant: 'subtle', scheme: this.scheme, busy: this.busy,
+        acceptsAction: (): boolean => this.acceptsAction(),
+        onAction: (): void => { this.group = ''; this.typeIndex = 0; this.projectRows(); this.resetCatalogScroll(); },
+      }).layoutWeight(1);
+      SourceActionButton({
+        label: `查看 ${this.visibleCount} 个书源`, layout: 'full', primary: true, scheme: this.scheme, busy: this.busy,
+        acceptsAction: (): boolean => this.acceptsAction(),
+        onAction: (): void => { this.groupPanel = false; this.publishBack(); },
+      }).layoutWeight(1);
+    }.width('100%').padding({ left: 16, right: 16, top: 12 });
   }
 
   @Builder
@@ -3141,24 +3249,42 @@ export struct SourceJourneySurface {
     Stack({ alignContent: Alignment.TopStart }) {
       if (this.pane === 'catalog' || this.underPane === 'catalog') {
         Column() {
-          this.catalogViewport();
+          this.catalogViewport({
+            interactive: resolveSourceCatalogLayerInteractive(this.pane, 'catalog', this.paneMoving),
+          });
         }.width('100%').height('100%')
-          .hitTestBehavior(this.pane === 'catalog' ? HitTestMode.Default : HitTestMode.None)
-          .accessibilityLevel(this.pane === 'catalog' ? 'auto' : 'no-hide-descendants');
+          .hitTestBehavior(resolveSourceCatalogLayerInteractive(this.pane, 'catalog', this.paneMoving) ?
+            HitTestMode.Default : HitTestMode.None)
+          .accessibilityLevel(resolveSourceCatalogLayerInteractive(this.pane, 'catalog', this.paneMoving) ?
+            'auto' : 'no-hide-descendants');
       }
       if (this.pane !== 'catalog') {
         if (this.underPane !== undefined && this.underPane !== 'catalog') {
-          Column() {
-            if (this.underPane === 'group-detail') this.catalogViewport();
-            else this.details({ pane: this.underPane, passive: true });
+          Stack({ alignContent: Alignment.TopStart }) {
+            Column() {
+              if (this.underPane === 'group-detail') this.catalogViewport({ interactive: false });
+              else this.details({ pane: this.underPane, passive: true });
+            }.width('100%').height('100%');
+            Column()
+              .id('reader-source-under-pane-input-shield')
+              .width('100%')
+              .height('100%')
+              .zIndex(30)
+              .hitTestBehavior(HitTestMode.Block)
+              .accessibilityLevel('no');
           }.width('100%').height('100%')
             .hitTestBehavior(HitTestMode.None)
             .accessibilityLevel('no-hide-descendants');
         }
         Column() {
           Column() {
-            if (this.pane === 'group-detail') this.catalogViewport();
-            else this.details({ pane: this.pane });
+            if (this.pane === 'group-detail') {
+              this.catalogViewport({
+                interactive: resolveSourceCatalogLayerInteractive(this.pane, 'group-detail', this.paneMoving),
+              });
+            } else {
+              this.details({ pane: this.pane });
+            }
           }.id(this.pane === 'groups' || this.pane === 'group-detail' ? 'reader-source-v9-groups' : undefined)
             .width('100%').layoutWeight(1);
         }.id(`reader-source-v9-${this.pane}-motion`).width('100%').height('100%')
@@ -3189,14 +3315,11 @@ export struct SourceJourneySurface {
         menuVisible: this.more && this.pane === 'catalog' && !this.batch,
         inputEnabled: this.inputEnabled, contentCovered: this.headerObscured(),
         topFadeProgress: this.topFadeProgress,
-        bottomBlurBand: this.catalogBottomBlurBand(),
-        hasFooterOverlay: this.hasCatalogFooter(),
         onBack: (): void => { if (this.current() && !this.consumeBack()) this.onBack(); },
         onBatchCancel: (): void => this.performFooterAction('cancel'),
         onBatchToggleAll: (): void => this.performFooterAction('all'),
         onToggleMenu: (): void => this.toggleHeaderMenu(),
         content: (): void => { this.contentWithRecovery(); },
-        footerOverlay: (): void => { this.catalogFooterContent(); },
       });
       ReaderBottomSheet({
         visible: this.rowActionSource !== undefined && this.current(),
@@ -3229,9 +3352,15 @@ export struct SourceJourneySurface {
         scheme: this.scheme,
         reduceMotion: this.reduceMotion,
         surfaceWidth: resolveSheetSpec('download-sheet').maxWidth,
+        maxSurfaceHeight: this.groupFilterSheetLayout().maxSurfaceHeight,
+        scrollable: false,
+        hasHeader: true,
+        hasFooter: true,
         drainPendingClose: true,
         hostTransientToast: true,
+        header: (): void => { this.groupSelectorSheetHeader(); },
         content: (): void => { this.groupSelectorSheetBody(); },
+        footer: (): void => { this.groupSelectorSheetFooter(); },
         onRequestClose: (): void => { this.groupPanel = false; this.publishBack(); },
       });
       if (this.quickGroupCreateOpen) {
