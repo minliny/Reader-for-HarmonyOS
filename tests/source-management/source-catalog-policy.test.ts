@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import type { BookSource, SourceCheckOutcome, SourceGroupCatalogData, SourceImportCandidate } from '../../entry/src/main/ets/common/SourceContracts.ts';
 import {
   createSourceGroupCountsCache,
-  projectSourceCatalog, projectSourceRecoveryNotice, requireNewSource, sourceCatalogChanged, sourceCatalogKey,
+  projectSourceCatalog, projectSourceRecoveryNotice, requireNewSource, resolveSourceCatalogLayerInteractive,
+  resolveSourceFilterSheetLayout, sourceCatalogChanged, sourceCatalogKey,
   sourceCheckTone, sourceDisplayDomain, sourceFooterEnabled, sourceCatalogLayout, sourceDeleteCurrent,
   sourceDeleteVersionCurrent, type SourceDeleteRequest, sourceGroupAvailable, sourceGroupChanged, sourceGroupCounts,
   sourceGroupKey, sourceGroupNameError, sourceGroupRows, sourceMoreMenuActionEnabled, sourceReviewSelectionPolicy,
@@ -412,4 +413,40 @@ test('sourceGroupCounts cache computes once per snapshot and sourceGroupChanged 
   store.sync(rowsA, sourceGroupKey, sourceGroupChanged, () => {});
   store.sync(rowsB, sourceGroupKey, sourceGroupChanged, (_snap, delta) => ops.push(...delta));
   assert.deepEqual(ops, [{ type: 'change', index: 0, key: store.renderKey(rowsB[0]) }]);
+});
+
+test('resolveSourceCatalogLayerInteractive keeps under-layer and moving layers non-interactive until pop finishes', () => {
+  assert.equal(resolveSourceCatalogLayerInteractive('catalog', 'catalog', false), true);
+  assert.equal(resolveSourceCatalogLayerInteractive('groups', 'catalog', true), false);
+  assert.equal(resolveSourceCatalogLayerInteractive('groups', 'catalog', false), false);
+  assert.equal(resolveSourceCatalogLayerInteractive('catalog', 'catalog', true), false);
+  assert.equal(resolveSourceCatalogLayerInteractive('group-detail', 'group-detail', false), true);
+  assert.equal(resolveSourceCatalogLayerInteractive('group-detail', 'group-detail', true), false);
+  assert.equal(resolveSourceCatalogLayerInteractive('groups', 'group-detail', true), false);
+});
+
+test('resolveSourceFilterSheetLayout bounds virtualized group list across phone, tablet, compact keyboard, and large font', () => {
+  const phone = resolveSourceFilterSheetLayout(800, 28, 1);
+  assert.equal(phone.maxSurfaceHeight, 624);
+  assert.ok(phone.listMaxHeight >= 220 && phone.listMaxHeight <= 360);
+  assert.ok(phone.listMaxHeight + 350 <= phone.maxSurfaceHeight);
+
+  const tablet = resolveSourceFilterSheetLayout(1000, 20, 1);
+  assert.equal(tablet.maxSurfaceHeight, 780);
+  assert.equal(tablet.listMaxHeight, 360);
+  assert.ok(tablet.listMaxHeight + 342 <= tablet.maxSurfaceHeight);
+
+  const keyboardOpen = resolveSourceFilterSheetLayout(460, 0, 1);
+  assert.equal(keyboardOpen.maxSurfaceHeight, 434);
+  assert.equal(keyboardOpen.listMaxHeight, 96);
+  assert.ok(keyboardOpen.listMaxHeight + 338 <= keyboardOpen.maxSurfaceHeight);
+
+  const extremeTiny = resolveSourceFilterSheetLayout(360, 0, 1);
+  assert.equal(extremeTiny.maxSurfaceHeight, 360);
+  assert.equal(extremeTiny.listMaxHeight, 22);
+  assert.ok(extremeTiny.listMaxHeight + 338 <= extremeTiny.maxSurfaceHeight);
+
+  const largeFont = resolveSourceFilterSheetLayout(800, 28, 1.4);
+  assert.ok(largeFont.listMaxHeight >= 96 && largeFont.listMaxHeight < phone.listMaxHeight);
+  assert.ok(largeFont.listMaxHeight + 478 <= largeFont.maxSurfaceHeight);
 });

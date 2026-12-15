@@ -2484,3 +2484,72 @@ test('P1-D #14 & #15: ReaderStandardPage scales classic fallback header height a
   assert.equal(countTexts[0].parent?.parent?.kind === ts.SyntaxKind.IfStatement, false,
     'Book count Text must stay mounted instead of unmounting during loading');
 });
+
+test('P1-B #4 SourceJourneySurface keeps catalog footer, veil, blur, and 92vp end offset inside catalog layer and shields under-layer input during pop', () => {
+  const chromeFile = 'features/source/ui/SourceJourneyPageChrome.ets';
+  const chromeTree = parse(`entry/src/main/ets/${chromeFile}`);
+  const chromeDecl = ownerDeclaration(chromeTree, 'SourceJourneyPageChrome');
+  for (const removedMember of ['hasFooterOverlay', 'footerOverlay', 'bottomBlurBand']) {
+    assert.equal(
+      chromeDecl.members.some(m => ts.isPropertyDeclaration(m) && m.name.getText() === removedMember),
+      false,
+      `SourceJourneyPageChrome must not host top-level ${removedMember} above sliding panes`,
+    );
+  }
+  const chromeImmersive = component(method(chromeFile, 'build', 'SourceJourneyPageChrome'), 'ReaderImmersiveTopContent');
+  assert.equal(
+    chromeImmersive.arguments[0].properties.some(p => ts.isPropertyAssignment(p) && p.name.getText() === 'bottomBlurBand'),
+    false,
+    'SourceJourneyPageChrome ReaderImmersiveTopContent must not apply bottomBlurBand across non-catalog panes',
+  );
+
+  const journeyFile = 'features/source/ui/SourceJourneySurface.ets';
+  const journeyTree = parse(`entry/src/main/ets/${journeyFile}`);
+  assert.equal(
+    ownerDeclaration(journeyTree, 'SourceJourneySurface').members.some(m => ts.isMethodDeclaration(m) && m.name.getText() === 'hasCatalogFooter'),
+    false,
+    'SourceJourneySurface must not gate catalog footer on this.pane alone via hasCatalogFooter',
+  );
+
+  const catalogBody = method(journeyFile, 'catalog');
+  const catalogList = component(catalogBody, 'List');
+  assert.equal(modifier(catalogList, 'contentEndOffset')[0].getText(), '92',
+    'catalog List must always preserve 92vp contentEndOffset inside the catalog layer');
+  const blurArg = modifier(catalogList, 'attributeModifier')[0];
+  assert.ok(ts.isNewExpression(blurArg) && blurArg.expression.getText() === 'ReaderTopBlurModifier',
+    'catalog List must own ReaderTopBlurModifier for bottom blur');
+
+  const viewportBody = method(journeyFile, 'catalogViewport');
+  assert.ok(
+    descendants(viewportBody, node => ts.isCallExpression(node) && node.expression.getText() === 'this.catalog').length === 1,
+    'catalogViewport must mount this.catalog()',
+  );
+  assert.ok(
+    descendants(viewportBody, node => ts.isCallExpression(node) && node.expression.getText() === 'this.catalogFooterVeil').length === 1,
+    'catalogViewport must mount this.catalogFooterVeil()',
+  );
+  assert.ok(
+    descendants(viewportBody, node => ts.isCallExpression(node) && node.expression.getText() === 'this.catalogFooterContent').length === 1,
+    'catalogViewport must own this.catalogFooterContent()',
+  );
+  const shield = one(components(viewportBody, 'Column').filter(node => {
+    try { return modifier(node, 'hitTestBehavior')[0].getText() === 'HitTestMode.Block'; } catch { return false; }
+  }), 'catalog layer passive input shield');
+  assert.equal(modifier(shield, 'accessibilityLevel')[0].text, 'no');
+
+  const pageContentBody = method(journeyFile, 'pageContent');
+  const catalogBranch = one(descendants(pageContentBody, ts.isIfStatement).filter(stmt =>
+    stmt.expression.getText() === "this.pane === 'catalog' || this.underPane === 'catalog'"), 'catalog underPane branch');
+  const catalogCall = one(descendants(catalogBranch.thenStatement, node =>
+    ts.isCallExpression(node) && node.expression.getText() === 'this.catalogViewport'), 'this.catalogViewport call');
+  assert.match(
+    property(catalogCall.arguments[0], 'interactive').getText(),
+    /resolveSourceCatalogLayerInteractive\(this\.pane,\s*'catalog',\s*this\.paneMoving\)/,
+  );
+  const nonCatalogUnderBranch = one(descendants(pageContentBody, ts.isIfStatement).filter(stmt =>
+    stmt.expression.getText() === "this.underPane !== undefined && this.underPane !== 'catalog'"), 'non-catalog underPane branch');
+  const underShield = one(components(nonCatalogUnderBranch.thenStatement, 'Column').filter(node => {
+    try { return modifier(node, 'hitTestBehavior')[0].getText() === 'HitTestMode.Block'; } catch { return false; }
+  }), 'non-catalog underPane input shield');
+  assert.equal(modifier(underShield, 'accessibilityLevel')[0].text, 'no');
+});
