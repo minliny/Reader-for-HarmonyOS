@@ -66,16 +66,28 @@ export function resolveMoreSheetTemporaryLayerDispatch(
   module: string,
   active: boolean,
 ): MoreSheetTemporaryLayerDispatch {
-  if (!activeSurface || currentMode !== module) {
+  if (currentMode !== module) {
     return { accept: false, moreEditorOpen: false };
   }
+  if (!activeSurface) {
+    // Reject late editor opens once the sheet starts closing, but allow an active editor teardown to clear.
+    if (active) {
+      return { accept: false, moreEditorOpen: false };
+    }
+    return {
+      accept: true,
+      moreEditorOpen: false,
+      intent: { kind: 'temporaryLayerChange', active: false, layer: '' },
+    };
+  }
+  // While the modal sheet itself remains open, closing a nested editor keeps 'modal' active for System Back.
   return {
     accept: true,
     moreEditorOpen: active,
     intent: {
       kind: 'temporaryLayerChange',
-      active,
-      layer: active ? 'modal' : '',
+      active: true,
+      layer: 'modal',
     },
   };
 }

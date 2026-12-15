@@ -15,7 +15,7 @@ import {
   bookIdentity, buildShelfBuckets, currentShelfBook, shelfBucketChanged, shelfBucketId, shelfColumns, type ShelfRowBucket,
 } from '../application/BookshelfRows';
 import { ShelfBookPresentation, ShelfFilterOpening } from '../presentation/ShelfBookPresentation';
-import { formatBookshelfUnreadBadge } from '../presentation/BookshelfBadgeFormat';
+import { formatBookshelfUnreadBadge, type BookshelfUnreadBadge } from '../presentation/BookshelfBadgeFormat';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { READER_SHELF_SECTION_CONTROL_SIZE, READER_SHELF_SEGMENT_SELECTION_HEIGHT } from '../../../ui/controls/ReaderControlSpecs';
 import { ReaderIconButton } from '../../../ui/controls/ReaderIconButton';
@@ -205,6 +205,10 @@ interface ShelfTagBadgeParams {
   highlight: boolean;
 }
 
+interface ShelfCoverUnreadBadgeParams {
+  badge: BookshelfUnreadBadge;
+}
+
 @Component
 struct BookshelfProjectionCard {
   @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
@@ -263,6 +267,28 @@ struct BookshelfProjectionCard {
   }
 
   @Builder
+  private coverUnreadBadge($$: ShelfCoverUnreadBadgeParams) {
+    if ($$.badge.visible) {
+      Row() {
+        Text($$.badge.text)
+          .fontFamily(TYPE_SHELF_UPDATE_BADGE.fontFamily).fontWeight(TYPE_SHELF_UPDATE_BADGE.fontWeight)
+          .fontSize(TYPE_SHELF_UPDATE_BADGE.fontSizeFp)
+          .lineHeight(readerLineHeightFp(TYPE_SHELF_UPDATE_BADGE.lineHeightFp, TYPE_SHELF_UPDATE_BADGE.fontSizeFp))
+          .fontColor(readerAppColor('TOK_ON_PRIMARY', this.scheme))
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          .accessibilityText($$.badge.accessibilityText);
+      }
+      .padding({ left: 5, right: 5, top: 2, bottom: 2 })
+      .margin({ top: 5, right: 5 })
+      .backgroundColor(readerAppColor('TOK_PRIMARY_DARK', this.scheme))
+      .borderRadius(5)
+      .opacity(this.gridContentOpacity)
+      .accessibilityLevel(this.mode === 'cover' ? 'auto' : 'no-hide-descendants')
+      .hitTestBehavior(HitTestMode.None);
+    }
+  }
+
+  @Builder
   private sharedCover() {
     Stack({ alignContent: Alignment.BottomEnd }) {
       Stack({ alignContent: Alignment.TopEnd }) {
@@ -274,24 +300,7 @@ struct BookshelfProjectionCard {
           coverFailed: this.coverFailed,
           onCoverError: this.onCoverError,
         });
-        if (formatBookshelfUnreadBadge(this.book.unreadCount).visible) {
-          Row() {
-            Text(formatBookshelfUnreadBadge(this.book.unreadCount).text)
-              .fontFamily(TYPE_SHELF_UPDATE_BADGE.fontFamily).fontWeight(TYPE_SHELF_UPDATE_BADGE.fontWeight)
-              .fontSize(TYPE_SHELF_UPDATE_BADGE.fontSizeFp)
-              .lineHeight(readerLineHeightFp(TYPE_SHELF_UPDATE_BADGE.lineHeightFp, TYPE_SHELF_UPDATE_BADGE.fontSizeFp))
-              .fontColor(readerAppColor('TOK_ON_PRIMARY', this.scheme))
-              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-              .accessibilityText(formatBookshelfUnreadBadge(this.book.unreadCount).accessibilityText);
-          }
-          .padding({ left: 5, right: 5, top: 2, bottom: 2 })
-          .margin({ top: 5, right: 5 })
-          .backgroundColor(readerAppColor('TOK_PRIMARY_DARK', this.scheme))
-          .borderRadius(5)
-          .opacity(this.gridContentOpacity)
-          .accessibilityLevel(this.mode === 'cover' ? 'auto' : 'no-hide-descendants')
-          .hitTestBehavior(HitTestMode.None);
-        }
+        this.coverUnreadBadge({ badge: formatBookshelfUnreadBadge(this.book.unreadCount) });
       }.width(this.metrics.gridCardWidth).height(this.metrics.gridCoverHeight);
 
       CoverProgressBadge({

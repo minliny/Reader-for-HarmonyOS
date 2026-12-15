@@ -4,7 +4,6 @@ import { resolveReaderCustomSurfacePaint, type ReaderCustomSurfacePaint, type Re
 import { readerHarmonyCapabilities } from '../../../common/HarmonyCapabilityProbe';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
-import { readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { READER_LAYOUT_DEBUG_BUILD } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
 import { readerMotionAnimateParam, readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { readerAnimatePress, readerPressPointer } from '../../../ui/foundation/ReaderPressMotion';
@@ -376,8 +375,8 @@ export struct ReaderControlPanel {
     // Retiring content loses dispatch immediately, including the editor's later unmount callback.
     if (plan.stopTtsAudition) this.onIntent({ kind: 'ttsAuditionStop' });
     if (plan.dismissEditor) this.moreEditorDismissRevision += 1;
-    this.moreSheetVisible = false;
-    this.moreEditorOpen = false;
+    if (!plan.nextVisible) this.moreSheetVisible = false;
+    this.moreEditorOpen = plan.nextEditorOpen;
   }
 
   private finishMoreSheet(generation: number): void {
@@ -750,7 +749,7 @@ export struct ReaderControlPanel {
         }.width('100%').height('100%').hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');
       }.width(Math.min(120, Math.max(44, $$.frame.shell.width * 0.4))).height(26).padding(0).backgroundColor(Color.Transparent)
         .position({ x: ($$.frame.shell.width - Math.min(120, Math.max(44, $$.frame.shell.width * 0.4))) / 2, y: $$.frame.shell.y })
-        .responseRegion(readerUnionTouchRegion('100%', 26))
+        .responseRegion({ x: 0, y: -15, width: '100%', height: 44 })
         .zIndex(3)
         .accessibilityText('展开更多配置')
         .accessibilityLevel(this.motion.contentInputEnabled() ? 'auto' : 'no-hide-descendants')
