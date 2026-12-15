@@ -12,6 +12,7 @@ import {
   type SharedDownloadStorageRuntime,
 } from '../features/downloads/application/SharedDownloadStorageGateway';
 import type { ReadingImageDiskCache, ReadingTextStorageChapter } from '../platform/reading-resources/ReadingImageDiskCache';
+import { readerForegroundWork } from '../common/ReaderForegroundWork';
 
 export interface ReaderRuntimeDownloadsPorts {
   readonly runtime: SharedDownloadStorageRuntime;
@@ -32,14 +33,24 @@ export class ReaderRuntimeDownloadsBridge {
   private downloadReadingProtection: { sourceId: string; bookId: string; chapterIndex?: number } | undefined;
   private downloadProtectionRevision: number = 0;
   private unregisterActivationReset: (() => void) | undefined;
+  private unregisterForegroundObserve: (() => void) | undefined;
   private automaticMaintenanceTimer: number = -1;
+  private maintenanceGeneration: number = 0;
 
   constructor(ports: ReaderRuntimeDownloadsPorts) {
     this.ports = ports;
     this.unregisterActivationReset = registerLibraryActivationCacheReset((): void => {
       this.downloadReadingProtection = undefined;
       this.downloadProtectionRevision += 1;
+      this.stopScheduledMaintenance();
     }, ports.runtime);
+    const foreground = readerForegroundWork(ports.runtime);
+    this.unregisterForegroundObserve = foreground.observe((): void => {
+      if (!foreground.isForeground()) this.stopScheduledMaintenance();
+    });
+    foreground.onClose((): void => {
+      this.stopScheduledMaintenance();
+    });
   }
 
   currentStorageGateway(): SharedDownloadStorageGateway | undefined {
@@ -75,26 +86,31 @@ export class ReaderRuntimeDownloadsBridge {
   closeCoordinator(): Promise<void> {
     this.unregisterActivationReset?.();
     this.unregisterActivationReset = undefined;
+    this.unregisterForegroundObserve?.();
+    this.unregisterForegroundObserve = undefined;
     this.stopScheduledMaintenance();
     return this.downloadCoordinator?.close() ?? Promise.resolve();
   }
 
   async recoverAfterStartup(current: () => boolean, onCleanupError: (error: Error) => void): Promise<void> {
+    const generation = this.maintenanceGeneration;
+    const foreground = readerForegroundWork(this.ports.runtime);
     const gateway = this.getDownloadStorageGateway();
     await gateway.restoreLegacyProtection();
     await gateway.reconcilePendingCleanup(current).catch(onCleanupError);
     await this.getDownloadCoordinator().restore();
-    if (!current()) return;
-    if (this.automaticMaintenanceTimer >= 0) clearTimeout(this.automaticMaintenanceTimer);
+    if (!current() || generation !== this.maintenanceGeneration || !foreground.isForeground()) return;
+    if (this.automaticMaintenanceTimer !== -1) clearTimeout(this.automaticMaintenanceTimer);
     this.automaticMaintenanceTimer = setTimeout((): void => {
       this.automaticMaintenanceTimer = -1;
-      if (!current()) return;
+      if (!current() || generation !== this.maintenanceGeneration || !foreground.isForeground()) return;
       void gateway.maintainAutomaticStorage().catch(onCleanupError);
     }, 15_000);
   }
 
   stopScheduledMaintenance(): void {
-    if (this.automaticMaintenanceTimer >= 0) clearTimeout(this.automaticMaintenanceTimer);
+    this.maintenanceGeneration += 1;
+    if (this.automaticMaintenanceTimer !== -1) clearTimeout(this.automaticMaintenanceTimer);
     this.automaticMaintenanceTimer = -1;
   }
 

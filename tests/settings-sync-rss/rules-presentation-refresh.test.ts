@@ -549,3 +549,146 @@ test('R1-C: RulesManagementPresentation immediately removes confirmed deletes ac
   await nextTurn();
   assert.deepEqual(presentation.snapshot.replaceRules.map(r => r.id), [11]);
 });
+
+test('Audit A 2.2/2.3: RulesManagementPresentation.importBundle and applySubscriptionPreview enter confirmed pending-baseline state on Core ACK before reload, blocking duplicate submission until read-only refresh succeeds', async () => {
+  harness.failList = undefined;
+  harness.holdList = undefined;
+  harness.holdPersist = false;
+  harness.dropNextApply = false;
+  harness.rejectNextDict = false;
+  harness.blocked = false;
+  harness.mutationMessage = '';
+  harness.mutationGeneration = 0;
+  harness.applyCount = 0;
+  harness.deleteCount = 0;
+  harness.listCalls.length = 0;
+  harness.replaceRules = [
+    {
+      id: 1, name: 'Existing Replace', pattern: 'a', replacement: 'b',
+      scopeTitle: false, scopeSource: false, scopeContent: true, timeoutMillisecond: 3000, isEnabled: true, isRegex: false, order: 0,
+    },
+  ];
+  harness.txtTocRules = [];
+  harness.dictRules = [];
+  harness.subscriptions = [
+    { id: 10, name: 'Sub 1', url: 'https://sub.example/1.json', type: 2, autoUpdate: true, customOrder: 0, update: 0 },
+  ];
+
+  let bundleImports = 0;
+  let subApplies = 0;
+  const owner = {
+    __current: true,
+    jsonDocuments: {
+      selectRuleBundleJson: async () => ({ fileName: 'bundle.json', text: '{"schemaVersion":1,"replaceRules":[{"name":"Imported"}]}' }),
+      loadOnlineJsonDocument: async (url: string) => ({ fileName: 'sub.json', text: `{"url":"${url}"}` }),
+    },
+  };
+  const presentation = new RulesManagementPresentation();
+  const id = 'audit-a-2-2-rules';
+  const waitUntil = async (predicate: () => boolean, label: string, maxTurns: number = 200): Promise<void> => {
+    for (let turn = 0; turn < maxTurns; turn += 1) {
+      if (predicate()) return;
+      await nextTurn();
+    }
+    assert.fail(`Timed out after ${maxTurns} turns waiting for: ${label}`);
+  };
+  presentation.open(owner as never, id, () => true);
+  await waitUntil(() => !presentation.snapshot.busy, 'initial open');
+
+  const gateway = (presentation as unknown as { opening: { gateway: Record<string, unknown> } }).opening.gateway;
+  gateway['importBundle'] = async () => {
+    bundleImports += 1;
+    harness.replaceRules.push({
+      id: 2, name: 'Imported Replace', pattern: 'x', replacement: 'y',
+      scopeTitle: false, scopeSource: false, scopeContent: true, timeoutMillisecond: 3000, isEnabled: true, isRegex: false, order: 1,
+    });
+    return '已导入 1 条规则';
+  };
+  gateway['captureSourceSubscription'] = async () => ({});
+  gateway['previewReplaceRuleSubscription'] = async (subId: number) => ({
+    subscriptionId: subId,
+    planId: `${subId}:plan-1`,
+    remoteDigest: 'a'.repeat(64),
+    expiresAt: Date.now() + 60000,
+    targetKind: 'replaceRule' as const,
+    changes: [{ sourceId: 'r-new', name: 'Sub Replace', kind: 'added' as const }],
+  });
+  gateway['applyReplaceRuleSubscription'] = async () => {
+    subApplies += 1;
+    harness.replaceRules.push({
+      id: 3, name: 'Sub Replace', pattern: 'm', replacement: 'n',
+      scopeTitle: false, scopeSource: false, scopeContent: true, timeoutMillisecond: 3000, isEnabled: true, isRegex: false, order: 2,
+    });
+    return ['r-new'];
+  };
+
+  // 1. importBundle succeeds on Core while replace-rule.list fails -> confirmed pending-baseline state, blocks duplicate importBundle.
+  harness.failList = 'replace-rule.list';
+  presentation.importBundle(undefined, id);
+  await waitUntil(() => !presentation.snapshot.busy, 'importBundle with list failure');
+
+  assert.equal(bundleImports, 1);
+  assert.equal(presentation.snapshot.mutation?.blocked, false);
+  assert.equal(presentation.snapshot.refreshFailed, true);
+  assert.equal(presentation.snapshot.baselinePending, true);
+  assert.match(presentation.snapshot.message, /已导入 1 条规则.*列表刷新失败/);
+  assert.equal(projectRulesRecoveryNotice(presentation.snapshot).refreshOnly, true);
+  assert.equal(presentation.snapshot.replaceRules.some(r => r.name === 'Existing Replace'), true);
+
+  // If reconcile runs while baselinePending && refreshFailed and recoverMutation rejects, baselinePending & refreshFailed must stay true.
+  const origRecoverMutation = gateway['recoverMutation'] as (() => Promise<void>) | undefined;
+  gateway['recoverMutation'] = async () => {
+    throw new Error('临时校验失败');
+  };
+  presentation.reconcile(id, false, presentation.snapshot.readGeneration);
+  await waitUntil(() => !presentation.snapshot.busy, 'failed reconcile after importBundle');
+  assert.equal(presentation.snapshot.refreshFailed, true, 'failed reconcile must preserve refreshFailed');
+  assert.equal(presentation.snapshot.baselinePending, true, 'failed reconcile must preserve baselinePending');
+  if (origRecoverMutation !== undefined) {
+    gateway['recoverMutation'] = origRecoverMutation;
+  } else {
+    delete gateway['recoverMutation'];
+  }
+
+  // Duplicate importBundle submission must be blocked while baselinePending === true!
+  presentation.importBundle(undefined, id);
+  await waitUntil(() => !presentation.snapshot.busy, 'blocked duplicate importBundle');
+  assert.equal(bundleImports, 1, 'duplicate importBundle must not re-dispatch while baseline is pending');
+
+  // Read-only refreshLists resolves baselinePending and surfaces the imported rule without re-importing.
+  harness.failList = undefined;
+  await presentation.refreshLists(id, presentation.snapshot.readGeneration);
+  assert.equal(bundleImports, 1);
+  assert.equal(presentation.snapshot.baselinePending, false);
+  assert.equal(presentation.snapshot.refreshFailed, false);
+  assert.equal(presentation.snapshot.replaceRules.some(r => r.name === 'Imported Replace'), true);
+
+  // 2. applySubscriptionPreview succeeds on Core while replace-rule.list fails -> confirmed pending-baseline state, blocks duplicate apply.
+  presentation.refreshRuleSubscription(harness.subscriptions[0], id);
+  await waitUntil(() => !presentation.snapshot.busy, 'refreshRuleSubscription preview');
+  assert.ok(presentation.snapshot.preview);
+
+  harness.failList = 'replace-rule.list';
+  presentation.applySubscriptionPreview(['r-new'], id);
+  await waitUntil(() => !presentation.snapshot.busy, 'applySubscriptionPreview with list failure');
+
+  assert.equal(subApplies, 1);
+  assert.equal(presentation.snapshot.refreshFailed, true);
+  assert.equal(presentation.snapshot.baselinePending, true);
+  assert.match(presentation.snapshot.message, /已更新 1 项替换规则.*列表刷新失败/);
+  assert.equal(projectRulesRecoveryNotice(presentation.snapshot).refreshOnly, true);
+
+  // Duplicate mutation while baselinePending === true must be blocked.
+  const saveErr = await presentation.saveReplaceRule({
+    name: 'Blocked While Pending', pattern: 'p', replacement: 'q', isRegex: false, isEnabled: true, order: 5,
+  } as ReplaceRuleDraft, id);
+  assert.match(saveErr ?? '', /未完成/);
+
+  // Read-only refreshLists recovers cleanly.
+  harness.failList = undefined;
+  await presentation.refreshLists(id, presentation.snapshot.readGeneration);
+  assert.equal(subApplies, 1);
+  assert.equal(presentation.snapshot.baselinePending, false);
+  assert.equal(presentation.snapshot.refreshFailed, false);
+  assert.equal(presentation.snapshot.replaceRules.some(r => r.name === 'Sub Replace'), true);
+});

@@ -36,7 +36,10 @@ export interface SharedDownloadCleanupResult extends DownloadStorageSummary {
   deletedFiles: number;
   cleanupError?: string;
 }
-export interface SharedDownloadStoragePolicyResult extends SharedDownloadStoragePolicy { maintenanceMessage?: string; }
+export interface SharedDownloadStoragePolicyResult extends SharedDownloadStoragePolicy {
+  maintenanceMessage?: string;
+  readbackError?: string;
+}
 export interface SettingsTextCleanupJournal {
   version: 2;
   scope: 'text';
@@ -321,10 +324,27 @@ export class SharedDownloadStorageGateway {
       const limits: StoredLimits = { version: 1, limitMb, cleanupAfterDays: policy.expiryDays };
       await this.writeJson(file, limits);
       this.limits = Promise.resolve(limits);
-      const saved = await this.readPolicy();
+      const confirmedCapacityBytes = limitMb !== undefined ? limitMb * MIB : capacity.cacheBudgetBytes;
+      let saved: SharedDownloadStoragePolicy;
+      let readbackError: string | undefined;
+      try {
+        saved = await this.readPolicy();
+      } catch (error) {
+        saved = { capacityBytes: confirmedCapacityBytes, expiryDays: limits.cleanupAfterDays };
+        readbackError = error instanceof Error && error.message.length > 0 ? error.message : '策略已保存，存储读取失败';
+      }
       try { await this.clean('expiry'); await this.clean('capacity'); }
-      catch (_) { return { capacityBytes: saved.capacityBytes, expiryDays: saved.expiryDays, maintenanceMessage: '设置已保存，自动清理暂未完成' }; }
-      return saved;
+      catch (_) {
+        return {
+          capacityBytes: saved.capacityBytes,
+          expiryDays: saved.expiryDays,
+          maintenanceMessage: readbackError !== undefined ? '设置已保存，存储读取与自动清理暂未完成' : '设置已保存，自动清理暂未完成',
+          readbackError,
+        };
+      }
+      return readbackError !== undefined
+        ? { capacityBytes: saved.capacityBytes, expiryDays: saved.expiryDays, maintenanceMessage: '设置已保存，存储信息暂未刷新', readbackError }
+        : saved;
     });
   }
 

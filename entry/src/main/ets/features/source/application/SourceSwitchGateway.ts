@@ -85,6 +85,7 @@ export class SourceSwitchGateway {
   private sweepGeneration: number = 0;
   private pageScope: string = '';
   private readonly pages = new Map<string, BookSearchPageProgress>();
+  private readonly observedSourceVersions = new Map<string, string>();
 
   constructor(runtimeOwner: ReaderRuntimeOwner = ReaderRuntimeOwner.current()) {
     this.runtimeOwner = runtimeOwner;
@@ -313,7 +314,11 @@ export class SourceSwitchGateway {
     validateProbeQuery(query);
     const generation = ++this.sweepGeneration;
     const scope = JSON.stringify([query.sourceId, query.bookId, query.author, query.sourceVersion]);
-    if (restart || scope !== this.pageScope) { this.pages.clear(); this.pageScope = scope; }
+    if (restart || scope !== this.pageScope) {
+      this.pages.clear();
+      this.observedSourceVersions.clear();
+      this.pageScope = scope;
+    }
     const revision = this.runtimeOwner.bookAcquisitions().sourceRegistryRevision();
     const active = (): boolean => generation === this.sweepGeneration && current?.() !== false &&
       revision === this.runtimeOwner.bookAcquisitions().sourceRegistryRevision();
@@ -342,9 +347,24 @@ export class SourceSwitchGateway {
     while (pending.length > 0 && active()) {
       await runBookSourceWorkers(pending, SOURCE_SWITCH_DISCOVERY_CONCURRENCY, async (source: SourceSwitchRegistryEntry): Promise<void> => {
         const page = progress(source);
+        const beforePage = page.page;
+        const observedVersion = source.sourceVersion ?? this.observedSourceVersions.get(source.sourceId);
+        const scopedSource: SourceSwitchRegistryEntry = observedVersion === source.sourceVersion
+          ? source : { ...source, sourceVersion: observedVersion };
         try {
-          const rows = await discoverFromSource(this.runtimeOwner, this.normalizedMatchText, query.bookName, source, active, query, page);
+          const rows = await discoverFromSource(
+            this.runtimeOwner, this.normalizedMatchText, query.bookName, scopedSource, active, query, page,
+            (version: string): void => {
+              if (source.sourceVersion === undefined && !this.observedSourceVersions.has(source.sourceId)) {
+                this.observedSourceVersions.set(source.sourceId, version);
+              }
+            },
+          );
           if (!active()) return;
+          if (page.state === 'ready' && page.page <= beforePage) {
+            page.state = 'unknown';
+            page.reason = 'pageNotAdvanced';
+          }
           for (const row of rows) {
             row.isCurrent = row.sourceId === query.sourceId && row.bookUrl === query.bookId;
             candidates.set(switchKey(row), row);
@@ -397,12 +417,25 @@ export class SourceSwitchGateway {
       if (source['enabled'] === true && sourceId !== undefined && sourceId.trim().length > 0) {
         const sourceName = optionalString(source, 'name');
         const rawBookSource = source['bookSource'];
-        let bookSourceType: unknown = undefined;
+        let bookSourceType: unknown = source['bookSourceType'];
         let group: string | undefined = undefined;
+        const topLevelGroup = optionalString(source, 'bookSourceGroup');
+        if (topLevelGroup !== undefined && topLevelGroup.trim().length > 0) {
+          group = topLevelGroup.trim();
+        }
         if (rawBookSource !== null && typeof rawBookSource === 'object' && !Array.isArray(rawBookSource)) {
           const bookSource = rawBookSource as JsonObject;
-          bookSourceType = bookSource['bookSourceType'];
-          group = optionalString(bookSource, 'bookSourceGroup');
+          const nestedType = bookSource['bookSourceType'];
+          if (bookSourceType === undefined || bookSourceType === null ||
+            (typeof bookSourceType === 'string' && bookSourceType.trim().length === 0)) {
+            bookSourceType = nestedType;
+          }
+          if (group === undefined) {
+            const sourceGroup = optionalString(bookSource, 'bookSourceGroup');
+            if (sourceGroup !== undefined && sourceGroup.trim().length > 0) {
+              group = sourceGroup.trim();
+            }
+          }
         }
         const category = classifyReaderSource({ bookSourceType, name: sourceName, group, sourceId,
           baseUrl: optionalString(source, 'baseUrl') });
@@ -652,8 +685,14 @@ export async function discoverFromSource(
   isCurrent: (() => boolean) | undefined,
   expectedBook: SourceSwitchProbeQuery | undefined,
   progress: BookSearchPageProgress = new BookSearchPageProgress(),
+  onObservedVersion?: (version: string) => void,
 ): Promise<SourceSwitchCandidate[]> {
-  if (isCurrent?.() === false) return [];
+  if (isCurrent?.() === false || progress.state === 'end' || progress.state === 'satisfied') return [];
+  if (!Number.isSafeInteger(progress.page) || progress.page < 1) {
+    progress.state = 'unknown';
+    progress.reason = 'invalidPage';
+    return [];
+  }
   const startedAt = Date.now();
   const negotiated = runtimeOwner.supportsCoreCapability?.('book.search.page-receipt.v1') === true;
   const params: JsonObject = { sourceId: source.sourceId, keyword, page: progress.page };
@@ -663,11 +702,28 @@ export async function discoverFromSource(
     requestOptions(isCurrent),
   );
   if (isCurrent?.() === false) return [];
+  const responseQuery = result.data['query'] ?? result.data['keyword'];
+  if (typeof responseQuery === 'string' && responseQuery !== keyword) {
+    throw new Error('book.search returned a mismatched query');
+  }
+  const responsePage = result.data['requestedPage'] ?? result.data['page'];
+  if (typeof responsePage === 'number' && responsePage !== progress.page) {
+    throw new Error('book.search returned a mismatched page');
+  }
   const latencyMs = Math.max(0, Date.now() - startedAt);
   const measuredAt = Date.now();
   const decoded = await decodeDiscoveryCandidates(result.data, source, isCurrent);
-  const receipt = negotiated ? readBookSearchPageReceipt(result.data['pageReceipt'], source.sourceId, source.sourceVersion, keyword, progress.page) : undefined;
+  const returnedVersion = result.data['sourceVersion'];
+  if (typeof returnedVersion === 'string' && returnedVersion.length > 0) {
+    onObservedVersion?.(returnedVersion);
+  }
+  const effectiveVersion = source.sourceVersion ?? (typeof returnedVersion === 'string' ? returnedVersion : undefined);
+  const receipt = negotiated ? readBookSearchPageReceipt(result.data['pageReceipt'], source.sourceId, effectiveVersion, keyword, progress.page) : undefined;
   progress.accept(receipt, decoded.map((candidate: SourceSwitchCandidate): string => candidate.bookUrl));
+  if (decoded.length === 0 && progress.state === 'ready') {
+    progress.state = 'unknown';
+    progress.reason = 'emptyPage';
+  }
   const candidates = decoded.filter((candidate): boolean =>
     expectedBook !== undefined ? matchesCandidateBook(candidate, expectedBook, normalizedMatchText) :
       normalizeBookName(candidate.bookName, normalizedMatchText) === normalizeBookName(keyword, normalizedMatchText));

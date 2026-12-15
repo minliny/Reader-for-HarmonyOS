@@ -976,15 +976,23 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
     const data = (await this.runtime.request('source.list', { sourceId })).data;
     if (!Array.isArray(data['sources']) || data['sources'].length !== 1) throw new SharedDownloadAdmissionError('未找到书源');
     const source = data['sources'][0] as Record<string, unknown>;
-    const rules = source['bookSource'] as Record<string, unknown> | undefined;
-    const kind = rules?.['bookSourceType'];
-    const normalizedKind = kind === undefined || kind === null ? 0 : kind;
+    const rawRules = source['bookSource'];
+    const rules = rawRules !== null && typeof rawRules === 'object' && !Array.isArray(rawRules)
+      ? rawRules as Record<string, unknown> : undefined;
+    const hasMediaType = (value: unknown): boolean =>
+      value !== undefined && value !== null && (typeof value !== 'string' || value.trim().length > 0);
+    const rawType = hasMediaType(rules?.['bookSourceType']) ? rules?.['bookSourceType'] : source['bookSourceType'];
+    const normalizedKind = hasMediaType(rawType) ? rawType : 0;
     if (source['sourceId'] !== sourceId || (typeof normalizedKind !== 'string' && typeof normalizedKind !== 'number'))
       throw new SharedDownloadAdmissionError('下载内容类型需要重新确认');
+    const nestedGroup = typeof rules?.['bookSourceGroup'] === 'string' && rules['bookSourceGroup'].trim().length > 0
+      ? rules['bookSourceGroup'].trim() : undefined;
+    const topGroup = typeof source['bookSourceGroup'] === 'string' && source['bookSourceGroup'].trim().length > 0
+      ? source['bookSourceGroup'].trim() : undefined;
     const category = classifyReaderSource({ sourceId, bookSourceType: normalizedKind,
       name: typeof source['name'] === 'string' ? source['name'] : undefined,
       baseUrl: typeof source['baseUrl'] === 'string' ? source['baseUrl'] : undefined,
-      group: typeof rules?.['bookSourceGroup'] === 'string' ? rules['bookSourceGroup'] as string : undefined });
+      group: nestedGroup ?? topGroup });
     if (category === 'novel') return 'text';
     if (category === 'comic') return 'manga';
     throw new SharedDownloadAdmissionError('当前下载页不支持此类内容');

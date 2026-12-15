@@ -3,9 +3,11 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { downloadChapterUrl, installDownloadCatalog } from '../helpers/download-book-fixture.ts';
 import { createDownloadRuntimePortFixture } from '../helpers/download-runtime-ports-fixture.ts';
 import { createRealCoreCliRuntime } from '../helpers/real-core-cli-runtime.ts';
+import { STRICT_HARMONY_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
 import {
   READING_COMMON_SPECIFIERS,
   createStrictOhosUtilStub,
@@ -15,6 +17,7 @@ import {
 const hooks = registerStrictHarmonyHooks({
   specifiers: {
     ...READING_COMMON_SPECIFIERS,
+    '@ohos.file.fs': STRICT_HARMONY_FS_STUB,
     '@ohos.util': createStrictOhosUtilStub({
       fixedUuid: '12345678-1234-4234-8123-123456789abc',
     }),
@@ -23,11 +26,6 @@ const hooks = registerStrictHarmonyHooks({
     '/ReaderCoreGateway': `
       export class ReaderCoreGateway {}
     `,
-    '/SharedDownloadStorageGateway': `
-      export class SharedDownloadStorageGateway {
-        async waitForIdle() {}
-      }
-    `,
     '/MangaDownloadActionsGateway': `
       export class MangaDownloadActionsGateway {}
     `,
@@ -35,7 +33,9 @@ const hooks = registerStrictHarmonyHooks({
 });
 
 const { ReaderRuntimeDownloadsBridge } = await import('../../entry/src/main/ets/app/ReaderRuntimeDownloadsBridge.ts');
+const { SharedDownloadStorageGateway } = await import('../../entry/src/main/ets/features/downloads/application/SharedDownloadStorageGateway.ts');
 const { flushRegisteredLibraryCaches } = await import('../../entry/src/main/ets/app/ReaderLibraryActivationRegistry.ts');
+const { readerForegroundWork } = await import('../../entry/src/main/ets/common/ReaderForegroundWork.ts');
 hooks.deregister();
 
 const shelfBook = {
@@ -116,14 +116,35 @@ async function makeRealRuntimeBridge(t: TestContext, options: {
   return { bridge, rpcCalls, getPhase };
 }
 
+function makeStorageDiskStub(overrides: Record<string, unknown> = {}) {
+  return {
+    setStorageLimits() {},
+    mangaStorageCapacity: async () => ({
+      totalBytes: 8 * 1024 * 1024 * 1024,
+      freeBytes: 2 * 1024 * 1024 * 1024,
+      cacheBudgetBytes: 512 * 1024 * 1024,
+      systemReserveBytes: 256 * 1024 * 1024,
+    }),
+    captureReadingStorageInventory: async () => ({ files: [], writeRevision: 0 }),
+    readingStorageFacts: async () => ({ physicalFiles: [], availableBytes: 2 * 1024 * 1024 * 1024, mangaClass: () => undefined }),
+    isReadingStorageInventoryCurrent: () => true,
+    clearChapter: async () => {},
+    clearMangaRebuildableCache: async () => {},
+    maintainMangaStorage: async () => {},
+    readingStorageCleanupReceipt: async () => ({ deletedFiles: 0, deletedBytes: 0 }),
+    ...overrides,
+  };
+}
+
 function makeBridge(
   runtimePort: { request: (...args: never[]) => Promise<unknown> },
   overrides?: Parameters<typeof createDownloadRuntimePortFixture>[1],
+  diskOverrides?: Record<string, unknown>,
 ) {
   return new ReaderRuntimeDownloadsBridge({
     runtime: createDownloadRuntimePortFixture(runtimePort, overrides) as never,
     shelf: async () => [shelfBook as never],
-    storage: () => ({}) as never,
+    storage: () => makeStorageDiskStub(diskOverrides) as never,
     isCurrentReady: () => true,
     request: runtimePort.request as never,
   });
@@ -223,4 +244,107 @@ test('M11: closeCoordinator unregisters activation cache reset callback on retir
   assert.equal(liveValidity(), false);
   assert.equal(live.protectsDownloadStorageChapter({ sourceId: 'src-1', bookId: 'book-1', chapterIndex: 3 } as never), false);
   await live.closeCoordinator();
+});
+
+test('DS-11: real SharedDownloadStorageGateway waitForDownloadStorageIdle blocks until active storage mutation settles', async () => {
+  const inventoryStarted = Promise.withResolvers<void>();
+  const inventoryGate = Promise.withResolvers<void>();
+  const runtime = {
+    async request(method: string) {
+      if (method === 'cache.storage.summary') {
+        return {
+          data: {
+            totalBytes: 0, retainedBytes: 0, automaticBytes: 0, cleanableBytes: 0,
+            protectedChapters: [], removedChapters: [], completedQueueChapters: [], completedQueueHasMore: false,
+          },
+        };
+      }
+      if (method === 'cache.storage.cleanup') {
+        return {
+          data: { removedContentBytes: 0, removedChapters: [], hasMore: false },
+        };
+      }
+      return { data: { head: null, receipt: null, canResumeOriginal: false } };
+    },
+    readDownloadStorageBindings: async () => ({ retainedChapters: [], protectedChapters: [] }),
+  };
+
+  const bridge = makeBridge(runtime, undefined, {
+    captureReadingStorageInventory: async () => {
+      inventoryStarted.resolve();
+      await inventoryGate.promise;
+      return { files: [], writeRevision: 0 };
+    },
+  });
+  const gateway = bridge.getDownloadStorageGateway();
+  assert.equal(gateway instanceof SharedDownloadStorageGateway, true);
+
+  const activeCleanup = gateway.cleanup();
+  await inventoryStarted.promise;
+  assert.equal(gateway.hasActiveMutation(), true);
+
+  let idleResolved = false;
+  const idleWait = bridge.waitForDownloadStorageIdle().then(() => { idleResolved = true; });
+  for (let i = 0; i < 8; i += 1) await nextTurn();
+  assert.equal(idleResolved, false, 'waitForDownloadStorageIdle must wait while storage mutation is active');
+
+  inventoryGate.resolve();
+  await Promise.all([activeCleanup, idleWait]);
+  assert.equal(idleResolved, true);
+  assert.equal(gateway.hasActiveMutation(), false);
+  await bridge.closeCoordinator();
+});
+
+test('Audit B P2: ReaderRuntimeDownloadsBridge clears automaticMaintenanceTimer on library switch, background, and retire/close', async () => {
+  const createRecoveryBridge = () => {
+    const runtime = createDownloadRuntimePortFixture({
+      async request(method: string) {
+        if (method === 'cache.storage.summary') {
+          return {
+            data: {
+              totalBytes: 0, retainedBytes: 0, automaticBytes: 0, cleanableBytes: 0,
+              protectedChapters: [], removedChapters: [], completedQueueChapters: [], completedQueueHasMore: false,
+            },
+          };
+        }
+        return { data: { head: null, receipt: null, canResumeOriginal: false } };
+      },
+      readDownloadStorageBindings: async () => ({ retainedChapters: [], protectedChapters: [] }),
+    });
+    const bridge = new ReaderRuntimeDownloadsBridge({
+      runtime: runtime as never,
+      shelf: async () => [],
+      storage: () => makeStorageDiskStub() as never,
+      isCurrentReady: () => true,
+      request: runtime.request,
+    });
+    return { runtime, bridge };
+  };
+
+  // 1. Library switch clears automaticMaintenanceTimer
+  const sw = createRecoveryBridge();
+  await sw.bridge.recoverAfterStartup(() => true, () => {});
+  const swInternal = sw.bridge as unknown as { automaticMaintenanceTimer: number };
+  assert.notEqual(swInternal.automaticMaintenanceTimer, -1, 'timer should be armed after recoverAfterStartup');
+  flushRegisteredLibraryCaches(undefined, sw.runtime);
+  assert.equal(swInternal.automaticMaintenanceTimer, -1, 'library switch must clear automaticMaintenanceTimer');
+  await sw.bridge.closeCoordinator();
+
+  // 2. Background transition clears automaticMaintenanceTimer
+  const bg = createRecoveryBridge();
+  await bg.bridge.recoverAfterStartup(() => true, () => {});
+  const bgInternal = bg.bridge as unknown as { automaticMaintenanceTimer: number };
+  assert.notEqual(bgInternal.automaticMaintenanceTimer, -1);
+  readerForegroundWork(bg.runtime).setForeground(false);
+  assert.equal(bgInternal.automaticMaintenanceTimer, -1, 'background transition must clear automaticMaintenanceTimer');
+  await bg.bridge.closeCoordinator();
+
+  // 3. Runtime retire/close via readerForegroundWork.close() clears automaticMaintenanceTimer
+  const cl = createRecoveryBridge();
+  await cl.bridge.recoverAfterStartup(() => true, () => {});
+  const clInternal = cl.bridge as unknown as { automaticMaintenanceTimer: number };
+  assert.notEqual(clInternal.automaticMaintenanceTimer, -1);
+  readerForegroundWork(cl.runtime).close();
+  assert.equal(clInternal.automaticMaintenanceTimer, -1, 'runtime close must clear automaticMaintenanceTimer');
+  await cl.bridge.closeCoordinator();
 });

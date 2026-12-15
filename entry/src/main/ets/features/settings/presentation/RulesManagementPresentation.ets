@@ -28,6 +28,7 @@ export interface RulesManagementSnapshot {
   message: string;
   failed: boolean;
   refreshFailed?: boolean;
+  baselinePending?: boolean;
   readGeneration?: number;
   recoveryActor?: RulesRecoveryActor;
   mutation?: RulesMutationSnapshot;
@@ -36,6 +37,7 @@ export interface RulesManagementSnapshot {
 interface RulesOpening { owner: ReaderRuntimeOwner; gateway: RulesManagementGateway; identity: string; current: () => boolean; input: () => boolean; }
 interface RulesPerformOptions {
   readonly refresh: boolean;
+  readonly shouldRefresh?: () => boolean;
   readonly recovery?: boolean;
   readonly importOverlay?: boolean;
   readonly refreshFailureMessage?: string;
@@ -58,6 +60,7 @@ interface RulesSnapshotUpdate {
   readonly preview?: RuleSourceSubscriptionPreview;
   readonly clearPreview?: boolean;
   readonly refreshFailed?: boolean;
+  readonly baselinePending?: boolean;
   readonly recoveryActor?: RulesRecoveryActor;
 }
 function upsertRuleRow<T>(rows: readonly T[], saved: T, matches: (row: T) => boolean): T[] {
@@ -69,7 +72,7 @@ function removeRuleRow<T>(rows: readonly T[], matches: (row: T) => boolean): T[]
 }
 export function emptyRulesManagementSnapshot(): RulesManagementSnapshot {
   return { replaceRules: [], txtTocRules: [], dictRules: [], subscriptions: [], busy: false, message: '', failed: false,
-    refreshFailed: false, readGeneration: 0, recoveryActor: 'none' };
+    refreshFailed: false, baselinePending: false, readGeneration: 0, recoveryActor: 'none' };
 }
 
 export function projectRulesRecoveryNotice(snapshot: RulesManagementSnapshot): RulesRecoveryNoticeProps {
@@ -100,6 +103,7 @@ export class RulesManagementPresentation {
   identity: string = '';
   private opening: RulesOpening | undefined;
   private readGeneration: number = 0;
+  private writeGeneration: number = 0;
   private pendingDelete: PendingRuleDelete | undefined;
 
   open(owner: ReaderRuntimeOwner, identity: string, current: () => boolean, input: () => boolean = current): void {
@@ -108,6 +112,7 @@ export class RulesManagementPresentation {
     this.opening = { owner, identity, current, input, gateway: new RulesManagementGateway(owner) };
     if (reset) {
       this.readGeneration = 0;
+      this.writeGeneration = 0;
       this.pendingDelete = undefined;
       this.snapshot = emptyRulesManagementSnapshot();
     }
@@ -236,10 +241,16 @@ export class RulesManagementPresentation {
     void this.perform(identity, async (opening: RulesOpening, current: () => boolean): Promise<string> => {
       if (preview.targetKind === 'replaceRule') {
         const applied = await opening.gateway.applyReplaceRuleSubscription(preview, ids, current);
-        return `已更新 ${applied.length} 项替换规则`;
+        this.writeGeneration += 1;
+        const summary = `已更新 ${applied.length} 项替换规则`;
+        if (current()) this.publish({ baselinePending: true, message: summary });
+        return summary;
       }
       const applied = await opening.gateway.applySourceSubscription(preview, ids, current);
-      return `已更新 ${applied.length} 项书源`;
+      this.writeGeneration += 1;
+      const summary = `已更新 ${applied.length} 项书源`;
+      if (current()) this.publish({ baselinePending: true, message: summary });
+      return summary;
     }, { refresh: true });
   }
   dismissSubscriptionPreview(identity: string): void {
@@ -256,11 +267,19 @@ export class RulesManagementPresentation {
     }, { refresh: false });
   }
   importBundle(onlineUrl: string | undefined, identity: string): void {
+    let cancelled = false;
     void this.perform(identity, async (opening: RulesOpening, current: () => boolean): Promise<string> => {
       const document = onlineUrl === undefined ? await opening.owner.jsonDocuments.selectRuleBundleJson() :
         await opening.owner.jsonDocuments.loadOnlineJsonDocument(onlineUrl);
-      return document === undefined || !current() ? '' : opening.gateway.importBundle(document.text, false);
-    }, { refresh: true, importOverlay: true });
+      if (document === undefined || !current()) {
+        cancelled = true;
+        return '';
+      }
+      const summary = await opening.gateway.importBundle(document.text, false);
+      this.writeGeneration += 1;
+      if (current()) this.publish({ baselinePending: true, message: summary });
+      return summary;
+    }, { refresh: true, importOverlay: true, shouldRefresh: (): boolean => !cancelled });
   }
   async refreshLists(identity: string, expectedGeneration?: number): Promise<void> {
     const opening = this.opening;
@@ -275,6 +294,7 @@ export class RulesManagementPresentation {
       mutation: opening.gateway.mutationSnapshot(),
       preview: this.snapshot.preview,
       refreshFailed: this.snapshot.refreshFailed === true,
+      baselinePending: this.snapshot.baselinePending === true,
       recoveryActor: 'refresh',
     });
     const ok = await this.reload(opening, current);
@@ -286,6 +306,7 @@ export class RulesManagementPresentation {
       mutation: opening.gateway.mutationSnapshot(),
       preview: this.snapshot.preview,
       refreshFailed: !ok,
+      baselinePending: ok ? false : this.snapshot.baselinePending === true,
       recoveryActor: 'none',
     });
   }
@@ -316,6 +337,7 @@ export class RulesManagementPresentation {
     return this.perform(identity, async (opening: RulesOpening, current: () => boolean): Promise<string> => {
       const result = await mutate(opening.gateway);
       this.pendingDelete = undefined;
+      this.writeGeneration += 1;
       if (current()) this.publish(apply(result));
       return success;
     }, { refresh: true, refreshFailureMessage, pendingDeleteApply });
@@ -327,7 +349,8 @@ export class RulesManagementPresentation {
     const recoveryActor = options.recoveryActor ?? 'none';
     const opening = this.opening;
     if (opening === undefined || !this.current(opening, identity) || this.snapshot.busy ||
-      (!recovery && !importOverlay && !opening.input()) || (!recovery && opening.gateway.mutationSnapshot().blocked)) {
+      (!recovery && !importOverlay && !opening.input()) || (!recovery && opening.gateway.mutationSnapshot().blocked) ||
+      (!recovery && options.refresh && this.snapshot.baselinePending === true)) {
       return Promise.resolve('当前有未完成的规则操作');
     }
     const current = (): boolean => this.current(opening, identity);
@@ -341,13 +364,15 @@ export class RulesManagementPresentation {
       mutation: opening.gateway.mutationSnapshot(),
       clearPreview: true,
       refreshFailed: keepRecovery && this.snapshot.refreshFailed === true,
+      baselinePending: keepRecovery && this.snapshot.baselinePending === true,
       recoveryActor,
     });
     return work(opening, current).then(async (message: string): Promise<string | undefined> => {
       if (!current()) return '页面已切换';
       const preview = this.snapshot.preview;
       let reloadOk = true;
-      if (options.refresh && preview === undefined) {
+      const shouldReload = options.refresh && preview === undefined && (options.shouldRefresh?.() ?? true);
+      if (shouldReload) {
         reloadOk = await this.reload(opening, current);
         if (!current()) return '页面已切换';
       }
@@ -355,7 +380,16 @@ export class RulesManagementPresentation {
       if (!reloadOk) {
         const failureText = options.refreshFailureMessage ??
           (message.length > 0 ? `${message}，列表刷新失败` : '列表刷新失败');
-        this.publish({ busy: false, message: failureText, failed: true, mutation, preview, refreshFailed: true, recoveryActor: 'none' });
+        this.publish({
+          busy: false,
+          message: failureText,
+          failed: true,
+          mutation,
+          preview,
+          refreshFailed: true,
+          baselinePending: this.snapshot.baselinePending === true,
+          recoveryActor: 'none',
+        });
         return undefined;
       }
       this.publish({
@@ -365,6 +399,7 @@ export class RulesManagementPresentation {
         mutation,
         preview,
         refreshFailed: false,
+        baselinePending: shouldReload ? false : this.snapshot.baselinePending === true,
         recoveryActor: 'none',
       });
       return undefined;
@@ -382,7 +417,8 @@ export class RulesManagementPresentation {
           failed: true,
           mutation,
           clearPreview: true,
-          refreshFailed: false,
+          refreshFailed: keepRecovery && this.snapshot.refreshFailed === true,
+          baselinePending: keepRecovery && this.snapshot.baselinePending === true,
           recoveryActor: 'none',
         });
       }
@@ -391,11 +427,12 @@ export class RulesManagementPresentation {
   }
   private async reload(opening: RulesOpening, current: () => boolean): Promise<boolean> {
     const gateway = opening.gateway;
+    const writeGeneration = this.writeGeneration;
     const results = await Promise.allSettled([
       gateway.listReplaceRules(current), gateway.listTxtTocRules(current),
       gateway.listDictRules(current), gateway.listRuleSubscriptions(current),
     ]);
-    if (!current()) return false;
+    if (!current() || writeGeneration !== this.writeGeneration) return false;
     this.readGeneration += 1;
     this.publish({
       replaceRules: results[0].status === 'fulfilled' ? results[0].value : undefined,
@@ -420,6 +457,7 @@ export class RulesManagementPresentation {
       message: update.message ?? state.message,
       failed: update.failed ?? state.failed,
       refreshFailed: update.refreshFailed ?? (state.refreshFailed === true),
+      baselinePending: update.baselinePending ?? (state.baselinePending === true),
       readGeneration: this.readGeneration,
       recoveryActor: update.recoveryActor ?? state.recoveryActor ?? 'none',
       mutation: update.mutation ?? state.mutation,

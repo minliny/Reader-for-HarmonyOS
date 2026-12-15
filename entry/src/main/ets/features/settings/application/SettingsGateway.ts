@@ -2,6 +2,7 @@ import fileIo from '@ohos.file.fs';
 import type { common } from '@kit.AbilityKit';
 import type { JsonObject } from '@reader/core-harmony';
 import { AsyncSerialLane } from '../../../common/AsyncSerialLane';
+import { registerLibraryActivationCacheReset, registerRuntimeCloseReset } from '../../../common/ReaderLibraryActivationRegistry';
 import { readerHostFilesDirectory, readerHostPreferencesName } from '../../../common/diagnostics/ReaderPublicFixtureScope';
 import { replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
 import { openReaderHostPreferences, type ReaderHostPreferencesStore } from '../../../app/ReaderHostPreferences';
@@ -228,78 +229,179 @@ export async function awaitPendingRestoreDefaultsRecovery(owner: ReaderRuntimeOw
 
 class SettingsWriteState {
   accepted: SettingsSnapshot | undefined;
+  pendingSnapshot: SettingsSnapshot | undefined;
   revision: number = 0;
   saved: number = 0;
+  epoch: number = 0;
+  retired: boolean = false;
+  activeInstances: number = 0;
   readonly lane: AsyncSerialLane = new AsyncSerialLane();
   readonly listeners: Set<(snapshot: SettingsSnapshot) => void> = new Set();
+  readonly owners: WeakSet<object> = new WeakSet();
+  readonly unregisterCallbacks: Set<() => void> = new Set();
 }
 
 /** The existing scoped Host preferences store is authoritative for platform choices. */
 export class SettingsGateway {
   private static readonly sharedStates: Map<string, SettingsWriteState> = new Map();
-  private static stateForStore(storeKey: string): SettingsWriteState {
+  private static stateForStore(storeKey: string, owner?: ReaderRuntimeOwner): SettingsWriteState {
     let existing = SettingsGateway.sharedStates.get(storeKey);
     if (existing === undefined) {
       existing = new SettingsWriteState();
       SettingsGateway.sharedStates.set(storeKey, existing);
     }
+    if (owner !== undefined && !existing.owners.has(owner)) {
+      existing.owners.add(owner);
+      const target = existing;
+      const unregister = registerLibraryActivationCacheReset((): void => {
+        SettingsGateway.resetStoreState(storeKey, target);
+      }, owner);
+      existing.unregisterCallbacks.add(unregister);
+      registerRuntimeCloseReset(owner, (): void => {
+        SettingsGateway.retireStoreState(storeKey, target);
+      });
+    }
     return existing;
+  }
+  private static resetStoreState(storeKey: string, target?: SettingsWriteState): void {
+    const existing = SettingsGateway.sharedStates.get(storeKey);
+    if (existing === undefined || (target !== undefined && existing !== target)) return;
+    existing.epoch += 1;
+    existing.accepted = undefined;
+    existing.pendingSnapshot = undefined;
+    existing.revision = 0;
+    existing.saved = 0;
+    if (existing.listeners.size === 0 && existing.activeInstances <= 0) {
+      SettingsGateway.retireStoreState(storeKey, existing);
+    }
+  }
+  private static retireStoreState(storeKey: string, target?: SettingsWriteState): void {
+    const existing = SettingsGateway.sharedStates.get(storeKey);
+    if (existing === undefined || (target !== undefined && existing !== target)) return;
+    existing.epoch += 1;
+    existing.retired = true;
+    existing.accepted = undefined;
+    existing.pendingSnapshot = undefined;
+    existing.revision = 0;
+    existing.saved = 0;
+    existing.listeners.clear();
+    for (const unregister of Array.from(existing.unregisterCallbacks)) {
+      try { unregister(); } catch (_) { /* Unregister failure does not block state teardown. */ }
+    }
+    existing.unregisterCallbacks.clear();
+    SettingsGateway.sharedStates.delete(storeKey);
+  }
+  private static storeKeyForContext(context: common.UIAbilityContext): string {
+    const filesDir = context.filesDir ?? '';
+    return `${filesDir}\u0000${readerHostPreferencesName(filesDir, 'reader_settings_v1')}`;
+  }
+  static clearForContext(context: common.UIAbilityContext | undefined): void {
+    if (context === undefined) return;
+    SettingsGateway.retireStoreState(SettingsGateway.storeKeyForContext(context));
   }
   private get lane(): AsyncSerialLane { return this.state.lane; }
   private get listeners(): Set<(snapshot: SettingsSnapshot) => void> { return this.state.listeners; }
+  private readonly storeKey: string;
   private readonly state: SettingsWriteState;
   private readonly context: common.UIAbilityContext;
-  constructor(context: common.UIAbilityContext) {
+  private readonly ownListeners: Set<(snapshot: SettingsSnapshot) => void> = new Set();
+  private disposed: boolean = false;
+  constructor(context: common.UIAbilityContext, owner?: ReaderRuntimeOwner) {
     this.context = context;
-    const storeKey = `${context.filesDir ?? ''}\u0000${readerHostPreferencesName(context.filesDir, 'reader_settings_v1')}`;
-    this.state = SettingsGateway.stateForStore(storeKey);
+    this.storeKey = SettingsGateway.storeKeyForContext(context);
+    this.state = SettingsGateway.stateForStore(this.storeKey, owner);
+    this.state.activeInstances += 1;
   }
-  current(): SettingsSnapshot | undefined { return this.state.accepted; }
-  pending(): boolean { return this.state.revision !== this.state.saved; }
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    for (const listener of Array.from(this.ownListeners)) {
+      this.state.listeners.delete(listener);
+    }
+    this.ownListeners.clear();
+    this.state.activeInstances = Math.max(0, this.state.activeInstances - 1);
+    if (this.state.activeInstances === 0 && this.state.listeners.size === 0) {
+      SettingsGateway.retireStoreState(this.storeKey, this.state);
+    }
+  }
+  current(): SettingsSnapshot | undefined {
+    return this.disposed || this.state.retired ? undefined : this.state.accepted;
+  }
+  pending(): boolean {
+    return !this.disposed && !this.state.retired && this.state.revision !== this.state.saved;
+  }
   subscribe(listener: (snapshot: SettingsSnapshot) => void): () => void {
+    if (this.disposed || this.state.retired) return (): void => {};
     this.listeners.add(listener);
-    return (): void => { this.listeners.delete(listener); };
+    this.ownListeners.add(listener);
+    return (): void => {
+      this.listeners.delete(listener);
+      this.ownListeners.delete(listener);
+    };
   }
   async load(current: () => boolean = (): boolean => true): Promise<SettingsSnapshot> {
+    const state = this.state;
+    const epoch = state.epoch;
+    this.admitState(current, state, epoch);
     await ReaderThemeHost.prepareUserChange();
-    this.admit(current);
-    const accepted = this.current();
-    if (this.pending() && accepted !== undefined) return accepted;
-    const revision = this.state.revision;
+    this.admitState(current, state, epoch);
+    const revision = state.revision;
     const snapshot = await this.read(await this.store());
-    this.admit(current);
-    const latest = this.current();
-    if (this.state.revision !== revision && latest !== undefined) return latest;
-    this.state.accepted = snapshot;
-    this.publish(snapshot);
+    this.admitState(current, state, epoch);
+    if (state.revision !== revision) {
+      if (this.pending()) return state.pendingSnapshot ?? state.accepted ?? snapshot;
+      if (state.accepted !== undefined) return state.accepted;
+    }
+    if (this.pending()) return snapshot;
+    state.accepted = snapshot;
+    this.publish(snapshot, state, epoch);
     return snapshot;
   }
   async set(key: GeneralSettingsKey, value: boolean, current: () => boolean, evidence: ReaderWriteEvidence): Promise<SettingsSnapshot> {
+    const state = this.state;
+    const epoch = state.epoch;
+    this.admitState(current, state, epoch);
     await ReaderThemeHost.prepareUserChange();
+    this.admitState(current, state, epoch);
     return this.lane.enqueue(async (): Promise<SettingsSnapshot> => {
+      this.admitState(current, state, epoch);
       const store = await this.store();
-      const previous = this.pending() ? (this.current() ?? await this.read(store)) : await this.read(store);
-      return this.save(store, settingsAfterToggle(previous, key, value), current, evidence);
+      this.admitState(current, state, epoch);
+      const previous = this.pending()
+        ? (state.pendingSnapshot ?? state.accepted ?? await this.read(store))
+        : await this.read(store);
+      return this.save(store, settingsAfterToggle(previous, key, value), current, evidence, epoch);
     });
   }
   reset(current: () => boolean): Promise<SettingsSnapshot> {
-    return this.lane.enqueue(async (): Promise<SettingsSnapshot> =>
-      this.save(await this.store(), createDefaultSettingsSnapshot(), current));
+    const state = this.state;
+    const epoch = state.epoch;
+    return this.lane.enqueue(async (): Promise<SettingsSnapshot> => {
+      this.admitState(current, state, epoch);
+      return this.save(await this.store(), createDefaultSettingsSnapshot(), current, undefined, epoch);
+    });
   }
   async retry(current: () => boolean, evidence: ReaderWriteEvidence): Promise<SettingsSnapshot> {
-    const accepted = this.current();
-    const revision = this.state.revision;
-    if (!this.pending() || accepted === undefined) throw new Error('没有待确认的设置');
+    const state = this.state;
+    const epoch = state.epoch;
+    const pending = state.pendingSnapshot;
+    const revision = state.revision;
+    if (this.disposed || state.retired || !this.pending() || pending === undefined) throw new Error('没有待确认的设置');
     await ReaderThemeHost.prepareUserChange();
+    this.admitState(current, state, epoch);
     return this.lane.enqueue(async (): Promise<SettingsSnapshot> =>
-      this.save(await this.store(), accepted, (): boolean => current() && revision === this.state.revision, evidence));
+      this.save(await this.store(), pending,
+        (): boolean => current() && !this.disposed && !state.retired && state.epoch === epoch && revision === state.revision,
+        evidence, epoch));
   }
   private async save(store: ReaderHostPreferencesStore, snapshot: SettingsSnapshot, current: () => boolean,
-    evidence?: ReaderWriteEvidence): Promise<SettingsSnapshot> {
-    this.admit(current);
-    if (this.state.revision >= Number.MAX_SAFE_INTEGER) throw new Error('设置版本已耗尽');
-    const revision = ++this.state.revision;
-    this.state.accepted = snapshot;
+    evidence?: ReaderWriteEvidence, expectedEpoch?: number): Promise<SettingsSnapshot> {
+    const state = this.state;
+    const epoch = expectedEpoch ?? state.epoch;
+    this.admitState(current, state, epoch);
+    if (state.revision >= Number.MAX_SAFE_INTEGER) throw new Error('设置版本已耗尽');
+    const revision = ++state.revision;
+    state.pendingSnapshot = snapshot;
     evidence?.dispatched();
     await store.put('autoCheckUpdate', snapshot.autoCheckUpdate);
     await store.put('tapBottomScrollTop', snapshot.tapBottomScrollTop);
@@ -307,9 +409,12 @@ export class SettingsGateway {
     await store.put('developerMode', snapshot.developerMode);
     await store.put('wideNavigationRail', snapshot.wideNavigationRail);
     await store.flush();
-    this.state.saved = revision;
+    if (this.disposed || state.retired || state.epoch !== epoch) throw new Error('设置入口已关闭');
+    state.saved = revision;
+    state.accepted = snapshot;
+    state.pendingSnapshot = undefined;
     evidence?.confirmed();
-    this.publish(snapshot);
+    this.publish(snapshot, state, epoch);
     return snapshot;
   }
   private async read(store: ReaderHostPreferencesStore): Promise<SettingsSnapshot> {
@@ -324,15 +429,22 @@ export class SettingsGateway {
     if (typeof value !== 'boolean') throw new Error('设置数据格式异常');
     return value;
   }
-  private publish(snapshot: SettingsSnapshot): void {
-    for (const listener of this.listeners) {
+  private publish(snapshot: SettingsSnapshot, state: SettingsWriteState, epoch: number): void {
+    if (this.disposed || state.retired || state.epoch !== epoch) return;
+    for (const listener of Array.from(state.listeners)) {
+      if (this.disposed || state.retired || state.epoch !== epoch) break;
+      if (!state.listeners.has(listener)) continue;
       try { listener(snapshot); } catch (_) { /* Listener failure does not change a flush result. */ }
     }
   }
   private store(): Promise<ReaderHostPreferencesStore> {
     return openReaderHostPreferences(this.context, 'reader_settings_v1');
   }
-  private admit(current: () => boolean): void { if (!current()) throw new Error('设置入口已关闭'); }
+  private admitState(current: () => boolean, state: SettingsWriteState, epoch: number): void {
+    if (this.disposed || state.retired || state.epoch !== epoch || !current()) {
+      throw new Error('设置入口已关闭');
+    }
+  }
 }
 
 interface SettingsCacheClearReport {

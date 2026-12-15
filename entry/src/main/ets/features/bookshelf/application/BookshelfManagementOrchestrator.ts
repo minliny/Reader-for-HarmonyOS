@@ -75,6 +75,9 @@ export class BookshelfManagementOrchestrator {
   private session = 0;
   private pending = 0;
   private includeRecords = true;
+  private writeGeneration = 0;
+  private readbackBlocked = false;
+  private hasLoadedSnapshot = false;
 
   private emit: (snapshot: BookshelfManagementSnapshot) => void;
   private current: () => boolean;
@@ -121,8 +124,13 @@ export class BookshelfManagementOrchestrator {
   private active(session: number): boolean {
     try { return this.live() && this.current() && this.session === session; } catch (_) { return false; }
   }
-  private blocked(): boolean {
+  private writeOrGatewayBlocked(): boolean {
     return this.snapshot.receipt?.receipt.confirmation === 'unknown' || this.gateway.writesBlocked();
+  }
+  private blocked(): boolean {
+    const receipt = this.snapshot.receipt?.receipt;
+    return this.readbackBlocked || this.writeOrGatewayBlocked() ||
+      (receipt?.confirmation === 'confirmed' && receipt.readback === 'failed');
   }
   private mayWrite(identity: string | undefined): boolean {
     return this.admitted(identity) && this.pending === 0 && !this.blocked();
@@ -177,6 +185,12 @@ export class BookshelfManagementOrchestrator {
     if (state.operationId !== undefined &&
       (!previous?.blocked || (previous.operationId === state.operationId && previous.method === state.method))) {
       this.snapshot.managementMutation = state;
+      if (!state.blocked && state.confirmation === 'confirmed' && state.method === 'bookshelf.group.assign' &&
+        state.sourceId !== undefined && state.bookId !== undefined) {
+        this.readbackBlocked = true;
+        this.writeGeneration += 1;
+        this.applyConfirmedBookGroup(state.sourceId, state.bookId, state.group ?? '');
+      }
       this.receipt(state.confirmation, 'reading', state.message || undefined);
     }
   }
@@ -225,7 +239,7 @@ export class BookshelfManagementOrchestrator {
       let firstFailure: string | undefined;
       let hadUnknown = false;
       for (const change of changes) {
-        if (!this.active(session) || this.blocked()) break;
+        if (!this.active(session) || this.writeOrGatewayBlocked()) break;
         const evidence = new ReaderWriteEvidence();
         let failure: string | undefined;
         try { await this.gateway.write(change.method, change.params, evidence, (): boolean => this.active(session)); }
@@ -240,6 +254,11 @@ export class BookshelfManagementOrchestrator {
           if (confirmation === 'unknown') hadUnknown = true;
         }
         const readback: CommitReadbackPhase = !failed ? 'reading' : 'failed';
+        if (!failed) {
+          this.readbackBlocked = true;
+          this.writeGeneration += 1;
+          this.applyConfirmedChange(change);
+        }
         this.snapshot.managementMutation = state;
         this.receipt(confirmation, readback, failure);
         read = read || readback === 'reading';
@@ -271,11 +290,78 @@ export class BookshelfManagementOrchestrator {
       }
     }, true);
   }
+  private applyConfirmedChange(change: BookshelfChange): void {
+    const data = this.snapshot.data;
+    const params = change.params;
+    if (change.method === 'book-group.create') {
+      const existing = data.groups;
+      let groupId = typeof params['groupId'] === 'number' && Number.isSafeInteger(params['groupId'])
+        ? params['groupId'] as number : -1;
+      while (existing.some((item: BookGroup): boolean => item.groupId === groupId)) {
+        groupId -= 1;
+      }
+      const created: BookGroup = {
+        groupId,
+        groupName: typeof params['groupName'] === 'string' ? params['groupName'] as string : '',
+        order: typeof params['order'] === 'number' ? params['order'] as number : 0,
+        enableRefresh: typeof params['enableRefresh'] === 'boolean' ? params['enableRefresh'] as boolean : true,
+        show: typeof params['show'] === 'boolean' ? params['show'] as boolean : true,
+      };
+      const groups = existing.concat([created]).sort((left: BookGroup, right: BookGroup): number => left.order - right.order);
+      this.snapshot.data = { ...data, groups };
+      return;
+    }
+    if (change.method === 'book-group.update') {
+      const groupId = params['groupId'];
+      const groups = data.groups.map((item: BookGroup): BookGroup => {
+        if (item.groupId !== groupId) return item;
+        return {
+          groupId: item.groupId,
+          groupName: typeof params['groupName'] === 'string' ? params['groupName'] as string : item.groupName,
+          order: typeof params['order'] === 'number' ? params['order'] as number : item.order,
+          enableRefresh: typeof params['enableRefresh'] === 'boolean' ? params['enableRefresh'] as boolean : item.enableRefresh,
+          show: typeof params['show'] === 'boolean' ? params['show'] as boolean : item.show,
+        };
+      }).sort((left: BookGroup, right: BookGroup): number => left.order - right.order);
+      this.snapshot.data = { ...data, groups };
+      return;
+    }
+    if (change.method === 'book-group.delete') {
+      const groupId = params['groupId'];
+      const groups = data.groups.filter((item: BookGroup): boolean => item.groupId !== groupId);
+      this.snapshot.data = { ...data, groups };
+      return;
+    }
+    if (change.method === 'bookshelf.group.assign') {
+      const sourceId = typeof params['sourceId'] === 'string' ? params['sourceId'] as string : '';
+      const bookId = typeof params['bookId'] === 'string' ? params['bookId'] as string : '';
+      const group = typeof params['group'] === 'string' ? (params['group'] as string).trim() : '';
+      this.applyConfirmedBookGroup(sourceId, bookId, group, change.book);
+    }
+  }
+  private applyConfirmedBookGroup(sourceId: string, bookId: string, group: string, fallbackBook?: ShelfBook): void {
+    const data = this.snapshot.data;
+    const normalizedGroup = group.trim();
+    const assignedGroup = normalizedGroup.length > 0 ? normalizedGroup : undefined;
+    let matched = false;
+    const books = data.books.map((item: ShelfBook): ShelfBook => {
+      if (item.sourceId !== sourceId || item.bookId !== bookId) return item;
+      matched = true;
+      return { ...item, group: assignedGroup };
+    });
+    if (!matched && fallbackBook !== undefined) {
+      books.push({ ...fallbackBook, group: assignedGroup });
+    }
+    this.snapshot.data = { ...data, books };
+  }
   private async reload(session: number, suppressSuccessReceipt: boolean = false): Promise<boolean> {
     if (!this.active(session)) return false;
+    const writeGeneration = this.writeGeneration;
     try {
       const data = await this.gateway.load(this.includeRecords);
-      if (!this.active(session)) return false;
+      if (!this.active(session) || writeGeneration !== this.writeGeneration) return false;
+      this.hasLoadedSnapshot = true;
+      this.readbackBlocked = false;
       this.snapshot.data = this.includeRecords ? data : {
         groups: data.groups,
         books: data.books,
@@ -290,9 +376,16 @@ export class BookshelfManagementOrchestrator {
       this.publish();
       return true;
     } catch (error) {
-      if (!this.active(session)) return false;
+      if (!this.active(session) || writeGeneration !== this.writeGeneration) return false;
       const message = (error as Error).message;
-      this.snapshot.readFacts = projectOperationFacts({ phase: 'failed', canRetry: true, generation: ++bookshelfManagementGeneration, message });
+      const retainedValue = this.hasLoadedSnapshot || this.readbackBlocked ? this.snapshot.data : undefined;
+      this.snapshot.readFacts = projectOperationFacts({
+        phase: 'failed',
+        value: retainedValue,
+        canRetry: true,
+        generation: ++bookshelfManagementGeneration,
+        message,
+      });
       if (this.snapshot.receipt !== undefined) this.receipt(this.snapshot.receipt.receipt.confirmation, 'failed', message);
       this.publish();
       return false;
