@@ -2844,7 +2844,7 @@ export struct SourceJourneySurface {
                   this.resetCatalogScroll();
                 });
             }, (idx: number): string => `type:${idx}:${this.typeIndex}`);
-          }.width('100%').padding(4).borderRadius(999)
+          }.width('100%').padding(4).borderRadius((resolveSourceControlHeight('segmentChip', this.fontScale) + 8) / 2)
             .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme))
             .alignItems(VerticalAlign.Center);
         }.width('100%').alignItems(HorizontalAlign.Start);
@@ -2895,7 +2895,7 @@ export struct SourceJourneySurface {
               .backgroundColor(Color.Transparent)
               .onChange((value: string): void => { this.groupQuery = value; });
           }.width('100%').constraintSize({ minHeight: resolveSourceControlHeight('searchField', this.fontScale) })
-            .padding({ left: 14, right: 14 }).borderRadius(999)
+            .padding({ left: 14, right: 14 }).borderRadius(resolveSourceControlHeight('searchField', this.fontScale) / 2)
             .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme))
             .alignItems(VerticalAlign.Center);
         }.id('reader-source-group-panel').width('100%').alignItems(HorizontalAlign.Start);

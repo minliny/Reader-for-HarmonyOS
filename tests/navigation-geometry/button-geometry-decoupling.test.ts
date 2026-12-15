@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
   READER_CHAPTER_STEP_CONTROL_SIZE,
   READER_SHELF_LIST_MORE_CONTROL_SIZE,
   READER_SHELF_SECTION_CONTROL_SIZE,
+  READER_SHELF_SEGMENT_SELECTION_HEIGHT,
   readerExpandedVerticalTouchBounds,
   readerScaledControlHeight,
   resolveAdjacentIconSegmentHitConstraints,
@@ -18,8 +22,17 @@ import {
 } from '../../entry/src/main/ets/ui/foundation/ReaderSurfaceResolvers.ts';
 import {
   BOOKSHELF_LIST_CARD_PADDING,
+  BOOKSHELF_LIST_MORE_CARRIER_SIZE,
+  BOOKSHELF_LIST_MORE_TITLE_RESERVE,
   BOOKSHELF_LIST_TITLE_MORE_GAP,
+  BOOKSHELF_VIEW_SEGMENT_CARRIER_HEIGHT,
+  BOOKSHELF_VIEW_SEGMENT_GAP,
+  BOOKSHELF_VIEW_SEGMENT_PADDING,
+  BOOKSHELF_VIEW_SEGMENT_TARGET_SIZE,
+  BOOKSHELF_VIEW_SEGMENT_WIDTH,
+  resolveBookshelfListMoreCarrierX,
   resolveBookshelfListMoreHitLimits,
+  resolveBookshelfProjectionMetrics,
 } from '../../entry/src/main/ets/features/bookshelf/presentation/BookshelfProjectionGeometry.ts';
 import { readerControlBookmarkPillHitBounds } from '../../entry/src/main/ets/features/reading/ui/ReaderControlLayout.ts';
 import { readerColorWithAlpha } from '../../entry/src/main/ets/ui/foundation/ReaderColorArgb.ts';
@@ -29,6 +42,13 @@ import {
   type LayoutInvariantNode,
   type LayoutInvariantSample,
 } from '../../entry/src/main/ets/ui/layout/LayoutInvariantEvaluator.ts';
+import { SDK_KEYS } from '../../scripts/lib/development-environment.mjs';
+import { createHarmonyEtsParser } from '../../scripts/lib/harmony-ets-source.mjs';
+import { resolveHarmonyTool } from '../../scripts/lib/harmony-toolchain.mjs';
+import { isHermeticHarmonyT0Ci } from '../../scripts/lib/workspace-repositories.mjs';
+
+const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
+const ETS_ROOT = path.join(REPO_ROOT, 'entry/src/main/ets');
 
 test('compact visual height and expanded vertical touch bounds decouple without inflating resting geometry', () => {
   assert.equal(readerScaledControlHeight(22, 16, 1), 22);
@@ -131,19 +151,26 @@ function verticalOverlap(aStart: number, aHeight: number, bStart: number, bHeigh
   return Math.max(0, Math.min(aStart + aHeight, bStart + bHeight) - Math.max(aStart, bStart));
 }
 
-test('bookshelf cover/list segment buttons allocate non-overlapping response regions with filter clearance', () => {
-  const segmentPadding = 3;
-  const sectionGap = 6;
-  const boxSize = READER_SHELF_SECTION_CONTROL_SIZE; // 34vp
+test('bookshelf cover/list segment buttons allocate >=44x44vp non-overlapping hit regions inside >=88vp parent with filter clearance', () => {
+  const boxSize = READER_SHELF_SECTION_CONTROL_SIZE; // 34vp preserved visual icon box
   assert.equal(boxSize, 34);
+  assert.equal(READER_SHELF_SEGMENT_SELECTION_HEIGHT, 28);
+
+  const segmentPadding = BOOKSHELF_VIEW_SEGMENT_PADDING;
+  const segmentGap = BOOKSHELF_VIEW_SEGMENT_GAP;
+  const sectionGap = 6;
+  const pillWidth = BOOKSHELF_VIEW_SEGMENT_WIDTH;
+  assert.ok(pillWidth >= 88, `segment parent width must be >= 88vp, got ${pillWidth}`);
+  assert.ok(BOOKSHELF_VIEW_SEGMENT_CARRIER_HEIGHT >= 44,
+    `segment parent height must be >= 44vp, got ${BOOKSHELF_VIEW_SEGMENT_CARRIER_HEIGHT}`);
+  assert.ok(BOOKSHELF_VIEW_SEGMENT_TARGET_SIZE >= 44);
 
   const filterRegion = resolveReaderIconResponseRegion(READER_SHELF_SECTION_CONTROL_SIZE);
-  assert.equal(filterRegion.width, 44);
-  assert.equal(filterRegion.height, 44);
-  const filterLeftOverhang = Math.max(0, -filterRegion.x);
+  assert.ok(filterRegion.width >= 44 && filterRegion.height >= 44,
+    `filter hit box must be >= 44x44vp, got ${filterRegion.width}x${filterRegion.height}`);
 
-  const coverLimits = resolveAdjacentIconSegmentHitConstraints(2, 0, segmentPadding, 0, filterLeftOverhang, sectionGap);
-  const listLimits = resolveAdjacentIconSegmentHitConstraints(2, 1, segmentPadding, 0, filterLeftOverhang, sectionGap);
+  const coverLimits = resolveAdjacentIconSegmentHitConstraints(2, 0, segmentPadding, segmentGap, 0, sectionGap);
+  const listLimits = resolveAdjacentIconSegmentHitConstraints(2, 1, segmentPadding, segmentGap, 0, sectionGap);
 
   const coverRegion = resolveReaderIconResponseRegion(boxSize, {
     leadingOverhang: coverLimits.leadingOverhang,
@@ -154,40 +181,56 @@ test('bookshelf cover/list segment buttons allocate non-overlapping response reg
     trailingOverhang: listLimits.trailingOverhang,
   });
 
-  // Pill-local coordinates: [3..37] for cover, [37..71] for list, [80..114] for filter.
   const coverStart = segmentPadding + coverRegion.x;
-  const listStart = segmentPadding + boxSize + listRegion.x;
-  const pillWidth = 2 * (boxSize + segmentPadding);
-  const filterStart = pillWidth + sectionGap + filterRegion.x;
+  const listStart = segmentPadding + boxSize + segmentGap + listRegion.x;
+  const filterCarrierOffset = (BOOKSHELF_VIEW_SEGMENT_TARGET_SIZE - boxSize) / 2;
+  const filterStart = pillWidth + sectionGap + filterCarrierOffset + filterRegion.x;
 
   const overlapCoverList = horizontalOverlap(coverStart, coverRegion.width, listStart, listRegion.width);
   const overlapListFilter = horizontalOverlap(listStart, listRegion.width, filterStart, filterRegion.width);
 
   assert.equal(overlapCoverList, 0);
   assert.equal(overlapListFilter, 0);
-  assert.equal(coverRegion.width, 37);
-  assert.equal(coverRegion.height, 44);
-  assert.equal(listRegion.width, 37);
-  assert.equal(listRegion.height, 44);
+  assert.ok(coverRegion.width >= 44 && coverRegion.height >= 44,
+    `cover hit box must be >= 44x44vp, got ${coverRegion.width}x${coverRegion.height}`);
+  assert.ok(listRegion.width >= 44 && listRegion.height >= 44,
+    `list hit box must be >= 44x44vp, got ${listRegion.width}x${listRegion.height}`);
   assert.ok(coverStart >= 0 && coverStart + coverRegion.width <= pillWidth / 2);
   assert.ok(listStart >= pillWidth / 2 && listStart + listRegion.width <= pillWidth);
 });
 
-test('bookshelf list-more button stays clear of book title and card outer edges while chapter-step buttons keep zero competition', () => {
+test('bookshelf list-more button allocates >=44x44vp hit target clear of book title and card outer edges while chapter-step buttons keep zero competition', () => {
   const moreBoxSize = READER_SHELF_LIST_MORE_CONTROL_SIZE;
   assert.equal(moreBoxSize, 18);
-  const moreLimits = resolveBookshelfListMoreHitLimits(BOOKSHELF_LIST_TITLE_MORE_GAP, BOOKSHELF_LIST_CARD_PADDING);
-  const moreRegion = resolveReaderIconResponseRegion(moreBoxSize, moreLimits);
+  assert.ok(BOOKSHELF_LIST_MORE_CARRIER_SIZE >= 44,
+    `shelf-list-more carrier must be >= 44vp, got ${BOOKSHELF_LIST_MORE_CARRIER_SIZE}`);
 
-  // Title text ends at x = -BOOKSHELF_LIST_TITLE_MORE_GAP (-4) relative to the more button.
-  assert.ok(moreRegion.x > -BOOKSHELF_LIST_TITLE_MORE_GAP,
-    `shelf-list-more responseRegion.x=${moreRegion.x} must not reach title gap -${BOOKSHELF_LIST_TITLE_MORE_GAP}`);
-  assert.ok(moreRegion.x + moreRegion.width <= moreBoxSize + BOOKSHELF_LIST_CARD_PADDING,
-    'shelf-list-more trailing edge must stay within list card right padding');
-  assert.ok(moreRegion.y >= -BOOKSHELF_LIST_CARD_PADDING,
-    'shelf-list-more top edge must stay within list card top padding');
-  assert.ok(moreRegion.width >= 30 && moreRegion.height >= 32,
-    `expected comfortable hit box, got ${moreRegion.width}x${moreRegion.height}`);
+  const moreLimits = resolveBookshelfListMoreHitLimits();
+  const moreRegion = resolveReaderIconResponseRegion(moreBoxSize, moreLimits);
+  assert.ok(moreRegion.width >= 44 && moreRegion.height >= 44,
+    `shelf-list-more hit box must be >= 44x44vp, got ${moreRegion.width}x${moreRegion.height}`);
+
+  for (const [width, expanded] of [[328, false], [360, false], [800, true]] as const) {
+    const metrics = resolveBookshelfProjectionMetrics(width, expanded, 1);
+    const carrierX = resolveBookshelfListMoreCarrierX(metrics.listCardWidth);
+    const titleEnd = metrics.listDetailsX + metrics.listDetailsWidth - BOOKSHELF_LIST_MORE_TITLE_RESERVE - BOOKSHELF_LIST_TITLE_MORE_GAP;
+    assert.equal(titleEnd, carrierX - BOOKSHELF_LIST_TITLE_MORE_GAP);
+
+    const iconOffset = (BOOKSHELF_LIST_MORE_CARRIER_SIZE - moreBoxSize) / 2;
+    const iconLeftInCard = carrierX + iconOffset;
+    const iconTopInCard = iconOffset;
+    const hitLeftInCard = iconLeftInCard + moreRegion.x;
+    const hitTopInCard = iconTopInCard + moreRegion.y;
+
+    assert.equal(horizontalOverlap(metrics.listDetailsX, titleEnd - metrics.listDetailsX, hitLeftInCard, moreRegion.width), 0,
+      'shelf-list-more hit box must not overlap book title');
+    assert.ok(hitLeftInCard >= titleEnd + BOOKSHELF_LIST_TITLE_MORE_GAP,
+      `shelf-list-more hitLeft=${hitLeftInCard} must keep >=${BOOKSHELF_LIST_TITLE_MORE_GAP}vp gap from titleEnd=${titleEnd}`);
+    assert.ok(hitLeftInCard >= 0 && hitLeftInCard + moreRegion.width <= metrics.listCardWidth,
+      'shelf-list-more hit box must fit within list card horizontal bounds');
+    assert.ok(hitTopInCard >= 0 && hitTopInCard + moreRegion.height <= metrics.listRowHeight,
+      'shelf-list-more hit box must fit within list card vertical bounds');
+  }
 
   // Reader previous/next chapter buttons (34vp) in ReaderControlChapterProgressCard.
   const stepBoxSize = READER_CHAPTER_STEP_CONTROL_SIZE;
@@ -210,4 +253,179 @@ test('bookshelf list-more button stays clear of book title and card outer edges 
   const stepTopInCard = (titleLaneHeight - stepBoxSize) / 2 + stepRegion.y;
   const pillTopInCard = titleLaneHeight + (bookmarkLaneHeight - bookmarkHeight) / 2 + pillBounds.y;
   assert.equal(verticalOverlap(stepTopInCard, stepRegion.height, pillTopInCard, pillBounds.height), 0);
+});
+
+function createAstHarness(t: { skip: (message?: string) => void }) {
+  const etsLoader = resolveHarmonyTool('etsLoader', { cwd: REPO_ROOT, required: false });
+  if (etsLoader === undefined && isHermeticHarmonyT0Ci({
+    repoRoot: REPO_ROOT,
+    explicitKeys: [...SDK_KEYS, 'READER_ETS_LOADER_ROOT', 'READER_DEVECO_HOME', 'DEVECO_HOME'],
+  })) {
+    t.skip('NOT_RUN: Harmony SDK etsLoader unavailable in hermetic CI T0');
+    return undefined;
+  }
+  const { ts, parse } = createHarmonyEtsParser({ cwd: REPO_ROOT });
+  const findFirstNode = (root: unknown, predicate: (node: any) => boolean): any => {
+    let match: any;
+    const visit = (node: any): void => {
+      if (match !== undefined || !node || typeof node !== 'object') return;
+      if (predicate(node)) {
+        match = node;
+        return;
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(root);
+    return match;
+  };
+  const collectChainCalls = (outerCall: any): Map<string, any[]> => {
+    const calls = new Map<string, any[]>();
+    let curr: any = outerCall;
+    while (curr && ts.isCallExpression(curr) && ts.isPropertyAccessExpression(curr.expression)) {
+      const name = curr.expression.name.text;
+      if (!calls.has(name)) calls.set(name, curr.arguments);
+      curr = curr.expression.expression;
+    }
+    return calls;
+  };
+  const rootTargetName = (outerCall: any): string | undefined => {
+    let curr: any = outerCall;
+    while (curr && ts.isCallExpression(curr) && ts.isPropertyAccessExpression(curr.expression)) {
+      curr = curr.expression.expression;
+    }
+    if (curr && ts.isEtsComponentExpression?.(curr) && ts.isIdentifier(curr.expression)) {
+      return curr.expression.text;
+    }
+    if (curr && ts.isCallExpression(curr) && ts.isIdentifier(curr.expression)) {
+      return curr.expression.text;
+    }
+    return undefined;
+  };
+  const outermostChainCalls = (root: unknown, targetName: string): any[] => {
+    const chains: any[] = [];
+    const visited = new Set<any>();
+    const visit = (node: any): void => {
+      if (!node || typeof node !== 'object') return;
+      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && !visited.has(node)) {
+        if (rootTargetName(node) === targetName) {
+          chains.push(node);
+          let curr: any = node;
+          while (curr && ts.isCallExpression(curr) && ts.isPropertyAccessExpression(curr.expression)) {
+            visited.add(curr);
+            curr = curr.expression.expression;
+          }
+          ts.forEachChild(curr, visit);
+          return;
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(root);
+    return chains;
+  };
+  return { ts, parse, findFirstNode, collectChainCalls, outermostChainCalls };
+}
+
+test('SDK AST contract enforces BookshelfScene 44vp immediate carriers for mode segment, filter, and shelf-list-more', (t) => {
+  const ast = createAstHarness(t);
+  if (!ast) return;
+  const { ts, parse, findFirstNode, outermostChainCalls, collectChainCalls } = ast;
+
+  const shelfPath = path.join(ETS_ROOT, 'features/bookshelf/ui/BookshelfScene.ets');
+  const shelfTree = parse(shelfPath, fs.readFileSync(shelfPath, 'utf8'));
+
+  // 1. toolbarSegments: outer Stack is BOOKSHELF_VIEW_SEGMENT_WIDTH x BOOKSHELF_VIEW_SEGMENT_CARRIER_HEIGHT;
+  // immediate Row wrapping shelf-view-segment buttons has height('100%') (44vp), while backdrop/thumb retain 34/28vp.
+  const toolbarMethod = findFirstNode(shelfTree, (n) =>
+    ts.isMethodDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === 'toolbarSegments');
+  assert.ok(toolbarMethod, 'BookshelfScene.ets must define toolbarSegments');
+  const stackChains = outermostChainCalls(toolbarMethod, 'Stack');
+  const outerSegmentStack = stackChains[0];
+  assert.ok(outerSegmentStack, 'toolbarSegments must have outer Stack carrier');
+  const outerSegmentMods = collectChainCalls(outerSegmentStack);
+  assert.equal(outerSegmentMods.get('width')?.[0]?.getText(shelfTree).trim(), 'BOOKSHELF_VIEW_SEGMENT_WIDTH');
+  assert.equal(outerSegmentMods.get('height')?.[0]?.getText(shelfTree).trim(), 'BOOKSHELF_VIEW_SEGMENT_CARRIER_HEIGHT');
+
+  const segmentRows = outermostChainCalls(toolbarMethod, 'Row');
+  const buttonRow = segmentRows.find((r) => r.getText(shelfTree).includes("'shelf-view-segment'"));
+  assert.ok(buttonRow, 'toolbarSegments must contain Row holding shelf-view-segment buttons');
+  const buttonRowMods = collectChainCalls(buttonRow);
+  assert.equal(buttonRowMods.get('height')?.[0]?.getText(shelfTree).trim(), "'100%'",
+    'immediate Row wrapping shelf-view-segment buttons must pay 100% (44vp) height');
+
+  const thumbRow = segmentRows.find((r) => {
+    const mods = collectChainCalls(r);
+    return mods.get('width')?.[0]?.getText(shelfTree).trim() === 'READER_SHELF_SECTION_CONTROL_SIZE' &&
+      mods.get('height')?.[0]?.getText(shelfTree).trim() === 'READER_SHELF_SEGMENT_SELECTION_HEIGHT';
+  });
+  assert.ok(thumbRow, 'toolbarSegments must preserve 34x28vp visual selection thumb');
+
+  // 2. filter button: immediate Stack carrier is BOOKSHELF_VIEW_SEGMENT_TARGET_SIZE x BOOKSHELF_VIEW_SEGMENT_TARGET_SIZE (44x44vp)
+  const shelfContentMethod = findFirstNode(shelfTree, (n) =>
+    ts.isMethodDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === 'shelfContent');
+  assert.ok(shelfContentMethod, 'BookshelfScene.ets must define shelfContent');
+  const filterStack = outermostChainCalls(shelfContentMethod, 'Stack').find((s) =>
+    s.getText(shelfTree).includes("'reader-bookshelf-filter-toggle'"));
+  assert.ok(filterStack, 'shelfContent must contain Stack holding reader-bookshelf-filter-toggle');
+  const filterStackMods = collectChainCalls(filterStack);
+  assert.equal(filterStackMods.get('width')?.[0]?.getText(shelfTree).trim(), 'BOOKSHELF_VIEW_SEGMENT_TARGET_SIZE');
+  assert.equal(filterStackMods.get('height')?.[0]?.getText(shelfTree).trim(), 'BOOKSHELF_VIEW_SEGMENT_TARGET_SIZE');
+  assert.equal(outermostChainCalls(filterStack, 'Stack').length, 1,
+    'filter ReaderIconButton must not be wrapped in an inner 34x34 Stack');
+
+  // 3. listMoreControl: independent Stack carrier is BOOKSHELF_LIST_MORE_CARRIER_SIZE x BOOKSHELF_LIST_MORE_CARRIER_SIZE (44x44vp)
+  const moreControlMethod = findFirstNode(shelfTree, (n) =>
+    ts.isMethodDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === 'listMoreControl');
+  assert.ok(moreControlMethod, 'BookshelfScene.ets must define listMoreControl');
+  const moreStack = outermostChainCalls(moreControlMethod, 'Stack')[0];
+  assert.ok(moreStack, 'listMoreControl must contain Stack carrier');
+  const moreStackMods = collectChainCalls(moreStack);
+  assert.equal(moreStackMods.get('width')?.[0]?.getText(shelfTree).trim(), 'BOOKSHELF_LIST_MORE_CARRIER_SIZE');
+  assert.equal(moreStackMods.get('height')?.[0]?.getText(shelfTree).trim(), 'BOOKSHELF_LIST_MORE_CARRIER_SIZE');
+});
+
+test('SDK AST contract enforces finite half-height borderRadius on SourceJourneySurface filter type-segment and group-search Rows', (t) => {
+  const ast = createAstHarness(t);
+  if (!ast) return;
+  const { parse, outermostChainCalls, collectChainCalls } = ast;
+
+  const sourcePath = path.join(ETS_ROOT, 'features/source/ui/SourceJourneySurface.ets');
+  const sourceTree = parse(sourcePath, fs.readFileSync(sourcePath, 'utf8'));
+  const allRows = outermostChainCalls(sourceTree, 'Row');
+
+  const typeSegmentRow = allRows.find((r) => r.getText(sourceTree).includes('type:${idx}:${this.typeIndex}'));
+  assert.ok(typeSegmentRow, 'SourceJourneySurface.ets must contain filter type segment Row');
+  const typeRadiusExpr = collectChainCalls(typeSegmentRow).get('borderRadius')?.[0]?.getText(sourceTree).trim();
+  assert.notEqual(typeRadiusExpr, '999', 'filter type segment Row must not pass borderRadius(999)');
+  assert.equal(typeRadiusExpr, "(resolveSourceControlHeight('segmentChip', this.fontScale) + 8) / 2");
+
+  const groupSearchRow = allRows.find((r) => r.getText(sourceTree).includes("'reader-source-group-search'"));
+  assert.ok(groupSearchRow, 'SourceJourneySurface.ets must contain group search Row');
+  const searchRadiusExpr = collectChainCalls(groupSearchRow).get('borderRadius')?.[0]?.getText(sourceTree).trim();
+  assert.notEqual(searchRadiusExpr, '999', 'filter group search Row must not pass borderRadius(999)');
+  assert.equal(searchRadiusExpr, "resolveSourceControlHeight('searchField', this.fontScale) / 2");
+});
+
+test('SDK AST contract enforces borderless: true on BookshelfMultiSelectPage.selectionHeader actions', (t) => {
+  const ast = createAstHarness(t);
+  if (!ast) return;
+  const { ts, parse, findFirstNode } = ast;
+
+  const secondaryPath = path.join(ETS_ROOT, 'features/bookshelf/ui/BookshelfSecondary.ets');
+  const secondaryTree = parse(secondaryPath, fs.readFileSync(secondaryPath, 'utf8'));
+  const selectionHeaderMethod = findFirstNode(secondaryTree, (n) =>
+    ts.isMethodDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === 'selectionHeader');
+  assert.ok(selectionHeaderMethod, 'BookshelfSecondary.ets must define selectionHeader');
+  const secondaryActionsProp = findFirstNode(selectionHeaderMethod, (n) =>
+    ts.isPropertyAssignment(n) && ts.isIdentifier(n.name) && n.name.text === 'secondaryActions');
+  assert.ok(secondaryActionsProp && ts.isArrayLiteralExpression(secondaryActionsProp.initializer),
+    'selectionHeader must pass an array literal to secondaryActions');
+  const actionObjects = secondaryActionsProp.initializer.elements.filter((el: any) => ts.isObjectLiteralExpression(el));
+  assert.equal(actionObjects.length, 2, 'selectionHeader must declare select-all and cancel actions');
+  for (const actionObj of actionObjects) {
+    const borderlessProp = actionObj.properties.find((p: any) =>
+      ts.isPropertyAssignment(p) && ts.isIdentifier(p.name) && p.name.text === 'borderless');
+    assert.ok(borderlessProp && borderlessProp.initializer.getText(secondaryTree).trim() === 'true',
+      `BookshelfMultiSelectPage.selectionHeader action must set borderless: true: ${actionObj.getText(secondaryTree)}`);
+  }
 });

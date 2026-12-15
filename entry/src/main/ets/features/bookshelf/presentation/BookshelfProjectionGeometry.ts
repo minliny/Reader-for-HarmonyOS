@@ -1,4 +1,8 @@
 import { shelfColumns } from '../application/BookshelfRows';
+import {
+  READER_SHELF_LIST_MORE_CONTROL_SIZE,
+  READER_SHELF_SECTION_CONTROL_SIZE,
+} from '../../../ui/foundation/ReaderSurfaceResolvers';
 
 export const BOOKSHELF_LIST_COVER_WIDTH = 54;
 export const BOOKSHELF_LIST_COVER_HEIGHT = 76;
@@ -6,6 +10,13 @@ export const BOOKSHELF_LIST_COVER_RADIUS = 6;
 export const BOOKSHELF_GRID_COVER_RADIUS = 8;
 export const BOOKSHELF_LIST_CARD_PADDING = 12;
 export const BOOKSHELF_LIST_TITLE_MORE_GAP = 4;
+export const BOOKSHELF_LIST_MORE_CARRIER_SIZE = 44;
+export const BOOKSHELF_LIST_MORE_TITLE_RESERVE = Math.max(0, BOOKSHELF_LIST_MORE_CARRIER_SIZE - BOOKSHELF_LIST_CARD_PADDING);
+export const BOOKSHELF_VIEW_SEGMENT_TARGET_SIZE = 44;
+export const BOOKSHELF_VIEW_SEGMENT_PADDING = (BOOKSHELF_VIEW_SEGMENT_TARGET_SIZE - READER_SHELF_SECTION_CONTROL_SIZE) / 2;
+export const BOOKSHELF_VIEW_SEGMENT_GAP = BOOKSHELF_VIEW_SEGMENT_TARGET_SIZE - READER_SHELF_SECTION_CONTROL_SIZE;
+export const BOOKSHELF_VIEW_SEGMENT_WIDTH = 2 * BOOKSHELF_VIEW_SEGMENT_TARGET_SIZE;
+export const BOOKSHELF_VIEW_SEGMENT_CARRIER_HEIGHT = BOOKSHELF_VIEW_SEGMENT_TARGET_SIZE;
 export const BOOKSHELF_LIST_COVER_GAP = 12;
 export const BOOKSHELF_LIST_COLUMN_GAP = 10;
 export const BOOKSHELF_LIST_ROW_GAP_EXPANDED = 10;
@@ -237,21 +248,30 @@ export interface BookshelfListMoreHitLimits {
   readonly bottomOverhang: number;
 }
 
-/** Constrains the 18vp list-more icon's responseRegion so it stays clear of the book title and card edges. */
+/** Expands the 18vp list-more icon's responseRegion symmetrically to fill its 44x44vp carrier. */
 export function resolveBookshelfListMoreHitLimits(
-  titleGapVp: number = BOOKSHELF_LIST_TITLE_MORE_GAP,
-  cardPaddingVp: number = BOOKSHELF_LIST_CARD_PADDING,
-  bottomGapVp: number = 2,
+  carrierSizeVp: number = BOOKSHELF_LIST_MORE_CARRIER_SIZE,
+  iconBoxSizeVp: number = READER_SHELF_LIST_MORE_CONTROL_SIZE,
 ): BookshelfListMoreHitLimits {
-  const safeGap = Math.max(0, Number.isFinite(titleGapVp) ? titleGapVp : 0);
-  const safePadding = Math.max(0, Number.isFinite(cardPaddingVp) ? cardPaddingVp : 0);
-  const safeBottom = Math.max(0, Number.isFinite(bottomGapVp) ? bottomGapVp : 0);
+  const safeCarrier = Math.max(0, Number.isFinite(carrierSizeVp) ? carrierSizeVp : 0);
+  const safeIcon = Math.max(0, Number.isFinite(iconBoxSizeVp) ? iconBoxSizeVp : 0);
+  const overhang = Math.max(0, (safeCarrier - safeIcon) / 2);
   return {
-    leadingOverhang: Math.max(0, safeGap - 2),
-    trailingOverhang: safePadding,
-    topOverhang: safePadding,
-    bottomOverhang: Math.min(safeBottom + 2, 4),
+    leadingOverhang: overhang,
+    trailingOverhang: overhang,
+    topOverhang: overhang,
+    bottomOverhang: overhang,
   };
+}
+
+/** Computes the top-right x offset of the independent 44x44vp list-more carrier within a list card. */
+export function resolveBookshelfListMoreCarrierX(
+  listCardWidth: number,
+  carrierSizeVp: number = BOOKSHELF_LIST_MORE_CARRIER_SIZE,
+): number {
+  const safeCarrier = Math.max(0, Number.isFinite(carrierSizeVp) ? carrierSizeVp : 0);
+  const safeWidth = Math.max(safeCarrier, Number.isFinite(listCardWidth) ? listCardWidth : safeCarrier);
+  return safeWidth - safeCarrier;
 }
 
 export function resolveBookshelfViewSwitchPlan(
