@@ -33,6 +33,7 @@ export interface SourceManagementSnapshot {
   readonly statusRevision?: number;
   readonly readGeneration?: number;
   readonly listReadFailed?: boolean;
+  readonly subscriptionListReadFailed?: boolean;
   /** A recovery warning belongs to the original notice, not the list's error slot. */
   readonly recoveryWarning?: boolean;
   readonly revision: number;
@@ -71,9 +72,14 @@ export interface SourceCommitImportRequest {
   readonly subscriptionUrl?: string;
 }
 
+export type SourceSubscriptionBaselineStatus = 'confirmed' | 'partial' | 'pending' | 'preserved';
+
 export interface SourceCommitImportOutcome {
   readonly outcome: SourceGroupedImportOutcome;
   readonly warningMessage?: string;
+  readonly subscriptionSaved?: boolean;
+  readonly subscriptionBaselineStatus?: SourceSubscriptionBaselineStatus;
+  readonly subscriptionListReadFailed?: boolean;
 }
 
 export interface SourceGroupMutationRequest {
@@ -96,7 +102,8 @@ interface SourceSubscriptionConflict {
 
 export const EMPTY_SOURCE_MANAGEMENT: SourceManagementSnapshot = {
   sources: [], subscriptions: [], subscriptionsLoading: false, subscriptionsLoaded: false,
-  statusKind: 'idle', statusMessage: '', readGeneration: 0, listReadFailed: false, revision: 0,
+  statusKind: 'idle', statusMessage: '', readGeneration: 0, listReadFailed: false,
+  subscriptionListReadFailed: false, revision: 0,
 };
 
 interface SourceStatusOrigin {
@@ -106,6 +113,24 @@ interface SourceStatusOrigin {
 }
 interface SourceReloadOptions {
   readonly preserveExistingStatusOnError?: boolean;
+}
+interface SourceSubscriptionReadOptions {
+  readonly explicitActionRevision?: number;
+  readonly confirmedMessage?: string;
+  readonly preserveExistingStatusOnError?: boolean;
+}
+interface SourceSubscriptionSaveResult {
+  readonly saved: boolean;
+  readonly baselineStatus?: SourceSubscriptionBaselineStatus;
+  readonly listReadError?: string;
+}
+interface SourceMutationSpec {
+  readonly message: string;
+  readonly statusKind?: 'success' | 'warning';
+}
+interface SourceMutationOutcome<T> {
+  readonly value: T;
+  readonly actionRevision: number;
 }
 type SourceReadOutcome = 'committed' | 'superseded' | 'failed' | 'exited';
 interface PendingToggleRefresh {
@@ -600,19 +625,48 @@ export class SourceOrchestrator {
     const outcome = await this.saveImport(identity, rows, catalog.revision, request.strategy, target, request.creating === true);
     if (outcome === undefined) return undefined;
     const subscriptionUrl = request.subscriptionUrl ?? '';
-    let warningMessage: string | undefined;
-    if (request.subscribe === true && subscriptionUrl !== '' && outcome.sourceIds.length > 0) {
-      const imported = rows.filter((row: SourceImportCandidate): boolean => outcome.sourceIds.includes(row.sourceId));
-      const saved = await this.saveSubscription(identity, {
-        name: request.subscriptionName?.trim() || '在线书源订阅',
-        url: subscriptionUrl,
-        type: 0,
-        autoUpdate: true,
-        customOrder: 0,
-      }, imported);
-      if (!saved && this.isCurrent(identity)) warningMessage = '书源已导入，订阅保存未确认';
+    if (request.subscribe !== true || subscriptionUrl === '' || outcome.sourceIds.length === 0) {
+      return { outcome };
     }
-    return { outcome, warningMessage };
+    const imported = rows.filter((row: SourceImportCandidate): boolean => outcome.sourceIds.includes(row.sourceId));
+    const subResult = await this.saveSubscriptionWithOutcome(identity, {
+      name: request.subscriptionName?.trim() || '在线书源订阅',
+      url: subscriptionUrl,
+      type: 0,
+      autoUpdate: true,
+      customOrder: 0,
+    }, imported);
+    const subscriptionListReadFailed = subResult.listReadError !== undefined;
+    if (!subResult.saved) {
+      return {
+        outcome,
+        warningMessage: this.isCurrent(identity) ? '书源已导入，订阅保存未确认' : undefined,
+        subscriptionSaved: false,
+        subscriptionListReadFailed,
+      };
+    }
+    let warningMessage: string | undefined;
+    if (this.isCurrent(identity)) {
+      const baselineNote = subResult.baselineStatus === 'confirmed'
+        ? '已保存为书源订阅'
+        : subResult.baselineStatus === 'preserved'
+          ? '已保留已有书源订阅'
+          : subResult.baselineStatus === 'partial'
+            ? '订阅已保存，部分已导入书源的订阅基线未确认'
+            : '订阅已保存，已导入书源的订阅基线待核对';
+      if (subResult.listReadError !== undefined) {
+        warningMessage = `书源已导入，${baselineNote}，订阅列表刷新失败：${subResult.listReadError}`;
+      } else if (subResult.baselineStatus === 'partial' || subResult.baselineStatus === 'pending') {
+        warningMessage = `书源已导入，${baselineNote}`;
+      }
+    }
+    return {
+      outcome,
+      warningMessage,
+      subscriptionSaved: true,
+      subscriptionBaselineStatus: subResult.baselineStatus,
+      subscriptionListReadFailed,
+    };
   }
 
   async loadEditor(identity: string, sourceId: string): Promise<string> {
@@ -713,15 +767,25 @@ export class SourceOrchestrator {
     }
   }
 
+  private formatSubscriptionReadError(confirmedMessage: string | undefined, raw: string): string {
+    if (confirmedMessage === undefined || confirmedMessage.length === 0) return raw;
+    const separator = confirmedMessage.includes('，') ? '；' : '，';
+    return `${confirmedMessage}${separator}列表刷新失败：${raw}`;
+  }
+
   async loadSubscriptions(identity: string, explicitActionRevision?: number): Promise<void> {
+    await this.readSubscriptions(identity, { explicitActionRevision });
+  }
+
+  private async readSubscriptions(identity: string, options?: SourceSubscriptionReadOptions): Promise<string | undefined> {
     const generation = ++this.subscriptionGeneration;
     const current = (): boolean => this.isCurrent(identity) && this.subscriptionGeneration === generation;
-    if (!current()) return;
+    if (!current()) return undefined;
     this.snapshot = { ...this.snapshot, subscriptionsLoading: true };
     this.publishSnapshot();
     try {
       const rows = await this.rules.listRuleSubscriptions(current);
-      if (!current()) return;
+      if (!current()) return undefined;
       if (this.status.subscriptionLoadError === true) this.status = { kind: 'idle', message: '' };
       this.snapshot = {
         ...this.snapshot,
@@ -730,20 +794,30 @@ export class SourceOrchestrator {
         subscriptionsLoaded: true,
       };
       this.publishSnapshot();
+      return undefined;
     } catch (error) {
-      if (!current()) return;
+      if (!current()) return undefined;
+      const raw = errorMessageOf(error);
       this.snapshot = {
         ...this.snapshot,
         subscriptionsLoading: false,
+        subscriptionsLoaded: false,
       };
+      if (options?.preserveExistingStatusOnError === true) {
+        this.publishSnapshot();
+        return raw;
+      }
+      const explicitActionRevision = options?.explicitActionRevision;
+      const message = this.formatSubscriptionReadError(options?.confirmedMessage, raw);
       if (explicitActionRevision === undefined) {
-        this.publishUserStatus('error', errorMessageOf(error), false, { subscriptionLoadError: true });
+        this.publishUserStatus('error', message, false, { subscriptionLoadError: true });
       } else if (this.explicitActionRevision === explicitActionRevision && this.status.recoveryWarning !== true &&
         this.listReadError === undefined) {
-        this.publish('error', errorMessageOf(error), undefined, { subscriptionLoadError: true });
+        this.publish('error', message, undefined, { subscriptionLoadError: true });
       } else {
         this.publishSnapshot();
       }
+      return raw;
     } finally {
       if (this.subscriptionGeneration === generation && this.snapshot.subscriptionsLoading) {
         this.snapshot = {
@@ -757,55 +831,158 @@ export class SourceOrchestrator {
     }
   }
 
+  private seedSubscriptionsIfUnloaded(rows: ManagedRuleSubscription[]): void {
+    if (this.snapshot.subscriptionsLoaded) return;
+    this.snapshot = {
+      ...this.snapshot,
+      subscriptions: rows.filter((row: ManagedRuleSubscription): boolean => row.type === 0 || row.type === 2),
+    };
+  }
+
   private applyConfirmedSubscription(saved: ManagedRuleSubscription): void {
-    if (saved.type !== 0 && saved.type !== 2) return;
+    ++this.subscriptionGeneration;
+    if (saved.type !== 0 && saved.type !== 2) {
+      if (this.snapshot.subscriptionsLoading) {
+        this.snapshot = { ...this.snapshot, subscriptionsLoading: false };
+      }
+      return;
+    }
     const index = this.snapshot.subscriptions.findIndex((row: ManagedRuleSubscription): boolean => row.id === saved.id);
     const next = index >= 0
       ? this.snapshot.subscriptions.map((row: ManagedRuleSubscription): ManagedRuleSubscription => row.id === saved.id ? saved : row)
       : this.snapshot.subscriptions.concat([saved]);
-    this.snapshot = { ...this.snapshot, subscriptions: next };
+    this.snapshot = {
+      ...this.snapshot,
+      subscriptions: next,
+      subscriptionsLoading: false,
+    };
+  }
+
+  private removeConfirmedSubscription(id: number): void {
+    ++this.subscriptionGeneration;
+    const next = this.snapshot.subscriptions.filter((row: ManagedRuleSubscription): boolean => row.id !== id);
+    this.snapshot = {
+      ...this.snapshot,
+      subscriptions: next,
+      subscriptionsLoading: false,
+    };
   }
 
   async saveSubscription(identity: string, draft: RuleSubscriptionDraft, imported?: SourceImportCandidate[]): Promise<boolean> {
-    const saved = await this.mutate(identity, async (current: () => boolean): Promise<string> => {
-      this.rules.observeWrites(undefined, current);
-      const rows = await this.rules.listRuleSubscriptions(current);
-      const existing = rows.find((row: ManagedRuleSubscription): boolean => row.id === draft.id);
-      if (draft.id !== undefined && existing === undefined) throw new Error('订阅已变化，请重新读取');
-      if (existing?.url === draft.url && existing.type === draft.type) draft.update = existing.update;
-      if (imported === undefined) {
-        const confirmed = await this.rules.saveRuleSubscription(draft);
-        this.applyConfirmedSubscription(confirmed);
-        this.listReadError = undefined;
-        this.publish('idle', '');
-        return '订阅已保存';
-      }
-      const duplicate = (sub: ManagedRuleSubscription): boolean =>
-        sub.type === 0 && this.gateway.sameSubscriptionProvider(sub.url, draft.url);
-      if (rows.some(duplicate)) return '已保留已有书源订阅';
-      const subscription = await this.rules.saveRuleSubscription(draft, async (): Promise<void> => {
-        if ((await this.rules.listRuleSubscriptions(current)).some(duplicate)) throw new Error('该链接已添加为订阅');
+    return (await this.saveSubscriptionWithOutcome(identity, draft, imported)).saved;
+  }
+
+  private async saveSubscriptionWithOutcome(
+    identity: string,
+    draft: RuleSubscriptionDraft,
+    imported?: SourceImportCandidate[],
+  ): Promise<SourceSubscriptionSaveResult> {
+    interface InternalSaveResult {
+      readonly message: string;
+      readonly baselineStatus: SourceSubscriptionBaselineStatus;
+      readonly statusKind: 'success' | 'warning';
+    }
+    const mutation = await this.mutateWithRevision<InternalSaveResult>(
+      identity,
+      async (current: () => boolean): Promise<InternalSaveResult> => {
+        this.rules.observeWrites(undefined, current);
+        const rows = await this.rules.listRuleSubscriptions(current);
+        const existing = rows.find((row: ManagedRuleSubscription): boolean => row.id === draft.id);
+        if (draft.id !== undefined && existing === undefined) throw new Error('订阅已变化，请重新读取');
+        if (existing?.url === draft.url && existing.type === draft.type) draft.update = existing.update;
+        if (imported === undefined) {
+          const confirmed = await this.rules.saveRuleSubscription(draft);
+          if (current()) {
+            this.seedSubscriptionsIfUnloaded(rows);
+            this.applyConfirmedSubscription(confirmed);
+            this.listReadError = undefined;
+            this.publish('idle', '');
+          }
+          return { message: '订阅已保存', baselineStatus: 'confirmed', statusKind: 'success' };
+        }
+        const duplicate = (sub: ManagedRuleSubscription): boolean =>
+          sub.type === 0 && this.gateway.sameSubscriptionProvider(sub.url, draft.url);
+        if (rows.some(duplicate)) {
+          if (current()) this.seedSubscriptionsIfUnloaded(rows);
+          return { message: '已保留已有书源订阅', baselineStatus: 'preserved', statusKind: 'success' };
+        }
+        const subscription = await this.rules.saveRuleSubscription(draft, async (): Promise<void> => {
+          if ((await this.rules.listRuleSubscriptions(current)).some(duplicate)) throw new Error('该链接已添加为订阅');
+        });
+        if (current()) {
+          this.seedSubscriptionsIfUnloaded(rows);
+          this.applyConfirmedSubscription(subscription);
+          this.listReadError = undefined;
+          this.publish('idle', '');
+        }
+        try {
+          const expected = await this.rules.captureSourceSubscription(subscription, current);
+          const document = JSON.stringify(imported.map((row: SourceImportCandidate): JsonObject => row.bookSource));
+          const plan = await this.rules.previewSourceSubscription(subscription.id, document, expected, current);
+          const unchanged = plan.changes.filter((row: RuleSourceChange): boolean => row.kind === 'unchanged').length;
+          if (unchanged > 0) await this.rules.applySourceSubscription(plan, [], current);
+          if (unchanged === imported.length) {
+            return { message: '已保存为书源订阅', baselineStatus: 'confirmed', statusKind: 'success' };
+          }
+          return {
+            message: '订阅已保存，部分已导入书源的订阅基线未确认',
+            baselineStatus: 'partial',
+            statusKind: 'warning',
+          };
+        } catch (_) {
+          return {
+            message: '订阅已保存，已导入书源的订阅基线待核对',
+            baselineStatus: 'pending',
+            statusKind: 'warning',
+          };
+        }
+      },
+      false,
+      (result: InternalSaveResult): SourceMutationSpec => ({
+        message: result.message,
+        statusKind: result.statusKind,
+      }),
+    );
+    if (mutation === undefined) {
+      const listReadError = await this.readSubscriptions(identity, {
+        explicitActionRevision: this.explicitActionRevision,
+        preserveExistingStatusOnError: true,
       });
-      try {
-        const expected = await this.rules.captureSourceSubscription(subscription, current);
-        const document = JSON.stringify(imported.map((row: SourceImportCandidate): JsonObject => row.bookSource));
-        const plan = await this.rules.previewSourceSubscription(subscription.id, document, expected, current);
-        const unchanged = plan.changes.filter((row: RuleSourceChange): boolean => row.kind === 'unchanged').length;
-        if (unchanged > 0) await this.rules.applySourceSubscription(plan, [], current);
-        return unchanged === imported.length ? '已保存为书源订阅' : '订阅已保存，部分已导入书源的订阅基线未确认';
-      } catch (_) { return '订阅已保存，已导入书源的订阅基线待核对'; }
+      return { saved: false, listReadError };
+    }
+    const listReadError = await this.readSubscriptions(identity, {
+      explicitActionRevision: mutation.actionRevision,
+      confirmedMessage: mutation.value.message,
     });
-    await this.loadSubscriptions(identity, this.explicitActionRevision);
-    return saved !== undefined;
+    return {
+      saved: true,
+      baselineStatus: mutation.value.baselineStatus,
+      listReadError,
+    };
   }
 
   async deleteSubscription(identity: string, id: number): Promise<void> {
-    await this.mutate(identity, async (current: () => boolean): Promise<string> => {
+    const deleted = await this.mutateWithRevision(identity, async (current: () => boolean): Promise<string> => {
       this.rules.observeWrites(undefined, current);
       await this.rules.deleteRuleSubscription(id);
+      if (current()) {
+        this.removeConfirmedSubscription(id);
+        this.listReadError = undefined;
+        this.publish('idle', '');
+      }
       return '订阅已删除';
     });
-    await this.loadSubscriptions(identity);
+    if (deleted === undefined) {
+      await this.readSubscriptions(identity, {
+        explicitActionRevision: this.explicitActionRevision,
+        preserveExistingStatusOnError: true,
+      });
+      return;
+    }
+    await this.readSubscriptions(identity, {
+      explicitActionRevision: deleted.actionRevision,
+      confirmedMessage: deleted.value,
+    });
   }
 
   async previewSubscription(identity: string, sub: ManagedRuleSubscription): Promise<SourceSubscriptionReview> {
@@ -851,7 +1028,7 @@ export class SourceOrchestrator {
   }
 
   async applySubscription(identity: string, review: SourceSubscriptionReview, sourceIds: string[]): Promise<boolean> {
-    const applied = await this.mutate(identity, async (current: () => boolean): Promise<string> => {
+    const applied = await this.mutateWithRevision(identity, async (current: () => boolean): Promise<string> => {
       const plan = review.plan;
       if (plan === undefined) throw new Error('请重新核对订阅更新预览');
       if (review.subscription.type === 2) {
@@ -869,8 +1046,18 @@ export class SourceOrchestrator {
       }
       return `已应用 ${count} 项订阅更新`;
     }, true);
-    await this.loadSubscriptions(identity);
-    return applied !== undefined;
+    if (applied === undefined) {
+      await this.readSubscriptions(identity, {
+        explicitActionRevision: this.explicitActionRevision,
+        preserveExistingStatusOnError: true,
+      });
+      return false;
+    }
+    await this.readSubscriptions(identity, {
+      explicitActionRevision: applied.actionRevision,
+      confirmedMessage: applied.value,
+    });
+    return true;
   }
 
   loadOriginal(identity: string, retry: boolean, operationId: string, generation: number,
@@ -951,12 +1138,17 @@ export class SourceOrchestrator {
     }
   }
 
-  private async refreshAfterMutation(identity: string, message: string, includeCatalog: boolean): Promise<void> {
+  private async refreshAfterMutation(
+    identity: string,
+    message: string,
+    includeCatalog: boolean,
+    statusKind: 'success' | 'warning' = 'success',
+  ): Promise<number> {
     this.clearScheduledRefresh();
     const actionRevision = ++this.explicitActionRevision;
     this.pendingToggleRefresh = undefined;
     this.listReadError = undefined;
-    this.status = { kind: 'success', message };
+    this.status = { kind: statusKind, message };
     const readGen = ++this.readGeneration;
     const catalogGen = includeCatalog ? ++this.catalogGeneration : this.catalogGeneration;
     const sourcesPromise = this.readSourcesSnapshot(identity, readGen);
@@ -964,7 +1156,7 @@ export class SourceOrchestrator {
       ? this.gateway.loadSourceGroupCatalog((): boolean => this.isCurrent(identity) && this.catalogGeneration === catalogGen)
       : Promise.resolve(undefined);
     const results = await Promise.allSettled([sourcesPromise, catalogPromise]);
-    if (!this.isCurrent(identity)) return;
+    if (!this.isCurrent(identity)) return actionRevision;
     const sourcesResult = results[0];
     const catalogResult = results[1];
     if (includeCatalog && this.catalogGeneration === catalogGen) {
@@ -990,19 +1182,37 @@ export class SourceOrchestrator {
     } else if (includeCatalog && this.catalogGeneration === catalogGen) {
       this.publishSnapshot();
     }
+    return actionRevision;
   }
 
-  private mutate<T>(identity: string, work: (current: () => boolean) => Promise<T>,
-    groups: boolean = false): Promise<T | undefined> {
-    return this.writes.enqueue(async (): Promise<T | undefined> => {
+  private async mutate<T>(
+    identity: string,
+    work: (current: () => boolean) => Promise<T>,
+    groups: boolean = false,
+  ): Promise<T | undefined> {
+    const outcome = await this.mutateWithRevision(identity, work, groups);
+    return outcome?.value;
+  }
+
+  private mutateWithRevision<T>(
+    identity: string,
+    work: (current: () => boolean) => Promise<T>,
+    groups: boolean = false,
+    resolveStatus?: (result: T) => SourceMutationSpec,
+  ): Promise<SourceMutationOutcome<T> | undefined> {
+    return this.writes.enqueue(async (): Promise<SourceMutationOutcome<T> | undefined> => {
       const current = (): boolean => this.isCurrent(identity);
       if (!current()) return undefined;
       try {
         const result = await work(current);
+        let actionRevision = this.explicitActionRevision;
         if (current()) {
-          await this.refreshAfterMutation(identity, typeof result === 'string' ? result : '', groups);
+          const spec: SourceMutationSpec = resolveStatus !== undefined
+            ? resolveStatus(result)
+            : { message: typeof result === 'string' ? result : '', statusKind: 'success' };
+          actionRevision = await this.refreshAfterMutation(identity, spec.message, groups, spec.statusKind ?? 'success');
         }
-        return result;
+        return { value: result, actionRevision };
       } catch (error) {
         if (current()) {
           const blocked = this.gateway.originalMutationSnapshot()?.blocked === true;
@@ -1036,6 +1246,7 @@ export class SourceOrchestrator {
       statusRevision: this.explicitActionRevision,
       readGeneration: this.readGeneration,
       listReadFailed: this.listReadError !== undefined,
+      subscriptionListReadFailed: this.status.subscriptionLoadError === true,
       recoveryWarning: this.listReadError === undefined && this.status.recoveryWarning === true,
       revision: sources === undefined ? s.revision : s.revision + 1 };
     this.lease?.emit(this.snapshot);

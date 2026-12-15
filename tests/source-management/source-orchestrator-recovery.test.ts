@@ -63,6 +63,9 @@ const shim = new Map([
       if (this.owner.saveRuleSubscription) return this.owner.saveRuleSubscription(draft);
       return { id: draft.id ?? 1, ...draft, update: draft.update ?? 0 };
     }
+    async deleteRuleSubscription(id) {
+      if (this.owner.deleteRuleSubscription) return this.owner.deleteRuleSubscription(id);
+    }
     async previewSourceSubscription(id, document, expected) {
       if (this.owner.previewSourceSubscription) return this.owner.previewSourceSubscription(id, document, expected);
       return { subscriptionId: id, planId: id + ':plan', remoteDigest: 'a'.repeat(64), expiresAt: Date.now() + 60000, targetKind: 'bookSource', changes: [] };
@@ -2036,4 +2039,405 @@ test('R2-F: superseded explicit reload converges cleanly on takeover success and
       harness.cleanup();
     }
   });
+});
+
+test('Confirmed deleteSubscription removes sub 7 immediately when rule-sub.list fails, excludes it from batch check, and offers read-only retry', async () => {
+  currentSnapshot = { blocked: false, method: '', message: '' };
+  let failList = false;
+  let deleteWrites = 0;
+  let listReads = 0;
+  const sub7 = { id: 7, name: 'Sub 7', url: 'https://sub7.example/s.json', type: 0, autoUpdate: true, customOrder: 0, update: 1 };
+  const previewCalls: number[][] = [];
+  const owner = {
+    ...createOwner(),
+    async listRuleSubscriptions() {
+      listReads += 1;
+      if (failList) throw new Error('rule-sub.list unavailable');
+      return deleteWrites > 0 ? [] : [sub7];
+    },
+    async deleteRuleSubscription(id: number) {
+      assert.equal(id, 7);
+      deleteWrites += 1;
+      failList = true;
+    },
+    async previewSourceSubscription(id: number) {
+      previewCalls.push([id]);
+      return {
+        subscriptionId: id, planId: `${id}:plan`, remoteDigest: 'a'.repeat(64),
+        expiresAt: Date.now() + 60000, targetKind: 'bookSource', changes: [],
+      };
+    },
+    jsonDocuments: {
+      loadOnlineJsonDocument: async () => ({ text: '[]' }),
+    },
+  };
+  const host = new SourceOrchestrator(owner as never);
+  host.attach('sub-delete-readback-fail', () => true, () => {});
+  try {
+    await flushAsyncReads();
+    await host.loadSubscriptions('sub-delete-readback-fail');
+    assert.deepEqual(host.current().subscriptions.map((s) => s.id), [7]);
+
+    await host.deleteSubscription('sub-delete-readback-fail', 7);
+    assert.equal(deleteWrites, 1);
+    assert.deepEqual(host.current().subscriptions, []);
+    assert.equal(host.current().subscriptionsLoaded, false);
+    assert.equal(host.current().subscriptionListReadFailed, true);
+    assert.equal(host.current().statusKind, 'error');
+    assert.match(host.current().statusMessage, /订阅已删除.*列表刷新失败：rule-sub\.list unavailable/);
+
+    // Batch check consumer reads snapshot.subscriptions -> must NOT submit deleted sub 7.
+    const enabledForBatch = host.current().subscriptions.filter((sub) => sub.autoUpdate);
+    assert.deepEqual(enabledForBatch, []);
+    if (enabledForBatch.length > 0) {
+      await host.previewSubscriptions('sub-delete-readback-fail', enabledForBatch);
+    }
+    assert.deepEqual(previewCalls, []);
+
+    // Subsequent manual refresh must NOT resend delete (exact write count = 1).
+    const readsBeforeRetry = listReads;
+    await host.loadSubscriptions('sub-delete-readback-fail');
+    assert.equal(deleteWrites, 1);
+    assert.equal(listReads, readsBeforeRetry + 1);
+    assert.equal(host.current().statusKind, 'error');
+    assert.equal(host.current().subscriptionListReadFailed, true);
+
+    // Read-only retry succeeds cleanly once rule-sub.list recovers.
+    failList = false;
+    await host.loadSubscriptions('sub-delete-readback-fail');
+    assert.equal(deleteWrites, 1);
+    assert.deepEqual(host.current().subscriptions, []);
+    assert.equal(host.current().subscriptionsLoaded, true);
+    assert.equal(host.current().subscriptionListReadFailed, false);
+    assert.equal(host.current().statusKind, 'idle');
+    assert.equal(host.current().statusMessage, '');
+  } finally {
+    host.detach('sub-delete-readback-fail');
+  }
+});
+
+test('commitImport adding sub 8 applies confirmed subscription immediately on rule-sub.list failure and distinguishes import, save, baseline, and readback outcomes', async () => {
+  currentSnapshot = { blocked: false, method: '', message: '' };
+  const fixture = (globalThis as Record<string, unknown>).__sourceOrchTest as { nextCatalog?: () => unknown };
+  const previousCatalog = fixture.nextCatalog;
+  fixture.nextCatalog = () => ({ version: 1, revision: 8, groups: [], memberships: [] });
+
+  const sub7 = { id: 7, name: 'Sub 7', url: 'https://sub7.example/s.json', type: 0, autoUpdate: true, customOrder: 0, update: 1 };
+  const sub8 = { id: 8, name: 'Sub 8', url: 'https://sub8.example/s.json', type: 0, autoUpdate: true, customOrder: 0, update: 1 };
+  let failList = false;
+  let failBaseline = true;
+  let importWrites = 0;
+  let saveWrites = 0;
+  const owner = {
+    ...createOwner(),
+    async importGroupedSources(items: unknown[]) {
+      importWrites += 1;
+      return {
+        revision: 9,
+        addedCount: items.length,
+        updatedCount: 0,
+        failedCount: 0,
+        sourceIds: items.map((row) => (row as { sourceId: string }).sourceId),
+        results: [],
+        failures: [],
+      };
+    },
+    async listRuleSubscriptions() {
+      if (failList) throw new Error('rule-sub.list timeout');
+      return saveWrites > 0 ? [sub7, sub8] : [sub7];
+    },
+    async saveRuleSubscription(draft: { name: string; url: string; type: number; autoUpdate: boolean; customOrder: number }) {
+      saveWrites += 1;
+      failList = true;
+      return { ...sub8, name: draft.name, url: draft.url };
+    },
+    async previewSourceSubscription() {
+      if (failBaseline) throw new Error('baseline preview offline');
+      return {
+        subscriptionId: 8, planId: '8:plan', remoteDigest: 'a'.repeat(64),
+        expiresAt: Date.now() + 60000, targetKind: 'bookSource',
+        changes: [{ sourceId: 's1', name: 'S1', kind: 'unchanged' }],
+      };
+    },
+  };
+  const candidates = [
+    { index: 0, sourceId: 's1', name: 'S1', category: 'novel' as const, supported: true, bookSource: { bookSourceUrl: 'https://s1.example' } },
+  ];
+  const host = new SourceOrchestrator(owner as never);
+  host.attach('sub-import-readback-fail', () => true, () => {});
+  try {
+    await flushAsyncReads();
+    await host.loadSubscriptions('sub-import-readback-fail');
+    assert.deepEqual(host.current().subscriptions.map((s) => s.id), [7]);
+
+    const result = await host.commitImport('sub-import-readback-fail', {
+      candidates: candidates as never,
+      includedIndexes: [0],
+      strategy: 'preserve',
+      subscribe: true,
+      subscriptionName: 'Sub 8',
+      subscriptionUrl: 'https://sub8.example/s.json',
+    });
+
+    assert.ok(result);
+    assert.equal(importWrites, 1);
+    assert.equal(saveWrites, 1);
+    assert.equal(result.outcome.addedCount, 1);
+    assert.deepEqual(result.outcome.sourceIds, ['s1']);
+    assert.equal(result.subscriptionSaved, true);
+    assert.equal(result.subscriptionBaselineStatus, 'pending');
+    assert.equal(result.subscriptionListReadFailed, true);
+    assert.match(result.warningMessage ?? '', /书源已导入/);
+    assert.match(result.warningMessage ?? '', /订阅已保存/);
+    assert.match(result.warningMessage ?? '', /订阅基线待核对/);
+    assert.match(result.warningMessage ?? '', /订阅列表刷新失败：rule-sub\.list timeout/);
+
+    // List immediately shows both 7 and 8!
+    assert.deepEqual(host.current().subscriptions.map((s) => s.id), [7, 8]);
+    assert.equal(host.current().subscriptionListReadFailed, true);
+    assert.equal(host.current().statusKind, 'error');
+    assert.match(host.current().statusMessage, /订阅已保存/);
+    assert.match(host.current().statusMessage, /订阅基线待核对/);
+    assert.match(host.current().statusMessage, /列表刷新失败：rule-sub\.list timeout/);
+
+    // Read-only retry does not re-import or re-save subscription.
+    failList = false;
+    await host.loadSubscriptions('sub-import-readback-fail');
+    assert.equal(importWrites, 1);
+    assert.equal(saveWrites, 1);
+    assert.deepEqual(host.current().subscriptions.map((s) => s.id), [7, 8]);
+    assert.equal(host.current().subscriptionsLoaded, true);
+    assert.equal(host.current().subscriptionListReadFailed, false);
+    assert.equal(host.current().statusKind, 'idle');
+
+    // Confirmed baseline + rule-sub.list failure (even without prior loadSubscriptions) also shows [7, 8] and distinguishes readback failure.
+    const freshHost = new SourceOrchestrator(owner as never);
+    freshHost.attach('sub-import-cold-readback-fail', () => true, () => {});
+    try {
+      await flushAsyncReads();
+      failBaseline = false;
+      failList = false;
+      saveWrites = 0;
+      importWrites = 0;
+      const confirmedResult = await freshHost.commitImport('sub-import-cold-readback-fail', {
+        candidates: candidates as never,
+        includedIndexes: [0],
+        strategy: 'preserve',
+        subscribe: true,
+        subscriptionName: 'Sub 8',
+        subscriptionUrl: 'https://sub8.example/s.json',
+      });
+      assert.ok(confirmedResult);
+      assert.equal(importWrites, 1);
+      assert.equal(saveWrites, 1);
+      assert.equal(confirmedResult.subscriptionSaved, true);
+      assert.equal(confirmedResult.subscriptionBaselineStatus, 'confirmed');
+      assert.equal(confirmedResult.subscriptionListReadFailed, true);
+      assert.match(confirmedResult.warningMessage ?? '', /书源已导入，已保存为书源订阅，订阅列表刷新失败：rule-sub\.list timeout/);
+      assert.deepEqual(freshHost.current().subscriptions.map((s) => s.id), [7, 8]);
+      assert.equal(freshHost.current().statusKind, 'error');
+      assert.match(freshHost.current().statusMessage, /已保存为书源订阅，列表刷新失败：rule-sub\.list timeout/);
+    } finally {
+      freshHost.detach('sub-import-cold-readback-fail');
+    }
+  } finally {
+    host.detach('sub-import-readback-fail');
+    fixture.nextCatalog = previousCatalog;
+  }
+});
+
+test('pre-write stale rule-sub.list read arriving after write confirmation and post-write failure cannot overwrite confirmed subscriptions', async () => {
+  currentSnapshot = { blocked: false, method: '', message: '' };
+  const sub7Before = { id: 7, name: 'Sub 7', url: 'https://sub7.example/s.json', type: 0, autoUpdate: false, customOrder: 0, update: 1 };
+  const sub7After = { ...sub7Before, autoUpdate: true, update: 2 };
+
+  // 1. Toggle save race: pre-write read #1 stays suspended until AFTER saveRuleSubscription confirms
+  //    (while refreshAfterMutation's loadSources is paused, BEFORE post-write loadSubscriptions starts),
+  //    and THEN post-write read #3 fails. Stale rows must NOT overwrite confirmed autoUpdate=true.
+  const staleReadStarted = Promise.withResolvers<void>();
+  const releaseStaleRead = Promise.withResolvers<Array<typeof sub7Before>>();
+  const sourceReloadStarted = Promise.withResolvers<void>();
+  const releaseSourceReload = Promise.withResolvers<Array<Record<string, unknown>>>();
+  let holdNextSourceLoad = false;
+  let listCall = 0;
+  let saveWrites = 0;
+  const saveOwner = {
+    ...createOwner(),
+    async loadSources() {
+      if (holdNextSourceLoad) {
+        holdNextSourceLoad = false;
+        sourceReloadStarted.resolve();
+        return releaseSourceReload.promise;
+      }
+      return [{ sourceId: 'src-1', name: 'Source 1', enabled: true, group: '', hasExplore: false }];
+    },
+    async listRuleSubscriptions() {
+      listCall += 1;
+      if (listCall === 1) return [sub7Before]; // initial load
+      if (listCall === 2) {
+        staleReadStarted.resolve();
+        return releaseStaleRead.promise; // pre-write stale read
+      }
+      if (listCall === 3) return [sub7Before]; // saveSubscription pre-write lookup
+      throw new Error('post-write list failed'); // post-write readback fails
+    },
+    async saveRuleSubscription() {
+      saveWrites += 1;
+      holdNextSourceLoad = true;
+      return sub7After;
+    },
+  };
+  const saveHost = new SourceOrchestrator(saveOwner as never);
+  saveHost.attach('sub-stale-save', () => true, () => {});
+  try {
+    await flushAsyncReads();
+    await saveHost.loadSubscriptions('sub-stale-save');
+    assert.equal(saveHost.current().subscriptions[0]?.autoUpdate, false);
+
+    const pendingStale = saveHost.loadSubscriptions('sub-stale-save');
+    await staleReadStarted.promise;
+
+    const pendingSave = saveHost.saveSubscription('sub-stale-save', {
+      id: 7, name: 'Sub 7', url: 'https://sub7.example/s.json', type: 0, autoUpdate: true, customOrder: 0,
+    });
+    await sourceReloadStarted.promise;
+    // Immediately upon write confirmation (before post-write loadSubscriptions starts), confirmed state is visible.
+    assert.equal(saveHost.current().subscriptions[0]?.autoUpdate, true);
+
+    // Release the pre-write stale read returning autoUpdate=false right in the mid-mutation window.
+    releaseStaleRead.resolve([sub7Before]);
+    await pendingStale;
+    assert.equal(saveHost.current().subscriptions[0]?.autoUpdate, true, 'mid-mutation stale pre-write read must be discarded');
+
+    releaseSourceReload.resolve([{ sourceId: 'src-1', name: 'Source 1', enabled: true, group: '', hasExplore: false }]);
+    const saved = await pendingSave;
+    assert.equal(saved, true);
+    assert.equal(saveWrites, 1);
+    assert.equal(saveHost.current().subscriptions[0]?.autoUpdate, true);
+    assert.equal(saveHost.current().statusKind, 'error');
+    assert.match(saveHost.current().statusMessage, /订阅已保存.*列表刷新失败：post-write list failed/);
+  } finally {
+    releaseStaleRead.resolve([sub7Before]);
+    releaseSourceReload.resolve([]);
+    saveHost.detach('sub-stale-save');
+  }
+
+  // 2. Delete race: pre-write read #1 returns [sub7] after delete confirmation and post-write read failure -> sub 7 stays deleted.
+  const staleDelStarted = Promise.withResolvers<void>();
+  const releaseStaleDel = Promise.withResolvers<Array<typeof sub7Before>>();
+  let delListCall = 0;
+  let delWrites = 0;
+  const delOwner = {
+    ...createOwner(),
+    async listRuleSubscriptions() {
+      delListCall += 1;
+      if (delListCall === 1) return [sub7Before];
+      if (delListCall === 2) {
+        staleDelStarted.resolve();
+        return releaseStaleDel.promise;
+      }
+      throw new Error('post-delete list failed');
+    },
+    async deleteRuleSubscription(id: number) {
+      assert.equal(id, 7);
+      delWrites += 1;
+    },
+  };
+  const delHost = new SourceOrchestrator(delOwner as never);
+  delHost.attach('sub-stale-delete', () => true, () => {});
+  try {
+    await flushAsyncReads();
+    await delHost.loadSubscriptions('sub-stale-delete');
+    assert.deepEqual(delHost.current().subscriptions.map((s) => s.id), [7]);
+
+    const pendingStaleDel = delHost.loadSubscriptions('sub-stale-delete');
+    await staleDelStarted.promise;
+
+    await delHost.deleteSubscription('sub-stale-delete', 7);
+    assert.equal(delWrites, 1);
+    assert.deepEqual(delHost.current().subscriptions, []);
+    assert.equal(delHost.current().statusKind, 'error');
+
+    releaseStaleDel.resolve([sub7Before]);
+    await pendingStaleDel;
+    assert.deepEqual(delHost.current().subscriptions, [], 'stale pre-write read must not resurrect deleted sub 7');
+    assert.equal(delHost.current().statusKind, 'error');
+  } finally {
+    releaseStaleDel.resolve([sub7Before]);
+    delHost.detach('sub-stale-delete');
+  }
+
+  // 3. Comparison check against Settings RulesManagementPresentation on the same gateway failure pattern.
+  const settingsSub7 = { id: 7, name: 'Sub 7', url: 'https://sub7.example/s.json', type: 0 as const, autoUpdate: true, customOrder: 0, update: 1 };
+  let settingsRows = [settingsSub7];
+  let settingsFailList = false;
+  let settingsWriteCount = 0;
+  (globalThis as Record<string, unknown>).__rulesSubParity = {
+    list: async () => {
+      if (settingsFailList) throw new Error('rule-sub.list failed');
+      return settingsRows.slice();
+    },
+    save: async (draft: { id?: number; name: string; url: string; type: number; autoUpdate: boolean; customOrder: number }) => {
+      settingsWriteCount += 1;
+      settingsFailList = true;
+      const saved = { id: 8, ...draft, update: 1 };
+      settingsRows = settingsRows.concat([saved]);
+      return saved;
+    },
+    del: async (id: number) => {
+      settingsWriteCount += 1;
+      settingsFailList = true;
+      settingsRows = settingsRows.filter((row) => row.id !== id);
+    },
+  };
+  const settingsHooks = registerStrictHarmonyHooks({
+    specifiers: {
+      '../application/RulesManagementGateway': `export class RulesManagementGateway {
+        observeWrites() {}
+        mutationSnapshot() { return { generation: 0, busy: false, confirmation: 'confirmed', label: '', method: '', message: '', blocked: false, canRetryOriginal: false, writeStage: 'core' }; }
+        async recoverMutation() { return this.mutationSnapshot(); }
+        async listReplaceRules() { return []; }
+        async listTxtTocRules() { return []; }
+        async listDictRules() { return []; }
+        async listRuleSubscriptions() { return globalThis.__rulesSubParity.list(); }
+        async saveRuleSubscription(draft) { return globalThis.__rulesSubParity.save(draft); }
+        async deleteRuleSubscription(id) { return globalThis.__rulesSubParity.del(id); }
+      }`,
+      '../../../app/ReaderWriteEvidence': 'export class ReaderWriteEvidence { confirmed() {} }',
+    },
+    suffixes: {
+      '/ReaderRuntimeOwner': 'export class ReaderRuntimeOwner { static isCurrent(owner) { return owner?.__current === true; } }',
+    },
+    loadEts: true,
+    stripEtsDecorators: true,
+  });
+  try {
+    const { RulesManagementPresentation } =
+      await import('../../entry/src/main/ets/features/settings/presentation/RulesManagementPresentation.ets');
+    const presentation = new RulesManagementPresentation();
+    presentation.open({ __current: true } as never, 'settings-parity', () => true);
+    while (presentation.snapshot.busy) await flushAsyncReads();
+    assert.deepEqual(presentation.snapshot.subscriptions.map((s: { id: number }) => s.id), [7]);
+
+    await presentation.saveRuleSubscription({
+      name: 'Sub 8', url: 'https://sub8.example/s.json', type: 0, autoUpdate: true, customOrder: 0,
+    }, 'settings-parity');
+    assert.deepEqual(presentation.snapshot.subscriptions.map((s: { id: number }) => s.id), [7, 8]);
+    assert.equal(presentation.snapshot.refreshFailed, true);
+    assert.equal(presentation.snapshot.message, '已保存，列表刷新失败');
+
+    presentation.deleteRuleSubscription(7, 'settings-parity');
+    while (presentation.snapshot.busy) await flushAsyncReads();
+    assert.deepEqual(presentation.snapshot.subscriptions.map((s: { id: number }) => s.id), [8]);
+    assert.equal(presentation.snapshot.refreshFailed, true);
+    assert.equal(presentation.snapshot.message, '已删除，列表刷新失败');
+
+    settingsFailList = false;
+    await presentation.refreshLists('settings-parity', presentation.snapshot.readGeneration);
+    assert.equal(settingsWriteCount, 2);
+    assert.equal(presentation.snapshot.refreshFailed, false);
+  } finally {
+    settingsHooks.deregister();
+    delete (globalThis as Record<string, unknown>).__rulesSubParity;
+  }
 });
