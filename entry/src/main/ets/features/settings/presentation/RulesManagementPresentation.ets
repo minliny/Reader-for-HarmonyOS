@@ -40,6 +40,11 @@ interface RulesPerformOptions {
   readonly importOverlay?: boolean;
   readonly refreshFailureMessage?: string;
   readonly recoveryActor?: RulesRecoveryActor;
+  readonly pendingDeleteApply?: () => RulesSnapshotUpdate;
+}
+interface PendingRuleDelete {
+  readonly operationId: string;
+  readonly apply: () => RulesSnapshotUpdate;
 }
 interface RulesSnapshotUpdate {
   readonly replaceRules?: ManagedReplaceRule[];
@@ -58,6 +63,9 @@ interface RulesSnapshotUpdate {
 function upsertRuleRow<T>(rows: readonly T[], saved: T, matches: (row: T) => boolean): T[] {
   const index = rows.findIndex(matches);
   return index >= 0 ? rows.map((row: T): T => matches(row) ? saved : row) : rows.concat([saved]);
+}
+function removeRuleRow<T>(rows: readonly T[], matches: (row: T) => boolean): T[] {
+  return rows.filter((row: T): boolean => !matches(row));
 }
 export function emptyRulesManagementSnapshot(): RulesManagementSnapshot {
   return { replaceRules: [], txtTocRules: [], dictRules: [], subscriptions: [], busy: false, message: '', failed: false,
@@ -92,6 +100,7 @@ export class RulesManagementPresentation {
   identity: string = '';
   private opening: RulesOpening | undefined;
   private readGeneration: number = 0;
+  private pendingDelete: PendingRuleDelete | undefined;
 
   open(owner: ReaderRuntimeOwner, identity: string, current: () => boolean, input: () => boolean = current): void {
     if (identity.length === 0 || this.operations(identity) !== undefined || !current() || !ReaderRuntimeOwner.isCurrent(owner)) return;
@@ -99,6 +108,7 @@ export class RulesManagementPresentation {
     this.opening = { owner, identity, current, input, gateway: new RulesManagementGateway(owner) };
     if (reset) {
       this.readGeneration = 0;
+      this.pendingDelete = undefined;
       this.snapshot = emptyRulesManagementSnapshot();
     }
     this.identity = identity;
@@ -120,6 +130,12 @@ export class RulesManagementPresentation {
     }
     void this.perform(identity, async (active: RulesOpening, current: () => boolean): Promise<string> => {
       const state = await active.gateway.recoverMutation(current, retry);
+      const pending = this.pendingDelete;
+      if (!state.blocked) this.pendingDelete = undefined;
+      if (beforeBlocked && pending !== undefined && pending.operationId === state.operationId &&
+        !state.blocked && state.confirmation === 'confirmed' && current()) {
+        this.publish(pending.apply());
+      }
       return (beforeBlocked || state.blocked || state.generation !== beforeGeneration) ? state.message : '';
     }, {
       refresh: true,
@@ -135,7 +151,11 @@ export class RulesManagementPresentation {
       }));
   }
   deleteReplaceRule(id: number, identity: string): void {
-    void this.write(identity, '已删除替换规则', (gateway: RulesManagementGateway): Promise<void> => gateway.deleteReplaceRule(id));
+    this.deleteRuleAndApply(identity, '已删除替换规则',
+      (gateway: RulesManagementGateway): Promise<void> => gateway.deleteReplaceRule(id),
+      (): RulesSnapshotUpdate => ({
+        replaceRules: removeRuleRow(this.snapshot.replaceRules, (row: ManagedReplaceRule): boolean => row.id === id),
+      }));
   }
   saveTxtTocRule(draft: TxtTocRuleDraft, identity: string): Promise<string | undefined> {
     return this.saveRuleAndApply(identity, '已保存目录规则',
@@ -145,7 +165,11 @@ export class RulesManagementPresentation {
       }));
   }
   deleteTxtTocRule(id: number, identity: string): void {
-    void this.write(identity, '已删除目录规则', (gateway: RulesManagementGateway): Promise<void> => gateway.deleteTxtTocRule(id));
+    this.deleteRuleAndApply(identity, '已删除目录规则',
+      (gateway: RulesManagementGateway): Promise<void> => gateway.deleteTxtTocRule(id),
+      (): RulesSnapshotUpdate => ({
+        txtTocRules: removeRuleRow(this.snapshot.txtTocRules, (row: ManagedTxtTocRule): boolean => row.id === id),
+      }));
   }
   saveDictRule(draft: DictRuleDraft, identity: string): Promise<string | undefined> {
     return this.saveRuleAndApply(identity, '已保存词典规则',
@@ -161,7 +185,11 @@ export class RulesManagementPresentation {
       }));
   }
   deleteDictRule(name: string, identity: string): void {
-    void this.write(identity, '已删除词典规则', (gateway: RulesManagementGateway): Promise<void> => gateway.deleteDictRule(name));
+    this.deleteRuleAndApply(identity, '已删除词典规则',
+      (gateway: RulesManagementGateway): Promise<void> => gateway.deleteDictRule(name),
+      (): RulesSnapshotUpdate => ({
+        dictRules: removeRuleRow(this.snapshot.dictRules, (row: ManagedDictRule): boolean => row.name === name),
+      }));
   }
   saveRuleSubscription(draft: RuleSubscriptionDraft, identity: string): Promise<string | undefined> {
     return this.saveRuleAndApply(identity, '已保存规则订阅',
@@ -175,7 +203,11 @@ export class RulesManagementPresentation {
       }));
   }
   deleteRuleSubscription(id: number, identity: string): void {
-    void this.write(identity, '已删除规则订阅', (gateway: RulesManagementGateway): Promise<void> => gateway.deleteRuleSubscription(id));
+    this.deleteRuleAndApply(identity, '已删除规则订阅',
+      (gateway: RulesManagementGateway): Promise<void> => gateway.deleteRuleSubscription(id),
+      (): RulesSnapshotUpdate => ({
+        subscriptions: removeRuleRow(this.snapshot.subscriptions, (row: ManagedRuleSubscription): boolean => row.id === id),
+      }));
   }
   refreshRuleSubscription(subscription: ManagedRuleSubscription, identity: string): void {
     void this.perform(identity, async (opening: RulesOpening, current: () => boolean): Promise<string> => {
@@ -263,17 +295,30 @@ export class RulesManagementPresentation {
     persist: (gateway: RulesManagementGateway) => Promise<T>,
     apply: (saved: T) => RulesSnapshotUpdate,
   ): Promise<string | undefined> {
-    return this.write(identity, success, async (gateway: RulesManagementGateway, current: () => boolean): Promise<void> => {
-      const saved = await persist(gateway);
-      if (current()) this.publish(apply(saved));
-    }, '已保存，列表刷新失败');
+    return this.write(identity, success, persist, apply, '已保存，列表刷新失败');
   }
-  private write(identity: string, success: string, invoke: (gateway: RulesManagementGateway, current: () => boolean) => Promise<void>,
-    refreshFailureMessage?: string): Promise<string | undefined> {
+  private deleteRuleAndApply(
+    identity: string,
+    success: string,
+    remove: (gateway: RulesManagementGateway) => Promise<void>,
+    apply: () => RulesSnapshotUpdate,
+  ): void {
+    void this.write(identity, success, remove, apply, '已删除，列表刷新失败', apply);
+  }
+  private write<T>(
+    identity: string,
+    success: string,
+    mutate: (gateway: RulesManagementGateway) => Promise<T>,
+    apply: (result: T) => RulesSnapshotUpdate,
+    refreshFailureMessage: string,
+    pendingDeleteApply?: () => RulesSnapshotUpdate,
+  ): Promise<string | undefined> {
     return this.perform(identity, async (opening: RulesOpening, current: () => boolean): Promise<string> => {
-      await invoke(opening.gateway, current);
+      const result = await mutate(opening.gateway);
+      this.pendingDelete = undefined;
+      if (current()) this.publish(apply(result));
       return success;
-    }, { refresh: true, refreshFailureMessage });
+    }, { refresh: true, refreshFailureMessage, pendingDeleteApply });
   }
   private perform(identity: string, work: (opening: RulesOpening, current: () => boolean) => Promise<string>,
     options: RulesPerformOptions): Promise<string | undefined> {
@@ -325,11 +370,17 @@ export class RulesManagementPresentation {
       return undefined;
     }).catch((error: Error): string => {
       if (current()) {
+        const mutation = opening.gateway.mutationSnapshot();
+        if (options.pendingDeleteApply !== undefined && mutation.blocked && mutation.operationId !== undefined) {
+          this.pendingDelete = { operationId: mutation.operationId, apply: options.pendingDeleteApply };
+        } else if (!mutation.blocked) {
+          this.pendingDelete = undefined;
+        }
         this.publish({
           busy: false,
           message: error.message,
           failed: true,
-          mutation: opening.gateway.mutationSnapshot(),
+          mutation,
           clearPreview: true,
           refreshFailed: false,
           recoveryActor: 'none',

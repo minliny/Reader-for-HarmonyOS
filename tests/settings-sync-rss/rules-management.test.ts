@@ -39,7 +39,7 @@ const hooks = registerStrictHarmonyHooks({
   stripEtsDecorators: true,
 });
 const { RulesManagementGateway, RulesMutationOwner } = await import('../../entry/src/main/ets/features/settings/application/RulesManagementGateway.ts');
-const { RulesManagementPresentation } = await import('../../entry/src/main/ets/features/settings/presentation/RulesManagementPresentation.ets');
+const { RulesManagementPresentation, projectRulesRecoveryNotice } = await import('../../entry/src/main/ets/features/settings/presentation/RulesManagementPresentation.ets');
 hooks.deregister();
 
 test('retiring Rules preserves the painted rows and rejects further writes and stale reads', { timeout: 10_000 }, async (t) => {
@@ -1125,6 +1125,136 @@ test('P1-G: confirmed rule saves close the editor even when an unrelated list fa
     assert.ok(unconfirmedErr && unconfirmedErr.length > 0);
     assert.equal(presentation.snapshot.mutation?.blocked, true);
     assert.equal(presentation.snapshot.refreshFailed, false);
+  } finally {
+    await cli.close();
+  }
+});
+
+test('R1-C (real Core): confirmed deletes across all 4 categories remove stale rows immediately when own list fails reload, and unconfirmed deletes reconcile cleanly', { timeout: 15_000 }, async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'reader-rules-r1c-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  let failListMethod: string | undefined;
+  let applyCount = 0;
+  let dropNextApply = false;
+  const cli = await createRealCoreCliRuntime({
+    dataDirectory: dir,
+    beforeDispatch(method) {
+      if (method === 'rules.mutation.apply') applyCount += 1;
+      if (failListMethod !== undefined && method === failListMethod) {
+        throw new Error(`${method} transient failure`);
+      }
+    },
+    async onResult(method) {
+      if (method === 'rules.mutation.apply' && dropNextApply) {
+        dropNextApply = false;
+        throw new Error('dropped ACK after Core delete');
+      }
+    },
+  });
+  try {
+    const port = { ...cli, __current: true };
+    registerRuntimeRequestPort(() => port as unknown as ReaderRuntimeRequestPort, candidate => candidate === port);
+    const presentation = new RulesManagementPresentation();
+    const id = 'r1c-real-core';
+    presentation.open(port as never, id, () => true);
+    while (presentation.snapshot.busy) await nextTurn();
+
+    assert.equal(await presentation.saveReplaceRule({
+      name: 'Replace Keep', pattern: 'a', replacement: 'b', isRegex: false, isEnabled: true, order: 1,
+    }, id), undefined);
+    assert.equal(await presentation.saveReplaceRule({
+      name: 'Replace Remove', pattern: 'c', replacement: 'd', isRegex: false, isEnabled: true, order: 2,
+    }, id), undefined);
+    assert.equal(await presentation.saveTxtTocRule({
+      name: 'Txt Keep', rule: '^ch', example: 'ch1', enable: true, serialNumber: 1,
+    }, id), undefined);
+    assert.equal(await presentation.saveTxtTocRule({
+      name: 'Txt Remove', rule: '^sec', example: 'sec1', enable: true, serialNumber: 2,
+    }, id), undefined);
+    assert.equal(await presentation.saveDictRule({
+      name: 'Dict Keep', urlRule: 'https://dict.example/1/{key}', showRule: '', enabled: true, sortNumber: 1,
+    }, id), undefined);
+    assert.equal(await presentation.saveDictRule({
+      name: 'Dict Remove', urlRule: 'https://dict.example/2/{key}', showRule: '', enabled: true, sortNumber: 2,
+    }, id), undefined);
+    assert.equal(await presentation.saveRuleSubscription({
+      name: 'Sub Keep', url: 'https://sub.example/1.json', type: 0, autoUpdate: true, customOrder: 1,
+    }, id), undefined);
+    assert.equal(await presentation.saveRuleSubscription({
+      name: 'Sub Remove', url: 'https://sub.example/2.json', type: 2, autoUpdate: true, customOrder: 2,
+    }, id), undefined);
+
+    const replaceRemoveId = presentation.snapshot.replaceRules.find(r => r.name === 'Replace Remove')?.id;
+    const txtRemoveId = presentation.snapshot.txtTocRules.find(r => r.name === 'Txt Remove')?.id;
+    const subRemoveId = presentation.snapshot.subscriptions.find(s => s.name === 'Sub Remove')?.id;
+    assert.ok(replaceRemoveId !== undefined && txtRemoveId !== undefined && subRemoveId !== undefined);
+
+    failListMethod = 'replace-rule.list';
+    presentation.deleteReplaceRule(replaceRemoveId, id);
+    while (presentation.snapshot.busy) await nextTurn();
+    assert.deepEqual(presentation.snapshot.replaceRules.map(r => r.name), ['Replace Keep']);
+    assert.equal(presentation.snapshot.refreshFailed, true);
+    assert.equal(presentation.snapshot.message, '已删除，列表刷新失败');
+    assert.equal(projectRulesRecoveryNotice(presentation.snapshot).refreshOnly, true);
+    assert.equal(projectRulesRecoveryNotice(presentation.snapshot).actionLabel, '重新读取');
+
+    failListMethod = 'txt-toc-rule.list';
+    presentation.deleteTxtTocRule(txtRemoveId, id);
+    while (presentation.snapshot.busy) await nextTurn();
+    assert.deepEqual(presentation.snapshot.txtTocRules.map(r => r.name), ['Txt Keep']);
+    assert.equal(presentation.snapshot.refreshFailed, true);
+    assert.equal(presentation.snapshot.message, '已删除，列表刷新失败');
+
+    failListMethod = 'dict-rule.list';
+    presentation.deleteDictRule('Dict Remove', id);
+    while (presentation.snapshot.busy) await nextTurn();
+    assert.deepEqual(presentation.snapshot.dictRules.map(r => r.name), ['Dict Keep']);
+    assert.equal(presentation.snapshot.refreshFailed, true);
+    assert.equal(presentation.snapshot.message, '已删除，列表刷新失败');
+
+    failListMethod = 'rule-sub.list';
+    presentation.deleteRuleSubscription(subRemoveId, id);
+    while (presentation.snapshot.busy) await nextTurn();
+    assert.deepEqual(presentation.snapshot.subscriptions.map(s => s.name), ['Sub Keep']);
+    assert.equal(presentation.snapshot.refreshFailed, true);
+    assert.equal(presentation.snapshot.message, '已删除，列表刷新失败');
+
+    const appliesBeforeRefresh = applyCount;
+    failListMethod = undefined;
+    await presentation.refreshLists(id, presentation.snapshot.readGeneration);
+    assert.equal(applyCount, appliesBeforeRefresh);
+    assert.equal(presentation.snapshot.refreshFailed, false);
+    assert.deepEqual(presentation.snapshot.replaceRules.map(r => r.name), ['Replace Keep']);
+    assert.deepEqual(presentation.snapshot.txtTocRules.map(r => r.name), ['Txt Keep']);
+    assert.deepEqual(presentation.snapshot.dictRules.map(r => r.name), ['Dict Keep']);
+    assert.deepEqual(presentation.snapshot.subscriptions.map(s => s.name), ['Sub Keep']);
+
+    // Unconfirmed delete (dropped ACK) stays in snapshot behind blocked recovery, and reconcile removes it even if list reload fails.
+    dropNextApply = true;
+    presentation.deleteDictRule('Dict Keep', id);
+    while (presentation.snapshot.busy) await nextTurn();
+    assert.deepEqual(presentation.snapshot.dictRules.map(r => r.name), ['Dict Keep']);
+    assert.equal(presentation.snapshot.mutation?.blocked, true);
+    assert.equal(presentation.snapshot.mutation?.confirmation, 'unknown');
+    assert.equal(presentation.snapshot.refreshFailed, false);
+    const pendingNotice = projectRulesRecoveryNotice(presentation.snapshot);
+    assert.equal(pendingNotice.refreshOnly, false);
+    assert.equal(pendingNotice.tag, '规则待处理');
+    assert.equal(pendingNotice.actionLabel, '核对与刷新');
+
+    const appliesBeforeReconcile = applyCount;
+    failListMethod = 'dict-rule.list';
+    presentation.reconcile(id, false, pendingNotice.view.generation);
+    while (presentation.snapshot.busy) await nextTurn();
+    assert.equal(applyCount, appliesBeforeReconcile);
+    assert.equal(presentation.snapshot.mutation?.blocked, false);
+    assert.equal(presentation.snapshot.refreshFailed, true);
+    assert.deepEqual(presentation.snapshot.dictRules, []);
+
+    failListMethod = undefined;
+    await presentation.refreshLists(id, presentation.snapshot.readGeneration);
+    assert.equal(presentation.snapshot.refreshFailed, false);
+    assert.deepEqual(presentation.snapshot.dictRules, []);
   } finally {
     await cli.close();
   }

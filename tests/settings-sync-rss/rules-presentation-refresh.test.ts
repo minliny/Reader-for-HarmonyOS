@@ -24,9 +24,12 @@ interface GatewayHarness {
   persistWaiter?: () => void;
   dropNextApply: boolean;
   rejectNextDict: boolean;
+  deleteCount: number;
   blocked: boolean;
   mutationMessage: string;
   mutationGeneration: number;
+  mutationOperationId?: string;
+  recoverConfirmed?: boolean;
   applyCount: number;
   listCalls: string[];
   replaceRules: ManagedReplaceRule[];
@@ -42,6 +45,7 @@ const harness: GatewayHarness = {
   mutationMessage: '',
   mutationGeneration: 0,
   applyCount: 0,
+  deleteCount: 0,
   listCalls: [],
   replaceRules: [],
   txtTocRules: [],
@@ -66,10 +70,20 @@ export class RulesManagementGateway {
       message: h.blocked ? '上次规则写入尚未确认，请核对' : h.mutationMessage,
       blocked: h.blocked,
       canRetryOriginal: false,
+      operationId: h.mutationOperationId,
       writeStage: 'core',
     };
   }
-  async recoverMutation() { return this.mutationSnapshot(); }
+  async recoverMutation() {
+    const h = globalThis.__rulesRefreshHarness;
+    if (h.recoverConfirmed) {
+      h.recoverConfirmed = false;
+      h.blocked = false;
+      h.mutationMessage = '';
+      h.mutationGeneration += 1;
+    }
+    return this.mutationSnapshot();
+  }
   async maybeList(name, rows) {
     const h = globalThis.__rulesRefreshHarness;
     h.listCalls.push(name);
@@ -171,6 +185,49 @@ export class RulesManagementGateway {
     h.subscriptions.push(saved);
     this.evidence?.confirmed?.();
     return saved;
+  }
+  async deleteWithGuard(remove) {
+    const h = globalThis.__rulesRefreshHarness;
+    if (h.holdPersist) {
+      await new Promise((resolve) => {
+        h.releasePersist = resolve;
+        h.persistWaiter?.();
+      });
+    }
+    h.applyCount += 1;
+    h.deleteCount += 1;
+    if (h.dropNextApply) {
+      h.dropNextApply = false;
+      h.blocked = true;
+      h.mutationMessage = '上次规则写入尚未确认，请核对';
+      h.mutationGeneration += 1;
+      h.mutationOperationId = 'op-delete-' + h.mutationGeneration;
+      remove(h);
+      throw new Error('dropped ACK after Core delete');
+    }
+    h.mutationMessage = '';
+    remove(h);
+    this.evidence?.confirmed?.();
+  }
+  deleteReplaceRule(id) {
+    return this.deleteWithGuard((h) => {
+      h.replaceRules = h.replaceRules.filter((row) => row.id !== id);
+    });
+  }
+  deleteTxtTocRule(id) {
+    return this.deleteWithGuard((h) => {
+      h.txtTocRules = h.txtTocRules.filter((row) => row.id !== id);
+    });
+  }
+  deleteDictRule(name) {
+    return this.deleteWithGuard((h) => {
+      h.dictRules = h.dictRules.filter((row) => row.name !== name);
+    });
+  }
+  deleteRuleSubscription(id) {
+    return this.deleteWithGuard((h) => {
+      h.subscriptions = h.subscriptions.filter((row) => row.id !== id);
+    });
   }
 }
 `;
@@ -342,4 +399,153 @@ test('P1-G: RulesManagementPresentation separates confirmed own-list saves from 
   assert.equal(switchResult, '页面已切换');
   assert.equal(presentation.snapshot.replaceRules.length, countBeforeSwitch);
   assert.equal(presentation.snapshot.replaceRules.some((row: ManagedReplaceRule) => row.name === 'Stale After Switch'), false);
+});
+
+test('R1-C: RulesManagementPresentation immediately removes confirmed deletes across all 4 categories on list read failure and keeps reconcile only for unconfirmed deletes', async () => {
+  harness.failList = undefined;
+  harness.holdList = undefined;
+  harness.holdPersist = false;
+  harness.dropNextApply = false;
+  harness.rejectNextDict = false;
+  harness.blocked = false;
+  harness.mutationMessage = '';
+  harness.mutationGeneration = 0;
+  harness.applyCount = 0;
+  harness.deleteCount = 0;
+  harness.listCalls.length = 0;
+  harness.replaceRules = [
+    {
+      id: 11, name: 'Replace Keep', pattern: 'a', replacement: 'b',
+      scopeTitle: false, scopeSource: false, scopeContent: true, timeoutMillisecond: 3000, isEnabled: true, isRegex: false, order: 1,
+    },
+    {
+      id: 12, name: 'Replace Delete', pattern: 'c', replacement: 'd',
+      scopeTitle: false, scopeSource: false, scopeContent: true, timeoutMillisecond: 3000, isEnabled: true, isRegex: false, order: 2,
+    },
+  ];
+  harness.txtTocRules = [
+    { id: 21, name: 'Txt Keep', rule: '^ch', example: 'ch1', enable: true, serialNumber: 1 },
+    { id: 22, name: 'Txt Delete', rule: '^sec', example: 'sec1', enable: true, serialNumber: 2 },
+  ];
+  harness.dictRules = [
+    { name: 'Dict Keep', urlRule: 'https://dict.example/1/{key}', showRule: '', enabled: true, sortNumber: 1 },
+    { name: 'Dict Delete', urlRule: 'https://dict.example/2/{key}', showRule: '', enabled: true, sortNumber: 2 },
+  ];
+  harness.subscriptions = [
+    { id: 31, name: 'Sub Keep', url: 'https://sub.example/1.json', type: 0, autoUpdate: true, customOrder: 1, update: 0 },
+    { id: 32, name: 'Sub Delete', url: 'https://sub.example/2.json', type: 2, autoUpdate: true, customOrder: 2, update: 0 },
+  ];
+
+  const owner = { __current: true };
+  const presentation = new RulesManagementPresentation();
+  const id = 'r1c-delete-rules';
+  presentation.open(owner as never, id, () => true);
+  while (presentation.snapshot.busy) await nextTurn();
+  assert.equal(presentation.snapshot.replaceRules.length, 2);
+  assert.equal(presentation.snapshot.txtTocRules.length, 2);
+  assert.equal(presentation.snapshot.dictRules.length, 2);
+  assert.equal(presentation.snapshot.subscriptions.length, 2);
+
+  // 1. ReplaceRule confirmed delete while replace-rule.list fails -> removed immediately, refreshOnly notice.
+  harness.failList = 'replace-rule.list';
+  presentation.deleteReplaceRule(12, id);
+  while (presentation.snapshot.busy) await nextTurn();
+  assert.equal(presentation.snapshot.replaceRules.length, 1);
+  assert.deepEqual(presentation.snapshot.replaceRules.map(r => r.id), [11]);
+  assert.equal(presentation.snapshot.refreshFailed, true);
+  assert.equal(presentation.snapshot.failed, true);
+  assert.equal(presentation.snapshot.message, '已删除，列表刷新失败');
+  const replaceNotice = projectRulesRecoveryNotice(presentation.snapshot);
+  assert.equal(replaceNotice.refreshOnly, true);
+  assert.equal(replaceNotice.tag, '列表刷新失败');
+  assert.equal(replaceNotice.actionLabel, '重新读取');
+  assert.equal(replaceNotice.secondaryActionLabel, '');
+
+  // 2. TxtTocRule confirmed delete while txt-toc-rule.list fails -> removed immediately, refreshOnly notice.
+  harness.failList = 'txt-toc-rule.list';
+  presentation.deleteTxtTocRule(22, id);
+  while (presentation.snapshot.busy) await nextTurn();
+  assert.equal(presentation.snapshot.txtTocRules.length, 1);
+  assert.deepEqual(presentation.snapshot.txtTocRules.map(r => r.id), [21]);
+  assert.equal(presentation.snapshot.refreshFailed, true);
+  assert.equal(presentation.snapshot.message, '已删除，列表刷新失败');
+  assert.equal(projectRulesRecoveryNotice(presentation.snapshot).refreshOnly, true);
+
+  // 3. DictRule confirmed delete while dict-rule.list fails -> removed immediately, refreshOnly notice.
+  harness.failList = 'dict-rule.list';
+  presentation.deleteDictRule('Dict Delete', id);
+  while (presentation.snapshot.busy) await nextTurn();
+  assert.equal(presentation.snapshot.dictRules.length, 1);
+  assert.deepEqual(presentation.snapshot.dictRules.map(r => r.name), ['Dict Keep']);
+  assert.equal(presentation.snapshot.refreshFailed, true);
+  assert.equal(presentation.snapshot.message, '已删除，列表刷新失败');
+  assert.equal(projectRulesRecoveryNotice(presentation.snapshot).refreshOnly, true);
+
+  // 4. RuleSubscription confirmed delete while rule-sub.list fails -> removed immediately, refreshOnly notice.
+  harness.failList = 'rule-sub.list';
+  presentation.deleteRuleSubscription(32, id);
+  while (presentation.snapshot.busy) await nextTurn();
+  assert.equal(presentation.snapshot.subscriptions.length, 1);
+  assert.deepEqual(presentation.snapshot.subscriptions.map(s => s.id), [31]);
+  assert.equal(presentation.snapshot.refreshFailed, true);
+  assert.equal(presentation.snapshot.message, '已删除，列表刷新失败');
+  assert.equal(projectRulesRecoveryNotice(presentation.snapshot).refreshOnly, true);
+
+  // 5. Pure read-only retry recovers without dispatching any write or delete.
+  const appliesBeforeRefresh = harness.applyCount;
+  const deletesBeforeRefresh = harness.deleteCount;
+  harness.failList = undefined;
+  await presentation.refreshLists(id, presentation.snapshot.readGeneration);
+  assert.equal(harness.applyCount, appliesBeforeRefresh);
+  assert.equal(harness.deleteCount, deletesBeforeRefresh);
+  assert.equal(presentation.snapshot.refreshFailed, false);
+  assert.equal(presentation.snapshot.failed, false);
+
+  // 6. Unconfirmed delete (unknown / dropped ACK) keeps row and uses reconcile path, NOT refreshOnly;
+  //    once reconcile confirms it even while list read fails, the deleted row is removed immediately.
+  harness.dropNextApply = true;
+  presentation.deleteDictRule('Dict Keep', id);
+  while (presentation.snapshot.busy) await nextTurn();
+  assert.deepEqual(presentation.snapshot.dictRules.map(r => r.name), ['Dict Keep']);
+  assert.equal(presentation.snapshot.mutation?.blocked, true);
+  assert.equal(presentation.snapshot.mutation?.confirmation, 'unknown');
+  assert.equal(presentation.snapshot.refreshFailed, false);
+  const blockedNotice = projectRulesRecoveryNotice(presentation.snapshot);
+  assert.equal(blockedNotice.refreshOnly, false);
+  assert.equal(blockedNotice.tag, '规则待处理');
+  assert.equal(blockedNotice.actionLabel, '核对与刷新');
+
+  harness.recoverConfirmed = true;
+  harness.failList = 'dict-rule.list';
+  presentation.reconcile(id, false, blockedNotice.view.generation);
+  while (presentation.snapshot.busy) await nextTurn();
+  assert.deepEqual(presentation.snapshot.dictRules, []);
+  assert.equal(presentation.snapshot.mutation?.blocked, false);
+  assert.equal(presentation.snapshot.refreshFailed, true);
+  assert.equal(projectRulesRecoveryNotice(presentation.snapshot).refreshOnly, true);
+  harness.failList = undefined;
+  await presentation.refreshLists(id, presentation.snapshot.readGeneration);
+  assert.equal(presentation.snapshot.refreshFailed, false);
+
+  // 7. Identity switch during async delete does not mutate the newly opened snapshot.
+  harness.blocked = false;
+  harness.mutationMessage = '';
+  harness.holdPersist = true;
+  const deleteReady = new Promise<void>((resolve) => { harness.persistWaiter = resolve; });
+  presentation.deleteReplaceRule(11, id);
+  await deleteReady;
+  const switchedId = 'r1c-reopened-identity';
+  harness.replaceRules = [
+    {
+      id: 11, name: 'Reopened Same Id', pattern: 'x', replacement: 'y',
+      scopeTitle: false, scopeSource: false, scopeContent: true, timeoutMillisecond: 3000, isEnabled: true, isRegex: false, order: 1,
+    },
+  ];
+  presentation.open({ __current: true } as never, switchedId, () => true);
+  while (presentation.snapshot.busy) await nextTurn();
+  harness.holdPersist = false;
+  harness.releasePersist?.();
+  await nextTurn();
+  await nextTurn();
+  assert.deepEqual(presentation.snapshot.replaceRules.map(r => r.id), [11]);
 });
