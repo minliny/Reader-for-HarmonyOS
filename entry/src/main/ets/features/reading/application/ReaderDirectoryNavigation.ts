@@ -14,6 +14,10 @@ export interface ReaderDirectoryIdentity {
 export interface ReaderDirectoryNavigationReady {
   status: 'ready';
   identity?: ReaderDirectoryIdentity;
+  /** Non-collapsing book/source scope key when open.v1 omits identity. */
+  scopeKey?: string;
+  /** Non-collapsing filter/sort/fold signature for page-cache prefix isolation. */
+  querySignature?: string;
   viewId: string;
   navigationRevision: string;
   visibleTotal: number;
@@ -79,6 +83,14 @@ const MAX_VISIBLE_NODES: number = 1000000;
 
 export function readerDirectoryScopeKey(sourceId: string, bookId: string): string {
   return `${sourceId.length}:${sourceId}${bookId.length}:${bookId}`;
+}
+
+export function readerDirectoryQuerySignature(
+  query?: string,
+  descending?: boolean,
+  collapsedNodeIds?: string[],
+): string {
+  return JSON.stringify([query ?? '', descending === true, (collapsedNodeIds ?? []).slice().sort()]);
 }
 
 function object(value: unknown, label: string): Record<string, unknown> {
@@ -307,6 +319,10 @@ export class ReaderDirectoryNavigationGateway implements ReaderDirectoryNavigati
     const response = await this.runtime.request(v2 ? 'reading.directory.view.open.v2' : 'reading.directory.view.open.v1', params, options);
     if (isCurrent !== undefined && !isCurrent()) throw new Error('directory request was superseded');
     const opened = decodeReaderDirectoryOpen(response.data);
+    if (opened.status === 'ready') {
+      opened.scopeKey = readerDirectoryScopeKey(query.sourceId ?? 'local', query.bookId);
+      opened.querySignature = readerDirectoryQuerySignature(query.query, query.descending, query.collapsedNodeIds);
+    }
     if (v2 && opened.status === 'ready') {
       if (opened.visibleTotal > 50000) throw new Error('directory resource limit exceeded');
       opened.nodes = normalizeV2DirectoryNodes(opened.nodes);
@@ -547,9 +563,21 @@ export function readerDirectoryBookState(scope: string, create: boolean = false)
   if (books.size > 8) books.delete(books.keys().next().value as string);
   return state;
 }
+const directoryStateResetListeners: Set<() => void> = new Set<() => void>();
+
+export function registerReaderDirectoryStateReset(listener: () => void): () => void {
+  directoryStateResetListeners.add(listener);
+  return (): void => {
+    directoryStateResetListeners.delete(listener);
+  };
+}
+
 export function clearReaderDirectoryBookStates(): void {
   books.clear();
   pendingNavigationBackfill.clear();
+  for (const listener of Array.from(directoryStateResetListeners)) {
+    try { listener(); } catch (_) { /* Reset listener failure does not block clearing book states. */ }
+  }
 }
 
 const scrollIntentObservers: Map<string, Set<() => void>> = new Map<string, Set<() => void>>();
@@ -649,6 +677,7 @@ export async function openReaderDirectoryNavigation(gateway: ReaderDirectoryNavi
   }
   // An explicit display override belongs to this view; Full keeps its folds.
   const collapsedNodeIds = query.collapsedNodeIds ?? readerDirectoryCollapsedIds(stateKey);
+  let activeCollapsedIds: string[] = collapsedNodeIds;
   let opened = await gateway.open({ ...query, collapsedNodeIds }, isCurrent);
   if (opened.status !== 'ready' || !isCurrent()) {
     if (isCurrent() && opened.status === 'unavailable') onUnavailable?.(opened.reason);
@@ -657,6 +686,7 @@ export async function openReaderDirectoryNavigation(gateway: ReaderDirectoryNavi
   if (!readerDirectoryAdmitRevision(stateKey, opened.navigationRevision)) {
     // A new source revision invalidates stored node ids. Reopen with the
     // documented default-expanded state before publishing a visible view.
+    activeCollapsedIds = [];
     opened = await gateway.open({ ...query, collapsedNodeIds: [] }, isCurrent);
     if (opened.status !== 'ready' || !isCurrent()) {
       if (isCurrent() && opened.status === 'unavailable') onUnavailable?.(opened.reason);
@@ -671,10 +701,13 @@ export async function openReaderDirectoryNavigation(gateway: ReaderDirectoryNavi
       new Set<string>(collapsedNodeIds);
     for (let depth = 0; depth < 33 && opened.currentAncestorNodeId !== undefined; depth += 1) {
       if (expandedIds === undefined || !expandedIds.delete(opened.currentAncestorNodeId)) break;
-      opened = await gateway.open({ ...query, collapsedNodeIds: Array.from(expandedIds) }, isCurrent);
+      activeCollapsedIds = Array.from(expandedIds);
+      opened = await gateway.open({ ...query, collapsedNodeIds: activeCollapsedIds }, isCurrent);
       if (opened.status !== 'ready' || !isCurrent()) return undefined;
     }
     opened.locateCurrent = true;
   }
+  opened.scopeKey ??= stateKey;
+  opened.querySignature ??= readerDirectoryQuerySignature(query.query, query.descending, activeCollapsedIds);
   return opened;
 }

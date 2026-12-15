@@ -68,6 +68,7 @@ export class ReaderHostLocalBookAssets {
   private static readonly StageSpaceReserveBytes = 16 * 1024 * 1024;
   private static readonly stageRecoveries = new Map<string, Promise<void>>();
   private static readonly stageScanLanes = new Map<string, AsyncSerialLane>();
+  private static readonly activeScanCounts = new Map<string, number>();
   private static readonly deferredStages = new Map<string, string[]>();
   private static readonly releasesDuringScan = new Map<string, Set<string>>();
   private static readonly activeStageNames = new Map<string, Set<string>>();
@@ -130,6 +131,23 @@ export class ReaderHostLocalBookAssets {
     return ReaderHostLocalBookAssets.activeStageNames.get(directory)?.has(stageName) === true;
   }
 
+  private static resetIdleCachesFor(directory: string, filesDir: string): void {
+    ReaderHostLocalBookAssets.stageRecoveries.delete(directory);
+    ReaderHostLocalBookAssets.deferredStages.delete(directory);
+    if ((ReaderHostLocalBookAssets.activeScanCounts.get(directory) ?? 0) === 0) {
+      ReaderHostLocalBookAssets.stageScanLanes.delete(directory);
+      ReaderHostLocalBookAssets.releasesDuringScan.delete(directory);
+    }
+    const active = ReaderHostLocalBookAssets.activeStageNames.get(directory);
+    if (active !== undefined && active.size === 0) {
+      ReaderHostLocalBookAssets.activeStageNames.delete(directory);
+    }
+    const reserved = ReaderHostLocalBookAssets.stagingReservations.get(filesDir);
+    if (reserved !== undefined && reserved <= 0) {
+      ReaderHostLocalBookAssets.stagingReservations.delete(filesDir);
+    }
+  }
+
   setCoreStageReconciler(reconciler: (() => Promise<void>) | undefined): void {
     this.coreStageReconciler = reconciler;
   }
@@ -149,9 +167,14 @@ export class ReaderHostLocalBookAssets {
     this.startsNewWork = startsNewWork;
     this.foreground = scope === undefined ? undefined : readerForegroundWork(scope);
     const directory = this.localBookStageDirectory();
+    const filesDir = context.filesDir;
     if (scope !== undefined) registerLibraryActivationCacheReset((): void => {
-      ReaderHostLocalBookAssets.stageRecoveries.delete(directory);
-      ReaderHostLocalBookAssets.deferredStages.delete(directory);
+      const currentDirectory = this.localBookStageDirectory();
+      const currentFilesDir = this.context.filesDir;
+      ReaderHostLocalBookAssets.resetIdleCachesFor(currentDirectory, currentFilesDir);
+      if (currentDirectory !== directory || currentFilesDir !== filesDir) {
+        ReaderHostLocalBookAssets.resetIdleCachesFor(directory, filesDir);
+      }
     }, scope);
     void this.stageRecoveryFor(directory).catch((): void => { /* Hash admission retries a failed inventory. */ });
   }
@@ -560,7 +583,9 @@ export class ReaderHostLocalBookAssets {
         return this.digestToHex(output.data);
       } finally {
         const currentReserved = ReaderHostLocalBookAssets.stagingReservations.get(this.context.filesDir) ?? 0;
-        ReaderHostLocalBookAssets.stagingReservations.set(this.context.filesDir, Math.max(0, currentReserved - stat.size));
+        const remaining = Math.max(0, currentReserved - stat.size);
+        if (remaining === 0) ReaderHostLocalBookAssets.stagingReservations.delete(this.context.filesDir);
+        else ReaderHostLocalBookAssets.stagingReservations.set(this.context.filesDir, remaining);
       }
     });
   }
@@ -631,6 +656,10 @@ export class ReaderHostLocalBookAssets {
     onVerifiedComplete: (stagePath: string, hash: string, ext: string) => Promise<boolean>,
   ): Promise<boolean> {
     const directory = this.localBookStageDirectory();
+    ReaderHostLocalBookAssets.activeScanCounts.set(
+      directory,
+      (ReaderHostLocalBookAssets.activeScanCounts.get(directory) ?? 0) + 1,
+    );
     return ReaderHostLocalBookAssets.stageScanLaneFor(directory).enqueue(async (): Promise<boolean> => {
       const released = new Set<string>();
       ReaderHostLocalBookAssets.releasesDuringScan.set(directory, released);
@@ -677,6 +706,9 @@ export class ReaderHostLocalBookAssets {
         return deferred.size === 0;
       } finally {
         ReaderHostLocalBookAssets.releasesDuringScan.delete(directory);
+        const remainingScans = (ReaderHostLocalBookAssets.activeScanCounts.get(directory) ?? 1) - 1;
+        if (remainingScans <= 0) ReaderHostLocalBookAssets.activeScanCounts.delete(directory);
+        else ReaderHostLocalBookAssets.activeScanCounts.set(directory, remainingScans);
       }
     });
   }

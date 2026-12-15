@@ -307,6 +307,7 @@ export class ReadingImageDiskCache {
   private authority: MangaStorageAuthority | undefined;
   private display: MangaExternalStorage | undefined;
   private authorityReady: Promise<void> | undefined;
+  private authorityReadyEpoch: number = -1;
   private limits: () => Promise<ReadingStorageLimits> = async (): Promise<ReadingStorageLimits> => ({ expiryDays: 7 });
   private serial: number = 0;
   private revision: number = 0;
@@ -1057,16 +1058,23 @@ export class ReadingImageDiskCache {
   private async readPending(): Promise<void> {
     while (true) {
       const authority = this.authority;
-      const request = this.authorityReady ??= (async (): Promise<void> => {
-        const grants = await authority?.pending() ?? [];
-        if (authority !== this.authority) return;
-        this.pending.clear();
-        for (const grant of grants) this.pending.set(ownerKey(grant), grant);
-        this.restoreBlocked = false;
+      const epoch = this.restoreEpoch;
+      if (this.authorityReadyEpoch !== epoch) {
+        this.authorityReady = undefined;
+      }
+      const request = this.authorityReady ??= ((): Promise<void> => {
+        this.authorityReadyEpoch = epoch;
+        return (async (): Promise<void> => {
+          const grants = await authority?.pending() ?? [];
+          if (authority !== this.authority || epoch !== this.restoreEpoch) return;
+          this.pending.clear();
+          for (const grant of grants) this.pending.set(ownerKey(grant), grant);
+          this.restoreBlocked = false;
+        })();
       })();
       try {
         await request;
-        if (authority !== this.authority) {
+        if (authority !== this.authority || epoch !== this.restoreEpoch) {
           if (this.authorityReady === request) this.authorityReady = undefined;
           continue;
         }
@@ -1079,6 +1087,7 @@ export class ReadingImageDiskCache {
   }
   async withMangaStorageRestore<T>(restore: () => Promise<T>): Promise<T> {
     this.restoring++; this.restoreEpoch++; this.revision++;
+    this.authorityReady = undefined;
     this.invalidateLedger(true);
     try {
       await Promise.all(this.lanes.map(lane => lane.enqueue(async (): Promise<void> => {})));

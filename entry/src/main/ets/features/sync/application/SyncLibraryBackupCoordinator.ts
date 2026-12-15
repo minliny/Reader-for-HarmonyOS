@@ -27,6 +27,7 @@ import {
   type WebDavAutoBackupState,
 } from './WebDavAutoBackupPolicy';
 import {
+  readWebDavAutoBackupPreferences,
   readWebDavAutoBackupState,
   readWebDavIncludeOriginals,
   recordWebDavAutoBackupAttempt,
@@ -162,82 +163,121 @@ export class SyncLibraryBackupCoordinator {
 
   async runAutoLibraryBackup(trigger: 'foreground' | 'background', recovery: LocalRecoveryClient,
     current: () => boolean, retryAttemptAt?: number, recordAttempt?: (at: number) => void): Promise<'skipped' | 'unchanged' | 'exported' | 'failed'> {
-    if (!current() || !this.isOwner()) return 'skipped';
-    const context = this.runtimeOwner.getUIAbilityContext().getApplicationContext();
-    let auto: WebDavAutoBackupState;
-    let includeOriginals = false;
-    try {
-      auto = await readWebDavAutoBackupState(context);
-      if (!shouldRunWebDavAutoBackup(trigger, auto, Date.now(), retryAttemptAt)) return 'skipped';
-      const saved = await this.credentials.loadSerializedState();
-      if (libraryProviderIdentity(saved) === undefined || !saved.config?.backupPassword) return 'skipped';
-      includeOriginals = await readWebDavIncludeOriginals(context);
-      if (!current()) return 'skipped';
-    } catch (_) {
+    if (!current() || !this.isOwner() ||
+      SyncLibraryBackupCoordinator.libraryOperations.has(this.runtimeOwner) ||
+      SyncLibraryBackupCoordinator.libraryStaging.has(this.runtimeOwner)) {
       return 'skipped';
     }
-    const attemptAt = Date.now();
-    await recordWebDavAutoBackupAttempt(context, attemptAt, recordAttempt);
-    const result = await this.runCapture(recovery, includeOriginals, current, auto);
-    if (result.state === 'exported' || result.state === 'unchanged') return result.state;
-    return result.state === 'cancelled' ? 'skipped' : 'failed';
+    SyncLibraryBackupCoordinator.libraryOperations.add(this.runtimeOwner);
+    SyncLibraryBackupCoordinator.libraryStaging.add(this.runtimeOwner);
+    try {
+      const context = this.runtimeOwner.getUIAbilityContext().getApplicationContext();
+      let auto: WebDavAutoBackupState;
+      let includeOriginals = false;
+      try {
+        auto = await readWebDavAutoBackupState(context);
+        if (!shouldRunWebDavAutoBackup(trigger, auto, Date.now(), retryAttemptAt)) return 'skipped';
+        const saved = await this.credentials.loadSerializedState();
+        if (libraryProviderIdentity(saved) === undefined || !saved.config?.backupPassword) return 'skipped';
+        const latest = await readWebDavAutoBackupPreferences(context);
+        auto = latest.state;
+        includeOriginals = latest.includeOriginals;
+        if (!shouldRunWebDavAutoBackup(trigger, auto, Date.now(), retryAttemptAt)) return 'skipped';
+        if (!current() || !this.isOwner()) return 'skipped';
+      } catch (_) {
+        return 'skipped';
+      }
+      const attemptAt = Date.now();
+      await recordWebDavAutoBackupAttempt(context, attemptAt, recordAttempt);
+      const result = await this.runCaptureGuarded(recovery, includeOriginals, current, auto);
+      if (result.state === 'exported' || result.state === 'unchanged') return result.state;
+      return result.state === 'cancelled' ? 'skipped' : 'failed';
+    } finally {
+      SyncLibraryBackupCoordinator.libraryStaging.delete(this.runtimeOwner);
+      SyncLibraryBackupCoordinator.libraryOperations.delete(this.runtimeOwner);
+    }
   }
 
   private runCapture(recovery: LocalRecoveryClient, includeOriginals: boolean, current: () => boolean,
     auto?: WebDavAutoBackupState): Promise<SyncLibraryBackupResult> {
-    return this.runLibraryOperation(current, async (provider: SyncLibraryProvider): Promise<SyncLibraryBackupResult> => {
-      const root = this.libraryDirectory(provider.identity);
-      if (!(await fileIo.access(root))) await fileIo.mkdir(root, true);
-      const workDir = `${root}/work-${auto === undefined ? 'backup' : 'auto'}-${Date.now()}`;
-      await fileIo.mkdir(workDir, true);
-      try {
-        const captured = await recovery.captureForWebDav(provider.config.backupPassword, includeOriginals, current);
-        if (!('kind' in captured)) {
-          const state = captured.state;
-          if (auto !== undefined || state === 'tooLarge' || state === 'rejected' ||
-            state === 'cancelled' || state === 'interrupted') return captured;
-          return { state: 'failed' };
-        }
-        await provider.assertCurrent();
-        const originalDigests = includeOriginals
-          ? Array.from(new Set(captured.books.map((book): string => book.sha256))).sort()
-          : [];
-        const businessDigest = captured.businessSha256 === undefined ? undefined :
-          await recoveryDigest(recoveryUtf8(JSON.stringify([captured.businessSha256, includeOriginals, originalDigests])));
-        const matchesBusiness = businessDigest !== undefined && auto !== undefined &&
-          auto.lastBusinessDigest === businessDigest &&
-          auto.lastProviderIdentity === provider.identity &&
-          auto.lastIncludeOriginals === includeOriginals;
-        const matchesLegacyCipher = businessDigest === undefined && auto !== undefined &&
-          auto.lastPackageSha256.length > 0 && auto.lastPackageSha256 === captured.packageSha256 &&
-          (auto.lastProviderIdentity === undefined || auto.lastProviderIdentity === provider.identity) &&
-          (auto.lastIncludeOriginals === undefined || auto.lastIncludeOriginals === includeOriginals);
-        if (matchesBusiness || matchesLegacyCipher) {
-          await this.recordSuccess(Date.now(), captured.packageSha256, provider.identity, businessDigest, includeOriginals);
-          return { state: 'unchanged' };
-        }
-        const originalArchives: WebDavBookArchiveRef[] = [];
-        if (includeOriginals) {
-          const publishedBooks = new Set<string>();
-          for (const book of captured.books) {
-            if (publishedBooks.has(book.sha256)) continue;
-            const encryptedSha256 = await provider.transport.publishBookArchive(
-              book.sha256, book.sourceFormat, book.path, book.byteLength, provider.config.backupPassword, workDir);
-            originalArchives.push({ bookSha256: book.sha256, encryptedSha256 });
-            publishedBooks.add(book.sha256);
-          }
-        }
-        const createdAt = Date.now();
-        const published = await this.publishCapturedMetadataPackage(provider, workDir, createdAt, captured, includeOriginals, originalArchives);
-        if (published.state === 'exported') {
-          await this.recordSuccess(createdAt, captured.packageSha256, provider.identity, businessDigest, includeOriginals);
-          if (auto !== undefined) await this.pruneArchives(provider.transport, current);
-        }
-        return published;
-      } finally {
-        await this.unlinkDirectoryRecursive(workDir);
+    return this.runLibraryOperation(current, (provider: SyncLibraryProvider): Promise<SyncLibraryBackupResult> =>
+      this.executeCapture(provider, recovery, includeOriginals, current, auto), 'staging');
+  }
+
+  private runCaptureGuarded(recovery: LocalRecoveryClient, includeOriginals: boolean, current: () => boolean,
+    auto: WebDavAutoBackupState): Promise<SyncLibraryBackupResult> {
+    return this.runGuardedLibraryOperation(current, (provider: SyncLibraryProvider): Promise<SyncLibraryBackupResult> =>
+      this.executeCapture(provider, recovery, includeOriginals, current, auto));
+  }
+
+  private async executeCapture(provider: SyncLibraryProvider, recovery: LocalRecoveryClient, includeOriginals: boolean,
+    current: () => boolean, auto?: WebDavAutoBackupState): Promise<SyncLibraryBackupResult> {
+    let effectiveIncludeOriginals = includeOriginals;
+    if (auto !== undefined) {
+      const latest = await readWebDavAutoBackupPreferences(this.runtimeOwner.getUIAbilityContext().getApplicationContext());
+      if (latest.state.frequency === 'off' || !current() || !this.isOwner()) {
+        return { state: 'cancelled' };
       }
-    }, 'staging');
+      effectiveIncludeOriginals = latest.includeOriginals;
+    }
+    const root = this.libraryDirectory(provider.identity);
+    if (!(await fileIo.access(root))) await fileIo.mkdir(root, true);
+    const workDir = `${root}/work-${auto === undefined ? 'backup' : 'auto'}-${Date.now()}`;
+    await fileIo.mkdir(workDir, true);
+    try {
+      const captured = await recovery.captureForWebDav(provider.config.backupPassword, effectiveIncludeOriginals, current);
+      if (!('kind' in captured)) {
+        const state = captured.state;
+        if (auto !== undefined || state === 'tooLarge' || state === 'rejected' ||
+          state === 'cancelled' || state === 'interrupted') return captured;
+        return { state: 'failed' };
+      }
+      await provider.assertCurrent();
+      if (auto !== undefined) {
+        const afterCapture = await readWebDavAutoBackupPreferences(this.runtimeOwner.getUIAbilityContext().getApplicationContext());
+        if (afterCapture.state.frequency === 'off' || afterCapture.includeOriginals !== effectiveIncludeOriginals ||
+          !current() || !this.isOwner()) {
+          return { state: 'cancelled' };
+        }
+      }
+      const originalDigests = effectiveIncludeOriginals
+        ? Array.from(new Set(captured.books.map((book): string => book.sha256))).sort()
+        : [];
+      const businessDigest = captured.businessSha256 === undefined ? undefined :
+        await recoveryDigest(recoveryUtf8(JSON.stringify([captured.businessSha256, effectiveIncludeOriginals, originalDigests])));
+      const matchesBusiness = businessDigest !== undefined && auto !== undefined &&
+        auto.lastBusinessDigest === businessDigest &&
+        auto.lastProviderIdentity === provider.identity &&
+        auto.lastIncludeOriginals === effectiveIncludeOriginals;
+      const matchesLegacyCipher = businessDigest === undefined && auto !== undefined &&
+        auto.lastPackageSha256.length > 0 && auto.lastPackageSha256 === captured.packageSha256 &&
+        (auto.lastProviderIdentity === undefined || auto.lastProviderIdentity === provider.identity) &&
+        (auto.lastIncludeOriginals === undefined || auto.lastIncludeOriginals === effectiveIncludeOriginals);
+      if (matchesBusiness || matchesLegacyCipher) {
+        await this.recordSuccess(Date.now(), captured.packageSha256, provider.identity, businessDigest, effectiveIncludeOriginals);
+        return { state: 'unchanged' };
+      }
+      const originalArchives: WebDavBookArchiveRef[] = [];
+      if (effectiveIncludeOriginals) {
+        const publishedBooks = new Set<string>();
+        for (const book of captured.books) {
+          if (publishedBooks.has(book.sha256)) continue;
+          const encryptedSha256 = await provider.transport.publishBookArchive(
+            book.sha256, book.sourceFormat, book.path, book.byteLength, provider.config.backupPassword, workDir);
+          originalArchives.push({ bookSha256: book.sha256, encryptedSha256 });
+          publishedBooks.add(book.sha256);
+        }
+      }
+      const createdAt = Date.now();
+      const published = await this.publishCapturedMetadataPackage(provider, workDir, createdAt, captured, effectiveIncludeOriginals, originalArchives);
+      if (published.state === 'exported') {
+        await this.recordSuccess(createdAt, captured.packageSha256, provider.identity, businessDigest, effectiveIncludeOriginals);
+        if (auto !== undefined) await this.pruneArchives(provider.transport, current);
+      }
+      return published;
+    } finally {
+      await this.unlinkDirectoryRecursive(workDir);
+    }
   }
 
   private async recordSuccess(createdAt: number, checksum: string, providerIdentity: string,
@@ -439,6 +479,18 @@ export class SyncLibraryBackupCoordinator {
     SyncLibraryBackupCoordinator.libraryOperations.add(this.runtimeOwner);
     if (usesStaging) SyncLibraryBackupCoordinator.libraryStaging.add(this.runtimeOwner);
     try {
+      return await this.runGuardedLibraryOperation(current, action);
+    } finally {
+      if (usesStaging) SyncLibraryBackupCoordinator.libraryStaging.delete(this.runtimeOwner);
+      SyncLibraryBackupCoordinator.libraryOperations.delete(this.runtimeOwner);
+    }
+  }
+
+  private async runGuardedLibraryOperation(
+    current: () => boolean,
+    action: (provider: SyncLibraryProvider) => Promise<SyncLibraryBackupResult>,
+  ): Promise<SyncLibraryBackupResult> {
+    try {
       this.assertOwner();
       await this.credentials.requireConfigSettled();
       const saved = await this.credentials.loadSerializedState();
@@ -473,9 +525,6 @@ export class SyncLibraryBackupCoordinator {
         }
       }
       return { state: 'failed' };
-    } finally {
-      if (usesStaging) SyncLibraryBackupCoordinator.libraryStaging.delete(this.runtimeOwner);
-      SyncLibraryBackupCoordinator.libraryOperations.delete(this.runtimeOwner);
     }
   }
 
