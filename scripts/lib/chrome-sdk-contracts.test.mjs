@@ -2410,3 +2410,74 @@ test('RulesManagementPage header add action passes plus symbol so native title b
   assert.equal(property(barOpts, 'trailingWidthVp').getText(), '56');
   expectBuilder(barOpts, 'trailing', 'trailingAction');
 });
+
+test('P1-D #14 & #15: ReaderStandardPage scales classic fallback header height and SharedDownloadScene aligns normal vs selecting header actions and count slot', () => {
+  const stdFile = 'ui/layout/ReaderStandardPage.ets';
+  const headerHeightBody = method(stdFile, 'headerHeight');
+  assert.ok(descendants(headerHeightBody, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.fallbackHeaderBarHeight').length >= 1,
+  'ReaderStandardPage.headerHeight must use scaled fallbackHeaderBarHeight');
+  const fallbackDecl = method(stdFile, 'fallbackHeaderBarHeight');
+  assert.ok(descendants(fallbackDecl, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'readerScaledBarHeight').length >= 2,
+  'ReaderStandardPage.fallbackHeaderBarHeight must compute scaled floating & non-floating heights via readerScaledBarHeight');
+
+  const downloadFile = 'features/downloads/ui/SharedDownloadScene.ets';
+  const downloadTree = parse(`entry/src/main/ets/${downloadFile}`);
+  const headerActionsBody = method(downloadFile, 'headerActions', 'SharedDownloadScene');
+  const actionObjects = descendants(headerActionsBody, ts.isObjectLiteralExpression);
+  const manageAction = actionObjects.find(obj =>
+    obj.properties.some(p => ts.isPropertyAssignment(p) && p.name.getText() === 'id' && p.initializer.getText() === "'reader-download:manage'"));
+  assert.ok(manageAction !== undefined, 'headerActions must define reader-download:manage');
+  assert.equal(
+    manageAction.properties.some(p => ts.isPropertyAssignment(p) && p.name.getText() === 'borderless' && p.initializer.kind === ts.SyntaxKind.TrueKeyword),
+    false,
+    'Normal-state manage action must not use borderless: true',
+  );
+  assert.ok(
+    manageAction.properties.some(p => ts.isPropertyAssignment(p) && p.name.getText() === 'symbol'),
+    'Normal-state manage action must provide a symbol so native mode renders circular glass icon and classic narrow mode uses headerTrailing tonal capsule',
+  );
+
+  for (const selectId of ["'reader-download:select-all'", "'reader-download:manage-cancel'"]) {
+    const obj = actionObjects.find(o =>
+      o.properties.some(p => ts.isPropertyAssignment(p) && p.name.getText() === 'id' && p.initializer.getText() === selectId));
+    assert.ok(obj !== undefined, `headerActions must define ${selectId}`);
+    assert.equal(
+      obj.properties.some(p => ts.isPropertyAssignment(p) && p.name.getText() === 'borderless' && p.initializer.kind === ts.SyntaxKind.TrueKeyword),
+      true,
+      `Selecting-state action ${selectId} must preserve borderless: true`,
+    );
+  }
+
+  const trailingBody = method(downloadFile, 'headerTrailing', 'SharedDownloadScene');
+  const manageBtn = one(components(trailingBody, 'ReaderButton').filter(btn =>
+    property(btn.arguments[0], 'focusId').text === 'reader-download:manage'), 'wide/classic manage ReaderButton');
+  assert.equal(property(manageBtn.arguments[0], 'variant').text, 'tonal');
+  assert.equal(property(manageBtn.arguments[0], 'visualSize').text, 'small');
+  assert.equal(property(manageBtn.arguments[0], 'actionEnabled').getText(), 'this.manageActionEnabled()');
+  assert.equal(property(manageAction, 'enabled').getText(), 'this.manageActionEnabled()');
+
+  const listItemsBody = method(downloadFile, 'listItems', 'SharedDownloadScene');
+  const optionGroup = one(components(listItemsBody, 'ReaderOptionGroup'), 'download type ReaderOptionGroup');
+  assert.ok(optionGroup.arguments[0].properties.some(p => ts.isPropertyAssignment(p) && p.name.getText() === 'availableWidth'),
+    'SharedDownloadScene must pass availableWidth to ReaderOptionGroup');
+
+  const journeyFile = 'app/composition/ReaderDownloadJourney.ets';
+  const journeyOpen = method(journeyFile, 'open', 'ReaderDownloadJourney');
+  const openCalls = descendants(journeyOpen, node => ts.isCallExpression(node) &&
+    ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'open');
+  const downloadsOpenCall = openCalls.find(call => call.expression.expression.getText() === 'this.ports.downloads()');
+  assert.ok(downloadsOpenCall !== undefined);
+  assert.ok(downloadsOpenCall.arguments.some(arg => arg.getText().includes('shelfBooks')),
+    'ReaderDownloadJourney.open must pass ports.shelfBooks() seed summary to downloads().open');
+
+  // Count text placeholder stays mounted even while loading with 0 rows
+  const countTexts = descendants(listItemsBody, node =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    node.expression.getText() === 'Text' &&
+    node.arguments[0]?.getText().includes('this.bookCount'));
+  assert.equal(countTexts.length, 1);
+  assert.equal(countTexts[0].parent?.parent?.kind === ts.SyntaxKind.IfStatement, false,
+    'Book count Text must stay mounted instead of unmounting during loading');
+});

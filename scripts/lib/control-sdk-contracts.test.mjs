@@ -1508,3 +1508,57 @@ test('#10 control modules unify outer width, TopStart Scroll alignment, More she
   assert.ok(timerMoreTexts.some(({ attributes }) => attributes.get('fontSize')?.getText() === '11.5'),
     'ReaderIslandTimerMoreRow must share 11.5fp label matching ReaderPanelMoreButton');
 });
+
+test('P1-D #12: ReaderPanelFrame saves and applies finite raisedShape radius and ReaderCatalogContent.actionDock shares it across outer shadow and inner capsule', () => {
+  const frameTree = source('ui/surfaces/ReaderPanelFrame');
+  const frameClass = findNodes(frameTree, n => ts.isClassDeclaration(n) && n.name?.text === 'ReaderPanelFrame')[0];
+  assert.ok(frameClass !== undefined);
+  const frameFields = frameClass.members.filter(m => ts.isPropertyDeclaration(m) && m.name.getText() === 'raisedShape');
+  assert.equal(frameFields.length, 1, 'ReaderPanelFrame must declare private readonly raisedShape field');
+  const applyBody = method(frameClass, 'applyNormalAttribute');
+  const capsuleIf = findNodes(applyBody, n => ts.isIfStatement(n) &&
+    n.expression.getText() === "this.id === 'floating-action-capsule'")[0];
+  assert.ok(capsuleIf !== undefined);
+  const capsuleBorderRadiusCalls = findNodes(capsuleIf.thenStatement, n =>
+    ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === 'borderRadius');
+  assert.equal(capsuleBorderRadiusCalls.length, 1);
+  assert.notEqual(capsuleBorderRadiusCalls[0].arguments[0]?.getText(), '999',
+    'floating-action-capsule must use finite capsule radius instead of 999');
+
+  const catalog = source('features/reading/ui/ReaderCatalogContent');
+  const actionDock = method(catalog, 'actionDock');
+  const dockStacks = componentAttributes(actionDock, 'Stack');
+  assert.equal(dockStacks.length, 1);
+  const outerRadius = dockStacks[0].attributes.get('borderRadius');
+  assert.ok(outerRadius !== undefined);
+  assert.notEqual(outerRadius.getText(), '999',
+    'ReaderCatalogContent.actionDock outer shadow Stack must use finite radius instead of 999');
+  const [innerCol] = componentAttributes(actionDock, 'Column');
+  const frameModifier = callArgs(innerCol.attributes.get('attributeModifier'), 'ReaderPanelFrame');
+  assert.notEqual(frameModifier[3]?.getText(), 'undefined',
+    'ReaderCatalogContent.actionDock must pass resolved ReaderRaisedShape to ReaderPanelFrame');
+  assert.ok(findNodes(method(catalog, 'dockRaisedShape'), n =>
+    ts.isCallExpression(n) && n.expression.getText() === 'resolveReaderRaisedShape').length >= 1,
+  'ReaderCatalogContent.dockRaisedShape must resolve finite raised shape via resolveReaderRaisedShape');
+  assert.ok(findNodes(method(catalog, 'dockAreaHandler'), n =>
+    ts.isCallExpression(n) && n.expression.getText() === 'resolveReaderRaisedShape').length >= 1,
+  'ReaderCatalogContent.dockAreaHandler must resolve finite raised shape via resolveReaderRaisedShape');
+});
+
+test('P1-D #14: ReaderOptionGroup groove Control resolves fallback width and renders elevated thumb even before first onAreaChange', () => {
+  const group = source('ui/controls/ReaderOptionGroup');
+  const thumbMetricsBody = method(group, 'thumbMetrics');
+  const trackWidthCalls = findNodes(thumbMetricsBody, n =>
+    ts.isCallExpression(n) && n.expression.getText() === 'resolveGrooveThumbTrackWidth');
+  assert.equal(trackWidthCalls.length, 1, 'thumbMetrics must delegate to shared resolveGrooveThumbTrackWidth');
+  const grooveBody = method(group, 'grooveControl');
+  const thumbBranch = findNodes(grooveBody, n => ts.isIfStatement(n) &&
+    n.expression.getText() === 'this.thumbMetrics().visible')[0];
+  assert.ok(thumbBranch !== undefined);
+  assert.ok(thumbBranch.elseStatement !== undefined,
+    'ReaderOptionGroup.grooveControl must render fallback elevated thumb in Layer 4 when trackWidth is 0 on frame 1');
+  const thumbLaneReads = findNodes(thumbBranch.elseStatement, n =>
+    ts.isPropertyAccessExpression(n) && n.getText() === 'this.thumbLane');
+  assert.ok(thumbLaneReads.length >= 2,
+    'fallback Layer 4 must bind this.thumbLane directly across leading/trailing spacers');
+});

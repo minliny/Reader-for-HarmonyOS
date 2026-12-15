@@ -136,3 +136,13 @@ test('critical test automation IDs remain preserved across refactored controls',
     assert.ok(checkSheet.includes(id), `Source check sheet is missing ${id}`);
   }
 });
+
+test('resolveGrooveThumbTrackWidth resolves measured, authored, available, and host widths in priority order', async () => {
+  const geom = await import('../../entry/src/main/ets/ui/controls/ReaderOptionGroupGeometry.ts');
+  assert.equal(typeof geom.resolveGrooveThumbTrackWidth, 'function');
+  assert.equal(geom.resolveGrooveThumbTrackWidth(240, 200, 300, 180), 240);
+  assert.equal(geom.resolveGrooveThumbTrackWidth(0, 200, 300, 180), 200);
+  assert.equal(geom.resolveGrooveThumbTrackWidth(0, 0, 300, 180), 300);
+  assert.equal(geom.resolveGrooveThumbTrackWidth(0, 0, 0, 180), 180);
+  assert.equal(geom.resolveGrooveThumbTrackWidth(0, 0, 0, 0), 0);
+});

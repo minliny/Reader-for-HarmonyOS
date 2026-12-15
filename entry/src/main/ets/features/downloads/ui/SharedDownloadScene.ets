@@ -97,6 +97,7 @@ export struct SharedDownloadScene {
   @State private chapterCount: number = 0;
   @State private scrollCancelSeq: number = 0;
   @State private viewportWidth: number = 0;
+  @State private contentWidth: number = 0;
   private identity: string = '';
   private deleteIdentity: string = '';
   private frozenChapters: FrozenDownloadChapterSelection | undefined = undefined;
@@ -109,7 +110,6 @@ export struct SharedDownloadScene {
   private readonly dialogModalId: number = newReaderLayoutModalId();
   private readonly scroll: Scroller = new Scroller();
   private startInset: number = 0;
-  private contentWidth: number = 0;
   private scrollRestoreRequest: number = 0;
   private focus?: SharedDownloadReadingFocus;
 
@@ -546,6 +546,7 @@ export struct SharedDownloadScene {
             radiusKind: 'rect',
             choices: DOWNLOAD_TYPE_TABS,
             selectedId: this.view.type,
+            availableWidth: this.contentWidth,
             groupAccessibilityLabel: '书籍类型',
             actionEnabled: true,
             onSelect: (type: string): void => {
@@ -584,13 +585,13 @@ export struct SharedDownloadScene {
             }.alignItems(VerticalAlign.Center);
 
             Row({ space: 8 }) {
-              if (!this.paint.loading || this.paint.rows.length > 0) {
-                Text(`${this.bookCount} 本`)
-                  .fontSize(12)
-                  .lineHeight('16fp')
-                  .fontFeature('"tnum" 1')
-                  .fontColor(readerAppColor('TOK_MUTED', this.scheme));
-              }
+              Text(this.paint.loading && this.paint.rows.length === 0 ? '0 本' : `${this.bookCount} 本`)
+                .fontSize(12)
+                .lineHeight('16fp')
+                .fontFeature('"tnum" 1')
+                .fontColor(readerAppColor('TOK_MUTED', this.scheme))
+                .opacity(this.paint.loading && this.paint.rows.length === 0 ? 0 : 1)
+                .accessibilityLevel(this.paint.loading && this.paint.rows.length === 0 ? 'no' : 'auto');
               ReaderButton({
                 label: '存储管理',
                 focusId: 'reader-download:storage',
@@ -806,15 +807,27 @@ export struct SharedDownloadScene {
       .onDisAppear((): void => publishReaderLayoutModal(this.dialogModalId, false, false, 0));
   }
 
+  private manageActionEnabled(): boolean {
+    return this.current();
+  }
+
+  private selectAllActionEnabled(): boolean {
+    return this.current() && this.visibleSelectableBookKeys().length > 0;
+  }
+
+  private selectAllLabel(): string {
+    return this.allVisibleSelected() ? '取消全选' : '全选';
+  }
+
   @Builder
   private selectAllButton() {
     ReaderButton({
-      label: this.allVisibleSelected() ? '取消全选' : '全选',
+      label: this.selectAllLabel(),
       focusId: 'reader-download:select-all',
       variant: this.allVisibleSelected() ? 'primary' : 'tonal',
       visualSize: 'small',
       scheme: this.scheme,
-      actionEnabled: this.visibleSelectableBookKeys().length > 0,
+      actionEnabled: this.selectAllActionEnabled(),
       onAction: (): void => { if (this.current()) this.toggleSelectAllBooks(); },
     });
   }
@@ -831,7 +844,7 @@ export struct SharedDownloadScene {
             variant: 'subtle',
             visualSize: 'small',
             scheme: this.scheme,
-            actionEnabled: true,
+            actionEnabled: this.manageActionEnabled(),
             onAction: (): void => { if (this.current()) this.resetSelectionState(); },
           });
         }
@@ -842,7 +855,7 @@ export struct SharedDownloadScene {
           variant: 'tonal',
           visualSize: 'small',
           scheme: this.scheme,
-          actionEnabled: true,
+          actionEnabled: this.manageActionEnabled(),
           onAction: (): void => { if (this.current()) this.startSelection(); },
         });
       }
@@ -858,21 +871,21 @@ export struct SharedDownloadScene {
   private headerActions(): ReaderSecondaryAction[] {
     if (this.view.detailKey.length > 0) return [];
     if (!this.selecting) {
-      return [{ label: '管理', id: 'reader-download:manage', borderless: true, emphasized: true,
-        enabled: this.current(), onAction: (): void => this.startSelection() }];
+      return [{ label: '管理', id: 'reader-download:manage', symbol: readerUiSymbol('check'),
+        enabled: this.manageActionEnabled(), onAction: (): void => this.startSelection() }];
     }
     const cancel: ReaderSecondaryAction = {
-      label: '取消', id: 'reader-download:manage-cancel', borderless: true, enabled: this.current(),
+      label: '取消', id: 'reader-download:manage-cancel', borderless: true, enabled: this.manageActionEnabled(),
       onAction: (): void => { if (this.current() && this.selecting) this.resetSelectionState(); },
     };
     if (this.systemFontScale >= 1.6) return [cancel];
     return [
       {
-        label: this.allVisibleSelected() ? '取消全选' : '全选', id: 'reader-download:select-all',
+        label: this.selectAllLabel(), id: 'reader-download:select-all',
         borderless: true,
         emphasized: this.allVisibleSelected(),
-        enabled: this.current() && this.visibleSelectableBookKeys().length > 0,
-        onAction: (): void => { if (this.selecting) this.toggleSelectAllBooks(); },
+        enabled: this.selectAllActionEnabled(),
+        onAction: (): void => { if (this.current() && this.selecting) this.toggleSelectAllBooks(); },
       },
       cancel,
     ];
