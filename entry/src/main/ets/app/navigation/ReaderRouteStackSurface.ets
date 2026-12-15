@@ -7,6 +7,10 @@ import { readerHarmonyCapabilities } from '../../common/HarmonyCapabilityProbe';
 import { ReaderSecondaryChrome, ReaderSecondaryTitleBar } from '../../ui/chrome/ReaderSecondaryChrome';
 import { defaultNavigationPreferences } from '../../ui/surfaces/ReaderSurfaceMaterial';
 import { readerSecondaryChromeRoute } from './ReaderRouteChromePolicy';
+import {
+  resolveRootDestinationPopInitiationPresence,
+  resolveRootDestinationPreviewPresence,
+} from './ReaderRootTitleBarActionPolicy';
 import { readerRebaseSettingsViewport } from './ReaderSettingsPresentationPolicy';
 import type { ReaderRoute, ReaderRouteMotionKind } from './ReaderNavigation';
 import { READER_RETAINED_DETAIL_LANE, READER_ROUTE_EDGE_BACK_COMMIT_FRACTION, READER_ROUTE_PARENT_DIM,
@@ -312,9 +316,9 @@ export struct ReaderRouteStackSurface {
     this.pathStack.clear(animate);
     if (!animate) {
       this.publishDestinationPresence(this.pathStack.size() > 0);
-    } else if (!switchesTab && this.pathStack.size() === 0) {
-      // Allow nested root chrome (e.g. Settings home bottom navigation) to reappear at pop initiation.
-      this.onDestinationPresenceChange(false);
+    } else if (resolveRootDestinationPopInitiationPresence(switchesTab, this.pathStack.size()) === false) {
+      // Synchronize local hasDestination with parent presence at pop initiation so root title bar actions restore immediately.
+      this.publishDestinationPresence(false);
     }
   }
 
@@ -673,8 +677,8 @@ export struct ReaderRouteStackSurface {
     preview.result = result;
     const remaining = (result === 'cancel' ? preview.progress : 1 - preview.progress) * preview.width;
     this.observeRouteMotion(result === 'cancel' ? 'cancel' : 'pop', preview.from, preview.originX, remaining <= 2);
-    if (result === 'commit' && this.pathStack.size() === 0) {
-      this.onDestinationPresenceChange(false);
+    if (resolveRootDestinationPreviewPresence(result, this.pathStack.size()) === false) {
+      this.publishDestinationPresence(false);
     }
     if (this.mounted) {
       this.armRouteDeadline(PREVIEW_END_TIMEOUT_MS, (): void => {

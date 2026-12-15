@@ -58,7 +58,7 @@ export struct ReaderControlAutoPageContent {
   @Prop moreSheetMode: boolean = false;
   @Prop sourceOnly: 'none' | 'quick' | 'full' = 'none';
   @Prop @Watch('sourceChanged') sourceDetached: boolean = false;
-  @Prop sourceHandoffPending: boolean = false;
+  @Prop @Watch('sourceChanged') sourceHandoffPending: boolean = false;
   @Prop sourceTransferGeneration: number = 0;
   @Prop fontScale: number = 1;
   @Prop chapterTitle: string = '';
@@ -104,6 +104,7 @@ export struct ReaderControlAutoPageContent {
   private mounting: number = 0;
   private mounted: boolean = false;
   private pulsingVisible: boolean = false;
+  private actorVisible: boolean = false;
   private measured: ReaderControlPlaybackMeasuredRect | undefined = undefined;
   private measuredScroll: number = 0;
   private measuredRevision: number = -1;
@@ -128,6 +129,8 @@ export struct ReaderControlAutoPageContent {
     this.rowPress.cancel();
     this.mounted = false;
     this.mounting++;
+    this.measured = undefined;
+    this.actorVisible = false;
     this.clearSpeedPreview();
     this.syncPulse();
   }
@@ -161,9 +164,22 @@ export struct ReaderControlAutoPageContent {
   }
 
   private sourceChanged(): void {
-    this.measured = undefined;
-    if (this.sourceDetached) this.clearSpeedPreview();
+    if (this.sourceDetached) {
+      this.measured = undefined;
+      this.actorVisible = false;
+      this.clearSpeedPreview();
+    } else {
+      this.emitHandoffVisibleIfReady();
+    }
     this.syncPulse();
+  }
+
+  private emitHandoffVisibleIfReady(): void {
+    if (!this.mounted || this.sourceOnly !== 'none' || this.sourceDetached || !this.sourceHandoffPending ||
+      !this.actorVisible || this.measured === undefined || this.measured.width <= 0 || this.measured.height <= 0) {
+      return;
+    }
+    this.onMorphActorVisible(this.kind());
   }
 
   private readScrollY(): number {
@@ -177,15 +193,19 @@ export struct ReaderControlAutoPageContent {
 
   private measureActor(area: Area): void {
     if (this.sourceOnly !== 'none' || this.sourceDetached) return;
+    const width = Number(area.width);
+    const height = Number(area.height);
+    if (width <= 0 || height <= 0) return;
     this.measured = {
       left: Number(area.globalPosition.x),
       top: Number(area.globalPosition.y),
-      width: Number(area.width),
-      height: Number(area.height),
+      width,
+      height,
     };
     this.measuredScroll = this.readScrollY();
     this.measuredRevision = this.metricsRevision;
     this.reportActor();
+    this.emitHandoffVisibleIfReady();
   }
 
   private reportActor(): void {
@@ -197,9 +217,10 @@ export struct ReaderControlAutoPageContent {
   }
 
   private observeVisible(visible: boolean, ratio: number): void {
-    if (!visible || ratio <= 0 || this.sourceDetached || this.sourceOnly !== 'none') return;
+    this.actorVisible = visible && ratio > 0 && !this.sourceDetached && this.sourceOnly === 'none';
+    if (!this.actorVisible) return;
     this.reportActor();
-    this.onMorphActorVisible(this.kind());
+    this.emitHandoffVisibleIfReady();
   }
 
   private effectiveSpeed(): number {
@@ -265,7 +286,6 @@ export struct ReaderControlAutoPageContent {
       playbackOnly,
       sourceOnly: this.sourceOnly,
       sourceDetached: this.sourceDetached,
-      sourceHandoffPending: this.sourceHandoffPending,
       sourceTransferGeneration: this.sourceTransferGeneration,
       availableWidth: this.availableWidth,
       availableHeight: this.availableHeight,
@@ -290,8 +310,11 @@ export struct ReaderControlAutoPageContent {
       speedSliderId: 'reader-auto-speed-slider',
       speedReadoutId: 'reader-auto-speed-current',
       scroller: this.scroller,
-      onMorphActorVisible: (kind: ReaderSessionMorphSourceKind): void => this.onMorphActorVisible(kind),
-      onMorphActorRetired: (generation: number, actorId: string): void => this.onMorphActorRetired(generation, actorId),
+      onMorphActorRetired: (generation: number, actorId: string): void => {
+        this.measured = undefined;
+        this.actorVisible = false;
+        this.onMorphActorRetired(generation, actorId);
+      },
       onMeasureActor: (area: Area): void => this.measureActor(area),
       onReportActorVisible: (visible: boolean, ratio: number): void => this.observeVisible(visible, ratio),
       onReportMorphActor: (): void => this.reportActor(),

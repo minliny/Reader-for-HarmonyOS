@@ -1877,6 +1877,9 @@ test('primary bottom navigation uses reactive rootFooter state without ArkUI V1 
   const navBuilder = method(indexFile, 'primaryBottomNavigation');
   const navText = navBuilder.getText();
   assert.match(navText, /this\.rootFooterRoute/);
+  assert.match(navText, /this\.librarySearch\.mode/);
+  assert.match(navText, /readerRootPrimaryFooterVisible\(/);
+  assert.doesNotMatch(navText, /this\.route\s*!==\s*'search'/);
   assert.match(navText, /this\.rootFooterActive/);
   assert.match(navText, /this\.primaryBottomNavigationInputAllowed\(\)/);
   const inputAllowedText = method(indexFile, 'primaryBottomNavigationInputAllowed').getText();
@@ -1965,22 +1968,34 @@ test('route stack lifecycle keeps root title bar active until push covers root a
     node.left.getText() === 'this.pendingPushFromRoot' &&
     node.right.kind === ts.SyntaxKind.FalseKeyword).length === 1);
 
+  const publishPresence = method(stackFile, 'publishDestinationPresence');
+  assert.ok(descendants(publishPresence, node => ts.isBinaryExpression(node) &&
+    node.left.getText() === 'this.hasDestination' &&
+    node.right.getText() === 'present').length === 1);
+  assert.ok(descendants(publishPresence, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.onDestinationPresenceChange' &&
+    node.arguments[0]?.getText() === 'present').length === 1);
+
   const clearRoot = method(stackFile, 'clearRootDestinations');
   assert.ok(descendants(clearRoot, node => ts.isCallExpression(node) &&
     node.expression.getText() === 'this.pathStack.clear' &&
     node.arguments[0]?.getText() === 'animate').length === 1);
-  assert.ok(descendants(clearRoot, node => ts.isIfStatement(node) &&
-    node.expression.getText() === '!switchesTab && this.pathStack.size() === 0' &&
-    descendants(node.thenStatement, call => ts.isCallExpression(call) &&
-      call.expression.getText() === 'this.onDestinationPresenceChange' &&
-      call.arguments[0]?.kind === ts.SyntaxKind.FalseKeyword).length === 1).length === 1);
+  assert.ok(descendants(clearRoot, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'resolveRootDestinationPopInitiationPresence').length === 1);
+  assert.ok(descendants(clearRoot, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.publishDestinationPresence' &&
+    node.arguments[0]?.kind === ts.SyntaxKind.FalseKeyword).length === 1);
+  assert.equal(descendants(clearRoot, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.onDestinationPresenceChange').length, 0);
 
   const resolvePreview = method(stackFile, 'resolvePreview');
-  assert.ok(descendants(resolvePreview, node => ts.isIfStatement(node) &&
-    node.expression.getText() === "result === 'commit' && this.pathStack.size() === 0" &&
-    descendants(node.thenStatement, call => ts.isCallExpression(call) &&
-      call.expression.getText() === 'this.onDestinationPresenceChange' &&
-      call.arguments[0]?.kind === ts.SyntaxKind.FalseKeyword).length === 1).length === 1);
+  assert.ok(descendants(resolvePreview, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'resolveRootDestinationPreviewPresence').length === 1);
+  assert.ok(descendants(resolvePreview, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.publishDestinationPresence' &&
+    node.arguments[0]?.kind === ts.SyntaxKind.FalseKeyword).length === 1);
+  assert.equal(descendants(resolvePreview, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.onDestinationPresenceChange').length, 0);
 });
 
 test('SourceJourneySurface uses one motion actor for groups/group-detail/import, single catalogViewport branch, and direct consumeBack dialogs', () => {

@@ -910,9 +910,13 @@ test('ReaderBottomSheet clears modal state when unmounted and ReaderControlTtsCo
   const morphSlice = ttsContent.slice(morphIdx, morphIdx + 900);
   assert.match(morphSlice, /if\s*\(\s*!this\.sourceDetached\s*\)/);
   assert.doesNotMatch(morphSlice, /\.opacity\(\s*this\.sourceDetached/);
-  assert.match(morphSlice, /else\s+if\s*\(\s*this\.sourceHandoffPending\s*\)/);
+  assert.doesNotMatch(morphSlice, /Blank\(\)[\s\S]*onMorphActorVisible/);
 
   const moduleContent = readRel('features/reading/ui/ReaderControlPanelModuleContent.ets');
+  assert.match(
+    moduleContent,
+    /function\s+sourceDetached[\s\S]*?launch\.ownsControls/,
+  );
   assert.match(
     moduleContent,
     /ReaderControlTtsContent\s*\(\s*\{[\s\S]*?sourceDetached:\s*sourceDetached\(\$\$\.launch,\s*'tts'\),[\s\S]*?sourceHandoffPending:\s*\$\$\.launch\.recovering,/,

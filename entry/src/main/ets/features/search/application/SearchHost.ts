@@ -22,9 +22,14 @@ export interface SearchSnapshot {
   skippedSourceCount: number;
   hasMore: boolean;
   localFailed: boolean;
+  sourcesFailed: boolean;
 }
 
 type Sweep = 'initial' | 'retry' | 'viewport';
+type SourceAttemptOutcome =
+  | { kind: 'ok'; rows: SearchSource[] }
+  | { kind: 'err'; error: unknown }
+  | { kind: 'superseded' };
 export interface SearchFacts {
   generation: number;
   session: number;
@@ -103,6 +108,9 @@ export class SearchHost {
   private generation = 0;
   private opened = false;
   private sourceRead: Promise<SearchSource[]> | undefined;
+  private sourceSupersede: (() => void) | undefined;
+  private sourceToken = 0;
+  private sourceError: unknown = undefined;
   private historyToken = 0;
   private sourceRetry = 0;
   private readonly metadataTokens: Map<string, number> = new Map();
@@ -143,10 +151,17 @@ export class SearchHost {
   close(): void {
     this.opened = false;
     this.session += 1;
+    this.sourceToken += 1;
     this.invalidate();
     this.run = undefined;
     this.gateway = undefined;
+    const wake = this.sourceSupersede;
     this.sourceRead = undefined;
+    this.sourceSupersede = undefined;
+    wake?.();
+    this.sourceError = undefined;
+    this.sourceRows = [];
+    this.sourceState = 'loading';
     this.metadataTokens.clear();
   }
 
@@ -227,25 +242,25 @@ export class SearchHost {
     this.changed();
   }
 
+  retrySources(): void {
+    if (!this.opened || this.sourceState === 'loading') return;
+    const attempt = ++this.sourceRetry, session = this.session;
+    if (this.canObserve()) this.observe?.('search-source-list-retry',
+      { phase: 'started', attempt, session, generation: this.generation });
+    void this.readSources(true).then((sources: SearchSource[]): void => {
+      if (session !== this.session || !this.canObserve()) return;
+      this.observe?.('search-source-list-retry', { phase: 'settled', attempt, session, generation: this.generation,
+        sourceCount: sources.length, outcome: sources.length === 0 ? 'noSources' :
+          sources.some((source: SearchSource): boolean => source.enabled) ? 'ready' : 'allDisabled' });
+    }).catch((): void => {
+      if (session === this.session && this.canObserve()) this.observe?.('search-source-list-retry',
+        { phase: 'settled', attempt, session, generation: this.generation, outcome: 'failed' });
+    });
+  }
+
   retry(): void {
     const run = this.run;
-    if (run === undefined) {
-      if (!this.opened || this.sourceState === 'loading') return;
-      const attempt = ++this.sourceRetry, session = this.session;
-      if (this.canObserve()) this.observe?.('search-source-list-retry',
-        { phase: 'started', attempt, session, generation: this.generation });
-      void this.readSources(true).then((sources: SearchSource[]): void => {
-        if (session !== this.session || !this.canObserve()) return;
-        this.observe?.('search-source-list-retry', { phase: 'settled', attempt, session, generation: this.generation,
-          sourceCount: sources.length, outcome: sources.length === 0 ? 'noSources' :
-            sources.some((source: SearchSource): boolean => source.enabled) ? 'ready' : 'allDisabled' });
-      }).catch((): void => {
-        if (session === this.session && this.canObserve()) this.observe?.('search-source-list-retry',
-          { phase: 'settled', attempt, session, generation: this.generation, outcome: 'failed' });
-      });
-      return;
-    }
-    if (run.retrying) return;
+    if (run === undefined || run.retrying) return;
     if (run.pending > 0) {
       const gateway = this.gateway, generation = this.generation;
       if (!run.localFailed || gateway === undefined) return;
@@ -349,7 +364,8 @@ export class SearchHost {
     return { kind, keyword: run?.keyword ?? '', results, running, retrying: run?.retrying ?? false, stopped: run?.stopped ?? false,
       scanned, total: cursors.length, failedSourceCount, skippedSourceCount,
       hasMore: cursors.some((cursor: SourceCursor): boolean => ready(cursor) && !cursor.failed && !cursor.skipped),
-      localFailed: run?.localFailed ?? false };
+      localFailed: run?.localFailed ?? false,
+      sourcesFailed: run?.sourcesFailed ?? (this.sourceState === 'failed') };
   }
 
   private cancelPublication(): void {
@@ -385,29 +401,66 @@ export class SearchHost {
     this.visibilityChanged();
   }
 
-  private async readSources(force: boolean): Promise<SearchSource[]> {
+  private settledCurrentSources(): SearchSource[] | undefined {
+    if (this.sourceRead !== undefined) return undefined;
+    if (this.sourceState === 'ready') return this.sourceRows;
+    if (this.sourceState === 'failed') throw this.sourceError ?? new Error('source list failed');
+    return undefined;
+  }
+
+  private readSources(force: boolean): Promise<SearchSource[]> {
     const gateway = this.gateway;
-    if (gateway === undefined) return [];
+    if (!this.opened || gateway === undefined) return Promise.resolve([]);
     if (!force && this.sourceRead !== undefined) return this.sourceRead;
-    if (!force && this.sourceState === 'ready') return this.sourceRows;
+    if (!force && this.sourceState === 'ready') return Promise.resolve(this.sourceRows);
+
+    const session = this.session;
+    const token = ++this.sourceToken;
+    const previousSupersede = this.sourceSupersede;
+    let resolveSuperseded: () => void = (): void => {};
+    const superseded = new Promise<void>((resolve): void => { resolveSuperseded = resolve; });
+
     this.sourceState = 'loading';
+    this.sourceError = undefined;
     const pending = gateway.loadSources();
-    this.sourceRead = pending;
-    this.changed();
-    try {
-      const rows = await pending;
-      if (this.sourceRead === pending) {
-        this.sourceRows = rows;
-        this.sourceState = 'ready';
-        if (this.run !== undefined) this.run.sourcesStale = true;
+    void pending.catch((): void => {});
+
+    const tracked = (async (): Promise<SearchSource[]> => {
+      const outcome = await Promise.race<SourceAttemptOutcome>([
+        pending.then(
+          (rows: SearchSource[]): SourceAttemptOutcome => ({ kind: 'ok', rows }),
+          (error: unknown): SourceAttemptOutcome => ({ kind: 'err', error }),
+        ),
+        superseded.then((): SourceAttemptOutcome => ({ kind: 'superseded' })),
+      ]);
+      if (!this.opened || session !== this.session) return [];
+      if (outcome.kind === 'superseded' || token !== this.sourceToken) {
+        if (this.sourceRead !== undefined) return this.sourceRead;
+        return this.settledCurrentSources() ?? [];
       }
-      return rows;
-    } catch (error) {
-      if (this.sourceRead === pending) this.sourceState = 'failed';
-      throw error;
-    } finally {
-      if (this.sourceRead === pending) { this.sourceRead = undefined; this.changed(); }
-    }
+      if (outcome.kind === 'ok') {
+        this.sourceRows = outcome.rows;
+        this.sourceState = 'ready';
+        this.sourceError = undefined;
+        this.sourceRead = undefined;
+        this.sourceSupersede = undefined;
+        if (this.run !== undefined) this.run.sourcesStale = true;
+        this.changed();
+        return outcome.rows;
+      }
+      this.sourceState = 'failed';
+      this.sourceError = outcome.error;
+      this.sourceRead = undefined;
+      this.sourceSupersede = undefined;
+      this.changed();
+      throw outcome.error;
+    })();
+
+    this.sourceRead = tracked;
+    this.sourceSupersede = resolveSuperseded;
+    previousSupersede?.();
+    this.changed();
+    return tracked;
   }
 
   private begin(run: SearchRun, sweep: Sweep): void {
@@ -431,8 +484,13 @@ export class SearchHost {
       try {
         if (refreshCursors) {
           const previousCursors = run.cursors;
-          const sources = await this.readSources(sweep === 'retry');
+          await this.readSources(sweep === 'retry');
+          while (current() && this.sourceRead !== undefined) {
+            await this.readSources(false);
+          }
           if (!current()) return;
+          if (this.sourceState !== 'ready') throw this.sourceError ?? new Error('source list failed');
+          const sources = this.sourceRows;
           const eligible = sources.filter((source: SearchSource): boolean => source.enabled && readerSourceCategoryIsReadable(source.category) &&
             (run.scope === undefined || run.scope.includes(source.sourceId)));
           const eligibleById = new Map<string, SearchSource>(

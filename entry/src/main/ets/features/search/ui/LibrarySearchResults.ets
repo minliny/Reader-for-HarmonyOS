@@ -41,7 +41,9 @@ import { ReaderBoundedSurfaceHeader } from '../../../ui/surfaces/ReaderBoundedSu
 import { resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import type { SearchSnapshot } from '../application/SearchHost';
 import type { SearchBook } from '../application/SearchGateway';
-import { LibrarySearchPresentation } from '../presentation/LibrarySearchPresentation';
+import {
+  LibrarySearchPresentation, projectSearchResultsStatus, type SearchResultsStatusProjection,
+} from '../presentation/LibrarySearchPresentation';
 import { groupedSearchResults, type SearchContentType, type SearchResultRow } from '../presentation/SearchResults';
 
 type SearchResultAction = 'reset' | 'retry' | 'sources' | 'more';
@@ -88,6 +90,12 @@ interface FilterSectionParams {
 interface FilterLabelParams {
   label: string;
   labelWidth: number;
+}
+
+interface SearchResultActionParams {
+  action: SearchResultAction;
+  label: string;
+  focusId: string;
 }
 
 @Component
@@ -228,7 +236,7 @@ export struct LibrarySearchResults {
   @State private counts: SearchFilterCounts = new SearchFilterCounts();
   @State private view: SearchSnapshot = { kind: 'idle', keyword: '', results: [], running: false,
     retrying: false, stopped: false, scanned: 0, total: 0, failedSourceCount: 0, skippedSourceCount: 0,
-    hasMore: false, localFailed: false };
+    hasMore: false, localFailed: false, sourcesFailed: false };
   @State private count: number = 0;
   @State private sourceFilter: string = '全部';
   @State private mediaFilter: SearchContentType = '全部类型';
@@ -504,7 +512,20 @@ export struct LibrarySearchResults {
   private retry(): void {
     if (!this.accepting()) return;
     this.coordinator?.beginSearch();
-    this.presentation.host.retry();
+    this.presentation.retrySearch();
+  }
+
+  private resultsStatus(): SearchResultsStatusProjection {
+    return projectSearchResultsStatus(this.view, this.count);
+  }
+
+  private onlineSourceRecoveryEnabled(): boolean {
+    return this.accepting() && !this.view.running &&
+      (this.panel === 'none' || (this.panel === 'filter' && this.inlineFilters()));
+  }
+
+  private canRecoverOnlineSources(expectedRevision: number): boolean {
+    return this.onlineSourceRecoveryEnabled() && expectedRevision === this.presentation.host.viewState.revision;
   }
 
   private typeChoices(): ReaderOptionChoice[] {
@@ -514,12 +535,7 @@ export struct LibrarySearchResults {
     return buildSearchFilterSourceChoices(this.counts, 'reader-search-filter-online');
   }
   private statusSummaryText(): string {
-    if (this.view.running) {
-      return this.count > 0
-        ? `已找到 ${this.count} 本 · 搜索中 ${this.view.scanned}/${this.view.total}`
-        : `正在并发检索 · ${this.view.scanned}/${this.view.total} 个书源`;
-    }
-    return `找到 ${this.count} 本 · 已搜索 ${this.view.scanned}/${this.view.total} 个书源`;
+    return this.resultsStatus().summaryText;
   }
 
   @Builder
@@ -653,10 +669,16 @@ export struct LibrarySearchResults {
   @Builder
   private tasks() {
     Column({ space: 8 }) {
-      Text(`已搜索 ${this.view.scanned} / ${this.view.total} 个书源`)
+      Text(this.resultsStatus().taskSummaryText)
         .fontFamily(TYPE_SEARCH_RESULT_AUTHOR.fontFamily)
         .fontSize(14).lineHeight('20fp')
         .fontColor(readerAppColor('TOK_INK', this.scheme));
+      if (this.resultsStatus().onlineSourcesFailed) {
+        Text(this.resultsStatus().onlineSourceFailureMessage)
+          .fontFamily(TYPE_SEARCH_RESULT_AUTHOR.fontFamily)
+          .fontSize(12).lineHeight('16fp')
+          .fontColor(readerAppColor('TOK_MUTED', this.scheme));
+      }
       if (this.view.failedSourceCount > 0 || this.view.skippedSourceCount > 0) {
         Text(`失败 ${this.view.failedSourceCount} · 跳过 ${this.view.skippedSourceCount}`)
           .fontFamily(TYPE_SEARCH_RESULT_AUTHOR.fontFamily)
@@ -670,7 +692,8 @@ export struct LibrarySearchResults {
           .fontColor(readerAppColor('TOK_MUTED', this.scheme));
       }
       Row({ space: 8 }) {
-        ReaderButton({ variant: 'primary', label: this.view.running ? '停止' : '重试', layout: 'equal',
+        ReaderButton({ variant: 'primary',
+          label: this.view.running ? '停止' : this.resultsStatus().onlineSourceRetryLabel, layout: 'equal',
           actionEnabled: !this.view.retrying || this.view.running,
           onAction: (): void => {
             if (!this.accepting()) return;
@@ -818,32 +841,35 @@ export struct LibrarySearchResults {
   private resultActionEnabled(action: SearchResultAction): boolean {
     if (!this.accepting() || this.view.running || (this.panel !== 'none' && !(this.panel === 'filter' && this.inlineFilters()))) return false;
     if (action === 'more') return this.count > 0 && this.view.hasMore && !this.view.stopped;
+    if (action === 'retry' && this.count === 0 && this.resultsStatus().onlineSourcesFailed && this.sourceFilter === '在线') {
+      return true;
+    }
     return this.count === 0 && (action === 'reset' ? this.filtered() : !this.filtered());
   }
 
   @Builder
-  private resultAction(action: SearchResultAction, label: string, focusId: string) {
+  private resultAction($$: SearchResultActionParams) {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
-      Text(label).fontFamily(MESSAGE_ACTION.fontFamily).fontWeight(MESSAGE_ACTION.fontWeight)
+      Text($$.label).fontFamily(MESSAGE_ACTION.fontFamily).fontWeight(MESSAGE_ACTION.fontWeight)
         .fontSize(MESSAGE_ACTION.fontSizeFp).lineHeight(readerLineHeightFp(MESSAGE_ACTION.lineHeightFp, MESSAGE_ACTION.fontSizeFp))
         .textAlign(TextAlign.Center)
-        .fontColor(readerAppColor(action === 'more' ? 'TOK_GREEN' : 'TOK_MESSAGE_SOFT_INK', this.scheme));
+        .fontColor(readerAppColor($$.action === 'more' ? 'TOK_GREEN' : 'TOK_MESSAGE_SOFT_INK', this.scheme));
     }
-      .id(focusId).accessibilityText(label)
+      .id($$.focusId).accessibilityText($$.label)
       .padding({ left: 16, right: 16 }).constraintSize({ minWidth: 44, minHeight: 44, maxWidth: '100%' })
-      .attributeModifier(new ReaderPressFeedback(action === 'more' ? Color.Transparent : readerAppColor('TOK_MESSAGE_SOFT', this.scheme),
-        this.scheme, 12, 12, this.resultActionEnabled(action), this.pressedKey === 'action:' + action, false))
-      .scale(readerPressScale(this.pressedKey === 'action:' + action, this.reduceMotion))
-      .opacity(readerPressOpacity(this.pressedKey === 'action:' + action, this.reduceMotion))
-      .enabled(this.resultActionEnabled(action))
+      .attributeModifier(new ReaderPressFeedback($$.action === 'more' ? Color.Transparent : readerAppColor('TOK_MESSAGE_SOFT', this.scheme),
+        this.scheme, 12, 12, this.resultActionEnabled($$.action), this.pressedKey === 'action:' + $$.action, false))
+      .scale(readerPressScale(this.pressedKey === 'action:' + $$.action, this.reduceMotion))
+      .opacity(readerPressOpacity(this.pressedKey === 'action:' + $$.action, this.reduceMotion))
+      .enabled(this.resultActionEnabled($$.action))
       .onTouch((event: TouchEvent): void => {
-        this.rowPress.observe(event, 'action:' + action, this.resultActionEnabled(action));
+        this.rowPress.observe(event, 'action:' + $$.action, this.resultActionEnabled($$.action));
       })
       .onClick((): void => {
-        if (!this.resultActionEnabled(action)) return;
-        if (action === 'reset') this.applyFilter('全部', '全部类型');
-        else if (action === 'retry') this.retry();
-        else if (action === 'sources') this.onManageSources();
+        if (!this.resultActionEnabled($$.action)) return;
+        if ($$.action === 'reset') this.applyFilter('全部', '全部类型');
+        else if ($$.action === 'retry') this.retry();
+        else if ($$.action === 'sources') this.onManageSources();
         else this.presentation.host.needMoreResults();
       });
   }
@@ -853,10 +879,17 @@ export struct LibrarySearchResults {
     Flex({ justifyContent: FlexAlign.Center, wrap: FlexWrap.Wrap,
       space: { main: LengthMetrics.vp(10), cross: LengthMetrics.vp(10) } }) {
       if (this.filtered()) {
-        this.resultAction('reset', '重置筛选', focusId);
+        this.resultAction({ action: 'reset', label: '重置筛选', focusId });
+        if (this.resultsStatus().onlineSourcesFailed && this.sourceFilter === '在线') {
+          this.resultAction({ action: 'retry', label: this.resultsStatus().onlineSourceRetryLabel, focusId: '' });
+        }
       } else {
-        this.resultAction('retry', '重试', focusId);
-        this.resultAction('sources', '管理书源', '');
+        this.resultAction({
+          action: 'retry',
+          label: this.resultsStatus().onlineSourcesFailed ? this.resultsStatus().onlineSourceRetryLabel : '重试',
+          focusId,
+        });
+        this.resultAction({ action: 'sources', label: '管理书源', focusId: '' });
       }
     }.width('100%');
   }
@@ -892,7 +925,36 @@ export struct LibrarySearchResults {
             }
           }, (line: ResultLine): string => this.data.renderKey(line));
           if (this.view.hasMore && !this.view.running && !this.view.stopped) {
-            ListItem() { this.resultAction('more', '加载更多', ''); }
+            ListItem() { this.resultAction({ action: 'more', label: '加载更多', focusId: '' }); }
+          }
+          if (this.resultsStatus().onlineSourcesFailed) {
+            ListItem() {
+              Column() {
+                ReaderPageState({
+                  variant: 'inline',
+                  padded: false,
+                  title: this.resultsStatus().onlineSourceFailureTitle,
+                  message: this.resultsStatus().onlineSourceFailureMessage,
+                  actionLabel: this.resultsStatus().onlineSourceRetryLabel,
+                  actionGeneration: this.presentation.host.viewState.revision,
+                  actionFocusId: 'reader-search-results-source-recovery',
+                  secondaryActionLabel: '管理书源',
+                  actionEnabled: this.onlineSourceRecoveryEnabled(),
+                  secondaryActionEnabled: this.onlineSourceRecoveryEnabled(),
+                  onAction: (expected: number): void => {
+                    if (this.canRecoverOnlineSources(expected)) this.retry();
+                  },
+                  onSecondaryAction: (expected: number): void => {
+                    if (this.canRecoverOnlineSources(expected)) this.onManageSources();
+                  },
+                });
+              }
+              .width('100%')
+              .padding(16)
+              .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
+              .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
+              .borderRadius(14);
+            }
           }
         } else {
           ListItem() {
@@ -924,8 +986,7 @@ export struct LibrarySearchResults {
             ReaderPageState({
               padded: false,
               title: this.emptyTitle(),
-              message: this.view.kind === 'empty' && !this.filtered() && !this.view.stopped ?
-                `已搜索 ${this.view.scanned} 个书源，未找到「${this.view.keyword}」的相关结果` : '',
+              message: this.emptyMessage(),
               customActions: true, actionContent: (): void => this.emptyActions('reader-search-retry'),
             });
           }
@@ -944,8 +1005,21 @@ export struct LibrarySearchResults {
   private filtered(): boolean { return this.sourceFilter !== '全部' || this.mediaFilter !== '全部类型'; }
   private emptyTitle(): string {
     if (this.view.stopped) return '已停止搜索';
+    if (this.resultsStatus().onlineSourcesFailed && (!this.filtered() || this.sourceFilter === '在线')) {
+      return this.resultsStatus().onlineSourceFailureTitle;
+    }
     if (this.view.kind === 'error') return '搜索未完成';
     return this.filtered() ? '没有符合筛选条件的结果' : '没有找到相关书籍';
+  }
+  private emptyMessage(): string {
+    if (this.view.stopped) return '';
+    if (this.resultsStatus().onlineSourcesFailed && (!this.filtered() || this.sourceFilter === '在线')) {
+      return this.resultsStatus().onlineSourceFailureMessage;
+    }
+    if (this.view.kind === 'empty' && !this.filtered()) {
+      return `已搜索 ${this.view.scanned} 个书源，未找到「${this.view.keyword}」的相关结果`;
+    }
+    return '';
   }
 
   build() {

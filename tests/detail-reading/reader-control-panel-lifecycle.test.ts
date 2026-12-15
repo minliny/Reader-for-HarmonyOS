@@ -271,6 +271,7 @@ function makeRuntimeHarness(options: { reduceMotion: boolean; onVisualIntent?: (
   const publishedSessions: ReaderControlSessionState[] = [];
   const visualIntents: ReaderControlSessionState[] = [];
   const launchSources: Array<{ generation: number; kind: string }> = [];
+  const launchSourceReadyGenerations: number[] = [];
   const morphMeasurements: Array<{ kind: string; cornerRadius: number }> = [];
   const delivery = new ReaderControlFactDelivery();
   const pendingOnFinish: Array<() => void> = [];
@@ -296,6 +297,8 @@ function makeRuntimeHarness(options: { reduceMotion: boolean; onVisualIntent?: (
         options.onVisualIntent?.(intent.state);
       } else if (intent.kind === 'launchSource') {
         launchSources.push({ generation: intent.source.generation, kind: intent.source.kind });
+      } else if (intent.kind === 'launchSourceReady') {
+        launchSourceReadyGenerations.push(intent.generation);
       } else if (intent.kind === 'sessionMorphSourceMeasured') {
         morphMeasurements.push({ kind: intent.measurement.kind, cornerRadius: intent.measurement.cornerRadius });
       }
@@ -336,6 +339,7 @@ function makeRuntimeHarness(options: { reduceMotion: boolean; onVisualIntent?: (
     publishedSessions,
     visualIntents,
     launchSources,
+    launchSourceReadyGenerations,
     morphMeasurements,
     pendingOnFinish,
     getSyncProgressCalls: () => syncProgressCalls,
@@ -1275,4 +1279,86 @@ test('atomic launch delivery updates recovering before watch(launch) fires durin
     }
   });
   assert.deepEqual(observedRecoveringOnLaunch, [true]);
+});
+
+test('forward launch visibility never emits or poisons launchSourceReady, and reverse handoff confirms only once real actor becomes visible during recovering', () => {
+  for (const kind of ['quickAutoPage', 'quickTts'] as const) {
+    const harness = makeRuntimeHarness({ reduceMotion: false });
+    harness.host.mount();
+
+    const geometry = buildReaderSessionLaunchGeometry({
+      source: {
+        kind,
+        actorId: kind === 'quickTts' ? 'quick-tts' : 'quick-auto',
+        left: 16,
+        top: 560,
+        width: 300,
+        height: 60,
+        revision: 1,
+        visibleLeft: 0,
+        visibleTop: 0,
+        visibleRight: 300,
+        visibleBottom: 60,
+        cornerRadius: 16,
+      },
+      fixedIsland: true,
+      targetLeft: 230,
+      targetTop: 770,
+      topBarExitDistance: 64,
+      dockExitDistance: 360,
+    });
+    assert.ok(geometry);
+    const linear = { flight: (t: number) => t, expand: (t: number) => t, easeOut: (t: number) => t };
+    const sample = sampleReaderSessionLaunch(0, geometry, linear, false);
+
+    // 1) Forward launch preparingProxy (recovering=false): actor visibility must NOT emit or consume launchSourceReadyGeneration.
+    const base = harness.getFacts();
+    const preparing: ReaderControlPanelFacts = {
+      ...base,
+      launch: {
+        sample,
+        generation: 1,
+        sourceKind: kind,
+        ownsControls: false,
+        topBarOffsetY: sample.topBarOffsetY,
+        dockOffsetY: sample.dockOffsetY,
+        recovering: false,
+      },
+    };
+    harness.deliverFacts(preparing);
+    harness.host.onLaunchSourceVisible(kind);
+    assert.deepEqual(
+      harness.launchSourceReadyGenerations,
+      [],
+      `${kind} forward launch must not emit launchSourceReady before reverse handoff`,
+    );
+
+    // 2) Stage presenting (ownsControls=true, recovering=false): still must not emit.
+    const presenting: ReaderControlPanelFacts = {
+      ...preparing,
+      launch: { ...preparing.launch, ownsControls: true, recovering: false },
+    };
+    harness.deliverFacts(presenting);
+    assert.deepEqual(harness.launchSourceReadyGenerations, []);
+
+    // 3) Reverse handoff (ownsControls=false, recovering=true):
+    //    Must NOT auto-complete before the real playback bar reports visible.
+    const handoff: ReaderControlPanelFacts = {
+      ...presenting,
+      launch: { ...presenting.launch, ownsControls: false, recovering: true },
+    };
+    harness.deliverFacts(handoff);
+    assert.deepEqual(
+      harness.launchSourceReadyGenerations,
+      [],
+      `${kind} reverse handoff must wait until the real playback bar becomes visible`,
+    );
+
+    // 4) Real playback bar becomes visible after mounting -> emits launchSourceReady once for generation 1.
+    harness.host.onLaunchSourceVisible(kind);
+    harness.host.onLaunchSourceVisible(kind);
+    assert.deepEqual(harness.launchSourceReadyGenerations, [1]);
+
+    harness.host.unmount();
+  }
 });

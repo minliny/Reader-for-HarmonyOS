@@ -18,7 +18,11 @@ import {
 } from '../features/bookshelf/presentation/BookshelfPresentations';
 import { LibrarySearchPresentation } from '../features/search/presentation/LibrarySearchPresentation';
 import { ReaderRuntimeOwner } from '../app/ReaderRuntimeOwner';
-import { readerSettingsPresentationPlan, type ReaderSettingsPresentationPlan } from '../app/navigation/ReaderSettingsPresentationPolicy';
+import {
+  readerRootPrimaryFooterVisible,
+  readerSettingsPresentationPlan,
+  type ReaderSettingsPresentationPlan,
+} from '../app/navigation/ReaderSettingsPresentationPolicy';
 import { AppRouteCoordinator } from '../app/AppRouteCoordinator';
 import { ReaderWindowCoordinator } from '../app/ReaderWindowCoordinator';
 import { readerInteractiveSafeRight, readerStableContentSafeTop, type ReaderRectVp } from '../ui/foundation/ReaderWindowMetrics';
@@ -483,8 +487,14 @@ struct Index {
 
   @Builder
   private primaryBottomNavigation() {
-    if (this.settingsViewportPlan(this.rootFooterRoute as ReaderRoute, this.rootFooterRoute === 'settings').primaryFooter &&
-      (this.rootFooterRoute !== 'bookshelf' || this.route !== 'search')) {
+    if (readerRootPrimaryFooterVisible(
+      this.rootFooterRoute as ReaderRoute,
+      this.route,
+      this.librarySearch.mode,
+      this.expandedLayout(),
+      this.settingsSection === 'home' && this.settingsChildDestinationIdentity.length === 0,
+      this.usesBottomMainNavigation(),
+    )) {
       Stack({ alignContent: Alignment.Bottom }) {
         Column() {
           ReaderBottomNavigation({ current: this.rootFooterRoute,

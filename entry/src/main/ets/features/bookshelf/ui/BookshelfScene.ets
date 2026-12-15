@@ -50,11 +50,19 @@ import {
   readerLineHeightFp,
 } from '../../../ui/foundation/ReaderTypography';
 import { READER_FONT_NOTO_SANS_SC_UI_MEDIUM, READER_FONT_NOTO_SANS_SC_UI_REGULAR } from '../../../ui/foundation/ReaderFontFamilies';
-import { readerExpandedVerticalTouchBounds, readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
+import {
+  readerExpandedVerticalTouchBounds,
+  readerScaledControlHeight,
+  resolveAdjacentIconSegmentHitConstraints,
+  resolveReaderIconResponseRegion,
+  type ReaderAdjacentSegmentHitConstraints,
+} from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { BookshelfViewMotionContract, bookshelfViewMotionContract } from '../../../ui/foundation/MotionSpec';
 import { readerMotionAnimateParam, readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import {
+  BOOKSHELF_LIST_CARD_PADDING,
+  BOOKSHELF_LIST_TITLE_MORE_GAP,
   projectionBookHeightForProgress,
   projectionBookTranslateXForProgress,
   projectionBookTranslateYForProgress,
@@ -68,6 +76,7 @@ import {
   projectionCoverScaleYForProgress,
   projectionListSlotX,
   projectionListSlotY,
+  resolveBookshelfListMoreHitLimits,
   resolveBookshelfProjectionMetrics,
   resolveBookshelfViewSwitchPlan,
   type BookshelfProjectionMetrics,
@@ -107,7 +116,12 @@ const CONTENT_FILTERS: ReaderOptionChoice[] = [
 const MODE_OPTIONS: ReaderOptionChoice[] = [{ id: 'list', label: '列表' }, { id: 'cover', label: '封面' }];
 const SHELF_SECTION_CONTROL_RADIUS = READER_SHELF_SECTION_CONTROL_SIZE / 2;
 const SHELF_SEGMENT_PADDING = 3;
+const SHELF_SECTION_BUTTON_GAP = 6;
 const SHELF_SEGMENT_WIDTH = 2 * (READER_SHELF_SECTION_CONTROL_SIZE + SHELF_SEGMENT_PADDING);
+const SHELF_LIST_MORE_HIT_LIMITS = resolveBookshelfListMoreHitLimits(
+  BOOKSHELF_LIST_TITLE_MORE_GAP,
+  BOOKSHELF_LIST_CARD_PADDING,
+);
 let nextShelfPresentation = 0;
 
 function rowId(book: ShelfBook, navigation: number, more: boolean): string {
@@ -328,7 +342,7 @@ struct BookshelfProjectionCard {
   @Builder
   private listDetails() {
     Column({ space: 2 }) {
-      Row({ space: 4 }) {
+      Row({ space: BOOKSHELF_LIST_TITLE_MORE_GAP }) {
         Text(this.book.title)
           .layoutWeight(1).constraintSize({ minWidth: 0 })
           .fontFamily(TYPE_SHELF_LIST_TITLE.fontFamily).fontWeight(FontWeight.Bold)
@@ -346,6 +360,10 @@ struct BookshelfProjectionCard {
           actionEnabled: this.mode === 'list',
           interactive: this.feedbackEnabled,
           scheme: this.scheme,
+          leadingOverhang: SHELF_LIST_MORE_HIT_LIMITS.leadingOverhang,
+          trailingOverhang: SHELF_LIST_MORE_HIT_LIMITS.trailingOverhang,
+          topOverhang: SHELF_LIST_MORE_HIT_LIMITS.topOverhang,
+          bottomOverhang: SHELF_LIST_MORE_HIT_LIMITS.bottomOverhang,
           onTap: (): void => this.onOpenMenu(this.book),
         }).hitTestBehavior(this.feedbackEnabled && this.mode === 'list' ? HitTestMode.Default : HitTestMode.None);
       }.width('100%').alignItems(VerticalAlign.Center);
@@ -1266,7 +1284,7 @@ export struct BookshelfScene {
         }
         if (this.read.snapshot.visualAdmitted) {
           ListItem() {
-            Row({ space: 6 }) {
+            Row({ space: SHELF_SECTION_BUTTON_GAP }) {
               Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,
                 space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(2) } }) {
                 Text('我的书架')
@@ -1608,6 +1626,17 @@ export struct BookshelfModeControls {
   private modeIcon(target: 'cover' | 'list'): Resource {
     return readerUiSymbol(target === 'cover' ? 'grid' : 'list');
   }
+  private segmentHitLimits(index: number): ReaderAdjacentSegmentHitConstraints {
+    const filterLeftOverhang = Math.max(0, -resolveReaderIconResponseRegion(READER_SHELF_SECTION_CONTROL_SIZE).x);
+    return resolveAdjacentIconSegmentHitConstraints(
+      2,
+      index,
+      SHELF_SEGMENT_PADDING,
+      0,
+      filterLeftOverhang,
+      SHELF_SECTION_BUTTON_GAP,
+    );
+  }
 
   @Builder
   private toolbarSegments() {
@@ -1649,11 +1678,15 @@ export struct BookshelfModeControls {
         ReaderIconButton({ specId: 'shelf-view-segment', symbol: this.modeIcon('cover'),
           symbolColor: readerAppColor(this.mode === 'cover' ? 'TOK_PRIMARY_DARK' : 'TOK_MUTED', this.scheme),
           focusId: `${this.idPrefix}-cover`, accessibilityLabel: '封面模式',
+          leadingOverhang: this.segmentHitLimits(0).leadingOverhang,
+          trailingOverhang: this.segmentHitLimits(0).trailingOverhang,
           actionEnabled: true, scheme: this.scheme, selectionState: this.mode === 'cover' ? 'selected' : 'none',
           onTap: (): void => this.selectMode('cover', this.navigation) });
         ReaderIconButton({ specId: 'shelf-view-segment', symbol: this.modeIcon('list'),
           symbolColor: readerAppColor(this.mode === 'list' ? 'TOK_PRIMARY_DARK' : 'TOK_MUTED', this.scheme),
           focusId: `${this.idPrefix}-list`, accessibilityLabel: '列表模式',
+          leadingOverhang: this.segmentHitLimits(1).leadingOverhang,
+          trailingOverhang: this.segmentHitLimits(1).trailingOverhang,
           actionEnabled: true, scheme: this.scheme, selectionState: this.mode === 'list' ? 'selected' : 'none',
           onTap: (): void => this.selectMode('list', this.navigation) });
       }.height(READER_SHELF_SECTION_CONTROL_SIZE).padding({ left: SHELF_SEGMENT_PADDING, right: SHELF_SEGMENT_PADDING });
