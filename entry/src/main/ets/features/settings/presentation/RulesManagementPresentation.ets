@@ -417,8 +417,8 @@ export class RulesManagementPresentation {
           failed: true,
           mutation,
           clearPreview: true,
-          refreshFailed: false,
-          baselinePending: false,
+          refreshFailed: keepRecovery && this.snapshot.refreshFailed === true,
+          baselinePending: keepRecovery && this.snapshot.baselinePending === true,
           recoveryActor: 'none',
         });
       }

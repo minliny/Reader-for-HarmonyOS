@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import type { JsonObject } from '@reader/core-harmony';
 import type { ShelfBook } from '../../entry/src/main/ets/app/ReaderCoreGatewayTypes.ts';
 import type { ReaderRuntimeOwner } from '../../entry/src/main/ets/app/ReaderRuntimeOwner.ts';
@@ -34,6 +35,14 @@ const { BookshelfManagementPresentation } = await import('../../entry/src/main/e
 hooks.deregister();
 
 const NONE: BookshelfManagementMutationState = { confirmation: 'undispatched', blocked: false, canContinueOriginal: false, message: '' };
+
+async function waitUntil(predicate: () => boolean, label: string, maxTurns: number = 200): Promise<void> {
+  for (let turn = 0; turn < maxTurns; turn += 1) {
+    if (predicate()) return;
+    await nextTurn();
+  }
+  assert.fail(`Timed out after ${maxTurns} turns waiting for: ${label}`);
+}
 const FIRST: ShelfBook = { sourceId: 'reader-fixture-A', bookId: 'book', title: 'Book A', author: '', addedAt: 1 };
 const SECOND: ShelfBook = { sourceId: 'reader-fixture-B', bookId: 'book', title: 'Book B', author: '', addedAt: 2 };
 
@@ -293,7 +302,7 @@ test('Audit A 3.1: BookshelfManagementOrchestrator patches local snapshot immedi
   const id = 'audit-a-3-1';
   owner.attachPresentation(id, () => {}, () => true);
   owner.open(id, false);
-  while (owner.currentSnapshot().busy) await new Promise(resolve => setImmediate(resolve));
+  await waitUntil(() => !owner.currentSnapshot().busy, 'initial bookshelf management load');
   assert.equal(loadCalls, 1);
 
   // 1. Create group when readback fails -> immediately visible in snapshot, mutationBlocked=true blocks duplicate saveGroup.
@@ -317,7 +326,7 @@ test('Audit A 3.1: BookshelfManagementOrchestrator patches local snapshot immedi
   // Read-only reconcile recovers canonical groupId without re-writing.
   failLoad = false;
   owner.reconcile(created.receipt!.facts.generation, id);
-  while (owner.currentSnapshot().busy) await new Promise(resolve => setImmediate(resolve));
+  await waitUntil(() => !owner.currentSnapshot().busy, 'reconcile after group create readback failure');
   assert.equal(writeCalls, 1);
   assert.equal(owner.currentSnapshot().mutationBlocked, false);
   assert.equal(owner.currentSnapshot().receipt?.receipt.fact, 'confirmedCurrent');
@@ -330,16 +339,16 @@ test('Audit A 3.1: BookshelfManagementOrchestrator patches local snapshot immedi
   assert.equal(renamed.mutationBlocked, true);
   failLoad = false;
   owner.reconcile(renamed.receipt!.facts.generation, id);
-  while (owner.currentSnapshot().busy) await new Promise(resolve => setImmediate(resolve));
+  await waitUntil(() => !owner.currentSnapshot().busy, 'reconcile after group rename readback failure');
 
   failLoad = true;
   owner.toggleGroupShown(1, id);
-  while (owner.currentSnapshot().busy) await new Promise(resolve => setImmediate(resolve));
+  await waitUntil(() => !owner.currentSnapshot().busy, 'toggleGroupShown with readback failure');
   assert.equal(owner.currentSnapshot().data.groups.find(g => g.groupId === 1)?.show, false);
   assert.equal(owner.currentSnapshot().mutationBlocked, true);
   failLoad = false;
   owner.reconcile(owner.currentSnapshot().receipt!.facts.generation, id);
-  while (owner.currentSnapshot().busy) await new Promise(resolve => setImmediate(resolve));
+  await waitUntil(() => !owner.currentSnapshot().busy, 'reconcile after toggleGroupShown');
 
   failLoad = true;
   const assigned = await owner.assignBooksGroup([FIRST, SECOND], '新玄幻', id);
@@ -348,16 +357,72 @@ test('Audit A 3.1: BookshelfManagementOrchestrator patches local snapshot immedi
   assert.equal(assigned.mutationBlocked, true);
   failLoad = false;
   owner.reconcile(assigned.receipt!.facts.generation, id);
-  while (owner.currentSnapshot().busy) await new Promise(resolve => setImmediate(resolve));
+  await waitUntil(() => !owner.currentSnapshot().busy, 'reconcile after assignBooksGroup');
 
   failLoad = true;
   owner.deleteGroup(1, id);
-  while (owner.currentSnapshot().busy) await new Promise(resolve => setImmediate(resolve));
+  await waitUntil(() => !owner.currentSnapshot().busy, 'deleteGroup with readback failure');
   assert.deepEqual(owner.currentSnapshot().data.groups.map(g => g.groupId), [10]);
   assert.equal(owner.currentSnapshot().mutationBlocked, true);
   failLoad = false;
   owner.reconcile(owner.currentSnapshot().receipt!.facts.generation, id);
-  while (owner.currentSnapshot().busy) await new Promise(resolve => setImmediate(resolve));
+  await waitUntil(() => !owner.currentSnapshot().busy, 'reconcile after deleteGroup');
   assert.equal(owner.currentSnapshot().mutationBlocked, false);
   assert.deepEqual(owner.currentSnapshot().data.groups.map(g => g.groupId), [10]);
+});
+
+test('Spec Blocker: multi-book batch sets readbackBlocked immediately after book 1 confirms even if detached mid-batch', async () => {
+  let writeCalls = 0;
+  let loadCalls = 0;
+  const secondWriteEntered = Promise.withResolvers<void>();
+  const releaseSecondWrite = Promise.withResolvers<void>();
+  const port: BookshelfManagementPort = {
+    async load() {
+      loadCalls += 1;
+      return {
+        groups: [{ groupId: 1, groupName: '玄幻', order: 0, enableRefresh: true, show: true }],
+        books: [{ ...FIRST }, { ...SECOND }],
+        records: [],
+        totalReadTime: 0,
+        latestReadAt: 0,
+      };
+    },
+    async recoverWrites() { return NONE; },
+    mutationSnapshot() { return NONE; },
+    writesBlocked() { return false; },
+    async write(_method, _params, evidence) {
+      writeCalls += 1;
+      if (writeCalls === 1) {
+        evidence.confirmed();
+        return;
+      }
+      secondWriteEntered.resolve();
+      await releaseSecondWrite.promise;
+    },
+  };
+
+  let attached = true;
+  const owner = new BookshelfManagementOrchestrator(() => {}, () => attached, {} as ReaderRuntimeOwner, port, () => true);
+  const firstId = 'batch-detach-1';
+  owner.attachPresentation(firstId, () => {}, () => attached);
+  owner.open(firstId, false);
+  await waitUntil(() => !owner.currentSnapshot().busy, 'initial load before batch detach');
+
+  const batchPromise = owner.assignBooksGroup([FIRST, SECOND], '玄幻', firstId);
+  await secondWriteEntered.promise;
+  // Detach while book 2 write is in flight (book 1 already confirmed!).
+  attached = false;
+  owner.detachPresentation(firstId);
+  releaseSecondWrite.resolve();
+  await batchPromise;
+
+  // Immediately upon re-attach before reload runs, readbackBlocked must keep mutationBlocked === true and block new writes!
+  attached = true;
+  const secondId = 'batch-detach-2';
+  owner.attachPresentation(secondId, () => {}, () => attached);
+  assert.equal(owner.currentSnapshot().data.books.find(b => b.sourceId === FIRST.sourceId)?.group, '玄幻');
+  assert.equal(owner.currentSnapshot().mutationBlocked, true);
+  await owner.saveGroup('应被拦截', '1', 0, secondId);
+  assert.equal(writeCalls, 2, 'must block new mutations while mid-batch readback is still unverified');
+  assert.equal(loadCalls, 1);
 });

@@ -291,11 +291,13 @@ export class SettingsGateway {
     existing.unregisterCallbacks.clear();
     SettingsGateway.sharedStates.delete(storeKey);
   }
+  private static storeKeyForContext(context: common.UIAbilityContext): string {
+    const filesDir = context.filesDir ?? '';
+    return `${filesDir}\u0000${readerHostPreferencesName(filesDir, 'reader_settings_v1')}`;
+  }
   static clearForContext(context: common.UIAbilityContext | undefined): void {
     if (context === undefined) return;
-    const filesDir = context.filesDir ?? '';
-    const storeKey = `${filesDir}\u0000${readerHostPreferencesName(filesDir, 'reader_settings_v1')}`;
-    SettingsGateway.retireStoreState(storeKey);
+    SettingsGateway.retireStoreState(SettingsGateway.storeKeyForContext(context));
   }
   private get lane(): AsyncSerialLane { return this.state.lane; }
   private get listeners(): Set<(snapshot: SettingsSnapshot) => void> { return this.state.listeners; }
@@ -306,8 +308,7 @@ export class SettingsGateway {
   private disposed: boolean = false;
   constructor(context: common.UIAbilityContext, owner?: ReaderRuntimeOwner) {
     this.context = context;
-    const filesDir = context.filesDir ?? '';
-    this.storeKey = `${filesDir}\u0000${readerHostPreferencesName(filesDir, 'reader_settings_v1')}`;
+    this.storeKey = SettingsGateway.storeKeyForContext(context);
     this.state = SettingsGateway.stateForStore(this.storeKey, owner);
     this.state.activeInstances += 1;
   }

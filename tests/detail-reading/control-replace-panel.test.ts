@@ -317,3 +317,36 @@ test('Audit A 2.4: ReaderControlReplacePanel.importBundle reports confirmed impo
   assert.equal(reader.state().canonicalReloadRequired, false);
   assert.deepEqual(reader.state().rules.map(r => r.id), [10, 99]);
 });
+
+test('Standards Blocker: closing or switching book while import reload rejects does not overwrite closed or new panel state', async () => {
+  const reader = fixture();
+  await reader.ready();
+  reader.initial.resolve(() => true);
+
+  const loadEntered = Promise.withResolvers<void>();
+  const releaseLoad = Promise.withResolvers<void>();
+  reader.gateway.importJson = async () => 1;
+  reader.gateway.loadRules = async () => {
+    loadEntered.resolve();
+    await releaseLoad.promise;
+    throw new Error('晚到的刷新失败');
+  };
+
+  const importing = reader.owner.importBundle(async () => ({ fileName: 'rules.json', text: '[{"name":"R"}]' }));
+  await loadEntered.promise;
+
+  // Switch to another book & open fresh panel BEFORE post-import reload settles with rejection!
+  reader.active.sourceId = 'other-source';
+  reader.active.bookId = 'other-book';
+  reader.active.lifecycleToken = 99;
+  reader.owner.open(() => 'Other Book');
+  assert.equal(reader.state().sessionKey, 'other-source:other-book:99');
+  assert.equal(reader.state().errorMessage, '');
+
+  releaseLoad.resolve();
+  await assert.rejects(importing, /已导入 1 条规则.*列表刷新失败/);
+
+  // New book's panel state must NOT be overwritten by the stale import reload errorMessage!
+  assert.equal(reader.state().sessionKey, 'other-source:other-book:99');
+  assert.equal(reader.state().errorMessage, '');
+});

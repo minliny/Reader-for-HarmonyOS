@@ -585,8 +585,15 @@ test('Audit A 2.2/2.3: RulesManagementPresentation.importBundle and applySubscri
   };
   const presentation = new RulesManagementPresentation();
   const id = 'audit-a-2-2-rules';
+  const waitUntil = async (predicate: () => boolean, label: string, maxTurns: number = 200): Promise<void> => {
+    for (let turn = 0; turn < maxTurns; turn += 1) {
+      if (predicate()) return;
+      await nextTurn();
+    }
+    assert.fail(`Timed out after ${maxTurns} turns waiting for: ${label}`);
+  };
   presentation.open(owner as never, id, () => true);
-  while (presentation.snapshot.busy) await nextTurn();
+  await waitUntil(() => !presentation.snapshot.busy, 'initial open');
 
   const gateway = (presentation as unknown as { opening: { gateway: Record<string, unknown> } }).opening.gateway;
   gateway['importBundle'] = async () => {
@@ -618,7 +625,7 @@ test('Audit A 2.2/2.3: RulesManagementPresentation.importBundle and applySubscri
   // 1. importBundle succeeds on Core while replace-rule.list fails -> confirmed pending-baseline state, blocks duplicate importBundle.
   harness.failList = 'replace-rule.list';
   presentation.importBundle(undefined, id);
-  while (presentation.snapshot.busy) await nextTurn();
+  await waitUntil(() => !presentation.snapshot.busy, 'importBundle with list failure');
 
   assert.equal(bundleImports, 1);
   assert.equal(presentation.snapshot.mutation?.blocked, false);
@@ -628,9 +635,24 @@ test('Audit A 2.2/2.3: RulesManagementPresentation.importBundle and applySubscri
   assert.equal(projectRulesRecoveryNotice(presentation.snapshot).refreshOnly, true);
   assert.equal(presentation.snapshot.replaceRules.some(r => r.name === 'Existing Replace'), true);
 
+  // If reconcile runs while baselinePending && refreshFailed and recoverMutation rejects, baselinePending & refreshFailed must stay true.
+  const origRecoverMutation = gateway['recoverMutation'] as (() => Promise<void>) | undefined;
+  gateway['recoverMutation'] = async () => {
+    throw new Error('临时校验失败');
+  };
+  presentation.reconcile(id, false, presentation.snapshot.readGeneration);
+  await waitUntil(() => !presentation.snapshot.busy, 'failed reconcile after importBundle');
+  assert.equal(presentation.snapshot.refreshFailed, true, 'failed reconcile must preserve refreshFailed');
+  assert.equal(presentation.snapshot.baselinePending, true, 'failed reconcile must preserve baselinePending');
+  if (origRecoverMutation !== undefined) {
+    gateway['recoverMutation'] = origRecoverMutation;
+  } else {
+    delete gateway['recoverMutation'];
+  }
+
   // Duplicate importBundle submission must be blocked while baselinePending === true!
   presentation.importBundle(undefined, id);
-  while (presentation.snapshot.busy) await nextTurn();
+  await waitUntil(() => !presentation.snapshot.busy, 'blocked duplicate importBundle');
   assert.equal(bundleImports, 1, 'duplicate importBundle must not re-dispatch while baseline is pending');
 
   // Read-only refreshLists resolves baselinePending and surfaces the imported rule without re-importing.
@@ -643,12 +665,12 @@ test('Audit A 2.2/2.3: RulesManagementPresentation.importBundle and applySubscri
 
   // 2. applySubscriptionPreview succeeds on Core while replace-rule.list fails -> confirmed pending-baseline state, blocks duplicate apply.
   presentation.refreshRuleSubscription(harness.subscriptions[0], id);
-  while (presentation.snapshot.busy) await nextTurn();
+  await waitUntil(() => !presentation.snapshot.busy, 'refreshRuleSubscription preview');
   assert.ok(presentation.snapshot.preview);
 
   harness.failList = 'replace-rule.list';
   presentation.applySubscriptionPreview(['r-new'], id);
-  while (presentation.snapshot.busy) await nextTurn();
+  await waitUntil(() => !presentation.snapshot.busy, 'applySubscriptionPreview with list failure');
 
   assert.equal(subApplies, 1);
   assert.equal(presentation.snapshot.refreshFailed, true);

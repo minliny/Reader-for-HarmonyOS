@@ -31,10 +31,29 @@ Object.assign(globalThis, {
   },
 });
 
+class FakeAppearanceStore {
+  private snapshot = {
+    appThemeMode: 'system',
+    activeTheme: 'paper',
+    dayTheme: 'paper',
+    nightTheme: 'ink',
+    font: 'system',
+  };
+  current() { return this.snapshot; }
+  async load() { return this.snapshot; }
+  async flush() {}
+  subscribe() { return () => {}; }
+  async change(mutator: (cur: typeof this.snapshot) => typeof this.snapshot) {
+    this.snapshot = mutator(this.snapshot);
+    return { saved: Promise.resolve() };
+  }
+}
+
 class FakeRuntimeOwner {
   static currentOwner: FakeRuntimeOwner | undefined;
   readonly filesDir: string;
   readonly activation = new ReaderLibraryActivationScope();
+  readonly appearanceStore = new FakeAppearanceStore();
   constructor(filesDir: string) {
     this.filesDir = filesDir;
     FakeRuntimeOwner.currentOwner = this;
@@ -42,6 +61,8 @@ class FakeRuntimeOwner {
   static current() { return FakeRuntimeOwner.currentOwner!; }
   static isCurrent(owner: FakeRuntimeOwner) { return FakeRuntimeOwner.currentOwner === owner; }
   getUIAbilityContext() { return { filesDir: this.filesDir }; }
+  getAppearanceStore() { return this.appearanceStore; }
+  async waitForPredecessorClose() {}
   currentLibraryActivationChecker() { return this.activation.current(); }
 }
 Object.assign(globalThis, { __settingsA02FakeOwner: FakeRuntimeOwner });
@@ -80,8 +101,11 @@ const hooks = registerStrictHarmonyHooks({
 });
 
 const { ReaderThemeHost } = await import('../../entry/src/main/ets/app/ReaderThemeHost.ts');
-const { SettingsGateway, createDefaultSettingsSnapshot } = await import(
+const { SettingsGateway, SettingsRestoreDefaultsCursor, createDefaultSettingsSnapshot } = await import(
   '../../entry/src/main/ets/features/settings/application/SettingsGateway.ts'
+);
+const { recoverInterruptedRestoreDefaults } = await import(
+  '../../entry/src/main/ets/features/settings/presentation/SettingsRestoreDefaultsCoordinator.ts'
 );
 const { SettingsPresentation } = await import(
   '../../entry/src/main/ets/features/settings/presentation/SettingsPresentation.ets'
@@ -184,7 +208,9 @@ test('Audit A 6.1 & DS-6: SettingsPresentation transitions confirmedRefreshing t
   const putsBeforeRetry = putCalls;
   presentation.reconcile('settings-main', recovery.generation, false);
   await waitUntil(
-    () => presentation.operation.readFacts?.fact !== 'refreshing',
+    () =>
+      presentation.operation.readFacts?.fact !== 'loading' &&
+      presentation.operation.readFacts?.fact !== 'refreshing',
     'read-only retry to settle',
   );
 
@@ -396,5 +422,66 @@ test('Audit A02: SettingsGateway.sharedStates handles same-library rebuild, libr
     Array.from(sharedStates.keys()).some(k => k.startsWith(`${dirB}\u0000`)),
     false,
     'dispose() on last instance must remove sharedStates entry for dirB',
+  );
+});
+
+test('Spec Blocker: recoverInterruptedRestoreDefaults passes owner, registers reset hooks, and disposes SettingsGateway cleanly', async (t) => {
+  resetStrictHarmonyPreferences();
+  ReaderThemeHost.detach();
+  const dir = await mkdtemp(join(tmpdir(), 'reader-restore-recover-a02-'));
+  const owner = new FakeRuntimeOwner(dir);
+  await ReaderThemeHost.install(owner as never, 'day');
+  t.after(async () => {
+    flushRuntimeCloseResets(owner);
+    ReaderThemeHost.detach();
+    SettingsGateway.clearForContext(owner.getUIAbilityContext() as never);
+    delete (globalThis as Record<string, unknown>).__strictPrefsTest;
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const cursor = new SettingsRestoreDefaultsCursor(owner.getUIAbilityContext());
+  await cursor.begin(true);
+
+  const flushEntered = Promise.withResolvers<void>();
+  const releaseFlush = Promise.withResolvers<void>();
+  Object.assign(globalThis, {
+    __strictPrefsTest: {
+      storeOverride: () => ({
+        async get(_key: string, fallback: boolean) { return fallback; },
+        async put() {},
+        async flush() {
+          flushEntered.resolve();
+          await releaseFlush.promise;
+        },
+      }),
+    },
+  });
+
+  const sharedStates = (SettingsGateway as unknown as {
+    sharedStates: Map<string, { activeInstances: number; owners: WeakSet<object>; retired: boolean }>;
+  }).sharedStates;
+  const keyPrefix = `${dir}\u0000`;
+
+  const recovery = recoverInterruptedRestoreDefaults(owner as never, () => true);
+  await flushEntered.promise;
+
+  // While in flight, sharedStates entry exists, tracks owner (so runtime close / library reset hooks apply), and has activeInstances === 1.
+  const inFlightEntry = Array.from(sharedStates.entries()).find(([k]) => k.startsWith(keyPrefix))?.[1];
+  assert.ok(inFlightEntry, 'recoverInterruptedRestoreDefaults should have created SettingsGateway state');
+  assert.equal(inFlightEntry.activeInstances, 1);
+  assert.equal(
+    inFlightEntry.owners.has(owner),
+    true,
+    'SettingsRestoreDefaultsCoordinator must pass owner into new SettingsGateway(context, owner)',
+  );
+
+  // Release flush so recovery completes cleanly; finally must dispose gateway and retire sharedStates entry.
+  releaseFlush.resolve();
+  const recovered = await recovery;
+  assert.equal(recovered, true);
+  assert.equal(
+    Array.from(sharedStates.keys()).some(k => k.startsWith(keyPrefix)),
+    false,
+    'recoverInterruptedRestoreDefaults must dispose SettingsGateway so sharedStates retires without leaking activeInstances',
   );
 });

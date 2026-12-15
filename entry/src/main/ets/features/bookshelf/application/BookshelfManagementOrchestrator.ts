@@ -124,11 +124,13 @@ export class BookshelfManagementOrchestrator {
   private active(session: number): boolean {
     try { return this.live() && this.current() && this.session === session; } catch (_) { return false; }
   }
+  private writeOrGatewayBlocked(): boolean {
+    return this.snapshot.receipt?.receipt.confirmation === 'unknown' || this.gateway.writesBlocked();
+  }
   private blocked(): boolean {
     const receipt = this.snapshot.receipt?.receipt;
-    return this.readbackBlocked || receipt?.confirmation === 'unknown' ||
-      (receipt?.confirmation === 'confirmed' && receipt.readback === 'failed') ||
-      this.gateway.writesBlocked();
+    return this.readbackBlocked || this.writeOrGatewayBlocked() ||
+      (receipt?.confirmation === 'confirmed' && receipt.readback === 'failed');
   }
   private mayWrite(identity: string | undefined): boolean {
     return this.admitted(identity) && this.pending === 0 && !this.blocked();
@@ -237,7 +239,7 @@ export class BookshelfManagementOrchestrator {
       let firstFailure: string | undefined;
       let hadUnknown = false;
       for (const change of changes) {
-        if (!this.active(session) || this.blocked()) break;
+        if (!this.active(session) || this.writeOrGatewayBlocked()) break;
         const evidence = new ReaderWriteEvidence();
         let failure: string | undefined;
         try { await this.gateway.write(change.method, change.params, evidence, (): boolean => this.active(session)); }
@@ -253,6 +255,7 @@ export class BookshelfManagementOrchestrator {
         }
         const readback: CommitReadbackPhase = !failed ? 'reading' : 'failed';
         if (!failed) {
+          this.readbackBlocked = true;
           this.writeGeneration += 1;
           this.applyConfirmedChange(change);
         }
@@ -263,7 +266,6 @@ export class BookshelfManagementOrchestrator {
         if (book !== undefined) batch.push({ sourceId: book.sourceId, bookId: book.bookId, title: book.title, confirmation, readback });
       }
       if (!this.active(session)) return;
-      if (read) this.readbackBlocked = true;
       const reloaded = read && await this.reload(session, failedCount > 0);
       const readback: CommitReadbackPhase = reloaded ? 'succeeded' : 'failed';
       if (!this.active(session)) return;

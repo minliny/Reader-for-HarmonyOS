@@ -139,7 +139,7 @@ export class ReaderControlReplacePanel {
         const before = this.view.readState();
         const detail = (error as Error).message;
         const message = before.canonicalReloadRequired && !before.writeUncertain && !detail.includes('列表刷新失败')
-          ? `规则已更新，列表刷新失败：${detail}` : detail;
+          ? this.formatRefreshFailure('规则已更新', detail) : detail;
         this.view.publishState(failReaderControlReplaceRequest(before, ticket, message));
       }
       if (error instanceof Error) throw error;
@@ -266,21 +266,30 @@ export class ReaderControlReplacePanel {
     }
     // An import read belongs to the current same-book panel, even if it reopened during the write.
     if (needsReload && this.panelCurrent(session, this.panelGeneration)) {
+      const reloadPanelGeneration = this.panelGeneration;
+      const expectedSessionKey = `${session.sourceId}:${session.bookId}:${session.lifecycleToken}`;
       try {
         await this.reload();
       } catch (error) {
         if (importedCount !== undefined) {
           const detail = (error as Error).message;
           const summary = importedCount > 0 ? `已导入 ${importedCount} 条规则` : '导入已确认';
-          const message = detail.includes('列表刷新失败') ? `${summary}，${detail}` : `${summary}，列表刷新失败：${detail}`;
-          const latest = copyReaderControlReplaceState(this.view.readState());
-          latest.errorMessage = message;
-          this.view.publishState(latest);
+          const message = this.formatRefreshFailure(summary, detail);
+          if (this.panelCurrent(session, reloadPanelGeneration) &&
+            this.view.readState().sessionKey === expectedSessionKey) {
+            const latest = copyReaderControlReplaceState(this.view.readState());
+            latest.errorMessage = message;
+            this.view.publishState(latest);
+          }
           throw new Error(message);
         }
         throw error as Error;
       }
     }
+  }
+
+  private formatRefreshFailure(summary: string, detail: string): string {
+    return detail.includes('列表刷新失败') ? `${summary}，${detail}` : `${summary}，列表刷新失败：${detail}`;
   }
 
   private projectWriteFacts(): void {
