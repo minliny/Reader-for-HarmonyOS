@@ -199,6 +199,63 @@ test('MangaReadingPreferencesCoordinator synchronizes confirmed gateway updates,
       fit: false,
       showPageNumbers: false,
     });
+
+    // Out-of-order late completion 1: ticket2 fails BEFORE ticket1 succeeds -> must wait while pendingWrites > 0, then ticket1 succeedWrite reconciles view to confirmed!
+    const ooFail = new MangaReadingPreferencesCoordinator();
+    const baseSnap = gateway.current() as ReaderSettingsSnapshot;
+    const ooBase: ReaderSettingsSnapshot = {
+      ...baseSnap,
+      mangaDirection: 'vertical',
+      mangaFit: 'source',
+      mangaPageNumbers: true,
+    };
+    ooFail.syncFromGateway(ooBase);
+    const oo1 = ooFail.beginWrite({ horizontal: true, fitMode: 'source', fit: false, showPageNumbers: true });
+    const oo2 = ooFail.beginWrite({ horizontal: true, fitMode: 'source', fit: false, showPageNumbers: false });
+    assert.equal(ooFail.failWrite(oo2, ooBase), undefined, 'must not overwrite view while ticket1 is still pending');
+    assert.deepEqual(ooFail.currentView(), {
+      horizontal: true,
+      fitMode: 'source',
+      fit: false,
+      showPageNumbers: false,
+    });
+    const settledAfterOo1 = ooFail.succeedWrite(oo1, { ...ooBase, mangaDirection: 'horizontal' });
+    assert.deepEqual(settledAfterOo1, {
+      horizontal: true,
+      fitMode: 'source',
+      fit: false,
+      showPageNumbers: true,
+    });
+    assert.deepEqual(ooFail.currentView(), {
+      horizontal: true,
+      fitMode: 'source',
+      fit: false,
+      showPageNumbers: true,
+    });
+
+    // Out-of-order late completion 2: ticket2 succeeds BEFORE ticket1 succeeds -> ticket1 succeedWrite (even with stale generation) reconciles view to confirmed!
+    const ooSucceed = new MangaReadingPreferencesCoordinator();
+    ooSucceed.syncFromGateway(ooBase);
+    const os1 = ooSucceed.beginWrite({ horizontal: true, fitMode: 'source', fit: false, showPageNumbers: true });
+    const os2 = ooSucceed.beginWrite({ horizontal: true, fitMode: 'source', fit: false, showPageNumbers: false });
+    assert.equal(
+      ooSucceed.succeedWrite(os2, { ...ooBase, mangaPageNumbers: false }),
+      undefined,
+      'must wait for ticket1 while pendingWrites > 0',
+    );
+    const settledAfterOs1 = ooSucceed.succeedWrite(os1, { ...ooBase, mangaDirection: 'horizontal' });
+    assert.deepEqual(settledAfterOs1, {
+      horizontal: true,
+      fitMode: 'source',
+      fit: false,
+      showPageNumbers: true,
+    });
+    assert.deepEqual(ooSucceed.currentView(), {
+      horizontal: true,
+      fitMode: 'source',
+      fit: false,
+      showPageNumbers: true,
+    });
   } finally {
     delete (globalThis as Record<string, unknown>).__strictPrefsTest;
     ReaderSettingsGateway.clearForContext({ filesDir: dir } as never);

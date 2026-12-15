@@ -129,6 +129,14 @@ export class MangaReadingPreferencesCoordinator {
     return { generation: this.writeGeneration, previous };
   }
 
+  private reconcileSettledView(): MangaReadingPreferencesView | undefined {
+    if (!sameMangaPreferencesView(this.view, this.confirmed)) {
+      this.view = this.confirmed;
+      return this.view;
+    }
+    return undefined;
+  }
+
   succeedWrite(
     ticket: MangaPreferenceWriteTicket,
     savedSnapshot: ReaderSettingsSnapshot | undefined,
@@ -139,14 +147,10 @@ export class MangaReadingPreferencesCoordinator {
     } else if (ticket.generation === this.writeGeneration) {
       this.confirmed = this.view;
     }
-    if (ticket.generation !== this.writeGeneration || this.pendingWrites > 0) {
+    if (this.pendingWrites > 0) {
       return undefined;
     }
-    if (!sameMangaPreferencesView(this.view, this.confirmed)) {
-      this.view = this.confirmed;
-      return this.view;
-    }
-    return undefined;
+    return this.reconcileSettledView();
   }
 
   failWrite(
@@ -157,12 +161,11 @@ export class MangaReadingPreferencesCoordinator {
     if (savedSnapshot !== undefined) {
       this.confirmed = mangaPreferencesFromSettings(savedSnapshot);
     }
-    if (ticket.generation !== this.writeGeneration) {
-      if (this.pendingWrites === 0 && !sameMangaPreferencesView(this.view, this.confirmed)) {
-        this.view = this.confirmed;
-        return this.view;
-      }
+    if (this.pendingWrites > 0) {
       return undefined;
+    }
+    if (ticket.generation !== this.writeGeneration) {
+      return this.reconcileSettledView();
     }
     const target = savedSnapshot !== undefined ? this.confirmed : ticket.previous;
     this.view = target;
