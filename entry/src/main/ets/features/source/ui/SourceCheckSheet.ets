@@ -509,6 +509,8 @@ export struct SourceCheckSheet {
   @State private expandedId: string = '';
   @State private logsExpandedId: string = '';
   @State private runError: string = '';
+  @State private toggleError: string = '';
+  @State private singleDurationText: string = '';
   @State private summary: SourceCheckSummary = EMPTY_CHECK_SUMMARY;
   @State private visibleRowCount: number = 0;
   @State private scrollCancelSeq: number = 0;
@@ -556,6 +558,7 @@ export struct SourceCheckSheet {
     }
     this.boundSessionKey = '';
     this.wasRunningInSession = false;
+    this.toggleError = '';
   }
 
   private applySessionSnapshot(snap: SourceCheckSessionSnapshot): void {
@@ -570,6 +573,10 @@ export struct SourceCheckSheet {
     this.recheckingId = snap.recheckingId;
     this.currentStage = snap.currentStage;
     this.runError = snap.runError;
+    const first = snap.items[0];
+    this.singleDurationText = !snap.batchMode && first !== undefined && !first.active && first.outcome !== undefined
+      ? formatSourceCheckDuration(sourceCheckTotalDurationMs(first.outcome))
+      : '';
     this.checkMode = snap.config.mode === 'explore' ? 1 : 0;
     this.checkDepth = snap.config.depthIndex;
     this.checkKeyword = snap.config.keyword;
@@ -606,6 +613,7 @@ export struct SourceCheckSheet {
     this.boundSessionKey = nextKey;
     this.scrollCancelSeq += 1;
     this.toggling = false;
+    this.toggleError = '';
     this.onTogglingChange(false);
     this.transientFeedback.reset();
     this.wasRunningInSession = false;
@@ -661,6 +669,7 @@ export struct SourceCheckSheet {
 
   private startChecks(): void {
     if (!this.isCurrent() || this.isBusy() || this.boundSession === undefined) return;
+    this.toggleError = '';
     this.transientFeedback.reset();
     this.onError('');
     void this.boundSession.start();
@@ -668,6 +677,7 @@ export struct SourceCheckSheet {
 
   private recheckFailed(): void {
     if (!this.isCurrent() || this.isBusy() || this.boundSession === undefined) return;
+    this.toggleError = '';
     this.transientFeedback.reset();
     this.onError('');
     void this.boundSession.recheckFailed();
@@ -680,6 +690,7 @@ export struct SourceCheckSheet {
 
   private recheckOne(sourceId: string): void {
     if (!this.isCurrent() || this.isBusy() || this.boundSession === undefined) return;
+    this.toggleError = '';
     this.transientFeedback.reset();
     this.onError('');
     void this.boundSession.recheckOne(sourceId);
@@ -744,7 +755,7 @@ export struct SourceCheckSheet {
     if (!this.mounted || !this.visible || !this.isCurrent() ||
       orchestrator === undefined || this.isBusy() || this.blocked || targetIds.length === 0) return;
     const generation = this.checkGeneration;
-    this.runError = '';
+    this.toggleError = '';
     this.onError('');
     this.setToggling(true);
     try {
@@ -757,13 +768,13 @@ export struct SourceCheckSheet {
       );
       if (!this.mounted || !this.visible || !this.isCurrent() || this.checkGeneration !== generation) return;
       if (result.blocked) {
-        this.runError = blockedMessage;
+        this.toggleError = blockedMessage;
         return;
       }
       if (result.updatedIds.length > 0) {
         onUpdated(result, generation);
       } else if (result.errorMessage !== undefined && result.errorMessage.length > 0) {
-        this.runError = result.errorMessage;
+        this.toggleError = result.errorMessage;
         this.onError(result.errorMessage);
       }
     } finally {
@@ -777,8 +788,8 @@ export struct SourceCheckSheet {
     const expectedVersions = collectDisableExpectedVersions(this.items, targetIds);
     const qualifiedIds = targetIds.filter((id: string): boolean => expectedVersions[id] !== undefined);
     if (qualifiedIds.length === 0) {
-      this.runError = '书源规则已变化，请重新检测后再禁用';
-      this.onError(this.runError);
+      this.toggleError = '书源规则已变化，请重新检测后再禁用';
+      this.onError(this.toggleError);
       return;
     }
     const single = !this.isBatchMode();
@@ -879,9 +890,8 @@ export struct SourceCheckSheet {
     if (this.isBatchMode()) {
       return `${this.summary.done}/${this.summary.total}`;
     }
-    const first = this.items[0];
-    if (first !== undefined && !first.active && first.outcome !== undefined) {
-      return formatSourceCheckDuration(sourceCheckTotalDurationMs(first.outcome));
+    if (this.singleDurationText.length > 0) {
+      return this.singleDurationText;
     }
     return this.running ? '检测中' : '';
   }
@@ -899,7 +909,9 @@ export struct SourceCheckSheet {
   }
 
   private effectiveError(): string {
-    return this.runError.length > 0 ? this.runError : this.errorMessage;
+    if (this.runError.length > 0) return this.runError;
+    if (this.toggleError.length > 0) return this.toggleError;
+    return this.errorMessage;
   }
 
   @Builder
@@ -1201,12 +1213,8 @@ export struct SourceCheckSheet {
         Column() {
           ReaderPageState({
             variant: 'inline',
-            title: (this.boundSession !== undefined
-              ? this.boundSession.resolveEmptyState()
-              : resolveSourceCheckEmptyState(this.filter, this.summary, this.running, this.recheckingId)).title,
-            message: (this.boundSession !== undefined
-              ? this.boundSession.resolveEmptyState()
-              : resolveSourceCheckEmptyState(this.filter, this.summary, this.running, this.recheckingId)).message,
+            title: resolveSourceCheckEmptyState(this.filter, this.summary, this.running, this.recheckingId).title,
+            message: resolveSourceCheckEmptyState(this.filter, this.summary, this.running, this.recheckingId).message,
             padded: false,
           });
         }.width('100%').layoutWeight(1).padding({ left: 20, right: 20, top: 24, bottom: 24 });
@@ -1248,9 +1256,6 @@ export struct SourceCheckSheet {
   }
 
   private footerState() {
-    if (this.boundSession !== undefined) {
-      return this.boundSession.snapshot(this.projectionOptions()).footerState;
-    }
     return resolveSourceCheckFooterState({
       running: this.running,
       rechecking: this.recheckingId.length > 0,

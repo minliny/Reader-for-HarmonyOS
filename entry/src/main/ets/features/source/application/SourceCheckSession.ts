@@ -1486,15 +1486,6 @@ export class SourceCheckSession {
     });
   }
 
-  resolveEmptyState(): SourceCheckEmptyState {
-    return resolveSourceCheckEmptyState(
-      this.filter,
-      summarizeSourceCheckItems(this.items),
-      this.running,
-      this.recheckingId,
-    );
-  }
-
   snapshot(projection?: SourceCheckProjectionOptions): SourceCheckSessionSnapshot {
     const itemsCopy = this.items.slice();
     const summary = summarizeSourceCheckItems(itemsCopy);
@@ -1562,28 +1553,28 @@ export class SourceCheckSession {
       },
     };
 
-    let checkSucceeded = false;
     try {
-      const outcome = await this.runner.checkSource(target, options, context);
-      if (!this.isRunCurrent(generation)) {
-        this.discardedLateResultCount += 1;
-        return;
+      let checkSucceeded = false;
+      try {
+        const outcome = await this.runner.checkSource(target, options, context);
+        if (!this.isRunCurrent(generation)) {
+          this.discardedLateResultCount += 1;
+          return;
+        }
+        this.items = applyCheckItemResult(this.items, target.sourceId, target, outcome);
+        this.emit();
+        checkSucceeded = true;
+      } catch (error) {
+        if (!this.isRunCurrent(generation)) {
+          this.discardedLateResultCount += 1;
+          return;
+        }
+        const message = errorMessageOf(error);
+        this.runError = message;
+        this.items = applyCheckItemResult(this.items, target.sourceId, target, undefined, message);
+        this.lastRunDisposition = 'failed';
+        this.emit();
       }
-      this.items = applyCheckItemResult(this.items, target.sourceId, target, outcome);
-      this.emit();
-      checkSucceeded = true;
-    } catch (error) {
-      if (!this.isRunCurrent(generation)) {
-        this.discardedLateResultCount += 1;
-        return;
-      }
-      const message = errorMessageOf(error);
-      this.runError = message;
-      this.items = applyCheckItemResult(this.items, target.sourceId, target, undefined, message);
-      this.lastRunDisposition = 'failed';
-      this.emit();
-    }
-    try {
       if (checkSucceeded) {
         await this.invokeRunCompleted('single', generation);
       }
@@ -1734,28 +1725,28 @@ export class SourceCheckSession {
       onStage: (): void => {},
     };
 
-    let checkSucceeded = false;
     try {
-      const outcome = await this.runner.checkSource(target, options, context);
-      if (!this.isRunCurrent(generation)) {
-        this.discardedLateResultCount += 1;
-        return;
+      let checkSucceeded = false;
+      try {
+        const outcome = await this.runner.checkSource(target, options, context);
+        if (!this.isRunCurrent(generation)) {
+          this.discardedLateResultCount += 1;
+          return;
+        }
+        this.items = applyCheckItemResult(this.items, sourceId, target, outcome);
+        this.expandedId = sourceId;
+        this.emit();
+        checkSucceeded = true;
+      } catch (error) {
+        if (!this.isRunCurrent(generation)) {
+          this.discardedLateResultCount += 1;
+          return;
+        }
+        this.items = applyCheckItemResult(this.items, sourceId, target, undefined, errorMessageOf(error));
+        this.expandedId = sourceId;
+        this.lastRunDisposition = 'failed';
+        this.emit();
       }
-      this.items = applyCheckItemResult(this.items, sourceId, target, outcome);
-      this.expandedId = sourceId;
-      this.emit();
-      checkSucceeded = true;
-    } catch (error) {
-      if (!this.isRunCurrent(generation)) {
-        this.discardedLateResultCount += 1;
-        return;
-      }
-      this.items = applyCheckItemResult(this.items, sourceId, target, undefined, errorMessageOf(error));
-      this.expandedId = sourceId;
-      this.lastRunDisposition = 'failed';
-      this.emit();
-    }
-    try {
       if (checkSucceeded) {
         await this.invokeRunCompleted('recheckOne', generation);
       }

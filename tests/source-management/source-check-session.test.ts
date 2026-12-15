@@ -1413,3 +1413,50 @@ test('U05: onRunCompleted rejection in startSingle and recheckOne preserves conf
   assert.equal(recheckSnap.runError, 'recheck reload failed');
   assert.equal(recheckSnap.lastRunDisposition, 'failed');
 });
+
+test('U05: host invalidation mid-flight during startSingle and recheckOne still runs finishRunGeneration via finally', async () => {
+  const s1 = makeSource('https://host-drop-1.example/', 'HostDrop1');
+  const s2 = makeSource('https://host-drop-2.example/', 'HostDrop2');
+
+  let singleAlive = true;
+  const singleCtrl = createControlledRunner();
+  const singleSession = new SourceCheckSession({
+    runner: singleCtrl.runner,
+    isHostCurrent: () => singleAlive,
+  });
+  singleSession.open([s1.sourceId], [s1]);
+  const singleRun = singleSession.start();
+  const d1 = await singleCtrl.waitForDispatch(s1.sourceId, 1);
+  singleAlive = false;
+  d1.resolve(makeOutcome(s1.sourceId, true, coreSteps(undefined, 'L2')));
+  await singleRun;
+  const afterSingle = singleSession.snapshot();
+  assert.equal(afterSingle.running, false);
+  assert.equal(afterSingle.lastRunDisposition, 'stopped');
+  assert.equal(afterSingle.lastStopReason, 'retired');
+  assert.equal(afterSingle.items[0].active, false);
+
+  let batchAlive = true;
+  const batchCtrl = createControlledRunner();
+  const batchSession = new SourceCheckSession({
+    runner: batchCtrl.runner,
+    isHostCurrent: () => batchAlive,
+  });
+  batchSession.open([s1.sourceId, s2.sourceId], [s1, s2]);
+  const batchRun = batchSession.start();
+  (await batchCtrl.waitForDispatch(s1.sourceId, 1)).resolve(makeOutcome(s1.sourceId, true, coreSteps(undefined, 'L2')));
+  (await batchCtrl.waitForDispatch(s2.sourceId, 1)).resolve(coreFailureOutcome(s2.sourceId, 'L2', 'network', 'timeout'));
+  await batchRun;
+
+  const recheckRun = batchSession.recheckOne(s2.sourceId);
+  const dRecheck = await batchCtrl.waitForDispatch(s2.sourceId, 2);
+  batchAlive = false;
+  dRecheck.reject(new Error('late error after host loss'));
+  await recheckRun;
+  const afterRecheck = batchSession.snapshot();
+  assert.equal(afterRecheck.rechecking, false);
+  assert.equal(afterRecheck.recheckingId, '');
+  assert.equal(afterRecheck.lastRunDisposition, 'stopped');
+  assert.equal(afterRecheck.lastStopReason, 'retired');
+  assert.equal(afterRecheck.items[1].active, false);
+});
