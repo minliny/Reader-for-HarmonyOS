@@ -28,6 +28,7 @@ import { READER_SESSION_SOURCE_TRANSFER_DEADLINE_MS, ReaderSessionLaunchControll
 globalThis['__launchTestState'] = {
   volumeKeyHandler: undefined as unknown,
   smartGestureDecide: undefined as ((gesture: string) => string) | undefined,
+  animateParam: undefined as ((id: string, reduceMotion: boolean, onFinish?: () => void) => Record<string, unknown>) | undefined,
 };
 
 const hooks = registerStrictHarmonyHooks({
@@ -45,9 +46,9 @@ const hooks = registerStrictHarmonyHooks({
     '../application/ReadingPrefetchHost': 'export class ReadingPrefetchHost { static forRuntime() { return new ReadingPrefetchHost(); } }',
     '../application/ReaderTtsPreferenceHost': 'export class ReaderTtsPreferenceHost {}',
     '../application/ReaderTtsPreferencesGateway': 'export class ReaderTtsPreferencesGateway {}',
-    './ReaderUIFrameCallback': 'export class ReaderUIFrameCallback { constructor(cb) { this.cb = cb; } }',
+    './ReaderUIFrameCallback': 'export class ReaderUIFrameCallback { constructor(cb) { this.cb = cb; } onFrame(ts) { this.cb(ts); } }',
     '../../../ui/foundation/ReaderMotionPolicy':
-      'export function readerMotionReducedFadeParam(onFinish) { return { duration: 0, onFinish }; } export function readerMotionAnimateParam() { return {}; }',
+      'export function readerMotionReducedFadeParam(onFinish) { return { duration: 0, onFinish }; } export function readerMotionAnimateParam(id, reduceMotion, onFinish) { return globalThis.__launchTestState.animateParam ? globalThis.__launchTestState.animateParam(id, reduceMotion, onFinish) : {}; }',
     '../../../app/ReaderBrightnessWriter': 'export class ReaderBrightnessWriter { reset() {} }',
     '../platform/ReaderDocumentPickerActivity': 'export class ReaderDocumentPickerActivity { static bind() {} static setForeground() {} static destroy() {} }',
     '../../../ui/platform/ReaderNativeAlertWindow': 'export class ReaderNativeAlertWindow { static isPresented() { return false; } }',
@@ -265,6 +266,7 @@ function createLaunchHostFixture(options: { reduceMotion?: boolean } = {}) {
   let scheme = 'day';
   let layoutSignature = '360x800:paged:phone';
   const frameCallbacks: Array<() => void> = [];
+  const exitAnimators: Array<{ options: unknown; onFrame?: (val: number) => void; onFinish?: () => void; played: boolean; cancelled: boolean }> = [];
   const restoredPages: ReaderControlPage[] = [];
   const requestedSessions: ReaderControlSessionState[] = [];
   let hideControlCalls = 0;
@@ -274,9 +276,19 @@ function createLaunchHostFixture(options: { reduceMotion?: boolean } = {}) {
     getFont: () => ({}),
     px2vp: (v: number) => v / 3,
     fp2px: (v: number) => v * 3,
-    createAnimator: () => {
+    createAnimator: (options: unknown) => {
       createAnimatorCalls += 1;
-      return { play() {}, cancel() {}, onFrame: undefined, onFinish: undefined };
+      const animator = {
+        options,
+        onFrame: undefined as ((val: number) => void) | undefined,
+        onFinish: undefined as (() => void) | undefined,
+        played: false,
+        cancelled: false,
+        play() { this.played = true; },
+        cancel() { this.cancelled = true; },
+      };
+      exitAnimators.push(animator);
+      return animator;
     },
     postFrameCallback: (cb: { onFrame?: (ts: number) => void }) => {
       frameCallbacks.push(() => cb.onFrame?.(0));
@@ -407,6 +419,11 @@ function createLaunchHostFixture(options: { reduceMotion?: boolean } = {}) {
     viewportController,
     storageMap,
     frameCallbacks,
+    flushFrames: () => {
+      const pending = frameCallbacks.splice(0, frameCallbacks.length);
+      for (const fn of pending) fn();
+    },
+    exitAnimators,
     restoredPages,
     requestedSessions,
     getHideControlCalls: () => hideControlCalls,
@@ -445,7 +462,7 @@ test('380ms flight settlement preserves stage and flightOriginLocation while rel
 
     //Wait for first timer frame -> retireSource
     now = 1016;
-    await new Promise(resolve => setTimeout(resolve, 25));
+    fixture.flushFrames();
     assert.equal(fixture.renderState.overlay.sessionLaunch?.sourceTransfer, 'retiringSource');
 
     // Original source retired -> presenting at 1032ms
@@ -456,7 +473,7 @@ test('380ms flight settlement preserves stage and flightOriginLocation while rel
 
     // Advance past 380ms flight duration (1032 + 400 = 1432ms)
     now = 1432;
-    await new Promise(resolve => setTimeout(resolve, 25));
+    fixture.flushFrames();
 
     // At 380ms+: finish() must NOT be called; stage & origin remain intact for tap-to-return / J9-J10
     const settled = fixture.renderState.overlay.sessionLaunch;
@@ -493,11 +510,11 @@ test('reconcileLayout preserves flightOriginLocation before finish() clears it',
     fixture.renderState.session.autoPageStatus = 'running';
     assert.equal(fixture.host.beginSessionCapsuleMorph('autoPage'), true);
     now = 2016;
-    await new Promise(resolve => setTimeout(resolve, 25));
+    fixture.flushFrames();
     now = 2032;
     fixture.host.onOriginalSourceRetired(fixture.renderState.overlay.sessionLaunch!.generation, 'quick-auto');
     now = 2432;
-    await new Promise(resolve => setTimeout(resolve, 25));
+    fixture.flushFrames();
     assert.equal(fixture.renderState.overlay.sessionLaunch?.sample.finished, true);
 
     // Layout changes (e.g. viewport resize or theme change) after 380ms settlement
@@ -552,7 +569,7 @@ test('reduceMotion toggle mid-flight settles stage and never resurrects released
     fixture.renderState.session.autoPageStatus = 'running';
     assert.equal(fixture.host.beginSessionCapsuleMorph('autoPage'), true);
     now = 3016;
-    await new Promise(resolve => setTimeout(resolve, 25));
+    fixture.flushFrames();
     now = 3032;
     const gen = fixture.renderState.overlay.sessionLaunch!.generation;
     fixture.host.onOriginalSourceRetired(gen, 'quick-auto');
@@ -607,7 +624,7 @@ test('syncTtsLaunchState releases preparing TTS stage on stopping and idle, and 
     // Also test idle arriving directly while launch.businessStatus === 'preparing' when presenting.
     assert.equal(fixture.host.beginSessionCapsuleMorph('tts'), true);
     now = 4016;
-    await new Promise(resolve => setTimeout(resolve, 25));
+    fixture.flushFrames();
     now = 4032;
     fixture.host.onOriginalSourceRetired(fixture.renderState.overlay.sessionLaunch!.generation, 'quick-tts');
     assert.equal(fixture.renderState.overlay.sessionLaunch?.sourceTransfer, 'presenting');
@@ -621,7 +638,7 @@ test('syncTtsLaunchState releases preparing TTS stage on stopping and idle, and 
     // Failure during TTS launch still cancels with 'failure' handoff.
     assert.equal(fixture.host.beginSessionCapsuleMorph('tts'), true);
     now = 4048;
-    await new Promise(resolve => setTimeout(resolve, 25));
+    fixture.flushFrames();
     now = 4064;
     const failGen = fixture.renderState.overlay.sessionLaunch!.generation;
     fixture.host.onOriginalSourceRetired(failGen, 'quick-tts');
@@ -648,7 +665,7 @@ test('onSessionStopped(autoPage) settles capsule and static origin on timer/end-
     });
     assert.equal(fixture.host.beginSessionCapsuleMorph('autoPage'), true);
     now = 5016;
-    await new Promise(resolve => setTimeout(resolve, 25));
+    fixture.flushFrames();
     now = 5032;
     fixture.host.onOriginalSourceRetired(fixture.renderState.overlay.sessionLaunch!.generation, 'quick-auto');
     assert.equal(fixture.renderState.overlay.sessionLaunch?.ownership, 'stage');
@@ -710,7 +727,7 @@ test('prepareControlOpen with non-matching module releases launch cleanly withou
     fixture.renderState.session.autoPageStatus = 'running';
     assert.equal(fixture.host.beginSessionCapsuleMorph('autoPage'), true);
     now = 6016;
-    await new Promise(resolve => setTimeout(resolve, 25));
+    fixture.flushFrames();
     now = 6032;
     fixture.host.onOriginalSourceRetired(fixture.renderState.overlay.sessionLaunch!.generation, 'quick-auto');
     assert.equal(fixture.renderState.overlay.sessionLaunch?.sourceTransfer, 'presenting');
@@ -730,7 +747,7 @@ test('prepareControlOpen with non-matching module releases launch cleanly withou
     fixture.renderState.chrome.controlSession = { ...fixture.renderState.chrome.controlSession, transition: undefined };
     assert.equal(fixture.host.beginSessionCapsuleMorph('autoPage'), true);
     now = 6048;
-    await new Promise(resolve => setTimeout(resolve, 25));
+    fixture.flushFrames();
     now = 6064;
     fixture.host.onOriginalSourceRetired(fixture.renderState.overlay.sessionLaunch!.generation, 'quick-auto');
     assert.equal(fixture.renderState.overlay.sessionLaunch?.sourceTransfer, 'presenting');
@@ -844,16 +861,127 @@ test('ReaderPlaybackAndControlController.requestBack settles in-flight sessionLa
     fixture.renderState.chrome.controlSession = { ...fixture.renderState.chrome.controlSession, transition: undefined };
     assert.equal(fixture.host.beginSessionCapsuleMorph('autoPage'), true);
     now = 7016;
-    await new Promise(resolve => setTimeout(resolve, 25));
+    fixture.flushFrames();
     now = 7032;
     fixture.host.onOriginalSourceRetired(fixture.renderState.overlay.sessionLaunch!.generation, 'quick-auto');
     now = 7432;
-    await new Promise(resolve => setTimeout(resolve, 25));
+    fixture.flushFrames();
     assert.equal(controller.controlVisible(), false);
     assert.equal(controller.requestBack(), true);
     assert.equal(fixture.renderState.overlay.sessionLaunch, undefined);
     assert.equal(exitRequested, 1);
   } finally {
+    Date.now = realDateNow;
+    fixture.cleanup();
+  }
+});
+
+test('production beginSessionCapsuleMorph drives frames via postFrameCallback and updates footer yield tracks', () => {
+  const realDateNow = Date.now;
+  let now = 8000;
+  Date.now = () => now;
+  const fixture = createLaunchHostFixture();
+  try {
+    assert.equal(fixture.host.beginSessionCapsuleMorph('autoPage'), true);
+    assert.ok(fixture.frameCallbacks.length > 0, 'production launch must register postFrameCallback instead of sleeping 16ms');
+
+    now = 8032;
+    fixture.flushFrames();
+    const gen = fixture.renderState.overlay.sessionLaunch!.generation;
+    fixture.host.onOriginalSourceRetired(gen, 'quick-auto');
+    fixture.flushFrames();
+    assert.ok(fixture.renderState.overlay.sessionLaunchFooterOffset > 0,
+      `expected positive footer yield offset during early launch, got ${fixture.renderState.overlay.sessionLaunchFooterOffset}`);
+    assert.equal(fixture.renderState.overlay.sessionLaunchFooterOpacity,
+      fixture.renderState.overlay.sessionLaunch!.sample.footerOpacity);
+
+    now = 8240;
+    const midCb = fixture.frameCallbacks.shift();
+    assert.ok(midCb, 'expected next frame scheduled via postFrameCallback');
+    midCb();
+    const midSample = fixture.renderState.overlay.sessionLaunch!.sample;
+    assert.equal(fixture.renderState.overlay.sessionLaunchFooterOffset, midSample.footerTranslateX);
+    assert.equal(fixture.renderState.overlay.sessionLaunchFooterOpacity, midSample.footerOpacity);
+    assert.ok(midSample.footerOpacity > 0 && midSample.footerOpacity < 1);
+  } finally {
+    Date.now = realDateNow;
+    fixture.cleanup();
+  }
+});
+
+test('onSessionStopped drives 200ms reader.session.capsule.exit with footer exit recovery', () => {
+  const realDateNow = Date.now;
+  let now = 9000;
+  Date.now = () => now;
+  const motionCalls: string[] = [];
+  const state = globalThis['__launchTestState'] as {
+    animateParam?: (id: string, reduceMotion: boolean, onFinish?: () => void) => Record<string, unknown>;
+  };
+  state.animateParam = (id: string, reduceMotion: boolean, onFinish?: () => void) => {
+    motionCalls.push(id);
+    return id === 'reader.session.capsule.exit' && !reduceMotion ? { duration: 200, onFinish } : {};
+  };
+  const fixture = createLaunchHostFixture();
+  try {
+    assert.equal(fixture.host.beginSessionCapsuleMorph('autoPage'), true);
+    now = 9016;
+    fixture.flushFrames();
+    now = 9032;
+    const gen = fixture.renderState.overlay.sessionLaunch!.generation;
+    fixture.host.onOriginalSourceRetired(gen, 'quick-auto');
+    now = 9450;
+    fixture.flushFrames();
+    assert.equal(fixture.renderState.overlay.sessionLaunch?.sample.finished, true);
+
+    fixture.host.onSessionStopped('autoPage');
+    assert.ok(motionCalls.includes('reader.session.capsule.exit'), `expected reader.session.capsule.exit in ${JSON.stringify(motionCalls)}`);
+    assert.equal(fixture.exitAnimators.length, 1);
+    const animator = fixture.exitAnimators[0]!;
+    assert.equal((animator.options as { duration?: number }).duration, 200);
+    assert.equal(animator.played, true);
+    assert.equal(fixture.renderState.overlay.sessionLaunchFooterExiting, true);
+    assert.equal(fixture.renderState.overlay.launchChromeOverlayActive(), true);
+
+    animator.onFrame?.(0.4);
+    assert.equal(fixture.renderState.overlay.sessionLaunchStageOpacity, 0.4);
+    assert.ok(Math.abs(fixture.renderState.overlay.sessionLaunchFooterExitProgress - 0.6) < 1e-6);
+
+    animator.onFinish?.();
+    assert.equal(fixture.renderState.overlay.sessionLaunch, undefined);
+    assert.equal(fixture.renderState.overlay.sessionLaunchFooterExiting, false);
+    assert.equal(fixture.renderState.overlay.sessionLaunchFooterExitProgress, 0);
+    assert.equal(fixture.renderState.overlay.sessionLaunchStageOpacity, 1);
+
+    // Stale exitAnimator from a previous stop is cancelled when a new launch starts and ignores late onFrame callbacks
+    fixture.renderState.chrome.controlSession = setReaderControlHostPage(
+      openReaderControlSession(createReaderControlSessionState(), 0),
+      'quickAutoPage',
+      { showDurationMs: 0, dismissDurationMs: 0, morphDurationMs: 0, navigateDurationMs: 0 },
+    );
+    fixture.renderState.chrome.controlSession = { ...fixture.renderState.chrome.controlSession, transition: undefined };
+    assert.equal(fixture.host.beginSessionCapsuleMorph('autoPage'), true);
+    now = 9516;
+    fixture.flushFrames();
+    now = 9532;
+    fixture.host.onOriginalSourceRetired(fixture.renderState.overlay.sessionLaunch!.generation, 'quick-auto');
+    now = 9950;
+    fixture.flushFrames();
+    fixture.host.onSessionStopped('autoPage');
+    const priorAnimator = fixture.exitAnimators[1]!;
+
+    fixture.renderState.chrome.controlSession = setReaderControlHostPage(
+      openReaderControlSession(createReaderControlSessionState(), 0),
+      'quickAutoPage',
+      { showDurationMs: 0, dismissDurationMs: 0, morphDurationMs: 0, navigateDurationMs: 0 },
+    );
+    fixture.renderState.chrome.controlSession = { ...fixture.renderState.chrome.controlSession, transition: undefined };
+    assert.equal(fixture.host.beginSessionCapsuleMorph('autoPage'), true);
+    assert.equal(priorAnimator.cancelled, true, 'prior exit animator must be cancelled on new launch');
+    priorAnimator.onFrame?.(0.2);
+    assert.equal(fixture.renderState.overlay.sessionLaunchStageOpacity, 1);
+    assert.equal(fixture.renderState.overlay.sessionLaunchFooterExitProgress, 0);
+  } finally {
+    state.animateParam = undefined;
     Date.now = realDateNow;
     fixture.cleanup();
   }

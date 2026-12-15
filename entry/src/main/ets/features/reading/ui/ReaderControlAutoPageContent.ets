@@ -32,7 +32,11 @@ import {
   type ReaderAutoPageStatus,
 } from './ReaderAutoPageState';
 import { ReaderControlAutoPageIslandSection } from './ReaderControlAutoPageIslandSection';
-import { readerControlPlaybackSourceKind, type ReaderControlPlaybackMeasuredRect } from './ReaderControlLayout';
+import {
+  readerControlPlaybackSourceKind,
+  resolveReaderPanelControlMetrics,
+  type ReaderControlPlaybackMeasuredRect,
+} from './ReaderControlLayout';
 import { readerControlAutoPageTimerEditable, type ReaderControlForm } from '../presentation/ReaderControlState';
 import { readerSessionMorphActorId, type ReaderSessionMorphSourceKind } from './ReaderSessionMorphState';
 
@@ -327,7 +331,8 @@ export struct ReaderControlAutoPageContent {
           onAction: (): void => this.editTimer(minutes, -1),
         });
         Text(String(this.timerValue(minutes)))
-          .constraintSize({ minWidth: 44 }).fontSize(13.5).lineHeight('18fp').fontFeature('"tnum" 1')
+          .constraintSize({ minWidth: resolveReaderPanelControlMetrics(this.fontScale).metricValueMinWidth })
+          .fontSize(13.5).lineHeight('18fp').fontFeature('"tnum" 1')
           .textAlign(TextAlign.Center)
           .fontColor(readerAppColor('TOK_READ_INK', this.appScheme));
         ReaderSymbolStepButton({
@@ -415,17 +420,11 @@ export struct ReaderControlAutoPageContent {
           .borderRadius(14)
           .backgroundColor(readerAppColor('TOK_READ_STRIP', this.appScheme));
 
-        Flex({
-          wrap: FlexWrap.Wrap,
-          justifyContent: FlexAlign.SpaceBetween,
-          alignItems: ItemAlign.Center,
-          space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(6) },
-        }) {
-          Text(this.status === 'stopped' ? '翻页时高亮' : '翻页时高亮（停止后可调整）')
-            .fontSize(14).lineHeight('19fp').flexGrow(1)
-            .width(this.fontScale >= 1.6 ? '100%' : 120)
-            .fontColor(readerAppColor('TOK_READ_INK', this.appScheme));
-          Stack({ alignContent: Alignment.Center }) {
+        Column() {
+          Row({ space: 8 }) {
+            Text(this.status === 'stopped' ? '翻页时高亮' : '翻页时高亮（停止后可调整）')
+              .fontSize(13.5).lineHeight('18fp').layoutWeight(1)
+              .fontColor(readerAppColor('TOK_READ_INK', this.appScheme));
             ReaderToggle({
               value: this.followHighlight,
               actionEnabled: this.status === 'stopped',
@@ -437,23 +436,28 @@ export struct ReaderControlAutoPageContent {
                 }
               },
             }).accessibilityDescription(this.status === 'stopped' ? '' : '停止后可调整');
-          }.width(44).height(44).flexShrink(0);
+          }
+            .width('100%')
+            .padding({ top: 4, bottom: 4 })
+            .constraintSize({ minHeight: resolveReaderPanelControlMetrics(this.fontScale).switchRowMinHeight });
         }
-          .width('100%').padding(12)
+          .width('100%').padding({ left: 12, right: 12, top: 2, bottom: 2 })
           .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appScheme) })
           .borderRadius(14)
           .backgroundColor(readerAppColor('TOK_READ_STRIP', this.appScheme));
-      }.width('100%').padding(10);
+      }.width('100%').padding({ top: 0, bottom: 12 });
     }
       .id(this.moreSheetMode ? 'reader-control-module-autoPage-details' : 'reader-control-module-autoPage')
       .width('100%')
       .height(this.moreSheetMode ? '100%' : this.availableHeight)
+      .align(Alignment.TopStart)
       .onScrollStart((): void => {
         this.rowPress.cancel();
         if (!this.actionable()) this.clearSpeedPreview();
       })
       .transition(TransitionEffect.OPACITY.animation(readerMotionAnimateParam('reader.module.layer', this.reducedMotion)))
-      .scrollBar(BarState.Auto);
+      .scrollBar(BarState.Auto)
+      .edgeEffect(this.moreSheetMode ? EdgeEffect.Spring : EdgeEffect.None);
   }
 
   build() {

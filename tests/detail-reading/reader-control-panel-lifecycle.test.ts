@@ -14,6 +14,7 @@ import {
   registerStrictHarmonyHooks,
 } from '../helpers/strict-harmony-hooks.ts';
 import {
+  ReaderControlFactDelivery,
   advanceReaderControlSession,
   createReaderControlSessionState,
   dismissReaderControlSession,
@@ -21,6 +22,7 @@ import {
   readerControlHostClosing,
   readerControlHostVisible,
   setReaderControlHostPage,
+  type ReaderControlFactWatch,
   type ReaderControlIntent,
   type ReaderControlPage,
   type ReaderControlPanelFacts,
@@ -34,7 +36,10 @@ import { createReaderControlReplaceState } from '../../entry/src/main/ets/featur
 import { EMPTY_READING_DIRECTORY_RECOVERY } from '../../entry/src/main/ets/features/reading/presentation/ReadingDirectoryRecovery.ts';
 import { createDefaultReaderControlLayout } from '../../entry/src/main/ets/features/reading/ui/ReaderLayoutGeometry.ts';
 import { READER_CONTROL_MR1_DOCK_TRANSLATE_Y } from '../../entry/src/main/ets/features/reading/ui/ReaderControlLayout.ts';
-import { buildReaderSessionLaunchGeometry } from '../../entry/src/main/ets/features/reading/ui/ReaderSessionLaunchPresentation.ts';
+import {
+  buildReaderSessionLaunchGeometry,
+  sampleReaderSessionLaunch,
+} from '../../entry/src/main/ets/features/reading/ui/ReaderSessionLaunchPresentation.ts';
 import { ReaderSessionLaunchController } from '../../entry/src/main/ets/features/reading/ui/ReaderSessionLaunchController.ts';
 
 function stripControlPanelScrimBuilder(source: string): string {
@@ -265,11 +270,14 @@ function makeRuntimeHarness(options: { reduceMotion: boolean; onVisualIntent?: (
   let linked: ReaderControlSessionState = createReaderControlSessionState();
   const publishedSessions: ReaderControlSessionState[] = [];
   const visualIntents: ReaderControlSessionState[] = [];
+  const launchSources: Array<{ generation: number; kind: string }> = [];
+  const morphMeasurements: Array<{ kind: string; cornerRadius: number }> = [];
+  const delivery = new ReaderControlFactDelivery();
   const pendingOnFinish: Array<() => void> = [];
   let syncProgressCalls = 0;
 
   const env = {
-    facts: () => facts,
+    facts: () => delivery.active() ?? facts,
     paint: () => paint,
     context: () => ({
       animateTo: (param: { onFinish?: () => void }, apply: () => void) => {
@@ -286,6 +294,10 @@ function makeRuntimeHarness(options: { reduceMotion: boolean; onVisualIntent?: (
       if (intent.kind === 'visualSessionChange') {
         visualIntents.push(intent.state);
         options.onVisualIntent?.(intent.state);
+      } else if (intent.kind === 'launchSource') {
+        launchSources.push({ generation: intent.source.generation, kind: intent.source.kind });
+      } else if (intent.kind === 'sessionMorphSourceMeasured') {
+        morphMeasurements.push({ kind: intent.measurement.kind, cornerRadius: intent.measurement.cornerRadius });
       }
       return undefined;
     },
@@ -309,9 +321,22 @@ function makeRuntimeHarness(options: { reduceMotion: boolean; onVisualIntent?: (
     paint,
     setLinked(next: ReaderControlSessionState) { linked = next; },
     getLinked() { return linked; },
+    getFacts() { return facts; },
+    deliverFacts(next: ReaderControlPanelFacts) {
+      const previous = facts;
+      facts = next;
+      delivery.deliver(previous, next, (event: ReaderControlFactWatch) => {
+        if (event === 'placement') host.refreshDockPlacement();
+        else if (event === 'launch') host.onLaunchSampleChanged();
+        else if (event === 'runtimeInput') host.onRuntimeEnabledChanged();
+        else if (event === 'layout') host.onLayoutChanged();
+      });
+    },
     setReduceMotion(value: boolean) { facts = makeFacts(value); },
     publishedSessions,
     visualIntents,
+    launchSources,
+    morphMeasurements,
     pendingOnFinish,
     getSyncProgressCalls: () => syncProgressCalls,
   };
@@ -1069,4 +1094,185 @@ test('window chrome resets from overlay to reader when controls finish dismissin
   } finally {
     h.cleanup();
   }
+});
+
+test('0-160ms capsule launch propagates topBarTranslateY/dockTranslateY to runtime paint', () => {
+  const harness = makeRuntimeHarness({ reduceMotion: false });
+  harness.host.mount();
+
+  const openAuto = setReaderControlHostPage(
+    openReaderControlSession(harness.getLinked(), 200),
+    'quickAutoPage',
+    { showDurationMs: 0, dismissDurationMs: 0, morphDurationMs: 0, navigateDurationMs: 0 },
+  );
+  harness.setLinked(openAuto);
+  harness.host.onControlSessionChanged();
+  while (harness.pendingOnFinish.length > 0) {
+    const fn = harness.pendingOnFinish.shift()!;
+    fn();
+  }
+  assert.equal(harness.paint.visualVisibilityProgress, 1);
+  assert.equal(harness.paint.topBarTranslateY, 0);
+  assert.equal(harness.paint.dockTranslateY, 0);
+
+  const frame = harness.host.layoutGeometry.baseLayoutFrame();
+  const sourceLeft = harness.host.layoutGeometry.baseDockLeft() + frame.content.x + 8;
+  const sourceTop = harness.host.layoutGeometry.basePresentedDockTop() + frame.content.y + 8;
+
+  const geometry = buildReaderSessionLaunchGeometry({
+    source: {
+      kind: 'quickAutoPage',
+      actorId: 'quick-auto',
+      left: sourceLeft,
+      top: sourceTop,
+      width: 300,
+      height: 60,
+      revision: 1,
+      visibleLeft: 0,
+      visibleTop: 0,
+      visibleRight: 300,
+      visibleBottom: 60,
+      cornerRadius: 16,
+    },
+    fixedIsland: true,
+    targetLeft: 230,
+    targetTop: 770,
+    topBarExitDistance: 64,
+    dockExitDistance: 360,
+  });
+  assert.ok(geometry);
+
+  const linear = { flight: (t: number) => t, expand: (t: number) => t, easeOut: (t: number) => t };
+  for (const elapsed of [80, 159]) {
+    const sample = sampleReaderSessionLaunch(elapsed, geometry, linear, false);
+    const prev = harness.getFacts();
+    harness.deliverFacts({
+      ...prev,
+      launch: {
+        sample,
+        generation: 1,
+        sourceKind: 'quickAutoPage',
+        ownsControls: true,
+        topBarOffsetY: sample.topBarOffsetY,
+        dockOffsetY: sample.dockOffsetY,
+        recovering: false,
+      },
+    });
+    assert.ok(sample.topBarOffsetY < -10, `expected negative topBarOffsetY at ${elapsed}ms, got ${sample.topBarOffsetY}`);
+    assert.ok(sample.dockOffsetY > 50, `expected positive dockOffsetY at ${elapsed}ms, got ${sample.dockOffsetY}`);
+    assert.equal(harness.paint.topBarTranslateY, sample.topBarOffsetY, `topBarTranslateY at ${elapsed}ms`);
+    assert.equal(harness.paint.dockTranslateY, sample.dockOffsetY, `dockTranslateY at ${elapsed}ms`);
+  }
+
+  harness.host.unmount();
+});
+
+test('atomic launch fact delivery captures quickTts sourceKind on initial launch notification', () => {
+  const harness = makeRuntimeHarness({ reduceMotion: false });
+  harness.host.mount();
+
+  const openTts = setReaderControlHostPage(
+    openReaderControlSession(harness.getLinked(), 0),
+    'quickTts',
+    { showDurationMs: 0, dismissDurationMs: 0, morphDurationMs: 0, navigateDurationMs: 0 },
+  );
+  harness.setLinked(openTts);
+  harness.host.onControlSessionChanged();
+
+  const geometry = buildReaderSessionLaunchGeometry({
+    source: {
+      kind: 'quickTts',
+      actorId: 'quick-tts',
+      left: 16,
+      top: 560,
+      width: 300,
+      height: 60,
+      revision: 1,
+      visibleLeft: 0,
+      visibleTop: 0,
+      visibleRight: 300,
+      visibleBottom: 60,
+      cornerRadius: 16,
+    },
+    fixedIsland: true,
+    targetLeft: 230,
+    targetTop: 770,
+    topBarExitDistance: 64,
+    dockExitDistance: 360,
+  });
+  assert.ok(geometry);
+  const linear = { flight: (t: number) => t, expand: (t: number) => t, easeOut: (t: number) => t };
+  const sample = sampleReaderSessionLaunch(0, geometry, linear, false);
+
+  const prev = harness.getFacts();
+  assert.equal(prev.launch.sourceKind, 'quickAutoPage');
+  harness.deliverFacts({
+    ...prev,
+    launch: {
+      sample,
+      generation: 1,
+      sourceKind: 'quickTts',
+      ownsControls: true,
+      topBarOffsetY: sample.topBarOffsetY,
+      dockOffsetY: sample.dockOffsetY,
+      recovering: false,
+    },
+  });
+
+  assert.equal(harness.launchSources.length, 1);
+  assert.equal(harness.launchSources[0]?.kind, 'quickTts');
+  harness.host.unmount();
+});
+
+test('reportSessionMorphSource uses 16vp cornerRadius matching playback strip on fixedIsland', () => {
+  const harness = makeRuntimeHarness({ reduceMotion: false });
+  harness.host.mount();
+  const openAuto = setReaderControlHostPage(
+    openReaderControlSession(harness.getLinked(), 0),
+    'quickAutoPage',
+    { showDurationMs: 0, dismissDurationMs: 0, morphDurationMs: 0, navigateDurationMs: 0 },
+  );
+  harness.setLinked(openAuto);
+  harness.host.onControlSessionChanged();
+
+  const frame = harness.host.layoutGeometry.baseLayoutFrame();
+  const sourceLeft = harness.host.layoutGeometry.baseDockLeft() + frame.content.x + 8;
+  const sourceTop = harness.host.layoutGeometry.basePresentedDockTop() + frame.content.y + 8;
+  harness.host.reportSessionMorphSource('quickAutoPage', sourceLeft, sourceTop, 300, 60);
+  harness.host.reportSessionMorphSource('quickTts', sourceLeft, sourceTop, 300, 60);
+  assert.equal(harness.morphMeasurements.length, 2);
+  assert.equal(harness.morphMeasurements[0]?.cornerRadius, 16);
+  assert.equal(harness.morphMeasurements[1]?.cornerRadius, 16);
+  harness.host.unmount();
+});
+
+test('atomic launch delivery updates recovering before watch(launch) fires during handoff', () => {
+  const delivery = new ReaderControlFactDelivery();
+  const previous = makeFacts(false);
+  const next: ReaderControlPanelFacts = {
+    ...previous,
+    launch: {
+      ...previous.launch,
+      generation: 2,
+      ownsControls: true,
+      recovering: false,
+      topBarOffsetY: -40,
+      dockOffsetY: 120,
+    },
+  };
+  const handoff: ReaderControlPanelFacts = {
+    ...next,
+    launch: {
+      ...next.launch,
+      ownsControls: false,
+      recovering: true,
+    },
+  };
+  const observedRecoveringOnLaunch: boolean[] = [];
+  delivery.deliver(next, handoff, (event) => {
+    if (event === 'launch') {
+      observedRecoveringOnLaunch.push(delivery.active()!.launch.recovering);
+    }
+  });
+  assert.deepEqual(observedRecoveringOnLaunch, [true]);
 });

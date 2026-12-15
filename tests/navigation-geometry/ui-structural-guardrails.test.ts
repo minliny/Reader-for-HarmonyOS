@@ -1030,9 +1030,12 @@ test('chrome supplies system adaptation options only for real background effects
 test('appearance icon step buttons retain their accessible names', () => {
   const appearance = fs.readFileSync(
     path.join(ETS_ROOT, 'features/reading/ui/ReaderControlAppearanceContent.ets'), 'utf8');
+  const stepBtn = fs.readFileSync(
+    path.join(ETS_ROOT, 'ui/controls/ReaderSymbolStepButton.ets'), 'utf8');
   assert.match(appearance, /\.id\(this\.buttonId\)\s*\.accessibilityText\(this\.label\)/);
-  assert.match(appearance, /label: '减少' \+ metricLabel\(metric\)/);
-  assert.match(appearance, /label: '增加' \+ metricLabel\(metric\)/);
+  assert.match(stepBtn, /\.accessibilityText\(this\.accessibilityLabel\)/);
+  assert.match(appearance, /accessibilityLabel: '减少' \+ metricLabel\(metric\)/);
+  assert.match(appearance, /accessibilityLabel: '增加' \+ metricLabel\(metric\)/);
 });
 
 test('secondary fixed headers and shared surfaces retain their existing ownership', () => {

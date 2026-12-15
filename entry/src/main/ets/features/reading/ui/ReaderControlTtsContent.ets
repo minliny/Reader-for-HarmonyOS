@@ -46,6 +46,7 @@ import {
 } from '../application/ReaderTtsState';
 import {
   readerControlPlaybackSourceKind,
+  resolveReaderPanelControlMetrics,
   type ReaderControlPlaybackMeasuredRect,
 } from './ReaderControlLayout';
 import {
@@ -83,6 +84,16 @@ interface ReaderTtsDialogWidth {
 interface ReaderTtsDialogSize {
   width: number;
   height: number;
+}
+
+interface ReaderTtsPresetChipProps {
+  readonly label: string;
+  readonly selected: boolean;
+  readonly pressKey: string;
+  readonly accessibilityLabel: string;
+  readonly minHeight: number;
+  readonly basis?: number;
+  readonly onSelect: () => void;
 }
 
 /** Format TTS playback status for the quick island strip. */
@@ -155,6 +166,7 @@ const READER_TTS_RATE_PRESETS: number[] = [0.8, 1.0, 1.25, 1.5, 2.0];
 
 @Component
 struct ReaderTtsToggleRow {
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @Prop scheme: string = 'day';
   @Prop label: string = '';
   @Prop value: boolean = false;
@@ -163,7 +175,7 @@ struct ReaderTtsToggleRow {
 
   build() {
     Row({ space: 8 }) {
-      Text(this.label).fontSize(14).lineHeight('19fp')
+      Text(this.label).fontSize(13.5).lineHeight('18fp')
         .fontColor(readerAppColor('TOK_READ_INK', this.scheme)).layoutWeight(1);
       ReaderToggle({
         value: this.value,
@@ -171,7 +183,8 @@ struct ReaderTtsToggleRow {
         inputIdentity: this.inputIdentity,
         onToggle: this.onToggle,
       });
-    }.width('100%').constraintSize({ minHeight: 44 });
+    }.width('100%').padding({ top: 4, bottom: 4 })
+      .constraintSize({ minHeight: resolveReaderPanelControlMetrics(this.systemFontScale).switchRowMinHeight });
   }
 }
 
@@ -738,6 +751,37 @@ export struct ReaderControlTtsContent {
   }
 
   @Builder
+  private presetChip($$: ReaderTtsPresetChipProps) {
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
+      Text($$.label)
+        .fontSize(12.5).lineHeight('17fp')
+        .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM)
+        .fontWeight($$.selected ? FontWeight.Bold : FontWeight.Medium)
+        .fontColor(readerAppColor($$.selected ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.appScheme))
+        .textAlign(TextAlign.Center)
+        .maxLines(this.systemFontScale >= 1.3 ? 2 : 1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis });
+    }
+      .flexBasis($$.basis ?? 'auto')
+      .flexGrow($$.basis !== undefined ? 1 : 0)
+      .constraintSize({ minWidth: 44, minHeight: $$.minHeight })
+      .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+      .border({ width: TOK_BORDER_W, color: readerAppColor($$.selected ? 'TOK_READ_PRIMARY' : 'TOK_LINE', this.appScheme) })
+      .borderRadius(10)
+      .attributeModifier(new ReaderPressFeedback(
+        readerAppColor($$.selected ? 'TOK_READ_ACTIVE_SOFT' : 'TOK_READ_ELEVATED', this.appScheme),
+        this.appScheme, 10, 10, true, this.pressedKey === $$.pressKey, false))
+      .ttsRowMotion(true, this.pressedKey === $$.pressKey, this.reduceMotion)
+      .onTouch((event: TouchEvent): void => { this.rowPress.observe(event, $$.pressKey, this.canControl()); })
+      .responseRegion(readerActionTouchRegion('100%', $$.minHeight))
+      .accessibilityText($$.accessibilityLabel)
+      .accessibilitySelected($$.selected)
+      .enabled(true)
+      .hitTestBehavior(this.canControl() ? HitTestMode.Default : HitTestMode.None)
+      .onClick((): void => { if (this.canControl()) $$.onSelect(); });
+  }
+
+  @Builder
   private seekAndRate() {
     Column({ space: 8 }) {
       if (this.showFull() && this.active() && this.speech.state.totalSlices > 1) {
@@ -799,27 +843,15 @@ export struct ReaderControlTtsContent {
         .onChange((rate: number, mode: SliderChangeMode): void => this.changeRate(rate, mode));
       Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(12) } }) {
         ForEach(READER_TTS_RATE_PRESETS, (preset: number): void => {
-          Button(`${preset}×`, { type: ButtonType.Normal, stateEffect: false })
-            .flexBasis(Math.ceil(42 * readerReadableFontScale(this.systemFontScale))).flexGrow(1)
-            .height(this.presetHeight(32)).padding(0)
-            .fontSize(12).fontWeight(FontWeight.Medium)
-            .fontColor(readerAppColor(this.rateSelected(preset) ?
-              'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.appScheme))
-            .border({ width: TOK_BORDER_W,
-              color: readerAppColor(this.rateSelected(preset) ?
-                'TOK_READ_PRIMARY' : 'TOK_LINE', this.appScheme) })
-            .borderRadius(10)
-            .attributeModifier(new ReaderPressFeedback(readerAppColor(this.rateSelected(preset) ?
-              'TOK_READ_ACTIVE_SOFT' : 'TOK_READ_ELEVATED', this.appScheme),
-              this.appScheme, 10, 10, true, this.pressedKey === 'rate:' + preset, false))
-            .ttsRowMotion(true, this.pressedKey === 'rate:' + preset, this.reduceMotion)
-            .onTouch((event: TouchEvent): void => { this.rowPress.observe(event, 'rate:' + preset, this.canControl()); })
-            .responseRegion(readerActionTouchRegion('100%', this.presetHeight(32)))
-            .accessibilityText(`${preset} 倍速`)
-            .accessibilitySelected(this.rateSelected(preset))
-            .enabled(true)
-            .hitTestBehavior(this.canControl() ? HitTestMode.Default : HitTestMode.None)
-            .onClick((): void => { if (this.canControl()) this.changeRate(preset, SliderChangeMode.Click); });
+          this.presetChip({
+            label: `${preset}×`,
+            selected: this.rateSelected(preset),
+            pressKey: 'rate:' + preset,
+            accessibilityLabel: `${preset} 倍速`,
+            minHeight: resolveReaderPanelControlMetrics(this.systemFontScale).choiceVisualMinHeight,
+            basis: Math.ceil(42 * readerReadableFontScale(this.systemFontScale)),
+            onSelect: (): void => this.changeRate(preset, SliderChangeMode.Click),
+          });
         }, (preset: number): string => String(preset));
       }.width('100%');
     }
@@ -839,6 +871,8 @@ export struct ReaderControlTtsContent {
         onAction: (): void => this.stepTimer(minutes, -1),
       });
       Text(minutes ? String(this.speech.timerMinutes) + ' 分' : String(this.speech.timerSeconds) + ' 秒')
+        .constraintSize({ minWidth: resolveReaderPanelControlMetrics(this.systemFontScale).metricValueMinWidth })
+        .textAlign(TextAlign.Center)
         .fontSize(13).lineHeight('18fp').fontFeature('"tnum" 1')
         .fontColor(readerAppColor('TOK_READ_INK', this.appScheme));
       ReaderSymbolStepButton({
@@ -864,56 +898,25 @@ export struct ReaderControlTtsContent {
       }.width('100%');
       Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(10) } }) {
         ForEach([0, 15, 30, 45, 60, 90] as number[], (minutes: number): void => {
-          Button(minutes === 0 ? '关闭' : String(minutes) + ' 分钟', { type: ButtonType.Normal, stateEffect: false })
-            .height(this.presetHeight(34)).padding({ left: 10, right: 10 })
-            .fontSize(12.5).fontWeight(FontWeight.Medium)
-            .fontColor(readerAppColor(
-              (minutes === 0 ? this.speech.timerMode === 'off' :
-                this.speech.timerMode === 'duration' && this.speech.timerMinutes === minutes && this.speech.timerSeconds === 0)
-                ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK',
-              this.appScheme,
-            ))
-            .border({ width: TOK_BORDER_W,
-              color: readerAppColor((minutes === 0 ? this.speech.timerMode === 'off' :
-                this.speech.timerMode === 'duration' && this.speech.timerMinutes === minutes && this.speech.timerSeconds === 0) ?
-                'TOK_READ_PRIMARY' : 'TOK_LINE', this.appScheme) })
-            .borderRadius(10)
-            .attributeModifier(new ReaderPressFeedback(readerAppColor(
-              (minutes === 0 ? this.speech.timerMode === 'off' :
-                this.speech.timerMode === 'duration' && this.speech.timerMinutes === minutes && this.speech.timerSeconds === 0)
-                ? 'TOK_READ_ACTIVE_SOFT' : 'TOK_READ_ELEVATED',
-              this.appScheme,
-            ),
-              this.appScheme, 10, 10, true, this.pressedKey === 'timer:' + minutes, false))
-            .ttsRowMotion(true, this.pressedKey === 'timer:' + minutes, this.reduceMotion)
-            .onTouch((event: TouchEvent): void => { this.rowPress.observe(event, 'timer:' + minutes, this.canControl()); })
-            .responseRegion(readerActionTouchRegion('100%', this.presetHeight(34)))
-            .accessibilityText(minutes === 0 ? '关闭定时停止' : String(minutes) + ' 分钟后停止')
-            .enabled(true)
-            .hitTestBehavior(this.canControl() ? HitTestMode.Default : HitTestMode.None)
-            .accessibilitySelected(minutes === 0
+          this.presetChip({
+            label: minutes === 0 ? '关闭' : String(minutes) + ' 分钟',
+            selected: minutes === 0
               ? this.speech.timerMode === 'off'
-              : this.speech.timerMode === 'duration' && this.speech.timerMinutes === minutes && this.speech.timerSeconds === 0)
-            .onClick((): void => { if (this.canControl()) this.timerPreset(minutes); });
+              : this.speech.timerMode === 'duration' && this.speech.timerMinutes === minutes && this.speech.timerSeconds === 0,
+            pressKey: 'timer:' + minutes,
+            accessibilityLabel: minutes === 0 ? '关闭定时停止' : String(minutes) + ' 分钟后停止',
+            minHeight: resolveReaderPanelControlMetrics(this.systemFontScale).choiceVisualMinHeight,
+            onSelect: (): void => this.timerPreset(minutes),
+          });
         }, (minutes: number): string => String(minutes));
-        Button('本章结束', { type: ButtonType.Normal, stateEffect: false })
-          .height(this.presetHeight(34)).padding({ left: 10, right: 10 })
-          .fontSize(12.5).fontWeight(FontWeight.Medium)
-          .fontColor(readerAppColor(this.speech.timerMode === 'chapterEnd' ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.appScheme))
-          .border({ width: TOK_BORDER_W,
-            color: readerAppColor(this.speech.timerMode === 'chapterEnd' ? 'TOK_READ_PRIMARY' : 'TOK_LINE', this.appScheme) })
-          .borderRadius(10)
-          .attributeModifier(new ReaderPressFeedback(
-            readerAppColor(this.speech.timerMode === 'chapterEnd' ? 'TOK_READ_ACTIVE_SOFT' : 'TOK_READ_ELEVATED', this.appScheme),
-            this.appScheme, 10, 10, true, this.pressedKey === 'chapter', false))
-          .ttsRowMotion(true, this.pressedKey === 'chapter', this.reduceMotion)
-          .onTouch((event: TouchEvent): void => { this.rowPress.observe(event, 'chapter', this.canControl()); })
-          .responseRegion(readerActionTouchRegion('100%', this.presetHeight(34)))
-          .accessibilityText('本章结束后停止')
-          .enabled(true)
-          .hitTestBehavior(this.canControl() ? HitTestMode.Default : HitTestMode.None)
-          .accessibilitySelected(this.speech.timerMode === 'chapterEnd')
-          .onClick((): void => { if (this.canControl()) this.timerPreset('chapterEnd'); });
+        this.presetChip({
+          label: '本章结束',
+          selected: this.speech.timerMode === 'chapterEnd',
+          pressKey: 'chapter',
+          accessibilityLabel: '本章结束后停止',
+          minHeight: resolveReaderPanelControlMetrics(this.systemFontScale).choiceVisualMinHeight,
+          onSelect: (): void => this.timerPreset('chapterEnd'),
+        });
       }.width('100%');
       if (this.showFull()) {
         Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(6) } }) {
@@ -1702,8 +1705,9 @@ export struct ReaderControlTtsContent {
               this.seekAndRate();
               this.timer();
               this.settings();
-            }.width('100%').padding(8).alignItems(HorizontalAlign.Start);
-          }.width('100%').height('100%').scrollBar(BarState.Auto)
+            }.width('100%').padding({ top: 0, bottom: 12 }).alignItems(HorizontalAlign.Start);
+          }.width('100%').height('100%').align(Alignment.TopStart).scrollBar(BarState.Auto)
+            .edgeEffect(this.moreSheetMode ? EdgeEffect.Spring : EdgeEffect.None)
             .onScrollStart((): void => {
               this.rowPress.cancel();
               this.scrollStartRevision++;
@@ -1758,7 +1762,7 @@ export struct ReaderControlTtsContent {
               });
             }.width('100%')
               .accessibilityLevel(this.field !== '' || this.sourceDetached ? 'no-hide-descendants' : 'auto');
-          }.width('100%').height('100%').scrollBar(BarState.Auto).edgeEffect(EdgeEffect.None)
+          }.width('100%').height('100%').align(Alignment.TopStart).scrollBar(BarState.Auto).edgeEffect(EdgeEffect.None)
             .onScrollStart((): void => {
               this.rowPress.cancel();
               this.scrollStartRevision++;

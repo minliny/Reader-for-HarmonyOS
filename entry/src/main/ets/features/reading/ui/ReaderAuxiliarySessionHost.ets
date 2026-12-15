@@ -6,8 +6,8 @@ import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import { READER_CONTROL_OPEN_MS } from '../../../ui/foundation/ProductMotionTiming';
 import { readerMotionValueDurationMs } from '../../../ui/foundation/ReaderMotionDurationPolicy';
-import { readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
-import { readerBeginTransition, readerTransitionFrameSamplingEnabled, readerTransitionsEnabled } from '../../../ui/foundation/ReaderTransitionSignals';
+import { readerMotionAnimateParam } from '../../../ui/foundation/ReaderMotionPolicy';
+import { readerBeginTransition, readerTransitionsEnabled } from '../../../ui/foundation/ReaderTransitionSignals';
 import { readerTransitionLaunchNodes } from '../../../ui/layout/TransitionInvariantEvaluator';
 import {
   ReadingAuxiliaryCapsuleMeasurements,
@@ -329,6 +329,9 @@ export class ReaderAuxiliarySessionHost {
     if (this.launchController === undefined) {
       this.launchController = new ReaderSessionLaunchController(READER_SESSION_LAUNCH_CURVES);
     }
+    this.clearDeadline();
+    this.clearNativeLaunchTimer();
+    this.cancelExitAnimator();
     this.launchGeneration += 1;
     this.layoutKey = this.sessionLaunchLayoutKey();
     this.flightControlSession = controlSession;
@@ -344,7 +347,11 @@ export class ReaderAuxiliarySessionHost {
       this.flightOriginLocation = undefined;
       return false;
     }
-    this.ctx.renderState.overlay.sessionLaunchStageOpacity = 1;
+    this.resetSessionFooterState();
+    this.ctx.renderState.overlay.sessionLaunchFooterCapsuleWidth = geometry.capsuleWidth;
+    this.ctx.renderState.overlay.sessionLaunchFooterCapsuleHeight = geometry.capsuleHeight;
+    this.ctx.renderState.overlay.sessionLaunchFooterOffset = tx.sample.footerTranslateX;
+    this.ctx.renderState.overlay.sessionLaunchFooterOpacity = tx.sample.footerOpacity;
     this.ctx.renderState.overlay.sessionLaunch = tx;
     this.syncLaunchChromeOverlayState();
     this.onLaunchChromeStateChanged();
@@ -512,7 +519,7 @@ export class ReaderAuxiliarySessionHost {
       }, duration + 160);
       this.restoreControlAfterHandoff(duration);
     } else {
-      this.fadeExit(next.generation);
+      this.fadeExit(next.generation, reason === 'stop');
     }
   }
 
@@ -671,12 +678,13 @@ export class ReaderAuxiliarySessionHost {
         this.scheduleFrame(generation);
       }
     };
-    if (readerTransitionFrameSamplingEnabled()) {
+    try {
       this.ctx.route.uiContext().postFrameCallback(new ReaderUIFrameCallback((): void => {
         tick(Date.now());
       }));
-    } else {
+    } catch (_error) {
       this.clearNativeLaunchTimer();
+      this.frameScheduledGeneration = generation;
       this.nativeLaunchTimer = setTimeout((): void => {
         this.nativeLaunchTimer = -1;
         tick(Date.now());
@@ -684,17 +692,42 @@ export class ReaderAuxiliarySessionHost {
     }
   }
 
-  private fadeExit(generation: number): void {
+  private resetSessionFooterState(): void {
+    const overlay = this.ctx.renderState.overlay;
+    overlay.sessionLaunchStageOpacity = 1;
+    overlay.sessionLaunchFooterExiting = false;
+    overlay.sessionLaunchFooterOffset = 0;
+    overlay.sessionLaunchFooterExitProgress = 0;
+    overlay.sessionLaunchFooterOpacity = 1;
+    overlay.sessionLaunchFooterCapsuleWidth = 0;
+    overlay.sessionLaunchFooterCapsuleHeight = 0;
+  }
+
+  private fadeExit(generation: number, recoverFooter: boolean = false): void {
     const finishExit = (): void => {
       if (this.launchGeneration !== generation) return;
       this.launchController?.finishExit(generation);
       this.finish(this.ctx.renderState.overlay.sessionLaunch);
     };
-    const param = readerMotionReducedFadeParam(finishExit);
-    const duration = param.duration ?? readerMotionValueDurationMs(READER_CONTROL_OPEN_MS, this.ctx.route.reduceMotion());
+    const param = readerMotionAnimateParam('reader.session.capsule.exit', this.ctx.route.reduceMotion());
+    const duration = param.duration ?? 0;
     if (duration <= 0) {
       finishExit();
       return;
+    }
+    if (recoverFooter && !this.ctx.route.reduceMotion()) {
+      const overlay = this.ctx.renderState.overlay;
+      const launch = overlay.sessionLaunch;
+      if (launch !== undefined) {
+        overlay.sessionLaunchFooterCapsuleWidth = launch.geometry.capsuleWidth;
+        overlay.sessionLaunchFooterCapsuleHeight = launch.geometry.capsuleHeight;
+      }
+      overlay.sessionLaunchFooterExiting = true;
+      overlay.sessionLaunchFooterExitProgress = 0;
+      overlay.sessionLaunchFooterOffset = 0;
+      overlay.sessionLaunchFooterOpacity = 1;
+      this.syncLaunchChromeOverlayState();
+      this.onLaunchChromeStateChanged();
     }
     this.cancelExitAnimator();
     try {
@@ -710,7 +743,12 @@ export class ReaderAuxiliarySessionHost {
       });
       this.exitAnimator = animator;
       animator.onFrame = (val: number): void => {
-        this.ctx.renderState.overlay.sessionLaunchStageOpacity = val;
+        if (this.launchGeneration !== generation || this.exitAnimator !== animator) return;
+        const overlay = this.ctx.renderState.overlay;
+        overlay.sessionLaunchStageOpacity = val;
+        if (recoverFooter && overlay.sessionLaunchFooterExiting) {
+          overlay.sessionLaunchFooterExitProgress = Math.max(0, Math.min(1, 1 - val));
+        }
       };
       animator.onFinish = (): void => {
         if (this.exitAnimator === animator) this.exitAnimator = undefined;
@@ -732,7 +770,7 @@ export class ReaderAuxiliarySessionHost {
     this.flightOriginLocation = undefined;
     this.launchController?.clear(released?.generation);
     this.ctx.renderState.overlay.sessionLaunch = undefined;
-    this.ctx.renderState.overlay.sessionLaunchStageOpacity = 1;
+    this.resetSessionFooterState();
     this.syncLaunchChromeOverlayState();
     this.onLaunchChromeStateChanged();
     this.resolveMotionWaiters();
@@ -743,6 +781,9 @@ export class ReaderAuxiliarySessionHost {
   }
 
   private settlePresentedStage(next: ReaderSessionLaunchTransaction): void {
+    const overlay = this.ctx.renderState.overlay;
+    overlay.sessionLaunchFooterOffset = next.sample.footerTranslateX;
+    overlay.sessionLaunchFooterOpacity = next.sample.footerOpacity;
     if (next.sourceTransfer === 'presenting' && !next.sample.controlsPresented &&
       readerControlHostVisible(this.ctx.renderState.chrome.controlSession)) {
       this.ctx.shared.controlDirectory.request(dismissReaderControlSession(this.ctx.renderState.chrome.controlSession, 0));
@@ -790,7 +831,7 @@ export class ReaderAuxiliarySessionHost {
     this.capsuleMorphSource = undefined;
     this.clearStaticCapsuleOrigin();
     this.ctx.renderState.overlay.sessionLaunch = undefined;
-    this.ctx.renderState.overlay.sessionLaunchStageOpacity = 1;
+    this.resetSessionFooterState();
     setReaderSessionChromeOverlayActive(false);
     this.resolveMotionWaiters();
     this.launchController?.dispose();

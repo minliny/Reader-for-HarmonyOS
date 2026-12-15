@@ -479,13 +479,24 @@ export class ReaderControlFactDelivery {
       update(geometry.allowsTextSelection, nextGeometry.allowsTextSelection,
         value => geometry.allowsTextSelection = value, 'placement');
       geometry.fontScale = nextGeometry.fontScale;
-      update(launch.sample, nextLaunch.sample, value => launch.sample = value, 'launch');
-      update(launch.generation, nextLaunch.generation, value => launch.generation = value, 'launch');
-      update(launch.sourceKind, nextLaunch.sourceKind, value => launch.sourceKind = value, 'launch');
-      launch.ownsControls = nextLaunch.ownsControls;
-      launch.topBarOffsetY = nextLaunch.topBarOffsetY;
-      launch.dockOffsetY = nextLaunch.dockOffsetY;
-      update(launch.recovering, nextLaunch.recovering, value => launch.recovering = value, 'runtimeInput');
+      const launchChanged = launch.sample !== nextLaunch.sample ||
+        launch.generation !== nextLaunch.generation ||
+        launch.sourceKind !== nextLaunch.sourceKind ||
+        launch.ownsControls !== nextLaunch.ownsControls ||
+        launch.topBarOffsetY !== nextLaunch.topBarOffsetY ||
+        launch.dockOffsetY !== nextLaunch.dockOffsetY;
+      const recoveringChanged = launch.recovering !== nextLaunch.recovering;
+      if (launchChanged || recoveringChanged) {
+        launch.sample = nextLaunch.sample;
+        launch.generation = nextLaunch.generation;
+        launch.sourceKind = nextLaunch.sourceKind;
+        launch.ownsControls = nextLaunch.ownsControls;
+        launch.topBarOffsetY = nextLaunch.topBarOffsetY;
+        launch.dockOffsetY = nextLaunch.dockOffsetY;
+        launch.recovering = nextLaunch.recovering;
+        if (launchChanged) watch('launch');
+        if (recoveringChanged) watch('runtimeInput');
+      }
       geometry.theme = nextGeometry.theme;
       update(geometry.inputEnabled, nextGeometry.inputEnabled, value => geometry.inputEnabled = value, 'runtimeInput');
       update(geometry.obscured, nextGeometry.obscured, value => geometry.obscured = value, 'runtimeInput');

@@ -202,6 +202,21 @@ export class ReaderControlPanelRuntimeHost {
     return frame;
   }
 
+  private syncLaunchChromeOffset(): void {
+    const paint = this.host.paint();
+    if (this.nativeMotionMode !== '') return;
+    if (this.launchActive() && !this.host.facts().launch.recovering) {
+      const frame = this.sampleLaunchFrame();
+      if (paint.topBarTranslateY !== frame.topBar.translateY) paint.topBarTranslateY = frame.topBar.translateY;
+      if (paint.dockTranslateY !== frame.dock.translateY) paint.dockTranslateY = frame.dock.translateY;
+      return;
+    }
+    if (paint.visualVisibilityProgress > 0) {
+      if (paint.topBarTranslateY !== 0) paint.topBarTranslateY = 0;
+      if (paint.dockTranslateY !== 0) paint.dockTranslateY = 0;
+    }
+  }
+
   mounted(): boolean { return this.runtimeMounted; }
   mountGeneration(): number { return this.runtimeLifecycle; }
   visualState(): ReaderControlSessionState { return this.host.paint().visualSession; }
@@ -291,6 +306,7 @@ export class ReaderControlPanelRuntimeHost {
     paint.controlPresented = visual.visibilityProgress > 0 || this.launchActive();
     this.updateModuleMotion(settled);
     this.paintChrome(visual.visibilityProgress > 0, this.host.facts().geometry.reduceMotion);
+    this.syncLaunchChromeOffset();
     if (!this.layoutGeometry.directSheetVisible() && this.readDirectSheetEditingOffset() !== 0) {
       this.writeDirectSheetEditingOffset(0);
     }
@@ -538,6 +554,8 @@ export class ReaderControlPanelRuntimeHost {
 
   onLaunchSampleChanged(): void {
     this.refreshDockPlacement();
+    this.syncLaunchChromeOffset();
+    this.publishDockBounds(this.host.paint().dockTranslateY);
     const sample = this.host.facts().launch.sample;
     if (sample === undefined) {
       this.launchSourceVisibleGeneration = 0;
@@ -596,7 +614,7 @@ export class ReaderControlPanelRuntimeHost {
     if (visibleRight <= visibleLeft || visibleBottom <= visibleTop) return;
     this.sessionMorphMeasurementRevision += 1;
     const cornerRadius = this.host.facts().geometry.fixedIsland || kind === 'quickAutoPage'
-      ? 12 : kind === 'fullTtsPlayback' ? 14 : 8;
+      ? 16 : kind === 'fullTtsPlayback' ? 14 : 8;
     this.host.intent({
       kind: 'sessionMorphSourceMeasured',
       measurement: new ReaderSessionMorphSourceMeasurement(
