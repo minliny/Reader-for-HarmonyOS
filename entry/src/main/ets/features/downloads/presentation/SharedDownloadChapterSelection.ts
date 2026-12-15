@@ -3,6 +3,7 @@ import type { SharedDownloadAction, SharedDownloadJob } from '../application/Sha
 import {
   downloadDeleteIdentity,
   isSharedDownloadActionAllowed,
+  resolveEligibleBookCapabilities,
   resolveSharedDownloadActionCapabilities,
   type SharedDownloadActionCapabilities,
 } from './SharedDownloadActionPolicy';
@@ -33,6 +34,7 @@ export interface DownloadChapterMenuState {
   readonly frozenChapters?: FrozenDownloadChapterSelection;
   readonly rangeFrozenBook?: FrozenDownloadChapterSelection;
   readonly deleteIdentity: string;
+  readonly deleteBookCount?: number;
 }
 
 interface MatchedFrozenSelection {
@@ -42,10 +44,9 @@ interface MatchedFrozenSelection {
 
 interface ResolvedActionSelection {
   readonly stale: boolean;
-  readonly liveBooks: DownloadBookView[];
-  readonly confirmedBooks: DownloadBookView[];
+  readonly hasConfirmedBook: boolean;
+  readonly books: DownloadBookView[];
   readonly chapters?: DownloadChapter[];
-  readonly capabilities: SharedDownloadActionCapabilities;
 }
 
 interface ActionGateResult {
@@ -128,41 +129,21 @@ function resolveActionSelection(
   state: DownloadChapterMenuState,
   openingIdentity: string,
   rows: readonly DownloadBookView[],
-  jobs: readonly SharedDownloadJob[],
   fallbackBooks: readonly DownloadBookView[],
 ): ResolvedActionSelection {
   if (state.frozenChapters !== undefined) {
     const matched = matchFrozenSelection(openingIdentity, rows, state.frozenChapters);
     if (matched === undefined) {
-      return { stale: true, liveBooks: [], confirmedBooks: [], chapters: undefined, capabilities: EMPTY_CAPABILITIES };
+      return { stale: true, hasConfirmedBook: false, books: [], chapters: undefined };
     }
-    const books = [matched.book];
-    return {
-      stale: false,
-      liveBooks: books,
-      confirmedBooks: books,
-      chapters: matched.chapters,
-      capabilities: resolveSharedDownloadActionCapabilities(books, jobs, matched.chapters),
-    };
+    return { stale: false, hasConfirmedBook: matched.book.confirmed, books: [matched.book], chapters: matched.chapters };
   }
-  const liveBooks = fallbackBooks.slice();
-  const confirmedBooks = liveBooks.filter((book: DownloadBookView): boolean => book.confirmed);
-  const liveCaps = resolveSharedDownloadActionCapabilities(liveBooks, jobs, undefined);
-  const confirmedCaps = confirmedBooks.length === liveBooks.length
-    ? liveCaps
-    : resolveSharedDownloadActionCapabilities(confirmedBooks, jobs, undefined);
+  const books = fallbackBooks.slice();
   return {
     stale: false,
-    liveBooks,
-    confirmedBooks,
+    hasConfirmedBook: books.some((book: DownloadBookView): boolean => book.confirmed),
+    books,
     chapters: undefined,
-    capabilities: {
-      canDownload: confirmedCaps.canDownload,
-      canPause: liveCaps.canPause,
-      canResume: liveCaps.canResume,
-      canCancel: liveCaps.canCancel,
-      canDelete: confirmedCaps.canDelete,
-    },
   };
 }
 
@@ -174,6 +155,7 @@ export function clearFrozenChapterMenu(targetBook: string = ''): DownloadChapter
     frozenChapters: undefined,
     rangeFrozenBook: undefined,
     deleteIdentity: '',
+    deleteBookCount: undefined,
   };
 }
 
@@ -292,7 +274,9 @@ export function resolveFrozenChapterCapabilities(
   jobs: readonly SharedDownloadJob[],
   fallbackBooks: readonly DownloadBookView[],
 ): SharedDownloadActionCapabilities {
-  return resolveActionSelection(state, openingIdentity, rows, jobs, fallbackBooks).capabilities;
+  const resolved = resolveActionSelection(state, openingIdentity, rows, fallbackBooks);
+  if (resolved.stale) return EMPTY_CAPABILITIES;
+  return resolveSharedDownloadActionCapabilities(resolved.books, jobs, resolved.chapters, true);
 }
 
 function resolveActionGate(
@@ -304,12 +288,18 @@ function resolveActionGate(
   fallbackBooks: readonly DownloadBookView[],
   expectedDeleteIdentity?: string,
 ): ActionGateResult {
-  const resolved = resolveActionSelection(state, openingIdentity, rows, jobs, fallbackBooks);
-  const requiresConfirmed = action === 'download' || action === 'delete';
-  const books = requiresConfirmed ? resolved.confirmedBooks : resolved.liveBooks;
+  const resolved = resolveActionSelection(state, openingIdentity, rows, fallbackBooks);
+  const requiresConfirmed = state.frozenChapters !== undefined || action === 'download' || action === 'delete';
+  const jobMap = new Map<string, SharedDownloadJob>(
+    jobs.map((job: SharedDownloadJob): [string, SharedDownloadJob] => [job.key, job]),
+  );
+  const scopedChapters = resolved.books.length === 1 ? resolved.chapters : undefined;
+  const books = resolved.books.filter((book: DownloadBookView): boolean =>
+    isSharedDownloadActionAllowed(action, resolveEligibleBookCapabilities(book, jobMap.get(book.key), scopedChapters)),
+  );
   if (
     resolved.stale ||
-    (requiresConfirmed && books.length === 0) ||
+    (requiresConfirmed && !resolved.hasConfirmedBook) ||
     (expectedDeleteIdentity !== undefined &&
       expectedDeleteIdentity !== downloadDeleteIdentity(books, resolved.chapters))
   ) {
@@ -317,7 +307,7 @@ function resolveActionGate(
   }
   return {
     stale: false,
-    allowed: isSharedDownloadActionAllowed(action, resolved.capabilities),
+    allowed: books.length > 0,
     books,
     chapters: resolved.chapters,
   };
@@ -377,6 +367,7 @@ export function requestFrozenChapterDelete(
       frozenChapters: state.frozenChapters,
       rangeFrozenBook: state.rangeFrozenBook,
       deleteIdentity: downloadDeleteIdentity(gated.books, gated.chapters),
+      deleteBookCount: gated.chapters === undefined ? gated.books.length : undefined,
     },
   };
 }

@@ -6,12 +6,15 @@ import { readerMotionAnimateParam } from '../../../ui/foundation/ReaderMotionPol
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
+import { readerInteractiveSafeBottom } from '../../../ui/foundation/ReaderWindowMetrics';
 import { readerDynamicSurfaceWidth } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { ReaderStandardPage } from '../../../ui/layout/ReaderStandardPage';
+import { readerLayoutCarrierResponseRegion } from '../../../ui/layout/ReaderPageNativeAttributes';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
-import { ReaderRecoveryGroup } from '../../../ui/feedback/ReaderRecoveryGroup';
+import { ReaderRecoveryAction } from '../../../ui/feedback/ReaderRecoveryAction';
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
+import { READER_FEEDBACK_ACTION_MS, ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFeedback';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 import { ReaderDialogHost } from '../../../ui/surfaces/ReaderDialogHost';
 import { DialogActionView, ReaderDialogSurface } from '../../../ui/surfaces/ReaderDialogSurface';
@@ -72,7 +75,7 @@ export struct SharedDownloadScene {
   @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @ObjectLink @Watch('capturePaint') presentation: SharedDownloadPresentation;
   @Prop @Watch('capturePaint') active: boolean = true;
-  @Prop covered: boolean = false;
+  @Prop @Watch('onCoveredChanged') covered: boolean = false;
   @Prop embeddedWide: boolean = false;
   @Prop headerTopSafeInset: number = 0;
   @Prop reduceMotion: boolean = false;
@@ -106,11 +109,14 @@ export struct SharedDownloadScene {
   @State private scrollCancelSeq: number = 0;
   @State private viewportWidth: number = 0;
   @State private contentWidth: number = 0;
+  @State private deleteBookCount: number = 0;
   private identity: string = '';
   private deleteIdentity: string = '';
   private frozenChapters: FrozenDownloadChapterSelection | undefined = undefined;
   private rangeFrozenBook: FrozenDownloadChapterSelection | undefined = undefined;
   private mounted: boolean = false;
+  private publishedRefreshFeedbackKey: string = '';
+  private readonly transientFeedback: ReaderTransientFeedback = new ReaderTransientFeedback();
   private readonly books: ReaderArrayDataSource<DownloadBookRowModel> = new ReaderArrayDataSource();
   private readonly chapters: ReaderArrayDataSource<DownloadChapterRowModel> = new ReaderArrayDataSource();
   private readonly bookModels: Map<string, DownloadBookRowModel> = new Map();
@@ -129,9 +135,20 @@ export struct SharedDownloadScene {
   aboutToDisappear(): void {
     if (this.current()) this.saveView();
     if (this.identity.length > 0) this.onTemporaryBackBridge(undefined, this.identity);
+    this.transientFeedback.reset();
+    this.publishedRefreshFeedbackKey = '';
     this.mounted = false;
     this.contentWidth = 0;
     this.scrollRestoreRequest += 1;
+  }
+
+  private onCoveredChanged(): void {
+    if (this.covered) {
+      this.transientFeedback.reset();
+      this.publishedRefreshFeedbackKey = '';
+    } else {
+      this.publishRefreshFeedback();
+    }
   }
 
   private menuState(): DownloadChapterMenuState {
@@ -152,6 +169,7 @@ export struct SharedDownloadScene {
     this.frozenChapters = next.frozenChapters;
     this.rangeFrozenBook = next.rangeFrozenBook;
     this.deleteIdentity = next.deleteIdentity;
+    this.deleteBookCount = next.deleteBookCount ?? 0;
     if (clearBookSelection) {
       this.selecting = false;
       this.selectedBooks = [];
@@ -169,9 +187,17 @@ export struct SharedDownloadScene {
 
   private capturePaint(): void {
     const identity = this.presentation.identity;
-    if (!this.mounted || !this.active || this.isPaintCurrent?.() === false || !this.presentation.isCurrent(identity)) return;
+    if (!this.mounted || !this.active || this.isPaintCurrent?.() === false || !this.presentation.isCurrent(identity)) {
+      if (!this.active || this.isPaintCurrent?.() === false) {
+        this.transientFeedback.reset();
+        this.publishedRefreshFeedbackKey = '';
+      }
+      return;
+    }
     if (this.identity !== identity) {
       if (this.identity.length > 0) this.onTemporaryBackBridge(undefined, this.identity);
+      this.transientFeedback.reset();
+      this.publishedRefreshFeedbackKey = '';
       this.identity = identity;
       this.view = this.presentation.initialView();
       this.resetSelectionState();
@@ -191,6 +217,7 @@ export struct SharedDownloadScene {
       this.onFeedback('目录已更新，请重新选择');
     }
     this.reloadRows();
+    this.publishRefreshFeedback();
   }
 
   private current(): boolean {
@@ -334,6 +361,7 @@ export struct SharedDownloadScene {
     }
     this.presentation.updateView(this.identity, this.view);
     this.restoreScroll(detailKey.length > 0 ? SHARED_DOWNLOAD_SCROLL_TOP : this.view.listScroll);
+    this.publishRefreshFeedback();
   }
 
   private openBook(book: DownloadBookView): void {
@@ -774,7 +802,8 @@ export struct SharedDownloadScene {
 
   private confirmationTitle(): string {
     if (this.sheet === 'cleanup') return '确认清理缓存';
-    return this.selected.length > 0 ? `确认删除内容 · ${this.selected.length}章` : '确认删除内容';
+    if (this.selected.length > 0) return `确认删除内容 · ${this.selected.length}章`;
+    return this.deleteBookCount > 0 ? `确认删除内容 · ${this.deleteBookCount}本` : '确认删除内容';
   }
 
   private confirm(action: string): void {
@@ -992,14 +1021,83 @@ export struct SharedDownloadScene {
   }
 
   private hasBoundedRecovery(): boolean {
-    return this.active && !this.covered && this.sheet.length === 0 &&
-      (this.recovery.visible || this.hasAnyRefreshRecovery());
+    return this.active && !this.covered && this.sheet.length === 0 && this.recovery.visible;
+  }
+
+  private showRefreshFeedback(
+    dedupeKey: string,
+    toastKey: string,
+    view: ReaderRecoveryView,
+    actionLabel: string,
+    onAction: () => void,
+    isStillValid: () => boolean,
+  ): void {
+    if (this.publishedRefreshFeedbackKey === dedupeKey) return;
+    const shown = this.transientFeedback.show(
+      (): Object => this.getUIContext(),
+      {
+        message: view.message,
+        tone: 'error',
+        key: toastKey,
+        duration: READER_FEEDBACK_ACTION_MS,
+        action: view.canRetry ? { label: actionLabel, onAction } : undefined,
+      },
+      isStillValid,
+    );
+    if (shown) this.publishedRefreshFeedbackKey = dedupeKey;
+  }
+
+  private publishRefreshFeedback(): void {
+    if (!this.mounted || !this.current()) return;
+    const identity = this.identity;
+    if (this.hasVisibleListRefreshRecovery()) {
+      const view = this.refreshRecovery;
+      this.showRefreshFeedback(
+        `list:${identity}:${view.generation}`,
+        `downloads:refresh:${identity}:${view.generation}`,
+        view,
+        '刷新列表',
+        (): void => {
+          if (this.current() && this.identity === identity) {
+            void this.presentation.retryRefresh(identity, view.generation);
+          }
+        },
+        (): boolean => this.mounted && this.current() && this.identity === identity && this.hasVisibleListRefreshRecovery(),
+      );
+      return;
+    }
+    const detailKey = this.view.detailKey;
+    const detail = this.currentDetailRecovery();
+    if (detail.view.visible && detailKey.length > 0) {
+      const view = detail.view;
+      this.showRefreshFeedback(
+        `detail:${identity}:${detailKey}:${view.generation}`,
+        `downloads:detail-refresh:${identity}:${detailKey}:${view.generation}`,
+        view,
+        '刷新章节',
+        (): void => {
+          if (this.chaptersCurrent() && this.identity === identity && this.view.detailKey === detailKey) {
+            void this.presentation.retryDetailRefresh(identity, detailKey, view.generation);
+          }
+        },
+        (): boolean => this.mounted && this.chaptersCurrent() && this.identity === identity &&
+          this.view.detailKey === detailKey && this.currentDetailRecovery().view.visible,
+      );
+      return;
+    }
+    this.publishedRefreshFeedbackKey = '';
+  }
+
+  private refreshRetryBottomInset(): number {
+    const safeBottom = this.metricsRevision >= 0 ? readerInteractiveSafeBottom(readerWindowMetrics(), true) : 0;
+    const dockReserve = this.view.detailKey.length === 0 && this.selecting ? 92 : 20;
+    return dockReserve + safeBottom;
   }
 
   @Builder
   private coordinatorRecoveryNotice() {
     ReaderRecoveryNotice({
-      grouped: this.hasAnyRefreshRecovery(),
+      grouped: false,
       view: this.recovery,
       actionLabel: '核对下载',
       focusIdPrefix: 'reader-download:recovery',
@@ -1010,59 +1108,41 @@ export struct SharedDownloadScene {
   }
 
   @Builder
-  private refreshRecoveryNotice() {
-    ReaderRecoveryNotice({
-      grouped: this.recovery.visible,
-      follows: this.recovery.visible,
-      view: this.refreshRecovery,
-      busy: this.refreshRecoveryBusy,
-      tag: '刷新失败',
-      actionLabel: '刷新列表',
-      focusIdPrefix: 'reader-download:refresh-recovery',
-      onReconcile: (generation: number): void => {
-        if (this.current()) void this.presentation.retryRefresh(this.identity, generation);
-      },
-    });
-  }
-
-  @Builder
-  private detailRefreshRecoveryNotice() {
-    ReaderRecoveryNotice({
-      grouped: this.recovery.visible,
-      follows: this.recovery.visible,
-      view: this.currentDetailRecovery().view,
-      busy: this.currentDetailRecovery().busy,
-      tag: '章节刷新',
-      actionLabel: '刷新章节',
-      focusIdPrefix: 'reader-download:detail-refresh-recovery',
-      onReconcile: (generation: number): void => {
-        if (this.chaptersCurrent()) void this.presentation.retryDetailRefresh(this.identity, this.view.detailKey, generation);
-      },
-    });
-  }
-
-  @Builder
-  private recoveryGroupItems() {
-    this.coordinatorRecoveryNotice();
-    if (this.hasVisibleListRefreshRecovery()) {
-      this.refreshRecoveryNotice();
-    } else if (this.currentDetailRecovery().view.visible) {
-      this.detailRefreshRecoveryNotice();
+  private refreshRetryOverlay() {
+    if (this.active && !this.covered && this.sheet.length === 0 && this.hasAnyRefreshRecovery()) {
+      Stack({ alignContent: Alignment.BottomEnd }) {
+        Column() {
+          ReaderRecoveryAction({
+            variant: 'compact',
+            label: this.hasVisibleListRefreshRecovery() ? '刷新列表' : '刷新章节',
+            generation: this.hasVisibleListRefreshRecovery() ? this.refreshRecovery.generation : this.currentDetailRecovery().view.generation,
+            actionEnabled: this.hasVisibleListRefreshRecovery() ? this.refreshRecovery.canRetry : this.currentDetailRecovery().view.canRetry,
+            isBusy: this.hasVisibleListRefreshRecovery() ? this.refreshRecoveryBusy : this.currentDetailRecovery().busy,
+            focusId: this.hasVisibleListRefreshRecovery() ? 'reader-download:refresh-retry' : 'reader-download:detail-refresh-retry',
+            onReconcile: (generation: number): void => {
+              if (this.hasVisibleListRefreshRecovery()) {
+                if (this.current()) void this.presentation.retryRefresh(this.identity, generation);
+              } else if (this.chaptersCurrent()) {
+                void this.presentation.retryDetailRefresh(this.identity, this.view.detailKey, generation);
+              }
+            },
+          });
+        }
+          .hitTestBehavior(HitTestMode.Default)
+          .onTouch((event: TouchEvent): void => event.stopPropagation());
+      }
+        .width('100%')
+        .height('100%')
+        .padding({ right: 16, bottom: this.refreshRetryBottomInset() })
+        .hitTestBehavior(HitTestMode.Transparent)
+        .responseRegion(readerLayoutCarrierResponseRegion());
     }
   }
 
   @Builder
   private recoveryOverlay() {
-    if (this.recovery.visible && this.hasAnyRefreshRecovery()) {
-      ReaderRecoveryGroup({
-        content: (): void => { this.recoveryGroupItems(); },
-      });
-    } else if (this.recovery.visible) {
+    if (this.recovery.visible) {
       this.coordinatorRecoveryNotice();
-    } else if (this.hasVisibleListRefreshRecovery()) {
-      this.refreshRecoveryNotice();
-    } else if (this.currentDetailRecovery().view.visible) {
-      this.detailRefreshRecoveryNotice();
     }
   }
 
@@ -1102,6 +1182,7 @@ export struct SharedDownloadScene {
         floatingHeader: true, embeddedWide: this.embeddedWide, headerTopSafeInset: this.headerTopSafeInset,
         footerMode: this.view.detailKey.length === 0 && this.selecting ? 'floatingActionBar' : 'floating',
         nativeListItems: (): void => { this.listItems(); },
+        overlayContent: (_startInset: number): void => { this.refreshRetryOverlay(); },
         boundedOverlayVisible: this.hasBoundedRecovery(),
         boundedOverlayContent: (): void => { this.recoveryOverlay(); },
         header: (): void => { this.pageHeader(); },

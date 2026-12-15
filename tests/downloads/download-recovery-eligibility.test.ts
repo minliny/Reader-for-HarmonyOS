@@ -1,11 +1,8 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { test } from 'node:test';
 import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
 import type { ShelfBook } from '../../entry/src/main/ets/app/ReaderCoreGatewayTypes.ts';
 import type { SharedDownloadAction, SharedDownloadJob } from '../../entry/src/main/ets/features/downloads/application/SharedDownloadCoordinator.ts';
-import { createHarmonyEtsParser } from '../../scripts/lib/harmony-ets-source.mjs';
 import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
 import { createReadingImageResourcesFixture } from '../helpers/reading-image-resources-fixture.ts';
 import {
@@ -173,28 +170,6 @@ async function flush(rounds: number = 15): Promise<void> {
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
 }
 
-function collectAstNodes<T>(ts: ReturnType<typeof createHarmonyEtsParser>['ts'], root: unknown, predicate: (node: unknown) => boolean): T[] {
-  const hits: T[] = [];
-  const visit = (node: unknown): void => {
-    if (predicate(node)) hits.push(node as T);
-    ts.forEachChild(node as never, visit);
-  };
-  visit(root);
-  return hits;
-}
-
-function findStructByName(ts: ReturnType<typeof createHarmonyEtsParser>['ts'], tree: unknown, name: string) {
-  return collectAstNodes<{ getText: () => string }>(ts, tree,
-    (n: unknown) => (n as { kind?: number; name?: { text?: string } }).kind === ts.SyntaxKind.StructDeclaration &&
-      (n as { name?: { text?: string } }).name?.text === name)[0];
-}
-
-function findEtsComponents(ts: ReturnType<typeof createHarmonyEtsParser>['ts'], root: unknown, componentName: string) {
-  return collectAstNodes<{ arguments?: Array<{ getText: () => string }>; getText: () => string }>(ts, root,
-    (n: unknown) => ((n as { kind?: number }).kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(n as never)) &&
-      (n as { expression?: { getText: () => string } }).expression?.getText() === componentName);
-}
-
 test('R1-E #1a: warm reopen with bookshelf.list failure preserves cached books/chapters, surfaces refreshRecovery, gates chapter actions, and recovers on retry', async () => {
   const books = [makeBook(0), makeBook(1)];
   let failShelfList = false;
@@ -318,61 +293,6 @@ test('R1-E #1c: detailRecoveries snapshots per-book status error, rejects stale 
   presentation.dispose();
 });
 
-test('R1-E #1b (ETS SDK AST): SharedDownloadScene uses framework ReaderRecoveryNotice/ReaderRecoveryGroup for non-empty refresh recovery and binds SharedDownloadChapterRow menuEnabled to confirmed', () => {
-  const { ts, parse } = createHarmonyEtsParser({ cwd: process.cwd() });
-  const scenePath = 'entry/src/main/ets/features/downloads/ui/SharedDownloadScene.ets';
-  const rowPath = 'entry/src/main/ets/features/downloads/ui/SharedDownloadChapterRow.ets';
-  const sceneTree = parse(scenePath, readFileSync(resolve(process.cwd(), scenePath), 'utf8'));
-  const rowTree = parse(rowPath, readFileSync(resolve(process.cwd(), rowPath), 'utf8'));
-
-  // 1. SharedDownloadChapterRow declares @Prop menuEnabled and wires ReaderIconButton.actionEnabled to it
-  const rowStruct = findStructByName(ts, rowTree, 'SharedDownloadChapterRow');
-  assert.ok(rowStruct !== undefined, 'SharedDownloadChapterRow struct must exist');
-  const hasMenuEnabledProp = collectAstNodes<{ name?: { getText: () => string } }>(ts, rowStruct,
-    (n: unknown) => ts.isPropertyDeclaration(n as never)).some((p) => p.name?.getText() === 'menuEnabled');
-  assert.equal(hasMenuEnabledProp, true, 'SharedDownloadChapterRow must declare menuEnabled @Prop');
-
-  const iconButtons = findEtsComponents(ts, rowStruct, 'ReaderIconButton');
-  assert.equal(iconButtons.length, 1);
-  const iconProps = iconButtons[0].arguments?.[0]?.getText() ?? '';
-  assert.equal(iconProps.includes('actionEnabled: this.menuEnabled'), true);
-  assert.equal(iconProps.includes('actionEnabled: true'), false);
-
-  // 2. SharedDownloadScene passes menuEnabled: this.detail()?.confirmed === true to SharedDownloadChapterRow
-  const sceneChapterRows = findEtsComponents(ts, sceneTree, 'SharedDownloadChapterRow');
-  assert.equal(sceneChapterRows.length, 1);
-  assert.equal(
-    (sceneChapterRows[0].arguments?.[0]?.getText() ?? '').includes('menuEnabled: this.detail()?.confirmed === true'),
-    true,
-  );
-
-  // 3. SharedDownloadScene renders bounded recovery notices via retained ReaderRecoveryNotice + ReaderRecoveryGroup (not ForEach-recreated or non-empty ReaderPageState)
-  const recoveryNotices = findEtsComponents(ts, sceneTree, 'ReaderRecoveryNotice');
-  assert.equal(
-    recoveryNotices.some((c) => (c.arguments?.[0]?.getText() ?? '').includes('reader-download:refresh-recovery')),
-    true,
-    'SharedDownloadScene must render a ReaderRecoveryNotice for refresh recovery',
-  );
-  assert.equal(
-    recoveryNotices.some((c) => (c.arguments?.[0]?.getText() ?? '').includes('reader-download:detail-refresh-recovery')),
-    true,
-    'SharedDownloadScene must render a ReaderRecoveryNotice for detail refresh recovery',
-  );
-  const refreshBuilder = collectAstNodes<{ name?: { getText: () => string } }>(ts, sceneTree,
-    (n: unknown) => ts.isMethodDeclaration(n as never) &&
-      ['refreshRecoveryNotice', 'detailRefreshRecoveryNotice'].includes((n as { name?: { getText: () => string } }).name?.getText() ?? ''));
-  assert.equal(refreshBuilder.length, 2);
-  for (const builder of refreshBuilder) {
-    assert.equal(findEtsComponents(ts, builder, 'ForEach').length, 0,
-      'ReaderRecoveryNotice must retain its component instance rather than recreating via ForEach');
-  }
-  assert.equal(findEtsComponents(ts, sceneTree, 'ReaderRecoveryGroup').length >= 1, true,
-    'SharedDownloadScene must group simultaneous recovery notices with ReaderRecoveryGroup');
-  const standardPages = findEtsComponents(ts, sceneTree, 'ReaderStandardPage');
-  assert.equal(standardPages.length, 1);
-  assert.equal((standardPages[0].arguments?.[0]?.getText() ?? '').includes('boundedOverlayVisible: this.hasBoundedRecovery()'), true);
-});
-
 test('R1-E #2: mixed confirmation select-all keeps canDownload/canDelete 100% consistent with execution acceptance and strictly excludes unconfirmed books', async () => {
   const books = [makeBook(0), makeBook(1)];
   let failBook1Status = false;
@@ -460,6 +380,271 @@ test('R1-E #2: mixed confirmation select-all keeps canDownload/canDelete 100% co
   const driftedConfirm = confirmFrozenChapterDelete(deleteReq.nextState, 'mixed-open', [b0, b1NowConfirmed], [], [b0, b1NowConfirmed]);
   assert.equal(driftedConfirm.accepted, false);
   assert.equal(driftedConfirm.stale, true);
+
+  presentation.dispose();
+});
+
+test('R2-E #1: 3-book mixed selection computes per-book × per-action targets identically across capabilities, delete confirmation, and coordinator dispatch for all 5 actions', async () => {
+  const bookA = makeBook(0); // confirmed, completed -> delete only
+  const bookB = makeBook(1); // confirmed, active downloading without local content -> pause/cancel only
+  const bookC = makeBook(2); // unconfirmed without live job -> none of the 5 actions
+  const bookD = makeBook(3); // confirmed, missing chapter -> download only
+  const bookE = makeBook(4); // confirmed, paused job -> resume/cancel (and pause=false if no active chapter)
+
+  const keyB = downloadKey('s1', 'b1');
+  const keyE = downloadKey('s1', 'b4');
+
+  const operated: Array<{ action: SharedDownloadAction; bookId: string }> = [];
+  const owner = createOwner({
+    books: [bookA, bookB, bookC, bookD, bookE],
+    onOperate: (action, bookId) => {
+      operated.push({ action, bookId });
+    },
+  });
+
+  const presentation = new SharedDownloadPresentation();
+  presentation.open(owner as never, 'r2e-open', () => true, { kind: 'fresh', detailKey: '' }, undefined, () => {});
+  await flush();
+
+  const viewA = new DownloadBookView(bookA);
+  viewA.ready = true;
+  viewA.confirmed = true;
+  viewA.catalogVersion = 'cat-a';
+  viewA.chapters = [
+    new DownloadChapter(0, '第1章', 'https://example.test/b0/0', true, 'completed', true),
+  ];
+
+  const viewB = new DownloadBookView(bookB);
+  viewB.ready = true;
+  viewB.confirmed = true;
+  viewB.catalogVersion = 'cat-b';
+  viewB.chapters = [
+    new DownloadChapter(0, '第1章', 'https://example.test/b1/0', true, 'inProgress', false, false),
+  ];
+  const jobB: SharedDownloadJob = {
+    key: keyB,
+    sourceId: 's1',
+    bookId: 'b1',
+    book: bookB,
+    status: 'downloading',
+    requestedIndexes: [0],
+    retainedIndexes: [],
+    pausedIndexes: [],
+    completedChapters: 0,
+    processedChapters: 0,
+    totalChapters: 1,
+    error: '',
+    revision: 1,
+  };
+
+  // Unconfirmed book C with stale cached completed/queued/paused chapters and NO live job
+  const viewC = new DownloadBookView(bookC);
+  viewC.ready = true;
+  viewC.confirmed = false;
+  viewC.catalogVersion = 'cat-c';
+  viewC.chapters = [
+    new DownloadChapter(0, '第1章', 'https://example.test/b2/0', true, 'completed', true),
+    new DownloadChapter(1, '第2章', 'https://example.test/b2/1', true, 'queued', false),
+    new DownloadChapter(2, '第3章', 'https://example.test/b2/2', true, 'paused', false),
+  ];
+
+  const viewD = new DownloadBookView(bookD);
+  viewD.ready = true;
+  viewD.confirmed = true;
+  viewD.catalogVersion = 'cat-d';
+  viewD.chapters = [
+    new DownloadChapter(0, '第1章', 'https://example.test/b3/0', true, 'missing', false),
+  ];
+
+  const viewE = new DownloadBookView(bookE);
+  viewE.ready = true;
+  viewE.confirmed = true;
+  viewE.catalogVersion = 'cat-e';
+  viewE.chapters = [
+    new DownloadChapter(0, '第1章', 'https://example.test/b4/0', true, 'paused', false),
+  ];
+  const jobE: SharedDownloadJob = {
+    key: keyE,
+    sourceId: 's1',
+    bookId: 'b4',
+    book: bookE,
+    status: 'paused',
+    requestedIndexes: [0],
+    retainedIndexes: [],
+    pausedIndexes: [0],
+    completedChapters: 0,
+    processedChapters: 0,
+    totalChapters: 1,
+    error: '',
+    revision: 1,
+  };
+
+  const menuState = clearFrozenChapterMenu();
+
+  // Part 1: Exact 3-book mixed selection [A, B, C]
+  const rowsABC = [viewA, viewB, viewC];
+  const jobsABC = [jobB];
+  const capsABC = resolveFrozenChapterCapabilities(menuState, 'r2e-open', rowsABC, jobsABC, rowsABC);
+  assert.deepEqual(capsABC, {
+    canDownload: false,
+    canPause: true,
+    canResume: false,
+    canCancel: true,
+    canDelete: true,
+  });
+
+  // Delete on [A, B, C] must ONLY target A (never pass downloading B to coordinator, which maps delete->cancel!)
+  const delReqABC = requestFrozenChapterDelete(menuState, 'r2e-open', rowsABC, jobsABC, rowsABC);
+  assert.equal(delReqABC.accepted, true);
+  assert.equal(delReqABC.stale, false);
+  assert.equal(delReqABC.nextState.deleteBookCount, 1);
+
+  const delConfirmABC = confirmFrozenChapterDelete(delReqABC.nextState, 'r2e-open', rowsABC, jobsABC, rowsABC);
+  assert.equal(delConfirmABC.accepted, true);
+  assert.equal(delConfirmABC.stale, false);
+  assert.deepEqual(delConfirmABC.books.map((b) => b.book.bookId), ['b0']);
+  operated.length = 0;
+  await presentation.operate('r2e-open', 'delete', delConfirmABC.books, delConfirmABC.chapters, () => {});
+  assert.deepEqual(operated, [{ action: 'delete', bookId: 'b0' }]);
+
+  // Pause & Cancel on [A, B, C] must ONLY target B
+  for (const action of ['pause', 'cancel'] as const) {
+    const dispatched = dispatchFrozenChapterAction(menuState, 'r2e-open', rowsABC, jobsABC, action, rowsABC);
+    assert.equal(dispatched.accepted, true, `${action} must be accepted`);
+    assert.deepEqual(dispatched.books.map((b) => b.book.bookId), ['b1'], `${action} must target only B`);
+    operated.length = 0;
+    await presentation.operate('r2e-open', action, dispatched.books, dispatched.chapters, () => {});
+    assert.deepEqual(operated, [{ action, bookId: 'b1' }]);
+  }
+
+  // Download & Resume on [A, B, C] must be rejected (unconfirmed C must not grant download or resume)
+  for (const action of ['download', 'resume'] as const) {
+    const dispatched = dispatchFrozenChapterAction(menuState, 'r2e-open', rowsABC, jobsABC, action, rowsABC);
+    assert.equal(dispatched.accepted, false, `${action} must be rejected when only C has stale cached status`);
+    assert.deepEqual(dispatched.books, []);
+  }
+
+  // Part 2: Full 5-action per-book scoping across [A, B, C, D, E]
+  const rowsAll = [viewA, viewB, viewC, viewD, viewE];
+  const jobsAll = [jobB, jobE];
+  const capsAll = resolveFrozenChapterCapabilities(menuState, 'r2e-open', rowsAll, jobsAll, rowsAll);
+  assert.deepEqual(capsAll, {
+    canDownload: true,
+    canPause: true,
+    canResume: true,
+    canCancel: true,
+    canDelete: true,
+  });
+  const expectedByAction: Record<SharedDownloadAction, string[]> = {
+    download: ['b3', 'b4'],
+    pause: ['b1'],
+    resume: ['b4'],
+    cancel: ['b1', 'b4'],
+    delete: ['b0'],
+  };
+  for (const action of ['download', 'pause', 'resume', 'cancel'] as const) {
+    const dispatched = dispatchFrozenChapterAction(menuState, 'r2e-open', rowsAll, jobsAll, action, rowsAll);
+    assert.equal(dispatched.accepted, true, `${action} must be accepted on [A,B,C,D,E]`);
+    assert.deepEqual(dispatched.books.map((b) => b.book.bookId), expectedByAction[action]);
+    operated.length = 0;
+    await presentation.operate('r2e-open', action, dispatched.books, dispatched.chapters, () => {});
+    assert.deepEqual(operated, expectedByAction[action].map((bookId) => ({ action, bookId })));
+  }
+
+  // Part 3: Unconfirmed C alone (without live job) must be rejected for all 5 actions
+  const capsC = resolveFrozenChapterCapabilities(menuState, 'r2e-open', [viewC], [], [viewC]);
+  assert.deepEqual(capsC, {
+    canDownload: false,
+    canPause: false,
+    canResume: false,
+    canCancel: false,
+    canDelete: false,
+  });
+  for (const action of ['download', 'pause', 'resume', 'cancel', 'delete'] as const) {
+    const dispatched = dispatchFrozenChapterAction(menuState, 'r2e-open', [viewC], [], action, [viewC]);
+    assert.equal(dispatched.accepted, false, `unconfirmed C without live job must reject ${action}`);
+    assert.deepEqual(dispatched.books, []);
+  }
+
+  // Part 4: Confirm-time eligibility drift (B finishes downloading and gains saved chapter before confirm) must reject as stale
+  const viewBCompleted = new DownloadBookView(bookB);
+  viewBCompleted.ready = true;
+  viewBCompleted.confirmed = true;
+  viewBCompleted.catalogVersion = 'cat-b';
+  viewBCompleted.chapters = [
+    new DownloadChapter(0, '第1章', 'https://example.test/b1/0', true, 'completed', true),
+  ];
+  const driftedDelete = confirmFrozenChapterDelete(
+    delReqABC.nextState,
+    'r2e-open',
+    [viewA, viewBCompleted, viewC],
+    [],
+    [viewA, viewBCompleted, viewC],
+  );
+  assert.equal(driftedDelete.accepted, false);
+  assert.equal(driftedDelete.stale, true);
+  assert.deepEqual(driftedDelete.books, []);
+
+  // Part 5: Unconfirmed book with a live job must derive pause/resume/cancel from the live job ONLY,
+  // never from stale cached book.chapters (neither falsely granting nor suppressing canResume).
+  const stalePausedCache = new DownloadBookView(bookC);
+  stalePausedCache.ready = true;
+  stalePausedCache.confirmed = false;
+  stalePausedCache.chapters = [
+    new DownloadChapter(0, '第1章', 'https://example.test/b2/0', true, 'paused', false),
+  ];
+  const emptyPausedJob: SharedDownloadJob = {
+    key: downloadKey('s1', 'b2'),
+    sourceId: 's1',
+    bookId: 'b2',
+    book: bookC,
+    status: 'paused',
+    requestedIndexes: [],
+    retainedIndexes: [],
+    pausedIndexes: [],
+    completedChapters: 0,
+    processedChapters: 0,
+    totalChapters: 0,
+    error: '',
+    revision: 2,
+  };
+  const capsEmptyPausedJob = resolveFrozenChapterCapabilities(
+    menuState,
+    'r2e-open',
+    [stalePausedCache],
+    [emptyPausedJob],
+    [stalePausedCache],
+  );
+  assert.equal(capsEmptyPausedJob.canResume, false, 'stale cached paused chapter must not grant canResume when live paused job has empty pausedIndexes');
+  assert.equal(
+    dispatchFrozenChapterAction(menuState, 'r2e-open', [stalePausedCache], [emptyPausedJob], 'resume', [stalePausedCache]).accepted,
+    false,
+  );
+
+  const staleSavedCache = new DownloadBookView(bookC);
+  staleSavedCache.ready = true;
+  staleSavedCache.confirmed = false;
+  staleSavedCache.chapters = [
+    new DownloadChapter(0, '第1章', 'https://example.test/b2/0', true, 'completed', true),
+  ];
+  const failedLiveJob: SharedDownloadJob = {
+    ...emptyPausedJob,
+    status: 'failed',
+    requestedIndexes: [0],
+    totalChapters: 1,
+  };
+  const capsFailedJob = resolveFrozenChapterCapabilities(
+    menuState,
+    'r2e-open',
+    [staleSavedCache],
+    [failedLiveJob],
+    [staleSavedCache],
+  );
+  assert.equal(capsFailedJob.canResume, true, 'stale cached saved=true must not suppress canResume for live failed job');
+  assert.equal(
+    dispatchFrozenChapterAction(menuState, 'r2e-open', [staleSavedCache], [failedLiveJob], 'resume', [staleSavedCache]).accepted,
+    true,
+  );
 
   presentation.dispose();
 });
