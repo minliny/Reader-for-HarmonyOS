@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createDefaultReaderAppearanceSnapshot } from '../../entry/src/main/ets/features/reading/application/ReaderAppearanceState.ts';
 import { ReaderDirectoryJumpProof } from '../../entry/src/main/ets/features/reading/application/ReaderDirectoryJumpProof.ts';
@@ -759,6 +759,30 @@ function createHarness(options: {
     return executed;
   }
 
+  // Observe at least the original 10 ms from the request, even for an early page.
+  // Expansion can yield to timers before a frame is queued, so keep driving both queues.
+  async function waitForSettledFirstPage(t: TestContext): Promise<InstanceType<typeof PhysicalReadingPage>> {
+    const minimumObservationMs = 10;
+    const maxTurns = 256;
+    for (let turn = 0; turn < maxTurns; turn += 1) {
+      if (turn > 0) t.mock.timers.tick(1);
+      await flushMicrotasksAndFrames(1);
+      if (failures.length > 0) throw failures[0];
+      const first = publishedPages[0];
+      if (turn < minimumObservationMs || first === undefined) continue;
+      // Drain follow-up frames before checking the final page and its progress writes.
+      await flushMicrotasksAndFrames(maxTurns);
+      assert.equal(frameQueue.length, 0, 'Initial page left pending frames');
+      const page = renderState.published.currentPage;
+      assert.ok(page);
+      assert.equal(first.chapterIndex, 0);
+      assert.equal(first.page.startScalar, page.startScalar, 'First published page start changed');
+      assert.equal(first.page.endScalar, page.endScalar, 'First published page end changed');
+      return page;
+    }
+    assert.fail(`First page not published after ${maxTurns} timer/frame turns`);
+  }
+
   return {
     renderState,
     route,
@@ -779,6 +803,7 @@ function createHarness(options: {
     setLoadAdjacentHandler: (fn: typeof loadAdjacentHandler) => { loadAdjacentHandler = fn; },
     setReversePreparedHandler: (fn: typeof reversePreparedHandler) => { reversePreparedHandler = fn; },
     flushMicrotasksAndFrames,
+    waitForSettledFirstPage,
   };
 }
 
@@ -2081,7 +2106,8 @@ test('13) preemption re-entrancy: superseded.onError observes busy === true and 
   assert.equal(hBInterrupt.pageTurn.perform('previous', 'manual').kind, 'preparing');
 });
 
-test('14) #7 Omission 1: partial window [4096, 10540) at anchor 10508 expands before to match full-chapter canonical page, indexed fast path uses 0 expansions, and admitExpandedEntryWindow re-canonicalizes', async () => {
+test('14) #7 Omission 1: partial window [4096, 10540) at anchor 10508 expands before to match full-chapter canonical page, indexed fast path uses 0 expansions, and admitExpandedEntryWindow re-canonicalizes', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   testHarness.nowMs = 1000;
   testHarness.charsPerLine = 54;
   testHarness.lineHeightVp = 25;
@@ -2123,15 +2149,14 @@ test('14) #7 Omission 1: partial window [4096, 10540) at anchor 10508 expands be
   });
   hPartial.chapterWindow.setCurrent(partialChapter);
   hPartial.pagination.measureAndPublishFirstPage(partialChapter, 10508, 10508 / 10540, 1, 1);
-  await new Promise<void>(resolve => setTimeout(resolve, 10));
-  await hPartial.flushMicrotasksAndFrames(256);
+  const recoveredPage = await hPartial.waitForSettledFirstPage(t);
   assert.deepEqual(hPartial.failures, []);
   assert.deepEqual(hPartial.expandedCalls, [{ anchor: 4096, direction: 'before' }]);
-  const recoveredPage = hPartial.renderState.published.currentPage!;
   assert.equal(recoveredPage.startScalar, expectedPage.startScalar);
   assert.equal(recoveredPage.endScalar, expectedPage.endScalar);
   assert.equal(recoveredPage.fragments.length, expectedPage.fragments.length);
   assert.equal(recoveredPage.contentHeight, expectedPage.contentHeight);
+  assert.deepEqual(hPartial.persistCalls, [{ chapterIndex: 0, chapterOffset: expectedPage.startScalar }]);
 
   // 3) Already-indexed fast path: re-entering partial window when canonical page start is within [4096, 10540) uses 0 expansions.
   hPartial.expandedCalls.length = 0;
@@ -2397,7 +2422,8 @@ test('16) #5/#7: cold-start Ch1 -> unindexed Ch0 walks canonically for both anim
   assert.deepEqual(hCommitTiming.reverseCommittedCalls, [true]);
 });
 
-test('17) #8: 9,920-char qualifyReadingEntryWindow recovery produces full page [9760, 9920) with 0 temp writes, and recovery bounds/first-frame chunking enforce 32768 and 4096 caps', async () => {
+test('17) #8: 9,920-char qualifyReadingEntryWindow recovery produces full page [9760, 9920) with 0 temp writes, and recovery bounds/first-frame chunking enforce 32768 and 4096 caps', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   testHarness.nowMs = 1000;
   testHarness.charsPerLine = 20;
   testHarness.lineHeightVp = 20;
@@ -2430,10 +2456,9 @@ test('17) #8: 9,920-char qualifyReadingEntryWindow recovery produces full page [
   });
   h9920.chapterWindow.setCurrent(qualifiedSnapshot.chapter);
   h9920.pagination.measureAndPublishFirstPage(qualifiedSnapshot.chapter, 9888, 9888 / 9920, 1, 1);
-  await new Promise<void>(resolve => setTimeout(resolve, 10));
-  await h9920.flushMicrotasksAndFrames(256);
+  const recovered = await h9920.waitForSettledFirstPage(t);
   assert.deepEqual(h9920.failures, []);
-  const recovered = h9920.renderState.published.currentPage!;
+  assert.deepEqual(h9920.expandedCalls, [{ anchor: 4240, direction: 'before' }]);
   assert.equal(recovered.startScalar, 9760);
   assert.equal(recovered.endScalar, 9920);
   assert.deepEqual(h9920.persistCalls, [{ chapterIndex: 0, chapterOffset: 9760 }]);
@@ -2453,9 +2478,11 @@ test('17) #8: 9,920-char qualifyReadingEntryWindow recovery produces full page [
   });
   hBounded.chapterWindow.setCurrent(hugePartial);
   hBounded.pagination.measureAndPublishFirstPage(hugePartial, 36000, 0.9, 1, 1);
-  await new Promise<void>(resolve => setTimeout(resolve, 10));
-  await hBounded.flushMicrotasksAndFrames(256);
+  const boundedPage = await hBounded.waitForSettledFirstPage(t);
+  assert.deepEqual(hBounded.failures, []);
+  assert.ok(boundedPage.startScalar <= 36000 && 36000 < boundedPage.endScalar);
   assert.deepEqual(hBounded.expandedCalls, []);
+  assert.deepEqual(hBounded.persistCalls, [{ chapterIndex: 0, chapterOffset: 36000 }]);
 
   // Full 10,000-char canonical walk yields at CANONICAL_PREFIX_FIRST_FRAME_LIMIT (4096) via postFrameCallback across multiple frames even when clock stays still.
   const chunkedCh = makeChapter(0, Array.from({ length: 125 }, () => `${'Z'.repeat(79)}\n`).join(''), { title: 'Chunked 10K' });
