@@ -12,12 +12,56 @@ import { readerSourceCategoryIsText } from '../../../common/ReaderSourceCategory
 import { APP_FLOATING_HEADER_BAR_HEIGHT, APP_FLOATING_HEADER_TOP_GAP } from '../../../ui/foundation/ReaderHeaderMetrics';
 import { readerSurfaceRectValid, type ReaderSurfaceRect } from '../../../ui/layout/ReaderSurfaceRect';
 import type { BookAcquisitionCandidate, BookAcquisitionCoordinator } from '../../reading/application/BookAcquisitionCoordinator';
-import { SearchHost, type SearchFacts } from '../application/SearchHost';
+import { SearchHost, type SearchFacts, type SearchSnapshot } from '../application/SearchHost';
 import type { SearchBook, SearchCore } from '../application/SearchGateway';
 import { searchBookKey, searchCandidateRank, SearchInputOpening, searchWorkKey } from './SearchResults';
 
 export type LibrarySearchMode = 'idle' | 'input' | 'results';
 export type LibrarySearchBackConsumer = 'keyboard' | 'temporary' | 'route';
+
+export interface SearchResultsStatusProjection {
+  summaryText: string;
+  taskSummaryText: string;
+  onlineSourcesFailed: boolean;
+  onlineSourceFailureTitle: string;
+  onlineSourceFailureMessage: string;
+  onlineSourceRetryLabel: string;
+}
+
+export function projectSearchResultsStatus(snapshot: SearchSnapshot, displayedCount: number): SearchResultsStatusProjection {
+  if (snapshot.running) {
+    return {
+      summaryText: displayedCount > 0
+        ? `已找到 ${displayedCount} 本 · 搜索中 ${snapshot.scanned}/${snapshot.total}`
+        : `正在并发检索 · ${snapshot.scanned}/${snapshot.total} 个书源`,
+      taskSummaryText: `已搜索 ${snapshot.scanned} / ${snapshot.total} 个书源`,
+      onlineSourcesFailed: false,
+      onlineSourceFailureTitle: '',
+      onlineSourceFailureMessage: '',
+      onlineSourceRetryLabel: '重试',
+    };
+  }
+  if (snapshot.sourcesFailed) {
+    return {
+      summaryText: displayedCount > 0 ? `找到 ${displayedCount} 本 · 在线书源读取失败` : '在线书源读取失败',
+      taskSummaryText: '暂时无法读取在线书源',
+      onlineSourcesFailed: true,
+      onlineSourceFailureTitle: '暂时无法读取在线书源',
+      onlineSourceFailureMessage: displayedCount > 0
+        ? '已保留本地书架命中结果，请重试读取在线书源或前往管理书源'
+        : '请重试读取在线书源，或前往管理书源',
+      onlineSourceRetryLabel: '重读书源',
+    };
+  }
+  return {
+    summaryText: `找到 ${displayedCount} 本 · 已搜索 ${snapshot.scanned}/${snapshot.total} 个书源`,
+    taskSummaryText: `已搜索 ${snapshot.scanned} / ${snapshot.total} 个书源`,
+    onlineSourcesFailed: false,
+    onlineSourceFailureTitle: '',
+    onlineSourceFailureMessage: '',
+    onlineSourceRetryLabel: '重试',
+  };
+}
 
 interface SearchVerification {
   enabled: () => boolean;
@@ -137,6 +181,15 @@ export class LibrarySearchPresentation {
     this.animateOnAppear = true;
     this.mode = 'results';
     this.host.search(keyword, scope);
+  }
+  retrySources(): void {
+    if (this.mode !== 'idle') this.host.retrySources();
+  }
+  retrySearch(): void {
+    if (this.mode === 'results') this.host.retry();
+  }
+  resultsStatus(displayedCount: number): SearchResultsStatusProjection {
+    return projectSearchResultsStatus(this.host.presentation(), displayedCount);
   }
   sourceManagementKeyword(): string { return this.host.viewState.keywordDraft.trim(); }
   returnFromSourceManagement(searchAgain?: string): void {

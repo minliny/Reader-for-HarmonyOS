@@ -165,7 +165,7 @@ struct LibrarySearchHistoryBody {
       if (this.sourceState === 'failed') {
         ReaderPageState({ variant: 'inline', title: '暂时无法读取书源', actionLabel: '重试',
           actionFocusId: 'reader-search-source-recovery-primary', secondaryActionLabel: '管理书源',
-          onAction: (): void => { if (this.eligible()) this.presentation.host.retry(); },
+          onAction: (): void => { if (this.eligible()) this.presentation.retrySources(); },
           onSecondaryAction: (): void => { if (this.eligible()) this.onManageSources(); } });
       }
       if (this.historyState === 'loading' && this.historyWindow.words.length === 0) {
