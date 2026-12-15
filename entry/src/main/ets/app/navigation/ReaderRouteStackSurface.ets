@@ -2,7 +2,7 @@ import { LengthMetrics } from '@kit.ArkUI';
 import lazy { BlurStrategy, DividerShowType, HdsNavDestination, HdsNavDestinationTitleMode, HdsNavigation,
   HdsNavigationTitleMode, hdsMaterial } from '@kit.UIDesignKit';
 import type { AnimatorResult } from '@ohos.animator';
-import { isReaderRealtimeBlurEnabled, type ReaderNavigationPreferences } from '../../common/HarmonyCapabilityPolicy';
+import { isReaderNativeChromeStyle, isReaderRealtimeBlurEnabled, type ReaderNavigationPreferences } from '../../common/HarmonyCapabilityPolicy';
 import { readerHarmonyCapabilities } from '../../common/HarmonyCapabilityProbe';
 import { ReaderSecondaryChrome, ReaderSecondaryTitleBar } from '../../ui/chrome/ReaderSecondaryChrome';
 import { defaultNavigationPreferences } from '../../ui/surfaces/ReaderSurfaceMaterial';
@@ -11,7 +11,7 @@ import { readerRebaseSettingsViewport } from './ReaderSettingsPresentationPolicy
 import type { ReaderRoute, ReaderRouteMotionKind } from './ReaderNavigation';
 import { READER_RETAINED_DETAIL_LANE, READER_ROUTE_EDGE_BACK_COMMIT_FRACTION, READER_ROUTE_PARENT_DIM,
   readerDetailSceneOpacity, readerRouteMotionPose, type ReaderDetailSceneSnapshot } from './ReaderRouteMotionModel';
-import { ReaderPostLayoutFrame } from '../../ui/layout/ReaderPostLayoutFrame';
+import { ReaderAppearanceFadeController, ReaderPostLayoutFrame } from '../../ui/layout/ReaderPostLayoutFrame';
 import type { LayoutInvariantTag } from '../../ui/layout/LayoutInvariantEvaluator';
 import { readerLayoutCarrierResponseRegion } from '../../ui/layout/ReaderPageNativeAttributes';
 import { READER_TOP_BAR_HEIGHT_VP } from '../../ui/layout/ReaderScrollLayout';
@@ -78,7 +78,8 @@ interface ReaderRootClear {
 export struct ReaderRouteStackSurface {
   @StorageProp('readerAppScheme') private scheme: string = 'day';
   @StorageProp('readerWindowMetricsRevision') private windowMetricsRevision: number = 0;
-  @StorageProp('readerNavigationAppearancePreferences')
+  @StorageProp('readerReduceMotion') private storedReduceMotion: boolean = false;
+  @StorageProp('readerNavigationAppearancePreferences') @Watch('onNavigationPreferencesChanged')
   private navigationPreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
   @Prop @Watch('onRouteChanged') route: ReaderRouteSurfaceKey = 'settings';
   @Prop surfaceId: string = '';
@@ -117,7 +118,9 @@ export struct ReaderRouteStackSurface {
   @State @Watch('syncRootFooterState') private pendingPushLane: string | undefined = undefined;
   @State @Watch('syncRootFooterState') private pendingPushFromRoot: boolean = false;
   @State private progress: number = 1;
+  @State private secondaryTitleAppearanceOpacity: number = 1;
   private mounted: boolean = false;
+  private readonly titleAppearanceFade: ReaderAppearanceFadeController = new ReaderAppearanceFadeController();
   private lastRootFooterRoute: ReaderRouteSurfaceKey | undefined = undefined;
   private lastRootFooterActive: boolean | undefined = undefined;
   private lastRootDestinationCovered: boolean | undefined = undefined;
@@ -135,6 +138,7 @@ export struct ReaderRouteStackSurface {
 
   aboutToAppear(): void {
     this.mounted = true;
+    this.titleAppearanceFade.syncInitial(isReaderNativeChromeStyle(this.navigationPreferences));
     this.appliedWideSettingsLayout = this.wideSettingsLayout;
     this.rootRoute = this.initialRoot ?? this.settingsPresentationRoot ?? this.route;
     if (this.rootRoute !== this.route) {
@@ -146,6 +150,8 @@ export struct ReaderRouteStackSurface {
 
   aboutToDisappear(): void {
     this.mounted = false;
+    this.titleAppearanceFade.cancel();
+    this.secondaryTitleAppearanceOpacity = 1;
     this.setPendingPushLane(undefined);
     this.routeUpdate += 1;
     this.resolvePreview('cancel');
@@ -756,6 +762,18 @@ export struct ReaderRouteStackSurface {
     }
   }
 
+  private onNavigationPreferencesChanged(): void {
+    const nextNative = isReaderNativeChromeStyle(this.navigationPreferences);
+    this.titleAppearanceFade.handleChromeChanged(
+      nextNative,
+      this.hasDestination && nextNative,
+      (): UIContext => this.getUIContext(),
+      this.reduceMotion || this.storedReduceMotion,
+      (): boolean => this.mounted,
+      (opacity: number): void => { this.secondaryTitleAppearanceOpacity = opacity; },
+    );
+  }
+
   private hideSecondaryTitle(chrome: ReaderSecondaryChrome): boolean {
     this.windowMetricsRevision;
     return !chrome.nativeTitle(this.navigationPreferences);
@@ -777,7 +795,7 @@ export struct ReaderRouteStackSurface {
         { role: 'fixed-header', id: 'reader-secondary-title-bar',
           expectedHeightVp: READER_TOP_BAR_HEIGHT_VP, expectedTopGapVp: 0 } as LayoutInvariantTag : undefined)
     .translate({ x: this.laneX(route, route) })
-    .opacity(this.laneOpacity(route, route))
+    .opacity(this.laneOpacity(route, route) * this.secondaryTitleAppearanceOpacity)
     .visibility(route === 'detail' && this.readerDetailScene?.phase === 'retired' ? Visibility.Hidden : Visibility.Visible)
     .hitTestBehavior(this.laneAcceptsInput(route) ? HitTestMode.Transparent : HitTestMode.None)
     .accessibilityLevel(this.laneAcceptsInput(route) ? 'auto' : 'no-hide-descendants');

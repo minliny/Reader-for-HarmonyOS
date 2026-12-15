@@ -1,7 +1,8 @@
 import type { ReaderPageFooterGeometry, ReaderPageGeometry } from './ReaderPageGeometry';
 import { readerAppColor } from '../foundation/ReaderAppColors';
+import { APP_FLOATING_HEADER_BAR_HEIGHT } from '../foundation/ReaderHeaderMetrics';
 import { TOK_SCREEN_INSET } from '../foundation/ReaderLayoutTokens';
-import { READER_CIRCULAR_ACTION_DISC_VP } from '../foundation/ReaderSurfaceResolvers';
+import { READER_CIRCULAR_ACTION_DISC_VP, readerScaledBarHeight } from '../foundation/ReaderSurfaceResolvers';
 import { READER_STANDARD_PAGE_CONTENT_GAP } from './ReaderPageShell';
 
 /** How a native scrollable consumes the resolved content insets. */
@@ -71,6 +72,113 @@ export interface ReaderHomeScrollSnapshot {
 /** Top is the restore policy when Settings Home changes its title layout. */
 export function readerHomeScrollRestore(snapshot: ReaderHomeScrollSnapshot | undefined, nativeTitle: boolean): number {
   return snapshot !== undefined && snapshot.nativeTitle === nativeTitle ? snapshot.offsetY : 0;
+}
+
+export function readerImmersiveTitleFallbackHeight(systemFontScale: number): number {
+  const scale = Number.isFinite(systemFontScale) && systemFontScale > 0 ? systemFontScale : 1;
+  return Math.max(52, Math.ceil(40 * scale));
+}
+
+export function readerFloatingHeaderBarFallbackHeight(
+  systemFontScale: number,
+  titleLineHeightFp: number = 24,
+  hasSubtitle: boolean = false,
+): number {
+  const scale = Number.isFinite(systemFontScale) && systemFontScale > 0 ? Math.max(1, systemFontScale) : 1;
+  const lineHeight = Number.isFinite(titleLineHeightFp) && titleLineHeightFp > 0 ? titleLineHeightFp : 24;
+  const baseHeight = readerScaledBarHeight(APP_FLOATING_HEADER_BAR_HEIGHT, lineHeight, scale, 0);
+  return hasSubtitle ? Math.max(baseHeight, Math.ceil(35 * scale) + 12) : baseHeight;
+}
+
+export interface ReaderScrollAnchorRequest {
+  readonly token: number;
+  readonly targetOffsetY: number;
+}
+
+export interface ReaderScrollInsetAnchorRequest {
+  readonly token: number;
+  readonly previousStartInset: number;
+  readonly nextStartInset: number;
+}
+
+export interface ReaderStandardScrollAnchorInput {
+  readonly previousStartInset: number;
+  readonly nextStartInset: number;
+  readonly previousImmersiveTitleHeight: number;
+  readonly nextImmersiveTitleHeight: number;
+  readonly currentOffsetY: number | undefined;
+  readonly chromeChanged: boolean;
+}
+
+export interface ReaderStandardScrollAnchorDecision {
+  readonly compensate: boolean;
+  readonly targetOffsetY: number;
+  readonly deltaY: number;
+}
+
+/**
+ * Preserves the visible content anchor across native<->classic header height
+ * changes (e.g. 52vp <-> 68vp / 74vp at 2.4x) without forcing scrollEdge(Edge.Top).
+ */
+export function resolveReaderStandardScrollAnchor(
+  input: ReaderStandardScrollAnchorInput,
+): ReaderStandardScrollAnchorDecision {
+  const prevOrigin = (Number.isFinite(input.previousStartInset) ? Math.max(0, input.previousStartInset) : 0) +
+    (Number.isFinite(input.previousImmersiveTitleHeight) ? Math.max(0, input.previousImmersiveTitleHeight) : 0);
+  const nextOrigin = (Number.isFinite(input.nextStartInset) ? Math.max(0, input.nextStartInset) : 0) +
+    (Number.isFinite(input.nextImmersiveTitleHeight) ? Math.max(0, input.nextImmersiveTitleHeight) : 0);
+  const deltaY = nextOrigin - prevOrigin;
+  const currentY = input.currentOffsetY !== undefined && Number.isFinite(input.currentOffsetY) ? input.currentOffsetY : 0;
+  if (!input.chromeChanged || currentY <= 0) {
+    return { compensate: false, targetOffsetY: Math.max(0, currentY), deltaY };
+  }
+  const targetOffsetY = Math.max(0, currentY + deltaY);
+  return { compensate: Math.abs(deltaY) > 0.05, targetOffsetY, deltaY };
+}
+
+export interface ReaderNativeListScrollAnchorInput {
+  readonly previousStartInset: number;
+  readonly nextStartInset: number;
+  readonly rawOffsetY: number | undefined;
+  readonly chromeChanged: boolean;
+}
+
+export interface ReaderNativeListScrollAnchorDecision {
+  readonly compensate: boolean;
+  readonly targetOffsetY: number;
+  readonly restingAtTop: boolean;
+}
+
+/**
+ * Keeps a List using `.contentStartOffset(...)` resting cleanly at `-nextStartInset`
+ * when at the top edge, while leaving scrolled items' viewport positions untouched.
+ */
+export function resolveReaderNativeListScrollAnchor(
+  input: ReaderNativeListScrollAnchorInput,
+): ReaderNativeListScrollAnchorDecision {
+  const prevStart = Number.isFinite(input.previousStartInset) ? Math.max(0, input.previousStartInset) : 0;
+  const nextStart = Number.isFinite(input.nextStartInset) ? Math.max(0, input.nextStartInset) : 0;
+  const rawY = input.rawOffsetY !== undefined && Number.isFinite(input.rawOffsetY) ? input.rawOffsetY : -prevStart;
+  const distanceFromTop = rawY + prevStart;
+  const restingAtTop = distanceFromTop <= 0.5;
+  if (!input.chromeChanged) {
+    return { compensate: false, targetOffsetY: rawY, restingAtTop };
+  }
+  if (restingAtTop) {
+    return {
+      compensate: Math.abs(nextStart - prevStart) > 0.05,
+      targetOffsetY: -nextStart,
+      restingAtTop: true,
+    };
+  }
+  if (rawY < -nextStart) {
+    return {
+      compensate: Math.abs(-nextStart - rawY) > 0.05,
+      targetOffsetY: -nextStart,
+      restingAtTop: false,
+    };
+  }
+  return { compensate: false, targetOffsetY: rawY, restingAtTop: false };
 }
 
 export const READER_TOP_BAR_HEIGHT_VP = 56;

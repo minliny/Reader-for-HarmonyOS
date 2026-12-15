@@ -803,25 +803,18 @@ test('the HDS destination is lazily gated and delegates full-bleed title paint t
   assert.equal(property(sharedTitle, 'viewportWidth').getText(), 'this.viewportWidth');
 });
 
-test('Index allocates the safe top between secondary header and classic route frame', () => {
+test('Index delegates safe top directly to chromePolicy without inverse flipping', () => {
   const route = privateBuilder('pages/Index.ets', 'secondaryRouteSurface');
   const options = component(route, 'AppSecondaryRouteStack').arguments[0];
   const inset = property(options, 'headerTopSafeInset');
-  assert.ok(ts.isConditionalExpression(inset));
-  assert.equal(inset.condition.getText(),
-    'chrome !== undefined && !this.expandedLayout() && !chrome.nativeTitle(this.navigationPreferences)');
-  assert.equal(inset.whenTrue.text, '0');
-  assert.ok(ts.isPropertyAccessExpression(inset.whenFalse));
-  assert.equal(inset.whenFalse.name.text, 'headerTopSafeInset');
-  assert.deepEqual(expectCall(inset.whenFalse.expression, 'chromePolicy', 'this').map(node => node.getText()),
+  assert.ok(ts.isPropertyAccessExpression(inset));
+  assert.equal(inset.name.text, 'headerTopSafeInset');
+  assert.deepEqual(expectCall(inset.expression, 'chromePolicy', 'this').map(node => node.getText()),
     ['route', 'embeddedWide']);
 
   const fallback = one(method('pages/Index.ets', 'secondaryRouteTopPadding').statements.filter(ts.isReturnStatement),
-    'classic route frame inset');
-  assert.ok(ts.isConditionalExpression(fallback.expression));
-  expectCall(fallback.expression.condition, 'nativeTitle', 'chrome');
-  assert.equal(fallback.expression.whenTrue.text, '0');
-  expectCall(fallback.expression.whenFalse, 'appContentTopInset', 'this');
+    'route frame inset delegation');
+  assert.deepEqual(expectCall(fallback.expression, 'appRouteSafeTop', 'this').map(node => node.getText()), ['route']);
 });
 
 test('classic detail geometry consumes its route safe top exactly once', () => {
@@ -848,7 +841,8 @@ test('classic detail geometry consumes its route safe top exactly once', () => {
   const offset = one(descendants(geometry, node =>
     ts.isBinaryExpression(node) && node.left.getText() === 'input.headerTop'), 'single geometry top offset');
   const branch = one(classic.statements.filter(ts.isIfStatement), 'classic secondary safe top');
-  expectCall(branch.expression, 'secondaryContract', 'this');
+  assert.ok(descendants(branch.expression, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.secondaryContract').length === 1);
   assert.ok(descendants(branch.thenStatement, node => node === offset).length === 1);
   assert.equal(offset.operatorToken.kind, ts.SyntaxKind.PlusEqualsToken);
   expectCall(offset.right, 'routeHeaderTopInset', 'this');
@@ -2552,4 +2546,91 @@ test('P1-B #4 SourceJourneySurface keeps catalog footer, veil, blur, and 92vp en
     try { return modifier(node, 'hitTestBehavior')[0].getText() === 'HitTestMode.Block'; } catch { return false; }
   }), 'non-catalog underPane input shield');
   assert.equal(modifier(underShield, 'accessibilityLevel')[0].text, 'no');
+});
+
+test('P1-E #8 appearance mode switch wires single-source safeTop, scroll anchor continuity, unified cross-fade, and toggle reconciliation', () => {
+  const stdFile = 'ui/layout/ReaderStandardPage.ets';
+  const continuity = method(stdFile, 'applyChromeTransitionContinuity');
+  assert.ok(descendants(continuity, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'resolveReaderStandardScrollAnchor').length === 1);
+  assert.ok(descendants(continuity, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'resolveReaderNativeListScrollAnchor').length === 1);
+  assert.ok(descendants(continuity, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.triggerAppearanceFade').length === 1);
+  assert.ok(descendants(method(stdFile, 'resolvedImmersiveTitleHeight'), node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'readerImmersiveTitleFallbackHeight').length === 1);
+  const scrollContent = method(stdFile, 'scrollContent');
+  const scrollHostArgs = component(scrollContent, 'ReaderPageScrollHost').arguments[0];
+  assert.equal(property(scrollHostArgs, 'scrollAnchorRequest').getText(), 'this.scrollAnchorRequest');
+  const stdScaffoldArgs = component(method(stdFile, 'build'), 'ReaderPageScaffold').arguments[0];
+  assert.equal(property(stdScaffoldArgs, 'headerOpacity').getText(), 'this.headerAppearanceOpacity');
+
+  const routeStackFile = 'app/navigation/ReaderRouteStackSurface.ets';
+  const routeStackTree = parse(`entry/src/main/ets/${routeStackFile}`);
+  const routeStackOwner = ownerDeclaration(routeStackTree, 'ReaderRouteStackSurface');
+  assert.ok(routeStackOwner.members.some(m => ts.isPropertyDeclaration(m) &&
+    m.name.getText() === 'storedReduceMotion' &&
+    m.getText().includes("@StorageProp('readerReduceMotion')")));
+  const navChanged = method(routeStackFile, 'onNavigationPreferencesChanged');
+  assert.ok(descendants(navChanged, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.titleAppearanceFade.handleChromeChanged').length === 1);
+
+  const dirDestFile = 'features/reading/ui/ReaderDirectoryDestination.ets';
+  const dirDestStackArgs = component(method(dirDestFile, 'build'), 'ReaderRouteStackSurface').arguments[0];
+  assert.equal(property(dirDestStackArgs, 'reduceMotion').getText(), 'this.reduceMotion');
+
+  const dirFile = 'features/reading/ui/ReaderFullDirectory.ets';
+  assert.ok(descendants(method(dirFile, 'resize'), node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'readerFloatingHeaderBarFallbackHeight').length === 1);
+  assert.ok(descendants(method(dirFile, 'applyChromeTransitionContinuity'), node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'triggerReaderAppearanceFadeIn').length === 1);
+  assert.ok(descendants(method(dirFile, 'applyChromeTransitionContinuity'), node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'scheduleReaderPostLayoutScrollAnchor').length === 1);
+  const dirScaffoldArgs = component(privateBuilder(dirFile, 'directoryFrame'), 'ReaderPageScaffold').arguments[0];
+  assert.equal(property(dirScaffoldArgs, 'headerOpacity').getText(), 'this.headerAppearanceOpacity');
+  const catalogArgs = component(privateBuilder(dirFile, 'catalog'), 'ReaderCatalogContent').arguments[0];
+  assert.equal(property(catalogArgs, 'scrollAnchorRequest').getText(), 'this.catalogAnchorRequest');
+
+  const catalogFile = 'features/reading/ui/ReaderCatalogContent.ets';
+  const catalogAnchor = method(catalogFile, 'onScrollAnchorChanged');
+  assert.ok(descendants(catalogAnchor, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'resolveReaderStandardScrollAnchor').length === 1);
+  assert.ok(descendants(catalogAnchor, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'scheduleReaderPostLayoutScrollAnchor').length === 1);
+
+  const mainShellFile = 'app/navigation/MainTabShell.ets';
+  assert.ok(descendants(method(mainShellFile, 'onNavigationPreferencesChanged'), node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.appearanceFade.handleChromeChanged').length === 1);
+  const sourceChromeFile = 'features/source/ui/SourceJourneyPageChrome.ets';
+  assert.ok(descendants(method(sourceChromeFile, 'onNavigationAppearanceChanged'), node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.appearanceFade.handleChromeChanged').length === 1);
+
+  const scrollHostFile = 'ui/layout/ReaderPageScrollHost.ets';
+  const anchorMethod = method(scrollHostFile, 'onScrollAnchorChanged');
+  assert.ok(descendants(anchorMethod, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'scheduleReaderPostLayoutScrollAnchor').length === 1);
+
+  const navHostFile = 'app/navigation/ReaderNavigationAppearanceHost.ets';
+  const navBuild = method(navHostFile, 'build');
+  const outgoingIf = one(descendants(navBuild, ts.isIfStatement).filter(stmt =>
+    stmt.expression.getText() === 'this.outgoing !== undefined'), 'outgoing cross-fade branch');
+  const outgoingStack = component(outgoingIf.thenStatement, 'Stack');
+  assert.equal(modifier(outgoingStack, 'opacity')[0].getText(), 'this.outgoingOpacity');
+  assert.equal(modifier(outgoingStack, 'hitTestBehavior')[0].getText(), 'HitTestMode.None');
+  assert.equal(modifier(outgoingStack, 'accessibilityLevel')[0].text, 'no-hide-descendants');
+
+  const toggleFile = 'ui/controls/ReaderToggle.ets';
+  const toggleReconcile = method(toggleFile, 'reconcilePendingValue');
+  assert.ok(descendants(toggleReconcile, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'resolveReaderToggleReconcile').length === 1);
+
+  const settingsFile = 'features/settings/ui/SettingsPage.ets';
+  const generalBody = method(settingsFile, 'general');
+  const nativeSwitch = one(components(generalBody, 'SettingsSwitchRow').filter(row =>
+    property(row.arguments[0], 'label').text === '系统原生外观'), '系统原生外观 SettingsSwitchRow');
+  assert.equal(property(nativeSwitch.arguments[0], 'isBusy').getText(), 'this.saving || this.appearanceSwitching');
+  assert.equal(property(nativeSwitch.arguments[0], 'blocked').getText(),
+    'this.saving || this.navigationPending || this.appearanceSwitching');
+  assert.ok(descendants(property(nativeSwitch.arguments[0], 'onChange'), node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.saveNavigationAppearance').length === 1);
 });

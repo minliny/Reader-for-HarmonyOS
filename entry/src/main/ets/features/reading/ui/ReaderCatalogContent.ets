@@ -7,9 +7,12 @@ import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderD
 import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import { ReaderDirectoryDataPublication, sameReaderDirectoryData } from '../../../common/reading/ReaderDirectoryDataSnapshot';
 import type { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
+import { scheduleReaderPostLayoutScrollAnchor } from '../../../ui/layout/ReaderPostLayoutFrame';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { ReaderRaisedShape, resolveReaderCapsuleRadius, resolveReaderRaisedShape } from '../../../ui/layout/ReaderRaisedShape';
 import { readReaderScrollerOffsetY } from '../../../ui/layout/ReaderPageScrollHost';
+import { resolveReaderStandardScrollAnchor,
+  type ReaderScrollInsetAnchorRequest } from '../../../ui/layout/ReaderScrollLayout';
 import { ReaderActionAccessibility, readerActionTouchRegion, readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
@@ -136,6 +139,7 @@ export struct ReaderCatalogContent {
   onCreateBookmark: (request: ReaderDirectoryChapterStartBookmarkRequest) => void = (_request: ReaderDirectoryChapterStartBookmarkRequest): void => {};
   onCreateCurrentPageBookmark?: () => void;
   onScrollOffset: (offset: number) => void = (_offset: number): void => {};
+  @Prop @Watch('onScrollAnchorChanged') scrollAnchorRequest: ReaderScrollInsetAnchorRequest | undefined = undefined;
   @State private query: string = '';
   @State private ascending: boolean = true;
   @State private locateRevision: number = 0;
@@ -163,12 +167,16 @@ export struct ReaderCatalogContent {
   private rowRevision: number = 0;
   private pendingRowsRefresh: boolean = false;
   private pointerMoved: boolean = false;
+  private pendingAnchorGeneration: number = 0;
+  private pendingAnchorTargetY: number | undefined = undefined;
 
   aboutToAppear(): void { this.active = true; this.reset(); }
   aboutToDisappear(): void {
     this.pressTarget = undefined;
     this.active = false;
     this.pendingRowsRefresh = false;
+    this.pendingAnchorGeneration += 1;
+    this.pendingAnchorTargetY = undefined;
     this.deferredEdge = undefined;
     this.dockShape = undefined;
     this.rowRevision += 1;
@@ -182,6 +190,34 @@ export struct ReaderCatalogContent {
     this.changeTab();
   }
 
+  private onScrollAnchorChanged(): void {
+    const request = this.scrollAnchorRequest;
+    if (!this.active || request === undefined || request.token <= 0) return;
+    const scroller = this.tab === 'bookmarks' ? this.bookmarks : this.chapters;
+    const currentY = this.pendingAnchorTargetY !== undefined ? this.pendingAnchorTargetY : readReaderScrollerOffsetY(scroller);
+    const decision = resolveReaderStandardScrollAnchor({
+      previousStartInset: request.previousStartInset,
+      nextStartInset: request.nextStartInset,
+      previousImmersiveTitleHeight: 0,
+      nextImmersiveTitleHeight: 0,
+      currentOffsetY: currentY,
+      chromeChanged: true,
+    });
+    if (!decision.compensate) return;
+    const generation = ++this.pendingAnchorGeneration;
+    this.pendingAnchorTargetY = decision.targetOffsetY;
+    scheduleReaderPostLayoutScrollAnchor(
+      (): UIContext => this.getUIContext(),
+      scroller,
+      decision.targetOffsetY,
+      (): boolean => this.active && generation === this.pendingAnchorGeneration,
+      (appliedY: number): void => {
+        this.pendingAnchorTargetY = undefined;
+        this.onScrollOffset(appliedY);
+      },
+    );
+  }
+
   private resize(): void {
     this.layoutEpoch++;
     this.onRowsChanged();
@@ -193,6 +229,8 @@ export struct ReaderCatalogContent {
   }
 
   private changeTab(): void {
+    this.pendingAnchorGeneration += 1;
+    this.pendingAnchorTargetY = undefined;
     this.dismissSearchEditor();
     this.layoutEpoch++;
     this.pressTarget = undefined;
@@ -453,6 +491,8 @@ export struct ReaderCatalogContent {
       onFirstLayout: (): void => this.onChapterFirstLayout(),
       onScrollOffset: (offset: number): void => this.onScrollOffset(offset),
       onUserScrollIntent: (): void => {
+        this.pendingAnchorGeneration += 1;
+        this.pendingAnchorTargetY = undefined;
         this.pointerMoved = true;
         this.pressTarget = undefined;
       },
@@ -487,6 +527,8 @@ export struct ReaderCatalogContent {
         },
         onScrollOffset: (offset: number): void => this.onScrollOffset(offset),
         onUserScrollIntent: (): void => {
+          this.pendingAnchorGeneration += 1;
+          this.pendingAnchorTargetY = undefined;
           this.pointerMoved = true;
           this.pressTarget = undefined;
         },
@@ -539,6 +581,8 @@ export struct ReaderCatalogContent {
         })
         .onScrollStart((): void => { this.pressTarget = undefined; })
         .onWillStartDragging((): void => {
+          this.pendingAnchorGeneration += 1;
+          this.pendingAnchorTargetY = undefined;
           this.pointerMoved = true;
           this.pressTarget = undefined;
         });

@@ -333,3 +333,51 @@ export function resolveReaderModalScrimColor(
   }
   return scheme === 'night' ? '#6B000000' : '#3D151715';
 }
+
+export interface ReaderToggleReconcileInput {
+  readonly ownerValue: boolean;
+  readonly pendingValue: boolean | undefined;
+  readonly isBusy: boolean;
+  readonly settleCheck: boolean;
+}
+
+export type ReaderToggleReconcileAction = 'none' | 'clearPending' | 'resetToOwner';
+
+/**
+ * Reconciles a native Toggle's optimistic tap value against the owner prop.
+ * Keeps the control steady during async persistence and resets only when an
+ * operation settles without adopting the pending value.
+ */
+export function resolveReaderToggleReconcile(input: ReaderToggleReconcileInput): ReaderToggleReconcileAction {
+  if (input.pendingValue === undefined) return 'none';
+  if (input.ownerValue === input.pendingValue) return 'clearPending';
+  if (input.isBusy || !input.settleCheck) return 'none';
+  return 'resetToOwner';
+}
+
+export interface ReaderAppearanceTransitionTiming {
+  readonly totalMs: number;
+  readonly outgoingDurationMs: number;
+  readonly incomingDelayMs: number;
+  readonly incomingDurationMs: number;
+  readonly reducedMotion: boolean;
+}
+
+export function resolveReaderAppearanceTransitionTiming(reduceMotion: boolean): ReaderAppearanceTransitionTiming {
+  if (reduceMotion) {
+    return {
+      totalMs: 0,
+      outgoingDurationMs: 0,
+      incomingDelayMs: 0,
+      incomingDurationMs: 0,
+      reducedMotion: true,
+    };
+  }
+  return {
+    totalMs: 200,
+    outgoingDurationMs: 100,
+    incomingDelayMs: 40,
+    incomingDurationMs: 160,
+    reducedMotion: false,
+  };
+}

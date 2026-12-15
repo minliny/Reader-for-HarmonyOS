@@ -195,7 +195,7 @@ test('manga canvas does not take the header inset from detail and its directory'
   }
 });
 
-test('resolveReaderRouteChromePolicy switches headerMode cleanly under classic override and fullscreen readers', () => {
+test('resolveReaderRouteChromePolicy keeps single-source safeTop on secondary routes under classic override and fullscreen readers', () => {
   const safeTop = 40;
   const classicSecondary = resolveReaderRouteChromePolicy({
     route: 'downloads',
@@ -207,10 +207,27 @@ test('resolveReaderRouteChromePolicy switches headerMode cleanly under classic o
     readerSessionActive: false,
     directoryReturnTarget: 'detail',
   });
-  assert.equal(classicSecondary.ownsEdgeTop, false);
-  assert.equal(classicSecondary.indexTopSafeInset, safeTop);
+  assert.equal(classicSecondary.ownsEdgeTop, true);
+  assert.equal(classicSecondary.indexTopSafeInset, 0);
   assert.equal(classicSecondary.headerMode, 'floatingPill');
-  assert.equal(classicSecondary.headerTopSafeInset, 0);
+  assert.equal(classicSecondary.headerTopSafeInset, safeTop);
+  assert.equal(classicSecondary.nestedStackExtendsEdges, true);
+
+  const classicNarrowSettings = resolveReaderRouteChromePolicy({
+    route: 'settings',
+    navigationAppearance: prefs('classic'),
+    statusBarTopInset: safeTop,
+    expandedLayout: false,
+    embeddedWide: false,
+    mangaOwnsEdges: false,
+    readerSessionActive: false,
+    directoryReturnTarget: 'detail',
+  });
+  assert.equal(classicNarrowSettings.ownsEdgeTop, true);
+  assert.equal(classicNarrowSettings.indexTopSafeInset, 0);
+  assert.equal(classicNarrowSettings.headerMode, 'floatingPill');
+  assert.equal(classicNarrowSettings.headerTopSafeInset, safeTop);
+  assert.equal(classicNarrowSettings.nestedStackExtendsEdges, true);
 
   const activeReading = resolveReaderRouteChromePolicy({
     route: 'reading',

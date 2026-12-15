@@ -584,14 +584,11 @@ struct Index {
       } else {
         this.secondaryRouteSurface(route, false, undefined, chrome, isActiveRootLane);
       }
-    }.width('100%').height('100%').padding({ top: this.secondaryRouteTopPadding(route, chrome) });
+    }.width('100%').height('100%').padding({ top: this.secondaryRouteTopPadding(route) });
   }
 
-  private secondaryRouteTopPadding(route: ReaderRoute, chrome?: ReaderSecondaryChrome): number {
-    if (chrome === undefined || this.expandedLayout() || route === 'detail' || route === 'directory') {
-      return this.appRouteSafeTop(route);
-    }
-    return chrome.nativeTitle(this.navigationPreferences) ? 0 : this.appContentTopInset();
+  private secondaryRouteTopPadding(route: ReaderRoute): number {
+    return this.appRouteSafeTop(route);
   }
 
   private primaryScope(): AppPrimaryScope {
@@ -905,8 +902,7 @@ struct Index {
     chrome?: ReaderSecondaryChrome, isActiveRootLane?: () => boolean) {
     AppSecondaryRouteStack({
       paint: route, embeddedWide, paneSection, secondaryChrome: chrome, isActiveRootLane,
-      headerTopSafeInset: chrome !== undefined && !this.expandedLayout() && !chrome.nativeTitle(this.navigationPreferences) ?
-        0 : this.chromePolicy(route, embeddedWide).headerTopSafeInset,
+      headerTopSafeInset: this.chromePolicy(route, embeddedWide).headerTopSafeInset,
       headerMode: this.chromePolicy(route, embeddedWide).headerMode,
       scope: this.secondaryScope(), coordinator: this.routeCoordinator,
       presentations: {
