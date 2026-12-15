@@ -12,6 +12,8 @@ export type { SearchBook, SearchBookVariable, SearchSource, SearchSourceHealth }
 export interface SearchCore {
   request(method: string, params: JsonObject, options?: BookRequestOptions): Promise<ReaderCoreResultEvent>;
   supportsCoreCapability?(name: string): boolean;
+  visibilityChanged?(): void;
+  bookAcquisitions?(): { visibilityChanged(): void };
 }
 
 export interface SearchHistory { keywords: string[]; count: number; }
@@ -41,8 +43,15 @@ function nonEmpty(row: JsonObject, key: string): string {
   if (value === undefined || value.trim().length === 0) throw new Error(`invalid Core field ${key}`);
   return value;
 }
-function currentOptions(current?: SearchGuard, visible?: SearchGuard, timeoutMs?: number): BookRequestOptions {
-  return { shouldCancel: current === undefined ? undefined : (): boolean => !current(), canDispatch: visible, timeoutMs };
+function currentOptions(current?: SearchGuard, canDispatch?: SearchGuard, timeoutMs?: number): BookRequestOptions {
+  const dispatch = canDispatch === undefined ? current :
+    current === undefined ? canDispatch : (): boolean => current() && canDispatch();
+  return {
+    shouldCancel: current === undefined ? undefined : (): boolean => !current(),
+    canContinue: current,
+    canDispatch: dispatch,
+    timeoutMs,
+  };
 }
 
 export function decodeBookSearchResult(value: unknown, source: SearchSource, identity: SearchBookIdentity): SearchBook {
@@ -117,7 +126,7 @@ export class SearchGateway {
   }
 
   async searchBySource(source: SearchSource, keyword: string, current?: SearchGuard, requestId?: string,
-    visible?: SearchGuard, page: number = 1): Promise<SearchOutcome> {
+    canDispatch?: SearchGuard, page: number = 1): Promise<SearchOutcome> {
     const category = source.category ?? 'novel';
     const failure: SearchOutcome = { ok: false, results: [] };
     if (keyword.trim().length === 0 || !readerSourceCategoryIsReadable(category) || !Number.isSafeInteger(page) || page < 1) {
@@ -131,7 +140,7 @@ export class SearchGateway {
       if (source.sourceVersion !== undefined) params['expectedSourceVersion'] = source.sourceVersion;
     }
     try {
-      const data = (await this.core.request('book.search', params, currentOptions(current, visible, 10000))).data;
+      const data = (await this.core.request('book.search', params, currentOptions(current, canDispatch, 10000))).data;
       const version = data['sourceVersion'];
       if (data['sourceId'] !== source.sourceId || (version !== undefined &&
         (typeof version !== 'string' || version.length === 0 || (source.sourceVersion !== undefined && version !== source.sourceVersion)))) {

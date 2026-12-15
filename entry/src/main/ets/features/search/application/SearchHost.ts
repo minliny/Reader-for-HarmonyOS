@@ -173,6 +173,16 @@ export class SearchHost {
   visibilityChanged(): void {
     for (const wake of Array.from(this.passWakeups)) wake();
   }
+  private wakeScheduler(): void {
+    if (!this.opened) return;
+    try {
+      const core = this.core();
+      core?.visibilityChanged?.();
+      core?.bookAcquisitions?.()?.visibilityChanged?.();
+    } catch (_error) {
+      // Retired or detached runtime cores cannot interrupt search state transitions.
+    }
+  }
   resume(): void {
     if (this.run?.sourcesStale === true || this.sourceRead !== undefined) {
       this.publishNow();
@@ -180,16 +190,19 @@ export class SearchHost {
         if (this.sourceState === 'ready') {
           this.reconcileRunSources(this.run);
           this.visibilityChanged();
+          this.wakeScheduler();
           this.publishNow();
         } else if (this.sourceState === 'failed') {
           this.run.sourcesFailed = true;
           this.visibilityChanged();
+          this.wakeScheduler();
           this.publishNow();
         }
       }
       return;
     }
     this.visibilityChanged();
+    this.wakeScheduler();
     this.publishNow();
   }
 
@@ -416,6 +429,7 @@ export class SearchHost {
     this.cancelPublication();
     this.generation += 1;
     this.visibilityChanged();
+    this.wakeScheduler();
   }
 
   private settledCurrentSources(): SearchSource[] | undefined {
@@ -467,6 +481,7 @@ export class SearchHost {
           else this.run.sourcesStale = true;
         }
         this.visibilityChanged();
+        this.wakeScheduler();
         if (!published) this.changed();
         return outcome.rows;
       }
@@ -478,6 +493,7 @@ export class SearchHost {
         this.run.sourcesFailed = true;
       }
       this.visibilityChanged();
+      this.wakeScheduler();
       this.changed();
       throw outcome.error;
     })();
@@ -684,8 +700,19 @@ export class SearchHost {
         const event = continued && sweep !== 'retry' ? 'search-continuation-page' : 'search-online-attempt';
         facts.stage = event === 'search-continuation-page' ? 'admitted' : 'started';
         if (this.canObserve()) this.observe?.(event, facts);
-        const sourceCurrent = (): boolean => current() && run.cursors?.includes(cursor) === true;
-        const outcome = await gateway.searchBySource(expectedSource, run.keyword, sourceCurrent, run.requestId, this.isVisible, page);
+        const sourceCurrent = (): boolean =>
+          current() &&
+          !run.sourcesFailed &&
+          this.sourceState !== 'failed' &&
+          run.cursors?.includes(cursor) === true &&
+          cursor.source.sourceId === expectedSource.sourceId &&
+          cursor.source.sourceVersion === expectedSource.sourceVersion &&
+          (run.sourcesStale || this.sourceRead !== undefined || this.isSourceStillValid(run, expectedSource));
+        const canDispatch = (): boolean =>
+          this.isVisible() &&
+          sourceCurrent() &&
+          this.isCursorActive(run, cursor, expectedSource);
+        const outcome = await gateway.searchBySource(expectedSource, run.keyword, sourceCurrent, run.requestId, canDispatch, page);
         if (!current()) {
           if (this.canObserve() && outcome.obsoleteCompletion !== undefined) this.observe?.('search-obsolete-work-discarded', {
             generation: lease.generation, session: lease.session, currentGeneration: this.generation, currentSession: this.session,
