@@ -1082,7 +1082,8 @@ export class ReadingImageDiskCache {
         this.authorityReadyEpoch = epoch;
         this.authorityReadySeq = seq;
         this.authorityReadyAuthority = authority;
-        const created = (async (): Promise<void> => {
+        let created: Promise<void> | undefined = undefined;
+        created = (async (): Promise<void> => {
           const grants = await authority?.pending() ?? [];
           if (this.closed ||
             authority !== this.authority ||
