@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, type ChildProcess } from 'node:child_process';
 import { channel as diagnosticsChannel } from 'node:diagnostics_channel';
 import { once } from 'node:events';
-import { chmod, copyFile, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -195,9 +195,7 @@ test('shared reader-cli stays bound to verified checkout bytes across runtime an
   await mkdir(debug);
   await mkdir(deps, { recursive: true });
   await mkdir(snapshots);
-  const coreCommit = execFileSync('git', ['rev-parse', 'HEAD'], {
-    cwd: resolveReaderCoreRoot(), encoding: 'utf8',
-  }).trim();
+  const coreCommit = readCoreHeadCommit();
   const otherCommit = (coreCommit.startsWith('0') ? '1' : '0').repeat(coreCommit.length);
   const writeCli = (gitCommit: string, libraryId: string) => {
     const source = [
@@ -531,5 +529,232 @@ test('createRealCoreCliRuntime closes spawned session if initialization fails be
     );
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+function readCoreHeadCommit(): string {
+  return execFileSync('git', ['rev-parse', 'HEAD'], {
+    cwd: resolveReaderCoreRoot(),
+    encoding: 'utf8',
+  }).trim();
+}
+
+function buildTaggedFakeCliSource(options: {
+  tag: string;
+  coreInfoData?: unknown;
+  coreInfoProtocolVersion?: number;
+  rpcProtocolVersion?: number;
+  legacyRejection?: string;
+}): string[] {
+  if (options.legacyRejection !== undefined) {
+    return [
+      `process.stderr.write(${JSON.stringify(options.legacyRejection + '\n')});`,
+      'process.exit(2);',
+    ];
+  }
+  const coreInfoProtocolVersion = options.coreInfoProtocolVersion ?? 1;
+  const rpcProtocolVersion = options.rpcProtocolVersion ?? 1;
+  return [
+    'import { createInterface } from "node:readline";',
+    'if (process.argv[1] === "--library-backup-identity") {',
+    `  console.log(${JSON.stringify(JSON.stringify({ schemaVersion: 1, libraryId: options.tag, writerInstanceId: 'writer' }))});`,
+    '  process.exit(0);',
+    '}',
+    'for await (const line of createInterface({ input: process.stdin })) {',
+    '  const req = JSON.parse(line);',
+    '  if (req.method === "core.info") {',
+    `    process.stdout.write(JSON.stringify({ type: "result", protocolVersion: ${coreInfoProtocolVersion}, requestId: req.requestId, data: ${JSON.stringify(options.coreInfoData ?? {})} }) + "\\n");`,
+    '  } else {',
+    `    process.stdout.write(JSON.stringify({ type: "result", protocolVersion: ${rpcProtocolVersion}, requestId: req.requestId, data: { tag: ${JSON.stringify(options.tag)} } }) + "\\n");`,
+    '  }',
+    '}',
+  ];
+}
+
+async function writeExecutableCliScript(cliPath: string, sourceLines: string[]): Promise<void> {
+  const source = sourceLines.join('\n');
+  await writeFile(
+    cliPath,
+    `#!/bin/sh\nexec ${shellQuote(process.execPath)} --input-type=module -e ${shellQuote(source)} -- "$@"\n`,
+    { mode: 0o755 },
+  );
+  await chmod(cliPath, 0o755);
+}
+
+test('CLI resolution precedence, external CLI policy, stale managed mtime, missing buildIdentity, and same-path wrong-version rejections', { skip: process.platform === 'win32' }, async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'reader-cli-e62-'));
+  const keys = ['CARGO_TARGET_DIR', 'CARGO_BUILD_BUILD_DIR', 'READER_CORE_CLI', 'READER_CLI_BIN', 'READER_CLI_SKIP_FRESHNESS', 'TMPDIR'];
+  const previous = keys.map(key => [key, process.env[key]] as const);
+  t.after(async () => {
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    await rm(root, { recursive: true, force: true });
+  });
+  for (const key of keys) delete process.env[key];
+
+  const target = join(root, 'target');
+  const work = join(root, 'build');
+  const deps = join(work, 'debug', 'deps');
+  const snapshots = join(root, 'snapshots');
+  const externalDir = join(root, 'external');
+  const dataDirectory = join(root, 'data');
+  await mkdir(join(target, 'debug'), { recursive: true });
+  await mkdir(deps, { recursive: true });
+  await mkdir(snapshots, { recursive: true });
+  await mkdir(externalDir, { recursive: true });
+  await mkdir(dataDirectory, { recursive: true });
+
+  process.env.CARGO_TARGET_DIR = target;
+  process.env.CARGO_BUILD_BUILD_DIR = work;
+  process.env.TMPDIR = snapshots;
+
+  const coreCommit = readCoreHeadCommit();
+  const otherCommit = (coreCommit.startsWith('0') ? '1' : '0').repeat(coreCommit.length);
+  const managedCli = join(target, 'debug', 'reader-cli');
+  const checkoutCli = join(deps, 'reader_cli-aabbcc');
+  const optCli = join(externalDir, 'opt-cli');
+  const envCoreCli = join(externalDir, 'env-core-cli');
+  const envBinCli = join(externalDir, 'env-bin-cli');
+
+  const validData = (tag: string) => ({
+    buildIdentity: { gitCommit: coreCommit },
+    capabilities: [`cap.${tag}`],
+  });
+
+  await writeExecutableCliScript(managedCli, buildTaggedFakeCliSource({ tag: 'managed', coreInfoData: validData('managed') }));
+  await copyFile(managedCli, checkoutCli);
+  await writeExecutableCliScript(optCli, buildTaggedFakeCliSource({ tag: 'options', coreInfoData: validData('options') }));
+  await writeExecutableCliScript(envCoreCli, buildTaggedFakeCliSource({ tag: 'READER_CORE_CLI', coreInfoData: validData('READER_CORE_CLI') }));
+  await writeExecutableCliScript(envBinCli, buildTaggedFakeCliSource({ tag: 'READER_CLI_BIN', coreInfoData: validData('READER_CLI_BIN') }));
+
+  // 1. Precedence: options.cliPath > READER_CORE_CLI > READER_CLI_BIN > default managed path.
+  process.env.READER_CORE_CLI = envCoreCli;
+  process.env.READER_CLI_BIN = envBinCli;
+  {
+    const rt = await createRealCoreCliRuntime({ dataDirectory, cliPath: optCli });
+    try {
+      assert.equal(rt.cliPath, optCli);
+      assert.equal(rt.supportsCoreCapability('cap.options'), true);
+      assert.equal((await rt.request('runtime.ping')).data['tag'], 'options');
+      assert.deepEqual(await rt.readLibraryBackupIdentity(), { libraryId: 'options', writerInstanceId: 'writer' });
+      assert.deepEqual(await readdir(snapshots), [], 'external CLI skips deps/ snapshot locking');
+    } finally {
+      await rt.close();
+    }
+  }
+  {
+    const rt = await createRealCoreCliRuntime({ dataDirectory });
+    try {
+      assert.equal(rt.cliPath, envCoreCli);
+      assert.equal((await rt.request('runtime.ping')).data['tag'], 'READER_CORE_CLI');
+    } finally {
+      await rt.close();
+    }
+  }
+  delete process.env.READER_CORE_CLI;
+  {
+    const rt = await createRealCoreCliRuntime({ dataDirectory });
+    try {
+      assert.equal(rt.cliPath, envBinCli);
+      assert.equal((await rt.request('runtime.ping')).data['tag'], 'READER_CLI_BIN');
+    } finally {
+      await rt.close();
+    }
+  }
+  delete process.env.READER_CLI_BIN;
+  {
+    const rt = await createRealCoreCliRuntime({ dataDirectory });
+    try {
+      assert.equal(rt.cliPath, managedCli);
+      assert.equal((await rt.request('runtime.ping')).data['tag'], 'managed');
+    } finally {
+      await rt.close();
+    }
+  }
+
+  // 2. Default managed path stale source mtime rejection (latestSourceMs > cliMtimeMs + 1).
+  const staleDate = new Date(86_400_000);
+  await utimes(managedCli, staleDate, staleDate);
+  await assert.rejects(createRealCoreCliRuntime({ dataDirectory }), /is older than Reader-Core sources/);
+  await writeExecutableCliScript(managedCli, buildTaggedFakeCliSource({ tag: 'managed', coreInfoData: validData('managed') }));
+  await copyFile(managedCli, checkoutCli);
+
+  // 3. Missing / malformed buildIdentity rejection on core.info (both managed and external).
+  const malformedPayloads = [
+    {},
+    { buildIdentity: null },
+    { buildIdentity: ['not-an-object'] },
+    { buildIdentity: { gitCommit: 12345 } },
+    { buildIdentity: { gitCommit: '   ' } },
+  ];
+  for (const payload of malformedPayloads) {
+    await writeExecutableCliScript(optCli, buildTaggedFakeCliSource({ tag: 'external', coreInfoData: payload }));
+    await assert.rejects(
+      createRealCoreCliRuntime({ dataDirectory, cliPath: optCli }),
+      new RegExp(`reports Core commit \\(missing\\), expected ${coreCommit}`),
+    );
+    await writeExecutableCliScript(managedCli, buildTaggedFakeCliSource({ tag: 'managed', coreInfoData: payload }));
+    await copyFile(managedCli, checkoutCli);
+    await assert.rejects(
+      createRealCoreCliRuntime({ dataDirectory }),
+      new RegExp(`reports Core commit \\(missing\\), expected ${coreCommit}`),
+    );
+  }
+
+  // 4. Same-path wrong-version negative cases across both external and managed paths:
+  //    wrong gitCommit, legacy --session-ndjson unsupported, and protocolVersion: 2 on result.
+  const wrongCommitPattern = new RegExp(`reports Core commit ${otherCommit}, expected ${coreCommit}`);
+  for (const targetKind of ['external', 'managed'] as const) {
+    const targetPath = targetKind === 'external' ? optCli : managedCli;
+    const openOpts = targetKind === 'external' ? { dataDirectory, cliPath: optCli } : { dataDirectory };
+    const syncManagedArtifact = async () => {
+      if (targetKind === 'managed') await copyFile(managedCli, checkoutCli);
+    };
+
+    // Baseline valid binary at this exact path before in-place swap.
+    await writeExecutableCliScript(targetPath, buildTaggedFakeCliSource({ tag: targetKind, coreInfoData: validData(targetKind) }));
+    await syncManagedArtifact();
+    await (await createRealCoreCliRuntime(openOpts)).close();
+
+    // Swap same path to wrong gitCommit.
+    await writeExecutableCliScript(targetPath, buildTaggedFakeCliSource({
+      tag: targetKind,
+      coreInfoData: { buildIdentity: { gitCommit: otherCommit } },
+    }));
+    await syncManagedArtifact();
+    await assert.rejects(createRealCoreCliRuntime(openOpts), wrongCommitPattern);
+
+    // Swap same path to legacy binary rejecting --session-ndjson.
+    await writeExecutableCliScript(targetPath, buildTaggedFakeCliSource({
+      tag: targetKind,
+      legacyRejection: 'unknown CLI option: --session-ndjson',
+    }));
+    await syncManagedArtifact();
+    await assert.rejects(createRealCoreCliRuntime(openOpts), /reader-cli version is incompatible/);
+
+    // Swap same path to protocolVersion: 2 on core.info result envelope.
+    await writeExecutableCliScript(targetPath, buildTaggedFakeCliSource({
+      tag: targetKind,
+      coreInfoData: validData(targetKind),
+      coreInfoProtocolVersion: 2,
+    }));
+    await syncManagedArtifact();
+    await assert.rejects(createRealCoreCliRuntime(openOpts), /reader-cli session emitted invalid result/);
+
+    // Swap same path to protocolVersion: 2 on a subsequent RPC result envelope after core.info succeeds.
+    await writeExecutableCliScript(targetPath, buildTaggedFakeCliSource({
+      tag: targetKind,
+      coreInfoData: validData(targetKind),
+      rpcProtocolVersion: 2,
+    }));
+    await syncManagedArtifact();
+    const rt = await createRealCoreCliRuntime(openOpts);
+    try {
+      await assert.rejects(rt.request('runtime.ping'), /reader-cli session emitted invalid result/);
+    } finally {
+      await rt.close();
+    }
   }
 });
