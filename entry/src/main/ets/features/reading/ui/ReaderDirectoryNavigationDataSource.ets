@@ -2,7 +2,6 @@ import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback'
 import { readerPressOpacity, readerPressScale, readerAnimatePress, ReaderDelayedRowPress }
   from '../../../ui/foundation/ReaderPressMotion';
 import { readerDirectoryNodeNeedsRebuild } from '../presentation/ReaderDirectoryProjection';
-import { util } from '@kit.ArkTS';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
@@ -13,76 +12,24 @@ import { mangaDirectoryDownloadStatusText, mangaDirectoryDownloadStatusWidth } f
 import { MANGA_DIRECTORY_VISUAL } from '../../../ui/patterns/MangaDirectoryVisual';
 import { diffKeyedList } from '../../../ui/foundation/ReaderKeyedListDiff';
 import { ReaderBaseDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
-import {
-  readerDirectoryScopeKey,
-  type ReaderDirectoryNavigationNode,
-  type ReaderDirectoryNavigationPage,
-  type ReaderDirectoryNavigationReady,
-  type ReaderDirectoryViewportAnchor,
+import type {
+  ReaderDirectoryNavigationNode,
+  ReaderDirectoryNavigationPage,
+  ReaderDirectoryNavigationReady,
+  ReaderDirectoryViewportAnchor,
 } from '../application/ReaderDirectoryNavigation';
+import {
+  DIRECTORY_PAGE_SIZE,
+  ReaderDirectoryPageWindow,
+  cacheReaderDirectoryNavigationPage,
+  cachedDirectoryPage,
+} from '../application/ReaderDirectoryPageCache';
 
-export const DIRECTORY_PAGE_SIZE: number = 256;
-const DIRECTORY_RETAINED_PAGES: number = 12;
-
-// One platform LRU across Quick, Full, detail and their prepared windows.
-const directoryPages: util.LRUCache<string, ReaderDirectoryNavigationNode[]> =
-  new util.LRUCache<string, ReaderDirectoryNavigationNode[]>(DIRECTORY_RETAINED_PAGES);
-
-function directoryPagePrefix(view: ReaderDirectoryNavigationReady): string {
-  const identity = view.identity;
-  return `${JSON.stringify([readerDirectoryScopeKey(identity?.sourceId ?? 'local', identity?.bookId ?? ''), view.navigationRevision, view.viewId])}:`;
-}
-
-/** Prepared and motion-deferred pages consume the same global 12-page budget. */
-export function cacheReaderDirectoryNavigationPage(
-  view: ReaderDirectoryNavigationReady,
-  offset: number,
-  page: ReaderDirectoryNavigationPage,
-): ReaderDirectoryNavigationPage {
-  if (page.nodes.length > 0) directoryPages.put(`${directoryPagePrefix(view)}${offset}`, page.nodes);
-  return { viewId: page.viewId, visibleTotal: page.visibleTotal, nextOffset: page.nextOffset, nodes: [] };
-}
-
-export function cachedDirectoryPage(
-  view: ReaderDirectoryNavigationReady,
-  offset: number,
-): ReaderDirectoryNavigationPage | undefined {
-  const nodes = directoryPages.get(`${directoryPagePrefix(view)}${offset}`);
-  if (nodes === undefined) return undefined;
-  return {
-    viewId: view.viewId,
-    visibleTotal: view.visibleTotal,
-    nodes,
-    nextOffset: offset + nodes.length < view.visibleTotal ? offset + nodes.length : undefined,
-  };
-}
-
-class ReaderDirectoryPageWindow {
-  private prefix: string = '';
-
-  bind(view: ReaderDirectoryNavigationReady): void {
-    this.prefix = directoryPagePrefix(view);
-  }
-
-  clear(): void {
-    if (this.prefix.length === 0) return;
-    for (const key of directoryPages.keys()) if (key.startsWith(this.prefix)) directoryPages.remove(key);
-    this.prefix = '';
-  }
-
-  get(offset: number): ReaderDirectoryNavigationNode[] | undefined {
-    return directoryPages.get(`${this.prefix}${offset}`);
-  }
-
-  put(offset: number, nodes: ReaderDirectoryNavigationNode[]): void {
-    directoryPages.put(`${this.prefix}${offset}`, nodes);
-  }
-
-  keys(): number[] {
-    return directoryPages.keys().filter((key: string): boolean => key.startsWith(this.prefix))
-      .map((key: string): number => Number(key.substring(this.prefix.length)));
-  }
-}
+export {
+  DIRECTORY_PAGE_SIZE,
+  cacheReaderDirectoryNavigationPage,
+  cachedDirectoryPage,
+};
 
 export interface ReaderDirectoryNavigationItem {
   key: string;
@@ -229,7 +176,7 @@ export class ReaderDirectoryNavigationDataSource extends ReaderBaseDataSource<Re
     return { keys, byKey };
   }
 
-  clear(): void {
+  clear(notify: boolean = true): void {
     this.view = undefined;
     this.pages.clear();
     this.pending.clear();
@@ -239,7 +186,7 @@ export class ReaderDirectoryNavigationDataSource extends ReaderBaseDataSource<Re
     this.deferredChanges.clear();
     this.viewportFirst = 0;
     this.viewportLast = 0;
-    this.notifyReload();
+    if (notify) this.notifyReload();
   }
 
   replace(view: ReaderDirectoryNavigationReady): void {

@@ -1651,6 +1651,8 @@ test('resolveFreshDetailTarget supports bounded multi-page search via BookSearch
     }
     if (method === 'book.search') {
       const page = Number(params['page'] ?? 1);
+      assert.equal(params['pageReceipt'], true);
+      assert.equal(params['expectedSourceVersion'], 'v7');
       pagesRequested.push(page);
       if (page === 1) {
         return result({
@@ -1674,6 +1676,16 @@ test('resolveFreshDetailTarget supports bounded multi-page search via BookSearch
         sourceId: SOURCE_ID,
         sourceVersion: 'v7',
         books: [{ bookId: freshV7Page2, title: '重塑千禧年代', author: 'Author' }],
+        pageReceipt: {
+          sourceId: SOURCE_ID,
+          sourceVersion: 'v7',
+          query: '重塑千禧年代',
+          requestedPage: 2,
+          state: 'end',
+          requestFingerprint: 'd'.repeat(64),
+          responseFingerprint: 'e'.repeat(64),
+          candidateFingerprint: 'f'.repeat(64),
+        },
       });
     }
     if (method === 'book.detail') {
@@ -1707,7 +1719,7 @@ test('resolveFreshDetailTarget supports bounded multi-page search via BookSearch
       return result({ sourceId: SOURCE_ID, bookId: legacyUrl, tocAvailable: false, chapters: [] });
     }
     assert.fail(`unexpected RPC ${method}`);
-  });
+  }, cap => cap === 'book.search.page-receipt.v1');
   const pagedSession = await pagedCoordinator.acquireBook({
     sourceId: SOURCE_ID,
     bookId: legacyUrl,
@@ -1720,8 +1732,9 @@ test('resolveFreshDetailTarget supports bounded multi-page search via BookSearch
   assert.equal(pagedSession.detailUrl, freshV7Page2);
   pagedCoordinator.close();
 
-  // Duplicate page stops bounded search; manga contentKind on text book fails closed.
+  // Duplicate page stops bounded search; manga contentKind on text book fails closed without retrying wrong detail.
   const wrongKindPages: number[] = [];
+  const wrongKindDetailUrls: string[] = [];
   let seq2 = 0;
   const rejectCoordinator = new BookAcquisitionCoordinator(async (method, params) => {
     const id = ++seq2;
@@ -1732,6 +1745,7 @@ test('resolveFreshDetailTarget supports bounded multi-page search via BookSearch
     if (method === 'cache.chapter.open') throw new Error('NO_CACHE');
     if (method === 'search-book.get') return result({ book: null });
     if (method === 'book.detail') {
+      wrongKindDetailUrls.push(String(params['bookUrl'] ?? ''));
       throw Object.assign(new Error('HTTP 401'), {
         category: 'SOURCE_HTTP_FAILED',
         details: { category: 'SOURCE_HTTP_FAILED', stage: 'book.detail', httpStatus: 401 },
@@ -1743,11 +1757,22 @@ test('resolveFreshDetailTarget supports bounded multi-page search via BookSearch
         sourceId: SOURCE_ID,
         sourceVersion: 'v7',
         contentKind: 'manga',
-        books: [{ bookId: legacyUrl, title: '重塑千禧年代', author: 'Author' }],
+        books: [{ bookId: `${SOURCE_ID}/api/book/detail?id=1805231&sign=wrong-manga`, title: '重塑千禧年代', author: 'Author' }],
+        pageReceipt: {
+          sourceId: SOURCE_ID,
+          sourceVersion: 'v7',
+          query: '重塑千禧年代',
+          requestedPage: 1,
+          state: 'end',
+          requestFingerprint: '1'.repeat(64),
+          responseFingerprint: '2'.repeat(64),
+          candidateFingerprint: '3'.repeat(64),
+        },
       });
     }
+    if (method === 'search-book.put') return result({});
     assert.fail(`unexpected RPC ${method}`);
-  });
+  }, cap => cap === 'book.search.page-receipt.v1');
   await assert.rejects(
     rejectCoordinator.acquireBook({
       sourceId: SOURCE_ID,
@@ -1760,6 +1785,7 @@ test('resolveFreshDetailTarget supports bounded multi-page search via BookSearch
     (err: unknown) => err instanceof Error && /HTTP 401/i.test(err.message),
   );
   assert.deepEqual(wrongKindPages, [1]);
+  assert.deepEqual(wrongKindDetailUrls, [legacyUrl]);
   rejectCoordinator.close();
 });
 

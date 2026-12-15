@@ -482,6 +482,17 @@
       "status": "registered-source-entry"
     },
     {
+      "id": "entry/src/main/ets/features/downloads/ui/SharedDownloadScene.ets#SharedDownloadScene.coordinatorRecoveryNotice::shared.recovery-notice",
+      "file": "entry/src/main/ets/features/downloads/ui/SharedDownloadScene.ets",
+      "owner": "SharedDownloadScene",
+      "member": "coordinatorRecoveryNotice",
+      "family": "shared.recovery-notice",
+      "category": "未决操作与状态恢复提示横幅",
+      "effectiveHost": "当前页面及下载协调器持有的待核对下载/删除回执；在 Sheet、覆盖层或非活动态时暂退。",
+      "retireRule": "仅当底层协调器确认完成或明确放弃时退出提示，不丢失原回执；点击核对携带当前 generation 校验。",
+      "status": "registered-source-entry"
+    },
+    {
       "id": "entry/src/main/ets/features/downloads/ui/SharedDownloadScene.ets#SharedDownloadScene.listItems::shared.page-state",
       "file": "entry/src/main/ets/features/downloads/ui/SharedDownloadScene.ets",
       "owner": "SharedDownloadScene",
@@ -493,14 +504,25 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/downloads/ui/SharedDownloadScene.ets#SharedDownloadScene.recoveryOverlay::shared.recovery-notice",
+      "id": "entry/src/main/ets/features/downloads/ui/SharedDownloadScene.ets#SharedDownloadScene.refreshRetryOverlay::shared.recovery-action",
       "file": "entry/src/main/ets/features/downloads/ui/SharedDownloadScene.ets",
       "owner": "SharedDownloadScene",
-      "member": "recoveryOverlay",
-      "family": "shared.recovery-notice",
-      "category": "未决操作与状态恢复提示横幅",
-      "effectiveHost": "当前页面及关联业务 owner 持有的不可丢失待核对恢复事实。",
-      "retireRule": "仅当底层 owner 确认完成或明确放弃时退出提示，不丢失原回执。",
+      "member": "refreshRetryOverlay",
+      "family": "shared.recovery-action",
+      "category": "保留缓存列表或章节时普通刷新失败的局部重试入口",
+      "effectiveHost": "ReaderStandardPage 透明覆盖层右下角自然宽重试槽，仅在保留缓存内容且存在刷新失败时显示，以 Default 命中并阻止触摸向祖先冒泡。",
+      "retireRule": "刷新成功、切换为空态、打开 Sheet、页面被覆盖或退场时退场；点击携带当前 generation 由 SharedDownloadPresentation 校验并拒绝旧请求。",
+      "status": "registered-source-entry"
+    },
+    {
+      "id": "entry/src/main/ets/features/downloads/ui/SharedDownloadScene.ets#SharedDownloadScene.showRefreshFeedback::shared.transient",
+      "file": "entry/src/main/ets/features/downloads/ui/SharedDownloadScene.ets",
+      "owner": "SharedDownloadScene",
+      "member": "showRefreshFeedback",
+      "family": "shared.transient",
+      "category": "保留缓存列表或章节时的普通刷新失败短反馈与重试动作",
+      "effectiveHost": "绑定当前 mounted 且可见的 SharedDownloadScene 宿主、当前 identity 与非空列表/详情视图，按 generation 去重并通过 ReaderTransientToast 提供刷新列表/刷新章节入口。",
+      "retireRule": "页面退场、被覆盖、inactive、identity 切换时调用 transientFeedback.reset()；旧 generation 回调及过期准入由宿主与 SharedDownloadPresentation 拒绝。",
       "status": "registered-source-entry"
     },
     {
@@ -522,6 +544,17 @@
       "family": "shared.transient",
       "category": "当前组件/控制器发起的短时反馈提示",
       "effectiveHost": "绑定当前 mounted/foreground MangaReadingSurface 宿主，在相邻章节切换失败并回退至有效原章节后提示用户。",
+      "retireRule": "组件卸载、离场或新会话切换时调用 transientFeedback.reset() 并拒绝过期提示。",
+      "status": "registered-source-entry"
+    },
+    {
+      "id": "entry/src/main/ets/features/manga/ui/MangaReadingSurface.ets#MangaReadingSurface.notifyPreferenceSaveFailure::shared.transient",
+      "file": "entry/src/main/ets/features/manga/ui/MangaReadingSurface.ets",
+      "owner": "MangaReadingSurface",
+      "member": "notifyPreferenceSaveFailure",
+      "family": "shared.transient",
+      "category": "当前组件/控制器发起的短时反馈提示",
+      "effectiveHost": "绑定当前 mounted/foreground MangaReadingSurface 宿主及 modeSheet/settingsSheet hostTransientToast，在漫画阅读或底色设置持久化失败并回滚后提示用户。",
       "retireRule": "组件卸载、离场或新会话切换时调用 transientFeedback.reset() 并拒绝过期提示。",
       "status": "registered-source-entry"
     },
@@ -961,9 +994,9 @@
       "owner": "RulesManagementPage",
       "member": "recoveryNotice",
       "family": "shared.recovery-notice",
-      "category": "原操作待核对/待继续或明确结果的消息表面",
-      "effectiveHost": "规则与订阅页 ReaderStandardPage 顶部有界覆盖槽；绑定当前 RulesManagementSurface 原打开身份与 snapshot.ruleMutation/receipt/readFacts。",
-      "retireRule": "页面退场、弹层遮挡或身份代次变化停用操作；核对重读动作交给原 onReconcile，写入与事实继续由 RulesManagementOrchestrator 持有。",
+      "category": "原操作待核对/待继续或明确结果与列表刷新失败恢复表面",
+      "effectiveHost": "规则与订阅页 ReaderStandardPage 顶部有界覆盖槽；绑定当前 RulesManagementSurface 原打开身份与 RulesManagementPresentation 快照（mutation 待处理按 mutation.generation 核对或继续，写入确认后 refreshFailed 按 readGeneration 纯重试读取）。",
+      "retireRule": "页面退场、弹层遮挡或身份/代次变化停用操作；refreshOnly 只调用 refreshLists(identity, generation) 不重派写入，核对或继续交由原 reconcile(identity, retry, generation) 并由 RulesManagementGateway 持有原回执。",
       "status": "registered-source-entry"
     },
     {
@@ -1150,9 +1183,9 @@
       "owner": "SourceJourneySurface",
       "member": "pageContent",
       "family": "shared.page-state",
-      "category": "当前页面的加载、空态或错误态占位表面",
-      "effectiveHost": "当前路由/组件渲染周期内的页面读态与重试入口。",
-      "retireRule": "离开页面、世代切换或数据就绪后替换展示并退役旧重试回调。",
+      "category": "当前页面的读取失败提示与只重试读取或搜索内联入口",
+      "effectiveHost": "当前挂载且可见的 SourceJourneySurface 顶部内联状态区；当 listReadFailed 时保留既有列表并按 readGeneration 绑定纯只读重新读取动作（搜索动作继续使用 searchActionRevision 独立挂载）。",
+      "retireRule": "离开页面、身份切换、正在忙碌或 readGeneration / searchActionRevision 推进后退役旧回调，纯重试读取不重派写入。",
       "status": "registered-source-entry"
     },
     {
@@ -1162,8 +1195,8 @@
       "member": "catalog",
       "family": "shared.page-state",
       "category": "当前页面的加载、空态或错误态占位表面",
-      "effectiveHost": "当前路由/组件渲染周期内的页面读态与重试入口。",
-      "retireRule": "离开页面、世代切换或数据就绪后替换展示并退役旧重试回调。",
+      "effectiveHost": "当前路由/组件渲染周期内的书源列表读态与按 readGeneration 门控的只读重新读取入口。",
+      "retireRule": "离开页面、readGeneration 推进、正在忙碌或数据就绪后替换展示并退役旧重试回调。",
       "status": "registered-source-entry"
     },
     {
@@ -1433,6 +1466,28 @@
       "status": "registered-adapter-boundary"
     },
     {
+      "id": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets#SourceJourneySurface.loginSource::shared.transient",
+      "file": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets",
+      "owner": "SourceJourneySurface",
+      "member": "loginSource",
+      "family": "shared.transient",
+      "category": "书源登录入口前置校验失败（如相对或空 loginUrl）短反馈",
+      "effectiveHost": "SourceJourneySurface 当前 mounted 且 current() 有效的书源列表宿主，已有列表内容时不推挤页面错误区。",
+      "retireRule": "组件卸载、导航离开或 host 变更后拒绝呈现，重置 transientFeedback。",
+      "status": "registered-source-entry"
+    },
+    {
+      "id": "entry/src/main/ets/ui/platform/ArkWebExecutionHost.ets#ArkWebExecutionHost.build::shared.page-state",
+      "file": "entry/src/main/ets/ui/platform/ArkWebExecutionHost.ets",
+      "owner": "ArkWebExecutionHost",
+      "member": "build",
+      "family": "shared.page-state",
+      "category": "交互式书源登录页面内的网络连接、代理或 TLS 证书校验失败提示及重试入口",
+      "effectiveHost": "当前交互式登录 Web 宿主表面及当前 navigationError 代次，保持顶栏取消与底栏导航可用。",
+      "retireRule": "按 actionGeneration 核对当前表面与出错代次；重试成功、表面退场或用户取消后清除错误表面。",
+      "status": "registered-source-entry"
+    },
+    {
       "id": "entry/src/main/ets/ui/platform/ArkWebExecutionHost.ets#ArkWebExecutionHost.build::shared.transient-presentation",
       "file": "entry/src/main/ets/ui/platform/ArkWebExecutionHost.ets",
       "owner": "ArkWebExecutionHost",
@@ -1475,6 +1530,17 @@
       "category": "登录态清理完成反馈及报告清理能力提示",
       "effectiveHost": "当前前景书源登录重新打开后的独立 ArkWeb 会话。由 ReaderRuntimeOwner 提供已确认的 Cookie 和报告各自的结果。",
       "retireRule": "每个浏览器面只消费一次结果。视图替换、退场、后台或当前会话失效后拒绝呈现，原清理与重试仍由各自 owner 持有。",
+      "status": "registered-source-entry"
+    },
+    {
+      "id": "entry/src/main/ets/ui/platform/ArkWebExecutionHost.ets#ArkWebExecutionHost.submitInteractiveCompletion::shared.transient",
+      "file": "entry/src/main/ets/ui/platform/ArkWebExecutionHost.ets",
+      "owner": "ArkWebExecutionHost",
+      "member": "submitInteractiveCompletion",
+      "family": "shared.transient",
+      "category": "验证码留空点击完成时的页内前置校验提示",
+      "effectiveHost": "当前可交互验证码 ArkWeb 会话及未退场表面，保持弹窗不关闭并由能力适配器保留兜底校验。",
+      "retireRule": "表面退场、切换、输入非空验证码或用户取消后不再展示。",
       "status": "registered-source-entry"
     },
     {

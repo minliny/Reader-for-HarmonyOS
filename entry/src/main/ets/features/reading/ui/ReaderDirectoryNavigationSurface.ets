@@ -520,6 +520,7 @@ export struct ReaderDirectoryNavigationSurface {
     this.firstVisibleIndex = 0;
     this.layoutReady = false;
     this.mangaDragging = false;
+    this.dataSource.clear(false);
     this.dataSource = new ReaderDirectoryNavigationDataSource((offset: number): void => this.loadPage(offset));
     this.loadedChapters.clear();
     this.chapterSource = undefined;

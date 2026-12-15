@@ -47,7 +47,10 @@ import {
 } from '../application/ReaderAppearanceState';
 import type { ReaderAppearanceChange, ReaderAppearanceCommit, ReaderAppearanceSaveState } from '../application/ReaderAppearanceStore';
 import { commitReadingAppearance, loadReadingAppearance, ReadingAppearanceRevision } from '../application/ReadingAppearanceAdmission';
-import { ReaderChineseConversionGateway } from '../application/ReaderChineseConversionGateway';
+import {
+  ReaderChineseConversionGateway,
+  type ReaderChineseConversionJsonObject,
+} from '../application/ReaderChineseConversionGateway';
 import type { ReadingGatewayRuntime } from '../application/ReadingGatewayRuntime';
 import { readingGestureInset, type ReadingWindowLayoutInput } from '../application/ReadingMeasurementPipeline';
 import { ReaderSettingsGateway } from '../application/ReaderSettingsGateway';
@@ -904,6 +907,8 @@ export class ReaderViewportAndPrefsController {
 
   resetConversionLoad(): void {
     this.conversionLoaded = false;
+    this.conversionMutationGeneration = this.conversionMutationGeneration >= Number.MAX_SAFE_INTEGER ?
+      1 : this.conversionMutationGeneration + 1;
   }
 
   chineseConversionIdentity(): string {
@@ -918,13 +923,16 @@ export class ReaderViewportAndPrefsController {
 
   async loadChineseConversionMode(lifecycle: number): Promise<void> {
     if (this.conversionLoaded) return;
+    const mutationGeneration = this.conversionMutationGeneration;
     const gateway = new ReaderChineseConversionGateway(this.ctx.shared.replaceRuntime as ReadingGatewayRuntime);
     try {
       const mode = await gateway.getMode((): boolean =>
         this.ctx.renderState.published.mounted &&
-        lifecycle === this.ctx.renderState.published.lifecycleGeneration);
+        lifecycle === this.ctx.renderState.published.lifecycleGeneration &&
+        mutationGeneration === this.conversionMutationGeneration);
       if (!this.ctx.renderState.published.mounted ||
-        lifecycle !== this.ctx.renderState.published.lifecycleGeneration) {
+        lifecycle !== this.ctx.renderState.published.lifecycleGeneration ||
+        mutationGeneration !== this.conversionMutationGeneration) {
         return;
       }
       this.conversionLoaded = true;
@@ -932,6 +940,14 @@ export class ReaderViewportAndPrefsController {
     } catch (error) {
       hilog.warn(0x5244, 'Reader', 'Chinese conversion mode load failed: %{private}s', errorMessageOf(error));
     }
+  }
+
+  private readConversionModeParam(params: ReaderChineseConversionJsonObject | undefined): ReaderChineseConversionMode | undefined {
+    if (params === undefined) return undefined;
+    if (params['mode'] === 'none') return 'none';
+    if (params['mode'] === 't2s') return 't2s';
+    if (params['mode'] === 's2t') return 's2t';
+    return undefined;
   }
 
   private changeChineseConversionMode(mode: ReaderChineseConversionMode, _operationId: string): void {
@@ -948,14 +964,34 @@ export class ReaderViewportAndPrefsController {
       this.ctx.renderState.published.mounted &&
       lifecycle === this.ctx.renderState.published.lifecycleGeneration &&
       generation === this.conversionMutationGeneration;
+    let recoveredConfirmed = false;
     const barrier = recovering ? Promise.resolve(isCurrent) : this.persistBeforeContentMutation();
     void barrier.then((positionCurrent: () => boolean): Promise<ReaderChineseConversionMode> => {
       if (!positionCurrent() || !isCurrent()) throw new Error('READING_CONTENT_MUTATION_SUPERSEDED');
       const admitted = (): boolean => positionCurrent() && isCurrent();
       if (recovering) {
-        return gateway.recoverOriginal(admitted, true).then((settled): Promise<ReaderChineseConversionMode> => {
+        const originalMode: ReaderChineseConversionMode | undefined = this.readConversionModeParam(original.original?.params);
+        return gateway.recoverOriginal(admitted, true).then(async (settled): Promise<ReaderChineseConversionMode> => {
           if (settled.blocked) throw new Error(settled.message);
-          return gateway.getMode(admitted);
+          recoveredConfirmed = settled.confirmation === 'confirmed';
+          try {
+            return await gateway.getMode(admitted);
+          } catch (readbackError) {
+            const error: Error = readbackError instanceof Error ?
+              readbackError : new Error(errorMessageOf(readbackError as Error));
+            if (!admitted()) throw error;
+            if (recoveredConfirmed) {
+              const settledMode: ReaderChineseConversionMode | undefined =
+                this.readConversionModeParam(settled.original?.params) ?? originalMode;
+              if (settledMode !== undefined) {
+                this.ctx.renderState.chrome.chineseConversionOperationId = '';
+                this.ctx.renderState.chrome.chineseConversionMode = settledMode;
+                this.conversionLoaded = true;
+                this.effects.onConversionChanged();
+              }
+            }
+            throw error;
+          }
         });
       }
       return gateway.putMode(mode, admitted);
@@ -972,9 +1008,10 @@ export class ReaderViewportAndPrefsController {
       this.ctx.renderState.chrome.chineseConversionOperationId =
         fact.blocked && fact.method === 'reader.chinese-conversion.put' ? fact.operationId ?? '' : '';
       hilog.warn(0x5244, 'Reader', 'Chinese conversion save failed: %{private}s', errorMessageOf(error));
+      const confirmed = fact.confirmation === 'confirmed' || recoveredConfirmed;
       const message = fact.confirmation === 'unknown' || fact.blocked ?
         '转换原操作尚未确认，已保留原内容；再次选择只会核对/继续原操作' :
-        fact.confirmation === 'confirmed' ? '转换已保存，当前内容刷新尚未完成，请重试阅读' :
+        confirmed ? '转换已保存，当前内容刷新尚未完成，请重试阅读' :
           '转换未能执行，请稍后重试；原内容已保留';
       try {
         this.ctx.shared.transientFeedback.show((): UIContext => this.ctx.route.uiContext(), { message }, (): boolean =>

@@ -192,7 +192,7 @@ export function resolveReaderAppearancePaperColumns(availableWidthVp: number, fo
 export function resolveReaderPanelControlMetrics(fontScale: number): ReaderPanelScaledControlMetrics {
   const scale = readerReadableFontScale(fontScale);
   const choiceTouchMinHeight = readerScaledBarHeight(44, 17, scale, 5);
-  const morePillMinHeight = readerScaledBarHeight(28, 16, scale, 5);
+  const morePillMinHeight = readerScaledBarHeight(30, 16, scale, 5);
   return {
     choiceVisualMinHeight: readerScaledBarHeight(34, 17, scale, 5),
     choiceTouchMinHeight,

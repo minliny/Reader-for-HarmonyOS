@@ -11,23 +11,20 @@ import { TOK_CONTENT_MAX_W_TABLET, TOK_SCREEN_INSET } from '../../../ui/foundati
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { readerMorePresentation } from '../../../ui/foundation/ReaderUiSymbolCatalog';
 import { ReaderImmersiveTopContent } from '../../../ui/layout/ReaderImmersiveTopVeil';
-import { ReaderPageFooterGeometry } from '../../../ui/layout/ReaderPageGeometry';
-import { readerLayoutCarrierResponseRegion } from '../../../ui/layout/ReaderPageNativeAttributes';
-import { readerFloatingFooterVeilPaint, readerNativeSecondaryContentStartInset,
-  type ReaderFloatingFooterVeilPaint } from '../../../ui/layout/ReaderScrollLayout';
+import { ReaderAppearanceFadeController } from '../../../ui/layout/ReaderPostLayoutFrame';
+import { readerNativeSecondaryContentStartInset } from '../../../ui/layout/ReaderScrollLayout';
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
-
-interface SourceFooterVeilSlot {
-  paint: ReaderFloatingFooterVeilPaint;
-}
 
 @Component
 export struct SourceJourneyPageChrome {
-  @StorageProp('readerNavigationAppearancePreferences') private navigationAppearance: ReaderNavigationPreferences =
-    defaultNavigationPreferences();
+  @StorageProp('readerNavigationAppearancePreferences') @Watch('onNavigationAppearanceChanged')
+  private navigationAppearance: ReaderNavigationPreferences = defaultNavigationPreferences();
   @Prop scheme: string = 'day';
   @Prop reduceMotion: boolean = false;
   @State private press: ReaderPressTarget | undefined = undefined;
+  @State private headerAppearanceOpacity: number = 1;
+  private mounted: boolean = false;
+  private readonly appearanceFade: ReaderAppearanceFadeController = new ReaderAppearanceFadeController();
   @Prop title: string = '';
   @Prop topSafeInset: number = 0;
   @Prop bottomSafeInset: number = 0;
@@ -45,17 +42,34 @@ export struct SourceJourneyPageChrome {
   @Prop @Watch('resetPress') inputEnabled: boolean = true;
   @Prop @Watch('resetPress') contentCovered: boolean = false;
   @Prop topFadeProgress: number = 0;
-  @Prop bottomBlurBand: number = 0;
-  @Prop hasFooterOverlay: boolean = false;
   secondaryChrome: ReaderSecondaryChrome | undefined = undefined;
   onBack: () => void = (): void => {};
   onBatchCancel: () => void = (): void => {};
   onBatchToggleAll: () => void = (): void => {};
   onToggleMenu: () => void = (): void => {};
   @BuilderParam content: () => void = this.emptyContent;
-  @BuilderParam footerOverlay: () => void = this.emptyContent;
 
-  aboutToDisappear(): void { this.resetPress(); }
+  aboutToAppear(): void {
+    this.mounted = true;
+    this.appearanceFade.syncInitial(isReaderNativeChromeStyle(this.navigationAppearance));
+  }
+  aboutToDisappear(): void {
+    this.mounted = false;
+    this.appearanceFade.cancel();
+    this.headerAppearanceOpacity = 1;
+    this.resetPress();
+  }
+  private onNavigationAppearanceChanged(): void {
+    const nextNative = isReaderNativeChromeStyle(this.navigationAppearance);
+    this.appearanceFade.handleChromeChanged(
+      nextNative,
+      !nextNative,
+      (): UIContext => this.getUIContext(),
+      this.reduceMotion,
+      (): boolean => this.mounted,
+      (opacity: number): void => { this.headerAppearanceOpacity = opacity; },
+    );
+  }
   private resetPress(): void { this.press = undefined; }
 
   private canPress(): boolean { return this.inputEnabled && this.menuEnabled && !this.contentCovered; }
@@ -88,18 +102,6 @@ export struct SourceJourneyPageChrome {
 
   private legacyNativeSymbol(): boolean {
     return this.secondaryChrome?.enabled() !== true && isReaderNativeChromeStyle(this.navigationAppearance);
-  }
-
-  private footerVeilPaint(): ReaderFloatingFooterVeilPaint {
-    if (!this.nativeTitle || this.bottomBlurBand <= 0 || !isReaderRealtimeBlurEnabled(this.navigationAppearance)) {
-      return { height: 0, colors: [] };
-    }
-    const geometry = new ReaderPageFooterGeometry();
-    geometry.height = Math.max(0, this.bottomBlurBand - this.bottomSafeInset);
-    geometry.bottom = this.bottomSafeInset;
-    geometry.mode = 'floating';
-    geometry.surface = 'transparent';
-    return readerFloatingFooterVeilPaint(geometry, this.scheme, true);
   }
 
   @Builder
@@ -149,19 +151,6 @@ export struct SourceJourneyPageChrome {
   }
 
   @Builder
-  private floatingFooterVeil($$: SourceFooterVeilSlot) {
-    if ($$.paint.height > 0) {
-      Column().id('reader-source-floating-footer-veil')
-        .width('100%').height($$.paint.height)
-        .layoutGravity(LocalizedAlignment.BOTTOM).zIndex(19)
-        .linearGradient({ direction: GradientDirection.Bottom, colors: $$.paint.colors })
-        .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT], [SafeAreaEdge.BOTTOM])
-        .hitTestBehavior(HitTestMode.None)
-        .accessibilityLevel('no');
-    }
-  }
-
-  @Builder
   private page() {
     Column({ space: this.nativeTitle ? 0 : 10 }) {
       PageBackBar({
@@ -176,7 +165,7 @@ export struct SourceJourneyPageChrome {
         onBack: (): void => this.onBack(),
         onLeadingAction: (): void => this.onBatchCancel(),
         trailing: (): void => { this.legacyMore(); },
-      });
+      }).opacity(this.headerAppearanceOpacity);
       this.content();
     }.width('100%').height('100%').constraintSize({ maxWidth: this.expandedLayout ? TOK_CONTENT_MAX_W_TABLET : 640 })
       .padding({ left: Math.max(TOK_SCREEN_INSET, this.leftSafeInset), right: Math.max(TOK_SCREEN_INSET, this.rightSafeInset),
@@ -200,23 +189,10 @@ export struct SourceJourneyPageChrome {
           ReaderImmersiveTopContent({
             immersiveEnabled: this.nativeTitle, safeTop: this.topSafeInset, progress: this.topFadeProgress,
             scheme: this.scheme, effects: isReaderRealtimeBlurEnabled(this.navigationAppearance),
-            bottomBlurBand: this.nativeTitle && this.bottomBlurBand > 0 ? this.bottomBlurBand : 0,
             content: (): void => { this.centeredPage(); },
           });
         } else {
           this.page();
-        }
-        this.floatingFooterVeil({ paint: this.footerVeilPaint() });
-        if (this.hasFooterOverlay) {
-          Column() {
-            this.footerOverlay();
-          }
-          .width('100%')
-          .constraintSize({ maxWidth: this.expandedLayout ? TOK_CONTENT_MAX_W_TABLET : 640 })
-          .padding({ bottom: this.bottomSafeInset + 18 })
-          .layoutGravity(LocalizedAlignment.BOTTOM).zIndex(20)
-          .hitTestBehavior(HitTestMode.Default)
-          .responseRegion(readerLayoutCarrierResponseRegion());
         }
       }.width('100%').layoutWeight(1);
     }.width('100%').height('100%');

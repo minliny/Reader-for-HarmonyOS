@@ -11,19 +11,28 @@ import type { DownloadStorageSummary } from '../application/SharedDownloadStorag
 import type { SharedDownloadAction, SharedDownloadCoordinatorSnapshot, SharedDownloadExpectedChapter, SharedDownloadJob } from '../application/SharedDownloadCoordinator';
 import { compareDownloadBookViews } from './SharedDownloadActionPolicy';
 import {
+  freezeDownloadDispatchTargets,
+  recheckLiveDownloadDispatchTarget,
+  type FrozenDownloadDispatchTarget,
+} from './SharedDownloadChapterSelection';
+import {
   SHARED_DOWNLOAD_SCROLL_TOP, type SharedDownloadOpeningIntent, type SharedDownloadViewState,
   type SharedDownloadReturnState, type SharedDownloadReadingFocus, type SharedDownloadReadingControl,
 } from './SharedDownloadUiContract';
 
+function copyUnconfirmedVisualState(target: DownloadBookView, prior: DownloadBookView): void {
+  target.kind = target.book.contentKind ?? prior.kind;
+  target.chapters = prior.chapters;
+  target.ready = prior.ready;
+  target.confirmed = false;
+  target.catalogVersion = prior.catalogVersion;
+}
+
 function cloneUnconfirmedDownloadRows(rows: readonly DownloadBookView[]): DownloadBookView[] {
   return rows.map((prior: DownloadBookView): DownloadBookView => {
     const view = new DownloadBookView(prior.book);
-    view.kind = prior.kind;
-    view.chapters = prior.chapters;
-    view.ready = prior.ready;
-    view.confirmed = false;
+    copyUnconfirmedVisualState(view, prior);
     view.error = prior.error;
-    view.catalogVersion = prior.catalogVersion;
     return view;
   });
 }
@@ -42,8 +51,18 @@ interface DownloadOpening {
   current: () => boolean;
   core: DownloadCore;
   resetRevision: number;
+  readingBook?: ShelfBook;
+}
+export interface DownloadDetailRecoveryView {
+  readonly view: ReaderRecoveryView;
+  readonly busy: boolean;
 }
 export interface DownloadPolicy { capacityBytes: number; expiryDays: number; }
+export interface SharedDownloadOperateOptions {
+  readonly targets?: readonly FrozenDownloadDispatchTarget[];
+  readonly recheckBook?: (target: FrozenDownloadDispatchTarget, action: SharedDownloadAction) => boolean;
+  readonly checkLiveView?: boolean;
+}
 interface PendingQualificationEntry { seq: number; row: DownloadBookView; }
 export interface DownloadPaint {
   rows: DownloadBookView[];
@@ -53,6 +72,7 @@ export interface DownloadPaint {
   storage: DownloadStorageSummary;
   policy?: DownloadPolicy;
   storageBusy: boolean;
+  storageError?: string;
   hydratingKeys: readonly string[];
 }
 
@@ -71,7 +91,11 @@ export class SharedDownloadPresentation {
   identity: string = '';
   paint: DownloadPaint = { rows: [], jobs: [], loading: false, error: '', storage: {}, storageBusy: false, hydratingKeys: [] };
   recovery: ReaderRecoveryView = { message: '', visible: false, canRetry: false, generation: 0 };
+  refreshRecovery: ReaderRecoveryView = { message: '', visible: false, canRetry: false, generation: 0 };
+  refreshRecoveryBusy: boolean = false;
+  detailRecoveries: ReadonlyMap<string, DownloadDetailRecoveryView> = new Map();
   private recoveryRevision: number = 0;
+  private refreshRecoveryRevision: number = 0;
   private view: SharedDownloadViewState = downloadInitialView();
   private opening?: DownloadOpening;
   private unbind?: () => void;
@@ -89,6 +113,14 @@ export class SharedDownloadPresentation {
   private readonly refreshingCounts: Map<string, number> = new Map();
   private readonly bookRefreshInFlight: Map<string, boolean> = new Map();
   private readonly bookRefreshQueued: Map<string, ShelfBook> = new Map();
+  private tailFlushTimer: number | undefined = undefined;
+
+  private clearTailFlush(): void {
+    if (this.tailFlushTimer !== undefined) {
+      clearTimeout(this.tailFlushTimer);
+      this.tailFlushTimer = undefined;
+    }
+  }
 
   private bindSavedOwner(owner: ReaderRuntimeOwner): void {
     if (this.savedOwner === owner && this.unregisterSavedOwnerReset !== undefined) return;
@@ -105,6 +137,7 @@ export class SharedDownloadPresentation {
   }
 
   private resetActivationCache(): void {
+    this.clearTailFlush();
     this.unregisterSavedOwnerReset?.();
     this.unregisterSavedOwnerReset = undefined;
     this.savedRows = [];
@@ -120,6 +153,9 @@ export class SharedDownloadPresentation {
     this.readRevision += 1;
     this.activationResetRevision += 1;
     this.updateRecovery('');
+    this.refreshRecoveryBusy = false;
+    this.updateRefreshRecovery('');
+    this.detailRecoveries = new Map();
     this.paint = {
       rows: [],
       jobs: [],
@@ -167,10 +203,39 @@ export class SharedDownloadPresentation {
 
   isCurrent(identity: string): boolean { return identity.length > 0 && this.opening?.identity === identity && this.opening.current(); }
 
+  private initialOpenRows(owner: ReaderRuntimeOwner, readingBook?: ShelfBook, seedBooks?: readonly ShelfBook[]): DownloadBookView[] {
+    const activationChecker = owner.currentLibraryActivationChecker?.();
+    const activationValid = activationChecker === undefined || activationChecker();
+    if (activationValid && this.savedOwner === owner && this.savedRows.length > 0) {
+      const cloned = cloneUnconfirmedDownloadRows(this.savedRows);
+      if (readingBook !== undefined) {
+        const readingKey = downloadKey(readingBook.sourceId, readingBook.bookId);
+        if (!cloned.some((row: DownloadBookView): boolean => row.key === readingKey)) {
+          cloned.push(new DownloadBookView(readingBook));
+        }
+      }
+      return cloned;
+    }
+    const seeded = new Map<string, ShelfBook>();
+    const addSeed = (book: ShelfBook): void => {
+      const key = downloadKey(book.sourceId, book.bookId);
+      if (!seeded.has(key)) seeded.set(key, book);
+    };
+    if (seedBooks !== undefined) {
+      for (const book of seedBooks) addSeed(book);
+    }
+    const coordinator = owner.downloads.getDownloadCoordinator();
+    if (typeof coordinator.books === 'function') {
+      for (const book of coordinator.books()) addSeed(book);
+    }
+    if (readingBook !== undefined) addSeed(readingBook);
+    return Array.from(seeded.values()).map((book: ShelfBook): DownloadBookView => new DownloadBookView(book));
+  }
+
   open(owner: ReaderRuntimeOwner, identity: string, isRouteCurrent: () => boolean, intent: SharedDownloadOpeningIntent,
-    readingBook: ShelfBook | undefined, _feedback: (message: string) => void): void {
+    readingBook: ShelfBook | undefined, _feedback: (message: string) => void, seedBooks?: readonly ShelfBook[]): void {
     this.retire();
-    const rows = intent.kind === 'resume' && this.savedOwner === owner ? cloneUnconfirmedDownloadRows(this.savedRows) : [];
+    const rows = this.initialOpenRows(owner, readingBook, seedBooks);
     this.bindSavedOwner(owner);
     const opening: DownloadOpening = {
       owner,
@@ -178,6 +243,7 @@ export class SharedDownloadPresentation {
       current: isRouteCurrent,
       core: new DownloadCore(owner),
       resetRevision: this.activationResetRevision,
+      readingBook,
     };
     this.opening = opening;
     if (intent.kind !== 'resume') {
@@ -195,6 +261,9 @@ export class SharedDownloadPresentation {
       hydratingKeys: [],
     };
     this.identity = identity;
+    this.refreshRecoveryBusy = false;
+    this.updateRefreshRecovery('');
+    this.detailRecoveries = new Map();
     this.updateRecovery(owner.downloads.getDownloadCoordinator().snapshot().error, true);
     this.unbind = owner.downloads.getDownloadCoordinator().subscribe((snapshot: SharedDownloadCoordinatorSnapshot): void => {
       if (!this.isSubscribeCurrent(opening, identity)) return;
@@ -224,6 +293,7 @@ export class SharedDownloadPresentation {
   }
 
   retire(): void {
+    this.clearTailFlush();
     this.unbind?.();
     this.unbind = undefined;
     this.opening?.core.dispose();
@@ -234,6 +304,9 @@ export class SharedDownloadPresentation {
     this.refreshingCounts.clear();
     this.bookRefreshInFlight.clear();
     this.bookRefreshQueued.clear();
+    this.refreshRecoveryBusy = false;
+    this.updateRefreshRecovery('');
+    this.detailRecoveries = new Map();
   }
 
   dispose(): void {
@@ -277,9 +350,10 @@ export class SharedDownloadPresentation {
     if (this.identity.length > 0) void this.reload(this.identity);
   }
 
-  async reload(identity: string, readingBook?: ShelfBook): Promise<void> {
+  async reload(identity: string, readingBook?: ShelfBook, retainRefreshRecovery: boolean = false): Promise<void> {
     const opening = this.opening;
     if (opening === undefined || !this.isCurrent(identity)) return;
+    this.clearTailFlush();
     const revision = ++this.reloadRevision;
     const baseCurrent = this.openingCurrent(opening, identity);
     const current = (): boolean => baseCurrent() && this.reloadRevision === revision;
@@ -288,16 +362,23 @@ export class SharedDownloadPresentation {
     this.bindSavedOwner(opening.owner);
     this.reloadHydrating.clear();
     if (this.view.detailKey.length > 0) this.reloadHydrating.add(this.view.detailKey);
-    this.publishPaintOnly(this.paint.rows, true, '');
+    if (!retainRefreshRecovery) {
+      this.refreshRecoveryBusy = false;
+      this.updateRefreshRecovery('');
+    }
+    this.publishPaintOnly(this.paint.rows, this.paint.rows.length === 0, '');
     try {
-      const shelf = await new BookshelfFlowGateway(opening.owner,
-        { readingState: 'all', sourceKind: 'all', contentKind: 'all' }, true).loadAll(current);
+      const results = await Promise.all([
+        new BookshelfFlowGateway(opening.owner,
+          { readingState: 'all', sourceKind: 'all', contentKind: 'all' }, false).loadAll(current),
+        opening.owner.downloads.getDownloadStorageGateway().completedBooks().catch(() => []),
+      ]);
+      const shelf = results[0];
+      const recovered = results[1];
       if (!current() || shelf === undefined) return;
       const combined = new Map<string, ShelfBook>(
         shelf.books.map((book: ShelfBook): [string, ShelfBook] => [downloadKey(book.sourceId, book.bookId), book]),
       );
-      const recovered = await opening.owner.downloads.getDownloadStorageGateway().completedBooks().catch(() => []);
-      if (!current()) return;
       for (const book of opening.owner.downloads.getDownloadCoordinator().books()) {
         const key = downloadKey(book.sourceId, book.bookId);
         if (!combined.has(key)) combined.set(key, book);
@@ -315,14 +396,17 @@ export class SharedDownloadPresentation {
           combined.set(key, fallback);
         }
       }
-      if (readingBook !== undefined) {
-        const key = downloadKey(readingBook.sourceId, readingBook.bookId);
+      const activeReadingBook = readingBook ?? opening.readingBook;
+      if (activeReadingBook !== undefined) {
+        const key = downloadKey(activeReadingBook.sourceId, activeReadingBook.bookId);
         if (!shelf.books.some((book: ShelfBook): boolean => downloadKey(book.sourceId, book.bookId) === key)) {
-          combined.set(key, readingBook);
+          combined.set(key, activeReadingBook);
         }
       }
       if (combined.size === 0) {
         this.reloadHydrating.clear();
+        this.refreshRecoveryBusy = false;
+        this.updateRefreshRecovery('');
         this.setRows([], false, '', []);
         return;
       }
@@ -338,13 +422,7 @@ export class SharedDownloadPresentation {
       const rows = Array.from(combined.values()).map((freshBook: ShelfBook): DownloadBookView => {
         const view = new DownloadBookView(freshBook);
         const prior = priorByKey.get(view.key);
-        if (prior !== undefined && prior.ready) {
-          view.ready = true;
-          view.confirmed = false;
-          view.catalogVersion = prior.catalogVersion;
-          view.chapters = prior.chapters;
-          view.kind = freshBook.contentKind ?? prior.kind;
-        }
+        if (prior !== undefined && prior.ready) copyUnconfirmedVisualState(view, prior);
         return view;
       });
       const detailKey = this.view.detailKey;
@@ -362,6 +440,8 @@ export class SharedDownloadPresentation {
       let cursor = 0;
       const pendingBatch = new Map<string, PendingQualificationEntry>();
       const flushPending = (stillLoading: boolean): void => {
+        this.clearTailFlush();
+        if (!current()) return;
         let nextRows = this.paint.rows;
         pendingBatch.forEach((entry: PendingQualificationEntry, key: string): void => {
           const applied = this.appliedQualificationSeq.get(key) ?? 0;
@@ -373,6 +453,15 @@ export class SharedDownloadPresentation {
         pendingBatch.clear();
         this.setRows(nextRows, stillLoading, '');
       };
+      const scheduleTailFlush = (): void => {
+        if (this.tailFlushTimer !== undefined) return;
+        this.tailFlushTimer = setTimeout((): void => {
+          this.tailFlushTimer = undefined;
+          if (!current() || pendingBatch.size === 0) return;
+          const queueDrained = cursor >= queue.length && this.reloadHydrating.size === 0;
+          flushPending(!queueDrained);
+        }, 0);
+      };
 
       const workerCount = Math.min(4, queue.length);
       const workers: Promise<void>[] = [];
@@ -383,7 +472,7 @@ export class SharedDownloadPresentation {
           cursor += 1;
           const target = queue[index];
           const seq = ++this.qualificationSeq;
-          const hydrated = await this.qualifiedRow(opening.core, target.book, current);
+          const hydrated = await this.qualifiedRow(opening.core, target.book, current, priorByKey.get(target.key));
           if (!current()) return;
           this.reloadHydrating.delete(target.key);
           const entry: PendingQualificationEntry = { seq, row: hydrated };
@@ -391,8 +480,10 @@ export class SharedDownloadPresentation {
           const hitDetail = this.view.detailKey.length > 0 && target.key === this.view.detailKey;
           const allDispatched = cursor >= queue.length;
           const queueDrained = allDispatched && this.reloadHydrating.size === 0;
-          if (hitDetail || pendingBatch.size >= 4 || allDispatched) {
+          if (hitDetail || pendingBatch.size >= 4 || queueDrained) {
             flushPending(!queueDrained);
+          } else if (allDispatched) {
+            scheduleTailFlush();
           }
         }
       };
@@ -400,14 +491,22 @@ export class SharedDownloadPresentation {
         workers.push(runWorker());
       }
       await Promise.all(workers);
+      this.clearTailFlush();
       if (current() && (pendingBatch.size > 0 || this.paint.loading || this.reloadHydrating.size > 0)) {
         this.reloadHydrating.clear();
         flushPending(false);
       }
+      if (current()) {
+        this.refreshRecoveryBusy = false;
+        this.updateRefreshRecovery('');
+      }
     } catch (error) {
       if (current()) {
+        const message = readingOfflineFailureHint(error as Error) || '下载列表暂时无法读取';
         this.reloadHydrating.clear();
-        this.publishPaintOnly(this.paint.rows, false, readingOfflineFailureHint(error as Error) || '下载列表暂时无法读取');
+        this.refreshRecoveryBusy = false;
+        this.publishPaintOnly(this.paint.rows, false, message);
+        this.updateRefreshRecovery(this.paint.rows.length > 0 ? message : '');
       }
     }
   }
@@ -448,7 +547,8 @@ export class SharedDownloadPresentation {
     this.publishHydratingKeys();
     let settled = false;
     try {
-      const row = await this.qualifiedRow(opening.core, book, current);
+      const prior = this.paint.rows.find((item: DownloadBookView): boolean => item.key === key);
+      const row = await this.qualifiedRow(opening.core, book, current, prior);
       if (!current()) return;
       this.decrementRefreshingCount(key);
       const applied = this.appliedQualificationSeq.get(key) ?? 0;
@@ -476,17 +576,36 @@ export class SharedDownloadPresentation {
     return next;
   }
 
-  private async qualifiedRow(core: DownloadCore, book: ShelfBook, current: () => boolean): Promise<DownloadBookView> {
+  private async qualifiedRow(core: DownloadCore, book: ShelfBook, current: () => boolean,
+    prior?: DownloadBookView): Promise<DownloadBookView> {
     try { return await core.rows(book, current); }
     catch (error) {
       const unavailable = new DownloadBookView(book);
+      if (prior !== undefined && prior.ready) copyUnconfirmedVisualState(unavailable, prior);
       unavailable.error = readingOfflineFailureHint(error as Error) || '章节状态暂时无法读取';
       return unavailable;
     }
   }
 
+  private buildDetailRecoveries(
+    rows: readonly DownloadBookView[],
+    hydratingKeys: readonly string[],
+  ): ReadonlyMap<string, DownloadDetailRecoveryView> {
+    const next = new Map<string, DownloadDetailRecoveryView>();
+    for (const row of rows) {
+      if (row.error.length === 0) continue;
+      const busy = hydratingKeys.includes(row.key);
+      next.set(row.key, {
+        view: this.buildRecoveryView(row.error, !busy, this.appliedQualificationSeq.get(row.key) ?? 0),
+        busy,
+      });
+    }
+    return next;
+  }
+
   private publishPaintOnly(rows: DownloadBookView[], loading: boolean, error: string,
     hydratingKeys: readonly string[] = this.currentHydratingKeys()): void {
+    this.detailRecoveries = this.buildDetailRecoveries(rows, hydratingKeys);
     this.paint = {
       rows,
       loading,
@@ -512,19 +631,46 @@ export class SharedDownloadPresentation {
   }
 
   async operate(identity: string, action: SharedDownloadAction, rows: DownloadBookView[], selected: DownloadChapter[] | undefined,
-    feedback: (message: string) => void): Promise<void> {
+    feedback: (message: string) => void, options?: SharedDownloadOperateOptions): Promise<void> {
     const opening = this.opening;
     if (opening === undefined || !this.isCurrent(identity)) return;
     const current = this.openingCurrent(opening, identity);
     if (!current()) return;
     const coordinator = opening.owner.downloads.getDownloadCoordinator();
+    const initiatedDetailKey = this.view.detailKey;
+    const fallbackTargets = freezeDownloadDispatchTargets(rows, this.paint.jobs, selected);
+    const explicitTargetMap = new Map<string, FrozenDownloadDispatchTarget>(
+      (options?.targets ?? []).map((target: FrozenDownloadDispatchTarget): [string, FrozenDownloadDispatchTarget] => [target.bookKey, target]),
+    );
+    const checkLivePresentation = options?.checkLiveView === true || options?.targets !== undefined;
+    const isTargetAdmitted = (target: FrozenDownloadDispatchTarget): boolean => {
+      if (!current()) return false;
+      if (options?.recheckBook !== undefined) {
+        return options.recheckBook(target, action);
+      }
+      if (!checkLivePresentation) {
+        return true;
+      }
+      if (this.view.detailKey !== initiatedDetailKey) {
+        return false;
+      }
+      const liveFilter = initiatedDetailKey.length === 0 ? this.view : undefined;
+      return recheckLiveDownloadDispatchTarget(target, action, this.paint.rows, this.paint.jobs, liveFilter) !== undefined;
+    };
     let accepted = 0, failed = 0;
     let lastFailure = '';
-    for (const row of rows) {
+    for (let index = 0; index < rows.length; index += 1) {
+      const row = rows[index];
+      const target = explicitTargetMap.get(row.key) ?? fallbackTargets[index];
       if (!current()) return;
-      if (action === 'delete' && !row.confirmed) {
+      if ((action === 'delete' || action === 'download') && !row.confirmed) {
         failed += 1;
         lastFailure = '目录仍在刷新确认，请稍后再试';
+        continue;
+      }
+      if (!isTargetAdmitted(target)) {
+        failed += 1;
+        lastFailure = '书籍状态或筛选条件已变化，已跳过未操作项';
         continue;
       }
       try {
@@ -537,6 +683,8 @@ export class SharedDownloadPresentation {
           book: row.book,
           chapterIndexes: available?.map(chapter => chapter.index),
           expectedCatalogVersion: action === 'delete' ? row.catalogVersion : undefined,
+          expectedAddedAt: target.addedAt,
+          admitBeforeDispatch: (): boolean => isTargetAdmitted(target),
           expectedChapters: expected?.map((chapter: DownloadChapter): SharedDownloadExpectedChapter => ({
             chapterIndex: chapter.index,
             chapterId: chapter.chapterId,
@@ -570,13 +718,39 @@ export class SharedDownloadPresentation {
     }
   }
 
-  private updateRecovery(message: string, force: boolean = false, canRetry: boolean = true): void {
-    if (!force && this.recovery.message === message) return;
-    this.recovery = { message, visible: message.length > 0, canRetry: canRetry && message.length > 0,
-      generation: ++this.recoveryRevision };
+  private buildRecoveryView(message: string, canRetry: boolean, generation: number): ReaderRecoveryView {
+    const visible = message.length > 0;
+    return { message, visible, canRetry: visible && canRetry, generation };
   }
 
-  async refreshStorage(identity: string): Promise<void> {
+  private updateRecovery(message: string, force: boolean = false, canRetry: boolean = true): void {
+    if (!force && this.recovery.message === message) return;
+    this.recovery = this.buildRecoveryView(message, canRetry, ++this.recoveryRevision);
+  }
+
+  private updateRefreshRecovery(message: string, canRetry: boolean = true): void {
+    if (message.length === 0 && !this.refreshRecovery.visible) return;
+    this.refreshRecovery = this.buildRecoveryView(message, canRetry, ++this.refreshRecoveryRevision);
+  }
+
+  async retryRefresh(identity: string, generation: number): Promise<void> {
+    if (this.opening === undefined || !this.isCurrent(identity) ||
+      generation !== this.refreshRecovery.generation || !this.refreshRecovery.canRetry ||
+      this.refreshRecoveryBusy) return;
+    this.refreshRecoveryBusy = true;
+    await this.reload(identity, undefined, true);
+  }
+
+  async retryDetailRefresh(identity: string, bookKey: string, generation: number): Promise<void> {
+    if (this.opening === undefined || !this.isCurrent(identity)) return;
+    const entry = this.detailRecoveries.get(bookKey);
+    if (entry === undefined || entry.busy || !entry.view.canRetry || entry.view.generation !== generation) return;
+    const row = this.paint.rows.find((item: DownloadBookView): boolean => item.key === bookKey);
+    if (row === undefined) return;
+    await this.refreshBook(identity, row.book);
+  }
+
+  async refreshStorage(identity: string, throwOnError: boolean = false): Promise<void> {
     const opening = this.opening;
     if (opening === undefined || !this.isCurrent(identity)) return;
     const current = this.openingCurrent(opening, identity);
@@ -585,8 +759,16 @@ export class SharedDownloadPresentation {
     try {
       const summary = await storage.summary();
       const policy = await storage.readPolicy();
-      if (current()) this.setStorage(summary, policy, this.paint.storageBusy);
-    } catch (_) { /* Unknown measurements stay empty. */ }
+      if (current()) this.setStorage(summary, policy, this.paint.storageBusy, '');
+    } catch (error) {
+      if (current()) {
+        const message = readingOfflineFailureHint(error as Error) || '存储状态刷新失败';
+        this.setStorage(this.paint.storage, this.paint.policy, this.paint.storageBusy, message);
+      }
+      if (throwOnError) {
+        throw error instanceof Error ? error : new Error(readingOfflineFailureHint(error as Error) || '存储状态刷新失败');
+      }
+    }
   }
 
   async storageAction(identity: string, requested: DownloadPolicy | undefined, feedback: (message: string) => void): Promise<void> {
@@ -594,26 +776,44 @@ export class SharedDownloadPresentation {
     if (opening === undefined || !this.isCurrent(identity) || this.paint.storageBusy) return;
     const current = this.openingCurrent(opening, identity);
     if (!current()) return;
-    this.setStorage(this.paint.storage, this.paint.policy, true);
+    this.setStorage(this.paint.storage, this.paint.policy, true, '');
+    let mutated = false;
+    let mutationMessage: string | undefined;
     try {
       if (requested === undefined) {
         const receipt = await opening.owner.downloads.getDownloadStorageGateway().cleanup();
-        if (current()) feedback(receipt.cleanupError === undefined ? '已清理可重建缓存' : '部分缓存暂时无法清理');
+        mutated = true;
+        mutationMessage = receipt.cleanupError === undefined ? '已清理可重建缓存' : '部分缓存暂时无法清理';
       } else {
         const result = await opening.owner.downloads.getDownloadStorageGateway().configurePolicy(requested);
-        if (current() && result.maintenanceMessage !== undefined) feedback(result.maintenanceMessage);
+        mutated = true;
+        if (current() && typeof result.capacityBytes === 'number' && typeof result.expiryDays === 'number') {
+          this.setStorage(this.paint.storage, { capacityBytes: result.capacityBytes, expiryDays: result.expiryDays }, true, '');
+        }
+        mutationMessage = result.maintenanceMessage ?? (result.readbackError !== undefined ? '设置已保存，存储信息暂未刷新' : undefined);
       }
-      if (current()) await this.refreshStorage(identity);
     } catch (_) {
       if (current()) feedback('暂时无法更新存储，请稍后重试');
-    } finally {
-      if (current()) this.setStorage(this.paint.storage, this.paint.policy, false);
     }
+    if (mutated && current()) {
+      try {
+        await this.refreshStorage(identity, true);
+        if (current() && mutationMessage !== undefined) feedback(mutationMessage);
+      } catch (_) {
+        if (current()) {
+          feedback(mutationMessage !== undefined
+            ? `${mutationMessage}；存储状态刷新失败`
+            : '存储设置已更新，但存储状态刷新失败');
+        }
+      }
+    }
+    if (current()) this.setStorage(this.paint.storage, this.paint.policy, false, this.paint.storageError);
   }
 
-  private setStorage(storage: DownloadStorageSummary, policy: DownloadPolicy | undefined, busy: boolean): void {
+  private setStorage(storage: DownloadStorageSummary, policy: DownloadPolicy | undefined, busy: boolean,
+    storageError: string | undefined = this.paint.storageError): void {
     this.paint = { rows: this.paint.rows, jobs: this.paint.jobs, loading: this.paint.loading,
-      error: this.paint.error, storage, policy, storageBusy: busy, hydratingKeys: this.paint.hydratingKeys };
+      error: this.paint.error, storage, policy, storageBusy: busy, storageError, hydratingKeys: this.paint.hydratingKeys };
   }
 
   async read(identity: string, book: DownloadBookView, chapter: DownloadChapter, control: SharedDownloadReadingControl,

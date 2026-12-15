@@ -1137,6 +1137,17 @@ test('bookshelf view switch preserves mounted projection buckets, drives BOOKSHE
   assert.equal(moreButtons.length, 1);
   assert.equal(moreButtons[0].actionEnabled, "this.mode === 'list'");
   assert.equal(moreButtons[0].interactive, 'this.feedbackEnabled');
+  assert.ok(moreButtons[0].leadingOverhang, 'shelf-list-more must constrain leading hit overhang');
+  assert.ok(moreButtons[0].trailingOverhang, 'shelf-list-more must constrain trailing hit overhang');
+  assert.ok(moreButtons[0].topOverhang, 'shelf-list-more must constrain top hit overhang');
+  assert.ok(moreButtons[0].bottomOverhang, 'shelf-list-more must constrain bottom hit overhang');
+
+  const segmentButtons = iconButtons.filter(props => props.specId === "'shelf-view-segment'");
+  assert.equal(segmentButtons.length, 2);
+  for (const segmentButton of segmentButtons) {
+    assert.ok(segmentButton.leadingOverhang, 'shelf-view-segment must receive leading hit constraint');
+    assert.ok(segmentButton.trailingOverhang, 'shelf-view-segment must receive trailing hit constraint');
+  }
 
   const filterButtons = iconButtons.filter(props => props.specId === "'shelf-section'");
   assert.equal(filterButtons.length, 1);
@@ -1226,7 +1237,16 @@ test('compact button matrix sizes and compact ReaderControlSpecs keep visual hei
   assert.equal(readSpecFields(specsTree, 'FORM_ACTION').get('height'), '44');
   assert.equal(readSpecFields(specsTree, 'RSS_DETAIL_BOTTOM').get('minHeight'), '44');
   assert.equal(readSpecFields(specsTree, 'SYNC_EMPTY_BACKUP').get('minHeight'), '44');
-  assert.equal(readSpecFields(specsTree, 'SHELF_LIST_MORE_ICON').get('boxSize'), '18');
+  assert.equal(readSpecFields(specsTree, 'SHELF_LIST_MORE_ICON').get('boxSize'), 'READER_SHELF_LIST_MORE_CONTROL_SIZE');
+  assert.equal(readSpecFields(specsTree, 'READER_CHAPTER_STEP_ICON').get('boxSize'), 'READER_CHAPTER_STEP_CONTROL_SIZE');
+  const resolversTree = parse('entry/src/main/ets/ui/foundation/ReaderSurfaceResolvers.ts');
+  const readConst = name => {
+    const matches = findNodes(resolversTree, n => ts.isVariableDeclaration(n) && n.name.getText() === name);
+    assert.equal(matches.length, 1, `Expected single ${name} declaration`);
+    return matches[0].initializer.getText();
+  };
+  assert.equal(readConst('READER_SHELF_LIST_MORE_CONTROL_SIZE'), '18');
+  assert.equal(readConst('READER_CHAPTER_STEP_CONTROL_SIZE'), '34');
   assert.equal(readSpecFields(specsTree, 'NAVIGATION_BACK_ICON').get('boxSize'), '32');
 });
 
@@ -1259,6 +1279,19 @@ test('ReaderButton, ReaderIconButton, and ReaderRecoveryAction decouple compact 
   const [iconBtn] = componentAttributes(method(iconTree, 'iconStack'), 'Button');
   assert.equal(iconBtn.attributes.get('controlSize')?.getText(),
     'resolveReaderIconButtonSpec(this.specId).boxSize < 44 ? ControlSize.SMALL : ControlSize.NORMAL');
+  assert.equal(iconBtn.attributes.get('responseRegion')?.getText(), 'this.hitRegion()');
+  const hitRegionMethod = method(iconTree, 'hitRegion');
+  const [resolverCall] = findNodes(hitRegionMethod, n => ts.isCallExpression(n) &&
+    n.expression.getText() === 'resolveReaderIconResponseRegion');
+  assert.ok(resolverCall, 'ReaderIconButton.hitRegion must delegate to resolveReaderIconResponseRegion');
+  assert.deepEqual(Object.keys(nodeProperties(resolverCall.arguments[1])).sort(), [
+    'bottomOverhang',
+    'leadingOverhang',
+    'minimumTargetSize',
+    'topOverhang',
+    'trailingOverhang',
+    'verticalTargetLimit',
+  ]);
 
   const recoveryTree = source('ui/feedback/ReaderRecoveryAction');
   const [recBtn] = componentAttributes(method(recoveryTree, 'build'), 'Button');
@@ -1366,4 +1399,570 @@ test('ReaderControlReplaceContent and ReaderFullDirectory pass explicit variant 
         `${rel} ReaderButton(${props.label}) missing explicit visualSize`);
     }
   }
+});
+
+test('#9 ReaderControlAppearanceContent Paper swatch uses 24vp r=8 color sample with separate 11fp label inside 44vp Button', () => {
+  const appearanceTree = source('features/reading/ui/ReaderControlAppearanceContent');
+  const paperRefs = findNodes(appearanceTree, node =>
+    ts.isIdentifier(node) && node.text === 'ReaderPaperBackground');
+  assert.equal(paperRefs.length, 0, 'Paper tile must render theme.swatch directly instead of ReaderPaperBackground full-tile card');
+
+  const appearanceStruct = findNodes(appearanceTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'ReaderControlAppearanceContent')[0];
+  const paperMethod = method(appearanceStruct, 'Paper');
+  const [btn] = componentAttributes(paperMethod, 'Button');
+  assert.ok(btn, 'Paper must wrap tile in outer Button');
+  const constraintProps = nodeProperties(btn.attributes.get('constraintSize'));
+  assert.equal(constraintProps?.minHeight, 'this.paperTileHeight()');
+
+  const swatchContainers = [
+    ...componentAttributes(paperMethod, 'Stack'),
+    ...componentAttributes(paperMethod, 'Row'),
+  ].filter(({ attributes }) => attributes.get('borderRadius')?.getText() === '8');
+  assert.equal(swatchContainers.length, 1, 'Paper swatch must be a 24vp r=8 color sample');
+  assert.equal(swatchContainers[0].attributes.get('height')?.getText(), '24');
+
+  const labels = componentAttributes(paperMethod, 'Text');
+  assert.ok(labels.some(({ attributes }) => attributes.get('fontSize')?.getText() === '11'),
+    'Paper theme name label must use 11fp');
+});
+
+test('#10 control modules unify outer width, TopStart Scroll alignment, More sheet padding, steppers, more pill, and switch rows', () => {
+  const appearanceTree = source('features/reading/ui/ReaderControlAppearanceContent');
+  const appearanceStruct = findNodes(appearanceTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'ReaderControlAppearanceContent')[0];
+  const settingsTree = source('features/reading/ui/ReaderControlSettingsContent');
+  const settingsStruct = findNodes(settingsTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'ReaderControlSettingsContent')[0];
+  const autoPageTree = source('features/reading/ui/ReaderControlAutoPageContent');
+  const autoPageStruct = findNodes(autoPageTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'ReaderControlAutoPageContent')[0];
+  const autoIslandTree = source('features/reading/ui/ReaderControlAutoPageIslandSection');
+  const autoIslandStruct = findNodes(autoIslandTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'ReaderControlAutoPageIslandSection')[0];
+  const ttsTree = source('features/reading/ui/ReaderControlTtsContent');
+  const ttsStruct = findNodes(ttsTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'ReaderControlTtsContent')[0];
+  const refinedTree = source('features/reading/ui/ReaderIslandRefinedControls');
+
+  // 1) QuickContent outer horizontal padding removed on Appearance & Settings
+  for (const [label, m] of [
+    ['Appearance.QuickContent', method(appearanceStruct, 'QuickContent')],
+    ['Settings.QuickContent', method(settingsStruct, 'QuickContent')],
+  ]) {
+    const outerCol = componentAttributes(m, 'Column')[0];
+    const padArg = outerCol?.attributes.get('padding');
+    const ok = padArg === undefined || (ts.isObjectLiteralExpression(padArg)
+      ? (() => {
+          const padProps = nodeProperties(padArg);
+          return padProps.left === undefined && padProps.right === undefined;
+        })()
+      : padArg.getText() === '0');
+    assert.ok(ok, `${label} outer Column must not add left/right inset inside 338vp slot`);
+  }
+
+  // 2) All Scroll containers align TopStart
+  for (const [label, container] of [
+    ['Appearance.build', method(appearanceStruct, 'build')],
+    ['Settings.build', method(settingsStruct, 'build')],
+    ['AutoPage.Details', method(autoPageStruct, 'Details')],
+    ['AutoPageIsland.islandContent', method(autoIslandStruct, 'islandContent')],
+    ['Tts.build', method(ttsStruct, 'build')],
+  ]) {
+    const scrolls = componentAttributes(container, 'Scroll');
+    assert.ok(scrolls.length >= 1, `${label} expected Scroll`);
+    for (const sc of scrolls) {
+      assert.equal(sc.attributes.get('align')?.getText(), 'Alignment.TopStart', `${label} Scroll must align TopStart`);
+    }
+  }
+
+  // 3) More detail subpages delegate horizontal 16vp inset solely to MoreDetailsModuleContent
+  for (const [label, m] of [
+    ['Appearance.MoreContent', method(appearanceStruct, 'MoreContent')],
+    ['Settings.MoreContent', method(settingsStruct, 'MoreContent')],
+    ['AutoPage.Details', method(autoPageStruct, 'Details')],
+  ]) {
+    const outerCol = componentAttributes(m, 'Column')[0];
+    const outerPad = outerCol?.attributes.get('padding');
+    assert.ok(outerPad !== undefined && ts.isObjectLiteralExpression(outerPad), `${label} outer Column expected padding object`);
+    const padProps = nodeProperties(outerPad);
+    assert.ok(padProps.left === undefined && padProps.right === undefined,
+      `${label} must not double-pad horizontally inside MoreDetailsModuleContent`);
+  }
+
+  // 4) Appearance metric steppers use ReaderSymbolStepButton
+  const metricStepCalls = findNodes(method(appearanceStruct, 'metricStepRow'), node =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    node.expression.getText() === 'ReaderSymbolStepButton');
+  assert.equal(metricStepCalls.length, 2, 'Appearance metricStepRow must use ReaderSymbolStepButton for - / +');
+
+  // 5) More pill unified + AutoPageIslandSection label
+  const moreBtnStruct = findNodes(appearanceTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'ReaderPanelMoreButton')[0];
+  const morePressArgs = findNodes(moreBtnStruct, n =>
+    ts.isNewExpression(n) && n.expression.getText() === 'ReaderPressFeedback')[0]?.arguments ?? [];
+  assert.match(morePressArgs[0]?.getText() ?? '', /TOK_READ_CIRCLE/, 'ReaderPanelMoreButton must use TOK_READ_CIRCLE background');
+  const moreBtnTexts = componentAttributes(method(moreBtnStruct, 'build'), 'Text');
+  assert.ok(moreBtnTexts.some(({ attributes }) => attributes.get('fontSize')?.getText() === '11.5'),
+    'ReaderPanelMoreButton must use 11.5fp label matching ReaderIslandTimerMoreRow');
+  const autoMoreProps = findNodes(method(autoIslandStruct, 'islandRows'), n =>
+    ts.isPropertyAssignment(n) && n.name.getText() === 'moreText');
+  assert.equal(autoMoreProps[0]?.initializer.getText(), "'更多配置'");
+
+  // 6) Switch rows share 13.5fp label font across Settings, TTS, and AutoPage.Details
+  const ttsToggleStruct = findNodes(ttsTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'ReaderTtsToggleRow')[0];
+  for (const [label, container] of [
+    ['Settings.Switch', method(settingsStruct, 'Switch')],
+    ['TtsToggleRow.build', method(ttsToggleStruct, 'build')],
+    ['AutoPage.Details', method(autoPageStruct, 'Details')],
+  ]) {
+    const texts = componentAttributes(container, 'Text');
+    assert.ok(texts.some(({ attributes }) => attributes.get('fontSize')?.getText() === '13.5'),
+      `${label} switch row label must use unified 13.5fp`);
+  }
+
+  // Also check TTS full column padding & Scroll TopStart alignment
+  const ttsScrolls = componentAttributes(method(ttsStruct, 'build'), 'Scroll');
+  assert.equal(ttsScrolls.length, 2);
+  const ttsFullCols = componentAttributes(method(ttsStruct, 'build'), 'Column');
+  const ttsFullPadArg = ttsFullCols[0]?.attributes.get('padding');
+  assert.ok(ttsFullPadArg !== undefined && ts.isObjectLiteralExpression(ttsFullPadArg));
+  const ttsFullPadProps = nodeProperties(ttsFullPadArg);
+  assert.ok(ttsFullPadProps.left === undefined && ttsFullPadProps.right === undefined,
+    'Tts.build full Column must not double-pad horizontally inside MoreDetailsModuleContent');
+
+  const timerMoreStruct = findNodes(refinedTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'ReaderIslandTimerMoreRow')[0];
+  const timerMorePressArgs = findNodes(timerMoreStruct, n =>
+    ts.isNewExpression(n) && n.expression.getText() === 'ReaderPressFeedback')[0]?.arguments ?? [];
+  assert.match(timerMorePressArgs[0]?.getText() ?? '', /TOK_READ_CIRCLE/);
+  const timerMoreTexts = componentAttributes(method(timerMoreStruct, 'action'), 'Text');
+  assert.ok(timerMoreTexts.some(({ attributes }) => attributes.get('fontSize')?.getText() === '11.5'),
+    'ReaderIslandTimerMoreRow must share 11.5fp label matching ReaderPanelMoreButton');
+});
+
+test('P1-A shared buttons apply controlSize before padding(0) and explicit size/modifier, and ReaderButtonFrameModifier clears zero padding', () => {
+  for (const [rel, methodName] of [
+    ['ui/controls/ReaderIconButton', 'iconStack'],
+    ['ui/controls/ReaderButton', 'build'],
+    ['ui/controls/ReaderButton', 'matrixButton'],
+    ['ui/feedback/ReaderRecoveryAction', 'build'],
+  ]) {
+    const m = method(source(rel), methodName);
+    const buttons = findNodes(m, node => node.kind === ts.SyntaxKind.EtsComponentExpression && node.expression.getText() === 'Button');
+    assert.ok(buttons.length >= 1, `${rel}.${methodName} Button`);
+    for (const component of buttons) {
+      const chain = componentChainCalls(component);
+      const names = chain.map(call => call.name);
+      const controlIdx = names.indexOf('controlSize');
+      const paddingIdx = names.indexOf('padding');
+      assert.ok(controlIdx >= 0, `${rel}.${methodName} missing controlSize`);
+      assert.ok(paddingIdx >= 0, `${rel}.${methodName} missing padding(0)`);
+      assert.equal(chain[paddingIdx].args[0]?.getText(), '0', `${rel}.${methodName} outer Button padding must be 0`);
+      assert.ok(controlIdx < paddingIdx, `${rel}.${methodName} must call .controlSize() before .padding(0)`);
+      for (const dim of ['width', 'height', 'constraintSize', 'attributeModifier']) {
+        const dimIdx = names.indexOf(dim);
+        if (dimIdx >= 0) {
+          assert.ok(controlIdx < dimIdx, `${rel}.${methodName} must call .controlSize() before .${dim}()`);
+        }
+      }
+    }
+  }
+
+  // Also audit every Button in ui/ that calls .controlSize()
+  for (const relPath of walkEtsFiles('entry/src/main/ets/ui')) {
+    const tree = parse(relPath);
+    for (const component of findNodes(tree, node => node.kind === ts.SyntaxKind.EtsComponentExpression && node.expression.getText() === 'Button')) {
+      const names = componentChainCalls(component).map(call => call.name);
+      const controlIdx = names.indexOf('controlSize');
+      if (controlIdx < 0) continue;
+      for (const after of ['padding', 'width', 'height', 'constraintSize', 'attributeModifier']) {
+        const afterIdx = names.indexOf(after);
+        if (afterIdx >= 0) {
+          assert.ok(controlIdx < afterIdx, `${relPath} Button must call .controlSize() before .${after}()`);
+        }
+      }
+    }
+  }
+
+  // ReaderButtonFrameModifier must explicitly zero padding when spec padding is 0
+  const buttonTree = source('ui/controls/ReaderButton');
+  const [frameClass] = findNodes(buttonTree, n => ts.isClassDeclaration(n) && n.name?.getText() === 'ReaderButtonFrameModifier');
+  const applyNormal = method(frameClass, 'applyNormalAttribute');
+  const paddingCalls = findNodes(applyNormal, n => attributeName(n) === 'padding');
+  assert.ok(paddingCalls.some(call => call.arguments[0]?.getText() === '0'),
+    'ReaderButtonFrameModifier must call instance.padding(0) when spec padding is 0');
+});
+
+test('P1-A #1 SourceCatalogRow check button restores 28x28 soft-tinted disc with 44vp touch target and login pill unifies border radius and geometry', () => {
+  const rowTree = source('features/source/ui/SourceCatalogRow');
+  const buttons = componentAttributes(rowTree, 'Button');
+  const checkBtn = buttons.find(({ attributes }) => attributes.get('id')?.getText().includes('reader-source-check:'));
+  const loginBtn = buttons.find(({ attributes }) => attributes.get('id')?.getText().includes('reader-source-login:'));
+  assert.ok(checkBtn && loginBtn);
+
+  const checkNames = componentChainCalls(checkBtn.component).map(call => call.name);
+  assert.ok(checkNames.indexOf('controlSize') >= 0 && checkNames.indexOf('controlSize') < checkNames.indexOf('padding'));
+  assert.equal(checkBtn.attributes.get('width')?.getText(), '28');
+  assert.equal(checkBtn.attributes.get('height')?.getText(), '28');
+  assert.equal(checkBtn.attributes.get('padding')?.getText(), '0');
+  assert.deepEqual(callArgs(checkBtn.attributes.get('responseRegion'), 'readerUnionTouchRegion').map(a => a.getText()), ['28', '28']);
+  const checkFeedback = callArgs(checkBtn.attributes.get('attributeModifier'), 'ReaderPressFeedback');
+  assert.notEqual(checkFeedback[0].getText(), 'Color.Transparent', 'check disc must paint 12% status soft tint instead of transparent');
+  assert.equal(checkFeedback[2].getText(), '14');
+  assert.equal(checkFeedback[3].getText(), '14');
+
+  const loginNames = componentChainCalls(loginBtn.component).map(call => call.name);
+  assert.ok(loginNames.indexOf('controlSize') >= 0 && loginNames.indexOf('controlSize') < loginNames.indexOf('padding'));
+  assert.equal(loginBtn.attributes.get('width')?.getText(), '60');
+  assert.equal(loginBtn.attributes.get('height')?.getText(), '28');
+  const loginBorder = nodeProperties(loginBtn.attributes.get('border'));
+  assert.equal(loginBorder.radius, '14', 'login outer border must explicitly include radius: 14');
+  const loginFeedback = callArgs(loginBtn.attributes.get('attributeModifier'), 'ReaderPressFeedback');
+  assert.equal(loginFeedback[2].getText(), '14');
+  assert.equal(loginFeedback[3].getText(), '14');
+  const [innerCircle] = componentAttributes(loginBtn.component.body, 'Stack');
+  assert.ok(innerCircle);
+  assert.equal(nodeProperties(innerCircle.attributes.get('border')).radius, '7', 'inner 14x14 circle border must include radius: 7');
+  const unscaledGlyphTexts = componentAttributes(innerCircle.component.body, 'Text').filter(({ attributes }) =>
+    !attributes.has('minFontScale') || !attributes.has('maxFontScale'));
+  assert.equal(unscaledGlyphTexts.length, 0, 'login inner 14x14 circle must not render system-scaled Text glyph');
+});
+
+test('P1-A #3 SourceJourneySurface and SourceCheckSheet unify filter chips, tags, search fields, form inputs, segments, and single-component footer', () => {
+  const checkTree = source('features/source/ui/SourceCheckSheet');
+  const footer = method(checkTree, 'sheetFooter');
+  const dockFooter = method(checkTree, 'dockFooter');
+  const footerDocks = componentsInNode(dockFooter, 'SourceActionDock');
+  const footerReaderButtons = [...componentsInNode(footer, 'ReaderButton'), ...componentsInNode(dockFooter, 'ReaderButton')];
+  assert.equal(footerDocks.length, 1, 'SourceCheckSheet.dockFooter must render a single SourceActionDock across all check phases');
+  assert.equal(footerReaderButtons.length, 0, 'SourceCheckSheet footer must not swap between SourceActionDock and ReaderButton');
+  assert.equal(propertyValue(footerDocks[0].arguments[0], 'secondaryLabel')?.getText(), 'this.footerState().secondaryLabel');
+  assert.equal(propertyValue(footerDocks[0].arguments[0], 'showCircle')?.getText(), 'false');
+
+  // Check FilterChip & ConfigChip unify to resolveSourceControlHeight('filterChip', ...) + ControlSize.SMALL
+  for (const structName of ['SourceCheckFilterChip', 'SourceCheckConfigChip']) {
+    const structDecl = findNodes(checkTree, n => n.kind === ts.SyntaxKind.StructDeclaration && n.name?.text === structName)[0];
+    assert.ok(structDecl, structName);
+    const [chipBtn] = componentAttributes(method(structDecl, 'build'), 'Button');
+    const names = componentChainCalls(chipBtn.component).map(call => call.name);
+    assert.ok(names.indexOf('controlSize') >= 0 && names.indexOf('controlSize') < names.indexOf('height'), `${structName} controlSize before height`);
+    assert.match(chipBtn.attributes.get('height')?.getText() ?? '', /resolveSourceControlHeight\('filterChip'/, `${structName} must use resolveSourceControlHeight('filterChip')`);
+  }
+
+  // Keyword TextInput in SourceCheckSheet uses unified form input height
+  const configSection = method(checkTree, 'configSection');
+  const [kwInput] = componentAttributes(configSection, 'TextInput');
+  assert.match(kwInput.attributes.get('height')?.getText() ?? '', /resolveSourceControlHeight\('formInput'/);
+
+  const journeyTree = source('features/source/ui/SourceJourneySurface');
+  const selectedTagMethod = method(journeyTree, 'selectedFilterTag');
+  const [selectedTagBtn] = componentAttributes(selectedTagMethod, 'Button');
+  const selectedTagNames = componentChainCalls(selectedTagBtn.component).map(call => call.name);
+  assert.ok(selectedTagNames.indexOf('controlSize') >= 0 && selectedTagNames.indexOf('controlSize') < selectedTagNames.indexOf('height'));
+  assert.match(selectedTagBtn.attributes.get('height')?.getText() ?? '', /resolveSourceControlHeight\('selectedTag'/);
+
+  const filterSection = method(journeyTree, 'filterSection');
+  const groupTrigger = componentAttributes(filterSection, 'Button')
+    .find(({ attributes }) => attributes.get('id')?.getText() === "'reader-source-group-trigger'");
+  assert.ok(groupTrigger);
+  assert.match(groupTrigger.attributes.get('height')?.getText() ?? '', /resolveSourceControlHeight\('filterChip'/);
+
+  const [catalogSearch] = componentAttributes(filterSection, 'TextInput');
+  assert.match(catalogSearch.attributes.get('height')?.getText() ?? '', /resolveSourceControlHeight\('searchField'/);
+
+  const filterSheet = method(journeyTree, 'groupSelectorSheetHeader');
+  const [groupSearch] = componentAttributes(filterSheet, 'TextInput');
+  assert.match(groupSearch.attributes.get('height')?.getText() ?? '', /resolveSourceControlHeight\('searchField'/);
+
+  const statusChip = componentAttributes(filterSection, 'Button')
+    .find(({ attributes }) => attributes.get('id')?.getText().includes('statusChipId'));
+  assert.ok(statusChip);
+  assert.match(statusChip.attributes.get('height')?.getText() ?? '', /resolveSourceControlHeight\('segmentChip'/);
+  const statusNames = componentChainCalls(statusChip.component).map(call => call.name);
+  assert.ok(statusNames.indexOf('controlSize') >= 0 && statusNames.indexOf('controlSize') < statusNames.indexOf('height'));
+});
+
+function propertyValue(obj, key) {
+  return obj?.properties?.find(prop => ts.isPropertyAssignment(prop) && prop.name.getText() === key)?.initializer;
+}
+
+test('P1-A #7 RulesManagementPage lays out import/export bundle actions equally at standard widths and stacks cleanly for narrow/large-font', () => {
+  const rulesTree = source('features/settings/ui/RulesManagementPage');
+  const listItems = method(rulesTree, 'pageListItems');
+  const bundleHelper = method(rulesTree, 'ruleBundleActions');
+  const bundleButtons = componentsInNode(bundleHelper, 'ReaderButton')
+    .map(n => nodeProperties(n.arguments[0]))
+    .filter(props => props.label === "'导入规则包'" || props.label === "'导出规则包'");
+  assert.equal(bundleButtons.length, 2);
+  for (const props of bundleButtons) {
+    assert.equal(props.visualSize, "'medium'", 'bundle action must explicitly bind visualSize');
+    assert.equal(props.layout, 'layout', 'bundle action must bind layout param (equal/full)');
+  }
+  const stackChecks = findNodes(listItems, n => ts.isCallExpression(n) && n.expression.getText() === 'shouldStackRulesBundleActions');
+  assert.equal(stackChecks.length, 1);
+  const wrapFlexes = componentsInNode(listItems, 'Flex');
+  assert.equal(wrapFlexes.length, 0, 'RulesManagementPage bundle buttons must not use intrinsic FlexWrap.Wrap');
+});
+
+function componentsInNode(scope, name) {
+  return findNodes(scope, node =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    node.expression.getText() === name);
+}
+
+test('P1-D #12: ReaderPanelFrame saves and applies finite raisedShape radius and ReaderCatalogContent.actionDock shares it across outer shadow and inner capsule', () => {
+  const frameTree = source('ui/surfaces/ReaderPanelFrame');
+  const frameClass = findNodes(frameTree, n => ts.isClassDeclaration(n) && n.name?.text === 'ReaderPanelFrame')[0];
+  assert.ok(frameClass !== undefined);
+  const frameFields = frameClass.members.filter(m => ts.isPropertyDeclaration(m) && m.name.getText() === 'raisedShape');
+  assert.equal(frameFields.length, 1, 'ReaderPanelFrame must declare private readonly raisedShape field');
+  const applyBody = method(frameClass, 'applyNormalAttribute');
+  const capsuleIf = findNodes(applyBody, n => ts.isIfStatement(n) &&
+    n.expression.getText() === "this.id === 'floating-action-capsule'")[0];
+  assert.ok(capsuleIf !== undefined);
+  const capsuleBorderRadiusCalls = findNodes(capsuleIf.thenStatement, n =>
+    ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === 'borderRadius');
+  assert.equal(capsuleBorderRadiusCalls.length, 1);
+  assert.notEqual(capsuleBorderRadiusCalls[0].arguments[0]?.getText(), '999',
+    'floating-action-capsule must use finite capsule radius instead of 999');
+
+  const catalog = source('features/reading/ui/ReaderCatalogContent');
+  const actionDock = method(catalog, 'actionDock');
+  const dockStacks = componentAttributes(actionDock, 'Stack');
+  assert.equal(dockStacks.length, 1);
+  const outerRadius = dockStacks[0].attributes.get('borderRadius');
+  assert.ok(outerRadius !== undefined);
+  assert.notEqual(outerRadius.getText(), '999',
+    'ReaderCatalogContent.actionDock outer shadow Stack must use finite radius instead of 999');
+  const [innerCol] = componentAttributes(actionDock, 'Column');
+  const frameModifier = callArgs(innerCol.attributes.get('attributeModifier'), 'ReaderPanelFrame');
+  assert.notEqual(frameModifier[3]?.getText(), 'undefined',
+    'ReaderCatalogContent.actionDock must pass resolved ReaderRaisedShape to ReaderPanelFrame');
+  assert.ok(findNodes(method(catalog, 'dockRaisedShape'), n =>
+    ts.isCallExpression(n) && n.expression.getText() === 'resolveReaderRaisedShape').length >= 1,
+  'ReaderCatalogContent.dockRaisedShape must resolve finite raised shape via resolveReaderRaisedShape');
+  assert.ok(findNodes(method(catalog, 'dockAreaHandler'), n =>
+    ts.isCallExpression(n) && n.expression.getText() === 'resolveReaderRaisedShape').length >= 1,
+  'ReaderCatalogContent.dockAreaHandler must resolve finite raised shape via resolveReaderRaisedShape');
+});
+
+test('P1-D #14: ReaderOptionGroup groove Control resolves fallback width and renders elevated thumb even before first onAreaChange', () => {
+  const group = source('ui/controls/ReaderOptionGroup');
+  const thumbMetricsBody = method(group, 'thumbMetrics');
+  const trackWidthCalls = findNodes(thumbMetricsBody, n =>
+    ts.isCallExpression(n) && n.expression.getText() === 'resolveGrooveThumbTrackWidth');
+  assert.equal(trackWidthCalls.length, 1, 'thumbMetrics must delegate to shared resolveGrooveThumbTrackWidth');
+  const grooveBody = method(group, 'grooveControl');
+  const thumbBranch = findNodes(grooveBody, n => ts.isIfStatement(n) &&
+    n.expression.getText() === 'this.thumbMetrics().visible')[0];
+  assert.ok(thumbBranch !== undefined);
+  assert.ok(thumbBranch.elseStatement !== undefined,
+    'ReaderOptionGroup.grooveControl must render fallback elevated thumb in Layer 4 when trackWidth is 0 on frame 1');
+  const thumbLaneReads = findNodes(thumbBranch.elseStatement, n =>
+    ts.isPropertyAccessExpression(n) && n.getText() === 'this.thumbLane');
+  assert.ok(thumbLaneReads.length >= 2,
+    'fallback Layer 4 must bind this.thumbLane directly across leading/trailing spacers');
+});
+
+test('P1-B #5 SourceJourneySurface filter trigger restores press feedback and filter sheet splits into fixed header, bounded virtualized List, and fixed footer', () => {
+  const journeyTree = source('features/source/ui/SourceJourneySurface');
+  const filterSection = method(journeyTree, 'filterSection');
+  const groupTrigger = componentAttributes(filterSection, 'Button')
+    .find(({ attributes }) => attributes.get('id')?.getText() === "'reader-source-group-trigger'");
+  assert.ok(groupTrigger, 'reader-source-group-trigger Button must exist');
+  assert.equal(pressMotion(groupTrigger.attributes), "this.press?.key === 'filterTrigger'");
+  const triggerFeedback = callArgs(groupTrigger.attributes.get('attributeModifier'), 'ReaderPressFeedback');
+  assert.equal(triggerFeedback[2]?.getText(), "'native'");
+  assert.equal(triggerFeedback[6]?.getText(), 'false');
+
+  const surfaceStruct = findNodes(journeyTree, n => n.kind === ts.SyntaxKind.StructDeclaration && n.name?.text === 'SourceJourneySurface')[0];
+  assert.ok(surfaceStruct, 'SourceJourneySurface struct must exist');
+  const buildMethod = method(surfaceStruct, 'build');
+  const filterSheetCall = componentsInNode(buildMethod, 'ReaderBottomSheet')
+    .find(node => propertyValue(node.arguments[0], 'nativeId')?.getText() === "'reader-source-filter-sheet'");
+  assert.ok(filterSheetCall, 'reader-source-filter-sheet ReaderBottomSheet must exist');
+  const sheetOpts = filterSheetCall.arguments[0];
+  assert.equal(propertyValue(sheetOpts, 'scrollable')?.getText(), 'false');
+  assert.equal(propertyValue(sheetOpts, 'hasHeader')?.getText(), 'true');
+  assert.equal(propertyValue(sheetOpts, 'hasFooter')?.getText(), 'true');
+  assert.equal(propertyValue(sheetOpts, 'fillSurfaceHeight'), undefined,
+    'filter sheet must keep native FIT_CONTENT and classic cover sheet modes intact');
+  assert.ok(propertyValue(sheetOpts, 'maxSurfaceHeight')?.getText().includes('groupFilterSheetLayout'));
+  assert.ok(propertyValue(sheetOpts, 'header')?.getText().includes('groupSelectorSheetHeader'));
+  assert.ok(propertyValue(sheetOpts, 'content')?.getText().includes('groupSelectorSheetBody'));
+  assert.ok(propertyValue(sheetOpts, 'footer')?.getText().includes('groupSelectorSheetFooter'));
+
+  const headerMethod = method(journeyTree, 'groupSelectorSheetHeader');
+  assert.equal(componentsInNode(headerMethod, 'ReaderBoundedSurfaceHeader').length, 1);
+  assert.equal(componentsInNode(headerMethod, 'TextInput').length, 1);
+
+  const bodyMethod = method(journeyTree, 'groupSelectorSheetBody');
+  assert.equal(componentsInNode(bodyMethod, 'Scroll').length, 0,
+    'filter sheet body must not wrap LazyForEach in Scroll -> Column');
+  const [groupList] = componentAttributes(bodyMethod, 'List');
+  assert.ok(groupList, 'filter sheet body must render a virtualized List');
+  assert.ok(componentsInNode(groupList.component, 'LazyForEach').length === 1);
+  assert.ok(componentsInNode(groupList.component, 'ListItem').length >= 3);
+  assert.equal(groupList.attributes.get('scrollBar')?.getText(), 'BarState.Off');
+  assert.ok(groupList.attributes.has('cachedCount'), 'filter sheet List must configure cachedCount');
+  assert.ok(
+    groupList.attributes.get('constraintSize')?.getText().includes('groupFilterSheetLayout'),
+    'filter sheet List must bind explicit maxHeight from groupFilterSheetLayout',
+  );
+  assert.ok(
+    findNodes(bodyMethod, n => ts.isCallExpression(n) && n.expression.getText() === 'this.groupSheetSummary').length >= 1,
+    'filter sheet must retain existing createSourceGroupCountsCache via groupSheetSummary()',
+  );
+
+  const footerMethod = method(journeyTree, 'groupSelectorSheetFooter');
+  assert.equal(componentsInNode(footerMethod, 'SourceActionButton').length, 2);
+});
+
+test('P1-C2 reverse handoff removes Blank onMorphActorVisible false-ready and shares real-actor readiness across AutoPage and TTS', () => {
+  const autoIslandTree = source('features/reading/ui/ReaderControlAutoPageIslandSection');
+  const autoIslandStruct = findNodes(autoIslandTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'ReaderControlAutoPageIslandSection')[0];
+  const autoContentTree = source('features/reading/ui/ReaderControlAutoPageContent');
+  const autoContentStruct = findNodes(autoContentTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'ReaderControlAutoPageContent')[0];
+  const ttsTree = source('features/reading/ui/ReaderControlTtsContent');
+  const ttsStruct = findNodes(ttsTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'ReaderControlTtsContent')[0];
+  const moduleTree = source('features/reading/ui/ReaderControlPanelModuleContent');
+
+  // 1) Neither AutoPage islandRows nor TTS morphActorPlayback attaches onVisibleAreaChange or onMorphActorVisible to Blank()
+  for (const [label, container] of [
+    ['ReaderControlAutoPageIslandSection.islandRows', method(autoIslandStruct, 'islandRows')],
+    ['ReaderControlTtsContent.morphActorPlayback', method(ttsStruct, 'morphActorPlayback')],
+  ]) {
+    const blanks = componentAttributes(container, 'Blank');
+    assert.ok(blanks.length >= 1, `${label} must retain Blank layout spacer while detached`);
+    for (const { component, attributes } of blanks) {
+      assert.equal(attributes.has('onVisibleAreaChange'), false, `${label} Blank() must not attach onVisibleAreaChange`);
+      const chainText = componentChainCalls(component).map(c => c.args.map(a => a.getText()).join(',')).join('\n');
+      assert.equal(chainText.includes('onMorphActorVisible'), false, `${label} Blank() must not call onMorphActorVisible`);
+    }
+  }
+
+  // 2) Real playback strip actors attach onVisibleAreaChange
+  const autoPlaybackStacks = componentAttributes(method(autoIslandStruct, 'islandPlayback'), 'Stack');
+  assert.equal(autoPlaybackStacks.length, 1);
+  assert.equal(autoPlaybackStacks[0].attributes.has('onVisibleAreaChange'), true);
+  assert.equal(autoPlaybackStacks[0].attributes.has('onAreaChange'), true);
+
+  const ttsPlaybackCols = componentAttributes(method(ttsStruct, 'morphActorPlayback'), 'Column');
+  assert.equal(ttsPlaybackCols.length, 1);
+  assert.equal(ttsPlaybackCols[0].attributes.has('onVisibleAreaChange'), true);
+  assert.equal(ttsPlaybackCols[0].attributes.has('onAreaChange'), true);
+
+  // 3) sourceDetached only detaches when launch.ownsControls (not launch.recovering), so real bar mounts on handoffPending
+  const sourceDetachedFn = findNodes(moduleTree, node =>
+    ts.isFunctionDeclaration(node) && node.name?.text === 'sourceDetached')[0];
+  assert.ok(sourceDetachedFn, 'sourceDetached helper must exist in ReaderControlPanelModuleContent');
+  const detachedText = sourceDetachedFn.getText();
+  assert.ok(detachedText.includes('launch.ownsControls'), 'sourceDetached must check launch.ownsControls');
+  assert.equal(detachedText.includes('recovering'), false, 'sourceDetached must not keep actor detached during launch.recovering');
+
+  // 4) Both AutoPage and TTS gate onMorphActorVisible on real actor readiness and sourceHandoffPending
+  const autoObserveText = method(autoContentStruct, 'observeVisible').getText();
+  const autoMeasureText = method(autoContentStruct, 'measureActor').getText();
+  const autoEmitText = method(autoContentStruct, 'emitHandoffVisibleIfReady').getText();
+  assert.ok(autoObserveText.includes('emitHandoffVisibleIfReady'), 'AutoPage observeVisible must delegate to emitHandoffVisibleIfReady');
+  assert.ok(autoMeasureText.includes('emitHandoffVisibleIfReady'), 'AutoPage measureActor must delegate to emitHandoffVisibleIfReady');
+  assert.ok(autoEmitText.includes('this.sourceHandoffPending'), 'AutoPage emitHandoffVisibleIfReady must gate on this.sourceHandoffPending');
+  assert.ok(autoEmitText.includes('!this.actorVisible') || autoEmitText.includes('this.actorVisible'), 'AutoPage emitHandoffVisibleIfReady must gate on actorVisible');
+  assert.ok(autoEmitText.includes('this.onMorphActorVisible'), 'AutoPage emitHandoffVisibleIfReady must call onMorphActorVisible');
+
+  const ttsUpdateText = method(ttsStruct, 'updateActor').getText();
+  assert.ok(ttsUpdateText.includes('this.sourceHandoffPending'), 'TTS updateActor must gate onMorphActorVisible on this.sourceHandoffPending');
+  assert.ok(ttsUpdateText.includes('this.actorVisible'), 'TTS updateActor must gate onMorphActorVisible on this.actorVisible');
+  assert.ok(ttsUpdateText.includes('this.onMorphActorVisible'), 'TTS updateActor must call onMorphActorVisible');
+});
+
+test('P1-B2 #1 SourceCatalogRow expresses unknown loginState honestly via sourceLoginAccessibilityText without 未登录', () => {
+  const rowTree = source('features/source/ui/SourceCatalogRow');
+  const stringLiterals = findNodes(rowTree, ts.isStringLiteralLike).map(n => n.text);
+  assert.equal(stringLiterals.includes('未登录'), false,
+    'SourceCatalogRow must never label unknown loginState as 未登录');
+  const loginBtn = componentAttributes(rowTree, 'Button')
+    .find(({ attributes }) => attributes.get('id')?.getText().includes('reader-source-login:'));
+  assert.ok(loginBtn, 'reader-source-login Button must exist');
+  const a11yText = loginBtn.attributes.get('accessibilityText')?.getText() ?? '';
+  assert.match(a11yText, /sourceLoginAccessibilityText\(this\.source\.name,\s*this\.source\.loginState\)/,
+    'login pill accessibilityText must delegate to sourceLoginAccessibilityText');
+});
+
+test('R2-E #2/#3 (ETS SDK AST): SharedDownloadScene aligns cached refresh failure to ReaderTransientFeedback + ReaderRecoveryAction, reserves ReaderRecoveryNotice for coordinator recovery, and binds SharedDownloadChapterRow menuEnabled', () => {
+  const sceneTree = source('features/downloads/ui/SharedDownloadScene');
+  const rowTree = source('features/downloads/ui/SharedDownloadChapterRow');
+  const etsComponents = (root, name) => findNodes(root, node =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    node.expression?.getText() === name);
+
+  // 1. SharedDownloadChapterRow declares @Prop menuEnabled and wires ReaderIconButton.actionEnabled to it
+  const rowStruct = findNodes(rowTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'SharedDownloadChapterRow')[0];
+  assert.ok(rowStruct, 'SharedDownloadChapterRow struct must exist');
+  const hasMenuEnabledProp = findNodes(rowStruct, node => ts.isPropertyDeclaration(node))
+    .some(prop => prop.name?.getText() === 'menuEnabled');
+  assert.equal(hasMenuEnabledProp, true, 'SharedDownloadChapterRow must declare menuEnabled @Prop');
+  const iconButtons = etsComponents(rowStruct, 'ReaderIconButton');
+  assert.equal(iconButtons.length, 1);
+  const iconProps = iconButtons[0].arguments?.[0]?.getText() ?? '';
+  assert.equal(iconProps.includes('actionEnabled: this.menuEnabled'), true);
+  assert.equal(iconProps.includes('actionEnabled: true'), false);
+
+  // 2. SharedDownloadScene passes menuEnabled: this.detail()?.confirmed === true to SharedDownloadChapterRow
+  const sceneChapterRows = etsComponents(sceneTree, 'SharedDownloadChapterRow');
+  assert.equal(sceneChapterRows.length, 1);
+  assert.equal(
+    (sceneChapterRows[0].arguments?.[0]?.getText() ?? '').includes('menuEnabled: this.detail()?.confirmed === true'),
+    true,
+  );
+
+  // 3. ReaderRecoveryNotice is strictly reserved for coordinatorRecoveryNotice (no ReaderRecoveryGroup / no refresh ReaderRecoveryNotice)
+  const recoveryNotices = etsComponents(sceneTree, 'ReaderRecoveryNotice');
+  assert.equal(recoveryNotices.length, 1, 'SharedDownloadScene must render exactly one ReaderRecoveryNotice (coordinatorRecoveryNotice)');
+  assert.equal(
+    (recoveryNotices[0].arguments?.[0]?.getText() ?? '').includes('reader-download:recovery'),
+    true,
+  );
+  assert.equal(etsComponents(sceneTree, 'ReaderRecoveryGroup').length, 0,
+    'SharedDownloadScene must not group ordinary refresh notices inside ReaderRecoveryGroup');
+  const boundedBody = method(sceneTree, 'hasBoundedRecovery').getText();
+  assert.equal(boundedBody.includes('this.recovery.visible'), true);
+  assert.equal(boundedBody.includes('hasAnyRefreshRecovery'), false,
+    'boundedOverlayVisible must strictly track unconfirmed coordinator recovery');
+  const standardPages = etsComponents(sceneTree, 'ReaderStandardPage');
+  assert.equal(standardPages.length, 1);
+  assert.equal(
+    (standardPages[0].arguments?.[0]?.getText() ?? '').includes('boundedOverlayVisible: this.hasBoundedRecovery()'),
+    true,
+  );
+
+  // 4. Ordinary cached refresh failures use ReaderTransientFeedback (with retry action) + local ReaderRecoveryAction retry entry
+  const feedbackCalls = findNodes(sceneTree, node => ts.isCallExpression(node) &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    node.expression.expression.getText() === 'this.transientFeedback' &&
+    node.expression.name.text === 'show');
+  assert.ok(feedbackCalls.length >= 1, 'SharedDownloadScene must publish cached refresh failures via this.transientFeedback.show');
+  const publishMethodText = method(sceneTree, 'publishRefreshFeedback').getText();
+  assert.ok(publishMethodText.includes('retryRefresh'), 'transient refresh feedback must wire retryRefresh action');
+  assert.ok(publishMethodText.includes('retryDetailRefresh'), 'transient refresh feedback must wire retryDetailRefresh action');
+
+  const disappearText = method(sceneTree, 'aboutToDisappear').getText();
+  assert.ok(disappearText.includes('this.transientFeedback.reset()'),
+    'SharedDownloadScene must reset transientFeedback on teardown');
+
+  const retryActions = etsComponents(sceneTree, 'ReaderRecoveryAction');
+  assert.equal(retryActions.length, 1, 'SharedDownloadScene must expose a local ReaderRecoveryAction retry slot for cached refresh failure');
+  const retryOverlayText = method(sceneTree, 'refreshRetryOverlay').getText();
+  assert.ok(retryOverlayText.includes('this.hasAnyRefreshRecovery()'));
+  assert.ok(retryOverlayText.includes('stopPropagation'), 'ReaderRecoveryAction slot must stop touch propagation');
+
+  // 5. Confirmation title reflects exact deleteBookCount when deleting books
+  const titleText = method(sceneTree, 'confirmationTitle').getText();
+  assert.ok(titleText.includes('this.deleteBookCount'), 'confirmationTitle must display exact deleteBookCount for book delete');
 });

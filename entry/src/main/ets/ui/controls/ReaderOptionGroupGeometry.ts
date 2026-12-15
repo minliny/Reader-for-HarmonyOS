@@ -139,6 +139,19 @@ export function resolveSegmentThumbMetrics(
   };
 }
 
+export function resolveGrooveThumbTrackWidth(
+  measuredTrackWidth: number,
+  controlWidth: number,
+  availableWidth: number,
+  measuredHostWidth: number,
+): number {
+  if (Number.isFinite(measuredTrackWidth) && measuredTrackWidth > 0) return measuredTrackWidth;
+  if (Number.isFinite(controlWidth) && controlWidth > 0) return controlWidth;
+  if (Number.isFinite(availableWidth) && availableWidth > 0) return availableWidth;
+  if (Number.isFinite(measuredHostWidth) && measuredHostWidth > 0) return measuredHostWidth;
+  return 0;
+}
+
 export function optionFilterAxisLabelWidth(fontScale: number): number {
   return Math.ceil(OPTION_FILTER_AXIS_LABEL_WIDTH * normalizeScale(fontScale));
 }

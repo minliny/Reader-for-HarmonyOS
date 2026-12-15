@@ -527,8 +527,12 @@ export struct ReaderMountedReadingScene {
       bottomStartText: this.pinnedChromeSnapshot().bottomStartText,
       bottomEndText: this.pinnedChromeSnapshot().bottomEndText,
       sessionVisible: this.overlayState.launchChromeOverlayActive() || this.pinnedChromeSnapshot().sessionVisible,
-      sessionWidth: this.pinnedChromeSnapshot().sessionWidth,
-      sessionHeight: this.pinnedChromeSnapshot().sessionHeight,
+      sessionWidth: this.overlayState.launchChromeOverlayActive() && this.overlayState.sessionLaunchFooterCapsuleWidth > 0
+        ? this.overlayState.sessionLaunchFooterCapsuleWidth
+        : this.pinnedChromeSnapshot().sessionWidth,
+      sessionHeight: this.overlayState.launchChromeOverlayActive() && this.overlayState.sessionLaunchFooterCapsuleHeight > 0
+        ? this.overlayState.sessionLaunchFooterCapsuleHeight
+        : this.pinnedChromeSnapshot().sessionHeight,
       layout: this.actors!.viewport.layoutSnapshot(),
       appearance: this.actors!.viewport.appearanceSnapshot(),
       incomingOpacity: 1,

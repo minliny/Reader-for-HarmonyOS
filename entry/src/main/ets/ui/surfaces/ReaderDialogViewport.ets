@@ -13,8 +13,8 @@ export struct ReaderDialogViewport {
   @Prop nativeId: string = '';
   @Prop @Watch('onTransitionSubjectChanged') transitionSubject: string = 'dialog';
   @Prop @Watch('refreshViewport') host: ReaderRectVp | undefined = undefined;
-  @Provide('readerDialogViewportWidth') viewportWidthVp: number = 0;
-  @Provide('readerDialogViewportHeight') viewportHeightVp: number = 0;
+  @State private viewportWidthVp: number = 0;
+  @State private viewportHeightVp: number = 0;
   scroller: Scroller = new Scroller();
   onViewportChange: (widthVp: number, heightVp: number) => void = (_widthVp: number, _heightVp: number): void => {};
   onScrollAppeared: () => void = (): void => {};

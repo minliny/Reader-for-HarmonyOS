@@ -169,3 +169,38 @@ test('an existing unknown gateway flush retries its accepted snapshot and honors
   assert.deepEqual(reader.admissions, []);
   assert.deepEqual(reader.state.voices, []);
 });
+
+test('ReaderTtsPreferenceHost.dispose retires choice observations and calls store.dispose()', async () => {
+  const calls: string[] = [];
+  let disposed = 0;
+  const pendingVoice = Promise.withResolvers<boolean>();
+  const store: ReaderTtsPreferenceStore = {
+    load: async () => createDefaultReaderTtsPreferencesSnapshot(),
+    writeFacts: () => ({
+      acceptedRevision: 0,
+      savedRevision: 0,
+      pendingReconciliation: false,
+      accepted: undefined,
+      saved: undefined,
+    }),
+    patch: async () => createDefaultReaderTtsPreferencesSnapshot(),
+    retryAccepted: async () => createDefaultReaderTtsPreferencesSnapshot(),
+    dispose: () => { disposed += 1; },
+  };
+  const host = new ReaderTtsPreferenceHost(store, {
+    captureOwner: () => () => true,
+    voices: () => voices,
+    publishVoices: () => {},
+    admit: () => {},
+    notice: () => {},
+    log: () => {},
+  });
+  host.changeVoice('en-US', 9, () => pendingVoice.promise, () => { calls.push('voice'); });
+  assert.equal(host.voiceChangePending(), true);
+  (host as unknown as { dispose: () => void }).dispose();
+  assert.equal(host.voiceChangePending(), false);
+  assert.equal(disposed, 1);
+  pendingVoice.resolve(true);
+  await setImmediate();
+  assert.deepEqual(calls, []);
+});

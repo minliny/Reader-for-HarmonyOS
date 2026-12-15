@@ -1,5 +1,9 @@
 import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../common/HarmonyCapabilityPolicy';
 import { canUseReaderNativeHostSurface, resolveReaderModalScrimColor } from '../../common/HarmonyCapabilityPolicy';
+import {
+  resolveReaderBottomSheetChromeScrimNative,
+  resolveReaderBottomSheetMaterialAndScrim,
+} from '../../common/ReaderBottomSheetFallback';
 import { acquireAppOverlayChrome, ReaderOverlayChromeLease, type ReaderWindowChromeStyleSpec } from '../../common/ReaderOverlayChromePort';
 import { readerUiScrimmedStatusChrome } from './ReaderOverlayChromeHelper';
 import { READER_LAYOUT_DEBUG_BUILD, ReaderLayoutOverlayRoot, newReaderLayoutModalId, publishReaderLayoutModal }
@@ -97,6 +101,7 @@ export struct ReaderBottomSheet {
     this.frameGeneration += 1;
     this.nativeSheetVisible = false;
     this.nativeSheetHostMounted = false;
+    this.effectiveNativeSheetMaterial = undefined;
     this.activePresentationMode = 'none';
     this.resetMeasuredBounds();
     this.clearCloseTimeout();
@@ -126,11 +131,24 @@ export struct ReaderBottomSheet {
   }
 
   private chromeClaimLease: ReaderOverlayChromeLease | undefined = undefined;
+  private effectiveNativeSheetMaterial: boolean | undefined = undefined;
 
   private chromeClaimToken(): string { return `bottom-sheet:${this.layoutModalId}`; }
 
+  private syncEffectiveNativeSheetMaterial(nextEffective: boolean): void {
+    if (nextEffective === this.effectiveNativeSheetMaterial) return;
+    this.effectiveNativeSheetMaterial = nextEffective;
+    if (this.mounted && this.visible && this.chromeClaimLease?.isActive()) {
+      this.chromeClaimLease.updateStyle(this.buildChromeStyle());
+    }
+  }
+
   private buildChromeStyle(): ReaderWindowChromeStyleSpec {
-    const useNative = this.usesNativeSheet() ? this.nativeSheetMaterial().native : false;
+    const useNative = resolveReaderBottomSheetChromeScrimNative(
+      this.usesNativeSheet(),
+      this.nativeSheetMaterial(),
+      this.effectiveNativeSheetMaterial,
+    );
     const scrimColor = resolveReaderModalScrimColor(this.appearancePreferences, this.scheme,
       readerAppColor(this.spec().hostMaskRole, this.scheme), false, useNative, true, false);
     return readerUiScrimmedStatusChrome(this.scheme, scrimColor);
@@ -185,6 +203,7 @@ export struct ReaderBottomSheet {
           this.releaseChromeClaim();
           this.opened = false;
           this.nativeSheetHostMounted = false;
+          this.effectiveNativeSheetMaterial = undefined;
           if (this.activePresentationMode === 'sheet') this.activePresentationMode = 'none';
           this.resetMeasuredBounds();
           this.reportLayoutModal();
@@ -258,6 +277,7 @@ export struct ReaderBottomSheet {
         const appearance = ++this.coverAppearance;
         this.clearCloseTimeout();
         this.releaseChromeClaim();
+        this.effectiveNativeSheetMaterial = undefined;
         this.coverReady = false;
         this.frameVisible = false;
         this.frameGeneration += 1;
@@ -283,9 +303,6 @@ export struct ReaderBottomSheet {
 
   private nativeSheetOptions(): SheetOptions {
     const material = this.nativeSheetMaterial();
-    const paint = readerNativeSheetSurfacePaint(material, this.scheme);
-    const scrimColor = resolveReaderModalScrimColor(this.appearancePreferences, this.scheme,
-      readerAppColor(this.spec().hostMaskRole, this.scheme), false, material.native, true, false);
     const options: SheetOptions = {
       height: this.fillSurfaceHeight && this.maxSurfaceHeight > 0 ? this.maxSurfaceCapHeight() : SheetSize.FIT_CONTENT,
       width: this.resolvedSheetWidth(),
@@ -293,11 +310,6 @@ export struct ReaderBottomSheet {
       dragBar: false,
       showClose: false,
       radius: { topLeft: this.spec().borderRadius, topRight: this.spec().borderRadius },
-      borderWidth: paint.border !== undefined ? { top: paint.border.width, left: paint.border.width, right: paint.border.width, bottom: 0 } : undefined,
-      borderColor: paint.border?.color,
-      blurStyle: paint.material === 'frosted' ? BlurStyle.COMPONENT_THICK : BlurStyle.NONE,
-      backgroundColor: paint.fill ?? Color.Transparent,
-      maskColor: scrimColor,
       onWillAppear: (): void => {
         if (!this.mounted) return;
         this.claimChrome();
@@ -316,6 +328,7 @@ export struct ReaderBottomSheet {
         const appearance = ++this.sheetAppearance;
         this.clearCloseTimeout();
         this.releaseChromeClaim();
+        this.effectiveNativeSheetMaterial = undefined;
         this.opened = false;
         this.nativeSheetVisible = false;
         if (this.activePresentationMode === 'sheet') this.activePresentationMode = 'none';
@@ -332,7 +345,24 @@ export struct ReaderBottomSheet {
         }
       },
     };
-    applyReaderSheetMaterial(options, material);
+    const appliedNative = applyReaderSheetMaterial(options, material);
+    const resolution = resolveReaderBottomSheetMaterialAndScrim(
+      this.usesNativeSheet(),
+      material,
+      appliedNative,
+      this.frameMaterial().frosted,
+    );
+    const effectiveMaterial = resolution.effectiveMaterial;
+    this.syncEffectiveNativeSheetMaterial(resolution.useNativeScrim);
+    const paint = readerNativeSheetSurfacePaint(effectiveMaterial, this.scheme);
+    options.borderWidth = paint.border !== undefined
+      ? { top: paint.border.width, left: paint.border.width, right: paint.border.width, bottom: 0 }
+      : undefined;
+    options.borderColor = paint.border?.color;
+    options.blurStyle = paint.material === 'frosted' ? BlurStyle.COMPONENT_THICK : BlurStyle.NONE;
+    options.backgroundColor = paint.fill ?? Color.Transparent;
+    options.maskColor = resolveReaderModalScrimColor(this.appearancePreferences, this.scheme,
+      readerAppColor(this.spec().hostMaskRole, this.scheme), false, resolution.useNativeScrim, true, false);
     return options;
   }
 

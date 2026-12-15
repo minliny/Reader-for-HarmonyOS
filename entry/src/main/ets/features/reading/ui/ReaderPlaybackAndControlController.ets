@@ -1407,7 +1407,7 @@ export class ReaderPlaybackAndControlController {
     this.clearTtsChapterEndTimer();
     this.ttsStartGeneration += 1;
     this.ttsPreparation.reset();
-    this.ttsPreferences?.retireChoiceObservations();
+    this.ttsPreferences?.dispose();
     this.ttsPreferences = undefined;
     if (this.sourceSwitchFadeTimer >= 0) {
       clearTimeout(this.sourceSwitchFadeTimer);

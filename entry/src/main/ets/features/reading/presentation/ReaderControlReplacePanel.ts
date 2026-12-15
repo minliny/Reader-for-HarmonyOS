@@ -136,7 +136,11 @@ export class ReaderControlReplacePanel {
       if (wasUncertain) this.reading.reloadContent(session.lifecycleToken, session.bookId);
     } catch (error) {
       if (isCurrent()) {
-        this.view.publishState(failReaderControlReplaceRequest(this.view.readState(), ticket, (error as Error).message));
+        const before = this.view.readState();
+        const detail = (error as Error).message;
+        const message = before.canonicalReloadRequired && !before.writeUncertain && !detail.includes('列表刷新失败')
+          ? this.formatRefreshFailure('规则已更新', detail) : detail;
+        this.view.publishState(failReaderControlReplaceRequest(before, ticket, message));
       }
       if (error instanceof Error) throw error;
       throw new Error((error as Error).message);
@@ -171,6 +175,16 @@ export class ReaderControlReplacePanel {
     const session = this.reading.session();
     const panelGeneration = this.panelGeneration;
     if (!this.panelCurrent(session, panelGeneration)) throw new Error('规则面板已关闭');
+    const preflight = this.view.readState();
+    const shared = this.rules.snapshot();
+    if (shared.busy || shared.blocked || shared.confirmation === 'unknown') {
+      throw new Error(shared.message || '另一规则操作尚未确认');
+    }
+    if (preflight.mutationPending || preflight.writeBlocked || preflight.writeUncertain ||
+      preflight.canonicalReloadRequired || preflight.status !== 'ready' ||
+      (this.mutation?.lifecycleToken === session.lifecycleToken && this.mutation.bookId === session.bookId)) {
+      throw new Error('请先完成或重新核对当前替换规则操作');
+    }
     const document = await pick();
     if (document === undefined) return;
     if (!this.panelCurrent(session, panelGeneration)) throw new Error('导入选择已过期');
@@ -219,6 +233,7 @@ export class ReaderControlReplacePanel {
     const canDispatch = (): boolean => ownsWrite() && this.panelCurrent(session, panelGeneration) &&
       readerControlReplaceTicketCurrent(this.view.readState(), ticket);
     let needsReload = false;
+    let importedCount: number | undefined = undefined;
     try {
       const positionCurrent = await this.reading.persistPosition();
       const canMutate = (): boolean => canDispatch() && positionCurrent();
@@ -230,6 +245,7 @@ export class ReaderControlReplacePanel {
       } else if ('deletedId' in commit) {
         this.view.publishState(admitReaderControlReplaceDeletion(this.view.readState(), ticket, commit.deletedId));
       } else {
+        importedCount = commit.imported;
         this.view.publishState(admitReaderControlReplaceImport(this.view.readState(), ticket));
       }
       needsReload = 'imported' in commit;
@@ -249,7 +265,31 @@ export class ReaderControlReplacePanel {
       if (this.mutation === mutation) this.mutation = undefined;
     }
     // An import read belongs to the current same-book panel, even if it reopened during the write.
-    if (needsReload && this.panelCurrent(session, this.panelGeneration)) await this.reload();
+    if (needsReload && this.panelCurrent(session, this.panelGeneration)) {
+      const reloadPanelGeneration = this.panelGeneration;
+      const expectedSessionKey = `${session.sourceId}:${session.bookId}:${session.lifecycleToken}`;
+      try {
+        await this.reload();
+      } catch (error) {
+        if (importedCount !== undefined) {
+          const detail = (error as Error).message;
+          const summary = importedCount > 0 ? `已导入 ${importedCount} 条规则` : '导入已确认';
+          const message = this.formatRefreshFailure(summary, detail);
+          if (this.panelCurrent(session, reloadPanelGeneration) &&
+            this.view.readState().sessionKey === expectedSessionKey) {
+            const latest = copyReaderControlReplaceState(this.view.readState());
+            latest.errorMessage = message;
+            this.view.publishState(latest);
+          }
+          throw new Error(message);
+        }
+        throw error as Error;
+      }
+    }
+  }
+
+  private formatRefreshFailure(summary: string, detail: string): string {
+    return detail.includes('列表刷新失败') ? `${summary}，${detail}` : `${summary}，列表刷新失败：${detail}`;
   }
 
   private projectWriteFacts(): void {

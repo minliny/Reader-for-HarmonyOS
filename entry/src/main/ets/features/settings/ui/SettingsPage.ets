@@ -15,7 +15,7 @@ import { LocalRecoveryPanel } from '../../bookshelf/ui/LocalRecoveryPanel';
 import { ReaderWebDavConfigPage } from '../../sync/ui/ReaderWebDavConfigPage';
 import { ReaderWebDavLibraryPanel } from '../../sync/ui/ReaderWebDavLibraryPanel';
 import { readerHarmonyCapabilities } from '../../../common/HarmonyCapabilityProbe';
-import { isReaderNativeChromeStyle, type ReaderNavigationPreferenceChange,
+import { isReaderNativeChromeStyle, resolveReaderAppearanceTransitionTiming, type ReaderNavigationPreferenceChange,
   type ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import type { ReaderControlAlignment } from '../../../common/reading/ReaderControlPlacement';
 import { AppTopBar } from '../../../ui/chrome/AppTopBar';
@@ -84,6 +84,7 @@ struct SettingsSwitchRow {
   @Prop secondaryText: string = '';
   @Prop value: boolean = false;
   @Prop blocked: boolean = false;
+  @Prop isBusy: boolean = false;
   @Prop navigationGeneration: number = 0;
   isCurrent: () => boolean = (): boolean => false;
   onChange: (value: boolean) => void = (_value: boolean): void => {};
@@ -94,6 +95,7 @@ struct SettingsSwitchRow {
       ReaderToggle({ value: this.value, accessibilityLabel: this.label,
         inputIdentity: `${this.navigationGeneration}:${this.label}`,
         actionEnabled: !this.blocked,
+        isBusy: this.isBusy,
         onToggle: (next: boolean): void => { if (this.isCurrent() && !this.blocked) this.onChange(next); } });
     }
   }
@@ -190,6 +192,7 @@ export struct SettingsPage {
   @StorageLink('readerDeveloperToolsUnlocked') private developerToolsUnlocked: boolean = false;
   @State private subpage: SettingsSubpage = 'root';
   @State private saving: boolean = false;
+  @State private appearanceSwitching: boolean = false;
   @State private localBusy: boolean = false;
   @State private remoteBusy: boolean = false;
   @State private remoteRequestPending: boolean = false;
@@ -211,6 +214,7 @@ export struct SettingsPage {
   private licenseOpening: number = 0;
   private versionTapCount: number = 0;
   private versionTapTimestamp: number = 0;
+  private appearanceSwitchTimer: number = -1;
   private mounted: boolean = false;
   private bridge: string = '';
   private remoteBack: (() => boolean) | undefined;
@@ -240,6 +244,7 @@ export struct SettingsPage {
   aboutToAppear(): void { this.mounted = true; this.sectionChanged(); }
   aboutToDisappear(): void {
     this.mounted = false;
+    this.clearAppearanceSwitchCooldown();
     this.versionTapCount = 0;
     this.versionTapTimestamp = 0;
     this.alerts.retire();
@@ -247,6 +252,7 @@ export struct SettingsPage {
   }
   private sectionChanged(): void {
     if (!this.mounted) return;
+    this.clearAppearanceSwitchCooldown();
     this.versionTapCount = 0;
     this.versionTapTimestamp = 0;
     if (this.subpage === 'webdav') this.webdavBusy = false;
@@ -456,11 +462,13 @@ export struct SettingsPage {
       SettingsSwitchRow({ label: '系统原生外观',
         secondaryText: '使用系统导航栏材质与沉浸边框',
         value: isReaderNativeChromeStyle(this.navigation),
-        blocked: this.saving || this.navigationPending, navigationGeneration: this.navigationGeneration,
+        isBusy: this.saving || this.appearanceSwitching,
+        blocked: this.saving || this.navigationPending || this.appearanceSwitching,
+        navigationGeneration: this.navigationGeneration,
         isCurrent: (): boolean => this.current(),
         onChange: (enabled: boolean): void => {
           const change: ReaderNavigationPreferenceChange = { override: enabled ? 'systemNative' : 'unset' };
-          void this.change(this.navigationGeneration, (): Promise<void> => ReaderNavigationAppearancePreferences.save(change), '原生外观暂未保存');
+          void this.saveNavigationAppearance(this.navigationGeneration, change, '原生外观暂未保存');
         } });
       ReaderFormRow({ label: '渲染模式',
         secondaryText: !isReaderNativeChromeStyle(this.navigation)
@@ -469,11 +477,11 @@ export struct SettingsPage {
             ? '性能优先（减少动态模糊开销）'
             : '效果优先（启用完整纸感与模糊）',
         disclosure: true,
-        actionEnabled: !this.saving && !this.navigationPending,
+        actionEnabled: !this.saving && !this.navigationPending && !this.appearanceSwitching,
         onAction: (): void => {
           const next = this.navigation.renderMode === 'performance' ? 'quality' : 'performance';
           const change: ReaderNavigationPreferenceChange = { renderMode: next };
-          void this.change(this.navigationGeneration, (): Promise<void> => ReaderNavigationAppearancePreferences.save(change), '渲染模式暂未保存');
+          void this.saveNavigationAppearance(this.navigationGeneration, change, '渲染模式暂未保存');
         } });
       SettingsSwitchRow({ label: '减少动态效果',
         secondaryText: this.systemMotion ? '已跟随系统减少动态效果' : '减弱过渡动画与微动效',
@@ -701,6 +709,34 @@ export struct SettingsPage {
     const value: ReaderSmartGestureSettings = { enabled, tapAction };
     void this.change(generation, (): Promise<void> => ReaderSmartGesturePreferences.select(value,
       (): boolean => this.current(generation, 'general')), '智慧手势暂未保存');
+  }
+  private clearAppearanceSwitchCooldown(): void {
+    if (this.appearanceSwitchTimer >= 0) clearTimeout(this.appearanceSwitchTimer);
+    this.appearanceSwitchTimer = -1;
+    this.appearanceSwitching = false;
+  }
+  private startAppearanceSwitchCooldown(): void {
+    this.clearAppearanceSwitchCooldown();
+    const timing = resolveReaderAppearanceTransitionTiming(this.reduceMotion);
+    if (!this.mounted || timing.reducedMotion || timing.totalMs <= 0) return;
+    this.appearanceSwitching = true;
+    this.appearanceSwitchTimer = setTimeout((): void => {
+      this.appearanceSwitchTimer = -1;
+      if (this.mounted) this.appearanceSwitching = false;
+    }, timing.totalMs);
+  }
+  private async saveNavigationAppearance(
+    generation: number,
+    change: ReaderNavigationPreferenceChange,
+    failure: string,
+  ): Promise<void> {
+    if (this.saving || this.appearanceSwitching || this.navigationPending || !this.current(generation, 'general')) return;
+    let saved = false;
+    await this.change(generation, async (): Promise<void> => {
+      await ReaderNavigationAppearancePreferences.save(change);
+      saved = true;
+    }, failure);
+    if (saved) this.startAppearanceSwitchCooldown();
   }
   private async change(generation: number, action: () => Promise<void>, failure: string): Promise<void> {
     const section = this.activeSection;

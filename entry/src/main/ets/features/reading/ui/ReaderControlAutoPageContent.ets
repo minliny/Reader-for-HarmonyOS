@@ -32,8 +32,13 @@ import {
   type ReaderAutoPageStatus,
 } from './ReaderAutoPageState';
 import { ReaderControlAutoPageIslandSection } from './ReaderControlAutoPageIslandSection';
-import { readerControlPlaybackSourceKind, type ReaderControlPlaybackMeasuredRect } from './ReaderControlLayout';
+import {
+  readerControlPlaybackSourceKind,
+  resolveReaderPanelControlMetrics,
+  type ReaderControlPlaybackMeasuredRect,
+} from './ReaderControlLayout';
 import { readerControlAutoPageTimerEditable, type ReaderControlForm } from '../presentation/ReaderControlState';
+import { resolveAutoPageMountEffect, shouldRunAutoPagePulse } from '../presentation/ReaderControlMoreSheetState';
 import { readerSessionMorphActorId, type ReaderSessionMorphSourceKind } from './ReaderSessionMorphState';
 
 function readerControlAutoPagePageTurnStyleName(style: ReaderPageTurnStyle): string {
@@ -54,7 +59,7 @@ export struct ReaderControlAutoPageContent {
   @Prop moreSheetMode: boolean = false;
   @Prop sourceOnly: 'none' | 'quick' | 'full' = 'none';
   @Prop @Watch('sourceChanged') sourceDetached: boolean = false;
-  @Prop sourceHandoffPending: boolean = false;
+  @Prop @Watch('sourceChanged') sourceHandoffPending: boolean = false;
   @Prop sourceTransferGeneration: number = 0;
   @Prop fontScale: number = 1;
   @Prop chapterTitle: string = '';
@@ -100,14 +105,17 @@ export struct ReaderControlAutoPageContent {
   private mounting: number = 0;
   private mounted: boolean = false;
   private pulsingVisible: boolean = false;
+  private actorVisible: boolean = false;
   private measured: ReaderControlPlaybackMeasuredRect | undefined = undefined;
   private measuredScroll: number = 0;
   private measuredRevision: number = -1;
   private readonly scroller: Scroller = new Scroller();
 
   aboutToAppear(): void {
-    if (this.sourceOnly !== 'none' || this.moreSheetMode) return;
+    const mount = resolveAutoPageMountEffect(this.sourceOnly, this.moreSheetMode);
+    if (!mount.markMounted) return;
     this.mounted = true;
+    if (!mount.prepareFonts) return;
     const generation = ++this.mounting;
     const families: string[] = [READER_FONT_NOTO_SANS_SC_UI_REGULAR, READER_FONT_NOTO_SANS_SC_UI_MEDIUM, READER_FONT_INTER];
     void Promise.all(families.map((family: string): Promise<void> => prepareReaderFontFamily(family)))
@@ -124,6 +132,8 @@ export struct ReaderControlAutoPageContent {
     this.rowPress.cancel();
     this.mounted = false;
     this.mounting++;
+    this.measured = undefined;
+    this.actorVisible = false;
     this.clearSpeedPreview();
     this.syncPulse();
   }
@@ -142,14 +152,27 @@ export struct ReaderControlAutoPageContent {
   }
 
   private syncPulse(): void {
-    const running = this.mounted && this.pulsingVisible && this.foreground && !this.reducedMotion &&
-      !this.sourceDetached && this.status === 'running' && this.actionable();
+    const running = shouldRunAutoPagePulse({
+      mounted: this.mounted,
+      moreSheetMode: this.moreSheetMode,
+      pulsingVisible: this.pulsingVisible,
+      foreground: this.foreground,
+      reducedMotion: this.reducedMotion,
+      sourceDetached: this.sourceDetached,
+      status: this.status,
+      actionable: this.actionable(),
+    });
     if (running === this.pulse) return;
     const timing = motionAnimateParam('reader.autoPage.pulse.half');
-    this.getUIContext().animateTo(
-      running ? { duration: timing.duration, curve: timing.curve, iterations: -1, playMode: PlayMode.Alternate } : { duration: 0 },
-      (): void => { this.pulse = running; },
-    );
+    try {
+      this.getUIContext().animateTo(
+        running ? { duration: timing.duration, curve: timing.curve, iterations: -1, playMode: PlayMode.Alternate } : { duration: 0 },
+        (): void => { this.pulse = running; },
+      );
+    } catch (_detached) {
+      // A detached or tearing-down UIContext falls back directly to the target pulse state.
+      this.pulse = running;
+    }
   }
 
   private kind(): ReaderSessionMorphSourceKind {
@@ -157,9 +180,22 @@ export struct ReaderControlAutoPageContent {
   }
 
   private sourceChanged(): void {
-    this.measured = undefined;
-    if (this.sourceDetached) this.clearSpeedPreview();
+    if (this.sourceDetached) {
+      this.measured = undefined;
+      this.actorVisible = false;
+      this.clearSpeedPreview();
+    } else {
+      this.emitHandoffVisibleIfReady();
+    }
     this.syncPulse();
+  }
+
+  private emitHandoffVisibleIfReady(): void {
+    if (!this.mounted || this.moreSheetMode || this.sourceOnly !== 'none' || this.sourceDetached || !this.sourceHandoffPending ||
+      !this.actorVisible || this.measured === undefined || this.measured.width <= 0 || this.measured.height <= 0) {
+      return;
+    }
+    this.onMorphActorVisible(this.kind());
   }
 
   private readScrollY(): number {
@@ -173,15 +209,19 @@ export struct ReaderControlAutoPageContent {
 
   private measureActor(area: Area): void {
     if (this.sourceOnly !== 'none' || this.sourceDetached) return;
+    const width = Number(area.width);
+    const height = Number(area.height);
+    if (width <= 0 || height <= 0) return;
     this.measured = {
       left: Number(area.globalPosition.x),
       top: Number(area.globalPosition.y),
-      width: Number(area.width),
-      height: Number(area.height),
+      width,
+      height,
     };
     this.measuredScroll = this.readScrollY();
     this.measuredRevision = this.metricsRevision;
     this.reportActor();
+    this.emitHandoffVisibleIfReady();
   }
 
   private reportActor(): void {
@@ -193,9 +233,10 @@ export struct ReaderControlAutoPageContent {
   }
 
   private observeVisible(visible: boolean, ratio: number): void {
-    if (!visible || ratio <= 0 || this.sourceDetached || this.sourceOnly !== 'none') return;
+    this.actorVisible = visible && ratio > 0 && !this.sourceDetached && this.sourceOnly === 'none';
+    if (!this.actorVisible) return;
     this.reportActor();
-    this.onMorphActorVisible(this.kind());
+    this.emitHandoffVisibleIfReady();
   }
 
   private effectiveSpeed(): number {
@@ -261,7 +302,6 @@ export struct ReaderControlAutoPageContent {
       playbackOnly,
       sourceOnly: this.sourceOnly,
       sourceDetached: this.sourceDetached,
-      sourceHandoffPending: this.sourceHandoffPending,
       sourceTransferGeneration: this.sourceTransferGeneration,
       availableWidth: this.availableWidth,
       availableHeight: this.availableHeight,
@@ -286,8 +326,11 @@ export struct ReaderControlAutoPageContent {
       speedSliderId: 'reader-auto-speed-slider',
       speedReadoutId: 'reader-auto-speed-current',
       scroller: this.scroller,
-      onMorphActorVisible: (kind: ReaderSessionMorphSourceKind): void => this.onMorphActorVisible(kind),
-      onMorphActorRetired: (generation: number, actorId: string): void => this.onMorphActorRetired(generation, actorId),
+      onMorphActorRetired: (generation: number, actorId: string): void => {
+        this.measured = undefined;
+        this.actorVisible = false;
+        this.onMorphActorRetired(generation, actorId);
+      },
       onMeasureActor: (area: Area): void => this.measureActor(area),
       onReportActorVisible: (visible: boolean, ratio: number): void => this.observeVisible(visible, ratio),
       onReportMorphActor: (): void => this.reportActor(),
@@ -327,7 +370,8 @@ export struct ReaderControlAutoPageContent {
           onAction: (): void => this.editTimer(minutes, -1),
         });
         Text(String(this.timerValue(minutes)))
-          .constraintSize({ minWidth: 44 }).fontSize(13.5).lineHeight('18fp').fontFeature('"tnum" 1')
+          .constraintSize({ minWidth: resolveReaderPanelControlMetrics(this.fontScale).metricValueMinWidth })
+          .fontSize(13.5).lineHeight('18fp').fontFeature('"tnum" 1')
           .textAlign(TextAlign.Center)
           .fontColor(readerAppColor('TOK_READ_INK', this.appScheme));
         ReaderSymbolStepButton({
@@ -415,17 +459,11 @@ export struct ReaderControlAutoPageContent {
           .borderRadius(14)
           .backgroundColor(readerAppColor('TOK_READ_STRIP', this.appScheme));
 
-        Flex({
-          wrap: FlexWrap.Wrap,
-          justifyContent: FlexAlign.SpaceBetween,
-          alignItems: ItemAlign.Center,
-          space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(6) },
-        }) {
-          Text(this.status === 'stopped' ? '翻页时高亮' : '翻页时高亮（停止后可调整）')
-            .fontSize(14).lineHeight('19fp').flexGrow(1)
-            .width(this.fontScale >= 1.6 ? '100%' : 120)
-            .fontColor(readerAppColor('TOK_READ_INK', this.appScheme));
-          Stack({ alignContent: Alignment.Center }) {
+        Column() {
+          Row({ space: 8 }) {
+            Text(this.status === 'stopped' ? '翻页时高亮' : '翻页时高亮（停止后可调整）')
+              .fontSize(13.5).lineHeight('18fp').layoutWeight(1)
+              .fontColor(readerAppColor('TOK_READ_INK', this.appScheme));
             ReaderToggle({
               value: this.followHighlight,
               actionEnabled: this.status === 'stopped',
@@ -437,23 +475,28 @@ export struct ReaderControlAutoPageContent {
                 }
               },
             }).accessibilityDescription(this.status === 'stopped' ? '' : '停止后可调整');
-          }.width(44).height(44).flexShrink(0);
+          }
+            .width('100%')
+            .padding({ top: 4, bottom: 4 })
+            .constraintSize({ minHeight: resolveReaderPanelControlMetrics(this.fontScale).switchRowMinHeight });
         }
-          .width('100%').padding(12)
+          .width('100%').padding({ left: 12, right: 12, top: 2, bottom: 2 })
           .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appScheme) })
           .borderRadius(14)
           .backgroundColor(readerAppColor('TOK_READ_STRIP', this.appScheme));
-      }.width('100%').padding(10);
+      }.width('100%').padding({ top: 0, bottom: 12 });
     }
       .id(this.moreSheetMode ? 'reader-control-module-autoPage-details' : 'reader-control-module-autoPage')
       .width('100%')
       .height(this.moreSheetMode ? '100%' : this.availableHeight)
+      .align(Alignment.TopStart)
       .onScrollStart((): void => {
         this.rowPress.cancel();
         if (!this.actionable()) this.clearSpeedPreview();
       })
       .transition(TransitionEffect.OPACITY.animation(readerMotionAnimateParam('reader.module.layer', this.reducedMotion)))
-      .scrollBar(BarState.Auto);
+      .scrollBar(BarState.Auto)
+      .edgeEffect(this.moreSheetMode ? EdgeEffect.Spring : EdgeEffect.None);
   }
 
   build() {

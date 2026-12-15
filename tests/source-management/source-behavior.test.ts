@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  buildGroupedImportOutcome,
   decodeSourceList,
   encodeGroupMutation,
   prepareGroupedSourceDocument,
   prepareSubscriptionDocument,
 } from '../../entry/src/main/ets/features/source/application/SourceWire.ts';
+import { projectGroupedImportDetailRows } from '../../entry/src/main/ets/features/source/application/SourceCatalogPolicy.ts';
 
 test('import preview preserves the exact rule DTO and reports invalid rows without losing selectable sources', () => {
   const document = [
@@ -191,4 +193,86 @@ test('decodeSourceList aligns persisted checkState and lastCheckSummary with fai
 
   assert.equal(decoded[5].checkState, undefined);
   assert.match(decoded[5].lastCheckSummary ?? '', /^已过期 · 搜索 L1、L2、L3、L4、L5 未通过/);
+});
+
+test('decodeSourceList never fabricates loginState from loginUrl or cookies', () => {
+  const decoded = decodeSourceList([
+    {
+      sourceId: 'https://cookie-auth.example/',
+      name: 'Cookie Auth',
+      baseUrl: 'https://cookie-auth.example/',
+      enabled: true,
+      enabledExplore: false,
+      loginUrl: 'https://cookie-auth.example/login',
+      bookSource: {
+        bookSourceUrl: 'https://cookie-auth.example/',
+        bookSourceName: 'Cookie Auth',
+        loginUrl: 'https://cookie-auth.example/login',
+        header: '{"Cookie":"session=abc"}',
+      },
+    },
+  ], false, undefined, false, false);
+
+  assert.equal(decoded.length, 1);
+  assert.equal(decoded[0].loginUrl, 'https://cookie-auth.example/login');
+  assert.equal(decoded[0].loginState, undefined);
+});
+
+test('buildGroupedImportOutcome maintains 1:1 count parity across 0-fail, partial-fail, all-fail, and 1000-item batches', () => {
+  function runCase(count: number, failPredicate: (i: number) => boolean, existingPredicate: (i: number) => boolean) {
+    const items = Array.from({ length: count }, (_, index) => ({
+      index,
+      sourceId: `https://src-${index}.example/`,
+      bookSource: { bookSourceUrl: `https://src-${index}.example/`, bookSourceName: `Source ${index}` },
+      name: `Source ${index}`,
+      category: 'novel' as const,
+      supported: true,
+    }));
+    const existingSourceIds = items.filter((_, i) => existingPredicate(i)).map(item => item.sourceId);
+    const rpcItems = items.map(item => ({ sourceId: item.sourceId, bookSource: item.bookSource }));
+    const results = items.map((item, idx) => failPredicate(idx)
+      ? { index: idx, sourceId: item.sourceId, status: 'failed', error: `err-${idx}` }
+      : { index: idx, sourceId: item.sourceId, status: 'imported', name: item.name, groupId: '', locallyAssigned: false });
+    const importedCount = results.filter(r => r.status === 'imported').length;
+    const failedCount = results.length - importedCount;
+    const outcome = buildGroupedImportOutcome(
+      { params: { expectedRevision: 4, strategy: 'preserve', items: rpcItems }, items, existingSourceIds },
+      { version: 1, revision: importedCount > 0 ? 5 : 4, importedCount, failedCount, results },
+    );
+    const detailRows = projectGroupedImportDetailRows(outcome, 1);
+    assert.equal(outcome.results.length, count);
+    assert.equal(detailRows.length, count);
+    assert.equal(outcome.failedCount, failedCount);
+    assert.equal(outcome.failures.length, failedCount);
+    assert.equal(outcome.addedCount + outcome.updatedCount, importedCount);
+    assert.equal(outcome.addedCount + outcome.updatedCount + outcome.failedCount, outcome.results.length);
+    assert.equal(detailRows.filter(r => r.failed).length, failedCount);
+    return { outcome, detailRows };
+  }
+
+  // 0 failures
+  const zeroFail = runCase(5, () => false, i => i < 2);
+  assert.equal(zeroFail.outcome.addedCount, 3);
+  assert.equal(zeroFail.outcome.updatedCount, 2);
+  assert.equal(zeroFail.outcome.failedCount, 0);
+
+  // Partial failures
+  const partial = runCase(6, i => i % 2 === 1, i => i === 0);
+  assert.equal(partial.outcome.addedCount, 2);
+  assert.equal(partial.outcome.updatedCount, 1);
+  assert.equal(partial.outcome.failedCount, 3);
+  assert.equal(partial.detailRows.length, 6);
+
+  // All failures
+  const allFail = runCase(4, () => true, () => false);
+  assert.equal(allFail.outcome.addedCount, 0);
+  assert.equal(allFail.outcome.updatedCount, 0);
+  assert.equal(allFail.outcome.failedCount, 4);
+  assert.equal(allFail.detailRows.length, 4);
+
+  // 1000-item scale
+  const scale = runCase(1000, i => i % 5 === 0, i => i % 3 === 0);
+  assert.equal(scale.outcome.results.length, 1000);
+  assert.equal(scale.detailRows.length, 1000);
+  assert.equal(scale.outcome.failedCount, 200);
 });

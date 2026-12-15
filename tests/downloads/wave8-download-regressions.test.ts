@@ -571,3 +571,49 @@ test('M24: stale SharedDownloadCoordinator.restore() cannot clobber a new librar
   assert.equal(shelfCalls, 3);
   await coordinator.close();
 });
+
+test('Audit A 5.2: SharedDownloadStorageGateway.configurePolicy decouples confirmed policy write from readPolicy() readback failure', async (t) => {
+  const filesDir = await mkdtemp(join(tmpdir(), 'audit52-policy-'));
+  t.after(() => rm(filesDir, { recursive: true, force: true }));
+
+  let capacityCalls = 0;
+  const gateway = new SharedDownloadStorageGateway({
+    getUIAbilityContext: () => ({ filesDir }),
+    async readDownloadStorageBindings() { return { retainedChapters: [], protectedChapters: [] }; },
+    async request() {
+      return {
+        data: {
+          totalBytes: 0, retainedBytes: 0, automaticBytes: 0, cleanableBytes: 0,
+          protectedChapters: [], removedChapters: [], completedQueueChapters: [], completedQueueHasMore: false,
+        },
+      };
+    },
+  } as never, {
+    setStorageLimits() {},
+    mangaStorageCapacity: async () => {
+      capacityCalls += 1;
+      if (capacityCalls >= 2) throw new Error('DISK_STAT_TEMP_UNAVAILABLE');
+      return { totalBytes: 8 * 1024 * 1024 * 1024, freeBytes: 2 * 1024 * 1024 * 1024, cacheBudgetBytes: 512 * 1024 * 1024, systemReserveBytes: 256 * 1024 * 1024 };
+    },
+    captureReadingStorageInventory: async () => ({ files: [], writeRevision: 0 }),
+    readingStorageFacts: async () => ({ physicalFiles: [], availableBytes: 2 * 1024 * 1024 * 1024, mangaClass: () => undefined }),
+    isReadingStorageInventoryCurrent: () => true,
+    clearChapter: async () => {},
+    clearMangaRebuildableCache: async () => {},
+    maintainMangaStorage: async () => {},
+    readingStorageCleanupReceipt: async () => ({ deletedFiles: 0, deletedBytes: 0 }),
+  } as never);
+
+  const result = await gateway.configurePolicy({ capacityBytes: 256 * 1024 * 1024, expiryDays: 14 });
+  assert.equal(result.capacityBytes, 256 * 1024 * 1024);
+  assert.equal(result.expiryDays, 14);
+  assert.ok(result.readbackError !== undefined && result.readbackError.length > 0, 'must report recoverable readbackError cleanly');
+
+  // Verify the policy was actually persisted on disk.
+  const persisted = JSON.parse(await readFile(join(filesDir, 'reader-offline', 'storage-policy.json'), 'utf8')) as {
+    limitMb: number;
+    cleanupAfterDays: number;
+  };
+  assert.equal(persisted.limitMb, 256);
+  assert.equal(persisted.cleanupAfterDays, 14);
+});

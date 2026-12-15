@@ -69,6 +69,10 @@ const {
   downloadBookRowHasTrack,
 } = await import('../../entry/src/main/ets/features/downloads/presentation/SharedDownloadUiContract.ts');
 const {
+  dispatchFrozenChapterAction,
+  resolveFrozenChapterCapabilities,
+} = await import('../../entry/src/main/ets/features/downloads/presentation/SharedDownloadChapterSelection.ts');
+const {
   SharedDownloadPresentation,
 } = await import('../../entry/src/main/ets/features/downloads/presentation/SharedDownloadPresentation.ets');
 hooks.deregister();
@@ -1097,5 +1101,283 @@ test('MEDIUM-3: detail view Phase-A includes detailKey in hydratingKeys while lo
   shelfGate.resolve([makeShelfBook(0)]);
   await flushMicrotasks(20);
   assert.equal(presentation.paint.hydratingKeys.includes(detailKey), false);
+  presentation.dispose();
+});
+
+test('P1-D #14a: warm fresh reopen reuses savedRows immediately (loading=false, progress preserved) with confirmed=false gating delete and download', async () => {
+  const books = [makeShelfBook(0), makeShelfBook(1)];
+  let operatedCalls = 0;
+  let shelfGate: Deferred<ShelfBook[]> | undefined;
+  let statusGate: Deferred<JsonObject> | undefined;
+  const { owner } = createMockOwner({
+    onShelfList: async () => (shelfGate ? shelfGate.promise : books),
+    onStatus: (sourceId, bookId) => {
+      if (statusGate !== undefined) return statusGate.promise;
+      return makeCacheStatusData(sourceId, bookId, {
+        chapters: [
+          { index: 0, title: 'Ch 1', url: `https://example.test/${bookId}/0`, state: 'completed', cachedBytes: 120 },
+          { index: 1, title: 'Ch 2', url: `https://example.test/${bookId}/1`, state: 'missing', cachedBytes: 0 },
+        ],
+      });
+    },
+  });
+  const baseCoordinator = owner.downloads.getDownloadCoordinator();
+  owner.downloads.getDownloadCoordinator = () => ({
+    ...baseCoordinator,
+    operate: async () => {
+      operatedCalls += 1;
+    },
+  });
+
+  const presentation = new SharedDownloadPresentation();
+  presentation.open(owner as never, 'warm-1', () => true, { kind: 'fresh', detailKey: '' }, undefined, () => {});
+  await flushMicrotasks(20);
+  assert.equal(presentation.paint.rows.length, 2);
+  assert.equal(presentation.paint.rows[0].saved(), 1);
+  assert.equal(presentation.paint.rows[0].confirmed, true);
+
+  // Reopen with kind='fresh' on same owner & same library while loadAll is pending
+  shelfGate = deferred<ShelfBook[]>();
+  statusGate = deferred<JsonObject>();
+  const snapshots = capturePaintSnapshots(presentation);
+  presentation.open(owner as never, 'warm-2', () => true, { kind: 'fresh', detailKey: '' }, undefined, () => {});
+
+  // First paint and subsequent Phase-A paint must NEVER drop to loading=true & rows=[] or 0 saved chapters
+  assert.equal(presentation.paint.loading, false, 'warm fresh reopen must not flash loading=true');
+  assert.equal(presentation.paint.rows.length, 2, 'warm fresh reopen must reuse savedRows immediately');
+  assert.equal(presentation.paint.rows[0].saved(), 1, 'warm fresh reopen must preserve real saved progress');
+  assert.equal(presentation.paint.rows[0].confirmed, false, 'reused warm rows must stay confirmed=false until re-verified');
+  assert.equal(
+    snapshots.some((s) => s.loading && s.rows.length === 0),
+    false,
+    'warm fresh reopen must never emit an empty loading=true snapshot',
+  );
+
+  // Unconfirmed warm rows must block BOTH delete and download authorization
+  const cachedRow = presentation.paint.rows[0];
+  const feedbacks: string[] = [];
+  await presentation.operate('warm-2', 'delete', [cachedRow], undefined, (msg) => feedbacks.push(msg));
+  await presentation.operate('warm-2', 'download', [cachedRow], undefined, (msg) => feedbacks.push(msg));
+  assert.equal(operatedCalls, 0, 'unconfirmed warm rows must never authorize delete or download');
+  assert.equal(feedbacks.length, 2);
+
+  const policyDownload = dispatchFrozenChapterAction(
+    { sheet: 'actions', targetBook: cachedRow.key, selected: [], deleteIdentity: '' },
+    'warm-2',
+    presentation.paint.rows,
+    [],
+    'download',
+    [cachedRow],
+  );
+  assert.equal(policyDownload.accepted, false, 'dispatchFrozenChapterAction must reject unconfirmed download');
+  assert.equal(policyDownload.stale, true);
+
+  // While rows are unconfirmed, live job controls (pause/resume/cancel) remain permitted when a job exists
+  const activeJob: SharedDownloadJob = {
+    key: cachedRow.key,
+    sourceId: cachedRow.book.sourceId,
+    bookId: cachedRow.book.bookId,
+    book: cachedRow.book,
+    status: 'downloading',
+    requestedIndexes: [1],
+    retainedIndexes: [0],
+    pausedIndexes: [],
+    completedChapters: 0,
+    processedChapters: 0,
+    totalChapters: 1,
+    error: '',
+    revision: 1,
+  };
+  const pausedJob: SharedDownloadJob = { ...activeJob, status: 'paused', pausedIndexes: [1] };
+  const unconfirmedCaps = resolveFrozenChapterCapabilities(
+    { sheet: 'actions', targetBook: cachedRow.key, selected: [], deleteIdentity: '' },
+    'warm-2',
+    presentation.paint.rows,
+    [activeJob],
+    [cachedRow],
+  );
+  assert.equal(unconfirmedCaps.canPause, true);
+  assert.equal(unconfirmedCaps.canCancel, true);
+  assert.equal(unconfirmedCaps.canDownload, false);
+  assert.equal(unconfirmedCaps.canDelete, false);
+  assert.equal(
+    dispatchFrozenChapterAction(
+      { sheet: 'actions', targetBook: cachedRow.key, selected: [], deleteIdentity: '' },
+      'warm-2',
+      presentation.paint.rows,
+      [activeJob],
+      'pause',
+      [cachedRow],
+    ).accepted,
+    true,
+  );
+  assert.equal(
+    dispatchFrozenChapterAction(
+      { sheet: 'actions', targetBook: cachedRow.key, selected: [], deleteIdentity: '' },
+      'warm-2',
+      presentation.paint.rows,
+      [pausedJob],
+      'resume',
+      [cachedRow],
+    ).accepted,
+    true,
+  );
+  assert.equal(
+    dispatchFrozenChapterAction(
+      { sheet: 'actions', targetBook: cachedRow.key, selected: [], deleteIdentity: '' },
+      'warm-2',
+      presentation.paint.rows,
+      [activeJob],
+      'cancel',
+      [cachedRow],
+    ).accepted,
+    true,
+  );
+
+  shelfGate.resolve(books);
+  statusGate.resolve(makeCacheStatusData('s1', 'b0'));
+  await flushMicrotasks(20);
+  assert.equal(presentation.paint.rows[0].confirmed, true);
+  presentation.dispose();
+});
+
+test('P1-D #14b: cold open uses seedBooks immediately, loads shelf and completedBooks in parallel with foreground priority, and preserves prior progress on transient status error', async () => {
+  const books = [makeShelfBook(0), makeShelfBook(1)];
+  const shelfGate = deferred<ShelfBook[]>();
+  const completedGate = deferred<Array<{ sourceId: string; bookId: string }>>();
+  let completedStarted = false;
+  let shelfPriority: string | undefined;
+  let failB0Status = false;
+
+  const { owner } = createMockOwner({
+    onShelfList: () => shelfGate.promise,
+    completedBooks: () => {
+      completedStarted = true;
+      return completedGate.promise;
+    },
+    onStatus: (sourceId, bookId) => {
+      if (bookId === 'b0' && failB0Status) {
+        return Promise.reject(new Error('TRANSIENT_STATUS_ERR'));
+      }
+      return makeCacheStatusData(sourceId, bookId, {
+        chapters: [
+          { index: 0, title: 'Ch 1', url: `https://example.test/${bookId}/0`, state: 'completed', cachedBytes: 100 },
+          { index: 1, title: 'Ch 2', url: `https://example.test/${bookId}/1`, state: 'missing', cachedBytes: 0 },
+        ],
+      });
+    },
+  });
+  const origBookAcq = owner.bookAcquisitions;
+  owner.bookAcquisitions = () => ({
+    request: (method: string, params: JsonObject = {}, _opts?: unknown, priority?: string) => {
+      if (method === 'bookshelf.list') shelfPriority = priority;
+      return origBookAcq().request(method, params);
+    },
+  });
+  const origRequest = owner.request;
+  owner.request = (method: string, params: JsonObject = {}) => {
+    if (method === 'bookshelf.list' && shelfPriority === undefined) shelfPriority = 'foreground';
+    return origRequest(method, params);
+  };
+
+  const presentation = new SharedDownloadPresentation();
+  presentation.open(owner as never, 'cold-1', () => true, { kind: 'fresh', detailKey: '' }, undefined, () => {}, books);
+
+  // Immediately after cold open with seedBooks, rows are visible with loading=false and confirmed=false
+  assert.equal(presentation.paint.loading, false, 'cold open with seedBooks must not show empty loading spinner');
+  assert.equal(presentation.paint.rows.length, 2);
+  assert.equal(presentation.paint.rows[0].confirmed, false);
+
+  await flushMicrotasks(5);
+  assert.equal(completedStarted, true, 'completedBooks() must start in parallel without waiting for loadAll()');
+  assert.notEqual(shelfPriority, 'background', 'interactive downloads loadAll must not queue as background');
+
+  shelfGate.resolve(books);
+  completedGate.resolve([]);
+  await flushMicrotasks(20);
+  assert.equal(presentation.paint.rows[0].saved(), 1);
+  assert.equal(presentation.paint.rows[0].confirmed, true);
+
+  // Transient status error on subsequent reload must not wipe prior progress back to 0%
+  failB0Status = true;
+  await presentation.reload('cold-1');
+  const b0AfterError = presentation.paint.rows.find((r) => r.key === downloadKey('s1', 'b0'))!;
+  assert.equal(b0AfterError.saved(), 1, 'transient status error must not reset saved chapters back to 0%');
+  assert.equal(b0AfterError.confirmed, false, 'failed re-verification must keep confirmed=false');
+  assert.ok(b0AfterError.error.length > 0);
+  presentation.dispose();
+});
+
+test('P1-D #14c: tail hydration publications coalesce instead of publishing 1-by-1 after cursor reaches queue end', async () => {
+  const books = Array.from({ length: 10 }, (_, i) => makeShelfBook(i));
+  const gates = new Map<string, Deferred<JsonObject>>();
+  for (const b of books) gates.set(downloadKey(b.sourceId, b.bookId), deferred<JsonObject>());
+
+  const { owner } = createMockOwner({
+    shelfBooks: () => books,
+    onStatus: (sourceId, bookId) => gates.get(downloadKey(sourceId, bookId))!.promise,
+  });
+  const presentation = new SharedDownloadPresentation();
+  const snapshots = capturePaintSnapshots(presentation);
+  presentation.open(owner as never, 'tail-coalesce', () => true, { kind: 'fresh', detailKey: '' }, undefined, () => {});
+  await flushMicrotasks(10);
+
+  // Settle first 6 books (leaves 4 books in the tail where cursor >= queue.length)
+  for (let i = 0; i < 6; i += 1) {
+    gates.get(downloadKey('s1', `b${i}`))!.resolve(makeCacheStatusData('s1', `b${i}`));
+  }
+  await flushMicrotasks(10);
+  const countBeforeTail = snapshots.length;
+
+  // Settle all 4 tail books in the same turn
+  for (let i = 6; i < 10; i += 1) {
+    gates.get(downloadKey('s1', `b${i}`))!.resolve(makeCacheStatusData('s1', `b${i}`));
+  }
+  await flushMicrotasks(15);
+  const tailSnapshots = snapshots.slice(countBeforeTail).filter((s) => s.rows.length === 10);
+  assert.ok(
+    tailSnapshots.length <= 2,
+    `expected tail publications to coalesce into <= 2 paint updates, observed ${tailSnapshots.length}`,
+  );
+  assert.equal(presentation.paint.loading, false);
+  assert.equal(presentation.paint.rows.every((r) => r.ready), true);
+  presentation.dispose();
+});
+
+test('Audit A 5.2: SharedDownloadPresentation.storageAction surfaces refreshStorage() errors cleanly while keeping confirmed policy intact', async () => {
+  const books = [makeShelfBook(0)];
+  let policy: { capacityBytes: number; expiryDays: number } = { capacityBytes: 512 * 1024 * 1024, expiryDays: 7 };
+  let failRefresh = false;
+  const { owner } = createMockOwner({ shelfBooks: () => books });
+  const storageGw = {
+    completedBooks: async () => [],
+    summary: async () => {
+      if (failRefresh) throw new Error('SUMMARY_READ_FAILED');
+      return { totalBytes: 1024, retainedBytes: 512, automaticBytes: 512, cleanableBytes: 256, availableBytes: 4096 };
+    },
+    readPolicy: async () => {
+      if (failRefresh) throw new Error('POLICY_READ_FAILED');
+      return policy;
+    },
+    cleanup: async () => ({}),
+    configurePolicy: async (next: { capacityBytes: number; expiryDays: number }) => {
+      policy = { ...next };
+      return { ...policy };
+    },
+  };
+  owner.downloads.getDownloadStorageGateway = () => storageGw as never;
+
+  const presentation = new SharedDownloadPresentation();
+  presentation.open(owner as never, 'storage-5-2', () => true, { kind: 'fresh', detailKey: '' }, undefined, () => {});
+  await flushMicrotasks(15);
+  assert.deepEqual(presentation.paint.policy, { capacityBytes: 512 * 1024 * 1024, expiryDays: 7 });
+
+  failRefresh = true;
+  const feedback: string[] = [];
+  await presentation.storageAction('storage-5-2', { capacityBytes: 256 * 1024 * 1024, expiryDays: 30 }, (msg) => feedback.push(msg));
+  assert.deepEqual(presentation.paint.policy, { capacityBytes: 256 * 1024 * 1024, expiryDays: 30 }, 'confirmed policy write must stay intact');
+  assert.equal(presentation.paint.storageBusy, false);
+  assert.equal(feedback.length, 1, 'refreshStorage failure must be surfaced cleanly via feedback');
+  assert.notEqual(feedback[0], '暂时无法更新存储，请稍后重试', 'must not mask confirmed write as write failure');
   presentation.dispose();
 });

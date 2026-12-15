@@ -44,7 +44,7 @@ export class SettingsPresentation {
     this.dispose();
     this.homeScroll = undefined;
     this.systemMotion = false;
-    const gateway = new SettingsGateway(owner.getUIAbilityContext());
+    const gateway = new SettingsGateway(owner.getUIAbilityContext(), owner);
     this.gateway = gateway;
     this.publishMotion();
     this.stopSystemMotion = watchReaderSystemReduceMotion((enabled: boolean): void => {
@@ -104,6 +104,7 @@ export class SettingsPresentation {
     this.stopSystemMotion?.();
     this.unsubscribe = undefined;
     this.stopSystemMotion = undefined;
+    this.gateway?.dispose?.();
     this.gateway = undefined;
     this.confirmed = undefined;
   }
@@ -165,6 +166,10 @@ export class SettingsPresentation {
       this.operation = { action: latest.action, receipt: latest.receipt, canRetryAccepted: latest.canRetryAccepted,
         readFacts: projectOperationFacts({ phase: 'failed', generation: ++this.revision, value: this.snapshot,
           message: (error as Error).message, canRetry: true }) };
+      if (latest.receipt !== undefined && latest.receipt === previous.receipt &&
+        (latest.receipt.receipt.confirmation === 'confirmed' || latest.receipt.receipt.confirmation === 'unknown')) {
+        this.project(latest.action, latest.receipt.receipt.confirmation, 'failed', (error as Error).message);
+      }
     }
   }
   private async save(opening: SettingsOpening, write: number, action: string,
@@ -175,7 +180,11 @@ export class SettingsPresentation {
       if (write !== this.write || !ReaderRuntimeOwner.isCurrent(opening.owner)) return;
       this.snapshot = snapshot;
       this.project(action, 'confirmed', 'reading');
-      if (this.opening?.owner === opening.owner) await this.load(this.opening, write);
+      if (this.opening !== undefined && this.opening.owner === opening.owner && this.isCurrent(this.opening.identity)) {
+        await this.load(this.opening, write);
+      } else {
+        this.project(action, 'confirmed', 'succeeded');
+      }
     } catch (error) {
       if (write !== this.write || !ReaderRuntimeOwner.isCurrent(opening.owner)) return;
       this.snapshot = this.gateway?.current() ?? this.confirmed ?? createDefaultSettingsSnapshot();
@@ -186,7 +195,7 @@ export class SettingsPresentation {
     readback: 'reading' | 'failed' | 'succeeded', message?: string): void {
     const canRetryOperation = readback !== 'reading' && (confirmation === 'unknown' || readback === 'failed');
     this.operation = { action, readFacts: this.operation.readFacts,
-      canRetryAccepted: action === 'reset' ? canRetryOperation : this.gateway?.pending() === true,
+      canRetryAccepted: action === 'reset' ? (confirmation !== 'confirmed' && canRetryOperation) : this.gateway?.pending() === true,
       receipt: projectPersistedReceipt({ generation: ++this.revision, confirmation, readback, value: this.snapshot,
         refreshError: message, canRetry: canRetryOperation }) };
   }

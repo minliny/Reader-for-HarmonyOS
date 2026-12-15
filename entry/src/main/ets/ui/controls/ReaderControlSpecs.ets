@@ -1,4 +1,10 @@
 import { TOK_BORDER_W, TOK_SPACE_MD, TOK_SPACE_SM } from '../foundation/ReaderTokens';
+import {
+  READER_CHAPTER_STEP_CONTROL_SIZE,
+  READER_SHELF_LIST_MORE_CONTROL_SIZE,
+  READER_SHELF_SECTION_CONTROL_SIZE,
+  READER_SHELF_SEGMENT_SELECTION_HEIGHT,
+} from '../foundation/ReaderSurfaceResolvers';
 import type { ReaderAppColorRole } from '../foundation/ReaderAppColors';
 import { readerIslandControlPaint } from '../foundation/ReaderIslandControlPaint';
 import { SOURCE_FOOTER_ACTION_HEIGHT } from '../foundation/ReaderLayoutTokens';
@@ -39,16 +45,15 @@ const FLOATING_MORE_ICON: ReaderIconButtonSpec = { boxSize: 44, iconSize: 24, ra
 const MANGA_READER_ACTION_ICON: ReaderIconButtonSpec = { boxSize: 44, iconSize: 22, radius: 22, pressedRadius: 12 };
 const MANGA_DOCK_STEP_ICON: ReaderIconButtonSpec = { boxSize: 44, paintSize: 32,
   iconSize: 20, radius: 16, pressedRadius: 16 };
-const READER_CHAPTER_STEP_ICON: ReaderIconButtonSpec = { boxSize: 34, iconSize: 20, radius: 999, pressedRadius: 999 };
+const READER_CHAPTER_STEP_ICON: ReaderIconButtonSpec = { boxSize: READER_CHAPTER_STEP_CONTROL_SIZE, iconSize: 20, radius: 999, pressedRadius: 999 };
 const FORM_PRIMARY_ICON: ReaderIconButtonSpec = { boxSize: 40, iconSize: 18, radius: 12, pressedRadius: 12 };
-export const READER_SHELF_SECTION_CONTROL_SIZE = 34;
-export const READER_SHELF_SEGMENT_SELECTION_HEIGHT = 28;
+export { READER_SHELF_SECTION_CONTROL_SIZE, READER_SHELF_SEGMENT_SELECTION_HEIGHT };
 const SHELF_VIEW_SEGMENT_ICON: ReaderIconButtonSpec = { boxSize: READER_SHELF_SECTION_CONTROL_SIZE,
   paintSize: READER_SHELF_SEGMENT_SELECTION_HEIGHT, iconSize: 15, radius: 14, pressedRadius: 14 };
 const SHELF_SECTION_ICON: ReaderIconButtonSpec = { boxSize: READER_SHELF_SECTION_CONTROL_SIZE, iconSize: 15, radius: 17, pressedRadius: 17,
   restingFill: 'TOK_CARD_BG', restingBorder: 'TOK_LINE', activeFill: 'TOK_PRIMARY_SOFT', activeBorder: 'TOK_PRIMARY_BORDER' };
-// Use the shelf title's 18vp nominal line box. ReaderIconButton still reserves a 44vp response region.
-const SHELF_LIST_MORE_ICON: ReaderIconButtonSpec = { boxSize: 18, iconSize: 18, radius: 9, pressedRadius: 9 };
+// Use the shelf title's 18vp nominal line box. Callers may constrain overhang limits to avoid competing with neighbors.
+const SHELF_LIST_MORE_ICON: ReaderIconButtonSpec = { boxSize: READER_SHELF_LIST_MORE_CONTROL_SIZE, iconSize: 18, radius: 9, pressedRadius: 9 };
 export function resolveReaderIconButtonSpec(id: ReaderIconButtonSpecId): ReaderIconButtonSpec {
   if (id === 'toolbar-standard') return TOOLBAR_STANDARD_ICON;
   if (id === 'toolbar-wide') return TOOLBAR_WIDE_ICON;

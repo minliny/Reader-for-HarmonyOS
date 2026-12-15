@@ -163,6 +163,8 @@ export class ReadingOverlayState {
   @Track sessionLaunchFooterOffset: number = 0;
   @Track sessionLaunchFooterExitProgress: number = 0;
   @Track sessionLaunchFooterOpacity: number = 1;
+  @Track sessionLaunchFooterCapsuleWidth: number = 0;
+  @Track sessionLaunchFooterCapsuleHeight: number = 0;
 
   launchRenderWorkBlocked(): boolean {
     const launch = this.sessionLaunch;
@@ -182,7 +184,7 @@ export class ReadingOverlayState {
 
   launchChromeOverlayActive(): boolean {
     const launch = this.sessionLaunch;
-    return launch !== undefined && !launch.sample.finished;
+    return (launch !== undefined && !launch.sample.finished) || this.sessionLaunchFooterExiting;
   }
 }
 

@@ -16,6 +16,10 @@ import {
   runSourceCheckBatch,
   SOURCE_CHECK_BATCH_CONCURRENCY,
   SOURCE_CHECK_DEPTH_LEVELS,
+  SourceCheckSession,
+  type SourceCheckRunContext,
+  type SourceCheckRunOptions,
+  type SourceCheckSessionSnapshot,
   sourceCheckConfigSummary,
   sourceCheckFailureCategoryLabel,
   sourceCheckLevelsForDepth,
@@ -872,4 +876,739 @@ test('retest-failed keeps pending retest rows visible and never reports all pass
   const doneEmpty = resolveSourceCheckEmptyState('fail', allPassedSummary, false, '');
   assert.equal(doneEmpty.title, '没有未通过的书源');
   assert.equal(doneEmpty.message, '本轮检测的书源都已通过');
+});
+
+interface DeferredCheck {
+  readonly source: BookSource;
+  readonly options: SourceCheckRunOptions;
+  readonly context: SourceCheckRunContext;
+  readonly resolve: (outcome: SourceCheckOutcome | undefined) => void;
+  readonly reject: (error: Error) => void;
+  readonly settled: Promise<void>;
+}
+
+function createControlledRunner() {
+  const startedIds: string[] = [];
+  const inFlight = new Map<string, DeferredCheck[]>();
+  const completedRuns: Array<'single' | 'batch' | 'recheckOne'> = [];
+  const waiters: Array<{ sourceId: string; count: number; notify: () => void }> = [];
+
+  const notifyWaiters = (): void => {
+    for (let i = waiters.length - 1; i >= 0; i -= 1) {
+      const w = waiters[i];
+      if ((inFlight.get(w.sourceId)?.length ?? 0) >= w.count) {
+        waiters.splice(i, 1);
+        w.notify();
+      }
+    }
+  };
+
+  const waitForDispatch = (sourceId: string, occurrence: number = 1): Promise<DeferredCheck> => {
+    const existing = inFlight.get(sourceId);
+    if (existing !== undefined && existing.length >= occurrence) {
+      return Promise.resolve(existing[occurrence - 1]);
+    }
+    return new Promise<DeferredCheck>((resolve) => {
+      waiters.push({
+        sourceId,
+        count: occurrence,
+        notify: () => {
+          const list = inFlight.get(sourceId)!;
+          resolve(list[occurrence - 1]);
+        },
+      });
+    });
+  };
+
+  const runner = {
+    checkSource: (
+      source: BookSource,
+      options: SourceCheckRunOptions,
+      context: SourceCheckRunContext,
+    ): Promise<SourceCheckOutcome | undefined> => {
+      startedIds.push(source.sourceId);
+      let resolveFn!: (outcome: SourceCheckOutcome | undefined) => void;
+      let rejectFn!: (error: Error) => void;
+      const promise = new Promise<SourceCheckOutcome | undefined>((resolve, reject) => {
+        resolveFn = resolve;
+        rejectFn = reject;
+      });
+      let notifySettled!: () => void;
+      const settled = new Promise<void>((resolve) => {
+        notifySettled = resolve;
+      });
+      const entry: DeferredCheck = {
+        source,
+        options,
+        context,
+        resolve: (outcome) => {
+          resolveFn(outcome);
+          notifySettled();
+        },
+        reject: (error) => {
+          rejectFn(error);
+          notifySettled();
+        },
+        settled,
+      };
+      const list = inFlight.get(source.sourceId) ?? [];
+      list.push(entry);
+      inFlight.set(source.sourceId, list);
+      notifyWaiters();
+      return promise;
+    },
+    onRunCompleted: (kind: 'single' | 'batch' | 'recheckOne'): void => {
+      completedRuns.push(kind);
+    },
+  };
+
+  return { runner, startedIds, inFlight, completedRuns, waitForDispatch };
+}
+
+test('U05: closing/hiding SourceCheckSheet keeps batch checks dispatching and reopening restores exact live state', async () => {
+  const sources = ['s1', 's2', 's3', 's4'].map((id) => makeSource(`https://${id}.example/`, id.toUpperCase()));
+  const ids = sources.map((s) => s.sourceId);
+  const ctrl = createControlledRunner();
+  const session = new SourceCheckSession({ runner: ctrl.runner });
+
+  const emittedSnapshots: SourceCheckSessionSnapshot[] = [];
+  session.open(ids, sources);
+  const attached = session.attachView((snap) => emittedSnapshots.push(snap));
+  assert.equal(attached.presentationAttached, true);
+  assert.equal(attached.items.length, 4);
+  assert.equal(attached.footerState.phase, 'idle');
+
+  const runPromise = session.start();
+  const d1 = await ctrl.waitForDispatch(ids[0]);
+  const d2 = await ctrl.waitForDispatch(ids[1]);
+  assert.deepEqual(ctrl.startedIds, [ids[0], ids[1]]);
+  assert.equal(session.snapshot().running, true);
+  assert.equal(session.snapshot().items[0].active, true);
+  assert.equal(session.snapshot().items[1].active, true);
+
+  // s1 completes before closing sheet
+  d1.resolve(makeOutcome(ids[0], true, coreSteps(undefined, 'L2')));
+  const d3 = await ctrl.waitForDispatch(ids[2]);
+  assert.equal(session.snapshot().summary.done, 1);
+  assert.equal(session.snapshot().summary.passed, 1);
+
+  // Close/hide the sheet while s2 and s3 are in-flight and s4 is still pending
+  session.detachView();
+  assert.equal(session.snapshot().presentationAttached, false);
+  assert.equal(session.snapshot().running, true);
+  assert.equal(d2.context.isCurrent(), true);
+  assert.equal(d3.context.isCurrent(), true);
+
+  // s2 fails with network while sheet is closed; s4 must dispatch immediately while closed
+  d2.resolve(coreFailureOutcome(ids[1], 'L2', 'network', 'L2: timeout'));
+  const d4 = await ctrl.waitForDispatch(ids[3]);
+  assert.deepEqual(ctrl.startedIds, [ids[0], ids[1], ids[2], ids[3]]);
+  assert.equal(d4.context.isCurrent(), true);
+
+  // Reopen sheet with the same checkIds while s3 and s4 are still running
+  const reopened = session.open(ids, sources);
+  session.attachView();
+  const restored = session.snapshot();
+  assert.equal(reopened.items.length, 4);
+  assert.equal(restored.presentationAttached, true);
+  assert.equal(restored.running, true);
+  assert.equal(restored.summary.total, 4);
+  assert.equal(restored.summary.done, 2);
+  assert.equal(restored.summary.passed, 1);
+  assert.equal(restored.summary.failed, 1);
+  assert.equal(restored.items[0].outcome?.available, true);
+  assert.equal(classifySourceCheckItem(restored.items[1]), 'network');
+  assert.equal(restored.items[2].active, true);
+  assert.equal(restored.items[3].active, true);
+  assert.equal(restored.footerState.phase, 'running');
+  assert.equal(restored.footerState.primaryLabel, '停止检测');
+  assert.equal(restored.rows.filter((r) => r.kind === 'summary').length, 4);
+
+  // Finish s3 and s4 while reopened
+  d3.resolve(coreFailureOutcome(ids[2], 'L2', 'rule_syntax', 'L2: syntax error'));
+  d4.resolve(makeOutcome(ids[3], true, coreSteps(undefined, 'L2')));
+  await runPromise;
+
+  const finalSnap = session.snapshot();
+  assert.equal(finalSnap.running, false);
+  assert.equal(finalSnap.summary.done, 4);
+  assert.equal(finalSnap.summary.passed, 2);
+  assert.equal(finalSnap.summary.failed, 2);
+  assert.deepEqual(finalSnap.summary.recommendedDisableIds, [ids[2]]);
+  assert.equal(finalSnap.footerState.phase, 'done');
+  assert.equal(finalSnap.footerState.secondaryLabel, '重测失败 (2)');
+  assert.deepEqual(ctrl.completedRuns, ['batch']);
+});
+
+test('U05: single check, recheckFailed, and recheckOne continue across sheet hide/reopen and restore stage/retest/recheck state', async () => {
+  // Part 1: single check preserves currentStage across hide/reopen
+  const sSingle = makeSource('https://single.example/', 'Single');
+  const singleCtrl = createControlledRunner();
+  const singleSession = new SourceCheckSession({ runner: singleCtrl.runner });
+  singleSession.open([sSingle.sourceId], [sSingle]);
+  singleSession.attachView();
+  singleSession.setConfig({ depthIndex: 2 }); // L1, L2, L3
+
+  const singlePromise = singleSession.start();
+  const dSingle = await singleCtrl.waitForDispatch(sSingle.sourceId);
+  dSingle.context.onStage('L2');
+  assert.equal(singleSession.snapshot().currentStage, 'L2');
+
+  singleSession.detachView();
+  dSingle.context.onStage('L3');
+  assert.equal(singleSession.snapshot().currentStage, 'L3');
+  assert.equal(singleSession.snapshot().running, true);
+
+  singleSession.open([sSingle.sourceId], [sSingle]);
+  singleSession.attachView();
+  const restoredSingle = singleSession.snapshot();
+  assert.equal(restoredSingle.currentStage, 'L3');
+  assert.equal(restoredSingle.running, true);
+  assert.equal(
+    restoredSingle.rows.filter((r) => r.kind === 'step').map((r) => r.status).join(','),
+    'pass,pass,running',
+  );
+
+  dSingle.resolve(makeOutcome(sSingle.sourceId, true, coreSteps(undefined, 'L3')));
+  await singlePromise;
+  assert.equal(singleSession.snapshot().running, false);
+  assert.equal(singleSession.snapshot().currentStage, '');
+  assert.equal(singleSession.snapshot().items[0].outcome?.available, true);
+
+  // Part 2: batch recheckFailed and recheckOne preserve retestIds / recheckingId across hide/reopen
+  const sA = makeSource('https://retest-a.example/', 'RetestA');
+  const sB = makeSource('https://retest-b.example/', 'RetestB');
+  const batchCtrl = createControlledRunner();
+  const batchSession = new SourceCheckSession({ runner: batchCtrl.runner });
+  batchSession.open([sA.sourceId, sB.sourceId], [sA, sB]);
+  batchSession.attachView();
+
+  const firstBatch = batchSession.start();
+  (await batchCtrl.waitForDispatch(sA.sourceId, 1)).resolve(makeOutcome(sA.sourceId, true, coreSteps(undefined, 'L2')));
+  (await batchCtrl.waitForDispatch(sB.sourceId, 1)).resolve(coreFailureOutcome(sB.sourceId, 'L2', 'network', 'L2: timeout'));
+  await firstBatch;
+
+  batchSession.setFilter('fail');
+  const recheckFailedPromise = batchSession.recheckFailed();
+  const dB2 = await batchCtrl.waitForDispatch(sB.sourceId, 2);
+  batchSession.detachView();
+  assert.deepEqual(batchSession.snapshot().retestIds, [sB.sourceId]);
+  assert.equal(batchSession.snapshot().running, true);
+
+  batchSession.open([sA.sourceId, sB.sourceId], [sA, sB]);
+  batchSession.attachView();
+  const restoredRecheck = batchSession.snapshot();
+  assert.deepEqual(restoredRecheck.retestIds, [sB.sourceId]);
+  assert.equal(restoredRecheck.rows.length, 1);
+  assert.equal(restoredRecheck.rows[0].sourceId, sB.sourceId);
+  assert.equal(restoredRecheck.rows[0].status, 'running');
+
+  dB2.resolve(coreFailureOutcome(sB.sourceId, 'L2', 'network', 'L2: still timeout'));
+  await recheckFailedPromise;
+
+  // recheckOne while hidden
+  const recheckOnePromise = batchSession.recheckOne(sB.sourceId);
+  const dB3 = await batchCtrl.waitForDispatch(sB.sourceId, 3);
+  assert.equal(batchSession.snapshot().rechecking, true);
+  assert.equal(batchSession.snapshot().recheckingId, sB.sourceId);
+  assert.equal(batchSession.snapshot().running, false);
+  batchSession.detachView();
+
+  batchSession.open([sA.sourceId, sB.sourceId], [sA, sB]);
+  batchSession.attachView();
+  assert.equal(batchSession.snapshot().rechecking, true);
+  assert.equal(batchSession.snapshot().recheckingId, sB.sourceId);
+  assert.equal(batchSession.snapshot().footerState.phase, 'running');
+
+  dB3.resolve(makeOutcome(sB.sourceId, true, coreSteps(undefined, 'L2')));
+  await recheckOnePromise;
+  assert.equal(batchSession.snapshot().rechecking, false);
+  assert.equal(batchSession.snapshot().recheckingId, '');
+  assert.equal(batchSession.snapshot().view.expandedId, sB.sourceId);
+  assert.equal(batchSession.snapshot().summary.passed, 2);
+});
+
+test('U05: explicit stop() bumps generation, blocks new dispatches, cancels in-flight checks, and discards late results without mutating items or runError', async () => {
+  const sources = ['a', 'b', 'c', 'd'].map((id) => makeSource(`https://stop-${id}.example/`, id.toUpperCase()));
+  const ids = sources.map((s) => s.sourceId);
+  const ctrl = createControlledRunner();
+  const session = new SourceCheckSession({ runner: ctrl.runner });
+  session.open(ids, sources);
+  session.attachView();
+
+  const runPromise = session.start();
+  const dA = await ctrl.waitForDispatch(ids[0], 1);
+  const dB = await ctrl.waitForDispatch(ids[1], 1);
+  const genBeforeStop = session.snapshot().runGeneration;
+
+  // a finishes, c starts in-flight; b and c are in-flight, d has not dispatched
+  dA.resolve(makeOutcome(ids[0], true, coreSteps(undefined, 'L2')));
+  const dC = await ctrl.waitForDispatch(ids[2], 1);
+  assert.deepEqual(ctrl.startedIds, [ids[0], ids[1], ids[2]]);
+
+  // Explicit user stop()
+  const stoppedSnap = session.stop();
+  assert.equal(stoppedSnap.runGeneration, genBeforeStop + 1);
+  assert.equal(stoppedSnap.running, false);
+  assert.equal(stoppedSnap.rechecking, false);
+  assert.equal(stoppedSnap.currentStage, '');
+  assert.deepEqual(stoppedSnap.retestIds, []);
+  assert.equal(stoppedSnap.lastRunDisposition, 'stopped');
+  assert.equal(stoppedSnap.lastStopReason, 'user_stop');
+  assert.equal(stoppedSnap.inFlightCancelledCount, 2);
+  assert.equal(dB.context.isCurrent(), false);
+  assert.equal(dC.context.isCurrent(), false);
+  assert.equal(stoppedSnap.items[0].outcome?.available, true);
+  assert.equal(stoppedSnap.items[1].active, false);
+  assert.equal(stoppedSnap.items[1].outcome, undefined);
+  assert.equal(stoppedSnap.items[1].error, undefined);
+  assert.equal(stoppedSnap.items[2].active, false);
+  assert.equal(stoppedSnap.items[2].outcome, undefined);
+  assert.equal(stoppedSnap.items[2].error, undefined);
+  assert.equal(stoppedSnap.items[3].active, false);
+
+  // Late results & late rejections after stop() NEVER mutate items or runError, and d is never dispatched
+  dB.resolve(makeOutcome(ids[1], true, coreSteps(undefined, 'L2')));
+  dC.reject(new Error('late socket error after stop'));
+  await runPromise;
+
+  assert.deepEqual(ctrl.startedIds, [ids[0], ids[1], ids[2]]);
+  assert.deepEqual(ctrl.completedRuns, []);
+  const afterLate = session.snapshot();
+  assert.equal(afterLate.runError, '');
+  assert.equal(afterLate.items[0].outcome?.available, true);
+  assert.equal(afterLate.items[1].outcome, undefined);
+  assert.equal(afterLate.items[1].error, undefined);
+  assert.equal(afterLate.items[2].outcome, undefined);
+  assert.equal(afterLate.items[2].error, undefined);
+  assert.equal(afterLate.items[3].outcome, undefined);
+  assert.equal(afterLate.discardedLateResultCount, 2);
+  assert.equal(resolveSourceCheckEmptyState('fail', afterLate.summary, afterLate.running, '').message, '检测已停止，仍有未完成书源');
+
+  // Starting a new run immediately after stop() before another in-flight promise settles also isolates generations
+  const run2Promise = session.start();
+  const dA2 = await ctrl.waitForDispatch(ids[0], 2);
+  const dB2 = await ctrl.waitForDispatch(ids[1], 2);
+  assert.equal(session.snapshot().runGeneration, genBeforeStop + 2);
+  assert.equal(session.snapshot().running, true);
+
+  // Stop run 2 while dA2 and dB2 are in-flight, immediately start run 3, then settle run 2 late
+  session.stop();
+  const run3Promise = session.start();
+  const dA3 = await ctrl.waitForDispatch(ids[0], 3);
+  const dB3 = await ctrl.waitForDispatch(ids[1], 3);
+
+  dA2.reject(new Error('stale run2 crash'));
+  dB2.resolve(coreFailureOutcome(ids[1], 'L2', 'rule_syntax', 'stale run2 rule error'));
+  await run2Promise;
+
+  // Run 3 must remain clean and unaffected by Run 2 late settlements
+  assert.equal(session.snapshot().running, true);
+  assert.equal(session.snapshot().runError, '');
+  assert.equal(session.snapshot().items[0].active, true);
+  assert.equal(session.snapshot().items[0].error, undefined);
+  assert.equal(session.snapshot().items[1].active, true);
+  assert.equal(session.snapshot().items[1].outcome, undefined);
+
+  dA3.resolve(makeOutcome(ids[0], true, coreSteps(undefined, 'L2')));
+  dB3.resolve(makeOutcome(ids[1], true, coreSteps(undefined, 'L2')));
+  (await ctrl.waitForDispatch(ids[2], 2)).resolve(makeOutcome(ids[2], true, coreSteps(undefined, 'L2')));
+  (await ctrl.waitForDispatch(ids[3], 1)).resolve(makeOutcome(ids[3], true, coreSteps(undefined, 'L2')));
+  await run3Promise;
+  assert.equal(session.snapshot().summary.passed, 4);
+});
+
+test('U05: changed targets, retire(), shutdown(), and host invalidation stop previous run and prevent stale writes', async () => {
+  const s1 = makeSource('https://old-1.example/', 'Old1');
+  const s2 = makeSource('https://old-2.example/', 'Old2');
+  const s3 = makeSource('https://new-3.example/', 'New3');
+  const s4 = makeSource('https://new-4.example/', 'New4');
+  const allSources = [s1, s2, s3, s4];
+  const ctrl = createControlledRunner();
+  let hostCurrent = true;
+  const session = new SourceCheckSession({
+    runner: ctrl.runner,
+    isHostCurrent: () => hostCurrent,
+  });
+
+  // 1) Open with [s1, s2], start run, then open with changed target IDs [s3, s4]
+  session.open([s1.sourceId, s2.sourceId], allSources);
+  const oldRun = session.start();
+  const d1 = await ctrl.waitForDispatch(s1.sourceId, 1);
+  const d2 = await ctrl.waitForDispatch(s2.sourceId, 1);
+
+  const switched = session.open([s3.sourceId, s4.sourceId], allSources);
+  assert.equal(switched.running, false);
+  assert.deepEqual(switched.targetIds, [s3.sourceId, s4.sourceId]);
+  assert.equal(d1.context.isCurrent(), false);
+  assert.equal(d2.context.isCurrent(), false);
+
+  d1.resolve(makeOutcome(s1.sourceId, true, coreSteps(undefined, 'L2')));
+  d2.reject(new Error('old target crash'));
+  await oldRun;
+  assert.deepEqual(session.snapshot().items.map((i) => i.source.sourceId), [s3.sourceId, s4.sourceId]);
+  assert.equal(session.snapshot().runError, '');
+
+  // 2) retire() on library switch clears state, cancels in-flight, and blocks future starts/late writes
+  const retiredRun = session.start();
+  const d3 = await ctrl.waitForDispatch(s3.sourceId, 1);
+  const d4 = await ctrl.waitForDispatch(s4.sourceId, 1);
+  const retiredSnap = session.retire();
+  assert.equal(retiredSnap.retired, true);
+  assert.equal(retiredSnap.running, false);
+  assert.equal(retiredSnap.items.length, 0);
+  assert.equal(d3.context.isCurrent(), false);
+  assert.equal(d4.context.isCurrent(), false);
+
+  d3.reject(new Error('late error after retire'));
+  d4.resolve(makeOutcome(s4.sourceId, true, coreSteps(undefined, 'L2')));
+  await retiredRun;
+  assert.equal(session.snapshot().items.length, 0);
+  assert.equal(session.snapshot().runError, '');
+
+  // Attempting to reopen or restart a retired session is a fail-closed no-op
+  session.open([s3.sourceId], allSources);
+  await session.start();
+  assert.equal(session.snapshot().retired, true);
+  assert.equal(session.snapshot().items.length, 0);
+  assert.equal(session.snapshot().running, false);
+
+  // 3) shutdown() and hostCurrent=false runtime replacement prevent stale writes
+  const ctrl2 = createControlledRunner();
+  const session2 = new SourceCheckSession({
+    runner: ctrl2.runner,
+    isHostCurrent: () => hostCurrent,
+  });
+  session2.open([s1.sourceId, s2.sourceId], allSources);
+  const run2 = session2.start();
+  const d1b = await ctrl2.waitForDispatch(s1.sourceId, 1);
+  const d2b = await ctrl2.waitForDispatch(s2.sourceId, 1);
+  hostCurrent = false;
+  assert.equal(d1b.context.isCurrent(), false);
+  assert.equal(d2b.context.isCurrent(), false);
+  d1b.resolve(makeOutcome(s1.sourceId, true, coreSteps(undefined, 'L2')));
+  d2b.reject(new Error('late error after hostCurrent false'));
+  await run2;
+  assert.equal(session2.snapshot().items[0].outcome, undefined);
+  assert.equal(session2.snapshot().running, false);
+
+  const shutSnap = session2.shutdown();
+  assert.equal(shutSnap.retired, true);
+  assert.equal(shutSnap.lastStopReason, 'shutdown');
+});
+
+test('U05: live sources updates merge cleanly while sheet is hidden without dropping valid outcomes or retaining drifted ones', async () => {
+  const s1 = makeSource('https://merge-1.example/', 'Merge1', true, 'v1');
+  const s2 = makeSource('https://merge-2.example/', 'Merge2', true, 'v1');
+  const s3 = makeSource('https://merge-3.example/', 'Merge3', true, 'v1');
+  const ctrl = createControlledRunner();
+  const session = new SourceCheckSession({ runner: ctrl.runner });
+
+  session.open([s1.sourceId, s2.sourceId, s3.sourceId], [s1, s2, s3]);
+  session.attachView();
+  const runPromise = session.start();
+
+  const d1 = await ctrl.waitForDispatch(s1.sourceId, 1);
+  const d2 = await ctrl.waitForDispatch(s2.sourceId, 1);
+
+  // s1 completes with rule failure against v1; s2 is in-flight; s3 is pending
+  const s1RuleFail = coreFailureOutcome(s1.sourceId, 'L2', 'rule_syntax', 'L2: invalid rule');
+  s1RuleFail.report!.ruleDigest = 'v1';
+  d1.resolve(s1RuleFail);
+  const d3 = await ctrl.waitForDispatch(s3.sourceId, 1);
+
+  // Hide sheet and push live source updates:
+  // - s1 was disabled (same version v1 -> keep outcome, update enabled=false)
+  // - s2 drifted to v2 while in-flight (keep active=true, update sourceVersion='v2')
+  // - s3 was deleted while active (keep active=true until done, or merge keeps active deleted)
+  session.detachView();
+  session.updateSources([
+    { ...s1, enabled: false, sourceVersion: 'v1' },
+    { ...s2, sourceVersion: 'v2' },
+  ]);
+
+  const hiddenSnap = session.snapshot();
+  assert.equal(hiddenSnap.items.length, 3);
+  assert.equal(hiddenSnap.items[0].source.enabled, false);
+  assert.equal(hiddenSnap.items[0].outcome?.traceId, s1RuleFail.traceId);
+  assert.deepEqual(hiddenSnap.summary.recommendedDisableIds, []);
+  assert.equal(hiddenSnap.items[1].source.sourceVersion, 'v2');
+  assert.equal(hiddenSnap.items[1].active, true);
+
+  // s2 resolves with stale v1 outcome -> applyCheckItemResult discards stale outcome
+  const s2StaleV1 = makeOutcome(s2.sourceId, true, coreSteps(undefined, 'L2'));
+  s2StaleV1.report!.ruleDigest = 'v1';
+  d2.resolve(s2StaleV1);
+  d3.resolve(makeOutcome(s3.sourceId, true, coreSteps(undefined, 'L2')));
+  await runPromise;
+
+  // Another source list update after completion drops deleted inactive s3
+  session.updateSources([
+    { ...s1, enabled: false, sourceVersion: 'v1' },
+    { ...s2, sourceVersion: 'v2' },
+  ]);
+
+  session.attachView();
+  const reopened = session.snapshot();
+  assert.equal(reopened.items.length, 2);
+  assert.equal(reopened.items[0].source.enabled, false);
+  assert.equal(reopened.items[0].outcome?.traceId, s1RuleFail.traceId);
+  assert.equal(reopened.items[1].source.sourceVersion, 'v2');
+  assert.equal(reopened.items[1].outcome, undefined);
+});
+
+test('U05: onRunCompleted rejection in startSingle and recheckOne preserves confirmed item outcome', async () => {
+  const s1 = makeSource('https://single-reload-fail.example/', 'SingleReloadFail');
+  const s2 = makeSource('https://batch-reload-fail.example/', 'BatchReloadFail');
+
+  let failReload = true;
+  const singleCtrl = createControlledRunner();
+  const singleSession = new SourceCheckSession({
+    runner: {
+      checkSource: singleCtrl.runner.checkSource,
+      onRunCompleted: () => {
+        if (failReload) throw new Error('source.list failed after check');
+      },
+    },
+  });
+  singleSession.open([s1.sourceId], [s1]);
+  const singleRun = singleSession.start();
+  const singleDispatch = await singleCtrl.waitForDispatch(s1.sourceId, 1);
+  const confirmedSingle = makeOutcome(s1.sourceId, true, coreSteps(undefined, 'L2'));
+  singleDispatch.resolve(confirmedSingle);
+  await singleRun;
+
+  const singleSnap = singleSession.snapshot();
+  assert.equal(singleSnap.items[0].outcome?.traceId, confirmedSingle.traceId);
+  assert.equal(singleSnap.items[0].error, undefined);
+  assert.equal(singleSnap.runError, 'source.list failed after check');
+  assert.equal(singleSnap.lastRunDisposition, 'failed');
+
+  const batchCtrl = createControlledRunner();
+  const batchSession = new SourceCheckSession({
+    runner: {
+      checkSource: batchCtrl.runner.checkSource,
+      onRunCompleted: () => {
+        if (failReload) throw new Error('recheck reload failed');
+      },
+    },
+  });
+  batchSession.open([s1.sourceId, s2.sourceId], [s1, s2]);
+  failReload = false;
+  const initRun = batchSession.start();
+  (await batchCtrl.waitForDispatch(s1.sourceId, 1)).resolve(makeOutcome(s1.sourceId, true, coreSteps(undefined, 'L2')));
+  (await batchCtrl.waitForDispatch(s2.sourceId, 1)).resolve(coreFailureOutcome(s2.sourceId, 'L2', 'network', 'timeout'));
+  await initRun;
+
+  failReload = true;
+  const recheckRun = batchSession.recheckOne(s2.sourceId);
+  const recheckDispatch = await batchCtrl.waitForDispatch(s2.sourceId, 2);
+  const confirmedRecheck = makeOutcome(s2.sourceId, true, coreSteps(undefined, 'L2'));
+  recheckDispatch.resolve(confirmedRecheck);
+  await recheckRun;
+
+  const recheckSnap = batchSession.snapshot();
+  assert.equal(recheckSnap.items[1].outcome?.traceId, confirmedRecheck.traceId);
+  assert.equal(recheckSnap.items[1].error, undefined);
+  assert.equal(recheckSnap.runError, 'recheck reload failed');
+  assert.equal(recheckSnap.lastRunDisposition, 'failed');
+});
+
+test('U05: host invalidation mid-flight during startSingle and recheckOne still runs finishRunGeneration via finally', async () => {
+  const s1 = makeSource('https://host-drop-1.example/', 'HostDrop1');
+  const s2 = makeSource('https://host-drop-2.example/', 'HostDrop2');
+
+  let singleAlive = true;
+  const singleCtrl = createControlledRunner();
+  const singleSession = new SourceCheckSession({
+    runner: singleCtrl.runner,
+    isHostCurrent: () => singleAlive,
+  });
+  singleSession.open([s1.sourceId], [s1]);
+  const singleRun = singleSession.start();
+  const d1 = await singleCtrl.waitForDispatch(s1.sourceId, 1);
+  singleAlive = false;
+  d1.resolve(makeOutcome(s1.sourceId, true, coreSteps(undefined, 'L2')));
+  await singleRun;
+  const afterSingle = singleSession.snapshot();
+  assert.equal(afterSingle.running, false);
+  assert.equal(afterSingle.lastRunDisposition, 'stopped');
+  assert.equal(afterSingle.lastStopReason, 'retired');
+  assert.equal(afterSingle.items[0].active, false);
+
+  let batchAlive = true;
+  const batchCtrl = createControlledRunner();
+  const batchSession = new SourceCheckSession({
+    runner: batchCtrl.runner,
+    isHostCurrent: () => batchAlive,
+  });
+  batchSession.open([s1.sourceId, s2.sourceId], [s1, s2]);
+  const batchRun = batchSession.start();
+  (await batchCtrl.waitForDispatch(s1.sourceId, 1)).resolve(makeOutcome(s1.sourceId, true, coreSteps(undefined, 'L2')));
+  (await batchCtrl.waitForDispatch(s2.sourceId, 1)).resolve(coreFailureOutcome(s2.sourceId, 'L2', 'network', 'timeout'));
+  await batchRun;
+
+  const recheckRun = batchSession.recheckOne(s2.sourceId);
+  const dRecheck = await batchCtrl.waitForDispatch(s2.sourceId, 2);
+  batchAlive = false;
+  dRecheck.reject(new Error('late error after host loss'));
+  await recheckRun;
+  const afterRecheck = batchSession.snapshot();
+  assert.equal(afterRecheck.rechecking, false);
+  assert.equal(afterRecheck.recheckingId, '');
+  assert.equal(afterRecheck.lastRunDisposition, 'stopped');
+  assert.equal(afterRecheck.lastStopReason, 'retired');
+  assert.equal(afterRecheck.items[1].active, false);
+});
+
+test('Spec #4: single target deleted and re-imported with same ID refreshes item and allows re-run', async () => {
+  const sV1 = makeSource('https://reimport-single.example/', 'SingleSource', true, 'v1');
+  const sV2 = makeSource('https://reimport-single.example/', 'SingleSourceV2', true, 'v2');
+  const ctrl = createControlledRunner();
+  const session = new SourceCheckSession({ runner: ctrl.runner });
+
+  // 1. Open [S(v1)], run, finish with rule failure -> recommendedDisableIds=['S'].
+  session.open([sV1.sourceId], [sV1]);
+  session.attachView();
+  const run1 = session.start();
+  const d1 = await ctrl.waitForDispatch(sV1.sourceId, 1);
+  const failV1 = coreFailureOutcome(sV1.sourceId, 'L2', 'rule_syntax', 'L2: v1 rule broken');
+  failV1.report!.ruleDigest = 'v1';
+  d1.resolve(failV1);
+  await run1;
+  assert.deepEqual(session.snapshot().summary.recommendedDisableIds, [sV1.sourceId]);
+
+  // 2. Detach, delete S -> items becomes [].
+  session.detachView();
+  session.updateSources([]);
+  assert.equal(session.snapshot().items.length, 0);
+
+  // 3. Re-import S(v2) and reopen ['S'] -> item refreshed as v2 with zero stale outcome/disable recommendation.
+  const reopened = session.open([sV2.sourceId], [sV2]);
+  assert.equal(reopened.items.length, 1);
+  assert.equal(reopened.items[0].source.sourceVersion, 'v2');
+  assert.equal(reopened.items[0].source.name, 'SingleSourceV2');
+  assert.equal(reopened.items[0].outcome, undefined);
+  assert.equal(reopened.items[0].error, undefined);
+  assert.deepEqual(reopened.summary.recommendedDisableIds, []);
+  assert.equal(reopened.lastRunDisposition, 'idle');
+
+  // 4. Explicit start() dispatches checkSource 1 time against v2.
+  const run2 = session.start();
+  const d2 = await ctrl.waitForDispatch(sV2.sourceId, 2);
+  assert.equal(d2.source.sourceVersion, 'v2');
+  const passV2 = makeOutcome(sV2.sourceId, true, coreSteps(undefined, 'L2'));
+  passV2.report!.ruleDigest = 'v2';
+  d2.resolve(passV2);
+  await run2;
+  assert.equal(ctrl.startedIds.length, 2);
+  assert.equal(session.snapshot().summary.passed, 1);
+});
+
+test('Spec #4: batch target deleted never resurrects while absent, and re-imported target restores fresh without old outcomes', async () => {
+  const aV1 = makeSource('https://batch-a.example/', 'BatchA', true, 'va1');
+  const bV1 = makeSource('https://batch-b.example/', 'BatchB', true, 'vb1');
+  const bV2 = makeSource('https://batch-b.example/', 'BatchBV2', true, 'vb2');
+  const ctrl = createControlledRunner();
+  const session = new SourceCheckSession({ runner: ctrl.runner });
+
+  session.open([aV1.sourceId, bV1.sourceId], [aV1, bV1]);
+  session.attachView();
+  const run1 = session.start();
+  const dA = await ctrl.waitForDispatch(aV1.sourceId, 1);
+  const dB = await ctrl.waitForDispatch(bV1.sourceId, 1);
+  const passA = makeOutcome(aV1.sourceId, true, coreSteps(undefined, 'L2'));
+  passA.report!.ruleDigest = 'va1';
+  dA.resolve(passA);
+  const failB = coreFailureOutcome(bV1.sourceId, 'L2', 'rule_syntax', 'L2: b v1 broken');
+  failB.report!.ruleDigest = 'vb1';
+  dB.resolve(failB);
+  await run1;
+
+  // Expand B and inspect its logs before deleting B.
+  session.toggleExpanded(bV1.sourceId);
+  session.toggleLogsExpanded(bV1.sourceId);
+  assert.deepEqual(session.snapshot().summary.recommendedDisableIds, [bV1.sourceId]);
+
+  // Detach and delete B.
+  session.detachView();
+  session.updateSources([aV1]);
+
+  // Reopen [A, B] while ONLY [A(v1)] exists -> must NOT restore missing B.
+  const whileAbsent = session.open([aV1.sourceId, bV1.sourceId], [aV1]);
+  assert.deepEqual(whileAbsent.items.map((i) => i.source.sourceId), [aV1.sourceId]);
+  assert.equal(whileAbsent.items[0].outcome?.traceId, passA.traceId);
+  assert.deepEqual(whileAbsent.summary.recommendedDisableIds, []);
+  assert.equal(whileAbsent.view.expandedId, '');
+  assert.equal(whileAbsent.view.logsExpandedId, '');
+
+  // Now re-import B(v2) and reopen [A, B] with [A(v1), B(v2)] -> A preserved, B(v2) fresh.
+  session.detachView();
+  const afterReimport = session.open([aV1.sourceId, bV1.sourceId], [aV1, bV2]);
+  assert.deepEqual(afterReimport.items.map((i) => i.source.sourceId), [aV1.sourceId, bV2.sourceId]);
+  assert.equal(afterReimport.items[0].outcome?.traceId, passA.traceId);
+  assert.equal(afterReimport.items[1].source.sourceVersion, 'vb2');
+  assert.equal(afterReimport.items[1].outcome, undefined);
+  assert.equal(afterReimport.items[1].error, undefined);
+  assert.deepEqual(afterReimport.summary.recommendedDisableIds, []);
+});
+
+test('Spec #4: reopening same targets while task is running in background reattaches live task without duplicate dispatch', async () => {
+  const s1 = makeSource('https://live-reopen.example/', 'LiveReopen', true, 'v1');
+  const ctrl = createControlledRunner();
+  const session = new SourceCheckSession({ runner: ctrl.runner });
+
+  session.open([s1.sourceId], [s1]);
+  session.attachView();
+  const runPromise = session.start();
+  const d1 = await ctrl.waitForDispatch(s1.sourceId, 1);
+
+  // Close sheet while running, then reopen with same target and version.
+  session.detachView();
+  const reopened = session.open([s1.sourceId], [s1]);
+  session.attachView();
+  assert.equal(reopened.running, true);
+  assert.equal(reopened.items.length, 1);
+  assert.equal(reopened.items[0].active, true);
+  assert.equal(ctrl.startedIds.length, 1);
+
+  const passS1 = makeOutcome(s1.sourceId, true, coreSteps(undefined, 'L2'));
+  passS1.report!.ruleDigest = 'v1';
+  d1.resolve(passS1);
+  await runPromise;
+  assert.equal(session.snapshot().running, false);
+  assert.equal(session.snapshot().summary.passed, 1);
+  assert.equal(ctrl.startedIds.length, 1);
+});
+
+test('Spec #4b: explicit stop and retire after delete-reimport-reopen fence late results cleanly', async () => {
+  const sV1 = makeSource('https://fence-reimport.example/', 'FenceSource', true, 'v1');
+  const sV2 = makeSource('https://fence-reimport.example/', 'FenceSourceV2', true, 'v2');
+  const ctrl = createControlledRunner();
+  const session = new SourceCheckSession({ runner: ctrl.runner });
+
+  session.open([sV1.sourceId], [sV1]);
+  session.attachView();
+  session.detachView();
+  session.updateSources([]);
+
+  const reopened = session.open([sV2.sourceId], [sV2]);
+  assert.equal(reopened.items.length, 1);
+  const run = session.start();
+  const d1 = await ctrl.waitForDispatch(sV2.sourceId, 1);
+  const stopped = session.stop();
+  assert.equal(stopped.running, false);
+  assert.equal(stopped.lastStopReason, 'user_stop');
+  assert.equal(d1.context.isCurrent(), false);
+
+  const passLate = makeOutcome(sV2.sourceId, true, coreSteps(undefined, 'L2'));
+  passLate.report!.ruleDigest = 'v2';
+  d1.resolve(passLate);
+  await run;
+  assert.equal(session.snapshot().items[0].outcome, undefined);
+  assert.equal(session.snapshot().discardedLateResultCount, 1);
+
+  const retired = session.retire('retired');
+  assert.equal(retired.retired, true);
+  assert.equal(retired.items.length, 0);
 });

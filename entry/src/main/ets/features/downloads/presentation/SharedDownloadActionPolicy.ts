@@ -1,5 +1,12 @@
 import type { DownloadBookView, DownloadChapter } from '../application/DownloadCore';
 import type { SharedDownloadAction, SharedDownloadJob } from '../application/SharedDownloadCoordinator';
+import type { SharedDownloadFilterState, SharedDownloadFilterType } from './SharedDownloadUiContract';
+
+export interface SharedDownloadBookFilter {
+  readonly query: string;
+  readonly type: SharedDownloadFilterType | 'audio';
+  readonly state: SharedDownloadFilterState;
+}
 
 export interface SharedDownloadActionCapabilities {
   readonly canDownload: boolean;
@@ -44,16 +51,144 @@ export function canSelectDownloadBook(book: DownloadBookView): boolean {
   return book.book.sourceId !== 'local' && book.kind !== 'audio' && book.book.contentKind !== 'audio';
 }
 
+export function downloadBookFilterSignature(view: SharedDownloadBookFilter): string {
+  return JSON.stringify([view.type, view.state, view.query.trim().toLowerCase()]);
+}
+
+export function filterDownloadBookViews(
+  rows: readonly DownloadBookView[],
+  jobs: readonly SharedDownloadJob[],
+  view: SharedDownloadBookFilter,
+): DownloadBookView[] {
+  const query = view.query.trim().toLowerCase();
+  const jobMap = new Map<string, SharedDownloadJob>();
+  for (const job of jobs) {
+    jobMap.set(job.key, job);
+  }
+  return rows.filter((book: DownloadBookView): boolean => {
+    if (view.type !== 'all' && view.type !== book.kind) return false;
+    if (query.length > 0 && !`${book.book.title} ${book.book.author ?? ''}`.toLowerCase().includes(query)) return false;
+    if (view.state === 'active') return jobMap.get(book.key)?.status === 'downloading' || book.running();
+    if (view.state === 'saved') return book.saved() > 0;
+    if (view.state === 'missing') return book.ready && book.saved() < book.total();
+    return view.state === 'all';
+  });
+}
+
+export function resolveVisibleSelectableBookKeys(
+  rows: readonly DownloadBookView[],
+  jobs: readonly SharedDownloadJob[],
+  view: SharedDownloadBookFilter,
+  sortTitle: boolean = false,
+): string[] {
+  const visible = sortDownloadBookViews(filterDownloadBookViews(rows, jobs, view), sortTitle);
+  const keys: string[] = [];
+  for (const book of visible) {
+    if (canSelectDownloadBook(book)) {
+      keys.push(book.key);
+    }
+  }
+  return keys;
+}
+
+export function resolveVisibleSelectedDownloadBooks(
+  rows: readonly DownloadBookView[],
+  jobs: readonly SharedDownloadJob[],
+  view: SharedDownloadBookFilter,
+  selectedBooks: readonly string[],
+  sortTitle: boolean = false,
+): DownloadBookView[] {
+  if (selectedBooks.length === 0) return [];
+  const selectedSet = new Set<string>(selectedBooks);
+  const visible = sortDownloadBookViews(filterDownloadBookViews(rows, jobs, view), sortTitle);
+  return visible.filter((book: DownloadBookView): boolean => canSelectDownloadBook(book) && selectedSet.has(book.key));
+}
+
+export function resolveVisibleSelectedBookKeys(
+  rows: readonly DownloadBookView[],
+  jobs: readonly SharedDownloadJob[],
+  view: SharedDownloadBookFilter,
+  selectedBooks: readonly string[],
+): string[] {
+  if (selectedBooks.length === 0) return [];
+  const selectedSet = new Set<string>(selectedBooks);
+  const visible = filterDownloadBookViews(rows, jobs, view);
+  const keys: string[] = [];
+  for (const book of visible) {
+    if (canSelectDownloadBook(book) && selectedSet.has(book.key)) {
+      keys.push(book.key);
+    }
+  }
+  return keys;
+}
+
+export function toggleVisibleSelectAllBookKeys(
+  visibleSelectableKeys: readonly string[],
+  selectedBooks: readonly string[],
+): string[] {
+  if (visibleSelectableKeys.length === 0) {
+    return selectedBooks.slice();
+  }
+  const selectedSet = new Set<string>(selectedBooks);
+  const allVisibleSelected = visibleSelectableKeys.every((key: string): boolean => selectedSet.has(key));
+  const visibleSet = new Set<string>(visibleSelectableKeys);
+  if (allVisibleSelected) {
+    return selectedBooks.filter((key: string): boolean => !visibleSet.has(key));
+  }
+  const next = selectedBooks.slice();
+  for (const key of visibleSelectableKeys) {
+    if (!selectedSet.has(key)) {
+      selectedSet.add(key);
+      next.push(key);
+    }
+  }
+  return next;
+}
+
+const EMPTY_ACTION_CAPABILITIES: SharedDownloadActionCapabilities = {
+  canDownload: false,
+  canPause: false,
+  canResume: false,
+  canCancel: false,
+  canDelete: false,
+};
+
+function liveJobActionCapabilities(
+  job: SharedDownloadJob | undefined,
+  navigable?: readonly DownloadChapter[],
+): SharedDownloadActionCapabilities {
+  if (job === undefined) return EMPTY_ACTION_CAPABILITIES;
+  const canResume = navigable === undefined
+    ? (job.status === 'paused' && job.pausedIndexes.length > 0) ||
+      (job.status === 'failed' && (job.pausedIndexes.length > 0 || job.requestedIndexes.length > 0))
+    : (job.status === 'paused' || job.status === 'failed') &&
+      (job.pausedIndexes.length > 0 ||
+        (job.status === 'failed' && job.requestedIndexes.some((index: number): boolean =>
+          !navigable.some((chapter: DownloadChapter): boolean => chapter.index === index && chapter.saved))) ||
+        navigable.some((chapter: DownloadChapter): boolean =>
+          chapter.state === 'paused' || (job.status === 'failed' && chapter.state === 'failed')));
+  const canPause = job.status === 'queued' || job.status === 'downloading';
+  const canCancel = job.status === 'queued' || job.status === 'downloading' ||
+    job.status === 'paused' || job.status === 'failed';
+  return {
+    canDownload: false,
+    canPause,
+    canResume,
+    canCancel,
+    canDelete: false,
+  };
+}
+
 function bookCapabilities(book: DownloadBookView, job: SharedDownloadJob | undefined,
   chapters?: readonly DownloadChapter[]): SharedDownloadActionCapabilities {
   if (!canSelectDownloadBook(book)) {
-    return { canDownload: false, canPause: false, canResume: false, canCancel: false, canDelete: false };
+    return EMPTY_ACTION_CAPABILITIES;
   }
   const navigable = book.chapters.filter((chapter: DownloadChapter): boolean => chapter.navigable);
   if (chapters !== undefined) {
     const targets = chapters.filter((chapter: DownloadChapter): boolean => chapter.navigable);
     if (targets.length === 0) {
-      return { canDownload: false, canPause: false, canResume: false, canCancel: false, canDelete: false };
+      return EMPTY_ACTION_CAPABILITIES;
     }
     const jobActive = job?.status === 'queued' || job?.status === 'downloading';
     const jobCancelable = jobActive || job?.status === 'paused' || job?.status === 'failed';
@@ -71,18 +206,13 @@ function bookCapabilities(book: DownloadBookView, job: SharedDownloadJob | undef
     const canDelete = targets.some((chapter: DownloadChapter): boolean => chapter.readable());
     return { canDownload, canPause, canResume, canCancel, canDelete };
   }
-  const canResume = ((job?.status === 'paused' || job?.status === 'failed') &&
-    (job.pausedIndexes.length > 0 ||
-      (job.status === 'failed' && job.requestedIndexes.some((index: number): boolean =>
-        !navigable.some((chapter: DownloadChapter): boolean => chapter.index === index && chapter.saved))) ||
-      navigable.some((chapter: DownloadChapter): boolean =>
-        chapter.state === 'paused' || (job.status === 'failed' && chapter.state === 'failed')))) ||
+  const jobCaps = liveJobActionCapabilities(job, navigable);
+  const canResume = jobCaps.canResume ||
     (book.ready && navigable.some((chapter: DownloadChapter): boolean => chapter.state === 'paused'));
-  const canPause = job?.status === 'queued' || job?.status === 'downloading' ||
+  const canPause = jobCaps.canPause ||
     navigable.some((chapter: DownloadChapter): boolean =>
       chapter.state === 'queued' || chapter.state === 'inProgress' || chapter.state === 'failed');
-  const canCancel = (job !== undefined && (job.status === 'queued' || job.status === 'downloading' ||
-    job.status === 'paused' || job.status === 'failed')) ||
+  const canCancel = jobCaps.canCancel ||
     navigable.some((chapter: DownloadChapter): boolean =>
       chapter.state === 'queued' || chapter.state === 'inProgress' || chapter.state === 'paused' || chapter.state === 'failed');
   const canDownload = !book.ready || navigable.some((chapter: DownloadChapter): boolean =>
@@ -91,10 +221,32 @@ function bookCapabilities(book: DownloadBookView, job: SharedDownloadJob | undef
   return { canDownload, canPause, canResume, canCancel, canDelete };
 }
 
+/** Canonical per-book eligibility for selection & coordinator dispatch.
+ * Confirmed books use full book/chapter capabilities; unconfirmed book-level
+ * rows derive live job controls solely from the matching SharedDownloadJob
+ * without reading unconfirmed cached chapters. */
+export function resolveEligibleBookCapabilities(
+  book: DownloadBookView,
+  job: SharedDownloadJob | undefined,
+  chapters?: readonly DownloadChapter[],
+): SharedDownloadActionCapabilities {
+  if (!canSelectDownloadBook(book)) {
+    return EMPTY_ACTION_CAPABILITIES;
+  }
+  if (book.confirmed) {
+    return bookCapabilities(book, job, chapters);
+  }
+  if (chapters !== undefined || job === undefined) {
+    return EMPTY_ACTION_CAPABILITIES;
+  }
+  return liveJobActionCapabilities(job);
+}
+
 export function resolveSharedDownloadActionCapabilities(books: readonly DownloadBookView[],
-  jobs: readonly SharedDownloadJob[], chapters?: readonly DownloadChapter[]): SharedDownloadActionCapabilities {
+  jobs: readonly SharedDownloadJob[], chapters?: readonly DownloadChapter[],
+  enforceEligibility: boolean = false): SharedDownloadActionCapabilities {
   if (books.length === 0) {
-    return { canDownload: false, canPause: false, canResume: false, canCancel: false, canDelete: false };
+    return EMPTY_ACTION_CAPABILITIES;
   }
   const jobMap = new Map<string, SharedDownloadJob>(jobs.map((job: SharedDownloadJob): [string, SharedDownloadJob] => [job.key, job]));
   let canDownload = false;
@@ -103,7 +255,11 @@ export function resolveSharedDownloadActionCapabilities(books: readonly Download
   let canCancel = false;
   let canDelete = false;
   for (const book of books) {
-    const caps = bookCapabilities(book, jobMap.get(book.key), books.length === 1 ? chapters : undefined);
+    const job = jobMap.get(book.key);
+    const scopedChapters = books.length === 1 ? chapters : undefined;
+    const caps = enforceEligibility
+      ? resolveEligibleBookCapabilities(book, job, scopedChapters)
+      : bookCapabilities(book, job, scopedChapters);
     canDownload = canDownload || caps.canDownload;
     canPause = canPause || caps.canPause;
     canResume = canResume || caps.canResume;
@@ -121,4 +277,15 @@ export function isSharedDownloadActionAllowed(action: SharedDownloadAction, capa
     case 'cancel': return capabilities.canCancel;
     case 'delete': return capabilities.canDelete;
   }
+}
+
+export function areSharedDownloadActionCapabilitiesEqual(
+  left: SharedDownloadActionCapabilities,
+  right: SharedDownloadActionCapabilities,
+): boolean {
+  return left.canDownload === right.canDownload &&
+    left.canPause === right.canPause &&
+    left.canResume === right.canResume &&
+    left.canCancel === right.canCancel &&
+    left.canDelete === right.canDelete;
 }

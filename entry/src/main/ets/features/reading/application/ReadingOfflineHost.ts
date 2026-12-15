@@ -212,9 +212,21 @@ export class ReadingOfflineHost {
         if (action !== 'updateChapter') {
           const outcome = action === 'deleteDownloads' ? await gateway.deleteSelectedDownloads(binding.session,
             chapterIndex === undefined ? undefined : [chapterIndex], expectedChapters, current) : undefined;
-          if (action === 'releaseRetention') await gateway.releaseRetention(binding.session, chapterIndex, current, expectedChapters);
-          const entries = await this.dependencies.gateway.loadProjection(binding.session, current);
-          if (current()) this.deliver(binding, (): void => binding.emitEntries(mergeReadingDownloadStates(binding.currentEntries(), entries)));
+          const releaseSnapshot = action === 'releaseRetention'
+            ? await gateway.releaseRetention(binding.session, chapterIndex, current, expectedChapters)
+            : undefined;
+          try {
+            const entries = await this.dependencies.gateway.loadProjection(binding.session, current);
+            if (current()) this.deliver(binding, (): void => binding.emitEntries(mergeReadingDownloadStates(binding.currentEntries(), entries)));
+            if (releaseSnapshot?.refreshError !== undefined && current()) {
+              this.publishConfirmedMangaRefreshFailure(binding, chapterIndex, releaseSnapshot.refreshError);
+            }
+          } catch (refreshError) {
+            if (current()) {
+              const message = refreshError instanceof Error ? refreshError.message : String(refreshError);
+              this.publishConfirmedMangaRefreshFailure(binding, chapterIndex, message);
+            }
+          }
           return outcome;
         }
       } finally { this.mangaActionActive = false; }
@@ -488,6 +500,33 @@ export class ReadingOfflineHost {
       generation: this.operation.generation, value, refreshError: message, message: this.operation.materializationFailure ?? this.operation.operationFailure ?? message,
       canRetry: readback !== 'reading' && (readback === 'failed' || evidence.confirmation() === 'unknown'), stale: readback === 'failed' });
   }
+  private publishConfirmedMangaRefreshFailure(
+    binding: ReadingOfflineBinding,
+    chapterIndex: number | undefined,
+    message: string,
+  ): void {
+    const generation = ++this.generation;
+    this.operation = {
+      action: chapterIndex !== undefined ? 'chapter' : 'book',
+      sourceId: binding.session.identity.sourceId,
+      bookId: binding.session.identity.bookId,
+      chapterIndex,
+      generation,
+      materialization: 'succeeded',
+      projection: projectPersistedReceipt({
+        confirmation: 'confirmed',
+        readback: 'failed',
+        generation,
+        value: binding.currentEntries(),
+        refreshError: message,
+        message,
+        canRetry: true,
+        stale: true,
+      }),
+    };
+    this.publish(binding);
+  }
+
   private matches(operation: ReadingOfflineOperation, binding: ReadingOfflineBinding): boolean {
     return operation.sourceId === binding.session.identity.sourceId && operation.bookId === binding.session.identity.bookId;
   }

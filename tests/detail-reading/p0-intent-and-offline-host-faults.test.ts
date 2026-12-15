@@ -252,3 +252,74 @@ test('shelf prefetch waits after its reading-position await without retiring acc
     host.retire();
   }
 });
+
+test('Audit B P2: ReadingPrefetchHost.retire() clears catalogRefresh map and fences in-flight refresh completions', async () => {
+  const refreshDeferred = Promise.withResolvers<unknown>();
+  const acquireEntered = Promise.withResolvers<void>();
+  let refreshedCalls = 0;
+  let diagnosticCalls = 0;
+  const runtime = {
+    imageResources: createReadingImageResourcesFixture(),
+    readingEntryPreparations: () => ({ captureContentValidity: () => () => true }),
+    supportsCoreCapability: () => true,
+    bookAcquisitions: () => ({
+      acquireBook: async () => {
+        acquireEntered.resolve();
+        return await refreshDeferred.promise;
+      },
+    }),
+    request: async () => ({ data: {} }),
+  };
+  registerRuntimeOwnerAccessors(() => runtime, candidate => candidate === runtime);
+  const host = new ReadingPrefetchHost(runtime as never);
+  const identity = { sourceId: 'source', bookId: 'book-catalog' };
+
+  // Record a recent catalog refresh timestamp; normally this suppresses refreshNearEnd for 10 minutes.
+  host.noteCatalogRefresh(identity, Math.floor(Date.now() / 1000));
+  const internal = host as unknown as { catalogRefresh: Map<string, { confirmedAt?: number; current?: unknown }> };
+  assert.equal(internal.catalogRefresh.size, 1);
+
+  host.retire();
+  assert.equal(internal.catalogRefresh.size, 0, 'retire() must clear catalogRefresh map immediately');
+
+  const session: Parameters<typeof ReadingPrefetchHost.prototype.refreshNearEnd>[0] = {
+    identity,
+    book: { title: 'Novel', author: '' },
+    sourceVersion: 'v1',
+    acquisitionMode: 'online',
+    contentKind: 'text',
+    detailUrl: 'https://example.test/book',
+    tocUrl: 'https://example.test/toc',
+    hostRequirements: [],
+    continuationVariables: [],
+    entries: [{ index: 0, title: 'Chapter 1', url: 'https://example.test/0', variables: [] }],
+  };
+  const updatedSession: Parameters<typeof ReadingPrefetchHost.prototype.refreshNearEnd>[0] = {
+    ...session,
+    entries: [
+      { index: 0, title: 'Chapter 1', url: 'https://example.test/0', variables: [] },
+      { index: 1, title: 'Chapter 2', url: 'https://example.test/1', variables: [] },
+    ],
+  };
+
+  const inFlight = host.refreshNearEnd(session, {
+    isCurrent: () => true,
+    displayedSession: () => session,
+    directory: () => [],
+    projected: () => {},
+    refreshed: () => { refreshedCalls += 1; },
+    diagnostic: () => { diagnosticCalls += 1; },
+  });
+  await acquireEntered.promise;
+  assert.equal(internal.catalogRefresh.size, 1, 'in-flight refreshNearEnd tracks active catalog refresh entry');
+
+  host.retire();
+  assert.equal(internal.catalogRefresh.size, 0, 'retire() clears active catalogRefresh entry while request is in flight');
+
+  refreshDeferred.resolve(updatedSession);
+  await inFlight;
+
+  assert.equal(refreshedCalls, 0, 'in-flight refresh completing after retire() must not deliver refreshed session');
+  assert.equal(diagnosticCalls, 0, 'in-flight refresh completing after retire() must not emit diagnostics');
+  assert.equal(internal.catalogRefresh.size, 0, 'catalogRefresh map must remain empty after late completion');
+});

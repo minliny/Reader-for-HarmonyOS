@@ -790,3 +790,109 @@ test('R24, M30, M33 & M38: PUT 507+404 rejection evidence, lazy SyncGateway rest
   assert.equal(observedDirs.includes('/ReaderBackup/lib3-ignored'), false, 'M33: scoped reset disposer must stop firing after owner retires');
   m33Orch.detachPresentation('sync-m33');
 });
+
+test('Audit A 7.1: SyncOrchestrator.saveConfig applies outcome.snapshot immediately and preserves it on post-write readback failure with read-only retry', async () => {
+  savedCalls.length = 0;
+  mockConfigIntent = undefined;
+  let readFailure: Error | undefined;
+  let savedConfig: Record<string, unknown> | null = {
+    url: 'https://old.example',
+    user: 'old-user',
+    password: 'old-password',
+    backupPassword: 'old-backup-password',
+    directory: '/OldDir',
+    allowInsecureTls: false,
+  };
+  mockStateResult = () => {
+    if (readFailure !== undefined) throw readFailure;
+    return {
+      config: savedConfig,
+      saveOperationId: 'op-71',
+      savePayloadHash: 'e'.repeat(64),
+    };
+  };
+
+  const runtime = { __current: true, request: async () => ({ data: { request: { method: 'PROPFIND' } } }) };
+  const orch = SyncOrchestrator.forRuntime(runtime as never)!;
+  const snapshots: Array<Record<string, unknown>> = [];
+  let latestSnap: Record<string, unknown> | undefined;
+  orch.attachPresentation(
+    'sync-7-1',
+    (snap) => {
+      latestSnap = snap as unknown as Record<string, unknown>;
+      snapshots.push(latestSnap);
+    },
+    () => (latestSnap ?? { webdavUrl: '', webdavUser: '', webdavPath: '', history: [], statusMessage: '' }) as never,
+    () => true,
+  );
+
+  const waitUntil = async (pred: () => boolean) => {
+    for (let i = 0; i < 40; i += 1) {
+      if (pred()) return;
+      await nextTurn();
+    }
+    throw new Error(`timed out waiting for SyncOrchestrator 7.1: ${JSON.stringify(latestSnap)}`);
+  };
+
+  orch.open();
+  await waitUntil(() => latestSnap?.webdavUrl === 'https://old.example');
+
+  // Make post-write readback fail right after saveConfig persists.
+  readFailure = new Error('ASSET_READBACK_UNAVAILABLE');
+  savedConfig = {
+    url: 'https://new.example',
+    user: 'new-user',
+    password: 'new-password',
+    backupPassword: 'new-backup-password',
+    directory: '/NewDir',
+    allowInsecureTls: true,
+  };
+
+  orch.saveConfig('https://new.example', 'new-user', 'new-password', 'new-backup-password', '/NewDir', true);
+  await waitUntil(() => {
+    const facts = latestSnap?.facts as {
+      busy?: boolean;
+      operation?: { projection?: { receipt?: { readback?: string } } };
+    } | undefined;
+    return facts?.busy === false && facts?.operation?.projection?.receipt?.readback === 'failed';
+  });
+
+  // 1. Confirmed outcome.snapshot must be applied immediately and preserved when post-write load() fails.
+  assert.equal(latestSnap?.webdavUrl, 'https://new.example');
+  assert.equal(latestSnap?.webdavUser, 'new-user');
+  assert.equal(latestSnap?.webdavPath, '/NewDir');
+  assert.equal(latestSnap?.allowInsecureTls, true);
+
+  const failedReadFacts = latestSnap?.facts as {
+    read?: { fact?: string; canRetry?: boolean };
+    operation?: {
+      completed?: boolean;
+      projection?: {
+        receipt?: { confirmation?: string; readback?: string; fact?: string };
+        facts?: { canRetry?: boolean; generation?: number };
+      };
+    };
+  };
+  assert.equal(failedReadFacts.read?.fact, 'refreshFailed');
+  assert.equal(failedReadFacts.read?.canRetry, true);
+  assert.equal(failedReadFacts.operation?.completed, true);
+  assert.equal(failedReadFacts.operation?.projection?.receipt?.confirmation, 'confirmed');
+  assert.equal(failedReadFacts.operation?.projection?.receipt?.fact, 'confirmedRefreshFailed');
+  assert.equal(failedReadFacts.operation?.projection?.facts?.canRetry, true);
+
+  // 2. Read-only reconcile retry calls loadSnapshot without re-running saveConfig.
+  const saveCountBeforeRetry = savedCalls.length;
+  readFailure = undefined;
+  orch.reconcile(failedReadFacts.operation?.projection?.facts?.generation ?? 0);
+  await waitUntil(() => {
+    const facts = latestSnap?.facts as {
+      busy?: boolean;
+      operation?: { projection?: { receipt?: { readback?: string } } };
+    } | undefined;
+    return facts?.busy === false && facts?.operation?.projection?.receipt?.readback === 'succeeded';
+  });
+  assert.equal(savedCalls.length, saveCountBeforeRetry, 'read-only refresh retry must not re-write config');
+  assert.equal(latestSnap?.webdavUrl, 'https://new.example');
+
+  orch.detachPresentation('sync-7-1');
+});

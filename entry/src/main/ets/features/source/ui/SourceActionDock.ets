@@ -235,6 +235,7 @@ export struct SourceActionDock {
   @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
   @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
   @State private pressPointer: number = -1;
+  @State private secondaryPressPointer: number = -1;
   @State private glassFailed: boolean = false;
   private mounted: boolean = false;
 
@@ -244,7 +245,11 @@ export struct SourceActionDock {
   @Prop primaryFocusId: string = '';
   @Prop primaryIcon: ReaderUiSymbolKind = 'plus';
   @Prop primaryIconAfter: boolean = false;
+  @Prop primaryTone: 'primary' | 'danger' = 'primary';
   @Prop @Watch('resetPress') primaryEnabled: boolean = true;
+  @Prop secondaryLabel: string = '';
+  @Prop secondaryFocusId: string = '';
+  @Prop @Watch('resetPress') secondaryEnabled: boolean = true;
   @Prop showCircle: boolean = true;
   @Prop circleFocusId: string = '';
   @Prop circleLabel: string = '';
@@ -255,9 +260,13 @@ export struct SourceActionDock {
   @Prop viewportWidth: number = 0;
   @Prop horizontalGutter: boolean = true;
   onPrimary: () => void = (): void => {};
+  onSecondary: () => void = (): void => {};
   onCircle: () => void = (): void => {};
 
-  private resetPress(): void { this.pressPointer = -1; }
+  private resetPress(): void {
+    this.pressPointer = -1;
+    this.secondaryPressPointer = -1;
+  }
 
   aboutToAppear(): void { this.mounted = true; }
   aboutToDisappear(): void { this.mounted = false; this.resetPress(); }
@@ -272,7 +281,20 @@ export struct SourceActionDock {
     return resolveSourceDockWidth(this.viewportWidth, SOURCE_DOCK_ACTION_HEIGHT_VP * 2 + SOURCE_DOCK_NATIVE_GAP_VP);
   }
 
+  private hasSecondaryPill(): boolean {
+    return this.secondaryLabel.length > 0 && !this.showCircle;
+  }
+
+  private nativeSecondaryWidth(): number {
+    return Math.max(SOURCE_DOCK_ACTION_HEIGHT_VP,
+      (this.dockWidth() - SOURCE_DOCK_NATIVE_GAP_VP) / 2);
+  }
+
   private nativePrimaryWidth(): number {
+    if (this.hasSecondaryPill()) {
+      return Math.max(SOURCE_DOCK_ACTION_HEIGHT_VP,
+        this.dockWidth() - SOURCE_DOCK_NATIVE_GAP_VP - this.nativeSecondaryWidth());
+    }
     if (!this.showCircle) return this.dockWidth();
     return Math.max(SOURCE_DOCK_ACTION_HEIGHT_VP,
       this.dockWidth() - SOURCE_DOCK_NATIVE_GAP_VP - SOURCE_DOCK_ACTION_HEIGHT_VP);
@@ -310,7 +332,15 @@ export struct SourceActionDock {
   private nativeDock() {
     Row({ space: SOURCE_DOCK_NATIVE_GAP_VP }) {
       if (this.canUseGlass()) {
-        if (this.showCircle && this.circleOnLeft) {
+        if (this.hasSecondaryPill()) {
+          SourceGlassTab({
+            surfaceWidth: this.nativeSecondaryWidth(),
+            surfaceHeight: SOURCE_DOCK_ACTION_HEIGHT_VP,
+            scheme: this.scheme,
+            onFailure: (): void => this.disableGlass(),
+            content: (): void => { this.secondaryButton('glass'); },
+          });
+        } else if (this.showCircle && this.circleOnLeft) {
           SourceGlassTab({
             surfaceWidth: SOURCE_DOCK_ACTION_HEIGHT_VP,
             surfaceHeight: SOURCE_DOCK_ACTION_HEIGHT_VP,
@@ -326,7 +356,7 @@ export struct SourceActionDock {
           onFailure: (): void => this.disableGlass(),
           content: (): void => { this.primaryButton('glass'); },
         });
-        if (this.showCircle && !this.circleOnLeft) {
+        if (!this.hasSecondaryPill() && this.showCircle && !this.circleOnLeft) {
           SourceGlassTab({
             surfaceWidth: SOURCE_DOCK_ACTION_HEIGHT_VP,
             surfaceHeight: SOURCE_DOCK_ACTION_HEIGHT_VP,
@@ -336,11 +366,13 @@ export struct SourceActionDock {
           });
         }
       } else {
-        if (this.showCircle && this.circleOnLeft) {
+        if (this.hasSecondaryPill()) {
+          this.secondaryButton('solidFloating');
+        } else if (this.showCircle && this.circleOnLeft) {
           this.circleButton('solidFloating');
         }
         this.primaryButton('solidFloating');
-        if (this.showCircle && !this.circleOnLeft) {
+        if (!this.hasSecondaryPill() && this.showCircle && !this.circleOnLeft) {
           this.circleButton('solidFloating');
         }
       }
@@ -357,11 +389,13 @@ export struct SourceActionDock {
   @Builder
   private classicDock() {
     Row({ space: SOURCE_DOCK_CLASSIC_PADDING_VP }) {
-      if (this.showCircle && this.circleOnLeft) {
+      if (this.hasSecondaryPill()) {
+        this.secondaryButton('classic');
+      } else if (this.showCircle && this.circleOnLeft) {
         this.circleButton('classic');
       }
       this.primaryButton('classic');
-      if (this.showCircle && !this.circleOnLeft) {
+      if (!this.hasSecondaryPill() && this.showCircle && !this.circleOnLeft) {
         this.circleButton('classic');
       }
     }
@@ -376,6 +410,22 @@ export struct SourceActionDock {
       ? { role: 'primary-dock', id: 'source-dock' } as LayoutInvariantTag : undefined);
   }
 
+  private primaryGlassAccentRole(): ReaderAppColorRole {
+    return this.primaryTone === 'danger' ? 'app.action.destructive' : 'TOK_PRIMARY_DARK';
+  }
+
+  private primarySolidSurfaceRole(): ReaderAppColorRole {
+    return this.primaryTone === 'danger' ? 'app.action.destructive' : 'TOK_PRIMARY_DARK';
+  }
+
+  private primarySolidInkRole(): ReaderAppColorRole {
+    return this.primaryTone === 'danger' ? 'app.action.onDanger' : 'TOK_ON_PRIMARY';
+  }
+
+  private primarySolidBorderRole(): ReaderAppColorRole {
+    return this.primaryTone === 'danger' ? 'app.action.destructive' : 'TOK_PRIMARY_BORDER';
+  }
+
   @Builder
   private primaryButton(surface: SourceDockSurfaceStyle) {
     Button({ type: ButtonType.Capsule, stateEffect: false }) {
@@ -384,7 +434,7 @@ export struct SourceActionDock {
           ReaderSymbolIcon({
             symbol: readerUiSymbol(this.primaryIcon),
             iconSize: SOURCE_DOCK_ICON_SIZE_VP,
-            iconColor: readerAppColor('TOK_PRIMARY_DARK', this.scheme),
+            iconColor: readerAppColor(this.primaryGlassAccentRole(), this.scheme),
             iconWeight: SOURCE_DOCK_ICON_WEIGHT,
           });
         }
@@ -393,14 +443,14 @@ export struct SourceActionDock {
           .fontWeight(TYPE_BOOK_DETAIL_ACTION.fontWeight)
           .fontSize(15)
           .lineHeight(readerLineHeightFp(20, 15))
-          .fontColor(readerAppColor(surface === 'glass' ? 'TOK_PRIMARY_DARK' : 'TOK_ON_PRIMARY', this.scheme))
+          .fontColor(readerAppColor(surface === 'glass' ? this.primaryGlassAccentRole() : this.primarySolidInkRole(), this.scheme))
           .flexShrink(1)
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
         if (surface === 'glass' && this.primaryIconAfter) {
           ReaderSymbolIcon({
             symbol: readerUiSymbol(this.primaryIcon),
             iconSize: SOURCE_DOCK_ICON_SIZE_VP,
-            iconColor: readerAppColor('TOK_PRIMARY_DARK', this.scheme),
+            iconColor: readerAppColor(this.primaryGlassAccentRole(), this.scheme),
             iconWeight: SOURCE_DOCK_ICON_WEIGHT,
           });
         }
@@ -420,11 +470,11 @@ export struct SourceActionDock {
     .enabled(this.primaryEnabled)
     .border({
       width: surface === 'solidFloating' ? 1 : 0,
-      color: surface === 'solidFloating' ? readerAppColor('TOK_PRIMARY_BORDER', this.scheme) : Color.Transparent,
+      color: surface === 'solidFloating' ? readerAppColor(this.primarySolidBorderRole(), this.scheme) : Color.Transparent,
       radius: SOURCE_DOCK_ACTION_RADIUS_VP,
     })
     .attributeModifier(new ReaderPressFeedback(
-      surface === 'glass' ? Color.Transparent : readerAppColor('TOK_PRIMARY_DARK', this.scheme),
+      surface === 'glass' ? Color.Transparent : readerAppColor(this.primarySolidSurfaceRole(), this.scheme),
       this.scheme, 'native', undefined,
       this.primaryEnabled, this.pressPointer >= 0, false))
     .shadow(surface === 'solidFloating' ? readerSurfaceElevation('floating', this.scheme) : undefined)
@@ -436,6 +486,44 @@ export struct SourceActionDock {
       this.pressPointer = readerPressPointer(event, this.pressPointer, this.mounted && this.primaryEnabled);
     })
     .onClick((): void => { if (this.primaryEnabled) this.onPrimary(); });
+  }
+
+  @Builder
+  private secondaryButton(surface: SourceDockSurfaceStyle) {
+    Button({ type: ButtonType.Capsule, stateEffect: false }) {
+      Text(this.secondaryLabel)
+        .fontFamily(TYPE_BOOK_DETAIL_ACTION.fontFamily)
+        .fontWeight(TYPE_BOOK_DETAIL_ACTION.fontWeight)
+        .fontSize(15)
+        .lineHeight(readerLineHeightFp(20, 15))
+        .fontColor(readerAppColor('TOK_INK', this.scheme))
+        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+    }
+    .scale(readerPressScale(this.secondaryPressPointer >= 0, this.reduceMotion))
+    .opacity(readerPressOpacity(this.secondaryPressPointer >= 0, this.reduceMotion, this.secondaryEnabled ? 1 : 0.48))
+    .animation(readerPressAnimation(this.reduceMotion))
+    .id(this.secondaryFocusId)
+    .width(surface !== 'classic' ? this.nativeSecondaryWidth() : '100%')
+    .layoutWeight(surface !== 'classic' ? 0 : 1)
+    .height(SOURCE_DOCK_ACTION_HEIGHT_VP)
+    .padding({ left: 16, right: 16 })
+    .allowForceDark(false)
+    .enabled(this.secondaryEnabled)
+    .border({
+      width: surface === 'solidFloating' ? 1 : 0,
+      color: surface === 'solidFloating' ? readerAppColor('TOK_LINE', this.scheme) : Color.Transparent,
+      radius: SOURCE_DOCK_ACTION_RADIUS_VP,
+    })
+    .attributeModifier(new ReaderPressFeedback(
+      surface === 'glass' ? Color.Transparent : readerAppColor(surface === 'classic' ? 'TOK_SURFACE_FIELD' : 'TOK_SURFACE_SOLID', this.scheme),
+      this.scheme, 'native', undefined,
+      this.secondaryEnabled, this.secondaryPressPointer >= 0, false))
+    .shadow(surface === 'solidFloating' ? readerSurfaceElevation('floating', this.scheme) : undefined)
+    .clip(false)
+    .onTouch((event: TouchEvent): void => {
+      this.secondaryPressPointer = readerPressPointer(event, this.secondaryPressPointer, this.mounted && this.secondaryEnabled);
+    })
+    .onClick((): void => { if (this.secondaryEnabled) this.onSecondary(); });
   }
 
   @Builder

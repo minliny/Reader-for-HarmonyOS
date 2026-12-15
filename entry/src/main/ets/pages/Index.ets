@@ -18,7 +18,11 @@ import {
 } from '../features/bookshelf/presentation/BookshelfPresentations';
 import { LibrarySearchPresentation } from '../features/search/presentation/LibrarySearchPresentation';
 import { ReaderRuntimeOwner } from '../app/ReaderRuntimeOwner';
-import { readerSettingsPresentationPlan, type ReaderSettingsPresentationPlan } from '../app/navigation/ReaderSettingsPresentationPolicy';
+import {
+  readerRootPrimaryFooterVisible,
+  readerSettingsPresentationPlan,
+  type ReaderSettingsPresentationPlan,
+} from '../app/navigation/ReaderSettingsPresentationPolicy';
 import { AppRouteCoordinator } from '../app/AppRouteCoordinator';
 import { ReaderWindowCoordinator } from '../app/ReaderWindowCoordinator';
 import { readerInteractiveSafeRight, readerStableContentSafeTop, type ReaderRectVp } from '../ui/foundation/ReaderWindowMetrics';
@@ -483,8 +487,14 @@ struct Index {
 
   @Builder
   private primaryBottomNavigation() {
-    if (this.settingsViewportPlan(this.rootFooterRoute as ReaderRoute, this.rootFooterRoute === 'settings').primaryFooter &&
-      (this.rootFooterRoute !== 'bookshelf' || this.route !== 'search')) {
+    if (readerRootPrimaryFooterVisible(
+      this.rootFooterRoute as ReaderRoute,
+      this.route,
+      this.librarySearch.mode,
+      this.expandedLayout(),
+      this.settingsSection === 'home' && this.settingsChildDestinationIdentity.length === 0,
+      this.usesBottomMainNavigation(),
+    )) {
       Stack({ alignContent: Alignment.Bottom }) {
         Column() {
           ReaderBottomNavigation({ current: this.rootFooterRoute,
@@ -584,14 +594,11 @@ struct Index {
       } else {
         this.secondaryRouteSurface(route, false, undefined, chrome, isActiveRootLane);
       }
-    }.width('100%').height('100%').padding({ top: this.secondaryRouteTopPadding(route, chrome) });
+    }.width('100%').height('100%').padding({ top: this.secondaryRouteTopPadding(route) });
   }
 
-  private secondaryRouteTopPadding(route: ReaderRoute, chrome?: ReaderSecondaryChrome): number {
-    if (chrome === undefined || this.expandedLayout() || route === 'detail' || route === 'directory') {
-      return this.appRouteSafeTop(route);
-    }
-    return chrome.nativeTitle(this.navigationPreferences) ? 0 : this.appContentTopInset();
+  private secondaryRouteTopPadding(route: ReaderRoute): number {
+    return this.appRouteSafeTop(route);
   }
 
   private primaryScope(): AppPrimaryScope {
@@ -905,8 +912,7 @@ struct Index {
     chrome?: ReaderSecondaryChrome, isActiveRootLane?: () => boolean) {
     AppSecondaryRouteStack({
       paint: route, embeddedWide, paneSection, secondaryChrome: chrome, isActiveRootLane,
-      headerTopSafeInset: chrome !== undefined && !this.expandedLayout() && !chrome.nativeTitle(this.navigationPreferences) ?
-        0 : this.chromePolicy(route, embeddedWide).headerTopSafeInset,
+      headerTopSafeInset: this.chromePolicy(route, embeddedWide).headerTopSafeInset,
       headerMode: this.chromePolicy(route, embeddedWide).headerMode,
       scope: this.secondaryScope(), coordinator: this.routeCoordinator,
       presentations: {

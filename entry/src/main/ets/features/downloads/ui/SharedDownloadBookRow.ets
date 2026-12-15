@@ -88,9 +88,18 @@ export struct SharedDownloadBookRow {
     return '操作';
   }
 
+  private progressTotal(): number {
+    if (this.model.ready && this.model.totalCount > 0) return this.model.totalCount;
+    if (this.model.jobTotalChapters > 0) return this.model.jobTotalChapters;
+    return Math.max(1, this.model.totalCount);
+  }
+
   private progressValue(): number {
-    const total = Math.max(1, this.model.totalCount);
-    return Math.min(total, Math.max(0, this.model.savedCount));
+    const total = this.progressTotal();
+    const value = this.model.ready && this.model.totalCount > 0
+      ? this.model.savedCount
+      : (this.model.jobTotalChapters > 0 ? this.model.jobProcessedChapters : this.model.savedCount);
+    return Math.min(total, Math.max(0, value));
   }
 
   build() {
@@ -144,7 +153,7 @@ export struct SharedDownloadBookRow {
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .fontColor(readerAppColor('app.text.secondary', this.scheme));
         if (downloadBookRowHasTrack(this.model.sourceId, this.model.contentKind)) {
-          Progress({ value: this.progressValue(), total: Math.max(1, this.model.totalCount), type: ProgressType.Linear })
+          Progress({ value: this.progressValue(), total: this.progressTotal(), type: ProgressType.Linear })
             .width('100%').height(DOWNLOAD_BOOK_ROW_TRACK_HEIGHT_VP)
             .style({ strokeWidth: DOWNLOAD_BOOK_ROW_TRACK_HEIGHT_VP, enableSmoothEffect: !this.reduceMotion })
             .color(readerAppColor(this.model.jobStatus === 'failed' ? 'app.action.destructive' : 'TOK_PRIMARY_DARK', this.scheme))

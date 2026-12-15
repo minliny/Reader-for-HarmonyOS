@@ -35,7 +35,14 @@ export function buildRestoreDefaultsSteps(
       onGeneral?.(snapshot);
     },
     readerSettings: async (): Promise<void> => { await new ReaderSettingsStore(owner).update(createDefaultReaderSettingsSnapshot(), true); },
-    ttsPreferences: async (): Promise<void> => { await new ReaderTtsPreferencesGateway(owner).update(createDefaultReaderTtsPreferencesSnapshot(), true); },
+    ttsPreferences: async (): Promise<void> => {
+      const ttsGateway = new ReaderTtsPreferencesGateway(owner);
+      try {
+        await ttsGateway.update(createDefaultReaderTtsPreferencesSnapshot(), true);
+      } finally {
+        ttsGateway.dispose();
+      }
+    },
     bookshelfViewMode: async (): Promise<void> => { await BookshelfViewModeHost.instance.resetDefaults(owner); },
     themeAppearance: async (): Promise<void> => { await ReaderThemeHost.resetAppearanceDefaults(); },
     navigationAppearance: async (): Promise<void> => { await ReaderNavigationAppearancePreferences.resetDefaults(current); },
@@ -58,15 +65,19 @@ export async function recoverInterruptedRestoreDefaults(
     const cursor = new SettingsRestoreDefaultsCursor(context);
     const pending = await cursor.read();
     if (pending === undefined || !active()) return false;
-    const gateway = new SettingsGateway(context);
-    const outcome = await cursor.runSteps(
-      buildRestoreDefaultsSteps(owner, gateway, active),
-      active,
-      resetBookshelfAppStorageFilters,
-    );
-    if (outcome.error !== undefined) {
-      throw new Error(`恢复默认未完成（${outcome.failedStep ?? 'unknown'}）：${outcome.error.message}`);
+    const gateway = new SettingsGateway(context, owner);
+    try {
+      const outcome = await cursor.runSteps(
+        buildRestoreDefaultsSteps(owner, gateway, active),
+        active,
+        resetBookshelfAppStorageFilters,
+      );
+      if (outcome.error !== undefined) {
+        throw new Error(`恢复默认未完成（${outcome.failedStep ?? 'unknown'}）：${outcome.error.message}`);
+      }
+      return true;
+    } finally {
+      gateway.dispose();
     }
-    return true;
   });
 }

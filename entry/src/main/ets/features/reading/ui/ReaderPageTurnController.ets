@@ -943,7 +943,8 @@ export class ReaderPageTurnController {
   ): void {
     if (!this.ctx.renderState.published.mounted ||
       selection !== this.ctx.route.chapterSelectionToken() ||
-      lifecycle !== this.ctx.renderState.published.lifecycleGeneration) {
+      lifecycle !== this.ctx.renderState.published.lifecycleGeneration ||
+      !this.preparedIsFresh(prepared)) {
       return;
     }
     this.coordinator.setNeighbour(prepared.direction, prepared);

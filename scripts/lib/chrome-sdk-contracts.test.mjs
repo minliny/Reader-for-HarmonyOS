@@ -803,25 +803,18 @@ test('the HDS destination is lazily gated and delegates full-bleed title paint t
   assert.equal(property(sharedTitle, 'viewportWidth').getText(), 'this.viewportWidth');
 });
 
-test('Index allocates the safe top between secondary header and classic route frame', () => {
+test('Index delegates safe top directly to chromePolicy without inverse flipping', () => {
   const route = privateBuilder('pages/Index.ets', 'secondaryRouteSurface');
   const options = component(route, 'AppSecondaryRouteStack').arguments[0];
   const inset = property(options, 'headerTopSafeInset');
-  assert.ok(ts.isConditionalExpression(inset));
-  assert.equal(inset.condition.getText(),
-    'chrome !== undefined && !this.expandedLayout() && !chrome.nativeTitle(this.navigationPreferences)');
-  assert.equal(inset.whenTrue.text, '0');
-  assert.ok(ts.isPropertyAccessExpression(inset.whenFalse));
-  assert.equal(inset.whenFalse.name.text, 'headerTopSafeInset');
-  assert.deepEqual(expectCall(inset.whenFalse.expression, 'chromePolicy', 'this').map(node => node.getText()),
+  assert.ok(ts.isPropertyAccessExpression(inset));
+  assert.equal(inset.name.text, 'headerTopSafeInset');
+  assert.deepEqual(expectCall(inset.expression, 'chromePolicy', 'this').map(node => node.getText()),
     ['route', 'embeddedWide']);
 
   const fallback = one(method('pages/Index.ets', 'secondaryRouteTopPadding').statements.filter(ts.isReturnStatement),
-    'classic route frame inset');
-  assert.ok(ts.isConditionalExpression(fallback.expression));
-  expectCall(fallback.expression.condition, 'nativeTitle', 'chrome');
-  assert.equal(fallback.expression.whenTrue.text, '0');
-  expectCall(fallback.expression.whenFalse, 'appContentTopInset', 'this');
+    'route frame inset delegation');
+  assert.deepEqual(expectCall(fallback.expression, 'appRouteSafeTop', 'this').map(node => node.getText()), ['route']);
 });
 
 test('classic detail geometry consumes its route safe top exactly once', () => {
@@ -848,7 +841,8 @@ test('classic detail geometry consumes its route safe top exactly once', () => {
   const offset = one(descendants(geometry, node =>
     ts.isBinaryExpression(node) && node.left.getText() === 'input.headerTop'), 'single geometry top offset');
   const branch = one(classic.statements.filter(ts.isIfStatement), 'classic secondary safe top');
-  expectCall(branch.expression, 'secondaryContract', 'this');
+  assert.ok(descendants(branch.expression, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.secondaryContract').length === 1);
   assert.ok(descendants(branch.thenStatement, node => node === offset).length === 1);
   assert.equal(offset.operatorToken.kind, ts.SyntaxKind.PlusEqualsToken);
   expectCall(offset.right, 'routeHeaderTopInset', 'this');
@@ -1877,6 +1871,9 @@ test('primary bottom navigation uses reactive rootFooter state without ArkUI V1 
   const navBuilder = method(indexFile, 'primaryBottomNavigation');
   const navText = navBuilder.getText();
   assert.match(navText, /this\.rootFooterRoute/);
+  assert.match(navText, /this\.librarySearch\.mode/);
+  assert.match(navText, /readerRootPrimaryFooterVisible\(/);
+  assert.doesNotMatch(navText, /this\.route\s*!==\s*'search'/);
   assert.match(navText, /this\.rootFooterActive/);
   assert.match(navText, /this\.primaryBottomNavigationInputAllowed\(\)/);
   const inputAllowedText = method(indexFile, 'primaryBottomNavigationInputAllowed').getText();
@@ -1965,22 +1962,34 @@ test('route stack lifecycle keeps root title bar active until push covers root a
     node.left.getText() === 'this.pendingPushFromRoot' &&
     node.right.kind === ts.SyntaxKind.FalseKeyword).length === 1);
 
+  const publishPresence = method(stackFile, 'publishDestinationPresence');
+  assert.ok(descendants(publishPresence, node => ts.isBinaryExpression(node) &&
+    node.left.getText() === 'this.hasDestination' &&
+    node.right.getText() === 'present').length === 1);
+  assert.ok(descendants(publishPresence, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.onDestinationPresenceChange' &&
+    node.arguments[0]?.getText() === 'present').length === 1);
+
   const clearRoot = method(stackFile, 'clearRootDestinations');
   assert.ok(descendants(clearRoot, node => ts.isCallExpression(node) &&
     node.expression.getText() === 'this.pathStack.clear' &&
     node.arguments[0]?.getText() === 'animate').length === 1);
-  assert.ok(descendants(clearRoot, node => ts.isIfStatement(node) &&
-    node.expression.getText() === '!switchesTab && this.pathStack.size() === 0' &&
-    descendants(node.thenStatement, call => ts.isCallExpression(call) &&
-      call.expression.getText() === 'this.onDestinationPresenceChange' &&
-      call.arguments[0]?.kind === ts.SyntaxKind.FalseKeyword).length === 1).length === 1);
+  assert.ok(descendants(clearRoot, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'resolveRootDestinationPopInitiationPresence').length === 1);
+  assert.ok(descendants(clearRoot, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.publishDestinationPresence' &&
+    node.arguments[0]?.kind === ts.SyntaxKind.FalseKeyword).length === 1);
+  assert.equal(descendants(clearRoot, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.onDestinationPresenceChange').length, 0);
 
   const resolvePreview = method(stackFile, 'resolvePreview');
-  assert.ok(descendants(resolvePreview, node => ts.isIfStatement(node) &&
-    node.expression.getText() === "result === 'commit' && this.pathStack.size() === 0" &&
-    descendants(node.thenStatement, call => ts.isCallExpression(call) &&
-      call.expression.getText() === 'this.onDestinationPresenceChange' &&
-      call.arguments[0]?.kind === ts.SyntaxKind.FalseKeyword).length === 1).length === 1);
+  assert.ok(descendants(resolvePreview, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'resolveRootDestinationPreviewPresence').length === 1);
+  assert.ok(descendants(resolvePreview, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.publishDestinationPresence' &&
+    node.arguments[0]?.kind === ts.SyntaxKind.FalseKeyword).length === 1);
+  assert.equal(descendants(resolvePreview, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.onDestinationPresenceChange').length, 0);
 });
 
 test('SourceJourneySurface uses one motion actor for groups/group-detail/import, single catalogViewport branch, and direct consumeBack dialogs', () => {
@@ -2047,11 +2056,14 @@ test('SourceCheckSheet, StatusBadge, and SourceJourneySurface sheets uphold SDK 
   assert.match(property(one(filterChips.filter(c => property(c, 'filterId').getText() === "'pass'"), 'pass chip'), 'enabledChip').getText(), /this\.summary\.passed > 0/);
 
   const footer = method(checkFile, 'sheetFooter');
-  const dock = component(footer, 'SourceActionDock');
+  expectCall(one(components(footer, 'Row')[0].body.statements, 'dockFooter call').expression, 'dockFooter', 'this');
+  const dockFooter = method(checkFile, 'dockFooter');
+  const dock = component(dockFooter, 'SourceActionDock');
   const dockObj = dock.arguments[0];
   assert.equal(property(dockObj, 'preferences').getText(), 'this.navigationAppearance');
-  assert.equal(property(dockObj, 'primaryLabel').getText(), "'开始检测'");
+  assert.equal(property(dockObj, 'primaryLabel').getText(), 'this.footerState().primaryLabel');
   assert.equal(property(dockObj, 'primaryFocusId').getText(), "'reader-source-v9-check-run'");
+  assert.equal(components(footer, 'ReaderButton').length + components(dockFooter, 'ReaderButton').length, 0);
 
   const navPrefDecl = one(ownerDeclaration(checkTree, 'SourceCheckSheet').members.filter(node =>
     ts.isPropertyDeclaration(node) && node.name.getText() === 'navigationAppearance'), 'navigationAppearance');
@@ -2265,4 +2277,437 @@ test('ReadingSurface, ReaderReadingSurfaceHost, and ReaderPageTurnController wir
     ts.isPropertyAccessExpression(node.expression) &&
     node.expression.name.text === 'bookmarkRibbonPaperTop'), 'pageGeometry.bookmarkRibbonPaperTop');
   assert.deepEqual(ribbonCall.arguments.map(arg => arg.getText()), ['layout', 'hideStatusBar', 'cornerLayout']);
+});
+
+function decoratorNameAndArg(decorator) {
+  if (ts.isCallExpression(decorator.expression)) {
+    const firstArg = decorator.expression.arguments[0];
+    return {
+      name: decorator.expression.expression.getText(),
+      arg: firstArg && ts.isStringLiteralLike(firstArg) ? firstArg.text : firstArg?.getText(),
+    };
+  }
+  return { name: decorator.expression.getText(), arg: undefined };
+}
+
+test('RulesManagementPage dialogs receive viewport dimensions via @Prop without @Consume, and ReaderDialogViewport drops dead @Provide', () => {
+  const rulesFile = 'features/settings/ui/RulesManagementPage.ets';
+  const rulesTree = parse(`entry/src/main/ets/${rulesFile}`);
+
+  for (const structName of ['RulesEditorDialogShell', 'RulesPreviewDialog']) {
+    const structNode = ownerDeclaration(rulesTree, structName);
+    const props = structNode.members.filter(ts.isPropertyDeclaration);
+    const consumes = props.filter(p => ts.getDecorators(p)?.some(d => decoratorNameAndArg(d).name === 'Consume'));
+    assert.deepEqual(
+      consumes.map(p => p.name.getText()),
+      [],
+      `${structName} must not use @Consume (parent ViewPU is RulesManagementPage, not ReaderDialogViewport)`,
+    );
+    const widthProp = one(props.filter(p => p.name.getText() === 'containerWidthVp'), `${structName}.containerWidthVp`);
+    assert.ok(ts.getDecorators(widthProp)?.some(d => decoratorNameAndArg(d).name === 'Prop'),
+      `${structName}.containerWidthVp must be @Prop`);
+  }
+
+  const previewStruct = ownerDeclaration(rulesTree, 'RulesPreviewDialog');
+  const previewHeightProp = one(
+    previewStruct.members.filter(p => ts.isPropertyDeclaration(p) && p.name.getText() === 'containerHeightVp'),
+    'RulesPreviewDialog.containerHeightVp',
+  );
+  assert.ok(ts.getDecorators(previewHeightProp)?.some(d => decoratorNameAndArg(d).name === 'Prop'),
+    'RulesPreviewDialog.containerHeightVp must be @Prop');
+
+  const rulesStruct = ownerDeclaration(rulesTree, 'RulesManagementPage');
+  for (const stateName of ['dialogWidthVp', 'dialogHeightVp']) {
+    const stateProp = one(
+      rulesStruct.members.filter(p => ts.isPropertyDeclaration(p) && p.name.getText() === stateName),
+      `RulesManagementPage.${stateName}`,
+    );
+    assert.ok(ts.getDecorators(stateProp)?.some(d => decoratorNameAndArg(d).name === 'State'),
+      `RulesManagementPage.${stateName} must be @State so viewport updates drive dialog @Props reactively`);
+  }
+
+  const rulesBuild = method(rulesFile, 'build', 'RulesManagementPage');
+  const dialogHost = one(components(rulesBuild, 'ReaderDialogHost'), 'RulesManagementPage ReaderDialogHost');
+  const viewportCb = property(dialogHost.arguments[0], 'onViewportChange');
+  assert.ok(ts.isArrowFunction(viewportCb) && viewportCb.parameters.length === 2,
+    'ReaderDialogHost.onViewportChange must accept (widthVp, heightVp)');
+  const [vwParam, vhParam] = viewportCb.parameters.map(p => p.name.getText());
+  const assignedDialogWidth = descendants(viewportCb.body, node =>
+    ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    node.left.getText() === 'this.dialogWidthVp' && node.right.getText() === vwParam);
+  const assignedDialogHeight = descendants(viewportCb.body, node =>
+    ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    node.left.getText() === 'this.dialogHeightVp' && node.right.getText() === vhParam);
+  assert.equal(assignedDialogWidth.length, 1, 'onViewportChange must update this.dialogWidthVp');
+  assert.equal(assignedDialogHeight.length, 1, 'onViewportChange must update this.dialogHeightVp');
+
+  const contentCb = property(dialogHost.arguments[0], 'content');
+  assert.ok(ts.isArrowFunction(contentCb), 'ReaderDialogHost.content must be an arrow function');
+  assert.equal(contentCb.parameters.length, 2, 'ReaderDialogHost.content must accept (width, height) instead of dropping them');
+  const [wParam, hParam] = contentCb.parameters.map(p => p.name.getText());
+  const dialogCall = expectCall(one(contentCb.body.statements, 'content body').expression, 'dialog', 'this');
+  assert.deepEqual(dialogCall.map(a => a.getText()), [wParam, hParam]);
+
+  const dialogDecl = methodDeclaration(rulesFile, 'dialog', 'RulesManagementPage');
+  assert.equal(dialogDecl.parameters.length, 2, 'RulesManagementPage.dialog must take (width, height)');
+  const [dw, dh] = dialogDecl.parameters.map(p => p.name.getText());
+  const editorCall = expectCall(one(descendants(dialogDecl.body, node =>
+    ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) &&
+    node.expression.expression.getText() === 'this' && node.expression.name.text === 'editorDialog'),
+  'this.editorDialog call'), 'editorDialog', 'this');
+  assert.deepEqual(editorCall.map(a => a.getText()), [dw]);
+
+  const previewComp = one(components(dialogDecl.body, 'RulesPreviewDialog'), 'RulesPreviewDialog call');
+  assert.equal(property(previewComp.arguments[0], 'containerWidthVp').getText(),
+    `this.dialogWidthVp > 0 ? this.dialogWidthVp : ${dw}`);
+  assert.equal(property(previewComp.arguments[0], 'containerHeightVp').getText(),
+    `this.dialogHeightVp > 0 ? this.dialogHeightVp : ${dh}`);
+
+  const editorDialogDecl = methodDeclaration(rulesFile, 'editorDialog', 'RulesManagementPage');
+  assert.equal(editorDialogDecl.parameters.length, 1, 'RulesManagementPage.editorDialog must take (width)');
+  const [ew] = editorDialogDecl.parameters.map(p => p.name.getText());
+  const shellComp = one(components(editorDialogDecl.body, 'RulesEditorDialogShell'), 'RulesEditorDialogShell call');
+  assert.equal(property(shellComp.arguments[0], 'containerWidthVp').getText(),
+    `this.dialogWidthVp > 0 ? this.dialogWidthVp : ${ew}`);
+
+  const previewRowsBody = method(rulesFile, 'previewRows', 'RulesPreviewDialog');
+  const previewList = one(components(previewRowsBody, 'List'), 'RulesPreviewDialog List');
+  const [maxHeightConstraint] = modifier(previewList, 'constraintSize');
+  assert.equal(property(maxHeightConstraint, 'maxHeight').getText(), 'Math.max(96, this.containerHeightVp - 180)');
+
+  const viewportFile = 'ui/surfaces/ReaderDialogViewport.ets';
+  const viewportTree = parse(`entry/src/main/ets/${viewportFile}`);
+  const viewportStruct = ownerDeclaration(viewportTree, 'ReaderDialogViewport');
+  for (const propName of ['viewportWidthVp', 'viewportHeightVp']) {
+    const prop = one(viewportStruct.members.filter(p => ts.isPropertyDeclaration(p) && p.name.getText() === propName),
+      `ReaderDialogViewport.${propName}`);
+    const decorators = ts.getDecorators(prop)?.map(decoratorNameAndArg) ?? [];
+    assert.equal(decorators.some(d => d.name === 'Provide'), false,
+      `ReaderDialogViewport.${propName} must not keep dead @Provide`);
+    assert.ok(decorators.some(d => d.name === 'State'),
+      `ReaderDialogViewport.${propName} must remain @State for reactive viewport updates`);
+  }
+
+  for (const etsPath of globSync('entry/src/main/ets/**/*.ets', { cwd: repoRoot }).sort()) {
+    const tree = parse(etsPath);
+    for (const prop of descendants(tree, ts.isPropertyDeclaration)) {
+      for (const dec of ts.getDecorators(prop) ?? []) {
+        const info = decoratorNameAndArg(dec);
+        if (info.name === 'Consume' &&
+          (info.arg === 'readerDialogViewportWidth' || info.arg === 'readerDialogViewportHeight')) {
+          assert.fail(`${etsPath} still has @Consume('${info.arg}')`);
+        }
+      }
+    }
+  }
+});
+
+test('RulesManagementPage header add action passes plus symbol so native title bar uses circular glass icon', () => {
+  const rulesFile = 'features/settings/ui/RulesManagementPage.ets';
+  const headerActionsBody = method(rulesFile, 'headerActions', 'RulesManagementPage');
+  const ret = one(descendants(headerActionsBody, ts.isReturnStatement), 'headerActions return');
+  assert.ok(ts.isArrayLiteralExpression(ret.expression) && ret.expression.elements.length === 1);
+  const addAction = ret.expression.elements[0];
+  assert.equal(property(addAction, 'id').text, 'reader-rules-add');
+  assert.equal(property(addAction, 'label').text, '新增');
+  const symbolExpr = property(addAction, 'symbol');
+  const symbolArgs = expectCall(symbolExpr, 'readerUiSymbol');
+  assert.equal(symbolArgs[0].text, 'plus');
+
+  const pageHeaderBody = method(rulesFile, 'pageHeader', 'RulesManagementPage');
+  const backBar = one(components(pageHeaderBody, 'PageBackBar'), 'RulesManagementPage PageBackBar');
+  const barOpts = backBar.arguments[0];
+  expectCall(property(barOpts, 'secondaryActions'), 'headerActions', 'this');
+  assert.equal(property(barOpts, 'secondaryChrome').getText(), 'this.secondaryChrome');
+  assert.equal(property(barOpts, 'trailingWidthVp').getText(), '56');
+  expectBuilder(barOpts, 'trailing', 'trailingAction');
+});
+
+test('P1-D #14 & #15: ReaderStandardPage scales classic fallback header height and SharedDownloadScene aligns normal vs selecting header actions and count slot', () => {
+  const stdFile = 'ui/layout/ReaderStandardPage.ets';
+  const headerHeightBody = method(stdFile, 'headerHeight');
+  assert.ok(descendants(headerHeightBody, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.fallbackHeaderBarHeight').length >= 1,
+  'ReaderStandardPage.headerHeight must use scaled fallbackHeaderBarHeight');
+  const fallbackDecl = method(stdFile, 'fallbackHeaderBarHeight');
+  assert.ok(descendants(fallbackDecl, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'readerScaledBarHeight').length >= 2,
+  'ReaderStandardPage.fallbackHeaderBarHeight must compute scaled floating & non-floating heights via readerScaledBarHeight');
+
+  const downloadFile = 'features/downloads/ui/SharedDownloadScene.ets';
+  const downloadTree = parse(`entry/src/main/ets/${downloadFile}`);
+  const headerActionsBody = method(downloadFile, 'headerActions', 'SharedDownloadScene');
+  const actionObjects = descendants(headerActionsBody, ts.isObjectLiteralExpression);
+  const manageAction = actionObjects.find(obj =>
+    obj.properties.some(p => ts.isPropertyAssignment(p) && p.name.getText() === 'id' && p.initializer.getText() === "'reader-download:manage'"));
+  assert.ok(manageAction !== undefined, 'headerActions must define reader-download:manage');
+  assert.equal(
+    manageAction.properties.some(p => ts.isPropertyAssignment(p) && p.name.getText() === 'borderless' && p.initializer.kind === ts.SyntaxKind.TrueKeyword),
+    false,
+    'Normal-state manage action must not use borderless: true',
+  );
+  assert.ok(
+    manageAction.properties.some(p => ts.isPropertyAssignment(p) && p.name.getText() === 'symbol'),
+    'Normal-state manage action must provide a symbol so native mode renders circular glass icon and classic narrow mode uses headerTrailing tonal capsule',
+  );
+
+  for (const selectId of ["'reader-download:select-all'", "'reader-download:manage-cancel'"]) {
+    const obj = actionObjects.find(o =>
+      o.properties.some(p => ts.isPropertyAssignment(p) && p.name.getText() === 'id' && p.initializer.getText() === selectId));
+    assert.ok(obj !== undefined, `headerActions must define ${selectId}`);
+    assert.equal(
+      obj.properties.some(p => ts.isPropertyAssignment(p) && p.name.getText() === 'borderless' && p.initializer.kind === ts.SyntaxKind.TrueKeyword),
+      true,
+      `Selecting-state action ${selectId} must preserve borderless: true`,
+    );
+  }
+
+  const trailingBody = method(downloadFile, 'headerTrailing', 'SharedDownloadScene');
+  const manageBtn = one(components(trailingBody, 'ReaderButton').filter(btn =>
+    property(btn.arguments[0], 'focusId').text === 'reader-download:manage'), 'wide/classic manage ReaderButton');
+  assert.equal(property(manageBtn.arguments[0], 'variant').text, 'tonal');
+  assert.equal(property(manageBtn.arguments[0], 'visualSize').text, 'small');
+  assert.equal(property(manageBtn.arguments[0], 'actionEnabled').getText(), 'this.manageActionEnabled()');
+  assert.equal(property(manageAction, 'enabled').getText(), 'this.manageActionEnabled()');
+
+  const listItemsBody = method(downloadFile, 'listItems', 'SharedDownloadScene');
+  const optionGroup = one(components(listItemsBody, 'ReaderOptionGroup'), 'download type ReaderOptionGroup');
+  assert.ok(optionGroup.arguments[0].properties.some(p => ts.isPropertyAssignment(p) && p.name.getText() === 'availableWidth'),
+    'SharedDownloadScene must pass availableWidth to ReaderOptionGroup');
+
+  const journeyFile = 'app/composition/ReaderDownloadJourney.ets';
+  const journeyOpen = method(journeyFile, 'open', 'ReaderDownloadJourney');
+  const openCalls = descendants(journeyOpen, node => ts.isCallExpression(node) &&
+    ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'open');
+  const downloadsOpenCall = openCalls.find(call => call.expression.expression.getText() === 'this.ports.downloads()');
+  assert.ok(downloadsOpenCall !== undefined);
+  assert.ok(downloadsOpenCall.arguments.some(arg => arg.getText().includes('shelfBooks')),
+    'ReaderDownloadJourney.open must pass ports.shelfBooks() seed summary to downloads().open');
+
+  // Count text placeholder stays mounted even while loading with 0 rows
+  const countTexts = descendants(listItemsBody, node =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    node.expression.getText() === 'Text' &&
+    node.arguments[0]?.getText().includes('this.bookCount'));
+  assert.equal(countTexts.length, 1);
+  assert.equal(countTexts[0].parent?.parent?.kind === ts.SyntaxKind.IfStatement, false,
+    'Book count Text must stay mounted instead of unmounting during loading');
+});
+
+test('P1-B #4 SourceJourneySurface keeps catalog footer, veil, blur, and 92vp end offset inside catalog layer and shields under-layer input during pop', () => {
+  const chromeFile = 'features/source/ui/SourceJourneyPageChrome.ets';
+  const chromeTree = parse(`entry/src/main/ets/${chromeFile}`);
+  const chromeDecl = ownerDeclaration(chromeTree, 'SourceJourneyPageChrome');
+  for (const removedMember of ['hasFooterOverlay', 'footerOverlay', 'bottomBlurBand']) {
+    assert.equal(
+      chromeDecl.members.some(m => ts.isPropertyDeclaration(m) && m.name.getText() === removedMember),
+      false,
+      `SourceJourneyPageChrome must not host top-level ${removedMember} above sliding panes`,
+    );
+  }
+  const chromeImmersive = component(method(chromeFile, 'build', 'SourceJourneyPageChrome'), 'ReaderImmersiveTopContent');
+  assert.equal(
+    chromeImmersive.arguments[0].properties.some(p => ts.isPropertyAssignment(p) && p.name.getText() === 'bottomBlurBand'),
+    false,
+    'SourceJourneyPageChrome ReaderImmersiveTopContent must not apply bottomBlurBand across non-catalog panes',
+  );
+
+  const journeyFile = 'features/source/ui/SourceJourneySurface.ets';
+  const journeyTree = parse(`entry/src/main/ets/${journeyFile}`);
+  assert.equal(
+    ownerDeclaration(journeyTree, 'SourceJourneySurface').members.some(m => ts.isMethodDeclaration(m) && m.name.getText() === 'hasCatalogFooter'),
+    false,
+    'SourceJourneySurface must not gate catalog footer on this.pane alone via hasCatalogFooter',
+  );
+
+  const catalogBody = method(journeyFile, 'catalog');
+  const catalogList = component(catalogBody, 'List');
+  assert.equal(modifier(catalogList, 'contentEndOffset')[0].getText(), '92',
+    'catalog List must always preserve 92vp contentEndOffset inside the catalog layer');
+  const blurArg = modifier(catalogList, 'attributeModifier')[0];
+  assert.ok(ts.isNewExpression(blurArg) && blurArg.expression.getText() === 'ReaderTopBlurModifier',
+    'catalog List must own ReaderTopBlurModifier for bottom blur');
+
+  const viewportBody = method(journeyFile, 'catalogViewport');
+  assert.ok(
+    descendants(viewportBody, node => ts.isCallExpression(node) && node.expression.getText() === 'this.catalog').length === 1,
+    'catalogViewport must mount this.catalog()',
+  );
+  assert.ok(
+    descendants(viewportBody, node => ts.isCallExpression(node) && node.expression.getText() === 'this.catalogFooterVeil').length === 1,
+    'catalogViewport must mount this.catalogFooterVeil()',
+  );
+  assert.ok(
+    descendants(viewportBody, node => ts.isCallExpression(node) && node.expression.getText() === 'this.catalogFooterContent').length === 1,
+    'catalogViewport must own this.catalogFooterContent()',
+  );
+  const shield = one(components(viewportBody, 'Column').filter(node => {
+    try { return modifier(node, 'hitTestBehavior')[0].getText() === 'HitTestMode.Block'; } catch { return false; }
+  }), 'catalog layer passive input shield');
+  assert.equal(modifier(shield, 'accessibilityLevel')[0].text, 'no');
+
+  const pageContentBody = method(journeyFile, 'pageContent');
+  const catalogBranch = one(descendants(pageContentBody, ts.isIfStatement).filter(stmt =>
+    stmt.expression.getText() === "this.pane === 'catalog' || this.underPane === 'catalog'"), 'catalog underPane branch');
+  const catalogCall = one(descendants(catalogBranch.thenStatement, node =>
+    ts.isCallExpression(node) && node.expression.getText() === 'this.catalogViewport'), 'this.catalogViewport call');
+  assert.match(
+    property(catalogCall.arguments[0], 'interactive').getText(),
+    /resolveSourceCatalogLayerInteractive\(this\.pane,\s*'catalog',\s*this\.paneMoving\)/,
+  );
+  const nonCatalogUnderBranch = one(descendants(pageContentBody, ts.isIfStatement).filter(stmt =>
+    stmt.expression.getText() === "this.underPane !== undefined && this.underPane !== 'catalog'"), 'non-catalog underPane branch');
+  const underShield = one(components(nonCatalogUnderBranch.thenStatement, 'Column').filter(node => {
+    try { return modifier(node, 'hitTestBehavior')[0].getText() === 'HitTestMode.Block'; } catch { return false; }
+  }), 'non-catalog underPane input shield');
+  assert.equal(modifier(underShield, 'accessibilityLevel')[0].text, 'no');
+});
+
+test('P1-E #8 appearance mode switch wires single-source safeTop, scroll anchor continuity, unified cross-fade, and toggle reconciliation', () => {
+  const stdFile = 'ui/layout/ReaderStandardPage.ets';
+  const continuity = method(stdFile, 'applyChromeTransitionContinuity');
+  assert.ok(descendants(continuity, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'resolveReaderStandardScrollAnchor').length === 1);
+  assert.ok(descendants(continuity, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'resolveReaderNativeListScrollAnchor').length === 1);
+  assert.ok(descendants(continuity, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.triggerAppearanceFade').length === 1);
+  assert.ok(descendants(method(stdFile, 'resolvedImmersiveTitleHeight'), node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'readerImmersiveTitleFallbackHeight').length === 1);
+  const scrollContent = method(stdFile, 'scrollContent');
+  const scrollHostArgs = component(scrollContent, 'ReaderPageScrollHost').arguments[0];
+  assert.equal(property(scrollHostArgs, 'scrollAnchorRequest').getText(), 'this.scrollAnchorRequest');
+  const stdScaffoldArgs = component(method(stdFile, 'build'), 'ReaderPageScaffold').arguments[0];
+  assert.equal(property(stdScaffoldArgs, 'headerOpacity').getText(), 'this.headerAppearanceOpacity');
+
+  const routeStackFile = 'app/navigation/ReaderRouteStackSurface.ets';
+  const routeStackTree = parse(`entry/src/main/ets/${routeStackFile}`);
+  const routeStackOwner = ownerDeclaration(routeStackTree, 'ReaderRouteStackSurface');
+  assert.ok(routeStackOwner.members.some(m => ts.isPropertyDeclaration(m) &&
+    m.name.getText() === 'storedReduceMotion' &&
+    m.getText().includes("@StorageProp('readerReduceMotion')")));
+  const navChanged = method(routeStackFile, 'onNavigationPreferencesChanged');
+  assert.ok(descendants(navChanged, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.titleAppearanceFade.handleChromeChanged').length === 1);
+
+  const dirDestFile = 'features/reading/ui/ReaderDirectoryDestination.ets';
+  const dirDestStackArgs = component(method(dirDestFile, 'build'), 'ReaderRouteStackSurface').arguments[0];
+  assert.equal(property(dirDestStackArgs, 'reduceMotion').getText(), 'this.reduceMotion');
+
+  const dirFile = 'features/reading/ui/ReaderFullDirectory.ets';
+  assert.ok(descendants(method(dirFile, 'resize'), node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'readerFloatingHeaderBarFallbackHeight').length === 1);
+  assert.ok(descendants(method(dirFile, 'applyChromeTransitionContinuity'), node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'triggerReaderAppearanceFadeIn').length === 1);
+  assert.ok(descendants(method(dirFile, 'applyChromeTransitionContinuity'), node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'scheduleReaderPostLayoutScrollAnchor').length === 1);
+  const dirScaffoldArgs = component(privateBuilder(dirFile, 'directoryFrame'), 'ReaderPageScaffold').arguments[0];
+  assert.equal(property(dirScaffoldArgs, 'headerOpacity').getText(), 'this.headerAppearanceOpacity');
+  const catalogArgs = component(privateBuilder(dirFile, 'catalog'), 'ReaderCatalogContent').arguments[0];
+  assert.equal(property(catalogArgs, 'scrollAnchorRequest').getText(), 'this.catalogAnchorRequest');
+
+  const catalogFile = 'features/reading/ui/ReaderCatalogContent.ets';
+  const catalogAnchor = method(catalogFile, 'onScrollAnchorChanged');
+  assert.ok(descendants(catalogAnchor, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'resolveReaderStandardScrollAnchor').length === 1);
+  assert.ok(descendants(catalogAnchor, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'scheduleReaderPostLayoutScrollAnchor').length === 1);
+
+  const mainShellFile = 'app/navigation/MainTabShell.ets';
+  assert.ok(descendants(method(mainShellFile, 'onNavigationPreferencesChanged'), node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.appearanceFade.handleChromeChanged').length === 1);
+  const sourceChromeFile = 'features/source/ui/SourceJourneyPageChrome.ets';
+  assert.ok(descendants(method(sourceChromeFile, 'onNavigationAppearanceChanged'), node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.appearanceFade.handleChromeChanged').length === 1);
+
+  const scrollHostFile = 'ui/layout/ReaderPageScrollHost.ets';
+  const anchorMethod = method(scrollHostFile, 'onScrollAnchorChanged');
+  assert.ok(descendants(anchorMethod, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'scheduleReaderPostLayoutScrollAnchor').length === 1);
+
+  const navHostFile = 'app/navigation/ReaderNavigationAppearanceHost.ets';
+  const navBuild = method(navHostFile, 'build');
+  const outgoingIf = one(descendants(navBuild, ts.isIfStatement).filter(stmt =>
+    stmt.expression.getText() === 'this.outgoing !== undefined'), 'outgoing cross-fade branch');
+  const outgoingStack = component(outgoingIf.thenStatement, 'Stack');
+  assert.equal(modifier(outgoingStack, 'opacity')[0].getText(), 'this.outgoingOpacity');
+  assert.equal(modifier(outgoingStack, 'hitTestBehavior')[0].getText(), 'HitTestMode.None');
+  assert.equal(modifier(outgoingStack, 'accessibilityLevel')[0].text, 'no-hide-descendants');
+
+  const toggleFile = 'ui/controls/ReaderToggle.ets';
+  const toggleReconcile = method(toggleFile, 'reconcilePendingValue');
+  assert.ok(descendants(toggleReconcile, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'resolveReaderToggleReconcile').length === 1);
+
+  const settingsFile = 'features/settings/ui/SettingsPage.ets';
+  const generalBody = method(settingsFile, 'general');
+  const nativeSwitch = one(components(generalBody, 'SettingsSwitchRow').filter(row =>
+    property(row.arguments[0], 'label').text === '系统原生外观'), '系统原生外观 SettingsSwitchRow');
+  assert.equal(property(nativeSwitch.arguments[0], 'isBusy').getText(), 'this.saving || this.appearanceSwitching');
+  assert.equal(property(nativeSwitch.arguments[0], 'blocked').getText(),
+    'this.saving || this.navigationPending || this.appearanceSwitching');
+  assert.ok(descendants(property(nativeSwitch.arguments[0], 'onChange'), node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.saveNavigationAppearance').length === 1);
+});
+
+test('P1-B2 #4 & #5 SourceJourneySurface unifies groups/import/create return paths, catalog top more-menu ownership, and virtualized single-source import details', () => {
+  const journeyFile = 'features/source/ui/SourceJourneySurface.ets';
+  const journeyTree = parse(`entry/src/main/ets/${journeyFile}`);
+
+  // #4: Return paths (groups / import / create) all route via open("catalog") -> transitionTo("catalog")
+  const transitionBody = method(journeyFile, 'transitionTo');
+  assert.ok(descendants(transitionBody, node => ts.isBinaryExpression(node) &&
+    node.getText().includes("actor !== 'groups'") &&
+    node.getText().includes("actor !== 'group-detail'") &&
+    node.getText().includes("actor !== 'import'")).length >= 1,
+  'transitionTo must handle groups, group-detail, and import (including create) uniformly');
+
+  // Create entry sets creating=true and enters import pane; return resets creating only on setPane("catalog")
+  const menuActionBody = method(journeyFile, 'openHeaderMenuAction');
+  assert.ok(descendants(menuActionBody, node => ts.isIfStatement(node) &&
+    node.expression.getText() === "action === 'create'" &&
+    descendants(node.thenStatement, s => ts.isBinaryExpression(s) && s.left.getText() === 'this.creating' && s.right.kind === ts.SyntaxKind.TrueKeyword).length === 1 &&
+    descendants(node.thenStatement, c => ts.isCallExpression(c) && c.expression.getText() === 'this.open' && c.arguments[0]?.text === 'import').length === 1).length === 1);
+
+  const importBuild = method(journeyFile, 'build', 'SourceImportPane');
+  assert.equal(modifier(component(importBuild, 'List'), 'contentEndOffset')[0].getText(), '92');
+  for (const paneStruct of ['SourceGroupsPane', 'SourceSubscriptionsPane', 'SourceSubscriptionReviewPane']) {
+    const paneList = component(method(journeyFile, 'build', paneStruct), 'List');
+    assert.equal(modifier(paneList, 'contentEndOffset')[0].getText(), '16', `${paneStruct} List must keep 16vp end offset`);
+  }
+
+  // Top more menu (chrome menuId/menuEnabled/menuVisible + more sheet) must be owned strictly by non-transitioning catalog layer
+  const buildBody = method(journeyFile, 'build', 'SourceJourneySurface');
+  const chrome = component(buildBody, 'SourceJourneyPageChrome');
+  const chromeOpts = chrome.arguments[0];
+  for (const propName of ['menuId', 'menuEnabled', 'menuVisible']) {
+    const propExpr = property(chromeOpts, propName).getText();
+    assert.match(propExpr, /resolveSourceCatalogLayerInteractive\(this\.pane,\s*'catalog',\s*this\.paneMoving\)/,
+      `SourceJourneyPageChrome.${propName} must bind to active non-transitioning catalog layer`);
+  }
+  assert.equal(descendants(chromeOpts, node => ts.isIdentifier(node) && node.text === 'underPane').length, 0,
+    'SourceJourneyPageChrome must never receive underPane');
+  const moreSheet = one(components(buildBody, 'ReaderBottomSheet').filter(node =>
+    property(node.arguments[0], 'nativeId').text === 'reader-source-more-sheet'), 'reader-source-more-sheet');
+  assert.match(property(moreSheet.arguments[0], 'visible').getText(),
+    /resolveSourceCatalogLayerInteractive\(this\.pane,\s*'catalog',\s*this\.paneMoving\)/,
+    'more sheet must bind to active non-transitioning catalog layer');
+
+  // #5: SourceImportPane consumes single results array (never results.length + failures.length or ForEach(failures))
+  // and renders detail rows as independent LazyForEach ListItems directly inside List.
+  const importStruct = ownerDeclaration(journeyTree, 'SourceImportPane');
+  assert.equal(descendants(importStruct, node => ts.isPropertyAccessExpression(node) &&
+    node.getText() === 'this.importResult.failures').length, 0,
+  'SourceImportPane must not read this.importResult.failures or double-count failures');
+  assert.equal(descendants(importBuild, node => ts.isBinaryExpression(node) &&
+    node.operatorToken.kind === ts.SyntaxKind.PlusToken &&
+    node.getText().includes('results.length')).length, 0,
+  'SourceImportPane must not add failures.length to results.length');
+  const importList = component(importBuild, 'List');
+  assert.ok(modifier(importList, 'cachedCount').length >= 1, 'SourceImportPane List must configure cachedCount');
+  const lazyLoops = components(importList, 'LazyForEach');
+  const resultLazy = one(lazyLoops.filter(node => node.arguments[0]?.getText() === 'this.resultRows'),
+    'SourceImportPane resultRows LazyForEach');
+  assert.equal(components(resultLazy.arguments[1], 'ListItem').length, 1,
+    'each import detail row must be its own independent ListItem inside LazyForEach');
 });

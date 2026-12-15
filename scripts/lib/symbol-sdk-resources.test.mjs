@@ -329,12 +329,12 @@ test('select and choice chevrons use matching square glyph and slot adapter dime
   assert.equal(textOf(defaultChoiceSize[0].right), '12');
 });
 
-function assertGlyphTarget(button) {
+function assertGlyphTarget(button, expectedSize = 32) {
   const attrs = modifiers(button);
   const region = attrs.get('responseRegion')[0];
   assert.equal(callName(region), 'readerUnionTouchRegion', position(button));
   for (const [index, side] of ['width', 'height'].entries()) {
-    assert.equal(Number(region.arguments[index].text), 32);
+    assert.equal(Number(region.arguments[index].text), expectedSize);
     assert.equal(region.arguments[index].text, attrs.get(side)[0].text);
   }
 }
@@ -348,7 +348,7 @@ test('the source check glyph owns a separate target from the delayed catalog row
   const check = nodes.find(node => callName(node) === 'Button' && idStartsWith(node, 'reader-source-check:'));
   const login = nodes.find(node => callName(node) === 'Button' && idStartsWith(node, 'reader-source-login:'));
   assert.ok(check && login);
-  assertGlyphTarget(check);
+  assertGlyphTarget(check, 28);
   const loginAttrs = modifiers(login);
   const loginRegion = loginAttrs.get('responseRegion')[0];
   assert.equal(callName(loginRegion), 'readerUnionTouchRegion');

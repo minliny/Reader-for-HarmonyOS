@@ -16,6 +16,7 @@ import { readerWindowMetrics } from '../../ui/foundation/ReaderWindowEnvironment
 import { readerStableContentSafeTop } from '../../ui/foundation/ReaderWindowMetrics';
 import { readerPresentedHeaderBottom, type ReaderStandardPageVariant } from '../../ui/layout/ReaderPageShell';
 import { ReaderFrameStyle, readerFrameStyle } from '../../ui/layout/ReaderFrameStyle';
+import { ReaderAppearanceFadeController } from '../../ui/layout/ReaderPostLayoutFrame';
 import { readerAppColor } from '../../ui/foundation/ReaderAppColors';
 import { isReaderNativeChromeStyle, type ReaderNavigationPreferences } from '../../common/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences } from '../../ui/surfaces/ReaderSurfaceMaterial';
@@ -34,7 +35,8 @@ export struct MainTabShell {
   @StorageLink('readerWindowMetricsRevision') readerWindowMetricsRevision: number = 0;
   @StorageLink('readerAppScheme') private appThemeScheme: string = 'day';
   @StorageLink('readerWideNavigationRail') private wideNavigationRail: boolean = false;
-  @StorageProp('readerNavigationAppearancePreferences')
+  @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
+  @StorageProp('readerNavigationAppearancePreferences') @Watch('onNavigationPreferencesChanged')
   private navigationPreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
   @Prop activeTab: string = 'bookshelf';
   @Prop standardScroll: boolean = false;
@@ -46,7 +48,9 @@ export struct MainTabShell {
   @Prop sharedBottomNavigationHeight: number = -1;
   scroller: Scroller = new Scroller();
   @Prop navigationGeneration: number = 0;
+  @State private headerAppearanceOpacity: number = 1;
   private mounted: boolean = false;
+  private readonly appearanceFade: ReaderAppearanceFadeController = new ReaderAppearanceFadeController();
   onMainTab: (key: string, presentedGeneration?: number) => void = (_key: string): void => {};
   onCurrentTabTap: (key: string, presentedGeneration?: number) => void = (_key: string): void => {};
   @Prop headerKind: MainTabHeaderKind = 'home';
@@ -68,8 +72,27 @@ export struct MainTabShell {
   @Builder private emptyScrollOverlay(_contentStartInset: number) {}
   @Builder private emptySlot() {}
 
-  aboutToAppear(): void { this.mounted = true; }
-  aboutToDisappear(): void { this.mounted = false; }
+  aboutToAppear(): void {
+    this.mounted = true;
+    this.appearanceFade.syncInitial(isReaderNativeChromeStyle(this.navigationPreferences));
+  }
+  aboutToDisappear(): void {
+    this.mounted = false;
+    this.appearanceFade.cancel();
+    this.headerAppearanceOpacity = 1;
+  }
+
+  private onNavigationPreferencesChanged(): void {
+    const nextNative = isReaderNativeChromeStyle(this.navigationPreferences);
+    this.appearanceFade.handleChromeChanged(
+      nextNative,
+      !this.standardScroll && this.headerKind === 'floating' && !nextNative,
+      (): UIContext => this.getUIContext(),
+      this.reduceMotion,
+      (): boolean => this.mounted,
+      (opacity: number): void => { this.headerAppearanceOpacity = opacity; },
+    );
+  }
 
   private requestMainTab(key: string, presentedGeneration: number): void {
     if (!this.mounted || presentedGeneration !== this.navigationGeneration) return;
@@ -160,6 +183,7 @@ export struct MainTabShell {
       });
     } else {
     ReaderPageScaffold({ frameStyle: this.frameStyle(), headerVisible: this.headerVisible,
+      headerOpacity: this.headerAppearanceOpacity,
       geometry: this.pageGeometry(), headerMeasurementKey: this.headerMeasurementKey,
       footerMeasurementKey: this.footerMeasurementKey,
       auditFooterDock: this.sharedBottomNavigationHeight < 0,

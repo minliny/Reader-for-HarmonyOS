@@ -18,7 +18,10 @@ import { MAX_READING_IMAGE_BYTES } from '../platform/reading-resources/ReadingIm
 import { HttpExecuteHost, type SourceHttpDiagnosticRecord } from '../platform/network/HttpExecuteHost';
 import { CookieSessionStore } from '../platform/network/CookieSessionStore';
 import { ArkWebExecutor, type ArkWebLoginClearOutcome } from '../platform/network/ArkWebExecutor';
-import { SourceLoginScopedState } from '../common/SourceLoginSession';
+import {
+  assertInteractiveLoginUrl,
+  SourceLoginScopedState,
+} from '../common/SourceLoginSession';
 import { sourceLoginPageUrl } from './SourceLoginPageProjection';
 import { approvedInteractiveSubresourceUrls } from '../platform/network/InteractiveNetworkPolicy';
 import { ReadingBodyImageHost } from '../platform/reading-resources/ReadingBodyImageHost';
@@ -198,6 +201,7 @@ export class ReaderHostRegistry {
   async openSourceLogin(sourceId: string, loginUrl: string, sourceName: string,
     isCurrent?: () => boolean, clearReport?: () => Promise<boolean>, subresourceUrls?: string[]): Promise<void> {
     this.requireLiveHost();
+    const targetUrl = assertInteractiveLoginUrl(sourceLoginPageUrl(sourceId, loginUrl));
     const clearSession = clearReport === undefined ? undefined : async (): Promise<ArkWebLoginClearOutcome> => {
       let cookiesCleared = false;
       try {
@@ -215,7 +219,7 @@ export class ReaderHostRegistry {
       return { cookiesCleared, report };
     };
     await ArkWebExecutor.instance.openInteractive(
-      sourceLoginPageUrl(sourceId, loginUrl),
+      targetUrl,
       sourceId,
       `${sourceName} · 登录 / 验证`,
       isCurrent,

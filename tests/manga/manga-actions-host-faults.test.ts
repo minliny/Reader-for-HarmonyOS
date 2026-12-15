@@ -210,3 +210,63 @@ test('MangaSessionController enforces page boundary range, boundary navigation v
 
   session.releaseView();
 });
+
+test('Audit A 5.4/8.3: MangaDownloadActionsGateway.operate and releaseRetention preserve confirmed mutations when post-write snapshot() fails', async () => {
+  const session = {
+    identity: { sourceId, bookId },
+    contentKind: 'manga' as const,
+    sourceVersion: 'v1',
+    book: { title: 'b', author: 'a' },
+    entries: [{ index: 2, title: 'Ch 2', url: 'chapter-2', navigable: true, variables: [] }],
+  };
+
+  let statusCalls = 0;
+  let retentionListCalls = 0;
+  const gateway = new MangaDownloadActionsGateway({
+    supportsCoreCapability: () => true,
+    request: async (method: string) => {
+      if (method === 'cache.book.status') {
+        statusCalls += 1;
+        // Fail post-write snapshot() readbacks (call 2 in operate, call 4 in releaseRetention).
+        if (statusCalls === 2 || statusCalls === 4) throw new Error('SNAPSHOT_READBACK_TIMEOUT');
+        return {
+          data: {
+            sourceId,
+            bookId,
+            chapters: [{
+              chapterIndex: 2,
+              url: 'chapter-2',
+              state: 'queued',
+              attempts: 1,
+              maxAttempts: 3,
+              mangaManifestVersion: 'mv-1',
+            }],
+          },
+        } as never;
+      }
+      if (method === 'manga.retention.list') {
+        retentionListCalls += 1;
+        return { data: { retentions: [{ chapter, manifestVersion: 'mv-1', retainedAt: 10 }] } } as never;
+      }
+      if (method === 'cache.download.pause') {
+        return { data: { sourceId, bookId, chapterIndex: 2, status: 'paused', attempts: 1, maxAttempts: 3 } } as never;
+      }
+      if (method === 'manga.retention.set') {
+        return { data: { retention: null } } as never;
+      }
+      throw new Error(`unexpected ${method}`);
+    },
+    imageResources: createReadingImageResourcesFixture({
+      listMangaDownloadChapters: async () => [chapter],
+    }),
+  });
+
+  const operated = await gateway.operate(session as never, 'pause', 2, () => true);
+  assert.equal(operated.chapters[0].state, 'paused', 'confirmed pause receipt must update returned snapshot');
+  assert.ok(operated.refreshError?.includes('SNAPSHOT_READBACK_TIMEOUT'));
+
+  const released = await gateway.releaseRetention(session as never, 2, () => true);
+  assert.deepEqual(released.retentions, [], 'confirmed retention release must update returned snapshot');
+  assert.ok(released.refreshError?.includes('SNAPSHOT_READBACK_TIMEOUT'));
+  assert.ok(retentionListCalls >= 2);
+});

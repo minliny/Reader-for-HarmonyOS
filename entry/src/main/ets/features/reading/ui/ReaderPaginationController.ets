@@ -1566,20 +1566,20 @@ export class ReaderPaginationController {
     if (!isCurrent()) return;
     const playback = this.activePlaybackCurrent;
     const ranges = this.copyParagraphRanges(this.activeRanges);
+    const manualFirstPage = playback === undefined;
     const materialize = (): void => {
+      this.ctx.shared.chapterWindow?.setCurrent?.(chapter);
+      this.work.activeChapter = undefined;
+      this.activePlaybackCurrent = undefined;
       this.published.currentChapter = chapter;
       this.published.currentLayoutMap = map;
       this.published.currentContentVersion = chapter.contentVersion;
       this.published.currentParagraphRanges = ranges;
-      this.ctx.shared.chapterWindow?.setCurrent?.(chapter);
       this.syncPublishedState();
     };
-    if (playback === undefined) {
-      this.work.activeChapter = undefined;
-      materialize();
-    } else {
-      // Preserve the candidate's chapter and anchor for reflow while its
-      // receipt is pending. Native layout has finished and may not run again.
+    // Defer materializing currentChapter until presentation so durable writes
+    // never leave published.currentChapter ahead of published.currentPage.
+    if (playback !== undefined) {
       this.nativeMeasurement.clearBatch();
     }
     const first: ReaderMeasuredFirstPage = {
@@ -1603,24 +1603,20 @@ export class ReaderPaginationController {
         this.activePlaybackCurrent = undefined;
         this.effects.onMeasurementFailed(error);
       },
-    }, (): ReaderFirstPagePlan => this.buildFirstPagePlan(first, playback === undefined ? undefined : (): void => {
-      this.ctx.shared.chapterWindow.setCurrent(chapter);
-      this.work.activeChapter = undefined;
-      this.activePlaybackCurrent = undefined;
-      materialize();
-    }, reverseCommit));
+    }, (): ReaderFirstPagePlan => this.buildFirstPagePlan(first, manualFirstPage, materialize, reverseCommit));
   }
 
-  private buildFirstPagePlan(first: ReaderMeasuredFirstPage, admitPlayback?: () => void,
+  private buildFirstPagePlan(first: ReaderMeasuredFirstPage, manualFirstPage: boolean, materialize: () => void,
     reverseCommit?: PendingReverseCommit): ReaderFirstPagePlan {
     const suppressUnverified = this.published.suppressInitialUnverifiedPersist &&
       first.chapter.chapterIndex === 0 && first.page.startScalar === 0;
-    if (admitPlayback === undefined && (this.canPresentOrdinaryPage(first.chapter) || suppressUnverified) &&
+    if (manualFirstPage && (this.canPresentOrdinaryPage(first.chapter) || suppressUnverified) &&
       this.ctx.shared.directoryOps.selection.ticket === undefined &&
       !this.effects.session().hasPendingSourceSwitch()) {
       return {
         kind: 'ordinary',
         present: async (): Promise<void> => {
+          materialize();
           this.publishMeasuredFirstPage(first.page, first.chapter, first.selectionToken);
           this.ctx.shared.directoryOps.notifyReadingReady(
             first.chapter.chapterIndex,
@@ -1649,7 +1645,7 @@ export class ReaderPaginationController {
         anchor,
         layout,
         isAdmitted,
-        admitPlayback === undefined,
+        manualFirstPage,
       ),
       matchesAnchor: (stored: LocalReadingProgress): boolean =>
         stored.chapterIndex === first.chapter.chapterIndex && stored.chapterOffset === first.page.startScalar,
@@ -1658,7 +1654,7 @@ export class ReaderPaginationController {
         this.effects.onProgressConfirmed(stored);
       },
       present: (stored: LocalReadingProgress): void => {
-        admitPlayback?.();
+        materialize();
         this.acknowledgeDirectoryJumpProof(first.selectionToken, anchor.directoryTargetProof, stored);
         this.publishMeasuredFirstPage(first.page, first.chapter, first.selectionToken);
         this.effects.onProgressConfirmed(stored);

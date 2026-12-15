@@ -2,13 +2,17 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { BookSource, SourceCheckOutcome, SourceGroupCatalogData, SourceImportCandidate } from '../../entry/src/main/ets/common/SourceContracts.ts';
 import {
+  collectSourceExpectedVersions,
   createSourceGroupCountsCache,
-  projectSourceCatalog, projectSourceRecoveryNotice, requireNewSource, sourceCatalogChanged, sourceCatalogKey,
+  projectGroupedImportDetailRows,
+  projectSourceCatalog, projectSourceRecoveryNotice, requireNewSource, resolveSourceCatalogLayerInteractive,
+  resolveSourceFilterSheetLayout, sourceCatalogChanged, sourceCatalogKey,
   sourceCheckTone, sourceDisplayDomain, sourceFooterEnabled, sourceCatalogLayout, sourceDeleteCurrent,
   sourceDeleteVersionCurrent, type SourceDeleteRequest, sourceGroupAvailable, sourceGroupChanged, sourceGroupCounts,
-  sourceGroupKey, sourceGroupNameError, sourceGroupRows, sourceMoreMenuActionEnabled, sourceReviewSelectionPolicy,
-  sourceRowActionEligibility, sourceStatusCounts, sourceVisibleSelection, type SourceCatalogFilter,
-  type SourceCatalogRowData, type SourceFooterAction, type SourceFooterState, type SourceMoreMenuAction,
+  sourceGroupKey, sourceGroupNameError, sourceGroupRows, sourceLoginAccessibilityText, sourceMoreMenuActionEnabled,
+  sourceReviewSelectionPolicy, sourceRowActionEligibility, sourceStatusCounts, sourceVisibleSelection,
+  type SourceCatalogFilter, type SourceCatalogRowData, type SourceFooterAction, type SourceFooterState,
+  type SourceMoreMenuAction,
 } from '../../entry/src/main/ets/features/source/application/SourceCatalogPolicy.ts';
 import {
   sourceCheckChanged, sourceCheckRows, type SourceCheckRow,
@@ -412,4 +416,103 @@ test('sourceGroupCounts cache computes once per snapshot and sourceGroupChanged 
   store.sync(rowsA, sourceGroupKey, sourceGroupChanged, () => {});
   store.sync(rowsB, sourceGroupKey, sourceGroupChanged, (_snap, delta) => ops.push(...delta));
   assert.deepEqual(ops, [{ type: 'change', index: 0, key: store.renderKey(rowsB[0]) }]);
+});
+
+test('resolveSourceCatalogLayerInteractive keeps under-layer and moving layers non-interactive until pop finishes', () => {
+  assert.equal(resolveSourceCatalogLayerInteractive('catalog', 'catalog', false), true);
+  assert.equal(resolveSourceCatalogLayerInteractive('groups', 'catalog', true), false);
+  assert.equal(resolveSourceCatalogLayerInteractive('groups', 'catalog', false), false);
+  assert.equal(resolveSourceCatalogLayerInteractive('catalog', 'catalog', true), false);
+  assert.equal(resolveSourceCatalogLayerInteractive('group-detail', 'group-detail', false), true);
+  assert.equal(resolveSourceCatalogLayerInteractive('group-detail', 'group-detail', true), false);
+  assert.equal(resolveSourceCatalogLayerInteractive('groups', 'group-detail', true), false);
+});
+
+test('resolveSourceFilterSheetLayout bounds virtualized group list across phone, tablet, compact keyboard, and large font', () => {
+  const phone = resolveSourceFilterSheetLayout(800, 28, 1);
+  assert.equal(phone.maxSurfaceHeight, 624);
+  assert.ok(phone.listMaxHeight >= 220 && phone.listMaxHeight <= 360);
+  assert.ok(phone.listMaxHeight + 350 <= phone.maxSurfaceHeight);
+
+  const tablet = resolveSourceFilterSheetLayout(1000, 20, 1);
+  assert.equal(tablet.maxSurfaceHeight, 780);
+  assert.equal(tablet.listMaxHeight, 360);
+  assert.ok(tablet.listMaxHeight + 342 <= tablet.maxSurfaceHeight);
+
+  const keyboardOpen = resolveSourceFilterSheetLayout(460, 0, 1);
+  assert.equal(keyboardOpen.maxSurfaceHeight, 434);
+  assert.equal(keyboardOpen.listMaxHeight, 96);
+  assert.ok(keyboardOpen.listMaxHeight + 338 <= keyboardOpen.maxSurfaceHeight);
+
+  const extremeTiny = resolveSourceFilterSheetLayout(360, 0, 1);
+  assert.equal(extremeTiny.maxSurfaceHeight, 360);
+  assert.equal(extremeTiny.listMaxHeight, 22);
+  assert.ok(extremeTiny.listMaxHeight + 338 <= extremeTiny.maxSurfaceHeight);
+
+  const largeFont = resolveSourceFilterSheetLayout(800, 28, 1.4);
+  assert.ok(largeFont.listMaxHeight >= 96 && largeFont.listMaxHeight < phone.listMaxHeight);
+  assert.ok(largeFont.listMaxHeight + 478 <= largeFont.maxSurfaceHeight);
+});
+
+test('resolveSourceCatalogLayerInteractive covers groups, import, and create return paths symmetrically', () => {
+  for (const activePane of ['groups', 'import', 'subscriptions', 'editor']) {
+    assert.equal(resolveSourceCatalogLayerInteractive(activePane, 'catalog', true), false);
+    assert.equal(resolveSourceCatalogLayerInteractive(activePane, 'catalog', false), false);
+  }
+  assert.equal(resolveSourceCatalogLayerInteractive('catalog', 'catalog', true), false);
+  assert.equal(resolveSourceCatalogLayerInteractive('catalog', 'catalog', false), true);
+});
+
+test('projectGroupedImportDetailRows uses single results source without duplicating failures', () => {
+  assert.deepEqual(projectGroupedImportDetailRows(undefined, 1), []);
+
+  const partial = projectGroupedImportDetailRows({
+    revision: 2,
+    addedCount: 1,
+    updatedCount: 1,
+    failedCount: 2,
+    sourceIds: ['https://a.example/', 'https://b.example/'],
+    results: [
+      { index: 0, sourceId: 'https://a.example/', status: 'imported', name: 'Source A', groupId: '', locallyAssigned: false },
+      { index: 1, sourceId: 'https://b.example/', status: 'imported', name: 'Source B', groupId: 'g1', locallyAssigned: true },
+      { index: 2, sourceId: 'https://c.example/', status: 'failed', error: '规则格式无效' },
+      { index: 3, sourceId: '', status: 'failed', error: '' },
+    ],
+    failures: [
+      { index: 2, sourceId: 'https://c.example/', message: '规则格式无效' },
+      { index: 3, sourceId: '', message: '失败' },
+    ],
+  }, 5);
+
+  assert.equal(partial.length, 4);
+  assert.deepEqual(partial.map(r => [r.title, r.statusLabel, r.failed]), [
+    ['Source A', '已导入', false],
+    ['Source B', '已导入', false],
+    ['https://c.example/', '规则格式无效', true],
+    ['第 4 项', '失败', true],
+  ]);
+  assert.ok(partial.every(r => r.generation === 5));
+});
+
+test('sourceLoginAccessibilityText keeps unknown loginState honest and never announces 未登录', () => {
+  const unknownUndefined = sourceLoginAccessibilityText('示例书源', undefined);
+  const unknownExplicit = sourceLoginAccessibilityText('示例书源', 'unknown');
+  assert.equal(unknownUndefined.includes('未登录'), false);
+  assert.equal(unknownExplicit.includes('未登录'), false);
+  assert.ok(unknownUndefined.includes('示例书源') && unknownUndefined.includes('登录'));
+  assert.equal(unknownUndefined, unknownExplicit);
+
+  assert.equal(sourceLoginAccessibilityText('示例书源', 'verified'), '已登录，打开 示例书源 登录页');
+  assert.equal(sourceLoginAccessibilityText('示例书源', 'expired'), '需登录验证，打开 示例书源 登录页');
+});
+
+test('P1-G: collectSourceExpectedVersions captures non-empty versions for single and batch toggles', () => {
+  const list: BookSource[] = [
+    { sourceId: 's1', name: 'S1', baseUrl: 'https://s1.example', category: 'novel', enabled: true, enabledExplore: true, sourceVersion: '  v1  ' },
+    { sourceId: 's2', name: 'S2', baseUrl: 'https://s2.example', category: 'novel', enabled: true, enabledExplore: true, sourceVersion: '   ' },
+    { sourceId: 's3', name: 'S3', baseUrl: 'https://s3.example', category: 'novel', enabled: false, enabledExplore: true, sourceVersion: 'v3' },
+  ];
+  assert.deepEqual(collectSourceExpectedVersions([list[0]]), { s1: 'v1' });
+  assert.deepEqual(collectSourceExpectedVersions(list, ['s1', 's2', 's3']), { s1: 'v1', s3: 'v3' });
+  assert.deepEqual(collectSourceExpectedVersions(list, ['s2']), {});
 });

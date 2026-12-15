@@ -15,6 +15,7 @@ import {
   bookIdentity, buildShelfBuckets, currentShelfBook, shelfBucketChanged, shelfBucketId, shelfColumns, type ShelfRowBucket,
 } from '../application/BookshelfRows';
 import { ShelfBookPresentation, ShelfFilterOpening } from '../presentation/ShelfBookPresentation';
+import { formatBookshelfUnreadBadge, type BookshelfUnreadBadge } from '../presentation/BookshelfBadgeFormat';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { READER_SHELF_SECTION_CONTROL_SIZE, READER_SHELF_SEGMENT_SELECTION_HEIGHT } from '../../../ui/controls/ReaderControlSpecs';
 import { ReaderIconButton } from '../../../ui/controls/ReaderIconButton';
@@ -50,11 +51,24 @@ import {
   readerLineHeightFp,
 } from '../../../ui/foundation/ReaderTypography';
 import { READER_FONT_NOTO_SANS_SC_UI_MEDIUM, READER_FONT_NOTO_SANS_SC_UI_REGULAR } from '../../../ui/foundation/ReaderFontFamilies';
-import { readerExpandedVerticalTouchBounds, readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
+import {
+  readerExpandedVerticalTouchBounds,
+  readerScaledControlHeight,
+  resolveAdjacentIconSegmentHitConstraints,
+  type ReaderAdjacentSegmentHitConstraints,
+} from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { BookshelfViewMotionContract, bookshelfViewMotionContract } from '../../../ui/foundation/MotionSpec';
 import { readerMotionAnimateParam, readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import {
+  BOOKSHELF_LIST_MORE_CARRIER_SIZE,
+  BOOKSHELF_LIST_MORE_TITLE_RESERVE,
+  BOOKSHELF_LIST_TITLE_MORE_GAP,
+  BOOKSHELF_VIEW_SEGMENT_CARRIER_HEIGHT,
+  BOOKSHELF_VIEW_SEGMENT_GAP,
+  BOOKSHELF_VIEW_SEGMENT_PADDING,
+  BOOKSHELF_VIEW_SEGMENT_TARGET_SIZE,
+  BOOKSHELF_VIEW_SEGMENT_WIDTH,
   projectionBookHeightForProgress,
   projectionBookTranslateXForProgress,
   projectionBookTranslateYForProgress,
@@ -68,6 +82,8 @@ import {
   projectionCoverScaleYForProgress,
   projectionListSlotX,
   projectionListSlotY,
+  resolveBookshelfListMoreCarrierX,
+  resolveBookshelfListMoreHitLimits,
   resolveBookshelfProjectionMetrics,
   resolveBookshelfViewSwitchPlan,
   type BookshelfProjectionMetrics,
@@ -106,8 +122,8 @@ const CONTENT_FILTERS: ReaderOptionChoice[] = [
 ];
 const MODE_OPTIONS: ReaderOptionChoice[] = [{ id: 'list', label: '列表' }, { id: 'cover', label: '封面' }];
 const SHELF_SECTION_CONTROL_RADIUS = READER_SHELF_SECTION_CONTROL_SIZE / 2;
-const SHELF_SEGMENT_PADDING = 3;
-const SHELF_SEGMENT_WIDTH = 2 * (READER_SHELF_SECTION_CONTROL_SIZE + SHELF_SEGMENT_PADDING);
+const SHELF_SECTION_BUTTON_GAP = 6;
+const SHELF_LIST_MORE_HIT_LIMITS = resolveBookshelfListMoreHitLimits();
 let nextShelfPresentation = 0;
 
 function rowId(book: ShelfBook, navigation: number, more: boolean): string {
@@ -189,6 +205,10 @@ interface ShelfTagBadgeParams {
   highlight: boolean;
 }
 
+interface ShelfCoverUnreadBadgeParams {
+  badge: BookshelfUnreadBadge;
+}
+
 @Component
 struct BookshelfProjectionCard {
   @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
@@ -247,6 +267,28 @@ struct BookshelfProjectionCard {
   }
 
   @Builder
+  private coverUnreadBadge($$: ShelfCoverUnreadBadgeParams) {
+    if ($$.badge.visible) {
+      Row() {
+        Text($$.badge.text)
+          .fontFamily(TYPE_SHELF_UPDATE_BADGE.fontFamily).fontWeight(TYPE_SHELF_UPDATE_BADGE.fontWeight)
+          .fontSize(TYPE_SHELF_UPDATE_BADGE.fontSizeFp)
+          .lineHeight(readerLineHeightFp(TYPE_SHELF_UPDATE_BADGE.lineHeightFp, TYPE_SHELF_UPDATE_BADGE.fontSizeFp))
+          .fontColor(readerAppColor('TOK_ON_PRIMARY', this.scheme))
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          .accessibilityText($$.badge.accessibilityText);
+      }
+      .padding({ left: 5, right: 5, top: 2, bottom: 2 })
+      .margin({ top: 5, right: 5 })
+      .backgroundColor(readerAppColor('TOK_PRIMARY_DARK', this.scheme))
+      .borderRadius(5)
+      .opacity(this.gridContentOpacity)
+      .accessibilityLevel(this.mode === 'cover' ? 'auto' : 'no-hide-descendants')
+      .hitTestBehavior(HitTestMode.None);
+    }
+  }
+
+  @Builder
   private sharedCover() {
     Stack({ alignContent: Alignment.BottomEnd }) {
       Stack({ alignContent: Alignment.TopEnd }) {
@@ -258,23 +300,7 @@ struct BookshelfProjectionCard {
           coverFailed: this.coverFailed,
           onCoverError: this.onCoverError,
         });
-        if ((this.book.unreadCount ?? 0) > 0) {
-          Row() {
-            Text(`更新 ${this.book.unreadCount} 章`)
-              .fontFamily(TYPE_SHELF_UPDATE_BADGE.fontFamily).fontWeight(TYPE_SHELF_UPDATE_BADGE.fontWeight)
-              .fontSize(TYPE_SHELF_UPDATE_BADGE.fontSizeFp)
-              .lineHeight(readerLineHeightFp(TYPE_SHELF_UPDATE_BADGE.lineHeightFp, TYPE_SHELF_UPDATE_BADGE.fontSizeFp))
-              .fontColor(readerAppColor('TOK_ON_PRIMARY', this.scheme))
-              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-          }
-          .padding({ left: 5, right: 5, top: 2, bottom: 2 })
-          .margin({ top: 5, right: 5 })
-          .backgroundColor(readerAppColor('TOK_PRIMARY_DARK', this.scheme))
-          .borderRadius(5)
-          .opacity(this.gridContentOpacity)
-          .accessibilityLevel('no-hide-descendants')
-          .hitTestBehavior(HitTestMode.None);
-        }
+        this.coverUnreadBadge({ badge: formatBookshelfUnreadBadge(this.book.unreadCount) });
       }.width(this.metrics.gridCardWidth).height(this.metrics.gridCoverHeight);
 
       CoverProgressBadge({
@@ -326,9 +352,40 @@ struct BookshelfProjectionCard {
   }
 
   @Builder
+  private listMoreControl() {
+    Stack({ alignContent: Alignment.Center }) {
+      ReaderIconButton({
+        specId: 'shelf-list-more',
+        symbol: readerMoreSymbol(isReaderNativeChromeStyle(this.appearance)),
+        presentation: readerMorePresentation(isReaderNativeChromeStyle(this.appearance)),
+        focusId: rowId(this.book, this.navigation, true),
+        accessibilityLabel: `更多操作 ${this.book.title}`,
+        actionEnabled: this.mode === 'list',
+        interactive: this.feedbackEnabled,
+        scheme: this.scheme,
+        leadingOverhang: SHELF_LIST_MORE_HIT_LIMITS.leadingOverhang,
+        trailingOverhang: SHELF_LIST_MORE_HIT_LIMITS.trailingOverhang,
+        topOverhang: SHELF_LIST_MORE_HIT_LIMITS.topOverhang,
+        bottomOverhang: SHELF_LIST_MORE_HIT_LIMITS.bottomOverhang,
+        onTap: (): void => this.onOpenMenu(this.book),
+      });
+    }
+    .width(BOOKSHELF_LIST_MORE_CARRIER_SIZE)
+    .height(BOOKSHELF_LIST_MORE_CARRIER_SIZE)
+    .translate({
+      x: resolveBookshelfListMoreCarrierX(this.metrics.listCardWidth),
+      y: 0,
+    })
+    .opacity(this.listContentOpacity)
+    .enabled(this.mode === 'list')
+    .hitTestBehavior(this.feedbackEnabled && this.mode === 'list' ? HitTestMode.Transparent : HitTestMode.None)
+    .accessibilityLevel(this.mode === 'list' ? 'auto' : 'no-hide-descendants');
+  }
+
+  @Builder
   private listDetails() {
     Column({ space: 2 }) {
-      Row({ space: 4 }) {
+      Row({ space: BOOKSHELF_LIST_TITLE_MORE_GAP }) {
         Text(this.book.title)
           .layoutWeight(1).constraintSize({ minWidth: 0 })
           .fontFamily(TYPE_SHELF_LIST_TITLE.fontFamily).fontWeight(FontWeight.Bold)
@@ -337,17 +394,8 @@ struct BookshelfProjectionCard {
           .halfLeading(true)
           .fontColor(readerAppColor('TOK_INK', this.scheme))
           .maxLines(this.systemFontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis });
-        ReaderIconButton({
-          specId: 'shelf-list-more',
-          symbol: readerMoreSymbol(isReaderNativeChromeStyle(this.appearance)),
-          presentation: readerMorePresentation(isReaderNativeChromeStyle(this.appearance)),
-          focusId: rowId(this.book, this.navigation, true),
-          accessibilityLabel: `更多操作 ${this.book.title}`,
-          actionEnabled: this.mode === 'list',
-          interactive: this.feedbackEnabled,
-          scheme: this.scheme,
-          onTap: (): void => this.onOpenMenu(this.book),
-        }).hitTestBehavior(this.feedbackEnabled && this.mode === 'list' ? HitTestMode.Default : HitTestMode.None);
+        Row().width(BOOKSHELF_LIST_MORE_TITLE_RESERVE).height(1)
+          .accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
       }.width('100%').alignItems(VerticalAlign.Center);
 
       if (this.systemFontScale >= 1.6) {
@@ -412,6 +460,7 @@ struct BookshelfProjectionCard {
         this.sharedCover();
         this.gridDetails();
         this.listDetails();
+        this.listMoreControl();
       }
       .width('100%').height('100%')
       .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 10, 10, this.feedbackEnabled,
@@ -1266,7 +1315,7 @@ export struct BookshelfScene {
         }
         if (this.read.snapshot.visualAdmitted) {
           ListItem() {
-            Row({ space: 6 }) {
+            Row({ space: SHELF_SECTION_BUTTON_GAP }) {
               Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,
                 space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(2) } }) {
                 Text('我的书架')
@@ -1286,7 +1335,7 @@ export struct BookshelfScene {
               }.layoutWeight(1).constraintSize({ minWidth: 0 });
               BookshelfModeControls({ navigation: this.navigation, idPrefix: 'reader-bookshelf-view', compactToolbar: true,
                 allowed: (generation: number): boolean => this.interactive(generation) });
-              Stack({ alignContent: Alignment.TopEnd }) {
+              Stack({ alignContent: Alignment.Center }) {
                 ReaderIconButton({ specId: 'shelf-section',
                   symbol: readerUiSymbol('filter'),
                   focusId: 'reader-bookshelf-filter-toggle',
@@ -1297,11 +1346,14 @@ export struct BookshelfScene {
                   selectionState: this.filterOpening !== undefined ? 'selected' : 'none',
                   onTap: (): void => { if (this.interactive(this.navigation)) this.setFilters(!this.filtersOpen()); } });
                 Row().width(6).height(6).borderRadius(3)
-                  .margin({ top: 5, right: 5 })
+                  .position({
+                    x: BOOKSHELF_VIEW_SEGMENT_TARGET_SIZE - BOOKSHELF_VIEW_SEGMENT_PADDING - 5 - 6,
+                    y: BOOKSHELF_VIEW_SEGMENT_PADDING + 5,
+                  })
                   .backgroundColor(readerAppColor('TOK_ACCENT', this.scheme))
                   .opacity(this.sourceFilter !== 'all' || this.contentFilter !== 'all' ? 1 : 0)
                   .accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
-              }.width(READER_SHELF_SECTION_CONTROL_SIZE).height(READER_SHELF_SECTION_CONTROL_SIZE)
+              }.width(BOOKSHELF_VIEW_SEGMENT_TARGET_SIZE).height(BOOKSHELF_VIEW_SEGMENT_TARGET_SIZE)
                 .hitTestBehavior(HitTestMode.Transparent);
             }.width('100%').alignItems(VerticalAlign.Center).padding({ bottom: 8 })
               .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' &&
@@ -1608,6 +1660,16 @@ export struct BookshelfModeControls {
   private modeIcon(target: 'cover' | 'list'): Resource {
     return readerUiSymbol(target === 'cover' ? 'grid' : 'list');
   }
+  private segmentHitLimits(index: number): ReaderAdjacentSegmentHitConstraints {
+    return resolveAdjacentIconSegmentHitConstraints(
+      2,
+      index,
+      BOOKSHELF_VIEW_SEGMENT_PADDING,
+      BOOKSHELF_VIEW_SEGMENT_GAP,
+      0,
+      SHELF_SECTION_BUTTON_GAP,
+    );
+  }
 
   @Builder
   private toolbarSegments() {
@@ -1636,28 +1698,38 @@ export struct BookshelfModeControls {
             .borderRadius(READER_SHELF_SEGMENT_SELECTION_HEIGHT / 2)
             .backgroundColor(readerAppColor('app.segment.selected', this.scheme))
             .border({ width: 0.5, color: readerAppColor('TOK_LINE', this.scheme) })
-            .translate({ x: (this.reduceMotion ? lane : this.mode) === 'cover' ? 0 : READER_SHELF_SECTION_CONTROL_SIZE })
+            .translate({
+              x: (this.reduceMotion ? lane : this.mode) === 'cover'
+                ? 0
+                : READER_SHELF_SECTION_CONTROL_SIZE + BOOKSHELF_VIEW_SEGMENT_GAP,
+            })
             .animation(this.reduceMotion ? null : readerMotionAnimateParam('app.navigation.pill', false))
             .transition(this.reduceMotion ? TransitionEffect.OPACITY.animation(readerMotionAnimateParam('app.navigation.pill', true)) :
               TransitionEffect.IDENTITY)
             .accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
         }, (lane: string): string => lane);
       }.width('100%').height(READER_SHELF_SEGMENT_SELECTION_HEIGHT)
-        .padding({ left: SHELF_SEGMENT_PADDING, right: SHELF_SEGMENT_PADDING })
+        .padding({ left: BOOKSHELF_VIEW_SEGMENT_PADDING, right: BOOKSHELF_VIEW_SEGMENT_PADDING })
         .accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
-      Row() {
+      Row({ space: BOOKSHELF_VIEW_SEGMENT_GAP }) {
         ReaderIconButton({ specId: 'shelf-view-segment', symbol: this.modeIcon('cover'),
           symbolColor: readerAppColor(this.mode === 'cover' ? 'TOK_PRIMARY_DARK' : 'TOK_MUTED', this.scheme),
           focusId: `${this.idPrefix}-cover`, accessibilityLabel: '封面模式',
+          leadingOverhang: this.segmentHitLimits(0).leadingOverhang,
+          trailingOverhang: this.segmentHitLimits(0).trailingOverhang,
           actionEnabled: true, scheme: this.scheme, selectionState: this.mode === 'cover' ? 'selected' : 'none',
           onTap: (): void => this.selectMode('cover', this.navigation) });
         ReaderIconButton({ specId: 'shelf-view-segment', symbol: this.modeIcon('list'),
           symbolColor: readerAppColor(this.mode === 'list' ? 'TOK_PRIMARY_DARK' : 'TOK_MUTED', this.scheme),
           focusId: `${this.idPrefix}-list`, accessibilityLabel: '列表模式',
+          leadingOverhang: this.segmentHitLimits(1).leadingOverhang,
+          trailingOverhang: this.segmentHitLimits(1).trailingOverhang,
           actionEnabled: true, scheme: this.scheme, selectionState: this.mode === 'list' ? 'selected' : 'none',
           onTap: (): void => this.selectMode('list', this.navigation) });
-      }.height(READER_SHELF_SECTION_CONTROL_SIZE).padding({ left: SHELF_SEGMENT_PADDING, right: SHELF_SEGMENT_PADDING });
-    }.width(SHELF_SEGMENT_WIDTH).height(READER_SHELF_SECTION_CONTROL_SIZE).hitTestBehavior(HitTestMode.Transparent);
+      }.height('100%').alignItems(VerticalAlign.Center)
+        .padding({ left: BOOKSHELF_VIEW_SEGMENT_PADDING, right: BOOKSHELF_VIEW_SEGMENT_PADDING });
+    }.width(BOOKSHELF_VIEW_SEGMENT_WIDTH).height(BOOKSHELF_VIEW_SEGMENT_CARRIER_HEIGHT)
+      .hitTestBehavior(HitTestMode.Transparent);
   }
 
   @Builder

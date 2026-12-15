@@ -1,5 +1,6 @@
 import { ReaderButtonLayout, ReaderButtonMatrixPaint, ReaderButtonMatrixSize, ReaderButtonSize, ReaderButtonSpec, ReaderButtonSpecId, ReaderButtonVariant,
   READER_DIALOG_FORM_ACTION_SIZE, resolveReaderButtonMatrixPaint, resolveReaderButtonMatrixSize, resolveReaderButtonSpec } from './ReaderControlSpecs';
+import { resolveReaderButtonEffectiveEnabled, resolveReaderLegacyMinWidth } from '../../common/ReaderButtonState';
 import { SEARCH_CONTROL_MIN_TARGET } from '../foundation/ReaderSearchControlGeometry';
 import { readerUnionTouchRegion } from './ReaderActionAccessibility';
 import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
@@ -91,14 +92,17 @@ class ReaderButtonFrameModifier implements AttributeModifier<CommonAttribute> {
       const width = spec.scaleWidth ? spec.fixedWidth * this.fontScale : spec.fixedWidth;
       instance.width(spec.responsiveStatusWidth ? width * Math.min(1, Math.max(0, this.availableWidth - TOK_SPACE_XS * 4) / 318) : width);
     }
-    if (spec.minWidth !== undefined || spec.minHeight !== undefined) instance.constraintSize({
-      minWidth: spec.minWidth, minHeight: spec.minHeight === undefined ? undefined :
-        readerScaledControlHeight(spec.minHeight, lineHeight, this.fontScale) });
+    instance.constraintSize({
+      minWidth: resolveReaderLegacyMinWidth(spec.minWidth, SEARCH_CONTROL_MIN_TARGET),
+      minHeight: spec.minHeight === undefined ? undefined :
+        readerScaledControlHeight(spec.minHeight, lineHeight, this.fontScale),
+    });
     if (spec.outerMargin !== undefined) instance.margin(spec.outerMargin);
     if (spec.allPadding !== undefined) instance.padding(spec.allPadding);
     else if (spec.verticalOnlyPadding) instance.padding({ top: spec.verticalPadding, bottom: spec.verticalPadding });
     else if (spec.verticalPadding > 0) instance.padding({ left: spec.horizontalPadding, right: spec.horizontalPadding, top: spec.verticalPadding, bottom: spec.verticalPadding });
     else if (spec.horizontalPadding > 0) instance.padding({ left: spec.horizontalPadding, right: spec.horizontalPadding });
+    else instance.padding(0);
     if (spec.hasBorder && (!this.primary || spec.primaryHasBorder)) instance.border({ width: TOK_BORDER_W, color: readerAppColor(this.primary ? spec.primaryBorder : spec.secondaryBorder, this.scheme) });
     const effectiveOpacity = this.busy && spec.busyOpacity < 1 ? spec.busyOpacity : 1;
     if (effectiveOpacity < 1 || spec.busyOpacity < 1) instance.opacity(effectiveOpacity);
@@ -140,7 +144,7 @@ export struct ReaderButton {
   @Prop primary: boolean = false;
   @Prop @Watch('resetPress') actionEnabled: boolean = true;
   @Prop layout: ReaderButtonLayout = 'intrinsic';
-  @Prop isBusy: boolean = false;
+  @Prop @Watch('resetPress') isBusy: boolean = false;
   // Available width remains an input for the variants that author a width cap.
   // Source management reserves its scaled status widths in the parent layout.
   @Prop availableWidth: number = 0;
@@ -182,12 +186,16 @@ export struct ReaderButton {
     }
     return this.cachedLabelModifier;
   }
+  private effectiveEnabled(): boolean {
+    return resolveReaderButtonEffectiveEnabled(this.actionEnabled, this.isBusy);
+  }
   private frameModifier(fontScale: number): ReaderButtonFrameModifier {
     const scheme = this.effectiveScheme();
+    const enabled = this.effectiveEnabled();
     const key = `${this.specId}:${this.primary ? 1 : 0}:${this.actionEnabled ? 1 : 0}:${this.layout}:${scheme}:${this.isBusy ? 1 : 0}:${this.availableWidth}:${fontScale}:${this.selectionSemantic ? 1 : 0}`;
     if (this.cachedFrameModifier === undefined || this.cachedFrameModifierKey !== key) {
       this.cachedFrameModifierKey = key;
-      this.cachedFrameModifier = new ReaderButtonFrameModifier(this.specId, this.primary, this.actionEnabled, this.layout,
+      this.cachedFrameModifier = new ReaderButtonFrameModifier(this.specId, this.primary, enabled, this.layout,
         scheme, this.isBusy, this.availableWidth, fontScale, this.selectionSemantic);
     }
     return this.cachedFrameModifier;
@@ -195,11 +203,12 @@ export struct ReaderButton {
   private matrixPressModifier(pressed: boolean): ReaderPressFeedback {
     const surface = this.matrixPaint().surface;
     const scheme = this.effectiveScheme();
-    const key = `${surface}:${scheme}:${this.actionEnabled ? 1 : 0}:${pressed ? 1 : 0}`;
+    const enabled = this.effectiveEnabled();
+    const key = `${surface}:${scheme}:${enabled ? 1 : 0}:${pressed ? 1 : 0}`;
     if (this.cachedMatrixPressModifier === undefined || this.cachedMatrixPressKey !== key) {
       this.cachedMatrixPressKey = key;
       this.cachedMatrixPressModifier = new ReaderPressFeedback(readerAppColor(surface, scheme),
-        scheme, 999, 999, this.actionEnabled, pressed);
+        scheme, 999, 999, enabled, pressed);
     }
     return this.cachedMatrixPressModifier;
   }
@@ -226,15 +235,15 @@ export struct ReaderButton {
         }.opacity(readerPressOpacity(this.pressPointer >= 0, this.reduceMotion))
           .animation(readerPressAnimation(this.reduceMotion))
           .accessibilityLevel('no-hide-descendants').hitTestBehavior(HitTestMode.None);
-      }.padding(0).backgroundColor(Color.Transparent).borderRadius(0).opacity(1)
-        .controlSize(this.legacyControlSize())
+      }.controlSize(this.legacyControlSize())
         .type(resolveReaderButtonSpec(this.specId).radius === 999 ? ButtonType.Capsule : ButtonType.Normal)
+        .padding(0).backgroundColor(Color.Transparent).borderRadius(0).opacity(1)
         .accessibilityRole(AccessibilityRoleType.BUTTON)
         .attributeModifier(this.frameModifier(this.fontScale()))
         .animation(null)
         .scale(readerPressScale(this.pressPointer >= 0, this.reduceMotion))
         .animation(readerPressAnimation(this.reduceMotion))
-        .enabled(this.actionEnabled)
+        .enabled(this.effectiveEnabled())
         .id(this.focusId)
         .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, this.layoutInvariantTag)
         .onFocus((): void => { if (this.mounted) this.onFocused(); })
@@ -248,15 +257,15 @@ export struct ReaderButton {
             .animation(readerPressAnimation(this.reduceMotion))
             .attributeModifier(this.labelModifier(this.fontScale()));
         }.accessibilityLevel('no-hide-descendants').hitTestBehavior(HitTestMode.None);
-      }.padding(0).backgroundColor(Color.Transparent).borderRadius(0).opacity(1)
-        .controlSize(this.legacyControlSize())
+      }.controlSize(this.legacyControlSize())
         .type(resolveReaderButtonSpec(this.specId).radius === 999 ? ButtonType.Capsule : ButtonType.Normal)
+        .padding(0).backgroundColor(Color.Transparent).borderRadius(0).opacity(1)
         .accessibilityRole(AccessibilityRoleType.BUTTON)
         .attributeModifier(this.frameModifier(this.fontScale()))
         .animation(null)
         .scale(readerPressScale(this.pressPointer >= 0, this.reduceMotion))
         .animation(readerPressAnimation(this.reduceMotion))
-        .enabled(this.actionEnabled)
+        .enabled(this.effectiveEnabled())
         .id(this.focusId)
         .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, this.layoutInvariantTag)
         .onFocus((): void => { if (this.mounted) this.onFocused(); })
@@ -292,13 +301,13 @@ export struct ReaderButton {
         .border(this.matrixBorder())
         .attributeModifier(this.matrixPressModifier(this.pressPointer >= 0))
         .accessibilityLevel('no-hide-descendants').hitTestBehavior(HitTestMode.None);
-    }.padding(0).backgroundColor(Color.Transparent).borderRadius(0)
-      .controlSize(this.matrixVisualHeight() < SEARCH_CONTROL_MIN_TARGET ? ControlSize.SMALL : ControlSize.NORMAL)
+    }.controlSize(this.matrixVisualHeight() < SEARCH_CONTROL_MIN_TARGET ? ControlSize.SMALL : ControlSize.NORMAL)
+      .padding(0).backgroundColor(Color.Transparent).borderRadius(0)
       .layoutWeight(this.layout === 'equal' ? 1 : undefined)
       .width(this.layout === 'full' ? '100%' : this.matrixWidth())
       .constraintSize({ minWidth: SEARCH_CONTROL_MIN_TARGET, minHeight: this.matrixVisualHeight() })
       .responseRegion(readerUnionTouchRegion('100%', this.matrixVisualHeight()))
-      .enabled(this.actionEnabled)
+      .enabled(this.effectiveEnabled())
       .id(this.focusId)
       .defaultFocus(this.preferDefaultFocus)
       .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, this.layoutInvariantTag)
@@ -364,8 +373,8 @@ export struct ReaderButton {
     return readerReadableFontScale(this.systemFontScale);
   }
   private observePress(event: TouchEvent): void {
-    this.pressPointer = readerPressPointer(event, this.pressPointer, this.mounted && this.actionEnabled);
+    this.pressPointer = readerPressPointer(event, this.pressPointer, this.mounted && this.effectiveEnabled());
   }
   private resetPress(): void { this.pressPointer = -1; }
-  private commit(): void { if (this.mounted && this.actionEnabled) this.onAction(); }
+  private commit(): void { if (this.mounted && this.effectiveEnabled()) this.onAction(); }
 }

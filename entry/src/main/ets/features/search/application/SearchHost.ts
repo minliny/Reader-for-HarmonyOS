@@ -22,9 +22,14 @@ export interface SearchSnapshot {
   skippedSourceCount: number;
   hasMore: boolean;
   localFailed: boolean;
+  sourcesFailed: boolean;
 }
 
 type Sweep = 'initial' | 'retry' | 'viewport';
+type SourceAttemptOutcome =
+  | { kind: 'ok'; rows: SearchSource[] }
+  | { kind: 'err'; error: unknown }
+  | { kind: 'superseded' };
 export interface SearchFacts {
   generation: number;
   session: number;
@@ -103,10 +108,13 @@ export class SearchHost {
   private generation = 0;
   private opened = false;
   private sourceRead: Promise<SearchSource[]> | undefined;
+  private sourceSupersede: (() => void) | undefined;
+  private sourceToken = 0;
+  private sourceError: unknown = undefined;
   private historyToken = 0;
   private sourceRetry = 0;
   private readonly metadataTokens: Map<string, number> = new Map();
-  private sleepers: (() => void)[] = [];
+  private passWakeups: Set<() => void> = new Set();
   private readonly cooldown: Map<string, number> = new Map();
   private readonly transportCooldowns: Set<string> = new Set();
 
@@ -143,10 +151,17 @@ export class SearchHost {
   close(): void {
     this.opened = false;
     this.session += 1;
+    this.sourceToken += 1;
     this.invalidate();
     this.run = undefined;
     this.gateway = undefined;
+    const wake = this.sourceSupersede;
     this.sourceRead = undefined;
+    this.sourceSupersede = undefined;
+    wake?.();
+    this.sourceError = undefined;
+    this.sourceRows = [];
+    this.sourceState = 'loading';
     this.metadataTokens.clear();
   }
 
@@ -156,15 +171,45 @@ export class SearchHost {
   clearShelfMembership(): void { this.membership = undefined; this.changed(); }
 
   visibilityChanged(): void {
-    const sleepers = this.sleepers.splice(0);
-    for (const resume of sleepers) resume();
+    for (const wake of Array.from(this.passWakeups)) wake();
   }
-  resume(): void { this.visibilityChanged(); this.publishNow(); }
-
-  refreshSources(): void {
+  private wakeScheduler(): void {
     if (!this.opened) return;
+    try {
+      const core = this.core();
+      core?.visibilityChanged?.();
+      core?.bookAcquisitions?.()?.visibilityChanged?.();
+    } catch (_error) {
+      // Retired or detached runtime cores cannot interrupt search state transitions.
+    }
+  }
+  resume(): void {
+    if (this.run?.sourcesStale === true || this.sourceRead !== undefined) {
+      this.publishNow();
+      if (this.sourceRead === undefined && this.run !== undefined && this.run.sourcesStale) {
+        if (this.sourceState === 'ready') {
+          this.reconcileRunSources(this.run);
+          this.visibilityChanged();
+          this.wakeScheduler();
+          this.publishNow();
+        } else if (this.sourceState === 'failed') {
+          this.run.sourcesFailed = true;
+          this.visibilityChanged();
+          this.wakeScheduler();
+          this.publishNow();
+        }
+      }
+      return;
+    }
+    this.visibilityChanged();
+    this.wakeScheduler();
+    this.publishNow();
+  }
+
+  refreshSources(): Promise<void> {
+    if (!this.opened) return Promise.resolve();
     if (this.run !== undefined) this.run.sourcesStale = true;
-    void this.readSources(true).catch((): void => {});
+    return this.readSources(true).then((): void => {}, (): void => {});
   }
   refreshHistory(): void {
     const session = this.session, token = ++this.historyToken;
@@ -227,25 +272,25 @@ export class SearchHost {
     this.changed();
   }
 
+  retrySources(): void {
+    if (!this.opened || this.sourceState === 'loading') return;
+    const attempt = ++this.sourceRetry, session = this.session;
+    if (this.canObserve()) this.observe?.('search-source-list-retry',
+      { phase: 'started', attempt, session, generation: this.generation });
+    void this.readSources(true).then((sources: SearchSource[]): void => {
+      if (session !== this.session || !this.canObserve()) return;
+      this.observe?.('search-source-list-retry', { phase: 'settled', attempt, session, generation: this.generation,
+        sourceCount: sources.length, outcome: sources.length === 0 ? 'noSources' :
+          sources.some((source: SearchSource): boolean => source.enabled) ? 'ready' : 'allDisabled' });
+    }).catch((): void => {
+      if (session === this.session && this.canObserve()) this.observe?.('search-source-list-retry',
+        { phase: 'settled', attempt, session, generation: this.generation, outcome: 'failed' });
+    });
+  }
+
   retry(): void {
     const run = this.run;
-    if (run === undefined) {
-      if (!this.opened || this.sourceState === 'loading') return;
-      const attempt = ++this.sourceRetry, session = this.session;
-      if (this.canObserve()) this.observe?.('search-source-list-retry',
-        { phase: 'started', attempt, session, generation: this.generation });
-      void this.readSources(true).then((sources: SearchSource[]): void => {
-        if (session !== this.session || !this.canObserve()) return;
-        this.observe?.('search-source-list-retry', { phase: 'settled', attempt, session, generation: this.generation,
-          sourceCount: sources.length, outcome: sources.length === 0 ? 'noSources' :
-            sources.some((source: SearchSource): boolean => source.enabled) ? 'ready' : 'allDisabled' });
-      }).catch((): void => {
-        if (session === this.session && this.canObserve()) this.observe?.('search-source-list-retry',
-          { phase: 'settled', attempt, session, generation: this.generation, outcome: 'failed' });
-      });
-      return;
-    }
-    if (run.retrying) return;
+    if (run === undefined || run.retrying) return;
     if (run.pending > 0) {
       const gateway = this.gateway, generation = this.generation;
       if (!run.localFailed || gateway === undefined) return;
@@ -349,7 +394,8 @@ export class SearchHost {
     return { kind, keyword: run?.keyword ?? '', results, running, retrying: run?.retrying ?? false, stopped: run?.stopped ?? false,
       scanned, total: cursors.length, failedSourceCount, skippedSourceCount,
       hasMore: cursors.some((cursor: SourceCursor): boolean => ready(cursor) && !cursor.failed && !cursor.skipped),
-      localFailed: run?.localFailed ?? false };
+      localFailed: run?.localFailed ?? false,
+      sourcesFailed: run?.sourcesFailed ?? (this.sourceState === 'failed') };
   }
 
   private cancelPublication(): void {
@@ -383,31 +429,80 @@ export class SearchHost {
     this.cancelPublication();
     this.generation += 1;
     this.visibilityChanged();
+    this.wakeScheduler();
   }
 
-  private async readSources(force: boolean): Promise<SearchSource[]> {
+  private settledCurrentSources(): SearchSource[] | undefined {
+    if (this.sourceRead !== undefined) return undefined;
+    if (this.sourceState === 'ready') return this.sourceRows;
+    if (this.sourceState === 'failed') throw this.sourceError ?? new Error('source list failed');
+    return undefined;
+  }
+
+  private readSources(force: boolean): Promise<SearchSource[]> {
     const gateway = this.gateway;
-    if (gateway === undefined) return [];
+    if (!this.opened || gateway === undefined) return Promise.resolve([]);
     if (!force && this.sourceRead !== undefined) return this.sourceRead;
-    if (!force && this.sourceState === 'ready') return this.sourceRows;
+    if (!force && this.sourceState === 'ready') return Promise.resolve(this.sourceRows);
+
+    const session = this.session;
+    const token = ++this.sourceToken;
+    const previousSupersede = this.sourceSupersede;
+    let resolveSuperseded: () => void = (): void => {};
+    const superseded = new Promise<void>((resolve): void => { resolveSuperseded = resolve; });
+
     this.sourceState = 'loading';
+    this.sourceError = undefined;
     const pending = gateway.loadSources();
-    this.sourceRead = pending;
-    this.changed();
-    try {
-      const rows = await pending;
-      if (this.sourceRead === pending) {
-        this.sourceRows = rows;
-        this.sourceState = 'ready';
-        if (this.run !== undefined) this.run.sourcesStale = true;
+    void pending.catch((): void => {});
+
+    const tracked = (async (): Promise<SearchSource[]> => {
+      const outcome = await Promise.race<SourceAttemptOutcome>([
+        pending.then(
+          (rows: SearchSource[]): SourceAttemptOutcome => ({ kind: 'ok', rows }),
+          (error: unknown): SourceAttemptOutcome => ({ kind: 'err', error }),
+        ),
+        superseded.then((): SourceAttemptOutcome => ({ kind: 'superseded' })),
+      ]);
+      if (!this.opened || session !== this.session) return [];
+      if (outcome.kind === 'superseded' || token !== this.sourceToken) {
+        if (this.sourceRead !== undefined) return this.sourceRead;
+        return this.settledCurrentSources() ?? [];
       }
-      return rows;
-    } catch (error) {
-      if (this.sourceRead === pending) this.sourceState = 'failed';
-      throw error;
-    } finally {
-      if (this.sourceRead === pending) { this.sourceRead = undefined; this.changed(); }
-    }
+      if (outcome.kind === 'ok') {
+        this.sourceRows = outcome.rows;
+        this.sourceState = 'ready';
+        this.sourceError = undefined;
+        this.sourceRead = undefined;
+        this.sourceSupersede = undefined;
+        let published = false;
+        if (this.run !== undefined) {
+          if (this.run.cursors !== undefined) published = this.reconcileRunSources(this.run);
+          else this.run.sourcesStale = true;
+        }
+        this.visibilityChanged();
+        this.wakeScheduler();
+        if (!published) this.changed();
+        return outcome.rows;
+      }
+      this.sourceState = 'failed';
+      this.sourceError = outcome.error;
+      this.sourceRead = undefined;
+      this.sourceSupersede = undefined;
+      if (this.run !== undefined && this.run.cursors !== undefined && this.run.sourcesStale) {
+        this.run.sourcesFailed = true;
+      }
+      this.visibilityChanged();
+      this.wakeScheduler();
+      this.changed();
+      throw outcome.error;
+    })();
+
+    this.sourceRead = tracked;
+    this.sourceSupersede = resolveSuperseded;
+    previousSupersede?.();
+    this.changed();
+    return tracked;
   }
 
   private begin(run: SearchRun, sweep: Sweep): void {
@@ -430,46 +525,13 @@ export class SearchHost {
     const online = async (): Promise<void> => {
       try {
         if (refreshCursors) {
-          const previousCursors = run.cursors;
-          const sources = await this.readSources(sweep === 'retry');
-          if (!current()) return;
-          const eligible = sources.filter((source: SearchSource): boolean => source.enabled && readerSourceCategoryIsReadable(source.category) &&
-            (run.scope === undefined || run.scope.includes(source.sourceId)));
-          const eligibleById = new Map<string, SearchSource>(
-            eligible.map((source: SearchSource): [string, SearchSource] => [source.sourceId, source]));
-          let pruned = false;
-          if (previousCursors !== undefined) {
-            const previousById = new Map<string, SourceCursor>(
-              previousCursors.map((cursor: SourceCursor): [string, SourceCursor] => [cursor.source.sourceId, cursor]));
-            for (const [key, book] of Array.from(run.books.entries())) {
-              if (book.sourceId === 'local') continue;
-              const nextSource = eligibleById.get(book.sourceId);
-              const previousCursor = previousById.get(book.sourceId);
-              if (nextSource === undefined ||
-                (previousCursor !== undefined &&
-                  (previousCursor.source.sourceVersion === undefined ||
-                    nextSource.sourceVersion !== previousCursor.source.sourceVersion))) {
-                run.books.delete(key);
-                pruned = true;
-              }
-            }
-            run.cursors = eligible.map((source: SearchSource, ordinal: number): SourceCursor => {
-              const previous = previousById.get(source.sourceId);
-              if (previous !== undefined && previous.source.sourceVersion !== undefined &&
-                previous.source.sourceVersion === source.sourceVersion) {
-                previous.source = source;
-                previous.ordinal = ordinal;
-                return previous;
-              }
-              return { source, ordinal, progress: new BookSearchPageProgress(), started: false, failed: false, skipped: false };
-            });
-          } else {
-            run.cursors = eligible.map((source: SearchSource, ordinal: number): SourceCursor =>
-              ({ source, ordinal, progress: new BookSearchPageProgress(), started: false, failed: false, skipped: false }));
+          await this.readSources(sweep === 'retry');
+          while (current() && this.sourceRead !== undefined) {
+            await this.readSources(false);
           }
-          run.sourcesFailed = false;
-          run.sourcesStale = false;
-          if (pruned) this.publishNow();
+          if (!current()) return;
+          if (this.sourceState !== 'ready') throw this.sourceError ?? new Error('source list failed');
+          if (run.cursors === undefined || run.sourcesStale) this.reconcileRunSources(run);
         }
         await this.searchPages(gateway, run, sweep, generation, session, current);
       } catch (_error) {
@@ -501,75 +563,250 @@ export class SearchHost {
     this.changed();
   }
 
+  private eligibleSources(run: SearchRun, sources: SearchSource[] = this.sourceRows): SearchSource[] {
+    return sources.filter((source: SearchSource): boolean => source.enabled &&
+      readerSourceCategoryIsReadable(source.category) &&
+      (run.scope === undefined || run.scope.includes(source.sourceId)));
+  }
+
+  private isSourceStillValid(run: SearchRun, source: SearchSource): boolean {
+    if (this.sourceState !== 'ready' || this.sourceRead !== undefined) return false;
+    return this.eligibleSources(run).some((candidate: SearchSource): boolean =>
+      candidate.sourceId === source.sourceId && candidate.sourceVersion === source.sourceVersion);
+  }
+
+  private isCursorActive(run: SearchRun, cursor: SourceCursor, expectedSource: SearchSource): boolean {
+    return !run.sourcesStale && !run.sourcesFailed &&
+      run.cursors?.includes(cursor) === true &&
+      cursor.source.sourceId === expectedSource.sourceId &&
+      cursor.source.sourceVersion === expectedSource.sourceVersion &&
+      this.isSourceStillValid(run, expectedSource);
+  }
+
+  private reconcileRunSources(run: SearchRun): boolean {
+    const eligible = this.eligibleSources(run);
+    const eligibleById = new Map<string, SearchSource>(
+      eligible.map((source: SearchSource): [string, SearchSource] => [source.sourceId, source]));
+    const previousCursors = run.cursors;
+    let pruned = false;
+    if (previousCursors !== undefined) {
+      const previousById = new Map<string, SourceCursor>(
+        previousCursors.map((cursor: SourceCursor): [string, SourceCursor] => [cursor.source.sourceId, cursor]));
+      for (const [key, book] of Array.from(run.books.entries())) {
+        if (book.sourceId === 'local') continue;
+        const nextSource = eligibleById.get(book.sourceId);
+        const previousCursor = previousById.get(book.sourceId);
+        if (nextSource === undefined ||
+          previousCursor === undefined ||
+          previousCursor.source.sourceVersion === undefined ||
+          nextSource.sourceVersion !== previousCursor.source.sourceVersion) {
+          run.books.delete(key);
+          pruned = true;
+        }
+      }
+      run.cursors = eligible.map((source: SearchSource, ordinal: number): SourceCursor => {
+        const previous = previousById.get(source.sourceId);
+        if (previous !== undefined && previous.source.sourceVersion !== undefined &&
+          previous.source.sourceVersion === source.sourceVersion) {
+          previous.source = source;
+          previous.ordinal = ordinal;
+          return previous;
+        }
+        return { source, ordinal, progress: new BookSearchPageProgress(), started: false, failed: false, skipped: false };
+      });
+    } else {
+      run.cursors = eligible.map((source: SearchSource, ordinal: number): SourceCursor =>
+        ({ source, ordinal, progress: new BookSearchPageProgress(), started: false, failed: false, skipped: false }));
+    }
+    run.sourcesFailed = false;
+    run.sourcesStale = false;
+    const cursorsChanged = previousCursors !== undefined &&
+      (previousCursors.length !== run.cursors.length ||
+        run.cursors.some((cursor: SourceCursor, index: number): boolean => previousCursors[index] !== cursor));
+    if (pruned || cursorsChanged) {
+      this.publishNow();
+      return true;
+    }
+    return false;
+  }
+
+  private async awaitSourceSync(run: SearchRun, current: () => boolean): Promise<boolean> {
+    while (current()) {
+      if (this.sourceRead !== undefined) {
+        try { await this.sourceRead; } catch (_error) { /* Handled via sourceState below. */ }
+        continue;
+      }
+      if (!run.sourcesStale) return this.sourceState === 'ready' && !run.sourcesFailed;
+      if (this.sourceState === 'ready') {
+        this.reconcileRunSources(run);
+        continue;
+      }
+      if (this.sourceState === 'failed') {
+        run.sourcesFailed = true;
+        return false;
+      }
+      try { await this.readSources(false); } catch (_error) { /* Handled on next iteration. */ }
+    }
+    return false;
+  }
+
   private async searchPages(gateway: SearchGateway, run: SearchRun, sweep: Sweep,
     generation: number, session: number, current: () => boolean): Promise<void> {
     const cursors = run.cursors ?? [];
     const failed = new Set<SourceCursor>(cursors.filter((cursor: SourceCursor): boolean => cursor.failed));
-    let cursorList: SourceCursor[];
+    let retryTargets: Set<SourceCursor> | undefined;
+    let emptyRetryAll = false;
     if (sweep === 'retry') {
-      const retryTargets = cursors.filter((cursor: SourceCursor): boolean =>
+      const targets = cursors.filter((cursor: SourceCursor): boolean =>
         ready(cursor) && (cursor.failed || cursor.skipped || !cursor.started));
-      if (retryTargets.length > 0) {
-        for (const cursor of retryTargets) { cursor.failed = false; cursor.skipped = false; }
-        cursorList = retryTargets;
+      if (targets.length > 0) {
+        for (const cursor of targets) { cursor.failed = false; cursor.skipped = false; }
+        retryTargets = new Set<SourceCursor>(targets);
       } else if (run.books.size === 0) {
-        cursorList = cursors.filter((cursor: SourceCursor): boolean => ready(cursor));
+        emptyRetryAll = true;
       } else {
-        cursorList = [];
+        return;
       }
-    } else {
-      cursorList = cursors.filter((cursor: SourceCursor): boolean => ready(cursor) && !cursor.failed && !cursor.skipped);
     }
+    const isEligibleInPass = (cursor: SourceCursor, attempted: Set<SourceCursor>): boolean => {
+      if (!ready(cursor) || cursor.failed || cursor.skipped || attempted.has(cursor)) return false;
+      if (sweep !== 'retry' || emptyRetryAll) return true;
+      return retryTargets?.has(cursor) === true || !cursor.started;
+    };
     for (let pass = 0; pass < EMPTY_PAGES_PER_SWEEP && current(); pass += 1) {
-      const batch = cursorList.filter((cursor: SourceCursor): boolean => ready(cursor) && !cursor.failed && !cursor.skipped);
-      let next = 0;
-      const worker = async (): Promise<void> => {
-        while (current() && next < batch.length) {
-          if (!await this.awaitVisible(current)) return;
-          const cursor = batch[next++];
-          if (cursor === undefined) return;
-          const key = this.cooldownKey(cursor.source), host = sourceHost(cursor.source);
-          if (sweep === 'initial' && ((this.cooldown.get(key) ?? 0) > Date.now() ||
-            (host.length > 0 && (run.transportFailures.get(host) ?? 0) >= 2))) {
-            cursor.skipped = true;
-            continue;
+      const attempted = new Set<SourceCursor>();
+      const hasEligibleCursor = (): boolean => (run.cursors ?? [])
+        .some((cursor: SourceCursor): boolean => isEligibleInPass(cursor, attempted));
+      if (!hasEligibleCursor() && !run.sourcesStale && this.sourceRead === undefined) return;
+      let dispatchedInPass = 0;
+      const pickNextCursor = (): SourceCursor | undefined => {
+        for (const cursor of run.cursors ?? []) {
+          if (isEligibleInPass(cursor, attempted)) {
+            attempted.add(cursor);
+            dispatchedInPass += 1;
+            return cursor;
           }
-          const page = cursor.progress.page, continued = page > 1;
-          const trigger = sweep === 'viewport' ? 'viewport' : sweep === 'retry' ? 'retry' : continued ? 'empty' : 'initial';
-          const lease: SearchWriteLease = { generation, session, active: true };
-          const facts: SearchFacts = { generation, session, trigger, requestedPage: page,
-            previousPage: page - 1, sourceOrdinal: cursor.ordinal + 1, sourceCount: cursors.length,
-            sameFailedSource: failed.has(cursor) };
-          const event = continued && sweep !== 'retry' ? 'search-continuation-page' : 'search-online-attempt';
-          facts.stage = event === 'search-continuation-page' ? 'admitted' : 'started';
-          if (this.canObserve()) this.observe?.(event, facts);
-          const outcome = await gateway.searchBySource(cursor.source, run.keyword, current, run.requestId, this.isVisible, page);
-          if (!current()) {
-            if (this.canObserve() && outcome.obsoleteCompletion !== undefined) this.observe?.('search-obsolete-work-discarded', {
-              generation: lease.generation, session: lease.session, currentGeneration: this.generation, currentSession: this.session,
-              completion: outcome.obsoleteCompletion,
-            });
-            return;
-          }
-          cursor.started = true;
-          facts.addedResultCount = this.settleSource(run, cursor, outcome, host);
-          facts.stage = 'settled';
-          facts.outcome = outcome.ok ? (event === 'search-continuation-page' ?
-            (outcome.pageReceipt === undefined ? 'missing-receipt' : 'receipt') : 'completed') : 'failed';
-          facts.httpStatus = outcome.httpStatus;
-          facts.receiptState = outcome.pageReceipt?.state;
-          facts.receiptReason = outcome.pageReceipt?.reason;
-          facts.progressState = cursor.progress.state;
-          facts.nextPage = ready(cursor) ? cursor.progress.page : undefined;
-          facts.capability = outcome.pageReceipt === undefined ? undefined : 'book.search.page-receipt.v1';
-          if (this.canObserve()) this.observe?.(event, facts);
-          this.changed();
         }
+        return undefined;
       };
-      const workers: Promise<void>[] = [];
-      for (let index = 0; index < Math.min(MAX_WORKERS, batch.length); index += 1) workers.push(worker());
-      await Promise.all(workers);
-      if (batch.length === 0 || run.books.size > 0 || sweep === 'viewport') return;
+      const runCursor = async (cursor: SourceCursor): Promise<void> => {
+        const expectedSource = cursor.source;
+        const page = cursor.progress.page, continued = page > 1;
+        const trigger = sweep === 'viewport' ? 'viewport' : sweep === 'retry' ? 'retry' : continued ? 'empty' : 'initial';
+        const lease: SearchWriteLease = { generation, session, active: true };
+        const facts: SearchFacts = { generation, session, trigger, requestedPage: page,
+          previousPage: page - 1, sourceOrdinal: cursor.ordinal + 1, sourceCount: (run.cursors ?? []).length,
+          sameFailedSource: failed.has(cursor) };
+        const event = continued && sweep !== 'retry' ? 'search-continuation-page' : 'search-online-attempt';
+        facts.stage = event === 'search-continuation-page' ? 'admitted' : 'started';
+        if (this.canObserve()) this.observe?.(event, facts);
+        const sourceCurrent = (): boolean =>
+          current() &&
+          !run.sourcesFailed &&
+          this.sourceState !== 'failed' &&
+          run.cursors?.includes(cursor) === true &&
+          cursor.source.sourceId === expectedSource.sourceId &&
+          cursor.source.sourceVersion === expectedSource.sourceVersion &&
+          (run.sourcesStale || this.sourceRead !== undefined || this.isSourceStillValid(run, expectedSource));
+        const canDispatch = (): boolean =>
+          this.isVisible() &&
+          sourceCurrent() &&
+          this.isCursorActive(run, cursor, expectedSource);
+        const outcome = await gateway.searchBySource(expectedSource, run.keyword, sourceCurrent, run.requestId, canDispatch, page);
+        if (!current()) {
+          if (this.canObserve() && outcome.obsoleteCompletion !== undefined) this.observe?.('search-obsolete-work-discarded', {
+            generation: lease.generation, session: lease.session, currentGeneration: this.generation, currentSession: this.session,
+            completion: outcome.obsoleteCompletion,
+          });
+          return;
+        }
+        if (run.sourcesStale || this.sourceRead !== undefined) {
+          await this.awaitSourceSync(run, current);
+          if (!current()) return;
+        }
+        if (!this.isCursorActive(run, cursor, expectedSource)) return;
+        cursor.started = true;
+        facts.addedResultCount = this.settleSource(run, cursor, outcome, sourceHost(expectedSource));
+        facts.stage = 'settled';
+        facts.outcome = outcome.ok ? (event === 'search-continuation-page' ?
+          (outcome.pageReceipt === undefined ? 'missing-receipt' : 'receipt') : 'completed') : 'failed';
+        facts.httpStatus = outcome.httpStatus;
+        facts.receiptState = outcome.pageReceipt?.state;
+        facts.receiptReason = outcome.pageReceipt?.reason;
+        facts.progressState = cursor.progress.state;
+        facts.nextPage = ready(cursor) ? cursor.progress.page : undefined;
+        facts.capability = outcome.pageReceipt === undefined ? undefined : 'book.search.page-receipt.v1';
+        if (this.canObserve()) this.observe?.(event, facts);
+        this.changed();
+      };
+      await new Promise<void>((resolvePass): void => {
+        let active = 0;
+        let running = true;
+        let pumping = false;
+        let pumpAgain = false;
+        const finishPass = (): void => {
+          if (running && active === 0) {
+            running = false;
+            this.passWakeups.delete(launch);
+            resolvePass();
+          }
+        };
+        const launch = (): void => {
+          if (pumping) { pumpAgain = true; return; }
+          pumping = true;
+          try {
+            do {
+              pumpAgain = false;
+              if (!running) break;
+              if (!current()) { finishPass(); break; }
+              if (this.sourceRead !== undefined) break;
+              if (run.sourcesStale) {
+                if (this.sourceState === 'ready') {
+                  this.reconcileRunSources(run);
+                  pumpAgain = true;
+                  continue;
+                }
+                if (this.sourceState === 'failed') {
+                  run.sourcesFailed = true;
+                  finishPass();
+                  break;
+                }
+                void this.readSources(false).catch((): void => {});
+                break;
+              }
+              if (this.sourceState !== 'ready' || run.sourcesFailed) { finishPass(); break; }
+              if (!this.isVisible()) {
+                if (!hasEligibleCursor()) finishPass();
+                break;
+              }
+              while (active < MAX_WORKERS && current() && !run.sourcesStale && this.sourceRead === undefined && this.isVisible()) {
+                const cursor = pickNextCursor();
+                if (cursor === undefined) break;
+                if (!this.isCursorActive(run, cursor, cursor.source)) continue;
+                const key = this.cooldownKey(cursor.source), host = sourceHost(cursor.source);
+                if (sweep === 'initial' && ((this.cooldown.get(key) ?? 0) > Date.now() ||
+                  (host.length > 0 && (run.transportFailures.get(host) ?? 0) >= 2))) {
+                  cursor.skipped = true;
+                  continue;
+                }
+                active += 1;
+                void runCursor(cursor).finally((): void => {
+                  active -= 1;
+                  launch();
+                });
+              }
+              if (active === 0 && !hasEligibleCursor() && !run.sourcesStale && this.sourceRead === undefined) {
+                finishPass();
+              }
+            } while (pumpAgain);
+          } finally {
+            pumping = false;
+          }
+        };
+        this.passWakeups.add(launch);
+        launch();
+      });
+      if (dispatchedInPass === 0 || run.books.size > 0 || sweep === 'viewport' || run.sourcesFailed) return;
     }
   }
 
@@ -608,12 +845,5 @@ export class SearchHost {
       run.books.set(key, book);
     }
     return run.books.size - before;
-  }
-
-  private async awaitVisible(current: () => boolean): Promise<boolean> {
-    while (current() && !this.isVisible()) {
-      await new Promise<void>((resume): void => { this.sleepers.push(resume); });
-    }
-    return current();
   }
 }

@@ -609,3 +609,299 @@ test(
     await cliRecover.close();
   },
 );
+
+test(
+  'real reader-cli T1: 2-page book.search rebind negotiates pageReceipt, stops at page 2 without 3rd request, preserves bookId/downloads/progress/bookmarks and cold-reopen',
+  { skip: process.env['READER_HOST_TEST_TIER'] === 't0' ? 'requires real reader-cli (T1)' : false },
+  async (t: TestContext) => {
+    const root = await mkdtemp(join(tmpdir(), 'reader-rebind-2page-t1-'));
+    const dataDirectory = join(root, 'core');
+    const filesDir = join(root, 'files');
+    await Promise.all([mkdir(dataDirectory), mkdir(filesDir)]);
+
+    let activeCli: Awaited<ReturnType<typeof createRealCoreCliRuntime>> | undefined;
+    t.after(async () => {
+      await activeCli?.close();
+      await rm(root, { recursive: true, force: true });
+    });
+
+    const EXPIRED_V6_DETAIL_URL = `${SOURCE_ID}/api/book/detail?id=1805231&sign=v6-expired`;
+    const PAGE1_DISTRACTOR_URL = `${SOURCE_ID}/api/book/detail?id=2222222&sign=v7-p1`;
+    const PAGE1_OTHER_URL = `${SOURCE_ID}/api/book/detail?id=3333333&sign=v7-p1`;
+    const PAGE2_FRESH_URL = `${SOURCE_ID}/api/book/detail?id=1805231&sign=v7-p2`;
+    const PAGE2_TOC_URL = `${SOURCE_ID}/api/toc/1805231?sign=v7-p2`;
+    const CH1_PROSE = '第一节正文：旧版本已缓存下载的开篇章节，在重绑与冷重启后必须继续可读。';
+
+    const pagedSource = (versionTag: 'v6' | 'v7') => ({
+      ...buildBookSource(versionTag),
+      searchUrl: `${SOURCE_ID}/search?q={{key}}&page={{page}}&ver=${versionTag}`,
+    });
+
+    // 1. Seed v6 source, legacy expired detailUrl book, bookshelf, cached downloads (Ch1 & Ch3), Ch3 progress, and bookmark.
+    activeCli = await createRealCoreCliRuntime({ dataDirectory, filesDir, ErrorClass: ReaderCoreRequestError as never });
+    await activeCli.request('source.import', { sourceId: SOURCE_ID, bookSource: pagedSource('v6') });
+    await activeCli.request('book.detail', {
+      sourceId: SOURCE_ID,
+      book: { bookId: EXPIRED_V6_DETAIL_URL, title: '重塑千禧年代', author: 'Author' },
+      bookUrl: EXPIRED_V6_DETAIL_URL,
+      detailResponse: `<main><h1>重塑千禧年代</h1><span class="author">Author</span><a class="toc" href="${SOURCE_ID}/toc/v6">toc</a></main>`,
+    });
+    await activeCli.request('book.toc', {
+      sourceId: SOURCE_ID,
+      bookId: EXPIRED_V6_DETAIL_URL,
+      tocUrl: `${SOURCE_ID}/toc/v6`,
+      tocResponse: '<ol class="toc">' +
+        Array.from({ length: 5 }, (_, index) =>
+          `<li><a href="${SOURCE_ID}/v6/chapter/${index}">第${index + 1}章</a></li>`).join('') +
+        '</ol>',
+    });
+    await activeCli.request('bookshelf.add', {
+      sourceId: SOURCE_ID,
+      bookId: EXPIRED_V6_DETAIL_URL,
+      title: '重塑千禧年代',
+      author: 'Author',
+    });
+    await activeCli.request('chapter.content', {
+      sourceId: SOURCE_ID,
+      bookId: EXPIRED_V6_DETAIL_URL,
+      chapterIndex: 0,
+      chapterTitle: '第1章',
+      chapterUrl: `${SOURCE_ID}/v6/chapter/0`,
+      chapterResponse: `<div class="content">${CH1_PROSE}</div>`,
+    });
+    const v6Ch3 = await activeCli.request('chapter.content', {
+      sourceId: SOURCE_ID,
+      bookId: EXPIRED_V6_DETAIL_URL,
+      chapterIndex: 2,
+      chapterTitle: '第3章',
+      chapterUrl: `${SOURCE_ID}/v6/chapter/2`,
+      chapterResponse: `<div class="content">${CH3_PROSE}</div>`,
+    });
+    await activeCli.request('reading.progress.update', {
+      sourceId: SOURCE_ID,
+      bookId: EXPIRED_V6_DETAIL_URL,
+      chapterIndex: 2,
+      chapterTitle: '第3章',
+      chapterOffset: 42,
+      chapterProgress: 0.45,
+      expectedBodyVersion: v6Ch3.data['bodyVersion'],
+      expectedProcessingVersion: v6Ch3.data['processingVersion'],
+    });
+    await activeCli.request('bookmark.create', {
+      bookName: '重塑千禧年代',
+      bookAuthor: 'Author',
+      chapterIndex: 2,
+      chapterName: '第3章',
+      chapterPos: 42,
+      content: 'Two-Page Bookmark Note',
+    });
+
+    // 2. Upgrade source to v7 with page-dependent searchUrl.
+    await activeCli.request('source.import', { sourceId: SOURCE_ID, bookSource: pagedSource('v7') });
+    const v7Sources = await activeCli.request('source.list', { sourceId: SOURCE_ID, includeBookSource: false });
+    const v7Version = (v7Sources.data['sources'] as Array<Record<string, unknown>>)[0]?.['sourceVersion'] as string;
+    assert.ok(typeof v7Version === 'string' && v7Version.length > 0);
+
+    const searchPages: number[] = [];
+    const searchRequests: Array<{ page: unknown; pageReceipt: unknown; expectedSourceVersion: unknown }> = [];
+    const detailUrls: string[] = [];
+
+    const page1Html = [
+      '<ul class="results">',
+      `  <li class="book"><span class="name">重塑千禧年代</span><span class="author">Author</span><a class="detail" data-url="${escapeHtmlAttr(PAGE1_DISTRACTOR_URL)}">distractor-same-name</a></li>`,
+      `  <li class="book"><span class="name">其他干扰书籍</span><span class="author">Other</span><a class="detail" data-url="${escapeHtmlAttr(PAGE1_OTHER_URL)}">distractor-other</a></li>`,
+      '</ul>',
+    ].join('\n');
+    const page2Html = [
+      '<ul class="results">',
+      `  <li class="book"><span class="name">重塑千禧年代</span><span class="author">Author</span><a class="detail" data-url="${escapeHtmlAttr(PAGE2_FRESH_URL)}">match-page-2</a></li>`,
+      '</ul>',
+    ].join('\n');
+    const detailHtml =
+      `<main><h1>重塑千禧年代</h1><span class="author">Author</span><a class="toc" href="${PAGE2_TOC_URL}">toc</a></main>`;
+    const tocHtml = '<ol class="toc">' +
+      Array.from({ length: 5 }, (_, index) =>
+        `<li><a href="${SOURCE_ID}/chapter/1805231/${index}">第${index + 1}章</a></li>`).join('') +
+      '</ol>';
+
+    const runtime = {
+      supportsCoreCapability: (cap: string) => activeCli!.supportsCoreCapability(cap),
+      getUIAbilityContext: () => ({ filesDir }),
+      request: async (method: string, params: JsonObject = {}): Promise<ReaderCoreResultEvent> => {
+        if (method === 'book.search') {
+          const page = Number(params['page'] ?? 1);
+          searchPages.push(page);
+          searchRequests.push({
+            page: params['page'],
+            pageReceipt: params['pageReceipt'],
+            expectedSourceVersion: params['expectedSourceVersion'],
+          });
+          if (page === 1) return activeCli!.request(method, { ...params, searchResponse: page1Html });
+          if (page === 2) return activeCli!.request(method, { ...params, searchResponse: page2Html });
+          assert.fail(`book.search must not request page ${page} after page 2 match`);
+        }
+        if (method === 'book.detail') {
+          const bookUrl = String(params['bookUrl'] ?? '');
+          detailUrls.push(bookUrl);
+          if (bookUrl === EXPIRED_V6_DETAIL_URL) {
+            throw new ReaderCoreRequestError({
+              protocolVersion: 1,
+              requestId: 9002,
+              type: 'error',
+              error: {
+                code: 'INTERNAL',
+                message: 'HTTP 401 for expired v6 detail URL',
+                details: { category: 'SOURCE_HTTP_FAILED', stage: 'book.detail', httpStatus: 401 },
+              },
+            });
+          }
+          return activeCli!.request(method, { ...params, detailResponse: detailHtml });
+        }
+        if (method === 'book.toc') {
+          return activeCli!.request(method, { ...params, tocResponse: tocHtml });
+        }
+        if (method === 'chapter.content' && params['cacheOnly'] !== true) {
+          const idx = Number(params['chapterIndex'] ?? 0);
+          return activeCli!.request(method, {
+            ...params,
+            chapterResponse: `<div class="content">v7:${CH4_PROSE} (chapter=${idx + 1})</div>`,
+          });
+        }
+        return activeCli!.request(method, params);
+      },
+    };
+
+    const coordinator = new BookAcquisitionCoordinator(
+      (method, params) => runtime.request(method, params),
+      cap => runtime.supportsCoreCapability(cap),
+      runtime as never,
+    );
+    try {
+      const session = await coordinator.acquireBook({
+        sourceId: SOURCE_ID,
+        bookId: EXPIRED_V6_DETAIL_URL,
+        detailUrl: EXPIRED_V6_DETAIL_URL,
+        title: '重塑千禧年代',
+        author: 'Author',
+        searchVariables: [],
+      }, { forceRefresh: true }, 'foreground');
+
+      assert.deepEqual(searchPages, [1, 2], 'must search page 1 then page 2 and stop without a 3rd request');
+      assert.deepEqual(searchRequests, [
+        { page: 1, pageReceipt: true, expectedSourceVersion: v7Version },
+        { page: 2, pageReceipt: true, expectedSourceVersion: v7Version },
+      ]);
+      assert.deepEqual(detailUrls, [EXPIRED_V6_DETAIL_URL, PAGE2_FRESH_URL], 'detail URL sequence must be expired -> refreshed');
+      assert.equal(session.identity.bookId, EXPIRED_V6_DETAIL_URL, 'original bookId must be preserved');
+      assert.equal(session.detailUrl, PAGE2_FRESH_URL);
+      assert.equal(session.entries.length, 5);
+
+      // Verify cached/downloaded Ch1 & Ch3 remain available and Ch4 loads under v7.
+      const gatewayRuntime = {
+        bookAcquisitions: () => coordinator,
+        supportsCoreCapability: (cap: string) => runtime.supportsCoreCapability(cap),
+        request: (method: string, params: JsonObject = {}) => runtime.request(method, params),
+      };
+      const ch1Offline = await ReadingSessionGateway.loadRemoteChapter(gatewayRuntime, {
+        ...session,
+        acquisitionMode: 'offline',
+      }, 0);
+      assert.equal(ch1Offline.content, CH1_PROSE);
+      const ch3Offline = await ReadingSessionGateway.loadRemoteChapter(gatewayRuntime, {
+        ...session,
+        acquisitionMode: 'offline',
+      }, 2);
+      assert.equal(ch3Offline.content, CH3_PROSE);
+      const ch4 = await ReadingSessionGateway.loadRemoteChapter(gatewayRuntime, session, 3);
+      assert.equal(ch4.content, `${CH4_PROSE} (chapter=4)`);
+    } finally {
+      coordinator.close();
+    }
+
+    // 3. Cold restart Core CLI and verify preserved bookId, refreshed detailUrl, downloads, progress, bookmarks, and reopen without search.
+    await activeCli.close();
+    activeCli = await createRealCoreCliRuntime({ dataDirectory, filesDir, ErrorClass: ReaderCoreRequestError as never });
+
+    const coldRecord = await activeCli.request('search-book.get', { origin: SOURCE_ID, bookUrl: EXPIRED_V6_DETAIL_URL });
+    const storedBook = coldRecord.data['book'] as Record<string, unknown>;
+    assert.equal(storedBook['bookUrl'], EXPIRED_V6_DETAIL_URL);
+    assert.equal((storedBook['acquisition'] as Record<string, unknown>)['detailUrl'], PAGE2_FRESH_URL);
+
+    const coldCacheStatus = await activeCli.request('cache.book.status', {
+      sourceId: SOURCE_ID,
+      bookId: EXPIRED_V6_DETAIL_URL,
+      includeChapterStates: true,
+    });
+    const cachedChapters = (coldCacheStatus.data['chapters'] as Array<Record<string, unknown>>)
+      .filter(c => c['state'] === 'cached' || c['state'] === 'completed');
+    assert.deepEqual(cachedChapters.map(c => c['chapterIndex']), [0, 2, 3]);
+
+    const coldProgress = await activeCli.request('reading.progress.get', { sourceId: SOURCE_ID, bookId: EXPIRED_V6_DETAIL_URL });
+    assert.equal(coldProgress.data['found'], true);
+    assert.equal((coldProgress.data['progress'] as Record<string, unknown>)['chapterIndex'], 2);
+    assert.equal((coldProgress.data['progress'] as Record<string, unknown>)['chapterOffset'], 42);
+
+    const coldBookmarks = await activeCli.request('bookmark.list', { bookName: '重塑千禧年代', bookAuthor: 'Author' });
+    const bookmarks = coldBookmarks.data['bookmarks'] as Array<Record<string, unknown>>;
+    assert.equal(bookmarks.length, 1);
+    assert.equal(bookmarks[0]['content'], 'Two-Page Bookmark Note');
+
+    let coldSearchCalls = 0;
+    const coldDetailUrls: string[] = [];
+    const coldRuntime = {
+      supportsCoreCapability: (cap: string) => activeCli!.supportsCoreCapability(cap),
+      getUIAbilityContext: () => ({ filesDir }),
+      request: async (method: string, params: JsonObject = {}): Promise<ReaderCoreResultEvent> => {
+        if (method === 'book.search') {
+          coldSearchCalls += 1;
+          assert.fail('cold reopen must reuse persisted detailUrl without book.search');
+        }
+        if (method === 'book.detail') {
+          coldDetailUrls.push(String(params['bookUrl'] ?? ''));
+          return activeCli!.request(method, { ...params, detailResponse: detailHtml });
+        }
+        if (method === 'book.toc') {
+          return activeCli!.request(method, { ...params, tocResponse: tocHtml });
+        }
+        return activeCli!.request(method, params);
+      },
+    };
+    const coldCoordinator = new BookAcquisitionCoordinator(
+      (method, params) => coldRuntime.request(method, params),
+      cap => coldRuntime.supportsCoreCapability(cap),
+      coldRuntime as never,
+    );
+    try {
+      const coldSession = await coldCoordinator.acquireBook({
+        sourceId: SOURCE_ID,
+        bookId: EXPIRED_V6_DETAIL_URL,
+        detailUrl: EXPIRED_V6_DETAIL_URL,
+        title: '重塑千禧年代',
+        author: 'Author',
+        searchVariables: [],
+      }, {}, 'foreground');
+      assert.equal(coldSearchCalls, 0);
+      assert.deepEqual(coldDetailUrls, []);
+      assert.equal(coldSession.identity.bookId, EXPIRED_V6_DETAIL_URL);
+      assert.equal(coldSession.detailUrl, PAGE2_FRESH_URL);
+
+      const coldGatewayRuntime = {
+        bookAcquisitions: () => coldCoordinator,
+        supportsCoreCapability: (cap: string) => coldRuntime.supportsCoreCapability(cap),
+        request: (method: string, params: JsonObject = {}) => coldRuntime.request(method, params),
+      };
+      const coldCh1 = await ReadingSessionGateway.loadRemoteChapter(coldGatewayRuntime, {
+        ...coldSession,
+        acquisitionMode: 'offline',
+      }, 0);
+      assert.equal(coldCh1.content, CH1_PROSE);
+      const coldCh4 = await ReadingSessionGateway.loadRemoteChapter(coldGatewayRuntime, {
+        ...coldSession,
+        acquisitionMode: 'offline',
+      }, 3);
+      assert.equal(coldCh4.content, `${CH4_PROSE} (chapter=4)`);
+    } finally {
+      coldCoordinator.close();
+    }
+  },
+);

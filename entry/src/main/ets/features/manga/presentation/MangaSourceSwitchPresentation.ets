@@ -561,12 +561,16 @@ export class MangaSourceLogin {
 
   openCurrent(read: () => MangaSourceLoginScene): Promise<void> {
     const opening = read(), owner = opening.owner, sourceId = opening.sourceId;
-    if (owner === undefined || sourceId === undefined) return Promise.reject(new Error('MANGA_SESSION_CANCELLED'));
+    if (owner === undefined || sourceId === undefined || !opening.foreground) {
+      return Promise.reject(new Error('MANGA_SESSION_CANCELLED'));
+    }
+    // Keep the login session alive across temporary external-app backgrounding
+    // (e.g. OAuth/SMS/2FA verification), cancelling only on real reading exit.
     return this.open(owner, sourceId, (): boolean => {
       const current = read();
       return current.owner === owner && current.sourceId === sourceId && current.navigation === opening.navigation &&
         current.mounting === opening.mounting && current.readerIdentity === opening.readerIdentity &&
-        current.chapterRequest === opening.chapterRequest && current.foreground && current.route === 'reading' &&
+        current.chapterRequest === opening.chapterRequest && current.route === 'reading' &&
         current.sessionActive && current.contentKind === 'manga' && !current.sourceSwitchVisible && !current.candidateVisible;
     });
   }

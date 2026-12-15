@@ -54,7 +54,9 @@ export class ReaderNavigationAppearancePreferences {
     return this.serialized(async (): Promise<void> => {
       this.current(generation);
       const directory = ReaderNavigationAppearancePreferences.state.context!.filesDir;
-      if (ReaderNavigationAppearancePreferences.state.pendingWrites.has(directory)) return;
+      if (ReaderNavigationAppearancePreferences.state.pendingWrites.has(directory)) {
+        throw new Error('NAVIGATION_PREFERENCES_PENDING');
+      }
       ReaderNavigationAppearancePreferences.state.pendingWrites.set(directory, { change: { ...change } });
       await this.apply(generation);
     });

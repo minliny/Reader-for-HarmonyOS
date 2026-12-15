@@ -6,8 +6,8 @@ import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import { READER_CONTROL_OPEN_MS } from '../../../ui/foundation/ProductMotionTiming';
 import { readerMotionValueDurationMs } from '../../../ui/foundation/ReaderMotionDurationPolicy';
-import { readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
-import { readerBeginTransition, readerTransitionFrameSamplingEnabled, readerTransitionsEnabled } from '../../../ui/foundation/ReaderTransitionSignals';
+import { readerMotionAnimateParam } from '../../../ui/foundation/ReaderMotionPolicy';
+import { readerBeginTransition, readerTransitionsEnabled } from '../../../ui/foundation/ReaderTransitionSignals';
 import { readerTransitionLaunchNodes } from '../../../ui/layout/TransitionInvariantEvaluator';
 import {
   ReadingAuxiliaryCapsuleMeasurements,
@@ -96,6 +96,7 @@ export class ReaderAuxiliarySessionHost {
   private topExit: number = 0;
   private dockExit: number = 0;
   private launchGeneration: number = 0;
+  private handoffControlRestoredGeneration: number = 0;
   private layoutEpoch: number = 0;
   private layoutKey: string = '';
   private frameScheduledGeneration: number = -1;
@@ -118,6 +119,7 @@ export class ReaderAuxiliarySessionHost {
 
   prepareOnMount(): void {
     this.launchGeneration = 0;
+    this.handoffControlRestoredGeneration = 0;
     this.topExit = 0;
     this.dockExit = 0;
   }
@@ -329,6 +331,9 @@ export class ReaderAuxiliarySessionHost {
     if (this.launchController === undefined) {
       this.launchController = new ReaderSessionLaunchController(READER_SESSION_LAUNCH_CURVES);
     }
+    this.clearDeadline();
+    this.clearNativeLaunchTimer();
+    this.cancelExitAnimator();
     this.launchGeneration += 1;
     this.layoutKey = this.sessionLaunchLayoutKey();
     this.flightControlSession = controlSession;
@@ -344,7 +349,11 @@ export class ReaderAuxiliarySessionHost {
       this.flightOriginLocation = undefined;
       return false;
     }
-    this.ctx.renderState.overlay.sessionLaunchStageOpacity = 1;
+    this.resetSessionFooterState();
+    this.ctx.renderState.overlay.sessionLaunchFooterCapsuleWidth = geometry.capsuleWidth;
+    this.ctx.renderState.overlay.sessionLaunchFooterCapsuleHeight = geometry.capsuleHeight;
+    this.ctx.renderState.overlay.sessionLaunchFooterOffset = tx.sample.footerTranslateX;
+    this.ctx.renderState.overlay.sessionLaunchFooterOpacity = tx.sample.footerOpacity;
     this.ctx.renderState.overlay.sessionLaunch = tx;
     this.syncLaunchChromeOverlayState();
     this.onLaunchChromeStateChanged();
@@ -417,14 +426,16 @@ export class ReaderAuxiliarySessionHost {
   private finishHandoff(generation: number): void {
     const current = this.ctx.renderState.overlay.sessionLaunch;
     if (current?.generation !== generation || current.ownership !== 'handoffPending') return;
-    this.restoreControlAfterHandoff(0);
+    this.restoreControlAfterHandoff(generation, 0);
     this.finish(current);
   }
 
-  private restoreControlAfterHandoff(durationMs: number): void {
+  private restoreControlAfterHandoff(generation: number, durationMs: number): void {
+    if (generation <= 0 || this.handoffControlRestoredGeneration === generation) return;
     const base = this.flightControlSession ?? this.ctx.renderState.chrome.controlSession;
     const origin = this.flightOriginLocation;
     if (origin === undefined || origin.level !== 'secondary') return;
+    this.handoffControlRestoredGeneration = generation;
     const hidden = dismissReaderControlSession(base, 0);
     const restored = resumeReaderControlSessionTarget(hidden, origin, durationMs);
     if (restored.transition !== undefined) {
@@ -510,9 +521,9 @@ export class ReaderAuxiliarySessionHost {
         this.deadlineTimer = -1;
         this.finishHandoff(next.generation);
       }, duration + 160);
-      this.restoreControlAfterHandoff(duration);
+      this.restoreControlAfterHandoff(next.generation, duration);
     } else {
-      this.fadeExit(next.generation);
+      this.fadeExit(next.generation, reason === 'stop');
     }
   }
 
@@ -671,12 +682,13 @@ export class ReaderAuxiliarySessionHost {
         this.scheduleFrame(generation);
       }
     };
-    if (readerTransitionFrameSamplingEnabled()) {
+    try {
       this.ctx.route.uiContext().postFrameCallback(new ReaderUIFrameCallback((): void => {
         tick(Date.now());
       }));
-    } else {
+    } catch (_error) {
       this.clearNativeLaunchTimer();
+      this.frameScheduledGeneration = generation;
       this.nativeLaunchTimer = setTimeout((): void => {
         this.nativeLaunchTimer = -1;
         tick(Date.now());
@@ -684,17 +696,42 @@ export class ReaderAuxiliarySessionHost {
     }
   }
 
-  private fadeExit(generation: number): void {
+  private resetSessionFooterState(): void {
+    const overlay = this.ctx.renderState.overlay;
+    overlay.sessionLaunchStageOpacity = 1;
+    overlay.sessionLaunchFooterExiting = false;
+    overlay.sessionLaunchFooterOffset = 0;
+    overlay.sessionLaunchFooterExitProgress = 0;
+    overlay.sessionLaunchFooterOpacity = 1;
+    overlay.sessionLaunchFooterCapsuleWidth = 0;
+    overlay.sessionLaunchFooterCapsuleHeight = 0;
+  }
+
+  private fadeExit(generation: number, recoverFooter: boolean = false): void {
     const finishExit = (): void => {
       if (this.launchGeneration !== generation) return;
       this.launchController?.finishExit(generation);
       this.finish(this.ctx.renderState.overlay.sessionLaunch);
     };
-    const param = readerMotionReducedFadeParam(finishExit);
-    const duration = param.duration ?? readerMotionValueDurationMs(READER_CONTROL_OPEN_MS, this.ctx.route.reduceMotion());
+    const param = readerMotionAnimateParam('reader.session.capsule.exit', this.ctx.route.reduceMotion());
+    const duration = param.duration ?? 0;
     if (duration <= 0) {
       finishExit();
       return;
+    }
+    if (recoverFooter && !this.ctx.route.reduceMotion()) {
+      const overlay = this.ctx.renderState.overlay;
+      const launch = overlay.sessionLaunch;
+      if (launch !== undefined) {
+        overlay.sessionLaunchFooterCapsuleWidth = launch.geometry.capsuleWidth;
+        overlay.sessionLaunchFooterCapsuleHeight = launch.geometry.capsuleHeight;
+      }
+      overlay.sessionLaunchFooterExiting = true;
+      overlay.sessionLaunchFooterExitProgress = 0;
+      overlay.sessionLaunchFooterOffset = 0;
+      overlay.sessionLaunchFooterOpacity = 1;
+      this.syncLaunchChromeOverlayState();
+      this.onLaunchChromeStateChanged();
     }
     this.cancelExitAnimator();
     try {
@@ -710,7 +747,12 @@ export class ReaderAuxiliarySessionHost {
       });
       this.exitAnimator = animator;
       animator.onFrame = (val: number): void => {
-        this.ctx.renderState.overlay.sessionLaunchStageOpacity = val;
+        if (this.launchGeneration !== generation || this.exitAnimator !== animator) return;
+        const overlay = this.ctx.renderState.overlay;
+        overlay.sessionLaunchStageOpacity = val;
+        if (recoverFooter && overlay.sessionLaunchFooterExiting) {
+          overlay.sessionLaunchFooterExitProgress = Math.max(0, Math.min(1, 1 - val));
+        }
       };
       animator.onFinish = (): void => {
         if (this.exitAnimator === animator) this.exitAnimator = undefined;
@@ -728,11 +770,12 @@ export class ReaderAuxiliarySessionHost {
     this.clearNativeLaunchTimer();
     this.cancelExitAnimator();
     this.frameScheduledGeneration = -1;
+    this.handoffControlRestoredGeneration = 0;
     this.flightControlSession = undefined;
     this.flightOriginLocation = undefined;
     this.launchController?.clear(released?.generation);
     this.ctx.renderState.overlay.sessionLaunch = undefined;
-    this.ctx.renderState.overlay.sessionLaunchStageOpacity = 1;
+    this.resetSessionFooterState();
     this.syncLaunchChromeOverlayState();
     this.onLaunchChromeStateChanged();
     this.resolveMotionWaiters();
@@ -743,6 +786,9 @@ export class ReaderAuxiliarySessionHost {
   }
 
   private settlePresentedStage(next: ReaderSessionLaunchTransaction): void {
+    const overlay = this.ctx.renderState.overlay;
+    overlay.sessionLaunchFooterOffset = next.sample.footerTranslateX;
+    overlay.sessionLaunchFooterOpacity = next.sample.footerOpacity;
     if (next.sourceTransfer === 'presenting' && !next.sample.controlsPresented &&
       readerControlHostVisible(this.ctx.renderState.chrome.controlSession)) {
       this.ctx.shared.controlDirectory.request(dismissReaderControlSession(this.ctx.renderState.chrome.controlSession, 0));
@@ -785,12 +831,13 @@ export class ReaderAuxiliarySessionHost {
     this.cancelExitAnimator();
     this.frameScheduledGeneration = -1;
     this.launchGeneration += 1;
+    this.handoffControlRestoredGeneration = 0;
     this.flightControlSession = undefined;
     this.flightOriginLocation = undefined;
     this.capsuleMorphSource = undefined;
     this.clearStaticCapsuleOrigin();
     this.ctx.renderState.overlay.sessionLaunch = undefined;
-    this.ctx.renderState.overlay.sessionLaunchStageOpacity = 1;
+    this.resetSessionFooterState();
     setReaderSessionChromeOverlayActive(false);
     this.resolveMotionWaiters();
     this.launchController?.dispose();

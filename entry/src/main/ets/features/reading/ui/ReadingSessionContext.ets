@@ -4,25 +4,20 @@ import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingF
 import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
 import type { RemoteReadingPositionContext, RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
-import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import type { SourceSwitchCompletionPresentation } from '../../../common/SourceSwitchCompletionPresentation';
 import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import type { ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFeedback';
-import type { ReaderTextSelectionActivity } from '../application/ReaderKeyboardShortcuts';
 import type {
   ReaderProgressProducerHost,
   ReadingExitProgressCoordinator,
 } from '../application/ReadingProgressCoordinator';
 import type { ReaderReadingRecordHost } from '../application/ReaderReadingRecordHost';
-import type { ReaderQuoteCardAction } from '../application/ReaderShareActions';
 import type { ReaderSmartGestureSettings } from '../application/ReaderSmartGesturePolicy';
 import type { ReadingAuxiliaryFlowBridge } from '../application/ReadingAuxiliaryFlowBridge';
 import type { ReaderDirectoryJumpProof } from '../application/ReaderDirectoryJumpProof';
 import type { ReadingChapterWindow, ReadingSessionChapter } from '../application/ReadingChapterWindow';
 import type { ReadingCommit } from '../application/ReadingCommit';
-import type { ReadingInteractiveChapterPreparation } from '../application/ReadingInteractiveChapterPreparation';
 import type { ReadingPrefetchActivity } from '../application/ReadingPrefetchHost';
-import type { ReadingRecordGateway } from '../application/ReadingRecordGateway';
 import type { RemoteReadingFailureKind } from '../../../common/reading/RemoteContentAdmission';
 import type {
   ReaderBookIdentity,
@@ -90,17 +85,13 @@ export interface ReadingSessionRoute {
   readonly controlObscured: () => boolean;
   readonly reduceMotion: () => boolean;
   readonly readerAppScheme: () => string;
-  readonly launchNavigationPreferences: () => ReaderNavigationPreferences;
-  readonly sessionLaunchMaterial: () => ReaderCustomSurfacePaint;
   readonly sharedAppearanceRevision: () => number;
   readonly readerWindowMetricsRevision: () => number;
   readonly smartGestureSettings: () => ReaderSmartGestureSettings;
   readonly sourceSwitchTransactionId: () => string | undefined;
   readonly sourceSwitchFailureMessage: () => string;
-  readonly sourceSwitchScopeId: () => number;
   readonly sourceSwitchRollbackInFlight: () => boolean;
   readonly sourceSwitchCompletion: () => SourceSwitchCompletionPresentation | undefined;
-  readonly readingReadyGeneration: () => number;
   readonly sourceSwitchCompletionVisible: () => boolean;
   readonly sourceSwitchPresentationVisible: () => boolean;
   readonly requestedChapterIndex: () => number | undefined;
@@ -119,7 +110,6 @@ export interface ReadingSessionRoute {
   readonly advanceChapterSelectionToken: () => number;
   readonly entryPresentationProvider: () => ReaderRetainedPresentation | undefined;
   readonly registerExit: () => (() => void) | undefined;
-  readonly quoteCardAction: () => ReaderQuoteCardAction;
   readonly positionContextForScope: (
     scope: RemoteReadingPositionScope | undefined,
     chapterIndex: number,
@@ -130,14 +120,11 @@ export interface ReadingSessionRoute {
   readonly onRemoteSessionReady: (session: RemoteReadingSession) => void;
   readonly onDirectoryProjectionChanged: (entries: LocalReadingTocEntry[]) => void;
   readonly onChapterCommitted: (chapter: number, title: string) => void;
-  readonly onLoadControlBookmarks: (sourceId: string, bookId: string, current: () => boolean) => Promise<void>;
   readonly onOpenBookInfo: () => void;
   readonly onDeleteBookmarks: (times: number[]) => void;
   readonly onCreateChapterStartBookmark: (request: ReaderDirectoryChapterStartBookmarkRequest) => void;
   readonly onCreateCurrentPageBookmark: (request: ReaderCurrentPageBookmarkRequest) => void;
   readonly onTogglePageBookmark: (request: ReaderPageBookmarkToggleRequest) => void;
-  readonly onDownloadBook: () => void;
-  readonly onDownloadChapter: (chapter: number) => void;
   readonly onReadingReady: (chapter: number) => void;
   readonly onReadingCommitted: (commit: ReadingCommit) => void;
   readonly confirmChapterPay: ChapterPayDecision;
@@ -145,8 +132,6 @@ export interface ReadingSessionRoute {
   readonly hasPrefetchListener: () => boolean;
   readonly publishPrefetchActivity: (activity: ReadingPrefetchActivity) => void;
   readonly onSwitchSource: (focusId?: string) => void;
-  readonly onDismissSourceSwitchFailure: (scope: number) => void;
-  readonly onRetryFailedSourceSwitch: (scope: number) => void;
   readonly onRollbackReaderTarget: (transactionId: string, scopeId: number) => void;
   readonly onReconcileBookmarks: (generation: number, presentation: string) => void;
   readonly onContinueBookmarks: (generation: number, presentation: string) => void;
@@ -163,12 +148,9 @@ export interface ReadingSessionSharedActors {
   readonly directoryJumpProof: ReaderDirectoryJumpProof;
   readonly quickSearchPublication: ReaderContentSearchPublication;
   readonly replaceRuntime: ReaderRuntimeOwner;
-  readonly readingRecordGateway: ReadingRecordGateway;
   readonly progressProducers: ReaderProgressProducerHost;
   readonly exitProgress: ReadingExitProgressCoordinator;
   readonly chapterWindow: ReadingChapterWindow;
-  readonly interactiveChapterPreparation: ReadingInteractiveChapterPreparation;
-  readonly textSelectionActivity: ReaderTextSelectionActivity;
   readonly readingRecordHost: ReaderReadingRecordHost;
   readonly brightnessSession: ReaderBrightnessSession;
   readonly replacePanel: ReaderControlReplacePanel;

@@ -307,6 +307,10 @@ export class ReadingImageDiskCache {
   private authority: MangaStorageAuthority | undefined;
   private display: MangaExternalStorage | undefined;
   private authorityReady: Promise<void> | undefined;
+  private authorityReadyEpoch: number = -1;
+  private authorityReadySeq: number = -1;
+  private authorityReadyAuthority: MangaStorageAuthority | undefined;
+  private activeAuthorityReadSeq: number = 0;
   private limits: () => Promise<ReadingStorageLimits> = async (): Promise<ReadingStorageLimits> => ({ expiryDays: 7 });
   private serial: number = 0;
   private revision: number = 0;
@@ -348,9 +352,16 @@ export class ReadingImageDiskCache {
       }
     }
   }
-  close(): void { this.closed = true; this.revision++; this.invalidateLedger(true); }
+  close(): void {
+    this.closed = true;
+    this.activeAuthorityReadSeq++;
+    this.authorityReady = undefined;
+    this.revision++;
+    this.invalidateLedger(true);
+  }
   setMangaStorageAuthority(authority: MangaStorageAuthority): void {
     this.authority = authority;
+    this.activeAuthorityReadSeq++;
     this.authorityReady = undefined;
     this.invalidateLedger(true);
   }
@@ -1056,36 +1067,69 @@ export class ReadingImageDiskCache {
 
   private async readPending(): Promise<void> {
     while (true) {
+      if (this.closed) throw new Error('MANGA_CACHE_EVICTING');
       const authority = this.authority;
-      const request = this.authorityReady ??= (async (): Promise<void> => {
-        const grants = await authority?.pending() ?? [];
-        if (authority !== this.authority) return;
-        this.pending.clear();
-        for (const grant of grants) this.pending.set(ownerKey(grant), grant);
-        this.restoreBlocked = false;
-      })();
+      const epoch = this.restoreEpoch;
+      if (this.authorityReadyEpoch !== epoch ||
+        this.authorityReadySeq !== this.activeAuthorityReadSeq ||
+        this.authorityReadyAuthority !== authority) {
+        this.authorityReady = undefined;
+      }
+      let seq = this.authorityReadySeq;
+      let request = this.authorityReady;
+      if (request === undefined) {
+        seq = ++this.activeAuthorityReadSeq;
+        this.authorityReadyEpoch = epoch;
+        this.authorityReadySeq = seq;
+        this.authorityReadyAuthority = authority;
+        let created: Promise<void> | undefined = undefined;
+        created = (async (): Promise<void> => {
+          const grants = await authority?.pending() ?? [];
+          if (this.closed ||
+            authority !== this.authority ||
+            epoch !== this.restoreEpoch ||
+            seq !== this.activeAuthorityReadSeq ||
+            this.authorityReady !== created) {
+            return;
+          }
+          this.pending.clear();
+          for (const grant of grants) this.pending.set(ownerKey(grant), grant);
+          this.restoreBlocked = false;
+        })();
+        this.authorityReady = created;
+        request = created;
+      }
       try {
         await request;
-        if (authority !== this.authority) {
+        if (this.closed) throw new Error('MANGA_CACHE_EVICTING');
+        if (authority !== this.authority || epoch !== this.restoreEpoch || seq !== this.activeAuthorityReadSeq) {
           if (this.authorityReady === request) this.authorityReady = undefined;
           continue;
         }
         return;
       } catch (error) {
         if (this.authorityReady === request) this.authorityReady = undefined;
+        if (this.closed) throw new Error('MANGA_CACHE_EVICTING');
+        if (authority !== this.authority || epoch !== this.restoreEpoch || seq !== this.activeAuthorityReadSeq) {
+          continue;
+        }
         throw error;
       }
     }
   }
   async withMangaStorageRestore<T>(restore: () => Promise<T>): Promise<T> {
-    this.restoring++; this.restoreEpoch++; this.revision++;
+    this.restoring++; this.restoreEpoch++; this.activeAuthorityReadSeq++; this.revision++;
+    this.authorityReady = undefined;
     this.invalidateLedger(true);
     try {
       await Promise.all(this.lanes.map(lane => lane.enqueue(async (): Promise<void> => {})));
       return await this.grants.enqueue(async (): Promise<T> => {
         try { return await restore(); }
         finally {
-          this.restoreBlocked = true; this.authorityReady = undefined;
+          this.restoreBlocked = true;
+          this.restoreEpoch++;
+          this.activeAuthorityReadSeq++;
+          this.authorityReady = undefined;
           this.invalidateLedger(true);
           await this.readPending();
         }

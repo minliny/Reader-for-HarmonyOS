@@ -7,7 +7,12 @@ import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderD
 import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import { ReaderDirectoryDataPublication, sameReaderDirectoryData } from '../../../common/reading/ReaderDirectoryDataSnapshot';
 import type { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
+import { scheduleReaderPostLayoutScrollAnchor } from '../../../ui/layout/ReaderPostLayoutFrame';
+import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
+import { ReaderRaisedShape, resolveReaderCapsuleRadius, resolveReaderRaisedShape } from '../../../ui/layout/ReaderRaisedShape';
 import { readReaderScrollerOffsetY } from '../../../ui/layout/ReaderPageScrollHost';
+import { resolveReaderStandardScrollAnchor,
+  type ReaderScrollInsetAnchorRequest } from '../../../ui/layout/ReaderScrollLayout';
 import { ReaderActionAccessibility, readerActionTouchRegion, readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
@@ -43,7 +48,7 @@ import {
 import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
-import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
+import { TOK_BORDER_W, TOK_RADIUS_PILL } from '../../../ui/foundation/ReaderTokens';
 import { READER_FONT_NOTO_SANS_SC_UI_MEDIUM, READER_FONT_NOTO_SANS_SC_UI_REGULAR } from '../../../ui/foundation/ReaderFontFamilies';
 import { readerFontFamilyReady } from '../../../ui/foundation/ReaderFonts';
 import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
@@ -99,6 +104,7 @@ export struct ReaderCatalogContent {
   @State private toolsHeight: CatalogSlotHeight = { key: '', height: 0 };
   @State private noticeHeight: CatalogSlotHeight = { key: '', height: 0 };
   @State private dockHeight: CatalogSlotHeight = { key: '', height: 0 };
+  @State private dockShape: ReaderRaisedShape | undefined = undefined;
   @State private layoutEpoch: number = 0;
   @Prop showLocate: boolean = true;
   @Prop showTools: boolean = true;
@@ -133,6 +139,7 @@ export struct ReaderCatalogContent {
   onCreateBookmark: (request: ReaderDirectoryChapterStartBookmarkRequest) => void = (_request: ReaderDirectoryChapterStartBookmarkRequest): void => {};
   onCreateCurrentPageBookmark?: () => void;
   onScrollOffset: (offset: number) => void = (_offset: number): void => {};
+  @Prop @Watch('onScrollAnchorChanged') scrollAnchorRequest: ReaderScrollInsetAnchorRequest | undefined = undefined;
   @State private query: string = '';
   @State private ascending: boolean = true;
   @State private locateRevision: number = 0;
@@ -160,13 +167,18 @@ export struct ReaderCatalogContent {
   private rowRevision: number = 0;
   private pendingRowsRefresh: boolean = false;
   private pointerMoved: boolean = false;
+  private pendingAnchorGeneration: number = 0;
+  private pendingAnchorTargetY: number | undefined = undefined;
 
   aboutToAppear(): void { this.active = true; this.reset(); }
   aboutToDisappear(): void {
     this.pressTarget = undefined;
     this.active = false;
     this.pendingRowsRefresh = false;
+    this.pendingAnchorGeneration += 1;
+    this.pendingAnchorTargetY = undefined;
     this.deferredEdge = undefined;
+    this.dockShape = undefined;
     this.rowRevision += 1;
     this.editingHost?.dismiss();
   }
@@ -176,6 +188,34 @@ export struct ReaderCatalogContent {
     this.ascending = true;
     this.collapsedBranches = [];
     this.changeTab();
+  }
+
+  private onScrollAnchorChanged(): void {
+    const request = this.scrollAnchorRequest;
+    if (!this.active || request === undefined || request.token <= 0) return;
+    const scroller = this.tab === 'bookmarks' ? this.bookmarks : this.chapters;
+    const currentY = this.pendingAnchorTargetY !== undefined ? this.pendingAnchorTargetY : readReaderScrollerOffsetY(scroller);
+    const decision = resolveReaderStandardScrollAnchor({
+      previousStartInset: request.previousStartInset,
+      nextStartInset: request.nextStartInset,
+      previousImmersiveTitleHeight: 0,
+      nextImmersiveTitleHeight: 0,
+      currentOffsetY: currentY,
+      chromeChanged: true,
+    });
+    if (!decision.compensate) return;
+    const generation = ++this.pendingAnchorGeneration;
+    this.pendingAnchorTargetY = decision.targetOffsetY;
+    scheduleReaderPostLayoutScrollAnchor(
+      (): UIContext => this.getUIContext(),
+      scroller,
+      decision.targetOffsetY,
+      (): boolean => this.active && generation === this.pendingAnchorGeneration,
+      (appliedY: number): void => {
+        this.pendingAnchorTargetY = undefined;
+        this.onScrollOffset(appliedY);
+      },
+    );
   }
 
   private resize(): void {
@@ -189,6 +229,8 @@ export struct ReaderCatalogContent {
   }
 
   private changeTab(): void {
+    this.pendingAnchorGeneration += 1;
+    this.pendingAnchorTargetY = undefined;
     this.dismissSearchEditor();
     this.layoutEpoch++;
     this.pressTarget = undefined;
@@ -449,6 +491,8 @@ export struct ReaderCatalogContent {
       onFirstLayout: (): void => this.onChapterFirstLayout(),
       onScrollOffset: (offset: number): void => this.onScrollOffset(offset),
       onUserScrollIntent: (): void => {
+        this.pendingAnchorGeneration += 1;
+        this.pendingAnchorTargetY = undefined;
         this.pointerMoved = true;
         this.pressTarget = undefined;
       },
@@ -483,6 +527,8 @@ export struct ReaderCatalogContent {
         },
         onScrollOffset: (offset: number): void => this.onScrollOffset(offset),
         onUserScrollIntent: (): void => {
+          this.pendingAnchorGeneration += 1;
+          this.pendingAnchorTargetY = undefined;
           this.pointerMoved = true;
           this.pressTarget = undefined;
         },
@@ -535,6 +581,8 @@ export struct ReaderCatalogContent {
         })
         .onScrollStart((): void => { this.pressTarget = undefined; })
         .onWillStartDragging((): void => {
+          this.pendingAnchorGeneration += 1;
+          this.pendingAnchorTargetY = undefined;
           this.pointerMoved = true;
           this.pressTarget = undefined;
         });
@@ -743,6 +791,41 @@ export struct ReaderCatalogContent {
     return readerCustomSurfacePaint('floatingDock', this.navigationPreferences);
   }
 
+  private dockShapeIdentity(bookmark: boolean): string {
+    return JSON.stringify([this.layoutEpoch, this.opening, this.tab, bookmark, this.availableWidth,
+      this.systemFontScale, this.showsLocateDock(), this.showsBookmarkDock()]);
+  }
+
+  private dockFallbackHeight(bookmark: boolean): number {
+    const measured = this.compact ? this.slotHeight('dock') : 0;
+    if (measured > 0) return measured;
+    return bookmark ? 50 : (this.systemFontScale >= 1.6 ? 56 : 52);
+  }
+
+  private dockRaisedShape(bookmark: boolean): ReaderRaisedShape | undefined {
+    const identity = this.dockShapeIdentity(bookmark);
+    const measured = this.dockShape;
+    if (measured !== undefined && measured.identity === identity) return measured;
+    const width = this.availableWidth > 24 ? this.availableWidth - 24 : 320;
+    return resolveReaderRaisedShape(identity, width, this.dockFallbackHeight(bookmark), TOK_RADIUS_PILL);
+  }
+
+  private dockAreaHandler(bookmark: boolean): (_old: Area, area: Area) => void {
+    const slotHandler = this.slotAreaHandler('dock');
+    const identity = this.dockShapeIdentity(bookmark);
+    return (oldArea: Area, area: Area): void => {
+      slotHandler(oldArea, area);
+      if (!this.active || identity !== this.dockShapeIdentity(bookmark)) return;
+      const width = readerPageAreaLength(area.width);
+      const height = readerPageAreaLength(area.height);
+      const shape = resolveReaderRaisedShape(identity, width, height, TOK_RADIUS_PILL);
+      if (shape === undefined) return;
+      const previous = this.dockShape;
+      if (previous?.identity === identity && Math.abs(previous.width - width) <= 0.1 && Math.abs(previous.height - height) <= 0.1) return;
+      this.dockShape = shape;
+    };
+  }
+
   @Builder
   private actionDock(bookmark: boolean) {
     Stack({ alignContent: Alignment.Center }) {
@@ -751,14 +834,15 @@ export struct ReaderCatalogContent {
         else this.locateActions();
       }
       .width('100%').padding(6)
-      .attributeModifier(new ReaderPanelFrame('floating-action-capsule', this.scheme, false, undefined, this.dockPaint()));
+      .attributeModifier(new ReaderPanelFrame('floating-action-capsule', this.scheme, false,
+        this.dockRaisedShape(bookmark), this.dockPaint()));
     }
-    .width('100%').borderRadius(999)
+    .width('100%').borderRadius(resolveReaderCapsuleRadius(this.dockRaisedShape(bookmark)))
     .shadow(this.dockPaint().frosted
       ? readerFrostedSurfaceElevation('floating', this.scheme)
       : readerSurfaceElevation('floating', this.scheme))
     .clip(false)
-    .onAreaChange(this.slotAreaHandler('dock'))
+    .onAreaChange(this.dockAreaHandler(bookmark))
     .margin({ bottom: 6 });
   }
 

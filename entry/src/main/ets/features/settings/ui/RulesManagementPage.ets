@@ -1,4 +1,3 @@
-import { LengthMetrics } from '@kit.ArkUI';
 import type { JsonImportFocusTargets } from '../../../app/composition/JsonImportPresentation';
 import { parseRulesIntegerDraft, type DictRuleDraft, type ManagedDictRule, type ManagedReplaceRule, type ManagedRuleSubscription,
   type ManagedTxtTocRule, type ReplaceRuleDraft, type RuleSourceChange, type RuleSourceSubscriptionPreview, type RuleSubscriptionDraft,
@@ -7,6 +6,8 @@ import { diffKeyedList } from '../../../ui/foundation/ReaderKeyedListDiff';
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';
 import { ReaderSecondaryChrome, type ReaderSecondaryAction } from '../../../ui/chrome/ReaderSecondaryChrome';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
+import type { ReaderButtonLayout } from '../../../ui/controls/ReaderControlSpecs';
+import { readerReadableFontScale, shouldStackRulesBundleActions } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { ReaderFormField } from '../../../ui/controls/ReaderFormField';
 import { ReaderFormRow } from '../../../ui/controls/ReaderFormRow';
 import { ReaderSegmentedControl } from '../../../ui/controls/ReaderSegmentedControl';
@@ -14,6 +15,7 @@ import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
+import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
@@ -26,7 +28,7 @@ import { ReaderStandardPage } from '../../../ui/layout/ReaderStandardPage';
 import { ReaderNativeAlertOwner, type ReaderNativeAlertOptions } from '../../../ui/platform/ReaderNativeAlertOwner';
 import { ReaderDialogHost } from '../../../ui/surfaces/ReaderDialogHost';
 import { DialogActionView, ReaderDialogSurface, readerDialogCardTransition, readerDialogScrimTransition } from '../../../ui/surfaces/ReaderDialogSurface';
-import { emptyRulesManagementSnapshot, RulesManagementPresentation,
+import { emptyRulesManagementSnapshot, projectRulesRecoveryNotice, RulesManagementPresentation,
   type RulesManagementSnapshot } from '../presentation/RulesManagementPresentation';
 import { RULES_MANAGEMENT_SETTINGS_ACTION_ID } from '../presentation/SettingsNavigationItems';
 
@@ -121,6 +123,7 @@ struct RuleManagementRow {
           accessibilityLabel: this.entry.row.sub !== undefined ? `${this.entry.row.name} 自动更新` : `${this.entry.row.name} 启用`,
           inputIdentity: `rules-row:${this.identity}:${this.entry.key}`,
           actionEnabled: !this.busy,
+          isBusy: this.busy,
           onToggle: (next: boolean): void => this.onToggle(this.entry.row, next),
         });
       }
@@ -180,7 +183,7 @@ struct RulesDraftToggleRow {
 
 @Component
 struct RulesEditorDialogShell {
-  @Consume('readerDialogViewportWidth') containerWidthVp: number;
+  @Prop containerWidthVp: number = 0;
   @Prop title: string = '';
   @Prop busy: boolean = false;
   @Prop blocked: boolean = false;
@@ -201,12 +204,13 @@ struct RulesEditorDialogShell {
 
 @Component
 struct RulesPreviewDialog {
-  @Consume('readerDialogViewportWidth') containerWidthVp: number;
-  @Consume('readerDialogViewportHeight') containerHeightVp: number;
+  @Prop containerWidthVp: number = 0;
+  @Prop containerHeightVp: number = 0;
   @Prop @Watch('syncChanges') preview: RuleSourceSubscriptionPreview;
   private readonly changes = new ReaderArrayDataSource<RuleSourceChange>();
   @Prop selected: string[] = [];
   @Prop busy: boolean = false;
+  @Prop applyEnabled: boolean = true;
   @Prop identity: string = '';
   canWrite: () => boolean = (): boolean => false;
   onClose: () => void = (): void => {};
@@ -225,9 +229,9 @@ struct RulesPreviewDialog {
       title: this.preview.targetKind === 'replaceRule' ? '确认替换规则订阅更新' : '确认书源订阅更新',
       showCloseButton: true, onClose: this.onClose,
       actions: [new DialogActionView('cancel', '取消', 'default', true, true),
-        new DialogActionView('apply', this.selected.length > 0 ? `应用（${this.selected.length} 项）` : '仅同步时间戳', 'primary', !this.busy)],
+        new DialogActionView('apply', this.selected.length > 0 ? `应用（${this.selected.length} 项）` : '仅同步时间戳', 'primary', !this.busy && this.applyEnabled)],
       onAction: (id: string): void => {
-        if (id === 'apply' && this.canWrite()) this.onApply();
+        if (id === 'apply' && this.applyEnabled && this.canWrite()) this.onApply();
         else if (id === 'cancel') this.onClose();
       }, body: (): void => { this.previewRows(); } });
   }
@@ -312,6 +316,7 @@ export struct RulesManagementSurface {
 @Component
 export struct RulesManagementPage {
   @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @Prop @Watch('onSnapshot') snapshot: RulesManagementSnapshot;
   @Prop @Watch('identityChanged') identity: string = '';
   @Prop embeddedWide: boolean = false;
@@ -343,12 +348,16 @@ export struct RulesManagementPage {
   @State private selected: string[] = [];
   @State private widthVp: number = 0;
   @State private heightVp: number = 0;
+  @State private dialogWidthVp: number = 0;
+  @State private dialogHeightVp: number = 0;
   @State private originX: number = -1;
   @State private originY: number = -1;
   private mounted: boolean = false;
   private registeredBridgeIdentity: string = '';
   private original: RuleRow | undefined;
   private previewPlan: string = '';
+  private previewSubscriptionId: number = -1;
+  private previewReadGeneration: number = -1;
   private readonly rows: RulesRowDataSource = new RulesRowDataSource();
   private readonly alerts: ReaderNativeAlertOwner = new ReaderNativeAlertOwner();
   private readonly listScroller: Scroller = new Scroller();
@@ -404,11 +413,35 @@ export struct RulesManagementPage {
     if (!this.mounted) return;
     this.refreshRows();
     const preview = this.snapshot.preview;
-    if (preview !== undefined && preview.planId !== this.previewPlan) {
+    if (preview === undefined) {
+      if (this.previewPlan.length > 0 || this.selected.length > 0) {
+        this.previewPlan = '';
+        this.previewSubscriptionId = -1;
+        this.previewReadGeneration = -1;
+        this.selected = [];
+      }
+      return;
+    }
+    if (preview.planId !== this.previewPlan) {
       this.previewPlan = preview.planId;
+      this.previewSubscriptionId = preview.subscriptionId;
+      this.previewReadGeneration = this.snapshot.readGeneration ?? 0;
       this.selected = preview.changes.filter((change: RuleSourceChange): boolean => change.kind === 'added' || change.kind === 'update')
         .map((change: RuleSourceChange): string => change.sourceId);
+    } else {
+      const eligible = new Set<string>(
+        preview.changes
+          .filter((change: RuleSourceChange): boolean => change.kind === 'added' || change.kind === 'update')
+          .map((change: RuleSourceChange): string => change.sourceId),
+      );
+      const filtered = this.selected.filter((id: string): boolean => eligible.has(id));
+      if (filtered.length !== this.selected.length) {
+        this.selected = filtered;
+      }
     }
+  }
+  private canApplyPreviewSurface(): boolean {
+    return this.current(true) && this.snapshot.baselinePending !== true;
   }
   private refreshRows(): void {
     let rows: RuleRow[] = [];
@@ -443,9 +476,15 @@ export struct RulesManagementPage {
           scrimTransition: readerDialogScrimTransition(this.reduceMotion),
           cardTransition: readerDialogCardTransition(this.reduceMotion),
           viewportNativeId: this.editorScroll.id, onDismiss: (): void => this.closeDialog(),
+          onViewportChange: (widthVp: number, heightVp: number): void => {
+            if (Math.abs(widthVp - this.dialogWidthVp) > 0.1 || Math.abs(heightVp - this.dialogHeightVp) > 0.1) {
+              this.dialogWidthVp = widthVp;
+              this.dialogHeightVp = heightVp;
+            }
+          },
           onScrollAppeared: (): void => this.editorScroll.mount(this.getUIContext(), this.editing, this.editorScroller),
           onScrollDisappeared: (): void => this.editorScroll.unmount(), onScrollChanged: (): void => this.editing.refresh(),
-          content: (): void => { this.dialog(); } });
+          content: (width: number, height: number): void => { this.dialog(width, height); } });
       }
     }.width('100%').height('100%').onAreaChange((_old: Area, next: Area): void => {
       this.widthVp = readerPageAreaLength(next.width);
@@ -472,13 +511,23 @@ export struct RulesManagementPage {
       this.snapshot.mutation?.blocked !== true && !this.editor && this.snapshot.preview === undefined;
   }
   private headerActions(): ReaderSecondaryAction[] {
-    return [{ label: '新增', id: 'reader-rules-add', enabled: this.canAddRule(),
+    return [{ label: '新增', id: 'reader-rules-add', symbol: readerUiSymbol('plus'),
+      enabled: this.canAddRule(),
       onAction: (): void => { if (this.canAddRule()) this.openEditor(); } }];
   }
   @Builder private trailingAction() {
     ReaderButton({ scheme: this.scheme, variant: 'primary', visualSize: 'small', label: '新增',
       actionEnabled: this.canAddRule(),
       onAction: (): void => this.openEditor() });
+  }
+  @Builder private ruleBundleActions(layout: ReaderButtonLayout) {
+    ReaderButton({ scheme: this.scheme, variant: 'tonal', visualSize: 'medium', layout: layout, label: '导入规则包',
+      focusId: rulesManagementImportFocus(this.identity).preferred,
+      actionEnabled: !this.snapshot.busy && this.snapshot.mutation?.blocked !== true,
+      onAction: (): void => { if (this.current(true)) this.onImport(this.identity); } });
+    ReaderButton({ scheme: this.scheme, variant: 'tonal', visualSize: 'medium', layout: layout, label: '导出规则包',
+      actionEnabled: !this.snapshot.busy,
+      onAction: (): void => { if (this.current()) this.actions()?.exportBundle(this.identity); } });
   }
   @Builder private pageListItems() {
     ListItem() {
@@ -502,14 +551,15 @@ export struct RulesManagementPage {
           } });
         ReaderFormField({ scheme: this.scheme, text: this.query, placeholder: '搜索规则和订阅',
           onTextChange: (query: string): void => { if (this.current()) { this.query = query; this.refreshRows(); } } });
-        Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
-          ReaderButton({ scheme: this.scheme, variant: 'tonal', label: '导入规则包',
-            focusId: rulesManagementImportFocus(this.identity).preferred,
-            actionEnabled: !this.snapshot.busy && this.snapshot.mutation?.blocked !== true,
-            onAction: (): void => { if (this.current(true)) this.onImport(this.identity); } });
-          ReaderButton({ scheme: this.scheme, variant: 'tonal', label: '导出规则包', actionEnabled: !this.snapshot.busy,
-            onAction: (): void => { if (this.current()) this.actions()?.exportBundle(this.identity); } });
-        }.width('100%');
+        if (shouldStackRulesBundleActions(this.widthVp, readerReadableFontScale(this.systemFontScale))) {
+          Column({ space: 8 }) {
+            this.ruleBundleActions('full');
+          }.width('100%');
+        } else {
+          Row({ space: 8 }) {
+            this.ruleBundleActions('equal');
+          }.width('100%');
+        }
       }.width('100%');
     };
     if (!this.hasRecovery() && this.snapshot.message.length > 0 && this.snapshot.preview === undefined) {
@@ -538,14 +588,26 @@ export struct RulesManagementPage {
   }
   private hasRecovery(): boolean { return this.snapshot.failed || this.snapshot.mutation?.blocked === true; }
   @Builder private recoveryNotice() {
-    ReaderRecoveryNotice({ view: this.recoveryView(), tag: '规则待处理', actionLabel: '核对与刷新', busy: this.snapshot.busy,
-      secondaryActionLabel: this.snapshot.mutation?.canRetryOriginal === true ? '继续原操作' : '',
-      onReconcile: (): void => { if (this.current()) this.actions()?.reconcile(this.identity); },
-      onSecondaryAction: (): void => { if (this.current()) this.actions()?.reconcile(this.identity, true); } });
-  }
-  private recoveryView(): ReaderRecoveryView {
-    return { visible: true, canRetry: true, generation: this.snapshot.mutation?.generation ?? 0,
-      message: this.snapshot.mutation?.message || this.snapshot.message };
+    ReaderRecoveryNotice({
+      view: projectRulesRecoveryNotice(this.snapshot).view,
+      tag: projectRulesRecoveryNotice(this.snapshot).tag,
+      actionLabel: projectRulesRecoveryNotice(this.snapshot).actionLabel,
+      busy: projectRulesRecoveryNotice(this.snapshot).primaryBusy,
+      secondaryBusy: projectRulesRecoveryNotice(this.snapshot).secondaryBusy,
+      actionEnabled: projectRulesRecoveryNotice(this.snapshot).actionEnabled,
+      secondaryActionEnabled: projectRulesRecoveryNotice(this.snapshot).secondaryActionEnabled,
+      secondaryActionLabel: projectRulesRecoveryNotice(this.snapshot).secondaryActionLabel,
+      onReconcile: (generation: number): void => {
+        if (!this.current()) return;
+        if (projectRulesRecoveryNotice(this.snapshot).refreshOnly) void this.actions()?.refreshLists(this.identity, generation);
+        else this.actions()?.reconcile(this.identity, false, generation);
+      },
+      onSecondaryAction: (generation: number): void => {
+        if (this.current() && !projectRulesRecoveryNotice(this.snapshot).refreshOnly) {
+          this.actions()?.reconcile(this.identity, true, generation);
+        }
+      },
+    });
   }
   private toggleRow(row: RuleRow, next: boolean): void {
     const actions = this.actions();
@@ -626,23 +688,33 @@ export struct RulesManagementPage {
     if (this.editor) { this.editor = false; this.draftTicket += 1; }
     else this.actions()?.dismissSubscriptionPreview(this.identity);
   }
-  @Builder private dialog() {
-    if (this.editor) { this.editorDialog(); }
+  @Builder private dialog(width: number, height: number) {
+    if (this.editor) { this.editorDialog(width); }
     else if (this.snapshot.preview !== undefined) {
       RulesPreviewDialog({
+        containerWidthVp: this.dialogWidthVp > 0 ? this.dialogWidthVp : width,
+        containerHeightVp: this.dialogHeightVp > 0 ? this.dialogHeightVp : height,
         preview: this.snapshot.preview,
         selected: this.selected,
         busy: this.snapshot.busy,
+        applyEnabled: this.canApplyPreviewSurface(),
         identity: this.identity,
         canWrite: (): boolean => this.current(true),
         onClose: (): void => this.closeDialog(),
-        onApply: (): void => { this.actions()?.applySubscriptionPreview(this.selected.slice(), this.identity); },
+        onApply: (): void => {
+          this.actions()?.applySubscriptionPreview(this.selected.slice(), this.identity, {
+            expectedPlanId: this.previewPlan,
+            expectedReadGeneration: this.previewReadGeneration,
+            expectedSubscriptionId: this.previewSubscriptionId,
+          });
+        },
         onSelectSource: (id: string, enabled: boolean): void => this.selectSource(id, enabled),
       });
     }
   }
-  @Builder private editorDialog() {
+  @Builder private editorDialog(width: number) {
     RulesEditorDialogShell({
+      containerWidthVp: this.dialogWidthVp > 0 ? this.dialogWidthVp : width,
       title: this.original === undefined ? '新增规则' : '编辑规则',
       busy: this.snapshot.busy || this.submitting,
       blocked: this.snapshot.mutation?.blocked === true,

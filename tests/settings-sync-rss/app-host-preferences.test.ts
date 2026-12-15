@@ -336,6 +336,72 @@ test('ReaderNavigationAppearancePreferences persists snapshot under reader_navig
   assert.deepEqual(JSON.parse(resetRaw), expectedDefaults);
 });
 
+test('ReaderNavigationAppearancePreferences preserves original AppStorage appearance on barrier/put/flush failures in both directions', async () => {
+  resetAllTestState();
+  const filesDir = join(tmpdir(), 'reader-nav-appearance-rollback');
+  const ctx = { filesDir } as never;
+  const globals = globalThis as Record<string, unknown>;
+
+  ReaderNavigationAppearancePreferences.attach(ctx);
+  await ReaderNavigationAppearancePreferences.save({ override: 'systemNative', renderMode: 'quality' });
+  assert.deepEqual(appStorageValues.get(NAVIGATION_APPEARANCE_STORAGE_KEY), {
+    override: 'systemNative',
+    renderMode: 'quality',
+  });
+
+  // 1. Barrier failure when switching systemNative -> unset leaves systemNative intact.
+  globals['__appPrefsThrowBarrier'] = true;
+  await assert.rejects(
+    () => ReaderNavigationAppearancePreferences.save({ override: 'unset' }),
+    /PRE_SAVE_BARRIER_ERROR/,
+  );
+  globals['__appPrefsThrowBarrier'] = false;
+  assert.deepEqual(appStorageValues.get(NAVIGATION_APPEARANCE_STORAGE_KEY), {
+    override: 'systemNative',
+    renderMode: 'quality',
+  });
+  assert.equal(appStorageValues.get(NAVIGATION_APPEARANCE_SAVE_PENDING_KEY), false);
+
+  // 2. Flush failure when switching systemNative -> unset preserves systemNative in AppStorage and marks pending.
+  let failFlush = true;
+  const staged = new Map<string, unknown>([
+    ['snapshot', persistedPreferenceMap(filesDir, 'reader_navigation_appearance_v1').get('snapshot')],
+  ]);
+  globals['__strictPrefsTest'] = {
+    storeOverride: () => ({
+      get: async (k: string, fallback: unknown) => (staged.has(k) ? staged.get(k) : fallback),
+      put: async (k: string, v: unknown) => { staged.set(k, v); },
+      flush: async () => {
+        if (failFlush) throw new Error('MODE_SWITCH_FLUSH_ERR');
+        persistedPreferenceMap(filesDir, 'reader_navigation_appearance_v1').set('snapshot', staged.get('snapshot'));
+      },
+    }),
+  };
+  ReaderNavigationAppearancePreferences.detach();
+  ReaderNavigationAppearancePreferences.attach(ctx);
+  await assert.rejects(() => ReaderNavigationAppearancePreferences.save({ override: 'unset' }), /MODE_SWITCH_FLUSH_ERR/);
+  assert.equal(appStorageValues.get(NAVIGATION_APPEARANCE_SAVE_PENDING_KEY), true);
+  assert.deepEqual(appStorageValues.get(NAVIGATION_APPEARANCE_STORAGE_KEY), {
+    override: 'systemNative',
+    renderMode: 'quality',
+  });
+
+  // 3. Rejects a conflicting save() while an unconfirmed write is pending rather than silently succeeding.
+  await assert.rejects(
+    () => ReaderNavigationAppearancePreferences.save({ override: 'systemNative' }),
+    /NAVIGATION_PREFERENCES_PENDING/,
+  );
+
+  // 4. Retry succeeds cleanly and clears pending.
+  failFlush = false;
+  await ReaderNavigationAppearancePreferences.retry();
+  assert.equal(appStorageValues.get(NAVIGATION_APPEARANCE_SAVE_PENDING_KEY), false);
+  assert.deepEqual(appStorageValues.get(NAVIGATION_APPEARANCE_STORAGE_KEY), {
+    override: 'unset',
+    renderMode: 'quality',
+  });
+});
+
 test('ReaderSmartGesturePreferences and ReaderTtsPrivacyPreferences persist, reload deterministically after restart, and gate on barrier', async () => {
   resetAllTestState();
   const filesDir = join(tmpdir(), 'reader-gesture-tts-prefs');

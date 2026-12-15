@@ -1,5 +1,12 @@
 import type { RuleSourceChange } from '../../../common/RulesManagementContracts';
-import type { BookSource, SourceGroupCatalogData, SourceGroupRecord, SourceImportCandidate } from '../../../common/SourceContracts';
+import type {
+  BookSource,
+  SourceGroupCatalogData,
+  SourceGroupedImportOutcome,
+  SourceGroupedImportRow,
+  SourceGroupRecord,
+  SourceImportCandidate,
+} from '../../../common/SourceContracts';
 
 export interface SourceCatalogFilter {
   query: string;
@@ -38,6 +45,22 @@ export function sourceCatalogChanged(old: SourceCatalogRowData, next: SourceCata
     a.lastCheckSummary !== b.lastCheckSummary || a.checkState !== b.checkState ||
     (a.checkLevels?.join(',') ?? '') !== (b.checkLevels?.join(',') ?? '') ||
     a.sourceVersion !== b.sourceVersion;
+}
+
+export function collectSourceExpectedVersions(
+  sources: readonly BookSource[],
+  targetIds?: readonly string[],
+): Record<string, string> {
+  const allowed = targetIds === undefined ? undefined : new Set<string>(targetIds);
+  const out: Record<string, string> = {};
+  for (const source of sources) {
+    if (allowed !== undefined && !allowed.has(source.sourceId)) continue;
+    const version = source.sourceVersion?.trim();
+    if (version !== undefined && version.length > 0) {
+      out[source.sourceId] = version;
+    }
+  }
+  return out;
 }
 
 export function sourceGroupAvailable(catalog: SourceGroupCatalogData | undefined, group: string): boolean {
@@ -501,4 +524,75 @@ export function sourceReviewSelectionPolicy(review: SourceReviewPolicyInput | un
     }
   }
   return { selectableIds, defaultSelectedIds };
+}
+
+/** Only the active non-transitioning catalog/group-detail layer may accept input. */
+export function resolveSourceCatalogLayerInteractive(
+  activePane: string,
+  targetPane: 'catalog' | 'group-detail',
+  paneMoving: boolean,
+): boolean {
+  return activePane === targetPane && !paneMoving;
+}
+
+export interface SourceFilterSheetLayout {
+  readonly maxSurfaceHeight: number;
+  readonly listMaxHeight: number;
+}
+
+/** Bounds the source filter sheet and its virtualized group List to viewport, safe bottom, and font scale. */
+export function resolveSourceFilterSheetLayout(
+  viewportHeight: number,
+  bottomSafeInset: number,
+  fontScale: number,
+): SourceFilterSheetLayout {
+  const safeHeight = Number.isFinite(viewportHeight) && viewportHeight > 0 ? Math.floor(viewportHeight) : 780;
+  const safeBottom = Math.max(16, Number.isFinite(bottomSafeInset) && bottomSafeInset > 0 ? Math.floor(bottomSafeInset) : 0);
+  const scale = Number.isFinite(fontScale) ? Math.max(1, Math.min(1.4, fontScale)) : 1;
+  const reservedChrome = Math.round(320 * scale) + safeBottom + 2;
+  const maxSurfaceHeight = Math.min(safeHeight, Math.max(reservedChrome + 96, Math.round(safeHeight * 0.78)));
+  const listMaxHeight = Math.max(0, Math.min(360, maxSurfaceHeight - reservedChrome));
+  return { maxSurfaceHeight, listMaxHeight };
+}
+
+export interface SourceGroupedImportDetailRow {
+  readonly generation: number;
+  readonly index: number;
+  readonly sourceId: string;
+  readonly title: string;
+  readonly statusLabel: string;
+  readonly failed: boolean;
+}
+
+/** Projects grouped import results from the single Core results array without double-counting failures. */
+export function projectGroupedImportDetailRows(
+  outcome: SourceGroupedImportOutcome | undefined,
+  generation: number = 0,
+): SourceGroupedImportDetailRow[] {
+  if (outcome === undefined) return [];
+  return outcome.results.map((row: SourceGroupedImportRow): SourceGroupedImportDetailRow => {
+    const failed = row.status !== 'imported';
+    const title = row.name && row.name.length > 0 ? row.name : (row.sourceId || `第 ${row.index + 1} 项`);
+    const statusLabel = failed ? (row.error && row.error.length > 0 ? row.error : '失败') : '已导入';
+    return {
+      generation,
+      index: row.index,
+      sourceId: row.sourceId,
+      title,
+      statusLabel,
+      failed,
+    };
+  });
+}
+
+export type SourceLoginState = 'unknown' | 'verified' | 'expired';
+
+/** Returns an honest accessibility announcement for a source login pill without guessing unknown state as logged-out. */
+export function sourceLoginAccessibilityText(
+  sourceName: string,
+  loginState: SourceLoginState | undefined,
+): string {
+  if (loginState === 'verified') return `已登录，打开 ${sourceName} 登录页`;
+  if (loginState === 'expired') return `需登录验证，打开 ${sourceName} 登录页`;
+  return `登录状态未知，打开 ${sourceName} 登录页`;
 }

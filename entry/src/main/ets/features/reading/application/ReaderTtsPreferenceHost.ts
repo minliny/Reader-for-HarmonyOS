@@ -9,6 +9,7 @@ export interface ReaderTtsPreferenceStore {
   writeFacts(): ReaderTtsPreferenceWriteFacts;
   patch(patch: ReaderTtsPreferencesPatch, isAdmitted?: () => boolean): Promise<ReaderTtsPreferencesSnapshot>;
   retryAccepted(isAdmitted?: () => boolean): Promise<ReaderTtsPreferencesSnapshot>;
+  dispose?(): void;
 }
 
 export interface ReaderTtsPreferenceAdmission {
@@ -54,6 +55,11 @@ export class ReaderTtsPreferenceHost {
   }
 
   retireChoiceObservations(): void { this.choices.clear(); }
+
+  dispose(): void {
+    this.retireChoiceObservations();
+    this.store.dispose?.();
+  }
 
   voiceChangePending(): boolean { return this.choices.has('voice'); }
   mixingChangePending(): boolean { return this.choices.has('mixing'); }
