@@ -81,6 +81,7 @@ export const CORE_CLI_HOST_TESTS = new Set([
   'tests/downloads/text-owner-projection-cleanup.test.ts',
   'tests/downloads/wave8-download-regressions.test.ts',
   'tests/manga/manga-actions.test.ts',
+  'tests/search/search-page-dispatch-core.test.ts',
   'tests/settings-sync-rss/rules-management.test.ts',
   'tests/settings-sync-rss/webdav-restore-cross-version.test.ts',
   'tests/settings-sync-rss/webdav-sync-orchestrator.test.ts',
