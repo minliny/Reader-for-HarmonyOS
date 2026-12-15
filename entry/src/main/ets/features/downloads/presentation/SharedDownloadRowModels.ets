@@ -1,6 +1,6 @@
 import type { DownloadBookView, DownloadChapter } from '../application/DownloadCore';
 import type { SharedDownloadJob, SharedDownloadJobStatus } from '../application/SharedDownloadCoordinator';
-import { canSelectDownloadBook } from './SharedDownloadActionPolicy';
+import { canSelectDownloadBook, downloadJobForBook, resolveEligibleBookCapabilities } from './SharedDownloadActionPolicy';
 
 @Observed
 export class DownloadBookRowModel {
@@ -9,19 +9,21 @@ export class DownloadBookRowModel {
   @Track title: string;
   @Track author: string;
   @Track coverUrl: string | undefined;
-  @Track contentKind: 'text' | 'manga' | 'audio';
+  @Track contentKind: 'text' | 'manga' | 'audio' | undefined;
   @Track bookKind: string | undefined;
   @Track ready: boolean;
   @Track error: string;
   @Track savedCount: number;
   @Track totalCount: number;
   @Track selectable: boolean;
+  @Track manageable: boolean;
   @Track jobStatus: SharedDownloadJobStatus | undefined;
   @Track jobProcessedChapters: number;
   @Track jobTotalChapters: number;
   @Track jobError: string;
 
-  constructor(book: DownloadBookView, job: SharedDownloadJob | undefined) {
+  constructor(book: DownloadBookView, candidate: SharedDownloadJob | undefined) {
+    const job = downloadJobForBook(book, candidate);
     let savedCount = 0;
     let totalCount = 0;
     for (const chapter of book.chapters) {
@@ -40,13 +42,15 @@ export class DownloadBookRowModel {
     this.savedCount = savedCount;
     this.totalCount = totalCount;
     this.selectable = canSelectDownloadBook(book);
+    this.manageable = this.selectable || resolveEligibleBookCapabilities(book, job).canCancel;
     this.jobStatus = job?.status;
     this.jobProcessedChapters = job?.processedChapters ?? 0;
     this.jobTotalChapters = job?.totalChapters ?? 0;
     this.jobError = job?.error ?? '';
   }
 
-  syncFrom(book: DownloadBookView, job: SharedDownloadJob | undefined): void {
+  syncFrom(book: DownloadBookView, candidate: SharedDownloadJob | undefined): void {
+    const job = downloadJobForBook(book, candidate);
     let savedCount = 0;
     let totalCount = 0;
     for (const chapter of book.chapters) {
@@ -62,6 +66,7 @@ export class DownloadBookRowModel {
     const nextReady = book.ready;
     const nextError = book.error;
     const nextSelectable = canSelectDownloadBook(book);
+    const nextManageable = nextSelectable || resolveEligibleBookCapabilities(book, job).canCancel;
     const nextJobStatus = job?.status;
     const nextJobProcessedChapters = job?.processedChapters ?? 0;
     const nextJobTotalChapters = job?.totalChapters ?? 0;
@@ -78,6 +83,7 @@ export class DownloadBookRowModel {
     if (this.savedCount !== savedCount) this.savedCount = savedCount;
     if (this.totalCount !== totalCount) this.totalCount = totalCount;
     if (this.selectable !== nextSelectable) this.selectable = nextSelectable;
+    if (this.manageable !== nextManageable) this.manageable = nextManageable;
     if (this.jobStatus !== nextJobStatus) this.jobStatus = nextJobStatus;
     if (this.jobProcessedChapters !== nextJobProcessedChapters) this.jobProcessedChapters = nextJobProcessedChapters;
     if (this.jobTotalChapters !== nextJobTotalChapters) this.jobTotalChapters = nextJobTotalChapters;

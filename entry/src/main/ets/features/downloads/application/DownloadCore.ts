@@ -55,9 +55,35 @@ export function downloadKey(sourceId: string, bookId: string): string {
   return JSON.stringify([sourceId, bookId]);
 }
 
+// A task or reader seed for a former shelf instance may preserve the title
+// and withdrawal identity, but cannot re-admit that instance for reading.
+export function downloadBookWithoutShelfEntry(book: ShelfBook): ShelfBook {
+  return book.addedAt === 0 || book.sourceId === 'local' ? book : { ...book, contentKind: undefined };
+}
+
 function record(value: unknown): JsonObject | undefined {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
   return value as JsonObject;
+}
+
+// Core's summary carries the raw bookSourceType. A missing type on a real
+// source is legacy text. A missing source provides no authority at all.
+function unlistedMedia(book: ShelfBook, source?: JsonObject): ShelfBook {
+  let contentKind: 'text' | 'manga' | 'audio' | undefined;
+  if (source !== undefined && typeof source['sourceVersion'] === 'string' && source['sourceVersion'].length > 0) {
+    let type = source['bookSourceType'] ?? 0;
+    if (typeof type === 'string') {
+      // Source::content_kind uses Rust str::trim (Unicode White_Space), including NEL and excluding BOM.
+      const code = /^\p{White_Space}*(?:([+-]?[0-9]+)\p{White_Space}*)?$/u.exec(type);
+      if (code !== null) type = Number(code[1] ?? 0);
+    }
+    if (type === 0 && (book.contentKind === undefined || book.contentKind === 'text')) contentKind = 'text';
+    if (type === 1 && book.contentKind !== 'manga') contentKind = 'audio';
+    // A manga source alone cannot admit a new manga book. A previously
+    // admitted book still needs the matching manifest and disk proof below.
+    if (type === 2 && book.contentKind === 'manga') contentKind = 'manga';
+  }
+  return { ...book, contentKind };
 }
 
 function binding(value: unknown): ReceiptBinding | undefined {
@@ -479,7 +505,63 @@ export class DownloadCore {
       (scope.chapterIndex !== undefined && data['chapterIndex'] !== scope.chapterIndex)) throw new Error('下载结果与当前书籍不匹配');
   }
 
-  async rows(book: ShelfBook, current: () => boolean, background: boolean = true): Promise<DownloadBookView> {
+  /** A failed summary must not republish warm text or discard unrelated shelf and offline evidence. */
+  async unlistedForDisplay(books: ShelfBook[], current: () => boolean): Promise<ShelfBook[]> {
+    try { return await this.qualifyUnlisted(books, current, true); }
+    catch (error) {
+      if (!current()) throw error;
+      console.warn('Download media lookup unavailable');
+      return books.map(book => book.addedAt === 0 && book.sourceId !== 'local' ? unlistedMedia(book) : book);
+    }
+  }
+
+  /** One source snapshot per reload. A one-source refresh stays targeted. */
+  private async qualifyUnlisted(books: ShelfBook[], current: () => boolean, background: boolean): Promise<ShelfBook[]> {
+    const ids = new Set(books.filter(book => book.addedAt === 0 && book.sourceId !== 'local').map(book => book.sourceId));
+    if (ids.size === 0) return books;
+    if (!current()) throw new BookRequestNotDispatchedError('书籍请求已取消');
+    const params: JsonObject = { includeBookSource: false };
+    if (ids.size === 1) params['sourceId'] = Array.from(ids)[0];
+    const request = background ? this.request : this.requestDirect;
+    const sources = (await request('source.list', params, { canDispatch: current, shouldCancel: (): boolean => !current() })).data['sources'];
+    if (!current()) throw new BookRequestNotDispatchedError('书籍请求已取消');
+    const registry = new Map<string, JsonObject | undefined>();
+    if (Array.isArray(sources)) {
+      for (const value of sources) {
+        const source = record(value);
+        const id = source?.['sourceId'];
+        if (typeof id === 'string' && ids.has(id)) registry.set(id, registry.has(id) ? undefined : source);
+      }
+    }
+    return books.map(book => book.addedAt === 0 && ids.has(book.sourceId) ? unlistedMedia(book, registry.get(book.sourceId)) : book);
+  }
+
+  /** Re-read only a targeted lightweight book. The full shelf projection already includes all known media. */
+  async qualifyBook(book: ShelfBook, current: () => boolean, background: boolean = false,
+    fromReader: boolean = false): Promise<ShelfBook> {
+    if (book.sourceId === 'local' || (!fromReader && book.addedAt !== 0 && book.contentKind !== undefined)) return book;
+    if (!current()) throw new BookRequestNotDispatchedError('书籍请求已取消');
+    const request = background ? this.request : this.requestDirect;
+    const data = (await request('bookshelf.get', { sourceId: book.sourceId, bookId: book.bookId },
+      { canDispatch: current, shouldCancel: (): boolean => !current() })).data;
+    if (!current()) throw new BookRequestNotDispatchedError('书籍请求已取消');
+    if (data['book'] === null) {
+      if (book.addedAt !== 0) return downloadBookWithoutShelfEntry(book);
+      return (await this.qualifyUnlisted([book], current, background))[0];
+    }
+    const exact = record(data['book']);
+    if (exact === undefined || exact['sourceId'] !== book.sourceId || exact['bookId'] !== book.bookId ||
+      typeof exact['addedAt'] !== 'number' || (!fromReader && exact['addedAt'] !== book.addedAt))
+      throw new Error('书籍已重建，请重新选择');
+    const kind = exact['contentKind'];
+    const contentKind = kind === 'text' || kind === 'manga' || kind === 'audio' ? kind : undefined;
+    return { ...book, addedAt: exact['addedAt'], contentKind };
+  }
+
+  async rows(input: ShelfBook, current: () => boolean, background: boolean = true,
+    targeted: boolean = true): Promise<DownloadBookView> {
+    const book = targeted && (input.contentKind === undefined || input.addedAt === 0) ?
+      await this.qualifyBook(input, current, background) : input;
     const result = new DownloadBookView(book);
     const status = await this.status(book, current, background);
     const manga = book.contentKind === 'manga' || (book.contentKind === undefined &&
@@ -493,9 +575,9 @@ export class DownloadCore {
       result.chapters = status.chapters.map(row => {
         const url = row.url ?? '';
         const navigable = row.navigable !== false && url.length > 0;
+        const cachedText = navigable && result.kind === 'text' && row.mangaManifestVersion === undefined && (row.cachedBytes ?? 0) > 0;
         return new DownloadChapter(row.index, row.title ?? '', url, navigable, row.state ?? 'missing',
-          navigable && !manga && row.state === 'completed' && (row.cachedBytes ?? 0) > 0,
-          navigable && !manga && (row.cachedBytes ?? 0) > 0, row.mangaManifestVersion);
+          cachedText && row.state === 'completed', cachedText, row.mangaManifestVersion);
       });
       if (manga) {
         const client = new MangaSessionClient(this.runtime);
@@ -562,7 +644,7 @@ export class DownloadChapter {
 
 export class DownloadBookView {
   readonly key: string;
-  kind: 'text' | 'manga' | 'audio';
+  kind: 'text' | 'manga' | 'audio' | undefined;
   chapters: DownloadChapter[] = [];
   ready: boolean = false;
   confirmed: boolean = false;
@@ -575,7 +657,7 @@ export class DownloadBookView {
   constructor(book: ShelfBook) {
     this.book = book;
     this.key = downloadKey(book.sourceId, book.bookId);
-    this.kind = book.contentKind ?? 'text';
+    this.kind = book.sourceId === 'local' ? book.contentKind ?? 'text' : book.contentKind;
   }
 
   saved(): number { return this.chapters.filter(chapter => chapter.saved).length; }

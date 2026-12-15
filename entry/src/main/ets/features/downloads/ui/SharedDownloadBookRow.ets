@@ -17,7 +17,7 @@ export struct SharedDownloadBookCover {
   @Prop title: string = '';
   @Prop author: string = '';
   @Prop sourceId: string = '';
-  @Prop contentKind: 'text' | 'manga' | 'audio' = 'text';
+  @Prop contentKind: 'text' | 'manga' | 'audio' | undefined = undefined;
   @Prop kind: string | undefined = undefined;
   @State private failed: boolean = false;
 
@@ -75,12 +75,14 @@ export struct SharedDownloadBookRow {
 
   private bookCount(): string {
     if (this.model.error.length > 0) return this.model.error;
+    if (this.model.contentKind === undefined) return '内容类型待确认';
     if (!this.model.ready) return '等待读取章节';
     if (this.model.sourceId === 'local') return `本地 ${this.model.totalCount} 章`;
     return `已下载 ${this.model.savedCount} / ${this.model.totalCount} 章`;
   }
 
   private actionLabel(): string {
+    if (!this.model.selectable) return '管理';
     if (this.model.jobStatus === 'failed') return '重试';
     if (this.model.jobStatus === 'downloading') return '暂停';
     if (this.model.jobStatus === 'paused') return '继续';
@@ -173,7 +175,7 @@ export struct SharedDownloadBookRow {
       }
       .layoutWeight(1)
       .alignItems(HorizontalAlign.Start);
-      if (!this.selecting && this.model.sourceId !== 'local') {
+      if (!this.selecting && this.model.manageable) {
         Row() {
           ReaderButton({
             label: this.actionLabel(),

@@ -36,8 +36,8 @@ export function downloadScrollRestoreDelta(snapshot: SharedDownloadScrollSnapsho
 
 export const DOWNLOAD_BOOK_ROW_TRACK_HEIGHT_VP = 3.5;
 
-export function downloadBookRowHasTrack(sourceId: string, contentKind: 'text' | 'manga' | 'audio'): boolean {
-  return sourceId !== 'local' && contentKind !== 'audio';
+export function downloadBookRowHasTrack(sourceId: string, contentKind: 'text' | 'manga' | 'audio' | undefined): boolean {
+  return sourceId !== 'local' && (contentKind === 'text' || contentKind === 'manga');
 }
 
 export interface SharedDownloadViewState {

@@ -1,15 +1,15 @@
 import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
-import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
+import { ReaderCoreGateway, type ShelfBook } from '../../../app/ReaderCoreGateway';
 import { BookshelfFlowGateway } from '../../bookshelf/application/BookshelfFlowGateway';
 import { ReadingSessionGateway } from '../../reading/application/ReadingSessionGateway';
 import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
 import { registerLibraryActivationCacheReset } from '../../../common/ReaderLibraryActivationRegistry';
 import { readingOfflineFailureHint } from '../../reading/presentation/ReadingOfflineFailurePresentation';
-import { DownloadCore, DownloadBookView, DownloadChapter, downloadKey } from '../application/DownloadCore';
+import { DownloadCore, DownloadBookView, DownloadChapter, downloadBookWithoutShelfEntry, downloadKey } from '../application/DownloadCore';
 import type { DownloadStorageSummary } from '../application/SharedDownloadStorageGateway';
 import type { SharedDownloadAction, SharedDownloadCoordinatorSnapshot, SharedDownloadExpectedChapter, SharedDownloadJob } from '../application/SharedDownloadCoordinator';
-import { compareDownloadBookViews } from './SharedDownloadActionPolicy';
+import { canSelectDownloadBook, compareDownloadBookViews, isSharedDownloadActionAllowed } from './SharedDownloadActionPolicy';
 import {
   freezeDownloadDispatchTargets,
   recheckLiveDownloadDispatchTarget,
@@ -21,7 +21,8 @@ import {
 } from './SharedDownloadUiContract';
 
 function copyUnconfirmedVisualState(target: DownloadBookView, prior: DownloadBookView): void {
-  target.kind = target.book.contentKind ?? prior.kind;
+  if (target.book.addedAt !== prior.book.addedAt || target.book.contentKind !== prior.book.contentKind) return;
+  target.kind = prior.kind;
   target.chapters = prior.chapters;
   target.ready = prior.ready;
   target.confirmed = false;
@@ -381,7 +382,7 @@ export class SharedDownloadPresentation {
       );
       for (const book of opening.owner.downloads.getDownloadCoordinator().books()) {
         const key = downloadKey(book.sourceId, book.bookId);
-        if (!combined.has(key)) combined.set(key, book);
+        if (!combined.has(key)) combined.set(key, downloadBookWithoutShelfEntry(book));
       }
       for (const item of recovered) {
         const key = downloadKey(item.sourceId, item.bookId);
@@ -400,7 +401,7 @@ export class SharedDownloadPresentation {
       if (activeReadingBook !== undefined) {
         const key = downloadKey(activeReadingBook.sourceId, activeReadingBook.bookId);
         if (!shelf.books.some((book: ShelfBook): boolean => downloadKey(book.sourceId, book.bookId) === key)) {
-          combined.set(key, activeReadingBook);
+          combined.set(key, downloadBookWithoutShelfEntry(activeReadingBook));
         }
       }
       if (combined.size === 0) {
@@ -410,6 +411,10 @@ export class SharedDownloadPresentation {
         this.setRows([], false, '', []);
         return;
       }
+      const books = Array.from(combined.values());
+      const qualified = books.some(book => book.addedAt === 0 && book.sourceId !== 'local')
+        ? await opening.core.unlistedForDisplay(books, current) : books;
+      if (!current()) return;
       const priorByKey = new Map<string, DownloadBookView>();
       if (this.savedOwner === opening.owner) {
         for (const row of this.savedRows) {
@@ -419,7 +424,7 @@ export class SharedDownloadPresentation {
       for (const row of this.paint.rows) {
         if (row.ready) priorByKey.set(row.key, row);
       }
-      const rows = Array.from(combined.values()).map((freshBook: ShelfBook): DownloadBookView => {
+      const rows = qualified.map((freshBook: ShelfBook): DownloadBookView => {
         const view = new DownloadBookView(freshBook);
         const prior = priorByKey.get(view.key);
         if (prior !== undefined && prior.ready) copyUnconfirmedVisualState(view, prior);
@@ -472,7 +477,8 @@ export class SharedDownloadPresentation {
           cursor += 1;
           const target = queue[index];
           const seq = ++this.qualificationSeq;
-          const hydrated = await this.qualifiedRow(opening.core, target.book, current, priorByKey.get(target.key));
+          const hydrated = await this.qualifiedRow(opening.core, target.book, current, priorByKey.get(target.key),
+            target.key === detailKey && target.book.addedAt !== 0);
           if (!current()) return;
           this.reloadHydrating.delete(target.key);
           const entry: PendingQualificationEntry = { seq, row: hydrated };
@@ -521,7 +527,7 @@ export class SharedDownloadPresentation {
     }
     this.bookRefreshInFlight.set(key, true);
     try {
-      await this.refreshBook(identity, book);
+      await this.refreshBook(identity, book, true);
     } finally {
       if (this.opening === opening && this.activationResetRevision === resetRevision) {
         this.bookRefreshInFlight.delete(key);
@@ -534,7 +540,7 @@ export class SharedDownloadPresentation {
     }
   }
 
-  async refreshBook(identity: string, book: ShelfBook): Promise<void> {
+  async refreshBook(identity: string, book: ShelfBook, recheckShelf: boolean = false): Promise<void> {
     const opening = this.opening;
     if (opening === undefined || !this.isCurrent(identity)) return;
     const resetRevision = this.activationResetRevision;
@@ -548,11 +554,17 @@ export class SharedDownloadPresentation {
     let settled = false;
     try {
       const prior = this.paint.rows.find((item: DownloadBookView): boolean => item.key === key);
-      const row = await this.qualifiedRow(opening.core, book, current, prior);
+      const verify = book.sourceId !== 'local' && (recheckShelf || (prior !== undefined && prior.error.length > 0));
+      const row = await this.qualifiedRow(opening.core, prior?.book ?? book, current, prior, !verify,
+        verify ? opening.owner : undefined);
       if (!current()) return;
       this.decrementRefreshingCount(key);
       const applied = this.appliedQualificationSeq.get(key) ?? 0;
-      if (seq >= applied) {
+      // A reload may already have replaced the book while this lookup was in flight,
+      // before its asynchronous chapter qualification has even started.
+      const live = this.paint.rows.find(item => item.key === key);
+      if (seq >= applied && live?.book.addedAt === prior?.book.addedAt &&
+        live?.book.contentKind === prior?.book.contentKind) {
         this.appliedQualificationSeq.set(key, seq);
         const rows = this.mergeRowByKey(this.paint.rows, row);
         this.setRows(rows, this.paint.loading, this.paint.error);
@@ -577,10 +589,20 @@ export class SharedDownloadPresentation {
   }
 
   private async qualifiedRow(core: DownloadCore, book: ShelfBook, current: () => boolean,
-    prior?: DownloadBookView): Promise<DownloadBookView> {
-    try { return await core.rows(book, current); }
-    catch (error) {
-      const unavailable = new DownloadBookView(book);
+    prior?: DownloadBookView, targeted: boolean = true, shelfOwner?: ReaderRuntimeOwner): Promise<DownloadBookView> {
+    let target = book;
+    try {
+      if (shelfOwner !== undefined) {
+        // A job, a retry, and an offline read all need the current shelf proof.
+        // A failed lookup must not reauthorize the previous text projection.
+        target = downloadBookWithoutShelfEntry(book);
+        const live = await new ReaderCoreGateway(shelfOwner).loadShelfBook(book.sourceId, book.bookId, current);
+        if (live !== undefined) target = live;
+        if (live === undefined && target.addedAt === 0) target = (await core.unlistedForDisplay([target], current))[0];
+      }
+      return await core.rows(target, current, true, targeted);
+    } catch (error) {
+      const unavailable = new DownloadBookView(target);
       if (prior !== undefined && prior.ready) copyUnconfirmedVisualState(unavailable, prior);
       unavailable.error = readingOfflineFailureHint(error as Error) || '章节状态暂时无法读取';
       return unavailable;
@@ -668,7 +690,8 @@ export class SharedDownloadPresentation {
         lastFailure = '目录仍在刷新确认，请稍后再试';
         continue;
       }
-      if (!isTargetAdmitted(target)) {
+      if ((!canSelectDownloadBook(row) && !isSharedDownloadActionAllowed(action, target.capabilities)) ||
+        !isTargetAdmitted(target)) {
         failed += 1;
         lastFailure = '书籍状态或筛选条件已变化，已跳过未操作项';
         continue;
@@ -747,7 +770,7 @@ export class SharedDownloadPresentation {
     if (entry === undefined || entry.busy || !entry.view.canRetry || entry.view.generation !== generation) return;
     const row = this.paint.rows.find((item: DownloadBookView): boolean => item.key === bookKey);
     if (row === undefined) return;
-    await this.refreshBook(identity, row.book);
+    await this.refreshBook(identity, row.book, true);
   }
 
   async refreshStorage(identity: string, throwOnError: boolean = false): Promise<void> {
@@ -819,18 +842,25 @@ export class SharedDownloadPresentation {
   async read(identity: string, book: DownloadBookView, chapter: DownloadChapter, control: SharedDownloadReadingControl,
     present: (entry: DownloadReadingEntry) => void, feedback: (message: string) => void): Promise<void> {
     const opening = this.opening;
-    if (opening === undefined || !this.isCurrent(identity) || !chapter.readable() || !chapter.navigable) return;
+    if (opening === undefined || !this.isCurrent(identity) || !book.confirmed || !chapter.readable() || !chapter.navigable ||
+      (book.kind !== 'text' && book.kind !== 'manga')) return;
     const revision = ++this.readRevision;
-    const current = (): boolean => this.isCurrent(identity) && revision === this.readRevision &&
-      this.paint.rows.find(row => row.key === book.key)?.chapters.some(row => row.index === chapter.index &&
-        row.chapterId === chapter.chapterId && row.readable()) === true;
+    const active = this.openingCurrent(opening, identity);
+    const current = (): boolean => active() && revision === this.readRevision &&
+      this.paint.rows.some(live => live.key === book.key && live.confirmed && live.kind === book.kind &&
+        live.book.addedAt === book.book.addedAt && live.chapters.some(row => row.index === chapter.index &&
+          row.chapterId === chapter.chapterId && row.readable()));
     try {
-      const owner = book.book;
+      if (!current()) return;
+      if (book.book.sourceId !== 'local') await this.refreshBook(identity, book.book, true);
+      if (!current()) return;
+      const owner = this.paint.rows.find(row => row.key === book.key)?.book;
+      if (owner === undefined) return;
       const sourceLabel = owner.sourceName ?? '';
       const admitted: ShelfBook = { sourceId: owner.sourceId, bookId: owner.bookId, title: owner.title, author: owner.author,
         sourceName: owner.sourceName, coverUrl: owner.coverUrl, kind: owner.kind, addedAt: owner.addedAt,
         lastReadAt: owner.lastReadAt, readingPosition: owner.readingPosition, currentChapterIndex: owner.currentChapterIndex,
-        contentKind: owner.contentKind ?? book.kind };
+        contentKind: book.kind };
       const entry: DownloadReadingEntry = { shelfBook: admitted, chapterIndex: chapter.index, sourceLabel };
       if (owner.sourceId !== 'local') {
         const seed: RemoteReadingBookSeed = { sourceId: owner.sourceId, bookId: owner.bookId, detailUrl: owner.bookId,

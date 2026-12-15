@@ -396,7 +396,8 @@ export struct SharedDownloadScene {
       return;
     }
     this.showDetail(book.key);
-    if (!book.ready) void this.presentation.refreshBook(this.identity, book.book);
+    if (!book.ready || (book.book.sourceId !== 'local' && book.book.contentKind === undefined))
+      void this.presentation.refreshBook(this.identity, book.book);
   }
 
   private consumeBack(): boolean {
@@ -409,6 +410,11 @@ export struct SharedDownloadScene {
   }
 
   private detail(): DownloadBookView | undefined { return this.paint.rows.find(book => book.key === this.view.detailKey); }
+  private canManageChapters(): boolean {
+    const book = this.detail();
+    return book !== undefined && book.confirmed && canSelectDownloadBook(book);
+  }
+
   private chosenBook(): DownloadBookView | undefined { return this.paint.rows.find(book => book.key === this.targetBook); }
 
   private activeMenuFilter(): SharedDownloadViewState | undefined {
@@ -491,7 +497,7 @@ export struct SharedDownloadScene {
     const chapter = resolveDownloadChapterRow(this.identity, book, index, key);
     if (chapter === undefined) return;
     if (control !== undefined) {
-      if (!chapter.readable()) return;
+      if (!book.confirmed || !chapter.readable()) return;
       this.saveView();
       void this.presentation.read(this.identity, book, chapter, control, this.onRead, this.onFeedback);
       return;
@@ -796,7 +802,7 @@ export struct SharedDownloadScene {
               variant: 'tonal',
               visualSize: 'small',
               scheme: this.scheme,
-              actionEnabled: this.detail()?.confirmed === true && this.detail()?.ready === true && (this.detail()?.chapters.length ?? 0) > 0,
+              actionEnabled: this.canManageChapters() && this.detail()?.ready === true && (this.detail()?.chapters.length ?? 0) > 0,
               onAction: (): void => {
                 const book = this.detail();
                 if (!this.chaptersCurrent() || book === undefined) return;
@@ -849,7 +855,7 @@ export struct SharedDownloadScene {
             titleControlId: this.readingId(this.view.detailKey, row.index, row.chapterId, 'title'),
             actionControlId: this.readingId(this.view.detailKey, row.index, row.chapterId, 'action'),
             menuControlId: 'reader-download:chapter-menu:' + this.chapterKey(this.view.detailKey, row.index),
-            menuEnabled: this.detail()?.confirmed === true,
+            menuEnabled: this.canManageChapters(),
             isCurrent: (): boolean => this.chaptersCurrent(),
             onRead: (control: SharedDownloadReadingControl): void => this.activateChapterByKey(row.index, row.key, control),
             onActions: (): void => this.activateChapterByKey(row.index, row.key),

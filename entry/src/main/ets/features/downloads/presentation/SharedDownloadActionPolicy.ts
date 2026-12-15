@@ -47,8 +47,15 @@ export function sortDownloadBookViews(rows: DownloadBookView[], sortTitle: boole
   return rows.sort((left: DownloadBookView, right: DownloadBookView): number => compareDownloadBookViews(left, right, sortTitle));
 }
 
+export function downloadJobForBook(book: DownloadBookView, job?: SharedDownloadJob): SharedDownloadJob | undefined {
+  return job !== undefined && job.key === book.key && job.book.sourceId === book.book.sourceId &&
+    job.book.bookId === book.book.bookId && job.book.addedAt === book.book.addedAt ? job : undefined;
+}
+
 export function canSelectDownloadBook(book: DownloadBookView): boolean {
-  return book.book.sourceId !== 'local' && book.kind !== 'audio' && book.book.contentKind !== 'audio';
+  return book.book.sourceId !== 'local' && (book.book.addedAt !== 0 || book.confirmed) &&
+    (book.kind === 'text' || book.kind === 'manga') &&
+    book.kind === book.book.contentKind;
 }
 
 export function downloadBookFilterSignature(view: SharedDownloadBookFilter): string {
@@ -68,7 +75,7 @@ export function filterDownloadBookViews(
   return rows.filter((book: DownloadBookView): boolean => {
     if (view.type !== 'all' && view.type !== book.kind) return false;
     if (query.length > 0 && !`${book.book.title} ${book.book.author ?? ''}`.toLowerCase().includes(query)) return false;
-    if (view.state === 'active') return jobMap.get(book.key)?.status === 'downloading' || book.running();
+    if (view.state === 'active') return downloadJobForBook(book, jobMap.get(book.key))?.status === 'downloading' || book.running();
     if (view.state === 'saved') return book.saved() > 0;
     if (view.state === 'missing') return book.ready && book.saved() < book.total();
     return view.state === 'all';
@@ -179,10 +186,22 @@ function liveJobActionCapabilities(
   };
 }
 
-function bookCapabilities(book: DownloadBookView, job: SharedDownloadJob | undefined,
+// A missing or changed media classification must not strand a live job. Only
+// withdrawal is allowed, against the original book instance and at book scope.
+function withdrawalCapabilities(book: DownloadBookView, job?: SharedDownloadJob,
   chapters?: readonly DownloadChapter[]): SharedDownloadActionCapabilities {
-  if (!canSelectDownloadBook(book)) {
+  if (chapters !== undefined || book.book.sourceId === 'local' || job === undefined ||
+    (job.book.contentKind !== 'text' && job.book.contentKind !== 'manga'))
     return EMPTY_ACTION_CAPABILITIES;
+  const live = liveJobActionCapabilities(job);
+  return { canDownload: false, canResume: false, canDelete: false, canPause: live.canPause, canCancel: live.canCancel };
+}
+
+function bookCapabilities(book: DownloadBookView, candidate: SharedDownloadJob | undefined,
+  chapters?: readonly DownloadChapter[]): SharedDownloadActionCapabilities {
+  const job = downloadJobForBook(book, candidate);
+  if (!canSelectDownloadBook(book)) {
+    return withdrawalCapabilities(book, job, chapters);
   }
   const navigable = book.chapters.filter((chapter: DownloadChapter): boolean => chapter.navigable);
   if (chapters !== undefined) {
@@ -230,16 +249,13 @@ export function resolveEligibleBookCapabilities(
   job: SharedDownloadJob | undefined,
   chapters?: readonly DownloadChapter[],
 ): SharedDownloadActionCapabilities {
-  if (!canSelectDownloadBook(book)) {
-    return EMPTY_ACTION_CAPABILITIES;
-  }
-  if (book.confirmed) {
+  if (book.confirmed || !canSelectDownloadBook(book)) {
     return bookCapabilities(book, job, chapters);
   }
   if (chapters !== undefined || job === undefined) {
     return EMPTY_ACTION_CAPABILITIES;
   }
-  return liveJobActionCapabilities(job);
+  return liveJobActionCapabilities(downloadJobForBook(book, job));
 }
 
 export function resolveSharedDownloadActionCapabilities(books: readonly DownloadBookView[],
