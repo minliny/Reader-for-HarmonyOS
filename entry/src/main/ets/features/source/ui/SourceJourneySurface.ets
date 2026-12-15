@@ -58,6 +58,7 @@ import {
   type SourceLoginFormState,
 } from '../../../common/SourceLoginSession';
 import type { ManagedRuleSubscription, RuleSourceChange, RuleSourceChangeKind, RuleSubscriptionDraft } from '../../../common/RulesManagementContracts';
+import { SourceImportPreview } from '../application/SourceImportPreview';
 import { resolveSourceSubscriptionsPaneLoadState, SourceOrchestrator, type SourceV9CheckOptions,
   type SourceSubscriptionReview, type SourceManagementSnapshot } from '../application/SourceOrchestrator';
 import { EMPTY_SOURCE_JOURNEY, SourceJourneyPresentation, type SourceJourneySnapshot } from '../presentation/SourceJourneyPresentation';
@@ -345,7 +346,7 @@ struct SourceImportPane {
   @Prop scheme: string = 'day';
   @Prop busy: boolean = false;
   @Prop @Watch('syncGroups') catalog: SourceGroupCatalogData | undefined = undefined;
-  @Prop identity: string = '';
+  @Prop @Watch('resetImportFlow') identity: string = '';
   @Prop focusPrefix: string = '';
   host: () => SourceOrchestrator | undefined = (): SourceOrchestrator | undefined => undefined;
   isCurrent: () => boolean = (): boolean => false;
@@ -361,20 +362,14 @@ struct SourceImportPane {
   @State private draft: string = '';
   @State private subscribeImport: boolean = false;
   @State private name: string = '';
-  @State private candidates: SourceImportCandidate[] = [];
-  @State @Watch('syncCandidates') private includedRows: number[] = [];
+  @State private preview: SourceImportPreview = new SourceImportPreview();
   @State private importStrategy: number = 0;
   @State @Watch('syncGroups') private importGroup: string = '';
   @State private groupDraft: string = '';
   @State @Watch('syncResultRows') private importResult: SourceGroupedImportOutcome | undefined = undefined;
-  @State private checking: boolean = false;
-  @State private checkStage: string = '';
-  @State private reports: SourceCheckOutcome[] = [];
   @State @Watch('syncResultRows') private resultDetailExpanded: boolean = false;
-  private previewGeneration: number = 0;
   private resultGeneration: number = 0;
   private importedUrl: string = '';
-  private checkGeneration: number = 0;
   private mounted: boolean = false;
 
   private defaultSourceDraftTemplate(): string {
@@ -395,9 +390,9 @@ struct SourceImportPane {
   }
 
   private syncCandidates(): void {
-    const selected = new Set(this.includedRows);
-    const rows = this.candidates.map((row: SourceImportCandidate): ImportListRow => ({
-      generation: this.previewGeneration, index: row.index, sourceId: row.sourceId, name: row.name,
+    const selected = new Set(this.preview.includedRows);
+    const rows = this.preview.candidates.map((row: SourceImportCandidate): ImportListRow => ({
+      generation: this.preview.generation, index: row.index, sourceId: row.sourceId, name: row.name,
       supported: row.supported, included: selected.has(row.index),
     }));
     this.candidateRows.syncRows(rows, (row: ImportListRow): string => `candidate:${row.index}:${row.sourceId}`,
@@ -419,28 +414,26 @@ struct SourceImportPane {
 
   aboutToDisappear(): void {
     this.mounted = false;
-    ++this.checkGeneration;
-    this.checking = false;
+    this.preview.replace([]);
   }
 
   private async previewImport(orchestrator: SourceOrchestrator): Promise<void> {
     const provider = this.importMode === 1 ? this.url.trim() : '';
     const text = this.importMode === 2 ? this.draft : await orchestrator.fetchDocument(this.identity, provider);
-    if (text === undefined || orchestrator !== this.host()) return;
-    this.candidates = orchestrator.sourceDocument(text, this.creating);
-    ++this.previewGeneration;
+    if (text === undefined || !this.mounted || orchestrator !== this.host()) return;
+    this.preview.replace(orchestrator.sourceDocument(text, this.creating));
+    this.syncCandidates();
     this.importedUrl = provider;
     this.resultDetailExpanded = false;
-    this.includedRows = this.candidates.filter((row: SourceImportCandidate): boolean => row.supported)
-      .map((row: SourceImportCandidate): number => row.index);
   }
 
   private async finishImport(orchestrator: SourceOrchestrator): Promise<void> {
+    if (!this.mounted || !this.preview.canImport()) return;
     const strategy: SourceImportGroupStrategy = this.importStrategy === 0 ? 'preserve' : this.importStrategy === 1 ? 'fill' : 'all';
     const search = this.captureImportSearchAction?.();
     const result = await orchestrator.commitImport(this.identity, {
-      candidates: this.candidates,
-      includedIndexes: this.includedRows,
+      candidates: this.preview.candidates,
+      includedIndexes: this.preview.includedRows,
       strategy,
       groupId: this.importGroup,
       groupName: this.groupDraft,
@@ -457,36 +450,23 @@ struct SourceImportPane {
 
   private async runPreImportChecks(): Promise<void> {
     const orchestrator = this.host();
-    if (!this.isCurrent() || orchestrator === undefined || this.checking) return;
-    const generation = ++this.checkGeneration;
-    const active = (): boolean => this.mounted && this.host() === orchestrator && this.checkGeneration === generation;
+    if (!this.mounted || orchestrator === undefined || this.busy || !this.acceptsAction()) return;
+    const identity = this.identity;
     const options: SourceV9CheckOptions = { mode: 'search', levels: ['L1', 'L2'], keyword: '' };
-    this.checking = true;
-    this.onError('');
-    this.reports = [];
-    const included = new Set(this.includedRows);
-    const selected = this.candidates.filter((candidate: SourceImportCandidate): boolean =>
-      candidate.supported && included.has(candidate.index));
-    try {
-      for (const candidate of selected) {
-        if (!active()) break;
-        try {
-          const result = await orchestrator.check(this.identity, candidate.sourceId, options, active,
-            (stage: string): void => { if (active()) this.checkStage = `${this.reports.length + 1}/${selected.length} · ${stage}`; },
-            candidate.bookSource);
-          if (result !== undefined && active()) this.reports = this.reports.concat([result]);
-        } catch (error) {
-          if (active()) this.onError(`${candidate.sourceId} · ${errorMessageOf(error)}`);
-        }
-      }
-    } finally {
-      if (active()) { this.checking = false; this.checkStage = ''; }
-    }
+    await this.preview.check(
+      (): boolean => this.mounted && this.identity === identity && this.isCurrent() && this.host() === orchestrator,
+      (row: SourceImportCandidate, active: () => boolean, stage: (value: string) => void): Promise<SourceCheckOutcome | undefined> =>
+        orchestrator.check(identity, row.sourceId, options, active, stage, row.bookSource));
+  }
+
+  private clearPreview(): void {
+    this.preview.replace([]);
+    this.syncCandidates();
   }
 
   private importStep(): number {
     if (this.importResult !== undefined) return 3;
-    if (this.candidates.length > 0) return 2;
+    if (this.preview.candidates.length > 0) return 2;
     return 1;
   }
 
@@ -504,12 +484,9 @@ struct SourceImportPane {
     this.importGroup = '';
     this.groupDraft = '';
     this.importedUrl = '';
-    this.candidates = [];
-    this.includedRows = [];
+    this.clearPreview();
     this.importResult = undefined;
     this.resultDetailExpanded = false;
-    this.reports = [];
-    this.checkStage = '';
   }
 
   @Builder
@@ -554,7 +531,7 @@ struct SourceImportPane {
         onPrimary: (): void => { if (this.acceptsAction()) this.onReturnToCatalog(); },
         onCircle: (): void => { if (this.acceptsAction()) this.resetImportFlow(); },
       });
-    } else if (this.candidates.length === 0) {
+    } else if (this.preview.candidates.length === 0) {
       SourceActionDock({
         preferences: this.preferences,
         scheme: this.scheme,
@@ -576,15 +553,15 @@ struct SourceImportPane {
       SourceActionDock({
         preferences: this.preferences,
         scheme: this.scheme,
-        primaryLabel: this.creating ? '创建书源' : `导入已选 (${this.includedRows.length})`,
+        primaryLabel: this.creating ? '创建书源' : `导入已选 (${this.preview.includedRows.length})`,
         primaryFocusId: 'reader-source-v9-import-commit',
         primaryIcon: 'check',
-        primaryEnabled: this.includedRows.length > 0 && !this.checking && !this.busy,
+        primaryEnabled: this.preview.canImport() && !this.busy,
         showCircle: true,
         circleFocusId: 'reader-source-v9-import-back',
         circleLabel: '上一步',
         circleIcon: 'back',
-        circleEnabled: !this.checking && !this.busy,
+        circleEnabled: !this.preview.checking && !this.busy,
         circleOnLeft: true,
         viewportWidth: this.viewportWidth,
         horizontalGutter: false,
@@ -592,12 +569,7 @@ struct SourceImportPane {
           if (this.acceptsAction()) void this.runTask((host): Promise<void> => this.finishImport(host));
         },
         onCircle: (): void => {
-          if (!this.checking && this.acceptsAction()) {
-            this.candidates = [];
-            this.includedRows = [];
-            this.reports = [];
-            this.checkStage = '';
-          }
+          if (!this.preview.checking && this.acceptsAction()) this.clearPreview();
         },
       });
     }
@@ -658,7 +630,7 @@ struct SourceImportPane {
                   .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
                   .onClick((): void => { this.resultDetailExpanded = !this.resultDetailExpanded; });
               }
-            } else if (this.candidates.length === 0) {
+            } else if (this.preview.candidates.length === 0) {
               if (this.creating) {
                 Text('填写一个小说或漫画书源的 JSON。书源名称和公开 HTTP(S) 地址必填，已有地址不能重复创建。')
                   .fontSize(14).lineHeight('20fp').fontColor(readerAppColor('TOK_INK', this.scheme));
@@ -741,7 +713,7 @@ struct SourceImportPane {
               }
             } else {
               Column() {
-                Text(`静态校验 · 共 ${this.candidates.length} 项`)
+                Text(`静态校验 · 共 ${this.preview.candidates.length} 项`)
                   .fontSize(14).lineHeight('20fp').fontWeight(FontWeight.Medium)
                   .fontColor(readerAppColor('TOK_INK', this.scheme));
               }.id('reader-source-v9-import-review').width('100%').alignItems(HorizontalAlign.Start).padding({ top: 6, bottom: 4 });
@@ -768,7 +740,7 @@ struct SourceImportPane {
             }
           }, (row: SourceGroupedImportDetailRow): string => this.resultRows.renderKey(row));
         }
-        if (this.importResult === undefined && this.candidates.length > 0) {
+        if (this.importResult === undefined && this.preview.candidates.length > 0) {
           LazyForEach(this.candidateRows, (row: ImportListRow): void => {
             ListItem() {
               Row({ space: 10 }) {
@@ -783,15 +755,11 @@ struct SourceImportPane {
                 .opacity(row.supported ? 1 : 0.55)
                 .accessibilityRole(AccessibilityRoleType.CHECKBOX)
                 .accessibilityText(row.name).accessibilityChecked(row.included)
-                .enabled(row.supported && !this.busy && !this.checking)
+                .enabled(row.supported && !this.busy && !this.preview.checking)
                 .onClick((): void => {
-                  if (!this.mounted || row.generation !== this.previewGeneration || !row.supported ||
-                    this.checking || !this.acceptsAction()) return;
-                  if (this.includedRows.includes(row.index)) {
-                    this.includedRows = this.includedRows.filter((index: number): boolean => index !== row.index);
-                  } else {
-                    this.includedRows = this.includedRows.concat([row.index]);
-                  }
+                  if (!this.mounted || this.busy || !this.acceptsAction()) return;
+                  this.preview.toggle(row.generation, row.index);
+                  this.syncCandidates();
                 });
             }
           }, (row: ImportListRow): string => this.candidateRows.renderKey(row));
@@ -836,12 +804,15 @@ struct SourceImportPane {
                 scheme: this.scheme,
                 busy: this.busy,
                 variant: 'tonal',
-                actionEnabled: this.includedRows.length > 0 && !this.checking,
+                actionEnabled: this.preview.canImport(),
                 acceptsAction: this.acceptsAction,
                 onAction: (): void => { void this.runPreImportChecks(); },
               });
-              if (this.reports.length > 0 || this.checking) {
-                SourceCheckReportsView({ scheme: this.scheme, checkStage: this.checkStage, reports: this.reports });
+              if (this.preview.error.length > 0) {
+                ReaderPageState({ variant: 'inline', message: this.preview.error, padded: false });
+              }
+              if (this.preview.reports.length > 0 || this.preview.checking) {
+                SourceCheckReportsView({ scheme: this.scheme, checkStage: this.preview.stage, reports: this.preview.reports });
               }
             }.width('100%').alignItems(HorizontalAlign.Start);
           }
@@ -3072,7 +3043,8 @@ export struct SourceJourneySurface {
           identity: this.identity,
           focusPrefix: this.focus,
           host: (): SourceOrchestrator | undefined => this.host(),
-          isCurrent: (): boolean => this.current(),
+          // The outgoing pane stays mounted for its pop animation.
+          isCurrent: (): boolean => this.current() && this.pane === 'import' && !this.paneMoving,
           acceptsAction: (): boolean => this.acceptsAction(),
           runTask: (action: (host: SourceOrchestrator) => Promise<void>): Promise<void> => this.run(action),
           captureImportSearchAction: this.captureImportSearchAction,

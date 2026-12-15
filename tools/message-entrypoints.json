@@ -1245,6 +1245,17 @@
       "status": "registered-source-entry"
     },
     {
+      "id": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets#SourceImportPane.build::shared.page-state",
+      "file": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets",
+      "owner": "SourceImportPane",
+      "member": "build",
+      "family": "shared.page-state",
+      "category": "书源导入预览的临时检测错误",
+      "effectiveHost": "当前导入页的检测区按本次预览和勾选显示失败项，保留同批报告与直接导入入口。写入告警仍由父页管理。",
+      "retireRule": "改选、重新检测、替换预览或退出时清除。退场开始、宿主或预览代次改变、当前项结算后拒绝旧回调。",
+      "status": "registered-source-entry"
+    },
+    {
       "id": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets#SourceSubscriptionsPane.build::shared.page-state",
       "file": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets",
       "owner": "SourceSubscriptionsPane",
