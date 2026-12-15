@@ -557,3 +557,350 @@ test('S-01, Library47 capability gate, postApplyLiveDb back-observation, and dat
     }
   });
 });
+
+test('Track 2D Gap 3 (real Core): portable committedHistorical and retired-owner resourceStatus converge cleanly without sticking restore.json', async (t) => {
+  await t.test('portable apply converges when library.package.restore.status is committedHistorical', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'reader-2d-gap3-apply-hist-'));
+    const recoveryDir = join(root, 'reader-local-recovery');
+    const dataDirectory = join(root, 'target-core');
+    const password = resolveCoreRecoveryPassphrase('');
+    let source: Runtime | undefined;
+    let target: Runtime | undefined;
+    try {
+      await mkdir(recoveryDir, { recursive: true });
+      source = await createRealCoreCliRuntime({ dataDirectory: join(root, 'source-core'), freshStorageFormat: 'library50' });
+      await source.request('bookshelf.add', { sourceId: 'gap3', bookId: 'b1', title: 'Book 1', author: '' });
+      const firstArchive = await exportPackage(source, password);
+      await source.request('bookshelf.add', { sourceId: 'gap3', bookId: 'b2', title: 'Book 2', author: '' });
+      const secondArchive = await exportPackage(source, password);
+      await source.close();
+      source = undefined;
+
+      target = await createRealCoreCliRuntime({ dataDirectory, filesDir: root, freshStorageFormat: 'library50' });
+      const rollback = await exportPackage(target, password);
+      const op1 = `quarantined-v1-${randomUUID()}`;
+      const op2 = `quarantined-v1-${randomUUID()}`;
+      await target.request('library.package.restore.apply', {
+        operationId: op1, packageSha256: firstArchive.packageSha256, content: firstArchive.content, password, quarantineRestoredRules: true,
+      });
+      await target.request('library.package.restore.apply', {
+        operationId: op2, packageSha256: secondArchive.packageSha256, content: secondArchive.content, password, quarantineRestoredRules: true,
+      });
+      assert.equal((await target.request('library.package.restore.status', {
+        operationId: op1, packageSha256: firstArchive.packageSha256,
+      })).data['status'], 'committedHistorical');
+
+      const header = new TextEncoder().encode(JSON.stringify({ ...firstArchive, rows: [] }));
+      const lenPrefix = new Uint8Array(4);
+      new DataView(lenPrefix.buffer).setUint32(0, header.byteLength);
+      const packagePath = join(recoveryDir, 'pending.readerbackup');
+      await sealPlainRecoveryFile(packagePath, async emit => {
+        await emit(lenPrefix);
+        await emit(header);
+      });
+      await writeFile(join(recoveryDir, 'rollback.metadata'), rollback.content, 'utf8');
+      const journalPath = join(recoveryDir, 'restore.json');
+      await writeFile(journalPath, JSON.stringify({
+        schemaVersion: 1,
+        operationId: op1,
+        packageSha256: firstArchive.packageSha256,
+        bundleSha256: createHash('sha256').update(await readFile(packagePath)).digest('hex'),
+        rollbackKind: 'portable',
+        rollbackSha256: rollback.packageSha256,
+        unprotected: true,
+      }), 'utf8');
+
+      const gateway = new LocalRecoveryGateway(target as never);
+      const outcome = await gateway.resumePackage('');
+      assert.equal(outcome.state, 'restored');
+      assert.equal(await gateway.pendingRecovery(), undefined);
+      await assert.rejects(readFile(journalPath, 'utf8'));
+    } finally {
+      await target?.close();
+      await source?.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  await t.test('portable rollback converges as rolledBack + rollbackSuperseded when rollback parent is committedHistorical', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'reader-2d-gap3-rb-hist-'));
+    const recoveryDir = join(root, 'reader-local-recovery');
+    const dataDirectory = join(root, 'target-core');
+    const password = resolveCoreRecoveryPassphrase('');
+    let source: Runtime | undefined;
+    let target: Runtime | undefined;
+    try {
+      await mkdir(recoveryDir, { recursive: true });
+      source = await createRealCoreCliRuntime({ dataDirectory: join(root, 'source-core'), freshStorageFormat: 'library50' });
+      await source.request('bookshelf.add', { sourceId: 'gap3', bookId: 'b1', title: 'Book 1', author: '' });
+      const incoming = await exportPackage(source, password);
+      await source.close();
+      source = undefined;
+
+      target = await createRealCoreCliRuntime({ dataDirectory, filesDir: root, freshStorageFormat: 'library50' });
+      await target.request('bookshelf.add', { sourceId: 'gap3', bookId: 'orig', title: 'Orig', author: '' });
+      const rollbackSnapshot = await exportPackage(target, password);
+      const opId = `quarantined-v1-${randomUUID()}`;
+      const rollbackParent = `rollback-v1-${opId.slice('quarantined-v1-'.length)}`;
+      await target.request('library.package.restore.apply', {
+        operationId: rollbackParent, packageSha256: rollbackSnapshot.packageSha256, content: rollbackSnapshot.content, password,
+      });
+      await target.request('library.package.restore.apply', {
+        operationId: `quarantined-v1-${randomUUID()}`, packageSha256: incoming.packageSha256, content: incoming.content, password, quarantineRestoredRules: true,
+      });
+
+      const header = new TextEncoder().encode(JSON.stringify({ ...incoming, rows: [] }));
+      const lenPrefix = new Uint8Array(4);
+      new DataView(lenPrefix.buffer).setUint32(0, header.byteLength);
+      const packagePath = join(recoveryDir, 'pending.readerbackup');
+      await sealPlainRecoveryFile(packagePath, async emit => {
+        await emit(lenPrefix);
+        await emit(header);
+      });
+      await writeFile(join(recoveryDir, 'rollback.metadata'), rollbackSnapshot.content, 'utf8');
+      const journalPath = join(recoveryDir, 'restore.json');
+      await writeFile(journalPath, JSON.stringify({
+        schemaVersion: 1,
+        operationId: opId,
+        packageSha256: incoming.packageSha256,
+        bundleSha256: createHash('sha256').update(await readFile(packagePath)).digest('hex'),
+        rollbackKind: 'portable',
+        rollbackSha256: rollbackSnapshot.packageSha256,
+        rollbackRequested: true,
+        unprotected: true,
+      }), 'utf8');
+
+      const gateway = new LocalRecoveryGateway(target as never);
+      const outcome = await gateway.rollbackPackage('');
+      assert.deepEqual(outcome, { state: 'rolledBack', rollbackSuperseded: true });
+      assert.equal(await gateway.pendingRecovery(), undefined);
+      await assert.rejects(readFile(journalPath, 'utf8'));
+    } finally {
+      await target?.close();
+      await source?.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  await t.test('restoreOriginal converges cleanly when resourceStatus sees retired owner (parentStatus=historical or parentHistorical error)', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'reader-2d-gap3-res-hist-'));
+    const recoveryDir = join(root, 'reader-local-recovery');
+    const dataDirectory = join(root, 'target-core');
+    const password = resolveCoreRecoveryPassphrase('');
+    let source: Runtime | undefined;
+    let target: Runtime | undefined;
+    try {
+      await mkdir(recoveryDir, { recursive: true });
+      source = await createRealCoreCliRuntime({ dataDirectory: join(root, 'source-core'), freshStorageFormat: 'library50' });
+      const originalBytes = new Uint8Array(Buffer.from('第一章 原书\n正文。'));
+      const originalSha = createHash('sha256').update(originalBytes).digest('hex');
+      const bookId = `local:${originalSha}`;
+      await source.request('local_book.import', {
+        bookId,
+        bytesBase64: Buffer.from(originalBytes).toString('base64'),
+        fileName: 'orig.txt',
+      });
+      await source.request('bookshelf.add', { sourceId: 'local', bookId, title: 'Orig', author: '' });
+      const exported = await source.request('library.package.export', { password });
+      const inspected = await source.request('library.package.inspect', {
+        content: exported.data['content'],
+        password,
+        includeLocalOriginals: true,
+      });
+      const rows = (inspected.data['localOriginals'] as Array<Record<string, unknown>>).map(item => ({
+        ...item,
+        included: true,
+      }));
+      const supersedeBytes = exported.data['content'] as string;
+      const supersedeSha = exported.data['packageSha256'] as string;
+      await source.close();
+      source = undefined;
+
+      target = await createRealCoreCliRuntime({ dataDirectory, filesDir: root, freshStorageFormat: 'library50' });
+      const rollback = await exportPackage(target, password);
+      const op1 = `quarantined-v1-${randomUUID()}`;
+      const packageSha256 = exported.data['packageSha256'] as string;
+      await target.request('library.package.restore.apply', {
+        operationId: op1,
+        packageSha256,
+        content: exported.data['content'],
+        password,
+        quarantineRestoredRules: true,
+      });
+
+      const header = new TextEncoder().encode(JSON.stringify({
+        content: exported.data['content'],
+        packageSha256,
+        rows,
+      }));
+      const lenPrefix = new Uint8Array(4);
+      new DataView(lenPrefix.buffer).setUint32(0, header.byteLength);
+      const packagePath = join(recoveryDir, 'pending.readerbackup');
+      await sealPlainRecoveryFile(packagePath, async emit => {
+        await emit(lenPrefix);
+        await emit(header);
+        await emit(originalBytes);
+      });
+      await writeFile(join(recoveryDir, 'rollback.metadata'), rollback.content, 'utf8');
+      const journalPath = join(recoveryDir, 'restore.json');
+      await writeFile(journalPath, JSON.stringify({
+        schemaVersion: 1,
+        operationId: op1,
+        packageSha256,
+        bundleSha256: createHash('sha256').update(await readFile(packagePath)).digest('hex'),
+        rollbackKind: 'portable',
+        rollbackSha256: rollback.packageSha256,
+        unprotected: true,
+      }), 'utf8');
+
+      // Supersede op1 right after applyMetadata saw committedCurrent and before library.resource.restore.status runs.
+      let superseded = false;
+      const runtime = {
+        ...target,
+        async request(method: string, params: Record<string, unknown>) {
+          assert.ok(target);
+          if (!superseded && method === 'library.resource.restore.status') {
+            superseded = true;
+            await target.request('library.package.restore.apply', {
+              operationId: `quarantined-v1-${randomUUID()}`,
+              packageSha256: supersedeSha,
+              content: supersedeBytes,
+              password,
+              quarantineRestoredRules: true,
+            });
+          }
+          return target.request(method, params);
+        },
+      };
+
+      const gateway = new LocalRecoveryGateway(runtime as never);
+      const outcome = await gateway.resumePackage('');
+      assert.equal(outcome.state, 'restored');
+      assert.equal(superseded, true);
+      assert.equal(await gateway.pendingRecovery(), undefined);
+      await assert.rejects(readFile(journalPath, 'utf8'));
+    } finally {
+      await target?.close();
+      await source?.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  await t.test('restoreOriginal converges when resourceStatus returns finalized with parentStatus=historical', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'reader-2d-gap3-fin-hist-'));
+    const recoveryDir = join(root, 'reader-local-recovery');
+    const dataDirectory = join(root, 'target-core');
+    const password = resolveCoreRecoveryPassphrase('');
+    let source: Runtime | undefined;
+    let target: Runtime | undefined;
+    try {
+      await mkdir(recoveryDir, { recursive: true });
+      source = await createRealCoreCliRuntime({ dataDirectory: join(root, 'source-core'), freshStorageFormat: 'library50' });
+      const originalBytes = new Uint8Array(Buffer.from('第一章 已完成原书\n正文。'));
+      const originalSha = createHash('sha256').update(originalBytes).digest('hex');
+      const bookId = `local:${originalSha}`;
+      await source.request('local_book.import', {
+        bookId,
+        bytesBase64: Buffer.from(originalBytes).toString('base64'),
+        fileName: 'done.txt',
+      });
+      await source.request('bookshelf.add', { sourceId: 'local', bookId, title: 'Done', author: '' });
+      const exported = await source.request('library.package.export', { password });
+      const inspected = await source.request('library.package.inspect', {
+        content: exported.data['content'],
+        password,
+        includeLocalOriginals: true,
+      });
+      const rows = (inspected.data['localOriginals'] as Array<Record<string, unknown>>).map(item => ({
+        ...item,
+        included: true,
+      }));
+      await source.close();
+      source = undefined;
+
+      target = await createRealCoreCliRuntime({ dataDirectory, filesDir: root, freshStorageFormat: 'library50' });
+      const rollback = await exportPackage(target, password);
+      const op1 = `quarantined-v1-${randomUUID()}`;
+      const packageSha256 = exported.data['packageSha256'] as string;
+      const header = new TextEncoder().encode(JSON.stringify({
+        content: exported.data['content'],
+        packageSha256,
+        rows,
+      }));
+      const lenPrefix = new Uint8Array(4);
+      new DataView(lenPrefix.buffer).setUint32(0, header.byteLength);
+      const packagePath = join(recoveryDir, 'pending.readerbackup');
+      await sealPlainRecoveryFile(packagePath, async emit => {
+        await emit(lenPrefix);
+        await emit(header);
+        await emit(originalBytes);
+      });
+      await writeFile(join(recoveryDir, 'rollback.metadata'), rollback.content, 'utf8');
+      const bundleSha256 = createHash('sha256').update(await readFile(packagePath)).digest('hex');
+      const journalPath = join(recoveryDir, 'restore.json');
+      await writeFile(journalPath, JSON.stringify({
+        schemaVersion: 1,
+        operationId: op1,
+        packageSha256,
+        bundleSha256,
+        rollbackKind: 'portable',
+        rollbackSha256: rollback.packageSha256,
+        unprotected: true,
+      }), 'utf8');
+
+      // Apply op1, finalize the original in Core, and then supersede op1 with a second restore.
+      const firstGateway = new LocalRecoveryGateway(target as never);
+      await target.request('library.package.restore.apply', {
+        operationId: op1,
+        packageSha256,
+        content: exported.data['content'],
+        password,
+        quarantineRestoredRules: true,
+      });
+      const childOpId = 'resource-' + createHash('sha256').update(
+        JSON.stringify([op1, 'local', bookId, originalSha]),
+      ).digest('hex');
+      const binding: Record<string, unknown> = {
+        schemaVersion: 1,
+        parentOperationId: op1,
+        packageSha256,
+        bundleSha256,
+        childOperationId: childOpId,
+        bookId,
+        originalSha256: originalSha,
+        originalBytes: originalBytes.byteLength,
+        sourceFormat: 'txt',
+      };
+      const statusBefore = await target.request('library.resource.restore.status', { binding: binding as never });
+      const expectation = statusBefore.data['originalExpectation'] as Record<string, unknown>;
+      binding['targetBasis'] = expectation['basis'];
+      const stagePath = join(root, 'stage-done.txt');
+      await writeFile(stagePath, originalBytes);
+      const parsed = await target.request('import.parse', {
+        kind: 'localBook',
+        input: { bookId, fileName: 'done.txt', filePath: stagePath, originalExpectation: expectation, resourceRestoreBinding: binding as never },
+      });
+      const persisted = await target.request('library.resource.restore.persist', { binding: binding as never, parsed: parsed.data as never });
+      await target.request('import.finalize', { rollbackToken: persisted.data['rollbackToken'] as never });
+      await target.request('library.package.restore.apply', {
+        operationId: `quarantined-v1-${randomUUID()}`,
+        packageSha256,
+        content: exported.data['content'],
+        password,
+        quarantineRestoredRules: true,
+      });
+      const resAfter = await target.request('library.resource.restore.status', { binding: binding as never });
+      assert.equal(resAfter.data['status'], 'finalized');
+      assert.equal(resAfter.data['parentStatus'], 'historical');
+
+      const outcome = await firstGateway.resumePackage('');
+      assert.equal(outcome.state, 'restored');
+      assert.equal(await firstGateway.pendingRecovery(), undefined);
+      await assert.rejects(readFile(journalPath, 'utf8'));
+    } finally {
+      await target?.close();
+      await source?.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});

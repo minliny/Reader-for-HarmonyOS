@@ -114,6 +114,7 @@ interface Journal extends Preview {
   rollbackOperationId?: string;
   rollbackDispatchLiveDb?: LocalRecoveryLiveDatabaseProof;
   rollbackCompleted?: true;
+  rollbackStatus?: 'current' | 'historical';
   postApplyLiveDb?: LocalRecoveryLiveDatabaseProof;
   origin?: 'system';
   unprotected?: true;
@@ -121,8 +122,19 @@ interface Journal extends Preview {
 
 type Admission = () => Promise<void>;
 type RecoverResult = LocalRecoveryOutcome | WebDavMetadataCapture;
-interface MetadataCommit { committed: boolean; dispatched: boolean; }
+interface MetadataCommit { committed: boolean; currentOwner: boolean; dispatched: boolean; }
+type ResourceStatusResult =
+  | { owner: 'current'; receipt: JsonObject }
+  | { owner: 'historical'; finalized: boolean };
+type ResourceRestoreOutcome = 'alreadyFinalized' | 'restored' | 'retiredOwner';
 const ALWAYS_CURRENT = (): boolean => true;
+
+const SUPPORTED_PHYSICAL_BACKUP_FORMATS: ReadonlyMap<string, number> = new Map<string, number>([
+  ['library47', 47],
+  ['library48', 48],
+  ['library49', 49],
+  ['library50', 50],
+]);
 
 const MAX_HEADER_BYTES = 28 * 1024 * 1024;
 const MAX_ORIGINAL_BYTES = 64 * 1024 * 1024;
@@ -456,6 +468,7 @@ export class LocalRecoveryGateway {
       if (!await receive(path)) return { state: 'cancelled' };
       const archive = await this.open(path, work, passphrase, current, { bundleSha256 });
       const status = await this.parentStatus(operationId, archive.packageSha256);
+      if (status === 'committedHistorical') return { state: 'restored' };
       if (status !== 'missing' && status !== 'committedCurrent') return { state: 'interrupted' };
       return this.accept(work, archive, bundleSha256, passphrase,
         async (): Promise<void> => this.checkCurrent(current), operationId, path);
@@ -539,7 +552,7 @@ export class LocalRecoveryGateway {
       await admit?.();
       if (journal.rollbackCompleted === true) {
         await this.finishJournal();
-        return { state: 'rolledBack' };
+        return this.rollbackOutcome(journal);
       }
       return action();
     }, true);
@@ -580,12 +593,15 @@ export class LocalRecoveryGateway {
 
   private async rollback(work: string, journal: Journal, passphrase: string, admit?: Admission,
     portable?: Archive, options?: LocalRecoveryRollbackOptions): Promise<LocalRecoveryOutcome> {
-    if (journal.rollbackKind === 'physical') {
-      await admit?.();
-      if (journal.rollbackCompleted === true) {
-        await this.finishJournal();
-        return { state: 'rolledBack' };
+    await admit?.();
+    if (journal.rollbackCompleted === true) {
+      if (journal.rollbackKind === 'portable' && portable === undefined && journal.unprotected !== true) {
+        await this.loadPortableRollback(journal, passphrase);
       }
+      await this.finishJournal();
+      return this.rollbackOutcome(journal);
+    }
+    if (journal.rollbackKind === 'physical') {
       if (journal.rollbackDispatched === true && options?.confirmDiscardChanges !== true) {
         return this.reconcileDispatchedPhysicalRollback(journal);
       }
@@ -638,10 +654,11 @@ export class LocalRecoveryGateway {
         throw error;
       }
       if (receipt['operationId'] !== operationId || receipt['restored'] !== true ||
-        receipt['backupId'] !== journal.rollbackId || receipt['sha256'] !== journal.rollbackSha256) {
+        !this.validPhysicalBackupReceipt(receipt, journal)) {
         return { state: 'interrupted' };
       }
       journal.rollbackCompleted = true;
+      journal.rollbackStatus = 'current';
       await this.saveJournal(journal);
     } else {
       const archive = portable ?? await this.loadPortableRollback(journal, passphrase);
@@ -650,26 +667,43 @@ export class LocalRecoveryGateway {
       const applied = await this.applyMetadata(parent, archive, passphrase, false, admit);
       if (!applied.committed) return { state: 'interrupted' };
       const authorize = applied.dispatched ? undefined : admit;
-      for (let index = 0; index < archive.rows.length; index++) {
-        const row = archive.rows[index], original = row.original;
-        if (original === null || !this.canMaterialize(original)) continue;
-        const retained = await this.retained(original, ALWAYS_CURRENT);
-        if (retained === undefined) continue;
-        const path = this.originalPath(work, index, original);
-        await this.copyArchive(retained, path, ALWAYS_CURRENT, original.sha256, original.byteLength);
-        try { await this.restoreOriginal(path, row.bookId, original, parent, identity, authorize); }
-        finally { await this.unlink(path).catch((): void => {}); }
+      let superseded = !applied.currentOwner;
+      if (!superseded) {
+        for (let index = 0; index < archive.rows.length; index++) {
+          const row = archive.rows[index], original = row.original;
+          if (original === null || !this.canMaterialize(original)) continue;
+          const retained = await this.retained(original, ALWAYS_CURRENT);
+          if (retained === undefined) continue;
+          const path = this.originalPath(work, index, original);
+          await this.copyArchive(retained, path, ALWAYS_CURRENT, original.sha256, original.byteLength);
+          let result: ResourceRestoreOutcome;
+          try { result = await this.restoreOriginal(path, row.bookId, original, parent, identity, authorize); }
+          finally { await this.unlink(path).catch((): void => {}); }
+          if (result === 'retiredOwner') {
+            superseded = true;
+            break;
+          }
+        }
       }
       await authorize?.();
+      journal.rollbackCompleted = true;
+      journal.rollbackStatus = superseded ? 'historical' : 'current';
+      await this.saveJournal(journal);
     }
     await this.finishJournal();
-    return { state: 'rolledBack' };
+    return this.rollbackOutcome(journal);
   }
 
   private async apply(work: string, archive: Archive, journal: Journal, passphrase: string,
     admit?: Admission): Promise<LocalRecoveryOutcome> {
     const applied = await this.applyMetadata(journal.operationId, archive, passphrase, true, admit);
     if (!applied.committed) return { state: 'interrupted' };
+    const authorize = applied.dispatched ? undefined : admit;
+    if (!applied.currentOwner) {
+      await authorize?.();
+      await this.finishJournal();
+      return { state: 'restored' };
+    }
     if (!applied.dispatched) {
       await this.runtime?.reconcileLibraryActivationFence?.(true);
     }
@@ -677,13 +711,17 @@ export class LocalRecoveryGateway {
       journal.postApplyLiveDb = await this.observeLiveDatabaseProof();
       await this.saveJournal(journal);
     }
-    const authorize = applied.dispatched ? undefined : admit;
     for (let index = 0; index < archive.rows.length; index++) {
       const row = archive.rows[index];
       if (row.included && row.original !== null) {
         const path = this.originalPath(work, index, row.original);
-        const restored = await this.restoreOriginal(path, row.bookId, row.original, journal.operationId, journal, authorize);
-        if (restored && journal.rollbackKind === 'physical') {
+        const result = await this.restoreOriginal(path, row.bookId, row.original, journal.operationId, journal, authorize);
+        if (result === 'retiredOwner') {
+          await authorize?.();
+          await this.finishJournal();
+          return { state: 'restored' };
+        }
+        if (result === 'restored' && journal.rollbackKind === 'physical') {
           journal.postApplyLiveDb = await this.observeLiveDatabaseProof();
           await this.saveJournal(journal);
         }
@@ -701,6 +739,10 @@ export class LocalRecoveryGateway {
     return receipt['status'];
   }
 
+  private async isParentRetired(operationId: string, packageSha256: string): Promise<boolean> {
+    return await this.parentStatus(operationId, packageSha256) === 'committedHistorical';
+  }
+
   private async applyMetadata(operationId: string, archive: Archive, passphrase: string, quarantine: boolean,
     admit?: Admission): Promise<MetadataCommit> {
     let status = await this.parentStatus(operationId, archive.packageSha256);
@@ -713,7 +755,11 @@ export class LocalRecoveryGateway {
       await this.request('library.package.restore.apply', params, PACKAGE_REQUEST_TIMEOUT_MS);
       status = await this.parentStatus(operationId, archive.packageSha256);
     }
-    return { committed: status === 'committedCurrent', dispatched: dispatch };
+    return {
+      committed: status === 'committedCurrent' || status === 'committedHistorical',
+      currentOwner: status === 'committedCurrent',
+      dispatched: dispatch,
+    };
   }
 
   private async finishJournal(): Promise<void> {
@@ -774,14 +820,16 @@ export class LocalRecoveryGateway {
   }
 
   private async restoreOriginal(path: string, bookId: string, original: Original, parent: string,
-    identity: Preview, admit?: Admission): Promise<boolean> {
+    identity: Preview, admit?: Admission): Promise<ResourceRestoreOutcome> {
     const childOperationId = 'resource-' + await recoveryDigest(recoveryUtf8(
       JSON.stringify([parent, 'local', bookId, original.sha256])));
     const binding: JsonObject = { schemaVersion: 1, parentOperationId: parent,
       packageSha256: identity.packageSha256, bundleSha256: identity.bundleSha256, childOperationId, bookId,
       originalSha256: original.sha256, originalBytes: original.byteLength, sourceFormat: original.sourceFormat };
-    let receipt = await this.resourceStatus(binding);
-    if (receipt['status'] === 'finalized') return false;
+    let statusResult = await this.resourceStatus(binding, parent, identity.packageSha256);
+    if (statusResult.owner === 'historical') return 'retiredOwner';
+    let receipt = statusResult.receipt;
+    if (receipt['status'] === 'finalized') return 'alreadyFinalized';
     // Retain and verify original bytes before Core makes the book readable.
     const runtime = this.requireRuntime();
     const materialized = await runtime.localBooks.prepareSystemLocalBookInput(fileUri.getUriFromPath(path));
@@ -803,25 +851,55 @@ export class LocalRecoveryGateway {
           bookId, fileName: input.fileName, filePath: commit.path, originalExpectation: expectation,
           resourceRestoreBinding: binding,
         } });
-        await this.request('library.resource.restore.persist', { binding, parsed }, PACKAGE_REQUEST_TIMEOUT_MS);
-        receipt = await this.resourceStatus(binding);
+        try {
+          await this.request('library.resource.restore.persist', { binding, parsed }, PACKAGE_REQUEST_TIMEOUT_MS);
+        } catch (error) {
+          if (await this.isParentRetired(parent, identity.packageSha256)) return 'retiredOwner';
+          throw error;
+        }
+        statusResult = await this.resourceStatus(binding, parent, identity.packageSha256);
+        if (statusResult.owner === 'historical') return 'retiredOwner';
+        receipt = statusResult.receipt;
       }
       if (receipt['status'] === 'persisted') {
-        await this.request('import.finalize', { rollbackToken: this.object(receipt['rollbackToken']) });
-        receipt = await this.resourceStatus(binding);
+        try {
+          await this.request('import.finalize', { rollbackToken: this.object(receipt['rollbackToken']) });
+        } catch (error) {
+          if (await this.isParentRetired(parent, identity.packageSha256)) return 'retiredOwner';
+          throw error;
+        }
+        statusResult = await this.resourceStatus(binding, parent, identity.packageSha256);
+        if (statusResult.owner === 'historical') return 'retiredOwner';
+        receipt = statusResult.receipt;
       }
       if (receipt['status'] !== 'finalized') throw new Error('Original publication is unconfirmed');
-      return true;
+      return 'restored';
     } finally { await runtime.localBooks.discardLocalBookInput(input).catch(() => {}); }
   }
 
-  private async resourceStatus(binding: JsonObject): Promise<JsonObject> {
-    const receipt = await this.request('library.resource.restore.status', { binding }, PACKAGE_REQUEST_TIMEOUT_MS);
+  private async resourceStatus(binding: JsonObject, parentOperationId: string,
+    packageSha256: string): Promise<ResourceStatusResult> {
+    let receipt: JsonObject;
+    try {
+      receipt = await this.request('library.resource.restore.status', { binding }, PACKAGE_REQUEST_TIMEOUT_MS);
+    } catch (error) {
+      if (await this.isParentRetired(parentOperationId, packageSha256)) {
+        return { owner: 'historical', finalized: false };
+      }
+      throw error;
+    }
     const actual = this.object(receipt['binding']);
-    if (Object.keys(binding).some((field: string): boolean => actual[field] !== binding[field]))
+    if (Object.keys(binding).some((field: string): boolean => actual[field] !== binding[field])) {
       throw new Error('Original restore receipt identity changed');
-    if (receipt['parentStatus'] !== 'current') throw new Error('Original has a retired library owner');
-    return receipt;
+    }
+    const owner = receipt['parentStatus'];
+    if (owner === 'historical') {
+      return { owner: 'historical', finalized: receipt['status'] === 'finalized' };
+    }
+    if (owner !== 'current') {
+      throw new Error('Original restore owner status is unavailable');
+    }
+    return { owner: 'current', receipt };
   }
 
   private openPending(work: string, passphrase: string, identity: Preview): Promise<Archive> {
@@ -1032,6 +1110,8 @@ export class LocalRecoveryGateway {
       (journal.rollbackOperationId === undefined || this.validRollbackOperationId(journal.rollbackOperationId)) &&
       (journal.rollbackDispatchLiveDb === undefined || this.validLiveDatabaseProof(journal.rollbackDispatchLiveDb)) &&
       (journal.rollbackCompleted === undefined || journal.rollbackCompleted === true) &&
+      (journal.rollbackStatus === undefined || (journal.rollbackCompleted === true &&
+        (journal.rollbackStatus === 'current' || journal.rollbackStatus === 'historical'))) &&
       (journal.unprotected === undefined || journal.unprotected === true) &&
       (journal.rollbackLiveDb === undefined || this.validLiveDatabaseProof(journal.rollbackLiveDb)) &&
       (journal.postApplyLiveDb === undefined || this.validLiveDatabaseProof(journal.postApplyLiveDb)) &&
@@ -1135,15 +1215,39 @@ export class LocalRecoveryGateway {
     }
     const status = reply['status'];
     if (status === 'current' || status === 'historical') {
+      if (!this.validPhysicalBackupReceipt(reply['receipt'], journal)) {
+        return { state: 'interrupted' };
+      }
       journal.rollbackCompleted = true;
+      journal.rollbackStatus = status;
       await this.saveJournal(journal);
       await this.finishJournal();
-      return status === 'historical' ? { state: 'rolledBack', rollbackSuperseded: true } : { state: 'rolledBack' };
+      return this.rollbackOutcome(journal);
     }
     if (status === 'notCommitted' || status === 'unknown') {
       return { state: 'interrupted', rollbackDecision: status };
     }
     return { state: 'interrupted' };
+  }
+
+  private validPhysicalBackupReceipt(receipt: unknown, journal: Journal): boolean {
+    if (typeof receipt !== 'object' || receipt === null || Array.isArray(receipt)) {
+      return false;
+    }
+    const record = receipt as Record<string, unknown>;
+    const format = record['format'];
+    const schemaUserVersion = record['schemaUserVersion'];
+    return record['backupId'] === journal.rollbackId &&
+      record['sha256'] === journal.rollbackSha256 &&
+      typeof format === 'string' &&
+      typeof schemaUserVersion === 'number' &&
+      SUPPORTED_PHYSICAL_BACKUP_FORMATS.get(format) === schemaUserVersion;
+  }
+
+  private rollbackOutcome(journal: Journal): LocalRecoveryOutcome {
+    return journal.rollbackStatus === 'historical'
+      ? { state: 'rolledBack', rollbackSuperseded: true }
+      : { state: 'rolledBack' };
   }
 
   private async syncDirectory(): Promise<void> {

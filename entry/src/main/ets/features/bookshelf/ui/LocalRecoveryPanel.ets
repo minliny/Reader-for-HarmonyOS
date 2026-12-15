@@ -254,7 +254,8 @@ export struct LocalRecoveryPanel {
         this.clearPendingRollbackDecision();
         this.report(result, current);
         if (action === 'apply' || action === 'resume' || action === 'rollback' ||
-          action === 'confirmDiscardRollback' || action === 'keepCurrentLibrary' || result.state === 'interrupted') {
+          action === 'confirmDiscardRollback' || action === 'prepareRerollback' ||
+          action === 'keepCurrentLibrary' || result.state === 'interrupted') {
           await this.readPending(generation);
         }
       }

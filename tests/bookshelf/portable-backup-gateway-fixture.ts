@@ -1,4 +1,4 @@
-import { STRICT_HARMONY_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
+import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
 import {
   STRICT_OHOS_UTIL_STUB,
   STRICT_PERFORMANCE_KIT_STUB,
@@ -7,7 +7,7 @@ import {
 
 const hooks = registerStrictHarmonyHooks({
   specifiers: {
-    '@ohos.file.fs': STRICT_HARMONY_FS_STUB,
+    '@ohos.file.fs': createStrictHarmonyFsStub({ hooksGlobal: '__portableBackupFsHooks' }),
     '@ohos.util': STRICT_OHOS_UTIL_STUB,
     '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
   },

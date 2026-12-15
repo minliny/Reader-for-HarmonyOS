@@ -66,6 +66,7 @@ const RECOVERY_OUTCOME_MESSAGES: ReadonlyMap<string, string> = new Map<string, s
   ['exported', '恢复包已导出。'],
   ['restored', '阅读库已恢复。'],
   ['rolledBack', '已回退到恢复前的阅读库。'],
+  ['interrupted', '恢复或回退操作未完成，请继续处理或重试。'],
   ['rejected', '恢复包未通过校验，请核对口令与文件完整性。'],
   ['tooLarge', '备份超过恢复包大小限制。'],
   ['failed', '备份或恢复操作未完成，请重试。'],

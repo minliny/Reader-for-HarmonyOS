@@ -34,7 +34,7 @@ const hooks = registerStrictHarmonyHooks({
     '@kit.ArkTS': STRICT_ARKTS_UTIL_STUB,
     '@ohos.zlib': 'export default { async compressFile() {}, async decompressFile() {} };',
     '@ohos.security.cryptoFramework': `
-      import { createCipheriv, createHash, pbkdf2Sync, randomBytes } from 'node:crypto';
+      import { createCipheriv, createDecipheriv, createHash, pbkdf2Sync, randomBytes } from 'node:crypto';
       export default {
         CryptoMode: { ENCRYPT_MODE: 0, DECRYPT_MODE: 1 },
         createMd: () => {
@@ -55,10 +55,18 @@ const hooks = registerStrictHarmonyHooks({
         }),
         createCipher: () => {
           let impl;
+          let isDecrypt = false;
           return {
-            async init(_mode, key, spec) {
-              impl = createCipheriv('aes-256-gcm', Buffer.from(key.getEncoded().data), Buffer.from(spec.iv.data));
-              impl.setAAD(Buffer.from(spec.aad.data));
+            async init(mode, key, spec) {
+              isDecrypt = mode === 1;
+              if (isDecrypt) {
+                impl = createDecipheriv('aes-256-gcm', Buffer.from(key.getEncoded().data), Buffer.from(spec.iv.data));
+                impl.setAAD(Buffer.from(spec.aad.data));
+                impl.setAuthTag(Buffer.from(spec.authTag.data));
+              } else {
+                impl = createCipheriv('aes-256-gcm', Buffer.from(key.getEncoded().data), Buffer.from(spec.iv.data));
+                impl.setAAD(Buffer.from(spec.aad.data));
+              }
             },
             async update(blob) {
               const out = impl.update(Buffer.from(blob.data));
@@ -66,6 +74,9 @@ const hooks = registerStrictHarmonyHooks({
             },
             async doFinal() {
               const tail = impl.final();
+              if (isDecrypt) {
+                return tail.length === 0 ? null : { data: new Uint8Array(tail) };
+              }
               const tag = impl.getAuthTag();
               return { data: new Uint8Array(Buffer.concat([tail, tag])) };
             },
@@ -116,6 +127,7 @@ const { LocalRecoveryGateway } = await import('../../entry/src/main/ets/features
 const { recoverPendingLocalImportFinalizes } = await import('../../entry/src/main/ets/app/ReaderRuntimeStartup.ts');
 const { createReaderSystemMigrationArchive } = await import('../../entry/src/main/ets/backup/ReaderSystemMigrationExport.ts');
 const { clearQuarantinedSystemMigrationManifest } = await import('../../entry/src/main/ets/backup/ReaderSystemMigrationFiles.ts');
+const { sealRecoveryFile } = await import('../../entry/src/main/ets/platform/backup/LocalRecoveryFile.ts');
 hooks.deregister();
 
 test('createReaderSystemMigrationArchive reads DB from moduleFilesDir and writes export package under ApplicationContext.filesDir (Split-Brain #1)', async () => {
@@ -289,6 +301,69 @@ test('M12: clearQuarantinedSystemMigrationManifest unlinks orphan payloads befor
     await assert.rejects(() => readFile(markerPath, 'utf8'));
   } finally {
     delete (globalThis as Record<string, unknown>).__topoFsHooks;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('Track 2D Gap 3: restoreSystemStagedPackage converges cleanly when library.package.restore.status is committedHistorical', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'reader-2d-sys-hist-'));
+  try {
+    const appDir = join(root, 'base', 'files');
+    const moduleDir = join(root, 'haps', 'entry', 'files');
+    await mkdir(appDir, { recursive: true });
+    await mkdir(moduleDir, { recursive: true });
+    const secret = 'system-secret-1234';
+    const content = JSON.stringify({ books: [] });
+    const packageSha256 = createHash('sha256').update(content).digest('hex');
+    const header = new TextEncoder().encode(JSON.stringify({ content, packageSha256, rows: [] }));
+    const lenPrefix = new Uint8Array(4);
+    new DataView(lenPrefix.buffer).setUint32(0, header.byteLength);
+    const stagedPath = join(root, 'system.readerbackup');
+    await sealRecoveryFile(stagedPath, secret, async emit => {
+      await emit(lenPrefix);
+      await emit(header);
+    });
+    const bundleSha256 = createHash('sha256').update(await readFile(stagedPath)).digest('hex');
+    const sysOpId = `quarantined-v1-${bundleSha256.slice(0, 8)}-${bundleSha256.slice(8, 12)}-${bundleSha256.slice(12, 16)}-${bundleSha256.slice(16, 20)}-${bundleSha256.slice(20, 32)}`;
+
+    const runtime = {
+      getUIAbilityContext: () => ({
+        filesDir: moduleDir,
+        getApplicationContext: () => ({ filesDir: appDir }),
+      }),
+      async request(method: string, params: Record<string, unknown>) {
+        if (method === 'library.package.inspect') {
+          assert.equal(params['password'], secret);
+          return {
+            data: {
+              packageSha256,
+              scope: 'coreLibraryMetadata',
+              localOriginals: [],
+            },
+          };
+        }
+        if (method === 'library.package.restore.status') {
+          assert.equal(params['operationId'], sysOpId);
+          return {
+            data: {
+              operationId: sysOpId,
+              packageSha256,
+              status: 'committedHistorical',
+            },
+          };
+        }
+        throw new Error(`Unexpected method ${method}`);
+      },
+    };
+
+    const gateway = new LocalRecoveryGateway(runtime as never);
+    const outcome = await gateway.restoreSystemStagedPackage(secret, bundleSha256, async dest => {
+      await writeFile(dest, await readFile(stagedPath));
+      return true;
+    }, () => true);
+    assert.equal(outcome.state, 'restored');
+    assert.equal(await gateway.pendingRecovery(), undefined);
+  } finally {
     await rm(root, { recursive: true, force: true });
   }
 });

@@ -186,7 +186,14 @@ test('S-03 / Q7 #10: rollbackDispatched cold-start reconciles current, historica
       async request(method: string, params: Record<string, unknown>) {
         calls.push({ method, params });
         if (method === 'runtime.storage.backup.restore.status') {
-          return { data: { operationId: rollbackOpId, status: 'current', liveProof: updatedProof } };
+          return {
+            data: {
+              operationId: rollbackOpId,
+              status: 'current',
+              liveProof: updatedProof,
+              receipt: sampleStatusReceipt(pendingJournal),
+            },
+          };
         }
         throw new Error(`Unexpected method ${method}`);
       },
@@ -223,7 +230,14 @@ test('S-03 / Q7 #10: rollbackDispatched cold-start reconciles current, historica
       getUIAbilityContext: () => ({ filesDir: root }),
       async request(method: string) {
         if (method === 'runtime.storage.backup.restore.status') {
-          return { data: { operationId: rollbackOpId, status: 'historical', liveProof: updatedProof } };
+          return {
+            data: {
+              operationId: rollbackOpId,
+              status: 'historical',
+              liveProof: updatedProof,
+              receipt: sampleStatusReceipt(pendingJournal),
+            },
+          };
         }
         throw new Error(`Unexpected method ${method}`);
       },
@@ -511,7 +525,14 @@ test('S-03 / Q7 #10: rollbackDispatched cold-start reconciles current, historica
           }
           if (method === 'runtime.storage.backup.restore.status') {
             statusCalls.push(params);
-            return { data: { operationId: params['operationId'], status: 'current', liveProof: SAMPLE_PROOF } };
+            return {
+              data: {
+                operationId: params['operationId'],
+                status: 'current',
+                liveProof: SAMPLE_PROOF,
+                receipt: sampleStatusReceipt(journal),
+              },
+            };
           }
           throw new Error(`Unexpected method ${method}`);
         },
@@ -630,4 +651,210 @@ test('S-02: physicalRestoreLiveProofStale re-observes live proof and retries onl
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+function sampleStatusReceipt(journal: ReturnType<typeof samplePhysicalJournal>, overrides: Record<string, unknown> = {}) {
+  return {
+    backupId: journal.rollbackId,
+    sha256: journal.rollbackSha256,
+    format: 'library50',
+    schemaUserVersion: 50,
+    revokedResourceGrants: 0,
+    resourceEvidenceRequiringValidation: 0,
+    committedLibraryId: SAMPLE_PROOF.libraryId,
+    committedWriterInstanceId: SAMPLE_PROOF.writerInstanceId,
+    committedAt: 1700000000,
+    ...overrides,
+  };
+}
+
+test('Track 2D Gap 1: reconcileDispatchedPhysicalRollback rejects missing, mismatched, or unsupported receipt without deleting restore.json', async (t) => {
+  const rollbackOpId = 'rollback-v1-11111111-2222-3333-4444-555555555555';
+  const baseJournal = {
+    ...samplePhysicalJournal(true),
+    rollbackDispatched: true,
+    rollbackOperationId: rollbackOpId,
+    rollbackDispatchLiveDb: SAMPLE_PROOF,
+  };
+  const updatedProof = { ...SAMPLE_PROOF, writeGeneration: `44:${'7'.repeat(64)}` };
+
+  const invalidCases: Array<{ name: string; status: 'current' | 'historical'; receipt?: unknown }> = [
+    { name: 'current with missing receipt', status: 'current', receipt: undefined },
+    { name: 'historical with null receipt', status: 'historical', receipt: null },
+    { name: 'current with mismatched backupId', status: 'current', receipt: sampleStatusReceipt(baseJournal, { backupId: 'e'.repeat(32) }) },
+    { name: 'historical with mismatched sha256', status: 'historical', receipt: sampleStatusReceipt(baseJournal, { sha256: 'f'.repeat(64) }) },
+    { name: 'current with unsupported format', status: 'current', receipt: sampleStatusReceipt(baseJournal, { format: 'legacy', schemaUserVersion: 46 }) },
+    { name: 'current with mismatched schemaUserVersion', status: 'current', receipt: sampleStatusReceipt(baseJournal, { format: 'library50', schemaUserVersion: 49 }) },
+  ];
+
+  for (const scenario of invalidCases) {
+    await t.test(scenario.name, async () => {
+      const root = await mkdtemp(join(tmpdir(), 'reader-2d-gap1-'));
+      const directory = join(root, 'reader-local-recovery');
+      await mkdir(directory);
+      const file = join(directory, 'restore.json');
+      const raw = JSON.stringify(baseJournal);
+      const runtime = {
+        getUIAbilityContext: () => ({ filesDir: root }),
+        async request(method: string) {
+          if (method === 'runtime.storage.backup.restore.status') {
+            return {
+              data: {
+                operationId: rollbackOpId,
+                status: scenario.status,
+                liveProof: updatedProof,
+                ...(scenario.receipt !== undefined ? { receipt: scenario.receipt } : {}),
+              },
+            };
+          }
+          throw new Error(`Unexpected method ${method}`);
+        },
+      };
+      try {
+        await writeFile(file, raw);
+        const gateway = new LocalRecoveryGateway(runtime as never);
+        assert.deepEqual(await gateway.resumePackage(''), { state: 'interrupted' });
+        assert.equal(await readFile(file, 'utf8'), raw);
+        assert.deepEqual(await gateway.pendingRecovery(), { action: 'rollback', needsPassphrase: false });
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    });
+  }
+
+  await t.test('synchronous runtime.storage.backup.restore rejects unsupported format/schemaUserVersion without deleting restore.json', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'reader-2d-gap1-sync-'));
+    const directory = join(root, 'reader-local-recovery');
+    await mkdir(directory);
+    const file = join(directory, 'restore.json');
+    const journal = samplePhysicalJournal(true);
+    const runtime = {
+      getUIAbilityContext: () => ({ filesDir: root }),
+      async request(method: string, params: Record<string, unknown>) {
+        if (method === 'library.package.restore.status') {
+          return { data: { operationId: journal.operationId, packageSha256: journal.packageSha256, status: 'missing' } };
+        }
+        if (method === 'runtime.storage.backup.restore') {
+          return {
+            data: {
+              operationId: params['operationId'],
+              restored: true,
+              backupId: journal.rollbackId,
+              sha256: journal.rollbackSha256,
+              format: 'library50',
+              schemaUserVersion: 48,
+              revokedResourceGrants: 0,
+              resourceEvidenceRequiringValidation: 0,
+            },
+          };
+        }
+        throw new Error(`Unexpected method ${method}`);
+      },
+    };
+    try {
+      await writeFile(file, JSON.stringify(journal));
+      const gateway = new LocalRecoveryGateway(runtime as never);
+      assert.deepEqual(await gateway.rollbackPackage(''), { state: 'interrupted' });
+      const saved = JSON.parse(await readFile(file, 'utf8')) as Record<string, unknown>;
+      assert.equal(saved['rollbackCompleted'], undefined);
+      assert.deepEqual(await gateway.pendingRecovery(), { action: 'rollback', needsPassphrase: false });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
+test('Track 2D Gap 2: rollbackStatus is persisted before finishJournal and cold restart preserves rollbackSuperseded=true', async (t) => {
+  await t.test('historical status persists rollbackStatus=historical before finishJournal and survives unlink crash', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'reader-2d-gap2-save-'));
+    const directory = join(root, 'reader-local-recovery');
+    await mkdir(directory);
+    const file = join(directory, 'restore.json');
+    const rollbackOpId = 'rollback-v1-11111111-2222-3333-4444-555555555555';
+    const baseJournal = {
+      ...samplePhysicalJournal(true),
+      rollbackDispatched: true,
+      rollbackOperationId: rollbackOpId,
+      rollbackDispatchLiveDb: SAMPLE_PROOF,
+    };
+    const updatedProof = { ...SAMPLE_PROOF, writeGeneration: `45:${'8'.repeat(64)}` };
+    const runtime = {
+      getUIAbilityContext: () => ({ filesDir: root }),
+      async request(method: string) {
+        if (method === 'runtime.storage.backup.restore.status') {
+          return {
+            data: {
+              operationId: rollbackOpId,
+              status: 'historical',
+              liveProof: updatedProof,
+              receipt: sampleStatusReceipt(baseJournal),
+            },
+          };
+        }
+        throw new Error(`Unexpected method ${method}`);
+      },
+    };
+    try {
+      await writeFile(file, JSON.stringify(baseJournal));
+      let journalAtUnlink: Record<string, unknown> | undefined;
+      let throwOnce = true;
+      (globalThis as Record<string, unknown>).__portableBackupFsHooks = {
+        beforeUnlink: async (target: string) => {
+          if (throwOnce && target === file) {
+            throwOnce = false;
+            journalAtUnlink = JSON.parse(await readFile(file, 'utf8')) as Record<string, unknown>;
+            throw Object.assign(new Error('CRASH_BEFORE_UNLINK'), { code: 'EIO' });
+          }
+        },
+      };
+      const gateway = new LocalRecoveryGateway(runtime as never);
+      assert.deepEqual(await gateway.resumePackage(''), { state: 'interrupted' });
+      assert.equal(journalAtUnlink?.['rollbackCompleted'], true);
+      assert.equal(journalAtUnlink?.['rollbackStatus'], 'historical');
+
+      // Cold restart (no further Core RPCs) must preserve rollbackSuperseded: true and clean up restore.json.
+      const coldRuntime = {
+        getUIAbilityContext: () => ({ filesDir: root }),
+        async request() {
+          throw new Error('Cold restart after rollbackCompleted must not call Core');
+        },
+      };
+      const coldGateway = new LocalRecoveryGateway(coldRuntime as never);
+      assert.deepEqual(await coldGateway.resumePackage(''), { state: 'rolledBack', rollbackSuperseded: true });
+      assert.equal(await coldGateway.pendingRecovery(), undefined);
+    } finally {
+      delete (globalThis as Record<string, unknown>).__portableBackupFsHooks;
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  await t.test('cold restart with rollbackStatus=historical preserves rollbackSuperseded=true across rollbackPackage and decision entrypoints', async () => {
+    for (const method of ['rollbackPackage', 'keepCurrentLibrary', 'preparePhysicalRollbackConfirmation'] as const) {
+      const root = await mkdtemp(join(tmpdir(), `reader-2d-gap2-${method}-`));
+      const directory = join(root, 'reader-local-recovery');
+      await mkdir(directory);
+      const file = join(directory, 'restore.json');
+      const journal = {
+        ...samplePhysicalJournal(true),
+        rollbackDispatched: true,
+        rollbackCompleted: true,
+        rollbackStatus: 'historical',
+      };
+      const runtime = {
+        getUIAbilityContext: () => ({ filesDir: root }),
+        async request() {
+          throw new Error('Cold restart after rollbackCompleted must not call Core');
+        },
+      };
+      try {
+        await writeFile(file, JSON.stringify(journal));
+        const gateway = new LocalRecoveryGateway(runtime as never);
+        const outcome = await gateway[method]('');
+        assert.deepEqual(outcome, { state: 'rolledBack', rollbackSuperseded: true });
+        assert.equal(await gateway.pendingRecovery(), undefined);
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    }
+  });
 });
