@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { BookSource, SourceCheckOutcome, SourceGroupCatalogData, SourceImportCandidate } from '../../entry/src/main/ets/common/SourceContracts.ts';
 import {
+  collectSourceExpectedVersions,
   createSourceGroupCountsCache,
   projectSourceCatalog, projectSourceRecoveryNotice, requireNewSource, resolveSourceCatalogLayerInteractive,
   resolveSourceFilterSheetLayout, sourceCatalogChanged, sourceCatalogKey,
@@ -449,4 +450,15 @@ test('resolveSourceFilterSheetLayout bounds virtualized group list across phone,
   const largeFont = resolveSourceFilterSheetLayout(800, 28, 1.4);
   assert.ok(largeFont.listMaxHeight >= 96 && largeFont.listMaxHeight < phone.listMaxHeight);
   assert.ok(largeFont.listMaxHeight + 478 <= largeFont.maxSurfaceHeight);
+});
+
+test('P1-G: collectSourceExpectedVersions captures non-empty versions for single and batch toggles', () => {
+  const list: BookSource[] = [
+    { sourceId: 's1', name: 'S1', baseUrl: 'https://s1.example', category: 'novel', enabled: true, enabledExplore: true, sourceVersion: '  v1  ' },
+    { sourceId: 's2', name: 'S2', baseUrl: 'https://s2.example', category: 'novel', enabled: true, enabledExplore: true, sourceVersion: '   ' },
+    { sourceId: 's3', name: 'S3', baseUrl: 'https://s3.example', category: 'novel', enabled: false, enabledExplore: true, sourceVersion: 'v3' },
+  ];
+  assert.deepEqual(collectSourceExpectedVersions([list[0]]), { s1: 'v1' });
+  assert.deepEqual(collectSourceExpectedVersions(list, ['s1', 's2', 's3']), { s1: 'v1', s3: 'v3' });
+  assert.deepEqual(collectSourceExpectedVersions(list, ['s2']), {});
 });

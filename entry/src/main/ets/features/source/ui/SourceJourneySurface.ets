@@ -59,7 +59,7 @@ import { SourceOrchestrator, type SourceV9CheckOptions, type SourceSubscriptionR
   type SourceManagementSnapshot } from '../application/SourceOrchestrator';
 import { EMPTY_SOURCE_JOURNEY, SourceJourneyPresentation, type SourceJourneySnapshot } from '../presentation/SourceJourneyPresentation';
 
-import { projectSourceCatalog, projectSourceRecoveryNotice, sourceCatalogKey, sourceCatalogChanged,
+import { collectSourceExpectedVersions, projectSourceCatalog, projectSourceRecoveryNotice, sourceCatalogKey, sourceCatalogChanged,
   sourceVisibleSelection, sourceFooterEnabled, sourceGroupAvailable, sourceDeleteCurrent, type SourceDeleteRequest,
   sourceDisplayDomain, sourceGroupRows, sourceGroupKey, sourceGroupChanged, sourceGroupCounts, sourceGroupNameError,
   createSourceGroupCountsCache, resolveSourceCatalogLayerInteractive, resolveSourceFilterSheetLayout,
@@ -949,7 +949,7 @@ struct SourceSubscriptionsPane {
           }
         }.layoutWeight(1).alignItems(HorizontalAlign.Start);
         ReaderToggle({ value: sub.autoUpdate, accessibilityLabel: `启用订阅 ${sub.name}`, inputIdentity: `${this.focusPrefix}:subscription:${sub.id}`,
-          actionEnabled: !this.busy && !this.blocked,
+          actionEnabled: !this.busy && !this.blocked, isBusy: this.busy,
           onToggle: (autoUpdate: boolean): void => {
             if (!this.acceptsAction() || this.blocked) return;
             void this.runTask(async (host): Promise<void> => {
@@ -2383,8 +2383,9 @@ export struct SourceJourneySurface {
               onOpenCheck: (): void => this.openCheck([row.source.sourceId]),
               onOpenLogin: (): void => this.loginSource(row.source),
               onSetEnabled: (value: boolean): void => {
+                const expectedVersions = collectSourceExpectedVersions([row.source]);
                 void this.run(async (host): Promise<void> => {
-                  await host.setEnabled(this.identity, [row.source.sourceId], value);
+                  await host.setEnabled(this.identity, [row.source.sourceId], value, false, expectedVersions);
                 });
               },
               onOpenActions: (): void => {
@@ -2399,7 +2400,9 @@ export struct SourceJourneySurface {
           ReaderPageState({ variant: 'inline', padded: false, loading: this.snapshot().statusKind === 'loading',
             title: this.snapshot().statusKind === 'error' ? '书源读取失败' : '没有符合条件的书源',
             actionLabel: this.snapshot().statusKind === 'error' ? '重新读取' : '',
-            onAction: (): void => { void this.host()?.reload(this.identity); } });
+            actionGeneration: this.readGeneration(),
+            actionEnabled: !this.busy,
+            onAction: (revision: number): void => this.retryListReload(revision) });
         }
       }
     }.id('reader-source-content').width('100%').height('100%')
@@ -2451,8 +2454,9 @@ export struct SourceJourneySurface {
       case 'disable': {
         const enable = action === 'enable';
         const ids = (enable ? this.projection.enable : this.projection.disable).slice();
+        const expectedVersions = collectSourceExpectedVersions(this.snapshot().sources, ids);
         void this.run(async (host): Promise<void> => {
-          await host.setEnabled(this.identity, ids, enable);
+          await host.setEnabled(this.identity, ids, enable, false, expectedVersions);
         });
         break;
       }
@@ -3150,6 +3154,16 @@ export struct SourceJourneySurface {
     );
   }
 
+  private readGeneration(): number {
+    return this.snapshot().readGeneration ?? this.snapshot().revision;
+  }
+
+  private retryListReload(revision: number): void {
+    if (revision === this.readGeneration() && this.acceptsAction()) {
+      void this.run((host): Promise<void> => host.reload(this.identity));
+    }
+  }
+
   private pageMessage(): string {
     if (this.error) return this.error;
     if (this.snapshot().statusKind === 'success') return '';
@@ -3232,9 +3246,20 @@ export struct SourceJourneySurface {
         Column() {
           if (this.pageMessage().length > 0) {
             ReaderPageState({ variant: 'inline', message: this.pageMessage(), padded: false,
-              actionLabel: this.view.searchActionLabel, actionGeneration: this.view.searchActionRevision,
-              onAction: (revision: number): void => this.presentation.runSearchAction(this.identity, revision) });
-          } else if (this.view.searchActionLabel.length > 0) {
+              actionLabel: this.snapshot().listReadFailed === true ? '重新读取' : this.view.searchActionLabel,
+              actionGeneration: this.snapshot().listReadFailed === true ?
+                this.readGeneration() : this.view.searchActionRevision,
+              actionEnabled: !this.busy,
+              onAction: (revision: number): void => {
+                if (this.snapshot().listReadFailed === true) {
+                  this.retryListReload(revision);
+                } else if (this.view.searchActionLabel.length > 0) {
+                  this.presentation.runSearchAction(this.identity, revision);
+                }
+              } });
+          }
+          if (this.view.searchActionLabel.length > 0 &&
+            (this.pageMessage().length === 0 || this.snapshot().listReadFailed === true)) {
             SourceActionButton({
               label: this.view.searchActionLabel,
               scheme: this.scheme,

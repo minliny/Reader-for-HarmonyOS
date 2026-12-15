@@ -307,7 +307,7 @@ export struct SourceCatalogRow {
         Stack() {
           ReaderToggle({ value: this.source.enabled, accessibilityLabel: this.source.name,
             inputIdentity: `${this.focusPrefix}:${this.source.sourceId}`,
-            actionEnabled: !this.busy && !this.blocked,
+            actionEnabled: !this.busy && !this.blocked, isBusy: this.busy,
             onToggle: (value: boolean): void => {
               if (!this.acceptsAction() || this.blocked) return;
               this.onSetEnabled(value);

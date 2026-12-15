@@ -40,6 +40,22 @@ export function sourceCatalogChanged(old: SourceCatalogRowData, next: SourceCata
     a.sourceVersion !== b.sourceVersion;
 }
 
+export function collectSourceExpectedVersions(
+  sources: readonly BookSource[],
+  targetIds?: readonly string[],
+): Record<string, string> {
+  const allowed = targetIds === undefined ? undefined : new Set<string>(targetIds);
+  const out: Record<string, string> = {};
+  for (const source of sources) {
+    if (allowed !== undefined && !allowed.has(source.sourceId)) continue;
+    const version = source.sourceVersion?.trim();
+    if (version !== undefined && version.length > 0) {
+      out[source.sourceId] = version;
+    }
+  }
+  return out;
+}
+
 export function sourceGroupAvailable(catalog: SourceGroupCatalogData | undefined, group: string): boolean {
   if (group === '') return true;
   return catalog !== undefined && (group === 'ungrouped' || catalog.groups.some((row): boolean => row.groupId === group));

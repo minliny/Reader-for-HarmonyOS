@@ -38,7 +38,7 @@ export interface BookshelfManagementPort {
   writesBlocked(): boolean;
   mutationSnapshot(surface?: BookshelfManagementSurface): BookshelfManagementMutationState;
   recoverWrites(admitted: () => boolean, continuation?: BookshelfOriginalIdentity): Promise<BookshelfManagementMutationState>;
-  load(): Promise<BookshelfManagementData>;
+  load(includeRecords?: boolean): Promise<BookshelfManagementData>;
   write(method: BookshelfManagementMethod, params: JsonObject, evidence: ReaderWriteEvidence, current: () => boolean): Promise<void>;
 }
 
@@ -135,13 +135,19 @@ export class BookshelfManagementGateway implements BookshelfManagementPort {
     };
   }
 
-  async load(): Promise<BookshelfManagementData> {
-    const [groups, records, shelf] = await Promise.all([
-      this.owner.request('book-group.list', {}), this.owner.request('read-record.list', {}),
+  async load(includeRecords: boolean = true): Promise<BookshelfManagementData> {
+    const [groups, shelf, records] = await Promise.all([
+      this.owner.request('book-group.list', {}),
       this.core.loadBookshelf({ sortBy: 'manual', sortDirection: 'ascending' }),
+      includeRecords ? this.owner.request('read-record.list', {}) : Promise.resolve(undefined),
     ]);
-    const rawGroups = groups.data['groups'], rawRecords = records.data['records'];
-    if (!Array.isArray(rawGroups) || !Array.isArray(rawRecords)) throw new Error('书架管理列表格式无效');
+    const rawGroups = groups.data['groups'];
+    if (!Array.isArray(rawGroups)) throw new Error('书架分组列表格式无效');
+    if (records === undefined) {
+      return { groups: rawGroups.map(groupValue), books: shelf.books, records: [], totalReadTime: 0, latestReadAt: 0 };
+    }
+    const rawRecords = records.data['records'];
+    if (!Array.isArray(rawRecords)) throw new Error('书架管理列表格式无效');
     let totalReadTime = 0, latestReadAt = 0;
     const logs = rawRecords.map((raw: unknown): ShelfReadRecord => {
       const record = object(raw);
