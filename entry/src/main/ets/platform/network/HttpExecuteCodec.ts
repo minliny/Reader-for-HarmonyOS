@@ -717,7 +717,8 @@ export function parseRetry(value: unknown): RetryPolicy | null {
     throw new Error(`http.execute: retry.maxAttempts must be an integer between 1 and ${MAX_RETRY_ATTEMPTS}`);
   }
   const backoff = obj['backoffMillis'];
-  if (backoff !== undefined && (typeof backoff !== 'number' || !Number.isFinite(backoff) || backoff < 0)) {
+  if (backoff !== undefined && backoff !== null &&
+    (typeof backoff !== 'number' || !Number.isFinite(backoff) || backoff < 0)) {
     throw new Error('http.execute: retry.backoffMillis must be a non-negative number');
   }
   return {

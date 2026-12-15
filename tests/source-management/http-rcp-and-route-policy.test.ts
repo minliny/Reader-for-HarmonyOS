@@ -241,6 +241,7 @@ const hooks = registerStrictHarmonyHooks({
 });
 
 const { HttpExecuteHost } = await import('../../entry/src/main/ets/platform/network/HttpExecuteHost.ts');
+const { parseRetry } = await import('../../entry/src/main/ets/platform/network/HttpExecuteCodec.ts');
 const {
   NetworkEnvironmentError,
   prepareNetworkTarget,
@@ -330,6 +331,119 @@ test('configured retry can recover from a transient session initialization failu
   assert.equal(result['status'], 200);
   assert.equal(state.createSessionCalls, 2);
   assert.equal(state.createdSessions.length, 1);
+});
+
+test('parseRetry treats null backoffMillis as omitted while preserving explicit zero', () => {
+  assert.equal(parseRetry(undefined), null);
+  assert.equal(parseRetry(null), null);
+  assert.deepEqual(parseRetry({ maxAttempts: 2 }), { maxAttempts: 2, backoffMillis: null });
+  assert.deepEqual(parseRetry({ maxAttempts: 2, backoffMillis: undefined }), { maxAttempts: 2, backoffMillis: null });
+  assert.deepEqual(parseRetry({ maxAttempts: 2, backoffMillis: null }), { maxAttempts: 2, backoffMillis: null });
+  assert.deepEqual(parseRetry({ maxAttempts: 2, backoffMillis: 0 }), { maxAttempts: 2, backoffMillis: 0 });
+  assert.deepEqual(parseRetry({ maxAttempts: 1, backoffMillis: 250 }), { maxAttempts: 1, backoffMillis: 250 });
+  assert.deepEqual(parseRetry({ maxAttempts: 5, backoffMillis: 12.5 }), { maxAttempts: 5, backoffMillis: 12.5 });
+  for (const invalid of [
+    'retry',
+    [],
+    { maxAttempts: 0 },
+    { maxAttempts: 6 },
+    { maxAttempts: 1.5 },
+    { maxAttempts: '2' },
+    { maxAttempts: Number.NaN },
+    { maxAttempts: Number.POSITIVE_INFINITY },
+    { maxAttempts: 2, backoffMillis: -1 },
+    { maxAttempts: 2, backoffMillis: '250' },
+    { maxAttempts: 2, backoffMillis: true },
+    { maxAttempts: 2, backoffMillis: Number.NaN },
+    { maxAttempts: 2, backoffMillis: Number.POSITIVE_INFINITY },
+  ]) {
+    assert.throws(() => parseRetry(invalid), /http\.execute: retry/);
+  }
+});
+
+test('executeForCore dispatches Core retry null, omitted, zero, and positive backoff once on success', async () => {
+  resetMockState();
+  resetNetworkDnsResolutionCacheForTests();
+  const policies: Array<Record<string, unknown>> = [
+    { maxAttempts: 2, backoffMillis: null },
+    { maxAttempts: 2 },
+    { maxAttempts: 2, backoffMillis: 0 },
+    { maxAttempts: 2, backoffMillis: 250 },
+  ];
+  let calls = 0;
+  state.rcpFetchImpl = async (_session, request) => {
+    calls += 1;
+    assert.equal(request.url, 'https://retry-valid.example/ok');
+    return {
+      statusCode: 200,
+      headers: { 'content-type': 'text/plain' },
+      body: Uint8Array.from(Buffer.from('ok')).buffer,
+    };
+  };
+  for (const retry of policies) {
+    calls = 0;
+    const response = await HttpExecuteHost.instance.executeForCore({
+      url: 'https://retry-valid.example/ok',
+      method: 'GET',
+      retry,
+    }, 520, 521);
+    const metadata = response['metadata'] as { status: number };
+    assert.equal(metadata.status, 200);
+    assert.equal(calls, 1);
+  }
+});
+
+test('executeForCore retries transient session failure with Core null backoff and reaches transport once', async () => {
+  resetMockState();
+  resetNetworkDnsResolutionCacheForTests();
+  state.createSessionFailCount = 1;
+  let calls = 0;
+  state.rcpFetchImpl = async () => {
+    calls += 1;
+    return {
+      statusCode: 200,
+      headers: { 'content-type': 'text/plain' },
+      body: Uint8Array.from(Buffer.from('retried')).buffer,
+    };
+  };
+  const response = await HttpExecuteHost.instance.executeForCore({
+    url: 'https://retry-null-session.example/ok',
+    method: 'GET',
+    retry: { maxAttempts: 2, backoffMillis: null },
+  }, 522, 523);
+  const metadata = response['metadata'] as { status: number };
+  assert.equal(metadata.status, 200);
+  assert.equal(state.createSessionCalls, 2);
+  assert.equal(calls, 1);
+});
+
+test('executeForCore rejects malformed retry before any transport dispatch', async () => {
+  resetMockState();
+  resetNetworkDnsResolutionCacheForTests();
+  let calls = 0;
+  state.rcpFetchImpl = async () => {
+    calls += 1;
+    return { statusCode: 200, headers: { 'content-type': 'text/plain' }, body: new ArrayBuffer(0) };
+  };
+  for (const retry of [
+    { maxAttempts: 0 },
+    { maxAttempts: 6 },
+    { maxAttempts: 2, backoffMillis: -1 },
+    { maxAttempts: 2, backoffMillis: '100' },
+    { maxAttempts: 2, backoffMillis: Number.NaN },
+    { maxAttempts: 2, backoffMillis: Number.POSITIVE_INFINITY },
+  ]) {
+    await assert.rejects(
+      () => HttpExecuteHost.instance.executeForCore({
+        url: 'https://retry-invalid.example/x',
+        method: 'GET',
+        retry,
+      }, 524, 525),
+      /http\.execute: retry/,
+    );
+  }
+  assert.equal(calls, 0);
+  assert.equal(state.createdSessions.length, 0);
 });
 
 test('concurrent text and bounded-byte requests keep independent DNS pins in one RCP session', { timeout: 3000 }, async () => {
