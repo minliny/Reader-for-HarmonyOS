@@ -1391,15 +1391,8 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
       this.assertCurrent(job);
       const finalUrl = this.nonBlank(controller.getUrl()) ?? job.finalUrl ?? seedUrl;
       const title = this.nonBlank(controller.getTitle());
-      if (job.profileId !== undefined) {
-        // Keep the shared source jar exact-host scoped.  ArkWeb may report a
-        // Domain cookie for a parent (or sibling) host; importing that record
-        // as hostOnly would otherwise broaden the cookie to a host the
-        // network policy never admitted for this job.
-        await this.waitForOperation(job,
-          this.captureCookies(job.profileId, seeds, job.cookieGeneration, job.pinnedHost, job), 'session');
-      }
-      this.assertCurrent(job);
+      // Non-interactive WebView execution reads authorized seeds into an
+      // ephemeral incognito jar only; it must never mutate CookieSessionStore.
       const challengeType = this.detectChallengeType(value, finalUrl, title);
       if (challengeType !== undefined) {
         throw this.hostFailure(
@@ -1805,36 +1798,53 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
     throw new Error('ARKWEB_SCRIPT_EVALUATION_EXHAUSTED');
   }
 
+  private canCommitInteractiveCookies(
+    job: ArkWebJob,
+    committedGeneration: number,
+    committedUrl: string | undefined,
+  ): boolean {
+    this.refreshJobCancellationFromOwner(job);
+    return job.interactive &&
+      this.active === job &&
+      !job.networkDenied &&
+      job.nativeFailure === undefined &&
+      Date.now() < job.deadlineAt &&
+      this.isInteractiveCommitValid(job, committedGeneration, committedUrl);
+  }
+
   private async captureCookies(
     profileId: string,
     seeds: ArkWebCookieSeed[],
-    expectedGeneration?: number,
-    admittedHost?: string,
-    job?: ArkWebJob,
-    committedGeneration?: number,
-    committedUrl?: string,
+    expectedGeneration: number | undefined,
+    admittedHost: string | undefined,
+    job: ArkWebJob,
+    committedGeneration: number,
+    committedUrl: string | undefined,
   ): Promise<void> {
+    if (!job.interactive) {
+      return;
+    }
+    this.assertCurrent(job);
+    if (!this.isInteractiveCommitValid(job, committedGeneration, committedUrl)) {
+      return;
+    }
     const records = await webview.WebCookieManager.fetchAllCookies(true);
     // Native callbacks can finish after cancellation/deadline released the
     // queue. Never import credentials from that obsolete browser job.
-    if (job !== undefined) {
-      this.assertCurrent(job);
-      if (committedGeneration !== undefined &&
-        !this.isInteractiveCommitValid(job, committedGeneration, committedUrl)) {
-        return;
-      }
+    this.assertCurrent(job);
+    if (!this.isInteractiveCommitValid(job, committedGeneration, committedUrl)) {
+      return;
     }
     const observed: ArkWebObservedCookie[] = [];
     const normalizedAdmittedHost = admittedHost === undefined ? undefined : this.normalizeCookieHost(admittedHost);
     if (normalizedAdmittedHost === undefined) {
       return;
     }
-    const interactive = job?.interactive === true;
-    const observedHosts = interactive ? [...job.observedHosts] : undefined;
+    const observedHosts = [...job.observedHosts];
     for (const record of records) {
       const normalizedDomain = this.normalizeCookieHost(record.domain);
-      const allowed = normalizedDomain !== undefined && (interactive ? observedHosts!.some((host: string): boolean =>
-        isInteractiveCookieDomainScope(host, normalizedDomain, observedHosts!)) : normalizedDomain === normalizedAdmittedHost);
+      const allowed = normalizedDomain !== undefined && observedHosts.some((host: string): boolean =>
+        isInteractiveCookieDomainScope(host, normalizedDomain, observedHosts));
       if (!allowed) {
         continue;
       }
@@ -1856,12 +1866,18 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
       }
       observed.push(cookie);
     }
-    if (job !== undefined && committedGeneration !== undefined &&
-      !this.isInteractiveCommitValid(job, committedGeneration, committedUrl)) {
+    this.assertCurrent(job);
+    if (!this.isInteractiveCommitValid(job, committedGeneration, committedUrl)) {
       return;
     }
-    await CookieSessionStore.instance.reconcileArkWebCookies(profileId, seeds, observed, expectedGeneration,
-      observedHosts);
+    await CookieSessionStore.instance.reconcileArkWebCookies(
+      profileId,
+      seeds,
+      observed,
+      expectedGeneration,
+      observedHosts,
+      (): boolean => this.canCommitInteractiveCookies(job, committedGeneration, committedUrl),
+    );
   }
 
   private observeInteractiveHost(job: ArkWebJob, value: string): void {
@@ -2054,7 +2070,7 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
     return document.kind === 'url' ? document.url : document.baseUrl;
   }
 
-  private assertCurrent(job: ArkWebJob): void {
+  private refreshJobCancellationFromOwner(job: ArkWebJob): void {
     if (job.interactiveCurrent !== undefined) {
       try { if (!job.interactiveCurrent()) job.cancelled = true; }
       catch (_) { job.cancelled = true; }
@@ -2063,6 +2079,10 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
       CookieSessionStore.instance.sessionGeneration(job.profileId) !== job.cookieGeneration) {
       job.cancelled = true;
     }
+  }
+
+  private assertCurrent(job: ArkWebJob): void {
+    this.refreshJobCancellationFromOwner(job);
     if (job.networkDenied) {
       throw this.hostFailure('NETWORK_POLICY_DENIED', '书源网页请求了不允许的网络地址', false, {phase:'navigation'});
     }

@@ -366,10 +366,14 @@ export class CookieSessionStore {
     observed: ArkWebObservedCookie[],
     expectedGeneration?: number,
     observedHosts?: readonly string[],
+    canCommit?: () => boolean,
   ): Promise<void> {
     await this.ensureLoaded();
     const normalizedSessionId = this.requireSessionId(sessionId);
     if (expectedGeneration !== undefined && expectedGeneration !== this.sessionGeneration(normalizedSessionId)) {
+      return;
+    }
+    if (canCommit !== undefined && !canCommit()) {
       return;
     }
     let persistentChanged = false;
