@@ -61,6 +61,12 @@ import type { ManagedRuleSubscription, RuleSourceChange, RuleSourceChangeKind, R
 import { SourceOrchestrator, type SourceV9CheckOptions, type SourceSubscriptionReview,
   type SourceManagementSnapshot } from '../application/SourceOrchestrator';
 import { EMPTY_SOURCE_JOURNEY, SourceJourneyPresentation, type SourceJourneySnapshot } from '../presentation/SourceJourneyPresentation';
+import {
+  buildSourceGroupMutationRequest,
+  formatSourceStatusChipCount,
+  sourceStatusChipAccessibilityText,
+  syncSourceSelectionAfterBatchToggle,
+} from '../presentation/SourceBatchPolicy';
 
 import { collectSourceExpectedVersions, projectGroupedImportDetailRows, projectSourceCatalog, projectSourceRecoveryNotice, sourceCatalogKey, sourceCatalogChanged,
   sourceVisibleSelection, sourceFooterEnabled, sourceGroupAvailable, sourceDeleteCurrent, type SourceDeleteRequest,
@@ -1860,9 +1866,10 @@ export struct SourceJourneySurface {
   }
 
   private groupMutation(action: SourceGroupAction, groupId?: string, nameDraft?: string, sourceIds: string[] = this.ids()): void {
-    if (this.snapshot().catalog === undefined || this.snapshot().original?.blocked === true) return;
+    const request = buildSourceGroupMutationRequest(action, this.snapshot(), sourceIds, groupId, nameDraft);
+    if (request === undefined) return;
     void this.run(async (host): Promise<void> => {
-      if (await host.editGroup(this.identity, { action, groupId, nameDraft, sourceIds }) &&
+      if (await host.editGroup(this.identity, request) &&
         this.host() === host && action === 'assign') {
         if (this.addingGroupMembers) this.editGroupMembers(false);
         else this.selection = [];
@@ -2299,7 +2306,7 @@ export struct SourceJourneySurface {
         Row({ space: 2 }) {
           ForEach([0, 1, 2, 3], (statusIdx: number): void => {
             Button({ type: ButtonType.Capsule, stateEffect: false }) {
-              Text(`${this.statusChipLabel(statusIdx)} ${this.statusChipCount(this.statusCounts(), statusIdx)}`)
+              Text(`${this.statusChipLabel(statusIdx)} ${formatSourceStatusChipCount(this.statusChipCount(this.statusCounts(), statusIdx))}`)
                 .fontSize(11.5).lineHeight('15fp').fontFeature('"tnum" 1').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
                 .fontWeight(this.statusIndex === statusIdx ? 600 : FontWeight.Medium)
                 .fontColor(readerAppColor(this.statusIndex === statusIdx ? 'TOK_INK' : 'TOK_MUTED', this.scheme));
@@ -2321,6 +2328,10 @@ export struct SourceJourneySurface {
                 this.press = readerPressTarget(event, this.press, this.statusChipId(statusIdx), this.acceptsAction());
               })
               .accessibilitySelected(this.statusIndex === statusIdx)
+              .accessibilityText(sourceStatusChipAccessibilityText(
+                this.statusChipLabel(statusIdx),
+                this.statusChipCount(this.statusCounts(), statusIdx),
+              ))
               .onClick((): void => {
                 if (!this.acceptsAction()) return;
                 this.statusIndex = statusIdx;
@@ -2466,7 +2477,15 @@ export struct SourceJourneySurface {
         const ids = (enable ? this.projection.enable : this.projection.disable).slice();
         const expectedVersions = collectSourceExpectedVersions(this.snapshot().sources, ids);
         void this.run(async (host): Promise<void> => {
-          await host.setEnabled(this.identity, ids, enable, false, expectedVersions);
+          const result = await host.setEnabled(this.identity, ids, enable, false, expectedVersions);
+          if (!this.mounted || this.host() !== host) return;
+          this.selection = syncSourceSelectionAfterBatchToggle(
+            this.selection,
+            result,
+            this.projection.rows,
+            enable,
+          );
+          this.projectRows();
         });
         break;
       }

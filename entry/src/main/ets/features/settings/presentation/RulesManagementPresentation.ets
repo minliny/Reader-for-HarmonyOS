@@ -70,6 +70,63 @@ function upsertRuleRow<T>(rows: readonly T[], saved: T, matches: (row: T) => boo
 function removeRuleRow<T>(rows: readonly T[], matches: (row: T) => boolean): T[] {
   return rows.filter((row: T): boolean => !matches(row));
 }
+export interface RulesSubscriptionPreviewApplyFence {
+  readonly expectedPlanId?: string;
+  readonly expectedReadGeneration?: number;
+  readonly expectedSubscriptionId?: number;
+}
+
+export interface RulesSubscriptionPreviewValidation {
+  readonly ok: boolean;
+  readonly reason?: string;
+}
+
+export function validateRulesSubscriptionPreviewApply(
+  snapshot: RulesManagementSnapshot,
+  selectedIds: readonly string[],
+  fence?: RulesSubscriptionPreviewApplyFence,
+  nowMs: number = Date.now(),
+): RulesSubscriptionPreviewValidation {
+  const preview = snapshot.preview;
+  if (preview === undefined) {
+    return { ok: false, reason: '订阅预览已关闭' };
+  }
+  if (snapshot.busy || snapshot.baselinePending === true || snapshot.mutation?.blocked === true) {
+    return { ok: false, reason: '当前有未完成的规则操作' };
+  }
+  if (fence?.expectedSubscriptionId !== undefined && preview.subscriptionId !== fence.expectedSubscriptionId) {
+    return { ok: false, reason: '订阅预览已失效，请重新核对' };
+  }
+  if (fence?.expectedPlanId !== undefined && preview.planId !== fence.expectedPlanId) {
+    return { ok: false, reason: '订阅预览已变化，请重新核对' };
+  }
+  if (fence?.expectedReadGeneration !== undefined &&
+    (snapshot.readGeneration ?? 0) !== fence.expectedReadGeneration) {
+    return { ok: false, reason: '订阅列表已刷新，请重新核对' };
+  }
+  if (nowMs >= preview.expiresAt) {
+    return { ok: false, reason: '订阅预览已过期，请重新核对' };
+  }
+  const expectedType = preview.targetKind === 'replaceRule' ? 2 : 0;
+  const subscription = snapshot.subscriptions.find((row: ManagedRuleSubscription): boolean =>
+    row.id === preview.subscriptionId);
+  if (subscription === undefined || subscription.type !== expectedType) {
+    return { ok: false, reason: '对应订阅已变化或移除，请重新核对' };
+  }
+  if (new Set<string>(selectedIds).size !== selectedIds.length) {
+    return { ok: false, reason: '所选规则已失效，请重新选择' };
+  }
+  const eligible = new Set<string>(
+    preview.changes
+      .filter((change): boolean => change.kind === 'added' || change.kind === 'update')
+      .map((change): string => change.sourceId),
+  );
+  if (!selectedIds.every((id: string): boolean => eligible.has(id))) {
+    return { ok: false, reason: '所选规则已不在可应用预览候选中' };
+  }
+  return { ok: true };
+}
+
 export function emptyRulesManagementSnapshot(): RulesManagementSnapshot {
   return { replaceRules: [], txtTocRules: [], dictRules: [], subscriptions: [], busy: false, message: '', failed: false,
     refreshFailed: false, baselinePending: false, readGeneration: 0, recoveryActor: 'none' };
@@ -235,18 +292,31 @@ export class RulesManagementPresentation {
       return '';
     }, { refresh: true });
   }
-  applySubscriptionPreview(ids: string[], identity: string): void {
+  applySubscriptionPreview(ids: string[], identity: string, fence?: RulesSubscriptionPreviewApplyFence): void {
     const preview = this.snapshot.preview;
     if (preview === undefined) return;
+    const validation = validateRulesSubscriptionPreviewApply(this.snapshot, ids, fence);
+    if (!validation.ok) {
+      if (this.current(this.opening, identity) && !this.snapshot.busy &&
+        this.snapshot.baselinePending !== true && this.snapshot.mutation?.blocked !== true) {
+        this.publish({
+          busy: false,
+          failed: true,
+          message: validation.reason ?? '请重新核对订阅更新预览',
+        });
+      }
+      return;
+    }
+    const selectedIds = ids.slice();
     void this.perform(identity, async (opening: RulesOpening, current: () => boolean): Promise<string> => {
       if (preview.targetKind === 'replaceRule') {
-        const applied = await opening.gateway.applyReplaceRuleSubscription(preview, ids, current);
+        const applied = await opening.gateway.applyReplaceRuleSubscription(preview, selectedIds, current);
         this.writeGeneration += 1;
         const summary = `已更新 ${applied.length} 项替换规则`;
         if (current()) this.publish({ baselinePending: true, message: summary });
         return summary;
       }
-      const applied = await opening.gateway.applySourceSubscription(preview, ids, current);
+      const applied = await opening.gateway.applySourceSubscription(preview, selectedIds, current);
       this.writeGeneration += 1;
       const summary = `已更新 ${applied.length} 项书源`;
       if (current()) this.publish({ baselinePending: true, message: summary });

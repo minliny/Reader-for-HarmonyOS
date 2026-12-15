@@ -29,7 +29,7 @@ import { ReaderNativeAlertOwner, type ReaderNativeAlertOptions } from '../../../
 import { ReaderDialogHost } from '../../../ui/surfaces/ReaderDialogHost';
 import { DialogActionView, ReaderDialogSurface, readerDialogCardTransition, readerDialogScrimTransition } from '../../../ui/surfaces/ReaderDialogSurface';
 import { emptyRulesManagementSnapshot, projectRulesRecoveryNotice, RulesManagementPresentation,
-  type RulesManagementSnapshot } from '../presentation/RulesManagementPresentation';
+  validateRulesSubscriptionPreviewApply, type RulesManagementSnapshot } from '../presentation/RulesManagementPresentation';
 import { RULES_MANAGEMENT_SETTINGS_ACTION_ID } from '../presentation/SettingsNavigationItems';
 
 type RulesTab = 'replace' | 'txt' | 'dict' | 'subscription';
@@ -210,6 +210,7 @@ struct RulesPreviewDialog {
   private readonly changes = new ReaderArrayDataSource<RuleSourceChange>();
   @Prop selected: string[] = [];
   @Prop busy: boolean = false;
+  @Prop applyEnabled: boolean = true;
   @Prop identity: string = '';
   canWrite: () => boolean = (): boolean => false;
   onClose: () => void = (): void => {};
@@ -228,9 +229,9 @@ struct RulesPreviewDialog {
       title: this.preview.targetKind === 'replaceRule' ? '确认替换规则订阅更新' : '确认书源订阅更新',
       showCloseButton: true, onClose: this.onClose,
       actions: [new DialogActionView('cancel', '取消', 'default', true, true),
-        new DialogActionView('apply', this.selected.length > 0 ? `应用（${this.selected.length} 项）` : '仅同步时间戳', 'primary', !this.busy)],
+        new DialogActionView('apply', this.selected.length > 0 ? `应用（${this.selected.length} 项）` : '仅同步时间戳', 'primary', !this.busy && this.applyEnabled)],
       onAction: (id: string): void => {
-        if (id === 'apply' && this.canWrite()) this.onApply();
+        if (id === 'apply' && this.applyEnabled && this.canWrite()) this.onApply();
         else if (id === 'cancel') this.onClose();
       }, body: (): void => { this.previewRows(); } });
   }
@@ -355,6 +356,8 @@ export struct RulesManagementPage {
   private registeredBridgeIdentity: string = '';
   private original: RuleRow | undefined;
   private previewPlan: string = '';
+  private previewSubscriptionId: number = -1;
+  private previewReadGeneration: number = -1;
   private readonly rows: RulesRowDataSource = new RulesRowDataSource();
   private readonly alerts: ReaderNativeAlertOwner = new ReaderNativeAlertOwner();
   private readonly listScroller: Scroller = new Scroller();
@@ -410,11 +413,39 @@ export struct RulesManagementPage {
     if (!this.mounted) return;
     this.refreshRows();
     const preview = this.snapshot.preview;
-    if (preview !== undefined && preview.planId !== this.previewPlan) {
+    if (preview === undefined) {
+      if (this.previewPlan.length > 0 || this.selected.length > 0) {
+        this.previewPlan = '';
+        this.previewSubscriptionId = -1;
+        this.previewReadGeneration = -1;
+        this.selected = [];
+      }
+      return;
+    }
+    if (preview.planId !== this.previewPlan) {
       this.previewPlan = preview.planId;
+      this.previewSubscriptionId = preview.subscriptionId;
+      this.previewReadGeneration = this.snapshot.readGeneration ?? 0;
       this.selected = preview.changes.filter((change: RuleSourceChange): boolean => change.kind === 'added' || change.kind === 'update')
         .map((change: RuleSourceChange): string => change.sourceId);
+    } else {
+      const eligible = new Set<string>(
+        preview.changes
+          .filter((change: RuleSourceChange): boolean => change.kind === 'added' || change.kind === 'update')
+          .map((change: RuleSourceChange): string => change.sourceId),
+      );
+      const filtered = this.selected.filter((id: string): boolean => eligible.has(id));
+      if (filtered.length !== this.selected.length) {
+        this.selected = filtered;
+      }
     }
+  }
+  private canApplyPreview(): boolean {
+    return this.current(true) && validateRulesSubscriptionPreviewApply(this.snapshot, this.selected, {
+      expectedPlanId: this.previewPlan,
+      expectedReadGeneration: this.previewReadGeneration,
+      expectedSubscriptionId: this.previewSubscriptionId,
+    }).ok;
   }
   private refreshRows(): void {
     let rows: RuleRow[] = [];
@@ -670,10 +701,18 @@ export struct RulesManagementPage {
         preview: this.snapshot.preview,
         selected: this.selected,
         busy: this.snapshot.busy,
+        applyEnabled: this.canApplyPreview(),
         identity: this.identity,
-        canWrite: (): boolean => this.current(true),
+        canWrite: (): boolean => this.canApplyPreview(),
         onClose: (): void => this.closeDialog(),
-        onApply: (): void => { this.actions()?.applySubscriptionPreview(this.selected.slice(), this.identity); },
+        onApply: (): void => {
+          if (!this.canApplyPreview()) return;
+          this.actions()?.applySubscriptionPreview(this.selected.slice(), this.identity, {
+            expectedPlanId: this.previewPlan,
+            expectedReadGeneration: this.previewReadGeneration,
+            expectedSubscriptionId: this.previewSubscriptionId,
+          });
+        },
         onSelectSource: (id: string, enabled: boolean): void => this.selectSource(id, enabled),
       });
     }
