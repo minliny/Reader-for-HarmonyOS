@@ -1460,3 +1460,155 @@ test('U05: host invalidation mid-flight during startSingle and recheckOne still 
   assert.equal(afterRecheck.lastStopReason, 'retired');
   assert.equal(afterRecheck.items[1].active, false);
 });
+
+test('Spec #4: single target deleted and re-imported with same ID refreshes item and allows re-run', async () => {
+  const sV1 = makeSource('https://reimport-single.example/', 'SingleSource', true, 'v1');
+  const sV2 = makeSource('https://reimport-single.example/', 'SingleSourceV2', true, 'v2');
+  const ctrl = createControlledRunner();
+  const session = new SourceCheckSession({ runner: ctrl.runner });
+
+  // 1. Open [S(v1)], run, finish with rule failure -> recommendedDisableIds=['S'].
+  session.open([sV1.sourceId], [sV1]);
+  session.attachView();
+  const run1 = session.start();
+  const d1 = await ctrl.waitForDispatch(sV1.sourceId, 1);
+  const failV1 = coreFailureOutcome(sV1.sourceId, 'L2', 'rule_syntax', 'L2: v1 rule broken');
+  failV1.report!.ruleDigest = 'v1';
+  d1.resolve(failV1);
+  await run1;
+  assert.deepEqual(session.snapshot().summary.recommendedDisableIds, [sV1.sourceId]);
+
+  // 2. Detach, delete S -> items becomes [].
+  session.detachView();
+  session.updateSources([]);
+  assert.equal(session.snapshot().items.length, 0);
+
+  // 3. Re-import S(v2) and reopen ['S'] -> item refreshed as v2 with zero stale outcome/disable recommendation.
+  const reopened = session.open([sV2.sourceId], [sV2]);
+  assert.equal(reopened.items.length, 1);
+  assert.equal(reopened.items[0].source.sourceVersion, 'v2');
+  assert.equal(reopened.items[0].source.name, 'SingleSourceV2');
+  assert.equal(reopened.items[0].outcome, undefined);
+  assert.equal(reopened.items[0].error, undefined);
+  assert.deepEqual(reopened.summary.recommendedDisableIds, []);
+  assert.equal(reopened.lastRunDisposition, 'idle');
+
+  // 4. Explicit start() dispatches checkSource 1 time against v2.
+  const run2 = session.start();
+  const d2 = await ctrl.waitForDispatch(sV2.sourceId, 2);
+  assert.equal(d2.source.sourceVersion, 'v2');
+  const passV2 = makeOutcome(sV2.sourceId, true, coreSteps(undefined, 'L2'));
+  passV2.report!.ruleDigest = 'v2';
+  d2.resolve(passV2);
+  await run2;
+  assert.equal(ctrl.startedIds.length, 2);
+  assert.equal(session.snapshot().summary.passed, 1);
+});
+
+test('Spec #4: batch target deleted never resurrects while absent, and re-imported target restores fresh without old outcomes', async () => {
+  const aV1 = makeSource('https://batch-a.example/', 'BatchA', true, 'va1');
+  const bV1 = makeSource('https://batch-b.example/', 'BatchB', true, 'vb1');
+  const bV2 = makeSource('https://batch-b.example/', 'BatchBV2', true, 'vb2');
+  const ctrl = createControlledRunner();
+  const session = new SourceCheckSession({ runner: ctrl.runner });
+
+  session.open([aV1.sourceId, bV1.sourceId], [aV1, bV1]);
+  session.attachView();
+  const run1 = session.start();
+  const dA = await ctrl.waitForDispatch(aV1.sourceId, 1);
+  const dB = await ctrl.waitForDispatch(bV1.sourceId, 1);
+  const passA = makeOutcome(aV1.sourceId, true, coreSteps(undefined, 'L2'));
+  passA.report!.ruleDigest = 'va1';
+  dA.resolve(passA);
+  const failB = coreFailureOutcome(bV1.sourceId, 'L2', 'rule_syntax', 'L2: b v1 broken');
+  failB.report!.ruleDigest = 'vb1';
+  dB.resolve(failB);
+  await run1;
+
+  // Expand B and inspect its logs before deleting B.
+  session.toggleExpanded(bV1.sourceId);
+  session.toggleLogsExpanded(bV1.sourceId);
+  assert.deepEqual(session.snapshot().summary.recommendedDisableIds, [bV1.sourceId]);
+
+  // Detach and delete B.
+  session.detachView();
+  session.updateSources([aV1]);
+
+  // Reopen [A, B] while ONLY [A(v1)] exists -> must NOT restore missing B.
+  const whileAbsent = session.open([aV1.sourceId, bV1.sourceId], [aV1]);
+  assert.deepEqual(whileAbsent.items.map((i) => i.source.sourceId), [aV1.sourceId]);
+  assert.equal(whileAbsent.items[0].outcome?.traceId, passA.traceId);
+  assert.deepEqual(whileAbsent.summary.recommendedDisableIds, []);
+  assert.equal(whileAbsent.view.expandedId, '');
+  assert.equal(whileAbsent.view.logsExpandedId, '');
+
+  // Now re-import B(v2) and reopen [A, B] with [A(v1), B(v2)] -> A preserved, B(v2) fresh.
+  session.detachView();
+  const afterReimport = session.open([aV1.sourceId, bV1.sourceId], [aV1, bV2]);
+  assert.deepEqual(afterReimport.items.map((i) => i.source.sourceId), [aV1.sourceId, bV2.sourceId]);
+  assert.equal(afterReimport.items[0].outcome?.traceId, passA.traceId);
+  assert.equal(afterReimport.items[1].source.sourceVersion, 'vb2');
+  assert.equal(afterReimport.items[1].outcome, undefined);
+  assert.equal(afterReimport.items[1].error, undefined);
+  assert.deepEqual(afterReimport.summary.recommendedDisableIds, []);
+});
+
+test('Spec #4: reopening same targets while task is running in background reattaches live task without duplicate dispatch', async () => {
+  const s1 = makeSource('https://live-reopen.example/', 'LiveReopen', true, 'v1');
+  const ctrl = createControlledRunner();
+  const session = new SourceCheckSession({ runner: ctrl.runner });
+
+  session.open([s1.sourceId], [s1]);
+  session.attachView();
+  const runPromise = session.start();
+  const d1 = await ctrl.waitForDispatch(s1.sourceId, 1);
+
+  // Close sheet while running, then reopen with same target and version.
+  session.detachView();
+  const reopened = session.open([s1.sourceId], [s1]);
+  session.attachView();
+  assert.equal(reopened.running, true);
+  assert.equal(reopened.items.length, 1);
+  assert.equal(reopened.items[0].active, true);
+  assert.equal(ctrl.startedIds.length, 1);
+
+  const passS1 = makeOutcome(s1.sourceId, true, coreSteps(undefined, 'L2'));
+  passS1.report!.ruleDigest = 'v1';
+  d1.resolve(passS1);
+  await runPromise;
+  assert.equal(session.snapshot().running, false);
+  assert.equal(session.snapshot().summary.passed, 1);
+  assert.equal(ctrl.startedIds.length, 1);
+});
+
+test('Spec #4b: explicit stop and retire after delete-reimport-reopen fence late results cleanly', async () => {
+  const sV1 = makeSource('https://fence-reimport.example/', 'FenceSource', true, 'v1');
+  const sV2 = makeSource('https://fence-reimport.example/', 'FenceSourceV2', true, 'v2');
+  const ctrl = createControlledRunner();
+  const session = new SourceCheckSession({ runner: ctrl.runner });
+
+  session.open([sV1.sourceId], [sV1]);
+  session.attachView();
+  session.detachView();
+  session.updateSources([]);
+
+  const reopened = session.open([sV2.sourceId], [sV2]);
+  assert.equal(reopened.items.length, 1);
+  const run = session.start();
+  const d1 = await ctrl.waitForDispatch(sV2.sourceId, 1);
+  const stopped = session.stop();
+  assert.equal(stopped.running, false);
+  assert.equal(stopped.lastStopReason, 'user_stop');
+  assert.equal(d1.context.isCurrent(), false);
+
+  const passLate = makeOutcome(sV2.sourceId, true, coreSteps(undefined, 'L2'));
+  passLate.report!.ruleDigest = 'v2';
+  d1.resolve(passLate);
+  await run;
+  assert.equal(session.snapshot().items[0].outcome, undefined);
+  assert.equal(session.snapshot().discardedLateResultCount, 1);
+
+  const retired = session.retire('retired');
+  assert.equal(retired.retired, true);
+  assert.equal(retired.items.length, 0);
+});
