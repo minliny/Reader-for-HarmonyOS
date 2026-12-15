@@ -1303,12 +1303,9 @@ export struct MangaReadingSurface {
       isCurrent: (): boolean => this.current(generation),
       selectTheme: (scheme: 'day' | 'night'): Promise<ReaderMangaThemeRollback> =>
         ReaderThemeHost.selectMangaWithRollback(scheme, (): boolean => this.current(generation)),
+      confirmTheme: (rollback: ReaderMangaThemeRollback): void => ReaderThemeHost.confirmMangaThemeSelection(rollback),
       revertTheme: (rollback: ReaderMangaThemeRollback): Promise<boolean> =>
-        ReaderThemeHost.revertMangaThemeSelection(
-          rollback.previous,
-          rollback.appliedRevision,
-          (): boolean => this.current(generation),
-        ),
+        ReaderThemeHost.revertMangaThemeSelection(rollback),
       persistBackground: (bg: 'paper' | 'ink'): Promise<void> =>
         gateway === undefined
           ? Promise.resolve()

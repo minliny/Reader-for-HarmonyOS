@@ -57,6 +57,12 @@ export type PendingLocalImportFinalize = {
   rollbackToken: JsonObject;
 };
 
+// Count queued as well as active work so an activation cannot replace a live lane.
+interface StageScanLane {
+  serial: AsyncSerialLane;
+  pending: number;
+}
+
 /**
  * Owns Host-side local-book picker selection, private SHA-256 staging,
  * immutable source asset commits/rollbacks, abandoned-stage recovery, and the
@@ -67,8 +73,7 @@ export class ReaderHostLocalBookAssets {
   private static readonly LocalBookLimitBytes = 64 * 1024 * 1024;
   private static readonly StageSpaceReserveBytes = 16 * 1024 * 1024;
   private static readonly stageRecoveries = new Map<string, Promise<void>>();
-  private static readonly stageScanLanes = new Map<string, AsyncSerialLane>();
-  private static readonly activeScanCounts = new Map<string, number>();
+  private static readonly stageScanLanes = new Map<string, StageScanLane>();
   private static readonly deferredStages = new Map<string, string[]>();
   private static readonly releasesDuringScan = new Map<string, Set<string>>();
   private static readonly activeStageNames = new Map<string, Set<string>>();
@@ -102,10 +107,10 @@ export class ReaderHostLocalBookAssets {
   /** Serializes read/modify/write operations on the finalize queue. */
   private pendingFinalizeWriteTail: Promise<void> = Promise.resolve();
 
-  private static stageScanLaneFor(directory: string): AsyncSerialLane {
+  private static stageScanLaneFor(directory: string): StageScanLane {
     let lane = ReaderHostLocalBookAssets.stageScanLanes.get(directory);
     if (lane === undefined) {
-      lane = new AsyncSerialLane();
+      lane = { serial: new AsyncSerialLane(), pending: 0 };
       ReaderHostLocalBookAssets.stageScanLanes.set(directory, lane);
     }
     return lane;
@@ -134,7 +139,7 @@ export class ReaderHostLocalBookAssets {
   private static resetIdleCachesFor(directory: string, filesDir: string): void {
     ReaderHostLocalBookAssets.stageRecoveries.delete(directory);
     ReaderHostLocalBookAssets.deferredStages.delete(directory);
-    if ((ReaderHostLocalBookAssets.activeScanCounts.get(directory) ?? 0) === 0) {
+    if ((ReaderHostLocalBookAssets.stageScanLanes.get(directory)?.pending ?? 0) === 0) {
       ReaderHostLocalBookAssets.stageScanLanes.delete(directory);
       ReaderHostLocalBookAssets.releasesDuringScan.delete(directory);
     }
@@ -656,11 +661,9 @@ export class ReaderHostLocalBookAssets {
     onVerifiedComplete: (stagePath: string, hash: string, ext: string) => Promise<boolean>,
   ): Promise<boolean> {
     const directory = this.localBookStageDirectory();
-    ReaderHostLocalBookAssets.activeScanCounts.set(
-      directory,
-      (ReaderHostLocalBookAssets.activeScanCounts.get(directory) ?? 0) + 1,
-    );
-    return ReaderHostLocalBookAssets.stageScanLaneFor(directory).enqueue(async (): Promise<boolean> => {
+    const lane = ReaderHostLocalBookAssets.stageScanLaneFor(directory);
+    lane.pending += 1;
+    return lane.serial.enqueue(async (): Promise<boolean> => {
       const released = new Set<string>();
       ReaderHostLocalBookAssets.releasesDuringScan.set(directory, released);
       try {
@@ -706,9 +709,7 @@ export class ReaderHostLocalBookAssets {
         return deferred.size === 0;
       } finally {
         ReaderHostLocalBookAssets.releasesDuringScan.delete(directory);
-        const remainingScans = (ReaderHostLocalBookAssets.activeScanCounts.get(directory) ?? 1) - 1;
-        if (remainingScans <= 0) ReaderHostLocalBookAssets.activeScanCounts.delete(directory);
-        else ReaderHostLocalBookAssets.activeScanCounts.set(directory, remainingScans);
+        lane.pending -= 1;
       }
     });
   }

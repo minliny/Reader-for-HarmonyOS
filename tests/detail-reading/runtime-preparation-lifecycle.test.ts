@@ -40,6 +40,7 @@ const hooks = registerStrictHarmonyHooks({
 const { ReadingEntryHost } = await import('../../entry/src/main/ets/features/reading/application/ReadingEntryLifecycle.ts');
 const { ReaderBackgroundTaskCoordinator } = await import('../../entry/src/main/ets/app/ReaderBackgroundTaskCoordinator.ts');
 const { ReaderBackgroundTasks } = await import('../../entry/src/main/ets/app/ReaderBackgroundTasks.ts');
+const { ReaderRuntimeOwner: Owner } = await import('../../entry/src/main/ets/app/ReaderRuntimeOwner');
 hooks.deregister();
 
 function makeContext(overrides: Partial<ReadingPreparationContext> = {}): ReadingPreparationContext {
@@ -55,10 +56,12 @@ function makeContext(overrides: Partial<ReadingPreparationContext> = {}): Readin
   };
 }
 
-test('R34: preparationVisibilityChanged calls setReadingPreparationContext once and preparePersisted retains default sync', () => {
+test('R34: preparationVisibilityChanged calls setReadingPreparationContext once and preparePersisted retains default sync', async (t) => {
   const calls: Array<{ foreground: boolean; catalogAllowed: boolean }> = [];
   const paused: boolean[] = [];
-  const fakeRuntime = {
+  const owner = Owner.install({} as never);
+  t.after(() => owner.close());
+  const fakeRuntime = Object.assign(owner, {
     readingEntryPreparations() {
       return {
         setForeground(foreground: boolean, catalogAllowed: boolean) {
@@ -74,7 +77,7 @@ test('R34: preparationVisibilityChanged calls setReadingPreparationContext once 
         currentRevision() { return 'rev-0'; },
       };
     },
-  } as unknown as ReaderRuntimeOwner;
+  });
 
   const host = new ReadingEntryHost(fakeRuntime);
   const shared = {
@@ -92,6 +95,9 @@ test('R34: preparationVisibilityChanged calls setReadingPreparationContext once 
     { foreground: true, catalogAllowed: true },
     { foreground: true, catalogAllowed: false },
   ]);
+  await owner.close();
+  host.preparationVisibilityChanged(makeContext({ foreground: () => true }), shared);
+  assert.equal(calls.length, 2, 'retired owner cannot publish a third visibility transition');
 });
 
 test('R34: ReaderBackgroundTaskCoordinator deduplicates single-flight slots, prunes settled tasks, and drains in-flight work', async () => {

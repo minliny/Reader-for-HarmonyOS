@@ -682,7 +682,7 @@ export class SharedDownloadPresentation {
         await coordinator.operate(action, {
           book: row.book,
           chapterIndexes: available?.map(chapter => chapter.index),
-          expectedCatalogVersion: action === 'delete' ? row.catalogVersion : undefined,
+          expectedCatalogVersion: target.catalogVersion,
           expectedAddedAt: target.addedAt,
           admitBeforeDispatch: (): boolean => isTargetAdmitted(target),
           expectedChapters: expected?.map((chapter: DownloadChapter): SharedDownloadExpectedChapter => ({

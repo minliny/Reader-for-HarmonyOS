@@ -355,7 +355,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
       const materializations = data['materializations'];
       if (Array.isArray(materializations) && materializations.length === 0) return;
       const [start, end] = range;
-      const session = await this.resolve(book, true);
+      const session = await this.resolve(book, 'cacheOnly');
       if (!current()) throw new Error('下载运行环境已关闭');
       const recovering: DownloadChapterIdentity[] = [];
       for (const entry of session.entries.slice(start, end)) {
@@ -415,7 +415,17 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
       kind: session.book.kind, contentKind: session.contentKind, addedAt: Date.now() };
     await this.downloads.waitForDownloadStorageIdle();
     const key = downloadKey(book.sourceId, book.bookId);
-    return this.withForegroundAdmission(key, withdrawn => this.admit(book, session, indexes, withdrawn));
+    return this.withForegroundAdmission(key, async withdrawn => {
+      // A reader can keep showing an offline catalog after its source changes.
+      // Never replace its selected indexes with a newly fetched catalog.
+      const acquisition = this.runtime.bookAcquisitions?.();
+      if (session.requiresContextRefresh === true || (session.continuationSourceVersion === null &&
+        session.sourceVersion !== undefined) || (acquisition !== undefined &&
+        (session.sourceVersion === undefined || session.sourceVersion !== await acquisition.currentSourceVersion(book.sourceId)))) {
+        throw new SharedDownloadAdmissionError('书源上下文已变化，请重新获取目录');
+      }
+      return this.admit(book, session, indexes, withdrawn);
+    });
   }
 
   async submitBook(
@@ -429,7 +439,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
     await this.downloads.waitForDownloadStorageIdle();
     return this.withForegroundAdmission(downloadKey(book.sourceId, book.bookId), async (withdrawn): Promise<SharedDownloadAcceptance> => {
       await this.verifyTargetBeforeDispatch(book, options?.expectedAddedAt, options?.admitBeforeDispatch);
-      const session = await this.resolve(book);
+      const session = await this.resolve(book, 'newDownload');
       this.assertDispatchAdmitted(options?.admitBeforeDispatch);
       this.verifyChapters(session, indexes, expectedChapters, options?.expectedCatalogVersion);
       return this.admit(book, session, indexes, withdrawn, options?.admitBeforeDispatch);
@@ -460,11 +470,15 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
       if (session.contentKind !== 'manga') await this.recoverForAdmission(book, current);
       this.assertDispatchAdmitted(admitBeforeDispatch);
       const status = await this.core.status(book, current);
+      this.verifyCatalog(session, status.raw['catalogVersion']);
+      this.verifySourceContext(session, status.raw['sourceVersion']);
       this.assertDispatchAdmitted(admitBeforeDispatch);
       const selectedSet = new Set(selected);
       let completed: Set<number>;
       if (session.contentKind === 'manga') {
         const view = await this.core.rows(book, current);
+        this.verifyCatalog(session, view.catalogVersion);
+        this.verifySourceContext(session, view.sourceVersion);
         this.assertDispatchAdmitted(admitBeforeDispatch);
         completed = new Set(view.chapters.filter(chapter => chapter.saved && selectedSet.has(chapter.index))
           .map(chapter => chapter.index));
@@ -517,7 +531,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
       await this.verifyTargetBeforeDispatch(book, target.expectedAddedAt, target.admitBeforeDispatch);
       let item = this.work.get(key);
       // Every control is qualified against the presently published chapter URLs.
-      const session = await this.resolve(book, action !== 'resume' && item !== undefined);
+      const session = await this.resolve(book, action === 'resume' ? 'newDownload' : item !== undefined ? 'cacheOnly' : 'control');
       this.assertDispatchAdmitted(target.admitBeforeDispatch);
       this.verifyChapters(session, target.chapterIndexes, target.expectedChapters, target.expectedCatalogVersion);
       const current = (): boolean => this.current();
@@ -538,6 +552,8 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
       if (action === 'resume') {
         if (item === undefined) {
           const status = await this.core.status(book, (): boolean => this.current(), false);
+          this.verifyCatalog(session, status.raw['catalogVersion']);
+          this.verifySourceContext(session, status.raw['sourceVersion']);
           this.assertDispatchAdmitted(target.admitBeforeDispatch);
           const readableSet = new Set(this.selected(session, undefined));
           if (destination === undefined) {
@@ -591,7 +607,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
         if (item?.busy !== undefined && (session.contentKind !== 'manga' || withdrawing)) await item.busy;
         this.assertCurrent();
         this.assertDispatchAdmitted(target.admitBeforeDispatch);
-        const latestSession = action === 'delete' ? await this.resolve(book, item !== undefined) : session;
+        const latestSession = action === 'delete' ? await this.resolve(book, item !== undefined ? 'cacheOnly' : 'control') : session;
         if (action === 'delete') {
           this.assertDispatchAdmitted(target.admitBeforeDispatch);
           this.verifyChapters(latestSession, target.chapterIndexes, target.expectedChapters, target.expectedCatalogVersion);
@@ -789,6 +805,8 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
     selected: Set<number>, action: DownloadControl, expected?: SharedDownloadExpectedChapter[], active?: Work,
     admitBeforeDispatch?: () => boolean): Promise<CacheBookStatus> {
     const status = await this.core.status(book, (): boolean => this.current(), false);
+    this.verifyCatalog(session, status.raw['catalogVersion']);
+    if (action === 'resume') this.verifySourceContext(session, status.raw['sourceVersion']);
     this.assertDispatchAdmitted(admitBeforeDispatch);
     if (expected !== undefined) {
       const byIndex = new Map(status.chapters.map(row => [row.index, row]));
@@ -987,7 +1005,9 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
     return false;
   }
 
-  private async resolve(book: ShelfBook, cacheOnly: boolean = false): Promise<RemoteReadingSession> {
+  private async resolve(book: ShelfBook, mode: 'cacheOnly' | 'control' | 'newDownload'): Promise<RemoteReadingSession> {
+    const cacheOnly = mode === 'cacheOnly';
+    const needsCurrentContext = mode === 'newDownload';
     this.assertBook(book);
     const current = (): boolean => this.current();
     const kind = book.contentKind ?? await this.sourceKind(book.sourceId);
@@ -1010,12 +1030,24 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
         kind === 'manga', sourceVersionUnavailable);
       if (session.contentKind === undefined) session.contentKind = kind;
       if (session.contentKind !== kind) throw new SharedDownloadAdmissionError('书源内容类型已变化');
-      return session;
+      // A version copied from the request seed is not evidence from the cached TOC.
+      if (!needsCurrentContext || (!session.requiresContextRefresh &&
+        (sourceVersion === undefined || session.continuationSourceVersion === sourceVersion))) return session;
     } catch (error) {
       if (cacheOnly || error instanceof SharedDownloadAdmissionError) throw error;
-      this.assertCurrent();
-      return ReadingSessionGateway.acquireRemoteSession(this.runtime, seed, { isCurrent: current, allowMangaCatalog: kind === 'manga' });
     }
+    this.assertCurrent();
+    if (needsCurrentContext && acquisition !== undefined && sourceVersion === undefined) {
+      throw new SharedDownloadAdmissionError('书源已停用或删除，请重新选择书源');
+    }
+    const fresh = await ReadingSessionGateway.acquireRemoteSession(this.runtime, seed, {
+      isCurrent: current, allowMangaCatalog: kind === 'manga', forceRefresh: needsCurrentContext,
+    });
+    if (needsCurrentContext && (fresh.requiresContextRefresh === true || fresh.acquisitionMode === 'offline' ||
+      (sourceVersion !== undefined && fresh.sourceVersion !== sourceVersion))) {
+      throw new SharedDownloadAdmissionError('书源上下文已变化，请重新获取目录');
+    }
+    return fresh;
   }
 
   private async sourceKind(sourceId: string): Promise<'manga' | 'text'> {
@@ -1051,6 +1083,18 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
     return this.merge([], indexes);
   }
 
+  private verifySourceContext(session: RemoteReadingSession, observed: unknown): void {
+    if (session.sourceVersion !== undefined && observed !== session.sourceVersion) {
+      throw new SharedDownloadAdmissionError('书源上下文已变化，请重新获取目录');
+    }
+  }
+
+  private verifyCatalog(session: RemoteReadingSession, observed: unknown): void {
+    if (session.catalogVersion !== undefined && observed !== session.catalogVersion) {
+      throw new SharedDownloadAdmissionError('目录已变化，请重新选择章节');
+    }
+  }
+
   private verifyChapters(
     session: RemoteReadingSession,
     indexes?: number[],
@@ -1070,6 +1114,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
   }
 
   private verifySameSelection(previous: RemoteReadingSession, next: RemoteReadingSession, indexes: number[]): void {
+    this.verifyCatalog(previous, next.catalogVersion);
     const old = new Map(previous.entries.map(entry => [entry.index, entry.url]));
     const fresh = new Map(next.entries.map(entry => [entry.index, entry.url]));
     if (indexes.some(index => old.get(index) !== fresh.get(index)))

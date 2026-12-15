@@ -1221,8 +1221,10 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
     let session: RemoteReadingSession;
     let backgroundRefresh: Promise<RemoteReadingSession> | undefined;
     if (forceRefresh) {
-      const seed = source.seed ?? (source.session !== undefined ?
-        remoteReadingRefreshSeed(source.session, source.session.sourceVersion) : undefined);
+      const previous = source.session;
+      const version = previous !== undefined ? await acquisition.currentSourceVersion(this.sourceId) : undefined;
+      if (isCurrent?.() === false || previous !== source.session) throw new Error('reading acquisition cancelled');
+      const seed = previous === undefined ? source.seed : remoteReadingRefreshSeed(previous, version);
       if (seed === undefined) throw new Error('READING_SESSION_ACQUISITION_UNAVAILABLE');
       session = await acquisition.acquireBook(seed, { forceRefresh: true, isCurrent }, priority);
     } else {

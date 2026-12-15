@@ -26,13 +26,16 @@ const { SourceSwitchHost } =
 const { RemoteReadingSourceError } =
   await import('../../entry/src/main/ets/common/reading/RemoteContentAdmission.ts');
 const { ReaderCoreRequestError } = await import('@reader/core-harmony');
+const { ReaderRuntimeOwner: Owner } = await import('../../entry/src/main/ets/app/ReaderRuntimeOwner');
 hooks.deregister();
 
-test('ReadingEntryHost runs at most one local rematerialize and one deferred directory projection per open', async () => {
+test('ReadingEntryHost runs at most one local rematerialize and one deferred directory projection per open', async (t) => {
   let parseCount = 0;
   let bookmarkQueryCount = 0;
   const snapshots: Array<{ loadingMessage: string; verdict: string }> = [];
-  const runtime = {
+  const owner = Owner.install({} as never);
+  t.after(() => owner.close());
+  const runtime = Object.assign(owner, {
     localBooks: {
       async retainedLocalBookSourcePath() {
         return '/files/reader-import/books/migr.source';
@@ -111,7 +114,7 @@ test('ReadingEntryHost runs at most one local rematerialize and one deferred dir
       }
       throw new Error(`unexpected method: ${method}`);
     },
-  };
+  });
 
   const entryHost = new ReadingEntryHost(runtime as never);
   const lease = {

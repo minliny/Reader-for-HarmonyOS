@@ -1840,10 +1840,20 @@ test('R1-F: manual loadSubscriptions retry clears subscriptionLoadError on succe
     assert.equal(host.current().statusKind, 'error');
     assert.equal(host.current().statusMessage, 'source list unavailable');
 
-    // 4. Control: if subscription failed and then an unrelated error superseded it, retry must not clear the newer unrelated error.
+    // Reload reveals the import failure from step 2. A list error belongs
+    // to the subscriptions pane and must not replace that unrelated status.
     failList = false;
     await host.reload('r1f-sub-retry');
     failSubscriptions = true;
+    await host.loadSubscriptions('r1f-sub-retry');
+    assert.equal(host.current().statusMessage, 'unrelated import error');
+    assert.equal(host.current().subscriptionListReadError, 'subscription network timeout');
+
+    // 4. Start with no prior global status so this failure owns the banner.
+    // A newer unrelated error must survive the same retry.
+    host.detach('r1f-sub-retry');
+    host.attach('r1f-sub-retry', () => true, () => {});
+    await flushAsyncReads();
     await host.loadSubscriptions('r1f-sub-retry');
     assert.equal(host.current().statusMessage, 'subscription network timeout');
     host.showError('newer explicit error');
@@ -4143,5 +4153,75 @@ test('Spec #2b: repeated open/loadSubscriptions, late old receipts, and inactive
     activeCancelGate.resolve();
     host.detach('p1');
     host.detach('p2');
+  }
+});
+
+for (const entry of ['direct retry', 'reopen'] as const) {
+  test(`subscription ${entry} never transfers a rejected write to the list read status`, async () => {
+    currentSnapshot = { blocked: false, method: '', message: '' };
+    const row = { id: 1, name: 'Existing', url: 'https://known.example/1', type: 0 as const,
+      autoUpdate: true, customOrder: 0, update: 1 };
+    let offline = false;
+    let writes = 0;
+    const owner = {
+      ...createOwner(),
+      async listRuleSubscriptions() {
+        if (offline) throw new Error('list offline');
+        return [row];
+      },
+      async saveRuleSubscription() {
+        writes++;
+        offline = true;
+        throw new Error('write rejected');
+      },
+    };
+    const host = new SourceOrchestrator(owner as never);
+    host.attach('retry-owner', () => true, () => {});
+    try {
+      await flushAsyncReads();
+      await host.loadSubscriptions('retry-owner');
+      assert.deepEqual(host.current().subscriptions.map(s => s.id), [1]);
+      assert.equal(await host.saveSubscription('retry-owner', { ...row, name: 'Attempted' }), false);
+      assert.equal(host.current().statusMessage, 'write rejected');
+      assert.equal(host.current().subscriptionListReadError, 'list offline');
+      if (entry === 'reopen') {
+        await host.loadSubscriptions('retry-owner');
+        assert.equal(host.current().statusMessage, 'write rejected');
+      }
+      offline = false;
+      await host.loadSubscriptions('retry-owner', host.current().statusRevision);
+      assert.equal(host.current().subscriptionListReadError, '');
+      assert.equal(host.current().subscriptionListReadFailed, false);
+      assert.equal(host.current().statusKind, 'error');
+      assert.equal(host.current().statusMessage, 'write rejected');
+      assert.deepEqual(host.current().subscriptions.map(s => s.name), ['Existing']);
+      assert.equal(writes, 1);
+    } finally {
+      host.detach('retry-owner');
+    }
+  });
+}
+
+test('a subscription pane opened before an unrelated failure cannot replace that failure when its list settles late', async () => {
+  currentSnapshot = { blocked: false, method: '', message: '' };
+  const gate = Promise.withResolvers<never>();
+  const entered = Promise.withResolvers<void>();
+  const host = new SourceOrchestrator({
+    ...createOwner(),
+    async listRuleSubscriptions() { entered.resolve(); return gate.promise; },
+  } as never);
+  host.attach('slow-list', () => true, () => {});
+  try {
+    await flushAsyncReads();
+    const list = host.loadSubscriptions('slow-list');
+    await entered.promise;
+    host.showError('newer status');
+    gate.reject(new Error('stale list offline'));
+    await list;
+    assert.equal(host.current().statusMessage, 'newer status');
+    assert.equal(host.current().subscriptionListReadError, 'stale list offline');
+    assert.equal(host.current().subscriptionsLoading, false);
+  } finally {
+    host.detach('slow-list');
   }
 });

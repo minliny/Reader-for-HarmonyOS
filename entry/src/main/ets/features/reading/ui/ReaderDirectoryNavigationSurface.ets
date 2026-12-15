@@ -1,3 +1,4 @@
+import { sameDirectoryView } from '../application/ReaderDirectoryPageCache';
 import { readerMotionAnimateParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { readerPressOpacity, readerPressScale, readerAnimatePress, ReaderDelayedRowPress }
@@ -539,7 +540,7 @@ export struct ReaderDirectoryNavigationSurface {
 
   private adoptView(view: ReaderDirectoryNavigationReady): void {
     this.clearChapterPress();
-    if (this.view?.viewId === view.viewId) return;
+    if (sameDirectoryView(this.view, view)) return;
     this.captureViewportAnchor();
     this.view = view;
     this.treeScope = this.scope();

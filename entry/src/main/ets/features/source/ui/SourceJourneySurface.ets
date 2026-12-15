@@ -1043,23 +1043,19 @@ struct SourceSubscriptionsPane {
       } else {
         if (this.loadFailed) {
           ListItem() {
-            Column({ space: 8 }) {
-              Text('订阅列表刷新失败')
-                .fontSize(14).lineHeight('19fp').fontWeight(FontWeight.Medium)
-                .fontColor(readerAppColor('TOK_DANGER', this.scheme));
-              Text(this.loadErrorMessage.length > 0 ? this.loadErrorMessage : '无法读取最新订阅列表，已保留已确认的订阅，请重新读取。')
-                .fontSize(12).lineHeight('17fp')
-                .fontColor(readerAppColor('TOK_MUTED', this.scheme));
-              SourceActionButton({
-                label: '重新读取',
-                scheme: this.scheme,
-                busy: this.busy || this.subscriptionsLoading,
-                acceptsAction: (): boolean => !this.subscriptionsLoading && this.acceptsAction(),
-                onAction: (): void => this.onRetryLoad(),
-              });
-            }.width('100%').padding(12).borderRadius(14).alignItems(HorizontalAlign.Start)
-              .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
-              .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) });
+            ReaderPageState({
+              variant: 'inline',
+              padded: false,
+              title: '订阅列表刷新失败',
+              message: this.loadErrorMessage.length > 0 ? this.loadErrorMessage : '无法读取最新订阅列表，已保留已确认的订阅，请重新读取。',
+              actionLabel: '重新读取',
+              actionEnabled: !this.busy && !this.subscriptionsLoading,
+              onAction: (): void => {
+                if (this.acceptsAction() && !this.busy && !this.subscriptionsLoading) {
+                  this.onRetryLoad();
+                }
+              },
+            });
           }
         }
         ListItem() {
@@ -1706,7 +1702,7 @@ export struct SourceJourneySurface {
         }));
       }
     }
-    if (next === 'subscriptions') void this.host()?.loadSubscriptions(this.identity);
+    if (next === 'subscriptions') void this.host()?.loadSubscriptions(this.identity, this.snapshot().statusRevision);
   }
 
   private publishBack(): void {

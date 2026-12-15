@@ -147,6 +147,28 @@ test('retrying a failed local read keeps the in-flight online branch and release
   host.close();
 });
 
+test('unversioned source pins the first validated receipt to this cursor and rejects a later version', async () => {
+  const calls: unknown[] = [];
+  const core = fixtureCore(params => {
+    calls.push(params.expectedSourceVersion);
+    const page = Number(params.page);
+    const version = page === 1 ? 'rule-before' : 'rule-after';
+    const hex = String(page).padStart(64, '0');
+    return { ...primary, sourceVersion: version, books: page === 1 ? [] : primary.books,
+      pageReceipt: { sourceId: primary.sourceId, sourceVersion: version, query: params.keyword, requestedPage: page,
+        state: page === 1 ? 'next' : 'end', ...(page === 1 ? { nextPage: 2 } : {}),
+        requestFingerprint: hex, responseFingerprint: hex, candidateFingerprint: hex } };
+  }, [{ ...coreSources[0], sourceVersion: undefined }], true);
+  const host = new SearchHost(() => core, () => true, () => {});
+  host.open();
+  host.search('Fixture novel');
+  await waitFor(() => calls.length === 2 && !host.observeWriteLease().active);
+  assert.deepEqual(calls, [undefined, 'rule-before']);
+  assert.equal(host.presentation().failedSourceCount, 1);
+  assert.notEqual(host.presentation().kind, 'results');
+  host.close();
+});
+
 test('empty continuation stops after three pages and retry resumes at the next Core cursor', async () => {
   const pages: number[] = [];
   const core = fixtureCore((params) => {

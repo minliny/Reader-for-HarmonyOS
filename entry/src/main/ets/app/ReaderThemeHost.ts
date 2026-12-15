@@ -15,13 +15,20 @@ import {
 } from './ReaderThemeSelection';
 import { readerAppColor, readerThemeDefinition, type ReaderThemeId, type ReaderThemeScheme, type ReaderAppThemeMode } from '../ui/foundation/ReaderThemeRegistry';
 
+interface MangaThemeBaseline {
+  confirmed: ReaderThemeSelection;
+}
+
 export interface ReaderMangaThemeRollback {
-  readonly previous: ReaderThemeSelection;
-  readonly appliedRevision: number;
+  readonly baseline: MangaThemeBaseline;
+  readonly selection: ReaderThemeSelection;
+  appliedRevision?: number;
 }
 
 class ReaderThemeHostState {
   store: ReaderAppearanceStore | undefined = undefined;
+  // A no-op selection reuses its appearance revision but still supersedes older compensation.
+  mangaSelection: ReaderMangaThemeRollback | undefined = undefined;
   systemScheme: ReaderThemeScheme = 'day';
   appliedColorMode: ReaderAppThemeMode = 'system';
   generation: number = 0;
@@ -70,6 +77,7 @@ export class ReaderThemeHost {
     ReaderThemeHost.state.unsubscribe?.();
     ReaderThemeHost.state.unsubscribe = undefined;
     ReaderThemeHost.state.store = undefined;
+    ReaderThemeHost.state.mangaSelection = undefined;
     ReaderThemeHost.state.recoveryBarrier = undefined;
     ReaderThemeHost.state.colorModeSync = undefined;
     ReaderThemeHost.state.appliedColorMode = 'system';
@@ -121,7 +129,7 @@ export class ReaderThemeHost {
   }
 
   static async selectManga(scheme: ReaderThemeScheme, isInputCurrent: () => boolean): Promise<void> {
-    await ReaderThemeHost.selectMangaWithRollback(scheme, isInputCurrent);
+    ReaderThemeHost.confirmMangaThemeSelection(await ReaderThemeHost.selectMangaWithRollback(scheme, isInputCurrent));
   }
 
   static async selectMangaWithRollback(
@@ -134,36 +142,47 @@ export class ReaderThemeHost {
     if (generation !== ReaderThemeHost.state.generation || !isInputCurrent()) throw new Error('THEME_OWNER_CHANGED');
     const store = ReaderThemeHost.state.store;
     if (store === undefined) throw new Error('THEME_NOT_READY');
-    let previous: ReaderThemeSelection | undefined = undefined;
+    let ticket: ReaderMangaThemeRollback | undefined = undefined;
     const commit = await store.change((current: ReaderAppearanceSnapshot): ReaderAppearanceSnapshot => {
-      previous = appearanceThemeSelection(current);
-      return changeAppearanceThemeSelection(current, 'manga', scheme, ReaderThemeHost.state.systemScheme);
+      const next = changeAppearanceThemeSelection(current, 'manga', scheme, ReaderThemeHost.state.systemScheme);
+      // Settings writes already serialize. Overlapping choices share only the last
+      // confirmed selection, never another pending choice as their rollback target.
+      const active = ReaderThemeHost.state.mangaSelection;
+      const baseline: MangaThemeBaseline = active !== undefined &&
+        (active.appliedRevision === undefined || active.appliedRevision === store.currentRevision())
+        ? active.baseline : { confirmed: appearanceThemeSelection(current) };
+      ticket = { baseline, selection: appearanceThemeSelection(next) };
+      ReaderThemeHost.state.mangaSelection = ticket;
+      return next;
     }, (): boolean => generation === ReaderThemeHost.state.generation &&
       store === ReaderThemeHost.state.store && isInputCurrent());
-    if (commit === undefined || previous === undefined) throw new Error('THEME_OWNER_CHANGED');
-    await commit.saved.catch((error: Error): void => { throw new ReaderAppearanceSaveUnconfirmedError(error); });
-    return { previous, appliedRevision: commit.revision };
+    if (commit === undefined || ticket === undefined) throw new Error('THEME_OWNER_CHANGED');
+    const rollback = ticket as ReaderMangaThemeRollback;
+    rollback.appliedRevision = commit.revision;
+    await commit.saved.catch((error: Error): void => {
+      if (ReaderThemeHost.state.mangaSelection === rollback) ReaderThemeHost.state.mangaSelection = undefined;
+      throw new ReaderAppearanceSaveUnconfirmedError(error);
+    });
+    return rollback;
   }
 
-  static async revertMangaThemeSelection(
-    previous: ReaderThemeSelection,
-    expectedRevision: number,
-    isInputCurrent: () => boolean,
-  ): Promise<boolean> {
-    const generation = ReaderThemeHost.state.generation;
+  static confirmMangaThemeSelection(rollback: ReaderMangaThemeRollback): void {
+    rollback.baseline.confirmed = rollback.selection;
+    if (ReaderThemeHost.state.mangaSelection === rollback) ReaderThemeHost.state.mangaSelection = undefined;
+  }
+
+  static async revertMangaThemeSelection(rollback: ReaderMangaThemeRollback): Promise<boolean> {
     const store = ReaderThemeHost.state.store;
-    if (store === undefined || !isInputCurrent()) return false;
-    if (store.currentRevision() !== expectedRevision) return false;
-    let reverted = false;
+    if (store === undefined) return false;
+    const ownsSelection = (): boolean => store === ReaderThemeHost.state.store &&
+      ReaderThemeHost.state.mangaSelection === rollback &&
+      store.currentRevision() === rollback.appliedRevision;
+    if (!ownsSelection()) return false;
     const commit = await store.change((current: ReaderAppearanceSnapshot): ReaderAppearanceSnapshot => {
-      if (store.currentRevision() !== expectedRevision) return current;
-      reverted = true;
-      return applyAppearanceThemeSelection(current, previous);
-    }, (): boolean => generation === ReaderThemeHost.state.generation &&
-      store === ReaderThemeHost.state.store &&
-      store.currentRevision() === expectedRevision &&
-      isInputCurrent());
-    if (commit === undefined || !reverted) return false;
+      ReaderThemeHost.state.mangaSelection = undefined;
+      return applyAppearanceThemeSelection(current, rollback.baseline.confirmed);
+    }, ownsSelection);
+    if (commit === undefined) return false;
     await commit.saved;
     return true;
   }
@@ -186,9 +205,11 @@ export class ReaderThemeHost {
     if (generation !== ReaderThemeHost.state.generation || !isInputCurrent()) throw new Error('THEME_OWNER_CHANGED');
     const store = ReaderThemeHost.state.store;
     if (store === undefined) throw new Error('THEME_NOT_READY');
-    const commit = await store.change((current: ReaderAppearanceSnapshot): ReaderAppearanceSnapshot =>
-      intent === 'default' && current.activeTheme !== value ? current :
-        changeAppearanceThemeSelection(current, intent, value, ReaderThemeHost.state.systemScheme),
+    const commit = await store.change((current: ReaderAppearanceSnapshot): ReaderAppearanceSnapshot => {
+      if (intent === 'default' && current.activeTheme !== value) return current;
+      ReaderThemeHost.state.mangaSelection = undefined;
+      return changeAppearanceThemeSelection(current, intent, value, ReaderThemeHost.state.systemScheme);
+    },
       (): boolean => generation === ReaderThemeHost.state.generation && store === ReaderThemeHost.state.store && isInputCurrent(),
       onAccepted);
     if (commit === undefined) throw new Error('THEME_OWNER_CHANGED');
@@ -213,8 +234,10 @@ export class ReaderThemeHost {
     const store = ReaderThemeHost.state.store;
     if (store === undefined) throw new Error('THEME_NOT_READY');
     const generation = ReaderThemeHost.state.generation;
-    const commit = await store.change((): ReaderAppearanceSnapshot =>
-      changeAppearanceThemeSelection(createDefaultReaderAppearanceSnapshot(), 'system', '', ReaderThemeHost.state.systemScheme),
+    const commit = await store.change((): ReaderAppearanceSnapshot => {
+      ReaderThemeHost.state.mangaSelection = undefined;
+      return changeAppearanceThemeSelection(createDefaultReaderAppearanceSnapshot(), 'system', '', ReaderThemeHost.state.systemScheme);
+    },
       (): boolean => generation === ReaderThemeHost.state.generation && store === ReaderThemeHost.state.store);
     if (commit === undefined) throw new Error('THEME_OWNER_CHANGED');
     await commit.saved;
@@ -226,8 +249,10 @@ export class ReaderThemeHost {
     const store = ReaderThemeHost.state.store;
     if (store === undefined) throw new Error('THEME_NOT_READY');
     const restored = restoreReaderThemeSelection(backup, ReaderThemeHost.state.systemScheme);
-    const commit = await store.change((current: ReaderAppearanceSnapshot): ReaderAppearanceSnapshot =>
-      applyAppearanceThemeSelection(current, restored.selection),
+    const commit = await store.change((current: ReaderAppearanceSnapshot): ReaderAppearanceSnapshot => {
+      ReaderThemeHost.state.mangaSelection = undefined;
+      return applyAppearanceThemeSelection(current, restored.selection);
+    },
       (): boolean => generation === ReaderThemeHost.state.generation && store === ReaderThemeHost.state.store);
     if (commit === undefined) throw new Error('THEME_OWNER_CHANGED');
     await commit.saved;

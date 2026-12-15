@@ -150,7 +150,12 @@ test('readLibraryBackupIdentity distinguishes absent, legacy, and corrupt storag
     await assert.rejects(runtime.readLibraryBackupIdentity(), (error: unknown) => {
       assert.ok(error instanceof ReaderCoreRequestError);
       assert.equal(error.event.error.code, 'INTERNAL');
-      assert.match(error.message, /storage admission failed:.*file is not a database/);
+      assert.equal(error.message, 'storage operation failed');
+      assert.equal(error.event.error.details?.['category'], 'STORAGE_FAILURE');
+      assert.equal(error.event.error.details?.['storageReason'], 'STORAGE_OPERATION_FAILED');
+      const diagnostic = JSON.stringify(error.event.error);
+      assert.doesNotMatch(diagnostic, /file is not a database/i);
+      assert.ok(!diagnostic.includes(dataDirectory));
       return true;
     });
     assert.equal(await readFile(path, 'utf8'), corrupt);

@@ -33,6 +33,7 @@ type StubConfigCookieCall = {
 
 const state = {
   cookies: [] as StubCookieRecord[],
+  beforeAssetWrite: undefined as undefined | ((alias: string) => Promise<void>),
   cookieHeaderSync: '',
   configCookieCalls: [] as StubConfigCookieCall[],
   clearAllCookiesCalls: 0,
@@ -65,6 +66,7 @@ const hooks = registerStrictHarmonyHooks({
           return [new Map([['SECRET', val]])];
         },
         async add(map) {
+          await globalThis.__wave3bArkWebCookieState.beforeAssetWrite?.(aliasOf(map));
           records.set(aliasOf(map), new Uint8Array(map.get('SECRET')));
         },
         async update() {},
@@ -190,6 +192,7 @@ type Surface = Parameters<ExecutorInstance['attachController']>[0];
 
 function resetState(): void {
   state.cookies = [];
+  state.beforeAssetWrite = undefined;
   state.cookieHeaderSync = '';
   state.configCookieCalls = [];
   state.clearAllCookiesCalls = 0;
@@ -863,3 +866,204 @@ test('N-05 Case 11: cross-source and cross-domain isolation holds across interac
   assert.equal(await CookieSessionStore.instance.cookieHeader(sourceA, trackerUrl), '');
   assert.equal(await CookieSessionStore.instance.cookieHeader(sourceB, loginUrl), 'sid=formal-login');
 });
+
+const commitUrl = 'https://source.example/login';
+
+function pauseAssetWrite(matches: (alias: string) => boolean) {
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  state.beforeAssetWrite = async (alias) => {
+    if (!matches(alias)) return;
+    state.beforeAssetWrite = undefined;
+    entered.resolve();
+    await release.promise;
+  };
+  return { entered: entered.promise, release };
+}
+
+async function startLoginCommit(executor: ExecutorInstance, getSurface: () => Surface, profile: string,
+  value: string, current: () => boolean = () => true) {
+  const load = once(state.navigation, 'loadUrl', { signal: AbortSignal.timeout(5000) });
+  const result = executor.openInteractive(commitUrl, profile, 'Login', current);
+  await load;
+  const surface = getSurface();
+  assert.equal(executor.observeDiagnosticPageBegin(commitUrl, surface), true);
+  assert.equal(executor.onPageEnd(commitUrl, surface), true);
+  state.cookies = [makeBrowserCookie(value)];
+  executor.finishInteractive(surface);
+  return { result, surface };
+}
+
+async function checkCredential(profile: string, expected: string) {
+  await CookieSessionStore.instance.flushPendingPersist();
+  assert.equal(await CookieSessionStore.instance.cookieHeader(profile, commitUrl), expected);
+  assert.equal(await new CookieSessionStore().cookieHeader(profile, commitUrl), expected);
+  await HttpExecuteHost.instance.execute({
+    url: commitUrl, method: 'GET', usePlatformCookieJar: true, session: { id: profile },
+  }, 9520);
+  assert.equal(state.httpRequests.at(-1)?.headers['Cookie'], expected || undefined);
+}
+
+for (const phase of ['evaluate', 'fetch'] as const) {
+  test('a newer HTTP credential cannot be overwritten while ArkWeb waits for ' + phase,
+    { timeout: 10000 }, async (t) => {
+      resetState();
+      const profile = 'login-delay-' + phase;
+      const store = CookieSessionStore.instance;
+      t.after(() => store.clearSession(profile));
+      if (phase === 'fetch') await seedFormalLoginCookie(profile, commitUrl);
+      await withAttachedExecutor(async (executor, getSurface) => {
+        const entered = Promise.withResolvers<void>();
+        const release = Promise.withResolvers<void>();
+        if (phase === 'fetch') {
+          state.fetchAllCookiesImpl = async () => {
+            entered.resolve();
+            await release.promise;
+            return state.cookies;
+          };
+        } else {
+          state.runJavaScriptImpl = async () => {
+            entered.resolve();
+            await release.promise;
+            return state.htmlResult;
+          };
+        }
+        const { result } = await startLoginCommit(executor, getSurface, profile, 'older');
+        try {
+          await entered.promise;
+          await store.storeResponseCookies(profile, commitUrl, ['sid=latest; Path=/; Secure; Max-Age=3600; HttpOnly']);
+          assert.equal(await store.cookieHeader(profile, commitUrl), 'sid=latest');
+        } finally {
+          release.resolve();
+        }
+        await assert.rejects(result, /changed/);
+        await checkCredential(profile, 'sid=latest');
+      });
+    });
+}
+
+for (const sameProfile of [true, false]) {
+  test('queued login ' + (sameProfile ? 'rejects an overwritten credential' : 'survives HTTP updates to another profile'),
+    { timeout: 10000 }, async (t) => {
+      resetState();
+      const profile = 'login-queued';
+      const blocker = 'queue-blocker';
+      const other = 'http-writer';
+      const store = CookieSessionStore.instance;
+      t.after(async () => {
+        for (const id of [profile, blocker, other]) await store.clearSession(id);
+      });
+      await seedFormalLoginCookie(profile, commitUrl);
+      await withAttachedExecutor(async (executor, getSurface) => {
+        const gate = pauseAssetWrite(() => true);
+        const blockingWrite = seedFormalLoginCookie(blocker, commitUrl);
+        await gate.entered;
+        const captured = Promise.withResolvers<void>();
+        state.fetchAllCookiesImpl = async () => {
+          captured.resolve();
+          return state.cookies;
+        };
+        try {
+          const { result } = await startLoginCommit(executor, getSurface, profile, 'older');
+          await captured.promise;
+          // Drain the capture continuation through enqueue, without advancing the blocked write.
+          await new Promise<void>(resolve => setImmediate(resolve));
+          const writer = sameProfile ? profile : other;
+          await store.storeResponseCookies(writer, commitUrl, ['sid=latest; Path=/; Secure; Max-Age=3600; HttpOnly']);
+          assert.equal(await store.cookieHeader(writer, commitUrl), 'sid=latest');
+          gate.release.resolve();
+          if (sameProfile) await assert.rejects(result, /changed/);
+          else assert.equal((await result)['finalUrl'], commitUrl);
+          await checkCredential(writer, 'sid=latest');
+          if (!sameProfile) await checkCredential(profile, 'sid=older');
+        } finally {
+          gate.release.resolve();
+          await blockingWrite;
+        }
+      });
+    });
+}
+
+test('interactive credentials stay private until the secure write succeeds and are discarded on failure',
+  { timeout: 10000 }, async (t) => {
+    resetState();
+    const profile = 'login-persist-failure';
+    t.after(() => CookieSessionStore.instance.clearSession(profile));
+    await seedFormalLoginCookie(profile, commitUrl);
+    await withAttachedExecutor(async (executor, getSurface) => {
+      const gate = pauseAssetWrite(() => true);
+      const { result } = await startLoginCommit(executor, getSurface, profile, 'unconfirmed');
+      const failure = assert.rejects(result, /AssetStore/);
+      await gate.entered;
+      const during = await CookieSessionStore.instance.cookieHeader(profile, commitUrl);
+      gate.release.reject(new Error('asset write failed'));
+      await failure;
+      assert.equal(during, 'sid=formal-login');
+      await checkCredential(profile, 'sid=formal-login');
+    });
+  });
+
+test('cancelling interactive login after the irreversible header write starts reports the actual commit',
+  { timeout: 10000 }, async (t) => {
+    resetState();
+    const profile = 'login-persist-header';
+    t.after(() => CookieSessionStore.instance.clearSession(profile));
+    await seedFormalLoginCookie(profile, commitUrl);
+    await withAttachedExecutor(async (executor, getSurface) => {
+      const gate = pauseAssetWrite(alias => alias === 'reader.cookie.sessions.v1');
+      const { result, surface } = await startLoginCommit(executor, getSurface, profile, 'committed');
+      await gate.entered;
+      executor.cancelInteractive(surface);
+      gate.release.resolve();
+      assert.equal((await result)['finalUrl'], commitUrl);
+      await checkCredential(profile, 'sid=committed');
+    });
+  });
+
+for (const reason of ['cancel', 'timeout', 'retired', 'revoke', 'other write', 'replacement'] as const) {
+  test(`interactive capture blocked in AssetStore staging cannot outlive ${reason}`, { timeout: 10000 }, async (t) => {
+    resetState();
+    const profile = 'login-stage-' + reason;
+    const store = CookieSessionStore.instance;
+    t.after(() => store.clearSession(profile));
+    await seedFormalLoginCookie(profile, commitUrl);
+    await withAttachedExecutor(async (executor, getSurface) => {
+      const now = Date.now;
+      let current = true;
+      const gate = pauseAssetWrite(alias => reason === 'cancel' || alias.endsWith('/1'));
+      const { result, surface } = await startLoginCommit(executor, getSurface, profile, 'x'.repeat(3000), () => current);
+      const cancelled = assert.rejects(result, reason === 'other write' ? /changed/ :
+        { code: reason === 'timeout' ? 'TIMEOUT' : 'CANCELLED' });
+      await gate.entered;
+      let clear: Promise<void> | undefined;
+      let expected = 'sid=formal-login';
+      try {
+        if (reason === 'timeout') Date.now = () => now() + 11 * 60 * 1000;
+        else if (reason === 'retired') current = false;
+        else if (reason === 'revoke') {
+          clear = store.clearSession(profile);
+          expected = '';
+        } else if (reason === 'other write') {
+          await store.storeResponseCookies(profile, commitUrl, ['sid=latest; Path=/; Secure; Max-Age=3600; HttpOnly']);
+          expected = 'sid=latest';
+        } else {
+          executor.cancelInteractive(surface);
+          if (reason === 'replacement') {
+            await cancelled;
+            const newer = await startLoginCommit(executor, getSurface, profile, 'replacement');
+            gate.release.resolve();
+            await newer.result;
+            expected = 'sid=replacement';
+          }
+        }
+        gate.release.resolve();
+        await cancelled;
+        await clear;
+      } finally {
+        Date.now = now;
+        gate.release.resolve();
+      }
+      await checkCredential(profile, expected);
+    });
+  });
+}

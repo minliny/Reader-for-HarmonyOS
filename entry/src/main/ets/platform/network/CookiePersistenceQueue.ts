@@ -17,18 +17,29 @@ export class CookiePersistenceQueue {
 
   schedule(required: boolean = false): Promise<void> {
     if (this.pending === undefined) {
-      const completion = this.tail.then((): Promise<void> => {
-        // New mutations after this point must wait for a later snapshot.
-        this.pending = undefined;
-        return this.persist();
-      });
-      const bestEffort = completion.catch((): void => {
-        try { this.onError(); } catch (_) { /* Keep the queue usable when diagnostics fail. */ }
-      });
-      this.pending = { completion, bestEffort };
-      this.tail = bestEffort;
+      this.pending = this.enqueue(this.persist);
     }
     return required ? this.pending.completion : this.pending.bestEffort;
+  }
+
+  /** Interactive credentials must not coalesce into a regular HTTP snapshot. */
+  commit(action: () => Promise<void>): Promise<void> {
+    this.pending = undefined;
+    return this.enqueue(action).completion;
+  }
+
+  private enqueue(action: () => Promise<void>): PendingCookieCommit {
+    let completion: Promise<void>;
+    completion = this.tail.then((): Promise<void> => {
+      // An intervening interactive commit may already have split the next batch.
+      if (this.pending?.completion === completion) this.pending = undefined;
+      return action();
+    });
+    const bestEffort = completion.catch((): void => {
+      try { this.onError(); } catch (_) { /* Keep the queue usable when diagnostics fail. */ }
+    });
+    this.tail = bestEffort;
+    return { completion, bestEffort };
   }
 
   drain(): Promise<void> {

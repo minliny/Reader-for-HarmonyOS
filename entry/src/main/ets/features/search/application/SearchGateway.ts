@@ -154,7 +154,8 @@ export class SearchGateway {
         (category === 'novel' && contentKind !== undefined && contentKind !== 'text')) {
         throw new Error('invalid Core search books');
       }
-      const pageReceipt = negotiated ? readBookSearchPageReceipt(data['pageReceipt'], source.sourceId, source.sourceVersion, keyword, page) : undefined;
+      const effectiveVersion = source.sourceVersion ?? stringField(data, 'sourceVersion');
+      const pageReceipt = negotiated ? readBookSearchPageReceipt(data['pageReceipt'], source.sourceId, effectiveVersion, keyword, page) : undefined;
       if (current?.() === false) {
         const plausible = rawBooks.some((raw: unknown): boolean => {
           const row = objectField(raw);
@@ -164,7 +165,7 @@ export class SearchGateway {
         return failure;
       }
       const identity: SearchBookIdentity = { searchRequestId: requestId ?? `search-${Date.now().toString(36)}`,
-        bookSourceUrl: source.baseUrl?.trim() || source.sourceId, sourceRuleVersion: stringField(data, 'sourceVersion') ?? source.sourceVersion ?? '' };
+        bookSourceUrl: source.baseUrl?.trim() || source.sourceId, sourceRuleVersion: effectiveVersion ?? pageReceipt?.sourceVersion ?? '' };
       const results: SearchBook[] = [];
       for (const raw of rawBooks) {
         try { results.push(decodeBookSearchResult(raw, source, identity)); }

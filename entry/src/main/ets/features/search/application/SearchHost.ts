@@ -62,6 +62,7 @@ export type SearchObserver = (name: string, facts: SearchFacts) => void;
 
 interface SourceCursor {
   source: SearchSource;
+  observedVersion?: string;
   ordinal: number;
   progress: BookSearchPageProgress;
   started: boolean;
@@ -712,7 +713,9 @@ export class SearchHost {
           this.isVisible() &&
           sourceCurrent() &&
           this.isCursorActive(run, cursor, expectedSource);
-        const outcome = await gateway.searchBySource(expectedSource, run.keyword, sourceCurrent, run.requestId, canDispatch, page);
+        const requestSource: SearchSource = cursor.observedVersion === undefined ? expectedSource :
+          { ...expectedSource, sourceVersion: cursor.observedVersion };
+        const outcome = await gateway.searchBySource(requestSource, run.keyword, sourceCurrent, run.requestId, canDispatch, page);
         if (!current()) {
           if (this.canObserve() && outcome.obsoleteCompletion !== undefined) this.observe?.('search-obsolete-work-discarded', {
             generation: lease.generation, session: lease.session, currentGeneration: this.generation, currentSession: this.session,
@@ -725,6 +728,9 @@ export class SearchHost {
           if (!current()) return;
         }
         if (!this.isCursorActive(run, cursor, expectedSource)) return;
+        if (outcome.ok && expectedSource.sourceVersion === undefined && cursor.observedVersion === undefined) {
+          cursor.observedVersion = outcome.pageReceipt?.sourceVersion;
+        }
         cursor.started = true;
         facts.addedResultCount = this.settleSource(run, cursor, outcome, sourceHost(expectedSource));
         facts.stage = 'settled';

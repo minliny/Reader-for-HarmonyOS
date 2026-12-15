@@ -244,7 +244,7 @@ function resolveContainerOrObjectKind(ts, decl) {
  * Catches direct top-level let/var writes, aliased container mutations, and stateful
  * module-level class singletons while preserving immutable lookup sets/value classes.
  */
-export function auditModuleMutableState(repoRoot) {
+export function auditModuleMutableState(repoRoot, limits) {
   const resolvedRoot = resolve(repoRoot);
   const etsRoot = join(resolvedRoot, 'entry/src/main/ets');
   const { ts, parse } = createHarmonyEtsParser({ cwd: resolvedRoot });
@@ -326,5 +326,9 @@ export function auditModuleMutableState(repoRoot) {
     fileCount: Object.keys(byFile).length,
     byFile,
     findings,
+    violations: limits === undefined ? [] : Object.entries(byFile).flatMap(([file, count]) => {
+      const limit = limits[file] ?? 0;
+      return Number.isSafeInteger(limit) && count <= limit ? [] : [{ file, count, limit }];
+    }),
   };
 }

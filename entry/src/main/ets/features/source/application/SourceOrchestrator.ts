@@ -152,7 +152,7 @@ interface SourceReloadOptions {
   readonly confirmedMessage?: string;
 }
 interface SourceSubscriptionReadOptions {
-  readonly explicitActionRevision?: number;
+  readonly explicitActionRevision: number;
   readonly confirmedMessage?: string;
   readonly preserveExistingStatusOnError?: boolean;
 }
@@ -1438,11 +1438,11 @@ export class SourceOrchestrator {
     return this.formatMutationReadError(confirmedMessage, raw);
   }
 
-  async loadSubscriptions(identity: string, explicitActionRevision?: number): Promise<void> {
+  async loadSubscriptions(identity: string, explicitActionRevision: number = this.explicitActionRevision): Promise<void> {
     await this.readSubscriptions(identity, { explicitActionRevision });
   }
 
-  private async readSubscriptions(identity: string, options?: SourceSubscriptionReadOptions): Promise<string | undefined> {
+  private async readSubscriptions(identity: string, options: SourceSubscriptionReadOptions): Promise<string | undefined> {
     if (!this.isCurrent(identity)) return undefined;
     const generation = ++this.subscriptionGeneration;
     const current = (): boolean => this.isCurrent(identity) && this.subscriptionGeneration === generation;
@@ -1471,7 +1471,7 @@ export class SourceOrchestrator {
     } catch (error) {
       if (!current()) return undefined;
       const raw = errorMessageOf(error);
-      const message = this.formatSubscriptionReadError(options?.confirmedMessage, raw);
+      const message = this.formatSubscriptionReadError(options.confirmedMessage, raw);
       this.subscriptionLoadFailed = true;
       this.subscriptionListReadError = message;
       this.snapshot = {
@@ -1479,22 +1479,20 @@ export class SourceOrchestrator {
         subscriptionsLoading: false,
         subscriptionsLoaded: false,
       };
-      if (options?.preserveExistingStatusOnError === true) {
-        this.status = { ...this.status, subscriptionLoadError: true };
+      if (options.preserveExistingStatusOnError === true) {
+        // The existing error belongs to the write. A list retry may only
+        // clear errors that this read actually published.
         this.publishSnapshot();
         return raw;
       }
-      const explicitActionRevision = options?.explicitActionRevision;
       const canPublishSubscriptionGlobalError =
         this.status.recoveryWarning !== true &&
         this.listReadError === undefined &&
         (this.status.kind === 'idle' ||
           this.status.kind === 'loading' ||
           this.status.subscriptionLoadError === true ||
-          options?.confirmedMessage !== undefined);
-      if (explicitActionRevision === undefined) {
-        this.publishUserStatus('error', message, false, { subscriptionLoadError: true });
-      } else if (this.explicitActionRevision === explicitActionRevision && canPublishSubscriptionGlobalError) {
+          options.confirmedMessage !== undefined);
+      if (this.explicitActionRevision === options.explicitActionRevision && canPublishSubscriptionGlobalError) {
         this.publish('error', message, undefined, { subscriptionLoadError: true });
       } else {
         this.publishSnapshot();

@@ -1612,3 +1612,158 @@ test('Spec #4b: explicit stop and retire after delete-reimport-reopen fence late
   assert.equal(retired.retired, true);
   assert.equal(retired.items.length, 0);
 });
+
+for (const path of ['single', 'recheck', 'batch'] as const) {
+  test(`stale ${path} settlements cannot attach errors or missing reports to a newly imported source`, async () => {
+    const old = makeSource('https://retiring.example/', 'Old', true, 'v1');
+    const replacement = makeSource(old.sourceId, 'Replacement', true, 'v2');
+    const others = path === 'batch' ? [makeSource('https://stable.example/', 'Stable')] : [];
+    const ids = [old, ...others].map(item => item.sourceId);
+    for (const kind of ['error', 'noReport', 'success']) {
+      const ctrl = createControlledRunner();
+      const session = new SourceCheckSession({ runner: ctrl.runner });
+      session.open(ids, [old, ...others]);
+      session.attachView();
+      const run = path === 'recheck' ? session.recheckOne(old.sourceId) : session.start();
+      const prior = await ctrl.waitForDispatch(old.sourceId);
+      session.detachView();
+      session.updateSources(others);
+      session.updateSources([replacement, ...others]);
+      session.open(ids, [replacement, ...others]);
+      session.attachView();
+      prior.context.onStage('obsolete');
+      if (kind === 'error') prior.reject(new Error('obsolete-v1 timeout'));
+      else if (kind === 'noReport') prior.resolve(undefined);
+      else prior.resolve(makeOutcome(old.sourceId, true, coreSteps(undefined, 'L2')));
+      if (others.length > 0) (await ctrl.waitForDispatch(others[0].sourceId)).reject(new Error('current failure'));
+      await run;
+      const snapshot = session.snapshot();
+      assert.equal(snapshot.items[0].source.sourceVersion, 'v2');
+      assert.equal(snapshot.items[0].error, undefined);
+      assert.equal(snapshot.items[0].outcome, undefined);
+      assert.equal(snapshot.items[0].active, false);
+      assert.equal(snapshot.runError, '');
+      assert.equal(snapshot.running, false);
+      assert.equal(snapshot.recheckingId, '');
+      assert.equal(snapshot.summary.failed, others.length);
+      assert.deepEqual(snapshot.summary.recheckIds, ids.slice(1));
+      assert.deepEqual(snapshot.summary.recommendedDisableIds, []);
+      assert.deepEqual(ctrl.completedRuns, path === 'batch' ? ['batch'] : []);
+      assert.equal(prior.context.isCurrent(), false);
+
+      const retry = session.recheckOne(replacement.sourceId);
+      (await ctrl.waitForDispatch(replacement.sourceId, 2)).reject(new Error('current-v2'));
+      await retry;
+      assert.equal(session.snapshot().items[0].error, 'current-v2');
+      assert.equal(ctrl.startedIds.filter(id => id === old.sourceId).length, 2);
+    }
+  });
+}
+
+test('a deleted in-flight target and a changed waiting target cannot enter the batch failure count', async () => {
+  const sources = ['first', 'second', 'waiting'].map(id => makeSource(id, id, true, 'v1'));
+  const ctrl = createControlledRunner();
+  const session = new SourceCheckSession({ runner: ctrl.runner });
+  session.open(sources.map(s => s.sourceId), sources);
+  const run = session.start();
+  const first = await ctrl.waitForDispatch('first');
+  const second = await ctrl.waitForDispatch('second');
+  session.updateSources([sources[1], { ...sources[2], sourceVersion: 'v2' }]);
+  assert.equal(first.context.isCurrent(), false);
+  assert.equal(second.context.isCurrent(), true);
+  first.reject(new Error('deleted failure'));
+  second.reject(new Error('retained failure'));
+  await run;
+  const state = session.snapshot();
+  assert.deepEqual(ctrl.startedIds, ['first', 'second']);
+  assert.deepEqual(state.items.map(it => it.source.sourceId), ['second', 'waiting']);
+  assert.equal(state.items[1].active, false);
+  assert.equal(state.items[1].error, undefined);
+  assert.deepEqual(state.summary.recheckIds, ['second']);
+  assert.deepEqual(state.summary.recommendedDisableIds, []);
+});
+
+for (const path of ['single', 'recheck', 'batch'] as const) {
+  test(path + ' cannot publish an obsolete report after a rule changes and its digest returns', async () => {
+    const original = makeSource('source', 'Source', true, 'v1');
+    const ctrl = createControlledRunner();
+    const session = new SourceCheckSession({ runner: ctrl.runner });
+    const others = path === 'batch' ? [makeSource('other', 'Other', true, 'v1')] : [];
+    const ids = [original, ...others].map(s => s.sourceId);
+    session.open(ids, [original, ...others]);
+    const run = path === 'recheck' ? session.recheckOne('source') : session.start();
+    const old = await ctrl.waitForDispatch('source');
+    session.updateSources([{ ...original, sourceVersion: 'v2' }, ...others]);
+    assert.equal(old.context.isCurrent(), false);
+    session.updateSources([original, ...others]);
+    session.open(ids, [{ ...original }, ...others]);
+    assert.equal(session.snapshot().items[0].active, true);
+    old.context.onStage('obsolete stage');
+    const before = session.snapshot();
+    const oldIsCurrent = old.context.isCurrent();
+    if (path === 'single') old.reject(new Error('obsolete timeout'));
+    else old.resolve(makeOutcome('source', true, coreSteps(undefined, 'L2')));
+    if (others.length > 0) (await ctrl.waitForDispatch('other')).reject(new Error('live failure'));
+    await run;
+    assert.equal(oldIsCurrent, false);
+    assert.notEqual(before.currentStage, 'obsolete stage');
+    const after = session.snapshot();
+    assert.equal(after.items[0].active, false);
+    assert.equal(after.items[0].error, undefined);
+    assert.equal(after.items[0].outcome, undefined);
+    assert.equal(after.runError, '');
+    assert.deepEqual(after.summary.recheckIds, ids.slice(1));
+    assert.deepEqual(ctrl.completedRuns, path === 'batch' ? ['batch'] : []);
+    const retry = session.recheckOne('source');
+    const fresh = await ctrl.waitForDispatch('source', 2);
+    assert.equal(fresh.context.isCurrent(), true);
+    fresh.reject(new Error('new failure'));
+    await retry;
+    assert.equal(session.snapshot().items[0].error, 'new failure');
+  });
+}
+
+test('a waiting batch target cannot regain its dispatch on a matching digest after replacement', async () => {
+  const ids = ['first', 'second', 'changed', 'removed', 'untouched'];
+  const sources = ids.map(id => makeSource(id, id, true, 'v1'));
+  const ctrl = createControlledRunner();
+  const dispatched: string[] = [];
+  const session = new SourceCheckSession({ runner: {
+    checkSource: async (source, options, context) => {
+      dispatched.push(source.sourceId);
+      if (dispatched.length <= 2) return ctrl.runner.checkSource(source, options, context);
+      return makeOutcome(source.sourceId, true, coreSteps(undefined, 'L2'));
+    },
+  } });
+  session.open(ids, sources);
+  const run = session.start();
+  const first = await ctrl.waitForDispatch('first');
+  const second = await ctrl.waitForDispatch('second');
+  session.updateSources([sources[0], sources[1], { ...sources[2], sourceVersion: 'v2' }, sources[4]]);
+  session.open(ids, sources.map(s => ({ ...s })));
+  first.resolve(undefined);
+  second.resolve(undefined);
+  await run;
+  assert.deepEqual(dispatched, ['first', 'second', 'untouched']);
+  assert.deepEqual(session.snapshot().summary.recheckIds, ['first', 'second']);
+});
+
+test('an in-flight check cannot publish a timeout after a direct source revision change without deleting the row', async () => {
+  const original = makeSource('source', 'Source', true, 'v1');
+  const ctrl = createControlledRunner();
+  const session = new SourceCheckSession({ runner: ctrl.runner });
+  session.open(['source'], [original]);
+  const run = session.start();
+  const old = await ctrl.waitForDispatch('source');
+  session.updateSources([{ ...original, sourceVersion: 'v2' }]);
+  old.context.onStage('v1 late stage');
+  assert.notEqual(session.snapshot().currentStage, 'v1 late stage');
+  old.reject(new Error('late timeout'));
+  await run;
+  const state = session.snapshot();
+  assert.equal(state.items[0].active, false);
+  assert.equal(state.items[0].error, undefined);
+  assert.equal(state.runError, '');
+  assert.deepEqual(state.summary.recheckIds, []);
+  assert.equal(state.lastRunDisposition, 'idle');
+});

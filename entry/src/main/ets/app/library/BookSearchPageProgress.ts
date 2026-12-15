@@ -1,5 +1,8 @@
 import type { JsonObject } from '@reader/core-harmony';
 
+/** Automatic identity searches are bounded per source. Explicit user scrolling has its own cursor. */
+export const MAX_REBIND_SEARCH_PAGES = 5;
+
 export interface BookSearchPageReceipt {
   sourceId: string;
   sourceVersion?: string;

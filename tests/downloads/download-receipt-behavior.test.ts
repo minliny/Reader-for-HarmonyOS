@@ -69,6 +69,20 @@ async function openDownloadCore(t: TestContext, options: Omit<RealCoreCliRuntime
   return cli;
 }
 
+// Production supplies the live registry version independently of the cached TOC.
+// Keep those two pieces of evidence independent in the real-CLI scenarios too.
+function registryFor(getCli: () => Awaited<ReturnType<typeof createRealCoreCliRuntime>>) {
+  return { async currentSourceVersion(sourceId: string): Promise<string> {
+    const { data } = await getCli().request('source.list', { sourceId });
+    const rows = data.sources as Array<{ sourceId: string; enabled: boolean; sourceVersion: string }>;
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].sourceId, sourceId);
+    assert.equal(rows[0].enabled, true);
+    assert.ok(rows[0].sourceVersion);
+    return rows[0].sourceVersion;
+  } };
+}
+
 function textSession(seed: typeof book, count: number) {
   const entries = Array.from({ length: count }, (_, index) => ({
     index, title: `Chapter ${index}`, url: downloadChapterUrl(seed.bookId, index), navigable: true, variables: [],
@@ -482,7 +496,8 @@ test('real Core download deltas advance an active range and a failed chapter doe
     },
     onResult(method) { if (method === 'cache.book.prefetch') downloadResultSeen = true; },
   });
-  const session = textSession(book, 4);
+  const registry = registryFor(() => cli);
+  const session = { ...textSession(book, 4), sourceVersion: await registry.currentSourceVersion(book.sourceId) };
   const inline = (body: string): string => `data:text/html,${encodeURIComponent(`<article>${body}</article>`)}`;
   const urls = [inline('First body'), 'data:;base64,%%%%', inline('Last body'), 'data:;base64,/w=='];
   const tocResponse = '<ol>' + urls.map((url, index) =>
@@ -496,7 +511,7 @@ test('real Core download deltas advance an active range and a failed chapter doe
   requests.length = 0;
 
   const bookChanges: Payload[] = [];
-  const runtime = { ...cli, request(method: string, params?: Parameters<typeof cli.request>[1], options?: Parameters<typeof cli.request>[2]) {
+  const runtime = { ...cli, bookAcquisitions: () => registry, request(method: string, params?: Parameters<typeof cli.request>[1], options?: Parameters<typeof cli.request>[2]) {
     return cli.request(method, params, { ...options, onUpdate: (event: ReaderCoreUpdateEvent): void => {
       if (event.kind === 'bookChanged') {
         assert.equal(downloadResultSeen, false);
@@ -941,7 +956,9 @@ test('cold-start resume rejects undownloaded books and action policy gates contr
 
   const cli = await openDownloadCore(t);
   await installDownloadCatalog(cli, book, 1);
-  const coordinator = new SharedDownloadCoordinator(createDownloadRuntimePortFixture(cli), () => true);
+  const coordinator = new SharedDownloadCoordinator(createDownloadRuntimePortFixture({
+    ...cli, bookAcquisitions: () => registryFor(() => cli),
+  }), () => true);
   try {
     await assert.rejects(coordinator.operate('resume', { book }), (err: unknown) =>
       err instanceof SharedDownloadAdmissionError && err.message === '没有可继续的下载任务');
@@ -1441,7 +1458,9 @@ for (const scenario of withdrawalScenarios) {
     await importDownloadSource(cli, book.sourceId);
     const rangeEnd = scenario.hasTail ? 64 : 4;
     const waitingTail = scenario.waiting === 'submitBook';
-    const session = textSession(book, rangeEnd + Number(scenario.hasTail === true || waitingTail));
+    const registry = registryFor(() => cli);
+    const session = { ...textSession(book, rangeEnd + Number(scenario.hasTail === true || waitingTail)),
+      sourceVersion: await registry.currentSourceVersion(book.sourceId) };
     const waitingRead = Promise.withResolvers<void>();
     const resumed: number[] = [];
     let interruptPause = scenario.interruptedPause;
@@ -1465,6 +1484,7 @@ for (const scenario of withdrawalScenarios) {
     const clearIo = Object.assign(new Error('chapter clear EIO'), { code: 'EIO' });
     let clearAttempts = 0;
     const runtime = createDownloadRuntimePortFixture({
+      bookAcquisitions: () => registry,
       getUIAbilityContext: () => ({ filesDir: directory }),
       supportsCoreCapability: (cap: string) => cli.supportsCoreCapability(cap),
       async request(method: string, params: Payload = {}, options?: { shouldCancel?: () => boolean; onUpdate?: (e: ReaderCoreUpdateEvent) => void }) {

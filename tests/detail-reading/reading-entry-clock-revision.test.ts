@@ -30,6 +30,7 @@ const { ReadingEntryHost } =
   await import('../../entry/src/main/ets/features/reading/application/ReadingEntryLifecycle.ts');
 const { ReadingEntryPreparation } =
   await import('../../entry/src/main/ets/features/reading/application/ReadingEntryPreparation.ts');
+const { ReaderRuntimeOwner: Owner } = await import('../../entry/src/main/ets/app/ReaderRuntimeOwner');
 hooks.deregister();
 
 function makePreparationContext(revisionRef: { value: string }, diagnostics: string[]): ReadingPreparationContext {
@@ -44,14 +45,16 @@ function makePreparationContext(revisionRef: { value: string }, diagnostics: str
   };
 }
 
-test('ReadingEntryHost.preparePersisted accepts unfiltered loadAll() under filtered shelf projectionRevision when library clocks match', async () => {
+test('ReadingEntryHost.preparePersisted accepts unfiltered loadAll() under filtered shelf projectionRevision when library clocks match', async (t) => {
   const revisionRef = { value: 'online-filter/42' };
   const diagnostics: string[] = [];
   const preparedBooks: Array<{ sourceId: string; bookId: string; neighborOffset: number }> = [];
   let bookshelfListCalls = 0;
 
   let preparation!: InstanceType<typeof ReadingEntryPreparation>;
-  const runtime = {
+  const owner = Owner.install({} as never);
+  t.after(() => owner.close());
+  const runtime = Object.assign(owner, {
     supportsCoreCapability: (cap: string) => cap === 'reading.entry.prepare.v1',
     readingEntryPreparations: () => preparation,
     bookAcquisitions: () => ({
@@ -98,7 +101,7 @@ test('ReadingEntryHost.preparePersisted accepts unfiltered loadAll() under filte
         assert.fail(`unexpected coordinator request ${method}`);
       },
     }),
-  } as unknown as ReaderRuntimeOwner;
+  });
 
   preparation = new ReadingEntryPreparation(runtime as never);
   const host = new ReadingEntryHost(runtime);

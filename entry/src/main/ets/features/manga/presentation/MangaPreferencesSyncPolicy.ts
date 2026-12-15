@@ -25,6 +25,7 @@ export interface MangaBackgroundSelectionCoordination<TRollback = void> {
   readonly background: 'paper' | 'ink';
   readonly isCurrent: () => boolean;
   readonly selectTheme: (scheme: 'day' | 'night') => Promise<TRollback>;
+  readonly confirmTheme?: (rollback: TRollback) => void;
   readonly revertTheme?: (rollback: TRollback) => Promise<boolean | void>;
   readonly persistBackground: (background: 'paper' | 'ink') => Promise<void>;
   readonly onRevertFailure?: (reason: string) => void;
@@ -64,25 +65,29 @@ export async function coordinateMangaBackgroundSelection<TRollback = void>(
     }
     return 'failed';
   }
-  if (!options.isCurrent()) return 'failed';
-  try {
-    await options.persistBackground(options.background);
-    return 'saved';
-  } catch (error) {
-    if (options.isCurrent()) {
-      try {
-        if (options.revertTheme !== undefined) {
-          await options.revertTheme(rollback);
-        } else if (options.previousScheme !== undefined) {
-          await options.selectTheme(options.previousScheme);
-        }
-      } catch (revertError) {
-        options.onRevertFailure?.(errorMessageOf(revertError));
-      }
-      options.onFailure('漫画底色设置保存失败', errorMessageOf(error));
+  let failure: string | undefined;
+  if (options.isCurrent()) {
+    try {
+      await options.persistBackground(options.background);
+      options.confirmTheme?.(rollback);
+      return 'saved';
+    } catch (error) {
+      failure = errorMessageOf(error);
     }
-    return 'failed';
   }
+  // Page retirement cancels presentation, not the already committed theme change.
+  // Only the theme owner can decide if this particular selection may still roll back.
+  try {
+    if (options.revertTheme !== undefined) {
+      await options.revertTheme(rollback);
+    } else if (options.previousScheme !== undefined && options.isCurrent()) {
+      await options.selectTheme(options.previousScheme);
+    }
+  } catch (revertError) {
+    options.onRevertFailure?.(errorMessageOf(revertError));
+  }
+  if (failure !== undefined && options.isCurrent()) options.onFailure('漫画底色设置保存失败', failure);
+  return 'failed';
 }
 
 function sameMangaPreferencesView(a: MangaReadingPreferencesView, b: MangaReadingPreferencesView): boolean {

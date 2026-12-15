@@ -23,7 +23,7 @@ import {
   parseLegadoBookRequestIdentityDetails,
   type ParsedLegadoBookRequestDetails,
 } from './LegadoBookRequestIdentity';
-import { BookSearchPageProgress, readBookSearchPageReceipt } from '../../../app/library/BookSearchPageProgress';
+import { BookSearchPageProgress, MAX_REBIND_SEARCH_PAGES, readBookSearchPageReceipt } from '../../../app/library/BookSearchPageProgress';
 import { ReadingSessionGateway } from './ReadingSessionGateway';
 import { decodeRemoteReadingVariables, RemoteReadingGatewayError, classifyRemoteReadingCommandFailure,
   isRemoteReadingCacheRecoveryEligible,
@@ -60,7 +60,6 @@ type ReadableBookAddition = { active: boolean; promise: Promise<ReaderCoreResult
 type PreparationRequest = { sourceId: string; bookId: string; requestId?: number; uncertain: boolean; recovery?: Promise<void> };
 type ResolvedDetailTarget = { detailUrl: string; searchVariables: RemoteReadingVariable[] };
 
-const MAX_REBIND_SEARCH_PAGES = 5;
 
 const VOLATILE_AUTH_PARAM_KEYS = new Set<string>([
   'sign', 'signature', 'sig',
@@ -150,11 +149,7 @@ function matchesStrongDetailCandidate(
     oldParsed.urlWithoutVolatileAuth === candParsed.urlWithoutVolatileAuth;
 }
 
-function nestedBookDetailHttpStatus(error: unknown): number | undefined {
-  const raw = objectValue(error);
-  const event = objectValue(raw?.['event']);
-  const failure = objectValue(event?.['error']) ?? objectValue(raw?.['error']) ?? raw;
-  const details = objectValue(failure?.['details']);
+function nestedBookDetailHttpStatus(details: JsonObject | undefined): number | undefined {
   if (details?.['category'] !== 'SOURCE_HTTP_FAILED') return undefined;
   const outer = details['outerStage'] ?? details['stage'];
   if (outer !== 'book.detail') return undefined;
@@ -167,14 +162,31 @@ function nestedBookDetailHttpStatus(error: unknown): number | undefined {
   return typeof top === 'number' && Number.isInteger(top) && top >= 400 && top <= 599 ? top : undefined;
 }
 
-function isBookDetailHttpAuthRejection(error: unknown): boolean {
+function shouldRebindDetail(error: unknown, staleIdentityOnly: boolean): boolean {
   if (!(error instanceof RemoteReadingGatewayError) || error.command !== 'book.detail') return false;
   if (error.category === 'SOURCE_AUTH_REQUIRED') return true;
-  if (error.category !== 'SOURCE_HTTP_FAILED') return false;
+  const raw = objectValue(error.causeValue);
+  const event = objectValue(raw?.['event']);
+  const failure = objectValue(event?.['error']) ?? objectValue(raw?.['error']) ?? raw;
+  const details = objectValue(failure?.['details']);
   const status = error.diagnostic?.httpStatus ??
     coreHttpResponseStatus(error.causeValue, 'book.detail') ??
-    nestedBookDetailHttpStatus(error.causeValue);
-  return status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429;
+    nestedBookDetailHttpStatus(details);
+  if (status !== undefined && status >= 400) {
+    return error.category === 'SOURCE_HTTP_FAILED' && status < 500 && status !== 408 && status !== 429;
+  }
+  // A parse failure alone cannot establish that the detail request is stale.
+  // Core also reports malformed XPath input as an uncategorized INTERNAL.
+  if (!staleIdentityOnly || details === undefined || details['requiredResultFailure'] === true ||
+    details['unsupported'] === true || details['phase'] === 'transport' || error.transientTransport) return false;
+  const kind = details['contentErrorKind'];
+  const stage = details['outerStage'] ?? details['stage'];
+  const code = failure?.['code'];
+  if ((kind !== undefined && kind !== 'parse_unknown') || (stage !== undefined && stage !== 'book.detail') ||
+    (code !== undefined && code !== 'INTERNAL')) return false;
+  if (details['category'] === 'SOURCE_RESPONSE_FORMAT') return error.category === 'SOURCE_RESPONSE_FORMAT';
+  return error.code === 'commandFailed' && code === 'INTERNAL' &&
+    details['category'] === undefined && kind === 'parse_unknown';
 }
 
 function pickUnambiguousDetailTarget(matches: ResolvedDetailTarget[]): ResolvedDetailTarget | undefined {
@@ -1290,7 +1302,13 @@ export class BookAcquisitionCoordinator {
           gatewayRuntime, targetSeed, { isCurrent, allowMangaCatalog: seed.contentKind === 'manga' });
       } catch (detailError) {
         if (this.bookJobCancelled(job)) throw new RemoteReadingGatewayError('cancelled', '书籍请求已取消');
-        if (searchedFreshDetail || !isCurrent() || !isBookDetailHttpAuthRejection(detailError)) {
+        const storedVersion = stringValue(facts?.['sourceVersion'])?.trim();
+        // Refresh seeds can carry today's variable version but only the durable
+        // book ID as their URL. An explicitly current detail URL wins.
+        const staleIdentityOnly = version.trim().length > 0 && storedVersion !== undefined &&
+          storedVersion.length > 0 && storedVersion !== version && actual.detailUrl === seed.bookId &&
+          seed.detailUrlSourceVersion !== version;
+        if (searchedFreshDetail || !isCurrent() || !shouldRebindDetail(detailError, staleIdentityOnly)) {
           throw detailError;
         }
         searchedFreshDetail = true;

@@ -112,6 +112,8 @@ type ArkWebJob = {
   activeNavigationCompleted?: boolean;
   expectingHistoryPageBegin?: boolean;
   interactiveCommitted?: boolean;
+  cookieCommitStarted?: boolean;
+  confirmationGuard?: () => void;
   currentLoadBegun?: boolean;
   supersededNavigations: Array<{ url: string; generation: number; abortConsumed?: boolean }>;
   prePinRedirectAbort?: { url: string; generation: number };
@@ -1246,7 +1248,7 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
   private interactiveActionJob(surface: ArkWebSurface, allowPendingFinish: boolean = false): ArkWebJob | undefined {
     const job = this.active;
     if (job?.interactive !== true || !this.isSurfaceCurrent(surface) ||
-      job.clearRequested === true || !job.loadStarted) return undefined;
+      job.clearRequested === true || job.cookieCommitStarted || !job.loadStarted) return undefined;
     if (job.userFinished && (!allowPendingFinish || job.interactiveCommitted === true)) return undefined;
     try { this.assertCurrent(job); } catch (_) { return undefined; }
     return job;
@@ -1256,6 +1258,9 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
     const job = this.interactiveActionJob(surface);
     if (job !== undefined && job.interactiveError === undefined && !this.isInteractiveAdmissionPending(job)) {
       if (code !== undefined) job.userCode = code;
+      if (job.profileId !== undefined) {
+        job.confirmationGuard = CookieSessionStore.instance.captureLoginCookieGuard(job.profileId);
+      }
       job.userFinished = true;
       this.wakeInteractiveWait(job);
     }
@@ -1440,7 +1445,7 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
         // An accepted Clear still reaches the source owner's cleanup after
         // this surface detaches. A replacement must clear native cookies
         // before seeding the new session or loading a document.
-        if (!jobFailed && job.clearRequested !== true) throw error;
+        if (!jobFailed && job.clearRequested !== true && !job.cookieCommitStarted) throw error;
       } finally {
         if (this.active === job) {
           try { this.clearOwnedDnsPin(); } catch (_) { /* Retry before a later page. */ }
@@ -1634,6 +1639,17 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
         this.resetInteractiveCommit(job);
         continue;
       }
+      const finalUrl = this.safeControllerUrl(controller) ?? job.finalUrl ?? seedUrl;
+      const title = this.nonBlank(controller.getTitle());
+      if (committedUrl !== undefined && finalUrl !== committedUrl) {
+        this.resetInteractiveCommit(job);
+        continue;
+      }
+      if (job.httpFailure !== undefined) throw job.httpFailure;
+      const result: JsonObject = { value: evaluated.value };
+      if (job.requireCodeInput === true && job.userCode !== undefined) result['code'] = job.userCode;
+      if (finalUrl !== undefined) result['finalUrl'] = finalUrl;
+      if (title !== undefined) result['title'] = title;
       if (job.profileId !== undefined) {
         const cookieOutcome = await this.waitForInteractiveCommitStep(
           job,
@@ -1650,23 +1666,6 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
           continue;
         }
       }
-      this.assertCurrent(job);
-      if (this.isClearRequested(job)) return {};
-      if (!this.isInteractiveCommitValid(job, committedGeneration, committedUrl)) {
-        this.resetInteractiveCommit(job);
-        continue;
-      }
-      const finalUrl = this.safeControllerUrl(controller) ?? job.finalUrl ?? seedUrl;
-      const title = this.nonBlank(controller.getTitle());
-      if (committedUrl !== undefined && finalUrl !== committedUrl) {
-        this.resetInteractiveCommit(job);
-        continue;
-      }
-      if (job.httpFailure !== undefined) throw job.httpFailure;
-      const result: JsonObject = { value: evaluated.value };
-      if (job.requireCodeInput === true && job.userCode !== undefined) result['code'] = job.userCode;
-      if (finalUrl !== undefined) result['finalUrl'] = finalUrl;
-      if (title !== undefined) result['title'] = title;
       return result;
     }
   }
@@ -1701,13 +1700,18 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
         if (error !== undefined) reject(error);
         else resolve(outcome!);
       };
+      // Once the secure header overwrite has been dispatched its outcome is
+      // authoritative. A late cancel or timeout cannot undo this operation.
       const onWake = (): void => {
+        if (job.cookieCommitStarted) return;
         try { this.assertCurrent(job); } catch (error) { finish(undefined, error); return; }
         if (!this.isInteractiveCommitValid(job, committedGeneration, committedUrl)) {
           finish({ valid: false });
         }
       };
-      const fail = (error: unknown): void => finish(undefined, error);
+      const fail = (error: unknown): void => {
+        if (!job.cookieCommitStarted) finish(undefined, error);
+      };
       const timer = setTimeout((): void => {
         try { this.assertCurrent(job); } catch (error) { fail(error); return; }
         fail(this.hostFailure('TIMEOUT', 'WebView operation timed out', true, { phase }));
@@ -1716,6 +1720,7 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
       job.waitWakeups.add(onWake);
       operation.then(
         (value: T): void => {
+          if (job.cookieCommitStarted) { finish({ valid: true, value }); return; }
           try { this.assertCurrent(job); } catch (error) { fail(error); return; }
           if (!this.isInteractiveCommitValid(job, committedGeneration, committedUrl)) {
             finish({ valid: false });
@@ -1724,6 +1729,7 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
           finish({ valid: true, value });
         },
         (error: unknown): void => {
+          if (job.cookieCommitStarted) { finish(undefined, error); return; }
           try { this.assertCurrent(job); } catch (currentError) { fail(currentError); return; }
           if (!this.isInteractiveCommitValid(job, committedGeneration, committedUrl)) {
             finish({ valid: false });
@@ -1877,6 +1883,11 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
       expectedGeneration,
       observedHosts,
       (): boolean => this.canCommitInteractiveCookies(job, committedGeneration, committedUrl),
+      (): void => {
+        if (job.httpFailure !== undefined) throw job.httpFailure;
+        job.cookieCommitStarted = true;
+      },
+      job.confirmationGuard,
     );
   }
 

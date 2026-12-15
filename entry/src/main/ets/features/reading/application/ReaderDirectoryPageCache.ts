@@ -1,7 +1,7 @@
 import { util } from '@kit.ArkTS';
 import {
   readerDirectoryScopeKey,
-  registerReaderDirectoryStateReset,
+  readerDirectoryPages,
   type ReaderDirectoryNavigationNode,
   type ReaderDirectoryNavigationPage,
   type ReaderDirectoryNavigationReady,
@@ -11,13 +11,15 @@ export const DIRECTORY_PAGE_SIZE: number = 256;
 const DIRECTORY_RETAINED_PAGES: number = 12;
 
 // One platform LRU across Quick, Full, detail and their prepared windows.
-const directoryPages: util.LRUCache<string, ReaderDirectoryNavigationNode[]> =
-  new util.LRUCache<string, ReaderDirectoryNavigationNode[]>(DIRECTORY_RETAINED_PAGES);
-
-export function clearReaderDirectoryPages(): void {
-  directoryPages.clear();
+function directoryPages(): util.LRUCache<string, ReaderDirectoryNavigationNode[]> {
+  return readerDirectoryPages((): util.LRUCache<string, ReaderDirectoryNavigationNode[]> =>
+    new util.LRUCache<string, ReaderDirectoryNavigationNode[]>(DIRECTORY_RETAINED_PAGES));
 }
-registerReaderDirectoryStateReset(clearReaderDirectoryPages);
+
+export function sameDirectoryView(previous: ReaderDirectoryNavigationReady | undefined,
+  next: ReaderDirectoryNavigationReady): boolean {
+  return previous !== undefined && directoryPagePrefix(previous) === directoryPagePrefix(next);
+}
 
 export function directoryPagePrefix(view: ReaderDirectoryNavigationReady): string {
   const identity = view.identity;
@@ -25,7 +27,7 @@ export function directoryPagePrefix(view: ReaderDirectoryNavigationReady): strin
     ? readerDirectoryScopeKey(identity.sourceId, identity.bookId)
     : (view.scopeKey ?? '');
   return `${JSON.stringify([
-    scope,
+    view.runtimeScope, scope,
     identity?.catalogRevision ?? '',
     identity?.structureRevision ?? '',
     view.navigationRevision,
@@ -40,7 +42,7 @@ export function cacheReaderDirectoryNavigationPage(
   offset: number,
   page: ReaderDirectoryNavigationPage,
 ): ReaderDirectoryNavigationPage {
-  if (page.nodes.length > 0) directoryPages.put(`${directoryPagePrefix(view)}${offset}`, page.nodes);
+  if (page.nodes.length > 0) directoryPages().put(`${directoryPagePrefix(view)}${offset}`, page.nodes);
   return { viewId: page.viewId, visibleTotal: page.visibleTotal, nextOffset: page.nextOffset, nodes: [] };
 }
 
@@ -48,7 +50,7 @@ export function cachedDirectoryPage(
   view: ReaderDirectoryNavigationReady,
   offset: number,
 ): ReaderDirectoryNavigationPage | undefined {
-  const nodes = directoryPages.get(`${directoryPagePrefix(view)}${offset}`);
+  const nodes = directoryPages().get(`${directoryPagePrefix(view)}${offset}`);
   if (nodes === undefined) return undefined;
   return {
     viewId: view.viewId,
@@ -67,25 +69,25 @@ export class ReaderDirectoryPageWindow {
 
   clear(): void {
     if (this.prefix.length === 0) return;
-    for (const key of Array.from(directoryPages.keys())) {
-      if (key.startsWith(this.prefix)) directoryPages.remove(key);
+    for (const key of Array.from(directoryPages().keys())) {
+      if (key.startsWith(this.prefix)) directoryPages().remove(key);
     }
     this.prefix = '';
   }
 
   get(offset: number): ReaderDirectoryNavigationNode[] | undefined {
     if (this.prefix.length === 0) return undefined;
-    return directoryPages.get(`${this.prefix}${offset}`);
+    return directoryPages().get(`${this.prefix}${offset}`);
   }
 
   put(offset: number, nodes: ReaderDirectoryNavigationNode[]): void {
     if (this.prefix.length === 0) return;
-    directoryPages.put(`${this.prefix}${offset}`, nodes);
+    directoryPages().put(`${this.prefix}${offset}`, nodes);
   }
 
   keys(): number[] {
     if (this.prefix.length === 0) return [];
-    return Array.from(directoryPages.keys()).filter((key: string): boolean => key.startsWith(this.prefix))
+    return Array.from(directoryPages().keys()).filter((key: string): boolean => key.startsWith(this.prefix))
       .map((key: string): number => Number(key.substring(this.prefix.length)));
   }
 }

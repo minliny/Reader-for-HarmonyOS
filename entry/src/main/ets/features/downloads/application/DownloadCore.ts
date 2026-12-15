@@ -519,6 +519,7 @@ export class DownloadCore {
     }
     result.chapters.sort((left, right) => left.index - right.index);
     result.ready = book.sourceId === 'local' || status.raw['tocAvailable'] === true;
+    result.sourceVersion = typeof status.raw['sourceVersion'] === 'string' ? status.raw['sourceVersion'] : undefined;
     result.catalogVersion = typeof status.raw['catalogVersion'] === 'string' ? status.raw['catalogVersion'] : undefined;
     result.confirmed = true;
     return result;
@@ -566,6 +567,7 @@ export class DownloadBookView {
   ready: boolean = false;
   confirmed: boolean = false;
   error: string = '';
+  sourceVersion?: string;
   catalogVersion?: string;
 
   readonly book: ShelfBook;

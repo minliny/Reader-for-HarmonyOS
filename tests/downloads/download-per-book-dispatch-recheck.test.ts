@@ -63,6 +63,8 @@ const {
 } = await import('../../entry/src/main/ets/features/downloads/presentation/SharedDownloadChapterSelection.ts');
 const { SharedDownloadCoordinator, SharedDownloadAdmissionError } =
   await import('../../entry/src/main/ets/features/downloads/application/SharedDownloadCoordinator.ts');
+const { ReadingSessionGateway } =
+  await import('../../entry/src/main/ets/features/reading/application/ReadingSessionGateway.ts');
 const { SharedDownloadPresentation, downloadInitialView } =
   await import('../../entry/src/main/ets/features/downloads/presentation/SharedDownloadPresentation.ets');
 hooks.deregister();
@@ -141,7 +143,7 @@ function createPresentationHarness(initialBooks: ShelfBook[]) {
     'book-b': makeStatusData(initialBooks[1]),
   };
   let activeJobs: SharedDownloadJob[] = [];
-  const coordinatorDispatches: Array<{ action: SharedDownloadAction; bookId: string; addedAt?: number }> = [];
+  const coordinatorDispatches: Array<{ action: SharedDownloadAction; bookId: string; addedAt?: number; catalog?: string }> = [];
   let onOperateA: (() => Promise<void>) | undefined;
   let subscribeListener: ((state: { books: ShelfBook[]; jobs: SharedDownloadJob[]; restoring: boolean; error: string }) => void) | undefined;
 
@@ -185,7 +187,7 @@ function createPresentationHarness(initialBooks: ShelfBook[]) {
       };
     },
     operate: async (action: SharedDownloadAction, target: SharedDownloadTarget) => {
-      coordinatorDispatches.push({ action, bookId: target.book.bookId, addedAt: target.book.addedAt });
+      coordinatorDispatches.push({ action, bookId: target.book.bookId, addedAt: target.book.addedAt, catalog: target.expectedCatalogVersion });
       if (target.book.bookId === 'book-a' && onOperateA !== undefined) {
         await onOperateA();
       }
@@ -437,6 +439,7 @@ test('Task 1.2: per-book dispatch re-check skips B (0 coordinator dispatches) ac
         harness.coordinatorDispatches.map(d => d.bookId),
         ['book-a', 'book-b'],
       );
+      assert.deepEqual(harness.coordinatorDispatches.map(d => d.catalog), ['cat-book-a-v1', 'cat-book-b-v1']);
       assert.deepEqual(feedbacks, []);
 
       // Remembered selection survives filtering/tab-switching and restores B in UI projection when cleared.
@@ -451,6 +454,121 @@ test('Task 1.2: per-book dispatch re-check skips B (0 coordinator dispatches) ac
     }
   }
 });
+
+test('an outdated cache must not authorize a fresh download or resume, even with unchanged chapter URLs', async () => {
+  const book = makeBookA();
+  const refreshed: string[] = [];
+  const writes: string[] = [];
+  const runtime = createDownloadRuntimePortFixture({
+    bookAcquisitions: () => ({
+      currentSourceVersion: async () => 'v2',
+      async acquireBook(seed: { sourceVersion: string }, options: { forceRefresh: boolean }) {
+        refreshed.push(seed.sourceVersion + '/' + options.forceRefresh);
+        throw new Error('catalog refresh offline');
+      },
+    }),
+    async request(method: string) {
+      if (method === 'cache.book.status') return { data: { ...makeStatusData(book), sourceVersion: 'v1' } };
+      if (method === 'cache.download.operation.query') {
+        return { data: { head: null, receipt: null, canResumeOriginal: false } };
+      }
+      writes.push(method);
+      throw new Error('unexpected write ' + method);
+    },
+  });
+  const coordinator = new SharedDownloadCoordinator(runtime as never, () => true, async () => [book]);
+  try {
+    for (const action of ['download', 'resume'] as const) {
+      await assert.rejects(coordinator.operate(action, { book, expectedCatalogVersion: 'cat-book-a-v1' }),
+        /catalog refresh offline/);
+    }
+    const cached = await ReadingSessionGateway.openCachedCatalogSession(runtime as never, {
+      ...book, detailUrl: book.bookId, sourceVersion: 'v2',
+    }, () => true, true);
+    assert.equal(cached.requiresContextRefresh, true);
+    await assert.rejects(coordinator.submit(cached, [0]), SharedDownloadAdmissionError);
+    assert.deepEqual(refreshed, ['v2/true', 'v2/true']);
+    assert.deepEqual(writes, []);
+  } finally {
+    await coordinator.close();
+  }
+});
+
+for (const variant of ['missing', 'drift', 'direct', 'driftResume'] as const) {
+  test('new work needs current source evidence, including a cached reader session: ' + variant, async () => {
+    const book = makeBookA();
+    const writes: string[] = [];
+    let reads = 0;
+    const runtime = createDownloadRuntimePortFixture({
+      bookAcquisitions: () => ({
+        currentSourceVersion: async () => 'v2',
+        acquireBook: async () => { throw new Error('catalog refresh offline'); },
+      }),
+      async request(method: string) {
+        if (method === 'cache.book.status') {
+          reads++;
+          const sourceVersion = variant === 'missing' || variant === 'direct' ? undefined : reads === 1 ? 'v2' : 'v3';
+          const data = makeStatusData(book, { state: variant === 'driftResume' ? 'paused' : 'missing' });
+          return { data: { ...data, sourceVersion } };
+        }
+        if (method === 'cache.download.operation.query') {
+          return { data: { head: null, receipt: null, canResumeOriginal: false } };
+        }
+        writes.push(method);
+        throw new Error('unexpected mutation ' + method);
+      },
+    });
+    const coordinator = new SharedDownloadCoordinator(runtime as never, () => true, async () => [book]);
+    try {
+      if (variant === 'direct') {
+        const cached = await ReadingSessionGateway.openCachedCatalogSession(runtime as never,
+          { ...book, detailUrl: book.bookId, sourceVersion: 'v2' }, () => true, true);
+        assert.equal(cached.continuationSourceVersion, null);
+        await assert.rejects(coordinator.submit(cached, [0]), SharedDownloadAdmissionError);
+      } else {
+        await assert.rejects(coordinator.operate(variant === 'driftResume' ? 'resume' : 'download',
+          { book, expectedCatalogVersion: 'cat-book-a-v1' }), variant === 'missing' ? /catalog refresh offline/ : /书源上下文已变化/);
+      }
+      assert.deepEqual(writes, []);
+    } finally {
+      await coordinator.close();
+    }
+  });
+}
+
+for (const [action, state, driftAt] of [
+  ['download', 'missing', 2], ['pause', 'inProgress', 2], ['resume', 'paused', 2],
+  ['resume', 'paused', 3], ['cancel', 'inProgress', 2], ['delete', 'inProgress', 3],
+] as const) {
+  test(action + ' checks the frozen catalog again on status read ' + driftAt + ' even when chapter URLs match', async () => {
+    const book = makeBookA();
+    const writes: string[] = [];
+    let reads = 0;
+    const runtime = createDownloadRuntimePortFixture({
+      bookAcquisitions: () => ({ currentSourceVersion: async () => 'v2' }),
+      async request(method: string) {
+        if (method === 'cache.book.status') {
+          const catalogVersion = ++reads >= driftAt ? 'cat-book-a-v2' : 'cat-book-a-v1';
+          return { data: { ...makeStatusData(book, { state, catalogVersion }), sourceVersion: 'v2' } };
+        }
+        if (method === 'cache.download.operation.query') {
+          return { data: { head: null, receipt: null, canResumeOriginal: false } };
+        }
+        writes.push(method);
+        throw new Error('unexpected mutation ' + method);
+      },
+    });
+    const coordinator = new SharedDownloadCoordinator(runtime as never, () => true, async () => [book]);
+    try {
+      await assert.rejects(coordinator.operate(action, { book, expectedCatalogVersion: 'cat-book-a-v1' }),
+        /目录已变化/);
+      assert.equal(reads, driftAt);
+      assert.deepEqual(writes, []);
+    } finally {
+      await coordinator.close();
+    }
+  });
+}
 
 test('Task 1.2: SharedDownloadCoordinator.operate enforces admitBeforeDispatch & expectedAddedAt across all 5 actions before Core mutation', async () => {
   const book = makeBookA(100);

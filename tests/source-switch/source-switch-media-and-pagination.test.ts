@@ -79,6 +79,164 @@ test('Audit 2.3: SourceSwitchGateway.loadEnabledSources reads both top-level sum
   assert.equal(loaded.has('summary-audio-str'), false, 'audio string source must not be admitted as readable text');
 });
 
+test('a sweep bounds distinct nonmatching pages and does not replay uncertain pages until explicit restart', async () => {
+  const calls: number[] = [];
+  const gateway = new SourceSwitchGateway({
+    supportsCoreCapability: () => true,
+    bookAcquisitions: () => ({ sourceRegistryRevision: () => 1 }),
+    async request(method: string, params: Record<string, unknown>) {
+      if (method === 'source.list') return { data: { sources: [
+        { sourceId: 'other', name: 'Other', baseUrl: 'https://a.test', enabled: true, bookSourceType: 0, sourceVersion: 'v1' },
+      ] } };
+      if (method !== 'book.search') throw new Error(method);
+      const page = Number(params.page);
+      calls.push(page);
+      const books = [{ bookId: 'https://a.test/' + page, title: 'Another book', author: 'B' }];
+      return { data: { sourceId: 'other', sourceVersion: 'v1', books,
+        pageReceipt: makePageReceipt('other', 'Target Book', page, page > 5 ? 'unknown' : 'next', books, 'v1') } };
+    },
+  } as never);
+  const query = { sourceId: 'origin', bookId: '/1', bookName: 'Target Book', author: 'A',
+    contentKind: 'text' as const, currentChapterIndex: 0, currentChapterTitle: 'Ch 1' };
+  const result = await gateway.refreshCandidates(query);
+  assert.equal(result.kind, 'sources');
+  assert.equal(result.incompleteSourceCount, 1);
+  assert.deepEqual(calls, [1, 2, 3, 4, 5]);
+  await gateway.refreshCandidates(query);
+  assert.equal(calls.length, 5);
+  await gateway.refreshCandidates(query, undefined, undefined, [], true);
+  assert.deepEqual(calls.slice(5), [1, 2, 3, 4, 5]);
+});
+
+const unversionedQuery = { sourceId: 'origin', bookId: '/1', bookName: 'Target Book', author: 'Alice',
+  contentKind: 'text' as const, currentChapterIndex: 0, currentChapterTitle: 'Ch 1' };
+
+// Host input variants allowed by the schema, not claims about what a specific Core binary emits.
+function unversionedSweep(response: (page: number, call: number) => Record<string, unknown>,
+  authority: { sourceRegistryRevision(): number; currentSourceVersion?(id: string): Promise<string | undefined> } =
+    { sourceRegistryRevision: () => 1 }) {
+  const searches: unknown[][] = [];
+  const timings: unknown[] = [];
+  const gateway = new SourceSwitchGateway({
+    supportsCoreCapability: (cap: string) => cap === 'book.search.page-receipt.v1',
+    bookAcquisitions: () => authority,
+    async request(method: string, params: Record<string, unknown>) {
+      if (method === 'source.list') return { data: { sources: [
+        { sourceId: 'other', name: 'Other', baseUrl: 'https://a.test', enabled: true, bookSourceType: 0 },
+      ] } };
+      if (method === 'search-book.put') {
+        timings.push((params.acquisition as { sourceVersion: string }).sourceVersion);
+        return { data: {} };
+      }
+      if (method !== 'book.search') throw new Error(method);
+      searches.push([params.page, params.expectedSourceVersion, params.pageReceipt]);
+      return { data: { sourceId: 'other', ...response(Number(params.page), searches.length) } };
+    },
+  } as never);
+  return { gateway, searches, timings };
+}
+
+test('a receipt-only version pins the next page and a different version cannot publish a candidate or timing', async () => {
+  const { gateway, searches, timings } = unversionedSweep(page => {
+    const books = [{ bookId: 'https://a.test/' + page, title: page === 1 ? 'Other' : 'Target Book', author: 'Alice' }];
+    return { books, ...(page === 1 ? {} : { sourceVersion: 'v2' }),
+      pageReceipt: makePageReceipt('other', 'Target Book', page, page === 1 ? 'next' : 'end', books, page === 1 ? 'v1' : 'v2') };
+  });
+  const result = await gateway.refreshCandidates(unversionedQuery);
+  assert.equal(result.kind, 'sources');
+  assert.deepEqual(searches, [[1, undefined, true], [2, 'v1', true]]);
+  assert.deepEqual(result.candidates, []);
+  assert.equal(result.incompleteSourceCount, 1);
+  assert.deepEqual(timings, []);
+});
+
+test('a contradictory response cannot pin a version and a valid retry carries the receipt version through timing', async () => {
+  const { gateway, searches, timings } = unversionedSweep((page, call) => {
+    const books = [{ bookId: 'https://a.test/1', title: 'Target Book', author: 'Alice' }];
+    return { books, ...(call === 1 ? { sourceVersion: 'wrong' } : {}),
+      pageReceipt: makePageReceipt('other', 'Target Book', page, 'end', books, 'v1') };
+  });
+  const rejected = await gateway.refreshCandidates(unversionedQuery);
+  assert.equal(rejected.kind, 'sources');
+  assert.equal(rejected.incompleteSourceCount, 1);
+  assert.deepEqual(rejected.candidates, []);
+  assert.deepEqual(timings, []);
+  const retried = await gateway.refreshCandidates(unversionedQuery);
+  assert.equal(retried.kind, 'sources');
+  assert.deepEqual(searches, [[1, undefined, true], [1, undefined, true]]);
+  assert.equal(retried.incompleteSourceCount, 0);
+  assert.deepEqual(retried.candidates.map(row => row.sourceVersion), ['v1']);
+  assert.deepEqual(timings, ['v1']);
+});
+
+test('picking a receipt-only candidate requires live authority for the same source and registry revision', async () => {
+  let live: string | undefined = 'v1';
+  let revision = 1;
+  let changeDuringRead = false;
+  const checks: string[] = [];
+  const { gateway, timings } = unversionedSweep(page => {
+    const books = [{ bookId: 'https://a.test/1', title: 'Target Book', author: 'Alice' }];
+    return { books, pageReceipt: makePageReceipt('other', 'Target Book', page, 'end', books, 'v1') };
+  }, {
+    sourceRegistryRevision: () => revision,
+    async currentSourceVersion(id: string) {
+      checks.push(id);
+      if (changeDuringRead) revision += 1;
+      return live;
+    },
+  });
+  const result = await gateway.refreshCandidates(unversionedQuery);
+  assert.equal(result.kind, 'sources');
+  const candidate = result.candidates[0];
+  assert.equal(candidate.sourceVersion, 'v1');
+  assert.deepEqual(checks, []);
+  const qualify = () => gateway.resolveProbeQueryIdentity(unversionedQuery, () => true, candidate);
+  assert.deepEqual(await qualify(), unversionedQuery);
+  live = 'v2';
+  await assert.rejects(qualify(), /候选书源已变更或不可用/);
+  live = undefined;
+  await assert.rejects(qualify(), /候选书源已变更或不可用/);
+  live = 'v1';
+  changeDuringRead = true;
+  await assert.rejects(qualify(), /书源配置已变更/);
+  assert.deepEqual(checks, ['other', 'other', 'other', 'other']);
+  assert.deepEqual(timings, ['v1']);
+});
+
+test('retiring a sweep during candidate decoding leaves the page and observed version available to its successor', async () => {
+  let current = true;
+  const { gateway, searches, timings } = unversionedSweep((page, call) => {
+    // Invalidate after receiving the response, while the decoder yields on a large page.
+    if (call === 1) setTimeout(() => { current = false; }, 0);
+    const books = Array.from({ length: call === 1 ? 64 : 1 }, (_, i) =>
+      ({ bookId: 'https://a.test/' + i, title: 'Target Book', author: 'Alice' }));
+    const sourceVersion = call === 1 ? 'v1' : 'v2';
+    return { books, sourceVersion, pageReceipt: makePageReceipt('other', 'Target Book', page, 'end', books, sourceVersion) };
+  });
+  const retired = await gateway.refreshCandidates(unversionedQuery, () => current);
+  assert.equal(retired.kind, 'noSources');
+  assert.deepEqual(timings, []);
+  const successor = await gateway.refreshCandidates(unversionedQuery);
+  assert.equal(successor.kind, 'sources');
+  assert.deepEqual(searches, [[1, undefined, true], [1, undefined, true]]);
+  assert.deepEqual(successor.candidates.map(row => row.sourceVersion), ['v2']);
+  assert.deepEqual(timings, ['v2']);
+});
+
+test('an explicit unknown receipt stays incomplete without replay until the user restarts', async () => {
+  const { gateway, searches } = unversionedSweep(page => {
+    const books = [{ bookId: 'https://a.test/1', title: 'Other', author: 'Alice' }];
+    return { books, pageReceipt: makePageReceipt('other', 'Target Book', page, 'unknown', books, 'v1') };
+  });
+  for (const restart of [false, false, true]) {
+    const result = await gateway.refreshCandidates(unversionedQuery, undefined, undefined, [], restart);
+    assert.equal(result.kind, 'sources');
+    assert.equal(result.incompleteSourceCount, 1);
+    assert.equal(searches.length, restart ? 2 : 1);
+  }
+  assert.deepEqual(searches, [[1, undefined, true], [1, undefined, true]]);
+});
+
 test('H4: SourceSwitchGateway.refreshCandidates terminates cleanly on empty page, duplicate candidates, end receipt, and version drift without infinite loop', async () => {
   const searchCalls = new Map<string, number>();
   const fakeRuntime = {

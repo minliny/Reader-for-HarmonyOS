@@ -21,6 +21,7 @@ import type {
 import {
   DIRECTORY_PAGE_SIZE,
   ReaderDirectoryPageWindow,
+  sameDirectoryView,
   cacheReaderDirectoryNavigationPage,
   cachedDirectoryPage,
 } from '../application/ReaderDirectoryPageCache';
@@ -190,7 +191,7 @@ export class ReaderDirectoryNavigationDataSource extends ReaderBaseDataSource<Re
   }
 
   replace(view: ReaderDirectoryNavigationReady): void {
-    if (this.view?.viewId === view.viewId) return;
+    if (sameDirectoryView(this.view, view)) return;
     const previousResident = this.residentOrderedNodes();
     this.itemsById.clear();
     this.deferredChanges.clear();

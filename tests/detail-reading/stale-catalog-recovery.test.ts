@@ -240,6 +240,7 @@ test('warm retained source.session still forces acquireBook(forceRefresh: true) 
     supportsCoreCapability: (capability: string) => capability === 'reading.catalog.page.v1',
     readingEntryPreparations: () => ({ captureContentValidity: () => () => true } as never),
     bookAcquisitions: () => ({
+      currentSourceVersion: async () => staleRetained.sourceVersion,
       acquireBook: async (seed: RemoteReadingBookSeed, options?: { forceRefresh?: boolean }) => {
         forceRefreshCalls.push({ forceRefresh: options?.forceRefresh, seedVersion: seed.sourceVersion });
         return refreshed;
@@ -311,6 +312,7 @@ test('warm retained source.session recovers when reading.catalog.page is missing
       supportsCoreCapability: (capability: string) => capability === 'reading.catalog.page.v1',
       readingEntryPreparations: () => ({ captureContentValidity: () => () => true } as never),
       bookAcquisitions: () => ({
+        currentSourceVersion: async () => refreshed.sourceVersion,
         acquireBook: async (_seed: RemoteReadingBookSeed, options?: { forceRefresh?: boolean }) => {
           acquireCalls += 1;
           assert.equal(options?.forceRefresh, true);
@@ -688,6 +690,28 @@ test('P1 diagnostic contracts preserve valid hilog formatting in GESTURE_DROP an
   assert.equal(syncSnippet.includes('this.onRootFooterStateChange({ route, active, destinationCovered });'), true);
 });
 
+test('forced reload uses the active session and drops stale search variables when the registry advances', async () => {
+  const session = remoteSession(3, 'v2', { catalogVersion: 'cat-v2', navigable: true });
+  const next = remoteSession(4, 'v3', { catalogVersion: 'cat-v3', navigable: true });
+  const received: RemoteReadingBookSeed[] = [];
+  const runtime: ReadingGatewayRuntime = {
+    bookAcquisitions: () => ({
+      currentSourceVersion: async () => 'v3',
+      acquireBook: async (seed: RemoteReadingBookSeed) => { received.push(seed); return next; },
+    } as never),
+    request: async () => assert.fail('unexpected RPC'),
+  };
+  const gateway = new ReadingSessionGateway(SOURCE_ID, BOOK_ID, {
+    kind: 'remote', session,
+    seed: { ...session.book, ...session.identity, sourceVersion: 'v1', detailUrl: 'https://expired.test/page' },
+  }, runtime);
+  assert.equal(await gateway.ensureRemoteSession(() => true, 'foreground', true), next);
+  assert.equal(received.length, 1);
+  assert.equal(received[0].sourceVersion, 'v3');
+  assert.equal(received[0].detailUrl, BOOK_ID);
+  assert.deepEqual(received[0].searchVariables, []);
+});
+
 test('ensureRemoteSession observes backgroundRefresh against published source.session and notifies onSessionReady', async () => {
   const initialSession = remoteSession(3, 'v1', { catalogVersion: 'cat-v1', navigable: true });
   const refreshedSession = remoteSession(4, 'v2', { catalogVersion: 'cat-v2', navigable: true });
@@ -1058,6 +1082,109 @@ test('cross-version book.search recovery rejects blank-author candidates instead
   assert.equal(searchCalls, 0);
   assert.deepEqual(detailUrls, [legacyBookId]);
   coordinator.close();
+});
+
+// Error from reader-cli 3e8992d77 --session-ndjson: source.import with
+// rules.detail=[{kind:'xPath',expression:'//title'}], then book.detail
+// with detailResponse='<?xml version="1.0"?><broken>'. The CLI supplies no category.
+const incompleteXml = {
+  code: 'INTERNAL',
+  message: 'rule engine error: rule chain step 0 failed: invalid XML input for XPath: XML parsing error at 29: {UnclosedElement}',
+  retryable: true,
+  details: { contentErrorKind: 'parse_unknown' },
+};
+
+test('stale detail with an incomplete XML response searches once and retries only the same identity', async () => {
+  const bookId = SOURCE_ID + '/detail?id=401';
+  const fresh = bookId + ',{"headers":{"X-Channel":"current"}}';
+  const calls: string[] = [];
+  const book = { bookId, title: 'History', author: 'Author' };
+  let seq = 0;
+  const coordinator = new BookAcquisitionCoordinator(async (method, params) => {
+    const id = ++seq;
+    const result = (data: Record<string, unknown>) => ({ protocolVersion: 1, requestId: id, type: 'result' as const, data });
+    if (method === 'source.list') return result({ sources: [{ sourceId: SOURCE_ID, sourceVersion: 'v7', enabled: true }] });
+    if (method === 'search-book.get') return result({
+      book: { origin: SOURCE_ID, bookUrl: bookId, acquisition: { sourceVersion: 'v6' } },
+    });
+    calls.push(method === 'book.detail' ? String(params.bookUrl) : method);
+    if (method === 'book.detail') {
+      if (params.bookUrl === bookId) {
+        throw Object.assign(new Error(incompleteXml.message), {
+          event: { type: 'error', protocolVersion: 1, requestId: id, error: incompleteXml },
+        });
+      }
+      return result({ sourceId: SOURCE_ID, sourceVersion: 'v7', book, tocUrl: SOURCE_ID + '/toc' });
+    }
+    if (method === 'book.search') {
+      return result({ sourceId: SOURCE_ID, sourceVersion: 'v7', books: [{ ...book, detailUrl: fresh }] });
+    }
+    if (method === 'book.toc') return result({
+      sourceId: SOURCE_ID, sourceVersion: 'v7', bookId, catalogInstalled: true,
+      catalogVersion: 'catalog', contextVersion: 'context', toc: [{ index: 0, title: 'First', url: SOURCE_ID + '/ch/0' }],
+    });
+    assert.fail('unexpected RPC ' + method);
+  });
+  try {
+    const session = await coordinator.acquireBook({ ...book, sourceId: SOURCE_ID, detailUrl: bookId },
+      { forceRefresh: true }, 'foreground');
+    assert.deepEqual(calls, [bookId, 'book.search', fresh, 'book.toc']);
+    assert.equal(session.identity.bookId, bookId);
+    assert.equal(session.detailUrl, fresh);
+  } finally { coordinator.close(); }
+});
+
+test('stale detail format recovery requires a prior version and preserves the original failure without a safe match', async () => {
+  const bookId = SOURCE_ID + '/detail?id=401';
+  const seed = { bookId, sourceId: SOURCE_ID, title: 'History', author: 'Author', detailUrl: bookId };
+  const format = { category: 'SOURCE_RESPONSE_FORMAT', stage: 'book.detail' };
+  const parse = incompleteXml.details;
+  const scenarios: Array<{
+    label: string; prior?: string; details: Record<string, unknown>; code?: string;
+    currentUrl?: string; expectedSearches?: number;
+  }> = [
+    { label: 'stale format, rejected identity', prior: 'v6', details: format, expectedSearches: 1 },
+    { label: 'stale XML, rejected identity', prior: 'v6', details: parse, expectedSearches: 1 },
+    { label: 'unversioned', details: parse },
+    { label: 'blank version', prior: ' ', details: format },
+    { label: 'same version', prior: 'v7', details: parse },
+    { label: 'current detail equals ID', prior: 'v6', details: parse, currentUrl: bookId },
+    { label: 'current detail', prior: 'v6', details: format, currentUrl: bookId + '&sign=current' },
+    { label: 'missing required value', prior: 'v6', details: { ...parse, requiredResultFailure: true } },
+    { label: 'unsupported', prior: 'v6', details: { ...parse, unsupported: true } },
+    { label: 'syntax', prior: 'v6', details: { contentErrorKind: 'rule_syntax' } },
+    { label: 'syntax over format', prior: 'v6', details: { ...format, contentErrorKind: 'rule_syntax' } },
+    { label: 'timed out', prior: 'v6', details: parse, code: 'TIMEOUT' },
+    { label: 'cancelled', prior: 'v6', details: parse, code: 'CANCELLED' },
+    { label: 'storage', prior: 'v6', details: { ...parse, category: 'STORAGE_FAILURE' } },
+    { label: 'environment', prior: 'v6', details: { ...parse, category: 'NETWORK_ENVIRONMENT' } },
+  ];
+  for (const scenario of scenarios) {
+    const calls: string[] = [];
+    const failure = Object.assign(new Error('original failure'), { code: scenario.code ?? 'INTERNAL', details: scenario.details });
+    const coordinator = new BookAcquisitionCoordinator(async (method, params) => {
+      const result = (data: Record<string, unknown>) => ({ protocolVersion: 1, requestId: 1, type: 'result' as const, data });
+      if (method === 'source.list') return result({ sources: [{ sourceId: SOURCE_ID, sourceVersion: 'v7', enabled: true }] });
+      if (method === 'search-book.get') return result({
+        book: { origin: SOURCE_ID, bookUrl: bookId, acquisition: { sourceVersion: scenario.prior } },
+      });
+      if (method === 'search-book.put') return result({});
+      calls.push(method === 'book.detail' ? String(params.bookUrl) : method);
+      if (method === 'book.detail') throw failure;
+      if (method === 'book.search') return result({
+        sourceId: SOURCE_ID, sourceVersion: 'v7', books: [{ title: seed.title, author: seed.author, bookId: SOURCE_ID + '/detail?id=402' }],
+      });
+      assert.fail('unexpected RPC ' + method);
+    });
+    try {
+      const requestedUrl = scenario.currentUrl ?? bookId;
+      await assert.rejects(coordinator.acquireBook({
+        ...seed, sourceVersion: 'v7', detailUrl: requestedUrl, detailUrlSourceVersion: scenario.currentUrl ? 'v7' : undefined,
+      }, { forceRefresh: true }, 'foreground'), (e: unknown) =>
+        e instanceof Error && 'causeValue' in e && e.causeValue === failure, scenario.label);
+      assert.deepEqual(calls, scenario.expectedSearches ? [requestedUrl, 'book.search'] : [requestedUrl], scenario.label);
+    } finally { coordinator.close(); }
+  }
 });
 
 test('book.detail transient failures (HTTP 500, 429, 408, NETWORK_ENVIRONMENT) never trigger book.search', async () => {

@@ -1,3 +1,4 @@
+import type { util } from '@kit.ArkTS';
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import { decodeReaderDirectoryDisplayMetadata } from '../../../common/reading/ReaderDirectoryDisplayMetadata.ts';
 import type { JsonObject, RequestOptions } from '@reader/core-harmony';
@@ -14,6 +15,8 @@ export interface ReaderDirectoryIdentity {
 export interface ReaderDirectoryNavigationReady {
   status: 'ready';
   identity?: ReaderDirectoryIdentity;
+  /** Core view counters start over on runtime recreation and library activation. */
+  runtimeScope?: number;
   /** Non-collapsing book/source scope key when open.v1 omits identity. */
   scopeKey?: string;
   /** Non-collapsing filter/sort/fold signature for page-cache prefix isolation. */
@@ -283,22 +286,17 @@ export function isReaderDirectoryViewStale(error: Error): boolean {
   return error.message === 'directory view or target is stale' || error.message === 'directory view was evicted';
 }
 
+interface RuntimeDirectoryViews {
+  scope: number;
+  identities: Map<string, ReaderDirectoryIdentity>;
+}
+
 export class ReaderDirectoryNavigationGateway implements ReaderDirectoryNavigationPort {
   private readonly runtime: ReadingGatewayRuntime;
-  private static readonly views: WeakMap<ReadingGatewayRuntime, Map<string, ReaderDirectoryIdentity>> = new WeakMap();
   constructor(runtime: ReadingGatewayRuntime) { this.runtime = runtime; }
 
-  private runtimeViews(create: boolean = false): Map<string, ReaderDirectoryIdentity> | undefined {
-    let views = ReaderDirectoryNavigationGateway.views.get(this.runtime);
-    if (views === undefined && create) {
-      views = new Map<string, ReaderDirectoryIdentity>();
-      ReaderDirectoryNavigationGateway.views.set(this.runtime, views);
-    }
-    return views;
-  }
-
   private viewIdentity(bookId: string, viewId: string): ReaderDirectoryIdentity | undefined {
-    const identity = this.runtimeViews()?.get(viewId);
+    const identity = directorySession.byRuntime.get(this.runtime)?.identities.get(viewId);
     if (identity !== undefined && identity.bookId !== bookId) throw new Error('directory scope changed');
     if (identity === undefined && this.runtime.supportsCoreCapability?.('reading.directory.view.v2') === true)
       throw new Error('directory view was evicted');
@@ -316,10 +314,14 @@ export class ReaderDirectoryNavigationGateway implements ReaderDirectoryNavigati
     const v2 = this.runtime.supportsCoreCapability?.('reading.directory.view.v2') === true;
     if (!v2 && (query.sourceId ?? 'local') !== 'local') return { status: 'unavailable', reason: 'unsupported' };
     if (v2) params['sourceId'] = query.sourceId ?? 'local';
+    const owner = directorySession.owner(this.runtime);
     const response = await this.runtime.request(v2 ? 'reading.directory.view.open.v2' : 'reading.directory.view.open.v1', params, options);
-    if (isCurrent !== undefined && !isCurrent()) throw new Error('directory request was superseded');
+    if (directorySession.byRuntime.get(this.runtime) !== owner || (isCurrent !== undefined && !isCurrent())) {
+      throw new Error('directory request was superseded');
+    }
     const opened = decodeReaderDirectoryOpen(response.data);
     if (opened.status === 'ready') {
+      opened.runtimeScope = owner.scope;
       opened.scopeKey = readerDirectoryScopeKey(query.sourceId ?? 'local', query.bookId);
       opened.querySignature = readerDirectoryQuerySignature(query.query, query.descending, query.collapsedNodeIds);
     }
@@ -329,7 +331,7 @@ export class ReaderDirectoryNavigationGateway implements ReaderDirectoryNavigati
       const identity = decodeDirectoryIdentity(response.data, query.sourceId ?? 'local', query.bookId);
       if (opened.navigationRevision !== identity.structureRevision) throw new Error('directory structure changed');
       opened.identity = identity;
-      const views = this.runtimeViews(true)!;
+      const views = owner.identities;
       views.set(opened.viewId, identity);
       if (views.size > 4) views.delete(views.keys().next().value as string);
     }
@@ -338,12 +340,15 @@ export class ReaderDirectoryNavigationGateway implements ReaderDirectoryNavigati
 
   async page(bookId: string, viewId: string, offset: number, isCurrent?: () => boolean): Promise<ReaderDirectoryNavigationPage> {
     const options: RequestOptions = isCurrent === undefined ? {} : { shouldCancel: (): boolean => !isCurrent() };
+    const owner = directorySession.byRuntime.get(this.runtime);
     const identity = this.viewIdentity(bookId, viewId);
     const params: JsonObject = { bookId, viewId, offset, limit: DIRECTORY_PAGE_LIMIT };
     if (identity !== undefined) Object.assign(params, identity);
     const response = await this.runtime.request(identity === undefined ? 'reading.directory.view.page.v1' : 'reading.directory.view.page.v2', params, options);
+    if (directorySession.byRuntime.get(this.runtime) !== owner || (isCurrent !== undefined && !isCurrent())) {
+      throw new Error('directory request was superseded');
+    }
     if (identity !== undefined) decodeDirectoryIdentity(response.data, identity.sourceId, bookId, identity);
-    if (isCurrent !== undefined && !isCurrent()) throw new Error('directory request was superseded');
     const page = decodeReaderDirectoryPage(response.data, viewId, offset);
     if (identity !== undefined) {
       if (page.visibleTotal > 50000) throw new Error('directory resource limit exceeded');
@@ -356,11 +361,14 @@ export class ReaderDirectoryNavigationGateway implements ReaderDirectoryNavigati
   async resolveTarget(bookId: string, viewId: string, nodeId: string,
     isCurrent?: () => boolean): Promise<ReaderDirectoryNavigationTarget> {
     const options: RequestOptions = isCurrent === undefined ? {} : { shouldCancel: (): boolean => !isCurrent() };
+    const owner = directorySession.byRuntime.get(this.runtime);
     const identity = this.viewIdentity(bookId, viewId);
     const params: JsonObject = { bookId, viewId, nodeId };
     if (identity !== undefined) Object.assign(params, identity);
     const response = await this.runtime.request(identity === undefined ? 'reading.directory.view.target.resolve.v1' : 'reading.directory.target.resolve.v2', params, options);
-    if (isCurrent !== undefined && !isCurrent()) throw new Error('directory target was superseded');
+    if (directorySession.byRuntime.get(this.runtime) !== owner || (isCurrent !== undefined && !isCurrent())) {
+      throw new Error('directory target was superseded');
+    }
     if (identity !== undefined) {
       decodeDirectoryIdentity(response.data, identity.sourceId, bookId, identity);
       if (response.data['viewId'] !== viewId) throw new Error('directory target view changed');
@@ -552,9 +560,40 @@ export interface ReaderDirectoryBookState {
   ids: Set<string>;
   anchor?: ReaderDirectoryViewportAnchor;
 }
-const books: Map<string, ReaderDirectoryBookState> = new Map<string, ReaderDirectoryBookState>();
+type DirectoryPages = util.LRUCache<string, ReaderDirectoryNavigationNode[]>;
+
+/** Folds, view proofs and the shared page budget retire at the same activation boundary. */
+class ReaderDirectorySession {
+  readonly books: Map<string, ReaderDirectoryBookState> = new Map<string, ReaderDirectoryBookState>();
+  byRuntime: WeakMap<ReadingGatewayRuntime, RuntimeDirectoryViews> = new WeakMap();
+  pages?: DirectoryPages;
+  private nextScope: number = 0;
+
+  owner(runtime: ReadingGatewayRuntime): RuntimeDirectoryViews {
+    let owner = this.byRuntime.get(runtime);
+    if (owner === undefined) {
+      owner = { scope: ++this.nextScope, identities: new Map<string, ReaderDirectoryIdentity>() };
+      this.byRuntime.set(runtime, owner);
+    }
+    return owner;
+  }
+
+  clear(): void {
+    this.books.clear();
+    this.pages?.clear();
+    this.byRuntime = new WeakMap<ReadingGatewayRuntime, RuntimeDirectoryViews>();
+  }
+}
+
+const directorySession = new ReaderDirectorySession();
+
+export function readerDirectoryPages(create: () => DirectoryPages): DirectoryPages {
+  if (directorySession.pages === undefined) directorySession.pages = create();
+  return directorySession.pages;
+}
 
 export function readerDirectoryBookState(scope: string, create: boolean = false): ReaderDirectoryBookState | undefined {
+  const books = directorySession.books;
   let state = books.get(scope);
   if (state === undefined && !create) return undefined;
   if (state === undefined) state = { ids: new Set<string>() };
@@ -563,21 +602,10 @@ export function readerDirectoryBookState(scope: string, create: boolean = false)
   if (books.size > 8) books.delete(books.keys().next().value as string);
   return state;
 }
-const directoryStateResetListeners: Set<() => void> = new Set<() => void>();
-
-export function registerReaderDirectoryStateReset(listener: () => void): () => void {
-  directoryStateResetListeners.add(listener);
-  return (): void => {
-    directoryStateResetListeners.delete(listener);
-  };
-}
 
 export function clearReaderDirectoryBookStates(): void {
-  books.clear();
+  directorySession.clear();
   pendingNavigationBackfill.clear();
-  for (const listener of Array.from(directoryStateResetListeners)) {
-    try { listener(); } catch (_) { /* Reset listener failure does not block clearing book states. */ }
-  }
 }
 
 const scrollIntentObservers: Map<string, Set<() => void>> = new Map<string, Set<() => void>>();

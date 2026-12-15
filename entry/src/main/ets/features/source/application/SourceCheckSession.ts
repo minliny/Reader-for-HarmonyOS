@@ -60,6 +60,10 @@ export interface SourceCheckItemState {
   readonly outcome?: SourceCheckOutcome;
   readonly error?: string;
   readonly active: boolean;
+  /** Cleared permanently on the first revision change for this run, even while active drains. */
+  readonly admittedGeneration?: number;
+  /** A deleted active target is visible only until its in-flight work drains. */
+  readonly sourceRemoved?: boolean;
 }
 
 export interface SourceCheckSummary {
@@ -215,6 +219,24 @@ export function isCheckOutcomeCurrent(item: SourceCheckItemState): boolean {
   return true;
 }
 
+function reconcileCheckItem(item: SourceCheckItemState, updated?: BookSource): SourceCheckItemState | undefined {
+  if (updated === undefined) {
+    return item.active ? { source: item.source, active: true, sourceRemoved: true } : undefined;
+  }
+  if (item.sourceRemoved) return { source: updated, active: false };
+  const candidate: SourceCheckItemState = updated === item.source ? item : {
+    source: updated,
+    outcome: item.outcome,
+    error: item.error,
+    active: item.active,
+    admittedGeneration: item.admittedGeneration,
+  };
+  if (updated.sourceVersion !== item.source.sourceVersion || !isCheckOutcomeCurrent(candidate)) {
+    return { source: updated, active: item.active };
+  }
+  return candidate;
+}
+
 export function mergeCheckItemsWithSources(items: SourceCheckItemState[], sources: BookSource[]): SourceCheckItemState[] {
   const byId = new Map<string, BookSource>();
   for (const source of sources) {
@@ -222,22 +244,8 @@ export function mergeCheckItemsWithSources(items: SourceCheckItemState[], source
   }
   const merged: SourceCheckItemState[] = [];
   for (const item of items) {
-    const updated = byId.get(item.source.sourceId);
-    if (updated === undefined) {
-      if (item.active) merged.push(item);
-      continue;
-    }
-    const candidate: SourceCheckItemState = updated === item.source ? item : {
-      source: updated,
-      outcome: item.outcome,
-      error: item.error,
-      active: item.active,
-    };
-    if (updated.sourceVersion !== item.source.sourceVersion || !isCheckOutcomeCurrent(candidate)) {
-      merged.push({ source: updated, active: item.active });
-    } else {
-      merged.push(candidate);
-    }
+    const reconciled = reconcileCheckItem(item, byId.get(item.source.sourceId));
+    if (reconciled !== undefined) merged.push(reconciled);
   }
   return merged;
 }
@@ -248,10 +256,15 @@ export function applyCheckItemResult(
   fallbackSource: BookSource,
   outcome?: SourceCheckOutcome,
   error?: string,
+  generation?: number,
 ): SourceCheckItemState[] {
   const existing = items.find((item: SourceCheckItemState): boolean => item.source.sourceId === sourceId);
-  if (existing === undefined) return items;
+  if (existing === undefined || !existing.active) return items;
+  if (existing.sourceRemoved) return items.filter((item: SourceCheckItemState): boolean => item !== existing);
   const latestSource = existing.source;
+  if (existing.admittedGeneration !== generation || latestSource.sourceVersion !== fallbackSource.sourceVersion) {
+    return updateCheckItem(items, { source: latestSource, active: false });
+  }
   if (error !== undefined) {
     return updateCheckItem(items, { source: latestSource, error, active: false });
   }
@@ -259,7 +272,7 @@ export function applyCheckItemResult(
     return updateCheckItem(items, { source: latestSource, error: '未取得有效检测报告', active: false });
   }
   const candidate: SourceCheckItemState = { source: latestSource, outcome, active: false };
-  if (latestSource.sourceVersion !== fallbackSource.sourceVersion || !isCheckOutcomeCurrent(candidate)) {
+  if (!isCheckOutcomeCurrent(candidate)) {
     return updateCheckItem(items, { source: latestSource, active: false });
   }
   return updateCheckItem(items, candidate);
@@ -987,7 +1000,7 @@ export async function runSourceCheckBatch(
   concurrency: number,
   isCurrent: () => boolean,
   checkOne: (source: BookSource) => Promise<SourceCheckOutcome | undefined>,
-  onItemStart: (sourceId: string) => void,
+  onItemStart: (sourceId: string, source: BookSource) => void,
   onItemFinish: (source: BookSource, outcome?: SourceCheckOutcome, error?: string) => void,
 ): Promise<void> {
   if (sources.length === 0 || !isCurrent()) return;
@@ -997,7 +1010,7 @@ export async function runSourceCheckBatch(
     effectiveConcurrency,
     async (source: BookSource): Promise<void> => {
       if (!isCurrent()) return;
-      onItemStart(source.sourceId);
+      onItemStart(source.sourceId, source);
       try {
         const outcome = await checkOne(source);
         if (isCurrent()) {
@@ -1180,8 +1193,9 @@ function countActiveItems(items: readonly SourceCheckItemState[]): number {
 }
 
 function deactivateActiveItems(items: readonly SourceCheckItemState[]): SourceCheckItemState[] {
-  return items.map((item: SourceCheckItemState): SourceCheckItemState =>
-    item.active ? { source: item.source, outcome: item.outcome, error: item.error, active: false } : item);
+  return items.filter((item: SourceCheckItemState): boolean => !item.sourceRemoved)
+    .map((item: SourceCheckItemState): SourceCheckItemState =>
+      item.active ? { source: item.source, outcome: item.outcome, error: item.error, active: false } : item);
 }
 
 /**
@@ -1233,6 +1247,21 @@ export class SourceCheckSession {
 
   private isRunCurrent(generation: number): boolean {
     return !this.retired && this.runGeneration === generation && this.isHostAlive();
+  }
+
+  private isTargetCurrent(generation: number, target: BookSource): boolean {
+    return this.isRunCurrent(generation) && this.items.some((item: SourceCheckItemState): boolean =>
+      item.active && item.admittedGeneration === generation && !item.sourceRemoved && item.source.sourceId === target.sourceId &&
+      item.source.sourceVersion === target.sourceVersion);
+  }
+
+  private settleTarget(generation: number, target: BookSource, outcome?: SourceCheckOutcome, error?: string): boolean {
+    const current = this.isTargetCurrent(generation, target);
+    if (!current) this.discardedLateResultCount += 1;
+    if (this.isRunCurrent(generation)) {
+      this.items = applyCheckItemResult(this.items, target.sourceId, target, outcome, error, generation);
+    }
+    return current;
   }
 
   private isBatchMode(): boolean {
@@ -1336,28 +1365,13 @@ export class SourceCheckSession {
         }
         continue;
       }
-      if (updated === undefined) {
-        if (existing.active) {
-          nextItems.push(existing);
-        } else {
-          resetOrRestored = true;
-        }
-        continue;
+      const reconciled = reconcileCheckItem(existing, updated);
+      if (reconciled === undefined || existing.sourceRemoved ||
+        (existing.outcome !== undefined && reconciled.outcome === undefined) ||
+        (existing.error !== undefined && reconciled.error === undefined)) {
+        resetOrRestored = true;
       }
-      const candidate: SourceCheckItemState = updated === existing.source ? existing : {
-        source: updated,
-        outcome: existing.outcome,
-        error: existing.error,
-        active: existing.active,
-      };
-      if (updated.sourceVersion !== existing.source.sourceVersion || !isCheckOutcomeCurrent(candidate)) {
-        nextItems.push({ source: updated, active: existing.active });
-        if (existing.outcome !== undefined || existing.error !== undefined) {
-          resetOrRestored = true;
-        }
-      } else {
-        nextItems.push(candidate);
-      }
+      if (reconciled !== undefined) nextItems.push(reconciled);
     }
     return { items: nextItems, resetOrRestored };
   }
@@ -1582,7 +1596,8 @@ export class SourceCheckSession {
   async start(): Promise<void> {
     if (this.retired || !this.isHostAlive() || this.items.length === 0) return;
     if (this.isBatchMode()) {
-      const targets = this.items.map((item: SourceCheckItemState): BookSource => item.source);
+      const targets = this.items.filter((item: SourceCheckItemState): boolean => !item.sourceRemoved)
+        .map((item: SourceCheckItemState): BookSource => item.source);
       await this.startBatch(targets, true);
     } else {
       await this.startSingle();
@@ -1591,7 +1606,7 @@ export class SourceCheckSession {
 
   private async startSingle(): Promise<void> {
     if (this.retired || !this.isHostAlive()) return;
-    const target = this.items[0]?.source;
+    const target = this.items[0]?.sourceRemoved ? undefined : this.items[0]?.source;
     if (target === undefined) return;
     const generation = this.beginRunGeneration();
     const options = this.buildRunOptions();
@@ -1603,14 +1618,14 @@ export class SourceCheckSession {
     this.currentStage = options.levels[0] ?? 'L1';
     this.lastRunDisposition = 'running';
     this.lastStopReason = undefined;
-    this.items = [{ source: target, active: true }];
+    this.items = [{ source: target, active: true, admittedGeneration: generation }];
     this.emit();
 
     const context: SourceCheckRunContext = {
       runGeneration: generation,
-      isCurrent: (): boolean => this.isRunCurrent(generation),
+      isCurrent: (): boolean => this.isTargetCurrent(generation, target),
       onStage: (stage: string): void => {
-        if (this.isRunCurrent(generation)) {
+        if (this.isTargetCurrent(generation, target)) {
           this.currentStage = stage;
           this.emit();
         }
@@ -1621,21 +1636,13 @@ export class SourceCheckSession {
       let checkSucceeded = false;
       try {
         const outcome = await this.runner.checkSource(target, options, context);
-        if (!this.isRunCurrent(generation)) {
-          this.discardedLateResultCount += 1;
-          return;
-        }
-        this.items = applyCheckItemResult(this.items, target.sourceId, target, outcome);
+        if (!this.settleTarget(generation, target, outcome)) return;
         this.emit();
         checkSucceeded = true;
       } catch (error) {
-        if (!this.isRunCurrent(generation)) {
-          this.discardedLateResultCount += 1;
-          return;
-        }
         const message = errorMessageOf(error);
+        if (!this.settleTarget(generation, target, undefined, message)) return;
         this.runError = message;
-        this.items = applyCheckItemResult(this.items, target.sourceId, target, undefined, message);
         this.lastRunDisposition = 'failed';
         this.emit();
       }
@@ -1684,7 +1691,7 @@ export class SourceCheckSession {
       this.logsExpandedId = '';
       this.filter = 'all';
       this.items = this.items.map((item: SourceCheckItemState): SourceCheckItemState =>
-        ({ source: item.source, active: false }));
+        ({ source: item.source, active: false, admittedGeneration: generation }));
     } else {
       this.retestIds = runTargets.map((source: BookSource): string => source.sourceId);
       if (targetIdSet.has(this.expandedId)) {
@@ -1692,23 +1699,24 @@ export class SourceCheckSession {
         this.logsExpandedId = '';
       }
       this.items = this.items.map((item: SourceCheckItemState): SourceCheckItemState =>
-        targetIdSet.has(item.source.sourceId) ? { source: item.source, active: false } : item);
+        targetIdSet.has(item.source.sourceId) ? { source: item.source, active: false, admittedGeneration: generation } : item);
     }
     this.emit();
 
     const isCurrent = (): boolean => this.isRunCurrent(generation);
-    const context: SourceCheckRunContext = {
-      runGeneration: generation,
-      isCurrent,
-      onStage: (): void => {},
-    };
-
+    let hasCurrentResult = false;
     try {
       await runSourceCheckBatch(
         runTargets,
         SOURCE_CHECK_BATCH_CONCURRENCY,
         isCurrent,
         async (source: BookSource): Promise<SourceCheckOutcome | undefined> => {
+          const context: SourceCheckRunContext = {
+            runGeneration: generation,
+            isCurrent: (): boolean => this.isTargetCurrent(generation, source),
+            onStage: (): void => {},
+          };
+          if (!context.isCurrent()) return undefined;
           try {
             const outcome = await this.runner.checkSource(source, options, context);
             if (!this.isRunCurrent(generation)) {
@@ -1724,24 +1732,21 @@ export class SourceCheckSession {
             throw error;
           }
         },
-        (sourceId: string): void => {
+        (sourceId: string, target: BookSource): void => {
           if (!this.isRunCurrent(generation)) return;
           const existing = this.items.find((item: SourceCheckItemState): boolean => item.source.sourceId === sourceId);
-          if (existing !== undefined) {
-            this.items = updateCheckItem(this.items, { source: existing.source, active: true });
+          if (existing?.admittedGeneration === generation && !existing.sourceRemoved &&
+            existing.source.sourceVersion === target.sourceVersion) {
+            this.items = updateCheckItem(this.items, { source: existing.source, active: true, admittedGeneration: generation });
             this.emit();
           }
         },
         (source: BookSource, outcome?: SourceCheckOutcome, error?: string): void => {
-          if (!this.isRunCurrent(generation)) {
-            this.discardedLateResultCount += 1;
-            return;
-          }
-          this.items = applyCheckItemResult(this.items, source.sourceId, source, outcome, error);
+          if (this.settleTarget(generation, source, outcome, error)) hasCurrentResult = true;
           this.emit();
         },
       );
-      await this.invokeRunCompleted('batch', generation);
+      if (hasCurrentResult) await this.invokeRunCompleted('batch', generation);
     } catch (error) {
       if (this.isRunCurrent(generation)) {
         this.runError = errorMessageOf(error);
@@ -1768,7 +1773,7 @@ export class SourceCheckSession {
 
   async recheckOne(sourceId: string): Promise<void> {
     if (this.retired || !this.isHostAlive()) return;
-    const target = this.items.find((item: SourceCheckItemState): boolean => item.source.sourceId === sourceId)?.source;
+    const target = this.items.find((item: SourceCheckItemState): boolean => !item.sourceRemoved && item.source.sourceId === sourceId)?.source;
     if (target === undefined) return;
 
     const generation = this.beginRunGeneration();
@@ -1780,12 +1785,12 @@ export class SourceCheckSession {
     this.recheckingId = sourceId;
     this.lastRunDisposition = 'running';
     this.lastStopReason = undefined;
-    this.items = updateCheckItem(this.items, { source: target, active: true });
+    this.items = updateCheckItem(this.items, { source: target, active: true, admittedGeneration: generation });
     this.emit();
 
     const context: SourceCheckRunContext = {
       runGeneration: generation,
-      isCurrent: (): boolean => this.isRunCurrent(generation),
+      isCurrent: (): boolean => this.isTargetCurrent(generation, target),
       onStage: (): void => {},
     };
 
@@ -1793,20 +1798,13 @@ export class SourceCheckSession {
       let checkSucceeded = false;
       try {
         const outcome = await this.runner.checkSource(target, options, context);
-        if (!this.isRunCurrent(generation)) {
-          this.discardedLateResultCount += 1;
-          return;
-        }
-        this.items = applyCheckItemResult(this.items, sourceId, target, outcome);
+        if (!this.settleTarget(generation, target, outcome)) return;
         this.expandedId = sourceId;
         this.emit();
         checkSucceeded = true;
       } catch (error) {
-        if (!this.isRunCurrent(generation)) {
-          this.discardedLateResultCount += 1;
-          return;
-        }
-        this.items = applyCheckItemResult(this.items, sourceId, target, undefined, errorMessageOf(error));
+        const message = errorMessageOf(error);
+        if (!this.settleTarget(generation, target, undefined, message)) return;
         this.expandedId = sourceId;
         this.lastRunDisposition = 'failed';
         this.emit();
@@ -1830,7 +1828,8 @@ export class SourceCheckSession {
     this.retestIds = [];
     this.currentStage = '';
     if (this.lastRunDisposition === 'running') {
-      this.lastRunDisposition = 'completed';
+      this.lastRunDisposition = this.items.some((item: SourceCheckItemState): boolean =>
+        item.outcome !== undefined || item.error !== undefined) ? 'completed' : 'idle';
     }
     this.emit();
   }

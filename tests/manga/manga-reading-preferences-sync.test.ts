@@ -498,7 +498,8 @@ test('Spec #8: coordinateMangaBackgroundSelection + ReaderThemeHost preserves fu
       background,
       isCurrent: () => true,
       selectTheme: scheme => ReaderThemeHost.selectMangaWithRollback(scheme, () => true),
-      revertTheme: rollback => ReaderThemeHost.revertMangaThemeSelection(rollback.previous, rollback.appliedRevision, () => true),
+      confirmTheme: rollback => ReaderThemeHost.confirmMangaThemeSelection(rollback),
+      revertTheme: rollback => ReaderThemeHost.revertMangaThemeSelection(rollback),
       persistBackground,
       onFailure: (_msg, reason) => failures.push(reason),
     });
@@ -599,4 +600,81 @@ test('Spec #8: coordinateMangaBackgroundSelection + ReaderThemeHost preserves fu
     ReaderThemeHost.detach();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+for (const scenario of ['exit', 'exit-before-settings', 'repeat', 'same-external-choice', 'new-host'] as const) {
+  test(`Manga background compensation belongs to the accepted selection: ${scenario}`, async (t) => {
+    ReaderThemeHost.detach();
+    t.after(() => ReaderThemeHost.detach());
+    let disk: ReturnType<typeof createDefaultReaderAppearanceSnapshot> = { ...createDefaultReaderAppearanceSnapshot(), appThemeMode: 'system', activeTheme: 'warm' };
+    const port = { load: async () => disk, save: async (next: typeof disk) => { disk = next; } };
+    const store = new ReaderAppearanceStore(port);
+    const owner = new FakeMangaRuntimeOwner('manga-' + scenario, store);
+    await ReaderThemeHost.install(owner as never, 'day');
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    t.after(() => release.resolve());
+    let current = true;
+    let failures = 0;
+    let writes = 0;
+    let background = 'paper';
+    const choose = (first: boolean) => coordinateMangaBackgroundSelection({
+      targetScheme: 'night', background: 'ink',
+      isCurrent: () => current,
+      selectTheme: async scheme => {
+        const ticket = await ReaderThemeHost.selectMangaWithRollback(scheme, () => current);
+        if (scenario === 'exit-before-settings') current = false;
+        return ticket;
+      },
+      confirmTheme: rollback => ReaderThemeHost.confirmMangaThemeSelection(rollback),
+      revertTheme: rollback => ReaderThemeHost.revertMangaThemeSelection(rollback),
+      persistBackground: async bg => {
+        writes++;
+        if (first) {
+          entered.resolve();
+          await release.promise;
+          throw new Error('settings failed');
+        }
+        background = bg;
+      },
+      onFailure: () => { failures++; },
+    });
+    const pending = choose(true);
+    if (scenario !== 'exit-before-settings') await entered.promise;
+    if (scenario === 'exit') current = false;
+    if (scenario === 'repeat') assert.equal(await choose(false), 'saved');
+    if (scenario === 'same-external-choice') await ReaderThemeHost.selectApp('night');
+    if (scenario === 'new-host') {
+      const nextOwner = new FakeMangaRuntimeOwner('another', store);
+      await ReaderThemeHost.install(nextOwner as never, 'day');
+    }
+    release.resolve();
+    assert.equal(await pending, 'failed');
+    assert.equal(failures, current ? 1 : 0);
+    assert.equal(writes, scenario === 'repeat' ? 2 : scenario === 'exit-before-settings' ? 0 : 1);
+    assert.equal(background, scenario === 'repeat' ? 'ink' : 'paper');
+    const cold = await new ReaderAppearanceStore(port).load();
+    assert.equal(cold.appThemeMode, current ? 'night' : 'system');
+    assert.equal(cold.activeTheme, current ? 'night' : 'warm');
+  });
+}
+
+test('Two overlapping failures compensate to the last confirmed theme, not the intermediate choice', async t => {
+  ReaderThemeHost.detach();
+  t.after(() => ReaderThemeHost.detach());
+  const initial = createDefaultReaderAppearanceSnapshot();
+  initial.appThemeMode = 'system';
+  initial.activeTheme = 'warm';
+  let persisted = initial;
+  const store = new ReaderAppearanceStore({
+    load: async () => persisted,
+    save: async next => { persisted = next; },
+  });
+  await ReaderThemeHost.install(new FakeMangaRuntimeOwner('manga-two-failures', store) as never, 'day');
+  const first = await ReaderThemeHost.selectMangaWithRollback('night', () => true);
+  const second = await ReaderThemeHost.selectMangaWithRollback('night', () => true);
+  assert.equal(await ReaderThemeHost.revertMangaThemeSelection(first), false);
+  assert.equal(await ReaderThemeHost.revertMangaThemeSelection(second), true);
+  assert.equal(persisted.activeTheme, 'warm');
+  assert.equal(persisted.appThemeMode, 'system');
 });

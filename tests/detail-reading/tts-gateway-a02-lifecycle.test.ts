@@ -516,3 +516,118 @@ test('Spec #6 & Standards #3: pending write survives last dispose() on same runt
   assert.equal(ownerCycle.contextCalls, 1, 'registerRuntimeCloseReset must register at most once per ReaderRuntimeOwner');
   gwActiveForCycle.dispose();
 });
+
+for (const phase of ['put', 'flush'] as const) {
+  test(`Closing a runtime during ${phase} keeps file ordering across a same-directory successor`, async (t) => {
+    resetStrictHarmonyPreferences();
+    ReaderThemeHost.detach();
+    const dir = await mkdtemp(join(tmpdir(), 'reader-tts-predecessor-'));
+    const entered = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const events: string[] = [];
+    let disk = '';
+    t.after(async () => {
+      resume.resolve();
+      delete (globalThis as Record<string, unknown>).__strictPrefsTest;
+      await rm(dir, { recursive: true, force: true });
+    });
+    Object.assign(globalThis, { __strictPrefsTest: {
+      storeOverride: () => {
+        let pending = '';
+        return {
+          async get(_k: string, fallback: string) { return disk || fallback; },
+          async put(_k: string, value: string) {
+            pending = value;
+            events.push('put:' + JSON.parse(value).keepScreenOn);
+            if (phase === 'put' && events.length === 1) {
+              entered.resolve();
+              await resume.promise;
+            }
+          },
+          async flush() {
+            if (phase === 'flush' && events.length === 1) {
+              entered.resolve();
+              await resume.promise;
+            }
+            disk = pending;
+            events.push('flush:' + JSON.parse(disk).keepScreenOn);
+          },
+        };
+      },
+    } });
+    const oldOwner = new FakeRuntimeOwner(dir);
+    const old = new ReaderTtsPreferencesGateway(oldOwner as never);
+    const obsolete = assert.rejects(old.patch({ keepScreenOn: true }), /TTS_PREFERENCE_OWNER_SUPERSEDED/);
+    await entered.promise;
+    old.dispose();
+    flushRuntimeCloseResets(oldOwner);
+
+    const successor = new FakeRuntimeOwner(dir);
+    const transient = new ReaderTtsPreferencesGateway(successor as never);
+    assert.equal(transient.writeFacts().accepted, undefined);
+    transient.dispose();
+    const live = new ReaderTtsPreferencesGateway(successor as never);
+    const changed = live.patch({ keepScreenOn: false });
+    await nextTurn();
+    resume.resolve();
+    await Promise.all([obsolete, changed]);
+    assert.deepEqual(events, ['put:true', 'flush:true', 'put:false', 'flush:false']);
+    assert.equal(live.writeFacts().saved?.keepScreenOn, false);
+    assert.equal(live.writeFacts().pendingReconciliation, false);
+    live.dispose();
+    flushRuntimeCloseResets(successor);
+    const coldOwner = new FakeRuntimeOwner(dir);
+    const cold = new ReaderTtsPreferencesGateway(coldOwner as never);
+    assert.equal((await cold.load()).keepScreenOn, false);
+    cold.dispose();
+    flushRuntimeCloseResets(coldOwner);
+  });
+}
+
+test('An overlapping successor never adopts old pending facts and cannot be reset by its predecessor', async t => {
+  resetStrictHarmonyPreferences();
+  ReaderThemeHost.detach();
+  const dir = await mkdtemp(join(tmpdir(), 'reader-tts-overlap-'));
+  const blocked = Promise.withResolvers<void>();
+  const unblock = Promise.withResolvers<void>();
+  t.after(async () => {
+    unblock.resolve();
+    delete (globalThis as Record<string, unknown>).__strictPrefsTest;
+    await rm(dir, { recursive: true, force: true });
+  });
+  let disk = '';
+  Object.assign(globalThis, { __strictPrefsTest: {
+    storeOverride: () => ({
+      async get(_name: string, fallback: string) { return disk || fallback; },
+      async put(_name: string, value: string) {
+        blocked.resolve();
+        await unblock.promise;
+        disk = value;
+      },
+      async flush() {},
+    }),
+  } });
+  const before = new FakeRuntimeOwner(dir);
+  const previous = new ReaderTtsPreferencesGateway(before as never);
+  const oldWrite = previous.patch({ keepScreenOn: true });
+  await blocked.promise;
+  const after = new FakeRuntimeOwner(dir);
+  const next = new ReaderTtsPreferencesGateway(after as never);
+  const inherited = next.writeFacts().accepted;
+  const newWrite = next.patch({ keepScreenOn: false });
+  unblock.resolve();
+  await assert.rejects(oldWrite, /TTS_PREFERENCE_OWNER_SUPERSEDED/);
+  await newWrite;
+  assert.equal(inherited, undefined);
+  assert.equal(previous.writeFacts().accepted, undefined);
+  assert.throws(() => new ReaderTtsPreferencesGateway(before as never), /TTS_PREFERENCE_OWNER_SUPERSEDED/);
+  assert.equal(next.writeFacts().saved?.keepScreenOn, false);
+  assert.equal((await next.load()).keepScreenOn, false);
+  flushRegisteredLibraryCaches(undefined, before);
+  flushRuntimeCloseResets(before);
+  assert.equal(next.writeFacts().saved?.keepScreenOn, false);
+  assert.equal(JSON.parse(disk).keepScreenOn, false);
+  previous.dispose();
+  next.dispose();
+  flushRuntimeCloseResets(after);
+});
