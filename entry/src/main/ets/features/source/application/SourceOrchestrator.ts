@@ -5,7 +5,13 @@ import { ReaderUIVerificationProbe } from '../../../app/diagnostics/ReaderUIVeri
 import { AsyncSerialLane } from '../../../common/AsyncSerialLane';
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import { registerLibraryActivationCacheReset } from '../../../common/ReaderLibraryActivationRegistry';
-import { SourceLoginSession, type SourceLoginFormState } from '../../../common/SourceLoginSession';
+import {
+  assertInteractiveLoginUrl,
+  isLoginCancelledError,
+  sourceLoginPageUrl,
+  SourceLoginSession,
+  type SourceLoginFormState,
+} from '../../../common/SourceLoginSession';
 import type { SourceLoginSubmission } from '../../../common/SourceLoginContracts';
 import { requireNewSource, sourceDeleteVersionCurrent, sourceGroupNameError,
   type SourceDeleteRequest } from './SourceCatalogPolicy';
@@ -524,10 +530,16 @@ export class SourceOrchestrator {
   cancelLogin(): void { this.loginSession.retire(); }
 
   async openLoginPage(identity: string, source: BookSource, address: string): Promise<void> {
-    if (!this.isCurrent(identity) || address.length === 0) return;
+    if (!this.isCurrent(identity)) return;
+    const targetUrl = assertInteractiveLoginUrl(sourceLoginPageUrl(source.sourceId, address), source.baseUrl);
     const current = (): boolean => this.isCurrent(identity);
-    await this.owner.sourceHost.openSourceLogin(source.sourceId, address, source.name, current,
-      async (): Promise<boolean> => (await this.gateway.clearSourceCheckReports([source.sourceId], current)).supported);
+    try {
+      await this.owner.sourceHost.openSourceLogin(source.sourceId, targetUrl, source.name, current,
+        async (): Promise<boolean> => (await this.gateway.clearSourceCheckReports([source.sourceId], current)).supported);
+    } catch (error) {
+      if (isLoginCancelledError(error)) return;
+      throw error;
+    }
     await this.reload(identity);
   }
 

@@ -17,10 +17,16 @@ import {
 } from './CookieSecurityPolicy';
 
 import {
+  assertInteractiveLoginUrl,
+  InteractiveLoginUrlError,
+} from '../../common/SourceLoginSession';
+import {
   registerArkWebExecutionHost,
   type ArkWebExecutionHostPort,
   type ArkWebInteractiveHistory,
   type ArkWebInteractiveNavigation,
+  type ArkWebInteractiveNavigationError,
+  type ArkWebInteractiveNavigationErrorKind,
   type ArkWebLoginClearOutcome,
   type ArkWebPresentation,
   type ArkWebSurface,
@@ -28,6 +34,8 @@ import {
 export {
   type ArkWebInteractiveHistory,
   type ArkWebInteractiveNavigation,
+  type ArkWebInteractiveNavigationError,
+  type ArkWebInteractiveNavigationErrorKind,
   type ArkWebLoginClearOutcome,
   type ArkWebPresentation,
   type ArkWebSurface,
@@ -98,6 +106,13 @@ type ArkWebJob = {
   interactiveLoadingUrl?: string;
   interactiveStoppedUrl?: string;
   interactiveStopAbortPending?: boolean;
+  navigationGeneration: number;
+  activeNavigationUrl?: string;
+  currentLoadBegun?: boolean;
+  supersededNavigations: Array<{ url: string; generation: number }>;
+  prePinRedirectAbort?: { url: string; generation: number };
+  interactiveError?: ArkWebInteractiveNavigationError;
+  interactiveRetryUrl?: string;
   interactiveCurrent?: () => boolean;
   clearInteractiveSession?: () => Promise<ArkWebLoginClearOutcome>;
   clearRequested?: boolean;
@@ -195,6 +210,20 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
     this.emitDiagnostic(current ? 'pageBegin' : 'pageBeginDiscarded', surface, url);
     if (current && job?.interactive === true && httpUrlHostname(url) !== undefined &&
       job.observedHosts.has(httpUrlHostname(url)!)) {
+      if (job.activeNavigationUrl !== url) {
+        if (job.interactiveLoadingUrl !== undefined) {
+          this.markSupersededNavigation(job, job.interactiveLoadingUrl, job.navigationGeneration);
+        }
+        job.navigationGeneration += 1;
+        job.activeNavigationUrl = url;
+        if (job.prePinRedirectAbort?.generation !== job.navigationGeneration) {
+          job.prePinRedirectAbort = undefined;
+        }
+      }
+      job.currentLoadBegun = true;
+      if (job.interactiveError !== undefined && job.interactiveError.generation !== job.navigationGeneration) {
+        this.clearInteractiveError(job);
+      }
       job.pageReadyAt = 0;
       job.interactiveLoadingUrl = url;
     }
@@ -224,6 +253,7 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
       surfaceId: this.active?.surface?.id ?? 0,
       visible: this.active?.interactive === true,
       title: this.active?.presentationTitle ?? '',
+      navigationError: this.active?.interactive === true ? this.active.interactiveError : undefined,
     });
   }
 
@@ -289,7 +319,22 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
     if (isBlockedInteractiveHost(host)) return true;
     if (job?.interactive === true) {
       if (job.pinnedHosts.has(host)) {
-        if (mainFrame) job.observedHosts.add(host);
+        if (mainFrame) {
+          job.observedHosts.add(host);
+          if (value !== job.activeNavigationUrl || job.currentLoadBegun === true) {
+            if (job.interactiveLoadingUrl !== undefined) {
+              this.markSupersededNavigation(job, job.interactiveLoadingUrl, job.navigationGeneration);
+            }
+            job.navigationGeneration += 1;
+            job.activeNavigationUrl = value;
+            job.interactiveLoadingUrl = value;
+            job.currentLoadBegun = false;
+            if (job.prePinRedirectAbort?.generation !== job.navigationGeneration) {
+              job.prePinRedirectAbort = undefined;
+            }
+            this.clearInteractiveError(job);
+          }
+        }
         return false;
       }
       if (mainFrame && method?.trim().toUpperCase() === 'GET') {
@@ -314,9 +359,15 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
     if (!this.isSurfaceCurrent(surface) || this.active !== job || job.cancelled) return;
     if (job.pendingRedirectUrls.has(targetUrl)) return;
     job.pendingRedirectUrls.add(targetUrl);
+    // Blocking the unpinned redirect and replacing the prior frame causes Chromium
+    // to emit ERR_ABORTED (-3) for either the prior navigation or the pre-pin target.
+    this.markSupersededNavigation(job, job.interactiveLoadingUrl ?? job.activeNavigationUrl, job.navigationGeneration);
+    job.navigationGeneration += 1;
     try {
       await this.pinDocumentTarget(job, targetUrl, true, surface);
       if (!this.isSurfaceCurrent(surface) || this.active !== job || job.cancelled) return;
+      this.beginInteractiveNavigation(job, targetUrl, true);
+      job.prePinRedirectAbort = { url: targetUrl, generation: job.navigationGeneration };
       surface.controller.loadUrl(targetUrl, job.headers);
     } catch (error) {
       if (this.active === job && !job.cancelled) {
@@ -418,27 +469,18 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
   onNativeError(url: string, mainFrame: boolean, code: number, info: string, surface: ArkWebSurface): void {
     const job = this.nativeErrorJob(url, mainFrame, surface);
     if (job === undefined) return;
-    if (job.interactiveStopAbortPending === true && job.interactiveStoppedUrl === url && code === WebNetErrorList.ERR_ABORTED) {
-      job.interactiveStopAbortPending = false;
+    if (code === WebNetErrorList.ERR_ABORTED && this.consumeSupersededAbort(job, url)) {
       return;
     }
-    // Reuse the platform's WebNetErrorList (API 12). Generic connect/DNS
-    // failures are not proof of a proxy outage. Older mapped errors can also
-    // identify an exact net::ERR_* reason; never search inside raw URL text.
-    const proxy = [WebNetErrorList.ERR_PROXY_CONNECTION_FAILED,
-      WebNetErrorList.ERR_TUNNEL_CONNECTION_FAILED, WebNetErrorList.ERR_PROXY_AUTH_UNSUPPORTED,
-      WebNetErrorList.ERR_PROXY_AUTH_REQUESTED, WebNetErrorList.ERR_MANDATORY_PROXY_CONFIGURATION_FAILED,
-      WebNetErrorList.ERR_PROXY_CERTIFICATE_INVALID, WebNetErrorList.ERR_HTTPS_PROXY_TUNNEL_RESPONSE_REDIRECT,
-      WebNetErrorList.ERR_UNABLE_TO_REUSE_CONNECTION_FOR_PROXY_AUTH, WebNetErrorList.ERR_UNEXPECTED_PROXY_AUTH,
-      WebNetErrorList.ERR_PROXY_AUTH_REQUESTED_WITH_NO_CONNECTION, WebNetErrorList.ERR_PROXY_HTTP_1_1_REQUIRED].includes(code) ||
-      /^(?:net::)?ERR_(PROXY_[A-Z_]+|TUNNEL_CONNECTION_FAILED|MANDATORY_PROXY_CONFIGURATION_FAILED)$/.test(info.trim());
-    const tls = (code <= WebNetErrorList.ERR_CERT_COMMON_NAME_INVALID && code > WebNetErrorList.ERR_CERT_END) ||
-      [WebNetErrorList.ERR_SSL_PROTOCOL_ERROR, WebNetErrorList.ERR_SSL_VERSION_OR_CIPHER_MISMATCH,
-        WebNetErrorList.ERR_BAD_SSL_CLIENT_AUTH_CERT, WebNetErrorList.ERR_SSL_CLIENT_AUTH_CERT_NEEDED].includes(code) ||
-      /^(?:net::)?ERR_(CERT_[A-Z_]+|SSL_[A-Z_]+|BAD_SSL_CLIENT_AUTH_CERT)$/.test(info.trim());
-    const failure = proxy ? new NetworkEnvironmentError('transport', '系统代理连接或认证失败，请检查代理后重试') :
-      this.hostFailure(tls ? 'TLS_ERROR' : 'NETWORK_ERROR', '书源网页加载失败', true,
-        { phase: 'transport', nativeCode: code });
+    const classification = this.classifyNativeError(code, info);
+    if (job.interactive) {
+      this.recordInteractiveError(job, url, code, classification);
+      return;
+    }
+    const failure = classification === 'proxy'
+      ? new NetworkEnvironmentError('transport', '系统代理连接或认证失败，请检查代理后重试')
+      : this.hostFailure(classification === 'tls' ? 'TLS_ERROR' : 'NETWORK_ERROR', '书源网页加载失败', true,
+          { phase: 'transport', nativeCode: code });
     this.failNativeJob(job, failure);
   }
 
@@ -446,6 +488,10 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
     const job = this.nativeErrorJob(url, mainFrame, surface);
     if (job === undefined || status < 400) return;
     if (status === 407 && job.route?.route === 'systemProxy') {
+      if (job.interactive) {
+        this.recordInteractiveError(job, url, status, 'proxy', '系统代理需要认证（HTTP 407），请检查代理设置后重试。');
+        return;
+      }
       this.failNativeJob(job, new NetworkEnvironmentError('transport', '系统代理需要认证，请检查代理后重试'));
       return;
     }
@@ -456,6 +502,117 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
       { phase: 'response', status });
     if (status === 401 || status === 403 || status === 429) job.httpFailure = failure;
     else this.failNativeJob(job, failure);
+  }
+
+  private classifyNativeError(code: number, info: string): ArkWebInteractiveNavigationErrorKind {
+    // Reuse the platform's WebNetErrorList (API 12). Generic connect/DNS
+    // failures are not proof of a proxy outage. Older mapped errors can also
+    // identify an exact net::ERR_* reason; never search inside raw URL text.
+    const proxy = [WebNetErrorList.ERR_PROXY_CONNECTION_FAILED,
+      WebNetErrorList.ERR_TUNNEL_CONNECTION_FAILED, WebNetErrorList.ERR_PROXY_AUTH_UNSUPPORTED,
+      WebNetErrorList.ERR_PROXY_AUTH_REQUESTED, WebNetErrorList.ERR_MANDATORY_PROXY_CONFIGURATION_FAILED,
+      WebNetErrorList.ERR_PROXY_CERTIFICATE_INVALID, WebNetErrorList.ERR_HTTPS_PROXY_TUNNEL_RESPONSE_REDIRECT,
+      WebNetErrorList.ERR_UNABLE_TO_REUSE_CONNECTION_FOR_PROXY_AUTH, WebNetErrorList.ERR_UNEXPECTED_PROXY_AUTH,
+      WebNetErrorList.ERR_PROXY_AUTH_REQUESTED_WITH_NO_CONNECTION, WebNetErrorList.ERR_PROXY_HTTP_1_1_REQUIRED].includes(code) ||
+      /^(?:net::)?ERR_(PROXY_[A-Z_]+|TUNNEL_CONNECTION_FAILED|MANDATORY_PROXY_CONFIGURATION_FAILED)$/.test(info.trim());
+    if (proxy) return 'proxy';
+    const tls = (code <= WebNetErrorList.ERR_CERT_COMMON_NAME_INVALID && code > WebNetErrorList.ERR_CERT_END) ||
+      [WebNetErrorList.ERR_SSL_PROTOCOL_ERROR, WebNetErrorList.ERR_SSL_VERSION_OR_CIPHER_MISMATCH,
+        WebNetErrorList.ERR_BAD_SSL_CLIENT_AUTH_CERT, WebNetErrorList.ERR_SSL_CLIENT_AUTH_CERT_NEEDED].includes(code) ||
+      /^(?:net::)?ERR_(CERT_[A-Z_]+|SSL_[A-Z_]+|BAD_SSL_CLIENT_AUTH_CERT)$/.test(info.trim());
+    return tls ? 'tls' : 'network';
+  }
+
+  private beginInteractiveNavigation(job: ArkWebJob, url: string, clearError: boolean): void {
+    job.navigationGeneration += 1;
+    job.activeNavigationUrl = url;
+    job.interactiveLoadingUrl = url;
+    job.currentLoadBegun = false;
+    job.prePinRedirectAbort = undefined;
+    if (clearError) this.clearInteractiveError(job);
+  }
+
+  private markSupersededNavigation(job: ArkWebJob, url: string | undefined, generation: number): void {
+    if (url === undefined || httpUrlHostname(url) === undefined) return;
+    if (job.supersededNavigations.length >= 32) job.supersededNavigations.shift();
+    job.supersededNavigations.push({ url, generation });
+  }
+
+  private consumeSupersededAbort(job: ArkWebJob, url: string): boolean {
+    if (job.interactiveStopAbortPending === true && job.interactiveStoppedUrl === url) {
+      job.interactiveStopAbortPending = false;
+      job.interactiveStoppedUrl = undefined;
+      return true;
+    }
+    if (job.prePinRedirectAbort !== undefined && job.prePinRedirectAbort.url === url &&
+      job.prePinRedirectAbort.generation === job.navigationGeneration) {
+      job.prePinRedirectAbort = undefined;
+      return true;
+    }
+    const index = job.supersededNavigations.findIndex((entry): boolean =>
+      entry.url === url && entry.generation < job.navigationGeneration);
+    if (index < 0) return false;
+    job.supersededNavigations.splice(index, 1);
+    return true;
+  }
+
+  private prepareInteractiveNavigationTransition(job: ArkWebJob): void {
+    if (job.interactiveLoadingUrl !== undefined) {
+      this.markSupersededNavigation(job, job.interactiveLoadingUrl, job.navigationGeneration);
+    }
+    job.navigationGeneration += 1;
+    job.prePinRedirectAbort = undefined;
+    job.currentLoadBegun = false;
+    this.clearInteractiveError(job);
+  }
+
+  private clearInteractiveError(job: ArkWebJob): void {
+    if (job.interactiveError === undefined && job.interactiveRetryUrl === undefined) return;
+    job.interactiveError = undefined;
+    job.interactiveRetryUrl = undefined;
+    if (job.interactive && this.active === job && job.loadStarted) {
+      this.publishPresentation(job, true, job.presentationTitle);
+    }
+  }
+
+  private recordInteractiveError(
+    job: ArkWebJob,
+    url: string,
+    code: number,
+    kind: ArkWebInteractiveNavigationErrorKind,
+    customMessage?: string,
+  ): void {
+    job.interactiveLoadingUrl = undefined;
+    job.userFinished = false;
+    job.interactiveRetryUrl = url;
+    const host = httpUrlHostname(url);
+    const redacted = redactedHttpUrl(url);
+    let title: string;
+    let message: string;
+    if (kind === 'tls') {
+      title = '安全连接失败';
+      message = host !== undefined
+        ? `无法与 ${host} 建立安全连接（证书校验未通过，错误码 ${code}），已阻止继续访问以保护账号安全。`
+        : `安全证书校验未通过（错误码 ${code}），已阻止继续访问。`;
+    } else if (kind === 'proxy') {
+      title = '代理连接失败';
+      message = customMessage ?? `系统代理连接或认证失败（错误码 ${code}），请检查代理设置后重试。`;
+    } else {
+      title = '网页加载失败';
+      message = host !== undefined
+        ? `无法加载 ${host}（错误码 ${code}），请检查网络连接后重试。`
+        : `书源登录页加载失败（错误码 ${code}），请检查网络连接后重试。`;
+    }
+    job.interactiveError = {
+      generation: job.navigationGeneration,
+      kind,
+      code,
+      title,
+      message,
+      url: redacted === '[invalid-url]' ? undefined : redacted,
+      retryable: true,
+    };
+    this.publishPresentation(job, true, job.presentationTitle);
   }
 
   private nativeErrorJob(url: string, mainFrame: boolean, surface: ArkWebSurface): ArkWebJob | undefined {
@@ -603,6 +760,17 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
     if (host === undefined ? !this.matchesHostInlineLoad(job, url) :
       job.interactive ? !job.pinnedHosts.has(host) : host !== job.pinnedHost) return false;
     this.observeInteractiveHost(job, url);
+    if (job.interactive && job.interactiveError !== undefined &&
+      job.interactiveError.generation === job.navigationGeneration) {
+      job.interactiveLoadingUrl = undefined;
+      return false;
+    }
+    if (job.interactive) {
+      if (job.prePinRedirectAbort?.generation === job.navigationGeneration) {
+        job.prePinRedirectAbort = undefined;
+      }
+      this.clearInteractiveError(job);
+    }
     // ArkWeb can end an interrupted load after Stop. Wait for a new load
     // before accepting page-end readiness for the interrupted URL.
     if (job.interactiveStoppedUrl === url && job.interactiveLoadingUrl !== url) return false;
@@ -693,12 +861,25 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
     clearSession?: () => Promise<ArkWebLoginClearOutcome>, requestId?: number,
     subresourceUrls?: string[], requireCodeInput?: boolean): Promise<JsonObject> {
     if (this.publicFixture) return Promise.reject(new Error('PUBLIC_FIXTURE_ARKWEB_DISABLED'));
+    let validatedUrl: string;
+    try {
+      validatedUrl = assertInteractiveLoginUrl(url);
+    } catch (error) {
+      return Promise.reject(error);
+    }
+    const host = httpUrlHostname(validatedUrl);
+    if (host === undefined || isBlockedInteractiveHost(host)) {
+      return Promise.reject(new InteractiveLoginUrlError(
+        'UNSUPPORTED_LOGIN_URL',
+        '书源登录地址仅支持公网 http:// 或 https:// 网址，当前地址不受支持',
+      ));
+    }
     const interactiveRequestId = requestId ?? this.nextInteractiveRequestId();
     if (this.jobs.has(interactiveRequestId)) {
       return Promise.reject(new Error('ARKWEB_INTERACTIVE_REQUEST_BUSY'));
     }
     const params: JsonObject = {
-      document: { kind: 'url', url },
+      document: { kind: 'url', url: validatedUrl },
       javaScript: 'document.documentElement.outerHTML',
       timeoutMillis: MAX_TIMEOUT_MS,
       profileId,
@@ -763,19 +944,51 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
     const job = this.interactiveActionJob(surface);
     if (job === undefined) return false;
     if (navigation === 'stop') return this.stopInteractiveLoad(job, surface);
+    if (navigation === 'refresh' && job.interactiveError !== undefined) {
+      return this.retryInteractiveJob(job, surface);
+    }
     const controller = surface.controller;
     try {
       if (navigation === 'back') {
         if (!controller.accessBackward()) return false;
+        this.prepareInteractiveNavigationTransition(job);
         controller.backward();
       } else if (navigation === 'forward') {
         if (!controller.accessForward()) return false;
+        this.prepareInteractiveNavigationTransition(job);
         controller.forward();
       } else {
+        this.prepareInteractiveNavigationTransition(job);
         controller.refresh();
       }
       return true;
     } catch (_) {
+      return false;
+    }
+  }
+
+  retryInteractive(surface: ArkWebSurface, expectedGeneration?: number): boolean {
+    const job = this.interactiveActionJob(surface);
+    if (job === undefined) return false;
+    if (expectedGeneration !== undefined && job.interactiveError !== undefined &&
+      job.interactiveError.generation !== expectedGeneration) {
+      return false;
+    }
+    return this.retryInteractiveJob(job, surface);
+  }
+
+  private retryInteractiveJob(job: ArkWebJob, surface: ArkWebSurface): boolean {
+    const targetUrl = job.interactiveRetryUrl ?? job.activeNavigationUrl ?? this.documentUrl(job.document);
+    if (targetUrl === undefined) return false;
+    if (job.interactiveLoadingUrl !== undefined) {
+      this.markSupersededNavigation(job, job.interactiveLoadingUrl, job.navigationGeneration);
+    }
+    this.beginInteractiveNavigation(job, targetUrl, true);
+    try {
+      surface.controller.loadUrl(targetUrl, job.headers);
+      return true;
+    } catch (_) {
+      this.recordInteractiveError(job, targetUrl, WebNetErrorList.ERR_FAILED, 'network');
       return false;
     }
   }
@@ -816,7 +1029,7 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
 
   finishInteractive(surface: ArkWebSurface, code?: string): void {
     const job = this.interactiveActionJob(surface);
-    if (job !== undefined) {
+    if (job !== undefined && job.interactiveError === undefined) {
       if (code !== undefined) job.userCode = code;
       job.userFinished = true;
     }
@@ -903,6 +1116,9 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
       const resourceCapture = job.resourceUrlMatcherJavaScript === undefined ? undefined : this.prepareResourceCapture(job);
       job.loadStarted = true;
       if (job.interactive && resourceCapture === undefined) {
+        if (job.document.kind === 'url' && job.document.url !== undefined) {
+          this.beginInteractiveNavigation(job, job.document.url, false);
+        }
         this.publishPresentation(job, true, job.presentationTitle);
       }
       if (job.document.kind === 'url') {
@@ -921,10 +1137,9 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
         // A resource can arrive before page-finished. Its real callback may
         // complete immediately; source initialization is scheduled separately.
         value = await resourceCapture.promise;
-      } else {
-        await this.waitForStablePage(job);
-        if (job.interactive) {
-          this.assertCurrent(job);
+      } else if (job.interactive) {
+        this.assertCurrent(job);
+        while (true) {
           while (!job.userFinished && job.clearRequested !== true) {
             this.assertCurrent(job);
             await delay(100);
@@ -933,10 +1148,12 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
             this.assertCurrent(job);
             return {};
           }
-          // Completion may race a history navigation or refresh. Collect
-          // cookies only once the visible page has finished settling.
-          await this.waitForStablePage(job);
+          await this.waitForInteractiveCompletionSettle(job);
+          if (job.userFinished && job.interactiveError === undefined) break;
         }
+        value = await this.evaluateUntilReady(job, controller);
+      } else {
+        await this.waitForStablePage(job);
         value = await this.evaluateUntilReady(job, controller);
       }
       this.assertCurrent(job);
@@ -1096,6 +1313,13 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
     }
   }
 
+  private async waitForInteractiveCompletionSettle(job: ArkWebJob): Promise<void> {
+    while (job.interactiveError === undefined && (job.pageReadyAt === 0 || Date.now() < job.pageReadyAt)) {
+      this.assertCurrent(job);
+      await delay(50);
+    }
+  }
+
   private async evaluateUntilReady(
     job: ArkWebJob,
     controller: webview.WebviewController,
@@ -1242,6 +1466,8 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
       cancelled: false,
       pageReadyAt: 0,
       interactive: false,
+      navigationGeneration: 0,
+      supersededNavigations: [],
       presentationTitle: '',
       userFinished: false,
       pinnedHosts: new Set<string>(),
@@ -1327,11 +1553,12 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
 
   private publishPresentation(job: ArkWebJob, visible: boolean, title: string): void {
     if (this.active !== job || job.surface === undefined) return;
-    const rawUrl = job.finalUrl ?? this.documentUrl(job.document);
+    const rawUrl = job.finalUrl ?? job.activeNavigationUrl ?? this.documentUrl(job.document);
     this.presentationListener?.({ visible, title, surfaceId: job.surface.id,
       currentUrl: rawUrl === undefined ? undefined : redactedHttpUrl(rawUrl),
       canClear: job.clearInteractiveSession !== undefined, clearOutcome: job.clearOutcome,
-      requireCodeInput: job.requireCodeInput });
+      requireCodeInput: job.requireCodeInput,
+      navigationError: visible ? job.interactiveError : undefined });
   }
 
   private documentUrl(document: ArkWebDocument): string | undefined {

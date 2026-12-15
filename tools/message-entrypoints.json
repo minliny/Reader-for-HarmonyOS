@@ -1433,6 +1433,28 @@
       "status": "registered-adapter-boundary"
     },
     {
+      "id": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets#SourceJourneySurface.loginSource::shared.transient",
+      "file": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets",
+      "owner": "SourceJourneySurface",
+      "member": "loginSource",
+      "family": "shared.transient",
+      "category": "书源登录入口前置校验失败（如相对或空 loginUrl）短反馈",
+      "effectiveHost": "SourceJourneySurface 当前 mounted 且 current() 有效的书源列表宿主，已有列表内容时不推挤页面错误区。",
+      "retireRule": "组件卸载、导航离开或 host 变更后拒绝呈现，重置 transientFeedback。",
+      "status": "registered-source-entry"
+    },
+    {
+      "id": "entry/src/main/ets/ui/platform/ArkWebExecutionHost.ets#ArkWebExecutionHost.build::shared.page-state",
+      "file": "entry/src/main/ets/ui/platform/ArkWebExecutionHost.ets",
+      "owner": "ArkWebExecutionHost",
+      "member": "build",
+      "family": "shared.page-state",
+      "category": "交互式书源登录页面内的网络连接、代理或 TLS 证书校验失败提示及重试入口",
+      "effectiveHost": "当前交互式登录 Web 宿主表面及当前 navigationError 代次，保持顶栏取消与底栏导航可用。",
+      "retireRule": "按 actionGeneration 核对当前表面与出错代次；重试成功、表面退场或用户取消后清除错误表面。",
+      "status": "registered-source-entry"
+    },
+    {
       "id": "entry/src/main/ets/ui/platform/ArkWebExecutionHost.ets#ArkWebExecutionHost.build::shared.transient-presentation",
       "file": "entry/src/main/ets/ui/platform/ArkWebExecutionHost.ets",
       "owner": "ArkWebExecutionHost",

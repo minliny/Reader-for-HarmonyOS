@@ -14,7 +14,7 @@ import type { ReaderNavigationPreferences } from '../../../common/HarmonyCapabil
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
-import { ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFeedback';
+import { READER_FEEDBACK_EXTENDED_MS, ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFeedback';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 import type { ReaderSecondaryChrome } from '../../../ui/chrome/ReaderSecondaryChrome';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
@@ -1751,10 +1751,25 @@ export struct SourceJourneySurface {
 
   private loginSource(source: BookSource): void {
     void this.run(async (host): Promise<void> => {
-      const login = await host.beginLogin(this.identity, source);
-      if (login !== undefined && this.host() === host) {
-        this.login = login;
-        this.publishBack();
+      try {
+        const login = await host.beginLogin(this.identity, source);
+        if (login !== undefined && this.host() === host) {
+          this.login = login;
+          this.publishBack();
+        }
+      } catch (error) {
+        if (!this.mounted || this.host() !== host) return;
+        const message = errorMessageOf(error);
+        if (this.snapshot().sources.length > 0 && (this.pane === 'catalog' || this.pane === 'group-detail')) {
+          this.transientFeedback.show(
+            (): Object => this.getUIContext(),
+            { message, tone: 'error', key: `source-login-error:${source.sourceId}:${message}`,
+              duration: READER_FEEDBACK_EXTENDED_MS },
+            (): boolean => this.current(),
+          );
+        } else {
+          this.error = message;
+        }
       }
     });
   }

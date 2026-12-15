@@ -5,6 +5,18 @@ export interface ArkWebLoginClearOutcome {
   report: 'cleared' | 'unsupported' | 'failed';
 }
 
+export type ArkWebInteractiveNavigationErrorKind = 'network' | 'tls' | 'proxy';
+
+export type ArkWebInteractiveNavigationError = {
+  readonly generation: number;
+  readonly kind: ArkWebInteractiveNavigationErrorKind;
+  readonly code: number;
+  readonly title: string;
+  readonly message: string;
+  readonly url?: string;
+  readonly retryable: boolean;
+};
+
 export type ArkWebPresentation = {
   surfaceId: number;
   visible: boolean;
@@ -13,6 +25,7 @@ export type ArkWebPresentation = {
   canClear?: boolean;
   clearOutcome?: ArkWebLoginClearOutcome;
   requireCodeInput?: boolean;
+  navigationError?: ArkWebInteractiveNavigationError;
 };
 
 export type ArkWebInteractiveNavigation = 'back' | 'forward' | 'refresh' | 'stop';
@@ -45,6 +58,7 @@ export interface ArkWebExecutionHostPort {
   onPageEnd(url: string, surface: ArkWebSurface): boolean;
   interactiveHistory(surface: ArkWebSurface): ArkWebInteractiveHistory;
   navigateInteractive(surface: ArkWebSurface, navigation: ArkWebInteractiveNavigation): boolean;
+  retryInteractive(surface: ArkWebSurface, expectedGeneration?: number): boolean;
   requestInteractiveSessionClear(surface: ArkWebSurface): boolean;
   finishInteractive(surface: ArkWebSurface, code?: string): void;
   cancelInteractive(surface: ArkWebSurface): void;

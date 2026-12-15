@@ -15,11 +15,12 @@ import { readerPressAnimation, readerPressOpacity, readerPressPointer, readerPre
 import { readerMotionAnimateParam } from '../foundation/ReaderMotionPolicy';
 import { ReaderActionAccessibility } from '../controls/ReaderActionAccessibility';
 import { consumeReaderControlKeyboardBack } from '../foundation/ReaderKeyboardBack';
+import { ReaderPageState } from '../feedback/ReaderPageState';
 import { ReaderTransientFeedback } from '../feedback/ReaderTransientFeedback';
 import { ReaderTransientToast } from '../feedback/ReaderTransientToast';
 import { ReaderNativeAlertOwner, type ReaderNativeAlertOptions } from './ReaderNativeAlertOwner';
-import { requireArkWebExecutionHost, type ArkWebInteractiveNavigation, type ArkWebLoginClearOutcome,
-  type ArkWebPresentation, type ArkWebSurface } from '../../common/network/ArkWebExecutionPort';
+import { requireArkWebExecutionHost, type ArkWebInteractiveNavigation, type ArkWebInteractiveNavigationError,
+  type ArkWebLoginClearOutcome, type ArkWebPresentation, type ArkWebSurface } from '../../common/network/ArkWebExecutionPort';
 import { httpUrlHostname, redactedHttpUrl } from '../../common/network/HttpUrlSanitizer';
 import { READER_FONT_NOTO_SANS_SC_UI_REGULAR, READER_FONT_NOTO_SANS_SC_UI_MEDIUM,
   READER_FONT_NOTO_SANS_SC_UI_BOLD } from '../foundation/ReaderFontFamilies';
@@ -114,6 +115,7 @@ export struct ArkWebExecutionHost {
   @State @Watch('resetToolbarPress') private clearing: boolean = false;
   @State private requireCodeInput: boolean = false;
   @State private captchaCodeInput: string = '';
+  @State private navigationError: ArkWebInteractiveNavigationError | undefined = undefined;
   @State private surfaceId: number = 0;
   private currentSurface: ArkWebSurface | undefined = undefined;
   private interactiveBackSurface: ArkWebSurface | undefined = undefined;
@@ -137,6 +139,7 @@ export struct ArkWebExecutionHost {
     this.clearing = false;
     this.requireCodeInput = false;
     this.captchaCodeInput = '';
+    this.navigationError = undefined;
     this.feedbackHostSurface = undefined;
     this.lastClearOutcome = undefined;
     this.clearOutcome = undefined;
@@ -164,6 +167,13 @@ export struct ArkWebExecutionHost {
     }
     if (!presentation.visible) {
       this.captchaCodeInput = '';
+      this.navigationError = undefined;
+    } else {
+      this.navigationError = presentation.navigationError;
+      if (this.navigationError !== undefined) {
+        this.pageLoading = false;
+        this.pageProgress = 0;
+      }
     }
     const surface = this.currentSurface;
     if (presentation.visible && surface !== undefined) {
@@ -440,9 +450,9 @@ export struct ArkWebExecutionHost {
           .animation({ duration: 0 })
           // Background source execution must not acquire keyboard/navigation
           // focus. Hit-test exclusion alone only excludes pointer events.
-          .focusable(this.interactive && !this.clearing)
-          .focusOnTouch(this.interactive && !this.clearing)
-          .hitTestBehavior(this.interactive && !this.clearing ? HitTestMode.Default : HitTestMode.None)
+          .focusable(this.interactive && !this.clearing && this.navigationError === undefined)
+          .focusOnTouch(this.interactive && !this.clearing && this.navigationError === undefined)
+          .hitTestBehavior(this.interactive && !this.clearing && this.navigationError === undefined ? HitTestMode.Default : HitTestMode.None)
           .onControllerAttached((): void => {
             requireArkWebExecutionHost().attachController(surface);
           })
@@ -570,9 +580,9 @@ export struct ArkWebExecutionHost {
               .padding({ top: 4, bottom: 4 }).responseRegion([
                 { x: 0, y: 0, width: '100%', height: '100%' }, { x: 0, y: -6, width: '100%', height: 44 },
               ])
-              .enabled(!this.clearing)
-              .attributeModifier(new ReaderActionAccessibility('完成登录', !this.clearing, false, true,
-                new ReaderPressFeedback(this.color('app.sourceUi.primary'), this.appThemeScheme, 'native', undefined, !this.clearing),
+              .enabled(!this.clearing && this.navigationError === undefined)
+              .attributeModifier(new ReaderActionAccessibility('完成登录', !this.clearing && this.navigationError === undefined, false, true,
+                new ReaderPressFeedback(this.color('app.sourceUi.primary'), this.appThemeScheme, 'native', undefined, !this.clearing && this.navigationError === undefined),
                 'nativeButton'))
               .onTouch((event: TouchEvent): void => this.observeToolbarPress(event, 'finish'))
               .onClick((): void => requireArkWebExecutionHost().finishInteractive(
@@ -590,6 +600,39 @@ export struct ArkWebExecutionHost {
           }.width(this.safeWidth()).height(this.toolbarHeight())
             .position({ x: this.safeLeft(), y: this.safeTop() }).scrollBar(BarState.Auto).clip(true)
             .transition(this.browserTransition());
+
+          if (this.navigationError !== undefined) {
+            Column() {
+              Scroll() {
+                ReaderPageState({
+                  title: this.navigationError.title,
+                  message: this.navigationError.message,
+                  actionLabel: this.navigationError.retryable ? '重试' : '',
+                  actionGeneration: this.navigationError.generation,
+                  actionEnabled: !this.clearing,
+                  secondaryActionLabel: '取消登录',
+                  secondaryActionEnabled: !this.clearing,
+                  inkColor: this.color('TOK_INK'),
+                  mutedColor: this.color('app.sourceUi.muted'),
+                  onAction: (expected: number): void => {
+                    if (!this.interactive || this.clearing || this.currentSurface !== surface) return;
+                    requireArkWebExecutionHost().retryInteractive(surface, expected);
+                  },
+                  onSecondaryAction: (): void => {
+                    if (!this.interactive || this.clearing || this.currentSurface !== surface) return;
+                    requireArkWebExecutionHost().cancelInteractive(surface);
+                  },
+                });
+              }.width('100%').constraintSize({ maxHeight: '100%' }).scrollBar(BarState.Off);
+            }
+            .width(this.safeWidth())
+            .height(Math.max(0, this.safeHeight() - this.toolbarHeight() - this.controlsHeight()))
+            .position({ x: this.safeLeft(), y: this.safeTop() + this.toolbarHeight() })
+            .justifyContent(FlexAlign.Center)
+            .backgroundColor(this.color('TOK_PAPER'))
+            .hitTestBehavior(HitTestMode.Default)
+            .onTouch((event: TouchEvent): void => { event.stopPropagation(); });
+          }
 
           if (this.pageLoading && this.pageProgress > 0) {
             Row() {}
@@ -613,7 +656,7 @@ export struct ArkWebExecutionHost {
                   .backgroundColor(this.color('TOK_SURFACE_FIELD'))
                   .borderRadius(8)
                   .border({ width: 1, color: this.color('TOK_LINE') })
-                  .enabled(!this.clearing)
+                  .enabled(!this.clearing && this.navigationError === undefined)
                   .onChange((value: string): void => { this.captchaCodeInput = value; })
                   .onSubmit((): void => requireArkWebExecutionHost().finishInteractive(
                     surface,
