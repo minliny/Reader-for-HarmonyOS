@@ -46,6 +46,11 @@ interface DownloadOpening {
   current: () => boolean;
   core: DownloadCore;
   resetRevision: number;
+  readingBook?: ShelfBook;
+}
+export interface DownloadDetailRecoveryView {
+  readonly view: ReaderRecoveryView;
+  readonly busy: boolean;
 }
 export interface DownloadPolicy { capacityBytes: number; expiryDays: number; }
 interface PendingQualificationEntry { seq: number; row: DownloadBookView; }
@@ -75,7 +80,11 @@ export class SharedDownloadPresentation {
   identity: string = '';
   paint: DownloadPaint = { rows: [], jobs: [], loading: false, error: '', storage: {}, storageBusy: false, hydratingKeys: [] };
   recovery: ReaderRecoveryView = { message: '', visible: false, canRetry: false, generation: 0 };
+  refreshRecovery: ReaderRecoveryView = { message: '', visible: false, canRetry: false, generation: 0 };
+  refreshRecoveryBusy: boolean = false;
+  detailRecoveries: ReadonlyMap<string, DownloadDetailRecoveryView> = new Map();
   private recoveryRevision: number = 0;
+  private refreshRecoveryRevision: number = 0;
   private view: SharedDownloadViewState = downloadInitialView();
   private opening?: DownloadOpening;
   private unbind?: () => void;
@@ -133,6 +142,9 @@ export class SharedDownloadPresentation {
     this.readRevision += 1;
     this.activationResetRevision += 1;
     this.updateRecovery('');
+    this.refreshRecoveryBusy = false;
+    this.updateRefreshRecovery('');
+    this.detailRecoveries = new Map();
     this.paint = {
       rows: [],
       jobs: [],
@@ -220,6 +232,7 @@ export class SharedDownloadPresentation {
       current: isRouteCurrent,
       core: new DownloadCore(owner),
       resetRevision: this.activationResetRevision,
+      readingBook,
     };
     this.opening = opening;
     if (intent.kind !== 'resume') {
@@ -237,6 +250,9 @@ export class SharedDownloadPresentation {
       hydratingKeys: [],
     };
     this.identity = identity;
+    this.refreshRecoveryBusy = false;
+    this.updateRefreshRecovery('');
+    this.detailRecoveries = new Map();
     this.updateRecovery(owner.downloads.getDownloadCoordinator().snapshot().error, true);
     this.unbind = owner.downloads.getDownloadCoordinator().subscribe((snapshot: SharedDownloadCoordinatorSnapshot): void => {
       if (!this.isSubscribeCurrent(opening, identity)) return;
@@ -277,6 +293,9 @@ export class SharedDownloadPresentation {
     this.refreshingCounts.clear();
     this.bookRefreshInFlight.clear();
     this.bookRefreshQueued.clear();
+    this.refreshRecoveryBusy = false;
+    this.updateRefreshRecovery('');
+    this.detailRecoveries = new Map();
   }
 
   dispose(): void {
@@ -320,7 +339,7 @@ export class SharedDownloadPresentation {
     if (this.identity.length > 0) void this.reload(this.identity);
   }
 
-  async reload(identity: string, readingBook?: ShelfBook): Promise<void> {
+  async reload(identity: string, readingBook?: ShelfBook, retainRefreshRecovery: boolean = false): Promise<void> {
     const opening = this.opening;
     if (opening === undefined || !this.isCurrent(identity)) return;
     this.clearTailFlush();
@@ -332,6 +351,10 @@ export class SharedDownloadPresentation {
     this.bindSavedOwner(opening.owner);
     this.reloadHydrating.clear();
     if (this.view.detailKey.length > 0) this.reloadHydrating.add(this.view.detailKey);
+    if (!retainRefreshRecovery) {
+      this.refreshRecoveryBusy = false;
+      this.updateRefreshRecovery('');
+    }
     this.publishPaintOnly(this.paint.rows, this.paint.rows.length === 0, '');
     try {
       const results = await Promise.all([
@@ -362,14 +385,17 @@ export class SharedDownloadPresentation {
           combined.set(key, fallback);
         }
       }
-      if (readingBook !== undefined) {
-        const key = downloadKey(readingBook.sourceId, readingBook.bookId);
+      const activeReadingBook = readingBook ?? opening.readingBook;
+      if (activeReadingBook !== undefined) {
+        const key = downloadKey(activeReadingBook.sourceId, activeReadingBook.bookId);
         if (!shelf.books.some((book: ShelfBook): boolean => downloadKey(book.sourceId, book.bookId) === key)) {
-          combined.set(key, readingBook);
+          combined.set(key, activeReadingBook);
         }
       }
       if (combined.size === 0) {
         this.reloadHydrating.clear();
+        this.refreshRecoveryBusy = false;
+        this.updateRefreshRecovery('');
         this.setRows([], false, '', []);
         return;
       }
@@ -459,10 +485,17 @@ export class SharedDownloadPresentation {
         this.reloadHydrating.clear();
         flushPending(false);
       }
+      if (current()) {
+        this.refreshRecoveryBusy = false;
+        this.updateRefreshRecovery('');
+      }
     } catch (error) {
       if (current()) {
+        const message = readingOfflineFailureHint(error as Error) || '下载列表暂时无法读取';
         this.reloadHydrating.clear();
-        this.publishPaintOnly(this.paint.rows, false, readingOfflineFailureHint(error as Error) || '下载列表暂时无法读取');
+        this.refreshRecoveryBusy = false;
+        this.publishPaintOnly(this.paint.rows, false, message);
+        this.updateRefreshRecovery(this.paint.rows.length > 0 ? message : '');
       }
     }
   }
@@ -543,8 +576,25 @@ export class SharedDownloadPresentation {
     }
   }
 
+  private buildDetailRecoveries(
+    rows: readonly DownloadBookView[],
+    hydratingKeys: readonly string[],
+  ): ReadonlyMap<string, DownloadDetailRecoveryView> {
+    const next = new Map<string, DownloadDetailRecoveryView>();
+    for (const row of rows) {
+      if (row.error.length === 0) continue;
+      const busy = hydratingKeys.includes(row.key);
+      next.set(row.key, {
+        view: this.buildRecoveryView(row.error, !busy, this.appliedQualificationSeq.get(row.key) ?? 0),
+        busy,
+      });
+    }
+    return next;
+  }
+
   private publishPaintOnly(rows: DownloadBookView[], loading: boolean, error: string,
     hydratingKeys: readonly string[] = this.currentHydratingKeys()): void {
+    this.detailRecoveries = this.buildDetailRecoveries(rows, hydratingKeys);
     this.paint = {
       rows,
       loading,
@@ -628,10 +678,36 @@ export class SharedDownloadPresentation {
     }
   }
 
+  private buildRecoveryView(message: string, canRetry: boolean, generation: number): ReaderRecoveryView {
+    const visible = message.length > 0;
+    return { message, visible, canRetry: visible && canRetry, generation };
+  }
+
   private updateRecovery(message: string, force: boolean = false, canRetry: boolean = true): void {
     if (!force && this.recovery.message === message) return;
-    this.recovery = { message, visible: message.length > 0, canRetry: canRetry && message.length > 0,
-      generation: ++this.recoveryRevision };
+    this.recovery = this.buildRecoveryView(message, canRetry, ++this.recoveryRevision);
+  }
+
+  private updateRefreshRecovery(message: string, canRetry: boolean = true): void {
+    if (message.length === 0 && !this.refreshRecovery.visible) return;
+    this.refreshRecovery = this.buildRecoveryView(message, canRetry, ++this.refreshRecoveryRevision);
+  }
+
+  async retryRefresh(identity: string, generation: number): Promise<void> {
+    if (this.opening === undefined || !this.isCurrent(identity) ||
+      generation !== this.refreshRecovery.generation || !this.refreshRecovery.canRetry ||
+      this.refreshRecoveryBusy) return;
+    this.refreshRecoveryBusy = true;
+    await this.reload(identity, undefined, true);
+  }
+
+  async retryDetailRefresh(identity: string, bookKey: string, generation: number): Promise<void> {
+    if (this.opening === undefined || !this.isCurrent(identity)) return;
+    const entry = this.detailRecoveries.get(bookKey);
+    if (entry === undefined || entry.busy || !entry.view.canRetry || entry.view.generation !== generation) return;
+    const row = this.paint.rows.find((item: DownloadBookView): boolean => item.key === bookKey);
+    if (row === undefined) return;
+    await this.refreshBook(identity, row.book);
   }
 
   async refreshStorage(identity: string): Promise<void> {

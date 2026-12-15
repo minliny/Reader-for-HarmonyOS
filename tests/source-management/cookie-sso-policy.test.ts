@@ -35,6 +35,9 @@ const state = {
   proxyApply: undefined as ((ack: () => void) => void) | undefined,
   proxyRemove: undefined as ((ack: () => void) => void) | undefined,
   onAttach: undefined as ((controller: unknown) => void) | undefined,
+  onLoadUrl: undefined as ((url: string, headers: unknown) => void) | undefined,
+  runJavaScriptImpl: undefined as ((script: string) => Promise<string>) | undefined,
+  getUrlImpl: undefined as (() => string) | undefined,
 };
 (globalThis as Record<string, unknown>).__arkWebPolicyState = state;
 
@@ -64,11 +67,14 @@ const hooks = registerStrictHarmonyHooks({
         WebviewController: class {
           loadUrl(url, headers) {
             s.loadUrlCalls.push({ url, headers });
+            if (s.onLoadUrl) s.onLoadUrl(url, headers);
             s.navigation.emit('loadUrl', url);
           }
           loadData(body) { s.navigation.emit('loadData', body); }
-          runJavaScript() { return Promise.resolve('"<html></html>"'); }
-          getUrl() { return 'https://sso.partner.example/done'; }
+          runJavaScript(script) {
+            return s.runJavaScriptImpl ? s.runJavaScriptImpl(script) : Promise.resolve('"<html></html>"');
+          }
+          getUrl() { return s.getUrlImpl ? s.getUrlImpl() : 'https://sso.partner.example/done'; }
           getTitle() { return 'Login'; }
           stop() { s.stopCalls += 1; }
           refresh() { s.navigation.emit('refresh'); }
@@ -248,12 +254,17 @@ test('H-4167-4: ArkWebExecutor pins interactive hosts and subresources, blocks u
       assert.equal(freeExecutor.blockNetworkUrl('http://127.0.0.1/private.js', freeSurface as never, false), true);
       assert.equal(freeExecutor.blockNetworkUrl('http://localhost/secret.js', freeSurface as never, false), true);
       assert.equal(freeExecutor.blockNetworkUrl('https://sub.localhost/x.js', freeSurface as never, false), true);
-      // DNS lookup failure for unpinned main-frame redirect rejects the active job and must NOT poison setHostIpCalls.
-      const freeRejection = assert.rejects(freePromise, /DNS_FAILED/);
+      // DNS lookup failure for unpinned main-frame redirect keeps interactive login open in recoverable error state and must NOT poison setHostIpCalls.
+      let freeSettled = false;
+      const freeCancelled = assert.rejects(freePromise.finally(() => { freeSettled = true; }), { code: 'CANCELLED' });
       (state as { dnsFailures?: Set<string> }).dnsFailures = new Set(['fail.partner.example']);
       assert.equal(freeExecutor.blockNetworkUrl('https://fail.partner.example/oauth', freeSurface as never, true, 'GET'), true);
-      await freeRejection;
+      await nextTurn();
+      assert.equal(freeSettled, false);
       assert.equal(state.setHostIpCalls.some((c) => c.host === 'fail.partner.example'), false);
+      delete (state as { dnsFailures?: Set<string> }).dnsFailures;
+      freeExecutor.cancelInteractive(freeSurface as never);
+      await freeCancelled;
     } finally {
       freeExecutor.detachSurfaceHost(freeListener as never);
     }
@@ -1147,6 +1158,307 @@ test('P0-B2: onInterceptRequest after onPageBegin and history back to prior URL 
     executor.cancel(8641);
     executor.cancel(8642);
     state.dnsTargets.delete('revisit.example');
+    harness.detach();
+  }
+});
+
+test('R1-A Defect 1: tapping finish while cross-origin redirect B is awaiting DNS admission must NOT succeed with old page A', async () => {
+  state.dnsTargets.set('r1a-origin.example', { route: 'direct', host: 'r1a-origin.example', port: 443, addresses: ['203.0.113.101'] });
+  const heldDnsB = Promise.withResolvers<DnsRecord>();
+  const dnsBStarted = Promise.withResolvers<void>();
+  (state.dnsTargets as Map<string, unknown>).set('r1a-pending-b.example', {
+    then(onFulfilled: (v: DnsRecord) => void) {
+      dnsBStarted.resolve();
+      return heldDnsB.promise.then(onFulfilled);
+    },
+  });
+  state.getUrlImpl = () => 'https://r1a-origin.example/login';
+  state.runJavaScriptImpl = async () => '"<html>A</html>"';
+
+  const executor = new ArkWebExecutor();
+  const harness = attachInteractiveHarness(executor);
+  try {
+    const loadA = nextLoadUrl();
+    let settled = false;
+    const loginPromise = executor.openInteractive('https://r1a-origin.example/login', 'r1a-defect1', 'Login', () => true, undefined, 8701)
+      .finally(() => { settled = true; });
+    await loadA;
+    const surface = harness.surface!;
+    assert.ok(surface);
+    assert.equal(executor.observeDiagnosticPageBegin('https://r1a-origin.example/login', surface), true);
+    assert.equal(executor.onPageEnd('https://r1a-origin.example/login', surface), true);
+    await new Promise((r) => setTimeout(r, 550));
+
+    // Cross-origin redirect B starts and blocks on DNS admission.
+    assert.equal(executor.blockNetworkUrl('https://r1a-pending-b.example/oauth', surface, true, 'GET'), true);
+    await dnsBStarted.promise;
+    assert.equal((harness.latest as { navigationPending?: boolean } | undefined)?.navigationPending, true);
+
+    // User taps finish while B is still awaiting DNS admission -> must NOT settle with A!
+    executor.finishInteractive(surface);
+    await new Promise((r) => setTimeout(r, 120));
+    assert.equal(settled, false);
+    assert.equal(harness.latest?.visible, true);
+
+    // Resolve B DNS -> B loads and completes -> still waits for explicit user finish on B.
+    const loadB = nextLoadUrl();
+    heldDnsB.resolve({ route: 'direct', host: 'r1a-pending-b.example', port: 443, addresses: ['203.0.113.102'] });
+    await loadB;
+    assert.equal((harness.latest as { navigationPending?: boolean } | undefined)?.navigationPending, false);
+    state.getUrlImpl = () => 'https://r1a-pending-b.example/oauth';
+    state.runJavaScriptImpl = async () => '"<html>B</html>"';
+    assert.equal(executor.observeDiagnosticPageBegin('https://r1a-pending-b.example/oauth', surface), true);
+    assert.equal(executor.onPageEnd('https://r1a-pending-b.example/oauth', surface), true);
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(settled, false);
+
+    executor.finishInteractive(surface);
+    const result = await loginPromise;
+    assert.equal(result['value'], '<html>B</html>');
+    assert.equal(result['finalUrl'], 'https://r1a-pending-b.example/oauth');
+
+    // Also verify cancel and clear remain allowed during cross-origin DNS admission.
+    harness.reset();
+    const heldDnsCancel = Promise.withResolvers<DnsRecord>();
+    const cancelDnsStarted = Promise.withResolvers<void>();
+    (state.dnsTargets as Map<string, unknown>).set('r1a-pending-cancel.example', {
+      then(onFulfilled: (v: DnsRecord) => void) {
+        cancelDnsStarted.resolve();
+        return heldDnsCancel.promise.then(onFulfilled);
+      },
+    });
+    let clearCalled = 0;
+    const loadClear = nextLoadUrl();
+    const clearPromise = executor.openInteractive(
+      'https://r1a-origin.example/login',
+      'r1a-defect1-clear',
+      'Login',
+      () => true,
+      async () => {
+        clearCalled += 1;
+        await CookieSessionStore.instance.clearSession('r1a-defect1-clear');
+        return { cookiesCleared: true, report: 'cleared' };
+      },
+      8706,
+    );
+    const clearRejected = assert.rejects(clearPromise, { code: 'CANCELLED' });
+    await loadClear;
+    const clearSurface = harness.surface!;
+    assert.equal(executor.observeDiagnosticPageBegin('https://r1a-origin.example/login', clearSurface), true);
+    assert.equal(executor.onPageEnd('https://r1a-origin.example/login', clearSurface), true);
+    assert.equal(executor.blockNetworkUrl('https://r1a-pending-cancel.example/oauth', clearSurface, true, 'GET'), true);
+    await cancelDnsStarted.promise;
+    assert.equal(harness.latest?.navigationPending, true);
+    const reopenedLoad = nextLoadUrl();
+    assert.equal(executor.requestInteractiveSessionClear(clearSurface), true);
+    await reopenedLoad;
+    assert.equal(clearCalled, 1);
+    assert.ok(harness.surface && harness.surface.id !== clearSurface.id);
+    executor.cancelInteractive(harness.surface!);
+    await clearRejected;
+    heldDnsCancel.resolve({ route: 'direct', host: 'r1a-pending-cancel.example', port: 443, addresses: ['203.0.113.109'] });
+  } finally {
+    state.getUrlImpl = undefined;
+    state.runJavaScriptImpl = undefined;
+    executor.cancel(8701);
+    executor.cancel(8706);
+    state.dnsTargets.delete('r1a-origin.example');
+    state.dnsTargets.delete('r1a-pending-b.example');
+    state.dnsTargets.delete('r1a-pending-cancel.example');
+    harness.detach();
+  }
+});
+
+test('R1-A Defect 2A: cross-origin redirect DNS failure keeps login UI visible with retryable error (no visible true->false)', async () => {
+  state.dnsTargets.set('r1a-dns-a.example', { route: 'direct', host: 'r1a-dns-a.example', port: 443, addresses: ['203.0.113.103'] });
+  (state as { dnsFailures?: Set<string> }).dnsFailures = new Set(['r1a-dns-fail-b.example']);
+
+  const executor = new ArkWebExecutor();
+  const harness = attachInteractiveHarness(executor);
+  try {
+    const loadA = nextLoadUrl();
+    let settled = false;
+    const loginPromise = executor.openInteractive('https://r1a-dns-a.example/login', 'r1a-defect2a', 'Login', () => true, undefined, 8702)
+      .finally(() => { settled = true; });
+    const rejected = assert.rejects(loginPromise, { code: 'CANCELLED' });
+    await loadA;
+    const surface = harness.surface!;
+    assert.equal(executor.observeDiagnosticPageBegin('https://r1a-dns-a.example/login', surface), true);
+    assert.equal(executor.onPageEnd('https://r1a-dns-a.example/login', surface), true);
+    const presentationStartIdx = harness.presentations.length;
+
+    assert.equal(executor.blockNetworkUrl('https://r1a-dns-fail-b.example/oauth', surface, true, 'GET'), true);
+    await new Promise((r) => setTimeout(r, 80));
+
+    assert.equal(settled, false);
+    assert.equal(harness.presentations.slice(presentationStartIdx).some((p) => p.visible === false), false);
+    assert.equal(harness.latest?.visible, true);
+    assert.equal(harness.latest?.navigationError?.kind, 'network');
+    assert.equal(harness.latest?.navigationError?.retryable, true);
+
+    // Fix DNS and retry -> loads B and succeeds.
+    delete (state as { dnsFailures?: Set<string> }).dnsFailures;
+    state.dnsTargets.set('r1a-dns-fail-b.example', { route: 'direct', host: 'r1a-dns-fail-b.example', port: 443, addresses: ['203.0.113.104'] });
+    const retryLoad = nextLoadUrl();
+    assert.equal(executor.retryInteractive(surface, harness.latest?.navigationError?.generation), true);
+    assert.deepEqual(await retryLoad, ['https://r1a-dns-fail-b.example/oauth']);
+    assert.equal(harness.latest?.navigationError, undefined);
+    assert.equal(executor.onPageEnd('https://r1a-dns-fail-b.example/oauth', surface), true);
+
+    executor.cancelInteractive(surface);
+    await rejected;
+  } finally {
+    delete (state as { dnsFailures?: Set<string> }).dnsFailures;
+    executor.cancel(8702);
+    state.dnsTargets.delete('r1a-dns-a.example');
+    state.dnsTargets.delete('r1a-dns-fail-b.example');
+    harness.detach();
+  }
+});
+
+test('R1-A Defect 2B: synchronous controller.loadUrl throw after beginNavigation is NOT swallowed by generation mismatch and enters retryable error', async () => {
+  state.dnsTargets.set('r1a-sync-a.example', { route: 'direct', host: 'r1a-sync-a.example', port: 443, addresses: ['203.0.113.105'] });
+  state.dnsTargets.set('r1a-sync-b.example', { route: 'direct', host: 'r1a-sync-b.example', port: 443, addresses: ['203.0.113.106'] });
+  let shouldThrowLoad = true;
+  state.onLoadUrl = (url: string) => {
+    if (shouldThrowLoad && url === 'https://r1a-sync-b.example/oauth') {
+      throw new Error('SYNC_LOAD_URL_FAILED');
+    }
+  };
+
+  const executor = new ArkWebExecutor();
+  const harness = attachInteractiveHarness(executor);
+  try {
+    const loadA = nextLoadUrl();
+    let settled = false;
+    const loginPromise = executor.openInteractive('https://r1a-sync-a.example/login', 'r1a-defect2b', 'Login', () => true, undefined, 8703)
+      .finally(() => { settled = true; });
+    await loadA;
+    const surface = harness.surface!;
+    assert.equal(executor.observeDiagnosticPageBegin('https://r1a-sync-a.example/login', surface), true);
+    assert.equal(executor.onPageEnd('https://r1a-sync-a.example/login', surface), true);
+
+    assert.equal(executor.blockNetworkUrl('https://r1a-sync-b.example/oauth', surface, true, 'GET'), true);
+    await new Promise((r) => setTimeout(r, 80));
+
+    assert.equal(settled, false);
+    assert.equal(harness.latest?.visible, true);
+    assert.equal(harness.latest?.navigationError?.kind, 'network');
+    assert.equal(harness.latest?.navigationError?.retryable, true);
+
+    // Retry when loadUrl no longer throws succeeds cleanly.
+    shouldThrowLoad = false;
+    const retryLoad = nextLoadUrl();
+    assert.equal(executor.retryInteractive(surface, harness.latest?.navigationError?.generation), true);
+    assert.deepEqual(await retryLoad, ['https://r1a-sync-b.example/oauth']);
+    assert.equal(harness.latest?.navigationError, undefined);
+    assert.equal(executor.onPageEnd('https://r1a-sync-b.example/oauth', surface), true);
+    executor.finishInteractive(surface);
+    await loginPromise;
+  } finally {
+    state.onLoadUrl = undefined;
+    executor.cancel(8703);
+    state.dnsTargets.delete('r1a-sync-a.example');
+    state.dnsTargets.delete('r1a-sync-b.example');
+    harness.detach();
+  }
+});
+
+test('R1-A Defect 3: commit races during JS evaluation reject stale value+finalUrl combinations and abort on -107 TLS error', async () => {
+  state.dnsTargets.set('r1a-commit-a.example', { route: 'direct', host: 'r1a-commit-a.example', port: 443, addresses: ['203.0.113.107'] });
+  state.dnsTargets.set('r1a-commit-b.example', { route: 'direct', host: 'r1a-commit-b.example', port: 443, addresses: ['203.0.113.108'] });
+
+  const executor = new ArkWebExecutor();
+  const harness = attachInteractiveHarness(executor);
+  try {
+    // Subcase A: While A's runJavaScript is awaiting, B completes loading. Must NOT return value=A + finalUrl=B!
+    const jsStartedA = Promise.withResolvers<void>();
+    const heldJsA = Promise.withResolvers<string>();
+    let currentUrl = 'https://r1a-commit-a.example/login';
+    state.getUrlImpl = () => currentUrl;
+    let jsCallCount = 0;
+    state.runJavaScriptImpl = () => {
+      jsCallCount += 1;
+      if (jsCallCount === 1) {
+        jsStartedA.resolve();
+        return heldJsA.promise;
+      }
+      return Promise.resolve('"<html>B</html>"');
+    };
+
+    const loadA = nextLoadUrl();
+    let settledA = false;
+    const promiseA = executor.openInteractive('https://r1a-commit-a.example/login', 'r1a-defect3a', 'Login', () => true, undefined, 8704)
+      .finally(() => { settledA = true; });
+    await loadA;
+    const surfaceA = harness.surface!;
+    assert.equal(executor.observeDiagnosticPageBegin('https://r1a-commit-a.example/login', surfaceA), true);
+    assert.equal(executor.onPageEnd('https://r1a-commit-a.example/login', surfaceA), true);
+
+    executor.finishInteractive(surfaceA);
+    await jsStartedA.promise;
+
+    // B loads and completes while A's JS evaluation is still pending.
+    const loadB = nextLoadUrl();
+    assert.equal(executor.blockNetworkUrl('https://r1a-commit-b.example/done', surfaceA, true, 'GET'), true);
+    await loadB;
+    currentUrl = 'https://r1a-commit-b.example/done';
+    assert.equal(executor.observeDiagnosticPageBegin('https://r1a-commit-b.example/done', surfaceA), true);
+    assert.equal(executor.onPageEnd('https://r1a-commit-b.example/done', surfaceA), true);
+
+    // Now stale A JS resolves with A's HTML -> MUST be discarded!
+    heldJsA.resolve('"<html>A</html>"');
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(settledA, false);
+    assert.equal(harness.latest?.visible, true);
+
+    // Explicit finish on B returns B's value + B's URL cleanly.
+    executor.finishInteractive(surfaceA);
+    const resA = await promiseA;
+    assert.equal(resA['value'], '<html>B</html>');
+    assert.equal(resA['finalUrl'], 'https://r1a-commit-b.example/done');
+
+    // Subcase B: While A's JS evaluation is waiting, main-frame -107 TLS error arrives -> must NOT resolve/close!
+    harness.reset();
+    const jsStartedTls = Promise.withResolvers<void>();
+    const heldJsTls = Promise.withResolvers<string>();
+    currentUrl = 'https://r1a-commit-a.example/login';
+    state.runJavaScriptImpl = () => {
+      jsStartedTls.resolve();
+      return heldJsTls.promise;
+    };
+
+    const loadTls = nextLoadUrl();
+    let settledTls = false;
+    const promiseTls = executor.openInteractive('https://r1a-commit-a.example/login', 'r1a-defect3b', 'Login', () => true, undefined, 8705)
+      .finally(() => { settledTls = true; });
+    const rejectedTls = assert.rejects(promiseTls, { code: 'CANCELLED' });
+    await loadTls;
+    const surfaceTls = harness.surface!;
+    assert.equal(executor.observeDiagnosticPageBegin('https://r1a-commit-a.example/login', surfaceTls), true);
+    assert.equal(executor.onPageEnd('https://r1a-commit-a.example/login', surfaceTls), true);
+
+    executor.finishInteractive(surfaceTls);
+    await jsStartedTls.promise;
+
+    executor.onNativeError('https://r1a-commit-a.example/login', true, -107, 'net::ERR_SSL_PROTOCOL_ERROR', surfaceTls);
+    heldJsTls.resolve('"<html>A</html>"');
+    await new Promise((r) => setTimeout(r, 100));
+
+    assert.equal(settledTls, false);
+    assert.equal(harness.latest?.visible, true);
+    assert.equal(harness.latest?.navigationError?.kind, 'tls');
+    assert.equal(harness.latest?.navigationError?.code, -107);
+
+    executor.cancelInteractive(surfaceTls);
+    await rejectedTls;
+  } finally {
+    state.getUrlImpl = undefined;
+    state.runJavaScriptImpl = undefined;
+    executor.cancel(8704);
+    executor.cancel(8705);
+    state.dnsTargets.delete('r1a-commit-a.example');
+    state.dnsTargets.delete('r1a-commit-b.example');
     harness.detach();
   }
 });

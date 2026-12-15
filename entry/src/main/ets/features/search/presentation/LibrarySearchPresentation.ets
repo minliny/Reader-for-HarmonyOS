@@ -193,8 +193,11 @@ export class LibrarySearchPresentation {
   }
   sourceManagementKeyword(): string { return this.host.viewState.keywordDraft.trim(); }
   returnFromSourceManagement(searchAgain?: string): void {
-    if (searchAgain !== undefined && searchAgain.trim().length > 0) { this.host.refreshSources(); this.search(searchAgain); }
-    else { this.host.refreshSources(); this.host.resume(); }
+    if (searchAgain !== undefined && searchAgain.trim().length > 0) { this.host.refreshSources(); this.search(searchAgain); return; }
+    const selection = this.selection;
+    void this.host.refreshSources().then((): void => {
+      if (this.mode !== 'idle' && this.selection === selection) this.host.resume();
+    });
   }
   prepareReturnFromDetail(): void { this.animateOnAppear = false; this.host.viewState.returnFromDetail(); }
   resumeAfterDetail(): void { this.host.resume(); }

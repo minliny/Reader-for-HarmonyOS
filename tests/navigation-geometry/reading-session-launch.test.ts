@@ -82,6 +82,14 @@ const hooks = registerStrictHarmonyHooks({
   },
 });
 
+const previousCurve = (globalThis as Record<string, unknown>)['Curve'];
+(globalThis as Record<string, unknown>)['Curve'] = { Ease: 0, EaseIn: 1, EaseOut: 2, EaseInOut: 3 };
+const { motionSpecGet, motionAnimateParam } = await import('../../entry/src/main/ets/ui/foundation/MotionSpec.ets');
+if (previousCurve === undefined) {
+  delete (globalThis as Record<string, unknown>)['Curve'];
+} else {
+  (globalThis as Record<string, unknown>)['Curve'] = previousCurve;
+}
 const { ReaderWindowCoordinator } = await import('../../entry/src/main/ets/app/ReaderWindowCoordinator.ts');
 const { ReadingRenderState } = await import('../../entry/src/main/ets/features/reading/ui/ReadingRenderState.ets');
 const { ReaderAuxiliarySessionHost } = await import('../../entry/src/main/ets/features/reading/ui/ReaderAuxiliarySessionHost.ets');
@@ -909,6 +917,14 @@ test('production beginSessionCapsuleMorph drives frames via postFrameCallback an
   }
 });
 
+test('MotionSpec defines 200ms exit timing for reader.session.capsule.exit', () => {
+  const exitEntry = motionSpecGet('reader.session.capsule.exit');
+  assert.ok(exitEntry, 'MotionSpec must register reader.session.capsule.exit');
+  assert.equal(exitEntry.durationMs, 200);
+  const param = motionAnimateParam('reader.session.capsule.exit');
+  assert.equal(param.duration, 200);
+});
+
 test('onSessionStopped drives 200ms reader.session.capsule.exit with footer exit recovery', () => {
   const realDateNow = Date.now;
   let now = 9000;
@@ -919,7 +935,7 @@ test('onSessionStopped drives 200ms reader.session.capsule.exit with footer exit
   };
   state.animateParam = (id: string, reduceMotion: boolean, onFinish?: () => void) => {
     motionCalls.push(id);
-    return id === 'reader.session.capsule.exit' && !reduceMotion ? { duration: 200, onFinish } : {};
+    return motionAnimateParam(reduceMotion ? 'app.motion.reduced.fade' : id, onFinish) as Record<string, unknown>;
   };
   const fixture = createLaunchHostFixture();
   try {

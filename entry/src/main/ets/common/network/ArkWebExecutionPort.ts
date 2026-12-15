@@ -25,6 +25,7 @@ export type ArkWebPresentation = {
   canClear?: boolean;
   clearOutcome?: ArkWebLoginClearOutcome;
   requireCodeInput?: boolean;
+  navigationPending?: boolean;
   navigationError?: ArkWebInteractiveNavigationError;
 };
 

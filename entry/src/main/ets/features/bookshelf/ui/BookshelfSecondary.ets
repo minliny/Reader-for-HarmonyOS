@@ -266,11 +266,11 @@ struct BookshelfMultiSelectPage {
       title: '已选择 ' + this.selected.length.toString() + ' 本',
       secondaryActions: [
         {
-          id: 'reader-bookshelf-multiselect-select-all', label: this.selectAllLabel(),
+          id: 'reader-bookshelf-multiselect-select-all', label: this.selectAllLabel(), borderless: true,
           enabled: this.inputAllowed() && this.books.length > 0, onAction: (): void => this.toggleAll(),
         },
         {
-          id: 'reader-bookshelf-multiselect-cancel', label: '取消',
+          id: 'reader-bookshelf-multiselect-cancel', label: '取消', borderless: true,
           enabled: this.isInputAllowed?.() ?? true, onAction: (): void => this.cancelSelection(),
         },
       ],
