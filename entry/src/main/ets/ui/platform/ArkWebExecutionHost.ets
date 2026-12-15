@@ -117,6 +117,7 @@ export struct ArkWebExecutionHost {
   @State private requireCodeInput: boolean = false;
   @State private captchaCodeInput: string = '';
   @State private codeRequiredHint: boolean = false;
+  @State private navigationPending: boolean = false;
   @State private navigationError: ArkWebInteractiveNavigationError | undefined = undefined;
   @State private surfaceId: number = 0;
   private currentSurface: ArkWebSurface | undefined = undefined;
@@ -142,6 +143,7 @@ export struct ArkWebExecutionHost {
     this.requireCodeInput = false;
     this.captchaCodeInput = '';
     this.codeRequiredHint = false;
+    this.navigationPending = false;
     this.navigationError = undefined;
     this.feedbackHostSurface = undefined;
     this.lastClearOutcome = undefined;
@@ -174,8 +176,10 @@ export struct ArkWebExecutionHost {
     if (!presentation.visible) {
       this.captchaCodeInput = '';
       this.codeRequiredHint = false;
+      this.navigationPending = false;
       this.navigationError = undefined;
     } else {
+      this.navigationPending = presentation.navigationPending === true;
       this.navigationError = presentation.navigationError;
       if (this.navigationError !== undefined) {
         this.pageLoading = false;
@@ -254,8 +258,8 @@ export struct ArkWebExecutionHost {
 
   private navigate(surface: ArkWebSurface, direction: ArkWebInteractiveNavigation): void {
     if (!this.interactive || this.clearing || this.currentSurface !== surface) return;
-    if (direction === 'refresh' && this.pageLoading) return;
-    if (direction === 'stop' && !this.pageLoading) return;
+    if (direction === 'refresh' && (this.pageLoading || this.navigationPending)) return;
+    if (direction === 'stop' && !this.pageLoading && !this.navigationPending) return;
     if (requireArkWebExecutionHost().navigateInteractive(surface, direction) && direction === 'stop') {
       this.pageLoading = false;
       this.pageProgress = 0;
@@ -290,8 +294,12 @@ export struct ArkWebExecutionHost {
     }
   }
 
+  private canFinishInteractive(): boolean {
+    return !this.clearing && this.navigationError === undefined && !this.navigationPending;
+  }
+
   private submitInteractiveCompletion(surface: ArkWebSurface): void {
-    if (!this.interactive || this.clearing || this.navigationError !== undefined || this.currentSurface !== surface) return;
+    if (!this.interactive || !this.canFinishInteractive() || this.currentSurface !== surface) return;
     const validation = validateInteractiveCompletion(this.requireCodeInput, this.captchaCodeInput);
     if (!validation.ok) {
       this.codeRequiredHint = true;
@@ -598,15 +606,15 @@ export struct ArkWebExecutionHost {
                 .accessibilityLevel('no');
             }
               .scale(readerPressScale(this.toolbarPress?.key === 'finish', this.reduceMotion))
-              .opacity(readerPressOpacity(this.toolbarPress?.key === 'finish', this.reduceMotion, this.clearing ? 0.45 : 1))
+              .opacity(readerPressOpacity(this.toolbarPress?.key === 'finish', this.reduceMotion, this.canFinishInteractive() ? 1 : 0.45))
               .animation(readerPressAnimation(this.reduceMotion))
               .width(this.toolbarActionWidth()).constraintSize({ minWidth: 44, minHeight: 32 })
               .padding({ top: 4, bottom: 4 }).responseRegion([
                 { x: 0, y: 0, width: '100%', height: '100%' }, { x: 0, y: -6, width: '100%', height: 44 },
               ])
-              .enabled(!this.clearing && this.navigationError === undefined)
-              .attributeModifier(new ReaderActionAccessibility('完成登录', !this.clearing && this.navigationError === undefined, false, true,
-                new ReaderPressFeedback(this.color('app.sourceUi.primary'), this.appThemeScheme, 'native', undefined, !this.clearing && this.navigationError === undefined),
+              .enabled(this.canFinishInteractive())
+              .attributeModifier(new ReaderActionAccessibility('完成登录', this.canFinishInteractive(), false, true,
+                new ReaderPressFeedback(this.color('app.sourceUi.primary'), this.appThemeScheme, 'native', undefined, this.canFinishInteractive()),
                 'nativeButton'))
               .onTouch((event: TouchEvent): void => this.observeToolbarPress(event, 'finish'))
               .onClick((): void => this.submitInteractiveCompletion(surface));
@@ -686,16 +694,16 @@ export struct ArkWebExecutionHost {
               }
               Flex({ direction: FlexDirection.Row, wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center }) {
                 ArkWebBrowserActionButton({ scheme: this.appThemeScheme, text: '后退',
-                  actionEnabled: this.canGoBack && !this.clearing && !this.pageLoading,
+                  actionEnabled: this.canGoBack && !this.clearing && !this.pageLoading && !this.navigationPending,
                   symbol: 'chevronLeft',
                   danger: false, columns: this.controlsColumns(), minHeight: this.controlsActionHeight(),
                   onAction: (): void => this.navigate(surface, 'back') });
                 ArkWebBrowserActionButton({ scheme: this.appThemeScheme, text: '前进',
-                  actionEnabled: this.canGoForward && !this.clearing && !this.pageLoading,
+                  actionEnabled: this.canGoForward && !this.clearing && !this.pageLoading && !this.navigationPending,
                   symbol: 'chevronRight',
                   danger: false, columns: this.controlsColumns(), minHeight: this.controlsActionHeight(),
                   onAction: (): void => this.navigate(surface, 'forward') });
-                if (this.pageLoading) {
+                if (this.pageLoading || this.navigationPending) {
                   ArkWebBrowserActionButton({ scheme: this.appThemeScheme, text: '停止加载',
                     actionEnabled: !this.clearing,
                     symbol: 'stop',

@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import {
   SourceLoginScopedState,
   SourceLoginSession,
+  assertInteractiveLoginUrl,
   diagnoseInteractiveLoginUrl,
   isLoginCancelledError,
   resolveSourceLoginFailureMessage,
@@ -125,4 +126,46 @@ test('P0-B2 Boundary 3.4: interactive captcha completion validates blank code be
     ok: true,
     code: undefined,
   });
+});
+
+test('R1-A Defect 4: assertInteractiveLoginUrl and resolveSourceLoginFailureMessage never leak query, fragment, or userinfo', () => {
+  const cases = [
+    {
+      rawUrl: '?token=EXAMPLE_QUERY_SECRET',
+      baseUrl: 'https://user:pass@novel.example/index?k=BASE_SECRET#frag=1',
+      forbidden: ['EXAMPLE_QUERY_SECRET', 'token=', 'BASE_SECRET', 'user', 'pass', '?', '#', '@'],
+    },
+    {
+      rawUrl: '#token=EXAMPLE_HASH_SECRET',
+      baseUrl: undefined,
+      forbidden: ['EXAMPLE_HASH_SECRET', 'token=', '#', '?', '@'],
+    },
+    {
+      rawUrl: '//user:secret_pass@login.example/auth?token=QS_SECRET#HASH_SECRET',
+      baseUrl: undefined,
+      forbidden: ['user', 'secret_pass', 'QS_SECRET', 'HASH_SECRET', 'token=', '?', '#', '@'],
+    },
+    {
+      rawUrl: '//user:secret_pass@',
+      baseUrl: 'https://novel.example/index',
+      forbidden: ['user', 'secret_pass', '@'],
+    },
+  ];
+
+  for (const testCase of cases) {
+    let caught: unknown;
+    assert.throws(
+      () => assertInteractiveLoginUrl(testCase.rawUrl, testCase.baseUrl),
+      (err: Error & { code?: string }) => {
+        caught = err;
+        return err.code === 'RELATIVE_LOGIN_URL';
+      },
+    );
+    const formatted = resolveSourceLoginFailureMessage(caught);
+    assert.ok(formatted !== undefined && formatted.length > 0);
+    for (const secret of testCase.forbidden) {
+      assert.equal((caught as Error).message.includes(secret), false, `Error message leaked "${secret}" for ${testCase.rawUrl}: ${(caught as Error).message}`);
+      assert.equal(formatted.includes(secret), false, `Formatted message leaked "${secret}" for ${testCase.rawUrl}: ${formatted}`);
+    }
+  }
 });
