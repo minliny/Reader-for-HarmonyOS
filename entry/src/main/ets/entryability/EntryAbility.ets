@@ -225,11 +225,9 @@ export default class EntryAbility extends UIAbility {
         throw failure;
       }
       if (this.publicFixture !== undefined || !current()) return;
+      // Fresh restores reconcile in ReaderRuntimeOwner, resumed current receipts in LocalRecoveryGateway.
       const state = await resumeReaderSystemMigration(appContext.filesDir, owner, current);
       if (current()) AppStorage.setOrCreate('readerSystemMigrationState', state);
-      if (current() && state === 'restored') {
-        await owner.reconcileLibraryActivationFence(true);
-      }
     });
     const runStartupAttempt = (): Promise<void> => {
       const systemMigrationReady = ensureStartupRecovery();

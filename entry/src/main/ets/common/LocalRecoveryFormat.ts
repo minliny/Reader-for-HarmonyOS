@@ -1,8 +1,12 @@
 export const LOCAL_RECOVERY_ENCRYPTED_MAGIC = 'ReaderLocalRecovery/1\n';
 export const LOCAL_RECOVERY_PLAIN_MAGIC = 'ReaderLocalRecovery/1-plain\n';
 export const LOCAL_RECOVERY_PLAIN_CORE_PASSPHRASE = 'reader.local.recovery.plain.v1';
+export const HISTORICAL_RECOVERY_MESSAGE = '这次恢复已被后续操作替代。';
 
 export type LocalRecoveryFileFormat = 'encrypted' | 'plain' | 'invalid';
+export type LocalRecoveryOutcomeState =
+  'cancelled' | 'passphraseRequired' | 'preview' | 'exported' | 'restored' | 'restoredHistorical' |
+  'rolledBack' | 'interrupted' | 'rejected' | 'failed' | 'tooLarge';
 export type LocalRecoveryDialogKind =
   | 'export'
   | 'unlock'
@@ -65,6 +69,7 @@ const EMPTY_CONFIRMATION: LocalRecoveryConfirmationText = { title: '', action: '
 const RECOVERY_OUTCOME_MESSAGES: ReadonlyMap<string, string> = new Map<string, string>([
   ['exported', '恢复包已导出。'],
   ['restored', '阅读库已恢复。'],
+  ['restoredHistorical', HISTORICAL_RECOVERY_MESSAGE],
   ['rolledBack', '已回退到恢复前的阅读库。'],
   ['interrupted', '恢复或回退操作未完成，请继续处理或重试。'],
   ['rejected', '恢复包未通过校验，请核对口令与文件完整性。'],

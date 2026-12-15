@@ -22,7 +22,7 @@ const hooks = registerStrictHarmonyHooks({
   specifiers: {
     '@ohos.file.fs': createStrictHarmonyFsStub({ hooksGlobal: '__topoFsHooks' }),
     '@ohos.file.statvfs': 'export default { async getFreeSize() { return 512 * 1024 * 1024; } };',
-    '@ohos.file.fileuri': 'export default { FileUri: class { constructor(uri) { this.name = uri.split("/").pop() || ""; } } };',
+    '@ohos.file.fileuri': 'export default { getUriFromPath: p => p, FileUri: class { constructor(uri) { this.name = uri.split("/").pop() || ""; } } };',
     '@ohos.file.picker': 'export default { DocumentSelectOptions: class {}, DocumentViewPicker: class {} };',
     '@kit.AbilityKit': STRICT_ABILITY_KIT_STUB,
     '@ohos.app.ability.common': 'export default {};',
@@ -127,6 +127,8 @@ const { LocalRecoveryGateway } = await import('../../entry/src/main/ets/features
 const { recoverPendingLocalImportFinalizes } = await import('../../entry/src/main/ets/app/ReaderRuntimeStartup.ts');
 const { createReaderSystemMigrationArchive } = await import('../../entry/src/main/ets/backup/ReaderSystemMigrationExport.ts');
 const { clearQuarantinedSystemMigrationManifest } = await import('../../entry/src/main/ets/backup/ReaderSystemMigrationFiles.ts');
+const { resumeReaderSystemMigration, readerSystemMigrationNeedsRecovery } =
+  await import('../../entry/src/main/ets/backup/ReaderSystemMigrationStartup.ts');
 const { sealRecoveryFile } = await import('../../entry/src/main/ets/platform/backup/LocalRecoveryFile.ts');
 hooks.deregister();
 
@@ -305,14 +307,14 @@ test('M12: clearQuarantinedSystemMigrationManifest unlinks orphan payloads befor
   }
 });
 
-test('Track 2D Gap 3: restoreSystemStagedPackage converges cleanly when library.package.restore.status is committedHistorical', async () => {
+test('System restore distinguishes historical cleanup from current activation on first startup and retry', async t => {
   const root = await mkdtemp(join(tmpdir(), 'reader-2d-sys-hist-'));
   try {
     const appDir = join(root, 'base', 'files');
     const moduleDir = join(root, 'haps', 'entry', 'files');
     await mkdir(appDir, { recursive: true });
     await mkdir(moduleDir, { recursive: true });
-    const secret = 'system-secret-1234';
+    const secret = 'a'.repeat(64);
     const content = JSON.stringify({ books: [] });
     const packageSha256 = createHash('sha256').update(content).digest('hex');
     const header = new TextEncoder().encode(JSON.stringify({ content, packageSha256, rows: [] }));
@@ -326,12 +328,56 @@ test('Track 2D Gap 3: restoreSystemStagedPackage converges cleanly when library.
     const bundleSha256 = createHash('sha256').update(await readFile(stagedPath)).digest('hex');
     const sysOpId = `quarantined-v1-${bundleSha256.slice(0, 8)}-${bundleSha256.slice(8, 12)}-${bundleSha256.slice(12, 16)}-${bundleSha256.slice(16, 20)}-${bundleSha256.slice(20, 32)}`;
 
+    const pending = applicationSystemMigrationPendingDirectory(appDir);
+    const recoveryDir = join(moduleDir, 'reader-local-recovery');
+    const payload = join(pending, bundleSha256 + '.readerbackup');
+    const bytes = await readFile(stagedPath);
+    await mkdir(pending, { recursive: true });
+    await mkdir(recoveryDir, { recursive: true });
+    async function stage(held: boolean) {
+      await writeFile(payload, bytes);
+      await writeFile(join(pending, 'manifest.json'), JSON.stringify({
+        format: 'reader.system-migration', version: 1, secret, packageSha256: bundleSha256,
+        packageBytes: bytes.byteLength, includeOriginals: false,
+      }));
+      if (!held) return;
+      await writeFile(join(recoveryDir, 'pending.readerbackup'), bytes);
+      await writeFile(join(recoveryDir, 'rollback.metadata'), content);
+      await writeFile(join(recoveryDir, 'restore.json'), JSON.stringify({
+        schemaVersion: 1, origin: 'system', operationId: sysOpId, packageSha256, bundleSha256,
+        rollbackKind: 'portable', rollbackSha256: packageSha256,
+      }));
+    }
+    // Receipt states from the matching real-Core tests in system-migration-topology-receipts.
+    let status = 'committedHistorical';
+    let expectedOperationId = sysOpId;
+    let active = true;
+    let retireOnStatus = false;
+    let retireAt = '';
+    let afterWrite = 'committedCurrent';
+    let failFence = false;
+    const calls: string[] = [];
     const runtime = {
       getUIAbilityContext: () => ({
         filesDir: moduleDir,
         getApplicationContext: () => ({ filesDir: appDir }),
       }),
-      async request(method: string, params: Record<string, unknown>) {
+      async reconcileLibraryActivationFence(force: boolean) {
+        calls.push(force ? 'activate' : 'check');
+        if (failFence) throw new Error('Unable to read activation identity');
+        return [];
+      },
+      async request(method: string, params: Record<string, unknown>, options: { canDispatch?: () => boolean }) {
+        if (method === 'library.package.restore.apply' && retireAt === 'queued') {
+          active = false;
+          if (options.canDispatch?.() === false) throw new Error('Retired before Core dispatch');
+        }
+        calls.push(method);
+        if (retireAt === method) active = false;
+        if (method === 'core.info') {
+          return { data: { storageFormat: { capabilities: { physicalBackup: false, physicalRestore: false } } } };
+        }
+        if (method === 'library.package.export') return { data: { content, packageSha256 } };
         if (method === 'library.package.inspect') {
           assert.equal(params['password'], secret);
           return {
@@ -343,26 +389,312 @@ test('Track 2D Gap 3: restoreSystemStagedPackage converges cleanly when library.
           };
         }
         if (method === 'library.package.restore.status') {
-          assert.equal(params['operationId'], sysOpId);
+          assert.equal(params['operationId'], expectedOperationId);
+          if (retireOnStatus || retireAt === 'readback' && status !== 'missing') active = false;
           return {
             data: {
-              operationId: sysOpId,
+              operationId: expectedOperationId,
               packageSha256,
-              status: 'committedHistorical',
+              status,
             },
           };
+        }
+        if (method === 'library.package.restore.apply' && status === 'missing') {
+          assert.equal(params['operationId'], expectedOperationId);
+          assert.equal(params['packageSha256'], packageSha256);
+          status = afterWrite;
+          if (retireAt === 'reply') active = false;
+          return { data: { operationId: expectedOperationId, packageSha256, status } };
         }
         throw new Error(`Unexpected method ${method}`);
       },
     };
 
     const gateway = new LocalRecoveryGateway(runtime as never);
-    const outcome = await gateway.restoreSystemStagedPackage(secret, bundleSha256, async dest => {
-      await writeFile(dest, await readFile(stagedPath));
-      return true;
-    }, () => true);
-    assert.equal(outcome.state, 'restored');
-    assert.equal(await gateway.pendingRecovery(), undefined);
+    const resume = () => resumeReaderSystemMigration(appDir, runtime as never, () => active);
+    const query = ['library.package.inspect', 'library.package.restore.status'];
+    await t.test('historical receipt without a journal is terminal and never reported current', async () => {
+      const outcome = await gateway.restoreSystemStagedPackage(secret, bundleSha256, async dest => {
+        await writeFile(dest, await readFile(stagedPath));
+        return true;
+      }, () => true);
+      assert.equal(outcome.state, 'restoredHistorical');
+      assert.equal(await gateway.pendingRecovery(), undefined);
+      assert.deepEqual(calls, query);
+    });
+    for (const held of [false, true]) {
+      await t.test('historical startup clears the matching manifest only, journal=' + held, async () => {
+        await stage(held);
+        calls.length = 0;
+        assert.equal(await resume(), 'restoredHistorical');
+        assert.equal(await readerSystemMigrationNeedsRecovery(appDir), false);
+        assert.equal(await gateway.pendingRecovery(), undefined);
+        await assert.rejects(readFile(payload), { code: 'ENOENT' });
+        assert.equal(await resume(), 'none');
+        assert.deepEqual(calls, query);
+      });
+    }
+    for (const initial of ['committedCurrent', 'missing']) {
+      await t.test('first startup rechecks after staging and resumes only if missing, status=' + initial, async () => {
+        await stage(false);
+        status = initial;
+        calls.length = 0;
+        assert.equal(await resume(), 'restored');
+        assert.equal(await gateway.pendingRecovery(), undefined);
+        assert.equal(await resume(), 'none');
+        const writes = calls.filter(method => method === 'library.package.restore.apply' || method === 'activate');
+        assert.deepEqual(writes, initial === 'missing' ? ['library.package.restore.apply'] : ['activate']);
+      });
+    }
+    await t.test('unknown status and an inactive owner cannot consume the migration or write', async () => {
+      await stage(false);
+      status = 'unknown';
+      calls.length = 0;
+      assert.equal(await resume(), 'interrupted');
+      assert.equal(await readerSystemMigrationNeedsRecovery(appDir), true);
+      assert.deepEqual(calls, query);
+      active = false;
+      assert.equal(await resume(), 'interrupted');
+      assert.deepEqual(calls, query);
+      assert.deepEqual(await readFile(payload), bytes);
+      active = true;
+    });
+    for (const receipt of ['committedCurrent', 'committedHistorical', 'missing']) {
+      await t.test('retirement during status preserves the journal and blocks dispatch for ' + receipt, async () => {
+        await stage(true);
+        status = receipt;
+        active = true;
+        retireOnStatus = true;
+        calls.length = 0;
+        assert.equal(await resume(), 'interrupted');
+        assert.deepEqual(calls, query);
+        assert.equal(await readerSystemMigrationNeedsRecovery(appDir), true);
+        assert.equal((await gateway.pendingRecovery())?.action, 'system');
+      });
+    }
+    await t.test('current receipt reconciles once per retry and retains both records until activation succeeds', async () => {
+      await stage(true);
+      active = true;
+      retireOnStatus = false;
+      failFence = true;
+      status = 'committedCurrent';
+      calls.length = 0;
+      assert.equal(await resume(), 'interrupted');
+      assert.equal((await gateway.pendingRecovery())?.action, 'system');
+      assert.equal(await readerSystemMigrationNeedsRecovery(appDir), true);
+      assert.deepEqual(calls, [...query, 'activate']);
+      calls.length = 0;
+      failFence = false;
+      assert.equal(await resume(), 'restored');
+      assert.equal(await resume(), 'none');
+      assert.deepEqual(calls, [...query, 'activate']);
+      assert.equal(await gateway.pendingRecovery(), undefined);
+    });
+    await t.test('missing receipt dispatches once and leaves activation to the runtime', async () => {
+      await stage(true);
+      status = 'missing';
+      calls.length = 0;
+      assert.equal(await resume(), 'restored');
+      assert.equal(await resume(), 'none');
+      assert.deepEqual(calls, [...query, 'library.package.restore.apply', 'library.package.restore.status']);
+      assert.equal(await gateway.pendingRecovery(), undefined);
+    });
+    for (const [boundary, receipt] of [['queued', 'committedCurrent'], ['reply', 'committedCurrent'],
+      ['readback', 'committedCurrent'], ['readback', 'committedHistorical']]) {
+      await t.test('owner retires at ' + boundary + ', receipt=' + receipt, async () => {
+        await stage(true);
+        const journal = await readFile(join(recoveryDir, 'restore.json'));
+        status = 'missing';
+        active = true;
+        afterWrite = receipt;
+        retireAt = boundary;
+        calls.length = 0;
+        assert.equal(await resume(), 'interrupted');
+        assert.equal(await readerSystemMigrationNeedsRecovery(appDir), true);
+        assert.deepEqual(calls, [...query, ...(boundary === 'queued' ? [] : ['library.package.restore.apply']),
+          ...(boundary === 'readback' ? ['library.package.restore.status'] : [])]);
+        assert.deepEqual(await readFile(join(recoveryDir, 'restore.json')), journal);
+        assert.deepEqual(await readFile(join(recoveryDir, 'pending.readerbackup')), bytes);
+        assert.equal(await readFile(join(recoveryDir, 'rollback.metadata'), 'utf8'), content);
+        assert.deepEqual(await readFile(payload), bytes);
+        retireAt = '';
+        active = true;
+        calls.length = 0;
+        assert.equal(await resume(), receipt === 'committedHistorical' ? 'restoredHistorical' : 'restored');
+        assert.equal(calls.filter(m => m === 'library.package.restore.apply').length, boundary === 'queued' ? 1 : 0);
+        assert.equal(await gateway.pendingRecovery(), undefined);
+        assert.equal(await readerSystemMigrationNeedsRecovery(appDir), false);
+      });
+    }
+    for (const boundary of ['core.info', 'library.package.export']) {
+      await t.test('retirement while preparing rollback stops at ' + boundary, async () => {
+        await stage(false);
+        status = 'missing';
+        active = true;
+        retireAt = boundary;
+        calls.length = 0;
+        assert.equal(await resume(), 'interrupted');
+        assert.equal(active, false);
+        assert.equal(calls.at(-1), boundary);
+        assert.equal(await readerSystemMigrationNeedsRecovery(appDir), true);
+        assert.deepEqual(await readFile(payload), bytes);
+        assert.equal(await gateway.pendingRecovery(), undefined);
+      });
+    }
+    await t.test('retiring while rereading the final manifest preserves migration for the next owner', async () => {
+      await stage(false);
+      status = 'committedHistorical';
+      active = true;
+      retireAt = '';
+      calls.length = 0;
+      const globals = globalThis as Record<string, unknown>;
+      globals.__topoFsHooks = { beforeStat() {
+        if (calls.at(-1) === 'library.package.restore.status') active = false;
+      } };
+      try {
+        assert.equal(await resume(), 'interrupted');
+        assert.equal(active, false);
+        assert.deepEqual(calls, query);
+        assert.equal(await readerSystemMigrationNeedsRecovery(appDir), true);
+        assert.deepEqual(await readFile(payload), bytes);
+      } finally {
+        delete globals.__topoFsHooks;
+      }
+      active = true;
+      assert.equal(await resume(), 'restoredHistorical');
+      assert.equal(await readerSystemMigrationNeedsRecovery(appDir), false);
+    });
+    await t.test('ordinary UI admission ends at dispatch even if the page retires after acceptance', async () => {
+      expectedOperationId = 'quarantined-v1-01234567-89ab-cdef-0123-456789abcdef';
+      await writeFile(join(recoveryDir, 'pending.readerbackup'), bytes);
+      await writeFile(join(recoveryDir, 'rollback.metadata'), content);
+      await writeFile(join(recoveryDir, 'restore.json'), JSON.stringify({
+        schemaVersion: 1, operationId: expectedOperationId, packageSha256, bundleSha256,
+        rollbackKind: 'portable', rollbackSha256: packageSha256,
+      }));
+      calls.length = 0;
+      status = 'missing';
+      afterWrite = 'committedCurrent';
+      retireAt = 'reply';
+      const outcome = await gateway.resumePackage(secret, async () => {
+        if (!active) throw new Error('Page closed');
+      });
+      assert.equal(active, false);
+      assert.equal(outcome.state, 'restored');
+      assert.deepEqual(calls, [...query, 'library.package.restore.apply', 'library.package.restore.status']);
+      assert.equal(await gateway.pendingRecovery(), undefined);
+    });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('System restore retains an interrupted original book and resumes from the last exact receipt', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'reader-system-original-'));
+  try {
+    const recovery = join(root, 'reader-local-recovery');
+    const pending = applicationSystemMigrationPendingDirectory(root);
+    await mkdir(recovery);
+    await mkdir(pending);
+    const secret = 'a'.repeat(64);
+    const original = Buffer.from('第一章\n正文');
+    const sha256 = createHash('sha256').update(original).digest('hex');
+    const bookId = 'local:' + sha256;
+    const row = { bookId, original: { sha256, byteLength: original.length, sourceFormat: 'txt' } };
+    const content = JSON.stringify({ books: [bookId] });
+    const packageSha256 = createHash('sha256').update(content).digest('hex');
+    const header = Buffer.from(JSON.stringify({ content, packageSha256, rows: [{ ...row, included: true }] }));
+    const path = join(root, 'backup.readerbackup');
+    await sealRecoveryFile(path, secret, async emit => {
+      const size = Buffer.alloc(4);
+      size.writeUInt32BE(header.length);
+      await emit(size);
+      await emit(header);
+      await emit(original);
+    });
+    const bytes = await readFile(path);
+    const hash = createHash('sha256').update(bytes).digest('hex');
+    const operationId = 'quarantined-v1-' + [hash.slice(0, 8), hash.slice(8, 12), hash.slice(12, 16),
+      hash.slice(16, 20), hash.slice(20, 32)].join('-');
+    const journal = JSON.stringify({ schemaVersion: 1, origin: 'system', operationId, packageSha256,
+      bundleSha256: hash, rollbackKind: 'portable', rollbackSha256: packageSha256 });
+    // Drive only lifecycle timing. Receipt states and transitions are also checked against real Core in T1.
+    for (const stop of ['activate', 'missing', 'prepare', 'commit', 'parse', 'queued persist', 'persist',
+      'persisted', 'queued finalize', 'finalize', 'finalized', 'historical']) {
+      await t.test('retire at ' + stop, async () => {
+        await writeFile(join(pending, hash + '.readerbackup'), bytes);
+        await writeFile(join(pending, 'manifest.json'), JSON.stringify({ format: 'reader.system-migration', version: 1,
+          secret, packageSha256: hash, packageBytes: bytes.length, includeOriginals: true }));
+        await writeFile(join(recovery, 'pending.readerbackup'), bytes);
+        await writeFile(join(recovery, 'restore.json'), journal);
+        await writeFile(join(recovery, 'rollback.metadata'), content);
+        let active = true;
+        let restarting = false;
+        let status = 'missing';
+        let prepared = 0;
+        let discarded = 0;
+        let historical = false;
+        const late: string[] = [];
+        const writes: string[] = [];
+        const step = (label: string) => {
+          if (!active) late.push(label);
+          if (!restarting && stop === label) active = false;
+        };
+        const runtime = {
+          getUIAbilityContext: () => ({ filesDir: root, getApplicationContext: () => ({ filesDir: root }) }),
+          async reconcileLibraryActivationFence() { step('activate'); return []; },
+          localBooks: {
+            async prepareSystemLocalBookInput(path: string) {
+              step('prepare');
+              prepared++;
+              return { state: 'ready', input: { bookId, path, fileName: 'book.txt' } };
+            },
+            async commitLocalBookInput(input: { path: string }) { step('commit'); return { path: input.path }; },
+            async discardLocalBookInput() { discarded++; },
+          },
+          async request(method: string, params: Record<string, unknown>, options: { canDispatch?: () => boolean }) {
+            if (method === 'library.package.inspect') return { data: {
+              packageSha256, scope: 'coreLibraryMetadata', localOriginals: [row],
+            } };
+            if (method === 'library.package.restore.status') {
+              step('parent');
+              return { data: { operationId, packageSha256, status: historical ? 'committedHistorical' : 'committedCurrent' } };
+            }
+            if (method === 'library.resource.restore.status') {
+              historical = stop === 'historical';
+              step(historical ? 'historical' : status);
+              return { data: { binding: params.binding, status, parentStatus: historical ? 'historical' : 'current',
+                originalExpectation: { basis: 'original' }, rollbackToken: { transaction: 'restoring' } } };
+            }
+            if (method === 'import.parse') { step('parse'); return { data: { bookId } }; }
+            const write = method === 'library.resource.restore.persist' ? 'persist' : 'finalize';
+            assert.ok(method === 'library.resource.restore.persist' || method === 'import.finalize');
+            step('queued ' + write);
+            if (options.canDispatch?.() === false) throw new Error('Retired before dispatch');
+            writes.push(write);
+            status = write === 'persist' ? 'persisted' : 'finalized';
+            step(write);
+            return { data: {} };
+          },
+        };
+        const resume = () => resumeReaderSystemMigration(root, runtime as never, () => active);
+        assert.equal(await resume(), 'interrupted');
+        assert.equal(active, false, 'injected timing was reached');
+        assert.deepEqual(late, []);
+        assert.equal(prepared, discarded);
+        assert.equal(await readFile(join(recovery, 'restore.json'), 'utf8'), journal);
+        assert.deepEqual(await readFile(join(recovery, 'pending.readerbackup')), bytes);
+        assert.equal(await readFile(join(recovery, 'rollback.metadata'), 'utf8'), content);
+        assert.equal(await readerSystemMigrationNeedsRecovery(root), true);
+        restarting = true;
+        active = true;
+        assert.equal(await resume(), historical ? 'restoredHistorical' : 'restored');
+        assert.equal(await resume(), 'none');
+        assert.deepEqual(writes, historical ? [] : ['persist', 'finalize']);
+        assert.equal(prepared, discarded);
+        await assert.rejects(readFile(join(recovery, 'restore.json')), { code: 'ENOENT' });
+      });
+    }
   } finally {
     await rm(root, { recursive: true, force: true });
   }

@@ -51,6 +51,7 @@ export class ReaderRuntimeDirectExecutor {
     const replacesLibrary = preparationEffect === 'runtime.storage.apply' || preparationEffect === 'runtime.storage.restore';
     const preparations = this.ports.readingEntryPreparations();
     let dispatched = false;
+    let historicalReplay = false;
     try {
       await this.ports.start();
       const runtime = this.ports.currentRuntime();
@@ -107,12 +108,25 @@ export class ReaderRuntimeDirectExecutor {
               }
               throw error as Error;
             }
+            if (method === 'library.package.restore.apply') {
+              const receipt = result.data;
+              const operationId = params['operationId'], sha = params['packageSha256'];
+              if (typeof operationId !== 'string' || operationId.trim() === '' || receipt['operationId'] !== operationId ||
+                typeof sha !== 'string' || !/^[0-9a-f]{64}$/.test(sha) || receipt['packageSha256'] !== sha ||
+                (receipt['status'] !== 'committedCurrent' && receipt['status'] !== 'committedHistorical')) {
+                throw new Error('Library restore receipt is unconfirmed');
+              }
+              if (receipt['status'] === 'committedHistorical') {
+                historicalReplay = true;
+                return result;
+              }
+            }
             observeReplacement();
             try { await confirm(); }
             catch (error) { reconciliationFailure = error as Error; throw reconciliationFailure; }
             return result;
           }).catch((error: Error): never => { throw reconciliationFailure ?? error; });
-        }, (): boolean => !dispatched || rejectedBeforeExecution);
+        }, (): boolean => !dispatched || rejectedBeforeExecution || historicalReplay);
       }
       options.onDispatch?.();
       if (!canDispatch()) throw new BookRequestNotDispatchedError('Reader Core request was not dispatched');
@@ -144,7 +158,7 @@ export class ReaderRuntimeDirectExecutor {
         preparationEffect === 'replace.undo' || preparationEffect === 'reader.chinese-conversion.put')) {
         this.ports.wakeReadingPreparations();
       }
-      if (dispatched && refreshesSourceManagementAfterRequest(effect.method)) {
+      if (dispatched && !historicalReplay && refreshesSourceManagementAfterRequest(effect.method)) {
         this.ports.notifySourceManagementChanged();
       }
     }

@@ -589,6 +589,13 @@ test('Track 2D Gap 3 (real Core): portable committedHistorical and retired-owner
       assert.equal((await target.request('library.package.restore.status', {
         operationId: op1, packageSha256: firstArchive.packageSha256,
       })).data['status'], 'committedHistorical');
+      const replay = await target.request('library.package.restore.apply', {
+        operationId: op1, packageSha256: firstArchive.packageSha256, content: firstArchive.content,
+        password, quarantineRestoredRules: true,
+      });
+      assert.deepEqual(replay.data, {
+        operationId: op1, packageSha256: firstArchive.packageSha256, status: 'committedHistorical',
+      });
 
       const header = new TextEncoder().encode(JSON.stringify({ ...firstArchive, rows: [] }));
       const lenPrefix = new Uint8Array(4);
@@ -610,9 +617,17 @@ test('Track 2D Gap 3 (real Core): portable committedHistorical and retired-owner
         unprotected: true,
       }), 'utf8');
 
-      const gateway = new LocalRecoveryGateway(target as never);
+      const fences: boolean[] = [];
+      const gateway = new LocalRecoveryGateway({
+        ...target,
+        async reconcileLibraryActivationFence(force: boolean) { fences.push(force); return []; },
+      } as never);
       const outcome = await gateway.resumePackage('');
-      assert.equal(outcome.state, 'restored');
+      assert.equal(outcome.state, 'restoredHistorical');
+      assert.deepEqual(fences, []);
+      assert.equal((await target.request('library.package.restore.status', {
+        operationId: op2, packageSha256: secondArchive.packageSha256,
+      })).data['status'], 'committedCurrent');
       assert.equal(await gateway.pendingRecovery(), undefined);
       await assert.rejects(readFile(journalPath, 'utf8'));
     } finally {
@@ -775,7 +790,7 @@ test('Track 2D Gap 3 (real Core): portable committedHistorical and retired-owner
 
       const gateway = new LocalRecoveryGateway(runtime as never);
       const outcome = await gateway.resumePackage('');
-      assert.equal(outcome.state, 'restored');
+      assert.equal(outcome.state, 'restoredHistorical');
       assert.equal(superseded, true);
       assert.equal(await gateway.pendingRecovery(), undefined);
       await assert.rejects(readFile(journalPath, 'utf8'));
@@ -894,7 +909,7 @@ test('Track 2D Gap 3 (real Core): portable committedHistorical and retired-owner
       assert.equal(resAfter.data['parentStatus'], 'historical');
 
       const outcome = await firstGateway.resumePackage('');
-      assert.equal(outcome.state, 'restored');
+      assert.equal(outcome.state, 'restoredHistorical');
       assert.equal(await firstGateway.pendingRecovery(), undefined);
       await assert.rejects(readFile(journalPath, 'utf8'));
     } finally {

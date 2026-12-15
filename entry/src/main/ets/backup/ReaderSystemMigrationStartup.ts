@@ -9,7 +9,7 @@ import {
 export { readerSystemMigrationNeedsRecovery };
 import type { ReaderSystemMigrationManifest } from './ReaderSystemMigrationPolicy';
 
-export type ReaderSystemMigrationStartupResult = 'none' | 'restored' | 'interrupted';
+export type ReaderSystemMigrationStartupResult = 'none' | 'restored' | 'restoredHistorical' | 'interrupted';
 
 /** Called after the app's storage admission, before publishing reading settings. */
 export async function resumeReaderSystemMigration(applicationFilesDir: string, owner: ReaderRuntimeOwner,
@@ -37,9 +37,9 @@ export async function resumeReaderSystemMigration(applicationFilesDir: string, o
         await copySystemMigrationPayload(systemMigrationPendingPayload(directory, resolved), dest, resolved, current);
         return current();
       }, current);
-    if (outcome.state !== 'restored' || !current()) return 'interrupted';
-    await finishSystemMigration(directory, resolved);
-    return 'restored';
+    if ((outcome.state !== 'restored' && outcome.state !== 'restoredHistorical') || !current()) return 'interrupted';
+    await finishSystemMigration(directory, resolved, current);
+    return outcome.state;
   } catch (_) { return 'interrupted'; }
 }
 

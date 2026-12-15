@@ -8,6 +8,7 @@ interface LibraryHarness {
   config: Record<string, unknown>;
   archives: Array<{ providerIdentity: string; fileName: string; canDelete: boolean }>;
   removeResult?: { state: string };
+  restoreResult?: { state: 'restored' | 'restoredHistorical' };
   listError?: Error;
   listResult?: { state: string; archives?: Array<{ providerIdentity: string; fileName: string; canDelete: boolean }> };
   feedbackMessages: string[];
@@ -43,6 +44,8 @@ function createHarness(): { harness: LibraryHarness; gateway: SyncGateway } {
         return 'done';
       },
       cancelLibraryPreview() {},
+      async previewLibraryBackup() { return { state: 'preview' }; },
+      async restoreLibraryBackup() { return harness.restoreResult; },
       async listLibraryArchives() {
         if (harness.listError) throw harness.listError;
         if (harness.listResult) return harness.listResult;
@@ -58,6 +61,32 @@ function createHarness(): { harness: LibraryHarness; gateway: SyncGateway } {
 
   return { harness, gateway };
 }
+
+test('WebDAV feedback distinguishes historical receipts and clears the preview after either terminal state', async () => {
+  const { harness, gateway } = createHarness();
+  let refreshes = 0;
+  const controller = new WebDavLibraryPanelController({
+    gateway, recovery: {} as never,
+    isInputAllowed: () => true, isExternalBusy: () => false,
+    onNotice: message => harness.feedbackMessages.push(message),
+    onRestoreStateChanged: () => { refreshes += 1; },
+    onConfigurationChanged: () => {}, onRetireAlert: () => {}, onResetFeedback: () => {},
+    onSyncState: () => {}, onOpenConfig: () => false,
+  });
+  controller.mounted = true;
+  await controller.load(controller.opening);
+  for (const state of ['restoredHistorical', 'restored'] as const) {
+    harness.restoreResult = { state };
+    await controller.run('inspect');
+    assert.equal(controller.preview?.state, 'preview');
+    assert.equal(controller.requestInFlight(), false);
+    assert.equal(controller.canAct(), true);
+    await controller.run('apply');
+    assert.equal(controller.preview, undefined);
+  }
+  assert.deepEqual(harness.feedbackMessages, ['这次恢复已被后续操作替代。', '阅读库已恢复']);
+  assert.equal(refreshes, 2);
+});
 
 test('Audit A 7.3/7.4/7.5: WebDavLibraryPanelController preserves prior valid config on load() failure and isolates delete ACK from listLibraryArchives() failure', async () => {
   const { harness, gateway } = createHarness();

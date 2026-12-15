@@ -1,6 +1,7 @@
 import type { JsonObject } from '@reader/core-harmony';
 import util from '@ohos.util';
 import url from '@ohos.url';
+import type { LocalRecoveryOutcomeState } from '../../../common/LocalRecoveryFormat';
 import type { SyncHostConfigurationGateway } from './SyncHostConfiguration';
 import type { SyncPresentationFacts } from './SyncOperationProjection';
 import type { WebDavArchiveRow, WebDavLibraryBackup } from './WebDavLibraryBackup';
@@ -157,9 +158,7 @@ export interface SyncRestoreResult {
   error?: string;
 }
 
-export type SyncRecoveryOutcomeState =
-  'cancelled' | 'passphraseRequired' | 'preview' | 'exported' | 'restored' | 'rolledBack' |
-  'interrupted' | 'rejected' | 'failed' | 'tooLarge';
+export type SyncRecoveryOutcomeState = LocalRecoveryOutcomeState;
 
 export type SyncLibraryBackupState = SyncRecoveryOutcomeState | 'notConfigured' | 'authentication' | 'unchanged' |
   'readOnly' | 'empty' | 'missingDirectory' | 'providerChanged' | 'conflict' | 'unconfirmed' |

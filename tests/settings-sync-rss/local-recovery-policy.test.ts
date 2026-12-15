@@ -73,6 +73,8 @@ test('localRecoveryConfirmationText and formatLocalRecoveryOutcomeMessage cover 
     formatLocalRecoveryOutcomeMessage({ state: 'restored', included: 2, missing: 1 }),
     '阅读库已恢复。包含原书 2 本，缺少原书 1 本。',
   );
+  assert.equal(formatLocalRecoveryOutcomeMessage({ state: 'restoredHistorical' }),
+    '这次恢复已被后续操作替代。');
   const interruptedMessage = formatLocalRecoveryOutcomeMessage({ state: 'interrupted' });
   assert.equal(typeof interruptedMessage, 'string');
   assert.ok((interruptedMessage ?? '').length > 0, 'interrupted outcome must surface explicit user feedback');

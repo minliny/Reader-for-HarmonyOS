@@ -1,3 +1,4 @@
+import { HISTORICAL_RECOVERY_MESSAGE } from '../../../common/LocalRecoveryFormat';
 import type { LocalRecoveryGateway as LocalRecoveryClient } from '../../bookshelf/application/LocalRecoveryGateway';
 import type { SyncGateway } from '../application/SyncGateway';
 import type {
@@ -30,6 +31,7 @@ const MESSAGES: ReadonlyMap<SyncLibraryBackupState, string> = new Map<SyncLibrar
   ['retirementCompleted', '所选旧备份已清理'],
   ['cleanupFailed', '远端旧包清理未完成，请重试'],
   ['restored', '阅读库已恢复'],
+  ['restoredHistorical', HISTORICAL_RECOVERY_MESSAGE],
   ['cancelled', '已取消 WebDAV 操作'],
   ['notConfigured', '请先保存 WebDAV 配置'],
   ['authentication', 'WebDAV 认证失效，请更新账号和密码'],
@@ -189,10 +191,21 @@ export class WebDavLibraryPanelController {
     if (!this.canUseServer() || (this.preview !== undefined) !== (action === 'apply')) return;
     if (action === 'remove' && (row?.canDelete !== true || this.readOnly || this.deletionUnavailable)) return;
     const opening = this.opening;
-    const current = (): boolean => this.admitted(opening);
     this.action = action;
-    this.ports.onResetFeedback();
-    this.ports.onSyncState();
+    try {
+      this.ports.onResetFeedback();
+      this.ports.onSyncState();
+      await this.performAction(opening, action, row);
+    } finally {
+      if (this.current(opening)) {
+        this.action = undefined;
+        this.ports.onSyncState();
+      }
+    }
+  }
+
+  private async performAction(opening: number, action: WebDavLibraryAction, row?: SyncLibraryArchiveRow): Promise<void> {
+    const current = (): boolean => this.admitted(opening);
     const library = this.ports.gateway.library;
     let shouldReloadConfig = false;
     let shouldRefreshArchives = false;
@@ -237,27 +250,19 @@ export class WebDavLibraryPanelController {
     } catch (_) {
       if (current()) this.ports.onNotice('WebDAV 操作未完成，请重试');
     }
-    try {
-      if (shouldReloadConfig && current()) await this.load(opening);
-      if (shouldRefreshArchives && current()) {
-        try {
-          const list = await library.listLibraryArchives(current);
-          if (current()) {
-            if (list.state === 'listed' || list.state === 'empty') {
-              this.archives = list.archives ?? [];
-              this.archiveRefreshError = false;
-            } else {
-              this.archiveRefreshError = true;
-            }
-          }
-        } catch (_) {
-          if (current()) this.archiveRefreshError = true;
+    if (shouldReloadConfig && current()) await this.load(opening);
+    if (shouldRefreshArchives && current()) {
+      try {
+        const list = await library.listLibraryArchives(current);
+        if (!current()) return;
+        if (list.state === 'listed' || list.state === 'empty') {
+          this.archives = list.archives ?? [];
+          this.archiveRefreshError = false;
+        } else {
+          this.archiveRefreshError = true;
         }
-      }
-    } finally {
-      if (this.current(opening)) {
-        this.action = undefined;
-        this.ports.onSyncState();
+      } catch (_) {
+        if (current()) this.archiveRefreshError = true;
       }
     }
   }

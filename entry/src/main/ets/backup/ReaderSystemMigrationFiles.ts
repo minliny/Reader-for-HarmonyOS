@@ -135,9 +135,11 @@ async function stageSystemMigrationOnce(incoming: string, pending: string): Prom
   }
 }
 
-export async function finishSystemMigration(pending: string, expected: ReaderSystemMigrationManifest): Promise<void> {
+export async function finishSystemMigration(pending: string, expected: ReaderSystemMigrationManifest,
+  current: () => boolean): Promise<void> {
   const manifest = await readSystemMigrationManifest(pending);
   if (manifest === undefined || !sameReaderSystemMigration(manifest, expected)) throw new Error('SYSTEM_MIGRATION_JOURNAL_CHANGED');
+  if (!current()) throw new Error('SYSTEM_MIGRATION_RETIRED');
   try {
     await fileIo.unlink(`${pending}/${READER_SYSTEM_MIGRATION_MANIFEST}`);
     const folder = await fileIo.open(pending, fileIo.OpenMode.READ_ONLY);

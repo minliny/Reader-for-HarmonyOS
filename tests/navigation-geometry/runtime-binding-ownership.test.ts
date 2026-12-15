@@ -1083,6 +1083,49 @@ test('library replacement drains the whole active removal before suspending leas
   }
 });
 
+test('package restore activates only an exact current receipt and leaves an exact historical replay inert', async t => {
+  // Core replay and first-apply shapes are exercised in system-migration-topology-receipts.test.ts.
+  const method = 'library.package.restore.apply';
+  const params = { operationId: 'quarantined-v1-12341234-1234-1234-1234-123412341234',
+    packageSha256: 'c'.repeat(64), content: 'sealed package', password: 'fixture', quarantineRestoredRules: true };
+  for (const variant of ['current', 'historical', 'wrong id', 'wrong hash', 'unknown']) {
+    await t.test(variant, async () => {
+      const filesDir = await mkdtemp(join(tmpdir(), 'reader-restore-identity-'));
+      const owner = ReaderRuntimeOwner.install({ filesDir, cacheDir: filesDir } as never);
+      const sidecar = join(filesDir, 'reader-manga-source-switch-intent-v1.json');
+      const bytes = JSON.stringify({ bookId: 'active-unscoped' });
+      const data = {
+        operationId: variant === 'wrong id' ? 'different' : params.operationId,
+        packageSha256: variant === 'wrong hash' ? 'd'.repeat(64) : params.packageSha256,
+        status: variant === 'current' ? 'committedCurrent' : variant === 'unknown' ? 'unknown' : 'committedHistorical',
+      };
+      try {
+        await owner.start();
+        await writeFile(sidecar, bytes);
+        const previous = owner.currentLibraryActivationChecker();
+        const revision = owner.sourceManagementCatalogRevision();
+        spy.coreRequest = async actualMethod => {
+          assert.equal(actualMethod, method);
+          return { data };
+        };
+        const request = owner.request(method, params);
+        if (variant === 'current' || variant === 'historical') assert.deepEqual((await request).data, data);
+        else await assert.rejects(request, /restore receipt/i);
+        assert.equal(previous(), variant === 'historical');
+        if (variant === 'historical') assert.equal(owner.sourceManagementCatalogRevision(), revision);
+        if (variant === 'current') assert.ok(owner.sourceManagementCatalogRevision() > revision);
+        assert.equal(owner.currentLibraryActivationChecker()(), true);
+        if (variant === 'current') await assert.rejects(readFile(sidecar), { code: 'ENOENT' });
+        else assert.equal(await readFile(sidecar, 'utf8'), bytes);
+      } finally {
+        delete spy.coreRequest;
+        await owner.close();
+        await rm(filesDir, { recursive: true, force: true });
+      }
+    });
+  }
+});
+
 test('library replacement reconciles typed committed errors and retains sidecars on unknown outcomes', async t => {
   for (const terminal of ['Core reports committed', 'transport outcome unknown', 'legacy invalid params without pre-execution proof']) {
     await t.test(terminal, async () => {
