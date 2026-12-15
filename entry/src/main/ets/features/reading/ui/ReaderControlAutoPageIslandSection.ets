@@ -17,9 +17,7 @@ import {
   readerAutoPageTimerProgressPercent,
   type ReaderAutoPageStatus,
 } from './ReaderAutoPageState';
-import { readerControlPlaybackSourceKind } from './ReaderControlLayout';
 import type { ReaderControlForm } from '../presentation/ReaderControlState';
-import type { ReaderSessionMorphSourceKind } from './ReaderSessionMorphState';
 
 function readerControlAutoPageStripStatus(status: ReaderAutoPageStatus, speedSeconds: number): string {
   if (status === 'running') return `自动翻页中 · ${speedSeconds}s`;
@@ -43,7 +41,6 @@ export struct ReaderControlAutoPageIslandSection {
   @Prop playbackOnly: boolean = false;
   @Prop sourceOnly: 'none' | 'quick' | 'full' = 'none';
   @Prop sourceDetached: boolean = false;
-  @Prop sourceHandoffPending: boolean = false;
   @Prop sourceTransferGeneration: number = 0;
   @Prop availableWidth: number = 286;
   @Prop availableHeight: number = 190;
@@ -71,8 +68,6 @@ export struct ReaderControlAutoPageIslandSection {
   scroller: Scroller = new Scroller();
   @State private scrollStartRevision: number = 0;
 
-  onMorphActorVisible: (kind: ReaderSessionMorphSourceKind) => void =
-    (_kind: ReaderSessionMorphSourceKind): void => {};
   onMorphActorRetired: (generation: number, actorId: string) => void =
     (_generation: number, _actorId: string): void => {};
   onMeasureActor: (area: Area) => void = (_area: Area): void => {};
@@ -117,11 +112,6 @@ export struct ReaderControlAutoPageIslandSection {
     Column({ space: 6 }) {
       if (!this.sourceDetached) {
         this.islandPlayback();
-      } else if (this.sourceHandoffPending) {
-        Blank().width(this.availableWidth).height(READER_ISLAND_C1_STRIP_HEIGHT)
-          .onVisibleAreaChange([0, .01, 1], (visible: boolean, ratio: number): void => {
-            if (visible && ratio > 0) this.onMorphActorVisible(readerControlPlaybackSourceKind('autoPage', this.form));
-          });
       } else {
         Blank().height(READER_ISLAND_C1_STRIP_HEIGHT);
       }
@@ -182,6 +172,7 @@ export struct ReaderControlAutoPageIslandSection {
     Stack() { this.islandPlaybackContents(); }
       .id(this.actorIdValue).width(this.availableWidth).height(READER_ISLAND_C1_STRIP_HEIGHT)
       .onDisAppear((): void => {
+        this.onReportActorVisible(false, 0);
         if (this.sourceDetached && this.sourceTransferGeneration > 0) {
           this.onMorphActorRetired(this.sourceTransferGeneration, this.actorIdValue);
         }

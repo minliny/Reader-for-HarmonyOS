@@ -242,6 +242,9 @@ export class ReaderControlPanelRuntimeHost {
     this.temporaryInputKind = '';
     this.temporaryInputScope = '';
     this.endInlineEditing = undefined;
+    this.launchSourceVisibleGeneration = 0;
+    this.launchSourceVisibleKind = undefined;
+    this.launchSourceReadyGeneration = 0;
   }
 
   private hostTiming(): ReaderControlHostTiming {
@@ -560,6 +563,7 @@ export class ReaderControlPanelRuntimeHost {
     if (sample === undefined) {
       this.launchSourceVisibleGeneration = 0;
       this.launchSourceVisibleKind = undefined;
+      this.launchSourceReadyGeneration = 0;
       return;
     }
     const generation = this.host.facts().launch.generation;
@@ -583,9 +587,9 @@ export class ReaderControlPanelRuntimeHost {
   }
 
   onLaunchSourceVisible(kind: ReaderSessionMorphSourceKind): void {
-    const generation = this.host.facts().launch.generation;
-    if (generation <= 0) return;
-    this.launchSourceVisibleGeneration = generation;
+    const launch = this.host.facts().launch;
+    if (launch.generation <= 0 || !launch.recovering) return;
+    this.launchSourceVisibleGeneration = launch.generation;
     this.launchSourceVisibleKind = kind;
     this.confirmLaunchSourceReady();
   }
@@ -636,7 +640,8 @@ export class ReaderControlPanelRuntimeHost {
 
   confirmLaunchSourceReady(): void {
     const launch = this.host.facts().launch;
-    if (launch.sample === undefined || launch.generation <= 0 || this.launchSourceReadyGeneration === launch.generation) return;
+    if (launch.sample === undefined || launch.generation <= 0 || !launch.recovering ||
+      this.launchSourceReadyGeneration === launch.generation) return;
     if (this.launchSourceVisibleGeneration === launch.generation && this.launchSourceVisibleKind === launch.sourceKind) {
       this.launchSourceReadyGeneration = launch.generation;
       this.host.intent({ kind: 'launchSourceReady', generation: launch.generation });

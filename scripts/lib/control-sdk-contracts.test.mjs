@@ -1786,3 +1786,64 @@ test('P1-B #5 SourceJourneySurface filter trigger restores press feedback and fi
   const footerMethod = method(journeyTree, 'groupSelectorSheetFooter');
   assert.equal(componentsInNode(footerMethod, 'SourceActionButton').length, 2);
 });
+
+test('P1-C2 reverse handoff removes Blank onMorphActorVisible false-ready and shares real-actor readiness across AutoPage and TTS', () => {
+  const autoIslandTree = source('features/reading/ui/ReaderControlAutoPageIslandSection');
+  const autoIslandStruct = findNodes(autoIslandTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'ReaderControlAutoPageIslandSection')[0];
+  const autoContentTree = source('features/reading/ui/ReaderControlAutoPageContent');
+  const autoContentStruct = findNodes(autoContentTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'ReaderControlAutoPageContent')[0];
+  const ttsTree = source('features/reading/ui/ReaderControlTtsContent');
+  const ttsStruct = findNodes(ttsTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'ReaderControlTtsContent')[0];
+  const moduleTree = source('features/reading/ui/ReaderControlPanelModuleContent');
+
+  // 1) Neither AutoPage islandRows nor TTS morphActorPlayback attaches onVisibleAreaChange or onMorphActorVisible to Blank()
+  for (const [label, container] of [
+    ['ReaderControlAutoPageIslandSection.islandRows', method(autoIslandStruct, 'islandRows')],
+    ['ReaderControlTtsContent.morphActorPlayback', method(ttsStruct, 'morphActorPlayback')],
+  ]) {
+    const blanks = componentAttributes(container, 'Blank');
+    assert.ok(blanks.length >= 1, `${label} must retain Blank layout spacer while detached`);
+    for (const { component, attributes } of blanks) {
+      assert.equal(attributes.has('onVisibleAreaChange'), false, `${label} Blank() must not attach onVisibleAreaChange`);
+      const chainText = componentChainCalls(component).map(c => c.args.map(a => a.getText()).join(',')).join('\n');
+      assert.equal(chainText.includes('onMorphActorVisible'), false, `${label} Blank() must not call onMorphActorVisible`);
+    }
+  }
+
+  // 2) Real playback strip actors attach onVisibleAreaChange
+  const autoPlaybackStacks = componentAttributes(method(autoIslandStruct, 'islandPlayback'), 'Stack');
+  assert.equal(autoPlaybackStacks.length, 1);
+  assert.equal(autoPlaybackStacks[0].attributes.has('onVisibleAreaChange'), true);
+  assert.equal(autoPlaybackStacks[0].attributes.has('onAreaChange'), true);
+
+  const ttsPlaybackCols = componentAttributes(method(ttsStruct, 'morphActorPlayback'), 'Column');
+  assert.equal(ttsPlaybackCols.length, 1);
+  assert.equal(ttsPlaybackCols[0].attributes.has('onVisibleAreaChange'), true);
+  assert.equal(ttsPlaybackCols[0].attributes.has('onAreaChange'), true);
+
+  // 3) sourceDetached only detaches when launch.ownsControls (not launch.recovering), so real bar mounts on handoffPending
+  const sourceDetachedFn = findNodes(moduleTree, node =>
+    ts.isFunctionDeclaration(node) && node.name?.text === 'sourceDetached')[0];
+  assert.ok(sourceDetachedFn, 'sourceDetached helper must exist in ReaderControlPanelModuleContent');
+  const detachedText = sourceDetachedFn.getText();
+  assert.ok(detachedText.includes('launch.ownsControls'), 'sourceDetached must check launch.ownsControls');
+  assert.equal(detachedText.includes('recovering'), false, 'sourceDetached must not keep actor detached during launch.recovering');
+
+  // 4) Both AutoPage and TTS gate onMorphActorVisible on real actor readiness and sourceHandoffPending
+  const autoObserveText = method(autoContentStruct, 'observeVisible').getText();
+  const autoMeasureText = method(autoContentStruct, 'measureActor').getText();
+  const autoEmitText = method(autoContentStruct, 'emitHandoffVisibleIfReady').getText();
+  assert.ok(autoObserveText.includes('emitHandoffVisibleIfReady'), 'AutoPage observeVisible must delegate to emitHandoffVisibleIfReady');
+  assert.ok(autoMeasureText.includes('emitHandoffVisibleIfReady'), 'AutoPage measureActor must delegate to emitHandoffVisibleIfReady');
+  assert.ok(autoEmitText.includes('this.sourceHandoffPending'), 'AutoPage emitHandoffVisibleIfReady must gate on this.sourceHandoffPending');
+  assert.ok(autoEmitText.includes('!this.actorVisible') || autoEmitText.includes('this.actorVisible'), 'AutoPage emitHandoffVisibleIfReady must gate on actorVisible');
+  assert.ok(autoEmitText.includes('this.onMorphActorVisible'), 'AutoPage emitHandoffVisibleIfReady must call onMorphActorVisible');
+
+  const ttsUpdateText = method(ttsStruct, 'updateActor').getText();
+  assert.ok(ttsUpdateText.includes('this.sourceHandoffPending'), 'TTS updateActor must gate onMorphActorVisible on this.sourceHandoffPending');
+  assert.ok(ttsUpdateText.includes('this.actorVisible'), 'TTS updateActor must gate onMorphActorVisible on this.actorVisible');
+  assert.ok(ttsUpdateText.includes('this.onMorphActorVisible'), 'TTS updateActor must call onMorphActorVisible');
+});
