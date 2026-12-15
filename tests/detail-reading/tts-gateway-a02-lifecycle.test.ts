@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import {
   flushRegisteredLibraryCaches,
   flushRuntimeCloseResets,
@@ -33,13 +34,17 @@ class FakeRuntimeOwner {
   static currentOwner: FakeRuntimeOwner | undefined;
   readonly filesDir: string;
   readonly activation = new ReaderLibraryActivationScope();
+  contextCalls: number = 0;
   constructor(filesDir: string) {
     this.filesDir = filesDir;
     FakeRuntimeOwner.currentOwner = ownerOrSelf(this);
   }
   static current() { return FakeRuntimeOwner.currentOwner!; }
   static isCurrent(owner: FakeRuntimeOwner) { return FakeRuntimeOwner.currentOwner === owner; }
-  getUIAbilityContext() { return { filesDir: this.filesDir }; }
+  getUIAbilityContext() {
+    this.contextCalls += 1;
+    return { filesDir: this.filesDir };
+  }
   getAppearanceStore() {
     return {
       current: () => ({ appThemeMode: 'system', activeTheme: 'paper', dayTheme: 'paper', nightTheme: 'ink', font: 'system' }),
@@ -289,4 +294,225 @@ test('Audit A02: overlapping runtime close on same filesDir preserves successor 
     false,
     'disposing last ReaderTtsPreferenceHost must retire sharedStates entry without leak',
   );
+});
+
+test('Spec #6 & Standards #3: pending write survives last dispose() on same runtime, serializes across dispose/reopen, cleans up on library switch, and deduplicates close registration', async (t) => {
+  resetStrictHarmonyPreferences();
+  ReaderThemeHost.detach();
+  const dir = await mkdtemp(join(tmpdir(), 'reader-tts-spec6-'));
+  t.after(async () => {
+    ReaderThemeHost.detach();
+    delete (globalThis as Record<string, unknown>).__strictPrefsTest;
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const sharedStates = (ReaderTtsPreferencesGateway as unknown as {
+    sharedStates: Map<string, {
+      epoch: number;
+      retired: boolean;
+      activeInstances: number;
+      owner: unknown;
+      owners: WeakSet<object>;
+    }>;
+  }).sharedStates;
+  const keyPrefix = `${dir}\u0000`;
+
+  // 1. store.put rejects -> dispose() -> same-runtime reopen preserves pendingReconciliation + accepted -> retryAccepted() succeeds -> clean dispose() reclaims state.
+  const owner1 = new FakeRuntimeOwner(dir);
+  let failPut = true;
+  let failFlush = false;
+  const persisted = new Map<string, string>();
+  Object.assign(globalThis, {
+    __strictPrefsTest: {
+      storeOverride: () => ({
+        async get(k: string, fallback: unknown) { return persisted.has(k) ? persisted.get(k) : fallback; },
+        async put(k: string, v: string) {
+          if (failPut) throw new Error('PUT_FAILED');
+          persisted.set(k, v);
+        },
+        async flush() {
+          if (failFlush) throw new Error('FLUSH_FAILED');
+        },
+      }),
+    },
+  });
+
+  const gw1 = new ReaderTtsPreferencesGateway(owner1 as never);
+  await assert.rejects(() => gw1.patch({ keepScreenOn: true }), /PUT_FAILED/);
+  assert.equal(gw1.writeFacts().pendingReconciliation, true);
+  gw1.dispose();
+  assert.equal(
+    Array.from(sharedStates.keys()).some(k => k.startsWith(keyPrefix)),
+    true,
+    'state with pendingReconciliation must survive last dispose() in same runtime',
+  );
+
+  const gw2 = new ReaderTtsPreferencesGateway(owner1 as never);
+  assert.equal(gw2.writeFacts().pendingReconciliation, true);
+  assert.equal(gw2.writeFacts().accepted?.keepScreenOn, true);
+  assert.equal((await gw2.load()).keepScreenOn, true);
+
+  failPut = false;
+  const retried = await gw2.retryAccepted();
+  assert.equal(retried.keepScreenOn, true);
+  assert.equal(gw2.writeFacts().pendingReconciliation, false);
+  gw2.dispose();
+  assert.equal(
+    Array.from(sharedStates.keys()).some(k => k.startsWith(keyPrefix)),
+    false,
+    'clean dispose() after retryAccepted() must reclaim idle sharedStates entry',
+  );
+
+  // 2. flush throws -> pendingReconciliation survives dispose() + reopen (via ReaderTtsPreferenceHost) -> retryAccepted settles cleanly.
+  failFlush = true;
+  const gwFlush1 = new ReaderTtsPreferencesGateway(owner1 as never);
+  await assert.rejects(() => gwFlush1.patch({ backgroundPlayback: true }), /FLUSH_FAILED/);
+  assert.equal(gwFlush1.writeFacts().pendingReconciliation, true);
+  gwFlush1.dispose();
+
+  failFlush = false;
+  const notices: Array<{ message: string; canRetry: boolean; busy: boolean }> = [];
+  const gwFlush2 = new ReaderTtsPreferencesGateway(owner1 as never);
+  const hostFlush2 = new ReaderTtsPreferenceHost(gwFlush2, {
+    captureOwner: () => () => true,
+    voices: () => [],
+    publishVoices: () => {},
+    admit: () => {},
+    notice: (message, canRetry, busy = false) => { notices.push({ message, canRetry, busy }); },
+    log: () => {},
+  });
+  await hostFlush2.refreshMetadata(() => true, async () => {}, async () => [], () => {});
+  // Wait for retryPending's unawaited retryAccepted promise chain to settle and publish final non-busy notice.
+  for (let i = 0; i < 100 && !(notices.length >= 2 && notices.at(-1)?.busy === false && notices.at(-1)?.message === ''); i += 1) {
+    await nextTurn();
+  }
+  assert.equal(gwFlush2.writeFacts().pendingReconciliation, false);
+  assert.equal(gwFlush2.writeFacts().saved?.backgroundPlayback, true);
+  assert.equal(notices.at(-1)?.canRetry, false);
+  assert.equal(notices.at(-1)?.busy, false);
+  assert.equal(notices.at(-1)?.message, '');
+  hostFlush2.dispose();
+  assert.equal(Array.from(sharedStates.keys()).some(k => k.startsWith(keyPrefix)), false);
+
+  // 3. Hanging put(true) -> dispose() -> reopen & patch(false) -> release put(true) -> backing store AND writeFacts().saved must BOTH be false!
+  persisted.set('snapshot', JSON.stringify({ ...createDefaultReaderTtsPreferencesSnapshot(), keepScreenOn: false }));
+  const putEntered = Promise.withResolvers<void>();
+  const releaseFirstPut = Promise.withResolvers<void>();
+  let putCount = 0;
+  Object.assign(globalThis, {
+    __strictPrefsTest: {
+      storeOverride: () => ({
+        async get(k: string, fallback: unknown) { return persisted.has(k) ? persisted.get(k) : fallback; },
+        async put(k: string, v: string) {
+          putCount += 1;
+          if (putCount === 1) {
+            putEntered.resolve();
+            await releaseFirstPut.promise;
+          }
+          persisted.set(k, v);
+        },
+        async flush() {},
+      }),
+    },
+  });
+
+  const gwHang1 = new ReaderTtsPreferencesGateway(owner1 as never);
+  const hangingPatch = gwHang1.patch({ keepScreenOn: true });
+  await putEntered.promise;
+  gwHang1.dispose();
+
+  const gwHang2 = new ReaderTtsPreferencesGateway(owner1 as never);
+  const secondPatch = gwHang2.patch({ keepScreenOn: false });
+  releaseFirstPut.resolve();
+
+  await assert.rejects(hangingPatch, /TTS_PREFERENCE_OWNER_SUPERSEDED/);
+  const secondResult = await secondPatch;
+  assert.equal(secondResult.keepScreenOn, false);
+  assert.equal(gwHang2.writeFacts().saved?.keepScreenOn, false);
+  assert.equal(gwHang2.writeFacts().accepted?.keepScreenOn, false);
+  assert.equal(gwHang2.writeFacts().pendingReconciliation, false);
+  assert.equal(JSON.parse(persisted.get('snapshot')!).keepScreenOn, false);
+  gwHang2.dispose();
+  assert.equal(Array.from(sharedStates.keys()).some(k => k.startsWith(keyPrefix)), false);
+
+  // 3b. Hanging put(true) -> dispose() with NO new writer -> when put(true)+flush() settles, activeWrites drops to 0 and idle state auto-retires.
+  const putEnteredSolo = Promise.withResolvers<void>();
+  const releaseSoloPut = Promise.withResolvers<void>();
+  Object.assign(globalThis, {
+    __strictPrefsTest: {
+      storeOverride: () => ({
+        async get(k: string, fallback: unknown) { return persisted.has(k) ? persisted.get(k) : fallback; },
+        async put(k: string, v: string) {
+          putEnteredSolo.resolve();
+          await releaseSoloPut.promise;
+          persisted.set(k, v);
+        },
+        async flush() {},
+      }),
+    },
+  });
+  const gwSolo = new ReaderTtsPreferencesGateway(owner1 as never);
+  const soloPatch = gwSolo.patch({ keepScreenOn: true });
+  await putEnteredSolo.promise;
+  gwSolo.dispose();
+  assert.equal(Array.from(sharedStates.keys()).some(k => k.startsWith(keyPrefix)), true, 'retained while activeWrites > 0');
+  releaseSoloPut.resolve();
+  await assert.rejects(soloPatch, /TTS_PREFERENCE_OWNER_SUPERSEDED/);
+  assert.equal(
+    Array.from(sharedStates.keys()).some(k => k.startsWith(keyPrefix)),
+    false,
+    'state must auto-retire once settled background write leaves activeInstances=0, activeWrites=0, pendingReconciliation=false',
+  );
+
+  // 4. Library switch (flushRegisteredLibraryCaches) clears and evicts pending state after dispose(); successor owner2 survives owner1 close.
+  failPut = true;
+  Object.assign(globalThis, {
+    __strictPrefsTest: {
+      storeOverride: () => ({
+        async get(k: string, fallback: unknown) { return persisted.has(k) ? persisted.get(k) : fallback; },
+        async put() { throw new Error('PUT_FAIL_SWITCH'); },
+        async flush() {},
+      }),
+    },
+  });
+  const gwPending = new ReaderTtsPreferencesGateway(owner1 as never);
+  await assert.rejects(() => gwPending.patch({ followHighlight: false }), /PUT_FAIL_SWITCH/);
+  gwPending.dispose();
+  assert.equal(Array.from(sharedStates.keys()).some(k => k.startsWith(keyPrefix)), true);
+  flushRegisteredLibraryCaches(undefined, owner1);
+  assert.equal(
+    Array.from(sharedStates.keys()).some(k => k.startsWith(keyPrefix)),
+    false,
+    'library switch must evict retained pending state when activeInstances === 0',
+  );
+
+  delete (globalThis as Record<string, unknown>).__strictPrefsTest;
+  const gwOwner1 = new ReaderTtsPreferencesGateway(owner1 as never);
+  const owner2 = new FakeRuntimeOwner(dir);
+  const gwOwner2 = new ReaderTtsPreferencesGateway(owner2 as never);
+  await gwOwner2.patch({ keepScreenOn: true });
+  flushRuntimeCloseResets(owner1);
+  assert.equal(gwOwner2.writeFacts().saved?.keepScreenOn, true);
+  gwOwner1.dispose();
+  gwOwner2.dispose();
+  flushRuntimeCloseResets(owner2);
+
+  // 5. 20x repeated create/dispose cycles on same ReaderRuntimeOwner must NOT accumulate runtimeCloseResets or activation closures.
+  const ownerCycle = new FakeRuntimeOwner(dir);
+  for (let i = 0; i < 20; i += 1) {
+    const gw = new ReaderTtsPreferencesGateway(ownerCycle as never);
+    await gw.patch({ keepScreenOn: i % 2 === 0 });
+    gw.dispose();
+  }
+  const gwActiveForCycle = new ReaderTtsPreferencesGateway(ownerCycle as never);
+  const stateCycle = Array.from(sharedStates.entries()).find(([k]) => k.startsWith(keyPrefix))?.[1];
+  assert.ok(stateCycle);
+  const epochBefore = stateCycle.epoch;
+  flushRegisteredLibraryCaches(undefined, ownerCycle);
+  assert.equal(stateCycle.epoch, epochBefore + 1, 'activation reset must fire once, not 20 times');
+
+  ownerCycle.contextCalls = 0;
+  flushRuntimeCloseResets(ownerCycle);
+  assert.equal(ownerCycle.contextCalls, 1, 'registerRuntimeCloseReset must register at most once per ReaderRuntimeOwner');
+  gwActiveForCycle.dispose();
 });

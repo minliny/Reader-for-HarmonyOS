@@ -17,43 +17,62 @@ import {
   STRICT_PERFORMANCE_KIT_STUB,
   registerStrictHarmonyHooks,
 } from '../helpers/strict-harmony-hooks.ts';
-import { STRICT_HARMONY_PREFERENCES_STUB } from '../helpers/strict-harmony-preferences-stub.ts';
+import { STRICT_HARMONY_PREFERENCES_STUB, resetStrictHarmonyPreferences } from '../helpers/strict-harmony-preferences-stub.ts';
+
+class FakeMangaRuntimeOwner {
+  static currentOwner: FakeMangaRuntimeOwner | undefined;
+  readonly filesDir: string;
+  readonly appearanceStore: unknown;
+  constructor(filesDir: string, appearanceStore?: unknown) {
+    this.filesDir = filesDir;
+    this.appearanceStore = appearanceStore;
+    FakeMangaRuntimeOwner.currentOwner = this;
+  }
+  static current() { return FakeMangaRuntimeOwner.currentOwner!; }
+  static isCurrent(owner: FakeMangaRuntimeOwner) { return FakeMangaRuntimeOwner.currentOwner === owner; }
+  getUIAbilityContext() { return { filesDir: this.filesDir }; }
+  getAppearanceStore() { return this.appearanceStore; }
+  async waitForPredecessorClose() {}
+}
+
+Object.assign(globalThis, {
+  __mangaPrefsFakeOwner: FakeMangaRuntimeOwner,
+  AppStorage: {
+    get: () => undefined,
+    setOrCreate: () => {},
+  },
+});
+
+const hooks = registerStrictHarmonyHooks({
+  specifiers: {
+    '@ohos.data.preferences': STRICT_HARMONY_PREFERENCES_STUB,
+    '@ohos.file.fs': STRICT_HARMONY_FS_STUB,
+    '@ohos.util': STRICT_OHOS_UTIL_STUB,
+    '@kit.ArkTS': STRICT_ARKTS_UTIL_STUB,
+    '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
+  },
+  suffixes: {
+    '/ReaderRuntimeOwner': 'export const ReaderRuntimeOwner = globalThis.__mangaPrefsFakeOwner;',
+    '/ReaderWindowCoordinator': 'export class ReaderWindowChromeStyle { constructor(..._args) {} } export class ReaderWindowCoordinator { static updateAppChromeStyle() {} }',
+  },
+});
+
+const { ReaderSettingsGateway } = await import('../../entry/src/main/ets/features/reading/application/ReaderSettingsGateway.ts');
+const { ReaderThemeHost } = await import('../../entry/src/main/ets/app/ReaderThemeHost.ts');
+const { ReaderAppearanceStore, ReaderAppearanceSaveUnconfirmedError } =
+  await import('../../entry/src/main/ets/features/reading/application/ReaderAppearanceStore.ts');
+const { createDefaultReaderAppearanceSnapshot } =
+  await import('../../entry/src/main/ets/features/reading/application/ReaderAppearanceState.ts');
+hooks.deregister();
 
 test('MangaReadingPreferencesCoordinator synchronizes confirmed gateway updates, resists failed optimistic accepted overwrite on syncWindow/open, and guards against superseded writes', async () => {
+  resetStrictHarmonyPreferences();
+  ReaderThemeHost.detach();
   const dir = mkdtempSync(join(tmpdir(), 'reader-manga-prefs-'));
-  const prevAppStorage = (globalThis as Record<string, unknown>).AppStorage;
-  Object.assign(globalThis, {
-    AppStorage: {
-      get: () => undefined,
-      setOrCreate: () => {},
-    },
-  });
-
-  const hooks = registerStrictHarmonyHooks({
-    specifiers: {
-      '@ohos.data.preferences': STRICT_HARMONY_PREFERENCES_STUB,
-      '@ohos.file.fs': STRICT_HARMONY_FS_STUB,
-      '@ohos.util': STRICT_OHOS_UTIL_STUB,
-      '@kit.ArkTS': STRICT_ARKTS_UTIL_STUB,
-      '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
-    },
-    suffixes: {
-      '/ReaderRuntimeOwner': `export class ReaderRuntimeOwner {
-        static isCurrent() { return true; }
-        getUIAbilityContext() { return { filesDir: ${JSON.stringify(dir)} }; }
-      }`,
-      '/ReaderWindowCoordinator': 'export class ReaderWindowChromeStyle { constructor(..._args) {} } export class ReaderWindowCoordinator { static updateAppChromeStyle() {} }',
-      '/ReaderAppearanceStore': 'export class ReaderAppearanceCommit {} export class ReaderAppearanceSaveUnconfirmedError extends Error {} export class ReaderAppearanceStore {}',
-      '/ReaderLibraryActivationRegistry': 'export function registerRuntimeCloseReset() {}',
-    },
-  });
 
   try {
-    const { ReaderSettingsGateway } = await import('../../entry/src/main/ets/features/reading/application/ReaderSettingsGateway.ts');
-    const { ReaderRuntimeOwner } = await import('../../entry/src/main/ets/app/ReaderRuntimeOwner.ts');
-
-    const runtime = new ReaderRuntimeOwner();
-    const gateway = new ReaderSettingsGateway(runtime);
+    const runtime = new FakeMangaRuntimeOwner(dir);
+    const gateway = new ReaderSettingsGateway(runtime as never);
     await gateway.load();
 
     // First-ever write failure before any durable saved snapshot must NOT leak accepted optimistic state via readConfirmedGatewaySettings.
@@ -74,7 +93,9 @@ test('MangaReadingPreferencesCoordinator synchronizes confirmed gateway updates,
       /initial flush failure/,
     );
     delete (globalThis as Record<string, unknown>).__strictPrefsTest;
-    assert.equal(readConfirmedGatewaySettings(gateway.writeFacts(), gateway.current()), undefined);
+    assert.equal(gateway.current()?.mangaDirection, undefined);
+    assert.equal(gateway.writeFacts().pendingReconciliation, false);
+    assert.equal(readConfirmedGatewaySettings(gateway.writeFacts(), gateway.current())?.mangaDirection, undefined);
     const rolledBackFirst = firstTicket.failWrite(t0, readConfirmedGatewaySettings(gateway.writeFacts(), gateway.current()));
     assert.deepEqual(rolledBackFirst, mangaPreferencesFromSettings(undefined));
 
@@ -94,7 +115,7 @@ test('MangaReadingPreferencesCoordinator synchronizes confirmed gateway updates,
     });
 
     // External update on another gateway sharing the same preferences lane syncs cleanly when no local write is in flight.
-    const externalGateway = new ReaderSettingsGateway(runtime);
+    const externalGateway = new ReaderSettingsGateway(runtime as never);
     await externalGateway.updateMangaPreferences({ mangaFit: 'contain', mangaPageNumbers: true });
     assert.deepEqual(coordinator.syncFromGateway(readConfirmedGatewaySettings(gateway.writeFacts(), gateway.current())), {
       horizontal: true,
@@ -118,9 +139,8 @@ test('MangaReadingPreferencesCoordinator synchronizes confirmed gateway updates,
       undefined,
     );
 
-    // Real rejected flush in ReaderSettingsGateway mutates gateway.current() (accepted) BEFORE flush throws,
-    // while gateway.writeFacts().saved retains the durable pre-write snapshot; failWrite + subsequent syncWindow/open
-    // calling readConfirmedGatewaySettings must keep horizontal=true (NOT re-apply failed gateway.current().mangaDirection='vertical'!).
+    // Rejected flush in ReaderSettingsGateway must roll back accepted manga fields to the pre-failure baseline
+    // AND keep writeFacts().saved intact so neither failWrite/syncWindow nor a subsequent manga write revives 'vertical'!
     (globalThis as Record<string, unknown>).__strictPrefsTest = {
       onFlush: (): void => {
         throw new Error('simulated flush failure');
@@ -132,7 +152,8 @@ test('MangaReadingPreferencesCoordinator synchronizes confirmed gateway updates,
     );
     delete (globalThis as Record<string, unknown>).__strictPrefsTest;
 
-    assert.equal(gateway.current()?.mangaDirection, 'vertical');
+    assert.equal(gateway.current()?.mangaDirection, 'horizontal');
+    assert.equal(gateway.writeFacts().pendingReconciliation, false);
     const confirmedAfterFail = readConfirmedGatewaySettings(gateway.writeFacts(), gateway.current());
     assert.equal(confirmedAfterFail?.mangaDirection, 'horizontal');
 
@@ -180,9 +201,7 @@ test('MangaReadingPreferencesCoordinator synchronizes confirmed gateway updates,
     });
   } finally {
     delete (globalThis as Record<string, unknown>).__strictPrefsTest;
-    if (prevAppStorage === undefined) delete (globalThis as Record<string, unknown>).AppStorage;
-    else Object.assign(globalThis, { AppStorage: prevAppStorage });
-    hooks.deregister();
+    ReaderSettingsGateway.clearForContext({ filesDir: dir } as never);
     rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -246,4 +265,281 @@ test('coordinateMangaBackgroundSelection reverts theme when background preferenc
   assert.equal(ok, 'saved');
   assert.deepEqual(events, ['theme:night', 'bg:ink']);
   assert.deepEqual(failures, []);
+});
+
+test('Spec #7: failed manga write (put or flush) rolls back gateway accepted state so subsequent manga write and reopen never resurrect failed fields, while preserving text-settings pendingReconciliation', async () => {
+  resetStrictHarmonyPreferences();
+  ReaderThemeHost.detach();
+  const dir = mkdtempSync(join(tmpdir(), 'reader-manga-spec7-'));
+
+  const persisted = new Map<string, string>();
+  const staged = new Map<string, string>();
+  let failPut = false;
+  let failStalledPut = false;
+  let failFlush = false;
+  const putEntered = Promise.withResolvers<void>();
+  const releaseStalledPut = Promise.withResolvers<void>();
+  let stallNextPut = false;
+
+  try {
+    Object.assign(globalThis, {
+      __strictPrefsTest: {
+        storeOverride: () => ({
+          async get(key: string, fallback: string) {
+            return staged.has(key) ? staged.get(key)! : (persisted.has(key) ? persisted.get(key)! : fallback);
+          },
+          async put(key: string, value: string) {
+            if (stallNextPut) {
+              stallNextPut = false;
+              putEntered.resolve();
+              await releaseStalledPut.promise;
+              if (failStalledPut) {
+                failStalledPut = false;
+                throw new Error('MANGA_PUT_ERR');
+              }
+            }
+            if (failPut) throw new Error('MANGA_PUT_ERR');
+            staged.set(key, value);
+          },
+          async flush() {
+            if (failFlush) throw new Error('MANGA_FLUSH_ERR');
+            for (const [k, v] of staged.entries()) persisted.set(k, v);
+          },
+        }),
+      },
+    });
+
+    const runtime = new FakeMangaRuntimeOwner(dir);
+    const gateway = new ReaderSettingsGateway(runtime as never);
+    await gateway.load();
+
+    // 1. Seed vertical + mangaPageNumbers: true, then fail horizontal on put -> pageNumbers: false succeeds -> backing store & reopen have vertical + pageNumbers: false!
+    await gateway.updateMangaPreferences({ mangaDirection: 'vertical', mangaPageNumbers: true });
+    failPut = true;
+    await assert.rejects(() => gateway.updateMangaPreferences({ mangaDirection: 'horizontal' }), /MANGA_PUT_ERR/);
+    assert.equal(gateway.current()?.mangaDirection, 'vertical');
+    assert.equal(gateway.writeFacts().pendingReconciliation, false);
+
+    failPut = false;
+    await gateway.updateMangaPreferences({ mangaPageNumbers: false });
+    assert.equal(gateway.current()?.mangaDirection, 'vertical');
+    assert.equal(gateway.current()?.mangaPageNumbers, false);
+    const savedAfterPutFail = JSON.parse(persisted.get('snapshot')!) as ReaderSettingsSnapshot;
+    assert.equal(savedAfterPutFail.mangaDirection, 'vertical');
+    assert.equal(savedAfterPutFail.mangaPageNumbers, false);
+
+    ReaderSettingsGateway.clearForContext({ filesDir: dir } as never);
+    staged.clear();
+    const reopened1 = new ReaderSettingsGateway(runtime as never);
+    const loaded1 = await reopened1.load();
+    assert.equal(loaded1.mangaDirection, 'vertical');
+    assert.equal(loaded1.mangaPageNumbers, false);
+
+    // 2. Repeat with store.flush() failure AFTER store.put() staged 'horizontal':
+    await reopened1.updateMangaPreferences({ mangaPageNumbers: true });
+    failFlush = true;
+    await assert.rejects(() => reopened1.updateMangaPreferences({ mangaDirection: 'horizontal' }), /MANGA_FLUSH_ERR/);
+    assert.equal(reopened1.current()?.mangaDirection, 'vertical');
+    assert.equal(reopened1.writeFacts().pendingReconciliation, false);
+
+    failFlush = false;
+    await reopened1.updateMangaPreferences({ mangaPageNumbers: false });
+    const savedAfterFlushFail = JSON.parse(persisted.get('snapshot')!) as ReaderSettingsSnapshot;
+    assert.equal(savedAfterFlushFail.mangaDirection, 'vertical');
+    assert.equal(savedAfterFlushFail.mangaPageNumbers, false);
+
+    ReaderSettingsGateway.clearForContext({ filesDir: dir } as never);
+    staged.clear();
+    const reopened2 = new ReaderSettingsGateway(runtime as never);
+    const loaded2 = await reopened2.load();
+    assert.equal(loaded2.mangaDirection, 'vertical');
+    assert.equal(loaded2.mangaPageNumbers, false);
+
+    // 3. Rapid same-screen consecutive writes: stalled horizontal rejects while pageNumbers: false is queued behind it.
+    await reopened2.updateMangaPreferences({ mangaDirection: 'vertical', mangaPageNumbers: true });
+    const coordinator = new MangaReadingPreferencesCoordinator();
+    coordinator.syncFromGateway(readConfirmedGatewaySettings(reopened2.writeFacts(), reopened2.current()));
+
+    stallNextPut = true;
+    failStalledPut = true;
+    const t1 = coordinator.beginWrite({ horizontal: true, fitMode: 'source', fit: false, showPageNumbers: true });
+    const write1 = reopened2.updateMangaPreferences({ mangaDirection: 'horizontal' }).then(
+      () => coordinator.succeedWrite(t1, readConfirmedGatewaySettings(reopened2.writeFacts(), reopened2.current())),
+      () => coordinator.failWrite(t1, readConfirmedGatewaySettings(reopened2.writeFacts(), reopened2.current())),
+    );
+    await putEntered.promise;
+
+    const t2 = coordinator.beginWrite({ horizontal: true, fitMode: 'source', fit: false, showPageNumbers: false });
+    const write2 = reopened2.updateMangaPreferences({ mangaPageNumbers: false }).then(
+      () => coordinator.succeedWrite(t2, readConfirmedGatewaySettings(reopened2.writeFacts(), reopened2.current())),
+      () => coordinator.failWrite(t2, readConfirmedGatewaySettings(reopened2.writeFacts(), reopened2.current())),
+    );
+
+    releaseStalledPut.resolve();
+    await Promise.all([write1, write2]);
+
+    assert.deepEqual(coordinator.currentView(), {
+      horizontal: false,
+      fitMode: 'source',
+      fit: false,
+      showPageNumbers: false,
+    });
+    assert.equal(reopened2.current()?.mangaDirection, 'vertical');
+    assert.equal(reopened2.current()?.mangaPageNumbers, false);
+    assert.equal(JSON.parse(persisted.get('snapshot')!).mangaDirection, 'vertical');
+    assert.equal(JSON.parse(persisted.get('snapshot')!).mangaPageNumbers, false);
+
+    // 4. Text-settings pendingReconciliation + retryAccepted contract remains intact even if a manga write fails meanwhile.
+    failFlush = true;
+    await assert.rejects(
+      () => reopened2.update({ ...(reopened2.current() as ReaderSettingsSnapshot), hideStatusBar: true }),
+      /MANGA_FLUSH_ERR/,
+    );
+    assert.equal(reopened2.writeFacts().pendingReconciliation, true);
+    assert.equal(reopened2.current()?.hideStatusBar, true);
+
+    await assert.rejects(() => reopened2.updateMangaPreferences({ mangaDirection: 'horizontal' }), /MANGA_FLUSH_ERR/);
+    assert.equal(reopened2.current()?.mangaDirection, 'vertical', 'failed manga write must roll back manga field');
+    assert.equal(reopened2.current()?.hideStatusBar, true, 'pending text field must remain intact');
+    assert.equal(reopened2.writeFacts().pendingReconciliation, true, 'pending text reconciliation must remain true');
+
+    failFlush = false;
+    const retriedText = await reopened2.retryAccepted();
+    assert.equal(retriedText.hideStatusBar, true);
+    assert.equal(retriedText.mangaDirection, 'vertical');
+    assert.equal(reopened2.writeFacts().pendingReconciliation, false);
+  } finally {
+    delete (globalThis as Record<string, unknown>).__strictPrefsTest;
+    ReaderSettingsGateway.clearForContext({ filesDir: dir } as never);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Spec #8: coordinateMangaBackgroundSelection + ReaderThemeHost preserves full ReaderThemeSelection across failure and skips revert if newer user theme change landed', async () => {
+  ReaderThemeHost.detach();
+  const dir = mkdtempSync(join(tmpdir(), 'reader-manga-spec8-'));
+  try {
+    let snapshot = createDefaultReaderAppearanceSnapshot();
+    let failThemeSave = false;
+    const store = new ReaderAppearanceStore({
+      load: async () => snapshot,
+      save: async next => {
+        if (failThemeSave) throw new Error('THEME_PERSIST_ERR');
+        snapshot = next;
+      },
+    });
+    const owner = new FakeMangaRuntimeOwner(dir, store);
+    await ReaderThemeHost.install(owner as never, 'day');
+
+    const runMangaBg = (
+      targetScheme: 'day' | 'night',
+      background: 'paper' | 'ink',
+      persistBackground: (bg: 'paper' | 'ink') => Promise<void>,
+      failures: string[],
+    ) => coordinateMangaBackgroundSelection({
+      targetScheme,
+      background,
+      isCurrent: () => true,
+      selectTheme: scheme => ReaderThemeHost.selectMangaWithRollback(scheme, () => true),
+      revertTheme: rollback => ReaderThemeHost.revertMangaThemeSelection(rollback.previous, rollback.appliedRevision, () => true),
+      persistBackground,
+      onFailure: (_msg, reason) => failures.push(reason),
+    });
+
+    // 1. system + warm (with non-default dayTheme='paper', nightTheme='greenNight') -> tap ink -> persistBackground fails -> restores exact system + warm + defaults!
+    await store.change(cur => ({
+      ...cur,
+      appThemeMode: 'system',
+      activeTheme: 'warm',
+      dayTheme: 'paper',
+      nightTheme: 'greenNight',
+    }));
+    const failures1: string[] = [];
+    const res1 = await runMangaBg('night', 'ink', async () => {
+      throw new Error('BG_PREFS_ERR');
+    }, failures1);
+    assert.equal(res1, 'failed');
+    assert.equal(failures1.length, 1);
+    assert.match(failures1[0], /BG_PREFS_ERR/);
+    assert.equal(store.current().appThemeMode, 'system');
+    assert.equal(store.current().activeTheme, 'warm');
+    assert.equal(store.current().dayTheme, 'paper');
+    assert.equal(store.current().nightTheme, 'greenNight');
+
+    // 2a. Fixed day non-default ('day' + 'paper') -> tap ink -> persistBackground fails -> restores 'day' + 'paper'.
+    await store.change(cur => ({
+      ...cur,
+      appThemeMode: 'day',
+      activeTheme: 'paper',
+      dayTheme: 'day',
+      nightTheme: 'night',
+    }));
+    const failures2a: string[] = [];
+    const res2a = await runMangaBg('night', 'ink', async () => {
+      throw new Error('BG_PREFS_ERR_2A');
+    }, failures2a);
+    assert.equal(res2a, 'failed');
+    assert.match(failures2a[0] ?? '', /BG_PREFS_ERR_2A/);
+    assert.equal(store.current().appThemeMode, 'day');
+    assert.equal(store.current().activeTheme, 'paper');
+
+    // 2b. Fixed night non-default ('night' + 'greenNight') -> tap paper -> persistBackground fails -> restores 'night' + 'greenNight'.
+    await store.change(cur => ({
+      ...cur,
+      appThemeMode: 'night',
+      activeTheme: 'greenNight',
+      dayTheme: 'day',
+      nightTheme: 'night',
+    }));
+    const failures2b: string[] = [];
+    const res2b = await runMangaBg('day', 'paper', async () => {
+      throw new Error('BG_PREFS_ERR_2B');
+    }, failures2b);
+    assert.equal(res2b, 'failed');
+    assert.match(failures2b[0] ?? '', /BG_PREFS_ERR_2B/);
+    assert.equal(store.current().appThemeMode, 'night');
+    assert.equal(store.current().activeTheme, 'greenNight');
+
+    // 3. User selects another theme ('green') while persistBackground is in-flight -> persistBackground fails -> revision moved -> revert skipped, 'green' preserved!
+    await store.change(cur => ({
+      ...cur,
+      appThemeMode: 'system',
+      activeTheme: 'warm',
+      dayTheme: 'paper',
+      nightTheme: 'greenNight',
+    }));
+    const bgEntered = Promise.withResolvers<void>();
+    const releaseBg = Promise.withResolvers<void>();
+    const failures3: string[] = [];
+    const concurrentBg = runMangaBg('night', 'ink', async () => {
+      bgEntered.resolve();
+      await releaseBg.promise;
+      throw new Error('BG_PREFS_ERR_3');
+    }, failures3);
+    await bgEntered.promise;
+    const userCommit = await ReaderThemeHost.selectReader('green', () => true);
+    await userCommit.saved;
+    releaseBg.resolve();
+    const res3 = await concurrentBg;
+    assert.equal(res3, 'failed');
+    assert.equal(failures3.length, 1);
+    assert.equal(store.current().activeTheme, 'green', 'newer user theme must NOT be overwritten by stale manga background revert');
+
+    // 4. selectTheme itself throws ReaderAppearanceSaveUnconfirmedError -> persistBackground not called, error surfaced, no unhandled rejection.
+    failThemeSave = true;
+    let bgCalled = false;
+    const failures4: string[] = [];
+    const res4 = await runMangaBg('night', 'ink', async () => {
+      bgCalled = true;
+    }, failures4);
+    assert.equal(res4, 'failed');
+    assert.equal(bgCalled, false);
+    assert.equal(failures4.length, 1);
+    assert.match(failures4[0], /THEME_PERSIST_ERR/);
+    void ReaderAppearanceSaveUnconfirmedError;
+    ReaderThemeHost.detach();
+  } finally {
+    ReaderThemeHost.detach();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
