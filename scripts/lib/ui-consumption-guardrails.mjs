@@ -119,19 +119,199 @@ function verifyExtractedHelperWiring(ctx, violations, {
   return true;
 }
 
-function accessesRawNativeSheetMaterial(ts, methodNode) {
-  const aliases = new Set();
-  for (const decl of findDescendants(ts, methodNode, node =>
-    ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer &&
-    isCallTo(ts, node.initializer, 'nativeSheetMaterial', 'this'))) {
-    aliases.add(decl.name.text);
+function unwrapExpression(ts, node) {
+  let cur = node;
+  while (cur && (
+    ts.isParenthesizedExpression(cur) ||
+    ts.isAsExpression(cur) ||
+    ts.isTypeAssertionExpression?.(cur) ||
+    ts.isNonNullExpression(cur)
+  )) {
+    cur = cur.expression;
   }
+  return cur;
+}
+
+function isLiteralBoolean(ts, node) {
+  const unwrapped = unwrapExpression(ts, node);
+  return Boolean(unwrapped && (unwrapped.kind === ts.SyntaxKind.TrueKeyword || unwrapped.kind === ts.SyntaxKind.FalseKeyword));
+}
+
+function isValueIdentifier(ts, node) {
+  if (!ts.isIdentifier(node) || !node.parent) return ts.isIdentifier(node);
+  const p = node.parent;
+  if (ts.isPropertyAccessExpression(p) && p.name === node) return false;
+  if (ts.isPropertyAssignment(p) && p.name === node) return false;
+  if (ts.isParameter(p) && p.name === node) return false;
+  if (ts.isVariableDeclaration(p) && p.name === node) return false;
+  if (ts.isFunctionDeclaration(p) && p.name === node) return false;
+  if (ts.isMethodDeclaration(p) && p.name === node) return false;
+  return true;
+}
+
+function collectInitializedVarDecls(ts, scope) {
+  return findDescendants(ts, scope, n => ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer);
+}
+
+function analyzeBottomSheetFallbackHelpers(ctx) {
+  const helperFile = 'entry/src/main/ets/common/ReaderBottomSheetFallback.ts';
+  if (!ctx.exists(helperFile)) return undefined;
+  const tree = ctx.parse(helperFile);
+  const { ts } = ctx;
+
+  const fnNodes = new Map();
+  const exportedFns = new Set();
+  for (const stmt of tree.statements) {
+    if (ts.isFunctionDeclaration(stmt) && stmt.name && stmt.body) {
+      fnNodes.set(stmt.name.text, stmt);
+      if (stmt.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)) {
+        exportedFns.add(stmt.name.text);
+      }
+    } else if (ts.isVariableStatement(stmt)) {
+      const isExported = stmt.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword);
+      for (const decl of stmt.declarationList.declarations) {
+        if (ts.isIdentifier(decl.name) && decl.initializer &&
+            (ts.isArrowFunction(decl.initializer) || ts.isFunctionExpression(decl.initializer))) {
+          fnNodes.set(decl.name.text, decl.initializer);
+          if (isExported) exportedFns.add(decl.name.text);
+        }
+      }
+    }
+  }
+
+  const directCallees = new Map();
+  for (const [name, fnNode] of fnNodes) {
+    const callees = new Set();
+    for (const call of findDescendants(ts, fnNode, n => ts.isCallExpression(n))) {
+      if (ts.isIdentifier(call.expression)) {
+        callees.add(call.expression.text);
+      }
+    }
+    directCallees.set(name, callees);
+  }
+
+  const reachesFallback = (startName) => {
+    const visited = new Set();
+    const queue = [startName];
+    while (queue.length > 0) {
+      const cur = queue.pop();
+      if (cur === 'resolveReaderNativeSheetFallbackDecision') {
+        if (fnNodes.get(cur)?.body) return true;
+      }
+      if (visited.has(cur)) continue;
+      visited.add(cur);
+      for (const next of directCallees.get(cur) ?? []) {
+        if (!visited.has(next)) queue.push(next);
+      }
+    }
+    return false;
+  };
+
+  const fallbackHelpers = new Set();
+  const chromeHelpers = new Map();
+  for (const name of exportedFns) {
+    if (reachesFallback(name)) {
+      fallbackHelpers.add(name);
+      continue;
+    }
+    const fnNode = fnNodes.get(name);
+    const params = fnNode?.parameters ?? [];
+    const effectiveIdx = params.findIndex(p =>
+      ts.isIdentifier(p.name) && /effective/i.test(p.name.text));
+    const effectiveParamName = effectiveIdx >= 0 && ts.isIdentifier(params[effectiveIdx].name)
+      ? params[effectiveIdx].name.text
+      : undefined;
+    const usesEffectiveParam = Boolean(effectiveParamName && fnNode.body &&
+      findDescendants(ts, fnNode.body, n =>
+        isValueIdentifier(ts, n) && n.text === effectiveParamName && !ts.isVoidExpression(n.parent)).length > 0);
+    chromeHelpers.set(name, { effectiveIdx, usesEffectiveParam });
+  }
+
+  return { fallbackHelpers, chromeHelpers };
+}
+
+function isThisPropertyAccess(ts, node, fieldNames) {
+  return ts.isPropertyAccessExpression(node) &&
+    node.expression.kind === ts.SyntaxKind.ThisKeyword &&
+    fieldNames.has(node.name.text);
+}
+
+function exprReferencesAny(ts, expr, identSet, thisFieldSet = undefined) {
+  if (!expr) return false;
+  return findDescendants(ts, expr, node => {
+    if (identSet.size > 0 && isValueIdentifier(ts, node) && identSet.has(node.text)) {
+      return true;
+    }
+    if (thisFieldSet && isThisPropertyAccess(ts, node, thisFieldSet)) {
+      return true;
+    }
+    return false;
+  }).length > 0;
+}
+
+function exprUsesRawMaterial(ts, expr, rawMaterialVars) {
+  if (!expr) return false;
+  return hasCallNamed(ts, expr, 'nativeSheetMaterial', 'this') ||
+    exprReferencesAny(ts, expr, rawMaterialVars);
+}
+
+function collectRawNativeMaterialVars(ts, scope) {
+  const rawVars = new Set();
+  const decls = collectInitializedVarDecls(ts, scope);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const decl of decls) {
+      if (rawVars.has(decl.name.text)) continue;
+      if (isCallTo(ts, decl.initializer, 'nativeSheetMaterial', 'this')) {
+        rawVars.add(decl.name.text);
+        changed = true;
+        continue;
+      }
+      // Propagate aliases/property reads of raw material without tainting return values of helper calls.
+      if (!ts.isCallExpression(unwrapExpression(ts, decl.initializer)) &&
+          exprUsesRawMaterial(ts, decl.initializer, rawVars)) {
+        rawVars.add(decl.name.text);
+        changed = true;
+      }
+    }
+  }
+  return rawVars;
+}
+
+function accessesRawNativeSheetMaterial(ts, methodNode) {
+  const rawMaterialVars = collectRawNativeMaterialVars(ts, methodNode);
   return findDescendants(ts, methodNode, node => {
     if (!ts.isPropertyAccessExpression(node) || node.name.text !== 'native') return false;
     const recv = node.expression;
     if (isCallTo(ts, recv, 'nativeSheetMaterial', 'this')) return true;
-    return ts.isIdentifier(recv) && aliases.has(recv.text);
+    return ts.isIdentifier(recv) && rawMaterialVars.has(recv.text);
   }).length > 0;
+}
+
+function findSyncTargetFields(ts, structNode, methodName) {
+  const method = findMethod(ts, structNode, methodName);
+  if (!method || !method.body || method.parameters.length === 0) return [];
+  const param = method.parameters[0];
+  if (!ts.isIdentifier(param.name)) return [];
+  const paramName = param.name.text;
+  const fields = [];
+  for (const expr of findDescendants(ts, method.body, n =>
+    ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken)) {
+    if (ts.isPropertyAccessExpression(expr.left) &&
+        expr.left.expression.kind === ts.SyntaxKind.ThisKeyword &&
+        exprReferencesAny(ts, expr.right, new Set([paramName]))) {
+      fields.push(expr.left.name.text);
+    }
+  }
+  return fields;
+}
+
+function methodReadsSyncedFieldWithoutRawMaterial(ts, structNode, methodName, syncedFields) {
+  const method = findMethod(ts, structNode, methodName);
+  if (!method || !method.body) return false;
+  if (accessesRawNativeSheetMaterial(ts, method)) return false;
+  return findDescendants(ts, method.body, n => isThisPropertyAccess(ts, n, syncedFields)).length > 0;
 }
 
 function checkReaderButton(ctx, violations) {
@@ -209,6 +389,180 @@ function checkReaderButton(ctx, violations) {
   }
 }
 
+function traceNativeSheetOptionsFlow(ctx, file, structNode, nativeSheetOptions, importedFallbackCalls, violations) {
+  const { ts } = ctx;
+  const rawMaterialVars = collectRawNativeMaterialVars(ts, nativeSheetOptions);
+  const varDecls = collectInitializedVarDecls(ts, nativeSheetOptions);
+
+  const appliedVars = new Set();
+  for (const decl of varDecls) {
+    if (isCallTo(ts, decl.initializer, 'applyReaderSheetMaterial')) {
+      appliedVars.add(decl.name.text);
+    }
+  }
+
+  const fallbackCalls = findDescendants(ts, nativeSheetOptions, n =>
+    ts.isCallExpression(n) && ts.isIdentifier(n.expression) && importedFallbackCalls.includes(n.expression.text));
+  const validFallbackCalls = fallbackCalls.filter(call =>
+    call.arguments.some(arg =>
+      isCallTo(ts, arg, 'applyReaderSheetMaterial') || exprReferencesAny(ts, arg, appliedVars)));
+  if (validFallbackCalls.length === 0) {
+    violations.push({
+      component: 'ReaderBottomSheet',
+      file,
+      reason: 'nativeSheetOptions must resolve effective material by passing applyReaderSheetMaterial() result into a ReaderBottomSheetFallback helper reaching resolveReaderNativeSheetFallbackDecision',
+    });
+    return new Set();
+  }
+
+  const effectiveVars = new Set();
+  for (const call of validFallbackCalls) {
+    if (call.parent && ts.isVariableDeclaration(call.parent) && ts.isIdentifier(call.parent.name)) {
+      effectiveVars.add(call.parent.name.text);
+    }
+  }
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const decl of varDecls) {
+      if (!effectiveVars.has(decl.name.text) &&
+          exprReferencesAny(ts, decl.initializer, effectiveVars) &&
+          !exprUsesRawMaterial(ts, decl.initializer, rawMaterialVars)) {
+        effectiveVars.add(decl.name.text);
+        changed = true;
+      }
+    }
+  }
+
+  const paintCalls = findDescendants(ts, nativeSheetOptions, n => isCallTo(ts, n, 'readerNativeSheetSurfacePaint'));
+  const validPaint = paintCalls.length > 0 && paintCalls.every(call => {
+    const arg0 = call.arguments[0];
+    if (!arg0) return false;
+    const usesEffective = validFallbackCalls.includes(arg0) || exprReferencesAny(ts, arg0, effectiveVars);
+    return usesEffective && !exprUsesRawMaterial(ts, arg0, rawMaterialVars);
+  });
+  if (!validPaint) {
+    violations.push({
+      component: 'ReaderBottomSheet',
+      file,
+      reason: 'nativeSheetOptions must pass resolved effectiveMaterial (not raw material) to readerNativeSheetSurfacePaint()',
+    });
+  }
+
+  const optionsScrimCalls = findDescendants(ts, nativeSheetOptions, n => isCallTo(ts, n, 'resolveReaderModalScrimColor'));
+  const validOptionsScrim = optionsScrimCalls.length > 0 && optionsScrimCalls.every(call => {
+    const useNativeArg = call.arguments[4];
+    if (!useNativeArg || isLiteralBoolean(ts, useNativeArg)) return false;
+    return exprReferencesAny(ts, useNativeArg, effectiveVars) && !exprUsesRawMaterial(ts, useNativeArg, rawMaterialVars);
+  });
+  if (!validOptionsScrim) {
+    violations.push({
+      component: 'ReaderBottomSheet',
+      file,
+      reason: 'nativeSheetOptions must pass resolved effective scrim boolean (not raw material.native) to resolveReaderModalScrimColor()',
+    });
+  }
+
+  const syncedFields = new Set();
+  for (const assign of findDescendants(ts, nativeSheetOptions, n =>
+    ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken)) {
+    if (ts.isPropertyAccessExpression(assign.left) && assign.left.expression.kind === ts.SyntaxKind.ThisKeyword) {
+      if (exprReferencesAny(ts, assign.right, effectiveVars) && !exprUsesRawMaterial(ts, assign.right, rawMaterialVars)) {
+        syncedFields.add(assign.left.name.text);
+      }
+    }
+  }
+  for (const call of findDescendants(ts, nativeSheetOptions, n =>
+    ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) &&
+    n.expression.expression.kind === ts.SyntaxKind.ThisKeyword)) {
+    const arg0 = call.arguments[0];
+    if (arg0 && exprReferencesAny(ts, arg0, effectiveVars) && !exprUsesRawMaterial(ts, arg0, rawMaterialVars)) {
+      for (const field of findSyncTargetFields(ts, structNode, call.expression.name.text)) {
+        syncedFields.add(field);
+      }
+    }
+  }
+  if (syncedFields.size === 0) {
+    violations.push({
+      component: 'ReaderBottomSheet',
+      file,
+      reason: 'nativeSheetOptions must propagate resolved effective native-scrim state to a field consumed by buildChromeStyle()',
+    });
+  }
+  return syncedFields;
+}
+
+function traceBuildChromeStyleFlow(ctx, file, structNode, buildChromeStyle, importedChromeCalls, chromeHelpers, syncedFields, violations) {
+  const { ts } = ctx;
+  if (accessesRawNativeSheetMaterial(ts, buildChromeStyle)) {
+    violations.push({
+      component: 'ReaderBottomSheet',
+      file,
+      reason: 'buildChromeStyle() still reads raw nativeSheetMaterial().native instead of the effective fallback material used by nativeSheetOptions()',
+    });
+  }
+  if (syncedFields.size === 0) return;
+
+  const chromeEffectiveVars = new Set();
+  const isValidChromeHelperCall = (expr) => {
+    if (!ts.isCallExpression(expr) || !ts.isIdentifier(expr.expression) || !importedChromeCalls.includes(expr.expression.text)) {
+      return false;
+    }
+    const helperMeta = chromeHelpers.get(expr.expression.text);
+    const effectiveArg = helperMeta && helperMeta.effectiveIdx >= 0 ? expr.arguments[helperMeta.effectiveIdx] : undefined;
+    return Boolean(helperMeta?.usesEffectiveParam && effectiveArg && isEffectiveChromeExpr(effectiveArg));
+  };
+
+  // Validate expressions structurally so unverified/bypassed CallExpressions cannot pass via arg descendants.
+  function isEffectiveChromeExpr(node) {
+    const expr = unwrapExpression(ts, node);
+    if (!expr || isLiteralBoolean(ts, expr)) return false;
+    if (ts.isCallExpression(expr)) {
+      if (isCallTo(ts, expr, 'usesNativeSheet', 'this')) return false;
+      if (ts.isPropertyAccessExpression(expr.expression) && expr.expression.expression.kind === ts.SyntaxKind.ThisKeyword) {
+        return methodReadsSyncedFieldWithoutRawMaterial(ts, structNode, expr.expression.name.text, syncedFields);
+      }
+      return isValidChromeHelperCall(expr);
+    }
+    if (isValueIdentifier(ts, expr)) return chromeEffectiveVars.has(expr.text);
+    if (ts.isPropertyAccessExpression(expr)) {
+      return isThisPropertyAccess(ts, expr, syncedFields) ||
+        (ts.isIdentifier(expr.expression) && chromeEffectiveVars.has(expr.expression.text));
+    }
+    if (ts.isPrefixUnaryExpression(expr)) return isEffectiveChromeExpr(expr.operand);
+    if (ts.isBinaryExpression(expr)) {
+      return isEffectiveChromeExpr(expr.left) || isEffectiveChromeExpr(expr.right);
+    }
+    if (ts.isConditionalExpression(expr)) {
+      return isEffectiveChromeExpr(expr.whenTrue) || isEffectiveChromeExpr(expr.whenFalse);
+    }
+    return false;
+  }
+
+  const decls = collectInitializedVarDecls(ts, buildChromeStyle);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const decl of decls) {
+      if (!chromeEffectiveVars.has(decl.name.text) && isEffectiveChromeExpr(decl.initializer)) {
+        chromeEffectiveVars.add(decl.name.text);
+        changed = true;
+      }
+    }
+  }
+
+  const chromeScrimCalls = findDescendants(ts, buildChromeStyle, n => isCallTo(ts, n, 'resolveReaderModalScrimColor'));
+  const validChromeScrim = chromeScrimCalls.length > 0 &&
+    chromeScrimCalls.every(call => Boolean(call.arguments[4] && isEffectiveChromeExpr(call.arguments[4])));
+  if (!validChromeScrim) {
+    violations.push({
+      component: 'ReaderBottomSheet',
+      file,
+      reason: 'buildChromeStyle() must pass synced effective native-scrim state (not raw usesNativeSheet() or literal boolean) into resolveReaderModalScrimColor()',
+    });
+  }
+}
+
 function checkReaderBottomSheet(ctx, violations) {
   const file = 'entry/src/main/ets/ui/surfaces/ReaderBottomSheet.ets';
   const tree = ctx.parse(file);
@@ -240,25 +594,23 @@ function checkReaderBottomSheet(ctx, violations) {
     violations.push({ component: 'ReaderBottomSheet', file, reason: 'claimChrome must wire acquireAppOverlayChrome' });
   }
 
-  const wired = verifyExtractedHelperWiring(ctx, violations, {
-    component: 'ReaderBottomSheet',
-    file,
-    tree,
-    helperFile: 'entry/src/main/ets/common/ReaderBottomSheetFallback.ts',
-    importSpecifier: '../../common/ReaderBottomSheetFallback',
-    checks: [{
-      symbol: 'resolveReaderNativeSheetFallbackDecision',
-      scope: nativeSheetOptions,
-      message: 'nativeSheetOptions must resolve effective material via resolveReaderNativeSheetFallbackDecision',
-    }],
-  });
-  if (wired && accessesRawNativeSheetMaterial(ctx.ts, buildChromeStyle)) {
+  const fallbackInfo = analyzeBottomSheetFallbackHelpers(ctx);
+  if (fallbackInfo === undefined) return;
+
+  const importedFallbackNames = extractImports(ctx.ts, tree).get('../../common/ReaderBottomSheetFallback') ?? [];
+  const importedFallbackCalls = importedFallbackNames.filter(name => fallbackInfo.fallbackHelpers.has(name));
+  if (importedFallbackCalls.length === 0) {
     violations.push({
       component: 'ReaderBottomSheet',
       file,
-      reason: 'buildChromeStyle() still reads raw nativeSheetMaterial().native instead of the effective fallback material used by nativeSheetOptions()',
+      reason: 'ReaderBottomSheetFallback.ts exists but ReaderBottomSheet does not import a helper reaching resolveReaderNativeSheetFallbackDecision',
     });
+    return;
   }
+
+  const syncedFields = traceNativeSheetOptionsFlow(ctx, file, structNode, nativeSheetOptions, importedFallbackCalls, violations);
+  const importedChromeCalls = importedFallbackNames.filter(name => fallbackInfo.chromeHelpers.has(name));
+  traceBuildChromeStyleFlow(ctx, file, structNode, buildChromeStyle, importedChromeCalls, fallbackInfo.chromeHelpers, syncedFields, violations);
 }
 
 function checkReaderControlAutoPageContent(ctx, violations) {
