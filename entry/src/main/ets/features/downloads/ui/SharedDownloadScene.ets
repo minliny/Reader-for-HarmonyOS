@@ -31,11 +31,11 @@ import {
 } from '../presentation/SharedDownloadActionPolicy';
 import {
   clearFrozenChapterMenu, confirmFrozenChapterDelete, dispatchFrozenChapterAction,
-  freezeDownloadRangeDialog, openFrozenBookMenu, openFrozenChapterMenu, reconcileFrozenChapterMenu,
-  requestFrozenChapterDelete, resolveFrozenChapterCapabilities, resolveFrozenChapterRead,
-  resolveFrozenDownloadRange,
+  freezeDownloadRangeDialog, openFrozenBookMenu, openFrozenChapterMenu, recheckLiveDownloadDispatchTarget,
+  reconcileFrozenChapterMenu, requestFrozenChapterDelete, resolveFrozenChapterCapabilities,
+  resolveFrozenChapterRead, resolveFrozenDownloadRange,
   type DownloadChapterMenuState, type DownloadSheetKind, type FrozenDownloadBookSelection,
-  type FrozenDownloadChapterSelection,
+  type FrozenDownloadChapterSelection, type FrozenDownloadDispatchTarget,
 } from '../presentation/SharedDownloadChapterSelection';
 import {
   SharedDownloadPresentation, downloadInitialView, type DownloadDetailRecoveryView, type DownloadPaint,
@@ -168,7 +168,11 @@ export struct SharedDownloadScene {
     };
   }
 
-  private applyMenuState(next: DownloadChapterMenuState, clearBookSelection: boolean = false): void {
+  private applyMenuState(
+    next: DownloadChapterMenuState,
+    clearBookSelection: boolean = false,
+    actedBookKeys?: ReadonlySet<string>,
+  ): void {
     this.sheet = next.sheet;
     this.targetBook = next.targetBook;
     this.selected = next.selected.slice();
@@ -179,7 +183,9 @@ export struct SharedDownloadScene {
     this.deleteBookCount = next.deleteBookCount ?? 0;
     if (clearBookSelection) {
       this.selecting = false;
-      this.selectedBooks = [];
+      this.selectedBooks = actedBookKeys === undefined
+        ? []
+        : this.selectedBooks.filter((key: string): boolean => !actedBookKeys.has(key));
     }
   }
 
@@ -550,8 +556,26 @@ export struct SharedDownloadScene {
     return `已下载 ${book.saved()} / ${book.chapters.length} 章`;
   }
 
+  private isDispatchTargetStillLive(
+    target: FrozenDownloadDispatchTarget,
+    action: SharedDownloadAction,
+    initiatedDetailKey: string,
+  ): boolean {
+    if (!this.current()) return false;
+    if (this.view.detailKey !== initiatedDetailKey) return false;
+    const liveFilter = initiatedDetailKey.length === 0 ? this.view : undefined;
+    return recheckLiveDownloadDispatchTarget(
+      target,
+      action,
+      this.presentation.paint.rows,
+      this.presentation.paint.jobs,
+      liveFilter,
+    ) !== undefined;
+  }
+
   private perform(action: SharedDownloadAction): void {
     if (!this.current()) return;
+    const initiatedDetailKey = this.view.detailKey;
     const result = dispatchFrozenChapterAction(
       this.menuState(),
       this.identity,
@@ -567,8 +591,15 @@ export struct SharedDownloadScene {
       return;
     }
     if (!result.accepted) return;
-    this.applyMenuState(result.nextState, true);
-    if (result.books.length > 0) void this.presentation.operate(this.identity, action, result.books, result.chapters, this.onFeedback);
+    const actedBookKeys = new Set<string>(result.books.map((book: DownloadBookView): string => book.key));
+    this.applyMenuState(result.nextState, true, actedBookKeys);
+    if (result.books.length > 0) {
+      void this.presentation.operate(this.identity, action, result.books, result.chapters, this.onFeedback, {
+        targets: result.targets,
+        recheckBook: (target: FrozenDownloadDispatchTarget, currentAction: SharedDownloadAction): boolean =>
+          this.isDispatchTargetStillLive(target, currentAction, initiatedDetailKey),
+      });
+    }
   }
 
   private setRange(): void {
@@ -889,6 +920,7 @@ export struct SharedDownloadScene {
       void this.presentation.storageAction(this.identity, undefined, this.onFeedback);
     } else if (this.sheet === 'delete') {
       const wasChapterSelection = this.frozenChapters !== undefined;
+      const initiatedDetailKey = this.view.detailKey;
       const result = confirmFrozenChapterDelete(
         this.menuState(),
         this.identity,
@@ -906,8 +938,15 @@ export struct SharedDownloadScene {
         this.applyMenuState(result.nextState);
         return;
       }
-      this.applyMenuState(result.nextState, true);
-      if (result.books.length > 0) void this.presentation.operate(this.identity, 'delete', result.books, result.chapters, this.onFeedback);
+      const actedBookKeys = new Set<string>(result.books.map((book: DownloadBookView): string => book.key));
+      this.applyMenuState(result.nextState, true, actedBookKeys);
+      if (result.books.length > 0) {
+        void this.presentation.operate(this.identity, 'delete', result.books, result.chapters, this.onFeedback, {
+          targets: result.targets,
+          recheckBook: (target: FrozenDownloadDispatchTarget, currentAction: SharedDownloadAction): boolean =>
+            this.isDispatchTargetStillLive(target, currentAction, initiatedDetailKey),
+        });
+      }
     }
   }
 

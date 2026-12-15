@@ -97,7 +97,7 @@ test('pre-restore readPending() resolving after withMangaStorageRestore advances
     pending: Map<string, unknown>;
   };
   assert.equal(internal.restoreBlocked, true);
-  assert.equal(internal.restoreEpoch, 1);
+  assert.equal(internal.restoreEpoch, 2);
 
   // 3. Reject post-restore pending #2 so restore fails with restoreBlocked === true.
   releasePostRestorePending.reject(new Error('POST_RESTORE_PENDING_FAILED'));
@@ -175,4 +175,284 @@ test('pre-restore readPending() resolving after withMangaStorageRestore advances
     false,
     'stale pre-restore callback must never repopulate pending after restore',
   );
+});
+
+test('late post-restore readPending() returning [] after finally readPending() issued a valid grant must not clear pending or admit external writes', async (t) => {
+  const filesDir = await mkdtemp(join(tmpdir(), 'reader-read-pending-same-epoch-'));
+  const cache = new ReadingImageDiskCache(
+    { filesDir } as ConstructorParameters<typeof ReadingImageDiskCache>[0],
+    { getFreeBytes: async (): Promise<number> => 2 * 1024 ** 3 },
+  );
+  t.after(async () => {
+    cache.close();
+    await rm(filesDir, { recursive: true, force: true });
+  });
+
+  const targetChapter = {
+    sourceId: 'source',
+    bookId: 'book-target',
+    chapterId: 'ch-target',
+    chapterIndex: 0,
+    contentVersion: 'v1',
+    mangaDecodeRevision: 'identity-v1',
+    imageUrl: 'https://fixture.invalid/target.png',
+    resourceRef: 'manga:mp1:' + '3'.repeat(64),
+  };
+
+  const call1Entered = Promise.withResolvers<void>();
+  const call1Release = Promise.withResolvers<void>();
+  const call2Entered = Promise.withResolvers<void>();
+  const call2Release = Promise.withResolvers<void>();
+  const restoreBodyEntered = Promise.withResolvers<void>();
+  const restoreBodyRelease = Promise.withResolvers<void>();
+  let pendingCall = 0;
+
+  cache.setMangaStorageAuthority({
+    async classify() { return 'cache'; },
+    async candidates() { return []; },
+    async claim(item) { return { ...item, grantToken: 'g-target' }; },
+    async complete() {},
+    async pending() {
+      pendingCall += 1;
+      if (pendingCall === 1) {
+        call1Entered.resolve();
+        await call1Release.promise;
+        return [];
+      }
+      if (pendingCall === 2) {
+        call2Entered.resolve();
+        await call2Release.promise;
+        return [];
+      }
+      if (pendingCall === 3) {
+        return [{ ...targetChapter, grantToken: 'evicting-grant' }];
+      }
+      return [];
+    },
+  });
+
+  // #1 hangs before restore.
+  const preWrite = cache.reserveExternalWrite(targetChapter, 64);
+  await call1Entered.promise;
+
+  // Enter withMangaStorageRestore; pause inside restore() body.
+  const restorePromise = cache.withMangaStorageRestore(async () => {
+    restoreBodyEntered.resolve();
+    await restoreBodyRelease.promise;
+    return 'restored';
+  });
+  await restoreBodyEntered.promise;
+
+  // Release #1 so preWrite loops into #2 while still inside restore().
+  call1Release.resolve();
+  await call2Entered.promise;
+
+  // Let restore() exit to finally -> issues #3 returning grant for targetChapter.
+  restoreBodyRelease.resolve();
+  await restorePromise;
+
+  // Before late #2 returns []: reserveExternalWrite on targetChapter must reject with MANGA_CACHE_EVICTING.
+  await assert.rejects(
+    cache.reserveExternalWrite(targetChapter, 64),
+    /MANGA_CACHE_EVICTING/,
+  );
+
+  // Release late #2 returning []: must NOT clear pending or admit preWrite / subsequent writes!
+  call2Release.resolve();
+  await assert.rejects(preWrite, /MANGA_CACHE_EVICTING/);
+  await assert.rejects(
+    cache.reserveExternalWrite(targetChapter, 64),
+    /MANGA_CACHE_EVICTING/,
+  );
+  assert.equal(pendingCall, 3);
+});
+
+test('late post-restore readPending() returning [] when finally readPending() #3 rejects must keep restoreBlocked=true and not admit stale write until valid #4', async (t) => {
+  const filesDir = await mkdtemp(join(tmpdir(), 'reader-read-pending-reject-race-'));
+  const cache = new ReadingImageDiskCache(
+    { filesDir } as ConstructorParameters<typeof ReadingImageDiskCache>[0],
+    { getFreeBytes: async (): Promise<number> => 2 * 1024 ** 3 },
+  );
+  t.after(async () => {
+    cache.close();
+    await rm(filesDir, { recursive: true, force: true });
+  });
+
+  const chapter = {
+    sourceId: 'source',
+    bookId: 'book-reject',
+    chapterId: 'ch-reject',
+    chapterIndex: 0,
+    contentVersion: 'v1',
+    mangaDecodeRevision: 'identity-v1',
+    imageUrl: 'https://fixture.invalid/reject.png',
+    resourceRef: 'manga:mp1:' + '4'.repeat(64),
+  };
+
+  const call1Entered = Promise.withResolvers<void>();
+  const call1Release = Promise.withResolvers<void>();
+  const call2Entered = Promise.withResolvers<void>();
+  const call2Release = Promise.withResolvers<void>();
+  const restoreBodyEntered = Promise.withResolvers<void>();
+  const restoreBodyRelease = Promise.withResolvers<void>();
+  let pendingCall = 0;
+
+  cache.setMangaStorageAuthority({
+    async classify() { return 'cache'; },
+    async candidates() { return []; },
+    async claim(item) { return { ...item, grantToken: 'g-reject' }; },
+    async complete() {},
+    async pending() {
+      pendingCall += 1;
+      if (pendingCall === 1) {
+        call1Entered.resolve();
+        await call1Release.promise;
+        return [];
+      }
+      if (pendingCall === 2) {
+        call2Entered.resolve();
+        await call2Release.promise;
+        return [];
+      }
+      if (pendingCall === 3) {
+        throw new Error('PENDING_3_FAILED');
+      }
+      if (pendingCall === 4) {
+        throw new Error('MANGA_CACHE_EVICTING');
+      }
+      return [];
+    },
+  });
+
+  const preWrite = cache.reserveExternalWrite(chapter, 64);
+  await call1Entered.promise;
+
+  const restorePromise = cache.withMangaStorageRestore(async () => {
+    restoreBodyEntered.resolve();
+    await restoreBodyRelease.promise;
+    return 'restored';
+  });
+  await restoreBodyEntered.promise;
+
+  call1Release.resolve();
+  await call2Entered.promise;
+
+  restoreBodyRelease.resolve();
+  await assert.rejects(restorePromise, /PENDING_3_FAILED/);
+
+  const internal = cache as unknown as { restoreBlocked: boolean };
+  assert.equal(internal.restoreBlocked, true);
+
+  // Release late #2 returning []: preWrite must NOT admit on stale #2!
+  // It loops to #4 (which throws MANGA_CACHE_EVICTING) and restoreBlocked stays true.
+  call2Release.resolve();
+  await assert.rejects(preWrite, /MANGA_CACHE_EVICTING/);
+  assert.equal(internal.restoreBlocked, true);
+
+  // Subsequent valid re-read (#5) returns [] -> clears restoreBlocked and admits!
+  const reservation = await cache.reserveExternalWrite(chapter, 64);
+  try {
+    assert.equal(internal.restoreBlocked, false);
+  } finally {
+    reservation.release();
+  }
+});
+
+test('library switch via setMangaStorageAuthority supersedes in-flight pending() resolution and rejection cleanly', async (t) => {
+  const filesDir = await mkdtemp(join(tmpdir(), 'reader-read-pending-switch-'));
+  const cache = new ReadingImageDiskCache(
+    { filesDir } as ConstructorParameters<typeof ReadingImageDiskCache>[0],
+    { getFreeBytes: async (): Promise<number> => 2 * 1024 ** 3 },
+  );
+  t.after(async () => {
+    cache.close();
+    await rm(filesDir, { recursive: true, force: true });
+  });
+
+  const chapter = {
+    sourceId: 'source',
+    bookId: 'book-switch',
+    chapterId: 'ch-switch',
+    chapterIndex: 0,
+    contentVersion: 'v1',
+    mangaDecodeRevision: 'identity-v1',
+    imageUrl: 'https://fixture.invalid/switch.png',
+    resourceRef: 'manga:mp1:' + '5'.repeat(64),
+  };
+
+  const oldEntered = Promise.withResolvers<void>();
+  const oldReject = Promise.withResolvers<void>();
+  let newPendingCount = 0;
+
+  const oldAuthority = {
+    async classify() { return 'cache' as const; },
+    async candidates() { return []; },
+    async claim(item: typeof chapter) { return { ...item, grantToken: 'old' }; },
+    async complete() {},
+    async pending() {
+      oldEntered.resolve();
+      await oldReject.promise;
+      throw new Error('OLD_AUTHORITY_DISPOSED');
+    },
+  };
+  const newAuthority = {
+    async classify() { return 'cache' as const; },
+    async candidates() { return []; },
+    async claim(item: typeof chapter) { return { ...item, grantToken: 'new' }; },
+    async complete() {},
+    async pending() {
+      newPendingCount += 1;
+      return [];
+    },
+  };
+
+  cache.setMangaStorageAuthority(oldAuthority);
+  const writePromise = cache.reserveExternalWrite(chapter, 64);
+  await oldEntered.promise;
+
+  // Switch library authority while old pending() is still in flight.
+  cache.setMangaStorageAuthority(newAuthority);
+
+  // Old authority fails late: must NOT fail writePromise or clobber new authority!
+  oldReject.resolve();
+  const reservation = await writePromise;
+  reservation.release();
+  assert.equal(newPendingCount, 1);
+
+  // Now test old authority resolving late with a stale grant after switching back to oldAuthority instance.
+  const staleEntered = Promise.withResolvers<void>();
+  const staleRelease = Promise.withResolvers<void>();
+  let switchedCalls = 0;
+  const reusableAuthority = {
+    async classify() { return 'cache' as const; },
+    async candidates() { return []; },
+    async claim(item: typeof chapter) { return { ...item, grantToken: 'reused' }; },
+    async complete() {},
+    async pending() {
+      switchedCalls += 1;
+      if (switchedCalls === 1) {
+        staleEntered.resolve();
+        await staleRelease.promise;
+        return [{ ...chapter, grantToken: 'stale-from-first-mount' }];
+      }
+      return [];
+    },
+  };
+
+  cache.setMangaStorageAuthority(reusableAuthority);
+  const firstMountWrite = cache.reserveExternalWrite(chapter, 64);
+  await staleEntered.promise;
+
+  // Re-bind authority (same reference, simulating library round-trip / rebind).
+  cache.setMangaStorageAuthority(reusableAuthority);
+  const secondMountWrite = cache.reserveExternalWrite(chapter, 64);
+  const secondMountReservation = await secondMountWrite;
+  secondMountReservation.release();
+
+  // Stale #1 from first mount resolves late with a grant: must NOT poison second mount.
+  staleRelease.resolve();
+  const firstMountReservation = await firstMountWrite;
+  firstMountReservation.release();
+  const afterStale = await cache.reserveExternalWrite(chapter, 64);
+  afterStale.release();
 });

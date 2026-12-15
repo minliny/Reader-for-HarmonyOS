@@ -308,6 +308,9 @@ export class ReadingImageDiskCache {
   private display: MangaExternalStorage | undefined;
   private authorityReady: Promise<void> | undefined;
   private authorityReadyEpoch: number = -1;
+  private authorityReadySeq: number = -1;
+  private authorityReadyAuthority: MangaStorageAuthority | undefined;
+  private activeAuthorityReadSeq: number = 0;
   private limits: () => Promise<ReadingStorageLimits> = async (): Promise<ReadingStorageLimits> => ({ expiryDays: 7 });
   private serial: number = 0;
   private revision: number = 0;
@@ -349,9 +352,16 @@ export class ReadingImageDiskCache {
       }
     }
   }
-  close(): void { this.closed = true; this.revision++; this.invalidateLedger(true); }
+  close(): void {
+    this.closed = true;
+    this.activeAuthorityReadSeq++;
+    this.authorityReady = undefined;
+    this.revision++;
+    this.invalidateLedger(true);
+  }
   setMangaStorageAuthority(authority: MangaStorageAuthority): void {
     this.authority = authority;
+    this.activeAuthorityReadSeq++;
     this.authorityReady = undefined;
     this.invalidateLedger(true);
   }
@@ -1059,34 +1069,51 @@ export class ReadingImageDiskCache {
     while (true) {
       const authority = this.authority;
       const epoch = this.restoreEpoch;
-      if (this.authorityReadyEpoch !== epoch) {
+      if (this.authorityReadyEpoch !== epoch ||
+        this.authorityReadySeq !== this.activeAuthorityReadSeq ||
+        this.authorityReadyAuthority !== authority) {
         this.authorityReady = undefined;
       }
-      const request = this.authorityReady ??= ((): Promise<void> => {
+      let seq = this.authorityReadySeq;
+      let request = this.authorityReady;
+      if (request === undefined) {
+        seq = ++this.activeAuthorityReadSeq;
         this.authorityReadyEpoch = epoch;
-        return (async (): Promise<void> => {
+        this.authorityReadySeq = seq;
+        this.authorityReadyAuthority = authority;
+        const created = (async (): Promise<void> => {
           const grants = await authority?.pending() ?? [];
-          if (authority !== this.authority || epoch !== this.restoreEpoch) return;
+          if (authority !== this.authority ||
+            epoch !== this.restoreEpoch ||
+            seq !== this.activeAuthorityReadSeq ||
+            this.authorityReady !== created) {
+            return;
+          }
           this.pending.clear();
           for (const grant of grants) this.pending.set(ownerKey(grant), grant);
           this.restoreBlocked = false;
         })();
-      })();
+        this.authorityReady = created;
+        request = created;
+      }
       try {
         await request;
-        if (authority !== this.authority || epoch !== this.restoreEpoch) {
+        if (authority !== this.authority || epoch !== this.restoreEpoch || seq !== this.activeAuthorityReadSeq) {
           if (this.authorityReady === request) this.authorityReady = undefined;
           continue;
         }
         return;
       } catch (error) {
         if (this.authorityReady === request) this.authorityReady = undefined;
+        if (authority !== this.authority || epoch !== this.restoreEpoch || seq !== this.activeAuthorityReadSeq) {
+          continue;
+        }
         throw error;
       }
     }
   }
   async withMangaStorageRestore<T>(restore: () => Promise<T>): Promise<T> {
-    this.restoring++; this.restoreEpoch++; this.revision++;
+    this.restoring++; this.restoreEpoch++; this.activeAuthorityReadSeq++; this.revision++;
     this.authorityReady = undefined;
     this.invalidateLedger(true);
     try {
@@ -1094,7 +1121,10 @@ export class ReadingImageDiskCache {
       return await this.grants.enqueue(async (): Promise<T> => {
         try { return await restore(); }
         finally {
-          this.restoreBlocked = true; this.authorityReady = undefined;
+          this.restoreBlocked = true;
+          this.restoreEpoch++;
+          this.activeAuthorityReadSeq++;
+          this.authorityReady = undefined;
           this.invalidateLedger(true);
           await this.readPending();
         }

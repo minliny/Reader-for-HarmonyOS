@@ -11,6 +11,11 @@ import type { DownloadStorageSummary } from '../application/SharedDownloadStorag
 import type { SharedDownloadAction, SharedDownloadCoordinatorSnapshot, SharedDownloadExpectedChapter, SharedDownloadJob } from '../application/SharedDownloadCoordinator';
 import { compareDownloadBookViews } from './SharedDownloadActionPolicy';
 import {
+  freezeDownloadDispatchTargets,
+  recheckLiveDownloadDispatchTarget,
+  type FrozenDownloadDispatchTarget,
+} from './SharedDownloadChapterSelection';
+import {
   SHARED_DOWNLOAD_SCROLL_TOP, type SharedDownloadOpeningIntent, type SharedDownloadViewState,
   type SharedDownloadReturnState, type SharedDownloadReadingFocus, type SharedDownloadReadingControl,
 } from './SharedDownloadUiContract';
@@ -53,6 +58,11 @@ export interface DownloadDetailRecoveryView {
   readonly busy: boolean;
 }
 export interface DownloadPolicy { capacityBytes: number; expiryDays: number; }
+export interface SharedDownloadOperateOptions {
+  readonly targets?: readonly FrozenDownloadDispatchTarget[];
+  readonly recheckBook?: (target: FrozenDownloadDispatchTarget, action: SharedDownloadAction) => boolean;
+  readonly checkLiveView?: boolean;
+}
 interface PendingQualificationEntry { seq: number; row: DownloadBookView; }
 export interface DownloadPaint {
   rows: DownloadBookView[];
@@ -621,19 +631,46 @@ export class SharedDownloadPresentation {
   }
 
   async operate(identity: string, action: SharedDownloadAction, rows: DownloadBookView[], selected: DownloadChapter[] | undefined,
-    feedback: (message: string) => void): Promise<void> {
+    feedback: (message: string) => void, options?: SharedDownloadOperateOptions): Promise<void> {
     const opening = this.opening;
     if (opening === undefined || !this.isCurrent(identity)) return;
     const current = this.openingCurrent(opening, identity);
     if (!current()) return;
     const coordinator = opening.owner.downloads.getDownloadCoordinator();
+    const initiatedDetailKey = this.view.detailKey;
+    const fallbackTargets = freezeDownloadDispatchTargets(rows, this.paint.jobs, selected);
+    const explicitTargetMap = new Map<string, FrozenDownloadDispatchTarget>(
+      (options?.targets ?? []).map((target: FrozenDownloadDispatchTarget): [string, FrozenDownloadDispatchTarget] => [target.bookKey, target]),
+    );
+    const checkLivePresentation = options?.checkLiveView === true || options?.targets !== undefined;
+    const isTargetAdmitted = (target: FrozenDownloadDispatchTarget): boolean => {
+      if (!current()) return false;
+      if (options?.recheckBook !== undefined) {
+        return options.recheckBook(target, action);
+      }
+      if (!checkLivePresentation) {
+        return true;
+      }
+      if (this.view.detailKey !== initiatedDetailKey) {
+        return false;
+      }
+      const liveFilter = initiatedDetailKey.length === 0 ? this.view : undefined;
+      return recheckLiveDownloadDispatchTarget(target, action, this.paint.rows, this.paint.jobs, liveFilter) !== undefined;
+    };
     let accepted = 0, failed = 0;
     let lastFailure = '';
-    for (const row of rows) {
+    for (let index = 0; index < rows.length; index += 1) {
+      const row = rows[index];
+      const target = explicitTargetMap.get(row.key) ?? fallbackTargets[index];
       if (!current()) return;
       if ((action === 'delete' || action === 'download') && !row.confirmed) {
         failed += 1;
         lastFailure = '目录仍在刷新确认，请稍后再试';
+        continue;
+      }
+      if (!isTargetAdmitted(target)) {
+        failed += 1;
+        lastFailure = '书籍状态或筛选条件已变化，已跳过未操作项';
         continue;
       }
       try {
@@ -646,6 +683,8 @@ export class SharedDownloadPresentation {
           book: row.book,
           chapterIndexes: available?.map(chapter => chapter.index),
           expectedCatalogVersion: action === 'delete' ? row.catalogVersion : undefined,
+          expectedAddedAt: target.addedAt,
+          admitBeforeDispatch: (): boolean => isTargetAdmitted(target),
           expectedChapters: expected?.map((chapter: DownloadChapter): SharedDownloadExpectedChapter => ({
             chapterIndex: chapter.index,
             chapterId: chapter.chapterId,
