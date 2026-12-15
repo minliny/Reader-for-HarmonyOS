@@ -4,6 +4,7 @@ import { resolveReaderCustomSurfacePaint, type ReaderCustomSurfacePaint, type Re
 import { readerHarmonyCapabilities } from '../../../common/HarmonyCapabilityProbe';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
+import { readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { READER_LAYOUT_DEBUG_BUILD } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
 import { readerMotionAnimateParam, readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { readerAnimatePress, readerPressPointer } from '../../../ui/foundation/ReaderPressMotion';
@@ -66,6 +67,10 @@ import {
   type ReaderControlSessionState,
   type ReaderControlTemporaryInputKind,
 } from '../presentation/ReaderControlState';
+import {
+  resolveMoreSheetClosePlan,
+  resolveMoreSheetTemporaryLayerDispatch,
+} from '../presentation/ReaderControlMoreSheetState';
 import {
   ReaderControlTopBar,
   ReaderControlTopBarActions,
@@ -316,9 +321,10 @@ export struct ReaderControlPanel {
         editorCurrent: (module: 'search' | 'directory' | 'tts'): boolean => activeSurface() && this.motion.secondaryModuleInputEnabled(module),
         temporaryLayer: (module: string): ((active: boolean, kind?: ReaderControlTemporaryInputKind, endEditing?: () => void | Promise<void>) => void) =>
           isMoreSheet ? (active: boolean): void => {
-            if (!activeSurface() || this.moreSheetMode !== module) return;
-            this.moreEditorOpen = active;
-            this.onIntent({ kind: 'temporaryLayerChange', active: true, layer: 'modal' });
+            const dispatch = resolveMoreSheetTemporaryLayerDispatch(activeSurface(), this.moreSheetMode, module, active);
+            if (!dispatch.accept) return;
+            this.moreEditorOpen = dispatch.moreEditorOpen;
+            if (dispatch.intent !== undefined) this.onIntent(dispatch.intent);
           } : this.motion.moduleTemporaryLayerHandler(module),
         editingHost: (): ReaderEditingVisibility => this.motion.editingVisibility(),
         listSessionKey: (): string => this.listSessionKey(),
@@ -359,9 +365,17 @@ export struct ReaderControlPanel {
   }
 
   private closeMoreSheet(generation: number = this.moreSheetGeneration): void {
-    if (generation !== this.moreSheetGeneration || !this.moreSheetVisible) return;
+    const plan = resolveMoreSheetClosePlan({
+      generation,
+      activeGeneration: this.moreSheetGeneration,
+      visible: this.moreSheetVisible,
+      mode: this.moreSheetMode,
+      editorOpen: this.moreEditorOpen,
+    });
+    if (!plan.close) return;
     // Retiring content loses dispatch immediately, including the editor's later unmount callback.
-    if (this.moreSheetMode === 'tts' && this.moreEditorOpen) this.onIntent({ kind: 'ttsAuditionStop' });
+    if (plan.stopTtsAudition) this.onIntent({ kind: 'ttsAuditionStop' });
+    if (plan.dismissEditor) this.moreEditorDismissRevision += 1;
     this.moreSheetVisible = false;
     this.moreEditorOpen = false;
   }
@@ -736,7 +750,7 @@ export struct ReaderControlPanel {
         }.width('100%').height('100%').hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');
       }.width(Math.min(120, Math.max(44, $$.frame.shell.width * 0.4))).height(26).padding(0).backgroundColor(Color.Transparent)
         .position({ x: ($$.frame.shell.width - Math.min(120, Math.max(44, $$.frame.shell.width * 0.4))) / 2, y: $$.frame.shell.y })
-        .responseRegion({ x: 0, y: 0, width: '100%', height: 26 })
+        .responseRegion(readerUnionTouchRegion('100%', 26))
         .zIndex(3)
         .accessibilityText('展开更多配置')
         .accessibilityLevel(this.motion.contentInputEnabled() ? 'auto' : 'no-hide-descendants')

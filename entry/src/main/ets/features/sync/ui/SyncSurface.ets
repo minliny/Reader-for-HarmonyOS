@@ -19,8 +19,10 @@ import { ReaderWebDavLibraryPanel } from './ReaderWebDavLibraryPanel';
 import { DEFAULT_SYNC_SNAPSHOT, type SyncSnapshot, type SyncHistoryEntry, type SyncRestoreConflict } from '../application/SyncWebDavCodec';
 import { TOK_SPACE_MD, TOK_SPACE_SM } from '../../../ui/foundation/ReaderTokens';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
+import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { SyncPresentation } from '../presentation/SyncPresentation';
+import { resolveSyncHistoryListMaxHeight } from '../presentation/SyncHistoryBudget';
 import { resolveSyncDraftReset, type SyncOrchestrator } from '../application/SyncOrchestrator';
 
 @Component
@@ -150,6 +152,7 @@ struct SyncPage {
   secondaryChrome: ReaderSecondaryChrome | undefined = undefined;
   private readonly editingHost: ReaderEditingVisibility = new ReaderEditingVisibility();
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
+  @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
 
   @Prop @Watch('onSnapshotChanged') snapshot: SyncSnapshot = DEFAULT_SYNC_SNAPSHOT;
   operations: () => SyncOrchestrator | undefined = (): SyncOrchestrator | undefined => undefined;
@@ -280,7 +283,7 @@ struct SyncPage {
                 ReaderFormRow({ label: row.value.destination, secondaryText: this.historyDetail(row.value) });
               }
             }, (row: IndexedListRow<SyncHistoryEntry>): string => this.historyRows.renderKey(row));
-          }.width('100%').constraintSize({ maxHeight: 360 })
+          }.width('100%').constraintSize({ maxHeight: this.historyListMaxHeight() })
             .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST });
         }
       }
@@ -293,6 +296,11 @@ struct SyncPage {
         onConfigurationChanged: (): void => { if (this.operations() !== undefined) this.operations()?.open(); },
         onRestoreStateChanged: (): void => { if (this.operations() !== undefined) this.libraryRestoreRevision += 1; } });
     }
+  }
+
+  private historyListMaxHeight(): number {
+    this.metricsRevision;
+    return resolveSyncHistoryListMaxHeight(readerWindowMetrics().windowRect.height);
   }
 
   private historyDetail(item: SyncHistoryEntry): string {

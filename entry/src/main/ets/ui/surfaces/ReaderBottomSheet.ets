@@ -1,5 +1,6 @@
 import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../common/HarmonyCapabilityPolicy';
 import { canUseReaderNativeHostSurface, resolveReaderModalScrimColor } from '../../common/HarmonyCapabilityPolicy';
+import { resolveReaderNativeSheetFallbackDecision } from '../../common/ReaderBottomSheetFallback';
 import { acquireAppOverlayChrome, ReaderOverlayChromeLease, type ReaderWindowChromeStyleSpec } from '../../common/ReaderOverlayChromePort';
 import { readerUiScrimmedStatusChrome } from './ReaderOverlayChromeHelper';
 import { READER_LAYOUT_DEBUG_BUILD, ReaderLayoutOverlayRoot, newReaderLayoutModalId, publishReaderLayoutModal }
@@ -283,9 +284,6 @@ export struct ReaderBottomSheet {
 
   private nativeSheetOptions(): SheetOptions {
     const material = this.nativeSheetMaterial();
-    const paint = readerNativeSheetSurfacePaint(material, this.scheme);
-    const scrimColor = resolveReaderModalScrimColor(this.appearancePreferences, this.scheme,
-      readerAppColor(this.spec().hostMaskRole, this.scheme), false, material.native, true, false);
     const options: SheetOptions = {
       height: this.fillSurfaceHeight && this.maxSurfaceHeight > 0 ? this.maxSurfaceCapHeight() : SheetSize.FIT_CONTENT,
       width: this.resolvedSheetWidth(),
@@ -293,11 +291,6 @@ export struct ReaderBottomSheet {
       dragBar: false,
       showClose: false,
       radius: { topLeft: this.spec().borderRadius, topRight: this.spec().borderRadius },
-      borderWidth: paint.border !== undefined ? { top: paint.border.width, left: paint.border.width, right: paint.border.width, bottom: 0 } : undefined,
-      borderColor: paint.border?.color,
-      blurStyle: paint.material === 'frosted' ? BlurStyle.COMPONENT_THICK : BlurStyle.NONE,
-      backgroundColor: paint.fill ?? Color.Transparent,
-      maskColor: scrimColor,
       onWillAppear: (): void => {
         if (!this.mounted) return;
         this.claimChrome();
@@ -332,7 +325,21 @@ export struct ReaderBottomSheet {
         }
       },
     };
-    applyReaderSheetMaterial(options, material);
+    const appliedNative = applyReaderSheetMaterial(options, material);
+    const effectiveMaterial = resolveReaderNativeSheetFallbackDecision(
+      material,
+      appliedNative,
+      this.frameMaterial().frosted,
+    );
+    const paint = readerNativeSheetSurfacePaint(effectiveMaterial, this.scheme);
+    options.borderWidth = paint.border !== undefined
+      ? { top: paint.border.width, left: paint.border.width, right: paint.border.width, bottom: 0 }
+      : undefined;
+    options.borderColor = paint.border?.color;
+    options.blurStyle = paint.material === 'frosted' ? BlurStyle.COMPONENT_THICK : BlurStyle.NONE;
+    options.backgroundColor = paint.fill ?? Color.Transparent;
+    options.maskColor = resolveReaderModalScrimColor(this.appearancePreferences, this.scheme,
+      readerAppColor(this.spec().hostMaskRole, this.scheme), false, effectiveMaterial.native, true, false);
     return options;
   }
 
