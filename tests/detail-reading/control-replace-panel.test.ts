@@ -265,3 +265,55 @@ test('replacement errors expose lost acknowledgments through the shared mutation
   assert.equal(uncertain.writeUncertain, true);
   assert.equal(rejected.writeUncertain, false);
 });
+
+test('Audit A 2.4: ReaderControlReplacePanel.importBundle reports confirmed import plus refresh failure rather than write failure, and blocks duplicate picker/submission until reload succeeds', async () => {
+  const reader = fixture();
+  await reader.ready();
+  let importCount = 0;
+  let pickCount = 0;
+  let failLoad = true;
+  reader.initial.resolve(() => true);
+  reader.gateway.importJson = async (_json, current) => {
+    assert.equal(current(), true);
+    importCount += 1;
+    return 2;
+  };
+  const importedRule: ReaderReplaceRule = { ...baseRule, id: 99, name: 'Imported Rule' };
+  reader.gateway.loadRules = async current => {
+    assert.equal(current(), true);
+    if (failLoad) throw new Error('列表读取超时');
+    return [baseRule, importedRule];
+  };
+
+  await assert.rejects(
+    reader.owner.importBundle(async () => {
+      pickCount += 1;
+      return { fileName: 'rules.json', text: '[{"name":"Imported Rule"}]' };
+    }),
+    /已导入 2 条规则.*列表刷新失败.*列表读取超时/,
+  );
+
+  assert.equal(importCount, 1);
+  assert.equal(reader.state().canonicalReloadRequired, true);
+  assert.equal(reader.state().writeUncertain, false);
+  assert.match(reader.state().errorMessage, /已导入 2 条规则.*列表刷新失败/);
+
+  // Duplicate importBundle must be rejected BEFORE opening picker while canonicalReloadRequired === true.
+  await assert.rejects(
+    reader.owner.importBundle(async () => {
+      pickCount += 1;
+      return { fileName: 'rules2.json', text: '[]' };
+    }),
+    /请先完成或重新核对当前替换规则操作/,
+  );
+  assert.equal(pickCount, 1, 'picker must not open while canonical reload is required');
+  assert.equal(importCount, 1);
+
+  // Read-only reload recovers cleanly.
+  failLoad = false;
+  await reader.owner.reload();
+  assert.equal(importCount, 1);
+  assert.equal(reader.state().status, 'ready');
+  assert.equal(reader.state().canonicalReloadRequired, false);
+  assert.deepEqual(reader.state().rules.map(r => r.id), [10, 99]);
+});

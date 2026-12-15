@@ -242,3 +242,122 @@ test('P1-G: BookshelfManagementPresentation exposes initial group read failure w
   assert.equal(presentation.recovery().visible, false);
   presentation.retire();
 });
+
+test('Audit A 3.1: BookshelfManagementOrchestrator patches local snapshot immediately on Core ACK, blocks duplicate writes on readback failure, and recovers via read-only retry', async () => {
+  let failLoad = false;
+  let loadCalls = 0;
+  let writeCalls = 0;
+  let nextId = 10;
+  let groups: BookGroup[] = [{ groupId: 1, groupName: '旧分组', order: 0, show: true, enableRefresh: true }];
+  let books: ShelfBook[] = [{ ...FIRST, group: '旧分组' }, { ...SECOND }];
+  const port: BookshelfManagementPort = {
+    writesBlocked: () => false,
+    mutationSnapshot: () => NONE,
+    recoverWrites: async () => NONE,
+    async load(): Promise<BookshelfManagementData> {
+      loadCalls += 1;
+      if (failLoad) throw new Error('bookshelf readback failed');
+      return { groups: groups.map(g => ({ ...g })), books: books.map(b => ({ ...b })), records: [], totalReadTime: 0, latestReadAt: 0 };
+    },
+    async write(method: BookshelfManagementMethod, params: JsonObject, evidence: ReaderWriteEvidence, admitted: () => boolean): Promise<void> {
+      assert.equal(admitted(), true);
+      writeCalls += 1;
+      evidence.dispatched();
+      if (method === 'book-group.create') {
+        groups.push({
+          groupId: nextId++,
+          groupName: params['groupName'] as string,
+          order: params['order'] as number,
+          enableRefresh: params['enableRefresh'] as boolean,
+          show: params['show'] as boolean,
+        });
+      } else if (method === 'book-group.update') {
+        groups = groups.map(g => g.groupId === params['groupId'] ? {
+          ...g,
+          groupName: (params['groupName'] as string | undefined) ?? g.groupName,
+          order: (params['order'] as number | undefined) ?? g.order,
+          show: (params['show'] as boolean | undefined) ?? g.show,
+          enableRefresh: (params['enableRefresh'] as boolean | undefined) ?? g.enableRefresh,
+        } : g);
+      } else if (method === 'book-group.delete') {
+        groups = groups.filter(g => g.groupId !== params['groupId']);
+      } else if (method === 'bookshelf.group.assign') {
+        const g = (params['group'] as string) || undefined;
+        books = books.map(b => b.sourceId === params['sourceId'] && b.bookId === params['bookId'] ? { ...b, group: g } : b);
+      }
+      evidence.confirmed();
+    },
+  };
+
+  const owner = new BookshelfManagementOrchestrator(() => {}, () => true, {} as ReaderRuntimeOwner, port, () => true);
+  const id = 'audit-a-3-1';
+  owner.attachPresentation(id, () => {}, () => true);
+  owner.open(id, false);
+  while (owner.currentSnapshot().busy) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(loadCalls, 1);
+
+  // 1. Create group when readback fails -> immediately visible in snapshot, mutationBlocked=true blocks duplicate saveGroup.
+  failLoad = true;
+  const created = await owner.saveGroup('新玄幻', '5', 0, id);
+  assert.equal(writeCalls, 1);
+  assert.equal(created.receipt?.receipt.confirmation, 'confirmed');
+  assert.equal(created.receipt?.receipt.readback, 'failed');
+  assert.equal(created.receipt?.receipt.fact, 'confirmedRefreshFailed');
+  assert.equal(created.receipt?.facts.canRetry, true);
+  assert.equal(created.mutationBlocked, true);
+  assert.deepEqual(created.data.groups.map(g => [g.groupName, g.order]), [['旧分组', 0], ['新玄幻', 5]]);
+
+  // Duplicate mutation while readback failed must be blocked (writeCalls stays 1).
+  await owner.saveGroup('重复创建', '6', 0, id);
+  owner.deleteGroup(1, id);
+  owner.toggleGroupShown(1, id);
+  await owner.assignBookGroup(FIRST, '新玄幻', id);
+  assert.equal(writeCalls, 1);
+
+  // Read-only reconcile recovers canonical groupId without re-writing.
+  failLoad = false;
+  owner.reconcile(created.receipt!.facts.generation, id);
+  while (owner.currentSnapshot().busy) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(writeCalls, 1);
+  assert.equal(owner.currentSnapshot().mutationBlocked, false);
+  assert.equal(owner.currentSnapshot().receipt?.receipt.fact, 'confirmedCurrent');
+  assert.deepEqual(owner.currentSnapshot().data.groups.map(g => [g.groupId, g.groupName, g.order]), [[1, '旧分组', 0], [10, '新玄幻', 5]]);
+
+  // 2. Rename + reorder + toggle + assign + delete all patch immediately when readback fails.
+  failLoad = true;
+  const renamed = await owner.saveGroup('改名分组', '-1', 1, id);
+  assert.deepEqual(renamed.data.groups.map(g => [g.groupId, g.groupName, g.order]), [[1, '改名分组', -1], [10, '新玄幻', 5]]);
+  assert.equal(renamed.mutationBlocked, true);
+  failLoad = false;
+  owner.reconcile(renamed.receipt!.facts.generation, id);
+  while (owner.currentSnapshot().busy) await new Promise(resolve => setImmediate(resolve));
+
+  failLoad = true;
+  owner.toggleGroupShown(1, id);
+  while (owner.currentSnapshot().busy) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(owner.currentSnapshot().data.groups.find(g => g.groupId === 1)?.show, false);
+  assert.equal(owner.currentSnapshot().mutationBlocked, true);
+  failLoad = false;
+  owner.reconcile(owner.currentSnapshot().receipt!.facts.generation, id);
+  while (owner.currentSnapshot().busy) await new Promise(resolve => setImmediate(resolve));
+
+  failLoad = true;
+  const assigned = await owner.assignBooksGroup([FIRST, SECOND], '新玄幻', id);
+  assert.equal(assigned.data.books.find(b => b.sourceId === FIRST.sourceId)?.group, '新玄幻');
+  assert.equal(assigned.data.books.find(b => b.sourceId === SECOND.sourceId)?.group, '新玄幻');
+  assert.equal(assigned.mutationBlocked, true);
+  failLoad = false;
+  owner.reconcile(assigned.receipt!.facts.generation, id);
+  while (owner.currentSnapshot().busy) await new Promise(resolve => setImmediate(resolve));
+
+  failLoad = true;
+  owner.deleteGroup(1, id);
+  while (owner.currentSnapshot().busy) await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(owner.currentSnapshot().data.groups.map(g => g.groupId), [10]);
+  assert.equal(owner.currentSnapshot().mutationBlocked, true);
+  failLoad = false;
+  owner.reconcile(owner.currentSnapshot().receipt!.facts.generation, id);
+  while (owner.currentSnapshot().busy) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(owner.currentSnapshot().mutationBlocked, false);
+  assert.deepEqual(owner.currentSnapshot().data.groups.map(g => g.groupId), [10]);
+});
