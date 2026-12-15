@@ -45,3 +45,12 @@ export function readerParseArgbColor(color: string): number {
   }
   return 0xFF000000;
 }
+
+/** Return `#AARRGGBB` for `color` with its alpha channel replaced by `alpha` in `[0, 1]`. */
+export function readerColorWithAlpha(color: string, alpha: number): string {
+  const argb = readerParseArgbColor(color);
+  const clamped = Number.isFinite(alpha) ? Math.max(0, Math.min(1, alpha)) : 1;
+  const a = Math.round(clamped * 255);
+  const next = (((a & 0xFF) << 24) | (argb & 0x00FFFFFF)) >>> 0;
+  return '#' + next.toString(16).toUpperCase().padStart(8, '0');
+}

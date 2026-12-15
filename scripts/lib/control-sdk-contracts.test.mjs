@@ -1508,3 +1508,173 @@ test('#10 control modules unify outer width, TopStart Scroll alignment, More she
   assert.ok(timerMoreTexts.some(({ attributes }) => attributes.get('fontSize')?.getText() === '11.5'),
     'ReaderIslandTimerMoreRow must share 11.5fp label matching ReaderPanelMoreButton');
 });
+
+test('P1-A shared buttons apply controlSize before padding(0) and explicit size/modifier, and ReaderButtonFrameModifier clears zero padding', () => {
+  for (const [rel, methodName] of [
+    ['ui/controls/ReaderIconButton', 'iconStack'],
+    ['ui/controls/ReaderButton', 'build'],
+    ['ui/controls/ReaderButton', 'matrixButton'],
+    ['ui/feedback/ReaderRecoveryAction', 'build'],
+  ]) {
+    const m = method(source(rel), methodName);
+    const buttons = findNodes(m, node => node.kind === ts.SyntaxKind.EtsComponentExpression && node.expression.getText() === 'Button');
+    assert.ok(buttons.length >= 1, `${rel}.${methodName} Button`);
+    for (const component of buttons) {
+      const chain = componentChainCalls(component);
+      const names = chain.map(call => call.name);
+      const controlIdx = names.indexOf('controlSize');
+      const paddingIdx = names.indexOf('padding');
+      assert.ok(controlIdx >= 0, `${rel}.${methodName} missing controlSize`);
+      assert.ok(paddingIdx >= 0, `${rel}.${methodName} missing padding(0)`);
+      assert.equal(chain[paddingIdx].args[0]?.getText(), '0', `${rel}.${methodName} outer Button padding must be 0`);
+      assert.ok(controlIdx < paddingIdx, `${rel}.${methodName} must call .controlSize() before .padding(0)`);
+      for (const dim of ['width', 'height', 'constraintSize', 'attributeModifier']) {
+        const dimIdx = names.indexOf(dim);
+        if (dimIdx >= 0) {
+          assert.ok(controlIdx < dimIdx, `${rel}.${methodName} must call .controlSize() before .${dim}()`);
+        }
+      }
+    }
+  }
+
+  // Also audit every Button in ui/ that calls .controlSize()
+  for (const relPath of walkEtsFiles('entry/src/main/ets/ui')) {
+    const tree = parse(relPath);
+    for (const component of findNodes(tree, node => node.kind === ts.SyntaxKind.EtsComponentExpression && node.expression.getText() === 'Button')) {
+      const names = componentChainCalls(component).map(call => call.name);
+      const controlIdx = names.indexOf('controlSize');
+      if (controlIdx < 0) continue;
+      for (const after of ['padding', 'width', 'height', 'constraintSize', 'attributeModifier']) {
+        const afterIdx = names.indexOf(after);
+        if (afterIdx >= 0) {
+          assert.ok(controlIdx < afterIdx, `${relPath} Button must call .controlSize() before .${after}()`);
+        }
+      }
+    }
+  }
+
+  // ReaderButtonFrameModifier must explicitly zero padding when spec padding is 0
+  const buttonTree = source('ui/controls/ReaderButton');
+  const [frameClass] = findNodes(buttonTree, n => ts.isClassDeclaration(n) && n.name?.getText() === 'ReaderButtonFrameModifier');
+  const applyNormal = method(frameClass, 'applyNormalAttribute');
+  const paddingCalls = findNodes(applyNormal, n => attributeName(n) === 'padding');
+  assert.ok(paddingCalls.some(call => call.arguments[0]?.getText() === '0'),
+    'ReaderButtonFrameModifier must call instance.padding(0) when spec padding is 0');
+});
+
+test('P1-A #1 SourceCatalogRow check button restores 28x28 soft-tinted disc with 44vp touch target and login pill unifies border radius and geometry', () => {
+  const rowTree = source('features/source/ui/SourceCatalogRow');
+  const buttons = componentAttributes(rowTree, 'Button');
+  const checkBtn = buttons.find(({ attributes }) => attributes.get('id')?.getText().includes('reader-source-check:'));
+  const loginBtn = buttons.find(({ attributes }) => attributes.get('id')?.getText().includes('reader-source-login:'));
+  assert.ok(checkBtn && loginBtn);
+
+  const checkNames = componentChainCalls(checkBtn.component).map(call => call.name);
+  assert.ok(checkNames.indexOf('controlSize') >= 0 && checkNames.indexOf('controlSize') < checkNames.indexOf('padding'));
+  assert.equal(checkBtn.attributes.get('width')?.getText(), '28');
+  assert.equal(checkBtn.attributes.get('height')?.getText(), '28');
+  assert.equal(checkBtn.attributes.get('padding')?.getText(), '0');
+  assert.deepEqual(callArgs(checkBtn.attributes.get('responseRegion'), 'readerUnionTouchRegion').map(a => a.getText()), ['28', '28']);
+  const checkFeedback = callArgs(checkBtn.attributes.get('attributeModifier'), 'ReaderPressFeedback');
+  assert.notEqual(checkFeedback[0].getText(), 'Color.Transparent', 'check disc must paint 12% status soft tint instead of transparent');
+  assert.equal(checkFeedback[2].getText(), '14');
+  assert.equal(checkFeedback[3].getText(), '14');
+
+  const loginNames = componentChainCalls(loginBtn.component).map(call => call.name);
+  assert.ok(loginNames.indexOf('controlSize') >= 0 && loginNames.indexOf('controlSize') < loginNames.indexOf('padding'));
+  assert.equal(loginBtn.attributes.get('width')?.getText(), '60');
+  assert.equal(loginBtn.attributes.get('height')?.getText(), '28');
+  const loginBorder = nodeProperties(loginBtn.attributes.get('border'));
+  assert.equal(loginBorder.radius, '14', 'login outer border must explicitly include radius: 14');
+  const loginFeedback = callArgs(loginBtn.attributes.get('attributeModifier'), 'ReaderPressFeedback');
+  assert.equal(loginFeedback[2].getText(), '14');
+  assert.equal(loginFeedback[3].getText(), '14');
+  const [innerCircle] = componentAttributes(loginBtn.component.body, 'Stack');
+  assert.ok(innerCircle);
+  assert.equal(nodeProperties(innerCircle.attributes.get('border')).radius, '7', 'inner 14x14 circle border must include radius: 7');
+  const unscaledGlyphTexts = componentAttributes(innerCircle.component.body, 'Text').filter(({ attributes }) =>
+    !attributes.has('minFontScale') || !attributes.has('maxFontScale'));
+  assert.equal(unscaledGlyphTexts.length, 0, 'login inner 14x14 circle must not render system-scaled Text glyph');
+});
+
+test('P1-A #3 SourceJourneySurface and SourceCheckSheet unify filter chips, tags, search fields, form inputs, segments, and single-component footer', () => {
+  const checkTree = source('features/source/ui/SourceCheckSheet');
+  const footer = method(checkTree, 'sheetFooter');
+  const dockFooter = method(checkTree, 'dockFooter');
+  const footerDocks = componentsInNode(dockFooter, 'SourceActionDock');
+  const footerReaderButtons = [...componentsInNode(footer, 'ReaderButton'), ...componentsInNode(dockFooter, 'ReaderButton')];
+  assert.equal(footerDocks.length, 1, 'SourceCheckSheet.dockFooter must render a single SourceActionDock across all check phases');
+  assert.equal(footerReaderButtons.length, 0, 'SourceCheckSheet footer must not swap between SourceActionDock and ReaderButton');
+  assert.equal(propertyValue(footerDocks[0].arguments[0], 'secondaryLabel')?.getText(), 'this.footerState().secondaryLabel');
+  assert.equal(propertyValue(footerDocks[0].arguments[0], 'showCircle')?.getText(), 'false');
+
+  // Check FilterChip & ConfigChip unify to resolveSourceControlHeight('filterChip', ...) + ControlSize.SMALL
+  for (const structName of ['SourceCheckFilterChip', 'SourceCheckConfigChip']) {
+    const structDecl = findNodes(checkTree, n => n.kind === ts.SyntaxKind.StructDeclaration && n.name?.text === structName)[0];
+    assert.ok(structDecl, structName);
+    const [chipBtn] = componentAttributes(method(structDecl, 'build'), 'Button');
+    const names = componentChainCalls(chipBtn.component).map(call => call.name);
+    assert.ok(names.indexOf('controlSize') >= 0 && names.indexOf('controlSize') < names.indexOf('height'), `${structName} controlSize before height`);
+    assert.match(chipBtn.attributes.get('height')?.getText() ?? '', /resolveSourceControlHeight\('filterChip'/, `${structName} must use resolveSourceControlHeight('filterChip')`);
+  }
+
+  // Keyword TextInput in SourceCheckSheet uses unified form input height
+  const configSection = method(checkTree, 'configSection');
+  const [kwInput] = componentAttributes(configSection, 'TextInput');
+  assert.match(kwInput.attributes.get('height')?.getText() ?? '', /resolveSourceControlHeight\('formInput'/);
+
+  const journeyTree = source('features/source/ui/SourceJourneySurface');
+  const selectedTagMethod = method(journeyTree, 'selectedFilterTag');
+  const [selectedTagBtn] = componentAttributes(selectedTagMethod, 'Button');
+  const selectedTagNames = componentChainCalls(selectedTagBtn.component).map(call => call.name);
+  assert.ok(selectedTagNames.indexOf('controlSize') >= 0 && selectedTagNames.indexOf('controlSize') < selectedTagNames.indexOf('height'));
+  assert.match(selectedTagBtn.attributes.get('height')?.getText() ?? '', /resolveSourceControlHeight\('selectedTag'/);
+
+  const filterSection = method(journeyTree, 'filterSection');
+  const groupTrigger = componentAttributes(filterSection, 'Button')
+    .find(({ attributes }) => attributes.get('id')?.getText() === "'reader-source-group-trigger'");
+  assert.ok(groupTrigger);
+  assert.match(groupTrigger.attributes.get('height')?.getText() ?? '', /resolveSourceControlHeight\('filterChip'/);
+
+  const [catalogSearch] = componentAttributes(filterSection, 'TextInput');
+  assert.match(catalogSearch.attributes.get('height')?.getText() ?? '', /resolveSourceControlHeight\('searchField'/);
+
+  const filterSheet = method(journeyTree, 'groupSelectorSheetBody');
+  const [groupSearch] = componentAttributes(filterSheet, 'TextInput');
+  assert.match(groupSearch.attributes.get('height')?.getText() ?? '', /resolveSourceControlHeight\('searchField'/);
+
+  const statusChip = componentAttributes(filterSection, 'Button')
+    .find(({ attributes }) => attributes.get('id')?.getText().includes('statusChipId'));
+  assert.ok(statusChip);
+  assert.match(statusChip.attributes.get('height')?.getText() ?? '', /resolveSourceControlHeight\('segmentChip'/);
+  const statusNames = componentChainCalls(statusChip.component).map(call => call.name);
+  assert.ok(statusNames.indexOf('controlSize') >= 0 && statusNames.indexOf('controlSize') < statusNames.indexOf('height'));
+});
+
+function propertyValue(obj, key) {
+  return obj?.properties?.find(prop => ts.isPropertyAssignment(prop) && prop.name.getText() === key)?.initializer;
+}
+
+test('P1-A #7 RulesManagementPage lays out import/export bundle actions equally at standard widths and stacks cleanly for narrow/large-font', () => {
+  const rulesTree = source('features/settings/ui/RulesManagementPage');
+  const listItems = method(rulesTree, 'pageListItems');
+  const bundleHelper = method(rulesTree, 'ruleBundleActions');
+  const bundleButtons = componentsInNode(bundleHelper, 'ReaderButton')
+    .map(n => nodeProperties(n.arguments[0]))
+    .filter(props => props.label === "'导入规则包'" || props.label === "'导出规则包'");
+  assert.equal(bundleButtons.length, 2);
+  for (const props of bundleButtons) {
+    assert.equal(props.visualSize, "'medium'", 'bundle action must explicitly bind visualSize');
+    assert.equal(props.layout, 'layout', 'bundle action must bind layout param (equal/full)');
+  }
+  const stackChecks = findNodes(listItems, n => ts.isCallExpression(n) && n.expression.getText() === 'shouldStackRulesBundleActions');
+  assert.equal(stackChecks.length, 1);
+  const wrapFlexes = componentsInNode(listItems, 'Flex');
+  assert.equal(wrapFlexes.length, 0, 'RulesManagementPage bundle buttons must not use intrinsic FlexWrap.Wrap');
+});
+
+function componentsInNode(scope, name) {
+  return findNodes(scope, node =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    node.expression.getText() === name);
+}

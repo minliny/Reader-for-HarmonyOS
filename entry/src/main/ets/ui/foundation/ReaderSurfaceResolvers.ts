@@ -181,3 +181,45 @@ export function readerDynamicSurfaceWidth(
 ): number {
   return Math.min(finiteNonNegative(maxWidth), finiteNonNegative(availableWidth));
 }
+
+export const SOURCE_FILTER_CHIP_HEIGHT = 30;
+export const SOURCE_FILTER_CHIP_LINE_HEIGHT = 16;
+export const SOURCE_FILTER_CHIP_MIN_WIDTH = 48;
+export const SOURCE_SELECTED_TAG_HEIGHT = 28;
+export const SOURCE_SELECTED_TAG_LINE_HEIGHT = 16;
+export const SOURCE_SEARCH_FIELD_HEIGHT = 40;
+export const SOURCE_SEARCH_FIELD_LINE_HEIGHT = 18;
+export const SOURCE_FORM_INPUT_HEIGHT = 44;
+export const SOURCE_FORM_INPUT_LINE_HEIGHT = 20;
+export const SOURCE_FORM_INPUT_RADIUS = 12;
+export const SOURCE_SEGMENT_CHIP_HEIGHT = 28;
+export const SOURCE_SEGMENT_CHIP_LINE_HEIGHT = 15;
+
+export type SourceControlGeometryKind = 'filterChip' | 'selectedTag' | 'searchField' | 'formInput' | 'segmentChip';
+
+export function resolveSourceControlHeight(kind: SourceControlGeometryKind, fontScale: number): number {
+  switch (kind) {
+    case 'filterChip':
+      return readerScaledControlHeight(SOURCE_FILTER_CHIP_HEIGHT, SOURCE_FILTER_CHIP_LINE_HEIGHT, fontScale);
+    case 'selectedTag':
+      return readerScaledControlHeight(SOURCE_SELECTED_TAG_HEIGHT, SOURCE_SELECTED_TAG_LINE_HEIGHT, fontScale);
+    case 'searchField':
+      return readerScaledControlHeight(SOURCE_SEARCH_FIELD_HEIGHT, SOURCE_SEARCH_FIELD_LINE_HEIGHT, fontScale);
+    case 'formInput':
+      return readerScaledControlHeight(SOURCE_FORM_INPUT_HEIGHT, SOURCE_FORM_INPUT_LINE_HEIGHT, fontScale);
+    case 'segmentChip':
+      return readerScaledControlHeight(SOURCE_SEGMENT_CHIP_HEIGHT, SOURCE_SEGMENT_CHIP_LINE_HEIGHT, fontScale);
+  }
+}
+
+/** Stack the two 5-char rules bundle buttons vertically when large font scale
+ * or narrow pane width would force unequal wrapping inside an equal-width Row. */
+export function shouldStackRulesBundleActions(viewportWidthVp: number, fontScale: number): boolean {
+  const scale = readableScale(fontScale);
+  if (scale >= 1.6) return true;
+  if (!Number.isFinite(viewportWidthVp) || viewportWidthVp <= 0) return false;
+  const availableWidth = viewportWidthVp - 32;
+  // Two medium ReaderButtons (13fp * 5 chars + 16*2 horizontal padding each) + 8vp gap + 16vp slack.
+  const requiredPairWidth = 2 * (Math.ceil(65 * scale) + 32) + 8 + 16;
+  return availableWidth < requiredPairWidth;
+}

@@ -70,8 +70,8 @@ export struct ReaderRecoveryAction {
       .attributeModifier(this.pressFeedback())
       .accessibilityLevel('no-hide-descendants').hitTestBehavior(HitTestMode.None);
     }
-      .padding(0).backgroundColor(Color.Transparent).borderRadius(0)
       .controlSize(this.visualHeight() < 44 ? ControlSize.SMALL : ControlSize.NORMAL)
+      .padding(0).backgroundColor(Color.Transparent).borderRadius(0)
       .constraintSize({ minHeight: this.visualHeight(), minWidth: this.minimumWidth, maxWidth: '100%' })
       .responseRegion(readerUnionTouchRegion('100%', this.visualHeight()))
       .id(this.focusId)

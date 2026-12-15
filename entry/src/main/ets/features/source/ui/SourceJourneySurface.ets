@@ -5,7 +5,12 @@ import { readerAppColor, type ReaderAppColorRole } from '../../../ui/foundation/
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { readerTopFadeProgress } from '../../../ui/layout/ReaderScrollLayout';
-import { readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
+import {
+  readerScaledControlHeight,
+  resolveSourceControlHeight,
+  SOURCE_FILTER_CHIP_MIN_WIDTH,
+  SOURCE_FORM_INPUT_RADIUS,
+} from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import type { ReaderUiSymbolKind } from '../../../ui/foundation/ReaderUiSymbolCatalog';
@@ -89,7 +94,7 @@ struct SourceActionButton {
   @Prop variant: ReaderButtonVariant | undefined = undefined;
   @Prop layout: ReaderButtonLayout = 'intrinsic';
   @Prop visualSize: ReaderButtonSize = 'medium';
-  @Prop controlHeight: number = 38;
+  @Prop controlHeight: number = 0;
   acceptsAction: () => boolean = (): boolean => false;
   onAction: () => void = (): void => {};
 
@@ -657,12 +662,13 @@ struct SourceImportPane {
                 Text('填写一个小说或漫画书源的 JSON。书源名称和公开 HTTP(S) 地址必填，已有地址不能重复创建。')
                   .fontSize(14).lineHeight('20fp').fontColor(readerAppColor('TOK_INK', this.scheme));
               } else {
-                Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
+                Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(16) } }) {
                   ForEach([0, 1, 2], (index: number): void => {
                     ReaderButton({
                       label: index === 0 ? '本地文件' : index === 1 ? '在线链接' : '粘贴 JSON',
                       focusId: `reader-source-v9-import-origin-${index === 0 ? 'file' : index === 1 ? 'url' : 'paste'}`,
                       variant: this.importMode === index ? 'primary' : 'subtle',
+                      visualSize: 'small',
                       scheme: this.scheme,
                       selectionSemantic: true, primary: this.importMode === index,
                       actionEnabled: !this.busy,
@@ -696,7 +702,9 @@ struct SourceImportPane {
                   });
               } else if (this.importMode === 1) {
                 TextInput({ text: this.url, placeholder: 'https://…' }).enabled(!this.busy)
-                  .height(readerScaledControlHeight(44, 22, this.fontScale)).borderRadius(12).padding({ left: 12, right: 12 })
+                  .height(resolveSourceControlHeight('formInput', this.fontScale))
+                  .borderRadius(SOURCE_FORM_INPUT_RADIUS).padding({ left: 12, right: 12 })
+                  .fontSize(14)
                   .fontColor(readerAppColor('TOK_INK', this.scheme))
                   .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
                   .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
@@ -707,12 +715,14 @@ struct SourceImportPane {
                   ReaderToggle({ value: this.subscribeImport, accessibilityLabel: '保存为订阅',
                     inputIdentity: `${this.focusPrefix}:subscription:import`, actionEnabled: !this.busy,
                     onToggle: (value: boolean): void => { if (this.acceptsAction()) this.subscribeImport = value; } });
-                }.width('100%').padding({ left: 12, right: 12, top: 8, bottom: 8 }).borderRadius(12)
+                }.width('100%').padding({ left: 12, right: 12, top: 8, bottom: 8 }).borderRadius(SOURCE_FORM_INPUT_RADIUS)
                   .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
                   .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) });
                 if (this.subscribeImport) {
                   TextInput({ text: this.name, placeholder: '订阅名称（选填）' })
-                    .height(readerScaledControlHeight(44, 22, this.fontScale)).borderRadius(12).padding({ left: 12, right: 12 })
+                    .height(resolveSourceControlHeight('formInput', this.fontScale))
+                    .borderRadius(SOURCE_FORM_INPUT_RADIUS).padding({ left: 12, right: 12 })
+                    .fontSize(14)
                     .fontColor(readerAppColor('TOK_INK', this.scheme))
                     .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
                     .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
@@ -720,7 +730,8 @@ struct SourceImportPane {
                     .onChange((value: string): void => { this.name = value; });
                 }
               } else {
-                TextArea({ text: this.draft, placeholder: '书源 JSON' }).height(180).borderRadius(12).padding(12)
+                TextArea({ text: this.draft, placeholder: '书源 JSON' }).height(180)
+                  .borderRadius(SOURCE_FORM_INPUT_RADIUS).padding(12).fontSize(14)
                   .fontColor(readerAppColor('TOK_INK', this.scheme))
                   .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
                   .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
@@ -772,7 +783,9 @@ struct SourceImportPane {
                 onSelect: (index: number): void => { this.importStrategy = index; } });
               if (this.importStrategy > 0) {
                 TextInput({ text: this.groupDraft, placeholder: '新分组名称' })
-                  .height(readerScaledControlHeight(44, 22, this.fontScale)).borderRadius(12).padding({ left: 12, right: 12 })
+                  .height(resolveSourceControlHeight('formInput', this.fontScale))
+                  .borderRadius(SOURCE_FORM_INPUT_RADIUS).padding({ left: 12, right: 12 })
+                  .fontSize(14)
                   .fontColor(readerAppColor('TOK_INK', this.scheme))
                   .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
                   .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
@@ -1235,9 +1248,11 @@ struct SourceEditorPane {
   build() {
     Column({ space: 10 }) {
       TextArea({ text: this.draft, placeholder: '原始书源 JSON' }).height(340)
+        .borderRadius(SOURCE_FORM_INPUT_RADIUS).padding(12).fontSize(14)
         .fontColor(readerAppColor('TOK_INK', this.scheme))
         .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
         .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
+        .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
         .onChange((value: string): void => { this.draft = value; });
       SourceActionButton({ label: '保存', scheme: this.scheme, busy: this.busy,
         acceptsAction: this.acceptsAction, onAction: (): void => this.onSave(this.sourceId, this.draft) });
@@ -1287,6 +1302,11 @@ struct SourceFilterSheetGroupRow {
       .enabled(this.rowEnabled)
       .onClick((): void => this.onSelect());
   }
+}
+
+interface SourceSelectedFilterTagParams {
+  label: string;
+  onRemove: () => void;
 }
 
 @Component
@@ -2084,6 +2104,26 @@ export struct SourceJourneySurface {
   }
 
   @Builder
+  private selectedFilterTag($$: SourceSelectedFilterTagParams) {
+    Button({ type: ButtonType.Capsule, stateEffect: false }) {
+      Text($$.label)
+        .fontSize(12).lineHeight('16fp').fontWeight(FontWeight.Medium)
+        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        .fontColor(readerAppColor('TOK_PRIMARY_DARK', this.scheme));
+    }
+      .controlSize(resolveSourceControlHeight('selectedTag', this.fontScale) < 44 ? ControlSize.SMALL : ControlSize.NORMAL)
+      .height(resolveSourceControlHeight('selectedTag', this.fontScale))
+      .constraintSize({ minWidth: SOURCE_FILTER_CHIP_MIN_WIDTH })
+      .padding({ left: 10, right: 10 })
+      .responseRegion(readerUnionTouchRegion('100%', resolveSourceControlHeight('selectedTag', this.fontScale)))
+      .backgroundColor(readerAppColor('TOK_PRIMARY_SOFT', this.scheme))
+      .enabled(!this.busy)
+      .onClick((): void => {
+        if (this.acceptsAction()) $$.onRemove();
+      });
+  }
+
+  @Builder
   private filterSection() {
     Column({ space: 10 }) {
       if (this.pane !== 'group-detail') {
@@ -2093,7 +2133,7 @@ export struct SourceJourneySurface {
             iconColor: readerAppColor(this.query.length > 0 ? 'TOK_PRIMARY_DARK' : 'TOK_MUTED', this.scheme),
           });
           TextInput({ text: this.query, placeholder: '搜索书源名称、域名' }).id('reader-source-search')
-            .layoutWeight(1).height(readerScaledControlHeight(40, 14, this.fontScale)).padding({ left: 0, right: 0 })
+            .layoutWeight(1).height(resolveSourceControlHeight('searchField', this.fontScale)).padding({ left: 0, right: 0 })
             .fontSize(13)
             .fontColor(readerAppColor('TOK_INK', this.scheme))
             .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
@@ -2109,7 +2149,7 @@ export struct SourceJourneySurface {
                 symbol: readerUiSymbol('closeCircle'), iconSize: 14,
                 iconColor: readerAppColor('TOK_MUTED', this.scheme),
               });
-            }.width(28).height(28).padding(0)
+            }.controlSize(ControlSize.SMALL).width(28).height(28).padding(0)
               .responseRegion(readerUnionTouchRegion(28, 28))
               .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 14, 14,
                 this.inputEnabled, this.press?.key === 'clear', false))
@@ -2140,8 +2180,11 @@ export struct SourceJourneySurface {
             }.alignItems(VerticalAlign.Center);
           }
             .id('reader-source-group-trigger')
-            .height(readerScaledControlHeight(30, 12, this.fontScale)).padding({ left: 10, right: 10 })
-            .responseRegion(readerUnionTouchRegion('100%', readerScaledControlHeight(30, 12, this.fontScale)))
+            .controlSize(resolveSourceControlHeight('filterChip', this.fontScale) < 44 ? ControlSize.SMALL : ControlSize.NORMAL)
+            .height(resolveSourceControlHeight('filterChip', this.fontScale))
+            .constraintSize({ minWidth: SOURCE_FILTER_CHIP_MIN_WIDTH })
+            .padding({ left: 12, right: 12 })
+            .responseRegion(readerUnionTouchRegion('100%', resolveSourceControlHeight('filterChip', this.fontScale)))
             .backgroundColor(readerAppColor(this.group.length > 0 || this.typeIndex > 0 ? 'TOK_PRIMARY_SOFT' : 'app.surface.transparent', this.scheme))
             .enabled(!this.busy)
             .onClick((): void => {
@@ -2150,7 +2193,7 @@ export struct SourceJourneySurface {
               this.groupPanel = true;
               this.publishBack();
             });
-        }.width('100%').constraintSize({ minHeight: readerScaledControlHeight(40, 14, this.fontScale) })
+        }.width('100%').constraintSize({ minHeight: resolveSourceControlHeight('searchField', this.fontScale) })
           .padding({ left: 14, right: 6 }).borderRadius(999)
           .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme))
           .alignItems(VerticalAlign.Center);
@@ -2164,10 +2207,11 @@ export struct SourceJourneySurface {
                 .fontColor(readerAppColor(this.statusIndex === statusIdx ? 'TOK_INK' : 'TOK_MUTED', this.scheme));
             }
               .id(this.statusChipId(statusIdx))
+              .controlSize(resolveSourceControlHeight('segmentChip', this.fontScale) < 44 ? ControlSize.SMALL : ControlSize.NORMAL)
               .layoutWeight(1)
-              .height(readerScaledControlHeight(28, 14, this.fontScale))
+              .height(resolveSourceControlHeight('segmentChip', this.fontScale))
               .padding({ left: 4, right: 4 })
-              .responseRegion(readerUnionTouchRegion('100%', readerScaledControlHeight(28, 14, this.fontScale)))
+              .responseRegion(readerUnionTouchRegion('100%', resolveSourceControlHeight('segmentChip', this.fontScale)))
               .attributeModifier(new ReaderPressFeedback(readerAppColor(this.statusIndex === statusIdx ?
                 'TOK_SURFACE_ELEVATED' : 'app.surface.transparent', this.scheme), this.scheme, 'native', undefined,
                 !this.busy, this.press?.key === this.statusChipId(statusIdx), false))
@@ -2191,28 +2235,18 @@ export struct SourceJourneySurface {
           .alignItems(VerticalAlign.Center);
 
         if (this.group.length > 0 || this.typeIndex > 0) {
-          Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(6) } }) {
+          Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(16) } }) {
             if (this.group.length > 0) {
-              SourceActionButton({
+              this.selectedFilterTag({
                 label: `分组：${this.group === 'ungrouped' ? '未分组' :
                   (this.snapshot().catalog?.groups.find((r): boolean => r.groupId === this.group)?.name ?? '已选分组')} ×`,
-                scheme: this.scheme,
-                busy: this.busy,
-                visualSize: 'small',
-                controlHeight: 26,
-                acceptsAction: (): boolean => this.acceptsAction(),
-                onAction: (): void => { this.group = ''; this.projectRows(); this.resetCatalogScroll(); },
+                onRemove: (): void => { this.group = ''; this.projectRows(); this.resetCatalogScroll(); },
               });
             }
             if (this.typeIndex > 0) {
-              SourceActionButton({
+              this.selectedFilterTag({
                 label: `类型：${this.typeIndex === 1 ? '小说' : '漫画'} ×`,
-                scheme: this.scheme,
-                busy: this.busy,
-                visualSize: 'small',
-                controlHeight: 26,
-                acceptsAction: (): boolean => this.acceptsAction(),
-                onAction: (): void => { this.typeIndex = 0; this.projectRows(); this.resetCatalogScroll(); },
+                onRemove: (): void => { this.typeIndex = 0; this.projectRows(); this.resetCatalogScroll(); },
               });
             }
           }.width('100%');
@@ -2227,7 +2261,6 @@ export struct SourceJourneySurface {
               scheme: this.scheme,
               busy: this.busy,
               visualSize: 'small',
-              controlHeight: 28,
               acceptsAction: (): boolean => this.acceptsAction(),
               onAction: (): void => this.editGroupMembers(false),
             });
@@ -2475,7 +2508,9 @@ export struct SourceJourneySurface {
     Column({ space: 6 }) {
       TextInput({ text: this.groupDraft, placeholder: '请输入分组名称' })
         .id('reader-source-v9-group-name')
-        .height(readerScaledControlHeight(44, 22, this.fontScale)).borderRadius(12).padding({ left: 12, right: 12 })
+        .height(resolveSourceControlHeight('formInput', this.fontScale))
+        .borderRadius(SOURCE_FORM_INPUT_RADIUS).padding({ left: 12, right: 12 })
+        .fontSize(14)
         .fontColor(readerAppColor('TOK_INK', this.scheme))
         .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
         .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
@@ -2551,14 +2586,18 @@ export struct SourceJourneySurface {
           onSelect: (index: number): void => { this.replacementSubscription = index === 1; } });
       }
       TextInput({ text: this.subscriptionName, placeholder: '订阅名称' })
-        .height(readerScaledControlHeight(44, 22, this.fontScale)).borderRadius(12).padding({ left: 12, right: 12 })
+        .height(resolveSourceControlHeight('formInput', this.fontScale))
+        .borderRadius(SOURCE_FORM_INPUT_RADIUS).padding({ left: 12, right: 12 })
+        .fontSize(14)
         .fontColor(readerAppColor('TOK_INK', this.scheme))
         .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
         .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
         .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
         .onChange((value: string): void => { this.subscriptionName = value; });
       TextInput({ text: this.subscriptionUrl, placeholder: '订阅链接' })
-        .height(readerScaledControlHeight(44, 22, this.fontScale)).borderRadius(12).padding({ left: 12, right: 12 })
+        .height(resolveSourceControlHeight('formInput', this.fontScale))
+        .borderRadius(SOURCE_FORM_INPUT_RADIUS).padding({ left: 12, right: 12 })
+        .fontSize(14)
         .fontColor(readerAppColor('TOK_INK', this.scheme))
         .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
         .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
@@ -2627,7 +2666,9 @@ export struct SourceJourneySurface {
     Column({ space: 6 }) {
       TextInput({ text: this.quickGroupDraft, placeholder: '请输入分组名称' })
         .id('reader-source-filter-group-name')
-        .height(readerScaledControlHeight(44, 22, this.fontScale)).borderRadius(12).padding({ left: 12, right: 12 })
+        .height(resolveSourceControlHeight('formInput', this.fontScale))
+        .borderRadius(SOURCE_FORM_INPUT_RADIUS).padding({ left: 12, right: 12 })
+        .fontSize(14)
         .fontColor(readerAppColor('TOK_INK', this.scheme))
         .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
         .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
@@ -2676,16 +2717,22 @@ export struct SourceJourneySurface {
         Column({ space: 6 }) {
           Text('书源类型').fontSize(12).lineHeight('16fp').fontWeight(FontWeight.Medium)
             .fontColor(readerAppColor('TOK_MUTED', this.scheme));
-          Row({ space: 6 }) {
+          Row({ space: 2 }) {
             ForEach([0, 1, 2], (idx: number): void => {
               Button({ type: ButtonType.Capsule, stateEffect: false }) {
                 Text(['全部', '小说', '漫画'][idx] ?? '全部')
-                  .fontSize(12.5).lineHeight('17fp').fontWeight(this.typeIndex === idx ? 600 : FontWeight.Medium)
-                  .fontColor(readerAppColor(this.typeIndex === idx ? 'TOK_ON_PRIMARY' : 'TOK_INK', this.scheme));
+                  .fontSize(11.5).lineHeight('15fp').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .fontWeight(this.typeIndex === idx ? 600 : FontWeight.Medium)
+                  .fontColor(readerAppColor(this.typeIndex === idx ? 'TOK_INK' : 'TOK_MUTED', this.scheme));
               }
-                .layoutWeight(1).height(34)
-                .responseRegion(readerUnionTouchRegion('100%', 34))
-                .backgroundColor(readerAppColor(this.typeIndex === idx ? 'TOK_PRIMARY_DARK' : 'TOK_SURFACE_FIELD', this.scheme))
+                .controlSize(resolveSourceControlHeight('segmentChip', this.fontScale) < 44 ? ControlSize.SMALL : ControlSize.NORMAL)
+                .layoutWeight(1)
+                .height(resolveSourceControlHeight('segmentChip', this.fontScale))
+                .padding({ left: 4, right: 4 })
+                .responseRegion(readerUnionTouchRegion('100%', resolveSourceControlHeight('segmentChip', this.fontScale)))
+                .backgroundColor(readerAppColor(this.typeIndex === idx ? 'TOK_SURFACE_ELEVATED' : 'app.surface.transparent', this.scheme))
+                .shadow(this.typeIndex === idx ? readerSurfaceElevation('card', this.scheme) : undefined)
+                .accessibilitySelected(this.typeIndex === idx)
                 .enabled(!this.busy)
                 .onClick((): void => {
                   if (!this.acceptsAction()) return;
@@ -2694,7 +2741,9 @@ export struct SourceJourneySurface {
                   this.resetCatalogScroll();
                 });
             }, (idx: number): string => `type:${idx}:${this.typeIndex}`);
-          }.width('100%');
+          }.width('100%').padding(4).borderRadius(999)
+            .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme))
+            .alignItems(VerticalAlign.Center);
         }.width('100%').alignItems(HorizontalAlign.Start);
 
         Column({ space: 8 }) {
@@ -2707,8 +2756,11 @@ export struct SourceJourneySurface {
                 .fontColor(readerAppColor('TOK_PRIMARY_DARK', this.scheme));
             }
               .id('reader-source-filter-create-group')
-              .height(28).padding({ left: 10, right: 10 })
-              .responseRegion(readerUnionTouchRegion('100%', 28))
+              .controlSize(resolveSourceControlHeight('filterChip', this.fontScale) < 44 ? ControlSize.SMALL : ControlSize.NORMAL)
+              .height(resolveSourceControlHeight('filterChip', this.fontScale))
+              .constraintSize({ minWidth: SOURCE_FILTER_CHIP_MIN_WIDTH })
+              .padding({ left: 12, right: 12 })
+              .responseRegion(readerUnionTouchRegion('100%', resolveSourceControlHeight('filterChip', this.fontScale)))
               .backgroundColor(readerAppColor('TOK_PRIMARY_SOFT', this.scheme))
               .enabled(!this.busy && this.snapshot().catalog !== undefined && this.snapshot().original?.blocked !== true)
               .onClick((): void => { this.openQuickGroupCreate(); });
@@ -2717,19 +2769,32 @@ export struct SourceJourneySurface {
                 .fontColor(readerAppColor('TOK_INK', this.scheme));
             }
               .id('reader-source-v9-manage-groups')
-              .height(28).padding({ left: 10, right: 10 })
-              .responseRegion(readerUnionTouchRegion('100%', 28))
+              .controlSize(resolveSourceControlHeight('filterChip', this.fontScale) < 44 ? ControlSize.SMALL : ControlSize.NORMAL)
+              .height(resolveSourceControlHeight('filterChip', this.fontScale))
+              .constraintSize({ minWidth: SOURCE_FILTER_CHIP_MIN_WIDTH })
+              .padding({ left: 12, right: 12 })
+              .responseRegion(readerUnionTouchRegion('100%', resolveSourceControlHeight('filterChip', this.fontScale)))
               .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme))
               .enabled(!this.busy)
               .onClick((): void => { this.groupPanel = false; this.open('groups'); });
           }.width('100%').alignItems(VerticalAlign.Center);
 
-          TextInput({ text: this.groupQuery, placeholder: '搜索分组' }).id('reader-source-group-search')
-            .height(readerScaledControlHeight(38, 16, this.fontScale)).borderRadius(999).padding({ left: 12, right: 12 })
-            .fontColor(readerAppColor('TOK_INK', this.scheme))
-            .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
+          Row({ space: 8 }) {
+            ReaderSymbolIcon({
+              symbol: readerUiSymbol('search'), iconSize: 15,
+              iconColor: readerAppColor(this.groupQuery.length > 0 ? 'TOK_PRIMARY_DARK' : 'TOK_MUTED', this.scheme),
+            });
+            TextInput({ text: this.groupQuery, placeholder: '搜索分组' }).id('reader-source-group-search')
+              .layoutWeight(1).height(resolveSourceControlHeight('searchField', this.fontScale)).padding({ left: 0, right: 0 })
+              .fontSize(13)
+              .fontColor(readerAppColor('TOK_INK', this.scheme))
+              .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
+              .backgroundColor(Color.Transparent)
+              .onChange((value: string): void => { this.groupQuery = value; });
+          }.width('100%').constraintSize({ minHeight: resolveSourceControlHeight('searchField', this.fontScale) })
+            .padding({ left: 14, right: 14 }).borderRadius(999)
             .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme))
-            .onChange((value: string): void => { this.groupQuery = value; });
+            .alignItems(VerticalAlign.Center);
 
           Column() {
             if (this.groupQuery.trim().length === 0 || '全部分组'.includes(this.groupQuery.trim().toLocaleLowerCase())) {
@@ -2780,8 +2845,11 @@ export struct SourceJourneySurface {
                     .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
                     .fontColor(readerAppColor('TOK_PRIMARY_DARK', this.scheme));
                 }
-                  .height(30).padding({ left: 12, right: 12 })
-                  .responseRegion(readerUnionTouchRegion('100%', 30))
+                  .controlSize(resolveSourceControlHeight('filterChip', this.fontScale) < 44 ? ControlSize.SMALL : ControlSize.NORMAL)
+                  .height(resolveSourceControlHeight('filterChip', this.fontScale))
+                  .constraintSize({ minWidth: SOURCE_FILTER_CHIP_MIN_WIDTH })
+                  .padding({ left: 12, right: 12 })
+                  .responseRegion(readerUnionTouchRegion('100%', resolveSourceControlHeight('filterChip', this.fontScale)))
                   .backgroundColor(readerAppColor('TOK_PRIMARY_SOFT', this.scheme))
                   .enabled(!this.busy && this.snapshot().catalog !== undefined && this.snapshot().original?.blocked !== true)
                   .onClick((): void => { this.openQuickGroupCreate(this.groupQuery.trim()); });

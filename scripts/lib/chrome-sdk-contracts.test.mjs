@@ -2047,11 +2047,14 @@ test('SourceCheckSheet, StatusBadge, and SourceJourneySurface sheets uphold SDK 
   assert.match(property(one(filterChips.filter(c => property(c, 'filterId').getText() === "'pass'"), 'pass chip'), 'enabledChip').getText(), /this\.summary\.passed > 0/);
 
   const footer = method(checkFile, 'sheetFooter');
-  const dock = component(footer, 'SourceActionDock');
+  expectCall(one(components(footer, 'Row')[0].body.statements, 'dockFooter call').expression, 'dockFooter', 'this');
+  const dockFooter = method(checkFile, 'dockFooter');
+  const dock = component(dockFooter, 'SourceActionDock');
   const dockObj = dock.arguments[0];
   assert.equal(property(dockObj, 'preferences').getText(), 'this.navigationAppearance');
-  assert.equal(property(dockObj, 'primaryLabel').getText(), "'开始检测'");
+  assert.equal(property(dockObj, 'primaryLabel').getText(), 'this.footerState().primaryLabel');
   assert.equal(property(dockObj, 'primaryFocusId').getText(), "'reader-source-v9-check-run'");
+  assert.equal(components(footer, 'ReaderButton').length + components(dockFooter, 'ReaderButton').length, 0);
 
   const navPrefDecl = one(ownerDeclaration(checkTree, 'SourceCheckSheet').members.filter(node =>
     ts.isPropertyDeclaration(node) && node.name.getText() === 'navigationAppearance'), 'navigationAppearance');

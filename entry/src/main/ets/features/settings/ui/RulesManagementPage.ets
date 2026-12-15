@@ -1,4 +1,3 @@
-import { LengthMetrics } from '@kit.ArkUI';
 import type { JsonImportFocusTargets } from '../../../app/composition/JsonImportPresentation';
 import { parseRulesIntegerDraft, type DictRuleDraft, type ManagedDictRule, type ManagedReplaceRule, type ManagedRuleSubscription,
   type ManagedTxtTocRule, type ReplaceRuleDraft, type RuleSourceChange, type RuleSourceSubscriptionPreview, type RuleSubscriptionDraft,
@@ -7,6 +6,8 @@ import { diffKeyedList } from '../../../ui/foundation/ReaderKeyedListDiff';
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';
 import { ReaderSecondaryChrome, type ReaderSecondaryAction } from '../../../ui/chrome/ReaderSecondaryChrome';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
+import type { ReaderButtonLayout } from '../../../ui/controls/ReaderControlSpecs';
+import { readerReadableFontScale, shouldStackRulesBundleActions } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { ReaderFormField } from '../../../ui/controls/ReaderFormField';
 import { ReaderFormRow } from '../../../ui/controls/ReaderFormRow';
 import { ReaderSegmentedControl } from '../../../ui/controls/ReaderSegmentedControl';
@@ -313,6 +314,7 @@ export struct RulesManagementSurface {
 @Component
 export struct RulesManagementPage {
   @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @Prop @Watch('onSnapshot') snapshot: RulesManagementSnapshot;
   @Prop @Watch('identityChanged') identity: string = '';
   @Prop embeddedWide: boolean = false;
@@ -490,6 +492,15 @@ export struct RulesManagementPage {
       actionEnabled: this.canAddRule(),
       onAction: (): void => this.openEditor() });
   }
+  @Builder private ruleBundleActions(layout: ReaderButtonLayout) {
+    ReaderButton({ scheme: this.scheme, variant: 'tonal', visualSize: 'medium', layout: layout, label: '导入规则包',
+      focusId: rulesManagementImportFocus(this.identity).preferred,
+      actionEnabled: !this.snapshot.busy && this.snapshot.mutation?.blocked !== true,
+      onAction: (): void => { if (this.current(true)) this.onImport(this.identity); } });
+    ReaderButton({ scheme: this.scheme, variant: 'tonal', visualSize: 'medium', layout: layout, label: '导出规则包',
+      actionEnabled: !this.snapshot.busy,
+      onAction: (): void => { if (this.current()) this.actions()?.exportBundle(this.identity); } });
+  }
   @Builder private pageListItems() {
     ListItem() {
       Column({ space: 10 }) {
@@ -512,14 +523,15 @@ export struct RulesManagementPage {
           } });
         ReaderFormField({ scheme: this.scheme, text: this.query, placeholder: '搜索规则和订阅',
           onTextChange: (query: string): void => { if (this.current()) { this.query = query; this.refreshRows(); } } });
-        Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
-          ReaderButton({ scheme: this.scheme, variant: 'tonal', label: '导入规则包',
-            focusId: rulesManagementImportFocus(this.identity).preferred,
-            actionEnabled: !this.snapshot.busy && this.snapshot.mutation?.blocked !== true,
-            onAction: (): void => { if (this.current(true)) this.onImport(this.identity); } });
-          ReaderButton({ scheme: this.scheme, variant: 'tonal', label: '导出规则包', actionEnabled: !this.snapshot.busy,
-            onAction: (): void => { if (this.current()) this.actions()?.exportBundle(this.identity); } });
-        }.width('100%');
+        if (shouldStackRulesBundleActions(this.widthVp, readerReadableFontScale(this.systemFontScale))) {
+          Column({ space: 8 }) {
+            this.ruleBundleActions('full');
+          }.width('100%');
+        } else {
+          Row({ space: 8 }) {
+            this.ruleBundleActions('equal');
+          }.width('100%');
+        }
       }.width('100%');
     };
     if (!this.hasRecovery() && this.snapshot.message.length > 0 && this.snapshot.preview === undefined) {

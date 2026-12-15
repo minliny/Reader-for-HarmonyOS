@@ -24,7 +24,12 @@ import {
   readerPressOpacity,
   readerPressScale,
 } from '../../../ui/foundation/ReaderPressMotion';
-import { readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
+import {
+  readerScaledControlHeight,
+  resolveSourceControlHeight,
+  SOURCE_FILTER_CHIP_MIN_WIDTH,
+  SOURCE_FORM_INPUT_RADIUS,
+} from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import type { ReaderUiSymbolKind } from '../../../ui/foundation/ReaderUiSymbolCatalog';
@@ -41,6 +46,7 @@ import {
   initCheckItems,
   mergeCheckItemsWithSources,
   resolveSourceCheckEmptyState,
+  resolveSourceCheckFooterState,
   resolveSourceCheckKeyword,
   runSourceCheckBatch,
   SOURCE_CHECK_BATCH_CONCURRENCY,
@@ -83,16 +89,18 @@ struct SourceCheckFilterChip {
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .fontColor(readerAppColor(this.selected ? 'app.sourceUi.onPrimary' : 'TOK_INK', this.scheme));
     }
-      .height(readerScaledControlHeight(30, 16, this.fontScale))
-      .constraintSize({ minWidth: 56 })
+      .controlSize(resolveSourceControlHeight('filterChip', this.fontScale) < 44 ? ControlSize.SMALL : ControlSize.NORMAL)
+      .height(resolveSourceControlHeight('filterChip', this.fontScale))
+      .constraintSize({ minWidth: SOURCE_FILTER_CHIP_MIN_WIDTH })
       .padding({ left: 12, right: 12 })
-      .responseRegion(readerUnionTouchRegion('100%', readerScaledControlHeight(30, 16, this.fontScale)))
+      .responseRegion(readerUnionTouchRegion('100%', resolveSourceControlHeight('filterChip', this.fontScale)))
       .attributeModifier(new ReaderPressFeedback(
         readerAppColor(this.selected ? 'app.sourceUi.primary' : 'TOK_CARD_BG', this.scheme),
         this.scheme, 'native', 'native', this.enabledChip))
       .border({
         width: this.selected ? 0 : TOK_BORDER_W,
         color: readerAppColor('TOK_LINE_STRONG', this.scheme),
+        radius: 999,
       })
       .enabled(this.enabledChip)
       .accessibilitySelected(this.selected)
@@ -111,7 +119,6 @@ struct SourceCheckConfigChip {
   @Prop enabledChip: boolean = true;
   @Prop scheme: string = 'day';
   @Prop fontScale: number = 1;
-  @Prop compact: boolean = false;
   onSelect: () => void = (): void => {};
 
   build() {
@@ -125,16 +132,18 @@ struct SourceCheckConfigChip {
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .fontColor(readerAppColor(this.selected ? 'app.sourceUi.onPrimary' : 'TOK_INK', this.scheme));
     }
-      .height(readerScaledControlHeight(this.compact ? 28 : 30, 16, this.fontScale))
-      .constraintSize({ minWidth: 48 })
+      .controlSize(resolveSourceControlHeight('filterChip', this.fontScale) < 44 ? ControlSize.SMALL : ControlSize.NORMAL)
+      .height(resolveSourceControlHeight('filterChip', this.fontScale))
+      .constraintSize({ minWidth: SOURCE_FILTER_CHIP_MIN_WIDTH })
       .padding({ left: 12, right: 12 })
-      .responseRegion(readerUnionTouchRegion('100%', readerScaledControlHeight(this.compact ? 28 : 30, 16, this.fontScale)))
+      .responseRegion(readerUnionTouchRegion('100%', resolveSourceControlHeight('filterChip', this.fontScale)))
       .attributeModifier(new ReaderPressFeedback(
         readerAppColor(this.selected ? 'app.sourceUi.primary' : 'TOK_SURFACE_FIELD', this.scheme),
         this.scheme, 'native', 'native', this.enabledChip))
       .border({
         width: this.selected ? 0 : TOK_BORDER_W,
         color: readerAppColor('TOK_LINE_STRONG', this.scheme),
+        radius: 999,
       })
       .enabled(this.enabledChip)
       .accessibilitySelected(this.selected)
@@ -1117,9 +1126,11 @@ export struct SourceCheckSheet {
           }.alignItems(VerticalAlign.Center);
         }
           .id('reader-source-v9-check-config-trigger')
-          .height(readerScaledControlHeight(30, 12, this.fontScale))
-          .padding({ left: 10, right: 10 })
-          .responseRegion(readerUnionTouchRegion('100%', readerScaledControlHeight(30, 12, this.fontScale)))
+          .controlSize(resolveSourceControlHeight('filterChip', this.fontScale) < 44 ? ControlSize.SMALL : ControlSize.NORMAL)
+          .height(resolveSourceControlHeight('filterChip', this.fontScale))
+          .constraintSize({ minWidth: SOURCE_FILTER_CHIP_MIN_WIDTH })
+          .padding({ left: 12, right: 12 })
+          .responseRegion(readerUnionTouchRegion('100%', resolveSourceControlHeight('filterChip', this.fontScale)))
           .attributeModifier(new ReaderPressFeedback(
             readerAppColor(this.cfgOpen || this.hasCustomConfig() ? 'TOK_PRIMARY_SOFT' : 'TOK_SURFACE_FIELD', this.scheme),
             this.scheme, 'native', 'native', this.configEditable()))
@@ -1184,10 +1195,10 @@ export struct SourceCheckSheet {
             Column({ space: 6 }) {
               TextInput({ text: this.checkKeyword, placeholder: '检测关键字（留空使用书源默认）' })
                 .enabled(this.configEditable())
-                .height(readerScaledControlHeight(40, 20, this.fontScale))
-                .borderRadius(12)
+                .height(resolveSourceControlHeight('formInput', this.fontScale))
+                .borderRadius(SOURCE_FORM_INPUT_RADIUS)
                 .padding({ left: 12, right: 12 })
-                .fontSize(13.5)
+                .fontSize(14)
                 .fontColor(readerAppColor('TOK_INK', this.scheme))
                 .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
                 .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
@@ -1202,7 +1213,6 @@ export struct SourceCheckSheet {
                     enabledChip: this.configEditable(),
                     scheme: this.scheme,
                     fontScale: this.fontScale,
-                    compact: true,
                     onSelect: (): void => {
                       this.checkKeyword = resolveSourceCheckKeyword(preset);
                     },
@@ -1405,72 +1415,54 @@ export struct SourceCheckSheet {
     }.width('100%').layoutWeight(1);
   }
 
+  private footerState() {
+    return resolveSourceCheckFooterState({
+      running: this.running,
+      rechecking: this.recheckingId.length > 0,
+      toggling: this.toggling,
+      busy: this.busy,
+      batchMode: this.isBatchMode(),
+      total: this.summary.total,
+      done: this.summary.done,
+      recheckCount: this.summary.recheckIds.length,
+    });
+  }
+
+  @Builder
+  private dockFooter() {
+    SourceActionDock({
+      preferences: this.navigationAppearance,
+      scheme: this.scheme,
+      primaryLabel: this.footerState().primaryLabel,
+      primaryFocusId: 'reader-source-v9-check-run',
+      primaryIcon: this.footerState().primaryIcon,
+      primaryTone: this.footerState().primaryTone,
+      primaryEnabled: this.footerState().primaryEnabled,
+      secondaryLabel: this.footerState().secondaryLabel,
+      secondaryFocusId: 'reader-source-v9-check-recheck-failed',
+      secondaryEnabled: this.footerState().secondaryEnabled,
+      showCircle: false,
+      viewportWidth: Math.max(0, this.sheetWidth() - 40),
+      horizontalGutter: false,
+      onPrimary: (): void => {
+        if (this.footerState().phase === 'running') {
+          this.stopChecks();
+        } else if (this.acceptsAction()) {
+          this.startChecks();
+        }
+      },
+      onSecondary: (): void => {
+        if (this.acceptsAction()) {
+          this.recheckFailed();
+        }
+      },
+    });
+  }
+
   @Builder
   private sheetFooter() {
     Row({ space: 10 }) {
-      if (this.running || this.recheckingId.length > 0) {
-        ReaderButton({
-          label: '停止检测',
-          variant: 'danger',
-          visualSize: 'large',
-          layout: 'equal',
-          scheme: this.scheme,
-          actionEnabled: !this.toggling,
-          onAction: (): void => { this.stopChecks(); },
-        });
-      } else if (this.summary.done === 0) {
-        SourceActionDock({
-          preferences: this.navigationAppearance,
-          scheme: this.scheme,
-          primaryLabel: '开始检测',
-          primaryFocusId: 'reader-source-v9-check-run',
-          primaryIcon: 'play',
-          primaryEnabled: !this.isBusy() && this.summary.total > 0,
-          showCircle: false,
-          viewportWidth: Math.max(0, this.sheetWidth() - 40),
-          horizontalGutter: false,
-          onPrimary: (): void => {
-            if (this.acceptsAction()) this.startChecks();
-          },
-        });
-      } else if (this.isBatchMode() && this.summary.recheckIds.length > 0) {
-        ReaderButton({
-          label: `重测失败 (${this.summary.recheckIds.length})`,
-          variant: 'subtle',
-          visualSize: 'large',
-          layout: 'equal',
-          scheme: this.scheme,
-          actionEnabled: !this.isBusy(),
-          onAction: (): void => {
-            if (this.acceptsAction()) this.recheckFailed();
-          },
-        });
-        ReaderButton({
-          label: '重新检测',
-          focusId: 'reader-source-v9-check-run',
-          variant: 'primary',
-          visualSize: 'large',
-          layout: 'equal',
-          scheme: this.scheme,
-          actionEnabled: !this.isBusy(),
-          onAction: (): void => {
-            if (this.acceptsAction()) this.startChecks();
-          },
-        });
-      } else {
-        ReaderButton({
-          label: '重新检测',
-          focusId: 'reader-source-v9-check-run',
-          variant: 'primary',
-          visualSize: 'large',
-          layout: 'equal',
-          scheme: this.scheme,
-          actionEnabled: !this.isBusy() && this.summary.total > 0,
-          onAction: (): void => {
-            if (this.acceptsAction()) this.startChecks();
-          },
-        });
-      }
+      this.dockFooter();
     }
     .width('100%')
     .padding({ left: 20, right: 20, top: 10, bottom: 4 })

@@ -3,6 +3,7 @@ import { readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessi
 import { readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
+import { readerColorWithAlpha } from '../../../ui/foundation/ReaderColorArgb';
 import { readerAppColor, type ReaderAppColorRole } from '../../../ui/foundation/ReaderAppColors';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { ReaderDelayedRowPress, readerAnimatePress, readerPressOpacity, readerPressScale } from '../../../ui/foundation/ReaderPressMotion';
@@ -73,8 +74,8 @@ export struct SourceSelectionRow {
 
 const SOURCE_TOGGLE_INSET = 12;
 const SOURCE_CHECK_INSET = SOURCE_TOGGLE_INSET + 44 + 8;
-const SOURCE_LOGIN_INSET = SOURCE_CHECK_INSET + 32 + 6;
-const SOURCE_ROW_ACTION_INSET = SOURCE_CHECK_INSET + 32 + 10;
+const SOURCE_LOGIN_INSET = SOURCE_CHECK_INSET + 28 + 8;
+const SOURCE_ROW_ACTION_INSET = SOURCE_CHECK_INSET + 28 + 10;
 const SOURCE_ROW_ACTION_INSET_WITH_LOGIN = SOURCE_LOGIN_INSET + 60 + 8;
 
 @Component
@@ -134,14 +135,12 @@ export struct SourceCatalogRow {
     }
   }
 
-  private hasLogin(): boolean {
-    return this.source.loginUrl !== undefined;
+  private checkSurfaceColor(): string {
+    return readerColorWithAlpha(readerAppColor(this.checkColorRole(), this.scheme), 0.12);
   }
 
-  private loginGlyph(): string {
-    if (this.source.loginState === 'verified') return '✓';
-    if (this.source.loginState === 'expired') return '!';
-    return '·';
+  private hasLogin(): boolean {
+    return this.source.loginUrl !== undefined;
   }
 
   private loginBgRole(): ReaderAppColorRole {
@@ -235,22 +234,39 @@ export struct SourceCatalogRow {
           Button({ type: ButtonType.Normal, stateEffect: false }) {
             Row({ space: 4 }) {
               Stack({ alignContent: Alignment.Center }) {
-                Text(this.loginGlyph())
-                  .fontSize(10).lineHeight('12fp').fontWeight(FontWeight.Bold)
-                  .fontColor(readerAppColor(this.loginTextRole(), this.scheme));
+                if (this.source.loginState === 'verified') {
+                  ReaderSymbolIcon({
+                    symbol: readerUiSymbol('check'),
+                    iconSize: 9,
+                    iconColor: readerAppColor(this.loginTextRole(), this.scheme),
+                    iconWeight: FontWeight.Bold,
+                  });
+                } else if (this.source.loginState === 'expired') {
+                  Column({ space: 1.5 }) {
+                    Row().width(1.6).height(4.8).borderRadius(0.8)
+                      .backgroundColor(readerAppColor(this.loginTextRole(), this.scheme));
+                    Row().width(1.6).height(1.6).borderRadius(0.8)
+                      .backgroundColor(readerAppColor(this.loginTextRole(), this.scheme));
+                  }.alignItems(HorizontalAlign.Center);
+                } else {
+                  Row().width(3).height(3).borderRadius(1.5)
+                    .backgroundColor(readerAppColor(this.loginTextRole(), this.scheme));
+                }
               }
-                .width(14).height(14).borderRadius(7)
-                .border({ width: 1, color: readerAppColor(this.loginTextRole(), this.scheme) })
+                .width(14).height(14)
+                .border({ width: 1, color: readerAppColor(this.loginTextRole(), this.scheme), radius: 7 })
                 .accessibilityLevel('no');
               Text('登录')
                 .fontSize(11.5).lineHeight('15fp').fontWeight(600)
+                .minFontScale(1).maxFontScale(1.15).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
                 .fontColor(readerAppColor(this.loginTextRole(), this.scheme));
             }.width('100%').height('100%').justifyContent(FlexAlign.Center).alignItems(VerticalAlign.Center);
           }
             .id('reader-source-login:' + this.source.sourceId)
+            .controlSize(ControlSize.SMALL)
             .width(60).height(28).padding(0).margin({ right: SOURCE_LOGIN_INSET }).zIndex(1)
             .responseRegion(readerUnionTouchRegion(60, 28))
-            .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE_STRONG', this.scheme) })
+            .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE_STRONG', this.scheme), radius: 14 })
             .attributeModifier(new ReaderPressFeedback(readerAppColor(this.loginBgRole(), this.scheme), this.scheme,
               14, 14, this.pressEnabled, this.pressed === 'login', false))
             .scale(readerPressScale(this.pressed === 'login', this.reduceMotion))
@@ -272,10 +288,11 @@ export struct SourceCatalogRow {
           });
         }
           .id('reader-source-check:' + this.source.sourceId)
-          .width(32).height(32).padding(0).margin({ right: SOURCE_CHECK_INSET }).zIndex(1)
-          .responseRegion(readerUnionTouchRegion(32, 32))
-          .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme,
-            16, 16, this.pressEnabled, this.pressed === 'check', false))
+          .controlSize(ControlSize.SMALL)
+          .width(28).height(28).padding(0).margin({ right: SOURCE_CHECK_INSET }).zIndex(1)
+          .responseRegion(readerUnionTouchRegion(28, 28))
+          .attributeModifier(new ReaderPressFeedback(this.checkSurfaceColor(), this.scheme,
+            14, 14, this.pressEnabled, this.pressed === 'check', false))
           .scale(readerPressScale(this.pressed === 'check', this.reduceMotion))
           .opacity(readerPressOpacity(this.pressed === 'check', this.reduceMotion))
           .enabled(!this.busy)
