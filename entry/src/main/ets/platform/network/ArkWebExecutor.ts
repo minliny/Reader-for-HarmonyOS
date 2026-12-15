@@ -92,7 +92,7 @@ type ArkWebJob = {
   networkDenied?: boolean;
   pinnedHost?: string;
   pinnedHosts: Set<string>;
-  pendingRedirectUrls: Set<string>;
+  pendingRedirectUrls: Map<string, number>;
   subresourceUrls?: string[];
   route?: NetworkTarget;
   proxyLease?: ArkWebProxyLease;
@@ -216,7 +216,12 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
       return false;
     }
     const activeHost = job.activeNavigationUrl === undefined ? undefined : httpUrlHostname(job.activeNavigationUrl);
-    const staleSuperseded = url !== job.activeNavigationUrl && !job.expectingHistoryPageBegin && (
+    const sameHostRevisitAfterCompletion =
+      job.interactive &&
+      job.activeNavigationCompleted === true &&
+      activeHost === host;
+    const staleSuperseded = url !== job.activeNavigationUrl && !job.expectingHistoryPageBegin &&
+      !sameHostRevisitAfterCompletion && (
       this.hasSupersededNavigation(job, url) ||
       (job.activeNavigationUrl !== undefined && activeHost !== host && job.activeNavigationCompleted === true) ||
       (job.activeNavigationUrl === undefined && job.interactiveStoppedUrl === url)
@@ -228,6 +233,7 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
     if (job.interactive) this.observeInteractiveHost(job, url);
     this.emitDiagnostic('pageBegin', surface, url);
     job.expectingHistoryPageBegin = false;
+    let presentationDirty = this.isInteractiveAdmissionPending(job);
     if (job.activeNavigationUrl !== url) {
       this.removeSupersededNavigation(job, url);
       if (job.activeNavigationUrl !== undefined) {
@@ -241,9 +247,11 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
       if (!job.interactive) {
         job.httpFailure = undefined;
       }
+      presentationDirty = true;
     } else if (job.activeNavigationCompleted === true) {
       job.navigationGeneration += 1;
       job.prePinRedirectAbort = undefined;
+      presentationDirty = true;
     }
     job.currentLoadBegun = true;
     job.activeNavigationCompleted = false;
@@ -253,11 +261,14 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
       this.wakeInteractiveWait(job);
     }
     if (job.interactive && job.interactiveError !== undefined && job.interactiveError.generation !== job.navigationGeneration) {
-      this.clearInteractiveError(job);
+      job.interactiveError = undefined;
+      job.interactiveRetryUrl = undefined;
+      presentationDirty = true;
     }
     job.pageReadyAt = 0;
     if (job.interactive) {
       job.interactiveLoadingUrl = url;
+      if (presentationDirty) this.publishInteractivePresentation(job);
     }
     return true;
   }
@@ -266,23 +277,26 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
     const job = this.active;
     if (!this.isSurfaceCurrent(surface) || job?.interactive !== true ||
       job.pinnedHost === undefined) return;
-    this.observeInteractiveHost(job, url);
     const host = httpUrlHostname(url);
-    if (host !== job.pinnedHost && (host === undefined || !job.observedHosts.has(host))) return;
-    if (job.activeNavigationUrl === undefined || httpUrlHostname(job.activeNavigationUrl) !== host ||
-      (url !== job.activeNavigationUrl && this.hasSupersededNavigation(job, url))) {
-      return;
-    }
-    if (url !== job.activeNavigationUrl) {
-      job.navigationGeneration += 1;
-      if (job.interactiveCommitted) this.resetInteractiveCommit(job);
-    }
-    job.activeNavigationUrl = url;
-    job.activeNavigationCompleted = true;
+    if (host === undefined || !job.pinnedHosts.has(host)) return;
+    const activeHost = job.activeNavigationUrl === undefined ? undefined : httpUrlHostname(job.activeNavigationUrl);
+    const matchesActiveContext = activeHost !== undefined
+      ? activeHost === host
+      : (job.expectingHistoryPageBegin === true || this.isInteractiveAdmissionPending(job)) &&
+        job.observedHosts.has(host);
+    if (!matchesActiveContext) return;
+    this.observeInteractiveHost(job, url);
+    this.removeSupersededNavigation(job, url);
+    job.interactiveStoppedUrl = undefined;
+    job.interactiveStopAbortPending = false;
     job.finalUrl = url;
-    job.interactiveLoadingUrl = undefined;
-    if (job.pageReadyAt === 0) job.pageReadyAt = Date.now() + PAGE_SETTLE_MS + job.settleDelayMillis;
-    this.wakeInteractiveWait(job);
+    this.transitionInteractiveNavigation(job, {
+      activeUrl: url,
+      loadingUrl: undefined,
+      completed: true,
+      clearError: true,
+      pageReadyAt: Date.now() + PAGE_SETTLE_MS + job.settleDelayMillis,
+    });
   }
 
   private emitDiagnostic(kind: string, job?: ArkWebJob | ArkWebSurface, url?: string): void {
@@ -400,37 +414,30 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
 
   private async admitInteractiveRedirect(job: ArkWebJob, surface: ArkWebSurface, targetUrl: string): Promise<void> {
     if (!this.isSurfaceCurrent(surface) || this.active !== job || job.cancelled) return;
-    if (job.pendingRedirectUrls.has(targetUrl)) return;
-    job.pendingRedirectUrls.add(targetUrl);
+    if (job.pendingRedirectUrls.get(targetUrl) === job.navigationGeneration) return;
     // Blocking the unpinned redirect and replacing the prior frame causes Chromium
     // to emit ERR_ABORTED (-3) for either the prior navigation or the pre-pin target.
     this.markSupersededNavigation(job, job.interactiveLoadingUrl ?? job.activeNavigationUrl, job.navigationGeneration);
-    job.navigationGeneration += 1;
-    let activeGeneration = job.navigationGeneration;
-    job.activeNavigationUrl = undefined;
-    job.currentLoadBegun = false;
-    job.activeNavigationCompleted = false;
-    job.pageReadyAt = 0;
-    this.resetInteractiveCommit(job);
-    job.interactiveLoadingUrl = targetUrl;
-    job.interactiveAdmissionGeneration = activeGeneration;
-    job.interactiveError = undefined;
-    job.interactiveRetryUrl = undefined;
-    this.publishPresentation(job, true, job.presentationTitle);
-    this.wakeInteractiveWait(job);
+    const admissionGeneration = job.navigationGeneration + 1;
+    let loadGeneration = admissionGeneration;
+    job.pendingRedirectUrls.set(targetUrl, admissionGeneration);
+    this.transitionInteractiveNavigation(job, {
+      activeUrl: undefined,
+      loadingUrl: targetUrl,
+      admissionGeneration,
+      clearError: true,
+    });
     try {
-      await this.pinDocumentTarget(job, targetUrl, true, surface, activeGeneration);
+      await this.pinDocumentTarget(job, targetUrl, true, surface, admissionGeneration);
       if (!this.isSurfaceCurrent(surface) || this.active !== job || job.cancelled ||
-        job.navigationGeneration !== activeGeneration) return;
+        job.navigationGeneration !== admissionGeneration) return;
       this.beginNavigation(job, targetUrl, false);
-      activeGeneration = job.navigationGeneration;
-      job.interactiveAdmissionGeneration = undefined;
-      job.prePinRedirectAbort = { url: targetUrl, generation: activeGeneration };
-      this.publishPresentation(job, true, job.presentationTitle);
+      loadGeneration = job.navigationGeneration;
+      job.prePinRedirectAbort = { url: targetUrl, generation: loadGeneration };
       surface.controller.loadUrl(targetUrl, job.headers);
     } catch (error) {
       if (this.isSurfaceCurrent(surface) && this.active === job && !job.cancelled &&
-        job.navigationGeneration === activeGeneration) {
+        job.navigationGeneration === loadGeneration) {
         job.interactiveAdmissionGeneration = undefined;
         const errorCode = error instanceof NetworkEnvironmentError &&
           typeof error.details?.platformCode === 'number' &&
@@ -440,10 +447,12 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
         this.recordInteractiveError(job, targetUrl, errorCode, 'network');
       }
     } finally {
-      job.pendingRedirectUrls.delete(targetUrl);
-      if (this.active === job && !job.cancelled && job.interactiveAdmissionGeneration === activeGeneration) {
+      if (job.pendingRedirectUrls.get(targetUrl) === admissionGeneration) {
+        job.pendingRedirectUrls.delete(targetUrl);
+      }
+      if (this.active === job && !job.cancelled && job.interactiveAdmissionGeneration === admissionGeneration) {
         job.interactiveAdmissionGeneration = undefined;
-        this.publishPresentation(job, true, job.presentationTitle);
+        this.publishInteractivePresentation(job);
       }
     }
   }
@@ -594,26 +603,49 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
     return tls ? 'tls' : 'network';
   }
 
-  private beginNavigation(job: ArkWebJob, url: string, clearError: boolean): void {
-    if (url !== job.activeNavigationUrl) {
-      this.removeSupersededNavigation(job, url);
-    }
+  private transitionInteractiveNavigation(
+    job: ArkWebJob,
+    options: {
+      activeUrl?: string;
+      loadingUrl?: string;
+      completed?: boolean;
+      expectingHistory?: boolean;
+      admissionGeneration?: number;
+      clearError?: boolean;
+      pageReadyAt?: number;
+    },
+  ): void {
     job.navigationGeneration += 1;
-    job.activeNavigationUrl = url;
+    job.activeNavigationUrl = options.activeUrl;
     job.currentLoadBegun = false;
-    job.activeNavigationCompleted = false;
-    job.interactiveAdmissionGeneration = undefined;
+    job.activeNavigationCompleted = options.completed === true;
+    job.interactiveAdmissionGeneration = options.admissionGeneration;
     job.prePinRedirectAbort = undefined;
-    job.pageReadyAt = 0;
-    job.expectingHistoryPageBegin = false;
+    job.expectingHistoryPageBegin = options.expectingHistory === true;
+    job.pageReadyAt = options.pageReadyAt ?? 0;
     if (job.interactive) {
       this.resetInteractiveCommit(job);
-      job.interactiveLoadingUrl = url;
-      if (clearError) this.clearInteractiveError(job);
+      job.interactiveLoadingUrl = options.loadingUrl;
+      if (options.clearError === true) {
+        job.interactiveError = undefined;
+        job.interactiveRetryUrl = undefined;
+      }
+      this.publishInteractivePresentation(job);
       this.wakeInteractiveWait(job);
     } else {
       job.httpFailure = undefined;
     }
+  }
+
+  private beginNavigation(job: ArkWebJob, url: string, clearError: boolean): void {
+    if (url !== job.activeNavigationUrl) {
+      this.removeSupersededNavigation(job, url);
+    }
+    this.transitionInteractiveNavigation(job, {
+      activeUrl: url,
+      loadingUrl: url,
+      clearError,
+    });
   }
 
   private removeSupersededNavigation(job: ArkWebJob, url: string): void {
@@ -669,31 +701,12 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
     if (previousUrl !== undefined) {
       this.markSupersededNavigation(job, previousUrl, job.navigationGeneration);
     }
-    job.navigationGeneration += 1;
-    job.prePinRedirectAbort = undefined;
-    job.currentLoadBegun = false;
-    job.activeNavigationCompleted = false;
-    job.pageReadyAt = 0;
-    job.userFinished = false;
-    if (isHistoryNavigation) {
-      job.activeNavigationUrl = undefined;
-      job.expectingHistoryPageBegin = true;
-      job.interactiveLoadingUrl = undefined;
-    } else {
-      job.expectingHistoryPageBegin = false;
-      job.interactiveLoadingUrl = job.activeNavigationUrl;
-    }
-    this.clearInteractiveError(job);
-    this.wakeInteractiveWait(job);
-  }
-
-  private clearInteractiveError(job: ArkWebJob): void {
-    if (job.interactiveError === undefined && job.interactiveRetryUrl === undefined) return;
-    job.interactiveError = undefined;
-    job.interactiveRetryUrl = undefined;
-    if (job.interactive && this.active === job && job.loadStarted) {
-      this.publishPresentation(job, true, job.presentationTitle);
-    }
+    this.transitionInteractiveNavigation(job, {
+      activeUrl: isHistoryNavigation ? undefined : job.activeNavigationUrl,
+      loadingUrl: isHistoryNavigation ? undefined : job.activeNavigationUrl,
+      expectingHistory: isHistoryNavigation,
+      clearError: true,
+    });
   }
 
   private recordInteractiveError(
@@ -927,7 +940,8 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
       if (job.prePinRedirectAbort?.generation === job.navigationGeneration) {
         job.prePinRedirectAbort = undefined;
       }
-      this.clearInteractiveError(job);
+      job.interactiveError = undefined;
+      job.interactiveRetryUrl = undefined;
     }
     // ArkWeb can end an interrupted load after Stop. Wait for a new load
     // before accepting page-end readiness for the interrupted URL.
@@ -935,11 +949,13 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
     if (host !== undefined) job.activeNavigationUrl = url;
     job.activeNavigationCompleted = true;
     job.expectingHistoryPageBegin = false;
+    job.interactiveAdmissionGeneration = undefined;
     job.interactiveLoadingUrl = undefined;
     job.interactiveStoppedUrl = undefined;
     job.interactiveStopAbortPending = false;
     job.finalUrl = url;
     job.pageReadyAt = Date.now() + PAGE_SETTLE_MS + job.settleDelayMillis;
+    this.publishInteractivePresentation(job);
     this.wakeInteractiveWait(job);
     const capture = job.resourceCapture;
     if (capture !== undefined && !capture.settled && !capture.initializationScheduled) {
@@ -1178,7 +1194,7 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
 
   private stopInteractiveLoad(job: ArkWebJob, surface: ArkWebSurface): boolean {
     const url = job.interactiveLoadingUrl ?? job.activeNavigationUrl;
-    if (url === undefined && job.pendingRedirectUrls.size === 0 && !this.isInteractiveAdmissionPending(job)) {
+    if (url === undefined && !this.isInteractiveAdmissionPending(job)) {
       return false;
     }
     const previousLoadingUrl = job.interactiveLoadingUrl;
@@ -1329,7 +1345,6 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
       this.assertCurrent(job);
       job.pageReadyAt = 0;
       const resourceCapture = job.resourceUrlMatcherJavaScript === undefined ? undefined : this.prepareResourceCapture(job);
-      job.loadStarted = true;
       const initialUrl = this.documentUrl(job.document);
       if (initialUrl !== undefined) {
         this.beginNavigation(job, initialUrl, false);
@@ -1339,6 +1354,7 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
         job.activeNavigationCompleted = false;
         job.currentLoadBegun = false;
       }
+      job.loadStarted = true;
       if (job.interactive && resourceCapture === undefined) {
         this.publishPresentation(job, true, job.presentationTitle);
       }
@@ -1541,18 +1557,34 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
       (job.pageReadyAt > 0 ? Date.now() < job.pageReadyAt : job.interactiveLoadingUrl !== undefined);
   }
 
+  private safeControllerUrl(controller: webview.WebviewController | undefined): string | undefined {
+    if (controller === undefined) return undefined;
+    try {
+      return this.nonBlank(controller.getUrl());
+    } catch (_) {
+      return undefined;
+    }
+  }
+
   private isInteractiveCommitValid(
     job: ArkWebJob,
     committedGeneration: number,
     committedUrl: string | undefined,
   ): boolean {
-    return !job.cancelled &&
-      job.clearRequested !== true &&
-      job.interactiveError === undefined &&
-      !this.isInteractiveAdmissionPending(job) &&
-      job.interactiveLoadingUrl === undefined &&
-      job.navigationGeneration === committedGeneration &&
-      job.activeNavigationUrl === committedUrl;
+    if (job.cancelled ||
+      job.clearRequested === true ||
+      job.interactiveError !== undefined ||
+      this.isInteractiveAdmissionPending(job) ||
+      job.interactiveLoadingUrl !== undefined ||
+      job.navigationGeneration !== committedGeneration ||
+      job.activeNavigationUrl !== committedUrl) {
+      return false;
+    }
+    const controllerUrl = this.safeControllerUrl(job.surface?.controller);
+    if (committedUrl !== undefined) {
+      return controllerUrl === committedUrl;
+    }
+    return controllerUrl === undefined || controllerUrl === job.interactiveStoppedUrl;
   }
 
   private resetInteractiveCommit(job: ArkWebJob): void {
@@ -1586,6 +1618,10 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
       }
       const committedGeneration = job.navigationGeneration;
       const committedUrl = job.activeNavigationUrl;
+      if (!this.isInteractiveCommitValid(job, committedGeneration, committedUrl)) {
+        this.resetInteractiveCommit(job);
+        continue;
+      }
       job.interactiveCommitted = true;
       let evaluated: { valid: true; value: unknown } | { valid: false };
       try {
@@ -1602,12 +1638,6 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
       this.assertCurrent(job);
       if (this.isClearRequested(job)) return {};
       if (!evaluated.valid || !this.isInteractiveCommitValid(job, committedGeneration, committedUrl)) {
-        this.resetInteractiveCommit(job);
-        continue;
-      }
-      const finalUrl = this.nonBlank(controller.getUrl()) ?? job.finalUrl ?? seedUrl;
-      const title = this.nonBlank(controller.getTitle());
-      if (!this.isInteractiveCommitValid(job, committedGeneration, committedUrl)) {
         this.resetInteractiveCommit(job);
         continue;
       }
@@ -1630,6 +1660,12 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
       this.assertCurrent(job);
       if (this.isClearRequested(job)) return {};
       if (!this.isInteractiveCommitValid(job, committedGeneration, committedUrl)) {
+        this.resetInteractiveCommit(job);
+        continue;
+      }
+      const finalUrl = this.safeControllerUrl(controller) ?? job.finalUrl ?? seedUrl;
+      const title = this.nonBlank(controller.getTitle());
+      if (committedUrl !== undefined && finalUrl !== committedUrl) {
         this.resetInteractiveCommit(job);
         continue;
       }
@@ -1820,6 +1856,10 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
       }
       observed.push(cookie);
     }
+    if (job !== undefined && committedGeneration !== undefined &&
+      !this.isInteractiveCommitValid(job, committedGeneration, committedUrl)) {
+      return;
+    }
     await CookieSessionStore.instance.reconcileArkWebCookies(profileId, seeds, observed, expectedGeneration,
       observedHosts);
   }
@@ -1913,7 +1953,7 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
       presentationTitle: '',
       userFinished: false,
       pinnedHosts: new Set<string>(),
-      pendingRedirectUrls: new Set<string>(),
+      pendingRedirectUrls: new Map<string, number>(),
       observedHosts: new Set<string>(),
     };
   }
@@ -1993,9 +2033,15 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
     return parsed;
   }
 
+  private publishInteractivePresentation(job: ArkWebJob): void {
+    if (job.interactive && this.active === job && job.loadStarted && job.resourceCapture === undefined) {
+      this.publishPresentation(job, true, job.presentationTitle);
+    }
+  }
+
   private publishPresentation(job: ArkWebJob, visible: boolean, title: string): void {
     if (this.active !== job || job.surface === undefined) return;
-    const rawUrl = job.finalUrl ?? job.activeNavigationUrl ?? this.documentUrl(job.document);
+    const rawUrl = job.activeNavigationUrl ?? job.interactiveLoadingUrl ?? job.finalUrl ?? this.documentUrl(job.document);
     this.presentationListener?.({ visible, title, surfaceId: job.surface.id,
       currentUrl: rawUrl === undefined ? undefined : redactedHttpUrl(rawUrl),
       canClear: job.clearInteractiveSession !== undefined, clearOutcome: job.clearOutcome,

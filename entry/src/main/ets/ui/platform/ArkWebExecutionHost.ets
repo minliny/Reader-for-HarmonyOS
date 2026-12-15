@@ -176,6 +176,8 @@ export struct ArkWebExecutionHost {
     if (!presentation.visible) {
       this.captchaCodeInput = '';
       this.codeRequiredHint = false;
+      this.pageLoading = false;
+      this.pageProgress = 0;
       this.navigationPending = false;
       this.navigationError = undefined;
     } else {
