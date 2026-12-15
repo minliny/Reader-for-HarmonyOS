@@ -45,3 +45,19 @@ export function readerRootTitleBarActionKind(input: ReaderRootTitleBarActionInpu
   const ownership = resolveReaderRootTitleBarActionOwnership(input);
   return ownership.host === 'nativeTitleBar' ? ownership.action : 'none';
 }
+
+/** Returns whether animated root-pop initiation must immediately clear destination presence (false) or defer. */
+export function resolveRootDestinationPopInitiationPresence(
+  switchesTab: boolean,
+  remainingStackSize: number,
+): boolean | undefined {
+  return !switchesTab && remainingStackSize === 0 ? false : undefined;
+}
+
+/** Returns whether back-preview resolution must immediately clear destination presence (false) or defer/rollback. */
+export function resolveRootDestinationPreviewPresence(
+  result: 'commit' | 'cancel',
+  remainingStackSize: number,
+): boolean | undefined {
+  return result === 'commit' && remainingStackSize === 0 ? false : undefined;
+}

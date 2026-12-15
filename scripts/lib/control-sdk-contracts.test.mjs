@@ -1137,6 +1137,17 @@ test('bookshelf view switch preserves mounted projection buckets, drives BOOKSHE
   assert.equal(moreButtons.length, 1);
   assert.equal(moreButtons[0].actionEnabled, "this.mode === 'list'");
   assert.equal(moreButtons[0].interactive, 'this.feedbackEnabled');
+  assert.ok(moreButtons[0].leadingOverhang, 'shelf-list-more must constrain leading hit overhang');
+  assert.ok(moreButtons[0].trailingOverhang, 'shelf-list-more must constrain trailing hit overhang');
+  assert.ok(moreButtons[0].topOverhang, 'shelf-list-more must constrain top hit overhang');
+  assert.ok(moreButtons[0].bottomOverhang, 'shelf-list-more must constrain bottom hit overhang');
+
+  const segmentButtons = iconButtons.filter(props => props.specId === "'shelf-view-segment'");
+  assert.equal(segmentButtons.length, 2);
+  for (const segmentButton of segmentButtons) {
+    assert.ok(segmentButton.leadingOverhang, 'shelf-view-segment must receive leading hit constraint');
+    assert.ok(segmentButton.trailingOverhang, 'shelf-view-segment must receive trailing hit constraint');
+  }
 
   const filterButtons = iconButtons.filter(props => props.specId === "'shelf-section'");
   assert.equal(filterButtons.length, 1);
@@ -1226,7 +1237,16 @@ test('compact button matrix sizes and compact ReaderControlSpecs keep visual hei
   assert.equal(readSpecFields(specsTree, 'FORM_ACTION').get('height'), '44');
   assert.equal(readSpecFields(specsTree, 'RSS_DETAIL_BOTTOM').get('minHeight'), '44');
   assert.equal(readSpecFields(specsTree, 'SYNC_EMPTY_BACKUP').get('minHeight'), '44');
-  assert.equal(readSpecFields(specsTree, 'SHELF_LIST_MORE_ICON').get('boxSize'), '18');
+  assert.equal(readSpecFields(specsTree, 'SHELF_LIST_MORE_ICON').get('boxSize'), 'READER_SHELF_LIST_MORE_CONTROL_SIZE');
+  assert.equal(readSpecFields(specsTree, 'READER_CHAPTER_STEP_ICON').get('boxSize'), 'READER_CHAPTER_STEP_CONTROL_SIZE');
+  const resolversTree = parse('entry/src/main/ets/ui/foundation/ReaderSurfaceResolvers.ts');
+  const readConst = name => {
+    const matches = findNodes(resolversTree, n => ts.isVariableDeclaration(n) && n.name.getText() === name);
+    assert.equal(matches.length, 1, `Expected single ${name} declaration`);
+    return matches[0].initializer.getText();
+  };
+  assert.equal(readConst('READER_SHELF_LIST_MORE_CONTROL_SIZE'), '18');
+  assert.equal(readConst('READER_CHAPTER_STEP_CONTROL_SIZE'), '34');
   assert.equal(readSpecFields(specsTree, 'NAVIGATION_BACK_ICON').get('boxSize'), '32');
 });
 
@@ -1259,6 +1279,19 @@ test('ReaderButton, ReaderIconButton, and ReaderRecoveryAction decouple compact 
   const [iconBtn] = componentAttributes(method(iconTree, 'iconStack'), 'Button');
   assert.equal(iconBtn.attributes.get('controlSize')?.getText(),
     'resolveReaderIconButtonSpec(this.specId).boxSize < 44 ? ControlSize.SMALL : ControlSize.NORMAL');
+  assert.equal(iconBtn.attributes.get('responseRegion')?.getText(), 'this.hitRegion()');
+  const hitRegionMethod = method(iconTree, 'hitRegion');
+  const [resolverCall] = findNodes(hitRegionMethod, n => ts.isCallExpression(n) &&
+    n.expression.getText() === 'resolveReaderIconResponseRegion');
+  assert.ok(resolverCall, 'ReaderIconButton.hitRegion must delegate to resolveReaderIconResponseRegion');
+  assert.deepEqual(Object.keys(nodeProperties(resolverCall.arguments[1])).sort(), [
+    'bottomOverhang',
+    'leadingOverhang',
+    'minimumTargetSize',
+    'topOverhang',
+    'trailingOverhang',
+    'verticalTargetLimit',
+  ]);
 
   const recoveryTree = source('ui/feedback/ReaderRecoveryAction');
   const [recBtn] = componentAttributes(method(recoveryTree, 'build'), 'Button');
