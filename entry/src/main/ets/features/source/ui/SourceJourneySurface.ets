@@ -58,8 +58,8 @@ import {
   type SourceLoginFormState,
 } from '../../../common/SourceLoginSession';
 import type { ManagedRuleSubscription, RuleSourceChange, RuleSourceChangeKind, RuleSubscriptionDraft } from '../../../common/RulesManagementContracts';
-import { SourceOrchestrator, type SourceV9CheckOptions, type SourceSubscriptionReview,
-  type SourceManagementSnapshot } from '../application/SourceOrchestrator';
+import { resolveSourceSubscriptionsPaneLoadState, SourceOrchestrator, type SourceV9CheckOptions,
+  type SourceSubscriptionReview, type SourceManagementSnapshot } from '../application/SourceOrchestrator';
 import { EMPTY_SOURCE_JOURNEY, SourceJourneyPresentation, type SourceJourneySnapshot } from '../presentation/SourceJourneyPresentation';
 import {
   buildSourceGroupMutationRequest,
@@ -1010,9 +1010,9 @@ struct SourceSubscriptionsPane {
               title: '订阅加载失败',
               message: this.loadErrorMessage.length > 0 ? this.loadErrorMessage : '无法读取订阅列表，请稍后重试。',
               actionLabel: '重新读取',
-              actionEnabled: !this.busy,
+              actionEnabled: !this.busy && !this.subscriptionsLoading,
               onAction: (): void => {
-                if (this.acceptsAction() && !this.busy) {
+                if (this.acceptsAction() && !this.busy && !this.subscriptionsLoading) {
                   this.onRetryLoad();
                 }
               },
@@ -1041,6 +1041,27 @@ struct SourceSubscriptionsPane {
             .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) });
         }
       } else {
+        if (this.loadFailed) {
+          ListItem() {
+            Column({ space: 8 }) {
+              Text('订阅列表刷新失败')
+                .fontSize(14).lineHeight('19fp').fontWeight(FontWeight.Medium)
+                .fontColor(readerAppColor('TOK_DANGER', this.scheme));
+              Text(this.loadErrorMessage.length > 0 ? this.loadErrorMessage : '无法读取最新订阅列表，已保留已确认的订阅，请重新读取。')
+                .fontSize(12).lineHeight('17fp')
+                .fontColor(readerAppColor('TOK_MUTED', this.scheme));
+              SourceActionButton({
+                label: '重新读取',
+                scheme: this.scheme,
+                busy: this.busy || this.subscriptionsLoading,
+                acceptsAction: (): boolean => !this.subscriptionsLoading && this.acceptsAction(),
+                onAction: (): void => this.onRetryLoad(),
+              });
+            }.width('100%').padding(12).borderRadius(14).alignItems(HorizontalAlign.Start)
+              .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
+              .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) });
+          }
+        }
         ListItem() {
           Column({ space: 8 }) {
             Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
@@ -3074,15 +3095,15 @@ export struct SourceJourneySurface {
           subscriptions: this.snapshot().subscriptions,
           subscriptionsLoading: this.snapshot().subscriptionsLoading,
           subscriptionsLoaded: this.snapshot().subscriptionsLoaded,
-          loadFailed: this.snapshot().statusKind === 'error' && this.snapshot().statusMessage.length > 0,
-          loadErrorMessage: this.snapshot().statusKind === 'error' ? this.snapshot().statusMessage : '',
+          loadFailed: resolveSourceSubscriptionsPaneLoadState(this.snapshot()).loadFailed,
+          loadErrorMessage: resolveSourceSubscriptionsPaneLoadState(this.snapshot()).loadErrorMessage,
           identity: this.identity,
           focusPrefix: this.focus,
           acceptsAction: (): boolean => this.acceptsAction(),
           runTask: (action: (host: SourceOrchestrator) => Promise<void>): Promise<void> => this.run(action),
           onOpenSubscriptionEditor: (sub?: ManagedRuleSubscription): void => this.openSubscriptionEditor(sub),
           onCheckSubscriptions: (rows: ManagedRuleSubscription[]): void => this.checkSubscriptions(rows),
-          onRetryLoad: (): void => { void this.host()?.loadSubscriptions(this.identity); },
+          onRetryLoad: (): void => { void this.host()?.loadSubscriptions(this.identity, this.snapshot().statusRevision); },
         });
       } else if ($$.pane === 'review' && this.reviews.length > 0) {
         SourceSubscriptionReviewPane({

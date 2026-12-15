@@ -195,14 +195,43 @@ export class ReaderSettingsGateway {
     return this.withSettingsAccess(async (): Promise<void> => {
       const store = await this.ensureStore();
       this.assertAdmitted(isAdmitted);
-      const snapshot = this.current() ?? await this.readSnapshot(store, (): boolean => isAdmitted?.() !== false);
+      const previousAccepted = this.current();
+      const base = previousAccepted ?? await this.readSnapshot(store, (): boolean => isAdmitted?.() !== false);
+      const baseline = copyReaderSettingsSnapshot(base);
+      const preWriteAcceptedRevision = this.state.acceptedRevision;
+      const hadPendingTextWrite = this.state.acceptedRevision !== this.state.savedRevision;
+      const snapshot = copyReaderSettingsSnapshot(base);
       if (patch.mangaDirection !== undefined) snapshot.mangaDirection = patch.mangaDirection;
       if (patch.mangaFit !== undefined) snapshot.mangaFit = patch.mangaFit;
       if (patch.mangaBackground !== undefined) snapshot.mangaBackground = patch.mangaBackground;
       if (patch.mangaPageNumbers !== undefined) snapshot.mangaPageNumbers = patch.mangaPageNumbers;
       this.assertAdmitted(isAdmitted);
-      await this.writeSnapshot(store, normalizeReaderSettingsSnapshot(snapshot));
+      try {
+        await this.writeSnapshot(store, normalizeReaderSettingsSnapshot(snapshot));
+      } catch (error) {
+        this.rollbackMangaAccepted(baseline, preWriteAcceptedRevision, hadPendingTextWrite);
+        throw error;
+      }
     });
+  }
+
+  private rollbackMangaAccepted(
+    baseline: ReaderSettingsSnapshot,
+    preWriteAcceptedRevision: number,
+    hadPendingTextWrite: boolean,
+  ): void {
+    if (!hadPendingTextWrite && this.state.saved !== undefined) {
+      this.state.accepted = copyReaderSettingsSnapshot(this.state.saved);
+      this.state.acceptedRevision = this.state.savedRevision;
+      return;
+    }
+    const restored = copyReaderSettingsSnapshot(this.state.accepted ?? baseline);
+    restored.mangaDirection = baseline.mangaDirection;
+    restored.mangaFit = baseline.mangaFit;
+    restored.mangaBackground = baseline.mangaBackground;
+    restored.mangaPageNumbers = baseline.mangaPageNumbers;
+    this.state.accepted = restored;
+    this.state.acceptedRevision = hadPendingTextWrite ? preWriteAcceptedRevision : this.state.savedRevision;
   }
 
   /** One finite idempotent retry. A cached get cannot settle an unknown ACK;

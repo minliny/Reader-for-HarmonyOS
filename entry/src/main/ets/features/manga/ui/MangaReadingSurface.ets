@@ -10,7 +10,7 @@ import type { ReaderExitRequest } from '../../reading/presentation/ReadingEntryP
 import { ReaderDirectoryNavigationSurface } from '../../reading/ui/ReaderDirectoryNavigationSurface';
 import { EMPTY_READING_DIRECTORY_RECOVERY, type ReadingDirectoryRecovery } from '../../reading/presentation/ReadingDirectoryRecovery';
 import { ReaderWindowCoordinator, ReaderWindowChromeStyle, ReaderWindowPolicy, ReaderWindowPolicyOwner } from '../../../app/ReaderWindowCoordinator';
-import { ReaderThemeHost } from '../../../app/ReaderThemeHost';
+import { ReaderThemeHost, type ReaderMangaThemeRollback } from '../../../app/ReaderThemeHost';
 import type { ReaderMangaPreferences, ReaderSettingsGateway } from '../../reading/application/ReaderSettingsGateway';
 import type { ReaderSettingsSnapshot } from '../../../common/reading/ReaderSettingsState';
 import { ReadingSessionGateway } from '../../reading/application/ReadingSessionGateway';
@@ -1296,15 +1296,19 @@ export struct MangaReadingSurface {
     if (!this.canAct()) return;
     this.rearmScreenAwake();
     const generation = this.generation;
-    const previousScheme: 'day' | 'night' = this.scheme === 'night' ? 'night' : 'day';
     const gateway = this.settingsGateway;
-    await coordinateMangaBackgroundSelection({
-      previousScheme,
+    await coordinateMangaBackgroundSelection<ReaderMangaThemeRollback>({
       targetScheme,
       background,
       isCurrent: (): boolean => this.current(generation),
-      selectTheme: (scheme: 'day' | 'night'): Promise<void> =>
-        ReaderThemeHost.selectManga(scheme, (): boolean => this.current(generation)),
+      selectTheme: (scheme: 'day' | 'night'): Promise<ReaderMangaThemeRollback> =>
+        ReaderThemeHost.selectMangaWithRollback(scheme, (): boolean => this.current(generation)),
+      revertTheme: (rollback: ReaderMangaThemeRollback): Promise<boolean> =>
+        ReaderThemeHost.revertMangaThemeSelection(
+          rollback.previous,
+          rollback.appliedRevision,
+          (): boolean => this.current(generation),
+        ),
       persistBackground: (bg: 'paper' | 'ink'): Promise<void> =>
         gateway === undefined
           ? Promise.resolve()

@@ -39,6 +39,7 @@ class ReaderTtsPreferencesGatewayState {
   epoch: number = 0;
   retired: boolean = false;
   activeInstances: number = 0;
+  activeWrites: number = 0;
   readonly owners: WeakSet<object> = new WeakSet();
   readonly unregisterCallbacks: Set<() => void> = new Set();
 }
@@ -50,10 +51,17 @@ export class ReaderTtsPreferencesGateway {
   private store: ReaderHostPreferencesStore | undefined = undefined;
   private disposed: boolean = false;
   private static readonly sharedStates: Map<string, ReaderTtsPreferencesGatewayState> = new Map();
+  private static readonly registeredCloseOwners: WeakSet<object> = new WeakSet();
 
   private static stateKey(context: common.UIAbilityContext | undefined): string {
     const filesDir = context?.filesDir ?? '';
     return `${filesDir}\u0000${readerHostPreferencesName(filesDir, READER_TTS_PREFERENCES_NAME)}`;
+  }
+
+  private static canRetireIdleState(state: ReaderTtsPreferencesGatewayState): boolean {
+    return state.activeInstances === 0 &&
+      state.activeWrites === 0 &&
+      state.acceptedRevision === state.savedRevision;
   }
 
   private static stateForStore(storeKey: string, owner?: ReaderRuntimeOwner): ReaderTtsPreferencesGatewayState {
@@ -71,8 +79,12 @@ export class ReaderTtsPreferencesGateway {
           ReaderTtsPreferencesGateway.resetStoreState(storeKey, target);
         }, owner);
         existing.unregisterCallbacks.add(unregister);
+      }
+      if (!ReaderTtsPreferencesGateway.registeredCloseOwners.has(owner)) {
+        ReaderTtsPreferencesGateway.registeredCloseOwners.add(owner);
         registerRuntimeCloseReset(owner, (): void => {
-          ReaderTtsPreferencesGateway.retireStoreState(storeKey, target, owner);
+          ReaderTtsPreferencesGateway.registeredCloseOwners.delete(owner);
+          ReaderTtsPreferencesGateway.clearForContext(owner.getUIAbilityContext(), owner);
         });
       }
     }
@@ -87,7 +99,7 @@ export class ReaderTtsPreferencesGateway {
     existing.saved = undefined;
     existing.acceptedRevision = 0;
     existing.savedRevision = 0;
-    if (existing.activeInstances <= 0) {
+    if (ReaderTtsPreferencesGateway.canRetireIdleState(existing)) {
       ReaderTtsPreferencesGateway.retireStoreState(storeKey, existing);
     }
   }
@@ -138,7 +150,7 @@ export class ReaderTtsPreferencesGateway {
     this.disposed = true;
     this.store = undefined;
     this.state.activeInstances = Math.max(0, this.state.activeInstances - 1);
-    if (this.state.activeInstances === 0) {
+    if (ReaderTtsPreferencesGateway.canRetireIdleState(this.state)) {
       ReaderTtsPreferencesGateway.retireStoreState(this.storeKey, this.state);
     }
   }
@@ -197,19 +209,27 @@ export class ReaderTtsPreferencesGateway {
     const state = this.state;
     const epoch = state.epoch;
     this.assertAdmitted(isAdmitted, state, epoch);
-    // Reset may acquire the same native file lane.
-    if (!resetOwned) {
-      await ReaderThemeHost.prepareUserChange();
-      this.assertAdmitted(isAdmitted, state, epoch);
+    state.activeWrites += 1;
+    try {
+      // Reset may acquire the same native file lane.
+      if (!resetOwned) {
+        await ReaderThemeHost.prepareUserChange();
+        this.assertAdmitted(isAdmitted, state, epoch);
+      }
+      return await state.writeLane.enqueue(async (): Promise<ReaderTtsPreferencesSnapshot> => {
+        this.assertAdmitted(isAdmitted, state, epoch);
+        const store = await this.ensureStore(state, epoch);
+        this.assertAdmitted(isAdmitted, state, epoch);
+        const base = await this.readSnapshot(store);
+        this.assertAdmitted(isAdmitted, state, epoch);
+        return this.writeSnapshot(store, resolve(base), state, epoch);
+      });
+    } finally {
+      state.activeWrites = Math.max(0, state.activeWrites - 1);
+      if (ReaderTtsPreferencesGateway.canRetireIdleState(state)) {
+        ReaderTtsPreferencesGateway.retireStoreState(this.storeKey, state);
+      }
     }
-    return state.writeLane.enqueue(async (): Promise<ReaderTtsPreferencesSnapshot> => {
-      this.assertAdmitted(isAdmitted, state, epoch);
-      const store = await this.ensureStore(state, epoch);
-      this.assertAdmitted(isAdmitted, state, epoch);
-      const base = await this.readSnapshot(store);
-      this.assertAdmitted(isAdmitted, state, epoch);
-      return this.writeSnapshot(store, resolve(base), state, epoch);
-    });
   }
 
   private assertAdmitted(
@@ -240,11 +260,13 @@ export class ReaderTtsPreferencesGateway {
     // A dispatched put/flush settles independently of presentation retirement.
     await store.put(READER_TTS_SNAPSHOT_KEY, JSON.stringify(requested));
     await store.flush();
+    if (!state.retired && state.epoch === epoch && revision > state.savedRevision) {
+      state.saved = copyReaderTtsPreferencesSnapshot(requested);
+      state.savedRevision = revision;
+    }
     if (this.disposed || state.retired || state.epoch !== epoch) {
       throw new Error('TTS_PREFERENCE_OWNER_SUPERSEDED');
     }
-    state.saved = copyReaderTtsPreferencesSnapshot(requested);
-    state.savedRevision = revision;
     return copyReaderTtsPreferencesSnapshot(requested);
   }
 

@@ -42,6 +42,7 @@ export interface SourceManagementSnapshot {
   readonly readGeneration?: number;
   readonly listReadFailed?: boolean;
   readonly subscriptionListReadFailed?: boolean;
+  readonly subscriptionListReadError?: string;
   readonly pendingBaselineSourceIds?: readonly string[];
   /** A recovery warning belongs to the original notice, not the list's error slot. */
   readonly recoveryWarning?: boolean;
@@ -117,8 +118,29 @@ interface SourceSubscriptionConflict {
 export const EMPTY_SOURCE_MANAGEMENT: SourceManagementSnapshot = {
   sources: [], subscriptions: [], subscriptionsLoading: false, subscriptionsLoaded: false,
   statusKind: 'idle', statusMessage: '', readGeneration: 0, listReadFailed: false,
-  subscriptionListReadFailed: false, pendingBaselineSourceIds: [], revision: 0,
+  subscriptionListReadFailed: false, subscriptionListReadError: '', pendingBaselineSourceIds: [], revision: 0,
 };
+
+export interface SourceSubscriptionsPaneLoadState {
+  readonly loadFailed: boolean;
+  readonly loadErrorMessage: string;
+  readonly showEmptyFailure: boolean;
+  readonly showInlineRetryBanner: boolean;
+}
+
+export function resolveSourceSubscriptionsPaneLoadState(
+  snapshot: SourceManagementSnapshot,
+): SourceSubscriptionsPaneLoadState {
+  const loadFailed = snapshot.subscriptionListReadFailed === true;
+  const loadErrorMessage = snapshot.subscriptionListReadError ?? '';
+  const count = snapshot.subscriptions.length;
+  return {
+    loadFailed,
+    loadErrorMessage,
+    showEmptyFailure: !snapshot.subscriptionsLoaded && loadFailed && count === 0,
+    showInlineRetryBanner: loadFailed && count > 0,
+  };
+}
 
 interface SourceStatusOrigin {
   recoveryWarning?: boolean;
@@ -208,6 +230,8 @@ export class SourceOrchestrator {
   private status: SourceStatus = { kind: 'idle', message: '' };
   private listReadError?: string;
   private listNeedsRefresh: boolean = false;
+  private subscriptionLoadFailed: boolean = false;
+  private subscriptionListReadError: string = '';
   private scheduledRefresh: number | undefined = undefined;
   private pendingToggleRefresh: PendingToggleRefresh | undefined = undefined;
   private readonly confirmedDeletedIds: Set<string> = new Set<string>();
@@ -236,6 +260,8 @@ export class SourceOrchestrator {
     this.status = { kind: 'idle', message: '' };
     this.listReadError = undefined;
     this.listNeedsRefresh = false;
+    this.subscriptionLoadFailed = false;
+    this.subscriptionListReadError = '';
     this.pendingToggleRefresh = undefined;
     this.confirmedDeletedIds.clear();
     this.pendingBaselineIds.clear();
@@ -347,6 +373,8 @@ export class SourceOrchestrator {
     this.status = { kind: 'idle', message: '' };
     this.listReadError = undefined;
     this.listNeedsRefresh = false;
+    this.subscriptionLoadFailed = false;
+    this.subscriptionListReadError = '';
     this.snapshot = {
       ...this.snapshot,
       subscriptionsLoading: false,
@@ -354,6 +382,7 @@ export class SourceOrchestrator {
       statusMessage: '',
       listReadFailed: false,
       subscriptionListReadFailed: false,
+      subscriptionListReadError: '',
       recoveryWarning: false,
     };
   }
@@ -521,9 +550,9 @@ export class SourceOrchestrator {
 
   async refreshCatalog(identity: string, preserveListError: boolean = false,
     explicitActionRevision: number = this.explicitActionRevision): Promise<void> {
+    if (!this.isCurrent(identity)) return;
     const generation = ++this.catalogGeneration;
     const current = (): boolean => this.isCurrent(identity) && this.catalogGeneration === generation;
-    if (!current()) return;
     try {
       const catalog = await this.gateway.loadSourceGroupCatalog(current);
       if (current()) {
@@ -1414,14 +1443,16 @@ export class SourceOrchestrator {
   }
 
   private async readSubscriptions(identity: string, options?: SourceSubscriptionReadOptions): Promise<string | undefined> {
+    if (!this.isCurrent(identity)) return undefined;
     const generation = ++this.subscriptionGeneration;
     const current = (): boolean => this.isCurrent(identity) && this.subscriptionGeneration === generation;
-    if (!current()) return undefined;
     this.snapshot = { ...this.snapshot, subscriptionsLoading: true };
     this.publishSnapshot();
     try {
       const rows = await this.rules.listRuleSubscriptions(current);
       if (!current()) return undefined;
+      this.subscriptionLoadFailed = false;
+      this.subscriptionListReadError = '';
       if (this.status.subscriptionLoadError === true) {
         if (this.listReadError === undefined && !this.listNeedsRefresh && this.status.kind === 'error') {
           this.status = { kind: 'idle', message: '' };
@@ -1440,6 +1471,9 @@ export class SourceOrchestrator {
     } catch (error) {
       if (!current()) return undefined;
       const raw = errorMessageOf(error);
+      const message = this.formatSubscriptionReadError(options?.confirmedMessage, raw);
+      this.subscriptionLoadFailed = true;
+      this.subscriptionListReadError = message;
       this.snapshot = {
         ...this.snapshot,
         subscriptionsLoading: false,
@@ -1451,14 +1485,18 @@ export class SourceOrchestrator {
         return raw;
       }
       const explicitActionRevision = options?.explicitActionRevision;
-      const message = this.formatSubscriptionReadError(options?.confirmedMessage, raw);
+      const canPublishSubscriptionGlobalError =
+        this.status.recoveryWarning !== true &&
+        this.listReadError === undefined &&
+        (this.status.kind === 'idle' ||
+          this.status.kind === 'loading' ||
+          this.status.subscriptionLoadError === true ||
+          options?.confirmedMessage !== undefined);
       if (explicitActionRevision === undefined) {
         this.publishUserStatus('error', message, false, { subscriptionLoadError: true });
-      } else if (this.explicitActionRevision === explicitActionRevision && this.status.recoveryWarning !== true &&
-        this.listReadError === undefined) {
+      } else if (this.explicitActionRevision === explicitActionRevision && canPublishSubscriptionGlobalError) {
         this.publish('error', message, undefined, { subscriptionLoadError: true });
       } else {
-        this.status = { ...this.status, subscriptionLoadError: true };
         this.publishSnapshot();
       }
       return raw;
@@ -1517,6 +1555,7 @@ export class SourceOrchestrator {
     confirmedActionRevision: number | undefined,
     confirmedMessage?: string,
   ): Promise<string | undefined> {
+    if (!this.isCurrent(identity)) return undefined;
     if (confirmedActionRevision === undefined) {
       return await this.readSubscriptions(identity, {
         explicitActionRevision: this.explicitActionRevision,
@@ -1891,6 +1930,7 @@ export class SourceOrchestrator {
     includeCatalog: boolean,
     statusKind: 'success' | 'warning' = 'success',
   ): Promise<number> {
+    if (!this.isCurrent(identity)) return this.explicitActionRevision;
     this.clearScheduledRefresh();
     const actionRevision = ++this.explicitActionRevision;
     this.pendingToggleRefresh = undefined;
@@ -2009,7 +2049,8 @@ export class SourceOrchestrator {
       statusRevision: this.explicitActionRevision,
       readGeneration: this.readGeneration,
       listReadFailed: this.listReadError !== undefined || this.listNeedsRefresh,
-      subscriptionListReadFailed: this.status.subscriptionLoadError === true,
+      subscriptionListReadFailed: this.subscriptionLoadFailed,
+      subscriptionListReadError: this.subscriptionListReadError,
       pendingBaselineSourceIds: Array.from(this.pendingBaselineIds),
       recoveryWarning: this.listReadError === undefined && this.status.recoveryWarning === true,
       revision: sources === undefined ? s.revision : s.revision + 1 };

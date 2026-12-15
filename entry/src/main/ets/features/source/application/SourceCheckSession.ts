@@ -1312,6 +1312,56 @@ export class SourceCheckSession {
     }
   }
 
+  private reconcileItemsForSameSession(sources: readonly BookSource[]): {
+    items: SourceCheckItemState[];
+    resetOrRestored: boolean;
+  } {
+    const existingById = new Map<string, SourceCheckItemState>();
+    for (const item of this.items) {
+      existingById.set(item.source.sourceId, item);
+    }
+    const sourceById = new Map<string, BookSource>();
+    for (const source of sources) {
+      sourceById.set(source.sourceId, source);
+    }
+    const nextItems: SourceCheckItemState[] = [];
+    let resetOrRestored = false;
+    for (const id of this.targetIds) {
+      const existing = existingById.get(id);
+      const updated = sourceById.get(id);
+      if (existing === undefined) {
+        if (updated !== undefined) {
+          nextItems.push({ source: updated, active: false });
+          resetOrRestored = true;
+        }
+        continue;
+      }
+      if (updated === undefined) {
+        if (existing.active) {
+          nextItems.push(existing);
+        } else {
+          resetOrRestored = true;
+        }
+        continue;
+      }
+      const candidate: SourceCheckItemState = updated === existing.source ? existing : {
+        source: updated,
+        outcome: existing.outcome,
+        error: existing.error,
+        active: existing.active,
+      };
+      if (updated.sourceVersion !== existing.source.sourceVersion || !isCheckOutcomeCurrent(candidate)) {
+        nextItems.push({ source: updated, active: existing.active });
+        if (existing.outcome !== undefined || existing.error !== undefined) {
+          resetOrRestored = true;
+        }
+      } else {
+        nextItems.push(candidate);
+      }
+    }
+    return { items: nextItems, resetOrRestored };
+  }
+
   open(checkIds: readonly string[], sources: readonly BookSource[]): SourceCheckSessionSnapshot {
     if (this.retired) return this.snapshot();
     const normalizedIds = normalizeTargetIds(checkIds);
@@ -1321,8 +1371,20 @@ export class SourceCheckSession {
     const nextKey = JSON.stringify(normalizedIds);
     const sourceList = sources.slice();
     if (nextKey === this.sessionKey) {
-      this.items = mergeCheckItemsWithSources(this.items, sourceList);
+      const reconciled = this.reconcileItemsForSameSession(sourceList);
+      this.items = reconciled.items;
+      const presentIds = new Set<string>(this.items.map((item: SourceCheckItemState): string => item.source.sourceId));
+      this.retestIds = this.retestIds.filter((id: string): boolean => presentIds.has(id));
       this.pruneExpandedForMissingItems();
+      const isBusy = this.running || this.recheckingId.length > 0;
+      if (!isBusy && reconciled.resetOrRestored) {
+        this.runError = '';
+        if (this.items.every((item: SourceCheckItemState): boolean =>
+          item.outcome === undefined && item.error === undefined && !item.active)) {
+          this.lastRunDisposition = 'idle';
+          this.lastStopReason = undefined;
+        }
+      }
       this.emit();
       return this.snapshot();
     }
@@ -1373,6 +1435,8 @@ export class SourceCheckSession {
   updateSources(sources: readonly BookSource[]): SourceCheckSessionSnapshot {
     if (this.retired || this.items.length === 0) return this.snapshot();
     this.items = mergeCheckItemsWithSources(this.items, sources.slice());
+    const presentIds = new Set<string>(this.items.map((item: SourceCheckItemState): string => item.source.sourceId));
+    this.retestIds = this.retestIds.filter((id: string): boolean => presentIds.has(id));
     this.pruneExpandedForMissingItems();
     this.emit();
     return this.snapshot();

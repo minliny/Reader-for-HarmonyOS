@@ -41,6 +41,8 @@ const {
   setWebDavAutoBackupFrequency,
   setWebDavIncludeOriginals,
 } = await import('../../entry/src/main/ets/features/sync/application/WebDavAutoBackupPreferences.ts');
+const { WebDavConfiguration } =
+  await import('../../entry/src/main/ets/features/sync/application/WebDavConfiguration.ts');
 const { SyncLibraryBackupCoordinator } =
   await import('../../entry/src/main/ets/features/sync/application/SyncLibraryBackupCoordinator.ts');
 hooks.deregister();
@@ -238,4 +240,38 @@ test('SyncLibraryBackupCoordinator.runAutoLibraryBackup serializes single-flight
   releaseSettle.resolve();
   await raceRun;
   assert.deepEqual(capturedIncludeOriginals, [true], 'runCapture must observe updated includeOriginals=true');
+});
+
+test('WebDavAutoBackupPreferences shares WebDavConfiguration.instance localLane via runLocalPreferenceOperation without module-level lane map', async (t) => {
+  resetStrictHarmonyPreferences();
+  const filesDir = await mkdtemp(join(tmpdir(), 'reader-webdav-shared-lane-'));
+  t.after(async () => {
+    delete (globalThis as Record<string, unknown>).__strictPrefsTest;
+    await rm(filesDir, { recursive: true, force: true });
+  });
+
+  const context = { filesDir } as never;
+  const order: string[] = [];
+  const laneEntered = Promise.withResolvers<void>();
+  const releaseLane = Promise.withResolvers<void>();
+
+  const laneHolder = WebDavConfiguration.instance.runLocalPreferenceOperation(async () => {
+    order.push('localLane:enter');
+    laneEntered.resolve();
+    await releaseLane.promise;
+    order.push('localLane:exit');
+  });
+
+  await laneEntered.promise;
+  const prefWrite = setWebDavAutoBackupFrequency(context, 'daily').then(() => {
+    order.push('prefs:done');
+  });
+
+  await Promise.resolve();
+  assert.deepEqual(order, ['localLane:enter'], 'preference write must wait on WebDavConfiguration.instance localLane');
+
+  releaseLane.resolve();
+  await Promise.all([laneHolder, prefWrite]);
+  assert.deepEqual(order, ['localLane:enter', 'localLane:exit', 'prefs:done']);
+  assert.equal((await readWebDavAutoBackupState(context)).frequency, 'daily');
 });

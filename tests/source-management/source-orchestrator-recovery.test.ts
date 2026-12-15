@@ -186,7 +186,7 @@ const hooks = registerStrictHarmonyHooks({
   specifiers: shim,
 });
 
-const { SourceOrchestrator } =
+const { SourceOrchestrator, resolveSourceSubscriptionsPaneLoadState } =
   await import('../../entry/src/main/ets/features/source/application/SourceOrchestrator.ts');
 hooks.deregister();
 
@@ -3840,5 +3840,308 @@ test('Spec Fit Review: setEnabled mid-flight detach commits internal state, mid-
     host.detach('spec-fit-2b');
     void replaceApplyWrites;
     void updateRelease;
+  }
+});
+
+test('Spec #2: detached old page late saveSubscription and refreshCatalog cannot hijack new page in-flight subscription/catalog loads', async () => {
+  currentSnapshot = { blocked: false, method: '', message: '' };
+  const oldSaveGate = Promise.withResolvers<void>();
+  const oldSaveEntered = Promise.withResolvers<void>();
+  const newListGate = Promise.withResolvers<void>();
+  const newListEntered = Promise.withResolvers<void>();
+  const newCatalogGate = Promise.withResolvers<void>();
+  const newCatalogEntered = Promise.withResolvers<void>();
+
+  let listCallCount = 0;
+  let catalogCallCount = 0;
+  const newSub = {
+    id: 202,
+    name: 'New Page Sub',
+    url: 'https://new-sub.example/s.json',
+    type: 0 as const,
+    autoUpdate: true,
+    customOrder: 0,
+    update: 1,
+  };
+  const newCatalog = {
+    version: 1,
+    revision: 9,
+    groups: [{ groupId: 'g-new', name: 'New Group' }],
+    memberships: [],
+  };
+
+  const fixture = (globalThis as Record<string, unknown>).__sourceOrchTest as { nextCatalog?: () => unknown };
+  const previousCatalog = fixture.nextCatalog;
+  fixture.nextCatalog = async () => {
+    catalogCallCount += 1;
+    if (catalogCallCount === 1) {
+      return { version: 1, revision: 1, groups: [], memberships: [] };
+    }
+    if (catalogCallCount === 2) {
+      newCatalogEntered.resolve();
+      await newCatalogGate.promise;
+      return newCatalog;
+    }
+    return { version: 1, revision: 1, groups: [], memberships: [] };
+  };
+
+  const owner = {
+    ...createOwner(),
+    async loadSources() {
+      return [];
+    },
+    async listRuleSubscriptions() {
+      listCallCount += 1;
+      if (listCallCount === 1) {
+        return [{ id: 101, name: 'Old Sub', url: 'https://old-sub.example/s.json', type: 0, autoUpdate: true, customOrder: 0, update: 1 }];
+      }
+      if (listCallCount === 2) {
+        newListEntered.resolve();
+        await newListGate.promise;
+        return [newSub];
+      }
+      return [];
+    },
+    async saveRuleSubscription(draft: { id?: number; name: string; url: string; type: number; autoUpdate: boolean; customOrder: number }) {
+      oldSaveEntered.resolve();
+      await oldSaveGate.promise;
+      return { id: draft.id ?? 999, ...draft, update: 2 };
+    },
+  };
+
+  const host = new SourceOrchestrator(owner as never);
+  const newSnapshots: Array<{ loading: boolean; loaded: boolean; count: number }> = [];
+  host.attach('old', () => true, () => {});
+  try {
+    await flushAsyncReads();
+
+    // 1. Old page starts saveSubscription and hangs inside saveRuleSubscription.
+    const oldSavePromise = host.saveSubscription('old', {
+      name: 'Old Pending Sub',
+      url: 'https://old-pending.example/s.json',
+      type: 0,
+      autoUpdate: true,
+      customOrder: 0,
+    });
+    await oldSaveEntered.promise;
+
+    // 2. Old page detaches; new page attaches and starts loadSubscriptions('new') + refreshCatalog('new').
+    host.detach('old');
+    host.attach('new', () => true, (snap) => {
+      newSnapshots.push({
+        loading: snap.subscriptionsLoading,
+        loaded: snap.subscriptionsLoaded,
+        count: snap.subscriptions.length,
+      });
+    });
+    const newLoadPromise = host.loadSubscriptions('new');
+    await Promise.all([newListEntered.promise, newCatalogEntered.promise]);
+    assert.equal(host.current().subscriptionsLoading, true);
+
+    // 3. Release old page's pending save AND call stale refreshCatalog('old') while new page's reads are in flight.
+    oldSaveGate.resolve();
+    await oldSavePromise;
+    await host.refreshCatalog('old');
+
+    // New page's in-flight subscription and catalog loads MUST NOT be superseded!
+    newListGate.resolve();
+    newCatalogGate.resolve();
+    await newLoadPromise;
+    await flushAsyncReads();
+
+    assert.equal(listCallCount, 2, 'detached old page must not trigger a readback listRuleSubscriptions call');
+    assert.equal(catalogCallCount, 2, 'detached old page refreshCatalog must not cancel new page catalog read');
+    assert.equal(host.current().subscriptionsLoading, false);
+    assert.equal(host.current().subscriptionsLoaded, true);
+    assert.deepEqual(host.current().subscriptions.map((s) => s.id), [202]);
+    assert.equal(host.current().catalog?.revision, 9);
+    assert.equal(host.current().subscriptionListReadFailed, false);
+    assert.equal(host.current().subscriptionListReadError, '');
+  } finally {
+    fixture.nextCatalog = previousCatalog;
+    oldSaveGate.resolve();
+    newListGate.resolve();
+    newCatalogGate.resolve();
+    host.detach('old');
+    host.detach('new');
+  }
+});
+
+test('Spec #3: non-empty confirmed subscriptions expose read-only retry state and subscriptionListReadError across unrelated errors', async () => {
+  currentSnapshot = { blocked: false, method: '', message: '' };
+  let failSubList = false;
+  let saveWrites = 0;
+  let listReads = 0;
+  const sub1 = { id: 1, name: 'Sub 1', url: 'https://sub1.example/s.json', type: 0 as const, autoUpdate: true, customOrder: 0, update: 1 };
+  let serverSubs = [sub1];
+
+  const owner = {
+    ...createOwner(),
+    async loadSources() {
+      return [{ sourceId: 'src-1', name: 'Source 1', enabled: true, sourceVersion: 'v1', group: '', hasExplore: false }];
+    },
+    async listRuleSubscriptions() {
+      listReads += 1;
+      if (failSubList) throw new Error('rule-sub.list 503');
+      return serverSubs.slice();
+    },
+    async saveRuleSubscription(draft: { id?: number; name: string; url: string; type: number; autoUpdate: boolean; customOrder: number }) {
+      saveWrites += 1;
+      const saved = { id: draft.id ?? 2, ...draft, update: 2 };
+      serverSubs = [...serverSubs, saved];
+      failSubList = true;
+      return saved;
+    },
+  };
+
+  const host = new SourceOrchestrator(owner as never);
+  host.attach('spec-3-retry', () => true, () => {});
+  try {
+    await flushAsyncReads();
+    await host.loadSubscriptions('spec-3-retry');
+    assert.deepEqual(host.current().subscriptions.map((s) => s.id), [1]);
+
+    // 1. Confirmed saveSubscription succeeds, then rule-sub.list fails once -> non-empty list preserved + retry exposed.
+    const saved = await host.saveSubscription('spec-3-retry', {
+      name: 'Sub 2',
+      url: 'https://sub2.example/s.json',
+      type: 0,
+      autoUpdate: true,
+      customOrder: 1,
+    });
+    assert.equal(saved, true);
+    assert.equal(saveWrites, 1);
+    assert.deepEqual(host.current().subscriptions.map((s) => s.id), [1, 2]);
+    assert.equal(host.current().subscriptionListReadFailed, true);
+    assert.match(host.current().subscriptionListReadError ?? '', /rule-sub\.list 503/);
+    assert.deepEqual(resolveSourceSubscriptionsPaneLoadState(host.current()), {
+      loadFailed: true,
+      loadErrorMessage: host.current().subscriptionListReadError ?? '',
+      showEmptyFailure: false,
+      showInlineRetryBanner: true,
+    });
+
+    // 2. Even if an unrelated warning/error overwrites global status, SourceSubscriptionsPane still sees the exact subscription read error!
+    host.showError('unrelated global error');
+    assert.equal(host.current().subscriptionListReadFailed, true);
+    assert.match(host.current().subscriptionListReadError ?? '', /rule-sub\.list 503/);
+    assert.equal(host.current().statusMessage, 'unrelated global error');
+    assert.equal(resolveSourceSubscriptionsPaneLoadState(host.current()).showInlineRetryBanner, true);
+    assert.match(resolveSourceSubscriptionsPaneLoadState(host.current()).loadErrorMessage, /rule-sub\.list 503/);
+
+    // 3. First manual retry fails again -> items preserved, 0 duplicate writes, retry remains active.
+    const readsBeforeRetry1 = listReads;
+    await host.loadSubscriptions('spec-3-retry', host.current().statusRevision);
+    assert.equal(listReads, readsBeforeRetry1 + 1);
+    assert.equal(saveWrites, 1);
+    assert.deepEqual(host.current().subscriptions.map((s) => s.id), [1, 2]);
+    assert.equal(host.current().subscriptionListReadFailed, true);
+    assert.match(host.current().subscriptionListReadError ?? '', /rule-sub\.list 503/);
+    assert.equal(host.current().statusMessage, 'unrelated global error');
+    assert.equal(resolveSourceSubscriptionsPaneLoadState(host.current()).showInlineRetryBanner, true);
+
+    // 4. Second manual retry succeeds -> clears subscription error WITHOUT clobbering unrelated global error, 0 duplicate writes.
+    failSubList = false;
+    await host.loadSubscriptions('spec-3-retry', host.current().statusRevision);
+    assert.equal(listReads, readsBeforeRetry1 + 2);
+    assert.equal(saveWrites, 1);
+    assert.deepEqual(host.current().subscriptions.map((s) => s.id), [1, 2]);
+    assert.equal(host.current().subscriptionsLoaded, true);
+    assert.equal(host.current().subscriptionListReadFailed, false);
+    assert.equal(host.current().subscriptionListReadError, '');
+    assert.equal(host.current().statusKind, 'error');
+    assert.equal(host.current().statusMessage, 'unrelated global error');
+    assert.deepEqual(resolveSourceSubscriptionsPaneLoadState(host.current()), {
+      loadFailed: false,
+      loadErrorMessage: '',
+      showEmptyFailure: false,
+      showInlineRetryBanner: false,
+    });
+  } finally {
+    host.detach('spec-3-retry');
+  }
+});
+
+test('Spec #2b: repeated open/loadSubscriptions, late old receipts, and inactive cancel stay isolated without stalling', async () => {
+  currentSnapshot = { blocked: false, method: '', message: '' };
+  const oldSubGate = Promise.withResolvers<void>();
+  const oldSubEntered = Promise.withResolvers<void>();
+  const oldCatGate = Promise.withResolvers<void>();
+  const oldCatEntered = Promise.withResolvers<void>();
+  const activeCancelGate = Promise.withResolvers<void>();
+  const activeCancelEntered = Promise.withResolvers<void>();
+  const fixture = (globalThis as Record<string, unknown>).__sourceOrchTest as { nextCatalog?: () => unknown };
+  const previousCatalog = fixture.nextCatalog;
+  let subCall = 0;
+  let catCall = 0;
+  fixture.nextCatalog = async () => {
+    catCall += 1;
+    if (catCall === 1) {
+      oldCatEntered.resolve();
+      await oldCatGate.promise;
+      return { version: 1, revision: 99, groups: [{ groupId: 'stale', name: 'Stale' }], memberships: [] };
+    }
+    return { version: 1, revision: 5, groups: [{ groupId: 'fresh', name: 'Fresh' }], memberships: [] };
+  };
+
+  const owner = {
+    ...createOwner(),
+    async loadSources() {
+      return [];
+    },
+    async listRuleSubscriptions() {
+      subCall += 1;
+      if (subCall === 1) {
+        oldSubEntered.resolve();
+        await oldSubGate.promise;
+        return [{ id: 901, name: 'Stale Sub', url: 'https://stale.example/s.json', type: 0, autoUpdate: true, customOrder: 0, update: 1 }];
+      }
+      if (subCall === 2) {
+        return [{ id: 301, name: 'Fresh Sub', url: 'https://fresh.example/s.json', type: 0, autoUpdate: true, customOrder: 0, update: 1 }];
+      }
+      activeCancelEntered.resolve();
+      await activeCancelGate.promise;
+      return [{ id: 999, name: 'Cancelled Sub', url: 'https://cancelled.example/s.json', type: 0, autoUpdate: true, customOrder: 0, update: 1 }];
+    },
+  };
+
+  const host = new SourceOrchestrator(owner as never);
+  let newActive = true;
+  host.attach('p1', () => true, () => {});
+  try {
+    await oldCatEntered.promise;
+    const p1Load = host.loadSubscriptions('p1');
+    await oldSubEntered.promise;
+
+    // Switch page while p1's subscription and catalog reads are in flight.
+    host.detach('p1');
+    host.attach('p2', () => newActive, () => {});
+    await host.loadSubscriptions('p2');
+    assert.deepEqual(host.current().subscriptions.map((s) => s.id), [301]);
+    assert.equal(host.current().catalog?.revision, 5);
+
+    // Late receipts from p1 must be ignored cleanly.
+    oldSubGate.resolve();
+    oldCatGate.resolve();
+    await p1Load;
+    await flushAsyncReads();
+    assert.deepEqual(host.current().subscriptions.map((s) => s.id), [301]);
+    assert.equal(host.current().catalog?.revision, 5);
+
+    // Mid-flight cancel via active() => false clears loading cleanly and discards late receipt.
+    const cancelLoad = host.loadSubscriptions('p2');
+    await activeCancelEntered.promise;
+    newActive = false;
+    activeCancelGate.resolve();
+    await cancelLoad;
+    assert.equal(host.current().subscriptionsLoading, false);
+    assert.deepEqual(host.current().subscriptions.map((s) => s.id), [301]);
+  } finally {
+    fixture.nextCatalog = previousCatalog;
+    oldSubGate.resolve();
+    oldCatGate.resolve();
+    activeCancelGate.resolve();
+    host.detach('p1');
+    host.detach('p2');
   }
 });

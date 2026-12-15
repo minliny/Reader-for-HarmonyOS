@@ -174,6 +174,10 @@ export class WebDavConfiguration {
     return { saveOperationId: envelope.saveOperationId, savePayloadHash: envelope.savePayloadHash, config: loaded };
   }
 
+  runLocalPreferenceOperation<T>(operation: () => Promise<T>): Promise<T> {
+    return this.localLane.enqueue(operation);
+  }
+
   loadRestoreJournal(): Promise<WebDavRestoreRecovery | undefined> {
     return this.localLane.enqueue(async (): Promise<WebDavRestoreRecovery | undefined> =>
       this.readRestoreAnchor(await this.ensureLocalPreferences()));

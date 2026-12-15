@@ -19,12 +19,13 @@ export interface MangaSettingsWriteFactsSnapshot {
   readonly saved?: ReaderSettingsSnapshot;
 }
 
-export interface MangaBackgroundSelectionCoordination {
-  readonly previousScheme: 'day' | 'night';
+export interface MangaBackgroundSelectionCoordination<TRollback = void> {
+  readonly previousScheme?: 'day' | 'night';
   readonly targetScheme: 'day' | 'night';
   readonly background: 'paper' | 'ink';
   readonly isCurrent: () => boolean;
-  readonly selectTheme: (scheme: 'day' | 'night') => Promise<void>;
+  readonly selectTheme: (scheme: 'day' | 'night') => Promise<TRollback>;
+  readonly revertTheme?: (rollback: TRollback) => Promise<boolean | void>;
   readonly persistBackground: (background: 'paper' | 'ink') => Promise<void>;
   readonly onRevertFailure?: (reason: string) => void;
   readonly onFailure: (message: string, reason: string) => void;
@@ -51,11 +52,12 @@ export function readConfirmedGatewaySettings(
 }
 
 /** Coordinates theme selection and mangaBackground persistence, reverting theme if background persistence fails. */
-export async function coordinateMangaBackgroundSelection(
-  options: MangaBackgroundSelectionCoordination,
+export async function coordinateMangaBackgroundSelection<TRollback = void>(
+  options: MangaBackgroundSelectionCoordination<TRollback>,
 ): Promise<'saved' | 'failed'> {
+  let rollback: TRollback;
   try {
-    await options.selectTheme(options.targetScheme);
+    rollback = await options.selectTheme(options.targetScheme);
   } catch (error) {
     if (options.isCurrent()) {
       options.onFailure('漫画底色设置保存失败', errorMessageOf(error));
@@ -69,7 +71,11 @@ export async function coordinateMangaBackgroundSelection(
   } catch (error) {
     if (options.isCurrent()) {
       try {
-        await options.selectTheme(options.previousScheme);
+        if (options.revertTheme !== undefined) {
+          await options.revertTheme(rollback);
+        } else if (options.previousScheme !== undefined) {
+          await options.selectTheme(options.previousScheme);
+        }
       } catch (revertError) {
         options.onRevertFailure?.(errorMessageOf(revertError));
       }
@@ -123,6 +129,14 @@ export class MangaReadingPreferencesCoordinator {
     return { generation: this.writeGeneration, previous };
   }
 
+  private reconcileSettledView(): MangaReadingPreferencesView | undefined {
+    if (!sameMangaPreferencesView(this.view, this.confirmed)) {
+      this.view = this.confirmed;
+      return this.view;
+    }
+    return undefined;
+  }
+
   succeedWrite(
     ticket: MangaPreferenceWriteTicket,
     savedSnapshot: ReaderSettingsSnapshot | undefined,
@@ -133,14 +147,10 @@ export class MangaReadingPreferencesCoordinator {
     } else if (ticket.generation === this.writeGeneration) {
       this.confirmed = this.view;
     }
-    if (ticket.generation !== this.writeGeneration || this.pendingWrites > 0) {
+    if (this.pendingWrites > 0) {
       return undefined;
     }
-    if (!sameMangaPreferencesView(this.view, this.confirmed)) {
-      this.view = this.confirmed;
-      return this.view;
-    }
-    return undefined;
+    return this.reconcileSettledView();
   }
 
   failWrite(
@@ -151,8 +161,11 @@ export class MangaReadingPreferencesCoordinator {
     if (savedSnapshot !== undefined) {
       this.confirmed = mangaPreferencesFromSettings(savedSnapshot);
     }
-    if (ticket.generation !== this.writeGeneration) {
+    if (this.pendingWrites > 0) {
       return undefined;
+    }
+    if (ticket.generation !== this.writeGeneration) {
+      return this.reconcileSettledView();
     }
     const target = savedSnapshot !== undefined ? this.confirmed : ticket.previous;
     this.view = target;

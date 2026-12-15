@@ -1,32 +1,13 @@
 import { common } from '@kit.AbilityKit';
-import { AsyncSerialLane } from '../../../common/AsyncSerialLane';
-import { readerHostApplicationPreferencesName } from '../../../common/diagnostics/ReaderPublicFixtureScope';
 import { openReaderApplicationPreferences, type ReaderHostPreferencesStore } from '../../../app/ReaderHostPreferences';
 import {
   normalizeWebDavAutoBackupFrequency,
   type WebDavAutoBackupFrequency,
   type WebDavAutoBackupState,
 } from './WebDavAutoBackupPolicy';
+import { WebDavConfiguration } from './WebDavConfiguration';
 
 const STORE_NAME = 'reader_webdav_auto_backup_v1';
-const preferenceLanes: Map<string, AsyncSerialLane> = new Map<string, AsyncSerialLane>();
-
-function preferenceLaneKey(context: common.Context): string {
-  const filesDir = typeof (context as { filesDir?: unknown } | undefined)?.filesDir === 'string'
-    ? (context as { filesDir: string }).filesDir
-    : '';
-  return `${filesDir}\u0000${readerHostApplicationPreferencesName(STORE_NAME)}`;
-}
-
-function preferenceLaneFor(context: common.Context): AsyncSerialLane {
-  const key = preferenceLaneKey(context);
-  let lane = preferenceLanes.get(key);
-  if (lane === undefined) {
-    lane = new AsyncSerialLane();
-    preferenceLanes.set(key, lane);
-  }
-  return lane;
-}
 
 function openAutoBackupPreferences(context: common.Context): Promise<ReaderHostPreferencesStore> {
   return openReaderApplicationPreferences(context, STORE_NAME);
@@ -36,7 +17,7 @@ function withAutoBackupPreferences<T>(
   context: common.Context,
   operation: (store: ReaderHostPreferencesStore) => Promise<T>,
 ): Promise<T> {
-  return preferenceLaneFor(context).enqueue(async (): Promise<T> => {
+  return WebDavConfiguration.instance.runLocalPreferenceOperation(async (): Promise<T> => {
     const store = await openAutoBackupPreferences(context);
     return operation(store);
   });
