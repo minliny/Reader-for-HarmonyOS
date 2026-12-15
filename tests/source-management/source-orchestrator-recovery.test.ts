@@ -1833,3 +1833,207 @@ test('R1-F: manual loadSubscriptions retry clears subscriptionLoadError on succe
     host.detach('r1f-sub-retry');
   }
 });
+
+function setupR2fSupersededReadHarness(t: { mock: { timers: { enable: (opts: { apis: ['setTimeout'] }) => void; tick: (ms: number) => void; reset: () => void } } }, identity: string) {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  currentSnapshot = { blocked: false, method: '', message: '' };
+  let notify: () => void = () => assert.fail('source observer was not attached');
+  let leaseActive = true;
+  const readDeferreds: Array<ReturnType<typeof Promise.withResolvers<Array<Record<string, unknown>>>>> = [];
+  const readStarted: Array<() => void> = [];
+  const emitted: Array<{ statusKind: string; statusMessage: string; listReadFailed?: boolean; readGeneration?: number }> = [];
+  const owner = {
+    ...createOwner(),
+    observeSourceManagementChanges(callback: () => void) {
+      notify = callback;
+      return () => {};
+    },
+    async loadSources() {
+      const idx = readDeferreds.length;
+      const deferred = Promise.withResolvers<Array<Record<string, unknown>>>();
+      readDeferreds.push(deferred);
+      readStarted[idx]?.();
+      return deferred.promise;
+    },
+    async updateSource(_sourceId: string, patch: { enabled?: boolean }) {
+      return patch.enabled === false ? 'v2' : 'v3';
+    },
+  };
+  const host = new SourceOrchestrator(owner as never);
+  host.attach(identity, () => leaseActive, (snap) => {
+    emitted.push({
+      statusKind: snap.statusKind,
+      statusMessage: snap.statusMessage,
+      listReadFailed: snap.listReadFailed,
+      readGeneration: snap.readGeneration,
+    });
+  });
+
+  return {
+    host,
+    readDeferreds,
+    emitted,
+    setLeaseActive: (active: boolean) => { leaseActive = active; },
+    async startSupersededToggle() {
+      readDeferreds[0]!.resolve([
+        { sourceId: 'src-1', name: 'Source 1', enabled: true, sourceVersion: 'v1', group: '', hasExplore: false },
+      ]);
+      await flushAsyncReads();
+      assert.equal(host.current().sources[0]?.enabled, true);
+      const emittedBefore = emitted.length;
+      const explicitStarted = new Promise<void>((resolve) => { readStarted[1] = resolve; });
+      const externalStarted = new Promise<void>((resolve) => { readStarted[2] = resolve; });
+      const pendingToggle = host.setEnabled(identity, ['src-1'], false, false, { 'src-1': 'v1' });
+      await explicitStarted;
+      notify();
+      t.mock.timers.tick(150);
+      await externalStarted;
+      return { emittedBefore, pendingToggle };
+    },
+    cleanup() {
+      for (const d of readDeferreds) d.resolve([]);
+      t.mock.timers.reset();
+      host.detach(identity);
+    },
+  };
+}
+
+test('R2-F: setEnabled reload superseded by independent external refresh preserves listReadFailed when both reads fail', async t => {
+  const harness = setupR2fSupersededReadHarness(t, 'r2f-both-fail');
+  const { host, readDeferreds, emitted } = harness;
+  try {
+    assert.equal(readDeferreds.length, 1);
+    const { emittedBefore, pendingToggle } = await harness.startSupersededToggle();
+    assert.equal(host.current().sources[0]?.enabled, false);
+    assert.equal(readDeferreds.length, 3);
+
+    // First explicit reload (#2) fails after being superseded -> MUST NOT prematurely publish 'success'.
+    readDeferreds[1]!.reject(new Error('explicit reload failed'));
+    const toggleResult = await pendingToggle;
+    assert.deepEqual(toggleResult.updatedIds, ['src-1']);
+    assert.equal(toggleResult.failedCount, 0);
+    assert.equal(toggleResult.updatedVersions?.['src-1'], 'v2');
+    assert.equal(
+      emitted.slice(emittedBefore).some((item) => item.statusKind === 'success'),
+      false,
+      'superseded explicit reload must never emit premature success while takeover read is pending',
+    );
+
+    // Takeover external refresh (#3) also fails -> preserves closed state & publishes listReadFailed=true + retry entry.
+    readDeferreds[2]!.reject(new Error('external refresh failed'));
+    await flushAsyncReads();
+
+    assert.equal(host.current().sources[0]?.enabled, false);
+    assert.equal(host.current().sources[0]?.sourceVersion, 'v2');
+    assert.equal(host.current().listReadFailed, true);
+    assert.equal(host.current().statusKind, 'error');
+    assert.match(host.current().statusMessage, /^已更新 1 个书源，列表刷新失败：external refresh failed$/);
+    assert.equal((host.current().readGeneration ?? 0) >= 3, true);
+    assert.equal(
+      emitted.slice(emittedBefore).some((item) => item.statusKind === 'success'),
+      false,
+      'neither failed read may emit statusKind=success',
+    );
+
+    // Manual retry (reload #4) recovers cleanly without re-writing.
+    const retryPromise = host.reload('r2f-both-fail');
+    assert.equal(readDeferreds.length, 4);
+    readDeferreds[3]!.resolve([
+      { sourceId: 'src-1', name: 'Source 1', enabled: false, sourceVersion: 'v2', group: '', hasExplore: false },
+    ]);
+    await retryPromise;
+    assert.equal(host.current().listReadFailed, false);
+    assert.equal(host.current().statusKind, 'idle');
+    assert.equal(host.current().sources[0]?.enabled, false);
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test('R2-F: superseded explicit reload converges cleanly on takeover success and isolates page exit', async t => {
+  await t.test('takeover refresh succeeds after superseded explicit reload', async () => {
+    const harness = setupR2fSupersededReadHarness(t, 'r2f-takeover-ok');
+    const { host, readDeferreds, emitted } = harness;
+    try {
+      const { emittedBefore, pendingToggle } = await harness.startSupersededToggle();
+
+      // Explicit reload #2 fails after being superseded; no success or error emitted yet.
+      readDeferreds[1]!.reject(new Error('transient reload error'));
+      await pendingToggle;
+      assert.equal(emitted.slice(emittedBefore).some((item) => item.statusKind === 'success'), false);
+      assert.equal(host.current().listReadFailed, false);
+
+      // Takeover refresh #3 succeeds with updated data -> clears errors and confirms success.
+      readDeferreds[2]!.resolve([
+        { sourceId: 'src-1', name: 'Source 1 (Synced)', enabled: false, sourceVersion: 'v2', group: '', hasExplore: false },
+      ]);
+      await flushAsyncReads();
+
+      assert.equal(host.current().listReadFailed, false);
+      assert.equal(host.current().statusKind, 'success');
+      assert.equal(host.current().statusMessage, '已更新 1 个书源');
+      assert.equal(host.current().sources[0]?.name, 'Source 1 (Synced)');
+      assert.equal(host.current().sources[0]?.enabled, false);
+    } finally {
+      harness.cleanup();
+    }
+  });
+
+  await t.test('page exit via detach discards in-flight reads without polluting state or reattach', async () => {
+    const harness = setupR2fSupersededReadHarness(t, 'r2f-exit-detach');
+    const { host, readDeferreds, emitted } = harness;
+    try {
+      const { pendingToggle } = await harness.startSupersededToggle();
+      const emittedBeforeExit = emitted.length;
+
+      harness.setLeaseActive(false);
+      host.detach('r2f-exit-detach');
+      readDeferreds[1]!.reject(new Error('late explicit error'));
+      readDeferreds[2]!.reject(new Error('late external error'));
+      await pendingToggle;
+      await flushAsyncReads();
+
+      assert.deepEqual(emitted.slice(emittedBeforeExit), []);
+      assert.equal(host.current().listReadFailed, false);
+      assert.notEqual(host.current().statusKind, 'success');
+
+      // Re-attaching a fresh page must not inherit the exited page's pending toggle status.
+      harness.setLeaseActive(true);
+      host.attach('r2f-reattach', () => true, () => {});
+      assert.equal(readDeferreds.length, 4);
+      readDeferreds[3]!.resolve([
+        { sourceId: 'src-2', name: 'Source 2', enabled: true, sourceVersion: 'v5', group: '', hasExplore: false },
+      ]);
+      await flushAsyncReads();
+
+      assert.equal(host.current().statusKind, 'idle');
+      assert.equal(host.current().statusMessage, '');
+      assert.equal(host.current().listReadFailed, false);
+      assert.equal(host.current().sources[0]?.sourceId, 'src-2');
+    } finally {
+      harness.cleanup();
+      host.detach('r2f-reattach');
+    }
+  });
+
+  await t.test('page exit via inactive lease alone (without detach) discards in-flight reads', async () => {
+    const harness = setupR2fSupersededReadHarness(t, 'r2f-exit-inactive');
+    const { host, readDeferreds, emitted } = harness;
+    try {
+      const { pendingToggle } = await harness.startSupersededToggle();
+      const emittedBeforeExit = emitted.length;
+
+      harness.setLeaseActive(false);
+      readDeferreds[1]!.reject(new Error('late explicit error'));
+      readDeferreds[2]!.reject(new Error('late external error'));
+      await pendingToggle;
+      await flushAsyncReads();
+
+      assert.deepEqual(emitted.slice(emittedBeforeExit), []);
+      assert.equal(host.current().listReadFailed, false);
+      assert.notEqual(host.current().statusKind, 'success');
+    } finally {
+      harness.cleanup();
+    }
+  });
+});
