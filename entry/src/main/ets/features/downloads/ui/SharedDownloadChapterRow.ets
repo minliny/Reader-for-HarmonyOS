@@ -22,6 +22,7 @@ export struct SharedDownloadChapterRow {
   @Prop titleControlId: string = '';
   @Prop actionControlId: string = '';
   @Prop menuControlId: string = '';
+  @Prop menuEnabled: boolean = true;
   @Prop reduceMotion: boolean = false;
   @Prop @Watch('clearPress') scrollCancelSeq: number = 0;
   @State private pressed: boolean = false;
@@ -84,8 +85,8 @@ export struct SharedDownloadChapterRow {
           presentation: readerMorePresentation(isReaderNativeChromeStyle(this.appearance)),
           symbolColor: readerAppColor('TOK_MUTED', this.scheme),
           focusId: this.menuControlId,
-          accessibilityLabel: `${this.model.title}操作`,
-          actionEnabled: true,
+          accessibilityLabel: this.menuEnabled ? `${this.model.title}操作` : `${this.model.title}操作，目录未确认`,
+          actionEnabled: this.menuEnabled,
           scheme: this.scheme,
           onTap: (): void => { if (this.isCurrent()) this.onActions(); },
         });

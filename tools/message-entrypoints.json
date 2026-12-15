@@ -482,6 +482,28 @@
       "status": "registered-source-entry"
     },
     {
+      "id": "entry/src/main/ets/features/downloads/ui/SharedDownloadScene.ets#SharedDownloadScene.coordinatorRecoveryNotice::shared.recovery-notice",
+      "file": "entry/src/main/ets/features/downloads/ui/SharedDownloadScene.ets",
+      "owner": "SharedDownloadScene",
+      "member": "coordinatorRecoveryNotice",
+      "family": "shared.recovery-notice",
+      "category": "未决操作与状态恢复提示横幅",
+      "effectiveHost": "当前页面及下载协调器持有的待核对下载/删除回执；在 Sheet、覆盖层或非活动态时暂退，多提示时归入 ReaderRecoveryGroup。",
+      "retireRule": "仅当底层协调器确认完成或明确放弃时退出提示，不丢失原回执；点击核对携带当前 generation 校验。",
+      "status": "registered-source-entry"
+    },
+    {
+      "id": "entry/src/main/ets/features/downloads/ui/SharedDownloadScene.ets#SharedDownloadScene.detailRefreshRecoveryNotice::shared.recovery-notice",
+      "file": "entry/src/main/ets/features/downloads/ui/SharedDownloadScene.ets",
+      "owner": "SharedDownloadScene",
+      "member": "detailRefreshRecoveryNotice",
+      "family": "shared.recovery-notice",
+      "category": "详情章节保留展示时的单书刷新失败恢复横幅",
+      "effectiveHost": "在详情页保留已缓存章节列表且仅当前书目录刷新失败时呈现独立恢复提示与刷新章节入口（绑定 detailKey 与 appliedQualificationSeq 代次）。",
+      "retireRule": "随 refreshBook 开始或成功、切换书籍、列表级刷新恢复接管或页面退场清除；旧 generation 点击由 SharedDownloadPresentation 拒绝。",
+      "status": "registered-source-entry"
+    },
+    {
       "id": "entry/src/main/ets/features/downloads/ui/SharedDownloadScene.ets#SharedDownloadScene.listItems::shared.page-state",
       "file": "entry/src/main/ets/features/downloads/ui/SharedDownloadScene.ets",
       "owner": "SharedDownloadScene",
@@ -493,14 +515,14 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/downloads/ui/SharedDownloadScene.ets#SharedDownloadScene.recoveryOverlay::shared.recovery-notice",
+      "id": "entry/src/main/ets/features/downloads/ui/SharedDownloadScene.ets#SharedDownloadScene.refreshRecoveryNotice::shared.recovery-notice",
       "file": "entry/src/main/ets/features/downloads/ui/SharedDownloadScene.ets",
       "owner": "SharedDownloadScene",
-      "member": "recoveryOverlay",
+      "member": "refreshRecoveryNotice",
       "family": "shared.recovery-notice",
-      "category": "未决操作与状态恢复提示横幅",
-      "effectiveHost": "当前页面及关联业务 owner 持有的不可丢失待核对恢复事实。",
-      "retireRule": "仅当底层 owner 确认完成或明确放弃时退出提示，不丢失原回执。",
+      "category": "缓存列表保留展示时的列表刷新失败恢复横幅",
+      "effectiveHost": "在保留已缓存书籍列表或章节列表且当前筛选非空时呈现刷新失败提示与重试入口（覆盖/Sheet/非活动态时暂退）。",
+      "retireRule": "随 reload 开始或成功、切换为确认空态或页面退场清除；旧 generation 点击由 SharedDownloadPresentation 拒绝。",
       "status": "registered-source-entry"
     },
     {
