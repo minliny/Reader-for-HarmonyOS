@@ -74,6 +74,7 @@ export class BookshelfManagementOrchestrator {
   private identity?: string = undefined;
   private session = 0;
   private pending = 0;
+  private includeRecords = true;
 
   private emit: (snapshot: BookshelfManagementSnapshot) => void;
   private current: () => boolean;
@@ -145,7 +146,11 @@ export class BookshelfManagementOrchestrator {
     }).finally((): void => { this.pending -= 1; this.publish(); });
   }
 
-  open(identity?: string): void { if (this.admitted(identity)) this.read(); }
+  open(identity?: string, includeRecords: boolean = true): void {
+    if (!this.admitted(identity)) return;
+    this.includeRecords = includeRecords;
+    this.read();
+  }
   reconcile(generation: number, identity?: string): void {
     const read = this.snapshot.readFacts, write = this.snapshot.receipt;
     if (this.admitted(identity) && this.pending === 0 && ((read?.generation === generation && read.canRetry) ||
@@ -269,10 +274,16 @@ export class BookshelfManagementOrchestrator {
   private async reload(session: number, suppressSuccessReceipt: boolean = false): Promise<boolean> {
     if (!this.active(session)) return false;
     try {
-      const data = await this.gateway.load();
+      const data = await this.gateway.load(this.includeRecords);
       if (!this.active(session)) return false;
-      this.snapshot.data = data;
-      this.snapshot.readFacts = projectOperationFacts({ value: data, phase: 'succeeded', generation: ++bookshelfManagementGeneration });
+      this.snapshot.data = this.includeRecords ? data : {
+        groups: data.groups,
+        books: data.books,
+        records: this.snapshot.data.records,
+        totalReadTime: this.snapshot.data.totalReadTime,
+        latestReadAt: this.snapshot.data.latestReadAt,
+      };
+      this.snapshot.readFacts = projectOperationFacts({ value: this.snapshot.data, phase: 'succeeded', generation: ++bookshelfManagementGeneration });
       if (this.snapshot.receipt !== undefined && !suppressSuccessReceipt) {
         this.receipt(this.snapshot.receipt.receipt.confirmation, 'succeeded');
       }

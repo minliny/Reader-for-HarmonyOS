@@ -28,7 +28,7 @@ import { ReaderStandardPage } from '../../../ui/layout/ReaderStandardPage';
 import { ReaderNativeAlertOwner, type ReaderNativeAlertOptions } from '../../../ui/platform/ReaderNativeAlertOwner';
 import { ReaderDialogHost } from '../../../ui/surfaces/ReaderDialogHost';
 import { DialogActionView, ReaderDialogSurface, readerDialogCardTransition, readerDialogScrimTransition } from '../../../ui/surfaces/ReaderDialogSurface';
-import { emptyRulesManagementSnapshot, RulesManagementPresentation,
+import { emptyRulesManagementSnapshot, projectRulesRecoveryNotice, RulesManagementPresentation,
   type RulesManagementSnapshot } from '../presentation/RulesManagementPresentation';
 import { RULES_MANAGEMENT_SETTINGS_ACTION_ID } from '../presentation/SettingsNavigationItems';
 
@@ -123,6 +123,7 @@ struct RuleManagementRow {
           accessibilityLabel: this.entry.row.sub !== undefined ? `${this.entry.row.name} 自动更新` : `${this.entry.row.name} 启用`,
           inputIdentity: `rules-row:${this.identity}:${this.entry.key}`,
           actionEnabled: !this.busy,
+          isBusy: this.busy,
           onToggle: (next: boolean): void => this.onToggle(this.entry.row, next),
         });
       }
@@ -560,14 +561,26 @@ export struct RulesManagementPage {
   }
   private hasRecovery(): boolean { return this.snapshot.failed || this.snapshot.mutation?.blocked === true; }
   @Builder private recoveryNotice() {
-    ReaderRecoveryNotice({ view: this.recoveryView(), tag: '规则待处理', actionLabel: '核对与刷新', busy: this.snapshot.busy,
-      secondaryActionLabel: this.snapshot.mutation?.canRetryOriginal === true ? '继续原操作' : '',
-      onReconcile: (): void => { if (this.current()) this.actions()?.reconcile(this.identity); },
-      onSecondaryAction: (): void => { if (this.current()) this.actions()?.reconcile(this.identity, true); } });
-  }
-  private recoveryView(): ReaderRecoveryView {
-    return { visible: true, canRetry: true, generation: this.snapshot.mutation?.generation ?? 0,
-      message: this.snapshot.mutation?.message || this.snapshot.message };
+    ReaderRecoveryNotice({
+      view: projectRulesRecoveryNotice(this.snapshot).view,
+      tag: projectRulesRecoveryNotice(this.snapshot).tag,
+      actionLabel: projectRulesRecoveryNotice(this.snapshot).actionLabel,
+      busy: projectRulesRecoveryNotice(this.snapshot).primaryBusy,
+      secondaryBusy: projectRulesRecoveryNotice(this.snapshot).secondaryBusy,
+      actionEnabled: projectRulesRecoveryNotice(this.snapshot).actionEnabled,
+      secondaryActionEnabled: projectRulesRecoveryNotice(this.snapshot).secondaryActionEnabled,
+      secondaryActionLabel: projectRulesRecoveryNotice(this.snapshot).secondaryActionLabel,
+      onReconcile: (generation: number): void => {
+        if (!this.current()) return;
+        if (projectRulesRecoveryNotice(this.snapshot).refreshOnly) void this.actions()?.refreshLists(this.identity, generation);
+        else this.actions()?.reconcile(this.identity, false, generation);
+      },
+      onSecondaryAction: (generation: number): void => {
+        if (this.current() && !projectRulesRecoveryNotice(this.snapshot).refreshOnly) {
+          this.actions()?.reconcile(this.identity, true, generation);
+        }
+      },
+    });
   }
   private toggleRow(row: RuleRow, next: boolean): void {
     const actions = this.actions();

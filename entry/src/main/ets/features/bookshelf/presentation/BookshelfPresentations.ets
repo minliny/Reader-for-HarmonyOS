@@ -70,6 +70,12 @@ interface GroupOpening {
 }
 
 export interface BookshelfGroupFocusReturn { target?: string; isCurrent: () => boolean; }
+export interface BookshelfGroupRecoveryNoticeProps {
+  readonly view: ReaderRecoveryView;
+  readonly tag: string;
+  readonly actionLabel: string;
+  readonly secondaryActionLabel: string;
+}
 
 @Observed
 export class BookshelfManagementPresentation {
@@ -113,7 +119,7 @@ export class BookshelfManagementPresentation {
     this.snapshot = lane.currentSnapshot();
     this.opening = identity;
     if (lane.attachPresentation(identity, (snapshot: BookshelfManagementSnapshot): void => this.accept(snapshot),
-      (): boolean => this.opening === identity && this.lane === lane && current())) lane.open(identity);
+      (): boolean => this.opening === identity && this.lane === lane && current())) lane.open(identity, group === undefined);
     else this.retire();
   }
 
@@ -149,25 +155,40 @@ export class BookshelfManagementPresentation {
   }
   private usable(identity: string): boolean { return this.groupIdentity === identity && this.host(identity) !== undefined; }
 
-  canContinue(expected: number): boolean {
+  canContinue(expected?: number): boolean {
     const m = this.snapshot.managementMutation;
-    return this.snapshot.receipt?.facts.generation === expected && !this.snapshot.busy && m?.canContinueOriginal === true &&
+    return (expected === undefined || this.snapshot.receipt?.facts.generation === expected) &&
+      !this.snapshot.busy && m?.canContinueOriginal === true &&
       m.method === 'bookshelf.group.assign' && m.sourceId === this.book?.sourceId && m.bookId === this.book?.bookId;
   }
   recovery(expected?: number): ReaderRecoveryView {
     const snapshot = this.snapshot, receipt = snapshot.receipt, original = snapshot.managementMutation;
-    if (expected !== undefined && (receipt?.facts.generation !== expected ||
-      receipt.receipt.confirmation === 'confirmed' && original?.blocked !== true)) return readerRecoveryView();
-    const view = readerRecoveryView(receipt, snapshot.readFacts);
-    return original?.blocked === true && original.message !== '' ? {
-      message: original.message, visible: true, canRetry: view.canRetry || receipt !== undefined && !snapshot.busy,
-      generation: receipt?.facts.generation ?? view.generation,
-    } : view;
+    const base = readerRecoveryView(receipt, snapshot.readFacts);
+    let view: ReaderRecoveryView = base;
+    if (original?.blocked === true && original.message !== '') {
+      view = {
+        message: original.message, visible: true, canRetry: base.canRetry || receipt !== undefined && !snapshot.busy,
+        generation: receipt?.facts.generation ?? snapshot.readFacts?.generation ?? base.generation,
+      };
+    }
+    if (expected !== undefined && view.generation !== expected) return readerRecoveryView();
+    return view;
+  }
+
+  recoveryNoticeProps(): BookshelfGroupRecoveryNoticeProps {
+    const writePending = this.snapshot.managementMutation?.blocked === true ||
+      this.snapshot.receipt?.receipt.confirmation === 'unknown';
+    return {
+      view: this.recovery(),
+      tag: writePending ? '待处理' : '读取失败',
+      actionLabel: writePending ? '核对分组' : '重新读取',
+      secondaryActionLabel: this.canContinue() ? '继续原分组操作' : '',
+    };
   }
 
   reconcile(identity: string, expected: number, continuing: boolean = false): void {
     const lane = this.host(identity);
-    if (lane === undefined || this.snapshot.receipt?.facts.generation !== expected) return;
+    if (lane === undefined) return;
     if (!continuing) lane.reconcile(expected, identity);
     else if (this.canContinue(expected)) lane.continueOriginal(expected, identity);
   }

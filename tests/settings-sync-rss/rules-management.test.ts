@@ -1034,3 +1034,98 @@ test('real Core proves the legacy cursor before the next rule transaction and af
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('P1-G: confirmed rule saves close the editor even when an unrelated list fails reload, and support read-only retry', { timeout: 15_000 }, async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'reader-rules-p1g-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  let failListMethod: string | undefined;
+  let applyCount = 0;
+  let dictListCalls = 0;
+  let dropNextApply = false;
+  const cli = await createRealCoreCliRuntime({
+    dataDirectory: dir,
+    beforeDispatch(method) {
+      if (method === 'rules.mutation.apply') applyCount += 1;
+      if (method === 'dict-rule.list') dictListCalls += 1;
+      if (failListMethod !== undefined && method === failListMethod) {
+        throw new Error(`${method} transient failure`);
+      }
+    },
+    async onResult(method) {
+      if (method === 'rules.mutation.apply' && dropNextApply) {
+        dropNextApply = false;
+        throw new Error('dropped ACK after Core commit');
+      }
+    },
+  });
+  try {
+    const port = { ...cli, __current: true };
+    registerRuntimeRequestPort(() => port as unknown as ReaderRuntimeRequestPort, candidate => candidate === port);
+    const presentation = new RulesManagementPresentation();
+    const id = 'p1g-rules';
+    presentation.open(port as never, id, () => true);
+    while (presentation.snapshot.busy) await nextTurn();
+
+    // 1. Save DictRule confirmed by Core while unrelated replace-rule.list fails reload.
+    failListMethod = 'replace-rule.list';
+    const dictErr = await presentation.saveDictRule({
+      name: 'Dict P1G', urlRule: 'https://dict.example/{key}', showRule: '{{$.word}}', enabled: true, sortNumber: 1,
+    }, id);
+    assert.equal(dictErr, undefined, 'confirmed dict save must not return a failure to keep the editor open');
+    assert.equal(applyCount, 1);
+    assert.equal(presentation.snapshot.busy, false);
+    assert.equal(presentation.snapshot.mutation?.blocked, false);
+    assert.equal(presentation.snapshot.refreshFailed, true);
+    assert.match(presentation.snapshot.message, /已保存，列表刷新失败/);
+
+    // Pure read-only retry reloads without dispatching another write.
+    failListMethod = undefined;
+    const callsBeforeRefresh = dictListCalls;
+    await presentation.refreshLists(id, presentation.snapshot.readGeneration);
+    assert.equal(applyCount, 1);
+    assert.equal(dictListCalls > callsBeforeRefresh, true);
+    assert.equal(presentation.snapshot.refreshFailed, false);
+    assert.equal(presentation.snapshot.dictRules.some(r => r.name === 'Dict P1G'), true);
+
+    // 2. Save ReplaceRule, TxtTocRule, and RuleSubscription confirmed while unrelated dict-rule.list fails reload.
+    failListMethod = 'dict-rule.list';
+    const replaceErr = await presentation.saveReplaceRule({
+      name: 'Replace P1G', pattern: 'foo', replacement: 'bar', isRegex: false, isEnabled: true, order: 1,
+    }, id);
+    assert.equal(replaceErr, undefined);
+    assert.equal(presentation.snapshot.refreshFailed, true);
+    assert.match(presentation.snapshot.message, /已保存，列表刷新失败/);
+
+    const txtErr = await presentation.saveTxtTocRule({
+      name: 'Txt P1G', rule: '^第.+章', example: '第一章', enable: true, serialNumber: 1,
+    }, id);
+    assert.equal(txtErr, undefined);
+    assert.equal(presentation.snapshot.refreshFailed, true);
+    assert.match(presentation.snapshot.message, /已保存，列表刷新失败/);
+
+    const subErr = await presentation.saveRuleSubscription({
+      name: 'Sub P1G', url: 'https://sub.example/rules.json', type: 0, autoUpdate: true, customOrder: 1,
+    }, id);
+    assert.equal(subErr, undefined);
+    assert.equal(presentation.snapshot.refreshFailed, true);
+    assert.match(presentation.snapshot.message, /已保存，列表刷新失败/);
+    assert.equal(presentation.snapshot.subscriptions.some(s => s.name === 'Sub P1G'), true);
+
+    // Recover lists before testing unconfirmed write.
+    failListMethod = undefined;
+    await presentation.refreshLists(id, presentation.snapshot.readGeneration);
+    assert.equal(presentation.snapshot.replaceRules.some(r => r.name === 'Replace P1G'), true);
+    assert.equal(presentation.snapshot.txtTocRules.some(r => r.name === 'Txt P1G'), true);
+
+    // 3. Unconfirmed write (dropped ACK -> unknown/blocked) still returns an error so the editor keeps the draft.
+    dropNextApply = true;
+    const unconfirmedErr = await presentation.saveDictRule({
+      name: 'Dict Unconfirmed', urlRule: 'https://dict.example/2', showRule: '', enabled: true, sortNumber: 2,
+    }, id);
+    assert.ok(unconfirmedErr && unconfirmedErr.length > 0);
+    assert.equal(presentation.snapshot.mutation?.blocked, true);
+    assert.equal(presentation.snapshot.refreshFailed, false);
+  } finally {
+    await cli.close();
+  }
+});

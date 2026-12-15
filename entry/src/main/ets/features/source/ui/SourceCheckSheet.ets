@@ -38,6 +38,7 @@ import { ReaderBoundedSurfaceHeader } from '../../../ui/surfaces/ReaderBoundedSu
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { SourceActionDock } from './SourceActionDock';
+import { collectSourceExpectedVersions } from '../application/SourceCatalogPolicy';
 import {
   applyCheckItemResult,
   buildSourceCheckSheetRows,
@@ -1015,6 +1016,10 @@ export struct SourceCheckSheet {
   private async toggleSingleSource(sourceId: string, currentEnabled: boolean): Promise<void> {
     const targetName = this.items.find((item: SourceCheckItemState): boolean => item.source.sourceId === sourceId)?.source.name ?? '书源';
     const nextEnabled = !currentEnabled;
+    const expectedVersions = collectSourceExpectedVersions(
+      this.items.map((item: SourceCheckItemState): BookSource => item.source),
+      [sourceId],
+    );
     await this.runToggle(
       [sourceId],
       nextEnabled,
@@ -1031,6 +1036,7 @@ export struct SourceCheckSheet {
           (): boolean => this.mounted && this.visible && this.isCurrent() && this.checkGeneration === generation,
         );
       },
+      expectedVersions,
     );
   }
 
