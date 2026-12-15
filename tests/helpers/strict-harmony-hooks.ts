@@ -234,8 +234,61 @@ export const READING_COMMON_SUFFIXES: Readonly<Record<string, string>> = {
   '/SourceGateway': 'export class SourceGateway {}',
   '/BookshelfFlowGateway':
     "export class BookshelfFlowGateway {} export function bookshelfLibraryClock(revision) { return revision.slice(revision.lastIndexOf('/') + 1); }",
-  '/ReaderRuntimeOwner':
-    'export class ReaderRuntimeOwner { static current() { return new ReaderRuntimeOwner(); } static isCurrent() { return true; } }',
+  '/ReaderRuntimeOwner': `export class ReaderRuntimeOwner {
+  static #instance = undefined;
+  #retired = false;
+
+  static install() {
+    if (ReaderRuntimeOwner.#instance === undefined || !ReaderRuntimeOwner.#instance.acceptsNewWork()) {
+      ReaderRuntimeOwner.#instance = new ReaderRuntimeOwner();
+    }
+    return ReaderRuntimeOwner.#instance;
+  }
+
+  static current() {
+    if (ReaderRuntimeOwner.#instance === undefined) {
+      throw new Error('ReaderRuntimeOwner must be installed by EntryAbility');
+    }
+    return ReaderRuntimeOwner.#instance;
+  }
+
+  static directoryStateOwner() {
+    return ReaderRuntimeOwner.#instance;
+  }
+
+  static isCurrent(owner) {
+    return owner !== undefined && ReaderRuntimeOwner.#instance === owner && owner.acceptsNewWork();
+  }
+
+  static retire(...args) {
+    const owner = args.length === 0 ? ReaderRuntimeOwner.#instance : args[0];
+    if (owner === undefined) return;
+    if (typeof owner.retire === 'function') {
+      owner.retire();
+    } else if (ReaderRuntimeOwner.#instance === owner) {
+      ReaderRuntimeOwner.#instance = undefined;
+    }
+  }
+
+  acceptsNewWork() {
+    return !this.#retired;
+  }
+
+  admitsDirectoryState() {
+    return ReaderRuntimeOwner.isCurrent(this) && this.acceptsNewWork();
+  }
+
+  retire() {
+    this.#retired = true;
+    if (ReaderRuntimeOwner.#instance === this) {
+      ReaderRuntimeOwner.#instance = undefined;
+    }
+  }
+
+  async close() {
+    this.retire();
+  }
+}`,
 };
 
 export function dataModule(source: string): { url: string; shortCircuit: true } {

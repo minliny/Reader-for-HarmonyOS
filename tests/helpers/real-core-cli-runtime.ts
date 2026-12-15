@@ -62,6 +62,15 @@ function rebuildReaderCliCommand(): string {
     `cargo +${readPinnedRustToolchainChannel()} build --locked --offline -p reader-cli)`;
 }
 
+function readExpectedReaderCoreCommit(): string {
+  const head = spawnSync('git', ['-C', DEFAULT_CORE_ROOT, 'rev-parse', '--verify', 'HEAD'], { encoding: 'utf8' });
+  const commit = head.stdout?.trim();
+  if (head.status !== 0 || !commit || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit)) {
+    throw new Error(`Cannot verify the Reader-Core checkout commit at ${DEFAULT_CORE_ROOT}`);
+  }
+  return commit;
+}
+
 function managedReaderCli(cliPath: string) {
   if (process.env['READER_CLI_SKIP_FRESHNESS'] === '1') return;
   const absoluteCli = resolve(cliPath);
@@ -100,12 +109,7 @@ function managedReaderCli(cliPath: string) {
       `reader-cli at ${cliPath} is older than Reader-Core sources (${new Date(cliMtimeMs).toISOString()} < ${new Date(latestSourceMs).toISOString()}). Rebuild with ${rebuildReaderCliCommand()}`,
     );
   }
-  const head = spawnSync('git', ['-C', DEFAULT_CORE_ROOT, 'rev-parse', '--verify', 'HEAD'], { encoding: 'utf8' });
-  const commit = head.stdout?.trim();
-  if (head.status !== 0 || !commit || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit)) {
-    throw new Error(`Cannot verify the Reader-Core checkout commit at ${DEFAULT_CORE_ROOT}`);
-  }
-  return { commit, targetDir, latestSourceMs, resolvedCli };
+  return { commit: readExpectedReaderCoreCommit(), targetDir, latestSourceMs, resolvedCli };
 }
 
 function readerCliDigest(path: string): string {
@@ -142,9 +146,21 @@ function checkoutBuildDirectory(targetDir: string): string {
   return directory;
 }
 
-function prepareReaderCli(cliPath: string) {
+interface PreparedReaderCli {
+  commit: string;
+  candidate?: string;
+  digest?: string;
+  snapshot?: ReturnType<typeof snapshotReaderCli>;
+}
+
+function prepareReaderCli(cliPath: string): PreparedReaderCli | undefined {
+  if (process.env['READER_CLI_SKIP_FRESHNESS'] === '1') return undefined;
   const managed = managedReaderCli(cliPath);
-  if (!managed) return;
+  if (!managed) {
+    // External binaries outside Cargo target directories skip deps/ artifact
+    // locking while still verifying core.info buildIdentity against HEAD.
+    return { commit: readExpectedReaderCoreCommit() };
+  }
   const deps = join(checkoutBuildDirectory(managed.targetDir), 'debug', 'deps');
   const artifactName = process.platform === 'win32' ? /^reader_cli-[0-9a-f]+\.exe$/ : /^reader_cli-[0-9a-f]+$/;
   const snapshot = snapshotReaderCli(managed.resolvedCli);
@@ -397,10 +413,17 @@ class PersistentCliSession {
       return;
     }
     if (!this.stdinFailure && current && event.type === 'result' && event.requestId === current.requestId) {
+      let coreEvent: ReaderCoreResultEvent;
+      try {
+        coreEvent = parseReaderCoreEvent(trimmed) as ReaderCoreResultEvent;
+      } catch (err) {
+        this.failPending(new Error(`reader-cli session emitted invalid result: ${trimmed}`, { cause: err }));
+        return;
+      }
       this.sessionConfirmed = true;
       this.earlyRawLines.length = 0;
       this.terminalError = undefined;
-      this.takePending()?.resolve(event as unknown as ReaderCoreResultEvent);
+      this.takePending()?.resolve(coreEvent);
     }
   }
 
@@ -518,8 +541,13 @@ export async function createRealCoreCliRuntime(options: RealCoreCliRuntimeOption
   try {
     session = new PersistentCliSession(snapshot?.path ?? cliPath, configJson, ErrorCtor, nextRequestId);
     info = await invoke('core.info');
-    const gitCommit = (info.data['buildIdentity'] as { gitCommit?: unknown } | undefined)?.gitCommit;
-    const actualCommit = typeof gitCommit === 'string' ? gitCommit : '(missing)';
+    const rawBuildIdentity = info.data['buildIdentity'];
+    const buildIdentity =
+      typeof rawBuildIdentity === 'object' && rawBuildIdentity !== null && !Array.isArray(rawBuildIdentity)
+        ? (rawBuildIdentity as { gitCommit?: unknown })
+        : undefined;
+    const gitCommit = buildIdentity?.gitCommit;
+    const actualCommit = typeof gitCommit === 'string' && gitCommit.trim().length > 0 ? gitCommit : '(missing)';
     if (prepared && actualCommit !== prepared.commit) {
       throw new Error(`reader-cli at ${cliPath} reports Core commit ${actualCommit}, expected ${prepared.commit}. Rebuild with ${rebuildReaderCliCommand()}`);
     }
@@ -561,10 +589,10 @@ export async function createRealCoreCliRuntime(options: RealCoreCliRuntimeOption
     },
     async readLibraryBackupIdentity(): Promise<{ libraryId: string; writerInstanceId: string } | undefined> {
       // Callers may close the RPC session before inspecting backup identity.
-      const backupSnapshot = prepared && !snapshot ? snapshotReaderCli(prepared.candidate) : undefined;
+      const backupSnapshot = prepared?.candidate && prepared.digest && !snapshot ? snapshotReaderCli(prepared.candidate) : undefined;
       let result;
       try {
-        if (prepared && backupSnapshot && readerCliDigest(backupSnapshot.path) !== prepared.digest) {
+        if (prepared?.digest && backupSnapshot && readerCliDigest(backupSnapshot.path) !== prepared.digest) {
           throw new Error('The verified reader-cli build artifact changed after the session closed');
         }
         result = spawnSync(backupSnapshot?.path ?? snapshot?.path ?? cliPath, ['--library-backup-identity', maintenanceDirectory], {
