@@ -2,7 +2,10 @@ import type { ReaderSecondaryChrome } from '../chrome/ReaderSecondaryChrome';
 import { ReaderPageScaffold } from './ReaderPageScaffold';
 import { readerFloatingTabBottomInset } from './ReaderFloatingBarMetrics';
 import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
+import type { ReaderWindowMetricsSnapshot } from '../foundation/ReaderWindowMetrics';
 import { APP_FLOATING_HEADER_BAR_HEIGHT, APP_HEADER_BAR_HEIGHT } from '../foundation/ReaderHeaderMetrics';
+import { readerScaledBarHeight } from '../foundation/ReaderSurfaceResolvers';
+import { TYPE_PAGE_TITLE } from '../foundation/ReaderTypography';
 import { ReaderMeasurementStore } from './ReaderMeasurements';
 import { ReaderPageGeometry, ReaderPageGeometryInput, readerActionTrayViewportHeight, readerPageSafeLeft,
   readerPageSafeRight, resolveReaderPageGeometry } from './ReaderPageGeometry';
@@ -202,9 +205,16 @@ export struct ReaderStandardPage {
     if (this.measurements.record(slot, height, presentedKey)) this.refreshGeometry();
   }
 
-  private headerHeight(): number {
+  private fallbackHeaderBarHeight(floating: boolean, metrics: ReaderWindowMetricsSnapshot): number {
+    const lineHeight = TYPE_PAGE_TITLE.lineHeightFp as number;
+    return floating
+      ? readerScaledBarHeight(APP_FLOATING_HEADER_BAR_HEIGHT, lineHeight, metrics.systemFontScale, 0)
+      : Math.min(APP_HEADER_BAR_HEIGHT * 2, readerScaledBarHeight(APP_HEADER_BAR_HEIGHT, lineHeight, metrics.systemFontScale, 0));
+  }
+
+  private headerHeight(metrics: ReaderWindowMetricsSnapshot = readerWindowMetrics()): number {
     return this.measurements.readForGeneration('standard:header', this.measurementKey,
-      (this.effectiveFloatingHeader() ? APP_FLOATING_HEADER_BAR_HEIGHT : APP_HEADER_BAR_HEIGHT) + this.resolvedHeaderTopSafeInset());
+      this.fallbackHeaderBarHeight(this.effectiveFloatingHeader(), metrics) + this.resolvedHeaderTopSafeInset());
   }
 
   private footerHeight(): number {
@@ -235,9 +245,9 @@ export struct ReaderStandardPage {
         navigationPreferences: this.navigationPreferences,
         chromeMode: this.frameChromeMode(),
         topSafeInset: this.resolvedHeaderTopSafeInset(),
-        measuredHeaderHeight: this.headerHeight(),
-        fallbackFloatingHeight: APP_FLOATING_HEADER_BAR_HEIGHT,
-        fallbackNativeHeight: APP_HEADER_BAR_HEIGHT,
+        measuredHeaderHeight: this.headerHeight(metrics),
+        fallbackFloatingHeight: this.fallbackHeaderBarHeight(true, metrics),
+        fallbackNativeHeight: this.fallbackHeaderBarHeight(false, metrics),
       });
       input.contentGap = READER_STANDARD_PAGE_CONTENT_GAP;
       if (this.secondaryContract()) {

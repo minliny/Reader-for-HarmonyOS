@@ -6,7 +6,7 @@ import {
 } from './ReaderSurfaceSpecs';
 import { readerAppColor } from '../foundation/ReaderThemeRegistry';
 import { TOK_BORDER_W } from '../foundation/ReaderTokens';
-import type { ReaderRaisedShape } from '../layout/ReaderRaisedShape';
+import { resolveReaderCapsuleRadius, type ReaderRaisedShape } from '../layout/ReaderRaisedShape';
 import type { ReaderCustomSurfacePaint } from '../../common/HarmonyCapabilityPolicy';
 import { isReaderFrostedInnerSurfaceActive, READER_NO_SHADOW } from './ReaderSurfaceMaterial';
 
@@ -19,13 +19,15 @@ export type ReaderPanelFrameId =
 export class ReaderPanelFrame implements AttributeModifier<CommonAttribute> {
   private readonly id: ReaderPanelFrameId;
   private readonly scheme: string;
+  private readonly raisedShape: ReaderRaisedShape | undefined;
   private readonly material: ReaderCustomSurfacePaint | undefined;
   private readonly frostedInner: boolean;
 
-  constructor(id: ReaderPanelFrameId, scheme: string, _side: boolean = false, _raisedShape?: ReaderRaisedShape,
+  constructor(id: ReaderPanelFrameId, scheme: string, _side: boolean = false, raisedShape?: ReaderRaisedShape,
     material?: ReaderCustomSurfacePaint, frostedInner: boolean = isReaderFrostedInnerSurfaceActive()) {
     this.id = id;
     this.scheme = scheme;
+    this.raisedShape = raisedShape;
     this.material = material;
     this.frostedInner = frostedInner;
   }
@@ -35,7 +37,7 @@ export class ReaderPanelFrame implements AttributeModifier<CommonAttribute> {
     if (this.id === 'floating-action-capsule') {
       const spec = readerSurfaceLayerSpec('innerCard', this.scheme, this.material?.frosted === true ? 'frosted' : 'solid');
       this.applyMaterialPaint(instance, spec.inactiveColor, { width: spec.outlineWidth, color: spec.outline });
-      instance.borderRadius(999).clip(true);
+      instance.borderRadius(resolveReaderCapsuleRadius(this.raisedShape)).clip(true);
       return;
     }
     const inner = readerSurfaceLayerSpec('innerCard', this.scheme, this.frostedInner ? 'frosted' : 'solid');

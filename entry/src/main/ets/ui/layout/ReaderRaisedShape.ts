@@ -20,3 +20,16 @@ export function resolveReaderRaisedShape(identity: string, width: number, height
     !Number.isFinite(height) || height <= 0 || !Number.isFinite(requestedRadius) || requestedRadius < 0) return undefined;
   return new ReaderRaisedShape(identity, width, height, Math.min(requestedRadius, width / 2, height / 2));
 }
+
+export const READER_CAPSULE_FALLBACK_RADIUS = 26;
+
+export function resolveReaderCapsuleRadius(shape: ReaderRaisedShape | undefined,
+  fallbackRadius: number = READER_CAPSULE_FALLBACK_RADIUS): number {
+  if (shape !== undefined && Number.isFinite(shape.radius) && shape.radius >= 0) {
+    return shape.radius;
+  }
+  if (Number.isFinite(fallbackRadius) && fallbackRadius >= 0) {
+    return Math.min(fallbackRadius, 28);
+  }
+  return 0;
+}

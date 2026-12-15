@@ -1012,3 +1012,61 @@ export async function runSourceCheckBatch(
     async (): Promise<boolean> => isCurrent(),
   );
 }
+
+export interface SourceCheckFooterInput {
+  readonly running: boolean;
+  readonly rechecking: boolean;
+  readonly toggling: boolean;
+  readonly busy: boolean;
+  readonly batchMode: boolean;
+  readonly total: number;
+  readonly done: number;
+  readonly recheckCount: number;
+}
+
+export interface SourceCheckFooterState {
+  readonly phase: 'idle' | 'running' | 'done';
+  readonly primaryLabel: string;
+  readonly primaryIcon: 'play' | 'stop' | 'refresh';
+  readonly primaryTone: 'primary' | 'danger';
+  readonly primaryEnabled: boolean;
+  readonly secondaryLabel: string;
+  readonly secondaryEnabled: boolean;
+}
+
+export function resolveSourceCheckFooterState(input: SourceCheckFooterInput): SourceCheckFooterState {
+  const activeRun = input.running || input.rechecking;
+  const anyBusy = activeRun || input.toggling || input.busy;
+  if (activeRun) {
+    return {
+      phase: 'running',
+      primaryLabel: '停止检测',
+      primaryIcon: 'stop',
+      primaryTone: 'danger',
+      primaryEnabled: !input.toggling,
+      secondaryLabel: '',
+      secondaryEnabled: false,
+    };
+  }
+  if (input.done === 0) {
+    return {
+      phase: 'idle',
+      primaryLabel: '开始检测',
+      primaryIcon: 'play',
+      primaryTone: 'primary',
+      primaryEnabled: !anyBusy && input.total > 0,
+      secondaryLabel: '',
+      secondaryEnabled: false,
+    };
+  }
+  const showRecheck = input.batchMode && input.recheckCount > 0;
+  return {
+    phase: 'done',
+    primaryLabel: '重新检测',
+    primaryIcon: 'refresh',
+    primaryTone: 'primary',
+    primaryEnabled: !anyBusy && input.total > 0,
+    secondaryLabel: showRecheck ? `重测失败 (${input.recheckCount})` : '',
+    secondaryEnabled: showRecheck && !anyBusy,
+  };
+}

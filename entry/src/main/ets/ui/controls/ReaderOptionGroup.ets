@@ -20,6 +20,7 @@ import { triggerReaderHaptic } from './ReaderTouchHaptic';
 import {
   optionChipHeight,
   optionGroupMinRowWidth,
+  resolveGrooveThumbTrackWidth,
   resolveSegmentThumbMetrics,
   shouldStackOptionGroup,
   type ReaderOptionChoice,
@@ -80,10 +81,7 @@ export struct ReaderOptionGroup {
   }
 
   private effectiveWidth(): number {
-    if (this.controlWidth > 0) return this.controlWidth;
-    if (this.availableWidth > 0) return this.availableWidth;
-    if (this.measuredHostWidth > 0) return this.measuredHostWidth;
-    return 0;
+    return resolveGrooveThumbTrackWidth(0, this.controlWidth, this.availableWidth, this.measuredHostWidth);
   }
 
   private minSingleRowWidth(): number {
@@ -172,9 +170,12 @@ export struct ReaderOptionGroup {
   }
 
   private thumbMetrics(): SegmentThumbMetrics {
-    const trackWidth = this.measuredTrackWidth > 0
-      ? this.measuredTrackWidth
-      : (this.controlWidth > 0 ? this.controlWidth : 0);
+    const trackWidth = resolveGrooveThumbTrackWidth(
+      this.measuredTrackWidth,
+      this.controlWidth,
+      this.availableWidth,
+      this.measuredHostWidth,
+    );
     return resolveSegmentThumbMetrics(trackWidth, GROOVE_INSET_VP, this.choices.length, this.thumbLane);
   }
 
@@ -325,12 +326,6 @@ export struct ReaderOptionGroup {
     return this.radiusKind === 'pill' ? this.grooveSlotHeight() / 2 : 8;
   }
 
-  private grooveSlotSurface(choice: ReaderOptionChoice): ResourceColor {
-    return !this.thumbMetrics().visible && choice.id === this.selectedId
-      ? readerAppColor('app.segment.selected', this.appThemeScheme)
-      : Color.Transparent;
-  }
-
   @Builder
   private grooveControl() {
     Stack({ alignContent: Alignment.Center }) {
@@ -382,8 +377,8 @@ export struct ReaderOptionGroup {
         Stack({ alignContent: Alignment.Start }) {
           Row()
             .width(this.thumbMetrics().width)
-            .height(this.grooveHeight() - GROOVE_INSET_VP * 2)
-            .borderRadius(this.radiusKind === 'pill' ? (this.grooveHeight() - GROOVE_INSET_VP * 2) / 2 : 8)
+            .height(this.grooveSlotHeight())
+            .borderRadius(this.grooveSlotRadius())
             .backgroundColor(readerAppColor('app.segment.selected', this.appThemeScheme))
             .border({ width: 0.5, color: readerAppColor('TOK_LINE', this.appThemeScheme) })
             .shadow(this.thumbShadow())
@@ -393,7 +388,31 @@ export struct ReaderOptionGroup {
             .hitTestBehavior(HitTestMode.None);
         }
         .width('100%')
-        .height(this.grooveHeight() - GROOVE_INSET_VP * 2)
+        .height(this.grooveSlotHeight())
+        .padding({ left: GROOVE_INSET_VP, right: GROOVE_INSET_VP })
+        .accessibilityLevel('no')
+        .hitTestBehavior(HitTestMode.None);
+      } else if (this.choices.length > 0) {
+        Row() {
+          if (this.thumbLane > 0) {
+            Blank().layoutWeight(this.thumbLane).accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
+          }
+          Row()
+            .layoutWeight(1)
+            .height(this.grooveSlotHeight())
+            .borderRadius(this.grooveSlotRadius())
+            .backgroundColor(readerAppColor('app.segment.selected', this.appThemeScheme))
+            .border({ width: 0.5, color: readerAppColor('TOK_LINE', this.appThemeScheme) })
+            .shadow(this.thumbShadow())
+            .opacity(this.thumbOpacity)
+            .accessibilityLevel('no')
+            .hitTestBehavior(HitTestMode.None);
+          if (this.choices.length - 1 - this.thumbLane > 0) {
+            Blank().layoutWeight(this.choices.length - 1 - this.thumbLane).accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
+          }
+        }
+        .width('100%')
+        .height(this.grooveSlotHeight())
         .padding({ left: GROOVE_INSET_VP, right: GROOVE_INSET_VP })
         .accessibilityLevel('no')
         .hitTestBehavior(HitTestMode.None);
@@ -432,7 +451,7 @@ export struct ReaderOptionGroup {
           .height('100%')
           .padding({ left: 6, right: 6 })
           .attributeModifier(new ReaderPressFeedback(
-            this.grooveSlotSurface(choice),
+            Color.Transparent,
             this.appThemeScheme,
             this.grooveSlotRadius(),
             this.grooveSlotRadius(),

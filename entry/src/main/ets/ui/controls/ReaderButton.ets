@@ -99,6 +99,7 @@ class ReaderButtonFrameModifier implements AttributeModifier<CommonAttribute> {
     else if (spec.verticalOnlyPadding) instance.padding({ top: spec.verticalPadding, bottom: spec.verticalPadding });
     else if (spec.verticalPadding > 0) instance.padding({ left: spec.horizontalPadding, right: spec.horizontalPadding, top: spec.verticalPadding, bottom: spec.verticalPadding });
     else if (spec.horizontalPadding > 0) instance.padding({ left: spec.horizontalPadding, right: spec.horizontalPadding });
+    else instance.padding(0);
     if (spec.hasBorder && (!this.primary || spec.primaryHasBorder)) instance.border({ width: TOK_BORDER_W, color: readerAppColor(this.primary ? spec.primaryBorder : spec.secondaryBorder, this.scheme) });
     const effectiveOpacity = this.busy && spec.busyOpacity < 1 ? spec.busyOpacity : 1;
     if (effectiveOpacity < 1 || spec.busyOpacity < 1) instance.opacity(effectiveOpacity);
@@ -226,9 +227,9 @@ export struct ReaderButton {
         }.opacity(readerPressOpacity(this.pressPointer >= 0, this.reduceMotion))
           .animation(readerPressAnimation(this.reduceMotion))
           .accessibilityLevel('no-hide-descendants').hitTestBehavior(HitTestMode.None);
-      }.padding(0).backgroundColor(Color.Transparent).borderRadius(0).opacity(1)
-        .controlSize(this.legacyControlSize())
+      }.controlSize(this.legacyControlSize())
         .type(resolveReaderButtonSpec(this.specId).radius === 999 ? ButtonType.Capsule : ButtonType.Normal)
+        .padding(0).backgroundColor(Color.Transparent).borderRadius(0).opacity(1)
         .accessibilityRole(AccessibilityRoleType.BUTTON)
         .attributeModifier(this.frameModifier(this.fontScale()))
         .animation(null)
@@ -248,9 +249,9 @@ export struct ReaderButton {
             .animation(readerPressAnimation(this.reduceMotion))
             .attributeModifier(this.labelModifier(this.fontScale()));
         }.accessibilityLevel('no-hide-descendants').hitTestBehavior(HitTestMode.None);
-      }.padding(0).backgroundColor(Color.Transparent).borderRadius(0).opacity(1)
-        .controlSize(this.legacyControlSize())
+      }.controlSize(this.legacyControlSize())
         .type(resolveReaderButtonSpec(this.specId).radius === 999 ? ButtonType.Capsule : ButtonType.Normal)
+        .padding(0).backgroundColor(Color.Transparent).borderRadius(0).opacity(1)
         .accessibilityRole(AccessibilityRoleType.BUTTON)
         .attributeModifier(this.frameModifier(this.fontScale()))
         .animation(null)
@@ -292,8 +293,8 @@ export struct ReaderButton {
         .border(this.matrixBorder())
         .attributeModifier(this.matrixPressModifier(this.pressPointer >= 0))
         .accessibilityLevel('no-hide-descendants').hitTestBehavior(HitTestMode.None);
-    }.padding(0).backgroundColor(Color.Transparent).borderRadius(0)
-      .controlSize(this.matrixVisualHeight() < SEARCH_CONTROL_MIN_TARGET ? ControlSize.SMALL : ControlSize.NORMAL)
+    }.controlSize(this.matrixVisualHeight() < SEARCH_CONTROL_MIN_TARGET ? ControlSize.SMALL : ControlSize.NORMAL)
+      .padding(0).backgroundColor(Color.Transparent).borderRadius(0)
       .layoutWeight(this.layout === 'equal' ? 1 : undefined)
       .width(this.layout === 'full' ? '100%' : this.matrixWidth())
       .constraintSize({ minWidth: SEARCH_CONTROL_MIN_TARGET, minHeight: this.matrixVisualHeight() })

@@ -4,6 +4,7 @@ import type { BookSource, SourceCheckOutcome } from '../../entry/src/main/ets/co
 import {
   buildSourceCheckSheetRows,
   initCheckItems,
+  resolveSourceCheckFooterState,
   summarizeSourceCheckItems,
 } from '../../entry/src/main/ets/features/source/application/SourceCheckSession.ts';
 import { sourceCheckChanged, sourceCheckRows } from '../../entry/src/main/ets/features/source/application/SourceCheckRows.ts';
@@ -62,4 +63,50 @@ test('SourceCheckSheet presentation keeps summary/step/log row contracts determi
   assert.equal(reportRow.detail, '正文规则未匹配');
   assert.equal(sourceCheckChanged(reportRow, { ...reportRow }), false);
   assert.equal(sourceCheckChanged(reportRow, { ...reportRow, status: 'pass' }), true);
+});
+
+test('resolveSourceCheckFooterState keeps a single footer dock contract across idle, running, and done phases', () => {
+  const idle = resolveSourceCheckFooterState({
+    running: false, rechecking: false, toggling: false, busy: false, batchMode: true,
+    total: 3, done: 0, recheckCount: 0,
+  });
+  assert.equal(idle.primaryLabel, '开始检测');
+  assert.equal(idle.primaryIcon, 'play');
+  assert.equal(idle.primaryTone, 'primary');
+  assert.equal(idle.primaryEnabled, true);
+  assert.equal(idle.secondaryLabel, '');
+  assert.equal(idle.secondaryEnabled, false);
+
+  const running = resolveSourceCheckFooterState({
+    running: true, rechecking: false, toggling: false, busy: false, batchMode: true,
+    total: 3, done: 1, recheckCount: 0,
+  });
+  assert.equal(running.primaryLabel, '停止检测');
+  assert.equal(running.primaryIcon, 'stop');
+  assert.equal(running.primaryTone, 'danger');
+  assert.equal(running.primaryEnabled, true);
+  assert.equal(running.secondaryLabel, '');
+
+  const runningWhileToggling = resolveSourceCheckFooterState({
+    running: true, rechecking: false, toggling: true, busy: false, batchMode: true,
+    total: 3, done: 1, recheckCount: 0,
+  });
+  assert.equal(runningWhileToggling.primaryEnabled, false);
+
+  const doneWithFailures = resolveSourceCheckFooterState({
+    running: false, rechecking: false, toggling: false, busy: false, batchMode: true,
+    total: 3, done: 3, recheckCount: 2,
+  });
+  assert.equal(doneWithFailures.primaryLabel, '重新检测');
+  assert.equal(doneWithFailures.primaryIcon, 'refresh');
+  assert.equal(doneWithFailures.primaryTone, 'primary');
+  assert.equal(doneWithFailures.secondaryLabel, '重测失败 (2)');
+  assert.equal(doneWithFailures.secondaryEnabled, true);
+
+  const doneSingle = resolveSourceCheckFooterState({
+    running: false, rechecking: false, toggling: false, busy: false, batchMode: false,
+    total: 1, done: 1, recheckCount: 1,
+  });
+  assert.equal(doneSingle.primaryLabel, '重新检测');
+  assert.equal(doneSingle.secondaryLabel, '');
 });

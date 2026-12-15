@@ -54,7 +54,7 @@ export class ReaderDownloadJourney {
     this.ports.downloads().open(owner, identity,
       (): boolean => this.ports.runtime() === owner && this.navigation.snapshot().route === 'downloads' &&
         this.navigation.snapshot().generation === generation,
-      intent, this.currentBook(), this.ports.feedback);
+      intent, this.currentBook(), this.ports.feedback, this.ports.shelfBooks());
   }
 
   currentBook(): ShelfBook | undefined {

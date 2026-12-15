@@ -116,3 +116,21 @@ test('manga catalog and drawer share Core navigation and can open chapter downlo
   assert.match(fallback, /mangaDirectoryDownloadStatusText\(entry\.downloadState, this\.downloadable\(index\)\)/);
   assert.match(fallback, /\.accessibilityText\(this\.live\(index\)\?\.downloadState === 'completed' \? '已下载' : '下载'\)/);
 });
+
+test('catalog action dock resolves a finite half-height capsule radius for both directory and bookmark docks', async () => {
+  const { resolveReaderRaisedShape, resolveReaderCapsuleRadius } =
+    await import('../../entry/src/main/ets/ui/layout/ReaderRaisedShape.ts');
+  const directoryDock = resolveReaderRaisedShape('dock-dir', 336, 52, 999);
+  assert.ok(directoryDock !== undefined);
+  assert.equal(directoryDock.radius, 26);
+  assert.equal(resolveReaderCapsuleRadius(directoryDock, 26), 26);
+
+  const bookmarkDock = resolveReaderRaisedShape('dock-bookmark', 336, 50, 999);
+  assert.ok(bookmarkDock !== undefined);
+  assert.equal(bookmarkDock.radius, 25);
+  assert.equal(resolveReaderCapsuleRadius(bookmarkDock, 25), 25);
+
+  // Fallback without a measured shape must still remain finite (never 999)
+  assert.equal(resolveReaderCapsuleRadius(undefined, 26), 26);
+  assert.ok(resolveReaderCapsuleRadius(undefined, 999) <= 28);
+});
