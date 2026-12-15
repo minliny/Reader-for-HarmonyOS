@@ -84,6 +84,20 @@ export function resolveReaderRouteChromePolicy(input: ReaderRouteChromePolicyInp
     };
   }
 
+  const ownsSecondarySafeTop = !input.embeddedWide &&
+    (SECONDARY_DESTINATIONS.has(input.route) || (input.route === 'settings' && !input.expandedLayout));
+  if (ownsSecondarySafeTop) {
+    return {
+      ownsEdgeTop: true,
+      indexTopSafeInset: 0,
+      nestedStackExtendsEdges: true,
+      headerMode: nativeStyle ? 'nativeEdge' : 'floatingPill',
+      headerTopSafeInset: safeTop,
+      overlaySafeTop: safeTop,
+      messageSafeTop: nativeStyle ? APP_HEADER_BAR_HEIGHT : 0,
+    };
+  }
+
   if (!input.embeddedWide && isStandardChromeRoute(input.route, input.expandedLayout) && nativeStyle) {
     return {
       ownsEdgeTop: true,

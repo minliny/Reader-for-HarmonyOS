@@ -8,6 +8,7 @@ import { FrameCallback } from '@kit.ArkUI';
 import { accessibility } from '@kit.AccessibilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { DEBUG } from '../../common/BuildProfileFacade';
+import { resolveReaderToggleReconcile } from '../../common/HarmonyCapabilityPolicy';
 
 class ReaderToggleFocusFrame extends FrameCallback {
   private readonly action: () => void;
@@ -41,7 +42,7 @@ export struct ReaderToggle {
   @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
   @StorageProp('readerAppForeground') @Watch('onForegroundChanged') private appForeground: boolean = true;
   @Prop specId: ReaderToggleSpecId = 'standard-toggle';
-  @Prop value: boolean = false;
+  @Prop @Watch('onValueChanged') value: boolean = false;
   @Prop checkedColor: string | undefined = undefined;
   @Prop uncheckedColor: string | undefined = undefined;
   @Prop thumbColor: string | undefined = undefined;
@@ -63,15 +64,33 @@ export struct ReaderToggle {
   private accessibilityFocusRetryTimer: number = -1;
   private diagnosticFocusEvents: number = 0;
   private restoringRevision: number = -1;
-  aboutToAppear(): void { this.mounted = true; }
+  private pendingValue: boolean | undefined = undefined;
+  private pendingKeyboardFocus: boolean = false;
+  private pendingAccessibilityFocus: boolean = false;
+  private settleGeneration: number = 0;
+  private wasBusy: boolean = false;
+  aboutToAppear(): void {
+    this.mounted = true;
+    this.wasBusy = this.isBusy;
+  }
   aboutToDisappear(): void {
     this.mounted = false;
+    this.settleGeneration += 1;
+    this.pendingValue = undefined;
+    this.pendingKeyboardFocus = false;
+    this.pendingAccessibilityFocus = false;
     this.clearFocusContinuation();
   }
   private onForegroundChanged(): void {
     if (!this.appForeground) this.clearFocusContinuation();
   }
+  private onValueChanged(): void {
+    this.reconcilePendingValue(false);
+  }
   private onAvailabilityChanged(): void {
+    const settledFromBusy = this.wasBusy && !this.isBusy;
+    this.wasBusy = this.isBusy;
+    this.reconcilePendingValue(settledFromBusy);
     if (!this.appForeground) return;
     if (!this.canAct(this.inputIdentity)) {
       if (this.pendingFocusRevision === this.nativeRevision || this.pendingAccessibilityFocusRevision === this.nativeRevision) {
@@ -84,12 +103,40 @@ export struct ReaderToggle {
   }
   private clearFocusContinuation(): void {
     this.clearAccessibilityFocusRetry();
+    this.settleGeneration += 1;
+    this.pendingValue = undefined;
+    this.pendingKeyboardFocus = false;
+    this.pendingAccessibilityFocus = false;
     this.focusedRevision = -1;
     this.pendingFocusRevision = -1;
     this.accessibilityFocusedRevision = -1;
     this.pendingAccessibilityFocusRevision = -1;
     this.pendingKeyboardAfterAccessibilityRevision = -1;
     this.restoringRevision = -1;
+  }
+
+  private reconcilePendingValue(settleCheck: boolean): void {
+    if (!this.mounted) return;
+    const action = resolveReaderToggleReconcile({
+      ownerValue: this.value,
+      pendingValue: this.pendingValue,
+      isBusy: this.isBusy,
+      settleCheck,
+    });
+    if (action === 'none') return;
+    const restoreKeyboard = this.pendingKeyboardFocus;
+    const restoreAccessibility = this.pendingAccessibilityFocus;
+    this.settleGeneration += 1;
+    this.pendingValue = undefined;
+    this.pendingKeyboardFocus = false;
+    this.pendingAccessibilityFocus = false;
+    if (action === 'resetToOwner') {
+      const nextRevision = this.nativeRevision + 1;
+      this.pendingFocusRevision = restoreKeyboard || this.focusedRevision === this.nativeRevision ? nextRevision : -1;
+      this.pendingAccessibilityFocusRevision =
+        restoreAccessibility || this.accessibilityFocusedRevision === this.nativeRevision ? nextRevision : -1;
+      this.nativeRevision = nextRevision;
+    }
   }
   build() {
     ForEach([this.inputIdentity], (identity: string): void => {
@@ -278,15 +325,27 @@ export struct ReaderToggle {
   }
 
   private toggle(identity: string, revision: number, next: boolean): void {
-    if (revision !== this.nativeRevision || !this.canAct(identity) || next === this.value) return;
+    if (revision !== this.nativeRevision || !this.canAct(identity) || next === this.value ||
+      this.pendingValue !== undefined) return;
     this.clearAccessibilityFocusRetry();
-    // A native switch mutates its own transient value. Recreate that control
-    // from the owner projection even when the intent is rejected without a prop change.
+    // Keep the native switch at its tapped state while an async owner saves,
+    // and only recreate from the owner projection if the change is rejected or fails.
     this.diagnosticFocus('change', revision);
-    this.pendingFocusRevision = this.focusedRevision === revision ? revision + 1 : -1;
-    this.pendingAccessibilityFocusRevision = this.accessibilityFocusedRevision === revision ? revision + 1 : -1;
-    this.nativeRevision += 1;
+    this.pendingValue = next;
+    this.pendingKeyboardFocus = this.focusedRevision === revision;
+    this.pendingAccessibilityFocus = this.accessibilityFocusedRevision === revision;
+    const generation = ++this.settleGeneration;
     triggerReaderTouchHaptic(this.reduceMotion);
     this.onToggle(next);
+    const settle = (): void => {
+      if (this.mounted && generation === this.settleGeneration && revision === this.nativeRevision) {
+        this.reconcilePendingValue(true);
+      }
+    };
+    try {
+      this.getUIContext().postFrameCallback(new ReaderToggleFocusFrame(settle));
+    } catch (_detached) {
+      void Promise.resolve().then(settle);
+    }
   }
 }

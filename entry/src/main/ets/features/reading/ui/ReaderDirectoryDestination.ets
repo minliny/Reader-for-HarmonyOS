@@ -115,6 +115,7 @@ export struct ReaderDirectoryDestination {
       ReaderRouteStackSurface({
         route: 'directory', initialRoot: 'reading', surfaceId: 'reader-retained-directory-route-stack',
         extendsToWindowEdges: true, secondaryChromeSafeTop: this.headerTopSafeInset,
+        reduceMotion: this.reduceMotion,
         useHdsNavigation: readerHarmonyCapabilities().nativeNavigation,
         content: (route: ReaderRouteSurfaceKey, secondaryChrome?: ReaderSecondaryChrome): void => {
           this.retainedDirectoryLane(route, secondaryChrome);

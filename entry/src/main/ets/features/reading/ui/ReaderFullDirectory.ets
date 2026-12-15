@@ -16,6 +16,7 @@ import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { readerMoreSymbol, readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { readerMorePresentation } from '../../../ui/foundation/ReaderUiSymbolCatalog';
 import { TOK_SCREEN_INSET } from '../../../ui/foundation/ReaderLayoutTokens';
+import { TYPE_PAGE_TITLE } from '../../../ui/foundation/ReaderTypography';
 import { registerReaderFonts } from '../../../ui/foundation/ReaderFonts';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { readerInteractiveSafeBottom } from '../../../ui/foundation/ReaderWindowMetrics';
@@ -23,12 +24,13 @@ import { consumeReaderControlKeyboardBack } from '../../../ui/foundation/ReaderK
 import type { ReaderFrameStyle } from '../../../ui/layout/ReaderFrameStyle';
 import { READER_STANDARD_PAGE_CONTENT_GAP, readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { ReaderPageScaffold } from '../../../ui/layout/ReaderPageScaffold';
-import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
+import { ReaderPostLayoutFrame, scheduleReaderPostLayoutScrollAnchor, triggerReaderAppearanceFadeIn } from '../../../ui/layout/ReaderPostLayoutFrame';
 import { readReaderScrollerOffsetY } from '../../../ui/layout/ReaderPageScrollHost';
 import { ReaderPageGeometry, ReaderPageGeometryInput, resolveReaderPageGeometry } from '../../../ui/layout/ReaderPageGeometry';
 import { ReaderImmersiveTopContent } from '../../../ui/layout/ReaderImmersiveTopVeil';
 import { READER_FLOATING_ACTION_DISC_MARGIN_VP, READER_PRIMARY_ACTION_TOP_GAP_VP,
-  readerNativeSecondaryContentStartInset, readerTopFadeProgress } from '../../../ui/layout/ReaderScrollLayout';
+  readerFloatingHeaderBarFallbackHeight, readerNativeSecondaryContentStartInset, readerTopFadeProgress,
+  resolveReaderStandardScrollAnchor, type ReaderScrollInsetAnchorRequest } from '../../../ui/layout/ReaderScrollLayout';
 import { applyReaderPageChromeHeader, resolveReaderPageChromeFrameStyle, type ReaderPageChromeMode } from '../../../ui/layout/ReaderPageChromeFrame';
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { isReaderLocalTxtFormat, type ReaderDirectoryNavigationPortFactory } from '../application/ReaderDirectoryNavigation';
@@ -106,8 +108,18 @@ export struct ReaderFullDirectory {
   @State @Watch('syncHeaderScrolled') private rules: boolean = false;
   @State private headerScrolled: boolean = false;
   @State private topFadeProgress: number = 0;
+  @State private headerAppearanceOpacity: number = 1;
+  @State private catalogAnchorRequest: ReaderScrollInsetAnchorRequest | undefined = undefined;
+  private catalogAnchorCounter: number = 0;
   private catalogOffset: number = 0;
   private rulesOffset: number = 0;
+  private lastNativeTitle: boolean = false;
+  private hasGeometry: boolean = false;
+  private awaitingClassicHeaderMeasurement: boolean = false;
+  private headerMeasurementAdjustPending: boolean = false;
+  private appearanceFadeGeneration: number = 0;
+  private rulesAnchorGeneration: number = 0;
+  private pendingRulesAnchorTargetY: number | undefined = undefined;
   @State private rulesRevision: number = 0;
   @State private rulesRecovery: ReaderDirectoryRulesRecoveryProjection | undefined = undefined;
   @State private offlineMenu: boolean = false;
@@ -131,6 +143,7 @@ export struct ReaderFullDirectory {
   aboutToAppear(): void {
     this.mounted = true;
     this.leaving = false;
+    this.lastNativeTitle = this.nativeTitle();
     this.mountIdentity = 'reader-catalog:' + String(++catalogMountGeneration);
     const mount = this.mountIdentity;
     registerReaderFonts(this.getUIContext().getFont());
@@ -140,6 +153,13 @@ export struct ReaderFullDirectory {
 
   aboutToDisappear(): void {
     this.mounted = false;
+    this.appearanceFadeGeneration += 1;
+    this.rulesAnchorGeneration += 1;
+    this.pendingRulesAnchorTargetY = undefined;
+    this.headerAppearanceOpacity = 1;
+    this.hasGeometry = false;
+    this.awaitingClassicHeaderMeasurement = false;
+    this.headerMeasurementAdjustPending = false;
     this.onTemporaryBackBridge(undefined, this.mountIdentity);
     this.reset();
   }
@@ -167,6 +187,7 @@ export struct ReaderFullDirectory {
     this.leaving = false;
     this.catalogOffset = 0;
     this.rulesOffset = 0;
+    this.pendingRulesAnchorTargetY = undefined;
     this.headerScrolled = false;
     this.topFadeProgress = 0;
     this.rules = false;
@@ -269,6 +290,10 @@ export struct ReaderFullDirectory {
 
   private resize(): void {
     if (!this.mounted) return;
+    const headerMeasurementAdjust = this.headerMeasurementAdjustPending;
+    this.headerMeasurementAdjustPending = false;
+    const previousNativeTitle = this.lastNativeTitle;
+    const previousStartInset = this.geometry.content.startInset;
     const metrics = readerWindowMetrics();
     const input = new ReaderPageGeometryInput(metrics);
     input.viewportWidth = this.viewportWidth;
@@ -284,7 +309,8 @@ export struct ReaderFullDirectory {
       applyReaderPageChromeHeader(input, { floatingHeader: true, navigationPreferences: this.navigation,
         chromeMode: this.chromeMode(), topSafeInset: this.safeTop(),
         measuredHeaderHeight: this.headerHeightRevision === this.metricsRevision ? this.headerHeight : undefined,
-        fallbackFloatingHeight: 54 });
+        fallbackFloatingHeight: readerFloatingHeaderBarFallbackHeight(
+          metrics.systemFontScale, TYPE_PAGE_TITLE.lineHeightFp as number, this.subtitle().length > 0) });
       if (this.secondaryContract()) {
         input.headerTop += this.safeTop();
         input.headerInsetLeft = Math.max(input.headerInsetLeft, TOK_SCREEN_INSET);
@@ -292,6 +318,71 @@ export struct ReaderFullDirectory {
       }
     }
     this.geometry = resolveReaderPageGeometry(input);
+    const nextNativeTitle = this.nativeTitle();
+    const nextStartInset = this.geometry.content.startInset;
+    const chromeChanged = this.hasGeometry && previousNativeTitle !== nextNativeTitle;
+    this.lastNativeTitle = nextNativeTitle;
+    this.hasGeometry = true;
+    if (chromeChanged) {
+      this.awaitingClassicHeaderMeasurement = !nextNativeTitle;
+    } else if (nextNativeTitle) {
+      this.awaitingClassicHeaderMeasurement = false;
+    }
+    if (chromeChanged || (headerMeasurementAdjust && !nextNativeTitle && Math.abs(nextStartInset - previousStartInset) > 0.05)) {
+      this.applyChromeTransitionContinuity(previousStartInset, nextStartInset, nextNativeTitle, chromeChanged);
+    }
+  }
+
+  private applyChromeTransitionContinuity(
+    previousStartInset: number,
+    nextStartInset: number,
+    nextNativeTitle: boolean,
+    animateHeader: boolean = true,
+  ): void {
+    if (this.rules) {
+      const currentY = this.pendingRulesAnchorTargetY !== undefined ?
+        this.pendingRulesAnchorTargetY : (readReaderScrollerOffsetY(this.rulesScroller) ?? this.rulesOffset);
+      const decision = resolveReaderStandardScrollAnchor({
+        previousStartInset,
+        nextStartInset,
+        previousImmersiveTitleHeight: 0,
+        nextImmersiveTitleHeight: 0,
+        currentOffsetY: currentY,
+        chromeChanged: true,
+      });
+      if (decision.compensate) {
+        const generation = ++this.rulesAnchorGeneration;
+        this.pendingRulesAnchorTargetY = decision.targetOffsetY;
+        scheduleReaderPostLayoutScrollAnchor(
+          (): UIContext => this.getUIContext(),
+          this.rulesScroller,
+          decision.targetOffsetY,
+          (): boolean => this.mounted && generation === this.rulesAnchorGeneration,
+          (appliedY: number): void => {
+            this.pendingRulesAnchorTargetY = undefined;
+            this.updateHeaderScrolled(appliedY, true);
+          },
+        );
+      }
+    } else if (this.catalogOffset > 0 && Math.abs(nextStartInset - previousStartInset) > 0.05) {
+      this.catalogAnchorRequest = {
+        token: ++this.catalogAnchorCounter,
+        previousStartInset,
+        nextStartInset,
+      };
+    }
+    if (!animateHeader) return;
+    const fadeGeneration = ++this.appearanceFadeGeneration;
+    if (!nextNativeTitle) {
+      triggerReaderAppearanceFadeIn(
+        (): UIContext => this.getUIContext(),
+        this.reduceMotion,
+        (): boolean => this.mounted && fadeGeneration === this.appearanceFadeGeneration,
+        (opacity: number): void => { this.headerAppearanceOpacity = opacity; },
+      );
+    } else {
+      this.headerAppearanceOpacity = 1;
+    }
   }
 
   private secondaryContract(): boolean {
@@ -449,6 +540,10 @@ export struct ReaderFullDirectory {
           } });
       }.width('100%');
     }.width('100%').layoutWeight(1).scrollBar(BarState.Off)
+      .onWillStartDragging((): void => {
+        this.rulesAnchorGeneration += 1;
+        this.pendingRulesAnchorTargetY = undefined;
+      })
       .onDidScroll((): void => {
         const offset = readReaderScrollerOffsetY(this.rulesScroller);
         if (offset !== undefined) this.updateHeaderScrolled(offset, true);
@@ -500,6 +595,7 @@ export struct ReaderFullDirectory {
           else if (this.directoryRecovery.offlineBlocked !== true) this.onDownloadChapter(index);
         },
         onDeleteBookmarks: this.onDeleteBookmarks, onCreateBookmark: this.onCreateChapterStartBookmark,
+        scrollAnchorRequest: this.catalogAnchorRequest,
         onScrollOffset: (offset: number): void => this.updateHeaderScrolled(offset, false),
       }).width('100%').layoutWeight(1);
     }.width('100%').layoutWeight(1);
@@ -564,13 +660,17 @@ export struct ReaderFullDirectory {
   private directoryFrame() {
     ReaderPageScaffold({ frameStyle: this.frameStyle(), geometry: this.geometry,
       headerVisible: !this.nativeTitle(), headerPresentationOnly: this.nativeTitle(),
+      headerOpacity: this.headerAppearanceOpacity,
       headerMeasurementKey: this.metricsRevision,
       header: (): void => { this.directoryHeader(); },
       onHeaderHeightChange: (height: number, key: number): void => {
         if (!this.mounted || key !== this.metricsRevision || this.nativeTitle() || height <= 0) return;
+        const pendingMeasure = this.awaitingClassicHeaderMeasurement;
+        this.awaitingClassicHeaderMeasurement = false;
         if (this.headerHeightRevision !== key || Math.abs(this.headerHeight - height) >= 1) {
           this.headerHeight = height;
           this.headerHeightRevision = key;
+          this.headerMeasurementAdjustPending = pendingMeasure;
           this.resize();
         }
       },

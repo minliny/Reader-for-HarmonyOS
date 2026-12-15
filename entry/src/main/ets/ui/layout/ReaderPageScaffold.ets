@@ -21,6 +21,7 @@ export struct ReaderPageScaffold {
   /** A surrounding surface may own the sole fixed header for this content. */
   @Prop headerVisible: boolean = true;
   @Prop headerPresentationOnly: boolean = false;
+  @Prop headerOpacity: number = 1;
   /** Transparent content hosts let a lower overlay receive taps outside children. */
   @Prop transparentContent: boolean = false;
   @Prop frameStyle: ReaderFrameStyle;
@@ -117,6 +118,7 @@ export struct ReaderPageScaffold {
           .expandSafeArea(this.frameStyle.header.topSafeInset > 0 ? [SafeAreaType.SYSTEM, SafeAreaType.CUTOUT] : [],
             this.frameStyle.header.topSafeInset > 0 ? [SafeAreaEdge.TOP] : [])
           .visibility(this.headerPresentationOnly ? Visibility.None : Visibility.Visible)
+          .opacity(this.headerOpacity)
           .hitTestBehavior(this.headerPresentationOnly ? HitTestMode.None : HitTestMode.Default)
           .responseRegion(readerLayoutCarrierResponseRegion());
       }

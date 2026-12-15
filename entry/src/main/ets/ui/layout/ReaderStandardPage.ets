@@ -15,10 +15,12 @@ import { ReaderStandardPageVariant, readerStandardPageSpec,
 import { ReaderFrameStyle } from './ReaderFrameStyle';
 import { applyReaderPageChromeFooter, applyReaderPageChromeHeader, isReaderPageNativeChromeActive,
   resolveReaderPageChromeFrameStyle, type ReaderFooterMode, type ReaderPageChromeMode } from './ReaderPageChromeFrame';
-import { ReaderPageScrollHost } from './ReaderPageScrollHost';
-import { ReaderPostLayoutFrame } from './ReaderPostLayoutFrame';
-import { ReaderScrollLayout, readerNativeSecondaryContentStartInset, readerScrollDistanceFromTop, readerScrollHeaderScrolled,
-  readerScrollLayout, readerTopFadeProgress } from './ReaderScrollLayout';
+import { ReaderPageScrollHost, readReaderScrollerOffsetY } from './ReaderPageScrollHost';
+import { ReaderPostLayoutFrame, scheduleReaderPostLayoutScrollAnchor, triggerReaderAppearanceFadeIn } from './ReaderPostLayoutFrame';
+import { ReaderScrollLayout, readerImmersiveTitleFallbackHeight, readerNativeSecondaryContentStartInset,
+  readerScrollDistanceFromTop, readerScrollHeaderScrolled, readerScrollLayout, readerTopFadeProgress,
+  resolveReaderNativeListScrollAnchor, resolveReaderStandardScrollAnchor,
+  type ReaderScrollAnchorRequest } from './ReaderScrollLayout';
 import { ReaderImmersiveTopContent, ReaderTabLargeTitle } from './ReaderImmersiveTopVeil';
 import { readerAppColor } from '../foundation/ReaderAppColors';
 import { TOK_SCREEN_INSET } from '../foundation/ReaderLayoutTokens';
@@ -27,12 +29,25 @@ import { ReaderEditingScrollBinding } from './ReaderEditingScrollBinding';
 import { isReaderRealtimeBlurEnabled, type ReaderNavigationPreferences } from '../../common/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences } from '../surfaces/ReaderSurfaceMaterial';
 
+interface ReaderChromeTransitionSnapshot {
+  readonly chromeChanged: boolean;
+  readonly previousStartInset: number;
+  readonly previousImmersiveTitleHeight: number;
+  readonly currentOffsetY: number | undefined;
+}
+
+interface ReaderPendingImmersiveTitleAdjustment {
+  readonly appliedTitleHeight: number;
+  readonly baseOffsetY: number;
+}
+
 /** Standard pages share the resolved page geometry, Scroll body, measured
  * header clearance and footer budget. Pages supply business builders only. */
 @Component
 export struct ReaderStandardPage {
   @StorageProp('readerWindowMetricsRevision') @Watch('onLayoutInputsChanged') private readerWindowMetricsRevision: number = 0;
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
+  @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
   @StorageProp('readerNavigationAppearancePreferences') @Watch('onLayoutInputsChanged')
   private navigationPreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
   @Prop @Watch('onLayoutInputsChanged') variant: ReaderStandardPageVariant = 'management';
@@ -60,6 +75,9 @@ export struct ReaderStandardPage {
   @Provide('readerStandardPageStartInset') contentStartInset: number = 0;
   @State private measurementKey: number = 0;
   @State private footerMeasurementKey: number = 0;
+  @State private headerAppearanceOpacity: number = 1;
+  @State private scrollAnchorRequest: ReaderScrollAnchorRequest | undefined = undefined;
+  private scrollAnchorCounter: number = 0;
   private headerInputs: string = '';
   private footerInputs: string = '';
   private geometryRevision: number = 0;
@@ -71,6 +89,12 @@ export struct ReaderStandardPage {
   private customScrollLayoutFrame: ReaderPostLayoutFrame | undefined = undefined;
   private nativeListFirstIndex: number = 0;
   private lastImmersiveTop: boolean = false;
+  private lastNativeChrome: boolean = false;
+  private immersiveTitleHeight: number = 52;
+  private immersiveTitleMeasuredScale: number = 0;
+  private pendingImmersiveTitleAdjustment: ReaderPendingImmersiveTitleAdjustment | undefined = undefined;
+  private appearanceFadeGeneration: number = 0;
+  private nativeListAnchorGeneration: number = 0;
   onViewportChange: (width: number, height: number) => void = (_width: number, _height: number): void => {};
   onContentStartInsetChange: (startInset: number, contentWidth: number) => void =
     (_startInset: number, _contentWidth: number): void => {};
@@ -96,6 +120,7 @@ export struct ReaderStandardPage {
   aboutToAppear(): void {
     this.mounted = true;
     this.headerScrolled = Number.isFinite(this.initialScrollY) && this.initialScrollY > 4;
+    this.lastNativeChrome = this.nativeChrome();
     this.lastImmersiveTop = this.usesImmersiveTop();
     this.updateTopFade(this.initialScrollY);
     this.onLayoutInputsChanged();
@@ -103,6 +128,10 @@ export struct ReaderStandardPage {
 
   aboutToDisappear(): void {
     this.mounted = false;
+    this.appearanceFadeGeneration += 1;
+    this.nativeListAnchorGeneration += 1;
+    this.pendingImmersiveTitleAdjustment = undefined;
+    this.headerAppearanceOpacity = 1;
     this.customScrollLayoutFrame = undefined;
     this.headerScrolled = false;
     this.topFadeProgress = 0;
@@ -142,9 +171,23 @@ export struct ReaderStandardPage {
   }
 
   private onScrollResetKeyChanged(): void {
+    this.nativeListAnchorGeneration += 1;
+    this.pendingImmersiveTitleAdjustment = undefined;
     this.nativeListFirstIndex = 0;
     this.headerScrolled = false;
     this.topFadeProgress = 0;
+  }
+
+  private resolvedImmersiveTitleHeight(metrics: ReaderWindowMetricsSnapshot = readerWindowMetrics()): number {
+    if (this.immersiveTitleMeasuredScale === metrics.systemFontScale && this.immersiveTitleHeight > 0) {
+      return this.immersiveTitleHeight;
+    }
+    return readerImmersiveTitleFallbackHeight(metrics.systemFontScale);
+  }
+
+  private handleNativeListUserScroll(): void {
+    this.nativeListAnchorGeneration += 1;
+    this.onNativeListUserScroll();
   }
 
   private updateNativeListHeaderScrolled(): void {
@@ -179,14 +222,18 @@ export struct ReaderStandardPage {
 
   private onLayoutInputsChanged(): void {
     if (!this.mounted) return;
-    const immersiveTop = this.usesImmersiveTop();
-    if (immersiveTop !== this.lastImmersiveTop) {
-      this.lastImmersiveTop = immersiveTop;
-      this.onScrollResetKeyChanged();
-      try { this.scroller.scrollEdge(Edge.Top); }
-      catch (_detached) { /* A rebuilt Home uses the restore policy for its new title layout. */ }
-    }
     const metrics = readerWindowMetrics();
+    const nativeChrome = this.nativeChrome();
+    const immersiveTop = this.usesImmersiveTop();
+    const chromeChanged = this.geometryRevision > 0 &&
+      (nativeChrome !== this.lastNativeChrome || immersiveTop !== this.lastImmersiveTop);
+    const previousStartInset = this.geometry.content.startInset;
+    const previousImmersiveTitleHeight = this.lastImmersiveTop ? this.resolvedImmersiveTitleHeight(metrics) : 0;
+    const currentOffsetY = chromeChanged && (this.scrollOwner === 'page' || this.scrollOwner === 'native-list')
+      ? readReaderScrollerOffsetY(this.scroller)
+      : undefined;
+    this.lastNativeChrome = nativeChrome;
+    this.lastImmersiveTop = immersiveTop;
     const width = this.viewportWidth > 0 ? this.viewportWidth : metrics.windowRect.width;
     const originX = this.embeddedWide ? this.viewportOriginX : undefined;
     const headerInputs = JSON.stringify([width, metrics.systemFontScale, metrics.densityPixels, metrics.ready,
@@ -196,7 +243,12 @@ export struct ReaderStandardPage {
       this.headerInputs = headerInputs;
       this.measurementKey += 1;
     }
-    this.refreshGeometry();
+    this.refreshGeometry({
+      chromeChanged,
+      previousStartInset,
+      previousImmersiveTitleHeight,
+      currentOffsetY,
+    });
   }
 
   private recordMeasurement(slot: string, height: number, presentedKey: number): void {
@@ -228,7 +280,7 @@ export struct ReaderStandardPage {
       readerStandardPageFooterBottom(this.variant, metrics, this.footerMode);
   }
 
-  private refreshGeometry(): void {
+  private refreshGeometry(transition?: ReaderChromeTransitionSnapshot): void {
     const metrics = readerWindowMetrics();
     const input = new ReaderPageGeometryInput(metrics);
     input.viewportWidth = this.viewportWidth;
@@ -250,10 +302,12 @@ export struct ReaderStandardPage {
         fallbackNativeHeight: this.fallbackHeaderBarHeight(false, metrics),
       });
       input.contentGap = READER_STANDARD_PAGE_CONTENT_GAP;
-      if (this.secondaryContract()) {
+      if (this.secondaryContract() || (!this.embeddedWide && this.floatingHeader)) {
         input.headerTop += this.routeHeaderTopInset();
-        input.headerInsetLeft = Math.max(TOK_SCREEN_INSET, input.headerInsetLeft);
-        input.headerInsetRight = Math.max(TOK_SCREEN_INSET, input.headerInsetRight);
+        if (this.secondaryContract()) {
+          input.headerInsetLeft = Math.max(TOK_SCREEN_INSET, input.headerInsetLeft);
+          input.headerInsetRight = Math.max(TOK_SCREEN_INSET, input.headerInsetRight);
+        }
       }
     }
     input.footerSafeBottom = this.footerSafeBottom();
@@ -283,6 +337,9 @@ export struct ReaderStandardPage {
     this.geometry = resolveReaderPageGeometry(input);
     this.requestCustomScrollLayout();
     const nextStartInset = this.geometry.content.startInset;
+    if (transition !== undefined && transition.chromeChanged) {
+      this.applyChromeTransitionContinuity(transition, nextStartInset, metrics);
+    }
     const contentWidth = this.viewportWidth > 0 ? this.geometry.content.frame.width : 0;
     const insetChanged = Math.abs(nextStartInset - this.contentStartInset) > 0.1;
     if (insetChanged) this.contentStartInset = nextStartInset;
@@ -290,6 +347,79 @@ export struct ReaderStandardPage {
       this.reportedContentWidth = contentWidth;
       this.onContentStartInsetChange(nextStartInset, contentWidth);
     }
+  }
+
+  private applyChromeTransitionContinuity(
+    transition: ReaderChromeTransitionSnapshot,
+    nextStartInset: number,
+    metrics: ReaderWindowMetricsSnapshot,
+  ): void {
+    const immersiveActive = this.usesImmersiveTop();
+    const nextImmersiveTitleHeight = immersiveActive ? this.resolvedImmersiveTitleHeight(metrics) : 0;
+    if (this.scrollOwner === 'page') {
+      const decision = resolveReaderStandardScrollAnchor({
+        previousStartInset: transition.previousStartInset,
+        nextStartInset,
+        previousImmersiveTitleHeight: transition.previousImmersiveTitleHeight,
+        nextImmersiveTitleHeight,
+        currentOffsetY: transition.currentOffsetY,
+        chromeChanged: true,
+      });
+      if (decision.compensate) {
+        this.scrollAnchorRequest = { token: ++this.scrollAnchorCounter, targetOffsetY: decision.targetOffsetY };
+      }
+      if (immersiveActive && decision.targetOffsetY > 0) {
+        this.pendingImmersiveTitleAdjustment = {
+          appliedTitleHeight: nextImmersiveTitleHeight,
+          baseOffsetY: decision.targetOffsetY,
+        };
+      } else {
+        this.pendingImmersiveTitleAdjustment = undefined;
+      }
+      const resolvedY = decision.targetOffsetY;
+      this.headerScrolled = resolvedY > 4;
+      this.topFadeProgress = immersiveActive ? readerTopFadeProgress(resolvedY) : 0;
+    } else if (this.scrollOwner === 'native-list') {
+      this.pendingImmersiveTitleAdjustment = undefined;
+      const decision = resolveReaderNativeListScrollAnchor({
+        previousStartInset: transition.previousStartInset,
+        nextStartInset,
+        rawOffsetY: transition.currentOffsetY,
+        chromeChanged: true,
+      });
+      if (decision.compensate) {
+        this.scheduleNativeListAnchor(decision.targetOffsetY);
+        const distance = readerScrollDistanceFromTop(decision.targetOffsetY, nextStartInset);
+        this.headerScrolled = distance > 4;
+        if (this.secondaryChrome !== undefined) this.updateTopFade(distance);
+      } else {
+        this.updateNativeListHeaderScrolled();
+      }
+    } else {
+      this.pendingImmersiveTitleAdjustment = undefined;
+    }
+    this.triggerAppearanceFade();
+  }
+
+  private scheduleNativeListAnchor(targetOffsetY: number): void {
+    const generation = ++this.nativeListAnchorGeneration;
+    scheduleReaderPostLayoutScrollAnchor(
+      (): UIContext => this.getUIContext(),
+      this.scroller,
+      targetOffsetY,
+      (): boolean => this.mounted && generation === this.nativeListAnchorGeneration,
+      (): void => this.updateNativeListHeaderScrolled(),
+    );
+  }
+
+  private triggerAppearanceFade(): void {
+    const generation = ++this.appearanceFadeGeneration;
+    triggerReaderAppearanceFadeIn(
+      (): UIContext => this.getUIContext(),
+      this.reduceMotion,
+      (): boolean => this.mounted && generation === this.appearanceFadeGeneration,
+      (opacity: number): void => { this.headerAppearanceOpacity = opacity; },
+    );
   }
 
   private frameStyle(): ReaderFrameStyle {
@@ -309,6 +439,7 @@ export struct ReaderStandardPage {
         readerAppColor('TOK_SURFACE_SOLID', this.appThemeScheme),
       footerBackground: pageBackground,
       footerMode: this.footerMode,
+      safeAreaOverride: !this.embeddedWide && this.routeHeaderTopInset() > 0 ? 'systemVertical' : undefined,
     });
   }
 
@@ -342,6 +473,7 @@ export struct ReaderStandardPage {
     ReaderPageScaffold({ frameStyle: this.frameStyle(),
       geometry: this.geometry,
       headerVisible: !this.usesImmersiveTop(), headerPresentationOnly: this.nativeSecondary(),
+      headerOpacity: this.headerAppearanceOpacity,
       headerMeasurementKey: this.measurementKey,
       footerMeasurementKey: this.footerMeasurementKey,
       auditFooterDock: this.auditFooterDock,
@@ -410,10 +542,10 @@ export struct ReaderStandardPage {
           (): number => this.geometry.content.startInset))
         .onDisAppear((): void => this.editingScroll.unmount())
         .onAreaChange((): void => this.editingHost?.refresh())
-        .onWillStartDragging((): void => this.onNativeListUserScroll())
+        .onWillStartDragging((): void => this.handleNativeListUserScroll())
         .onWillScroll((_offset: number, _state: ScrollState, source: ScrollSource): void => {
           if (source === ScrollSource.DRAG || source === ScrollSource.FLING || source === ScrollSource.OTHER_USER_INPUT ||
-            source === ScrollSource.SCROLL_BAR || source === ScrollSource.SCROLL_BAR_FLING) this.onNativeListUserScroll();
+            source === ScrollSource.SCROLL_BAR || source === ScrollSource.SCROLL_BAR_FLING) this.handleNativeListUserScroll();
         })
         .onScrollStart((): void => this.onNativeListScrollStart())
         .onDidScroll((): void => this.updateNativeListHeaderScrolled())
@@ -435,6 +567,7 @@ export struct ReaderStandardPage {
   @Builder private scrollContent() {
     ReaderPageScrollHost({ scroller: this.scroller, layout: this.scrollLayout(), editingHost: this.editingHost,
       initialScrollY: this.initialScrollY, scrollResetKey: this.scrollResetKey,
+      scrollAnchorRequest: this.scrollAnchorRequest,
       onScrollOffsetChange: (offset: number): void => this.updateTopFade(offset),
       onScrolledChange: (scrolled: boolean): void => {
         if (scrolled !== this.headerScrolled) this.headerScrolled = scrolled;
@@ -445,7 +578,29 @@ export struct ReaderStandardPage {
   @Builder private pageContent() {
     Column() {
       if (this.usesImmersiveTop()) {
-        ReaderTabLargeTitle({ title: this.immersiveTitle, scheme: this.appThemeScheme });
+        ReaderTabLargeTitle({ title: this.immersiveTitle, scheme: this.appThemeScheme })
+          .opacity(this.headerAppearanceOpacity)
+          .onAreaChange((_old: Area, next: Area): void => {
+            const height = readerPageAreaLength(next.height);
+            if (!this.mounted || !Number.isFinite(height) || height <= 0) return;
+            this.immersiveTitleHeight = height;
+            this.immersiveTitleMeasuredScale = readerWindowMetrics().systemFontScale;
+            const pending = this.pendingImmersiveTitleAdjustment;
+            this.pendingImmersiveTitleAdjustment = undefined;
+            if (pending !== undefined && this.scrollOwner === 'page') {
+              const delta = resolveReaderStandardScrollAnchor({
+                previousStartInset: 0,
+                nextStartInset: 0,
+                previousImmersiveTitleHeight: pending.appliedTitleHeight,
+                nextImmersiveTitleHeight: height,
+                currentOffsetY: pending.baseOffsetY,
+                chromeChanged: true,
+              });
+              if (delta.compensate) {
+                this.scrollAnchorRequest = { token: ++this.scrollAnchorCounter, targetOffsetY: delta.targetOffsetY };
+              }
+            }
+          });
       }
       Column({ space: readerStandardPageSpec(this.variant).space }) {
         this.content();

@@ -166,6 +166,9 @@ const ENTRIES: MotionSpecEntry[] = [
   // Transient feedback enter/exit pair.
   { id: 'message.feedback.enter', durationMs: 220, curve: Curve.EaseOut },
   { id: 'message.feedback.exit', durationMs: 140, curve: Curve.EaseOut },
+  // Global appearance switch (native <-> classic) cross-fade pair.
+  { id: 'app.appearance.switch.out', durationMs: 100, curve: Curve.EaseOut },
+  { id: 'app.appearance.switch.in', durationMs: 160, curve: STANDARD_CURVE },
 ];
 
 export function motionSpecGet(id: string): MotionSpecEntry | undefined {

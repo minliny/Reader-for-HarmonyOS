@@ -482,8 +482,8 @@ test('ReaderStandardPage receives headerTopSafeInset from Index chromePolicy ins
 
   const indexSource = readEts('pages/Index.ets');
   assert.match(indexSource,
-    /AppSecondaryRouteStack\(\{[^;]*?headerTopSafeInset:\s*chrome !== undefined && !this\.expandedLayout\(\) && !chrome\.nativeTitle\(this\.navigationPreferences\)\s*\?\s*0\s*:\s*this\.chromePolicy\(route,\s*embeddedWide\)\.headerTopSafeInset\b/,
-    'Index must forward its route safe-top policy when the outer frame does not consume the inset');
+    /AppSecondaryRouteStack\(\{[^;]*?headerTopSafeInset:\s*this\.chromePolicy\(route,\s*embeddedWide\)\.headerTopSafeInset\b/,
+    'Index must forward its route safe-top policy directly without inverse flipping');
 
   let standardPageCallCount = 0;
   for (const file of collectEtsFiles(ETS_ROOT)) {
@@ -800,7 +800,9 @@ test('settings home chooses its scrolling or fixed title and delegates the resto
   assert.match(standard, /private pageContent\(\) \{\s*Column\(\) \{\s*if \(this\.usesImmersiveTop\(\)\) \{\s*ReaderTabLargeTitle\([\s\S]*?\}\s*Column\(\{ space: readerStandardPageSpec\(this\.variant\)\.space \}\) \{\s*this\.content\(\);/);
   assert.match(standard, /onScrollOffsetChange: \(offset: number\): void => this\.updateTopFade\(offset\)/);
   assert.match(standard, /private updateTopFade\(offset: number\): void \{\s*if \(this\.secondaryChrome !== undefined\) this\.onSecondaryScroll\(offset\);\s*if \(this\.secondaryChrome === undefined && !this\.usesImmersiveTop\(\)\) return;\s*const next = readerTopFadeProgress\(offset\);/);
-  assert.match(standard, /if \(immersiveTop !== this\.lastImmersiveTop\) \{\s*this\.lastImmersiveTop = immersiveTop;\s*this\.onScrollResetKeyChanged\(\);\s*try \{ this\.scroller\.scrollEdge\(Edge\.Top\); \}/);
+  assert.match(standard, /resolveReaderStandardScrollAnchor\(/);
+  assert.equal(/immersiveTop\s*!==\s*this\.lastImmersiveTop[\s\S]{0,120}scrollEdge\s*\(\s*Edge\.Top\s*\)/.test(standard), false,
+    'ReaderStandardPage must preserve scroll anchor instead of forcing scrollEdge(Edge.Top) on immersiveTop toggle');
   const scroll = readEts('ui/layout/ReaderPageScrollHost.ets');
   assert.match(scroll, /onDidScroll\([\s\S]*?readReaderScrollerOffsetY\(this\.scroller\);\s*if \(offset !== undefined\) this\.onScrollOffsetChange\?\.\(offset\);/);
 });
