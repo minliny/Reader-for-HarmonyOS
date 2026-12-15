@@ -151,7 +151,7 @@ export class SourceOrchestrator {
   private prewarmRevision: number = -1;
   private status: SourceStatus = { kind: 'idle', message: '' };
   private listReadError?: string;
-  private scheduledRefresh: number = -1;
+  private scheduledRefresh: number | undefined = undefined;
   private readonly owner: ReaderRuntimeOwner;
 
   constructor(owner: ReaderRuntimeOwner) {
@@ -173,10 +173,7 @@ export class SourceOrchestrator {
     this.readGeneration += 1;
     this.catalogGeneration += 1;
     this.subscriptionGeneration += 1;
-    if (this.scheduledRefresh >= 0) {
-      clearTimeout(this.scheduledRefresh);
-      this.scheduledRefresh = -1;
-    }
+    this.clearScheduledRefresh();
     this.loginSession.retire();
     this.lease?.emit(this.snapshot);
   }
@@ -216,10 +213,10 @@ export class SourceOrchestrator {
     this.lease = lease;
     this.unsubscribe = this.owner.observeSourceManagementChanges((): void => {
       if (!this.isCurrent(identity)) return;
-      if (this.scheduledRefresh >= 0) clearTimeout(this.scheduledRefresh);
+      this.clearScheduledRefresh();
       const scheduledRevision = this.explicitActionRevision;
       this.scheduledRefresh = setTimeout((): void => {
-        this.scheduledRefresh = -1;
+        this.scheduledRefresh = undefined;
         void this.reload(identity, scheduledRevision);
       }, 150);
     });
@@ -234,14 +231,20 @@ export class SourceOrchestrator {
     this.lease = undefined;
     this.unsubscribe?.();
     this.unsubscribe = undefined;
-    if (this.scheduledRefresh >= 0) clearTimeout(this.scheduledRefresh);
-    this.scheduledRefresh = -1;
+    this.clearScheduledRefresh();
     this.loginSession.retire();
     ++this.readGeneration;
     ++this.catalogGeneration;
     ++this.subscriptionGeneration;
     if (this.snapshot.subscriptionsLoading) {
       this.snapshot = { ...this.snapshot, subscriptionsLoading: false };
+    }
+  }
+
+  private clearScheduledRefresh(): void {
+    if (this.scheduledRefresh !== undefined) {
+      clearTimeout(this.scheduledRefresh);
+      this.scheduledRefresh = undefined;
     }
   }
 
@@ -367,6 +370,7 @@ export class SourceOrchestrator {
             updatedVersions[id] = confirmedVersion.trim();
           }
           if (current()) {
+            this.clearScheduledRefresh();
             this.applyConfirmedSourceToggle([id], enabled, updatedVersions);
             this.listReadError = undefined;
             this.publish('idle', '');
@@ -374,6 +378,7 @@ export class SourceOrchestrator {
         }
         if (current()) {
           this.observe('source.toggle', identity, updatedIds.length);
+          this.clearScheduledRefresh();
           const actionRevision = ++this.explicitActionRevision;
           this.listReadError = undefined;
           await this.reload(identity, actionRevision, {
@@ -395,6 +400,7 @@ export class SourceOrchestrator {
         if (current()) {
           this.publishUserStatus(blocked ? 'warning' : 'error', message, blocked);
           if (updatedIds.length > 0) {
+            this.clearScheduledRefresh();
             await this.reload(identity, this.explicitActionRevision, { preserveExistingStatusOnError: true });
           }
         }
@@ -658,10 +664,14 @@ export class SourceOrchestrator {
         ...this.snapshot,
         subscriptionsLoading: false,
       };
-      if (explicitActionRevision === undefined) this.publishUserStatus('error', errorMessageOf(error));
-      else if (this.explicitActionRevision === explicitActionRevision && this.status.recoveryWarning !== true &&
-        this.listReadError === undefined) this.publish('error', errorMessageOf(error), undefined, { subscriptionLoadError: true });
-      else this.publishSnapshot();
+      if (explicitActionRevision === undefined) {
+        this.publishUserStatus('error', errorMessageOf(error), false, { subscriptionLoadError: true });
+      } else if (this.explicitActionRevision === explicitActionRevision && this.status.recoveryWarning !== true &&
+        this.listReadError === undefined) {
+        this.publish('error', errorMessageOf(error), undefined, { subscriptionLoadError: true });
+      } else {
+        this.publishSnapshot();
+      }
     } finally {
       if (this.subscriptionGeneration === generation && this.snapshot.subscriptionsLoading) {
         this.snapshot = {
@@ -870,10 +880,7 @@ export class SourceOrchestrator {
   }
 
   private async refreshAfterMutation(identity: string, message: string, includeCatalog: boolean): Promise<void> {
-    if (this.scheduledRefresh >= 0) {
-      clearTimeout(this.scheduledRefresh);
-      this.scheduledRefresh = -1;
-    }
+    this.clearScheduledRefresh();
     const actionRevision = ++this.explicitActionRevision;
     this.listReadError = undefined;
     this.status = { kind: 'success', message };
@@ -933,10 +940,11 @@ export class SourceOrchestrator {
     });
   }
 
-  private publishUserStatus(kind: SourceManagementStatusKind, message: string, recoveryWarning: boolean = false): void {
+  private publishUserStatus(kind: SourceManagementStatusKind, message: string, recoveryWarning: boolean = false,
+    origin?: SourceStatusOrigin): void {
     this.explicitActionRevision++;
     this.listReadError = undefined;
-    this.publish(kind, message, undefined, { recoveryWarning });
+    this.publish(kind, message, undefined, { ...origin, recoveryWarning });
   }
 
   private publish(kind: SourceManagementStatusKind, message: string, sources?: BookSource[],

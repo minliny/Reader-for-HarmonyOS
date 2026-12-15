@@ -1668,3 +1668,168 @@ test('P1-G: setEnabled emits confirmed enabled/version before reload settles and
     host.detach('p1g-immediate');
   }
 });
+
+test('R1-F: setEnabled preserves listReadFailed when explicit reload exceeds 150ms after self-triggered notify and keeps later external refreshes', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  currentSnapshot = { blocked: false, method: '', message: '' };
+  let notify: () => void = () => assert.fail('source observer was not attached');
+  let loadCalls = 0;
+  let explicitReloadStarted: (() => void) | undefined;
+  let releaseExplicitReload: (() => void) | undefined;
+  let nextMode: 'initial' | 'hang-and-fail' | 'fail' | 'external-success' = 'initial';
+
+  const owner = {
+    ...createOwner(),
+    observeSourceManagementChanges(callback: () => void) {
+      notify = callback;
+      return () => {};
+    },
+    async loadSources() {
+      loadCalls += 1;
+      if (nextMode === 'initial') {
+        return [{ sourceId: 'src-1', name: 'Source 1', enabled: true, sourceVersion: 'v1', group: '', hasExplore: false }];
+      }
+      if (nextMode === 'hang-and-fail') {
+        nextMode = 'fail';
+        await new Promise<void>((resolve) => {
+          releaseExplicitReload = resolve;
+          explicitReloadStarted?.();
+        });
+        throw new Error('explicit reload failed');
+      }
+      if (nextMode === 'fail') {
+        throw new Error('external refresh failed');
+      }
+      return [{ sourceId: 'src-1', name: 'Source 1 (External)', enabled: false, sourceVersion: 'v3', group: '', hasExplore: false }];
+    },
+    async updateSource(_sourceId: string, patch: { enabled?: boolean }) {
+      notify();
+      return patch.enabled === false ? 'v2' : 'v3';
+    },
+  };
+
+  const host = new SourceOrchestrator(owner as never);
+  host.attach('r1f-race', () => true, () => {});
+  try {
+    await flushAsyncReads();
+    assert.equal(loadCalls, 1);
+
+    nextMode = 'hang-and-fail';
+    const reloadEntered = new Promise<void>((resolve) => {
+      explicitReloadStarted = resolve;
+    });
+    const pendingToggle = host.setEnabled('r1f-race', ['src-1'], false, false, { 'src-1': 'v1' });
+    await reloadEntered;
+
+    // Advance past the 150ms observer debounce window while the explicit reload is still in flight.
+    t.mock.timers.tick(150);
+    await flushAsyncReads();
+
+    releaseExplicitReload?.();
+    await pendingToggle;
+
+    assert.equal(loadCalls, 2, 'self-triggered 150ms refresh must converge into explicit reload');
+    assert.equal(host.current().listReadFailed, true);
+    assert.equal(host.current().statusKind, 'error');
+    assert.match(host.current().statusMessage, /^已更新 1 个书源，列表刷新失败：explicit reload failed$/);
+
+    // Subsequent independent external change notifications must still be observed and executed.
+    notify();
+    t.mock.timers.tick(150);
+    await flushAsyncReads();
+    assert.equal(loadCalls, 3);
+    assert.equal(host.current().listReadFailed, true);
+    assert.equal(host.current().statusKind, 'error');
+    assert.equal(host.current().statusMessage, 'external refresh failed');
+
+    nextMode = 'external-success';
+    notify();
+    t.mock.timers.tick(150);
+    await flushAsyncReads();
+    assert.equal(loadCalls, 4);
+    assert.equal(host.current().listReadFailed, false);
+    assert.equal(host.current().sources[0]?.name, 'Source 1 (External)');
+    assert.equal(host.current().sources[0]?.sourceVersion, 'v3');
+  } finally {
+    releaseExplicitReload?.();
+    t.mock.timers.reset();
+    host.detach('r1f-race');
+  }
+});
+
+test('R1-F: manual loadSubscriptions retry clears subscriptionLoadError on success without clearing unrelated errors', async () => {
+  currentSnapshot = { blocked: false, method: '', message: '' };
+  let failSubscriptions = true;
+  let failList = false;
+  const subRow = {
+    id: 10,
+    name: 'Sub 10',
+    url: 'https://sub10.example/s.json',
+    type: 0,
+    autoUpdate: true,
+    customOrder: 0,
+    update: 0,
+  };
+  const owner = {
+    ...createOwner(),
+    async loadSources() {
+      if (failList) throw new Error('source list unavailable');
+      return [{ sourceId: 'src-1', name: 'Source 1', enabled: true, sourceVersion: 'v1', group: '', hasExplore: false }];
+    },
+    async listRuleSubscriptions() {
+      if (failSubscriptions) throw new Error('subscription network timeout');
+      return [subRow];
+    },
+  };
+
+  const host = new SourceOrchestrator(owner as never);
+  host.attach('r1f-sub-retry', () => true, () => {});
+  try {
+    await flushAsyncReads();
+
+    // 1. First manual open/load fails -> manual retry succeeds -> error must be cleared.
+    await host.loadSubscriptions('r1f-sub-retry');
+    assert.equal(host.current().subscriptionsLoaded, false);
+    assert.equal(host.current().statusKind, 'error');
+    assert.equal(host.current().statusMessage, 'subscription network timeout');
+
+    failSubscriptions = false;
+    await host.loadSubscriptions('r1f-sub-retry');
+    assert.equal(host.current().subscriptionsLoaded, true);
+    assert.equal(host.current().subscriptions.length, 1);
+    assert.equal(host.current().statusKind, 'idle');
+    assert.equal(host.current().statusMessage, '');
+
+    // 2. Control: an unrelated explicit error must NOT be cleared by a successful loadSubscriptions.
+    host.showError('unrelated import error');
+    await host.loadSubscriptions('r1f-sub-retry');
+    assert.equal(host.current().subscriptionsLoaded, true);
+    assert.equal(host.current().statusKind, 'error');
+    assert.equal(host.current().statusMessage, 'unrelated import error');
+
+    // 3. Control: an unrelated list read error must NOT be cleared by a successful loadSubscriptions.
+    failList = true;
+    await host.reload('r1f-sub-retry');
+    assert.equal(host.current().listReadFailed, true);
+    await host.loadSubscriptions('r1f-sub-retry');
+    assert.equal(host.current().subscriptionsLoaded, true);
+    assert.equal(host.current().listReadFailed, true);
+    assert.equal(host.current().statusKind, 'error');
+    assert.equal(host.current().statusMessage, 'source list unavailable');
+
+    // 4. Control: if subscription failed and then an unrelated error superseded it, retry must not clear the newer unrelated error.
+    failList = false;
+    await host.reload('r1f-sub-retry');
+    failSubscriptions = true;
+    await host.loadSubscriptions('r1f-sub-retry');
+    assert.equal(host.current().statusMessage, 'subscription network timeout');
+    host.showError('newer explicit error');
+    failSubscriptions = false;
+    await host.loadSubscriptions('r1f-sub-retry');
+    assert.equal(host.current().subscriptionsLoaded, true);
+    assert.equal(host.current().statusKind, 'error');
+    assert.equal(host.current().statusMessage, 'newer explicit error');
+  } finally {
+    host.detach('r1f-sub-retry');
+  }
+});
