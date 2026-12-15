@@ -335,8 +335,36 @@ export class SourceGateway {
     return parseGroupedSourceDocument(text, (rawUrl: string): SourceParsedUrl => url.URL.parseURL(rawUrl));
   }
 
+  private groupedImportAdmission(current?: () => boolean): () => boolean {
+    const generation = this.runtimeOwner.sourceManagementCatalogRevision();
+    return (): boolean => generation === this.runtimeOwner.sourceManagementCatalogRevision() &&
+      (current !== undefined ? current() : ReaderRuntimeOwner.isCurrent(this.runtimeOwner));
+  }
+
+  private async verifyGroupedTargets(params: JsonObject, admitted: () => boolean): Promise<string[]> {
+    const catalog = await this.loadSourceGroupCatalog(admitted);
+    if (!admitted() || catalog.revision !== params['expectedRevision']) throw new Error('分组目录已更新，请重新核对导入预览');
+    const existing = new Set(catalog.memberships.map((row: SourceGroupMembership): string => row.sourceId));
+    const seen = new Set<string>();
+    for (const item of params['items'] as JsonObject[]) {
+      const id = item['sourceId'] as string;
+      if (seen.has(id)) throw new Error('同一书源只能选择一次，请重新核对导入预览');
+      seen.add(id);
+      const version = item['expectedVersion'];
+      if (existing.has(id) !== (version !== undefined) ||
+        (version !== undefined && (typeof version !== 'string' || !/^[a-f0-9]{64}$/.test(version)))) {
+        throw new Error('书源已变化或缺少版本，请重新核对导入预览');
+      }
+      if (version !== undefined && !this.runtimeOwner.supportsCoreCapability('source.import.conditional.v1')) {
+        throw new Error('当前版本不支持按版本覆盖书源');
+      }
+    }
+    return Array.from(existing);
+  }
+
   async importGroupedSources(items: SourceImportCandidate[], expectedRevision: number, strategy: SourceImportGroupStrategy,
-    target?: SourceImportGroupTarget, current?: () => boolean, keepPlan?: (plan: SourceGroupedImportPlan) => void): Promise<SourceGroupedImportOutcome> {
+    target?: SourceImportGroupTarget, current?: () => boolean, keepPlan?: (plan: SourceGroupedImportPlan) => void,
+    expectedSourceVersions?: Record<string, string>): Promise<SourceGroupedImportOutcome> {
     if (!this.runtimeOwner.supportsCoreCapability('rules.mutation.source-groups.v1')) {
       throw new Error('当前版本不支持分组导入');
     }
@@ -351,25 +379,28 @@ export class SourceGateway {
       });
     if (selected.length === 0) throw new Error('请选择可导入的小说或漫画书源');
     if (selected.length > MAX_BOOK_SOURCE_DOCUMENT_ENTRIES) throw new Error('选中书源超出文档条数上限');
-    const catalog = await this.loadSourceGroupCatalog(current);
-    if (catalog.revision !== expectedRevision) throw new Error('分组目录已更新，请重新核对导入预览');
+    const admitted = this.groupedImportAdmission(current);
     const params: JsonObject = {
       expectedRevision,
       strategy,
-      items: selected.map((item: SourceImportCandidate): JsonObject =>
-        ({ sourceId: item.sourceId, bookSource: item.bookSource })),
+      items: selected.map((item: SourceImportCandidate): JsonObject => {
+        const input: JsonObject = { sourceId: item.sourceId, bookSource: item.bookSource };
+        const version = expectedSourceVersions?.[item.sourceId];
+        if (version !== undefined) input['expectedVersion'] = version;
+        return input;
+      }),
     };
     if (target?.groupId !== undefined) params['targetGroupId'] = target.groupId;
     if (target?.groupName !== undefined) params['targetGroupName'] = target.groupName.trim();
     const plan: SourceGroupedImportPlan = {
       params,
       items: selected,
-      existingSourceIds: catalog.memberships.map((item: SourceGroupMembership): string => item.sourceId),
+      existingSourceIds: await this.verifyGroupedTargets(params, admitted),
     };
-    keepPlan?.(plan);
-    return RulesMutationOwner.forRuntime(this.runtimeOwner).run('分组导入书源',
-      current ?? ((): boolean => ReaderRuntimeOwner.isCurrent(this.runtimeOwner)),
+    return RulesMutationOwner.forRuntime(this.runtimeOwner).run('分组导入书源', admitted,
       async (request, confirmed): Promise<SourceGroupedImportOutcome> => {
+        // A blocked older import can deny entry to this work. Never replace its plan.
+        keepPlan?.(plan);
         const data = (await request('source.import.grouped', params)).data;
         const outcome = buildGroupedImportOutcome(plan, data);
         confirmed();
@@ -381,11 +412,19 @@ export class SourceGateway {
     current: () => boolean, retryOriginal: boolean): Promise<SourceGroupedImportOutcome | undefined> {
     let outcome: SourceGroupedImportOutcome | undefined = undefined;
     const owner = RulesMutationOwner.forRuntime(this.runtimeOwner);
-    await owner.recoverOriginal(current, (method: string, params: JsonObject, data: JsonObject): void => {
+    const qualify = (method: string, params: JsonObject, data: JsonObject): void => {
       this.qualifyOriginalSource(method, params, data);
       outcome = buildGroupedImportOutcome(plan, data);
-    }, retryOriginal, 'source-management', undefined, operationId,
-    (method: string): boolean => method === 'source.import.grouped');
+    };
+    const matches = (method: string, params: JsonObject): boolean =>
+      method === 'source.import.grouped' && JSON.stringify(params) === JSON.stringify(plan.params);
+    // Read first. A committed operation may itself have advanced the catalog.
+    const state = await owner.recoverOriginal(current, qualify, false, 'source-management', undefined, operationId, matches);
+    if (retryOriginal && state.blocked && state.canRetryOriginal) {
+      const admitted = this.groupedImportAdmission(current);
+      await this.verifyGroupedTargets(plan.params, admitted);
+      await owner.recoverOriginal(admitted, qualify, true, 'source-management', undefined, operationId, matches);
+    }
     return owner.snapshot().confirmation === 'confirmed' ? outcome : undefined;
   }
 

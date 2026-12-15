@@ -31,7 +31,6 @@ const hooks = registerStrictHarmonyHooks({
       export function currentRuntimeRequestPort() { return {}; }
     `,
     '/ReaderUIVerificationProbe': 'export const ReaderUIVerificationProbe = { enabled() { return false; } };',
-    '/BookRequestScheduler': 'export class BookRequestNotDispatchedError extends Error {}',
   },
 });
 
@@ -252,3 +251,339 @@ test('real Core source.update rejects stale expectedSourceVersion with 0 mutatio
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('grouped import carries the preview version through the original receipt and admits only genuine new targets', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'reader-grouped-version-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const cli = await createRealCoreCliRuntime({ dataDirectory: root });
+  t.after(() => cli.close());
+  const id = 'https://a.example.test';
+  const other = 'https://b.example.test';
+  const book = (bookSourceUrl: string, bookSourceName: string) => ({
+    bookSourceUrl, bookSourceName, bookSourceType: 0, enabled: true,
+  });
+  const sent: Array<Record<string, unknown>> = [];
+  let generation = 1;
+  let invalidateBeforeWrite = false;
+  let conditional = false;
+  const runtime = {
+    sourceManagementCatalogRevision: () => generation,
+    supportsCoreCapability: (cap: string) => cap === 'source.import.conditional.v1' ? conditional : [
+      'rules.mutation.exact.v1', 'rules.mutation.source-groups.v1', 'source.group.metadata.v1', 'source.list.summary.v1',
+    ].includes(cap),
+    async request(method: string, params: Record<string, unknown>, opts?: {canDispatch?: () => boolean}) {
+      if (opts?.canDispatch?.() === false) throw new Error('not dispatched');
+      if (method === 'rules.mutation.apply') sent.push(params);
+      const result = await cli.request(method, params, opts as never);
+      if (invalidateBeforeWrite && method === 'rules.mutation.query') generation++;
+      return result;
+    },
+  };
+  const gateway = new SourceGateway(runtime as never);
+  await cli.request('source.import', { sourceId: id, bookSource: book(id, 'Stored A') });
+  const version = (await gateway.loadSources())[0].sourceVersion!;
+  assert.match(version, /^[a-f0-9]{64}$/);
+  const before = (await gateway.loadSourceGroupCatalog()).revision;
+  const items = gateway.prepareGroupedSourceDocument(JSON.stringify([book(id, 'Draft A'), book(other, 'New B')])).items;
+  // A simultaneous toggle does not change the group catalog revision.
+  await cli.request('source.update', {sourceId: id, enabled: false, expectedSourceVersion: version});
+  assert.equal((await gateway.loadSourceGroupCatalog()).revision, before);
+  await assert.rejects(gateway.importGroupedSources(items, before, 'preserve', undefined, () => true, undefined,
+    { [id]: version }), /按版本覆盖/);
+  assert.equal(sent.length, 0);
+  conditional = true;
+  const outcome = await gateway.importGroupedSources(items, before, 'preserve', undefined, () => true, undefined, { [id]: version });
+  assert.deepEqual(outcome.sourceIds, [other]);
+  assert.deepEqual(outcome.failures.map(row => [row.index, row.sourceId]), [[0, id]]);
+  const actual = (sent[0].mutation as {params: {items: Record<string, unknown>[]}}).params.items;
+  assert.equal(actual[0].expectedVersion, version);
+  assert.ok(!Object.hasOwn(actual[1], 'expectedVersion'));
+  const stored = (await gateway.loadSources(id))[0];
+  assert.equal(stored.name, 'Stored A');
+  assert.equal(stored.enabled, false);
+
+  for (const versions of [{}, { [id]: '' }, { [id]: 'invalid' }]) {
+    await assert.rejects(gateway.importGroupedSources([items[0]], outcome.revision, 'preserve',
+      undefined, () => true, undefined, versions), /重新/);
+  }
+  assert.equal(sent.length, 1);
+  invalidateBeforeWrite = true;
+  await assert.rejects(gateway.importGroupedSources([items[0]], outcome.revision, 'preserve',
+    undefined, () => true, undefined, { [id]: stored.sourceVersion! }), /关闭|未派发|not dispatched/);
+  assert.equal(sent.length, 1);
+  invalidateBeforeWrite = false;
+  const retry = await gateway.importGroupedSources([items[0]], outcome.revision, 'preserve',
+    undefined, () => true, undefined, { [id]: stored.sourceVersion! });
+  assert.deepEqual(retry.sourceIds, [id]);
+  assert.equal(retry.updatedCount, 1);
+  assert.equal(sent.length, 2);
+});
+
+test('preview through orchestrator keeps the frozen overwrite target, and a read retry never submits again', async t => {
+  const { SourceOrchestrator } = await import('../../entry/src/main/ets/features/source/application/SourceOrchestrator.ts');
+  const { SourceImportPreview } = await import('../../entry/src/main/ets/features/source/application/SourceImportPreview.ts');
+  const root = mkdtempSync(join(tmpdir(), 'reader-preview-target-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const cli = await createRealCoreCliRuntime({ dataDirectory: root });
+  t.after(() => cli.close());
+  const id = 'https://preview.example.test';
+  const inserted = 'https://inserted.example.test';
+  const book = (bookSourceUrl: string, bookSourceName: string) => ({
+    bookSourceUrl, bookSourceName, enabled: true, bookSourceType: 0,
+  });
+  const sent: Record<string, unknown>[] = [];
+  let offline = false;
+  const runtime = {
+    sourceManagementCatalogRevision: () => 1,
+    observeSourceManagementChanges: () => () => {},
+    supportsCoreCapability: (cap: string) => [
+      'source.import.conditional.v1',
+      'rules.mutation.exact.v1', 'rules.mutation.source-groups.v1', 'source.group.metadata.v1', 'source.list.summary.v1',
+    ].includes(cap),
+    async request(method: string, params: Record<string, unknown>, opts?: {canDispatch?: () => boolean}) {
+      if (opts?.canDispatch?.() === false) throw new Error('not dispatched');
+      if (offline && method === 'source.list') throw new Error('readback offline');
+      if (method === 'rules.mutation.apply') sent.push(params);
+      return cli.request(method, params, opts as never);
+    },
+  };
+  await cli.request('source.import', { sourceId: id, bookSource: book(id, 'Stored') });
+  const owner = new SourceOrchestrator(runtime as never);
+  const page = 'import';
+  owner.attach(page, () => true, () => {});
+  t.after(() => owner.detach(page));
+  await owner.reload(page);
+  await owner.refreshCatalog(page);
+  const preview = new SourceImportPreview();
+  const text = JSON.stringify([book(id, 'Draft')]);
+  preview.replace(owner.sourceDocument(text), owner.current());
+  const version = owner.current().sources[0].sourceVersion;
+  await cli.request('source.update', {sourceId: id, enabled: false, expectedSourceVersion: version});
+  const stale = await owner.commitImport(page, preview.commitRequest({ strategy: 'preserve' }));
+  assert.ok(stale, owner.current().statusMessage);
+  assert.equal(stale.outcome.failedCount, 1);
+  assert.deepEqual(stale.outcome.sourceIds, []);
+  assert.equal(owner.current().statusKind, 'warning');
+  assert.equal(owner.current().sources[0].enabled, false);
+  assert.equal(sent.length, 1);
+  preview.replace(owner.sourceDocument(text), owner.current());
+  offline = true;
+  const confirmed = await owner.commitImport(page, preview.commitRequest({ strategy: 'preserve' }));
+  assert.deepEqual(confirmed?.outcome.sourceIds, [id]);
+  assert.equal(sent.length, 2);
+  assert.equal(owner.current().listReadFailed, true);
+  assert.match(owner.current().statusMessage, /已导入 1 个书源.*readback offline/);
+  assert.equal(await owner.readImportTargets(page), undefined);
+  assert.equal(sent.length, 2);
+  offline = false;
+  const reloaded = await owner.readImportTargets(page);
+  assert.ok(reloaded?.catalog);
+  assert.equal(owner.current().listReadFailed, false);
+  assert.equal(owner.current().sources[0].name, 'Draft');
+  assert.equal(sent.length, 2);
+
+  preview.replace(owner.sourceDocument(JSON.stringify([book(inserted, 'must not replace')]), true), owner.current());
+  await cli.request('source.import', {sourceId: inserted, bookSource: book(inserted, 'Concurrent')});
+  const conflict = await owner.commitImport(page, preview.commitRequest({ strategy: 'preserve', creating: true }));
+  assert.equal(conflict, undefined);
+  assert.equal(sent.length, 2);
+  assert.equal((await new SourceGateway(runtime as never).loadSources(inserted))[0].name, 'Concurrent');
+  // A catalog-only refresh must not silently advance an already displayed preview.
+  preview.replace(owner.sourceDocument(text), owner.current());
+  await owner.refreshCatalog(page);
+  const afterCatalogChange = await owner.commitImport(page, preview.commitRequest({ strategy: 'preserve' }));
+  assert.equal(afterCatalogChange, undefined);
+  assert.match(owner.current().statusMessage, /分组目录已变化/);
+  assert.equal(sent.length, 2);
+});
+
+test('grouped recovery reads an accepted original once and never retries an unconfirmed new target after insertion', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'reader-import-recovery-'));
+  const cli = await createRealCoreCliRuntime({ dataDirectory: root });
+  t.after(async () => {
+    await cli.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  const old = 'https://old.example.test';
+  const id = 'https://new.example.test';
+  const raw = (sourceId: string, name: string) => ({
+    sourceId, bookSource: { bookSourceUrl: sourceId, bookSourceName: name, bookSourceType: 0 },
+  });
+  const sent: Record<string, unknown>[] = [];
+  let delivered = false;
+  const runtime = {
+    sourceManagementCatalogRevision: () => 1,
+    supportsCoreCapability: (cap: string) => [
+      'rules.mutation.exact.v1', 'rules.mutation.source-groups.v1', 'source.group.metadata.v1',
+      'source.list.summary.v1', 'source.import.conditional.v1',
+    ].includes(cap),
+    async request(method: string, params: Record<string, unknown>, opts?: {onDispatch?: () => void}) {
+      if (method !== 'rules.mutation.apply') return cli.request(method, params, opts);
+      sent.push(params);
+      if (delivered) await cli.request(method, params, opts);
+      else opts?.onDispatch?.();
+      throw new Error('reply lost');
+    },
+  };
+  const gateway = new SourceGateway(runtime as never);
+  await cli.request('source.import', raw(old, 'old'));
+  const catalog = await gateway.loadSourceGroupCatalog();
+  const items = gateway.prepareGroupedSourceDocument(JSON.stringify([raw(id, 'Draft').bookSource])).items;
+  type Plan = import('../../entry/src/main/ets/common/SourceContracts.ts').SourceGroupedImportPlan;
+  let plan: Plan | undefined;
+  await assert.rejects(gateway.importGroupedSources(items, catalog.revision, 'preserve', undefined,
+    () => true, value => { plan = value; }, {}), /reply lost/);
+  const original = gateway.originalMutationSnapshot();
+  assert.ok(original?.blocked && original.operationId && plan);
+  const saved = plan as Plan;
+  const operation = original.operationId;
+  assert.equal(await gateway.recoverOriginalGroupedImport(saved, operation, () => true, false), undefined);
+  assert.equal(sent.length, 1);
+  await cli.request('source.delete', {sourceIds: [old]});
+  await cli.request('source.import', raw(id, 'Concurrent'));
+  assert.equal((await gateway.loadSourceGroupCatalog()).revision, catalog.revision);
+  await assert.rejects(gateway.recoverOriginalGroupedImport(saved, operation, () => true, true), /重新核对/);
+  assert.equal(sent.length, 1);
+  assert.equal(gateway.originalMutationSnapshot()?.operationId, operation);
+  assert.equal(gateway.originalMutationSnapshot()?.blocked, true);
+  assert.equal((await gateway.loadSources(id))[0].name, 'Concurrent');
+
+  await cli.request('source.delete', {sourceIds: [id]});
+  await cli.request('source.import', raw(old, 'old'));
+  delivered = true;
+  await assert.rejects(gateway.recoverOriginalGroupedImport(saved, operation, () => true, true), /reply lost/);
+  assert.equal(sent.length, 2);
+  assert.deepEqual(sent[1], sent[0]);
+  const wrong = { ...saved, params: { ...saved.params, strategy: 'all' } };
+  await assert.rejects(gateway.recoverOriginalGroupedImport(wrong, operation, () => true, false), /不符/);
+  assert.equal(gateway.originalMutationSnapshot()?.blocked, true);
+  const confirmed = await gateway.recoverOriginalGroupedImport(saved, operation, () => true, false);
+  assert.deepEqual(confirmed?.sourceIds, [id]);
+  assert.equal(gateway.originalMutationSnapshot()?.blocked, false);
+  assert.equal(sent.length, 2);
+  assert.equal((await gateway.loadSources(id))[0].name, 'Draft');
+});
+
+for (const mode of ['partial ACK', 'new preview', 'retired pane', 'detached owner', 'late replacement', 'readback failure']) {
+  test(`grouped preview recovers the real partial ACK once without replaying B or resubscribing · ${mode}`, async t => {
+    const { SourceOrchestrator } = await import('../../entry/src/main/ets/features/source/application/SourceOrchestrator.ts');
+    const { SourceImportPreview } = await import('../../entry/src/main/ets/features/source/application/SourceImportPreview.ts');
+    const root = mkdtempSync(join(tmpdir(), 'reader-grouped-preview-recovery-'));
+    const cli = await createRealCoreCliRuntime({ dataDirectory: root });
+    t.after(async () => {
+      await cli.close();
+      rmSync(root, { recursive: true, force: true });
+    });
+    const a = 'https://disabled.example.test';
+    const b = 'https://added.example.test';
+    const book = (bookSourceUrl: string, bookSourceName: string) => ({
+      bookSourceUrl, bookSourceName, bookSourceType: 0, enabled: true,
+    });
+    const sent: Record<string, unknown>[] = [];
+    const queries: unknown[] = [];
+    let afterQuery: (() => void) | undefined;
+    let offline = false;
+    const runtime = {
+      sourceManagementCatalogRevision: () => 1,
+      observeSourceManagementChanges: () => () => {},
+      supportsCoreCapability: (cap: string) => [
+        'source.import.conditional.v1', 'rules.mutation.exact.v1', 'rules.mutation.source-groups.v1',
+        'source.group.metadata.v1', 'source.list.summary.v1',
+      ].includes(cap),
+      async request(method: string, params: Record<string, unknown>, opts?: {canDispatch?: () => boolean}) {
+        if (opts?.canDispatch?.() === false) throw new Error('not dispatched');
+        if (mode === 'late replacement' && queries.length > 0 && method === 'source.list') preview.replace(rows, targets);
+        if (offline && method === 'source.list') throw new Error('readback offline');
+        if (method === 'rules.mutation.query' && afterQuery) {
+          queries.push(params.operationId);
+          const receipt = await cli.request(method, params, opts as never);
+          afterQuery();
+          afterQuery = undefined;
+          return receipt;
+        }
+        if (method !== 'rules.mutation.apply') return cli.request(method, params, opts as never);
+        sent.push(params);
+        await cli.request(method, params, opts as never);
+        throw new Error('ACK lost after Core applied');
+      },
+    };
+    await cli.request('source.import', { sourceId: a, bookSource: book(a, 'Stored A') });
+    const owner = new SourceOrchestrator(runtime as never);
+    const page = 'preview';
+    owner.attach(page, () => true, () => {});
+    t.after(() => owner.detach(page));
+    const preview = new SourceImportPreview();
+    const rows = owner.sourceDocument(JSON.stringify([book(a, 'Draft A'), book(b, 'New B')]));
+    const targets = await owner.readImportTargets(page);
+    assert.ok(targets?.catalog);
+    preview.replace(rows, targets);
+    const request = preview.commitRequest({
+      strategy: 'preserve', subscribe: true, subscriptionUrl: 'https://example.test/list.json',
+    });
+    await cli.request('source.update', {sourceId: a, enabled: false, expectedSourceVersion: targets.sources[0].sourceVersion});
+    assert.equal(await owner.commitImport(page, request), undefined);
+    const original = owner.current().original;
+    assert.ok(original?.blocked && original.operationId, owner.current().statusMessage);
+    assert.equal(sent.length, 1);
+    const gateway = new SourceGateway(runtime as never);
+    assert.equal((await gateway.loadSources(a))[0].enabled, false);
+    assert.equal((await gateway.loadSources(b))[0].name, 'New B');
+    const operationId = original.operationId;
+    assert.equal(sent[0].operationId, operationId);
+    if (mode === 'partial ACK') {
+      // A rejected second import must not acquire or overwrite the first plan.
+      const rival = new SourceImportPreview();
+      const nextTargets = await owner.readImportTargets(page);
+      assert.ok(nextTargets?.catalog);
+      rival.replace(owner.sourceDocument(JSON.stringify([book(b, 'Duplicate B')])), nextTargets);
+      assert.equal(await owner.commitImport(page, rival.commitRequest({strategy: 'preserve'})), undefined);
+      assert.equal(rival.ownsRecovery(operationId), false);
+    }
+    const current = () => preview.ownsRecovery(operationId);
+    assert.equal(current(), true);
+    afterQuery = () => {
+      if (mode === 'new preview') preview.replace(rows, targets);
+      if (mode === 'retired pane') preview.replace([]);
+      if (mode === 'detached owner') owner.detach(page);
+      offline = mode === 'readback failure';
+    };
+    const acknowledged = await owner.loadOriginal(page, false, operationId, original.generation, () => true, current);
+    assert.deepEqual(queries, [operationId]);
+    assert.equal(gateway.originalMutationSnapshot()?.blocked, false);
+    assert.equal(sent.length, 1);
+    if (mode === 'new preview' || mode === 'retired pane' || mode === 'detached owner' || mode === 'late replacement') {
+      assert.equal(acknowledged, undefined);
+      assert.deepEqual(preview.includedRows, mode === 'retired pane' ? [] : [0, 1]);
+      assert.doesNotMatch(owner.current().statusMessage, /已导入/);
+      assert.equal((await gateway.loadSources(a))[0].enabled, false);
+      assert.equal((await gateway.loadSources(b))[0].name, 'New B');
+      return;
+    }
+    assert.equal(owner.current().original?.blocked, false);
+    assert.ok(acknowledged, 'receipt for the preview must include the successful and rejected rows');
+    assert.equal(acknowledged.operationId, original.operationId);
+    assert.deepEqual(acknowledged.outcome.sourceIds, [b]);
+    assert.deepEqual(acknowledged.outcome.failures.map(row => row.sourceId), [a]);
+    assert.equal(owner.current().statusKind, offline ? 'error' : 'warning');
+    if (offline) {
+      assert.equal(owner.current().listReadFailed, true);
+      assert.match(owner.current().statusMessage, /readback offline/);
+      offline = false;
+    }
+    assert.match(owner.current().statusMessage, /已导入 1 个书源，1 个失败/);
+    assert.equal(preview.resultTitle(acknowledged.outcome, false), '部分书源导入失败');
+    assert.equal(preview.acceptRecovery(acknowledged), true);
+    assert.equal(preview.acceptRecovery(acknowledged), false);
+    assert.deepEqual(preview.includedRows, [0]);
+    assert.deepEqual(preview.candidates.map(row => row.sourceId), [a]);
+    assert.throws(() => preview.commitRequest({strategy: 'preserve'}), /重新/);
+    const refreshed = await owner.readImportTargets(page);
+    assert.ok(refreshed?.catalog);
+    preview.replace(preview.candidates, refreshed);
+    const retry = preview.commitRequest({strategy: 'preserve'});
+    assert.deepEqual(retry.candidates.map(row => row.sourceId), [a]);
+    assert.notEqual(retry.expectedSourceVersions?.[a], request.expectedSourceVersions?.[a]);
+    assert.equal(await owner.loadOriginal(page, false, original.operationId, original.generation, () => true), undefined);
+    assert.equal(sent.length, 1);
+  });
+}

@@ -70,9 +70,7 @@ export interface SourceSubscriptionReview {
   conflicts: SourceSubscriptionConflict[];
 }
 
-export interface SourceCommitImportRequest {
-  readonly candidates: SourceImportCandidate[];
-  readonly includedIndexes: number[];
+export interface SourceCommitImportOptions {
   readonly strategy: SourceImportGroupStrategy;
   readonly groupId?: string;
   readonly groupName?: string;
@@ -80,6 +78,13 @@ export interface SourceCommitImportRequest {
   readonly subscribe?: boolean;
   readonly subscriptionName?: string;
   readonly subscriptionUrl?: string;
+}
+
+export interface SourceCommitImportRequest extends SourceCommitImportOptions {
+  readonly onPending?: (operationId: string) => void;
+  readonly candidates: SourceImportCandidate[];
+  readonly includedIndexes: number[];
+  readonly expectedCatalogRevision?: number;
   readonly expectedListRevision?: number;
   readonly expectedSourceVersions?: Record<string, string>;
 }
@@ -92,6 +97,10 @@ export interface SourceCommitImportOutcome {
   readonly subscriptionSaved?: boolean;
   readonly subscriptionBaselineStatus?: SourceSubscriptionBaselineStatus;
   readonly subscriptionListReadFailed?: boolean;
+}
+
+export interface SourceRecoveredImport extends SourceCommitImportOutcome {
+  readonly operationId: string;
 }
 
 export interface SourceGroupMutationRequest {
@@ -202,6 +211,7 @@ interface SourceRecoveryIntent {
   generation: number;
   retry: boolean;
   visible: () => boolean;
+  previewCurrent?: () => boolean;
 }
 
 interface PendingGroupedImport {
@@ -356,7 +366,7 @@ export class SourceOrchestrator {
     emit(this.snapshot);
     void this.reload(identity);
     void this.refreshCatalog(identity, true, attachRevision);
-    void this.writes.enqueue((): Promise<void> => this.runLoadOriginal(lease, attachRevision));
+    void this.writes.enqueue(() => this.runLoadOriginal(lease, attachRevision));
   }
 
   detach(identity: string): void {
@@ -940,6 +950,15 @@ export class SourceOrchestrator {
     } catch (error) { if (current()) this.publishUserStatus('error', errorMessageOf(error)); }
   }
 
+  /** A new preview may bind only after both reads. It never replays an import. */
+  async readImportTargets(identity: string): Promise<SourceManagementSnapshot | undefined> {
+    if (!this.isCurrent(identity)) return undefined;
+    this.pendingCatalogRefresh = true;
+    const status = await this.performReload(identity);
+    return status === 'committed' && !this.pendingCatalogRefresh && this.isCurrent(identity)
+      ? this.snapshot : undefined;
+  }
+
   sourceDocument(text: string, creating: boolean = false): SourceImportCandidate[] {
     const result = this.gateway.prepareGroupedSourceDocument(text);
     if (result.items.length === 0) throw new Error(result.failures[0]?.message ?? '文档中没有书源');
@@ -1196,6 +1215,7 @@ export class SourceOrchestrator {
     creating: boolean = false,
     expectedListRevision?: number,
     expectedSourceVersions?: Record<string, string>,
+    onPending?: (operationId: string) => void,
   ): Promise<SourceGroupedImportOutcome | undefined> {
     const outcome = await this.mutateWithRevision(
       identity,
@@ -1222,13 +1242,16 @@ export class SourceOrchestrator {
         let plan: SourceGroupedImportPlan | undefined;
         try {
           const result = await this.gateway.importGroupedSources(items, revision, strategy, target, current,
-            (value: SourceGroupedImportPlan): void => { plan = value; });
+            (value: SourceGroupedImportPlan): void => { plan = value; }, expectedSourceVersions);
           this.applyConfirmedGroupedImport(items, strategy, target, result, current());
           return result;
         } catch (error) {
           const state = this.gateway.originalMutationSnapshot();
           if (plan !== undefined && state?.blocked === true && state.operationId !== undefined &&
-            state.method === 'source.import.grouped') this.pendingImport = { plan, id: state.operationId };
+            state.method === 'source.import.grouped') {
+            this.pendingImport = { plan, id: state.operationId };
+            onPending?.(state.operationId);
+          }
           throw error as Error;
         }
       },
@@ -1254,12 +1277,13 @@ export class SourceOrchestrator {
     const outcome = await this.saveImport(
       identity,
       rows,
-      catalog.revision,
+      request.expectedCatalogRevision ?? catalog.revision,
       request.strategy,
       target,
       request.creating === true,
       request.expectedListRevision,
       request.expectedSourceVersions,
+      request.onPending,
     );
     if (outcome === undefined) return undefined;
     const subscriptionUrl = request.subscriptionUrl ?? '';
@@ -1845,11 +1869,11 @@ export class SourceOrchestrator {
   }
 
   loadOriginal(identity: string, retry: boolean, operationId: string, generation: number,
-    visible: () => boolean): Promise<void> {
+    visible: () => boolean, previewCurrent?: () => boolean): Promise<SourceRecoveredImport | undefined> {
     const lease = this.lease;
-    const intent: SourceRecoveryIntent = { operationId, generation, retry, visible };
-    if (lease === undefined || !this.isCurrent(identity) || !this.canRecover(intent)) return Promise.resolve();
-    return this.writes.enqueue((): Promise<void> => this.runLoadOriginal(lease, this.explicitActionRevision, intent));
+    const intent: SourceRecoveryIntent = { operationId, generation, retry, visible, previewCurrent };
+    if (lease === undefined || !this.isCurrent(identity) || !this.canRecover(intent)) return Promise.resolve(undefined);
+    return this.writes.enqueue(() => this.runLoadOriginal(lease, this.explicitActionRevision, intent));
   }
 
   private canRecover(intent: SourceRecoveryIntent): boolean {
@@ -1859,7 +1883,8 @@ export class SourceOrchestrator {
       original.generation === intent.generation && (!intent.retry || original.canRetryOriginal === true);
   }
 
-  private async runLoadOriginal(lease: SourceLease, actionRevision: number, intent?: SourceRecoveryIntent): Promise<void> {
+  private async runLoadOriginal(lease: SourceLease, actionRevision: number,
+    intent?: SourceRecoveryIntent): Promise<SourceRecoveredImport | undefined> {
     const identity = lease.identity;
     const current = (): boolean => this.lease === lease && this.isCurrent(identity);
     const ready = (): boolean => current() && (intent === undefined || this.canRecover(intent));
@@ -1877,10 +1902,14 @@ export class SourceOrchestrator {
       const catalogRevision = this.owner.sourceManagementCatalogRevision();
       const wasBlocked = this.snapshot.original?.blocked === true;
       const captured = this.pendingImport;
+      let receipt: SourceRecoveredImport | undefined;
       let isRulesRecovery = false;
       if (captured !== undefined && captured.id === this.gateway.originalMutationSnapshot()?.operationId) {
         const recovered = await this.gateway.recoverOriginalGroupedImport(captured.plan, captured.id, admit, retry);
-        if (recovered !== undefined && this.pendingImport === captured) this.pendingImport = undefined;
+        if (recovered !== undefined && this.pendingImport === captured) {
+          this.pendingImport = undefined;
+          if (intent?.operationId === captured.id) receipt = { operationId: captured.id, outcome: recovered };
+        }
       } else {
         await this.rules.hasPendingPersistedRecovery?.();
         if (!ready()) return;
@@ -1901,6 +1930,23 @@ export class SourceOrchestrator {
           this.publish('warning', after.message || '', undefined, { recoveryWarning: true });
         else this.publishSnapshot();
       } else {
+        // The original settles independently. Only an explicit check on its own
+        // preview may publish its per-row result or offer follow-up actions.
+        if (receipt !== undefined) {
+          this.clearScheduledRefresh();
+          if (this.explicitActionRevision === actionRevision) {
+            this.listReadError = undefined;
+            this.publish('idle', '');
+          }
+          await this.readImportTargets(identity);
+          if (!current() || this.explicitActionRevision !== actionRevision || intent?.previewCurrent?.() === false) return;
+          const result = receipt.outcome;
+          const status = this.formatImportStatus(result.addedCount + result.updatedCount, result.failedCount);
+          if (this.listReadError !== undefined) this.listReadError = this.formatMutationReadError(status.message, this.listReadError);
+          ++this.explicitActionRevision;
+          this.publish(status.statusKind ?? 'success', status.message);
+          return receipt;
+        }
         if (intent !== undefined) {
           this.listReadError = undefined;
           this.publish('idle', '');

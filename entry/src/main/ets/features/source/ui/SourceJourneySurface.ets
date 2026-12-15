@@ -60,7 +60,7 @@ import {
 import type { ManagedRuleSubscription, RuleSourceChange, RuleSourceChangeKind, RuleSubscriptionDraft } from '../../../common/RulesManagementContracts';
 import { SourceImportPreview } from '../application/SourceImportPreview';
 import { resolveSourceSubscriptionsPaneLoadState, SourceOrchestrator, type SourceV9CheckOptions,
-  type SourceSubscriptionReview, type SourceManagementSnapshot } from '../application/SourceOrchestrator';
+  type SourceCommitImportOutcome, type SourceRecoveredImport, type SourceSubscriptionReview, type SourceManagementSnapshot } from '../application/SourceOrchestrator';
 import { EMPTY_SOURCE_JOURNEY, SourceJourneyPresentation, type SourceJourneySnapshot } from '../presentation/SourceJourneyPresentation';
 import {
   buildSourceGroupMutationRequest,
@@ -330,6 +330,11 @@ interface ImportListRow {
   included: boolean;
 }
 
+interface ImportRecoveryTarget {
+  current: (id: string) => boolean;
+  present: (receipt: SourceRecoveredImport) => void;
+}
+
 @Component
 struct SourceImportPane {
   @StorageProp('readerSystemFontScale') private fontScale: number = 1;
@@ -354,6 +359,7 @@ struct SourceImportPane {
   runTask: (action: (host: SourceOrchestrator) => Promise<void>) => Promise<void> = async (): Promise<void> => {};
   captureImportSearchAction: (() => (() => void) | undefined) | undefined = undefined;
   offerSearchAction: (action: (() => void) | undefined) => void = (): void => {};
+  onPendingImport: (target: ImportRecoveryTarget) => void = (): void => {};
   onError: (message: string) => void = (): void => {};
   onReturnToCatalog: () => void = (): void => {};
 
@@ -392,7 +398,8 @@ struct SourceImportPane {
   private syncCandidates(): void {
     const selected = new Set(this.preview.includedRows);
     const rows = this.preview.candidates.map((row: SourceImportCandidate): ImportListRow => ({
-      generation: this.preview.generation, index: row.index, sourceId: row.sourceId, name: row.name,
+      generation: this.preview.generation, index: row.index, sourceId: row.sourceId,
+      name: row.supported && this.preview.willOverwrite(row.sourceId) ? `${row.name} · 将覆盖已有书源` : row.name,
       supported: row.supported, included: selected.has(row.index),
     }));
     this.candidateRows.syncRows(rows, (row: ImportListRow): string => `candidate:${row.index}:${row.sourceId}`,
@@ -421,9 +428,18 @@ struct SourceImportPane {
     const provider = this.importMode === 1 ? this.url.trim() : '';
     const text = this.importMode === 2 ? this.draft : await orchestrator.fetchDocument(this.identity, provider);
     if (text === undefined || !this.mounted || orchestrator !== this.host()) return;
-    this.preview.replace(orchestrator.sourceDocument(text, this.creating));
+    await this.bindImportPreview(orchestrator, text, provider);
+  }
+
+  private async bindImportPreview(orchestrator: SourceOrchestrator, text?: string, provider?: string): Promise<void> {
+    const generation = this.preview.generation;
+    const snapshot = await orchestrator.readImportTargets(this.identity);
+    if (!this.mounted || this.host() !== orchestrator || generation !== this.preview.generation || !snapshot) return;
+    const rows = text === undefined ? this.preview.candidates : orchestrator.sourceDocument(text, this.creating);
+    this.preview.replace(rows, snapshot);
     this.syncCandidates();
-    this.importedUrl = provider;
+    if (provider !== undefined) this.importedUrl = provider;
+    this.importResult = undefined;
     this.resultDetailExpanded = false;
   }
 
@@ -431,9 +447,8 @@ struct SourceImportPane {
     if (!this.mounted || !this.preview.canImport()) return;
     const strategy: SourceImportGroupStrategy = this.importStrategy === 0 ? 'preserve' : this.importStrategy === 1 ? 'fill' : 'all';
     const search = this.captureImportSearchAction?.();
-    const result = await orchestrator.commitImport(this.identity, {
-      candidates: this.preview.candidates,
-      includedIndexes: this.preview.includedRows,
+    const generation = this.preview.generation;
+    const result = await orchestrator.commitImport(this.identity, this.preview.commitRequest({
       strategy,
       groupId: this.importGroup,
       groupName: this.groupDraft,
@@ -441,9 +456,30 @@ struct SourceImportPane {
       subscribe: this.subscribeImport,
       subscriptionName: this.name,
       subscriptionUrl: this.importedUrl,
-    });
-    if (result === undefined || orchestrator !== this.host()) return;
+    }));
+    const current = (): boolean => this.mounted && this.isCurrent() && orchestrator === this.host() &&
+      generation === this.preview.generation;
+    if (!current()) return;
+    if (result === undefined) {
+      const id = orchestrator.current().original?.operationId;
+      if (id !== undefined && this.preview.ownsRecovery(id)) {
+        this.onPendingImport({
+          current: (operationId: string): boolean => current() && this.preview.ownsRecovery(operationId),
+          present: (receipt: SourceRecoveredImport): void => {
+            if (current() && this.preview.acceptRecovery(receipt)) this.showImportResult(receipt, search);
+          },
+        });
+      }
+      return;
+    }
+    this.preview.retainFailures(result.outcome);
+    this.showImportResult(result, search);
+  }
+
+  private showImportResult(result: SourceCommitImportOutcome, search?: () => void): void {
+    if (result.subscriptionSaved) this.subscribeImport = false;
     this.importResult = result.outcome;
+    this.resultDetailExpanded = result.outcome.failedCount > 0;
     this.offerSearchAction(result.outcome.sourceIds.length > 0 ? search : undefined);
     if (result.warningMessage !== undefined) this.onError(result.warningMessage);
   }
@@ -522,14 +558,18 @@ struct SourceImportPane {
         primaryEnabled: !this.busy,
         showCircle: true,
         circleFocusId: 'reader-source-v9-import-restart',
-        circleLabel: '继续导入',
-        circleIcon: 'plus',
+        circleLabel: this.importResult.failedCount > 0 ? '重新预览失败项' : '继续导入',
+        circleIcon: this.importResult.failedCount > 0 ? 'refresh' : 'plus',
         circleEnabled: !this.busy,
         circleOnLeft: true,
         viewportWidth: this.viewportWidth,
         horizontalGutter: false,
         onPrimary: (): void => { if (this.acceptsAction()) this.onReturnToCatalog(); },
-        onCircle: (): void => { if (this.acceptsAction()) this.resetImportFlow(); },
+        onCircle: (): void => {
+          if (!this.acceptsAction() || this.importResult === undefined) return;
+          if (this.importResult.failedCount === 0) this.resetImportFlow();
+          else void this.runTask((host): Promise<void> => this.bindImportPreview(host));
+        },
       });
     } else if (this.preview.candidates.length === 0) {
       SourceActionDock({
@@ -585,11 +625,11 @@ struct SourceImportPane {
               Column({ space: 12 }) {
                 Stack({ alignContent: Alignment.Center }) {
                   ReaderSymbolIcon({
-                    symbol: readerUiSymbol('check'), iconSize: 20,
+                    symbol: readerUiSymbol(this.importResult.failedCount > 0 ? 'info' : 'check'), iconSize: 20,
                     iconColor: readerAppColor('TOK_PRIMARY_DARK', this.scheme),
                   });
                 }.width(44).height(44).borderRadius(22).backgroundColor(readerAppColor('TOK_PRIMARY_SOFT', this.scheme));
-                Text(this.creating ? (this.importResult.addedCount === 1 ? '创建完成' : '未创建书源') : '导入完成')
+                Text(this.preview.resultTitle(this.importResult, this.creating))
                   .fontSize(17).lineHeight('23fp').fontWeight(600)
                   .fontColor(readerAppColor('TOK_INK', this.scheme));
                 Row({ space: 10 }) {
@@ -1361,6 +1401,7 @@ export struct SourceJourneySurface {
   @State private recoveryHeight: number = 0;
   @State private recovering: SourceRecoveryAttempt | undefined = undefined;
   private activeRecovery: SourceRecoveryRef | undefined;
+  private importRecovery: ImportRecoveryTarget | undefined;
   @State private pane: SourcePane = 'catalog';
   @State private underPane: SourcePane | undefined = undefined;
   @State private press: ReaderPressTarget | undefined = undefined;
@@ -1451,6 +1492,7 @@ export struct SourceJourneySurface {
     this.mounted = false;
     this.press = undefined;
     this.underPane = undefined;
+    this.importRecovery = undefined;
     this.transientFeedback.reset();
     this.clearPaneTimer();
     ++this.paneRevision;
@@ -1637,7 +1679,10 @@ export struct SourceJourneySurface {
   private setPane(next: SourcePane): void {
     if (this.addingGroupMembers && next !== 'group-detail') this.editGroupMembers(false);
     if (this.pane === 'review' && next !== 'review') this.reviews = [];
-    if (this.pane === 'import' && next !== 'import') this.creating = false;
+    if (this.pane === 'import' && next !== 'import') {
+      this.importRecovery = undefined;
+      this.creating = false;
+    }
     if (this.pane === 'groups' && next !== 'groups') {
       this.editingGroup = undefined;
       this.groupDraft = '';
@@ -3048,6 +3093,7 @@ export struct SourceJourneySurface {
           acceptsAction: (): boolean => this.acceptsAction(),
           runTask: (action: (host: SourceOrchestrator) => Promise<void>): Promise<void> => this.run(action),
           captureImportSearchAction: this.captureImportSearchAction,
+          onPendingImport: (target: ImportRecoveryTarget): void => { this.importRecovery = target; },
           offerSearchAction: $$.passive === true
             ? (_action: (() => void) | undefined): void => {}
             : (action: (() => void) | undefined): void => this.presentation.offerSearchAction(this.identity, action),
@@ -3220,7 +3266,15 @@ export struct SourceJourneySurface {
     if (!this.acceptsAction() || !visible()) return;
     this.recovering = { operationId: ref.operationId, retry };
     try {
-      await this.run((host): Promise<void> => host.loadOriginal(ref.identity, retry, ref.operationId, generation, visible));
+      const target = this.importRecovery;
+      const current = (): boolean => target === this.importRecovery && target?.current(ref.operationId) === true;
+      await this.run(async (host): Promise<void> => {
+        const receipt = await host.loadOriginal(ref.identity, retry, ref.operationId, generation, visible, current);
+        if (receipt !== undefined && current()) {
+          this.importRecovery = undefined;
+          target?.present(receipt);
+        }
+      });
     } finally {
       if (this.mounted) this.recovering = undefined;
     }

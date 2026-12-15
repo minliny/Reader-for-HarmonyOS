@@ -184,3 +184,116 @@ test('old callbacks cannot publish after a row settles, a retry starts or the sa
   assert.equal(preview.stage, '');
   assert.equal(preview.canImport(), true);
 });
+
+function importBaseline() {
+  return {
+    revision: 4, listReadFailed: false,
+    catalog: { version: 1 as const, revision: 9, groups: [], memberships: [
+      { sourceId: 'https://a.example.test', groupId: '', locallyAssigned: false },
+    ] },
+    sources: [{ sourceId: 'https://a.example.test', name: 'Old A', baseUrl: 'https://a.example.test',
+      enabled: true, enabledExplore: false, category: 'novel' as const, sourceVersion: 'a'.repeat(64) }],
+  };
+}
+
+test('import binds versions at preview publication, even when toggled back without checking', () => {
+  const baseline = importBaseline();
+  const preview = new SourceImportPreview();
+  preview.replace(candidates(), baseline);
+  baseline.sources[0].sourceVersion = 'b'.repeat(64);
+  baseline.catalog.revision++;
+  baseline.revision++;
+  preview.toggle(preview.generation, 0);
+  preview.toggle(preview.generation, 0);
+  const request = preview.commitRequest({ strategy: 'preserve' });
+  assert.equal(request.expectedListRevision, 4);
+  assert.equal(request.expectedCatalogRevision, 9);
+  assert.deepEqual(request.expectedSourceVersions, { 'https://a.example.test': 'a'.repeat(64) });
+  assert.deepEqual(request.includedIndexes, [1, 0]);
+  assert.equal(preview.willOverwrite('https://a.example.test'), true);
+  assert.equal(preview.willOverwrite('https://b.example.test'), false);
+  preview.replace(candidates('new A'), baseline);
+  assert.equal(preview.commitRequest({ strategy: 'preserve' }).expectedSourceVersions?.['https://a.example.test'], 'b'.repeat(64));
+});
+
+test('unknown versions, an incomplete read and inconsistent memberships do not become unconditional imports', () => {
+  for (const state of ['blank', 'malformed', 'absent from list', 'absent from catalog', 'read failure', 'no preview']) {
+    const baseline = importBaseline();
+    if (state === 'blank') baseline.sources[0].sourceVersion = '';
+    if (state === 'malformed') baseline.sources[0].sourceVersion = 'not-a-hash';
+    if (state === 'absent from list') baseline.sources = [];
+    if (state === 'absent from catalog') baseline.catalog.memberships = [];
+    if (state === 'read failure') baseline.listReadFailed = true;
+    const preview = new SourceImportPreview();
+    preview.replace(candidates(), state === 'no preview' ? undefined : baseline);
+    assert.throws(() => preview.commitRequest({ strategy: 'preserve' }), /重新/, state);
+    if (state === 'read failure' || state === 'no preview') continue;
+    preview.toggle(preview.generation, 0);
+    assert.deepEqual(preview.commitRequest({ strategy: 'preserve' }).includedIndexes, [1]);
+  }
+});
+
+test('partial confirmation retains only rejected original indexes until an explicit new preview', () => {
+  const preview = new SourceImportPreview();
+  const rows = candidates();
+  rows[1].index = 7;
+  preview.replace(rows, importBaseline());
+  const rejected = { index: 7, sourceId: rows[1].sourceId, status: 'failed' as const, error: 'changed' };
+  const mixed = {
+    revision: 10, addedCount: 0, updatedCount: 1, failedCount: 1,
+    sourceIds: [rows[0].sourceId],
+    results: [{ index: 0, sourceId: rows[0].sourceId, status: 'imported' as const }, rejected],
+    failures: [{ index: 7, sourceId: rows[1].sourceId, message: 'changed' }],
+  };
+  assert.equal(preview.resultTitle(mixed, false), '部分书源导入失败');
+  preview.retainFailures(mixed);
+  assert.deepEqual(preview.includedRows, [7]);
+  assert.deepEqual(preview.candidates.map(row => row.name), ['B']);
+  assert.throws(() => preview.commitRequest({ strategy: 'preserve' }), /重新/);
+  preview.replace(preview.candidates, importBaseline());
+  const reviewed = preview.commitRequest({ strategy: 'preserve' });
+  assert.deepEqual(reviewed.includedIndexes, [7]);
+  assert.deepEqual(reviewed.candidates.map(row => row.sourceId), [rows[1].sourceId]);
+  const failed = { ...mixed, updatedCount: 0, sourceIds: [], results: [rejected] };
+  assert.equal(preview.resultTitle(failed, false), '未导入书源');
+  assert.equal(preview.resultTitle(failed, true), '未创建书源');
+  preview.retainFailures(failed);
+  assert.deepEqual(preview.includedRows, [7]);
+  const success = { ...mixed, failedCount: 0, failures: [], results: [mixed.results[0]] };
+  assert.equal(preview.resultTitle(success, false), '导入完成');
+  preview.retainFailures(success);
+  assert.deepEqual(preview.includedRows, []);
+});
+
+test('a grouped receipt belongs only to its pending operation and unchanged preview', () => {
+  const rows = candidates();
+  const receipt = {
+    operationId: 'import-1',
+    outcome: {
+      revision: 10, addedCount: 1, updatedCount: 0, failedCount: 1, sourceIds: [rows[1].sourceId],
+      results: [{index: 0, sourceId: rows[0].sourceId, status: 'failed' as const, error: 'changed'},
+        {index: 1, sourceId: rows[1].sourceId, status: 'imported' as const}],
+      failures: [{index: 0, sourceId: rows[0].sourceId, message: 'changed'}],
+    },
+  };
+  for (const mode of ['same', 'replacement', 'back', 'late', 'retired', 'reopened', 'another request']) {
+    const preview = new SourceImportPreview();
+    preview.replace(rows, importBaseline());
+    const request = preview.commitRequest({strategy: 'preserve'});
+    if (mode !== 'late') request.onPending?.(receipt.operationId);
+    if (mode === 'replacement' || mode === 'late') preview.replace(candidates('new A'), importBaseline());
+    if (mode === 'late') request.onPending?.(receipt.operationId);
+    if (mode === 'back') {
+      preview.toggle(preview.generation, 1);
+      preview.toggle(preview.generation, 1);
+    }
+    if (mode === 'another request') preview.commitRequest({strategy: 'preserve'}).onPending?.('import-2');
+    if (mode === 'retired' || mode === 'reopened') preview.replace([]);
+    if (mode === 'reopened') preview.replace(rows, importBaseline());
+    const before = preview.candidates.slice();
+    assert.equal(preview.acceptRecovery({...receipt, operationId: 'unrelated'}), false);
+    assert.equal(preview.acceptRecovery(receipt), mode === 'same', mode);
+    assert.deepEqual(preview.candidates, mode === 'same' ? [rows[0]] : before, mode);
+    assert.equal(preview.acceptRecovery(receipt), false);
+  }
+});
