@@ -1914,13 +1914,24 @@ test('R2-E #2/#3 (ETS SDK AST): SharedDownloadScene aligns cached refresh failur
   assert.equal(iconProps.includes('actionEnabled: this.menuEnabled'), true);
   assert.equal(iconProps.includes('actionEnabled: true'), false);
 
-  // 2. SharedDownloadScene passes menuEnabled: this.detail()?.confirmed === true to SharedDownloadChapterRow
+  // 2. Follow the chapter menu's actual guard. Confirmation alone must not
+  // grant a chapter action for a book whose current media is ineligible.
   const sceneChapterRows = etsComponents(sceneTree, 'SharedDownloadChapterRow');
   assert.equal(sceneChapterRows.length, 1);
-  assert.equal(
-    (sceneChapterRows[0].arguments?.[0]?.getText() ?? '').includes('menuEnabled: this.detail()?.confirmed === true'),
-    true,
-  );
+  assert.equal(nodeProperties(sceneChapterRows[0].arguments[0]).menuEnabled, 'this.canManageChapters()');
+  const guard = method(sceneTree, 'canManageChapters').body.statements;
+  assert.equal(guard.length, 2);
+  assert.ok(ts.isVariableStatement(guard[0]) && ts.isReturnStatement(guard[1]));
+  const declarations = guard[0].declarationList.declarations;
+  assert.equal(declarations.length, 1);
+  assert.equal(declarations[0].initializer.getText(), 'this.detail()');
+  const book = declarations[0].name.getText();
+  const check = guard[1].expression;
+  assert.ok(ts.isBinaryExpression(check) && check.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken);
+  assert.ok(ts.isBinaryExpression(check.left) && check.left.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken);
+  assert.equal(check.left.left.getText(), `${book} !== undefined`);
+  assert.equal(check.left.right.getText(), `${book}.confirmed`);
+  assert.equal(check.right.getText(), `canSelectDownloadBook(${book})`);
 
   // 3. ReaderRecoveryNotice is strictly reserved for coordinatorRecoveryNotice (no ReaderRecoveryGroup / no refresh ReaderRecoveryNotice)
   const recoveryNotices = etsComponents(sceneTree, 'ReaderRecoveryNotice');
