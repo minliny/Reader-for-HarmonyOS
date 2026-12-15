@@ -51,21 +51,20 @@ import { ReaderDialogHost } from '../../../ui/surfaces/ReaderDialogHost';
 import { DialogActionView, ReaderDialogSurface, readerDialogCardTransition, readerDialogScrimTransition } from '../../../ui/surfaces/ReaderDialogSurface';
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import type { BookSource, SourceCheckOutcome, SourceGroupCatalogData, SourceGroupRecord, SourceGroupAction,
-  SourceImportCandidate, SourceImportGroupStrategy, SourceGroupedImportOutcome, SourceGroupedImportRow,
-  SourceImportFailure } from '../../../common/SourceContracts';
+  SourceImportCandidate, SourceImportGroupStrategy, SourceGroupedImportOutcome } from '../../../common/SourceContracts';
 import type { SourceLoginFormState } from '../../../common/SourceLoginSession';
 import type { ManagedRuleSubscription, RuleSourceChange, RuleSourceChangeKind, RuleSubscriptionDraft } from '../../../common/RulesManagementContracts';
 import { SourceOrchestrator, type SourceV9CheckOptions, type SourceSubscriptionReview,
   type SourceManagementSnapshot } from '../application/SourceOrchestrator';
 import { EMPTY_SOURCE_JOURNEY, SourceJourneyPresentation, type SourceJourneySnapshot } from '../presentation/SourceJourneyPresentation';
 
-import { projectSourceCatalog, projectSourceRecoveryNotice, sourceCatalogKey, sourceCatalogChanged,
+import { projectGroupedImportDetailRows, projectSourceCatalog, projectSourceRecoveryNotice, sourceCatalogKey, sourceCatalogChanged,
   sourceVisibleSelection, sourceFooterEnabled, sourceGroupAvailable, sourceDeleteCurrent, type SourceDeleteRequest,
   sourceDisplayDomain, sourceGroupRows, sourceGroupKey, sourceGroupChanged, sourceGroupCounts, sourceGroupNameError,
   createSourceGroupCountsCache, resolveSourceCatalogLayerInteractive, resolveSourceFilterSheetLayout,
   sourceMoreMenuActionEnabled, sourceReviewSelectionPolicy, sourceRowActionEligibility, sourceStatusCounts,
-  type SourceFilterSheetLayout, type SourceGroupListRow, type SourceGroupCountSummary, type SourceMoreMenuAction,
-  type SourceRecoveryNoticeProjection, type SourceRowActionState, type SourceStatusCounts,
+  type SourceFilterSheetLayout, type SourceGroupListRow, type SourceGroupCountSummary, type SourceGroupedImportDetailRow,
+  type SourceMoreMenuAction, type SourceRecoveryNoticeProjection, type SourceRowActionState, type SourceStatusCounts,
   type SourceCatalogRowData, type SourceCatalogProjection, type SourceFooterAction,
   type SourceFooterState } from '../application/SourceCatalogPolicy';
 import { SourceActionDock, sourceActionDockHeight, SourceBatchDockAction, SourceBatchFloatingDock } from './SourceActionDock';
@@ -332,6 +331,7 @@ struct SourceImportPane {
   @Prop scrollCancelSeq: number = 0;
   private readonly candidateRows = new ReaderArrayDataSource<ImportListRow>();
   private readonly groups = new ReaderArrayDataSource<SourceGroupListRow>();
+  private readonly resultRows = new ReaderArrayDataSource<SourceGroupedImportDetailRow>();
   @Prop scheme: string = 'day';
   @Prop busy: boolean = false;
   @Prop @Watch('syncGroups') catalog: SourceGroupCatalogData | undefined = undefined;
@@ -356,12 +356,13 @@ struct SourceImportPane {
   @State private importStrategy: number = 0;
   @State @Watch('syncGroups') private importGroup: string = '';
   @State private groupDraft: string = '';
-  @State private importResult: SourceGroupedImportOutcome | undefined = undefined;
+  @State @Watch('syncResultRows') private importResult: SourceGroupedImportOutcome | undefined = undefined;
   @State private checking: boolean = false;
   @State private checkStage: string = '';
   @State private reports: SourceCheckOutcome[] = [];
-  @State private resultDetailExpanded: boolean = false;
+  @State @Watch('syncResultRows') private resultDetailExpanded: boolean = false;
   private previewGeneration: number = 0;
+  private resultGeneration: number = 0;
   private importedUrl: string = '';
   private checkGeneration: number = 0;
   private mounted: boolean = false;
@@ -392,6 +393,18 @@ struct SourceImportPane {
     this.candidateRows.syncRows(rows, (row: ImportListRow): string => `candidate:${row.index}:${row.sourceId}`,
       (a: ImportListRow, b: ImportListRow): boolean => a.generation !== b.generation ||
         a.name !== b.name || a.included !== b.included || a.supported !== b.supported);
+  }
+
+  private syncResultRows(): void {
+    const rows = this.resultDetailExpanded
+      ? projectGroupedImportDetailRows(this.importResult, ++this.resultGeneration)
+      : [];
+    this.resultRows.syncRows(
+      rows,
+      (row: SourceGroupedImportDetailRow): string => `result:${row.index}:${row.sourceId}`,
+      (a: SourceGroupedImportDetailRow, b: SourceGroupedImportDetailRow): boolean =>
+        a.generation !== b.generation || a.title !== b.title || a.statusLabel !== b.statusLabel || a.failed !== b.failed,
+    );
   }
 
   aboutToDisappear(): void {
@@ -618,50 +631,22 @@ struct SourceImportPane {
                 .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
                 .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
                 .alignItems(HorizontalAlign.Center);
-              if (this.importResult.results.length + this.importResult.failures.length > 0) {
-                Column() {
-                  Button({ type: ButtonType.Normal, stateEffect: false }) {
-                    Row() {
-                      Text(`导入详情 (${this.importResult.results.length + this.importResult.failures.length})`)
-                        .fontSize(13).lineHeight('18fp').fontWeight(600).layoutWeight(1)
-                        .fontColor(readerAppColor('TOK_INK', this.scheme));
-                      ReaderSymbolIcon({
-                        symbol: readerUiSymbol(this.resultDetailExpanded ? 'chevronUp' : 'chevronDown'), iconSize: 14,
-                        iconColor: readerAppColor('TOK_MUTED', this.scheme),
-                      });
-                    }.width('100%').padding({ left: 14, right: 14, top: 12, bottom: 12 }).alignItems(VerticalAlign.Center);
-                  }
-                    .width('100%').backgroundColor(Color.Transparent)
-                    .onClick((): void => { this.resultDetailExpanded = !this.resultDetailExpanded; });
-                  if (this.resultDetailExpanded) {
-                    Column({ space: 6 }) {
-                      ForEach(this.importResult.results, (row: SourceGroupedImportRow): void => {
-                        Row({ space: 8 }) {
-                          Text(row.name || row.sourceId).fontSize(12).lineHeight('16fp').layoutWeight(1)
-                            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-                            .fontColor(readerAppColor('TOK_INK', this.scheme));
-                          Text(row.status === 'imported' ? '已导入' : (row.error || '失败'))
-                            .fontSize(12).lineHeight('16fp').flexShrink(0)
-                            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-                            .fontColor(readerAppColor(row.status === 'imported' ? 'TOK_MUTED' : 'TOK_DANGER', this.scheme));
-                        }.width('100%');
-                      }, (row: SourceGroupedImportRow): string => `result:${row.index}:${row.sourceId}`);
-                      ForEach(this.importResult.failures, (item: SourceImportFailure): void => {
-                        Row({ space: 8 }) {
-                          Text(item.sourceId || `第 ${item.index + 1} 项`).fontSize(12).lineHeight('16fp').layoutWeight(1)
-                            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-                            .fontColor(readerAppColor('TOK_INK', this.scheme));
-                          Text(item.message || '失败').fontSize(12).lineHeight('16fp').flexShrink(0)
-                            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-                            .fontColor(readerAppColor('TOK_DANGER', this.scheme));
-                        }.width('100%');
-                      }, (item: SourceImportFailure): string => `failure:${item.index}:${item.sourceId}`);
-                    }.width('100%').padding({ left: 14, right: 14, top: 8, bottom: 12 })
-                      .border({ width: { top: TOK_BORDER_W }, color: readerAppColor('TOK_LINE', this.scheme) });
-                  }
-                }.width('100%').borderRadius(14).clip(true)
+              if (this.importResult.results.length > 0) {
+                Button({ type: ButtonType.Normal, stateEffect: false }) {
+                  Row() {
+                    Text(`导入详情 (${this.importResult.results.length})`)
+                      .fontSize(13).lineHeight('18fp').fontWeight(600).layoutWeight(1)
+                      .fontColor(readerAppColor('TOK_INK', this.scheme));
+                    ReaderSymbolIcon({
+                      symbol: readerUiSymbol(this.resultDetailExpanded ? 'chevronUp' : 'chevronDown'), iconSize: 14,
+                      iconColor: readerAppColor('TOK_MUTED', this.scheme),
+                    });
+                  }.width('100%').padding({ left: 14, right: 14, top: 12, bottom: 12 }).alignItems(VerticalAlign.Center);
+                }
+                  .width('100%').borderRadius(14)
                   .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
-                  .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) });
+                  .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
+                  .onClick((): void => { this.resultDetailExpanded = !this.resultDetailExpanded; });
               }
             } else if (this.candidates.length === 0) {
               if (this.creating) {
@@ -753,6 +738,26 @@ struct SourceImportPane {
             }
           }.width('100%').alignItems(HorizontalAlign.Start);
         }
+        if (this.importResult !== undefined && this.resultDetailExpanded && this.importResult.results.length > 0) {
+          LazyForEach(this.resultRows, (row: SourceGroupedImportDetailRow): void => {
+            ListItem() {
+              Row({ space: 8 }) {
+                Text(row.title).fontSize(12).lineHeight('16fp').layoutWeight(1)
+                  .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .fontColor(readerAppColor('TOK_INK', this.scheme));
+                Text(row.statusLabel)
+                  .fontSize(12).lineHeight('16fp').flexShrink(0)
+                  .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .fontColor(readerAppColor(row.failed ? 'TOK_DANGER' : 'TOK_MUTED', this.scheme));
+              }
+                .width('100%')
+                .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+                .borderRadius(12)
+                .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
+                .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) });
+            }
+          }, (row: SourceGroupedImportDetailRow): string => this.resultRows.renderKey(row));
+        }
         if (this.importResult === undefined && this.candidates.length > 0) {
           LazyForEach(this.candidateRows, (row: ImportListRow): void => {
             ListItem() {
@@ -831,7 +836,7 @@ struct SourceImportPane {
             }.width('100%').alignItems(HorizontalAlign.Start);
           }
         }
-      }.width('100%').height('100%').contentEndOffset(92).scrollBar(BarState.Off)
+      }.width('100%').height('100%').contentEndOffset(92).cachedCount(8).scrollBar(BarState.Off)
         .onDidScroll((): void => this.onDetailScroll());
       Column() {
         this.importFloatingDock();
@@ -3307,12 +3312,12 @@ export struct SourceJourneySurface {
         topSafeInset: this.headerTopSafeInset, bottomSafeInset: this.bottomSafeInset(),
         leftSafeInset: readerInteractiveSafeLeft(ReaderWindowCoordinator.metrics()),
         rightSafeInset: readerInteractiveSafeRight(ReaderWindowCoordinator.metrics()),
-        menuId: this.pane === 'catalog' && !this.batch ? `${this.focus}:tools:header` : '',
-        menuEnabled: !this.groupPanel && this.footerEnabled('more'),
+        menuId: resolveSourceCatalogLayerInteractive(this.pane, 'catalog', this.paneMoving) && !this.batch ? `${this.focus}:tools:header` : '',
+        menuEnabled: resolveSourceCatalogLayerInteractive(this.pane, 'catalog', this.paneMoving) && !this.groupPanel && this.footerEnabled('more'),
         batchMode: this.batch && (this.pane === 'catalog' || this.pane === 'group-detail'),
         batchAllSelected: this.visibleCount > 0 && this.selection.length >= this.visibleCount,
         batchSelectAllEnabled: this.footerEnabled('all'),
-        menuVisible: this.more && this.pane === 'catalog' && !this.batch,
+        menuVisible: this.more && resolveSourceCatalogLayerInteractive(this.pane, 'catalog', this.paneMoving) && !this.batch,
         inputEnabled: this.inputEnabled, contentCovered: this.headerObscured(),
         topFadeProgress: this.topFadeProgress,
         onBack: (): void => { if (this.current() && !this.consumeBack()) this.onBack(); },
@@ -3322,7 +3327,7 @@ export struct SourceJourneySurface {
         content: (): void => { this.contentWithRecovery(); },
       });
       ReaderBottomSheet({
-        visible: this.rowActionSource !== undefined && this.current(),
+        visible: this.rowActionSource !== undefined && !this.paneMoving && this.current(),
         specId: 'bookshelf-book-action',
         nativeId: 'reader-source-row-actions',
         scheme: this.scheme,
@@ -3334,7 +3339,7 @@ export struct SourceJourneySurface {
         onRequestClose: (): void => { this.rowActionSource = undefined; this.publishBack(); },
       });
       ReaderBottomSheet({
-        visible: this.more && this.pane === 'catalog' && !this.batch && this.current(),
+        visible: this.more && resolveSourceCatalogLayerInteractive(this.pane, 'catalog', this.paneMoving) && !this.batch && this.current(),
         specId: 'bookshelf-book-action',
         nativeId: 'reader-source-more-sheet',
         scheme: this.scheme,
@@ -3346,7 +3351,7 @@ export struct SourceJourneySurface {
         onRequestClose: (): void => { this.more = false; this.publishBack(); },
       });
       ReaderBottomSheet({
-        visible: this.groupPanel && this.pane === 'catalog' && this.current(),
+        visible: this.groupPanel && resolveSourceCatalogLayerInteractive(this.pane, 'catalog', this.paneMoving) && this.current(),
         specId: 'download-sheet',
         nativeId: 'reader-source-filter-sheet',
         scheme: this.scheme,

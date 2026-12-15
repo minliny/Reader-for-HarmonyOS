@@ -10,7 +10,7 @@ import { ReaderDelayedRowPress, readerAnimatePress, readerPressOpacity, readerPr
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import type { ReaderUiSymbolKind } from '../../../ui/foundation/ReaderUiSymbolCatalog';
-import { sourceCheckTone, sourceDisplayDomain } from '../application/SourceCatalogPolicy';
+import { sourceCheckTone, sourceDisplayDomain, sourceLoginAccessibilityText } from '../application/SourceCatalogPolicy';
 
 @Component
 export struct SourceSelectionMark {
@@ -155,12 +155,6 @@ export struct SourceCatalogRow {
     return 'TOK_MUTED';
   }
 
-  private loginTitle(): string {
-    if (this.source.loginState === 'verified') return '已登录';
-    if (this.source.loginState === 'expired') return '需登录验证';
-    return '未登录';
-  }
-
   private rowHeight(): number {
     return this.fontScale >= 1.6
       ? readerScaledControlHeight(84, 52, this.fontScale)
@@ -272,7 +266,7 @@ export struct SourceCatalogRow {
             .scale(readerPressScale(this.pressed === 'login', this.reduceMotion))
             .opacity(readerPressOpacity(this.pressed === 'login', this.reduceMotion))
             .enabled(!this.busy)
-            .accessibilityText(`${this.loginTitle()}，打开 ${this.source.name} 登录页`)
+            .accessibilityText(sourceLoginAccessibilityText(this.source.name, this.source.loginState))
             .onTouch((event: TouchEvent): void => {
               event.stopPropagation();
               this.rowPress.observe(event, 'login', this.pressEnabled && this.acceptsAction());

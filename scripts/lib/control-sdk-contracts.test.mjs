@@ -1786,3 +1786,16 @@ test('P1-B #5 SourceJourneySurface filter trigger restores press feedback and fi
   const footerMethod = method(journeyTree, 'groupSelectorSheetFooter');
   assert.equal(componentsInNode(footerMethod, 'SourceActionButton').length, 2);
 });
+
+test('P1-B2 #1 SourceCatalogRow expresses unknown loginState honestly via sourceLoginAccessibilityText without 未登录', () => {
+  const rowTree = source('features/source/ui/SourceCatalogRow');
+  const stringLiterals = findNodes(rowTree, ts.isStringLiteralLike).map(n => n.text);
+  assert.equal(stringLiterals.includes('未登录'), false,
+    'SourceCatalogRow must never label unknown loginState as 未登录');
+  const loginBtn = componentAttributes(rowTree, 'Button')
+    .find(({ attributes }) => attributes.get('id')?.getText().includes('reader-source-login:'));
+  assert.ok(loginBtn, 'reader-source-login Button must exist');
+  const a11yText = loginBtn.attributes.get('accessibilityText')?.getText() ?? '';
+  assert.match(a11yText, /sourceLoginAccessibilityText\(this\.source\.name,\s*this\.source\.loginState\)/,
+    'login pill accessibilityText must delegate to sourceLoginAccessibilityText');
+});
