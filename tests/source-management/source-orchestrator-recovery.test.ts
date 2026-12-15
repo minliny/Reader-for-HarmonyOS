@@ -1446,6 +1446,41 @@ test('P0-B: beginLogin and openLoginPage surface diagnosable errors for relative
     loginInspection = { sourceId: 'src-rel', mode: 'webview', fields: [], loginUrl: 'https://book.example/login' };
     assert.equal(await host.beginLogin('p0b-login', { ...src, loginUrl: 'https://book.example/login' }), undefined);
     assert.equal(openedCount, 1);
+
+    // P0-B2 Boundary 3.1: plain ArkWeb CANCELLED hostFailure object and inspectLogin cancellation also settle cleanly.
+    const cancelHost = new SourceOrchestrator({
+      ...createOwner(),
+      inspectLogin: async () => loginInspection,
+      sourceHost: {
+        ...createOwner().sourceHost,
+        openSourceLogin: async () => {
+          throw { code: 'CANCELLED', message: 'webview.evaluateJavaScript cancelled', retryable: false };
+        },
+      },
+    } as never);
+    cancelHost.attach('p0b2-cancel-obj', () => true, () => {});
+    try {
+      await flushAsyncReads();
+      assert.equal(await cancelHost.beginLogin('p0b2-cancel-obj', { ...src, loginUrl: 'https://book.example/login' }), undefined);
+      assert.notEqual(cancelHost.current().statusKind, 'error');
+    } finally {
+      cancelHost.detach('p0b2-cancel-obj');
+    }
+
+    const inspectCancelHost = new SourceOrchestrator({
+      ...createOwner(),
+      inspectLogin: async () => {
+        throw { error: { code: 'CANCELLED', message: 'webview.evaluateJavaScript cancelled' } };
+      },
+    } as never);
+    inspectCancelHost.attach('p0b2-inspect-cancel', () => true, () => {});
+    try {
+      await flushAsyncReads();
+      assert.equal(await inspectCancelHost.beginLogin('p0b2-inspect-cancel', { ...src, loginUrl: 'https://book.example/login' }), undefined);
+      assert.notEqual(inspectCancelHost.current().statusKind, 'error');
+    } finally {
+      inspectCancelHost.detach('p0b2-inspect-cancel');
+    }
   } finally {
     host.detach('p0b-login');
   }

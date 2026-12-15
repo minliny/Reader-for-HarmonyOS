@@ -53,7 +53,11 @@ import { errorMessageOf } from '../../../common/ErrorMessage';
 import type { BookSource, SourceCheckOutcome, SourceGroupCatalogData, SourceGroupRecord, SourceGroupAction,
   SourceImportCandidate, SourceImportGroupStrategy, SourceGroupedImportOutcome, SourceGroupedImportRow,
   SourceImportFailure } from '../../../common/SourceContracts';
-import type { SourceLoginFormState } from '../../../common/SourceLoginSession';
+import {
+  isLoginCancelledError,
+  resolveSourceLoginFailureMessage,
+  type SourceLoginFormState,
+} from '../../../common/SourceLoginSession';
 import type { ManagedRuleSubscription, RuleSourceChange, RuleSourceChangeKind, RuleSubscriptionDraft } from '../../../common/RulesManagementContracts';
 import { SourceOrchestrator, type SourceV9CheckOptions, type SourceSubscriptionReview,
   type SourceManagementSnapshot } from '../application/SourceOrchestrator';
@@ -1735,7 +1739,7 @@ export struct SourceJourneySurface {
     this.busy = true;
     this.error = '';
     try { await action(host); }
-    catch (error) { if (this.mounted && this.host() === host) this.error = errorMessageOf(error); }
+    catch (error) { if (this.mounted && this.host() === host && !isLoginCancelledError(error)) this.error = errorMessageOf(error); }
     finally { if (this.mounted) this.busy = false; }
   }
 
@@ -1800,7 +1804,8 @@ export struct SourceJourneySurface {
         }
       } catch (error) {
         if (!this.mounted || this.host() !== host) return;
-        const message = errorMessageOf(error);
+        const message = resolveSourceLoginFailureMessage(error);
+        if (message === undefined) return;
         if (this.snapshot().sources.length > 0 && (this.pane === 'catalog' || this.pane === 'group-detail')) {
           this.transientFeedback.show(
             (): Object => this.getUIContext(),

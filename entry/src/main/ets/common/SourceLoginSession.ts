@@ -1,4 +1,5 @@
 import type { JsonObject } from '@reader/core-harmony';
+import { errorMessageOf, isLoginCancelledError } from './ErrorMessage';
 import { httpUrlHostname, redactedHttpUrl } from './network/HttpUrlSanitizer';
 import type {
   SourceLoginField,
@@ -224,9 +225,11 @@ export function assertInteractiveLoginUrl(rawUrl: string, baseUrl?: string): str
   );
 }
 
-export function isLoginCancelledError(error: unknown): boolean {
-  if (error === null || typeof error !== 'object') return false;
-  return (error as Record<string, unknown>)['code'] === 'CANCELLED';
+export { isLoginCancelledError };
+
+export function resolveSourceLoginFailureMessage(error: unknown): string | undefined {
+  if (isLoginCancelledError(error)) return undefined;
+  return errorMessageOf(error);
 }
 
 // The recorded source identity plus complete loginUrl of src-669-d510a10eb1ba.json
