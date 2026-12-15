@@ -117,8 +117,24 @@ const shim = new Map([
       return { revision: revision + 1, addedCount: items.length, updatedCount: 0, failedCount: 0, sourceIds: items.map(row => row.sourceId), results: [], failures: [] };
     }
     sameSubscriptionProvider(left, right) { return left === right; }
-    prepareGroupedSourceDocument() { return { items: [], failures: [], filteredUnsupportedCount: 0 }; }
-    async readSourceDefinition() { return undefined; }
+    prepareGroupedSourceDocument(text) {
+      if (this.owner.prepareGroupedSourceDocument) return this.owner.prepareGroupedSourceDocument(text);
+      return { items: [], failures: [], filteredUnsupportedCount: 0 };
+    }
+    async importBookSourceDocument(text, current) {
+      if (this.owner.importBookSourceDocument) return this.owner.importBookSourceDocument(text, current);
+      return { importedCount: 0, sourceIds: [], failedCount: 0, failures: [] };
+    }
+    async saveEditableSource(sourceId, draft, identifyOriginal, current) {
+      if (this.owner.saveEditableSource) return this.owner.saveEditableSource(sourceId, draft, identifyOriginal, current);
+    }
+    async overwriteSubscriptionSource(sourceId, candidate, expectedVersion, current) {
+      if (this.owner.overwriteSubscriptionSource) return this.owner.overwriteSubscriptionSource(sourceId, candidate, expectedVersion, current);
+    }
+    async readSourceDefinition(sourceId, current) {
+      if (this.owner.readSourceDefinition) return this.owner.readSourceDefinition(sourceId, current);
+      return undefined;
+    }
     async submitLogin(_sourceId, values, _action, responseBody) {
       globalThis.__sourceOrchTest.loginCalls.push({ values, responseBody });
       if (responseBody === undefined && globalThis.__sourceOrchTest.phase1Request() !== undefined) {
@@ -2565,4 +2581,905 @@ test('U05 production wiring: SourceOrchestrator.checkSession survives detach/she
   dA4.reject(new Error('shutdown A'));
   dB4.reject(new Error('shutdown B'));
   await run4;
+});
+
+test('Audit A 1.2: deleteSources removes confirmed deletions before refreshAfterMutation, blocks stale readback/re-writes, and offers read-only retry', async () => {
+  currentSnapshot = { blocked: false, method: '', message: '' };
+  const fixture = (globalThis as Record<string, unknown>).__sourceOrchTest as { nextCatalog?: () => unknown };
+  const previousCatalog = fixture.nextCatalog;
+
+  const src1 = { sourceId: 'src-1', name: 'Source 1', baseUrl: 'https://s1.example', enabled: true, enabledExplore: false, category: 'novel' as const, group: 'G1', sourceVersion: 'v1' };
+  const src2 = { sourceId: 'src-2', name: 'Source 2', baseUrl: 'https://s2.example', enabled: true, enabledExplore: false, category: 'novel' as const, group: 'G1', sourceVersion: 'v2' };
+
+  let deleteWrites = 0;
+  let toggleWrites = 0;
+  let groupWrites = 0;
+  let loadMode: 'initial' | 'stale-slow' | 'post-fail' | 'recovered' = 'initial';
+  const staleStarted = Promise.withResolvers<void>();
+  const releaseStale = Promise.withResolvers<Array<typeof src1>>();
+  const postReadStarted = Promise.withResolvers<void>();
+  const releasePostRead = Promise.withResolvers<void>();
+  let catalogState = {
+    version: 1,
+    revision: 4,
+    groups: [{ groupId: 'g1', name: 'G1' }],
+    memberships: [
+      { sourceId: 'src-1', groupId: 'g1', locallyAssigned: true },
+      { sourceId: 'src-2', groupId: 'g1', locallyAssigned: true },
+    ],
+  };
+  fixture.nextCatalog = () => catalogState;
+
+  const owner = {
+    ...createOwner(),
+    async loadSources() {
+      if (loadMode === 'initial') return [src1, src2];
+      if (loadMode === 'stale-slow') {
+        staleStarted.resolve();
+        return releaseStale.promise;
+      }
+      if (loadMode === 'post-fail') {
+        postReadStarted.resolve();
+        await releasePostRead.promise;
+        throw new Error('source.list readback timeout');
+      }
+      return [src2];
+    },
+    async deleteSources(ids: string[]) {
+      deleteWrites += 1;
+      assert.deepEqual(ids, ['src-1']);
+      loadMode = 'post-fail';
+      return { deletedCount: 1, cookieCleanupFailures: 0 };
+    },
+    async updateSource() {
+      toggleWrites += 1;
+      return 'v-new';
+    },
+    async mutateSourceGroup(input: Record<string, unknown>) {
+      groupWrites += 1;
+      return { version: 1, revision: (input.expectedRevision as number) + 1, action: input.action, groupId: 'g1', affectedSourceIds: [] };
+    },
+  };
+
+  const host = new SourceOrchestrator(owner as never);
+  host.attach('audit-12-delete', () => true, () => {});
+  try {
+    await flushAsyncReads();
+    assert.deepEqual(host.current().sources.map((s) => s.sourceId), ['src-1', 'src-2']);
+
+    const checkSession = host.checkSession();
+    checkSession.open(['src-1', 'src-2'], host.current().sources);
+    assert.deepEqual(checkSession.snapshot().items.map((i) => i.source.sourceId), ['src-1', 'src-2']);
+
+    // Start an in-flight pre-write reload that will resolve late with pre-delete rows.
+    loadMode = 'stale-slow';
+    const pendingStaleReload = host.reload('audit-12-delete');
+    await staleStarted.promise;
+
+    const req = {
+      ids: ['src-1'],
+      revision: host.current().revision,
+      catalogRevision: host.current().catalog?.revision,
+      group: 'g1',
+      batch: true,
+    };
+    const pendingDelete = host.deleteSources('audit-12-delete', req);
+    await postReadStarted.promise;
+
+    // Immediately upon Core ACK (BEFORE refreshAfterMutation finishes), src-1 MUST already be removed!
+    assert.deepEqual(host.current().sources.map((s) => s.sourceId), ['src-2']);
+    assert.deepEqual(host.current().catalog?.memberships.map((m) => m.sourceId), ['src-2']);
+    assert.ok(host.current().revision > req.revision);
+    assert.deepEqual(checkSession.snapshot().items.map((i) => i.source.sourceId), ['src-2']);
+
+    // Now fail post-write readback, then let pre-write stale reload resolve with [src-1, src-2].
+    releasePostRead.resolve();
+    await pendingDelete;
+
+    assert.deepEqual(host.current().sources.map((s) => s.sourceId), ['src-2']);
+    assert.equal(host.current().listReadFailed, true);
+    assert.equal(host.current().statusKind, 'error');
+    assert.match(host.current().statusMessage, /已删除 1 个书源.*列表刷新失败：source\.list readback timeout/);
+
+    releaseStale.resolve([src1, src2]);
+    await pendingStaleReload;
+    assert.deepEqual(host.current().sources.map((s) => s.sourceId), ['src-2'], 'stale pre-write read must never resurrect src-1');
+    assert.equal(host.current().listReadFailed, true);
+
+    // Subsequent actions MUST NOT act on deleted src-1.
+    const toggleResult = await host.setEnabled('audit-12-delete', ['src-1'], false);
+    assert.deepEqual(toggleResult.updatedIds, []);
+    assert.equal(toggleResult.failedCount, 1);
+    assert.equal(toggleWrites, 0);
+
+    await host.deleteSources('audit-12-delete', req);
+    assert.equal(deleteWrites, 1);
+
+    const assignedDeleted = await host.editGroup('audit-12-delete', { action: 'assign', groupId: 'g1', sourceIds: ['src-1'] });
+    assert.equal(assignedDeleted, false);
+    assert.equal(groupWrites, 0);
+
+    // Read-only retry recovers without resending deleteSources.
+    loadMode = 'recovered';
+    await host.reload('audit-12-delete');
+    assert.equal(deleteWrites, 1);
+    assert.equal(host.current().listReadFailed, false);
+    assert.deepEqual(host.current().sources.map((s) => s.sourceId), ['src-2']);
+  } finally {
+    releaseStale.resolve([src1, src2]);
+    releasePostRead.resolve();
+    host.detach('audit-12-delete');
+    fixture.nextCatalog = previousCatalog;
+  }
+});
+
+test('Audit A 1.3: editGroup patches confirmed create/rename/assign/delete immediately and preserves state with read-only retry on readback failure', async () => {
+  currentSnapshot = { blocked: false, method: '', message: '' };
+  const fixture = (globalThis as Record<string, unknown>).__sourceOrchTest as { nextCatalog?: () => unknown };
+  const previousCatalog = fixture.nextCatalog;
+
+  const src1 = { sourceId: 'src-1', name: 'Source 1', baseUrl: 'https://s1.example', enabled: true, enabledExplore: false, category: 'novel' as const, group: undefined, sourceVersion: 'v1' };
+  let failList = false;
+  let failCatalog = false;
+  let groupWrites = 0;
+  let serverRevision = 10;
+  let serverGroups: Array<{ groupId: string; name: string }> = [];
+  let serverMemberships: Array<{ sourceId: string; groupId: string; locallyAssigned: boolean }> = [];
+  let postReadHold: ReturnType<typeof Promise.withResolvers<void>> | undefined;
+  let postReadEntered: ReturnType<typeof Promise.withResolvers<void>> | undefined;
+
+  fixture.nextCatalog = () => {
+    if (failCatalog) throw new Error('catalog readback failed');
+    return {
+      version: 1,
+      revision: serverRevision,
+      groups: serverGroups.slice(),
+      memberships: serverMemberships.slice(),
+    };
+  };
+
+  const owner = {
+    ...createOwner(),
+    async loadSources() {
+      if (postReadHold !== undefined) {
+        postReadEntered?.resolve();
+        await postReadHold.promise;
+      }
+      if (failList) throw new Error('sources readback failed');
+      return [{ ...src1, group: serverMemberships[0]?.groupId === 'g-new' ? (serverGroups[0]?.name) : undefined }];
+    },
+    async mutateSourceGroup(input: Record<string, unknown>) {
+      groupWrites += 1;
+      serverRevision = (input.expectedRevision as number) + 1;
+      if (input.action === 'create') {
+        serverGroups = [{ groupId: 'g-new', name: input.name as string }];
+        return { version: 1, revision: serverRevision, action: 'create', groupId: 'g-new', affectedSourceIds: [] };
+      }
+      if (input.action === 'rename') {
+        serverGroups = serverGroups.map((g) => g.groupId === input.groupId ? { ...g, name: input.name as string } : g);
+        return { version: 1, revision: serverRevision, action: 'rename', groupId: input.groupId as string, affectedSourceIds: [] };
+      }
+      if (input.action === 'assign') {
+        const target = input.targetGroupId as string;
+        serverMemberships = target === '' ? [] : [{ sourceId: 'src-1', groupId: target, locallyAssigned: true }];
+        return { version: 1, revision: serverRevision, action: 'assign', groupId: target, affectedSourceIds: input.sourceIds as string[] };
+      }
+      serverGroups = [];
+      serverMemberships = [];
+      return { version: 1, revision: serverRevision, action: 'delete', groupId: input.groupId as string, affectedSourceIds: [] };
+    },
+  };
+
+  const host = new SourceOrchestrator(owner as never);
+  host.attach('audit-13-group', () => true, () => {});
+  try {
+    await flushAsyncReads();
+
+    // 1. Create group when both sources & catalog readbacks fail -> confirmed group immediately visible before & after failure!
+    failList = true;
+    failCatalog = true;
+    postReadEntered = Promise.withResolvers<void>();
+    postReadHold = Promise.withResolvers<void>();
+    const pendingCreate = host.editGroup('audit-13-group', { action: 'create', nameDraft: 'Fantasy' });
+    await postReadEntered.promise;
+    assert.equal(host.current().catalog?.revision, 11);
+    assert.deepEqual(host.current().catalog?.groups, [{ groupId: 'g-new', name: 'Fantasy' }]);
+
+    postReadHold.resolve();
+    postReadHold = undefined;
+    assert.equal(await pendingCreate, true);
+    assert.equal(host.current().catalog?.revision, 11);
+    assert.deepEqual(host.current().catalog?.groups, [{ groupId: 'g-new', name: 'Fantasy' }]);
+    assert.equal(host.current().listReadFailed, true);
+    assert.equal(host.current().statusKind, 'error');
+    assert.match(host.current().statusMessage, /分组已保存.*列表刷新失败/);
+
+    // 2. Assign source to Fantasy while only catalog readback fails -> membership & source.group patched, retry surfaces!
+    failList = false;
+    failCatalog = true;
+    assert.equal(await host.editGroup('audit-13-group', { action: 'assign', groupId: 'g-new', sourceIds: ['src-1'] }), true);
+    assert.equal(host.current().catalog?.revision, 12);
+    assert.deepEqual(host.current().catalog?.memberships, [{ sourceId: 'src-1', groupId: 'g-new', locallyAssigned: true }]);
+    assert.equal(host.current().sources[0]?.group, 'Fantasy');
+    assert.equal(host.current().listReadFailed, true);
+    assert.match(host.current().statusMessage, /分组已保存.*分组目录刷新失败/);
+
+    // 3. Rename Fantasy -> SciFi while sources readback fails -> group name and source.group updated!
+    failList = true;
+    failCatalog = false;
+    assert.equal(await host.editGroup('audit-13-group', { action: 'rename', groupId: 'g-new', nameDraft: 'SciFi' }), true);
+    assert.equal(host.current().catalog?.revision, 13);
+    assert.deepEqual(host.current().catalog?.groups, [{ groupId: 'g-new', name: 'SciFi' }]);
+    assert.equal(host.current().sources[0]?.group, 'SciFi');
+    assert.equal(host.current().listReadFailed, true);
+
+    // 4. Read-only retry recovers without re-calling mutateSourceGroup.
+    const writesBeforeRetry = groupWrites;
+    failList = false;
+    failCatalog = false;
+    await host.reload('audit-13-group');
+    assert.equal(groupWrites, writesBeforeRetry);
+    assert.equal(host.current().listReadFailed, false);
+    assert.equal(host.current().catalog?.revision, 13);
+    assert.equal(host.current().sources[0]?.group, 'SciFi');
+
+    // 5. Delete group while readback fails -> group and membership cleared immediately.
+    failList = true;
+    failCatalog = true;
+    assert.equal(await host.editGroup('audit-13-group', { action: 'delete', groupId: 'g-new' }), true);
+    assert.equal(host.current().catalog?.revision, 14);
+    assert.deepEqual(host.current().catalog?.groups, []);
+    assert.deepEqual(host.current().catalog?.memberships, []);
+    assert.equal(host.current().sources[0]?.group, undefined);
+    assert.equal(host.current().listReadFailed, true);
+
+    failList = false;
+    failCatalog = false;
+    await host.reload('audit-13-group');
+    assert.equal(groupWrites, writesBeforeRetry + 1);
+    assert.equal(host.current().listReadFailed, false);
+  } finally {
+    postReadHold?.resolve();
+    host.detach('audit-13-group');
+    fixture.nextCatalog = previousCatalog;
+  }
+});
+
+test('Audit A 1.4: saveImport and importSources project confirmed sources without fabricating sourceVersion and preserve pending baseline on readback failure', async () => {
+  currentSnapshot = { blocked: false, method: '', message: '' };
+  const fixture = (globalThis as Record<string, unknown>).__sourceOrchTest as { nextCatalog?: () => unknown };
+  const previousCatalog = fixture.nextCatalog;
+  let serverCatalogRevision = 8;
+  fixture.nextCatalog = () => ({ version: 1, revision: serverCatalogRevision, groups: [{ groupId: 'g1', name: 'G1' }], memberships: [] });
+
+  const existingSrc1 = {
+    sourceId: 'https://s1.example', name: 'Old S1', baseUrl: 'https://s1.example',
+    enabled: true, enabledExplore: false, category: 'novel' as const, sourceVersion: 'sha-old-s1',
+  };
+  let failList = false;
+  let groupedImportWrites = 0;
+  let docImportWrites = 0;
+  let serverSources: Array<Record<string, unknown>> = [existingSrc1];
+
+  const owner = {
+    ...createOwner(),
+    async loadSources() {
+      if (failList) throw new Error('import readback unavailable');
+      return serverSources;
+    },
+    async importGroupedSources(items: Array<{ sourceId: string; name: string }>) {
+      groupedImportWrites += 1;
+      failList = true;
+      serverCatalogRevision = 9;
+      serverSources = [
+        { ...existingSrc1, name: 'Updated S1', sourceVersion: 'sha-new-s1' },
+        { sourceId: 'https://s2.example', name: 'Added S2', baseUrl: 'https://s2.example', enabled: true, enabledExplore: true, category: 'comic', group: 'G1', sourceVersion: 'sha-new-s2' },
+      ];
+      return {
+        revision: 9,
+        addedCount: 1,
+        updatedCount: 1,
+        failedCount: 0,
+        sourceIds: items.map((r) => r.sourceId),
+        results: [
+          { index: 0, sourceId: 'https://s1.example', status: 'imported', name: 'Updated S1', groupId: '', locallyAssigned: false },
+          { index: 1, sourceId: 'https://s2.example', status: 'imported', name: 'Added S2', groupId: 'g1', locallyAssigned: true },
+        ],
+        failures: [],
+      };
+    },
+    async importBookSourceDocument() {
+      docImportWrites += 1;
+      failList = true;
+      serverSources = [
+        ...serverSources,
+        { sourceId: 'https://s3.example', name: 'Doc S3', baseUrl: 'https://s3.example', enabled: true, enabledExplore: false, category: 'novel', sourceVersion: 'sha-new-s3' },
+      ];
+      return { importedCount: 1, sourceIds: ['https://s3.example'], failedCount: 0, failures: [] };
+    },
+    jsonDocuments: {
+      selectBookSourceJson: async () => ({
+        text: JSON.stringify([{ bookSourceUrl: 'https://s3.example', bookSourceName: 'Doc S3', bookSourceType: 0 }]),
+      }),
+    },
+  };
+
+  const host = new SourceOrchestrator(owner as never);
+  host.attach('audit-14-import', () => true, () => {});
+  try {
+    await flushAsyncReads();
+    const candidates = [
+      { index: 0, sourceId: 'https://s1.example', name: 'Updated S1', category: 'novel' as const, supported: true, bookSource: { bookSourceUrl: 'https://s1.example', bookSourceName: 'Updated S1', enabled: true } },
+      { index: 1, sourceId: 'https://s2.example', name: 'Added S2', category: 'comic' as const, supported: true, bookSource: { bookSourceUrl: 'https://s2.example', bookSourceName: 'Added S2', enabled: true, enabledExplore: true } },
+    ];
+    const outcome = await host.saveImport('audit-14-import', candidates, 8, 'all', { groupId: 'g1' }, false);
+    assert.ok(outcome);
+    assert.equal(groupedImportWrites, 1);
+
+    // Imported/updated sources must NOT vanish on readback failure, and stale/unconfirmed sourceVersion must NOT be fabricated.
+    const snap = host.current();
+    assert.equal(snap.listReadFailed, true);
+    assert.equal(snap.statusKind, 'error');
+    assert.match(snap.statusMessage, /已导入 2 个书源.*列表刷新失败：import readback unavailable/);
+    assert.equal(snap.catalog?.revision, 9);
+    assert.deepEqual(snap.sources.map((s) => s.sourceId), ['https://s1.example', 'https://s2.example']);
+    assert.equal(snap.sources[0]?.name, 'Updated S1');
+    assert.equal(snap.sources[0]?.sourceVersion, undefined, 'stale pre-overwrite sourceVersion must not linger');
+    assert.equal(snap.sources[1]?.name, 'Added S2');
+    assert.equal(snap.sources[1]?.group, 'G1');
+    assert.equal(snap.sources[1]?.sourceVersion, undefined, 'unconfirmed sourceVersion must never be fabricated');
+    assert.deepEqual(snap.pendingBaselineSourceIds, ['https://s1.example', 'https://s2.example']);
+
+    // Creating/re-importing s2 while readback failed must still see s2 and reject duplicate create.
+    const dupCreate = await host.saveImport('audit-14-import', [candidates[1]!], 9, 'preserve', undefined, true);
+    assert.equal(dupCreate, undefined);
+    assert.equal(host.current().statusKind, 'error');
+    assert.match(host.current().statusMessage, /书源地址已存在/);
+    assert.equal(groupedImportWrites, 1);
+
+    // Read-only reload clears pendingBaselineSourceIds and recovers authoritative sourceVersions.
+    failList = false;
+    await host.reload('audit-14-import');
+    assert.equal(groupedImportWrites, 1);
+    assert.equal(host.current().listReadFailed, false);
+    assert.deepEqual(host.current().pendingBaselineSourceIds, []);
+    assert.equal(host.current().sources[0]?.sourceVersion, 'sha-new-s1');
+    assert.equal(host.current().sources[1]?.sourceVersion, 'sha-new-s2');
+
+    // Document import path (`importSources`) also projects confirmed additions on readback failure.
+    const docSummary = await host.importSources('audit-14-import');
+    assert.equal(docSummary?.importedCount, 1);
+    assert.equal(docImportWrites, 1);
+    assert.equal(host.current().listReadFailed, true);
+    assert.deepEqual(host.current().sources.map((s) => s.sourceId), ['https://s1.example', 'https://s2.example', 'https://s3.example']);
+    assert.equal(host.current().sources[2]?.name, 'Doc S3');
+    assert.equal(host.current().sources[2]?.sourceVersion, undefined);
+    assert.deepEqual(host.current().pendingBaselineSourceIds, ['https://s3.example']);
+
+    failList = false;
+    await host.reload('audit-14-import');
+    assert.equal(docImportWrites, 1);
+    assert.deepEqual(host.current().pendingBaselineSourceIds, []);
+    assert.equal(host.current().sources[2]?.sourceVersion, 'sha-new-s3');
+  } finally {
+    host.detach('audit-14-import');
+    fixture.nextCatalog = previousCatalog;
+  }
+});
+
+test('Audit A 1.5: saveEditor applies confirmed edited fields immediately on Core ACK and keeps edits with read-only retry on readback failure', async () => {
+  currentSnapshot = { blocked: false, method: '', message: '' };
+  let failList = false;
+  let saveWrites = 0;
+  let serverSource = {
+    sourceId: 'https://s1.example', name: 'Old Name', baseUrl: 'https://s1.example',
+    enabled: true, enabledExplore: false, category: 'novel' as const, group: 'OldGroup', sourceVersion: 'sha-old',
+  };
+
+  const owner = {
+    ...createOwner(),
+    async loadSources() {
+      if (failList) throw new Error('editor readback offline');
+      return [serverSource];
+    },
+    async saveEditableSource(sourceId: string, draft: string) {
+      assert.equal(sourceId, 'https://s1.example');
+      saveWrites += 1;
+      const parsed = JSON.parse(draft) as Record<string, unknown>;
+      serverSource = {
+        ...serverSource,
+        name: parsed.bookSourceName as string,
+        group: parsed.bookSourceGroup as string,
+        enabled: parsed.enabled as boolean,
+        sourceVersion: 'sha-edited',
+      };
+      failList = true;
+    },
+  };
+
+  const host = new SourceOrchestrator(owner as never);
+  host.attach('audit-15-editor', () => true, () => {});
+  try {
+    await flushAsyncReads();
+    assert.equal(host.current().sources[0]?.name, 'Old Name');
+    assert.equal(host.current().sources[0]?.sourceVersion, 'sha-old');
+
+    const draft = JSON.stringify({
+      bookSourceUrl: 'https://s1.example',
+      bookSourceName: 'New Edited Name',
+      bookSourceGroup: 'NewGroup',
+      bookSourceType: 0,
+      enabled: false,
+      enabledExplore: false,
+    });
+    const ok = await host.saveEditor('audit-15-editor', 'https://s1.example', draft);
+    assert.equal(ok, true, 'saveEditor must report write acceptance even when readback fails');
+    assert.equal(saveWrites, 1);
+
+    const after = host.current();
+    assert.equal(after.sources[0]?.name, 'New Edited Name');
+    assert.equal(after.sources[0]?.group, 'NewGroup');
+    assert.equal(after.sources[0]?.enabled, false);
+    assert.equal(after.sources[0]?.sourceVersion, undefined, 'stale pre-edit sourceVersion must be cleared');
+    assert.deepEqual(after.pendingBaselineSourceIds, ['https://s1.example']);
+    assert.equal(after.listReadFailed, true);
+    assert.equal(after.statusKind, 'error');
+    assert.match(after.statusMessage, /书源已保存.*列表刷新失败：editor readback offline/);
+
+    // Read-only retry recovers authoritative sourceVersion without re-saving.
+    failList = false;
+    await host.reload('audit-15-editor');
+    assert.equal(saveWrites, 1);
+    assert.equal(host.current().listReadFailed, false);
+    assert.deepEqual(host.current().pendingBaselineSourceIds, []);
+    assert.equal(host.current().sources[0]?.name, 'New Edited Name');
+    assert.equal(host.current().sources[0]?.sourceVersion, 'sha-edited');
+  } finally {
+    host.detach('audit-15-editor');
+  }
+});
+
+test('Audit A 1.6: submitLogin preserves listReadError and read-only retry when post-login reload fails', async () => {
+  loginCalls.length = 0;
+  clearReportCalls.length = 0;
+  rememberedLogins.length = 0;
+  currentSnapshot = { blocked: false, method: '', message: '' };
+  phase1Request = undefined;
+
+  let failReload = false;
+  const owner = {
+    ...createOwner(),
+    async loadSources() {
+      if (failReload) throw new Error('post-login list readback timeout');
+      return [{ sourceId: 'src-1', name: 'Source 1', enabled: true, group: '', hasExplore: false }];
+    },
+  };
+  const host = new SourceOrchestrator(owner as never);
+  host.attach('audit-16-login', () => true, () => {});
+  try {
+    await flushAsyncReads();
+    const form = await orchForm(host, 'audit-16-login');
+    failReload = true;
+    const outcome = await host.submitLogin('audit-16-login', form);
+    assert.ok(outcome);
+    assert.equal(loginCalls.length, 1);
+    assert.equal(host.current().listReadFailed, true);
+    assert.equal(host.current().statusKind, 'error');
+    assert.match(host.current().statusMessage, /登录请求已完成.*列表刷新失败：post-login list readback timeout/);
+
+    // Read-only retry clears listReadFailed without re-submitting login.
+    failReload = false;
+    await host.reload('audit-16-login');
+    assert.equal(loginCalls.length, 1);
+    assert.equal(host.current().listReadFailed, false);
+    assert.equal(host.current().statusKind, 'success');
+    assert.equal(host.current().statusMessage, '登录请求已完成');
+  } finally {
+    host.detach('audit-16-login');
+  }
+});
+
+async function orchForm(host: InstanceType<typeof SourceOrchestrator>, identity: string) {
+  const form = await host.login(identity, { sourceId: 'src-1', name: 'Source 1', enabled: true, group: '', hasExplore: false } as never);
+  assert.ok(form);
+  return host.loginValue(form, 'user', 'alice');
+}
+
+test('Charter §3 6-point batch eligibility rejects drifted scope/version across delete, editGroup, batch toggle, and import/conflict overwrite with 0 writes', async () => {
+  currentSnapshot = { blocked: false, method: '', message: '' };
+  const fixture = (globalThis as Record<string, unknown>).__sourceOrchTest as { nextCatalog?: () => unknown };
+  const previousCatalog = fixture.nextCatalog;
+
+  let srcAVersion = 'a'.repeat(64);
+  let srcBVersion = 'b'.repeat(64);
+  let catalogState = {
+    version: 1,
+    revision: 20,
+    groups: [{ groupId: 'g1', name: 'G1' }, { groupId: 'g2', name: 'G2' }],
+    memberships: [
+      { sourceId: 'src-a', groupId: 'g1', locallyAssigned: true },
+      { sourceId: 'src-b', groupId: 'g2', locallyAssigned: true },
+    ],
+  };
+  fixture.nextCatalog = () => catalogState;
+
+  let deleteCalls = 0;
+  let groupCalls = 0;
+  let toggleCalls = 0;
+  let importCalls = 0;
+  let overwriteCalls = 0;
+
+  const owner = {
+    ...createOwner(),
+    async loadSources() {
+      return [
+        { sourceId: 'src-a', name: 'A', baseUrl: 'https://a.example', enabled: true, enabledExplore: false, category: 'novel' as const, group: 'G1', sourceVersion: srcAVersion },
+        { sourceId: 'src-b', name: 'B', baseUrl: 'https://b.example', enabled: true, enabledExplore: false, category: 'novel' as const, group: 'G2', sourceVersion: srcBVersion },
+      ];
+    },
+    async deleteSources(ids: string[]) {
+      deleteCalls += 1;
+      return { deletedCount: ids.length, cookieCleanupFailures: 0 };
+    },
+    async mutateSourceGroup(input: Record<string, unknown>) {
+      groupCalls += 1;
+      return { version: 1, revision: (input.expectedRevision as number) + 1, action: input.action, groupId: input.groupId ?? input.targetGroupId ?? 'g1', affectedSourceIds: input.sourceIds ?? [] };
+    },
+    async updateSource(id: string, patch: { enabled?: boolean; expectedSourceVersion?: string }) {
+      toggleCalls += 1;
+      const next = patch.enabled === false ? 'c'.repeat(64) : 'd'.repeat(64);
+      if (id === 'src-a') srcAVersion = next;
+      else if (id === 'src-b') srcBVersion = next;
+      return next;
+    },
+    async importGroupedSources(items: Array<{ sourceId: string }>, revision: number) {
+      importCalls += 1;
+      return { revision: revision + 1, addedCount: 0, updatedCount: items.length, failedCount: 0, sourceIds: items.map((i) => i.sourceId), results: [], failures: [] };
+    },
+    async overwriteSubscriptionSource() {
+      overwriteCalls += 1;
+    },
+    async previewSourceSubscription() {
+      return {
+        subscriptionId: 1, planId: 'p1', remoteDigest: 'a'.repeat(64), expiresAt: Date.now() + 60000,
+        targetKind: 'bookSource',
+        changes: [{ sourceId: 'src-a', name: 'A', kind: 'conflict' }],
+      };
+    },
+    async readSourceDefinition(sourceId: string) {
+      return { sourceId, sourceVersion: srcAVersion, hasRawBookSource: true, text: '{}', identity: 'id' };
+    },
+    jsonDocuments: {
+      loadOnlineJsonDocument: async () => ({
+        text: JSON.stringify([{ bookSourceUrl: 'https://a.example', bookSourceName: 'A' }]),
+      }),
+    },
+    prepareGroupedSourceDocument: () => ({
+      items: [{ index: 0, sourceId: 'src-a', name: 'A', category: 'novel', supported: true, bookSource: { bookSourceUrl: 'https://a.example', bookSourceName: 'A' } }],
+      failures: [],
+      filteredUnsupportedCount: 0,
+    }),
+  };
+
+  const host = new SourceOrchestrator(owner as never);
+  host.attach('charter-6pt', () => true, () => {});
+  try {
+    await flushAsyncReads();
+    const initialListRev = host.current().revision;
+    const initialCatRev = host.current().catalog!.revision;
+
+    // 1. deleteSources: target outside filtered group (src-b is in g2, request says g1) -> 0 writes!
+    await host.deleteSources('charter-6pt', {
+      ids: ['src-a', 'src-b'],
+      revision: initialListRev,
+      catalogRevision: initialCatRev,
+      group: 'g1',
+      batch: true,
+    });
+    assert.equal(deleteCalls, 0);
+    assert.equal(host.current().statusKind, 'error');
+
+    // 2. batch setEnabled: src-a is current, src-b drifted in snapshot -> entire batch rejected with 0 writes (never partial write on src-a)!
+    const driftedBatch = await host.setEnabled('charter-6pt', ['src-a', 'src-b'], false, true, {
+      'src-a': srcAVersion,
+      'src-b': 'stale-b-version',
+    });
+    assert.equal(toggleCalls, 0);
+    assert.deepEqual(driftedBatch.updatedIds, []);
+    assert.equal(driftedBatch.errorMessage, 'SOURCE_VERSION_DRIFT');
+
+    // Confirm valid batch toggle produces receipt versions, and stale undo is rejected while confirmed undo succeeds.
+    const staleVersionForA = 'a'.repeat(64);
+    const okToggle = await host.setEnabled('charter-6pt', ['src-a'], false, true, { 'src-a': staleVersionForA });
+    assert.equal(toggleCalls, 1);
+    assert.equal(okToggle.updatedVersions?.['src-a'], 'c'.repeat(64));
+    const staleUndo = await host.setEnabled('charter-6pt', ['src-a'], true, true, { 'src-a': staleVersionForA });
+    assert.equal(toggleCalls, 1);
+    assert.equal(staleUndo.errorMessage, 'SOURCE_VERSION_DRIFT');
+    const validUndo = await host.setEnabled('charter-6pt', ['src-a'], true, true, okToggle.updatedVersions);
+    assert.equal(toggleCalls, 2);
+    assert.equal(validUndo.updatedVersions?.['src-a'], 'd'.repeat(64));
+
+    // 3. editGroup: stale expectedRevision or missing target groupId or drifted expectedSourceVersions -> 0 writes!
+    assert.equal(await host.editGroup('charter-6pt', { action: 'rename', groupId: 'g-missing', nameDraft: 'X' }), false);
+    assert.equal(await host.editGroup('charter-6pt', { action: 'assign', groupId: 'g1', sourceIds: ['src-b'], expectedRevision: initialCatRev - 1 }), false);
+    assert.equal(await host.editGroup('charter-6pt', { action: 'assign', groupId: 'g1', sourceIds: ['src-a'], expectedSourceVersions: { 'src-a': 'stale' } }), false);
+    assert.equal(groupCalls, 0);
+
+    // 4. import overwrite: commitImport with drifted expectedSourceVersions or stale expectedListRevision -> 0 writes!
+    const overwriteCandidate = [
+      { index: 0, sourceId: 'src-a', name: 'A', category: 'novel' as const, supported: true, bookSource: { bookSourceUrl: 'https://a.example', bookSourceName: 'A' } },
+    ];
+    await assert.rejects(
+      () => host.commitImport('charter-6pt', {
+        candidates: overwriteCandidate,
+        includedIndexes: [0],
+        strategy: 'preserve',
+        expectedListRevision: initialListRev, // stale after toggles above!
+      }),
+      /书源列表已变化/,
+    );
+    const driftedOverwrite = await host.saveImport(
+      'charter-6pt',
+      overwriteCandidate,
+      host.current().catalog!.revision,
+      'preserve',
+      undefined,
+      false,
+      host.current().revision,
+      { 'src-a': 'stale-overwrite-version' },
+    );
+    assert.equal(driftedOverwrite, undefined);
+    assert.equal(importCalls, 0);
+    assert.equal(host.current().statusKind, 'error');
+    assert.equal(host.current().statusMessage, 'SOURCE_VERSION_DRIFT');
+
+    // 5. Subscription conflict overwrite: previewed at srcAVersion, then srcAVersion mutates before applySubscription -> 0 overwrites!
+    const review = await host.previewSubscription('charter-6pt', {
+      id: 1, name: 'Sub', url: 'https://sub.example/s.json', type: 0, autoUpdate: true, customOrder: 0, update: 0,
+    });
+    assert.equal(review.conflicts.length, 1);
+    srcAVersion = 'e'.repeat(64);
+    await host.reload('charter-6pt');
+    const applied = await host.applySubscription('charter-6pt', review, ['src-a']);
+    assert.equal(applied, false);
+    assert.equal(overwriteCalls, 0);
+    assert.equal(host.current().statusMessage, 'SOURCE_VERSION_DRIFT');
+  } finally {
+    host.detach('charter-6pt');
+    fixture.nextCatalog = previousCatalog;
+  }
+});
+
+test('Batch D/E H2: write rejection, duplicate click, cancel, reopen, A-after-B out-of-order, and real action-shape recovery prompts', async () => {
+  const { projectSourceRecoveryNotice } =
+    await import('../../entry/src/main/ets/features/source/application/SourceCatalogPolicy.ts');
+  currentSnapshot = { blocked: false, method: '', message: '' };
+  const fixture = (globalThis as Record<string, unknown>).__sourceOrchTest as { nextCatalog?: () => unknown };
+  const previousCatalog = fixture.nextCatalog;
+
+  const src1 = {
+    sourceId: 'https://h2-1.example', name: 'H2 One', baseUrl: 'https://h2-1.example',
+    enabled: true, enabledExplore: false, category: 'novel' as const, group: 'G1', sourceVersion: 'v1',
+  };
+  const src2 = {
+    sourceId: 'https://h2-2.example', name: 'H2 Two', baseUrl: 'https://h2-2.example',
+    enabled: true, enabledExplore: false, category: 'novel' as const, group: 'G1', sourceVersion: 'v2',
+  };
+
+  let serverSources = [src1, src2];
+  let serverCatalog = {
+    version: 1,
+    revision: 30,
+    groups: [{ groupId: 'g1', name: 'G1' }],
+    memberships: [
+      { sourceId: src1.sourceId, groupId: 'g1', locallyAssigned: true },
+      { sourceId: src2.sourceId, groupId: 'g1', locallyAssigned: true },
+    ],
+  };
+
+  let failSourcesRead = false;
+  let failCatalogRead = false;
+  let staleCatalogGate: ReturnType<typeof Promise.withResolvers<unknown>> | undefined;
+  let staleCatalogStarted: ReturnType<typeof Promise.withResolvers<void>> | undefined;
+  let writeDeleteGate: ReturnType<typeof Promise.withResolvers<void>> | undefined;
+  let writeDeleteEntered: ReturnType<typeof Promise.withResolvers<void>> | undefined;
+  let deleteWrites = 0;
+  let editorWrites = 0;
+  let groupWrites = 0;
+  let rejectNextEditor = true;
+
+  fixture.nextCatalog = () => {
+    if (staleCatalogGate !== undefined) {
+      staleCatalogStarted?.resolve();
+      const gate = staleCatalogGate;
+      staleCatalogGate = undefined;
+      return gate.promise;
+    }
+    if (failCatalogRead) throw new Error('catalog readback offline');
+    return serverCatalog;
+  };
+
+  const owner = {
+    ...createOwner(),
+    async loadSources() {
+      if (failSourcesRead) throw new Error('sources readback offline');
+      return serverSources;
+    },
+    async deleteSources(ids: string[]) {
+      deleteWrites += 1;
+      if (writeDeleteGate !== undefined) {
+        writeDeleteEntered?.resolve();
+        await writeDeleteGate.promise;
+      }
+      serverSources = serverSources.filter((s) => !ids.includes(s.sourceId));
+      serverCatalog = {
+        ...serverCatalog,
+        memberships: serverCatalog.memberships.filter((m) => !ids.includes(m.sourceId)),
+      };
+      return { deletedCount: ids.length, cookieCleanupFailures: 0 };
+    },
+    async saveEditableSource(sourceId: string, draft: string) {
+      editorWrites += 1;
+      if (rejectNextEditor) throw new Error('editor version conflict');
+      const parsed = JSON.parse(draft) as Record<string, unknown>;
+      serverSources = serverSources.map((s) => s.sourceId === sourceId ? {
+        ...s,
+        name: parsed.bookSourceName as string,
+        sourceVersion: 'v1-edited',
+      } : s);
+    },
+    async mutateSourceGroup(input: Record<string, unknown>) {
+      groupWrites += 1;
+      serverCatalog = {
+        ...serverCatalog,
+        revision: (input.expectedRevision as number) + 1,
+        groups: [...serverCatalog.groups, { groupId: 'g2', name: input.name as string }],
+      };
+      return { version: 1, revision: serverCatalog.revision, action: input.action, groupId: 'g2', affectedSourceIds: [] };
+    },
+  };
+
+  const host = new SourceOrchestrator(owner as never);
+  host.attach('h2-p1', () => true, () => {});
+  try {
+    await flushAsyncReads();
+
+    // 1. Write rejection on saveEditor preserves original source fields and surfaces error.
+    const rejectedDraft = JSON.stringify({
+      bookSourceUrl: src1.sourceId, bookSourceName: 'Should Not Apply', bookSourceType: 0,
+    });
+    assert.equal(await host.saveEditor('h2-p1', src1.sourceId, rejectedDraft), false);
+    assert.equal(editorWrites, 1);
+    assert.equal(host.current().sources[0]?.name, 'H2 One');
+    assert.equal(host.current().statusKind, 'error');
+    assert.match(host.current().statusMessage, /editor version conflict/);
+
+    // 2. Duplicate click on deleteSources (same SourceDeleteRequest queued twice) executes writeCount === 1.
+    const delReq = {
+      ids: [src2.sourceId],
+      revision: host.current().revision,
+      catalogRevision: host.current().catalog?.revision,
+      group: 'g1',
+      batch: true,
+    };
+    failSourcesRead = true;
+    const click1 = host.deleteSources('h2-p1', delReq);
+    const click2 = host.deleteSources('h2-p1', delReq);
+    await Promise.all([click1, click2]);
+    assert.equal(deleteWrites, 1, 'duplicate delete click must never write twice');
+    assert.deepEqual(host.current().sources.map((s) => s.sourceId), [src1.sourceId]);
+    assert.equal(host.current().listReadFailed, true);
+
+    // Real action-shape assertion on status/recovery prompt when readback fails vs blocked original.
+    const readbackNotice = projectSourceRecoveryNotice(host.current());
+    assert.equal(readbackNotice.blocked, false);
+    assert.match(readbackNotice.pageMessage, /书源或分组已变化|已删除 1 个书源/);
+
+    // Retry read-only via reload -> succeeds with writeCount still 1.
+    failSourcesRead = false;
+    await host.reload('h2-p1');
+    assert.equal(deleteWrites, 1);
+    assert.equal(host.current().listReadFailed, false);
+
+    // 3. A-after-B out-of-order catalog read: pre-write refreshCatalog (A) resolves AFTER editGroup (B) + post-write catalog read failure.
+    staleCatalogStarted = Promise.withResolvers<void>();
+    const activeStaleCatalogGate = Promise.withResolvers<unknown>();
+    staleCatalogGate = activeStaleCatalogGate;
+    const staleCatRefresh = host.refreshCatalog('h2-p1');
+    await staleCatalogStarted.promise;
+
+    failCatalogRead = true;
+    const createdGroup = await host.editGroup('h2-p1', {
+      action: 'create',
+      nameDraft: 'NewH2Group',
+      expectedRevision: host.current().catalog!.revision,
+    });
+    assert.equal(createdGroup, true);
+    assert.equal(groupWrites, 1);
+    assert.equal(host.current().catalog?.revision, 31);
+    assert.equal(host.current().catalog?.groups.some((g) => g.name === 'NewH2Group'), true);
+    assert.equal(host.current().listReadFailed, true);
+
+    // Stale pre-write catalog A resolves with revision 30 without NewH2Group -> MUST be discarded!
+    activeStaleCatalogGate.resolve({
+      version: 1,
+      revision: 30,
+      groups: [{ groupId: 'g1', name: 'G1' }],
+      memberships: [{ sourceId: src1.sourceId, groupId: 'g1', locallyAssigned: true }],
+    });
+    await staleCatRefresh;
+    assert.equal(host.current().catalog?.revision, 31);
+    assert.equal(host.current().catalog?.groups.some((g) => g.name === 'NewH2Group'), true);
+
+    // Reopen (`detach` -> `attach`) after readback failure preserves confirmed state and reconciles cleanly with no auto-retry write!
+    failCatalogRead = false;
+    host.detach('h2-p1');
+    const reopenedEmissions: Array<{ statusKind: string; listReadFailed?: boolean; catalogRev?: number }> = [];
+    host.attach('h2-p2', () => true, (snap) => {
+      reopenedEmissions.push({ statusKind: snap.statusKind, listReadFailed: snap.listReadFailed, catalogRev: snap.catalog?.revision });
+    });
+    assert.equal(reopenedEmissions[0]?.statusKind, 'idle');
+    assert.equal(reopenedEmissions[0]?.listReadFailed, false);
+    assert.equal(reopenedEmissions[0]?.catalogRev, 31);
+    await flushAsyncReads();
+    assert.equal(groupWrites, 1, 'reopen must not re-dispatch group write');
+    assert.equal(deleteWrites, 1, 'reopen must not re-dispatch delete write');
+
+    // 4. Cancel mid-flight: detach while deleteSources Core write is in flight commits state internally without emitting to cancelled lease.
+    const cancelledEmissions: unknown[] = [];
+    host.detach('h2-p2');
+    host.attach('h2-cancel', () => true, (snap) => { cancelledEmissions.push(snap); });
+    await flushAsyncReads();
+    const cancelCountBefore = cancelledEmissions.length;
+    writeDeleteEntered = Promise.withResolvers<void>();
+    writeDeleteGate = Promise.withResolvers<void>();
+    const cancelReq = {
+      ids: [src1.sourceId],
+      revision: host.current().revision,
+      catalogRevision: host.current().catalog?.revision,
+      group: 'g1',
+      batch: true,
+    };
+    const inFlightDelete = host.deleteSources('h2-cancel', cancelReq);
+    await writeDeleteEntered.promise;
+    host.detach('h2-cancel');
+    writeDeleteGate.resolve();
+    writeDeleteGate = undefined;
+    await inFlightDelete;
+    assert.equal(cancelledEmissions.length, cancelCountBefore, 'cancelled lease must receive no post-detach emissions');
+    assert.deepEqual(host.current().sources, [], 'confirmed in-flight deletion still updates internal snapshot');
+
+    // 5. Blocked original recovery notice shape check alongside listReadFailed=false.
+    currentSnapshot = {
+      blocked: true,
+      method: 'source.upsert',
+      message: 'pending core receipt',
+      operationId: 'op-h2',
+      generation: 99,
+      canRetryOriginal: true,
+    };
+    const recoveryHost = new SourceOrchestrator({ ...createOwner(), keepOriginalBlocked: () => true } as never);
+    recoveryHost.attach('h2-recovery', () => true, () => {});
+    try {
+      await flushAsyncReads();
+      const blockedNotice = projectSourceRecoveryNotice(recoveryHost.current());
+      assert.equal(blockedNotice.blocked, true);
+      assert.equal(blockedNotice.operationId, 'op-h2');
+      assert.equal(blockedNotice.generation, 99);
+      assert.equal(blockedNotice.canRetry, true);
+      assert.equal(blockedNotice.canRetryOriginal, true);
+      assert.equal(blockedNotice.secondaryActionLabel, '继续原操作');
+      assert.equal(blockedNotice.pageMessage, '');
+    } finally {
+      recoveryHost.detach('h2-recovery');
+    }
+  } finally {
+    writeDeleteGate?.resolve();
+    staleCatalogGate?.resolve(serverCatalog);
+    host.detach('h2-p1');
+    host.detach('h2-p2');
+    host.detach('h2-cancel');
+    fixture.nextCatalog = previousCatalog;
+  }
 });
