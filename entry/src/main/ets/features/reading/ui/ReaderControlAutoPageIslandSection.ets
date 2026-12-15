@@ -151,7 +151,7 @@ export struct ReaderControlAutoPageIslandSection {
           normalizeReaderAutoPageTimerValue(this.timerSeconds, false),
           this.timerSummaryText,
         ),
-        moreText: '更多',
+        moreText: '更多配置',
         nativeChrome: isReaderNativeChromeStyle(this.navigationPreferences),
         enabledInput: this.inputReady,
         timerEnabledInput: this.timerEditReady,

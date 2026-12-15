@@ -169,11 +169,11 @@ export struct ReaderControlSettingsContent {
           })
         }.width('100%')
       }
-        .width('100%').padding({ left: 10, right: 10, top: 5, bottom: 4 })
+        .width('100%').padding({ left: 12, right: 12, top: 4, bottom: 4 })
         .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appThemeScheme) })
         .borderRadius(14)
         .backgroundColor(readerAppColor('TOK_READ_STRIP', this.appThemeScheme))
-    }.width('100%').padding({ left: 8, right: 8, top: 0, bottom: 0 })
+    }.width('100%').padding(0)
   }
 
   @Builder
@@ -258,7 +258,7 @@ export struct ReaderControlSettingsContent {
         .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appThemeScheme) })
         .borderRadius(14)
         .backgroundColor(readerAppColor('TOK_READ_STRIP', this.appThemeScheme))
-    }.width('100%').padding({ left: 8, right: 8, top: 4, bottom: 12 })
+    }.width('100%').padding({ top: 0, bottom: 12 })
   }
 
   build() {
@@ -271,6 +271,8 @@ export struct ReaderControlSettingsContent {
     }.id(this.moreSheetMode ? 'reader-control-module-settings-details' : 'reader-control-module-settings')
       .width('100%')
       .height(this.moreSheetMode ? '100%' : this.availableHeight)
+      .align(Alignment.TopStart)
       .scrollBar(BarState.Auto)
+      .edgeEffect(this.moreSheetMode ? EdgeEffect.Spring : EdgeEffect.None)
   }
 }

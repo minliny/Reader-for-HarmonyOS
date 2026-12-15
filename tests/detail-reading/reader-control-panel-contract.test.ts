@@ -330,8 +330,6 @@ test('control delivery advances the launch witness and layout without mutating p
     }
   });
   assert.deepEqual(watched, [
-    ['launch', 2, 'quickAutoPage', false, 0],
-    ['launch', 3, 'quickAutoPage', false, 0],
     ['launch', 3, 'quickTts', false, 0],
     ['layout', 3, 'quickTts', true, 1],
   ]);

@@ -2266,3 +2266,147 @@ test('ReadingSurface, ReaderReadingSurfaceHost, and ReaderPageTurnController wir
     node.expression.name.text === 'bookmarkRibbonPaperTop'), 'pageGeometry.bookmarkRibbonPaperTop');
   assert.deepEqual(ribbonCall.arguments.map(arg => arg.getText()), ['layout', 'hideStatusBar', 'cornerLayout']);
 });
+
+function decoratorNameAndArg(decorator) {
+  if (ts.isCallExpression(decorator.expression)) {
+    const firstArg = decorator.expression.arguments[0];
+    return {
+      name: decorator.expression.expression.getText(),
+      arg: firstArg && ts.isStringLiteralLike(firstArg) ? firstArg.text : firstArg?.getText(),
+    };
+  }
+  return { name: decorator.expression.getText(), arg: undefined };
+}
+
+test('RulesManagementPage dialogs receive viewport dimensions via @Prop without @Consume, and ReaderDialogViewport drops dead @Provide', () => {
+  const rulesFile = 'features/settings/ui/RulesManagementPage.ets';
+  const rulesTree = parse(`entry/src/main/ets/${rulesFile}`);
+
+  for (const structName of ['RulesEditorDialogShell', 'RulesPreviewDialog']) {
+    const structNode = ownerDeclaration(rulesTree, structName);
+    const props = structNode.members.filter(ts.isPropertyDeclaration);
+    const consumes = props.filter(p => ts.getDecorators(p)?.some(d => decoratorNameAndArg(d).name === 'Consume'));
+    assert.deepEqual(
+      consumes.map(p => p.name.getText()),
+      [],
+      `${structName} must not use @Consume (parent ViewPU is RulesManagementPage, not ReaderDialogViewport)`,
+    );
+    const widthProp = one(props.filter(p => p.name.getText() === 'containerWidthVp'), `${structName}.containerWidthVp`);
+    assert.ok(ts.getDecorators(widthProp)?.some(d => decoratorNameAndArg(d).name === 'Prop'),
+      `${structName}.containerWidthVp must be @Prop`);
+  }
+
+  const previewStruct = ownerDeclaration(rulesTree, 'RulesPreviewDialog');
+  const previewHeightProp = one(
+    previewStruct.members.filter(p => ts.isPropertyDeclaration(p) && p.name.getText() === 'containerHeightVp'),
+    'RulesPreviewDialog.containerHeightVp',
+  );
+  assert.ok(ts.getDecorators(previewHeightProp)?.some(d => decoratorNameAndArg(d).name === 'Prop'),
+    'RulesPreviewDialog.containerHeightVp must be @Prop');
+
+  const rulesStruct = ownerDeclaration(rulesTree, 'RulesManagementPage');
+  for (const stateName of ['dialogWidthVp', 'dialogHeightVp']) {
+    const stateProp = one(
+      rulesStruct.members.filter(p => ts.isPropertyDeclaration(p) && p.name.getText() === stateName),
+      `RulesManagementPage.${stateName}`,
+    );
+    assert.ok(ts.getDecorators(stateProp)?.some(d => decoratorNameAndArg(d).name === 'State'),
+      `RulesManagementPage.${stateName} must be @State so viewport updates drive dialog @Props reactively`);
+  }
+
+  const rulesBuild = method(rulesFile, 'build', 'RulesManagementPage');
+  const dialogHost = one(components(rulesBuild, 'ReaderDialogHost'), 'RulesManagementPage ReaderDialogHost');
+  const viewportCb = property(dialogHost.arguments[0], 'onViewportChange');
+  assert.ok(ts.isArrowFunction(viewportCb) && viewportCb.parameters.length === 2,
+    'ReaderDialogHost.onViewportChange must accept (widthVp, heightVp)');
+  const [vwParam, vhParam] = viewportCb.parameters.map(p => p.name.getText());
+  const assignedDialogWidth = descendants(viewportCb.body, node =>
+    ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    node.left.getText() === 'this.dialogWidthVp' && node.right.getText() === vwParam);
+  const assignedDialogHeight = descendants(viewportCb.body, node =>
+    ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    node.left.getText() === 'this.dialogHeightVp' && node.right.getText() === vhParam);
+  assert.equal(assignedDialogWidth.length, 1, 'onViewportChange must update this.dialogWidthVp');
+  assert.equal(assignedDialogHeight.length, 1, 'onViewportChange must update this.dialogHeightVp');
+
+  const contentCb = property(dialogHost.arguments[0], 'content');
+  assert.ok(ts.isArrowFunction(contentCb), 'ReaderDialogHost.content must be an arrow function');
+  assert.equal(contentCb.parameters.length, 2, 'ReaderDialogHost.content must accept (width, height) instead of dropping them');
+  const [wParam, hParam] = contentCb.parameters.map(p => p.name.getText());
+  const dialogCall = expectCall(one(contentCb.body.statements, 'content body').expression, 'dialog', 'this');
+  assert.deepEqual(dialogCall.map(a => a.getText()), [wParam, hParam]);
+
+  const dialogDecl = methodDeclaration(rulesFile, 'dialog', 'RulesManagementPage');
+  assert.equal(dialogDecl.parameters.length, 2, 'RulesManagementPage.dialog must take (width, height)');
+  const [dw, dh] = dialogDecl.parameters.map(p => p.name.getText());
+  const editorCall = expectCall(one(descendants(dialogDecl.body, node =>
+    ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) &&
+    node.expression.expression.getText() === 'this' && node.expression.name.text === 'editorDialog'),
+  'this.editorDialog call'), 'editorDialog', 'this');
+  assert.deepEqual(editorCall.map(a => a.getText()), [dw]);
+
+  const previewComp = one(components(dialogDecl.body, 'RulesPreviewDialog'), 'RulesPreviewDialog call');
+  assert.equal(property(previewComp.arguments[0], 'containerWidthVp').getText(),
+    `this.dialogWidthVp > 0 ? this.dialogWidthVp : ${dw}`);
+  assert.equal(property(previewComp.arguments[0], 'containerHeightVp').getText(),
+    `this.dialogHeightVp > 0 ? this.dialogHeightVp : ${dh}`);
+
+  const editorDialogDecl = methodDeclaration(rulesFile, 'editorDialog', 'RulesManagementPage');
+  assert.equal(editorDialogDecl.parameters.length, 1, 'RulesManagementPage.editorDialog must take (width)');
+  const [ew] = editorDialogDecl.parameters.map(p => p.name.getText());
+  const shellComp = one(components(editorDialogDecl.body, 'RulesEditorDialogShell'), 'RulesEditorDialogShell call');
+  assert.equal(property(shellComp.arguments[0], 'containerWidthVp').getText(),
+    `this.dialogWidthVp > 0 ? this.dialogWidthVp : ${ew}`);
+
+  const previewRowsBody = method(rulesFile, 'previewRows', 'RulesPreviewDialog');
+  const previewList = one(components(previewRowsBody, 'List'), 'RulesPreviewDialog List');
+  const [maxHeightConstraint] = modifier(previewList, 'constraintSize');
+  assert.equal(property(maxHeightConstraint, 'maxHeight').getText(), 'Math.max(96, this.containerHeightVp - 180)');
+
+  const viewportFile = 'ui/surfaces/ReaderDialogViewport.ets';
+  const viewportTree = parse(`entry/src/main/ets/${viewportFile}`);
+  const viewportStruct = ownerDeclaration(viewportTree, 'ReaderDialogViewport');
+  for (const propName of ['viewportWidthVp', 'viewportHeightVp']) {
+    const prop = one(viewportStruct.members.filter(p => ts.isPropertyDeclaration(p) && p.name.getText() === propName),
+      `ReaderDialogViewport.${propName}`);
+    const decorators = ts.getDecorators(prop)?.map(decoratorNameAndArg) ?? [];
+    assert.equal(decorators.some(d => d.name === 'Provide'), false,
+      `ReaderDialogViewport.${propName} must not keep dead @Provide`);
+    assert.ok(decorators.some(d => d.name === 'State'),
+      `ReaderDialogViewport.${propName} must remain @State for reactive viewport updates`);
+  }
+
+  for (const etsPath of globSync('entry/src/main/ets/**/*.ets', { cwd: repoRoot }).sort()) {
+    const tree = parse(etsPath);
+    for (const prop of descendants(tree, ts.isPropertyDeclaration)) {
+      for (const dec of ts.getDecorators(prop) ?? []) {
+        const info = decoratorNameAndArg(dec);
+        if (info.name === 'Consume' &&
+          (info.arg === 'readerDialogViewportWidth' || info.arg === 'readerDialogViewportHeight')) {
+          assert.fail(`${etsPath} still has @Consume('${info.arg}')`);
+        }
+      }
+    }
+  }
+});
+
+test('RulesManagementPage header add action passes plus symbol so native title bar uses circular glass icon', () => {
+  const rulesFile = 'features/settings/ui/RulesManagementPage.ets';
+  const headerActionsBody = method(rulesFile, 'headerActions', 'RulesManagementPage');
+  const ret = one(descendants(headerActionsBody, ts.isReturnStatement), 'headerActions return');
+  assert.ok(ts.isArrayLiteralExpression(ret.expression) && ret.expression.elements.length === 1);
+  const addAction = ret.expression.elements[0];
+  assert.equal(property(addAction, 'id').text, 'reader-rules-add');
+  assert.equal(property(addAction, 'label').text, '新增');
+  const symbolExpr = property(addAction, 'symbol');
+  const symbolArgs = expectCall(symbolExpr, 'readerUiSymbol');
+  assert.equal(symbolArgs[0].text, 'plus');
+
+  const pageHeaderBody = method(rulesFile, 'pageHeader', 'RulesManagementPage');
+  const backBar = one(components(pageHeaderBody, 'PageBackBar'), 'RulesManagementPage PageBackBar');
+  const barOpts = backBar.arguments[0];
+  expectCall(property(barOpts, 'secondaryActions'), 'headerActions', 'this');
+  assert.equal(property(barOpts, 'secondaryChrome').getText(), 'this.secondaryChrome');
+  assert.equal(property(barOpts, 'trailingWidthVp').getText(), '56');
+  expectBuilder(barOpts, 'trailing', 'trailingAction');
+});

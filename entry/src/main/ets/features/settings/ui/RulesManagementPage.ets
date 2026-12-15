@@ -14,6 +14,7 @@ import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
+import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
@@ -180,7 +181,7 @@ struct RulesDraftToggleRow {
 
 @Component
 struct RulesEditorDialogShell {
-  @Consume('readerDialogViewportWidth') containerWidthVp: number;
+  @Prop containerWidthVp: number = 0;
   @Prop title: string = '';
   @Prop busy: boolean = false;
   @Prop blocked: boolean = false;
@@ -201,8 +202,8 @@ struct RulesEditorDialogShell {
 
 @Component
 struct RulesPreviewDialog {
-  @Consume('readerDialogViewportWidth') containerWidthVp: number;
-  @Consume('readerDialogViewportHeight') containerHeightVp: number;
+  @Prop containerWidthVp: number = 0;
+  @Prop containerHeightVp: number = 0;
   @Prop @Watch('syncChanges') preview: RuleSourceSubscriptionPreview;
   private readonly changes = new ReaderArrayDataSource<RuleSourceChange>();
   @Prop selected: string[] = [];
@@ -343,6 +344,8 @@ export struct RulesManagementPage {
   @State private selected: string[] = [];
   @State private widthVp: number = 0;
   @State private heightVp: number = 0;
+  @State private dialogWidthVp: number = 0;
+  @State private dialogHeightVp: number = 0;
   @State private originX: number = -1;
   @State private originY: number = -1;
   private mounted: boolean = false;
@@ -443,9 +446,15 @@ export struct RulesManagementPage {
           scrimTransition: readerDialogScrimTransition(this.reduceMotion),
           cardTransition: readerDialogCardTransition(this.reduceMotion),
           viewportNativeId: this.editorScroll.id, onDismiss: (): void => this.closeDialog(),
+          onViewportChange: (widthVp: number, heightVp: number): void => {
+            if (Math.abs(widthVp - this.dialogWidthVp) > 0.1 || Math.abs(heightVp - this.dialogHeightVp) > 0.1) {
+              this.dialogWidthVp = widthVp;
+              this.dialogHeightVp = heightVp;
+            }
+          },
           onScrollAppeared: (): void => this.editorScroll.mount(this.getUIContext(), this.editing, this.editorScroller),
           onScrollDisappeared: (): void => this.editorScroll.unmount(), onScrollChanged: (): void => this.editing.refresh(),
-          content: (): void => { this.dialog(); } });
+          content: (width: number, height: number): void => { this.dialog(width, height); } });
       }
     }.width('100%').height('100%').onAreaChange((_old: Area, next: Area): void => {
       this.widthVp = readerPageAreaLength(next.width);
@@ -472,7 +481,8 @@ export struct RulesManagementPage {
       this.snapshot.mutation?.blocked !== true && !this.editor && this.snapshot.preview === undefined;
   }
   private headerActions(): ReaderSecondaryAction[] {
-    return [{ label: '新增', id: 'reader-rules-add', enabled: this.canAddRule(),
+    return [{ label: '新增', id: 'reader-rules-add', symbol: readerUiSymbol('plus'),
+      enabled: this.canAddRule(),
       onAction: (): void => { if (this.canAddRule()) this.openEditor(); } }];
   }
   @Builder private trailingAction() {
@@ -626,10 +636,12 @@ export struct RulesManagementPage {
     if (this.editor) { this.editor = false; this.draftTicket += 1; }
     else this.actions()?.dismissSubscriptionPreview(this.identity);
   }
-  @Builder private dialog() {
-    if (this.editor) { this.editorDialog(); }
+  @Builder private dialog(width: number, height: number) {
+    if (this.editor) { this.editorDialog(width); }
     else if (this.snapshot.preview !== undefined) {
       RulesPreviewDialog({
+        containerWidthVp: this.dialogWidthVp > 0 ? this.dialogWidthVp : width,
+        containerHeightVp: this.dialogHeightVp > 0 ? this.dialogHeightVp : height,
         preview: this.snapshot.preview,
         selected: this.selected,
         busy: this.snapshot.busy,
@@ -641,8 +653,9 @@ export struct RulesManagementPage {
       });
     }
   }
-  @Builder private editorDialog() {
+  @Builder private editorDialog(width: number) {
     RulesEditorDialogShell({
+      containerWidthVp: this.dialogWidthVp > 0 ? this.dialogWidthVp : width,
       title: this.original === undefined ? '新增规则' : '编辑规则',
       busy: this.snapshot.busy || this.submitting,
       blocked: this.snapshot.mutation?.blocked === true,

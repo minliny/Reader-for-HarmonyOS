@@ -15,7 +15,9 @@ export struct ReaderSymbolStepButton {
   @Prop scheme: string = 'day';
   @Prop accessibilityLabel: string = '';
   @Prop disabledReason: string = '当前不可用';
+  @Prop buttonId: string = '';
   @Prop @Watch('resetPress') actionEnabled: boolean = true;
+  inputCurrent: () => boolean = (): boolean => true;
   onAction: () => void = (): void => {};
 
   private resetPress(): void { this.pressPointer = -1; }
@@ -29,6 +31,7 @@ export struct ReaderSymbolStepButton {
         iconColor: readerAppColor('TOK_READ_INK', this.scheme),
       });
     }
+      .id(this.buttonId.length > 0 ? this.buttonId : undefined)
       .scale(readerPressScale(this.pressPointer >= 0, this.reduceMotion))
       .opacity(readerPressOpacity(this.pressPointer >= 0, this.reduceMotion, this.actionEnabled ? 1 : 0.45))
       .animation(readerPressAnimation(this.reduceMotion))
@@ -42,8 +45,8 @@ export struct ReaderSymbolStepButton {
       .borderRadius(READER_CIRCULAR_ACTION_RADIUS_VP)
       .enabled(this.actionEnabled)
       .onTouch((event: TouchEvent): void => {
-        this.pressPointer = readerPressPointer(event, this.pressPointer, this.actionEnabled);
+        this.pressPointer = readerPressPointer(event, this.pressPointer, this.actionEnabled && this.inputCurrent());
       })
-      .onClick((): void => { if (this.actionEnabled) this.onAction(); });
+      .onClick((): void => { if (this.actionEnabled && this.inputCurrent()) this.onAction(); });
   }
 }

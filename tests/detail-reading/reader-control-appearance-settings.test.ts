@@ -61,9 +61,9 @@ test('font grid column and slot widths stay synchronized with Batch 3 content wi
         READER_CONTROL_REGULAR_DOCK_HEIGHT, layout.contentBudget, 'module', false,
       );
 
-      // Quick-island width (horizontal inset 36vp = outer 16 + card 20).
-      const quickGrid = resolveReaderAppearanceFontGridLayout(frame.content.width, 0, -1, 36, scale);
-      assert.equal(quickGrid.gridWidth, frame.content.width - 36);
+      // Quick-island width (horizontal inset 24vp = card 12+12, outer 0).
+      const quickGrid = resolveReaderAppearanceFontGridLayout(frame.content.width, 0, -1, 24, scale);
+      assert.equal(quickGrid.gridWidth, frame.content.width - 24);
       assert.ok(
         quickGrid.columns * quickGrid.itemWidth + (quickGrid.columns - 1) * quickGrid.gap <= quickGrid.gridWidth,
         `quick overflow at ${vp.width}x${vp.height} @ ${scale}x`,
@@ -73,10 +73,10 @@ test('font grid column and slot widths stay synchronized with Batch 3 content wi
         assert.ok(quickGrid.columns >= 2, `expected >= 2 columns for J11 at ${vp.width} @ ${scale}x`);
       }
 
-      // MoreDetailsSheet width (horizontal inset 40vp = outer 16 + card 24).
+      // MoreDetailsSheet width (horizontal inset 24vp = card 12+12 inside MoreDetailsModuleContent).
       const sheetBudget = resolveReaderControlMoreSheetBudget(layout, metrics, 64, 16);
-      const sheetGrid = resolveReaderAppearanceFontGridLayout(sheetBudget.initialNetWidth, 0, -1, 40, scale);
-      assert.equal(sheetGrid.gridWidth, sheetBudget.initialNetWidth - 40);
+      const sheetGrid = resolveReaderAppearanceFontGridLayout(sheetBudget.initialNetWidth, 0, -1, 24, scale);
+      assert.equal(sheetGrid.gridWidth, sheetBudget.initialNetWidth - 24);
       assert.ok(
         sheetGrid.columns * sheetGrid.itemWidth + (sheetGrid.columns - 1) * sheetGrid.gap <= sheetGrid.gridWidth,
         `sheet overflow at ${vp.width}x${vp.height} @ ${scale}x`,
@@ -85,10 +85,10 @@ test('font grid column and slot widths stay synchronized with Batch 3 content wi
   }
 
   // Live onAreaChange width overrides pre-layout estimate only while availableWidth matches; stale width resets on resize.
-  const live = resolveReaderAppearanceFontGridLayout(338, 298, 338, 36, 1.0);
-  assert.equal(live.gridWidth, 298);
-  const resized = resolveReaderAppearanceFontGridLayout(420, 298, 338, 36, 1.0);
-  assert.equal(resized.gridWidth, 420 - 36);
+  const live = resolveReaderAppearanceFontGridLayout(338, 314, 338, 24, 1.0);
+  assert.equal(live.gridWidth, 314);
+  const resized = resolveReaderAppearanceFontGridLayout(420, 314, 338, 24, 1.0);
+  assert.equal(resized.gridWidth, 420 - 24);
 });
 
 test('quickReaderAppearanceFontSlots keeps top 4 selectable fonts without import and preserves custom slot order', () => {

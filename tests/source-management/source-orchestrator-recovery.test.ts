@@ -1398,3 +1398,55 @@ test('loadSubscriptions publishes three-state loading, loaded, empty, populated,
     inactiveHost.detach('sub-inactive');
   }
 });
+
+test('P0-B: beginLogin and openLoginPage surface diagnosable errors for relative/empty loginUrl and settle cleanly on user cancel', async () => {
+  currentSnapshot = { blocked: false, method: '', message: '' };
+  let openedCount = 0;
+  let openMode: 'ok' | 'cancel' = 'ok';
+  let loginInspection: Record<string, unknown> = { sourceId: 'src-rel', mode: 'webview', fields: [], loginUrl: '/login' };
+  const owner = {
+    ...createOwner(),
+    inspectLogin: async () => loginInspection,
+    sourceHost: {
+      ...createOwner().sourceHost,
+      openSourceLogin: async () => {
+        openedCount += 1;
+        if (openMode === 'cancel') {
+          const err = new Error('webview.evaluateJavaScript cancelled') as Error & { code: string };
+          err.code = 'CANCELLED';
+          throw err;
+        }
+      },
+    },
+  };
+  const host = new SourceOrchestrator(owner as never);
+  host.attach('p0b-login', () => true, () => {});
+  try {
+    await flushAsyncReads();
+    const src = {
+      sourceId: 'src-rel', name: 'RelSource', baseUrl: 'https://book.example/path?token=secret',
+      enabled: true, enabledExplore: true, category: 'novel' as const, loginUrl: '/login',
+    };
+    await assert.rejects(
+      host.beginLogin('p0b-login', src),
+      (err: Error & { code?: string }) =>
+        err.code === 'RELATIVE_LOGIN_URL' &&
+        /相对路径/.test(err.message) &&
+        err.message.includes('https://book.example/') &&
+        !err.message.includes('secret'),
+    );
+    assert.equal(openedCount, 0);
+
+    await assert.rejects(
+      host.openLoginPage('p0b-login', src, ''),
+      (err: Error & { code?: string }) => err.code === 'EMPTY_LOGIN_URL' && /loginUrl/.test(err.message),
+    );
+
+    openMode = 'cancel';
+    loginInspection = { sourceId: 'src-rel', mode: 'webview', fields: [], loginUrl: 'https://book.example/login' };
+    assert.equal(await host.beginLogin('p0b-login', { ...src, loginUrl: 'https://book.example/login' }), undefined);
+    assert.equal(openedCount, 1);
+  } finally {
+    host.detach('p0b-login');
+  }
+});

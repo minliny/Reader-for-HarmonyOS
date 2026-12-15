@@ -1367,3 +1367,144 @@ test('ReaderControlReplaceContent and ReaderFullDirectory pass explicit variant 
     }
   }
 });
+
+test('#9 ReaderControlAppearanceContent Paper swatch uses 24vp r=8 color sample with separate 11fp label inside 44vp Button', () => {
+  const appearanceTree = source('features/reading/ui/ReaderControlAppearanceContent');
+  const paperRefs = findNodes(appearanceTree, node =>
+    ts.isIdentifier(node) && node.text === 'ReaderPaperBackground');
+  assert.equal(paperRefs.length, 0, 'Paper tile must render theme.swatch directly instead of ReaderPaperBackground full-tile card');
+
+  const appearanceStruct = findNodes(appearanceTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'ReaderControlAppearanceContent')[0];
+  const paperMethod = method(appearanceStruct, 'Paper');
+  const [btn] = componentAttributes(paperMethod, 'Button');
+  assert.ok(btn, 'Paper must wrap tile in outer Button');
+  const constraintProps = nodeProperties(btn.attributes.get('constraintSize'));
+  assert.equal(constraintProps?.minHeight, 'this.paperTileHeight()');
+
+  const swatchContainers = [
+    ...componentAttributes(paperMethod, 'Stack'),
+    ...componentAttributes(paperMethod, 'Row'),
+  ].filter(({ attributes }) => attributes.get('borderRadius')?.getText() === '8');
+  assert.equal(swatchContainers.length, 1, 'Paper swatch must be a 24vp r=8 color sample');
+  assert.equal(swatchContainers[0].attributes.get('height')?.getText(), '24');
+
+  const labels = componentAttributes(paperMethod, 'Text');
+  assert.ok(labels.some(({ attributes }) => attributes.get('fontSize')?.getText() === '11'),
+    'Paper theme name label must use 11fp');
+});
+
+test('#10 control modules unify outer width, TopStart Scroll alignment, More sheet padding, steppers, more pill, and switch rows', () => {
+  const appearanceTree = source('features/reading/ui/ReaderControlAppearanceContent');
+  const appearanceStruct = findNodes(appearanceTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'ReaderControlAppearanceContent')[0];
+  const settingsTree = source('features/reading/ui/ReaderControlSettingsContent');
+  const settingsStruct = findNodes(settingsTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'ReaderControlSettingsContent')[0];
+  const autoPageTree = source('features/reading/ui/ReaderControlAutoPageContent');
+  const autoPageStruct = findNodes(autoPageTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'ReaderControlAutoPageContent')[0];
+  const autoIslandTree = source('features/reading/ui/ReaderControlAutoPageIslandSection');
+  const autoIslandStruct = findNodes(autoIslandTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'ReaderControlAutoPageIslandSection')[0];
+  const ttsTree = source('features/reading/ui/ReaderControlTtsContent');
+  const ttsStruct = findNodes(ttsTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'ReaderControlTtsContent')[0];
+  const refinedTree = source('features/reading/ui/ReaderIslandRefinedControls');
+
+  // 1) QuickContent outer horizontal padding removed on Appearance & Settings
+  for (const [label, m] of [
+    ['Appearance.QuickContent', method(appearanceStruct, 'QuickContent')],
+    ['Settings.QuickContent', method(settingsStruct, 'QuickContent')],
+  ]) {
+    const outerCol = componentAttributes(m, 'Column')[0];
+    const padArg = outerCol?.attributes.get('padding');
+    const ok = padArg === undefined || (ts.isObjectLiteralExpression(padArg)
+      ? (() => {
+          const padProps = nodeProperties(padArg);
+          return padProps.left === undefined && padProps.right === undefined;
+        })()
+      : padArg.getText() === '0');
+    assert.ok(ok, `${label} outer Column must not add left/right inset inside 338vp slot`);
+  }
+
+  // 2) All Scroll containers align TopStart
+  for (const [label, container] of [
+    ['Appearance.build', method(appearanceStruct, 'build')],
+    ['Settings.build', method(settingsStruct, 'build')],
+    ['AutoPage.Details', method(autoPageStruct, 'Details')],
+    ['AutoPageIsland.islandContent', method(autoIslandStruct, 'islandContent')],
+    ['Tts.build', method(ttsStruct, 'build')],
+  ]) {
+    const scrolls = componentAttributes(container, 'Scroll');
+    assert.ok(scrolls.length >= 1, `${label} expected Scroll`);
+    for (const sc of scrolls) {
+      assert.equal(sc.attributes.get('align')?.getText(), 'Alignment.TopStart', `${label} Scroll must align TopStart`);
+    }
+  }
+
+  // 3) More detail subpages delegate horizontal 16vp inset solely to MoreDetailsModuleContent
+  for (const [label, m] of [
+    ['Appearance.MoreContent', method(appearanceStruct, 'MoreContent')],
+    ['Settings.MoreContent', method(settingsStruct, 'MoreContent')],
+    ['AutoPage.Details', method(autoPageStruct, 'Details')],
+  ]) {
+    const outerCol = componentAttributes(m, 'Column')[0];
+    const outerPad = outerCol?.attributes.get('padding');
+    assert.ok(outerPad !== undefined && ts.isObjectLiteralExpression(outerPad), `${label} outer Column expected padding object`);
+    const padProps = nodeProperties(outerPad);
+    assert.ok(padProps.left === undefined && padProps.right === undefined,
+      `${label} must not double-pad horizontally inside MoreDetailsModuleContent`);
+  }
+
+  // 4) Appearance metric steppers use ReaderSymbolStepButton
+  const metricStepCalls = findNodes(method(appearanceStruct, 'metricStepRow'), node =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    node.expression.getText() === 'ReaderSymbolStepButton');
+  assert.equal(metricStepCalls.length, 2, 'Appearance metricStepRow must use ReaderSymbolStepButton for - / +');
+
+  // 5) More pill unified + AutoPageIslandSection label
+  const moreBtnStruct = findNodes(appearanceTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'ReaderPanelMoreButton')[0];
+  const morePressArgs = findNodes(moreBtnStruct, n =>
+    ts.isNewExpression(n) && n.expression.getText() === 'ReaderPressFeedback')[0]?.arguments ?? [];
+  assert.match(morePressArgs[0]?.getText() ?? '', /TOK_READ_CIRCLE/, 'ReaderPanelMoreButton must use TOK_READ_CIRCLE background');
+  const moreBtnTexts = componentAttributes(method(moreBtnStruct, 'build'), 'Text');
+  assert.ok(moreBtnTexts.some(({ attributes }) => attributes.get('fontSize')?.getText() === '11.5'),
+    'ReaderPanelMoreButton must use 11.5fp label matching ReaderIslandTimerMoreRow');
+  const autoMoreProps = findNodes(method(autoIslandStruct, 'islandRows'), n =>
+    ts.isPropertyAssignment(n) && n.name.getText() === 'moreText');
+  assert.equal(autoMoreProps[0]?.initializer.getText(), "'更多配置'");
+
+  // 6) Switch rows share 13.5fp label font across Settings, TTS, and AutoPage.Details
+  const ttsToggleStruct = findNodes(ttsTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'ReaderTtsToggleRow')[0];
+  for (const [label, container] of [
+    ['Settings.Switch', method(settingsStruct, 'Switch')],
+    ['TtsToggleRow.build', method(ttsToggleStruct, 'build')],
+    ['AutoPage.Details', method(autoPageStruct, 'Details')],
+  ]) {
+    const texts = componentAttributes(container, 'Text');
+    assert.ok(texts.some(({ attributes }) => attributes.get('fontSize')?.getText() === '13.5'),
+      `${label} switch row label must use unified 13.5fp`);
+  }
+
+  // Also check TTS full column padding & Scroll TopStart alignment
+  const ttsScrolls = componentAttributes(method(ttsStruct, 'build'), 'Scroll');
+  assert.equal(ttsScrolls.length, 2);
+  const ttsFullCols = componentAttributes(method(ttsStruct, 'build'), 'Column');
+  const ttsFullPadArg = ttsFullCols[0]?.attributes.get('padding');
+  assert.ok(ttsFullPadArg !== undefined && ts.isObjectLiteralExpression(ttsFullPadArg));
+  const ttsFullPadProps = nodeProperties(ttsFullPadArg);
+  assert.ok(ttsFullPadProps.left === undefined && ttsFullPadProps.right === undefined,
+    'Tts.build full Column must not double-pad horizontally inside MoreDetailsModuleContent');
+
+  const timerMoreStruct = findNodes(refinedTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'ReaderIslandTimerMoreRow')[0];
+  const timerMorePressArgs = findNodes(timerMoreStruct, n =>
+    ts.isNewExpression(n) && n.expression.getText() === 'ReaderPressFeedback')[0]?.arguments ?? [];
+  assert.match(timerMorePressArgs[0]?.getText() ?? '', /TOK_READ_CIRCLE/);
+  const timerMoreTexts = componentAttributes(method(timerMoreStruct, 'action'), 'Text');
+  assert.ok(timerMoreTexts.some(({ attributes }) => attributes.get('fontSize')?.getText() === '11.5'),
+    'ReaderIslandTimerMoreRow must share 11.5fp label matching ReaderPanelMoreButton');
+});
