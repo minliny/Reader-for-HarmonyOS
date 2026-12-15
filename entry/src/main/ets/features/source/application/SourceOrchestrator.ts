@@ -4,6 +4,7 @@ import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderUIVerificationProbe } from '../../../app/diagnostics/ReaderUIVerificationProbe';
 import { AsyncSerialLane } from '../../../common/AsyncSerialLane';
 import { errorMessageOf } from '../../../common/ErrorMessage';
+import { readerForegroundWork } from '../../../common/ReaderForegroundWork';
 import { registerLibraryActivationCacheReset } from '../../../common/ReaderLibraryActivationRegistry';
 import {
   assertInteractiveLoginUrl,
@@ -15,6 +16,11 @@ import {
 import type { SourceLoginSubmission } from '../../../common/SourceLoginContracts';
 import { requireNewSource, sourceDeleteVersionCurrent, sourceGroupNameError,
   type SourceDeleteRequest } from './SourceCatalogPolicy';
+import {
+  SourceCheckSession,
+  type SourceCheckRunContext,
+  type SourceCheckRunOptions,
+} from './SourceCheckSession';
 import { SourceGateway, type BookSource, type SourceCheckOutcome, type SourceGroupAction, type SourceGroupCatalogData,
   type SourceGroupMutateParams, type SourceGroupedImportOutcome, type SourceGroupedImportPlan, type SourceImportCandidate,
   type SourceImportGroupStrategy, type SourceImportGroupTarget, type SourceImportSummary } from './SourceGateway';
@@ -124,6 +130,11 @@ interface SourceSubscriptionSaveResult {
   readonly baselineStatus?: SourceSubscriptionBaselineStatus;
   readonly listReadError?: string;
 }
+interface InternalSaveResult {
+  readonly message: string;
+  readonly baselineStatus: SourceSubscriptionBaselineStatus;
+  readonly statusKind: 'success' | 'warning';
+}
 interface SourceMutationSpec {
   readonly message: string;
   readonly statusKind?: 'success' | 'warning';
@@ -184,6 +195,7 @@ export class SourceOrchestrator {
   private listReadError?: string;
   private scheduledRefresh: number | undefined = undefined;
   private pendingToggleRefresh: PendingToggleRefresh | undefined = undefined;
+  private checkSessionInstance: SourceCheckSession | undefined = undefined;
   private readonly owner: ReaderRuntimeOwner;
 
   constructor(owner: ReaderRuntimeOwner) {
@@ -193,6 +205,10 @@ export class SourceOrchestrator {
     registerLibraryActivationCacheReset((): void => {
       this.resetLibraryScopedState();
     }, owner);
+    readerForegroundWork(owner).onClose((): void => {
+      this.checkSessionInstance?.shutdown();
+      this.checkSessionInstance = undefined;
+    });
   }
 
   private resetLibraryScopedState(): void {
@@ -208,7 +224,43 @@ export class SourceOrchestrator {
     this.subscriptionGeneration += 1;
     this.clearScheduledRefresh();
     this.loginSession.retire();
+    this.checkSessionInstance?.retire('retired');
+    this.checkSessionInstance = undefined;
     this.lease?.emit(this.snapshot);
+  }
+
+  checkSession(): SourceCheckSession {
+    if (this.checkSessionInstance === undefined || this.checkSessionInstance.snapshot().retired) {
+      this.checkSessionInstance = new SourceCheckSession({
+        isHostCurrent: (): boolean => ReaderRuntimeOwner.isCurrent(this.owner),
+        runner: {
+          checkSource: async (
+            source: BookSource,
+            options: SourceCheckRunOptions,
+            context: SourceCheckRunContext,
+          ): Promise<SourceCheckOutcome | undefined> => {
+            if (!context.isCurrent()) return undefined;
+            const outcome = await this.gateway.checkSource(
+              source.sourceId,
+              context.isCurrent,
+              options.keyword,
+              options.mode,
+              options.levels,
+              180000,
+              context.onStage,
+            );
+            return context.isCurrent() ? outcome : undefined;
+          },
+          onRunCompleted: async (): Promise<void> => {
+            const lease = this.lease;
+            if (lease !== undefined && this.isCurrent(lease.identity)) {
+              await this.reload(lease.identity);
+            }
+          },
+        },
+      });
+    }
+    return this.checkSessionInstance;
   }
 
   static forRuntime(owner: ReaderRuntimeOwner): SourceOrchestrator | undefined {
@@ -428,6 +480,7 @@ export class SourceOrchestrator {
     });
     if (changed) {
       this.snapshot = { ...this.snapshot, sources: nextSources, revision: this.snapshot.revision + 1 };
+      this.checkSessionInstance?.updateSources(nextSources);
     }
   }
 
@@ -868,6 +921,23 @@ export class SourceOrchestrator {
     };
   }
 
+  private async readSubscriptionsAfterMutation(
+    identity: string,
+    confirmedActionRevision: number | undefined,
+    confirmedMessage?: string,
+  ): Promise<string | undefined> {
+    if (confirmedActionRevision === undefined) {
+      return await this.readSubscriptions(identity, {
+        explicitActionRevision: this.explicitActionRevision,
+        preserveExistingStatusOnError: true,
+      });
+    }
+    return await this.readSubscriptions(identity, {
+      explicitActionRevision: confirmedActionRevision,
+      confirmedMessage,
+    });
+  }
+
   async saveSubscription(identity: string, draft: RuleSubscriptionDraft, imported?: SourceImportCandidate[]): Promise<boolean> {
     return (await this.saveSubscriptionWithOutcome(identity, draft, imported)).saved;
   }
@@ -877,11 +947,6 @@ export class SourceOrchestrator {
     draft: RuleSubscriptionDraft,
     imported?: SourceImportCandidate[],
   ): Promise<SourceSubscriptionSaveResult> {
-    interface InternalSaveResult {
-      readonly message: string;
-      readonly baselineStatus: SourceSubscriptionBaselineStatus;
-      readonly statusKind: 'success' | 'warning';
-    }
     const mutation = await this.mutateWithRevision<InternalSaveResult>(
       identity,
       async (current: () => boolean): Promise<InternalSaveResult> => {
@@ -943,17 +1008,14 @@ export class SourceOrchestrator {
         statusKind: result.statusKind,
       }),
     );
+    const listReadError = await this.readSubscriptionsAfterMutation(
+      identity,
+      mutation?.actionRevision,
+      mutation?.value.message,
+    );
     if (mutation === undefined) {
-      const listReadError = await this.readSubscriptions(identity, {
-        explicitActionRevision: this.explicitActionRevision,
-        preserveExistingStatusOnError: true,
-      });
       return { saved: false, listReadError };
     }
-    const listReadError = await this.readSubscriptions(identity, {
-      explicitActionRevision: mutation.actionRevision,
-      confirmedMessage: mutation.value.message,
-    });
     return {
       saved: true,
       baselineStatus: mutation.value.baselineStatus,
@@ -972,17 +1034,7 @@ export class SourceOrchestrator {
       }
       return '订阅已删除';
     });
-    if (deleted === undefined) {
-      await this.readSubscriptions(identity, {
-        explicitActionRevision: this.explicitActionRevision,
-        preserveExistingStatusOnError: true,
-      });
-      return;
-    }
-    await this.readSubscriptions(identity, {
-      explicitActionRevision: deleted.actionRevision,
-      confirmedMessage: deleted.value,
-    });
+    await this.readSubscriptionsAfterMutation(identity, deleted?.actionRevision, deleted?.value);
   }
 
   async previewSubscription(identity: string, sub: ManagedRuleSubscription): Promise<SourceSubscriptionReview> {
@@ -1046,18 +1098,8 @@ export class SourceOrchestrator {
       }
       return `已应用 ${count} 项订阅更新`;
     }, true);
-    if (applied === undefined) {
-      await this.readSubscriptions(identity, {
-        explicitActionRevision: this.explicitActionRevision,
-        preserveExistingStatusOnError: true,
-      });
-      return false;
-    }
-    await this.readSubscriptions(identity, {
-      explicitActionRevision: applied.actionRevision,
-      confirmedMessage: applied.value,
-    });
-    return true;
+    await this.readSubscriptionsAfterMutation(identity, applied?.actionRevision, applied?.value);
+    return applied !== undefined;
   }
 
   loadOriginal(identity: string, retry: boolean, operationId: string, generation: number,
@@ -1250,6 +1292,9 @@ export class SourceOrchestrator {
       recoveryWarning: this.listReadError === undefined && this.status.recoveryWarning === true,
       revision: sources === undefined ? s.revision : s.revision + 1 };
     this.lease?.emit(this.snapshot);
+    if (sources !== undefined) {
+      this.checkSessionInstance?.updateSources(this.snapshot.sources);
+    }
   }
 
   private observe(event: string, identity: string, count: number): void {

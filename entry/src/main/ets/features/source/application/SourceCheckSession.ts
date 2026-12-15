@@ -1216,6 +1216,7 @@ export class SourceCheckSession {
   private expandedId: string = '';
   private logsExpandedId: string = '';
   private cfgOpen: boolean = false;
+  private viewProjection: SourceCheckProjectionOptions | undefined = undefined;
   private lastRunDisposition: SourceCheckRunDisposition = 'idle';
   private lastStopReason: SourceCheckStopReason | undefined = undefined;
   private inFlightCancelledCount: number = 0;
@@ -1265,7 +1266,7 @@ export class SourceCheckSession {
 
   private emit(): void {
     if (this.listeners.size === 0) return;
-    const snap = this.snapshot();
+    const snap = this.snapshot(this.viewProjection);
     const targets = Array.from(this.listeners);
     for (const listener of targets) {
       listener(snap);
@@ -1296,14 +1297,19 @@ export class SourceCheckSession {
     return this.runGeneration;
   }
 
-  subscribe(listener: SourceCheckSessionListener): () => void {
-    if (this.retired) {
-      return (): void => {};
+  private async invokeRunCompleted(kind: SourceCheckRunKind, generation: number): Promise<void> {
+    if (!this.isRunCurrent(generation) || this.runner.onRunCompleted === undefined) return;
+    try {
+      await this.runner.onRunCompleted(kind);
+    } catch (error) {
+      if (!this.isRunCurrent(generation)) {
+        this.discardedLateResultCount += 1;
+        return;
+      }
+      this.runError = errorMessageOf(error);
+      this.lastRunDisposition = 'failed';
+      this.emit();
     }
-    this.listeners.add(listener);
-    return (): void => {
-      this.listeners.delete(listener);
-    };
   }
 
   open(checkIds: readonly string[], sources: readonly BookSource[]): SourceCheckSessionSnapshot {
@@ -1341,11 +1347,14 @@ export class SourceCheckSession {
   attachView(listener?: SourceCheckSessionListener, projection?: SourceCheckProjectionOptions): SourceCheckSessionSnapshot {
     if (!this.retired) {
       this.presentationAttached = true;
+      if (projection !== undefined) {
+        this.viewProjection = projection;
+      }
       if (listener !== undefined) {
         this.listeners.add(listener);
       }
     }
-    const snap = this.snapshot(projection);
+    const snap = this.snapshot(projection ?? this.viewProjection);
     if (listener !== undefined && !this.retired) {
       listener(snap);
     }
@@ -1357,14 +1366,7 @@ export class SourceCheckSession {
       this.listeners.delete(listener);
     }
     this.presentationAttached = false;
-    return this.snapshot();
-  }
-
-  setPresentationAttached(attached: boolean): SourceCheckSessionSnapshot {
-    if (this.retired) return this.snapshot();
-    if (this.presentationAttached === attached) return this.snapshot();
-    this.presentationAttached = attached;
-    this.emit();
+    this.viewProjection = undefined;
     return this.snapshot();
   }
 
@@ -1389,32 +1391,43 @@ export class SourceCheckSession {
   }
 
   setConfig(patch: SourceCheckSessionConfigPatch): SourceCheckSessionSnapshot {
-    if (this.retired || this.running || this.recheckingId.length > 0) return this.snapshot();
-    if (patch.mode !== undefined) {
+    if (this.retired || this.running || this.recheckingId.length > 0) return this.snapshot(this.viewProjection);
+    let changed = false;
+    if (patch.mode !== undefined && patch.mode !== this.mode) {
       this.mode = patch.mode;
+      changed = true;
     }
     if (patch.depthIndex !== undefined) {
-      this.depthIndex = clampDepthIndex(patch.depthIndex);
+      const nextDepth = clampDepthIndex(patch.depthIndex);
+      if (nextDepth !== this.depthIndex) {
+        this.depthIndex = nextDepth;
+        changed = true;
+      }
     }
-    if (patch.keyword !== undefined) {
+    if (patch.keyword !== undefined && patch.keyword !== this.keyword) {
       this.keyword = patch.keyword;
+      changed = true;
     }
-    this.emit();
-    return this.snapshot();
+    if (changed) this.emit();
+    return this.snapshot(this.viewProjection);
   }
 
   setCfgOpen(open: boolean): SourceCheckSessionSnapshot {
-    if (this.retired) return this.snapshot();
-    this.cfgOpen = open;
-    this.emit();
-    return this.snapshot();
+    if (this.retired) return this.snapshot(this.viewProjection);
+    if (this.cfgOpen !== open) {
+      this.cfgOpen = open;
+      this.emit();
+    }
+    return this.snapshot(this.viewProjection);
   }
 
   setFilter(filter: SourceCheckFilter): SourceCheckSessionSnapshot {
-    if (this.retired) return this.snapshot();
-    this.filter = filter;
-    this.emit();
-    return this.snapshot();
+    if (this.retired) return this.snapshot(this.viewProjection);
+    if (this.filter !== filter) {
+      this.filter = filter;
+      this.emit();
+    }
+    return this.snapshot(this.viewProjection);
   }
 
   toggleExpanded(sourceId: string): SourceCheckSessionSnapshot {
@@ -1437,7 +1450,7 @@ export class SourceCheckSession {
     return this.snapshot();
   }
 
-  buildRows(projection?: SourceCheckProjectionOptions): SourceCheckSheetRow[] {
+  private buildRows(projection?: SourceCheckProjectionOptions): SourceCheckSheetRow[] {
     const levels = sourceCheckLevelsForDepth(this.depthIndex);
     const retestingIds = this.recheckingId.length > 0 ? this.retestIds.concat(this.recheckingId) : this.retestIds;
     const toggling = projection?.toggling === true;
@@ -1459,7 +1472,7 @@ export class SourceCheckSession {
     });
   }
 
-  footerState(projection?: SourceCheckProjectionOptions, summaryOverride?: SourceCheckSummary): SourceCheckFooterState {
+  private footerState(projection?: SourceCheckProjectionOptions, summaryOverride?: SourceCheckSummary): SourceCheckFooterState {
     const summary = summaryOverride ?? summarizeSourceCheckItems(this.items);
     return resolveSourceCheckFooterState({
       running: this.running,
@@ -1521,7 +1534,7 @@ export class SourceCheckSession {
     }
   }
 
-  async startSingle(): Promise<void> {
+  private async startSingle(): Promise<void> {
     if (this.retired || !this.isHostAlive()) return;
     const target = this.items[0]?.source;
     if (target === undefined) return;
@@ -1549,6 +1562,7 @@ export class SourceCheckSession {
       },
     };
 
+    let checkSucceeded = false;
     try {
       const outcome = await this.runner.checkSource(target, options, context);
       if (!this.isRunCurrent(generation)) {
@@ -1557,7 +1571,7 @@ export class SourceCheckSession {
       }
       this.items = applyCheckItemResult(this.items, target.sourceId, target, outcome);
       this.emit();
-      await this.runner.onRunCompleted?.('single');
+      checkSucceeded = true;
     } catch (error) {
       if (!this.isRunCurrent(generation)) {
         this.discardedLateResultCount += 1;
@@ -1568,12 +1582,17 @@ export class SourceCheckSession {
       this.items = applyCheckItemResult(this.items, target.sourceId, target, undefined, message);
       this.lastRunDisposition = 'failed';
       this.emit();
+    }
+    try {
+      if (checkSucceeded) {
+        await this.invokeRunCompleted('single', generation);
+      }
     } finally {
       this.finishRunGeneration(generation);
     }
   }
 
-  async startBatch(targets?: readonly BookSource[], resetAll: boolean = true): Promise<void> {
+  private async startBatch(targets?: readonly BookSource[], resetAll: boolean = true): Promise<void> {
     if (this.retired || !this.isHostAlive()) return;
     if (resetAll && targets !== undefined) {
       const nextIds = normalizeTargetIds(targets.map((source: BookSource): string => source.sourceId));
@@ -1667,9 +1686,7 @@ export class SourceCheckSession {
           this.emit();
         },
       );
-      if (this.isRunCurrent(generation)) {
-        await this.runner.onRunCompleted?.('batch');
-      }
+      await this.invokeRunCompleted('batch', generation);
     } catch (error) {
       if (this.isRunCurrent(generation)) {
         this.runError = errorMessageOf(error);
@@ -1717,6 +1734,7 @@ export class SourceCheckSession {
       onStage: (): void => {},
     };
 
+    let checkSucceeded = false;
     try {
       const outcome = await this.runner.checkSource(target, options, context);
       if (!this.isRunCurrent(generation)) {
@@ -1726,7 +1744,7 @@ export class SourceCheckSession {
       this.items = applyCheckItemResult(this.items, sourceId, target, outcome);
       this.expandedId = sourceId;
       this.emit();
-      await this.runner.onRunCompleted?.('recheckOne');
+      checkSucceeded = true;
     } catch (error) {
       if (!this.isRunCurrent(generation)) {
         this.discardedLateResultCount += 1;
@@ -1736,6 +1754,11 @@ export class SourceCheckSession {
       this.expandedId = sourceId;
       this.lastRunDisposition = 'failed';
       this.emit();
+    }
+    try {
+      if (checkSucceeded) {
+        await this.invokeRunCompleted('recheckOne', generation);
+      }
     } finally {
       this.finishRunGeneration(generation);
     }
@@ -1769,6 +1792,7 @@ export class SourceCheckSession {
     this.inFlightCancelledCount += countActiveItems(this.items);
     this.retired = true;
     this.presentationAttached = false;
+    this.viewProjection = undefined;
     this.sessionKey = '';
     this.targetIds = [];
     this.items = [];

@@ -41,6 +41,7 @@ import {
   registerStrictHarmonyHooks,
 } from '../helpers/strict-harmony-hooks.ts';
 import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
+import { STRICT_HARMONY_PREFERENCES_STUB } from '../helpers/strict-harmony-preferences-stub.ts';
 
 const a05Harness = {
   nowMs: 1000,
@@ -451,23 +452,7 @@ const hooks = registerStrictHarmonyHooks({
     '@ohos.measure': 'export class MeasureOptions {}',
     '@ohos.systemDateTime': 'export default { TimeType: { ACTIVE: 1 }, getUptime: () => globalThis.__a05PaginationHarness.nowMs };',
     '@ohos.animator': 'export class AnimatorResult {}',
-    '@ohos.data.preferences': `
-      const stores = new Map();
-      export default {
-        async getPreferences(_ctx, name) {
-          let map = stores.get(name);
-          if (!map) { map = new Map(); stores.set(name, map); }
-          return {
-            async has(k) { return map.has(k); },
-            async get(k, fb) { return map.has(k) ? map.get(k) : fb; },
-            async put(k, v) { map.set(k, v); },
-            async delete(k) { map.delete(k); },
-            async flush() {},
-          };
-        },
-        async removePreferencesFromCache() {},
-      };
-    `,
+    '@ohos.data.preferences': STRICT_HARMONY_PREFERENCES_STUB,
     '@ohos.curves': 'export default { cubicBezierCurve: () => ({ interpolate: (p) => p }), initCurve: () => ({ interpolate: (x) => x }), springMotion: () => ({}) };',
     '@ohos.vibrator': 'export default { startVibration() {} };',
     'libreader_bookturn_napi.so':

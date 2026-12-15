@@ -138,6 +138,10 @@ const shim = new Map([
       globalThis.__sourceOrchTest.clearReportCalls.push(sourceIds);
       return { supported: true };
     }
+    async checkSource(sourceId, current, keyword, mode, levels, timeoutMs, onStage) {
+      if (this.owner.checkSource) return this.owner.checkSource(sourceId, current, keyword, mode, levels, timeoutMs, onStage);
+      return { sourceId, traceId: 't-' + sourceId, available: true, durationMs: 5, logs: [], report: { verdict: 'pass', steps: [] } };
+    }
   }`],
 ]);
 
@@ -2440,4 +2444,125 @@ test('pre-write stale rule-sub.list read arriving after write confirmation and p
     settingsHooks.deregister();
     delete (globalThis as Record<string, unknown>).__rulesSubParity;
   }
+});
+
+test('U05 production wiring: SourceOrchestrator.checkSession survives detach/sheet-close, merges sources, and terminates on stop/library-reset/shutdown', async () => {
+  const { flushRegisteredLibraryCaches } = await import('../../entry/src/main/ets/common/ReaderLibraryActivationRegistry.ts');
+  const { readerForegroundWork } = await import('../../entry/src/main/ets/common/ReaderForegroundWork.ts');
+
+  const srcA = { sourceId: 'https://orch-a.example/', name: 'OrchA', baseUrl: 'https://orch-a.example/', enabled: true, category: 'novel' as const, group: '', sourceVersion: 'v1', hasExplore: true };
+  const srcB = { sourceId: 'https://orch-b.example/', name: 'OrchB', baseUrl: 'https://orch-b.example/', enabled: true, category: 'novel' as const, group: '', sourceVersion: 'v1', hasExplore: true };
+  const srcC = { sourceId: 'https://orch-c.example/', name: 'OrchC', baseUrl: 'https://orch-c.example/', enabled: true, category: 'novel' as const, group: '', sourceVersion: 'v1', hasExplore: true };
+
+  const dispatches: Array<{ sourceId: string; current: () => boolean; resolve: (o: unknown) => void; reject: (e: Error) => void }> = [];
+  const waitDispatch = async (sourceId: string): Promise<typeof dispatches[number]> => {
+    for (let i = 0; i < 40; i += 1) {
+      const found = dispatches.find((d) => d.sourceId === sourceId);
+      if (found) return found;
+      await flushAsyncReads();
+    }
+    throw new Error(`timeout waiting for dispatch ${sourceId}`);
+  };
+
+  let reloadCalls = 0;
+  const owner = {
+    ...createOwner(),
+    loadSources: async () => [srcA, srcB, srcC],
+    checkSource: (sourceId: string, current: () => boolean) =>
+      new Promise((resolve, reject) => {
+        dispatches.push({ sourceId, current, resolve, reject });
+      }),
+  };
+  const origLoadSources = owner.loadSources;
+  owner.loadSources = async () => {
+    reloadCalls += 1;
+    return origLoadSources();
+  };
+
+  const orch = new SourceOrchestrator(owner as never);
+  orch.attach('id-u05', () => true, () => {});
+  await flushAsyncReads();
+
+  const session = orch.checkSession();
+  session.open([srcA.sourceId, srcB.sourceId, srcC.sourceId], orch.current().sources);
+  const viewSnaps: Array<{ running: boolean; done: number; passed: number }> = [];
+  const listener = (s: { running: boolean; summary: { done: number; passed: number } }) => {
+    viewSnaps.push({ running: s.running, done: s.summary.done, passed: s.summary.passed });
+  };
+  session.attachView(listener);
+  session.setCfgOpen(true);
+  session.setConfig({ depthIndex: 1, mode: 'search' });
+  session.setFilter('all');
+
+  const runPromise = session.start();
+  const dA = await waitDispatch(srcA.sourceId);
+  const dB = await waitDispatch(srcB.sourceId);
+
+  // Close sheet & leave source page: batch MUST keep dispatching C after A completes
+  session.detachView(listener);
+  orch.detach('id-u05');
+  assert.equal(dB.current(), true);
+
+  dA.resolve({ sourceId: srcA.sourceId, traceId: 't-a', available: true, durationMs: 10, logs: [], report: { verdict: 'pass', ruleDigest: 'v1', steps: [] } });
+  const dC = await waitDispatch(srcC.sourceId);
+  assert.equal(dC.current(), true);
+  assert.equal(session.snapshot().summary.done, 1);
+  assert.equal(session.snapshot().running, true);
+
+  // Re-enter page & reopen sheet with same targets -> restores live progress
+  orch.attach('id-u05-2', () => true, () => {});
+  const reloadsBeforeFinish = reloadCalls;
+  session.open([srcA.sourceId, srcB.sourceId, srcC.sourceId], [srcA, srcB, srcC]);
+  const reattached = session.attachView(listener);
+  assert.equal(reattached.running, true);
+  assert.equal(reattached.summary.done, 1);
+  assert.equal(reattached.summary.passed, 1);
+  assert.equal(reattached.items[1].active, true);
+  assert.equal(reattached.items[2].active, true);
+
+  dB.resolve({ sourceId: srcB.sourceId, traceId: 't-b', available: true, durationMs: 10, logs: [], report: { verdict: 'pass', ruleDigest: 'v1', steps: [] } });
+  dC.resolve({ sourceId: srcC.sourceId, traceId: 't-c', available: true, durationMs: 10, logs: [], report: { verdict: 'pass', ruleDigest: 'v1', steps: [] } });
+  await runPromise;
+
+  assert.equal(session.snapshot().running, false);
+  assert.equal(session.snapshot().summary.passed, 3);
+  assert.ok(reloadCalls > reloadsBeforeFinish, 'onRunCompleted reloads when attached');
+
+  // Stop + library reset + runtime close retire active check sessions cleanly
+  dispatches.length = 0;
+  const run2 = session.start();
+  const dA2 = await waitDispatch(srcA.sourceId);
+  const dB2 = await waitDispatch(srcB.sourceId);
+  session.stop();
+  assert.equal(dA2.current(), false);
+  assert.equal(dB2.current(), false);
+  dA2.reject(new Error('stopped A'));
+  dB2.reject(new Error('stopped B'));
+  await run2;
+  assert.equal(dispatches.some((d) => d.sourceId === srcC.sourceId), false);
+
+  dispatches.length = 0;
+  const run3 = session.start();
+  const dA3 = await waitDispatch(srcA.sourceId);
+  const dB3 = await waitDispatch(srcB.sourceId);
+  flushRegisteredLibraryCaches(undefined, owner);
+  assert.equal(session.snapshot().retired, true);
+  assert.equal(dA3.current(), false);
+  dA3.reject(new Error('retired A'));
+  dB3.reject(new Error('retired B'));
+  await run3;
+
+  // Shutdown via readerForegroundWork(owner).close()
+  dispatches.length = 0;
+  const session2 = orch.checkSession();
+  session2.open([srcA.sourceId, srcB.sourceId], [srcA, srcB]);
+  const run4 = session2.start();
+  const dA4 = await waitDispatch(srcA.sourceId);
+  const dB4 = await waitDispatch(srcB.sourceId);
+  readerForegroundWork(owner).close();
+  assert.equal(session2.snapshot().retired, true);
+  assert.equal(dA4.current(), false);
+  dA4.reject(new Error('shutdown A'));
+  dB4.reject(new Error('shutdown B'));
+  await run4;
 });

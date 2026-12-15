@@ -1,7 +1,6 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
-import { errorMessageOf } from '../../../common/ErrorMessage';
-import type { BookSource, SourceCheckOutcome } from '../../../common/SourceContracts';
+import type { BookSource } from '../../../common/SourceContracts';
 import type { ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import { readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
@@ -40,32 +39,28 @@ import { resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { SourceActionDock } from './SourceActionDock';
 import { collectSourceExpectedVersions } from '../application/SourceCatalogPolicy';
 import {
-  applyCheckItemResult,
-  buildSourceCheckSheetRows,
   collectDisableExpectedVersions,
   formatSourceCheckDuration,
-  initCheckItems,
-  mergeCheckItemsWithSources,
   resolveSourceCheckEmptyState,
   resolveSourceCheckFooterState,
   resolveSourceCheckKeyword,
-  runSourceCheckBatch,
-  SOURCE_CHECK_BATCH_CONCURRENCY,
   SOURCE_CHECK_DEPTH_LABELS,
   SOURCE_CHECK_KEYWORD_PRESETS,
   sourceCheckConfigSummary,
-  sourceCheckLevelsForDepth,
   sourceCheckSheetRowChanged,
   sourceCheckSheetRowKey,
   sourceCheckTotalDurationMs,
   summarizeSourceCheckItems,
-  updateCheckItem,
   type SourceCheckFilter,
   type SourceCheckItemState,
+  type SourceCheckProjectionOptions,
+  type SourceCheckSession,
+  type SourceCheckSessionListener,
+  type SourceCheckSessionSnapshot,
   type SourceCheckSheetRow,
   type SourceCheckSummary,
 } from '../application/SourceCheckSession';
-import type { SourceOrchestrator, SourceToggleBatchResult, SourceV9CheckOptions } from '../application/SourceOrchestrator';
+import type { SourceOrchestrator, SourceToggleBatchResult } from '../application/SourceOrchestrator';
 
 const EMPTY_CHECK_SUMMARY: SourceCheckSummary = summarizeSourceCheckItems([]);
 
@@ -519,12 +514,16 @@ export struct SourceCheckSheet {
   @State private scrollCancelSeq: number = 0;
 
   private items: SourceCheckItemState[] = [];
-  private retestIds: string[] = [];
+  private boundSession: SourceCheckSession | undefined = undefined;
+  private boundSessionKey: string = '';
+  private wasRunningInSession: boolean = false;
   private readonly rows = new ReaderArrayDataSource<SourceCheckSheetRow>();
   private readonly transientFeedback = new ReaderTransientFeedback();
   private checkGeneration: number = 0;
   private mounted: boolean = false;
-  private activeSessionKey: string = '';
+  private readonly sessionListener: SourceCheckSessionListener = (snap: SourceCheckSessionSnapshot): void => {
+    this.applySessionSnapshot(snap);
+  };
 
   aboutToAppear(): void {
     this.mounted = true;
@@ -534,88 +533,96 @@ export struct SourceCheckSheet {
   aboutToDisappear(): void {
     this.mounted = false;
     this.scrollCancelSeq += 1;
-    ++this.checkGeneration;
-    this.running = false;
-    this.recheckingId = '';
-    this.retestIds = [];
+    this.detachBoundSession();
     this.toggling = false;
     this.onTogglingChange(false);
     this.transientFeedback.reset();
+  }
+
+  private projectionOptions(): SourceCheckProjectionOptions {
+    return {
+      scheme: this.scheme,
+      reduceMotion: this.reduceMotion,
+      actionBlocked: this.blocked,
+      toggling: this.toggling,
+      busy: this.busy,
+    };
+  }
+
+  private detachBoundSession(): void {
+    if (this.boundSession !== undefined) {
+      this.boundSession.detachView(this.sessionListener);
+      this.boundSession = undefined;
+    }
+    this.boundSessionKey = '';
+    this.wasRunningInSession = false;
+  }
+
+  private applySessionSnapshot(snap: SourceCheckSessionSnapshot): void {
+    if (!this.mounted || !this.visible) return;
+    const wasRunning = this.wasRunningInSession;
+    const nextRunning = snap.running;
+    this.wasRunningInSession = nextRunning;
+    this.checkGeneration = snap.runGeneration;
+    this.items = snap.items;
+    this.summary = snap.summary;
+    this.running = snap.running;
+    this.recheckingId = snap.recheckingId;
+    this.currentStage = snap.currentStage;
+    this.runError = snap.runError;
+    this.checkMode = snap.config.mode === 'explore' ? 1 : 0;
+    this.checkDepth = snap.config.depthIndex;
+    this.checkKeyword = snap.config.keyword;
+    this.filter = snap.view.filter;
+    this.expandedId = snap.view.expandedId;
+    this.logsExpandedId = snap.view.logsExpandedId;
+    this.cfgOpen = snap.view.cfgOpen;
+    this.visibleRowCount = snap.rows.length;
+    this.rows.syncRows(snap.rows, sourceCheckSheetRowKey, sourceCheckSheetRowChanged);
+    if (wasRunning && !nextRunning && snap.lastRunDisposition === 'completed') {
+      this.onRunFinished();
+    }
   }
 
   private onSessionInputsChanged(): void {
     if (!this.mounted) return;
-    if (!this.visible || this.checkIds.length === 0) {
-      if (this.activeSessionKey.length > 0) {
-        this.activeSessionKey = '';
+    const session = this.visible && this.checkIds.length > 0 ? this.host()?.checkSession() : undefined;
+    if (session === undefined) {
+      if (this.boundSession !== undefined || this.boundSessionKey.length > 0) {
         this.scrollCancelSeq += 1;
-        ++this.checkGeneration;
-        this.running = false;
-        this.recheckingId = '';
-        this.retestIds = [];
+        this.detachBoundSession();
         this.toggling = false;
-        this.currentStage = '';
         this.onTogglingChange(false);
         this.transientFeedback.reset();
-        this.items = [];
-        this.syncRows();
       }
       return;
     }
     const nextKey = JSON.stringify(this.checkIds);
-    if (nextKey === this.activeSessionKey) return;
-    this.activeSessionKey = nextKey;
+    if (this.boundSession === session && this.boundSessionKey === nextKey) return;
+    if (this.boundSession !== undefined && this.boundSession !== session) {
+      this.boundSession.detachView(this.sessionListener);
+    }
+    this.boundSession = session;
+    this.boundSessionKey = nextKey;
     this.scrollCancelSeq += 1;
-    ++this.checkGeneration;
-    this.running = false;
-    this.recheckingId = '';
-    this.retestIds = [];
     this.toggling = false;
-    this.currentStage = '';
-    this.cfgOpen = false;
-    this.filter = 'all';
-    this.expandedId = '';
-    this.logsExpandedId = '';
-    this.runError = '';
     this.onTogglingChange(false);
     this.transientFeedback.reset();
-    this.items = initCheckItems(this.checkIds, this.sources);
-    this.syncRows();
+    this.wasRunningInSession = false;
+    session.open(this.checkIds, this.sources);
+    const attached = session.attachView(this.sessionListener, this.projectionOptions());
+    this.wasRunningInSession = attached.running;
   }
 
   private onUiStateChanged(): void {
-    if (!this.mounted || this.items.length === 0) return;
-    this.syncRows();
+    if (!this.mounted || !this.visible || this.boundSession === undefined) return;
+    const snap = this.boundSession.attachView(undefined, this.projectionOptions());
+    this.applySessionSnapshot(snap);
   }
 
   private onSourcesChanged(): void {
-    if (!this.mounted || this.items.length === 0) return;
-    this.items = mergeCheckItemsWithSources(this.items, this.sources);
-    this.syncRows();
-  }
-
-  private syncRows(): void {
-    const mode: 'search' | 'explore' = this.checkMode === 0 ? 'search' : 'explore';
-    const levels = sourceCheckLevelsForDepth(this.checkDepth);
-    this.summary = summarizeSourceCheckItems(this.items);
-    const retestingIds = this.recheckingId.length > 0 ? this.retestIds.concat(this.recheckingId) : this.retestIds;
-    const projected = buildSourceCheckSheetRows({
-      batch: this.isBatchMode(),
-      items: this.items,
-      mode,
-      requestedLevels: levels,
-      filter: this.filter,
-      expandedId: this.expandedId,
-      logsExpandedId: this.logsExpandedId,
-      currentStage: this.currentStage,
-      retestingIds,
-      scheme: this.scheme,
-      reduceMotion: this.reduceMotion,
-      actionBlocked: this.blocked,
-      actionBusy: this.isBusy(),
-    });
-    this.visibleRowCount = projected.length;
-    this.rows.syncRows(projected, sourceCheckSheetRowKey, sourceCheckSheetRowChanged);
+    if (!this.mounted || !this.visible || this.boundSession === undefined) return;
+    this.boundSession.updateSources(this.sources);
   }
 
   private isBatchMode(): boolean {
@@ -633,11 +640,7 @@ export struct SourceCheckSheet {
   private closeSheet(): void {
     if (!this.canClose()) return;
     this.scrollCancelSeq += 1;
-    ++this.checkGeneration;
-    this.running = false;
-    this.recheckingId = '';
-    this.retestIds = [];
-    this.currentStage = '';
+    this.detachBoundSession();
     this.onTogglingChange(false);
     this.transientFeedback.reset();
     this.onClose();
@@ -656,199 +659,30 @@ export struct SourceCheckSheet {
     return Math.round((height > 0 ? height : 780) * 0.84);
   }
 
-  private checkOptions(): SourceV9CheckOptions {
-    const mode: 'search' | 'explore' = this.checkMode === 0 ? 'search' : 'explore';
-    return {
-      mode,
-      levels: sourceCheckLevelsForDepth(this.checkDepth),
-      keyword: mode === 'search' ? resolveSourceCheckKeyword(this.checkKeyword) : '',
-    };
-  }
-
   private startChecks(): void {
-    if (this.isBatchMode()) {
-      void this.runBatch(this.items.map((item: SourceCheckItemState): BookSource => item.source), true);
-    } else {
-      void this.runSingle();
-    }
+    if (!this.isCurrent() || this.isBusy() || this.boundSession === undefined) return;
+    this.transientFeedback.reset();
+    this.onError('');
+    void this.boundSession.start();
   }
 
   private recheckFailed(): void {
-    const recheckSet = new Set(this.summary.recheckIds);
-    const targets = this.items
-      .filter((item: SourceCheckItemState): boolean => recheckSet.has(item.source.sourceId))
-      .map((item: SourceCheckItemState): BookSource => item.source);
-    if (targets.length > 0) {
-      void this.runBatch(targets, false);
-    }
+    if (!this.isCurrent() || this.isBusy() || this.boundSession === undefined) return;
+    this.transientFeedback.reset();
+    this.onError('');
+    void this.boundSession.recheckFailed();
   }
 
   private stopChecks(): void {
-    if (!this.mounted) return;
-    ++this.checkGeneration;
-    this.running = false;
-    this.recheckingId = '';
-    this.retestIds = [];
-    this.currentStage = '';
-    this.items = this.items.map((item: SourceCheckItemState): SourceCheckItemState =>
-      item.active ? { source: item.source, outcome: item.outcome, error: item.error, active: false } : item);
-    this.syncRows();
+    if (!this.mounted || this.boundSession === undefined) return;
+    this.boundSession.stop();
   }
 
-  private async runSingle(): Promise<void> {
-    const orchestrator = this.host();
-    const target = this.items[0]?.source;
-    if (!this.isCurrent() || orchestrator === undefined || this.isBusy() || target === undefined) return;
-    const generation = ++this.checkGeneration;
-    const active = (): boolean => this.mounted && this.visible && this.isCurrent() &&
-      this.host() === orchestrator && this.checkGeneration === generation;
-    const options = this.checkOptions();
+  private recheckOne(sourceId: string): void {
+    if (!this.isCurrent() || this.isBusy() || this.boundSession === undefined) return;
     this.transientFeedback.reset();
-    this.running = true;
-    this.cfgOpen = false;
-    this.runError = '';
-    this.retestIds = [];
-    this.currentStage = options.levels[0] ?? 'L1';
     this.onError('');
-    this.items = [{ source: target, active: true }];
-    this.syncRows();
-
-    try {
-      const outcome = await orchestrator.check(
-        this.identity,
-        target.sourceId,
-        options,
-        active,
-        (stage: string): void => {
-          if (active()) {
-            this.currentStage = stage;
-            this.syncRows();
-          }
-        },
-      );
-      if (!active()) return;
-      this.items = applyCheckItemResult(this.items, target.sourceId, target, outcome);
-      this.syncRows();
-      await orchestrator.reload(this.identity);
-    } catch (error) {
-      if (active()) {
-        const message = errorMessageOf(error);
-        this.runError = message;
-        this.items = applyCheckItemResult(this.items, target.sourceId, target, undefined, message);
-        this.syncRows();
-      }
-    } finally {
-      if (active()) {
-        this.running = false;
-        this.currentStage = '';
-        this.syncRows();
-      }
-    }
-  }
-
-  private async runBatch(targets: BookSource[], resetAll: boolean): Promise<void> {
-    const orchestrator = this.host();
-    if (!this.isCurrent() || orchestrator === undefined || this.isBusy() || targets.length === 0) return;
-    const generation = ++this.checkGeneration;
-    const active = (): boolean => this.mounted && this.visible && this.isCurrent() &&
-      this.host() === orchestrator && this.checkGeneration === generation;
-    const options = this.checkOptions();
-    const targetIds = new Set(targets.map((source: BookSource): string => source.sourceId));
-    this.transientFeedback.reset();
-    this.running = true;
-    this.cfgOpen = false;
-    this.runError = '';
-    if (resetAll) {
-      this.retestIds = [];
-      this.expandedId = '';
-      this.logsExpandedId = '';
-      this.filter = 'all';
-      this.items = this.items.map((item: SourceCheckItemState): SourceCheckItemState =>
-        ({ source: item.source, active: false }));
-    } else {
-      this.retestIds = targets.map((source: BookSource): string => source.sourceId);
-      if (targetIds.has(this.expandedId)) {
-        this.expandedId = '';
-        this.logsExpandedId = '';
-      }
-      this.items = this.items.map((item: SourceCheckItemState): SourceCheckItemState =>
-        targetIds.has(item.source.sourceId) ? { source: item.source, active: false } : item);
-    }
-    this.onError('');
-    this.syncRows();
-
-    try {
-      await runSourceCheckBatch(
-        targets,
-        SOURCE_CHECK_BATCH_CONCURRENCY,
-        active,
-        async (source: BookSource): Promise<SourceCheckOutcome | undefined> =>
-          orchestrator.check(this.identity, source.sourceId, options, active),
-        (sourceId: string): void => {
-          if (!active()) return;
-          const existing = this.items.find((item: SourceCheckItemState): boolean => item.source.sourceId === sourceId);
-          if (existing !== undefined) {
-            this.items = updateCheckItem(this.items, { source: existing.source, active: true });
-            this.syncRows();
-          }
-        },
-        (source: BookSource, outcome?: SourceCheckOutcome, error?: string): void => {
-          if (!active()) return;
-          this.items = applyCheckItemResult(this.items, source.sourceId, source, outcome, error);
-          this.syncRows();
-        },
-      );
-      if (active()) {
-        await orchestrator.reload(this.identity);
-      }
-    } catch (error) {
-      if (active()) {
-        this.runError = errorMessageOf(error);
-      }
-    } finally {
-      if (active()) {
-        this.running = false;
-        this.retestIds = [];
-        this.syncRows();
-        this.onRunFinished();
-      }
-    }
-  }
-
-  private async recheckOne(sourceId: string): Promise<void> {
-    const orchestrator = this.host();
-    const target = this.items.find((item: SourceCheckItemState): boolean => item.source.sourceId === sourceId)?.source;
-    if (!this.isCurrent() || orchestrator === undefined || this.isBusy() || target === undefined) return;
-    const generation = ++this.checkGeneration;
-    const active = (): boolean => this.mounted && this.visible && this.isCurrent() &&
-      this.host() === orchestrator && this.checkGeneration === generation;
-    const options = this.checkOptions();
-    this.transientFeedback.reset();
-    this.runError = '';
-    this.onError('');
-    this.recheckingId = sourceId;
-    this.items = updateCheckItem(this.items, { source: target, active: true });
-    this.syncRows();
-
-    try {
-      const outcome = await orchestrator.check(this.identity, sourceId, options, active);
-      if (!active()) return;
-      this.items = applyCheckItemResult(this.items, sourceId, target, outcome);
-      this.expandedId = sourceId;
-      this.syncRows();
-      await orchestrator.reload(this.identity);
-    } catch (error) {
-      if (active()) {
-        this.items = applyCheckItemResult(this.items, sourceId, target, undefined, errorMessageOf(error));
-        this.expandedId = sourceId;
-        this.syncRows();
-      }
-    } finally {
-      if (active() && this.recheckingId === sourceId) {
-        this.recheckingId = '';
-        this.syncRows();
-      }
-    }
+    void this.boundSession.recheckOne(sourceId);
   }
 
   // Disable offers are the strict whitelist from summarizeSourceCheckItems:
@@ -863,8 +697,9 @@ export struct SourceCheckSheet {
     if (this.toggling === value) return;
     this.toggling = value;
     this.onTogglingChange(value);
-    if (this.mounted && this.items.length > 0) {
-      this.syncRows();
+    if (this.mounted && this.visible && this.boundSession !== undefined) {
+      const snap = this.boundSession.attachView(undefined, this.projectionOptions());
+      this.applySessionSnapshot(snap);
     }
   }
 
@@ -1144,7 +979,7 @@ export struct SourceCheckSheet {
           .accessibilitySelected(this.cfgOpen)
           .onClick((): void => {
             if (this.configEditable()) {
-              this.cfgOpen = !this.cfgOpen;
+              this.boundSession?.setCfgOpen(!this.cfgOpen);
             }
           });
       }.width('100%').alignItems(VerticalAlign.Center);
@@ -1166,8 +1001,7 @@ export struct SourceCheckSheet {
                   scheme: this.scheme,
                   fontScale: this.fontScale,
                   onSelect: (): void => {
-                    this.checkMode = idx;
-                    this.syncRows();
+                    this.boundSession?.setConfig({ mode: idx === 0 ? 'search' : 'explore' });
                   },
                 });
               }, (idx: number): string => `mode:${idx}`);
@@ -1189,8 +1023,7 @@ export struct SourceCheckSheet {
                   scheme: this.scheme,
                   fontScale: this.fontScale,
                   onSelect: (): void => {
-                    this.checkDepth = idx;
-                    this.syncRows();
+                    this.boundSession?.setConfig({ depthIndex: idx });
                   },
                 });
               }, (label: string, idx: number): string => `depth:${idx}:${label}`);
@@ -1209,7 +1042,7 @@ export struct SourceCheckSheet {
                 .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
                 .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
                 .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
-                .onChange((value: string): void => { this.checkKeyword = value; });
+                .onChange((value: string): void => { this.boundSession?.setConfig({ keyword: value }); });
 
               Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(16) } }) {
                 ForEach(SOURCE_CHECK_KEYWORD_PRESETS.slice(), (preset: string): void => {
@@ -1220,7 +1053,7 @@ export struct SourceCheckSheet {
                     scheme: this.scheme,
                     fontScale: this.fontScale,
                     onSelect: (): void => {
-                      this.checkKeyword = resolveSourceCheckKeyword(preset);
+                      this.boundSession?.setConfig({ keyword: resolveSourceCheckKeyword(preset) });
                     },
                   });
                 }, (preset: string): string => `kw:${preset}`);
@@ -1253,8 +1086,7 @@ export struct SourceCheckSheet {
             scheme: this.scheme,
             fontScale: this.fontScale,
             onSelect: (id: SourceCheckFilter): void => {
-              this.filter = id;
-              this.syncRows();
+              this.boundSession?.setFilter(id);
             },
           });
           SourceCheckFilterChip({
@@ -1265,8 +1097,7 @@ export struct SourceCheckSheet {
             scheme: this.scheme,
             fontScale: this.fontScale,
             onSelect: (id: SourceCheckFilter): void => {
-              this.filter = id;
-              this.syncRows();
+              this.boundSession?.setFilter(id);
             },
           });
           SourceCheckFilterChip({
@@ -1277,8 +1108,7 @@ export struct SourceCheckSheet {
             scheme: this.scheme,
             fontScale: this.fontScale,
             onSelect: (id: SourceCheckFilter): void => {
-              this.filter = id;
-              this.syncRows();
+              this.boundSession?.setFilter(id);
             },
           });
         }
@@ -1371,8 +1201,12 @@ export struct SourceCheckSheet {
         Column() {
           ReaderPageState({
             variant: 'inline',
-            title: resolveSourceCheckEmptyState(this.filter, this.summary, this.running, this.recheckingId).title,
-            message: resolveSourceCheckEmptyState(this.filter, this.summary, this.running, this.recheckingId).message,
+            title: (this.boundSession !== undefined
+              ? this.boundSession.resolveEmptyState()
+              : resolveSourceCheckEmptyState(this.filter, this.summary, this.running, this.recheckingId)).title,
+            message: (this.boundSession !== undefined
+              ? this.boundSession.resolveEmptyState()
+              : resolveSourceCheckEmptyState(this.filter, this.summary, this.running, this.recheckingId)).message,
             padded: false,
           });
         }.width('100%').layoutWeight(1).padding({ left: 20, right: 20, top: 24, bottom: 24 });
@@ -1384,22 +1218,14 @@ export struct SourceCheckSheet {
                 row,
                 scrollCancelSeq: this.scrollCancelSeq,
                 onToggleExpand: (sourceId: string): void => {
-                  if (this.expandedId === sourceId) {
-                    this.expandedId = '';
-                    this.logsExpandedId = '';
-                  } else {
-                    this.expandedId = sourceId;
-                    this.logsExpandedId = '';
-                  }
-                  this.syncRows();
+                  this.boundSession?.toggleExpanded(sourceId);
                 },
                 onToggleLogs: (sourceId: string): void => {
-                  this.logsExpandedId = this.logsExpandedId === sourceId ? '' : sourceId;
-                  this.syncRows();
+                  this.boundSession?.toggleLogsExpanded(sourceId);
                 },
                 onRecheckOne: (sourceId: string): void => {
                   if (this.acceptsAction()) {
-                    void this.recheckOne(sourceId);
+                    this.recheckOne(sourceId);
                   }
                 },
                 onToggleSingle: (sourceId: string, enabled: boolean): void => {
@@ -1422,6 +1248,9 @@ export struct SourceCheckSheet {
   }
 
   private footerState() {
+    if (this.boundSession !== undefined) {
+      return this.boundSession.snapshot(this.projectionOptions()).footerState;
+    }
     return resolveSourceCheckFooterState({
       running: this.running,
       rechecking: this.recheckingId.length > 0,

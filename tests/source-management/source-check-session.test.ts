@@ -1007,7 +1007,7 @@ test('U05: closing/hiding SourceCheckSheet keeps batch checks dispatching and re
 
   // Reopen sheet with the same checkIds while s3 and s4 are still running
   const reopened = session.open(ids, sources);
-  session.setPresentationAttached(true);
+  session.attachView();
   const restored = session.snapshot();
   assert.equal(reopened.items.length, 4);
   assert.equal(restored.presentationAttached, true);
@@ -1046,7 +1046,7 @@ test('U05: single check, recheckFailed, and recheckOne continue across sheet hid
   const singleCtrl = createControlledRunner();
   const singleSession = new SourceCheckSession({ runner: singleCtrl.runner });
   singleSession.open([sSingle.sourceId], [sSingle]);
-  singleSession.setPresentationAttached(true);
+  singleSession.attachView();
   singleSession.setConfig({ depthIndex: 2 }); // L1, L2, L3
 
   const singlePromise = singleSession.start();
@@ -1054,13 +1054,13 @@ test('U05: single check, recheckFailed, and recheckOne continue across sheet hid
   dSingle.context.onStage('L2');
   assert.equal(singleSession.snapshot().currentStage, 'L2');
 
-  singleSession.setPresentationAttached(false);
+  singleSession.detachView();
   dSingle.context.onStage('L3');
   assert.equal(singleSession.snapshot().currentStage, 'L3');
   assert.equal(singleSession.snapshot().running, true);
 
   singleSession.open([sSingle.sourceId], [sSingle]);
-  singleSession.setPresentationAttached(true);
+  singleSession.attachView();
   const restoredSingle = singleSession.snapshot();
   assert.equal(restoredSingle.currentStage, 'L3');
   assert.equal(restoredSingle.running, true);
@@ -1081,7 +1081,7 @@ test('U05: single check, recheckFailed, and recheckOne continue across sheet hid
   const batchCtrl = createControlledRunner();
   const batchSession = new SourceCheckSession({ runner: batchCtrl.runner });
   batchSession.open([sA.sourceId, sB.sourceId], [sA, sB]);
-  batchSession.setPresentationAttached(true);
+  batchSession.attachView();
 
   const firstBatch = batchSession.start();
   (await batchCtrl.waitForDispatch(sA.sourceId, 1)).resolve(makeOutcome(sA.sourceId, true, coreSteps(undefined, 'L2')));
@@ -1091,12 +1091,12 @@ test('U05: single check, recheckFailed, and recheckOne continue across sheet hid
   batchSession.setFilter('fail');
   const recheckFailedPromise = batchSession.recheckFailed();
   const dB2 = await batchCtrl.waitForDispatch(sB.sourceId, 2);
-  batchSession.setPresentationAttached(false);
+  batchSession.detachView();
   assert.deepEqual(batchSession.snapshot().retestIds, [sB.sourceId]);
   assert.equal(batchSession.snapshot().running, true);
 
   batchSession.open([sA.sourceId, sB.sourceId], [sA, sB]);
-  batchSession.setPresentationAttached(true);
+  batchSession.attachView();
   const restoredRecheck = batchSession.snapshot();
   assert.deepEqual(restoredRecheck.retestIds, [sB.sourceId]);
   assert.equal(restoredRecheck.rows.length, 1);
@@ -1112,10 +1112,10 @@ test('U05: single check, recheckFailed, and recheckOne continue across sheet hid
   assert.equal(batchSession.snapshot().rechecking, true);
   assert.equal(batchSession.snapshot().recheckingId, sB.sourceId);
   assert.equal(batchSession.snapshot().running, false);
-  batchSession.setPresentationAttached(false);
+  batchSession.detachView();
 
   batchSession.open([sA.sourceId, sB.sourceId], [sA, sB]);
-  batchSession.setPresentationAttached(true);
+  batchSession.attachView();
   assert.equal(batchSession.snapshot().rechecking, true);
   assert.equal(batchSession.snapshot().recheckingId, sB.sourceId);
   assert.equal(batchSession.snapshot().footerState.phase, 'running');
@@ -1134,7 +1134,7 @@ test('U05: explicit stop() bumps generation, blocks new dispatches, cancels in-f
   const ctrl = createControlledRunner();
   const session = new SourceCheckSession({ runner: ctrl.runner });
   session.open(ids, sources);
-  session.setPresentationAttached(true);
+  session.attachView();
 
   const runPromise = session.start();
   const dA = await ctrl.waitForDispatch(ids[0], 1);
@@ -1305,7 +1305,7 @@ test('U05: live sources updates merge cleanly while sheet is hidden without drop
   const session = new SourceCheckSession({ runner: ctrl.runner });
 
   session.open([s1.sourceId, s2.sourceId, s3.sourceId], [s1, s2, s3]);
-  session.setPresentationAttached(true);
+  session.attachView();
   const runPromise = session.start();
 
   const d1 = await ctrl.waitForDispatch(s1.sourceId, 1);
@@ -1321,7 +1321,7 @@ test('U05: live sources updates merge cleanly while sheet is hidden without drop
   // - s1 was disabled (same version v1 -> keep outcome, update enabled=false)
   // - s2 drifted to v2 while in-flight (keep active=true, update sourceVersion='v2')
   // - s3 was deleted while active (keep active=true until done, or merge keeps active deleted)
-  session.setPresentationAttached(false);
+  session.detachView();
   session.updateSources([
     { ...s1, enabled: false, sourceVersion: 'v1' },
     { ...s2, sourceVersion: 'v2' },
@@ -1348,11 +1348,68 @@ test('U05: live sources updates merge cleanly while sheet is hidden without drop
     { ...s2, sourceVersion: 'v2' },
   ]);
 
-  session.setPresentationAttached(true);
+  session.attachView();
   const reopened = session.snapshot();
   assert.equal(reopened.items.length, 2);
   assert.equal(reopened.items[0].source.enabled, false);
   assert.equal(reopened.items[0].outcome?.traceId, s1RuleFail.traceId);
   assert.equal(reopened.items[1].source.sourceVersion, 'v2');
   assert.equal(reopened.items[1].outcome, undefined);
+});
+
+test('U05: onRunCompleted rejection in startSingle and recheckOne preserves confirmed item outcome', async () => {
+  const s1 = makeSource('https://single-reload-fail.example/', 'SingleReloadFail');
+  const s2 = makeSource('https://batch-reload-fail.example/', 'BatchReloadFail');
+
+  let failReload = true;
+  const singleCtrl = createControlledRunner();
+  const singleSession = new SourceCheckSession({
+    runner: {
+      checkSource: singleCtrl.runner.checkSource,
+      onRunCompleted: () => {
+        if (failReload) throw new Error('source.list failed after check');
+      },
+    },
+  });
+  singleSession.open([s1.sourceId], [s1]);
+  const singleRun = singleSession.start();
+  const singleDispatch = await singleCtrl.waitForDispatch(s1.sourceId, 1);
+  const confirmedSingle = makeOutcome(s1.sourceId, true, coreSteps(undefined, 'L2'));
+  singleDispatch.resolve(confirmedSingle);
+  await singleRun;
+
+  const singleSnap = singleSession.snapshot();
+  assert.equal(singleSnap.items[0].outcome?.traceId, confirmedSingle.traceId);
+  assert.equal(singleSnap.items[0].error, undefined);
+  assert.equal(singleSnap.runError, 'source.list failed after check');
+  assert.equal(singleSnap.lastRunDisposition, 'failed');
+
+  const batchCtrl = createControlledRunner();
+  const batchSession = new SourceCheckSession({
+    runner: {
+      checkSource: batchCtrl.runner.checkSource,
+      onRunCompleted: () => {
+        if (failReload) throw new Error('recheck reload failed');
+      },
+    },
+  });
+  batchSession.open([s1.sourceId, s2.sourceId], [s1, s2]);
+  failReload = false;
+  const initRun = batchSession.start();
+  (await batchCtrl.waitForDispatch(s1.sourceId, 1)).resolve(makeOutcome(s1.sourceId, true, coreSteps(undefined, 'L2')));
+  (await batchCtrl.waitForDispatch(s2.sourceId, 1)).resolve(coreFailureOutcome(s2.sourceId, 'L2', 'network', 'timeout'));
+  await initRun;
+
+  failReload = true;
+  const recheckRun = batchSession.recheckOne(s2.sourceId);
+  const recheckDispatch = await batchCtrl.waitForDispatch(s2.sourceId, 2);
+  const confirmedRecheck = makeOutcome(s2.sourceId, true, coreSteps(undefined, 'L2'));
+  recheckDispatch.resolve(confirmedRecheck);
+  await recheckRun;
+
+  const recheckSnap = batchSession.snapshot();
+  assert.equal(recheckSnap.items[1].outcome?.traceId, confirmedRecheck.traceId);
+  assert.equal(recheckSnap.items[1].error, undefined);
+  assert.equal(recheckSnap.runError, 'recheck reload failed');
+  assert.equal(recheckSnap.lastRunDisposition, 'failed');
 });
