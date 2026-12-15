@@ -488,19 +488,8 @@
       "member": "coordinatorRecoveryNotice",
       "family": "shared.recovery-notice",
       "category": "未决操作与状态恢复提示横幅",
-      "effectiveHost": "当前页面及下载协调器持有的待核对下载/删除回执；在 Sheet、覆盖层或非活动态时暂退，多提示时归入 ReaderRecoveryGroup。",
+      "effectiveHost": "当前页面及下载协调器持有的待核对下载/删除回执；在 Sheet、覆盖层或非活动态时暂退。",
       "retireRule": "仅当底层协调器确认完成或明确放弃时退出提示，不丢失原回执；点击核对携带当前 generation 校验。",
-      "status": "registered-source-entry"
-    },
-    {
-      "id": "entry/src/main/ets/features/downloads/ui/SharedDownloadScene.ets#SharedDownloadScene.detailRefreshRecoveryNotice::shared.recovery-notice",
-      "file": "entry/src/main/ets/features/downloads/ui/SharedDownloadScene.ets",
-      "owner": "SharedDownloadScene",
-      "member": "detailRefreshRecoveryNotice",
-      "family": "shared.recovery-notice",
-      "category": "详情章节保留展示时的单书刷新失败恢复横幅",
-      "effectiveHost": "在详情页保留已缓存章节列表且仅当前书目录刷新失败时呈现独立恢复提示与刷新章节入口（绑定 detailKey 与 appliedQualificationSeq 代次）。",
-      "retireRule": "随 refreshBook 开始或成功、切换书籍、列表级刷新恢复接管或页面退场清除；旧 generation 点击由 SharedDownloadPresentation 拒绝。",
       "status": "registered-source-entry"
     },
     {
@@ -515,14 +504,25 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/downloads/ui/SharedDownloadScene.ets#SharedDownloadScene.refreshRecoveryNotice::shared.recovery-notice",
+      "id": "entry/src/main/ets/features/downloads/ui/SharedDownloadScene.ets#SharedDownloadScene.refreshRetryOverlay::shared.recovery-action",
       "file": "entry/src/main/ets/features/downloads/ui/SharedDownloadScene.ets",
       "owner": "SharedDownloadScene",
-      "member": "refreshRecoveryNotice",
-      "family": "shared.recovery-notice",
-      "category": "缓存列表保留展示时的列表刷新失败恢复横幅",
-      "effectiveHost": "在保留已缓存书籍列表或章节列表且当前筛选非空时呈现刷新失败提示与重试入口（覆盖/Sheet/非活动态时暂退）。",
-      "retireRule": "随 reload 开始或成功、切换为确认空态或页面退场清除；旧 generation 点击由 SharedDownloadPresentation 拒绝。",
+      "member": "refreshRetryOverlay",
+      "family": "shared.recovery-action",
+      "category": "保留缓存列表或章节时普通刷新失败的局部重试入口",
+      "effectiveHost": "ReaderStandardPage 透明覆盖层右下角自然宽重试槽，仅在保留缓存内容且存在刷新失败时显示，以 Default 命中并阻止触摸向祖先冒泡。",
+      "retireRule": "刷新成功、切换为空态、打开 Sheet、页面被覆盖或退场时退场；点击携带当前 generation 由 SharedDownloadPresentation 校验并拒绝旧请求。",
+      "status": "registered-source-entry"
+    },
+    {
+      "id": "entry/src/main/ets/features/downloads/ui/SharedDownloadScene.ets#SharedDownloadScene.showRefreshFeedback::shared.transient",
+      "file": "entry/src/main/ets/features/downloads/ui/SharedDownloadScene.ets",
+      "owner": "SharedDownloadScene",
+      "member": "showRefreshFeedback",
+      "family": "shared.transient",
+      "category": "保留缓存列表或章节时的普通刷新失败短反馈与重试动作",
+      "effectiveHost": "绑定当前 mounted 且可见的 SharedDownloadScene 宿主、当前 identity 与非空列表/详情视图，按 generation 去重并通过 ReaderTransientToast 提供刷新列表/刷新章节入口。",
+      "retireRule": "页面退场、被覆盖、inactive、identity 切换时调用 transientFeedback.reset()；旧 generation 回调及过期准入由宿主与 SharedDownloadPresentation 拒绝。",
       "status": "registered-source-entry"
     },
     {

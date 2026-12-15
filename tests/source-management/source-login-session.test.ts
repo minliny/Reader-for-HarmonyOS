@@ -169,3 +169,55 @@ test('R1-A Defect 4: assertInteractiveLoginUrl and resolveSourceLoginFailureMess
     }
   }
 });
+
+test('R2-A Invariant 4: triple-slash, backslash, and malformed login URLs never leak raw paths or credentials', () => {
+  const cases = [
+    {
+      rawUrl: '///user:EXAMPLE@example.invalid/login?token=QS_SECRET#HASH',
+      baseUrl: undefined,
+      expectedCode: 'RELATIVE_LOGIN_URL',
+      forbidden: ['user', 'EXAMPLE', 'example.invalid', '/login', 'QS_SECRET', 'HASH', '@', '///'],
+    },
+    {
+      rawUrl: '\\\\user:EXAMPLE@example.invalid\\login?token=QS_SECRET',
+      baseUrl: 'https://base_user:BASE_PASS@book.example/index?k=BASE_SECRET',
+      expectedCode: 'RELATIVE_LOGIN_URL',
+      forbidden: ['user', 'EXAMPLE', 'example.invalid', '\\login', 'QS_SECRET', '@', '\\\\', 'base_user', 'BASE_PASS', 'BASE_SECRET'],
+    },
+    {
+      rawUrl: '//\\user:EXAMPLE@example.invalid/login',
+      baseUrl: undefined,
+      expectedCode: 'RELATIVE_LOGIN_URL',
+      forbidden: ['user', 'EXAMPLE', 'example.invalid', '/login', '@'],
+    },
+    {
+      rawUrl: 'https://user:EXAMPLE@',
+      baseUrl: undefined,
+      expectedCode: 'INVALID_LOGIN_URL',
+      forbidden: ['user', 'EXAMPLE', '@'],
+    },
+    {
+      rawUrl: 'ftp://user:EXAMPLE@example.invalid/login',
+      baseUrl: undefined,
+      expectedCode: 'UNSUPPORTED_LOGIN_URL',
+      forbidden: ['user', 'EXAMPLE', 'example.invalid', '/login', '@'],
+    },
+  ];
+
+  for (const testCase of cases) {
+    let caught: unknown;
+    assert.throws(
+      () => assertInteractiveLoginUrl(testCase.rawUrl, testCase.baseUrl),
+      (err: Error & { code?: string }) => {
+        caught = err;
+        return err.code === testCase.expectedCode;
+      },
+    );
+    const formatted = resolveSourceLoginFailureMessage(caught);
+    assert.ok(formatted !== undefined && formatted.length > 0);
+    for (const secret of testCase.forbidden) {
+      assert.equal((caught as Error).message.includes(secret), false, `Error message leaked "${secret}" for ${testCase.rawUrl}: ${(caught as Error).message}`);
+      assert.equal(formatted.includes(secret), false, `Formatted message leaked "${secret}" for ${testCase.rawUrl}: ${formatted}`);
+    }
+  }
+});

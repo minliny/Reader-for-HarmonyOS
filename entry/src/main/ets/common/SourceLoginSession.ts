@@ -175,26 +175,8 @@ export class InteractiveLoginUrlError extends Error {
   }
 }
 
-function redactedRelativeLoginPreview(rawUrl: string): string | undefined {
-  const withoutQueryOrFragment = rawUrl.split(/[?#]/)[0];
-  if (withoutQueryOrFragment.length === 0) return undefined;
-  let safePreview = withoutQueryOrFragment;
-  if (withoutQueryOrFragment.startsWith('//')) {
-    const afterSlashes = withoutQueryOrFragment.slice(2);
-    const pathStart = afterSlashes.search(/[\/\\]/);
-    const authority = pathStart >= 0 ? afterSlashes.slice(0, pathStart) : afterSlashes;
-    const path = pathStart >= 0 ? afterSlashes.slice(pathStart) : '';
-    const atIndex = authority.lastIndexOf('@');
-    const safeAuthority = atIndex >= 0 ? authority.slice(atIndex + 1) : authority;
-    if (safeAuthority.length === 0 && path.length === 0) return undefined;
-    safePreview = `//${safeAuthority}${path}`;
-  }
-  const bounded = safePreview.slice(0, 48);
-  return bounded.length > 0 ? bounded : undefined;
-}
-
 /** Diagnose missing, relative, or non-HTTP(S) interactive login URLs before
- * opening the WebView so callers can surface clear feedback without leaking query tokens. */
+ * opening the WebView so callers can surface clear feedback without leaking paths or credentials. */
 export function diagnoseInteractiveLoginUrl(rawUrl: string, baseUrl?: string): InteractiveLoginUrlDiagnostic {
   const trimmed = rawUrl.trim();
   if (trimmed.length === 0) {
@@ -206,14 +188,12 @@ export function diagnoseInteractiveLoginUrl(rawUrl: string, baseUrl?: string): I
   }
   if (!/^https?:\/\//i.test(trimmed)) {
     if (trimmed.startsWith('//') || !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
-      const preview = redactedRelativeLoginPreview(trimmed);
       const baseHost = baseUrl !== undefined && httpUrlHostname(baseUrl) !== undefined
         ? redactedHttpUrl(baseUrl)
         : undefined;
-      const subject = preview !== undefined ? `“${preview}”` : '';
       const message = baseHost !== undefined
-        ? `书源登录地址${subject}为相对路径，当前入口仅支持完整的 http(s):// 登录网址（暂未基于 ${baseHost} 自动拼接），请检查书源规则的 loginUrl`
-        : `书源登录地址${subject}为相对路径，缺少协议和域名，请补充完整的 http(s):// 登录网址后重试`;
+        ? `书源登录地址为相对路径，当前入口仅支持完整的 http(s):// 登录网址（暂未基于 ${baseHost} 自动拼接），请检查书源规则的 loginUrl`
+        : '书源登录地址为相对路径，缺少协议和域名，请补充完整的 http(s):// 登录网址后重试';
       return { ok: false, code: 'RELATIVE_LOGIN_URL', message };
     }
     return {

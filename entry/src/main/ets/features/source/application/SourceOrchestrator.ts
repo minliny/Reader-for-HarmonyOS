@@ -106,7 +106,13 @@ interface SourceStatusOrigin {
 }
 interface SourceReloadOptions {
   readonly preserveExistingStatusOnError?: boolean;
-  readonly formatReadError?: (message: string) => string;
+}
+type SourceReadOutcome = 'committed' | 'superseded' | 'failed' | 'exited';
+interface PendingToggleRefresh {
+  readonly lease: SourceLease;
+  readonly actionRevision: number;
+  readonly updatedCount: number;
+  readonly suppressSuccessStatus: boolean;
 }
 interface SourceStatus extends SourceStatusOrigin {
   kind: SourceManagementStatusKind;
@@ -152,6 +158,7 @@ export class SourceOrchestrator {
   private status: SourceStatus = { kind: 'idle', message: '' };
   private listReadError?: string;
   private scheduledRefresh: number | undefined = undefined;
+  private pendingToggleRefresh: PendingToggleRefresh | undefined = undefined;
   private readonly owner: ReaderRuntimeOwner;
 
   constructor(owner: ReaderRuntimeOwner) {
@@ -169,6 +176,7 @@ export class SourceOrchestrator {
     this.pendingImport = undefined;
     this.status = { kind: 'idle', message: '' };
     this.listReadError = undefined;
+    this.pendingToggleRefresh = undefined;
     this.snapshot = EMPTY_SOURCE_MANAGEMENT;
     this.readGeneration += 1;
     this.catalogGeneration += 1;
@@ -232,6 +240,7 @@ export class SourceOrchestrator {
     this.unsubscribe?.();
     this.unsubscribe = undefined;
     this.clearScheduledRefresh();
+    this.pendingToggleRefresh = undefined;
     this.loginSession.retire();
     ++this.readGeneration;
     ++this.catalogGeneration;
@@ -272,24 +281,79 @@ export class SourceOrchestrator {
 
   async reload(identity: string, explicitActionRevision: number = this.explicitActionRevision,
     options?: SourceReloadOptions): Promise<void> {
-    if (!this.isCurrent(identity)) return;
+    await this.performReload(identity, explicitActionRevision, options);
+  }
+
+  private classifyReloadAbort(lease: SourceLease, identity: string, generation: number): 'exited' | 'superseded' | undefined {
+    if (this.lease !== lease || !this.isCurrent(identity)) {
+      if (this.pendingToggleRefresh?.lease === lease) this.pendingToggleRefresh = undefined;
+      return 'exited';
+    }
+    if (this.readGeneration !== generation) return 'superseded';
+    return undefined;
+  }
+
+  private async performReload(
+    identity: string,
+    explicitActionRevision: number = this.explicitActionRevision,
+    options?: SourceReloadOptions,
+  ): Promise<SourceReadOutcome> {
+    const lease = this.lease;
+    if (lease === undefined || !this.isCurrent(identity)) return 'exited';
     const generation = ++this.readGeneration;
     if (this.snapshot.revision === 0 && this.status.kind === 'idle') this.publish('loading', '');
     try {
       const sources = await this.readSourcesSnapshot(identity, generation);
-      if (!this.isCurrent(identity) || this.readGeneration !== generation) return;
-      this.listReadError = undefined;
-      if (this.status.kind === 'loading') this.publish('idle', '', sources);
-      else this.publishSnapshot(sources);
-      this.observe('source.readback', identity, sources.length);
+      const aborted = this.classifyReloadAbort(lease, identity, generation);
+      if (aborted !== undefined) return aborted;
+      this.commitReloadSuccess(identity, sources);
+      return 'committed';
     } catch (error) {
-      if (this.isCurrent(identity) && this.readGeneration === generation &&
-        this.explicitActionRevision === explicitActionRevision && options?.preserveExistingStatusOnError !== true) {
-        const raw = errorMessageOf(error);
-        this.listReadError = options?.formatReadError !== undefined ? options.formatReadError(raw) : raw;
-        this.publishSnapshot();
-      }
+      const aborted = this.classifyReloadAbort(lease, identity, generation);
+      if (aborted !== undefined) return aborted;
+      this.handleReloadFailure(error, explicitActionRevision, options);
+      return 'failed';
     }
+  }
+
+  private consumePendingToggleRefresh(): PendingToggleRefresh | undefined {
+    const pending = this.pendingToggleRefresh;
+    if (pending === undefined) return undefined;
+    this.pendingToggleRefresh = undefined;
+    if (pending.lease !== this.lease || pending.actionRevision !== this.explicitActionRevision) {
+      return undefined;
+    }
+    return pending;
+  }
+
+  private commitReloadSuccess(identity: string, sources: BookSource[]): void {
+    this.listReadError = undefined;
+    const pending = this.consumePendingToggleRefresh();
+    if (pending !== undefined && !pending.suppressSuccessStatus) {
+      this.explicitActionRevision++;
+      this.publish('success', `已更新 ${pending.updatedCount} 个书源`, sources);
+    } else if (this.status.kind === 'loading') {
+      this.publish('idle', '', sources);
+    } else {
+      this.publishSnapshot(sources);
+    }
+    this.observe('source.readback', identity, sources.length);
+  }
+
+  private handleReloadFailure(
+    error: unknown,
+    explicitActionRevision: number,
+    options?: SourceReloadOptions,
+  ): void {
+    if (this.explicitActionRevision !== explicitActionRevision || options?.preserveExistingStatusOnError === true) {
+      return;
+    }
+    const pending = this.consumePendingToggleRefresh();
+    const raw = errorMessageOf(error);
+    this.listReadError = pending !== undefined
+      ? `已更新 ${pending.updatedCount} 个书源，列表刷新失败：${raw}`
+      : raw;
+    this.publishSnapshot();
   }
 
   async refreshCatalog(identity: string, preserveListError: boolean = false,
@@ -371,6 +435,7 @@ export class SourceOrchestrator {
           }
           if (current()) {
             this.clearScheduledRefresh();
+            this.pendingToggleRefresh = undefined;
             this.applyConfirmedSourceToggle([id], enabled, updatedVersions);
             this.listReadError = undefined;
             this.publish('idle', '');
@@ -379,14 +444,21 @@ export class SourceOrchestrator {
         if (current()) {
           this.observe('source.toggle', identity, updatedIds.length);
           this.clearScheduledRefresh();
-          const actionRevision = ++this.explicitActionRevision;
-          this.listReadError = undefined;
-          await this.reload(identity, actionRevision, {
-            formatReadError: (message: string): string => `已更新 ${updatedIds.length} 个书源，列表刷新失败：${message}`,
-          });
-          if (current() && this.explicitActionRevision === actionRevision &&
-            this.listReadError === undefined && !suppressSuccessStatus) {
-            this.publishUserStatus('success', `已更新 ${updatedIds.length} 个书源`);
+          const activeLease = this.lease;
+          if (activeLease !== undefined) {
+            const actionRevision = ++this.explicitActionRevision;
+            this.listReadError = undefined;
+            const pending: PendingToggleRefresh = {
+              lease: activeLease,
+              actionRevision,
+              updatedCount: updatedIds.length,
+              suppressSuccessStatus,
+            };
+            this.pendingToggleRefresh = pending;
+            const outcome = await this.performReload(identity, actionRevision);
+            if (outcome !== 'superseded' && this.pendingToggleRefresh === pending) {
+              this.pendingToggleRefresh = undefined;
+            }
           }
         }
         const result: SourceToggleBatchResult = { updatedIds, failedCount: 0, blocked: false };
@@ -882,6 +954,7 @@ export class SourceOrchestrator {
   private async refreshAfterMutation(identity: string, message: string, includeCatalog: boolean): Promise<void> {
     this.clearScheduledRefresh();
     const actionRevision = ++this.explicitActionRevision;
+    this.pendingToggleRefresh = undefined;
     this.listReadError = undefined;
     this.status = { kind: 'success', message };
     const readGen = ++this.readGeneration;
@@ -943,6 +1016,7 @@ export class SourceOrchestrator {
   private publishUserStatus(kind: SourceManagementStatusKind, message: string, recoveryWarning: boolean = false,
     origin?: SourceStatusOrigin): void {
     this.explicitActionRevision++;
+    this.pendingToggleRefresh = undefined;
     this.listReadError = undefined;
     this.publish(kind, message, undefined, { ...origin, recoveryWarning });
   }

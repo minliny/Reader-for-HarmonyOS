@@ -1893,3 +1893,76 @@ test('P1-B2 #1 SourceCatalogRow expresses unknown loginState honestly via source
   assert.match(a11yText, /sourceLoginAccessibilityText\(this\.source\.name,\s*this\.source\.loginState\)/,
     'login pill accessibilityText must delegate to sourceLoginAccessibilityText');
 });
+
+test('R2-E #2/#3 (ETS SDK AST): SharedDownloadScene aligns cached refresh failure to ReaderTransientFeedback + ReaderRecoveryAction, reserves ReaderRecoveryNotice for coordinator recovery, and binds SharedDownloadChapterRow menuEnabled', () => {
+  const sceneTree = source('features/downloads/ui/SharedDownloadScene');
+  const rowTree = source('features/downloads/ui/SharedDownloadChapterRow');
+  const etsComponents = (root, name) => findNodes(root, node =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    node.expression?.getText() === name);
+
+  // 1. SharedDownloadChapterRow declares @Prop menuEnabled and wires ReaderIconButton.actionEnabled to it
+  const rowStruct = findNodes(rowTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'SharedDownloadChapterRow')[0];
+  assert.ok(rowStruct, 'SharedDownloadChapterRow struct must exist');
+  const hasMenuEnabledProp = findNodes(rowStruct, node => ts.isPropertyDeclaration(node))
+    .some(prop => prop.name?.getText() === 'menuEnabled');
+  assert.equal(hasMenuEnabledProp, true, 'SharedDownloadChapterRow must declare menuEnabled @Prop');
+  const iconButtons = etsComponents(rowStruct, 'ReaderIconButton');
+  assert.equal(iconButtons.length, 1);
+  const iconProps = iconButtons[0].arguments?.[0]?.getText() ?? '';
+  assert.equal(iconProps.includes('actionEnabled: this.menuEnabled'), true);
+  assert.equal(iconProps.includes('actionEnabled: true'), false);
+
+  // 2. SharedDownloadScene passes menuEnabled: this.detail()?.confirmed === true to SharedDownloadChapterRow
+  const sceneChapterRows = etsComponents(sceneTree, 'SharedDownloadChapterRow');
+  assert.equal(sceneChapterRows.length, 1);
+  assert.equal(
+    (sceneChapterRows[0].arguments?.[0]?.getText() ?? '').includes('menuEnabled: this.detail()?.confirmed === true'),
+    true,
+  );
+
+  // 3. ReaderRecoveryNotice is strictly reserved for coordinatorRecoveryNotice (no ReaderRecoveryGroup / no refresh ReaderRecoveryNotice)
+  const recoveryNotices = etsComponents(sceneTree, 'ReaderRecoveryNotice');
+  assert.equal(recoveryNotices.length, 1, 'SharedDownloadScene must render exactly one ReaderRecoveryNotice (coordinatorRecoveryNotice)');
+  assert.equal(
+    (recoveryNotices[0].arguments?.[0]?.getText() ?? '').includes('reader-download:recovery'),
+    true,
+  );
+  assert.equal(etsComponents(sceneTree, 'ReaderRecoveryGroup').length, 0,
+    'SharedDownloadScene must not group ordinary refresh notices inside ReaderRecoveryGroup');
+  const boundedBody = method(sceneTree, 'hasBoundedRecovery').getText();
+  assert.equal(boundedBody.includes('this.recovery.visible'), true);
+  assert.equal(boundedBody.includes('hasAnyRefreshRecovery'), false,
+    'boundedOverlayVisible must strictly track unconfirmed coordinator recovery');
+  const standardPages = etsComponents(sceneTree, 'ReaderStandardPage');
+  assert.equal(standardPages.length, 1);
+  assert.equal(
+    (standardPages[0].arguments?.[0]?.getText() ?? '').includes('boundedOverlayVisible: this.hasBoundedRecovery()'),
+    true,
+  );
+
+  // 4. Ordinary cached refresh failures use ReaderTransientFeedback (with retry action) + local ReaderRecoveryAction retry entry
+  const feedbackCalls = findNodes(sceneTree, node => ts.isCallExpression(node) &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    node.expression.expression.getText() === 'this.transientFeedback' &&
+    node.expression.name.text === 'show');
+  assert.ok(feedbackCalls.length >= 1, 'SharedDownloadScene must publish cached refresh failures via this.transientFeedback.show');
+  const publishMethodText = method(sceneTree, 'publishRefreshFeedback').getText();
+  assert.ok(publishMethodText.includes('retryRefresh'), 'transient refresh feedback must wire retryRefresh action');
+  assert.ok(publishMethodText.includes('retryDetailRefresh'), 'transient refresh feedback must wire retryDetailRefresh action');
+
+  const disappearText = method(sceneTree, 'aboutToDisappear').getText();
+  assert.ok(disappearText.includes('this.transientFeedback.reset()'),
+    'SharedDownloadScene must reset transientFeedback on teardown');
+
+  const retryActions = etsComponents(sceneTree, 'ReaderRecoveryAction');
+  assert.equal(retryActions.length, 1, 'SharedDownloadScene must expose a local ReaderRecoveryAction retry slot for cached refresh failure');
+  const retryOverlayText = method(sceneTree, 'refreshRetryOverlay').getText();
+  assert.ok(retryOverlayText.includes('this.hasAnyRefreshRecovery()'));
+  assert.ok(retryOverlayText.includes('stopPropagation'), 'ReaderRecoveryAction slot must stop touch propagation');
+
+  // 5. Confirmation title reflects exact deleteBookCount when deleting books
+  const titleText = method(sceneTree, 'confirmationTitle').getText();
+  assert.ok(titleText.includes('this.deleteBookCount'), 'confirmationTitle must display exact deleteBookCount for book delete');
+});

@@ -37,7 +37,9 @@ const state = {
   onAttach: undefined as ((controller: unknown) => void) | undefined,
   onLoadUrl: undefined as ((url: string, headers: unknown) => void) | undefined,
   runJavaScriptImpl: undefined as ((script: string) => Promise<string>) | undefined,
+  currentUrl: undefined as string | undefined,
   getUrlImpl: undefined as (() => string) | undefined,
+  fetchAllCookiesImpl: undefined as (() => Promise<typeof state.cookies>) | undefined,
 };
 (globalThis as Record<string, unknown>).__arkWebPolicyState = state;
 
@@ -57,7 +59,7 @@ const hooks = registerStrictHarmonyHooks({
           clearAllCookiesSync() {},
           configCookieSync() {},
           fetchCookieSync() { return ''; },
-          fetchAllCookies() { return Promise.resolve(s.cookies); },
+          fetchAllCookies() { return s.fetchAllCookiesImpl ? s.fetchAllCookiesImpl() : Promise.resolve(s.cookies); },
         },
         ProxyConfig: class { insertDirectRule() {} },
         ProxyController: {
@@ -66,6 +68,7 @@ const hooks = registerStrictHarmonyHooks({
         },
         WebviewController: class {
           loadUrl(url, headers) {
+            s.currentUrl = url;
             s.loadUrlCalls.push({ url, headers });
             if (s.onLoadUrl) s.onLoadUrl(url, headers);
             s.navigation.emit('loadUrl', url);
@@ -74,7 +77,7 @@ const hooks = registerStrictHarmonyHooks({
           runJavaScript(script) {
             return s.runJavaScriptImpl ? s.runJavaScriptImpl(script) : Promise.resolve('"<html></html>"');
           }
-          getUrl() { return s.getUrlImpl ? s.getUrlImpl() : 'https://sso.partner.example/done'; }
+          getUrl() { return s.getUrlImpl ? s.getUrlImpl() : (s.currentUrl ?? 'https://sso.partner.example/done'); }
           getTitle() { return 'Login'; }
           stop() { s.stopCalls += 1; }
           refresh() { s.navigation.emit('refresh'); }
@@ -213,9 +216,11 @@ test('H-4167-4: ArkWebExecutor pins interactive hosts and subresources, blocks u
     // Once pinned, sso.partner.example is now admitted synchronously!
     assert.equal(executor.blockNetworkUrl('https://sso.partner.example/callback', attachedSurface as never, true), false);
 
+    state.getUrlImpl = () => 'https://sso.partner.example/done';
     executor.onPageEnd('https://sso.partner.example/done', attachedSurface as never);
     executor.finishInteractive(attachedSurface as never);
     await interactivePromise;
+    state.getUrlImpl = undefined;
     assert.ok(state.clearHostIpCalls.includes('login.jjwxc.net'));
     assert.ok(state.clearHostIpCalls.includes('cdn.captcha.example'));
     assert.ok(state.clearHostIpCalls.includes('sso.partner.example'));
@@ -326,6 +331,7 @@ test('H-4167-4: ArkWebExecutor pins interactive hosts and subresources, blocks u
       captchaExecutor.detachSurfaceHost(captchaSurfaceListener as never);
     }
   } finally {
+    state.getUrlImpl = undefined;
     executor.detachSurfaceHost(surfaceListener as never);
     delete (globalThis as Record<string, unknown>).__arkWebPolicyState;
   }
@@ -1459,6 +1465,302 @@ test('R1-A Defect 3: commit races during JS evaluation reject stale value+finalU
     executor.cancel(8705);
     state.dnsTargets.delete('r1a-commit-a.example');
     state.dnsTargets.delete('r1a-commit-b.example');
+    harness.detach();
+  }
+});
+
+test('R2-A Invariant 1A: same-document revisit /login -> /done -> /login during JS capture discards stale /done HTML and waits for /login completion', async () => {
+  state.dnsTargets.set('r2a-samedoc-js.example', { route: 'direct', host: 'r2a-samedoc-js.example', port: 443, addresses: ['203.0.113.111'] });
+  const executor = new ArkWebExecutor();
+  const harness = attachInteractiveHarness(executor);
+  try {
+    const loginUrl = 'https://r2a-samedoc-js.example/login';
+    const doneUrl = 'https://r2a-samedoc-js.example/done';
+    let currentUrl = loginUrl;
+    state.getUrlImpl = () => currentUrl;
+    const jsStartedDone = Promise.withResolvers<void>();
+    const heldJsDone = Promise.withResolvers<string>();
+    let jsPhase: 'done' | 'revisit' = 'done';
+    state.runJavaScriptImpl = () => {
+      if (jsPhase === 'done') {
+        jsStartedDone.resolve();
+        return heldJsDone.promise;
+      }
+      return Promise.resolve('"<html>LOGIN_REVISIT</html>"');
+    };
+
+    const loadA = nextLoadUrl();
+    let settled = false;
+    const loginPromise = executor.openInteractive(loginUrl, 'r2a-samedoc-js', 'Login', () => true, undefined, 8801)
+      .finally(() => { settled = true; });
+    await loadA;
+    const surface = harness.surface!;
+    assert.equal(executor.observeDiagnosticPageBegin(loginUrl, surface), true);
+    assert.equal(executor.onPageEnd(loginUrl, surface), true);
+
+    // Move to /done so /login is recorded in supersededNavigations.
+    assert.equal(executor.blockNetworkUrl(doneUrl, surface, true, 'GET'), false);
+    currentUrl = doneUrl;
+    assert.equal(executor.observeDiagnosticPageBegin(doneUrl, surface), true);
+    assert.equal(executor.onPageEnd(doneUrl, surface), true);
+
+    executor.finishInteractive(surface);
+    await jsStartedDone.promise;
+
+    // While /done JS capture is pending, WebView navigates back to /login via same-document navigation.
+    currentUrl = loginUrl;
+    executor.onSameDocumentNavigation(loginUrl, surface);
+    jsPhase = 'revisit';
+    heldJsDone.resolve('"<html>DONE</html>"');
+    await new Promise((r) => setTimeout(r, 120));
+
+    assert.equal(settled, false, 'Must NOT resolve with value=/done + finalUrl=/login');
+    assert.equal(harness.latest?.visible, true);
+    assert.equal(harness.latest?.currentUrl, 'https://r2a-samedoc-js.example/…');
+
+    // Wait for page settle on revisited /login and explicitly finish.
+    await new Promise((r) => setTimeout(r, 550));
+    executor.finishInteractive(surface);
+    const result = await loginPromise;
+    assert.equal(result['value'], '<html>LOGIN_REVISIT</html>');
+    assert.equal(result['finalUrl'], loginUrl);
+  } finally {
+    state.getUrlImpl = undefined;
+    state.runJavaScriptImpl = undefined;
+    executor.cancel(8801);
+    state.dnsTargets.delete('r2a-samedoc-js.example');
+    harness.detach();
+  }
+});
+
+test('R2-A Invariant 1B: same-document revisit /login -> /done -> /login during Cookie capture discards stale commit and never writes old cookies', async () => {
+  state.dnsTargets.set('r2a-samedoc-ck.example', { route: 'direct', host: 'r2a-samedoc-ck.example', port: 443, addresses: ['203.0.113.112'] });
+  const executor = new ArkWebExecutor();
+  const harness = attachInteractiveHarness(executor);
+  const profileId = 'r2a-samedoc-cookie';
+  try {
+    const loginUrl = 'https://r2a-samedoc-ck.example/login';
+    const doneUrl = 'https://r2a-samedoc-ck.example/done';
+    let currentUrl = loginUrl;
+    state.getUrlImpl = () => currentUrl;
+    state.runJavaScriptImpl = async () => currentUrl === doneUrl ? '"<html>DONE</html>"' : '"<html>LOGIN_OK</html>"';
+
+    const cookieFetchStarted = Promise.withResolvers<void>();
+    const heldCookieFetch = Promise.withResolvers<typeof state.cookies>();
+    let holdFirstCookieFetch = true;
+    state.fetchAllCookiesImpl = () => {
+      if (holdFirstCookieFetch) {
+        holdFirstCookieFetch = false;
+        cookieFetchStarted.resolve();
+        return heldCookieFetch.promise;
+      }
+      return Promise.resolve(state.cookies);
+    };
+
+    const loadA = nextLoadUrl();
+    let settled = false;
+    const loginPromise = executor.openInteractive(loginUrl, profileId, 'Login', () => true, undefined, 8802)
+      .finally(() => { settled = true; });
+    await loadA;
+    const surface = harness.surface!;
+    assert.equal(executor.observeDiagnosticPageBegin(loginUrl, surface), true);
+    assert.equal(executor.onPageEnd(loginUrl, surface), true);
+
+    assert.equal(executor.blockNetworkUrl(doneUrl, surface, true, 'GET'), false);
+    currentUrl = doneUrl;
+    assert.equal(executor.observeDiagnosticPageBegin(doneUrl, surface), true);
+    assert.equal(executor.onPageEnd(doneUrl, surface), true);
+
+    executor.finishInteractive(surface);
+    await cookieFetchStarted.promise;
+
+    // Same-document revisit to /login occurs while Cookie capture for /done is in-flight.
+    currentUrl = loginUrl;
+    executor.onSameDocumentNavigation(loginUrl, surface);
+    heldCookieFetch.resolve([
+      { name: 'stale_done_sid', value: 'done_secret', domain: 'r2a-samedoc-ck.example', path: '/', isSecure: true, isHttpOnly: true, isSessionCookie: true },
+    ]);
+    await new Promise((r) => setTimeout(r, 120));
+
+    assert.equal(settled, false, 'Must NOT commit success when /login revisit occurs during cookie capture');
+    assert.equal(await CookieSessionStore.instance.cookieHeader(profileId, loginUrl), '');
+
+    // Set real cookies for revisited /login, settle, and finish cleanly.
+    state.cookies = [
+      { name: 'fresh_login_sid', value: 'login_ok', domain: 'r2a-samedoc-ck.example', path: '/', isSecure: true, isHttpOnly: true, isSessionCookie: true },
+    ];
+    await new Promise((r) => setTimeout(r, 550));
+    executor.finishInteractive(surface);
+    const result = await loginPromise;
+    assert.equal(result['value'], '<html>LOGIN_OK</html>');
+    assert.equal(result['finalUrl'], loginUrl);
+    assert.equal(await CookieSessionStore.instance.cookieHeader(profileId, loginUrl), 'fresh_login_sid=login_ok');
+  } finally {
+    state.cookies = [];
+    state.getUrlImpl = undefined;
+    state.runJavaScriptImpl = undefined;
+    state.fetchAllCookiesImpl = undefined;
+    executor.cancel(8802);
+    state.dnsTargets.delete('r2a-samedoc-ck.example');
+    harness.detach();
+  }
+});
+
+test('R2-A Invariant 2: A->B awaiting DNS -> Stop -> immediate Refresh B triggers fresh loadUrl without stale A commit or finally clobbering', async () => {
+  state.dnsTargets.set('r2a-stop-a.example', { route: 'direct', host: 'r2a-stop-a.example', port: 443, addresses: ['203.0.113.113'] });
+  const executor = new ArkWebExecutor();
+  const harness = attachInteractiveHarness(executor);
+  try {
+    const urlA = 'https://r2a-stop-a.example/login';
+    const urlB = 'https://r2a-stop-b.example/oauth';
+    let currentUrl = urlA;
+    state.getUrlImpl = () => currentUrl;
+    state.runJavaScriptImpl = async () => currentUrl === urlB ? '"<html>B</html>"' : '"<html>A</html>"';
+
+    const dnsB1Started = Promise.withResolvers<void>();
+    const heldDnsB1 = Promise.withResolvers<DnsRecord>();
+    (state.dnsTargets as Map<string, unknown>).set('r2a-stop-b.example', {
+      then(onFulfilled: (v: DnsRecord) => void) {
+        dnsB1Started.resolve();
+        return heldDnsB1.promise.then(onFulfilled);
+      },
+    });
+
+    const loadA = nextLoadUrl();
+    let settled = false;
+    const loginPromise = executor.openInteractive(urlA, 'r2a-stop-refresh-b', 'Login', () => true, undefined, 8803)
+      .finally(() => { settled = true; });
+    await loadA;
+    const surface = harness.surface!;
+    assert.equal(executor.observeDiagnosticPageBegin(urlA, surface), true);
+    assert.equal(executor.onPageEnd(urlA, surface), true);
+
+    // Start cross-origin redirect to B, wait for DNS admission to block.
+    assert.equal(executor.blockNetworkUrl(urlB, surface, true, 'GET'), true);
+    await dnsB1Started.promise;
+    assert.equal(harness.latest?.navigationPending, true);
+
+    // User taps Stop, then immediately taps Refresh for B.
+    assert.equal(executor.navigateInteractive(surface, 'stop'), true);
+    assert.equal(harness.latest?.navigationPending, false);
+
+    // Prepare a second held DNS for the refreshed attempt so we can also test stale gen-1 finally & premature finish!
+    const dnsB2Started = Promise.withResolvers<void>();
+    const heldDnsB2 = Promise.withResolvers<DnsRecord>();
+    let bLookups = 0;
+    (state.dnsTargets as Map<string, unknown>).set('r2a-stop-b.example', {
+      then(onFulfilled: (v: DnsRecord) => void) {
+        bLookups += 1;
+        dnsB2Started.resolve();
+        return heldDnsB2.promise.then(onFulfilled);
+      },
+    });
+
+    const loadsBeforeRefresh = state.loadUrlCalls.length;
+    assert.equal(executor.navigateInteractive(surface, 'refresh'), true);
+    await Promise.race([
+      dnsB2Started.promise,
+      new Promise<never>((_, rej) => setTimeout(() => rej(new Error('REFRESH_DID_NOT_REISSUE_ADMISSION')), 400)),
+    ]);
+    assert.equal(bLookups, 1, 'Refresh after Stop must initiate a fresh DNS admission for B');
+    assert.equal(harness.latest?.navigationPending, true);
+
+    // Stale first DNS resolves while refreshed B is awaiting DNS -> must NOT trigger loadUrl, must NOT clear new pendingRedirectUrls!
+    heldDnsB1.resolve({ route: 'direct', host: 'r2a-stop-b.example', port: 443, addresses: ['203.0.113.114'] });
+    await nextTurn();
+    assert.equal(state.loadUrlCalls.slice(loadsBeforeRefresh).some((c) => c.url === urlB), false);
+
+    // Duplicate blockNetworkUrl for B during refreshed admission must still be deduped (old finally must NOT delete new entry).
+    assert.equal(executor.blockNetworkUrl(urlB, surface, true, 'GET'), true);
+    await nextTurn();
+    assert.equal(bLookups, 1, 'Old finally must NOT delete active generation pendingRedirectUrls entry');
+
+    // Attempting to finish while refreshed B is pending must NOT mistakenly commit old page A!
+    executor.finishInteractive(surface);
+    await new Promise((r) => setTimeout(r, 120));
+    assert.equal(settled, false, 'Must NOT mistakenly commit old page A');
+
+    // Complete refreshed B DNS -> must trigger new loadUrl(B) and complete with B.
+    const loadB = nextLoadUrl();
+    heldDnsB2.resolve({ route: 'direct', host: 'r2a-stop-b.example', port: 443, addresses: ['203.0.113.115'] });
+    assert.deepEqual(await loadB, [urlB]);
+    assert.equal(harness.latest?.navigationPending, false);
+    currentUrl = urlB;
+    assert.equal(executor.observeDiagnosticPageBegin(urlB, surface), true);
+    assert.equal(executor.onPageEnd(urlB, surface), true);
+    executor.finishInteractive(surface);
+    const result = await loginPromise;
+    assert.equal(result['value'], '<html>B</html>');
+    assert.equal(result['finalUrl'], urlB);
+  } finally {
+    state.getUrlImpl = undefined;
+    state.runJavaScriptImpl = undefined;
+    executor.cancel(8803);
+    state.dnsTargets.delete('r2a-stop-a.example');
+    state.dnsTargets.delete('r2a-stop-b.example');
+    harness.detach();
+  }
+});
+
+test('R2-A Invariant 3: clicking same-origin link C while cross-origin B awaits DNS clears navigationPending synchronously on navigation switch', async () => {
+  state.dnsTargets.set('r2a-sync-ui-a.example', { route: 'direct', host: 'r2a-sync-ui-a.example', port: 443, addresses: ['203.0.113.116'] });
+  const executor = new ArkWebExecutor();
+  const harness = attachInteractiveHarness(executor);
+  try {
+    const urlA = 'https://r2a-sync-ui-a.example/login';
+    const urlB = 'https://r2a-sync-ui-b.example/oauth';
+    const urlC = 'https://r2a-sync-ui-a.example/step2';
+    let currentUrl = urlA;
+    state.getUrlImpl = () => currentUrl;
+    state.runJavaScriptImpl = async () => currentUrl === urlC ? '"<html>C</html>"' : '"<html>A</html>"';
+
+    const dnsBStarted = Promise.withResolvers<void>();
+    const heldDnsB = Promise.withResolvers<DnsRecord>();
+    (state.dnsTargets as Map<string, unknown>).set('r2a-sync-ui-b.example', {
+      then(onFulfilled: (v: DnsRecord) => void) {
+        dnsBStarted.resolve();
+        return heldDnsB.promise.then(onFulfilled);
+      },
+    });
+
+    const loadA = nextLoadUrl();
+    const loginPromise = executor.openInteractive(urlA, 'r2a-sameorigin-switch', 'Login', () => true, undefined, 8804);
+    await loadA;
+    const surface = harness.surface!;
+    assert.equal(executor.observeDiagnosticPageBegin(urlA, surface), true);
+    assert.equal(executor.onPageEnd(urlA, surface), true);
+
+    // Cross-origin redirect B blocks on DNS -> presentation publishes navigationPending=true.
+    assert.equal(executor.blockNetworkUrl(urlB, surface, true, 'GET'), true);
+    await dnsBStarted.promise;
+    assert.equal(harness.latest?.navigationPending, true);
+
+    // User clicks same-origin link C on A and finishes loading C.
+    assert.equal(executor.blockNetworkUrl(urlC, surface, true, 'GET'), false);
+    assert.equal(harness.latest?.navigationPending, false, 'beginNavigation must clear admission and publish navigationPending=false');
+    currentUrl = urlC;
+    assert.equal(executor.observeDiagnosticPageBegin(urlC, surface), true);
+    assert.equal(executor.onPageEnd(urlC, surface), true);
+    assert.equal(harness.latest?.navigationPending, false);
+    assert.equal(harness.latest?.navigationError, undefined);
+
+    // Late DNS rejection for superseded B must keep navigationPending=false and not surface an error.
+    heldDnsB.resolve({ route: 'direct', host: 'r2a-sync-ui-b.example', port: 443, addresses: ['203.0.113.117'] });
+    await nextTurn();
+    assert.equal(harness.latest?.navigationPending, false);
+    assert.equal(harness.latest?.navigationError, undefined);
+
+    // Finish button is usable and completes cleanly with C.
+    executor.finishInteractive(surface);
+    const result = await loginPromise;
+    assert.equal(result['value'], '<html>C</html>');
+    assert.equal(result['finalUrl'], urlC);
+  } finally {
+    state.getUrlImpl = undefined;
+    state.runJavaScriptImpl = undefined;
+    executor.cancel(8804);
+    state.dnsTargets.delete('r2a-sync-ui-a.example');
+    state.dnsTargets.delete('r2a-sync-ui-b.example');
     harness.detach();
   }
 });
