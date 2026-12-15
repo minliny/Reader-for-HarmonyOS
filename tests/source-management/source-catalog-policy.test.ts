@@ -3,13 +3,15 @@ import { test } from 'node:test';
 import type { BookSource, SourceCheckOutcome, SourceGroupCatalogData, SourceImportCandidate } from '../../entry/src/main/ets/common/SourceContracts.ts';
 import {
   createSourceGroupCountsCache,
+  projectGroupedImportDetailRows,
   projectSourceCatalog, projectSourceRecoveryNotice, requireNewSource, resolveSourceCatalogLayerInteractive,
   resolveSourceFilterSheetLayout, sourceCatalogChanged, sourceCatalogKey,
   sourceCheckTone, sourceDisplayDomain, sourceFooterEnabled, sourceCatalogLayout, sourceDeleteCurrent,
   sourceDeleteVersionCurrent, type SourceDeleteRequest, sourceGroupAvailable, sourceGroupChanged, sourceGroupCounts,
-  sourceGroupKey, sourceGroupNameError, sourceGroupRows, sourceMoreMenuActionEnabled, sourceReviewSelectionPolicy,
-  sourceRowActionEligibility, sourceStatusCounts, sourceVisibleSelection, type SourceCatalogFilter,
-  type SourceCatalogRowData, type SourceFooterAction, type SourceFooterState, type SourceMoreMenuAction,
+  sourceGroupKey, sourceGroupNameError, sourceGroupRows, sourceLoginAccessibilityText, sourceMoreMenuActionEnabled,
+  sourceReviewSelectionPolicy, sourceRowActionEligibility, sourceStatusCounts, sourceVisibleSelection,
+  type SourceCatalogFilter, type SourceCatalogRowData, type SourceFooterAction, type SourceFooterState,
+  type SourceMoreMenuAction,
 } from '../../entry/src/main/ets/features/source/application/SourceCatalogPolicy.ts';
 import {
   sourceCheckChanged, sourceCheckRows, type SourceCheckRow,
@@ -449,4 +451,56 @@ test('resolveSourceFilterSheetLayout bounds virtualized group list across phone,
   const largeFont = resolveSourceFilterSheetLayout(800, 28, 1.4);
   assert.ok(largeFont.listMaxHeight >= 96 && largeFont.listMaxHeight < phone.listMaxHeight);
   assert.ok(largeFont.listMaxHeight + 478 <= largeFont.maxSurfaceHeight);
+});
+
+test('resolveSourceCatalogLayerInteractive covers groups, import, and create return paths symmetrically', () => {
+  for (const activePane of ['groups', 'import', 'subscriptions', 'editor']) {
+    assert.equal(resolveSourceCatalogLayerInteractive(activePane, 'catalog', true), false);
+    assert.equal(resolveSourceCatalogLayerInteractive(activePane, 'catalog', false), false);
+  }
+  assert.equal(resolveSourceCatalogLayerInteractive('catalog', 'catalog', true), false);
+  assert.equal(resolveSourceCatalogLayerInteractive('catalog', 'catalog', false), true);
+});
+
+test('projectGroupedImportDetailRows uses single results source without duplicating failures', () => {
+  assert.deepEqual(projectGroupedImportDetailRows(undefined, 1), []);
+
+  const partial = projectGroupedImportDetailRows({
+    revision: 2,
+    addedCount: 1,
+    updatedCount: 1,
+    failedCount: 2,
+    sourceIds: ['https://a.example/', 'https://b.example/'],
+    results: [
+      { index: 0, sourceId: 'https://a.example/', status: 'imported', name: 'Source A', groupId: '', locallyAssigned: false },
+      { index: 1, sourceId: 'https://b.example/', status: 'imported', name: 'Source B', groupId: 'g1', locallyAssigned: true },
+      { index: 2, sourceId: 'https://c.example/', status: 'failed', error: '规则格式无效' },
+      { index: 3, sourceId: '', status: 'failed', error: '' },
+    ],
+    failures: [
+      { index: 2, sourceId: 'https://c.example/', message: '规则格式无效' },
+      { index: 3, sourceId: '', message: '失败' },
+    ],
+  }, 5);
+
+  assert.equal(partial.length, 4);
+  assert.deepEqual(partial.map(r => [r.title, r.statusLabel, r.failed]), [
+    ['Source A', '已导入', false],
+    ['Source B', '已导入', false],
+    ['https://c.example/', '规则格式无效', true],
+    ['第 4 项', '失败', true],
+  ]);
+  assert.ok(partial.every(r => r.generation === 5));
+});
+
+test('sourceLoginAccessibilityText keeps unknown loginState honest and never announces 未登录', () => {
+  const unknownUndefined = sourceLoginAccessibilityText('示例书源', undefined);
+  const unknownExplicit = sourceLoginAccessibilityText('示例书源', 'unknown');
+  assert.equal(unknownUndefined.includes('未登录'), false);
+  assert.equal(unknownExplicit.includes('未登录'), false);
+  assert.ok(unknownUndefined.includes('示例书源') && unknownUndefined.includes('登录'));
+  assert.equal(unknownUndefined, unknownExplicit);
+
+  assert.equal(sourceLoginAccessibilityText('示例书源', 'verified'), '已登录，打开 示例书源 登录页');
+  assert.equal(sourceLoginAccessibilityText('示例书源', 'expired'), '需登录验证，打开 示例书源 登录页');
 });

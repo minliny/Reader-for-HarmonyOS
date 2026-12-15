@@ -2568,3 +2568,65 @@ test('P1-B #4 SourceJourneySurface keeps catalog footer, veil, blur, and 92vp en
   }), 'non-catalog underPane input shield');
   assert.equal(modifier(underShield, 'accessibilityLevel')[0].text, 'no');
 });
+
+test('P1-B2 #4 & #5 SourceJourneySurface unifies groups/import/create return paths, catalog top more-menu ownership, and virtualized single-source import details', () => {
+  const journeyFile = 'features/source/ui/SourceJourneySurface.ets';
+  const journeyTree = parse(`entry/src/main/ets/${journeyFile}`);
+
+  // #4: Return paths (groups / import / create) all route via open("catalog") -> transitionTo("catalog")
+  const transitionBody = method(journeyFile, 'transitionTo');
+  assert.ok(descendants(transitionBody, node => ts.isBinaryExpression(node) &&
+    node.getText().includes("actor !== 'groups'") &&
+    node.getText().includes("actor !== 'group-detail'") &&
+    node.getText().includes("actor !== 'import'")).length >= 1,
+  'transitionTo must handle groups, group-detail, and import (including create) uniformly');
+
+  // Create entry sets creating=true and enters import pane; return resets creating only on setPane("catalog")
+  const menuActionBody = method(journeyFile, 'openHeaderMenuAction');
+  assert.ok(descendants(menuActionBody, node => ts.isIfStatement(node) &&
+    node.expression.getText() === "action === 'create'" &&
+    descendants(node.thenStatement, s => ts.isBinaryExpression(s) && s.left.getText() === 'this.creating' && s.right.kind === ts.SyntaxKind.TrueKeyword).length === 1 &&
+    descendants(node.thenStatement, c => ts.isCallExpression(c) && c.expression.getText() === 'this.open' && c.arguments[0]?.text === 'import').length === 1).length === 1);
+
+  const importBuild = method(journeyFile, 'build', 'SourceImportPane');
+  assert.equal(modifier(component(importBuild, 'List'), 'contentEndOffset')[0].getText(), '92');
+  for (const paneStruct of ['SourceGroupsPane', 'SourceSubscriptionsPane', 'SourceSubscriptionReviewPane']) {
+    const paneList = component(method(journeyFile, 'build', paneStruct), 'List');
+    assert.equal(modifier(paneList, 'contentEndOffset')[0].getText(), '16', `${paneStruct} List must keep 16vp end offset`);
+  }
+
+  // Top more menu (chrome menuId/menuEnabled/menuVisible + more sheet) must be owned strictly by non-transitioning catalog layer
+  const buildBody = method(journeyFile, 'build', 'SourceJourneySurface');
+  const chrome = component(buildBody, 'SourceJourneyPageChrome');
+  const chromeOpts = chrome.arguments[0];
+  for (const propName of ['menuId', 'menuEnabled', 'menuVisible']) {
+    const propExpr = property(chromeOpts, propName).getText();
+    assert.match(propExpr, /resolveSourceCatalogLayerInteractive\(this\.pane,\s*'catalog',\s*this\.paneMoving\)/,
+      `SourceJourneyPageChrome.${propName} must bind to active non-transitioning catalog layer`);
+  }
+  assert.equal(descendants(chromeOpts, node => ts.isIdentifier(node) && node.text === 'underPane').length, 0,
+    'SourceJourneyPageChrome must never receive underPane');
+  const moreSheet = one(components(buildBody, 'ReaderBottomSheet').filter(node =>
+    property(node.arguments[0], 'nativeId').text === 'reader-source-more-sheet'), 'reader-source-more-sheet');
+  assert.match(property(moreSheet.arguments[0], 'visible').getText(),
+    /resolveSourceCatalogLayerInteractive\(this\.pane,\s*'catalog',\s*this\.paneMoving\)/,
+    'more sheet must bind to active non-transitioning catalog layer');
+
+  // #5: SourceImportPane consumes single results array (never results.length + failures.length or ForEach(failures))
+  // and renders detail rows as independent LazyForEach ListItems directly inside List.
+  const importStruct = ownerDeclaration(journeyTree, 'SourceImportPane');
+  assert.equal(descendants(importStruct, node => ts.isPropertyAccessExpression(node) &&
+    node.getText() === 'this.importResult.failures').length, 0,
+  'SourceImportPane must not read this.importResult.failures or double-count failures');
+  assert.equal(descendants(importBuild, node => ts.isBinaryExpression(node) &&
+    node.operatorToken.kind === ts.SyntaxKind.PlusToken &&
+    node.getText().includes('results.length')).length, 0,
+  'SourceImportPane must not add failures.length to results.length');
+  const importList = component(importBuild, 'List');
+  assert.ok(modifier(importList, 'cachedCount').length >= 1, 'SourceImportPane List must configure cachedCount');
+  const lazyLoops = components(importList, 'LazyForEach');
+  const resultLazy = one(lazyLoops.filter(node => node.arguments[0]?.getText() === 'this.resultRows'),
+    'SourceImportPane resultRows LazyForEach');
+  assert.equal(components(resultLazy.arguments[1], 'ListItem').length, 1,
+    'each import detail row must be its own independent ListItem inside LazyForEach');
+});
