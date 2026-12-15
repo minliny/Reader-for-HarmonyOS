@@ -233,7 +233,11 @@ export class SyncOrchestrator {
       const outcome = await this.gateway.saveConfig(url, user, pass, backupPass, directory, observation, admitted,
         allowInsecureTls);
       if (!outcome.ok) throw new Error(outcome.error ?? '配置保存未完成');
-      this.lastSnapshot = this.patchedSnapshot(this.source(), { clearRestoreConflict: true });
+      const current = this.source();
+      this.lastSnapshot = this.patchedSnapshot(outcome.snapshot ?? current, {
+        history: current.history,
+        clearRestoreConflict: true,
+      });
       observation.completed = true;
       return '配置已写入系统安全存储';
     }, true);

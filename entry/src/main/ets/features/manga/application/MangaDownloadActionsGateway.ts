@@ -7,6 +7,9 @@ import type { MangaDownloadAction, MangaDownloadChapterState, MangaDownloadChapt
   MangaDownloadDeleteOutcome, MangaDownloadOperation, MangaDownloadRetention, MangaDownloadSnapshot } from '../../../common/MangaDownloadContracts';
 export type { MangaDownloadAction, MangaDownloadActionId, MangaDownloadChapterState, MangaDownloadChapterStatus,
   MangaDownloadDeleteOutcome, MangaDownloadOperation, MangaDownloadRetention, MangaDownloadSnapshot } from '../../../common/MangaDownloadContracts';
+export interface MangaDownloadSnapshotResult extends MangaDownloadSnapshot {
+  refreshError?: string;
+}
 
 const STATES: MangaDownloadChapterState[] = ['missing', 'queued', 'paused', 'inProgress', 'cached', 'completed', 'failed', 'cancelled'];
 const INVALID = '漫画下载状态需要重新读取，请重试';
@@ -100,8 +103,9 @@ export class MangaDownloadActionsGateway {
   }
 
   async operate(session: RemoteReadingSession, operation: MangaDownloadOperation, index?: number,
-    current?: () => boolean): Promise<MangaDownloadSnapshot> {
+    current?: () => boolean): Promise<MangaDownloadSnapshotResult> {
     const snapshot = await this.snapshot(session, current), sourceId = session.identity.sourceId, bookId = session.identity.bookId;
+    const confirmedUpdates = new Map<number, DownloadReceipt>();
     for (const row of this.rows(snapshot, index)) {
       if (row.maxAttempts === 0 || !this.applies(operation, row.state)) continue;
       const result = await this.request(`cache.download.${operation}`, { sourceId, bookId, chapterIndex: row.chapterIndex }, current);
@@ -109,16 +113,55 @@ export class MangaDownloadActionsGateway {
       if (receipt.sourceId !== sourceId || receipt.bookId !== bookId || receipt.chapterIndex !== row.chapterIndex ||
         !['pending', 'paused', 'inProgress', 'completed', 'failed', 'cancelled'].includes(receipt.status) ||
         !this.integer(receipt.attempts) || !this.integer(receipt.maxAttempts)) throw new Error(INVALID);
+      confirmedUpdates.set(row.chapterIndex, receipt);
     }
-    return this.snapshot(session, current);
+    try {
+      return await this.snapshot(session, current);
+    } catch (refreshError) {
+      if (current?.() === false) throw refreshError;
+      return {
+        chapters: snapshot.chapters.map((row: MangaDownloadChapterStatus): MangaDownloadChapterStatus => {
+          const receipt = confirmedUpdates.get(row.chapterIndex);
+          if (receipt === undefined) return row;
+          const nextState: MangaDownloadChapterState =
+            receipt.status === 'pending' ? 'queued' : receipt.status as MangaDownloadChapterState;
+          return {
+            chapterIndex: row.chapterIndex,
+            chapter: row.chapter,
+            manifestVersion: row.manifestVersion,
+            state: nextState,
+            attempts: receipt.attempts,
+            maxAttempts: receipt.maxAttempts,
+          };
+        }),
+        retentions: snapshot.retentions,
+        downloadChapters: snapshot.downloadChapters,
+        refreshError: refreshError instanceof Error ? refreshError.message : String(refreshError),
+      };
+    }
   }
 
   async releaseRetention(session: RemoteReadingSession, index?: number, current?: () => boolean,
-    expected?: ReadingDownloadExpectedChapter[]): Promise<MangaDownloadSnapshot> {
+    expected?: ReadingDownloadExpectedChapter[]): Promise<MangaDownloadSnapshotResult> {
     const snapshot = await this.snapshot(session, current);
     const indexes = index === undefined ? undefined : [index];
-    for (const chapter of this.removalTargets(snapshot, session, indexes, expected)) await this.release(chapter, current);
-    return this.snapshot(session, current);
+    const releasedChapterIds = new Set<string>();
+    for (const chapter of this.removalTargets(snapshot, session, indexes, expected)) {
+      await this.release(chapter, current);
+      releasedChapterIds.add(chapter.chapterId);
+    }
+    try {
+      return await this.snapshot(session, current);
+    } catch (refreshError) {
+      if (current?.() === false) throw refreshError;
+      return {
+        chapters: snapshot.chapters,
+        retentions: snapshot.retentions.filter((row: MangaDownloadRetention): boolean =>
+          !releasedChapterIds.has(row.chapter.chapterId)),
+        downloadChapters: snapshot.downloadChapters,
+        refreshError: refreshError instanceof Error ? refreshError.message : String(refreshError),
+      };
+    }
   }
 
   async deleteDownloads(session: RemoteReadingSession, index?: number, current?: () => boolean): Promise<MangaDownloadDeleteOutcome> {

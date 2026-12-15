@@ -62,6 +62,7 @@ export interface DownloadPaint {
   storage: DownloadStorageSummary;
   policy?: DownloadPolicy;
   storageBusy: boolean;
+  storageError?: string;
   hydratingKeys: readonly string[];
 }
 
@@ -710,7 +711,7 @@ export class SharedDownloadPresentation {
     await this.refreshBook(identity, row.book);
   }
 
-  async refreshStorage(identity: string): Promise<void> {
+  async refreshStorage(identity: string, throwOnError: boolean = false): Promise<void> {
     const opening = this.opening;
     if (opening === undefined || !this.isCurrent(identity)) return;
     const current = this.openingCurrent(opening, identity);
@@ -719,8 +720,16 @@ export class SharedDownloadPresentation {
     try {
       const summary = await storage.summary();
       const policy = await storage.readPolicy();
-      if (current()) this.setStorage(summary, policy, this.paint.storageBusy);
-    } catch (_) { /* Unknown measurements stay empty. */ }
+      if (current()) this.setStorage(summary, policy, this.paint.storageBusy, '');
+    } catch (error) {
+      if (current()) {
+        const message = readingOfflineFailureHint(error as Error) || '存储状态刷新失败';
+        this.setStorage(this.paint.storage, this.paint.policy, this.paint.storageBusy, message);
+      }
+      if (throwOnError) {
+        throw error instanceof Error ? error : new Error(readingOfflineFailureHint(error as Error) || '存储状态刷新失败');
+      }
+    }
   }
 
   async storageAction(identity: string, requested: DownloadPolicy | undefined, feedback: (message: string) => void): Promise<void> {
@@ -728,26 +737,44 @@ export class SharedDownloadPresentation {
     if (opening === undefined || !this.isCurrent(identity) || this.paint.storageBusy) return;
     const current = this.openingCurrent(opening, identity);
     if (!current()) return;
-    this.setStorage(this.paint.storage, this.paint.policy, true);
+    this.setStorage(this.paint.storage, this.paint.policy, true, '');
+    let mutated = false;
+    let mutationMessage: string | undefined;
     try {
       if (requested === undefined) {
         const receipt = await opening.owner.downloads.getDownloadStorageGateway().cleanup();
-        if (current()) feedback(receipt.cleanupError === undefined ? '已清理可重建缓存' : '部分缓存暂时无法清理');
+        mutated = true;
+        mutationMessage = receipt.cleanupError === undefined ? '已清理可重建缓存' : '部分缓存暂时无法清理';
       } else {
         const result = await opening.owner.downloads.getDownloadStorageGateway().configurePolicy(requested);
-        if (current() && result.maintenanceMessage !== undefined) feedback(result.maintenanceMessage);
+        mutated = true;
+        if (current() && typeof result.capacityBytes === 'number' && typeof result.expiryDays === 'number') {
+          this.setStorage(this.paint.storage, { capacityBytes: result.capacityBytes, expiryDays: result.expiryDays }, true, '');
+        }
+        mutationMessage = result.maintenanceMessage ?? (result.readbackError !== undefined ? '设置已保存，存储信息暂未刷新' : undefined);
       }
-      if (current()) await this.refreshStorage(identity);
     } catch (_) {
       if (current()) feedback('暂时无法更新存储，请稍后重试');
-    } finally {
-      if (current()) this.setStorage(this.paint.storage, this.paint.policy, false);
     }
+    if (mutated && current()) {
+      try {
+        await this.refreshStorage(identity, true);
+        if (current() && mutationMessage !== undefined) feedback(mutationMessage);
+      } catch (_) {
+        if (current()) {
+          feedback(mutationMessage !== undefined
+            ? `${mutationMessage}；存储状态刷新失败`
+            : '存储设置已更新，但存储状态刷新失败');
+        }
+      }
+    }
+    if (current()) this.setStorage(this.paint.storage, this.paint.policy, false, this.paint.storageError);
   }
 
-  private setStorage(storage: DownloadStorageSummary, policy: DownloadPolicy | undefined, busy: boolean): void {
+  private setStorage(storage: DownloadStorageSummary, policy: DownloadPolicy | undefined, busy: boolean,
+    storageError: string | undefined = this.paint.storageError): void {
     this.paint = { rows: this.paint.rows, jobs: this.paint.jobs, loading: this.paint.loading,
-      error: this.paint.error, storage, policy, storageBusy: busy, hydratingKeys: this.paint.hydratingKeys };
+      error: this.paint.error, storage, policy, storageBusy: busy, storageError, hydratingKeys: this.paint.hydratingKeys };
   }
 
   async read(identity: string, book: DownloadBookView, chapter: DownloadChapter, control: SharedDownloadReadingControl,

@@ -236,6 +236,14 @@ const hooks = registerStrictHarmonyHooks({
     '/HarmonyHttpTtsHost': 'export class HarmonyHttpTtsHost {}',
     '/HarmonyTtsHostRouter': `export class HarmonyTtsHostRouter {
       attachAbilityContext() {}
+      stop() {
+        globalThis.__rtOwnershipDeps.spy.ownershipEvents?.push('tts-stop');
+        return Promise.resolve();
+      }
+      deactivateAudioSession() {
+        globalThis.__rtOwnershipDeps.spy.ownershipEvents?.push('tts-deactivate');
+        return Promise.resolve();
+      }
       close() {
         globalThis.__rtOwnershipDeps.spy.ownershipEvents?.push('tts-close');
         return Promise.resolve();
@@ -1783,6 +1791,97 @@ test('overlapping Ability leases share one visibility gate and one auto-backup o
     backupDone.resolve();
     unsubscribe();
     await owner.release(second);
+    await owner.close();
+  }
+});
+
+test('Audit B P2: ReaderRuntimeOwner.close() awaits autoBackup.waitForIdle() and handles rejection cleanly', { timeout: 5000 }, async () => {
+  resetSpy();
+  spy.ownershipEvents = [];
+  const owner = await installFreshOwner('auto-backup-close-drain');
+  const backupStarted = Promise.withResolvers<void>();
+  const backupRelease = Promise.withResolvers<void>();
+  let backupFinished = false;
+  owner.configureAutoBackup({
+    request() { return 1; },
+    cancel() {},
+  }, () => {}, async () => {
+    backupStarted.resolve();
+    await backupRelease.promise;
+    backupFinished = true;
+    return 'exported';
+  });
+  const lease = {};
+  const leased = ReaderRuntimeOwner.install(fakeContext('auto-backup-close-drain'), false,
+    undefined, undefined, undefined, undefined, lease);
+  assert.equal(leased, owner);
+  assert.equal(owner.setAbilityForeground(lease, true), true);
+  await backupStarted.promise;
+
+  let closeResolved = false;
+  const closing = owner.close().then(() => { closeResolved = true; });
+  for (let i = 0; i < 30 && !spy.ownershipEvents.includes('tts-close'); i += 1) {
+    await new Promise<void>(resolve => setImmediate(resolve));
+  }
+  for (let i = 0; i < 10; i += 1) await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(closeResolved, false, 'close() must wait for active autoBackup task even after tts/runtime teardown');
+  assert.equal(backupFinished, false);
+
+  backupRelease.resolve();
+  await closing;
+  assert.equal(closeResolved, true);
+  assert.equal(backupFinished, true);
+
+  // Also verify a rejecting autoBackup task does not prevent close() from finishing cleanly.
+  resetSpy();
+  const owner2 = await installFreshOwner('auto-backup-close-reject');
+  const started2 = Promise.withResolvers<void>();
+  const failGate = Promise.withResolvers<void>();
+  owner2.configureAutoBackup({
+    request() { return 2; },
+    cancel() {},
+  }, (err) => { throw err; }, async () => {
+    started2.resolve();
+    await failGate.promise;
+    throw new Error('AUTO_BACKUP_REJECTED');
+  });
+  const lease2 = {};
+  ReaderRuntimeOwner.install(fakeContext('auto-backup-close-reject'), false,
+    undefined, undefined, undefined, undefined, lease2);
+  owner2.setAbilityForeground(lease2, true);
+  await started2.promise;
+  const closing2 = owner2.close();
+  failGate.resolve();
+  await closing2;
+});
+
+test('Audit B P2: withLibraryReplacement() stops active ttsRouter before replacing library', { timeout: 5000 }, async () => {
+  resetSpy();
+  spy.ownershipEvents = [];
+  spy.coreRequest = async (method) => {
+    spy.ownershipEvents?.push(`core:${method}`);
+    return { data: {} };
+  };
+  const owner = await installFreshOwner('tts-stop-before-replace');
+  try {
+    await owner.start();
+    const internal = owner as unknown as {
+      withLibraryReplacement: (
+        work: (confirm: () => Promise<void>, current: () => boolean) => Promise<{ data: JsonObject }>,
+        originalLibraryIsSafe: () => boolean,
+      ) => Promise<{ data: JsonObject }>;
+    };
+    await internal.withLibraryReplacement(async () => {
+      spy.ownershipEvents?.push('replace-work');
+      return { data: {} };
+    }, () => true);
+    const stopIdx = spy.ownershipEvents.indexOf('tts-stop');
+    const deactivateIdx = spy.ownershipEvents.indexOf('tts-deactivate');
+    const workIdx = spy.ownershipEvents.indexOf('replace-work');
+    assert.ok(stopIdx >= 0, `expected tts-stop in ${JSON.stringify(spy.ownershipEvents)}`);
+    assert.ok(deactivateIdx > stopIdx, `expected tts-deactivate after tts-stop in ${JSON.stringify(spy.ownershipEvents)}`);
+    assert.ok(workIdx > deactivateIdx, `expected replace-work after tts stop/deactivate in ${JSON.stringify(spy.ownershipEvents)}`);
+  } finally {
     await owner.close();
   }
 });

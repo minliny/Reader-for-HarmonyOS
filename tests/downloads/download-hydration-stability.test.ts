@@ -1343,3 +1343,41 @@ test('P1-D #14c: tail hydration publications coalesce instead of publishing 1-by
   assert.equal(presentation.paint.rows.every((r) => r.ready), true);
   presentation.dispose();
 });
+
+test('Audit A 5.2: SharedDownloadPresentation.storageAction surfaces refreshStorage() errors cleanly while keeping confirmed policy intact', async () => {
+  const books = [makeShelfBook(0)];
+  let policy: { capacityBytes: number; expiryDays: number } = { capacityBytes: 512 * 1024 * 1024, expiryDays: 7 };
+  let failRefresh = false;
+  const { owner } = createMockOwner({ shelfBooks: () => books });
+  const storageGw = {
+    completedBooks: async () => [],
+    summary: async () => {
+      if (failRefresh) throw new Error('SUMMARY_READ_FAILED');
+      return { totalBytes: 1024, retainedBytes: 512, automaticBytes: 512, cleanableBytes: 256, availableBytes: 4096 };
+    },
+    readPolicy: async () => {
+      if (failRefresh) throw new Error('POLICY_READ_FAILED');
+      return policy;
+    },
+    cleanup: async () => ({}),
+    configurePolicy: async (next: { capacityBytes: number; expiryDays: number }) => {
+      policy = { ...next };
+      return { ...policy };
+    },
+  };
+  owner.downloads.getDownloadStorageGateway = () => storageGw as never;
+
+  const presentation = new SharedDownloadPresentation();
+  presentation.open(owner as never, 'storage-5-2', () => true, { kind: 'fresh', detailKey: '' }, undefined, () => {});
+  await flushMicrotasks(15);
+  assert.deepEqual(presentation.paint.policy, { capacityBytes: 512 * 1024 * 1024, expiryDays: 7 });
+
+  failRefresh = true;
+  const feedback: string[] = [];
+  await presentation.storageAction('storage-5-2', { capacityBytes: 256 * 1024 * 1024, expiryDays: 30 }, (msg) => feedback.push(msg));
+  assert.deepEqual(presentation.paint.policy, { capacityBytes: 256 * 1024 * 1024, expiryDays: 30 }, 'confirmed policy write must stay intact');
+  assert.equal(presentation.paint.storageBusy, false);
+  assert.equal(feedback.length, 1, 'refreshStorage failure must be surfaced cleanly via feedback');
+  assert.notEqual(feedback[0], '暂时无法更新存储，请稍后重试', 'must not mask confirmed write as write failure');
+  presentation.dispose();
+});

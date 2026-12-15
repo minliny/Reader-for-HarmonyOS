@@ -183,6 +183,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   /** Number of live UIAbility instances sharing this process runtime. */
   private abilityLeases: number = 0;
   private autoBackup?: ReaderAutoBackupLifecycle;
+  private closingAutoBackup?: Promise<void>;
   /** A successor never starts platform hosts before its predecessor is closed. */
   private readonly predecessorClose: Promise<void>;
   /** Fixed at process-owner construction; never a persisted user setting. */
@@ -495,6 +496,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
 
   trimMemory(level: 'background' | 'moderate' | 'low' | 'critical'): void {
     if (!ReaderRuntimeOwner.isCurrent(this) || !this.acceptsNewWork()) return;
+    if (level === 'background') this.downloads.stopScheduledMaintenance?.();
     this.readingEntryPreparations().releaseOptionalMemory();
     releaseReadingEntryMemory(this);
     if (level !== 'background') {
@@ -598,6 +600,20 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     return this.isLibraryReplacementInProgress() ? this.libraryOperations : undefined;
   }
 
+  private async stopActiveTtsForLibraryReplacement(): Promise<void> {
+    try {
+      await this.ttsRouter.stop?.();
+    } catch (error) {
+      hilog.warn(LOG_DOMAIN, 'Reader', 'TTS stop warning before library replacement: %{private}s', errorMessageOf(error));
+    }
+    try {
+      await this.ttsRouter.deactivateAudioSession?.();
+    } catch (error) {
+      hilog.warn(LOG_DOMAIN, 'Reader', 'TTS audio session release warning before library replacement: %{private}s',
+        errorMessageOf(error));
+    }
+  }
+
   private async withLibraryReplacement(work: (confirm: () => Promise<void>, current: () => boolean) => Promise<ReaderCoreResultEvent>,
     originalLibraryIsSafe: () => boolean): Promise<ReaderCoreResultEvent> {
     const current = (): boolean => ReaderRuntimeOwner.isCurrent(this) && this.closeTask === undefined;
@@ -609,9 +625,11 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     if (!current()) throw new BookRequestNotDispatchedError('Reader library replacement was retired');
     const release = this.activationScope.holdForRestore();
     if (release === undefined) throw new BookRequestNotDispatchedError('A library replacement is already in progress');
+    this.downloads.stopScheduledMaintenance?.();
     return this.trackLibraryOperation((async (): Promise<ReaderCoreResultEvent> => {
       let reconciled = false;
       try {
+        await this.stopActiveTtsForLibraryReplacement();
         return await work(async (): Promise<void> => {
           await this.reconcileLibraryActivationFence(true);
           reconciled = true;
@@ -710,8 +728,12 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   async close(): Promise<void> {
     if (this.closeTask !== undefined) return this.closeTask;
     if (this.state === 'closed') return;
-    this.autoBackup?.close();
+    const autoBackup = this.autoBackup;
+    autoBackup?.close();
     this.autoBackup = undefined;
+    this.closingAutoBackup = autoBackup?.waitForIdle().catch((error: unknown): void => {
+      hilog.warn(LOG_DOMAIN, 'Reader', 'Auto backup teardown drain failed: %{private}s', errorMessageOf(error));
+    });
     freezeReadingSessionProgress(this);
     this.drainingReadingProgress = this.state === 'ready';
     this.closeTask = this.closeAfterReadingProgress();
@@ -838,6 +860,9 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
       });
       this.imageResources.retireAllDisplaySessions();
       ReadingBodyImageHost.instance.releaseAllDisplayFiles(this.imageResources.storage);
+      const closingAutoBackup = this.closingAutoBackup;
+      this.closingAutoBackup = undefined;
+      if (closingAutoBackup !== undefined) await closingAutoBackup;
       // Runs even when flush throws, so a rebuilt UIAbility in the same
       // process gets a fresh runtime rather than a half-closed one.
       this.state = 'closed';

@@ -252,3 +252,23 @@ test('shelf prefetch waits after its reading-position await without retiring acc
     host.retire();
   }
 });
+
+test('Audit B P2: ReadingPrefetchHost.retire() clears catalogRefresh map and fences in-flight refresh completions', async () => {
+  const runtime = {
+    imageResources: createReadingImageResourcesFixture(),
+    readingEntryPreparations: () => ({ captureContentValidity: () => () => true }),
+    supportsCoreCapability: () => true,
+    request: async () => ({ data: {} }),
+  };
+  registerRuntimeOwnerAccessors(() => runtime, candidate => candidate === runtime);
+  const host = new ReadingPrefetchHost(runtime as never);
+  const identity = { sourceId: 'source', bookId: 'book-catalog' };
+
+  // Record a recent catalog refresh timestamp; normally this suppresses refreshNearEnd for 10 minutes.
+  host.noteCatalogRefresh(identity, Math.floor(Date.now() / 1000));
+  const internal = host as unknown as { catalogRefresh: Map<string, unknown> };
+  assert.equal(internal.catalogRefresh.size, 1);
+
+  host.retire();
+  assert.equal(internal.catalogRefresh.size, 0, 'retire() must clear catalogRefresh map immediately');
+});

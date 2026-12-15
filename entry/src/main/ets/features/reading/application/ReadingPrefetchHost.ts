@@ -133,7 +133,10 @@ export class ReadingPrefetchHost {
     this.completed = undefined;
     this.catalog = undefined;
     this.deepHeadroomCache = undefined;
-    this.pruneSettledTimes(Date.now());
+    for (const refresh of this.catalogRefresh.values()) {
+      refresh.current = undefined;
+    }
+    this.catalogRefresh.clear();
     this.retireDeepReading();
     // Leave the current drain in charge until Core's exact lease reports settle.
   }
@@ -395,13 +398,13 @@ export class ReadingPrefetchHost {
         sourceVersion: session.sourceVersion,
         searchVariables: session.continuationVariables,
       }, { isCurrent: current, forceRefresh: true });
-      if (!current()) return;
+      if (!current() || this.catalogRefresh.get(key) !== refresh) return;
       if (refreshed.contentKind === 'manga' || !canAppendRemoteReadingCatalog(session, refreshed))
         throw new Error('READING_CATALOG_REFRESH_REQUIRES_REOPEN');
       refresh.confirmedAt = Date.now();
       try { lease.refreshed(refreshed); } catch (_) { /* UI delivery cannot undo catalog acceptance. */ }
     } catch (error) { if (current()) this.diagnostic(lease, 'catalog', errorMessageOf(error)); }
-    finally { refresh.current = undefined; }
+    finally { if (this.catalogRefresh.get(key) === refresh) refresh.current = undefined; }
   }
 
   private captureCurrent(session: RemoteReadingSession, lease: ReadingPrefetchLease, readerOwned: boolean,
