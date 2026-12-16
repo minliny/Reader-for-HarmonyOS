@@ -186,7 +186,7 @@ const hooks = registerStrictHarmonyHooks({
   specifiers: shim,
 });
 
-const { SourceOrchestrator, resolveSourceSubscriptionsPaneLoadState } =
+const { SourceOrchestrator, resolveSourceSubscriptionsPaneLoadState, sourceReviewsAfterApply } =
   await import('../../entry/src/main/ets/features/source/application/SourceOrchestrator.ts');
 hooks.deregister();
 
@@ -277,7 +277,8 @@ test('SourceOrchestrator routes type=2 replaceRule subscriptions through Core pr
   assert.equal(review.changes.length, 1);
   assert.equal(review.plan?.targetKind, 'replaceRule');
   const applied = await orch.applySubscription('id-r72', review, ['RuleA\u001falpha']);
-  assert.equal(applied, true);
+  assert.equal(applied, 'applied');
+  assert.deepEqual(sourceReviewsAfterApply([review], review.plan!.planId, applied), []);
   assert.equal(rulesCalls.includes('previewReplace:44'), true);
   assert.equal(rulesCalls.includes('applyReplace:RuleA\u001falpha'), true);
 
@@ -3275,7 +3276,8 @@ test('Charter §3 6-point batch eligibility rejects drifted scope/version across
     srcAVersion = 'e'.repeat(64);
     await host.reload('charter-6pt');
     const applied = await host.applySubscription('charter-6pt', review, ['src-a']);
-    assert.equal(applied, false);
+    assert.equal(applied, 'failed');
+    assert.equal(sourceReviewsAfterApply([review], review.plan!.planId, applied), undefined);
     assert.equal(overwriteCalls, 0);
     assert.equal(host.current().statusMessage, 'SOURCE_VERSION_DRIFT');
   } finally {
@@ -3658,13 +3660,13 @@ test('Spec Fit Review: pendingBaseline drift guards, applySubscription validatio
     assert.equal(staleToggle.errorMessage, 'SOURCE_VERSION_DRIFT');
 
     const staleConflictApply = await host.applySubscription('spec-fit-1', review, [s1.sourceId]);
-    assert.equal(staleConflictApply, false);
+    assert.equal(staleConflictApply, 'failed');
     assert.equal(overwriteWrites, 0);
     assert.equal(host.current().statusMessage, 'SOURCE_VERSION_DRIFT');
 
     // Non-conflict changes in applySubscription must ALSO reject when a target is in pendingBaselineIds (0 writes!).
     const baselineApply = await host.applySubscription('spec-fit-1', review, [s1.sourceId, s2.sourceId]);
-    assert.equal(baselineApply, false);
+    assert.equal(baselineApply, 'failed');
     assert.equal(applySourceWrites, 0);
     assert.equal(overwriteWrites, 0);
 
@@ -3683,17 +3685,17 @@ test('Spec Fit Review: pendingBaseline drift guards, applySubscription validatio
     assert.equal(host.current().subscriptionListReadFailed, false);
 
     // Finding 2: applySubscription validation (empty, expired plan, mismatched sub id, out-of-review id -> 0 writes).
-    assert.equal(await host.applySubscription('spec-fit-1', review, []), false);
-    assert.equal(await host.applySubscription('spec-fit-1', review, ['']), false);
-    assert.equal(await host.applySubscription('spec-fit-1', review, ['https://unknown.example']), false);
+    assert.equal(await host.applySubscription('spec-fit-1', review, []), 'failed');
+    assert.equal(await host.applySubscription('spec-fit-1', review, ['']), 'failed');
+    assert.equal(await host.applySubscription('spec-fit-1', review, ['https://unknown.example']), 'failed');
     assert.equal(await host.applySubscription('spec-fit-1', {
       ...review,
       plan: { ...review.plan!, expiresAt: Date.now() - 1000 },
-    }, [s2.sourceId]), false);
+    }, [s2.sourceId]), 'failed');
     assert.equal(await host.applySubscription('spec-fit-1', {
       ...review,
       subscription: { ...review.subscription, id: 999 },
-    }, [s2.sourceId]), false);
+    }, [s2.sourceId]), 'failed');
     assert.equal(applySourceWrites, 0);
 
     // Finding 2 partial-batch protection + readback failure for 'added' & 'update':
@@ -3708,7 +3710,12 @@ test('Spec Fit Review: pendingBaseline drift guards, applySubscription validatio
     // Update review2 conflict expectedVersion to match s1's recovered server version sha-sf1-v2.
     review2.conflicts[0]!.expectedVersion = 'sha-sf1-v2';
     const partialOk = await host.applySubscription('spec-fit-1', review2, [s2.sourceId, 'https://sf-added.example', s1.sourceId]);
-    assert.equal(partialOk, false);
+    assert.equal(partialOk, 'partial');
+    assert.match(host.current().statusMessage, /重新预览/);
+    const replacement = { ...review2, plan: { ...review2.plan!, planId: '1:new-preview' } };
+    const submitted = review2.plan!.planId;
+    assert.deepEqual(sourceReviewsAfterApply([review2, replacement], submitted, partialOk), [replacement]);
+    assert.equal(sourceReviewsAfterApply([replacement], submitted, partialOk), undefined);
     assert.equal(applySourceWrites, 1);
     assert.equal(host.current().revision > revBeforePartial, true);
     assert.equal(host.current().sources.some((s) => s.sourceId === 'https://sf-added.example'), true);
@@ -3841,7 +3848,7 @@ test('Spec Fit Review: setEnabled mid-flight detach commits internal state, mid-
     const sub2 = { id: 44, name: 'ReplaceSub', url: 'https://example.test/r.json', type: 2 as const, autoUpdate: false, customOrder: 0, update: 1 };
     const review2 = await host.previewSubscription('spec-fit-2b', sub2);
     failSubList = true;
-    assert.equal(await host.applySubscription('spec-fit-2b', review2, ['RuleA\u001falpha']), true);
+    assert.equal(await host.applySubscription('spec-fit-2b', review2, ['RuleA\u001falpha']), 'applied');
     assert.equal(rulesCalls.filter((c) => c.startsWith('applyReplace:')).length, 1);
     assert.equal(host.current().subscriptionListReadFailed, true);
     assert.match(host.current().statusMessage, /已应用 1 项替换规则订阅更新，列表刷新失败：sub list failed/);

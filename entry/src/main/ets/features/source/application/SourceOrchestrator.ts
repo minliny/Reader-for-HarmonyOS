@@ -175,11 +175,23 @@ interface InternalSaveResult {
   readonly baselineStatus: SourceSubscriptionBaselineStatus;
   readonly statusKind: 'success' | 'warning';
 }
+export type SourceSubscriptionApplyOutcome = 'applied' | 'partial' | 'failed';
+
 interface InternalApplySubscriptionResult {
   readonly message: string;
-  readonly statusKind: 'success' | 'warning';
-  readonly partialFailure: boolean;
+  readonly outcome: 'applied' | 'partial';
 }
+
+/** A partial batch has already published changes. Retire exactly the submitted
+ * preview, even when the subscription now has a newer preview in the list. */
+export function sourceReviewsAfterApply(
+  reviews: SourceSubscriptionReview[], planId: string, outcome: SourceSubscriptionApplyOutcome,
+): SourceSubscriptionReview[] | undefined {
+  if (outcome === 'failed' || !planId) return undefined;
+  const next = reviews.filter((row: SourceSubscriptionReview): boolean => row.plan?.planId !== planId);
+  return next.length === reviews.length ? undefined : next;
+}
+
 interface SourceMutationSpec {
   readonly message: string;
   readonly statusKind?: 'success' | 'warning';
@@ -1755,7 +1767,7 @@ export class SourceOrchestrator {
     this.upsertProjectedSources(updates, isActive);
   }
 
-  async applySubscription(identity: string, review: SourceSubscriptionReview, sourceIds: string[]): Promise<boolean> {
+  async applySubscription(identity: string, review: SourceSubscriptionReview, sourceIds: string[]): Promise<SourceSubscriptionApplyOutcome> {
     const applied = await this.mutateWithRevision<InternalApplySubscriptionResult>(
       identity,
       async (current: () => boolean): Promise<InternalApplySubscriptionResult> => {
@@ -1789,8 +1801,7 @@ export class SourceOrchestrator {
           const appliedIds = await this.rules.applyReplaceRuleSubscription(plan, uniqueIds, current);
           return {
             message: `已应用 ${appliedIds.length} 项替换规则订阅更新`,
-            statusKind: 'success',
-            partialFailure: false,
+            outcome: 'applied',
           };
         }
         const conflicts = review.conflicts.filter((row: SourceSubscriptionConflict): boolean => uniqueIds.includes(row.sourceId));
@@ -1836,29 +1847,27 @@ export class SourceOrchestrator {
             throw partialError as Error;
           }
           return {
-            message: `已应用 ${count} 项订阅更新，部分冲突覆盖失败：${errorMessageOf(partialError)}`,
-            statusKind: 'warning',
-            partialFailure: true,
+            message: `已应用 ${count} 项订阅更新，部分冲突覆盖失败，请重新预览后处理剩余项（${errorMessageOf(partialError)}）`,
+            outcome: 'partial',
           };
         }
         return {
           message: `已应用 ${count} 项订阅更新`,
-          statusKind: 'success',
-          partialFailure: false,
+          outcome: 'applied',
         };
       },
       true,
       (res: InternalApplySubscriptionResult): SourceMutationSpec => ({
         message: res.message,
-        statusKind: res.statusKind,
+        statusKind: res.outcome === 'partial' ? 'warning' : 'success',
       }),
     );
     await this.readSubscriptionsAfterMutation(
       identity,
-      applied?.value.partialFailure ? undefined : applied?.actionRevision,
-      applied?.value.partialFailure ? undefined : applied?.value.message,
+      applied?.value.outcome === 'partial' ? undefined : applied?.actionRevision,
+      applied?.value.outcome === 'partial' ? undefined : applied?.value.message,
     );
-    return applied !== undefined && !applied.value.partialFailure;
+    return applied?.value.outcome ?? 'failed';
   }
 
   loadOriginal(identity: string, retry: boolean, operationId: string, generation: number,

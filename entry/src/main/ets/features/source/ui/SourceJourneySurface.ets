@@ -59,8 +59,8 @@ import {
 } from '../../../common/SourceLoginSession';
 import type { ManagedRuleSubscription, RuleSourceChange, RuleSourceChangeKind, RuleSubscriptionDraft } from '../../../common/RulesManagementContracts';
 import { SourceImportPreview } from '../application/SourceImportPreview';
-import { resolveSourceSubscriptionsPaneLoadState, SourceOrchestrator, type SourceV9CheckOptions,
-  type SourceCommitImportOutcome, type SourceRecoveredImport, type SourceSubscriptionReview, type SourceManagementSnapshot } from '../application/SourceOrchestrator';
+import { resolveSourceSubscriptionsPaneLoadState, sourceReviewsAfterApply, SourceOrchestrator, type SourceV9CheckOptions,
+  type SourceCommitImportOutcome, type SourceRecoveredImport, type SourceSubscriptionApplyOutcome, type SourceSubscriptionReview, type SourceManagementSnapshot } from '../application/SourceOrchestrator';
 import { EMPTY_SOURCE_JOURNEY, SourceJourneyPresentation, type SourceJourneySnapshot } from '../presentation/SourceJourneyPresentation';
 import {
   buildSourceGroupMutationRequest,
@@ -1162,7 +1162,7 @@ struct SourceSubscriptionReviewPane {
   isCurrent: () => boolean = (): boolean => false;
   acceptsAction: () => boolean = (): boolean => false;
   runTask: (action: (host: SourceOrchestrator) => Promise<void>) => Promise<void> = async (): Promise<void> => {};
-  onUpdateReviews: (next: SourceSubscriptionReview[]) => void = (): void => {};
+  onReviewApplied: (planId: string, outcome: SourceSubscriptionApplyOutcome) => void = (): void => {};
 
   private reviewGeneration: number = 0;
   @State private reviewIndex: number = 0;
@@ -1264,12 +1264,13 @@ struct SourceSubscriptionReviewPane {
               acceptsAction: this.acceptsAction,
               onAction: (): void => {
                 const review = this.activeReview();
-                if (review === undefined) return;
+                const planId = review?.plan?.planId;
+                if (review === undefined || !planId) return;
                 void this.runTask(async (host): Promise<void> => {
-                  const id = review.subscription.id;
-                  if (this.reviews[this.reviewIndex]?.subscription.id !== id ||
-                    !await host.applySubscription(this.identity, review, this.reviewIds.slice()) || this.host() !== host) return;
-                  this.onUpdateReviews(this.reviews.filter((row: SourceSubscriptionReview): boolean => row.subscription.id !== id));
+                  if (this.activeReview()?.plan?.planId !== planId) return;
+                  const outcome = await host.applySubscription(this.identity, review, this.reviewIds.slice());
+                  if (this.host() !== host) return;
+                  this.onReviewApplied(planId, outcome);
                 });
               },
             });
@@ -3133,7 +3134,9 @@ export struct SourceJourneySurface {
           isCurrent: (): boolean => this.current(),
           acceptsAction: (): boolean => this.acceptsAction(),
           runTask: (action: (host: SourceOrchestrator) => Promise<void>): Promise<void> => this.run(action),
-          onUpdateReviews: (next: SourceSubscriptionReview[]): void => {
+          onReviewApplied: (planId: string, outcome: SourceSubscriptionApplyOutcome): void => {
+            const next = sourceReviewsAfterApply(this.reviews, planId, outcome);
+            if (next === undefined) return;
             this.reviews = next;
             if (next.length === 0) this.setPane('subscriptions');
           },

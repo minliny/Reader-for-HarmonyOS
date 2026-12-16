@@ -36,7 +36,7 @@ const hooks = registerStrictHarmonyHooks({
 
 const { SourceGateway } =
   await import('../../entry/src/main/ets/features/source/application/SourceGateway.ts');
-const { RulesMutationOwner } =
+const { RulesManagementGateway, RulesMutationOwner } =
   await import('../../entry/src/main/ets/features/settings/application/RulesManagementGateway.ts');
 
 after(() => {
@@ -504,6 +504,90 @@ test('grouped recovery reads an accepted original once and never retries an unco
   assert.equal(gateway.originalMutationSnapshot()?.blocked, false);
   assert.equal(sent.length, 2);
   assert.equal((await gateway.loadSources(id))[0].name, 'Draft');
+});
+
+test('real Core consumes a mixed subscription plan before a conflict and a fresh preview retries only the conflict', async t => {
+  const { SourceOrchestrator } = await import('../../entry/src/main/ets/features/source/application/SourceOrchestrator.ts');
+  const root = mkdtempSync(join(tmpdir(), 'reader-mixed-subscription-'));
+  const added = 'https://added.example.test';
+  const conflict = 'https://conflict.example.test';
+  const book = (bookSourceUrl: string, bookSourceName: string) => ({
+    bookSourceUrl, bookSourceName, bookSourceType: 0, enabled: true,
+  });
+  const text = JSON.stringify([book(added, 'Added'), book(conflict, 'Remote')]);
+  const writes: Array<{ method: string; params: Record<string, unknown>; outcome: unknown; reason?: string }> = [];
+  let changeBeforeOverwrite: (() => Promise<void>) | undefined;
+  const cli = await createRealCoreCliRuntime({
+    dataDirectory: root,
+    async beforeDispatch(method, params) {
+      if (method !== 'rules.mutation.apply' || (params.mutation as { method: string }).method !== 'source.import') return;
+      const change = changeBeforeOverwrite;
+      changeBeforeOverwrite = undefined;
+      await change?.();
+    },
+    onResult(method, params, event) {
+      if (method !== 'rules.mutation.apply') return;
+      const mutation = params.mutation as { method: string; params: Record<string, unknown> };
+      const data = event.data.data as { error?: { details?: { reason?: string } } };
+      writes.push({ ...mutation, outcome: event.data.outcome, reason: data.error?.details?.reason });
+    },
+  });
+  t.after(async () => {
+    await cli.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  const runtime = {
+    request: cli.request, supportsCoreCapability: cli.supportsCoreCapability,
+    sourceManagementCatalogRevision: () => 1, observeSourceManagementChanges: () => () => {},
+    jsonDocuments: { loadOnlineJsonDocument: async () => ({ text }) },
+  };
+  const rules = new RulesManagementGateway(runtime as never);
+  const gateway = new SourceGateway(runtime as never);
+  await cli.request('source.import', { sourceId: conflict, bookSource: book(conflict, 'Local') });
+  const subscription = await rules.saveRuleSubscription({
+    id: 44, name: 'Mixed', url: 'https://subscriptions.example.test/list.json', type: 0, autoUpdate: false, customOrder: 0,
+  });
+  const host = new SourceOrchestrator(runtime as never);
+  const page = 'mixed-subscription';
+  host.attach(page, () => true, () => {});
+  t.after(() => host.detach(page));
+  await host.reload(page);
+  const review = await host.previewSubscription(page, subscription);
+  const plan = review.plan;
+  assert.ok(plan);
+  assert.deepEqual(review.changes.map(row => [row.sourceId, row.kind]), [[added, 'added'], [conflict, 'conflict']]);
+  const oldVersion = review.conflicts[0].expectedVersion;
+  changeBeforeOverwrite = async () => {
+    await cli.request('source.update', { sourceId: conflict, enabled: false, expectedSourceVersion: oldVersion });
+  };
+  assert.equal(await host.applySubscription(page, review, [added, conflict]), 'partial', host.current().statusMessage);
+  assert.deepEqual(writes.map(row => [row.method, row.outcome]), [
+    ['rule-sub.put', 'applied'], ['rule-sub.update.apply.v1', 'applied'], ['source.import', 'rejected'],
+  ]);
+  assert.deepEqual(writes[1].params.sourceIds, [added]);
+  assert.equal(writes[1].params.planId, plan.planId);
+  assert.equal(writes[2].reason, 'sourceVersionConflict');
+  const committed = (await gateway.loadSources(added))[0];
+  assert.equal(committed.name, 'Added');
+  const changed = (await gateway.loadSources(conflict))[0];
+  assert.equal(changed.name, 'Local');
+  assert.equal(changed.enabled, false);
+  assert.notEqual(changed.sourceVersion, oldVersion);
+
+  // A new operation cannot reuse the consumed plan, even before the next preview replaces its slot.
+  await assert.rejects(rules.applySourceSubscription(plan, [added], () => true), /subscription plan is unavailable/);
+  assert.equal(writes[3].outcome, 'rejected');
+  assert.equal(writes[3].params.planId, plan.planId);
+  const [latest] = await rules.listRuleSubscriptions();
+  const retry = await host.previewSubscription(page, latest);
+  assert.ok(retry.plan && retry.plan.planId !== plan.planId);
+  assert.deepEqual(retry.changes.map(row => [row.sourceId, row.kind]), [[added, 'unchanged'], [conflict, 'conflict']]);
+  assert.equal(retry.conflicts[0].expectedVersion, changed.sourceVersion);
+  assert.equal(await host.applySubscription(page, retry, [conflict]), 'applied', host.current().statusMessage);
+  assert.deepEqual(writes.slice(4).map(row => [row.method, row.outcome, row.params.sourceId, row.params.expectedVersion]),
+    [['source.import', 'applied', conflict, changed.sourceVersion]]);
+  assert.equal((await gateway.loadSources(conflict))[0].name, 'Remote');
+  assert.equal((await gateway.loadSources(added))[0].sourceVersion, committed.sourceVersion);
 });
 
 for (const mode of ['partial ACK', 'retry without subscription', 'new preview', 'retired pane', 'unbound preview', 'detached owner', 'late replacement', 'readback failure']) {
