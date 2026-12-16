@@ -14,7 +14,8 @@ import { ReaderPageTurnInput } from '../application/ReadingPageTurnCoordinator';
 import { ReaderChapterPresentationGate } from '../presentation/ReaderChapterPresentationGate';
 import { readerMotionNowMs } from '../../../ui/foundation/ReaderMotionClock';
 import type { ReaderPageGesturePhase } from './ReaderPageGestureState';
-import type { ReaderRetainedChapterFrame, ReadingSessionRoute } from './ReadingSessionContext';
+import type { ReaderBookKeyRoute } from './ReaderPageGeometryHost';
+import type { ReaderBookmarkRoute, ReaderInputRoute, ReaderPageBookmarkRoute, ReaderRetainedChapterFrame } from './ReadingSessionContext';
 import type { ReadingCapsuleMeasurement } from '../application/ReadingAuxiliaryFlowBridge';
 import type { ReadingPhase } from '../application/ReadingExperienceRenderSnapshots';
 import type { ReadingEntryNavigation } from '../application/ReadingEntrySnapshot';
@@ -390,7 +391,7 @@ export class ReadingRenderState {
 
   pageTurnInputBusy(): boolean { return this.pageTurnInputPhase() !== 'idle'; }
 
-  controlInputEnabled(route: ReadingSessionRoute): boolean {
+  controlInputEnabled(route: ReaderInputRoute): boolean {
     return readerControlHostInputEnabled({
       mounted: this.session.mounted,
       exitRequested: this.session.exitRequested,
@@ -414,7 +415,7 @@ export class ReadingRenderState {
     return this.published.mounted && !this.pageTurn.pageTurnSettlementActive;
   }
 
-  pageInteractionEnabled(route: ReadingSessionRoute): boolean {
+  pageInteractionEnabled(route: ReaderInputRoute): boolean {
     return this.controlInputEnabled(route) && !this.recoveryRequestCurrent() && !readerControlHostVisible(this.chrome.controlSession);
   }
 
@@ -459,7 +460,7 @@ export class ReadingRenderState {
     return ratio;
   }
 
-  private matchesBookmarkChapter(mark: LocalReadingBookmark, route: ReadingSessionRoute): boolean {
+  private matchesBookmarkChapter(mark: LocalReadingBookmark, route: ReaderBookmarkRoute): boolean {
     const chapter = this.published.currentChapter;
     if (chapter === undefined || mark.chapterIndex !== chapter.chapterIndex) return false;
     const identity = route.bookmarkIdentity();
@@ -499,13 +500,13 @@ export class ReadingRenderState {
     };
   }
 
-  pageBookmarkEnabled(route: ReadingSessionRoute): boolean {
+  pageBookmarkEnabled(route: ReaderPageBookmarkRoute): boolean {
     const anchor = this.bookmarkFeedbackAnchor(route);
     return anchor.length > 0 && route.bookmarkIdentity() !== undefined &&
       this.pageBookmarkStatus(route) !== 'unknown' && !this.bookmarkPendingAt(anchor);
   }
 
-  pageBookmarkStatus(route: ReadingSessionRoute): ReaderBookmarkStatus {
+  pageBookmarkStatus(route: ReaderBookmarkRoute): ReaderBookmarkStatus {
     const range = this.bookmarkViewportRange();
     if (range === undefined) return 'unknown';
     return readerBookmarkPageStatus(
@@ -516,7 +517,7 @@ export class ReadingRenderState {
     );
   }
 
-  bookmarkFeedbackAnchor(route: ReadingSessionRoute): string {
+  bookmarkFeedbackAnchor(route: ReaderBookKeyRoute): string {
     const range = this.bookmarkViewportRange();
     if (range === undefined) return '';
     return `${route.sourceId()}:${route.bookId()}:${range.chapterIndex}:${range.anchorToken}`;

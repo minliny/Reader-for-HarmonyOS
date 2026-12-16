@@ -105,7 +105,7 @@ import {
 } from './ReaderPhysicalPaginationOwner';
 import { ReaderUIFrameCallback } from './ReaderUIFrameCallback';
 import type { ReaderBookmarkHintTone } from './ReadingRenderState';
-import type { ReadingSessionResources } from './ReadingSessionContext';
+import type { ReaderPageTurnInputs } from './ReadingSessionContext';
 
 const BOOKMARK_UNAVAILABLE_TIMEOUT_MS = 1800;
 
@@ -175,7 +175,7 @@ export interface ReaderPageTurnEffects {
 
 /** Owns page-turn runtime, native book-turn coordination, preparation queue, gesture input, settlement and bookmark pull. */
 export class ReaderPageTurnController {
-  private readonly ctx: ReadingSessionResources;
+  private readonly ctx: ReaderPageTurnInputs;
   private readonly settlementTimer: ReaderSettlementTimer = {
     set: (delayMs: number, callback: () => void): number => setTimeout(callback, delayMs),
     clear: (timer: number): void => clearTimeout(timer),
@@ -223,7 +223,7 @@ export class ReaderPageTurnController {
   private readonly applyDeferredViewport: (work: ReaderDeferredTurnWork) => void;
   private readonly applyDeferredReplace: () => void;
 
-  constructor(ctx: ReadingSessionResources, flushCapsuleMeasurement: () => void,
+  constructor(ctx: ReaderPageTurnInputs, flushCapsuleMeasurement: () => void,
     applyDeferredViewport: (work: ReaderDeferredTurnWork) => void, applyDeferredReplace: () => void,
     effects: ReaderPageTurnEffects) {
     this.ctx = ctx;

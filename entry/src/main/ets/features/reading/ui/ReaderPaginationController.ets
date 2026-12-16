@@ -86,7 +86,7 @@ import {
 } from './ReaderReadingMeasurementNative';
 import { ReaderUIFrameCallback } from './ReaderUIFrameCallback';
 import type { ReaderPaginationWork, ReadingPublishedSessionFacts } from './ReadingRenderState';
-import type { ReaderMeasuredFirstPage, ReaderRetainedChapterFrame, ReadingSessionResources } from './ReadingSessionContext';
+import type { ReaderMeasuredFirstPage, ReaderRetainedChapterFrame, ReaderPaginationInputs } from './ReadingSessionContext';
 
 const MEASUREMENT_SLICE_MS = 6;
 const CANONICAL_RECOVERY_WINDOW_LIMIT = 32768;
@@ -141,7 +141,7 @@ export interface ReaderPaginationEffects {
 
 /** Owns physical pagination, native text measurement, first-page admission and image residency. */
 export class ReaderPaginationController {
-  private readonly ctx: ReadingSessionResources;
+  private readonly ctx: ReaderPaginationInputs;
   private readonly published: ReadingPublishedSessionFacts;
   private readonly effects: ReaderPaginationEffects;
   private readonly work: ReaderPaginationWork;
@@ -200,7 +200,7 @@ export class ReaderPaginationController {
   // Deferred image pixels when a page turn is in flight
   private readonly deferredImagePixels: DeferredImagePixelEntry[] = [];
 
-  constructor(ctx: ReadingSessionResources, effects: ReaderPaginationEffects) {
+  constructor(ctx: ReaderPaginationInputs, effects: ReaderPaginationEffects) {
     this.ctx = ctx;
     this.effects = effects;
     this.published = ctx.renderState.published;

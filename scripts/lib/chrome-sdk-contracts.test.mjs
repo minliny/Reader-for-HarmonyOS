@@ -2263,6 +2263,76 @@ test('reading page geometry accepts only layout inputs and needs book identity o
   }
 });
 
+test('reading controllers and render decisions accept only the session capabilities they use', () => {
+  const ui = repoRoot + 'entry/src/main/ets/features/reading/ui/';
+  const book = ['bookId', 'sourceId'];
+  const layout = [...book, 'expandedLayout', 'paneHeightHint', 'paneWidthHint', 'uiContext'];
+  const blocked = ['controlObscured', 'interactionBlocked'];
+  const input = [...blocked, 'appForeground', 'externalInputCurrent', 'windowChromeActive'];
+  const chapter = [...layout, 'chapterSelectionToken'];
+  const chrome = [...chapter, 'isReaderIdentityCurrent', ...input];
+  const motion = [...chapter, 'bookKind', 'reduceMotion'];
+  const page = ['chapterWindow', 'exitProgress', 'pageGeometry'];
+  const pagination = [...page, 'directoryJumpProof', 'directoryOps', 'progressProducers'];
+  const auxiliary = ['controlDirectory', 'pageGeometry'];
+  const controllers = [
+    ['ReaderPaginationController', [...motion, 'isReaderIdentityCurrent'], pagination],
+    ['ReaderPageChromeAndContinuousController', chrome, [...page, 'autoPage']],
+    ['ReaderViewportAndPrefsController', [...chrome, 'smartGestureSettings', 'sourceSwitchFailureMessage',
+      'sourceSwitchPresentationVisible', 'sourceSwitchRollbackInFlight', 'windowChromeOverlayActive'],
+    [...auxiliary, 'brightnessSession', 'replaceRuntime', 'transientFeedback']],
+    ['ReaderAuxiliarySessionHost', [...layout, ...blocked, 'reduceMotion', 'sharedAppearanceRevision'], auxiliary],
+    ['ReaderPageTurnController', [...motion, ...input, 'bookTitle', 'bookmarkIdentity', 'bookmarkRecovery',
+      'matchesReaderIdentity', 'onCreateCurrentPageBookmark', 'onTogglePageBookmark'],
+    [...pagination, 'autoPage', 'transientFeedback'], ['bookTurnComponentId', 'localSourceId']],
+  ];
+  const path = name => ui + name + '.ets';
+  const files = ['ReaderPageGeometryHost', 'ReadingSessionContext', 'ReadingRenderState', 'LocalReadingExperience',
+    ...controllers.map(([name]) => name)];
+  const program = ts.createProgram(files.map(path), { noEmit: true, noLib: true, noResolve: true });
+  const checker = program.getTypeChecker();
+  const source = name => program.getSourceFile(path(name));
+  const contract = name => checker.getTypeAtLocation(one(source('ReadingSessionContext').statements.filter(node =>
+    ts.isInterfaceDeclaration(node) && node.name.text === name), name));
+  const session = contract('ReadingSessionResources');
+  const route = contract('ReadingSessionRoute');
+  function exact(type, allowed, label) {
+    const members = type.getProperties();
+    assert.deepEqual(members.map(member => member.name).sort(), [...allowed].sort(), label);
+    assert.equal(checker.getIndexInfosOfType(type).length, 0, label);
+    assert.ok(members.every(member => ts.getCombinedModifierFlags(member.valueDeclaration) & ts.ModifierFlags.Readonly), label);
+  }
+  for (const [name, callbacks, actors, ids = []] of controllers) {
+    const owner = ownerDeclaration(source(name), name);
+    const ctor = one(owner.members.filter(ts.isConstructorDeclaration), name);
+    const field = one(owner.members.filter(node => ts.isPropertyDeclaration(node) && node.name.getText() === 'ctx'), name);
+    for (const node of [ctor.parameters[0], field]) {
+      const context = checker.getTypeAtLocation(node);
+      const part = key => checker.getTypeOfSymbolAtLocation(context.getProperty(key), node);
+      exact(context, ['route', 'shared', 'renderState', ...ids], name);
+      exact(part('route'), callbacks, name + '.route');
+      exact(part('shared'), actors, name + '.shared');
+      assert.ok(checker.isTypeAssignableTo(session, context), name);
+    }
+  }
+  const render = ownerDeclaration(source('ReadingRenderState'), 'ReadingRenderState');
+  const decisions = [
+    ['controlInputEnabled', input], ['pageInteractionEnabled', input],
+    ['matchesBookmarkChapter', ['bookmarkIdentity']], ['pageBookmarkStatus', ['bookmarkIdentity']],
+    ['pageBookmarkEnabled', [...book, 'bookmarkIdentity']], ['bookmarkFeedbackAnchor', book],
+    ['currentReaderTurnRenderPage', book],
+  ];
+  for (const [name, callbacks] of decisions) {
+    const fn = name === 'currentReaderTurnRenderPage'
+      ? one(source('LocalReadingExperience').statements.filter(node => ts.isFunctionDeclaration(node) && node.name?.text === name), name)
+      : one(render.members.filter(node => ts.isMethodDeclaration(node) && node.name.text === name), name);
+    const param = one(fn.parameters.filter(p => p.name.getText() === 'route'), name);
+    const type = checker.getTypeAtLocation(param);
+    exact(type, callbacks, name);
+    assert.ok(checker.isTypeAssignableTo(route, type), name);
+  }
+});
+
 test('ReadingSurface, ReaderReadingSurfaceHost, and ReaderPageTurnController wire runtime status bar visibility into bookmark ribbon and StatusBarPaper', () => {
   const surfaceFile = 'features/reading/ui/ReadingSurface.ets';
   const surfaceTree = parse(`entry/src/main/ets/${surfaceFile}`);

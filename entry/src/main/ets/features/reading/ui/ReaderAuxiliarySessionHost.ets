@@ -50,7 +50,7 @@ import {
 } from './ReaderSessionLaunchPresentation';
 import type { ReaderSessionMorphSourceMeasurement } from './ReaderSessionMorphState';
 import { ReaderUIFrameCallback } from './ReaderUIFrameCallback';
-import type { ReadingSessionResources } from './ReadingSessionContext';
+import type { ReaderAuxiliaryInputs } from './ReadingSessionContext';
 
 const LAUNCH_STANDARD = curves.cubicBezierCurve(0.2, 0, 0, 1);
 const LAUNCH_EASE_OUT = curves.cubicBezierCurve(0, 0, 0.58, 1);
@@ -82,7 +82,7 @@ export interface ReaderPlaybackLaunchMotion {
 
 /** Coordinates session launch animations, capsule measurements, and launch motion blocking. */
 export class ReaderAuxiliarySessionHost {
-  private readonly ctx: ReadingSessionResources;
+  private readonly ctx: ReaderAuxiliaryInputs;
   private readonly restoreControlPage: (page: ReaderControlPage) => void;
   private readonly hideControl: () => void;
   private readonly onLaunchChromeStateChanged: () => void;
@@ -106,7 +106,7 @@ export class ReaderAuxiliarySessionHost {
   private motionWaiters: (() => void)[] = [];
 
   constructor(
-    ctx: ReadingSessionResources,
+    ctx: ReaderAuxiliaryInputs,
     restoreControlPage: (page: ReaderControlPage) => void,
     hideControl: () => void,
     onLaunchChromeStateChanged: () => void = (): void => {},

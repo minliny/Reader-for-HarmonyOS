@@ -51,7 +51,7 @@ import {
   READER_PAGE_TURN_SLOT_A,
   READER_PAGE_TURN_SLOT_B,
 } from './ReaderPageTurnStage';
-import type { ReaderRetainedChapterFrame, ReadingSessionResources } from './ReadingSessionContext';
+import type { ReaderRetainedChapterFrame, ReaderPageChromeInputs } from './ReadingSessionContext';
 import { readBatteryPercentSafe } from './ReadingRenderState';
 
 export type ReaderReadingShortcut = ReaderPageTurnDirection | 'directory' | 'search';
@@ -74,7 +74,7 @@ export interface ReaderContinuousReadingEffects {
 
 /** Owns page chrome (clock + battery + progress/ordinal), continuous reading surface, chapter transition gate and device input routing. */
 export class ReaderPageChromeAndContinuousController {
-  private readonly ctx: ReadingSessionResources;
+  private readonly ctx: ReaderPageChromeInputs;
   private readonly measurement: ReaderReadingMeasurementNative;
   private readonly images: ReaderReadingImageResources;
   private readonly effects: ReaderContinuousReadingEffects;
@@ -96,7 +96,7 @@ export class ReaderPageChromeAndContinuousController {
   private continuousBoundaryTurnPending: boolean = false;
   private loadingDelayTimer: number = -1;
 
-  constructor(ctx: ReadingSessionResources, measurement: ReaderReadingMeasurementNative,
+  constructor(ctx: ReaderPageChromeInputs, measurement: ReaderReadingMeasurementNative,
     images: ReaderReadingImageResources, effects: ReaderContinuousReadingEffects) {
     this.ctx = ctx;
     this.measurement = measurement;
