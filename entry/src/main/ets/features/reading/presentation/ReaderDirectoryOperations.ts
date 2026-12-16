@@ -15,7 +15,6 @@ import { readingDirectoryRecovery, EMPTY_READING_DIRECTORY_RECOVERY, type Readin
 import { readingOfflineFailureHint } from './ReadingOfflineFailurePresentation';
 import type { ReadingOfflineBookProgress } from '../application/ReadingOfflineGateway';
 import type { MangaDownloadAction, MangaDownloadActionId } from '../../../common/MangaDownloadContracts';
-import { SharedDownloadProjectionRefreshError } from '../../downloads/application/SharedDownloadCoordinator';
 
 export interface ReaderDirectoryScene {
   readonly owner?: ReadingGatewayRuntime;
@@ -181,21 +180,36 @@ export class ReaderDirectoryOperations {
 
   private async operateManga(owner: ReadingGatewayRuntime, action: MangaDownloadActionId, chapter: number | undefined,
     binding: ReadingOfflineBinding, expectedChapters?: ReadingDownloadExpectedChapter[]): Promise<void> {
+    let refreshFailed = false;
+    let feedbackCurrent = binding.current;
+    if (action === 'pause' || action === 'cancel' || action === 'resume') {
+      // The original presentation must settle its read even when temporarily backgrounded.
+      // Only the initial action and any short feedback require the foreground.
+      const opening = this.ports.scene();
+      binding.current = this.sameDownloadPresentation(opening, owner, binding.session);
+      feedbackCurrent = (): boolean => this.ports.scene().foreground && binding.current();
+      // The menu closes before control completes. Give its result here, even if a pending clear owns recovery.
+      binding.failed = (error: Error): void => this.ports.diagnostic('offlineOperation', error);
+      binding.readbackFailed = (error: Error): void => {
+        refreshFailed = true;
+        this.ports.diagnostic('offlineOperation', error);
+      };
+    }
     const host = this.offlineHost(owner);
-    if (host === undefined || this.mangaActionActive || !binding.current()) return;
+    if (host === undefined || this.mangaActionActive || !feedbackCurrent()) return;
     this.mangaActionActive = true;
     try {
       const outcome = await host.operateManga(action, chapter, binding, expectedChapters);
-      if (!binding.current()) return;
-      if (action === 'releaseRetention') this.ports.feedback('已解除永久保留，现有阅读缓存仍可使用');
+      if (!feedbackCurrent()) return;
+      if (refreshFailed) this.ports.feedback('下载状态已保存，列表刷新失败');
+      else if (action === 'releaseRetention') this.ports.feedback('已解除永久保留，现有阅读缓存仍可使用');
       else if (action === 'pause') this.ports.feedback('下载已暂停，已获取的内容保留');
       else if (action === 'cancel') this.ports.feedback('下载任务已取消，已获取的下载内容保留');
       else if (action === 'deleteDownloads' && outcome !== undefined) this.ports.feedback(outcome.protectedVersions > 0 ?
         '部分内容仍在使用，已解除保留，退出使用后可清理普通缓存' :
         outcome.removedVersions > 0 ? '下载内容已删除' : '没有可删除的下载内容');
     } catch (error) {
-      if (binding.current()) this.ports.feedback(error instanceof SharedDownloadProjectionRefreshError ?
-        '下载状态已保存，列表刷新失败' : '下载操作未完成，请重新读取状态后重试');
+      if (feedbackCurrent()) this.ports.feedback('下载操作未完成，请重新读取状态后重试');
       this.ports.diagnostic('offlineOperation', error as Error);
     } finally {
       this.mangaActionActive = false;
@@ -217,10 +231,16 @@ export class ReaderDirectoryOperations {
 
   private downloadOpening(opening: ReaderDirectoryScene, owner: ReadingGatewayRuntime,
     session: RemoteReadingSession): () => boolean {
+    const current = this.sameDownloadPresentation(opening, owner, session);
+    return (): boolean => this.ports.scene().foreground && current();
+  }
+
+  private sameDownloadPresentation(opening: ReaderDirectoryScene, owner: ReadingGatewayRuntime,
+    session: RemoteReadingSession): () => boolean {
     const identity = this.bindingId(opening);
     return (): boolean => {
       const scene = this.ports.scene();
-      return scene.foreground && this.acceptsBinding(scene, identity, owner) && scene.session === session &&
+      return this.acceptsBinding(scene, identity, owner) && scene.session === session &&
         scene.presentation === opening.presentation && scene.directoryVisible === opening.directoryVisible;
     };
   }
@@ -279,8 +299,9 @@ export class ReaderDirectoryOperations {
       const scene = this.ports.scene();
       return this.acceptsBinding(scene, identity, owner) && scene.session === session;
     };
-    return { session, current, currentEntries: this.ports.currentEntries, emitEntries: this.ports.replaceEntries,
+    const binding: ReadingOfflineBinding = { session, current, currentEntries: this.ports.currentEntries, emitEntries: this.ports.replaceEntries,
       emitOperation: (operation: ReadingOfflineOperation): void => this.publishOffline({ action: operation.action,
+        controlReadback: operation.controlReadback,
         sourceId: operation.sourceId, bookId: operation.bookId, chapterIndex: operation.chapterIndex, generation: operation.generation,
         materialization: operation.materialization, materializationFailure: operation.materializationFailure,
         operationFailure: operation.operationFailure, canContinueOriginal: operation.canContinueOriginal,
@@ -289,7 +310,7 @@ export class ReaderDirectoryOperations {
       onProgress: (progress: ReadingOfflineBookProgress, finished: boolean): void => {
         if (finished && current()) this.ports.feedback(offlineDownloadFeedback(session, progress));
       }, failed: (error: Error): void => {
-        if (!current()) return;
+        if (!current() || !this.ports.scene().foreground) return;
         const hint = readingOfflineFailureHint(error);
         if (hint.length === 0) return;
         const operation = this.offlineOperation;
@@ -306,6 +327,16 @@ export class ReaderDirectoryOperations {
         }
         this.ports.diagnostic('offlineOperation', error);
       } };
+    // A confirmed manga read failure belongs to the recovery surface, even after partial cleanup.
+    // Keep the original clear/download failure on its own path.
+    if (session.contentKind === 'manga') binding.readbackFailed = (error: Error): void => {
+      const operation = this.offlineOperation;
+      if (operation?.projection.receipt.confirmation === 'confirmed' && !operation.canContinueOriginal &&
+        !operation.canDiscardOriginal && operation.sourceId === session.identity.sourceId && operation.bookId === session.identity.bookId) {
+        this.ports.diagnostic('offlineOperation', error);
+      } else binding.failed?.(error);
+    };
+    return binding;
   }
 
   deleteBookmarks(times: number[]): void {
@@ -438,6 +469,12 @@ export class ReaderDirectoryOperations {
         '离线操作已确认，缓存清理尚未完成' : '离线操作已确认');
     };
     const snapshot = host.snapshot();
+    if (session.contentKind === 'manga' && !continueOriginal && snapshot?.projection.receipt.confirmation === 'confirmed' &&
+      !snapshot.canContinueOriginal && !snapshot.canDiscardOriginal) {
+      // Receipt and busy state survive a temporary background transition.
+      // feedbackCurrent still requires the foreground for a returned message.
+      binding.current = this.sameDownloadPresentation(scene, owner, session);
+    }
     const discarding = continueOriginal && snapshot?.canContinueOriginal !== true && snapshot?.canDiscardOriginal === true;
     const attempt = continueOriginal ?
       (discarding ? host.discardBlockedClear(generation, binding) : host.continueOriginal(generation, binding)) :

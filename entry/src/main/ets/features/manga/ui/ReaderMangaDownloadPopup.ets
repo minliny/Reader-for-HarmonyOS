@@ -5,7 +5,7 @@ import { readerMoreSymbol, readerUiSymbol } from '../../../ui/foundation/ReaderA
 import { isReaderNativeChromeStyle, type ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { readerMorePresentation, type ReaderUiSymbolKind } from '../../../ui/foundation/ReaderUiSymbolCatalog';
-import { EMPTY_READING_DIRECTORY_RECOVERY, type ReadingDirectoryRecovery } from '../../reading/presentation/ReadingDirectoryRecovery';
+import { EMPTY_READING_DIRECTORY_RECOVERY, projectReaderOfflineRecovery, type ReadingDirectoryRecovery } from '../../reading/presentation/ReadingDirectoryRecovery';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import {
   READER_LAYOUT_SURFACE_HINT, ReaderLayoutOverlayRoot,
@@ -59,6 +59,7 @@ export struct ReaderMangaDownloadPopup {
   @Prop loading: boolean = false;
   @Prop directoryRecovery: ReadingDirectoryRecovery = EMPTY_READING_DIRECTORY_RECOVERY;
   @Prop recoveryActive: boolean = true;
+  @Prop inFullDirectory: boolean = false;
   onReconcileOffline: (generation: number, presentationId: string, popupGeneration: number) => void = (): void => {};
   onContinueOffline: (generation: number, presentationId: string, popupGeneration: number) => void = (): void => {};
   @Prop failureMessage: string = '';
@@ -153,12 +154,15 @@ export struct ReaderMangaDownloadPopup {
     return { placement: 'anchor', dialog: true, nativeDismiss: true,
       anchor: anchor === undefined ? undefined : { x: anchor.left, y: anchor.top, width: anchor.width, height: anchor.height } };
   }
+  private offlineRecovery(): ReadingDirectoryRecovery {
+    return projectReaderOfflineRecovery(this.directoryRecovery, this.inFullDirectory);
+  }
   @Builder
   private popupContent(generation: number) {
     Scroll() {
       Column({ space: 8 }) {
-        if (this.directoryRecovery.offline.visible && this.directoryRecovery.offlineKind !== 'result') {
-          ReaderDirectoryRecoverySurface({ recovery: this.directoryRecovery, presentationActive: this.isCurrent(generation) && this.visible && this.recoveryActive,
+        if (this.offlineRecovery().offline.visible) {
+          ReaderDirectoryRecoverySurface({ recovery: this.offlineRecovery(), presentationActive: this.isCurrent(generation) && this.visible && this.recoveryActive,
             isPresentationCurrent: (): boolean => this.isCurrent(generation) && this.visible && this.recoveryActive,
             onReconcileOffline: (expected: number, presentation: string): void => {
               if (this.isCurrent(generation) && this.visible) this.onReconcileOffline(expected, presentation, generation);

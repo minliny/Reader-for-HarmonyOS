@@ -25,6 +25,7 @@ export interface ReadingDirectoryRecovery {
   offlineKind?: ReadingDirectoryMessageKind;
   bookmarksReadbackFailed?: boolean;
   offlineReadbackFailed?: boolean;
+  offlineFeedbackHandled?: boolean;
   bookmarksBusy?: boolean;
   offlineBusy?: boolean;
   bookmarksRecoveryAction?: ReadingDirectoryRecoveryAction;
@@ -106,7 +107,7 @@ export function readingDirectoryRecovery(presentationId: string, book: ReadingBo
     '存在旧版书签原操作记录。请在当前阅读页“更多 → 待处理事项”中核对原记录。' : foreignBookmarkPending ?
     `${pendingBook!.title?.trim() ? `《${pendingBook!.title}》` : '另一书籍'}${pendingBook!.author?.trim() ? `（${pendingBook!.author}）` : ''}的原书签操作尚未确认。请打开原书的阅读页，在“更多 → 待处理事项”中核对原记录。` : undefined;
   return { presentationId, bookmarks, offline: cache, bookmarksKind, offlineKind, bookmarkWriteEnabled, bookmarkWriteBlockReason, originalBookmarks,
-    bookmarksReadbackFailed, offlineReadbackFailed,
+    bookmarksReadbackFailed, offlineReadbackFailed, offlineFeedbackHandled: cached?.controlReadback !== undefined,
     bookmarksBusy: dir?.recoveryAction !== undefined || dir?.projection.receipt.readback === 'reading',
     offlineBusy: cached?.recoveryAction !== undefined || cached?.projection.receipt.readback === 'reading',
     bookmarksRecoveryAction: dir?.recoveryAction, offlineRecoveryAction: cached?.recoveryAction,
@@ -116,6 +117,25 @@ export function readingDirectoryRecovery(presentationId: string, book: ReadingBo
     canDiscardOffline: cached?.canDiscardOriginal === true,
     offlineBlocked: cached?.action === 'clear' && cached.projection.receipt.confirmation === 'unknown' &&
       (cached.canContinueOriginal === true || cached.canDiscardOriginal === true || cached.projection.receipt.readback !== 'succeeded') };
+}
+
+function showOfflineReadbackRetry(recovery: ReadingDirectoryRecovery): boolean {
+  const busy = recovery.offlineBusy === true;
+  return (recovery.offlineReadbackFailed === true || (recovery.offlineRecoveryAction === 'reconcile' && busy)) &&
+    (recovery.offline.canRetry || busy);
+}
+
+/** Reader overlays and manga menus only host actionable offline work, including a retry on a partial result. */
+export function projectReaderOfflineRecovery(recovery: ReadingDirectoryRecovery, inFullDirectory: boolean = false): ReadingDirectoryRecovery {
+  if (!recovery.offline.visible || (recovery.offlineKind === 'result' && !showOfflineReadbackRetry(recovery))) {
+    return EMPTY_READING_DIRECTORY_RECOVERY;
+  }
+  return { ...EMPTY_READING_DIRECTORY_RECOVERY, presentationId: recovery.presentationId,
+    // A full directory keeps its own recovery surface mounted behind the popup.
+    offline: recovery.offline, offlineKind: recovery.offlineKind, offlineFeedbackHandled: inFullDirectory || recovery.offlineFeedbackHandled,
+    offlineReadbackFailed: recovery.offlineReadbackFailed, offlineBusy: recovery.offlineBusy,
+    offlineRecoveryAction: recovery.offlineRecoveryAction, canContinueOffline: recovery.canContinueOffline,
+    canDiscardOffline: recovery.canDiscardOffline };
 }
 
 export interface DirectoryRecoveryNoticeItem {
@@ -171,6 +191,8 @@ function buildNoticeItem(item: DirectoryRecoveryNoticeItem): DirectoryRecoveryNo
 }
 
 function resultRenderKey(item: DirectoryRecoveryResultItem): string {
+  // The mounted retry reads its live properties from the current projection.
+  if (item.kind === 'offline' && item.showReadbackRetry) return item.identity;
   return [
     item.identity,
     item.showDismiss ? '1' : '0',
@@ -191,6 +213,7 @@ function buildResultItem(item: DirectoryRecoveryResultItem): DirectoryRecoveryRe
 export interface DirectoryRecoverySurfaceProjection {
   pendingItems: DirectoryRecoveryNoticeItem[];
   resultItems: DirectoryRecoveryResultItem[];
+  /** Only failures this surface should announce. Retry eligibility stays on each result item. */
   readbackFailedIdentities: string[];
 }
 
@@ -290,7 +313,8 @@ export function projectDirectoryRecoverySurface(
     const canContinue = recovery.canContinueOffline === true;
     const canDiscard = recovery.canDiscardOffline === true && !canContinue;
     const readbackFailed = recovery.offlineReadbackFailed === true && kind !== 'pending';
-    if (readbackFailed) {
+    // The first control read or a parent directory can own feedback without taking away the retry.
+    if (readbackFailed && recovery.offlineFeedbackHandled !== true) {
       readbackFailedIdentities.push(identity);
     }
     if (kind === 'pending') {
@@ -325,7 +349,7 @@ export function projectDirectoryRecoverySurface(
         kind: 'offline',
         message: recovery.offline.message,
         showDismiss: false,
-        showReadbackRetry: (readbackFailed || (action === 'reconcile' && busyState)) && (recovery.offline.canRetry || busyState),
+        showReadbackRetry: showOfflineReadbackRetry(recovery),
         readbackFailed,
         readbackRetryLabel: '重新读取离线状态',
         busy: busyState,

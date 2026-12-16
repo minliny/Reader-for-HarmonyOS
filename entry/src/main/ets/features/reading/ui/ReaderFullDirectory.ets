@@ -422,7 +422,7 @@ export struct ReaderFullDirectory {
     ReaderMangaDownloadPopup({ visible: this.mangaMenu, generation: this.mangaGeneration, anchorOnly: $$.anchorOnly,
       reduceMotion: this.reduceMotion, availableWidth: this.geometry.content.frame.width,
       focusId: 'reader-manga-download:' + $$.opening, actions: this.mangaActions, loading: this.mangaLoading,
-      failureMessage: this.mangaError, directoryRecovery: this.directoryRecovery, recoveryActive: this.current(),
+      failureMessage: this.mangaError, directoryRecovery: this.directoryRecovery, recoveryActive: this.current(), inFullDirectory: true,
       onOpen: (): void => { if (this.catalogCurrent($$.opening)) void this.loadManga(); },
       onClosed: (generation: number): void => this.finishMangaMenu($$.opening, generation),
       onAction: (action: MangaDownloadActionId, generation: number): void => this.chooseManga(action, generation),
