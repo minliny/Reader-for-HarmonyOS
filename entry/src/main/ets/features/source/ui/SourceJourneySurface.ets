@@ -435,7 +435,7 @@ struct SourceImportPane {
   private async bindImportPreview(orchestrator: SourceOrchestrator, text?: string, provider?: string): Promise<void> {
     const generation = this.preview.generation;
     const snapshot = await orchestrator.readImportTargets(this.identity);
-    if (!this.mounted || this.host() !== orchestrator || generation !== this.preview.generation || !snapshot) return;
+    if (!this.mounted || this.host() !== orchestrator || !this.preview.ownsGeneration(generation) || !snapshot) return;
     const rows = text === undefined ? this.preview.candidates : orchestrator.sourceDocument(text, this.creating);
     this.preview.replace(rows, snapshot);
     this.syncCandidates();
@@ -448,8 +448,7 @@ struct SourceImportPane {
     if (!this.mounted || !this.preview.canImport()) return;
     const strategy: SourceImportGroupStrategy = this.importStrategy === 0 ? 'preserve' : this.importStrategy === 1 ? 'fill' : 'all';
     const search = this.captureImportSearchAction?.();
-    const generation = this.preview.generation;
-    const result = await orchestrator.commitImport(this.identity, this.preview.commitRequest({
+    const request = this.preview.commitRequest({
       strategy,
       groupId: this.importGroup,
       groupName: this.groupDraft,
@@ -457,13 +456,12 @@ struct SourceImportPane {
       subscribe: this.subscribeImport,
       subscriptionName: this.name,
       subscriptionUrl: this.importedUrl,
-    }));
-    const current = (): boolean => this.mounted && this.isCurrent() && orchestrator === this.host() &&
-      generation === this.preview.generation;
+    });
+    const result = await orchestrator.commitImport(this.identity, request);
+    const current = (): boolean => this.mounted && this.isCurrent() && orchestrator === this.host();
     if (!current()) return;
     if (result === undefined) {
-      const id = orchestrator.current().original?.operationId;
-      if (id !== undefined && this.preview.ownsRecovery(id)) {
+      if (this.preview.ownsRecovery(orchestrator.pendingImportRecovery())) {
         this.onPendingImport({
           current: (operationId: string): boolean => current() && this.preview.ownsRecovery(operationId),
           present: (receipt: SourceRecoveredImport): void => {
@@ -473,7 +471,7 @@ struct SourceImportPane {
       }
       return;
     }
-    this.preview.retainFailures(result.outcome);
+    if (!this.preview.acceptResult(request, result)) return;
     this.showImportResult(result, search);
   }
 

@@ -464,8 +464,8 @@ test('grouped recovery reads an accepted original once and never retries an unco
   assert.equal((await gateway.loadSources(id))[0].name, 'Draft');
 });
 
-for (const mode of ['partial ACK', 'new preview', 'retired pane', 'detached owner', 'late replacement', 'readback failure']) {
-  test(`grouped preview recovers the real partial ACK once without replaying B or resubscribing · ${mode}`, async t => {
+for (const mode of ['partial ACK', 'retry without subscription', 'new preview', 'retired pane', 'unbound preview', 'detached owner', 'late replacement', 'readback failure']) {
+  test(`grouped preview recovers once and retries only A with the selected subscription option · ${mode}`, async t => {
     const { SourceOrchestrator } = await import('../../entry/src/main/ets/features/source/application/SourceOrchestrator.ts');
     const { SourceImportPreview } = await import('../../entry/src/main/ets/features/source/application/SourceImportPreview.ts');
     const root = mkdtempSync(join(tmpdir(), 'reader-grouped-preview-recovery-'));
@@ -481,8 +481,12 @@ for (const mode of ['partial ACK', 'new preview', 'retired pane', 'detached owne
     });
     const sent: Record<string, unknown>[] = [];
     const queries: unknown[] = [];
+    const mutationQueries: unknown[] = [];
+    const subscriptions = async (): Promise<unknown[]> =>
+      (await cli.request('rule-sub.list', {})).data['subs'] as unknown[];
     let afterQuery: (() => void) | undefined;
     let offline = false;
+    let loseAck = true;
     const runtime = {
       sourceManagementCatalogRevision: () => 1,
       observeSourceManagementChanges: () => () => {},
@@ -494,17 +498,21 @@ for (const mode of ['partial ACK', 'new preview', 'retired pane', 'detached owne
         if (opts?.canDispatch?.() === false) throw new Error('not dispatched');
         if (mode === 'late replacement' && queries.length > 0 && method === 'source.list') preview.replace(rows, targets);
         if (offline && method === 'source.list') throw new Error('readback offline');
-        if (method === 'rules.mutation.query' && afterQuery) {
-          queries.push(params.operationId);
-          const receipt = await cli.request(method, params, opts as never);
-          afterQuery();
-          afterQuery = undefined;
-          return receipt;
+        if (method === 'rules.mutation.query') {
+          mutationQueries.push(params['operationId']);
+          if (afterQuery) {
+            queries.push(params.operationId);
+            const receipt = await cli.request(method, params, opts as never);
+            afterQuery();
+            afterQuery = undefined;
+            return receipt;
+          }
         }
         if (method !== 'rules.mutation.apply') return cli.request(method, params, opts as never);
         sent.push(params);
-        await cli.request(method, params, opts as never);
-        throw new Error('ACK lost after Core applied');
+        const applied = await cli.request(method, params, opts as never);
+        if (loseAck) throw new Error('ACK lost after Core applied');
+        return applied;
       },
     };
     await cli.request('source.import', { sourceId: a, bookSource: book(a, 'Stored A') });
@@ -529,6 +537,7 @@ for (const mode of ['partial ACK', 'new preview', 'retired pane', 'detached owne
     assert.equal((await gateway.loadSources(a))[0].enabled, false);
     assert.equal((await gateway.loadSources(b))[0].name, 'New B');
     const operationId = original.operationId;
+    assert.equal(owner.pendingImportRecovery(), operationId);
     assert.equal(sent[0].operationId, operationId);
     if (mode === 'partial ACK') {
       // A rejected second import must not acquire or overwrite the first plan.
@@ -538,25 +547,32 @@ for (const mode of ['partial ACK', 'new preview', 'retired pane', 'detached owne
       rival.replace(owner.sourceDocument(JSON.stringify([book(b, 'Duplicate B')])), nextTargets);
       assert.equal(await owner.commitImport(page, rival.commitRequest({strategy: 'preserve'})), undefined);
       assert.equal(rival.ownsRecovery(operationId), false);
+      assert.equal(owner.pendingImportRecovery(), operationId);
     }
     const current = () => preview.ownsRecovery(operationId);
     assert.equal(current(), true);
     afterQuery = () => {
       if (mode === 'new preview') preview.replace(rows, targets);
       if (mode === 'retired pane') preview.replace([]);
+      if (mode === 'unbound preview') preview.toggle(preview.generation, 0);
       if (mode === 'detached owner') owner.detach(page);
       offline = mode === 'readback failure';
     };
+    const recoveryStart = mutationQueries.length;
     const acknowledged = await owner.loadOriginal(page, false, operationId, original.generation, () => true, current);
     assert.deepEqual(queries, [operationId]);
+    assert.deepEqual(mutationQueries.slice(recoveryStart), [operationId]);
+    assert.equal(owner.pendingImportRecovery(), undefined);
     assert.equal(gateway.originalMutationSnapshot()?.blocked, false);
     assert.equal(sent.length, 1);
-    if (mode === 'new preview' || mode === 'retired pane' || mode === 'detached owner' || mode === 'late replacement') {
+    if (mode === 'new preview' || mode === 'retired pane' || mode === 'unbound preview' ||
+      mode === 'detached owner' || mode === 'late replacement') {
       assert.equal(acknowledged, undefined);
-      assert.deepEqual(preview.includedRows, mode === 'retired pane' ? [] : [0, 1]);
+      assert.deepEqual(preview.includedRows, mode === 'retired pane' ? [] : mode === 'unbound preview' ? [1] : [0, 1]);
       assert.doesNotMatch(owner.current().statusMessage, /已导入/);
       assert.equal((await gateway.loadSources(a))[0].enabled, false);
       assert.equal((await gateway.loadSources(b))[0].name, 'New B');
+      assert.deepEqual(await subscriptions(), []);
       return;
     }
     assert.equal(owner.current().original?.blocked, false);
@@ -577,18 +593,52 @@ for (const mode of ['partial ACK', 'new preview', 'retired pane', 'detached owne
       title: '部分书源导入失败', failed: true, retryable: true,
       hasDetails: true, expandDetails: true, offerSearch: true,
     });
+    assert.deepEqual(await subscriptions(), []);
     assert.equal(preview.acceptRecovery(acknowledged), true);
     assert.equal(preview.acceptRecovery(acknowledged), false);
     assert.deepEqual(preview.includedRows, [0]);
     assert.deepEqual(preview.candidates.map(row => row.sourceId), [a]);
     assert.throws(() => preview.commitRequest({strategy: 'preserve'}), /重新/);
+    const queriesAfterReceipt = mutationQueries.length;
+    const duplicate = await owner.loadOriginal(page, false, operationId, original.generation, () => true, current);
+    assert.equal(duplicate, undefined);
+    assert.equal(mutationQueries.length, queriesAfterReceipt);
+    assert.equal(sent.length, 1);
+    assert.deepEqual(await subscriptions(), []);
     const refreshed = await owner.readImportTargets(page);
     assert.ok(refreshed?.catalog);
     preview.replace(preview.candidates, refreshed);
-    const retry = preview.commitRequest({strategy: 'preserve'});
+    const keepSubscription = mode !== 'retry without subscription';
+    const retry = preview.commitRequest({
+      strategy: 'preserve', subscribe: keepSubscription && request.subscribe, subscriptionUrl: request.subscriptionUrl,
+    });
     assert.deepEqual(retry.candidates.map(row => row.sourceId), [a]);
     assert.notEqual(retry.expectedSourceVersions?.[a], request.expectedSourceVersions?.[a]);
     assert.equal(await owner.loadOriginal(page, false, original.operationId, original.generation, () => true), undefined);
     assert.equal(sent.length, 1);
+    loseAck = false;
+    const retried = await owner.commitImport(page, retry);
+    assert.ok(retried, owner.current().statusMessage);
+    assert.deepEqual(retried.outcome.sourceIds, [a]);
+    // The page retains the URL on retry. Only the explicit opt-out changes the switch.
+    const methods = sent.map(entry => (entry.mutation as {method: string}).method);
+    const imports = ['source.import.grouped', 'source.import.grouped'];
+    assert.deepEqual(methods, keepSubscription ? [...imports, 'rule-sub.put'] : imports);
+    assert.equal(retried.subscriptionSaved === true, keepSubscription);
+    const retriedItems = (sent[1].mutation as {params: {items: Array<Record<string, unknown>>}}).params.items;
+    assert.deepEqual(retriedItems.map(row => row['sourceId']), [a]);
+    assert.equal(retriedItems[0]['expectedVersion'], retry.expectedSourceVersions?.[a]);
+    assert.notEqual(sent[1].operationId, operationId);
+    assert.equal(owner.pendingImportRecovery(), undefined);
+    assert.equal(preview.acceptResult(retry, retried), true);
+    assert.equal(preview.acceptResult(retry, retried), false);
+    assert.deepEqual(preview.includedRows, []);
+    const saved = await subscriptions();
+    if (keepSubscription) {
+      assert.equal(saved.length, 1);
+      assert.equal((saved[0] as {url: string}).url, request.subscriptionUrl);
+    } else {
+      assert.deepEqual(saved, []);
+    }
   });
 }

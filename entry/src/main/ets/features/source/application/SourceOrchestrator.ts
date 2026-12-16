@@ -1331,6 +1331,12 @@ export class SourceOrchestrator {
     };
   }
 
+  pendingImportRecovery(): string | undefined {
+    const state = this.gateway.originalMutationSnapshot();
+    return this.pendingImport !== undefined && state?.blocked === true && !state.busy &&
+      state.operationId === this.pendingImport.id ? this.pendingImport.id : undefined;
+  }
+
   async loadEditor(identity: string, sourceId: string): Promise<string> {
     return this.gateway.loadEditableSource(sourceId, (): boolean => this.isCurrent(identity));
   }

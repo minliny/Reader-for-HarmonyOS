@@ -1,4 +1,4 @@
-import type { SourceCommitImportOptions, SourceCommitImportRequest, SourceRecoveredImport } from './SourceOrchestrator';
+import type { SourceCommitImportOptions, SourceCommitImportOutcome, SourceCommitImportRequest, SourceRecoveredImport } from './SourceOrchestrator';
 import type { BookSource, SourceGroupCatalogData, SourceGroupedImportOutcome, SourceCheckOutcome, SourceImportCandidate } from '../../../common/SourceContracts';
 import { errorMessageOf } from '../../../common/ErrorMessage';
 
@@ -7,6 +7,7 @@ type CheckCandidate = (candidate: SourceImportCandidate, current: () => boolean,
 
 interface PreviewOperation {
   operationId?: string;
+  request?: SourceCommitImportRequest;
 }
 
 interface ImportSnapshot {
@@ -68,6 +69,10 @@ export class SourceImportPreview {
       .map((row: SourceImportCandidate): number => row.index);
   }
 
+  ownsGeneration(generation: number): boolean {
+    return generation === this.generation;
+  }
+
   willOverwrite(id: string): boolean {
     return Object.prototype.hasOwnProperty.call(this.versions, id);
   }
@@ -86,13 +91,15 @@ export class SourceImportPreview {
     // This object belongs only to this submission. A late dispatch result cannot
     // attach itself to another preview, even when the source IDs are identical.
     const operation: PreviewOperation = {};
-    this.operation = operation;
-    return {
+    const request: SourceCommitImportRequest = {
       onPending: (id: string): void => { operation.operationId = id; },
       ...options, candidates: this.candidates, includedIndexes: this.includedRows,
       expectedListRevision: this.listRevision, expectedCatalogRevision: this.catalogRevision,
       expectedSourceVersions: this.versions,
     };
+    operation.request = request;
+    this.operation = operation;
+    return request;
   }
 
   importStep(outcome: SourceGroupedImportOutcome | undefined): number {
@@ -120,8 +127,15 @@ export class SourceImportPreview {
     return outcome.failedCount > 0 ? '部分书源导入失败' : '导入完成';
   }
 
-  ownsRecovery(operationId: string): boolean {
-    return operationId.length > 0 && operationId === this.operation?.operationId;
+  ownsRecovery(operationId: string | undefined): boolean {
+    return operationId !== undefined && operationId.length > 0 &&
+      operationId === this.operation?.operationId;
+  }
+
+  acceptResult(request: SourceCommitImportRequest, result: SourceCommitImportOutcome): boolean {
+    if (this.operation === undefined || this.operation.request !== request) return false;
+    this.retainFailures(result.outcome);
+    return true;
   }
 
   acceptRecovery(receipt: SourceRecoveredImport): boolean {

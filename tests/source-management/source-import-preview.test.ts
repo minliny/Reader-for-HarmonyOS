@@ -265,6 +265,46 @@ test('partial confirmation retains only rejected original indexes until an expli
   assert.deepEqual(preview.includedRows, []);
 });
 
+test('a commit result belongs only to the request and preview that submitted it', () => {
+  const rows = candidates();
+  const preview = new SourceImportPreview();
+  preview.replace(rows, importBaseline());
+  const first = preview.commitRequest({ strategy: 'preserve' });
+  assert.equal(preview.ownsGeneration(preview.generation), true);
+  assert.equal(preview.ownsGeneration(preview.generation - 1), false);
+  assert.equal(preview.ownsRecovery(undefined), false);
+  const result = {
+    outcome: {
+      revision: 10, addedCount: 0, updatedCount: 1, failedCount: 1,
+      sourceIds: [rows[0].sourceId],
+      results: [{ index: 0, sourceId: rows[0].sourceId, status: 'imported' as const },
+        { index: 1, sourceId: rows[1].sourceId, status: 'failed' as const, error: 'changed' }],
+      failures: [{ index: 1, sourceId: rows[1].sourceId, message: 'changed' }],
+    },
+  };
+  // A toggled row retires the submission before its late result arrives.
+  preview.toggle(preview.generation, 1);
+  assert.equal(preview.acceptResult(first, result), false);
+  assert.deepEqual(preview.candidates.map(row => row.name), ['A', 'B', 'unsupported']);
+
+  // Another submission on the same preview cannot inherit the older result.
+  preview.replace(rows, importBaseline());
+  const older = preview.commitRequest({ strategy: 'preserve' });
+  const newer = preview.commitRequest({ strategy: 'preserve' });
+  assert.equal(preview.acceptResult(older, result), false);
+  assert.deepEqual(preview.candidates.map(row => row.name), ['A', 'B', 'unsupported']);
+  assert.equal(preview.acceptResult(newer, result), true);
+  assert.deepEqual(preview.candidates.map(row => row.name), ['B']);
+  assert.equal(preview.acceptResult(newer, result), false);
+
+  // A replacement preview retires the request as well.
+  preview.replace(rows, importBaseline());
+  const stale = preview.commitRequest({ strategy: 'preserve' });
+  preview.replace(rows, importBaseline());
+  assert.equal(preview.acceptResult(stale, result), false);
+  assert.deepEqual(preview.candidates.map(row => row.name), ['A', 'B', 'unsupported']);
+});
+
 test('import step and result view derive preview, partial success and retryable failures for the page', () => {
   const preview = new SourceImportPreview();
   const rows = candidates();
