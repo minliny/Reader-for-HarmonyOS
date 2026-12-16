@@ -5,6 +5,7 @@ import type { JsonObject } from '@reader/core-harmony';
 import type { SourceHttpDiagnosticRecord } from '../../../platform/network/HttpExecuteHost';
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import { httpUrlHostname, isPrivateNetworkTarget } from '../../../platform/network/HttpTransportPolicy';
+import { sourceCheckStepInvalidated } from './SourceCheckSession';
 import { classifyReaderSource } from '../../../common/ReaderSourceCategory';
 import type { SourceLoginField, SourceLoginInspection, SourceLoginSubmission } from '../../../common/SourceLoginSession';
 import type {
@@ -167,6 +168,11 @@ function summarizeRequestedCheckSteps(
 ): { checkState: 'unchecked' | 'passed' | 'failed'; label: string } {
   if (requested.length > 0 && requested.every((step: SourceCheckReportStep): boolean => step.status === 'pass')) {
     return { checkState: 'passed', label: '通过' };
+  }
+  // Restoring the original source can make the digest current again. The
+  // discarded in-flight response still says nothing about that source's health.
+  if (requested.some(sourceCheckStepInvalidated)) {
+    return { checkState: 'unchecked', label: '未完成' };
   }
   if (requested.some((step: SourceCheckReportStep): boolean => step.status === 'fail')) {
     return { checkState: 'failed', label: '未通过' };

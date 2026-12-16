@@ -1,0 +1,435 @@
+{
+  "start": {
+    "type": "result",
+    "protocolVersion": 1,
+    "requestId": 2,
+    "data": {
+      "sources": [
+        {
+          "baseUrl": "https://diagnostic.example.test/",
+          "checkReports": [],
+          "enabled": true,
+          "enabledExplore": true,
+          "name": "Original",
+          "sourceId": "https://diagnostic.example.test/",
+          "sourceVersion": "6115982b4329d759afa666ced7093ca633a151be5ab6f957868a086490f48f2b"
+        }
+      ],
+      "total": 1
+    }
+  },
+  "cancelled": {
+    "type": "error",
+    "protocolVersion": 1,
+    "requestId": 3,
+    "error": {
+      "code": "CANCELLED",
+      "message": "request cancelled",
+      "retryable": false
+    }
+  },
+  "afterCancel": {
+    "type": "result",
+    "protocolVersion": 1,
+    "requestId": 5,
+    "data": {
+      "sources": [
+        {
+          "baseUrl": "https://diagnostic.example.test/",
+          "checkReports": [],
+          "enabled": true,
+          "enabledExplore": true,
+          "name": "Original",
+          "sourceId": "https://diagnostic.example.test/",
+          "sourceVersion": "6115982b4329d759afa666ced7093ca633a151be5ab6f957868a086490f48f2b"
+        }
+      ],
+      "total": 1
+    }
+  },
+  "changedDuringSearch": {
+    "type": "result",
+    "protocolVersion": 1,
+    "requestId": 6,
+    "data": {
+      "results": [
+        {
+          "available": false,
+          "debugLogs": [
+            {
+              "msg": "L1 书源已从持久化存储加载",
+              "state": 1,
+              "step": "import",
+              "timestampMs": 0
+            },
+            {
+              "errorKind": "source_version_changed",
+              "msg": "L2: source definition changed while the host request was in flight; stale response discarded for https://diagnostic.example.test/",
+              "state": -1,
+              "step": "search",
+              "timestampMs": 1
+            }
+          ],
+          "durationMs": 1,
+          "failureReason": "L2: source definition changed while the host request was in flight; stale response discarded for https://diagnostic.example.test/",
+          "levelsPassed": [
+            "L1"
+          ],
+          "report": {
+            "executionOptions": {
+              "timeoutMs": 180000
+            },
+            "executionOptionsDigest": "5525eab05e7dbe7da66b62ae7af41b062e103bb3d9109d0bc15ff73cdbe1dcae",
+            "inputDigest": "7f1d9dd04cd1c7b8d8ab488980624bde64ea370ebafc9eb7b1c4d8dc757c976a",
+            "mode": "search",
+            "ruleDigest": "6115982b4329d759afa666ced7093ca633a151be5ab6f957868a086490f48f2b",
+            "steps": [
+              {
+                "durationMs": 0,
+                "executed": true,
+                "level": "L1",
+                "requested": true,
+                "status": "pass"
+              },
+              {
+                "durationMs": 1,
+                "executed": true,
+                "level": "L2",
+                "reason": "source_version_changed",
+                "requested": true,
+                "status": "fail"
+              },
+              {
+                "durationMs": 0,
+                "executed": false,
+                "level": "L3",
+                "requested": true,
+                "status": "blocked"
+              },
+              {
+                "durationMs": 0,
+                "executed": false,
+                "level": "L4",
+                "requested": true,
+                "status": "blocked"
+              },
+              {
+                "durationMs": 0,
+                "executed": false,
+                "level": "L5",
+                "requested": true,
+                "status": "blocked"
+              }
+            ],
+            "traceId": "source.check.run:6:2",
+            "version": 2
+          },
+          "sourceId": "https://diagnostic.example.test/"
+        }
+      ],
+      "traceId": "source.check.run:6:2"
+    }
+  },
+  "beforeRestore": {
+    "type": "result",
+    "protocolVersion": 1,
+    "requestId": 9,
+    "data": {
+      "sources": [
+        {
+          "baseUrl": "https://diagnostic.example.test/",
+          "checkReports": [
+            {
+              "checkedAtMs": 1797409194128,
+              "report": {
+                "executionOptions": {
+                  "timeoutMs": 180000
+                },
+                "executionOptionsDigest": "5525eab05e7dbe7da66b62ae7af41b062e103bb3d9109d0bc15ff73cdbe1dcae",
+                "inputDigest": "7f1d9dd04cd1c7b8d8ab488980624bde64ea370ebafc9eb7b1c4d8dc757c976a",
+                "mode": "search",
+                "ruleDigest": "6115982b4329d759afa666ced7093ca633a151be5ab6f957868a086490f48f2b",
+                "steps": [
+                  {
+                    "durationMs": 0,
+                    "executed": true,
+                    "level": "L1",
+                    "requested": true,
+                    "status": "pass"
+                  },
+                  {
+                    "durationMs": 1,
+                    "executed": true,
+                    "level": "L2",
+                    "reason": "source_version_changed",
+                    "requested": true,
+                    "status": "fail"
+                  },
+                  {
+                    "durationMs": 0,
+                    "executed": false,
+                    "level": "L3",
+                    "requested": true,
+                    "status": "blocked"
+                  },
+                  {
+                    "durationMs": 0,
+                    "executed": false,
+                    "level": "L4",
+                    "requested": true,
+                    "status": "blocked"
+                  },
+                  {
+                    "durationMs": 0,
+                    "executed": false,
+                    "level": "L5",
+                    "requested": true,
+                    "status": "blocked"
+                  }
+                ],
+                "traceId": "source.check.run:6:2",
+                "version": 2
+              },
+              "stale": true
+            }
+          ],
+          "enabled": true,
+          "enabledExplore": true,
+          "name": "Mutated",
+          "sourceId": "https://diagnostic.example.test/",
+          "sourceVersion": "0d6e7678a9c7f0f4e6ccc596a3fbf9e4de93c468b769297d88443cf484fc139c"
+        }
+      ],
+      "total": 1
+    }
+  },
+  "afterRestore": {
+    "type": "result",
+    "protocolVersion": 1,
+    "requestId": 11,
+    "data": {
+      "sources": [
+        {
+          "baseUrl": "https://diagnostic.example.test/",
+          "checkReports": [
+            {
+              "checkedAtMs": 1797409194128,
+              "report": {
+                "executionOptions": {
+                  "timeoutMs": 180000
+                },
+                "executionOptionsDigest": "5525eab05e7dbe7da66b62ae7af41b062e103bb3d9109d0bc15ff73cdbe1dcae",
+                "inputDigest": "7f1d9dd04cd1c7b8d8ab488980624bde64ea370ebafc9eb7b1c4d8dc757c976a",
+                "mode": "search",
+                "ruleDigest": "6115982b4329d759afa666ced7093ca633a151be5ab6f957868a086490f48f2b",
+                "steps": [
+                  {
+                    "durationMs": 0,
+                    "executed": true,
+                    "level": "L1",
+                    "requested": true,
+                    "status": "pass"
+                  },
+                  {
+                    "durationMs": 1,
+                    "executed": true,
+                    "level": "L2",
+                    "reason": "source_version_changed",
+                    "requested": true,
+                    "status": "fail"
+                  },
+                  {
+                    "durationMs": 0,
+                    "executed": false,
+                    "level": "L3",
+                    "requested": true,
+                    "status": "blocked"
+                  },
+                  {
+                    "durationMs": 0,
+                    "executed": false,
+                    "level": "L4",
+                    "requested": true,
+                    "status": "blocked"
+                  },
+                  {
+                    "durationMs": 0,
+                    "executed": false,
+                    "level": "L5",
+                    "requested": true,
+                    "status": "blocked"
+                  }
+                ],
+                "traceId": "source.check.run:6:2",
+                "version": 2
+              },
+              "stale": false
+            }
+          ],
+          "enabled": true,
+          "enabledExplore": true,
+          "name": "Original",
+          "sourceId": "https://diagnostic.example.test/",
+          "sourceVersion": "6115982b4329d759afa666ced7093ca633a151be5ab6f957868a086490f48f2b"
+        }
+      ],
+      "total": 1
+    }
+  },
+  "unavailable": {
+    "type": "result",
+    "protocolVersion": 1,
+    "requestId": 12,
+    "data": {
+      "results": [
+        {
+          "available": false,
+          "debugLogs": [
+            {
+              "msg": "L1 书源已从持久化存储加载",
+              "state": 1,
+              "step": "import",
+              "timestampMs": 0
+            },
+            {
+              "errorKind": "network",
+              "msg": "L2: host HTTP status 503",
+              "state": -1,
+              "step": "search",
+              "timestampMs": 0
+            }
+          ],
+          "durationMs": 0,
+          "failureReason": "L2: host HTTP status 503",
+          "levelsPassed": [
+            "L1"
+          ],
+          "report": {
+            "executionOptions": {
+              "timeoutMs": 180000
+            },
+            "executionOptionsDigest": "5525eab05e7dbe7da66b62ae7af41b062e103bb3d9109d0bc15ff73cdbe1dcae",
+            "inputDigest": "7f1d9dd04cd1c7b8d8ab488980624bde64ea370ebafc9eb7b1c4d8dc757c976a",
+            "mode": "search",
+            "ruleDigest": "6115982b4329d759afa666ced7093ca633a151be5ab6f957868a086490f48f2b",
+            "steps": [
+              {
+                "durationMs": 0,
+                "executed": true,
+                "level": "L1",
+                "requested": true,
+                "status": "pass"
+              },
+              {
+                "durationMs": 0,
+                "executed": true,
+                "level": "L2",
+                "reason": "network",
+                "requested": true,
+                "status": "fail"
+              },
+              {
+                "durationMs": 0,
+                "executed": false,
+                "level": "L3",
+                "requested": true,
+                "status": "blocked"
+              },
+              {
+                "durationMs": 0,
+                "executed": false,
+                "level": "L4",
+                "requested": true,
+                "status": "blocked"
+              },
+              {
+                "durationMs": 0,
+                "executed": false,
+                "level": "L5",
+                "requested": true,
+                "status": "blocked"
+              }
+            ],
+            "traceId": "source.check.run:12:3",
+            "version": 2
+          },
+          "sourceId": "https://diagnostic.example.test/"
+        }
+      ],
+      "traceId": "source.check.run:12:3"
+    }
+  },
+  "afterUnavailable": {
+    "type": "result",
+    "protocolVersion": 1,
+    "requestId": 14,
+    "data": {
+      "sources": [
+        {
+          "baseUrl": "https://diagnostic.example.test/",
+          "checkReports": [
+            {
+              "checkedAtMs": 1797409194131,
+              "report": {
+                "executionOptions": {
+                  "timeoutMs": 180000
+                },
+                "executionOptionsDigest": "5525eab05e7dbe7da66b62ae7af41b062e103bb3d9109d0bc15ff73cdbe1dcae",
+                "inputDigest": "7f1d9dd04cd1c7b8d8ab488980624bde64ea370ebafc9eb7b1c4d8dc757c976a",
+                "mode": "search",
+                "ruleDigest": "6115982b4329d759afa666ced7093ca633a151be5ab6f957868a086490f48f2b",
+                "steps": [
+                  {
+                    "durationMs": 0,
+                    "executed": true,
+                    "level": "L1",
+                    "requested": true,
+                    "status": "pass"
+                  },
+                  {
+                    "durationMs": 0,
+                    "executed": true,
+                    "level": "L2",
+                    "reason": "network",
+                    "requested": true,
+                    "status": "fail"
+                  },
+                  {
+                    "durationMs": 0,
+                    "executed": false,
+                    "level": "L3",
+                    "requested": true,
+                    "status": "blocked"
+                  },
+                  {
+                    "durationMs": 0,
+                    "executed": false,
+                    "level": "L4",
+                    "requested": true,
+                    "status": "blocked"
+                  },
+                  {
+                    "durationMs": 0,
+                    "executed": false,
+                    "level": "L5",
+                    "requested": true,
+                    "status": "blocked"
+                  }
+                ],
+                "traceId": "source.check.run:12:3",
+                "version": 2
+              },
+              "stale": false
+            }
+          ],
+          "enabled": true,
+          "enabledExplore": true,
+          "name": "Original",
+          "sourceId": "https://diagnostic.example.test/",
+          "sourceVersion": "6115982b4329d759afa666ced7093ca633a151be5ab6f957868a086490f48f2b"
+        }
+      ],
+      "total": 1
+    }
+  }
+}

@@ -309,9 +309,9 @@ const NO_RESULTS_STEP_REASONS: readonly string[] = [
   'no_match',
 ];
 
-const VERSION_DRIFT_STEP_REASONS: readonly string[] = [
-  'source_version_changed',
-];
+export function sourceCheckStepInvalidated(step: SourceCheckReportStep): boolean {
+  return step.executed && step.status === 'fail' && step.reason === 'source_version_changed';
+}
 
 function hasFailedStepWithReason(
   steps: SourceCheckReportStep[],
@@ -395,7 +395,7 @@ export function classifySourceCheckOutcome(outcome: SourceCheckOutcome): SourceC
 
   // Phase 1: any executed failed step settles the failure category before cancelled / not_supported.
   if (failedSteps.length > 0) {
-    if (hasFailedStepWithReason(failedSteps, VERSION_DRIFT_STEP_REASONS)) {
+    if (failedSteps.some(sourceCheckStepInvalidated)) {
       return 'incomplete';
     }
     if (

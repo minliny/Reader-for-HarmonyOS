@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { setImmediate } from 'node:timers/promises';
 import { test } from 'node:test';
+import { parseReaderCoreEvent, ReaderCoreRequestError } from '../../entry/vendor/core-harmony/sdk/reader_core.ts';
+import { projectSourceCatalog, sourceCheckTone, sourceStatusCounts } from '../../entry/src/main/ets/features/source/application/SourceCatalogPolicy.ts';
 import type { BookSource, SourceCheckOutcome } from '../../entry/src/main/ets/common/SourceContracts.ts';
 import {
   applyCheckItemResult,
@@ -29,8 +33,132 @@ import {
   type SourceCheckItemState,
 } from '../../entry/src/main/ets/features/source/application/SourceCheckSession.ts';
 import { sourceCheckRows } from '../../entry/src/main/ets/features/source/application/SourceCheckRows.ts';
+import {
+  decodeSourceList,
+  readSourceCheckResults,
+} from '../../entry/src/main/ets/features/source/application/SourceWire.ts';
 
 type CheckStep = NonNullable<SourceCheckOutcome['report']>['steps'][number];
+
+type ReceiptVariant =
+  | 'pass'
+  | 'network'
+  | 'rule'
+  | 'cancelled'
+  | 'notSupported'
+  | 'versionDrift';
+
+function receiptStep(
+  level: string,
+  status: CheckStep['status'],
+  options: { requested?: boolean; executed?: boolean; durationMs?: number; reason?: string } = {},
+): CheckStep {
+  return {
+    level,
+    requested: options.requested ?? true,
+    executed: options.executed ?? true,
+    status,
+    durationMs: options.durationMs ?? (options.executed === false ? 0 : 10),
+    ...(options.reason !== undefined ? { reason: options.reason } : {}),
+  };
+}
+
+// Builds a Core-shaped v2 source.check.run receipt and passes it through the
+// real SourceWire parser so session/rows tests consume the same outcome
+// contract as SourceGateway instead of a hand-authored shortcut.
+function syntheticCheckOutcome(
+  sourceId: string,
+  variant: ReceiptVariant,
+  sourceVersion: string = 'a'.repeat(64),
+): SourceCheckOutcome {
+  const traceId = `trace-${sourceId}-${variant}`;
+  const inputDigest = 'b'.repeat(64);
+  const optionsDigest = 'c'.repeat(64);
+  const selectedLevels = ['L1', 'L2', 'L3', 'L4', 'L5'];
+  let steps: CheckStep[];
+  let levelsPassed: string[];
+  let failureReason: string | undefined;
+  let contentKind: string | undefined;
+  let log: Record<string, unknown>;
+  let available = false;
+
+  if (variant === 'pass') {
+    available = true;
+    steps = selectedLevels.map((level) => receiptStep(level, 'pass'));
+    levelsPassed = selectedLevels.slice();
+    log = { state: 1, msg: 'check completed', timestampMs: 1, step: 'search' };
+  } else if (variant === 'network') {
+    steps = [
+      receiptStep('L1', 'pass'),
+      receiptStep('L2', 'fail', { reason: 'network', durationMs: 20 }),
+      ...['L3', 'L4', 'L5'].map((level) => receiptStep(level, 'blocked', { executed: false })),
+    ];
+    levelsPassed = ['L1'];
+    failureReason = 'L2: host HTTP failed: timeout';
+    log = { state: -1, msg: 'L2 timeout', timestampMs: 2, step: 'search', errorKind: 'network' };
+  } else if (variant === 'rule') {
+    steps = [
+      receiptStep('L1', 'pass'),
+      receiptStep('L2', 'fail', { reason: 'missing_rule', durationMs: 20 }),
+      ...['L3', 'L4', 'L5'].map((level) => receiptStep(level, 'blocked', { executed: false })),
+    ];
+    levelsPassed = ['L1'];
+    failureReason = 'L2: missing search rule';
+    log = { state: -1, msg: 'L2 missing rule', timestampMs: 2, step: 'search', errorKind: 'missing_rule' };
+  } else if (variant === 'cancelled') {
+    steps = [
+      receiptStep('L1', 'pass'),
+      receiptStep('L2', 'cancelled', { executed: false }),
+      ...['L3', 'L4', 'L5'].map((level) => receiptStep(level, 'blocked', { executed: false })),
+    ];
+    levelsPassed = ['L1'];
+    failureReason = 'L2: cancelled';
+    log = { state: 1, msg: 'check cancelled', timestampMs: 2, step: 'search' };
+  } else if (variant === 'notSupported') {
+    steps = [
+      ...['L1', 'L2', 'L3', 'L4'].map((level) => receiptStep(level, 'pass')),
+      receiptStep('L5', 'not_supported', { reason: 'parse', durationMs: 20 }),
+    ];
+    levelsPassed = ['L1', 'L2', 'L3', 'L4'];
+    failureReason = 'L5: unsupported content kind image; not verified as readable text';
+    contentKind = 'image';
+    log = { state: -1, msg: 'L5 unsupported', timestampMs: 2, step: 'content', errorKind: 'parse' };
+  } else {
+    steps = [
+      receiptStep('L1', 'pass'),
+      receiptStep('L2', 'fail', { reason: 'source_version_changed', durationMs: 20 }),
+      ...['L3', 'L4', 'L5'].map((level) => receiptStep(level, 'blocked', { executed: false })),
+    ];
+    levelsPassed = ['L1'];
+    failureReason = 'L2: source version changed';
+    log = { state: -1, msg: 'source changed', timestampMs: 2, step: 'search', errorKind: 'source_version_changed' };
+  }
+
+  const report: Record<string, unknown> = {
+    version: 2,
+    mode: 'search',
+    traceId,
+    ruleDigest: sourceVersion,
+    inputDigest,
+    executionOptions: { timeoutMs: 180000 },
+    executionOptionsDigest: optionsDigest,
+    steps,
+  };
+  if (contentKind !== undefined) report['contentKind'] = contentKind;
+  const rawData: Record<string, unknown> = {
+    traceId,
+    results: [{
+      sourceId,
+      available,
+      levelsPassed,
+      ...(failureReason !== undefined ? { failureReason } : {}),
+      durationMs: 100,
+      report,
+      debugLogs: [log],
+    }],
+  };
+  return readSourceCheckResults(rawData, 1, [], [sourceId], 'search', selectedLevels, 180000, 2)[0];
+}
 
 // Core always reports L1..L5. Requested levels after the failing one are never
 // executed and keep the initial `blocked` status without a reason, matching
@@ -1766,4 +1894,338 @@ test('an in-flight check cannot publish a timeout after a direct source revision
   assert.equal(state.runError, '');
   assert.deepEqual(state.summary.recheckIds, []);
   assert.equal(state.lastRunDisposition, 'idle');
+});
+
+test('batch session consumes synthetic diagnostic outcomes out of order and keeps rows, filters, summary, actions, footer and reports view aligned', async () => {
+  const version = 'a'.repeat(64);
+  const variants: Array<[string, ReceiptVariant]> = [
+    ['pass', 'pass'],
+    ['network', 'network'],
+    ['rule', 'rule'],
+    ['cancelled', 'cancelled'],
+    ['unsupported', 'notSupported'],
+    ['drift', 'versionDrift'],
+  ];
+  const sources = variants.map(([id]) => makeSource(`https://receipt-${id}.example/`, id, true, version));
+  const ids = sources.map((source) => source.sourceId);
+  const ctrl = createControlledRunner();
+  const session = new SourceCheckSession({ runner: ctrl.runner });
+  session.open(ids, sources);
+  session.attachView();
+  session.setConfig({ depthIndex: 4 });
+  const run = session.start();
+
+  const d0 = await ctrl.waitForDispatch(ids[0], 1);
+  const d1 = await ctrl.waitForDispatch(ids[1], 1);
+  assert.deepEqual(ctrl.startedIds, [ids[0], ids[1]]);
+
+  // Running phase: rows, footer, and fail-filter visibility come from the session projection.
+  let snap = session.snapshot();
+  assert.equal(snap.running, true);
+  assert.equal(snap.summary.done, 0);
+  assert.equal(snap.footerState.phase, 'running');
+  assert.equal(snap.footerState.primaryLabel, '停止检测');
+  assert.equal(snap.footerState.primaryIcon, 'stop');
+  assert.equal(snap.footerState.primaryTone, 'danger');
+  assert.equal(snap.footerState.primaryEnabled, true);
+  assert.deepEqual(
+    snap.rows.filter((row) => row.kind === 'summary').map((row) => row.status),
+    ['running', 'running', 'pending', 'pending', 'pending', 'pending'],
+  );
+  assert.equal(snap.rows.some((row) => row.kind === 'actions'), false);
+  session.setFilter('fail');
+  snap = session.snapshot();
+  assert.deepEqual(
+    snap.rows.filter((row) => row.kind === 'summary').map((row) => `${row.sourceId}=${row.status}`),
+    [`${ids[0]}=running`, `${ids[1]}=running`],
+  );
+  session.setFilter('all');
+
+  const outcomesBySource = new Map<string, SourceCheckOutcome>();
+  const networkOutcome = syntheticCheckOutcome(ids[1], 'network', version);
+  outcomesBySource.set(ids[1], networkOutcome);
+  // Second dispatched source settles before the first one: receipts arrive out of order.
+  d1.resolve(networkOutcome);
+  const d2 = await ctrl.waitForDispatch(ids[2], 1);
+  session.toggleExpanded(ids[1]);
+  session.toggleLogsExpanded(ids[1]);
+  snap = session.snapshot();
+  assert.equal(snap.summary.done, 1);
+  assert.equal(snap.summary.failed, 1);
+  assert.equal(snap.summary.network, 1);
+  assert.equal(snap.items[1].outcome?.traceId, networkOutcome.traceId);
+  assert.equal(snap.rows.find((row) => row.id === `batch-summary:${ids[1]}`)?.status, 'network');
+  assert.equal(snap.rows.find((row) => row.id === `batch-summary:${ids[1]}`)?.detail, '网络异常');
+  assert.equal(snap.rows.find((row) => row.id === `batch-step:${ids[1]}:L2`)?.detail, 'fail · network');
+  assert.equal(snap.rows.find((row) => row.id === `batch-error:${ids[1]}`)?.detail, 'L2: host HTTP failed: timeout');
+  assert.equal(snap.rows.find((row) => row.id === `batch-log:${ids[1]}:0`)?.status, 'fail');
+  const busyActions = snap.rows.find((row) => row.id === `batch-actions:${ids[1]}`);
+  assert.ok(busyActions);
+  assert.equal(busyActions.status, 'network');
+  assert.equal(busyActions.actionBusy, true);
+  assert.equal(busyActions.actionBlocked, false);
+
+  for (const [index, variant] of [
+    [2, 'rule'],
+    [3, 'cancelled'],
+    [4, 'notSupported'],
+    [5, 'versionDrift'],
+  ] as const) {
+    const dispatch = index === 2 ? d2 : await ctrl.waitForDispatch(ids[index], 1);
+    const outcome = syntheticCheckOutcome(ids[index], variant, version);
+    outcomesBySource.set(ids[index], outcome);
+    dispatch.resolve(outcome);
+  }
+  await setImmediate();
+  assert.deepEqual(ctrl.startedIds, ids);
+  snap = session.snapshot();
+  assert.equal(snap.running, true);
+  assert.equal(snap.summary.done, 5);
+  assert.equal(snap.items[0].active, true);
+  assert.equal(snap.items[0].outcome, undefined);
+  assert.equal(snap.items[1].outcome?.traceId, networkOutcome.traceId);
+  assert.equal(snap.items[2].outcome?.sourceId, ids[2]);
+  assert.equal(snap.items[3].outcome?.sourceId, ids[3]);
+  assert.equal(snap.items[4].outcome?.sourceId, ids[4]);
+  assert.equal(snap.items[5].outcome?.sourceId, ids[5]);
+
+  const passOutcome = syntheticCheckOutcome(ids[0], 'pass', version);
+  outcomesBySource.set(ids[0], passOutcome);
+  d0.resolve(passOutcome);
+  await run;
+
+  snap = session.snapshot();
+  assert.equal(snap.running, false);
+  assert.equal(snap.footerState.phase, 'done');
+  assert.equal(snap.footerState.primaryLabel, '重新检测');
+  assert.equal(snap.footerState.secondaryLabel, '重测失败 (2)');
+  assert.equal(snap.footerState.secondaryEnabled, true);
+  assert.equal(snap.summary.total, 6);
+  assert.equal(snap.summary.done, 6);
+  assert.equal(snap.summary.passed, 1);
+  assert.equal(snap.summary.failed, 2);
+  assert.equal(snap.summary.network, 1);
+  assert.equal(snap.summary.rule, 1);
+  assert.equal(snap.summary.incomplete, 2);
+  assert.equal(snap.summary.notSupported, 1);
+  assert.equal(snap.summary.other, 0);
+  assert.deepEqual(snap.summary.recheckIds, [ids[1], ids[2]]);
+  assert.deepEqual(snap.summary.recommendedDisableIds, [ids[2]]);
+  assert.deepEqual(collectDisableExpectedVersions(snap.items, snap.summary.recommendedDisableIds), {
+    [ids[2]]: version,
+  });
+  assert.deepEqual(
+    snap.rows.filter((row) => row.kind === 'summary').map((row) => `${row.sourceId}=${row.status}/${row.detail}`),
+    [
+      `${ids[0]}=pass/通过`,
+      `${ids[1]}=network/网络异常`,
+      `${ids[2]}=rule/规则失效`,
+      `${ids[3]}=incomplete/检测未完成`,
+      `${ids[4]}=notSupported/能力不支持`,
+      `${ids[5]}=incomplete/检测未完成`,
+    ],
+  );
+
+  session.toggleExpanded(ids[2]);
+  session.toggleLogsExpanded(ids[2]);
+  snap = session.snapshot();
+  assert.equal(snap.rows.find((row) => row.id === `batch-summary:${ids[2]}`)?.expanded, true);
+  assert.equal(snap.rows.find((row) => row.id === `batch-step:${ids[2]}:L2`)?.detail, 'fail · missing_rule');
+  assert.equal(snap.rows.find((row) => row.id === `batch-error:${ids[2]}`)?.title, '失败说明');
+  assert.equal(snap.rows.find((row) => row.id === `batch-error:${ids[2]}`)?.detail, 'L2: missing search rule');
+  assert.equal(snap.rows.find((row) => row.id === `batch-log:${ids[2]}:0`)?.status, 'fail');
+  const ruleActions = snap.rows.find((row) => row.id === `batch-actions:${ids[2]}`);
+  assert.ok(ruleActions);
+  assert.equal(ruleActions.status, 'rule');
+  assert.equal(ruleActions.enabled, true);
+  assert.equal(ruleActions.actionBusy, false);
+  assert.equal(ruleActions.actionBlocked, false);
+
+  session.setFilter('fail');
+  assert.deepEqual(
+    session.snapshot().rows.filter((row) => row.kind === 'summary').map((row) => row.sourceId),
+    [ids[1], ids[2]],
+  );
+  session.setFilter('pass');
+  assert.deepEqual(
+    session.snapshot().rows.filter((row) => row.kind === 'summary').map((row) => row.sourceId),
+    [ids[0]],
+  );
+  session.setFilter('all');
+
+  const resolutionOrder = [ids[1], ids[2], ids[3], ids[4], ids[5], ids[0]];
+  const reports = resolutionOrder.map((id) => outcomesBySource.get(id)!);
+  const flatRows = sourceCheckRows(sources, ids, reports);
+  assert.deepEqual(
+    flatRows.filter((row) => row.kind === 'source').map((row) => row.id),
+    ids.map((id) => `source:${id}`),
+  );
+  const reportRowOf = (id: string) => flatRows.find((row) => row.kind === 'report' && row.text === id)!;
+  assert.equal(reportRowOf(ids[0]).status, 'pass');
+  assert.equal(reportRowOf(ids[1]).status, 'fail');
+  assert.equal(reportRowOf(ids[1]).detail, 'L2: host HTTP failed: timeout');
+  assert.equal(reportRowOf(ids[2]).status, 'fail');
+  assert.equal(reportRowOf(ids[3]).status, 'cancelled');
+  assert.equal(reportRowOf(ids[4]).status, 'not_supported');
+  assert.equal(reportRowOf(ids[5]).detail, 'L2: source version changed');
+  assert.ok(reportRowOf(ids[5]).id.includes(JSON.stringify(ids[5])));
+  assert.equal(
+    flatRows.find((row) => row.kind === 'step' && row.id === `${reportRowOf(ids[2]).id}:step:1`)?.detail,
+    snap.rows.find((row) => row.id === `batch-step:${ids[2]}:L2`)?.detail,
+  );
+});
+
+test('an outcome with a stale ruleDigest is fenced before rows, summary, actions and disable recommendations', async () => {
+  const source = makeSource('https://stale-receipt.example/', 'StaleReceipt', true, 'a'.repeat(64));
+  const stale = syntheticCheckOutcome(source.sourceId, 'rule', 'b'.repeat(64));
+  const ctrl = createControlledRunner();
+  const session = new SourceCheckSession({ runner: ctrl.runner });
+  session.open([source.sourceId], [source]);
+  session.attachView();
+  session.setConfig({ depthIndex: 4 });
+  const run = session.start();
+  const dispatch = await ctrl.waitForDispatch(source.sourceId, 1);
+  dispatch.resolve(stale);
+  await run;
+
+  const snap = session.snapshot();
+  assert.equal(snap.items[0].active, false);
+  assert.equal(snap.items[0].outcome, undefined);
+  assert.equal(snap.items[0].error, undefined);
+  assert.equal(snap.summary.done, 0);
+  assert.equal(snap.summary.failed, 0);
+  assert.deepEqual(snap.summary.recheckIds, []);
+  assert.deepEqual(snap.summary.recommendedDisableIds, []);
+  assert.deepEqual(
+    snap.rows.map((row) => `${row.kind}:${row.status}`),
+    ['summary:pending', 'step:pending', 'step:pending', 'step:pending', 'step:pending', 'step:pending'],
+  );
+  assert.equal(snap.footerState.phase, 'idle');
+  assert.equal(snap.footerState.primaryLabel, '开始检测');
+  assert.equal(snap.lastRunDisposition, 'idle');
+});
+
+// Unmodified terminal events from Reader-Core ddfaaf692 Runtime::send, using an
+// isolated source. Hold the L2 http.execute, cancel one run, change the name
+// during the second, then restore the exact definition and complete a third
+// run with HTTP 503. Each source.list includes v2 history.
+const wire = JSON.parse(readFileSync(new URL('./fixtures/source-check-core-wire.json', import.meta.url), 'utf8'));
+
+function checkResult(event: unknown) {
+  const parsed = parseReaderCoreEvent(JSON.stringify(event));
+  assert.equal(parsed.type, 'result');
+  return parsed;
+}
+
+function checkCatalog(event: unknown): BookSource[] {
+  return decodeSourceList(checkResult(event).data['sources'], true, 2, false, true);
+}
+
+function failedSelection(sources: BookSource[]) {
+  return projectSourceCatalog(sources, undefined, { query: '', group: '', type: 0, status: 3, adding: false },
+    sources.map(source => source.sourceId), true, false, false, 'day');
+}
+
+async function replayCheck(event: unknown) {
+  const [source] = checkCatalog(wire.start);
+  const result = checkResult(event);
+  const ctrl = createControlledRunner();
+  const session = new SourceCheckSession({ runner: ctrl.runner });
+  session.open([source.sourceId], [source]);
+  session.setConfig({ depthIndex: 4 });
+  const run = session.start();
+  const dispatch = await ctrl.waitForDispatch(source.sourceId, 1);
+  dispatch.resolve(readSourceCheckResults(result.data, result.requestId, [], [source.sourceId],
+    'search', ['L1', 'L2', 'L3', 'L4', 'L5'], 180000, 2)[0]);
+  await run;
+  const snap = session.snapshot();
+  const outcome = snap.items[0].outcome!;
+  const flatRows = sourceCheckRows([source], [source.sourceId], [outcome]);
+  return { source, snap, outcome, flatRows };
+}
+
+test('a source changed during L2 stays incomplete after restoring the same definition and loading its saved history', async () => {
+  const { source, snap, outcome, flatRows } = await replayCheck(wire.changedDuringSearch);
+  assert.equal(classifySourceCheckOutcome(outcome), 'incomplete');
+  assert.equal(snap.summary.done, 1);
+  assert.equal(snap.summary.incomplete, 1);
+  assert.equal(snap.summary.failed, 0);
+  assert.deepEqual(snap.summary.recheckIds, []);
+  assert.deepEqual(snap.summary.recommendedDisableIds, []);
+  assert.equal(snap.rows.find(row => row.kind === 'summary')?.status, 'incomplete');
+  const report = flatRows.find(row => row.kind === 'report')!;
+  assert.notEqual(report.status, 'fail');
+  assert.equal(report.detail, outcome.failureReason);
+  // The stage failed its version check. That diagnostic must remain intact even
+  // though it cannot establish a failure of the restored source.
+  const step = flatRows.find(row => row.kind === 'step' && row.text === 'L2')!;
+  assert.equal(step.status, 'fail');
+  assert.equal(step.detail, 'fail · source_version_changed');
+  assert.equal(snap.rows.find(row => row.kind === 'step' && row.subtitle === 'L2')?.detail, step.detail);
+
+  const [changed] = checkCatalog(wire.beforeRestore);
+  assert.notEqual(changed.sourceVersion, source.sourceVersion);
+  assert.equal(changed.checkReports?.[0].stale, true);
+  assert.equal(changed.checkState, undefined);
+  const restored = checkCatalog(wire.afterRestore);
+  assert.equal(restored[0].sourceVersion, source.sourceVersion);
+  assert.equal(restored[0].checkReports?.[0].stale, false);
+  assert.deepEqual(restored[0].checkReports?.[0].report, outcome.report);
+  assert.equal(restored[0].checkState, 'unchecked');
+  assert.match(restored[0].lastCheckSummary ?? '', /^历史 · 搜索 L1、L2、L3、L4、L5 未完成/);
+  assert.match(changed.lastCheckSummary ?? '', /^已过期 · 搜索 L1、L2、L3、L4、L5 未完成/);
+  assert.equal(sourceCheckTone(restored[0]), 'unchecked');
+  assert.equal(sourceStatusCounts(restored, undefined, '', 0, '', false).error, 0);
+  const failed = failedSelection(restored);
+  assert.deepEqual(failed.rows, []);
+  assert.deepEqual(failed.selected, []);
+  assert.deepEqual(failed.disable, []);
+});
+
+test('an in-flight Core cancellation is an error event with no terminal report or failed selection', async () => {
+  const [source] = checkCatalog(wire.start);
+  const ctrl = createControlledRunner();
+  const session = new SourceCheckSession({ runner: ctrl.runner });
+  session.open([source.sourceId], [source]);
+  session.setConfig({ depthIndex: 4 });
+  const run = session.start();
+  const dispatch = await ctrl.waitForDispatch(source.sourceId, 1);
+  dispatch.context.onStage('L2');
+  session.stop();
+  const event = parseReaderCoreEvent(JSON.stringify(wire.cancelled));
+  assert.equal(event.type, 'error');
+  assert.equal(event.error.code, 'CANCELLED');
+  dispatch.reject(new ReaderCoreRequestError(event));
+  await run;
+  const snap = session.snapshot();
+  assert.equal(snap.lastRunDisposition, 'stopped');
+  assert.equal(snap.items[0].outcome, undefined);
+  assert.equal(snap.summary.done, 0);
+  assert.equal(snap.summary.failed, 0);
+  assert.deepEqual(snap.summary.recheckIds, []);
+  assert.deepEqual(snap.summary.recommendedDisableIds, []);
+  const reports = snap.items.flatMap(item => item.outcome ? [item.outcome] : []);
+  assert.deepEqual(sourceCheckRows([source], [source.sourceId], reports).map(row => row.kind), ['source']);
+  const saved = checkCatalog(wire.afterCancel);
+  assert.deepEqual(saved[0].checkReports, []);
+  assert.equal(saved[0].checkState, undefined);
+  assert.equal(sourceCheckTone(saved[0]), 'unchecked');
+  assert.deepEqual(failedSelection(saved).rows, []);
+});
+
+test('a real L2 HTTP failure with blocked downstream steps remains a failure in session, history and selection', async () => {
+  const { source, snap, outcome, flatRows } = await replayCheck(wire.unavailable);
+  assert.equal(snap.summary.network, 1);
+  assert.equal(snap.summary.failed, 1);
+  assert.deepEqual(snap.summary.recheckIds, [source.sourceId]);
+  assert.deepEqual(snap.summary.recommendedDisableIds, []);
+  assert.equal(flatRows.find(row => row.kind === 'report')?.status, 'fail');
+  assert.deepEqual(flatRows.filter(row => row.kind === 'step').map(row => row.status),
+    ['pass', 'fail', 'blocked', 'blocked', 'blocked']);
+  const saved = checkCatalog(wire.afterUnavailable);
+  assert.deepEqual(saved[0].checkReports?.[0].report, outcome.report);
+  assert.equal(saved[0].checkState, 'failed');
+  assert.match(saved[0].lastCheckSummary ?? '', /未通过/);
+  assert.equal(sourceStatusCounts(saved, undefined, '', 0, '', false).error, 1);
+  assert.deepEqual(failedSelection(saved).selected, [source.sourceId]);
 });

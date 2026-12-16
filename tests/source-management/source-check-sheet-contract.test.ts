@@ -5,9 +5,13 @@ import {
   buildSourceCheckSheetRows,
   initCheckItems,
   resolveSourceCheckFooterState,
+  SourceCheckSession,
+  type SourceCheckRunContext,
+  sourceCheckSheetRowChanged,
   summarizeSourceCheckItems,
 } from '../../entry/src/main/ets/features/source/application/SourceCheckSession.ts';
 import { sourceCheckChanged, sourceCheckRows } from '../../entry/src/main/ets/features/source/application/SourceCheckRows.ts';
+import { readSourceCheckResults } from '../../entry/src/main/ets/features/source/application/SourceWire.ts';
 
 function makeSource(sourceId: string, enabled = true): BookSource {
   return {
@@ -109,4 +113,118 @@ test('resolveSourceCheckFooterState keeps a single footer dock contract across i
   });
   assert.equal(doneSingle.primaryLabel, '重新检测');
   assert.equal(doneSingle.secondaryLabel, '');
+});
+
+function networkReceipt(sourceId: string, sourceVersion: string): SourceCheckOutcome {
+  const traceId = `trace-sheet-${sourceId}`;
+  const steps = [
+    { level: 'L1', requested: true, executed: true, status: 'pass', durationMs: 10 },
+    { level: 'L2', requested: true, executed: true, status: 'fail', durationMs: 20, reason: 'network' },
+    { level: 'L3', requested: true, executed: false, status: 'blocked', durationMs: 0 },
+    { level: 'L4', requested: false, executed: false, status: 'not_requested', durationMs: 0 },
+    { level: 'L5', requested: false, executed: false, status: 'not_requested', durationMs: 0 },
+  ];
+  const rawData = {
+    traceId,
+    results: [{
+      sourceId,
+      available: false,
+      levelsPassed: ['L1'],
+      failureReason: 'L2: host HTTP failed: timeout',
+      durationMs: 100,
+      report: {
+        version: 2,
+        mode: 'search',
+        traceId,
+        ruleDigest: sourceVersion,
+        inputDigest: 'b'.repeat(64),
+        executionOptions: { timeoutMs: 180000 },
+        executionOptionsDigest: 'c'.repeat(64),
+        steps,
+      },
+      debugLogs: [{ state: -1, msg: 'L2 timeout', timestampMs: 2, step: 'search', errorKind: 'network' }],
+    }],
+  };
+  return readSourceCheckResults(rawData, 1, [], [sourceId], 'search', ['L1', 'L2', 'L3'], 180000, 2)[0];
+}
+
+test('session-driven single-sheet rows keep running stages, error/log rows, actions, and keyed change contracts', async () => {
+  const version = 'a'.repeat(64);
+  const source = makeSource('https://sheet-session.example/', true);
+  source.name = 'SheetSession';
+  source.sourceVersion = version;
+  let context: SourceCheckRunContext | undefined;
+  let settle!: (outcome: SourceCheckOutcome | undefined) => void;
+  const session = new SourceCheckSession({
+    runner: {
+      checkSource: (_target, _options, runContext) => {
+        context = runContext;
+        return new Promise<SourceCheckOutcome | undefined>((resolve) => { settle = resolve; });
+      },
+    },
+  });
+  session.open([source.sourceId], [source]);
+  session.attachView();
+  session.setConfig({ depthIndex: 2 });
+  const run = session.start();
+  assert.ok(context);
+  context.onStage('L2');
+  const running = session.snapshot();
+  assert.equal(running.running, true);
+  assert.equal(running.footerState.phase, 'running');
+  assert.deepEqual(
+    running.rows.filter((row) => row.kind === 'step').map((row) => `${row.id}=${row.status}`),
+    [
+      `single-step:${source.sourceId}:L1=pass`,
+      `single-step:${source.sourceId}:L2=running`,
+      `single-step:${source.sourceId}:L3=pending`,
+    ],
+  );
+  assert.equal(running.rows[0]?.status, 'running');
+  assert.equal(running.rows[0]?.detail, '检测中');
+  assert.equal(running.rows.some((row) => row.kind === 'actions'), false);
+
+  settle(networkReceipt(source.sourceId, version));
+  await run;
+  const done = session.snapshot();
+  assert.equal(done.running, false);
+  assert.equal(done.footerState.phase, 'done');
+  assert.equal(done.summary.failed, 1);
+  assert.equal(done.summary.network, 1);
+  assert.deepEqual(done.rows.map((row) => `${row.id}=${row.status}`), [
+    `single-summary:${source.sourceId}=network`,
+    `single-step:${source.sourceId}:L1=pass`,
+    `single-step:${source.sourceId}:L2=fail`,
+    `single-step:${source.sourceId}:L3=blocked`,
+    `single-error:${source.sourceId}=network`,
+    `single-log:${source.sourceId}:0=fail`,
+    `single-actions:${source.sourceId}=network`,
+  ]);
+  assert.equal(new Set(done.rows.map((row) => row.id)).size, done.rows.length);
+  assert.equal(done.rows.find((row) => row.id === `single-summary:${source.sourceId}`)?.detail, '网络异常');
+  assert.equal(done.rows.find((row) => row.id === `single-step:${source.sourceId}:L2`)?.detail, 'fail · network');
+  assert.equal(done.rows.find((row) => row.id === `single-error:${source.sourceId}`)?.detail, 'L2: host HTTP failed: timeout');
+  assert.equal(done.rows.find((row) => row.id === `single-log:${source.sourceId}:0`)?.title, '[Core] L2 timeout');
+  const actions = done.rows.find((row) => row.id === `single-actions:${source.sourceId}`);
+  assert.ok(actions);
+  assert.equal(actions.enabled, true);
+  assert.equal(actions.actionBusy, false);
+  assert.equal(actions.actionBlocked, false);
+  assert.equal(sourceCheckSheetRowChanged(actions, { ...actions }), false);
+  assert.equal(sourceCheckSheetRowChanged(actions, { ...actions, actionBusy: true }), true);
+  assert.equal(sourceCheckSheetRowChanged(actions, { ...actions, actionBlocked: true }), true);
+  assert.equal(sourceCheckSheetRowChanged(actions, { ...actions, expanded: false }), true);
+
+  const flatRows = sourceCheckRows([source], [source.sourceId], [done.items[0]!.outcome!]);
+  const reportRow = flatRows.find((row) => row.kind === 'report');
+  assert.equal(reportRow?.status, 'fail');
+  assert.equal(reportRow?.detail, 'L2: host HTTP failed: timeout');
+  assert.equal(
+    flatRows.find((row) => row.kind === 'step' && row.text === 'L2')?.detail,
+    done.rows.find((row) => row.id === `single-step:${source.sourceId}:L2`)?.detail,
+  );
+
+  // Single mode keeps its single row visible regardless of the batch filter chip state.
+  session.setFilter('fail');
+  assert.equal(session.snapshot().rows[0]?.id, `single-summary:${source.sourceId}`);
 });
