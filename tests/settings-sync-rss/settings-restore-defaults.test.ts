@@ -473,6 +473,43 @@ test('R18: real ReaderThemeHost recovery barrier executes recoverInterruptedRest
   }
 });
 
+test('R18: startup recovery barrier rejects a stale owner after awaitReady before any recovery hook runs', async () => {
+  ReaderThemeHost.detach();
+  const counts = { awaitReady: 0, sync: 0, restore: 0 };
+  try {
+    installReaderStartupThemeRecoveryBarrier({
+      awaitReady: async () => { counts.awaitReady += 1; },
+      isCurrent: () => false,
+      recoverSync: async () => { counts.sync += 1; return false; },
+      recoverRestoreDefaults: async () => { counts.restore += 1; return false; },
+    });
+    await assert.rejects(() => ReaderThemeHost.prepareUserChange(), /CONFIGURATION_OWNER_CHANGED/);
+    assert.deepEqual(counts, { awaitReady: 1, sync: 0, restore: 0 });
+    await assert.rejects(() => ReaderThemeHost.prepareUserChange(), /CONFIGURATION_OWNER_CHANGED/);
+    assert.deepEqual(counts, { awaitReady: 2, sync: 0, restore: 0 });
+  } finally {
+    ReaderThemeHost.detach();
+  }
+});
+
+test('R18: startup recovery barrier rejects a stale owner after recoverSync before restore-defaults recovery runs', async () => {
+  ReaderThemeHost.detach();
+  const counts = { awaitReady: 0, sync: 0, restore: 0 };
+  let current = true;
+  try {
+    installReaderStartupThemeRecoveryBarrier({
+      awaitReady: async () => { counts.awaitReady += 1; },
+      isCurrent: () => current,
+      recoverSync: async () => { counts.sync += 1; current = false; return false; },
+      recoverRestoreDefaults: async () => { counts.restore += 1; return false; },
+    });
+    await assert.rejects(() => ReaderThemeHost.prepareUserChange(), /CONFIGURATION_OWNER_CHANGED/);
+    assert.deepEqual(counts, { awaitReady: 1, sync: 1, restore: 0 });
+  } finally {
+    ReaderThemeHost.detach();
+  }
+});
+
 test('R18: startup recovery single-flight coalesces recovery probes without swallowing subsequent explicit resets', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'reader-r18-singleflight-'));
   const owner = new FakeRuntimeOwner(dir);

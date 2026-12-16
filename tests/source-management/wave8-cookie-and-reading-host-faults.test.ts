@@ -206,3 +206,32 @@ test('H-4169-4: ReadingEntryPreparation accepts deferred sourceSwitchPending (wi
   await prep.preparePersistedShelf('rev-1', async () => [seed], () => true);
   assert.equal(idx, 3);
 });
+
+test('H-4169-4: ReadingEntryPreparation accepts sourceSwitchPending without a chapter index and retries the same incomplete revision', async () => {
+  const responses: Record<string, unknown>[] = [
+    { sourceId: 's1', bookId: 'b1', kind: 'deferred', reason: 'sourceSwitchPending', chapterIndex: null },
+    { sourceId: 's1', bookId: 'b1', kind: 'deferred', reason: 'sourceSwitchPending', chapterIndex: 4 },
+    { sourceId: 's1', bookId: 'b1', kind: 'deferred', reason: 'contentChanged', chapterIndex: 2 },
+    { sourceId: 's1', bookId: 'b1', kind: 'ready', reason: 'prepared', chapterIndex: 2 },
+  ];
+  let idx = 0;
+  const seed = { sourceId: 's1', bookId: 'b1', title: 'B', author: 'A', addedAt: 1, contentKind: 'text' as const };
+  const prep = new ReadingEntryPreparation({
+    supportsCoreCapability: (cap: string) => cap === 'reading.entry.prepare.v1',
+    bookAcquisitions: () => ({
+      request: async () => ({
+        data: responses[Math.min(idx++, responses.length - 1)] as JsonObject,
+      }),
+    }),
+  } as never);
+
+  // A deferred sourceSwitchPending without a chapter index is accepted without throwing.
+  await prep.preparePersistedShelf('rev-1', async () => [seed], () => true);
+  assert.equal(idx, 3);
+  // The incomplete same revision is retried on the next admission instead of being retired.
+  await prep.preparePersistedShelf('rev-1', async () => [seed], () => true);
+  assert.equal(idx, 6);
+  // Once all three offsets are complete, another same-revision admission is a no-op.
+  await prep.preparePersistedShelf('rev-1', async () => [seed], () => true);
+  assert.equal(idx, 6);
+});

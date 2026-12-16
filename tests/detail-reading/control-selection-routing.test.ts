@@ -115,6 +115,20 @@ test('explicit chapter selection shares the generation while retaining its own o
   await setImmediate();
 });
 
+test('an explicitly deferred selection whose own current check fails does not dispatch in the same generation', async () => {
+  const reader = catalogFixture();
+  let dispatches = 0;
+  reader.host.deferSelection(() => ({ isCurrent: () => false, dispatch: () => { dispatches += 1; } }));
+  reader.deferred[0].resolve();
+  await setImmediate();
+  assert.equal(dispatches, 0);
+  reader.host.deferSelection(() => ({ isCurrent: () => true, dispatch: () => { dispatches += 1; } }));
+  reader.deferred[1].resolve();
+  await setImmediate();
+  assert.equal(dispatches, 1);
+  assert.deepEqual(reader.warnings, []);
+});
+
 test('bookmark and search offsets retain independent body proof and catalogue ownership', () => {
   const target: ReaderDirectoryTargetProof = { sourceId: 'remote', bookId: 'book', catalogRevision: 'catalog',
     structureRevision: 'directories', nodeId: 'chapter-5', chapterIndex: 5, url: 'https://example.test/chapter' };

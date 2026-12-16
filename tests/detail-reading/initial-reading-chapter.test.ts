@@ -183,6 +183,25 @@ test('retiring the selection ignores a rejected snapshot and does not read a fal
   await operation;
 });
 
+test('a returned snapshot that is no longer current alone falls back to the full directory', async () => {
+  const stale: ReadingEntrySnapshot = { ...snapshot(), isCurrent: () => false };
+  const events: string[] = [];
+  const session = gateway({ loadEntrySnapshot: async () => stale });
+  await loadInitialReading(12, host({
+    activeGateway: () => session,
+    loadToc: async () => { events.push('toc'); return toc; },
+    admitFullToc: () => { events.push('admit full'); },
+    admitSnapshotToc: () => { events.push('admit snapshot'); return true; },
+    restoreProgress: (progress) => { assert.equal(progress, missing); events.push('restore'); },
+    openInitialChapter: async (request) => {
+      assert.equal(request.chapterIndex, 5);
+      assert.equal(request.offset, undefined);
+      events.push('open');
+    },
+  }));
+  assert.deepEqual(events, ['toc', 'admit full', 'restore', 'open']);
+});
+
 test('an expired prepared session retires before rebuilding and reuses the original layout barrier', async () => {
   const layoutReady = Promise.resolve();
   const events: string[] = [];
