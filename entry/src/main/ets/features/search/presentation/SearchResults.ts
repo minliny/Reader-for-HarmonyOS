@@ -1,9 +1,9 @@
-import { bookAuthorIdentity, bookIdentityText, bookTitleAuthorKey } from '../../../app/library/BookAuthorMetadata';
+import { bookAuthorIdentity, bookIdentityText } from '../../../app/library/BookAuthorMetadata';
 import { acquisitionCandidateRank } from '../../../app/library/BookAcquisitionPresentation';
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import { bookshelfMediaWorkKey } from '../../../common/BookshelfBookIdentity';
 import { readerMediaIdentity } from '../../../common/ReaderSourceCategory';
-import type { SearchBook } from '../../../common/SearchContracts';
+import { searchBookKey, type SearchBook } from '../../../common/SearchContracts';
 
 // A fast submit and edit can return to input before ArkUI rebinds the header owner.
 export class SearchInputOpening {
@@ -43,17 +43,13 @@ export interface SearchResultRow {
   inBookshelf: boolean;
 }
 
-export function searchBookKey(book: SearchBook): string { return searchIdentity(book.sourceId, book.bookId); }
-
-function searchIdentity(sourceId: string, bookId: string): string { return JSON.stringify([sourceId, bookId]); }
-
 export function searchWorkKey(book: SearchBook): string {
   if (book.sourceId === 'local') return `local:${book.bookId}`;
   const isManga = book.category === 'comic';
   const title = bookIdentityText(book.title);
   const author = bookAuthorIdentity(book.author, book.authorIdentity, book.sourceRuleVersion);
   if (title.length === 0 || author.length === 0) {
-    return `online:${readerMediaIdentity(isManga, `unique:${searchIdentity(book.sourceId, book.bookId)}`)}`;
+    return `online:${readerMediaIdentity(isManga, `unique:${searchBookKey(book.sourceId, book.bookId)}`)}`;
   }
   return `online:${readerMediaIdentity(isManga, `${title}\u0000${author}`)}`;
 }
@@ -81,13 +77,13 @@ export function groupedSearchResults(books: SearchBook[], shelf: ShelfBook[], ke
   priorKeys: string[] = []): SearchResultRow[] {
   const exact = new Set<string>(), savedWorks = new Set<string>();
   for (const book of shelf) {
-    exact.add(searchIdentity(book.sourceId, book.bookId));
+    exact.add(searchBookKey(book.sourceId, book.bookId));
     const key = bookshelfMediaWorkKey(book.title, book.author, book.contentKind);
     if (book.sourceId !== 'local' && key !== undefined) savedWorks.add(`online:${key}`);
   }
   const groups = new Map<string, SearchResultRow>(), seen = new Set<string>();
   for (const book of books) {
-    const identity = searchBookKey(book);
+    const identity = searchBookKey(book.sourceId, book.bookId);
     if (seen.has(identity)) continue;
     seen.add(identity);
     const key = searchWorkKey(book);
@@ -115,48 +111,4 @@ export function groupedSearchResults(books: SearchBook[], shelf: ShelfBook[], ke
     return rankA - rankB ||
       (a.variants[0].admittedOrder ?? 0) - (b.variants[0].admittedOrder ?? 0) || a.key.localeCompare(b.key);
   });
-}
-
-export type SearchContentType = '全部类型' | '小说' | '漫画';
-
-export class SearchReturnState {
-  revision: number = 0;
-  pageRevision: number = 0;
-  keywordDraft: string = '';
-  category: string = '全部';
-  contentType: SearchContentType = '全部类型';
-  shownKeys: string[] = [];
-  anchorIndex: number = 0;
-  private detailKey: string = '';
-  private returnKey: string = '';
-
-  reset(keyword: string = ''): void {
-    this.revision += 1;
-    this.pageRevision += 1;
-    this.keywordDraft = keyword;
-    this.category = '全部';
-    this.contentType = '全部类型';
-    this.shownKeys = [];
-    this.anchorIndex = 0;
-    this.detailKey = '';
-    this.returnKey = '';
-  }
-
-  updateShownKeys(keys: string[]): void {
-    // A reader already at the top should see the newly promoted match.
-    const anchor = this.anchorIndex > 0 ? this.shownKeys[this.anchorIndex] : undefined;
-    this.shownKeys = keys;
-    this.anchorIndex = anchor === undefined ? 0 : Math.max(0, keys.indexOf(anchor));
-  }
-
-  rememberDetailResult(key: string): void { this.detailKey = key; }
-  returnFromDetail(): void {
-    this.returnKey = this.detailKey;
-    this.detailKey = '';
-  }
-  takeReturningResult(): string {
-    const key = this.returnKey;
-    this.returnKey = '';
-    return key;
-  }
 }

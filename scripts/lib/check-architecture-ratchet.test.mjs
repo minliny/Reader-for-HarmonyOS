@@ -43,6 +43,160 @@ test('committed HarmonyOS baseline passes hardened ratchet without inflating obs
   const result = checkArchitectureRatchet(REPO_ROOT, baseline);
   assert.equal(result.ok, true, result.violations.join('\n'));
   assert.ok(result.summary.invariants.observedMaxProdFileLines >= 2473);
+  assert.equal(result.summary.invariants.featureApplicationToPresentation, 0);
+});
+
+test('same-feature application cannot load presentation even after rewriting the baseline', () => {
+  withSyntheticRepo({
+    'features/search/application/Host.ts': "import { key } from '../presentation/Results';\nexport const id = key;\n",
+    'features/search/presentation/Results.ts': 'export const key = 1;\n',
+  }, (dir) => {
+    const isolatedCli = join(dir, 'scripts/check-architecture-ratchet.mjs');
+    mkdirSync(join(dir, 'scripts'), { recursive: true });
+    copyFileSync(CLI_PATH, isolatedCli);
+    const rewrite = spawnSync(process.execPath, [isolatedCli, '--write-baseline'], { cwd: dir, encoding: 'utf8' });
+    assert.equal(rewrite.status, 0, rewrite.stderr);
+    const check = spawnSync(process.execPath, [isolatedCli], { cwd: dir, encoding: 'utf8' });
+    assert.equal(check.status, 1, check.stderr);
+    const result = JSON.parse(check.stdout);
+    assert.equal(result.status, 'FAIL');
+    assert.equal(result.summary.invariants.featureApplicationToPresentation, 1);
+    assert.ok(result.violations.some(v => v.includes('featureApplicationToPresentation') &&
+      v.includes('features/search/application/Host.ts -> features/search/presentation/Results.ts')));
+  });
+});
+
+test('application follows value re-exports through barrels and keeps type and cross-feature imports separate', () => {
+  withSyntheticRepo({
+    'features/search/presentation/Results.ets': 'export type Row = number;\nexport const key = 1;\n',
+    'features/search/presentation/Index.ts': "export * from '../application/Model';\n",
+    'features/search/application/Model.ts': 'export const model = 1;\n',
+    'features/settings/presentation/Nav.ts': 'export const nav = 1;\n',
+    'features/search/application/Legal.ts': [
+      "import type { Row } from '../presentation/Results';",
+      "import { type Row as Alias } from '../presentation/Results.ets';",
+      "export type { Row as Other } from '../presentation/Results';",
+      "import { model } from './Model';",
+      "import { nav } from '../../settings/presentation/Nav';",
+      'export const result: Row = model + nav;',
+    ].join('\n'),
+    'features/search/data/index.ts': "export * from './Bridge';\n",
+    'features/search/data/Bridge.ts': [
+      "export { type Row, key } from '../presentation/Results.ets';",
+      "export * from '../presentation/Index';",
+    ].join('\n'),
+  }, (dir, etsRoot) => {
+    const baseline = scanArchitectureMetrics(dir);
+    assert.equal(checkArchitectureRatchet(dir, baseline).ok, true);
+    assert.deepEqual(baseline.crossFeatureEdges, { 'search->settings': 1 });
+    writeSource(etsRoot, 'features/search/application/Barrel.ts', "import { key } from '../data';\n");
+    writeSource(etsRoot, 'features/search/application/Mixed.ts', "import { type Row, key } from '../presentation/Results.ets';\n");
+    writeSource(etsRoot, 'features/search/application/Reexport.ts', "export { key } from '../presentation/Results';\n");
+    writeSource(etsRoot, 'features/search/application/SideEffect.ets', "import '../presentation/Results';\n");
+    const metrics = scanArchitectureMetrics(dir);
+    assert.deepEqual(metrics.invariants.featureApplicationToPresentation.edges, [
+      'features/search/application/Barrel.ts -> features/search/presentation/Index.ts',
+      'features/search/application/Barrel.ts -> features/search/presentation/Results.ets',
+      'features/search/application/Mixed.ts -> features/search/presentation/Results.ets',
+      'features/search/application/Reexport.ts -> features/search/presentation/Results.ets',
+      'features/search/application/SideEffect.ets -> features/search/presentation/Results.ets',
+    ]);
+    assert.deepEqual(metrics.crossFeatureEdges, baseline.crossFeatureEdges);
+    assert.deepEqual(metrics.crossFeatureEdgesByFile, baseline.crossFeatureEdgesByFile);
+    assert.equal(checkArchitectureRatchet(dir, baseline).ok, false);
+  });
+});
+
+test('static imports ignore template, string and comment text and retain type-only clauses', () => {
+  withSyntheticRepo({
+    'features/search/presentation/Results.ts': 'export type Row = string;\n',
+    'features/search/application/Host.ts': [
+      "import type { Row } from '../presentation/Results';",
+      "export{type Row as Alias}from'../presentation/Results';",
+      "export type*as Types from'../presentation/Results';",
+      "const message: Row = `sample",
+      "import '../presentation/Results';",
+      "export { key } from '../../settings/presentation/Results';",
+      "`;",
+      "const text = \"import '../presentation/Results';\";",
+      "/* import '../presentation/Results'; */",
+      "// import '../presentation/Results';",
+    ].join('\n'),
+  }, dir => {
+    const metrics = scanArchitectureMetrics(dir);
+    assert.deepEqual(metrics.invariants.featureApplicationToPresentation.edges, []);
+    assert.deepEqual(metrics.crossFeatureEdges, {});
+    assert.equal(metrics.invariants.observedMaxImportsPerFile, 1);
+  });
+});
+
+test('static imports include compact, same-line and comment-separated value declarations', () => {
+  withSyntheticRepo({
+    'features/search/presentation/Results.ts': 'export const key = 1, type = 2;\n',
+    'features/search/application/Model.ts': 'export const model = 2;\n',
+    'features/search/application/Alias.ts': "import{type as key}from'../presentation/Results';",
+    'features/search/application/Compact.ts': "import{key}from'../presentation/Results';",
+    'features/search/application/Export.ts': "export*as results from'../presentation/Results';",
+    'features/search/application/Inline.ts': "import { model } from './Model'; import { key } from '../presentation/Results';",
+    'features/search/application/Namespace.ts': "import*as results from'../presentation/Results';",
+    'features/search/application/Side.ets': "import './Model'; import'../presentation/Results';",
+    'features/search/application/Split.ts': "import/* note */{ key }from/* note */'../presentation/Results';",
+  }, dir => {
+    const metrics = scanArchitectureMetrics(dir);
+    assert.deepEqual(metrics.invariants.featureApplicationToPresentation.edges, [
+      'features/search/application/Alias.ts -> features/search/presentation/Results.ts',
+      'features/search/application/Compact.ts -> features/search/presentation/Results.ts',
+      'features/search/application/Export.ts -> features/search/presentation/Results.ts',
+      'features/search/application/Inline.ts -> features/search/presentation/Results.ts',
+      'features/search/application/Namespace.ts -> features/search/presentation/Results.ts',
+      'features/search/application/Side.ets -> features/search/presentation/Results.ts',
+      'features/search/application/Split.ts -> features/search/presentation/Results.ts',
+    ]);
+    assert.equal(metrics.invariants.observedMaxImportsPerFile, 2);
+  });
+});
+
+test('value re-exports cross mixed and semicolon-free modules without changing cross-feature ownership', () => {
+  withSyntheticRepo({
+    'features/search/application/Host.ts': "import { key } from '../data';",
+    'features/search/application/Other.ts': "import { key } from '../exports';",
+    'features/search/data/index.ts': "export { key } from '../presentation/Results'\nexport type Local = string",
+    'features/search/exports.ts': "export { model } from './Model'\nexport { key } from './presentation/Results'",
+    'features/search/Model.ts': 'export const model = 1;',
+    'features/search/presentation/Results.ts': 'export const key = 2;',
+    'features/settings/application/Consumer.ts': "import { key } from '../../search/data';",
+  }, dir => {
+    const metrics = scanArchitectureMetrics(dir);
+    assert.deepEqual(metrics.invariants.featureApplicationToPresentation.edges, [
+      'features/search/application/Host.ts -> features/search/presentation/Results.ts',
+      'features/search/application/Other.ts -> features/search/presentation/Results.ts',
+    ]);
+    assert.deepEqual(metrics.crossFeatureEdges, { 'settings->search': 1 });
+  });
+});
+
+test('mixed re-export cycles terminate and only value exports introduce presentation dependencies', () => {
+  withSyntheticRepo({
+    'features/search/application/Host.ts': "import { key } from '../data/A';",
+    'features/search/data/A.ts': "export * from './B'; export const local = 1;",
+    'features/search/data/B.ts': [
+      "export * from './A';",
+      "export{key}from'../presentation/Results';",
+      "export { type Row } from '../presentation/Types';",
+      "export { nav } from '../../settings/presentation/Nav';",
+    ].join('\n'),
+    'features/search/presentation/Results.ts': 'export const key = 1;',
+    'features/search/presentation/Types.ts': 'export type Row = string;',
+    'features/settings/presentation/Nav.ts': 'export const nav = 2;',
+  }, dir => {
+    const metrics = scanArchitectureMetrics(dir);
+    assert.deepEqual(metrics.invariants.featureApplicationToPresentation.edges, [
+      'features/search/application/Host.ts -> features/search/presentation/Results.ts',
+    ]);
+    assert.equal(metrics.invariants.runtimeValueCycles.count, 1);
+    assert.deepEqual(metrics.crossFeatureEdges, { 'search->settings': 2 });
+    assert.equal(metrics.crossFeatureEdgesByFile['features/search/application/Host.ts'], undefined);
+  });
 });
 
 test('single-file regression swap loopholes (equal-sum, lower-max, and file-set swaps) fail deterministically', () => {

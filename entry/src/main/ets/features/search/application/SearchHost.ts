@@ -2,10 +2,54 @@ import { BookSearchPageProgress } from '../../../app/library/BookSearchPageProgr
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import type { BookAcquisitionChange } from '../../../common/reading/ReadingFlowTypes';
 import { readerSourceCategoryIsReadable } from '../../../common/ReaderSourceCategory';
-import { SearchReturnState, searchBookKey } from '../presentation/SearchResults';
+import { searchBookKey } from '../../../common/SearchContracts';
 import {
   SearchGateway, type SearchBook, type SearchCore, type SearchOutcome, type SearchSource, type SearchWorkCompletion,
 } from './SearchGateway';
+
+export type SearchContentType = '全部类型' | '小说' | '漫画';
+
+export class SearchReturnState {
+  revision: number = 0;
+  pageRevision: number = 0;
+  keywordDraft: string = '';
+  category: string = '全部';
+  contentType: SearchContentType = '全部类型';
+  shownKeys: string[] = [];
+  anchorIndex: number = 0;
+  private detailKey: string = '';
+  private returnKey: string = '';
+
+  reset(keyword: string = ''): void {
+    this.revision += 1;
+    this.pageRevision += 1;
+    this.keywordDraft = keyword;
+    this.category = '全部';
+    this.contentType = '全部类型';
+    this.shownKeys = [];
+    this.anchorIndex = 0;
+    this.detailKey = '';
+    this.returnKey = '';
+  }
+
+  updateShownKeys(keys: string[]): void {
+    // A reader already at the top should see the newly promoted match.
+    const anchor = this.anchorIndex > 0 ? this.shownKeys[this.anchorIndex] : undefined;
+    this.shownKeys = keys;
+    this.anchorIndex = anchor === undefined ? 0 : Math.max(0, keys.indexOf(anchor));
+  }
+
+  rememberDetailResult(key: string): void { this.detailKey = key; }
+  returnFromDetail(): void {
+    this.returnKey = this.detailKey;
+    this.detailKey = '';
+  }
+  takeReturningResult(): string {
+    const key = this.returnKey;
+    this.returnKey = '';
+    return key;
+  }
+}
 
 export interface SearchWriteLease { generation: number; session: number; active: boolean; }
 export type SearchReadState = 'loading' | 'ready' | 'failed';
@@ -329,19 +373,19 @@ export class SearchHost {
     if (run === undefined) return;
     const books: SearchBook[] = [];
     for (const identity of change.identities) {
-      const book = run.books.get(JSON.stringify([identity.sourceId, identity.bookId]));
+      const book = run.books.get(searchBookKey(identity.sourceId, identity.bookId));
       if (book !== undefined && book.sourceId !== 'local') books.push(book);
     }
     if (books.length === 0) return;
     const expectedTokens = new Map<string, number>();
     for (const book of books) {
-      const bookKey = searchBookKey(book);
+      const bookKey = searchBookKey(book.sourceId, book.bookId);
       const nextToken = (this.metadataTokens.get(bookKey) ?? 0) + 1;
       this.metadataTokens.set(bookKey, nextToken);
       expectedTokens.set(bookKey, nextToken);
     }
     const isCurrentBook = (book: SearchBook): boolean => {
-      const bookKey = searchBookKey(book);
+      const bookKey = searchBookKey(book.sourceId, book.bookId);
       return this.run === run && this.metadataTokens.get(bookKey) === expectedTokens.get(bookKey);
     };
     const current = (): boolean => this.run === run && books.some(isCurrentBook);
@@ -353,17 +397,17 @@ export class SearchHost {
     for (let start = 0; start < books.length && current(); start += 128) {
       try {
         const admitted = books.slice(start, start + 128).filter((book: SearchBook): boolean => {
-          const bookKey = searchBookKey(book);
+          const bookKey = searchBookKey(book.sourceId, book.bookId);
           return this.run === run && this.metadataTokens.get(bookKey) === expectedTokens.get(bookKey);
         });
         if (admitted.length === 0) continue;
         const updates = await gateway.refreshAdmitted(admitted, current);
         if (!current()) return;
         const original = new Map<string, SearchBook>();
-        for (const book of admitted) original.set(searchBookKey(book), book);
+        for (const book of admitted) original.set(searchBookKey(book.sourceId, book.bookId), book);
         let applied = false;
         for (const book of updates) {
-          const key = searchBookKey(book);
+          const key = searchBookKey(book.sourceId, book.bookId);
           if (this.metadataTokens.get(key) === expectedTokens.get(key) && run.books.get(key) === original.get(key)) {
             run.books.set(key, book);
             applied = true;
@@ -846,7 +890,7 @@ export class SearchHost {
   private admit(run: SearchRun, books: SearchBook[]): number {
     const before = run.books.size;
     for (const book of books) {
-      const key = searchBookKey(book), existing = run.books.get(key);
+      const key = searchBookKey(book.sourceId, book.bookId), existing = run.books.get(key);
       book.admittedOrder = existing?.admittedOrder ?? run.books.size;
       run.books.set(key, book);
     }

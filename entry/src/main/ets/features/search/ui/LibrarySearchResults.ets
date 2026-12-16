@@ -39,12 +39,12 @@ import { ReaderBottomSheet } from '../../../ui/surfaces/ReaderBottomSheet';
 import { ReaderBoundedSurface } from '../../../ui/surfaces/ReaderBoundedSurface';
 import { ReaderBoundedSurfaceHeader } from '../../../ui/surfaces/ReaderBoundedSurfaceHeader';
 import { resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
-import type { SearchSnapshot } from '../application/SearchHost';
+import type { SearchContentType, SearchSnapshot } from '../application/SearchHost';
 import type { SearchBook } from '../application/SearchGateway';
 import {
   LibrarySearchPresentation, projectSearchResultsStatus, type SearchResultsStatusProjection,
 } from '../presentation/LibrarySearchPresentation';
-import { groupedSearchResults, type SearchContentType, type SearchResultRow } from '../presentation/SearchResults';
+import { groupedSearchResults, type SearchResultRow } from '../presentation/SearchResults';
 
 type SearchResultAction = 'reset' | 'retry' | 'sources' | 'more';
 
