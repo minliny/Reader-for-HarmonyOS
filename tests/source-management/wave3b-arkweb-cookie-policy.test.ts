@@ -228,6 +228,27 @@ async function seedFormalLoginCookie(profileId: string, url: string): Promise<vo
   assert.equal(await CookieSessionStore.instance.cookieHeader(profileId, url), 'sid=formal-login');
 }
 
+async function seedCookieForDomain(profileId: string, name: string, value: string, domain: string): Promise<void> {
+  const futureExpiry = new Date(Date.now() + 3600_000).toISOString();
+  await CookieSessionStore.instance.reconcileArkWebCookies(
+    profileId,
+    [],
+    [{
+      name,
+      value,
+      domain,
+      path: '/',
+      expiresAt: futureExpiry,
+      secure: true,
+      httpOnly: true,
+      hostOnly: true,
+    }],
+    undefined,
+    [domain],
+  );
+  assert.equal(await CookieSessionStore.instance.cookieHeader(profileId, `https://${domain}/`), `${name}=${value}`);
+}
+
 function makeBrowserCookie(value: string): StubCookieRecord {
   return {
     name: 'sid',
@@ -1067,3 +1088,296 @@ for (const reason of ['cancel', 'timeout', 'retired', 'revoke', 'other write', '
     });
   });
 }
+
+test('N-05 same executor instance switching cookie profiles seeds only the active profile host and clears the native jar between jobs', async (t) => {
+  resetState();
+  const profileA = 'wave3b-n05-switch-a';
+  const profileB = 'wave3b-n05-switch-b';
+  t.after(async () => {
+    await CookieSessionStore.instance.clearSession(profileA);
+    await CookieSessionStore.instance.clearSession(profileB);
+  });
+  await seedCookieForDomain(profileA, 'sid', 'a-login', 'a.example');
+  await seedCookieForDomain(profileB, 'sid', 'b-login', 'b.example');
+  await seedCookieForDomain(profileB, 'other', 'b-other-domain', 'a.example');
+
+  await withAttachedExecutor(async (executor, getSurface) => {
+    const loadA = once(state.navigation, 'loadUrl', { signal: AbortSignal.timeout(5000) });
+    const evalA = executor.execute({
+      document: { kind: 'url', url: 'https://a.example/page-1' },
+      javaScript: 'document.documentElement.outerHTML',
+      timeoutMillis: 5000,
+      profileId: profileA,
+    }, 9601);
+    await loadA;
+    const seedsA = state.configCookieCalls.map((call) => call.value);
+    assert.ok(seedsA.some((value) => value.includes('sid=a-login')));
+    assert.equal(seedsA.some((value) => value.includes('b-login') || value.includes('b-other-domain')), false);
+    state.cookies = [makeNamedCookie('sid', 'bg-a-mutated', 'a.example')];
+    state.cookieHeaderSync = 'sid=bg-a-mutated';
+    assert.equal(executor.onPageEnd('https://a.example/page-1', getSurface()), true);
+    await evalA;
+    assert.ok(state.clearAllCookiesCalls >= 2, 'Expected native jar cleared before seeding and on job teardown');
+
+    const callsBeforeB = state.configCookieCalls.length;
+    const clearsBeforeB = state.clearAllCookiesCalls;
+    const loadB = once(state.navigation, 'loadUrl', { signal: AbortSignal.timeout(5000) });
+    const evalB = executor.execute({
+      document: { kind: 'url', url: 'https://b.example/page-2' },
+      javaScript: 'document.documentElement.outerHTML',
+      timeoutMillis: 5000,
+      profileId: profileB,
+    }, 9602);
+    await loadB;
+    const seedsB = state.configCookieCalls.slice(callsBeforeB).map((call) => call.value);
+    assert.ok(seedsB.some((value) => value.includes('sid=b-login')));
+    assert.equal(seedsB.some((value) => value.includes('a-login') || value.includes('b-other-domain')), false);
+    assert.ok(state.clearAllCookiesCalls > clearsBeforeB, 'Expected residual native jar cleared before seeding the next profile');
+    state.cookies = [makeNamedCookie('sid', 'bg-b-mutated', 'b.example')];
+    state.cookieHeaderSync = 'sid=bg-b-mutated';
+    assert.equal(executor.onPageEnd('https://b.example/page-2', getSurface()), true);
+    await evalB;
+  });
+
+  assert.equal(await CookieSessionStore.instance.cookieHeader(profileA, 'https://a.example/page-1'), 'sid=a-login');
+  assert.equal(await CookieSessionStore.instance.cookieHeader(profileB, 'https://b.example/page-2'), 'sid=b-login');
+  await HttpExecuteHost.instance.execute({
+    url: 'https://b.example/page-2', method: 'GET', usePlatformCookieJar: true, session: { id: profileB },
+  }, 9603);
+  assert.equal(state.httpRequests.at(-1)?.headers['Cookie'], 'sid=b-login');
+  await HttpExecuteHost.instance.execute({
+    url: 'https://a.example/page-1', method: 'GET', usePlatformCookieJar: true, session: { id: profileA },
+  }, 9604);
+  assert.equal(state.httpRequests.at(-1)?.headers['Cookie'], 'sid=a-login');
+});
+
+test('N-05 queued old interactive login revoked before it starts rejects CANCELLED without loading, seeding, or committing', { timeout: 10000 }, async (t) => {
+  resetState();
+  const activeProfile = 'wave3b-n05-queued-active';
+  const oldProfile = 'wave3b-n05-queued-old';
+  const loginUrl = 'https://source.example/login';
+  const oldLoginUrl = 'https://source.example/old-login';
+  t.after(async () => {
+    await CookieSessionStore.instance.clearSession(activeProfile);
+    await CookieSessionStore.instance.clearSession(oldProfile);
+  });
+  await seedCookieForDomain(activeProfile, 'sid', 'active-formal', 'source.example');
+  await seedCookieForDomain(oldProfile, 'sid', 'old-formal', 'source.example');
+
+  await withAttachedExecutor(async (executor, getSurface) => {
+    const loadUrls: string[] = [];
+    const onLoad = (url: string): void => { loadUrls.push(url); };
+    state.navigation.on('loadUrl', onLoad);
+    try {
+      const activeLoad = once(state.navigation, 'loadUrl', { signal: AbortSignal.timeout(5000) });
+      const activePromise = executor.openInteractive(loginUrl, activeProfile, 'Login', () => true, undefined, 9611);
+      await activeLoad;
+      const activeSurface = getSurface();
+      assert.equal(executor.observeDiagnosticPageBegin(loginUrl, activeSurface), true);
+      assert.equal(executor.onPageEnd(loginUrl, activeSurface), true);
+
+      const oldPromise = executor.openInteractive(oldLoginUrl, oldProfile, 'Old Login', () => true, undefined, 9612);
+      void oldPromise.catch(() => undefined);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.equal(loadUrls.includes(oldLoginUrl), false, 'Queued login must not start while another interactive job is active');
+
+      await CookieSessionStore.instance.clearSession(oldProfile);
+      assert.ok(CookieSessionStore.instance.sessionGeneration(oldProfile) >= 1);
+      assert.equal(await CookieSessionStore.instance.cookieHeader(oldProfile, oldLoginUrl), '');
+
+      state.cookies = [makeBrowserCookie('active-committed')];
+      executor.finishInteractive(activeSurface);
+      const activeResult = await activePromise;
+      assert.equal(activeResult['finalUrl'], loginUrl);
+      assert.equal(await CookieSessionStore.instance.cookieHeader(activeProfile, loginUrl), 'sid=active-committed');
+
+      const oldOutcome = await Promise.race([
+        oldPromise.then(() => 'resolved', (error: { code?: string }) => 'rejected:' + (error?.code ?? 'unknown')),
+        new Promise<string>((resolve) => setTimeout(() => resolve('still-pending'), 400)),
+      ]);
+      assert.equal(oldOutcome, 'rejected:CANCELLED');
+      assert.equal(loadUrls.includes(oldLoginUrl), false, 'Revoked queued login must not load its URL');
+      assert.equal(state.configCookieCalls.some((call) => call.value.includes('old-formal')), false);
+      assert.equal(await CookieSessionStore.instance.cookieHeader(oldProfile, oldLoginUrl), '');
+      assert.equal(await CookieSessionStore.instance.cookieHeader(activeProfile, loginUrl), 'sid=active-committed');
+    } finally {
+      state.navigation.off('loadUrl', onLoad);
+      executor.cancel(9612);
+    }
+  });
+});
+
+test('N-05 clearSession immediately followed by a reopened interactive login starts from the cleared generation and commits fresh cookies', { timeout: 10000 }, async (t) => {
+  resetState();
+  const profile = 'wave3b-n05-clear-reopen';
+  const loginUrl = 'https://source.example/login';
+  t.after(() => CookieSessionStore.instance.clearSession(profile));
+  await seedFormalLoginCookie(profile, loginUrl);
+
+  await withAttachedExecutor(async (executor, getSurface) => {
+    const oldLoad = once(state.navigation, 'loadUrl', { signal: AbortSignal.timeout(5000) });
+    const oldPromise = executor.openInteractive(loginUrl, profile, 'Login', () => true, undefined, 9621);
+    const oldAssert = assert.rejects(oldPromise, { code: 'CANCELLED' });
+    await oldLoad;
+    const oldSurface = getSurface();
+    assert.equal(executor.observeDiagnosticPageBegin(loginUrl, oldSurface), true);
+    assert.equal(executor.onPageEnd(loginUrl, oldSurface), true);
+    const callsAfterOldSeed = state.configCookieCalls.length;
+    assert.ok(state.configCookieCalls.some((call) => call.value.includes('sid=formal-login')));
+
+    // Clear and immediately reopen before the durable clear is awaited.
+    const clearing = CookieSessionStore.instance.clearSession(profile);
+    const generationAfterClear = CookieSessionStore.instance.sessionGeneration(profile);
+    const reopenedLoad = once(state.navigation, 'loadUrl', { signal: AbortSignal.timeout(5000) });
+    void reopenedLoad.catch(() => undefined);
+    const reopenedPromise = executor.openInteractive(loginUrl, profile, 'Login', () => true, undefined, 9622);
+    void reopenedPromise.catch(() => undefined);
+    await clearing;
+    await oldAssert;
+    assert.equal(await CookieSessionStore.instance.cookieHeader(profile, loginUrl), '');
+
+    const reopenedOutcome = await Promise.race([
+      reopenedPromise.then(() => 'resolved', (error: { code?: string }) => 'rejected:' + (error?.code ?? 'unknown')),
+      reopenedLoad.then(() => 'loaded'),
+    ]);
+    assert.equal(reopenedOutcome, 'loaded');
+    await reopenedLoad;
+    const reopenedSurface = getSurface();
+    assert.notEqual(reopenedSurface.id, oldSurface.id);
+    assert.equal(CookieSessionStore.instance.sessionGeneration(profile), generationAfterClear);
+    assert.equal(state.configCookieCalls.length, callsAfterOldSeed, 'Reopened login must not seed cookies cleared before it started');
+    executor.finishInteractive(oldSurface);
+    assert.equal(executor.observeDiagnosticPageBegin(loginUrl, reopenedSurface), true);
+    assert.equal(executor.onPageEnd(loginUrl, reopenedSurface), true);
+    state.cookies = [makeBrowserCookie('fresh-reopened')];
+    executor.finishInteractive(reopenedSurface);
+    const reopenedResult = await reopenedPromise;
+    assert.equal(reopenedResult['finalUrl'], loginUrl);
+  });
+
+  await checkCredential(profile, 'sid=fresh-reopened');
+});
+
+test('N-05 same-domain background execute queued behind interactive login seeds freshly committed cookies and never writes back', { timeout: 10000 }, async (t) => {
+  resetState();
+  const profile = 'wave3b-n05-same-domain-bg';
+  const loginUrl = 'https://source.example/login';
+  const backgroundUrl = 'https://source.example/chapter-bg';
+  t.after(() => CookieSessionStore.instance.clearSession(profile));
+  await seedFormalLoginCookie(profile, loginUrl);
+
+  await withAttachedExecutor(async (executor, getSurface) => {
+    const intLoad = once(state.navigation, 'loadUrl', { signal: AbortSignal.timeout(5000) });
+    const intPromise = executor.openInteractive(loginUrl, profile, 'Login', () => true, undefined, 9631);
+    await intLoad;
+    const surface = getSurface();
+    assert.equal(executor.observeDiagnosticPageBegin(loginUrl, surface), true);
+    assert.equal(executor.onPageEnd(loginUrl, surface), true);
+    const callsBeforeBackground = state.configCookieCalls.length;
+
+    const bgLoad = once(state.navigation, 'loadUrl', { signal: AbortSignal.timeout(5000) });
+    void bgLoad.catch(() => undefined);
+    const bgEval = executor.execute({
+      document: { kind: 'url', url: backgroundUrl },
+      javaScript: 'document.documentElement.outerHTML',
+      timeoutMillis: 5000,
+      profileId: profile,
+    }, 9632);
+    void bgEval.catch(() => undefined);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(state.configCookieCalls.length, callsBeforeBackground, 'Background job must wait for the active interactive login');
+
+    state.cookies = [makeBrowserCookie('interactive-new'), makeNamedCookie('csrf', 'token-1')];
+    executor.finishInteractive(surface);
+    const intResult = await intPromise;
+    assert.equal(intResult['finalUrl'], loginUrl);
+    assert.equal(await CookieSessionStore.instance.cookieHeader(profile, loginUrl), 'sid=interactive-new; csrf=token-1');
+
+    const bgOutcome = await Promise.race([
+      bgEval.then(() => 'evaluated', (error: { code?: string }) => 'rejected:' + (error?.code ?? 'unknown')),
+      bgLoad.then(() => 'loaded'),
+    ]);
+    assert.equal(bgOutcome, 'loaded');
+    await bgLoad;
+    const bgSurface = getSurface();
+    assert.notEqual(bgSurface.id, surface.id);
+    const backgroundSeeds = state.configCookieCalls.slice(callsBeforeBackground).map((call) => call.value);
+    assert.ok(backgroundSeeds.some((value) => value.includes('sid=interactive-new')));
+    assert.ok(backgroundSeeds.some((value) => value.includes('csrf=token-1')));
+    assert.equal(backgroundSeeds.some((value) => value.includes('formal-login')), false);
+
+    state.cookies = [makeBrowserCookie('bg-mutated')];
+    state.cookieHeaderSync = 'sid=bg-mutated';
+    state.htmlResult = JSON.stringify('<html><body>bg</body></html>');
+    assert.equal(executor.onPageEnd(backgroundUrl, bgSurface), true);
+    const bgResult = await bgEval;
+    assert.equal(bgResult['finalUrl'], backgroundUrl);
+    assert.ok(state.clearAllCookiesCalls >= 4, 'Expected native jar cleared before each job and on teardown');
+    assert.equal(await CookieSessionStore.instance.cookieHeader(profile, loginUrl), 'sid=interactive-new; csrf=token-1');
+  });
+
+  await checkCredential(profile, 'sid=interactive-new; csrf=token-1');
+});
+
+test('N-05 late callbacks and in-flight cookie capture resolving during cross-host redirect are discarded before fresh cookies commit', { timeout: 10000 }, async (t) => {
+  resetState();
+  const profile = 'wave3b-n05-redirect-late-cookie';
+  const loginUrl = 'https://source.example/login';
+  const redirectUrl = 'https://sso.partner.example/oauth';
+  t.after(() => CookieSessionStore.instance.clearSession(profile));
+  await seedFormalLoginCookie(profile, loginUrl);
+
+  await withAttachedExecutor(async (executor, getSurface) => {
+    const fetchStarted = Promise.withResolvers<void>();
+    const heldFetch = Promise.withResolvers<StubCookieRecord[]>();
+    let holdFetch = true;
+    state.fetchAllCookiesImpl = () => {
+      if (holdFetch) {
+        holdFetch = false;
+        fetchStarted.resolve();
+        return heldFetch.promise;
+      }
+      return Promise.resolve(state.cookies);
+    };
+
+    let settled = false;
+    const initialLoad = once(state.navigation, 'loadUrl', { signal: AbortSignal.timeout(5000) });
+    const loginPromise = executor.openInteractive(loginUrl, profile, 'Login', () => true, undefined, 9641)
+      .finally(() => { settled = true; });
+    await initialLoad;
+    const surface = getSurface();
+    assert.equal(executor.observeDiagnosticPageBegin(loginUrl, surface), true);
+    assert.equal(executor.onPageEnd(loginUrl, surface), true);
+
+    state.cookies = [makeBrowserCookie('stale-old-page')];
+    executor.finishInteractive(surface);
+    await fetchStarted.promise;
+
+    // Cross-host redirect is admitted while the old page's cookie capture is in flight.
+    const redirectLoad = once(state.navigation, 'loadUrl', { signal: AbortSignal.timeout(5000) });
+    assert.equal(executor.blockNetworkUrl(redirectUrl, surface, true, 'GET'), true);
+    assert.equal(executor.onPageEnd(loginUrl, surface), false, 'Late old-page pageEnd during redirect admission must be discarded');
+    const [loadedUrl] = await redirectLoad;
+    assert.equal(loadedUrl, redirectUrl);
+
+    // Late old-page native callbacks after the redirect reload must not record an interactive error.
+    executor.onNativeHttpError(loginUrl, true, 403, surface);
+    executor.onNativeError(loginUrl, true, -107, 'net::ERR_SSL_PROTOCOL_ERROR', surface);
+    assert.equal(executor.onPageEnd(loginUrl, surface), false);
+
+    heldFetch.resolve([makeBrowserCookie('stale-old-page')]);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    await new Promise<void>((resolve) => setTimeout(resolve, 50));
+    assert.equal(settled, false, 'Redirect must discard stale in-flight cookie capture instead of completing the old page');
+    assert.equal(await CookieSessionStore.instance.cookieHeader(profile, loginUrl), 'sid=formal-login');
+
+    assert.equal(executor.observeDiagnosticPageBegin(redirectUrl, surface), true);
+    assert.equal(executor.onPageEnd(redirectUrl, surface), true);
+    state.cookies = [makeBrowserCookie('fresh-redirect-cookie')];
+    executor.finishInteractive(surface);
+    const result = await loginPromise;
+    assert.equal(result['finalUrl'], redirectUrl);
+  });
+
+  await checkCredential(profile, 'sid=fresh-redirect-cookie');
+});
