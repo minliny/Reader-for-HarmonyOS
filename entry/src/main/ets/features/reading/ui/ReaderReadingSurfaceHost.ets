@@ -1,5 +1,4 @@
 import { readerTtsFollowActive } from './ReaderTtsPageFollow';
-import { SourceSwitchCompletionOverlay } from '../../source/ui/SourceSwitchCompletionOverlay';
 import { SourceSwitchProgress } from '../../source/ui/SourceSwitchProgress';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import type { ReaderCustomSurfacePaint } from '../../../common/HarmonyCapabilityPolicy';
@@ -332,11 +331,14 @@ export struct ReaderMountedReadingScene {
   @Builder
   private sourceSwitchOverlay() {
     if (this.sourceSwitchVisible || this.overlayState.sourceSwitchRevealOpacity > 0) {
-      SourceSwitchCompletionOverlay({
-        washOpacity: this.overlayState.sourceSwitchRevealOpacity,
-        paperTheme: this.chrome.appearanceSnapshot.activeTheme,
+      // Keep the wash above page content without changing pagination or snapshots.
+      ReaderPaperBackground({
+        theme: this.chrome.appearanceSnapshot.activeTheme,
         expanded: this.expandedLayout,
-      });
+        synchronousImages: true,
+      })
+        .width('100%').height('100%').opacity(this.overlayState.sourceSwitchRevealOpacity)
+        .hitTestBehavior(HitTestMode.None).accessibilityLevel('no');
     }
   }
 
