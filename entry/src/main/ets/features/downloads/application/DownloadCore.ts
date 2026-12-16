@@ -3,11 +3,10 @@ import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
 import { BookRequestNotDispatchedError, type BookRequestOptions } from '../../../common/BookRequestTypes';
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import util from '@ohos.util';
-import { ReadingSessionGateway } from '../../reading/application/ReadingSessionGateway';
 import { registerLibraryActivationCacheReset } from '../../../common/ReaderLibraryActivationRegistry';
 import { MangaSessionGateway as MangaSessionClient } from '../../manga/application/MangaSession';
-import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
-import { readingImageResourcesOf, type ReadingImageResourcesPort } from '../../../common/reading/ReadingFlowTypes';
+import { readingImageResourcesOf, type ReadingDownloadRuntimePort, type ReadingImageResourcesPort } from '../../../common/reading/ReadingFlowTypes';
+import { loadLocalReadingToc } from '../../../common/reading/LocalReadingToc';
 import { readCacheBookStatus, type CacheBookStatus } from '../../../common/reading/RemoteReadingContract';
 import type { LocalReadingDownloadState } from '../../../common/reading/LocalReadingFlowTypes';
 
@@ -108,7 +107,7 @@ function binding(value: unknown): ReceiptBinding | undefined {
 }
 
 export class DownloadCore {
-  private readonly runtime: ReadingGatewayRuntime;
+  private readonly runtime: ReadingDownloadRuntimePort;
   private readonly unregisterActivationReset: () => void;
   private readonly images: ReadingImageResourcesPort;
   private readonly inFlight: Map<string, Original> = new Map();
@@ -116,7 +115,7 @@ export class DownloadCore {
   private readonly completedPrefetch: Map<string, Receipt> = new Map();
   private readonly materialized: Map<string, Set<string>> = new Map();
 
-  constructor(runtime: ReadingGatewayRuntime) {
+  constructor(runtime: ReadingDownloadRuntimePort) {
     this.runtime = runtime;
     this.images = readingImageResourcesOf(runtime);
     this.unregisterActivationReset = registerLibraryActivationCacheReset((): void => {
@@ -650,7 +649,7 @@ export class DownloadCore {
       status.chapters.some(chapter => chapter.mangaManifestVersion !== undefined));
     if (manga) result.kind = 'manga';
     if (book.sourceId === 'local') {
-      const toc = await ReadingSessionGateway.loadLocalToc(this.runtime, book.bookId, current);
+      const toc = await loadLocalReadingToc(this.runtime, book.bookId, current);
       result.chapters = toc.entries.map(row => new DownloadChapter(row.index, row.title, '',
         row.navigable !== false, 'completed', row.navigable !== false));
     } else {

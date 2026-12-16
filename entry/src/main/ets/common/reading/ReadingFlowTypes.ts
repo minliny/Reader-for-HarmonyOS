@@ -4,6 +4,7 @@ import type { ShelfBook } from '@reader/foundation-contracts';
 import type { BookRequestOptions, BookRequestPriority } from '../BookRequestTypes';
 import type { BookAuthorIdentityProof } from '../../app/library/BookAuthorMetadata';
 import type { ReaderDirectoryTargetProof } from './ReaderDirectoryTargetProof';
+import type { ReaderOperationRuntimePort } from '../ReaderRuntimeOwnerPort';
 import type { ReadingSessionChapter } from './ReadingSessionChapter';
 import type {
   RemoteReadingHostCapabilityId,
@@ -354,6 +355,15 @@ export interface ReadingResourceRuntimePort {
 
 export interface ReadingEntryPreparationRuntimePort {
   readingEntryPreparations?(): ReadingEntryPreparationsPort;
+}
+
+/** Runtime surface consumed by download gateways without importing reading session types. */
+export interface ReadingDownloadRuntimePort extends ReaderOperationRuntimePort,
+  ReadingResourceRuntimePort, ReadingEntryPreparationRuntimePort {
+  supportsCoreCapability?(capability: string): boolean;
+  bookAcquisitions?(): ReadingBookAcquisitionPort;
+  requestBook?(method: string, params?: JsonObject, options?: BookRequestOptions,
+    priority?: 'foreground' | 'background'): Promise<ReaderCoreResultEvent>;
 }
 
 export function readingImageResourcesOf(runtime: ReadingResourceRuntimePort): ReadingImageResourcesPort {

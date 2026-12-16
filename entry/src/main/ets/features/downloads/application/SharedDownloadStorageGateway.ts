@@ -5,8 +5,8 @@ import { readerHostFilesDirectory } from '../../../common/diagnostics/ReaderPubl
 import { matchesLibraryActivation, readLibraryActivationState } from '../../../common/ReaderRuntimeOwnerPort';
 import { quarantineCorruptSnapshotFile, replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
 import { registerLibraryActivationCacheReset } from '../../../common/ReaderLibraryActivationRegistry';
+import type { ReaderOperationRuntimePort } from '../../../common/ReaderRuntimeOwnerPort';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
-import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
 import { projectTextOwner } from '../../../platform/reading-resources/ReadingImageDiskCache';
 import type {
   ReadingImageDiskCache, ReadingImageStorageSnapshot, ReadingImageStorageFacts, ReadingTextStorageChapter,
@@ -22,7 +22,9 @@ export interface SharedDownloadStorageProtectionPort {
   captureDownloadStorageValidity?(): () => boolean;
   protectsDownloadStorageChapter?(chapter: ReadingTextStorageChapter): boolean;
 }
-export interface SharedDownloadStorageRuntime extends ReadingGatewayRuntime {}
+export interface SharedDownloadStorageRuntime extends ReaderOperationRuntimePort {
+  supportsCoreCapability?(capability: string): boolean;
+}
 export interface DownloadStorageSummary {
   totalBytes?: number;
   retainedBytes?: number;

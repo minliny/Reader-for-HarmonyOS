@@ -26,7 +26,7 @@ import {
   requireObject,
   requireSafeInteger,
   requireString,
-} from './ReadingRpcCodec';
+} from '../../../common/reading/ReadingRpcCodec';
 
 export type BookmarkRequestGuard = () => boolean;
 

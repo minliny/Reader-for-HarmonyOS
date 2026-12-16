@@ -9,13 +9,13 @@ import {
   type SettingsTextCleanupJournal,
   type SharedDownloadCleanupResult,
   type SharedDownloadStorageBindings,
-  type SharedDownloadStorageRuntime,
 } from '../features/downloads/application/SharedDownloadStorageGateway';
 import type { ReadingImageDiskCache, ReadingTextStorageChapter } from '../platform/reading-resources/ReadingImageDiskCache';
+import type { ReadingDownloadRuntimePort } from '../common/reading/ReadingFlowTypes';
 import { readerForegroundWork } from '../common/ReaderForegroundWork';
 
 export interface ReaderRuntimeDownloadsPorts {
-  readonly runtime: SharedDownloadStorageRuntime;
+  readonly runtime: ReadingDownloadRuntimePort;
   readonly shelf: (current: () => boolean, background: boolean) => Promise<ShelfBook[]>;
   readonly storage: () => ReadingImageDiskCache;
   readonly isCurrentReady: () => boolean;

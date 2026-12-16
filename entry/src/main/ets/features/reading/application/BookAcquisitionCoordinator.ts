@@ -1,6 +1,6 @@
 import { readerForegroundWork } from '../../../common/ReaderForegroundWork';
 import { classifyReadingMutationEffects, mutationScopes, type PreparationMutationScope } from './ReadingPreparationEffects';
-import { objectValue, stringValue } from './ReadingRpcCodec';
+import { objectValue, stringValue } from '../../../common/reading/ReadingRpcCodec';
 import { readBookAuthorIdentity, bookAuthorIdentity, bookIdentityText } from '../../../app/library/BookAuthorMetadata';
 import { classifyReaderSource, readerSourceCategoryIsReadable, type ReaderSourceCategory } from '../../../common/ReaderSourceCategory';
 import { readingImageResourcesOf } from '../../../common/reading/ReadingFlowTypes';

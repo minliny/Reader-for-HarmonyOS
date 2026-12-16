@@ -4,10 +4,10 @@ import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import { MangaDownloadActionsGateway } from '../../manga/application/MangaDownloadActionsGateway';
 import { CacheClearOperationIntentStore } from '../../reading/application/ReadingLegacyOperationDrain';
 import { ReadingOfflineGateway, TextPrefetchSuspended } from '../../reading/application/ReadingOfflineGateway';
-import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
 import {
   readingDownloadsOf,
   readingEntryPreparationsOf,
+  type ReadingDownloadRuntimePort,
   type ReadingDownloadsPort,
   type ReadingEntryPreparationsPort,
 } from '../../../common/reading/ReadingFlowTypes';
@@ -128,14 +128,14 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
   private restoring: boolean = false;
   private error: string = '';
 
-  private readonly runtime: ReadingGatewayRuntime;
+  private readonly runtime: ReadingDownloadRuntimePort;
   private readonly downloads: ReadingDownloadsPort;
   private readonly preparations: ReadingEntryPreparationsPort;
   private readonly ownsRuntime: () => boolean;
   private readonly hasShelfProvider: boolean;
   private readonly shelf: (current: () => boolean, background: boolean) => Promise<ShelfBook[]>;
 
-  constructor(runtime: ReadingGatewayRuntime, ownsRuntime: () => boolean,
+  constructor(runtime: ReadingDownloadRuntimePort, ownsRuntime: () => boolean,
     shelf?: (current: () => boolean, background: boolean) => Promise<ShelfBook[]>) {
     this.runtime = runtime;
     this.foreground = readerForegroundWork(runtime);

@@ -7,7 +7,7 @@ import { readerHostFilesDirectory } from '../../../common/diagnostics/ReaderPubl
 import { openReaderHostPreferences, removeReaderHostPreferencesFromCache, type ReaderHostPreferencesStore } from '../../../app/ReaderHostPreferences';
 import { isCurrentRuntimeOwner } from '../../../app/ReaderRuntimeIdentity';
 import { registerLibraryActivationCacheReset } from '../../../common/ReaderLibraryActivationRegistry';
-import { requireNonNegativeInteger, requireObject, requireString } from './ReadingRpcCodec';
+import { requireNonNegativeInteger, requireObject, requireString } from '../../../common/reading/ReadingRpcCodec';
 
 export interface ReadingRecordIntent {
   readonly acceptanceId: string;

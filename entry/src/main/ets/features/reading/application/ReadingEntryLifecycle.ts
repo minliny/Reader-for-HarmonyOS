@@ -38,7 +38,7 @@ import { ReadingOfflineGateway } from './ReadingOfflineGateway';
 import { BookmarkOperationIntentStore } from './ReadingLegacyOperationDrain';
 import { ReadingPositionGateway } from './ReadingPositionGateway';
 import { ReadingPrefetchHost } from './ReadingPrefetchHost';
-import { requireObject, optionalString } from './ReadingRpcCodec';
+import { requireObject, optionalString } from '../../../common/reading/ReadingRpcCodec';
 import { ReadingSessionGateway } from './ReadingSessionGateway';
 import {
   isLocalBookUnmaterializedError,

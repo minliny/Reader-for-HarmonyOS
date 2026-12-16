@@ -1,44 +1,20 @@
-import type { ReaderOperationRuntimePort } from '../../../common/ReaderRuntimeOwnerPort';
-import type { BookRequestOptions } from '../../../common/BookRequestTypes';
+import type { JsonObject } from '@reader/core-harmony';
 import type { ReadingSessionProgressReceipt } from './ReadingSessionProgressOwner';
-import type { common } from '@kit.AbilityKit';
-import type {
-  JsonObject,
-  ReaderCoreResultEvent,
-} from '@reader/core-harmony';
-import type {
-  RemoteReadingSession,
-  ReadingBookAcquisitionPort,
-  ReadingEntryPreparationRuntimePort,
-  ReadingResourceRuntimePort,
-} from '../../../common/reading/ReadingFlowTypes';
-/** The only Core request surface feature gateways may consume. */
-export interface ReadingGatewayRuntime extends ReaderOperationRuntimePort,
-  ReadingResourceRuntimePort, ReadingEntryPreparationRuntimePort {
+import type { ReadingDownloadRuntimePort } from '../../../common/reading/ReadingFlowTypes';
+
+/** Session-only features extend the request and resource ports shared with downloads. */
+export interface ReadingGatewayRuntime extends ReadingDownloadRuntimePort {
   readonly background?: {
     /** One upgrade drain shared across reading entry and live progress writes. */
     drainLegacyReadingProgress(sourceId?: string, bookId?: string): Promise<ReadingSessionProgressReceipt | undefined>;
     getReadingRecordGateway(): { currentDeviceId(): Promise<string> };
   };
-  /** Existing Ability context supplies only platform IO to finite mutation intents. */
-  getUIAbilityContext?(): common.UIAbilityContext;
   /** Ephemeral debug observation; never part of the persisted reading contract. */
   readonly mangaProbes?: {
     readonly network?: { finish(sourceId: string, bookId: string): void };
   };
   /** Optional preparation has read authority only; foreground gateways own repairs. */
   readonly allowSourceContentCorrection?: boolean;
-  supportsCoreCapability?(capability: string): boolean;
   /** Read one bounded persisted entry through the dedicated storage operation. */
   readPreparedEntryAsync?(params: JsonObject): Promise<JsonObject>;
-  /** Read-only catalog proof for preparation runtimes without acquisition authority. */
-  bookAcquisitions?(): ReadingBookAcquisitionPort;
-  request(
-    method: string,
-    params?: JsonObject,
-    options?: BookRequestOptions,
-  ): Promise<ReaderCoreResultEvent>;
-
-  requestBook?(method: string, params?: JsonObject, options?: BookRequestOptions,
-    priority?: 'foreground' | 'background'): Promise<ReaderCoreResultEvent>;
 }
