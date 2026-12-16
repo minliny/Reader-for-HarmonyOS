@@ -78,7 +78,7 @@ import {
   ReadingPageTurnState,
   ReadingSessionState,
 } from './ReadingRenderState';
-import type { ReadingSessionResources } from './ReadingSessionContext';
+import type { ReaderReadingSurfaceInputs } from './ReadingSessionContext';
 
 export interface ReaderMountedReadingSceneActors {
   readonly turn: ReaderPageTurnController;
@@ -93,7 +93,7 @@ export interface ReaderMountedReadingSceneActors {
 
 export interface ReaderMountedReadingSceneView {
   readonly bookTurnSurfaceId: string;
-  readonly resources: ReadingSessionResources;
+  readonly resources: ReaderReadingSurfaceInputs;
   readonly expanded: () => boolean;
   readonly foreground: () => boolean;
   readonly windowChromeActive: () => boolean;

@@ -137,6 +137,68 @@ interface ReaderControlDirectoryRoute extends ReaderBookControlRoute, ReaderPage
   readonly onCreateChapterStartBookmark: (request: ReaderDirectoryChapterStartBookmarkRequest) => void;
 }
 
+interface ReaderChapterSessionRoute extends ReaderPageLayoutRoute {
+  readonly sourceId: () => string;
+  readonly bookId: () => string;
+  readonly bookKind: () => string | undefined;
+  readonly appForeground: () => boolean;
+  readonly windowChromeActive: () => boolean;
+  readonly chapterSelectionToken: () => number;
+  readonly advanceChapterSelectionToken: () => number;
+  readonly isReaderIdentityCurrent: () => boolean;
+  readonly matchesReaderIdentity: (sourceId: string, bookId: string) => boolean;
+  readonly totalChapters: () => number;
+  readonly confirmChapterPay: ChapterPayDecision;
+  readonly directoryEntries: () => LocalReadingTocEntry[];
+  readonly entryPresentationProvider: () => ReaderRetainedPresentation | undefined;
+  readonly registerExit: () => (() => void) | undefined;
+  readonly positionContextForScope: (
+    scope: RemoteReadingPositionScope | undefined,
+    chapterIndex: number,
+    offset: number,
+    proof?: ReaderDirectoryTargetProof,
+  ) => RemoteReadingPositionContext | undefined;
+  readonly remoteBookSeed: () => RemoteReadingBookSeed | undefined;
+  readonly remoteSession: () => RemoteReadingSession | undefined;
+  readonly requestedBookmarkAnchor: () => ReaderBookmarkAnchorRequest | undefined;
+  readonly requestedChapterIndex: () => number | undefined;
+  readonly resolveSourceSwitchTransactionId: (sourceId: string, bookId: string) => Promise<string | undefined>;
+  readonly sourceSwitchTransactionId: () => string | undefined;
+  readonly onChapterCommitted: (chapter: number, title: string) => void;
+  readonly onDirectoryProjectionChanged: (entries: LocalReadingTocEntry[]) => void;
+  readonly onExit: () => void;
+  readonly onReadingCommitted: (commit: ReadingCommit) => void;
+  readonly onReadingFailure: (source: string, book: string, code: string, kind: RemoteReadingFailureKind) => void;
+  readonly onReadingReady: (chapter: number) => void;
+  readonly onRemoteSessionReady: (session: RemoteReadingSession) => void;
+}
+
+interface ReaderPlaybackAndControlRoute extends ReaderInputRoute, ReaderPageLayoutRoute {
+  readonly sourceId: () => string;
+  readonly bookId: () => string;
+  readonly bookTitle: () => string;
+  readonly bookAuthor: () => string;
+  readonly bookCoverUrl: () => string;
+  readonly chapterSelectionToken: () => number;
+  readonly hasPrefetchListener: () => boolean;
+  readonly isReaderIdentityCurrent: () => boolean;
+  readonly publishPrefetchActivity: (activity: ReadingPrefetchActivity) => void;
+  readonly reduceMotion: () => boolean;
+  readonly bookmarkRecovery: () => ReadingDirectoryRecovery;
+  readonly onContinueBookmarks: (generation: number, presentation: string) => void;
+  readonly onContinueOffline: (generation: number, presentation: string) => void;
+  readonly onReconcileBookmarks: (generation: number, presentation: string) => void;
+  readonly onReconcileOffline: (generation: number, presentation: string) => void;
+  readonly onRollbackReaderTarget: (transactionId: string, scopeId: number) => void;
+  readonly onSwitchSource: (focusId?: string) => void;
+  readonly sourceSwitchCompletion: () => SourceSwitchCompletionPresentation | undefined;
+  readonly sourceSwitchCompletionVisible: () => boolean;
+  readonly sourceSwitchPresentationVisible: () => boolean;
+  readonly sourceSwitchRollbackInFlight: () => boolean;
+  readonly sourceSwitchTransactionId: () => string | undefined;
+  readonly windowChromeOverlayActive: () => boolean;
+}
+
 export interface ReadingSessionRoute extends ReaderPaginationRoute, ReaderPageTurnRoute, ReaderViewportRoute,
   ReaderAuxiliaryRoute, ReaderControlDirectoryRoute {
   readonly bookAuthor: () => string;
@@ -220,6 +282,31 @@ interface ReaderControlDirectoryActors extends ReaderAuxiliaryActors {
   readonly controlGeometry: ReaderControlGeometryHost;
 }
 
+interface ReaderChapterSessionActors extends ReaderPageActors {
+  readonly autoPage: ReaderAutoPageCoordinator;
+  readonly directoryJumpProof: ReaderDirectoryJumpProof;
+  readonly directoryOps: ReaderControlDirectoryOperationsHost;
+  readonly progressProducers: ReaderProgressProducerHost;
+  readonly readingRecordHost: ReaderReadingRecordHost;
+  readonly replaceRuntime: ReaderRuntimeOwner;
+}
+
+interface ReaderPlaybackAndControlActors extends ReaderGeometryActors {
+  readonly autoPage: ReaderAutoPageCoordinator;
+  readonly auxiliaryFlows: ReadingAuxiliaryFlowBridge;
+  readonly chapterWindow: ReadingChapterWindow;
+  readonly controlDirectory: ReaderControlDirectorySession;
+  readonly controlGeometry: ReaderControlGeometryHost;
+  readonly directoryJumpProof: ReaderDirectoryJumpProof;
+  readonly directoryOps: ReaderControlDirectoryOperationsHost;
+  readonly exitProgress: ReadingExitProgressCoordinator;
+  readonly quickSearchPublication: ReaderContentSearchPublication;
+  readonly replacePanel: ReaderControlReplacePanel;
+  readonly replaceRuntime: ReaderRuntimeOwner;
+  readonly transientFeedback: ReaderTransientFeedback;
+  readonly ttsFollow: ReaderTtsPageFollow;
+}
+
 export interface ReadingSessionSharedActors extends ReaderPageTurnActors, ReaderViewportActors, ReaderControlDirectoryActors {
   readonly ttsFollow: ReaderTtsPageFollow;
   readonly auxiliaryFlows: ReadingAuxiliaryFlowBridge;
@@ -245,10 +332,19 @@ export interface ReaderPageTurnInputs extends ReaderSessionInputs<ReaderPageTurn
 export interface ReaderControlDirectoryInputs extends ReaderSessionInputs<ReaderControlDirectoryRoute, ReaderControlDirectoryActors> {
   readonly localSourceId: string;
 }
+export interface ReaderChapterSessionInputs extends ReaderSessionInputs<ReaderChapterSessionRoute, ReaderChapterSessionActors> {
+  readonly localSourceId: string;
+}
+export interface ReaderPlaybackAndControlInputs extends ReaderSessionInputs<ReaderPlaybackAndControlRoute, ReaderPlaybackAndControlActors> {
+  readonly localSourceId: string;
+}
+// The mounted reading surface reads renderState and hands its resources to the control directory session frame.
+export interface ReaderReadingSurfaceInputs extends ReaderControlDirectoryInputs {}
 
 // ArkTS requires the full session to explicitly implement each controller's input.
 export interface ReadingSessionResources extends ReaderPaginationInputs, ReaderPageChromeInputs,
-  ReaderViewportInputs, ReaderAuxiliaryInputs, ReaderPageTurnInputs, ReaderControlDirectoryInputs {
+  ReaderViewportInputs, ReaderAuxiliaryInputs, ReaderPageTurnInputs, ReaderControlDirectoryInputs,
+  ReaderChapterSessionInputs, ReaderPlaybackAndControlInputs, ReaderReadingSurfaceInputs {
   readonly route: ReadingSessionRoute;
   readonly shared: ReadingSessionSharedActors;
 }

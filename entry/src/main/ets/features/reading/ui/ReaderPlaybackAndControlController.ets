@@ -84,7 +84,7 @@ import {
 import type { ReaderTtsFollowTarget } from './ReaderTtsPageFollow';
 import { ReaderUIFrameCallback } from './ReaderUIFrameCallback';
 import type { ReaderPlaybackLaunchMotion } from './ReaderAuxiliarySessionHost';
-import type { ReadingSessionResources } from './ReadingSessionContext';
+import type { ReaderPlaybackAndControlInputs } from './ReadingSessionContext';
 
 const SOURCE_SWITCH_RETRY_MS = 180;
 
@@ -118,7 +118,7 @@ export interface ReaderPlaybackEffects {
 
 /** Control presentation, playback admission, TTS configuration, recovery and source-switch reveal. */
 export class ReaderPlaybackAndControlController {
-  private readonly ctx: ReadingSessionResources;
+  private readonly ctx: ReaderPlaybackAndControlInputs;
   private readonly effects: ReaderPlaybackEffects;
   private readonly launchMotion: ReaderPlaybackLaunchMotion;
   private readonly syncControlWindowChrome: (syncVolumeKey: boolean) => void;
@@ -142,7 +142,7 @@ export class ReaderPlaybackAndControlController {
     return this.ttsBinding?.coordinator;
   }
 
-  constructor(ctx: ReadingSessionResources, launchMotion: ReaderPlaybackLaunchMotion, effects: ReaderPlaybackEffects,
+  constructor(ctx: ReaderPlaybackAndControlInputs, launchMotion: ReaderPlaybackLaunchMotion, effects: ReaderPlaybackEffects,
     syncControlWindowChrome: (syncVolumeKey: boolean) => void, rearmScreenAwake: () => void,
     refreshTtsWindowPolicy: () => void) {
     this.ctx = ctx;

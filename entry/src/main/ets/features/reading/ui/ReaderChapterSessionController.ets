@@ -69,7 +69,7 @@ import { readingFailureHint } from '../presentation/ReadingFailurePresentation';
 import type { ReaderChapterLoadSource } from '../presentation/ReaderChapterPresentationGate';
 import { ReaderUIFrameCallback } from './ReaderUIFrameCallback';
 import { readerRenderStageKind } from './ReaderPageGestureState';
-import type { ReadingSessionResources } from './ReadingSessionContext';
+import type { ReaderChapterSessionInputs } from './ReadingSessionContext';
 
 export interface ReaderChapterEntryPreferences {
   readonly admitCached: () => boolean;
@@ -116,7 +116,7 @@ export interface ReaderChapterEffects {
 
 /** Owns session mount/unmount lifecycle, entry hydration, chapter acquisition, TOC navigation and progress persistence. */
 export class ReaderChapterSessionController {
-  private readonly ctx: ReadingSessionResources;
+  private readonly ctx: ReaderChapterSessionInputs;
   private readonly hydration: ReadingEntryHydrationCoordinator;
 
   private gateway: ReadingSessionGateway | undefined = undefined;
@@ -145,7 +145,7 @@ export class ReaderChapterSessionController {
   private readonly cancelLaunch: () => void;
   private readonly effects: ReaderChapterEffects;
 
-  constructor(ctx: ReadingSessionResources, preferences: ReaderChapterEntryPreferences, cancelLaunch: () => void,
+  constructor(ctx: ReaderChapterSessionInputs, preferences: ReaderChapterEntryPreferences, cancelLaunch: () => void,
     effects: ReaderChapterEffects) {
     this.ctx = ctx;
     this.entryPreferences = preferences;

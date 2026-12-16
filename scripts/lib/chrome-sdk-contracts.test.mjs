@@ -2291,6 +2291,26 @@ test('reading controllers and render decisions accept only the session capabilit
   const page = ['chapterWindow', 'exitProgress', 'pageGeometry'];
   const pagination = [...page, 'directoryJumpProof', 'directoryOps', 'progressProducers'];
   const auxiliary = ['controlDirectory', 'pageGeometry'];
+  const chapterSessionRoute = [
+    ...layout, 'bookKind', 'appForeground', 'windowChromeActive', 'chapterSelectionToken',
+    'advanceChapterSelectionToken', 'isReaderIdentityCurrent', 'matchesReaderIdentity', 'totalChapters',
+    'confirmChapterPay', 'directoryEntries', 'entryPresentationProvider', 'registerExit',
+    'positionContextForScope', 'remoteBookSeed', 'remoteSession', 'requestedBookmarkAnchor',
+    'requestedChapterIndex', 'resolveSourceSwitchTransactionId', 'sourceSwitchTransactionId',
+    'onChapterCommitted', 'onDirectoryProjectionChanged', 'onExit', 'onReadingCommitted',
+    'onReadingFailure', 'onReadingReady', 'onRemoteSessionReady',
+  ];
+  const chapterSessionActors = [...page, 'autoPage', 'directoryJumpProof', 'directoryOps',
+    'progressProducers', 'readingRecordHost', 'replaceRuntime'];
+  const playbackSessionRoute = [...input, ...layout, 'bookTitle', 'bookAuthor', 'bookCoverUrl',
+    'chapterSelectionToken', 'hasPrefetchListener', 'isReaderIdentityCurrent', 'publishPrefetchActivity',
+    'reduceMotion', 'bookmarkRecovery', 'onContinueBookmarks', 'onContinueOffline', 'onReconcileBookmarks',
+    'onReconcileOffline', 'onRollbackReaderTarget', 'onSwitchSource', 'sourceSwitchCompletion',
+    'sourceSwitchCompletionVisible', 'sourceSwitchPresentationVisible', 'sourceSwitchRollbackInFlight',
+    'sourceSwitchTransactionId', 'windowChromeOverlayActive'];
+  const playbackSessionActors = [...auxiliary, 'autoPage', 'auxiliaryFlows', 'chapterWindow', 'controlGeometry',
+    'directoryJumpProof', 'directoryOps', 'exitProgress', 'quickSearchPublication', 'replacePanel',
+    'replaceRuntime', 'transientFeedback', 'ttsFollow'];
   const controllers = [
     ['ReaderPaginationController', [...motion, 'isReaderIdentityCurrent'], pagination],
     ['ReaderPageChromeAndContinuousController', chrome, [...page, 'autoPage']],
@@ -2301,6 +2321,8 @@ test('reading controllers and render decisions accept only the session capabilit
     ['ReaderPageTurnController', [...motion, ...input, 'bookTitle', 'bookmarkIdentity', 'bookmarkRecovery',
       'matchesReaderIdentity', 'onCreateCurrentPageBookmark', 'onTogglePageBookmark'],
     [...pagination, 'autoPage', 'transientFeedback'], ['bookTurnComponentId', 'localSourceId']],
+    ['ReaderChapterSessionController', chapterSessionRoute, chapterSessionActors, ['localSourceId']],
+    ['ReaderPlaybackAndControlController', playbackSessionRoute, playbackSessionActors, ['localSourceId']],
   ];
   const path = name => ui + name + '.ets';
   const files = ['ReaderPageGeometryHost', 'ReadingSessionContext', 'ReadingRenderState', 'LocalReadingExperience',
@@ -2392,6 +2414,96 @@ test('control directory host narrows its inputs to the live session resources it
     ts.isFunctionDeclaration(node) && node.name?.text === 'readerControlFrame'), 'readerControlFrame');
   assert.ok(checker.isTypeAssignableTo(checker.getTypeAtLocation(frameBuilder), checker.getTypeAtLocation(buildFrame)));
   assert.equal(descendants(hostSource, node => ts.isIdentifier(node) && node.text === 'ReadingSessionResources').length, 0);
+});
+
+test('chapter session, playback control and reading surface inputs stay exact, explicit and free of full-session references', () => {
+  const ui = repoRoot + 'entry/src/main/ets/features/reading/ui/';
+  const layout = ['expandedLayout', 'paneHeightHint', 'paneWidthHint', 'uiContext', 'sourceId', 'bookId'];
+  const input = ['controlObscured', 'interactionBlocked', 'appForeground', 'externalInputCurrent', 'windowChromeActive'];
+  const chapterCallbacks = [
+    ...layout, 'bookKind', 'appForeground', 'windowChromeActive', 'chapterSelectionToken',
+    'advanceChapterSelectionToken',
+    'isReaderIdentityCurrent', 'matchesReaderIdentity', 'totalChapters', 'confirmChapterPay',
+    'directoryEntries', 'entryPresentationProvider', 'registerExit', 'positionContextForScope',
+    'remoteBookSeed', 'remoteSession', 'requestedBookmarkAnchor', 'requestedChapterIndex',
+    'resolveSourceSwitchTransactionId', 'sourceSwitchTransactionId', 'onChapterCommitted',
+    'onDirectoryProjectionChanged', 'onExit', 'onReadingCommitted', 'onReadingFailure',
+    'onReadingReady', 'onRemoteSessionReady',
+  ];
+  const chapterActors = ['pageGeometry', 'chapterWindow', 'exitProgress', 'autoPage', 'directoryJumpProof',
+    'directoryOps', 'progressProducers', 'readingRecordHost', 'replaceRuntime'];
+  const playbackCallbacks = [...input, ...layout, 'bookTitle', 'bookAuthor', 'bookCoverUrl',
+    'chapterSelectionToken', 'hasPrefetchListener', 'isReaderIdentityCurrent', 'publishPrefetchActivity',
+    'reduceMotion', 'bookmarkRecovery', 'onContinueBookmarks', 'onContinueOffline', 'onReconcileBookmarks',
+    'onReconcileOffline', 'onRollbackReaderTarget', 'onSwitchSource', 'sourceSwitchCompletion',
+    'sourceSwitchCompletionVisible', 'sourceSwitchPresentationVisible', 'sourceSwitchRollbackInFlight',
+    'sourceSwitchTransactionId', 'windowChromeOverlayActive'];
+  const playbackActors = ['pageGeometry', 'autoPage', 'auxiliaryFlows', 'chapterWindow', 'controlDirectory',
+    'controlGeometry', 'directoryJumpProof', 'directoryOps', 'exitProgress', 'quickSearchPublication',
+    'replacePanel', 'replaceRuntime', 'transientFeedback', 'ttsFollow'];
+  const surfaceCallbacks = [
+    'sourceId', 'bookId', 'sourceName', 'bookTitle', 'totalChapters', 'offlineBookOperationActive',
+    'expandedLayout', 'paneHeightHint', 'paneWidthHint', 'uiContext', 'readerAppScheme', 'readerWindowMetricsRevision',
+    'reduceMotion', 'controlObscured', 'interactionBlocked', 'appForeground', 'windowChromeActive', 'externalInputCurrent',
+    'bookmarkIdentity', 'bookmarkRecovery', 'bookmarkLoadMessage', 'chapterStartBookmarkCreationEnabled',
+    'onOpenBookInfo', 'onDeleteBookmarks', 'onCreateChapterStartBookmark',
+  ];
+  const surfaceActors = ['pageGeometry', 'controlGeometry', 'directoryOps', 'controlDirectory', 'autoPage',
+    'brightnessSession', 'quickSearchPublication', 'replacePanel'];
+  const entries = ['ReaderChapterSessionController', 'ReaderPlaybackAndControlController', 'ReaderReadingSurfaceHost'];
+  const files = ['ReaderPageGeometryHost', 'ReadingSessionContext', 'ReadingRenderState', 'LocalReadingExperience',
+    ...entries, 'ReaderControlDirectoryHost'];
+  const path = name => ui + name + '.ets';
+  const program = ts.createProgram(files.map(path), { noEmit: true, noLib: true, noResolve: true });
+  const checker = program.getTypeChecker();
+  const source = name => program.getSourceFile(path(name));
+  const sessionSource = source('ReadingSessionContext');
+  const session = checker.getTypeAtLocation(one(sessionSource.statements.filter(node =>
+    ts.isInterfaceDeclaration(node) && node.name.text === 'ReadingSessionResources'), 'ReadingSessionResources'));
+  const contract = name => one(sessionSource.statements.filter(node =>
+    ts.isInterfaceDeclaration(node) && node.name.text === name), name);
+  for (const [name, callbacks, actors] of [
+    ['ReaderChapterSessionInputs', chapterCallbacks, chapterActors],
+    ['ReaderPlaybackAndControlInputs', playbackCallbacks, playbackActors],
+    ['ReaderReadingSurfaceInputs', surfaceCallbacks, surfaceActors],
+  ]) {
+    const declaration = contract(name);
+    const type = checker.getTypeAtLocation(declaration);
+    checkSessionInputs(checker, session, declaration, name, callbacks, actors, ['localSourceId']);
+    assert.ok(session.getBaseTypes().includes(type), `ReadingSessionResources must explicitly extend ${name} for ArkTS`);
+  }
+  assert.ok(session.getBaseTypes().includes(checker.getTypeAtLocation(contract('ReaderControlDirectoryInputs'))),
+    'ReadingSessionResources must explicitly extend ReaderControlDirectoryInputs for ArkTS');
+  const surface = contract('ReaderReadingSurfaceInputs');
+  assert.deepEqual((surface.heritageClauses ?? []).flatMap(clause => clause.types.map(type => type.getText())),
+    ['ReaderControlDirectoryInputs'], 'ReaderReadingSurfaceInputs must forward only the control directory capability');
+  const view = one(source('ReaderReadingSurfaceHost').statements.filter(node =>
+    ts.isInterfaceDeclaration(node) && node.name.text === 'ReaderMountedReadingSceneView'), 'ReaderMountedReadingSceneView');
+  const resources = one(view.members.filter(node => (ts.isPropertyDeclaration(node) || ts.isPropertySignature(node)) &&
+    node.name?.getText() === 'resources'), 'ReaderMountedReadingSceneView.resources');
+  const resourcesType = checker.getTypeAtLocation(resources);
+  checkSessionInputs(checker, session, resources, 'ReaderMountedReadingSceneView.resources',
+    surfaceCallbacks, surfaceActors, ['localSourceId']);
+  assert.ok(checker.isTypeAssignableTo(session, resourcesType), 'scene view resources accepts the full session');
+  const surfaceTree = parse('entry/src/main/ets/features/reading/ui/ReaderReadingSurfaceHost.ets');
+  const scene = ownerDeclaration(surfaceTree, 'ReaderMountedReadingScene');
+  const resourceReads = descendants(scene, node => ts.isPropertyAccessExpression(node) &&
+    node.name.text === 'resources' && ts.isNonNullExpression(node.expression) &&
+    node.expression.expression.getText() === 'this.view');
+  assert.equal(resourceReads.length, 3, 'reading surface only reads renderState and forwards resources to syncPanelFrame');
+  for (const read of resourceReads) {
+    const parent = read.parent;
+    const renderStateRead = ts.isPropertyAccessExpression(parent) && parent.expression === read &&
+      parent.name.text === 'renderState';
+    const syncFrameForward = ts.isCallExpression(parent) && parent.arguments.includes(read) &&
+      ts.isPropertyAccessExpression(parent.expression) && parent.expression.name.text === 'syncPanelFrame';
+    assert.ok(renderStateRead || syncFrameForward,
+      `unexpected reading surface resources access: ${parent.getText().slice(0, 80)}`);
+  }
+  for (const name of entries) {
+    assert.equal(descendants(source(name), node => ts.isIdentifier(node) && node.text === 'ReadingSessionResources').length, 0,
+      `${name} must not reference ReadingSessionResources`);
+  }
 });
 
 test('ReadingSurface, ReaderReadingSurfaceHost, and ReaderPageTurnController wire runtime status bar visibility into bookmark ribbon and StatusBarPaper', () => {
