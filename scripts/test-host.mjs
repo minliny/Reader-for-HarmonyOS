@@ -59,6 +59,7 @@ export const CORE_CLI_HOST_TESTS = new Set([
   'tests/bookshelf/local-import-reconcile.test.ts',
   'tests/bookshelf/local-stage-recovery.test.ts',
   'tests/bookshelf/original-recovery.test.ts',
+  'tests/bookshelf/readable-add-cancellation.test.ts',
   'tests/bookshelf/portable-backup-behavior.test.ts',
   'tests/bookshelf/system-migration-topology-receipts.test.ts',
   'tests/delivery/real-core-cli-session.test.ts',
