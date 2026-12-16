@@ -28,7 +28,7 @@ import { ReaderStandardPage } from '../../../ui/layout/ReaderStandardPage';
 import { ReaderNativeAlertOwner, type ReaderNativeAlertOptions } from '../../../ui/platform/ReaderNativeAlertOwner';
 import { ReaderDialogHost } from '../../../ui/surfaces/ReaderDialogHost';
 import { DialogActionView, ReaderDialogSurface, readerDialogCardTransition, readerDialogScrimTransition } from '../../../ui/surfaces/ReaderDialogSurface';
-import { emptyRulesManagementSnapshot, projectRulesRecoveryNotice, RulesManagementPresentation,
+import { emptyRulesManagementSnapshot, projectRulesRecoveryNotice, rulesListWriteBlocked, RulesManagementPresentation,
   type RulesManagementSnapshot } from '../presentation/RulesManagementPresentation';
 import { RULES_MANAGEMENT_SETTINGS_ACTION_ID } from '../presentation/SettingsNavigationItems';
 
@@ -407,7 +407,7 @@ export struct RulesManagementPage {
   }
   private current(writing: boolean = false): boolean {
     return this.mounted && this.inputEnabled && this.actions() !== undefined &&
-      (!writing || !this.snapshot.busy && !this.submitting && this.snapshot.mutation?.blocked !== true);
+      (!writing || !this.snapshot.busy && !this.submitting && !rulesListWriteBlocked(this.snapshot));
   }
   private onSnapshot(): void {
     if (!this.mounted) return;
@@ -439,9 +439,6 @@ export struct RulesManagementPage {
         this.selected = filtered;
       }
     }
-  }
-  private canApplyPreviewSurface(): boolean {
-    return this.current(true) && this.snapshot.baselinePending !== true;
   }
   private refreshRows(): void {
     let rows: RuleRow[] = [];
@@ -508,7 +505,7 @@ export struct RulesManagementPage {
   }
   private canAddRule(): boolean {
     return this.inputEnabled && !this.snapshot.busy && !this.submitting &&
-      this.snapshot.mutation?.blocked !== true && !this.editor && this.snapshot.preview === undefined;
+      !rulesListWriteBlocked(this.snapshot) && !this.editor && this.snapshot.preview === undefined;
   }
   private headerActions(): ReaderSecondaryAction[] {
     return [{ label: '新增', id: 'reader-rules-add', symbol: readerUiSymbol('plus'),
@@ -523,7 +520,7 @@ export struct RulesManagementPage {
   @Builder private ruleBundleActions(layout: ReaderButtonLayout) {
     ReaderButton({ scheme: this.scheme, variant: 'tonal', visualSize: 'medium', layout: layout, label: '导入规则包',
       focusId: rulesManagementImportFocus(this.identity).preferred,
-      actionEnabled: !this.snapshot.busy && this.snapshot.mutation?.blocked !== true,
+      actionEnabled: !this.snapshot.busy && !rulesListWriteBlocked(this.snapshot),
       onAction: (): void => { if (this.current(true)) this.onImport(this.identity); } });
     ReaderButton({ scheme: this.scheme, variant: 'tonal', visualSize: 'medium', layout: layout, label: '导出规则包',
       actionEnabled: !this.snapshot.busy,
@@ -577,7 +574,7 @@ export struct RulesManagementPage {
           entry,
           scheme: this.scheme,
           identity: this.identity,
-          busy: this.snapshot.busy || this.submitting || this.snapshot.mutation?.blocked === true,
+          busy: this.snapshot.busy || this.submitting || rulesListWriteBlocked(this.snapshot),
           onEdit: (target: RuleRow): void => this.openEditor(target),
           onToggle: (target: RuleRow, next: boolean): void => this.toggleRow(target, next),
           onRefreshSub: (target: RuleRow): void => this.refreshSubscription(target),
@@ -697,7 +694,7 @@ export struct RulesManagementPage {
         preview: this.snapshot.preview,
         selected: this.selected,
         busy: this.snapshot.busy,
-        applyEnabled: this.canApplyPreviewSurface(),
+        applyEnabled: this.current(true),
         identity: this.identity,
         canWrite: (): boolean => this.current(true),
         onClose: (): void => this.closeDialog(),
@@ -717,7 +714,7 @@ export struct RulesManagementPage {
       containerWidthVp: this.dialogWidthVp > 0 ? this.dialogWidthVp : width,
       title: this.original === undefined ? '新增规则' : '编辑规则',
       busy: this.snapshot.busy || this.submitting,
-      blocked: this.snapshot.mutation?.blocked === true,
+      blocked: rulesListWriteBlocked(this.snapshot),
       onClose: (): void => this.closeDialog(),
       onSave: (): void => { void this.submit(); },
       body: (): void => { this.editorFields(); },

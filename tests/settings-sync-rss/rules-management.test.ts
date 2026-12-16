@@ -1259,3 +1259,122 @@ test('R1-C (real Core): confirmed deletes across all 4 categories remove stale r
     await cli.close();
   }
 });
+
+for (const withExport of [false, true]) {
+  test(`recovered TXT edit survives a failed list read and toggle${withExport ? ' after read-only export' : ''} (real Core)`, { timeout: 15_000 }, async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), 'reader-rules-txt-recovery-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const writes: JsonObject[] = [];
+    const verified: JsonObject[] = [];
+    let failTxtList = false;
+    let dropEditAck = false;
+    const cli = await createRealCoreCliRuntime({
+      dataDirectory: dir,
+      beforeDispatch(method, params) {
+        if (method === 'rules.mutation.apply') writes.push(params);
+        if (method === 'txt-toc-rule.list' && failTxtList) {
+          failTxtList = false;
+          throw new Error('TXT list unavailable');
+        }
+      },
+      onResult(method, params, event) {
+        if (method === 'rules.mutation.query' && params['expected'] && event.data['receipt']) {
+          verified.push(params['expected'] as JsonObject);
+        }
+        if (method === 'rules.mutation.apply' && dropEditAck) {
+          dropEditAck = false;
+          throw new Error('lost reply after Core committed the edit');
+        }
+      },
+    });
+    try {
+      let exports = 0;
+      const port = { ...cli, __current: true, jsonDocuments: {
+        async saveRuleBundleJson(json: string) {
+          assert.ok(json.includes('^Part'));
+          exports += 1;
+          return 'fixture';
+        },
+      } };
+      registerRuntimeRequestPort(() => port as unknown as ReaderRuntimeRequestPort, candidate => candidate === port);
+      const page = new RulesManagementPresentation();
+      const id = 'txt-recovery';
+      const stored = async () => (await cli.request('txt-toc-rule.list')).data['rules'];
+      page.open(port as never, id, () => true);
+      while (page.snapshot.busy) await nextTurn();
+
+      // A confirmed create supplies its assigned ID even if its own list fails.
+      const draft = { name: 'Chapters', rule: '^Chapter', example: 'Chapter 1', enable: true, serialNumber: 7 };
+      failTxtList = true;
+      assert.equal(await page.saveTxtTocRule(draft, id), undefined);
+      const created = page.snapshot.txtTocRules[0];
+      assert.ok(created && Number.isSafeInteger(created.id));
+      assert.deepEqual(created, { ...draft, id: created.id });
+      const notice = projectRulesRecoveryNotice(page.snapshot);
+      assert.equal(notice.refreshOnly, true);
+      await page.refreshLists(id, notice.view.generation);
+      assert.equal(page.snapshot.refreshFailed, false);
+      assert.deepEqual(page.snapshot.txtTocRules, [created]);
+      assert.equal(writes.length, 1);
+      assert.deepEqual(writes[0]['mutation'], { method: 'txt-toc-rule.create', params: draft });
+
+      const edited = { ...created, name: 'Parts', rule: '^Part', example: 'Part 1', serialNumber: 8 };
+      dropEditAck = true;
+      assert.ok(await page.saveTxtTocRule(edited, id));
+      assert.equal(page.snapshot.mutation?.blocked, true);
+      assert.equal(page.snapshot.mutation?.confirmation, 'unknown');
+      assert.deepEqual(await stored(), [edited]);
+      assert.equal(writes.length, 2);
+      assert.deepEqual(writes[1]['mutation'], { method: 'txt-toc-rule.update', params: edited });
+
+      failTxtList = true;
+      page.reconcile(id, false, projectRulesRecoveryNotice(page.snapshot).view.generation);
+      while (page.snapshot.busy) await nextTurn();
+      assert.deepEqual(verified, [writes[1]]);
+      assert.equal(writes.length, 2);
+      assert.equal(page.snapshot.mutation?.confirmation, 'confirmed');
+      assert.equal(page.snapshot.mutation?.blocked, false);
+      assert.equal(projectRulesRecoveryNotice(page.snapshot).refreshOnly, true);
+      assert.equal(failTxtList, false);
+
+      if (withExport) {
+        page.exportBundle(id);
+        while (page.snapshot.busy) await nextTurn();
+        assert.equal(exports, 1);
+      }
+      // Use the visible row and the same public input port as the page's toggle.
+      // A stale row may be withheld or refused until refresh. An accepted toggle must preserve the edit.
+      const visible = page.snapshot.txtTocRules.find(row => row.id === edited.id);
+      const actions = page.inputOperations(id);
+      const toggled = { ...edited, enable: false };
+      const accepted = visible !== undefined && actions !== undefined &&
+        await actions.saveTxtTocRule({ ...visible, enable: !visible.enable }, id) === undefined;
+      const expected = accepted ? toggled : edited;
+      assert.deepEqual(await stored(), [expected],
+        JSON.stringify({ visible, accepted, writes: writes.length, last: writes.at(-1)?.['mutation'] }));
+      assert.equal(writes.length, accepted ? 3 : 2);
+
+      const recovery = projectRulesRecoveryNotice(page.snapshot);
+      if (!accepted) {
+        assert.equal(page.snapshot.failed, true);
+        assert.equal(recovery.refreshOnly, true);
+        assert.equal(recovery.actionEnabled, true);
+        assert.equal(recovery.actionLabel, '重新读取');
+      }
+      await page.refreshLists(id, recovery.view.generation);
+      assert.equal(page.snapshot.refreshFailed, false);
+      assert.deepEqual(page.snapshot.txtTocRules, [expected]);
+      assert.equal(writes.length, accepted ? 3 : 2);
+      if (!accepted) {
+        const fresh = page.snapshot.txtTocRules[0];
+        const active = page.inputOperations(id);
+        assert.ok(active);
+        assert.equal(await active.saveTxtTocRule({ ...fresh, enable: !fresh.enable }, id), undefined);
+      }
+      assert.equal(writes.length, 3);
+      assert.deepEqual(await stored(), [toggled]);
+    } finally {
+      await cli.close();
+    }
+  });
+}

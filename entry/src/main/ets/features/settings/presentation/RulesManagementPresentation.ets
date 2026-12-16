@@ -91,7 +91,7 @@ export function validateRulesSubscriptionPreviewApply(
   if (preview === undefined) {
     return { ok: false, reason: '订阅预览已关闭' };
   }
-  if (snapshot.busy || snapshot.baselinePending === true || snapshot.mutation?.blocked === true) {
+  if (snapshot.busy || rulesListWriteBlocked(snapshot)) {
     return { ok: false, reason: '当前有未完成的规则操作' };
   }
   if (fence?.expectedSubscriptionId !== undefined && preview.subscriptionId !== fence.expectedSubscriptionId) {
@@ -130,6 +130,10 @@ export function validateRulesSubscriptionPreviewApply(
 export function emptyRulesManagementSnapshot(): RulesManagementSnapshot {
   return { replaceRules: [], txtTocRules: [], dictRules: [], subscriptions: [], busy: false, message: '', failed: false,
     refreshFailed: false, baselinePending: false, readGeneration: 0, recoveryActor: 'none' };
+}
+
+export function rulesListWriteBlocked(snapshot: RulesManagementSnapshot): boolean {
+  return snapshot.baselinePending === true || snapshot.mutation?.blocked === true;
 }
 
 export function projectRulesRecoveryNotice(snapshot: RulesManagementSnapshot): RulesRecoveryNoticeProps {
@@ -194,11 +198,17 @@ export class RulesManagementPresentation {
       const state = await active.gateway.recoverMutation(current, retry);
       const pending = this.pendingDelete;
       if (!state.blocked) this.pendingDelete = undefined;
-      if (beforeBlocked && pending !== undefined && pending.operationId === state.operationId &&
-        !state.blocked && state.confirmation === 'confirmed' && current()) {
-        this.publish(pending.apply());
+      const reconciled = beforeBlocked || state.generation !== beforeGeneration;
+      if (reconciled && !state.blocked && state.confirmation === 'confirmed' && current()) {
+        // Recovery confirms the operation, but only a matching delete can be
+        // projected without its saved row. Never edit the pre-recovery list.
+        if (beforeBlocked && pending !== undefined && pending.operationId === state.operationId) {
+          this.publish(pending.apply());
+        } else {
+          this.publish({ baselinePending: true });
+        }
       }
-      return (beforeBlocked || state.blocked || state.generation !== beforeGeneration) ? state.message : '';
+      return (reconciled || state.blocked) ? state.message : '';
     }, {
       refresh: true,
       recovery: true,
@@ -298,7 +308,7 @@ export class RulesManagementPresentation {
     const validation = validateRulesSubscriptionPreviewApply(this.snapshot, ids, fence);
     if (!validation.ok) {
       if (this.current(this.opening, identity) && !this.snapshot.busy &&
-        this.snapshot.baselinePending !== true && this.snapshot.mutation?.blocked !== true) {
+        !rulesListWriteBlocked(this.snapshot)) {
         this.publish({
           busy: false,
           failed: true,
@@ -426,7 +436,8 @@ export class RulesManagementPresentation {
     const current = (): boolean => this.current(opening, identity);
     const evidence = new ReaderWriteEvidence();
     opening.gateway.observeWrites(evidence, current);
-    const keepRecovery = recovery && (this.snapshot.failed || opening.gateway.mutationSnapshot().blocked);
+    const keepRecovery = this.snapshot.baselinePending === true ||
+      recovery && (this.snapshot.failed || opening.gateway.mutationSnapshot().blocked);
     this.publish({
       busy: true,
       message: keepRecovery ? this.snapshot.message : '',
@@ -434,7 +445,6 @@ export class RulesManagementPresentation {
       mutation: opening.gateway.mutationSnapshot(),
       clearPreview: true,
       refreshFailed: keepRecovery && this.snapshot.refreshFailed === true,
-      baselinePending: keepRecovery && this.snapshot.baselinePending === true,
       recoveryActor,
     });
     return work(opening, current).then(async (message: string): Promise<string | undefined> => {
@@ -457,19 +467,20 @@ export class RulesManagementPresentation {
           mutation,
           preview,
           refreshFailed: true,
-          baselinePending: this.snapshot.baselinePending === true,
           recoveryActor: 'none',
         });
         return undefined;
       }
+      // Read-only export can succeed while the list still needs a new baseline.
+      const needsRead = !shouldReload && this.snapshot.baselinePending === true;
       this.publish({
         busy: false,
-        message: message.length > 0 ? message : (preview !== undefined ? this.snapshot.message : ''),
-        failed: false,
+        message: needsRead ? this.snapshot.message : (message || (preview !== undefined ? this.snapshot.message : '')),
+        failed: needsRead,
         mutation,
         preview,
-        refreshFailed: false,
-        baselinePending: shouldReload ? false : this.snapshot.baselinePending === true,
+        refreshFailed: needsRead,
+        baselinePending: needsRead,
         recoveryActor: 'none',
       });
       return undefined;
@@ -488,7 +499,6 @@ export class RulesManagementPresentation {
           mutation,
           clearPreview: true,
           refreshFailed: keepRecovery && this.snapshot.refreshFailed === true,
-          baselinePending: keepRecovery && this.snapshot.baselinePending === true,
           recoveryActor: 'none',
         });
       }
