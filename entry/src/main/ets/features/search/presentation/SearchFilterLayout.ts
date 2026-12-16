@@ -9,7 +9,7 @@ import {
   type ReaderOptionChoice,
 } from '../../../ui/controls/ReaderOptionGroupGeometry';
 import { normalizeSearchFontScale } from '../../../ui/foundation/ReaderSearchControlGeometry';
-import type { SearchContentType } from './SearchResults';
+import type { SearchContentType } from '../application/SearchHost';
 
 export const SEARCH_FILTER_CARD_PADDING = 10;
 export const SEARCH_FILTER_CARD_GAP = 8;

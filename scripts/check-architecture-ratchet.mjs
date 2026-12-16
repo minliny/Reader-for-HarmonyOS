@@ -11,14 +11,13 @@ const MUTABLE_STATIC_RE = /(?:^|\n|[;{])[ \t]*(?:(?:public|private|protected|dec
 
 const IDENT = '[A-Za-z_$][A-Za-z0-9_$]*';
 const NAMED_CLAUSE = '\\{[^;{}]*\\}';
-const NAMESPACE_CLAUSE = `\\*\\s+as\\s+${IDENT}`;
-const IMPORT_CLAUSE = `(?:(?:type|lazy)\\s+)?(?:${IDENT}(?:\\s*,\\s*(?:${NAMESPACE_CLAUSE}|${NAMED_CLAUSE}))?|${NAMESPACE_CLAUSE}|${NAMED_CLAUSE})`;
-const EXPORT_CLAUSE = `(?:type\\s+)?(?:\\*(?:\\s+as\\s+${IDENT})?|${NAMED_CLAUSE})`;
-
-const IMPORT_FROM_STATEMENT_RE = new RegExp(`(?:^|\\n)[ \\t]*import\\s+(${IMPORT_CLAUSE})\\s*\\bfrom\\s+['"]([^'"]+)['"]`, 'g');
-const EXPORT_FROM_STATEMENT_RE = new RegExp(`(?:^|\\n)[ \\t]*export\\s+(${EXPORT_CLAUSE})\\s*\\bfrom\\s+['"](\\.[^'"]+)['"]`, 'g');
-const ALL_SIDE_EFFECT_IMPORT_RE = /(?:^|\n)[ \t]*import\s+['"]([^'"]+)['"]/g;
-const SIDE_EFFECT_IMPORT_RE = /(?:^|\n)[ \t]*import\s+['"](\.[^'"]+)['"]/g;
+const NAMESPACE_CLAUSE = `\\*\\s*as\\s+${IDENT}`;
+const IMPORT_CLAUSE = `(?:(?:type|lazy)\\b\\s*)?(?:${IDENT}(?:\\s*,\\s*(?:${NAMESPACE_CLAUSE}|${NAMED_CLAUSE}))?|${NAMESPACE_CLAUSE}|${NAMED_CLAUSE})`;
+const EXPORT_CLAUSE = `(?:type\\b\\s*)?(?:\\*|${NAMESPACE_CLAUSE}|${NAMED_CLAUSE})`;
+const STATIC_MODULE_RE = new RegExp(
+  `\\b(?:import\\b(?:\\s*(${IMPORT_CLAUSE})\\s*\\bfrom\\b)?|export\\b\\s*(${EXPORT_CLAUSE})\\s*\\bfrom\\b)\\s*['"]([ \\n]*)['"]`,
+  'dg',
+);
 
 const BUILD_PROFILE_TARGET_RE = /(?:^|\/)build\/default\/generated\/profile\/default\/BuildProfile(?:\.(?:e)?ts)?$/;
 const READING_CTX_CONTROLLERS_RE = /\bthis\.ctx\.controllers\./g;
@@ -287,18 +286,22 @@ function sanitizeSource(rawSource, { preserveTemplateExpressions = true } = {}) 
   return chunks.join('');
 }
 
-function matchRelativeFromStatements(codeText) {
-  const results = [];
-  for (const re of [IMPORT_FROM_STATEMENT_RE, EXPORT_FROM_STATEMENT_RE]) {
-    re.lastIndex = 0;
-    let m;
-    while ((m = re.exec(codeText)) !== null) {
-      if (m[2].startsWith('.')) {
-        results.push({ clause: m[1], spec: m[2] });
-      }
-    }
+// Match syntax only on the equal-length mask. Only the specifier needs its original text.
+function staticModuleStatements(text, sanitized) {
+  const statements = [];
+  let pureReexport = true;
+  let end = 0;
+  for (const match of sanitized.matchAll(STATIC_MODULE_RE)) {
+    const [, importClause, exportClause] = match;
+    const [start, stop] = match.indices[3];
+    const spec = text.slice(start, stop);
+    const isExport = exportClause !== undefined;
+    const clause = importClause ?? exportClause;
+    statements.push({ spec, isExport, sideEffect: clause === undefined, typeOnly: isTypeOnlyImportClause(clause ?? '') });
+    pureReexport &&= isExport && spec.startsWith('.') && !/[^;\s]/.test(sanitized.slice(end, match.index));
+    end = match.index + match[0].length;
   }
-  return results;
+  return { statements, pureReexport: pureReexport && !/[^;\s]/.test(sanitized.slice(end)) };
 }
 
 function countLines(text) {
@@ -311,8 +314,8 @@ function stripComments(source) {
 }
 
 function isTypeOnlyImportClause(rawClause) {
-  const clause = stripComments(rawClause).trim();
-  if (/^type(?:\s+\*|\s*\{|\s+[A-Za-z_$])/.test(clause)) {
+  const clause = rawClause.trim();
+  if (/^type(?:\s*[{*]|\s+[A-Za-z_$])/.test(clause)) {
     return true;
   }
   if (clause.startsWith('{') && clause.endsWith('}')) {
@@ -321,7 +324,8 @@ function isTypeOnlyImportClause(rawClause) {
       .split(',')
       .map(part => part.trim())
       .filter(Boolean);
-    return specs.length > 0 && specs.every(spec => /^type\s+[A-Za-z_$]/.test(spec));
+    // `{ type as key }` aliases a value named "type".
+    return specs.length > 0 && specs.every(spec => /^type\s+\S/.test(spec) && !/^type\s+as\s+\S+$/.test(spec));
   }
   return false;
 }
@@ -858,6 +862,7 @@ export function scanArchitectureMetrics(repoRoot) {
   const uiToOtherLayerEdges = new Set();
   const featuresToBackupEdges = new Set();
   const featurePresentationToPlatformEdges = new Set();
+  const featureApplicationToPresentationEdges = new Set();
   const duplicateImportEntries = new Set();
   const directBuildProfileFiles = new Set();
   let observedMaxLines = 0;
@@ -885,6 +890,7 @@ export function scanArchitectureMetrics(repoRoot) {
       rel: toPosixRelative(etsRoot, fullPath),
       text,
       sanitized,
+      ...staticModuleStatements(text, sanitized),
       profile: buildMutationProfile(sanitized),
     };
   });
@@ -894,24 +900,17 @@ export function scanArchitectureMetrics(repoRoot) {
   const importersByRel = new Map(relEntries.map(entry => [entry.rel, new Set()]));
   const anyImportersByRel = new Map(relEntries.map(entry => [entry.rel, new Set()]));
 
-  // Detect pure re-export modules (`export ... from '...'`) so `crossFeatureEdges`
-  // resolves through barrel/shim chains instead of letting 1-line bridges hide edges.
-  const pureReexportTargets = new Map();
-  const EXPORT_FROM_RE = new RegExp(`(?:^|\\n)[ \\t]*export\\s+(${EXPORT_CLAUSE})\\s*\\bfrom\\s+['"](\\.[^'"]+)['"]\\s*;?`, 'g');
-  for (const { rel, text } of relEntries) {
-    const code = stripComments(text);
-    const remainder = code.replace(EXPORT_FROM_RE, '').trim();
-    if (remainder.length > 0) continue;
+  // Cross-feature counts attribute only pure barrels to their concrete targets.
+  const valueReexports = new Map();
+  for (const { rel, statements, pureReexport } of relEntries) {
     const targets = [];
-    let em;
-    EXPORT_FROM_RE.lastIndex = 0;
     const dir = posix.dirname(rel);
-    while ((em = EXPORT_FROM_RE.exec(code)) !== null) {
-      if (isTypeOnlyImportClause(em[1])) continue;
-      const resolved = resolveEtsModule(posix.normalize(dir === '.' ? em[2] : posix.join(dir, em[2])), etsFileSet);
+    for (const { spec, isExport, typeOnly } of statements) {
+      if (!isExport || typeOnly || !spec.startsWith('.')) continue;
+      const resolved = resolveEtsModule(posix.join(dir, spec), etsFileSet);
       if (resolved && resolved !== rel) targets.push(resolved);
     }
-    if (targets.length > 0) pureReexportTargets.set(rel, targets);
+    if (targets.length > 0) valueReexports.set(rel, { targets, pureReexport });
   }
   const expandReexports = (targetRel) => {
     const visited = new Set();
@@ -921,18 +920,18 @@ export function scanArchitectureMetrics(repoRoot) {
       const curr = stack.pop();
       if (!curr || visited.has(curr)) continue;
       visited.add(curr);
-      const next = pureReexportTargets.get(curr);
-      if (next && next.length > 0) {
-        for (const item of next) stack.push(item);
+      const next = valueReexports.get(curr);
+      if (next?.pureReexport) {
+        for (const item of next.targets) stack.push(item);
       } else {
         out.push(curr);
       }
     }
-    return out;
+    return { visited, concreteTargets: out };
   };
 
   // Pass 1: collect imports, layer edges, cross-feature edges, catches, and file-local invariants.
-  for (const { rel, text, sanitized } of relEntries) {
+  for (const { rel, text, sanitized, statements } of relEntries) {
     const relDir = posix.dirname(rel);
 
     const lineCount = countLines(text);
@@ -953,6 +952,8 @@ export function scanArchitectureMetrics(repoRoot) {
     const srcFeatureMatch = /^features\/([^/]+)\//.exec(rel);
     const isFeatureUi = /^features\/[^/]+\/ui\//.test(rel);
     const isFeaturePresentation = /^features\/[^/]+\/presentation\//.test(rel);
+    const presentationPrefix = srcFeatureMatch && rel.startsWith(`${srcFeatureMatch[0]}application/`)
+      ? `${srcFeatureMatch[0]}presentation/` : undefined;
     const isPlatform = rel.startsWith('platform/');
     const isUi = rel.startsWith('ui/');
     const isAnyUi = isUi || isFeatureUi || rel.startsWith('pages/');
@@ -972,13 +973,8 @@ export function scanArchitectureMetrics(repoRoot) {
     }
 
     const codeText = stripComments(text);
-    const layerSpecs = matchRelativeFromStatements(codeText).map(item => item.spec);
-    SIDE_EFFECT_IMPORT_RE.lastIndex = 0;
-    let match;
-    while ((match = SIDE_EFFECT_IMPORT_RE.exec(codeText)) !== null) {
-      layerSpecs.push(match[1]);
-    }
-    for (const spec of layerSpecs) {
+    for (const { spec } of statements) {
+      if (!spec.startsWith('.')) continue;
       const target = posix.normalize(relDir === '.' ? spec : posix.join(relDir, spec));
       if (rel !== 'common/BuildProfileFacade.ets' && BUILD_PROFILE_TARGET_RE.test(target)) {
         directBuildProfileFiles.add(rel);
@@ -1022,18 +1018,13 @@ export function scanArchitectureMetrics(repoRoot) {
     }
     const importsByModule = new Map();
     let fileImportCount = 0;
-    IMPORT_FROM_STATEMENT_RE.lastIndex = 0;
-    while ((match = IMPORT_FROM_STATEMENT_RE.exec(codeText)) !== null) {
+    for (const { spec, isExport, sideEffect, typeOnly } of statements) {
+      if (isExport) continue;
       fileImportCount += 1;
-      const mod = match[2];
-      const kind = isTypeOnlyImportClause(match[1]) ? 'type' : 'value';
-      const counts = importsByModule.get(mod) ?? { type: 0, value: 0 };
-      counts[kind] += 1;
-      importsByModule.set(mod, counts);
-    }
-    ALL_SIDE_EFFECT_IMPORT_RE.lastIndex = 0;
-    while (ALL_SIDE_EFFECT_IMPORT_RE.exec(codeText) !== null) {
-      fileImportCount += 1;
+      if (sideEffect) continue;
+      const counts = importsByModule.get(spec) ?? { type: 0, value: 0 };
+      counts[typeOnly ? 'type' : 'value'] += 1;
+      importsByModule.set(spec, counts);
     }
     if (fileImportCount > observedMaxImports) {
       observedMaxImports = fileImportCount;
@@ -1048,7 +1039,7 @@ export function scanArchitectureMetrics(repoRoot) {
       const target = posix.normalize(relDir === '.' ? spec : posix.join(relDir, spec));
       if (target === '..' || target.startsWith('../')) return;
       const resolvedTarget = resolveEtsModule(target, etsFileSet);
-      const concreteTargets = resolvedTarget ? expandReexports(resolvedTarget) : [target];
+      const { visited, concreteTargets } = expandReexports(resolvedTarget ?? target);
       const dstDomain = layerDomainOf(target);
 
       if (isCommon) {
@@ -1069,6 +1060,15 @@ export function scanArchitectureMetrics(repoRoot) {
       }
       if (isFeaturePresentation && dstDomain === 'platform') {
         featurePresentationToPlatformEdges.add(`${rel} -> ${target}`);
+      }
+      // Mixed modules load their re-exports too. Set iteration visits each added target once, even in cycles.
+      if (presentationPrefix) {
+        for (const dependency of visited) {
+          for (const next of valueReexports.get(dependency)?.targets ?? []) visited.add(next);
+          if (dependency.startsWith(presentationPrefix)) {
+            featureApplicationToPresentationEdges.add(`${rel} -> ${dependency}`);
+          }
+        }
       }
 
       if (resolvedTarget && resolvedTarget !== rel) {
@@ -1092,19 +1092,14 @@ export function scanArchitectureMetrics(repoRoot) {
       }
     };
 
-    for (const { clause, spec } of matchRelativeFromStatements(codeText)) {
+    for (const { spec, sideEffect, typeOnly } of statements) {
+      if (!spec.startsWith('.')) continue;
       const target = posix.normalize(relDir === '.' ? spec : posix.join(relDir, spec));
-      if (target !== '..' && !target.startsWith('../')) {
+      if (!sideEffect && target !== '..' && !target.startsWith('../')) {
         const resolvedAny = resolveEtsModule(target, etsFileSet);
         if (resolvedAny && resolvedAny !== rel) anyImportersByRel.get(resolvedAny)?.add(rel);
       }
-      if (isTypeOnlyImportClause(clause)) continue;
-      recordValueTarget(spec);
-    }
-
-    SIDE_EFFECT_IMPORT_RE.lastIndex = 0;
-    while ((match = SIDE_EFFECT_IMPORT_RE.exec(codeText)) !== null) {
-      recordValueTarget(match[1]);
+      if (!typeOnly) recordValueTarget(spec);
     }
   }
 
@@ -1219,6 +1214,10 @@ export function scanArchitectureMetrics(repoRoot) {
       featurePresentationToPlatform: {
         count: featurePresentationToPlatformEdges.size,
         edges: sortSet(featurePresentationToPlatformEdges),
+      },
+      featureApplicationToPresentation: {
+        count: featureApplicationToPresentationEdges.size,
+        edges: sortSet(featureApplicationToPresentationEdges),
       },
       duplicateImports: {
         count: duplicateImportEntries.size,
@@ -1410,6 +1409,10 @@ export function checkArchitectureRatchet(repoRoot, baseline) {
   checkInvariant('uiToOtherLayers', inv.uiToOtherLayers, 'edges', joinComma);
   checkInvariant('featuresToBackup', inv.featuresToBackup, 'edges', joinComma);
   checkInvariant('featurePresentationToPlatform', inv.featurePresentationToPlatform, 'edges', joinComma);
+  // This direction has no legacy allowance, even in a newly generated baseline.
+  if (inv.featureApplicationToPresentation.count > 0) {
+    violations.push(`Architectural invariant featureApplicationToPresentation violated: ${joinComma(inv.featureApplicationToPresentation.edges)}`);
+  }
   checkInvariant('duplicateImports', inv.duplicateImports, 'entries', joinComma);
   checkInvariant('directBuildProfileImports', inv.directBuildProfileImports, 'files', joinComma);
   checkInvariant('runtimeValueCycles', inv.runtimeValueCycles, 'cycles', cs => cs.map(c => c.join(' <-> ')).join('; '));
@@ -1465,6 +1468,7 @@ export function checkArchitectureRatchet(repoRoot, baseline) {
         uiToOtherLayers: inv.uiToOtherLayers.count,
         featuresToBackup: inv.featuresToBackup.count,
         featurePresentationToPlatform: inv.featurePresentationToPlatform.count,
+        featureApplicationToPresentation: inv.featureApplicationToPresentation.count,
         duplicateImports: inv.duplicateImports.count,
         directBuildProfileImports: inv.directBuildProfileImports.count,
         runtimeValueCycles: inv.runtimeValueCycles.count,
@@ -1527,6 +1531,7 @@ function main() {
         uiToOtherLayers: metrics.invariants.uiToOtherLayers.count,
         featuresToBackup: metrics.invariants.featuresToBackup.count,
         featurePresentationToPlatform: metrics.invariants.featurePresentationToPlatform.count,
+        featureApplicationToPresentation: metrics.invariants.featureApplicationToPresentation.count,
         duplicateImports: metrics.invariants.duplicateImports.count,
         directBuildProfileImports: metrics.invariants.directBuildProfileImports.count,
         runtimeValueCycles: metrics.invariants.runtimeValueCycles.count,

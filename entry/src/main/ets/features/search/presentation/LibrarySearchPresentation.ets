@@ -6,6 +6,7 @@ import { readingEntryInputForShelfSnapshot } from '../../reading/presentation/Re
 import { readingFailureHint } from '../../reading/presentation/ReadingFailurePresentation';
 import { remoteReadingFailureKindOf } from '../../../common/reading/RemoteContentAdmission';
 import { resolveBookshelfBook, type BookshelfBookMatch } from '../../../common/BookshelfBookIdentity';
+import { searchBookKey } from '../../../common/SearchContracts';
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import type { BookAcquisitionChange, RemoteReadingBookSeed, RemoteReadingEntryInput } from '../../../common/reading/ReadingFlowTypes';
 import { readerSourceCategoryIsText } from '../../../common/ReaderSourceCategory';
@@ -14,7 +15,7 @@ import { readerSurfaceRectValid, type ReaderSurfaceRect } from '../../../ui/layo
 import type { BookAcquisitionCandidate, BookAcquisitionCoordinator } from '../../reading/application/BookAcquisitionCoordinator';
 import { SearchHost, type SearchFacts, type SearchSnapshot } from '../application/SearchHost';
 import type { SearchBook, SearchCore } from '../application/SearchGateway';
-import { searchBookKey, searchCandidateRank, SearchInputOpening, searchWorkKey } from './SearchResults';
+import { searchCandidateRank, SearchInputOpening, searchWorkKey } from './SearchResults';
 
 export type LibrarySearchMode = 'idle' | 'input' | 'results';
 export type LibrarySearchBackConsumer = 'keyboard' | 'temporary' | 'route';
@@ -136,9 +137,9 @@ export class LibrarySearchPresentation {
     const anchor = this.detailCandidates[0];
     if (anchor === undefined || !this.detailCurrent()) return;
     const group = searchWorkKey(anchor), candidates = new Map<string, SearchBook>();
-    for (const book of this.detailCandidates) candidates.set(searchBookKey(book), book);
+    for (const book of this.detailCandidates) candidates.set(searchBookKey(book.sourceId, book.bookId), book);
     for (const book of this.host.presentation().results) {
-      if (searchWorkKey(book) === group) candidates.set(searchBookKey(book), book);
+      if (searchWorkKey(book) === group) candidates.set(searchBookKey(book.sourceId, book.bookId), book);
     }
     this.detailCandidates = Array.from(candidates.values());
   }
@@ -260,7 +261,7 @@ export class LibrarySearchPresentation {
     return coverage?.identity === this.identity && coverage.navigation === navigation && coverage.mounting === mounting;
   }
   private cardKey(book: ShelfBook | undefined): string {
-    return book === undefined ? '' : JSON.stringify([book.sourceId, book.bookId]);
+    return book === undefined ? '' : searchBookKey(book.sourceId, book.bookId);
   }
 
   prepareGroups(coordinator: BookAcquisitionCoordinator, groups: SearchBook[][], visible: boolean): void {
@@ -297,9 +298,9 @@ export class LibrarySearchPresentation {
     const selection = ++this.selection, view = this.host.viewState, category = view.category, type = view.contentType;
     const group = searchWorkKey(book);
     this.detailCandidates = [book];
-    const keys = new Set<string>([searchBookKey(book)]);
+    const keys = new Set<string>([searchBookKey(book.sourceId, book.bookId)]);
     for (const candidate of variants) {
-      const key = searchBookKey(candidate);
+      const key = searchBookKey(candidate.sourceId, candidate.bookId);
       if (searchWorkKey(candidate) !== group || keys.has(key)) continue;
       keys.add(key);
       this.detailCandidates.push(candidate);
@@ -342,7 +343,7 @@ export class LibrarySearchPresentation {
     ports: LibrarySearchSelectionPorts, current: () => boolean): Promise<BookshelfBookMatch | undefined> {
     const exact = new Map<string, ShelfBook | undefined>();
     while (match.kind === 'matched' && match.book.contentKind === undefined) {
-      const saved = match.book, key = JSON.stringify([saved.sourceId, saved.bookId]);
+      const saved = match.book, key = searchBookKey(saved.sourceId, saved.bookId);
       const confirmed = await ports.loadShelfBook(saved.sourceId, saved.bookId);
       if (!current()) return undefined;
       if (confirmed !== undefined && confirmed.contentKind === undefined) {
@@ -353,7 +354,7 @@ export class LibrarySearchPresentation {
       exact.set(key, confirmed);
       const rows: ShelfBook[] = [];
       for (const row of this.host.shelfMembership() ?? shelf) {
-        const identity = JSON.stringify([row.sourceId, row.bookId]);
+        const identity = searchBookKey(row.sourceId, row.bookId);
         const resolved = exact.has(identity) ? exact.get(identity) : row;
         if (resolved !== undefined) rows.push(resolved);
       }

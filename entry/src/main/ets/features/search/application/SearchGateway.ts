@@ -5,7 +5,7 @@ import { readBookSearchPageReceipt, type BookSearchPageReceipt } from '../../../
 import { coreHttpResponseStatus, errorMessageOf, httpTransportFailureSummary } from '../../../common/ErrorMessage';
 import { classifyReaderSource, readerMediaIdentity, readerSourceCategoryIsReadable } from '../../../common/ReaderSourceCategory';
 import type { RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
-import type { SearchBook, SearchBookVariable, SearchSource } from '../../../common/SearchContracts';
+import { searchBookKey, type SearchBook, type SearchBookVariable, type SearchSource } from '../../../common/SearchContracts';
 
 export type { SearchBook, SearchBookVariable, SearchSource, SearchSourceHealth } from '../../../common/SearchContracts';
 
@@ -192,12 +192,14 @@ export class SearchGateway {
       if (row?.['enabled'] === true) versions.set(nonEmpty(row, 'sourceId'), nonEmpty(row, 'sourceVersion'));
     }
     const admitted = new Map<string, SearchBook>();
-    for (const book of books) admitted.set(JSON.stringify([book.sourceId, book.bookId]), book);
+    for (const book of books) admitted.set(searchBookKey(book.sourceId, book.bookId), book);
     const updates: SearchBook[] = [];
     for (const value of data['books']) {
       const row = objectField(value);
       if (row === undefined) continue;
-      const previous = admitted.get(JSON.stringify([row['origin'], row['bookUrl']]));
+      const sourceId = stringField(row, 'origin'), bookId = stringField(row, 'bookUrl');
+      if (sourceId === undefined || bookId === undefined) continue;
+      const previous = admitted.get(searchBookKey(sourceId, bookId));
       if (previous === undefined || versions.get(previous.sourceId) !== previous.sourceRuleVersion) continue;
       const acquisition = objectField(row['acquisition']);
       if (acquisition?.['sourceVersion'] !== previous.sourceRuleVersion ||

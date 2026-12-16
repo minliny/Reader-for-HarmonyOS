@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { setImmediate } from 'node:timers/promises';
 import { test } from 'node:test';
-import { SearchHost } from '../../entry/src/main/ets/features/search/application/SearchHost.ts';
+import { SearchHost, SearchReturnState } from '../../entry/src/main/ets/features/search/application/SearchHost.ts';
 import type { SearchCore } from '../../entry/src/main/ets/features/search/application/SearchGateway.ts';
-import { groupedSearchResults, SearchReturnState } from '../../entry/src/main/ets/features/search/presentation/SearchResults.ts';
+import { groupedSearchResults } from '../../entry/src/main/ets/features/search/presentation/SearchResults.ts';
 
 const snapshot = JSON.parse(readFileSync(new URL('../contracts/rpc-projections.json', import.meta.url), 'utf8'));
 const [primary, alternate] = snapshot.search.responses;
@@ -208,6 +208,8 @@ test('returning to the retained query keeps the grouped order and yields the sel
   assert.equal(rows[0].book.title, 'Fixture novel');
   assert.equal(rows[0].variants.length, 2);
   assert.equal(rows[0].inBookshelf, true);
+  assert.deepEqual(rows[1].variants.map(book => book.sourceId).sort(), [primary.sourceId, alternate.sourceId].sort());
+  assert.ok(rows[1].variants.every(book => book.bookId === 'another-book'));
   view.shownKeys = rows.map(row => row.key);
   view.anchorIndex = 1;
   view.rememberDetailResult(rows[1].key);

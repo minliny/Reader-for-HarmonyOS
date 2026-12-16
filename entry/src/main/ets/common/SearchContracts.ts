@@ -35,6 +35,11 @@ export type SearchBook = {
   variables: SearchBookVariable[];
 };
 
+/** Keep source variants distinct even when their titles or remote IDs coincide. */
+export function searchBookKey(sourceId: string, bookId: string): string {
+  return JSON.stringify([sourceId, bookId]);
+}
+
 export type SearchBookVariable = {
   name: string;
   value: string;

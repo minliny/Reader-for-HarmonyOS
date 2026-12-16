@@ -18,9 +18,9 @@ import type {
   RuleBundleExport, RuleSourceChange, RuleSourceChangeKind, RuleSourceSubscriptionPreview, RuleSubscriptionDraft,
   RuleSubscriptionType, TxtTocRuleDraft,
 } from '../../../common/RulesManagementContracts';
-import { RULES_MUTATION_METHODS } from '../presentation/SettingsNavigationItems';
+import { RULES_MUTATION_METHODS } from '../../../common/RulesManagementContracts';
 
-export * from '../../../common/RulesManagementContracts';
+export type { ManagedRuleSubscription, RuleSourceChange, RuleSourceSubscriptionPreview, RuleSubscriptionDraft };
 export interface RuleSubscriptionStep { method: string; params: JsonObject; sourceIndex?: number; }
 interface RuleDelta { method: string; params: JsonObject; }
 interface RulesJourney {
