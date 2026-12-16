@@ -37,14 +37,14 @@ function runProbeCli(dir, probe, baselinePath = 'none', extraArgs = []) {
   );
 }
 
-test('real repository satisfies P1-P4 probes under fix-invariant-baseline.json and tracks canonicalMeasuredPageRequest', () => {
+test('real repository passes P1-P4 without exceptions for canonicalMeasuredPageRequest or nextIdentity', () => {
   const baseline = JSON.parse(readFileSync(DEFAULT_FIX_INVARIANT_BASELINE_PATH, 'utf8'));
-  assert.ok(
-    baseline.orphanProductionExports.includes(
-      'entry/src/main/ets/features/reading/ui/ReaderPhysicalPaginationOwner.ts#ReaderPhysicalPaginationOwner.canonicalMeasuredPageRequest',
-    ),
-    'baseline must track canonicalMeasuredPageRequest',
-  );
+  for (const id of [
+    'entry/src/main/ets/features/reading/ui/ReaderPhysicalPaginationOwner.ts#ReaderPhysicalPaginationOwner.canonicalMeasuredPageRequest',
+    'entry/src/main/ets/app/diagnostics/ReaderUIVerificationProbe.ts#ReaderUIVerificationProbe.nextIdentity',
+  ]) {
+    assert.equal(baseline.orphanProductionExports.includes(id), false, id);
+  }
   const summary = runFixInvariantProbes({
     rootDir: REPO_ROOT,
     probe: 'all',

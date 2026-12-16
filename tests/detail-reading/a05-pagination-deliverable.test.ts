@@ -615,6 +615,7 @@ const hooks = registerStrictHarmonyHooks({
 const {
   PreparedReaderPageTurn,
   ReaderMaterializedChapterContext,
+  ReaderPageTurnPreparation,
   ReaderPageTurnTarget,
 } = await import('../../entry/src/main/ets/features/reading/presentation/ReaderPagePresentationModels.ets');
 const {
@@ -1258,7 +1259,7 @@ function createRealSessionHarness(options: {
       requestCatalog: () => {},
       openNextChapter: (chIdx, origin) => openChapterByIndex(chIdx, 0, origin),
       retireChapterPlayback: () => {},
-      requestExit: () => {},
+      requestExit: () => { renderState.published.exiting = true; },
       applyRequestedChapter: () => {},
       applyDeferredChapterSelection: () => {},
       renderPage: (prepared) => prepared === undefined
@@ -1284,6 +1285,7 @@ function createRealSessionHarness(options: {
       measurePageAt: (ch, scalar, playback) => pagination.measureNextSlice(ch, scalar, playback),
       observeChapterTransition: () => {},
       flushDeferredImages: () => pagination.flushDeferredReadingImagePixels(),
+      resumeDeferredMeasurement: () => pagination.resumeDeferredMeasurement(),
       reprojectChapter: (chIdx) => pagination.reprojectChapter(chIdx),
     },
   );
@@ -2202,5 +2204,171 @@ test('S11: all 6 existing failure guards remain intact (unicode probe, title met
   assert.equal(h6.renderState.published.paginationWork.busy, false);
   for (const k of visKeys) {
     assert.ok(h6.pagination.nativeParagraphResources.get(k as string));
+  }
+});
+
+async function startTurnWithPreviousChapterLoading() {
+  const previous = makeLabeledChapter(0, 4, 48);
+  const current = makeLabeledChapter(1, 8, 48);
+  const h = createRealSessionHarness({
+    chapters: new Map([[0, previous], [1, current]]), chapterOrder: [0, 1],
+    pageTransition: 'simulation', viewportWidth: 390, viewportHeight: 360,
+  });
+  h.chapterWindow.setCurrent(current);
+  let deliver!: (chapter: ReadingSessionChapter) => void;
+  h.setLoadAdjacentImpl((index, ready) => {
+    assert.equal(index, 0);
+    deliver = ready;
+  });
+  h.pagination.measureAndPublishFirstPage(current, 0, 0, 1, 1);
+  await h.flush();
+  assert.ok(deliver);
+  const next = h.pageTurn.prepared('next');
+  assert.ok(next);
+  h.persistCalls.length = 0;
+  assert.equal(h.pageTurn.canStart('next'), true);
+  assert.equal(h.pageTurn.start('next', next).kind, 'started');
+  const generation = h.nativeMock.calls.startProgrammatic.at(-1)!.generation;
+  return { h, generation, deliver: () => deliver(previous) };
+}
+
+test('rollback resumes an in-flight previous chapter once and releases pagination for the next turn', async () => {
+  const { h, generation, deliver } = await startTurnWithPreviousChapterLoading();
+  deliver();
+  assert.equal(h.pagination.measurementCoordinator.hasDeferredWork(), true);
+  assert.equal(h.renderState.published.paginationWork.busy, true);
+  assert.equal(h.pageTurn.prepared('previous'), undefined);
+  assert.equal(h.pageTurn.rollbackUncommittedBookTurnSettlement(), true);
+  h.nativeMock.emit(BOOK_TURN_EVENT_ROLLBACK_COMPLETE, generation);
+  await h.flush();
+  assert.equal(h.renderState.pageTurn.pageTurnSettlementActive, false);
+  assert.equal(h.renderState.published.paginationWork.busy, false);
+  assert.equal(h.pagination.measurementCoordinator.hasDeferredWork(), false);
+  assert.equal(h.pageTurn.prepared('previous')?.key.chapterIndex, 0);
+  assert.deepEqual(h.persistCalls, []);
+  const epoch = h.renderState.pageTurn.measurementEpoch;
+  h.pageTurn.resumeDeferred();
+  await h.flush();
+  assert.equal(h.renderState.pageTurn.measurementEpoch, epoch);
+  assert.deepEqual(h.failures, []);
+});
+
+test('promotion retires the old origin measurement before preparing the new neighbours', async () => {
+  const { h, generation, deliver } = await startTurnWithPreviousChapterLoading();
+  deliver();
+  assert.equal(h.pagination.measurementCoordinator.hasDeferredWork(), true);
+  h.nativeMock.emit(BOOK_TURN_EVENT_VISUAL_COMMIT_ENDPOINT, generation);
+  await h.flush();
+  assert.ok(h.verifyVisibleTextMatchesInterval().startScalar > 0);
+  assert.equal(h.renderState.published.paginationWork.busy, false);
+  assert.equal(h.pagination.measurementCoordinator.hasDeferredWork(), false);
+
+  const published = h.renderState.published;
+  const origin = published.currentPage!;
+  const prepared: number[] = [];
+  h.pagination.prepareAdjacentTarget(new ReaderPageTurnTarget(1, origin.endScalar), 'next',
+    new ReaderPageTurnPreparation('next', published.materializedContext()!, 1, origin.startScalar, published.preparationGeneration),
+    h.route.chapterSelectionToken(), published.lifecycleGeneration,
+    page => { prepared.push(page.originPageStartScalar); }, assert.fail);
+  assert.equal(h.pagination.measurementCoordinator.hasDeferredWork(), true);
+  assert.deepEqual(prepared, []);
+  h.nativeMock.emit(BOOK_TURN_EVENT_SLOTS_COMMITTED, generation);
+  await h.flush();
+  h.nativeMock.setCompletedTerminalGen(generation);
+  h.nativeMock.emit(BOOK_TURN_EVENT_TERMINAL_RELEASED, generation);
+  await h.flush();
+  assert.equal(h.renderState.pageTurn.pageTurnSettlementActive, false);
+  assert.deepEqual(prepared, [origin.startScalar]);
+  assert.equal(h.pagination.measurementCoordinator.hasDeferredWork(), false);
+  assert.equal(h.pageTurn.prepared('previous')?.page.startScalar, 0);
+  assert.equal(h.pageTurn.prepared('previous')?.key.chapterIndex, 1);
+  assert.ok(h.pageTurn.prepared('next'));
+  assert.equal(h.renderState.published.paginationWork.busy, false);
+  assert.equal(h.persistCalls.length, 1);
+  assert.deepEqual(h.failures, []);
+});
+
+test('background rollback leaves the measurement pending until foreground mount', async () => {
+  const { h, deliver } = await startTurnWithPreviousChapterLoading();
+  deliver();
+  const epoch = h.renderState.pageTurn.measurementEpoch;
+  h.setForeground(false);
+  h.pageTurn.suspendBookTurnSurface();
+  await h.flush();
+  assert.equal(h.renderState.pageTurn.measurementEpoch, epoch);
+  assert.equal(h.pagination.measurementCoordinator.hasDeferredWork(), true);
+  h.setForeground(true);
+  h.pageTurn.mount();
+  await h.flush();
+  assert.equal(h.pageTurn.prepared('previous')?.key.chapterIndex, 0);
+  assert.equal(h.renderState.published.paginationWork.busy, false);
+  assert.equal(h.pagination.measurementCoordinator.hasDeferredWork(), false);
+});
+
+test('deferred exit discards a late chapter load without reviving the outgoing page', async () => {
+  const { h, generation, deliver } = await startTurnWithPreviousChapterLoading();
+  h.pageTurn.deferExit(true);
+  const epoch = h.renderState.pageTurn.measurementEpoch;
+  assert.equal(h.pageTurn.rollbackUncommittedBookTurnSettlement(), true);
+  h.nativeMock.emit(BOOK_TURN_EVENT_ROLLBACK_COMPLETE, generation);
+  assert.equal(h.renderState.published.exiting, true);
+  deliver();
+  await h.flush();
+  assert.equal(h.renderState.pageTurn.measurementEpoch, epoch);
+  assert.equal(h.renderState.published.paginationWork.busy, false);
+  assert.equal(h.pageTurn.prepared('previous'), undefined);
+  assert.deepEqual(h.persistCalls, []);
+});
+
+test('handoff retires deferred neighbours so a late native callback cannot restart measurement', async () => {
+  const { h, generation, deliver } = await startTurnWithPreviousChapterLoading();
+  deliver();
+  assert.equal(h.pagination.measurementCoordinator.hasDeferredWork(), true);
+  const epoch = h.renderState.pageTurn.measurementEpoch;
+  h.pageTurn.releaseRecoveryInput();
+  assert.equal(h.renderState.published.paginationWork.busy, false);
+  h.nativeMock.emit(BOOK_TURN_EVENT_ROLLBACK_COMPLETE, generation);
+  h.pageTurn.resumeDeferred();
+  await h.flush();
+  assert.equal(h.pagination.measurementCoordinator.hasDeferredWork(), false);
+  assert.equal(h.renderState.pageTurn.measurementEpoch, epoch);
+  assert.equal(h.pageTurn.prepared('previous'), undefined);
+});
+
+test('a pending layout change supersedes measurement before rollback can publish the old font', async () => {
+  const { h, generation, deliver } = await startTurnWithPreviousChapterLoading();
+  deliver();
+  const larger = stepReaderAppearanceMetric(h.renderState.chrome.appearanceSnapshot, 'fontSize', 1);
+  h.viewport.admitAppearanceSnapshot(larger);
+  h.setLoadAdjacentImpl(undefined);
+  const fonts = new Set<number>();
+  a05Harness.onMeasureParagraph = (_text, _width, fontSize) => { fonts.add(fontSize); };
+  assert.equal(h.pageTurn.rollbackUncommittedBookTurnSettlement(), true);
+  h.nativeMock.emit(BOOK_TURN_EVENT_ROLLBACK_COMPLETE, generation);
+  await h.flush();
+  assert.deepEqual([...fonts], [larger.fontSize]);
+  assert.equal(h.pageTurn.prepared('previous')?.key.layoutSignature, h.currentLayoutSignature());
+  assert.equal(h.renderState.published.paginationWork.busy, false);
+  assert.equal(h.pagination.measurementCoordinator.hasDeferredWork(), false);
+  assert.deepEqual(h.failures, []);
+});
+
+test('a retired selection or lifecycle cannot consume a deferred chapter measurement', async () => {
+  for (const retired of ['selection', 'lifecycle']) {
+    const { h, generation, deliver } = await startTurnWithPreviousChapterLoading();
+    deliver();
+    const epoch = h.renderState.pageTurn.measurementEpoch;
+    if (retired === 'selection') h.route.advanceChapterSelectionToken();
+    else h.renderState.published.lifecycleGeneration++;
+    assert.equal(h.pageTurn.rollbackUncommittedBookTurnSettlement(), true);
+    h.nativeMock.emit(BOOK_TURN_EVENT_ROLLBACK_COMPLETE, generation);
+    await h.flush();
+    assert.equal(h.renderState.pageTurn.measurementEpoch, epoch);
+    assert.equal(h.pagination.measurementCoordinator.hasDeferredWork(), true);
+    h.pagination.invalidateMeasurements();
+    assert.equal(h.pagination.measurementCoordinator.hasDeferredWork(), false);
+    assert.equal(h.renderState.published.paginationWork.busy, false);
+    assert.equal(h.pageTurn.prepared('previous'), undefined);
+    assert.deepEqual(h.persistCalls, []);
   }
 });

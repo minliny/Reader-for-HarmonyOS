@@ -740,6 +740,7 @@ function createHarness(options: {
       measurePageAt: (chapter, scalar, playback) => pagination.measureNextSlice(chapter, scalar, playback),
       observeChapterTransition: () => {},
       flushDeferredImages: () => pagination.flushDeferredReadingImagePixels(),
+      resumeDeferredMeasurement: () => pagination.resumeDeferredMeasurement(),
       reprojectChapter: (ch) => pagination.reprojectChapter(ch),
     },
   );

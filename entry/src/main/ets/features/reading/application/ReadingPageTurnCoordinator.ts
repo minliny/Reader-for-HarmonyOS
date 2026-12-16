@@ -73,14 +73,6 @@ export interface ReaderPageTurnSlideOrigin {
   readonly gestureUndecided: boolean;
 }
 
-export interface ReaderFrozenPageTurnProjection<TLayout, TPage> {
-  readonly revision: number;
-  readonly layout: TLayout;
-  readonly current: TPage;
-  readonly previous: TPage | undefined;
-  readonly next: TPage | undefined;
-}
-
 export interface ReaderPreparedNeighbourIdentity {
   readonly generation: number;
   readonly originChapterIndex: number;
@@ -191,7 +183,7 @@ export class ReaderPageTurnInput {
   rapidTurn: ReaderPageTurnDirection | undefined;
 }
 
-export class ReadingPageTurnCoordinator<TLayout, TPage, TPrepared extends ReaderPreparedNeighbourIdentity, TSelection, TAppearance, TWindowSettings> {
+export class ReadingPageTurnCoordinator<TPrepared extends ReaderPreparedNeighbourIdentity, TSelection, TAppearance, TWindowSettings> {
   private deferred = new ReaderPageTurnDeferredState<TSelection, TAppearance, TWindowSettings>();
   generation: number = 0;
   animationFinished: boolean = false;
@@ -203,7 +195,6 @@ export class ReadingPageTurnCoordinator<TLayout, TPage, TPrepared extends Reader
   private nativePointerTurn: ReaderPageTurnDirection | undefined;
   private slide: ReaderPageSettlementTimeline | undefined = undefined;
   private slideCancel: (() => void) | undefined = undefined;
-  private projection: ReaderFrozenPageTurnProjection<TLayout, TPage> | undefined = undefined;
   private admitted: TPrepared | undefined = undefined;
   private previous: TPrepared | undefined = undefined;
   private next: TPrepared | undefined = undefined;
@@ -527,19 +518,7 @@ export class ReadingPageTurnCoordinator<TLayout, TPage, TPrepared extends Reader
   admitPrepared(candidate: TPrepared): void { this.admitted = candidate; }
   admittedPrepared(): TPrepared | undefined { return this.admitted; }
 
-  freeze(read: () => ReaderFrozenPageTurnProjection<TLayout, TPage>): void {
-    this.projection = undefined;
-    this.projection = read();
-  }
-
-  clearProjection(): void {
-    this.projection = undefined;
-    this.admitted = undefined;
-  }
-
-  frozen(revision: number): ReaderFrozenPageTurnProjection<TLayout, TPage> | undefined {
-    return this.projection?.revision === revision ? this.projection : undefined;
-  }
+  clearAdmittedPrepared(): void { this.admitted = undefined; }
 
   freshPrepared(identity: TPrepared, owner: ReaderPreparedNeighbourOwner): boolean {
     const known = owner.contentVersion(identity.key.chapterIndex);

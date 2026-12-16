@@ -543,6 +543,7 @@ test('ReaderPageTurnController.createCurrentPageBookmark supports both paged and
       measurePageAt: () => undefined,
       observeChapterTransition: () => undefined,
       flushDeferredImages: () => undefined,
+      resumeDeferredMeasurement: () => undefined,
       reprojectChapter: () => undefined,
     },
   );

@@ -28,6 +28,7 @@ import {
   readerBookmarkCommittedHint,
   readerBookmarkGestureMatchesRelease,
 } from '../../entry/src/main/ets/features/reading/presentation/ReaderBookmarkProjection.ts';
+import { readerPageTurnPages } from '../../entry/src/main/ets/features/reading/presentation/ReaderPageChromeModel.ts';
 
 function fixture() {
   const destination: ReaderPreparedNeighbourIdentity = {
@@ -74,7 +75,7 @@ function fixture() {
     finish: (generation) => { events.push(`receipt:${generation}`); },
     reportFailure: (error) => { throw error; },
   }, { set: () => 0, clear: () => undefined });
-  const coordinator = new ReadingPageTurnCoordinator<string, string, ReaderPreparedNeighbourIdentity,
+  const coordinator = new ReadingPageTurnCoordinator<ReaderPreparedNeighbourIdentity,
     string, string, string>(settlement);
   const fresh = (candidate: ReaderPreparedNeighbourIdentity) => coordinator.freshPrepared(candidate, origin);
   return {
@@ -206,12 +207,31 @@ test('cancelled or replaced slide frame callbacks cannot settle the next generat
   assert.equal(coordinator.hasSlide(), false);
 });
 
+test('stage reuses neighbours only for matching page and bookmark revisions', () => {
+  const read = (value: string) => () => value;
+  const unexpected = () => assert.fail('cache hits and hidden pages must not read providers');
+  const initial = readerPageTurnPages<string>(undefined, 11, 2, '', read('origin'), () => undefined, read('destination'));
+  const same = readerPageTurnPages(initial, 11, 2, '', unexpected, unexpected, unexpected);
+  assert.equal(same.next, 'destination');
+  assert.equal(same.current, 'origin');
+  const changed = readerPageTurnPages(same, 12, 2, '', read('destination'), read('origin'), () => undefined);
+  assert.equal(changed.next, undefined);
+  assert.equal(changed.current, 'destination');
+  assert.equal(changed.previous, 'origin');
+  const bookmarked = readerPageTurnPages(changed, 12, 3, '', read('starred'), () => undefined, read('new'));
+  assert.equal(bookmarked.current, 'starred');
+  assert.equal(bookmarked.previous, undefined);
+  assert.equal(bookmarked.next, 'new');
+  const hidden = readerPageTurnPages(bookmarked, -1, 3, '', unexpected, unexpected, unexpected);
+  assert.equal(hidden.current, '');
+  assert.equal(hidden.next, undefined);
+});
+
 test('a mounted gesture retains its measured neighbor across layout reflow but rejects replacement body or origin', () => {
   const { coordinator, destination, origin, fresh, changeLayout, replaceContent, replaceChapter } = fixture();
   assert.equal(fresh(destination), true);
   coordinator.setNeighbour('next', destination);
   coordinator.admitPrepared(destination);
-  coordinator.freeze(() => ({ revision: 11, layout: 'phone:0', current: 'origin', previous: undefined, next: 'destination' }));
   changeLayout();
   assert.equal(fresh(destination), false);
   assert.equal(coordinator.preparedPageTurn('next', true, origin), destination);
@@ -220,15 +240,13 @@ test('a mounted gesture retains its measured neighbor across layout reflow but r
   coordinator.setNeighbour('next', { ...destination });
   assert.equal(coordinator.preparedPageTurn('next', true, origin), undefined);
   coordinator.setNeighbour('next', destination);
-  assert.equal(coordinator.frozen(11)?.next, 'destination');
-  assert.equal(coordinator.frozen(12), undefined);
   coordinator.clearUnprotectedNeighbours(destination);
   assert.equal(coordinator.neighbour('next'), destination);
   replaceContent();
   assert.equal(coordinator.preparedPageTurn('next', true, origin), undefined);
   replaceChapter();
   assert.equal(coordinator.preparedPageTurn('next', true, origin), undefined);
-  coordinator.clearProjection();
+  coordinator.clearAdmittedPrepared();
   assert.equal(coordinator.admittedPrepared(), undefined);
 });
 
@@ -678,6 +696,7 @@ test('ReaderPageTurnController.resolveDeferred("control") during settlement queu
         measurePageAt: () => undefined,
         observeChapterTransition: () => undefined,
         flushDeferredImages: () => undefined,
+        resumeDeferredMeasurement: () => undefined,
         reprojectChapter: () => undefined,
       },
     );

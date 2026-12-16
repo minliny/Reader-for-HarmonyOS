@@ -22,7 +22,7 @@ import {
   type ReadingSurfacePageFragment,
   type ReaderDynamicHighlightRect,
 } from './ReadingSurface';
-import { ReaderPageChromeSnapshot, type ReaderFacingChapter } from '../presentation/ReaderPageChromeModel';
+import { ReaderPageChromeSnapshot, readerPageTurnPages, type ReaderFacingChapter, type ReaderPageTurnPages } from '../presentation/ReaderPageChromeModel';
 import type { ReaderBookmarkRibbonFrame, ReaderPageBookmarkMode, ReaderPageBookmarkSnapshot } from '../presentation/ReaderBookmarkProjection';
 import type { BookTurnTexturePage } from './BookTurnTextureCapture';
 
@@ -285,11 +285,7 @@ export struct ReaderPageTurnStage {
 
   private slotPageA: ReaderPageTurnRenderPage | undefined = undefined;
   private slotPageB: ReaderPageTurnRenderPage | undefined = undefined;
-  private renderPagesRevision: number = -1;
-  private renderBookmarkRevision: number = -1;
-  private cachedCurrentPage: ReaderPageTurnRenderPage | undefined = undefined;
-  private cachedPreviousPage: ReaderPageTurnRenderPage | undefined = undefined;
-  private cachedNextPage: ReaderPageTurnRenderPage | undefined = undefined;
+  private cachedPages: ReaderPageTurnPages<ReaderPageTurnRenderPage> | undefined = undefined;
   private emptyPage: ReaderPageTurnRenderPage = new ReaderPageTurnRenderPage('', '', 0, '', false, []);
 
   @State private stageWidth: number = 0;
@@ -431,7 +427,7 @@ export struct ReaderPageTurnStage {
   private slotPage(slot: ReaderPageTurnSlot): ReaderPageTurnRenderPage {
     let page = slot === 'a' ? this.slotPageA : this.slotPageB;
     if (slot === this.currentPageSlot) {
-      page = this.currentRenderPage();
+      page = this.renderPages().current;
     } else {
       // Native/none still rotate the same two physical slots. Keep an
       // already-bound outgoing page hidden instead of clearing all its text
@@ -440,35 +436,20 @@ export struct ReaderPageTurnStage {
       if (!this.hasLiveTurnWidth()) return page ?? this.emptyPage;
       // Keep the outgoing physical page after promotion. Replacing it with
       // speculative NEXT while idle forces a second full rebind on reversal.
-      const adjacent = this.turnDirection === 'previous' ? this.adjacentRenderPage('previous') :
-        (this.turnDirection === 'next' ? this.adjacentRenderPage('next') : undefined);
+      const adjacent = this.turnDirection === 'previous' ? this.renderPages().previous :
+        (this.turnDirection === 'next' ? this.renderPages().next : undefined);
       if (adjacent !== undefined) page = adjacent;
-      else if (page === undefined) page = this.adjacentRenderPage('next') ?? this.adjacentRenderPage('previous');
+      else if (page === undefined) page = this.renderPages().next ?? this.renderPages().previous;
     }
     if (slot === 'a') this.slotPageA = page;
     else this.slotPageB = page;
     return page ?? this.emptyPage;
   }
 
-  private refreshRenderPages(): void {
-    const revision = this.contentRevision;
-    if (revision === this.renderPagesRevision && this.bookmarkPresentationRevision === this.renderBookmarkRevision &&
-      this.cachedCurrentPage !== undefined) return;
-    this.cachedCurrentPage = revision >= 0 ? this.currentPageProvider() : this.emptyPage;
-    this.cachedPreviousPage = revision >= 0 ? this.previousPageProvider() : undefined;
-    this.cachedNextPage = revision >= 0 ? this.nextPageProvider() : undefined;
-    this.renderPagesRevision = revision;
-    this.renderBookmarkRevision = this.bookmarkPresentationRevision;
-  }
-
-  private currentRenderPage(): ReaderPageTurnRenderPage {
-    this.refreshRenderPages();
-    return this.cachedCurrentPage ?? this.emptyPage;
-  }
-
-  private adjacentRenderPage(direction: ReaderPageTurnStageDirection): ReaderPageTurnRenderPage | undefined {
-    this.refreshRenderPages();
-    return direction === 'previous' ? this.cachedPreviousPage : this.cachedNextPage;
+  private renderPages(): ReaderPageTurnPages<ReaderPageTurnRenderPage> {
+    this.cachedPages = readerPageTurnPages(this.cachedPages, this.contentRevision, this.bookmarkPresentationRevision,
+      this.emptyPage, this.currentPageProvider, this.previousPageProvider, this.nextPageProvider);
+    return this.cachedPages;
   }
 
   private slotIdentity(slot: ReaderPageTurnSlot): string {
@@ -483,20 +464,20 @@ export struct ReaderPageTurnStage {
   }
 
   private slotContentReady(slot: ReaderPageTurnSlot, revision: number): void {
-    if (slot === this.currentPageSlot && revision === this.currentRenderPage().renderRevision) {
+    if (slot === this.currentPageSlot && revision === this.renderPages().current.renderRevision) {
       this.onCurrentPageContentReady(revision);
     }
   }
 
   private slotPresented(slot: ReaderPageTurnSlot, revision: number): void {
-    if (slot === this.currentPageSlot && revision === this.currentRenderPage().renderRevision) {
+    if (slot === this.currentPageSlot && revision === this.renderPages().current.renderRevision) {
       this.onCurrentPagePresented(revision);
     }
   }
 
   private hasActiveTurn(): boolean {
-    return this.hasLiveTurnWidth() && ((this.turnDirection === 'previous' && this.adjacentRenderPage('previous') !== undefined) ||
-      (this.turnDirection === 'next' && this.adjacentRenderPage('next') !== undefined));
+    return this.hasLiveTurnWidth() && ((this.turnDirection === 'previous' && this.renderPages().previous !== undefined) ||
+      (this.turnDirection === 'next' && this.renderPages().next !== undefined));
   }
 
   private slotVisible(slot: ReaderPageTurnSlot): boolean {

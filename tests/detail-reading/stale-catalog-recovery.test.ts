@@ -622,6 +622,7 @@ test('offline or failed catalog recovery keeps intra-chapter turns working and r
       measurePageAt: (_chapter, scalar) => { measuredAt.push(scalar); },
       observeChapterTransition: () => undefined,
       flushDeferredImages: () => undefined,
+      resumeDeferredMeasurement: () => undefined,
       reprojectChapter: () => undefined,
     },
   );
