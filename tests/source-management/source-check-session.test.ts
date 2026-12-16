@@ -2229,3 +2229,255 @@ test('a real L2 HTTP failure with blocked downstream steps remains a failure in 
   assert.equal(sourceStatusCounts(saved, undefined, '', 0, '', false).error, 1);
   assert.deepEqual(failedSelection(saved).selected, [source.sourceId]);
 });
+
+test('real session fences a late receipt after target version update and keeps rows, summary, actions and disable versions aligned', async () => {
+  const sA = makeSource('https://version-a.example/', 'VersionA', true, 'v1');
+  const sB = makeSource('https://version-b.example/', 'VersionB', true, 'v1');
+  const ctrl = createControlledRunner();
+  const session = new SourceCheckSession({ runner: ctrl.runner });
+  session.open([sA.sourceId, sB.sourceId], [sA, sB]);
+  session.attachView();
+  const run = session.start();
+  const dA = await ctrl.waitForDispatch(sA.sourceId, 1);
+  const dB = await ctrl.waitForDispatch(sB.sourceId, 1);
+
+  // B drifts to v2 while its v1 check is still in flight; A stays on v1.
+  session.updateSources([sA, { ...sB, sourceVersion: 'v2' }]);
+  const updated = session.snapshot();
+  assert.deepEqual(
+    updated.rows.filter((row) => row.kind === 'summary').map((row) => `${row.id}=${row.status}/${row.detail}`),
+    [`batch-summary:${sA.sourceId}=running/检测中`, `batch-summary:${sB.sourceId}=running/检测中`],
+  );
+  assert.equal(updated.summary.total, 2);
+  assert.equal(updated.summary.done, 0);
+
+  const staleB = coreFailureOutcome(sB.sourceId, 'L2', 'rule_syntax', 'L2: stale v1 rule failure');
+  staleB.report!.ruleDigest = 'v1';
+  dB.resolve(staleB);
+  const ruleA = coreFailureOutcome(sA.sourceId, 'L2', 'rule_syntax', 'L2: v1 rule failure');
+  ruleA.report!.ruleDigest = 'v1';
+  dA.resolve(ruleA);
+  await run;
+
+  const projection = { scheme: 'night', reduceMotion: true, actionBlocked: true };
+  const snap = session.snapshot(projection);
+  assert.equal(snap.discardedLateResultCount, 1);
+  assert.equal(snap.summary.total, 2);
+  assert.equal(snap.summary.done, 1);
+  assert.equal(snap.summary.failed, 1);
+  assert.equal(snap.summary.rule, 1);
+  assert.deepEqual(snap.summary.recheckIds, [sA.sourceId]);
+  assert.deepEqual(snap.summary.recommendedDisableIds, [sA.sourceId]);
+  const itemB = snap.items.find((item) => item.source.sourceId === sB.sourceId);
+  assert.ok(itemB);
+  assert.equal(itemB.source.sourceVersion, 'v2');
+  assert.equal(itemB.active, false);
+  assert.equal(itemB.outcome, undefined);
+  assert.equal(itemB.error, undefined);
+  assert.deepEqual(collectDisableExpectedVersions(snap.items, snap.summary.recommendedDisableIds), {
+    [sA.sourceId]: 'v1',
+  });
+  assert.deepEqual(
+    snap.rows.filter((row) => row.kind === 'summary').map((row) => `${row.id}=${row.status}/${row.detail}`),
+    [`batch-summary:${sA.sourceId}=rule/规则失效`, `batch-summary:${sB.sourceId}=pending/待检`],
+  );
+  assert.equal(snap.rows.every((row) => row.scheme === 'night' && row.reduceMotion === true), true);
+  assert.equal(snap.rows.some((row) => row.kind === 'actions'), false);
+  assert.equal(snap.footerState.phase, 'done');
+  assert.equal(snap.footerState.primaryLabel, '重新检测');
+  assert.equal(snap.footerState.secondaryLabel, '重测失败 (1)');
+  assert.equal(snap.footerState.secondaryEnabled, true);
+
+  session.toggleExpanded(sA.sourceId);
+  const expanded = session.snapshot(projection);
+  const ruleStep = expanded.rows.find((row) => row.id === `batch-step:${sA.sourceId}:L2`);
+  assert.ok(ruleStep);
+  assert.equal(ruleStep.detail, 'fail · rule_syntax');
+  const actions = expanded.rows.find((row) => row.id === `batch-actions:${sA.sourceId}`);
+  assert.ok(actions);
+  assert.equal(actions.status, 'rule');
+  assert.equal(actions.enabled, true);
+  assert.equal(actions.actionBusy, false);
+  assert.equal(actions.actionBlocked, true);
+  assert.equal(sourceCheckSheetRowChanged(actions, { ...actions, actionBlocked: false }), true);
+  const idleProjection = session.snapshot({ scheme: 'night', reduceMotion: true, actionBlocked: false });
+  const idleActions = idleProjection.rows.find((row) => row.id === `batch-actions:${sA.sourceId}`);
+  assert.ok(idleActions);
+  assert.equal(idleActions.actionBlocked, false);
+
+  // Once A's sourceVersion also drifts, the old outcome is cleared and disable eligibility disappears.
+  session.updateSources([{ ...sA, sourceVersion: 'v2' }, { ...sB, sourceVersion: 'v2' }]);
+  const drifted = session.snapshot();
+  assert.deepEqual(drifted.summary.recommendedDisableIds, []);
+  assert.equal(drifted.summary.done, 0);
+  assert.equal(drifted.items[0].outcome, undefined);
+  assert.equal(drifted.footerState.phase, 'idle');
+  assert.equal(drifted.footerState.primaryLabel, '开始检测');
+  assert.equal(drifted.footerState.primaryEnabled, true);
+  assert.deepEqual(
+    drifted.rows.filter((row) => row.kind === 'summary').map((row) => `${row.id}=${row.status}/${row.detail}`),
+    [`batch-summary:${sA.sourceId}=pending/待检`, `batch-summary:${sB.sourceId}=pending/待检`],
+  );
+});
+
+test('real session filter, collapsed logs, single retry, and empty-result state follow the stateless sheet projection', async () => {
+  const sPass = makeSource('https://retry-pass.example/', 'RetryPass', true, 'v1');
+  const sNet = makeSource('https://retry-net.example/', 'RetryNet', true, 'v1');
+  const ctrl = createControlledRunner();
+  const session = new SourceCheckSession({ runner: ctrl.runner });
+  session.open([sPass.sourceId, sNet.sourceId], [sPass, sNet]);
+  session.attachView();
+  session.setConfig({ depthIndex: 2 });
+  const run = session.start();
+  const dPass = await ctrl.waitForDispatch(sPass.sourceId, 1);
+  const dNet = await ctrl.waitForDispatch(sNet.sourceId, 1);
+
+  const passOutcome = makeOutcome(sPass.sourceId, true, coreSteps(undefined, 'L3'));
+  passOutcome.report!.ruleDigest = 'v1';
+  const netOutcome = makeOutcome(
+    sNet.sourceId,
+    false,
+    coreSteps({ level: 'L2', status: 'fail', reason: 'network' }, 'L3'),
+    [
+      { state: 1, message: 'check started', timestampMs: 1, step: 'search' },
+      { state: -1, message: 'L2 timeout', timestampMs: 2, step: 'search', errorKind: 'network' },
+    ],
+    'L2: host HTTP failed: timeout',
+  );
+  netOutcome.report!.ruleDigest = 'v1';
+  dPass.resolve(passOutcome);
+  dNet.resolve(netOutcome);
+  await run;
+
+  let snap = session.snapshot();
+  assert.equal(snap.summary.total, 2);
+  assert.equal(snap.summary.passed, 1);
+  assert.equal(snap.summary.failed, 1);
+  assert.equal(snap.summary.network, 1);
+  assert.deepEqual(snap.summary.recheckIds, [sNet.sourceId]);
+  assert.deepEqual(snap.summary.recommendedDisableIds, []);
+
+  session.setFilter('fail');
+  snap = session.snapshot();
+  assert.deepEqual(snap.rows.map((row) => row.kind), ['summary']);
+  assert.equal(snap.rows[0].id, `batch-summary:${sNet.sourceId}`);
+  assert.equal(snap.rows[0].status, 'network');
+  assert.equal(snap.rows[0].detail, '网络异常');
+  assert.equal(snap.rows[0].expanded, false);
+
+  session.toggleExpanded(sNet.sourceId);
+  snap = session.snapshot();
+  assert.deepEqual(snap.rows.map((row) => row.id), [
+    `batch-summary:${sNet.sourceId}`,
+    `batch-step:${sNet.sourceId}:L1`,
+    `batch-step:${sNet.sourceId}:L2`,
+    `batch-step:${sNet.sourceId}:L3`,
+    `batch-log-toggle:${sNet.sourceId}`,
+    `batch-error:${sNet.sourceId}`,
+    `batch-actions:${sNet.sourceId}`,
+  ]);
+  const collapsedToggle = snap.rows.find((row) => row.id === `batch-log-toggle:${sNet.sourceId}`);
+  assert.ok(collapsedToggle);
+  assert.equal(collapsedToggle.title, '展开日志 (2)');
+  assert.equal(collapsedToggle.expanded, false);
+  assert.equal(snap.rows.some((row) => row.kind === 'log'), false);
+
+  session.toggleLogsExpanded(sNet.sourceId);
+  snap = session.snapshot();
+  const openToggle = snap.rows.find((row) => row.id === `batch-log-toggle:${sNet.sourceId}`);
+  assert.ok(openToggle);
+  assert.equal(openToggle.title, '收起日志');
+  assert.equal(openToggle.expanded, true);
+  assert.deepEqual(
+    snap.rows.filter((row) => row.kind === 'log').map((row) => `${row.id}=${row.status}`),
+    [`batch-log:${sNet.sourceId}:0=`, `batch-log:${sNet.sourceId}:1=fail`],
+  );
+  assert.equal(snap.rows.find((row) => row.id === `batch-log:${sNet.sourceId}:1`)?.title, 'L2 timeout');
+
+  // Single retry while the fail filter is active: only one dispatch for the retried target.
+  const retry = session.recheckOne(sNet.sourceId);
+  const dRetry = await ctrl.waitForDispatch(sNet.sourceId, 2);
+  const runningRetry = session.snapshot();
+  assert.equal(runningRetry.rechecking, true);
+  assert.equal(runningRetry.recheckingId, sNet.sourceId);
+  assert.equal(runningRetry.running, false);
+  assert.equal(runningRetry.footerState.phase, 'running');
+  assert.equal(runningRetry.footerState.primaryLabel, '停止检测');
+  assert.equal(runningRetry.footerState.primaryEnabled, true);
+  assert.deepEqual(
+    runningRetry.rows.map((row) => `${row.id}=${row.status}/${row.detail}`),
+    [`batch-summary:${sNet.sourceId}=running/检测中`],
+  );
+  // An unknown target is a no-op and cannot start or replace the in-flight single retry.
+  await session.recheckOne('https://missing-retry.example/');
+  assert.equal(session.snapshot().recheckingId, sNet.sourceId);
+  assert.equal(session.snapshot().footerState.phase, 'running');
+  assert.deepEqual(ctrl.startedIds, [sPass.sourceId, sNet.sourceId, sNet.sourceId]);
+
+  const retryPass = makeOutcome(sNet.sourceId, true, coreSteps(undefined, 'L3'));
+  retryPass.report!.ruleDigest = 'v1';
+  dRetry.resolve(retryPass);
+  await retry;
+
+  snap = session.snapshot();
+  assert.equal(snap.summary.passed, 2);
+  assert.equal(snap.summary.failed, 0);
+  assert.deepEqual(snap.summary.recheckIds, []);
+  assert.deepEqual(snap.summary.recommendedDisableIds, []);
+  assert.equal(snap.view.filter, 'fail');
+  assert.equal(snap.view.expandedId, sNet.sourceId);
+  assert.deepEqual(snap.rows, []);
+  const empty = resolveSourceCheckEmptyState(snap.view.filter, snap.summary, snap.running, snap.recheckingId);
+  assert.equal(empty.title, '没有未通过的书源');
+  assert.equal(empty.message, '本轮检测的书源都已通过');
+  assert.equal(snap.footerState.phase, 'done');
+  assert.equal(snap.footerState.primaryLabel, '重新检测');
+  assert.equal(snap.footerState.secondaryLabel, '');
+  assert.equal(snap.footerState.secondaryEnabled, false);
+
+  session.setFilter('all');
+  snap = session.snapshot();
+  assert.deepEqual(
+    snap.rows.filter((row) => row.kind === 'summary').map((row) => `${row.id}=${row.status}/${row.detail}`),
+    [`batch-summary:${sPass.sourceId}=pass/通过`, `batch-summary:${sNet.sourceId}=pass/通过`],
+  );
+  const retriedActions = snap.rows.find((row) => row.id === `batch-actions:${sNet.sourceId}`);
+  assert.ok(retriedActions);
+  assert.equal(retriedActions.status, 'passed');
+  assert.equal(retriedActions.enabled, true);
+  assert.equal(retriedActions.actionBusy, false);
+  assert.equal(retriedActions.actionBlocked, false);
+  assert.equal(snap.rows.some((row) => row.kind === 'step' && row.sourceId === sNet.sourceId), true);
+});
+
+test('empty and missing targets keep the sheet projection empty, idle, and non-runnable', async () => {
+  const s = makeSource('https://empty-target.example/', 'EmptyTarget', true, 'v1');
+  const ctrl = createControlledRunner();
+  const session = new SourceCheckSession({ runner: ctrl.runner });
+
+  const emptyOpen = session.open([], [s]);
+  assert.deepEqual(emptyOpen.targetIds, []);
+  assert.equal(emptyOpen.batchMode, false);
+  assert.deepEqual(emptyOpen.rows, []);
+  assert.equal(emptyOpen.summary.total, 0);
+  assert.equal(emptyOpen.footerState.phase, 'idle');
+  assert.equal(emptyOpen.footerState.primaryLabel, '开始检测');
+  assert.equal(emptyOpen.footerState.primaryEnabled, false);
+  assert.equal(
+    resolveSourceCheckEmptyState(emptyOpen.view.filter, emptyOpen.summary, emptyOpen.running, emptyOpen.recheckingId).title,
+    '没有可检测的书源',
+  );
+
+  const missing = session.open(['https://missing-target.example/'], [s]);
+  assert.deepEqual(missing.targetIds, ['https://missing-target.example/']);
+  assert.equal(missing.batchMode, false);
+  assert.deepEqual(missing.items, []);
+  assert.deepEqual(missing.rows, []);
+  assert.equal(missing.summary.total, 0);
+  assert.equal(missing.footerState.phase, 'idle');
+  assert.equal(missing.footerState.primaryEnabled, false);
+  await session.start();
+  assert.deepEqual(ctrl.startedIds, []);
+  assert.equal(session.snapshot().running, false);
+  assert.equal(session.snapshot().footerState.phase, 'idle');
+});

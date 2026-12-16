@@ -4,9 +4,12 @@ import type { BookSource, SourceCheckOutcome } from '../../entry/src/main/ets/co
 import {
   buildSourceCheckSheetRows,
   initCheckItems,
+  projectSourceCheckSheet,
+  resolveSourceCheckEmptyState,
   resolveSourceCheckFooterState,
   SourceCheckSession,
   type SourceCheckRunContext,
+  sourceCheckFailureBreakdownText,
   sourceCheckSheetRowChanged,
   summarizeSourceCheckItems,
 } from '../../entry/src/main/ets/features/source/application/SourceCheckSession.ts';
@@ -227,4 +230,150 @@ test('session-driven single-sheet rows keep running stages, error/log rows, acti
   // Single mode keeps its single row visible regardless of the batch filter chip state.
   session.setFilter('fail');
   assert.equal(session.snapshot().rows[0]?.id, `single-summary:${source.sourceId}`);
+});
+
+test('stateless sheet projection derives summary, rows, footer, and failure breakdown from immutable facts', () => {
+  assert.equal(sourceCheckFailureBreakdownText(summarizeSourceCheckItems([])), '');
+
+  const source = makeSource('https://pure-rule.example/', true);
+  const outcome: SourceCheckOutcome = {
+    sourceId: source.sourceId,
+    traceId: 'trace-pure',
+    available: false,
+    failureCategory: 'rule',
+    failureReason: 'L2 rule broken',
+    logs: [{ level: 'error', message: 'rule failed', timestampMs: 1, state: -1, errorKind: 'rule_syntax' }],
+    report: {
+      steps: [
+        { level: 'L1', requested: true, executed: true, status: 'pass', durationMs: 5 },
+        { level: 'L2', requested: true, executed: true, status: 'fail', durationMs: 7, reason: 'rule_syntax' },
+      ],
+    },
+  } as unknown as SourceCheckOutcome;
+  const items = [{ source, outcome, active: false }];
+  const summary = summarizeSourceCheckItems(items);
+  assert.equal(summary.failed, 1);
+  assert.equal(summary.rule, 1);
+  assert.equal(sourceCheckFailureBreakdownText(summary), '规则失效 1');
+
+  const projection = projectSourceCheckSheet({
+    batchMode: true,
+    items,
+    mode: 'search',
+    depthIndex: 1,
+    filter: 'all',
+    expandedId: source.sourceId,
+    logsExpandedId: '',
+    currentStage: '',
+    running: false,
+    recheckingId: '',
+    retestIds: [],
+    projection: { scheme: 'night', reduceMotion: true, actionBlocked: true, toggling: false, busy: false },
+  });
+  assert.deepEqual(projection.summary, summary);
+  assert.equal(projection.footerState.phase, 'done');
+  assert.equal(projection.footerState.primaryLabel, '重新检测');
+  assert.equal(projection.footerState.secondaryLabel, '重测失败 (1)');
+  assert.equal(projection.footerState.secondaryEnabled, true);
+  assert.deepEqual(
+    projection.rows.map((row) => row.id),
+    [
+      `batch-summary:${source.sourceId}`,
+      `batch-step:${source.sourceId}:L1`,
+      `batch-step:${source.sourceId}:L2`,
+      `batch-log-toggle:${source.sourceId}`,
+      `batch-error:${source.sourceId}`,
+      `batch-actions:${source.sourceId}`,
+    ],
+  );
+  assert.equal(projection.rows.every((row) => row.scheme === 'night' && row.reduceMotion === true), true);
+  const actions = projection.rows.find((row) => row.id === `batch-actions:${source.sourceId}`);
+  assert.ok(actions);
+  assert.equal(actions.status, 'rule');
+  assert.equal(actions.actionBlocked, true);
+  assert.equal(actions.actionBusy, false);
+
+  const busyProjection = projectSourceCheckSheet({
+    batchMode: true,
+    items,
+    mode: 'search',
+    depthIndex: 1,
+    filter: 'all',
+    expandedId: source.sourceId,
+    logsExpandedId: '',
+    currentStage: '',
+    running: false,
+    recheckingId: source.sourceId,
+    retestIds: [],
+    projection: { toggling: true },
+  });
+  assert.equal(busyProjection.footerState.phase, 'running');
+  assert.equal(busyProjection.footerState.primaryLabel, '停止检测');
+  assert.equal(busyProjection.footerState.primaryEnabled, false);
+  assert.equal(busyProjection.footerState.secondaryLabel, '');
+  assert.equal(busyProjection.footerState.secondaryEnabled, false);
+  const busyActions = busyProjection.rows.find((row) => row.id === `batch-actions:${source.sourceId}`);
+  assert.ok(busyActions);
+  assert.equal(busyActions.actionBusy, true);
+});
+
+test('session-driven projection options gate footer buttons and row actions without mutating check facts', async () => {
+  const version = 'a'.repeat(64);
+  const source = makeSource('https://sheet-options.example/', true);
+  source.sourceVersion = version;
+  let settle!: (outcome: SourceCheckOutcome | undefined) => void;
+  const session = new SourceCheckSession({
+    runner: {
+      checkSource: () => new Promise<SourceCheckOutcome | undefined>((resolve) => { settle = resolve; }),
+    },
+  });
+  session.open([source.sourceId], [source]);
+  session.attachView();
+  session.setConfig({ depthIndex: 2 });
+  const run = session.start();
+  settle(networkReceipt(source.sourceId, version));
+  await run;
+
+  const done = session.snapshot();
+  assert.equal(done.footerState.phase, 'done');
+  assert.equal(done.footerState.primaryLabel, '重新检测');
+  assert.equal(done.footerState.primaryEnabled, true);
+  const doneActions = done.rows.find((row) => row.id === `single-actions:${source.sourceId}`);
+  assert.ok(doneActions);
+  assert.equal(doneActions.actionBusy, false);
+  assert.equal(doneActions.actionBlocked, false);
+
+  const blocked = session.attachView(undefined, {
+    scheme: 'night', reduceMotion: true, actionBlocked: true, toggling: true, busy: false,
+  });
+  assert.equal(blocked.footerState.phase, 'done');
+  assert.equal(blocked.footerState.primaryEnabled, false);
+  assert.equal(blocked.rows.every((row) => row.scheme === 'night' && row.reduceMotion === true), true);
+  const blockedActions = blocked.rows.find((row) => row.id === `single-actions:${source.sourceId}`);
+  assert.ok(blockedActions);
+  assert.equal(blockedActions.actionBusy, true);
+  assert.equal(blockedActions.actionBlocked, true);
+  assert.equal(sourceCheckSheetRowChanged(doneActions, blockedActions), true);
+  // Explicit snapshot arguments are independent from the last view projection.
+  assert.equal(session.snapshot().footerState.primaryEnabled, true);
+
+  session.detachView();
+  const detached = session.attachView(undefined, {
+    scheme: 'day', reduceMotion: false, actionBlocked: false, toggling: false, busy: false,
+  });
+  const detachedActions = detached.rows.find((row) => row.id === `single-actions:${source.sourceId}`);
+  assert.ok(detachedActions);
+  assert.equal(detachedActions.actionBusy, false);
+  assert.equal(detachedActions.actionBlocked, false);
+  assert.equal(detached.footerState.primaryEnabled, true);
+
+  const empty = session.open(['https://missing-sheet-target.example/'], [source]);
+  assert.deepEqual(empty.rows, []);
+  assert.equal(empty.summary.total, 0);
+  assert.equal(empty.footerState.phase, 'idle');
+  assert.equal(empty.footerState.primaryLabel, '开始检测');
+  assert.equal(empty.footerState.primaryEnabled, false);
+  const emptyState = resolveSourceCheckEmptyState(empty.view.filter, empty.summary, empty.running, empty.recheckingId);
+  assert.equal(emptyState.title, '没有可检测的书源');
+  assert.equal(emptyState.message, '检测完成后会显示在这里');
 });

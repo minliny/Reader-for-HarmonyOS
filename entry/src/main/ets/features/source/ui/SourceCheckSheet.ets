@@ -40,18 +40,19 @@ import { SourceActionDock } from './SourceActionDock';
 import { collectSourceExpectedVersions } from '../application/SourceCatalogPolicy';
 import {
   collectDisableExpectedVersions,
-  formatSourceCheckDuration,
   resolveSourceCheckEmptyState,
   resolveSourceCheckFooterState,
   resolveSourceCheckKeyword,
   SOURCE_CHECK_DEPTH_LABELS,
   SOURCE_CHECK_KEYWORD_PRESETS,
   sourceCheckConfigSummary,
+  sourceCheckFailureBreakdownText,
   sourceCheckSheetRowChanged,
   sourceCheckSheetRowKey,
-  sourceCheckTotalDurationMs,
   summarizeSourceCheckItems,
+  type SourceCheckEmptyState,
   type SourceCheckFilter,
+  type SourceCheckFooterState,
   type SourceCheckItemState,
   type SourceCheckProjectionOptions,
   type SourceCheckSession,
@@ -63,6 +64,22 @@ import {
 import type { SourceOrchestrator, SourceToggleBatchResult } from '../application/SourceOrchestrator';
 
 const EMPTY_CHECK_SUMMARY: SourceCheckSummary = summarizeSourceCheckItems([]);
+const EMPTY_CHECK_FOOTER: SourceCheckFooterState = resolveSourceCheckFooterState({
+  running: false,
+  rechecking: false,
+  toggling: false,
+  busy: false,
+  batchMode: false,
+  total: 0,
+  done: 0,
+  recheckCount: 0,
+});
+const EMPTY_CHECK_EMPTY_STATE: SourceCheckEmptyState = resolveSourceCheckEmptyState(
+  'all',
+  EMPTY_CHECK_SUMMARY,
+  false,
+  '',
+);
 
 @Component
 struct SourceCheckFilterChip {
@@ -512,6 +529,9 @@ export struct SourceCheckSheet {
   @State private toggleError: string = '';
   @State private singleDurationText: string = '';
   @State private summary: SourceCheckSummary = EMPTY_CHECK_SUMMARY;
+  @State private batchMode: boolean = false;
+  @State private footerView: SourceCheckFooterState = EMPTY_CHECK_FOOTER;
+  @State private emptyStateView: SourceCheckEmptyState = EMPTY_CHECK_EMPTY_STATE;
   @State private visibleRowCount: number = 0;
   @State private scrollCancelSeq: number = 0;
 
@@ -573,10 +593,8 @@ export struct SourceCheckSheet {
     this.recheckingId = snap.recheckingId;
     this.currentStage = snap.currentStage;
     this.runError = snap.runError;
-    const first = snap.items[0];
-    this.singleDurationText = !snap.batchMode && first !== undefined && !first.active && first.outcome !== undefined
-      ? formatSourceCheckDuration(sourceCheckTotalDurationMs(first.outcome))
-      : '';
+    this.batchMode = snap.batchMode;
+    this.singleDurationText = snap.batchMode ? '' : (snap.rows[0]?.durationText ?? '');
     this.checkMode = snap.config.mode === 'explore' ? 1 : 0;
     this.checkDepth = snap.config.depthIndex;
     this.checkKeyword = snap.config.keyword;
@@ -584,6 +602,8 @@ export struct SourceCheckSheet {
     this.expandedId = snap.view.expandedId;
     this.logsExpandedId = snap.view.logsExpandedId;
     this.cfgOpen = snap.view.cfgOpen;
+    this.footerView = snap.footerState;
+    this.emptyStateView = resolveSourceCheckEmptyState(snap.view.filter, snap.summary, snap.running, snap.recheckingId);
     this.visibleRowCount = snap.rows.length;
     this.rows.syncRows(snap.rows, sourceCheckSheetRowKey, sourceCheckSheetRowChanged);
     if (wasRunning && !nextRunning && snap.lastRunDisposition === 'completed') {
@@ -634,7 +654,7 @@ export struct SourceCheckSheet {
   }
 
   private isBatchMode(): boolean {
-    return this.items.length > 1 || this.checkIds.length > 1;
+    return this.batchMode;
   }
 
   private isBusy(): boolean {
@@ -897,15 +917,7 @@ export struct SourceCheckSheet {
   }
 
   private failureBreakdownText(): string {
-    const parts: string[] = [];
-    if (this.summary.rule > 0) parts.push(`规则失效 ${this.summary.rule}`);
-    if (this.summary.network > 0) parts.push(`网络异常 ${this.summary.network}`);
-    if (this.summary.auth > 0) parts.push(`需要登录 ${this.summary.auth}`);
-    if (this.summary.storage > 0) parts.push(`存储异常 ${this.summary.storage}`);
-    if (this.summary.request > 0) parts.push(`请求构建失败 ${this.summary.request}`);
-    if (this.summary.noResults > 0) parts.push(`无搜索结果 ${this.summary.noResults}`);
-    if (this.summary.other > 0) parts.push(`其他失败 ${this.summary.other}`);
-    return parts.join(' · ');
+    return sourceCheckFailureBreakdownText(this.summary);
   }
 
   private effectiveError(): string {
@@ -1213,8 +1225,8 @@ export struct SourceCheckSheet {
         Column() {
           ReaderPageState({
             variant: 'inline',
-            title: resolveSourceCheckEmptyState(this.filter, this.summary, this.running, this.recheckingId).title,
-            message: resolveSourceCheckEmptyState(this.filter, this.summary, this.running, this.recheckingId).message,
+            title: this.emptyStateView.title,
+            message: this.emptyStateView.message,
             padded: false,
           });
         }.width('100%').layoutWeight(1).padding({ left: 20, right: 20, top: 24, bottom: 24 });
@@ -1255,17 +1267,8 @@ export struct SourceCheckSheet {
     }.width('100%').layoutWeight(1);
   }
 
-  private footerState() {
-    return resolveSourceCheckFooterState({
-      running: this.running,
-      rechecking: this.recheckingId.length > 0,
-      toggling: this.toggling,
-      busy: this.busy,
-      batchMode: this.isBatchMode(),
-      total: this.summary.total,
-      done: this.summary.done,
-      recheckCount: this.summary.recheckIds.length,
-    });
+  private footerState(): SourceCheckFooterState {
+    return this.footerView;
   }
 
   @Builder

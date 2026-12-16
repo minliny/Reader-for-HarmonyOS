@@ -3,7 +3,7 @@ import {
   classifySourceCheckOutcome,
   sourceCheckFailureCategoryLabel,
   sourceCheckStepDetail,
-} from './SourceCheckSession';
+} from './SourceCheckSheetProjection';
 
 export interface SourceCheckRow {
   id: string;
