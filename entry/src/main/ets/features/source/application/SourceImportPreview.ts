@@ -150,9 +150,17 @@ export class SourceImportPreview {
     this.replace(this.candidates.filter((row: SourceImportCandidate): boolean => failed.has(row.index)));
   }
 
+  canSelect(generation: number, supported: boolean): boolean {
+    return supported && !this.checking && generation === this.generation;
+  }
+
+  canToggle(generation: number, index: number): boolean {
+    return this.candidates.some((row: SourceImportCandidate): boolean =>
+      row.index === index && this.canSelect(generation, row.supported));
+  }
+
   toggle(generation: number, index: number): void {
-    if (this.checking || generation !== this.generation ||
-      !this.candidates.some((row: SourceImportCandidate): boolean => row.index === index && row.supported)) return;
+    if (!this.canToggle(generation, index)) return;
     this.operation = undefined;
     this.clearDiagnostics();
     this.includedRows = this.includedRows.includes(index)

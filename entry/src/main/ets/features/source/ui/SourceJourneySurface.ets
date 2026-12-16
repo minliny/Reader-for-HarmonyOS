@@ -59,6 +59,18 @@ import {
 } from '../../../common/SourceLoginSession';
 import type { ManagedRuleSubscription, RuleSourceChange, RuleSourceChangeKind } from '../../../common/RulesManagementContracts';
 import { SourceImportPreview } from '../application/SourceImportPreview';
+import {
+  projectSourceImportCandidateRows,
+  projectSourceImportDetailRows,
+  projectSourceImportResult,
+  sourceImportCandidateRowChanged,
+  sourceImportCandidateRowKey,
+  sourceImportResultRowChanged,
+  sourceImportResultRowKey,
+  type SourceGroupedImportDetailRow,
+  type SourceImportCandidateRow,
+  type SourceImportResultPresentation,
+} from '../application/SourceImportPresentation';
 import { resolveSourceSubscriptionsPaneLoadState, sourceReviewsAfterApply, sourceSubscriptionChanged, SourceOrchestrator, type SourceSubscriptionDraft, type SourceV9CheckOptions,
   type SourceCommitImportOutcome, type SourceRecoveredImport, type SourceSubscriptionApplyOutcome, type SourceSubscriptionReview, type SourceManagementSnapshot } from '../application/SourceOrchestrator';
 import { EMPTY_SOURCE_JOURNEY, SourceJourneyPresentation, type SourceJourneySnapshot } from '../presentation/SourceJourneyPresentation';
@@ -69,7 +81,7 @@ import {
   syncSourceSelectionAfterBatchToggle,
 } from '../presentation/SourceBatchPolicy';
 
-import { collectSourceExpectedVersions, projectGroupedImportDetailRows, projectSourceCatalog, projectSourceRecoveryNotice, sourceCatalogKey, sourceCatalogChanged,
+import { collectSourceExpectedVersions, projectSourceCatalog, projectSourceRecoveryNotice, sourceCatalogKey, sourceCatalogChanged,
   sourceVisibleSelection, sourceFooterEnabled, sourceGroupAvailable, sourceDeleteCurrent, type SourceDeleteRequest,
   sourceDisplayDomain, sourceGroupRows, sourceGroupKey, sourceGroupChanged,
   createSourceGroupCountsCache, resolveSourceCatalogLayerInteractive, resolveSourceFilterSheetLayout,
@@ -77,7 +89,7 @@ import { collectSourceExpectedVersions, projectGroupedImportDetailRows, projectS
   filterSourceGroups, formatSourceGroupCountLabel, resolveSourceGroupDraft, sourceGroupDisplayName,
   sourceGroupFilterHasMatches, sourceGroupMatchesQuery,
   type SourceFilterSheetLayout, type SourceGroupListRow, type SourceGroupCountSummary, type SourceGroupDraftDecision,
-  type SourceGroupedImportDetailRow, type SourceMoreMenuAction, type SourceRecoveryNoticeProjection, type SourceRowActionState,
+  type SourceMoreMenuAction, type SourceRecoveryNoticeProjection, type SourceRowActionState,
   type SourceStatusCounts, type SourceCatalogRowData, type SourceCatalogProjection, type SourceFooterAction,
   type SourceFooterState } from '../application/SourceCatalogPolicy';
 import { SourceActionDock, sourceActionDockHeight, SourceBatchDockAction, SourceBatchFloatingDock } from './SourceActionDock';
@@ -322,15 +334,6 @@ struct SourceGroupsPane {
   }
 }
 
-interface ImportListRow {
-  generation: number;
-  index: number;
-  sourceId: string;
-  name: string;
-  supported: boolean;
-  included: boolean;
-}
-
 interface ImportRecoveryTarget {
   current: (id: string) => boolean;
   present: (receipt: SourceRecoveredImport) => void;
@@ -346,7 +349,7 @@ struct SourceImportPane {
   @Prop creating: boolean = false;
   @Prop reduceMotion: boolean = false;
   @Prop scrollCancelSeq: number = 0;
-  private readonly candidateRows = new ReaderArrayDataSource<ImportListRow>();
+  private readonly candidateRows = new ReaderArrayDataSource<SourceImportCandidateRow>();
   private readonly groups = new ReaderArrayDataSource<SourceGroupListRow>();
   private readonly resultRows = new ReaderArrayDataSource<SourceGroupedImportDetailRow>();
   @Prop scheme: string = 'day';
@@ -397,28 +400,21 @@ struct SourceImportPane {
   }
 
   private syncCandidates(): void {
-    const selected = new Set(this.preview.includedRows);
-    const rows = this.preview.candidates.map((row: SourceImportCandidate): ImportListRow => ({
-      generation: this.preview.generation, index: row.index, sourceId: row.sourceId,
-      name: row.supported && this.preview.willOverwrite(row.sourceId) ? `${row.name} · 将覆盖已有书源` : row.name,
-      supported: row.supported, included: selected.has(row.index),
-    }));
-    this.candidateRows.syncRows(rows, (row: ImportListRow): string => `candidate:${row.index}:${row.sourceId}`,
-      (a: ImportListRow, b: ImportListRow): boolean => a.generation !== b.generation ||
-        a.name !== b.name || a.included !== b.included || a.supported !== b.supported);
+    this.candidateRows.syncRows(projectSourceImportCandidateRows(this.preview),
+      sourceImportCandidateRowKey, sourceImportCandidateRowChanged);
+  }
+
+  private resultPresentation(): SourceImportResultPresentation | undefined {
+    return projectSourceImportResult(this.preview, this.importResult, this.creating, this.resultDetailExpanded);
   }
 
   private syncResultRows(): void {
-    const view = this.preview.resultView(this.importResult, this.creating);
-    const rows = view?.hasDetails === true && this.resultDetailExpanded
-      ? projectGroupedImportDetailRows(this.importResult, ++this.resultGeneration)
+    const presentation = this.resultPresentation();
+    const rows = presentation?.showDetails === true
+      ? projectSourceImportDetailRows(this.preview, this.importResult, this.creating, this.resultDetailExpanded,
+        ++this.resultGeneration)
       : [];
-    this.resultRows.syncRows(
-      rows,
-      (row: SourceGroupedImportDetailRow): string => `result:${row.index}:${row.sourceId}`,
-      (a: SourceGroupedImportDetailRow, b: SourceGroupedImportDetailRow): boolean =>
-        a.generation !== b.generation || a.title !== b.title || a.statusLabel !== b.statusLabel || a.failed !== b.failed,
-    );
+    this.resultRows.syncRows(rows, sourceImportResultRowKey, sourceImportResultRowChanged);
   }
 
   aboutToDisappear(): void {
@@ -477,11 +473,11 @@ struct SourceImportPane {
   }
 
   private showImportResult(result: SourceCommitImportOutcome, search?: () => void): void {
-    const view = this.preview.resultView(result.outcome, this.creating);
+    const presentation = projectSourceImportResult(this.preview, result.outcome, this.creating, this.resultDetailExpanded);
     if (result.subscriptionSaved) this.subscribeImport = false;
     this.importResult = result.outcome;
-    this.resultDetailExpanded = view?.expandDetails === true;
-    this.offerSearchAction(view?.offerSearch === true ? search : undefined);
+    this.resultDetailExpanded = presentation?.expandDetails === true;
+    this.offerSearchAction(presentation?.offerSearch === true ? search : undefined);
     if (result.warningMessage !== undefined) this.onError(result.warningMessage);
   }
 
@@ -557,8 +553,8 @@ struct SourceImportPane {
         primaryEnabled: !this.busy,
         showCircle: true,
         circleFocusId: 'reader-source-v9-import-restart',
-        circleLabel: this.preview.resultView(this.importResult, this.creating)?.retryable === true ? '重新预览失败项' : '继续导入',
-        circleIcon: this.preview.resultView(this.importResult, this.creating)?.retryable === true ? 'refresh' : 'plus',
+        circleLabel: this.resultPresentation()?.secondaryLabel ?? '继续导入',
+        circleIcon: this.resultPresentation()?.secondaryIcon ?? 'plus',
         circleEnabled: !this.busy,
         circleOnLeft: true,
         viewportWidth: this.viewportWidth,
@@ -566,7 +562,7 @@ struct SourceImportPane {
         onPrimary: (): void => { if (this.acceptsAction()) this.onReturnToCatalog(); },
         onCircle: (): void => {
           if (!this.acceptsAction() || this.importResult === undefined) return;
-          if (this.preview.resultView(this.importResult, this.creating)?.retryable !== true) this.resetImportFlow();
+          if (this.resultPresentation()?.secondaryAction !== 'retry') this.resetImportFlow();
           else void this.runTask((host): Promise<void> => this.bindImportPreview(host));
         },
       });
@@ -624,11 +620,11 @@ struct SourceImportPane {
               Column({ space: 12 }) {
                 Stack({ alignContent: Alignment.Center }) {
                   ReaderSymbolIcon({
-                    symbol: readerUiSymbol(this.preview.resultView(this.importResult, this.creating)?.failed === true ? 'info' : 'check'), iconSize: 20,
+                    symbol: readerUiSymbol(this.resultPresentation()?.icon ?? 'check'), iconSize: 20,
                     iconColor: readerAppColor('TOK_PRIMARY_DARK', this.scheme),
                   });
                 }.width(44).height(44).borderRadius(22).backgroundColor(readerAppColor('TOK_PRIMARY_SOFT', this.scheme));
-                Text(this.preview.resultView(this.importResult, this.creating)?.title ?? '')
+                Text(this.resultPresentation()?.title ?? '')
                   .fontSize(17).lineHeight('23fp').fontWeight(600)
                   .fontColor(readerAppColor('TOK_INK', this.scheme));
                 Row({ space: 10 }) {
@@ -652,14 +648,14 @@ struct SourceImportPane {
                 .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
                 .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
                 .alignItems(HorizontalAlign.Center);
-              if (this.preview.resultView(this.importResult, this.creating)?.hasDetails === true) {
+              if (this.resultPresentation()?.hasDetails === true) {
                 Button({ type: ButtonType.Normal, stateEffect: false }) {
                   Row() {
-                    Text(`导入详情 (${this.importResult.results.length})`)
+                    Text(`导入详情 (${this.resultPresentation()?.detailCount ?? 0})`)
                       .fontSize(13).lineHeight('18fp').fontWeight(600).layoutWeight(1)
                       .fontColor(readerAppColor('TOK_INK', this.scheme));
                     ReaderSymbolIcon({
-                      symbol: readerUiSymbol(this.resultDetailExpanded ? 'chevronUp' : 'chevronDown'), iconSize: 14,
+                      symbol: readerUiSymbol(this.resultPresentation()?.showDetails === true ? 'chevronUp' : 'chevronDown'), iconSize: 14,
                       iconColor: readerAppColor('TOK_MUTED', this.scheme),
                     });
                   }.width('100%').padding({ left: 14, right: 14, top: 12, bottom: 12 }).alignItems(VerticalAlign.Center);
@@ -759,8 +755,7 @@ struct SourceImportPane {
             }
           }.width('100%').alignItems(HorizontalAlign.Start);
         }
-        if (this.importStep() === 3 && this.resultDetailExpanded &&
-          this.preview.resultView(this.importResult, this.creating)?.hasDetails === true) {
+        if (this.resultPresentation()?.showDetails === true) {
           LazyForEach(this.resultRows, (row: SourceGroupedImportDetailRow): void => {
             ListItem() {
               Row({ space: 8 }) {
@@ -781,11 +776,11 @@ struct SourceImportPane {
           }, (row: SourceGroupedImportDetailRow): string => this.resultRows.renderKey(row));
         }
         if (this.importStep() === 2) {
-          LazyForEach(this.candidateRows, (row: ImportListRow): void => {
+          LazyForEach(this.candidateRows, (row: SourceImportCandidateRow): void => {
             ListItem() {
               Row({ space: 10 }) {
                 SourceSelectionMark({ selected: row.included, scheme: this.scheme });
-                Text(row.supported ? row.name : `${row.name} · 不支持`).fontSize(14).lineHeight('19fp').layoutWeight(1)
+                Text(row.label).fontSize(14).lineHeight('19fp').layoutWeight(1)
                   .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
                   .fontColor(readerAppColor(row.supported ? 'TOK_INK' : 'TOK_MUTED', this.scheme));
               }
@@ -794,15 +789,15 @@ struct SourceImportPane {
                 .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
                 .opacity(row.supported ? 1 : 0.55)
                 .accessibilityRole(AccessibilityRoleType.CHECKBOX)
-                .accessibilityText(row.name).accessibilityChecked(row.included)
-                .enabled(row.supported && !this.busy && !this.preview.checking)
+                .accessibilityText(row.accessibilityText).accessibilityChecked(row.included)
+                .enabled(!this.busy && this.preview.canSelect(row.generation, row.supported))
                 .onClick((): void => {
                   if (!this.mounted || this.busy || !this.acceptsAction()) return;
                   this.preview.toggle(row.generation, row.index);
                   this.syncCandidates();
                 });
             }
-          }, (row: ImportListRow): string => this.candidateRows.renderKey(row));
+          }, (row: SourceImportCandidateRow): string => this.candidateRows.renderKey(row));
           ListItem() {
             Column({ space: 10 }) {
               ReaderInlineSelect({
