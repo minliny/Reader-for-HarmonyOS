@@ -1054,7 +1054,8 @@ export class BookshelfOperationOwner {
   private view(task: ReadableAdmissionTask): BookshelfReadableAdmissionSnapshot {
     const snapshot = task.view;
     return { key: snapshot.key, generation: snapshot.generation, adding: this.inFlight(task),
-      cancelling: task.cancel === 'active', message: snapshot.message, confirmation: snapshot.confirmation,
+      cancelling: task.cancel === 'active', canRetryCancellation: task.cancel === 'uncertain' && !task.pending,
+      message: snapshot.message, confirmation: snapshot.confirmation,
       membership: snapshot.membership };
   }
   async addReadable(book: ShelfBookUpsert, admitted: () => boolean, completed: (effect: BookshelfReadableAdmissionEffect) => void): Promise<void> {
@@ -1117,6 +1118,7 @@ export class BookshelfOperationOwner {
 }
 
 export interface BookshelfReadableAdmissionSnapshot {
+  canRetryCancellation?: boolean;
   key: string;
   generation: number;
   adding: boolean;

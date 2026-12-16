@@ -831,7 +831,9 @@ test('stale detail admission after page or book change suppresses projection wit
 
 // Real CLI: reader-cli owns source/catalog/chapter cache, preparation intent and shelf membership.
 // Controlled boundary: pause before the real bookshelf.add dispatch and keep the presentation identity current so user cancel is admitted.
-test('real Core cancel before bookshelf.add dispatch with a valid detail identity leaves the intent cancelled and shelf empty',
+for (const failFirstRead of [false, true]) {
+  test(failFirstRead ? 'detail offers cancellation retry after the original add settles with unreadable membership' :
+    'real Core cancel before bookshelf.add dispatch with a valid detail identity leaves the intent cancelled and shelf empty',
   { skip: process.env['READER_HOST_TEST_TIER'] === 't0' ? 'requires real reader-cli (T1)' : false }, async t => {
     const book: FixtureBook = {
       sourceId: 'source-add-dispatch-cancel', bookId: 'book-add-dispatch-cancel',
@@ -840,9 +842,13 @@ test('real Core cancel before bookshelf.add dispatch with a valid detail identit
     const rig = await openRealAddRig(t, 'reader-add-dispatch-cancel-', book);
     const gate = Promise.withResolvers<void>();
     const reached = Promise.withResolvers<void>();
-    let paused = false;
+    let paused = false, failedRead = false;
     const { executor, commands } = createExecutor(rig.cli, {
       beforeDispatch: async (method) => {
+        if (failFirstRead && !failedRead && method === 'bookshelf.get') {
+          failedRead = true;
+          throw new Error('FIRST_SHELF_READ_FAILED');
+        }
         if (method === 'bookshelf.add' && !paused) {
           paused = true;
           reached.resolve();
@@ -918,6 +924,39 @@ test('real Core cancel before bookshelf.add dispatch with a valid detail identit
       assert.equal(commandsMatching(commands, 'reading.entry.prepare')[0].dispatched, true);
 
       presentation.cancel(identity);
+      if (failFirstRead) {
+        await waitUntil(() => failedRead && !presentation.admission(detail).cancelling, 'failed cancellation read');
+        await releaseGateAndSettle(gate, operation, 'finish pending add before retry');
+        await waitUntil(() => !presentation.admission(detail).adding, 'settled add');
+        const notice = presentation.addRecovery();
+        assert.ok(notice?.canRetry, 'detail must offer a way to resolve the unconfirmed cancellation');
+        assert.match(notice.message, /FIRST_SHELF_READ_FAILED/);
+        assert.deepEqual(membershipCalls, []);
+        assert.equal(presentation.mutationEnabled(detail), false);
+        presentation.request(identity);
+        presentation.retryCancellation(identity, notice.generation - 1);
+        state.generation += 1;
+        presentation.retryCancellation(identity, notice.generation);
+        assert.equal(commandsMatching(commands, 'bookshelf.get').length, 1);
+        assert.equal(commandsMatching(commands, 'reading.preparation', 'status').length, 1);
+        assert.equal(presentation.addRecovery()?.generation, notice.generation);
+        const reopened = presentation.identity();
+        presentation.retryCancellation(reopened, notice.generation);
+        presentation.retryCancellation(reopened, notice.generation);
+        await waitUntil(() => presentation.admission(detail).membership === false, 'retry after failed membership read');
+        assert.equal(presentation.addRecovery(), undefined);
+        assert.equal(presentation.mutationEnabled(detail), true);
+        assert.deepEqual(membershipCalls, [false]);
+        assert.equal(commandsMatching(commands, 'reading.preparation', 'cancel').length, 1);
+        assert.equal(commandsMatching(commands, 'reading.preparation', 'status').length, 2);
+        assert.deepEqual(commandsMatching(commands, 'bookshelf.get').map(c => c.dispatched), [false, true]);
+        assert.deepEqual(commandsMatching(commands, 'bookshelf.add').map(c => c.dispatched), [false]);
+        assert.equal(commandsMatching(commands, 'reading.entry.prepare').length, 1);
+        assert.equal((await readIntent(rig.cli, book))['state'], 'cancelled');
+        assert.equal(await shelfHas(rig.cli, book), false);
+        assertCommandsTargetOnly(commands, book);
+        return;
+      }
       await waitUntil(() => {
         const snapshot = presentation.admission(detail);
         const gets = commandsMatching(commands, 'bookshelf.get');
@@ -985,3 +1024,4 @@ test('real Core cancel before bookshelf.add dispatch with a valid detail identit
       await releaseGateAndSettle(gate, operation, 'bookshelf.add cancel cleanup');
     }
   });
+}

@@ -824,7 +824,8 @@ export class BookshelfMutationPresentation {
   removing(): boolean { return this.snapshot.removalKey.length > 0; }
 
   mutationEnabled(book: ReadingBookDetail): boolean {
-    return !this.scope.detailBlocked(book) && !this.removing() && !this.snapshot.busy && !this.hasUnknownWrite();
+    return !this.scope.detailBlocked(book) && !this.removing() && !this.snapshot.busy && !this.hasUnknownWrite() &&
+      !this.admission(book).canRetryCancellation;
   }
 
   sourceSwitchEnabled(book: ReadingBookDetail): boolean {
@@ -833,7 +834,7 @@ export class BookshelfMutationPresentation {
 
   message(book: ReadingBookDetail): string {
     const admission = this.admission(book);
-    if (admission.confirmation === 'unknown') return '';
+    if (admission.canRetryCancellation || admission.confirmation === 'unknown') return '';
     if (this.matchesRemoval(book) && this.recovery().visible) return '';
     if (book.sourceId === 'local' && !this.scope.inBookshelf()) return '本地书已移除，如需继续阅读，请重新导入文件。';
     return admission.message;
@@ -843,8 +844,14 @@ export class BookshelfMutationPresentation {
     const book = this.scope.detailBook();
     if (book === undefined || this.scope.route() !== 'detail') return undefined;
     const admission = this.admission(book);
-    return admission.confirmation === 'unknown' ?
-      { message: admission.message, visible: true, canRetry: false, generation: admission.generation } : undefined;
+    const retry = admission.canRetryCancellation === true;
+    return retry || admission.confirmation === 'unknown' ?
+      { message: admission.message, visible: true, canRetry: retry, generation: admission.generation } : undefined;
+  }
+
+  retryCancellation(identity: string, generation: number): void {
+    const recovery = this.addRecovery();
+    if (recovery?.canRetry && recovery.generation === generation) this.cancel(identity);
   }
 
   removalRecovery(): ReaderRecoveryView | undefined {

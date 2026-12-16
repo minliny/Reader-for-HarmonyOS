@@ -1950,7 +1950,13 @@ export struct BookshelfDetailNotice {
   build() {
     Column() {
       if (this.presentation.addRecovery() !== undefined) {
-        ReaderRecoveryNotice({ grouped: this.grouped, follows: this.follows, layoutWidthVp: this.layoutWidthVp, tag: '书架', actionLabel: '', view: this.presentation.addRecovery()! });
+        ForEach([this.presentation.identity()], (identity: string): void => {
+          ReaderRecoveryNotice({ grouped: this.grouped, follows: this.follows, layoutWidthVp: this.layoutWidthVp,
+            tag: '书架', actionLabel: '重试取消并核对', view: this.presentation.addRecovery()!,
+            onReconcile: (generation: number): void => {
+              if (this.canInteract()) this.presentation.retryCancellation(identity, generation);
+            } });
+        }, (identity: string): string => identity);
       }
       if (this.presentation.removalRecovery() !== undefined) {
         ForEach([JSON.stringify([this.presentation.identity(), this.presentation.operationGeneration()])], (key: string): void => {
