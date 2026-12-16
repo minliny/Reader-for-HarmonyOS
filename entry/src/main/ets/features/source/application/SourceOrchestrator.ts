@@ -15,7 +15,7 @@ import {
   type SourceLoginFormState,
 } from '../../../common/SourceLoginSession';
 import type { SourceLoginSubmission } from '../../../common/SourceLoginContracts';
-import { requireNewSource, sourceDeleteVersionCurrent, sourceGroupNameError,
+import { requireNewSource, resolveSourceReviewEligibility, sourceDeleteVersionCurrent, sourceGroupNameError,
   type SourceDeleteRequest } from './SourceCatalogPolicy';
 import {
   SourceCheckSession,
@@ -1735,9 +1735,21 @@ export class SourceOrchestrator {
     if (baseline === undefined) throw new Error('订阅类型无效');
     if (sub.type === 2) {
       const plan = await this.rules.previewReplaceRuleSubscription(sub.id, document, baseline, current);
+      if (plan.subscriptionId !== sub.id || plan.targetKind !== 'replaceRule') {
+        throw new Error('订阅预览目标类型不符');
+      }
+      if (!Array.isArray(plan.changes) || !resolveSourceReviewEligibility({ changes: plan.changes, conflicts: [] }).valid) {
+        throw new Error('订阅差异无效');
+      }
       return { subscription: sub, plan, changes: plan.changes, conflicts: [] };
     }
     const plan = await this.rules.previewSourceSubscription(sub.id, document, baseline, current);
+    if (plan.subscriptionId !== sub.id || (plan.targetKind !== undefined && plan.targetKind !== 'bookSource')) {
+      throw new Error('订阅预览目标类型不符');
+    }
+    if (!Array.isArray(plan.changes) || !resolveSourceReviewEligibility({ changes: plan.changes, conflicts: [] }).valid) {
+      throw new Error('订阅差异无效');
+    }
     const conflicts: SourceSubscriptionConflict[] = [];
     const candidates = plan.changes.some((row: RuleSourceChange): boolean => row.kind === 'conflict')
       ? this.gateway.prepareGroupedSourceDocument(document).items : [];
@@ -1746,7 +1758,8 @@ export class SourceOrchestrator {
       const candidate = candidates.find((value: SourceImportCandidate): boolean => value.sourceId === row.sourceId);
       if (candidate === undefined || !candidate.supported) continue;
       const existing = await this.gateway.readSourceDefinition(row.sourceId, current);
-      if (existing?.hasRawBookSource === true && existing.sourceVersion !== undefined) {
+      if (existing?.hasRawBookSource === true && typeof existing.sourceVersion === 'string' &&
+        existing.sourceVersion.trim().length > 0) {
         conflicts.push({ sourceId: row.sourceId, candidate: candidate.bookSource, expectedVersion: existing.sourceVersion });
       }
     }
@@ -1805,41 +1818,68 @@ export class SourceOrchestrator {
       identity,
       async (current: () => boolean): Promise<InternalApplySubscriptionResult> => {
         const plan = review.plan;
-        if (plan === undefined || plan.subscriptionId !== review.subscription.id || Date.now() >= plan.expiresAt) {
+        const subscriptionType = review.subscription.type;
+        const targetKindMatches = plan !== undefined && (
+          subscriptionType === 2 ? plan.targetKind === 'replaceRule' :
+            subscriptionType === 0 ? (plan.targetKind === undefined || plan.targetKind === 'bookSource') : false);
+        if (plan === undefined || !targetKindMatches || plan.subscriptionId !== review.subscription.id ||
+          typeof plan.planId !== 'string' || plan.planId.trim().length === 0 ||
+          typeof plan.expiresAt !== 'number' || !Number.isFinite(plan.expiresAt) || Date.now() >= plan.expiresAt) {
           throw new Error('请重新核对订阅更新预览');
         }
-        if (sourceIds.some((id: string): boolean => id.trim().length === 0)) {
+        if (!Array.isArray(review.changes) || !Array.isArray(plan.changes) || !Array.isArray(review.conflicts) ||
+          review.changes.length !== plan.changes.length ||
+          review.changes.some((row: RuleSourceChange, index: number): boolean => {
+            const planned = plan.changes[index];
+            return planned === undefined || row.sourceId !== planned.sourceId ||
+              row.kind !== planned.kind || row.name !== planned.name;
+          })) {
+          throw new Error('请重新核对订阅更新预览');
+        }
+        const eligibility = resolveSourceReviewEligibility({ changes: plan.changes, conflicts: review.conflicts });
+        if (!eligibility.valid || (subscriptionType === 2 && review.conflicts.length > 0)) {
+          throw new Error('请重新核对订阅更新预览');
+        }
+        if (!Array.isArray(sourceIds) || sourceIds.some((id: string): boolean =>
+          typeof id !== 'string' || id.trim().length === 0)) {
           throw new Error('请选择要应用的订阅更新');
         }
-        const uniqueIds = Array.from(new Set(sourceIds));
-        if (uniqueIds.length === 0) {
+        if (new Set(sourceIds).size !== sourceIds.length) {
+          throw new Error('请重新核对订阅更新预览');
+        }
+        if (sourceIds.length === 0) {
           throw new Error('请选择要应用的订阅更新');
+        }
+        const selectedIds = sourceIds.slice();
+        const selectableIds = new Set<string>(eligibility.selectableIds);
+        if (selectedIds.some((id: string): boolean => !selectableIds.has(id))) {
+          throw new Error('请重新核对订阅更新预览');
         }
         const changeById = new Map<string, RuleSourceChange>();
-        for (const change of review.changes) {
+        for (const change of plan.changes) {
           changeById.set(change.sourceId, change);
         }
-        for (const id of uniqueIds) {
+        for (const id of selectedIds) {
           if (this.confirmedDeletedIds.has(id) || this.pendingBaselineIds.has(id)) {
             throw new Error('SOURCE_VERSION_DRIFT');
           }
         }
-        if (review.subscription.type === 2) {
-          for (const id of uniqueIds) {
-            const change = changeById.get(id);
-            if (change === undefined || (change.kind !== 'added' && change.kind !== 'update')) {
-              throw new Error('请重新核对订阅更新预览');
-            }
-          }
-          const appliedIds = await this.rules.applyReplaceRuleSubscription(plan, uniqueIds, current);
+        if (subscriptionType === 2) {
+          const appliedIds = await this.rules.applyReplaceRuleSubscription(plan, selectedIds, current);
           return {
             message: `已应用 ${appliedIds.length} 项替换规则订阅更新`,
             outcome: 'applied',
           };
         }
-        const conflicts = review.conflicts.filter((row: SourceSubscriptionConflict): boolean => uniqueIds.includes(row.sourceId));
+        const conflicts = review.conflicts.filter((row: SourceSubscriptionConflict): boolean => selectedIds.includes(row.sourceId));
+        for (const row of conflicts) {
+          if (typeof row.expectedVersion !== 'string' || row.expectedVersion.trim().length === 0 ||
+            row.candidate === null || typeof row.candidate !== 'object' || Array.isArray(row.candidate)) {
+            throw new Error('请重新核对订阅更新预览');
+          }
+        }
         const conflictIds = new Set<string>(conflicts.map((row: SourceSubscriptionConflict): string => row.sourceId));
-        const changes = uniqueIds.filter((id: string): boolean => !conflictIds.has(id));
+        const changes = selectedIds.filter((id: string): boolean => !conflictIds.has(id));
         for (const id of changes) {
           const change = changeById.get(id);
           if (change === undefined || (change.kind !== 'added' && change.kind !== 'update')) {
@@ -1853,22 +1893,27 @@ export class SourceOrchestrator {
         for (const row of conflicts) {
           this.resolveExpectedSourceVersion(row.sourceId, { [row.sourceId]: row.expectedVersion });
         }
+        const expiresAt = plan.expiresAt;
         const result = changes.length > 0 ? await this.rules.applySourceSubscription(plan, changes, current) : [];
         const appliedIds: string[] = result.slice();
         let count = result.length;
         let partialError: unknown = undefined;
+        // Conditional source.import checks the source version only. Keep the preview
+        // deadline through receipt queries and dispatch, then honor the original ACK.
+        const canOverwrite = (): boolean => {
+          if (!current()) partialError = new Error('订阅更新已中断');
+          else if (Date.now() >= expiresAt) partialError = new Error('请重新核对订阅更新预览');
+          return partialError === undefined;
+        };
         for (const row of conflicts) {
-          if (!current()) {
-            partialError = new Error('订阅更新已中断');
-            break;
-          }
+          if (!canOverwrite()) break;
           try {
             this.resolveExpectedSourceVersion(row.sourceId, { [row.sourceId]: row.expectedVersion });
-            await this.gateway.overwriteSubscriptionSource(row.sourceId, row.candidate, row.expectedVersion, current);
+            await this.gateway.overwriteSubscriptionSource(row.sourceId, row.candidate, row.expectedVersion, canOverwrite);
             appliedIds.push(row.sourceId);
             ++count;
           } catch (error) {
-            partialError = error;
+            partialError = partialError ?? error;
             break;
           }
         }

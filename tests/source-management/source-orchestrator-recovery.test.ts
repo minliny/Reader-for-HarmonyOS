@@ -4259,3 +4259,230 @@ test('a subscription pane opened before an unrelated failure cannot replace that
     host.detach('slow-list');
   }
 });
+
+test('Subscription review apply validates the rendered plan independently, keeps conflicts opt-in, and rechecks expiry before conflict writes', async () => {
+  currentSnapshot = { blocked: false, method: '', message: '' };
+  const fixture = (globalThis as Record<string, unknown>).__sourceOrchTest as { nextCatalog?: () => unknown };
+  const previousCatalog = fixture.nextCatalog;
+  fixture.nextCatalog = () => ({ version: 1, revision: 12, groups: [], memberships: [] });
+  const { resolveSourceReviewEligibility, sourceReviewSelectedIds, sourceReviewSelectionPolicy } =
+    await import('../../entry/src/main/ets/features/source/application/SourceCatalogPolicy.ts');
+
+  const sAdd = {
+    sourceId: 'https://rp-add.example', name: 'RP Add', baseUrl: 'https://rp-add.example',
+    enabled: true, enabledExplore: false, category: 'novel' as const, sourceVersion: 'add-v1',
+  };
+  const sUpd = {
+    sourceId: 'https://rp-upd.example', name: 'RP Upd', baseUrl: 'https://rp-upd.example',
+    enabled: true, enabledExplore: false, category: 'novel' as const, sourceVersion: 'upd-v1',
+  };
+  const sCon = {
+    sourceId: 'https://rp-con.example', name: 'RP Con', baseUrl: 'https://rp-con.example',
+    enabled: true, enabledExplore: false, category: 'novel' as const, sourceVersion: 'c'.repeat(64),
+  };
+  const sRemovedId = 'https://rp-removed.example';
+  const serverSources = [sUpd, sCon];
+  let applySourceCalls = 0;
+  let overwriteCalls = 0;
+  const countReplaceCalls = () => rulesCalls.filter(call => call.startsWith('applyReplace:')).length;
+  let advanceClockOnApply = false;
+  let previewOverride: (() => unknown) | undefined;
+  const overwriteLog: Array<{ sourceId: string; expectedVersion: string }> = [];
+  const originalNow = Date.now;
+  let now = originalNow();
+  Date.now = (): number => now;
+  let planExpiresAt = now + 60000;
+  const changes = [
+    { sourceId: sAdd.sourceId, name: 'RP Add', kind: 'added' as const },
+    { sourceId: sUpd.sourceId, name: 'RP Upd', kind: 'update' as const },
+    { sourceId: sCon.sourceId, name: 'RP Con', kind: 'conflict' as const },
+    { sourceId: sRemovedId, name: 'RP Removed', kind: 'removedRemote' as const },
+  ];
+  const owner = {
+    ...createOwner(),
+    async loadSources() { return serverSources; },
+    async applySourceSubscription(_plan: unknown, sourceIds: string[]) {
+      applySourceCalls += 1;
+      if (advanceClockOnApply) {
+        advanceClockOnApply = false;
+        now = planExpiresAt + 1;
+      }
+      return sourceIds.slice();
+    },
+    async overwriteSubscriptionSource(sourceId: string, _candidate: unknown, expectedVersion: string) {
+      overwriteCalls += 1;
+      overwriteLog.push({ sourceId, expectedVersion });
+    },
+    async previewSourceSubscription(id: number) {
+      if (previewOverride !== undefined) return previewOverride();
+      return {
+        subscriptionId: id,
+        planId: `${id}:plan`,
+        remoteDigest: 'a'.repeat(64),
+        expiresAt: planExpiresAt,
+        targetKind: 'bookSource' as const,
+        changes,
+      };
+    },
+    async readSourceDefinition(sourceId: string) {
+      return {
+        sourceId, sourceVersion: sourceId === sCon.sourceId ? sCon.sourceVersion : 'other-version',
+        hasRawBookSource: true, text: '{}', identity: 'identity-' + sourceId,
+      };
+    },
+    jsonDocuments: {
+      loadOnlineJsonDocument: async () => ({
+        text: JSON.stringify([
+          { bookSourceUrl: sAdd.sourceId, bookSourceName: 'RP Add' },
+          { bookSourceUrl: sCon.sourceId, bookSourceName: 'RP Con Remote' },
+        ]),
+      }),
+    },
+    prepareGroupedSourceDocument: () => ({
+      items: [
+        { index: 0, sourceId: sAdd.sourceId, name: 'RP Add', category: 'novel', supported: true, bookSource: { bookSourceUrl: sAdd.sourceId, bookSourceName: 'RP Add' } },
+        { index: 1, sourceId: sCon.sourceId, name: 'RP Con', category: 'novel', supported: true, bookSource: { bookSourceUrl: sCon.sourceId, bookSourceName: 'RP Con Remote' } },
+      ],
+      failures: [],
+      filteredUnsupportedCount: 0,
+    }),
+  };
+  const host = new SourceOrchestrator(owner as never);
+  host.attach('review-plan', () => true, () => {});
+  try {
+    await flushAsyncReads();
+    const sub = { id: 31, name: 'RP Sub', url: 'https://rp-sub.example/s.json', type: 0 as const, autoUpdate: false, customOrder: 0, update: 1 };
+    const freshReview = async () => {
+      planExpiresAt = now + 60000;
+      return await host.previewSubscription('review-plan', sub);
+    };
+
+    // Preview validates plan identity/kind/changes before exposing a review.
+    previewOverride = () => ({
+      subscriptionId: 31, planId: '31:bad', remoteDigest: 'a'.repeat(64),
+      expiresAt: planExpiresAt, targetKind: 'replaceRule', changes,
+    });
+    await assert.rejects(() => host.previewSubscription('review-plan', sub), /订阅预览目标类型不符/);
+    previewOverride = () => ({
+      subscriptionId: 31, planId: '31:bad', remoteDigest: 'a'.repeat(64),
+      expiresAt: planExpiresAt, targetKind: 'bookSource',
+      changes: [changes[0], changes[0]],
+    });
+    await assert.rejects(() => host.previewSubscription('review-plan', sub), /订阅差异无效/);
+    previewOverride = undefined;
+
+    const review = await freshReview();
+    assert.ok(review.plan);
+    assert.deepEqual(review.changes.map((row) => [row.sourceId, row.kind]),
+      [[sAdd.sourceId, 'added'], [sUpd.sourceId, 'update'], [sCon.sourceId, 'conflict'], [sRemovedId, 'removedRemote']]);
+    assert.deepEqual(review.conflicts.map((row) => [row.sourceId, row.expectedVersion]),
+      [[sCon.sourceId, sCon.sourceVersion]]);
+    const policy = sourceReviewSelectionPolicy(review);
+    assert.deepEqual(policy.selectableIds, [sAdd.sourceId, sUpd.sourceId, sCon.sourceId]);
+    assert.deepEqual(policy.defaultSelectedIds, [sAdd.sourceId, sUpd.sourceId]);
+    assert.equal(resolveSourceReviewEligibility(review).valid, true);
+    assert.deepEqual(sourceReviewSelectedIds(review, [sCon.sourceId, sRemovedId, sCon.sourceId, sAdd.sourceId]),
+      [sCon.sourceId, sAdd.sourceId]);
+
+    const assertRejected = async (label: string, candidateReview: unknown, ids: string[], message: string) => {
+      const beforeApply = applySourceCalls;
+      const beforeOverwrite = overwriteCalls;
+      const beforeReplace = countReplaceCalls();
+      assert.equal(await host.applySubscription('review-plan', candidateReview as never, ids), 'failed', label);
+      assert.equal(applySourceCalls, beforeApply, label);
+      assert.equal(overwriteCalls, beforeOverwrite, label);
+      assert.equal(countReplaceCalls(), beforeReplace, label);
+      assert.equal(host.current().statusMessage, message, label);
+    };
+
+    // Conflict refs cannot authorize overwrites outside the rendered conflict rows.
+    const conflict = review.conflicts[0]!;
+    await assertRejected('ghost conflict', {
+      ...review,
+      conflicts: [...review.conflicts, { sourceId: 'https://ghost.example', candidate: { bookSourceUrl: 'https://ghost.example', bookSourceName: 'Ghost' }, expectedVersion: 'd'.repeat(64) }],
+    }, ['https://ghost.example'], '请重新核对订阅更新预览');
+    await assertRejected('cross-kind conflict', {
+      ...review,
+      conflicts: [...review.conflicts, { sourceId: sUpd.sourceId, candidate: { bookSourceUrl: sUpd.sourceId, bookSourceName: 'RP Upd' }, expectedVersion: sUpd.sourceVersion }],
+    }, [sUpd.sourceId], '请重新核对订阅更新预览');
+    await assertRejected('removed conflict', {
+      ...review,
+      conflicts: [{ sourceId: sRemovedId, candidate: { bookSourceUrl: sRemovedId, bookSourceName: 'RP Removed' }, expectedVersion: 'd'.repeat(64) }],
+    }, [sRemovedId], '请重新核对订阅更新预览');
+    await assertRejected('duplicate conflict', { ...review, conflicts: [conflict, conflict] }, [sCon.sourceId], '请重新核对订阅更新预览');
+    await assertRejected('empty expected version', {
+      ...review,
+      conflicts: [{ ...conflict, expectedVersion: '   ' }],
+    }, [sCon.sourceId], '请重新核对订阅更新预览');
+    await assertRejected('null candidate', {
+      ...review,
+      conflicts: [{ ...conflict, candidate: null }],
+    }, [sCon.sourceId], '请重新核对订阅更新预览');
+
+    // Rendered rows must equal the current plan, and selections cannot be duplicated or rebound.
+    await assertRejected('rendered rows mismatch', {
+      ...review,
+      changes: review.changes.map((row) => row.sourceId === sUpd.sourceId ? { ...row, kind: 'added' as const } : row),
+    }, [sUpd.sourceId], '请重新核对订阅更新预览');
+    await assertRejected('duplicate selection', review, [sAdd.sourceId, sAdd.sourceId], '请重新核对订阅更新预览');
+    await assertRejected('unknown selection', review, ['https://unknown-review.example'], '请重新核对订阅更新预览');
+    await assertRejected('plan target kind mismatch', {
+      ...review,
+      plan: { ...review.plan!, targetKind: 'replaceRule' as const },
+    }, [sAdd.sourceId], '请重新核对订阅更新预览');
+
+    const duplicateChange = { sourceId: sAdd.sourceId, name: 'RP Add', kind: 'added' as const };
+    await assertRejected('duplicate plan changes', {
+      ...review,
+      changes: [duplicateChange, duplicateChange],
+      plan: { ...review.plan!, changes: [duplicateChange, duplicateChange] },
+    }, [sAdd.sourceId], '请重新核对订阅更新预览');
+
+    // Replace-rule plans keep replace-rule semantics: no book-source conflict path.
+    const sub2 = { id: 44, name: 'RP Replace', url: 'https://rp-replace.example/r.json', type: 2 as const, autoUpdate: false, customOrder: 0, update: 1 };
+    const replaceReview = await host.previewSubscription('review-plan', sub2);
+    assert.equal(replaceReview.plan?.targetKind, 'replaceRule');
+    await assertRejected('replace target kind mismatch', {
+      ...replaceReview,
+      plan: { ...replaceReview.plan!, targetKind: 'bookSource' as const },
+    }, ['RuleA\u001falpha'], '请重新核对订阅更新预览');
+    await assertRejected('replace conflict ref', {
+      ...replaceReview,
+      conflicts: [{ sourceId: 'RuleA\u001falpha', candidate: { bookSourceUrl: 'https://rp-add.example', bookSourceName: 'X' }, expectedVersion: 'a'.repeat(64) }],
+    }, ['RuleA\u001falpha'], '请重新核对订阅更新预览');
+
+    const beforeReplace = countReplaceCalls();
+    assert.equal(await host.applySubscription('review-plan', replaceReview, ['RuleA\u001falpha']), 'applied');
+    assert.equal(countReplaceCalls(), beforeReplace + 1);
+
+    // Selecting a resolved conflict explicitly overwrites it; added/update use the Core plan path.
+    assert.equal(await host.applySubscription('review-plan', review, [sAdd.sourceId, sUpd.sourceId, sCon.sourceId]), 'applied');
+    assert.equal(applySourceCalls, 1);
+    assert.equal(overwriteCalls, 1);
+    assert.deepEqual(overwriteLog, [{ sourceId: sCon.sourceId, expectedVersion: sCon.sourceVersion }]);
+    assert.match(host.current().statusMessage, /已应用 3 项订阅更新/);
+
+    // A plan that expires while the non-conflict part commits must not overwrite conflicts afterwards.
+    now = originalNow();
+    const expiringReview = await freshReview();
+    advanceClockOnApply = true;
+    const beforeExpiredApply = applySourceCalls;
+    const beforeExpiredOverwrite = overwriteCalls;
+    assert.equal(await host.applySubscription('review-plan', expiringReview, [sAdd.sourceId, sCon.sourceId]), 'partial');
+    assert.equal(applySourceCalls, beforeExpiredApply + 1);
+    assert.equal(overwriteCalls, beforeExpiredOverwrite);
+    assert.match(host.current().statusMessage, /已应用 1 项订阅更新/);
+    assert.match(host.current().statusMessage, /重新预览/);
+    assert.match(host.current().statusMessage, /请重新核对订阅更新预览/);
+
+    // An expired plan is rejected before any write.
+    now = planExpiresAt + 1;
+    const expiredReview = await host.previewSubscription('review-plan', sub);
+    const stalePlanReview = { ...expiredReview, plan: { ...expiredReview.plan!, expiresAt: now - 1 } };
+    await assertRejected('expired plan', stalePlanReview, [sAdd.sourceId], '请重新核对订阅更新预览');
+  } finally {
+    Date.now = originalNow;
+    host.detach('review-plan');
+    fixture.nextCatalog = previousCatalog;
+  }
+});

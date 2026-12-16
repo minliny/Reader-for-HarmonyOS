@@ -3,6 +3,8 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
+import { ReaderWriteEvidence } from '../../entry/src/main/ets/app/ReaderWriteEvidence.ts';
+import type { BookRequestOptions } from '../../entry/src/main/ets/common/BookRequestTypes.ts';
 import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
 import { createRealCoreCliRuntime } from '../helpers/real-core-cli-runtime.ts';
 import {
@@ -38,6 +40,8 @@ const { SourceGateway } =
   await import('../../entry/src/main/ets/features/source/application/SourceGateway.ts');
 const { RulesManagementGateway, RulesMutationOwner } =
   await import('../../entry/src/main/ets/features/settings/application/RulesManagementGateway.ts');
+const { ReaderRuntimeDirectExecutor } = await import('../../entry/src/main/ets/app/ReaderRuntimeDirectRequest.ts');
+const { BookRequestNotDispatchedError } = await import('../../entry/src/main/ets/common/BookRequestTypes.ts');
 
 after(() => {
   hooks.deregister();
@@ -590,6 +594,207 @@ test('real Core consumes a mixed subscription plan before a conflict and a fresh
   assert.equal((await gateway.loadSources(added))[0].sourceVersion, committed.sourceVersion);
 });
 
+function directImportRequests(cli: Awaited<ReturnType<typeof createRealCoreCliRuntime>>, afterDispatch: () => void) {
+  const trace: (boolean | string)[] = [];
+  const direct = new ReaderRuntimeDirectExecutor({
+    start: async () => {}, isReady: () => true,
+    // The production executor owns both checks and onDispatch. The CLI adapter must not notify a second time.
+    currentRuntime: () => ({ request: (method: string, params: Record<string, unknown>) => cli.request(method, params) }),
+    readingEntryPreparations: () => ({ observeCoreChange: () => false }),
+    mangaProbes: { beginRequest: () => undefined }, notifySourceManagementChanged: () => {},
+  } as never);
+  return {
+    trace,
+    async request(method: string, params: Record<string, unknown>, opts?: BookRequestOptions) {
+      if (method !== 'rules.mutation.apply' || (params.mutation as { method: string }).method !== 'source.import')
+        return direct.execute(method, params, opts);
+      try {
+        return await direct.execute(method, params, {
+          ...opts,
+          canDispatch() {
+            const allowed = opts?.canDispatch?.() !== false;
+            trace.push(allowed);
+            return allowed;
+          },
+          onDispatch() {
+            opts?.onDispatch?.();
+            trace.push('onDispatch');
+            afterDispatch();
+          },
+        });
+      } catch (error) {
+        if (error instanceof BookRequestNotDispatchedError) trace.push('not dispatched');
+        throw error;
+      }
+    },
+  };
+}
+
+for (const boundary of ['head query', 'exact query', 'onDispatch', 'import ACK', 'lost import ACK'] as const) {
+  test(`real Core conflict-only subscription expires at ${boundary}`, async t => {
+    const { SourceOrchestrator } = await import('../../entry/src/main/ets/features/source/application/SourceOrchestrator.ts');
+    const root = mkdtempSync(join(tmpdir(), 'reader-conflict-expiry-'));
+    const sourceId = 'https://conflict.example.test';
+    const book = (bookSourceName: string) => ({ bookSourceUrl: sourceId, bookSourceName, bookSourceType: 0, enabled: true });
+    const imports: unknown[] = [];
+    let expire: (() => void) | undefined;
+    const cli = await createRealCoreCliRuntime({
+      dataDirectory: root,
+      beforeDispatch(method, params) {
+        if (method === 'rules.mutation.apply' && (params.mutation as { method: string }).method === 'source.import')
+          imports.push(params.operationId);
+      },
+      onResult(method, params) {
+        const reached = method === 'rules.mutation.query' ? (params.operationId === undefined ? 'head query' : 'exact query') :
+          method === 'rules.mutation.apply' && (params.mutation as { method: string }).method === 'source.import' ? 'import ACK' : undefined;
+        if (expire !== undefined && (boundary === reached || (boundary === 'lost import ACK' && reached === 'import ACK'))) {
+          expire();
+          expire = undefined;
+          if (boundary === 'lost import ACK') throw new Error('lost import reply');
+        }
+      },
+    });
+    t.after(async () => {
+      await cli.close();
+      rmSync(root, { recursive: true, force: true });
+    });
+    const direct = directImportRequests(cli, () => {
+      if (boundary === 'onDispatch' && expire !== undefined) {
+        expire();
+        expire = undefined;
+      }
+    });
+    const runtime = {
+      supportsCoreCapability: cli.supportsCoreCapability,
+      sourceManagementCatalogRevision: () => 1, observeSourceManagementChanges: () => () => {},
+      jsonDocuments: { loadOnlineJsonDocument: async () => ({ text: JSON.stringify([book('Remote')]) }) },
+      request: direct.request,
+    };
+    const rules = new RulesManagementGateway(runtime as never);
+    const gateway = new SourceGateway(runtime as never);
+    await cli.request('source.import', { sourceId, bookSource: book('Local') });
+    const sub = await rules.saveRuleSubscription({
+      id: 44, name: 'Conflict', url: 'https://subscriptions.example.test/conflict.json', type: 0, autoUpdate: false, customOrder: 0,
+    });
+    const host = new SourceOrchestrator(runtime as never);
+    const page = 'conflict-expiry';
+    host.attach(page, () => true, () => {});
+    t.after(() => host.detach(page));
+    await host.reload(page);
+    const review = await host.previewSubscription(page, sub);
+    assert.deepEqual(review.changes.map(row => [row.sourceId, row.kind]), [[sourceId, 'conflict']]);
+    assert.ok(review.plan && review.plan.expiresAt > Date.now());
+    const { expiresAt } = review.plan;
+    const head = (await cli.request('rules.mutation.query')).data.head;
+    expire = () => { t.mock.method(Date, 'now', () => expiresAt); };
+    const outcome = await host.applySubscription(page, review, [sourceId]);
+    assert.equal(expire, undefined, 'must reach the chosen boundary');
+    const [stored] = await gateway.loadSources(sourceId);
+    const snapshot = rules.mutationSnapshot();
+    if (boundary === 'import ACK' || boundary === 'lost import ACK') {
+      assert.deepEqual(direct.trace, [true, 'onDispatch', true]);
+      assert.ok(snapshot.operationId);
+      if (boundary === 'lost import ACK') {
+        assert.equal(outcome, 'failed');
+        assert.equal(snapshot.confirmation, 'unknown');
+        assert.equal(snapshot.blocked, true);
+        await host.loadOriginal(page, false, snapshot.operationId, snapshot.generation, () => true);
+      } else {
+        assert.equal(outcome, 'applied', host.current().statusMessage);
+      }
+      assert.equal(stored.name, 'Remote');
+      assert.equal(rules.mutationSnapshot().confirmation, 'confirmed');
+      assert.equal(rules.mutationSnapshot().blocked, false);
+      assert.deepEqual(imports, [snapshot.operationId]);
+      const receipt = (await cli.request('rules.mutation.query', { operationId: snapshot.operationId })).data.receipt;
+      assert.equal((receipt as { outcome: string }).outcome, 'applied');
+    } else {
+      assert.deepEqual(direct.trace, boundary === 'head query' ? [] : boundary === 'exact query' ?
+        [false, 'not dispatched'] : [true, 'onDispatch', false, 'not dispatched']);
+      assert.deepEqual(imports, [], 'expired preview must not dispatch source.import');
+      assert.equal(outcome, 'failed');
+      assert.equal(host.current().statusMessage, '请重新核对订阅更新预览');
+      assert.equal(stored.name, 'Local');
+      assert.equal(stored.sourceVersion, review.conflicts[0].expectedVersion);
+      if (boundary === 'onDispatch') {
+        assert.ok(snapshot.operationId);
+        await host.loadOriginal(page, true, snapshot.operationId, snapshot.generation, () => true);
+        assert.deepEqual(imports, [], 'continue must not dispatch the expired original');
+        assert.equal((await gateway.loadSources(sourceId))[0].name, 'Local');
+      }
+      assert.equal(snapshot.confirmation, 'undispatched');
+      assert.equal(snapshot.blocked, false);
+      assert.equal(snapshot.canRetryOriginal, false);
+      assert.equal(await rules.hasPendingPersistedRecovery(), false);
+      assert.deepEqual((await cli.request('rules.mutation.query')).data.head, head);
+    }
+  });
+}
+
+test('real Core retracts provisional dispatch evidence for a fresh source import denied before send', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'reader-import-admission-'));
+  const cli = await createRealCoreCliRuntime({ dataDirectory: root });
+  t.after(async () => { await cli.close(); rmSync(root, { recursive: true, force: true }); });
+  let current = true;
+  const direct = directImportRequests(cli, () => { current = false; });
+  const gateway = new SourceGateway({ supportsCoreCapability: cli.supportsCoreCapability, request: direct.request } as never);
+  const evidence = new ReaderWriteEvidence();
+  gateway.observeWrites(evidence);
+  const book = { bookSourceUrl: 'https://fresh.example.test', bookSourceName: 'Fresh', bookSourceType: 0 };
+  await assert.rejects(gateway.importBookSourceDocument(JSON.stringify([book]), () => current), /not dispatched/);
+  assert.deepEqual(direct.trace, [true, 'onDispatch', false, 'not dispatched']);
+  assert.equal(evidence.hasDispatched(), true);
+  assert.equal(evidence.confirmation(), 'undispatched');
+  assert.equal(evidence.hasConfirmedPart(), false);
+  assert.equal(gateway.originalMutationSnapshot()?.blocked, false);
+  assert.equal((await cli.request('rules.mutation.query')).data.head, null);
+});
+
+for (const mode of ['pending', 'partially confirmed'] as const) {
+  test(`real Core preserves a ${mode} source import when dispatch is denied`, async t => {
+    const root = mkdtempSync(join(tmpdir(), 'reader-import-not-dispatched-'));
+    const sent: Record<string, unknown>[] = [];
+    const cli = await createRealCoreCliRuntime({
+      dataDirectory: root,
+      beforeDispatch(method, params) {
+        if (method !== 'rules.mutation.apply') return;
+        sent.push(params);
+        if (mode === 'pending' && sent.length === 1) throw new Error('transport failed without a receipt');
+      },
+    });
+    t.after(async () => { await cli.close(); rmSync(root, { recursive: true, force: true }); });
+    let current = true;
+    const direct = directImportRequests(cli, () => { if (sent.length === 1) current = false; });
+    const gateway = new SourceGateway({ supportsCoreCapability: cli.supportsCoreCapability, request: direct.request } as never);
+    const ids = mode === 'pending' ? ['https://pending.example.test'] : ['https://first.example.test', 'https://second.example.test'];
+    const document = JSON.stringify(ids.map(bookSourceUrl => ({ bookSourceUrl, bookSourceName: bookSourceUrl, bookSourceType: 0 })));
+    const imported = gateway.importBookSourceDocument(document, () => current);
+    if (mode === 'pending') {
+      await assert.rejects(imported, /transport failed without a receipt/);
+      const pending = gateway.originalMutationSnapshot();
+      assert.ok(pending?.operationId && pending.blocked && pending.confirmation === 'unknown');
+      await assert.rejects(gateway.recoverOriginalSource(() => current, true, pending.operationId), /not dispatched/);
+      assert.equal(gateway.originalMutationSnapshot()?.operationId, pending.operationId);
+    } else {
+      await assert.rejects(imported, /not dispatched/);
+    }
+    assert.deepEqual(direct.trace, [true, 'onDispatch', true, true, 'onDispatch', false, 'not dispatched']);
+    assert.equal(sent.length, 1);
+    const interrupted = gateway.originalMutationSnapshot();
+    assert.ok(interrupted?.operationId && interrupted.blocked && interrupted.canRetryOriginal);
+    assert.equal(interrupted.subscription?.confirmedParts, ids.length - 1);
+    const settled = await gateway.recoverOriginalSource(() => true, true, interrupted.operationId);
+    assert.equal(settled?.blocked, false);
+    assert.equal(settled?.confirmation, 'confirmed');
+    assert.equal(settled?.subscription?.confirmedParts, ids.length);
+    assert.equal(sent.length, 2);
+    assert.equal(sent[1].operationId, interrupted.operationId);
+    if (mode === 'pending') assert.deepEqual(sent[1], sent[0]);
+    else assert.notEqual(sent[1].operationId, sent[0].operationId);
+    for (const id of ids) assert.equal((await gateway.loadSources(id))[0].name, id);
+  });
+}
+
 for (const mode of ['partial ACK', 'retry without subscription', 'new preview', 'retired pane', 'unbound preview', 'detached owner', 'late replacement', 'readback failure']) {
   test(`grouped preview recovers once and retries only A with the selected subscription option · ${mode}`, async t => {
     const { SourceOrchestrator } = await import('../../entry/src/main/ets/features/source/application/SourceOrchestrator.ts');
@@ -855,3 +1060,78 @@ for (const action of ['toggle', 'edit', 'delete'] as const) {
     assert.deepEqual(writes, ['rule-sub.put', 'rule-sub.put', action === 'delete' ? 'rule-sub.delete' : 'rule-sub.put']);
   });
 }
+
+test('real Core rejects stale, duplicate, and cross-kind subscription reviews before writing and applies only the fresh plan', async t => {
+  const { SourceOrchestrator } = await import('../../entry/src/main/ets/features/source/application/SourceOrchestrator.ts');
+  const root = mkdtempSync(join(tmpdir(), 'reader-review-plan-'));
+  const added = 'https://review-added.example.test';
+  const book = (bookSourceUrl: string, bookSourceName: string) => ({
+    bookSourceUrl, bookSourceName, bookSourceType: 0, enabled: true,
+  });
+  const text = JSON.stringify([book(added, 'Added')]);
+  const writes: Array<{ method: string; outcome: unknown; reason?: string }> = [];
+  const cli = await createRealCoreCliRuntime({
+    dataDirectory: root,
+    onResult(method, params, event) {
+      if (method !== 'rules.mutation.apply') return;
+      const mutation = params.mutation as { method: string; params: Record<string, unknown> };
+      const data = event.data.data as { error?: { details?: { reason?: string } } };
+      writes.push({ method: mutation.method, outcome: event.data.outcome, reason: data.error?.details?.reason });
+    },
+  });
+  t.after(async () => {
+    await cli.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  const runtime = {
+    request: cli.request, supportsCoreCapability: cli.supportsCoreCapability,
+    sourceManagementCatalogRevision: () => 1, observeSourceManagementChanges: () => () => {},
+    jsonDocuments: { loadOnlineJsonDocument: async () => ({ text }) },
+  };
+  const rules = new RulesManagementGateway(runtime as never);
+  const gateway = new SourceGateway(runtime as never);
+  const subscription = await rules.saveRuleSubscription({
+    id: 45, name: 'ReviewPlan', url: 'https://subscriptions.example.test/reviewplan.json', type: 0, autoUpdate: false, customOrder: 0,
+  });
+  const host = new SourceOrchestrator(runtime as never);
+  const page = 'review-plan';
+  host.attach(page, () => true, () => {});
+  t.after(() => host.detach(page));
+  await host.reload(page);
+  const first = await host.previewSubscription(page, subscription);
+  const firstPlanId = first.plan?.planId;
+  assert.ok(firstPlanId);
+  assert.deepEqual(first.changes.map(row => [row.sourceId, row.kind]), [[added, 'added']]);
+  assert.deepEqual(first.conflicts, []);
+
+  // A second preview for the same subscription replaces the single Core plan slot.
+  const second = await host.previewSubscription(page, subscription);
+  assert.ok(second.plan);
+  assert.notEqual(second.plan.planId, firstPlanId);
+  const writesBeforeStale = writes.length;
+  assert.equal(await host.applySubscription(page, first, [added]), 'failed');
+  assert.equal(writes.length, writesBeforeStale + 1);
+  assert.equal(writes.at(-1)?.method, 'rule-sub.update.apply.v1');
+  assert.equal(writes.at(-1)?.outcome, 'rejected');
+  assert.equal((await gateway.loadSources(added)).length, 0);
+
+  // Duplicate selections and cross-kind conflict refs fail before any Core mutation.
+  const writesBeforeInvalid = writes.length;
+  assert.equal(await host.applySubscription(page, second, [added, added]), 'failed');
+  assert.equal(host.current().statusMessage, '请重新核对订阅更新预览');
+  const crossKind = {
+    ...second,
+    conflicts: [{ sourceId: added, candidate: book(added, 'Forged'), expectedVersion: 'a'.repeat(64) }],
+  };
+  assert.equal(await host.applySubscription(page, crossKind, [added]), 'failed');
+  assert.equal(host.current().statusMessage, '请重新核对订阅更新预览');
+  assert.equal(writes.length, writesBeforeInvalid);
+  assert.equal((await gateway.loadSources(added)).length, 0);
+
+  // The fresh plan applies normally through the real Core plan slot.
+  assert.equal(await host.applySubscription(page, second, [added]), 'applied');
+  assert.match(host.current().statusMessage, /已应用 1 项订阅更新/);
+  assert.equal((await gateway.loadSources(added))[0]?.name, 'Added');
+  assert.deepEqual(writes.slice(writesBeforeInvalid).map(row => [row.method, row.outcome]),
+    [['rule-sub.update.apply.v1', 'applied']]);
+});

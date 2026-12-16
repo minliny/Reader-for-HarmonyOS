@@ -564,21 +564,93 @@ export interface SourceReviewSelectionPolicy {
   readonly defaultSelectedIds: string[];
 }
 
-/** Classifies subscription review rows into selectable vs default-checked source IDs. */
-export function sourceReviewSelectionPolicy(review: SourceReviewPolicyInput | undefined): SourceReviewSelectionPolicy {
-  if (review === undefined) return { selectableIds: [], defaultSelectedIds: [] };
-  const conflictIds = new Set(review.conflicts.map((row: SourceReviewConflictRef): string => row.sourceId));
+export interface SourceReviewEligibility extends SourceReviewSelectionPolicy {
+  readonly conflictIds: string[];
+  readonly valid: boolean;
+}
+
+const SOURCE_REVIEW_CHANGE_KINDS: readonly RuleSourceChange['kind'][] = [
+  'added', 'update', 'conflict', 'removedRemote', 'unchanged', 'localOnly',
+];
+
+/**
+ * Single eligibility authority for subscription review rows.
+ * added/update rows are selectable and default-checked; conflict rows are
+ * selectable only when one resolved conflict entry targets that exact conflict
+ * change and are never default-checked. Blank, duplicate, unknown or
+ * cross-kind entries make the review invalid so callers fail closed.
+ */
+export function resolveSourceReviewEligibility(review: SourceReviewPolicyInput | undefined): SourceReviewEligibility {
+  if (review === undefined) {
+    return { selectableIds: [], defaultSelectedIds: [], conflictIds: [], valid: false };
+  }
+  const changeCounts = new Map<string, number>();
+  const changesById = new Map<string, RuleSourceChange>();
+  let valid = true;
+  for (const row of review.changes) {
+    if (row.sourceId.trim().length === 0) {
+      valid = false;
+      continue;
+    }
+    if (!SOURCE_REVIEW_CHANGE_KINDS.includes(row.kind)) valid = false;
+    changeCounts.set(row.sourceId, (changeCounts.get(row.sourceId) ?? 0) + 1);
+    changesById.set(row.sourceId, row);
+  }
+  const conflictCounts = new Map<string, number>();
+  for (const ref of review.conflicts) {
+    if (ref.sourceId.trim().length === 0) {
+      valid = false;
+      continue;
+    }
+    conflictCounts.set(ref.sourceId, (conflictCounts.get(ref.sourceId) ?? 0) + 1);
+  }
+  for (const row of review.changes) {
+    if (row.sourceId.trim().length > 0 && (changeCounts.get(row.sourceId) ?? 0) !== 1) valid = false;
+  }
+  for (const ref of review.conflicts) {
+    const change = changesById.get(ref.sourceId);
+    if (ref.sourceId.trim().length === 0 || (conflictCounts.get(ref.sourceId) ?? 0) !== 1 ||
+      (changeCounts.get(ref.sourceId) ?? 0) !== 1 || change === undefined || change.kind !== 'conflict') {
+      valid = false;
+    }
+  }
   const selectableIds: string[] = [];
   const defaultSelectedIds: string[] = [];
+  const conflictIds: string[] = [];
   for (const row of review.changes) {
+    if (row.sourceId.trim().length === 0 || (changeCounts.get(row.sourceId) ?? 0) !== 1) continue;
     if (row.kind === 'added' || row.kind === 'update') {
       selectableIds.push(row.sourceId);
       defaultSelectedIds.push(row.sourceId);
-    } else if (conflictIds.has(row.sourceId)) {
+    } else if (row.kind === 'conflict' && (conflictCounts.get(row.sourceId) ?? 0) === 1) {
       selectableIds.push(row.sourceId);
+      conflictIds.push(row.sourceId);
     }
   }
-  return { selectableIds, defaultSelectedIds };
+  return { selectableIds, defaultSelectedIds, conflictIds, valid };
+}
+
+/** Classifies subscription review rows into selectable vs default-checked source IDs. */
+export function sourceReviewSelectionPolicy(review: SourceReviewPolicyInput | undefined): SourceReviewSelectionPolicy {
+  const eligibility = resolveSourceReviewEligibility(review);
+  return { selectableIds: eligibility.selectableIds, defaultSelectedIds: eligibility.defaultSelectedIds };
+}
+
+/** Keeps only IDs selectable in the active review; stale or duplicate selections never apply. */
+export function sourceReviewSelectedIds(
+  review: SourceReviewPolicyInput | undefined,
+  selectedIds: readonly string[],
+): string[] {
+  if (review === undefined) return [];
+  const selectable = new Set<string>(resolveSourceReviewEligibility(review).selectableIds);
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const id of selectedIds) {
+    if (!selectable.has(id) || seen.has(id)) continue;
+    seen.add(id);
+    result.push(id);
+  }
+  return result;
 }
 
 /** Only the active non-transitioning catalog/group-detail layer may accept input. */

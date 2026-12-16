@@ -85,7 +85,7 @@ import { collectSourceExpectedVersions, projectSourceCatalog, projectSourceRecov
   sourceVisibleSelection, sourceFooterEnabled, sourceGroupAvailable, sourceDeleteCurrent, type SourceDeleteRequest,
   sourceDisplayDomain, sourceGroupRows, sourceGroupKey, sourceGroupChanged,
   createSourceGroupCountsCache, resolveSourceCatalogLayerInteractive, resolveSourceFilterSheetLayout,
-  sourceMoreMenuActionEnabled, sourceReviewSelectionPolicy, sourceRowActionEligibility, sourceStatusCounts,
+  sourceMoreMenuActionEnabled, sourceReviewSelectedIds, sourceReviewSelectionPolicy, sourceRowActionEligibility, sourceStatusCounts,
   filterSourceGroups, formatSourceGroupCountLabel, resolveSourceGroupDraft, sourceGroupDisplayName,
   sourceGroupFilterHasMatches, sourceGroupMatchesQuery,
   type SourceFilterSheetLayout, type SourceGroupListRow, type SourceGroupCountSummary, type SourceGroupDraftDecision,
@@ -1163,13 +1163,16 @@ struct SourceSubscriptionReviewPane {
 
   private syncReviewRows(): void {
     const review = this.activeReview();
-    const selected = new Set(this.reviewIds);
-    const selectable = new Set(sourceReviewSelectionPolicy(review).selectableIds);
-    const rows = review?.changes.map((row: RuleSourceChange): ReviewListRow => ({
-      generation: this.reviewGeneration, subscription: review.subscription.id, sourceId: row.sourceId, name: row.name, kind: row.kind,
-      selectable: selectable.has(row.sourceId),
-      selected: selected.has(row.sourceId),
-    })) ?? [];
+    const selected = new Set<string>(this.reviewIds);
+    const selectable = new Set<string>(sourceReviewSelectionPolicy(review).selectableIds);
+    const rows = review?.changes.map((row: RuleSourceChange): ReviewListRow => {
+      const isSelectable = selectable.has(row.sourceId);
+      return {
+        generation: this.reviewGeneration, subscription: review.subscription.id, sourceId: row.sourceId, name: row.name, kind: row.kind,
+        selectable: isSelectable,
+        selected: isSelectable && selected.has(row.sourceId),
+      };
+    }) ?? [];
     this.rows.syncRows(rows, (row: ReviewListRow): string => `${row.subscription}:${row.sourceId}`,
       (a: ReviewListRow, b: ReviewListRow): boolean => a.generation !== b.generation || a.name !== b.name || a.kind !== b.kind ||
         a.selectable !== b.selectable || a.selected !== b.selected);
@@ -1184,18 +1187,35 @@ struct SourceSubscriptionReviewPane {
 
   private selectReview(index: number): void {
     ++this.reviewGeneration;
-    const review = this.reviews[index];
+    if (this.reviews.length === 0) {
+      this.reviewIndex = 0;
+      this.reviewIds = [];
+      return;
+    }
+    const clamped = Math.max(0, Math.min(index, this.reviews.length - 1));
+    const review = this.reviews[clamped];
     if (review === undefined) {
       this.reviewIndex = 0;
       this.reviewIds = [];
       return;
     }
-    this.reviewIndex = index;
+    this.reviewIndex = clamped;
     this.reviewIds = sourceReviewSelectionPolicy(review).defaultSelectedIds;
   }
 
   private activeReview(): SourceSubscriptionReview | undefined {
     return this.reviews[this.reviewIndex];
+  }
+
+  private selectedReviewIds(review: SourceSubscriptionReview | undefined): string[] {
+    return sourceReviewSelectedIds(review, this.reviewIds);
+  }
+
+  private canApplyReview(): boolean {
+    const review = this.activeReview();
+    const planId = review?.plan?.planId;
+    return review !== undefined && typeof planId === 'string' && planId.trim().length > 0 &&
+      this.selectedReviewIds(review).length > 0;
   }
 
   private reviewLabel(kind: RuleSourceChangeKind): string {
@@ -1219,7 +1239,9 @@ struct SourceSubscriptionReviewPane {
                 value: this.activeReview()?.subscription.name ?? '',
                 options: this.reviews.map((row: SourceSubscriptionReview): string => row.subscription.name),
                 selectedIndex: this.reviewIndex,
-                onSelect: (index: number): void => { if (this.isCurrent() && !this.busy) this.selectReview(index); },
+                onSelect: (index: number): void => {
+                  if (this.isCurrent() && !this.busy && index >= 0 && index < this.reviews.length) this.selectReview(index);
+                },
               });
             }.width('100%').alignItems(HorizontalAlign.Start);
           }
@@ -1253,15 +1275,18 @@ struct SourceSubscriptionReviewPane {
               label: '应用所选更新',
               scheme: this.scheme,
               busy: this.busy,
-              actionEnabled: this.reviewIds.length > 0,
+              actionEnabled: this.canApplyReview(),
               acceptsAction: this.acceptsAction,
               onAction: (): void => {
                 const review = this.activeReview();
                 const planId = review?.plan?.planId;
-                if (review === undefined || !planId) return;
+                const selectedIds = this.selectedReviewIds(review);
+                if (review === undefined || !planId || selectedIds.length === 0) return;
+                const generation = this.reviewGeneration;
                 void this.runTask(async (host): Promise<void> => {
-                  if (this.activeReview()?.plan?.planId !== planId) return;
-                  const outcome = await host.applySubscription(this.identity, review, this.reviewIds.slice());
+                  if (this.reviewGeneration !== generation || this.activeReview() !== review ||
+                    this.activeReview()?.plan?.planId !== planId) return;
+                  const outcome = await host.applySubscription(this.identity, review, selectedIds.slice());
                   if (this.host() !== host) return;
                   this.onReviewApplied(planId, outcome);
                 });

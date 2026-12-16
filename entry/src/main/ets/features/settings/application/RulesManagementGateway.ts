@@ -464,8 +464,8 @@ export class RulesMutationOwner {
       const journey: RulesJourney = { journeyId: util.generateRandomUUID(), kind: 3, steps,
         cursor: 0, confirmed: 0, failed, metadataConfirmed: false };
       const first = journey.steps[0];
-      await this.prepare(first.method, first.params, current, journey);
-      await this.advanceJourney(current, qualify, true, evidence, rejected);
+      const initial = await this.prepare(first.method, first.params, current, journey);
+      await this.advanceJourney(current, qualify, true, evidence, rejected, initial);
     } catch (error) {
       throw this.fail(error);
     } finally {
@@ -563,7 +563,7 @@ export class RulesMutationOwner {
   }
 
   private async advanceJourney(current: () => boolean, qualify: RuleQualifier, retry: boolean, evidence?: ReaderWriteEvidence,
-    rejected?: (step: RuleSubscriptionStep, data: JsonObject) => void): Promise<void> {
+    rejected?: (step: RuleSubscriptionStep, data: JsonObject) => void, initial?: OriginalRuleWrite): Promise<void> {
     while (this.pending !== undefined) {
       const original = this.pending;
       if (original.journey === undefined) throw new Error('订阅请求已失效');
@@ -579,7 +579,19 @@ export class RulesMutationOwner {
           return;
         }
         if (!retry) { this.state.message = '可继续未完成的订阅更新'; return; }
-        receipt = this.receipt((await this.apply(original, current, evidence)).data, original);
+        let event: ReaderCoreResultEvent;
+        try {
+          event = await this.apply(original, current, evidence);
+        } catch (error) {
+          // The executor can deny admission after onDispatch. Only a fresh first step
+          // has no earlier attempt or completed steps to reconcile.
+          if (error instanceof BookRequestNotDispatchedError && original === initial && this.pending === original) {
+            if (this.state.blocked) evidence?.rejectedBeforeExecution();
+            this.finish('undispatched');
+          }
+          throw error;
+        }
+        receipt = this.receipt(event.data, original);
       }
       if (receipt.applied) {
         qualify(delta.method, delta.params, receipt.data);

@@ -10,9 +10,9 @@ import {
   sourceCheckTone, sourceDisplayDomain, sourceFooterEnabled, sourceCatalogLayout, sourceDeleteCurrent,
   sourceDeleteVersionCurrent, type SourceDeleteRequest, sourceGroupAvailable, sourceGroupChanged, sourceGroupCounts,
   sourceGroupKey, sourceGroupNameError, sourceGroupRows, sourceLoginAccessibilityText, sourceMoreMenuActionEnabled,
-  sourceReviewSelectionPolicy, sourceRowActionEligibility, sourceStatusCounts, sourceVisibleSelection,
+  resolveSourceReviewEligibility, sourceReviewSelectedIds, sourceReviewSelectionPolicy, sourceRowActionEligibility, sourceStatusCounts, sourceVisibleSelection,
   type SourceCatalogFilter, type SourceCatalogRowData, type SourceFooterAction, type SourceFooterState,
-  type SourceMoreMenuAction,
+  type SourceMoreMenuAction, type SourceReviewPolicyInput,
 } from '../../entry/src/main/ets/features/source/application/SourceCatalogPolicy.ts';
 import {
   sourceCheckChanged, sourceCheckRows, type SourceCheckRow,
@@ -382,6 +382,82 @@ test('H3: sourceReviewSelectionPolicy distinguishes selectable vs default-select
   });
   assert.deepEqual(policy.selectableIds, ['s-add', 's-upd', 's-conf-resolved']);
   assert.deepEqual(policy.defaultSelectedIds, ['s-add', 's-upd']);
+});
+
+test('sourceReviewSelectionPolicy fails closed for cross-kind, duplicate, blank and unresolved conflict rows', () => {
+  assert.deepEqual(resolveSourceReviewEligibility(undefined),
+    { selectableIds: [], defaultSelectedIds: [], conflictIds: [], valid: false });
+  assert.deepEqual(resolveSourceReviewEligibility({ changes: [], conflicts: [] }),
+    { selectableIds: [], defaultSelectedIds: [], conflictIds: [], valid: true });
+  assert.deepEqual(sourceReviewSelectedIds(undefined, ['s-add']), []);
+
+  const crossKindNonSelectable: SourceReviewPolicyInput = {
+    changes: [
+      { sourceId: 's-rem', name: 'Rem', kind: 'removedRemote' },
+      { sourceId: 's-local', name: 'Loc', kind: 'localOnly' },
+      { sourceId: 's-same', name: 'Same', kind: 'unchanged' },
+    ],
+    conflicts: [{ sourceId: 's-rem' }, { sourceId: 's-local' }, { sourceId: 's-same' }],
+  };
+  assert.deepEqual(sourceReviewSelectionPolicy(crossKindNonSelectable),
+    { selectableIds: [], defaultSelectedIds: [] });
+  const crossKindEligibility = resolveSourceReviewEligibility(crossKindNonSelectable);
+  assert.equal(crossKindEligibility.valid, false);
+  assert.deepEqual(crossKindEligibility.conflictIds, []);
+
+  const crossKindUpdate: SourceReviewPolicyInput = {
+    changes: [{ sourceId: 's-upd', name: 'Upd', kind: 'update' }],
+    conflicts: [{ sourceId: 's-upd' }],
+  };
+  assert.deepEqual(sourceReviewSelectionPolicy(crossKindUpdate),
+    { selectableIds: ['s-upd'], defaultSelectedIds: ['s-upd'] });
+  const crossKindUpdateEligibility = resolveSourceReviewEligibility(crossKindUpdate);
+  assert.equal(crossKindUpdateEligibility.valid, false);
+  assert.deepEqual(crossKindUpdateEligibility.conflictIds, []);
+
+  const duplicateEntries: SourceReviewPolicyInput = {
+    changes: [
+      { sourceId: 's-add', name: 'Add1', kind: 'added' },
+      { sourceId: 's-add', name: 'Add2', kind: 'added' },
+      { sourceId: 's-conf', name: 'Conf', kind: 'conflict' },
+    ],
+    conflicts: [{ sourceId: 's-conf' }, { sourceId: 's-conf' }],
+  };
+  assert.deepEqual(sourceReviewSelectionPolicy(duplicateEntries),
+    { selectableIds: [], defaultSelectedIds: [] });
+  assert.equal(resolveSourceReviewEligibility(duplicateEntries).valid, false);
+
+  const blankEntries: SourceReviewPolicyInput = {
+    changes: [{ sourceId: '   ', name: 'Blank', kind: 'added' }],
+    conflicts: [{ sourceId: '  ' }],
+  };
+  assert.deepEqual(sourceReviewSelectionPolicy(blankEntries),
+    { selectableIds: [], defaultSelectedIds: [] });
+  assert.equal(resolveSourceReviewEligibility(blankEntries).valid, false);
+
+  const unresolvedConflict: SourceReviewPolicyInput = {
+    changes: [{ sourceId: 's-conf', name: 'Conf', kind: 'conflict' }],
+    conflicts: [],
+  };
+  assert.deepEqual(sourceReviewSelectionPolicy(unresolvedConflict),
+    { selectableIds: [], defaultSelectedIds: [] });
+  assert.equal(resolveSourceReviewEligibility(unresolvedConflict).valid, true);
+
+  const resolvedReview: SourceReviewPolicyInput = {
+    changes: [
+      { sourceId: 's-add', name: 'Add', kind: 'added' },
+      { sourceId: 's-conf', name: 'Conf', kind: 'conflict' },
+      { sourceId: 's-rem', name: 'Rem', kind: 'removedRemote' },
+    ],
+    conflicts: [{ sourceId: 's-conf' }],
+  };
+  const resolved = resolveSourceReviewEligibility(resolvedReview);
+  assert.equal(resolved.valid, true);
+  assert.deepEqual(resolved.conflictIds, ['s-conf']);
+  assert.deepEqual(resolved.selectableIds, ['s-add', 's-conf']);
+  assert.deepEqual(resolved.defaultSelectedIds, ['s-add']);
+  assert.deepEqual(sourceReviewSelectedIds(resolvedReview, ['s-rem', 's-conf', 's-add', 's-conf', 'ghost']),
+    ['s-conf', 's-add']);
 });
 
 test('sourceGroupCounts cache computes once per snapshot and sourceGroupChanged detects enabled-count updates', () => {
