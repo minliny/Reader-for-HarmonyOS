@@ -421,11 +421,6 @@ export class ReaderPaginationController {
       supersededOnError(new Error('PAGINATION_ADJACENT_SUPERSEDED'));
       if (this.work.pendingAdjacentJob !== job) return;
     }
-    const existingChapter = this.ctx.shared.chapterWindow.get(target.chapterIndex);
-    if (existingChapter !== undefined) {
-      this.runAdjacentMeasurement(existingChapter, target, direction, preparation, selectionToken, lifecycleToken);
-      return;
-    }
     this.effects.loadAdjacent(
       target.chapterIndex,
       selectionToken,
@@ -493,10 +488,8 @@ export class ReaderPaginationController {
       supersededOnError(new Error('PAGINATION_ADJACENT_SUPERSEDED'));
       if (this.work.previousChapterMeasurement !== pending) return;
     }
-    const existing = previousChapterIndex === origin?.chapter.chapterIndex ? origin.chapter :
-      this.ctx.shared.chapterWindow.get(previousChapterIndex);
-    if (existing !== undefined) {
-      this.startPreviousChapterMeasurement(existing);
+    if (origin !== undefined && previousChapterIndex === origin.chapter.chapterIndex) {
+      this.startPreviousChapterMeasurement(origin.chapter);
       return;
     }
     const selectionToken = this.ctx.route.chapterSelectionToken();

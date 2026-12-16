@@ -568,7 +568,7 @@ const hooks = registerStrictHarmonyHooks({
     '/ReaderReadingSurfaceHost': 'export class ReaderMountedReadingScene {}',
     '/ReaderAuxiliarySessionHost': 'export class ReaderAuxiliarySessionHost {}',
     '/ReaderBrightnessSession': 'export class ReaderBrightnessSession { cancel() {} }',
-    '/ReaderChapterSessionController': 'export class ReaderChapterSessionController {}',
+    '/ReadingSessionGateway': 'export class ReadingSessionGateway {}',
     '/ReaderControlDirectoryHost': 'export class ReaderControlDirectorySession {} export function readerControlFrame() {} export function readerControlIntent() {}',
     '/ReaderControlLayout': 'export const READER_CONTROL_PROGRESS_MAX = 100; export const READER_CONTROL_PROGRESS_MIN = 0; export class ReaderControlGeometryHost {}',
     '/ReaderContinuousReadingStage': 'export class ReaderContinuousReadingStage {}',
@@ -623,6 +623,8 @@ const {
 } = await import('../../entry/src/main/ets/features/reading/ui/ReaderPaginationController.ets');
 const { ReaderPageTurnController } =
   await import('../../entry/src/main/ets/features/reading/ui/ReaderPageTurnController.ets');
+const { ReaderChapterSessionController } =
+  await import('../../entry/src/main/ets/features/reading/ui/ReaderChapterSessionController.ets');
 const { ReaderPageGeometryHost } =
   await import('../../entry/src/main/ets/features/reading/ui/ReaderPageGeometryHost.ets');
 const { ReaderViewportAndPrefsController } =
@@ -703,6 +705,8 @@ function createRealSessionHarness(options: {
   canPersistPresented?: boolean;
   chapters?: Map<number, ReadingSessionChapter>;
   chapterOrder?: number[];
+  chapterWindow?: ReadingChapterWindow;
+  realChapterSession?: boolean;
 } = {}) {
   const nativeMock = createNativeBookTurnMock();
   (globalThis as Record<string, unknown>)[NATIVE_GLOBAL_KEY] = nativeMock.api;
@@ -747,10 +751,11 @@ function createRealSessionHarness(options: {
 
   let expanded = options.expandedLayout ?? false;
   let selectionToken = 1;
+  let identityCurrent = true;
   let appForeground = true;
   const canPersistPresented = options.canPersistPresented ?? false;
 
-  const chapterWindow = new ReadingChapterWindow();
+  const chapterWindow = options.chapterWindow ?? new ReadingChapterWindow();
   const chapters = options.chapters ?? new Map<number, ReadingSessionChapter>();
   const order = options.chapterOrder ?? [...chapters.keys()].sort((a, b) => a - b);
   chapterWindow.configure('local', 'book-a05', order);
@@ -763,11 +768,14 @@ function createRealSessionHarness(options: {
 
   const frameQueue: Array<() => void> = [];
   const failures: Error[] = [];
+  let reverseMeasurementFailures = 0;
   const persistCalls: Array<{ chapterIndex: number; chapterOffset: number; kind: 'presented' | 'canonical' }> = [];
   const handoffCalls: Array<{ chapterIndex: number; chapterOffset: number }> = [];
   const displayedIntervals: IntervalRecord[] = [];
   let persistImpl: ((anchor: { chapterIndex: number; chapterOffset: number; chapterProgress: number }) => Promise<unknown>) | undefined;
   let loadAdjacentImpl: ((chIdx: number, ready: (ch: ReadingSessionChapter) => void, fail: (err: Error) => void) => void) | undefined;
+  let chapterLoadImpl: ((bookId: string, chapterIndex: number, isCurrent?: () => boolean) => Promise<ReadingSessionChapter>) | undefined;
+  const chapterLoadCalls: Array<{ bookId: string; chapterIndex: number }> = [];
   let openChapterImpl: ((chapterIndex: number, offset: number, source: string) => void) | undefined;
   let controlOpenCount = 0;
   let controlVisibleFlag = false;
@@ -814,7 +822,7 @@ function createRealSessionHarness(options: {
     bookmarkRecovery: () => ({ bookmarks: { visible: false, generation: 0 }, offline: { visible: false, generation: 0 }, presentationId: '' }),
     directoryEntries: () => renderState.chrome.tocEntries,
     offlineBookOperationActive: () => false,
-    isReaderIdentityCurrent: () => true,
+    isReaderIdentityCurrent: () => identityCurrent,
     matchesReaderIdentity: (s: string, b: string) => s === 'local' && b === 'book-a05',
     externalInputCurrent: () => true,
     chapterSelectionToken: () => selectionToken,
@@ -893,10 +901,11 @@ function createRealSessionHarness(options: {
     },
     resolveReadingImage: async (_c: unknown, img: unknown) => img,
     releaseReadingImage() {},
-    loadChapter: async (_bookId: string, chapterIndex: number) => {
+    loadChapter: (bookId: string, chapterIndex: number, isCurrent?: () => boolean) => {
+      chapterLoadCalls.push({ bookId, chapterIndex });
+      if (chapterLoadImpl !== undefined) return chapterLoadImpl(bookId, chapterIndex, isCurrent);
       const ch = chapters.get(chapterIndex);
-      if (!ch) throw new Error(`missing chapter ${chapterIndex}`);
-      return ch;
+      return ch === undefined ? Promise.reject(new Error(`missing chapter ${chapterIndex}`)) : Promise.resolve(ch);
     },
   };
 
@@ -1076,14 +1085,69 @@ function createRealSessionHarness(options: {
     shared,
   };
 
+  let chapterSession: InstanceType<typeof ReaderChapterSessionController> | undefined;
+  if (options.realChapterSession === true) {
+    const unexpectedSessionWork = (): never => { throw new Error('unexpected chapter session work'); };
+    chapterSession = new ReaderChapterSessionController(ctx as never, {
+      admitCached: unexpectedSessionWork,
+      fontReady: unexpectedSessionWork,
+      loadAppearance: unexpectedSessionWork,
+      loadSettings: unexpectedSessionWork,
+      onChapterReady: unexpectedSessionWork,
+      restartEntry: unexpectedSessionWork,
+    }, unexpectedSessionWork, {
+      measureEntry: unexpectedSessionWork,
+      admitExpandedWindow: unexpectedSessionWork,
+      invalidateChapterTurn: unexpectedSessionWork,
+      indexVisibleChapterImages: unexpectedSessionWork,
+      reprojectRestoredChapter: unexpectedSessionWork,
+      discardCatalogPreparations: unexpectedSessionWork,
+      drainTurnPreparation: unexpectedSessionWork,
+      resumePaging: unexpectedSessionWork,
+      onCatalogUpdated: unexpectedSessionWork,
+      onChapterWindowExpanded: unexpectedSessionWork,
+      finishChapterTurn: unexpectedSessionWork,
+      onBookmarkDirectoryChanged: unexpectedSessionWork,
+      deferRequestedChapter: unexpectedSessionWork,
+      deferChapterSelection: unexpectedSessionWork,
+      cancelTurnPreparationRetry: unexpectedSessionWork,
+      deferExit: unexpectedSessionWork,
+      releaseTurnRecoveryInput: unexpectedSessionWork,
+      cancelTracking: unexpectedSessionWork,
+      retireBookmarkGesture: unexpectedSessionWork,
+      rollbackUncommittedTurn: unexpectedSessionWork,
+      retirePointer: unexpectedSessionWork,
+      retireNavigationPlayback: unexpectedSessionWork,
+      retirePlaybackInput: unexpectedSessionWork,
+      rebuildContinuous: unexpectedSessionWork,
+      beginChapterPresentation: unexpectedSessionWork,
+      chapterBodyReady: unexpectedSessionWork,
+      finishChapterPresentation: unexpectedSessionWork,
+      observePrefetch: unexpectedSessionWork,
+      captureExitSpeech: unexpectedSessionWork,
+    });
+    (chapterSession as unknown as { mountedState: boolean }).mountedState = true;
+    (chapterSession as unknown as { lifecycleToken: number }).lifecycleToken = renderState.published.lifecycleGeneration;
+    (chapterSession as unknown as { gateway: unknown }).gateway = gateway;
+  }
+
   pagination = new ReaderPaginationController(ctx as never, {
     session: () => gateway as never,
-    loadAdjacent: (chIdx, _sel, _life, ready, fail) => {
+    loadAdjacent: (chIdx, sel, life, ready, fail) => {
+      if (chapterSession !== undefined) {
+        chapterSession.loadChapterForPreparation(chIdx, sel, life, ready, fail);
+        return;
+      }
+      const cached = chapterWindow.get(chIdx);
+      if (cached !== undefined) {
+        ready(cached);
+        return;
+      }
       if (loadAdjacentImpl) {
         loadAdjacentImpl(chIdx, ready, fail);
         return;
       }
-      const ch = chapterWindow.get(chIdx) ?? chapters.get(chIdx);
+      const ch = chapters.get(chIdx);
       if (ch) {
         chapterWindow.setCurrent(ch);
         ready(ch);
@@ -1110,6 +1174,7 @@ function createRealSessionHarness(options: {
     },
     onPreparedDestination: () => {},
     onReverseMeasurementFailed: () => {
+      reverseMeasurementFailures += 1;
       pageTurn.drain();
       pageTurn.resumePendingPlayback();
     },
@@ -1397,6 +1462,8 @@ function createRealSessionHarness(options: {
     route,
     shared,
     chapterWindow,
+    chapterSession,
+    chapterLoadCalls,
     pageGeometry,
     exitProgress,
     pagination,
@@ -1422,6 +1489,9 @@ function createRealSessionHarness(options: {
     setExpandedLayout: (v: boolean) => { expanded = v; },
     setForeground: (v: boolean) => { appForeground = v; },
     getControlOpenCount: () => controlOpenCount,
+    getReverseFailureCount: () => reverseMeasurementFailures,
+    setChapterLoadImpl: (fn: typeof chapterLoadImpl) => { chapterLoadImpl = fn; },
+    setReaderIdentityCurrent: (current: boolean) => { identityCurrent = current; },
     flush,
     completeNativeSimulationTurn,
     completeSlideTurn,
@@ -2370,5 +2440,443 @@ test('a retired selection or lifecycle cannot consume a deferred chapter measure
     assert.equal(h.renderState.published.paginationWork.busy, false);
     assert.equal(h.pageTurn.prepared('previous'), undefined);
     assert.deepEqual(h.persistCalls, []);
+  }
+});
+
+class A05CountingChapterWindow extends ReadingChapterWindow {
+  getCalls = 0;
+
+  get(chapterIndex: number): ReadingSessionChapter | undefined {
+    this.getCalls += 1;
+    return super.get(chapterIndex);
+  }
+}
+
+function createA05DeferredChapterLoads() {
+  const calls: Array<{
+    bookId: string;
+    chapterIndex: number;
+    isCurrent: (() => boolean) | undefined;
+    resolve: (chapter: ReadingSessionChapter) => void;
+    reject: (error: Error) => void;
+  }> = [];
+  const impl = (bookId: string, chapterIndex: number, isCurrent?: () => boolean): Promise<ReadingSessionChapter> =>
+    new Promise<ReadingSessionChapter>((resolve, reject) => {
+      calls.push({ bookId, chapterIndex, isCurrent, resolve, reject });
+    });
+  return { calls, impl };
+}
+
+function retireA05ReadingState(
+  h: ReturnType<typeof createRealSessionHarness>,
+  mode: 'book' | 'selection' | 'reopen',
+): void {
+  const session = h.chapterSession;
+  assert.ok(session, 'real chapter session must be wired');
+  if (mode === 'selection') {
+    h.route.advanceChapterSelectionToken();
+    return;
+  }
+  if (mode === 'book') {
+    session.beginIdentityChange();
+    session.resumeMountAfterIdentityChange();
+    return;
+  }
+  session.unmountSession();
+  session.resumeMountAfterIdentityChange();
+}
+
+async function publishReverseFirstPageWithoutPreparation(
+  ch0: ReadingSessionChapter,
+  ch1: ReadingSessionChapter,
+  window: A05CountingChapterWindow,
+) {
+  const h = createRealSessionHarness({
+    chapters: new Map([[0, ch0], [1, ch1]]),
+    chapterOrder: [0, 1],
+    chapterWindow: window,
+    realChapterSession: true,
+    pageTransition: 'none',
+    viewportWidth: 390,
+    viewportHeight: 360,
+  });
+  h.chapterWindow.setCurrent(ch1);
+  h.setForeground(false);
+  window.getCalls = 0;
+  h.pagination.measureAndPublishFirstPage(ch1, 0, 0, 1, 1);
+  await h.flush();
+  assert.deepEqual(h.chapterLoadCalls, [], 'suppressed first page publish must not call gateway loadChapter');
+  assert.equal(window.getCalls, 0, 'suppressed first page publish must not query the chapter window');
+  assert.deepEqual(window.retainedChapterIndexes(), [1], 'suppressed first page publish must not cache the previous chapter');
+  assert.equal(h.pageTurn.prepared('previous'), undefined, 'suppressed first page publish must not prepare the previous chapter');
+  assert.equal(h.renderState.published.paginationWork.previousChapterMeasurement, undefined);
+  assert.equal(h.renderState.published.paginationWork.pendingAdjacentJob, undefined);
+  return h;
+}
+
+test('U01 a05 adjacent and reverse preparation use real chapter session for one cache lookup: hot hits make zero gateway calls, cold loads query once and measure once', async () => {
+  const ch0 = makeLabeledChapter(0, 3, 54);
+  const ch1 = makeLabeledChapter(1, 2, 54);
+  const ch2 = makeLabeledChapter(2, 2, 54);
+
+  {
+    const window = new A05CountingChapterWindow();
+    const h = createRealSessionHarness({
+      chapters: new Map([[0, ch0], [1, ch1], [2, ch2]]),
+      chapterOrder: [0, 1, 2],
+      chapterWindow: window,
+      realChapterSession: true,
+      pageTransition: 'none',
+      viewportWidth: 390,
+      viewportHeight: 360,
+    });
+    h.chapterWindow.setCurrent(ch1);
+    assert.equal(h.chapterWindow.admitNeighbour(ch2), true);
+    h.setChapterLoadImpl(() => { throw new Error('hot adjacent hit must not call gateway loadChapter'); });
+    window.getCalls = 0;
+    const prepared: PreparedReaderPageTurnType[] = [];
+    const errors: Error[] = [];
+    h.pagination.prepareAdjacentTarget(
+      new ReaderPageTurnTarget(2, 0),
+      'next',
+      { originChapterIndex: 1, originPageStartScalar: 0, generation: 1 } as never,
+      h.route.chapterSelectionToken(),
+      h.renderState.published.lifecycleGeneration,
+      (p) => { prepared.push(p); },
+      (e) => { errors.push(e); },
+    );
+    assert.equal(window.getCalls, 1);
+    assert.deepEqual(h.chapterLoadCalls, []);
+    await h.flush();
+    assert.equal(prepared.length, 1);
+    assert.equal(errors.length, 0);
+    assert.equal(window.getCalls, 1);
+    assert.deepEqual(h.chapterLoadCalls, []);
+  }
+
+  {
+    const window = new A05CountingChapterWindow();
+    const h = createRealSessionHarness({
+      chapters: new Map([[0, ch0], [1, ch1], [2, ch2]]),
+      chapterOrder: [0, 1, 2],
+      chapterWindow: window,
+      realChapterSession: true,
+      pageTransition: 'none',
+      viewportWidth: 390,
+      viewportHeight: 360,
+    });
+    h.chapterWindow.setCurrent(ch1);
+    const loads = createA05DeferredChapterLoads();
+    h.setChapterLoadImpl(loads.impl);
+    window.getCalls = 0;
+    const prepared: PreparedReaderPageTurnType[] = [];
+    const errors: Error[] = [];
+    h.pagination.prepareAdjacentTarget(
+      new ReaderPageTurnTarget(2, 0),
+      'next',
+      { originChapterIndex: 1, originPageStartScalar: 0, generation: 1 } as never,
+      h.route.chapterSelectionToken(),
+      h.renderState.published.lifecycleGeneration,
+      (p) => { prepared.push(p); },
+      (e) => { errors.push(e); },
+    );
+    assert.equal(window.getCalls, 1);
+    assert.equal(loads.calls.length, 1);
+    assert.deepEqual(h.chapterLoadCalls, [{ bookId: 'book-a05', chapterIndex: 2 }]);
+    assert.equal(prepared.length, 0);
+    loads.calls[0].resolve(ch2);
+    await h.flush();
+    assert.equal(prepared.length, 1);
+    assert.equal(errors.length, 0);
+    assert.equal(window.getCalls, 1);
+    assert.equal(loads.calls.length, 1);
+    assert.deepEqual(h.chapterLoadCalls, [{ bookId: 'book-a05', chapterIndex: 2 }]);
+  }
+
+  {
+    const window = new A05CountingChapterWindow();
+    const h = await publishReverseFirstPageWithoutPreparation(ch0, ch1, window);
+    assert.equal(h.chapterWindow.admitNeighbour(ch0), true);
+    h.setChapterLoadImpl(() => { throw new Error('hot reverse hit must not call gateway loadChapter'); });
+    h.setForeground(true);
+    h.pageTurn.mount();
+    assert.equal(window.getCalls, 1);
+    assert.deepEqual(h.chapterLoadCalls, []);
+    const hotPrevious = h.pageTurn.prepared('previous');
+    assert.equal(hotPrevious?.key.chapterIndex, 0, 'the hot reverse preparation completes synchronously');
+    assert.equal(h.renderState.published.paginationWork.pendingAdjacentJob, undefined);
+    assert.equal(h.renderState.published.paginationWork.previousChapterMeasurement, undefined);
+    await h.flush();
+    assert.equal(h.pageTurn.prepared('previous'), hotPrevious);
+    assert.equal(h.pageTurn.prepared('previous')?.key.chapterIndex, 0);
+    assert.equal(window.getCalls, 1);
+    assert.deepEqual(h.chapterLoadCalls, []);
+    assert.equal(h.getReverseFailureCount(), 0);
+  }
+
+  {
+    const window = new A05CountingChapterWindow();
+    const h = await publishReverseFirstPageWithoutPreparation(ch0, ch1, window);
+    const loads = createA05DeferredChapterLoads();
+    h.setChapterLoadImpl(loads.impl);
+    h.setForeground(true);
+    h.pageTurn.mount();
+    assert.equal(window.getCalls, 1);
+    assert.equal(loads.calls.length, 1);
+    assert.deepEqual(h.chapterLoadCalls, [{ bookId: 'book-a05', chapterIndex: 0 }]);
+    assert.ok(h.renderState.published.paginationWork.previousChapterMeasurement, 'restored preparation must start');
+    assert.equal(h.pageTurn.prepared('previous'), undefined);
+    loads.calls[0].resolve(ch0);
+    await h.flush();
+    assert.equal(h.pageTurn.prepared('previous')?.key.chapterIndex, 0);
+    assert.equal(window.getCalls, 1);
+    assert.equal(loads.calls.length, 1);
+    assert.deepEqual(h.chapterLoadCalls, [{ bookId: 'book-a05', chapterIndex: 0 }]);
+    assert.equal(h.getReverseFailureCount(), 0);
+    assert.ok(window.retainedChapterIndexes().includes(0));
+  }
+});
+
+test('U01 a05 cold load late success and failure after book switch, selection switch, or exit/reopen preserve the new task and allow current retry', async () => {
+  const ch0 = makeLabeledChapter(0, 3, 54);
+  const ch1 = makeLabeledChapter(1, 2, 54);
+  const ch2 = makeLabeledChapter(2, 2, 54);
+
+  for (const mode of ['book', 'selection', 'reopen'] as const) {
+    for (const late of ['resolve', 'reject'] as const) {
+      const window = new A05CountingChapterWindow();
+      const h = createRealSessionHarness({
+        chapters: new Map([[0, ch0], [1, ch1], [2, ch2]]),
+        chapterOrder: [0, 1, 2],
+        chapterWindow: window,
+        realChapterSession: true,
+        pageTransition: 'none',
+        viewportWidth: 390,
+        viewportHeight: 360,
+      });
+      h.chapterWindow.setCurrent(ch1);
+      const loads = createA05DeferredChapterLoads();
+      h.setChapterLoadImpl(loads.impl);
+      const oldReady: PreparedReaderPageTurnType[] = [];
+      const oldErrors: Error[] = [];
+      const newReady: PreparedReaderPageTurnType[] = [];
+      const newErrors: Error[] = [];
+      window.getCalls = 0;
+      h.pagination.prepareAdjacentTarget(
+        new ReaderPageTurnTarget(2, 0),
+        'next',
+        { originChapterIndex: 1, originPageStartScalar: 0, generation: 1 } as never,
+        h.route.chapterSelectionToken(),
+        h.renderState.published.lifecycleGeneration,
+        (p) => { oldReady.push(p); },
+        (e) => { oldErrors.push(e); },
+      );
+      assert.equal(loads.calls.length, 1);
+      assert.equal(window.getCalls, 1);
+      retireA05ReadingState(h, mode);
+      h.pagination.prepareAdjacentTarget(
+        new ReaderPageTurnTarget(2, 0),
+        'next',
+        { originChapterIndex: 1, originPageStartScalar: 0, generation: 2 } as never,
+        h.route.chapterSelectionToken(),
+        h.renderState.published.lifecycleGeneration,
+        (p) => { newReady.push(p); },
+        (e) => { newErrors.push(e); },
+      );
+      assert.equal(oldErrors.length, 1);
+      assert.equal(oldErrors[0].message, 'PAGINATION_ADJACENT_SUPERSEDED');
+      assert.equal(loads.calls.length, 2);
+      assert.equal(window.getCalls, 2);
+      const pendingJob = h.renderState.published.paginationWork.pendingAdjacentJob;
+      assert.ok(pendingJob, `${mode}/${late}: new task must remain pending`);
+      if (late === 'resolve') loads.calls[0].resolve(ch2);
+      else loads.calls[0].reject(new Error(`stale-a05-${mode}-${late}`));
+      await h.flush();
+      assert.equal(oldReady.length, 0, `${mode}/${late}: stale success must not deliver`);
+      assert.equal(oldErrors.length, 1, `${mode}/${late}: stale failure must not add an error`);
+      assert.equal(newReady.length, 0, `${mode}/${late}: stale outcome must not complete the new task`);
+      assert.equal(newErrors.length, 0);
+      assert.equal(h.renderState.published.paginationWork.pendingAdjacentJob, pendingJob, `${mode}/${late}: stale outcome must not clear the new task`);
+      assert.equal(window.getCalls, 2);
+      assert.deepEqual(window.retainedChapterIndexes(), [1], `${mode}/${late}: stale outcome must not pollute the chapter window`);
+      loads.calls[1].resolve(ch2);
+      await h.flush();
+      assert.equal(newReady.length, 1, `${mode}/${late}: current result must trigger exactly one measurement`);
+      assert.equal(newErrors.length, 0);
+      assert.equal(oldReady.length, 0);
+      assert.equal(oldErrors.length, 1);
+      assert.equal(window.getCalls, 2);
+      assert.equal(loads.calls.length, 2);
+      assert.equal(h.renderState.published.paginationWork.pendingAdjacentJob, undefined);
+      assert.ok(window.retainedChapterIndexes().includes(2), `${mode}/${late}: current result must be admitted to the chapter window`);
+    }
+  }
+
+  {
+    const window = new A05CountingChapterWindow();
+    const h = createRealSessionHarness({
+      chapters: new Map([[0, ch0], [1, ch1], [2, ch2]]),
+      chapterOrder: [0, 1, 2],
+      chapterWindow: window,
+      realChapterSession: true,
+      pageTransition: 'none',
+      viewportWidth: 390,
+      viewportHeight: 360,
+    });
+    h.chapterWindow.setCurrent(ch1);
+    const loads = createA05DeferredChapterLoads();
+    h.setChapterLoadImpl(loads.impl);
+    const ready: PreparedReaderPageTurnType[] = [];
+    const errors: Error[] = [];
+    window.getCalls = 0;
+    h.pagination.prepareAdjacentTarget(
+      new ReaderPageTurnTarget(2, 0),
+      'next',
+      { originChapterIndex: 1, originPageStartScalar: 0, generation: 1 } as never,
+      h.route.chapterSelectionToken(),
+      h.renderState.published.lifecycleGeneration,
+      (p) => { ready.push(p); },
+      (e) => { errors.push(e); },
+    );
+    assert.equal(loads.calls.length, 1);
+    loads.calls[0].reject(new Error('current-a05-failed'));
+    await h.flush();
+    assert.equal(errors.length, 1);
+    assert.equal(errors[0].message, 'current-a05-failed');
+    assert.equal(ready.length, 0);
+    assert.equal(h.renderState.published.paginationWork.pendingAdjacentJob, undefined);
+    assert.equal(h.renderState.published.paginationWork.busy, false);
+    assert.deepEqual(window.retainedChapterIndexes(), [1]);
+    h.pagination.prepareAdjacentTarget(
+      new ReaderPageTurnTarget(2, 0),
+      'next',
+      { originChapterIndex: 1, originPageStartScalar: 0, generation: 2 } as never,
+      h.route.chapterSelectionToken(),
+      h.renderState.published.lifecycleGeneration,
+      (p) => { ready.push(p); },
+      (e) => { errors.push(e); },
+    );
+    assert.equal(loads.calls.length, 2);
+    loads.calls[1].resolve(ch2);
+    await h.flush();
+    assert.equal(ready.length, 1);
+    assert.equal(errors.length, 1);
+    assert.equal(window.getCalls, 2);
+    assert.ok(window.retainedChapterIndexes().includes(2));
+  }
+
+  for (const mode of ['book', 'selection', 'reopen'] as const) {
+    for (const late of ['resolve', 'reject'] as const) {
+      const window = new A05CountingChapterWindow();
+      const h = await publishReverseFirstPageWithoutPreparation(ch0, ch1, window);
+      const loads = createA05DeferredChapterLoads();
+      h.setChapterLoadImpl(loads.impl);
+      h.setForeground(true);
+      h.pageTurn.mount();
+      assert.equal(loads.calls.length, 1);
+      assert.equal(window.getCalls, 1);
+      assert.ok(h.renderState.published.paginationWork.previousChapterMeasurement, `${mode}/${late}: restored preparation must start`);
+      retireA05ReadingState(h, mode);
+      h.pagination.discoverPreviousChapterLastPage(0, 1, 0, true, h.renderState.published.materializedContext());
+      assert.equal(loads.calls.length, 2);
+      assert.equal(window.getCalls, 2);
+      const pendingReverse = h.renderState.published.paginationWork.previousChapterMeasurement;
+      assert.ok(pendingReverse, `${mode}/${late}: new reverse task must remain pending`);
+      if (late === 'resolve') loads.calls[0].resolve(ch0);
+      else loads.calls[0].reject(new Error(`stale-a05-reverse-${mode}-${late}`));
+      await h.flush();
+      assert.equal(h.pageTurn.prepared('previous'), undefined, `${mode}/${late}: stale reverse outcome must not prepare`);
+      assert.equal(h.getReverseFailureCount(), 0, `${mode}/${late}: stale reverse failure must not recover`);
+      assert.equal(h.renderState.published.paginationWork.previousChapterMeasurement, pendingReverse, `${mode}/${late}: stale outcome must not clear the new reverse task`);
+      assert.equal(window.getCalls, 2);
+      assert.deepEqual(window.retainedChapterIndexes(), [1], `${mode}/${late}: stale reverse outcome must not pollute the chapter window`);
+      loads.calls[1].resolve(ch0);
+      await h.flush();
+      assert.equal(h.pageTurn.prepared('previous')?.key.chapterIndex, 0, `${mode}/${late}: current reverse result must prepare exactly once`);
+      assert.equal(h.getReverseFailureCount(), 0);
+      assert.equal(h.renderState.published.paginationWork.previousChapterMeasurement, undefined);
+      assert.equal(window.getCalls, 2);
+      assert.equal(loads.calls.length, 2);
+      assert.ok(window.retainedChapterIndexes().includes(0), `${mode}/${late}: current reverse result must be admitted to the chapter window`);
+    }
+  }
+
+  {
+    const window = new A05CountingChapterWindow();
+    const h = await publishReverseFirstPageWithoutPreparation(ch0, ch1, window);
+    const loads = createA05DeferredChapterLoads();
+    h.setChapterLoadImpl(loads.impl);
+    h.setForeground(true);
+    h.pageTurn.mount();
+    assert.equal(loads.calls.length, 1);
+    assert.equal(window.getCalls, 1);
+    loads.calls[0].reject(new Error('current-a05-reverse-failed'));
+    await h.flush();
+    assert.equal(h.pageTurn.prepared('previous'), undefined);
+    assert.equal(h.getReverseFailureCount(), 1);
+    assert.equal(h.renderState.published.paginationWork.previousChapterMeasurement, undefined);
+    assert.equal(h.renderState.published.paginationWork.busy, false);
+    assert.deepEqual(window.retainedChapterIndexes(), [1]);
+    h.pagination.discoverPreviousChapterLastPage(0, 1, 0, true, h.renderState.published.materializedContext());
+    assert.equal(loads.calls.length, 2);
+    loads.calls[1].resolve(ch0);
+    await h.flush();
+    assert.equal(h.pageTurn.prepared('previous')?.key.chapterIndex, 0);
+    assert.equal(h.getReverseFailureCount(), 1);
+    assert.equal(window.getCalls, 2);
+    assert.ok(window.retainedChapterIndexes().includes(0));
+  }
+});
+
+test('U01 a05 chapter session rejects cached chapter delivery for stale selection, lifecycle, or reader identity before window lookup', async () => {
+  const ch1 = makeLabeledChapter(1, 2, 54);
+  const ch2 = makeLabeledChapter(2, 2, 54);
+  for (const stale of ['selection', 'lifecycle', 'identity'] as const) {
+    const window = new A05CountingChapterWindow();
+    const h = createRealSessionHarness({
+      chapters: new Map([[1, ch1], [2, ch2]]),
+      chapterOrder: [0, 1, 2],
+      chapterWindow: window,
+      realChapterSession: true,
+      pageTransition: 'none',
+      viewportWidth: 390,
+      viewportHeight: 360,
+    });
+    h.chapterWindow.setCurrent(ch1);
+    assert.equal(h.chapterWindow.admitNeighbour(ch2), true);
+    const session = h.chapterSession;
+    assert.ok(session, 'real chapter session must be wired');
+    h.setChapterLoadImpl(() => { throw new Error(`stale a05 ${stale} must not call gateway loadChapter`); });
+    if (stale === 'selection') h.route.advanceChapterSelectionToken();
+    else if (stale === 'lifecycle') {
+      session.unmountSession();
+      session.resumeMountAfterIdentityChange();
+    } else h.setReaderIdentityCurrent(false);
+    window.getCalls = 0;
+    let directLoaded = 0;
+    let directErrors = 0;
+    session.loadChapterForPreparation(2, 1, 1, () => { directLoaded += 1; }, () => { directErrors += 1; });
+    assert.equal(directLoaded, 0, `${stale}: stale cache hit must not deliver`);
+    assert.equal(directErrors, 0);
+    assert.equal(window.getCalls, 0, `${stale}: stale cache hit must not query window`);
+    assert.deepEqual(h.chapterLoadCalls, []);
+    const generationBefore = h.pagination.measurementGeneration();
+    const prepared: PreparedReaderPageTurnType[] = [];
+    const errors: Error[] = [];
+    h.pagination.prepareAdjacentTarget(
+      new ReaderPageTurnTarget(2, 0),
+      'next',
+      { originChapterIndex: 1, originPageStartScalar: 0, generation: 1 } as never,
+      1,
+      1,
+      (p) => { prepared.push(p); },
+      (e) => { errors.push(e); },
+    );
+    assert.equal(window.getCalls, 0, `${stale}: stale pagination preparation must not query window`);
+    assert.equal(h.pagination.measurementGeneration(), generationBefore, `${stale}: stale preparation must not start a measurement`);
+    assert.equal(prepared.length, 0);
+    assert.equal(errors.length, 0);
+    assert.deepEqual(h.chapterLoadCalls, []);
+    assert.ok(h.renderState.published.paginationWork.pendingAdjacentJob, `${stale}: pagination keeps its pending task`);
   }
 });

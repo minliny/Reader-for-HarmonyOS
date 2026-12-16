@@ -1049,16 +1049,17 @@ export class ReaderChapterSessionController {
     onLoaded: (chapter: ReadingSessionChapter) => void,
     onError: (error: Error) => void,
   ): void {
-    const cached = this.ctx.shared.chapterWindow.get(chapterIndex);
-    if (cached !== undefined) {
-      onLoaded(cached);
-      return;
-    }
     const isCurrent = (): boolean =>
       this.mountedState &&
       lifecycleToken === this.lifecycleToken &&
       selectionToken === this.ctx.route.chapterSelectionToken() &&
       this.ctx.route.isReaderIdentityCurrent();
+    if (!isCurrent()) return;
+    const cached = this.ctx.shared.chapterWindow.get(chapterIndex);
+    if (cached !== undefined) {
+      onLoaded(cached);
+      return;
+    }
     void this.progressGateway().loadChapter(this.ctx.route.bookId(), chapterIndex, isCurrent)
       .then((chapter: ReadingSessionChapter): void => {
         if (!isCurrent()) return;
