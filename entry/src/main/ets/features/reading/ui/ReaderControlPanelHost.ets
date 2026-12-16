@@ -30,6 +30,7 @@ import {
   readerControlHasFullContentSurface,
   readerControlHasQuickContentSurface,
   resolveReaderControlMoreSheetBudget,
+  type ReaderControlActorFrame,
   type ReaderControlBackdropRect,
   type ReaderControlMoreSheetBudget,
   type ReaderControlMotionFrame,
@@ -84,7 +85,7 @@ import {
   type ReaderControlPanelRuntimeEnvironment,
 } from './ReaderControlPanelSurface';
 import type { ReaderSessionMorphSourceKind } from './ReaderSessionMorphState';
-import { readerControlExtentFits, type ReaderControlLayoutSnapshot } from './ReaderLayoutGeometry';
+import { readerControlExtentFits } from './ReaderLayoutGeometry';
 
 @Observed
 export class ReaderControlPanelFrame implements ReaderControlPanelFacts {
@@ -197,10 +198,9 @@ export struct ReaderControlPanel {
 
   private readonly topBarView: ReaderControlTopBarView = {
     paint: (): ReaderControlTopBarPaint => this.topBarPaint,
-    facts: (): ReaderControlPanelFacts => this.currentFacts(),
-    layout: (): ReaderControlLayoutSnapshot => this.currentFacts().geometry.layout,
-    frame: (): ReaderControlMotionFrame => this.geometry.baseLayoutFrame(),
-    visualSession: (): ReaderControlSessionState => this.motion.visualState(),
+    geometry: (): ReaderControlGeometrySnapshot => this.currentFacts().geometry,
+    document: (): ReaderControlDocumentSnapshot => this.currentFacts().document,
+    contentWidth: (): number => this.geometry.baseLayoutFrame().content.width,
     runtimeMounted: (): boolean => this.motion.mounted(),
     scheme: (): string => this.appScheme,
     buildLeading: (): void => { this.controlTopBarLeading(); },
@@ -215,7 +215,6 @@ export struct ReaderControlPanel {
     topBarOpacity: (): number => this.motionPaint.topBarOpacity,
     topBarPresented: (): boolean => this.motionPaint.visualVisibilityProgress > 0,
     topBarAnimating: (): boolean => this.motionPaint.visibilityAnimating,
-    topBarBlurEnabled: (): boolean => true,
     guardAction: (action: () => void): (() => void) => this.motion.controlActionHandler(action),
     onIntent: (intent: ReaderControlIntent): ReaderControlIntentResult => this.onIntent(intent),
     syncProgressInput: (): void => this.quickHome.syncProgressInput(),
@@ -227,8 +226,8 @@ export struct ReaderControlPanel {
   private readonly quickHome = new ReaderControlQuickHomeOwner({
     paint: (): ReaderControlQuickHomePaint => this.quickHomePaint,
     geometry: {
-      layout: (): ReaderControlLayoutSnapshot => this.currentFacts().geometry.layout,
-      frame: (): ReaderControlMotionFrame => this.geometry.baseLayoutFrame(),
+      topBarVisible: (): boolean => this.currentFacts().geometry.layout.topBarVisible,
+      brightnessFrame: (): ReaderControlActorFrame => this.geometry.baseLayoutFrame().brightness,
       scheme: (): string => this.appScheme,
       reducedMotion: (): boolean => this.currentFacts().geometry.reduceMotion,
       fontScale: (): number => this.currentFacts().geometry.fontScale,

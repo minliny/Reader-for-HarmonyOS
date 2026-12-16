@@ -1,6 +1,5 @@
 import curves from '@ohos.curves';
 import type { UIContext } from '@ohos.arkui.UIContext';
-import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import {
   readerPressAnimation, readerPressOpacity, readerPressPointer, readerPressScale,
 } from '../../../ui/foundation/ReaderPressMotion';
@@ -18,7 +17,6 @@ import { TYPE_READER_CONTROL_CHAPTER_TITLE, TYPE_READER_CONTROLS_RETAINED_QUICK_
 import {
   readerControlCanSeekProgress,
   readerControlCanStepChapter,
-  type ReaderControlDocumentSnapshot,
   type ReaderControlIntentHandler,
   type ReaderControlLocation,
   type ReaderControlTemporaryInputKind,
@@ -44,9 +42,7 @@ import {
   readerControlBrightnessAutoHitRegion,
   readerControlBrightnessAutoMarginTop,
   readerControlBrightnessTrackHeight,
-  type ReaderControlMotionFrame,
 } from './ReaderControlLayout';
-import type { ReaderControlLayoutSnapshot } from './ReaderLayoutGeometry';
 import {
   createReaderControlProgressSliderState, effectiveReaderControlProgressPercent, reduceReaderControlProgressSlider,
   type ReaderControlProgressSliderState, type ReaderControlSliderMode,
@@ -59,9 +55,26 @@ interface ReaderQuickHomeBrightness {
   readonly automatic: boolean;
 }
 
+interface ReaderQuickHomeBrightnessFrame {
+  readonly height: number;
+  readonly opacity: number;
+}
+
+interface ReaderQuickHomeDocument {
+  readonly progressPercent: number;
+  readonly chapterIndex: number;
+  readonly readableChapterPosition: number;
+  readonly totalChapters: number;
+}
+
+interface ReaderQuickHomeDirectoryEntry {
+  readonly index: number;
+  readonly navigable?: boolean;
+}
+
 interface ReaderQuickHomeGeometry {
-  readonly layout: () => ReaderControlLayoutSnapshot;
-  readonly frame: () => ReaderControlMotionFrame;
+  readonly topBarVisible: () => boolean;
+  readonly brightnessFrame: () => ReaderQuickHomeBrightnessFrame;
   readonly scheme: () => string;
   readonly reducedMotion: () => boolean;
   readonly fontScale: () => number;
@@ -69,8 +82,8 @@ interface ReaderQuickHomeGeometry {
 }
 
 interface ReaderQuickHomeReading {
-  readonly document: () => ReaderControlDocumentSnapshot;
-  readonly directoryEntries: () => LocalReadingTocEntry[];
+  readonly document: () => ReaderQuickHomeDocument;
+  readonly directoryEntries: () => readonly ReaderQuickHomeDirectoryEntry[];
   readonly brightness: () => ReaderQuickHomeBrightness;
 }
 
@@ -211,7 +224,7 @@ export class ReaderControlQuickHomeOwner {
   homeContentMinimumHeight(): number {
     return this.homeChapterCardHeight() + this.homeMetric('actionHeight', READER_CONTROL_HOME_QUICK_ACTION_HEIGHT) +
       READER_CONTROL_HOME_SECTION_GAP +
-      (this.host.geometry.layout().topBarVisible ? 0 : READER_CONTROL_HOME_SHORT_ACTION_HEIGHT + READER_CONTROL_HOME_SECTION_GAP);
+      (this.host.geometry.topBarVisible() ? 0 : READER_CONTROL_HOME_SHORT_ACTION_HEIGHT + READER_CONTROL_HOME_SECTION_GAP);
   }
 
   homeChapterCardHeight(): number {
@@ -308,7 +321,7 @@ export class ReaderControlQuickHomeOwner {
 
   brightnessInputEnabled(): boolean {
     return this.host.input.mounted() && this.host.input.canUseContent() && this.host.input.temporaryLayer() === '' &&
-      !this.host.input.menuVisible() && this.host.geometry.frame().brightness.opacity > 0;
+      !this.host.input.menuVisible() && this.host.geometry.brightnessFrame().opacity > 0;
   }
 
   effectiveBrightnessPercent(): number {
@@ -462,7 +475,7 @@ export class ReaderControlQuickHomeOwner {
   }
 
   brightnessContentHeight(): number {
-    return Math.max(0, this.host.geometry.frame().brightness.height);
+    return Math.max(0, this.host.geometry.brightnessFrame().height);
   }
 
   brightnessTrackHeight(): number {
@@ -838,6 +851,6 @@ export function ReaderControlBrightnessRail($$: ReaderQuickHomeProps) {
       readerSurfaceLayerSpec('innerCard', $$.quick.host.geometry.scheme(), 'solid').fill)
     .borderRadius(Math.min(READER_CONTROL_BRIGHTNESS_RAIL_WIDTH, $$.quick.brightnessContentHeight()) / 2)
     .clip(true)
-    .accessibilityLevel(!$$.quick.menuOccludesActions() && $$.quick.host.geometry.frame().brightness.opacity > 0
+    .accessibilityLevel(!$$.quick.menuOccludesActions() && $$.quick.host.geometry.brightnessFrame().opacity > 0
       ? 'auto' : 'no-hide-descendants');
 }

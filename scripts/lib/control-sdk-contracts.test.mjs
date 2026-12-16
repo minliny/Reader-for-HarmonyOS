@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readdirSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -1976,4 +1976,129 @@ test('R2-E #2/#3 (ETS SDK AST): SharedDownloadScene aligns cached refresh failur
   // 5. Confirmation title reflects exact deleteBookCount when deleting books
   const titleText = method(sceneTree, 'confirmationTitle').getText();
   assert.ok(titleText.includes('this.deleteBookCount'), 'confirmationTitle must display exact deleteBookCount for book delete');
+});
+
+function etsFile(relative) {
+  return readFileSync(resolve(REPO_ROOT, relative), 'utf8');
+}
+
+function interfaceMembers(ts, tree, name) {
+  let declaration;
+  const visit = (node) => {
+    if (ts.isInterfaceDeclaration(node) && node.name.getText() === name) declaration = node;
+    ts.forEachChild(node, visit);
+  };
+  visit(tree);
+  assert.ok(declaration, `missing interface ${name}`);
+  const members = new Map();
+  for (const member of declaration.members) {
+    members.set(member.name.getText(), member.type?.getText() ?? '');
+  }
+  return members;
+}
+
+function objectLiteralKeys(ts, initializer) {
+  assert.ok(initializer && ts.isObjectLiteralExpression(initializer), 'expected object literal initializer');
+  const props = new Map();
+  for (const prop of initializer.properties) {
+    assert.ok(ts.isPropertyAssignment(prop), 'expected property assignment');
+    props.set(prop.name.getText(), prop.initializer);
+  }
+  return props;
+}
+
+function hostAssembly(ts, tree) {
+  let topBar;
+  let quickHome;
+  const visit = (node) => {
+    if (ts.isPropertyDeclaration(node) && node.name.getText() === 'topBarView') topBar = node.initializer;
+    if (ts.isPropertyDeclaration(node) && node.name.getText() === 'quickHome') quickHome = node.initializer;
+    ts.forEachChild(node, visit);
+  };
+  visit(tree);
+  assert.ok(topBar && quickHome, 'Host must assemble topBarView and quickHome');
+  const quickHomeArgs = quickHome.arguments;
+  assert.ok(quickHomeArgs.length === 1, 'quickHome must receive one environment object');
+  return {
+    topBar: objectLiteralKeys(ts, topBar),
+    quickHome: objectLiteralKeys(ts, quickHomeArgs[0]),
+  };
+}
+
+test('panel port interfaces expose only consumed read-only snapshots and Host wires every narrowed member', () => {
+  const topBarPath = 'entry/src/main/ets/features/reading/ui/ReaderControlTopBar.ets';
+  const quickHomePath = 'entry/src/main/ets/features/reading/ui/ReaderControlQuickHome.ets';
+  const hostPath = 'entry/src/main/ets/features/reading/ui/ReaderControlPanelHost.ets';
+  const topBarTree = parse(topBarPath);
+  const quickHomeTree = parse(quickHomePath);
+  const hostTree = parse(hostPath);
+
+  const topBarView = interfaceMembers(ts, topBarTree, 'ReaderControlTopBarView');
+  assert.deepEqual([...topBarView.keys()].sort(), [
+    'buildLeading', 'buildTrailing', 'contentWidth', 'currentOwnerScope', 'directSheetVisible',
+    'document', 'geometry', 'guardAction', 'onIntent', 'paint', 'popupMaterial', 'refreshDockPlacement',
+    'reportBackdropRegions', 'runtimeMounted', 'scheme', 'shortHomeContentInput', 'syncProgressInput',
+    'topBarAnimating', 'topBarOpacity', 'topBarPresented', 'topBarTranslateY', 'uiContext',
+  ]);
+  assert.equal(topBarView.get('geometry'), '() => ReaderControlGeometrySnapshot');
+  assert.equal(topBarView.get('document'), '() => ReaderControlDocumentSnapshot');
+  assert.equal(topBarView.get('contentWidth'), '() => number');
+  for (const removed of ['facts', 'frame', 'visualSession', 'topBarBlurEnabled', 'layout']) {
+    assert.equal(topBarView.has(removed), false, `TopBarView must not retain ${removed}`);
+  }
+  const topBarSource = etsFile(topBarPath);
+  for (const removed of ['ReaderControlPanelFacts', 'ReaderControlMotionFrame', 'ReaderControlSessionState',
+    'topBarBlurEnabled', 'visualSession', '.facts()', '.frame()']) {
+    assert.equal(topBarSource.includes(removed), false, `TopBar must not reference ${removed}`);
+  }
+
+  const quickGeometry = interfaceMembers(ts, quickHomeTree, 'ReaderQuickHomeGeometry');
+  assert.deepEqual([...quickGeometry.keys()].sort(), [
+    'brightnessFrame', 'fontScale', 'frosted', 'reducedMotion', 'scheme', 'topBarVisible',
+  ]);
+  assert.equal(quickGeometry.get('topBarVisible'), '() => boolean');
+  assert.equal(quickGeometry.get('brightnessFrame'), '() => ReaderQuickHomeBrightnessFrame');
+  const quickReading = interfaceMembers(ts, quickHomeTree, 'ReaderQuickHomeReading');
+  assert.deepEqual([...quickReading.keys()].sort(), ['brightness', 'directoryEntries', 'document']);
+  assert.equal(quickReading.get('document'), '() => ReaderQuickHomeDocument');
+  assert.equal(quickReading.get('directoryEntries'), '() => readonly ReaderQuickHomeDirectoryEntry[]');
+  assert.deepEqual([...interfaceMembers(ts, quickHomeTree, 'ReaderQuickHomeDocument').keys()], [
+    'progressPercent', 'chapterIndex', 'readableChapterPosition', 'totalChapters',
+  ]);
+  assert.deepEqual([...interfaceMembers(ts, quickHomeTree, 'ReaderQuickHomeDirectoryEntry').keys()], [
+    'index', 'navigable',
+  ]);
+  assert.deepEqual([...interfaceMembers(ts, quickHomeTree, 'ReaderQuickHomeBrightnessFrame').keys()], [
+    'height', 'opacity',
+  ]);
+  const quickHomeSource = etsFile(quickHomePath);
+  for (const removed of ['ReaderControlDocumentSnapshot', 'LocalReadingTocEntry', 'ReaderControlMotionFrame',
+    'ReaderControlLayoutSnapshot', '.geometry.layout()', '.geometry.frame()']) {
+    assert.equal(quickHomeSource.includes(removed), false, `QuickHome must not reference ${removed}`);
+  }
+
+  const assembly = hostAssembly(ts, hostTree);
+  assert.deepEqual([...assembly.topBar.keys()].sort(), [...topBarView.keys()].sort());
+  for (const removed of ['facts', 'frame', 'visualSession', 'topBarBlurEnabled', 'layout']) {
+    assert.equal(assembly.topBar.has(removed), false, `Host topBarView must not supply ${removed}`);
+  }
+  const quickEnvironment = interfaceMembers(ts, quickHomeTree, 'ReaderControlQuickHomeEnvironment');
+  assert.deepEqual([...assembly.quickHome.keys()].sort(), [...quickEnvironment.keys()].sort());
+  for (const section of ['geometry', 'reading', 'input', 'effects']) {
+    const expected = interfaceMembers(ts, quickHomeTree,
+      section === 'geometry' ? 'ReaderQuickHomeGeometry'
+        : section === 'reading' ? 'ReaderQuickHomeReading'
+          : section === 'input' ? 'ReaderQuickHomeInput' : 'ReaderQuickHomeEffects');
+    const actual = objectLiteralKeys(ts, assembly.quickHome.get(section));
+    assert.deepEqual([...actual.keys()].sort(), [...expected.keys()].sort(), `Host quickHome.${section}`);
+  }
+  const hostSource = etsFile(hostPath);
+  assert.match(hostSource, /geometry:\s*\(\):\s*ReaderControlGeometrySnapshot\s*=>\s*this\.currentFacts\(\)\.geometry/);
+  assert.match(hostSource, /document:\s*\(\):\s*ReaderControlDocumentSnapshot\s*=>\s*this\.currentFacts\(\)\.document/);
+  assert.match(hostSource, /contentWidth:\s*\(\):\s*number\s*=>\s*this\.geometry\.baseLayoutFrame\(\)\.content\.width/);
+  assert.match(hostSource, /topBarVisible:\s*\(\):\s*boolean\s*=>\s*this\.currentFacts\(\)\.geometry\.layout\.topBarVisible/);
+  assert.match(hostSource, /brightnessFrame:\s*\(\):\s*ReaderControlActorFrame\s*=>\s*this\.geometry\.baseLayoutFrame\(\)\.brightness/);
+  assert.match(hostSource, /canStepChapter:\s*\(delta:\s*number\):\s*boolean\s*=>\s*this\.quickHome\.canStepChapter\(delta\)/);
+  assert.match(quickHomeSource, /readerControlCanSeekProgress\(\s*this\.host\.reading\.document\(\),\s*this\.host\.reading\.directoryEntries\(\),?\s*\)/);
+  assert.match(quickHomeSource, /readerControlCanStepChapter\(\s*this\.host\.reading\.document\(\),\s*this\.host\.reading\.directoryEntries\(\),\s*delta,?\s*\)/);
 });
