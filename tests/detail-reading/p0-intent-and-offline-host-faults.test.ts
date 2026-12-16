@@ -45,6 +45,8 @@ const hooks = registerStrictHarmonyHooks({
   },
 });
 
+const { ReadingOfflineMaterializationError } =
+  await import('../../entry/src/main/ets/platform/contracts/ReadingOfflineContract.ts');
 const { ReadingOfflineGateway } =
   await import('../../entry/src/main/ets/features/reading/application/ReadingOfflineGateway.ts');
 const { ReadingPrefetchHost } =
@@ -89,6 +91,38 @@ test('directory downloads open progress only after shared queue acceptance', asy
   admission.resolve({ accepted: true, key: 'accepted-download' });
   await new Promise<void>(resolve => setImmediate(resolve));
   assert.deepEqual(opened, ['accepted-download']);
+});
+
+test('directory download failures expose fixed copy while diagnostics retain the original error', async () => {
+  const identity = { sourceId: 'source', bookId: 'book' };
+  const session = { identity, contentKind: 'text', entries: [{ index: 0, title: '正文', url: 'https://example.test/0', navigable: true }] };
+  const failures: [Error, string][] = [
+    [new ReadingOfflineMaterializationError('storage_full', 'private path'), '存储空间不足，请释放空间后重试。'],
+    [new ReadingOfflineMaterializationError('cancelled', 'http failure'), '请重试。'],
+    [new Error('reading offline request was superseded'), '请重试。'],
+    [new Error('MANGA_CHAPTER_CACHE_CAPACITY'), '存储空间不足，请释放空间后重试。'],
+    [new Error('MANGA_DOWNLOAD_PAUSED_RESUME_REQUIRED'), '本话下载已暂停，请在下载管理中选择继续下载'],
+    [new Error('timeout', { cause: { category: 'NETWORK_ENVIRONMENT', phase: 'dns' } }),
+      '当前网络无法解析书源域名，请检查代理或网络连接后重试。'],
+    [new Error('connection failed'), '当前网络无法完成下载，请检查代理或网络连接后重试。'],
+    [new Error('deadline'), '下载请求超时，请稍后重试。'],
+    [new Error('private book title'), '请稍后重试。'],
+  ];
+  for (const [failure, hint] of failures) {
+    const owner = { downloads: { getDownloadCoordinator: () => ({ submit: async () => { throw failure; } }) } };
+    const scene = { owner, session, book: identity, directoryVisible: true, retired: false,
+      mount: 1, navigation: 1, sessionGeneration: 1, presentation: 1, foreground: true, acceptsProjection: true };
+    const received: string[] = [];
+    const diagnostics: Error[] = [];
+    const operations = new ReaderDirectoryOperations({ scene: () => scene, ownsRuntime: () => true,
+      feedback: (message: string) => received.push(message), openDownloadProgress: assert.fail,
+      diagnostic: (_action: string, error: Error) => diagnostics.push(error) } as never);
+    operations.downloadBook();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.deepEqual(received, ['下载失败：' + hint]);
+    assert.equal(diagnostics.length, 1);
+    assert.equal(diagnostics[0], failure);
+  }
 });
 
 test('reader prefetch settles retired window work before publishing the latest exact window', async () => {

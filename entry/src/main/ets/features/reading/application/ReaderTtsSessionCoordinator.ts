@@ -1,8 +1,7 @@
 import { ReaderHttpTtsGateway, type ReaderHttpTtsRuntime } from '../../../platform/tts/ReaderHttpTtsGateway';
 import { readReadingWindowChapter, type ReadingChapterWindow, type ReadingSessionChapter } from './ReadingChapterWindow';
 import { AsyncSerialLane } from '../../../common/AsyncSerialLane.ts';
-import { diagnosticCodeOf } from '../../../app/LogPrivacy.ts';
-import { errorMessageOf } from '../../../common/ErrorMessage.ts';
+import { diagnosticCodeOf, errorMessageOf } from '../../../common/ErrorMessage.ts';
 import { ReaderStartupTrace, type ReaderTtsCapsuleTiming } from '../../../common/ReaderStartupTrace.ts';
 import type {
   ReaderTtsHost, ReaderTtsHostEvent, ReaderTtsHostSpeakRequest, ReaderTtsMediaMetadata,

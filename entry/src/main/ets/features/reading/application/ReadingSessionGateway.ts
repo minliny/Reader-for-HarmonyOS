@@ -4,8 +4,7 @@ import type { JsonObject, ReaderCoreResultEvent, RequestOptions } from '@reader/
 import { BookRequestNotDispatchedError, type BookRequestPriority } from '../../../common/BookRequestTypes';
 import { readBookAuthorIdentity } from '../../../app/library/BookAuthorMetadata';
 import { isSameLegadoBookRequestIdentity, isStaticLegadoBookUrl } from './LegadoBookRequestIdentity';
-import { diagnosticCodeOf } from '../../../app/LogPrivacy';
-import { errorMessageOf } from '../../../common/ErrorMessage';
+import { diagnosticCodeOf, errorMessageOf } from '../../../common/ErrorMessage';
 import {
   LOCAL_SOURCE_ID,
   type LocalReadingAnchor,

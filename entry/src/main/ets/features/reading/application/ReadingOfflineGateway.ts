@@ -3,7 +3,7 @@ import { finishReadingImageClear, requestReadingMutation } from './ReadingMutati
 import type { CacheClearOperationIntentStore, ReadingOperationContext, ReadingOperationIntent, ReadingRecoveredOperation } from './ReadingLegacyOperationDrain';
 import { BookRequestNotDispatchedError, type BookRequestOptions } from '../../../common/BookRequestTypes';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
-import { diagnosticCodeOf } from '../../../app/LogPrivacy';
+import { diagnosticCodeOf } from '../../../common/ErrorMessage';
 import {
   readingEntryPreparationsOf,
   readingImageResourcesOf,

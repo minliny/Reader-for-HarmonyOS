@@ -10,7 +10,7 @@
     "discover->source": 1,
     "downloads->bookshelf": 1,
     "downloads->manga": 2,
-    "downloads->reading": 7,
+    "downloads->reading": 5,
     "manga->reading": 6,
     "manga->source": 2,
     "reading->bookshelf": 2,
@@ -47,11 +47,11 @@
     },
     "features/downloads/application/SharedDownloadCoordinator.ts": {
       "downloads->manga": 1,
-      "downloads->reading": 4
+      "downloads->reading": 3
     },
     "features/downloads/presentation/SharedDownloadPresentation.ets": {
       "downloads->bookshelf": 1,
-      "downloads->reading": 2
+      "downloads->reading": 1
     },
     "features/manga/presentation/MangaSourceSwitchPresentation.ets": {
       "manga->reading": 1,
@@ -491,9 +491,8 @@
       ]
     },
     "featurePresentationToPlatform": {
-      "count": 4,
+      "count": 3,
       "edges": [
-        "features/reading/presentation/ReadingOfflineFailurePresentation.ts -> platform/contracts/ReadingOfflineContract",
         "features/settings/presentation/SettingsPresentation.ets -> platform/accessibility/ReaderSystemReduceMotion",
         "features/settings/presentation/SettingsPresentation.ets -> platform/bundle/ReaderAppBuildInfo",
         "features/settings/presentation/SettingsPresentation.ets -> platform/clipboard/ReaderClipboardHost"

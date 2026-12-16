@@ -1,13 +1,12 @@
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
-import { diagnosticCodeOf } from '../../../app/LogPrivacy';
 import type { ReaderUIVerificationChannel } from '../../../app/diagnostics/ReaderUIVerificationProbe';
 import { readingEntryInputForShelfSnapshot } from '../../reading/presentation/ReadingEntryDto';
 import { readingFailureHint } from '../../reading/presentation/ReadingFailurePresentation';
 import { remoteReadingFailureKindOf } from '../../../common/reading/RemoteContentAdmission';
 import { resolveBookshelfBook, type BookshelfBookMatch } from '../../../common/BookshelfBookIdentity';
 import { searchBookKey } from '../../../common/SearchContracts';
-import { errorMessageOf } from '../../../common/ErrorMessage';
+import { diagnosticCodeOf, errorMessageOf } from '../../../common/ErrorMessage';
 import type { BookAcquisitionChange, RemoteReadingBookSeed, RemoteReadingEntryInput } from '../../../common/reading/ReadingFlowTypes';
 import { readerSourceCategoryIsText } from '../../../common/ReaderSourceCategory';
 import { APP_FLOATING_HEADER_BAR_HEIGHT, APP_FLOATING_HEADER_TOP_GAP } from '../../../ui/foundation/ReaderHeaderMetrics';

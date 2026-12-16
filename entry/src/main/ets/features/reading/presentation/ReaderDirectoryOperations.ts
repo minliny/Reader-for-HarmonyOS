@@ -12,7 +12,7 @@ import { ReaderDirectoryHost, type ReaderDirectoryBinding, type ReaderDirectoryO
 import { ReadingOfflineHost, type ReadingOfflineBinding, type ReadingOfflineOperation } from '../application/ReadingOfflineHost';
 import { BookmarkOperationIntentStore, CacheClearOperationIntentStore } from '../application/ReadingLegacyOperationDrain';
 import { readingDirectoryRecovery, EMPTY_READING_DIRECTORY_RECOVERY, type ReadingDirectoryRecovery } from './ReadingDirectoryRecovery';
-import { readingOfflineFailureHint } from './ReadingOfflineFailurePresentation';
+import { readingOfflineFailureHint } from '../../../common/reading/ReadingOfflineFailure';
 import type { ReadingOfflineBookProgress } from '../application/ReadingOfflineGateway';
 import type { MangaDownloadAction, MangaDownloadActionId } from '../../../common/MangaDownloadContracts';
 
