@@ -71,12 +71,14 @@ import {
 
 import { collectSourceExpectedVersions, projectGroupedImportDetailRows, projectSourceCatalog, projectSourceRecoveryNotice, sourceCatalogKey, sourceCatalogChanged,
   sourceVisibleSelection, sourceFooterEnabled, sourceGroupAvailable, sourceDeleteCurrent, type SourceDeleteRequest,
-  sourceDisplayDomain, sourceGroupRows, sourceGroupKey, sourceGroupChanged, sourceGroupCounts, sourceGroupNameError,
+  sourceDisplayDomain, sourceGroupRows, sourceGroupKey, sourceGroupChanged,
   createSourceGroupCountsCache, resolveSourceCatalogLayerInteractive, resolveSourceFilterSheetLayout,
   sourceMoreMenuActionEnabled, sourceReviewSelectionPolicy, sourceRowActionEligibility, sourceStatusCounts,
-  type SourceFilterSheetLayout, type SourceGroupListRow, type SourceGroupCountSummary, type SourceGroupedImportDetailRow,
-  type SourceMoreMenuAction, type SourceRecoveryNoticeProjection, type SourceRowActionState, type SourceStatusCounts,
-  type SourceCatalogRowData, type SourceCatalogProjection, type SourceFooterAction,
+  filterSourceGroups, formatSourceGroupCountLabel, resolveSourceGroupDraft, sourceGroupDisplayName,
+  sourceGroupFilterHasMatches, sourceGroupMatchesQuery,
+  type SourceFilterSheetLayout, type SourceGroupListRow, type SourceGroupCountSummary, type SourceGroupDraftDecision,
+  type SourceGroupedImportDetailRow, type SourceMoreMenuAction, type SourceRecoveryNoticeProjection, type SourceRowActionState,
+  type SourceStatusCounts, type SourceCatalogRowData, type SourceCatalogProjection, type SourceFooterAction,
   type SourceFooterState } from '../application/SourceCatalogPolicy';
 import { SourceActionDock, sourceActionDockHeight, SourceBatchDockAction, SourceBatchFloatingDock } from './SourceActionDock';
 import { SourceCatalogRow, SourceSelectionMark, SourceSelectionRow } from './SourceCatalogRow';
@@ -89,6 +91,7 @@ import { ReaderBoundedSurfaceHeader } from '../../../ui/surfaces/ReaderBoundedSu
 type SourcePane = 'catalog' | 'groups' | 'group-detail' | 'import' | 'subscriptions' | 'review' | 'editor';
 type SourceJourneyMenuAction = SourceMoreMenuAction;
 let sourceFocusGeneration: number = 0;
+const EMPTY_SOURCE_GROUP_SUMMARY: SourceGroupCountSummary = createSourceGroupCountsCache()([], undefined);
 
 interface SourceRecoveryRef { identity: string; pane: SourcePane; operationId: string; }
 
@@ -147,18 +150,15 @@ interface SourcePaneSelection {
 struct SourceGroupsPane {
   scroller: Scroller = new Scroller();
   onDetailScroll: () => void = (): void => {};
-  @Prop identity: string = '';
   @Prop scheme: string = 'day';
   @Prop busy: boolean = false;
   @Prop @Watch('syncGroups') catalog: SourceGroupCatalogData | undefined = undefined;
-  @Prop @Watch('syncGroups') sources: BookSource[] = [];
-  @Prop totalSourceCount: number = 0;
+  @Prop @Watch('syncGroups') groupSummary: SourceGroupCountSummary = EMPTY_SOURCE_GROUP_SUMMARY;
   @Prop selectionCount: number = 0;
   acceptsAction: () => boolean = (): boolean => false;
   onOpenGroupEditor: (groupId: string, nameDraft: string) => void = (): void => {};
   onMutateGroup: (action: SourceGroupAction, groupId?: string, nameDraft?: string) => void = (): void => {};
   onOpenGroupDetail: (groupId: string) => void = (): void => {};
-  @State private groupSummary: SourceGroupCountSummary = sourceGroupCounts([], undefined);
   private readonly alertOwner: ReaderNativeAlertOwner = new ReaderNativeAlertOwner();
 
   aboutToAppear(): void {
@@ -169,8 +169,12 @@ struct SourceGroupsPane {
     this.alertOwner.retire();
   }
 
+  private canAct(): boolean {
+    return !this.busy && this.acceptsAction();
+  }
+
   private confirmDeleteGroup(group: SourceGroupListRow): void {
-    const isCurrent = (): boolean => !this.busy && this.acceptsAction();
+    const isCurrent = (): boolean => this.canAct();
     if (!isCurrent()) return;
     try {
       this.alertOwner.present(
@@ -184,7 +188,7 @@ struct SourceGroupsPane {
             value: '删除',
             style: DialogButtonStyle.HIGHLIGHT,
             action: (): void => {
-              if (this.acceptsAction()) this.onMutateGroup('delete', group.groupId);
+              if (this.canAct()) this.onMutateGroup('delete', group.groupId);
             },
           },
         },
@@ -198,14 +202,12 @@ struct SourceGroupsPane {
   private readonly groups = new ReaderArrayDataSource<SourceGroupListRow>();
 
   private syncGroups(): void {
-    const summary = sourceGroupCounts(this.sources, this.catalog);
-    this.groupSummary = summary;
-    this.groups.syncRows(sourceGroupRows(this.catalog, '', summary), sourceGroupKey, sourceGroupChanged);
+    this.groups.syncRows(sourceGroupRows(this.catalog, '', this.groupSummary), sourceGroupKey, sourceGroupChanged);
   }
 
   private ungroupedSubtitle(): string {
     if (this.catalog === undefined) return '分组目录不可用';
-    return `共 ${this.groupSummary.ungroupedTotal} 个 · 已启用 ${this.groupSummary.ungroupedEnabled} 个`;
+    return formatSourceGroupCountLabel(this.groupSummary.ungroupedTotal, this.groupSummary.ungroupedEnabled);
   }
 
   build() {
@@ -245,7 +247,7 @@ struct SourceGroupsPane {
                 Text(group.name).fontSize(14.5).lineHeight('19fp').fontWeight(FontWeight.Medium)
                   .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
                   .fontColor(readerAppColor('TOK_INK', this.scheme));
-                Text(`共 ${group.count} 个 · 已启用 ${group.enabled} 个`)
+                Text(formatSourceGroupCountLabel(group.count, group.enabled))
                   .fontSize(11.5).lineHeight('15fp').fontFeature('"tnum" 1')
                   .fontColor(readerAppColor('TOK_MUTED', this.scheme));
               }.layoutWeight(1).alignItems(HorizontalAlign.Start);
@@ -310,7 +312,6 @@ struct SourceGroupsPane {
             label: '移到未分组',
             scheme: this.scheme,
             busy: this.busy,
-            actionEnabled: this.selectionCount > 0,
             acceptsAction: this.acceptsAction,
             onAction: (): void => this.onMutateGroup('assign', ''),
           });
@@ -1539,10 +1540,8 @@ export struct SourceJourneySurface {
   private snapshot(): SourceManagementSnapshot { return this.showingTools ? this.view.tools : this.view.management; }
 
   private syncGroupFilter(): void {
-    const query = this.groupQuery.trim().toLocaleLowerCase();
-    const groups = (this.snapshot().catalog?.groups ?? []).filter((row: SourceGroupRecord): boolean =>
-      row.name.toLocaleLowerCase().includes(query));
-    this.filterGroups.syncRows(groups, (row: SourceGroupRecord): string => row.groupId,
+    this.filterGroups.syncRows(filterSourceGroups(this.snapshot().catalog, this.groupQuery),
+      (row: SourceGroupRecord): string => row.groupId,
       (old: SourceGroupRecord, next: SourceGroupRecord): boolean => old.name !== next.name);
   }
 
@@ -1766,8 +1765,7 @@ export struct SourceJourneySurface {
   private title(): string {
     switch (this.pane) {
       case 'groups': return '分组管理';
-      case 'group-detail': return this.group === 'ungrouped' ? '未分组' :
-        this.snapshot().catalog?.groups.find((row: SourceGroupRecord): boolean => row.groupId === this.group)?.name ?? '分组书源';
+      case 'group-detail': return sourceGroupDisplayName(this.snapshot().catalog, this.group, '分组书源');
       case 'import': return this.creating ? '新建书源' : '导入书源';
       case 'subscriptions': return '书源订阅';
       case 'review': return '订阅差异';
@@ -1897,12 +1895,20 @@ export struct SourceJourneySurface {
     this.open('groups');
   }
 
+  private openGroupDetail(groupId: string): void {
+    if (!this.acceptsAction() || !sourceGroupAvailable(this.snapshot().catalog, groupId)) return;
+    if (this.batch) this.editGroupMembers(false);
+    this.group = groupId;
+    this.projectRows();
+    this.open('group-detail');
+  }
+
   private groupMutation(action: SourceGroupAction, groupId?: string, nameDraft?: string, sourceIds: string[] = this.ids()): void {
     const request = buildSourceGroupMutationRequest(action, this.snapshot(), sourceIds, groupId, nameDraft);
     if (request === undefined) return;
     void this.run(async (host): Promise<void> => {
       if (await host.editGroup(this.identity, request) &&
-        this.host() === host && action === 'assign') {
+        this.mounted && this.host() === host && action === 'assign') {
         if (this.addingGroupMembers) this.editGroupMembers(false);
         else this.selection = [];
       }
@@ -2379,8 +2385,7 @@ export struct SourceJourneySurface {
           Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(16) } }) {
             if (this.group.length > 0) {
               this.selectedFilterTag({
-                label: `分组：${this.group === 'ungrouped' ? '未分组' :
-                  (this.snapshot().catalog?.groups.find((r): boolean => r.groupId === this.group)?.name ?? '已选分组')} ×`,
+                label: `分组：${sourceGroupDisplayName(this.snapshot().catalog, this.group, '已选分组')} ×`,
                 onRemove: (): void => { this.group = ''; this.projectRows(); this.resetCatalogScroll(); },
               });
             }
@@ -2633,6 +2638,7 @@ export struct SourceJourneySurface {
   }
 
   private openGroupEditor(groupId: string, draft: string): void {
+    if (!this.acceptsAction() || !this.canOpenGroupEditor(groupId)) return;
     this.groupDraft = draft;
     this.editingGroup = groupId;
     this.publishBack();
@@ -2644,17 +2650,24 @@ export struct SourceJourneySurface {
     this.publishBack();
   }
 
-  private groupDraftError(): string {
-    if (this.editingGroup === undefined) return '';
-    return sourceGroupNameError(this.groupDraft, this.snapshot().catalog?.groups ?? [], this.editingGroup);
+  private canOpenGroupEditor(groupId: string): boolean {
+    const state = this.snapshot();
+    return !this.busy && state.catalog !== undefined && state.original?.blocked !== true &&
+      sourceGroupAvailable(state.catalog, groupId);
+  }
+
+  private groupDraftState(): SourceGroupDraftDecision {
+    if (this.editingGroup === undefined) return { name: '', error: '', canSave: false };
+    return resolveSourceGroupDraft(this.groupDraft, this.snapshot().catalog?.groups ?? [], this.editingGroup);
   }
 
   private saveEditingGroup(): void {
     const groupId = this.editingGroup;
-    const name = this.groupDraft.trim();
-    if (groupId === undefined || name.length === 0 || this.groupDraftError().length > 0) return;
+    if (groupId === undefined) return;
+    const draft = this.groupDraftState();
+    if (!draft.canSave) return;
     this.closeGroupEditor();
-    this.groupMutation(groupId === '' ? 'create' : 'rename', groupId || undefined, name);
+    this.groupMutation(groupId === '' ? 'create' : 'rename', groupId || undefined, draft.name);
   }
 
   @Builder
@@ -2670,8 +2683,8 @@ export struct SourceJourneySurface {
         .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
         .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
         .onChange((value: string): void => { this.groupDraft = value; });
-      if (this.groupDraftError().length > 0) {
-        Text(this.groupDraftError()).fontSize(12).lineHeight('16fp')
+      if (this.groupDraftState().error.length > 0) {
+        Text(this.groupDraftState().error).fontSize(12).lineHeight('16fp')
           .fontColor(readerAppColor('TOK_DANGER', this.scheme))
           .width('100%');
       }
@@ -2687,7 +2700,7 @@ export struct SourceJourneySurface {
       actions: [
         new DialogActionView('cancel', '取消', 'default', true, true),
         new DialogActionView('save', this.editingGroup === '' ? '创建' : '保存', 'primary',
-          this.groupDraft.trim().length > 0 && this.groupDraftError().length === 0 && !this.busy, false,
+          this.groupDraftState().canSave && !this.busy, false,
           'reader-source-v9-group-save'),
       ],
       onAction: (action: string): void => {
@@ -2779,12 +2792,12 @@ export struct SourceJourneySurface {
     });
   }
 
-  private quickGroupDraftError(): string {
-    return sourceGroupNameError(this.quickGroupDraft, this.snapshot().catalog?.groups ?? []);
+  private quickGroupDraftState(): SourceGroupDraftDecision {
+    return resolveSourceGroupDraft(this.quickGroupDraft, this.snapshot().catalog?.groups ?? []);
   }
 
   private openQuickGroupCreate(prefill: string = ''): void {
-    if (!this.acceptsAction() || this.snapshot().catalog === undefined || this.snapshot().original?.blocked === true) return;
+    if (!this.acceptsAction() || !this.canOpenGroupEditor('')) return;
     this.reopenFilterAfterQuickGroup = this.groupPanel;
     this.groupPanel = false;
     this.quickGroupDraft = prefill;
@@ -2802,17 +2815,14 @@ export struct SourceJourneySurface {
   }
 
   private saveQuickGroupCreate(): void {
-    const name = this.quickGroupDraft.trim();
-    if (name.length === 0 || this.quickGroupDraftError().length > 0) return;
+    const draft = this.quickGroupDraftState();
+    if (!draft.canSave) return;
     this.closeQuickGroupCreate();
-    this.groupMutation('create', undefined, name);
+    this.groupMutation('create', undefined, draft.name);
   }
 
-  private hasFilteredGroupMatches(): boolean {
-    const q = this.groupQuery.trim().toLocaleLowerCase();
-    if (q.length === 0 || '全部分组'.includes(q) || '未分组'.includes(q)) return true;
-    return (this.snapshot().catalog?.groups ?? []).some((row: SourceGroupRecord): boolean =>
-      row.name.toLocaleLowerCase().includes(q));
+  private groupFilterRowEnabled(groupId: string): boolean {
+    return !this.busy && sourceGroupAvailable(this.snapshot().catalog, groupId);
   }
 
   @Builder
@@ -2828,8 +2838,8 @@ export struct SourceJourneySurface {
         .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
         .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
         .onChange((value: string): void => { this.quickGroupDraft = value; });
-      if (this.quickGroupDraftError().length > 0) {
-        Text(this.quickGroupDraftError()).fontSize(12).lineHeight('16fp')
+      if (this.quickGroupDraftState().error.length > 0) {
+        Text(this.quickGroupDraftState().error).fontSize(12).lineHeight('16fp')
           .fontColor(readerAppColor('TOK_DANGER', this.scheme))
           .width('100%');
       }
@@ -2845,7 +2855,7 @@ export struct SourceJourneySurface {
       actions: [
         new DialogActionView('cancel', '取消', 'default', true, true),
         new DialogActionView('save', '创建', 'primary',
-          this.quickGroupDraft.trim().length > 0 && this.quickGroupDraftError().length === 0 && !this.busy, false,
+          this.quickGroupDraftState().canSave && !this.busy, false,
           'reader-source-filter-group-save'),
       ],
       onAction: (action: string): void => {
@@ -2916,7 +2926,7 @@ export struct SourceJourneySurface {
               .padding({ left: 12, right: 12 })
               .responseRegion(readerUnionTouchRegion('100%', resolveSourceControlHeight('filterChip', this.fontScale)))
               .backgroundColor(readerAppColor('TOK_PRIMARY_SOFT', this.scheme))
-              .enabled(!this.busy && this.snapshot().catalog !== undefined && this.snapshot().original?.blocked !== true)
+              .enabled(this.canOpenGroupEditor(''))
               .onClick((): void => { this.openQuickGroupCreate(); });
             Button({ type: ButtonType.Capsule, stateEffect: false }) {
               Text('管理分组').fontSize(12).lineHeight('16fp').fontWeight(FontWeight.Medium)
@@ -2959,29 +2969,29 @@ export struct SourceJourneySurface {
     Column() {
       Column() {
         List({ space: 0 }) {
-          if (this.groupQuery.trim().length === 0 || '全部分组'.includes(this.groupQuery.trim().toLocaleLowerCase())) {
+          if (sourceGroupMatchesQuery('全部分组', this.groupQuery)) {
             ListItem() {
               SourceFilterSheetGroupRow({
                 label: '全部分组',
-                subtitle: `共 ${this.groupSheetSummary().total} 个 · 已启用 ${this.groupSheetSummary().enabled} 个`,
+                subtitle: formatSourceGroupCountLabel(this.groupSheetSummary().total, this.groupSheetSummary().enabled),
                 groupId: '',
                 activeGroup: this.group,
-                rowEnabled: !this.busy,
+                rowEnabled: this.groupFilterRowEnabled(''),
                 scheme: this.scheme,
                 iconKind: 'sourceStack',
                 onSelect: (): void => this.chooseGroup(''),
               });
             }
           }
-          if (this.groupQuery.trim().length === 0 || '未分组'.includes(this.groupQuery.trim().toLocaleLowerCase())) {
+          if (sourceGroupMatchesQuery('未分组', this.groupQuery)) {
             ListItem() {
               SourceFilterSheetGroupRow({
                 label: '未分组',
                 subtitle: this.snapshot().catalog === undefined ? '分组目录不可用' :
-                  `共 ${this.groupSheetSummary().ungroupedTotal} 个 · 已启用 ${this.groupSheetSummary().ungroupedEnabled} 个`,
+                  formatSourceGroupCountLabel(this.groupSheetSummary().ungroupedTotal, this.groupSheetSummary().ungroupedEnabled),
                 groupId: 'ungrouped',
                 activeGroup: this.group,
-                rowEnabled: !this.busy && this.snapshot().catalog !== undefined,
+                rowEnabled: this.groupFilterRowEnabled('ungrouped'),
                 scheme: this.scheme,
                 iconKind: 'source',
                 onSelect: (): void => this.chooseGroup('ungrouped'),
@@ -2992,17 +3002,18 @@ export struct SourceJourneySurface {
             ListItem() {
               SourceFilterSheetGroupRow({
                 label: row.name,
-                subtitle: `共 ${this.groupSheetSummary().byGroup.get(row.groupId)?.total ?? 0} 个 · 已启用 ${this.groupSheetSummary().byGroup.get(row.groupId)?.enabled ?? 0} 个`,
+                subtitle: formatSourceGroupCountLabel(this.groupSheetSummary().byGroup.get(row.groupId)?.total ?? 0,
+                  this.groupSheetSummary().byGroup.get(row.groupId)?.enabled ?? 0),
                 groupId: row.groupId,
                 activeGroup: this.group,
-                rowEnabled: !this.busy,
+                rowEnabled: this.groupFilterRowEnabled(row.groupId),
                 scheme: this.scheme,
                 iconKind: 'folder',
                 onSelect: (): void => this.chooseGroup(row.groupId),
               });
             }
           }, (row: SourceGroupRecord): string => this.filterGroups.renderKey(row));
-          if (!this.hasFilteredGroupMatches()) {
+          if (!sourceGroupFilterHasMatches(this.snapshot().catalog, this.groupQuery)) {
             ListItem() {
               Column({ space: 8 }) {
                 Text('未找到匹配分组').fontSize(12.5).lineHeight('17fp').fontColor(readerAppColor('TOK_MUTED', this.scheme));
@@ -3017,7 +3028,7 @@ export struct SourceJourneySurface {
                   .padding({ left: 12, right: 12 })
                   .responseRegion(readerUnionTouchRegion('100%', resolveSourceControlHeight('filterChip', this.fontScale)))
                   .backgroundColor(readerAppColor('TOK_PRIMARY_SOFT', this.scheme))
-                  .enabled(!this.busy && this.snapshot().catalog !== undefined && this.snapshot().original?.blocked !== true)
+                  .enabled(this.canOpenGroupEditor(''))
                   .onClick((): void => { this.openQuickGroupCreate(this.groupQuery.trim()); });
               }.width('100%').padding(16).alignItems(HorizontalAlign.Center);
             }
@@ -3055,24 +3066,16 @@ export struct SourceJourneySurface {
       if ($$.pane === 'groups') {
         SourceGroupsPane({
           scroller: this.detailScroller, onDetailScroll: (): void => this.updateTopFade(this.detailScroller),
-          identity: this.identity,
           scheme: this.scheme,
           busy: this.busy || this.snapshot().original?.blocked === true,
           catalog: this.snapshot().catalog,
-          sources: this.snapshot().sources,
-          totalSourceCount: this.snapshot().sources.length,
+          groupSummary: this.groupSheetSummary(),
           selectionCount: this.selection.length,
           acceptsAction: (): boolean => this.acceptsAction(),
           onOpenGroupEditor: (groupId: string, nameDraft: string): void => this.openGroupEditor(groupId, nameDraft),
           onMutateGroup: (action: SourceGroupAction, groupId?: string, nameDraft?: string): void =>
             this.groupMutation(action, groupId, nameDraft),
-          onOpenGroupDetail: (groupId: string): void => {
-            if (!this.acceptsAction() || !sourceGroupAvailable(this.snapshot().catalog, groupId)) return;
-            if (this.batch) this.editGroupMembers(false);
-            this.group = groupId;
-            this.projectRows();
-            this.open('group-detail');
-          },
+          onOpenGroupDetail: (groupId: string): void => this.openGroupDetail(groupId),
         });
       } else if ($$.pane === 'import') {
         SourceImportPane({

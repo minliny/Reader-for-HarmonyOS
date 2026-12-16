@@ -827,38 +827,27 @@ export class SourceOrchestrator {
           return source;
         });
       }
-    } else if (data.action === 'delete') {
-      const oldGroup = previousCatalog.groups.find((g: SourceGroupRecord): boolean => g.groupId === data.groupId);
-      nextGroups = nextGroups.filter((g: SourceGroupRecord): boolean => g.groupId !== data.groupId);
-      nextMemberships = nextMemberships.filter((m: SourceGroupMembership): boolean => m.groupId !== data.groupId);
-      if (oldGroup !== undefined) {
-        const memberIds = new Set<string>(
-          previousCatalog.memberships
-            .filter((m: SourceGroupMembership): boolean => m.groupId === data.groupId)
-            .map((m: SourceGroupMembership): string => m.sourceId),
-        );
-        nextSources = nextSources.map((source: BookSource): BookSource => {
-          if (memberIds.has(source.sourceId) && source.group === oldGroup.name) {
-            sourcesChanged = true;
-            return { ...source, group: undefined };
-          }
-          return source;
-        });
+    } else if (data.action === 'delete' || data.action === 'assign') {
+      const deleting = data.action === 'delete';
+      const targetId = deleting ? '' : data.groupId;
+      if (deleting) {
+        nextGroups = nextGroups.filter((g: SourceGroupRecord): boolean => g.groupId !== data.groupId);
       }
-    } else if (data.action === 'assign') {
-      const affectedIds = new Set<string>(data.affectedSourceIds);
-      const targetGroup = data.groupId === ''
+      const targetGroup = targetId === ''
         ? undefined
-        : previousCatalog.groups.find((g: SourceGroupRecord): boolean => g.groupId === data.groupId);
+        : nextGroups.find((g: SourceGroupRecord): boolean => g.groupId === targetId);
+      // An empty group ID is an explicit membership. Keep it even if both readbacks fail.
+      const affectedIds = new Set<string>(deleting
+        ? previousCatalog.memberships.filter((m: SourceGroupMembership): boolean => m.groupId === data.groupId)
+          .map((m: SourceGroupMembership): string => m.sourceId)
+        : data.affectedSourceIds);
       nextMemberships = nextMemberships.filter((m: SourceGroupMembership): boolean => !affectedIds.has(m.sourceId));
-      if (data.groupId !== '') {
-        for (const sourceId of data.affectedSourceIds) {
-          nextMemberships.push({ sourceId, groupId: data.groupId, locallyAssigned: true });
-        }
+      for (const sourceId of affectedIds) {
+        nextMemberships.push({ sourceId, groupId: targetId, locallyAssigned: true });
       }
       nextSources = nextSources.map((source: BookSource): BookSource => {
         if (!affectedIds.has(source.sourceId)) return source;
-        const nextGroupName = data.groupId === '' ? undefined : (targetGroup?.name ?? source.group);
+        const nextGroupName = targetId === '' ? undefined : (targetGroup?.name ?? source.group);
         if (source.group === nextGroupName) return source;
         sourcesChanged = true;
         return { ...source, group: nextGroupName };
@@ -1102,9 +1091,7 @@ export class SourceOrchestrator {
       }
       if (resolvedGroupId !== undefined) {
         nextMemberships = nextMemberships.filter((m: SourceGroupMembership): boolean => m.sourceId !== row.sourceId);
-        if (resolvedGroupId.length > 0) {
-          nextMemberships.push({ sourceId: row.sourceId, groupId: resolvedGroupId, locallyAssigned: row.locallyAssigned ?? false });
-        }
+        nextMemberships.push({ sourceId: row.sourceId, groupId: resolvedGroupId, locallyAssigned: row.locallyAssigned ?? false });
       }
       let confirmedGroupName: string | undefined = undefined;
       if (resolvedGroupId !== undefined) {

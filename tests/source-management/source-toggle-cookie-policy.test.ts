@@ -252,6 +252,48 @@ test('real Core source.update rejects stale expectedSourceVersion with 0 mutatio
   }
 });
 
+test('group delete reports moved sources and retains explicit local ungroup in Core', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'reader-group-delete-'));
+  try {
+    const cli = await createRealCoreCliRuntime({ dataDirectory: root });
+    try {
+      const id = 'https://group-delete.example.test';
+      await cli.request('source.import', {
+        sourceId: id, bookSource: { bookSourceUrl: id, bookSourceName: 'A', bookSourceType: 0, enabled: true },
+      });
+      const gateway = new SourceGateway({
+        sourceManagementCatalogRevision: () => 1,
+        supportsCoreCapability: (cap: string) => [
+          'rules.mutation.exact.v1', 'rules.mutation.source-groups.v1', 'source.group.metadata.v1', 'source.list.summary.v1',
+        ].includes(cap),
+        request: cli.request.bind(cli),
+      } as never);
+      const before = await gateway.loadSourceGroupCatalog();
+      const group = await gateway.mutateSourceGroup({ action: 'create', name: 'Group', expectedRevision: before.revision });
+      const assigned = await gateway.mutateSourceGroup({
+        action: 'assign', sourceIds: [id], targetGroupId: group.groupId, expectedRevision: group.revision,
+      });
+      assert.deepEqual(assigned.affectedSourceIds, [id]);
+      const deleted = await gateway.mutateSourceGroup({
+        action: 'delete', groupId: group.groupId, expectedRevision: assigned.revision,
+      });
+      assert.deepEqual(deleted.affectedSourceIds, [id]);
+      const after = await gateway.loadSourceGroupCatalog();
+      assert.equal(after.revision, deleted.revision);
+      assert.deepEqual(after.groups, []);
+      assert.deepEqual(after.memberships, [{ sourceId: id, groupId: '', locallyAssigned: true }]);
+      const empty = await gateway.mutateSourceGroup({ action: 'create', name: 'Empty', expectedRevision: after.revision });
+      const removed = await gateway.mutateSourceGroup({ action: 'delete', groupId: empty.groupId, expectedRevision: empty.revision });
+      assert.deepEqual(removed.affectedSourceIds, []);
+      assert.deepEqual((await gateway.loadSourceGroupCatalog()).memberships, after.memberships);
+    } finally {
+      await cli.close();
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('grouped import carries the preview version through the original receipt and admits only genuine new targets', async t => {
   const root = mkdtempSync(join(tmpdir(), 'reader-grouped-version-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));

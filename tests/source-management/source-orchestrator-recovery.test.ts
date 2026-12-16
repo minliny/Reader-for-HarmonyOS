@@ -294,7 +294,10 @@ test('SourceOrchestrator routes type=2 replaceRule subscriptions through Core pr
   orch.detach('id-r72-cold');
 });
 
-test('H20: SourceOrchestrator.refreshCatalog accepts lower post-restore revision and drops out-of-order stale responses', async () => {
+test('H20: SourceOrchestrator.refreshCatalog accepts lower post-restore revision and drops out-of-order stale responses', async t => {
+  const shared = globalThis as Record<string, unknown>;
+  const previousFixture = shared.__sourceOrchTest;
+  t.after(() => { shared.__sourceOrchTest = previousFixture; });
   const owner = createOwner();
   let catalogResult: { revision: number; groups: unknown[] } = { revision: 10, groups: [{ groupId: 1, groupName: 'G10', order: 1, show: true }] };
   (globalThis as Record<string, unknown>).__sourceOrchTest = {
@@ -335,7 +338,10 @@ test('H20: SourceOrchestrator.refreshCatalog accepts lower post-restore revision
   orch.detach('id-h20');
 });
 
-test('M25: clearLibraryActivationCacheResets(owner) unregisters SourceOrchestrator cache reset callback', async () => {
+test('M25: clearLibraryActivationCacheResets(owner) unregisters SourceOrchestrator cache reset callback', async t => {
+  const shared = globalThis as Record<string, unknown>;
+  const previousFixture = shared.__sourceOrchTest;
+  t.after(() => { shared.__sourceOrchTest = previousFixture; });
   const { clearLibraryActivationCacheResets, flushRegisteredLibraryCaches } =
     await import('../../entry/src/main/ets/app/ReaderLibraryActivationRegistry.ts');
   const ownerA = createOwner();
@@ -2771,12 +2777,12 @@ test('Audit A 1.3: editGroup patches confirmed create/rename/assign/delete immed
       }
       if (input.action === 'assign') {
         const target = input.targetGroupId as string;
-        serverMemberships = target === '' ? [] : [{ sourceId: 'src-1', groupId: target, locallyAssigned: true }];
+        serverMemberships = [{ sourceId: 'src-1', groupId: target, locallyAssigned: true }];
         return { version: 1, revision: serverRevision, action: 'assign', groupId: target, affectedSourceIds: input.sourceIds as string[] };
       }
       serverGroups = [];
-      serverMemberships = [];
-      return { version: 1, revision: serverRevision, action: 'delete', groupId: input.groupId as string, affectedSourceIds: [] };
+      serverMemberships = serverMemberships.map(m => ({ ...m, groupId: '', locallyAssigned: true }));
+      return { version: 1, revision: serverRevision, action: 'delete', groupId: input.groupId as string, affectedSourceIds: serverMemberships.map(m => m.sourceId) };
     },
   };
 
@@ -2833,13 +2839,13 @@ test('Audit A 1.3: editGroup patches confirmed create/rename/assign/delete immed
     assert.equal(host.current().catalog?.revision, 13);
     assert.equal(host.current().sources[0]?.group, 'SciFi');
 
-    // 5. Delete group while readback fails -> group and membership cleared immediately.
+    // 5. Delete group while readback fails -> record an explicit local ungroup immediately.
     failList = true;
     failCatalog = true;
     assert.equal(await host.editGroup('audit-13-group', { action: 'delete', groupId: 'g-new' }), true);
     assert.equal(host.current().catalog?.revision, 14);
     assert.deepEqual(host.current().catalog?.groups, []);
-    assert.deepEqual(host.current().catalog?.memberships, []);
+    assert.deepEqual(host.current().catalog?.memberships, [{ sourceId: 'src-1', groupId: '', locallyAssigned: true }]);
     assert.equal(host.current().sources[0]?.group, undefined);
     assert.equal(host.current().listReadFailed, true);
 
@@ -2855,16 +2861,26 @@ test('Audit A 1.3: editGroup patches confirmed create/rename/assign/delete immed
   }
 });
 
-test('Audit A 1.4: saveImport and importSources project confirmed sources without fabricating sourceVersion and preserve pending baseline on readback failure', async () => {
+for (const importStrategy of ['all', 'fill'] as const) test(
+  'Audit A 1.4: saveImport and importSources project confirmed sources without fabricating sourceVersion and preserve pending baseline on readback failure' +
+    (importStrategy === 'fill' ? ' (fill)' : ''), async () => {
   currentSnapshot = { blocked: false, method: '', message: '' };
   const fixture = (globalThis as Record<string, unknown>).__sourceOrchTest as { nextCatalog?: () => unknown };
   const previousCatalog = fixture.nextCatalog;
   let serverCatalogRevision = 8;
-  fixture.nextCatalog = () => ({ version: 1, revision: serverCatalogRevision, groups: [{ groupId: 'g1', name: 'G1' }], memberships: [] });
+  const originalMember = { sourceId: 'https://s1.example', groupId: '', locallyAssigned: false };
+  const importedMembers = [
+    importStrategy === 'fill' ? originalMember : { ...originalMember, groupId: 'g1', locallyAssigned: true },
+    { sourceId: 'https://s2.example', groupId: 'g1', locallyAssigned: true },
+  ];
+  fixture.nextCatalog = () => {
+    if (failList && docImportWrites === 0) throw new Error('catalog readback failed');
+    return { version: 1, revision: serverCatalogRevision, groups: [{ groupId: 'g1', name: 'G1' }], memberships: serverCatalogRevision === 8 ? [originalMember] : importedMembers };
+  };
 
   const existingSrc1 = {
     sourceId: 'https://s1.example', name: 'Old S1', baseUrl: 'https://s1.example',
-    enabled: true, enabledExplore: false, category: 'novel' as const, sourceVersion: 'sha-old-s1',
+    enabled: true, enabledExplore: false, category: 'novel' as const, sourceVersion: 'a'.repeat(64),
   };
   let failList = false;
   let groupedImportWrites = 0;
@@ -2877,12 +2893,16 @@ test('Audit A 1.4: saveImport and importSources project confirmed sources withou
       if (failList) throw new Error('import readback unavailable');
       return serverSources;
     },
-    async importGroupedSources(items: Array<{ sourceId: string; name: string }>) {
+    async importGroupedSources(items: Array<{ sourceId: string; name: string }>, revision: number,
+      strategy: string, target: { groupId: string }) {
+      assert.equal(revision, 8);
+      assert.equal(strategy, importStrategy);
+      assert.deepEqual(target, { groupId: 'g1' });
       groupedImportWrites += 1;
       failList = true;
       serverCatalogRevision = 9;
       serverSources = [
-        { ...existingSrc1, name: 'Updated S1', sourceVersion: 'sha-new-s1' },
+        { ...existingSrc1, name: 'Updated S1', group: strategy === 'all' ? 'G1' : undefined, sourceVersion: 'sha-new-s1' },
         { sourceId: 'https://s2.example', name: 'Added S2', baseUrl: 'https://s2.example', enabled: true, enabledExplore: true, category: 'comic', group: 'G1', sourceVersion: 'sha-new-s2' },
       ];
       return {
@@ -2892,7 +2912,7 @@ test('Audit A 1.4: saveImport and importSources project confirmed sources withou
         failedCount: 0,
         sourceIds: items.map((r) => r.sourceId),
         results: [
-          { index: 0, sourceId: 'https://s1.example', status: 'imported', name: 'Updated S1', groupId: '', locallyAssigned: false },
+          { index: 0, sourceId: 'https://s1.example', status: 'imported', name: 'Updated S1', groupId: strategy === 'all' ? 'g1' : '', locallyAssigned: strategy === 'all' },
           { index: 1, sourceId: 'https://s2.example', status: 'imported', name: 'Added S2', groupId: 'g1', locallyAssigned: true },
         ],
         failures: [],
@@ -2922,7 +2942,8 @@ test('Audit A 1.4: saveImport and importSources project confirmed sources withou
       { index: 0, sourceId: 'https://s1.example', name: 'Updated S1', category: 'novel' as const, supported: true, bookSource: { bookSourceUrl: 'https://s1.example', bookSourceName: 'Updated S1', enabled: true } },
       { index: 1, sourceId: 'https://s2.example', name: 'Added S2', category: 'comic' as const, supported: true, bookSource: { bookSourceUrl: 'https://s2.example', bookSourceName: 'Added S2', enabled: true, enabledExplore: true } },
     ];
-    const outcome = await host.saveImport('audit-14-import', candidates, 8, 'all', { groupId: 'g1' }, false);
+    const outcome = await host.saveImport('audit-14-import', candidates, 8, importStrategy, { groupId: 'g1' },
+      false, host.current().revision, { [existingSrc1.sourceId]: existingSrc1.sourceVersion });
     assert.ok(outcome);
     assert.equal(groupedImportWrites, 1);
 
@@ -2932,6 +2953,8 @@ test('Audit A 1.4: saveImport and importSources project confirmed sources withou
     assert.equal(snap.statusKind, 'error');
     assert.match(snap.statusMessage, /已导入 2 个书源.*列表刷新失败：import readback unavailable/);
     assert.equal(snap.catalog?.revision, 9);
+    assert.deepEqual(snap.catalog?.memberships, importedMembers);
+    assert.equal(snap.sources[0]?.group, importStrategy === 'all' ? 'G1' : undefined);
     assert.deepEqual(snap.sources.map((s) => s.sourceId), ['https://s1.example', 'https://s2.example']);
     assert.equal(snap.sources[0]?.name, 'Updated S1');
     assert.equal(snap.sources[0]?.sourceVersion, undefined, 'stale pre-overwrite sourceVersion must not linger');

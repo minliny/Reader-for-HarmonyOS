@@ -68,6 +68,38 @@ export function sourceGroupAvailable(catalog: SourceGroupCatalogData | undefined
   return catalog !== undefined && (group === 'ungrouped' || catalog.groups.some((row): boolean => row.groupId === group));
 }
 
+export function sourceGroupDisplayName(catalog: SourceGroupCatalogData | undefined, groupId: string,
+  missingLabel: string): string {
+  if (groupId === 'ungrouped') return '未分组';
+  return catalog?.groups.find((row: SourceGroupRecord): boolean => row.groupId === groupId)?.name ?? missingLabel;
+}
+
+function sourceGroupMemberIds(catalog: SourceGroupCatalogData | undefined, group: string): Set<string> {
+  const members = new Set<string>();
+  if (group === '') return members;
+  for (const member of catalog?.memberships ?? []) {
+    if (group === 'ungrouped' ? member.groupId.length > 0 : member.groupId === group) {
+      members.add(member.sourceId);
+    }
+  }
+  return members;
+}
+
+function sourceMatchesCatalogQuery(source: BookSource, query: string): boolean {
+  if (query.length === 0) return true;
+  return [source.name, source.baseUrl, source.group ?? ''].some((value: string): boolean =>
+    value.toLocaleLowerCase().includes(query));
+}
+
+function sourceMatchesCatalogType(source: BookSource, type: number): boolean {
+  return !((type === 1 && source.category !== 'novel') || (type === 2 && source.category !== 'comic'));
+}
+
+function sourceInGroupScope(source: BookSource, members: Set<string>, group: string, adding: boolean): boolean {
+  if (group === '') return true;
+  return members.has(source.sourceId) !== (adding || group === 'ungrouped');
+}
+
 export interface SourceDeleteRequest {
   readonly ids: string[];
   readonly revision: number;
@@ -101,21 +133,15 @@ export function projectSourceCatalog(sources: BookSource[], catalog: SourceGroup
   const result: SourceCatalogProjection = { rows: [], selected: [], enable: [], disable: [] };
   if (!sourceGroupAvailable(catalog, filter.group)) return result;
   const query = filter.query.trim().toLocaleLowerCase();
-  const members = new Set<string>();
-  for (const member of catalog?.memberships ?? []) {
-    if (filter.group === 'ungrouped' ? member.groupId.length > 0 : member.groupId === filter.group) {
-      members.add(member.sourceId);
-    }
-  }
+  const members = sourceGroupMemberIds(catalog, filter.group);
   const selectedIds = new Set(selection);
   for (const source of sources) {
-    if (query && ![source.name, source.baseUrl, source.group ?? ''].some((value: string): boolean =>
-      value.toLocaleLowerCase().includes(query))) continue;
+    if (!sourceMatchesCatalogQuery(source, query)) continue;
     if ((filter.status === 1 && !source.enabled) || (filter.status === 2 && source.enabled) ||
       (filter.status === 3 && source.checkState !== 'failed') ||
       (filter.status === 4 && (source.checkState ?? 'unchecked') !== 'unchecked')) continue;
-    if ((filter.type === 1 && source.category !== 'novel') || (filter.type === 2 && source.category !== 'comic')) continue;
-    if (filter.group && members.has(source.sourceId) === (filter.adding || filter.group === 'ungrouped')) continue;
+    if (!sourceMatchesCatalogType(source, filter.type)) continue;
+    if (!sourceInGroupScope(source, members, filter.group, filter.adding)) continue;
     const selected = selectedIds.has(source.sourceId);
     result.rows.push({ source, selected, batch, busy, blocked, scheme });
     if (selected) {
@@ -238,6 +264,25 @@ export function sourceGroupChanged(old: SourceGroupListRow, next: SourceGroupLis
   return old.name !== next.name || old.count !== next.count || old.enabled !== next.enabled || old.selected !== next.selected;
 }
 
+export function sourceGroupMatchesQuery(name: string, query: string): boolean {
+  const normalized = query.trim().toLocaleLowerCase();
+  return normalized.length === 0 || name.toLocaleLowerCase().includes(normalized);
+}
+
+export function filterSourceGroups(catalog: SourceGroupCatalogData | undefined, query: string): SourceGroupRecord[] {
+  return (catalog?.groups ?? []).filter((row: SourceGroupRecord): boolean =>
+    sourceGroupMatchesQuery(row.name, query));
+}
+
+export function sourceGroupFilterHasMatches(catalog: SourceGroupCatalogData | undefined, query: string): boolean {
+  return sourceGroupMatchesQuery('全部分组', query) || sourceGroupMatchesQuery('未分组', query) ||
+    (catalog?.groups ?? []).some((row: SourceGroupRecord): boolean => sourceGroupMatchesQuery(row.name, query));
+}
+
+export function formatSourceGroupCountLabel(total: number, enabled: number): string {
+  return `共 ${total} 个 · 已启用 ${enabled} 个`;
+}
+
 export interface SourceStatusCounts {
   readonly all: number;
   readonly enabled: number;
@@ -251,21 +296,15 @@ export function sourceStatusCounts(sources: BookSource[], catalog: SourceGroupCa
     return { all: 0, enabled: 0, disabled: 0, error: 0 };
   }
   const q = query.trim().toLocaleLowerCase();
-  const members = new Set<string>();
-  for (const member of catalog?.memberships ?? []) {
-    if (group === 'ungrouped' ? member.groupId.length > 0 : member.groupId === group) {
-      members.add(member.sourceId);
-    }
-  }
+  const members = sourceGroupMemberIds(catalog, group);
   let all = 0;
   let enabled = 0;
   let disabled = 0;
   let error = 0;
   for (const source of sources) {
-    if (q && ![source.name, source.baseUrl, source.group ?? ''].some((value: string): boolean =>
-      value.toLocaleLowerCase().includes(q))) continue;
-    if ((type === 1 && source.category !== 'novel') || (type === 2 && source.category !== 'comic')) continue;
-    if (group && members.has(source.sourceId) === (adding || group === 'ungrouped')) continue;
+    if (!sourceMatchesCatalogQuery(source, q)) continue;
+    if (!sourceMatchesCatalogType(source, type)) continue;
+    if (!sourceInGroupScope(source, members, group, adding)) continue;
     all += 1;
     if (source.enabled) enabled += 1;
     else disabled += 1;
@@ -369,6 +408,19 @@ export function sourceGroupNameError(rawName: string, groups: SourceGroupRecord[
   const duplicate = groups.some((row: SourceGroupRecord): boolean =>
     row.name.trim() === name && row.groupId !== excludeGroupId);
   return duplicate ? '已存在同名分组' : '';
+}
+
+export interface SourceGroupDraftDecision {
+  readonly name: string;
+  readonly error: string;
+  readonly canSave: boolean;
+}
+
+export function resolveSourceGroupDraft(rawName: string, groups: SourceGroupRecord[],
+  excludeGroupId?: string): SourceGroupDraftDecision {
+  const name = rawName.trim();
+  const error = sourceGroupNameError(rawName, groups, excludeGroupId);
+  return { name, error, canSave: name.length > 0 && error.length === 0 };
 }
 
 export interface SourceRecoveryOriginalState {

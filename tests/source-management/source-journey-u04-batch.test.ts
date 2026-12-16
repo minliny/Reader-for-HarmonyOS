@@ -1,7 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { BookSource, SourceGroupCatalogData } from '../../entry/src/main/ets/common/SourceContracts.ts';
-import type { SourceCatalogRowData } from '../../entry/src/main/ets/features/source/application/SourceCatalogPolicy.ts';
+import {
+  filterSourceGroups,
+  formatSourceGroupCountLabel,
+  projectSourceCatalog,
+  resolveSourceGroupDraft,
+  sourceGroupCounts,
+  sourceGroupDisplayName,
+  sourceGroupFilterHasMatches,
+  sourceGroupMatchesQuery,
+  sourceStatusCounts,
+  type SourceCatalogRowData,
+} from '../../entry/src/main/ets/features/source/application/SourceCatalogPolicy.ts';
 import type { SourceManagementSnapshot, SourceToggleBatchResult } from '../../entry/src/main/ets/features/source/application/SourceOrchestrator.ts';
 import {
   buildSourceGroupMutationRequest,
@@ -193,4 +204,117 @@ test('buildSourceGroupMutationRequest attaches catalog revision, list revision, 
     delete (globalThis as Record<string, unknown>).__u04BatchCatalog;
     delete (globalThis as Record<string, unknown>).__u04BatchMutateCalls;
   }
+});
+
+test('group policy keeps all, ungrouped and entity-group projections aligned with status counts and group summary', () => {
+  const sources: BookSource[] = [
+    makeSource('a', true, 'v1'),
+    makeSource('b', false, 'v1', 'Group'),
+    makeSource('c', true, 'v1', 'Group'),
+    makeSource('d', false, 'v1', 'Other'),
+  ];
+  sources[2] = { ...sources[2], category: 'comic', checkState: 'failed' };
+  const catalog: SourceGroupCatalogData = {
+    version: 1, revision: 4,
+    groups: [{ groupId: 'g', name: 'Group' }, { groupId: 'h', name: 'Other' }, { groupId: 'empty', name: 'Empty' }],
+    memberships: [
+      { sourceId: 'a', groupId: '', locallyAssigned: false },
+      { sourceId: 'b', groupId: 'g', locallyAssigned: true },
+      { sourceId: 'c', groupId: 'g', locallyAssigned: false },
+      { sourceId: 'd', groupId: 'h', locallyAssigned: true },
+    ],
+  };
+  const projectIds = (filter: { group: string; adding: boolean; query: string; type: number }): string[] =>
+    projectSourceCatalog(sources, catalog, { ...filter, status: 0 }, [], false, false, false, 'day')
+      .rows.map(row => row.source.sourceId);
+  const cases = [
+    { group: '', adding: false, query: '', type: 0 },
+    { group: 'ungrouped', adding: false, query: '', type: 0 },
+    { group: 'ungrouped', adding: true, query: '', type: 0 },
+    { group: 'g', adding: false, query: '', type: 0 },
+    { group: 'g', adding: true, query: '', type: 0 },
+    { group: 'h', adding: false, query: '', type: 0 },
+    { group: 'empty', adding: false, query: '', type: 0 },
+    { group: 'missing', adding: false, query: '', type: 0 },
+    { group: '', adding: false, query: ' GROUP ', type: 0 },
+    { group: '', adding: false, query: '', type: 2 },
+    { group: 'g', adding: false, query: '', type: 2 },
+    { group: 'g', adding: false, query: 'other', type: 0 },
+  ];
+  for (const entry of cases) {
+    const projected = projectSourceCatalog(sources, catalog, {
+      query: entry.query, status: 0, type: entry.type, group: entry.group, adding: entry.adding,
+    }, [], false, false, false, 'day');
+    const counts = sourceStatusCounts(sources, catalog, entry.query, entry.type, entry.group, entry.adding);
+    assert.equal(counts.all, projected.rows.length, `status all must match projection for ${JSON.stringify(entry)}`);
+    assert.equal(counts.enabled, projected.rows.filter(row => row.source.enabled).length);
+    assert.equal(counts.disabled, projected.rows.filter(row => !row.source.enabled).length);
+    assert.equal(counts.error, projected.rows.filter(row => row.source.checkState === 'failed').length);
+  }
+  assert.deepEqual(projectIds({ group: 'ungrouped', adding: false, query: '', type: 0 }), ['a']);
+  assert.deepEqual(projectIds({ group: 'ungrouped', adding: true, query: '', type: 0 }), ['a']);
+  assert.deepEqual(projectIds({ group: 'g', adding: false, query: '', type: 0 }), ['b', 'c']);
+  assert.deepEqual(projectIds({ group: 'g', adding: true, query: '', type: 0 }), ['a', 'd']);
+  assert.deepEqual(projectIds({ group: 'h', adding: false, query: '', type: 0 }), ['d']);
+  assert.deepEqual(projectIds({ group: 'empty', adding: false, query: '', type: 0 }), []);
+  assert.deepEqual(projectIds({ group: 'missing', adding: false, query: '', type: 0 }), []);
+  assert.deepEqual(projectIds({ group: '', adding: false, query: ' GROUP ', type: 0 }), ['b', 'c']);
+  assert.deepEqual(projectIds({ group: '', adding: false, query: '', type: 2 }), ['c']);
+  assert.deepEqual(projectIds({ group: 'g', adding: false, query: '', type: 2 }), ['c']);
+  assert.deepEqual(projectIds({ group: 'g', adding: false, query: 'other', type: 0 }), []);
+
+  for (const group of ['ungrouped', 'g']) {
+    const projected = projectSourceCatalog(sources, undefined, {
+      query: '', status: 0, type: 0, group, adding: false,
+    }, [], false, false, false, 'day');
+    assert.deepEqual(projected, { rows: [], selected: [], enable: [], disable: [] });
+    assert.deepEqual(sourceStatusCounts(sources, undefined, '', 0, group, false),
+      { all: 0, enabled: 0, disabled: 0, error: 0 });
+  }
+  const summary = sourceGroupCounts(sources, catalog);
+  assert.deepEqual({
+    total: summary.total, enabled: summary.enabled,
+    ungroupedTotal: summary.ungroupedTotal, ungroupedEnabled: summary.ungroupedEnabled,
+  }, { total: 4, enabled: 2, ungroupedTotal: 1, ungroupedEnabled: 1 });
+  assert.deepEqual(summary.byGroup.get('g'), { total: 2, enabled: 1 });
+  assert.deepEqual(summary.byGroup.get('h'), { total: 1, enabled: 0 });
+  assert.deepEqual(summary.byGroup.get('empty'), { total: 0, enabled: 0 });
+});
+
+test('group filter rows, count labels, display names and draft decisions share the grouping policy', () => {
+  const groups = [
+    { groupId: 'g', name: 'Group' },
+    { groupId: 'fantasy', name: 'Fantasy' },
+    { groupId: 'empty', name: 'Empty' },
+  ];
+  const catalog: SourceGroupCatalogData = { version: 1, revision: 2, groups, memberships: [] };
+  assert.deepEqual(filterSourceGroups(catalog, ' fan ').map(row => row.groupId), ['fantasy']);
+  assert.deepEqual(filterSourceGroups(catalog, '').map(row => row.groupId), ['g', 'fantasy', 'empty']);
+  assert.deepEqual(filterSourceGroups(undefined, ''), []);
+  assert.equal(sourceGroupMatchesQuery('全部分组', ''), true);
+  assert.equal(sourceGroupMatchesQuery('全部分组', ' 全部 '), true);
+  assert.equal(sourceGroupMatchesQuery('未分组', ' 未分组 '), true);
+  assert.equal(sourceGroupMatchesQuery('Fantasy', 'FAN'), true);
+  assert.equal(sourceGroupMatchesQuery('Fantasy', 'other'), false);
+  assert.equal(sourceGroupFilterHasMatches(catalog, '未分组'), true);
+  assert.equal(sourceGroupFilterHasMatches(catalog, 'fant'), true);
+  assert.equal(sourceGroupFilterHasMatches(catalog, 'zzz'), false);
+  assert.equal(sourceGroupFilterHasMatches(undefined, ''), true);
+  assert.equal(sourceGroupFilterHasMatches(undefined, 'zzz'), false);
+  assert.equal(formatSourceGroupCountLabel(3, 1), '共 3 个 · 已启用 1 个');
+  assert.equal(formatSourceGroupCountLabel(0, 0), '共 0 个 · 已启用 0 个');
+  assert.equal(sourceGroupDisplayName(catalog, 'ungrouped', '分组书源'), '未分组');
+  assert.equal(sourceGroupDisplayName(catalog, 'g', '分组书源'), 'Group');
+  assert.equal(sourceGroupDisplayName(catalog, 'missing', '已选分组'), '已选分组');
+  assert.equal(sourceGroupDisplayName(undefined, 'ungrouped', '分组书源'), '未分组');
+  assert.equal(sourceGroupDisplayName(undefined, 'g', '分组书源'), '分组书源');
+  assert.deepEqual(resolveSourceGroupDraft('  ', groups), { name: '', error: '', canSave: false });
+  assert.deepEqual(resolveSourceGroupDraft(' 全部分组 ', groups),
+    { name: '全部分组', error: '该名称为系统保留名称', canSave: false });
+  assert.deepEqual(resolveSourceGroupDraft('未分组', groups),
+    { name: '未分组', error: '该名称为系统保留名称', canSave: false });
+  assert.deepEqual(resolveSourceGroupDraft(' Group ', groups),
+    { name: 'Group', error: '已存在同名分组', canSave: false });
+  assert.deepEqual(resolveSourceGroupDraft(' Group ', groups, 'g'), { name: 'Group', error: '', canSave: true });
+  assert.deepEqual(resolveSourceGroupDraft(' New ', groups), { name: 'New', error: '', canSave: true });
 });
