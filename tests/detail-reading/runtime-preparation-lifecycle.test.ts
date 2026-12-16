@@ -227,9 +227,8 @@ test('R34: background owner starts once, preserves order, and stops safely', asy
     importFinalize: 0,
     source: 0,
     stop: 0,
-    restoreLegacy: 0,
-    reconcile: 0,
-    restoreCoordinator: 0,
+    downloadRecover: 0,
+    downloadRecoverArgs: [] as unknown[],
   };
   (globalThis as Record<string, unknown>)['__backgroundCoordinatorSpy'] = spy;
   const scheduler = new ReaderBackgroundTaskCoordinator();
@@ -245,11 +244,10 @@ test('R34: background owner starts once, preserves order, and stops safely', asy
     onBundledSourcesChanged: () => {},
     fixtures: { allowsBundledSources: () => true, hasPublicFixture: () => false },
     downloads: {
-      async recoverAfterStartup() {
-        spy.order.push('download', 'reconcile', 'restore-coordinator');
-        spy.restoreLegacy += 1;
-        spy.reconcile += 1;
-        spy.restoreCoordinator += 1;
+      async recoverAfterStartup(...args: unknown[]) {
+        spy.order.push('download');
+        spy.downloadRecover += 1;
+        spy.downloadRecoverArgs = args;
       },
     },
     activation: { isCurrent: () => true, generation: () => 7 },
@@ -261,11 +259,14 @@ test('R34: background owner starts once, preserves order, and stops safely', asy
   background.start({} as never);
   background.start({} as never);
   await scheduler.drain();
-  assert.deepEqual(spy.order.slice(0, 7), [
-    'record', 'legacy', 'source', 'import', 'download', 'reconcile', 'restore-coordinator',
+  assert.deepEqual(spy.order.slice(0, 5), [
+    'record', 'legacy', 'source', 'import', 'download',
   ]);
-  assert.deepEqual([spy.record, spy.legacy, spy.importFinalize, spy.source, spy.restoreLegacy, spy.reconcile,
-    spy.restoreCoordinator], [1, 1, 1, 1, 1, 1, 1]);
+  assert.deepEqual([spy.record, spy.legacy, spy.importFinalize, spy.source, spy.downloadRecover],
+    [1, 1, 1, 1, 1]);
+  assert.equal(spy.downloadRecoverArgs.length, 2);
+  assert.equal(typeof spy.downloadRecoverArgs[0], 'function');
+  assert.equal(typeof spy.downloadRecoverArgs[1], 'function');
 
   background.foregroundEntered();
   await scheduler.drain();

@@ -352,6 +352,186 @@ test('Audit B P2: ReaderRuntimeDownloadsBridge clears automaticMaintenanceTimer 
   await cl.bridge.closeCoordinator();
 });
 
+function createRecoverAfterStartupBridge(t: TestContext, handlers: {
+  protection?: () => Promise<void>;
+  cleanup?: (current: () => boolean) => Promise<boolean>;
+  restore?: () => Promise<void>;
+} = {}) {
+  const events: string[] = [];
+  const calls = { protection: 0, cleanup: 0, restore: 0 };
+  const bridge = makeBridge({
+    async request(method: string): Promise<never> {
+      throw new Error(`unexpected Core RPC during startup recovery: ${method}`);
+    },
+  });
+  t.after(() => bridge.closeCoordinator());
+  const gateway = bridge.getDownloadStorageGateway();
+  const coordinator = bridge.getDownloadCoordinator();
+  gateway.restoreLegacyProtection = async (): Promise<void> => {
+    calls.protection += 1;
+    events.push('protection');
+    await handlers.protection?.();
+  };
+  gateway.reconcilePendingCleanup = async (current: () => boolean): Promise<boolean> => {
+    calls.cleanup += 1;
+    events.push('cleanup');
+    const settled = await handlers.cleanup?.(current);
+    return settled ?? false;
+  };
+  coordinator.restore = async (): Promise<void> => {
+    calls.restore += 1;
+    events.push('restore');
+    await handlers.restore?.();
+  };
+  let maintenanceCalls = 0;
+  gateway.maintainAutomaticStorage = async () => { maintenanceCalls += 1; };
+  const delayMs = 15_000;
+  function assertNoMaintenance(reason: string) {
+    t.mock.timers.tick(delayMs);
+    assert.equal(maintenanceCalls, 0, reason);
+  }
+  function assertSingleDelayedMaintenance() {
+    t.mock.timers.tick(delayMs - 1);
+    assert.equal(maintenanceCalls, 0, 'maintenance must wait 15 seconds after recovery');
+    t.mock.timers.tick(1);
+    assert.equal(maintenanceCalls, 1, 'maintenance must run at the deadline');
+    t.mock.timers.tick(delayMs);
+    assert.equal(maintenanceCalls, 1, 'startup maintenance must run only once');
+  }
+  return { bridge, events, calls, assertNoMaintenance, assertSingleDelayedMaintenance };
+}
+
+test('Audit B P2: ReaderRuntimeDownloadsBridge recoverAfterStartup awaits protection restore, cleanup reconciliation, and coordinator restore in order', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const gates = {
+    protection: Promise.withResolvers<void>(),
+    cleanup: Promise.withResolvers<void>(),
+    restore: Promise.withResolvers<void>(),
+  };
+  const h = createRecoverAfterStartupBridge(t, {
+    protection: () => gates.protection.promise,
+    cleanup: async () => {
+      await gates.cleanup.promise;
+      return false;
+    },
+    restore: () => gates.restore.promise,
+  });
+  const cleanupErrors: Error[] = [];
+  let settled = false;
+  const recovery = h.bridge.recoverAfterStartup(() => true, (error: Error) => { cleanupErrors.push(error); }).then(
+    () => { settled = true; },
+    (error) => { settled = true; throw error; },
+  );
+
+  await nextTurn();
+  assert.deepEqual(h.events, ['protection']);
+  assert.deepEqual(h.calls, { protection: 1, cleanup: 0, restore: 0 });
+  assert.equal(settled, false);
+  h.assertNoMaintenance('maintenance must wait for protection restore');
+
+  gates.protection.resolve();
+  await nextTurn();
+  assert.deepEqual(h.events, ['protection', 'cleanup']);
+  assert.deepEqual(h.calls, { protection: 1, cleanup: 1, restore: 0 });
+  assert.equal(settled, false);
+  h.assertNoMaintenance('maintenance must wait for cleanup reconciliation');
+
+  gates.cleanup.resolve();
+  await nextTurn();
+  assert.deepEqual(h.events, ['protection', 'cleanup', 'restore']);
+  assert.deepEqual(h.calls, { protection: 1, cleanup: 1, restore: 1 });
+  assert.equal(settled, false);
+  h.assertNoMaintenance('maintenance must wait for coordinator restore');
+
+  gates.restore.resolve();
+  await recovery;
+  assert.equal(settled, true);
+  assert.deepEqual(cleanupErrors, []);
+  assert.deepEqual(h.calls, { protection: 1, cleanup: 1, restore: 1 });
+  h.assertSingleDelayedMaintenance();
+});
+
+test('Audit B P2: ReaderRuntimeDownloadsBridge recoverAfterStartup stops before cleanup and coordinator when protection restore fails', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const failure = new Error('protection restore failed');
+  const cleanupErrors: Error[] = [];
+  const h = createRecoverAfterStartupBridge(t, { protection: () => Promise.reject(failure) });
+
+  await assert.rejects(
+    () => h.bridge.recoverAfterStartup(() => true, (error: Error) => { cleanupErrors.push(error); }),
+    (error: unknown) => error === failure,
+  );
+  assert.deepEqual(h.events, ['protection']);
+  assert.deepEqual(h.calls, { protection: 1, cleanup: 0, restore: 0 });
+  assert.deepEqual(cleanupErrors, []);
+  h.assertNoMaintenance('failed protection restore must prevent maintenance');
+});
+
+test('Audit B P2: ReaderRuntimeDownloadsBridge recoverAfterStartup reports cleanup failure and still restores coordinator', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const failure = new Error('cleanup reconciliation failed');
+  const cleanupErrors: Error[] = [];
+  const h = createRecoverAfterStartupBridge(t, { cleanup: () => Promise.reject(failure) });
+
+  await h.bridge.recoverAfterStartup(() => true, (error: Error) => { cleanupErrors.push(error); });
+  assert.deepEqual(h.events, ['protection', 'cleanup', 'restore']);
+  assert.deepEqual(h.calls, { protection: 1, cleanup: 1, restore: 1 });
+  assert.deepEqual(cleanupErrors, [failure]);
+  h.assertSingleDelayedMaintenance();
+});
+
+test('Audit B P2: ReaderRuntimeDownloadsBridge recoverAfterStartup propagates coordinator restore failure without reporting cleanup error', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const failure = new Error('coordinator restore failed');
+  const cleanupErrors: Error[] = [];
+  const h = createRecoverAfterStartupBridge(t, { restore: () => Promise.reject(failure) });
+
+  await assert.rejects(
+    () => h.bridge.recoverAfterStartup(() => true, (error: Error) => { cleanupErrors.push(error); }),
+    (error: unknown) => error === failure,
+  );
+  assert.deepEqual(h.events, ['protection', 'cleanup', 'restore']);
+  assert.deepEqual(h.calls, { protection: 1, cleanup: 1, restore: 1 });
+  assert.deepEqual(cleanupErrors, []);
+  h.assertNoMaintenance('failed coordinator restore must prevent maintenance');
+});
+
+test('Audit B P2: ReaderRuntimeDownloadsBridge recoverAfterStartup skips maintenance timer when not current or stopped during recovery', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const notCurrent = createRecoverAfterStartupBridge(t);
+  let current = false;
+  await notCurrent.bridge.recoverAfterStartup(() => current, () => {});
+  current = true;
+  assert.deepEqual(notCurrent.events, ['protection', 'cleanup', 'restore']);
+  assert.deepEqual(notCurrent.calls, { protection: 1, cleanup: 1, restore: 1 });
+  notCurrent.assertNoMaintenance('stale recovery must not schedule maintenance even if current again');
+
+  const gates = {
+    protection: Promise.withResolvers<void>(),
+    cleanup: Promise.withResolvers<void>(),
+    restore: Promise.withResolvers<void>(),
+  };
+  const stopped = createRecoverAfterStartupBridge(t, {
+    protection: () => gates.protection.promise,
+    cleanup: async () => {
+      await gates.cleanup.promise;
+      return false;
+    },
+    restore: () => gates.restore.promise,
+  });
+  const recovery = stopped.bridge.recoverAfterStartup(() => true, () => {});
+  await nextTurn();
+  assert.deepEqual(stopped.events, ['protection']);
+  stopped.bridge.stopScheduledMaintenance();
+  gates.protection.resolve();
+  gates.cleanup.resolve();
+  gates.restore.resolve();
+  await recovery;
+  assert.deepEqual(stopped.events, ['protection', 'cleanup', 'restore']);
+  assert.deepEqual(stopped.calls, { protection: 1, cleanup: 1, restore: 1 });
+  stopped.assertNoMaintenance('stop during recovery must prevent maintenance');
+});
+
 function createProductionWiredDs11Harness(options: {
   onCaptureInventory?: () => Promise<void>;
   onChapterContentCoreRpc?: () => Promise<void>;
