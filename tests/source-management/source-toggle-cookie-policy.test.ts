@@ -572,6 +572,11 @@ for (const mode of ['partial ACK', 'new preview', 'retired pane', 'detached owne
     }
     assert.match(owner.current().statusMessage, /已导入 1 个书源，1 个失败/);
     assert.equal(preview.resultTitle(acknowledged.outcome, false), '部分书源导入失败');
+    assert.equal(preview.importStep(acknowledged.outcome), 3);
+    assert.deepEqual(preview.resultView(acknowledged.outcome, false), {
+      title: '部分书源导入失败', failed: true, retryable: true,
+      hasDetails: true, expandDetails: true, offerSearch: true,
+    });
     assert.equal(preview.acceptRecovery(acknowledged), true);
     assert.equal(preview.acceptRecovery(acknowledged), false);
     assert.deepEqual(preview.includedRows, [0]);

@@ -408,7 +408,8 @@ struct SourceImportPane {
   }
 
   private syncResultRows(): void {
-    const rows = this.resultDetailExpanded
+    const view = this.preview.resultView(this.importResult, this.creating);
+    const rows = view?.hasDetails === true && this.resultDetailExpanded
       ? projectGroupedImportDetailRows(this.importResult, ++this.resultGeneration)
       : [];
     this.resultRows.syncRows(
@@ -477,10 +478,11 @@ struct SourceImportPane {
   }
 
   private showImportResult(result: SourceCommitImportOutcome, search?: () => void): void {
+    const view = this.preview.resultView(result.outcome, this.creating);
     if (result.subscriptionSaved) this.subscribeImport = false;
     this.importResult = result.outcome;
-    this.resultDetailExpanded = result.outcome.failedCount > 0;
-    this.offerSearchAction(result.outcome.sourceIds.length > 0 ? search : undefined);
+    this.resultDetailExpanded = view?.expandDetails === true;
+    this.offerSearchAction(view?.offerSearch === true ? search : undefined);
     if (result.warningMessage !== undefined) this.onError(result.warningMessage);
   }
 
@@ -501,9 +503,7 @@ struct SourceImportPane {
   }
 
   private importStep(): number {
-    if (this.importResult !== undefined) return 3;
-    if (this.preview.candidates.length > 0) return 2;
-    return 1;
+    return this.preview.importStep(this.importResult);
   }
 
   private canParseInput(): boolean {
@@ -548,7 +548,7 @@ struct SourceImportPane {
 
   @Builder
   private importFloatingDock() {
-    if (this.importResult !== undefined) {
+    if (this.importStep() === 3) {
       SourceActionDock({
         preferences: this.preferences,
         scheme: this.scheme,
@@ -558,8 +558,8 @@ struct SourceImportPane {
         primaryEnabled: !this.busy,
         showCircle: true,
         circleFocusId: 'reader-source-v9-import-restart',
-        circleLabel: this.importResult.failedCount > 0 ? '重新预览失败项' : '继续导入',
-        circleIcon: this.importResult.failedCount > 0 ? 'refresh' : 'plus',
+        circleLabel: this.preview.resultView(this.importResult, this.creating)?.retryable === true ? '重新预览失败项' : '继续导入',
+        circleIcon: this.preview.resultView(this.importResult, this.creating)?.retryable === true ? 'refresh' : 'plus',
         circleEnabled: !this.busy,
         circleOnLeft: true,
         viewportWidth: this.viewportWidth,
@@ -567,11 +567,11 @@ struct SourceImportPane {
         onPrimary: (): void => { if (this.acceptsAction()) this.onReturnToCatalog(); },
         onCircle: (): void => {
           if (!this.acceptsAction() || this.importResult === undefined) return;
-          if (this.importResult.failedCount === 0) this.resetImportFlow();
+          if (this.preview.resultView(this.importResult, this.creating)?.retryable !== true) this.resetImportFlow();
           else void this.runTask((host): Promise<void> => this.bindImportPreview(host));
         },
       });
-    } else if (this.preview.candidates.length === 0) {
+    } else if (this.importStep() === 1) {
       SourceActionDock({
         preferences: this.preferences,
         scheme: this.scheme,
@@ -621,15 +621,15 @@ struct SourceImportPane {
         ListItem() {
           Column({ space: 10 }) {
             this.importStepper();
-            if (this.importResult !== undefined) {
+            if (this.importStep() === 3 && this.importResult !== undefined) {
               Column({ space: 12 }) {
                 Stack({ alignContent: Alignment.Center }) {
                   ReaderSymbolIcon({
-                    symbol: readerUiSymbol(this.importResult.failedCount > 0 ? 'info' : 'check'), iconSize: 20,
+                    symbol: readerUiSymbol(this.preview.resultView(this.importResult, this.creating)?.failed === true ? 'info' : 'check'), iconSize: 20,
                     iconColor: readerAppColor('TOK_PRIMARY_DARK', this.scheme),
                   });
                 }.width(44).height(44).borderRadius(22).backgroundColor(readerAppColor('TOK_PRIMARY_SOFT', this.scheme));
-                Text(this.preview.resultTitle(this.importResult, this.creating))
+                Text(this.preview.resultView(this.importResult, this.creating)?.title ?? '')
                   .fontSize(17).lineHeight('23fp').fontWeight(600)
                   .fontColor(readerAppColor('TOK_INK', this.scheme));
                 Row({ space: 10 }) {
@@ -653,7 +653,7 @@ struct SourceImportPane {
                 .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
                 .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
                 .alignItems(HorizontalAlign.Center);
-              if (this.importResult.results.length > 0) {
+              if (this.preview.resultView(this.importResult, this.creating)?.hasDetails === true) {
                 Button({ type: ButtonType.Normal, stateEffect: false }) {
                   Row() {
                     Text(`导入详情 (${this.importResult.results.length})`)
@@ -670,7 +670,7 @@ struct SourceImportPane {
                   .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
                   .onClick((): void => { this.resultDetailExpanded = !this.resultDetailExpanded; });
               }
-            } else if (this.preview.candidates.length === 0) {
+            } else if (this.importStep() === 1) {
               if (this.creating) {
                 Text('填写一个小说或漫画书源的 JSON。书源名称和公开 HTTP(S) 地址必填，已有地址不能重复创建。')
                   .fontSize(14).lineHeight('20fp').fontColor(readerAppColor('TOK_INK', this.scheme));
@@ -760,7 +760,8 @@ struct SourceImportPane {
             }
           }.width('100%').alignItems(HorizontalAlign.Start);
         }
-        if (this.importResult !== undefined && this.resultDetailExpanded && this.importResult.results.length > 0) {
+        if (this.importStep() === 3 && this.resultDetailExpanded &&
+          this.preview.resultView(this.importResult, this.creating)?.hasDetails === true) {
           LazyForEach(this.resultRows, (row: SourceGroupedImportDetailRow): void => {
             ListItem() {
               Row({ space: 8 }) {
@@ -780,7 +781,7 @@ struct SourceImportPane {
             }
           }, (row: SourceGroupedImportDetailRow): string => this.resultRows.renderKey(row));
         }
-        if (this.importResult === undefined && this.preview.candidates.length > 0) {
+        if (this.importStep() === 2) {
           LazyForEach(this.candidateRows, (row: ImportListRow): void => {
             ListItem() {
               Row({ space: 10 }) {

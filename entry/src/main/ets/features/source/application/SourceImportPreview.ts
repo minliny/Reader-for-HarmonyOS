@@ -17,6 +17,15 @@ interface ImportSnapshot {
   readonly pendingBaselineSourceIds?: readonly string[];
 }
 
+export interface SourceImportResultView {
+  readonly title: string;
+  readonly failed: boolean;
+  readonly retryable: boolean;
+  readonly hasDetails: boolean;
+  readonly expandDetails: boolean;
+  readonly offerSearch: boolean;
+}
+
 /** Ephemeral checks belong to this import preview, independent of stored-source checks. */
 export class SourceImportPreview {
   generation: number = 0;
@@ -83,6 +92,25 @@ export class SourceImportPreview {
       ...options, candidates: this.candidates, includedIndexes: this.includedRows,
       expectedListRevision: this.listRevision, expectedCatalogRevision: this.catalogRevision,
       expectedSourceVersions: this.versions,
+    };
+  }
+
+  importStep(outcome: SourceGroupedImportOutcome | undefined): number {
+    if (outcome !== undefined) return 3;
+    return this.candidates.length > 0 ? 2 : 1;
+  }
+
+  resultView(outcome: SourceGroupedImportOutcome | undefined, creating: boolean): SourceImportResultView | undefined {
+    if (outcome === undefined) return undefined;
+    const failed = outcome.failedCount > 0;
+    const imported = outcome.sourceIds.length > 0;
+    return {
+      title: this.resultTitle(outcome, creating),
+      failed,
+      retryable: failed,
+      hasDetails: outcome.results.length > 0,
+      expandDetails: failed,
+      offerSearch: imported,
     };
   }
 

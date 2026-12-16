@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import type { SourceCheckOutcome, SourceImportCandidate } from '../../entry/src/main/ets/common/SourceContracts.ts';
 import { sourceCheckRows } from '../../entry/src/main/ets/features/source/application/SourceCheckRows.ts';
 import { SourceImportPreview } from '../../entry/src/main/ets/features/source/application/SourceImportPreview.ts';
-import { prepareGroupedSourceDocument } from '../../entry/src/main/ets/features/source/application/SourceWire.ts';
+import { buildGroupedImportOutcome, prepareGroupedSourceDocument } from '../../entry/src/main/ets/features/source/application/SourceWire.ts';
 
 function candidates(firstName = 'A'): SourceImportCandidate[] {
   return prepareGroupedSourceDocument(JSON.stringify([
@@ -263,6 +263,60 @@ test('partial confirmation retains only rejected original indexes until an expli
   assert.equal(preview.resultTitle(success, false), '导入完成');
   preview.retainFailures(success);
   assert.deepEqual(preview.includedRows, []);
+});
+
+test('import step and result view derive preview, partial success and retryable failures for the page', () => {
+  const preview = new SourceImportPreview();
+  const rows = candidates();
+  assert.equal(preview.importStep(undefined), 1);
+  assert.equal(preview.resultView(undefined, false), undefined);
+  preview.replace(rows);
+  assert.equal(preview.importStep(undefined), 2);
+
+  const imported = { index: 0, sourceId: rows[0].sourceId, status: 'imported', name: rows[0].name,
+    groupId: '', locallyAssigned: false };
+  const rejected = { index: 1, sourceId: rows[1].sourceId, status: 'failed', error: 'changed' };
+  const partial = buildGroupedImportOutcome({
+    params: { expectedRevision: 9, items: [{ sourceId: rows[0].sourceId }, { sourceId: rows[1].sourceId }] },
+    items: rows.slice(0, 2), existingSourceIds: [rows[0].sourceId],
+  }, { version: 1, revision: 10, importedCount: 1, failedCount: 1, results: [imported, rejected] });
+  assert.equal(preview.importStep(partial), 3);
+  assert.deepEqual(preview.resultView(partial, false), {
+    title: '部分书源导入失败', failed: true, retryable: true,
+    hasDetails: true, expandDetails: true, offerSearch: true,
+  });
+
+  const failed = { ...partial, updatedCount: 0, sourceIds: [], results: [partial.results[1]] };
+  assert.deepEqual(preview.resultView(failed, false), {
+    title: '未导入书源', failed: true, retryable: true,
+    hasDetails: true, expandDetails: true, offerSearch: false,
+  });
+  assert.equal(preview.resultView(failed, true)?.title, '未创建书源');
+
+  const success = { ...partial, failedCount: 0, failures: [], results: [partial.results[0]] };
+  assert.deepEqual(preview.resultView(success, false), {
+    title: '导入完成', failed: false, retryable: false,
+    hasDetails: true, expandDetails: false, offerSearch: true,
+  });
+  const created = buildGroupedImportOutcome({
+    params: { expectedRevision: 9, items: [{ sourceId: rows[0].sourceId }] },
+    items: [rows[0]], existingSourceIds: [],
+  }, { version: 1, revision: 10, importedCount: 1, failedCount: 0, results: [imported] });
+  assert.deepEqual([created.addedCount, created.updatedCount, created.sourceIds], [1, 0, [rows[0].sourceId]]);
+  assert.deepEqual(preview.resultView(created, true), {
+    title: '创建完成', failed: false, retryable: false,
+    hasDetails: true, expandDetails: false, offerSearch: true,
+  });
+  assert.deepEqual(preview.resultView({
+    revision: 10, addedCount: 0, updatedCount: 0, failedCount: 0,
+    sourceIds: [], results: [], failures: [],
+  }, false), {
+    title: '未导入书源', failed: false, retryable: false,
+    hasDetails: false, expandDetails: false, offerSearch: false,
+  });
+
+  preview.replace([]);
+  assert.equal(preview.importStep(undefined), 1);
 });
 
 test('a grouped receipt belongs only to its pending operation and unchanged preview', () => {
