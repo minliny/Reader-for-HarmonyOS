@@ -1,7 +1,7 @@
 import { ReaderRecoveryGroup } from '../../../ui/feedback/ReaderRecoveryGroup';
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
-import { EMPTY_READING_DIRECTORY_RECOVERY, type ReadingDirectoryRecovery } from '../presentation/ReadingDirectoryRecovery';
+import { EMPTY_READING_DIRECTORY_RECOVERY, projectReaderOfflineRecovery, type ReadingDirectoryRecovery } from '../presentation/ReadingDirectoryRecovery';
 import { ReaderDirectoryRecoverySurface } from './ReaderDirectoryRecoverySurface';
 
 const EMPTY_NOTICE: ReaderRecoveryView = { message: '', visible: false, canRetry: false, generation: 0 };
@@ -65,7 +65,7 @@ export struct ReaderRecoveryOverlay {
   }
 
   private readerOfflineRecoveryVisible(): boolean {
-    return this.bookmarkRecovery.offline.visible && this.bookmarkRecovery.offlineKind !== 'result';
+    return projectReaderOfflineRecovery(this.bookmarkRecovery).offline.visible;
   }
 
   private readerOfflinePending(): boolean {
@@ -120,14 +120,8 @@ export struct ReaderRecoveryOverlay {
   @Builder
   private readerOfflineRecoveryContent(grouped: boolean) {
     ForEach([this.offlineIdentity], (identity: string): void => {
-      ReaderDirectoryRecoverySurface({ grouped, recovery: {
-        presentationId: this.bookmarkRecovery.presentationId,
-        bookmarks: EMPTY_READING_DIRECTORY_RECOVERY.bookmarks, canContinueBookmarks: false, bookmarkWriteEnabled: false,
-        offline: this.bookmarkRecovery.offline, offlineKind: this.bookmarkRecovery.offlineKind,
-        offlineReadbackFailed: this.bookmarkRecovery.offlineReadbackFailed, offlineBusy: this.bookmarkRecovery.offlineBusy,
-        offlineRecoveryAction: this.bookmarkRecovery.offlineRecoveryAction, canContinueOffline: this.bookmarkRecovery.canContinueOffline,
-        canDiscardOffline: this.bookmarkRecovery.canDiscardOffline,
-      }, presentationActive: this.interactionEnabled,
+      ReaderDirectoryRecoverySurface({ grouped, recovery: projectReaderOfflineRecovery(this.bookmarkRecovery),
+        presentationActive: this.interactionEnabled,
         isPresentationCurrent: (): boolean => this.inputCurrent() && this.offlineCurrent(identity),
         onReconcileOffline: (generation: number, presentation: string): void =>
           this.onOfflineAction(identity, generation, presentation, false),

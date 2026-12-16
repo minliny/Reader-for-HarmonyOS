@@ -67,7 +67,7 @@ export struct ReaderDirectoryRecoverySurface {
     const active = projection.readbackFailedIdentities;
     for (const identity of this.notifiedReadbacks) if (!active.includes(identity)) this.notifiedReadbacks.delete(identity);
     for (const item of projection.resultItems) {
-      if (!item.readbackFailed || this.notifiedReadbacks.has(item.identity)) continue;
+      if (!active.includes(item.identity) || this.notifiedReadbacks.has(item.identity)) continue;
       if (this.transientFeedback.show(() => this.getUIContext(), { message: item.kind === 'bookmark' ?
         '书签更新已确认，列表读取失败。' : '缓存操作已确认，离线状态读取失败。', key: item.identity },
         (): boolean => this.feedbackMounted && this.resultCurrent(item))) this.notifiedReadbacks.add(item.identity);
@@ -85,8 +85,13 @@ export struct ReaderDirectoryRecoverySurface {
       else this.onReconcileOffline(item.generation, item.presentationId);
     }
   }
+  private liveResult(item: DirectoryRecoveryResultItem): DirectoryRecoveryResultItem | undefined {
+    return this.surfaceProjection().resultItems.find((row: DirectoryRecoveryResultItem): boolean =>
+      row.identity === item.identity && row.renderKey === item.renderKey);
+  }
   private reconcileResultItem(item: DirectoryRecoveryResultItem): void {
-    if (!this.resultCurrent(item) || item.busy || !item.canRetryReadback) return;
+    const current = this.liveResult(item);
+    if (!this.resultCurrent(item) || !current?.showReadbackRetry || current.busy || !current.canRetryReadback) return;
     if (item.kind === 'bookmark') this.onReconcileBookmarks(item.generation, item.presentationId);
     else this.onReconcileOffline(item.generation, item.presentationId);
   }
@@ -119,21 +124,22 @@ export struct ReaderDirectoryRecoverySurface {
   private resultItems() {
     ForEach(this.surfaceProjection().resultItems, (item: DirectoryRecoveryResultItem) => {
       // Known outcomes keep their original result/readback presentation.
-      if (item.showDismiss) {
+      if (this.liveResult(item)?.showDismiss === true) {
         Row({ space: 8 }) {
-          Text(item.message).layoutWeight(1)
+          Text(this.liveResult(item)?.message ?? '').layoutWeight(1)
             .fontFamily(MESSAGE_BODY.fontFamily).fontSize(MESSAGE_BODY.fontSizeFp)
             .fontWeight(MESSAGE_BODY.fontWeight).lineHeight(readerLineHeightFp(MESSAGE_BODY.lineHeightFp, MESSAGE_BODY.fontSizeFp))
             .fontColor(readerAppColor('TOK_MESSAGE_MUTED', this.appThemeScheme));
           ReaderRecoveryAction({ variant: 'text', label: '知道了', onReconcile: (): void => {
-            if (this.resultCurrent(item)) this.dismissedResults = this.dismissedResults.concat([item.identity]);
+            if (this.resultCurrent(item) && this.liveResult(item)?.showDismiss === true) this.dismissedResults = this.dismissedResults.concat([item.identity]);
           } });
         }.width('100%');
       }
-      if (item.showReadbackRetry) {
+      if (this.liveResult(item)?.showReadbackRetry === true) {
         Row() {
           ReaderRecoveryAction({ variant: 'text', label: item.readbackRetryLabel,
-            generation: item.generation, isBusy: item.busy, actionEnabled: !item.busy,
+            generation: item.generation, isBusy: this.liveResult(item)?.busy === true,
+            actionEnabled: this.liveResult(item)?.canRetryReadback === true && this.liveResult(item)?.busy === false,
             onReconcile: (): void => this.reconcileResultItem(item) });
         }.width('100%').justifyContent(FlexAlign.End);
       }
