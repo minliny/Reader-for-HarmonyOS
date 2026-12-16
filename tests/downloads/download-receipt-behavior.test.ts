@@ -34,6 +34,7 @@ const hooks = registerStrictHarmonyHooks({
   },
 });
 const { DownloadBookView, DownloadChapter, DownloadCore } = await import('../../entry/src/main/ets/features/downloads/application/DownloadCore.ts');
+const { ReaderCoreGateway } = await import('../../entry/src/main/ets/app/ReaderCoreGateway.ts');
 const { ReaderRuntimeDirectExecutor } = await import('../../entry/src/main/ets/app/ReaderRuntimeDirectRequest.ts');
 const { BookRequestNotDispatchedError, BookRequestScheduler } = await import('../../entry/src/main/ets/app/BookRequestScheduler.ts');
 const { BookRequestNotDispatchedError: CommonNotDispatchedError } = await import('../../entry/src/main/ets/common/BookRequestTypes.ts');
@@ -71,12 +72,13 @@ async function openDownloadCore(t: TestContext, options: Omit<RealCoreCliRuntime
 
 // Production supplies the live registry version independently of the cached TOC.
 // Keep those two pieces of evidence independent in the real-CLI scenarios too.
-function registryFor(getCli: () => Awaited<ReturnType<typeof createRealCoreCliRuntime>>) {
-  return { async currentSourceVersion(sourceId: string): Promise<string> {
+function registryFor(getCli: () => Awaited<ReturnType<typeof createRealCoreCliRuntime>>, allowDisabled = false) {
+  return { async currentSourceVersion(sourceId: string): Promise<string | undefined> {
     const { data } = await getCli().request('source.list', { sourceId });
     const rows = data.sources as Array<{ sourceId: string; enabled: boolean; sourceVersion: string }>;
     assert.equal(rows.length, 1);
     assert.equal(rows[0].sourceId, sourceId);
+    if (allowDisabled && !rows[0].enabled) return undefined;
     assert.equal(rows[0].enabled, true);
     assert.ok(rows[0].sourceVersion);
     return rows[0].sourceVersion;
@@ -1097,13 +1099,15 @@ test('download management leaves a protected manga edition on disk and returns a
   } finally { await fixture.coordinator.close(); }
 });
 
-test('cold recovery settles an unresumable pending prefetch without replaying cache.book.prefetch', async () => {
+test('cold recovery settles an unresumable pending prefetch without replaying cache.book.prefetch', async t => {
+  const cli = await openDownloadCore(t);
   const binding = { operationId: '00000000-0014-7d1a-8123-123456789abc/1', sequence: 1, payloadFingerprint: fingerprint };
   const data = { sourceId: 'source', bookId: 'book', chapterRange: [2, 3], materializations: [] };
   const requests: string[] = [];
   const gateway = new DownloadCore(createDownloadRuntimePortFixture({
     async request(method: string, params: Payload) {
       requests.push(method);
+      if (method === 'source.list') return cli.request(method, params);
       if (method === query) {
         if (params.operationId === undefined) return { data: { head: binding, receipt: null, canResumeOriginal: false } };
         return { data: { head: binding, receipt: { action: 'prefetch', binding, phase: 'pending', data },
@@ -1124,6 +1128,7 @@ test('cold recovery settles an unresumable pending prefetch without replaying ca
 
   const rejectingGateway = new DownloadCore(createDownloadRuntimePortFixture({
     async request(method: string, params: Payload) {
+      if (method === 'source.list') return cli.request(method, params);
       if (method === query) {
         if (params.operationId === undefined) return { data: { head: binding, receipt: null, canResumeOriginal: false } };
         return { data: { head: binding, receipt: { action: 'prefetch', binding, phase: 'pending', data },
@@ -1136,10 +1141,16 @@ test('cold recovery settles an unresumable pending prefetch without replaying ca
   await assert.rejects(rejectingGateway.recoverTextPrefetch(book, async () => {}), /still pending/);
 });
 
-for (const control of [undefined, 'pause', 'cancel', 'delete'] as const) {
-  test(`a backgrounded contiguous range ${control === undefined ? 'replays its exact receipt' : `settles before user ${control}`}`,
-    { timeout: 5000 }, async () => {
+for (const scenario of ['replay', 'pause', 'cancel', 'delete', 'invalidated', 'not dispatched'] as const) {
+  const control = scenario === 'replay' ? undefined :
+    scenario === 'invalidated' || scenario === 'not dispatched' ? 'cancel' : scenario;
+  const name = scenario === 'invalidated' ? 'never reopens a settled invalid original' :
+    scenario === 'not dispatched' ? 'starts the retained selection after no original was dispatched' :
+    control === undefined ? 'replays its exact receipt' : `settles before user ${control}`;
+  test(`a backgrounded contiguous range ${name}`,
+    { timeout: 5000 }, async t => {
     const { readerForegroundWork } = await import('../../entry/src/main/ets/common/ReaderForegroundWork.ts');
+    const cli = await openDownloadCore(t);
     const session = textSession(book, 6);
     const identity = { sourceId: book.sourceId, bookId: book.bookId };
     const states = Array<string>(6).fill('missing');
@@ -1158,6 +1169,7 @@ for (const control of [undefined, 'pause', 'cancel', 'delete'] as const) {
       async request(method: string, params: Payload, options?: {
         shouldCancel?: () => boolean; onCoreAccepted?: (id: number) => void; onUpdate?: (event: ReaderCoreUpdateEvent) => void;
       }) {
+        if (method === 'source.list') return cli.request(method, params);
         const key = String(params.chapterIndex ?? 'book');
         const latest = receipts.get(key);
         if (method === query) {
@@ -1197,6 +1209,12 @@ for (const control of [undefined, 'pause', 'cancel', 'delete'] as const) {
           originals.push(structuredClone(params));
           const [start, end] = params.chapterRange as number[];
           if (originals.length === 1) {
+            if (scenario === 'not dispatched') {
+              wireEntered.resolve();
+              await cancelWire.promise;
+              assert.equal(options?.shouldCancel?.(), true);
+              throw new CommonNotDispatchedError(method);
+            }
             states.fill('queued');
             const first = { chapterIndex: start, token: `lease-${start}`, hasImages: false };
             receipts.set(key, { action: 'prefetch', binding, phase: 'pending',
@@ -1227,6 +1245,11 @@ for (const control of [undefined, 'pause', 'cancel', 'delete'] as const) {
         } else if (method === 'cache.download.pause' || method === 'cache.download.cancel') {
           action = method.endsWith('pause') ? 'pause' : 'cancel';
           state = action === 'pause' ? 'paused' : 'cancelled';
+          // Simulate the still-running owner publishing a terminal receipt
+          // while the control waits, separately from an invalid pending plan.
+          const original = receipts.get('book');
+          assert.equal(original?.phase, 'pending');
+          if (original && scenario !== 'invalidated') original.phase = 'committed';
         } else throw new Error(`unexpected request ${method}`);
         states[index] = state;
         const data = { ...identity, chapterIndex: index, status: state, state, retainedCachedBody: action === 'report' };
@@ -1241,7 +1264,8 @@ for (const control of [undefined, 'pause', 'cancel', 'delete'] as const) {
     const unbind = coordinator.subscribe(snapshot => {
       const job = snapshot.jobs[0];
       if (snapshot.changedBook !== undefined) refreshes.push(job?.status ?? '');
-      if (job?.status === 'queued' && job.processedChapters === 1) queued.resolve();
+      if (!foreground.isForeground() && job?.status === 'queued' &&
+        job.processedChapters === (scenario === 'not dispatched' ? 0 : 1)) queued.resolve();
       if (job?.status === 'completed' || job?.status === 'paused' && job.completedChapters === 5 || job?.status === 'failed') finished.resolve();
     });
     try {
@@ -1251,20 +1275,27 @@ for (const control of [undefined, 'pause', 'cancel', 'delete'] as const) {
       cancelWire.resolve();
       await queued.promise;
       assert.deepEqual(originals.map(params => params.chapterRange), [[0, 6]]);
-      assert.equal(receipts.get('book')?.phase, 'pending');
+      assert.equal(receipts.get('book')?.phase, scenario === 'not dispatched' ? undefined : 'pending');
       assert.equal(reports.size, 0);
       assert.deepEqual(refreshes, []);
       if (control !== undefined) {
         await coordinator.operate(control, { book, chapterIndexes: [5] });
-        assert.equal(receipts.get('book')?.phase, 'settled');
-        assert.equal(reports.get(0), 1);
-        assert.equal(settled.filter(action => action === 'prefetch').length, 1);
+        assert.equal(receipts.get('book')?.phase, scenario === 'not dispatched' ? undefined : 'settled');
+        assert.equal(reports.get(0), scenario === 'not dispatched' ? undefined : 1);
+        assert.equal(settled.filter(action => action === 'prefetch').length, scenario === 'not dispatched' ? 0 : 1);
         assert.equal(originals.length, 1);
         assert.equal(cleared, control === 'delete' ? 1 : 0);
       }
       foreground.setForeground(true);
       await finished.promise;
       const job = coordinator.job(book.sourceId, book.bookId);
+      if (scenario === 'invalidated') {
+        assert.equal(job?.status, 'failed');
+        assert.equal(job?.completedChapters, 1);
+        assert.equal(originals.length, 1);
+        assert.equal(reports.get(0), 1);
+        return;
+      }
       assert.equal(job?.status, control === 'pause' ? 'paused' : 'completed');
       assert.equal(job?.completedChapters, control === undefined ? 6 : 5);
       assert.deepEqual(originals.map(params => params.chapterRange), control === undefined ? [[0, 6], [0, 6]] : [[0, 6], [0, 5]]);
@@ -1379,7 +1410,7 @@ test('original manga wire dispatch waits for foreground after source-version loo
 // its current host continuation. Stop the fixture process at the actual Core
 // host request, then reopen the same SQLite library to exercise its receipt.
 async function stopCoreAtPrefetchHostRequest(t: TestContext, cliPath: string, directory: string, params: Payload,
-  suspend: () => void): Promise<void> {
+  suspend: (url: string) => void): Promise<void> {
   const child = spawn(cliPath, ['--session-ndjson', '--config-json', JSON.stringify({ dataDirectory: directory })],
     { stdio: ['pipe', 'pipe', 'ignore'] });
   const exited = once(child, 'exit');
@@ -1402,7 +1433,7 @@ async function stopCoreAtPrefetchHostRequest(t: TestContext, cliPath: string, di
       const event = JSON.parse(line.value);
       if (event.type === 'update') continue;
       assert.equal(event.type, 'host.request', JSON.stringify(event));
-      suspend();
+      suspend(event.params.url);
       break;
     }
   } finally {
@@ -1413,6 +1444,284 @@ async function stopCoreAtPrefetchHostRequest(t: TestContext, cliPath: string, di
   }
 }
 
+function sourceControls(getCli: () => Awaited<ReturnType<typeof createRealCoreCliRuntime>>) {
+  const { sourceId } = book;
+  const sourceVersion = async () => {
+    const { data } = await getCli().request('source.list', { sourceId, includeBookSource: false });
+    const [source] = data.sources as Array<{ sourceId: string; sourceVersion: string }>;
+    assert.equal(source.sourceId, sourceId);
+    assert.ok(source.sourceVersion);
+    return source.sourceVersion;
+  };
+  let sequence = 0;
+  const setEnabled = async (enabled: boolean) => {
+    const expectedSourceVersion = await sourceVersion();
+    const { data } = await getCli().request('rules.mutation.apply', {
+      operationId: `42345678-1234-4234-8123-123456789abc/${++sequence}`, sequence,
+      mutation: { method: 'source.update', params: { sourceId, enabled, expectedSourceVersion } },
+    });
+    assert.equal(data.outcome, 'applied');
+  };
+  return { sourceVersion, setEnabled };
+}
+
+for (const scenario of ['explicit', 'omitted', 'cancel', 'partial cancel', 'batched', 'cached tail', 'delete tail', 'delete book', 'failed', 'exhausted'] as const) {
+  const name = scenario === 'cancel' ? 'honors an explicit cancellation while disabled' :
+    scenario === 'exhausted' ? 'settles an exhausted failure after the remaining chapter is cancelled' :
+    scenario === 'failed' ? 'defers an unpublished failure until Core can resolve the original plan' :
+    scenario === 'batched' ? 'retains the plan after partial pause and settles after the last cancellation while disabled' :
+    scenario === 'delete book' ? 'settles a whole book deletion without opening the removed catalog' :
+    scenario === 'delete tail' ? 'keeps the remaining chapter after deletion and a second cold start' :
+    scenario === 'cached tail' ? 'finishes an already leased chapter after a partial pause while disabled' :
+    scenario === 'partial cancel' ? 'preserves the other chapter after partial cancel while disabled' :
+    `retains a disabled plan and honors Core replay eligibility with enabled ${scenario}`;
+  test(`real Core shelf recovery ${name}`, { timeout: 20000 }, async t => {
+    const directory = await mkdtemp(join(tmpdir(), 'reader-shelf-prefetch-'));
+    const calls: Array<{ method: string; params: Payload }> = [];
+    let unavailable = false;
+    const open = () => createRealCoreCliRuntime({ dataDirectory: directory, freshStorageFormat: 'library50',
+      beforeDispatch(method, params) {
+        calls.push({ method, params });
+        if (unavailable && method === 'source.list') throw new Error('source list transport unavailable');
+        if ((scenario === 'partial cancel' || scenario === 'delete tail') && method === 'cache.book.prefetch' && params.bookId === book.bookId) {
+          // Dispatch this exact wire through the HTTP-capable session below.
+          throw new CommonNotDispatchedError(method);
+        }
+      },
+    });
+    let cli = await open();
+    t.after(async () => { await cli.close(); await rm(directory, { recursive: true, force: true }); });
+    const { sourceId, bookId, title, author } = book;
+    const key = { sourceId, bookId };
+    const { sourceVersion, setEnabled } = sourceControls(() => cli);
+    await importDownloadSource(cli, sourceId);
+    if (scenario !== 'omitted') await setEnabled(true);
+    const originalVersion = await sourceVersion();
+    const hasFailure = scenario === 'failed' || scenario === 'exhausted';
+    if (hasFailure) {
+      // An empty inline body fails without HTTP. The CLI stops at chapter 1
+      // before the range is committed. Core alone decides if 0 can retry.
+      const bookUrl = `https://example.test/${bookId}`;
+      const empty = `data:text/html,${encodeURIComponent('<article></article>')}`;
+      await cli.request('book.detail', { sourceId, book: { bookId, title, author }, bookUrl, detailResponse: '<main>Book</main>' });
+      const { data } = await cli.request('book.toc', { ...key, tocUrl: bookUrl,
+        tocResponse: `<ol><li><a href="${empty}">Empty</a></li><li><a href="${downloadChapterUrl(bookId, 1)}">Next</a></li></ol>` });
+      assert.equal(data.catalogInstalled, true);
+      if (scenario === 'exhausted') {
+        const fail = () => cli.request('cache.book.prefetch', { ...key, chapterRange: [0, 1], requestedAt: Date.now() });
+        await fail();
+        const status = await cli.request('cache.book.status', { ...key, includeChapterStates: true });
+        const [{ attempts, maxAttempts }] = status.data.chapters as Array<{ attempts: number; maxAttempts: number }>;
+        assert.ok(attempts > 0 && attempts < maxAttempts);
+        for (let attempt = attempts + 1; attempt < maxAttempts; attempt++) await fail();
+      }
+    } else await installDownloadCatalog(cli, book, 2);
+    if (scenario === 'explicit' || scenario === 'cached tail' || scenario === 'delete tail' || scenario === 'delete book') await cacheDownloadChapter(cli, book, 1, 'Readable offline');
+    await cli.request('bookshelf.add', { ...key, title, author });
+    const requestedAt = Date.now();
+    const hex = requestedAt.toString(16).padStart(12, '0');
+    const operationId = `${hex.slice(0, 8)}-${hex.slice(8)}-7d1b-8123-123456789abc/1`;
+    const params = { ...key, chapterRange: [0, 2], priority: 0, requestedAt, progressEvents: true, operationId, sequence: 1 };
+    const queryExact = async () => (await cli.request(query, {
+      ...key, action: 'prefetch', operationId, expected: { action: 'prefetch', params },
+    })).data;
+    const states = async () => {
+      const { data } = await cli.request('cache.book.status', { ...key, includeChapterStates: true });
+      return (data.chapters as Array<{ state: string }>).map(chapter => chapter.state);
+    };
+    await cli.close();
+    await stopCoreAtPrefetchHostRequest(t, cli.cliPath, directory, params, () => {});
+    cli = await open();
+    const before = await queryExact();
+    assert.equal((before.receipt as Payload).phase, 'pending');
+    assert.equal(before.canResumeOriginal, true);
+    await setEnabled(false);
+    await cli.close();
+    cli = await open();
+    const disabled = await queryExact();
+    assert.deepEqual(disabled, { ...before, canResumeOriginal: false });
+    const offline = { ...book, bookId: 'other', title: 'Other Book' };
+    await installDownloadCatalog(cli, offline, 1);
+    await cacheDownloadChapter(cli, offline, 0, 'Other cached chapter');
+    await cli.request('bookshelf.add', { sourceId, bookId: offline.bookId, title: offline.title, author });
+    const offlineOperation = { ...params, bookId: offline.bookId, chapterRange: [0, 1],
+      operationId: '52345678-1234-4234-8123-123456789abc/1' };
+    await cli.request('cache.book.prefetch', offlineOperation);
+    const offlinePhase = async () => ((await cli.request(query, { sourceId, bookId: offline.bookId, action: 'prefetch',
+      operationId: offlineOperation.operationId })).data.receipt as Payload).phase;
+    assert.equal(await offlinePhase(), 'committed');
+    const ports = createDownloadRuntimePortFixture(cli);
+    const gateway = new ReaderCoreGateway({ ...ports, bookAcquisitions: () => ports } as never);
+    const coordinator = new SharedDownloadCoordinator(ports, () => true,
+      (current, background) => gateway.loadDownloadShelf(current, background));
+    try {
+      const checkRetained = async (action: 'restore' | 'reconcileReceipts',
+        first = hasFailure ? 'failed' : 'inProgress', second = 'inProgress') => {
+        calls.length = 0;
+        await coordinator[action]();
+        assert.ok(calls.some(call => call.method === query && call.params.operationId === operationId));
+        const writes = [settle, 'cache.book.prefetch', 'cache.chapter.materialization.report', 'chapter.content'];
+        assert.deepEqual(calls.filter(call => call.params.bookId === bookId && writes.includes(call.method)), []);
+        assert.notEqual(coordinator.snapshot().error, '');
+        assert.notEqual(coordinator.job(sourceId, bookId)?.status, 'completed');
+        assert.deepEqual(await queryExact(), disabled);
+        assert.deepEqual(await states(), [first, second]);
+      };
+      await checkRetained('restore');
+      assert.equal(await offlinePhase(), 'settled');
+      await checkRetained('reconcileReceipts');
+      const [target] = (await gateway.loadDownloadShelf(() => true, false)).filter(row => row.bookId === bookId);
+      if (hasFailure) {
+        const status = await cli.request('cache.book.status', { ...key, includeChapterStates: true });
+        const [failed] = status.data.chapters as Array<{ state: string; attempts: number; maxAttempts: number }>;
+        assert.equal(failed.state, 'failed');
+        if (scenario === 'exhausted') {
+          assert.equal(failed.attempts, failed.maxAttempts);
+          await coordinator.operate('cancel', { book: target, chapterIndexes: [1] });
+          assert.equal(calls.some(call => call.method === 'cache.book.prefetch'), false);
+          assert.equal(((await queryExact()).receipt as Payload).phase, 'settled');
+          assert.deepEqual(await states(), ['failed', 'cancelled']);
+          return;
+        }
+        assert.ok(failed.attempts > 0 && failed.attempts < failed.maxAttempts);
+        await coordinator.operate('pause', { book: target, chapterIndexes: [1] });
+        assert.deepEqual(await queryExact(), disabled);
+        await checkRetained('reconcileReceipts', 'failed', 'paused');
+        await setEnabled(true);
+        assert.deepEqual(await queryExact(), before);
+        const restored = await cli.request('cache.book.status', { ...key, includeChapterStates: true });
+        assert.equal((restored.data.chapters as Payload[])[0].attempts, failed.attempts);
+        calls.length = 0;
+        await coordinator.reconcileReceipts();
+        assert.deepEqual(calls.filter(call => call.method === 'cache.book.prefetch').map(call => call.params), [params]);
+        assert.equal(((await queryExact()).receipt as Payload).phase, 'settled');
+        assert.deepEqual(await states(), ['failed', 'paused']);
+        const final = await cli.request('cache.book.status', { ...key, includeChapterStates: true });
+        assert.deepEqual(final.data.chapters, restored.data.chapters);
+        assert.equal(coordinator.snapshot().error, '');
+        return;
+      }
+      if (scenario === 'delete book') {
+        calls.length = 0;
+        await coordinator.operate('delete', { book: target });
+        assert.equal(((await queryExact()).receipt as Payload).phase, 'settled');
+        assert.deepEqual(await states(), []);
+        await setEnabled(true);
+        await coordinator.reconcileReceipts();
+        assert.equal(calls.some(call => call.method === 'cache.book.prefetch' || call.method === 'chapter.content'), false);
+        assert.deepEqual(await states(), []);
+        assert.equal(coordinator.snapshot().error, '');
+        return;
+      }
+      if (scenario === 'delete tail') {
+        calls.length = 0;
+        await coordinator.operate('delete', { book: target, chapterIndexes: [1],
+          expectedChapters: [{ chapterIndex: 1, chapterId: downloadChapterUrl(bookId, 1) }] });
+        await coordinator.close();
+        await cli.close();
+        cli = await open();
+        assert.deepEqual(await queryExact(), disabled);
+        assert.deepEqual(await states(), ['inProgress', 'missing']);
+        const coldPorts = createDownloadRuntimePortFixture(cli);
+        const coldGateway = new ReaderCoreGateway({ ...coldPorts, bookAcquisitions: () => coldPorts } as never);
+        const cold = new SharedDownloadCoordinator(coldPorts, () => true,
+          (current, background) => coldGateway.loadDownloadShelf(current, background));
+        try {
+          await cold.restore();
+          await cold.reconcileReceipts();
+          assert.equal(calls.some(call => call.method === settle && call.params.action === 'prefetch'), false);
+          assert.equal(calls.some(call => call.method === 'cache.book.prefetch' || call.method === 'chapter.content'), false);
+          await setEnabled(true);
+          assert.deepEqual(await queryExact(), before);
+          await cold.reconcileReceipts();
+          const replays = calls.filter(call => call.method === 'cache.book.prefetch').map(call => call.params);
+          assert.deepEqual(replays, [params]);
+          await cli.close();
+          await stopCoreAtPrefetchHostRequest(t, cli.cliPath, directory, replays[0],
+            url => assert.equal(url, downloadChapterUrl(bookId, 0)));
+        } finally { await cold.close(); }
+        return;
+      }
+      if (scenario === 'cached tail') {
+        calls.length = 0;
+        await coordinator.operate('pause', { book: target, chapterIndexes: [0] });
+        assert.equal(calls.some(call => call.method === 'cache.book.prefetch'), false);
+        const leases = ((before.receipt as Payload).data as Payload).materializations as Payload[];
+        assert.deepEqual(calls.filter(call => call.method === 'cache.chapter.materialization.report').map(call => call.params.token),
+          [leases[0].token]);
+        assert.equal(((await queryExact()).receipt as Payload).phase, 'settled');
+        assert.deepEqual(await states(), ['paused', 'completed']);
+        return;
+      }
+      if (scenario === 'partial cancel' || scenario === 'batched') {
+        const first = scenario === 'batched' ? 'paused' : 'cancelled';
+        calls.length = 0;
+        await coordinator.operate(scenario === 'batched' ? 'pause' : 'cancel', { book: target, chapterIndexes: [0] });
+        assert.equal(calls.some(call => call.method === settle && call.params.action === 'prefetch'), false);
+        assert.deepEqual(await queryExact(), disabled);
+        assert.deepEqual(await states(), [first, 'inProgress']);
+        await checkRetained('reconcileReceipts', first);
+        if (scenario === 'batched') {
+          await coordinator.operate('cancel', { book: target, chapterIndexes: [1] });
+          assert.equal(calls.some(call => call.method === 'cache.book.prefetch'), false);
+          assert.equal(((await queryExact()).receipt as Payload).phase, 'settled');
+          assert.deepEqual(await states(), ['paused', 'cancelled']);
+          return;
+        }
+        await setEnabled(true);
+        assert.deepEqual(await queryExact(), before);
+        calls.length = 0;
+        await coordinator.reconcileReceipts();
+        const replays = calls.filter(call => call.method === 'cache.book.prefetch').map(call => call.params);
+        assert.deepEqual(replays, [params]);
+        await cli.close();
+        await stopCoreAtPrefetchHostRequest(t, cli.cliPath, directory, replays[0], url => {
+          assert.equal(url, downloadChapterUrl(bookId, 1));
+        });
+        return;
+      }
+      if (scenario === 'cancel') {
+        await coordinator.operate('cancel', { book: target, chapterIndexes: [0, 1] });
+        assert.equal(calls.some(call => call.method === 'cache.book.prefetch'), false);
+        assert.equal(((await queryExact()).receipt as Payload).phase, 'settled');
+        assert.deepEqual(await states(), ['cancelled', 'cancelled']);
+        return;
+      }
+      await setEnabled(true);
+      if (scenario === 'omitted') {
+        // Writing true does not restore a source whose enabled key was absent.
+        assert.notEqual(await sourceVersion(), originalVersion);
+        assert.deepEqual(await queryExact(), disabled);
+        unavailable = true;
+        await checkRetained('reconcileReceipts');
+        unavailable = false;
+        calls.length = 0;
+        await coordinator.reconcileReceipts();
+        assert.equal(calls.some(call => call.method === 'cache.book.prefetch'), false);
+        assert.equal(((await queryExact()).receipt as Payload).phase, 'settled');
+        assert.deepEqual(await states(), ['queued', 'queued']);
+        return;
+      }
+      assert.equal(await sourceVersion(), originalVersion);
+      assert.deepEqual(await queryExact(), before);
+      // The CLI has no HTTP responder. Pause the network chapter and finish
+      // the cached chapter with the lease from the interrupted operation.
+      const control = new DownloadCore(ports);
+      try { await control.control(book, 0, 'pause'); } finally { control.dispose(); }
+      assert.equal((await queryExact()).canResumeOriginal, true);
+      calls.length = 0;
+      await coordinator.reconcileReceipts();
+      assert.deepEqual(calls.filter(call => call.method === 'cache.book.prefetch').map(call => call.params), [params]);
+      const leases = ((before.receipt as Payload).data as Payload).materializations as Payload[];
+      assert.deepEqual(calls.filter(call => call.method === 'cache.chapter.materialization.report').map(call => call.params.token),
+        [leases[0].token]);
+      assert.equal(coordinator.snapshot().error, '');
+      assert.equal(((await queryExact()).receipt as Payload).phase, 'settled');
+      assert.deepEqual(await states(), ['paused', 'completed']);
+    } finally { await coordinator.close(); }
+  });
+}
+
 const withdrawalScenarios: Array<{
   action: 'pause' | 'cancel' | 'delete';
   full: boolean;
@@ -1421,11 +1730,21 @@ const withdrawalScenarios: Array<{
   hasTail?: boolean;
   cold?: boolean;
   waiting?: 'submit' | 'submitBook' | 'resume';
+  sourceAfterDelete?: 'original' | 'changed' | 'before delete' | 'after clear' | 'after query';
+  liveOwner?: boolean;
+  lostSettlement?: boolean;
   interruptedPause?: boolean;
   clearFailure?: boolean;
 }> = [
   { action: 'pause', full: false }, { action: 'cancel', full: false }, { action: 'delete', full: false },
   { action: 'pause', full: true }, { action: 'delete', full: true }, { action: 'cancel', full: true },
+  { action: 'delete', full: false, sourceAfterDelete: 'original' },
+  { action: 'delete', full: false, sourceAfterDelete: 'changed' },
+  { action: 'delete', full: false, sourceAfterDelete: 'before delete' },
+  { action: 'delete', full: false, sourceAfterDelete: 'after clear' },
+  { action: 'delete', full: false, sourceAfterDelete: 'before delete', lostSettlement: true },
+  { action: 'delete', full: false, sourceAfterDelete: 'after query' },
+  { action: 'delete', full: false, liveOwner: true },
   { action: 'cancel', full: true, foregroundWithdrawal: true },
   { action: 'cancel', full: true, foregroundWithdrawal: true, receiptIo: true },
   { action: 'cancel', full: true, foregroundWithdrawal: true, receiptIo: true, hasTail: true },
@@ -1443,7 +1762,10 @@ const withdrawalScenarios: Array<{
 ];
 for (const scenario of withdrawalScenarios) {
   const suffix = scenario.receiptIo ? ' with a transient receipt read error' : scenario.foregroundWithdrawal ? ' in foreground' : '';
-  const name = scenario.interruptedPause ? 'real Core cold pause preserves its confirmed prefix when a later chapter fails' :
+  const name = scenario.liveOwner ? 'suspended delete resumes the original after a simulated live owner releases it' :
+    scenario.lostSettlement ? 'real Core suspended delete never resubmits after a lost settlement reply' :
+    scenario.sourceAfterDelete ? `real Core suspended delete waits for the ${scenario.sourceAfterDelete} source verdict` :
+    scenario.interruptedPause ? 'real Core cold pause preserves its confirmed prefix when a later chapter fails' :
     scenario.waiting ? `real Core cold ${scenario.action} supersedes a waiting ${scenario.waiting} only for selected chapters` :
     scenario.cold && !scenario.full ? `real Core cold partial delete${scenario.clearFailure ? ' failure' : ''} continues the remaining queued chapters` :
     scenario.cold ? `real Core cold ${scenario.action} recovers the untracked prefetch receipt` :
@@ -1453,12 +1775,16 @@ for (const scenario of withdrawalScenarios) {
     { timeout: 15000 }, async t => {
     const { readerForegroundWork } = await import('../../entry/src/main/ets/common/ReaderForegroundWork.ts');
     const directory = await mkdtemp(join(tmpdir(), 'reader-r6-durable-range-'));
-    let cli = await createRealCoreCliRuntime({ dataDirectory: directory });
+    let cli = await createRealCoreCliRuntime({ dataDirectory: directory,
+      freshStorageFormat: scenario.sourceAfterDelete ? 'library50' : undefined });
     t.after(async () => { await cli.close(); await rm(directory, { recursive: true, force: true }); });
     await importDownloadSource(cli, book.sourceId);
+    const { setEnabled } = sourceControls(() => cli);
+    const restoreDuringRecovery = scenario.sourceAfterDelete === 'after query';
+    if (scenario.sourceAfterDelete === 'original' || restoreDuringRecovery) await setEnabled(true);
     const rangeEnd = scenario.hasTail ? 64 : 4;
     const waitingTail = scenario.waiting === 'submitBook';
-    const registry = registryFor(() => cli);
+    const registry = registryFor(() => cli, scenario.sourceAfterDelete !== undefined);
     const session = { ...textSession(book, rangeEnd + Number(scenario.hasTail === true || waitingTail)),
       sourceVersion: await registry.currentSourceVersion(book.sourceId) };
     const waitingRead = Promise.withResolvers<void>();
@@ -1472,6 +1798,8 @@ for (const scenario of withdrawalScenarios) {
       `<li><a href="${url}">Chapter ${index}</a></li>`).join('') + '</ol>';
     const toc = await cli.request('book.toc', { sourceId: book.sourceId, bookId: book.bookId, tocUrl: session.detailUrl, tocResponse });
     assert.equal(toc.data.catalogInstalled, true);
+    if (scenario.sourceAfterDelete) await cli.request('bookshelf.add', { sourceId: book.sourceId, bookId: book.bookId,
+      title: book.title, author: book.author });
     session.entries.forEach((entry, index) => { entry.url = chapterUrls[index]; });
 
     const ranges: Payload[] = [];
@@ -1483,6 +1811,9 @@ for (const scenario of withdrawalScenarios) {
     const receiptIo = Object.assign(new Error('transient receipt read EIO'), { code: 'EIO' });
     const clearIo = Object.assign(new Error('chapter clear EIO'), { code: 'EIO' });
     let clearAttempts = 0;
+    let afterClear = false;
+    let liveOwner = false;
+    const ownerBusy = Object.assign(new Error('original download operation still has a live owner'), { code: 'BUSY' });
     const runtime = createDownloadRuntimePortFixture({
       bookAcquisitions: () => registry,
       getUIAbilityContext: () => ({ filesDir: directory }),
@@ -1515,7 +1846,28 @@ for (const scenario of withdrawalScenarios) {
             throw new Error('Reader-Core request cancelled by caller: 2');
           }
         }
+        if (liveOwner && method === settle && params.action === 'prefetch') {
+          liveOwner = false;
+          throw ownerBusy;
+        }
         const result = await cli.request(method, params, options);
+        if (method === 'cache.clear') {
+          afterClear = true;
+          if (scenario.sourceAfterDelete === 'after clear') await setEnabled(true);
+        }
+        if (afterClear && method === query && params.action === 'prefetch' && params.expected) {
+          afterClear = false;
+          if (restoreDuringRecovery) {
+            assert.equal(result.data.canResumeOriginal, false);
+            await setEnabled(true);
+          } else if (scenario.liveOwner) {
+            // Model the two process-local owner checks only. The durable
+            // query, control, subsequent replay and reports all use Core.
+            assert.equal(result.data.canResumeOriginal, true);
+            liveOwner = true;
+            return { ...result, data: { ...result.data, canResumeOriginal: false } };
+          }
+        }
         if (method === query && params.action === 'prefetch' && params.expected && result.data.canResumeOriginal)
           waitingRead.resolve();
         if (method === 'cache.download.resume') resumed.push(Number(params.chapterIndex));
@@ -1527,7 +1879,10 @@ for (const scenario of withdrawalScenarios) {
           assert.deepEqual(result.data.materializations, []);
           assert.equal(result.data.prefetchedCount, 0);
         }
-        if (method === settle && params.action === 'prefetch') successfulSettles.push(String(params.operationId));
+        if (method === settle && params.action === 'prefetch') {
+          successfulSettles.push(String(params.operationId));
+          if (scenario.lostSettlement) throw receiptIo;
+        }
         return result;
       },
     }, scenario.clearFailure ? { imageResources: { storage: {
@@ -1554,6 +1909,8 @@ for (const scenario of withdrawalScenarios) {
       const receipt = async () => (await cli.request(query, { sourceId: book.sourceId, bookId: book.bookId, action: 'prefetch',
         operationId: first.operationId, expected: { action: 'prefetch', params: first } })).data;
       assert.equal((await receipt()).canResumeOriginal, true);
+      if (scenario.sourceAfterDelete) await setEnabled(false);
+      if (scenario.sourceAfterDelete === 'before delete') await setEnabled(true);
       if (scenario.cold) {
         await coordinator.close();
         coordinator = new SharedDownloadCoordinator(runtime, () => true);
@@ -1569,10 +1926,21 @@ for (const scenario of withdrawalScenarios) {
         foreground.setForeground(true);
         await replayEntered.promise;
       }
-      const control = coordinator.operate(scenario.action, {
-        book, chapterIndexes: scenario.full && scenario.action === 'delete' && !scenario.clearFailure && !waitingTail ? undefined : indexes,
-      });
-      if (scenario.interruptedPause) {
+      const wholeBook = scenario.full && scenario.action === 'delete' && !scenario.clearFailure && !waitingTail;
+      const control = coordinator.operate(scenario.action, { book, chapterIndexes: wholeBook ? undefined : indexes });
+      if (scenario.liveOwner || restoreDuringRecovery) {
+        await assert.rejects(control, (error: unknown) => scenario.liveOwner ? error === ownerBusy :
+          error instanceof ReaderCoreRequestError && error.event.error.code === 'BUSY');
+        const stillPending = await receipt();
+        assert.equal((stillPending.receipt as Payload).phase, 'pending');
+        assert.equal(stillPending.canResumeOriginal, true);
+        assert.deepEqual(successfulSettles, []);
+        assert.equal(coordinator.job(book.sourceId, book.bookId)?.status, 'queued');
+        await coordinator.reconcileReceipts();
+      } else if (scenario.lostSettlement) {
+        await assert.rejects(control, (error: unknown) => error === receiptIo);
+        assert.deepEqual(successfulSettles, [first.operationId]);
+      } else if (scenario.interruptedPause) {
         await assert.rejects(control, (error: unknown) => error === receiptIo);
         await coordinator.operate('pause', { book, chapterIndexes: [2, 3] });
       } else if (scenario.receiptIo) {
@@ -1588,12 +1956,50 @@ for (const scenario of withdrawalScenarios) {
       } else {
         await control;
       }
+      if (scenario.sourceAfterDelete === 'original' || scenario.sourceAfterDelete === 'changed') {
+        await coordinator.reconcileReceipts();
+        const disabled = await receipt();
+        assert.equal((disabled.receipt as Payload).phase, 'pending');
+        assert.equal(disabled.canResumeOriginal, false);
+        assert.deepEqual(ranges, [first]);
+        await setEnabled(true);
+        assert.equal((await receipt()).canResumeOriginal, scenario.sourceAfterDelete === 'original');
+        await coordinator.reconcileReceipts();
+      }
+      if (scenario.sourceAfterDelete && scenario.sourceAfterDelete !== 'original' && !restoreDuringRecovery) {
+        foreground.setForeground(true);
+        await coordinator.reconcileReceipts();
+        await terminal.promise;
+        assert.deepEqual(ranges, [first], 'a stale suspended selection must not be admitted as a new download');
+        assert.equal(((await receipt()).receipt as Payload).phase, 'settled');
+        assert.equal(coordinator.job(book.sourceId, book.bookId)?.status, 'failed');
+        assert.equal(coordinator.job(book.sourceId, book.bookId)?.processedChapters, 3);
+        assert.equal(coordinator.job(book.sourceId, book.bookId)?.completedChapters, 0);
+        if (scenario.sourceAfterDelete === 'changed') {
+          // Republish the same chapter identities for the new source before
+          // explicitly asking to retry just one of the failed chapters.
+          const updated = await cli.request('book.toc', { sourceId: book.sourceId, bookId: book.bookId,
+            tocUrl: session.detailUrl, tocResponse });
+          assert.equal(updated.data.catalogInstalled, true);
+          const retried = Promise.withResolvers<void>();
+          const stop = coordinator.subscribe(({ jobs }) => {
+            if (ranges.length > 1 && (jobs[0]?.status === 'failed' || jobs[0]?.status === 'completed')) retried.resolve();
+          });
+          try {
+            await coordinator.operate('resume', { book, chapterIndexes: [1] });
+            await retried.promise;
+          } finally { stop(); }
+          assert.deepEqual(ranges.map(params => params.chapterRange), [[0, 4], [1, 2]]);
+          assert.equal(coordinator.job(book.sourceId, book.bookId)?.completedChapters, 1);
+        }
+        return;
+      }
       const controlled = await receipt();
       if (scenario.foregroundWithdrawal) {
         assert.equal((controlled.receipt as Payload).phase, 'settled');
       } else {
         assert.equal(ranges.length, 1, 'controls must not replay while in background');
-        if (scenario.action === 'delete' && !scenario.clearFailure) assert.equal((controlled.receipt as Payload).phase, 'settled');
+        if (scenario.action === 'delete' && scenario.full && !scenario.clearFailure) assert.equal((controlled.receipt as Payload).phase, 'settled');
         else assert.equal(controlled.canResumeOriginal, true, 'Core control lineage keeps the original resumable');
       }
       if (!scenario.foregroundWithdrawal) foreground.setForeground(true);
@@ -1618,11 +2024,12 @@ for (const scenario of withdrawalScenarios) {
         const unsubscribe = coordinator.subscribe(check);
         try { check(); await settled.promise; } finally { unsubscribe(); }
       } else if (!scenario.full || scenario.hasTail) await terminal.promise;
-      else {
+      else if (!wholeBook) {
         for (let attempt = 0; attempt < 100 && !successfulSettles.includes(String(first.operationId)); attempt++)
           await new Promise<void>(resolve => setTimeout(resolve, 10));
       }
-      assert.ok(successfulSettles.includes(String(first.operationId)), 'the exact suspended receipt must be settled');
+      if (wholeBook) assert.deepEqual(successfulSettles, [], 'Core settled the cancelled range inside the book clear');
+      else assert.ok(successfulSettles.includes(String(first.operationId)), 'the exact suspended receipt must be settled');
       const settledReceipt = await receipt();
       assert.equal(settledReceipt.canResumeOriginal, false);
       assert.equal((settledReceipt.receipt as Payload).phase, 'settled');
@@ -1649,9 +2056,9 @@ for (const scenario of withdrawalScenarios) {
         assert.equal(rows[0].state, scenario.action === 'pause' ? 'paused' : scenario.action === 'cancel' || scenario.clearFailure ? 'cancelled' : 'missing');
       }
       if (scenario.cold && scenario.clearFailure) assert.equal(ranges[1].operationId, first.operationId);
+      if (scenario.action === 'delete' && !scenario.full && !scenario.clearFailure) assert.deepEqual(ranges[1], first);
       assert.deepEqual(ranges.map(params => params.chapterRange), scenario.hasTail ? [[0, 64], [0, 64], [64, 65]] :
-        scenario.action === 'delete' && !scenario.clearFailure ?
-        (scenario.full ? [[0, 4]] : [[0, 4], [1, 4]]) : [[0, 4], [0, 4]]);
+        scenario.action === 'delete' && scenario.full && !scenario.clearFailure ? [[0, 4]] : [[0, 4], [0, 4]]);
     } finally {
       releaseReplay.resolve();
       foreground.setForeground(true);

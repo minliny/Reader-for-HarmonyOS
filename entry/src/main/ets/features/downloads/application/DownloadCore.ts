@@ -13,6 +13,12 @@ import type { LocalReadingDownloadState } from '../../../common/reading/LocalRea
 
 type ReceiptAction = 'prefetch' | 'pause' | 'resume' | 'cancel' | 'report';
 export type DownloadControl = 'pause' | 'resume' | 'cancel';
+export interface PrefetchRecoveryOptions {
+  background?: boolean;
+  replayPending?: boolean;
+  settlingWithdrawal?: boolean;
+  onInvalidated?: (start: number, end: number) => Promise<void>;
+}
 export interface DownloadIdentity { sourceId: string; bookId: string; }
 export interface DownloadChapterIdentity extends DownloadIdentity { chapterIndex: number; }
 export function downloadChapterKey(chapter: DownloadChapterIdentity): string {
@@ -50,6 +56,8 @@ const PREFETCH_OWNER_POLL_MS = 100;
 export class DownloadReceiptPending extends Error {
   constructor() { super('上次下载尚未取得 Core 完成回执'); }
 }
+
+export class DownloadSourceDisabled extends DownloadReceiptPending {}
 
 export function downloadKey(sourceId: string, bookId: string): string {
   return JSON.stringify([sourceId, bookId]);
@@ -282,7 +290,9 @@ export class DownloadCore {
   }
 
   async recoverTextPrefetch(book: DownloadIdentity, materialize: (data: JsonObject, legacySingle: boolean) => Promise<void>,
-    background: boolean = true, replayPending: boolean = true, current: () => boolean = (): boolean => true): Promise<boolean> {
+    current: () => boolean = (): boolean => true, options: PrefetchRecoveryOptions = {}): Promise<boolean> {
+    const background = options.background !== false;
+    const replayPending = options.replayPending !== false;
     if (await this.finishWithdrawnPrefetch(book, background)) return true;
     const request = background ? this.request : this.requestDirect;
     const scope: OperationScope = { sourceId: book.sourceId, bookId: book.bookId, action: 'prefetch' };
@@ -291,7 +301,21 @@ export class DownloadCore {
     if (head === undefined) { this.inFlight.delete(key); return true; }
     const prior = (await this.query(scope, head.operationId, undefined, request)).receipt;
     if (prior === undefined) throw new DownloadReceiptPending();
-    if (prior.phase === 'settled') { this.inFlight.delete(key); return true; }
+    if (prior.phase === 'settled') {
+      // A settlement reply may have been lost. A prior settled head alone
+      // cannot retire a new request that never reached Core.
+      const sent = this.inFlight.get(key);
+      if (sent?.operationId === head.operationId && sent.sequence === head.sequence) {
+        const exact = (await this.query(scope, sent.operationId, sent.params, request)).receipt;
+        const range = sent.params['chapterRange'];
+        if (!current() || exact?.phase !== 'settled' || exact.binding.sequence !== sent.sequence ||
+          exact.binding.payloadFingerprint !== head.payloadFingerprint || !Array.isArray(range) ||
+          typeof range[0] !== 'number' || typeof range[1] !== 'number') throw new DownloadReceiptPending();
+        await options.onInvalidated?.(range[0], range[1]);
+      }
+      this.inFlight.delete(key);
+      return true;
+    }
     if (prior.data === undefined) throw new DownloadReceiptPending();
     this.assertIdentity(scope, prior.data);
     const timestamp = /^([0-9a-f]{8})-([0-9a-f]{4})-(7d1a|7d1b)-/.exec(head.operationId);
@@ -309,12 +333,27 @@ export class DownloadCore {
         requestedAt: Number.parseInt(timestamp[1] + timestamp[2], 16), operationId: head.operationId, sequence: head.sequence };
       if (pipeline) params['progressEvents'] = true;
       const checked = await this.query(scope, head.operationId, params, request);
-      if (checked.receipt?.phase === 'pending' && !checked.canResumeOriginal) {
+      if (!current() || checked.receipt === undefined) throw new DownloadReceiptPending();
+      if (checked.receipt.phase === 'pending' && !checked.canResumeOriginal) {
+        // Inspect before controlling, including later controls on a deferred range.
+        if (!replayPending && !options.settlingWithdrawal) return false;
         const leases = checked.receipt.data?.['materializations'];
+        // A retained job can replay an exact plan, but it cannot replace
+        // that plan across a restart while the source is disabled.
+        if (!await this.sourceEnabled(book.sourceId, current, request)) {
+          const status = await this.status(book, current, background);
+          if (!current() || status.raw['chapterStatesIncluded'] === false) throw new DownloadReceiptPending();
+          if (this.hasUnpublishedWork(status, range[0], range[1], leases)) {
+            throw new DownloadSourceDisabled();
+          }
+        }
         if (Array.isArray(leases) && leases.length > 0 && checked.receipt.data !== undefined) {
           await materialize(checked.receipt.data, legacySingle);
         }
+        // A live owner or a source restored after the query can still
+        // prevent settlement. Keep the original selection until Core agrees.
         await this.confirm(scope, checked.receipt, request);
+        await options.onInvalidated?.(range[0], range[1]);
         this.inFlight.delete(this.receiptKey(scope));
         this.completedPrefetch.delete(this.receiptKey(scope));
         this.materialized.delete(downloadKey(book.sourceId, book.bookId));
@@ -358,11 +397,54 @@ export class DownloadCore {
       return true;
     }
     await materialize(prior.data, legacySingle);
+    // The original already committed. Losing this ACK must not turn a
+    // normal completion into an invalidated pending range.
+    this.inFlight.delete(key);
     await this.confirm(scope, prior, request);
-    this.inFlight.delete(this.receiptKey(scope));
     this.completedPrefetch.delete(this.receiptKey(scope));
     this.materialized.delete(downloadKey(book.sourceId, book.bookId));
     return true;
+  }
+
+  // InProgress also covers published bodies awaiting Host materialization.
+  // Those can finish offline with the tokens already in the original receipt.
+  private hasUnpublishedWork(status: CacheBookStatus, start: number, end: number, leases: unknown): boolean {
+    const published = new Set<number>();
+    if (Array.isArray(leases)) {
+      for (const lease of leases) {
+        const index = record(lease)?.['chapterIndex'];
+        if (typeof index === 'number') published.add(index);
+      }
+    }
+    let covered = 0;
+    for (const row of status.chapters) {
+      if (row.index < start || row.index >= end) continue;
+      covered++;
+      if (row.state === undefined || row.state === 'queued') return true;
+      if (published.has(row.index)) continue;
+      if (row.state === 'inProgress') return true;
+      if (row.state === 'failed') {
+        // Only Core knows which failures finished the original plan. A
+        // retryable message can equal a terminal label, even at the same
+        // attempt count. Defer to replay unless the budget is exhausted.
+        const attempts = row.raw['attempts'];
+        if (typeof attempts !== 'number' || !Number.isSafeInteger(attempts) || row.maxAttempts === undefined ||
+          row.maxAttempts === 0 || attempts < row.maxAttempts) return true;
+      }
+    }
+    return covered !== end - start;
+  }
+
+  // Disabling a source temporarily invalidates the frozen plan. Settling
+  // would refund its claims and discard the only resumable operation.
+  private async sourceEnabled(sourceId: string, current: () => boolean, request: DownloadRequest): Promise<boolean> {
+    const { data } = await request('source.list', { sourceId, includeBookSource: false },
+      { canDispatch: current, shouldCancel: (): boolean => !current() });
+    const sources = data['sources'];
+    const source = Array.isArray(sources) && sources.length === 1 ? record(sources[0]) : undefined;
+    if (!current() || source === undefined || source['sourceId'] !== sourceId || typeof source['enabled'] !== 'boolean' ||
+      typeof source['sourceVersion'] !== 'string' || source['sourceVersion'].trim().length === 0) throw new DownloadReceiptPending();
+    return source['enabled'];
   }
 
   async finishWithdrawnPrefetch(book: DownloadIdentity, background: boolean = true): Promise<boolean> {
