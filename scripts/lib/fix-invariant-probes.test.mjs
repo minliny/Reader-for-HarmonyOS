@@ -92,6 +92,39 @@ test('P1 probe rejects new orphan test-only production exports and passes when w
   );
 });
 
+test('P1 distinguishes a method read from unrelated local variables on either side', () => {
+  withFixture({
+    'entry/src/main/ets/Owner.ts': 'export class Owner { hasFailure(): boolean { return true; } }',
+    'entry/src/main/ets/Main.ts': 'export const ready = true;',
+    'tests/local.test.ts': 'const hasFailure = false; if (hasFailure) throw new Error();',
+  }, dir => {
+    const local = runProbeCli(dir, 'p1');
+    assert.equal(local.status, 0, local.stderr);
+    assert.match(local.stdout, /P1:PASS/);
+
+    for (const read of ['subject?.hasFailure()', 'subject["hasFailure"]()', 'const { hasFailure: call } = subject; call()']) {
+      writeFileSync(join(dir, 'entry/src/main/ets/Main.ts'), 'export const ready = true;');
+      writeFileSync(join(dir, 'tests/local.test.ts'),
+        "import { Owner as Item } from '../entry/src/main/ets/Owner'; const subject = new Item(); " + read);
+      const direct = runProbeCli(dir, 'p1');
+      assert.equal(direct.status, 1, read + direct.stderr);
+      assert.match(direct.stderr, /Owner\.hasFailure/);
+      writeFileSync(join(dir, 'entry/src/main/ets/Main.ts'), 'const hasFailure = false; export const ready = !hasFailure;');
+      const normal = runProbeCli(dir, 'p1', 'none', ['--json']);
+      assert.equal(normal.status, 0, normal.stderr);
+      assert.deepEqual(JSON.parse(normal.stdout).results[0].ambiguousMethods.map(hit => hit.symbol), ['Owner.hasFailure']);
+      const unused = runProbeCli(dir, 'p1', 'none', ['--strict-baseline']);
+      assert.equal(unused.status, 1, read + unused.stderr);
+      assert.match(unused.stderr, /Owner\.hasFailure/);
+    }
+    writeFileSync(join(dir, 'entry/src/main/ets/Main.ts'),
+      "import { Owner } from './Owner'; export const ready = new Owner()['hasFailure']();");
+    const wired = runProbeCli(dir, 'p1', 'none', ['--strict-baseline']);
+    assert.equal(wired.status, 0, wired.stderr);
+    assert.match(wired.stdout, /P1:PASS/);
+  });
+});
+
 test('P2 probe enforces detailUrl: *.bookId ratchet and blocks unfiltered loadAll vs binding.revision() comparison (isolated CLI)', () => {
   withFixture(
     {

@@ -118,18 +118,41 @@ function collectAstContext(rootDir, parser) {
   return { ts, rootDir, etsRoot, prodFiles, testFiles };
 }
 
-function countIdentifiers(ts, files) {
+function collectReferences(ts, files) {
   const counts = new Map();
+  const methods = new Map();
+  const reads = new Set();
+  const addRead = name => {
+    if (ts.isComputedPropertyName(name)) {
+      if (ts.isStringLiteralLike(name.expression)) reads.add(name.expression.text);
+    } else if (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) reads.add(name.text);
+  };
   for (const { sf } of files) {
     const visit = (node) => {
       if (ts.isIdentifier(node)) {
         counts.set(node.text, (counts.get(node.text) ?? 0) + 1);
       }
+      // Only a member read is evidence for a method. A local variable
+      // with the same spelling must neither create nor hide a finding.
+      if (ts.isMethodDeclaration(node) && ts.isIdentifier(node.name)) {
+        methods.set(node.name.text, (methods.get(node.name.text) ?? 0) + 1);
+      } else if (ts.isPropertyAccessExpression(node)) {
+        addRead(node.name);
+      } else if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) {
+        addRead(node.argumentExpression);
+      } else if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+          ts.isObjectLiteralExpression(node.left)) {
+        for (const property of node.left.properties) {
+          if (property.name) addRead(property.name);
+        }
+      } else if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent) && !node.dotDotDotToken) {
+        addRead(node.propertyName ?? node.name);
+      }
       ts.forEachChild(node, visit);
     };
     visit(sf);
   }
-  return counts;
+  return { counts, methods, reads };
 }
 
 function hasExportModifier(ts, node) {
@@ -170,10 +193,10 @@ function collectLexicalVarBindings(ts, fromNode) {
 }
 
 /** P1: Detect exported production functions/methods referenced only by tests/. */
-export function scanOrphanProductionExports(ctx) {
+export function scanOrphanProductionExports(ctx, ambiguousMethods = []) {
   const { ts, prodFiles, testFiles } = ctx;
-  const prodCounts = countIdentifiers(ts, prodFiles);
-  const testCounts = countIdentifiers(ts, testFiles);
+  const prod = collectReferences(ts, prodFiles);
+  const tests = collectReferences(ts, testFiles);
   const orphans = [];
 
   for (const { rel, sf } of prodFiles) {
@@ -182,7 +205,7 @@ export function scanOrphanProductionExports(ctx) {
       if (!hasExportModifier(ts, stmt)) continue;
       if (ts.isFunctionDeclaration(stmt) && stmt.name) {
         const name = stmt.name.text;
-        if ((prodCounts.get(name) ?? 0) === 1 && (testCounts.get(name) ?? 0) >= 1) {
+        if (prod.counts.get(name) === 1 && tests.counts.has(name)) {
           orphans.push({ id: `${rel}#${name}`, file: rel, line: lineNumber(sf, stmt), symbol: name, kind: 'function' });
         }
       } else if (isOwnerDeclaration(ts, stmt) && stmt.members) {
@@ -191,8 +214,12 @@ export function scanOrphanProductionExports(ctx) {
           if (!ts.isMethodDeclaration(member) || !member.name || !ts.isIdentifier(member.name)) continue;
           const name = member.name.text;
           if (hasPrivateModifier(ts, member) || LIFECYCLE_METHODS.has(name)) continue;
-          if ((prodCounts.get(name) ?? 0) === 1 && (testCounts.get(name) ?? 0) >= 1) {
-            orphans.push({
+          if (prod.methods.get(name) === 1 && !prod.reads.has(name) && tests.reads.has(name)) {
+            // Keep the existing uniqueness criterion for the normal gate.
+            // Surface collisions separately instead of treating a local
+            // binding in production as proof of a real consumer.
+            const findings = prod.counts.get(name) === 1 ? orphans : ambiguousMethods;
+            findings.push({
               id: `${rel}#${owner}.${name}`,
               file: rel,
               line: lineNumber(sf, member),
@@ -224,7 +251,9 @@ function evaluateSetBaseline({ observed, allowedIds, strictBaseline, probeName, 
 /** P1: Enforce monotonic baseline on orphan test-only production exports. */
 export function probeOrphanProductionExports(ctx, baseline = {}, { strictBaseline = false } = {}) {
   const allowedIds = new Set(baseline.orphanProductionExports ?? []);
-  const observed = scanOrphanProductionExports(ctx);
+  const ambiguousMethods = [];
+  const observed = scanOrphanProductionExports(ctx, ambiguousMethods);
+  if (strictBaseline) observed.push(...ambiguousMethods);
   const { staleBaselineEntries, headroom, violations } = evaluateSetBaseline({
     observed,
     allowedIds,
@@ -235,6 +264,7 @@ export function probeOrphanProductionExports(ctx, baseline = {}, { strictBaselin
 
   return {
     probe: 'P1',
+    ambiguousMethods,
     ok: violations.length === 0,
     observedCount: observed.length,
     baselineCount: allowedIds.size,
@@ -792,6 +822,9 @@ function main(argv) {
   if (values.json) {
     console.log(JSON.stringify(summary, null, 2));
   } else if (summary.ok) {
+    for (const candidate of summary.results[0]?.ambiguousMethods ?? []) {
+      console.warn(`P1 review: ${candidate.id} has an unrelated or unresolved namesake in production`);
+    }
     const counts = summary.results.map(r => `${r.probe}:PASS`).join(' ');
     console.log(`Fix invariant probes PASS (${counts}; headroom=${summary.headroom})`);
   } else {
