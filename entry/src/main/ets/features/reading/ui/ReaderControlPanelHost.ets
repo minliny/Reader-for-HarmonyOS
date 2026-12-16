@@ -320,6 +320,8 @@ export struct ReaderControlPanel {
         editorCurrent: (module: 'search' | 'directory' | 'tts'): boolean => activeSurface() && this.motion.secondaryModuleInputEnabled(module),
         temporaryLayer: (module: string): ((active: boolean, kind?: ReaderControlTemporaryInputKind, endEditing?: () => void | Promise<void>) => void) =>
           isMoreSheet ? (active: boolean): void => {
+            // Closing may release its own editor, never an editor opened by a later sheet.
+            if (opening !== this.moreSheetGeneration) return;
             const dispatch = resolveMoreSheetTemporaryLayerDispatch(activeSurface(), this.moreSheetMode, module, active);
             if (!dispatch.accept) return;
             this.moreEditorOpen = dispatch.moreEditorOpen;
