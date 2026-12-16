@@ -69,7 +69,7 @@ import type { ReaderReadingLayoutSnapshot } from './ReaderLayoutGeometry';
 import type { ReaderPageTurnDirection } from './ReaderPageGestureState';
 import { readerControlContentLocation, readerControlHostVisible } from '../presentation/ReaderControlState';
 import { readerStatusBarTemporarilyVisible } from '../presentation/ReaderPagePresentationModels';
-import type { ReadingSessionResources } from './ReadingSessionContext';
+import type { ReaderViewportInputs } from './ReadingSessionContext';
 
 export interface ReaderViewportEffects {
   readonly rememberWindowLayout: (layout: ReadingWindowLayoutInput) => void;
@@ -97,7 +97,7 @@ export interface ReaderViewportEffects {
 
 /** Owns viewport layout geometry, reader appearance/settings/window policy/brightness and Chinese conversion/replace reloads. */
 export class ReaderViewportAndPrefsController {
-  private readonly ctx: ReadingSessionResources;
+  private readonly ctx: ReaderViewportInputs;
   private readonly effects: ReaderViewportEffects;
   private appearanceGatewayValue: ReaderAppearanceGateway | undefined = undefined;
   private settingsGatewayValue: ReaderSettingsGateway | undefined = undefined;
@@ -118,7 +118,7 @@ export class ReaderViewportAndPrefsController {
   private deferredWindowSettings: ReaderSettingsSnapshot | undefined = undefined;
   private conversionLoaded: boolean = false;
 
-  constructor(ctx: ReadingSessionResources, effects: ReaderViewportEffects) {
+  constructor(ctx: ReaderViewportInputs, effects: ReaderViewportEffects) {
     this.ctx = ctx;
     this.effects = effects;
   }

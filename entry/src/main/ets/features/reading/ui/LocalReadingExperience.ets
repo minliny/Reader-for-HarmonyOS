@@ -117,7 +117,7 @@ import {
 import { ReaderPageChromeAndContinuousController } from './ReaderPageChromeAndContinuousController';
 import { readerPageBottomJustifyGap } from './ReaderPageChromeLayout';
 import { readerPageOpensChapter } from './ReaderPhysicalPaginationOwner';
-import { ReaderPageGeometryHost } from './ReaderPageGeometryHost';
+import { type ReaderBookKeyRoute, ReaderPageGeometryHost } from './ReaderPageGeometryHost';
 import type { ReaderPageTurnDirection } from './ReaderPageGestureState';
 import { ReaderPageTurnRenderPage } from './ReaderPageTurnStage';
 import { planReaderTtsFollowPage, ReaderTtsPageFollow, type ReaderTtsFollowTarget } from './ReaderTtsPageFollow';
@@ -152,7 +152,7 @@ const LOCAL_READING_SOURCE_ID = 'local';
 type ReaderTurnPageChromeProjection = (chapterIndex: number, title: string, start: number, end: number,
   map: ReadingSurfaceLayoutMap | undefined) => ReaderPageChromeSnapshot;
 
-export function currentReaderTurnRenderPage(render: ReadingRenderState, route: ReadingSessionRoute,
+export function currentReaderTurnRenderPage(render: ReadingRenderState, route: ReaderBookKeyRoute,
   chrome: ReaderTurnPageChromeProjection, bookmark: () => ReaderPageBookmarkSnapshot): ReaderPageTurnRenderPage {
   const facts = render.published;
   const page = facts.currentPage;

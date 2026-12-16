@@ -35,10 +35,12 @@ export interface ReaderPageLayoutRoute {
   readonly uiContext: () => UIContext;
 }
 
-export interface ReaderPageGeometryRoute extends ReaderPageLayoutRoute {
+export interface ReaderBookKeyRoute {
   readonly sourceId: () => string;
   readonly bookId: () => string;
 }
+
+export interface ReaderPageGeometryRoute extends ReaderPageLayoutRoute, ReaderBookKeyRoute {}
 
 export function firstReaderParagraphStart(chapter: ReadingSessionChapter, bookKind: string | undefined): number {
   const ranges = collectReadingParagraphUtf16Ranges(chapter.content, readingParagraphBoundaryMode(chapter.sourceId, bookKind));
