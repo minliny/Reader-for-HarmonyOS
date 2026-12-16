@@ -1,9 +1,9 @@
-// Node also emits an aggregate summary without a file. Only credit a worker
-// whose own test cases passed, independent of stdout and the selection plan.
-export default async function* passingFiles(events) {
+// Node's file-less aggregate can include a synthetic pass for an empty file.
+// Only worker summaries identify the tests that ran in each selected file.
+export default async function* fileEvidence(events) {
   for await (const { type, data } of events) {
-    if (type === 'test:summary' && data.file && data.counts.passed > 0) {
-      yield JSON.stringify(data.file) + '\n';
+    if (type === 'test:summary' && data.file) {
+      yield JSON.stringify({ file: data.file, counts: data.counts }) + '\n';
     }
   }
 }

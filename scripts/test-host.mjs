@@ -329,100 +329,80 @@ function writeTestReport(reportPath, payload) {
   writeFileSync(resolved, JSON.stringify(payload, null, 2) + '\n');
 }
 
-function stripAnsiAndCr(text) {
-  const esc = '\u001b';
-  const ansiRe = new RegExp(`${esc}\\[[0-9;?]*[ -/]*[@-~]|${esc}\\][^\\u0007]*\\u0007`, 'g');
-  return text.replace(ansiRe, '').replace(/\r/g, '');
-}
-
-function parseNodeTestSpecSummary(stdoutText) {
-  const cleanText = stripAnsiAndCr(stdoutText);
-  const extractLast = (label) => {
-    const matches = [...cleanText.matchAll(new RegExp(`^ℹ\\s+${label}\\s+(\\d+)\\s*$`, 'gm'))];
-    if (matches.length === 0) return 0;
-    return Number(matches[matches.length - 1][1]);
-  };
-  return {
-    totalTests: extractLast('tests'),
-    passedTests: extractLast('pass'),
-    failedTests: extractLast('fail'),
-    skippedTests: extractLast('skipped'),
-  };
-}
-
 function runNodeTestSuite(nodeArgs, testEnv) {
   const selected = nodeArgs.slice(nodeArgs.indexOf('--test') + 1);
-  if (testEnv.READER_HOST_TEST_TIER !== 't1') {
-    return { ...runNodeTests(nodeArgs, testEnv), executed: selected };
+  const expected = new Set();
+  const counts = { totalTests: 0, passedTests: 0, failedTests: 0, skippedTests: 0 };
+  const executed = [];
+  const fail = (failStatus, invalidReason, status = 1) => ({
+    status, counts, executed, failStatus, invalidReason,
+  });
+  for (const file of selected) {
+    if (expected.has(file)) return fail('FAIL_INCOMPLETE_FILES', `Duplicate test selection: ${file}`);
+    expected.add(file);
   }
-  const directory = mkdtempSync(join(tmpdir(), 'reader-t1-'));
+
+  const directory = mkdtempSync(join(tmpdir(), 'reader-host-'));
   try {
     const path = join(directory, 'files.ndjson');
-    const run = runNodeTests([
+    // A child may exit before the reporter opens its destination.
+    writeFileSync(path, '');
+    const result = spawnSync(process.execPath, [
+      '--test-reporter=spec',
       '--test-reporter-destination=stdout',
       '--test-reporter=./scripts/lib/t1-file-evidence.mjs',
       '--test-reporter-destination=' + path,
       ...nodeArgs,
-    ], testEnv);
-    const executed = readFileSync(path, 'utf8').split('\n').filter(Boolean)
-      .map(line => relative(root, JSON.parse(line)).split(sep).join('/')).sort();
-    if (run.status === 0) {
-      const observed = new Set(executed);
-      const missing = selected.filter(file => !observed.has(file));
-      if (missing.length || executed.length !== selected.length) {
-        return {
-          status: 1, counts: run.counts, executed, failStatus: 'FAIL_INCOMPLETE_FILES',
-          invalidReason: missing.length ? `T1 files with no passing test: ${missing.join(', ')}` : 'Unexpected T1 worker summaries',
-        };
+    ], { cwd: root, encoding: 'utf8', env: testEnv, maxBuffer: 64 * 1024 * 1024 });
+    if (result.stdout) process.stdout.write(result.stdout);
+    if (result.stderr) process.stderr.write(result.stderr);
+    if (result.error) return fail('FAIL', result.error.message);
+
+    // Node's aggregate counts an empty file as one pass. Only use real worker
+    // summaries, including on failures, and never credit a selected path by default.
+    const observed = new Map();
+    for (const line of readFileSync(path, 'utf8').split('\n').filter(Boolean)) {
+      const worker = JSON.parse(line);
+      const file = relative(root, worker.file).split(sep).join('/');
+      if (!expected.has(file) || observed.has(file)) {
+        return fail('FAIL_INCOMPLETE_FILES', `Unexpected or duplicate worker summary: ${file}`);
       }
+      observed.set(file, worker.counts);
+      counts.totalTests += worker.counts.tests;
+      counts.passedTests += worker.counts.passed;
+      counts.failedTests += worker.counts.failed;
+      counts.skippedTests += worker.counts.skipped;
+      if (worker.counts.passed > 0) executed.push(file);
     }
-    return { ...run, executed };
+    executed.sort();
+    if (result.status !== 0) {
+      return fail('FAIL', result.signal ? `received ${result.signal}` : undefined, result.status ?? 1);
+    }
+    if (counts.totalTests === 0) {
+      return fail('FAIL_EMPTY_TESTS', 'executed 0 test cases across selected files');
+    }
+    if (counts.skippedTests >= counts.totalTests) {
+      return fail('FAIL_ALL_SKIPPED', `all ${counts.totalTests} executed test case(s) were skipped`);
+    }
+    if (counts.passedTests === 0) {
+      return fail('FAIL_ZERO_PASSED', `executed ${counts.totalTests} test case(s) with 0 passed (all skipped, todo, or cancelled)`);
+    }
+    // T1 requires a pass per file. Only an actual, non-empty set of skipped
+    // cases can exempt a worker on another tier, never an empty suite.
+    const strict = testEnv.READER_HOST_TEST_TIER === 't1';
+    const missing = selected.filter(file => {
+      const summary = observed.get(file);
+      if (!summary || summary.tests === 0) return true;
+      return summary.passed === 0 && (strict || summary.skipped !== summary.tests);
+    });
+    if (missing.length > 0) {
+      const reason = strict ? 'T1 files with no passing test' : 'Files with no test evidence';
+      return fail('FAIL_INCOMPLETE_FILES', `${reason}: ${missing.join(', ')}`);
+    }
+    return { status: 0, counts, executed, failStatus: 'PASS' };
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
-}
-
-function runNodeTests(nodeArgs, testEnv) {
-  const args = ['--test-reporter=spec', ...nodeArgs];
-  const result = spawnSync(process.execPath, args, {
-    cwd: root,
-    encoding: 'utf8',
-    env: testEnv,
-    maxBuffer: 64 * 1024 * 1024,
-  });
-  if (result.stdout) process.stdout.write(result.stdout);
-  if (result.stderr) process.stderr.write(result.stderr);
-  if (result.error) throw result.error;
-  const counts = parseNodeTestSpecSummary(result.stdout ?? '');
-  const status = result.status ?? 1;
-  if (status !== 0) {
-    return { status, counts, invalidReason: undefined, failStatus: 'FAIL' };
-  }
-  if (counts.totalTests === 0) {
-    return {
-      status: 1,
-      counts,
-      invalidReason: 'executed 0 test cases across selected files',
-      failStatus: 'FAIL_EMPTY_TESTS',
-    };
-  }
-  if (counts.skippedTests >= counts.totalTests) {
-    return {
-      status: 1,
-      counts,
-      invalidReason: `all ${counts.totalTests} executed test case(s) were skipped`,
-      failStatus: 'FAIL_ALL_SKIPPED',
-    };
-  }
-  if (counts.passedTests <= 0) {
-    return {
-      status: 1,
-      counts,
-      invalidReason: `executed ${counts.totalTests} test case(s) with 0 passed (all skipped, todo, or cancelled)`,
-      failStatus: 'FAIL_ZERO_PASSED',
-    };
-  }
-  return { status: 0, counts, invalidReason: undefined, failStatus: 'PASS' };
 }
 
 function runNodeScript(nodeArgs, testEnv) {

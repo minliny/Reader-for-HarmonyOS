@@ -524,6 +524,111 @@ test('deleting a feature file keeps its cross-domain imports and explicit reads 
   assert.ok(!selectedFiles.includes('tests/source-switch/cursor-stale-retry.test.ts'));
 });
 
+function runEvidenceFixture(dir, args, preload = []) {
+  const report = join(dir, 'evidence.json');
+  rmSync(report, { force: true });
+  const run = spawnSync(process.execPath, [
+    ...preload, 'scripts/test-host.mjs', ...args, '--require-non-empty', '--report-json', report,
+  ], { cwd: dir, encoding: 'utf8', env: childEnv() });
+  assert.ifError(run.error);
+  return { run, report: JSON.parse(readFileSync(report, 'utf8')) };
+}
+
+test('T0 and all credit only workers with a passing case, allowing conditional skips beside passes', t => {
+  const dir = createIsolatedHostFixture();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const skipped = 'tests/manga/device-only.test.ts';
+  const device = "import test from 'node:test'; test.skip('device only', () => {});";
+  writeFileSync(join(dir, skipped), device);
+  const { run, report } = runEvidenceFixture(dir, ['--domain', 'manga', '--tier', 't0']);
+  assert.equal(run.status, 0, run.stderr + run.stdout);
+  assert.equal(report.status, 'PASS');
+  assert.ok(report.selectedFiles.includes(skipped));
+  assert.equal(report.skippedTests, 1);
+  assert.deepEqual(report.executedFiles, ['tests/manga/manga-check.test.ts']);
+  const optional = 'scripts/lib/device-only.test.mjs';
+  writeFileSync(join(dir, optional), device);
+  const combined = runEvidenceFixture(dir, ['--all', '--skip-sdk-gates']);
+  assert.equal(combined.run.status, 0, combined.run.stderr + combined.run.stdout);
+  assert.equal(combined.report.status, 'PASS');
+  assert.equal(combined.report.skippedTests, 2);
+  assert.ok(combined.report.selectedFiles.includes(skipped));
+  assert.equal(combined.report.executedFiles.includes(skipped), false);
+  assert.ok(combined.report.scriptsLibFiles.includes(optional));
+  assert.deepEqual(combined.report.executedScriptsLibFiles, [
+    'scripts/lib/hap-delivery-evidence.test.mjs', 'scripts/lib/sample-t0.test.mjs',
+  ]);
+});
+
+test('an empty file earns neither a successful case nor file credit beside a real worker', t => {
+  const dir = createIsolatedHostFixture();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const empty = 'tests/manga/empty.test.ts';
+  writeFileSync(join(dir, empty), 'export const unused = 1;');
+  const args = ['--domain', 'manga', '--tier', 't0'];
+  const { run, report } = runEvidenceFixture(dir, args);
+  assert.equal(run.status, 1, run.stderr + run.stdout);
+  assert.match(run.stderr, /no test evidence.*empty\.test\.ts/);
+  assert.equal(report.status, 'FAIL_INCOMPLETE_FILES');
+  assert.deepEqual(report.executedFiles, ['tests/manga/manga-check.test.ts']);
+  assert.equal(report.totalTests, 1);
+  assert.equal(report.passedTests, 1);
+  // An empty suite does emit a summary, with zero cases.
+  writeFileSync(join(dir, empty), "import { describe } from 'node:test'; describe('empty', () => {});");
+  const suite = runEvidenceFixture(dir, args);
+  assert.equal(suite.run.status, 1, suite.run.stderr + suite.run.stdout);
+  assert.match(suite.run.stderr, /no test evidence.*empty\.test\.ts/);
+  assert.equal(suite.report.status, 'FAIL_INCOMPLETE_FILES');
+  assert.deepEqual(suite.report.executedFiles, ['tests/manga/manga-check.test.ts']);
+  writeFileSync(join(dir, empty), 'export const unused = 1;');
+  rmSync(join(dir, 'tests/manga/manga-check.test.ts'));
+  const only = runEvidenceFixture(dir, args);
+  assert.equal(only.run.status, 1, only.run.stderr + only.run.stdout);
+  assert.match(only.run.stderr, /executed 0 test cases/);
+  assert.equal(only.report.status, 'FAIL_EMPTY_TESTS');
+  assert.deepEqual(only.report.executedFiles, []);
+  assert.equal(only.report.totalTests, 0);
+  assert.equal(only.report.passedTests, 0);
+});
+
+test('abnormal worker exit cannot borrow execution from a passing scripts/lib sibling', t => {
+  const dir = createIsolatedHostFixture();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const broken = 'scripts/lib/crash.test.mjs';
+  writeFileSync(join(dir, broken), "console.error('fixture: crash before tests'); process.exit(23);");
+  const { run, report } = runEvidenceFixture(dir, ['--scripts-lib', '--tier', 't0', '--skip-sdk-gates']);
+  assert.equal(run.status, 1);
+  assert.match(run.stdout + run.stderr, /fixture: crash before tests/);
+  assert.equal(report.status, 'FAIL');
+  assert.ok(report.scriptsLibFiles.includes(broken));
+  assert.deepEqual(report.executedScriptsLibFiles, ['scripts/lib/sample-t0.test.mjs']);
+  assert.equal(report.passedTests, 1);
+});
+
+test('duplicate file selection is rejected before Node can silently collapse the inputs', t => {
+  const dir = createIsolatedHostFixture();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  // Supply duplicate directory entries at the filesystem boundary. Run the real selector and CLI.
+  writeFileSync(join(dir, 'duplicate.mjs'), [
+    "import fs from 'node:fs';",
+    "import { basename } from 'node:path';",
+    "import { syncBuiltinESMExports } from 'node:module';",
+    'const read = fs.readdirSync;',
+    'fs.readdirSync = (path, ...args) => {',
+    '  const files = read(path, ...args);',
+    "  return typeof path === 'string' && basename(path) === 'manga' ? files.concat(files) : files;",
+    '};',
+    'syncBuiltinESMExports();',
+  ].join('\n'));
+  const { run, report } = runEvidenceFixture(dir, ['--domain', 'manga'], ['--import', './duplicate.mjs']);
+  assert.equal(run.status, 1, run.stderr + run.stdout);
+  assert.match(run.stderr, /duplicate.*manga-check\.test\.ts/i);
+  assert.equal(report.status, 'FAIL_INCOMPLETE_FILES');
+  assert.equal(report.selectedFiles.length, 2);
+  assert.deepEqual(report.executedFiles, []);
+  assert.equal(report.totalTests, 0);
+});
+
 test('T1 evidence cannot credit a skipped or empty file on the strength of another passing file', t => {
   const dir = createIsolatedHostFixture();
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -709,6 +814,7 @@ test('CLI negative cases fail loudly with deterministic exit codes and clear fai
     assert.equal(skipJson.status, 'FAIL_ALL_SKIPPED');
     assert.equal(skipJson.totalTests, 1);
     assert.equal(skipJson.skippedTests, 1);
+    assert.deepEqual(skipJson.executedFiles, []);
 
     // Direct unit check on validateHostTestReport for all-skipped status and tampered empty selectedFiles.
     const validation = validateHostTestReport(skipJson, { domains: ['manga'], selectedFiles: ['tests/manga/manga-check.test.ts'] });
@@ -759,6 +865,7 @@ test('CLI negative cases fail loudly with deterministic exit codes and clear fai
     assert.equal(todoJson.status, 'FAIL_ZERO_PASSED');
     assert.equal(todoJson.totalTests, 1);
     assert.equal(todoJson.passedTests, 0);
+    assert.deepEqual(todoJson.executedFiles, []);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
