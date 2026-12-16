@@ -1602,9 +1602,9 @@
   "dedicatedExceptions": [
     {
       "id": "DEDICATED-SOURCE-SWITCH-COMPLETION",
-      "file": "entry/src/main/ets/features/source/ui/SourceSwitchCompletionOverlay.ets",
-      "owner": "SourceSwitchCompletionOverlay",
-      "member": "build",
+      "file": "entry/src/main/ets/features/reading/ui/ReaderReadingSurfaceHost.ets",
+      "owner": "ReaderMountedReadingScene",
+      "member": "sourceSwitchOverlay",
       "category": "换源已确认后的纸面过渡",
       "effectiveHost": "由当前 reader 的原 source-switch completion presentation/身份承载，沿当前阅读纸色。",
       "retireRule": "当前阅读会话控制纸面过渡的透明度及退场，减少动效时沿用阅读会话的原规则。",

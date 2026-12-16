@@ -14,17 +14,16 @@
     "manga->reading": 6,
     "manga->source": 2,
     "reading->bookshelf": 2,
-    "reading->downloads": 1,
     "reading->manga": 6,
     "reading->settings": 4,
-    "reading->source": 4,
+    "reading->source": 3,
     "search->reading": 2,
     "settings->bookshelf": 2,
     "settings->downloads": 1,
     "settings->reading": 3,
     "settings->sync": 2,
     "source->manga": 2,
-    "source->reading": 2,
+    "source->reading": 1,
     "source->search": 1,
     "source->settings": 2,
     "sync->bookshelf": 3
@@ -87,9 +86,6 @@
     "features/reading/application/ReadingOfflineHost.ts": {
       "reading->manga": 1
     },
-    "features/reading/presentation/ReaderDirectoryOperations.ts": {
-      "reading->downloads": 1
-    },
     "features/reading/ui/LocalReadingExperience.ets": {
       "reading->settings": 1
     },
@@ -97,7 +93,7 @@
       "reading->manga": 1
     },
     "features/reading/ui/ReaderReadingSurfaceHost.ets": {
-      "reading->source": 2
+      "reading->source": 1
     },
     "features/reading/ui/ReaderShell.ets": {
       "reading->manga": 1,
@@ -129,9 +125,6 @@
     },
     "features/source/application/SourceSwitchHost.ts": {
       "source->manga": 2,
-      "source->reading": 1
-    },
-    "features/source/ui/SourceSwitchCompletionOverlay.ets": {
       "source->reading": 1
     },
     "features/sync/application/SyncGateway.ts": {
