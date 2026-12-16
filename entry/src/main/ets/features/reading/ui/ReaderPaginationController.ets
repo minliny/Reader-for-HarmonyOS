@@ -157,9 +157,6 @@ export class ReaderPaginationController {
     clear: (timer: number): void => clearTimeout(timer),
   };
 
-  // Published chapter & page state
-
-
   // Working measurement state
   private activeLayoutMap: ReadingSurfaceLayoutMap | undefined = undefined;
   private activeRanges: ParagraphRange[] = [];
@@ -396,24 +393,7 @@ export class ReaderPaginationController {
 
   private retireSupersededMeasurement(): ((error: Error) => void) | undefined {
     const supersededOnError = this.work.pendingAdjacentJob?.onError;
-    const wasCanonicalEndWalk = this.work.pendingAdjacentJob?.canonicalEndWalk === true;
-    const hadActiveWork = supersededOnError !== undefined ||
-      this.work.previousChapterMeasurement !== undefined ||
-      this.previousChapterLayoutPreparation !== undefined ||
-      this.work.activeChapter !== undefined;
-    this.work.pendingAdjacentJob = undefined;
-    this.work.previousChapterMeasurement = undefined;
-    this.previousChapterLayoutPreparation?.();
-    this.previousChapterLayoutPreparation = undefined;
-    if (hadActiveWork) {
-      this.activePlaybackCurrent = undefined;
-      this.retireActiveMeasurementState();
-      this.work.activeChapter = undefined;
-    }
-    if (wasCanonicalEndWalk) {
-      this.physicalPagination.draft = undefined;
-      this.syncPublishedState();
-    }
+    if (this.work.busy || this.previousChapterLayoutPreparation !== undefined) this.cancelMeasurementRequests();
     return supersededOnError;
   }
 
@@ -704,6 +684,7 @@ export class ReaderPaginationController {
   }
 
   private retireActiveMeasurementState(): void {
+    this.measurementCoordinator.clearDeferredRequest();
     this.releaseAbortedTrialResources();
     this.measurementRun.cancelDeadline();
     this.pendingImage = undefined;
@@ -739,6 +720,16 @@ export class ReaderPaginationController {
   }
 
   // ---- Core measurement loop ----
+
+  resumeDeferredMeasurement(): void {
+    const lifecycle = this.activeLifecycleToken;
+    this.measurementCoordinator.resumeDeferred(
+      this.work.activeChapter !== undefined && !this.ctx.renderState.pageTurn.pageTurnSettlementActive &&
+        this.isMeasurementCurrent(this.activeMeasurementGeneration, this.activeSelectionToken, lifecycle),
+      (): void => this.invalidatePaginationDraft(),
+      (): void => this.beginMeasurement(lifecycle),
+    );
+  }
 
   beginMeasurement(lifecycleToken: number): void {
     const startHost: ReadingMeasurementStartHost = {
@@ -1939,7 +1930,6 @@ export class ReaderPaginationController {
     if (this.work.pendingAdjacentJob === undefined && this.work.previousChapterMeasurement === undefined &&
       this.previousChapterLayoutPreparation === undefined) return;
     this.cancelMeasurementRequests();
-    this.work.activeChapter = undefined;
   }
 
   private cancelMeasurementRequests(): void {
@@ -1950,18 +1940,19 @@ export class ReaderPaginationController {
     this.previousChapterLayoutPreparation?.();
     this.previousChapterLayoutPreparation = undefined;
     this.retireActiveMeasurementState();
-    if (wasCanonicalEndWalk) {
-      this.physicalPagination.draft = undefined;
-      this.syncPublishedState();
-    }
+    this.work.activeChapter = undefined;
+    if (wasCanonicalEndWalk) this.invalidatePaginationDraft();
+  }
+
+  private invalidatePaginationDraft(): void {
+    this.physicalPagination.draft = undefined;
+    this.syncPublishedState();
   }
 
   invalidateMeasurements(): void {
     this.cancelMeasurementRequests();
-    this.work.activeChapter = undefined;
     this.activePreparationGeneration += 1;
-    this.physicalPagination.draft = undefined;
-    this.syncPublishedState();
+    this.invalidatePaginationDraft();
   }
 
   reset(): void {

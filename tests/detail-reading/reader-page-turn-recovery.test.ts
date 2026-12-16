@@ -427,6 +427,7 @@ async function createControllerFixture(options: {
       measurePageAt: () => undefined,
       observeChapterTransition: () => undefined,
       flushDeferredImages: () => undefined,
+      resumeDeferredMeasurement: () => undefined,
       reprojectChapter: () => undefined,
     },
   );
@@ -882,6 +883,45 @@ test('Atomic resetTurnSettlement fences stale finishPresentation and preserves r
     assert.equal(simFx.renderState.pageTurn.pageTurnSettlementActive, true);
     assert.equal(simFx.settlementObj().prepared, undefined);
   } finally {
+    hooks.deregister();
+  }
+});
+
+test('a turn keeps the next preparation queued until rollback releases the measurement lane', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const hooks = createRecoveryHooks();
+  try {
+    const h = await createControllerFixture();
+    assert.equal(h.controller.start('next', h.makePrepared()).kind, 'started');
+    const generation = h.nativeMock.calls.startProgrammatic.at(-1)!.generation;
+    h.controller.enqueuePreparation('next');
+    assert.equal(h.effectCalls.prepareNeighbour, 0);
+    assert.equal(h.controller.rollbackUncommittedBookTurnSettlement(), true);
+    h.nativeMock.emit(h.events.BOOK_TURN_EVENT_ROLLBACK_COMPLETE, generation);
+    h.flushFrames();
+    assert.equal(h.renderState.pageTurn.pageTurnSettlementActive, false);
+    assert.equal(h.effectCalls.prepareNeighbour, 1);
+  } finally {
+    t.mock.timers.reset();
+    hooks.deregister();
+  }
+});
+
+test('preparation blocked by settlement and background restarts when the reader returns', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const hooks = createRecoveryHooks();
+  try {
+    const h = await createControllerFixture();
+    assert.equal(h.controller.start('next', h.makePrepared()).kind, 'started');
+    h.controller.enqueuePreparation('next');
+    h.setForeground(false);
+    h.controller.suspendBookTurnSurface();
+    assert.equal(h.effectCalls.prepareNeighbour, 0);
+    h.setForeground(true);
+    h.controller.mount();
+    assert.equal(h.effectCalls.prepareNeighbour, 1);
+  } finally {
+    t.mock.timers.reset();
     hooks.deregister();
   }
 });

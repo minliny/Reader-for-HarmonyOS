@@ -92,6 +92,29 @@ function pageLabel(ordinal: ReaderPageOrdinal | undefined, separator: string): s
   return total !== undefined && Number.isSafeInteger(total) && total >= current ? `${current}${separator}${total}` : `${current}`;
 }
 
+export interface ReaderPageTurnPages<TPage> {
+  readonly revision: number;
+  readonly bookmarkRevision: number;
+  readonly current: TPage;
+  readonly previous: TPage | undefined;
+  readonly next: TPage | undefined;
+}
+
+/** Both slots read one set of pages until the content or bookmark presentation changes. */
+export function readerPageTurnPages<TPage>(
+  cached: ReaderPageTurnPages<TPage> | undefined, revision: number, bookmarkRevision: number,
+  empty: TPage, current: () => TPage, previous: () => TPage | undefined, next: () => TPage | undefined,
+): ReaderPageTurnPages<TPage> {
+  if (cached !== undefined && cached.revision === revision && cached.bookmarkRevision === bookmarkRevision) return cached;
+  return {
+    revision,
+    bookmarkRevision,
+    current: revision >= 0 ? current() : empty,
+    previous: revision >= 0 ? previous() : undefined,
+    next: revision >= 0 ? next() : undefined,
+  };
+}
+
 export function readerPageSurfaceIdentity(
   sourceId: string, bookId: string, theme: ReaderAppearanceTheme,
   role: 'current' | ReaderPageTurnDirection,

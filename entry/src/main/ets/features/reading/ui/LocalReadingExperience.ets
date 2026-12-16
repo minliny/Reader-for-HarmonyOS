@@ -800,6 +800,7 @@ export struct ReadingExperience {
       observeChapterTransition: (source, chapter, origin): void =>
         this.pageChromeAndContinuous.observeChapterTransition(source, chapter, origin),
       flushDeferredImages: (): void => this.pagination.flushDeferredReadingImagePixels(),
+      resumeDeferredMeasurement: (): void => this.pagination.resumeDeferredMeasurement(),
       reprojectChapter: (chapter): void => this.pagination.reprojectChapter(chapter),
     });
   private readonly pagination: ReaderPaginationController = new ReaderPaginationController(this.sessionResources, {
