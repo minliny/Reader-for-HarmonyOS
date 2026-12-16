@@ -4,7 +4,7 @@ import type { ReaderDirectoryOperation, ReaderOriginalBookmarkRecovery } from '.
 import type { ReadingOfflineOperation } from '../application/ReadingOfflineHost';
 import { readerRecoveryView } from '../../../app/ReaderRecoveryProjection';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
-import { readingOfflineFailureHint } from './ReadingOfflineFailurePresentation';
+import { readingOfflineFailureHint } from '../../../common/reading/ReadingOfflineFailure';
 
 /** Presentation DTO only. Exact receipts/mutex/continuation authority remain in
  * the directory/offline owners. A canonical availability list is never an ACK. */

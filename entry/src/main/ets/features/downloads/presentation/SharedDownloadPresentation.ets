@@ -5,7 +5,7 @@ import { BookshelfFlowGateway } from '../../bookshelf/application/BookshelfFlowG
 import { ReadingSessionGateway } from '../../reading/application/ReadingSessionGateway';
 import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
 import { registerLibraryActivationCacheReset } from '../../../common/ReaderLibraryActivationRegistry';
-import { readingOfflineFailureHint } from '../../reading/presentation/ReadingOfflineFailurePresentation';
+import { readingOfflineFailureHint } from '../../../common/reading/ReadingOfflineFailure';
 import { DownloadCore, DownloadBookView, DownloadChapter, downloadBookWithoutShelfEntry, downloadKey } from '../application/DownloadCore';
 import type { DownloadStorageSummary } from '../application/SharedDownloadStorageGateway';
 import type { SharedDownloadAction, SharedDownloadCoordinatorSnapshot, SharedDownloadExpectedChapter, SharedDownloadJob } from '../application/SharedDownloadCoordinator';

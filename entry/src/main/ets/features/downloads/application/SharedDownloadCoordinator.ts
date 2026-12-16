@@ -13,9 +13,8 @@ import {
 } from '../../../common/reading/ReadingFlowTypes';
 import type { CacheBookStatus } from '../../../common/reading/RemoteReadingContract';
 import { ReadingSessionGateway } from '../../reading/application/ReadingSessionGateway';
-import { diagnosticCodeOf } from '../../../app/LogPrivacy';
-import { errorMessageOf } from '../../../common/ErrorMessage';
-import { readingOfflineFailureHint } from '../../reading/presentation/ReadingOfflineFailurePresentation';
+import { diagnosticCodeOf, errorMessageOf } from '../../../common/ErrorMessage';
+import { readingOfflineFailureHint } from '../../../common/reading/ReadingOfflineFailure';
 import type {
   ReadingDownloadAction,
   ReadingDownloadAcceptance,
