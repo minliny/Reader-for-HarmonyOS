@@ -108,6 +108,10 @@ function isScrollEdgeClipped(node) {
   return node.vp.y1 <= scrollAncestor.vp.y1 + 2 || node.vp.y2 >= scrollAncestor.vp.y2 - 2;
 }
 
+const FIXED_SHELF_CONTROLS = new Set([
+  'reader-bookshelf-view-cover', 'reader-bookshelf-view-list', 'reader-bookshelf-filter-toggle',
+]);
+
 export function detectDumpLayoutScreen(tree, explicitDensity) {
   const contract = loadDesignSizeContract();
   const density = resolveDensity(tree, explicitDensity, contract);
@@ -115,7 +119,7 @@ export function detectDumpLayoutScreen(tree, explicitDensity) {
   if (nodes.some(n => n.id === 'reader-control-motion-dock') &&
     !nodes.some(n => n.id === 'reader-control-full-content-surface')) return 'readerControlQuick';
   if (nodes.some(n => n.id === 'reader-reading-stage')) return 'reading';
-  if (nodes.some(n => n.id === 'reader.bookshelf.viewport:0' || n.id === 'reader-bookshelf-view-list')) return 'bookshelf';
+  if (nodes.some(n => n.id === 'reader.bookshelf.viewport:0' || FIXED_SHELF_CONTROLS.has(n.id))) return 'bookshelf';
   if (nodes.some(n => n.id.startsWith('reader-settings-home-group:') || n.id === 'reader-settings-general')) return 'settingsHome';
   if (nodes.some(n => n.id === 'reader-source-filter-block' || n.id === 'reader-source-search' || n.id === 'reader-source-content')) return 'sourceManagement';
   if (nodes.some(n => n.id === 'reader-download:filter' || n.id.startsWith('reader-download:book-title:'))) return 'downloads';
@@ -532,16 +536,18 @@ function auditSourceFooter(nodes, viewport, fontScale, largeType, checks, violat
     '底栏留在窗口内并保留 44×44vp 列表区域，批量选择位于顶栏且操作单行排列', failures,
     `${visibleButtons.length} visible actions; footer=${round1(footer.vp?.height)}vp <= ${footerLimit}vp`);
 
-  if (largeType && visibleButtons.length > 0) {
+  // The import and tools targets keep the same minimum width and height at every scale.
+  const sizedButtons = largeType ? visibleButtons : visibleButtons.filter(n => n.id.endsWith(':footer'));
+  if (sizedButtons.length > 0) {
     const height = batch
       ? Math.ceil(52 + 12 * Math.max(0, Math.min(1.4, fontScale) - 1))
       : 44;
-    const invalidButtons = visibleButtons.filter(n => !validBounds(n.layoutVp) ||
+    const invalidButtons = sizedButtons.filter(n => !validBounds(n.layoutVp) ||
       Math.abs(n.layoutVp.height - height) > GEOMETRY_TOLERANCE_VP || n.layoutVp.width < 44 - GEOMETRY_TOLERANCE_VP);
-    pushBudget(checks, violations, 'source.footerFontBudget', '书源底栏大字号操作尺寸',
-      `width >= 44vp and height ${height}±${GEOMETRY_TOLERANCE_VP}vp at ${fontScale}x`,
+    pushBudget(checks, violations, 'source.footerFontBudget', '书源底栏操作尺寸',
+      `width >= ${44 - GEOMETRY_TOLERANCE_VP}vp and height ${height}±${GEOMETRY_TOLERANCE_VP}vp at ${fontScale}x`,
       invalidButtons.map(n => `${n.id}=${round1(n.layoutVp?.width)}×${round1(n.layoutVp?.height)}vp`),
-      `${visibleButtons.length} actions measured at ${fontScale}x`);
+      `${sizedButtons.length} actions measured at ${fontScale}x`);
   }
 }
 
@@ -616,8 +622,11 @@ export function auditDumpLayout(tree, options = {}) {
   const windowHeightVp = viewport?.height ?? 809.1;
   const viewportBottomVp = viewport?.y2 ?? windowHeightVp;
   const screen = options.screen && options.screen !== 'auto' ? options.screen : detectDumpLayoutScreen(tree, density);
-  const rules = contract.dumpLayoutBudgets[screen];
+  const screenRules = contract.dumpLayoutBudgets[screen];
   const responsiveNonDefault = fontScale > 1.05 || windowWidthVp >= 600;
+  // Only mounted, fixed-size toolbar controls retain their default box at every font scale and window width.
+  const rules = responsiveNonDefault ? screenRules?.filter(rule => FIXED_SHELF_CONTROLS.has(rule.match?.id) &&
+    nodes.some(n => n.id === rule.match.id && n.vp)) : screenRules;
   const largeType = fontScale >= 1.55 && fontScale <= 2.05;
 
   const checks = [];
@@ -634,7 +643,7 @@ export function auditDumpLayout(tree, options = {}) {
   auditSourceFooter(nodes, viewport, fontScale, largeType, checks, violations);
   const hasR12Budget = checks.length > structuralCheckCount;
 
-  if (!rules || responsiveNonDefault) {
+  if (!rules?.length) {
     const hasBlock = violations.some(v => v.severity === 'BLOCK');
     const hasWarn = violations.some(v => v.severity === 'WARN');
     return {
@@ -815,7 +824,7 @@ export function auditDumpLayout(tree, options = {}) {
   return {
     source: options.source ?? 'unknown',
     screen,
-    coverage: 'budgeted',
+    coverage: responsiveNonDefault ? 'responsive-budgeted' : 'budgeted',
     density,
     matchedRuleCount,
     pendingRules,

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { auditDumpLayout, renderLayoutAuditHtml, treesStructurallyStable } from '../../scripts/lib/layout-size-budget-audit.mjs';
+import { evaluateLayoutAndNativeInvariants } from '../../entry/src/main/ets/app/diagnostics/LayoutInvariantNativeAudit.ts';
 
 const D = 3.5;
 
@@ -12,6 +13,47 @@ function node(type, id, vpRect, children = [], text = '') {
   };
 }
 
+function checkFixedControl(tree, button, specId: string, rule: string, fontScale: number, passed: boolean) {
+  // Feed R12 the same pixel-rounded frame the dump auditor sees, including half-pixel rounding at 3.5px/vp.
+  const { id, bounds } = button.attributes;
+  const [x, y, right, bottom] = bounds.match(/\d+/g).map(Number);
+  const frame = { x: x / D, y: y / D, width: (right - x) / D, height: (bottom - y) / D };
+  const viewport = { x: 0, y: 0, width: 1280 / D, height: 2832 / D };
+  const native = evaluateLayoutAndNativeInvariants({ safeTopVp: 30, fontScale, nodes: [], scanComplete: true,
+    requiresHeader: false, requiresControl: false, requiresFirstContent: false, modalOpen: false,
+    recoveryPending: false, checkRecovery: false, native: {
+      viewport, safeViewport: viewport, complete: true, nodes: [], features: [], surfaces: [], dockBounds: [], expectDock: false,
+      density: [{ id, specId, bounds: frame, contentBounds: frame }],
+    } });
+  const host = auditDumpLayout(tree, { fontScale });
+  const message = `${id} ${bounds} at ${fontScale}x`;
+  assert.ok(native.observedRules.includes('R12'), message);
+  assert.deepEqual(native.violations.filter(v => v.rule === 'R12').map(v => v.nodeId), passed ? [] : [id], message);
+  assert.equal(host.checks.find(c => c.id === rule)?.passed, passed, message);
+  assert.equal(host.status, passed ? 'PASS' : 'FAIL', message);
+  if (fontScale > 1.05) assert.equal(host.coverage, 'responsive-budgeted', message);
+  return host;
+}
+
+test('Host and R12 check the same fixed shelf toolbar frames at every font scale', () => {
+  for (const [id, spec, rule] of [
+    ['reader-bookshelf-view-cover', 'bookshelf-view-pill', 'bookshelf.viewCoverPill'],
+    ['reader-bookshelf-view-list', 'bookshelf-view-pill', 'bookshelf.viewListPill'],
+    ['reader-bookshelf-filter-toggle', 'bookshelf-filter-toggle', 'bookshelf.filterToggle'],
+  ]) {
+    for (const [w, h] of [[119, 119], [123, 119], [119, 123], [115, 119]]) {
+      const button = node('Button', id, [200, 60, 200 + w / D, 60 + h / D]);
+      const tree = node('Stack', 'root', [0, 0, 365.7, 809.1], [
+        node('Button', 'reader-main-tab-bookshelf', [0, 730, 90, 774]), button,
+      ]);
+      for (const scale of [1, 1.3, 1.6, 1.95, 2]) {
+        const host = checkFixedControl(tree, button, spec, rule, scale, w === 119 && h === 119);
+        if (scale > 1.05) assert.ok(!host.checks.some(c => c.id === 'bookshelf.viewportInset'));
+      }
+    }
+  }
+});
+
 test('auditor accepts 34vp bookshelf view pills and blocks stale 30vp dimensions', () => {
   const audit = (width: number, height: number) => auditDumpLayout(node('Stack', 'root', [0, 0, 365.7, 809.1], [
     node('List', 'reader.bookshelf.viewport:0', [16, 104, 349.7, 809.1]),
@@ -20,13 +62,39 @@ test('auditor accepts 34vp bookshelf view pills and blocks stale 30vp dimensions
     node('Button', 'reader-bookshelf-filter-toggle', [280, 60, 314, 94]),
   ]));
   assert.equal(audit(34, 34).status, 'PASS');
-  for (const [width, height] of [[30, 34], [34, 30]]) {
+  for (const [width, height] of [[33, 33], [33, 34], [34, 33]]) {
+    assert.equal(audit(width, height).status, 'PASS', `${width}x${height}`);
+  }
+  for (const [width, height] of [[30, 34], [34, 30], [32, 34], [36, 34], [34, 32], [34, 36]]) {
     const result = audit(width, height);
     assert.equal(result.status, 'FAIL');
     assert.deepEqual(result.violations.map(violation => violation.ruleId), [
       'bookshelf.viewCoverPill', 'bookshelf.viewListPill',
     ]);
     assert.ok(result.violations.every(violation => violation.severity === 'BLOCK'));
+  }
+});
+
+test('auditor enforces the 42-46vp source footer action window around the 44vp dock buttons', () => {
+  const audit = (height: number) => auditDumpLayout(node('Stack', 'root', [0, 0, 365.7, 809.1], [
+    node('Column', '', [16, 140, 349.7, 785], [
+      node('Column', 'reader-source-filter-block', [16, 140, 349.7, 265]),
+      node('List', 'reader-source-content', [16, 265, 349.7, 712]),
+      node('Column', 'reader-source-footer', [16, 722, 349.7, 774], [
+        node('Button', 'source-back:1:import:footer', [22, 726, 285, 726 + height]),
+        node('Button', 'source-back:1:tools:footer', [297, 726, 341, 726 + height]),
+      ]),
+    ]),
+  ]));
+  for (const height of [42, 44, 46]) {
+    const result = audit(height);
+    const check = result.checks.find(entry => entry.id === 'sourceManagement.footerButtons');
+    assert.equal(check?.passed, true, `${height}vp: ${JSON.stringify(check)}`);
+    assert.equal(result.status, 'PASS', `${height}vp`);
+  }
+  for (const height of [40, 41, 47, 48]) {
+    const check = audit(height).checks.find(entry => entry.id === 'sourceManagement.footerButtons');
+    assert.equal(check?.passed, false, `${height}vp`);
   }
 });
 
@@ -769,6 +837,25 @@ test('batch budgets support group-detail actions and reject missing tasks or ove
   auditRule(leakedCancelOnly, 'source.batchFooterGeometry', false);
   const emptyFooter = audit(() => []);
   auditRule(emptyFooter, 'source.footerGeometry', false);
+});
+
+test('Host and R12 enforce the same fixed footer height and minimum action width at every font scale', () => {
+  for (const action of ['tools', 'import']) {
+    const id = `source-back:1:${action}:footer`;
+    const x = action === 'tools' ? 297 : 22;
+    const cases = [[40, 44], [146 / D, 44], [42, 44], [44, 42], [44, 44], [44, 46], [44, 40], [44, 47]];
+    if (action === 'import') cases.push([263, 44]);
+    for (const [width, height] of cases) {
+      const button = node('Button', id, [x, 726, x + width, 726 + height]);
+      const tree = sourceCatalogFooter({
+        changeActions: buttons => buttons.map(b => b.attributes.id === id ? button : b),
+      });
+      for (const scale of [1, 1.3, 1.6, 1.95, 2]) {
+        checkFixedControl(tree, button, 'source-footer-action', 'source.footerFontBudget', scale,
+          width >= 42 && height >= 42 && height <= 46);
+      }
+    }
+  }
 });
 
 test('large-type source footer actions keep their scaled line and touch budgets', () => {

@@ -298,7 +298,7 @@ test('R12 catches historical control-island, chip, inset and stretched-cover siz
       { specId: 'reader-control-island-quick', id: 'reader-control-motion-dock',
         bounds: rect(12.3, 418.3, 341.4, 372), contentBounds: rect(12.3, 418.3, 341.4, 372), maxChildGap: 60.6 },
       { specId: 'source-status-chip', id: 'reader-source-status-all', bounds: rect(19.1, 162.9, 78.3, 44) },
-      { specId: 'source-footer-action', id: 'source-back:1:import:footer', bounds: rect(138, 741.1, 211.7, 44) },
+      { specId: 'source-footer-action', id: 'source-back:1:import:footer', bounds: rect(138, 741.1, 211.7, 40) },
       { specId: 'bookshelf-viewport-inset', id: 'reader.bookshelf.viewport:0',
         bounds: rect(19, 39.1, 327.7, 770), insetLeft: 19, insetRight: 19, viewportWidth: 365.7 },
       { specId: 'download-book-cover', id: 'dl-cover', bounds: rect(16, 286.6, 48, 90) },
@@ -321,7 +321,7 @@ test('R12 catches historical control-island, chip, inset and stretched-cover siz
       { specId: 'reader-control-bookmark-lane', id: 'reader-control-chapter-bookmark-lane', bounds: rect(26.3, 611.1, 265.7, 34) },
       { specId: 'reader-control-grabber', id: 'reader-control-island-grabber', bounds: rect(165.1, 471.4, 36, 4) },
       { specId: 'source-status-chip', id: 'reader-source-status-all', bounds: rect(16, 162.9, 79.7, 28) },
-      { specId: 'source-footer-action', id: 'source-back:1:import:footer', bounds: rect(138, 745.1, 211.7, 40) },
+      { specId: 'source-footer-action', id: 'source-back:1:import:footer', bounds: rect(138, 745.1, 211.7, 44) },
       { specId: 'bookshelf-viewport-inset', id: 'reader.bookshelf.viewport:0',
         bounds: rect(16, 39.1, 333.7, 770), insetLeft: 16, insetRight: 16, viewportWidth: 365.7 },
       { specId: 'download-book-cover', id: 'dl-cover', bounds: rect(16, 286.6, 48, 66) },
@@ -374,14 +374,42 @@ test('R12 independently admits the scaled control chapter card and rejects missi
   }
 });
 
-test('R12 admits rounded source footer line growth near 2x without allowing an oversized footer action', () => {
+test('R12 checks the fixed 44vp source action near 2x independently of the dock wrapper', () => {
   const footer = { specId: 'source-footer-action', id: 'source-back:1:import:footer', bounds: rect(138, 500, 128, 58) };
-  const valid = gate({ density: [footer] }, 1.95);
+  const valid = gate({ density: [{ ...footer, bounds: { ...footer.bounds, height: 44 } }] }, 1.95);
+  const stretched = gate({ density: [footer] }, 1.95);
+  assert.deepEqual(stretched.violations.map(v => [v.rule, v.nodeId]), [['R12', footer.id]]);
   assert.ok(valid.observedRules.includes('R12'));
   assert.deepEqual(valid.missing, []);
   assert.deepEqual(valid.violations, []);
   const oversized = gate({ density: [{ ...footer, bounds: { ...footer.bounds, height: 62 } }] }, 1.95);
   assert.deepEqual(oversized.violations.map(v => [v.rule, v.nodeId]), [['R12', footer.id]]);
+});
+
+test('R12 matches the 42-46vp source footer action window at default scale and large fonts', () => {
+  const footer = (height: number) => ({ specId: 'source-footer-action', id: 'source-back:1:import:footer',
+    bounds: rect(138, 500, 128, height) });
+  for (const height of [42, 44, 46]) {
+    const valid = gate({ density: [footer(height)] });
+    assert.deepEqual(valid.violations, [], `${height}vp`);
+  }
+  for (const height of [40, 41, 47, 48]) {
+    const invalid = gate({ density: [footer(height)] });
+    assert.deepEqual(invalid.violations.map(v => [v.rule, v.nodeId]), [['R12', 'source-back:1:import:footer']], `${height}vp`);
+  }
+  for (const scale of [1.6, 2.0]) {
+    const valid = gate({ density: [footer(44)] }, scale);
+    assert.deepEqual(valid.violations, [], `${scale}x`);
+    const undersized = gate({ density: [footer(40)] }, scale);
+    assert.deepEqual(undersized.violations.map(v => [v.rule, v.nodeId]), [['R12', 'source-back:1:import:footer']], `${scale}x undersized`);
+    for (const height of [42, 46, 47, 52]) {
+      const measured = gate({ density: [footer(height)] }, scale);
+      assert.deepEqual(measured.violations.map(v => [v.rule, v.nodeId]),
+        height <= 46 ? [] : [['R12', 'source-back:1:import:footer']], `${scale}x ${height}vp`);
+    }
+    const oversized = gate({ density: [footer(scale === 1.6 ? 56 : 63)] }, scale);
+    assert.deepEqual(oversized.violations.map(v => [v.rule, v.nodeId]), [['R12', 'source-back:1:import:footer']], `${scale}x oversized`);
+  }
 });
 
 test('R12 requires mounted two-line title boxes before allowing taller detail rows', () => {
@@ -619,6 +647,26 @@ test('bookshelf toolbar R12 bounds enforce Paper & Pine 2.0 sizes and systemTabP
   assert.deepEqual(undersizedPills.violations.map(issue => [issue.rule, issue.nodeId]), [
     ['R12', 'reader-bookshelf-view-list'], ['R12', 'reader-bookshelf-view-cover'],
   ]);
+
+  // R12 measures the id-bearing 34x34 drawn control box; its 44x44 hit region and 34x28 selected thumb are separate layers.
+  for (const [width, height] of [[33, 33], [33, 35], [35, 33], [35, 35]]) {
+    const bounded = gate({ density: [{ id: 'reader-bookshelf-view-cover', specId: 'bookshelf-view-pill',
+      bounds: rect(292, 178, width, height), contentBounds: rect(292, 178, width, height) }] });
+    assert.deepEqual(bounded.violations, [], `${width}x${height}`);
+  }
+  for (const [width, height] of [[32, 34], [36, 34], [34, 32], [34, 36]]) {
+    const bounded = gate({ density: [{ id: 'reader-bookshelf-view-cover', specId: 'bookshelf-view-pill',
+      bounds: rect(292, 178, width, height), contentBounds: rect(292, 178, width, height) }] });
+    assert.deepEqual(bounded.violations.map(issue => [issue.rule, issue.nodeId]), [['R12', 'reader-bookshelf-view-cover']], `${width}x${height}`);
+  }
+
+  // A 123px painted box at 3.5px/vp exceeds the 35.1vp upper bound.
+  for (const scale of [1, 1.6, 2]) {
+    const pill = gate({ density: [{ id: 'reader-bookshelf-view-cover', specId: 'bookshelf-view-pill',
+      bounds: rect(292, 178, 123 / 3.5, 34) }] }, scale);
+    assert.deepEqual(pill.violations.map(issue => [issue.rule, issue.nodeId]),
+      [['R12', 'reader-bookshelf-view-cover']], String(scale));
+  }
 
   const oversizedTextButton = gate({
     density: [

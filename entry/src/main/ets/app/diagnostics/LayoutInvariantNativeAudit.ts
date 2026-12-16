@@ -216,7 +216,7 @@ const DENSITY_SPECS: LayoutDensitySpec[] = [
   { id: 'reader-toggle', minHeight: 24, maxHeight: 28, lineGrowth: 0, maximumGap: 28, minWidth: 42, maxWidth: 46, strict: true },
   { id: 'source-filter-block', minHeight: 80, maxHeight: 160, lineGrowth: 40, maximumGap: 160, expectedInsetX: 16, insetTolerance: 1.5, strict: true },
   { id: 'source-status-chip', minHeight: 26, maxHeight: 30, lineGrowth: 14, maximumGap: 30, strict: true },
-  { id: 'source-footer-action', minHeight: 38, maxHeight: 42, lineGrowth: 16, maximumGap: 42, strict: true },
+  { id: 'source-footer-action', minHeight: 42, maxHeight: 46, lineGrowth: 0, maximumGap: 46, minWidth: 42, strict: true },
   { id: 'download-book-cover', minHeight: 64, maxHeight: 68, lineGrowth: 0, maximumGap: 68, minWidth: 46, maxWidth: 50, minAspectRatio: 0.68, maxAspectRatio: 0.78, strict: true },
   { id: 'detail-inline-source-target', minHeight: 44, maxHeight: 48, minWidth: 44, lineGrowth: 16, maximumGap: 48, strict: true },
   { id: 'detail-inline-source-action', minHeight: 30, maxHeight: 34, lineGrowth: 16, maximumGap: 34, strict: true },
@@ -465,13 +465,11 @@ function checkDensity(sample: LayoutInvariantNativeSample, fontScale: number | u
     }
     if (!result.observedRules.includes('R12')) result.observedRules.push('R12');
     const reasons: string[] = [];
-    const heightTol = spec.strict === true ? 0.1 : 2;
+    // The footer's 42–46vp range already includes the full 2vp geometry tolerance.
+    const footerAction = spec.id === 'source-footer-action';
+    const heightTol = footerAction ? 0 : spec.strict === true ? 0.1 : 2;
     const growth = Math.max(0, fontScale - 1);
-    let baseline = spec.maxHeight + spec.lineGrowth * growth;
-    if (spec.id === 'source-footer-action') {
-      // The 40vp catalog button rounds its single 18fp line's growth up.
-      baseline = Math.max(baseline, Math.ceil(40 + 18 * growth));
-    }
+    const baseline = spec.maxHeight + spec.lineGrowth * growth;
     const chapterHeight = fontScale > 1.05 ? scaledControlChapterHeight(spec.id, fontScale) : undefined;
     const minHeight = chapterHeight === undefined ? spec.minHeight : chapterHeight - 2;
     const maxHeight = chapterHeight === undefined ? wrappedDensityLimit(measurement, frame, fontScale, baseline) : chapterHeight + 2;
@@ -480,9 +478,12 @@ function checkDensity(sample: LayoutInvariantNativeSample, fontScale: number | u
       free > spec.maximumGap + 2 || !contains(frame, content)) {
       reasons.push(`height=${frame.height} limit=${minHeight}-${maxHeight} free=${free}`);
     }
-    if (fontScale <= 1.05) {
-      if ((spec.minWidth !== undefined && frame.width < spec.minWidth - 0.5) ||
-        (spec.maxWidth !== undefined && frame.width > spec.maxWidth + 0.5)) {
+    // The shelf toggles paint a fixed square, independent of text scaling.
+    const fixedSquare = spec.strict === true && spec.minWidth === spec.minHeight && spec.maxWidth === spec.maxHeight;
+    if (fontScale <= 1.05 || fixedSquare || footerAction) {
+      const widthTol = fixedSquare || footerAction ? heightTol : 0.5;
+      if ((spec.minWidth !== undefined && frame.width < spec.minWidth - widthTol) ||
+        (spec.maxWidth !== undefined && frame.width > spec.maxWidth + widthTol)) {
         reasons.push(`width=${frame.width} limit=${spec.minWidth ?? 0}-${spec.maxWidth ?? 'inf'}`);
       }
       if (spec.minAspectRatio !== undefined || spec.maxAspectRatio !== undefined) {
