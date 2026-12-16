@@ -2263,6 +2263,22 @@ test('reading page geometry accepts only layout inputs and needs book identity o
   }
 });
 
+function exactSessionMembers(checker, type, allowed, label) {
+  const members = type.getProperties();
+  assert.deepEqual(members.map(member => member.name).sort(), [...allowed].sort(), label);
+  assert.equal(checker.getIndexInfosOfType(type).length, 0, label);
+  assert.ok(members.every(member => ts.getCombinedModifierFlags(member.valueDeclaration) & ts.ModifierFlags.Readonly), label);
+}
+
+function checkSessionInputs(checker, session, node, name, callbacks, actors, ids) {
+  const context = checker.getTypeAtLocation(node);
+  const part = key => checker.getTypeOfSymbolAtLocation(context.getProperty(key), node);
+  exactSessionMembers(checker, context, ['route', 'shared', 'renderState', ...ids], name);
+  exactSessionMembers(checker, part('route'), callbacks, name + '.route');
+  exactSessionMembers(checker, part('shared'), actors, name + '.shared');
+  assert.ok(checker.isTypeAssignableTo(session, context), name);
+}
+
 test('reading controllers and render decisions accept only the session capabilities they use', () => {
   const ui = repoRoot + 'entry/src/main/ets/features/reading/ui/';
   const book = ['bookId', 'sourceId'];
@@ -2296,23 +2312,12 @@ test('reading controllers and render decisions accept only the session capabilit
     ts.isInterfaceDeclaration(node) && node.name.text === name), name));
   const session = contract('ReadingSessionResources');
   const route = contract('ReadingSessionRoute');
-  function exact(type, allowed, label) {
-    const members = type.getProperties();
-    assert.deepEqual(members.map(member => member.name).sort(), [...allowed].sort(), label);
-    assert.equal(checker.getIndexInfosOfType(type).length, 0, label);
-    assert.ok(members.every(member => ts.getCombinedModifierFlags(member.valueDeclaration) & ts.ModifierFlags.Readonly), label);
-  }
   for (const [name, callbacks, actors, ids = []] of controllers) {
     const owner = ownerDeclaration(source(name), name);
     const ctor = one(owner.members.filter(ts.isConstructorDeclaration), name);
     const field = one(owner.members.filter(node => ts.isPropertyDeclaration(node) && node.name.getText() === 'ctx'), name);
     for (const node of [ctor.parameters[0], field]) {
-      const context = checker.getTypeAtLocation(node);
-      const part = key => checker.getTypeOfSymbolAtLocation(context.getProperty(key), node);
-      exact(context, ['route', 'shared', 'renderState', ...ids], name);
-      exact(part('route'), callbacks, name + '.route');
-      exact(part('shared'), actors, name + '.shared');
-      assert.ok(checker.isTypeAssignableTo(session, context), name);
+      checkSessionInputs(checker, session, node, name, callbacks, actors, ids);
     }
   }
   const render = ownerDeclaration(source('ReadingRenderState'), 'ReadingRenderState');
@@ -2328,9 +2333,65 @@ test('reading controllers and render decisions accept only the session capabilit
       : one(render.members.filter(node => ts.isMethodDeclaration(node) && node.name.text === name), name);
     const param = one(fn.parameters.filter(p => p.name.getText() === 'route'), name);
     const type = checker.getTypeAtLocation(param);
-    exact(type, callbacks, name);
+    exactSessionMembers(checker, type, callbacks, name);
     assert.ok(checker.isTypeAssignableTo(route, type), name);
   }
+});
+
+test('control directory host narrows its inputs to the live session resources its frame and intent consume', () => {
+  const ui = repoRoot + 'entry/src/main/ets/features/reading/ui/';
+  const hostFile = ui + 'ReaderControlDirectoryHost.ets';
+  const sessionFile = ui + 'ReadingSessionContext.ets';
+  const renderFile = ui + 'ReadingRenderState.ets';
+  const directorySessionFile =
+    repoRoot + 'entry/src/main/ets/features/reading/presentation/ReaderControlDirectorySession.ts';
+  const program = ts.createProgram([hostFile, sessionFile, renderFile, directorySessionFile, ui + 'ReaderPageGeometryHost.ets'], {
+    noEmit: true,
+    noLib: true,
+    noResolve: true,
+  });
+  const checker = program.getTypeChecker();
+  const hostSource = program.getSourceFile(hostFile);
+  const sessionSource = program.getSourceFile(sessionFile);
+  const callbacks = [
+    'sourceId', 'bookId', 'sourceName', 'bookTitle', 'totalChapters', 'offlineBookOperationActive',
+    'expandedLayout', 'paneHeightHint', 'paneWidthHint', 'uiContext', 'readerAppScheme', 'readerWindowMetricsRevision',
+    'reduceMotion', 'controlObscured', 'interactionBlocked', 'appForeground', 'windowChromeActive', 'externalInputCurrent',
+    'bookmarkIdentity', 'bookmarkRecovery', 'bookmarkLoadMessage', 'chapterStartBookmarkCreationEnabled',
+    'onOpenBookInfo', 'onDeleteBookmarks', 'onCreateChapterStartBookmark',
+  ];
+  const actors = ['pageGeometry', 'controlGeometry', 'directoryOps', 'controlDirectory', 'autoPage',
+    'brightnessSession', 'quickSearchPublication', 'replacePanel'];
+  const resources = checker.getTypeAtLocation(one(sessionSource.statements.filter(node =>
+    ts.isInterfaceDeclaration(node) && node.name.text === 'ReadingSessionResources'), 'ReadingSessionResources'));
+  for (const name of ['readerControlIntent', 'readerControlFrame']) {
+    const fn = one(hostSource.statements.filter(node =>
+      ts.isFunctionDeclaration(node) && node.name?.text === name), name);
+    checkSessionInputs(checker, resources, fn.parameters[0], name, callbacks, actors, ['localSourceId']);
+  }
+  const inputs = one(sessionSource.statements.filter(node =>
+    ts.isInterfaceDeclaration(node) && node.name.text === 'ReaderControlDirectoryInputs'), 'ReaderControlDirectoryInputs');
+  checkSessionInputs(checker, resources, inputs, inputs.name.text, callbacks, actors, ['localSourceId']);
+  assert.ok(resources.getBaseTypes().includes(checker.getTypeAtLocation(inputs)),
+    'ReadingSessionResources must explicitly extend ReaderControlDirectoryInputs for ArkTS');
+  const sessionClass = one(hostSource.statements.filter(node =>
+    ts.isClassDeclaration(node) && node.name?.text === 'ReaderControlDirectorySession'), 'ReaderControlDirectorySession');
+  const heritage = one(sessionClass.heritageClauses ?? [], 'ReaderControlDirectorySession heritage');
+  const base = one(heritage.types, 'ReaderControlDirectorySession base');
+  const typeArguments = base.typeArguments ?? [];
+  assert.equal(typeArguments[typeArguments.length - 1]?.getText(), 'ReaderControlDirectoryInputs');
+  const ctor = one(sessionClass.members.filter(ts.isConstructorDeclaration), 'ReaderControlDirectorySession constructor');
+  const buildFrame = one(ctor.parameters.filter(parameter => parameter.name.getText() === 'buildFrame'), 'buildFrame');
+  const buildFrameType = buildFrame.type;
+  assert.ok(buildFrameType !== undefined && ts.isTypeReferenceNode(buildFrameType), 'buildFrame type');
+  assert.equal(buildFrameType.typeName.getText(), 'ReaderControlPanelFrameBuilder');
+  const builderArguments = buildFrameType.typeArguments ?? [];
+  assert.equal(builderArguments.length, 2);
+  assert.equal(builderArguments[1].getText(), 'ReaderControlDirectoryInputs');
+  const frameBuilder = one(hostSource.statements.filter(node =>
+    ts.isFunctionDeclaration(node) && node.name?.text === 'readerControlFrame'), 'readerControlFrame');
+  assert.ok(checker.isTypeAssignableTo(checker.getTypeAtLocation(frameBuilder), checker.getTypeAtLocation(buildFrame)));
+  assert.equal(descendants(hostSource, node => ts.isIdentifier(node) && node.text === 'ReadingSessionResources').length, 0);
 });
 
 test('ReadingSurface, ReaderReadingSurfaceHost, and ReaderPageTurnController wire runtime status bar visibility into bookmark ribbon and StatusBarPaper', () => {

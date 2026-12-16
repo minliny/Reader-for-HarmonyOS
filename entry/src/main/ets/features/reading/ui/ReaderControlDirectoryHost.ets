@@ -3,7 +3,7 @@ import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReaderTtsState } from '../application/ReaderTtsState';
 import { formatReaderAutoPageFullTimerSummary } from './ReaderAutoPageState';
-import type { ReadingSessionResources } from './ReadingSessionContext';
+import type { ReaderControlDirectoryInputs } from './ReadingSessionContext';
 import { ReaderControlPanel, ReaderControlPanelFrame } from './ReaderControlPanelHost';
 import {
   ReaderControlDirectorySession as ReaderControlDirectorySessionBase,
@@ -32,11 +32,11 @@ export {
   type ReaderControlDirectoryPreparationPort,
 };
 
-export class ReaderControlDirectorySession extends ReaderControlDirectorySessionBase<ReaderControlPanelFrame, ReadingSessionResources> {
+export class ReaderControlDirectorySession extends ReaderControlDirectorySessionBase<ReaderControlPanelFrame, ReaderControlDirectoryInputs> {
   constructor(
     initial: ReaderControlSessionState,
     lifecycle: ReaderControlDirectoryLifecycle,
-    buildFrame?: ReaderControlPanelFrameBuilder<ReaderControlPanelFrame, ReadingSessionResources>,
+    buildFrame?: ReaderControlPanelFrameBuilder<ReaderControlPanelFrame, ReaderControlDirectoryInputs>,
   ) {
     super(initial, lifecycle, buildFrame);
   }
@@ -98,7 +98,7 @@ export struct ReaderControlDirectoryHost {
 }
 
 export function readerControlIntent(
-  resources: ReadingSessionResources,
+  resources: ReaderControlDirectoryInputs,
   onControllerIntent: ReaderControlIntentHandler,
 ): ReaderControlIntentHandler {
   const renderState = resources.renderState;
@@ -183,7 +183,7 @@ export function readerControlIntent(
 const EMPTY_CONTROL_DIRECTORY: LocalReadingTocEntry[] = [];
 
 export function readerControlFrame(
-  resources: ReadingSessionResources,
+  resources: ReaderControlDirectoryInputs,
   previous: ReaderControlPanelFrame | undefined,
   hiddenTtsState: ReaderTtsState,
 ): ReaderControlPanelFrame {
