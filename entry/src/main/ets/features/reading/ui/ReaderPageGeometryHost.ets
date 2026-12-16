@@ -27,7 +27,18 @@ import {
 import { createNativeReadingPaginationLayoutSignature } from './ReaderAppearanceRenderStyle';
 import { READER_PAGE_CHROME_TOP_ROW_PADDING_VP, resolveReaderReadingLayout, type ReaderReadingLayoutSnapshot } from './ReaderLayoutGeometry';
 import type { ReadingChromeState, ReadingRenderState } from './ReadingRenderState';
-import type { ReadingSessionRoute } from './ReadingSessionContext';
+
+export interface ReaderPageLayoutRoute {
+  readonly expandedLayout: () => boolean;
+  readonly paneWidthHint: () => number;
+  readonly paneHeightHint: () => number;
+  readonly uiContext: () => UIContext;
+}
+
+export interface ReaderPageGeometryRoute extends ReaderPageLayoutRoute {
+  readonly sourceId: () => string;
+  readonly bookId: () => string;
+}
 
 export function firstReaderParagraphStart(chapter: ReadingSessionChapter, bookKind: string | undefined): number {
   const ranges = collectReadingParagraphUtf16Ranges(chapter.content, readingParagraphBoundaryMode(chapter.sourceId, bookKind));
@@ -130,21 +141,15 @@ export class ReaderPageGeometryHost {
   bookmarkHintHeight: number = 0;
   private bookmarkHintBodyTop: number = 0;
 
-  sessionViewportWidth(
-    chrome: ReadingChromeState,
-    route: ReadingSessionRoute,
-    metrics: ReaderWindowMetricsSnapshot,
-  ): number {
+  sessionViewportWidth(chrome: ReadingChromeState, route: ReaderPageLayoutRoute,
+    metrics: ReaderWindowMetricsSnapshot): number {
     if (chrome.viewportWidth > 0) return chrome.viewportWidth;
     if (route.paneWidthHint() > 0) return route.paneWidthHint();
     return metrics.windowRect.width;
   }
 
-  sessionViewportHeight(
-    chrome: ReadingChromeState,
-    route: ReadingSessionRoute,
-    metrics: ReaderWindowMetricsSnapshot,
-  ): number {
+  sessionViewportHeight(chrome: ReadingChromeState, route: ReaderPageLayoutRoute,
+    metrics: ReaderWindowMetricsSnapshot): number {
     if (chrome.viewportHeight > 0) return chrome.viewportHeight;
     if (route.paneHeightHint() > 0) return route.paneHeightHint();
     return metrics.windowRect.height;
@@ -152,7 +157,7 @@ export class ReaderPageGeometryHost {
 
   sessionLayout(
     chrome: ReadingChromeState,
-    route: ReadingSessionRoute,
+    route: ReaderPageLayoutRoute,
     metrics: ReaderWindowMetricsSnapshot,
   ): ReaderReadingLayoutSnapshot {
     const width = this.sessionViewportWidth(chrome, route, metrics);
@@ -170,7 +175,8 @@ export class ReaderPageGeometryHost {
     );
   }
 
-  progressLayout(chrome: ReadingChromeState, route: ReadingSessionRoute, metrics: ReaderWindowMetricsSnapshot): CoreReadingLayout {
+  progressLayout(chrome: ReadingChromeState, route: ReaderPageLayoutRoute,
+    metrics: ReaderWindowMetricsSnapshot): CoreReadingLayout {
     const layout = this.sessionLayout(chrome, route, metrics);
     const appearance = chrome.appearanceSnapshot;
     return createCoreReadingLayout(layout.viewportWidth, layout.viewportHeight, appearance.fontSize, appearance.lineHeightMultiplier);
@@ -178,7 +184,7 @@ export class ReaderPageGeometryHost {
 
   sessionPaginationLayoutSignature(
     chrome: ReadingChromeState,
-    route: ReadingSessionRoute,
+    route: ReaderPageLayoutRoute,
     metrics: ReaderWindowMetricsSnapshot,
   ): string {
     return createNativeReadingPaginationLayoutSignature(
@@ -188,7 +194,7 @@ export class ReaderPageGeometryHost {
     );
   }
 
-  chapterKey(render: ReadingRenderState, route: ReadingSessionRoute, metrics: ReaderWindowMetricsSnapshot,
+  chapterKey(render: ReadingRenderState, route: ReaderPageGeometryRoute, metrics: ReaderWindowMetricsSnapshot,
     chapterIndex: number, contentVersion: string): ReadingPaginationKey {
     const key: ReadingPaginationKey = { sourceId: route.sourceId(), bookId: route.bookId(), chapterIndex,
       layoutSignature: this.sessionPaginationLayoutSignature(render.chrome, route, metrics), contentVersion };
@@ -196,7 +202,7 @@ export class ReaderPageGeometryHost {
     return key;
   }
 
-  existingChapterKey(render: ReadingRenderState, route: ReadingSessionRoute, metrics: ReaderWindowMetricsSnapshot,
+  existingChapterKey(render: ReadingRenderState, route: ReaderPageLayoutRoute, metrics: ReaderWindowMetricsSnapshot,
     chapterIndex: number): ReadingPaginationKey | undefined {
     const key = render.published.chapterKeys.get(chapterIndex);
     if (key === undefined) return undefined;

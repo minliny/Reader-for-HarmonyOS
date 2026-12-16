@@ -1,5 +1,4 @@
 import type { ChapterPayDecision } from '../../../common/reading/ChapterPayActionPolicy';
-import type { UIContext } from '@ohos.arkui.UIContext';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
 import type { RemoteReadingPositionContext, RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
@@ -36,7 +35,7 @@ import type { ReaderBrightnessSession } from './ReaderBrightnessSession';
 import type { ReaderControlDirectoryOperationsHost } from './ReaderControlDirectoryOperationsHost';
 import type { ReaderControlDirectorySession } from './ReaderControlDirectoryHost';
 import type { ReaderControlGeometryHost } from './ReaderControlLayout';
-import type { ReaderPageGeometryHost } from './ReaderPageGeometryHost';
+import type { ReaderPageGeometryHost, ReaderPageGeometryRoute } from './ReaderPageGeometryHost';
 import type { ReaderAutoPageCoordinator } from './ReaderAutoPageCoordinator';
 import type { ReaderTtsPageFollow } from './ReaderTtsPageFollow';
 import type { ReaderPageTurnRenderPage } from './ReaderPageTurnStage';
@@ -64,9 +63,7 @@ export interface ReaderBookmarkViewport {
 
 export type ReaderBookmarkGestureFinish = 'stale' | 'rebound';
 
-export interface ReadingSessionRoute {
-  readonly sourceId: () => string;
-  readonly bookId: () => string;
+export interface ReadingSessionRoute extends ReaderPageGeometryRoute {
   readonly bookKind: () => string | undefined;
   readonly bookTitle: () => string;
   readonly bookAuthor: () => string;
@@ -75,9 +72,6 @@ export interface ReadingSessionRoute {
   readonly totalChapters: () => number;
   readonly remoteSession: () => RemoteReadingSession | undefined;
   readonly remoteBookSeed: () => RemoteReadingBookSeed | undefined;
-  readonly expandedLayout: () => boolean;
-  readonly paneWidthHint: () => number;
-  readonly paneHeightHint: () => number;
   readonly appForeground: () => boolean;
   readonly windowChromeActive: () => boolean;
   readonly windowChromeOverlayActive: () => boolean;
@@ -105,7 +99,6 @@ export interface ReadingSessionRoute {
   readonly isReaderIdentityCurrent: () => boolean;
   readonly matchesReaderIdentity: (sourceId: string, bookId: string) => boolean;
   readonly externalInputCurrent: () => boolean;
-  readonly uiContext: () => UIContext;
   readonly chapterSelectionToken: () => number;
   readonly advanceChapterSelectionToken: () => number;
   readonly entryPresentationProvider: () => ReaderRetainedPresentation | undefined;

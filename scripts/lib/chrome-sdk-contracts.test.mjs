@@ -2237,6 +2237,32 @@ test('WebDAV backup password placeholder reflects saved credential reuse vs requ
   assert.equal(property(serverRow.arguments[0], 'placeholder').text, 'https://dav.example.com');
 });
 
+test('reading page geometry accepts only layout inputs and needs book identity only to create a chapter key', () => {
+  const ui = repoRoot + 'entry/src/main/ets/features/reading/ui/';
+  const hostFile = ui + 'ReaderPageGeometryHost.ets';
+  const sessionFile = ui + 'ReadingSessionContext.ets';
+  // Resolve inherited members on the actual parameters, including optional callbacks.
+  const program = ts.createProgram([hostFile, sessionFile], { noEmit: true, noLib: true, noResolve: true });
+  const checker = program.getTypeChecker();
+  const host = ownerDeclaration(program.getSourceFile(hostFile), 'ReaderPageGeometryHost');
+  const session = one(program.getSourceFile(sessionFile).statements.filter(node =>
+    ts.isInterfaceDeclaration(node) && node.name.text === 'ReadingSessionRoute'), 'ReadingSessionRoute');
+  const layout = ['expandedLayout', 'paneHeightHint', 'paneWidthHint', 'uiContext'];
+  for (const name of ['sessionViewportWidth', 'sessionViewportHeight', 'sessionLayout', 'progressLayout',
+    'sessionPaginationLayoutSignature', 'existingChapterKey', 'chapterKey']) {
+    const method = one(host.members.filter(node => ts.isMethodDeclaration(node) && node.name.text === name), name);
+    const input = checker.getTypeAtLocation(method.parameters[1]);
+    const allowed = name === 'chapterKey' ? [...layout, 'sourceId', 'bookId'].sort() : layout;
+    const members = input.getProperties();
+    assert.equal(input.isUnion(), false, name);
+    assert.deepEqual(members.map(member => member.name).sort(), allowed, name);
+    assert.ok(members.every(member => ts.getCombinedModifierFlags(member.valueDeclaration) & ts.ModifierFlags.Readonly),
+      `${name} cannot replace callbacks owned by the session`);
+    assert.equal(checker.getIndexInfosOfType(input).length, 0, name);
+    assert.ok(checker.isTypeAssignableTo(checker.getTypeAtLocation(session), input), name);
+  }
+});
+
 test('ReadingSurface, ReaderReadingSurfaceHost, and ReaderPageTurnController wire runtime status bar visibility into bookmark ribbon and StatusBarPaper', () => {
   const surfaceFile = 'features/reading/ui/ReadingSurface.ets';
   const surfaceTree = parse(`entry/src/main/ets/${surfaceFile}`);

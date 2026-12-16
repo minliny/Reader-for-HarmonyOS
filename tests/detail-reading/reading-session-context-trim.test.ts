@@ -9,7 +9,7 @@ import {
   registerStrictHarmonyHooks,
 } from '../helpers/strict-harmony-hooks.ts';
 
-test('U01: ReadingRenderState and ReaderPageGeometryHost operate cleanly with trimmed ReadingSessionRoute omitting all 13 dead fields', async () => {
+test('U01: ReadingRenderState and ReaderPageGeometryHost operate cleanly with trimmed ReadingSessionRoute omitting all 13 dead fields', async t => {
   const hooks = registerStrictHarmonyHooks({
     specifiers: {
       '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
@@ -143,6 +143,38 @@ test('U01: ReadingRenderState and ReaderPageGeometryHost operate cleanly with tr
       foldStatus: 0,
     } as never);
     assert.ok(layout.viewportWidth > 0 && layout.viewportHeight > 0);
+
+    await t.test('page geometry uses live pane hints until the viewport is measured and rejects stale chapter keys', async () => {
+      const { ReaderRectVp, ReaderWindowMetricsSnapshot } = await import(
+        '../../entry/src/main/ets/ui/foundation/ReaderWindowMetrics.ts'
+      );
+      const state = new ReadingRenderState();
+      const host = new ReaderPageGeometryHost();
+      const metrics = new ReaderWindowMetricsSnapshot(new ReaderRectVp(0, 0, 430, 900));
+      const pane = new ReaderRectVp();
+      const inputs = {
+        paneWidthHint: () => pane.width,
+        paneHeightHint: () => pane.height,
+        expandedLayout: () => true,
+        uiContext: () => assert.fail('native text measurement must wait for window readiness'),
+      };
+      const size = () => {
+        const page = host.progressLayout(state.chrome, inputs, metrics);
+        return [page.viewportWidth, page.viewportHeight];
+      };
+      assert.equal(host.sessionLayout(state.chrome, inputs, new ReaderWindowMetricsSnapshot()).widthClass, 'expanded');
+      assert.deepEqual(size(), [430, 900]);
+      pane.width = 390;
+      pane.height = 844;
+      assert.deepEqual(size(), [390, 844]);
+      const key = host.chapterKey(state, { ...inputs, sourceId: () => 'local', bookId: () => 'book-u01' }, metrics, 3, 'v1');
+      assert.deepEqual([key.sourceId, key.bookId, key.chapterIndex, key.contentVersion], ['local', 'book-u01', 3, 'v1']);
+      assert.deepEqual(host.existingChapterKey(state, inputs, metrics, 3), key);
+      state.chrome.viewportWidth = 380;
+      state.chrome.viewportHeight = 800;
+      assert.deepEqual(size(), [380, 800]);
+      assert.equal(host.existingChapterKey(state, inputs, metrics, 3), undefined);
+    });
   } finally {
     hooks.deregister();
   }
