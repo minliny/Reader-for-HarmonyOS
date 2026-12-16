@@ -4,30 +4,33 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { ReaderCoreRequestError, type JsonObject, type ReaderCoreResultEvent } from '../../entry/vendor/core-harmony/sdk/reader_core.ts';
+import type { LocalReadingTocEntry } from '../../entry/src/main/ets/common/reading/LocalReadingFlowTypes.ts';
 import {
   ReadingChapterWindow,
-  readingChapterWindowOrder,
+  type ReadingSessionChapter,
 } from '../../entry/src/main/ets/features/reading/application/ReadingChapterWindow.ts';
 import { createRealCoreCliRuntime } from '../helpers/real-core-cli-runtime.ts';
 import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
 import {
   READING_COMMON_SPECIFIERS,
   READING_COMMON_SUFFIXES,
+  STRICT_ARKUI_FRAME_CALLBACK_STUB,
   STRICT_OHOS_URL_STUB,
   createStrictOhosUtilStub,
   registerStrictHarmonyHooks,
 } from '../helpers/strict-harmony-hooks.ts';
 
 const hooks = registerStrictHarmonyHooks({
+  loadEts: true,
   specifiers: {
     ...READING_COMMON_SPECIFIERS,
     '@ohos.url': STRICT_OHOS_URL_STUB,
     '@ohos.util': createStrictOhosUtilStub({ uuidMode: 'sequence' }),
     '@ohos.file.fs': createStrictHarmonyFsStub(),
+    '@kit.ArkUI': STRICT_ARKUI_FRAME_CALLBACK_STUB,
+    '../../../app/ReaderWindowCoordinator': 'export class ReaderWindowCoordinator {}',
   },
-  suffixes: {
-    ...READING_COMMON_SUFFIXES,
-  },
+  suffixes: READING_COMMON_SUFFIXES,
 });
 
 const { BookAcquisitionCoordinator } =
@@ -36,8 +39,8 @@ const { ReadingSessionGateway } =
   await import('../../entry/src/main/ets/features/reading/application/ReadingSessionGateway.ts');
 const { decodeBookSearchResult } =
   await import('../../entry/src/main/ets/features/search/application/SearchGateway.ts');
-const { ReadingEntryHydrationCoordinator } =
-  await import('../../entry/src/main/ets/features/reading/application/ReadingEntryHydration.ts');
+const { ReaderChapterSessionController } =
+  await import('../../entry/src/main/ets/features/reading/ui/ReaderChapterSessionController.ets');
 const { ReadingPositionGateway } =
   await import('../../entry/src/main/ets/features/reading/application/ReadingPositionGateway.ts');
 const { classifySourceCheckOutcome, summarizeSourceCheckItems } =
@@ -53,6 +56,56 @@ const FRESH_TOC_URL = `${SOURCE_ID}/api/toc/1805231?sign=v7-fresh`;
 
 const CH3_PROSE = '第三节正文：夜风吹过旧街巷口，灯火在雨后的石板路上拉出长长的倒影，主角推开书店木门继续追查线索。';
 const CH4_PROSE = '第四节正文：翻过残破的目录索引之后，新的线索终于指向城西老钟楼的密室入口，解密后的段落完整可读。';
+
+function createCatalogController(gateway: InstanceType<typeof ReadingSessionGateway>, current: ReadingSessionChapter) {
+  const window = new ReadingChapterWindow();
+  window.configure(current.sourceId, current.bookId, [current.chapterIndex], current.chapterIndex);
+  window.setCurrent(current);
+  const calls = { admitToc: 0, resumePaging: 0, catalogLoadFailed: 0 };
+  const renderState = {
+    published: { catalogPending: true, currentChapter: current, activeChapterIndex: current.chapterIndex },
+    session: { entryCatalogLoading: true, entryCatalogLoadFailed: false },
+    chrome: { tocEntries: [] as LocalReadingTocEntry[] },
+  };
+  const ctx = {
+    route: {
+      sourceId: () => current.sourceId,
+      bookId: () => current.bookId,
+      isReaderIdentityCurrent: () => true,
+      onDirectoryProjectionChanged: () => undefined,
+    },
+    renderState,
+    shared: {
+      chapterWindow: window,
+      directoryOps: {
+        admitToc: (entries: LocalReadingTocEntry[], admit: (admitted: LocalReadingTocEntry[]) => void) => {
+          calls.admitToc++;
+          admit(entries);
+        },
+      },
+      autoPage: { catalogLoadFailed: () => { calls.catalogLoadFailed++; } },
+    },
+  };
+  const effects = {
+    drainTurnPreparation: () => undefined,
+    resumePaging: () => { calls.resumePaging++; },
+  };
+  const controller = new ReaderChapterSessionController(ctx as never, {} as never, () => undefined, effects as never);
+  // Seed a mounted resume-only chapter. All observations go through the controller's outputs and the real window.
+  const mounted = controller as unknown as {
+    mountedState: boolean;
+    lifecycleToken: number;
+    gateway: typeof gateway;
+    resumeOnlyChapterIndex: number;
+    hydration: { beginMount(lifecycle: number, trace: number): void };
+  };
+  mounted.mountedState = true;
+  mounted.lifecycleToken = 1;
+  mounted.gateway = gateway;
+  mounted.resumeOnlyChapterIndex = current.chapterIndex;
+  mounted.hydration.beginMount(1, 0);
+  return { controller, window, calls, renderState };
+}
 
 function buildBookSource(versionTag: 'v6' | 'v7') {
   return {
@@ -523,45 +576,24 @@ test(
       contentVersion: 'content-2',
       extractionVia: 'rule' as const,
     };
-    const window = new ReadingChapterWindow();
-    window.configure(SOURCE_ID, LEGACY_RAW_URL, [2], 2);
-    window.setCurrent(resumeChapter);
-    let resumeOnlyChapterIndex: number | undefined = 2;
-    let pending = true;
-    const hydration = new ReadingEntryHydrationCoordinator({
-      isSessionActive: () => true,
-      chapterWindow: window,
-      catalog: {
-        pending: () => pending,
-        startRequest: () => ({ isCurrent: () => true, load: () => gateway.loadToc(LEGACY_RAW_URL, () => true) }),
-        currentChapter: () => resumeChapter,
-        resumeOnlyChapterIndex: () => resumeOnlyChapterIndex,
-        verifyResumeChapter: (entries, chapter) => gateway.reconcileResumeChapter(chapter, entries),
-        installCatalog: (entries, chapter) => {
-          if (resumeOnlyChapterIndex === chapter.chapterIndex &&
-            entries.some(entry => entry.index === chapter.chapterIndex && entry.navigable !== false)) {
-            resumeOnlyChapterIndex = undefined;
-          }
-          window.configure(SOURCE_ID, LEGACY_RAW_URL, readingChapterWindowOrder(entries, resumeOnlyChapterIndex), resumeOnlyChapterIndex);
-          window.setCurrent(chapter);
-        },
-        afterAdmitted: () => undefined,
-        fail: () => assert.fail('catalog recovery must succeed'),
-        finish: () => { pending = false; },
-        resumePaging: () => undefined,
-        reportDeferredFailure: error => { throw error; },
-      },
-      captureWindowSelection: () => () => true,
-      captureWindowRequest: chapter => ({ isCurrent: () => true, complete: async () => chapter }),
-      applyFullCurrent: () => undefined,
-      reportDeferredFailure: error => { throw error; },
-    }, { mark: () => undefined, now: () => 0, phase: () => undefined, firstBuild: () => undefined });
-    hydration.beginMount(1, 0);
-    await hydration.hydrateCatalog();
+    const session = createCatalogController(gateway, resumeChapter);
+    const window = session.window;
+    await session.controller.hydrateCatalog();
     assert.equal(recoverSearchCalls, 1);
     assert.deepEqual(recoveredDetailUrls, [freshCleanUrl]);
     assert.equal(gateway.remoteSession()?.detailUrl, freshCleanUrl);
-    assert.equal(resumeOnlyChapterIndex, undefined);
+    assert.deepEqual(session.calls, { admitToc: 1, resumePaging: 1, catalogLoadFailed: 0 });
+    assert.equal(window.position(2), 2, 'recovered chapter 2 must join the readable directory');
+    assert.equal(window.contains(2), true);
+    assert.equal(window.adjacentChapterIndex(2, 1), 3, 'chapter 4 (index 3) must be navigable after recovery');
+    const chapter3 = { ...resumeChapter, chapterIndex: 3, chapterTitle: '第4章', chapterUrl: chapterUrl(3),
+      content: CH4_PROSE, bodyVersion: 'body-3', contentVersion: 'content-3' };
+    window.setCurrent(chapter3);
+    assert.equal(window.adjacentChapterIndex(3, -1), 2, 'chapter 2 must remain reachable backwards after recovery');
+    const backToChapter2 = window.get(2);
+    assert.ok(backToChapter2, 'chapter 2 must stay in window after 2 -> 3');
+    window.setCurrent(backToChapter2);
+    assert.equal(window.adjacentChapterIndex(2, 1), 3);
 
     // Core defense-in-depth: direct openRemoteSession with id=2222222 rejects with detailUrlBookIdentifierConflict.
     let conflictTocCalls = 0;

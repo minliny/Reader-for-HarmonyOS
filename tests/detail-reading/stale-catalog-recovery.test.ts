@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import type { LocalReadingToc, LocalReadingTocEntry } from '../../entry/src/main/ets/common/reading/LocalReadingFlowTypes.ts';
+import type { LocalReadingTocEntry } from '../../entry/src/main/ets/common/reading/LocalReadingFlowTypes.ts';
 import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../entry/src/main/ets/common/reading/ReadingFlowTypes.ts';
 import type { ReadingGatewayRuntime } from '../../entry/src/main/ets/features/reading/application/ReadingGatewayRuntime.ts';
 import {
@@ -73,8 +73,6 @@ const { ReadingSessionGateway, remoteReadingRefreshSeed } =
   await import('../../entry/src/main/ets/features/reading/application/ReadingSessionGateway.ts');
 const { BookAcquisitionCoordinator } =
   await import('../../entry/src/main/ets/features/reading/application/BookAcquisitionCoordinator.ts');
-const { ReadingEntryHydrationCoordinator } =
-  await import('../../entry/src/main/ets/features/reading/application/ReadingEntryHydration.ts');
 const {
   canonicalLegadoBookRequestIdentity,
   isSameLegadoBookRequestIdentity,
@@ -83,6 +81,8 @@ const { ReaderPageTurnController } =
   await import('../../entry/src/main/ets/features/reading/ui/ReaderPageTurnController.ets');
 const { ReadingRenderState } =
   await import('../../entry/src/main/ets/features/reading/ui/ReadingRenderState.ets');
+const { ReaderChapterSessionController } =
+  await import('../../entry/src/main/ets/features/reading/ui/ReaderChapterSessionController.ets');
 const { decodeBookSearchResult } =
   await import('../../entry/src/main/ets/features/search/application/SearchGateway.ts');
 hooks.deregister();
@@ -146,6 +146,56 @@ function chapterFixture(chapterIndex: number, overrides: Partial<ReadingSessionC
     extractionVia: 'rule',
     ...overrides,
   };
+}
+
+function createCatalogController(gateway: InstanceType<typeof ReadingSessionGateway>, current: ReadingSessionChapter) {
+  const window = new ReadingChapterWindow();
+  window.configure(current.sourceId, current.bookId, [current.chapterIndex], current.chapterIndex);
+  window.setCurrent(current);
+  const calls = { admitToc: 0, resumePaging: 0, catalogLoadFailed: 0 };
+  const renderState = {
+    published: { catalogPending: true, currentChapter: current, activeChapterIndex: current.chapterIndex },
+    session: { entryCatalogLoading: true, entryCatalogLoadFailed: false },
+    chrome: { tocEntries: [] as LocalReadingTocEntry[] },
+  };
+  const ctx = {
+    route: {
+      sourceId: () => current.sourceId,
+      bookId: () => current.bookId,
+      isReaderIdentityCurrent: () => true,
+      onDirectoryProjectionChanged: () => undefined,
+    },
+    renderState,
+    shared: {
+      chapterWindow: window,
+      directoryOps: {
+        admitToc: (entries: LocalReadingTocEntry[], admit: (admitted: LocalReadingTocEntry[]) => void) => {
+          calls.admitToc++;
+          admit(entries);
+        },
+      },
+      autoPage: { catalogLoadFailed: () => { calls.catalogLoadFailed++; } },
+    },
+  };
+  const effects = {
+    drainTurnPreparation: () => undefined,
+    resumePaging: () => { calls.resumePaging++; },
+  };
+  const controller = new ReaderChapterSessionController(ctx as never, {} as never, () => undefined, effects as never);
+  // Seed a mounted resume-only chapter. All observations go through the controller's outputs and the real window.
+  const mounted = controller as unknown as {
+    mountedState: boolean;
+    lifecycleToken: number;
+    gateway: typeof gateway;
+    resumeOnlyChapterIndex: number;
+    hydration: { beginMount(lifecycle: number, trace: number): void };
+  };
+  mounted.mountedState = true;
+  mounted.lifecycleToken = 1;
+  mounted.gateway = gateway;
+  mounted.resumeOnlyChapterIndex = current.chapterIndex;
+  mounted.hydration.beginMount(1, 0);
+  return { controller, window, calls, renderState };
 }
 
 for (const chapterCount of [1463, 2]) {
@@ -378,14 +428,52 @@ test('warm retained source.session recovers when reading.catalog.page is missing
   }
 });
 
+function catalogRuntime(
+  entries: Pick<LocalReadingTocEntry, 'index' | 'title' | 'navigable'>[],
+  snapshotRequests?: Record<string, unknown>[],
+): ReadingGatewayRuntime {
+  return {
+    supportsCoreCapability: (capability: string) => capability === 'reading.catalog.page.v1' ||
+      (snapshotRequests !== undefined && capability === 'reading.entry.snapshot.v1'),
+    readingEntryPreparations: () => ({ captureContentValidity: () => () => true } as never),
+    request: async (method: string, params?: Record<string, unknown>) => {
+      if (method === 'reading.entry.snapshot' && snapshotRequests !== undefined) {
+        snapshotRequests.push(params ?? {});
+        throw new Error('snapshot request captured');
+      }
+      if (method === 'reading.catalog.page') {
+        const offset = Number(params?.['offset'] ?? 0);
+        const limit = Number(params?.['limit'] ?? 256);
+        return {
+          requestId: 1,
+          ok: true,
+          data: {
+            kind: 'ready',
+            sourceId: SOURCE_ID,
+            bookId: BOOK_ID,
+            revision: 'dir2-stale-source:test',
+            chapterCount: entries.length,
+            readableChapterCount: entries.filter(entry => entry.navigable !== false).length,
+            offset,
+            entries: entries.slice(offset, offset + limit).map((entry, position) => ({
+              index: entry.index,
+              position: offset + position,
+              title: entry.title,
+              navigable: entry.navigable !== false,
+            })),
+          },
+        };
+      }
+      assert.fail(`unexpected RPC ${method}`);
+    },
+  };
+}
+
 test('resumeOnly reconciliation clears resumeOnly only when chapter identity matches and keeps chapter 2 across 2 -> 3 -> 2', async () => {
   const refreshed = remoteSession(5, 'v7', { urlPrefix: `${SOURCE_ID}/v7/${BOOK_ID}` });
   const resumeUrl = refreshed.entries[2].url;
-  const runtime: ReadingGatewayRuntime = {
-    supportsCoreCapability: (capability: string) => capability === 'reading.catalog.page.v1',
-    readingEntryPreparations: () => ({ captureContentValidity: () => () => true } as never),
-    request: async () => assert.fail('unexpected RPC'),
-  };
+  const snapshotRequests: Record<string, unknown>[] = [];
+  const runtime = catalogRuntime(refreshed.entries, snapshotRequests);
   const gateway = new ReadingSessionGateway(SOURCE_ID, BOOK_ID, { kind: 'remote', session: refreshed }, runtime);
   const current = chapterFixture(2, { chapterUrl: resumeUrl });
   gateway.admitPreparedEntry({
@@ -406,54 +494,17 @@ test('resumeOnly reconciliation clears resumeOnly only when chapter identity mat
     isCurrent: () => true,
   });
 
-  const window = new ReadingChapterWindow();
-  window.configure(SOURCE_ID, BOOK_ID, [2], 2);
-  window.setCurrent(current);
-
-  let resumeOnlyChapterIndex: number | undefined = 2;
-  let pending = true;
-  const refreshedEntries: LocalReadingTocEntry[] = refreshed.entries.map(entry => ({
-    index: entry.index,
-    title: entry.title,
-    navigable: true,
-    downloadState: 'unknown',
-  }));
-  const coordinator = new ReadingEntryHydrationCoordinator({
-    isSessionActive: () => true,
-    chapterWindow: window,
-    catalog: {
-      pending: () => pending,
-      startRequest: () => ({ isCurrent: () => true, load: async (): Promise<LocalReadingToc> => ({ bookId: BOOK_ID, entries: refreshedEntries }) }),
-      currentChapter: () => current,
-      resumeOnlyChapterIndex: () => resumeOnlyChapterIndex,
-      verifyResumeChapter: (entries, chapter) => gateway.reconcileResumeChapter(chapter, entries),
-      installCatalog: (entries, chapter) => {
-        if (resumeOnlyChapterIndex === chapter.chapterIndex &&
-          entries.some(entry => entry.index === chapter.chapterIndex && entry.navigable !== false)) {
-          resumeOnlyChapterIndex = undefined;
-        }
-        window.configure(SOURCE_ID, BOOK_ID, readingChapterWindowOrder(entries, resumeOnlyChapterIndex), resumeOnlyChapterIndex);
-        window.setCurrent(chapter);
-      },
-      afterAdmitted: () => undefined,
-      fail: () => assert.fail('verified resume chapter should not fail'),
-      finish: () => { pending = false; },
-      resumePaging: () => undefined,
-      reportDeferredFailure: error => { throw error; },
-    },
-    captureWindowSelection: () => () => true,
-    captureWindowRequest: chapter => ({
-      isCurrent: () => true,
-      complete: async () => chapter,
-    }),
-    applyFullCurrent: () => undefined,
-    reportDeferredFailure: error => { throw error; },
-  }, { mark: () => undefined, now: () => 0, phase: () => undefined, firstBuild: () => undefined });
-  coordinator.beginMount(1, 0);
-
-  await coordinator.hydrateCatalog();
-  assert.equal(resumeOnlyChapterIndex, undefined);
-  assert.equal((gateway as unknown as { resumeOnlyEntryScope?: unknown }).resumeOnlyEntryScope, undefined);
+  const session = createCatalogController(gateway, current);
+  const window = session.window;
+  // A resume-only expansion has no explicit target. A verified one must request this chapter by index.
+  const partial = { ...current, documentRange: { startScalar: 0, endScalar: 5, totalScalars: 50 } };
+  await assert.rejects(gateway.completeEntryChapter(partial, () => true), /snapshot request captured/);
+  await session.controller.hydrateCatalog();
+  assert.deepEqual(session.calls, { admitToc: 1, resumePaging: 1, catalogLoadFailed: 0 });
+  await assert.rejects(gateway.completeEntryChapter(partial, () => true), /snapshot request captured/);
+  assert.deepEqual(snapshotRequests.map(request => request.chapterIndex), [undefined, 2]);
+  assert.equal(window.position(2), 2, 'matched navigable chapter 2 must join the readable directory');
+  assert.equal(window.contains(2), true);
   assert.equal(window.adjacentChapterIndex(2, 1), 3);
 
   const chapter3 = chapterFixture(3, { chapterUrl: refreshed.entries[3].url });
@@ -467,65 +518,31 @@ test('resumeOnly reconciliation clears resumeOnly only when chapter identity mat
 
 test('resumeOnly reconciliation rejects URL identity mismatch and preserves resumeOnly for still-non-navigable entries', async () => {
   const refreshed = remoteSession(4, 'v7', { urlPrefix: `${SOURCE_ID}/v7/${BOOK_ID}` });
-  const runtime: ReadingGatewayRuntime = {
-    readingEntryPreparations: () => ({ captureContentValidity: () => () => true } as never),
-    request: async () => assert.fail('unexpected RPC'),
-  };
-
   // Mismatched URL case
-  const mismatchGateway = new ReadingSessionGateway(SOURCE_ID, BOOK_ID, { kind: 'remote', session: refreshed }, runtime);
+  const mismatchGateway = new ReadingSessionGateway(
+    SOURCE_ID,
+    BOOK_ID,
+    { kind: 'remote', session: refreshed },
+    catalogRuntime(refreshed.entries),
+  );
   const mismatchedCurrent = chapterFixture(2, { chapterUrl: `${SOURCE_ID}/old-v6/${BOOK_ID}/99` });
-  const mismatchWindow = new ReadingChapterWindow();
-  mismatchWindow.configure(SOURCE_ID, BOOK_ID, [2], 2);
-  mismatchWindow.setCurrent(mismatchedCurrent);
-  let mismatchResumeOnly: number | undefined = 2;
-  let installed = false;
-  let failed = false;
-  let finished = false;
-  const mismatchCoordinator = new ReadingEntryHydrationCoordinator({
-    isSessionActive: () => true,
-    chapterWindow: mismatchWindow,
-    catalog: {
-      pending: () => true,
-      startRequest: () => ({
-        isCurrent: () => true,
-        load: async () => ({
-          bookId: BOOK_ID,
-          entries: refreshed.entries.map(entry => ({
-            index: entry.index,
-            title: entry.title,
-            navigable: true,
-            downloadState: 'unknown' as const,
-          })),
-        }),
-      }),
-      currentChapter: () => mismatchedCurrent,
-      resumeOnlyChapterIndex: () => mismatchResumeOnly,
-      verifyResumeChapter: (entries, chapter) => mismatchGateway.reconcileResumeChapter(chapter, entries),
-      installCatalog: () => { installed = true; },
-      afterAdmitted: () => undefined,
-      fail: () => { failed = true; },
-      finish: () => { finished = true; },
-      resumePaging: () => assert.fail('mismatch should not resume paging'),
-      reportDeferredFailure: error => { throw error; },
-    },
-    captureWindowSelection: () => () => true,
-    captureWindowRequest: chapter => ({ isCurrent: () => true, complete: async () => chapter }),
-    applyFullCurrent: () => undefined,
-    reportDeferredFailure: error => { throw error; },
-  }, { mark: () => undefined, now: () => 0, phase: () => undefined, firstBuild: () => undefined });
-  mismatchCoordinator.beginMount(1, 0);
+  const mismatchSession = createCatalogController(mismatchGateway, mismatchedCurrent);
+  const mismatchWindow = mismatchSession.window;
 
-  await assert.rejects(mismatchCoordinator.hydrateCatalog(), {
+  await assert.rejects(mismatchSession.controller.hydrateCatalog(), {
     message: 'READING_CATALOG_CURRENT_CHAPTER_IDENTITY_MISMATCH',
   });
-  assert.equal(installed, false);
-  assert.equal(failed, true);
-  assert.equal(finished, true);
-  assert.equal(mismatchResumeOnly, 2);
+  assert.deepEqual(mismatchSession.calls, { admitToc: 0, resumePaging: 0, catalogLoadFailed: 1 });
+  assert.equal(mismatchSession.renderState.session.entryCatalogLoadFailed, true);
+  assert.equal(mismatchSession.renderState.published.catalogPending, false);
+  assert.equal(mismatchSession.renderState.session.entryCatalogLoading, false);
+  assert.equal(mismatchWindow.currentIndex(), 2);
+  assert.equal(mismatchWindow.get(2)?.chapterUrl, mismatchedCurrent.chapterUrl);
+  assert.equal(mismatchWindow.contains(2), false);
+  assert.equal(mismatchWindow.adjacentChapterIndex(2, 1), undefined, 'mismatched resume chapter must stay restricted');
+  assert.equal(mismatchWindow.position(2), -1);
 
   // Still non-navigable volume group preserves resumeOnly
-  const stillNonNavigableGateway = new ReadingSessionGateway(SOURCE_ID, BOOK_ID, { kind: 'remote', session: refreshed }, runtime);
   const groupChapter = chapterFixture(2, { chapterUrl: refreshed.entries[2].url });
   const groupEntries: LocalReadingTocEntry[] = refreshed.entries.map(entry => ({
     index: entry.index,
@@ -533,9 +550,29 @@ test('resumeOnly reconciliation rejects URL identity mismatch and preserves resu
     navigable: entry.index !== 2,
     downloadState: 'unknown',
   }));
+  const stillNonNavigableGateway = new ReadingSessionGateway(
+    SOURCE_ID,
+    BOOK_ID,
+    { kind: 'remote', session: refreshed },
+    catalogRuntime(groupEntries),
+  );
   assert.equal(stillNonNavigableGateway.reconcileResumeChapter(groupChapter, groupEntries), 'resume-only');
   const retainedOrder = readingChapterWindowOrder(groupEntries, 2);
   assert.deepEqual(retainedOrder, [0, 1, 2, 3]);
+
+  const groupSession = createCatalogController(stillNonNavigableGateway, groupChapter);
+  const groupWindow = groupSession.window;
+  await groupSession.controller.hydrateCatalog();
+  assert.deepEqual(groupSession.calls, { admitToc: 1, resumePaging: 1, catalogLoadFailed: 0 });
+  assert.equal(groupWindow.currentIndex(), 2);
+  assert.equal(groupWindow.adjacentChapterIndex(2, 1), 3);
+  assert.equal(groupWindow.position(2), -1, 'non-navigable resume chapter must not enter the readable directory');
+  assert.equal(groupWindow.contains(2), false);
+  const chapter3 = chapterFixture(3, { chapterUrl: refreshed.entries[3].url });
+  groupWindow.setCurrent(chapter3);
+  assert.equal(groupWindow.adjacentChapterIndex(3, -1), 1,
+    'leaving a non-navigable resume chapter must not make it a readable back target');
+  assert.equal(groupWindow.get(2), undefined);
 });
 
 test('offline or failed catalog recovery keeps intra-chapter turns working and retries only on manual edge turns', () => {
@@ -965,46 +1002,10 @@ test('cross-version legacy inline-option bookId and 401 detailUrl recover via fo
       isCurrent: () => true,
     });
 
-    const window = new ReadingChapterWindow();
-    window.configure(SOURCE_ID, legacyBookId, [2], 2);
-    window.setCurrent(current);
+    const session = createCatalogController(gateway, current);
+    const window = session.window;
 
-    let resumeOnlyChapterIndex: number | undefined = 2;
-    let pending = true;
-    const hydration = new ReadingEntryHydrationCoordinator({
-      isSessionActive: () => true,
-      chapterWindow: window,
-      catalog: {
-        pending: () => pending,
-        startRequest: () => ({
-          isCurrent: () => true,
-          load: () => gateway.loadToc(legacyBookId, () => true),
-        }),
-        currentChapter: () => current,
-        resumeOnlyChapterIndex: () => resumeOnlyChapterIndex,
-        verifyResumeChapter: (entries, chapter) => gateway.reconcileResumeChapter(chapter, entries),
-        installCatalog: (entries, chapter) => {
-          if (resumeOnlyChapterIndex === chapter.chapterIndex &&
-            entries.some(entry => entry.index === chapter.chapterIndex && entry.navigable !== false)) {
-            resumeOnlyChapterIndex = undefined;
-          }
-          window.configure(SOURCE_ID, legacyBookId, readingChapterWindowOrder(entries, resumeOnlyChapterIndex), resumeOnlyChapterIndex);
-          window.setCurrent(chapter);
-        },
-        afterAdmitted: () => undefined,
-        fail: () => assert.fail('cross-version catalog recovery should succeed'),
-        finish: () => { pending = false; },
-        resumePaging: () => undefined,
-        reportDeferredFailure: error => { throw error; },
-      },
-      captureWindowSelection: () => () => true,
-      captureWindowRequest: chapter => ({ isCurrent: () => true, complete: async () => chapter }),
-      applyFullCurrent: () => undefined,
-      reportDeferredFailure: error => { throw error; },
-    }, { mark: () => undefined, now: () => 0, phase: () => undefined, firstBuild: () => undefined });
-    hydration.beginMount(1, 0);
-
-    await hydration.hydrateCatalog();
+    await session.controller.hydrateCatalog();
     for (const gate of heldSearchGates) gate.resolve();
     await Promise.all(saturationTasks);
 
@@ -1016,11 +1017,17 @@ test('cross-version legacy inline-option bookId and 401 detailUrl recover via fo
     assert.ok(detailBookIds.every(id => id === legacyBookId), 'bookId must remain invariant');
     assert.equal(gateway.remoteSession()?.identity.bookId, legacyBookId);
     assert.equal(gateway.remoteSession()?.detailUrl, freshCleanUrl);
-    assert.equal(resumeOnlyChapterIndex, undefined);
+    assert.deepEqual(session.calls, { admitToc: 1, resumePaging: 1, catalogLoadFailed: 0 });
+    assert.equal(window.position(2), 2, 'recovered chapter 2 must join the readable directory');
     assert.equal(window.adjacentChapterIndex(2, 1), 3, 'chapter 4 (index 3) must be navigable after recovery');
     const chapter3 = chapterFixture(3, { bookId: legacyBookId, chapterUrl: `${chapterPrefix}/3` });
     window.setCurrent(chapter3);
     assert.equal(window.currentIndex(), 3);
+    assert.equal(window.adjacentChapterIndex(3, -1), 2, 'chapter 2 must remain reachable backwards after recovery');
+    const backToChapter2 = window.get(2);
+    assert.ok(backToChapter2, 'chapter 2 must stay in window after 2 -> 3');
+    window.setCurrent(backToChapter2);
+    assert.equal(window.adjacentChapterIndex(2, 1), 3);
 
     // Same-version second open must directly use persisted facts.detailUrl without re-searching.
     const reopenSession = await coordinator.acquireBook(seed, { forceRefresh: true }, 'foreground');
