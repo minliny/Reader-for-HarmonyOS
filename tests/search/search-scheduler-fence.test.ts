@@ -462,3 +462,103 @@ test('R2-D #4: queued 9th search request resumes and dispatches normally once ne
   presentation.close();
   harness.scheduler.close();
 });
+
+test('GM08: a hidden refresh that removes one finished source keeps the ninth source pending until return', async () => {
+  const sources = makeSources(9);
+  const enabled = sources.slice(1);
+  let visible = true;
+  const harness = createScheduledHarness(async call => ({
+    sources: call === 1 ? sources : [{ ...sources[0], enabled: false }, ...enabled],
+  }));
+  (ReaderRuntimeOwner as unknown as { currentOwner: unknown }).currentOwner = harness.runtime;
+  const presentation = new LibrarySearchPresentation(() => visible, () => false);
+  const host = presentation.host;
+  presentation.mount();
+  presentation.open(() => {});
+  try {
+    await waitFor(() => host.sourceState === 'ready');
+    presentation.search('Anchor');
+    await waitFor(() => harness.dispatchedSearchSources.length === 8);
+    visible = false;
+    host.visibilityChanged();
+    for (let i = 1; i <= 8; i += 1) harness.resolveSearch(`src-${i}`, `hit-${i}`);
+    await waitFor(() => host.presentation().scanned === 8);
+
+    // A source mutation publishes the reset while management still covers search.
+    host.refreshCandidates({ reset: true, identities: [] });
+    await waitFor(() => harness.getListCall() === 2 && host.sourceState === 'ready');
+    const hidden = host.presentation();
+    assert.equal(hidden.total, 8);
+    assert.equal(hidden.scanned, 7);
+    assert.equal(hidden.results.some(book => book.bookId === 'hit-1'), false);
+    assert.equal(hidden.results.some(book => book.bookId === 'local-1'), true);
+    for (let i = 2; i <= 8; i += 1) {
+      assert.equal(hidden.results.some(book => book.bookId === `hit-${i}`), true, `hit-${i} must stay retained while hidden`);
+    }
+    assert.equal(hidden.running, true, 'the ninth source still needs a worker');
+    assert.equal(harness.dispatchedSearchSources.length, 8);
+
+    visible = true;
+    presentation.returnFromSourceManagement();
+    await waitFor(() => harness.inFlightSearch.has('src-9'));
+    harness.resolveSearch('src-9', 'hit-9');
+    await waitFor(() => !host.isRunning());
+    assert.equal(harness.getListCall(), 3);
+    assert.deepEqual(harness.dispatchedSearchSources, sources.map(source => source.sourceId));
+    const finalSnap = host.presentation();
+    assert.equal(finalSnap.scanned, 8);
+    assert.equal(finalSnap.results.some(book => book.bookId === 'hit-1'), false);
+    assert.equal(finalSnap.results.some(book => book.bookId === 'local-1'), true);
+    for (let i = 2; i <= 9; i += 1) {
+      assert.equal(finalSnap.results.some(book => book.bookId === `hit-${i}`), true, `hit-${i} must be present after return`);
+    }
+  } finally {
+    presentation.close();
+    harness.scheduler.close();
+  }
+});
+
+test('GM08: >8 sources preserve initial wave order and dispatch trailing sources after slot release without duplicates', async () => {
+  const sources = makeSources(12, 'v1');
+  const harness = createScheduledHarness(async () => ({ sources }));
+  (ReaderRuntimeOwner as unknown as { currentOwner: unknown }).currentOwner = harness.runtime;
+
+  const presentation = new LibrarySearchPresentation(() => true, () => false);
+  presentation.mount();
+  presentation.open(() => {});
+  try {
+    await waitFor(() => presentation.host.sourceState === 'ready');
+
+    presentation.search('Ordered');
+    await waitFor(() => harness.dispatchedSearchSources.length === 8);
+    assert.deepEqual(
+      harness.dispatchedSearchSources.slice(0, 8),
+      ['src-1', 'src-2', 'src-3', 'src-4', 'src-5', 'src-6', 'src-7', 'src-8'],
+    );
+
+    // Resolve first 4 while remaining queued sources take the freed slots in order.
+    for (let i = 1; i <= 4; i += 1) {
+      harness.resolveSearch(`src-${i}`, `hit-${i}`);
+    }
+    await waitFor(() => harness.dispatchedSearchSources.length === 12);
+    for (let i = 5; i <= 12; i += 1) {
+      harness.resolveSearch(`src-${i}`, `hit-${i}`);
+    }
+    await waitFor(() => !presentation.host.isRunning());
+
+    assert.equal(harness.dispatchedSearchSources.length, 12);
+    assert.equal(new Set(harness.dispatchedSearchSources).size, 12, 'zero duplicate dispatches allowed');
+    assert.deepEqual(
+      harness.dispatchedSearchSources,
+      sources.map((source) => source.sourceId),
+    );
+    assert.equal(harness.getListCall(), 1, 'valid snapshot must not re-fetch source.list unnecessarily');
+    const snap = presentation.host.presentation();
+    assert.equal(snap.total, 12);
+    assert.equal(snap.scanned, 12);
+    assert.equal(snap.results.some((b) => b.bookId === 'hit-12'), true);
+  } finally {
+    presentation.close();
+    harness.scheduler.close();
+  }
+});

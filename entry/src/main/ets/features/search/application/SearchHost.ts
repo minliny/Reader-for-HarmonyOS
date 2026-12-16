@@ -116,7 +116,7 @@ interface SourceCursor {
 interface SearchRun {
   keyword: string;
   requestId: string;
-  scope?: string[];
+  scope?: ReadonlySet<string>;
   cursors?: SourceCursor[];
   books: Map<string, SearchBook>;
   localDone: boolean;
@@ -294,7 +294,8 @@ export class SearchHost {
     this.invalidate();
     this.viewState.reset(query);
     const run: SearchRun = {
-      keyword: query, scope: scope?.slice(), requestId: `search-${Date.now().toString(36)}-${this.session}-${this.generation}`,
+      keyword: query, scope: scope === undefined ? undefined : new Set<string>(scope),
+      requestId: `search-${Date.now().toString(36)}-${this.session}-${this.generation}`,
       books: new Map<string, SearchBook>(), localDone: scope !== undefined, localFailed: false,
       sourcesFailed: false, stopped: false, retrying: false, sourcesStale: false, pending: 0, transportFailures: new Map<string, number>(),
     };
@@ -608,33 +609,32 @@ export class SearchHost {
     this.changed();
   }
 
-  private eligibleSources(run: SearchRun, sources: SearchSource[] = this.sourceRows): SearchSource[] {
-    return sources.filter((source: SearchSource): boolean => source.enabled &&
+  private eligibleSources(run: SearchRun): SearchSource[] {
+    return this.sourceRows.filter((source: SearchSource): boolean => source.enabled &&
       readerSourceCategoryIsReadable(source.category) &&
-      (run.scope === undefined || run.scope.includes(source.sourceId)));
+      (run.scope === undefined || run.scope.has(source.sourceId)));
   }
 
-  private isSourceStillValid(run: SearchRun, source: SearchSource): boolean {
-    if (this.sourceState !== 'ready' || this.sourceRead !== undefined) return false;
-    return this.eligibleSources(run).some((candidate: SearchSource): boolean =>
-      candidate.sourceId === source.sourceId && candidate.sourceVersion === source.sourceVersion);
+  // Reconciliation assigns each eligible cursor its current slot. A replacement
+  // with the same ID but no version must not inherit the old cursor's work.
+  private ownsCursor(run: SearchRun, cursor: SourceCursor, expectedSource: SearchSource): boolean {
+    return run.cursors?.[cursor.ordinal] === cursor &&
+      cursor.source.sourceId === expectedSource.sourceId &&
+      cursor.source.sourceVersion === expectedSource.sourceVersion;
   }
 
   private isCursorActive(run: SearchRun, cursor: SourceCursor, expectedSource: SearchSource): boolean {
-    return !run.sourcesStale && !run.sourcesFailed &&
-      run.cursors?.includes(cursor) === true &&
-      cursor.source.sourceId === expectedSource.sourceId &&
-      cursor.source.sourceVersion === expectedSource.sourceVersion &&
-      this.isSourceStillValid(run, expectedSource);
+    return !run.sourcesStale && !run.sourcesFailed && this.sourceState === 'ready' &&
+      this.sourceRead === undefined && this.ownsCursor(run, cursor, expectedSource);
   }
 
   private reconcileRunSources(run: SearchRun): boolean {
     const eligible = this.eligibleSources(run);
-    const eligibleById = new Map<string, SearchSource>(
-      eligible.map((source: SearchSource): [string, SearchSource] => [source.sourceId, source]));
     const previousCursors = run.cursors;
     let pruned = false;
     if (previousCursors !== undefined) {
+      const eligibleById = new Map<string, SearchSource>(
+        eligible.map((source: SearchSource): [string, SearchSource] => [source.sourceId, source]));
       const previousById = new Map<string, SourceCursor>(
         previousCursors.map((cursor: SourceCursor): [string, SourceCursor] => [cursor.source.sourceId, cursor]));
       for (const [key, book] of Array.from(run.books.entries())) {
@@ -697,42 +697,48 @@ export class SearchHost {
 
   private async searchPages(gateway: SearchGateway, run: SearchRun, sweep: Sweep,
     generation: number, session: number, current: () => boolean): Promise<void> {
-    const cursors = run.cursors ?? [];
-    const failed = new Set<SourceCursor>(cursors.filter((cursor: SourceCursor): boolean => cursor.failed));
-    let retryTargets: Set<SourceCursor> | undefined;
-    let emptyRetryAll = false;
-    if (sweep === 'retry') {
-      const targets = cursors.filter((cursor: SourceCursor): boolean =>
-        ready(cursor) && (cursor.failed || cursor.skipped || !cursor.started));
-      if (targets.length > 0) {
-        for (const cursor of targets) { cursor.failed = false; cursor.skipped = false; }
-        retryTargets = new Set<SourceCursor>(targets);
-      } else if (run.books.size === 0) {
-        emptyRetryAll = true;
-      } else {
-        return;
+    const failed = new Set<SourceCursor>();
+    const retryTargets: Set<SourceCursor> | undefined = sweep === 'retry' ? new Set<SourceCursor>() : undefined;
+    for (const cursor of run.cursors ?? []) {
+      if (cursor.failed) failed.add(cursor);
+      if (retryTargets !== undefined && ready(cursor) && (cursor.failed || cursor.skipped || !cursor.started)) {
+        retryTargets.add(cursor);
       }
+    }
+    if (retryTargets !== undefined) {
+      if (retryTargets.size === 0 && run.books.size > 0) return;
+      for (const cursor of retryTargets) { cursor.failed = false; cursor.skipped = false; }
     }
     const isEligibleInPass = (cursor: SourceCursor, attempted: Set<SourceCursor>): boolean => {
       if (!ready(cursor) || cursor.failed || cursor.skipped || attempted.has(cursor)) return false;
-      if (sweep !== 'retry' || emptyRetryAll) return true;
-      return retryTargets?.has(cursor) === true || !cursor.started;
+      return retryTargets === undefined || retryTargets.size === 0 || retryTargets.has(cursor) || !cursor.started;
     };
     for (let pass = 0; pass < EMPTY_PAGES_PER_SWEEP && current(); pass += 1) {
       const attempted = new Set<SourceCursor>();
-      const hasEligibleCursor = (): boolean => (run.cursors ?? [])
-        .some((cursor: SourceCursor): boolean => isEligibleInPass(cursor, attempted));
-      if (!hasEligibleCursor() && !run.sourcesStale && this.sourceRead === undefined) return;
+      let nextScanIndex = 0;
+      let observedCursors: SourceCursor[] | undefined = run.cursors;
+      const peekNextCursor = (): SourceCursor | undefined => {
+        // Reconciliation always publishes a new array. Revisit its order, but
+        // keep the attempts of surviving cursor objects for this pass.
+        const activeList: SourceCursor[] = run.cursors ?? [];
+        if (observedCursors !== activeList) {
+          nextScanIndex = 0;
+          observedCursors = activeList;
+        }
+        while (nextScanIndex < activeList.length && !isEligibleInPass(activeList[nextScanIndex], attempted)) {
+          nextScanIndex += 1;
+        }
+        return nextScanIndex < activeList.length ? activeList[nextScanIndex] : undefined;
+      };
+      if (peekNextCursor() === undefined && !run.sourcesStale && this.sourceRead === undefined) return;
       let dispatchedInPass = 0;
       const pickNextCursor = (): SourceCursor | undefined => {
-        for (const cursor of run.cursors ?? []) {
-          if (isEligibleInPass(cursor, attempted)) {
-            attempted.add(cursor);
-            dispatchedInPass += 1;
-            return cursor;
-          }
-        }
-        return undefined;
+        const cursor = peekNextCursor();
+        if (cursor === undefined) return undefined;
+        nextScanIndex += 1;
+        attempted.add(cursor);
+        dispatchedInPass += 1;
+        return cursor;
       };
       const runCursor = async (cursor: SourceCursor): Promise<void> => {
         const expectedSource = cursor.source;
@@ -749,14 +755,10 @@ export class SearchHost {
           current() &&
           !run.sourcesFailed &&
           this.sourceState !== 'failed' &&
-          run.cursors?.includes(cursor) === true &&
-          cursor.source.sourceId === expectedSource.sourceId &&
-          cursor.source.sourceVersion === expectedSource.sourceVersion &&
-          (run.sourcesStale || this.sourceRead !== undefined || this.isSourceStillValid(run, expectedSource));
+          this.ownsCursor(run, cursor, expectedSource) &&
+          (run.sourcesStale || this.sourceRead !== undefined || this.sourceState === 'ready');
         const canDispatch = (): boolean =>
-          this.isVisible() &&
-          sourceCurrent() &&
-          this.isCursorActive(run, cursor, expectedSource);
+          this.isVisible() && current() && this.isCursorActive(run, cursor, expectedSource);
         const requestSource: SearchSource = cursor.observedVersion === undefined ? expectedSource :
           { ...expectedSource, sourceVersion: cursor.observedVersion };
         const outcome = await gateway.searchBySource(requestSource, run.keyword, sourceCurrent, run.requestId, canDispatch, page);
@@ -826,7 +828,7 @@ export class SearchHost {
               }
               if (this.sourceState !== 'ready' || run.sourcesFailed) { finishPass(); break; }
               if (!this.isVisible()) {
-                if (!hasEligibleCursor()) finishPass();
+                if (peekNextCursor() === undefined) finishPass();
                 break;
               }
               while (active < MAX_WORKERS && current() && !run.sourcesStale && this.sourceRead === undefined && this.isVisible()) {
@@ -845,7 +847,7 @@ export class SearchHost {
                   launch();
                 });
               }
-              if (active === 0 && !hasEligibleCursor() && !run.sourcesStale && this.sourceRead === undefined) {
+              if (active === 0 && peekNextCursor() === undefined && !run.sourcesStale && this.sourceRead === undefined) {
                 finishPass();
               }
             } while (pumpAgain);

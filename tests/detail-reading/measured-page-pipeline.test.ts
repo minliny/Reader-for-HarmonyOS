@@ -3,9 +3,11 @@ import { test } from 'node:test';
 import { MeasuredReadingLine, ParagraphRange, reverseReadingBatchStart } from
   '../../entry/src/main/ets/features/reading/application/ReadingMeasurementFacts.ts';
 import { ReadingChapterWindow } from '../../entry/src/main/ets/features/reading/application/ReadingChapterWindow.ts';
-import { ReadingPaginationPrefix, type ReadingPaginationKey } from '../../entry/src/main/ets/features/reading/application/ReadingPaginationIndex.ts';
-import { admittedMeasuredPageCapacity, ReaderPhysicalPaginationOwner,
-  type ReaderMeasuredPageEndInput } from '../../entry/src/main/ets/features/reading/ui/ReaderPhysicalPaginationOwner.ts';
+import { ReadingPaginationPrefix, type ReadingPaginationKey, type ReadingPaginationPrefixObservation } from
+  '../../entry/src/main/ets/features/reading/application/ReadingPaginationIndex.ts';
+import { admittedMeasuredPageCapacity, ReaderPageTurnTarget, ReaderPhysicalPaginationOwner,
+  type ReaderAdjacentPageEvidence, type ReaderMeasuredPageEndInput, type ReaderPhysicalPageReceipt } from
+  '../../entry/src/main/ets/features/reading/ui/ReaderPhysicalPaginationOwner.ts';
 
 function measuredLine(index: number, startScalar: number, endScalar: number): MeasuredReadingLine {
   return new MeasuredReadingLine(index, startScalar, endScalar, startScalar, endScalar, 10);
@@ -201,4 +203,243 @@ test('forward line admission packs fitting first lines down to bodyCapacity to a
   }), 'page-ready');
   assert.deepEqual(calls, ['0:0', '0:1']);
   assert.equal(owner.endScalar, 10);
+});
+
+test('prefix admits bidirectional pages, keeps half-open anchor bounds, re-observations, and conflicts explicit', () => {
+  const key = paginationKey();
+  const prefix = new ReadingPaginationPrefix(key, { requestScalar: 100, startScalar: 102, endScalarExclusive: 150 });
+  assert.equal(prefix.isCanonicalPrefixForChapterStart(0), false);
+  assert.equal(prefix.admit({ requestScalar: 0, startScalar: 0, endScalarExclusive: 95 }), false);
+  assert.equal(prefix.admit({ requestScalar: 0, startScalar: 0, endScalarExclusive: 100 }), true);
+  assert.equal(prefix.admit({ requestScalar: 150, startScalar: 152, endScalarExclusive: 200 }), true);
+
+  assert.equal(prefix.isCanonicalPrefixForChapterStart(0), false);
+  assert.equal(prefix.containsAnchor(0), true);
+  assert.equal(prefix.containsAnchor(99), true);
+  assert.equal(prefix.containsAnchor(100), false);
+  assert.equal(prefix.containsAnchor(101), false);
+  assert.equal(prefix.containsAnchor(102), true);
+  assert.equal(prefix.containsAnchor(149), true);
+  assert.equal(prefix.containsAnchor(150), false);
+  assert.equal(prefix.containsAnchor(151), false);
+  assert.equal(prefix.containsAnchor(152), true);
+  assert.equal(prefix.containsAnchor(199), true);
+  assert.equal(prefix.containsAnchor(200), false);
+
+  assert.equal(prefix.previousRequestForAnchor(0), undefined);
+  assert.equal(prefix.previousRequestForAnchor(99), undefined);
+  assert.equal(prefix.previousRequestForAnchor(100), undefined);
+  assert.equal(prefix.previousRequestForAnchor(101), undefined);
+  assert.equal(prefix.previousRequestForAnchor(102), 0);
+  assert.equal(prefix.previousRequestForAnchor(149), 0);
+  assert.equal(prefix.previousRequestForAnchor(150), undefined);
+  assert.equal(prefix.previousRequestForAnchor(151), undefined);
+  assert.equal(prefix.previousRequestForAnchor(152), 100);
+  assert.equal(prefix.previousRequestForAnchor(199), 100);
+
+  assert.equal(prefix.admit({ requestScalar: 100, startScalar: 102, endScalarExclusive: 150 }), true);
+  assert.equal(prefix.admit({ requestScalar: 101, startScalar: 102, endScalarExclusive: 150 }), true);
+  assert.equal(prefix.admit({ requestScalar: 100, startScalar: 102, endScalarExclusive: 151 }), false);
+  assert.equal(prefix.admit({ requestScalar: 205, startScalar: 205, endScalarExclusive: 240 }), false);
+  assert.equal(prefix.admit({ requestScalar: 200, startScalar: 199, endScalarExclusive: 240 }), false);
+
+  const starts = prefix.pageStartScalars();
+  starts[0] = 9999;
+  assert.deepEqual(prefix.pageStartScalars(), [0, 102, 152]);
+});
+
+test('large bidirectional prefix matches linear oracle and owner.observe drives canonical lifecycle to completion', () => {
+  const key = paginationKey();
+  const makeObs = (index: number): ReadingPaginationPrefixObservation => ({
+    requestScalar: index * 100,
+    startScalar: index * 100 + 2,
+    endScalarExclusive: (index + 1) * 100,
+  });
+  const prefix = new ReadingPaginationPrefix(key, makeObs(200));
+  for (let i = 199; i >= 0; i -= 1) {
+    assert.equal(prefix.admit(makeObs(i)), true);
+  }
+  for (let i = 201; i <= 1200; i += 1) {
+    assert.equal(prefix.admit(makeObs(i)), true);
+  }
+  const expected: ReadingPaginationPrefixObservation[] = [];
+  for (let i = 0; i <= 1200; i += 1) {
+    expected.push(makeObs(i));
+  }
+  assert.deepEqual(prefix.pageStartScalars(), expected.map((obs): number => obs.startScalar));
+  for (const idx of [0, 1, 198, 199, 200, 201, 600, 1199, 1200]) {
+    const obs = expected[idx];
+    assert.deepEqual(prefix.observationForRequest(obs.requestScalar), obs);
+    assert.deepEqual(prefix.observationForPageStart(obs.startScalar), obs);
+    assert.equal(prefix.pageStartScalarAt(idx), obs.startScalar);
+    assert.equal(prefix.pageIndexAtOrBefore(obs.startScalar), idx);
+    assert.equal(prefix.previousRequestForPageStart(obs.startScalar), idx > 0 ? expected[idx - 1].requestScalar : undefined);
+    assert.equal(prefix.nextRequestForPageStart(obs.startScalar),
+      idx + 1 < expected.length ? expected[idx + 1].requestScalar : undefined);
+    assert.equal(prefix.containsAnchor(obs.startScalar), true);
+    assert.equal(prefix.containsAnchor(obs.endScalarExclusive - 1), true);
+    assert.equal(prefix.containsAnchor(obs.requestScalar), false);
+    assert.equal(prefix.previousRequestForAnchor(obs.startScalar),
+      idx > 0 ? expected[idx - 1].requestScalar : undefined);
+    assert.equal(prefix.previousRequestForAnchor(obs.requestScalar), undefined);
+  }
+
+  const partialOwner = new ReaderPhysicalPaginationOwner<number>();
+  const partialReceipt: ReaderPhysicalPageReceipt = {
+    startScalar: 3,
+    endScalar: 100,
+    paginationKey: undefined,
+    paginationObservation: undefined,
+  };
+  const partialResult = partialOwner.observe(partialReceipt, {
+    key,
+    requestedAnchor: 0,
+    chapterStartRequest: 0,
+    draft: partialOwner.draft,
+    previousChapterMeasurement: false,
+    lastVisibleScalar: 99,
+    contentScalarLength: 80000,
+    partialDocument: true,
+  });
+  assert.equal(partialResult.completed, false);
+  assert.notEqual(partialResult.draft, undefined);
+
+  const owner = new ReaderPhysicalPaginationOwner<number>();
+  const window = new ReadingChapterWindow();
+  window.configure('local', 'book', [4, 5, 6]);
+  const prevKey: ReadingPaginationKey = { ...key, chapterIndex: 4 };
+  const totalPages = 800;
+  const lastVisibleScalar = 79999;
+  const contentScalarLength = 80000;
+  const receipts: ReaderPhysicalPageReceipt[] = [];
+  for (let i = 0; i < totalPages - 1; i += 1) {
+    const receipt: ReaderPhysicalPageReceipt = {
+      startScalar: i * 100 + 3,
+      endScalar: (i + 1) * 100,
+      paginationKey: undefined,
+      paginationObservation: undefined,
+    };
+    const result = owner.observe(receipt, {
+      key,
+      requestedAnchor: i === 0 ? 0 : i * 100,
+      chapterStartRequest: 0,
+      draft: owner.draft,
+      previousChapterMeasurement: false,
+      lastVisibleScalar,
+      contentScalarLength,
+      partialDocument: false,
+    });
+    assert.equal(result.completed, false);
+    assert.notEqual(result.draft, undefined);
+    owner.draft = result.draft;
+    receipts.push(receipt);
+  }
+
+  assert.deepEqual(receipts[0].paginationObservation, { requestScalar: 0, startScalar: 3, endScalarExclusive: 100 });
+  assert.throws(() => owner.observe({
+    ...receipts[0],
+    startScalar: 4,
+  }, {
+    key,
+    requestedAnchor: 0,
+    chapterStartRequest: 0,
+    draft: owner.draft,
+    previousChapterMeasurement: false,
+    lastVisibleScalar,
+    contentScalarLength,
+    partialDocument: false,
+  }), /PAGINATION_PAGE_OBSERVATION_CHANGED/);
+
+  assert.throws(() => owner.observe({
+    startScalar: 50000,
+    endScalar: 50100,
+    paginationKey: undefined,
+    paginationObservation: undefined,
+  }, {
+    key,
+    requestedAnchor: 50000,
+    chapterStartRequest: 0,
+    draft: owner.draft,
+    previousChapterMeasurement: true,
+    lastVisibleScalar,
+    contentScalarLength,
+    partialDocument: false,
+  }), /PAGINATION_PREVIOUS_PAGE_NOT_ADJACENT/);
+
+  const draft = owner.draft;
+  assert.notEqual(draft, undefined);
+  assert.deepEqual(draft?.observationForPageStart(40003),
+    { requestScalar: 40000, startScalar: 40003, endScalarExclusive: 40100 });
+  assert.equal(draft?.containsAnchor(40001), false);
+
+  const chapterStart = (): number => 0;
+  const page400Evidence: ReaderAdjacentPageEvidence = {
+    chapterIndex: 5,
+    startScalar: 40003,
+    endScalar: 40100,
+    window,
+    currentKey: (): ReadingPaginationKey => key,
+    chapterKey: (chapterIndex: number): ReadingPaginationKey | undefined =>
+      chapterIndex === 4 ? prevKey : chapterIndex === 5 ? key : undefined,
+    lastVisibleScalar: (): number => lastVisibleScalar,
+    chapterStartsAtPage: (): boolean => false,
+    gapText: (startScalar: number, endScalar: number): string => ' '.repeat(Math.max(0, endScalar - startScalar)),
+  };
+  assert.deepEqual(owner.adjacentTarget('prev', page400Evidence), new ReaderPageTurnTarget(5, 39900));
+  assert.deepEqual(owner.adjacentTarget('next', page400Evidence), new ReaderPageTurnTarget(5, 40100));
+
+  assert.deepEqual(owner.canonicalMeasuredPageRequest(key, chapterStart, 40050), { offset: 40003, unresolvedAnchor: -1 });
+  assert.deepEqual(owner.canonicalMeasuredPageRequest(key, chapterStart, 40001), { offset: 39903, unresolvedAnchor: -1 });
+  assert.deepEqual(owner.canonicalMeasuredPageRequest(key, chapterStart, 1), { offset: 3, unresolvedAnchor: -1 });
+  assert.deepEqual(owner.canonicalMeasuredPageRequest(key, chapterStart, 79901),
+    { offset: 79900, unresolvedAnchor: 79901 });
+  assert.deepEqual(owner.canonicalMeasuredPageRequest(key, chapterStart, 79901, (endScalar: number): number => endScalar + 3),
+    { offset: 79803, unresolvedAnchor: -1 });
+  assert.deepEqual(owner.canonicalMeasuredPageRequest({ ...key, layoutSignature: 'layout-v2' }, chapterStart, 40050),
+    { offset: 0, unresolvedAnchor: 40050 });
+  assert.deepEqual(owner.canonicalMeasuredPageRequest({ ...key, contentVersion: 'version-v2' }, chapterStart, 40050),
+    { offset: 0, unresolvedAnchor: 40050 });
+
+  const finalReceipt: ReaderPhysicalPageReceipt = {
+    startScalar: 79903,
+    endScalar: 80000,
+    paginationKey: undefined,
+    paginationObservation: undefined,
+  };
+  const completedResult = owner.observe(finalReceipt, {
+    key,
+    requestedAnchor: 79900,
+    chapterStartRequest: 0,
+    draft: owner.draft,
+    previousChapterMeasurement: false,
+    lastVisibleScalar,
+    contentScalarLength,
+    partialDocument: false,
+  });
+  assert.equal(completedResult.completed, true);
+  assert.equal(completedResult.draft, undefined);
+  owner.draft = completedResult.draft;
+  assert.equal(owner.index.has(key), true);
+
+  assert.deepEqual(owner.canonicalMeasuredPageRequest(key, chapterStart, 40050), { offset: 40003, unresolvedAnchor: -1 });
+  assert.deepEqual(owner.canonicalMeasuredPageRequest(key, chapterStart, 40001), { offset: 39903, unresolvedAnchor: -1 });
+  assert.deepEqual(owner.canonicalMeasuredPageRequest(key, chapterStart, 1), { offset: 3, unresolvedAnchor: -1 });
+  assert.deepEqual(owner.canonicalMeasuredPageRequest(key, chapterStart, 79901), { offset: 79803, unresolvedAnchor: -1 });
+  assert.deepEqual(owner.canonicalMeasuredPageRequest(key, chapterStart, 79950), { offset: 79903, unresolvedAnchor: -1 });
+  assert.equal(owner.index.findContainingPage(key, 40001)?.startScalar, 39903);
+  assert.deepEqual(owner.adjacentTarget('prev', page400Evidence), new ReaderPageTurnTarget(5, 39903));
+
+  owner.index.recordChapter({ key: prevKey, contentScalarLength: 500, pageStartScalars: [0, 250] });
+  assert.deepEqual(owner.adjacentTarget('prev', {
+    ...page400Evidence,
+    startScalar: 3,
+    endScalar: 100,
+    chapterStartsAtPage: (): boolean => true,
+  }), new ReaderPageTurnTarget(4, 250));
+
+  assert.equal(owner.index.invalidate(key), true);
+  assert.equal(owner.index.has(key), false);
+  assert.equal(owner.index.has(prevKey), true);
+  assert.deepEqual(owner.canonicalMeasuredPageRequest(key, chapterStart, 40050),
+    { offset: 0, unresolvedAnchor: 40050 });
 });

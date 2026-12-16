@@ -280,3 +280,60 @@ test('R31: zero-result retry resets exhausted cursors even when sourcesStale is 
   assert.equal(host.presentation().results.some(b => b.bookId === `${sourceA.sourceId}-hit-1`), false);
   host.close();
 });
+
+test('GM08: failed source enters cooldown across next initial search (skipped) and recovers on retry', async () => {
+  const [sourceA, sourceB] = [primary, alternate].map(response => ({
+    sourceId: response.sourceId, sourceVersion: response.sourceVersion,
+    name: response.sourceId, enabled: true, bookSourceType: 0,
+  }));
+  let failA = true;
+  const searchCalls: string[] = [];
+
+  const core: SearchCore = {
+    supportsCoreCapability: () => false,
+    async request(method, params) {
+      if (method === 'source.list') return { data: { sources: [sourceA, sourceB] } } as Awaited<ReturnType<SearchCore['request']>>;
+      if (method === 'bookshelf.list') return { data: { books: [] } } as Awaited<ReturnType<SearchCore['request']>>;
+      if (method === 'search.history.list') return { data: { keywords: [], count: 0 } } as Awaited<ReturnType<SearchCore['request']>>;
+      if (method === 'search.history.add') return { data: {} } as Awaited<ReturnType<SearchCore['request']>>;
+      if (method === 'book.search') {
+        const sid = String(params['sourceId']);
+        searchCalls.push(`${String(params['keyword'])}:${sid}`);
+        if (sid === sourceA.sourceId && failA) {
+          throw new Error('rule parse error');
+        }
+        const reply = sid === sourceA.sourceId ? primary : alternate;
+        return { data: { ...reply, books: [{ ...reply.books[0], bookId: `${sid}-ok` }] } } as Awaited<ReturnType<SearchCore['request']>>;
+      }
+      throw new Error(`unexpected RPC ${method}`);
+    },
+  };
+
+  const host = new SearchHost(() => core, () => true, () => {});
+  host.open();
+  try {
+    await waitFor(() => host.sourceState === 'ready');
+
+    // First initial search: A fails, enters 30s cooldown; B succeeds.
+    host.search('first');
+    await waitFor(() => !host.isRunning());
+    assert.equal(host.presentation().failedSourceCount, 1);
+
+    // Second initial search: A is skipped due to active cooldown (zero dispatch for A).
+    failA = false;
+    host.search('second');
+    await waitFor(() => !host.isRunning());
+    assert.equal(searchCalls.includes(`second:${sourceA.sourceId}`), false, 'cooled source must be skipped in initial sweep');
+    assert.equal(searchCalls.includes(`second:${sourceB.sourceId}`), true);
+    assert.equal(host.presentation().skippedSourceCount, 1);
+
+    // Retry sweep picks up skipped A and recovers it without re-running B.
+    host.retry();
+    await waitFor(() => !host.isRunning() && host.presentation().results.some((b) => b.bookId === `${sourceA.sourceId}-ok`));
+    assert.equal(searchCalls.filter((c) => c === `second:${sourceB.sourceId}`).length, 1);
+    assert.equal(searchCalls.filter((c) => c === `second:${sourceA.sourceId}`).length, 1);
+    assert.equal(host.presentation().skippedSourceCount, 0);
+  } finally {
+    host.close();
+  }
+});

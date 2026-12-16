@@ -304,7 +304,7 @@ export class ReaderPhysicalPaginationOwner<TFragment> {
     // page, matching the admitted complete index's lookup rule.
     const knownStart = known?.startScalar ??
       (headPrefix !== undefined && target < nextCoveredScalar(headPrefix.nextRequestScalar()) ?
-        headPrefix.pageStartScalars()[Math.max(0, headPrefix.pageIndexAtOrBefore(target))] : undefined);
+        headPrefix.pageStartScalarAt(Math.max(0, headPrefix.pageIndexAtOrBefore(target))) : undefined);
     return {
       offset: knownStart ?? headPrefix?.nextRequestScalar() ?? chapterStart(),
       unresolvedAnchor: knownStart === undefined ? target : -1,

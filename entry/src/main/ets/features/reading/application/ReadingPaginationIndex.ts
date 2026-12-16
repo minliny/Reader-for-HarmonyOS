@@ -143,14 +143,17 @@ export type ReadingPaginationPrefixObservation = {
  */
 export class ReadingPaginationPrefix {
   readonly key: ReadingPaginationKey;
-  private readonly observations: ReadingPaginationPrefixObservation[] = [];
-  private hasPrependedPage: boolean = false;
+  // Prepended pages arrive strictly descending and are pushed here in reverse
+  // so both prepend and append stay O(1) while logical index order remains
+  // strictly increasing in both `requestScalar` and `startScalar`.
+  private readonly prependedReversed: ReadingPaginationPrefixObservation[] = [];
+  private readonly appended: ReadingPaginationPrefixObservation[] = [];
 
   constructor(key: ReadingPaginationKey, first: ReadingPaginationPrefixObservation) {
     validateKey(key);
     validatePrefixObservation(first);
     this.key = copyKey(key);
-    this.observations.push(copyPrefixObservation(first));
+    this.appended.push(copyPrefixObservation(first));
   }
 
   matches(key: ReadingPaginationKey): boolean {
@@ -158,34 +161,42 @@ export class ReadingPaginationPrefix {
     return sameKey(this.key, key);
   }
 
+  private length(): number {
+    return this.prependedReversed.length + this.appended.length;
+  }
+
+  private observationAt(index: number): ReadingPaginationPrefixObservation {
+    const prependedCount = this.prependedReversed.length;
+    if (index < prependedCount) {
+      return this.prependedReversed[prependedCount - 1 - index];
+    }
+    return this.appended[index - prependedCount];
+  }
+
   nextRequestScalar(): number {
-    return this.observations[this.observations.length - 1].endScalarExclusive;
+    return this.appended[this.appended.length - 1].endScalarExclusive;
   }
 
   startsAtRequest(requestScalar: number): boolean {
     validateAnchor(requestScalar);
-    return this.observations[0].requestScalar === requestScalar;
+    return this.observationAt(0).requestScalar === requestScalar;
   }
 
   /** Local backward pagination never proves the chapter-head page grid. */
   isCanonicalPrefixForChapterStart(chapterStartRequest: number): boolean {
-    return this.startsAtRequest(chapterStartRequest) && !this.hasPrependedPage;
+    return this.startsAtRequest(chapterStartRequest) && this.prependedReversed.length === 0;
   }
 
   /** The exact original measurement bounds, without exposing stored facts. */
   observationForRequest(requestScalar: number): ReadingPaginationPrefixObservation | undefined {
     validateAnchor(requestScalar);
-    for (const observation of this.observations) {
-      if (observation.requestScalar === requestScalar) {
-        return copyPrefixObservation(observation);
-      }
-    }
-    return undefined;
+    const index = this.exactRequestIndex(requestScalar);
+    return index < 0 ? undefined : copyPrefixObservation(this.observationAt(index));
   }
 
   observationForPageStart(startScalar: number): ReadingPaginationPrefixObservation | undefined {
     const index = this.exactPageStartIndex(startScalar);
-    return index < 0 ? undefined : copyPrefixObservation(this.observations[index]);
+    return index < 0 ? undefined : copyPrefixObservation(this.observationAt(index));
   }
 
   /**
@@ -194,50 +205,51 @@ export class ReadingPaginationPrefix {
    */
   admit(observation: ReadingPaginationPrefixObservation): boolean {
     validatePrefixObservation(observation);
-    for (const known of this.observations) {
-      if (known.requestScalar === observation.requestScalar) {
-        return samePrefixObservation(known, observation);
-      }
-      if (known.startScalar === observation.startScalar &&
-        known.endScalarExclusive === observation.endScalarExclusive &&
+    const requestMatch = this.exactRequestIndex(observation.requestScalar);
+    if (requestMatch >= 0) {
+      return samePrefixObservation(this.observationAt(requestMatch), observation);
+    }
+    const startMatch = this.exactPageStartIndex(observation.startScalar);
+    if (startMatch >= 0) {
+      const known = this.observationAt(startMatch);
+      if (known.endScalarExclusive === observation.endScalarExclusive &&
         observation.requestScalar >= known.requestScalar &&
         observation.requestScalar <= known.startScalar) {
         return true;
       }
     }
-    const first = this.observations[0];
+    const first = this.observationAt(0);
     if (observation.endScalarExclusive === Math.min(first.requestScalar, first.startScalar)) {
-      this.observations.unshift(copyPrefixObservation(observation));
-      this.hasPrependedPage = true;
+      this.prependedReversed.push(copyPrefixObservation(observation));
       return true;
     }
-    const last = this.observations[this.observations.length - 1];
+    const last = this.appended[this.appended.length - 1];
     if (observation.requestScalar !== last.endScalarExclusive ||
       observation.startScalar < observation.requestScalar ||
       observation.startScalar <= last.startScalar ||
       observation.endScalarExclusive <= observation.requestScalar) {
       return false;
     }
-    this.observations.push(copyPrefixObservation(observation));
+    this.appended.push(copyPrefixObservation(observation));
     return true;
   }
 
   /** Exact request anchor that originally produced the page before `start`. */
   previousRequestForPageStart(startScalar: number): number | undefined {
     const index = this.exactPageStartIndex(startScalar);
-    return index > 0 ? this.observations[index - 1].requestScalar : undefined;
+    return index > 0 ? this.observationAt(index - 1).requestScalar : undefined;
   }
 
   /** Exact original request for the known page following `start`. */
   nextRequestForPageStart(startScalar: number): number | undefined {
     const index = this.exactPageStartIndex(startScalar);
-    return index >= 0 ? this.observations[index + 1]?.requestScalar : undefined;
+    return index >= 0 && index + 1 < this.length() ? this.observationAt(index + 1).requestScalar : undefined;
   }
 
   /** Whether this continuous measured prefix already contains `anchor`. */
   containsAnchor(anchorScalar: number): boolean {
     const index = this.pageIndexAtOrBefore(anchorScalar);
-    return index >= 0 && anchorScalar < this.observations[index].endScalarExclusive;
+    return index >= 0 && anchorScalar < this.observationAt(index).endScalarExclusive;
   }
 
   /**
@@ -247,25 +259,44 @@ export class ReadingPaginationPrefix {
    */
   previousRequestForAnchor(anchorScalar: number): number | undefined {
     const index = this.pageIndexAtOrBefore(anchorScalar);
-    return index > 0 && anchorScalar < this.observations[index].endScalarExclusive ?
-      this.observations[index - 1].requestScalar : undefined;
+    return index > 0 && anchorScalar < this.observationAt(index).endScalarExclusive ?
+      this.observationAt(index - 1).requestScalar : undefined;
   }
 
   /** Local array offset, not a chapter-wide ordinal unless canonical. */
   pageIndexAtOrBefore(anchorScalar: number): number {
     validateAnchor(anchorScalar);
-    return indexAtOrBefore(this.observations.length, anchorScalar,
-      (index: number): number => this.observations[index].startScalar);
+    return indexAtOrBefore(this.length(), anchorScalar,
+      (index: number): number => this.observationAt(index).startScalar);
+  }
+
+  pageStartScalarAt(index: number): number | undefined {
+    if (!Number.isSafeInteger(index) || index < 0 || index >= this.length()) {
+      return undefined;
+    }
+    return this.observationAt(index).startScalar;
+  }
+
+  private exactRequestIndex(requestScalar: number): number {
+    const index = indexAtOrBefore(this.length(), requestScalar,
+      (i: number): number => this.observationAt(i).requestScalar);
+    return index >= 0 && this.observationAt(index).requestScalar === requestScalar ? index : -1;
   }
 
   private exactPageStartIndex(startScalar: number): number {
     const index = this.pageIndexAtOrBefore(startScalar);
-    return index >= 0 && this.observations[index].startScalar === startScalar ? index : -1;
+    return index >= 0 && this.observationAt(index).startScalar === startScalar ? index : -1;
   }
 
   pageStartScalars(): number[] {
-    return this.observations.map((observation: ReadingPaginationPrefixObservation): number =>
-      observation.startScalar);
+    const starts: number[] = [];
+    for (let index = this.prependedReversed.length - 1; index >= 0; index -= 1) {
+      starts.push(this.prependedReversed[index].startScalar);
+    }
+    for (const observation of this.appended) {
+      starts.push(observation.startScalar);
+    }
+    return starts;
   }
 }
 

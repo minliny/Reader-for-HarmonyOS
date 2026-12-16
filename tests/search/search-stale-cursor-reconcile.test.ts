@@ -420,3 +420,110 @@ test('R1-D #3: in-flight response settling while source.list is still pending wa
     presentation.close();
   }
 });
+
+test('GM08: a same-ID unversioned replacement starts at page one and rejects the old in-flight response', async () => {
+  const old = Promise.withResolvers<Record<string, unknown>>();
+  const fresh = Promise.withResolvers<Record<string, unknown>>();
+  const pages: number[] = [];
+  const source = { sourceId: 'same-id', name: 'Same', enabled: true, bookSourceType: 0 };
+  const runtime = createRuntime(async (method, params) => {
+    if (method === 'source.list') return { sources: [{ ...source }] };
+    if (method === 'search.history.list') return { keywords: [], count: 0 };
+    if (method === 'search.history.add') return {};
+    if (method === 'book.search') {
+      pages.push(Number(params['page']));
+      return pages.length === 1 ? old.promise : fresh.promise;
+    }
+    throw new Error(`unexpected RPC ${method}`);
+  });
+  const host = new SearchHost(() => runtime as never, () => true, () => {});
+  host.open();
+  try {
+    await waitFor(() => host.sourceState === 'ready');
+    host.search('Same', [source.sourceId]);
+    await waitFor(() => pages.length === 1);
+    await host.refreshSources();
+    await waitFor(() => pages.length === 2);
+    fresh.resolve({ sourceId: source.sourceId, books: [{ bookId: 'fresh', title: 'Same' }] });
+    await waitFor(() => host.presentation().results.some(book => book.bookId === 'fresh'));
+    old.resolve({ sourceId: source.sourceId, books: [{ bookId: 'late', title: 'Same' }] });
+    await waitFor(() => !host.isRunning());
+    assert.deepEqual(pages, [1, 1]);
+    assert.deepEqual(host.presentation().results.map(book => book.bookId), ['fresh']);
+    assert.equal(host.presentation().scanned, 1);
+  } finally {
+    host.close();
+  }
+});
+
+test('GM08: 200 eligible sources run once in list order and a scoped search retains its original readable subset', async () => {
+  const sources = Array.from({ length: 200 }, (_, index) => ({
+    sourceId: `src-${index + 1}`,
+    sourceVersion: 'v1',
+    name: `Source ${index + 1}`,
+    enabled: true,
+    bookSourceType: 0,
+  }));
+  let listCalls = 0;
+  let shelfReads = 0;
+  const dispatched: string[] = [];
+  const runtime = createRuntime(async (method, params) => {
+    if (method === 'source.list') {
+      listCalls += 1;
+      return { sources: [
+        ...sources,
+        { ...sources[0], sourceId: 'disabled', enabled: false },
+        { ...sources[0], sourceId: 'music', bookSourceType: 1 },
+      ] };
+    }
+    if (method === 'bookshelf.list') {
+      shelfReads += 1;
+      return { books: [] };
+    }
+    if (method === 'search.history.list') return { keywords: [], count: 0 };
+    if (method === 'search.history.add') return {};
+    if (method === 'book.search') {
+      const sid = String(params['sourceId']);
+      dispatched.push(sid);
+      return {
+        sourceId: sid,
+        sourceVersion: 'v1',
+        contentKind: 'text',
+        books: [],
+      };
+    }
+    throw new Error(`unexpected RPC ${method}`);
+  });
+
+  const host = new SearchHost(() => runtime as never, () => true, () => {});
+  host.open();
+  try {
+    await waitFor(() => host.sourceState === 'ready');
+
+    host.search('Scale');
+    await waitFor(() => !host.isRunning());
+    assert.equal(listCalls, 1);
+    assert.equal(dispatched.length, 200);
+    assert.equal(new Set(dispatched).size, 200);
+    assert.deepEqual(dispatched, sources.map(source => source.sourceId));
+
+    // Scoped sub-list search must only dispatch the requested readable subset.
+    dispatched.length = 0;
+    const scope = ['src-5', 'src-150', 'disabled', 'src-12', 'music', 'src-5'];
+    host.search('Scoped', scope);
+    scope.splice(0, scope.length, 'src-1');
+    await waitFor(() => !host.isRunning());
+    assert.deepEqual(new Set(dispatched), new Set(['src-5', 'src-12', 'src-150']));
+    assert.equal(dispatched.length, 3);
+    assert.deepEqual(dispatched, ['src-5', 'src-12', 'src-150']);
+    dispatched.length = 0;
+    host.search('No selected sources', []);
+    await waitFor(() => !host.isRunning());
+    assert.deepEqual(dispatched, []);
+    assert.equal(host.presentation().total, 0);
+    assert.equal(shelfReads, 1);
+    assert.equal(listCalls, 1);
+  } finally {
+    host.close();
+  }
+});
