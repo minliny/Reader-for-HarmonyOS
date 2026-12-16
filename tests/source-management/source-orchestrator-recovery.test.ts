@@ -59,11 +59,12 @@ const shim = new Map([
     }
     observeWrites() {}
     async saveRuleSubscription(draft, checkDuplicate) {
-      if (checkDuplicate) await checkDuplicate();
+      if (checkDuplicate) await checkDuplicate(draft.id ?? Date.now());
       if (this.owner.saveRuleSubscription) return this.owner.saveRuleSubscription(draft);
       return { id: draft.id ?? 1, ...draft, update: draft.update ?? 0 };
     }
-    async deleteRuleSubscription(id) {
+    async deleteRuleSubscription(id, prepare) {
+      if (prepare) await prepare();
       if (this.owner.deleteRuleSubscription) return this.owner.deleteRuleSubscription(id);
     }
     async previewSourceSubscription(id, document, expected) {
@@ -1629,6 +1630,7 @@ test('P1-G: saveSubscription keeps confirmed autoUpdate state when reload subscr
     assert.equal(host.current().subscriptions[0]?.autoUpdate, false);
 
     const saved = await host.saveSubscription('p1g-sub-toggle', {
+      expected: host.current().subscriptions[0],
       id: 7, name: 'Sub 7', url: 'https://sub7.example/s.json', type: 0, autoUpdate: true, customOrder: 0,
     });
     assert.equal(saved, true);
@@ -2115,7 +2117,7 @@ test('Confirmed deleteSubscription removes sub 7 immediately when rule-sub.list 
     await host.loadSubscriptions('sub-delete-readback-fail');
     assert.deepEqual(host.current().subscriptions.map((s) => s.id), [7]);
 
-    await host.deleteSubscription('sub-delete-readback-fail', 7);
+    await host.deleteSubscription('sub-delete-readback-fail', 7, sub7);
     assert.equal(deleteWrites, 1);
     assert.deepEqual(host.current().subscriptions, []);
     assert.equal(host.current().subscriptionsLoaded, false);
@@ -2335,6 +2337,7 @@ test('pre-write stale rule-sub.list read arriving after write confirmation and p
     await staleReadStarted.promise;
 
     const pendingSave = saveHost.saveSubscription('sub-stale-save', {
+      expected: sub7Before,
       id: 7, name: 'Sub 7', url: 'https://sub7.example/s.json', type: 0, autoUpdate: true, customOrder: 0,
     });
     await sourceReloadStarted.promise;
@@ -2373,6 +2376,7 @@ test('pre-write stale rule-sub.list read arriving after write confirmation and p
         staleDelStarted.resolve();
         return releaseStaleDel.promise;
       }
+      if (delListCall === 3) return [sub7Before]; // admitted delete rechecks the selected row
       throw new Error('post-delete list failed');
     },
     async deleteRuleSubscription(id: number) {
@@ -2390,7 +2394,7 @@ test('pre-write stale rule-sub.list read arriving after write confirmation and p
     const pendingStaleDel = delHost.loadSubscriptions('sub-stale-delete');
     await staleDelStarted.promise;
 
-    await delHost.deleteSubscription('sub-stale-delete', 7);
+    await delHost.deleteSubscription('sub-stale-delete', 7, sub7Before);
     assert.equal(delWrites, 1);
     assert.deepEqual(delHost.current().subscriptions, []);
     assert.equal(delHost.current().statusKind, 'error');
@@ -4211,7 +4215,7 @@ for (const entry of ['direct retry', 'reopen'] as const) {
       await flushAsyncReads();
       await host.loadSubscriptions('retry-owner');
       assert.deepEqual(host.current().subscriptions.map(s => s.id), [1]);
-      assert.equal(await host.saveSubscription('retry-owner', { ...row, name: 'Attempted' }), false);
+      assert.equal(await host.saveSubscription('retry-owner', { ...row, expected: row, name: 'Attempted' }), false);
       assert.equal(host.current().statusMessage, 'write rejected');
       assert.equal(host.current().subscriptionListReadError, 'list offline');
       if (entry === 'reopen') {

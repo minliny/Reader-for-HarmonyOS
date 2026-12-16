@@ -57,9 +57,9 @@ import {
   resolveSourceLoginFailureMessage,
   type SourceLoginFormState,
 } from '../../../common/SourceLoginSession';
-import type { ManagedRuleSubscription, RuleSourceChange, RuleSourceChangeKind, RuleSubscriptionDraft } from '../../../common/RulesManagementContracts';
+import type { ManagedRuleSubscription, RuleSourceChange, RuleSourceChangeKind } from '../../../common/RulesManagementContracts';
 import { SourceImportPreview } from '../application/SourceImportPreview';
-import { resolveSourceSubscriptionsPaneLoadState, sourceReviewsAfterApply, SourceOrchestrator, type SourceV9CheckOptions,
+import { resolveSourceSubscriptionsPaneLoadState, sourceReviewsAfterApply, sourceSubscriptionChanged, SourceOrchestrator, type SourceSubscriptionDraft, type SourceV9CheckOptions,
   type SourceCommitImportOutcome, type SourceRecoveredImport, type SourceSubscriptionApplyOutcome, type SourceSubscriptionReview, type SourceManagementSnapshot } from '../application/SourceOrchestrator';
 import { EMPTY_SOURCE_JOURNEY, SourceJourneyPresentation, type SourceJourneySnapshot } from '../presentation/SourceJourneyPresentation';
 import {
@@ -912,10 +912,8 @@ struct SourceSubscriptionsPane {
     this.replaceEnabledCount = replaceSubs.filter((row: ManagedRuleSubscription): boolean => row.autoUpdate).length;
     this.enabledCount = this.sourceEnabledCount + this.replaceEnabledCount;
     const keyOf = (row: ManagedRuleSubscription): string => String(row.id);
-    const changed = (a: ManagedRuleSubscription, b: ManagedRuleSubscription): boolean => a.name !== b.name || a.url !== b.url ||
-      a.autoUpdate !== b.autoUpdate || a.type !== b.type || a.customOrder !== b.customOrder || a.update !== b.update;
-    this.sourceRows.syncRows(sourceSubs, keyOf, changed);
-    this.replaceRows.syncRows(replaceSubs, keyOf, changed);
+    this.sourceRows.syncRows(sourceSubs, keyOf, sourceSubscriptionChanged);
+    this.replaceRows.syncRows(replaceSubs, keyOf, sourceSubscriptionChanged);
   }
 
   private confirmDeleteSubscription(sub: ManagedRuleSubscription): void {
@@ -934,7 +932,7 @@ struct SourceSubscriptionsPane {
             style: DialogButtonStyle.HIGHLIGHT,
             action: (): void => {
               if (this.acceptsAction() && !this.blocked) {
-                void this.runTask((host): Promise<void> => host.deleteSubscription(this.identity, sub.id));
+                void this.runTask((host): Promise<void> => host.deleteSubscription(this.identity, sub.id, sub));
               }
             },
           },
@@ -980,7 +978,7 @@ struct SourceSubscriptionsPane {
             if (!this.acceptsAction() || this.blocked) return;
             void this.runTask(async (host): Promise<void> => {
               await host.saveSubscription(this.identity, { id: sub.id, name: sub.name, url: sub.url, type: sub.type,
-                customOrder: sub.customOrder, autoUpdate });
+                customOrder: sub.customOrder, autoUpdate, expected: sub });
             });
           } });
       }.width('100%').alignItems(VerticalAlign.Top);
@@ -2731,7 +2729,8 @@ export struct SourceJourneySurface {
 
   private async saveEditingSubscription(orchestrator: SourceOrchestrator): Promise<void> {
     const original = this.editingSubscription;
-    const draft: RuleSubscriptionDraft = {
+    const draft: SourceSubscriptionDraft = {
+      expected: original,
       name: this.subscriptionName.trim(),
       url: this.subscriptionUrl.trim(),
       type: original?.type ?? (this.replacementSubscription ? 2 : 0),

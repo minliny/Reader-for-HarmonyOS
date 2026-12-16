@@ -63,6 +63,24 @@ export interface SourceToggleBatchResult {
   readonly errorMessage?: string;
 }
 
+export interface SourceSubscriptionDraft extends RuleSubscriptionDraft {
+  readonly expected?: ManagedRuleSubscription;
+}
+
+export function sourceSubscriptionChanged(a: ManagedRuleSubscription, b: ManagedRuleSubscription): boolean {
+  return a.id !== b.id || a.name !== b.name || a.url !== b.url || a.autoUpdate !== b.autoUpdate ||
+    a.type !== b.type || a.customOrder !== b.customOrder || a.update !== b.update;
+}
+
+// An exact recovery can release the write owner before its list refresh succeeds.
+// Check the row that the user actually acted on inside the shared write owner.
+function requireSubscriptionTarget(rows: ManagedRuleSubscription[], id: number, expected?: ManagedRuleSubscription): void {
+  const current = rows.find((row: ManagedRuleSubscription): boolean => row.id === id);
+  if (expected === undefined ? current !== undefined : current === undefined || sourceSubscriptionChanged(expected, current)) {
+    throw new Error('订阅已变化，请重新读取');
+  }
+}
+
 export interface SourceSubscriptionReview {
   subscription: ManagedRuleSubscription;
   changes: RuleSourceChange[];
@@ -1595,25 +1613,35 @@ export class SourceOrchestrator {
     });
   }
 
-  async saveSubscription(identity: string, draft: RuleSubscriptionDraft, imported?: SourceImportCandidate[]): Promise<boolean> {
-    return (await this.saveSubscriptionWithOutcome(identity, draft, imported)).saved;
+  async saveSubscription(identity: string, draft: SourceSubscriptionDraft): Promise<boolean> {
+    return (await this.saveSubscriptionWithOutcome(identity, draft)).saved;
   }
 
   private async saveSubscriptionWithOutcome(
     identity: string,
-    draft: RuleSubscriptionDraft,
+    draft: SourceSubscriptionDraft,
     imported?: SourceImportCandidate[],
   ): Promise<SourceSubscriptionSaveResult> {
     const mutation = await this.mutateWithRevision<InternalSaveResult>(
       identity,
       async (current: () => boolean): Promise<InternalSaveResult> => {
         this.rules.observeWrites(undefined, current);
-        const rows = await this.rules.listRuleSubscriptions(current);
-        const existing = rows.find((row: ManagedRuleSubscription): boolean => row.id === draft.id);
-        if (draft.id !== undefined && existing === undefined) throw new Error('订阅已变化，请重新读取');
-        if (existing?.url === draft.url && existing.type === draft.type) draft.update = existing.update;
         if (imported === undefined) {
-          const confirmed = await this.rules.saveRuleSubscription(draft);
+          const expected = draft.expected;
+          if (draft.id !== expected?.id || (expected !== undefined && draft.type !== expected.type)) {
+            throw new Error('订阅已变化，请重新读取');
+          }
+          const next: RuleSubscriptionDraft = {
+            name: draft.name, url: draft.url, type: draft.type,
+            autoUpdate: draft.autoUpdate, customOrder: draft.customOrder,
+            update: expected?.url === draft.url ? expected.update : 0,
+          };
+          if (expected !== undefined) next.id = expected.id;
+          let rows: ManagedRuleSubscription[] = [];
+          const confirmed = await this.rules.saveRuleSubscription(next, async (id: number): Promise<void> => {
+            rows = await this.rules.listRuleSubscriptions(current);
+            requireSubscriptionTarget(rows, id, expected);
+          });
           if (current()) {
             this.seedSubscriptionsIfUnloaded(rows);
             this.applyConfirmedSubscription(confirmed);
@@ -1622,14 +1650,17 @@ export class SourceOrchestrator {
           }
           return { message: '订阅已保存', baselineStatus: 'confirmed', statusKind: 'success' };
         }
+        const rows = await this.rules.listRuleSubscriptions(current);
         const duplicate = (sub: ManagedRuleSubscription): boolean =>
           sub.type === 0 && this.gateway.sameSubscriptionProvider(sub.url, draft.url);
         if (rows.some(duplicate)) {
           if (current()) this.seedSubscriptionsIfUnloaded(rows);
           return { message: '已保留已有书源订阅', baselineStatus: 'preserved', statusKind: 'success' };
         }
-        const subscription = await this.rules.saveRuleSubscription(draft, async (): Promise<void> => {
-          if ((await this.rules.listRuleSubscriptions(current)).some(duplicate)) throw new Error('该链接已添加为订阅');
+        const subscription = await this.rules.saveRuleSubscription(draft, async (id: number): Promise<void> => {
+          const latest = await this.rules.listRuleSubscriptions(current);
+          if (latest.some(duplicate)) throw new Error('该链接已添加为订阅');
+          requireSubscriptionTarget(latest, id);
         });
         if (current()) {
           this.seedSubscriptionsIfUnloaded(rows);
@@ -1680,10 +1711,12 @@ export class SourceOrchestrator {
     };
   }
 
-  async deleteSubscription(identity: string, id: number): Promise<void> {
+  async deleteSubscription(identity: string, id: number, expected: ManagedRuleSubscription): Promise<void> {
     const deleted = await this.mutateWithRevision(identity, async (current: () => boolean): Promise<string> => {
       this.rules.observeWrites(undefined, current);
-      await this.rules.deleteRuleSubscription(id);
+      await this.rules.deleteRuleSubscription(id, async (): Promise<void> => {
+        requireSubscriptionTarget(await this.rules.listRuleSubscriptions(current), id, expected);
+      });
       if (current()) {
         this.removeConfirmedSubscription(id);
         this.listReadError = undefined;

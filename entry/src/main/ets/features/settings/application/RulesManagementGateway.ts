@@ -840,7 +840,9 @@ export class RulesManagementGateway {
     const prepare = admit === undefined ? undefined : (): Promise<void> => admit(params['id'] as number);
     return this.subscription(record((await this.mutate('rule-sub.put', params, prepare))['sub'], 'subscription'));
   }
-  async deleteRuleSubscription(id: number): Promise<void> { await this.mutate('rule-sub.delete', { id }); }
+  async deleteRuleSubscription(id: number, prepare?: () => Promise<void>): Promise<void> {
+    await this.mutate('rule-sub.delete', { id }, prepare);
+  }
 
   async captureSourceSubscription(sub: ManagedRuleSubscription, current: () => boolean): Promise<JsonObject> {
     if (sub.type !== 0 && sub.type !== 2) throw new Error('当前版本不支持此订阅类型');

@@ -768,3 +768,90 @@ for (const mode of ['partial ACK', 'retry without subscription', 'new preview', 
     }
   });
 }
+
+for (const action of ['toggle', 'edit', 'delete'] as const) {
+  test(`subscription original protects a stale card after exact recovery and failed reads · ${action}`, async t => {
+    const { SourceOrchestrator } = await import('../../entry/src/main/ets/features/source/application/SourceOrchestrator.ts');
+    const root = mkdtempSync(join(tmpdir(), 'reader-sub-original-'));
+    let drop = false;
+    let unavailable = false;
+    let failed = 0;
+    const writes: string[] = [];
+    const queries: unknown[] = [];
+    const cli = await createRealCoreCliRuntime({
+      dataDirectory: root,
+      beforeDispatch(method, params) {
+        if (method === 'rules.mutation.apply') writes.push((params.mutation as { method: string }).method);
+        if (method === 'rule-sub.list' && unavailable) {
+          failed++;
+          throw new Error('subscription read offline');
+        }
+      },
+      onResult(method, params, event) {
+        if (method === 'rules.mutation.query' && params.expected && event.data.receipt) queries.push(params.expected);
+        if (method === 'rules.mutation.apply' && drop) {
+          drop = false;
+          unavailable = true;
+          throw new Error('lost subscription edit ACK');
+        }
+      },
+    });
+    t.after(async () => { await cli.close(); rmSync(root, { recursive: true, force: true }); });
+    const runtime = {
+      request: cli.request, supportsCoreCapability: cli.supportsCoreCapability,
+      sourceManagementCatalogRevision: () => 1, observeSourceManagementChanges: () => () => {},
+    };
+    const rules = new RulesManagementGateway(runtime as never);
+    const sub = await rules.saveRuleSubscription({
+      id: 44, name: 'Original', url: 'https://example.test/old', type: action === 'edit' ? 2 : 0,
+      customOrder: 9, autoUpdate: false,
+    });
+    const host = new SourceOrchestrator(runtime as never);
+    const page = 'original-subscription';
+    host.attach(page, () => true, () => {});
+    t.after(() => host.detach(page));
+    await host.reload(page);
+    await host.loadSubscriptions(page);
+    const card = host.current().subscriptions[0];
+    assert.deepEqual(card, sub);
+    const edited = { ...sub, name: 'Edited', url: 'https://example.test/new' };
+    const draft = { ...edited, expected: card };
+    drop = true;
+    assert.equal(await host.saveSubscription(page, draft), false);
+    const original = host.current().original;
+    assert.ok(original?.blocked && original.operationId, host.current().statusMessage);
+    assert.equal(failed, 1);
+    assert.deepEqual(host.current().subscriptions, [card]);
+    const before = queries.length;
+    await host.loadOriginal(page, false, original.operationId, original.generation, () => true);
+    assert.ok(queries.length > before);
+    assert.notEqual(host.current().original?.blocked, true);
+    assert.equal(failed, 2);
+    assert.equal(host.current().subscriptionListReadFailed, true);
+    assert.deepEqual(host.current().subscriptions, [card]);
+    unavailable = false;
+    assert.deepEqual(await rules.listRuleSubscriptions(), [edited]);
+
+    const stale = { ...card, expected: card, autoUpdate: action === 'edit' ? card.autoUpdate : true,
+      name: action === 'edit' ? 'Other' : card.name };
+    if (action === 'delete') await host.deleteSubscription(page, card.id, card);
+    else await host.saveSubscription(page, stale);
+    assert.deepEqual(await rules.listRuleSubscriptions(), [edited]);
+    assert.deepEqual(writes, ['rule-sub.put', 'rule-sub.put']);
+    assert.match(host.current().statusMessage, /订阅已变化/);
+    await host.loadSubscriptions(page);
+    const fresh = host.current().subscriptions[0];
+    assert.deepEqual(fresh, edited);
+    if (action === 'delete') {
+      await host.deleteSubscription(page, fresh.id, fresh);
+      assert.deepEqual(await rules.listRuleSubscriptions(), []);
+    } else {
+      const next = { ...fresh, autoUpdate: action === 'edit' ? fresh.autoUpdate : true,
+        name: action === 'edit' ? 'Other' : fresh.name };
+      const renewed = { ...next, expected: fresh };
+      assert.equal(await host.saveSubscription(page, renewed), true);
+      assert.deepEqual(await rules.listRuleSubscriptions(), [next]);
+    }
+    assert.deepEqual(writes, ['rule-sub.put', 'rule-sub.put', action === 'delete' ? 'rule-sub.delete' : 'rule-sub.put']);
+  });
+}
