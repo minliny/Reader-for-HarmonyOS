@@ -1,8 +1,8 @@
 // GENERATED FILE — DO NOT EDIT.
 // Generator: scripts/generate-protocol-bindings.mjs
 // Inputs and SHA-256 fingerprints:
-//   protocol/reader-command.schema.json  f2a209b664bc3bba1c8888377648088a92c7af9ea4a54942a6b0122c07e0c4e9
-//   protocol/reader-event.schema.json  71f92173f23d32147e7e8a7a3df5479dc1e81bfd223683d5cad6392e4861623f
+//   protocol/reader-command.schema.json  d565530b4627dc1746b28adc88df8da358bd3c1e1f2b7b9f014ca2fb30a671d3
+//   protocol/reader-event.schema.json  dcdeb7dd92ca680597279c7974abad7485a49cbe3f475dbc01c10d1f8f2c399c
 //   protocol/reader-runtime-config.schema.json  25a1d92ed101ee6710c23577a4e560f3e2af07f0edf811600d95d7ef538c5239
 //   protocol/reader-m2-bindings.schema.json  c0b186444af2c1e8facaa385f27393d66e6a573be1d1399ba86831be93b339aa
 //   protocol/reader-m2-host.schema.json  f74615cd4fa59a1d5b284f36cc958fa05c55432e9d9d773a1540c2114de4ea98
@@ -11,17 +11,24 @@
 //   protocol/reader-m2-search.schema.json  05504c32457fe81ce8f5ce9f387d5e83352b8be67451c44601cfe3545e5d9972
 //   protocol/reader-m2-download.schema.json  ad1dcd655280eff33ad53c099fa5a8d4a670e76306f0472243465408cf108554
 //   protocol/reader-m2-reading.schema.json  fbb56ca5ca79008b89175303053b185366a23aa0f25cd58b4c8f9374418b554d
-//   protocol/reader-m3-bindings.schema.json  57bab07360efa8c8d4b8034ac250d50e3da30058256c7c83d6c926a270ee5bc0
-//   protocol/reader-m3-manga.schema.json  6b4f2724126b1beddd69192908ee690aca37f2b9775d2297c98fcabb49d115a7
+//   protocol/reader-m3-bindings.schema.json  e7619cd6fb5be91788de9609fa942b30b93cd3ec596f1184edbc42219f6a6aac
+//   protocol/reader-m3-manga.schema.json  079c3b969d02a6de4ae2dcc92d8e2945b6e876af2a09b9911388474d6f38e740
 //   protocol/reader-m3-speech.schema.json  2b4f58a59c1329782fa90bd271217d2187a292171577cc9cb89cac1dbc54fed4
 //   protocol/reader-m3-reading-entry.schema.json  cb9f04605baf3975d109703c32da3e955aed6957d0f481757645be7a1691641e
 //   protocol/reader-m4-bindings.schema.json  bb78c962b91c0a02fae8ceef042595650c739f6fc96a0f57cffedfb3b8a5c60f
+//   protocol/rpc-dispatch-exceptions.json  23dc4b427e25336ab45a6556189197d2c36faccf429b1510788404cd7e631b02
 
 import type { JsonObject } from '../reader_core.ts';
 
-/** Every command method declared by reader-command.schema.json (263). */
+/** Every command method declared by reader-command.schema.json (270). */
 export type ReaderCommandMethod =
+  | "book-group.create"
+  | "book-group.delete"
+  | "book-group.list"
+  | "book-group.update"
   | "book-highlight.create"
+  | "book-highlight.delete"
+  | "book-highlight.list"
   | "book-highlight.update"
   | "book.chapterReview"
   | "book.detail"
@@ -65,6 +72,7 @@ export type ReaderCommandMethod =
   | "content-edit.list"
   | "content-edit.put"
   | "core.info"
+  | "cover.decode.transfer"
   | "dict-rule.delete"
   | "dict-rule.list"
   | "dict-rule.put"
@@ -286,7 +294,13 @@ export type ReaderCommandMethod =
   | "txt-toc-rule.update";
 
 export const READER_COMMAND_METHODS: readonly ReaderCommandMethod[] = [
+  "book-group.create",
+  "book-group.delete",
+  "book-group.list",
+  "book-group.update",
   "book-highlight.create",
+  "book-highlight.delete",
+  "book-highlight.list",
   "book-highlight.update",
   "book.chapterReview",
   "book.detail",
@@ -330,6 +344,7 @@ export const READER_COMMAND_METHODS: readonly ReaderCommandMethod[] = [
   "content-edit.list",
   "content-edit.put",
   "core.info",
+  "cover.decode.transfer",
   "dict-rule.delete",
   "dict-rule.list",
   "dict-rule.put",
@@ -551,6 +566,558 @@ export const READER_COMMAND_METHODS: readonly ReaderCommandMethod[] = [
   "txt-toc-rule.update",
 ];
 
+/** Active callable command methods (254). */
+export type ReaderActiveCommandMethod =
+  | "book-group.create"
+  | "book-group.delete"
+  | "book-group.list"
+  | "book-group.update"
+  | "book-highlight.create"
+  | "book-highlight.delete"
+  | "book-highlight.list"
+  | "book-highlight.update"
+  | "book.chapterReview"
+  | "book.detail"
+  | "book.search"
+  | "book.toc"
+  | "bookmark.create"
+  | "bookmark.delete"
+  | "bookmark.list"
+  | "bookmark.operation.query"
+  | "bookmark.operation.settle"
+  | "bookmark.update"
+  | "bookshelf.add"
+  | "bookshelf.book.update"
+  | "bookshelf.get"
+  | "bookshelf.group.assign"
+  | "bookshelf.list"
+  | "bookshelf.management.mutation.apply"
+  | "bookshelf.management.mutation.query"
+  | "bookshelf.remove"
+  | "bookshelf.removeBatch"
+  | "cache.book.prefetch"
+  | "cache.book.status"
+  | "cache.chapter.materialization.report"
+  | "cache.clear"
+  | "cache.clear.operation.query"
+  | "cache.clear.operation.settle"
+  | "cache.download.cancel"
+  | "cache.download.operation.query"
+  | "cache.download.operation.settle"
+  | "cache.download.pause"
+  | "cache.download.resume"
+  | "cache.storage.cleanup"
+  | "cache.storage.cleanup.operation.query"
+  | "cache.storage.cleanup.operation.settle"
+  | "cache.storage.summary"
+  | "change.bookSource"
+  | "change.cover"
+  | "chapter.content"
+  | "content-edit.delete"
+  | "content-edit.get"
+  | "content-edit.list"
+  | "content-edit.put"
+  | "core.info"
+  | "cover.decode.transfer"
+  | "dict-rule.delete"
+  | "dict-rule.list"
+  | "dict-rule.put"
+  | "dict-rule.query"
+  | "host.complete"
+  | "host.error"
+  | "http-tts.build-request"
+  | "http-tts.delete"
+  | "http-tts.get"
+  | "http-tts.import"
+  | "http-tts.list"
+  | "http-tts.put"
+  | "import.finalize"
+  | "import.parse"
+  | "import.persist"
+  | "import.rollback"
+  | "import.transaction.query"
+  | "library.package.export"
+  | "library.package.inspect"
+  | "library.package.restore.apply"
+  | "library.package.restore.status"
+  | "library.resource.restore.persist"
+  | "library.resource.restore.status"
+  | "local.book.positionArchive.list"
+  | "local_book.catalog"
+  | "local_book.chapter.content"
+  | "local_book.chapter.presentation.v1"
+  | "local_book.content.metrics"
+  | "local_book.import"
+  | "local_book.navigation.backfill.v1"
+  | "local_book.parse"
+  | "local_book.presentation.kind.v1"
+  | "local_book.toc"
+  | "manga.cache.classify"
+  | "manga.cache.classifyBatch"
+  | "manga.cache.evict"
+  | "manga.cache.eviction.claim"
+  | "manga.cache.eviction.complete"
+  | "manga.cache.eviction.pending"
+  | "manga.cache.materialization.abort"
+  | "manga.cache.materialization.complete"
+  | "manga.cache.materialization.prepare"
+  | "manga.cache.recordRead"
+  | "manga.chapter.get"
+  | "manga.entry.get"
+  | "manga.pages.extract"
+  | "manga.pages.window"
+  | "manga.resource.inspect"
+  | "manga.resource.prepare"
+  | "manga.retention.get"
+  | "manga.retention.list"
+  | "manga.retention.set"
+  | "manga.session.protect"
+  | "manga.session.release"
+  | "manga.session.replace"
+  | "manga.session.runtime"
+  | "manga.sourceSwitch.commit"
+  | "manga.sourceSwitch.commit.v2"
+  | "manga.sourceSwitch.operation.query.v1"
+  | "read-record.accumulate"
+  | "read-record.accumulate-receipt"
+  | "read-record.clear"
+  | "read-record.create"
+  | "read-record.delete"
+  | "read-record.deleteByBook"
+  | "read-record.list"
+  | "read-record.summary"
+  | "read-record.update"
+  | "reader.chinese-conversion.get"
+  | "reader.chinese-conversion.put"
+  | "reader.location.resolve"
+  | "reading.catalog.page"
+  | "reading.directory.rules.apply.v2"
+  | "reading.directory.rules.get.v2"
+  | "reading.directory.rules.prepare.v2"
+  | "reading.directory.rules.preview.v2"
+  | "reading.directory.target.resolve.v2"
+  | "reading.directory.view.open.v1"
+  | "reading.directory.view.open.v2"
+  | "reading.directory.view.page.v1"
+  | "reading.directory.view.page.v2"
+  | "reading.directory.view.target.resolve.v1"
+  | "reading.document.window"
+  | "reading.entry.prepare"
+  | "reading.entry.snapshot"
+  | "reading.preparation"
+  | "reading.processing-settings.get"
+  | "reading.processing-settings.put"
+  | "reading.progress.get"
+  | "reading.progress.operation.query"
+  | "reading.progress.update"
+  | "replace-rule.create"
+  | "replace-rule.delete"
+  | "replace-rule.list"
+  | "replace-rule.update"
+  | "replace.apply"
+  | "replace.persist"
+  | "replace.preview"
+  | "replace.undo"
+  | "replace.validate"
+  | "rule-bundle.export"
+  | "rule-bundle.import"
+  | "rule-sub.delete"
+  | "rule-sub.get"
+  | "rule-sub.list"
+  | "rule-sub.put"
+  | "rule-sub.update.preview.v1"
+  | "rules.mutation.apply"
+  | "rules.mutation.query"
+  | "runtime.cancel"
+  | "runtime.hostSmoke"
+  | "runtime.ping"
+  | "runtime.setHostCapabilities"
+  | "runtime.shutdown"
+  | "runtime.status"
+  | "runtime.storage.apply"
+  | "runtime.storage.backup.create"
+  | "runtime.storage.backup.restore"
+  | "runtime.storage.backup.restore.status"
+  | "runtime.storage.export"
+  | "runtime.storage.flush"
+  | "runtime.storage.restore"
+  | "search-book.batch.get"
+  | "search-book.delete"
+  | "search-book.get"
+  | "search-book.list"
+  | "search-book.put"
+  | "search-book.related"
+  | "search-keyword.delete"
+  | "search-keyword.get"
+  | "search-keyword.list"
+  | "search-keyword.put"
+  | "search.content"
+  | "search.cover"
+  | "search.history.add"
+  | "search.history.clear"
+  | "search.history.list"
+  | "source.check"
+  | "source.check.ephemeral.run"
+  | "source.check.report.clear"
+  | "source.check.run"
+  | "source.debug"
+  | "source.delete"
+  | "source.explore"
+  | "source.exploreKinds"
+  | "source.export"
+  | "source.group.catalog"
+  | "source.imageRequest"
+  | "source.import"
+  | "source.list"
+  | "source.login.inspect"
+  | "source.login.submit"
+  | "source.supply"
+  | "source.switch.commit"
+  | "source.switch.finalize"
+  | "source.switch.pending.list"
+  | "source.switch.recover"
+  | "source.switch.rollback"
+  | "source.switch.transaction.query"
+  | "source.update"
+  | "sync.backup"
+  | "sync.backup.auto.decision"
+  | "sync.backup.content.plan"
+  | "sync.backup.restore.scope.plan"
+  | "sync.backup.retention"
+  | "sync.conflict.resolve"
+  | "sync.merge"
+  | "sync.webdav.backup.receipt.query"
+  | "sync.webdav.backup.retention.skip"
+  | "sync.webdav.directory.list.plan"
+  | "sync.webdav.multistatus.parse"
+  | "sync.webdav.plan"
+  | "sync.webdav.progress.merge"
+  | "sync.webdav.progress.push.plan"
+  | "sync.webdav.remote-book.local-import.plan"
+  | "sync.webdav.remote-book.plan"
+  | "sync.webdav.remote-book.result"
+  | "sync.webdav.transaction.abort"
+  | "sync.webdav.transaction.advance"
+  | "sync.webdav.transaction.commit"
+  | "sync.webdav.transaction.resolve"
+  | "sync.webdav.transaction.start"
+  | "tts.chapter.plan"
+  | "tts.config.get"
+  | "tts.config.put"
+  | "tts.queue.next"
+  | "tts.queue.pause"
+  | "tts.queue.play"
+  | "tts.queue.prev"
+  | "tts.queue.report-callback"
+  | "tts.queue.report-status"
+  | "tts.queue.resume"
+  | "tts.queue.seek"
+  | "tts.queue.set-rate"
+  | "tts.queue.skip"
+  | "tts.queue.status"
+  | "tts.queue.stop"
+  | "tts.slice"
+  | "txt-toc-rule.create"
+  | "txt-toc-rule.delete"
+  | "txt-toc-rule.list"
+  | "txt-toc-rule.preview"
+  | "txt-toc-rule.update";
+
+export const READER_ACTIVE_COMMAND_METHODS: readonly ReaderActiveCommandMethod[] = [
+  "book-group.create",
+  "book-group.delete",
+  "book-group.list",
+  "book-group.update",
+  "book-highlight.create",
+  "book-highlight.delete",
+  "book-highlight.list",
+  "book-highlight.update",
+  "book.chapterReview",
+  "book.detail",
+  "book.search",
+  "book.toc",
+  "bookmark.create",
+  "bookmark.delete",
+  "bookmark.list",
+  "bookmark.operation.query",
+  "bookmark.operation.settle",
+  "bookmark.update",
+  "bookshelf.add",
+  "bookshelf.book.update",
+  "bookshelf.get",
+  "bookshelf.group.assign",
+  "bookshelf.list",
+  "bookshelf.management.mutation.apply",
+  "bookshelf.management.mutation.query",
+  "bookshelf.remove",
+  "bookshelf.removeBatch",
+  "cache.book.prefetch",
+  "cache.book.status",
+  "cache.chapter.materialization.report",
+  "cache.clear",
+  "cache.clear.operation.query",
+  "cache.clear.operation.settle",
+  "cache.download.cancel",
+  "cache.download.operation.query",
+  "cache.download.operation.settle",
+  "cache.download.pause",
+  "cache.download.resume",
+  "cache.storage.cleanup",
+  "cache.storage.cleanup.operation.query",
+  "cache.storage.cleanup.operation.settle",
+  "cache.storage.summary",
+  "change.bookSource",
+  "change.cover",
+  "chapter.content",
+  "content-edit.delete",
+  "content-edit.get",
+  "content-edit.list",
+  "content-edit.put",
+  "core.info",
+  "cover.decode.transfer",
+  "dict-rule.delete",
+  "dict-rule.list",
+  "dict-rule.put",
+  "dict-rule.query",
+  "host.complete",
+  "host.error",
+  "http-tts.build-request",
+  "http-tts.delete",
+  "http-tts.get",
+  "http-tts.import",
+  "http-tts.list",
+  "http-tts.put",
+  "import.finalize",
+  "import.parse",
+  "import.persist",
+  "import.rollback",
+  "import.transaction.query",
+  "library.package.export",
+  "library.package.inspect",
+  "library.package.restore.apply",
+  "library.package.restore.status",
+  "library.resource.restore.persist",
+  "library.resource.restore.status",
+  "local.book.positionArchive.list",
+  "local_book.catalog",
+  "local_book.chapter.content",
+  "local_book.chapter.presentation.v1",
+  "local_book.content.metrics",
+  "local_book.import",
+  "local_book.navigation.backfill.v1",
+  "local_book.parse",
+  "local_book.presentation.kind.v1",
+  "local_book.toc",
+  "manga.cache.classify",
+  "manga.cache.classifyBatch",
+  "manga.cache.evict",
+  "manga.cache.eviction.claim",
+  "manga.cache.eviction.complete",
+  "manga.cache.eviction.pending",
+  "manga.cache.materialization.abort",
+  "manga.cache.materialization.complete",
+  "manga.cache.materialization.prepare",
+  "manga.cache.recordRead",
+  "manga.chapter.get",
+  "manga.entry.get",
+  "manga.pages.extract",
+  "manga.pages.window",
+  "manga.resource.inspect",
+  "manga.resource.prepare",
+  "manga.retention.get",
+  "manga.retention.list",
+  "manga.retention.set",
+  "manga.session.protect",
+  "manga.session.release",
+  "manga.session.replace",
+  "manga.session.runtime",
+  "manga.sourceSwitch.commit",
+  "manga.sourceSwitch.commit.v2",
+  "manga.sourceSwitch.operation.query.v1",
+  "read-record.accumulate",
+  "read-record.accumulate-receipt",
+  "read-record.clear",
+  "read-record.create",
+  "read-record.delete",
+  "read-record.deleteByBook",
+  "read-record.list",
+  "read-record.summary",
+  "read-record.update",
+  "reader.chinese-conversion.get",
+  "reader.chinese-conversion.put",
+  "reader.location.resolve",
+  "reading.catalog.page",
+  "reading.directory.rules.apply.v2",
+  "reading.directory.rules.get.v2",
+  "reading.directory.rules.prepare.v2",
+  "reading.directory.rules.preview.v2",
+  "reading.directory.target.resolve.v2",
+  "reading.directory.view.open.v1",
+  "reading.directory.view.open.v2",
+  "reading.directory.view.page.v1",
+  "reading.directory.view.page.v2",
+  "reading.directory.view.target.resolve.v1",
+  "reading.document.window",
+  "reading.entry.prepare",
+  "reading.entry.snapshot",
+  "reading.preparation",
+  "reading.processing-settings.get",
+  "reading.processing-settings.put",
+  "reading.progress.get",
+  "reading.progress.operation.query",
+  "reading.progress.update",
+  "replace-rule.create",
+  "replace-rule.delete",
+  "replace-rule.list",
+  "replace-rule.update",
+  "replace.apply",
+  "replace.persist",
+  "replace.preview",
+  "replace.undo",
+  "replace.validate",
+  "rule-bundle.export",
+  "rule-bundle.import",
+  "rule-sub.delete",
+  "rule-sub.get",
+  "rule-sub.list",
+  "rule-sub.put",
+  "rule-sub.update.preview.v1",
+  "rules.mutation.apply",
+  "rules.mutation.query",
+  "runtime.cancel",
+  "runtime.hostSmoke",
+  "runtime.ping",
+  "runtime.setHostCapabilities",
+  "runtime.shutdown",
+  "runtime.status",
+  "runtime.storage.apply",
+  "runtime.storage.backup.create",
+  "runtime.storage.backup.restore",
+  "runtime.storage.backup.restore.status",
+  "runtime.storage.export",
+  "runtime.storage.flush",
+  "runtime.storage.restore",
+  "search-book.batch.get",
+  "search-book.delete",
+  "search-book.get",
+  "search-book.list",
+  "search-book.put",
+  "search-book.related",
+  "search-keyword.delete",
+  "search-keyword.get",
+  "search-keyword.list",
+  "search-keyword.put",
+  "search.content",
+  "search.cover",
+  "search.history.add",
+  "search.history.clear",
+  "search.history.list",
+  "source.check",
+  "source.check.ephemeral.run",
+  "source.check.report.clear",
+  "source.check.run",
+  "source.debug",
+  "source.delete",
+  "source.explore",
+  "source.exploreKinds",
+  "source.export",
+  "source.group.catalog",
+  "source.imageRequest",
+  "source.import",
+  "source.list",
+  "source.login.inspect",
+  "source.login.submit",
+  "source.supply",
+  "source.switch.commit",
+  "source.switch.finalize",
+  "source.switch.pending.list",
+  "source.switch.recover",
+  "source.switch.rollback",
+  "source.switch.transaction.query",
+  "source.update",
+  "sync.backup",
+  "sync.backup.auto.decision",
+  "sync.backup.content.plan",
+  "sync.backup.restore.scope.plan",
+  "sync.backup.retention",
+  "sync.conflict.resolve",
+  "sync.merge",
+  "sync.webdav.backup.receipt.query",
+  "sync.webdav.backup.retention.skip",
+  "sync.webdav.directory.list.plan",
+  "sync.webdav.multistatus.parse",
+  "sync.webdav.plan",
+  "sync.webdav.progress.merge",
+  "sync.webdav.progress.push.plan",
+  "sync.webdav.remote-book.local-import.plan",
+  "sync.webdav.remote-book.plan",
+  "sync.webdav.remote-book.result",
+  "sync.webdav.transaction.abort",
+  "sync.webdav.transaction.advance",
+  "sync.webdav.transaction.commit",
+  "sync.webdav.transaction.resolve",
+  "sync.webdav.transaction.start",
+  "tts.chapter.plan",
+  "tts.config.get",
+  "tts.config.put",
+  "tts.queue.next",
+  "tts.queue.pause",
+  "tts.queue.play",
+  "tts.queue.prev",
+  "tts.queue.report-callback",
+  "tts.queue.report-status",
+  "tts.queue.resume",
+  "tts.queue.seek",
+  "tts.queue.set-rate",
+  "tts.queue.skip",
+  "tts.queue.status",
+  "tts.queue.stop",
+  "tts.slice",
+  "txt-toc-rule.create",
+  "txt-toc-rule.delete",
+  "txt-toc-rule.list",
+  "txt-toc-rule.preview",
+  "txt-toc-rule.update",
+];
+
+/** Retired historical-decode-only RSS command methods (16); Core dispatch returns UnknownMethod. */
+export type ReaderRetiredRssCommandMethod =
+  | "rss-source.export"
+  | "rss-source.import"
+  | "rss-source.list"
+  | "rss-source.put"
+  | "rss.favorite.list"
+  | "rss.item.read"
+  | "rss.list"
+  | "rss.parse"
+  | "rss.refresh"
+  | "rss.subscription.add"
+  | "rss.subscription.create"
+  | "rss.subscription.delete"
+  | "rss.subscription.items"
+  | "rss.subscription.list"
+  | "rss.subscription.refresh"
+  | "rss.subscription.update";
+
+export const READER_RETIRED_RSS_COMMAND_METHODS: readonly ReaderRetiredRssCommandMethod[] = [
+  "rss-source.export",
+  "rss-source.import",
+  "rss-source.list",
+  "rss-source.put",
+  "rss.favorite.list",
+  "rss.item.read",
+  "rss.list",
+  "rss.parse",
+  "rss.refresh",
+  "rss.subscription.add",
+  "rss.subscription.create",
+  "rss.subscription.delete",
+  "rss.subscription.items",
+  "rss.subscription.list",
+  "rss.subscription.refresh",
+  "rss.subscription.update",
+];
+
 /** Host capabilities declared by reader-command.schema.json (19). */
 export type ReaderHostCapability =
   | "browser.interactive"
@@ -726,6 +1293,7 @@ export const READER_ADVERTISED_CAPABILITIES: readonly string[] = [
   "source.list.summary.v1",
   "cache.storage.cleanup.operation.v1",
   "book.search.page-receipt.v1",
+  "cover.decode.transfer.v1",
 ];
 
 /** Method -> result data $ref name, from x-reader-core-v1-result-data-defs. */
@@ -762,8 +1330,11 @@ export const READER_RESULT_DATA_DEFS: Readonly<Record<string, string>> = {
   "cache.storage.cleanup.operation.query": "CacheStorageCleanupOperationReceipt",
   "cache.storage.cleanup.operation.settle": "CacheStorageCleanupOperationReceipt",
   "cache.storage.summary": "CacheStorageData",
+  "change.bookSource": "ChangeBookSourceData",
+  "change.cover": "ChangeCoverData",
   "chapter.content": "ChapterContentData",
   "core.info": "CoreInfoData",
+  "cover.decode.transfer": "CoverDecodeTransferData",
   "import.transaction.query": "ImportTransactionQueryData",
   "library.package.export": "LibraryPackageExportData",
   "library.package.inspect": "LibraryPackageInspectData",
@@ -840,6 +1411,7 @@ export const READER_RESULT_DATA_DEFS: Readonly<Record<string, string>> = {
   "search-book.batch.get": "SearchBookBatchGetData",
   "search-book.related": "SearchBookRelatedData",
   "search.content": "SearchContentData",
+  "search.cover": "SearchCoverData",
   "source.check.ephemeral.run": "SourceCheckResultData",
   "source.check.report.clear": "SourceCheckReportClearData",
   "source.check.run": "SourceCheckResultData",

@@ -1,8 +1,8 @@
 // GENERATED FILE — DO NOT EDIT.
 // Generator: scripts/generate-protocol-bindings.mjs
 // Inputs and SHA-256 fingerprints:
-//   protocol/reader-command.schema.json  f2a209b664bc3bba1c8888377648088a92c7af9ea4a54942a6b0122c07e0c4e9
-//   protocol/reader-event.schema.json  71f92173f23d32147e7e8a7a3df5479dc1e81bfd223683d5cad6392e4861623f
+//   protocol/reader-command.schema.json  d565530b4627dc1746b28adc88df8da358bd3c1e1f2b7b9f014ca2fb30a671d3
+//   protocol/reader-event.schema.json  dcdeb7dd92ca680597279c7974abad7485a49cbe3f475dbc01c10d1f8f2c399c
 //   protocol/reader-runtime-config.schema.json  25a1d92ed101ee6710c23577a4e560f3e2af07f0edf811600d95d7ef538c5239
 //   protocol/reader-m2-bindings.schema.json  c0b186444af2c1e8facaa385f27393d66e6a573be1d1399ba86831be93b339aa
 //   protocol/reader-m2-host.schema.json  f74615cd4fa59a1d5b284f36cc958fa05c55432e9d9d773a1540c2114de4ea98
@@ -11,11 +11,12 @@
 //   protocol/reader-m2-search.schema.json  05504c32457fe81ce8f5ce9f387d5e83352b8be67451c44601cfe3545e5d9972
 //   protocol/reader-m2-download.schema.json  ad1dcd655280eff33ad53c099fa5a8d4a670e76306f0472243465408cf108554
 //   protocol/reader-m2-reading.schema.json  fbb56ca5ca79008b89175303053b185366a23aa0f25cd58b4c8f9374418b554d
-//   protocol/reader-m3-bindings.schema.json  57bab07360efa8c8d4b8034ac250d50e3da30058256c7c83d6c926a270ee5bc0
-//   protocol/reader-m3-manga.schema.json  6b4f2724126b1beddd69192908ee690aca37f2b9775d2297c98fcabb49d115a7
+//   protocol/reader-m3-bindings.schema.json  e7619cd6fb5be91788de9609fa942b30b93cd3ec596f1184edbc42219f6a6aac
+//   protocol/reader-m3-manga.schema.json  079c3b969d02a6de4ae2dcc92d8e2945b6e876af2a09b9911388474d6f38e740
 //   protocol/reader-m3-speech.schema.json  2b4f58a59c1329782fa90bd271217d2187a292171577cc9cb89cac1dbc54fed4
 //   protocol/reader-m3-reading-entry.schema.json  cb9f04605baf3975d109703c32da3e955aed6957d0f481757645be7a1691641e
 //   protocol/reader-m4-bindings.schema.json  bb78c962b91c0a02fae8ceef042595650c739f6fc96a0f57cffedfb3b8a5c60f
+//   protocol/rpc-dispatch-exceptions.json  23dc4b427e25336ab45a6556189197d2c36faccf429b1510788404cd7e631b02
 
 import type { JsonObject, JsonValue } from '../reader_core.ts';
 
@@ -142,6 +143,23 @@ export interface M3MangaResourcePrepareData {
   readonly resourceRef: string;
   readonly transferId: string;
   readonly bytes: number;
+}
+
+export interface M3CoverDecodeTransferParams {
+  readonly sourceId: string;
+  readonly imageUrl: string;
+  readonly baseUrl?: string;
+  readonly bookId?: string;
+  readonly expectedSourceVersion?: string;
+  readonly source?: JsonObject | null;
+  readonly transferId: string;
+}
+
+export interface M3CoverDecodeTransferData {
+  readonly decoded: boolean;
+  readonly transferId: string;
+  readonly bytes: number;
+  readonly scriptApplied: boolean;
 }
 
 export interface M3MangaEntryGetParams {
@@ -1189,7 +1207,7 @@ export type M3MangaResourceTransferHostRequestType = "host.request";
 
 export type M3MangaResourceTransferHostRequestCapability = "manga.resource.transfer";
 
-export type M3MangaTransferStage = M3MangaTransferInput | M3MangaTransferOutput | M3MangaTransferInspectInput;
+export type M3MangaTransferStage = M3MangaTransferInput | M3MangaTransferOutput | M3MangaTransferInspectInput | M3CoverTransferInput | M3CoverTransferOutput;
 
 export interface M3MangaTransferInput {
   readonly stage: "input";
@@ -1290,6 +1308,28 @@ export interface M3MangaTransferInspectInput {
 export type M3MangaTransferInspectInputStage = "inspectInput";
 
 export type M3MangaTransferInspectInputMaxBytes = 16777216;
+
+export interface M3CoverTransferInput {
+  readonly stage: "coverInput";
+  readonly transferId: string;
+  readonly imageUrl: string;
+  readonly request: M3MangaTransferRequest;
+  readonly maxBytes: M3CoverTransferInputMaxBytes;
+}
+
+export type M3CoverTransferInputStage = "coverInput";
+
+export type M3CoverTransferInputMaxBytes = 8388608 | 16777216;
+
+export interface M3CoverTransferOutput {
+  readonly stage: "coverOutput";
+  readonly transferId: string;
+  readonly assetId: number;
+  readonly operationId: number;
+  readonly bytes: number;
+}
+
+export type M3CoverTransferOutputStage = "coverOutput";
 
 export interface M3ReadingEntryFirstFrameParams {
   readonly sourceId: string;
@@ -1413,7 +1453,7 @@ export interface M3ReadingEntryFirstFrameUnavailable {
 
 export type M3ReadingEntryFirstFrameUnavailableKind = "unavailable";
 
-/** M3 typed RPC method table (59 methods). */
+/** M3 typed RPC method table (60 methods). */
 export interface ReaderM3RpcDescriptor {
   readonly method: string;
   readonly hasParams: boolean;
@@ -1428,6 +1468,7 @@ export interface ReaderM3RpcMethodMap {
   readonly "cache.download.operation.settle": { readonly params: M3CacheDownloadOperationSettleParams; readonly result: M3DownloadOperationReceipt };
   readonly "cache.download.pause": { readonly params: M3CacheDownloadTaskParams; readonly result: M3CacheDownloadTaskResult };
   readonly "cache.download.resume": { readonly params: M3CacheDownloadTaskParams; readonly result: M3CacheDownloadTaskResult };
+  readonly "cover.decode.transfer": { readonly params: M3CoverDecodeTransferParams; readonly result: M3CoverDecodeTransferData };
   readonly "host.complete.MangaTransferInput": { readonly params: M3MangaTransferInputCompleteParams; readonly result: M3EmptyParams };
   readonly "host.complete.MangaTransferOutput": { readonly params: M3MangaTransferOutputCompleteParams; readonly result: M3EmptyParams };
   readonly "http-tts.build-request": { readonly params: M3HttpTtsBuildRequestParams; readonly result: M3HttpTtsBuildRequestData };
@@ -1492,6 +1533,7 @@ export const READER_M3_RPC_DESCRIPTORS: Readonly<Record<ReaderM3MethodName, Read
   "cache.download.operation.settle": { method: "cache.download.operation.settle", hasParams: true },
   "cache.download.pause": { method: "cache.download.pause", hasParams: true },
   "cache.download.resume": { method: "cache.download.resume", hasParams: true },
+  "cover.decode.transfer": { method: "cover.decode.transfer", hasParams: true },
   "host.complete.MangaTransferInput": { method: "host.complete.MangaTransferInput", hasParams: true },
   "host.complete.MangaTransferOutput": { method: "host.complete.MangaTransferOutput", hasParams: true },
   "http-tts.build-request": { method: "http-tts.build-request", hasParams: true },

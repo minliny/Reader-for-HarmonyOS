@@ -1,8 +1,8 @@
 // GENERATED FILE — DO NOT EDIT.
 // Generator: scripts/generate-protocol-bindings.mjs
 // Inputs and SHA-256 fingerprints:
-//   protocol/reader-command.schema.json  f2a209b664bc3bba1c8888377648088a92c7af9ea4a54942a6b0122c07e0c4e9
-//   protocol/reader-event.schema.json  71f92173f23d32147e7e8a7a3df5479dc1e81bfd223683d5cad6392e4861623f
+//   protocol/reader-command.schema.json  d565530b4627dc1746b28adc88df8da358bd3c1e1f2b7b9f014ca2fb30a671d3
+//   protocol/reader-event.schema.json  dcdeb7dd92ca680597279c7974abad7485a49cbe3f475dbc01c10d1f8f2c399c
 //   protocol/reader-runtime-config.schema.json  25a1d92ed101ee6710c23577a4e560f3e2af07f0edf811600d95d7ef538c5239
 //   protocol/reader-m2-bindings.schema.json  c0b186444af2c1e8facaa385f27393d66e6a573be1d1399ba86831be93b339aa
 //   protocol/reader-m2-host.schema.json  f74615cd4fa59a1d5b284f36cc958fa05c55432e9d9d773a1540c2114de4ea98
@@ -11,11 +11,12 @@
 //   protocol/reader-m2-search.schema.json  05504c32457fe81ce8f5ce9f387d5e83352b8be67451c44601cfe3545e5d9972
 //   protocol/reader-m2-download.schema.json  ad1dcd655280eff33ad53c099fa5a8d4a670e76306f0472243465408cf108554
 //   protocol/reader-m2-reading.schema.json  fbb56ca5ca79008b89175303053b185366a23aa0f25cd58b4c8f9374418b554d
-//   protocol/reader-m3-bindings.schema.json  57bab07360efa8c8d4b8034ac250d50e3da30058256c7c83d6c926a270ee5bc0
-//   protocol/reader-m3-manga.schema.json  6b4f2724126b1beddd69192908ee690aca37f2b9775d2297c98fcabb49d115a7
+//   protocol/reader-m3-bindings.schema.json  e7619cd6fb5be91788de9609fa942b30b93cd3ec596f1184edbc42219f6a6aac
+//   protocol/reader-m3-manga.schema.json  079c3b969d02a6de4ae2dcc92d8e2945b6e876af2a09b9911388474d6f38e740
 //   protocol/reader-m3-speech.schema.json  2b4f58a59c1329782fa90bd271217d2187a292171577cc9cb89cac1dbc54fed4
 //   protocol/reader-m3-reading-entry.schema.json  cb9f04605baf3975d109703c32da3e955aed6957d0f481757645be7a1691641e
 //   protocol/reader-m4-bindings.schema.json  bb78c962b91c0a02fae8ceef042595650c739f6fc96a0f57cffedfb3b8a5c60f
+//   protocol/rpc-dispatch-exceptions.json  23dc4b427e25336ab45a6556189197d2c36faccf429b1510788404cd7e631b02
 
 import type { JsonObject, JsonValue } from '../reader_core.ts';
 
@@ -1073,6 +1074,7 @@ export interface M2ChangeBookSourceParams {
 
 export interface M2ChangeBookSourceData {
   readonly candidates: readonly M2ChangeBookSourceCandidate[];
+  readonly skippedSources?: readonly M2DiscoverySkippedSource[];
 }
 
 export interface M2ChangeBookSourceCandidate {
@@ -1082,6 +1084,12 @@ export interface M2ChangeBookSourceCandidate {
   readonly author?: string | null;
   readonly authorIdentity?: M2BookAuthorIdentityData;
   readonly coverUrl?: string | null;
+}
+
+export interface M2DiscoverySkippedSource {
+  readonly sourceId: string;
+  readonly reason?: string;
+  readonly category?: string;
 }
 
 export interface M2SourceSwitchCommitParams {
