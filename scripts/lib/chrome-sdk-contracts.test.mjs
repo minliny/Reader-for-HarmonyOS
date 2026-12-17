@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { globSync } from 'node:fs';
-import { basename } from 'node:path';
+import { globSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createHarmonyEtsParser } from './harmony-ets-source.mjs';
@@ -2052,8 +2053,8 @@ test('SourceCheckSheet, StatusBadge, and SourceJourneySurface sheets uphold SDK 
   const batchControls = method(checkFile, 'batchControls');
   const filterChips = components(batchControls, 'SourceCheckFilterChip').map(node => node.arguments[0]);
   assert.equal(property(one(filterChips.filter(c => property(c, 'filterId').getText() === "'all'"), 'all chip'), 'enabledChip').getText(), 'true');
-  assert.match(property(one(filterChips.filter(c => property(c, 'filterId').getText() === "'fail'"), 'fail chip'), 'enabledChip').getText(), /this\.summary\.failed > 0/);
-  assert.match(property(one(filterChips.filter(c => property(c, 'filterId').getText() === "'pass'"), 'pass chip'), 'enabledChip').getText(), /this\.summary\.passed > 0/);
+  assert.match(property(one(filterChips.filter(c => property(c, 'filterId').getText() === "'fail'"), 'fail chip'), 'enabledChip').getText(), /this\.view\.summary\.failed > 0/);
+  assert.match(property(one(filterChips.filter(c => property(c, 'filterId').getText() === "'pass'"), 'pass chip'), 'enabledChip').getText(), /this\.view\.summary\.passed > 0/);
 
   const footer = method(checkFile, 'sheetFooter');
   expectCall(one(components(footer, 'Row')[0].body.statements, 'dockFooter call').expression, 'dockFooter', 'this');
@@ -2090,7 +2091,7 @@ test('SourceCheckSheet, StatusBadge, and SourceJourneySurface sheets uphold SDK 
   assert.equal(modifier(pausedBadge, 'flexShrink')[0].text, '0');
   assert.equal(modifier(resultBadge, 'flexShrink')[0].text, '0');
 
-  for (const field of ['recommendedDisableIds', 'notSupported', 'resolveSourceCheckEmptyState', 'failureBreakdownText']) {
+  for (const field of ['recommendedDisableIds', 'notSupported', 'emptyState', 'failureBreakdownText']) {
     assert.ok(descendants(checkTree, node => ts.isIdentifier(node) && node.text === field).length > 0, field);
   }
 
@@ -2264,6 +2265,8 @@ test('reading page geometry accepts only layout inputs and needs book identity o
 });
 
 function exactSessionMembers(checker, type, allowed, label) {
+  assert.equal(type.isUnion(), false, `${label} cannot be a union`);
+  assert.equal(type.isIntersection(), false, `${label} cannot be an intersection`);
   const members = type.getProperties();
   assert.deepEqual(members.map(member => member.name).sort(), [...allowed].sort(), label);
   assert.equal(checker.getIndexInfosOfType(type).length, 0, label);
@@ -2277,6 +2280,87 @@ function checkSessionInputs(checker, session, node, name, callbacks, actors, ids
   exactSessionMembers(checker, part('route'), callbacks, name + '.route');
   exactSessionMembers(checker, part('shared'), actors, name + '.shared');
   assert.ok(checker.isTypeAssignableTo(session, context), name);
+}
+
+// A readonly member exposed by the scene view may share a signature with a route
+// callback (including when the view extends a cross-file read-only action). Only
+// that view declaration may be used independently of the session; full capabilities
+// and members reached through session inputs stay checked.
+function assertNoWiderSessionTypes(checker, session, fullRoute, fullShared, sourceFile, callbacks, actors, label, view) {
+  const routeMembers = new Set(fullRoute.getProperties().map(property => property.name));
+  const sharedMembers = new Set(fullShared.getProperties().map(property => property.name));
+  const allowedRoute = new Set(callbacks);
+  const allowedActors = new Set(actors);
+  const forbidden = new Set([
+    ...[...routeMembers].filter(name => !allowedRoute.has(name)).map(name => 'route.' + name),
+    ...[...sharedMembers].filter(name => !allowedActors.has(name)).map(name => 'shared.' + name),
+  ]);
+  function capabilityLeaks(type, location, seen, fromSession = false) {
+    if (type === undefined) return [];
+    let visited = seen.get(type);
+    if (!visited) {
+      visited = new Set();
+      seen.set(type, visited);
+    }
+    if (visited.has(fromSession)) return [];
+    visited.add(fromSession);
+    if ((type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Never)) !== 0) return [];
+    if (type.isUnion() || type.isIntersection()) {
+      const leaks = new Set();
+      for (const part of type.types) {
+        for (const leak of capabilityLeaks(part, location, seen, fromSession)) leaks.add(leak);
+      }
+      return [...leaks];
+    }
+    const acceptsSession = checker.isTypeAssignableTo(session, type);
+    const leaks = new Set();
+    // Cross-file aliases can wrap the full route in callable or container types
+    // (`() => ReadingSessionRoute`, `ReadingSessionRoute[]`, generic arguments)
+    // whose surface has no own properties, so expand signatures, index infos and
+    // type arguments before deciding that nothing leaked.
+    for (const signature of [...type.getCallSignatures(), ...type.getConstructSignatures()]) {
+      for (const leak of capabilityLeaks(signature.getReturnType(), location, seen, fromSession)) leaks.add(leak);
+      for (const parameter of signature.getParameters()) {
+        const parameterType = checker.getTypeOfSymbolAtLocation(parameter, parameter.valueDeclaration ?? location);
+        for (const leak of capabilityLeaks(parameterType, location, seen, fromSession)) leaks.add(leak);
+      }
+    }
+    for (const info of checker.getIndexInfosOfType(type)) {
+      for (const leak of capabilityLeaks(info.type, location, seen, fromSession)) leaks.add(leak);
+    }
+    if ((type.objectFlags & ts.ObjectFlags.Reference) !== 0 && type.target !== type) {
+      for (const argument of checker.getTypeArguments(type)) {
+        for (const leak of capabilityLeaks(argument, location, seen, fromSession)) leaks.add(leak);
+      }
+    }
+    if (type.aliasTypeArguments !== undefined) {
+      for (const argument of type.aliasTypeArguments) {
+        for (const leak of capabilityLeaks(argument, location, seen, fromSession)) leaks.add(leak);
+      }
+    }
+    if (!acceptsSession && !checker.isTypeAssignableTo(fullRoute, type) &&
+      !checker.isTypeAssignableTo(fullShared, type)) return [...leaks];
+    const viewSubset = view && !fromSession && !acceptsSession &&
+      !checker.isTypeAssignableTo(type, fullRoute) && !checker.isTypeAssignableTo(type, fullShared);
+    for (const property of type.getProperties()) {
+      const declaration = property.valueDeclaration;
+      const readonlyViewMember = viewSubset && declaration !== undefined &&
+        view.getProperty(property.name)?.valueDeclaration === declaration &&
+        ((ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Readonly) !== 0 ||
+          ts.isMethodSignature(declaration));
+      if (!readonlyViewMember && forbidden.has('route.' + property.name)) leaks.add('route.' + property.name);
+      if (!readonlyViewMember && forbidden.has('shared.' + property.name)) leaks.add('shared.' + property.name);
+      const propertyType = checker.getTypeOfSymbolAtLocation(property, declaration ?? location);
+      for (const leak of capabilityLeaks(propertyType, location, seen, fromSession || acceptsSession)) leaks.add(leak);
+    }
+    return [...leaks];
+  }
+  for (const node of descendants(sourceFile, candidate => ts.isTypeNode(candidate))) {
+    const leaks = capabilityLeaks(checker.getTypeFromTypeNode(node), node, new Map());
+    const line = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1;
+    assert.deepEqual(leaks, [], `${label} line ${line}: ${node.getText(sourceFile).slice(0, 80)} ` +
+      `exposes wider session capability (${leaks.join(', ')})`);
+  }
 }
 
 test('reading controllers and render decisions accept only the session capabilities they use', () => {
@@ -2334,6 +2418,7 @@ test('reading controllers and render decisions accept only the session capabilit
     ts.isInterfaceDeclaration(node) && node.name.text === name), name));
   const session = contract('ReadingSessionResources');
   const route = contract('ReadingSessionRoute');
+  const shared = contract('ReadingSessionSharedActors');
   for (const [name, callbacks, actors, ids = []] of controllers) {
     const owner = ownerDeclaration(source(name), name);
     const ctor = one(owner.members.filter(ts.isConstructorDeclaration), name);
@@ -2341,6 +2426,7 @@ test('reading controllers and render decisions accept only the session capabilit
     for (const node of [ctor.parameters[0], field]) {
       checkSessionInputs(checker, session, node, name, callbacks, actors, ids);
     }
+    assertNoWiderSessionTypes(checker, session, route, shared, source(name), callbacks, actors, name);
   }
   const render = ownerDeclaration(source('ReadingRenderState'), 'ReadingRenderState');
   const decisions = [
@@ -2386,6 +2472,10 @@ test('control directory host narrows its inputs to the live session resources it
     'brightnessSession', 'quickSearchPublication', 'replacePanel'];
   const resources = checker.getTypeAtLocation(one(sessionSource.statements.filter(node =>
     ts.isInterfaceDeclaration(node) && node.name.text === 'ReadingSessionResources'), 'ReadingSessionResources'));
+  const fullRoute = checker.getTypeAtLocation(one(sessionSource.statements.filter(node =>
+    ts.isInterfaceDeclaration(node) && node.name.text === 'ReadingSessionRoute'), 'ReadingSessionRoute'));
+  const fullShared = checker.getTypeAtLocation(one(sessionSource.statements.filter(node =>
+    ts.isInterfaceDeclaration(node) && node.name.text === 'ReadingSessionSharedActors'), 'ReadingSessionSharedActors'));
   for (const name of ['readerControlIntent', 'readerControlFrame']) {
     const fn = one(hostSource.statements.filter(node =>
       ts.isFunctionDeclaration(node) && node.name?.text === name), name);
@@ -2413,6 +2503,9 @@ test('control directory host narrows its inputs to the live session resources it
   const frameBuilder = one(hostSource.statements.filter(node =>
     ts.isFunctionDeclaration(node) && node.name?.text === 'readerControlFrame'), 'readerControlFrame');
   assert.ok(checker.isTypeAssignableTo(checker.getTypeAtLocation(frameBuilder), checker.getTypeAtLocation(buildFrame)));
+  assertNoWiderSessionTypes(checker, resources, fullRoute, fullShared, hostSource, callbacks, actors, 'ReaderControlDirectoryHost');
+  assertNoWiderSessionTypes(checker, resources, fullRoute, fullShared, program.getSourceFile(directorySessionFile),
+    callbacks, actors, 'ReaderControlDirectorySession');
   assert.equal(descendants(hostSource, node => ts.isIdentifier(node) && node.text === 'ReadingSessionResources').length, 0);
 });
 
@@ -2462,23 +2555,27 @@ test('chapter session, playback control and reading surface inputs stay exact, e
     ts.isInterfaceDeclaration(node) && node.name.text === 'ReadingSessionResources'), 'ReadingSessionResources'));
   const contract = name => one(sessionSource.statements.filter(node =>
     ts.isInterfaceDeclaration(node) && node.name.text === name), name);
-  for (const [name, callbacks, actors] of [
-    ['ReaderChapterSessionInputs', chapterCallbacks, chapterActors],
-    ['ReaderPlaybackAndControlInputs', playbackCallbacks, playbackActors],
-    ['ReaderReadingSurfaceInputs', surfaceCallbacks, surfaceActors],
+  const fullRoute = checker.getTypeAtLocation(contract('ReadingSessionRoute'));
+  const fullShared = checker.getTypeAtLocation(contract('ReadingSessionSharedActors'));
+  const view = one(source('ReaderReadingSurfaceHost').statements.filter(node =>
+    ts.isInterfaceDeclaration(node) && node.name.text === 'ReaderMountedReadingSceneView'), 'ReaderMountedReadingSceneView');
+  for (const [name, entry, callbacks, actors] of [
+    ['ReaderChapterSessionInputs', 'ReaderChapterSessionController', chapterCallbacks, chapterActors],
+    ['ReaderPlaybackAndControlInputs', 'ReaderPlaybackAndControlController', playbackCallbacks, playbackActors],
+    ['ReaderReadingSurfaceInputs', 'ReaderReadingSurfaceHost', surfaceCallbacks, surfaceActors],
   ]) {
     const declaration = contract(name);
     const type = checker.getTypeAtLocation(declaration);
     checkSessionInputs(checker, session, declaration, name, callbacks, actors, ['localSourceId']);
     assert.ok(session.getBaseTypes().includes(type), `ReadingSessionResources must explicitly extend ${name} for ArkTS`);
+    assertNoWiderSessionTypes(checker, session, fullRoute, fullShared, source(entry), callbacks, actors, entry,
+      source(entry) === view.getSourceFile() ? checker.getTypeAtLocation(view) : undefined);
   }
   assert.ok(session.getBaseTypes().includes(checker.getTypeAtLocation(contract('ReaderControlDirectoryInputs'))),
     'ReadingSessionResources must explicitly extend ReaderControlDirectoryInputs for ArkTS');
   const surface = contract('ReaderReadingSurfaceInputs');
   assert.deepEqual((surface.heritageClauses ?? []).flatMap(clause => clause.types.map(type => type.getText())),
     ['ReaderControlDirectoryInputs'], 'ReaderReadingSurfaceInputs must forward only the control directory capability');
-  const view = one(source('ReaderReadingSurfaceHost').statements.filter(node =>
-    ts.isInterfaceDeclaration(node) && node.name.text === 'ReaderMountedReadingSceneView'), 'ReaderMountedReadingSceneView');
   const resources = one(view.members.filter(node => (ts.isPropertyDeclaration(node) || ts.isPropertySignature(node)) &&
     node.name?.getText() === 'resources'), 'ReaderMountedReadingSceneView.resources');
   const resourcesType = checker.getTypeAtLocation(resources);
@@ -2503,6 +2600,113 @@ test('chapter session, playback control and reading surface inputs stay exact, e
   for (const name of entries) {
     assert.equal(descendants(source(name), node => ts.isIdentifier(node) && node.text === 'ReadingSessionResources').length, 0,
       `${name} must not reference ReadingSessionResources`);
+  }
+});
+
+test('session capability audit accepts cross-file read-only scene views and rejects full route providers or unrelated route-like types', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'reader-session-audit-'));
+  try {
+    const sessionFile = join(dir, 'session.ets');
+    const viewFile = join(dir, 'view.ets');
+    const aliasFile = join(dir, 'aliases.ets');
+    const surfaceFile = join(dir, 'surface.ets');
+    writeFileSync(sessionFile, [
+      'export interface ReadingSessionRoute {',
+      '  readonly bookId: () => string;',
+      '  readonly onSwitchSource: (focusId?: string) => void;',
+      '}',
+      'export interface ReadingSessionSharedActors {',
+      '  readonly pageGeometry: { readonly width: number };',
+      '}',
+      'export interface ReadingSessionResources {',
+      '  readonly route: ReadingSessionRoute;',
+      '  readonly shared: ReadingSessionSharedActors;',
+      '}',
+      '',
+    ].join('\n'));
+    writeFileSync(aliasFile, [
+      "import type { ReadingSessionRoute } from './session';",
+      'export type ReaderRouteProvider = () => ReadingSessionRoute;',
+      'export type ReaderRouteList = ReadingSessionRoute[];',
+      '',
+    ].join('\n'));
+    const readonlyView = [
+      'export interface ReaderSceneSwitchAction {',
+      '  readonly onSwitchSource: (focusId?: string) => void;',
+      '}',
+      '',
+    ].join('\n');
+    const methodView = [
+      'export interface ReaderSceneSwitchAction {',
+      '  onSwitchSource(focusId?: string): void;',
+      '}',
+      '',
+    ].join('\n');
+    const baseSurface = [
+      "import type { ReaderSceneSwitchAction } from './view';",
+      "import type { ReadingSessionRoute, ReadingSessionResources, ReadingSessionSharedActors } from './session';",
+      'interface SurfaceRoute { readonly bookId: () => string; }',
+      'interface SurfaceActors { readonly pageGeometry: { readonly width: number }; }',
+      'interface SurfaceInputs { readonly route: SurfaceRoute; readonly shared: SurfaceActors; }',
+      'interface ReaderMountedReadingSceneView extends ReaderSceneSwitchAction {',
+      '  readonly resources: SurfaceInputs;',
+      '}',
+      'function requestSceneSwitch(action: ReaderSceneSwitchAction, focusId: string): void {',
+      '  action.onSwitchSource(focusId);',
+      '}',
+      '',
+    ].join('\n');
+    const build = (content, viewContent = readonlyView) => {
+      writeFileSync(viewFile, viewContent);
+      writeFileSync(surfaceFile, content);
+      const program = ts.createProgram([sessionFile, viewFile, aliasFile, surfaceFile], { noEmit: true, types: [], noResolve: true });
+      const checker = program.getTypeChecker();
+      const sessionSource = program.getSourceFile(sessionFile);
+      const typeOf = name => checker.getTypeAtLocation(one(sessionSource.statements.filter(node =>
+        ts.isInterfaceDeclaration(node) && node.name.text === name), name));
+      const surfaceSource = program.getSourceFile(surfaceFile);
+      const view = one(surfaceSource.statements.filter(node =>
+        ts.isInterfaceDeclaration(node) && node.name.text === 'ReaderMountedReadingSceneView'), 'view');
+      return {
+        check: () => assertNoWiderSessionTypes(checker, typeOf('ReadingSessionResources'), typeOf('ReadingSessionRoute'),
+          typeOf('ReadingSessionSharedActors'), surfaceSource, ['bookId'], ['pageGeometry'], 'Surface',
+          checker.getTypeAtLocation(view)),
+      };
+    };
+    build(baseSurface).check();
+    // A view may declare the shared callback as a method signature instead of a readonly property.
+    build(baseSurface, methodView).check();
+    const fullProvider = baseSurface.replace('function requestSceneSwitch',
+      'type ReaderRouteProvider = () => ReadingSessionRoute;\n' +
+      'function useProvider(provider: ReaderRouteProvider): void { provider(); }\nfunction requestSceneSwitch');
+    assert.throws(() => build(fullProvider).check(),
+      /ReadingSessionRoute exposes wider session capability \(route\.onSwitchSource\)/);
+    const crossFileProvider = baseSurface
+      .replace("import type { ReaderSceneSwitchAction } from './view';",
+        "import type { ReaderSceneSwitchAction } from './view';\nimport type { ReaderRouteProvider } from './aliases';")
+      .replace('function requestSceneSwitch',
+        'function useProvider(provider: ReaderRouteProvider): void { provider(); }\nfunction requestSceneSwitch');
+    assert.throws(() => build(crossFileProvider).check(),
+      /ReaderRouteProvider exposes wider session capability \(route\.onSwitchSource\)/);
+    const crossFileList = baseSurface
+      .replace("import type { ReaderSceneSwitchAction } from './view';",
+        "import type { ReaderSceneSwitchAction } from './view';\nimport type { ReaderRouteList } from './aliases';")
+      .replace('function requestSceneSwitch',
+        'function useRouteList(routes: ReaderRouteList): void { void routes; }\nfunction requestSceneSwitch');
+    assert.throws(() => build(crossFileList).check(),
+      /ReaderRouteList exposes wider session capability \(route\.onSwitchSource\)/);
+    const sameNameSecondary = baseSurface.replace('interface ReaderMountedReadingSceneView extends ReaderSceneSwitchAction {',
+      'interface ReaderOtherRoute { readonly onSwitchSource: (focusId?: string) => void; }\n' +
+      'interface ReaderMountedReadingSceneView extends ReaderSceneSwitchAction {\n  readonly otherRoute?: ReaderOtherRoute;');
+    assert.throws(() => build(sameNameSecondary).check(),
+      /ReaderOtherRoute exposes wider session capability \(route\.onSwitchSource\)/);
+    const viaSession = baseSurface.replace('interface ReaderMountedReadingSceneView extends ReaderSceneSwitchAction {',
+      'interface ExtraResources { readonly route: ReaderSceneSwitchAction; }\n' +
+      'interface ReaderMountedReadingSceneView extends ReaderSceneSwitchAction {\n  readonly otherResources?: ExtraResources;');
+    assert.throws(() => build(viaSession).check(),
+      /ExtraResources exposes wider session capability \(route\.onSwitchSource\)/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

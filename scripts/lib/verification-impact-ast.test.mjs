@@ -71,7 +71,7 @@ export function collectDirectFeatureTestDependencies(rootDir) {
         ts.isCallExpression(node) &&
         node.expression.kind === ts.SyntaxKind.ImportKeyword &&
         node.arguments.length >= 1 &&
-        ts.isStringLiteral(node.arguments[0])
+        ts.isStringLiteralLike(node.arguments[0])
       ) {
         recordSpecifier(node.arguments[0].text, 'dynamic');
       }
@@ -106,6 +106,7 @@ test('AST direct dependency audit catches unmapped static/dynamic imports and ig
   try {
     mkdirSync(join(dir, 'tests/delivery'), { recursive: true });
     mkdirSync(join(dir, 'tests/search'), { recursive: true });
+    mkdirSync(join(dir, 'tests/manga'), { recursive: true });
     mkdirSync(join(dir, 'entry/src/main/ets/features/settings'), { recursive: true });
     mkdirSync(join(dir, 'entry/src/main/ets/features/reading'), { recursive: true });
 
@@ -126,20 +127,39 @@ test('AST direct dependency audit catches unmapped static/dynamic imports and ig
         'void run;',
       ].join('\n'),
     );
+    writeFileSync(
+      join(dir, 'tests/manga/template-dynamic.test.ts'),
+      [
+        'async function run() {',
+        '  return await import(`../../entry/src/main/ets/features/downloads/Helper.ts`);',
+        '}',
+        'void run;',
+      ].join('\n'),
+    );
+    writeFileSync(
+      join(dir, 'tests/delivery/type-dynamic.test.ts'),
+      [
+        "type Picked = import('../../entry/src/main/ets/features/reading/Contract.ts').Row;",
+        'const value: Picked | undefined = undefined;',
+        'void value;',
+      ].join('\n'),
+    );
 
     const parsedMissing = findUncoveredFeatureTestDependencies(dir, (paths) => {
       if (paths[0].includes('/settings/')) return ['settings-sync-rss'];
       if (paths[0].includes('/manga/')) return ['manga'];
+      if (paths[0].includes('/downloads/')) return ['detail-reading'];
       return ['detail-reading'];
     });
     assert.deepEqual(
       parsedMissing.map(d => `${d.feature}->${d.domain}:${d.kind}`).sort(),
-      ['manga->search:dynamic', 'settings->delivery:static'],
+      ['downloads->manga:dynamic', 'manga->search:dynamic', 'settings->delivery:static'],
     );
 
     const parsedCovered = findUncoveredFeatureTestDependencies(dir, (paths) => {
       if (paths[0].includes('/settings/')) return ['delivery', 'settings-sync-rss'];
       if (paths[0].includes('/manga/')) return ['manga', 'search'];
+      if (paths[0].includes('/downloads/')) return ['manga'];
       return [];
     });
     assert.deepEqual(parsedCovered, []);

@@ -186,10 +186,12 @@ export class ReadingOfflineHost {
     await this.write('clear', binding);
   }
 
-  async prepareMangaMutation(binding: ReadingOfflineBinding, chapterIndex?: number): Promise<void> {
-    const update = this.mangaUpdate, identity = binding.session.identity;
-    if (update === undefined || update.identity.sourceId !== identity.sourceId || update.identity.bookId !== identity.bookId ||
-      (chapterIndex !== undefined && update.chapterIndex !== chapterIndex)) return;
+  async prepareMangaMutation(_binding: ReadingOfflineBinding, _chapterIndex?: number): Promise<void> {
+    const update = this.mangaUpdate;
+    if (update === undefined) return;
+    // A newer mutation retires the active manga update even when the chapter,
+    // page or book changed, and waits for its own write to settle before the
+    // successor can start. The retired write keeps only its own facts.
     update.current = false;
     await update.settled;
   }
@@ -442,8 +444,10 @@ export class ReadingOfflineHost {
           binding.currentEntries().map(entry => ({ ...entry, downloadState: 'missing' }));
       }
       if (this.operation?.generation !== generation) return;
+      const superseded = update !== undefined && !update.current;
       this.operation.materialization = current() ? 'succeeded' : 'retired';
       this.updateReceipt(evidence, current() ? 'succeeded' : 'idle', undefined, current() ? entries : undefined);
+      if (superseded) return;
       this.publish(binding);
       this.deliver(binding, (): void => binding.emitEntries(mergeReadingDownloadStates(binding.currentEntries(), entries)));
       if (action !== 'clear') {
@@ -453,13 +457,16 @@ export class ReadingOfflineHost {
       }
     } catch (error) {
       if (this.operation?.generation !== generation) return;
+      const superseded = update !== undefined && !update.current;
       this.operation.materialization = current() ? 'failed' : 'retired';
-      this.operation.operationFailure = (error as Error).message;
+      if (!superseded) this.operation.operationFailure = (error as Error).message;
       if (evidence.confirmation() === 'confirmed' && (error as ReadingOperationPendingError).intent === undefined)
         this.operation.materializationFailure = (error as Error).message;
       this.updateReceipt(evidence, 'failed', (error as Error).message);
-      this.publish(binding);
-      this.deliver(binding, (): void => binding.failed?.(error as Error));
+      if (!superseded) {
+        this.publish(binding);
+        this.deliver(binding, (): void => binding.failed?.(error as Error));
+      }
       // Fresh canonical availability preserves cached bodies and partial
       // results; never flatten the whole requested range to failed/missing.
       if (current()) await this.read(binding, current);

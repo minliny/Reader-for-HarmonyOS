@@ -8,9 +8,13 @@ import {
   clampSourceCheckDepthIndex,
   isCheckOutcomeCurrent,
   projectSourceCheckSheet,
+  resolveSourceCheckEmptyState,
+  resolveSourceCheckFooterState,
   resolveSourceCheckKeyword,
+  sourceCheckFailureBreakdownText,
   sourceCheckLevelsForDepth,
   summarizeSourceCheckItems,
+  type SourceCheckEmptyState,
   type SourceCheckFilter,
   type SourceCheckFooterState,
   type SourceCheckItemState,
@@ -262,6 +266,90 @@ export interface SourceCheckSessionSnapshot {
 
 export type SourceCheckSessionListener = (snapshot: SourceCheckSessionSnapshot) => void;
 
+/** Immutable presentation facts derived once from a session snapshot for the sheet. */
+export interface SourceCheckSheetView {
+  readonly summary: SourceCheckSummary;
+  readonly footerState: SourceCheckFooterState;
+  readonly emptyState: SourceCheckEmptyState;
+  readonly running: boolean;
+  readonly recheckingId: string;
+  readonly batchMode: boolean;
+  readonly mode: SourceCheckMode;
+  readonly depthIndex: number;
+  readonly keyword: string;
+  readonly filter: SourceCheckFilter;
+  readonly cfgOpen: boolean;
+  readonly runError: string;
+  readonly visibleRowCount: number;
+  readonly headerAccessoryText: string;
+  readonly failureBreakdownText: string;
+  readonly hasCustomConfig: boolean;
+  readonly configEditable: boolean;
+}
+
+export function projectSourceCheckSheetView(snap: SourceCheckSessionSnapshot): SourceCheckSheetView {
+  const singleDurationText = snap.batchMode ? '' : (snap.rows[0]?.durationText ?? '');
+  const headerAccessoryText = snap.batchMode
+    ? `${snap.summary.done}/${snap.summary.total}`
+    : singleDurationText.length > 0
+      ? singleDurationText
+      : snap.running ? '检测中' : '';
+  const mode = snap.config.mode;
+  const depthIndex = snap.config.depthIndex;
+  const keyword = snap.config.keyword;
+  return {
+    summary: snap.summary,
+    footerState: snap.footerState,
+    emptyState: resolveSourceCheckEmptyState(snap.view.filter, snap.summary, snap.running, snap.recheckingId),
+    running: snap.running,
+    recheckingId: snap.recheckingId,
+    batchMode: snap.batchMode,
+    mode,
+    depthIndex,
+    keyword,
+    filter: snap.view.filter,
+    cfgOpen: snap.view.cfgOpen,
+    runError: snap.runError,
+    visibleRowCount: snap.rows.length,
+    headerAccessoryText,
+    failureBreakdownText: sourceCheckFailureBreakdownText(snap.summary),
+    hasCustomConfig: mode !== 'search' || depthIndex !== 1 || resolveSourceCheckKeyword(keyword).length > 0,
+    configEditable: !snap.running && snap.recheckingId.length === 0,
+  };
+}
+
+export function emptySourceCheckSheetView(): SourceCheckSheetView {
+  const summary = summarizeSourceCheckItems([]);
+  return {
+    summary,
+    footerState: resolveSourceCheckFooterState({
+      running: false,
+      rechecking: false,
+      toggling: false,
+      busy: false,
+      batchMode: false,
+      total: 0,
+      done: 0,
+      recheckCount: 0,
+    }),
+    emptyState: resolveSourceCheckEmptyState('all', summary, false, ''),
+    running: false,
+    recheckingId: '',
+    batchMode: false,
+    mode: 'search',
+    depthIndex: 1,
+    keyword: '',
+    filter: 'all',
+    cfgOpen: false,
+    runError: '',
+    visibleRowCount: 0,
+    headerAccessoryText: '',
+    failureBreakdownText: '',
+    hasCustomConfig: false,
+    configEditable: true,
+  };
+}
+
 function normalizeTargetIds(checkIds: readonly string[]): string[] {
   const ids: string[] = [];
   const seen = new Set<string>();
@@ -465,6 +553,31 @@ export class SourceCheckSession {
     return { items: nextItems, resetOrRestored };
   }
 
+  private reconcileSameSessionSources(sources: readonly BookSource[], allowRunStateReset: boolean): boolean {
+    const reconciled = this.reconcileItemsForSameSession(sources);
+    this.items = reconciled.items;
+    const presentIds = new Set<string>(this.items.map((item: SourceCheckItemState): string => item.source.sourceId));
+    this.retestIds = this.retestIds.filter((id: string): boolean => presentIds.has(id));
+    this.pruneExpandedForMissingItems();
+    const isBusy = this.running || this.recheckingId.length > 0;
+    if (!isBusy && reconciled.resetOrRestored) {
+      if (this.items.length === 0) {
+        // Only a full target clear resets run-level facts from a live source update.
+        this.runError = '';
+        this.lastRunDisposition = 'idle';
+        this.lastStopReason = undefined;
+      } else if (allowRunStateReset && this.items.every((item: SourceCheckItemState): boolean =>
+        item.outcome === undefined && item.error === undefined && !item.active)) {
+        // Explicit reopen may reset only when every surviving item is fresh, so a
+        // failed disposition can never be paired with a cleared runError.
+        this.runError = '';
+        this.lastRunDisposition = 'idle';
+        this.lastStopReason = undefined;
+      }
+    }
+    return reconciled.resetOrRestored;
+  }
+
   open(checkIds: readonly string[], sources: readonly BookSource[]): SourceCheckSessionSnapshot {
     if (this.retired) return this.snapshot();
     const normalizedIds = normalizeTargetIds(checkIds);
@@ -474,20 +587,7 @@ export class SourceCheckSession {
     const nextKey = JSON.stringify(normalizedIds);
     const sourceList = sources.slice();
     if (nextKey === this.sessionKey) {
-      const reconciled = this.reconcileItemsForSameSession(sourceList);
-      this.items = reconciled.items;
-      const presentIds = new Set<string>(this.items.map((item: SourceCheckItemState): string => item.source.sourceId));
-      this.retestIds = this.retestIds.filter((id: string): boolean => presentIds.has(id));
-      this.pruneExpandedForMissingItems();
-      const isBusy = this.running || this.recheckingId.length > 0;
-      if (!isBusy && reconciled.resetOrRestored) {
-        this.runError = '';
-        if (this.items.every((item: SourceCheckItemState): boolean =>
-          item.outcome === undefined && item.error === undefined && !item.active)) {
-          this.lastRunDisposition = 'idle';
-          this.lastStopReason = undefined;
-        }
-      }
+      this.reconcileSameSessionSources(sourceList, true);
       this.emit();
       return this.snapshot();
     }
@@ -536,11 +636,8 @@ export class SourceCheckSession {
   }
 
   updateSources(sources: readonly BookSource[]): SourceCheckSessionSnapshot {
-    if (this.retired || this.items.length === 0) return this.snapshot();
-    this.items = mergeCheckItemsWithSources(this.items, sources.slice());
-    const presentIds = new Set<string>(this.items.map((item: SourceCheckItemState): string => item.source.sourceId));
-    this.retestIds = this.retestIds.filter((id: string): boolean => presentIds.has(id));
-    this.pruneExpandedForMissingItems();
+    if (this.retired || this.targetIds.length === 0) return this.snapshot();
+    this.reconcileSameSessionSources(sources.slice(), false);
     this.emit();
     return this.snapshot();
   }
@@ -926,6 +1023,9 @@ export class SourceCheckSession {
     this.logsExpandedId = '';
     this.filter = 'all';
     this.cfgOpen = false;
+    this.mode = 'search';
+    this.depthIndex = 1;
+    this.keyword = '';
     this.lastRunDisposition = 'stopped';
     this.lastStopReason = reason;
     this.emit();

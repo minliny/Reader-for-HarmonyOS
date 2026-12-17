@@ -37,14 +37,23 @@ test('SourceCheckSheet presentation keeps summary/step/log row contracts determi
   const outcome: SourceCheckOutcome = {
     sourceId: 's2',
     traceId: 'trace-1',
-    passed: false,
-    failureCategory: 'rule',
+    available: false,
+    levelsPassed: [],
     failureReason: '正文规则未匹配',
-    logs: [{ level: 'info', message: 'start check', timestampMs: 10 }],
+    durationMs: 12,
+    hostEvidenceCount: 0,
+    mode: 'search',
+    requestedLevels: ['L1'],
+    logs: [{ state: -1, message: 'start check', timestampMs: 10, step: 'L1', errorKind: 'rule_syntax' }],
     report: {
-      steps: [{ level: 'L1', status: 'fail', durationMs: 12, summary: 'rule empty' }],
+      version: 2,
+      mode: 'search',
+      traceId: 'trace-1',
+      ruleDigest: 'a'.repeat(64),
+      inputDigest: 'b'.repeat(64),
+      steps: [{ level: 'L1', requested: true, executed: true, status: 'fail', durationMs: 12, reason: 'rule_syntax' }],
     },
-  } as unknown as SourceCheckOutcome;
+  };
 
   const updated = items.map(item => (item.source.sourceId === 's2' ? { ...item, outcome } : item));
   const sheetRows = buildSourceCheckSheetRows({
@@ -61,6 +70,7 @@ test('SourceCheckSheet presentation keeps summary/step/log row contracts determi
   assert.ok(summaryRow);
   assert.equal(summaryRow.enabled, false);
   assert.equal(summaryRow.done, true);
+  assert.equal(summaryRow.status, 'rule');
 
   const flatRows = sourceCheckRows(sources, ['s1', 's2'], [outcome]);
   assert.equal(flatRows[0]?.kind, 'source');
@@ -240,16 +250,24 @@ test('stateless sheet projection derives summary, rows, footer, and failure brea
     sourceId: source.sourceId,
     traceId: 'trace-pure',
     available: false,
-    failureCategory: 'rule',
+    levelsPassed: ['L1'],
     failureReason: 'L2 rule broken',
-    logs: [{ level: 'error', message: 'rule failed', timestampMs: 1, state: -1, errorKind: 'rule_syntax' }],
+    durationMs: 12,
+    hostEvidenceCount: 0,
+    mode: 'search',
+    requestedLevels: ['L1', 'L2'],
+    logs: [{ state: -1, message: 'rule failed', timestampMs: 1, step: 'L2', errorKind: 'rule_syntax' }],
     report: {
+      version: 2,
+      mode: 'search',
+      traceId: 'trace-pure',
+      inputDigest: 'b'.repeat(64),
       steps: [
         { level: 'L1', requested: true, executed: true, status: 'pass', durationMs: 5 },
         { level: 'L2', requested: true, executed: true, status: 'fail', durationMs: 7, reason: 'rule_syntax' },
       ],
     },
-  } as unknown as SourceCheckOutcome;
+  };
   const items = [{ source, outcome, active: false }];
   const summary = summarizeSourceCheckItems(items);
   assert.equal(summary.failed, 1);

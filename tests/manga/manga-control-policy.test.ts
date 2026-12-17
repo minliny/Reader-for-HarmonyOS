@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   clampMangaPanAxis,
-  clampMangaPanOffset,
   clampMangaZoom,
   MangaScreenAwakeController,
   READER_CONTROL_SAFE_TOP_GAP,
@@ -338,54 +337,20 @@ test('MANGA-05 zoomed 2D pan clamps to scaled overflow bounds and resets at zoom
   assert.equal(clampMangaPanAxis(-500, 2, 400), -200);
 
   // At zoom=1, pan resets to (0, 0) regardless of input offset.
-  assert.deepEqual(
-    clampMangaPanOffset({
-      panX: 120,
-      panY: -80,
-      zoom: 1,
-      viewportWidth: 390,
-      viewportHeight: 844,
-    }),
-    { panX: 0, panY: 0 },
-  );
+  assert.equal(clampMangaPanAxis(120, 1, 390, 390), 0);
+  assert.equal(clampMangaPanAxis(-80, 1, 844, 844), 0);
 
   // Default content size = viewport * zoom -> +/- viewport * (zoom - 1) / 2.
-  assert.deepEqual(
-    clampMangaPanOffset({
-      panX: 500,
-      panY: -900,
-      zoom: 2,
-      viewportWidth: 400,
-      viewportHeight: 800,
-    }),
-    { panX: 200, panY: -400 },
-  );
-  assert.deepEqual(
-    clampMangaPanOffset({
-      panX: -120,
-      panY: 150,
-      zoom: 2,
-      viewportWidth: 400,
-      viewportHeight: 800,
-    }),
-    { panX: -120, panY: 150 },
-  );
+  assert.equal(clampMangaPanAxis(500, 2, 400), 200);
+  assert.equal(clampMangaPanAxis(-900, 2, 800), -400);
+  assert.equal(clampMangaPanAxis(-120, 2, 400), -120);
+  assert.equal(clampMangaPanAxis(150, 2, 800), 150);
 
   // Fit=contain content narrower than viewport clamps panX to 0 until scaled width exceeds viewportWidth.
   const fitAt15 = resolveMangaScaledContentSize(400, 1600, 400, 800, true, 1.5);
   assert.deepEqual(fitAt15, { width: 300, height: 1200 });
-  assert.deepEqual(
-    clampMangaPanOffset({
-      panX: 80,
-      panY: 300,
-      zoom: 1.5,
-      viewportWidth: 400,
-      viewportHeight: 800,
-      contentWidth: fitAt15.width,
-      contentHeight: fitAt15.height,
-    }),
-    { panX: 0, panY: 200 },
-  );
+  assert.equal(clampMangaPanAxis(80, 1.5, 400, fitAt15.width), 0);
+  assert.equal(clampMangaPanAxis(300, 1.5, 800, fitAt15.height), 200);
 });
 
 test('dock width grows monotonically across 320/390/590/600/820vp and respects landscape safe-area insets', () => {

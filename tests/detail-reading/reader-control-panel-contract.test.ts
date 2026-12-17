@@ -44,7 +44,8 @@ import {
   type ReaderControlFontOrderPresentation,
   type ReaderControlPanelFacts,
 } from '../../entry/src/main/ets/features/reading/presentation/ReaderControlState.ts';
-import { ReaderControlLayoutSnapshot, createDefaultReaderControlLayout } from '../../entry/src/main/ets/features/reading/ui/ReaderLayoutGeometry.ts';
+import { ReaderControlLayoutSnapshot, resolveReaderControlLayout } from '../../entry/src/main/ets/features/reading/ui/ReaderLayoutGeometry.ts';
+import { createDefaultReaderWindowMetrics } from '../../entry/src/main/ets/ui/foundation/ReaderWindowMetrics.ts';
 import {
   buildReaderSessionLaunchGeometry,
   sampleReaderSessionLaunch,
@@ -67,7 +68,7 @@ function closedFacts(): ReaderControlPanelFacts {
         line: '#DADADA',
         lineStrong: '#AAAAAA',
       },
-      layout: createDefaultReaderControlLayout(),
+      layout: resolveReaderControlLayout(0, 0, false, createDefaultReaderWindowMetrics()),
       reduceMotion: false,
       inputEnabled: false,
       obscured: false,
@@ -308,7 +309,7 @@ test('control delivery advances the launch witness and layout without mutating p
     geometry: {
       ...before.geometry,
       reduceMotion: true,
-      layout: createDefaultReaderControlLayout(),
+      layout: resolveReaderControlLayout(0, 0, false, createDefaultReaderWindowMetrics()),
       temporary: { ...before.geometry.temporary, dismissRevision: 1 },
     },
   };

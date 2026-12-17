@@ -1,4 +1,5 @@
 import type { JsonObject } from '@reader/core-harmony';
+import { BookRequestNotDispatchedError } from '../../../common/BookRequestTypes';
 import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
 import { readingImageResourcesOf, type ReadingImageResourcesPort } from '../../../common/reading/ReadingFlowTypes';
 import type { ReadingDownloadExpectedChapter, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
@@ -38,10 +39,11 @@ export class MangaDownloadActionsGateway {
     this.images = readingImageResourcesOf(runtime);
   }
 
-  private async request(method: string, params: JsonObject, current?: () => boolean): Promise<JsonObject> {
+  private async request(method: string, params: JsonObject, current?: () => boolean,
+    onDispatch?: () => void): Promise<JsonObject> {
     if (current?.() === false) throw new Error('CANCELLED');
     const response = await this.runtime.request(method, params, { canDispatch: current, canContinue: current,
-      shouldCancel: (): boolean => current?.() === false });
+      shouldCancel: (): boolean => current?.() === false, ...(onDispatch === undefined ? {} : { onDispatch }) });
     if (current?.() === false) throw new Error('CANCELLED');
     return requireObject(response?.data, INVALID);
   }
@@ -195,10 +197,11 @@ export class MangaDownloadActionsGateway {
     let removedVersions = 0, protectedVersions = 0;
     for (const entry of prepared) {
       const previousRetention = retentionByChapter.get(entry.chapter.chapterId);
-      await this.release(entry.chapter, current);
+      let releaseDispatched = false;
       let entryProtected = false;
       let retainedVersionDeleted = false;
       try {
+        await this.release(entry.chapter, current, (): void => { releaseDispatched = true; });
         for (const version of entry.versions) {
           if (current?.() === false) throw new Error('CANCELLED');
           const removed = await this.images.deleteMangaDownload(entry.chapter, version, current);
@@ -215,7 +218,7 @@ export class MangaDownloadActionsGateway {
           }
         }
       } catch (error) {
-        if (previousRetention !== undefined && !retainedVersionDeleted) {
+        if (releaseDispatched && previousRetention !== undefined && !retainedVersionDeleted) {
           try {
             await this.retain(entry.chapter, previousRetention.retainedAt, undefined);
           } catch (restoreError) {
@@ -225,14 +228,28 @@ export class MangaDownloadActionsGateway {
         throw error;
       }
       if (entryProtected && previousRetention !== undefined && !retainedVersionDeleted) {
-        await this.retain(entry.chapter, previousRetention.retainedAt, current);
+        await this.retain(entry.chapter, previousRetention.retainedAt, undefined);
       }
     }
     return { removedVersions, protectedVersions };
   }
 
-  private async release(chapter: MangaChapterIdentity, current?: () => boolean): Promise<void> {
-    const outcome = await this.request('manga.retention.set', { chapter: chapter as unknown as JsonObject, retain: false }, current);
+  private async release(chapter: MangaChapterIdentity, current?: () => boolean,
+    onDispatched?: () => void): Promise<void> {
+    let dispatched = false;
+    let outcome: JsonObject;
+    try {
+      outcome = await this.request('manga.retention.set',
+        { chapter: chapter as unknown as JsonObject, retain: false }, current,
+        (): void => { dispatched = true; });
+    } catch (error) {
+      // A rejected-before-execution request (including the real executor's
+      // onDispatch-then-NotDispatched boundary) never released protection.
+      if (error instanceof BookRequestNotDispatchedError) throw error;
+      if (dispatched) onDispatched?.();
+      throw error;
+    }
+    onDispatched?.();
     if (outcome['retention'] !== null) throw new Error(INVALID);
     this.images.invalidateMangaClassifications(chapter);
   }

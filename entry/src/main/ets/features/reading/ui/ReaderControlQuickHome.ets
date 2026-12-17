@@ -32,7 +32,6 @@ import {
   READER_CONTROL_BRIGHTNESS_MIN,
   READER_CONTROL_BRIGHTNESS_RAIL_WIDTH,
   READER_CONTROL_BRIGHTNESS_TRACK_HIT_WIDTH,
-  READER_CONTROL_BRIGHTNESS_TRACK_WIDTH,
   READER_CONTROL_HOME_CHAPTER_PROGRESS_HEIGHT,
   READER_CONTROL_HOME_QUICK_ACTION_HEIGHT,
   READER_CONTROL_HOME_SECTION_GAP,
@@ -43,6 +42,22 @@ import {
   readerControlBrightnessAutoMarginTop,
   readerControlBrightnessTrackHeight,
 } from './ReaderControlLayout';
+import {
+  READER_BRIGHTNESS_AUTO_RING_START_OPACITY,
+  READER_BRIGHTNESS_SUN_RAY_ANGLES,
+  detectBrightnessAutoTransition,
+  detectBrightnessBoundaryEdge,
+  lerpReaderArgbColor,
+  readerBrightnessAutoImpulsePeak,
+  readerBrightnessAutoRingTargetDiameter,
+  readerBrightnessAutoScale,
+  readerBrightnessNormalized,
+  readerBrightnessTrackWidth,
+  sampleBrightnessOverscroll,
+  sampleBrightnessSunVisual,
+  type ReaderBrightnessAutoTransition,
+  type ReaderBrightnessSunVisual,
+} from './ReaderBrightnessSession.ts';
 import {
   createReaderControlProgressSliderState, effectiveReaderControlProgressPercent, reduceReaderControlProgressSlider,
   type ReaderControlProgressSliderState, type ReaderControlSliderMode,
@@ -115,54 +130,6 @@ export interface ReaderControlQuickHomeEnvironment {
   readonly reading: ReaderQuickHomeReading;
   readonly input: ReaderQuickHomeInput;
   readonly effects: ReaderQuickHomeEffects;
-}
-
-const READER_BRIGHTNESS_SUN_RAY_ANGLES: number[] = [0, 45, 90, 135, 180, 225, 270, 315];
-
-interface ReaderBrightnessSunVisual {
-  readonly coreDiameterVp: number;
-  readonly coreBorderWidthVp: number;
-  readonly rayLengthVp: number;
-  readonly rayThicknessVp: number;
-  readonly rayCenterRadiusVp: number;
-  readonly rayOpacity: number;
-  readonly rayRotationDeg: number;
-  readonly warmMix: number;
-}
-
-function sampleBrightnessSunVisual(percent: number, reducedMotion: boolean): ReaderBrightnessSunVisual {
-  const span = READER_CONTROL_BRIGHTNESS_MAX - READER_CONTROL_BRIGHTNESS_MIN;
-  const t = span <= 0 ? 0 : Math.max(0, Math.min(1, (percent - READER_CONTROL_BRIGHTNESS_MIN) / span));
-  return {
-    coreDiameterVp: 5.6 + t * 2.6,
-    coreBorderWidthVp: 1.4 + t * 0.35,
-    rayLengthVp: 1.2 + t * 2.6,
-    rayThicknessVp: 1.4 + t * 0.5,
-    rayCenterRadiusVp: 4.9 + t * 2.7,
-    rayOpacity: 0.35 + t * 0.65,
-    rayRotationDeg: reducedMotion ? 0 : t * 90,
-    warmMix: t,
-  };
-}
-
-function lerpBrightnessHexColor(fromHex: string, toHex: string, t: number): string {
-  const parse = (hex: string): number[] | undefined => {
-    if (!hex.startsWith('#')) return undefined;
-    const body = hex.slice(1);
-    if (body.length === 8 && /^[0-9a-fA-F]{8}$/.test(body)) {
-      return [parseInt(body.slice(0, 2), 16), parseInt(body.slice(2, 4), 16), parseInt(body.slice(4, 6), 16), parseInt(body.slice(6, 8), 16)];
-    }
-    if (body.length === 6 && /^[0-9a-fA-F]{6}$/.test(body)) {
-      return [255, parseInt(body.slice(0, 2), 16), parseInt(body.slice(2, 4), 16), parseInt(body.slice(4, 6), 16)];
-    }
-    return undefined;
-  };
-  const from = parse(fromHex);
-  const to = parse(toHex);
-  if (from === undefined || to === undefined) return toHex;
-  const mix = Math.max(0, Math.min(1, t));
-  const hexByte = (n: number): string => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0').toUpperCase();
-  return `#${hexByte(from[0] + (to[0] - from[0]) * mix)}${hexByte(from[1] + (to[1] - from[1]) * mix)}${hexByte(from[2] + (to[2] - from[2]) * mix)}${hexByte(from[3] + (to[3] - from[3]) * mix)}`;
 }
 
 @Observed
@@ -333,16 +300,17 @@ export class ReaderControlQuickHomeOwner {
   toggleAutomaticBrightness(): void {
     if (!this.brightnessInputEnabled()) return;
     const prevAuto = this.host.reading.brightness().automatic;
+    const transition = detectBrightnessAutoTransition(prevAuto, !prevAuto);
     this.cancelBrightnessDrag();
     triggerReaderHaptic('tap', this.host.geometry.reducedMotion());
     this.host.effects.intent({ kind: 'brightnessAuto' });
-    this.playBrightnessAutoFeedback(!prevAuto);
+    this.playBrightnessAutoFeedback(transition);
   }
 
-  private playBrightnessAutoFeedback(nextAutomatic: boolean): void {
-    if (this.host.geometry.reducedMotion() || !this.host.input.mounted()) return;
+  private playBrightnessAutoFeedback(transition: ReaderBrightnessAutoTransition): void {
+    if (transition === 'none' || this.host.geometry.reducedMotion() || !this.host.input.mounted()) return;
     const paint = this.host.paint();
-    const peak = nextAutomatic ? 1.14 : 0.86;
+    const peak = readerBrightnessAutoImpulsePeak(transition, false);
     const gen = ++this.brightnessAutoImpulseGeneration;
     let context: UIContext;
     try {
@@ -365,13 +333,13 @@ export class ReaderControlQuickHomeOwner {
       paint.brightnessAutoImpulseScale = 1;
       return;
     }
-    if (!nextAutomatic) return;
+    if (transition !== 'enabled') return;
     const visualSize = this.brightnessAutoVisualSize();
-    const targetDiameter = Math.min(READER_CONTROL_BRIGHTNESS_RAIL_WIDTH - 4, Math.max(visualSize, 34));
+    const targetDiameter = readerBrightnessAutoRingTargetDiameter(visualSize);
     if (targetDiameter <= visualSize) return;
     const ringGen = ++this.brightnessAutoRingGeneration;
     paint.brightnessAutoRingSize = visualSize;
-    paint.brightnessAutoRingOpacity = 0.5;
+    paint.brightnessAutoRingOpacity = READER_BRIGHTNESS_AUTO_RING_START_OPACITY;
     try {
       context.postFrameCallback(new ReaderPostLayoutFrame(context, (): void => {
         if (!this.host.input.mounted() || ringGen !== this.brightnessAutoRingGeneration) return;
@@ -483,14 +451,14 @@ export class ReaderControlQuickHomeOwner {
   }
 
   brightnessTrackVisualWidth(): number {
-    return (this.host.paint().brightnessActive || this.host.paint().brightnessDragging) && !this.host.geometry.reducedMotion()
-      ? 14 : READER_CONTROL_BRIGHTNESS_TRACK_WIDTH;
+    return readerBrightnessTrackWidth(
+      this.host.paint().brightnessActive || this.host.paint().brightnessDragging,
+      this.host.geometry.reducedMotion(),
+    );
   }
 
   brightnessFillHeight(): number {
-    const span = READER_CONTROL_BRIGHTNESS_MAX - READER_CONTROL_BRIGHTNESS_MIN;
-    const norm = span <= 0 ? 0 : Math.max(0, Math.min(1, (this.effectiveBrightnessPercent() - READER_CONTROL_BRIGHTNESS_MIN) / span));
-    return this.brightnessTrackHeight() * norm;
+    return this.brightnessTrackHeight() * readerBrightnessNormalized(this.effectiveBrightnessPercent());
   }
 
   brightnessSunVisual(): ReaderBrightnessSunVisual {
@@ -502,14 +470,15 @@ export class ReaderControlQuickHomeOwner {
     const muted = readerAppColor('TOK_READ_MUTED', scheme);
     const primary = readerAppColor('TOK_READ_PRIMARY', scheme);
     const t = this.brightnessSunVisual().warmMix;
-    return lerpBrightnessHexColor(muted, primary, t);
+    return lerpReaderArgbColor(muted, primary, t);
   }
 
   brightnessAutoScale(): number {
-    if (this.host.geometry.reducedMotion()) return 1;
-    if (this.host.paint().brightnessAutoPressed) return 0.88;
-    const s = this.host.paint().brightnessAutoImpulseScale;
-    return Number.isFinite(s) && s > 0 ? s : 1;
+    return readerBrightnessAutoScale(
+      this.host.paint().brightnessAutoPressed,
+      this.host.paint().brightnessAutoImpulseScale,
+      this.host.geometry.reducedMotion(),
+    );
   }
 
   brightnessAutoInkColor(): string {
@@ -555,29 +524,15 @@ export class ReaderControlQuickHomeOwner {
     const range = READER_CONTROL_BRIGHTNESS_MAX - READER_CONTROL_BRIGHTNESS_MIN;
     const raw = this.brightnessDragStartPercent - (offsetY / trackH) * range;
     if (!this.host.geometry.reducedMotion()) {
-      if (raw > READER_CONTROL_BRIGHTNESS_MAX) {
-        const norm = Math.tanh((((raw - READER_CONTROL_BRIGHTNESS_MAX) / range) * trackH) / 56);
-        this.host.paint().brightnessOverscrollScaleX = 1 - norm * 0.03;
-        this.host.paint().brightnessOverscrollScaleY = 1 + norm * 0.04;
-        this.host.paint().brightnessOverscrollShiftY = -norm * 4.5;
-        if (this.brightnessLastBoundaryEdge !== 'max') {
-          this.brightnessLastBoundaryEdge = 'max';
-          triggerReaderHaptic('boundary', false);
-        }
-      } else if (raw < READER_CONTROL_BRIGHTNESS_MIN) {
-        const norm = Math.tanh((((READER_CONTROL_BRIGHTNESS_MIN - raw) / range) * trackH) / 56);
-        this.host.paint().brightnessOverscrollScaleX = 1 - norm * 0.03;
-        this.host.paint().brightnessOverscrollScaleY = 1 + norm * 0.04;
-        this.host.paint().brightnessOverscrollShiftY = norm * 4.5;
-        if (this.brightnessLastBoundaryEdge !== 'min') {
-          this.brightnessLastBoundaryEdge = 'min';
-          triggerReaderHaptic('boundary', false);
-        }
-      } else {
+      const pose = sampleBrightnessOverscroll(raw, trackH, false);
+      this.host.paint().brightnessOverscrollScaleX = pose.scaleX;
+      this.host.paint().brightnessOverscrollScaleY = pose.scaleY;
+      this.host.paint().brightnessOverscrollShiftY = pose.translateY;
+      if (pose.edge === 'none') {
         this.brightnessLastBoundaryEdge = 'none';
-        this.host.paint().brightnessOverscrollScaleX = 1;
-        this.host.paint().brightnessOverscrollScaleY = 1;
-        this.host.paint().brightnessOverscrollShiftY = 0;
+      } else if (this.brightnessLastBoundaryEdge !== pose.edge) {
+        this.brightnessLastBoundaryEdge = pose.edge;
+        triggerReaderHaptic('boundary', false);
       }
     }
     const percent = Math.round(Math.min(READER_CONTROL_BRIGHTNESS_MAX, Math.max(READER_CONTROL_BRIGHTNESS_MIN, raw)));
@@ -609,7 +564,7 @@ export class ReaderControlQuickHomeOwner {
     const range = READER_CONTROL_BRIGHTNESS_MAX - READER_CONTROL_BRIGHTNESS_MIN;
     const value = READER_CONTROL_BRIGHTNESS_MIN + (1 - clampedY / trackH) * range;
     const next = Math.round(Math.min(READER_CONTROL_BRIGHTNESS_MAX, Math.max(READER_CONTROL_BRIGHTNESS_MIN, value)));
-    if (next === READER_CONTROL_BRIGHTNESS_MIN || next === READER_CONTROL_BRIGHTNESS_MAX) {
+    if (detectBrightnessBoundaryEdge(next) !== 'none') {
       triggerReaderHaptic('boundary', this.host.geometry.reducedMotion());
     } else if (this.host.reading.brightness().automatic) {
       triggerReaderHaptic('tap', this.host.geometry.reducedMotion());
@@ -622,7 +577,7 @@ export class ReaderControlQuickHomeOwner {
     const next = Math.round(Math.min(READER_CONTROL_BRIGHTNESS_MAX,
       Math.max(READER_CONTROL_BRIGHTNESS_MIN, this.effectiveBrightnessPercent() + delta * 10)));
     this.host.effects.intent({ kind: 'inputActivity' });
-    if (next === READER_CONTROL_BRIGHTNESS_MIN || next === READER_CONTROL_BRIGHTNESS_MAX) {
+    if (detectBrightnessBoundaryEdge(next) !== 'none') {
       triggerReaderHaptic('boundary', this.host.geometry.reducedMotion());
     } else {
       triggerReaderHaptic('tap', this.host.geometry.reducedMotion());

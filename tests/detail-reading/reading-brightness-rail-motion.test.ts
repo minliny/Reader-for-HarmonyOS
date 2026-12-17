@@ -157,8 +157,19 @@ test('brightness rail keeps symmetric 12vp visual gaps, zero hit overlap, and ca
 });
 
 test('readerControlBrightnessMinRailHeight reserves the exact 44vp minimum track height', () => {
+  const expectedMinRailHeights = new Map<number, number>([
+    [20, 126],
+    [24, 128],
+    [36, 134],
+    [48, 140],
+  ]);
   for (const visualAutoHeight of [20, 24, 36, 48]) {
     const minRailHeight = readerControlBrightnessMinRailHeight(visualAutoHeight);
+    assert.equal(minRailHeight, expectedMinRailHeights.get(visualAutoHeight));
+    assert.equal(
+      minRailHeight,
+      38 + 10 + 10 + 24 + 44 + Math.max(0, visualAutoHeight - 20) / 2,
+    );
     assert.equal(
       readerControlBrightnessTrackHeight(minRailHeight, visualAutoHeight),
       READER_CONTROL_BRIGHTNESS_MIN_TRACK_HEIGHT,

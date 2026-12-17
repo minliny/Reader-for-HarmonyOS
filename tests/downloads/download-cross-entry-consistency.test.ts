@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -149,7 +149,11 @@ async function openFixture(t: TestContext, options: {
   };
   const runtime = createDownloadRuntimePortFixture({
     ...cli,
-    bookAcquisitions: () => ({ currentSourceVersion: sourceVersionOf }),
+    bookAcquisitions: () => ({
+      currentSourceVersion: sourceVersionOf,
+      request: (method: string, params: JsonObject = {}, requestOptions?: unknown) =>
+        runtimeRef.value!.request(method, params, requestOptions),
+    }),
     async request(method: string, params: JsonObject = {}, requestOptions?: unknown) {
       const next = () => cli.request(method, params, requestOptions as never);
       if (options.requestOverride !== undefined) {
@@ -979,4 +983,1124 @@ test('cold start recovery after a cancelled management-page download dispatches 
   } finally {
     reopened.presentation.dispose();
   }
+});
+
+interface ClearDirectoryEntry {
+  index: number;
+  title: string;
+  url?: string;
+  navigable?: boolean;
+  downloadState?: string;
+  bookmarks?: unknown[];
+  [key: string]: unknown;
+}
+
+interface ClearOfflinePublish {
+  operation?: {
+    action?: string;
+    sourceId?: string;
+    bookId?: string;
+    chapterIndex?: number;
+    generation?: number;
+    materialization?: string;
+    operationFailure?: string;
+    canContinueOriginal?: boolean;
+    canDiscardOriginal?: boolean;
+    projection?: {
+      receipt?: { confirmation?: string; readback?: string; fact?: string; message?: string };
+      facts?: { fact?: string; canRetry?: boolean; blocked?: boolean; blockedReason?: string };
+    };
+  };
+  busy: boolean;
+}
+
+function clearTextSession(book: ShelfBook, count: number, sourceVersion: string, catalogVersion: string) {
+  return { ...textSession(book, count, sourceVersion), catalogVersion };
+}
+
+function makeClearDirectory(
+  fixture: Fixture,
+  session: ReturnType<typeof textSession> & { catalogVersion?: string },
+  chapterCount: number = 3,
+  initialDownloadState: string = 'cached',
+) {
+  const feedback: string[] = [];
+  const opened: string[] = [];
+  const diagnostics: Error[] = [];
+  const confirmations: Array<{ title: string; message: string }> = [];
+  const replaced: ClearDirectoryEntry[][] = [];
+  const offlinePublishes: ClearOfflinePublish[] = [];
+  let entries: ClearDirectoryEntry[] = session.entries.slice(0, chapterCount).map(entry => ({
+    ...entry,
+    downloadState: initialDownloadState,
+    bookmarks: [],
+  }));
+  const scene = {
+    owner: fixture.runtime,
+    session,
+    book: { ...session.identity, ...session.book },
+    directoryVisible: true,
+    retired: false,
+    mount: 1,
+    navigation: 2,
+    presentation: 3,
+    sessionGeneration: 4,
+    foreground: true,
+    acceptsProjection: true,
+    reading: false,
+    offlineBusy: false,
+  };
+  const operations = new ReaderDirectoryOperations({
+    scene: () => scene as never,
+    ownsRuntime: (owner: unknown) => owner === fixture.runtime,
+    currentEntries: () => entries,
+    replaceEntries: (next: ClearDirectoryEntry[]) => {
+      entries = next.map(entry => ({ ...entry }));
+      replaced.push(entries.map(entry => ({ ...entry })));
+    },
+    publishBookmarks() {},
+    publishBookmarkAdmission() {},
+    publishOffline: (operation: unknown, busy: boolean) => {
+      offlinePublishes.push({ operation: operation as ClearOfflinePublish['operation'], busy });
+    },
+    refreshMangaDirectory() {},
+    feedback: (message: string) => feedback.push(message),
+    openDownloadProgress: (key: string) => opened.push(key),
+    canExitReader: () => true,
+    afterReaderExitInDetail: (action: () => void) => action(),
+    confirmOfflineClear: (title: string, message: string, accept: () => void, current: () => boolean) => {
+      confirmations.push({ title, message });
+      if (current()) accept();
+    },
+    diagnostic: (_kind: string, error: Error) => diagnostics.push(error),
+  } as never);
+  return {
+    operations,
+    feedback,
+    opened,
+    diagnostics,
+    confirmations,
+    replaced,
+    offlinePublishes,
+    currentEntries: () => entries,
+    presentationId: (): string => operations.presentationId(scene as never),
+  };
+}
+
+function installBackgroundAcquisition(fixture: Fixture): void {
+  const request = (method: string, params: JsonObject, options?: unknown): Promise<unknown> =>
+    fixture.runtime.request(method, params, options as never);
+  Object.assign(fixture.runtime, {
+    bookAcquisitions: () => ({
+      currentSourceVersion: async () => fixture.sourceVersion,
+      request,
+    }),
+  });
+}
+
+async function openColdPresentation(fixture: Fixture) {
+  const presentation = new SharedDownloadPresentation();
+  const identity = 'cross-entry-cold-management';
+  const key = JSON.stringify([fixture.book.sourceId, fixture.book.bookId]);
+  presentation.open(fixture.runtime as never, identity, () => true, { kind: 'fresh', detailKey: '' },
+    undefined, () => {}, [fixture.book]);
+  await waitFor(() => {
+    const row = presentation.paint.rows.find(candidate => candidate.key === key);
+    return row !== undefined && row.confirmed && !presentation.paint.loading;
+  }, 'cold management page must confirm the book row');
+  const row = presentation.paint.rows.find(candidate => candidate.key === key)!;
+  return { presentation, identity, row, key };
+}
+
+async function assertCommittedWholeBookClear(
+  fixture: Fixture,
+  catalogVersion: string,
+  committed: JsonObject | undefined,
+): Promise<{ clearParams: JsonObject; settleParams: JsonObject }> {
+  const clears = fixture.wire.filter(call => call.method === 'cache.clear');
+  assert.equal(clears.length, 1, 'whole-book clear must submit exactly once');
+  const clearParams = clears[0].params;
+  assert.equal(clearParams['scope'], 'book');
+  assert.equal(clearParams['sourceId'], fixture.book.sourceId);
+  assert.equal(clearParams['bookId'], fixture.book.bookId);
+  assert.equal(clearParams['expectedCatalogVersion'], catalogVersion,
+    'clear must target the book and catalog version seeded for the directory');
+  assert.equal(clearParams['sequence'], 1);
+  assert.equal(typeof clearParams['operationId'], 'string');
+  assert.match(String(clearParams['operationId']), /^[0-9a-f-]{36}\/1$/);
+  assert.equal(committed?.['scope'], 'book');
+  assert.equal(committed?.['chapterEntriesRemoved'], 3);
+  assert.equal(committed?.['queueEntriesRemoved'], 0);
+  assert.ok(Number(committed?.['removedContentBytes'] ?? 0) > 0);
+  assert.ok(Number(committed?.['cacheEntriesRemoved'] ?? 0) >= 1);
+  const queries = fixture.wire.filter(call => call.method === 'cache.clear.operation.query' &&
+    call.params['operationId'] !== undefined);
+  assert.equal(queries.length, 1, 'lost reply must query the original clear operation exactly once');
+  assert.equal(queries[0].params['operationId'], clearParams['operationId']);
+  assert.deepEqual(queries[0].params['expected'], clearParams);
+  const settles = fixture.wire.filter(call => call.method === 'cache.clear.operation.settle');
+  assert.equal(settles.length, 1, 'lost reply must settle the original clear operation exactly once');
+  const settleParams = settles[0].params;
+  assert.equal(settleParams['operationId'], clearParams['operationId']);
+  assert.equal(settleParams['sequence'], clearParams['sequence']);
+  assert.match(String(settleParams['payloadFingerprint']), /^[0-9a-f]{64}$/);
+  const { data } = await fixture.cli.request('cache.clear.operation.query', {
+    operationId: String(clearParams['operationId']),
+  });
+  const receipt = data['receipt'] as {
+    phase?: string;
+    binding?: { operationId?: string; sequence?: number; payloadFingerprint?: string };
+  };
+  assert.equal(receipt.phase, 'settled');
+  assert.equal(receipt.binding?.operationId, clearParams['operationId']);
+  assert.equal(receipt.binding?.sequence, clearParams['sequence']);
+  assert.equal(receipt.binding?.payloadFingerprint, settleParams['payloadFingerprint']);
+  assert.equal(fixture.wire.filter(call => call.method === 'cache.clear').length, 1);
+  assert.equal(fixture.wire.filter(call => call.method === 'cache.clear.operation.settle').length, 1);
+  return { clearParams, settleParams };
+}
+
+async function assertColdOpenAfterRecache(
+  t: TestContext,
+  dataDirectory: string,
+  bookId: string,
+  catalogVersion: string,
+): Promise<Fixture> {
+  const restarted = await openFixture(t, { directory: dataDirectory, seed: false, chapterCount: 3, bookId });
+  installBackgroundAcquisition(restarted);
+  const cleanupErrors: Error[] = [];
+  await restarted.bridge.recoverAfterStartup(() => true, error => cleanupErrors.push(error));
+  assert.deepEqual(cleanupErrors, []);
+  const coldSession = clearTextSession(restarted.book, 3, restarted.sourceVersion, catalogVersion);
+  const coldDirectory = makeClearDirectory(restarted, coldSession, 3, 'missing');
+  coldDirectory.operations.loadDirectory();
+  await waitFor(() => coldDirectory.replaced.some(entries => entries.length === 3 &&
+    entries.every(entry => entry.downloadState === 'completed' || entry.downloadState === 'cached')),
+  'cold directory must load the re-cached projection');
+  const cold = await openPresentation(restarted);
+  try {
+    assert.equal(cold.row.ready, true);
+    assert.equal(cold.row.error, '');
+    assert.equal(cold.row.chapters.length, 3);
+    assert.ok(cold.row.chapters.every(chapter => chapter.state === 'completed' || chapter.state === 'cached'));
+  } finally {
+    cold.presentation.dispose();
+  }
+  const status = await coreStatus(restarted.cli, restarted.book);
+  assert.equal(status['tocAvailable'], true);
+  const chapters = status['chapters'] as Array<{ chapterIndex: number; state: string }>;
+  assert.deepEqual(chapters.map(row => row.chapterIndex), [0, 1, 2]);
+  assert.ok(chapters.every(row => row.state === 'completed' || row.state === 'cached'));
+  assert.equal(restarted.wire.filter(call => call.method.startsWith('cache.clear')).length, 0,
+    'cold open must not delete or reconcile the re-cached book again');
+  return restarted;
+}
+
+test('directory and management clear commit the whole-book text cache once from the reading directory when the reply is lost', async (t) => {
+  let clearDispatches = 0;
+  let committed: JsonObject | undefined;
+  const fixture = await openFixture(t, {
+    chapterCount: 3,
+    removeOnClose: false,
+    onResult(method, _params, event) {
+      if (method === 'cache.clear') {
+        clearDispatches += 1;
+        committed = structuredClone((event as { data?: JsonObject }).data ?? {});
+        throw new Error('response lost after Core committed cache.clear');
+      }
+    },
+  });
+  const dataDirectory = fixture.dataDirectory;
+  const bookId = fixture.book.bookId;
+  const bookSeed = { sourceId: fixture.book.sourceId, bookId, title: fixture.book.title, author: fixture.book.author };
+  try {
+    const statusBefore = await coreStatus(fixture.cli, fixture.book);
+    assert.equal(statusBefore['tocAvailable'], true);
+    const catalogVersion = String(statusBefore['catalogVersion'] ?? '');
+    assert.ok(catalogVersion.length > 0, 'seeded book must expose a catalog version');
+    const session = clearTextSession(fixture.book, 3, fixture.sourceVersion, catalogVersion);
+    const directory = makeClearDirectory(fixture, session, 3);
+    fixture.wire.length = 0;
+
+    directory.operations.requestClearOffline();
+    assert.equal(directory.confirmations.length, 1);
+    assert.equal(directory.confirmations[0].title, '清除本书离线内容');
+    assert.equal(directory.confirmations[0].message, '将删除本书已下载的正文和图片，书架、阅读进度与书签不会受影响。');
+    await waitFor(() => directory.offlinePublishes.some(entry =>
+      entry.operation?.action === 'clear' && entry.operation?.materialization === 'succeeded' && !entry.busy),
+    'directory whole-book clear must finish through the lost reply');
+
+    assert.equal(clearDispatches, 1);
+    await assertCommittedWholeBookClear(fixture, catalogVersion, committed);
+    assert.deepEqual(directory.feedback, []);
+    assert.deepEqual(directory.diagnostics, []);
+    const projected = directory.currentEntries();
+    assert.equal(projected.length, 3);
+    assert.ok(projected.every(entry => entry.downloadState === 'missing'),
+      `directory projection must mark cleared chapters missing: ${JSON.stringify(projected.map(entry => entry.downloadState))}`);
+    const lastPublish = directory.offlinePublishes.filter(entry => entry.operation?.action === 'clear').at(-1);
+    assert.equal(lastPublish?.operation?.projection?.receipt?.confirmation, 'confirmed');
+    assert.equal(lastPublish?.operation?.projection?.receipt?.readback, 'succeeded');
+    assert.equal(lastPublish?.busy, false);
+    const statusAfter = await coreStatus(fixture.cli, fixture.book);
+    assert.equal(statusAfter['tocAvailable'], false);
+    assert.equal(statusAfter['cachedCount'], 0);
+    assert.deepEqual(statusAfter['chapters'], []);
+    assert.equal(fixture.wire.filter(call => call.method === 'cache.clear').length, 1);
+
+    await installDownloadCatalog(fixture.cli, bookSeed, 3);
+    const reinstalled = await coreStatus(fixture.cli, fixture.book);
+    assert.equal(reinstalled['tocAvailable'], true);
+    const recacheCatalogVersion = String(reinstalled['catalogVersion'] ?? '');
+    assert.ok(recacheCatalogVersion.length > 0);
+    const recacheDirectory = makeClearDirectory(fixture,
+      clearTextSession(fixture.book, 3, fixture.sourceVersion, recacheCatalogVersion), 3);
+    fixture.wire.length = 0;
+    const recacheDone = Promise.withResolvers<void>();
+    const stopRecache = fixture.coordinator.subscribe(snapshot => {
+      const job = snapshot.jobs.find(candidate => candidate.bookId === bookId);
+      if (job?.status === 'completed' || job?.status === 'failed') recacheDone.resolve();
+    });
+    try {
+      recacheDirectory.operations.downloadBook();
+      await waitForSignal(recacheDone.promise, 'directory re-cache after clear must settle');
+    } finally {
+      stopRecache();
+    }
+    assert.equal(fixture.coordinator.job(fixture.book.sourceId, bookId)?.status, 'completed');
+    assert.equal(fixture.wire.filter(call => call.method === 'cache.clear').length, 0,
+      're-caching the cleared book must not delete it again');
+    const recached = await coreStatus(fixture.cli, fixture.book);
+    assert.equal(recached['tocAvailable'], true);
+    const recachedChapters = recached['chapters'] as Array<{ chapterIndex: number; state: string }>;
+    assert.deepEqual(recachedChapters.map(row => row.chapterIndex), [0, 1, 2]);
+    assert.ok(recachedChapters.every(row => row.state === 'completed' || row.state === 'cached'));
+
+    await fixture.close();
+    await assertColdOpenAfterRecache(t, dataDirectory, bookId, String(recached['catalogVersion'] ?? recacheCatalogVersion));
+    assert.equal(clearDispatches, 1);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test('directory and management clear commit the whole-book text cache once from the management page when the reply is lost', async (t) => {
+  let clearDispatches = 0;
+  let committed: JsonObject | undefined;
+  const fixture = await openFixture(t, {
+    chapterCount: 3,
+    removeOnClose: false,
+    onResult(method, _params, event) {
+      if (method === 'cache.clear') {
+        clearDispatches += 1;
+        committed = structuredClone((event as { data?: JsonObject }).data ?? {});
+        throw new Error('response lost after Core committed cache.clear');
+      }
+    },
+  });
+  const dataDirectory = fixture.dataDirectory;
+  const bookId = fixture.book.bookId;
+  const bookSeed = { sourceId: fixture.book.sourceId, bookId, title: fixture.book.title, author: fixture.book.author };
+  const management = await openPresentation(fixture);
+  try {
+    const statusBefore = await coreStatus(fixture.cli, fixture.book);
+    assert.equal(statusBefore['tocAvailable'], true);
+    const catalogVersion = String(statusBefore['catalogVersion'] ?? '');
+    assert.ok(catalogVersion.length > 0, 'seeded book must expose a catalog version');
+    assert.equal(management.row.catalogVersion, catalogVersion,
+      'management row must carry the seeded catalog version');
+    fixture.wire.length = 0;
+
+    const feedback: string[] = [];
+    await management.presentation.operate(management.identity, 'delete', [management.row], undefined,
+      (message: string) => feedback.push(message));
+
+    assert.equal(clearDispatches, 1);
+    await assertCommittedWholeBookClear(fixture, catalogVersion, committed);
+    assert.deepEqual(feedback, []);
+    const clearedRow = management.presentation.paint.rows.find(row => row.key === management.row.key)!;
+    assert.equal(clearedRow.error, '');
+    assert.equal(clearedRow.confirmed, true);
+    assert.equal(clearedRow.ready, false);
+    assert.equal(clearedRow.chapters.length, 0);
+    const statusAfter = await coreStatus(fixture.cli, fixture.book);
+    assert.equal(statusAfter['tocAvailable'], false);
+    assert.equal(statusAfter['cachedCount'], 0);
+    assert.deepEqual(statusAfter['chapters'], []);
+    assert.equal(fixture.wire.filter(call => call.method === 'cache.clear').length, 1);
+    management.presentation.dispose();
+
+    await installDownloadCatalog(fixture.cli, bookSeed, 3);
+    const refreshed = await openPresentation(fixture);
+    try {
+      fixture.wire.length = 0;
+      const recacheDone = Promise.withResolvers<void>();
+      const stopRecache = fixture.coordinator.subscribe(snapshot => {
+        const job = snapshot.jobs.find(candidate => candidate.bookId === bookId);
+        if (job?.status === 'completed' || job?.status === 'failed') recacheDone.resolve();
+      });
+      try {
+        await refreshed.presentation.operate(refreshed.identity, 'download', [refreshed.row], undefined, () => {});
+        await waitForSignal(recacheDone.promise, 'management re-cache after clear must settle');
+      } finally {
+        stopRecache();
+      }
+      assert.equal(fixture.coordinator.job(fixture.book.sourceId, bookId)?.status, 'completed');
+      assert.equal(fixture.wire.filter(call => call.method === 'cache.clear').length, 0,
+        're-caching the cleared book must not delete it again');
+      const recached = await coreStatus(fixture.cli, fixture.book);
+      assert.equal(recached['tocAvailable'], true);
+      const recachedChapters = recached['chapters'] as Array<{ chapterIndex: number; state: string }>;
+      assert.deepEqual(recachedChapters.map(row => row.chapterIndex), [0, 1, 2]);
+      assert.ok(recachedChapters.every(row => row.state === 'completed' || row.state === 'cached'));
+      refreshed.presentation.dispose();
+      await fixture.close();
+      await assertColdOpenAfterRecache(t, dataDirectory, bookId, String(recached['catalogVersion'] ?? catalogVersion));
+      assert.equal(clearDispatches, 1);
+    } finally {
+      refreshed.presentation.dispose();
+    }
+  } finally {
+    management.presentation.dispose();
+    await fixture.close();
+  }
+});
+
+test('management clear readback failure after a committed clear keeps one clear and retry only rereads status', async (t) => {
+  let failNextStatus = false;
+  let statusFailures = 0;
+  const fixture = await openFixture(t, {
+    chapterCount: 3,
+    removeOnClose: false,
+    onResult(method) {
+      if (method === 'cache.clear') failNextStatus = true;
+    },
+    requestOverride(method, _params, _options, next) {
+      if (method === 'cache.book.status' && failNextStatus) {
+        failNextStatus = false;
+        statusFailures += 1;
+        return Promise.reject(new Error('status readback unavailable'));
+      }
+      return next();
+    },
+  });
+  const dataDirectory = fixture.dataDirectory;
+  const bookId = fixture.book.bookId;
+  const management = await openPresentation(fixture);
+  try {
+    const statusBefore = await coreStatus(fixture.cli, fixture.book);
+    assert.equal(statusBefore['tocAvailable'], true);
+    const catalogVersion = String(statusBefore['catalogVersion'] ?? '');
+    assert.equal(management.row.catalogVersion, catalogVersion);
+    fixture.wire.length = 0;
+
+    const feedback: string[] = [];
+    await management.presentation.operate(management.identity, 'delete', [management.row], undefined,
+      (message: string) => feedback.push(message));
+    const key = management.row.key;
+    await waitFor(() => {
+      const entry = management.presentation.detailRecoveries.get(key);
+      return entry !== undefined && entry.view.visible && entry.view.canRetry && !entry.busy;
+    }, 'committed clear status readback failure must surface a retryable detail recovery');
+
+    assert.equal(statusFailures, 1);
+    const clearCalls = fixture.wire.filter(call => call.method === 'cache.clear');
+    assert.equal(clearCalls.length, 1, 'management clear must submit exactly once');
+    assert.equal(clearCalls[0].params['scope'], 'book');
+    assert.equal(clearCalls[0].params['sourceId'], fixture.book.sourceId);
+    assert.equal(clearCalls[0].params['bookId'], fixture.book.bookId);
+    assert.equal(clearCalls[0].params['expectedCatalogVersion'], catalogVersion);
+    assert.equal(fixture.wire.filter(call => call.method === 'cache.clear.operation.settle').length, 1);
+    const { data: receiptData } = await fixture.cli.request('cache.clear.operation.query', {
+      operationId: String(clearCalls[0].params['operationId']),
+    });
+    const receipt = receiptData['receipt'] as { phase?: string; binding?: { operationId?: string; sequence?: number } };
+    assert.equal(receipt.phase, 'settled');
+    assert.equal(receipt.binding?.operationId, clearCalls[0].params['operationId']);
+    assert.equal(receipt.binding?.sequence, clearCalls[0].params['sequence']);
+    const statusAfter = await coreStatus(fixture.cli, fixture.book);
+    assert.equal(statusAfter['tocAvailable'], false);
+    assert.equal(statusAfter['cachedCount'], 0);
+    assert.deepEqual(statusAfter['chapters'], []);
+
+    assert.deepEqual(feedback, []);
+    const failedRow = management.presentation.paint.rows.find(row => row.key === key)!;
+    assert.equal(failedRow.error, '请稍后重试。', 'failed readback must expose the retry hint');
+    assert.equal(failedRow.confirmed, false);
+    assert.equal(failedRow.ready, true);
+    assert.equal(failedRow.chapters.length, 3);
+    const recovery = management.presentation.detailRecoveries.get(key)!;
+    assert.equal(recovery.view.message, failedRow.error);
+
+    const writeMethods = new Set([
+      'cache.clear', 'cache.clear.operation.settle', 'cache.book.prefetch',
+      'cache.download.pause', 'cache.download.resume', 'cache.download.cancel',
+      'cache.chapter.materialization.report',
+    ]);
+    const writesBeforeRetry = fixture.wire.filter(call => writeMethods.has(call.method)).length;
+    const statusReadsBeforeRetry = fixture.wire.filter(call => call.method === 'cache.book.status').length;
+    const clearQueriesBeforeRetry = fixture.wire.filter(call => call.method === 'cache.clear.operation.query').length;
+    await management.presentation.retryDetailRefresh(management.identity, key, recovery.view.generation);
+    const recovered = management.presentation.paint.rows.find(row => row.key === key)!;
+    assert.equal(recovered.error, '');
+    assert.equal(recovered.confirmed, true);
+    assert.equal(recovered.ready, false);
+    assert.equal(recovered.chapters.length, 0);
+    assert.equal(management.presentation.detailRecoveries.get(key), undefined);
+    assert.equal(fixture.wire.filter(call => writeMethods.has(call.method)).length, writesBeforeRetry,
+      'readback retry must not dispatch any new write');
+    assert.ok(fixture.wire.filter(call => call.method === 'cache.book.status').length > statusReadsBeforeRetry,
+      'readback retry must reread status');
+    assert.equal(fixture.wire.filter(call => call.method === 'cache.clear.operation.query').length, clearQueriesBeforeRetry,
+      'readback retry must not reconcile the clear again');
+    assert.deepEqual(feedback, []);
+    management.presentation.dispose();
+    await fixture.close();
+
+    const restarted = await openFixture(t, { directory: dataDirectory, seed: false, chapterCount: 3, bookId });
+    const cleanupErrors: Error[] = [];
+    await restarted.bridge.recoverAfterStartup(() => true, error => cleanupErrors.push(error));
+    assert.deepEqual(cleanupErrors, []);
+    assert.equal(restarted.coordinator.snapshot().error, '');
+    await restarted.coordinator.reconcileReceipts();
+    const cold = await openColdPresentation(restarted);
+    try {
+      assert.equal(cold.row.error, '');
+      assert.equal(cold.row.confirmed, true);
+      assert.equal(cold.row.ready, false);
+      assert.equal(cold.row.chapters.length, 0);
+      assert.equal(restarted.wire.filter(call => call.method.startsWith('cache.clear')).length, 0,
+        'cold open must not replay or delete the already-cleared book');
+      const coldStatus = await coreStatus(restarted.cli, restarted.book);
+      assert.equal(coldStatus['tocAvailable'], false);
+      assert.equal(coldStatus['cachedCount'], 0);
+      assert.deepEqual(coldStatus['chapters'], []);
+    } finally {
+      cold.presentation.dispose();
+    }
+  } finally {
+    management.presentation.dispose();
+    await fixture.close();
+  }
+});
+
+test('management single-chapter clear with a lost reply clears only the selected chapter and cold start keeps other queued work', async (t) => {
+  let clearDispatches = 0;
+  let committed: JsonObject | undefined;
+  const fixture = await openFixture(t, {
+    chapterCount: 3,
+    removeOnClose: false,
+    onResult(method, _params, event) {
+      if (method === 'cache.clear') {
+        clearDispatches += 1;
+        committed = structuredClone((event as { data?: JsonObject }).data ?? {});
+        throw new Error('response lost after Core committed chapter clear');
+      }
+    },
+  });
+  const dataDirectory = fixture.dataDirectory;
+  const bookId = fixture.book.bookId;
+  let management: Awaited<ReturnType<typeof openPresentation>> | undefined;
+  try {
+    const statusBefore = await coreStatus(fixture.cli, fixture.book);
+    assert.equal(statusBefore['tocAvailable'], true);
+    const catalogVersion = String(statusBefore['catalogVersion'] ?? '');
+    assert.ok(catalogVersion.length > 0, 'seeded book must expose a catalog version');
+    const directory = makeClearDirectory(fixture,
+      clearTextSession(fixture.book, 3, fixture.sourceVersion, catalogVersion), 3);
+    const jobDone = Promise.withResolvers<void>();
+    const stop = fixture.coordinator.subscribe(snapshot => {
+      const job = snapshot.jobs.find(candidate => candidate.bookId === bookId);
+      if (job?.status === 'completed' || job?.status === 'failed') jobDone.resolve();
+    });
+    try {
+      directory.operations.downloadChapter(1);
+      await waitForSignal(jobDone.promise, 'single-chapter prefetch must settle before the clear');
+    } finally {
+      stop();
+    }
+    const afterDownload = await coreStatus(fixture.cli, fixture.book);
+    assert.deepEqual((afterDownload['chapters'] as Array<{ state: string }>).map(row => row.state),
+      ['cached', 'completed', 'cached']);
+
+    management = await openPresentation(fixture);
+    const selected = management.row.chapters.find(chapter => chapter.index === 0)!;
+    assert.equal(selected.state, 'cached');
+    fixture.wire.length = 0;
+    const feedback: string[] = [];
+    await management.presentation.operate(management.identity, 'delete', [management.row], [selected],
+      (message: string) => feedback.push(message));
+    assert.equal(clearDispatches, 1);
+    assert.deepEqual(feedback, []);
+
+    const clears = fixture.wire.filter(call => call.method === 'cache.clear');
+    assert.equal(clears.length, 1, 'single-chapter clear must submit exactly once');
+    const clearParams = clears[0].params;
+    assert.equal(clearParams['scope'], 'chapter');
+    assert.equal(clearParams['sourceId'], fixture.book.sourceId);
+    assert.equal(clearParams['bookId'], bookId);
+    assert.equal(clearParams['chapterIndex'], 0);
+    assert.equal(clearParams['expectedCatalogVersion'], catalogVersion);
+    assert.equal(clearParams['expectedChapterId'], downloadChapterUrl(bookId, 0));
+    assert.equal(clearParams['sequence'], 1);
+    assert.match(String(clearParams['operationId']), /^[0-9a-f-]{36}\/1$/);
+    assert.equal(committed?.['scope'], 'chapter');
+    assert.equal(committed?.['chapterEntriesRemoved'], 1);
+    assert.equal(committed?.['queueEntriesRemoved'], 0);
+    assert.ok(Number(committed?.['removedContentBytes'] ?? 0) > 0);
+    const queries = fixture.wire.filter(call => call.method === 'cache.clear.operation.query' &&
+      call.params['operationId'] !== undefined);
+    assert.equal(queries.length, 1, 'lost reply must query the original chapter clear exactly once');
+    assert.deepEqual(queries[0].params, { operationId: clearParams['operationId'], expected: clearParams });
+    const settles = fixture.wire.filter(call => call.method === 'cache.clear.operation.settle');
+    assert.equal(settles.length, 1, 'lost reply must settle the original chapter clear exactly once');
+    assert.equal(settles[0].params['operationId'], clearParams['operationId']);
+    assert.equal(settles[0].params['sequence'], 1);
+    assert.match(String(settles[0].params['payloadFingerprint']), /^[0-9a-f]{64}$/);
+    assert.equal(fixture.wire.filter(call => call.method === 'cache.download.cancel').length, 0,
+      'clearing a cached chapter must not cancel other queue rows');
+    const statusAfter = await coreStatus(fixture.cli, fixture.book);
+    assert.deepEqual((statusAfter['chapters'] as Array<{ state: string }>).map(row => row.state),
+      ['missing', 'completed', 'cached'], 'other download work must survive the single-chapter clear');
+    const { data: receiptData } = await fixture.cli.request('cache.clear.operation.query', {
+      operationId: String(clearParams['operationId']),
+    });
+    const receipt = receiptData['receipt'] as { phase?: string; binding?: { operationId?: string; sequence?: number } };
+    assert.equal(receipt.phase, 'settled');
+    assert.equal(receipt.binding?.operationId, clearParams['operationId']);
+    assert.equal(receipt.binding?.sequence, 1);
+    management.presentation.dispose();
+    management = undefined;
+    await fixture.close();
+
+    const restarted = await openFixture(t, { directory: dataDirectory, seed: false, chapterCount: 3, bookId });
+    installBackgroundAcquisition(restarted);
+    const cleanupErrors: Error[] = [];
+    await restarted.bridge.recoverAfterStartup(() => true, error => cleanupErrors.push(error));
+    assert.deepEqual(cleanupErrors, []);
+    assert.equal(restarted.coordinator.snapshot().error, '');
+    await restarted.coordinator.reconcileReceipts();
+    const coldStatus = await coreStatus(restarted.cli, restarted.book);
+    assert.deepEqual((coldStatus['chapters'] as Array<{ state: string }>).map(row => row.state),
+      ['missing', 'completed', 'cached']);
+    assert.equal(restarted.wire.filter(call => call.method.startsWith('cache.clear')).length, 0,
+      'cold open must not replay the settled chapter clear');
+    assert.equal(restarted.wire.filter(call => call.method === 'cache.book.prefetch' ||
+      call.method === 'cache.download.pause' || call.method === 'cache.download.resume' ||
+      call.method === 'cache.download.cancel').length, 0,
+      'cold open must not re-download or cancel the untouched chapters');
+    const cold = await openColdPresentation(restarted);
+    try {
+      assert.equal(cold.row.error, '');
+      assert.equal(cold.row.confirmed, true);
+      assert.equal(cold.row.ready, true);
+      assert.deepEqual(cold.row.chapters.slice().sort((left, right) => left.index - right.index)
+        .map(chapter => [chapter.index, chapter.state]),
+      [[0, 'missing'], [1, 'completed'], [2, 'cached']]);
+    } finally {
+      cold.presentation.dispose();
+    }
+    assert.equal(clearDispatches, 1);
+  } finally {
+    management?.presentation.dispose();
+    await fixture.close();
+  }
+});
+
+test('directory whole-book clear that is never dispatched keeps the cache intact and reports not dispatched before a clean retry', async (t) => {
+  let clearAttempts = 0;
+  let rejectNextClear = true;
+  const fixture = await openFixture(t, {
+    chapterCount: 3,
+    requestOverride(method, _params, _options, next) {
+      if (method === 'cache.clear') {
+        clearAttempts += 1;
+        if (rejectNextClear) {
+          rejectNextClear = false;
+          return Promise.reject(new Error('IPC send failed before Core received cache.clear'));
+        }
+      }
+      return next();
+    },
+  });
+  const statusBefore = await coreStatus(fixture.cli, fixture.book);
+  const catalogVersion = String(statusBefore['catalogVersion'] ?? '');
+  assert.ok(catalogVersion.length > 0, 'seeded book must expose a catalog version');
+  const directory = makeClearDirectory(fixture,
+    clearTextSession(fixture.book, 3, fixture.sourceVersion, catalogVersion), 3);
+  fixture.wire.length = 0;
+
+  directory.operations.requestClearOffline();
+  await waitFor(() => directory.offlinePublishes.some(entry =>
+    entry.operation?.action === 'clear' && entry.operation?.materialization === 'failed' &&
+    entry.operation?.projection?.receipt?.confirmation === 'undispatched' &&
+    entry.operation?.projection?.receipt?.readback === 'succeeded' && !entry.busy),
+  'undispatched clear must publish a not-dispatched receipt after canonical readback');
+  assert.equal(clearAttempts, 1);
+  assert.equal(fixture.wire.filter(call => call.method === 'cache.clear').length, 0,
+    'a rejected request before dispatch must not reach Core');
+  assert.equal(fixture.wire.filter(call => call.method === 'cache.clear.operation.query' &&
+    call.params['operationId'] !== undefined).length, 0, 'an undispatched clear must not query an exact receipt');
+  assert.equal(fixture.wire.filter(call => call.method === 'cache.clear.operation.settle').length, 0);
+  assert.equal(fixture.wire.filter(call => call.method === 'cache.clear.operation.query' &&
+    call.params['operationId'] === undefined).length, 1, 'the sequence head read precedes the rejected dispatch');
+  const failed = directory.offlinePublishes.filter(entry => entry.operation?.action === 'clear').at(-1)!;
+  assert.equal(failed.operation?.materialization, 'failed');
+  assert.equal(failed.operation?.operationFailure, 'IPC send failed before Core received cache.clear');
+  assert.equal(failed.operation?.projection?.receipt?.confirmation, 'undispatched');
+  assert.equal(failed.operation?.projection?.receipt?.readback, 'succeeded');
+  assert.equal(failed.operation?.projection?.receipt?.fact, 'notDispatched');
+  assert.equal(failed.operation?.projection?.facts?.fact, 'notDispatched');
+  assert.equal(failed.operation?.projection?.facts?.canRetry, true);
+  assert.equal(failed.busy, false);
+  assert.deepEqual(directory.feedback, ['缓存清理未完成：请稍后重试。']);
+  assert.equal(directory.diagnostics.length, 1);
+  assert.ok(directory.currentEntries().every(entry => entry.downloadState === 'cached'),
+    'an undispatched clear must keep the canonical cached projection');
+  const statusAfterFailure = await coreStatus(fixture.cli, fixture.book);
+  assert.equal(statusAfterFailure['tocAvailable'], true);
+  assert.deepEqual((statusAfterFailure['chapters'] as Array<{ state: string }>).map(row => row.state),
+    ['cached', 'cached', 'cached']);
+  const { data: headAfterFailure } = await fixture.cli.request('cache.clear.operation.query', {});
+  assert.equal(headAfterFailure['head'], null, 'an undispatched clear must not advance the Core ledger');
+
+  fixture.wire.length = 0;
+  directory.operations.requestClearOffline();
+  await waitFor(() => directory.offlinePublishes.some(entry =>
+    entry.operation?.action === 'clear' && entry.operation?.materialization === 'succeeded' && !entry.busy),
+  'a retry after an undispatched clear must succeed');
+  assert.equal(clearAttempts, 2);
+  const retriedClears = fixture.wire.filter(call => call.method === 'cache.clear');
+  assert.equal(retriedClears.length, 1, 'the retry must submit the clear once');
+  assert.equal(retriedClears[0].params['scope'], 'book');
+  assert.equal(retriedClears[0].params['expectedCatalogVersion'], catalogVersion);
+  assert.equal(retriedClears[0].params['sequence'], 1, 'the undispatched attempt must not consume a sequence');
+  assert.match(String(retriedClears[0].params['operationId']), /^[0-9a-f-]{36}\/1$/);
+  assert.equal(fixture.wire.filter(call => call.method === 'cache.clear.operation.query' &&
+    call.params['operationId'] !== undefined).length, 1);
+  assert.equal(fixture.wire.filter(call => call.method === 'cache.clear.operation.settle').length, 1);
+  assert.deepEqual(directory.feedback, ['缓存清理未完成：请稍后重试。']);
+  assert.equal(directory.diagnostics.length, 1);
+  const statusAfterRetry = await coreStatus(fixture.cli, fixture.book);
+  assert.equal(statusAfterRetry['tocAvailable'], false);
+  assert.equal(statusAfterRetry['cachedCount'], 0);
+  assert.deepEqual(statusAfterRetry['chapters'], []);
+  assert.ok(directory.currentEntries().every(entry => entry.downloadState === 'missing'));
+});
+
+test('directory whole-book clear confirmed before a status readback failure keeps one clear and retry only rereads status', async (t) => {
+  let failNextStatus = false;
+  let statusFailures = 0;
+  const fixture = await openFixture(t, {
+    chapterCount: 3,
+    onResult(method) {
+      if (method === 'cache.clear') failNextStatus = true;
+    },
+    requestOverride(method, _params, _options, next) {
+      if (method === 'cache.book.status' && failNextStatus) {
+        failNextStatus = false;
+        statusFailures += 1;
+        return Promise.reject(new Error('status readback unavailable'));
+      }
+      return next();
+    },
+  });
+  const statusBefore = await coreStatus(fixture.cli, fixture.book);
+  const catalogVersion = String(statusBefore['catalogVersion'] ?? '');
+  assert.ok(catalogVersion.length > 0, 'seeded book must expose a catalog version');
+  const directory = makeClearDirectory(fixture,
+    clearTextSession(fixture.book, 3, fixture.sourceVersion, catalogVersion), 3);
+  fixture.wire.length = 0;
+
+  directory.operations.requestClearOffline();
+  await waitFor(() => directory.offlinePublishes.some(entry =>
+    entry.operation?.action === 'clear' && entry.operation?.materialization === 'succeeded' &&
+    entry.operation?.projection?.receipt?.confirmation === 'confirmed' &&
+    entry.operation?.projection?.receipt?.readback === 'succeeded' && !entry.busy),
+  'directory whole-book clear must confirm and settle before the readback failure');
+  assert.equal(statusFailures, 0);
+  const clearCalls = fixture.wire.filter(call => call.method === 'cache.clear');
+  assert.equal(clearCalls.length, 1, 'directory clear must submit exactly once');
+  const clearParams = clearCalls[0].params;
+  assert.equal(clearParams['scope'], 'book');
+  assert.equal(clearParams['expectedCatalogVersion'], catalogVersion);
+  assert.equal(clearParams['sequence'], 1);
+  assert.match(String(clearParams['operationId']), /^[0-9a-f-]{36}\/1$/);
+  assert.equal(fixture.wire.filter(call => call.method === 'cache.clear.operation.query' &&
+    call.params['operationId'] !== undefined).length, 1);
+  assert.equal(fixture.wire.filter(call => call.method === 'cache.clear.operation.settle').length, 1);
+  assert.deepEqual(directory.feedback, []);
+  assert.equal(directory.diagnostics.length, 0);
+  const statusAfter = await coreStatus(fixture.cli, fixture.book);
+  assert.equal(statusAfter['tocAvailable'], false);
+  assert.equal(statusAfter['cachedCount'], 0);
+  assert.deepEqual(statusAfter['chapters'], []);
+
+  const writeMethods = new Set(['cache.clear', 'cache.clear.operation.settle', 'cache.book.prefetch',
+    'cache.download.pause', 'cache.download.resume', 'cache.download.cancel']);
+  const writesBeforeReadback = fixture.wire.filter(call => writeMethods.has(call.method)).length;
+  const queriesBeforeReadback = fixture.wire.filter(call => call.method === 'cache.clear.operation.query').length;
+  const statusReadsBeforeReadback = fixture.wire.filter(call => call.method === 'cache.book.status').length;
+  directory.operations.loadDirectory();
+  await waitFor(() => directory.offlinePublishes.some(entry =>
+    entry.operation?.action === 'clear' && entry.operation?.materialization === 'succeeded' &&
+    entry.operation?.projection?.receipt?.confirmation === 'confirmed' &&
+    entry.operation?.projection?.receipt?.readback === 'failed' && !entry.busy),
+  'a confirmed clear must surface a failed status readback without losing confirmation');
+  assert.equal(statusFailures, 1, 'the directory reload must hit the injected status failure exactly once');
+  assert.equal(fixture.wire.filter(call => writeMethods.has(call.method)).length, writesBeforeReadback,
+    'a failed status readback must not dispatch a new write');
+  assert.equal(fixture.wire.filter(call => call.method === 'cache.clear.operation.query').length, queriesBeforeReadback,
+    'a failed status readback must not query the clear receipt again');
+  assert.ok(fixture.wire.filter(call => call.method === 'cache.book.status').length > statusReadsBeforeReadback,
+    'the directory reload must reread the canonical status');
+  assert.deepEqual(directory.feedback, ['缓存清理未完成：请稍后重试。']);
+  assert.equal(directory.diagnostics.length, 1);
+  const failedReadbackPublish = directory.offlinePublishes.filter(entry => entry.operation?.action === 'clear').at(-1)!;
+  assert.equal(failedReadbackPublish.operation?.projection?.receipt?.confirmation, 'confirmed');
+  assert.equal(failedReadbackPublish.operation?.projection?.receipt?.readback, 'failed');
+  assert.equal(failedReadbackPublish.operation?.projection?.receipt?.fact, 'confirmedRefreshFailed');
+  assert.equal(failedReadbackPublish.operation?.projection?.facts?.fact, 'refreshFailed');
+  assert.equal(failedReadbackPublish.operation?.projection?.facts?.canRetry, true);
+  assert.equal(failedReadbackPublish.busy, false);
+  const generation = failedReadbackPublish.operation?.generation;
+  assert.equal(typeof generation, 'number');
+
+  directory.operations.reconcileOffline(generation!, directory.presentationId(), false);
+  await waitFor(() => directory.feedback.includes('离线操作已确认'), 'directory recovery must confirm the readback');
+  assert.equal(statusFailures, 1, 'the retry must only reread status');
+  assert.equal(fixture.wire.filter(call => writeMethods.has(call.method)).length, writesBeforeReadback,
+    'reconcile after a confirmed clear must not dispatch a new write');
+  assert.equal(fixture.wire.filter(call => call.method === 'cache.clear.operation.query').length, queriesBeforeReadback,
+    'reconcile after a confirmed clear must not query the clear receipt again');
+  assert.ok(fixture.wire.filter(call => call.method === 'cache.book.status').length > statusReadsBeforeReadback,
+    'reconcile must reread the canonical status');
+  assert.deepEqual(directory.feedback, ['缓存清理未完成：请稍后重试。', '离线操作已确认']);
+  const recoveredPublish = directory.offlinePublishes.filter(entry => entry.operation?.action === 'clear').at(-1)!;
+  assert.equal(recoveredPublish.operation?.projection?.receipt?.confirmation, 'confirmed');
+  assert.equal(recoveredPublish.operation?.projection?.receipt?.readback, 'succeeded');
+  assert.equal(recoveredPublish.operation?.projection?.receipt?.fact, 'confirmedCurrent');
+  assert.equal(recoveredPublish.operation?.projection?.facts?.fact, 'current');
+  assert.ok(directory.currentEntries().every(entry => entry.downloadState === 'missing'));
+});
+
+test('whole-book clear removes a completed download task and cold start does not revive it', async (t) => {
+  let committed: JsonObject | undefined;
+  const fixture = await openFixture(t, {
+    chapterCount: 3,
+    removeOnClose: false,
+    onResult(method, _params, event) {
+      if (method === 'cache.clear') committed = structuredClone((event as { data?: JsonObject }).data ?? {});
+    },
+  });
+  const dataDirectory = fixture.dataDirectory;
+  const bookId = fixture.book.bookId;
+  try {
+    const statusBefore = await coreStatus(fixture.cli, fixture.book);
+    const catalogVersion = String(statusBefore['catalogVersion'] ?? '');
+    assert.ok(catalogVersion.length > 0, 'seeded book must expose a catalog version');
+    const downloadDirectory = makeClearDirectory(fixture,
+      clearTextSession(fixture.book, 3, fixture.sourceVersion, catalogVersion), 3);
+    const jobDone = Promise.withResolvers<void>();
+    const stop = fixture.coordinator.subscribe(snapshot => {
+      const job = snapshot.jobs.find(candidate => candidate.bookId === bookId);
+      if (job?.status === 'completed' || job?.status === 'failed') jobDone.resolve();
+    });
+    try {
+      downloadDirectory.operations.downloadChapter(1);
+      await waitForSignal(jobDone.promise, 'download job must settle before the whole-book clear');
+    } finally {
+      stop();
+    }
+    const downloaded = await coreStatus(fixture.cli, fixture.book);
+    assert.deepEqual((downloaded['chapters'] as Array<{ state: string }>).map(row => row.state),
+      ['cached', 'completed', 'cached']);
+
+    const clearDirectory = makeClearDirectory(fixture,
+      clearTextSession(fixture.book, 3, fixture.sourceVersion, catalogVersion), 3);
+    fixture.wire.length = 0;
+    clearDirectory.operations.requestClearOffline();
+    await waitFor(() => clearDirectory.offlinePublishes.some(entry =>
+      entry.operation?.action === 'clear' && entry.operation?.materialization === 'succeeded' && !entry.busy),
+    'whole-book clear must finish with a confirmed settled receipt');
+    assert.deepEqual(clearDirectory.feedback, []);
+    assert.deepEqual(clearDirectory.diagnostics, []);
+    const clears = fixture.wire.filter(call => call.method === 'cache.clear');
+    assert.equal(clears.length, 1, 'whole-book clear must submit exactly once');
+    const clearParams = clears[0].params;
+    assert.equal(clearParams['scope'], 'book');
+    assert.equal(clearParams['sourceId'], fixture.book.sourceId);
+    assert.equal(clearParams['bookId'], bookId);
+    assert.equal(clearParams['expectedCatalogVersion'], catalogVersion);
+    assert.equal(clearParams['sequence'], 1);
+    assert.match(String(clearParams['operationId']), /^[0-9a-f-]{36}\/1$/);
+    assert.equal(committed?.['scope'], 'book');
+    assert.equal(committed?.['chapterEntriesRemoved'], 3);
+    assert.equal(committed?.['queueEntriesRemoved'], 1,
+      'the completed queue row must be removed by the whole-book clear');
+    assert.ok(Number(committed?.['removedContentBytes'] ?? 0) > 0);
+    assert.ok(Number(committed?.['cacheEntriesRemoved'] ?? 0) >= 1);
+    assert.equal(fixture.wire.filter(call => call.method === 'cache.clear.operation.query' &&
+      call.params['operationId'] !== undefined).length, 1);
+    assert.equal(fixture.wire.filter(call => call.method === 'cache.clear.operation.settle').length, 1);
+    const statusAfter = await coreStatus(fixture.cli, fixture.book);
+    assert.equal(statusAfter['tocAvailable'], false);
+    assert.equal(statusAfter['cachedCount'], 0);
+    assert.deepEqual(statusAfter['chapters'], []);
+    await fixture.close();
+
+    const restarted = await openFixture(t, { directory: dataDirectory, seed: false, chapterCount: 3, bookId });
+    installBackgroundAcquisition(restarted);
+    const cleanupErrors: Error[] = [];
+    await restarted.bridge.recoverAfterStartup(() => true, error => cleanupErrors.push(error));
+    assert.deepEqual(cleanupErrors, []);
+    assert.equal(restarted.coordinator.snapshot().error, '');
+    await restarted.coordinator.reconcileReceipts();
+    assert.equal(restarted.wire.filter(call => call.method.startsWith('cache.clear')).length, 0,
+      'cold open must not replay the settled whole-book clear');
+    assert.equal(restarted.wire.filter(call => call.method === 'cache.book.prefetch' ||
+      call.method === 'cache.download.pause' || call.method === 'cache.download.resume' ||
+      call.method === 'cache.download.cancel' ||
+      (call.method === 'cache.download.operation.settle' && call.params['action'] === 'prefetch')).length, 0,
+      'cold open must not revive the settled download after the whole-book clear');
+    const coldStatus = await coreStatus(restarted.cli, restarted.book);
+    assert.equal(coldStatus['tocAvailable'], false);
+    assert.equal(coldStatus['cachedCount'], 0);
+    assert.deepEqual(coldStatus['chapters'], []);
+    const cold = await openColdPresentation(restarted);
+    try {
+      assert.equal(cold.row.error, '');
+      assert.equal(cold.row.confirmed, true);
+      assert.equal(cold.row.ready, false);
+      assert.equal(cold.row.chapters.length, 0);
+    } finally {
+      cold.presentation.dispose();
+    }
+  } finally {
+    await fixture.close();
+  }
+});
+
+test('legacy pending clear keeps a newer recache untouched and is discarded only after the Core ledger blocks it', async (t) => {
+  const fixture = await openFixture(t, { chapterCount: 3 });
+  const bookSeed = {
+    sourceId: fixture.book.sourceId, bookId: fixture.book.bookId,
+    title: fixture.book.title, author: fixture.book.author,
+  };
+  const intentPath = join(fixture.dataDirectory, 'reader-cache-clear-intent-v1.json');
+  const statusBefore = await coreStatus(fixture.cli, fixture.book);
+  const oldCatalogVersion = String(statusBefore['catalogVersion'] ?? '');
+  assert.ok(oldCatalogVersion.length > 0);
+  await installDownloadCatalog(fixture.cli, bookSeed, 4);
+  for (let index = 0; index < 4; index += 1) {
+    await cacheDownloadChapter(fixture.cli, bookSeed, index, `New body ${index}`);
+  }
+  const recached = await coreStatus(fixture.cli, fixture.book);
+  const newCatalogVersion = String(recached['catalogVersion'] ?? '');
+  assert.ok(newCatalogVersion.length > 0);
+  assert.notEqual(newCatalogVersion, oldCatalogVersion, 'reinstalling a 4-chapter catalog must change the catalog version');
+  assert.equal(recached['tocAvailable'], true);
+  assert.deepEqual((recached['chapters'] as Array<{ chapterIndex: number; state: string }>)
+    .map(row => [row.chapterIndex, row.state]), [[0, 'cached'], [1, 'cached'], [2, 'cached'], [3, 'cached']]);
+  const identity = await fixture.cli.readLibraryBackupIdentity();
+  assert.ok(identity !== undefined, 'real Core must expose the library backup identity');
+  const legacyParams = {
+    scope: 'book', sourceId: fixture.book.sourceId, bookId: fixture.book.bookId,
+    expectedCatalogVersion: oldCatalogVersion,
+    operationId: '12345678-1234-4234-8123-000000000999/1', sequence: 1,
+  };
+  const originalIntent = JSON.stringify({
+    version: 1, method: 'cache.clear', phase: 'pending',
+    context: { sourceId: fixture.book.sourceId, bookId: fixture.book.bookId },
+    libraryId: identity!.libraryId, writerInstanceId: identity!.writerInstanceId, params: legacyParams,
+  });
+  await writeFile(intentPath, originalIntent);
+  const directory = makeClearDirectory(fixture,
+    clearTextSession(fixture.book, 4, fixture.sourceVersion, newCatalogVersion), 4, 'cached');
+  fixture.wire.length = 0;
+
+  directory.operations.loadDirectory();
+  await waitFor(() => directory.offlinePublishes.some(entry =>
+    entry.operation?.action === 'clear' && entry.operation?.projection?.receipt?.confirmation === 'unknown' &&
+    entry.operation?.projection?.receipt?.readback === 'succeeded' && !entry.busy),
+  'pending legacy clear must reconcile without dispatching a write');
+  const pendingPublish = directory.offlinePublishes.filter(entry => entry.operation?.action === 'clear').at(-1)!;
+  assert.equal(pendingPublish.operation?.materialization, 'idle');
+  assert.equal(pendingPublish.operation?.canContinueOriginal, true);
+  assert.equal(pendingPublish.operation?.canDiscardOriginal, false);
+  assert.equal(pendingPublish.operation?.operationFailure, '原操作结果尚未确认；可核对，或明确继续同一原操作');
+  assert.equal(pendingPublish.operation?.projection?.receipt?.fact, 'pendingReconciliation');
+  assert.equal(pendingPublish.operation?.projection?.facts?.fact, 'pendingReconciliation');
+  assert.equal(pendingPublish.operation?.projection?.facts?.canRetry, true);
+  assert.deepEqual(directory.feedback, ['缓存清理结果尚未确认，请重试核对']);
+  assert.equal(directory.diagnostics.length, 1);
+  assert.equal(fixture.wire.filter(call => call.method === 'cache.clear').length, 0,
+    'recovering a pending legacy clear must not dispatch cache.clear');
+  const pendingQueries = fixture.wire.filter(call => call.method === 'cache.clear.operation.query' &&
+    call.params['operationId'] === legacyParams.operationId);
+  assert.equal(pendingQueries.length, 1);
+  assert.deepEqual(pendingQueries[0].params, { operationId: legacyParams.operationId, expected: legacyParams });
+  assert.equal(fixture.wire.filter(call => call.method === 'cache.clear.operation.settle').length, 0);
+  assert.equal(await readFile(intentPath, 'utf8'), originalIntent,
+    'an unconfirmed legacy clear must keep its exact intent record');
+  const recachedAfterLoad = await coreStatus(fixture.cli, fixture.book);
+  assert.equal(recachedAfterLoad['tocAvailable'], true);
+  assert.equal(String(recachedAfterLoad['catalogVersion'] ?? ''), newCatalogVersion);
+  assert.deepEqual((recachedAfterLoad['chapters'] as Array<{ chapterIndex: number; state: string }>)
+    .map(row => [row.chapterIndex, row.state]), [[0, 'cached'], [1, 'cached'], [2, 'cached'], [3, 'cached']]);
+  assert.equal(directory.currentEntries().length, 4);
+  assert.ok(directory.currentEntries().every(entry => entry.downloadState === 'cached'));
+
+  const otherBook = {
+    ...fixture.book, bookId: 'cross-other', title: 'Other Book', author: 'Author',
+  } as ShelfBook;
+  await installDownloadCatalog(fixture.cli, otherBook, 1);
+  await cacheDownloadChapter(fixture.cli, otherBook, 0, 'Other body');
+  const otherStatus = await coreStatus(fixture.cli, otherBook);
+  const otherCatalogVersion = String(otherStatus['catalogVersion'] ?? '');
+  assert.ok(otherCatalogVersion.length > 0);
+  await fixture.cli.request('cache.clear', {
+    scope: 'book', sourceId: otherBook.sourceId, bookId: otherBook.bookId,
+    expectedCatalogVersion: otherCatalogVersion,
+    operationId: '00000000-0000-4000-8000-00000000aaaa/1', sequence: 1,
+  });
+  const otherCleared = await coreStatus(fixture.cli, otherBook);
+  assert.equal(otherCleared['tocAvailable'], false);
+  const mainAfterOtherClear = await coreStatus(fixture.cli, fixture.book);
+  assert.deepEqual((mainAfterOtherClear['chapters'] as Array<{ chapterIndex: number; state: string }>)
+    .map(row => [row.chapterIndex, row.state]), [[0, 'cached'], [1, 'cached'], [2, 'cached'], [3, 'cached']]);
+
+  fixture.wire.length = 0;
+  const replacedBefore = directory.replaced.length;
+  directory.operations.loadDirectory();
+  await waitFor(() => directory.replaced.length > replacedBefore && directory.offlinePublishes.some(entry =>
+    entry.operation?.action === 'clear' && entry.operation?.canDiscardOriginal === true &&
+    entry.operation?.projection?.receipt?.confirmation === 'unknown' &&
+    entry.operation?.projection?.receipt?.readback === 'failed' &&
+    entry.operation?.projection?.facts?.fact === 'blocked' && !entry.busy),
+  'a newer ledger head must block the old intent without touching the newer cache');
+  const blockedPublish = directory.offlinePublishes.filter(entry => entry.operation?.action === 'clear').at(-1)!;
+  assert.equal(blockedPublish.operation?.canContinueOriginal, false);
+  assert.equal(blockedPublish.operation?.canDiscardOriginal, true);
+  assert.equal(blockedPublish.operation?.operationFailure, '上次操作记录缺失且已有新操作，请核对列表');
+  assert.equal(blockedPublish.operation?.projection?.receipt?.confirmation, 'unknown');
+  assert.equal(blockedPublish.operation?.projection?.receipt?.readback, 'failed');
+  assert.equal(blockedPublish.operation?.projection?.facts?.fact, 'blocked');
+  assert.equal(blockedPublish.operation?.projection?.facts?.canRetry, true);
+  assert.deepEqual(directory.feedback, ['缓存清理结果尚未确认，请重试核对', '缓存清理结果尚未确认，请重试核对']);
+  assert.equal(directory.diagnostics.length, 2);
+  assert.equal(fixture.wire.filter(call => call.method === 'cache.clear').length, 0,
+    'blocked legacy reconciliation must not dispatch cache.clear');
+  assert.equal(fixture.wire.filter(call => call.method === 'cache.clear.operation.settle').length, 0);
+  assert.equal(fixture.wire.filter(call => call.method === 'cache.clear.operation.query' &&
+    call.params['operationId'] === legacyParams.operationId).length, 1);
+  assert.equal(await readFile(intentPath, 'utf8'), originalIntent);
+  const mainAfterBlocked = await coreStatus(fixture.cli, fixture.book);
+  assert.equal(mainAfterBlocked['tocAvailable'], true);
+  assert.equal(String(mainAfterBlocked['catalogVersion'] ?? ''), newCatalogVersion);
+  assert.deepEqual((mainAfterBlocked['chapters'] as Array<{ chapterIndex: number; state: string }>)
+    .map(row => [row.chapterIndex, row.state]), [[0, 'cached'], [1, 'cached'], [2, 'cached'], [3, 'cached']]);
+
+  const generation = blockedPublish.operation?.generation;
+  assert.equal(typeof generation, 'number');
+  directory.operations.reconcileOffline(generation!, directory.presentationId(), true);
+  await waitFor(() => directory.feedback.includes('已清除阻塞的旧离线清理记录'),
+    'discarding the blocked legacy clear must publish the cleared notice');
+  assert.equal(await readFile(intentPath, 'utf8'), '', 'discarding must clear the legacy intent record');
+  assert.equal(fixture.wire.filter(call => call.method === 'cache.clear').length, 0,
+    'discarding a blocked legacy intent must not dispatch cache.clear');
+  assert.equal(fixture.wire.filter(call => call.method === 'cache.clear.operation.settle').length, 0);
+  const discardedPublish = directory.offlinePublishes.at(-1)!;
+  assert.equal(discardedPublish.operation, undefined);
+  assert.equal(discardedPublish.busy, false);
+  assert.deepEqual(directory.feedback, ['缓存清理结果尚未确认，请重试核对', '缓存清理结果尚未确认，请重试核对', '已清除阻塞的旧离线清理记录']);
+  const mainAfterDiscard = await coreStatus(fixture.cli, fixture.book);
+  assert.equal(mainAfterDiscard['tocAvailable'], true);
+  assert.equal(String(mainAfterDiscard['catalogVersion'] ?? ''), newCatalogVersion);
+  assert.deepEqual((mainAfterDiscard['chapters'] as Array<{ chapterIndex: number; state: string }>)
+    .map(row => [row.chapterIndex, row.state]), [[0, 'cached'], [1, 'cached'], [2, 'cached'], [3, 'cached']]);
+  assert.equal(directory.currentEntries().length, 4);
+  assert.ok(directory.currentEntries().every(entry => entry.downloadState === 'cached'));
+});
+
+test('directory and management entries commit the same whole-book clear facts for the same target and catalog version without comparing random operation ids', async (t) => {
+  const directoryFixture = await openFixture(t, {
+    chapterCount: 3,
+    onResult(method) {
+      if (method === 'cache.clear') throw new Error('response lost after Core committed cache.clear');
+    },
+  });
+  const managementFixture = await openFixture(t, {
+    chapterCount: 3,
+    onResult(method) {
+      if (method === 'cache.clear') throw new Error('response lost after Core committed cache.clear');
+    },
+  });
+  const directoryStatus = await coreStatus(directoryFixture.cli, directoryFixture.book);
+  const managementStatus = await coreStatus(managementFixture.cli, managementFixture.book);
+  const directoryCatalogVersion = String(directoryStatus['catalogVersion'] ?? '');
+  const managementCatalogVersion = String(managementStatus['catalogVersion'] ?? '');
+  assert.ok(directoryCatalogVersion.length > 0);
+  assert.equal(directoryCatalogVersion, managementCatalogVersion,
+    'both independent entries must target the same catalog version for the same book');
+  const directory = makeClearDirectory(directoryFixture,
+    clearTextSession(directoryFixture.book, 3, directoryFixture.sourceVersion, directoryCatalogVersion), 3);
+  directoryFixture.wire.length = 0;
+  directory.operations.requestClearOffline();
+  await waitFor(() => directory.offlinePublishes.some(entry =>
+    entry.operation?.action === 'clear' && entry.operation?.materialization === 'succeeded' && !entry.busy),
+  'directory whole-book clear must settle its own original');
+  const directoryClear = directoryFixture.wire.filter(call => call.method === 'cache.clear')[0].params;
+  const directoryResult = await directoryFixture.cli.request('cache.clear.operation.query', {
+    operationId: String(directoryClear['operationId']),
+  });
+  const directoryCommitted = (directoryResult.data['receipt'] as { result?: JsonObject }).result;
+
+  const management = await openPresentation(managementFixture);
+  try {
+    managementFixture.wire.length = 0;
+    const feedback: string[] = [];
+    await management.presentation.operate(management.identity, 'delete', [management.row], undefined,
+      (message: string) => feedback.push(message));
+    assert.deepEqual(feedback, []);
+  } finally {
+    management.presentation.dispose();
+  }
+  const managementClear = managementFixture.wire.filter(call => call.method === 'cache.clear')[0].params;
+  const managementResult = await managementFixture.cli.request('cache.clear.operation.query', {
+    operationId: String(managementClear['operationId']),
+  });
+  const managementCommitted = (managementResult.data['receipt'] as { result?: JsonObject }).result;
+
+  for (const [entry, fixture, clearParams] of [
+    ['directory', directoryFixture, directoryClear],
+    ['management', managementFixture, managementClear],
+  ] as const) {
+    assert.equal(clearParams['scope'], 'book', `${entry} clear scope`);
+    assert.equal(clearParams['sourceId'], fixture.book.sourceId, `${entry} clear source`);
+    assert.equal(clearParams['bookId'], fixture.book.bookId, `${entry} clear book`);
+    assert.equal(clearParams['expectedCatalogVersion'], directoryCatalogVersion, `${entry} clear catalog version`);
+    assert.equal(clearParams['sequence'], 1, `${entry} clear sequence`);
+    assert.match(String(clearParams['operationId']), /^[0-9a-f-]{36}\/1$/, `${entry} operation id shape`);
+    assert.equal(fixture.wire.filter(call => call.method === 'cache.clear').length, 1, `${entry} clear writes`);
+    assert.equal(fixture.wire.filter(call => call.method === 'cache.clear.operation.query' &&
+      call.params['operationId'] === clearParams['operationId']).length, 1, `${entry} exact receipt queries`);
+    assert.equal(fixture.wire.filter(call => call.method === 'cache.clear.operation.settle').length, 1, `${entry} settles`);
+    const status = await coreStatus(fixture.cli, fixture.book);
+    assert.equal(status['tocAvailable'], false, `${entry} final toc`);
+    assert.equal(status['cachedCount'], 0, `${entry} final cached count`);
+    assert.deepEqual(status['chapters'], [], `${entry} final chapters`);
+  }
+  const factOf = (result: JsonObject | undefined) => ({
+    scope: result?.['scope'],
+    cacheEntriesRemoved: result?.['cacheEntriesRemoved'],
+    chapterEntriesRemoved: result?.['chapterEntriesRemoved'],
+    queueEntriesRemoved: result?.['queueEntriesRemoved'],
+    removedContentBytes: result?.['removedContentBytes'],
+  });
+  assert.deepEqual(factOf(directoryCommitted), factOf(managementCommitted),
+    'both entries must report the same committed clear facts for the same target');
+  assert.equal(directoryCommitted?.['chapterEntriesRemoved'], 3);
+  assert.equal(directoryCommitted?.['queueEntriesRemoved'], 0);
+  assert.ok(Number(directoryCommitted?.['removedContentBytes'] ?? 0) > 0);
 });

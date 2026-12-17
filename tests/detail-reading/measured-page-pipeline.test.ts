@@ -226,16 +226,16 @@ test('prefix admits bidirectional pages, keeps half-open anchor bounds, re-obser
   assert.equal(prefix.containsAnchor(199), true);
   assert.equal(prefix.containsAnchor(200), false);
 
-  assert.equal(prefix.previousRequestForAnchor(0), undefined);
-  assert.equal(prefix.previousRequestForAnchor(99), undefined);
-  assert.equal(prefix.previousRequestForAnchor(100), undefined);
-  assert.equal(prefix.previousRequestForAnchor(101), undefined);
-  assert.equal(prefix.previousRequestForAnchor(102), 0);
-  assert.equal(prefix.previousRequestForAnchor(149), 0);
-  assert.equal(prefix.previousRequestForAnchor(150), undefined);
-  assert.equal(prefix.previousRequestForAnchor(151), undefined);
-  assert.equal(prefix.previousRequestForAnchor(152), 100);
-  assert.equal(prefix.previousRequestForAnchor(199), 100);
+  assert.equal(prefix.previousRequestForPageStart(0), undefined);
+  assert.equal(prefix.previousRequestForPageStart(99), undefined);
+  assert.equal(prefix.previousRequestForPageStart(100), undefined);
+  assert.equal(prefix.previousRequestForPageStart(101), undefined);
+  assert.equal(prefix.previousRequestForPageStart(102), 0);
+  assert.equal(prefix.previousRequestForPageStart(149), undefined);
+  assert.equal(prefix.previousRequestForPageStart(150), undefined);
+  assert.equal(prefix.previousRequestForPageStart(151), undefined);
+  assert.equal(prefix.previousRequestForPageStart(152), 100);
+  assert.equal(prefix.previousRequestForPageStart(199), undefined);
 
   assert.equal(prefix.admit({ requestScalar: 100, startScalar: 102, endScalarExclusive: 150 }), true);
   assert.equal(prefix.admit({ requestScalar: 101, startScalar: 102, endScalarExclusive: 150 }), true);
@@ -269,7 +269,6 @@ test('large bidirectional prefix matches linear oracle and owner.observe drives 
   assert.deepEqual(prefix.pageStartScalars(), expected.map((obs): number => obs.startScalar));
   for (const idx of [0, 1, 198, 199, 200, 201, 600, 1199, 1200]) {
     const obs = expected[idx];
-    assert.deepEqual(prefix.observationForRequest(obs.requestScalar), obs);
     assert.deepEqual(prefix.observationForPageStart(obs.startScalar), obs);
     assert.equal(prefix.pageStartScalarAt(idx), obs.startScalar);
     assert.equal(prefix.pageIndexAtOrBefore(obs.startScalar), idx);
@@ -279,9 +278,7 @@ test('large bidirectional prefix matches linear oracle and owner.observe drives 
     assert.equal(prefix.containsAnchor(obs.startScalar), true);
     assert.equal(prefix.containsAnchor(obs.endScalarExclusive - 1), true);
     assert.equal(prefix.containsAnchor(obs.requestScalar), false);
-    assert.equal(prefix.previousRequestForAnchor(obs.startScalar),
-      idx > 0 ? expected[idx - 1].requestScalar : undefined);
-    assert.equal(prefix.previousRequestForAnchor(obs.requestScalar), undefined);
+    assert.equal(prefix.previousRequestForPageStart(obs.requestScalar), undefined);
   }
 
   const partialOwner = new ReaderPhysicalPaginationOwner<number>();

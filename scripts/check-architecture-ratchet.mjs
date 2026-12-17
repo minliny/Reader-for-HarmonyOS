@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
 import { join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -18,6 +19,7 @@ const STATIC_MODULE_RE = new RegExp(
   `\\b(?:import\\b(?:\\s*(${IMPORT_CLAUSE})\\s*\\bfrom\\b)?|export\\b\\s*(${EXPORT_CLAUSE})\\s*\\bfrom\\b)\\s*['"]([ \\n]*)['"]`,
   'dg',
 );
+const DYNAMIC_IMPORT_RE = /\bimport\s*\(\s*(['"`])([ \n]*)\1\s*,?\s*\)/dg;
 
 const BUILD_PROFILE_TARGET_RE = /(?:^|\/)build\/default\/generated\/profile\/default\/BuildProfile(?:\.(?:e)?ts)?$/;
 const READING_CTX_CONTROLLERS_RE = /\bthis\.ctx\.controllers\./g;
@@ -328,6 +330,133 @@ function isTypeOnlyImportClause(rawClause) {
     return specs.length > 0 && specs.every(spec => /^type\s+\S/.test(spec) && !/^type\s+as\s+\S+$/.test(spec));
   }
   return false;
+}
+
+const ETS_STRUCT_KEYWORD_RE = /\bstruct\b/g;
+const ETS_DECORATOR_RE = /@[A-Za-z_$][A-Za-z0-9_$]*(?:[ \t]*\([^()\n]*\))?/g;
+const ETS_ENUM_KEYWORD_RE = /\benum\b/g;
+
+function blankPreservingLines(slice) {
+  return slice.includes('\n') ? slice.replace(/[^\n]/g, ' ') : ' '.repeat(slice.length);
+}
+
+function applyEqualLengthEdits(text, edits) {
+  if (edits.length === 0) return text;
+  edits.sort((a, b) => a.start - b.start);
+  let out = '';
+  let cursor = 0;
+  for (const edit of edits) {
+    if (edit.start < cursor) continue;
+    out += text.slice(cursor, edit.start) + edit.replacement;
+    cursor = edit.end;
+  }
+  return out + text.slice(cursor);
+}
+
+// ArkTS-only declarations are rewritten in place (same length) so TypeScript syntax stripping can
+// still provide an equal-length value view: decorators become whitespace and `struct` becomes `class `.
+function toStrippableSource(text, sanitized) {
+  const edits = [];
+  for (const match of sanitized.matchAll(ETS_DECORATOR_RE)) {
+    const end = match.index + match[0].length;
+    edits.push({ start: match.index, end, replacement: blankPreservingLines(text.slice(match.index, end)) });
+  }
+  for (const match of sanitized.matchAll(ETS_STRUCT_KEYWORD_RE)) {
+    const before = match.index > 0 ? sanitized[match.index - 1] : '';
+    if (before === '.' || isIdentPartCode(before.charCodeAt(0))) continue;
+    let next = match.index + match[0].length;
+    while (next < sanitized.length && isWsCode(sanitized.charCodeAt(next))) next += 1;
+    if (!isIdentStartCode(sanitized.charCodeAt(next))) continue;
+    edits.push({ start: match.index, end: match.index + match[0].length, replacement: 'class ' });
+  }
+  return applyEqualLengthEdits(text, edits);
+}
+
+// Strip-only TypeScript rejects enum declarations, which would otherwise force the whole file into
+// the conservative fallback and turn pure type-position import() queries into value edges. Rewrite
+// each enum declaration in place to an equal-length erasable `let` binding; enum initializers cannot
+// contain literal dynamic imports, and the subsequent strip erases every type reference to it.
+function rewriteErasableEnums(sanitized) {
+  const edits = [];
+  for (const match of sanitized.matchAll(ETS_ENUM_KEYWORD_RE)) {
+    const start = match.index;
+    const before = start > 0 ? sanitized[start - 1] : '';
+    if (before === '.' || isIdentPartCode(before.charCodeAt(0))) continue;
+    let cursor = start + match[0].length;
+    while (cursor < sanitized.length && isWsCode(sanitized.charCodeAt(cursor))) cursor += 1;
+    if (!isIdentStartCode(sanitized.charCodeAt(cursor))) continue;
+    while (cursor < sanitized.length && isIdentPartCode(sanitized.charCodeAt(cursor))) cursor += 1;
+    while (cursor < sanitized.length && isWsCode(sanitized.charCodeAt(cursor))) cursor += 1;
+    if (sanitized[cursor] !== '{') continue;
+    let depth = 0;
+    let end = -1;
+    for (let i = cursor; i < sanitized.length; i += 1) {
+      if (sanitized[i] === '{') depth += 1;
+      else if (sanitized[i] === '}') {
+        depth -= 1;
+        if (depth === 0) {
+          end = i;
+          break;
+        }
+      }
+    }
+    if (end === -1) continue;
+    const block = sanitized.slice(cursor, end + 1);
+    if (/\bimport\b/.test(block)) continue;
+    edits.push({ start, end: start + match[0].length, replacement: 'let ' });
+    edits.push({ start: cursor, end: end + 1, replacement: ';' + blankPreservingLines(block.slice(1)) });
+    let wordEnd = start - 1;
+    while (wordEnd >= 0 && isWsCode(sanitized.charCodeAt(wordEnd))) wordEnd -= 1;
+    if (wordEnd >= 0) {
+      let wordStart = wordEnd;
+      while (wordStart >= 0 && isIdentPartCode(sanitized.charCodeAt(wordStart))) wordStart -= 1;
+      const modifier = sanitized.slice(wordStart + 1, wordEnd + 1);
+      if (modifier === 'const' || modifier === 'declare') {
+        edits.push({
+          start: wordStart + 1,
+          end: wordEnd + 1,
+          replacement: blankPreservingLines(sanitized.slice(wordStart + 1, wordEnd + 1)),
+        });
+      }
+    }
+  }
+  return applyEqualLengthEdits(sanitized, edits);
+}
+
+function stripTypeScriptView(text, sanitized) {
+  try {
+    // Comments and string/template text are already masked to spaces, so only type syntax remains
+    // for Node to erase; its equal-length output keeps every original offset stable.
+    const erasable = rewriteErasableEnums(sanitized);
+    const stripped = stripTypeScriptTypes(toStrippableSource(erasable, erasable), { mode: 'strip' });
+    return stripped.length === text.length ? stripped : null;
+  } catch {
+    return null;
+  }
+}
+
+// Only literal relative specifiers are statically determinable. For erasable ts/ets, the
+// equal-length stripped view tells which `import(...)` calls remain in value positions; comments,
+// strings and non-literal specifiers never match. Other non-standard ETS and non-erasable
+// TypeScript keep the previous literal dynamic and static edges instead of silently dropping the file.
+function dynamicModuleSpecs(text, sanitized) {
+  const candidates = [];
+  for (const match of sanitized.matchAll(DYNAMIC_IMPORT_RE)) {
+    const prevCode = match.index > 0 ? sanitized.charCodeAt(match.index - 1) : 0;
+    const spread = prevCode === 46 && sanitized.slice(Math.max(0, match.index - 3), match.index) === '...';
+    if ((prevCode === 46 && !spread) || isIdentPartCode(prevCode)) continue;
+    candidates.push(match);
+  }
+  if (candidates.length === 0) return [];
+  const stripped = stripTypeScriptView(text, sanitized);
+  const specs = [];
+  for (const match of candidates) {
+    if (stripped !== null && stripped.slice(match.index, match.index + 6) !== 'import') continue;
+    const [start, stop] = match.indices[2];
+    const spec = text.slice(start, stop);
+    if (spec.startsWith('.')) specs.push(spec);
+  }
+  return specs;
 }
 
 function resolveEtsModule(target, etsFileSet) {
@@ -891,6 +1020,7 @@ export function scanArchitectureMetrics(repoRoot) {
       text,
       sanitized,
       ...staticModuleStatements(text, sanitized),
+      dynamicSpecs: dynamicModuleSpecs(text, sanitized),
       profile: buildMutationProfile(sanitized),
     };
   });
@@ -931,7 +1061,7 @@ export function scanArchitectureMetrics(repoRoot) {
   };
 
   // Pass 1: collect imports, layer edges, cross-feature edges, catches, and file-local invariants.
-  for (const { rel, text, sanitized, statements } of relEntries) {
+  for (const { rel, text, sanitized, statements, dynamicSpecs } of relEntries) {
     const relDir = posix.dirname(rel);
 
     const lineCount = countLines(text);
@@ -973,7 +1103,7 @@ export function scanArchitectureMetrics(repoRoot) {
     }
 
     const codeText = stripComments(text);
-    for (const { spec } of statements) {
+    for (const spec of [...statements.map(statement => statement.spec), ...dynamicSpecs]) {
       if (!spec.startsWith('.')) continue;
       const target = posix.normalize(relDir === '.' ? spec : posix.join(relDir, spec));
       if (rel !== 'common/BuildProfileFacade.ets' && BUILD_PROFILE_TARGET_RE.test(target)) {
@@ -1100,6 +1230,14 @@ export function scanArchitectureMetrics(repoRoot) {
         if (resolvedAny && resolvedAny !== rel) anyImportersByRel.get(resolvedAny)?.add(rel);
       }
       if (!typeOnly) recordValueTarget(spec);
+    }
+    for (const spec of dynamicSpecs) {
+      const target = posix.normalize(relDir === '.' ? spec : posix.join(relDir, spec));
+      if (target !== '..' && !target.startsWith('../')) {
+        const resolvedAny = resolveEtsModule(target, etsFileSet);
+        if (resolvedAny && resolvedAny !== rel) anyImportersByRel.get(resolvedAny)?.add(rel);
+      }
+      recordValueTarget(spec);
     }
   }
 

@@ -45,7 +45,7 @@ const hooks = registerStrictHarmonyHooks({
   },
 });
 
-const { classifyRemoteReadingCommandFailure, isRemoteReadingCacheFallbackEligible } =
+const { classifyRemoteReadingCommandFailure, isRemoteReadingCacheRecoveryEligible } =
   await import('../../entry/src/main/ets/common/reading/RemoteReadingContract.ts');
 const { BookmarkOperationIntentStore, ReadingOperationPendingError } =
   await import('../../entry/src/main/ets/features/reading/application/ReadingLegacyOperationDrain.ts');
@@ -95,7 +95,7 @@ test('RemoteReadingContract preserves non-fallback failure categories so cache f
       }),
     );
     assert.equal(err.category, category);
-    assert.equal(isRemoteReadingCacheFallbackEligible(err), false, `${category} must never fall back to cache`);
+    assert.equal(isRemoteReadingCacheRecoveryEligible(err), false, `${category} must never trigger cache recovery or fallback`);
   }
 });
 

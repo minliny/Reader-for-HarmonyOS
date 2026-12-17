@@ -133,21 +133,6 @@ export function resolveMangaBoundaryTurnDirection(input: MangaBoundaryPullEndInp
   return 0;
 }
 
-export interface MangaPanOffset {
-  readonly panX: number;
-  readonly panY: number;
-}
-
-export interface MangaPanClampInput {
-  readonly panX: number;
-  readonly panY: number;
-  readonly zoom: number;
-  readonly viewportWidth: number;
-  readonly viewportHeight: number;
-  readonly contentWidth?: number;
-  readonly contentHeight?: number;
-}
-
 export interface MangaScaledContentSize {
   readonly width: number;
   readonly height: number;
@@ -203,13 +188,6 @@ export function clampMangaPanAxis(
   const maxPan = Math.max(0, (scaled - vp) / 2);
   const raw = Number.isFinite(offset) ? offset : 0;
   return clampSymmetric(raw, maxPan);
-}
-
-export function clampMangaPanOffset(input: MangaPanClampInput): MangaPanOffset {
-  return {
-    panX: clampMangaPanAxis(input.panX, input.zoom, input.viewportWidth, input.contentWidth),
-    panY: clampMangaPanAxis(input.panY, input.zoom, input.viewportHeight, input.contentHeight),
-  };
 }
 
 /**

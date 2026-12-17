@@ -374,3 +374,39 @@ test('ratchet does not swallow side-effect platform import between export const 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('ratchet counts literal dynamic imports as value edges while keeping type positions and enum type-only imports clean', () => {
+  const dir = makeSyntheticRepo({
+    'features/search/presentation/Results.ts': 'export type Row = number;\nexport const key = 1;\n',
+    'features/search/application/Clean.ts': 'export const ok = 1;\n',
+  });
+  try {
+    const baseline = scanArchitectureMetrics(dir);
+    assert.equal(checkArchitectureRatchet(dir, baseline).ok, true);
+    writeFileSync(
+      join(dir, 'entry/src/main/ets/features/search/application/Runtime.ts'),
+      "export const load = () => import('../presentation/Results');\n",
+    );
+    writeFileSync(
+      join(dir, 'entry/src/main/ets/features/search/application/TypeOnly.ts'),
+      "export type Picked = import('../presentation/Results').Row;\n",
+    );
+    writeFileSync(
+      join(dir, 'entry/src/main/ets/features/search/application/EnumTypeOnly.ts'),
+      'export enum Mode { A }\n' +
+      "export type Picked = import('../presentation/Results').Row;\n" +
+      'export const used = Mode.A;\n',
+    );
+    const metrics = scanArchitectureMetrics(dir);
+    assert.deepEqual(metrics.invariants.featureApplicationToPresentation.edges, [
+      'features/search/application/Runtime.ts -> features/search/presentation/Results.ts',
+    ]);
+    const regressed = checkArchitectureRatchet(dir, baseline);
+    assert.equal(regressed.ok, false);
+    assert.ok(regressed.violations.some(v => v.includes('featureApplicationToPresentation') &&
+      v.includes('features/search/application/Runtime.ts -> features/search/presentation/Results.ts')));
+    assert.ok(!regressed.violations.some(v => v.includes('TypeOnly')));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

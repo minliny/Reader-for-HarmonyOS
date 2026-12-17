@@ -40,17 +40,14 @@ import { SourceActionDock } from './SourceActionDock';
 import { collectSourceExpectedVersions } from '../application/SourceCatalogPolicy';
 import {
   collectDisableExpectedVersions,
-  resolveSourceCheckEmptyState,
-  resolveSourceCheckFooterState,
+  emptySourceCheckSheetView,
+  projectSourceCheckSheetView,
   resolveSourceCheckKeyword,
   SOURCE_CHECK_DEPTH_LABELS,
   SOURCE_CHECK_KEYWORD_PRESETS,
   sourceCheckConfigSummary,
-  sourceCheckFailureBreakdownText,
   sourceCheckSheetRowChanged,
   sourceCheckSheetRowKey,
-  summarizeSourceCheckItems,
-  type SourceCheckEmptyState,
   type SourceCheckFilter,
   type SourceCheckFooterState,
   type SourceCheckItemState,
@@ -59,27 +56,9 @@ import {
   type SourceCheckSessionListener,
   type SourceCheckSessionSnapshot,
   type SourceCheckSheetRow,
-  type SourceCheckSummary,
+  type SourceCheckSheetView,
 } from '../application/SourceCheckSession';
 import type { SourceOrchestrator, SourceToggleBatchResult } from '../application/SourceOrchestrator';
-
-const EMPTY_CHECK_SUMMARY: SourceCheckSummary = summarizeSourceCheckItems([]);
-const EMPTY_CHECK_FOOTER: SourceCheckFooterState = resolveSourceCheckFooterState({
-  running: false,
-  rechecking: false,
-  toggling: false,
-  busy: false,
-  batchMode: false,
-  total: 0,
-  done: 0,
-  recheckCount: 0,
-});
-const EMPTY_CHECK_EMPTY_STATE: SourceCheckEmptyState = resolveSourceCheckEmptyState(
-  'all',
-  EMPTY_CHECK_SUMMARY,
-  false,
-  '',
-);
 
 @Component
 struct SourceCheckFilterChip {
@@ -503,7 +482,7 @@ export struct SourceCheckSheet {
   @Prop @Watch('onUiStateChanged') reduceMotion: boolean = false;
   @Prop @Watch('onUiStateChanged') busy: boolean = false;
   @Prop @Watch('onUiStateChanged') blocked: boolean = false;
-  @Prop identity: string = '';
+  @Prop @Watch('onSessionInputsChanged') identity: string = '';
   @Prop @Watch('onSessionInputsChanged') checkIds: string[] = [];
   @Prop @Watch('onSourcesChanged') sources: BookSource[] = [];
   @Prop errorMessage: string = '';
@@ -514,31 +493,18 @@ export struct SourceCheckSheet {
   onTogglingChange: (toggling: boolean) => void = (): void => {};
   onClose: () => void = (): void => {};
 
-  @State private checkMode: number = 0;
-  @State private checkDepth: number = 1;
-  @State private checkKeyword: string = '';
-  @State private cfgOpen: boolean = false;
-  @State private running: boolean = false;
-  @State private recheckingId: string = '';
+  @State private view: SourceCheckSheetView = emptySourceCheckSheetView();
   @State private toggling: boolean = false;
-  @State private currentStage: string = '';
-  @State private filter: SourceCheckFilter = 'all';
-  @State private expandedId: string = '';
-  @State private logsExpandedId: string = '';
-  @State private runError: string = '';
   @State private toggleError: string = '';
-  @State private singleDurationText: string = '';
-  @State private summary: SourceCheckSummary = EMPTY_CHECK_SUMMARY;
-  @State private batchMode: boolean = false;
-  @State private footerView: SourceCheckFooterState = EMPTY_CHECK_FOOTER;
-  @State private emptyStateView: SourceCheckEmptyState = EMPTY_CHECK_EMPTY_STATE;
-  @State private visibleRowCount: number = 0;
   @State private scrollCancelSeq: number = 0;
 
   private items: SourceCheckItemState[] = [];
   private boundSession: SourceCheckSession | undefined = undefined;
   private boundSessionKey: string = '';
+  private boundIdentity: string = '';
   private wasRunningInSession: boolean = false;
+  private rebindPending: boolean = false;
+  private toggleRevision: number = 0;
   private readonly rows = new ReaderArrayDataSource<SourceCheckSheetRow>();
   private readonly transientFeedback = new ReaderTransientFeedback();
   private checkGeneration: number = 0;
@@ -555,6 +521,7 @@ export struct SourceCheckSheet {
   aboutToDisappear(): void {
     this.mounted = false;
     this.scrollCancelSeq += 1;
+    this.toggleRevision += 1;
     this.detachBoundSession();
     this.toggling = false;
     this.onTogglingChange(false);
@@ -577,36 +544,40 @@ export struct SourceCheckSheet {
       this.boundSession = undefined;
     }
     this.boundSessionKey = '';
+    this.boundIdentity = '';
     this.wasRunningInSession = false;
     this.toggleError = '';
+    this.toggleRevision += 1;
+  }
+
+  private scheduleRebind(): void {
+    if (this.rebindPending) return;
+    this.rebindPending = true;
+    void Promise.resolve().then((): void => {
+      this.rebindPending = false;
+      if (this.mounted && this.visible && this.boundSession === undefined) {
+        this.onSessionInputsChanged();
+      }
+    });
   }
 
   private applySessionSnapshot(snap: SourceCheckSessionSnapshot): void {
     if (!this.mounted || !this.visible) return;
     const wasRunning = this.wasRunningInSession;
-    const nextRunning = snap.running;
-    this.wasRunningInSession = nextRunning;
     this.checkGeneration = snap.runGeneration;
     this.items = snap.items;
-    this.summary = snap.summary;
-    this.running = snap.running;
-    this.recheckingId = snap.recheckingId;
-    this.currentStage = snap.currentStage;
-    this.runError = snap.runError;
-    this.batchMode = snap.batchMode;
-    this.singleDurationText = snap.batchMode ? '' : (snap.rows[0]?.durationText ?? '');
-    this.checkMode = snap.config.mode === 'explore' ? 1 : 0;
-    this.checkDepth = snap.config.depthIndex;
-    this.checkKeyword = snap.config.keyword;
-    this.filter = snap.view.filter;
-    this.expandedId = snap.view.expandedId;
-    this.logsExpandedId = snap.view.logsExpandedId;
-    this.cfgOpen = snap.view.cfgOpen;
-    this.footerView = snap.footerState;
-    this.emptyStateView = resolveSourceCheckEmptyState(snap.view.filter, snap.summary, snap.running, snap.recheckingId);
-    this.visibleRowCount = snap.rows.length;
+    this.view = projectSourceCheckSheetView(snap);
     this.rows.syncRows(snap.rows, sourceCheckSheetRowKey, sourceCheckSheetRowChanged);
-    if (wasRunning && !nextRunning && snap.lastRunDisposition === 'completed') {
+    if (snap.retired) {
+      this.detachBoundSession();
+      this.toggling = false;
+      this.onTogglingChange(false);
+      this.transientFeedback.reset();
+      this.scheduleRebind();
+      return;
+    }
+    this.wasRunningInSession = snap.running;
+    if (wasRunning && !snap.running && snap.lastRunDisposition === 'completed') {
       this.onRunFinished();
     }
   }
@@ -615,7 +586,7 @@ export struct SourceCheckSheet {
     if (!this.mounted) return;
     const session = this.visible && this.checkIds.length > 0 ? this.host()?.checkSession() : undefined;
     if (session === undefined) {
-      if (this.boundSession !== undefined || this.boundSessionKey.length > 0) {
+      if (this.boundSession !== undefined || this.boundSessionKey.length > 0 || this.boundIdentity.length > 0) {
         this.scrollCancelSeq += 1;
         this.detachBoundSession();
         this.toggling = false;
@@ -625,13 +596,16 @@ export struct SourceCheckSheet {
       return;
     }
     const nextKey = JSON.stringify(this.checkIds);
-    if (this.boundSession === session && this.boundSessionKey === nextKey) return;
-    if (this.boundSession !== undefined && this.boundSession !== session) {
+    if (this.boundSession === session && this.boundSessionKey === nextKey &&
+      this.boundIdentity === this.identity) return;
+    if (this.boundSession !== undefined) {
       this.boundSession.detachView(this.sessionListener);
     }
     this.boundSession = session;
     this.boundSessionKey = nextKey;
+    this.boundIdentity = this.identity;
     this.scrollCancelSeq += 1;
+    this.toggleRevision += 1;
     this.toggling = false;
     this.toggleError = '';
     this.onTogglingChange(false);
@@ -643,22 +617,32 @@ export struct SourceCheckSheet {
   }
 
   private onUiStateChanged(): void {
-    if (!this.mounted || !this.visible || this.boundSession === undefined) return;
+    if (!this.mounted || !this.visible) return;
+    if (this.boundSession === undefined) {
+      // Recover a pending rebind on the next existing UI input instead of polling.
+      this.onSessionInputsChanged();
+      return;
+    }
     const snap = this.boundSession.attachView(undefined, this.projectionOptions());
     this.applySessionSnapshot(snap);
   }
 
   private onSourcesChanged(): void {
-    if (!this.mounted || !this.visible || this.boundSession === undefined) return;
+    if (!this.mounted || !this.visible) return;
+    if (this.boundSession === undefined) {
+      // Recover a pending rebind on the next existing source input instead of polling.
+      this.onSessionInputsChanged();
+      return;
+    }
     this.boundSession.updateSources(this.sources);
   }
 
   private isBatchMode(): boolean {
-    return this.batchMode;
+    return this.view.batchMode;
   }
 
   private isBusy(): boolean {
-    return this.running || this.recheckingId.length > 0 || this.toggling || this.busy;
+    return this.view.running || this.view.recheckingId.length > 0 || this.toggling || this.busy;
   }
 
   private canClose(): boolean {
@@ -721,7 +705,7 @@ export struct SourceCheckSheet {
   // to every failed source, because network, login, storage, request and
   // unsupported-capability failures do not prove the rule is broken.
   private batchDisableLabel(): string {
-    return `禁用失效项 (${this.summary.recommendedDisableIds.length})`;
+    return `禁用失效项 (${this.view.summary.recommendedDisableIds.length})`;
   }
 
   private setToggling(value: boolean): void {
@@ -736,7 +720,7 @@ export struct SourceCheckSheet {
 
   private onRunFinished(): void {
     if (!this.mounted || !this.visible || !this.isCurrent() || !this.isBatchMode()) return;
-    const targetIds = this.summary.recommendedDisableIds;
+    const targetIds = this.view.summary.recommendedDisableIds;
     if (targetIds.length === 0 || this.blocked) return;
     const generation = this.checkGeneration;
     const message = `${targetIds.length} 个规则失效书源仍在启用`;
@@ -751,7 +735,7 @@ export struct SourceCheckSheet {
           label: '禁用失效项',
           onAction: (): void => {
             if (this.checkGeneration === generation && this.acceptsAction()) {
-              const liveIds = targetIds.filter((id: string): boolean => this.summary.recommendedDisableIds.includes(id));
+              const liveIds = targetIds.filter((id: string): boolean => this.view.summary.recommendedDisableIds.includes(id));
               if (liveIds.length > 0) {
                 void this.disableSources(liveIds);
               }
@@ -772,21 +756,25 @@ export struct SourceCheckSheet {
     expectedSourceVersions?: Record<string, string>,
   ): Promise<void> {
     const orchestrator = this.host();
+    const identity = this.identity;
     if (!this.mounted || !this.visible || !this.isCurrent() ||
       orchestrator === undefined || this.isBusy() || this.blocked || targetIds.length === 0) return;
     const generation = this.checkGeneration;
+    const action = ++this.toggleRevision;
     this.toggleError = '';
     this.onError('');
     this.setToggling(true);
     try {
       const result = await orchestrator.setEnabled(
-        this.identity,
+        identity,
         targetIds,
         nextEnabled,
         true,
         expectedSourceVersions,
       );
-      if (!this.mounted || !this.visible || !this.isCurrent() || this.checkGeneration !== generation) return;
+      if (!this.mounted || !this.visible || !this.isCurrent() ||
+        this.identity !== identity || this.host() !== orchestrator ||
+        this.checkGeneration !== generation || this.toggleRevision !== action) return;
       if (result.blocked) {
         this.toggleError = blockedMessage;
         return;
@@ -798,7 +786,7 @@ export struct SourceCheckSheet {
         this.onError(result.errorMessage);
       }
     } finally {
-      if (this.mounted && this.checkGeneration === generation) {
+      if (this.mounted && this.toggleRevision === action && this.identity === identity) {
         this.setToggling(false);
       }
     }
@@ -906,30 +894,16 @@ export struct SourceCheckSheet {
     );
   }
 
-  private headerAccessoryText(): string {
-    if (this.isBatchMode()) {
-      return `${this.summary.done}/${this.summary.total}`;
-    }
-    if (this.singleDurationText.length > 0) {
-      return this.singleDurationText;
-    }
-    return this.running ? '检测中' : '';
-  }
-
-  private failureBreakdownText(): string {
-    return sourceCheckFailureBreakdownText(this.summary);
-  }
-
   private effectiveError(): string {
-    if (this.runError.length > 0) return this.runError;
+    if (this.view.runError.length > 0) return this.view.runError;
     if (this.toggleError.length > 0) return this.toggleError;
     return this.errorMessage;
   }
 
   @Builder
   private headerAccessory() {
-    if (this.headerAccessoryText().length > 0) {
-      Text(this.headerAccessoryText())
+    if (this.view.headerAccessoryText.length > 0) {
+      Text(this.view.headerAccessoryText)
         .fontSize(12)
         .lineHeight('16fp')
         .fontWeight(FontWeight.Medium)
@@ -953,19 +927,11 @@ export struct SourceCheckSheet {
     });
   }
 
-  private configEditable(): boolean {
-    return !this.running && this.recheckingId.length === 0;
-  }
-
-  private hasCustomConfig(): boolean {
-    return this.checkMode !== 0 || this.checkDepth !== 1 || resolveSourceCheckKeyword(this.checkKeyword).length > 0;
-  }
-
   @Builder
   private configSection() {
     Column({ space: 8 }) {
       Row({ space: 8 }) {
-        Text(sourceCheckConfigSummary(this.checkMode === 0 ? 'search' : 'explore', this.checkDepth, this.checkKeyword))
+        Text(sourceCheckConfigSummary(this.view.mode, this.view.depthIndex, this.view.keyword))
           .layoutWeight(1)
           .fontSize(12.5)
           .lineHeight('17fp')
@@ -977,15 +943,15 @@ export struct SourceCheckSheet {
             ReaderSymbolIcon({
               symbol: readerUiSymbol('filter'),
               iconSize: 14,
-              iconColor: readerAppColor(this.cfgOpen || this.hasCustomConfig() ? 'TOK_PRIMARY_DARK' : 'TOK_MUTED', this.scheme),
+              iconColor: readerAppColor(this.view.cfgOpen || this.view.hasCustomConfig ? 'TOK_PRIMARY_DARK' : 'TOK_MUTED', this.scheme),
             });
-            Text(this.cfgOpen ? '收起' : '筛选')
+            Text(this.view.cfgOpen ? '收起' : '筛选')
               .fontSize(12)
               .lineHeight('16fp')
               .halfLeading(true)
               .fontWeight(FontWeight.Medium)
-              .fontColor(readerAppColor(this.cfgOpen || this.hasCustomConfig() ? 'TOK_PRIMARY_DARK' : 'TOK_MUTED', this.scheme));
-            if (this.hasCustomConfig()) {
+              .fontColor(readerAppColor(this.view.cfgOpen || this.view.hasCustomConfig ? 'TOK_PRIMARY_DARK' : 'TOK_MUTED', this.scheme));
+            if (this.view.hasCustomConfig) {
               Row().width(6).height(6).borderRadius(3).backgroundColor(readerAppColor('TOK_DANGER', this.scheme));
             }
           }.alignItems(VerticalAlign.Center);
@@ -997,18 +963,18 @@ export struct SourceCheckSheet {
           .padding({ left: 12, right: 12 })
           .responseRegion(readerUnionTouchRegion('100%', resolveSourceControlHeight('filterChip', this.fontScale)))
           .attributeModifier(new ReaderPressFeedback(
-            readerAppColor(this.cfgOpen || this.hasCustomConfig() ? 'TOK_PRIMARY_SOFT' : 'TOK_SURFACE_FIELD', this.scheme),
-            this.scheme, 'native', 'native', this.configEditable()))
-          .enabled(this.configEditable())
-          .accessibilitySelected(this.cfgOpen)
+            readerAppColor(this.view.cfgOpen || this.view.hasCustomConfig ? 'TOK_PRIMARY_SOFT' : 'TOK_SURFACE_FIELD', this.scheme),
+            this.scheme, 'native', 'native', this.view.configEditable))
+          .enabled(this.view.configEditable)
+          .accessibilitySelected(this.view.cfgOpen)
           .onClick((): void => {
-            if (this.configEditable()) {
-              this.boundSession?.setCfgOpen(!this.cfgOpen);
+            if (this.view.configEditable) {
+              this.boundSession?.setCfgOpen(!this.view.cfgOpen);
             }
           });
       }.width('100%').alignItems(VerticalAlign.Center);
 
-      if (this.cfgOpen) {
+      if (this.view.cfgOpen) {
         Column({ space: 10 }) {
           Column({ space: 6 }) {
             Text('检测方式')
@@ -1020,8 +986,8 @@ export struct SourceCheckSheet {
               ForEach([0, 1], (idx: number): void => {
                 SourceCheckConfigChip({
                   label: idx === 0 ? '搜索' : '发现',
-                  selected: this.checkMode === idx,
-                  enabledChip: this.configEditable(),
+                  selected: this.view.mode === (idx === 0 ? 'search' : 'explore'),
+                  enabledChip: this.view.configEditable,
                   scheme: this.scheme,
                   fontScale: this.fontScale,
                   onSelect: (): void => {
@@ -1042,8 +1008,8 @@ export struct SourceCheckSheet {
               ForEach(SOURCE_CHECK_DEPTH_LABELS.slice(), (label: string, idx: number): void => {
                 SourceCheckConfigChip({
                   label,
-                  selected: this.checkDepth === idx,
-                  enabledChip: this.configEditable(),
+                  selected: this.view.depthIndex === idx,
+                  enabledChip: this.view.configEditable,
                   scheme: this.scheme,
                   fontScale: this.fontScale,
                   onSelect: (): void => {
@@ -1054,10 +1020,10 @@ export struct SourceCheckSheet {
             }.width('100%');
           }.width('100%').alignItems(HorizontalAlign.Start);
 
-          if (this.checkMode === 0) {
+          if (this.view.mode === 'search') {
             Column({ space: 6 }) {
-              TextInput({ text: this.checkKeyword, placeholder: '检测关键字（留空使用书源默认）' })
-                .enabled(this.configEditable())
+              TextInput({ text: this.view.keyword, placeholder: '检测关键字（留空使用书源默认）' })
+                .enabled(this.view.configEditable)
                 .height(resolveSourceControlHeight('formInput', this.fontScale))
                 .borderRadius(SOURCE_FORM_INPUT_RADIUS)
                 .padding({ left: 12, right: 12 })
@@ -1072,8 +1038,8 @@ export struct SourceCheckSheet {
                 ForEach(SOURCE_CHECK_KEYWORD_PRESETS.slice(), (preset: string): void => {
                   SourceCheckConfigChip({
                     label: preset,
-                    selected: resolveSourceCheckKeyword(this.checkKeyword) === resolveSourceCheckKeyword(preset),
-                    enabledChip: this.configEditable(),
+                    selected: resolveSourceCheckKeyword(this.view.keyword) === resolveSourceCheckKeyword(preset),
+                    enabledChip: this.view.configEditable,
                     scheme: this.scheme,
                     fontScale: this.fontScale,
                     onSelect: (): void => {
@@ -1104,8 +1070,8 @@ export struct SourceCheckSheet {
         Row({ space: 6 }) {
           SourceCheckFilterChip({
             filterId: 'all',
-            label: `全部 ${this.summary.total}`,
-            selected: this.filter === 'all',
+            label: `全部 ${this.view.summary.total}`,
+            selected: this.view.filter === 'all',
             enabledChip: true,
             scheme: this.scheme,
             fontScale: this.fontScale,
@@ -1115,9 +1081,9 @@ export struct SourceCheckSheet {
           });
           SourceCheckFilterChip({
             filterId: 'fail',
-            label: `未通过 ${this.summary.failed}`,
-            selected: this.filter === 'fail',
-            enabledChip: this.summary.failed > 0 || this.filter === 'fail',
+            label: `未通过 ${this.view.summary.failed}`,
+            selected: this.view.filter === 'fail',
+            enabledChip: this.view.summary.failed > 0 || this.view.filter === 'fail',
             scheme: this.scheme,
             fontScale: this.fontScale,
             onSelect: (id: SourceCheckFilter): void => {
@@ -1126,9 +1092,9 @@ export struct SourceCheckSheet {
           });
           SourceCheckFilterChip({
             filterId: 'pass',
-            label: `通过 ${this.summary.passed}`,
-            selected: this.filter === 'pass',
-            enabledChip: this.summary.passed > 0 || this.filter === 'pass',
+            label: `通过 ${this.view.summary.passed}`,
+            selected: this.view.filter === 'pass',
+            enabledChip: this.view.summary.passed > 0 || this.view.filter === 'pass',
             scheme: this.scheme,
             fontScale: this.fontScale,
             onSelect: (id: SourceCheckFilter): void => {
@@ -1142,16 +1108,16 @@ export struct SourceCheckSheet {
       .scrollable(ScrollDirection.Horizontal)
       .scrollBar(BarState.Off);
 
-      if (!this.running && this.recheckingId.length === 0 && this.summary.failed > 0) {
+      if (!this.view.running && this.view.recheckingId.length === 0 && this.view.summary.failed > 0) {
         Row({ space: 8 }) {
           Column({ space: 2 }) {
-            Text(`${this.summary.failed} 个书源未通过检测`)
+            Text(`${this.view.summary.failed} 个书源未通过检测`)
               .fontSize(12.5)
               .lineHeight('17fp')
               .fontWeight(FontWeight.Medium)
               .fontColor(readerAppColor('TOK_INK', this.scheme));
-            if (this.failureBreakdownText().length > 0) {
-              Text(this.failureBreakdownText())
+            if (this.view.failureBreakdownText.length > 0) {
+              Text(this.view.failureBreakdownText)
                 .fontSize(11)
                 .lineHeight('15fp')
                 .maxLines(2)
@@ -1160,7 +1126,7 @@ export struct SourceCheckSheet {
             }
           }.layoutWeight(1).alignItems(HorizontalAlign.Start);
 
-          if (this.summary.recommendedDisableIds.length > 0 && !this.blocked) {
+          if (this.view.summary.recommendedDisableIds.length > 0 && !this.blocked) {
             ReaderButton({
               label: this.batchDisableLabel(),
               variant: 'danger',
@@ -1170,7 +1136,7 @@ export struct SourceCheckSheet {
               actionEnabled: !this.isBusy(),
               onAction: (): void => {
                 if (this.acceptsAction()) {
-                  void this.disableSources(this.summary.recommendedDisableIds);
+                  void this.disableSources(this.view.summary.recommendedDisableIds);
                 }
               },
             });
@@ -1184,14 +1150,14 @@ export struct SourceCheckSheet {
         .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) });
       }
 
-      if (!this.running && this.recheckingId.length === 0 && this.summary.notSupported > 0) {
+      if (!this.view.running && this.view.recheckingId.length === 0 && this.view.summary.notSupported > 0) {
         Row({ space: 8 }) {
           ReaderSymbolIcon({
             symbol: readerUiSymbol('info'),
             iconSize: 13,
             iconColor: readerAppColor('TOK_MUTED', this.scheme),
           });
-          Text(`${this.summary.notSupported} 个书源当前能力不支持纯文本校验，不计入失败`)
+          Text(`${this.view.summary.notSupported} 个书源当前能力不支持纯文本校验，不计入失败`)
             .layoutWeight(1)
             .fontSize(11.5)
             .lineHeight('16fp')
@@ -1221,12 +1187,12 @@ export struct SourceCheckSheet {
           ReaderPageState({ variant: 'inline', message: this.effectiveError(), padded: false });
         }.width('100%').padding({ left: 20, right: 20, top: 8 });
       }
-      if (this.visibleRowCount === 0) {
+      if (this.view.visibleRowCount === 0) {
         Column() {
           ReaderPageState({
             variant: 'inline',
-            title: this.emptyStateView.title,
-            message: this.emptyStateView.message,
+            title: this.view.emptyState.title,
+            message: this.view.emptyState.message,
             padded: false,
           });
         }.width('100%').layoutWeight(1).padding({ left: 20, right: 20, top: 24, bottom: 24 });
@@ -1268,7 +1234,7 @@ export struct SourceCheckSheet {
   }
 
   private footerState(): SourceCheckFooterState {
-    return this.footerView;
+    return this.view.footerState;
   }
 
   @Builder

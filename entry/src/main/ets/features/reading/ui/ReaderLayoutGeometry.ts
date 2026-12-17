@@ -766,7 +766,3 @@ export function resolveReaderControlLayout(
   }
   return snapshot;
 }
-
-export function createDefaultReaderControlLayout(): ReaderControlLayoutSnapshot {
-  return resolveReaderControlLayout(0, 0, false, createDefaultReaderWindowMetrics());
-}

@@ -187,13 +187,6 @@ export class ReadingPaginationPrefix {
     return this.startsAtRequest(chapterStartRequest) && this.prependedReversed.length === 0;
   }
 
-  /** The exact original measurement bounds, without exposing stored facts. */
-  observationForRequest(requestScalar: number): ReadingPaginationPrefixObservation | undefined {
-    validateAnchor(requestScalar);
-    const index = this.exactRequestIndex(requestScalar);
-    return index < 0 ? undefined : copyPrefixObservation(this.observationAt(index));
-  }
-
   observationForPageStart(startScalar: number): ReadingPaginationPrefixObservation | undefined {
     const index = this.exactPageStartIndex(startScalar);
     return index < 0 ? undefined : copyPrefixObservation(this.observationAt(index));
@@ -250,17 +243,6 @@ export class ReadingPaginationPrefix {
   containsAnchor(anchorScalar: number): boolean {
     const index = this.pageIndexAtOrBefore(anchorScalar);
     return index >= 0 && anchorScalar < this.observationAt(index).endScalarExclusive;
-  }
-
-  /**
-   * Exact request that produced the page before the page containing `anchor`.
-   * This is derived from continuous layout observations, never navigation
-   * history. The first measured page intentionally has no predecessor here.
-   */
-  previousRequestForAnchor(anchorScalar: number): number | undefined {
-    const index = this.pageIndexAtOrBefore(anchorScalar);
-    return index > 0 && anchorScalar < this.observationAt(index).endScalarExclusive ?
-      this.observationAt(index - 1).requestScalar : undefined;
   }
 
   /** Local array offset, not a chapter-wide ordinal unless canonical. */

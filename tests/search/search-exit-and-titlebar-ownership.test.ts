@@ -60,7 +60,6 @@ const hooks = registerStrictHarmonyHooks({
 
 const { ReaderNavigation } = await import('../../entry/src/main/ets/app/navigation/ReaderNavigation.ts');
 const {
-  readerRootTitleBarActionKind,
   resolveReaderRootTitleBarActionOwnership,
 } = await import('../../entry/src/main/ets/app/navigation/ReaderRootTitleBarActionPolicy.ts');
 const { normalizeReaderNavigationPreferences } = await import('../../entry/src/main/ets/common/HarmonyCapabilityPolicy.ts');
@@ -84,7 +83,6 @@ interface HarnessState {
     mode: string;
     action: string;
     host: string;
-    nativeKind: string;
   }>;
 }
 
@@ -151,14 +149,12 @@ function createHarness() {
       modalPresented: false,
     };
     const ownership = resolveReaderRootTitleBarActionOwnership(input);
-    const nativeKind = readerRootTitleBarActionKind(input);
     state.ownershipSamples.push({
       stage,
       route: visibleRoute,
       mode: search.mode,
       action: ownership.action,
       host: ownership.host,
-      nativeKind,
     });
   };
 
@@ -270,9 +266,9 @@ test('search back converges keyboard -> temporary -> atomic returnToBookshelf wi
       `unexpected floatingFallback during search+idle at ${sample.stage}`,
     );
     assert.equal(
-      sample.nativeKind !== 'none' && sample.host === 'floatingFallback',
-      false,
-      `native title bar and floating fallback cannot both be active at ${sample.stage}`,
+      sample.action === 'none',
+      sample.host === 'none',
+      `ownership action and host must agree at ${sample.stage}`,
     );
   }
   const finalSample = h.state.ownershipSamples.at(-1);
@@ -282,7 +278,6 @@ test('search back converges keyboard -> temporary -> atomic returnToBookshelf wi
     mode: 'idle',
     action: 'bookshelf',
     host: 'nativeTitleBar',
-    nativeKind: 'bookshelf',
   });
 });
 

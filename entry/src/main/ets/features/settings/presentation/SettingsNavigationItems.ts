@@ -41,7 +41,3 @@ export function settingsNavigationGroups(syncEnabled: boolean = isReaderProductS
     ] },
   ];
 }
-
-export function settingsNavigationItems(): SettingsNavigationItem[] {
-  return settingsNavigationGroups().flatMap(group => group.items);
-}

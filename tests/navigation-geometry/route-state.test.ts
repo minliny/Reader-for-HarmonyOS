@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { ReaderNavigation, retainedReaderRoute, type ReaderBackTarget } from '../../entry/src/main/ets/app/navigation/ReaderNavigation.ts';
 import { APP_OVERLAY_BACK_ORDER, APP_OVERLAY_LAYERS, appOverlayZIndex } from '../../entry/src/main/ets/app/navigation/AppOverlayLayerOrder.ts';
 import { isReaderProductSurfaceEnabled } from '../../entry/src/main/ets/app/ReaderProductScope.ts';
-import { settingsNavigationGroups, settingsNavigationItems } from '../../entry/src/main/ets/features/settings/presentation/SettingsNavigationItems.ts';
+import { settingsNavigationGroups } from '../../entry/src/main/ets/features/settings/presentation/SettingsNavigationItems.ts';
 
 test('only the admitted detail route can open and return from its directory', () => {
   const navigation = new ReaderNavigation();
@@ -38,7 +38,8 @@ test('Settings groups preserve their order and show a single backup entry for ea
   assert.equal(isReaderProductSurfaceEnabled('sync'), false);
   assert.equal(isReaderProductSurfaceEnabled('wideNavigationRail'), true);
   assert.deepEqual(groups.map(group => [group.label, group.items.map(item => item.id)]), expectedL0);
-  assert.deepEqual(settingsNavigationItems(), groups.flatMap(group => group.items));
+  assert.deepEqual(groups.flatMap(group => group.items).map(item => item.id),
+    ['general', 'bookshelfSettings', 'source', 'rulesManagement', 'downloads', 'backup', 'about']);
   assert.equal(groups[1].items[1].label, '规则与订阅');
   assert.equal(groups[2].items[1].label, '备份与恢复');
 

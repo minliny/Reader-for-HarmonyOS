@@ -13,7 +13,7 @@ const hooks = registerStrictHarmonyHooks({
 
 const {
   classifyRemoteReadingCommandFailure,
-  isRemoteReadingCacheFallbackEligible,
+  isRemoteReadingCacheRecoveryEligible,
   RemoteReadingGatewayError,
 } =
   await import('../../entry/src/main/ets/common/reading/RemoteReadingContract.ts');
@@ -224,20 +224,17 @@ test('RemoteReadingContract classifies SOURCE_DISABLED/EMPTY categories and skip
     'SOURCE_CONTENT_EMPTY',
     'SOURCE_PARSE_FAILED',
     'LOCAL_BOOK_UNMATERIALIZED',
+    'SOURCE_HTTP_FAILED',
   ] as const) {
     assert.equal(
-      isRemoteReadingCacheFallbackEligible(new RemoteReadingSourceError(kind, `err ${kind}`, 'chapter.content')),
+      isRemoteReadingCacheRecoveryEligible(new RemoteReadingSourceError(kind, `err ${kind}`, 'chapter.content')),
       false,
-      `expected cache fallback disabled for ${kind}`,
+      `expected cache recovery disabled for ${kind}`,
     );
   }
-  assert.equal(
-    isRemoteReadingCacheFallbackEligible(new RemoteReadingSourceError('SOURCE_HTTP_FAILED', 'http 503', 'chapter.content')),
-    true,
-  );
 });
 
-test('classifyRemoteReadingCommandFailure preserves non-fallback failure categories and PROCESSING_CONTEXT_STALE recoveryHint', () => {
+test('BookAcquisitionCoordinator and classifyRemoteReadingCommandFailure block fallback on non-recovery categories and keep PROCESSING_CONTEXT_STALE recoveryHint', async () => {
   for (const cat of [
     'LOCAL_BOOK_UNMATERIALIZED',
     'SOURCE_UNAVAILABLE',
@@ -249,7 +246,45 @@ test('classifyRemoteReadingCommandFailure preserves non-fallback failure categor
       event: { requestId: 1, error: { code: 'INVALID_PARAMS', message: cat, details: { category: cat } } },
     });
     assert.equal(classified.category, cat);
-    assert.equal(isRemoteReadingCacheFallbackEligible(classified), false);
+    assert.equal(isRemoteReadingCacheRecoveryEligible(classified), false);
+
+    let remoteDispatched = false;
+    const coordinator = new BookAcquisitionCoordinator(async (method) => {
+      if (method === 'source.list') {
+        return {
+          type: 'result',
+          requestId: 1,
+          data: {
+            sources: [
+              { sourceId: 'src-nonfallback', name: 'Source', enabled: true, sourceVersion: 'v1' },
+            ],
+          },
+        };
+      }
+      if (method === 'search-book.get') {
+        return { type: 'result', requestId: 2, data: { book: null } };
+      }
+      if (method === 'cache.book.status') {
+        throw { message: cat, details: { category: cat } };
+      }
+      remoteDispatched = true;
+      throw new Error(`unexpected fallback dispatch: ${method}`);
+    });
+    try {
+      await assert.rejects(
+        () => coordinator.acquireBook({
+          sourceId: 'src-nonfallback',
+          bookId: `https://book.example/${cat}`,
+          detailUrl: `https://book.example/${cat}`,
+          title: 'Book',
+          author: 'Author',
+        }),
+        (err: unknown) => err instanceof RemoteReadingGatewayError && err.category === cat,
+      );
+      assert.equal(remoteDispatched, false, `${cat} must not fall through to remote recovery`);
+    } finally {
+      coordinator.close();
+    }
   }
   const stale = classifyRemoteReadingCommandFailure('chapter.content', {
     event: {

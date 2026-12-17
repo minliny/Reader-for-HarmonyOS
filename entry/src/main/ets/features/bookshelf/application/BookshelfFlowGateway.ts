@@ -1110,7 +1110,15 @@ export class BookshelfOperationOwner {
   }
   private settle(task: ReadableAdmissionTask, duplicate: boolean, current: () => boolean,
     completed: (effect: BookshelfReadableAdmissionEffect) => void): void {
-    const idle = Array.from(this.tasks.entries()).filter(entry => !this.inFlight(entry[1]));
+    // Refresh the just-settled task to the tail before pruning idle tasks so an older retained
+    // cancellation that just retried and succeeded is not self-evicted prior to publish().
+    if (this.tasks.get(task.view.key) === task) {
+      this.tasks.delete(task.view.key);
+      this.tasks.set(task.view.key, task);
+    }
+    // Retain uncertain cancellations and unknown confirmations: their original
+    // operation still needs a retry identity and membership readback.
+    const idle = Array.from(this.tasks.entries()).filter(entry => !this.activeAdmission(entry[1]));
     for (let index = 0; index < idle.length - 32; index += 1) this.tasks.delete(idle[index][0]);
     this.publish(true);
     if (current()) try { completed({ membership: task.view.membership, duplicate }); } catch (_) { /* Action is settled. */ }

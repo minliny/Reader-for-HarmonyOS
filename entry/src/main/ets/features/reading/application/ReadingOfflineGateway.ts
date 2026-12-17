@@ -492,12 +492,10 @@ export class ReadingOfflineGateway {
     const statuses = await this.loadCoreStatuses(session, current);
     if (statuses.some(status => status.index === chapterIndex && status.state === 'paused'))
       throw new Error('MANGA_DOWNLOAD_PAUSED_RESUME_REQUIRED');
-    evidence?.dispatched();
     const refreshed = await new MangaSessionGateway(this.runtime).chapter(session.identity.sourceId,
       session.identity.bookId, chapterIndex, 'refresh', current);
     this.assertCurrent(current);
     if (refreshed.manifest.chapter.chapterId !== readable.url) throw new Error('MANGA_DOWNLOAD_CATALOG_CHANGED_REOPEN_REQUIRED');
-    evidence?.confirmed();
     const materialized = await this.materializeRange(session, chapterIndex, chapterIndex + 1, current, undefined, evidence);
     return this.loadProjection(materialized, current);
   }
@@ -615,10 +613,21 @@ export class ReadingOfflineGateway {
       return session;
     }
     const params = this.prefetchParams(session, startInclusive, endExclusive);
-    evidence?.dispatched();
     if (session.contentKind === 'manga') params['contentKind'] = 'manga';
-    const result = await this.requestDownload('cache.book.prefetch', params,
-      evidence === undefined ? { ...this.requestOptions(current, 300000), canDispatch } : { timeoutMs: 300000 });
+    let dispatched = false;
+    const options: BookRequestOptions = {
+      ...this.requestOptions(current, 300000),
+      ...(canDispatch === undefined ? {} : { canDispatch }),
+      ...(evidence === undefined ? {} : { onDispatch: (): void => { dispatched = true; evidence?.dispatched(); } }),
+    };
+    let result: ReaderCoreResultEvent;
+    try {
+      result = await this.requestDownload('cache.book.prefetch', params, options);
+    } catch (error) {
+      if (error instanceof BookRequestNotDispatchedError && dispatched) evidence?.rejectedBeforeExecution();
+      throw error;
+    }
+    if (!dispatched) evidence?.dispatched();
     const materializations = this.assertPrefetchResult(result, session, startInclusive, endExclusive);
     evidence?.confirmed();
     if (session.contentKind === 'manga') {

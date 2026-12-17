@@ -256,11 +256,13 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
         const deferred = this.deferredRecovery.get(key);
         if (!current() || item?.busy !== undefined) return;
         if (item?.pausedTextRange !== undefined) {
-          if (deferred?.withdrawn !== undefined) await this.recoverWithdrawal(item, deferred.withdrawn);
+          if (deferred?.withdrawn !== undefined) await this.recoverWithdrawal(item, deferred.withdrawn, current);
           else this.deferredRecovery.delete(key);
           return;
         }
-        if (await this.recover(book, current, deferred?.withdrawn)) {
+        const recovered = await this.recover(book, current, deferred?.withdrawn);
+        if (!current()) return;
+        if (recovered) {
           if (item !== undefined) item.pausedTextRange = undefined;
           this.deferredRecovery.delete(key);
         } else if (current()) this.deferredRecovery.set(key, deferred ?? { book });
@@ -323,19 +325,24 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
     for (const chapter of this.recoveringChapters.values()) {
       addChapter(protectedMap, chapter);
     }
-    const current = (): boolean => this.current();
+    const epoch = this.restoreEpoch;
+    const current = (): boolean => this.current() && epoch === this.restoreEpoch;
     if (current()) {
-      const candidates = new Map((await this.shelf(current, false)).concat(this.books())
-        .map(book => [downloadKey(book.sourceId, book.bookId), book]));
-      const books = Array.from(candidates.values()).filter(book =>
-        book.sourceId !== 'local' && book.contentKind !== 'manga' && book.contentKind !== 'audio');
-      for (let offset = 0; offset < books.length && current(); offset += 4) {
-        const batch = await Promise.all(
-          books.slice(offset, offset + 4).map(book => this.core.pendingTextPrefetchChapters(book, current)),
-        );
-        for (const chapters of batch) {
-          for (const chapter of chapters) {
-            addChapter(protectedMap, chapter);
+      const shelf = await this.shelf(current, false);
+      if (current()) {
+        const candidates = new Map(shelf.concat(this.books())
+          .map(book => [downloadKey(book.sourceId, book.bookId), book]));
+        const books = Array.from(candidates.values()).filter(book =>
+          book.sourceId !== 'local' && book.contentKind !== 'manga' && book.contentKind !== 'audio');
+        for (let offset = 0; offset < books.length && current(); offset += 4) {
+          const batch = await Promise.all(
+            books.slice(offset, offset + 4).map(book => this.core.pendingTextPrefetchChapters(book, current)),
+          );
+          if (!current()) break;
+          for (const chapters of batch) {
+            for (const chapter of chapters) {
+              addChapter(protectedMap, chapter);
+            }
           }
         }
       }
@@ -369,6 +376,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
         // A terminal report may have reached Core before the process stopped.
         // Replay that outcome with the exact token so Core confirms it.
         const status = await this.core.status(book, current, options.background);
+        if (!current()) throw new Error('下载运行环境已关闭');
         const previous = new Map(status.chapters.map(chapter => [chapter.index, chapter]));
         // Controls can outlive the coordinator. A retired lease must not
         // cause another content or image fetch for the withdrawn chapter.
@@ -377,6 +385,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
           if (row.state === 'cancelled' || row.state === 'paused' || row.state === 'missing') retired.add(row.index);
         }
         await this.offline.recoverTextRange(session, data, start, end, { current, previous, withdrawn: retired, legacySingle });
+        if (!current()) throw new Error('下载运行环境已关闭');
       } finally {
         for (const chapter of recovering) {
           const key = downloadChapterKey(chapter);
@@ -416,7 +425,9 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
   private async recoverForAdmission(book: ShelfBook, current: () => boolean, background: boolean = true): Promise<void> {
     const key = downloadKey(book.sourceId, book.bookId);
     const deferred = this.deferredRecovery.get(key);
-    if (!await this.recover(book, current, deferred?.withdrawn, { background })) throw new DownloadAdmissionDeferred();
+    const recovered = await this.recover(book, current, deferred?.withdrawn, { background });
+    if (!current()) throw new Error('下载运行环境已关闭');
+    if (!recovered) throw new DownloadAdmissionDeferred();
     this.deferredRecovery.delete(key);
     const item = this.work.get(key);
     if (item !== undefined && deferred?.withdrawn !== undefined) item.pausedTextRange = undefined;
@@ -446,23 +457,32 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
 
   async submit(session: RemoteReadingSession, indexes?: number[]): Promise<SharedDownloadAcceptance> {
     const epoch = this.restoreEpoch;
+    const current = (): boolean => this.current() && epoch === this.restoreEpoch;
     const book: ShelfBook = { sourceId: session.identity.sourceId, bookId: session.identity.bookId,
       title: session.book.title, author: session.book.author, coverUrl: session.book.coverUrl,
       kind: session.book.kind, contentKind: session.contentKind, addedAt: 0 };
     await this.downloads.waitForDownloadStorageIdle();
+    if (!current()) throw new Error('下载运行环境已关闭');
     const key = downloadKey(book.sourceId, book.bookId);
     return this.withForegroundAdmission(key, async withdrawn => {
+      if (!current()) throw new Error('下载运行环境已关闭');
       // A reader can keep showing an offline catalog after its source changes.
       // Never replace its selected indexes with a newly fetched catalog.
       const acquisition = this.runtime.bookAcquisitions?.();
       if (session.requiresContextRefresh === true || (session.continuationSourceVersion === null &&
-        session.sourceVersion !== undefined) || (acquisition !== undefined &&
-        (session.sourceVersion === undefined || session.sourceVersion !== await acquisition.currentSourceVersion(book.sourceId)))) {
+        session.sourceVersion !== undefined)) {
         throw new SharedDownloadAdmissionError('书源上下文已变化，请重新获取目录');
+      }
+      if (acquisition !== undefined) {
+        if (session.sourceVersion === undefined) throw new SharedDownloadAdmissionError('书源上下文已变化，请重新获取目录');
+        const observedSourceVersion = await acquisition.currentSourceVersion(book.sourceId);
+        if (!current()) throw new Error('下载运行环境已关闭');
+        if (session.sourceVersion !== observedSourceVersion) {
+          throw new SharedDownloadAdmissionError('书源上下文已变化，请重新获取目录');
+        }
       }
       // Reader sessions carry no shelf timestamp. Bind the task to the current
       // instance before publishing it, even if the session already has a kind.
-      const current = (): boolean => this.current() && epoch === this.restoreEpoch;
       let exact = book;
       if (this.runtime.supportsCoreCapability?.('bookshelf.v1') === true || session.contentKind === undefined) {
         exact = await this.core.qualifyBook(book, current, false, true);
@@ -474,10 +494,10 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
       this.assertSyncTargetAdmission(exact, exact.addedAt);
       if (session.contentKind === undefined) {
         if (exact.contentKind !== 'text') throw new SharedDownloadAdmissionError('下载内容类型需要重新确认');
-        return this.admit(exact, { ...session, contentKind: 'text' }, indexes, withdrawn);
+        return this.admit(exact, { ...session, contentKind: 'text' }, indexes, withdrawn, undefined, epoch);
       }
       if (exact.contentKind !== session.contentKind) throw new SharedDownloadAdmissionError('书源内容类型已变化');
-      return this.admit(exact, session, indexes, withdrawn);
+      return this.admit(exact, session, indexes, withdrawn, undefined, epoch);
     });
   }
 
@@ -487,21 +507,29 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
     expectedChapters?: SharedDownloadExpectedChapter[],
     options?: SharedDownloadSubmitBookOptions,
   ): Promise<SharedDownloadAcceptance> {
+    const epoch = this.restoreEpoch;
+    const current = (): boolean => this.current() && epoch === this.restoreEpoch;
     this.assertBook(book);
     this.assertSyncTargetAdmission(book, options?.expectedAddedAt, options?.admitBeforeDispatch);
     await this.downloads.waitForDownloadStorageIdle();
+    if (!current()) throw new Error('下载运行环境已关闭');
     return this.withForegroundAdmission(downloadKey(book.sourceId, book.bookId), async (withdrawn): Promise<SharedDownloadAcceptance> => {
-      await this.verifyTargetBeforeDispatch(book, options?.expectedAddedAt, options?.admitBeforeDispatch, true);
+      if (!current()) throw new Error('下载运行环境已关闭');
+      await this.verifyTargetBeforeDispatch(book, options?.expectedAddedAt, options?.admitBeforeDispatch, true, current);
+      if (!current()) throw new Error('下载运行环境已关闭');
       const session = await this.resolve(book, 'newDownload');
+      if (!current()) throw new Error('下载运行环境已关闭');
       this.assertDispatchAdmitted(options?.admitBeforeDispatch);
       this.verifyChapters(session, indexes, expectedChapters, options?.expectedCatalogVersion);
-      return this.admit(book, session, indexes, withdrawn, options?.admitBeforeDispatch);
+      return this.admit(book, session, indexes, withdrawn, options?.admitBeforeDispatch, epoch);
     });
   }
 
   private async admit(book: ShelfBook, session: RemoteReadingSession, indexes?: number[],
-    withdrawn?: Set<number>, admitBeforeDispatch?: () => boolean): Promise<SharedDownloadAcceptance> {
-    this.assertCurrent();
+    withdrawn?: Set<number>, admitBeforeDispatch?: () => boolean,
+    epoch: number = this.restoreEpoch): Promise<SharedDownloadAcceptance> {
+    const current = (): boolean => this.current() && epoch === this.restoreEpoch;
+    if (!current()) throw new Error('下载运行环境已关闭');
     this.assertBook(book);
     this.assertDispatchAdmitted(admitBeforeDispatch);
     const key = downloadKey(book.sourceId, book.bookId);
@@ -518,11 +546,13 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
       item.job.retainedIndexes = this.merge(item.job.retainedIndexes, selected);
       item.job.totalChapters = item.job.requestedIndexes.length;
     } else {
-      const epoch = this.restoreEpoch;
-      const current = (): boolean => this.current() && epoch === this.restoreEpoch;
-      if (session.contentKind !== 'manga') await this.recoverForAdmission(book, current);
+      if (session.contentKind !== 'manga') {
+        await this.recoverForAdmission(book, current);
+        if (!current()) throw new Error('下载运行环境已关闭');
+      }
       this.assertDispatchAdmitted(admitBeforeDispatch);
       const status = await this.core.status(book, current);
+      if (!current()) throw new Error('下载运行环境已关闭');
       this.verifyCatalog(session, status.raw['catalogVersion']);
       this.verifySourceContext(session, status.raw['sourceVersion']);
       this.assertDispatchAdmitted(admitBeforeDispatch);
@@ -530,6 +560,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
       let completed: Set<number>;
       if (session.contentKind === 'manga') {
         const view = await this.core.rows(book, current, true, false);
+        if (!current()) throw new Error('下载运行环境已关闭');
         this.verifyCatalog(session, view.catalogVersion);
         this.verifySourceContext(session, view.sourceVersion);
         this.assertDispatchAdmitted(admitBeforeDispatch);
@@ -544,7 +575,9 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
       for (const chapter of status.chapters) {
         if (selectedSet.has(chapter.index) && chapter.state === 'paused') {
           this.assertDispatchAdmitted(admitBeforeDispatch);
+          if (!current()) throw new Error('下载运行环境已关闭');
           await this.core.control(book, chapter.index, 'resume', true);
+          if (!current()) throw new Error('下载运行环境已关闭');
         }
       }
       this.assertDispatchAdmitted(admitBeforeDispatch);
@@ -575,6 +608,8 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
         admitBeforeDispatch: target.admitBeforeDispatch,
       });
     }
+    const epoch = this.restoreEpoch;
+    const current = (): boolean => this.current() && epoch === this.restoreEpoch;
     const withdrawing = action === 'pause' || action === 'cancel';
     const retained = withdrawing ? this.job(target.book.sourceId, target.book.bookId) : undefined;
     const useRetained = retained !== undefined && retained.book.addedAt === target.book.addedAt &&
@@ -583,22 +618,30 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
     this.assertBook(book);
     this.assertSyncTargetAdmission(book, target.expectedAddedAt, target.admitBeforeDispatch);
     await this.downloads.waitForDownloadStorageIdle();
+    if (!current()) throw new Error('下载运行环境已关闭');
     const key = downloadKey(book.sourceId, book.bookId);
     const operation = async (withdrawn?: Set<number>): Promise<SharedDownloadAcceptance | undefined> => {
-      await this.verifyTargetBeforeDispatch(book, target.expectedAddedAt, target.admitBeforeDispatch, action === 'resume');
+      if (!current()) throw new Error('下载运行环境已关闭');
+      await this.verifyTargetBeforeDispatch(book, target.expectedAddedAt, target.admitBeforeDispatch,
+        action === 'resume', current);
+      if (!current()) throw new Error('下载运行环境已关闭');
       let item = this.work.get(key);
       if (useRetained && item?.job !== retained) throw new SharedDownloadAdmissionError('下载任务已变化');
       // Every control is qualified against the presently published chapter URLs.
       const session = await this.resolve(book, action === 'resume' ? 'newDownload' : item !== undefined ? 'cacheOnly' : 'control');
+      if (!current()) throw new Error('下载运行环境已关闭');
       this.assertDispatchAdmitted(target.admitBeforeDispatch);
       this.verifyChapters(session, target.chapterIndexes, target.expectedChapters, target.expectedCatalogVersion);
-      const current = (): boolean => this.current();
       let coldPendingReceipt = false;
       if (item === undefined && session.contentKind !== 'manga') {
-        if (action === 'resume') await this.recoverForAdmission(book, current, false);
-        else {
+        if (action === 'resume') {
+          await this.recoverForAdmission(book, current, false);
+          if (!current()) throw new Error('下载运行环境已关闭');
+        } else {
           const withdrawn = this.deferredRecovery.get(key)?.withdrawn ?? new Set<number>();
-          coldPendingReceipt = !await this.recover(book, current, withdrawn, { background: false, replayPending: false });
+          const recovered = await this.recover(book, current, withdrawn, { background: false, replayPending: false });
+          if (!current()) throw new Error('下载运行环境已关闭');
+          coldPendingReceipt = !recovered;
           if (!coldPendingReceipt) {
             this.deferredRecovery.delete(key);
             this.deferredRecoveryFailures.delete(key);
@@ -609,7 +652,8 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
       let destination: number[] | undefined = target.chapterIndexes;
       if (action === 'resume') {
         if (item === undefined) {
-          const status = await this.core.status(book, (): boolean => this.current(), false);
+          const status = await this.core.status(book, current, false);
+          if (!current()) throw new Error('下载运行环境已关闭');
           this.verifyCatalog(session, status.raw['catalogVersion']);
           this.verifySourceContext(session, status.raw['sourceVersion']);
           this.assertDispatchAdmitted(target.admitBeforeDispatch);
@@ -654,7 +698,9 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
       }
       try {
         if (withdrawing) {
-          await this.controlSelected(book, session, selectedSet, queueAction, expectedDeleteChapters, item, target.admitBeforeDispatch);
+          await this.controlSelected(book, session, selectedSet, queueAction, expectedDeleteChapters, item,
+            target.admitBeforeDispatch, current);
+          if (!current()) throw new Error('下载运行环境已关闭');
           if (session.contentKind === 'manga') {
             this.foreground.recheckWaiters();
             this.runtime.bookAcquisitions?.().visibilityChanged?.();
@@ -663,22 +709,27 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
         // An unrelated manga chapter can be paused between pages until foreground.
         // Its lease is independent of controls for the other chapters of this book.
         if (item?.busy !== undefined && (session.contentKind !== 'manga' || withdrawing)) await item.busy;
-        this.assertCurrent();
+        if (!current()) throw new Error('下载运行环境已关闭');
         this.assertDispatchAdmitted(target.admitBeforeDispatch);
         const latestSession = action === 'delete' ? await this.resolve(book, item !== undefined ? 'cacheOnly' : 'control') : session;
+        if (!current()) throw new Error('下载运行环境已关闭');
         if (action === 'delete') {
           this.assertDispatchAdmitted(target.admitBeforeDispatch);
           this.verifyChapters(latestSession, target.chapterIndexes, target.expectedChapters, target.expectedCatalogVersion);
         }
         if (action === 'resume' && item !== undefined && latestSession.contentKind !== 'manga' &&
           (item.pausedTextRange === undefined || this.deferredRecovery.has(key))) {
-          await this.recoverForAdmission(book, (): boolean => this.current(), false);
+          await this.recoverForAdmission(book, current, false);
+          if (!current()) throw new Error('下载运行环境已关闭');
           this.assertDispatchAdmitted(target.admitBeforeDispatch);
         }
         const pending = coldPendingReceipt && action === 'delete' && target.chapterIndexes !== undefined
           ? await this.core.pendingTextPrefetchChapters(book, current) : [];
+        if (!current()) throw new Error('下载运行环境已关闭');
         this.assertDispatchAdmitted(target.admitBeforeDispatch);
-        const status = await this.controlSelected(book, latestSession, selectedSet, queueAction, expectedDeleteChapters, undefined, target.admitBeforeDispatch);
+        const status = await this.controlSelected(book, latestSession, selectedSet, queueAction, expectedDeleteChapters,
+          undefined, target.admitBeforeDispatch, current);
+        if (!current()) throw new Error('下载运行环境已关闭');
         if (pending.some(chapter => selectedSet.has(chapter.chapterIndex))) {
           // Provisional projection only. Keep it if Core hands back the
           // original range after the clear, never as a fresh admission.
@@ -697,14 +748,15 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
           (withdrawing || this.intersectsRange(item.pausedTextRange, selectedSet));
         const settleControl = async (): Promise<void> => {
           if (settlesWithdrawal && item !== undefined) {
-            try { await this.recoverWithdrawal(item, selectedSet); }
+            try { await this.recoverWithdrawal(item, selectedSet, current); }
             finally {
-              if (coldPendingReceipt && (this.deferredRecovery.has(key) || item.pausedTextRange === undefined)) {
+              if (current() && coldPendingReceipt && (this.deferredRecovery.has(key) || item.pausedTextRange === undefined)) {
                 this.work.delete(key);
                 item = undefined;
               }
             }
-          } else if (coldPendingReceipt) await this.recoverWithdrawnReceipt(book, key, selectedSet);
+          } else if (coldPendingReceipt) await this.recoverWithdrawnReceipt(book, key, selectedSet, undefined, current);
+          if (!current()) throw new Error('下载运行环境已关闭');
         };
         if (action === 'resume') {
           if (item !== undefined) {
@@ -723,7 +775,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
             this.publish(item);
             return { key, accepted: true, alreadyRunning: false, requestedChapters: selected.length };
           }
-          return this.admit(book, session, selected);
+          return this.admit(book, session, selected, undefined, undefined, epoch);
         }
         if (item !== undefined) {
           item.remaining = item.remaining.filter(index => !selectedSet.has(index));
@@ -750,12 +802,14 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
         }
         if (action === 'delete') {
           const cleared: number[] = [];
+          let clearedBook = false;
           const expectedCatalogVersion = target.expectedCatalogVersion ?? latestSession.catalogVersion;
           const expectedChapterIdByIndex = new Map((target.expectedChapters ?? []).map(row => [row.chapterIndex, row.chapterId]));
           try {
             if (latestSession.contentKind === 'manga') {
               const result = await this.manga.deleteSelectedDownloads(latestSession,
                 target.chapterIndexes === undefined ? undefined : selected, target.expectedChapters, current);
+              if (!current()) throw new Error('下载运行环境已关闭');
               if (result.protectedVersions > 0) throw new SharedDownloadAdmissionError('受保护的漫画下载已保留');
               if (item !== undefined) {
                 item.job.retainedIndexes = item.job.retainedIndexes.filter(index => !selectedSet.has(index));
@@ -766,18 +820,22 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
               if (target.chapterIndexes === undefined) {
                 await this.offline.clearBook(latestSession, current, undefined,
                   expectedCatalogVersion === undefined ? undefined : { expectedCatalogVersion });
-                await this.downloads.releaseLegacyDownloadProtection(book.sourceId, book.bookId, undefined);
+                if (!current()) throw new Error('下载运行环境已关闭');
+                clearedBook = true;
                 if (item !== undefined) {
                   item.job.retainedIndexes = item.job.retainedIndexes.filter(index => !selectedSet.has(index));
                   selected.forEach(index => item.completed.delete(index));
                   item.job.completedChapters = item.completed.size;
                 }
+                await this.downloads.releaseLegacyDownloadProtection(book.sourceId, book.bookId, undefined);
+                if (!current()) throw new Error('下载运行环境已关闭');
               } else {
                 for (const index of selected) {
                   await this.offline.clearChapter(latestSession, index, current, undefined, {
                     expectedCatalogVersion,
                     expectedChapterId: expectedChapterIdByIndex.get(index),
                   });
+                  if (!current()) throw new Error('下载运行环境已关闭');
                   cleared.push(index);
                   if (item !== undefined) {
                     item.job.retainedIndexes = item.job.retainedIndexes.filter(retained => retained !== index);
@@ -788,19 +846,29 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
                 if (cleared.length > 0) {
                   const prefix = cleared.splice(0);
                   await this.downloads.releaseLegacyDownloadProtection(book.sourceId, book.bookId, prefix);
+                  if (!current()) throw new Error('下载运行环境已关闭');
                 }
               }
             }
           } catch (error) {
-            if (session.contentKind !== 'manga' && target.chapterIndexes !== undefined && cleared.length > 0) {
+            if (current() && session.contentKind !== 'manga' && target.chapterIndexes !== undefined && cleared.length > 0) {
               await this.downloads.releaseLegacyDownloadProtection(book.sourceId, book.bookId, cleared).catch((): void => {
                 /* Best-effort legacy protection release for already-deleted chapter prefix. */
               });
             }
+            if (!current()) throw error;
+            let settled = true;
             await settleControl().catch((): void => {
+              settled = false;
               /* Preserve the delete error. Deferred recovery retains the withdrawn receipt. */
             });
-            if (item !== undefined) this.publish(item);
+            if (item !== undefined && current()) {
+              if (clearedBook && settled) {
+                this.work.delete(key);
+                item = undefined;
+                this.publish();
+              } else this.publish(item);
+            }
             throw error;
           }
           await settleControl();
@@ -832,29 +900,34 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
     return action === 'resume' ? this.withForegroundAdmission(key, operation) : this.serial(key, operation);
   }
 
-  private async recoverWithdrawal(item: Work, selected: Set<number>): Promise<void> {
+  private async recoverWithdrawal(item: Work, selected: Set<number>,
+    current: () => boolean = (): boolean => this.current()): Promise<void> {
+    if (!current()) return;
     const { book, key } = item.job;
     const range = item.pausedTextRange;
     if (range === undefined || item.remaining.some(index => index >= range[0] && index < range[1])) {
-      await this.recoverWithdrawnReceipt(book, key, selected, item);
+      await this.recoverWithdrawnReceipt(book, key, selected, item, current);
       return;
     }
     const withdrawn = new Set<number>();
     for (let index = range[0]; index < range[1]; index++) withdrawn.add(index);
     item.pausedTextRange = undefined;
-    await this.recoverWithdrawnReceipt(book, key, withdrawn);
+    await this.recoverWithdrawnReceipt(book, key, withdrawn, undefined, current);
   }
 
-  private async recoverWithdrawnReceipt(book: ShelfBook, key: string, selected: Set<number>, retained?: Work): Promise<void> {
+  private async recoverWithdrawnReceipt(book: ShelfBook, key: string, selected: Set<number>, retained?: Work,
+    current: () => boolean = (): boolean => this.current()): Promise<void> {
+    if (!current()) return;
     const withdrawn = new Set(this.deferredRecovery.get(key)?.withdrawn);
     for (const chapter of selected) withdrawn.add(chapter);
     this.deferredRecovery.set(key, { book, withdrawn });
     try {
       // A retained range replays through runTextRange so progress stays with its job.
       // Only an exact pending receipt may keep that range across a partial withdrawal.
-      const settled = await this.recover(book, (): boolean => this.current(), withdrawn, {
+      const settled = await this.recover(book, current, withdrawn, {
         background: false, replayPending: retained === undefined, settlingWithdrawal: true,
       });
+      if (!current()) return;
       if (settled && retained !== undefined) retained.pausedTextRange = undefined;
       if (settled || retained !== undefined) {
         this.deferredRecovery.delete(key);
@@ -864,6 +937,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
         this.deferredRecoveryFailures.add(key);
       }
     } catch (error) {
+      if (!current()) return;
       // Keep the receipt eligible for the next reconciliation without retrying from this control's finally block.
       this.deferredRecoveryFailures.add(key);
       if (error instanceof DownloadSourceDisabled) return;
@@ -873,8 +947,10 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
 
   private async controlSelected(book: ShelfBook, session: RemoteReadingSession,
     selected: Set<number>, action: DownloadControl, expected?: SharedDownloadExpectedChapter[], active?: Work,
-    admitBeforeDispatch?: () => boolean): Promise<CacheBookStatus> {
-    const status = await this.core.status(book, (): boolean => this.current(), false);
+    admitBeforeDispatch?: () => boolean,
+    current: () => boolean = (): boolean => this.current()): Promise<CacheBookStatus> {
+    const status = await this.core.status(book, current, false);
+    if (!current()) throw new Error('下载运行环境已关闭');
     this.verifyCatalog(session, status.raw['catalogVersion']);
     if (action === 'resume') this.verifySourceContext(session, status.raw['sourceVersion']);
     this.assertDispatchAdmitted(admitBeforeDispatch);
@@ -917,7 +993,9 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
       if (!selected.has(chapter.index) || !eligible) continue;
       if (catalog.get(chapter.index) !== chapter.url) throw new SharedDownloadAdmissionError('目录已变化，请重新选择章节');
       this.assertDispatchAdmitted(admitBeforeDispatch);
+      if (!current()) throw new Error('下载运行环境已关闭');
       await this.core.control(book, chapter.index, action);
+      if (!current()) throw new Error('下载运行环境已关闭');
       // A later failure in this batch cannot undo an acknowledged chapter control.
       if (action !== 'resume') withdraw(chapter.index);
     }
@@ -985,6 +1063,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
           // Some Core paths return no new lease when a chapter is already
           // cached. Its cache-only, physical projection must prove completion.
           const verified = await this.core.rows(item.job.book, current, true, false);
+          if (!current()) break;
           if (!verified.chapters.some(chapter => chapter.index === index && chapter.saved))
             throw new Error('章节尚未完整保存，请继续下载');
         }
@@ -1038,9 +1117,10 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
         if (item.processed.size !== size) this.publish(item);
       },
     }).finally(stop);
-    await this.core.finishTextPrefetch(item.job.book, false);
-    item.pausedTextRange = undefined;
     if (!current()) return;
+    await this.core.finishTextPrefetch(item.job.book, false);
+    if (!current()) return;
+    item.pausedTextRange = undefined;
     const unresolved = new Set<number>();
     for (let index = start; index < end; index += 1) {
       if (wantsChapter(index) && !result.completed.has(index) && !result.failures.has(index)) unresolved.add(index);
@@ -1086,16 +1166,19 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
     const kind = needsCurrentContext && (book.addedAt === 0 || book.contentKind === undefined)
       ? (await this.core.qualifyBook(book, current)).contentKind
       : book.contentKind ?? await this.sourceKind(book.sourceId);
+    if (!current()) throw new Error('下载运行环境已关闭');
     if (kind !== 'text' && kind !== 'manga') throw new SharedDownloadAdmissionError('当前下载页不支持此类内容');
     const acquisition = this.runtime.bookAcquisitions?.();
     let sourceVersion: string | undefined;
     let sourceVersionUnavailable = false;
     try { sourceVersion = await acquisition?.currentSourceVersion(book.sourceId); }
     catch (error) {
+      if (!current()) throw new Error('下载运行环境已关闭');
       if (!cacheOnly || book.contentKind === undefined) throw error;
       sourceVersionUnavailable = true;
       console.warn(`Download source version unavailable: ${diagnosticCodeOf(errorMessageOf(error))}`);
     }
+    if (!current()) throw new Error('下载运行环境已关闭');
     const seed: RemoteReadingBookSeed = { title: book.title, author: book.author, coverUrl: book.coverUrl,
       sourceId: book.sourceId, bookId: book.bookId, detailUrl: book.bookId, contentKind: kind,
       sourceVersion };
@@ -1103,21 +1186,24 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
       const contextIsCurrent = !sourceVersionUnavailable && (acquisition === undefined || sourceVersion !== undefined);
       const session = await ReadingSessionGateway.openCachedCatalogSession(this.runtime, seed, current, contextIsCurrent,
         kind === 'manga', sourceVersionUnavailable);
+      if (!current()) throw new Error('下载运行环境已关闭');
       if (session.contentKind === undefined) session.contentKind = kind;
       if (session.contentKind !== kind) throw new SharedDownloadAdmissionError('书源内容类型已变化');
       // A version copied from the request seed is not evidence from the cached TOC.
       if (!needsCurrentContext || (!session.requiresContextRefresh &&
         (sourceVersion === undefined || session.continuationSourceVersion === sourceVersion))) return session;
     } catch (error) {
+      if (!current()) throw new Error('下载运行环境已关闭');
       if (cacheOnly || error instanceof SharedDownloadAdmissionError) throw error;
     }
-    this.assertCurrent();
+    if (!current()) throw new Error('下载运行环境已关闭');
     if (needsCurrentContext && acquisition !== undefined && sourceVersion === undefined) {
       throw new SharedDownloadAdmissionError('书源已停用或删除，请重新选择书源');
     }
     const fresh = await ReadingSessionGateway.acquireRemoteSession(this.runtime, seed, {
       isCurrent: current, allowMangaCatalog: kind === 'manga', forceRefresh: needsCurrentContext,
     });
+    if (!current()) throw new Error('下载运行环境已关闭');
     if (needsCurrentContext && (fresh.requiresContextRefresh === true || fresh.acquisitionMode === 'offline' ||
       (sourceVersion !== undefined && fresh.sourceVersion !== sourceVersion))) {
       throw new SharedDownloadAdmissionError('书源上下文已变化，请重新获取目录');
@@ -1219,10 +1305,12 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
   }
 
   private async verifyTargetBeforeDispatch(book: ShelfBook, expectedAddedAt?: number,
-    admitBeforeDispatch?: () => boolean, newDownload: boolean = false): Promise<void> {
+    admitBeforeDispatch?: () => boolean, newDownload: boolean = false,
+    current: () => boolean = (): boolean => this.current()): Promise<void> {
     this.assertSyncTargetAdmission(book, expectedAddedAt, admitBeforeDispatch);
     if (expectedAddedAt === undefined || !this.hasShelfProvider) return;
-    const shelfBooks = await this.shelf((): boolean => this.current(), false);
+    const shelfBooks = await this.shelf(current, false);
+    if (!current()) throw new Error('下载运行环境已关闭');
     this.assertDispatchAdmitted(admitBeforeDispatch);
     const liveShelf = shelfBooks.find((row: ShelfBook): boolean => row.sourceId === book.sourceId && row.bookId === book.bookId);
     if (liveShelf !== undefined && liveShelf.addedAt !== expectedAddedAt) {
@@ -1237,7 +1325,6 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
   }
 
   private current(): boolean { return !this.closed && this.ownsRuntime(); }
-  private assertCurrent(): void { if (!this.current()) throw new Error('下载运行环境已关闭'); }
 
   private updateProgress(item: Work): void {
     item.job.completedChapters = item.completed.size;

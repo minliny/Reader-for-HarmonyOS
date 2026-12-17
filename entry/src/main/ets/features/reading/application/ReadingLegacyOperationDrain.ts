@@ -13,6 +13,7 @@ import {
 import { isCurrentRuntimeOwner } from '../../../app/ReaderRuntimeIdentity';
 import { quarantineCorruptSnapshotFile, replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
+import { BookRequestNotDispatchedError } from '../../../common/BookRequestTypes';
 import { AsyncSerialLane } from '../../../common/AsyncSerialLane';
 import { imageClearActivationMatches, readingOperationDirectory, readRetainedImageClearReceipt, retainImageClearCommit, retireReadingImageClear, stageReadingImageClear, type ReadingImageClearAnchor } from './ReadingImageClearAnchor';
 import { isReadingNoExecution, operationBinding, operationObject, readReadingMutationSequence, readingAdmissionConflict, readingReceiptPrefix, settleReadingReceipt, type ReadingMutationMethod, type ReadingOperationBinding, type ReadingQualifiedReceipt } from './ReadingMutationReceipt';
@@ -133,7 +134,7 @@ class ReadingOperationReceipts {
         intent.phase = 'confirmed';
         evidence?.confirmed();
       } catch (error) {
-        if (!dispatched || isReadingNoExecution(error, this.domain)) {
+        if (!dispatched || error instanceof BookRequestNotDispatchedError || isReadingNoExecution(error, this.domain)) {
           if (dispatched) evidence?.rejectedBeforeExecution();
           if (this.live.get(scope) === live) this.live.delete(scope);
           if (imageAnchor !== undefined) await retireReadingImageClear(this.runtime, imageAnchor).catch((): void => {});
@@ -179,7 +180,18 @@ class ReadingOperationReceipts {
     try {
       let receipt = await this.queryKnownIntent(intent, live.imageAnchor);
       if (receipt === undefined && continuing) {
-        const result = await this.runtime.request(intent.method, intent.params, { canDispatch: active });
+        let dispatched = false;
+        let result: { data: JsonObject };
+        try {
+          result = await this.runtime.request(intent.method, intent.params, {
+            canDispatch: active,
+            ...(evidence === undefined ? {} : { onDispatch: (): void => { dispatched = true; evidence?.dispatched(); } }),
+          });
+        } catch (error) {
+          if (error instanceof BookRequestNotDispatchedError && dispatched) evidence?.rejectedBeforeExecution();
+          throw error;
+        }
+        if (!dispatched) evidence?.dispatched();
         qualify(result.data);
         this.confirmLive(live, evidence);
         receipt = await this.queryKnownIntent(intent, live.imageAnchor);
@@ -208,17 +220,22 @@ class ReadingOperationReceipts {
       return receipt.data;
     } catch (error) {
       const issue = error as ReadingOperationPendingError;
-      throw new ReadingOperationPendingError(issue.message, intent, issue.blocked === true, intent.phase === 'confirmed');
+      const reported = issue.intent;
+      if (reported !== undefined) {
+        if (reported.binding !== undefined) intent.binding = reported.binding;
+        if (reported.result !== undefined) intent.result = reported.result;
+      }
+      throw new ReadingOperationPendingError(issue.message, intent, issue.blocked === true,
+        intent.phase === 'confirmed' || issue.confirmed === true);
     } finally { live.writing = false; }
   }
 
   private confirmLive(live: LiveReadingMutation, evidence?: ReaderWriteEvidence): void {
-    if (live.intent.phase === 'confirmed') return;
     live.intent.phase = 'confirmed';
-    if (evidence !== undefined) {
-      if (evidence.dispatchedCount === evidence.confirmedCount) evidence.dispatched();
-      evidence.confirmed();
-    }
+    if (evidence === undefined) return;
+    if (evidence.dispatchedCount > 0 && evidence.confirmedCount >= evidence.dispatchedCount) return;
+    if (evidence.dispatchedCount === evidence.confirmedCount) evidence.dispatched();
+    evidence.confirmed();
   }
 
   /** Exact pure read first. Null/head observations never submit a write or
@@ -304,11 +321,14 @@ class ReadingOperationReceipts {
   private async replayLegacy<T>(intent: ReadingOperationIntent, qualify: (data: JsonObject, intent: ReadingOperationIntent) => T,
     current: () => boolean, evidence?: ReaderWriteEvidence): Promise<ReadingQualifiedReceipt> {
     let confirmed = false;
+    let dispatched = false;
     try {
       const { data } = await this.runtime.request(intent.method, intent.params, {
         canDispatch: (): boolean => this.runtimeCurrent() && current(),
-        onDispatch: (): void => { evidence?.dispatched(); },
+        onDispatch: (): void => { dispatched = true; evidence?.dispatched(); },
       });
+      if (!dispatched) evidence?.dispatched();
+      dispatched = true;
       qualify(data, intent);
       confirmed = true;
       if (evidence?.dispatchedCount === 0) evidence.dispatched();
@@ -317,8 +337,9 @@ class ReadingOperationReceipts {
       if (receipt === undefined) throw new Error('操作已确认，详细记录暂不可读');
       return receipt;
     } catch (error) {
+      const notDispatched = error instanceof BookRequestNotDispatchedError;
       const blocked = (error as ReadingOperationPendingError).blocked === true || isReadingNoExecution(error, this.domain);
-      if (!confirmed && blocked) evidence?.rejectedBeforeExecution();
+      if (!confirmed && (blocked || (notDispatched && dispatched))) evidence?.rejectedBeforeExecution();
       throw new ReadingOperationPendingError((error as Error).message, intent, blocked, confirmed);
     }
   }
@@ -404,7 +425,7 @@ class ReadingOperationReceipts {
       // A lost metadata ACK is resolved by reading the same exact ID.
       const confirmed: ReadingOperationIntent = { ...intent, phase: 'confirmed', binding, result: data };
       if ((await this.queryIntent(confirmed))?.phase !== 'settled')
-        throw new ReadingOperationPendingError('操作已确认，记录收尾尚未完成', confirmed);
+        throw new ReadingOperationPendingError('操作已确认，记录收尾尚未完成', confirmed, false, true);
     }
   }
   private async load(probe: boolean = false): Promise<ReadingOperationIntent | undefined> {

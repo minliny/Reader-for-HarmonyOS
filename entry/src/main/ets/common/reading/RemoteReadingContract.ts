@@ -463,22 +463,6 @@ export function classifyRemoteReadingCommandFailure(
   return new RemoteReadingGatewayError('commandFailed', `${command} failed: ${message}`, command, undefined, diagnostic, error);
 }
 
-/**
- * Only an unavailable online execution may fall back to an exact Core cache.
- * Contract, identity, and content-shape failures must remain visible instead
- * of being disguised by an older cached projection.
- */
-export function isRemoteReadingCacheFallbackEligible(error: unknown): boolean {
-  if (!(error instanceof RemoteReadingGatewayError)) return false;
-  if (error.category === 'LOCAL_BOOK_UNMATERIALIZED' || error.category === 'SOURCE_UNAVAILABLE' ||
-    error.category === 'SOURCE_AUTH_REQUIRED' || error.category === 'SOURCE_PAYWALL' ||
-    error.category === 'STORAGE_FAILURE' || error.category === 'POSITION_CONTEXT_STALE' ||
-    error.category === 'SOURCE_SWITCH_PENDING' || error.category === 'SOURCE_RESPONSE_FORMAT') {
-    return false;
-  }
-  return error.code === 'commandFailed' || error.code === 'unsupportedHostCapability' || error.code === 'networkEnvironment';
-}
-
 function upsertRemoteReadingVariable(
   variables: RemoteReadingVariable[],
   candidate: RemoteReadingVariable,

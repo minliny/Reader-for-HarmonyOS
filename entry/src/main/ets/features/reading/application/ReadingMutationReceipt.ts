@@ -2,6 +2,7 @@ import type { ReadingImageClearScope, ReadingImageResourcesPort } from '../../..
 import { ReaderCoreRequestError, isReaderCoreTransactionPendingError, type JsonObject } from '@reader/core-harmony';
 import type { ReaderOperationRuntimePort } from '../../../common/ReaderRuntimeOwnerPort';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
+import { BookRequestNotDispatchedError } from '../../../common/BookRequestTypes';
 
 export type ReadingMutationMethod = 'bookmark.create' | 'bookmark.delete' | 'cache.clear';
 export interface ReadingOperationBinding { operationId: string; sequence: number; payloadFingerprint: string; }
@@ -74,8 +75,18 @@ export async function readReadingMutationSequence(runtime: ReaderOperationRuntim
 export async function requestReadingMutation(runtime: ReaderOperationRuntimePort, method: ReadingMutationMethod,
   params: JsonObject, current: (() => boolean) | undefined, evidence?: ReaderWriteEvidence): Promise<JsonObject> {
   if (current?.() === false) throw new Error('操作已取消');
-  evidence?.dispatched();
-  return (await runtime.request(method, params, { canDispatch: current })).data;
+  let dispatched = false;
+  let result: { data: JsonObject };
+  try {
+    result = await runtime.request(method, params, {
+      canDispatch: current, onDispatch: (): void => { dispatched = true; evidence?.dispatched(); },
+    });
+  } catch (error) {
+    if (error instanceof BookRequestNotDispatchedError && dispatched) evidence?.rejectedBeforeExecution();
+    throw error;
+  }
+  if (!dispatched) evidence?.dispatched();
+  return result.data;
 }
 
 export async function finishReadingImageClear(images: ReadingImageResourcesPort, scope: ReadingImageClearScope,

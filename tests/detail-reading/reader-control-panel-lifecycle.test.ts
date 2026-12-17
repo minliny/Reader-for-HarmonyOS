@@ -34,7 +34,8 @@ import { createReaderTtsState } from '../../entry/src/main/ets/features/reading/
 import { ReaderContentSearchPublication } from '../../entry/src/main/ets/features/reading/presentation/ReaderContentSearchPublication.ts';
 import { createReaderControlReplaceState } from '../../entry/src/main/ets/features/reading/presentation/ReaderControlReplaceState.ts';
 import { EMPTY_READING_DIRECTORY_RECOVERY } from '../../entry/src/main/ets/features/reading/presentation/ReadingDirectoryRecovery.ts';
-import { createDefaultReaderControlLayout } from '../../entry/src/main/ets/features/reading/ui/ReaderLayoutGeometry.ts';
+import { resolveReaderControlLayout } from '../../entry/src/main/ets/features/reading/ui/ReaderLayoutGeometry.ts';
+import { createDefaultReaderWindowMetrics } from '../../entry/src/main/ets/ui/foundation/ReaderWindowMetrics.ts';
 import { READER_CONTROL_MR1_DOCK_TRANSLATE_Y } from '../../entry/src/main/ets/features/reading/ui/ReaderControlLayout.ts';
 import {
   buildReaderSessionLaunchGeometry,
@@ -150,7 +151,7 @@ const { ReaderWindowCoordinator } = await import(
 hooks.deregister();
 
 function makeFacts(reduceMotion: boolean): ReaderControlPanelFacts {
-  const layout = createDefaultReaderControlLayout(360, 800, false);
+  const layout = resolveReaderControlLayout(0, 0, false, createDefaultReaderWindowMetrics());
   const appearance = createDefaultReaderAppearanceSnapshot();
   const settings = createDefaultReaderSettingsSnapshot();
   return {

@@ -6,7 +6,6 @@ import { fileURLToPath } from 'node:url';
 import { normalizeReaderNavigationPreferences, probeHarmonyCapabilities, resolveReaderModalScrimSpec,
   type HarmonyCapabilityPort } from '../../entry/src/main/ets/common/HarmonyCapabilityPolicy.ts';
 import {
-  readerRootTitleBarActionKind,
   resolveReaderRootTitleBarActionOwnership,
   type ReaderRootTitleBarActionHost,
   type ReaderRootTitleBarActionInput,
@@ -131,25 +130,38 @@ function rootTitleBarInput(overrides: Partial<ReaderRootTitleBarActionInput> = {
 }
 
 test('root title bar ownership is limited to the native quality same-theme API 26 path', () => {
-  assert.equal(readerRootTitleBarActionKind(rootTitleBarInput()), 'bookshelf');
-  assert.equal(readerRootTitleBarActionKind(rootTitleBarInput({ route: 'discover', bookshelfSearchMode: 'results' })), 'discover');
-  assert.equal(readerRootTitleBarActionKind(rootTitleBarInput({ bookshelfSearchMode: 'input' })), 'none');
-  assert.equal(readerRootTitleBarActionKind(rootTitleBarInput({ bookshelfSearchMode: 'results' })), 'none');
-  assert.equal(readerRootTitleBarActionKind(rootTitleBarInput({ route: 'settings' })), 'none');
-  assert.equal(readerRootTitleBarActionKind(rootTitleBarInput({ route: 'bookshelfMultiSelect' })), 'none');
-  assert.equal(readerRootTitleBarActionKind(rootTitleBarInput({
+  assert.deepEqual(resolveReaderRootTitleBarActionOwnership(rootTitleBarInput()),
+    { action: 'bookshelf', host: 'nativeTitleBar' });
+  assert.deepEqual(resolveReaderRootTitleBarActionOwnership(rootTitleBarInput({ route: 'discover', bookshelfSearchMode: 'results' })),
+    { action: 'discover', host: 'nativeTitleBar' });
+  assert.deepEqual(resolveReaderRootTitleBarActionOwnership(rootTitleBarInput({ bookshelfSearchMode: 'input' })),
+    { action: 'none', host: 'none' });
+  assert.deepEqual(resolveReaderRootTitleBarActionOwnership(rootTitleBarInput({ bookshelfSearchMode: 'results' })),
+    { action: 'none', host: 'none' });
+  assert.deepEqual(resolveReaderRootTitleBarActionOwnership(rootTitleBarInput({ route: 'settings' })),
+    { action: 'none', host: 'none' });
+  assert.deepEqual(resolveReaderRootTitleBarActionOwnership(rootTitleBarInput({ route: 'bookshelfMultiSelect' })),
+    { action: 'none', host: 'none' });
+  assert.deepEqual(resolveReaderRootTitleBarActionOwnership(rootTitleBarInput({
     preferences: normalizeReaderNavigationPreferences({ override: 'unset', renderMode: 'quality' }),
-  })), 'none');
-  assert.equal(readerRootTitleBarActionKind(rootTitleBarInput({
+  })), { action: 'none', host: 'none' });
+  assert.deepEqual(resolveReaderRootTitleBarActionOwnership(rootTitleBarInput({
     preferences: normalizeReaderNavigationPreferences({ override: 'systemNative', renderMode: 'performance' }),
-  })), 'none');
-  assert.equal(readerRootTitleBarActionKind(rootTitleBarInput({ systemScheme: 'night' })), 'none');
-  assert.equal(readerRootTitleBarActionKind(rootTitleBarInput({ appScheme: 'night', systemScheme: 'night' })), 'bookshelf');
-  assert.equal(readerRootTitleBarActionKind(rootTitleBarInput({ appScheme: 'sepia', systemScheme: 'sepia' })), 'none');
-  assert.equal(readerRootTitleBarActionKind(rootTitleBarInput({ immersiveMaterialAvailable: false })), 'none');
-  assert.equal(readerRootTitleBarActionKind(rootTitleBarInput({ foreground: false })), 'none');
-  assert.equal(readerRootTitleBarActionKind(rootTitleBarInput({ covered: true })), 'none');
-  assert.equal(readerRootTitleBarActionKind(rootTitleBarInput({ modalPresented: true })), 'none');
+  })), { action: 'bookshelf', host: 'floatingFallback' });
+  assert.deepEqual(resolveReaderRootTitleBarActionOwnership(rootTitleBarInput({ systemScheme: 'night' })),
+    { action: 'bookshelf', host: 'floatingFallback' });
+  assert.deepEqual(resolveReaderRootTitleBarActionOwnership(rootTitleBarInput({ appScheme: 'night', systemScheme: 'night' })),
+    { action: 'bookshelf', host: 'nativeTitleBar' });
+  assert.deepEqual(resolveReaderRootTitleBarActionOwnership(rootTitleBarInput({ appScheme: 'sepia', systemScheme: 'sepia' })),
+    { action: 'bookshelf', host: 'floatingFallback' });
+  assert.deepEqual(resolveReaderRootTitleBarActionOwnership(rootTitleBarInput({ immersiveMaterialAvailable: false })),
+    { action: 'bookshelf', host: 'floatingFallback' });
+  assert.deepEqual(resolveReaderRootTitleBarActionOwnership(rootTitleBarInput({ foreground: false })),
+    { action: 'bookshelf', host: 'floatingFallback' });
+  assert.deepEqual(resolveReaderRootTitleBarActionOwnership(rootTitleBarInput({ covered: true })),
+    { action: 'bookshelf', host: 'floatingFallback' });
+  assert.deepEqual(resolveReaderRootTitleBarActionOwnership(rootTitleBarInput({ modalPresented: true })),
+    { action: 'bookshelf', host: 'floatingFallback' });
 
   assert.deepEqual(resolveReaderRootTitleBarActionOwnership(rootTitleBarInput()),
     { action: 'bookshelf', host: 'nativeTitleBar' });
@@ -198,9 +210,11 @@ test('root title bar ownership is limited to the native quality same-theme API 2
               covered,
             });
             const ownership = resolveReaderRootTitleBarActionOwnership(sample);
-            const nativeKind = readerRootTitleBarActionKind(sample);
-            assert.equal(nativeKind !== 'none' && ownership.host === 'floatingFallback', false);
-            assert.equal(nativeKind !== 'none', ownership.host === 'nativeTitleBar');
+            const expectedNative = ownership.action !== 'none' &&
+              renderMode === 'quality' && immersiveMaterialAvailable && !covered;
+            assert.equal(ownership.action === 'none', ownership.host === 'none');
+            assert.equal(ownership.host === 'nativeTitleBar', expectedNative);
+            assert.equal(ownership.host === 'floatingFallback', ownership.action !== 'none' && !expectedNative);
           }
         }
       }

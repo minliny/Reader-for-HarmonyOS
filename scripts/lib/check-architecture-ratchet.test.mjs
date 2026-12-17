@@ -506,3 +506,535 @@ test('CLI reports non-zero exit code and violation output when isolated fixture 
     },
   );
 });
+
+test('literal dynamic imports create value dependency edges while import types, comments and strings do not', () => {
+  withSyntheticRepo({
+    'features/search/presentation/Results.ets': 'export const key = 1;\nexport type Row = number;\n',
+    'features/settings/presentation/Nav.ts': 'export const nav = 1;\n',
+    'platform/network/Client.ts': 'export const client = 1;\n',
+    'features/search/application/Clean.ts': 'export const ok = 1;\n',
+    'features/search/ui/Clean.ets': 'export const ok = 1;\n',
+  }, (dir, etsRoot) => {
+    const baseline = scanArchitectureMetrics(dir);
+    assert.equal(checkArchitectureRatchet(dir, baseline).ok, true);
+
+    writeSource(
+      etsRoot,
+      'features/search/application/DynamicPresentation.ts',
+      "export const load = () => import('../presentation/Results');\n",
+    );
+    writeSource(
+      etsRoot,
+      'features/search/application/DynamicTemplate.ts',
+      'export const load = () => import(`../presentation/Results`);\n',
+    );
+    writeSource(
+      etsRoot,
+      'features/search/ui/DynamicPlatform.ts',
+      "export const load = async () => import(\n  /* lazy */ '../../../platform/network/Client'\n);\n",
+    );
+    writeSource(
+      etsRoot,
+      'features/search/ui/DynamicCross.ts',
+      "export const load = () => import('../../settings/presentation/Nav');\n",
+    );
+    writeSource(
+      etsRoot,
+      'features/search/application/TypeOnlyImportType.ts',
+      [
+        "export type Picked = import('../presentation/Results').Row;",
+        "export type ModuleShape = typeof import('../presentation/Results');",
+        "export function pick(value: import('../presentation/Results').Row): import('../presentation/Results').Row { return value; }",
+        "export const provider: () => import('../presentation/Results').Row = () => 1;",
+        '',
+      ].join('\n'),
+    );
+    writeSource(
+      etsRoot,
+      'features/search/ui/TypeOnlyPlatformType.ts',
+      [
+        "export type ClientShape = import('../../../platform/network/Client').Client;",
+        "export type ClientModule = typeof import('../../../platform/network/Client');",
+        "export function take(client: import('../../../platform/network/Client').Client): import('../../../platform/network/Client').Client { return client; }",
+        "export const clientProvider: () => import('../../../platform/network/Client').Client | undefined = () => undefined;",
+        '',
+      ].join('\n'),
+    );
+    writeSource(
+      etsRoot,
+      'features/search/application/IgnoredText.ts',
+      [
+        "// import('../presentation/Results')",
+        "/* import('../../settings/presentation/Nav') */",
+        "export const text = \"import('../presentation/Results')\";",
+        "export const template = `import('../../settings/presentation/Nav')`;",
+        'export function dynamicName(name: string) { return import(`../presentation/${name}`); }',
+        'export function dynamicVar(spec: string) { return import(spec); }',
+        "export function dynamicConcat() { return import('../presentation/' + 'Results'); }",
+        '',
+      ].join('\n'),
+    );
+
+    const metrics = scanArchitectureMetrics(dir);
+    assert.deepEqual(metrics.invariants.featureApplicationToPresentation.edges, [
+      'features/search/application/DynamicPresentation.ts -> features/search/presentation/Results.ets',
+      'features/search/application/DynamicTemplate.ts -> features/search/presentation/Results.ets',
+    ]);
+    assert.deepEqual(metrics.featureUiToPlatform.edges, [
+      'features/search/ui/DynamicPlatform.ts -> platform/network/Client',
+    ]);
+    assert.deepEqual(metrics.crossFeatureEdges, { 'search->settings': 1 });
+    assert.equal(metrics.invariants.runtimeValueCycles.count, 0);
+
+    const regressed = checkArchitectureRatchet(dir, baseline);
+    assert.equal(regressed.ok, false);
+    assert.ok(regressed.violations.some(v => v.includes('featureApplicationToPresentation') &&
+      v.includes('features/search/application/DynamicPresentation.ts -> features/search/presentation/Results.ets') &&
+      v.includes('features/search/application/DynamicTemplate.ts -> features/search/presentation/Results.ets')));
+    assert.ok(regressed.violations.some(v => v.includes('UI -> platform/*') &&
+      v.includes('features/search/ui/DynamicPlatform.ts -> platform/network/Client')));
+    assert.ok(regressed.violations.some(v => v.includes('cross-feature value') && v.includes('search->settings')));
+  });
+});
+
+test('dynamic import classification separates runtime values from type aliases, interfaces and typeof queries', () => {
+  withSyntheticRepo({
+    'features/search/presentation/Results.ets': [
+      'export type then = string;',
+      'export type catch = string;',
+      'export type finally = string;',
+      'export const key = 1;',
+      '',
+    ].join('\n'),
+    'features/search/application/Clean.ts': 'export const ok = 1;\n',
+  }, (dir, etsRoot) => {
+    const baseline = scanArchitectureMetrics(dir);
+    assert.equal(checkArchitectureRatchet(dir, baseline).ok, true);
+
+    writeSource(
+      etsRoot,
+      'features/search/application/RuntimeValues.ts',
+      [
+        "export const runtimeTypeof = typeof import('../presentation/Results');",
+        "export const thenCall = import('../presentation/Results').then(module => module.key);",
+        "export const catchCall = import('../presentation/Results').catch(() => 0);",
+        "export const finallyCall = import('../presentation/Results').finally(() => {});",
+        "export const bracketCall = import('../presentation/Results')['then'](module => module.key);",
+        "export const lazyLoad = () => import('../presentation/Results');",
+        'export const templateValue = `prefix ${import(\'../presentation/Results\')} suffix`;',
+        'export function run(): void {',
+        "  void import('../presentation/Results');",
+        '}',
+        'export const commented = import(',
+        '  /* lazy */',
+        '  // line',
+        "  '../presentation/Results'",
+        ');',
+        "export const nested = { load: async () => (true ? import('../presentation/Results') : null) };",
+        '',
+      ].join('\n'),
+    );
+    writeSource(
+      etsRoot,
+      'features/search/application/TypePositions.ts',
+      [
+        'declare function identity<T>(value: T): T;',
+        '',
+        "export type ThenAlias = import('../presentation/Results').then;",
+        "export type CatchAlias = import('../presentation/Results').catch;",
+        "export type FinallyAlias = import('../presentation/Results').finally;",
+        "export type TypeofQuery = typeof import('../presentation/Results');",
+        "export type NestedAlias = Array<import('../presentation/Results').then>;",
+        'export type ObjectAlias = {',
+        "  value: import('../presentation/Results').then;",
+        "  load: () => import('../presentation/Results').catch;",
+        '};',
+        'export interface Holder {',
+        "  value: import('../presentation/Results').then;",
+        "  load(): import('../presentation/Results').catch;",
+        '}',
+        'export type CommentedAlias = import(',
+        '  /* type */ // line',
+        "  '../presentation/Results'",
+        ').then;',
+        'export function pick(',
+        "  value: import('../presentation/Results').then,",
+        "): import('../presentation/Results').catch {",
+        '  return value;',
+        '}',
+        "export const annotated: import('../presentation/Results').then = 'x';",
+        "export const provider: () => import('../presentation/Results').then | undefined = () => undefined;",
+        'export class HolderClass {',
+        "  field: import('../presentation/Results').then = 'x';",
+        "  method(arg: import('../presentation/Results').catch): import('../presentation/Results').finally {",
+        '    return arg;',
+        '  }',
+        '}',
+        "export const asserted = 'x' as import('../presentation/Results').then;",
+        "export const satisfied = 'x' satisfies import('../presentation/Results').then;",
+        "export const genericCall = identity<import('../presentation/Results').then>('x');",
+        "export const constructed = new Map<string, import('../presentation/Results').then>();",
+        "export const multipleTypeOnly = 'x' as import('../presentation/Results').then | import('../presentation/Results').catch;",
+        '',
+      ].join('\n'),
+    );
+    writeSource(
+      etsRoot,
+      'features/search/application/TypePositionsStruct.ets',
+      [
+        '@Component',
+        'export struct HolderStruct {',
+        "  @Prop entry: () => import('../presentation/Results').then | undefined = () => undefined;",
+        "  run(arg: import('../presentation/Results').catch): void {",
+        "    const local: import('../presentation/Results').then = arg;",
+        '  }',
+        '}',
+        '',
+      ].join('\n'),
+    );
+
+    const metrics = scanArchitectureMetrics(dir);
+    assert.deepEqual(metrics.invariants.featureApplicationToPresentation.edges, [
+      'features/search/application/RuntimeValues.ts -> features/search/presentation/Results.ets',
+    ]);
+    const regressed = checkArchitectureRatchet(dir, baseline);
+    assert.equal(regressed.ok, false);
+    assert.ok(regressed.violations.some(v => v.includes('featureApplicationToPresentation') &&
+      v.includes('features/search/application/RuntimeValues.ts -> features/search/presentation/Results.ets')));
+    assert.ok(!regressed.violations.some(v => v.includes('TypePositions')));
+  });
+});
+
+test('isolated CLI treats type-only import types as clean and runtime dynamic imports as violations', () => {
+  withSyntheticRepo({
+    'features/search/presentation/Results.ts': 'export type then = string;\nexport const key = 1;\n',
+    'features/search/application/Clean.ts': 'export const ok = 1;\n',
+  }, (dir, etsRoot) => {
+    const isolatedCli = join(dir, 'scripts/check-architecture-ratchet.mjs');
+    mkdirSync(join(dir, 'scripts'), { recursive: true });
+    copyFileSync(CLI_PATH, isolatedCli);
+    const baseline = scanArchitectureMetrics(dir);
+    writeFileSync(join(dir, DEFAULT_BASELINE_RELATIVE), `${JSON.stringify(baseline, null, 2)}\n`, 'utf8');
+
+    writeSource(
+      etsRoot,
+      'features/search/application/TypeOnly.ts',
+      [
+        "export type Alias = import('../presentation/Results').then;",
+        "export type Query = typeof import('../presentation/Results');",
+        "export interface Field { value: import('../presentation/Results').then; }",
+        '',
+      ].join('\n'),
+    );
+    const typeOnly = spawnSync(process.execPath, [isolatedCli], { cwd: dir, encoding: 'utf8' });
+    assert.equal(typeOnly.status, 0, typeOnly.stderr);
+    const typeOnlyParsed = JSON.parse(typeOnly.stdout);
+    assert.equal(typeOnlyParsed.status, 'PASS');
+    assert.equal(typeOnlyParsed.ok, true);
+    assert.equal(typeOnlyParsed.violations.length, 0);
+
+    writeSource(
+      etsRoot,
+      'features/search/application/Runtime.ts',
+      [
+        "export const kind = typeof import('../presentation/Results');",
+        "export const chained = import('../presentation/Results').then(module => module.key);",
+        '',
+      ].join('\n'),
+    );
+    const runtime = spawnSync(process.execPath, [isolatedCli], { cwd: dir, encoding: 'utf8' });
+    assert.equal(runtime.status, 1, runtime.stderr);
+    const runtimeParsed = JSON.parse(runtime.stdout);
+    assert.equal(runtimeParsed.status, 'FAIL');
+    assert.equal(runtimeParsed.ok, false);
+    assert.ok(runtimeParsed.violations.some(v => v.includes('featureApplicationToPresentation') &&
+      v.includes('features/search/application/Runtime.ts -> features/search/presentation/Results.ts')));
+  });
+});
+
+test('static imports, re-exports and multiple dynamic expressions in one file stay independently classified', () => {
+  withSyntheticRepo({
+    'features/search/presentation/Results.ets': 'export type then = string;\nexport const key = 1;\n',
+    'features/search/presentation/Other.ets': 'export const key = 1;\n',
+    'features/search/presentation/OnlyType.ets': 'export type then = string;\n',
+    'features/search/application/Clean.ts': 'export const ok = 1;\n',
+  }, (dir, etsRoot) => {
+    const baseline = scanArchitectureMetrics(dir);
+    assert.equal(checkArchitectureRatchet(dir, baseline).ok, true);
+
+    writeSource(
+      etsRoot,
+      'features/search/application/MixedExpressions.ts',
+      [
+        "import { key } from '../presentation/Results';",
+        "export type Picked = import('../presentation/Results').then;",
+        "export const load = () => import('../presentation/Results');",
+        "export const other = import('../presentation/Other').then(module => module.key);",
+        'export const used = key;',
+        '',
+      ].join('\n'),
+    );
+    writeSource(
+      etsRoot,
+      'features/search/application/Reexport.ts',
+      "export { key } from '../presentation/Results';\n",
+    );
+    writeSource(
+      etsRoot,
+      'features/search/application/StaticTypeOnly.ts',
+      [
+        "import type { Row } from '../presentation/Results';",
+        'export const row: Row | null = null;',
+        '',
+      ].join('\n'),
+    );
+    writeSource(
+      etsRoot,
+      'features/search/application/OnlyTypeExpressions.ts',
+      [
+        "export type Picked = import('../presentation/OnlyType').then;",
+        'export interface Holder {',
+        "  value: typeof import('../presentation/OnlyType');",
+        '}',
+        '',
+      ].join('\n'),
+    );
+
+    const metrics = scanArchitectureMetrics(dir);
+    assert.deepEqual(metrics.invariants.featureApplicationToPresentation.edges, [
+      'features/search/application/MixedExpressions.ts -> features/search/presentation/Other.ets',
+      'features/search/application/MixedExpressions.ts -> features/search/presentation/Results.ets',
+      'features/search/application/Reexport.ts -> features/search/presentation/Results.ets',
+    ]);
+    assert.ok(!metrics.invariants.featureApplicationToPresentation.edges.some(edge => edge.includes('OnlyType')));
+    const regressed = checkArchitectureRatchet(dir, baseline);
+    assert.equal(regressed.ok, false);
+    const invariantViolation = regressed.violations.find(v => v.includes('featureApplicationToPresentation'));
+    assert.ok(invariantViolation);
+    assert.ok(invariantViolation.includes('features/search/application/MixedExpressions.ts -> features/search/presentation/Other.ets'));
+    assert.ok(invariantViolation.includes('features/search/application/MixedExpressions.ts -> features/search/presentation/Results.ets'));
+    assert.ok(invariantViolation.includes('features/search/application/Reexport.ts -> features/search/presentation/Results.ets'));
+  });
+});
+
+test('each literal dynamic import form has its own value edge and CLI detail while type positions stay clean', () => {
+  const target = 'features/test/presentation/x.ts';
+  withSyntheticRepo({
+    [target]: 'export type then = string;\nexport const ok = 1;\n',
+    'features/test/application/Clean.ts': 'export const clean = true;\n',
+  }, (dir, etsRoot) => {
+    const baseline = scanArchitectureMetrics(dir);
+    const isolatedCli = join(dir, 'scripts/check-architecture-ratchet.mjs');
+    mkdirSync(join(dir, 'scripts'), { recursive: true });
+    copyFileSync(CLI_PATH, isolatedCli);
+    writeFileSync(join(dir, DEFAULT_BASELINE_RELATIVE), `${JSON.stringify(baseline, null, 2)}\n`, 'utf8');
+
+    const valueCases = {
+      'features/test/application/runtime-typeof.ts': "export const kind = typeof import('../presentation/x');\n",
+      'features/test/application/runtime-then.ts': "export const value = import('../presentation/x').then(m => m.ok);\n",
+      'features/test/application/runtime-bracket.ts': "export const x = import('../presentation/x')['then'](m => m.ok);\n",
+      'features/test/application/runtime-lazy.ts': "export const x = () => import('../presentation/x');\n",
+      'features/test/application/runtime-void.ts': "export function run(){ void import('../presentation/x'); }\n",
+      'features/test/application/runtime-object.ts': "export const a = { load: () => import('../presentation/x') };\n",
+      'features/test/application/runtime-sideeffect.ts': "export function f(){ import('../presentation/x'); }\n",
+      'features/test/application/runtime-eh.ts': "export const a = import('../presentation/x').catch(() => null);\n",
+      'features/test/application/runtime-cleanup.ts': "export const a = import('../presentation/x').finally(() => null);\n",
+      'features/test/application/runtime-template.ts': "const s = `s${import('../presentation/x')}`;\n",
+      'features/test/application/runtime-comment.ts': "export const load = async () => import(\n  /* lazy */ // line\n  '../presentation/x'\n);\n",
+      'features/test/application/runtime-trailing-comma.ts': "const a = import('../presentation/x',);\n",
+      'features/test/application/runtime-spread.ts': "export const a = { ...import('../presentation/x') };\n",
+      'features/test/application/newline-var.ts': "let v: unknown\nimport('../presentation/x');\n",
+      'features/test/application/newline-as.ts': "const v = 0 as number\nimport('../presentation/x');\n",
+      'features/test/application/newline-comment.ts': "let v: string // declaration ends here\nimport('../presentation/x');\n",
+      'features/test/application/same-semicolon.ts': "let v: unknown; import('../presentation/x');\n",
+      'features/test/application/newline-runtime-typeof.ts': "let v: unknown\ntypeof import('../presentation/x');\n",
+      'features/test/application/runtime-ets.ets': "@Component struct A { build() {} foo(){ let value: string\nimport('../presentation/x'); } }\n",
+      'features/test/application/static-only.ts': "import { ok } from '../presentation/x';\nexport const used = ok;\n",
+      'features/test/application/reexport.ts': "export { ok } from '../presentation/x';\n",
+    };
+    const cleanCases = {
+      'features/test/application/import-type-then.ts': "export type T = import('../presentation/x').then;\n",
+      'features/test/application/import-type-typeof.ts': "export type T = typeof import('../presentation/x');\n",
+      'features/test/application/type-field.ts': "export interface Holder { value: import('../presentation/x').then; }\n",
+      'features/test/application/type-newline-then.ts': "export type T =\n import('../presentation/x').then;\n",
+      'features/test/application/type-generic.ts': "export const a = new Map<string, import('../presentation/x').then>();\n",
+      'features/test/application/type-param.ts': "export function f(x: import('../presentation/x').then) { return x; }\n",
+      'features/test/application/type-satisfies.ts': "export const satisfied = 'x' satisfies import('../presentation/x').then;\n",
+      'features/test/application/type-generic-call.ts': "declare function identity<T>(value: T): T;\nexport const genericCall = identity<import('../presentation/x').then>('x');\n",
+      'features/test/application/type-commented.ts': "export type CommentedAlias = import(\n  /* type */ // line\n  '../presentation/x'\n).then;\n",
+      'features/test/application/type-ets.ets': "@Component struct A { @Prop x: import('../presentation/x').then; build() {} }\n",
+      'features/test/application/newline-continued-type.ts': "let v:\n import('../presentation/x').then;\n",
+      'features/test/application/newline-typeof-query.ts': "let v: typeof\n import('../presentation/x');\n",
+      'features/test/application/static-type-only.ts': "import type { then as Row } from '../presentation/x';\nexport const row: Row | null = null;\n",
+      'features/test/application/ignored-text.ts': [
+        "// import('../presentation/x')",
+        "/* import('../presentation/x') */",
+        "export const text = \"import('../presentation/x')\";",
+        "export const template = `import('../presentation/x')`;",
+        '',
+      ].join('\n'),
+      'features/test/application/nonliteral-dynamic.ts': [
+        'export function dynamicName(name: string) { return import(`../presentation/${name}`); }',
+        'export function dynamicVar(spec: string) { return import(spec); }',
+        "export function dynamicConcat() { return import('../presentation/' + 'x'); }",
+        '',
+      ].join('\n'),
+    };
+    for (const [relPath, content] of [...Object.entries(valueCases), ...Object.entries(cleanCases)]) {
+      writeSource(etsRoot, relPath, content);
+    }
+
+    const metrics = scanArchitectureMetrics(dir);
+    const edges = metrics.invariants.featureApplicationToPresentation.edges;
+    const expectedEdges = Object.keys(valueCases)
+      .map(relPath => `${relPath} -> ${target}`)
+      .sort((a, b) => a.localeCompare(b));
+    assert.equal(metrics.invariants.featureApplicationToPresentation.count, expectedEdges.length);
+    assert.deepEqual(edges, expectedEdges);
+    for (const relPath of Object.keys(valueCases)) {
+      assert.ok(edges.includes(`${relPath} -> ${target}`), `missing value edge: ${relPath}`);
+    }
+    for (const relPath of Object.keys(cleanCases)) {
+      assert.ok(!edges.some(edge => edge.startsWith(`${relPath} -> `)), `unexpected value edge from ${relPath}`);
+    }
+
+    const cliRun = spawnSync(process.execPath, [isolatedCli], { cwd: dir, encoding: 'utf8' });
+    assert.equal(cliRun.status, 1, cliRun.stderr);
+    const parsed = JSON.parse(cliRun.stdout);
+    assert.equal(parsed.status, 'FAIL');
+    assert.equal(parsed.ok, false);
+    assert.equal(parsed.violations.length, 1);
+    const invariantViolation = parsed.violations[0];
+    assert.ok(invariantViolation.startsWith('Architectural invariant featureApplicationToPresentation violated: '));
+    for (const relPath of Object.keys(valueCases)) {
+      assert.ok(invariantViolation.includes(`${relPath} -> ${target}`), `CLI missing violation detail: ${relPath}`);
+    }
+    for (const relPath of Object.keys(cleanCases)) {
+      assert.ok(!invariantViolation.includes(relPath), `CLI lists clean file: ${relPath}`);
+    }
+  });
+});
+
+test('enum declarations are erased without losing runtime edges while non-erasable namespaces keep literal edges instead of skipping files', () => {
+  const target = 'features/test/presentation/x.ts';
+  withSyntheticRepo({
+    [target]: 'export type then = string;\nexport const ok = 1;\n',
+    'features/test/application/Clean.ts': 'export const clean = true;\n',
+  }, (dir, etsRoot) => {
+    const baseline = scanArchitectureMetrics(dir);
+    const isolatedCli = join(dir, 'scripts/check-architecture-ratchet.mjs');
+    mkdirSync(join(dir, 'scripts'), { recursive: true });
+    copyFileSync(CLI_PATH, isolatedCli);
+    writeFileSync(join(dir, DEFAULT_BASELINE_RELATIVE), `${JSON.stringify(baseline, null, 2)}\n`, 'utf8');
+
+    const edgeFiles = {
+      'features/test/application/NonErasableRuntime.ts': [
+        'export enum Mode { A }',
+        "export const load = () => import('../presentation/x');",
+        'export const used = Mode.A;',
+        '',
+      ].join('\n'),
+      'features/test/application/NonErasableStatic.ts': [
+        "import { ok } from '../presentation/x';",
+        'export enum Mode { A }',
+        'export const used = ok + Mode.A;',
+        '',
+      ].join('\n'),
+      'features/test/application/NonErasableEts.ets': [
+        'export enum Mode { A }',
+        '@Component struct A { build() {} foo(){ let value: string',
+        "import('../presentation/x'); } }",
+        '',
+      ].join('\n'),
+      'features/test/application/NonErasableNamespaceRuntime.ts': [
+        'export namespace Mode { export const A = 1; }',
+        "export const load = () => import('../presentation/x');",
+        'export const used = Mode.A;',
+        '',
+      ].join('\n'),
+    };
+    const cleanFiles = {
+      'features/test/application/NonErasableType.ts': [
+        'export enum Mode { A }',
+        "export type Picked = import('../presentation/x').then;",
+        'export const used = Mode.A;',
+        '',
+      ].join('\n'),
+      'features/test/application/ErasableTypeOnly.ts': "export type Picked = import('../presentation/x').then;\n",
+      'features/test/application/ErasableStructTypeOnly.ets': "@Component struct A { @Prop x: import('../presentation/x').then; build() {} }\n",
+    };
+    for (const [relPath, content] of [...Object.entries(edgeFiles), ...Object.entries(cleanFiles)]) {
+      writeSource(etsRoot, relPath, content);
+    }
+
+    const metrics = scanArchitectureMetrics(dir);
+    const edges = metrics.invariants.featureApplicationToPresentation.edges;
+    const expectedEdges = Object.keys(edgeFiles)
+      .map(relPath => `${relPath} -> ${target}`)
+      .sort((a, b) => a.localeCompare(b));
+    assert.deepEqual(edges, expectedEdges);
+    for (const relPath of Object.keys(edgeFiles)) {
+      assert.ok(edges.includes(`${relPath} -> ${target}`), `missing fallback/static edge from ${relPath}`);
+    }
+    for (const relPath of Object.keys(cleanFiles)) {
+      assert.ok(!edges.some(edge => edge.startsWith(`${relPath} -> `)), `unexpected edge from ${relPath}`);
+    }
+
+    const cliRun = spawnSync(process.execPath, [isolatedCli], { cwd: dir, encoding: 'utf8' });
+    assert.equal(cliRun.status, 1, cliRun.stderr);
+    const parsed = JSON.parse(cliRun.stdout);
+    assert.equal(parsed.status, 'FAIL');
+    assert.equal(parsed.ok, false);
+    assert.equal(parsed.violations.length, 1);
+    const invariantViolation = parsed.violations[0];
+    for (const relPath of Object.keys(edgeFiles)) {
+      assert.ok(invariantViolation.includes(`${relPath} -> ${target}`), `CLI missing detail from ${relPath}`);
+    }
+    for (const relPath of Object.keys(cleanFiles)) {
+      assert.ok(!invariantViolation.includes(relPath), `CLI lists clean file: ${relPath}`);
+    }
+  });
+});
+
+test('enum, decorator and struct erasure keeps runtime dynamic offsets while comments and template interpolation stay classified', () => {
+  withSyntheticRepo({
+    'features/test/presentation/x.ts': 'export type then = string;\nexport const ok = 1;\n',
+    'features/test/application/Clean.ts': 'export const clean = true;\n',
+  }, (dir, etsRoot) => {
+    const baseline = scanArchitectureMetrics(dir);
+    writeSource(etsRoot, 'features/test/application/ErasableEnumRuntime.ts', [
+      'export enum Mode { A }',
+      "export const load = () => import /* lazy */ ('../presentation/x');",
+      'export const used = Mode.A;',
+      '',
+    ].join('\n'));
+    writeSource(etsRoot, 'features/test/application/ErasableEnumTypeOnly.ts', [
+      'export enum Mode { A }',
+      "export type Picked = import('../presentation/x').then;",
+      'export const used = Mode.A;',
+      '',
+    ].join('\n'));
+    writeSource(etsRoot, 'features/test/application/InterpolatedTemplate.ts', [
+      'export function load(name: string) {',
+      '  return import(`../presentation/${name}`);',
+      '}',
+      '',
+    ].join('\n'));
+    writeSource(etsRoot, 'features/test/application/DecoratedStructRuntime.ets', [
+      '@Component',
+      'export struct Holder {',
+      "  @Prop value: import('../presentation/x').then;",
+      "  load() { return import('../presentation/x'); }",
+      '  build() {}',
+      '}',
+      '',
+    ].join('\n'));
+
+    const metrics = scanArchitectureMetrics(dir);
+    assert.deepEqual(metrics.invariants.featureApplicationToPresentation.edges, [
+      'features/test/application/DecoratedStructRuntime.ets -> features/test/presentation/x.ts',
+      'features/test/application/ErasableEnumRuntime.ts -> features/test/presentation/x.ts',
+    ]);
+    assert.equal(checkArchitectureRatchet(dir, baseline).ok, false);
+  });
+});

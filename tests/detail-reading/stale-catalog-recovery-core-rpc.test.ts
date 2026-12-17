@@ -3,8 +3,11 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
+import { setImmediate as drainTasks } from 'node:timers/promises';
 import { ReaderCoreRequestError, type JsonObject, type ReaderCoreResultEvent } from '../../entry/vendor/core-harmony/sdk/reader_core.ts';
 import type { LocalReadingTocEntry } from '../../entry/src/main/ets/common/reading/LocalReadingFlowTypes.ts';
+import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../entry/src/main/ets/common/reading/ReadingFlowTypes.ts';
+import type { ReadingGatewayRuntime } from '../../entry/src/main/ets/features/reading/application/ReadingGatewayRuntime.ts';
 import {
   ReadingChapterWindow,
   type ReadingSessionChapter,
@@ -28,7 +31,8 @@ const hooks = registerStrictHarmonyHooks({
     '@ohos.util': createStrictOhosUtilStub({ uuidMode: 'sequence' }),
     '@ohos.file.fs': createStrictHarmonyFsStub(),
     '@kit.ArkUI': STRICT_ARKUI_FRAME_CALLBACK_STUB,
-    '../../../app/ReaderWindowCoordinator': 'export class ReaderWindowCoordinator {}',
+    '../../../app/ReaderWindowCoordinator':
+      'export class ReaderWindowCoordinator { static metrics() { return { viewportWidth: 360, viewportHeight: 800, densityPixels: 3, scaledDensity: 3, windowRect: { width: 360, height: 800 }, ready: true, revision: 0 }; } }',
   },
   suffixes: READING_COMMON_SUFFIXES,
 });
@@ -57,54 +61,179 @@ const FRESH_TOC_URL = `${SOURCE_ID}/api/toc/1805231?sign=v7-fresh`;
 const CH3_PROSE = '第三节正文：夜风吹过旧街巷口，灯火在雨后的石板路上拉出长长的倒影，主角推开书店木门继续追查线索。';
 const CH4_PROSE = '第四节正文：翻过残破的目录索引之后，新的线索终于指向城西老钟楼的密室入口，解密后的段落完整可读。';
 
-function createCatalogController(gateway: InstanceType<typeof ReadingSessionGateway>, current: ReadingSessionChapter) {
+function preparedEntryData(current: ReadingSessionChapter, options: { chapterCount: number }) {
+  const scalarCount = Array.from(current.content).length;
+  return {
+    kind: 'ready',
+    sourceId: current.sourceId,
+    bookId: current.bookId,
+    chapterIndex: current.chapterIndex,
+    chapterTitle: current.chapterTitle,
+    baseUrl: current.chapterUrl ?? '',
+    positionScope: {
+      sourceId: current.sourceId,
+      bookId: current.bookId,
+      chapterIndex: current.chapterIndex,
+      bodyVersion: current.bodyVersion,
+      processingVersion: current.processingVersion,
+    },
+    progressRevision: 'rev-1',
+    content: current.content,
+    blocks: [{ type: 'text', startScalar: 0, endScalar: scalarCount, text: current.content }],
+    progress: {
+      sourceId: current.sourceId,
+      bookId: current.bookId,
+      chapterIndex: current.chapterIndex,
+      chapterOffset: 120,
+      chapterProgress: 0.5,
+      updatedAt: 10,
+      bodyVersion: current.bodyVersion,
+      processingVersion: current.processingVersion,
+    },
+    navigation: {
+      revision: 'dir2-stale-source:test',
+      chapterCount: options.chapterCount,
+      readableChapterCount: 0,
+      current: {
+        index: current.chapterIndex,
+        position: current.chapterIndex,
+        title: current.chapterTitle,
+        navigable: false,
+      },
+      before: [],
+      after: [],
+    },
+    resumeOnly: true,
+  };
+}
+
+async function createCatalogController(fixture: {
+  sourceId: string;
+  bookId: string;
+  current: ReadingSessionChapter;
+  runtime: ReadingGatewayRuntime;
+  remoteSession?: RemoteReadingSession;
+  remoteBookSeed?: RemoteReadingBookSeed;
+}) {
+  const { sourceId, bookId, current, runtime } = fixture;
   const window = new ReadingChapterWindow();
-  window.configure(current.sourceId, current.bookId, [current.chapterIndex], current.chapterIndex);
-  window.setCurrent(current);
   const calls = { admitToc: 0, resumePaging: 0, catalogLoadFailed: 0 };
   const renderState = {
-    published: { catalogPending: true, currentChapter: current, activeChapterIndex: current.chapterIndex },
-    session: { entryCatalogLoading: true, entryCatalogLoadFailed: false },
-    chrome: { tocEntries: [] as LocalReadingTocEntry[] },
+    published: {
+      catalogPending: false,
+      currentChapter: undefined as ReadingSessionChapter | undefined,
+      activeChapterIndex: -1,
+      catalogNavigation: undefined as unknown,
+      suppressInitialUnverifiedPersist: false,
+    },
+    session: {
+      mounted: false,
+      exitRequested: false,
+      phase: 'idle',
+      entryCatalogLoading: false,
+      entryCatalogLoadFailed: false,
+      loadingChapterIndex: undefined as number | undefined,
+      contentMetrics: undefined as unknown,
+    },
+    chrome: {
+      tocEntries: [] as LocalReadingTocEntry[],
+      chapterTitle: '',
+      readerSettingsSnapshot: { navigationMode: 'paged', screenDirection: 'portrait' },
+    },
+    overlay: {
+      readerRecoveryRequested: false,
+      failureCode: '',
+      failureHint: '',
+      readerRecoveryActionLabel: '重试',
+      readerRecoveryView: { message: '', visible: false, canRetry: false, generation: 0 },
+    },
   };
   const ctx = {
+    localSourceId: 'local',
     route: {
-      sourceId: () => current.sourceId,
-      bookId: () => current.bookId,
+      sourceId: () => sourceId,
+      bookId: () => bookId,
+      bookKind: () => 'prose',
+      appForeground: () => true,
+      windowChromeActive: () => true,
+      chapterSelectionToken: () => 1,
       isReaderIdentityCurrent: () => true,
+      matchesReaderIdentity: (candidateSource: string, candidateBook: string) =>
+        candidateSource === sourceId && candidateBook === bookId,
+      totalChapters: () => 0,
+      requestedChapterIndex: () => undefined,
+      requestedBookmarkAnchor: () => undefined,
+      sourceSwitchTransactionId: () => undefined,
+      remoteSession: () => fixture.remoteSession,
+      remoteBookSeed: () => fixture.remoteBookSeed,
+      onRemoteSessionReady: () => undefined,
       onDirectoryProjectionChanged: () => undefined,
+      onReadingFailure: () => undefined,
+      onReadingReady: () => undefined,
+      onChapterCommitted: () => undefined,
+      registerExit: () => () => undefined,
+      entryPresentationProvider: () => undefined,
     },
     renderState,
     shared: {
       chapterWindow: window,
+      exitProgress: { resetExitDelivery: () => undefined },
+      readingRecordHost: { begin: () => undefined, retire: () => undefined },
       directoryOps: {
         admitToc: (entries: LocalReadingTocEntry[], admit: (admitted: LocalReadingTocEntry[]) => void) => {
           calls.admitToc++;
           admit(entries);
         },
       },
-      autoPage: { catalogLoadFailed: () => { calls.catalogLoadFailed++; } },
+      autoPage: {
+        catalogLoadFailed: () => { calls.catalogLoadFailed++; },
+        stop: () => undefined,
+      },
+      replaceRuntime: runtime,
     },
   };
   const effects = {
+    measureEntry: (chapter: ReadingSessionChapter) => {
+      renderState.published.currentChapter = chapter;
+    },
     drainTurnPreparation: () => undefined,
     resumePaging: () => { calls.resumePaging++; },
   };
-  const controller = new ReaderChapterSessionController(ctx as never, {} as never, () => undefined, effects as never);
-  // Seed a mounted resume-only chapter. All observations go through the controller's outputs and the real window.
-  const mounted = controller as unknown as {
-    mountedState: boolean;
-    lifecycleToken: number;
-    gateway: typeof gateway;
-    resumeOnlyChapterIndex: number;
-    hydration: { beginMount(lifecycle: number, trace: number): void };
+  const preferences = {
+    admitCached: () => true,
+    fontReady: () => true,
+    loadAppearance: async () => undefined,
+    loadSettings: async () => undefined,
+    onChapterReady: () => undefined,
+    restartEntry: () => undefined,
   };
-  mounted.mountedState = true;
-  mounted.lifecycleToken = 1;
-  mounted.gateway = gateway;
-  mounted.resumeOnlyChapterIndex = current.chapterIndex;
-  mounted.hydration.beginMount(1, 0);
-  return { controller, window, calls, renderState };
+  const controller = new ReaderChapterSessionController(
+    ctx as never,
+    preferences as never,
+    () => undefined,
+    effects as never,
+  );
+  // Drive the public mount lifecycle so the controller itself creates the
+  // gateway and admits the resume-only prepared entry through the real
+  // persisted first-frame path (no private-state injection).
+  controller.beginMountSession();
+  controller.finishMountSession();
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    if ((controller.gatewayOrUndefined() !== undefined && renderState.published.catalogPending) ||
+      renderState.session.phase === 'failed') break;
+    await drainTasks();
+  }
+  assert.ok(controller.gatewayOrUndefined(),
+    `real mount session must install its reading gateway: ${String(renderState.overlay.failureCode)}`);
+  assert.equal(controller.mounted(), true);
+  assert.equal(renderState.published.catalogPending, true);
+  assert.equal(calls.admitToc, 1, 'real mount must admit the prepared entry navigation once');
+  assert.equal(renderState.published.currentChapter?.chapterIndex, current.chapterIndex);
+  // Counters below measure the explicit hydrateCatalog phase only.
+  calls.admitToc = 0;
+  calls.resumePaging = 0;
+  calls.catalogLoadFailed = 0;
+  return { controller, window, calls, renderState, gateway: controller.gatewayOrUndefined()! };
 }
 
 function buildBookSource(versionTag: 'v6' | 'v7') {
@@ -556,13 +685,6 @@ test(
       }
       return cliRecover.request(method, params, options);
     });
-    const recoverRuntime: ReadingGatewayRuntime = {
-      supportsCoreCapability: (cap: string) => cliRecover.supportsCoreCapability(cap),
-      readingEntryPreparations: () => ({ captureContentValidity: () => () => true } as never),
-      bookAcquisitions: () => recoverCoordinator,
-      request: (method, params, options) => recoverCoordinator.request(method, params, options),
-    };
-    const gateway = new ReadingSessionGateway(SOURCE_ID, LEGACY_RAW_URL, { kind: 'remote', seed }, recoverRuntime);
     const resumeChapter = {
       sourceId: SOURCE_ID,
       bookId: LEGACY_RAW_URL,
@@ -576,7 +698,22 @@ test(
       contentVersion: 'content-2',
       extractionVia: 'rule' as const,
     };
-    const session = createCatalogController(gateway, resumeChapter);
+    const recoverRuntime: ReadingGatewayRuntime = {
+      supportsCoreCapability: (cap: string) =>
+        cap === 'reading.entry.firstFrame.v1' || cliRecover.supportsCoreCapability(cap),
+      readingEntryPreparations: () => ({ captureContentValidity: () => () => true } as never),
+      bookAcquisitions: () => recoverCoordinator,
+      readPreparedEntryAsync: async () => preparedEntryData(resumeChapter, { chapterCount: 5 }),
+      request: (method, params, options) => recoverCoordinator.request(method, params, options),
+    };
+    const session = await createCatalogController({
+      sourceId: SOURCE_ID,
+      bookId: LEGACY_RAW_URL,
+      current: resumeChapter,
+      runtime: recoverRuntime,
+      remoteBookSeed: seed,
+    });
+    const gateway = session.gateway;
     const window = session.window;
     await session.controller.hydrateCatalog();
     assert.equal(recoverSearchCalls, 1);
