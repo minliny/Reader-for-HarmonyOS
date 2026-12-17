@@ -1249,12 +1249,15 @@ test('directory and management clear commit the whole-book text cache once from 
     assert.equal(fixture.wire.filter(call => call.method === 'cache.clear').length, 1);
 
     await installDownloadCatalog(fixture.cli, bookSeed, 3);
+    for (let index = 0; index < 3; index += 1) {
+      await cacheDownloadChapter(fixture.cli, bookSeed, index, `Recached body ${index}`);
+    }
     const reinstalled = await coreStatus(fixture.cli, fixture.book);
     assert.equal(reinstalled['tocAvailable'], true);
     const recacheCatalogVersion = String(reinstalled['catalogVersion'] ?? '');
     assert.ok(recacheCatalogVersion.length > 0);
     const recacheDirectory = makeClearDirectory(fixture,
-      clearTextSession(fixture.book, 3, fixture.sourceVersion, recacheCatalogVersion), 3);
+      clearTextSession(fixture.book, 3, fixture.sourceVersion, recacheCatalogVersion), 3, 'missing');
     fixture.wire.length = 0;
     const recacheDone = Promise.withResolvers<void>();
     const stopRecache = fixture.coordinator.subscribe(snapshot => {
@@ -1331,6 +1334,9 @@ test('directory and management clear commit the whole-book text cache once from 
     management.presentation.dispose();
 
     await installDownloadCatalog(fixture.cli, bookSeed, 3);
+    for (let index = 0; index < 3; index += 1) {
+      await cacheDownloadChapter(fixture.cli, bookSeed, index, `Recached body ${index}`);
+    }
     const refreshed = await openPresentation(fixture);
     try {
       fixture.wire.length = 0;
@@ -1691,12 +1697,14 @@ test('directory whole-book clear that is never dispatched keeps the cache intact
 test('directory whole-book clear confirmed before a status readback failure keeps one clear and retry only rereads status', async (t) => {
   let failNextStatus = false;
   let statusFailures = 0;
+  let statusRequests = 0;
   const fixture = await openFixture(t, {
     chapterCount: 3,
     onResult(method) {
       if (method === 'cache.clear') failNextStatus = true;
     },
     requestOverride(method, _params, _options, next) {
+      if (method === 'cache.book.status') statusRequests += 1;
       if (method === 'cache.book.status' && failNextStatus) {
         failNextStatus = false;
         statusFailures += 1;
@@ -1740,7 +1748,7 @@ test('directory whole-book clear confirmed before a status readback failure keep
     'cache.download.pause', 'cache.download.resume', 'cache.download.cancel']);
   const writesBeforeReadback = fixture.wire.filter(call => writeMethods.has(call.method)).length;
   const queriesBeforeReadback = fixture.wire.filter(call => call.method === 'cache.clear.operation.query').length;
-  const statusReadsBeforeReadback = fixture.wire.filter(call => call.method === 'cache.book.status').length;
+  const statusReadsBeforeReadback = statusRequests;
   directory.operations.loadDirectory();
   await waitFor(() => directory.offlinePublishes.some(entry =>
     entry.operation?.action === 'clear' && entry.operation?.materialization === 'succeeded' &&
@@ -1752,7 +1760,7 @@ test('directory whole-book clear confirmed before a status readback failure keep
     'a failed status readback must not dispatch a new write');
   assert.equal(fixture.wire.filter(call => call.method === 'cache.clear.operation.query').length, queriesBeforeReadback,
     'a failed status readback must not query the clear receipt again');
-  assert.ok(fixture.wire.filter(call => call.method === 'cache.book.status').length > statusReadsBeforeReadback,
+  assert.ok(statusRequests > statusReadsBeforeReadback,
     'the directory reload must reread the canonical status');
   assert.deepEqual(directory.feedback, ['缓存清理未完成：请稍后重试。']);
   assert.equal(directory.diagnostics.length, 1);
@@ -1973,12 +1981,15 @@ test('legacy pending clear keeps a newer recache untouched and is discarded only
   fixture.wire.length = 0;
   const replacedBefore = directory.replaced.length;
   directory.operations.loadDirectory();
-  await waitFor(() => directory.replaced.length > replacedBefore && directory.offlinePublishes.some(entry =>
-    entry.operation?.action === 'clear' && entry.operation?.canDiscardOriginal === true &&
-    entry.operation?.projection?.receipt?.confirmation === 'unknown' &&
-    entry.operation?.projection?.receipt?.readback === 'failed' &&
-    entry.operation?.projection?.facts?.fact === 'blocked' && !entry.busy),
-  'a newer ledger head must block the old intent without touching the newer cache');
+  await waitFor(() => {
+    const latest = directory.offlinePublishes.filter(entry => entry.operation?.action === 'clear').at(-1);
+    return directory.replaced.length > replacedBefore &&
+      latest?.operation?.canDiscardOriginal === true &&
+      latest?.operation?.projection?.receipt?.confirmation === 'unknown' &&
+      latest?.operation?.projection?.receipt?.readback === 'failed' &&
+      latest?.operation?.projection?.facts?.fact === 'blocked' &&
+      !latest.busy;
+  }, 'a newer ledger head must block the old intent without touching the newer cache');
   const blockedPublish = directory.offlinePublishes.filter(entry => entry.operation?.action === 'clear').at(-1)!;
   assert.equal(blockedPublish.operation?.canContinueOriginal, false);
   assert.equal(blockedPublish.operation?.canDiscardOriginal, true);
@@ -2051,6 +2062,7 @@ test('directory and management entries commit the same whole-book clear facts fo
     entry.operation?.action === 'clear' && entry.operation?.materialization === 'succeeded' && !entry.busy),
   'directory whole-book clear must settle its own original');
   const directoryClear = directoryFixture.wire.filter(call => call.method === 'cache.clear')[0].params;
+  const directoryWire = [...directoryFixture.wire];
   const directoryResult = await directoryFixture.cli.request('cache.clear.operation.query', {
     operationId: String(directoryClear['operationId']),
   });
@@ -2067,14 +2079,15 @@ test('directory and management entries commit the same whole-book clear facts fo
     management.presentation.dispose();
   }
   const managementClear = managementFixture.wire.filter(call => call.method === 'cache.clear')[0].params;
+  const managementWire = [...managementFixture.wire];
   const managementResult = await managementFixture.cli.request('cache.clear.operation.query', {
     operationId: String(managementClear['operationId']),
   });
   const managementCommitted = (managementResult.data['receipt'] as { result?: JsonObject }).result;
 
-  for (const [entry, fixture, clearParams] of [
-    ['directory', directoryFixture, directoryClear],
-    ['management', managementFixture, managementClear],
+  for (const [entry, fixture, clearParams, wire] of [
+    ['directory', directoryFixture, directoryClear, directoryWire],
+    ['management', managementFixture, managementClear, managementWire],
   ] as const) {
     assert.equal(clearParams['scope'], 'book', `${entry} clear scope`);
     assert.equal(clearParams['sourceId'], fixture.book.sourceId, `${entry} clear source`);
@@ -2082,10 +2095,10 @@ test('directory and management entries commit the same whole-book clear facts fo
     assert.equal(clearParams['expectedCatalogVersion'], directoryCatalogVersion, `${entry} clear catalog version`);
     assert.equal(clearParams['sequence'], 1, `${entry} clear sequence`);
     assert.match(String(clearParams['operationId']), /^[0-9a-f-]{36}\/1$/, `${entry} operation id shape`);
-    assert.equal(fixture.wire.filter(call => call.method === 'cache.clear').length, 1, `${entry} clear writes`);
-    assert.equal(fixture.wire.filter(call => call.method === 'cache.clear.operation.query' &&
+    assert.equal(wire.filter(call => call.method === 'cache.clear').length, 1, `${entry} clear writes`);
+    assert.equal(wire.filter(call => call.method === 'cache.clear.operation.query' &&
       call.params['operationId'] === clearParams['operationId']).length, 1, `${entry} exact receipt queries`);
-    assert.equal(fixture.wire.filter(call => call.method === 'cache.clear.operation.settle').length, 1, `${entry} settles`);
+    assert.equal(wire.filter(call => call.method === 'cache.clear.operation.settle').length, 1, `${entry} settles`);
     const status = await coreStatus(fixture.cli, fixture.book);
     assert.equal(status['tocAvailable'], false, `${entry} final toc`);
     assert.equal(status['cachedCount'], 0, `${entry} final cached count`);
