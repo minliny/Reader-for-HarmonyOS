@@ -1223,7 +1223,7 @@ struct SourceFilterSheetGroupRow {
   @Prop label: string = '';
   @Prop subtitle: string = '';
   @Prop groupId: string = '';
-  @Link activeGroup: string;
+  @Prop activeGroup: string = '';
   @Prop rowEnabled: boolean = true;
   @Prop scheme: string = 'day';
   @Prop iconKind: ReaderUiSymbolKind = 'folder';
