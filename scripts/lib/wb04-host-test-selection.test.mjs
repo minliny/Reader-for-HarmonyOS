@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import {
+  SCANNER_INSTANTIATION_LIMIT,
+  SCANNER_TRUNCATION_SPECIFIER,
   affectedHostSelection,
   buildHostTestGraph,
   clearHostTestSelectionCache,
@@ -508,6 +510,34 @@ test('dynamic imports keep runtime edges, drop type-only edges, and mark unresol
     assert.deepEqual(plainSelection.unresolvedDynamicImports, []);
     assert.deepEqual(plainSelection.conservativeImpactDomains, []);
     assert.deepEqual(plainSelection.selectedFiles, ['tests/reading/plain-unrelated.test.ts']);
+  });
+});
+
+test('scanner instantiation limit emits an explicit truncation marker and conservative impact domain', () => {
+  const functions = Array.from({ length: SCANNER_INSTANTIATION_LIMIT + 5 }, (_, index) =>
+    `function fn${index}() { return ${index}; }`).join('\n');
+  withFixture({
+    'tests/reading/truncated-scanner.test.ts': [
+      "import { readdirSync } from 'node:fs';",
+      "const root = 'tests';",
+      'function list() { return readdirSync(root); }',
+      functions,
+      '',
+    ].join('\n'),
+  }, (dir) => {
+    const graph = buildHostTestGraph(dir, { useCache: false });
+    const unresolved = graph.unresolvedDynamicImportsByTest.get('tests/reading/truncated-scanner.test.ts') ?? [];
+    assert.ok(unresolved.some(item => item.specifier === SCANNER_TRUNCATION_SPECIFIER && item.truncated === true),
+      JSON.stringify(unresolved));
+    const selection = affectedHostSelection(['tests/reading/truncated-scanner.test.ts'], {
+      rootDir: dir, graph, useCache: false,
+    });
+    assert.ok(selection.unresolvedDynamicImports.some(item =>
+      item.test === 'tests/reading/truncated-scanner.test.ts' &&
+      item.file === 'tests/reading/truncated-scanner.test.ts' &&
+      item.specifier === SCANNER_TRUNCATION_SPECIFIER), JSON.stringify(selection.unresolvedDynamicImports));
+    assert.deepEqual(selection.conservativeImpactDomains, ['reading']);
+    assert.ok(selection.domains.includes('reading'));
   });
 });
 

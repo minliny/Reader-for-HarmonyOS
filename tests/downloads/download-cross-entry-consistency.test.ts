@@ -1377,6 +1377,184 @@ test('directory and management clear commit the whole-book text cache once from 
   }
 });
 
+test('whole-book clear then re-download from an empty cache requests one contiguous prefetch range and fails closed without HttpExecute', async (t) => {
+  let clearDispatches = 0;
+  const fixture = await openFixture(t, {
+    chapterCount: 3,
+    onResult(method) {
+      if (method === 'cache.clear') {
+        clearDispatches += 1;
+        throw new Error('response lost after Core committed cache.clear');
+      }
+    },
+  });
+  const bookId = fixture.book.bookId;
+  const bookSeed = { sourceId: fixture.book.sourceId, bookId, title: fixture.book.title, author: fixture.book.author };
+  const statusBefore = await coreStatus(fixture.cli, fixture.book);
+  const catalogVersion = String(statusBefore['catalogVersion'] ?? '');
+  assert.ok(catalogVersion.length > 0, 'seeded book must expose a catalog version');
+  const directory = makeClearDirectory(fixture,
+    clearTextSession(fixture.book, 3, fixture.sourceVersion, catalogVersion), 3);
+  fixture.wire.length = 0;
+  directory.operations.requestClearOffline();
+  await waitFor(() => directory.offlinePublishes.some(entry =>
+    entry.operation?.action === 'clear' && entry.operation?.materialization === 'succeeded' && !entry.busy),
+  'directory whole-book clear must settle through the lost reply');
+  assert.equal(clearDispatches, 1);
+  const cleared = await coreStatus(fixture.cli, fixture.book);
+  assert.equal(cleared['tocAvailable'], false);
+  assert.equal(cleared['cachedCount'], 0);
+  assert.deepEqual(cleared['chapters'], []);
+
+  await installDownloadCatalog(fixture.cli, bookSeed, 3);
+  const reinstalled = await coreStatus(fixture.cli, fixture.book);
+  assert.equal(reinstalled['tocAvailable'], true);
+  assert.equal(reinstalled['cachedCount'], 0);
+  const reinstalledChapters = reinstalled['chapters'] as Array<{ chapterIndex: number; state: string; cachedBytes?: number }>;
+  assert.deepEqual(reinstalledChapters.map(row => row.chapterIndex), [0, 1, 2]);
+  assert.ok(reinstalledChapters.every(row => row.state === 'missing' && (row.cachedBytes ?? 0) === 0),
+    `catalog reinstall must leave an empty cache: ${JSON.stringify(reinstalledChapters)}`);
+
+  // reader-cli never registers HostCapability::HttpExecute. Advertise every
+  // other host capability so Core fails the HTTP chapter fetch closed instead
+  // of waiting for a Host callback the CLI cannot answer.
+  const registration = await fixture.cli.request('runtime.setHostCapabilities', {
+    capabilities: [
+      'manga.resource.transfer', 'host.smoke.echo', 'cookie.get', 'cookie.set',
+      'webview.evaluateJavaScript', 'file.read', 'file.write', 'cache.get', 'cache.put',
+      'log.emit', 'time.now', 'system.info', 'persistence.get', 'persistence.put',
+      'media.download', 'browser.interactive', 'captcha.verify', 'source.action',
+    ],
+    platform: 'host-test',
+  });
+  assert.equal(registration.data['applied'], true);
+
+  const recacheCatalogVersion = String(reinstalled['catalogVersion'] ?? '');
+  assert.ok(recacheCatalogVersion.length > 0);
+  const recacheDirectory = makeClearDirectory(fixture,
+    clearTextSession(fixture.book, 3, fixture.sourceVersion, recacheCatalogVersion), 3, 'missing');
+  fixture.wire.length = 0;
+  const done = Promise.withResolvers<void>();
+  const stop = fixture.coordinator.subscribe(snapshot => {
+    const job = snapshot.jobs.find(candidate => candidate.bookId === bookId);
+    if (job?.status === 'completed' || job?.status === 'failed') done.resolve();
+  });
+  try {
+    recacheDirectory.operations.downloadBook();
+    await waitForSignal(done.promise, 're-download without HttpExecute must settle honestly');
+  } finally {
+    stop();
+  }
+  const job = fixture.coordinator.job(fixture.book.sourceId, bookId);
+  assert.equal(job?.status, 'failed',
+    'reader-cli without http.execute must not fabricate a completed re-download');
+  assert.ok((job?.error ?? '').length > 0, 'failed re-download must keep an error for retry');
+  assert.deepEqual(prefetchCalls(fixture).map(call => call.params['chapterRange']), [[0, 3]],
+    'three contiguous missing chapters must be requested as one prefetch range');
+  assert.equal(fixture.wire.filter(call => call.method === 'cache.clear').length, 0,
+    'real re-download must not clear the book again');
+  const unmaterialized = await coreStatus(fixture.cli, fixture.book);
+  assert.equal(unmaterialized['tocAvailable'], true);
+  assert.equal(unmaterialized['cachedCount'], 0);
+  const unmaterializedChapters = unmaterialized['chapters'] as Array<{ chapterIndex: number; state: string; cachedBytes?: number }>;
+  assert.deepEqual(unmaterializedChapters.map(row => row.chapterIndex), [0, 1, 2]);
+  assert.ok(unmaterializedChapters.every(row =>
+    row.state !== 'completed' && row.state !== 'cached' && (row.cachedBytes ?? 0) === 0),
+  `failed re-download must not report completed chapters: ${JSON.stringify(unmaterializedChapters)}`);
+});
+
+test('whole-book clear then real re-download from an empty cache materializes every chapter from Core inline input', async (t) => {
+  let clearDispatches = 0;
+  const fixture = await openFixture(t, {
+    chapterCount: 3,
+    onResult(method) {
+      if (method === 'cache.clear') {
+        clearDispatches += 1;
+        throw new Error('response lost after Core committed cache.clear');
+      }
+    },
+  });
+  const bookId = fixture.book.bookId;
+  const bookUrl = `https://example.test/${bookId}`;
+  const statusBefore = await coreStatus(fixture.cli, fixture.book);
+  const catalogVersion = String(statusBefore['catalogVersion'] ?? '');
+  assert.ok(catalogVersion.length > 0, 'seeded book must expose a catalog version');
+  const directory = makeClearDirectory(fixture,
+    clearTextSession(fixture.book, 3, fixture.sourceVersion, catalogVersion), 3);
+  fixture.wire.length = 0;
+  directory.operations.requestClearOffline();
+  await waitFor(() => directory.offlinePublishes.some(entry =>
+    entry.operation?.action === 'clear' && entry.operation?.materialization === 'succeeded' && !entry.busy),
+  'directory whole-book clear must settle through the lost reply');
+  assert.equal(clearDispatches, 1);
+  const cleared = await coreStatus(fixture.cli, fixture.book);
+  assert.equal(cleared['tocAvailable'], false);
+  assert.equal(cleared['cachedCount'], 0);
+  assert.deepEqual(cleared['chapters'], []);
+
+  // Reinstall only the catalog with inline `data:` bodies so Core can decode
+  // the cleared chapters without a Host HttpExecute callback. Do not pre-cache
+  // any chapter; the re-download itself must materialize every body.
+  const inlineUrls = Array.from({ length: 3 }, (_, index) =>
+    `data:text/html,${encodeURIComponent(`<article>Recached body ${index}</article>`)}`);
+  await fixture.cli.request('book.detail', {
+    sourceId: fixture.book.sourceId, book: { bookId, title: fixture.book.title, author: fixture.book.author },
+    bookUrl, detailResponse: '<main>Book detail</main>',
+  });
+  const tocResponse = `<ol>${inlineUrls.map((url, index) =>
+    `<li><a href="${url}">Chapter ${index}</a></li>`).join('')}</ol>`;
+  const { data: tocData } = await fixture.cli.request('book.toc', {
+    sourceId: fixture.book.sourceId, bookId, tocUrl: bookUrl, tocResponse,
+  });
+  assert.equal(tocData['catalogInstalled'], true);
+  assert.equal((tocData['toc'] as unknown[]).length, 3);
+  const reinstalled = await coreStatus(fixture.cli, fixture.book);
+  assert.equal(reinstalled['tocAvailable'], true);
+  assert.equal(reinstalled['cachedCount'], 0);
+  const reinstalledChapters = reinstalled['chapters'] as Array<{ chapterIndex: number; state: string; cachedBytes?: number }>;
+  assert.deepEqual(reinstalledChapters.map(row => row.chapterIndex), [0, 1, 2]);
+  assert.ok(reinstalledChapters.every(row => row.state === 'missing' && (row.cachedBytes ?? 0) === 0),
+    `catalog reinstall must leave an empty cache: ${JSON.stringify(reinstalledChapters)}`);
+
+  const recacheCatalogVersion = String(reinstalled['catalogVersion'] ?? '');
+  assert.ok(recacheCatalogVersion.length > 0);
+  const recacheSession = clearTextSession(fixture.book, 3, fixture.sourceVersion, recacheCatalogVersion);
+  recacheSession.entries.forEach((entry, index) => { entry.url = inlineUrls[index]; });
+  const recacheDirectory = makeClearDirectory(fixture, recacheSession, 3, 'missing');
+  fixture.wire.length = 0;
+  const done = Promise.withResolvers<void>();
+  const stop = fixture.coordinator.subscribe(snapshot => {
+    const job = snapshot.jobs.find(candidate => candidate.bookId === bookId);
+    if (job?.status === 'completed' || job?.status === 'failed') done.resolve();
+  });
+  try {
+    recacheDirectory.operations.downloadBook();
+    await waitForSignal(done.promise, 'real re-download from the empty cache must settle');
+  } finally {
+    stop();
+  }
+  assert.equal(fixture.coordinator.job(fixture.book.sourceId, bookId)?.status, 'completed');
+  assert.deepEqual(prefetchCalls(fixture).map(call => call.params['chapterRange']), [[0, 3]],
+    'real re-download must prefetch every cleared chapter range as one contiguous range');
+  assert.equal(fixture.wire.filter(call => call.method === 'cache.clear').length, 0,
+    'real re-download must not clear the book again');
+  const recached = await coreStatus(fixture.cli, fixture.book);
+  assert.equal(recached['tocAvailable'], true);
+  const recachedChapters = recached['chapters'] as Array<{ chapterIndex: number; state: string; cachedBytes?: number }>;
+  assert.deepEqual(recachedChapters.map(row => row.chapterIndex), [0, 1, 2]);
+  assert.ok(recachedChapters.every(row => (row.state === 'completed' || row.state === 'cached') && (row.cachedBytes ?? 0) > 0),
+    `re-downloaded chapters must contain materialized bytes: ${JSON.stringify(recachedChapters)}`);
+  for (let index = 0; index < 3; index += 1) {
+    const { data } = await fixture.cli.request('chapter.content', {
+      sourceId: fixture.book.sourceId, bookId, chapterIndex: index,
+      chapterTitle: `Chapter ${index}`, chapterUrl: inlineUrls[index], cacheOnly: true,
+    });
+    assert.equal(typeof data['content'], 'string');
+    assert.ok(String(data['content']).includes(`Recached body ${index}`),
+      `chapter ${index} must be readable from the re-downloaded cache`);
+  }
+});
+
 test('management clear readback failure after a committed clear keeps one clear and retry only rereads status', async (t) => {
   let failNextStatus = false;
   let statusFailures = 0;
@@ -1703,17 +1881,28 @@ test('directory whole-book clear confirmed before a status readback failure keep
   let failNextStatus = false;
   let statusFailures = 0;
   let statusRequests = 0;
+  const rejectedStatusParams: JsonObject[] = [];
+  const statusReadbacks: Array<{ params: JsonObject; data: JsonObject }> = [];
   const fixture = await openFixture(t, {
     chapterCount: 3,
     onResult(method) {
       if (method === 'cache.clear') failNextStatus = true;
     },
-    requestOverride(method, _params, _options, next) {
-      if (method === 'cache.book.status') statusRequests += 1;
-      if (method === 'cache.book.status' && failNextStatus) {
-        failNextStatus = false;
-        statusFailures += 1;
-        return Promise.reject(new Error('status readback unavailable'));
+    requestOverride(method, params, _options, next) {
+      if (method === 'cache.book.status') {
+        statusRequests += 1;
+        const requestParams = structuredClone(params);
+        if (failNextStatus) {
+          failNextStatus = false;
+          statusFailures += 1;
+          rejectedStatusParams.push(requestParams);
+          return Promise.reject(new Error('status readback unavailable'));
+        }
+        return next().then(event => {
+          const data = structuredClone(((event as { data?: JsonObject }).data) ?? {});
+          statusReadbacks.push({ params: requestParams, data });
+          return event;
+        });
       }
       return next();
     },
@@ -1761,6 +1950,11 @@ test('directory whole-book clear confirmed before a status readback failure keep
     entry.operation?.projection?.receipt?.readback === 'failed' && !entry.busy),
   'a confirmed clear must surface a failed status readback without losing confirmation');
   assert.equal(statusFailures, 1, 'the directory reload must hit the injected status failure exactly once');
+  assert.equal(rejectedStatusParams.length, 1, 'the failed readback must target the book status once');
+  assert.equal(rejectedStatusParams[0]['sourceId'], fixture.book.sourceId);
+  assert.equal(rejectedStatusParams[0]['bookId'], fixture.book.bookId);
+  assert.equal(rejectedStatusParams[0]['includeGlobalStats'], false);
+  assert.equal(rejectedStatusParams[0]['includeChapterStates'], true);
   assert.equal(fixture.wire.filter(call => writeMethods.has(call.method)).length, writesBeforeReadback,
     'a failed status readback must not dispatch a new write');
   assert.equal(fixture.wire.filter(call => call.method === 'cache.clear.operation.query').length, queriesBeforeReadback,
@@ -1788,6 +1982,17 @@ test('directory whole-book clear confirmed before a status readback failure keep
     'reconcile after a confirmed clear must not query the clear receipt again');
   assert.ok(fixture.wire.filter(call => call.method === 'cache.book.status').length > statusReadsBeforeReadback,
     'reconcile must reread the canonical status');
+  assert.ok(statusReadbacks.length >= 1, 'reconcile must complete a canonical status readback');
+  const recoveredReadback = statusReadbacks.at(-1)!;
+  assert.equal(recoveredReadback.params['sourceId'], fixture.book.sourceId);
+  assert.equal(recoveredReadback.params['bookId'], fixture.book.bookId);
+  assert.equal(recoveredReadback.params['includeGlobalStats'], false);
+  assert.equal(recoveredReadback.params['includeChapterStates'], true);
+  assert.equal(recoveredReadback.data['sourceId'], fixture.book.sourceId);
+  assert.equal(recoveredReadback.data['bookId'], fixture.book.bookId);
+  assert.equal(recoveredReadback.data['tocAvailable'], false);
+  assert.equal(recoveredReadback.data['cachedCount'], 0);
+  assert.deepEqual(recoveredReadback.data['chapters'], []);
   assert.deepEqual(directory.feedback, ['缓存清理未完成：请稍后重试。', '离线操作已确认']);
   const recoveredPublish = directory.offlinePublishes.filter(entry => entry.operation?.action === 'clear').at(-1)!;
   assert.equal(recoveredPublish.operation?.projection?.receipt?.confirmation, 'confirmed');
@@ -2068,9 +2273,17 @@ test('directory and management entries commit the same whole-book clear facts fo
   'directory whole-book clear must settle its own original');
   const directoryClear = directoryFixture.wire.filter(call => call.method === 'cache.clear')[0].params;
   const directoryWire = [...directoryFixture.wire];
+  const directoryQueryStart = directoryFixture.wire.length;
   const directoryResult = await directoryFixture.cli.request('cache.clear.operation.query', {
     operationId: String(directoryClear['operationId']),
   });
+  await nextTurn();
+  await nextTurn();
+  const directoryTrailing = directoryFixture.wire.slice(directoryQueryStart);
+  assert.equal(directoryTrailing.length, 1,
+    `directory entry must not dispatch trailing requests after the manual query: ${JSON.stringify(directoryTrailing.map(call => call.method))}`);
+  assert.equal(directoryTrailing[0].method, 'cache.clear.operation.query');
+  assert.equal(directoryTrailing[0].params['operationId'], directoryClear['operationId']);
   const directoryCommitted = (directoryResult.data['receipt'] as { result?: JsonObject }).result;
 
   const management = await openPresentation(managementFixture);
@@ -2085,9 +2298,17 @@ test('directory and management entries commit the same whole-book clear facts fo
   }
   const managementClear = managementFixture.wire.filter(call => call.method === 'cache.clear')[0].params;
   const managementWire = [...managementFixture.wire];
+  const managementQueryStart = managementFixture.wire.length;
   const managementResult = await managementFixture.cli.request('cache.clear.operation.query', {
     operationId: String(managementClear['operationId']),
   });
+  await nextTurn();
+  await nextTurn();
+  const managementTrailing = managementFixture.wire.slice(managementQueryStart);
+  assert.equal(managementTrailing.length, 1,
+    `management entry must not dispatch trailing requests after the manual query: ${JSON.stringify(managementTrailing.map(call => call.method))}`);
+  assert.equal(managementTrailing[0].method, 'cache.clear.operation.query');
+  assert.equal(managementTrailing[0].params['operationId'], managementClear['operationId']);
   const managementCommitted = (managementResult.data['receipt'] as { result?: JsonObject }).result;
 
   for (const [entry, fixture, clearParams, wire] of [

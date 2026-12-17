@@ -114,6 +114,88 @@ const { WebDavConfigurationForm } = await import(
 );
 hooks.deregister();
 
+function declaredMethodParameters(source: string, name: string): string[] | undefined {
+  const declaration = new RegExp(`^[ \\t]*(?:async\\s+)?${name}\\(`, 'm').exec(source);
+  if (declaration === null) return undefined;
+  const open = declaration.index + declaration[0].length - 1;
+  let depth = 0;
+  let close = -1;
+  for (let index = open; index < source.length; index += 1) {
+    if (source[index] === '(') depth += 1;
+    else if (source[index] === ')') {
+      depth -= 1;
+      if (depth === 0) {
+        close = index;
+        break;
+      }
+    }
+  }
+  if (close === -1) return undefined;
+  const inner = source.slice(open + 1, close);
+  const params: string[] = [];
+  let start = 0;
+  let nested = 0;
+  for (let index = 0; index < inner.length; index += 1) {
+    const char = inner[index];
+    if ('(<[{'.includes(char)) nested += 1;
+    else if (')>]}'.includes(char)) {
+      if (char === '>' && inner[index - 1] === '=') continue;
+      nested -= 1;
+    } else if (char === ',' && nested === 0) {
+      params.push(inner.slice(start, index).trim());
+      start = index + 1;
+    }
+  }
+  const tail = inner.slice(start).trim();
+  if (tail.length > 0) params.push(tail);
+  return params;
+}
+
+function stubGatewayMethodNames(): string[] {
+  return [...SYNC_GATEWAY_STUB.matchAll(/^[ \t]+(?:async\s+)?([A-Za-z_$][A-Za-z0-9_$]*)\(/gm)]
+    .map(match => match[1])
+    .filter(name => name !== 'constructor')
+    .sort();
+}
+
+test('WB12 WebDAV: gateway stub and form host-logic extraction stay aligned with real sources', () => {
+  const pagePath = fileURLToPath(new URL('../../entry/src/main/ets/features/sync/ui/ReaderWebDavConfigPage.ets', import.meta.url));
+  const gatewayPath = fileURLToPath(new URL('../../entry/src/main/ets/features/sync/application/SyncGateway.ts', import.meta.url));
+  const coordinatorPath = fileURLToPath(new URL('../../entry/src/main/ets/features/sync/application/SyncLibraryBackupCoordinator.ts', import.meta.url));
+  const pageSource = readFileSync(pagePath, 'utf8');
+  const gatewaySource = readFileSync(gatewayPath, 'utf8');
+  const coordinatorSource = readFileSync(coordinatorPath, 'utf8');
+
+  const pageGatewayCalls = [...pageSource.matchAll(/this\.gateway\.([A-Za-z_$][A-Za-z0-9_$]*)\s*\(/g)]
+    .map(match => match[1]);
+  const stubMethods = stubGatewayMethodNames();
+  assert.deepEqual(stubMethods, [...new Set(pageGatewayCalls)].sort(),
+    'SYNC_GATEWAY_STUB must cover exactly the SyncGateway methods the form dispatches');
+  for (const name of stubMethods) {
+    const realDeclaration = new RegExp(`^[ \\t]+(?:async\\s+)?${name}\\(`, 'm').test(gatewaySource);
+    assert.equal(realDeclaration, true, `SyncGateway must declare ${name}`);
+    const realParams = declaredMethodParameters(gatewaySource, name);
+    const stubParams = declaredMethodParameters(SYNC_GATEWAY_STUB, name);
+    assert.ok(realParams !== undefined && stubParams !== undefined, `${name} parameters must be readable`);
+    assert.equal(stubParams.length, realParams.length,
+      `SYNC_GATEWAY_STUB ${name} arity must match real SyncGateway (${stubParams.length} vs ${realParams.length})`);
+  }
+
+  const pageLibraryCalls = [...pageSource.matchAll(/this\.gateway\.library\.([A-Za-z_$][A-Za-z0-9_$]*)\s*\(/g)]
+    .map(match => match[1]).sort();
+  assert.deepEqual(pageLibraryCalls, ['libraryBackupConfiguration']);
+  assert.equal(declaredMethodParameters(coordinatorSource, 'libraryBackupConfiguration')?.length, 0,
+    'SyncLibraryBackupCoordinator.libraryBackupConfiguration must stay parameterless');
+  assert.match(SYNC_GATEWAY_STUB, /libraryBackupConfiguration:\s*async\s*\(\)/,
+    'SYNC_GATEWAY_STUB library must define libraryBackupConfiguration');
+
+  const logic = hostLogic(pageSource);
+  for (const method of ['aboutToAppear(', 'aboutToDisappear(', 'retire(', 'load(', 'ready(', 'submit(']) {
+    assert.ok(logic.includes(method), `hostLogic must retain ${method}`);
+  }
+  assert.equal(logic.includes('build()'), false, 'hostLogic must strip the ArkUI build view');
+});
+
 function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
   let resolve: (value: T) => void = () => {};
   const promise = new Promise<T>((res): void => { resolve = res; });

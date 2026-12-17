@@ -60,6 +60,7 @@ function gateFor(ts, dir, files, consumerName, options = {}) {
     noEmit: true,
     types: [],
     noResolve: true,
+    ...options.compilerOptions,
   });
   const checker = program.getTypeChecker();
   const sessionSource = program.getSourceFile(join(dir, options.sessionFile ?? 'session.ts'));
@@ -354,6 +355,94 @@ test('context gate distinguishes runtime provider references from type-only refe
       'consumer.ts': readFileSync(join(dir, 'consumer.ts'), 'utf8'),
     };
     assert.deepEqual(gateFor(ts, dir, files, 'consumer.ts').results(), []);
+  });
+});
+
+test('context gate rejects explicit any types while keeping unknown and never compliant', t => {
+  const parser = parserOrSkip(t);
+  if (parser === undefined) return;
+  const { ts } = parser;
+
+  withFixture({
+    'session.ts': SESSION_SOURCE,
+    'consumer.ts': [
+      'export function readLoose(resources: any): void {',
+      '  void resources;',
+      '}',
+      'export function castLoose(value: unknown): void {',
+      '  const loose = value as any;',
+      '  void loose;',
+      '}',
+      '',
+    ].join('\n'),
+  }, dir => {
+    const files = {
+      'session.ts': readFileSync(join(dir, 'session.ts'), 'utf8'),
+      'consumer.ts': readFileSync(join(dir, 'consumer.ts'), 'utf8'),
+    };
+    const results = gateFor(ts, dir, files, 'consumer.ts').results();
+    assert.ok(results.some(result => result.kind === 'type' && result.leaks.includes('any')),
+      JSON.stringify(results));
+    assert.ok(results.some(result => result.kind === 'runtime' && result.leaks.includes('any')),
+      JSON.stringify(results));
+    assert.throws(() => gateFor(ts, dir, files, 'consumer.ts').check(),
+      /exposes wider session capability \(any\)/);
+  });
+
+  withFixture({
+    'session.ts': SESSION_SOURCE,
+    'consumer.ts': [
+      'export function acceptUnknown(value: unknown): void {',
+      '  void value;',
+      '}',
+      'export function neverReturns(): never {',
+      '  throw new Error("never");',
+      '}',
+      'export function acceptUnion(value: unknown | never): void {',
+      '  void value;',
+      '}',
+      '',
+    ].join('\n'),
+  }, dir => {
+    const files = {
+      'session.ts': readFileSync(join(dir, 'session.ts'), 'utf8'),
+      'consumer.ts': readFileSync(join(dir, 'consumer.ts'), 'utf8'),
+    };
+    assert.deepEqual(gateFor(ts, dir, files, 'consumer.ts').results(), []);
+  });
+});
+
+test('context gate ignores checker-inferred any from unresolved imports and catch clauses', t => {
+  const parser = parserOrSkip(t);
+  if (parser === undefined) return;
+  const { ts } = parser;
+
+  withFixture({
+    'session.ts': SESSION_SOURCE,
+    'consumer.ts': [
+      "import { ExternalNav } from './missing';",
+      'export function navigate(): void {',
+      '  let entry: ExternalNav | undefined;',
+      '  void entry;',
+      '}',
+      'export function guard(): void {',
+      '  try {',
+      '    throw new Error("boom");',
+      '  } catch (error) {',
+      '    void error;',
+      '  }',
+      '}',
+      '',
+    ].join('\n'),
+  }, dir => {
+    const files = {
+      'session.ts': readFileSync(join(dir, 'session.ts'), 'utf8'),
+      'consumer.ts': readFileSync(join(dir, 'consumer.ts'), 'utf8'),
+    };
+    const results = gateFor(ts, dir, files, 'consumer.ts', {
+      compilerOptions: { noLib: true, noResolve: true, strict: false },
+    }).results();
+    assert.deepEqual(results, []);
   });
 });
 

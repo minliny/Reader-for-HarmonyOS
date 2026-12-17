@@ -169,6 +169,19 @@ export function findWiderSessionCapabilities(ts, checker, session, fullRoute, fu
     const leaks = capabilityLeaks(checker.getTypeFromTypeNode(node), node, new Map());
     record('type', node, leaks);
   }
+  // Explicit `any` written in source erases the session boundary. Type checker
+  // types collapse unresolved imports and catch clauses to `any` under
+  // noLib/noResolve, so detect the AnyKeyword syntax itself instead of inferred
+  // types. Runtime assertions (`value as any`, `<any>value`) are reported as
+  // runtime escapes; every other annotation, signature, alias and generic
+  // argument is reported as a type escape.
+  for (const node of descendants(sourceFile, candidate => candidate.kind === ts.SyntaxKind.AnyKeyword, ts)) {
+    const parent = node.parent;
+    const runtimeAssertion = parent !== undefined && parent.type === node &&
+      (ts.isAsExpression(parent) || parent.kind === ts.SyntaxKind.TypeAssertionExpression) &&
+      !isInsideTypeContext(ts, parent);
+    record(runtimeAssertion ? 'runtime' : 'type', runtimeAssertion ? parent : node, ['any']);
+  }
   function visit(node) {
     if (ts.isTypeNode(node) || ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node) ||
       ts.isImportDeclaration(node) || ts.isExportDeclaration(node) || ts.isImportSpecifier(node) ||

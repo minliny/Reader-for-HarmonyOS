@@ -10,7 +10,7 @@
     "discover->source": 1,
     "downloads->bookshelf": 1,
     "downloads->manga": 2,
-    "downloads->reading": 5,
+    "downloads->reading": 0,
     "manga->reading": 6,
     "manga->source": 2,
     "reading->bookshelf": 2,
@@ -42,16 +42,13 @@
       "discover->source": 1
     },
     "features/downloads/application/DownloadCore.ts": {
-      "downloads->manga": 1,
-      "downloads->reading": 1
+      "downloads->manga": 1
     },
     "features/downloads/application/SharedDownloadCoordinator.ts": {
-      "downloads->manga": 1,
-      "downloads->reading": 3
+      "downloads->manga": 1
     },
     "features/downloads/presentation/SharedDownloadPresentation.ets": {
-      "downloads->bookshelf": 1,
-      "downloads->reading": 1
+      "downloads->bookshelf": 1
     },
     "features/manga/presentation/MangaSourceSwitchPresentation.ets": {
       "manga->reading": 1,

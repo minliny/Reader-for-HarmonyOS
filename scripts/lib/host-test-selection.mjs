@@ -30,6 +30,10 @@ export const FEATURE_DOMAINS = new Map([
   ['sync', { hostDomains: ['settings-sync-rss'], vmJourneys: ['J7', 'J8', 'J14'] }],
 ]);
 
+export const SCANNER_INSTANTIATION_LIMIT = 300;
+export const SCANNER_PASS_LIMIT = 1000;
+export const SCANNER_TRUNCATION_SPECIFIER = '[scanner-analysis-truncated]';
+
 export function normalizeRepoPath(filePath) {
   return String(filePath).replace(/\\/g, '/').replace(/^\.\//, '');
 }
@@ -1765,9 +1769,9 @@ function scanAnonymousFunction(ctx, def, closureEnv) {
 }
 
 function instantiateFunction(ctx, def, args) {
-  if (!def || ctx.instantiationCount > 300) return;
+  if (!def || ctx.instantiationCount >= SCANNER_INSTANTIATION_LIMIT) return false;
   const signature = `${def.id}|${args.map(describeValue).join('|')}`;
-  if (ctx.instantiations.has(signature)) return;
+  if (ctx.instantiations.has(signature)) return false;
   ctx.instantiations.set(signature, true);
   ctx.instantiationCount += 1;
   const fnEnv = makeChildEnv(def.closureEnv ?? ctx.moduleEnv);
@@ -1792,6 +1796,7 @@ function instantiateFunction(ctx, def, args) {
   } finally {
     ctx.currentFunctionDef = prevDef;
   }
+  return true;
 }
 
 function scanExpressionRange(ctx, start, end, env) {
@@ -2329,26 +2334,46 @@ function analyzeScannerEntry(rel, sourceText) {
   scanBlockRange(ctx, 0, tokens.length, moduleEnv);
   const evaluatedUnknown = new Set();
   let guard = 0;
-  while (guard < 1000) {
+  let lastProgressed = false;
+  let truncated = false;
+  while (guard < SCANNER_PASS_LIMIT) {
     guard += 1;
-    let progressed = false;
+    lastProgressed = false;
     for (const def of ctx.functions) {
       if (!evaluatedUnknown.has(def.id)) {
-        evaluatedUnknown.add(def.id);
-        instantiateFunction(ctx, def, []);
-        progressed = true;
+        const instantiated = instantiateFunction(ctx, def, []);
+        if (instantiated || ctx.instantiationCount < SCANNER_INSTANTIATION_LIMIT) {
+          evaluatedUnknown.add(def.id);
+        }
+        if (ctx.instantiationCount >= SCANNER_INSTANTIATION_LIMIT) {
+          truncated = ctx.pendingIndex < ctx.pending.length ||
+            ctx.functions.some(candidate => !evaluatedUnknown.has(candidate.id));
+          break;
+        }
+        if (instantiated) lastProgressed = true;
       }
     }
-    while (ctx.pendingIndex < ctx.pending.length) {
-      const call = ctx.pending[ctx.pendingIndex];
-      ctx.pendingIndex += 1;
-      instantiateFunction(ctx, call.def, call.args);
-      progressed = true;
-      if (ctx.instantiationCount > 300) break;
+    if (!truncated) {
+      while (ctx.pendingIndex < ctx.pending.length) {
+        const call = ctx.pending[ctx.pendingIndex];
+        ctx.pendingIndex += 1;
+        if (ctx.instantiationCount >= SCANNER_INSTANTIATION_LIMIT) {
+          truncated = true;
+          break;
+        }
+        instantiateFunction(ctx, call.def, call.args);
+        lastProgressed = true;
+        if (ctx.instantiationCount >= SCANNER_INSTANTIATION_LIMIT) {
+          truncated = ctx.pendingIndex < ctx.pending.length ||
+            ctx.functions.some(candidate => !evaluatedUnknown.has(candidate.id));
+          break;
+        }
+      }
     }
-    if (!progressed || ctx.instantiationCount > 300) break;
+    if (truncated || !lastProgressed) break;
   }
-  return { scopes: [...ctx.scopes].sort(), dynamicEvents: ctx.dynamicEvents };
+  if (!truncated && guard >= SCANNER_PASS_LIMIT && lastProgressed) truncated = true;
+  return { scopes: [...ctx.scopes].sort(), dynamicEvents: ctx.dynamicEvents, truncated };
 }
 
 function detectScannerScopes(testRel, sourceText, transitiveScriptTexts) {
@@ -2457,6 +2482,13 @@ export function buildHostTestGraph(rootDir, { useCache = true } = {}) {
     const resolvedDynamicTargets = new Set();
     for (const entry of scannerEntries) {
       const analysis = analyzeScannerEntry(entry.rel, entry.text ?? '');
+      if (analysis.truncated) {
+        const key = `${entry.rel}\u0000${SCANNER_TRUNCATION_SPECIFIER}`;
+        if (!seenUnresolved.has(key)) {
+          seenUnresolved.add(key);
+          unresolvedForTest.push({ file: entry.rel, specifier: SCANNER_TRUNCATION_SPECIFIER, truncated: true });
+        }
+      }
       for (const scope of analysis.scopes) {
         scannerTestsByScope.get(scope)?.add(testFile);
       }
