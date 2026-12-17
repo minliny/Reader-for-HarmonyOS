@@ -31,6 +31,11 @@ const { ReaderDirectoryOperations } = await import('../../entry/src/main/ets/fea
 const { projectDirectoryRecoverySurface, projectReaderOfflineRecovery } = await import('../../entry/src/main/ets/features/reading/presentation/ReadingDirectoryRecovery.ts');
 const { readerForegroundWork } = await import('../../entry/src/main/ets/common/ReaderForegroundWork.ts');
 const { SharedDownloadCoordinator } = await import('../../entry/src/main/ets/features/downloads/application/SharedDownloadCoordinator.ts');
+const { createReadingDownloadServices } = await import(
+  '../../entry/src/main/ets/features/reading/application/ReadingDownloadServices.ts'
+);
+const { setDefaultDownloadReadingServices } = await import('../helpers/download-runtime-ports-fixture.ts');
+setDefaultDownloadReadingServices(createReadingDownloadServices());
 hooks.deregister();
 
 async function fixture(t: TestContext, reading = false, twoBooks = false) {

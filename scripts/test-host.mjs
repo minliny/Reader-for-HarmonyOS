@@ -28,6 +28,7 @@ export const STATIC_HOST_TESTS = new Set([
   'tests/detail-reading/reader-auto-page-highlight.test.ts',
   'tests/detail-reading/reader-control-native-motion.test.ts',
   'tests/detail-reading/reader-control-panel-contract.test.ts',
+  'tests/detail-reading/reader-session-context-gate.test.ts',
   'tests/detail-reading/reader-top-bar-subtitle.test.ts',
   'tests/detail-reading/wb03-truth-appearance-content.test.ts',
   'tests/detail-reading/wb03-truth-button-press.test.ts',

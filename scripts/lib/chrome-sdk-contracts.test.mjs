@@ -5,6 +5,7 @@ import { basename, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createHarmonyEtsParser } from './harmony-ets-source.mjs';
+import { assertNoWiderSessionTypes } from './reader-session-context-gate.mjs';
 
 // The shipping SDK parses actual component assembly. Native scene checks own
 // rendered bounds, material composition and pointer delivery.
@@ -2282,87 +2283,6 @@ function checkSessionInputs(checker, session, node, name, callbacks, actors, ids
   assert.ok(checker.isTypeAssignableTo(session, context), name);
 }
 
-// A readonly member exposed by the scene view may share a signature with a route
-// callback (including when the view extends a cross-file read-only action). Only
-// that view declaration may be used independently of the session; full capabilities
-// and members reached through session inputs stay checked.
-function assertNoWiderSessionTypes(checker, session, fullRoute, fullShared, sourceFile, callbacks, actors, label, view) {
-  const routeMembers = new Set(fullRoute.getProperties().map(property => property.name));
-  const sharedMembers = new Set(fullShared.getProperties().map(property => property.name));
-  const allowedRoute = new Set(callbacks);
-  const allowedActors = new Set(actors);
-  const forbidden = new Set([
-    ...[...routeMembers].filter(name => !allowedRoute.has(name)).map(name => 'route.' + name),
-    ...[...sharedMembers].filter(name => !allowedActors.has(name)).map(name => 'shared.' + name),
-  ]);
-  function capabilityLeaks(type, location, seen, fromSession = false) {
-    if (type === undefined) return [];
-    let visited = seen.get(type);
-    if (!visited) {
-      visited = new Set();
-      seen.set(type, visited);
-    }
-    if (visited.has(fromSession)) return [];
-    visited.add(fromSession);
-    if ((type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Never)) !== 0) return [];
-    if (type.isUnion() || type.isIntersection()) {
-      const leaks = new Set();
-      for (const part of type.types) {
-        for (const leak of capabilityLeaks(part, location, seen, fromSession)) leaks.add(leak);
-      }
-      return [...leaks];
-    }
-    const acceptsSession = checker.isTypeAssignableTo(session, type);
-    const leaks = new Set();
-    // Cross-file aliases can wrap the full route in callable or container types
-    // (`() => ReadingSessionRoute`, `ReadingSessionRoute[]`, generic arguments)
-    // whose surface has no own properties, so expand signatures, index infos and
-    // type arguments before deciding that nothing leaked.
-    for (const signature of [...type.getCallSignatures(), ...type.getConstructSignatures()]) {
-      for (const leak of capabilityLeaks(signature.getReturnType(), location, seen, fromSession)) leaks.add(leak);
-      for (const parameter of signature.getParameters()) {
-        const parameterType = checker.getTypeOfSymbolAtLocation(parameter, parameter.valueDeclaration ?? location);
-        for (const leak of capabilityLeaks(parameterType, location, seen, fromSession)) leaks.add(leak);
-      }
-    }
-    for (const info of checker.getIndexInfosOfType(type)) {
-      for (const leak of capabilityLeaks(info.type, location, seen, fromSession)) leaks.add(leak);
-    }
-    if ((type.objectFlags & ts.ObjectFlags.Reference) !== 0 && type.target !== type) {
-      for (const argument of checker.getTypeArguments(type)) {
-        for (const leak of capabilityLeaks(argument, location, seen, fromSession)) leaks.add(leak);
-      }
-    }
-    if (type.aliasTypeArguments !== undefined) {
-      for (const argument of type.aliasTypeArguments) {
-        for (const leak of capabilityLeaks(argument, location, seen, fromSession)) leaks.add(leak);
-      }
-    }
-    if (!acceptsSession && !checker.isTypeAssignableTo(fullRoute, type) &&
-      !checker.isTypeAssignableTo(fullShared, type)) return [...leaks];
-    const viewSubset = view && !fromSession && !acceptsSession &&
-      !checker.isTypeAssignableTo(type, fullRoute) && !checker.isTypeAssignableTo(type, fullShared);
-    for (const property of type.getProperties()) {
-      const declaration = property.valueDeclaration;
-      const readonlyViewMember = viewSubset && declaration !== undefined &&
-        view.getProperty(property.name)?.valueDeclaration === declaration &&
-        ((ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Readonly) !== 0 ||
-          ts.isMethodSignature(declaration));
-      if (!readonlyViewMember && forbidden.has('route.' + property.name)) leaks.add('route.' + property.name);
-      if (!readonlyViewMember && forbidden.has('shared.' + property.name)) leaks.add('shared.' + property.name);
-      const propertyType = checker.getTypeOfSymbolAtLocation(property, declaration ?? location);
-      for (const leak of capabilityLeaks(propertyType, location, seen, fromSession || acceptsSession)) leaks.add(leak);
-    }
-    return [...leaks];
-  }
-  for (const node of descendants(sourceFile, candidate => ts.isTypeNode(candidate))) {
-    const leaks = capabilityLeaks(checker.getTypeFromTypeNode(node), node, new Map());
-    const line = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1;
-    assert.deepEqual(leaks, [], `${label} line ${line}: ${node.getText(sourceFile).slice(0, 80)} ` +
-      `exposes wider session capability (${leaks.join(', ')})`);
-  }
-}
-
 test('reading controllers and render decisions accept only the session capabilities they use', () => {
   const ui = repoRoot + 'entry/src/main/ets/features/reading/ui/';
   const book = ['bookId', 'sourceId'];
@@ -2426,7 +2346,7 @@ test('reading controllers and render decisions accept only the session capabilit
     for (const node of [ctor.parameters[0], field]) {
       checkSessionInputs(checker, session, node, name, callbacks, actors, ids);
     }
-    assertNoWiderSessionTypes(checker, session, route, shared, source(name), callbacks, actors, name);
+    assertNoWiderSessionTypes(ts, checker, session, route, shared, source(name), callbacks, actors, name);
   }
   const render = ownerDeclaration(source('ReadingRenderState'), 'ReadingRenderState');
   const decisions = [
@@ -2503,8 +2423,8 @@ test('control directory host narrows its inputs to the live session resources it
   const frameBuilder = one(hostSource.statements.filter(node =>
     ts.isFunctionDeclaration(node) && node.name?.text === 'readerControlFrame'), 'readerControlFrame');
   assert.ok(checker.isTypeAssignableTo(checker.getTypeAtLocation(frameBuilder), checker.getTypeAtLocation(buildFrame)));
-  assertNoWiderSessionTypes(checker, resources, fullRoute, fullShared, hostSource, callbacks, actors, 'ReaderControlDirectoryHost');
-  assertNoWiderSessionTypes(checker, resources, fullRoute, fullShared, program.getSourceFile(directorySessionFile),
+  assertNoWiderSessionTypes(ts, checker, resources, fullRoute, fullShared, hostSource, callbacks, actors, 'ReaderControlDirectoryHost');
+  assertNoWiderSessionTypes(ts, checker, resources, fullRoute, fullShared, program.getSourceFile(directorySessionFile),
     callbacks, actors, 'ReaderControlDirectorySession');
   assert.equal(descendants(hostSource, node => ts.isIdentifier(node) && node.text === 'ReadingSessionResources').length, 0);
 });
@@ -2562,22 +2482,23 @@ test('chapter session, playback control and reading surface inputs stay exact, e
   for (const [name, entry, callbacks, actors] of [
     ['ReaderChapterSessionInputs', 'ReaderChapterSessionController', chapterCallbacks, chapterActors],
     ['ReaderPlaybackAndControlInputs', 'ReaderPlaybackAndControlController', playbackCallbacks, playbackActors],
-    ['ReaderReadingSurfaceInputs', 'ReaderReadingSurfaceHost', surfaceCallbacks, surfaceActors],
+    ['ReaderControlDirectoryInputs', 'ReaderReadingSurfaceHost', surfaceCallbacks, surfaceActors],
   ]) {
     const declaration = contract(name);
     const type = checker.getTypeAtLocation(declaration);
     checkSessionInputs(checker, session, declaration, name, callbacks, actors, ['localSourceId']);
     assert.ok(session.getBaseTypes().includes(type), `ReadingSessionResources must explicitly extend ${name} for ArkTS`);
-    assertNoWiderSessionTypes(checker, session, fullRoute, fullShared, source(entry), callbacks, actors, entry,
+    assertNoWiderSessionTypes(ts, checker, session, fullRoute, fullShared, source(entry), callbacks, actors, entry,
       source(entry) === view.getSourceFile() ? checker.getTypeAtLocation(view) : undefined);
   }
   assert.ok(session.getBaseTypes().includes(checker.getTypeAtLocation(contract('ReaderControlDirectoryInputs'))),
     'ReadingSessionResources must explicitly extend ReaderControlDirectoryInputs for ArkTS');
-  const surface = contract('ReaderReadingSurfaceInputs');
-  assert.deepEqual((surface.heritageClauses ?? []).flatMap(clause => clause.types.map(type => type.getText())),
-    ['ReaderControlDirectoryInputs'], 'ReaderReadingSurfaceInputs must forward only the control directory capability');
+  assert.equal(descendants(sessionSource, node => ts.isIdentifier(node) && node.text === 'ReaderReadingSurfaceInputs').length, 0,
+    'no fake reading surface input wrapper may remain');
   const resources = one(view.members.filter(node => (ts.isPropertyDeclaration(node) || ts.isPropertySignature(node)) &&
     node.name?.getText() === 'resources'), 'ReaderMountedReadingSceneView.resources');
+  assert.equal(resources.type?.getText(), 'ReaderControlDirectoryInputs',
+    'scene view forwards the narrow control directory view directly');
   const resourcesType = checker.getTypeAtLocation(resources);
   checkSessionInputs(checker, session, resources, 'ReaderMountedReadingSceneView.resources',
     surfaceCallbacks, surfaceActors, ['localSourceId']);
@@ -2668,7 +2589,7 @@ test('session capability audit accepts cross-file read-only scene views and reje
       const view = one(surfaceSource.statements.filter(node =>
         ts.isInterfaceDeclaration(node) && node.name.text === 'ReaderMountedReadingSceneView'), 'view');
       return {
-        check: () => assertNoWiderSessionTypes(checker, typeOf('ReadingSessionResources'), typeOf('ReadingSessionRoute'),
+        check: () => assertNoWiderSessionTypes(ts, checker, typeOf('ReadingSessionResources'), typeOf('ReadingSessionRoute'),
           typeOf('ReadingSessionSharedActors'), surfaceSource, ['bookId'], ['pageGeometry'], 'Surface',
           checker.getTypeAtLocation(view)),
       };

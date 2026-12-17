@@ -1,9 +1,8 @@
-import { BookRequestNotDispatchedError } from '../../../common/BookRequestTypes';
+import { BookRequestNotDispatchedError, type BookRequestOptions } from '../../../common/BookRequestTypes';
+import type { JsonObject } from '@reader/core-harmony';
 import { readerForegroundWork, type ReaderForegroundWork } from '../../../common/ReaderForegroundWork';
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import { MangaDownloadActionsGateway } from '../../manga/application/MangaDownloadActionsGateway';
-import { CacheClearOperationIntentStore } from '../../reading/application/ReadingLegacyOperationDrain';
-import { ReadingOfflineGateway, TextPrefetchSuspended } from '../../reading/application/ReadingOfflineGateway';
 import {
   readingDownloadsOf,
   readingEntryPreparationsOf,
@@ -11,8 +10,12 @@ import {
   type ReadingDownloadsPort,
   type ReadingEntryPreparationsPort,
 } from '../../../common/reading/ReadingFlowTypes';
+import {
+  readingDownloadServicesOf,
+  type ReadingDownloadOfflinePort,
+  type ReadingDownloadServicesPort,
+} from '../../../common/reading/ReadingDownloadServices';
 import type { CacheBookStatus } from '../../../common/reading/RemoteReadingContract';
-import { ReadingSessionGateway } from '../../reading/application/ReadingSessionGateway';
 import { diagnosticCodeOf, errorMessageOf } from '../../../common/ErrorMessage';
 import { readingOfflineFailureHint } from '../../../common/reading/ReadingOfflineFailure';
 import type {
@@ -107,7 +110,8 @@ const TEXT_PREFETCH_RANGE_LIMIT = 64;
 // scheduler only holds unfinished work for the live runtime.
 export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort {
   private readonly core: DownloadCore;
-  private readonly offline: ReadingOfflineGateway;
+  private offlinePort?: ReadingDownloadOfflinePort;
+  private downloadServicesPort?: ReadingDownloadServicesPort;
   private readonly manga: MangaDownloadActionsGateway;
   private readonly work: Map<string, Work> = new Map();
   private readonly listeners: Set<(state: SharedDownloadCoordinatorSnapshot) => void> = new Set();
@@ -151,8 +155,18 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
     this.shelf = shelf ?? (async (): Promise<ShelfBook[]> => []);
     this.core = new DownloadCore(runtime);
     this.manga = new MangaDownloadActionsGateway(runtime);
-    this.offline = new ReadingOfflineGateway(runtime, new CacheClearOperationIntentStore(runtime, ownsRuntime),
-      true, (method, params, options) => {
+    this.unregisterActivationReset = registerLibraryActivationCacheReset((): void => {
+      this.resetLibraryScopedState();
+    }, runtime);
+  }
+
+  private downloadServices(): ReadingDownloadServicesPort {
+    return this.downloadServicesPort ??= readingDownloadServicesOf(this.runtime);
+  }
+
+  private offlineGateway(): ReadingDownloadOfflinePort {
+    return this.offlinePort ??= this.downloadServices().createDownloadOfflineGateway(this.runtime, this.ownsRuntime,
+      (method: string, params?: JsonObject, options?: BookRequestOptions) => {
         if (params === undefined) return Promise.reject(new Error('下载请求缺少身份'));
         const sourceId = params['sourceId'];
         const bookId = params['bookId'];
@@ -161,13 +175,10 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
         const background = method !== 'cache.chapter.materialization.report' || item?.withdraw === undefined;
         return this.core.requestExact(method, params, options, background);
       });
-    this.unregisterActivationReset = registerLibraryActivationCacheReset((): void => {
-      this.resetLibraryScopedState();
-    }, runtime);
   }
 
   private resetLibraryScopedState(): void {
-    this.offline.retireLiveClears();
+    this.offlinePort?.retireLiveClears();
     this.recoveringChapters.clear();
     for (const item of this.work.values()) {
       item.stopped = true;
@@ -384,7 +395,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
         for (const row of status.chapters) {
           if (row.state === 'cancelled' || row.state === 'paused' || row.state === 'missing') retired.add(row.index);
         }
-        await this.offline.recoverTextRange(session, data, start, end, { current, previous, withdrawn: retired, legacySingle });
+        await this.offlineGateway().recoverTextRange(session, data, start, end, { current, previous, withdrawn: retired, legacySingle });
         if (!current()) throw new Error('下载运行环境已关闭');
       } finally {
         for (const chapter of recovering) {
@@ -818,7 +829,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
               }
             } else {
               if (target.chapterIndexes === undefined) {
-                await this.offline.clearBook(latestSession, current, undefined,
+                await this.offlineGateway().clearBook(latestSession, current, undefined,
                   expectedCatalogVersion === undefined ? undefined : { expectedCatalogVersion });
                 if (!current()) throw new Error('下载运行环境已关闭');
                 clearedBook = true;
@@ -831,7 +842,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
                 if (!current()) throw new Error('下载运行环境已关闭');
               } else {
                 for (const index of selected) {
-                  await this.offline.clearChapter(latestSession, index, current, undefined, {
+                  await this.offlineGateway().clearChapter(latestSession, index, current, undefined, {
                     expectedCatalogVersion,
                     expectedChapterId: expectedChapterIdByIndex.get(index),
                   });
@@ -1056,7 +1067,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
         }
         item.activeRange = [index, index + 1];
         const ownsChapter = (): boolean => current() && item.withdraw?.has(index) !== true;
-        const result = await this.offline.prefetchSelectedChapter(session, index, ownsChapter);
+        const result = await this.offlineGateway().prefetchSelectedChapter(session, index, ownsChapter);
         if (!ownsChapter()) break;
         if (result.failedChapters > 0) throw new Error(result.firstFailure?.reason ?? '下载失败');
         if (result.completedChapters !== 1) {
@@ -1081,7 +1092,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
       item.job.error = item.job.status === 'failed' ? item.failed.values().next().value ?? '下载未完成，请重试' : '';
     } catch (error) {
       const withdrawn = item.withdraw !== undefined && this.intersectsActiveRange(item, item.withdraw);
-      const suspended = current() && (error instanceof TextPrefetchSuspended ||
+      const suspended = current() && (this.downloadServices().isTextPrefetchSuspended(error) ||
         (item.session.contentKind === 'manga' && error instanceof BookRequestNotDispatchedError && !this.foreground.isForeground()));
       if ((suspended || withdrawn) && item.session.contentKind !== 'manga') item.pausedTextRange = item.activeRange;
       if (suspended) bookChanged = false;
@@ -1108,7 +1119,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
     const wantsChapter = (index: number): boolean => selected.has(index) && item.withdraw?.has(index) !== true;
     let suspended = !this.foreground.isForeground();
     const stop = this.foreground.observe((): void => { if (!this.foreground.isForeground()) suspended = true; });
-    const result = await this.offline.prefetchTextRange(item.session, start, end, {
+    const result = await this.offlineGateway().prefetchTextRange(item.session, start, end, {
       isCurrent: current, keepRange: (): boolean => item.cancelActiveRange !== true, suspendWire: (): boolean => suspended,
       resumingPausedRange: item.pausedTextRange !== undefined, wantsChapter, onBookChanged,
       onProgress: (indexes: number[]): void => {
@@ -1184,7 +1195,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
       sourceVersion };
     try {
       const contextIsCurrent = !sourceVersionUnavailable && (acquisition === undefined || sourceVersion !== undefined);
-      const session = await ReadingSessionGateway.openCachedCatalogSession(this.runtime, seed, current, contextIsCurrent,
+      const session = await this.downloadServices().openCachedCatalogSession(this.runtime, seed, current, contextIsCurrent,
         kind === 'manga', sourceVersionUnavailable);
       if (!current()) throw new Error('下载运行环境已关闭');
       if (session.contentKind === undefined) session.contentKind = kind;
@@ -1200,7 +1211,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
     if (needsCurrentContext && acquisition !== undefined && sourceVersion === undefined) {
       throw new SharedDownloadAdmissionError('书源已停用或删除，请重新选择书源');
     }
-    const fresh = await ReadingSessionGateway.acquireRemoteSession(this.runtime, seed, {
+    const fresh = await this.downloadServices().acquireRemoteSession(this.runtime, seed, {
       isCurrent: current, allowMangaCatalog: kind === 'manga', forceRefresh: needsCurrentContext,
     });
     if (!current()) throw new Error('下载运行环境已关闭');

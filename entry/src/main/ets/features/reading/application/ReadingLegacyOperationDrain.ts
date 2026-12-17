@@ -2,7 +2,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import fileIo from '@ohos.file.fs';
 import util from '@ohos.util';
 import type { BusinessError } from '@ohos.base';
-import type { JsonObject } from '@reader/core-harmony';
+import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
 import {
   matchesLibraryActivation,
   readLibraryActivationState,
@@ -13,7 +13,7 @@ import {
 import { isCurrentRuntimeOwner } from '../../../app/ReaderRuntimeIdentity';
 import { quarantineCorruptSnapshotFile, replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
-import { BookRequestNotDispatchedError } from '../../../common/BookRequestTypes';
+import { BookRequestNotDispatchedError, type BookRequestOptions } from '../../../common/BookRequestTypes';
 import { AsyncSerialLane } from '../../../common/AsyncSerialLane';
 import { imageClearActivationMatches, readingOperationDirectory, readRetainedImageClearReceipt, retainImageClearCommit, retireReadingImageClear, stageReadingImageClear, type ReadingImageClearAnchor } from './ReadingImageClearAnchor';
 import { isReadingNoExecution, operationBinding, operationObject, readReadingMutationSequence, readingAdmissionConflict, readingReceiptPrefix, settleReadingReceipt, type ReadingMutationMethod, type ReadingOperationBinding, type ReadingQualifiedReceipt } from './ReadingMutationReceipt';
@@ -181,12 +181,13 @@ class ReadingOperationReceipts {
       let receipt = await this.queryKnownIntent(intent, live.imageAnchor);
       if (receipt === undefined && continuing) {
         let dispatched = false;
-        let result: { data: JsonObject };
+        let result: ReaderCoreResultEvent;
         try {
-          result = await this.runtime.request(intent.method, intent.params, {
-            canDispatch: active,
-            ...(evidence === undefined ? {} : { onDispatch: (): void => { dispatched = true; evidence?.dispatched(); } }),
-          });
+          const options: BookRequestOptions = { canDispatch: active };
+          if (evidence !== undefined) {
+            options.onDispatch = (): void => { dispatched = true; evidence?.dispatched(); };
+          }
+          result = await this.runtime.request(intent.method, intent.params, options);
         } catch (error) {
           if (error instanceof BookRequestNotDispatchedError && dispatched) evidence?.rejectedBeforeExecution();
           throw error;

@@ -1,5 +1,5 @@
 import type { JsonObject } from '@reader/core-harmony';
-import { BookRequestNotDispatchedError } from '../../../common/BookRequestTypes';
+import { BookRequestNotDispatchedError, type BookRequestOptions } from '../../../common/BookRequestTypes';
 import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
 import { readingImageResourcesOf, type ReadingImageResourcesPort } from '../../../common/reading/ReadingFlowTypes';
 import type { ReadingDownloadExpectedChapter, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
@@ -42,8 +42,13 @@ export class MangaDownloadActionsGateway {
   private async request(method: string, params: JsonObject, current?: () => boolean,
     onDispatch?: () => void): Promise<JsonObject> {
     if (current?.() === false) throw new Error('CANCELLED');
-    const response = await this.runtime.request(method, params, { canDispatch: current, canContinue: current,
-      shouldCancel: (): boolean => current?.() === false, ...(onDispatch === undefined ? {} : { onDispatch }) });
+    const options: BookRequestOptions = {
+      canDispatch: current,
+      canContinue: current,
+      shouldCancel: (): boolean => current?.() === false,
+    };
+    if (onDispatch !== undefined) options.onDispatch = onDispatch;
+    const response = await this.runtime.request(method, params, options);
     if (current?.() === false) throw new Error('CANCELLED');
     return requireObject(response?.data, INVALID);
   }

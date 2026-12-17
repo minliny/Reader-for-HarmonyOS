@@ -70,6 +70,11 @@ const { ReaderRuntimeDownloadsBridge } = await import('../../entry/src/main/ets/
 const { DownloadCore } = await import('../../entry/src/main/ets/features/downloads/application/DownloadCore.ts');
 const { ReadingOfflineGateway } = await import('../../entry/src/main/ets/features/reading/application/ReadingOfflineGateway.ts');
 const { ReaderCoreRequestError } = await import('@reader/core-harmony');
+const { createReadingDownloadServices } = await import(
+  '../../entry/src/main/ets/features/reading/application/ReadingDownloadServices.ts'
+);
+const { setDefaultDownloadReadingServices } = await import('../helpers/download-runtime-ports-fixture.ts');
+setDefaultDownloadReadingServices(createReadingDownloadServices());
 hooks.deregister();
 
 function result(method: string, requestId: number, data: JsonObject = {}): ReaderCoreResultEvent {

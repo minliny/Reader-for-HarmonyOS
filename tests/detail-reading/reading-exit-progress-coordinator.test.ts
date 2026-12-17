@@ -41,10 +41,11 @@ function productionWriteFixture() {
   return { coordinator, producers, writes, admitted, writePort, gateway: () => gateway, publish };
 }
 
-function visibleHost(fixture: ReturnType<typeof productionWriteFixture>, start: number): ReadingVisibleProgressHost {
+function visibleHost(fixture: ReturnType<typeof productionWriteFixture>, start: number,
+  isCurrent: () => boolean = () => true): ReadingVisibleProgressHost {
   return {
     ready: () => true, mounted: () => true, identity: () => identity, layout: () => layout,
-    capture: () => ({ chapter, pageStart: start, scalarCount: () => 100, isCurrent: () => true,
+    capture: () => ({ chapter, pageStart: start, scalarCount: () => 100, isCurrent,
       mayRenewVisit: () => true, deviceId: async () => 'device' }),
     gateway: fixture.gateway, publish: fixture.publish, reportFailure: error => error.message,
   };
@@ -90,6 +91,16 @@ test('only a proven undispatched retained visit is skipped and stale write lease
   fixture.coordinator.retainCommittedVisit();
   fixture.coordinator.presentRetainedVisit();
   await assert.rejects(fixture.coordinator.commitVisible(visibleHost(fixture, 40)), /unknown/);
+  assert.equal(fixture.coordinator.retainedVisitVisible, true);
+});
+
+test('a stale visible sample alone neither writes nor clears a retained visit', async () => {
+  const fixture = productionWriteFixture();
+  fixture.publish(receipt);
+  fixture.coordinator.retainCommittedVisit();
+  fixture.coordinator.presentRetainedVisit();
+  await fixture.coordinator.commitVisible(visibleHost(fixture, 40, () => false));
+  assert.deepEqual(fixture.writes, []);
   assert.equal(fixture.coordinator.retainedVisitVisible, true);
 });
 

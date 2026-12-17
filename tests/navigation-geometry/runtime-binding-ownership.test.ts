@@ -270,6 +270,7 @@ const hooks = registerStrictHarmonyHooks({
       export function readingEntryPreparationsOf(runtime) { return runtime.readingEntryPreparations(); }
     `,
     '/SharedDownloadCoordinator': 'export {}',
+    '/ReadingDownloadServices': 'export function createReadingDownloadServices() { return {}; }',
     '/ReaderWriteEvidence': 'export {}',
     '/SharedDownloadStorageGateway': 'export {}',
     '/ReadingRecordGateway': 'export class ReadingRecordSuccessorHandoff {} export class ReadingRecordGateway { stopBackground() {} recover() { return Promise.resolve(); } }',
@@ -1504,7 +1505,7 @@ test('cold-start ReaderSystemFileOpenHost.receive() delivers end-to-end when Rea
   let ackedOnNav1!: () => void;
   const nav1Delivered = new Promise<void>(resolve => { ackedOnNav1 = resolve; });
   const nav1 = new ReaderSystemFileOpenNavigationHost(owner1, {
-    isCurrent: () => true,
+    isCurrent: () => ReaderRuntimeOwner.isCurrent(owner1),
     view: () => viewState,
     resolveReaderTransaction: async () => {},
     notice: () => {},
@@ -1521,7 +1522,7 @@ test('cold-start ReaderSystemFileOpenHost.receive() delivers end-to-end when Rea
   assert.equal(host1.ownsNavigation(nav1), true);
 
   const replacement = new ReaderSystemFileOpenNavigationHost(owner1, {
-    isCurrent: () => true,
+    isCurrent: () => ReaderRuntimeOwner.isCurrent(owner1),
     view: () => viewState,
     resolveReaderTransaction: async () => {},
     notice: () => {},
@@ -1534,6 +1535,7 @@ test('cold-start ReaderSystemFileOpenHost.receive() delivers end-to-end when Rea
   // Close owner1: its queue host disposes the active navigation lease. Install
   // owner2 to verify zero cross-owner state leakage.
   await owner1.close();
+  assert.equal(ReaderRuntimeOwner.isCurrent(owner1), false, 'closed owner1 alone fails its navigation current check');
   assert.equal(host1.ownsNavigation(replacement), false);
   const owner2 = await installFreshOwner('nav-2');
   try {
@@ -1542,7 +1544,7 @@ test('cold-start ReaderSystemFileOpenHost.receive() delivers end-to-end when Rea
     let ackedOnNav2!: () => void;
     const nav2Delivered = new Promise<void>(resolve => { ackedOnNav2 = resolve; });
     const nav2 = new ReaderSystemFileOpenNavigationHost(owner2, {
-      isCurrent: () => true,
+      isCurrent: () => ReaderRuntimeOwner.isCurrent(owner2),
       view: () => viewState,
       resolveReaderTransaction: async () => {},
       notice: () => {},
@@ -1565,6 +1567,7 @@ test('cold-start ReaderSystemFileOpenHost.receive() delivers end-to-end when Rea
     assert.equal(host2.ownsNavigation(nav2), false);
   } finally {
     await owner2.close();
+    assert.equal(ReaderRuntimeOwner.isCurrent(owner2), false, 'closed owner2 alone fails its navigation current check');
   }
 });
 
@@ -1586,7 +1589,7 @@ test('mounted system-file navigation rebinds when the replacing UIAbility dispos
     let delivered!: () => void;
     const deliveredPromise = new Promise<void>(resolve => { delivered = resolve; });
     const navigation = new ReaderSystemFileOpenNavigationHost(owner, {
-      isCurrent: () => true,
+      isCurrent: () => ReaderRuntimeOwner.isCurrent(owner),
       view: () => viewState,
       resolveReaderTransaction: async () => {},
       notice: () => {},
@@ -1610,6 +1613,7 @@ test('mounted system-file navigation rebinds when the replacing UIAbility dispos
     assert.equal(replacementHost.ownsNavigation(navigation), true);
   } finally {
     await owner.close();
+    assert.equal(ReaderRuntimeOwner.isCurrent(owner), false, 'closed owner alone fails its navigation current check');
   }
 });
 
@@ -1628,7 +1632,7 @@ test('stale system-file navigation disposal does not replace a newer mounted nav
     const firstHost = new ReaderSystemFileOpenHost(owner, Promise.resolve());
     owner.systemFileOpenHost = firstHost;
     const oldNavigation = new ReaderSystemFileOpenNavigationHost(owner, {
-      isCurrent: () => true,
+      isCurrent: () => ReaderRuntimeOwner.isCurrent(owner),
       view: () => viewState,
       resolveReaderTransaction: async () => {},
       notice: () => {},
@@ -1639,7 +1643,7 @@ test('stale system-file navigation disposal does not replace a newer mounted nav
     const replacementHost = new ReaderSystemFileOpenHost(owner, Promise.resolve());
     owner.systemFileOpenHost = replacementHost;
     const newNavigation = new ReaderSystemFileOpenNavigationHost(owner, {
-      isCurrent: () => true,
+      isCurrent: () => ReaderRuntimeOwner.isCurrent(owner),
       view: () => viewState,
       resolveReaderTransaction: async () => {},
       notice: () => {},
@@ -1654,6 +1658,7 @@ test('stale system-file navigation disposal does not replace a newer mounted nav
     assert.equal(replacementHost.ownsNavigation(oldNavigation), false);
   } finally {
     await owner.close();
+    assert.equal(ReaderRuntimeOwner.isCurrent(owner), false, 'closed owner alone fails its navigation current check');
   }
 });
 
@@ -1662,7 +1667,7 @@ test('system-file UI unmount does not claim a queue installed after mount', { ti
   const owner = await installFreshOwner('nav-unmount-missing-host');
   const delivered = Promise.withResolvers<string>();
   const navigation = new ReaderSystemFileOpenNavigationHost(owner, {
-    isCurrent: () => true,
+    isCurrent: () => ReaderRuntimeOwner.isCurrent(owner),
     view: () => ({ foreground: true, reading: false, navigationGeneration: 1, readerIdentity: '',
       switchBlocked: false, openBlocked: false }),
     resolveReaderTransaction: async () => {},
@@ -1687,6 +1692,7 @@ test('system-file UI unmount does not claim a queue installed after mount', { ti
     assert.equal(newHost.peek(), undefined);
   } finally {
     await owner.close();
+    assert.equal(ReaderRuntimeOwner.isCurrent(owner), false, 'closed owner alone fails its navigation current check');
   }
 });
 

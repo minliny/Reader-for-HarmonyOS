@@ -615,11 +615,11 @@ export class ReadingOfflineGateway {
     const params = this.prefetchParams(session, startInclusive, endExclusive);
     if (session.contentKind === 'manga') params['contentKind'] = 'manga';
     let dispatched = false;
-    const options: BookRequestOptions = {
-      ...this.requestOptions(current, 300000),
-      ...(canDispatch === undefined ? {} : { canDispatch }),
-      ...(evidence === undefined ? {} : { onDispatch: (): void => { dispatched = true; evidence?.dispatched(); } }),
-    };
+    const options: BookRequestOptions = this.requestOptions(current, 300000);
+    if (canDispatch !== undefined) options.canDispatch = canDispatch;
+    if (evidence !== undefined) {
+      options.onDispatch = (): void => { dispatched = true; evidence?.dispatched(); };
+    }
     let result: ReaderCoreResultEvent;
     try {
       result = await this.requestDownload('cache.book.prefetch', params, options);
@@ -1049,8 +1049,8 @@ export class ReadingOfflineGateway {
     return value;
   }
 
-  private requestOptions(isCurrent: OfflineRequestGuard | undefined, timeoutMs?: number): RequestOptions {
-    const options: RequestOptions = {};
+  private requestOptions(isCurrent: OfflineRequestGuard | undefined, timeoutMs?: number): BookRequestOptions {
+    const options: BookRequestOptions = {};
     if (isCurrent !== undefined) {
       options.shouldCancel = (): boolean => !isCurrent();
     }

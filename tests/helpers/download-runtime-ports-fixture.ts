@@ -4,12 +4,20 @@ import type {
   ReadingEntryPreparationsPort,
   ReadingImageResourcesPort,
 } from '../../entry/src/main/ets/common/reading/ReadingFlowTypes.ts';
+import type { ReadingDownloadServicesPort } from '../../entry/src/main/ets/common/reading/ReadingDownloadServices.ts';
 import { createReadingImageResourcesFixture } from './reading-image-resources-fixture.ts';
+
+let defaultReadingDownloadServices: ReadingDownloadServicesPort | undefined;
+
+export function setDefaultDownloadReadingServices(services: ReadingDownloadServicesPort): void {
+  defaultReadingDownloadServices = services;
+}
 
 interface DownloadRuntimePortOverrides {
   imageResources?: Partial<ReadingImageResourcesPort>;
   downloads?: Partial<ReadingDownloadsPort>;
   preparations?: Partial<ReadingEntryPreparationsPort>;
+  readingDownloadServices?: () => ReadingDownloadServicesPort;
 }
 
 export function createDownloadRuntimePortFixture<T extends object>(
@@ -19,6 +27,7 @@ export function createDownloadRuntimePortFixture<T extends object>(
   imageResources: ReadingImageResourcesPort;
   downloads: ReadingDownloadsPort;
   readingEntryPreparations: () => ReadingEntryPreparationsPort;
+  readingDownloadServices: () => ReadingDownloadServicesPort;
 } {
   return {
     ...runtime,
@@ -52,6 +61,12 @@ export function createDownloadRuntimePortFixture<T extends object>(
       captureMangaImageContentValidity: (): (() => boolean) => (): boolean => true,
       waitForContentIdle: async (): Promise<void> => {},
       ...overrides.preparations,
+    }),
+    readingDownloadServices: overrides.readingDownloadServices ?? ((): ReadingDownloadServicesPort => {
+      if (defaultReadingDownloadServices === undefined) {
+        throw new Error('DOWNLOAD_READING_SERVICES_FIXTURE_UNAVAILABLE');
+      }
+      return defaultReadingDownloadServices;
     }),
   };
 }

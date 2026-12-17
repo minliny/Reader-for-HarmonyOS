@@ -235,3 +235,23 @@ test('H-4169-4: ReadingEntryPreparation accepts sourceSwitchPending without a ch
   await prep.preparePersistedShelf('rev-1', async () => [seed], () => true);
   assert.equal(idx, 6);
 });
+
+test('H-4169-4: persistent preparation accepts an unspecified chapter index only for the declared deferred reasons', async () => {
+  const seed = { sourceId: 's1', bookId: 'b1', title: 'B', author: 'A', addedAt: 1, contentKind: 'text' as const };
+  const run = async (data: Record<string, unknown>): Promise<void> => {
+    const prep = new ReadingEntryPreparation({
+      supportsCoreCapability: (cap: string) => cap === 'reading.entry.prepare.v1',
+      bookAcquisitions: () => ({ request: async () => ({ data: data as JsonObject }) }),
+    } as never);
+    await prep.preparePersistedShelf('rev-invalid', async () => [seed], () => true);
+  };
+  await assert.rejects(
+    () => run({ sourceId: 's1', bookId: 'b1', kind: 'deferred', reason: 'sourceSwitchPending', chapterIndex: -1 }),
+    /READING_ENTRY_PREPARATION_INVALID_RESULT/,
+  );
+  await assert.rejects(
+    () => run({ sourceId: 's1', bookId: 'b1', kind: 'deferred', reason: 'bodyOversize', chapterIndex: null }),
+    /READING_ENTRY_PREPARATION_INVALID_RESULT/,
+  );
+  await run({ sourceId: 's1', bookId: 'b1', kind: 'deferred', reason: 'sourceSwitchPending', chapterIndex: null });
+});

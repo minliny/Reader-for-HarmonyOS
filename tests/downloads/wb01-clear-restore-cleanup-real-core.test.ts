@@ -36,6 +36,11 @@ const hooks = registerStrictHarmonyHooks({
 
 const { ReaderRuntimeDirectExecutor } = await import('../../entry/src/main/ets/app/ReaderRuntimeDirectRequest.ts');
 const { ReaderRuntimeDownloadsBridge } = await import('../../entry/src/main/ets/app/ReaderRuntimeDownloadsBridge.ts');
+const { createReadingDownloadServices } = await import(
+  '../../entry/src/main/ets/features/reading/application/ReadingDownloadServices.ts'
+);
+const { setDefaultDownloadReadingServices } = await import('../helpers/download-runtime-ports-fixture.ts');
+setDefaultDownloadReadingServices(createReadingDownloadServices());
 hooks.deregister();
 
 const shelfBook = {

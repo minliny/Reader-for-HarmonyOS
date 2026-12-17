@@ -1,5 +1,5 @@
 import type { ReadingImageClearScope, ReadingImageResourcesPort } from '../../../common/reading/ReadingFlowTypes';
-import { ReaderCoreRequestError, isReaderCoreTransactionPendingError, type JsonObject } from '@reader/core-harmony';
+import { ReaderCoreRequestError, isReaderCoreTransactionPendingError, type JsonObject, type ReaderCoreResultEvent } from '@reader/core-harmony';
 import type { ReaderOperationRuntimePort } from '../../../common/ReaderRuntimeOwnerPort';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import { BookRequestNotDispatchedError } from '../../../common/BookRequestTypes';
@@ -76,7 +76,7 @@ export async function requestReadingMutation(runtime: ReaderOperationRuntimePort
   params: JsonObject, current: (() => boolean) | undefined, evidence?: ReaderWriteEvidence): Promise<JsonObject> {
   if (current?.() === false) throw new Error('操作已取消');
   let dispatched = false;
-  let result: { data: JsonObject };
+  let result: ReaderCoreResultEvent;
   try {
     result = await runtime.request(method, params, {
       canDispatch: current, onDispatch: (): void => { dispatched = true; evidence?.dispatched(); },

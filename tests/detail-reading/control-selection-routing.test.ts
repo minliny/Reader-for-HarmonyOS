@@ -102,14 +102,22 @@ test('explicit chapter selection shares the generation while retaining its own o
   const reader = catalogFixture();
   let dispatches = 0;
   reader.host.seek(30);
-  reader.host.deferSelection(() => ({ isCurrent: () => true, dispatch: () => { dispatches += 1; } }));
+  const firstOwner = reader.state.owner;
+  reader.host.deferSelection(() => ({
+    isCurrent: () => firstOwner === reader.state.owner && reader.state.enabled,
+    dispatch: () => { dispatches += 1; },
+  }));
   reader.deferred[0].reject(new Error('transport lost'));
   reader.deferred[1].resolve();
   await setImmediate();
   assert.equal(dispatches, 1);
   assert.deepEqual(reader.targets, []);
   assert.deepEqual(reader.warnings, ['seek:transport lost']);
-  reader.host.deferSelection(() => ({ isCurrent: () => true, dispatch: () => assert.fail('retired generation') }));
+  const retiredOwner = reader.state.owner;
+  reader.host.deferSelection(() => ({
+    isCurrent: () => retiredOwner === reader.state.owner && reader.state.enabled,
+    dispatch: () => assert.fail('retired generation'),
+  }));
   reader.host.invalidate();
   reader.deferred[2].resolve();
   await setImmediate();
@@ -122,10 +130,32 @@ test('an explicitly deferred selection whose own current check fails does not di
   reader.deferred[0].resolve();
   await setImmediate();
   assert.equal(dispatches, 0);
-  reader.host.deferSelection(() => ({ isCurrent: () => true, dispatch: () => { dispatches += 1; } }));
+  const owner = reader.state.owner;
+  reader.host.deferSelection(() => ({
+    isCurrent: () => owner === reader.state.owner && reader.state.enabled,
+    dispatch: () => { dispatches += 1; },
+  }));
   reader.deferred[1].resolve();
   await setImmediate();
   assert.equal(dispatches, 1);
+  assert.deepEqual(reader.warnings, []);
+});
+
+test('an explicitly deferred selection alone retires when its owner changes in the same generation', async () => {
+  const reader = catalogFixture();
+  let dispatches = 0;
+  reader.host.deferSelection(() => {
+    const owner = reader.state.owner;
+    return {
+      isCurrent: () => owner === reader.state.owner && reader.state.enabled,
+      dispatch: () => { dispatches += 1; },
+    };
+  });
+  reader.state.owner += 1;
+  reader.deferred[0].resolve();
+  await setImmediate();
+  assert.equal(dispatches, 0);
+  assert.deepEqual(reader.targets, []);
   assert.deepEqual(reader.warnings, []);
 });
 

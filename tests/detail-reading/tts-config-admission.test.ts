@@ -136,9 +136,10 @@ test('TTS setup shares an in-flight probe and allows a retry independent of opti
   const metadata = Promise.withResolvers<void>();
   const availability = Promise.withResolvers<boolean>();
   const { calls, probe } = probeFixture();
+  let intentCurrent = true;
   const intent: ReaderTtsPreparationIntent = {
     probe: { ...probe, probeAvailability: () => { calls.push('probe'); return availability.promise; } },
-    isCurrent: () => true,
+    isCurrent: () => intentCurrent,
     loadMetadata: () => { calls.push('metadata'); return metadata.promise; },
     admitConfig: () => { calls.push('admit'); },
     reportFailure: () => assert.fail('no failure expected'),
@@ -159,9 +160,10 @@ test('a newer configuration intent retires the cold rate while keeping the avail
   const host = new ReaderTtsPreparation();
   const availability = Promise.withResolvers<boolean>();
   const { calls, probe } = probeFixture();
+  let intentCurrent = true;
   const operation = host.initialize(false, () => true, () => ({
     probe: { ...probe, probeAvailability: () => availability.promise },
-    isCurrent: () => true,
+    isCurrent: () => intentCurrent,
     loadMetadata: () => Promise.resolve(),
     admitConfig: () => assert.fail('stale config cannot publish'),
     reportFailure: () => assert.fail('no failure expected'),
@@ -173,6 +175,24 @@ test('a newer configuration intent retires the cold rate while keeping the avail
   assert.deepEqual(calls, ['read']);
   host.reset();
   assert.equal(configure(), true);
+  assert.equal(host.resolved(), false);
+});
+
+test('a retired TTS setup intent cannot publish configuration or failure', async () => {
+  const host = new ReaderTtsPreparation();
+  const availability = Promise.withResolvers<boolean>();
+  const { probe } = probeFixture();
+  let current = true;
+  const operation = host.initialize(false, () => true, () => ({
+    probe: { ...probe, probeAvailability: () => availability.promise },
+    isCurrent: () => current,
+    loadMetadata: () => Promise.resolve(),
+    admitConfig: () => assert.fail('retired config cannot publish'),
+    reportFailure: () => assert.fail('no failure expected'),
+  }));
+  current = false;
+  availability.resolve(true);
+  assert.equal(await operation, false);
   assert.equal(host.resolved(), false);
 });
 
@@ -224,6 +244,7 @@ test('HTTP speech keeps the credential and reads back when a durable save loses 
   let rowWrites = 0;
   let rowReads = 0;
   const removed: string[] = [];
+  let ownerCurrent = true;
   const config = new ReaderTtsConfigurationHost({
     http: {
       put: async (row, dispatched) => {
@@ -242,7 +263,7 @@ test('HTTP speech keeps the credential and reads back when a durable save loses 
     },
     coordinator: { stop: async () => {}, probeAvailability: async () => true },
     credentials: { create: async () => 'tts-alias', remove: async alias => { removed.push(alias); } },
-    isCurrent: () => true,
+    isCurrent: () => ownerCurrent,
     fallbackConfig: () => probeConfig,
     publish() {},
     log() {},
@@ -255,6 +276,9 @@ test('HTTP speech keeps the credential and reads back when a durable save loses 
   assert.equal(config.snapshot().durable.receipt.fact, 'pendingReconciliation');
   await assert.rejects(config.save(draft), /请勿重复保存/);
   assert.deepEqual({ rowWrites, rowReads, removed }, { rowWrites: 1, rowReads: 2, removed: [] });
+  ownerCurrent = false;
+  await assert.rejects(() => config.persistRate(1.25, 125), /朗读配置操作已过期/);
+  assert.equal(rowWrites, 1, 'a retired owner alone cannot dispatch another configuration write');
 });
 
 test('ReaderTtsPreparation clears failed metadata and unresolved initialization so initialize retries cleanly', async () => {
@@ -300,6 +324,7 @@ test('ReaderTtsConfigurationHost.reconcilePending settles lost HTTP and config A
   let currentConfig: ReaderTtsConfig = { ...probeConfig };
   let dropPutAck = true;
   let dropConfigAck = true;
+  let ownerCurrent = true;
   const config = new ReaderTtsConfigurationHost({
     http: {
       put: async (row, dispatched) => {
@@ -323,7 +348,7 @@ test('ReaderTtsConfigurationHost.reconcilePending settles lost HTTP and config A
     },
     coordinator: { stop: async () => {}, probeAvailability: async () => true },
     credentials: { create: async () => 'tts-alias', remove: async () => {} },
-    isCurrent: () => true,
+    isCurrent: () => ownerCurrent,
     fallbackConfig: () => probeConfig,
     publish() {},
     log() {},
@@ -359,11 +384,17 @@ test('ReaderTtsConfigurationHost.reconcilePending settles lost HTTP and config A
   await config.refreshMetadata();
   assert.equal(config.snapshot().durable.receipt.fact, 'confirmedCurrent');
   assert.equal(config.snapshot().engines.length, 0);
+  const rateBeforeRetire = config.snapshot().config?.ratePercent;
+  ownerCurrent = false;
+  await assert.rejects(() => config.persistRate(1.25, 125), /朗读配置操作已过期/);
+  assert.equal(config.snapshot().config?.ratePercent, rateBeforeRetire,
+    'a retired owner alone cannot rewrite the accepted rate after reconciliation');
 });
 
 test('reconcilePending settles authoritative selection and HTTP mismatches so writes are not deadlocked', async () => {
   let dropConfigAck = true;
   let dropPutAck = true;
+  let ownerCurrent = true;
   let currentConfig = { engine: 'system', rate: 1, ratePercent: 100, pitch: 0, followSys: false };
   const rows = new Map<number, { id: number; name: string; url: string; lastUpdateTime: number; readerProfile: string }>();
 
@@ -390,7 +421,7 @@ test('reconcilePending settles authoritative selection and HTTP mismatches so wr
     },
     coordinator: { stop: async () => {}, probeAvailability: async () => true },
     credentials: { create: async () => 'tts-alias', remove: async () => {} },
-    isCurrent: () => true,
+    isCurrent: () => ownerCurrent,
     fallbackConfig: () => currentConfig,
     publish() {},
     log() {},
@@ -417,6 +448,9 @@ test('reconcilePending settles authoritative selection and HTTP mismatches so wr
   dropPutAck = false;
   await config.save(draft);
   assert.equal(config.snapshot().engines.length, 1);
+  ownerCurrent = false;
+  await assert.rejects(() => config.persistRate(1.25, 125), /朗读配置操作已过期/);
+  assert.equal(config.snapshot().config?.ratePercent, 150, 'a retired owner alone cannot rewrite the accepted rate');
 });
 
 test('ratePreview resets cleanly on same-rate commit or declined admission without clearing on pending reconciliation', async () => {

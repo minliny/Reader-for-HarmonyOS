@@ -66,11 +66,12 @@ test('simultaneous catalog hydration uses one read and reattaches bodies before 
   const window = windowAt([1, 2], 1, [2]);
   const pending = Promise.withResolvers<LocalReadingToc>();
   const events: string[] = [];
+  let catalogCurrent = true;
   const owner = hydration(window, {
     pending: () => true,
     startRequest: () => {
       events.push('start');
-      return { isCurrent: () => true, load: () => { events.push('read'); return pending.promise; } };
+      return { isCurrent: () => catalogCurrent, load: () => { events.push('read'); return pending.promise; } };
     },
     currentChapter: () => chapter(1), resumeOnlyChapterIndex: () => undefined,
     installCatalog: (entries, current) => {
@@ -95,6 +96,30 @@ test('simultaneous catalog hydration uses one read and reattaches bodies before 
   pending.resolve({ bookId, entries: rows([1, 2, 3]) });
   await Promise.all([first, second]);
   assert.deepEqual(events, ['start', 'read', 'install', 'directory published', 'finish', 'paging']);
+
+  // Retiring only this request's isCurrent must skip installation and release its tracked receipt.
+  events.length = 0;
+  catalogCurrent = false;
+  const retiredPending = Promise.withResolvers<LocalReadingToc>();
+  const retiredOwner = hydration(windowAt([1], 1), {
+    pending: () => true,
+    startRequest: () => {
+      events.push('start');
+      return { isCurrent: () => catalogCurrent, load: () => { events.push('read'); return retiredPending.promise; } };
+    },
+    currentChapter: () => assert.fail('retired catalog reached admission'),
+    resumeOnlyChapterIndex: () => undefined,
+    installCatalog: () => assert.fail('retired catalog installed'),
+    afterAdmitted: () => assert.fail('retired catalog published'),
+    fail: () => assert.fail('retired success reported as failure'),
+    finish: () => { assert.equal(retiredOwner.catalogInFlight(), false); events.push('finish'); },
+    resumePaging: () => assert.fail('retired catalog resumed paging'),
+    reportDeferredFailure: () => assert.fail(),
+  });
+  const retired = retiredOwner.hydrateCatalog();
+  retiredPending.resolve({ bookId, entries: rows([1, 2, 3]) });
+  await retired;
+  assert.deepEqual(events, ['start', 'read', 'finish']);
 });
 
 test('catalog hydration preserves an allowed historical body and reports a missing current body', async () => {
@@ -102,9 +127,10 @@ test('catalog hydration preserves an allowed historical body and reports a missi
   const history: LocalReadingTocEntry = { ...rows([1])[0], navigable: false };
   for (const resumeIndex of [1, undefined]) {
     const events: string[] = [];
+    let catalogCurrent = true;
     const owner = hydration(window, {
       pending: () => true,
-      startRequest: () => ({ isCurrent: () => true, load: async () => ({ bookId, entries: [history] }) }),
+      startRequest: () => ({ isCurrent: () => catalogCurrent, load: async () => ({ bookId, entries: [history] }) }),
       currentChapter: () => chapter(1), resumeOnlyChapterIndex: () => resumeIndex,
       installCatalog: entries => { assert.equal(entries[0], history); events.push('install'); },
       afterAdmitted: () => { events.push('published'); },
@@ -122,6 +148,24 @@ test('catalog hydration preserves an allowed historical body and reports a missi
       assert.deepEqual(events, ['install', 'published', 'finish', 'paging']);
     }
   }
+
+  // Retiring only this request's isCurrent must skip both installation and failure publication.
+  const staleEvents: string[] = [];
+  let staleCurrent = false;
+  const staleOwner = hydration(windowAt([1], 1), {
+    pending: () => true,
+    startRequest: () => ({ isCurrent: () => staleCurrent, load: async () => ({ bookId, entries: [history] }) }),
+    currentChapter: () => assert.fail('retired catalog reached admission'),
+    resumeOnlyChapterIndex: () => 1,
+    installCatalog: () => assert.fail('retired catalog installed'),
+    afterAdmitted: () => assert.fail('retired catalog published'),
+    fail: () => assert.fail('retired success reported as failure'),
+    finish: () => { staleEvents.push('finish'); },
+    resumePaging: () => assert.fail('retired catalog resumed paging'),
+    reportDeferredFailure: () => assert.fail(),
+  });
+  await staleOwner.hydrateCatalog();
+  assert.deepEqual(staleEvents, ['finish']);
 });
 
 test('a late full catalog only releases its tracked receipt', async () => {
@@ -144,6 +188,30 @@ test('a late full catalog only releases its tracked receipt', async () => {
   current = false;
   pending.resolve({ bookId, entries: rows([1]) });
   await operation;
+  assert.equal(owner.catalogInFlight(), false);
+});
+
+test('a retired full catalog failure never publishes failure, installation, or paging', async () => {
+  let current = true;
+  const pending = Promise.withResolvers<LocalReadingToc>();
+  const events: string[] = [];
+  const owner = hydration(windowAt([1], 1), {
+    pending: () => true,
+    startRequest: () => ({ isCurrent: () => current, load: () => pending.promise }),
+    currentChapter: () => assert.fail('retired failure reached admission'),
+    resumeOnlyChapterIndex: () => undefined,
+    installCatalog: () => assert.fail('retired failure installed a catalog'),
+    afterAdmitted: () => assert.fail('retired failure published a catalog'),
+    fail: isCurrent => { assert.equal(isCurrent(), false); events.push('fail:stale'); },
+    finish: () => { events.push('finish'); },
+    resumePaging: () => assert.fail('retired failure resumed paging'),
+    reportDeferredFailure: () => assert.fail(),
+  });
+  const operation = owner.hydrateCatalog();
+  current = false;
+  pending.reject(new Error('late catalog failure'));
+  await assert.rejects(operation, { message: 'late catalog failure' });
+  assert.deepEqual(events, ['fail:stale', 'finish']);
   assert.equal(owner.catalogInFlight(), false);
 });
 

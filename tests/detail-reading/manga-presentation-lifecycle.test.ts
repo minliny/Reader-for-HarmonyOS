@@ -61,6 +61,7 @@ const hooks = registerStrictHarmonyHooks({
     '/ReaderAppearanceStore': 'export class ReaderAppearanceStore { flush() { return Promise.resolve(); } }',
     '/ReaderAppearancePreferences': 'export class ReaderAppearancePreferences { static clearForContext() {} }',
     '/SharedDownloadStorageGateway': 'export {}',
+    '/ReadingDownloadServices': 'export function createReadingDownloadServices() { return {}; }',
     '/ReadingSessionProgressOwner': 'export function flushReadingSessionProgress() { return Promise.resolve(); } export function freezeReadingSessionProgress() {}',
     '/ReaderMangaProbeRegistry': 'export class ReaderMangaProbeRegistry { network = undefined; bindReadingBody() {} }',
     '/ReaderRuntimeDownloadsBridge': 'export class ReaderRuntimeDownloadsBridge { getDownloadStorageGateway() { return {}; } currentStorageGateway() { return undefined; } closeCoordinator() { return Promise.resolve(); } waitForDownloadStorageIdle() { return Promise.resolve(); } }',

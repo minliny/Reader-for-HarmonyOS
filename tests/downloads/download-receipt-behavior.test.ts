@@ -44,6 +44,11 @@ const { SharedDownloadStorageGateway } = await import('../../entry/src/main/ets/
 const {
   resolveSharedDownloadActionCapabilities, sortDownloadBookViews,
 } = await import('../../entry/src/main/ets/features/downloads/presentation/SharedDownloadActionPolicy.ts');
+const { createReadingDownloadServices } = await import(
+  '../../entry/src/main/ets/features/reading/application/ReadingDownloadServices.ts'
+);
+const { setDefaultDownloadReadingServices } = await import('../helpers/download-runtime-ports-fixture.ts');
+setDefaultDownloadReadingServices(createReadingDownloadServices());
 hooks.deregister();
 
 type Payload = Record<string, unknown>;

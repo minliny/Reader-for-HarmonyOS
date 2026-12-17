@@ -55,6 +55,11 @@ const hooks = registerStrictHarmonyHooks({
 const { SharedDownloadCoordinator } = await import(
   '../../entry/src/main/ets/features/downloads/application/SharedDownloadCoordinator.ts'
 );
+const { createReadingDownloadServices } = await import(
+  '../../entry/src/main/ets/features/reading/application/ReadingDownloadServices.ts'
+);
+const { setDefaultDownloadReadingServices } = await import('../helpers/download-runtime-ports-fixture.ts');
+setDefaultDownloadReadingServices(createReadingDownloadServices());
 hooks.deregister();
 
 function makeBook(): ShelfBook {

@@ -64,6 +64,8 @@ import { startReaderCoreRuntime, type ReaderLegacySnapshotRecovery } from './Rea
 import { ReaderBackgroundTaskCoordinator } from './ReaderBackgroundTaskCoordinator';
 import { ReaderBackgroundTasks } from './ReaderBackgroundTasks';
 import { ReadingRecordSuccessorHandoff } from '../features/reading/application/ReadingRecordGateway';
+import { createReadingDownloadServices } from '../features/reading/application/ReadingDownloadServices';
+import type { ReadingDownloadServicesPort } from '../common/reading/ReadingDownloadServices';
 
 export type { ReaderLiveDatabaseProof } from '@reader/core-harmony';
 export type { ReaderLegacySnapshotRecovery } from './ReaderRuntimeStartup';
@@ -107,6 +109,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   readonly imageResources: ReaderRuntimeImageResources;
   readonly mangaProbes: ReaderMangaProbeRegistry;
   readonly downloads: ReaderRuntimeDownloadsBridge;
+  private readonly downloadReadingServices: ReadingDownloadServicesPort = createReadingDownloadServices();
   private readonly directExecutor: ReaderRuntimeDirectExecutor;
   private readonly backgroundScheduler: ReaderBackgroundTaskCoordinator;
   readonly background: ReaderBackgroundTasks;
@@ -471,6 +474,10 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     hilog.info(LOG_DOMAIN, 'Reader', 'PERF reader-entry prepared-storage kind=%{public}s reason=%{public}s elapsedMs=%{public}d',
       kind, reason, Math.max(0, Date.now() - started));
     return result;
+  }
+
+  readingDownloadServices(): ReadingDownloadServicesPort {
+    return this.downloadReadingServices;
   }
 
   readingEntryPreparations(): ReadingEntryPreparation {

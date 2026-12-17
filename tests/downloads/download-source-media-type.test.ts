@@ -21,6 +21,11 @@ const hooks = registerStrictHarmonyHooks({
 const { SharedDownloadCoordinator, SharedDownloadAdmissionError } = await import(
   '../../entry/src/main/ets/features/downloads/application/SharedDownloadCoordinator.ts'
 );
+const { createReadingDownloadServices } = await import(
+  '../../entry/src/main/ets/features/reading/application/ReadingDownloadServices.ts'
+);
+const { setDefaultDownloadReadingServices } = await import('../helpers/download-runtime-ports-fixture.ts');
+setDefaultDownloadReadingServices(createReadingDownloadServices());
 hooks.deregister();
 
 test('Audit 2.3: SharedDownloadCoordinator.sourceKind normalizes top-level and nested numeric/string media types so comic/audio sources in summary mode are never misclassified as text', async () => {

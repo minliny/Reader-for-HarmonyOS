@@ -146,7 +146,7 @@ test('buildSourceGroupMutationRequest attaches catalog revision, list revision, 
     suffixes: {
       ...READING_COMMON_SUFFIXES,
       '/ReaderRuntimeOwner': `export class ReaderRuntimeOwner {
-        static isCurrent() { return true; }
+        static isCurrent(owner) { return globalThis.__u04BatchOwnerCurrent === owner; }
         observeSourceManagementChanges() { return () => {}; }
         sourceManagementCatalogRevision() { return 1; }
       }`,
@@ -178,7 +178,9 @@ test('buildSourceGroupMutationRequest attaches catalog revision, list revision, 
   try {
     const { SourceOrchestrator } = await import('../../entry/src/main/ets/features/source/application/SourceOrchestrator.ts');
     const { ReaderRuntimeOwner } = await import('../../entry/src/main/ets/app/ReaderRuntimeOwner.ts');
-    const orchestrator = new SourceOrchestrator(new ReaderRuntimeOwner());
+    const owner = new ReaderRuntimeOwner();
+    (globalThis as Record<string, unknown>).__u04BatchOwnerCurrent = owner;
+    const orchestrator = new SourceOrchestrator(owner);
     let latest!: SourceManagementSnapshot;
     orchestrator.attach('u04-batch', () => true, snap => { latest = snap; });
     await new Promise<void>(resolve => setImmediate(resolve));
@@ -186,6 +188,13 @@ test('buildSourceGroupMutationRequest attaches catalog revision, list revision, 
 
     const capturedReq = buildSourceGroupMutationRequest('assign', latest, ['src-1', 'src-2'], 'g1');
     assert.ok(capturedReq);
+
+    // A retired owner alone cannot execute the captured group mutation.
+    const retiredOwner = new ReaderRuntimeOwner();
+    (globalThis as Record<string, unknown>).__u04BatchOwnerCurrent = retiredOwner;
+    assert.equal(await orchestrator.editGroup('u04-batch', capturedReq), false);
+    assert.equal(mutateGroupCalls, 0, 'retired owner must execute 0 gateway writes');
+    (globalThis as Record<string, unknown>).__u04BatchOwnerCurrent = owner;
 
     // Simulate external source version drift via reload before groupMutation executes.
     (globalThis as Record<string, unknown>).__u04BatchSources = [
@@ -203,6 +212,7 @@ test('buildSourceGroupMutationRequest attaches catalog revision, list revision, 
     delete (globalThis as Record<string, unknown>).__u04BatchSources;
     delete (globalThis as Record<string, unknown>).__u04BatchCatalog;
     delete (globalThis as Record<string, unknown>).__u04BatchMutateCalls;
+    delete (globalThis as Record<string, unknown>).__u04BatchOwnerCurrent;
   }
 });
 

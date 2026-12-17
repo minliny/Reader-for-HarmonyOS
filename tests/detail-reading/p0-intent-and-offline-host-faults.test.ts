@@ -157,8 +157,9 @@ test('reader prefetch settles retired window work before publishing the latest e
     return { processedChapters: 1, completedChapters: 1, cachedChapters: 0,
       failedChapters: 0, totalChapters: 1, entries };
   });
+  let leaseCurrent = true;
   const lease = {
-    isCurrent: () => true, displayedSession: () => session,
+    isCurrent: () => leaseCurrent, displayedSession: () => session,
     directory: () => session.entries.map(({ index, title }) => ({ index, title })),
     projected: (entries: Progress['entries']) => publication.push(entries),
     refreshed: () => assert.fail('window fill should not refresh the catalog'),
@@ -177,6 +178,11 @@ test('reader prefetch settles retired window work before publishing the latest e
   assert.equal(publication.length, 1);
   assert.equal(publication[0][0].downloadState, undefined);
   assert.equal(publication[0][7].downloadState, 'completed');
+  leaseCurrent = false;
+  const rangesBeforeStale = ranges.length;
+  await host.prefetch(session, 9, lease, 'reader');
+  assert.equal(ranges.length, rangesBeforeStale, 'a stale lease alone cannot dispatch another window');
+  assert.equal(publication.length, 1, 'a stale lease alone cannot publish a window');
 });
 
 test('an unarchivable corrupt snapshot remains byte-for-byte available', async (t) => {
@@ -253,8 +259,10 @@ test('shelf prefetch waits after its reading-position await without retiring acc
     entries: [{ index: 0, title: 'Chapter', url: 'https://example.test/0', variables: [] }],
   };
   let dispatched = false;
+  let dispatchCount = 0;
   const host = new ReadingPrefetchHost(runtime as never, async (_, start, end, current, canDispatch) => {
     dispatched = true;
+    dispatchCount += 1;
     assert.deepEqual([start, end], [0, 1]);
     assert.equal(canDispatch?.(), true);
     entered.resolve();
@@ -263,8 +271,9 @@ test('shelf prefetch waits after its reading-position await without retiring acc
     assert.equal(current?.(), true);
     return { processedChapters: 1, completedChapters: 1, cachedChapters: 0, failedChapters: 0, totalChapters: 1, entries: [] };
   });
+  let leaseCurrent = true;
   const result = host.prefetch(session, undefined, {
-    isCurrent: () => true, displayedSession: () => session, directory: () => [], projected: () => {},
+    isCurrent: () => leaseCurrent, displayedSession: () => session, directory: () => [], projected: () => {},
     refreshed: () => assert.fail('unexpected refresh'), diagnostic: (_, message) => assert.fail(message),
   }, 'shelf', () => work.isForeground());
   try {
@@ -278,6 +287,12 @@ test('shelf prefetch waits after its reading-position await without retiring acc
     work.setForeground(false);
     complete.resolve();
     await result;
+    leaseCurrent = false;
+    await host.prefetch(session, undefined, {
+      isCurrent: () => leaseCurrent, displayedSession: () => session, directory: () => [], projected: () => {},
+      refreshed: () => assert.fail('unexpected refresh'), diagnostic: (_, message) => assert.fail(message),
+    }, 'shelf', () => work.isForeground());
+    assert.equal(dispatchCount, 1, 'a stale lease alone cannot dispatch shelf prefetch work');
   } finally {
     positionReply.resolve();
     complete.resolve();
@@ -336,8 +351,9 @@ test('Audit B P2: ReadingPrefetchHost.retire() clears catalogRefresh map and fen
     ],
   };
 
+  let leaseCurrent = true;
   const inFlight = host.refreshNearEnd(session, {
-    isCurrent: () => true,
+    isCurrent: () => leaseCurrent,
     displayedSession: () => session,
     directory: () => [],
     projected: () => {},
@@ -348,6 +364,7 @@ test('Audit B P2: ReadingPrefetchHost.retire() clears catalogRefresh map and fen
   assert.equal(internal.catalogRefresh.size, 1, 'in-flight refreshNearEnd tracks active catalog refresh entry');
 
   host.retire();
+  leaseCurrent = false;
   assert.equal(internal.catalogRefresh.size, 0, 'retire() clears active catalogRefresh entry while request is in flight');
 
   refreshDeferred.resolve(updatedSession);
@@ -356,4 +373,19 @@ test('Audit B P2: ReadingPrefetchHost.retire() clears catalogRefresh map and fen
   assert.equal(refreshedCalls, 0, 'in-flight refresh completing after retire() must not deliver refreshed session');
   assert.equal(diagnosticCalls, 0, 'in-flight refresh completing after retire() must not emit diagnostics');
   assert.equal(internal.catalogRefresh.size, 0, 'catalogRefresh map must remain empty after late completion');
+
+  const staleHost = new ReadingPrefetchHost(runtime as never);
+  let staleRefreshed = 0;
+  let staleDiagnostic = 0;
+  await staleHost.refreshNearEnd(session, {
+    isCurrent: () => false,
+    displayedSession: () => session,
+    directory: () => [],
+    projected: () => {},
+    refreshed: () => { staleRefreshed += 1; },
+    diagnostic: () => { staleDiagnostic += 1; },
+  });
+  assert.equal(staleRefreshed, 0, 'a stale lease alone cannot refresh the catalog');
+  assert.equal(staleDiagnostic, 0, 'a stale lease alone cannot emit refresh diagnostics');
+  staleHost.retire();
 });

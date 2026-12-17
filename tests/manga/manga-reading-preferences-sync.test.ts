@@ -266,13 +266,14 @@ test('MangaReadingPreferencesCoordinator synchronizes confirmed gateway updates,
 test('coordinateMangaBackgroundSelection reverts theme when background preference persistence rejects and blocks drift', async () => {
   const events: string[] = [];
   const failures: string[] = [];
+  let current = true;
 
   // 1. Theme write fails before background preference write -> persistBackground not called, failure surfaced.
   const themeFail = await coordinateMangaBackgroundSelection({
     previousScheme: 'day',
     targetScheme: 'night',
     background: 'ink',
-    isCurrent: () => true,
+    isCurrent: () => current,
     selectTheme: async scheme => {
       events.push(`theme:${scheme}`);
       throw new Error('theme save failed');
@@ -293,7 +294,7 @@ test('coordinateMangaBackgroundSelection reverts theme when background preferenc
     previousScheme: 'day',
     targetScheme: 'night',
     background: 'ink',
-    isCurrent: () => true,
+    isCurrent: () => current,
     selectTheme: async scheme => {
       events.push(`theme:${scheme}`);
     },
@@ -314,13 +315,53 @@ test('coordinateMangaBackgroundSelection reverts theme when background preferenc
     previousScheme: 'day',
     targetScheme: 'night',
     background: 'ink',
-    isCurrent: () => true,
+    isCurrent: () => current,
     selectTheme: async scheme => { events.push(`theme:${scheme}`); },
     persistBackground: async bg => { events.push(`bg:${bg}`); },
     onFailure: msg => failures.push(msg),
   });
   assert.equal(ok, 'saved');
   assert.deepEqual(events, ['theme:night', 'bg:ink']);
+  assert.deepEqual(failures, []);
+
+  // 4. A retired selection that fails theme write alone suppresses failure reporting.
+  events.length = 0;
+  failures.length = 0;
+  current = false;
+  const retiredFail = await coordinateMangaBackgroundSelection({
+    previousScheme: 'day',
+    targetScheme: 'night',
+    background: 'ink',
+    isCurrent: () => current,
+    selectTheme: async scheme => {
+      events.push(`theme:${scheme}`);
+      throw new Error('retired theme save failed');
+    },
+    persistBackground: async bg => { events.push(`bg:${bg}`); },
+    onFailure: msg => failures.push(msg),
+  });
+  assert.equal(retiredFail, 'failed');
+  assert.deepEqual(events, ['theme:night']);
+  assert.deepEqual(failures, []);
+
+  // 5. A selection retired during theme write alone skips persistence and revert.
+  events.length = 0;
+  failures.length = 0;
+  current = true;
+  const retiredDuringSelect = await coordinateMangaBackgroundSelection({
+    previousScheme: 'day',
+    targetScheme: 'night',
+    background: 'ink',
+    isCurrent: () => current,
+    selectTheme: async scheme => {
+      events.push(`theme:${scheme}`);
+      current = false;
+    },
+    persistBackground: async bg => { events.push(`bg:${bg}`); },
+    onFailure: msg => failures.push(msg),
+  });
+  assert.equal(retiredDuringSelect, 'failed');
+  assert.deepEqual(events, ['theme:night']);
   assert.deepEqual(failures, []);
 });
 
@@ -496,8 +537,8 @@ test('Spec #8: coordinateMangaBackgroundSelection + ReaderThemeHost preserves fu
     ) => coordinateMangaBackgroundSelection({
       targetScheme,
       background,
-      isCurrent: () => true,
-      selectTheme: scheme => ReaderThemeHost.selectMangaWithRollback(scheme, () => true),
+      isCurrent: () => FakeMangaRuntimeOwner.isCurrent(owner),
+      selectTheme: scheme => ReaderThemeHost.selectMangaWithRollback(scheme, () => FakeMangaRuntimeOwner.isCurrent(owner)),
       confirmTheme: rollback => ReaderThemeHost.confirmMangaThemeSelection(rollback),
       revertTheme: rollback => ReaderThemeHost.revertMangaThemeSelection(rollback),
       persistBackground,
@@ -594,6 +635,18 @@ test('Spec #8: coordinateMangaBackgroundSelection + ReaderThemeHost preserves fu
     assert.equal(bgCalled, false);
     assert.equal(failures4.length, 1);
     assert.match(failures4[0], /THEME_PERSIST_ERR/);
+
+    // 5. A retired owner alone rejects the selection before theme persistence and reports no failure.
+    failThemeSave = false;
+    let bgCalled5 = false;
+    const failures5: string[] = [];
+    new FakeMangaRuntimeOwner('manga-spec8-successor', store);
+    const res5 = await runMangaBg('night', 'ink', async () => {
+      bgCalled5 = true;
+    }, failures5);
+    assert.equal(res5, 'failed');
+    assert.equal(bgCalled5, false, 'retired owner alone cannot persist manga background');
+    assert.deepEqual(failures5, []);
     void ReaderAppearanceSaveUnconfirmedError;
     ReaderThemeHost.detach();
   } finally {

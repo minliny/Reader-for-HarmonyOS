@@ -420,6 +420,7 @@ test('R18: real ReaderThemeHost recovery barrier executes recoverInterruptedRest
     const gate = new Promise<void>((resolve) => { releaseGate = resolve; });
     let barrierCallCount = 0;
     let waitingWrites = 0;
+    let barrierCurrent = true;
     const allWritesAtBarrier = Promise.withResolvers<void>();
     installReaderStartupThemeRecoveryBarrier({
       awaitReady: () => {
@@ -427,7 +428,7 @@ test('R18: real ReaderThemeHost recovery barrier executes recoverInterruptedRest
         if (waitingWrites === 4) allWritesAtBarrier.resolve();
         return gate;
       },
-      isCurrent: () => true,
+      isCurrent: () => barrierCurrent,
       recoverSync: async () => false,
       recoverRestoreDefaults: () => {
         barrierCallCount += 1;
@@ -463,6 +464,9 @@ test('R18: real ReaderThemeHost recovery barrier executes recoverInterruptedRest
     assert.ok(appearanceResetCount >= 1);
     // Notice user privacy write ran AFTER recovery reset (hidden = false) and set hidden = true!
     assert.equal(persistedPreferenceMap(dir, 'reader_tts_privacy_v1').get('hideLockScreenBookTitle'), true);
+    barrierCurrent = false;
+    await assert.rejects(() => ReaderThemeHost.prepareUserChange(), /CONFIGURATION_OWNER_CHANGED/);
+    assert.equal(barrierCallCount, 4, 'a retired barrier owner alone cannot rerun restore-defaults recovery');
   } finally {
     ReaderNavigationAppearancePreferences.detach();
     ReaderControlPlacementPreferences.detach(context);
@@ -594,9 +598,10 @@ test('H-4167-5 & H-4171-6: unified barrier supports optional hooks and shared Se
   });
   try {
     let barrierReadyResolves = 0;
+    let barrierCurrent = true;
     installReaderStartupThemeRecoveryBarrier({
       awaitReady: async () => { barrierReadyResolves += 1; },
-      isCurrent: () => true,
+      isCurrent: () => barrierCurrent,
     });
     const ctx = { filesDir: dir } as never;
     const presentationGateway = new SettingsGateway(ctx);
@@ -640,9 +645,10 @@ test('R07: createSingleFlightRecoveryGate allows clean single-flight retries aft
       await secondGate;
     }
   });
+  let barrierCurrent = true;
   installReaderStartupThemeRecoveryBarrier({
     awaitReady: gate,
-    isCurrent: () => true,
+    isCurrent: () => barrierCurrent,
   });
   try {
     await assert.rejects(() => ReaderThemeHost.prepareUserChange(), /TRANSIENT_STARTUP_RECOVERY_ERROR/);
@@ -658,6 +664,9 @@ test('R07: createSingleFlightRecoveryGate allows clean single-flight retries aft
 
     await ReaderThemeHost.prepareUserChange();
     assert.equal(attempts, 2, 'subsequent barrier checks must not re-run completed startup recovery');
+    barrierCurrent = false;
+    await assert.rejects(() => ReaderThemeHost.prepareUserChange(), /CONFIGURATION_OWNER_CHANGED/);
+    assert.equal(attempts, 2, 'a retired owner cannot re-enter completed startup recovery');
   } finally {
     ReaderThemeHost.detach();
   }

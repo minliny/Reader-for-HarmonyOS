@@ -23,7 +23,13 @@ const hooks = registerStrictHarmonyHooks({
     '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
   },
   suffixes: {
-    '/ReaderRuntimeOwner': 'export class ReaderRuntimeOwner { static isCurrent() { return true; } }',
+    '/ReaderRuntimeOwner': `export class ReaderRuntimeOwner {
+      static isCurrent(owner) {
+        const checker = owner?.currentLibraryActivationChecker;
+        if (typeof checker !== 'function') return false;
+        try { return checker.call(owner)() === true; } catch (_) { return false; }
+      }
+    }`,
     '/ReaderRuntimePort': 'export function isCurrentRuntimeRequestPort() { return true; }',
     '/BookRequestScheduler': 'export class BookRequestNotDispatchedError extends Error {}',
     '/ReaderPublicFixtureScope': 'export function readerHostFilesDirectory(path) { return path; }',
@@ -61,11 +67,17 @@ test('H-4163-17: BookshelfManagementOrchestrator preserves partial-failure recei
   await cli.request('book-group.create', { groupName: 'Favorites' });
 
   const activation = new ReaderLibraryActivationScope();
-  const runtime: typeof cli & { currentLibraryActivationChecker: () => () => boolean } = {
+  let mutationApplyCalls = 0;
+  const runtime: typeof cli & {
+    currentLibraryActivationChecker: () => () => boolean;
+    isLibraryReplacementInProgress: () => boolean;
+  } = {
     ...cli,
     currentLibraryActivationChecker: () => activation.current(),
+    isLibraryReplacementInProgress: () => !activation.isCurrent(),
     async request(method, params, options) {
       const mutation = params?.['mutation'] as { params: { bookId: string } } | undefined;
+      if (method === 'bookshelf.management.mutation.apply') mutationApplyCalls += 1;
       if (method === 'bookshelf.management.mutation.apply' && mutation?.params.bookId === first.bookId) {
         throw new BookRequestNotDispatchedError('DETERMINISTIC_FIRST_ITEM_FAILURE');
       }
@@ -81,6 +93,17 @@ test('H-4163-17: BookshelfManagementOrchestrator preserves partial-failure recei
   assert.equal(result.batchGroupResults[1].confirmation, 'confirmed');
   assert.equal(result.batchGroupResults[1].readback, 'succeeded');
   assert.equal(result.data.books.find(book => book.bookId === second.bookId)?.group, 'Favorites');
+  assert.equal(mutationApplyCalls, 2);
+
+  // A held library restore alone retires the owner checker used by both the orchestrator and ReaderRuntimeOwner.isCurrent.
+  const releaseRestore = activation.holdForRestore();
+  assert.ok(releaseRestore);
+  try {
+    await owner.assignBooksGroup([second], 'Favorites', 'batch');
+    assert.equal(mutationApplyCalls, 2, 'a held library restore alone cannot dispatch another group write');
+  } finally {
+    releaseRestore(false);
+  }
 });
 
 function firstImage(manifest: ReturnType<typeof mangaManifest>): JsonObject {

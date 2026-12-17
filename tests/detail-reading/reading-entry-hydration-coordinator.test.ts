@@ -37,8 +37,9 @@ const bounds: ReadingFirstFrameReadiness = {
   appearanceReady: true, settingsReady: true, viewportReady: true, fontReady: () => true,
   sourceSwitchPending: false, supportsPreparedEntry: () => true, screenDirection: 'portrait', width: 390, height: 720,
 };
+let snapshotMount = 1;
 const snapshot: ReadingEntrySnapshot = {
-  chapter, progress: { kind: 'missing' }, isCurrent: () => true,
+  chapter, progress: { kind: 'missing' }, isCurrent: () => snapshotMount === 1,
 };
 const scope = { sourceId: 'source', bookId: 'book', chapterIndex: 4, bodyVersion: 'body', processingVersion: 'rules' };
 const olderProgress: ReadingSessionCommittedProgress = {
@@ -68,7 +69,8 @@ function fixture() {
       startRequest: () => {
         const operation = Promise.withResolvers<LocalReadingToc>();
         catalogReads.push(operation);
-        return { isCurrent: () => true, load: () => operation.promise };
+        const lifecycle = active;
+        return { isCurrent: () => lifecycle === active, load: () => operation.promise };
       },
       currentChapter: () => current,
       resumeOnlyChapterIndex: () => undefined,
@@ -123,17 +125,20 @@ function fixture() {
   });
   const begin = (lifecycle: number, traceId: number) => {
     active = lifecycle;
+    snapshotMount = lifecycle;
     coordinator.beginMount(lifecycle, traceId);
   };
   begin(1, 41);
+  const readLifecycle = active;
   const read: ReadingFirstFrameRead = {
     sourceId: 'source', bookId: 'book', requestedChapter: undefined, bookmark: undefined,
     pendingProgress: () => ({ kind: 'restored', progress: olderProgress }), navigationMode: 'paged',
-    isCurrent: () => true, windowIsCurrent: () => true,
+    isCurrent: () => active === readLifecycle, windowIsCurrent: () => active === readLifecycle,
     read: async () => snapshot, install: () => true,
     publish: () => undefined, measure: () => 'ready', fail: (error) => assert.fail(error.message),
   };
-  return { coordinator, begin, events, frames, timers, read, catalogReads, windowRead };
+  return { coordinator, begin, events, frames, timers, read, catalogReads, windowRead,
+    current: () => active === 1 };
 }
 
 test('persisted restore chooses bookmark evidence and traces actual first-frame milestones', async () => {
@@ -190,6 +195,18 @@ test('an unscoped positive bookmark, a stale window, and old mount callbacks fai
     return read;
   }), 'unavailable');
   coordinator.trace(1, 'late-observer');
+  assert.deepEqual(events, ['mark:41:persisted-entry-read:event']);
+});
+
+test('a returned snapshot that is no longer current alone fails closed before publication', async () => {
+  const { coordinator, read, events } = fixture();
+  const result = await coordinator.restoreFirstFrame(1, bounds, () => ({
+    ...read,
+    read: async () => ({ ...snapshot, isCurrent: () => false }),
+    install: () => { events.push('stale-install'); return true; },
+    publish: () => { events.push('stale-publish'); },
+  }));
+  assert.equal(result, 'unavailable');
   assert.deepEqual(events, ['mark:41:persisted-entry-read:event']);
 });
 
@@ -272,7 +289,7 @@ test('a retired deferred catalog rejection still warns without publishing failur
 });
 
 test('a full paragraph window cannot replace the resident input until the real first-page writer settles', async () => {
-  const { coordinator, events, frames, windowRead } = fixture();
+  const { coordinator, events, frames, windowRead, current } = fixture();
   const write = Promise.withResolvers<ReadingSessionCommittedProgress>();
   const anchor = new CoreReadingAnchor(4, 3, 0.5, 'body', 'rules');
   const intent: ReaderProgressProducerIntent = {
@@ -283,7 +300,7 @@ test('a full paragraph window cannot replace the resident input until the real f
       persistPresentedProgress: () => { events.push('persist-dispatch'); return write.promise; },
       loadProgress: () => assert.fail('admission reads an exact receipt from the active writer'),
     },
-    isOwner: () => true, isCurrent: () => true, committed: () => undefined,
+    isOwner: current, isCurrent: current, committed: () => undefined,
     publish: (stored) => { assert.equal(stored.chapterOffset, 3); events.push('persist-admit'); },
   };
   const persistence = coordinator.persistFirstPage(1, new ReaderProgressProducerHost(), () => intent, false, {
@@ -302,6 +319,33 @@ test('a full paragraph window cannot replace the resident input until the real f
   write.resolve({ ...anchor, bookId: 'book', updatedAt: 10 });
   await Promise.all([persistence, expansion]);
   assert.deepEqual(events, ['persist-dispatch', 'window-read:foreground', 'persist-admit', 'first-ready', 'window-admit']);
+});
+
+test('a retired first-page producer alone cannot publish persisted progress', async () => {
+  const { coordinator, begin, events, current } = fixture();
+  const write = Promise.withResolvers<ReadingSessionCommittedProgress>();
+  const anchor = new CoreReadingAnchor(4, 3, 0.5, 'body', 'rules');
+  const intent: ReaderProgressProducerIntent = {
+    sourceId: 'source', bookId: 'book', title: 'Chapter 4', anchor,
+    layout: createCoreReadingLayout(390, 720, 1.5, 36),
+    gateway: {
+      runProgressCommitSerial: () => assert.fail('first-page producer uses the gateway write owner'),
+      persistPresentedProgress: () => { events.push('persist-dispatch'); return write.promise; },
+      loadProgress: () => assert.fail('admission reads an exact receipt from the active writer'),
+    },
+    isOwner: current, isCurrent: current, committed: () => undefined,
+    publish: () => { events.push('persist-admit'); },
+  };
+  const persistence = coordinator.persistFirstPage(1, new ReaderProgressProducerHost(), () => intent, false, {
+    traceIfReaderCurrent: current, isPresentationCurrent: () => true, layoutIsCurrent: () => true,
+    requestRemeasurement: () => assert.fail('layout remains current'),
+    ready: () => { events.push('first-ready'); }, failed: error => assert.fail(error.message),
+  });
+  assert.deepEqual(events, ['persist-dispatch']);
+  begin(2, 42);
+  write.resolve({ ...anchor, bookId: 'book', updatedAt: 10 });
+  await persistence;
+  assert.deepEqual(events, ['persist-dispatch'], 'a retired producer alone cannot publish persisted progress');
 });
 
 test('the mount retires watchdog frames and completion retries remain bounded', () => {

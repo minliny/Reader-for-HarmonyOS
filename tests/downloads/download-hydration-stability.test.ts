@@ -77,6 +77,10 @@ const {
 const {
   SharedDownloadPresentation,
 } = await import('../../entry/src/main/ets/features/downloads/presentation/SharedDownloadPresentation.ets');
+const { createReadingDownloadServices } = await import(
+  '../../entry/src/main/ets/features/reading/application/ReadingDownloadServices.ts'
+);
+const readingDownloadServices = createReadingDownloadServices();
 hooks.deregister();
 
 interface Deferred<T> {
@@ -202,6 +206,7 @@ function createMockOwner(options: MockOwnerOptions = {}) {
     imageResources: createReadingImageResourcesFixture({
       isOfflineImageChapterComplete: async () => false,
     }),
+    readingDownloadServices: () => readingDownloadServices,
     downloads: {
       getDownloadCoordinator: () => ({
         jobs: () => jobs.slice(),

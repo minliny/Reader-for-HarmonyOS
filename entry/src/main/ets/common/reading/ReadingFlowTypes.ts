@@ -12,6 +12,7 @@ import type {
   RemoteReadingVariable,
 } from './RemoteReadingContract';
 import type { RemoteReadingPositionContext } from './RemoteReadingPositionMigration';
+import type { ReadingDownloadServiceHost } from './ReadingDownloadServices';
 
 export type ReadingGatewayImage = {
   pixelMap: image.PixelMap | undefined;
@@ -359,7 +360,7 @@ export interface ReadingEntryPreparationRuntimePort {
 
 /** Runtime surface consumed by download gateways without importing reading session types. */
 export interface ReadingDownloadRuntimePort extends ReaderOperationRuntimePort,
-  ReadingResourceRuntimePort, ReadingEntryPreparationRuntimePort {
+  ReadingResourceRuntimePort, ReadingEntryPreparationRuntimePort, ReadingDownloadServiceHost {
   supportsCoreCapability?(capability: string): boolean;
   bookAcquisitions?(): ReadingBookAcquisitionPort;
   requestBook?(method: string, params?: JsonObject, options?: BookRequestOptions,

@@ -50,19 +50,14 @@ import { ReaderBoundedSurface } from '../../../ui/surfaces/ReaderBoundedSurface'
 import { ReaderDialogHost } from '../../../ui/surfaces/ReaderDialogHost';
 import { DialogActionView, ReaderDialogSurface, readerDialogCardTransition, readerDialogScrimTransition } from '../../../ui/surfaces/ReaderDialogSurface';
 import { errorMessageOf } from '../../../common/ErrorMessage';
-import type { BookSource, SourceCheckOutcome, SourceGroupCatalogData, SourceGroupRecord, SourceGroupAction,
-  SourceImportCandidate, SourceImportGroupStrategy, SourceGroupedImportOutcome } from '../../../common/SourceContracts';
+import type { BookSource, SourceGroupCatalogData, SourceGroupRecord, SourceGroupAction } from '../../../common/SourceContracts';
 import {
   isLoginCancelledError,
   resolveSourceLoginFailureMessage,
   type SourceLoginFormState,
 } from '../../../common/SourceLoginSession';
 import type { ManagedRuleSubscription, RuleSourceChange, RuleSourceChangeKind } from '../../../common/RulesManagementContracts';
-import { SourceImportPreview } from '../application/SourceImportPreview';
 import {
-  projectSourceImportCandidateRows,
-  projectSourceImportDetailRows,
-  projectSourceImportResult,
   sourceImportCandidateRowChanged,
   sourceImportCandidateRowKey,
   sourceImportResultRowChanged,
@@ -71,22 +66,30 @@ import {
   type SourceImportCandidateRow,
   type SourceImportResultPresentation,
 } from '../application/SourceImportPresentation';
-import { resolveSourceSubscriptionsPaneLoadState, sourceReviewsAfterApply, sourceSubscriptionChanged, SourceOrchestrator, type SourceSubscriptionDraft, type SourceV9CheckOptions,
-  type SourceCommitImportOutcome, type SourceRecoveredImport, type SourceSubscriptionApplyOutcome, type SourceSubscriptionReview, type SourceManagementSnapshot } from '../application/SourceOrchestrator';
+import { resolveSourceSubscriptionsPaneLoadState, sourceSubscriptionChanged, SourceOrchestrator,
+  type SourceSubscriptionApplyOutcome, type SourceSubscriptionReview, type SourceManagementSnapshot } from '../application/SourceOrchestrator';
 import { EMPTY_SOURCE_JOURNEY, SourceJourneyPresentation, type SourceJourneySnapshot } from '../presentation/SourceJourneyPresentation';
 import {
-  buildSourceGroupMutationRequest,
   formatSourceStatusChipCount,
   sourceStatusChipAccessibilityText,
-  syncSourceSelectionAfterBatchToggle,
 } from '../presentation/SourceBatchPolicy';
+import { SourceCheckPanelPresentation } from '../presentation/SourceCheckPanelPresentation';
+import { SourceGroupingPresentation } from '../presentation/SourceGroupingPresentation';
+import { SourceImportFlow, type SourceImportFlowPorts } from '../presentation/SourceImportFlow';
+import { SourceRecoveryPresentation, type SourceImportRecoveryTarget, type SourceRecoveryRef }
+  from '../presentation/SourceRecoveryPresentation';
+import {
+  SourceSubscriptionListPresentation,
+  SourceSubscriptionReviewSelection,
+  SourceSubscriptionsPresentation,
+} from '../presentation/SourceSubscriptionsPresentation';
 
 import { collectSourceExpectedVersions, projectSourceCatalog, projectSourceRecoveryNotice, sourceCatalogKey, sourceCatalogChanged,
-  sourceVisibleSelection, sourceFooterEnabled, sourceGroupAvailable, sourceDeleteCurrent, type SourceDeleteRequest,
+  sourceVisibleSelection, sourceFooterEnabled, sourceDeleteCurrent, type SourceDeleteRequest,
   sourceDisplayDomain, sourceGroupRows, sourceGroupKey, sourceGroupChanged,
   createSourceGroupCountsCache, resolveSourceCatalogLayerInteractive, resolveSourceFilterSheetLayout,
-  sourceMoreMenuActionEnabled, sourceReviewSelectedIds, sourceReviewSelectionPolicy, sourceRowActionEligibility, sourceStatusCounts,
-  filterSourceGroups, formatSourceGroupCountLabel, resolveSourceGroupDraft, sourceGroupDisplayName,
+  sourceMoreMenuActionEnabled, sourceReviewSelectionPolicy, sourceRowActionEligibility, sourceStatusCounts,
+  formatSourceGroupCountLabel, sourceGroupDisplayName,
   sourceGroupFilterHasMatches, sourceGroupMatchesQuery,
   type SourceFilterSheetLayout, type SourceGroupListRow, type SourceGroupCountSummary, type SourceGroupDraftDecision,
   type SourceMoreMenuAction, type SourceRecoveryNoticeProjection, type SourceRowActionState,
@@ -104,14 +107,6 @@ type SourcePane = 'catalog' | 'groups' | 'group-detail' | 'import' | 'subscripti
 type SourceJourneyMenuAction = SourceMoreMenuAction;
 let sourceFocusGeneration: number = 0;
 const EMPTY_SOURCE_GROUP_SUMMARY: SourceGroupCountSummary = createSourceGroupCountsCache()([], undefined);
-
-interface SourceRecoveryRef { identity: string; pane: SourcePane; operationId: string; }
-
-interface SourceRecoveryAttempt { operationId: string; retry: boolean; }
-
-function toggleSourceSelection<T>(values: T[], value: T): T[] {
-  return values.includes(value) ? values.filter((item: T): boolean => item !== value) : values.concat([value]);
-}
 
 @Component
 struct SourceActionButton {
@@ -334,11 +329,6 @@ struct SourceGroupsPane {
   }
 }
 
-interface ImportRecoveryTarget {
-  current: (id: string) => boolean;
-  present: (receipt: SourceRecoveredImport) => void;
-}
-
 @Component
 struct SourceImportPane {
   @StorageProp('readerSystemFontScale') private fontScale: number = 1;
@@ -357,167 +347,103 @@ struct SourceImportPane {
   @Prop @Watch('syncGroups') catalog: SourceGroupCatalogData | undefined = undefined;
   @Prop @Watch('resetImportFlow') identity: string = '';
   @Prop focusPrefix: string = '';
+  @State private flow: SourceImportFlow = new SourceImportFlow();
   host: () => SourceOrchestrator | undefined = (): SourceOrchestrator | undefined => undefined;
   isCurrent: () => boolean = (): boolean => false;
   acceptsAction: () => boolean = (): boolean => false;
   runTask: (action: (host: SourceOrchestrator) => Promise<void>) => Promise<void> = async (): Promise<void> => {};
   captureImportSearchAction: (() => (() => void) | undefined) | undefined = undefined;
   offerSearchAction: (action: (() => void) | undefined) => void = (): void => {};
-  onPendingImport: (target: ImportRecoveryTarget) => void = (): void => {};
+  onPendingImport: (target: SourceImportRecoveryTarget) => void = (): void => {};
   onError: (message: string) => void = (): void => {};
   onReturnToCatalog: () => void = (): void => {};
 
   @State private importMode: number = 0;
-  @State private url: string = '';
-  @State private draft: string = '';
-  @State private subscribeImport: boolean = false;
-  @State private name: string = '';
-  @State private preview: SourceImportPreview = new SourceImportPreview();
-  @State private importStrategy: number = 0;
-  @State @Watch('syncGroups') private importGroup: string = '';
-  @State private groupDraft: string = '';
-  @State @Watch('syncResultRows') private importResult: SourceGroupedImportOutcome | undefined = undefined;
-  @State @Watch('syncResultRows') private resultDetailExpanded: boolean = false;
-  private resultGeneration: number = 0;
-  private importedUrl: string = '';
   private mounted: boolean = false;
-
-  private defaultSourceDraftTemplate(): string {
-    return '{\n  "bookSourceName": "",\n  "bookSourceUrl": "",\n  "bookSourceType": 0,\n  "searchUrl": ""\n}';
-  }
 
   aboutToAppear(): void {
     this.mounted = true;
-    if (this.creating) {
-      this.importMode = 2;
-      this.draft = this.defaultSourceDraftTemplate();
-    }
+    this.flow.attach();
+    this.importMode = this.creating ? 2 : 0;
+    this.flow.resetFlow(this.creating);
     this.syncGroups();
+    this.syncCandidates();
+    this.syncResultRows();
+  }
+
+  private flowPorts(): SourceImportFlowPorts {
+    return {
+      identity: (): string => this.identity,
+      creating: this.creating,
+      host: (): SourceOrchestrator | undefined => this.host(),
+      isCurrent: (): boolean => this.isCurrent(),
+      captureImportSearchAction: this.captureImportSearchAction,
+      offerSearchAction: (action: (() => void) | undefined): void => this.offerSearchAction(action),
+      onPendingImport: (target: SourceImportRecoveryTarget): void => this.onPendingImport(target),
+      onError: (message: string): void => this.onError(message),
+      onChanged: (): void => {
+        this.syncCandidates();
+        this.syncResultRows();
+      },
+    };
   }
 
   private syncGroups(): void {
-    this.groups.syncRows(sourceGroupRows(this.catalog, this.importGroup), sourceGroupKey, sourceGroupChanged);
+    this.groups.syncRows(sourceGroupRows(this.catalog, this.flow.importGroup), sourceGroupKey, sourceGroupChanged);
   }
 
   private syncCandidates(): void {
-    this.candidateRows.syncRows(projectSourceImportCandidateRows(this.preview),
-      sourceImportCandidateRowKey, sourceImportCandidateRowChanged);
+    this.candidateRows.syncRows(this.flow.candidateRows(), sourceImportCandidateRowKey, sourceImportCandidateRowChanged);
   }
 
   private resultPresentation(): SourceImportResultPresentation | undefined {
-    return projectSourceImportResult(this.preview, this.importResult, this.creating, this.resultDetailExpanded);
+    return this.flow.resultPresentation(this.creating);
   }
 
   private syncResultRows(): void {
-    const presentation = this.resultPresentation();
-    const rows = presentation?.showDetails === true
-      ? projectSourceImportDetailRows(this.preview, this.importResult, this.creating, this.resultDetailExpanded,
-        ++this.resultGeneration)
-      : [];
-    this.resultRows.syncRows(rows, sourceImportResultRowKey, sourceImportResultRowChanged);
+    this.resultRows.syncRows(this.flow.detailRows(this.creating), sourceImportResultRowKey, sourceImportResultRowChanged);
   }
 
   aboutToDisappear(): void {
     this.mounted = false;
-    this.preview.replace([]);
+    this.flow.detach();
   }
 
   private async previewImport(orchestrator: SourceOrchestrator): Promise<void> {
-    const provider = this.importMode === 1 ? this.url.trim() : '';
-    const text = this.importMode === 2 ? this.draft : await orchestrator.fetchDocument(this.identity, provider);
-    if (text === undefined || !this.mounted || orchestrator !== this.host()) return;
-    await this.bindImportPreview(orchestrator, text, provider);
+    await this.flow.previewImport(orchestrator, this.flowPorts(), this.importMode);
   }
 
-  private async bindImportPreview(orchestrator: SourceOrchestrator, text?: string, provider?: string): Promise<void> {
-    const generation = this.preview.generation;
-    const snapshot = await orchestrator.readImportTargets(this.identity);
-    if (!this.mounted || this.host() !== orchestrator || !this.preview.ownsGeneration(generation) || !snapshot) return;
-    const rows = text === undefined ? this.preview.candidates : orchestrator.sourceDocument(text, this.creating);
-    this.preview.replace(rows, snapshot);
-    this.syncCandidates();
-    if (provider !== undefined) this.importedUrl = provider;
-    this.importResult = undefined;
-    this.resultDetailExpanded = false;
+  private async bindImportPreview(orchestrator: SourceOrchestrator): Promise<void> {
+    await this.flow.rebind(orchestrator, this.flowPorts());
   }
 
   private async finishImport(orchestrator: SourceOrchestrator): Promise<void> {
-    if (!this.mounted || !this.preview.canImport()) return;
-    const strategy: SourceImportGroupStrategy = this.importStrategy === 0 ? 'preserve' : this.importStrategy === 1 ? 'fill' : 'all';
-    const search = this.captureImportSearchAction?.();
-    const request = this.preview.commitRequest({
-      strategy,
-      groupId: this.importGroup,
-      groupName: this.groupDraft,
-      creating: this.creating,
-      subscribe: this.subscribeImport,
-      subscriptionName: this.name,
-      subscriptionUrl: this.importedUrl,
-    });
-    const result = await orchestrator.commitImport(this.identity, request);
-    const current = (): boolean => this.mounted && this.isCurrent() && orchestrator === this.host();
-    if (!current()) return;
-    if (result === undefined) {
-      if (this.preview.ownsRecovery(orchestrator.pendingImportRecovery())) {
-        this.onPendingImport({
-          current: (operationId: string): boolean => current() && this.preview.ownsRecovery(operationId),
-          present: (receipt: SourceRecoveredImport): void => {
-            if (current() && this.preview.acceptRecovery(receipt)) this.showImportResult(receipt, search);
-          },
-        });
-      }
-      return;
-    }
-    if (!this.preview.acceptResult(request, result)) return;
-    this.showImportResult(result, search);
-  }
-
-  private showImportResult(result: SourceCommitImportOutcome, search?: () => void): void {
-    const presentation = projectSourceImportResult(this.preview, result.outcome, this.creating, this.resultDetailExpanded);
-    if (result.subscriptionSaved) this.subscribeImport = false;
-    this.importResult = result.outcome;
-    this.resultDetailExpanded = presentation?.expandDetails === true;
-    this.offerSearchAction(presentation?.offerSearch === true ? search : undefined);
-    if (result.warningMessage !== undefined) this.onError(result.warningMessage);
+    await this.flow.finishImport(orchestrator, this.flowPorts());
   }
 
   private async runPreImportChecks(): Promise<void> {
-    const orchestrator = this.host();
-    if (!this.mounted || orchestrator === undefined || this.busy || !this.acceptsAction()) return;
-    const identity = this.identity;
-    const options: SourceV9CheckOptions = { mode: 'search', levels: ['L1', 'L2'], keyword: '' };
-    await this.preview.check(
-      (): boolean => this.mounted && this.identity === identity && this.isCurrent() && this.host() === orchestrator,
-      (row: SourceImportCandidate, active: () => boolean, stage: (value: string) => void): Promise<SourceCheckOutcome | undefined> =>
-        orchestrator.check(identity, row.sourceId, options, active, stage, row.bookSource));
+    await this.flow.runPreImportChecks(this.flowPorts(), this.busy, this.acceptsAction());
   }
 
   private clearPreview(): void {
-    this.preview.replace([]);
+    this.flow.clearPreview();
     this.syncCandidates();
+    this.syncResultRows();
   }
 
   private importStep(): number {
-    return this.preview.importStep(this.importResult);
+    return this.flow.importStep();
   }
 
   private canParseInput(): boolean {
-    if (this.importMode === 0) return true;
-    return this.importMode === 1 ? this.url.trim().length > 0 : this.draft.trim().length > 0;
+    return this.flow.canParseInput(this.importMode);
   }
 
   private resetImportFlow(): void {
-    this.url = '';
-    this.draft = this.creating ? this.defaultSourceDraftTemplate() : '';
-    this.subscribeImport = false;
-    this.name = '';
-    this.importStrategy = 0;
-    this.importGroup = '';
-    this.groupDraft = '';
-    this.importedUrl = '';
-    this.clearPreview();
-    this.importResult = undefined;
-    this.resultDetailExpanded = false;
+    this.flow.resetFlow(this.creating);
+    this.syncGroups();
+    this.syncCandidates();
+    this.syncResultRows();
   }
 
   @Builder
@@ -561,7 +487,7 @@ struct SourceImportPane {
         horizontalGutter: false,
         onPrimary: (): void => { if (this.acceptsAction()) this.onReturnToCatalog(); },
         onCircle: (): void => {
-          if (!this.acceptsAction() || this.importResult === undefined) return;
+          if (!this.acceptsAction() || this.flow.importResult === undefined) return;
           if (this.resultPresentation()?.secondaryAction !== 'retry') this.resetImportFlow();
           else void this.runTask((host): Promise<void> => this.bindImportPreview(host));
         },
@@ -588,15 +514,15 @@ struct SourceImportPane {
       SourceActionDock({
         preferences: this.preferences,
         scheme: this.scheme,
-        primaryLabel: this.creating ? '创建书源' : `导入已选 (${this.preview.includedRows.length})`,
+        primaryLabel: this.creating ? '创建书源' : `导入已选 (${this.flow.includedCount()})`,
         primaryFocusId: 'reader-source-v9-import-commit',
         primaryIcon: 'check',
-        primaryEnabled: this.preview.canImport() && !this.busy,
+        primaryEnabled: this.flow.canImport() && !this.busy,
         showCircle: true,
         circleFocusId: 'reader-source-v9-import-back',
         circleLabel: '上一步',
         circleIcon: 'back',
-        circleEnabled: !this.preview.checking && !this.busy,
+        circleEnabled: !this.flow.previewChecking() && !this.busy,
         circleOnLeft: true,
         viewportWidth: this.viewportWidth,
         horizontalGutter: false,
@@ -604,7 +530,7 @@ struct SourceImportPane {
           if (this.acceptsAction()) void this.runTask((host): Promise<void> => this.finishImport(host));
         },
         onCircle: (): void => {
-          if (!this.preview.checking && this.acceptsAction()) this.clearPreview();
+          if (!this.flow.previewChecking() && this.acceptsAction()) this.clearPreview();
         },
       });
     }
@@ -616,7 +542,7 @@ struct SourceImportPane {
         ListItem() {
           Column({ space: 10 }) {
             this.importStepper();
-            if (this.importStep() === 3 && this.importResult !== undefined) {
+            if (this.importStep() === 3 && this.flow.importResult !== undefined) {
               Column({ space: 12 }) {
                 Stack({ alignContent: Alignment.Center }) {
                   ReaderSymbolIcon({
@@ -629,19 +555,19 @@ struct SourceImportPane {
                   .fontColor(readerAppColor('TOK_INK', this.scheme));
                 Row({ space: 10 }) {
                   Column({ space: 2 }) {
-                    Text(`${this.importResult.addedCount}`).fontSize(20).lineHeight('25fp').fontWeight(FontWeight.Bold)
+                    Text(`${this.flow.importResult.addedCount}`).fontSize(20).lineHeight('25fp').fontWeight(FontWeight.Bold)
                       .fontFeature('"tnum" 1').fontColor(readerAppColor('TOK_PRIMARY_DARK', this.scheme));
                     Text('新增').fontSize(12).lineHeight('16fp').fontColor(readerAppColor('TOK_MUTED', this.scheme));
                   }.layoutWeight(1).padding({ top: 10, bottom: 10 }).borderRadius(10)
                     .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme)).alignItems(HorizontalAlign.Center);
                   Column({ space: 2 }) {
-                    Text(`${this.importResult.updatedCount}`).fontSize(20).lineHeight('25fp').fontWeight(FontWeight.Bold)
+                    Text(`${this.flow.importResult.updatedCount}`).fontSize(20).lineHeight('25fp').fontWeight(FontWeight.Bold)
                       .fontFeature('"tnum" 1').fontColor(readerAppColor('TOK_PRIMARY_DARK', this.scheme));
                     Text('更新').fontSize(12).lineHeight('16fp').fontColor(readerAppColor('TOK_MUTED', this.scheme));
                   }.layoutWeight(1).padding({ top: 10, bottom: 10 }).borderRadius(10)
                     .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme)).alignItems(HorizontalAlign.Center);
                 }.width('100%');
-                Text(`新增 ${this.importResult.addedCount} · 更新 ${this.importResult.updatedCount} · 失败 ${this.importResult.failedCount}`)
+                Text(`新增 ${this.flow.importResult.addedCount} · 更新 ${this.flow.importResult.updatedCount} · 失败 ${this.flow.importResult.failedCount}`)
                   .fontSize(12).lineHeight('16fp').fontFeature('"tnum" 1')
                   .fontColor(readerAppColor('TOK_MUTED', this.scheme));
               }.id('reader-source-v9-import-result').width('100%').padding(20).borderRadius(14)
@@ -663,7 +589,7 @@ struct SourceImportPane {
                   .width('100%').borderRadius(14)
                   .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
                   .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
-                  .onClick((): void => { this.resultDetailExpanded = !this.resultDetailExpanded; });
+                  .onClick((): void => { this.flow.toggleDetails(); this.syncResultRows(); });
               }
             } else if (this.importStep() === 1) {
               if (this.creating) {
@@ -709,7 +635,7 @@ struct SourceImportPane {
                     if (this.acceptsAction()) void this.runTask((host): Promise<void> => this.previewImport(host));
                   });
               } else if (this.importMode === 1) {
-                TextInput({ text: this.url, placeholder: 'https://…' }).enabled(!this.busy)
+                TextInput({ text: this.flow.url, placeholder: 'https://…' }).enabled(!this.busy)
                   .height(resolveSourceControlHeight('formInput', this.fontScale))
                   .borderRadius(SOURCE_FORM_INPUT_RADIUS).padding({ left: 12, right: 12 })
                   .fontSize(14)
@@ -717,17 +643,17 @@ struct SourceImportPane {
                   .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
                   .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
                   .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
-                  .onChange((value: string): void => { this.url = value; });
+                  .onChange((value: string): void => { this.flow.setUrl(value); });
                 Row() {
                   Text('保存为订阅').fontSize(14).lineHeight('20fp').layoutWeight(1).fontColor(readerAppColor('TOK_INK', this.scheme));
-                  ReaderToggle({ value: this.subscribeImport, accessibilityLabel: '保存为订阅',
+                  ReaderToggle({ value: this.flow.subscribeImport, accessibilityLabel: '保存为订阅',
                     inputIdentity: `${this.focusPrefix}:subscription:import`, actionEnabled: !this.busy,
-                    onToggle: (value: boolean): void => { if (this.acceptsAction()) this.subscribeImport = value; } });
+                    onToggle: (value: boolean): void => { if (this.acceptsAction()) this.flow.setSubscribeImport(value); } });
                 }.width('100%').padding({ left: 12, right: 12, top: 8, bottom: 8 }).borderRadius(SOURCE_FORM_INPUT_RADIUS)
                   .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
                   .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) });
-                if (this.subscribeImport) {
-                  TextInput({ text: this.name, placeholder: '订阅名称（选填）' })
+                if (this.flow.subscribeImport) {
+                  TextInput({ text: this.flow.name, placeholder: '订阅名称（选填）' })
                     .height(resolveSourceControlHeight('formInput', this.fontScale))
                     .borderRadius(SOURCE_FORM_INPUT_RADIUS).padding({ left: 12, right: 12 })
                     .fontSize(14)
@@ -735,20 +661,20 @@ struct SourceImportPane {
                     .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
                     .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
                     .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
-                    .onChange((value: string): void => { this.name = value; });
+                    .onChange((value: string): void => { this.flow.setName(value); });
                 }
               } else {
-                TextArea({ text: this.draft, placeholder: '书源 JSON' }).height(180)
+                TextArea({ text: this.flow.draft, placeholder: '书源 JSON' }).height(180)
                   .borderRadius(SOURCE_FORM_INPUT_RADIUS).padding(12).fontSize(14)
                   .fontColor(readerAppColor('TOK_INK', this.scheme))
                   .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
                   .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
                   .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
-                  .onChange((value: string): void => { this.draft = value; });
+                  .onChange((value: string): void => { this.flow.setDraft(value); });
               }
             } else {
               Column() {
-                Text(`静态校验 · 共 ${this.preview.candidates.length} 项`)
+                Text(`静态校验 · 共 ${this.flow.candidateCount()} 项`)
                   .fontSize(14).lineHeight('20fp').fontWeight(FontWeight.Medium)
                   .fontColor(readerAppColor('TOK_INK', this.scheme));
               }.id('reader-source-v9-import-review').width('100%').alignItems(HorizontalAlign.Start).padding({ top: 6, bottom: 4 });
@@ -790,23 +716,24 @@ struct SourceImportPane {
                 .opacity(row.supported ? 1 : 0.55)
                 .accessibilityRole(AccessibilityRoleType.CHECKBOX)
                 .accessibilityText(row.accessibilityText).accessibilityChecked(row.included)
-                .enabled(!this.busy && this.preview.canSelect(row.generation, row.supported))
+                .enabled(!this.busy && this.flow.canSelect(row.generation, row.supported))
                 .onClick((): void => {
-                  if (!this.mounted || this.busy || !this.acceptsAction()) return;
-                  this.preview.toggle(row.generation, row.index);
-                  this.syncCandidates();
+                  if (!this.mounted) return;
+                  if (this.flow.toggleCandidate(row.generation, row.index, this.acceptsAction(), this.busy)) {
+                    this.syncCandidates();
+                  }
                 });
             }
           }, (row: SourceImportCandidateRow): string => this.candidateRows.renderKey(row));
           ListItem() {
             Column({ space: 10 }) {
               ReaderInlineSelect({
-                value: ['保留原分组', '补齐空分组', '全部移入分组'][this.importStrategy] ?? '保留原分组',
+                value: ['保留原分组', '补齐空分组', '全部移入分组'][this.flow.importStrategy] ?? '保留原分组',
                 options: ['保留原分组', '补齐空分组', '全部移入分组'],
-                selectedIndex: this.importStrategy,
-                onSelect: (index: number): void => { this.importStrategy = index; } });
-              if (this.importStrategy > 0) {
-                TextInput({ text: this.groupDraft, placeholder: '新分组名称' })
+                selectedIndex: this.flow.importStrategy,
+                onSelect: (index: number): void => { this.flow.setImportStrategy(index); } });
+              if (this.flow.importStrategy > 0) {
+                TextInput({ text: this.flow.groupDraft, placeholder: '新分组名称' })
                   .height(resolveSourceControlHeight('formInput', this.fontScale))
                   .borderRadius(SOURCE_FORM_INPUT_RADIUS).padding({ left: 12, right: 12 })
                   .fontSize(14)
@@ -814,11 +741,11 @@ struct SourceImportPane {
                   .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
                   .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
                   .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
-                  .onChange((value: string): void => { this.groupDraft = value; });
+                  .onChange((value: string): void => { this.flow.setGroupDraft(value); });
               }
             }.width('100%').alignItems(HorizontalAlign.Start);
           }
-          if (this.importStrategy > 0) {
+          if (this.flow.importStrategy > 0) {
             LazyForEach(this.groups, (group: SourceGroupListRow): void => {
               ListItem() {
                 SourceActionButton({
@@ -827,7 +754,10 @@ struct SourceImportPane {
                   busy: this.busy,
                   primary: group.selected,
                   acceptsAction: this.acceptsAction,
-                  onAction: (): void => { this.importGroup = this.importGroup === group.groupId ? '' : group.groupId; },
+                  onAction: (): void => {
+                    this.flow.setImportGroup(this.flow.importGroup === group.groupId ? '' : group.groupId);
+                    this.syncGroups();
+                  },
                 });
               }
             }, (group: SourceGroupListRow): string => this.groups.renderKey(group));
@@ -839,15 +769,15 @@ struct SourceImportPane {
                 scheme: this.scheme,
                 busy: this.busy,
                 variant: 'tonal',
-                actionEnabled: this.preview.canImport(),
+                actionEnabled: this.flow.canImport(),
                 acceptsAction: this.acceptsAction,
                 onAction: (): void => { void this.runPreImportChecks(); },
               });
-              if (this.preview.error.length > 0) {
-                ReaderPageState({ variant: 'inline', message: this.preview.error, padded: false });
+              if (this.flow.previewError().length > 0) {
+                ReaderPageState({ variant: 'inline', message: this.flow.previewError(), padded: false });
               }
-              if (this.preview.reports.length > 0 || this.preview.checking) {
-                SourceCheckReportsView({ scheme: this.scheme, checkStage: this.preview.stage, reports: this.preview.reports });
+              if (this.flow.previewReports().length > 0 || this.flow.previewChecking()) {
+                SourceCheckReportsView({ scheme: this.scheme, checkStage: this.flow.previewStage(), reports: this.flow.previewReports() });
               }
             }.width('100%').alignItems(HorizontalAlign.Start);
           }
@@ -875,11 +805,7 @@ struct SourceSubscriptionsPane {
   @Prop loadErrorMessage: string = '';
   private readonly sourceRows = new ReaderArrayDataSource<ManagedRuleSubscription>();
   private readonly replaceRows = new ReaderArrayDataSource<ManagedRuleSubscription>();
-  @State private sourceCount: number = 0;
-  @State private replaceCount: number = 0;
-  @State private enabledCount: number = 0;
-  @State private sourceEnabledCount: number = 0;
-  @State private replaceEnabledCount: number = 0;
+  @State private list: SourceSubscriptionListPresentation = new SourceSubscriptionListPresentation();
   @Prop identity: string = '';
   @Prop focusPrefix: string = '';
   acceptsAction: () => boolean = (): boolean => false;
@@ -899,16 +825,10 @@ struct SourceSubscriptionsPane {
   }
 
   private syncSubscriptions(): void {
-    const sourceSubs = this.subscriptions.filter((row: ManagedRuleSubscription): boolean => row.type !== 2);
-    const replaceSubs = this.subscriptions.filter((row: ManagedRuleSubscription): boolean => row.type === 2);
-    this.sourceCount = sourceSubs.length;
-    this.replaceCount = replaceSubs.length;
-    this.sourceEnabledCount = sourceSubs.filter((row: ManagedRuleSubscription): boolean => row.autoUpdate).length;
-    this.replaceEnabledCount = replaceSubs.filter((row: ManagedRuleSubscription): boolean => row.autoUpdate).length;
-    this.enabledCount = this.sourceEnabledCount + this.replaceEnabledCount;
+    const partitioned = this.list.sync(this.subscriptions);
     const keyOf = (row: ManagedRuleSubscription): string => String(row.id);
-    this.sourceRows.syncRows(sourceSubs, keyOf, sourceSubscriptionChanged);
-    this.replaceRows.syncRows(replaceSubs, keyOf, sourceSubscriptionChanged);
+    this.sourceRows.syncRows(partitioned.source, keyOf, sourceSubscriptionChanged);
+    this.replaceRows.syncRows(partitioned.replace, keyOf, sourceSubscriptionChanged);
   }
 
   private confirmDeleteSubscription(sub: ManagedRuleSubscription): void {
@@ -1078,25 +998,25 @@ struct SourceSubscriptionsPane {
                 focusId: 'reader-source-v9-subscription-check-all',
                 scheme: this.scheme,
                 busy: this.busy,
-                actionEnabled: this.enabledCount > 0,
+                actionEnabled: this.list.enabledCount > 0,
                 acceptsAction: this.acceptsAction,
                 onAction: (): void => {
                   this.onCheckSubscriptions(this.subscriptions.filter((sub: ManagedRuleSubscription): boolean => sub.autoUpdate));
                 },
               });
             }.width('100%');
-            Text(`书源订阅 ${this.sourceCount} · 替换规则订阅 ${this.replaceCount} · 已启用 ${this.enabledCount}/${this.subscriptions.length}`)
+            Text(`书源订阅 ${this.list.sourceCount} · 替换规则订阅 ${this.list.replaceCount} · 已启用 ${this.list.enabledCount}/${this.subscriptions.length}`)
               .fontSize(12).lineHeight('16fp').fontFeature('"tnum" 1')
               .fontColor(readerAppColor('TOK_MUTED', this.scheme));
           }.width('100%').alignItems(HorizontalAlign.Start);
         }
-        if (this.sourceCount > 0) {
+        if (this.list.sourceCount > 0) {
           ListItem() {
             Row({ space: 8 }) {
               Text('书源订阅')
                 .fontSize(12.5).lineHeight('17fp').fontWeight(FontWeight.Medium)
                 .fontColor(readerAppColor('TOK_INK', this.scheme));
-              Text(`共 ${this.sourceCount} 项 · 已启用 ${this.sourceEnabledCount} 项`)
+              Text(`共 ${this.list.sourceCount} 项 · 已启用 ${this.list.sourceEnabledCount} 项`)
                 .fontSize(11.5).lineHeight('15fp').fontFeature('"tnum" 1')
                 .fontColor(readerAppColor('TOK_MUTED', this.scheme));
             }.width('100%').padding({ top: 4 }).alignItems(VerticalAlign.Center);
@@ -1107,13 +1027,13 @@ struct SourceSubscriptionsPane {
             }
           }, (sub: ManagedRuleSubscription): string => this.sourceRows.renderKey(sub));
         }
-        if (this.replaceCount > 0) {
+        if (this.list.replaceCount > 0) {
           ListItem() {
             Row({ space: 8 }) {
               Text('替换规则订阅')
                 .fontSize(12.5).lineHeight('17fp').fontWeight(FontWeight.Medium)
                 .fontColor(readerAppColor('TOK_INK', this.scheme));
-              Text(`共 ${this.replaceCount} 项 · 已启用 ${this.replaceEnabledCount} 项`)
+              Text(`共 ${this.list.replaceCount} 项 · 已启用 ${this.list.replaceEnabledCount} 项`)
                 .fontSize(11.5).lineHeight('15fp').fontFeature('"tnum" 1')
                 .fontColor(readerAppColor('TOK_MUTED', this.scheme));
             }.width('100%').padding({ top: 4 }).alignItems(VerticalAlign.Center);
@@ -1157,19 +1077,17 @@ struct SourceSubscriptionReviewPane {
   runTask: (action: (host: SourceOrchestrator) => Promise<void>) => Promise<void> = async (): Promise<void> => {};
   onReviewApplied: (planId: string, outcome: SourceSubscriptionApplyOutcome) => void = (): void => {};
 
-  private reviewGeneration: number = 0;
-  @State private reviewIndex: number = 0;
-  @State @Watch('syncReviewRows') private reviewIds: string[] = [];
+  @State private selection: SourceSubscriptionReviewSelection = new SourceSubscriptionReviewSelection();
 
   private syncReviewRows(): void {
-    const review = this.activeReview();
-    const selected = new Set<string>(this.reviewIds);
+    const review = this.selection.active(this.reviews);
+    const selected = new Set<string>(this.selection.reviewIds);
     const selectable = new Set<string>(sourceReviewSelectionPolicy(review).selectableIds);
     const rows = review?.changes.map((row: RuleSourceChange): ReviewListRow => {
       const isSelectable = selectable.has(row.sourceId);
       return {
-        generation: this.reviewGeneration, subscription: review.subscription.id, sourceId: row.sourceId, name: row.name, kind: row.kind,
-        selectable: isSelectable,
+        generation: this.selection.reviewGeneration, subscription: review.subscription.id, sourceId: row.sourceId,
+        name: row.name, kind: row.kind, selectable: isSelectable,
         selected: isSelectable && selected.has(row.sourceId),
       };
     }) ?? [];
@@ -1178,55 +1096,31 @@ struct SourceSubscriptionReviewPane {
         a.selectable !== b.selectable || a.selected !== b.selected);
   }
 
-  aboutToAppear(): void { this.selectReview(0); }
+  aboutToAppear(): void {
+    this.selection.reset(this.reviews);
+    this.syncReviewRows();
+  }
 
   private onReviewsChanged(): void {
-    const clamped = Math.min(this.reviewIndex, Math.max(0, this.reviews.length - 1));
-    this.selectReview(clamped);
+    this.selection.onReviewsChanged(this.reviews);
+    this.syncReviewRows();
   }
 
   private selectReview(index: number): void {
-    ++this.reviewGeneration;
-    if (this.reviews.length === 0) {
-      this.reviewIndex = 0;
-      this.reviewIds = [];
-      return;
-    }
-    const clamped = Math.max(0, Math.min(index, this.reviews.length - 1));
-    const review = this.reviews[clamped];
-    if (review === undefined) {
-      this.reviewIndex = 0;
-      this.reviewIds = [];
-      return;
-    }
-    this.reviewIndex = clamped;
-    this.reviewIds = sourceReviewSelectionPolicy(review).defaultSelectedIds;
+    this.selection.select(this.reviews, index);
+    this.syncReviewRows();
   }
 
   private activeReview(): SourceSubscriptionReview | undefined {
-    return this.reviews[this.reviewIndex];
-  }
-
-  private selectedReviewIds(review: SourceSubscriptionReview | undefined): string[] {
-    return sourceReviewSelectedIds(review, this.reviewIds);
+    return this.selection.active(this.reviews);
   }
 
   private canApplyReview(): boolean {
-    const review = this.activeReview();
-    const planId = review?.plan?.planId;
-    return review !== undefined && typeof planId === 'string' && planId.trim().length > 0 &&
-      this.selectedReviewIds(review).length > 0;
+    return this.selection.canApply(this.reviews);
   }
 
   private reviewLabel(kind: RuleSourceChangeKind): string {
-    switch (kind) {
-      case 'added': return '新增';
-      case 'update': return '可更新';
-      case 'conflict': return '冲突';
-      case 'removedRemote': return '远端已移除';
-      case 'localOnly': return '仅本地';
-      default: return '无变化';
-    }
+    return this.selection.label(kind);
   }
 
   build() {
@@ -1238,7 +1132,7 @@ struct SourceSubscriptionReviewPane {
               ReaderInlineSelect({
                 value: this.activeReview()?.subscription.name ?? '',
                 options: this.reviews.map((row: SourceSubscriptionReview): string => row.subscription.name),
-                selectedIndex: this.reviewIndex,
+                selectedIndex: this.selection.reviewIndex,
                 onSelect: (index: number): void => {
                   if (this.isCurrent() && !this.busy && index >= 0 && index < this.reviews.length) this.selectReview(index);
                 },
@@ -1254,9 +1148,9 @@ struct SourceSubscriptionReviewPane {
                 label: `${row.name} · ${this.reviewLabel(row.kind)}`, selected: row.selected,
                 busy: this.busy, acceptsAction: this.acceptsAction,
                 onSelect: (): void => {
-                  if (this.busy || !this.acceptsAction() || this.reviewGeneration !== row.generation ||
-                    this.activeReview()?.subscription.id !== row.subscription) return;
-                  this.reviewIds = toggleSourceSelection(this.reviewIds, row.sourceId);
+                  this.selection.toggle(this.reviews, row.generation, row.subscription, row.sourceId,
+                    this.busy, this.acceptsAction());
+                  this.syncReviewRows();
                 },
               });
             } else {
@@ -1278,17 +1172,13 @@ struct SourceSubscriptionReviewPane {
               actionEnabled: this.canApplyReview(),
               acceptsAction: this.acceptsAction,
               onAction: (): void => {
-                const review = this.activeReview();
-                const planId = review?.plan?.planId;
-                const selectedIds = this.selectedReviewIds(review);
-                if (review === undefined || !planId || selectedIds.length === 0) return;
-                const generation = this.reviewGeneration;
-                void this.runTask(async (host): Promise<void> => {
-                  if (this.reviewGeneration !== generation || this.activeReview() !== review ||
-                    this.activeReview()?.plan?.planId !== planId) return;
-                  const outcome = await host.applySubscription(this.identity, review, selectedIds.slice());
-                  if (this.host() !== host) return;
-                  this.onReviewApplied(planId, outcome);
+                this.selection.applySelected(this.reviews, {
+                  identity: (): string => this.identity,
+                  reviews: (): SourceSubscriptionReview[] => this.reviews,
+                  host: (): SourceOrchestrator | undefined => this.host(),
+                  runTask: (action: (host: SourceOrchestrator) => Promise<void>): Promise<void> => this.runTask(action),
+                  onApplied: (planId: string, outcome: SourceSubscriptionApplyOutcome): void =>
+                    this.onReviewApplied(planId, outcome),
                 });
               },
             });
@@ -1418,9 +1308,10 @@ export struct SourceJourneySurface {
   @State private view: SourceJourneySnapshot = EMPTY_SOURCE_JOURNEY;
   @StorageProp('readerAppForeground') private appForeground: boolean = true;
   @State private recoveryHeight: number = 0;
-  @State private recovering: SourceRecoveryAttempt | undefined = undefined;
-  private activeRecovery: SourceRecoveryRef | undefined;
-  private importRecovery: ImportRecoveryTarget | undefined;
+  @State private grouping: SourceGroupingPresentation = new SourceGroupingPresentation();
+  @State private recoveryState: SourceRecoveryPresentation = new SourceRecoveryPresentation();
+  @State private subscriptions: SourceSubscriptionsPresentation = new SourceSubscriptionsPresentation();
+  @State private checkPanel: SourceCheckPanelPresentation = new SourceCheckPanelPresentation();
   @State private pane: SourcePane = 'catalog';
   @State private underPane: SourcePane | undefined = undefined;
   @State private press: ReaderPressTarget | undefined = undefined;
@@ -1430,31 +1321,14 @@ export struct SourceJourneySurface {
   @State private query: string = '';
   @State private statusIndex: number = 0;
   @State private typeIndex: number = 0;
-  @State private group: string = '';
-  @State private addingGroupMembers: boolean = false;
-  @State @Watch('onListInputsChanged') private selection: string[] = [];
-  @State private groupPanel: boolean = false;
-  @State private quickGroupCreateOpen: boolean = false;
-  @State private reopenFilterAfterQuickGroup: boolean = false;
-  @State private quickGroupDraft: string = '';
   @State private editingGroup: string | undefined = undefined;
-  @State private groupDraft: string = '';
   @State private subscriptionDialogOpen: boolean = false;
-  @State private subscriptionName: string = '';
-  @State private subscriptionUrl: string = '';
-  @State private replacementSubscription: boolean = false;
-  @State private editingSubscription: ManagedRuleSubscription | undefined = undefined;
   @State private more: boolean = false;
-  @State @Watch('syncGroupFilter') private groupQuery: string = '';
-  @State private batch: boolean = false;
   @State private visibleCount: number = 0;
   @State private focused: BookSource | undefined = undefined;
   @State private editorDraft: string = '';
-  @State private reviews: SourceSubscriptionReview[] = [];
   @State private error: string = '';
   @State @Watch('onListInputsChanged') private busy: boolean = false;
-  @State private checkIds: string[] = [];
-  @State private checkBusy: boolean = false;
   @State private pendingDelete: SourceDeleteRequest | undefined = undefined;
   private deleteConfirmationGeneration: number = 0;
   @State private login: SourceLoginFormState | undefined = undefined;
@@ -1473,7 +1347,6 @@ export struct SourceJourneySurface {
   private readonly catalogBlurAttachment: ReaderTopBlurAttachment = new ReaderTopBlurAttachment();
   private readonly rows = new ReaderArrayDataSource<SourceCatalogRowData>();
   private readonly filterGroups = new ReaderArrayDataSource<SourceGroupRecord>();
-  private readonly cachedGroupCounts = createSourceGroupCountsCache();
   private readonly transientFeedback: ReaderTransientFeedback = new ReaderTransientFeedback();
   private lastToastRevision: number | undefined = undefined;
   private projection: SourceCatalogProjection = { rows: [], selected: [], enable: [], disable: [] };
@@ -1511,7 +1384,7 @@ export struct SourceJourneySurface {
     this.mounted = false;
     this.press = undefined;
     this.underPane = undefined;
-    this.importRecovery = undefined;
+    this.recoveryState.clearImportRecovery();
     this.transientFeedback.reset();
     this.clearPaneTimer();
     ++this.paneRevision;
@@ -1559,7 +1432,7 @@ export struct SourceJourneySurface {
   private snapshot(): SourceManagementSnapshot { return this.showingTools ? this.view.tools : this.view.management; }
 
   private syncGroupFilter(): void {
-    this.filterGroups.syncRows(filterSourceGroups(this.snapshot().catalog, this.groupQuery),
+    this.filterGroups.syncRows(this.grouping.filteredGroups(this.snapshot().catalog),
       (row: SourceGroupRecord): string => row.groupId,
       (old: SourceGroupRecord, next: SourceGroupRecord): boolean => old.name !== next.name);
   }
@@ -1570,13 +1443,11 @@ export struct SourceJourneySurface {
     try {
       const state = this.snapshot();
       const projected = projectSourceCatalog(state.sources, state.catalog, {
-        query: this.query, status: this.statusIndex, type: this.typeIndex, group: this.group, adding: this.addingGroupMembers,
-      }, this.selection, this.batch, this.busy, state.original?.blocked === true, this.scheme);
+        query: this.query, status: this.statusIndex, type: this.typeIndex, group: this.grouping.group,
+        adding: this.grouping.addingGroupMembers,
+      }, this.grouping.selection, this.grouping.batch, this.busy, state.original?.blocked === true, this.scheme);
       this.projection = projected;
-      if (projected.selected.length !== this.selection.length ||
-        projected.selected.some((id: string, index: number): boolean => id !== this.selection[index])) {
-        this.selection = projected.selected;
-      }
+      this.grouping.syncSelection(projected.selected);
       this.visibleCount = projected.rows.length;
       this.canEnable = projected.enable.length > 0;
       this.canDisable = projected.disable.length > 0;
@@ -1694,22 +1565,20 @@ export struct SourceJourneySurface {
   }
 
   private setPane(next: SourcePane): void {
-    if (this.addingGroupMembers && next !== 'group-detail') this.editGroupMembers(false);
-    if (this.pane === 'review' && next !== 'review') this.reviews = [];
+    if (this.grouping.addingGroupMembers && next !== 'group-detail') this.editGroupMembers(false);
+    if (this.pane === 'review' && next !== 'review') this.subscriptions.retireReviews();
     if (this.pane === 'import' && next !== 'import') {
-      this.importRecovery = undefined;
+      this.recoveryState.clearImportRecovery();
       this.creating = false;
     }
     if (this.pane === 'groups' && next !== 'groups') {
       this.editingGroup = undefined;
-      this.groupDraft = '';
-      if (!this.batch) this.selection = [];
+      this.grouping.clearGroupEditorDraft();
+      if (!this.grouping.batch) this.grouping.setSelection([]);
     }
     if (this.pane === 'subscriptions' && next !== 'subscriptions') {
       this.subscriptionDialogOpen = false;
-      this.editingSubscription = undefined;
-      this.subscriptionName = '';
-      this.subscriptionUrl = '';
+      this.subscriptions.closeEditor();
     }
     this.topFadeProgress = 0;
     this.pane = next;
@@ -1740,10 +1609,10 @@ export struct SourceJourneySurface {
 
   private publishBack(): void {
     if (!this.showingTools) {
-      this.onBackPreviewBlocked(this.pane !== 'catalog' || this.groupPanel || this.quickGroupCreateOpen ||
-        this.editingGroup !== undefined || this.subscriptionDialogOpen ||
-        this.more || this.batch || this.rowActionSource !== undefined || this.pendingDelete !== undefined ||
-        this.checkIds.length > 0 || this.login !== undefined);
+      this.onBackPreviewBlocked(this.pane !== 'catalog' || this.grouping.groupPanel ||
+        this.grouping.quickGroupCreateOpen || this.editingGroup !== undefined || this.subscriptionDialogOpen ||
+        this.more || this.grouping.batch || this.rowActionSource !== undefined || this.pendingDelete !== undefined ||
+        this.checkPanel.isOpen() || this.login !== undefined);
     }
   }
 
@@ -1751,7 +1620,7 @@ export struct SourceJourneySurface {
     if (!this.current()) return false;
     if (this.login !== undefined) { this.closeLogin(); return true; }
     if (this.pendingDelete !== undefined) { this.closeDeleteConfirm(); return true; }
-    if (this.quickGroupCreateOpen) { this.closeQuickGroupCreate(); return true; }
+    if (this.grouping.quickGroupCreateOpen) { this.closeQuickGroupCreate(); return true; }
     if (this.editingGroup !== undefined) {
       if (!this.busy) this.closeGroupEditor();
       return true;
@@ -1761,30 +1630,30 @@ export struct SourceJourneySurface {
       return true;
     }
     if (this.rowActionSource !== undefined) { this.rowActionSource = undefined; this.publishBack(); return true; }
-    if (this.checkIds.length > 0) {
-      if (!this.busy && !this.checkBusy) this.closeCheck();
+    if (this.checkPanel.isOpen()) {
+      if (!this.busy && !this.checkPanel.toggling) this.closeCheck();
       return true;
     }
-    if (this.groupPanel || this.more) {
-      this.groupPanel = false;
+    if (this.grouping.groupPanel || this.more) {
+      this.grouping.closeGroupPanel();
       this.more = false;
       this.publishBack();
       return true;
     }
     if (this.busy || this.paneMoving) return true;
-    if (this.batch && this.pane === 'group-detail') { this.editGroupMembers(false); return true; }
+    if (this.grouping.batch && this.pane === 'group-detail') { this.editGroupMembers(false); return true; }
     if (this.pane !== 'catalog') {
       this.open(this.pane === 'review' ? 'subscriptions' : this.pane === 'group-detail' ? 'groups' : 'catalog');
       return true;
     }
-    if (this.batch) { this.editGroupMembers(false); return true; }
+    if (this.grouping.batch) { this.editGroupMembers(false); return true; }
     return false;
   }
 
   private title(): string {
     switch (this.pane) {
       case 'groups': return '分组管理';
-      case 'group-detail': return sourceGroupDisplayName(this.snapshot().catalog, this.group, '分组书源');
+      case 'group-detail': return sourceGroupDisplayName(this.snapshot().catalog, this.grouping.group, '分组书源');
       case 'import': return this.creating ? '新建书源' : '导入书源';
       case 'subscriptions': return '书源订阅';
       case 'review': return '订阅差异';
@@ -1803,24 +1672,25 @@ export struct SourceJourneySurface {
     finally { if (this.mounted) this.busy = false; }
   }
 
-  private ids(): string[] { return this.selection.slice(); }
+  private ids(): string[] { return this.grouping.selection.slice(); }
 
   private toggleSelected(id: string): void {
-    this.selection = toggleSourceSelection(this.selection, id);
+    this.grouping.toggleSelected(id);
+    this.projectRows();
   }
 
   private canConfirmDelete(request: SourceDeleteRequest | undefined): boolean {
     const state = this.snapshot();
     return request !== undefined && this.acceptsAction() && state.original?.blocked !== true &&
       state.statusKind !== 'loading' && (this.pane === 'catalog' || this.pane === 'group-detail') &&
-      sourceDeleteCurrent(request, this.projection, state.revision, state.catalog, this.group, this.batch);
+      sourceDeleteCurrent(request, this.projection, state.revision, state.catalog, this.grouping.group, this.grouping.batch);
   }
 
   private deleteSources(ids: string[]): void {
     if (this.headerObscured()) return;
     const state = this.snapshot();
     const request: SourceDeleteRequest = { ids: ids.slice(), revision: state.revision,
-      catalogRevision: state.catalog?.revision, group: this.group, batch: this.batch };
+      catalogRevision: state.catalog?.revision, group: this.grouping.group, batch: this.grouping.batch };
     if (!this.canConfirmDelete(request)) return;
     this.deleteConfirmationGeneration += 1;
     this.pendingDelete = request;
@@ -1889,69 +1759,69 @@ export struct SourceJourneySurface {
   private openCheck(ids: string[]): void {
     if (!this.acceptsAction() || this.headerObscured() || ids.length === 0) return;
     this.error = '';
-    this.checkIds = ids.slice();
-    this.checkBusy = false;
+    if (!this.checkPanel.open(ids, true, false)) return;
     this.publishBack();
   }
 
   private closeCheck(): void {
-    this.checkBusy = false;
-    this.checkIds = [];
+    this.checkPanel.close();
     this.publishBack();
   }
 
   private editGroupMembers(adding: boolean): void {
-    this.addingGroupMembers = adding;
-    this.batch = adding;
-    this.selection = [];
+    this.grouping.editGroupMembers(adding);
     this.projectRows();
     this.publishBack();
   }
 
   private moveGroupMembers(sourceIds: string[]): void {
     if (!this.current() || this.busy) return;
-    this.selection = sourceIds;
+    this.grouping.setSelection(sourceIds);
+    this.projectRows();
     this.open('groups');
   }
 
   private openGroupDetail(groupId: string): void {
-    if (!this.acceptsAction() || !sourceGroupAvailable(this.snapshot().catalog, groupId)) return;
-    if (this.batch) this.editGroupMembers(false);
-    this.group = groupId;
+    if (!this.acceptsAction()) return;
+    if (!this.grouping.openGroupDetail(this.snapshot().catalog, groupId, true)) return;
     this.projectRows();
     this.open('group-detail');
   }
 
   private groupMutation(action: SourceGroupAction, groupId?: string, nameDraft?: string, sourceIds: string[] = this.ids()): void {
-    const request = buildSourceGroupMutationRequest(action, this.snapshot(), sourceIds, groupId, nameDraft);
+    const request = this.grouping.buildMutation(action, this.snapshot(), sourceIds, groupId, nameDraft);
     if (request === undefined) return;
     void this.run(async (host): Promise<void> => {
       if (await host.editGroup(this.identity, request) &&
         this.mounted && this.host() === host && action === 'assign') {
-        if (this.addingGroupMembers) this.editGroupMembers(false);
-        else this.selection = [];
+        if (this.grouping.addingGroupMembers) this.editGroupMembers(false);
+        else {
+          this.grouping.setSelection([]);
+          this.projectRows();
+        }
       }
     });
   }
 
   private checkSubscriptions(rows: ManagedRuleSubscription[]): void {
     void this.run(async (host): Promise<void> => {
-      const result = await host.previewSubscriptions(this.identity, rows);
-      if (result === undefined || !this.current() || this.host() !== host) return;
+      const result = await this.subscriptions.previewSubscriptions(host, this.identity, rows,
+        (): boolean => this.current() && this.host() === host);
+      if (result === undefined) return;
       this.error = result.errorMessage;
       if (result.reviews.length === 0) return;
-      this.reviews = result.reviews;
       this.transitionTo('review');
     });
   }
 
   private headerObscured(): boolean {
-    return this.pendingDelete !== undefined || this.checkIds.length > 0 || this.login !== undefined ||
+    return this.pendingDelete !== undefined || this.checkPanel.isOpen() || this.login !== undefined ||
       this.editingGroup !== undefined || this.subscriptionDialogOpen;
   }
 
   private toggleHeaderMenu(): void {
-    if (!this.acceptsAction() || this.headerObscured() || this.groupPanel || this.pane !== 'catalog' || !this.footerEnabled('more')) return;
+    if (!this.acceptsAction() || this.headerObscured() || this.grouping.groupPanel || this.pane !== 'catalog' ||
+      !this.footerEnabled('more')) return;
     this.more = !this.more;
     this.publishBack();
   }
@@ -1984,7 +1854,7 @@ export struct SourceJourneySurface {
       blocked: snapshot.original?.blocked === true,
       catalogReady: snapshot.catalog !== undefined,
       detail: this.pane === 'group-detail',
-      group: this.group,
+      group: this.grouping.group,
     };
   }
 
@@ -2149,7 +2019,8 @@ export struct SourceJourneySurface {
 
   private statusCounts(): SourceStatusCounts {
     const state = this.snapshot();
-    return sourceStatusCounts(state.sources, state.catalog, this.query, this.typeIndex, this.group, this.addingGroupMembers);
+    return sourceStatusCounts(state.sources, state.catalog, this.query, this.typeIndex, this.grouping.group,
+      this.grouping.addingGroupMembers);
   }
 
   private statusChipCount(counts: SourceStatusCounts, index: number): number {
@@ -2162,7 +2033,7 @@ export struct SourceJourneySurface {
   }
 
   private catalogBottomBlurBand(): number {
-    const dock = this.batch ? this.batchDockHeight() : sourceActionDockHeight();
+    const dock = this.grouping.batch ? this.batchDockHeight() : sourceActionDockHeight();
     return dock + 18;
   }
 
@@ -2323,11 +2194,11 @@ export struct SourceJourneySurface {
             Row({ space: 4 }) {
               ReaderSymbolIcon({
                 symbol: readerUiSymbol('filter'), iconSize: 14,
-                iconColor: readerAppColor(this.group.length > 0 || this.typeIndex > 0 ? 'TOK_PRIMARY_DARK' : 'TOK_MUTED', this.scheme),
+                iconColor: readerAppColor(this.grouping.group.length > 0 || this.typeIndex > 0 ? 'TOK_PRIMARY_DARK' : 'TOK_MUTED', this.scheme),
               });
               Text('筛选').fontSize(12).lineHeight('16fp').fontWeight(FontWeight.Medium)
-                .fontColor(readerAppColor(this.group.length > 0 || this.typeIndex > 0 ? 'TOK_PRIMARY_DARK' : 'TOK_MUTED', this.scheme));
-              if (this.group.length > 0 || this.typeIndex > 0) {
+                .fontColor(readerAppColor(this.grouping.group.length > 0 || this.typeIndex > 0 ? 'TOK_PRIMARY_DARK' : 'TOK_MUTED', this.scheme));
+              if (this.grouping.group.length > 0 || this.typeIndex > 0) {
                 Row().width(6).height(6).borderRadius(3).backgroundColor(readerAppColor('TOK_DANGER', this.scheme));
               }
             }.alignItems(VerticalAlign.Center);
@@ -2339,7 +2210,7 @@ export struct SourceJourneySurface {
             .padding({ left: 12, right: 12 })
             .responseRegion(readerUnionTouchRegion('100%', resolveSourceControlHeight('filterChip', this.fontScale)))
             .attributeModifier(new ReaderPressFeedback(
-              readerAppColor(this.group.length > 0 || this.typeIndex > 0 ? 'TOK_PRIMARY_SOFT' : 'app.surface.transparent', this.scheme),
+              readerAppColor(this.grouping.group.length > 0 || this.typeIndex > 0 ? 'TOK_PRIMARY_SOFT' : 'app.surface.transparent', this.scheme),
               this.scheme, 'native', undefined, !this.busy, this.press?.key === 'filterTrigger', false))
             .scale(readerPressScale(this.press?.key === 'filterTrigger', this.reduceMotion))
             .opacity(readerPressOpacity(this.press?.key === 'filterTrigger', this.reduceMotion))
@@ -2352,7 +2223,7 @@ export struct SourceJourneySurface {
               if (!this.acceptsAction()) return;
               this.press = undefined;
               this.more = false;
-              this.groupPanel = true;
+              this.grouping.openGroupPanel();
               this.publishBack();
             });
         }.width('100%').constraintSize({ minHeight: resolveSourceControlHeight('searchField', this.fontScale) })
@@ -2400,12 +2271,16 @@ export struct SourceJourneySurface {
           .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme))
           .alignItems(VerticalAlign.Center);
 
-        if (this.group.length > 0 || this.typeIndex > 0) {
+        if (this.grouping.group.length > 0 || this.typeIndex > 0) {
           Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(16) } }) {
-            if (this.group.length > 0) {
+            if (this.grouping.group.length > 0) {
               this.selectedFilterTag({
-                label: `分组：${sourceGroupDisplayName(this.snapshot().catalog, this.group, '已选分组')} ×`,
-                onRemove: (): void => { this.group = ''; this.projectRows(); this.resetCatalogScroll(); },
+                label: `分组：${sourceGroupDisplayName(this.snapshot().catalog, this.grouping.group, '已选分组')} ×`,
+                onRemove: (): void => {
+                  this.grouping.clearGroupFilter();
+                  this.projectRows();
+                  this.resetCatalogScroll();
+                },
               });
             }
             if (this.typeIndex > 0) {
@@ -2420,7 +2295,7 @@ export struct SourceJourneySurface {
         Row({ space: 8 }) {
           Text(`共 ${this.visibleCount} 个书源`).fontSize(12).lineHeight('16fp').fontFeature('"tnum" 1').layoutWeight(1)
             .fontColor(readerAppColor('TOK_MUTED', this.scheme));
-          if (this.addingGroupMembers) {
+          if (this.grouping.addingGroupMembers) {
             SourceActionButton({
               label: '取消添加',
               scheme: this.scheme,
@@ -2455,7 +2330,7 @@ export struct SourceJourneySurface {
               focusPrefix: this.focus,
               pressEnabled: this.current() && !this.busy && !this.paneMoving,
               scrollCancelSeq: this.scrollCancelSeq,
-              acceptsAction: (): boolean => !this.groupPanel && this.acceptsAction(),
+              acceptsAction: (): boolean => !this.grouping.groupPanel && this.acceptsAction(),
               onToggleSelected: (): void => this.toggleSelected(row.source.sourceId),
               onOpenCheck: (): void => this.openCheck([row.source.sourceId]),
               onOpenLogin: (): void => this.loginSource(row.source),
@@ -2493,10 +2368,11 @@ export struct SourceJourneySurface {
   private footerState(): SourceFooterState {
     const snapshot = this.snapshot();
     return {
-      batch: this.batch, detail: this.pane === 'group-detail', adding: this.addingGroupMembers,
-      ungrouped: this.group === 'ungrouped', busy: this.busy || snapshot.statusKind === 'loading',
+      batch: this.grouping.batch, detail: this.pane === 'group-detail', adding: this.grouping.addingGroupMembers,
+      ungrouped: this.grouping.group === 'ungrouped', busy: this.busy || snapshot.statusKind === 'loading',
       blocked: snapshot.original?.blocked === true, catalogReady: snapshot.catalog !== undefined,
-      visible: this.visibleCount, selected: this.selection.length, canEnable: this.canEnable, canDisable: this.canDisable,
+      visible: this.visibleCount, selected: this.grouping.selection.length, canEnable: this.canEnable,
+      canDisable: this.canDisable,
     };
   }
 
@@ -2506,12 +2382,11 @@ export struct SourceJourneySurface {
 
   private performFooterAction(action: SourceFooterAction): void {
     if (!this.acceptsAction() || this.headerObscured() || this.rowActionSource !== undefined ||
-      this.more || this.groupPanel || (this.pane !== 'catalog' && this.pane !== 'group-detail') ||
+      this.more || this.grouping.groupPanel || (this.pane !== 'catalog' && this.pane !== 'group-detail') ||
       !this.footerEnabled(action)) return;
     switch (action) {
       case 'batch':
-        this.batch = true;
-        this.selection = [];
+        this.grouping.beginBatch();
         this.projectRows();
         this.publishBack();
         break;
@@ -2523,8 +2398,8 @@ export struct SourceJourneySurface {
       case 'more': this.toggleHeaderMenu(); break;
       case 'cancel': this.editGroupMembers(false); break;
       case 'all': {
-        const allSelected = this.visibleCount > 0 && this.selection.length >= this.visibleCount;
-        this.selection = allSelected ? [] : sourceVisibleSelection(this.projection.rows);
+        this.grouping.toggleAll(sourceVisibleSelection(this.projection.rows));
+        this.projectRows();
         break;
       }
       case 'enable':
@@ -2535,12 +2410,7 @@ export struct SourceJourneySurface {
         void this.run(async (host): Promise<void> => {
           const result = await host.setEnabled(this.identity, ids, enable, false, expectedVersions);
           if (!this.mounted || this.host() !== host) return;
-          this.selection = syncSourceSelectionAfterBatchToggle(
-            this.selection,
-            result,
-            this.projection.rows,
-            enable,
-          );
+          this.grouping.syncAfterBatchToggle(result, this.projection.rows, enable);
           this.projectRows();
         });
         break;
@@ -2549,7 +2419,7 @@ export struct SourceJourneySurface {
       case 'check': this.openCheck(this.ids()); break;
       case 'delete': this.deleteSources(this.ids()); break;
       case 'addMembers': this.editGroupMembers(true); break;
-      case 'add': this.groupMutation('assign', this.group); break;
+      case 'add': this.groupMutation('assign', this.grouping.group); break;
       case 'remove': this.groupMutation('assign', ''); break;
     }
   }
@@ -2559,7 +2429,7 @@ export struct SourceJourneySurface {
   }
 
   private batchDockActions(): SourceBatchDockAction[] {
-    if (this.addingGroupMembers) {
+    if (this.grouping.addingGroupMembers) {
       return [new SourceBatchDockAction('reader-source-group-add-selected', '添加所选', 'plus', 'app.sourceUi.primary',
         this.footerEnabled('add'), (): void => this.performFooterAction('add'))];
     }
@@ -2568,7 +2438,7 @@ export struct SourceJourneySurface {
         new SourceBatchDockAction('reader-source-group-assign', '归组所选', 'folder', 'app.sourceUi.primary',
           this.footerEnabled('group'), (): void => this.performFooterAction('group')),
       ];
-      if (this.group !== 'ungrouped') {
+      if (this.grouping.group !== 'ungrouped') {
         items.push(new SourceBatchDockAction('reader-source-group-remove', '移出所选', 'trash', 'app.action.destructive',
           this.footerEnabled('remove'), (): void => this.performFooterAction('remove')));
       }
@@ -2591,7 +2461,7 @@ export struct SourceJourneySurface {
   @Builder
   private catalogFooterContent() {
     Column() {
-      if (this.batch) {
+      if (this.grouping.batch) {
         SourceBatchFloatingDock({
           preferences: this.navigationAppearance,
           scheme: this.scheme,
@@ -2604,10 +2474,10 @@ export struct SourceJourneySurface {
         SourceActionDock({
           preferences: this.navigationAppearance,
           scheme: this.scheme,
-          primaryLabel: this.group === 'ungrouped' ? '批量归组' : '添加书源',
-          primaryFocusId: this.group === 'ungrouped' ? 'reader-source-v9-group-batch-ungrouped' : 'reader-source-v9-group-add',
-          primaryIcon: this.group === 'ungrouped' ? 'folder' : 'plus',
-          primaryEnabled: this.footerEnabled(this.group === 'ungrouped' ? 'batch' : 'addMembers'),
+          primaryLabel: this.grouping.group === 'ungrouped' ? '批量归组' : '添加书源',
+          primaryFocusId: this.grouping.group === 'ungrouped' ? 'reader-source-v9-group-batch-ungrouped' : 'reader-source-v9-group-add',
+          primaryIcon: this.grouping.group === 'ungrouped' ? 'folder' : 'plus',
+          primaryEnabled: this.footerEnabled(this.grouping.group === 'ungrouped' ? 'batch' : 'addMembers'),
           showCircle: true,
           circleFocusId: 'reader-source-group-batch-check',
           circleLabel: '整组检测',
@@ -2615,7 +2485,7 @@ export struct SourceJourneySurface {
           circleEnabled: this.footerEnabled('batch'),
           viewportWidth: this.viewportWidth,
           onPrimary: (): void => {
-            this.performFooterAction(this.group === 'ungrouped' ? 'batch' : 'addMembers');
+            this.performFooterAction(this.grouping.group === 'ungrouped' ? 'batch' : 'addMembers');
           },
           onCircle: (): void => {
             if (this.acceptsAction() && this.footerEnabled('batch')) this.openCheck(sourceVisibleSelection(this.projection.rows));
@@ -2643,41 +2513,36 @@ export struct SourceJourneySurface {
   }
 
   private chooseGroup(group: string): void {
-    if (!this.groupPanel || !this.acceptsAction() || !sourceGroupAvailable(this.snapshot().catalog, group)) return;
-    if (this.group !== group) {
-      this.group = group;
-      this.projectRows();
-      this.resetCatalogScroll();
-    }
+    if (!this.acceptsAction() || !this.grouping.chooseGroup(this.snapshot().catalog, group, true)) return;
+    this.projectRows();
+    this.resetCatalogScroll();
   }
 
   private groupSheetSummary(): SourceGroupCountSummary {
     const state = this.snapshot();
-    return this.cachedGroupCounts(state.sources, state.catalog);
+    return this.grouping.groupSummary(state.sources, state.catalog);
   }
 
   private openGroupEditor(groupId: string, draft: string): void {
     if (!this.acceptsAction() || !this.canOpenGroupEditor(groupId)) return;
-    this.groupDraft = draft;
+    this.grouping.openGroupEditorDraft(draft);
     this.editingGroup = groupId;
     this.publishBack();
   }
 
   private closeGroupEditor(): void {
     this.editingGroup = undefined;
-    this.groupDraft = '';
+    this.grouping.clearGroupEditorDraft();
     this.publishBack();
   }
 
   private canOpenGroupEditor(groupId: string): boolean {
     const state = this.snapshot();
-    return !this.busy && state.catalog !== undefined && state.original?.blocked !== true &&
-      sourceGroupAvailable(state.catalog, groupId);
+    return this.grouping.canOpenGroupEditor(state.catalog, groupId, this.busy, state.original?.blocked === true);
   }
 
   private groupDraftState(): SourceGroupDraftDecision {
-    if (this.editingGroup === undefined) return { name: '', error: '', canSave: false };
-    return resolveSourceGroupDraft(this.groupDraft, this.snapshot().catalog?.groups ?? [], this.editingGroup);
+    return this.grouping.groupDraftDecision(this.snapshot().catalog, this.editingGroup);
   }
 
   private saveEditingGroup(): void {
@@ -2692,7 +2557,7 @@ export struct SourceJourneySurface {
   @Builder
   private groupEditDialogBody() {
     Column({ space: 6 }) {
-      TextInput({ text: this.groupDraft, placeholder: '请输入分组名称' })
+      TextInput({ text: this.grouping.groupDraft, placeholder: '请输入分组名称' })
         .id('reader-source-v9-group-name')
         .height(resolveSourceControlHeight('formInput', this.fontScale))
         .borderRadius(SOURCE_FORM_INPUT_RADIUS).padding({ left: 12, right: 12 })
@@ -2701,7 +2566,7 @@ export struct SourceJourneySurface {
         .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
         .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
         .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
-        .onChange((value: string): void => { this.groupDraft = value; });
+        .onChange((value: string): void => { this.grouping.setGroupDraft(value); });
       if (this.groupDraftState().error.length > 0) {
         Text(this.groupDraftState().error).fontSize(12).lineHeight('16fp')
           .fontColor(readerAppColor('TOK_DANGER', this.scheme))
@@ -2731,48 +2596,35 @@ export struct SourceJourneySurface {
   }
 
   private openSubscriptionEditor(sub?: ManagedRuleSubscription): void {
-    this.editingSubscription = sub;
-    this.subscriptionName = sub?.name ?? '';
-    this.subscriptionUrl = sub?.url ?? '';
-    this.replacementSubscription = false;
+    this.subscriptions.openEditor(sub);
     this.subscriptionDialogOpen = true;
     this.publishBack();
   }
 
   private closeSubscriptionEditor(): void {
     this.subscriptionDialogOpen = false;
-    this.editingSubscription = undefined;
-    this.subscriptionName = '';
-    this.subscriptionUrl = '';
+    this.subscriptions.closeEditor();
     this.publishBack();
   }
 
   private async saveEditingSubscription(orchestrator: SourceOrchestrator): Promise<void> {
-    const original = this.editingSubscription;
-    const draft: SourceSubscriptionDraft = {
-      expected: original,
-      name: this.subscriptionName.trim(),
-      url: this.subscriptionUrl.trim(),
-      type: original?.type ?? (this.replacementSubscription ? 2 : 0),
-      id: original?.id,
-      autoUpdate: original?.autoUpdate ?? false,
-      customOrder: original?.customOrder ?? 0,
-    };
-    if (!await orchestrator.saveSubscription(this.identity, draft) || orchestrator !== this.host()) return;
-    this.closeSubscriptionEditor();
+    if (!await this.subscriptions.saveEditor(orchestrator, this.identity,
+      (): SourceOrchestrator | undefined => this.host())) return;
+    this.subscriptionDialogOpen = false;
+    this.publishBack();
   }
 
   @Builder
   private subscriptionDialogBody() {
     Column({ space: 10 }) {
-      if (this.editingSubscription === undefined) {
+      if (this.subscriptions.editingSubscription === undefined) {
         ReaderInlineSelect({
-          value: this.replacementSubscription ? '替换规则' : '书源',
+          value: this.subscriptions.replacementSubscription ? '替换规则' : '书源',
           options: ['书源', '替换规则'],
-          selectedIndex: this.replacementSubscription ? 1 : 0,
-          onSelect: (index: number): void => { this.replacementSubscription = index === 1; } });
+          selectedIndex: this.subscriptions.replacementSubscription ? 1 : 0,
+          onSelect: (index: number): void => { this.subscriptions.setReplacementSubscription(index === 1); } });
       }
-      TextInput({ text: this.subscriptionName, placeholder: '订阅名称' })
+      TextInput({ text: this.subscriptions.subscriptionName, placeholder: '订阅名称' })
         .height(resolveSourceControlHeight('formInput', this.fontScale))
         .borderRadius(SOURCE_FORM_INPUT_RADIUS).padding({ left: 12, right: 12 })
         .fontSize(14)
@@ -2780,8 +2632,8 @@ export struct SourceJourneySurface {
         .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
         .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
         .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
-        .onChange((value: string): void => { this.subscriptionName = value; });
-      TextInput({ text: this.subscriptionUrl, placeholder: '订阅链接' })
+        .onChange((value: string): void => { this.subscriptions.setSubscriptionName(value); });
+      TextInput({ text: this.subscriptions.subscriptionUrl, placeholder: '订阅链接' })
         .height(resolveSourceControlHeight('formInput', this.fontScale))
         .borderRadius(SOURCE_FORM_INPUT_RADIUS).padding({ left: 12, right: 12 })
         .fontSize(14)
@@ -2789,7 +2641,7 @@ export struct SourceJourneySurface {
         .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
         .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
         .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
-        .onChange((value: string): void => { this.subscriptionUrl = value; });
+        .onChange((value: string): void => { this.subscriptions.setSubscriptionUrl(value); });
     }.width('100%').alignItems(HorizontalAlign.Start);
   }
 
@@ -2798,11 +2650,12 @@ export struct SourceJourneySurface {
     ReaderDialogSurface({
       specId: 'book-removal',
       containerWidthVp: $$.width,
-      title: this.editingSubscription === undefined ? '新建订阅' : '编辑订阅',
+      title: this.subscriptions.editingSubscription === undefined ? '新建订阅' : '编辑订阅',
       actions: [
         new DialogActionView('cancel', '取消', 'default', true, true),
-        new DialogActionView('save', this.editingSubscription === undefined ? '添加' : '保存', 'primary',
-          this.subscriptionName.trim().length > 0 && this.subscriptionUrl.trim().length > 0 && !this.busy, false),
+        new DialogActionView('save', this.subscriptions.editingSubscription === undefined ? '添加' : '保存', 'primary',
+          this.subscriptions.subscriptionName.trim().length > 0 &&
+          this.subscriptions.subscriptionUrl.trim().length > 0 && !this.busy, false),
       ],
       onAction: (action: string): void => {
         if (action === 'cancel') this.closeSubscriptionEditor();
@@ -2813,24 +2666,18 @@ export struct SourceJourneySurface {
   }
 
   private quickGroupDraftState(): SourceGroupDraftDecision {
-    return resolveSourceGroupDraft(this.quickGroupDraft, this.snapshot().catalog?.groups ?? []);
+    return this.grouping.quickGroupDraftDecision(this.snapshot().catalog);
   }
 
   private openQuickGroupCreate(prefill: string = ''): void {
-    if (!this.acceptsAction() || !this.canOpenGroupEditor('')) return;
-    this.reopenFilterAfterQuickGroup = this.groupPanel;
-    this.groupPanel = false;
-    this.quickGroupDraft = prefill;
-    this.quickGroupCreateOpen = true;
+    if (!this.acceptsAction()) return;
+    const state = this.snapshot();
+    if (!this.grouping.openQuickGroupCreate(prefill, state.catalog, true, this.busy, state.original?.blocked === true)) return;
     this.publishBack();
   }
 
   private closeQuickGroupCreate(): void {
-    this.quickGroupCreateOpen = false;
-    if (this.reopenFilterAfterQuickGroup) {
-      this.reopenFilterAfterQuickGroup = false;
-      if (this.pane === 'catalog') this.groupPanel = true;
-    }
+    this.grouping.closeQuickGroupCreate(this.pane);
     this.publishBack();
   }
 
@@ -2842,13 +2689,13 @@ export struct SourceJourneySurface {
   }
 
   private groupFilterRowEnabled(groupId: string): boolean {
-    return !this.busy && sourceGroupAvailable(this.snapshot().catalog, groupId);
+    return this.grouping.groupFilterRowEnabled(this.snapshot().catalog, groupId, this.busy);
   }
 
   @Builder
   private quickGroupDialogBody() {
     Column({ space: 6 }) {
-      TextInput({ text: this.quickGroupDraft, placeholder: '请输入分组名称' })
+      TextInput({ text: this.grouping.quickGroupDraft, placeholder: '请输入分组名称' })
         .id('reader-source-filter-group-name')
         .height(resolveSourceControlHeight('formInput', this.fontScale))
         .borderRadius(SOURCE_FORM_INPUT_RADIUS).padding({ left: 12, right: 12 })
@@ -2857,7 +2704,7 @@ export struct SourceJourneySurface {
         .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
         .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
         .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
-        .onChange((value: string): void => { this.quickGroupDraft = value; });
+        .onChange((value: string): void => { this.grouping.setQuickGroupDraft(value); });
       if (this.quickGroupDraftState().error.length > 0) {
         Text(this.quickGroupDraftState().error).fontSize(12).lineHeight('16fp')
           .fontColor(readerAppColor('TOK_DANGER', this.scheme))
@@ -2895,7 +2742,7 @@ export struct SourceJourneySurface {
         showCloseButton: true,
         closeFocusId: 'reader-source-group-close',
         scheme: this.scheme === 'night' ? 'night' : 'day',
-        onClose: (): void => { this.groupPanel = false; this.publishBack(); },
+        onClose: (): void => { this.grouping.closeGroupPanel(); this.publishBack(); },
       });
       Column({ space: 12 }) {
         Column({ space: 6 }) {
@@ -2960,21 +2807,24 @@ export struct SourceJourneySurface {
               .responseRegion(readerUnionTouchRegion('100%', resolveSourceControlHeight('filterChip', this.fontScale)))
               .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme))
               .enabled(!this.busy)
-              .onClick((): void => { this.groupPanel = false; this.open('groups'); });
+              .onClick((): void => { this.grouping.closeGroupPanel(); this.open('groups'); });
           }.width('100%').alignItems(VerticalAlign.Center);
 
           Row({ space: 8 }) {
             ReaderSymbolIcon({
               symbol: readerUiSymbol('search'), iconSize: 15,
-              iconColor: readerAppColor(this.groupQuery.length > 0 ? 'TOK_PRIMARY_DARK' : 'TOK_MUTED', this.scheme),
+              iconColor: readerAppColor(this.grouping.groupQuery.length > 0 ? 'TOK_PRIMARY_DARK' : 'TOK_MUTED', this.scheme),
             });
-            TextInput({ text: this.groupQuery, placeholder: '搜索分组' }).id('reader-source-group-search')
+            TextInput({ text: this.grouping.groupQuery, placeholder: '搜索分组' }).id('reader-source-group-search')
               .layoutWeight(1).height(resolveSourceControlHeight('searchField', this.fontScale)).padding({ left: 0, right: 0 })
               .fontSize(13)
               .fontColor(readerAppColor('TOK_INK', this.scheme))
               .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
               .backgroundColor(Color.Transparent)
-              .onChange((value: string): void => { this.groupQuery = value; });
+              .onChange((value: string): void => {
+                this.grouping.setGroupQuery(value);
+                this.syncGroupFilter();
+              });
           }.width('100%').constraintSize({ minHeight: resolveSourceControlHeight('searchField', this.fontScale) })
             .padding({ left: 14, right: 14 }).borderRadius(resolveSourceControlHeight('searchField', this.fontScale) / 2)
             .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme))
@@ -2989,13 +2839,13 @@ export struct SourceJourneySurface {
     Column() {
       Column() {
         List({ space: 0 }) {
-          if (sourceGroupMatchesQuery('全部分组', this.groupQuery)) {
+          if (sourceGroupMatchesQuery('全部分组', this.grouping.groupQuery)) {
             ListItem() {
               SourceFilterSheetGroupRow({
                 label: '全部分组',
                 subtitle: formatSourceGroupCountLabel(this.groupSheetSummary().total, this.groupSheetSummary().enabled),
                 groupId: '',
-                activeGroup: this.group,
+                activeGroup: this.grouping.group,
                 rowEnabled: this.groupFilterRowEnabled(''),
                 scheme: this.scheme,
                 iconKind: 'sourceStack',
@@ -3003,14 +2853,14 @@ export struct SourceJourneySurface {
               });
             }
           }
-          if (sourceGroupMatchesQuery('未分组', this.groupQuery)) {
+          if (sourceGroupMatchesQuery('未分组', this.grouping.groupQuery)) {
             ListItem() {
               SourceFilterSheetGroupRow({
                 label: '未分组',
                 subtitle: this.snapshot().catalog === undefined ? '分组目录不可用' :
                   formatSourceGroupCountLabel(this.groupSheetSummary().ungroupedTotal, this.groupSheetSummary().ungroupedEnabled),
                 groupId: 'ungrouped',
-                activeGroup: this.group,
+                activeGroup: this.grouping.group,
                 rowEnabled: this.groupFilterRowEnabled('ungrouped'),
                 scheme: this.scheme,
                 iconKind: 'source',
@@ -3025,7 +2875,7 @@ export struct SourceJourneySurface {
                 subtitle: formatSourceGroupCountLabel(this.groupSheetSummary().byGroup.get(row.groupId)?.total ?? 0,
                   this.groupSheetSummary().byGroup.get(row.groupId)?.enabled ?? 0),
                 groupId: row.groupId,
-                activeGroup: this.group,
+                activeGroup: this.grouping.group,
                 rowEnabled: this.groupFilterRowEnabled(row.groupId),
                 scheme: this.scheme,
                 iconKind: 'folder',
@@ -3033,12 +2883,12 @@ export struct SourceJourneySurface {
               });
             }
           }, (row: SourceGroupRecord): string => this.filterGroups.renderKey(row));
-          if (!sourceGroupFilterHasMatches(this.snapshot().catalog, this.groupQuery)) {
+          if (!sourceGroupFilterHasMatches(this.snapshot().catalog, this.grouping.groupQuery)) {
             ListItem() {
               Column({ space: 8 }) {
                 Text('未找到匹配分组').fontSize(12.5).lineHeight('17fp').fontColor(readerAppColor('TOK_MUTED', this.scheme));
                 Button({ type: ButtonType.Capsule, stateEffect: false }) {
-                  Text(`创建「${this.groupQuery.trim()}」`).fontSize(12).lineHeight('16fp').fontWeight(FontWeight.Medium)
+                  Text(`创建「${this.grouping.groupQuery.trim()}」`).fontSize(12).lineHeight('16fp').fontWeight(FontWeight.Medium)
                     .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
                     .fontColor(readerAppColor('TOK_PRIMARY_DARK', this.scheme));
                 }
@@ -3049,7 +2899,7 @@ export struct SourceJourneySurface {
                   .responseRegion(readerUnionTouchRegion('100%', resolveSourceControlHeight('filterChip', this.fontScale)))
                   .backgroundColor(readerAppColor('TOK_PRIMARY_SOFT', this.scheme))
                   .enabled(this.canOpenGroupEditor(''))
-                  .onClick((): void => { this.openQuickGroupCreate(this.groupQuery.trim()); });
+                  .onClick((): void => { this.openQuickGroupCreate(this.grouping.groupQuery.trim()); });
               }.width('100%').padding(16).alignItems(HorizontalAlign.Center);
             }
           }
@@ -3070,12 +2920,17 @@ export struct SourceJourneySurface {
       SourceActionButton({
         label: '重置', layout: 'full', variant: 'subtle', scheme: this.scheme, busy: this.busy,
         acceptsAction: (): boolean => this.acceptsAction(),
-        onAction: (): void => { this.group = ''; this.typeIndex = 0; this.projectRows(); this.resetCatalogScroll(); },
+        onAction: (): void => {
+          this.grouping.clearGroupFilter();
+          this.typeIndex = 0;
+          this.projectRows();
+          this.resetCatalogScroll();
+        },
       }).layoutWeight(1);
       SourceActionButton({
         label: `查看 ${this.visibleCount} 个书源`, layout: 'full', primary: true, scheme: this.scheme, busy: this.busy,
         acceptsAction: (): boolean => this.acceptsAction(),
-        onAction: (): void => { this.groupPanel = false; this.publishBack(); },
+        onAction: (): void => { this.grouping.closeGroupPanel(); this.publishBack(); },
       }).layoutWeight(1);
     }.width('100%').padding({ left: 16, right: 16, top: 12 });
   }
@@ -3090,7 +2945,7 @@ export struct SourceJourneySurface {
           busy: this.busy || this.snapshot().original?.blocked === true,
           catalog: this.snapshot().catalog,
           groupSummary: this.groupSheetSummary(),
-          selectionCount: this.selection.length,
+          selectionCount: this.grouping.selection.length,
           acceptsAction: (): boolean => this.acceptsAction(),
           onOpenGroupEditor: (groupId: string, nameDraft: string): void => this.openGroupEditor(groupId, nameDraft),
           onMutateGroup: (action: SourceGroupAction, groupId?: string, nameDraft?: string): void =>
@@ -3115,7 +2970,7 @@ export struct SourceJourneySurface {
           acceptsAction: (): boolean => this.acceptsAction(),
           runTask: (action: (host: SourceOrchestrator) => Promise<void>): Promise<void> => this.run(action),
           captureImportSearchAction: this.captureImportSearchAction,
-          onPendingImport: (target: ImportRecoveryTarget): void => { this.importRecovery = target; },
+          onPendingImport: (target: SourceImportRecoveryTarget): void => { this.recoveryState.registerImportRecovery(target); },
           offerSearchAction: $$.passive === true
             ? (_action: (() => void) | undefined): void => {}
             : (action: (() => void) | undefined): void => this.presentation.offerSearchAction(this.identity, action),
@@ -3141,22 +2996,21 @@ export struct SourceJourneySurface {
           onCheckSubscriptions: (rows: ManagedRuleSubscription[]): void => this.checkSubscriptions(rows),
           onRetryLoad: (): void => { void this.host()?.loadSubscriptions(this.identity, this.snapshot().statusRevision); },
         });
-      } else if ($$.pane === 'review' && this.reviews.length > 0) {
+      } else if ($$.pane === 'review' && this.subscriptions.reviews.length > 0) {
         SourceSubscriptionReviewPane({
           scroller: this.detailScroller, onDetailScroll: (): void => this.updateTopFade(this.detailScroller),
           reduceMotion: this.reduceMotion, scrollCancelSeq: this.scrollCancelSeq,
           scheme: this.scheme,
           busy: this.busy,
           identity: this.identity,
-          reviews: this.reviews,
+          reviews: this.subscriptions.reviews,
           host: (): SourceOrchestrator | undefined => this.host(),
           isCurrent: (): boolean => this.current(),
           acceptsAction: (): boolean => this.acceptsAction(),
           runTask: (action: (host: SourceOrchestrator) => Promise<void>): Promise<void> => this.run(action),
           onReviewApplied: (planId: string, outcome: SourceSubscriptionApplyOutcome): void => {
-            const next = sourceReviewsAfterApply(this.reviews, planId, outcome);
+            const next = this.subscriptions.afterApply(planId, outcome);
             if (next === undefined) return;
-            this.reviews = next;
             if (next.length === 0) this.setPane('subscriptions');
           },
         });
@@ -3260,7 +3114,7 @@ export struct SourceJourneySurface {
 
   private recoverySurfaceVisible(): boolean {
     return this.appForeground && this.current() && !this.paneMoving &&
-      !this.headerObscured() && !this.more && !this.groupPanel && !this.quickGroupCreateOpen &&
+      !this.headerObscured() && !this.more && !this.grouping.groupPanel && !this.grouping.quickGroupCreateOpen &&
       this.rowActionSource === undefined;
   }
 
@@ -3279,29 +3133,18 @@ export struct SourceJourneySurface {
   }
 
   private recoveryRef(): SourceRecoveryRef {
-    return { identity: this.identity, pane: this.pane, operationId: this.recoveryNotice().operationId };
+    return this.recoveryState.ref(this.identity, this.pane, this.recoveryNotice().operationId);
   }
 
   private async recoverOriginal(ref: SourceRecoveryRef, generation: number, retry: boolean): Promise<void> {
-    const visible = (): boolean => {
-      return this.activeRecovery === ref && this.identity === ref.identity && this.pane === ref.pane &&
-        this.recoverySurfaceVisible();
-    };
-    if (!this.acceptsAction() || !visible()) return;
-    this.recovering = { operationId: ref.operationId, retry };
-    try {
-      const target = this.importRecovery;
-      const current = (): boolean => target === this.importRecovery && target?.current(ref.operationId) === true;
-      await this.run(async (host): Promise<void> => {
-        const receipt = await host.loadOriginal(ref.identity, retry, ref.operationId, generation, visible, current);
-        if (receipt !== undefined && current()) {
-          this.importRecovery = undefined;
-          target?.present(receipt);
-        }
-      });
-    } finally {
-      if (this.mounted) this.recovering = undefined;
-    }
+    await this.recoveryState.recoverOriginal(ref, generation, retry, {
+      identity: (): string => this.identity,
+      pane: (): string => this.pane,
+      acceptsAction: (): boolean => this.acceptsAction(),
+      recoverySurfaceVisible: (): boolean => this.recoverySurfaceVisible(),
+      mounted: (): boolean => this.mounted,
+      run: (action: (host: SourceOrchestrator) => Promise<void>): Promise<void> => this.run(action),
+    });
   }
 
   @Builder
@@ -3310,15 +3153,15 @@ export struct SourceJourneySurface {
       ReaderRecoveryNotice({
         tag: '核对上次操作', view: this.recoveryView(), maxHeightVp: this.recoveryHeight,
         actionLabel: '核对结果', secondaryActionLabel: this.recoveryNotice().secondaryActionLabel,
-        busy: this.recovering?.operationId === ref.operationId && this.recovering?.retry === false,
-        secondaryBusy: this.recovering?.operationId === ref.operationId && this.recovering?.retry === true,
+        busy: this.recoveryState.recovering?.operationId === ref.operationId && this.recoveryState.recovering?.retry === false,
+        secondaryBusy: this.recoveryState.recovering?.operationId === ref.operationId && this.recoveryState.recovering?.retry === true,
         actionEnabled: !this.busy && !this.recoveryNotice().originalBusy,
         secondaryActionEnabled: !this.busy && !this.recoveryNotice().originalBusy,
         onReconcile: (generation: number): void => { void this.recoverOriginal(ref, generation, false); },
         onSecondaryAction: (generation: number): void => { void this.recoverOriginal(ref, generation, true); },
       })
-        .onAppear((): void => { this.activeRecovery = ref; })
-        .onDisAppear((): void => { if (this.activeRecovery === ref) this.activeRecovery = undefined; })
+        .onAppear((): void => { this.recoveryState.setActiveRecovery(ref); })
+        .onDisAppear((): void => { this.recoveryState.clearActiveRecovery(ref); })
         .hitTestBehavior(HitTestMode.Default)
         .onTouch((event: TouchEvent): void => event.stopPropagation());
     }, (ref: SourceRecoveryRef): string => JSON.stringify([ref.identity, ref.pane, ref.operationId]));
@@ -3421,19 +3264,20 @@ export struct SourceJourneySurface {
     Stack({ alignContent: Alignment.Center }) {
       SourceJourneyPageChrome({
         scheme: this.scheme, reduceMotion: this.reduceMotion,
-        title: this.batch && (this.pane === 'catalog' || this.pane === 'group-detail') ?
-          `已选 ${this.selection.length} 项` : this.title(),
+        title: this.grouping.batch && (this.pane === 'catalog' || this.pane === 'group-detail') ?
+          `已选 ${this.grouping.selection.length} 项` : this.title(),
         showBack: !this.embeddedWide || this.pane !== 'catalog',
         expandedLayout: this.expandedLayout, nativeTitle: this.nativeSecondaryTitle(), secondaryChrome: this.secondaryChrome,
         topSafeInset: this.headerTopSafeInset, bottomSafeInset: this.bottomSafeInset(),
         leftSafeInset: readerInteractiveSafeLeft(ReaderWindowCoordinator.metrics()),
         rightSafeInset: readerInteractiveSafeRight(ReaderWindowCoordinator.metrics()),
-        menuId: resolveSourceCatalogLayerInteractive(this.pane, 'catalog', this.paneMoving) && !this.batch ? `${this.focus}:tools:header` : '',
-        menuEnabled: resolveSourceCatalogLayerInteractive(this.pane, 'catalog', this.paneMoving) && !this.groupPanel && this.footerEnabled('more'),
-        batchMode: this.batch && (this.pane === 'catalog' || this.pane === 'group-detail'),
-        batchAllSelected: this.visibleCount > 0 && this.selection.length >= this.visibleCount,
+        menuId: resolveSourceCatalogLayerInteractive(this.pane, 'catalog', this.paneMoving) && !this.grouping.batch ? `${this.focus}:tools:header` : '',
+        menuEnabled: resolveSourceCatalogLayerInteractive(this.pane, 'catalog', this.paneMoving) && !this.grouping.groupPanel &&
+          this.footerEnabled('more'),
+        batchMode: this.grouping.batch && (this.pane === 'catalog' || this.pane === 'group-detail'),
+        batchAllSelected: this.visibleCount > 0 && this.grouping.selection.length >= this.visibleCount,
         batchSelectAllEnabled: this.footerEnabled('all'),
-        menuVisible: this.more && resolveSourceCatalogLayerInteractive(this.pane, 'catalog', this.paneMoving) && !this.batch,
+        menuVisible: this.more && resolveSourceCatalogLayerInteractive(this.pane, 'catalog', this.paneMoving) && !this.grouping.batch,
         inputEnabled: this.inputEnabled, contentCovered: this.headerObscured(),
         topFadeProgress: this.topFadeProgress,
         onBack: (): void => { if (this.current() && !this.consumeBack()) this.onBack(); },
@@ -3455,7 +3299,8 @@ export struct SourceJourneySurface {
         onRequestClose: (): void => { this.rowActionSource = undefined; this.publishBack(); },
       });
       ReaderBottomSheet({
-        visible: this.more && resolveSourceCatalogLayerInteractive(this.pane, 'catalog', this.paneMoving) && !this.batch && this.current(),
+        visible: this.more && resolveSourceCatalogLayerInteractive(this.pane, 'catalog', this.paneMoving) &&
+          !this.grouping.batch && this.current(),
         specId: 'bookshelf-book-action',
         nativeId: 'reader-source-more-sheet',
         scheme: this.scheme,
@@ -3467,7 +3312,8 @@ export struct SourceJourneySurface {
         onRequestClose: (): void => { this.more = false; this.publishBack(); },
       });
       ReaderBottomSheet({
-        visible: this.groupPanel && resolveSourceCatalogLayerInteractive(this.pane, 'catalog', this.paneMoving) && this.current(),
+        visible: this.grouping.groupPanel && resolveSourceCatalogLayerInteractive(this.pane, 'catalog', this.paneMoving) &&
+          this.current(),
         specId: 'download-sheet',
         nativeId: 'reader-source-filter-sheet',
         scheme: this.scheme,
@@ -3482,9 +3328,9 @@ export struct SourceJourneySurface {
         header: (): void => { this.groupSelectorSheetHeader(); },
         content: (): void => { this.groupSelectorSheetBody(); },
         footer: (): void => { this.groupSelectorSheetFooter(); },
-        onRequestClose: (): void => { this.groupPanel = false; this.publishBack(); },
+        onRequestClose: (): void => { this.grouping.closeGroupPanel(); this.publishBack(); },
       });
-      if (this.quickGroupCreateOpen) {
+      if (this.grouping.quickGroupCreateOpen) {
         ReaderDialogHost({
           transitionSubject: 'source-filter-group-create',
           scrimTransition: readerDialogScrimTransition(this.reduceMotion),
@@ -3498,20 +3344,20 @@ export struct SourceJourneySurface {
         });
       }
       SourceCheckSheet({
-        visible: this.checkIds.length > 0 && this.current(),
+        visible: this.checkPanel.isOpen() && this.current(),
         scheme: this.scheme,
         reduceMotion: this.reduceMotion,
         busy: this.busy,
         blocked: this.snapshot().original?.blocked === true,
         identity: this.identity,
-        checkIds: this.checkIds,
+        checkIds: this.checkPanel.ids,
         sources: this.snapshot().sources,
         errorMessage: this.error,
         host: (): SourceOrchestrator | undefined => this.host(),
         isCurrent: (): boolean => this.current(),
         acceptsAction: (): boolean => this.acceptsAction(),
         onError: (message: string): void => { this.error = message; },
-        onTogglingChange: (toggling: boolean): void => { this.checkBusy = toggling; },
+        onTogglingChange: this.checkPanel.togglingHandler(),
         onClose: (): void => this.closeCheck(),
       });
       if (this.editingGroup !== undefined) {

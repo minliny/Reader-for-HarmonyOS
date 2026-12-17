@@ -339,12 +339,10 @@ export interface ReaderPlaybackAndControlInputs extends ReaderSessionInputs<Read
   readonly localSourceId: string;
 }
 // The mounted reading surface reads renderState and hands its resources to the control directory session frame.
-export interface ReaderReadingSurfaceInputs extends ReaderControlDirectoryInputs {}
-
 // ArkTS requires the full session to explicitly implement each controller's input.
 export interface ReadingSessionResources extends ReaderPaginationInputs, ReaderPageChromeInputs,
   ReaderViewportInputs, ReaderAuxiliaryInputs, ReaderPageTurnInputs, ReaderControlDirectoryInputs,
-  ReaderChapterSessionInputs, ReaderPlaybackAndControlInputs, ReaderReadingSurfaceInputs {
+  ReaderChapterSessionInputs, ReaderPlaybackAndControlInputs {
   readonly route: ReadingSessionRoute;
   readonly shared: ReadingSessionSharedActors;
 }

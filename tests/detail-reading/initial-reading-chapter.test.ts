@@ -38,13 +38,16 @@ function restored(chapterIndex: number, chapterOffset: number, presentationPendi
   };
 }
 
-function snapshot(progress: LocalReadingProgressState = restored(5, 2)): ReadingEntrySnapshot {
+let snapshotOwnerEpoch = 0;
+
+function snapshot(progress: LocalReadingProgressState = restored(5, 2),
+  ownerEpoch = snapshotOwnerEpoch): ReadingEntrySnapshot {
   return {
     chapter: { sourceId: 'local', bookId: 'book', chapterIndex: 5, chapterTitle: 'Chapter',
       chapterUrl: undefined, content: 'BCD', images: [], extractionVia: 'local', contentVersion: 'hash',
       bodyVersion: 'body', processingVersion: 'processing',
       documentRange: { startScalar: 1, endScalar: 4, totalScalars: 6 } },
-    progress, requestedScalar: 2, resumeOnly: true, isCurrent: () => true,
+    progress, requestedScalar: 2, resumeOnly: true, isCurrent: () => ownerEpoch === snapshotOwnerEpoch,
   };
 }
 
@@ -200,6 +203,30 @@ test('a returned snapshot that is no longer current alone falls back to the full
     },
   }));
   assert.deepEqual(events, ['toc', 'admit full', 'restore', 'open']);
+});
+
+test('a snapshot captured before the owner epoch advanced alone falls back to the full directory', async () => {
+  const captured = snapshot();
+  snapshotOwnerEpoch += 1;
+  try {
+    const events: string[] = [];
+    const session = gateway({ loadEntrySnapshot: async () => captured });
+    await loadInitialReading(12, host({
+      activeGateway: () => session,
+      loadToc: async () => { events.push('toc'); return toc; },
+      admitFullToc: () => { events.push('admit full'); },
+      admitSnapshotToc: () => { events.push('admit snapshot'); return true; },
+      restoreProgress: (progress) => { assert.equal(progress, missing); events.push('restore'); },
+      openInitialChapter: async (request) => {
+        assert.equal(request.chapterIndex, 5);
+        assert.equal(request.offset, undefined);
+        events.push('open');
+      },
+    }));
+    assert.deepEqual(events, ['toc', 'admit full', 'restore', 'open']);
+  } finally {
+    snapshotOwnerEpoch -= 1;
+  }
 });
 
 test('an expired prepared session retires before rebuilding and reuses the original layout barrier', async () => {

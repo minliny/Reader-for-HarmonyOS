@@ -30,12 +30,12 @@ const { SourceSwitchHost } =
 const { flushRegisteredLibraryCaches } = await import('../../entry/src/main/ets/app/ReaderLibraryActivationRegistry.ts');
 hooks.deregister();
 
-function observeSwitch(effect: SourceSwitchLease['effect'] = () => {}) {
+function observeSwitch(isCurrent: () => boolean, effect: SourceSwitchLease['effect'] = () => {}) {
   let listener: SourceSwitchLease['changed'] | undefined;
   let effectListener: SourceSwitchLease['effect'] | undefined;
   let latest: SourceSwitchSnapshot | undefined;
   const lease: SourceSwitchLease = {
-    isCurrent: () => true,
+    isCurrent: () => isCurrent(),
     changed(snapshot) {
       latest = snapshot;
       listener?.(snapshot);
@@ -163,7 +163,7 @@ async function fixture(t: TestContext) {
   const host = SourceSwitchHost.forRuntime(runtime as never);
   t.after(() => { runtime.__current = false; host.retire(); });
   const effects: Parameters<SourceSwitchLease['effect']>[0][] = [];
-  const view = observeSwitch(effect => effects.push(effect));
+  const view = observeSwitch(() => Boolean(runtime.__current), effect => effects.push(effect));
   async function open(owner = host, opening = context) {
     const snapshot = await view.afterChange(() => assert.equal(owner.open(opening, view.lease), true),
       cachedCandidates, 'eligible picker candidates');
@@ -184,6 +184,15 @@ async function fixture(t: TestContext) {
     calls(method: string) { return requests.filter(request => request.method === method).map(request => request.params); },
   };
 }
+
+test('a lease whose own owner check fails alone cannot open a switch', async t => {
+  const f = await fixture(t);
+  const staleLease: SourceSwitchLease = { ...f.view.lease, isCurrent: () => false };
+  assert.equal(f.host.open(f.context, staleLease), false);
+  assert.equal(f.host.current().visible, false);
+  assert.deepEqual(f.effects, []);
+  assert.deepEqual(f.calls('source.switch.commit'), []);
+});
 
 test('lost commit ACK is recovered by the exact operation ID and payload, and canonical reading finalizes it', async t => {
   const f = await fixture(t);

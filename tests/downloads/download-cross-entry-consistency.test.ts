@@ -56,6 +56,11 @@ const { ReaderRuntimeDownloadsBridge } = await import('../../entry/src/main/ets/
 const { ReaderDirectoryOperations } = await import('../../entry/src/main/ets/features/reading/presentation/ReaderDirectoryOperations.ts');
 const { SharedDownloadPresentation } = await import('../../entry/src/main/ets/features/downloads/presentation/SharedDownloadPresentation.ets');
 const { SharedDownloadCoordinator } = await import('../../entry/src/main/ets/features/downloads/application/SharedDownloadCoordinator.ts');
+const { createReadingDownloadServices } = await import(
+  '../../entry/src/main/ets/features/reading/application/ReadingDownloadServices.ts'
+);
+const { setDefaultDownloadReadingServices } = await import('../helpers/download-runtime-ports-fixture.ts');
+setDefaultDownloadReadingServices(createReadingDownloadServices());
 hooks.deregister();
 
 type Cli = Awaited<ReturnType<typeof createRealCoreCliRuntime>>;

@@ -42,11 +42,18 @@ const { ReaderRuntimeDownloadsBridge } = await import('../../entry/src/main/ets/
 const { ReadingRecordGateway } = await import('../../entry/src/main/ets/features/reading/application/ReadingRecordGateway.ts');
 const { ReadingLegacyProgressRecovery } = await import('../../entry/src/main/ets/features/reading/application/ReadingLegacyProgressDrain.ts');
 const { ReaderRuntimeOwner: Owner } = await import('../../entry/src/main/ets/app/ReaderRuntimeOwner');
+const { createReadingDownloadServices } = await import(
+  '../../entry/src/main/ets/features/reading/application/ReadingDownloadServices.ts'
+);
+const { setDefaultDownloadReadingServices } = await import('../helpers/download-runtime-ports-fixture.ts');
+setDefaultDownloadReadingServices(createReadingDownloadServices());
 hooks.deregister();
+
+let preparationContextCurrent = true;
 
 function makeContext(overrides: Partial<ReadingPreparationContext> = {}): ReadingPreparationContext {
   return {
-    isCurrent: () => true,
+    isCurrent: () => preparationContextCurrent,
     foreground: () => true,
     shelfVisible: () => true,
     readingActive: () => false,
@@ -96,6 +103,13 @@ test('R34: preparationVisibilityChanged calls setReadingPreparationContext once 
     { foreground: true, catalogAllowed: true },
     { foreground: true, catalogAllowed: false },
   ]);
+  preparationContextCurrent = false;
+  try {
+    host.preparationVisibilityChanged(makeContext({ foreground: () => false }), shared);
+    assert.equal(calls.length, 2, 'stale preparation context cannot publish a visibility transition');
+  } finally {
+    preparationContextCurrent = true;
+  }
   await owner.close();
   host.preparationVisibilityChanged(makeContext({ foreground: () => true }), shared);
   assert.equal(calls.length, 2, 'retired owner cannot publish a third visibility transition');
@@ -363,8 +377,10 @@ function makeBackgroundPorts(
   coreRuntime: ReturnType<typeof makeCoreRuntime>,
   spy: BackgroundSpy,
   downloads: unknown,
-  options: { hasPublicFixture?: boolean } = {},
+  options: { hasPublicFixture?: boolean; activationCurrent?: () => boolean } = {},
 ) {
+  const activationCurrent = options.activationCurrent ?? (() => true);
+  const generation = 7;
   return {
     scheduler,
     runtime: coreRuntime as never,
@@ -391,7 +407,10 @@ function makeBackgroundPorts(
     onBundledSourcesChanged: () => {},
     fixtures: { allowsBundledSources: () => true, hasPublicFixture: () => options.hasPublicFixture === true },
     downloads: downloads as never,
-    activation: { isCurrent: () => true, generation: () => 7 },
+    activation: {
+      isCurrent: (candidate?: number) => activationCurrent() && (candidate === undefined || candidate === generation),
+      generation: () => generation,
+    },
     ready: () => true,
     current: () => true,
     readingRecordCurrent: () => true,
@@ -463,6 +482,41 @@ test('R34: background owner starts once, preserves order, and stops safely', asy
   await scheduler.drain();
   assert.equal(spy.record, 2);
   assert.equal(spy.stop, 1);
+});
+
+test('T12: a retired activation generation alone stops legacy progress recovery before reading storage', async (t) => {
+  const spy = createBackgroundSpy();
+  const restoreInstrumentation = instrumentBackgroundOwner(spy);
+  const previousPrefsTest = (globalThis as Record<string, unknown>)['__strictPrefsTest'];
+  (globalThis as Record<string, unknown>)['__strictPrefsTest'] = {
+    storeOverride(_context: unknown, name: string) {
+      if (String(name).endsWith('reader_read_record_host_v1')) spy.recordPreferencesOpened += 1;
+      return undefined;
+    },
+  };
+  (globalThis as Record<string, unknown>)['__wb03BackgroundFsHooks'] = {
+    beforeReadText(target: string) {
+      if (String(target).endsWith('reader-progress-pending-v1.json')) spy.legacyProgressReads += 1;
+    },
+  };
+  const coreRuntime = makeCoreRuntime(spy);
+  const bridge = makeDownloadsBridge(coreRuntime, spy);
+  const scheduler = new ReaderBackgroundTaskCoordinator();
+  t.after(async () => {
+    restoreInstrumentation();
+    if (previousPrefsTest === undefined) delete (globalThis as Record<string, unknown>)['__strictPrefsTest'];
+    else (globalThis as Record<string, unknown>)['__strictPrefsTest'] = previousPrefsTest;
+    delete (globalThis as Record<string, unknown>)['__wb03BackgroundFsHooks'];
+    await bridge.closeCoordinator();
+  });
+  const background = new ReaderBackgroundTasks(
+    makeBackgroundPorts(scheduler, coreRuntime, spy, bridge, { activationCurrent: () => false }) as never,
+  );
+  background.start({} as never);
+  await scheduler.drain();
+  assert.equal(spy.legacy, 0, 'a retired activation generation alone cannot start legacy progress recovery');
+  assert.equal(spy.legacyProgressReads, 0, 'a retired activation generation alone cannot read legacy progress storage');
+  await background.stop();
 });
 
 test('T12: bypassing real ReaderRuntimeDownloadsBridge recovery fails real recovery assertions', async (t) => {
