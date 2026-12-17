@@ -82,12 +82,15 @@ function result(method: string, requestId: number, data: JsonObject = {}): Reade
 }
 
 test('runtime startup dispatches one Host capability registration after reading Core capabilities', async (t) => {
-  for (const httpTimeout of [false, true]) await t.test(`HTTP timeout extension ${httpTimeout ? 'available' : 'absent'}`, async () => {
+  for (const [httpTimeout, coverTransfer] of [[false, false], [true, false], [false, true], [true, true]])
+    await t.test(`HTTP timeout ${httpTimeout}; cover transfer ${coverTransfer}`, async () => {
     const identity = { format: 'reader.storage-bootstrap-identity', version: 1, buildId: '1'.repeat(64),
       contractSha256: '2'.repeat(64), coreInputFingerprint: '3'.repeat(64) };
     const buildIdentity = { schemaVersion: 1, buildId: identity.buildId, gitCommit: 'unknown', gitDirty: false,
       cargoLockSha256: '4'.repeat(64), protocolSha256: '5'.repeat(64), rustProfile: 'test' };
-    const coreCapabilities = httpTimeout ? ['host.http.timeout.v1'] : [];
+    const coreCapabilities: string[] = [];
+    if (httpTimeout) coreCapabilities.push('host.http.timeout.v1');
+    if (coverTransfer) coreCapabilities.push('cover.decode.transfer.v1');
     const hostCapabilities = ['http.execute'];
     const sent: ReaderCoreCommand[] = [];
     let resets = 0;
@@ -124,8 +127,11 @@ test('runtime startup dispatches one Host capability registration after reading 
         assert.deepEqual(startup.capabilities, coreCapabilities);
         assert.equal(resets, 0);
         assert.deepEqual(sent.map(command => command.method), ['core.info', 'runtime.setHostCapabilities', 'source.switch.recover']);
+        const expectedExtensions: string[] = [];
+        if (httpTimeout) expectedExtensions.push('http.execute.timeoutMs.v1');
+        if (coverTransfer) expectedExtensions.push('cover.decode.transfer.v1');
         assert.deepEqual(sent[1].params, { capabilities: hostCapabilities, platform: 'harmonyos',
-          ...(httpTimeout ? { extensions: ['http.execute.timeoutMs.v1'] } : {}) });
+          ...(expectedExtensions.length > 0 ? { extensions: expectedExtensions } : {}) });
       } finally {
         startup.runtime.close();
       }
@@ -146,7 +152,10 @@ test('real Core RPC accepts startup Host capabilities and reports an empty sourc
           'cookie.get', 'cookie.set', 'webview.evaluateJavaScript', 'browser.interactive', 'captcha.verify', 'source.action',
         ];
         const params: JsonObject = { capabilities, platform: 'harmonyos' };
-        if (cli.supportsCoreCapability('host.http.timeout.v1')) params['extensions'] = ['http.execute.timeoutMs.v1'];
+        const extensions: string[] = [];
+        if (cli.supportsCoreCapability('host.http.timeout.v1')) extensions.push('http.execute.timeoutMs.v1');
+        if (cli.supportsCoreCapability('cover.decode.transfer.v1')) extensions.push('cover.decode.transfer.v1');
+        if (extensions.length > 0) params['extensions'] = extensions;
         const registration = await cli.request('runtime.setHostCapabilities', params);
         assert.deepEqual(registration.data, { applied: true, capabilities: capabilities.length, lanes: 0 });
         const recovery = await cli.request('source.switch.recover');

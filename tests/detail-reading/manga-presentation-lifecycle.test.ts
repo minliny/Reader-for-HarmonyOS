@@ -144,6 +144,8 @@ test('MangaBookPresentation.resetForOwner clears matching owner state, bumps rev
 test('ReaderRuntimeOwner resets MangaBookPresentation on library activation cache reset and on closeRuntime', async () => {
   const owner = ReaderRuntimeOwner.install({ filesDir: '/tmp/manga-pres-test' } as never);
   try {
+    assert.equal(ReaderRuntimeOwner.install({ filesDir: '/tmp/manga-pres-test' } as never), owner);
+    assert.equal(ReaderRuntimeOwner.install({ filesDir: '/tmp/manga-pres-test', cacheDir: '   ' } as never), owner);
     MangaBookPresentation.useOwner(owner);
     assert.equal(MangaBookPresentation.admitProgress('s', 'b', {
       location: {

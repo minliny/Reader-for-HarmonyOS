@@ -16,10 +16,11 @@ import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../../commo
 import { remoteReadingFailureKindOf } from '../../../common/reading/RemoteContentAdmission';
 import type { RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
 import type { SourceSwitchPanelState } from '../../../common/SourceSwitchPresentationState';
+import { sourceSwitchDiscoveryState } from '../../../common/SourceSwitchPresentationState';
 import { buildSourceSwitchCommitParams, listPendingSwitches, retainSourceSwitchSearchTiming, rollbackSwitch,
   sourceSwitchCandidateKey, sourceSwitchIsAlternative, SourceSwitchGateway,
   type PendingSourceSwitch, type SourceSwitchCandidate, type SourceSwitchCommitOutcome, type SourceSwitchCommitParams, type SourceSwitchSweepProgress,
-  type SourceSwitchProbeQuery, type SourceSwitchTransactionProjection } from './SourceSwitchGateway';
+  type SourceSwitchProbeQuery, type SourceSwitchTransactionProjection, type DiscoverySkippedSource } from './SourceSwitchGateway';
 
 interface SourceSwitchCommand extends SourceSwitchCommitParams { operationId: string; sequence: number; }
 
@@ -253,8 +254,11 @@ export class SourceSwitchHost {
     if (!this.currentScope(scopeId) || !this.snapshot.visible || this.busyOrUnknown()) return;
     this.generation += 1; this.stopDiscovery();
     const state = this.snapshot.state;
+    const skipped = state.kind === 'candidates' || state.kind === 'empty' ? state.skippedSources : undefined;
     this.patch({ state: state.kind === 'candidates' ?
-      { kind: 'candidates', candidates: state.candidates, allowCachedLatency: state.allowCachedLatency, refreshing: false, stopped: true } : { kind: 'empty', stopped: true } });
+      { kind: 'candidates', candidates: state.candidates, allowCachedLatency: state.allowCachedLatency, refreshing: false, stopped: true,
+        ...(skipped === undefined ? {} : { skippedSources: skipped }) } :
+      { kind: 'empty', stopped: true, ...(skipped === undefined ? {} : { skippedSources: skipped }) } });
     this.publish();
   }
 
@@ -674,11 +678,12 @@ export class SourceSwitchHost {
       ? this.snapshot.state.candidates.map(retainSourceSwitchSearchTiming) : [];
     const immediate = force ? previous : known().filter((row: SourceSwitchCandidate): boolean => this.gateway.admitsCandidate(row, context.query));
     const publish = (rows: SourceSwitchCandidate[], refreshing: boolean, sweep?: SourceSwitchSweepProgress,
-      error?: string, allowCachedLatency: boolean = false): void => {
+      error?: string, allowCachedLatency: boolean = false,
+      skippedSources?: DiscoverySkippedSource[]): void => {
       if (!current()) return;
-      const state: SourceSwitchPanelState = rows.length > 0
-        ? { kind: 'candidates', candidates: rows, refreshing, sweep, refreshError: error, allowCachedLatency }
-        : refreshing ? { kind: 'discovering', sweep } : error === undefined ? { kind: 'empty' } : { kind: 'discoveryError', message: error };
+      const state: SourceSwitchPanelState = sourceSwitchDiscoveryState({
+        candidates: rows, skippedSources, refreshing, sweep, refreshError: error, allowCachedLatency,
+      });
       this.patch({ state });
       this.publish();
     };
@@ -692,16 +697,19 @@ export class SourceSwitchHost {
       const cached = await this.gateway.loadCachedCandidates(query, current, known());
       if (!current()) return;
       let rows = cached;
-      let error: string | undefined;
+      let skippedSources: DiscoverySkippedSource[] = [];
       let allowCachedLatency = !force && cached.some(sourceSwitchIsAlternative);
       if (!allowCachedLatency) {
-        const progress = (values: SourceSwitchCandidate[], sweep?: SourceSwitchSweepProgress): void => publish(values, true, sweep);
+        const progress = (values: SourceSwitchCandidate[], sweep?: SourceSwitchSweepProgress): void =>
+          publish(values, true, sweep, undefined, false, skippedSources);
         const outcome = await this.gateway.refreshCandidates(query, current, progress, cached, force);
         if (!current()) return;
-        if (outcome.kind === 'sources') rows = outcome.candidates;
-        if ((outcome.incompleteSourceCount ?? 0) > 0) error = '部分书源未能确认后续结果，请重试或调整书源。';
+        if (outcome.kind === 'sources') {
+          rows = outcome.candidates;
+          skippedSources = outcome.skippedSources ?? [];
+        }
       }
-      publish(rows, false, undefined, error, allowCachedLatency);
+      publish(rows, false, undefined, undefined, allowCachedLatency, skippedSources);
       // Each acquisition publication can upgrade a visible result to current
       // directory or readable evidence. Coalesce work until the current read ends.
       let reading = false, dirty = false;
@@ -715,7 +723,7 @@ export class SourceSwitchHost {
           const state = this.snapshot.state;
           if (state.kind === 'candidates') for (const row of state.candidates) merged.set(sourceSwitchCandidateKey(row.sourceId, row.bookUrl), row);
           for (const row of latest) merged.set(sourceSwitchCandidateKey(row.sourceId, row.bookUrl), row);
-          publish(Array.from(merged.values()), false, undefined, error, allowCachedLatency);
+          publish(Array.from(merged.values()), false, undefined, undefined, allowCachedLatency, skippedSources);
         }).catch((): void => { /* The admitted sweep remains actionable until another publication. */ }).finally((): void => {
           reading = false;
           if (dirty) { dirty = false; refresh(); }

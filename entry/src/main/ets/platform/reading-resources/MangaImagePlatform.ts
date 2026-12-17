@@ -1,6 +1,7 @@
 import { image } from '@kit.ImageKit';
 import { AsyncSerialLane } from '../../common/AsyncSerialLane';
 import { publishCoreResponseAsset } from '../network/HttpTransportPolicy';
+import { CoverDecodeTransferStore } from './CoverDecodeTransferStore';
 import type { JsonObject, ReaderCoreAssetBridge, ReaderCoreErrorEvent, ReaderCoreHostRequestEvent, ReaderCoreResultEvent } from '@reader/core-harmony';
 import type { MangaImageMetadataProof, MangaImageDecodeProfile } from './ReadingBodyImageHost';
 
@@ -20,6 +21,13 @@ interface ImageTransfer {
   priority?: MangaGraphicsPriority;
   failure?: Error;
 }
+interface CoverTransfer {
+  transferId: string;
+  requestId?: number;
+  limit?: number;
+  phase: 'fetching' | 'uploading' | 'uploaded' | 'downloading' | 'complete';
+  failure?: Error;
+}
 export interface MangaImageDecodeTransport {
   fetch(request: JsonObject, current: () => boolean, maxBytes: number): Promise<Uint8Array>;
 }
@@ -27,6 +35,9 @@ type ImageRpc = (params: JsonObject) => Promise<ReaderCoreResultEvent>;
 
 function requireImageCurrent(current: () => boolean): void {
   if (!current()) throw new Error('MANGA_DECODE_CANCELLED');
+}
+function requireCoverCurrent(current: () => boolean): void {
+  if (!current()) throw new Error('COVER_DECODE_CANCELLED');
 }
 function decodeProfile(raw: unknown): MangaImageDecodeProfile | undefined {
   if (raw === undefined) return undefined;
@@ -51,7 +62,9 @@ function decodeError(error: unknown): unknown {
 /** One owner admits the pinned Core asset phases and the matching receipts. */
 export class MangaImageTransferHost {
   static readonly instance: MangaImageTransferHost = new MangaImageTransferHost();
+  readonly coverStore: CoverDecodeTransferStore = new CoverDecodeTransferStore();
   private readonly pending: Map<string, ImageTransfer> = new Map<string, ImageTransfer>();
+  private readonly coverPending: Map<string, CoverTransfer> = new Map<string, CoverTransfer>();
   private sequence: number = 0;
   private async use<T>(transfer: ImageTransfer, run: (id: string) => Promise<T>): Promise<T> {
     requireImageCurrent(transfer.current);
@@ -99,11 +112,34 @@ export class MangaImageTransferHost {
   cancel(event: ReaderCoreHostRequestEvent): void {
     const id = event.params['transferId'];
     if (typeof id !== 'string') return;
+    const cover = this.coverPending.get(id);
+    if (cover !== undefined && (cover.requestId === undefined || cover.requestId === event.requestId)) {
+      this.coverPending.delete(id);
+    }
     const owner = this.pending.get(id);
     if (owner?.requestId === undefined || owner.requestId === event.requestId) this.pending.delete(id);
   }
+  /** Releases one cover slot when Core fails or cancels between the two host
+   * stages, or when the gateway/caller abandons the transfer. Deleting the map
+   * entry makes any in-flight stage check fail closed. */
+  releaseCoverPending(transferId: string): void {
+    const transfer = this.coverPending.get(transferId);
+    if (transfer === undefined) return;
+    this.coverPending.delete(transferId);
+    if (transfer.failure === undefined) transfer.failure = new Error('COVER_DECODE_CANCELLED');
+  }
+  /** Teardown release for every cover slot, including transfers with no active
+   * Core host request to cancel. */
+  releaseAllCoverPending(): void {
+    const transfers = Array.from(this.coverPending.values());
+    this.coverPending.clear();
+    for (const transfer of transfers) {
+      if (transfer.failure === undefined) transfer.failure = new Error('COVER_DECODE_CANCELLED');
+    }
+  }
   async handle(event: ReaderCoreHostRequestEvent, bridge: ReaderCoreAssetBridge, transport?: MangaImageDecodeTransport): Promise<JsonObject> {
     const { params, requestId } = event, id = params['transferId'], stage = params['stage'];
+    if (stage === 'coverInput' || stage === 'coverOutput') return this.handleCover(event, bridge, transport);
     const transfer = typeof id === 'string' ? this.pending.get(id) : undefined;
     if (transfer === undefined || (transfer.requestId !== undefined && transfer.requestId !== requestId)) throw new Error('MANGA_DECODE_OWNER');
     const current = (): boolean => this.owns(id, transfer);
@@ -183,6 +219,110 @@ export class MangaImageTransferHost {
     const failure = new Error('READING_IMAGE_DECODE_BUDGET');
     transfer.failure = failure;
     throw failure;
+  }
+  private coverOwns(id: string, transfer: CoverTransfer): boolean {
+    return this.coverPending.get(id) === transfer && transfer.failure === undefined;
+  }
+  private async handleCover(event: ReaderCoreHostRequestEvent, bridge: ReaderCoreAssetBridge,
+    transport?: MangaImageDecodeTransport): Promise<JsonObject> {
+    const { params, requestId } = event;
+    const stage = params['stage'];
+    const transferId = params['transferId'];
+    if (typeof transferId !== 'string' || transferId.trim().length === 0 || transferId.length > 128) {
+      throw new Error('COVER_DECODE_OWNER');
+    }
+    if (stage === 'coverInput') {
+      if (transport === undefined) throw new Error('COVER_DECODE_STAGE');
+      if (this.coverPending.has(transferId)) throw new Error('COVER_DECODE_OWNER');
+      if (this.coverPending.size >= 4) throw new Error('COVER_DECODE_CAPACITY');
+      const limit = params['maxBytes'];
+      if (limit !== MAX_BYTES && limit !== 8 * CHUNK) throw new Error('COVER_DECODE_STAGE');
+      if (typeof params['imageUrl'] !== 'string' || (params['imageUrl'] as string).trim().length === 0) {
+        throw new Error('COVER_DECODE_REQUEST');
+      }
+      const request = object(params['request'], 'COVER_DECODE_REQUEST');
+      if (!integer(event.operationId)) throw new Error('COVER_DECODE_OWNER');
+      const transfer: CoverTransfer = { transferId, requestId, limit, phase: 'fetching' };
+      this.coverPending.set(transferId, transfer);
+      const current = (): boolean => this.coverOwns(transferId, transfer);
+      let bytes: Uint8Array;
+      try {
+        bytes = await transport.fetch(request, current, limit);
+      } catch (error) {
+        if (this.coverPending.get(transferId) === transfer) this.coverPending.delete(transferId);
+        throw error;
+      }
+      try {
+        requireCoverCurrent(current);
+        if (bytes.length > limit) {
+          const failure = new Error('READING_IMAGE_DECODE_BUDGET');
+          transfer.failure = failure;
+          throw failure;
+        }
+        if (bytes.length === 0) throw new Error('COVER_DECODE_INPUT');
+        transfer.phase = 'uploading';
+        const operationId = event.operationId;
+        const assetId = await publishCoreResponseAsset({ bridge, requestId, operationId }, bytes,
+          (): void => requireCoverCurrent(current));
+        if (!current()) {
+          try { await bridge.release(requestId, operationId, assetId); }
+          catch (_) { /* Core teardown owns cleanup. */ }
+          throw new Error('COVER_DECODE_CANCELLED');
+        }
+        transfer.phase = 'uploaded';
+        return { assetId, operationId, bytes: bytes.length };
+      } catch (error) {
+        if (this.coverPending.get(transferId) === transfer) this.coverPending.delete(transferId);
+        throw error;
+      }
+    }
+    const transfer = this.coverPending.get(transferId);
+    if (transfer === undefined || transfer.requestId !== requestId) throw new Error('COVER_DECODE_OWNER');
+    if (stage !== 'coverOutput' || transfer.phase !== 'uploaded' || bridge.read === undefined) {
+      if (this.coverPending.get(transferId) === transfer) this.coverPending.delete(transferId);
+      throw new Error('COVER_DECODE_STAGE');
+    }
+    const asset = params['assetId'], operation = params['operationId'], count = params['bytes'];
+    if (!integer(asset) || !integer(operation) || !integer(count)) {
+      if (this.coverPending.get(transferId) === transfer) this.coverPending.delete(transferId);
+      throw new Error('COVER_DECODE_RECEIPT');
+    }
+    transfer.phase = 'downloading';
+    const current = (): boolean => this.coverOwns(transferId, transfer);
+    requireCoverCurrent(current);
+    let failed = false;
+    try {
+      if (transfer.limit === undefined || count > transfer.limit) {
+        const failure = new Error('READING_IMAGE_DECODE_BUDGET');
+        transfer.failure = failure;
+        throw failure;
+      }
+      const bytes = new Uint8Array(count);
+      for (let offset = 0; offset < count; offset += CHUNK) {
+        requireCoverCurrent(current);
+        const length = Math.min(CHUNK, count - offset);
+        const chunk = await bridge.read(requestId, operation, asset, offset, length);
+        if (chunk.length !== length) throw new Error('COVER_DECODE_OUTPUT_LENGTH');
+        bytes.set(chunk, offset);
+      }
+      requireCoverCurrent(current);
+      await this.coverStore.publish(transferId, bytes, current);
+      requireCoverCurrent(current);
+      transfer.phase = 'complete';
+      return { consumed: true, assetId: asset, bytes: count };
+    } catch (error) {
+      failed = true;
+      throw error;
+    } finally {
+      try { await bridge.release(requestId, operation, asset); }
+      catch (error) {
+        await this.coverStore.forget(transferId);
+        if (!failed) throw error;
+      } finally {
+        if (this.coverPending.get(transferId) === transfer) this.coverPending.delete(transferId);
+        if (failed) await this.coverStore.forget(transferId);
+      }
+    }
   }
 }
 /** DEBUG-only synchronous observation. Buffers are borrowed for the callback;

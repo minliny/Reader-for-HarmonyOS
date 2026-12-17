@@ -5,8 +5,10 @@ import { bookSearchDuration, readBookSearchTiming } from '../app/library/BookSea
 import type { ReaderSourceCategory } from './ReaderSourceCategoryTypes';
 import type { RemoteReadingBookSeed, RemoteReadingSession, RemoteReadingTocEntry } from './reading/ReadingFlowTypes';
 import type { RemoteReadingVariable } from './reading/RemoteReadingContract';
+import type { DiscoverySkippedSource } from './DiscoverySkippedSources';
 
 export { type RemoteReadingVariable, type RemoteReadingBookSeed, type RemoteReadingSession, type RemoteReadingTocEntry };
+export type { DiscoverySkippedSource };
 
 export const SOURCE_SWITCH_DISCOVERY_CONCURRENCY = 8;
 export const SOURCE_SWITCH_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
@@ -87,7 +89,8 @@ export function sourceSwitchIsAlternative(candidate: SourceSwitchCandidate): boo
 }
 
 export type SourceSwitchDiscoveryOutcome =
-  | { kind: 'sources'; candidates: SourceSwitchCandidate[]; incompleteSourceCount?: number }
+  | { kind: 'sources'; candidates: SourceSwitchCandidate[]; incompleteSourceCount?: number;
+    skippedSources?: DiscoverySkippedSource[] }
   | { kind: 'noSources'; incompleteSourceCount?: number };
 
 export type SourceSwitchTargetTocEntry = {

@@ -117,8 +117,15 @@ export async function startReaderCoreRuntime(params: ReaderRuntimeStartupParams)
       capabilities: params.capabilities,
       platform: 'harmonyos',
     };
+    const hostExtensions: string[] = [];
     if (parsedCapabilities.includes('host.http.timeout.v1')) {
-      hostCapabilities['extensions'] = ['http.execute.timeoutMs.v1'];
+      hostExtensions.push('http.execute.timeoutMs.v1');
+    }
+    if (parsedCapabilities.includes('cover.decode.transfer.v1')) {
+      hostExtensions.push('cover.decode.transfer.v1');
+    }
+    if (hostExtensions.length > 0) {
+      hostCapabilities['extensions'] = hostExtensions;
     }
     // Publish the negotiated extensions once. A second unconditional call
     // used to race the first before Core's capability list was known.

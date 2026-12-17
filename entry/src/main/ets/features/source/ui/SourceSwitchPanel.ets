@@ -10,6 +10,7 @@ import type { ReaderNavigationPreferences } from '../../../common/HarmonyCapabil
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import type { SourceSwitchCandidate } from '../../../common/SourceSwitchContracts';
 import type { SourceSwitchPanelState } from '../../../common/SourceSwitchPresentationState';
+import { discoverySkippedEmptyTitle, discoverySkippedSummary, type DiscoverySkippedSource } from '../../../common/DiscoverySkippedSources';
 import { bookSearchDuration as sourceSwitchSearchLatency } from '../../../app/library/BookSearchTiming';
 import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
@@ -441,6 +442,15 @@ export struct SourceSwitchPanel {
     return this.candidateRows().filter((row: SourceSwitchCandidate): boolean => row.isCurrent !== true).length;
   }
 
+  private skippedSources(): readonly DiscoverySkippedSource[] {
+    if (this.state.kind === 'candidates' || this.state.kind === 'empty') return this.state.skippedSources ?? [];
+    return [];
+  }
+
+  private skippedSummary(): string {
+    return discoverySkippedSummary(this.skippedSources());
+  }
+
   private currentCandidate(): SourceSwitchCandidate | undefined {
     if (this.state.kind !== 'candidates') return undefined;
     return this.state.candidates.find((row: SourceSwitchCandidate): boolean => row.isCurrent === true);
@@ -775,6 +785,9 @@ export struct SourceSwitchPanel {
             if (this.state.kind === 'candidates' && this.state.refreshError !== undefined) {
               ReaderPageState({ variant: 'inline', message: this.state.refreshError, padded: false });
             }
+            if (this.state.kind === 'candidates' && this.skippedSummary().length > 0) {
+              ReaderPageState({ variant: 'inline', message: this.skippedSummary(), padded: false });
+            }
             if (this.currentCandidate() !== undefined) {
               this.currentSourceHighlight({ source: this.currentCandidate()! });
             }
@@ -840,6 +853,10 @@ export struct SourceSwitchPanel {
                 secondaryActionLabel: this.state.kind === 'failure' && this.state.transactionId !== undefined ? '换回原书源' : '',
                 onAction: (): void => { if (this.isCurrent($$.scopeId)) this.onRetry($$.scopeId); },
                 onSecondaryAction: (): void => { if (this.isCurrent($$.scopeId)) this.onRollback($$.scopeId); } }).padding({ top: 24, bottom: 24 });
+            } else if (this.state.kind === 'empty' && this.skippedSummary().length > 0) {
+              ReaderPageState({ padded: false, title: discoverySkippedEmptyTitle(this.skippedSources()),
+                message: this.skippedSummary(), actionLabel: '重查',
+                onAction: (): void => { if (this.isCurrent($$.scopeId)) this.onRetry($$.scopeId); } }).padding({ top: 24, bottom: 24 });
             } else {
               ReaderPageState({ padded: false, title: this.state.kind === 'success' ? '换源已确认' : '暂无可用书源', actionLabel: '重查',
                 onAction: (): void => { if (this.isCurrent($$.scopeId)) this.onRetry($$.scopeId); } }).padding({ top: 24, bottom: 24 });

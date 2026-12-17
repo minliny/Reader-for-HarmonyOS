@@ -29,6 +29,7 @@ import {
   type SourceSwitchCachedChapter, type SourceSwitchSweepProgress, type SourceSwitchTarget,
   type SourceSwitchTargetToc, type SourceSwitchTargetTocEntry, type SourceSwitchTransactionId,
   type SourceSwitchTransactionProjection,
+  type DiscoverySkippedSource,
 } from '../../../common/SourceSwitchContracts';
 /**
  * Display-only provider family normalization for source switching.
@@ -75,6 +76,7 @@ export {
   type SourceSwitchTargetTocEntry,
   type SourceSwitchTransactionId,
   type SourceSwitchTransactionProjection,
+  type DiscoverySkippedSource,
 };
 export class SourceSwitchGateway {
   private readonly runtimeOwner: ReaderRuntimeOwner;
@@ -335,6 +337,14 @@ export class SourceSwitchGateway {
     const sources = Array.from((await this.loadEnabledSources(active)).values()).filter((source: SourceSwitchRegistryEntry): boolean =>
       (source.category === 'comic') === (query.contentKind === 'manga'));
     const candidates = new Map<string, SourceSwitchCandidate>();
+    const skipped = new Map<string, DiscoverySkippedSource>();
+    const recordSkipped = (sourceId: string, reason?: string, category?: string): void => {
+      if (skipped.has(sourceId)) return;
+      const entry: { sourceId: string; reason?: string; category?: string } = { sourceId };
+      if (reason !== undefined) entry.reason = reason;
+      if (category !== undefined) entry.category = category;
+      skipped.set(sourceId, entry);
+    };
     for (const candidate of initial) {
       if (this.admitsCandidate(candidate, query) && sources.some((source: SourceSwitchRegistryEntry): boolean =>
         source.sourceId === candidate.sourceId && source.sourceVersion === candidate.sourceVersion)) {
@@ -374,6 +384,7 @@ export class SourceSwitchGateway {
             page.state = 'unknown';
             page.reason = 'pageNotAdvanced';
           }
+          if (page.state === 'unknown') recordSkipped(source.sourceId, page.reason);
           for (const row of rows) {
             row.isCurrent = row.sourceId === query.sourceId && row.bookUrl === query.bookId;
             candidates.set(switchKey(row), row);
@@ -382,6 +393,8 @@ export class SourceSwitchGateway {
           if (!active()) return;
           if (isNetworkEnvironmentFailure(error)) throw error;
           failed.add(source.sourceId);
+          const details = discoveryFailureDetails(error);
+          recordSkipped(source.sourceId, details.reason, details.category);
         } finally {
           if (active() && (page.state !== 'ready' || failed.has(source.sourceId))) {
             onProgress?.(sortCandidates(Array.from(candidates.values())), { checked: ++done, total: sources.length });
@@ -394,7 +407,19 @@ export class SourceSwitchGateway {
     if (!active()) return { kind: 'noSources' };
     const incompleteSourceCount = sources.filter((source: SourceSwitchRegistryEntry): boolean =>
       failed.has(source.sourceId) || progress(source).state === 'unknown').length;
-    return { kind: 'sources', candidates: sortCandidates(Array.from(candidates.values())), incompleteSourceCount };
+    const skippedSources: DiscoverySkippedSource[] = [];
+    for (const source of sources) {
+      if (!failed.has(source.sourceId) && progress(source).state !== 'unknown') continue;
+      const entry = skipped.get(source.sourceId);
+      if (entry !== undefined) skippedSources.push(entry);
+      else {
+        const retained: { sourceId: string; reason?: string } = { sourceId: source.sourceId };
+        const reason = progress(source).reason;
+        if (reason !== undefined && reason.length > 0) retained.reason = reason;
+        skippedSources.push(retained);
+      }
+    }
+    return { kind: 'sources', candidates: sortCandidates(Array.from(candidates.values())), incompleteSourceCount, skippedSources };
   }
 
   private async loadEnabledSources(
@@ -979,6 +1004,26 @@ export function parseCachedChapter(value: string | undefined): SourceSwitchCache
     return { title: firstLine };
   }
   return { title, index: oneBasedIndex - 1 };
+}
+
+interface DiscoveryFailureDetails {
+  reason?: string;
+  category?: string;
+}
+
+/** Reads only Core's own structured reason/category without rewriting them. */
+function discoveryFailureDetails(error: unknown): DiscoveryFailureDetails {
+  if (error === null || typeof error !== 'object') return {};
+  const raw = error as { event?: { error?: { details?: unknown } }; details?: unknown };
+  const value = raw.event?.error?.details ?? raw.details;
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return {};
+  const details = value as JsonObject;
+  const result: DiscoveryFailureDetails = {};
+  const reason = details['reason'];
+  const category = details['category'];
+  if (typeof reason === 'string') result.reason = reason;
+  if (typeof category === 'string') result.category = category;
+  return result;
 }
 
 export function sortCandidates(candidates: SourceSwitchCandidate[], allowCachedLatency: boolean = false): SourceSwitchCandidate[] {

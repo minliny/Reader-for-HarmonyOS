@@ -52,7 +52,7 @@ import type {
   SharedDownloadStorageGateway,
 } from '../features/downloads/application/SharedDownloadStorageGateway';
 import { flushReadingSessionProgress, freezeReadingSessionProgress } from '../features/reading/application/ReadingSessionProgressOwner';
-import type { ReaderPublicFixtureScope } from '../common/diagnostics/ReaderPublicFixtureScope';
+import { readerHostCacheDirectory, type ReaderPublicFixtureScope } from '../common/diagnostics/ReaderPublicFixtureScope';
 import { ReaderPublicFixtureBridge } from './ReaderPublicFixtureBridge';
 import { ReaderMangaProbeRegistry } from './ReaderMangaProbeRegistry';
 import { ReaderRuntimeDownloadsBridge } from './ReaderRuntimeDownloadsBridge';
@@ -66,6 +66,8 @@ import { ReaderBackgroundTasks } from './ReaderBackgroundTasks';
 import { ReadingRecordSuccessorHandoff } from '../features/reading/application/ReadingRecordGateway';
 import { createReadingDownloadServices } from '../features/reading/application/ReadingDownloadServices';
 import type { ReadingDownloadServicesPort } from '../common/reading/ReadingDownloadServices';
+import { CoverDecodeGateway } from './library/CoverDecodeGateway';
+import { MangaImageTransferHost } from '../platform/reading-resources/MangaImagePlatform';
 
 export type { ReaderLiveDatabaseProof } from '@reader/core-harmony';
 export type { ReaderLegacySnapshotRecovery } from './ReaderRuntimeStartup';
@@ -107,6 +109,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   private readonly ttsRouter: HarmonyTtsHostRouter;
   get ttsHost(): HarmonyTtsHostRouter { return this.liveTtsHost(); }
   readonly imageResources: ReaderRuntimeImageResources;
+  readonly coverDecodeGateway: CoverDecodeGateway;
   readonly mangaProbes: ReaderMangaProbeRegistry;
   readonly downloads: ReaderRuntimeDownloadsBridge;
   private readonly downloadReadingServices: ReadingDownloadServicesPort = createReadingDownloadServices();
@@ -245,6 +248,11 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
       retired: (): boolean => !this.acceptsNewWork(),
     }, this.mangaProbes);
     this.downloads.getDownloadStorageGateway();
+    if (typeof context.cacheDir === 'string' && context.cacheDir.trim().length > 0) {
+      MangaImageTransferHost.instance.coverStore.configure(readerHostCacheDirectory(context.cacheDir));
+    }
+    this.coverDecodeGateway = new CoverDecodeGateway(this, MangaImageTransferHost.instance.coverStore,
+      (transferId: string): void => MangaImageTransferHost.instance.releaseCoverPending(transferId));
     this.backgroundScheduler = new ReaderBackgroundTaskCoordinator();
     const readingRecordCurrent = (): boolean => this.activationScope.isCurrent() &&
       (this.drainingReadingProgress || ReaderRuntimeOwner.isCurrent(this) && this.acceptsReadyWork());
@@ -301,6 +309,9 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
       current.hostRegistry.attachAbilityContext(context);
       current.ttsRouter.attachAbilityContext(context);
       current.imageResources.attachAbilityContext(context);
+      if (typeof context.cacheDir === 'string' && context.cacheDir.trim().length > 0) {
+        MangaImageTransferHost.instance.coverStore.configure(readerHostCacheDirectory(context.cacheDir));
+      }
       current.mangaProbes.network?.release('ability-reinstalled');
     }
     const owner = ReaderRuntimeOwner.instance;
@@ -735,6 +746,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   async close(): Promise<void> {
     if (this.closeTask !== undefined) return this.closeTask;
     if (this.state === 'closed') return;
+    MangaImageTransferHost.instance.releaseAllCoverPending();
     const autoBackup = this.autoBackup;
     autoBackup?.close();
     this.autoBackup = undefined;
@@ -867,6 +879,8 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
       });
       this.imageResources.retireAllDisplaySessions();
       ReadingBodyImageHost.instance.releaseAllDisplayFiles(this.imageResources.storage);
+      MangaImageTransferHost.instance.releaseAllCoverPending();
+      MangaImageTransferHost.instance.coverStore.releaseAll();
       const closingAutoBackup = this.closingAutoBackup;
       this.closingAutoBackup = undefined;
       if (closingAutoBackup !== undefined) await closingAutoBackup;

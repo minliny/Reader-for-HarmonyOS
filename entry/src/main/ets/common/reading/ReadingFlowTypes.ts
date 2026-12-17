@@ -13,6 +13,7 @@ import type {
 } from './RemoteReadingContract';
 import type { RemoteReadingPositionContext } from './RemoteReadingPositionMigration';
 import type { ReadingDownloadServiceHost } from './ReadingDownloadServices';
+import type { DiscoverySkippedSource } from '../DiscoverySkippedSources';
 
 export type ReadingGatewayImage = {
   pixelMap: image.PixelMap | undefined;
@@ -194,6 +195,8 @@ export interface BookAcquisitionChange {
   identities: RemoteReadingIdentity[];
   shelfChanged?: boolean;
   searchEcho?: boolean;
+  /** Core `change.bookSource` diagnostics, preserved verbatim when present. */
+  skippedSources?: DiscoverySkippedSource[];
 }
 
 export interface BookPreparationOpenOptions extends RemoteReadingOpenOptions {

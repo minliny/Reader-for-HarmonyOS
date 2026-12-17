@@ -1,4 +1,5 @@
 import { readerForegroundWork } from '../../../common/ReaderForegroundWork';
+import { decodeDiscoverySkippedSources, type DiscoverySkippedSource } from '../../../common/DiscoverySkippedSources';
 import { classifyReadingMutationEffects, mutationScopes, type PreparationMutationScope } from './ReadingPreparationEffects';
 import { objectValue, stringValue } from '../../../common/reading/ReadingRpcCodec';
 import { readBookAuthorIdentity, bookAuthorIdentity, bookIdentityText } from '../../../app/library/BookAuthorMetadata';
@@ -249,6 +250,7 @@ function isBackgroundBookCommand(method: string): boolean {
 class AcquisitionUpdates {
   private readonly listeners = new Set<(change: BookAcquisitionChange) => void>();
   private readonly identities = new Map<string, RemoteReadingIdentity>();
+  private skippedSources: DiscoverySkippedSource[] = [];
   private reset = false;
   private shelf = false;
   private searchOnly = true;
@@ -266,6 +268,15 @@ class AcquisitionUpdates {
     }
   }
 
+  recordSkippedSources(skipped: DiscoverySkippedSource[]): void {
+    for (const entry of skipped) {
+      const index = this.skippedSources.findIndex((value: DiscoverySkippedSource): boolean =>
+        value.sourceId === entry.sourceId);
+      if (index >= 0) this.skippedSources[index] = entry;
+      else this.skippedSources.push(entry);
+    }
+  }
+
   signal(reset: boolean = false, shelf: boolean = false, search: boolean = false): void {
     if (this.closed) return;
     this.reset = this.reset || reset;
@@ -277,10 +288,12 @@ class AcquisitionUpdates {
       const change: BookAcquisitionChange = { reset: this.reset, identities: Array.from(this.identities.values()) };
       if (this.shelf) change.shelfChanged = true;
       if (this.searchOnly && !this.reset && !this.shelf && change.identities.length > 0) change.searchEcho = true;
+      if (this.skippedSources.length > 0) change.skippedSources = this.skippedSources.slice();
       this.reset = false;
       this.shelf = false;
       this.searchOnly = true;
       this.identities.clear();
+      this.skippedSources = [];
       for (const listener of this.listeners) {
         try { listener(change); } catch (_) { /* A retired consumer cannot block other projections. */ }
       }
@@ -291,6 +304,7 @@ class AcquisitionUpdates {
     this.closed = true;
     if (this.timer >= 0) clearTimeout(this.timer);
     this.identities.clear();
+    this.skippedSources = [];
     this.listeners.clear();
   }
 }
@@ -542,6 +556,10 @@ export class BookAcquisitionCoordinator {
       }
       if (method === 'book.search' || method === 'book.detail' || method === 'book.toc' || method === 'bookshelf.add' ||
         method === 'search-book.put' || method === 'search-book.delete' || method === 'change.bookSource') {
+        if (method === 'change.bookSource') {
+          const skipped = decodeDiscoverySkippedSources(result.data['skippedSources']);
+          if (skipped.length > 0) this.books.recordSkippedSources(skipped);
+        }
         this.observeChangedBooks(method, params, result.data);
         this.books.signal(false, method === 'bookshelf.add', method === 'book.search');
       }

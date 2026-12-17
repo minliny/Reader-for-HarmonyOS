@@ -7,8 +7,10 @@ import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import type { SourceSwitchPresentation } from '../../source/presentation/SourceSwitchPresentation';
+import type { SourceSwitchCandidatesState } from '../../../common/SourceSwitchPresentationState';
 import type { SourceSwitchHost } from '../../source/application/SourceSwitchHost';
-import { sourceSwitchCandidateKey, type SourceSwitchCandidate, type SourceSwitchProbeQuery } from '../../source/application/SourceSwitchGateway';
+import { sourceSwitchCandidateKey, type SourceSwitchCandidate, type SourceSwitchProbeQuery,
+  type DiscoverySkippedSource } from '../../source/application/SourceSwitchGateway';
 import { ReadingSessionGateway } from '../../reading/application/ReadingSessionGateway';
 import type { RemoteReadingBookSeed, RemoteReadingSession, RemoteReadingTocEntry } from '../../../common/reading/ReadingFlowTypes';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
@@ -85,6 +87,7 @@ export class MangaSourceSwitchPresentation {
   private failure: MangaSwitchFailure | undefined;
   private savedCandidates: SourceSwitchCandidate[] | undefined;
   private savedAllowCachedLatency: boolean | undefined;
+  private savedSkippedSources: DiscoverySkippedSource[] | undefined;
   private readonly ports: MangaSourceSwitchPorts;
   constructor(ports: MangaSourceSwitchPorts) { this.ports = ports; }
 
@@ -289,6 +292,7 @@ export class MangaSourceSwitchPresentation {
     this.clear();
     this.savedCandidates = undefined;
     this.savedAllowCachedLatency = undefined;
+    this.savedSkippedSources = undefined;
     this.ports.source().namedCandidate = undefined;
     this.failure = undefined;
   }
@@ -299,12 +303,15 @@ export class MangaSourceSwitchPresentation {
     const current = selection.current();
     const candidates = this.savedCandidates ?? [selection.candidate];
     const allowCachedLatency = this.savedAllowCachedLatency;
+    const skippedSources = this.savedSkippedSources;
     this.clear();
     // Cancel only this catalog choice, keeping the source picker and the
     // original reading context. A late first-image load no longer owns it.
     if (current) {
       this.ports.source().namedCandidate = undefined;
-      this.ports.source().state = { kind: 'candidates', candidates, allowCachedLatency };
+      const state: SourceSwitchCandidatesState = { kind: 'candidates', candidates, allowCachedLatency };
+      if (skippedSources !== undefined) state.skippedSources = skippedSources;
+      this.ports.source().state = state;
     }
   }
 
@@ -458,6 +465,7 @@ export class MangaSourceSwitchPresentation {
     this.clear(); host?.retire();
     this.savedCandidates = undefined;
     this.savedAllowCachedLatency = undefined;
+    this.savedSkippedSources = undefined;
     const picker = this.ports.source();
     picker.namedCandidate = undefined;
     picker.visible = false; picker.state = { kind: 'discovering' };
@@ -483,10 +491,15 @@ export class MangaSourceSwitchPresentation {
       // the old reader merely to display a source-switch failure.
       const candidates = this.savedCandidates ?? [candidate];
       const allowCachedLatency = this.savedAllowCachedLatency;
+      const skippedSources = this.savedSkippedSources;
       this.clear();
       this.ports.source().host()?.retire();
       this.ports.source().namedCandidate = undefined;
-      this.ports.source().state = { kind: 'candidates', candidates, allowCachedLatency, stopped: true, refreshError: message };
+      const state: SourceSwitchCandidatesState = {
+        kind: 'candidates', candidates, allowCachedLatency, stopped: true, refreshError: message,
+      };
+      if (skippedSources !== undefined) state.skippedSources = skippedSources;
+      this.ports.source().state = state;
       return;
     }
     this.closePicker(this.ports.source().host());
@@ -511,6 +524,7 @@ export class MangaSourceSwitchPresentation {
     candidate = canonical;
     this.savedCandidates = state.candidates;
     this.savedAllowCachedLatency = state.allowCachedLatency;
+    this.savedSkippedSources = state.skippedSources === undefined ? undefined : state.skippedSources.slice();
     const query = this.ports.query();
     const preparation = ++this.preparationGeneration;
     this.ports.source().host()?.retire();
@@ -542,6 +556,7 @@ export class MangaSourceSwitchPresentation {
     this.preparationGeneration += 1;
     this.savedCandidates = undefined;
     this.savedAllowCachedLatency = undefined;
+    this.savedSkippedSources = undefined;
     this.ports.source().namedCandidate = undefined;
     this.ports.source().host()?.retire();
     this.ports.source().hidePicker();
