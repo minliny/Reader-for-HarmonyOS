@@ -83,23 +83,24 @@ test('T2 rejects reversed pushes, pop reversal smaller than 2vp per frame, and d
 
 test('T3 detects same-frame source/proxy ink and requires actual proxy samples', () => {
   const input = request('launch', 'tts', readerTransitionLaunchNodes('source'));
-  const source = actor('source');
-  const proxy = actor(READER_LAUNCH_PROXY, { nativeId: 2 });
+  const source = actor('source', { x: 20, y: 500, width: 280, height: 180 });
+  const proxyFly = actor(READER_LAUNCH_PROXY, { nativeId: 2, x: 240, y: 740, width: 24, height: 24 });
+  const proxyExpand = actor(READER_LAUNCH_PROXY, { nativeId: 2, x: 210, y: 740, width: 94, height: 24 });
   const sharp = actor(READER_LAUNCH_SHARP);
   const contents = [actor(READER_LAUNCH_LEADING_ICON), actor(READER_LAUNCH_LEADING_LABEL), actor(READER_LAUNCH_PAUSE)];
-  const accepted = evaluateTransitionInvariants(input, samples([source], [proxy, sharp], [proxy, ...contents]));
+  const accepted = evaluateTransitionInvariants(input, samples([source], [proxyFly, sharp], [proxyExpand, ...contents]));
   assert.deepEqual(accepted.observedRules, ['T3']);
   assert.deepEqual(accepted.violations, []);
-  assert.deepEqual(evaluateTransitionInvariants({ ...input, action: 'autoPage' }, samples([source], [source, proxy], [proxy]))
+  assert.deepEqual(evaluateTransitionInvariants({ ...input, action: 'autoPage' }, samples([source], [source, proxyFly], [proxyExpand]))
     .violations, [{ rule: 'T3', frame: 1, code: 'source-and-proxy-visible' }]);
   assert.deepEqual(evaluateTransitionInvariants(input, samples([source], [source])).missing, ['T3:required-actor-unobserved']);
-  const unreadable = samples([proxy, sharp], [proxy, ...contents]);
+  const unreadable = samples([proxyFly, sharp], [proxyExpand, ...contents]);
   unreadable[0].unreadableIds.push('source');
   assert.deepEqual(evaluateTransitionInvariants(input, unreadable).missing, ['T3:native-frame-unreadable']);
-  assert.deepEqual(evaluateTransitionInvariants(input, samples([proxy], [proxy, ...contents])).missing,
+  assert.deepEqual(evaluateTransitionInvariants(input, samples([proxyFly], [proxyExpand, ...contents])).missing,
     ['T3:required-actor-unobserved']);
   assert.deepEqual(evaluateTransitionInvariants({ ...input, staticMotion: true },
-    samples([proxy, ...contents], [proxy, ...contents])).missing, []);
+    samples([proxyExpand, ...contents], [proxyExpand, ...contents])).missing, []);
 });
 
 test('T3 rejects highly visible sharp source content intersecting the leading ink or pause circle', () => {
@@ -107,17 +108,18 @@ test('T3 rejects highly visible sharp source content intersecting the leading in
   const icon = actor(READER_LAUNCH_LEADING_ICON, { x: 45, y: 21, width: 11, height: 11, opacity: .75 });
   const label = actor(READER_LAUNCH_LEADING_LABEL, { x: 52, y: 21, width: 36, height: 15, opacity: .75 });
   const pause = actor(READER_LAUNCH_PAUSE, { x: 40, y: 20, width: 16, height: 16, opacity: .84 });
-  const proxy = actor(READER_LAUNCH_PROXY);
+  const proxyFly = actor(READER_LAUNCH_PROXY, { x: 240, y: 740, width: 24, height: 24 });
+  const proxyExpand = actor(READER_LAUNCH_PROXY, { x: 210, y: 740, width: 94, height: 24 });
   for (const contender of [icon, label, pause]) {
     const input = request('launch', contender === pause ? 'autoPage' : 'tts', readerTransitionLaunchNodes('source'));
     assert.deepEqual(evaluateTransitionInvariants(input,
-      samples([proxy, sharp], [proxy, sharp, contender], [proxy, contender])).violations,
+      samples([proxyFly, sharp], [proxyExpand, sharp, contender], [proxyExpand, contender])).violations,
       [{ rule: 'T3', frame: 1, code: 'sharp-and-capsule-content-overlap' }]);
   }
   const input = request('launch', 'tts', readerTransitionLaunchNodes('source'));
   const accepted = evaluateTransitionInvariants(input, samples(
-    [proxy, sharp, { ...icon, opacity: .1 }, { ...label, x: 58 }, { ...pause, visible: false }],
-    [proxy, icon, label, pause]));
+    [proxyFly, sharp, { ...icon, opacity: .1 }, { ...label, x: 58 }, { ...pause, visible: false }],
+    [proxyExpand, icon, label, pause]));
   assert.deepEqual(accepted.violations, []);
   assert.deepEqual(accepted.observedRules, ['T3']);
 });

@@ -4,13 +4,14 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { readerMotionNowMs } from '../../ui/foundation/ReaderMotionClock';
 import { readerTransitionsEnabled } from '../../ui/foundation/ReaderTransitionSignals';
 import { evaluateTransitionInvariants, READER_LAUNCH_LEADING, READER_LAUNCH_LEADING_ICON, READER_LAUNCH_LEADING_LABEL,
-  READER_LAUNCH_PROXY, READER_LAUNCH_SHARP, READER_LAUNCH_SHARP_SCALE, READER_LAUNCH_SOURCE_CLIP, READER_TRANSITION_SAMPLE_MS }
+  READER_LAUNCH_PROXY, READER_LAUNCH_SHARP, READER_LAUNCH_SHARP_SCALE, READER_LAUNCH_SOURCE_CLIP,
+  resolveTransitionSampleWindowMs }
   from '../../ui/layout/TransitionInvariantEvaluator';
 import type { ReaderLaunchSourceClip, ReaderTransitionEvaluation, ReaderTransitionFrame, ReaderTransitionKind, ReaderTransitionNode,
   ReaderTransitionObservation } from '../../ui/layout/TransitionInvariantEvaluator';
 import { readerWindowMetrics } from '../../ui/foundation/ReaderWindowEnvironment';
 
-const MAX_FRAMES = 64;
+const MAX_FRAMES = 120;
 const MAX_RECORDINGS = 8;
 const MAX_FRAME_GAP_MS = 75;
 const MAX_TARGETS = 12;
@@ -29,6 +30,7 @@ interface TransitionRecording {
   sequence: number;
   route: string;
   request: ReaderTransitionObservation;
+  sampleWindowMs: number;
   startMs: number;
   frames: ReaderTransitionFrame[];
 }
@@ -93,6 +95,7 @@ export class ReaderTransitionRecorder {
     }
     const sequence = ++nextSequence;
     const recording: TransitionRecording = { sequence, route: this.route(), request,
+      sampleWindowMs: resolveTransitionSampleWindowMs(request),
       startMs: readerMotionNowMs(), frames: [] };
     // The publisher still owns the mounted native origin in this callback.
     // The next native frame may already have applied the target body.
@@ -138,12 +141,12 @@ export class ReaderTransitionRecorder {
     const now = readerMotionNowMs();
     for (const recording of this.active.values()) {
       const elapsed = Math.max(0, now - recording.startMs);
-      if (elapsed <= READER_TRANSITION_SAMPLE_MS) {
+      if (elapsed <= recording.sampleWindowMs) {
         recording.frames.push(this.read(context, recording.request, elapsed));
       }
-      if (elapsed >= READER_TRANSITION_SAMPLE_MS || recording.frames.length >= MAX_FRAMES) {
+      if (elapsed >= recording.sampleWindowMs || recording.frames.length >= MAX_FRAMES) {
         this.active.delete(recording.request.scope);
-        this.finish(recording, false, elapsed < READER_TRANSITION_SAMPLE_MS ? 'frame-budget' : undefined);
+        this.finish(recording, false, elapsed < recording.sampleWindowMs ? 'frame-budget' : undefined);
       }
     }
     if (!this.isRecording()) this.onSamplingIdle();
@@ -301,7 +304,7 @@ export class ReaderTransitionRecorder {
     for (let index = 1; index < recording.frames.length; index += 1)
       gap = Math.max(gap, recording.frames[index].atMs - recording.frames[index - 1].atMs);
     if (issue !== undefined) result.missing.push(issue);
-    if (gap > MAX_FRAME_GAP_MS || (!interrupted && last < READER_TRANSITION_SAMPLE_MS - MAX_FRAME_GAP_MS))
+    if (gap > MAX_FRAME_GAP_MS || (!interrupted && last < recording.sampleWindowMs - MAX_FRAME_GAP_MS))
       result.missing.push('frame-coverage');
     const request = recording.request;
     const receipt: TransitionReceipt = { schemaVersion: 1, sequence: recording.sequence, kind: request.kind, action: request.action,
