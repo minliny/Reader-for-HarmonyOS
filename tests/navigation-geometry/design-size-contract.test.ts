@@ -29,6 +29,7 @@ interface DesignSizeContract {
   narrowViewportWidthVp: number;
   dumpLayoutBudgets: {
     bookshelf: Array<{ id: string; width?: [number, number]; height?: [number, number] }>;
+    readerControlQuick: Array<{ id: string; width?: [number, number]; height?: [number, number] }>;
     sourceManagement: Array<{ id: string; height?: [number, number] }>;
   };
   theme: {
@@ -41,6 +42,10 @@ interface DesignSizeContract {
     READER_CONTROL_REGULAR_DOCK_HEIGHT: number;
     READER_CONTROL_BRIGHTNESS_RAIL_WIDTH: number;
     READER_CONTROL_HOME_CHAPTER_PROGRESS_HEIGHT: number;
+    sourceManagement: {
+      rowMaxMinHeightInlineAt366: number;
+      footerHeight: number;
+    };
     sourceSwitchVisual: Record<string, number>;
     directorySheet: {
       tabTrackHeight: number;
@@ -72,6 +77,21 @@ test('host design-size-contract.json stays byte-identical to Reader-UI authorita
   }
   const footer = contract.dumpLayoutBudgets.sourceManagement.find(rule => rule.id === 'sourceManagement.footerButtons');
   assert.deepEqual(footer?.height, [42, 46], 'sourceManagement.footerButtons');
+  assert.equal(contract.constants.sourceManagement.footerHeight, 44);
+  assert.ok(
+    footer?.height !== undefined &&
+      contract.constants.sourceManagement.footerHeight >= footer.height[0] &&
+      contract.constants.sourceManagement.footerHeight <= footer.height[1],
+    'constants.sourceManagement.footerHeight must lie within sourceManagement.footerButtons.height',
+  );
+  const dock = contract.dumpLayoutBudgets.readerControlQuick.find(rule => rule.id === 'readerControl.dockHeight');
+  assert.deepEqual(dock?.height, [326, 334], 'readerControl.dockHeight');
+  assert.equal(contract.constants.READER_CONTROL_REGULAR_DOCK_HEIGHT, 330);
+  const chapterCard = contract.dumpLayoutBudgets.readerControlQuick.find(
+    rule => rule.id === 'readerControl.chapterProgressCard',
+  );
+  assert.deepEqual(chapterCard?.height, [104, 112], 'readerControl.chapterProgressCard');
+  assert.equal(contract.constants.READER_CONTROL_HOME_CHAPTER_PROGRESS_HEIGHT, 108);
   assert.equal(contract.schemaVersion, 1);
   assert.equal(contract.specName, '墨纸青松 2.0');
   const uiResolution = resolveSiblingRepository('Reader-UI');
@@ -80,7 +100,8 @@ test('host design-size-contract.json stays byte-identical to Reader-UI authorita
     'design/harmonyos-ui-redesign/design-size-contract.json',
   );
   if (!existsSync(authoritativePath)) {
-    if (isHermeticHarmonyT0Ci({ explicitKey: uiResolution.explicitKey })) {
+    const requireUiContract = process.env.READER_REQUIRE_UI_CONTRACT === '1';
+    if (!requireUiContract && isHermeticHarmonyT0Ci({ explicitKey: uiResolution.explicitKey })) {
       t.skip(`Reader-UI design contract absent in hermetic T0 CI: ${authoritativePath}`);
       return;
     }
