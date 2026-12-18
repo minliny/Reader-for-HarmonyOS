@@ -1252,8 +1252,9 @@ export class AppRouteJourneyBindings {
         !this.readingEntryActions.shelfPreparing && !this.readingEntry.sessionActive &&
         !this.bookshelfModalVisible() && !this.bookRemovalConfirmation.isOpen() &&
         this.jsonImportPresentation.opening === undefined && !this.sourceSwitchPresentation.isSurfacePresented(),
-      shelfReady: (): boolean => this.shelfRead.snapshot.visualAdmitted,
+      shelfReady: (): boolean => this.shelfRead.snapshot.value !== undefined,
       shelfBooks: (): ShelfBook[] => this.shelfRead.snapshot.books,
+      continueReadingBook: (): ShelfBook | undefined => this.shelfRead.snapshot.continueReading,
       openSearch: (): void => {
         if (this.route !== 'bookshelf') this.libraryJourney.returnToBookshelf();
         this.libraryJourney.openSearch('header');

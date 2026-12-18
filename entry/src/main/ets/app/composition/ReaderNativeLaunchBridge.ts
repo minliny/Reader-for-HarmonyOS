@@ -15,6 +15,7 @@ export interface NativeLaunchDispatchPort {
   readonly canDispatch: () => boolean;
   readonly shelfReady: () => boolean;
   readonly shelfBooks: () => ShelfBook[];
+  readonly continueReadingBook: () => ShelfBook | undefined;
   readonly openSearch: () => void;
   readonly openImport: () => void;
   readonly openShelfBook: (book: ShelfBook) => void;
@@ -110,10 +111,10 @@ export class ReaderNativeLaunchBridge {
     }
     if (shortcut === 'continueReading') {
       if (!port.shelfReady()) return;
-      const recent = port.shelfBooks()[0];
+      const target = port.continueReadingBook();
       ReaderAppShortcutHost.consume();
-      if (recent !== undefined) {
-        port.openShelfBook(recent);
+      if (target !== undefined) {
+        port.openShelfBook(target);
       }
     }
   }
