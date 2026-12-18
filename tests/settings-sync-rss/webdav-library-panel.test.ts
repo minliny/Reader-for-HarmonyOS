@@ -1,6 +1,18 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { STRICT_HARMONY_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
 import {
+  STRICT_HARMONY_PREFERENCES_STUB,
+  resetStrictHarmonyPreferences,
+} from '../helpers/strict-harmony-preferences-stub.ts';
+import {
+  STRICT_ABILITY_KIT_STUB,
+  STRICT_OHOS_URL_STUB,
+  STRICT_OHOS_UTIL_STUB,
+  STRICT_PERFORMANCE_KIT_STUB,
   createStrictPerformanceKitStub,
   registerStrictHarmonyHooks,
 } from '../helpers/strict-harmony-hooks.ts';
@@ -26,6 +38,8 @@ interface LibraryHarness {
   restoreResult?: { state: 'restored' | 'restoredHistorical' };
   listError?: Error;
   listResult?: { state: string; archives?: Array<{ providerIdentity: string; fileName: string; canDelete: boolean }> };
+  backupCalls: Array<{ includeOriginals: boolean }>;
+  includeOriginalsWrites: boolean[];
   feedbackMessages: string[];
 }
 
@@ -46,6 +60,8 @@ function createHarness(): { harness: LibraryHarness; gateway: SyncGateway } {
       { providerIdentity: 'prov-1', fileName: 'archive-1.zip', canDelete: true },
       { providerIdentity: 'prov-1', fileName: 'archive-2.zip', canDelete: true },
     ],
+    backupCalls: [],
+    includeOriginalsWrites: [],
     feedbackMessages: [],
   };
 
@@ -54,6 +70,15 @@ function createHarness(): { harness: LibraryHarness; gateway: SyncGateway } {
       async libraryBackupConfiguration() {
         if (harness.configError) throw harness.configError;
         return { ...harness.config };
+      },
+      async setLibraryIncludeOriginals(value: boolean) {
+        harness.includeOriginalsWrites.push(value);
+        harness.config.includeOriginals = value;
+        return true;
+      },
+      async backupLibrary(_recovery: unknown, includeOriginals: boolean) {
+        harness.backupCalls.push({ includeOriginals });
+        return { state: 'exported' };
       },
       async sweepLibraryPayloads() {
         return 'done';
@@ -176,4 +201,140 @@ test('Audit A 7.3/7.4/7.5: WebDavLibraryPanelController preserves prior valid co
   controller.edit();
   assert.equal(controller.editing, true);
   assert.equal(syncCalls > beforeSyncCalls, true);
+});
+
+test('WP-0A3: manual export blocks stale display config after config readback failure and uses latest confirmed preference after readback success', async (t) => {
+  for (const original of [true, false]) {
+    for (const next of [true, false]) {
+      for (const readbackFails of [true, false]) {
+        await t.test(`original=${String(original)} next=${String(next)} readbackFails=${String(readbackFails)}`, async () => {
+          const { harness, gateway } = createHarness();
+          harness.config.includeOriginals = original;
+          const controller = new WebDavLibraryPanelController({
+            gateway, recovery: {} as never,
+            isInputAllowed: () => true, isExternalBusy: () => false,
+            onNotice: message => harness.feedbackMessages.push(message),
+            onRestoreStateChanged: () => {},
+            onConfigurationChanged: () => {}, onRetireAlert: () => {}, onResetFeedback: () => {},
+            onSyncState: () => {}, onOpenConfig: () => false,
+          });
+          controller.mounted = true;
+          await controller.load(controller.opening);
+          assert.equal(controller.configReadError, false);
+          assert.equal(controller.config?.includeOriginals, original);
+
+          if (readbackFails) harness.configError = new Error('READBACK_FAILED');
+          await controller.setAutoBackup(next);
+
+          assert.deepEqual(harness.includeOriginalsWrites, [next], 'saved preference must be persisted');
+          assert.equal(harness.config.includeOriginals, next);
+          assert.equal(controller.configReadError, readbackFails);
+          assert.equal(controller.config?.includeOriginals, readbackFails ? original : next,
+            readbackFails
+              ? 'display config must remain available for display after readback failure'
+              : 'display config must refresh after readback success');
+
+          harness.feedbackMessages.length = 0;
+          await controller.run('export');
+
+          if (readbackFails) {
+            assert.equal(harness.backupCalls.length, 0,
+              'manual export must not run with unconfirmed stale config when config readback failed');
+            assert.ok(harness.feedbackMessages.some(message =>
+              message.includes('刷新') || message.includes('确认')),
+            `manual export block must explain that config refresh is required, got ${JSON.stringify(harness.feedbackMessages)}`);
+          } else {
+            assert.equal(harness.backupCalls.length, 1, 'manual export must proceed after successful readback');
+            assert.equal(harness.backupCalls[0].includeOriginals, next,
+              'manual export must use the latest confirmed includeOriginals preference');
+          }
+        });
+      }
+    }
+  }
+});
+
+test('WP-0A3: SyncLibraryBackupCoordinator.backupLibrary uses persisted includeOriginals instead of stale caller argument and fails closed when preference is unreadable', async (t) => {
+  const hooks = registerStrictHarmonyHooks({
+    specifiers: {
+      '@ohos.file.fs': STRICT_HARMONY_FS_STUB,
+      '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
+      '@kit.AbilityKit': STRICT_ABILITY_KIT_STUB,
+      '@ohos.data.preferences': STRICT_HARMONY_PREFERENCES_STUB,
+      '@ohos.util': STRICT_OHOS_UTIL_STUB,
+      '@ohos.url': STRICT_OHOS_URL_STUB,
+      '@ohos.app.ability.common': 'export default {};',
+      '@ohos.file.picker': 'export default {};',
+      '@ohos.file.statvfs': 'export default {};',
+      '@ohos.security.cryptoFramework': 'export default {};',
+      '@ohos.zlib': 'export default {};',
+      '../../../platform/network/HttpExecuteHost': 'export class HttpExecuteHost {}',
+      '../../../app/ReaderRuntimeOwner': 'export class ReaderRuntimeOwner { static isCurrent(owner) { return owner.live; } }',
+    },
+  });
+  t.after(() => hooks.deregister());
+  resetStrictHarmonyPreferences();
+  const filesDir = await mkdtemp(join(tmpdir(), 'reader-wp-0a3-manual-pref-'));
+  t.after(async () => {
+    delete (globalThis as Record<string, unknown>)['__strictPrefsTest'];
+    await rm(filesDir, { recursive: true, force: true });
+  });
+  const { SyncLibraryBackupCoordinator } = await import(
+    '../../entry/src/main/ets/features/sync/application/SyncLibraryBackupCoordinator.ts'
+  );
+  const { setWebDavIncludeOriginals } = await import(
+    '../../entry/src/main/ets/features/sync/application/WebDavAutoBackupPreferences.ts'
+  );
+  const appContext = { filesDir } as never;
+  const owner = {
+    live: true,
+    getUIAbilityContext: () => ({ filesDir, getApplicationContext: () => appContext }),
+  };
+  const credentials = {
+    async requireConfigSettled() {},
+    async loadSerializedState() {
+      return {
+        config: {
+          url: 'https://dav.invalid',
+          directory: '/ReaderBackup',
+          user: 'u',
+          password: 'p',
+          backupPassword: 'backup-secret-passphrase',
+          allowInsecureTls: false,
+        },
+        saveOperationId: 'a'.repeat(36),
+        savePayloadHash: 'b'.repeat(64),
+      };
+    },
+  };
+  const coordinator = new SyncLibraryBackupCoordinator(owner as never, credentials as never);
+  const capturedIncludeOriginals: boolean[] = [];
+  const recovery = {
+    async captureForWebDav(_password: string, includeOriginals: boolean) {
+      capturedIncludeOriginals.push(includeOriginals);
+      return { state: 'cancelled' as const };
+    },
+  };
+
+  await setWebDavIncludeOriginals(appContext, false);
+  await coordinator.backupLibrary(recovery as never, true, () => true);
+  await setWebDavIncludeOriginals(appContext, true);
+  await coordinator.backupLibrary(recovery as never, false, () => true);
+  assert.deepEqual(capturedIncludeOriginals, [false, true],
+    'manual backup must read the authoritative persisted includeOriginals preference, not the caller argument');
+
+  const globals = globalThis as Record<string, unknown>;
+  globals['__strictPrefsTest'] = {
+    storeOverride: () => ({
+      async has() { throw new Error('PREF_READ_FAILED'); },
+      async get() { throw new Error('PREF_READ_FAILED'); },
+      async put() { throw new Error('PREF_READ_FAILED'); },
+      async delete() { throw new Error('PREF_READ_FAILED'); },
+      async flush() { throw new Error('PREF_READ_FAILED'); },
+    }),
+  };
+  const blocked = await coordinator.backupLibrary(recovery as never, true, () => true);
+  assert.equal(blocked.state, 'failed', 'unreadable preference must fail closed instead of trusting stale caller argument');
+  assert.deepEqual(capturedIncludeOriginals, [false, true],
+    'manual backup must not capture with stale argument when preference cannot be read');
 });
