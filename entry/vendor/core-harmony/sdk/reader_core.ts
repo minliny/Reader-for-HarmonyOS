@@ -643,6 +643,11 @@ export class CapabilityRouter {
 const NATIVE_EVENT_READ_LIMIT = 64;
 const RESULT_EVENT_YIELD_LIMIT = 16;
 const MAX_ACTIVE_HTTP_PER_REQUEST = 3;
+// Core retires an unanswered JS host callback after its 30s callback timeout
+// and emits the request's terminal event. A pending non-HTTP Host handler must
+// therefore re-check native events at a bounded interval instead of waiting
+// only for a long request deadline (for example a 185s source check).
+const HOST_CALLBACK_CHECK_CEILING_MS = 5_000;
 
 type QueuedReaderCoreEvent = {
   event: ReaderCoreEvent;
@@ -653,6 +658,8 @@ type ResultWaiter = {
   interruption?: Error;
   wake?: () => void;
   hostInterruptions?: Set<() => void>;
+  hostTerminalWaiters?: Set<() => void>;
+  hostTerminalEvent?: ReaderCoreEvent;
 };
 
 type NativePollWait = {
@@ -1079,6 +1086,7 @@ export class ReaderCoreRuntime {
             // Core can deliver a window of HTTP operations for one request.
             // Keep pumping sibling events while each operation owns its receipt.
             const reply: Promise<void> = work.catch((cause: unknown) => {
+              if (waiter.hostTerminalEvent !== undefined) return;
               const error = cause instanceof Error ? cause : new Error(String(cause));
               // A failure to submit a Host reply leaves the original command
               // and other operations pending in Core. Retire the entire window.
@@ -1088,7 +1096,7 @@ export class ReaderCoreRuntime {
             httpReplies.add(reply);
             if (httpReplies.size >= MAX_ACTIVE_HTTP_PER_REQUEST) await Promise.race(httpReplies);
           } else {
-            await work;
+            await this.awaitHostWork(waiter, work);
           }
           continue;
         }
@@ -1116,6 +1124,29 @@ export class ReaderCoreRuntime {
       if (waiters.size === 0 && this.resultWaiters.get(requestId) === waiters) {
         this.resultWaiters.delete(requestId);
       }
+    }
+  }
+
+  /**
+   * Wait for a non-HTTP Host handler while still allowing the request's
+   * terminal Core event to win. Without this race a Host handler that never
+   * settles (browser UI, captcha, WebView, or a late reply after Core's 30s
+   * callback timeout) would block `waitForResult` until the full request
+   * deadline (60-300s) and could then submit a stale `host.complete`.
+   */
+  private async awaitHostWork(waiter: ResultWaiter, work: Promise<void>): Promise<void> {
+    let finishTerminal: (() => void) | undefined;
+    const terminal = new Promise<void>((resolve) => { finishTerminal = resolve; });
+    const wake = (): void => { finishTerminal?.(); };
+    const waiters = waiter.hostTerminalWaiters ??= new Set();
+    waiters.add(wake);
+    // A late rejection after the terminal Core event won the race is expected;
+    // observe it here so it never surfaces as an unhandled rejection.
+    void work.catch(() => undefined);
+    try {
+      await Promise.race([work, terminal]);
+    } finally {
+      waiters.delete(wake);
     }
   }
 
@@ -1149,6 +1180,7 @@ export class ReaderCoreRuntime {
         waiter
       );
       this.checkWaiter(waiter);
+      if (waiter.hostTerminalEvent !== undefined) return;
       if (Date.now() >= deadline) {
         const error = new Error(`Reader-Core request timed out: ${requestId}`);
         this.cancelPendingRequest(requestId, error);
@@ -1166,7 +1198,8 @@ export class ReaderCoreRuntime {
         this.completeHostRequest(event, result);
       }
     } catch (error) {
-      if (this.closed || waiter.interruption !== undefined || this.abandonedRequestIds.has(requestId)) {
+      if (this.closed || waiter.interruption !== undefined || waiter.hostTerminalEvent !== undefined ||
+          this.abandonedRequestIds.has(requestId)) {
         throw error;
       }
       this.failHostRequest(event, normalizeHostError(error));
@@ -1200,6 +1233,13 @@ export class ReaderCoreRuntime {
           if (settled) return true;
           try {
             this.checkWaiter(waiter);
+            if (waiter.hostTerminalEvent !== undefined) {
+              // Core already published this request's terminal event (for
+              // example after its 30s JS callback timeout). Settle the Host
+              // handler without cancelling or submitting a stale completion.
+              finish(undefined, undefined, false);
+              return true;
+            }
             if (shouldCancel?.()) {
               this.cancelPendingRequest(event.requestId);
               this.checkWaiter(waiter);
@@ -1218,10 +1258,19 @@ export class ReaderCoreRuntime {
         const scheduleCheck = (): void => {
           const remaining = Math.max(0, deadline - Date.now());
           // setTimeout accepts a signed 32-bit delay on supported JS hosts.
+          // Without a caller cancellation probe, re-check at a bounded interval
+          // so a terminal Core event ends a pending Host handler before a long
+          // request deadline (for example a 185s source check).
+          const delay = shouldCancel === undefined
+            ? Math.min(HOST_CALLBACK_CHECK_CEILING_MS, remaining)
+            : Math.min(pollMs, remaining);
           timer = setTimeout(() => {
             timer = undefined;
+            if (waiter.hostTerminalWaiters !== undefined && waiter.hostTerminalWaiters.size > 0) {
+              this.pollHostTerminalEvents();
+            }
             if (!checkInterruption()) scheduleCheck();
-          }, Math.min(0x7fffffff, shouldCancel === undefined ? remaining : Math.min(pollMs, remaining)));
+          }, Math.min(0x7fffffff, delay));
         };
         // Install cancellation/close wakeup before invoking even a synchronous
         // handler. Completion uses this same once-only finish, never a poll tick.
@@ -1425,6 +1474,45 @@ export class ReaderCoreRuntime {
   private onNativeWakeup(): void {
     if (this.closed) return;
     this.driveNativePoll();
+    this.pollHostTerminalEvents();
+  }
+
+  /**
+   * Read ready native events while a non-HTTP Host handler is pending. The
+   * request waiter is parked in `awaitHostWork` instead of `nativePollWaits`,
+   * so the regular poll loop would not observe a terminal result/error that
+   * Core publishes after retiring the callback. Bounded to one native slice.
+   */
+  private pollHostTerminalEvents(): void {
+    if (this.closed) return;
+    try {
+      for (let read = 0; read < NATIVE_EVENT_READ_LIMIT; read++) {
+        if (!this.hasPendingHostTerminalWaiter()) return;
+        if (this.pollNativeOnce() === "empty") return;
+      }
+    } catch (cause) {
+      const error = cause instanceof Error ? cause : new Error(String(cause));
+      for (const waiters of this.resultWaiters.values()) {
+        for (const waiter of waiters) {
+          if (waiter.hostTerminalEvent === undefined &&
+              waiter.hostTerminalWaiters !== undefined && waiter.hostTerminalWaiters.size > 0) {
+            this.interruptWaiter(waiter, error);
+          }
+        }
+      }
+    }
+  }
+
+  private hasPendingHostTerminalWaiter(): boolean {
+    for (const waiters of this.resultWaiters.values()) {
+      for (const waiter of waiters) {
+        if (waiter.hostTerminalEvent === undefined &&
+            waiter.hostTerminalWaiters !== undefined && waiter.hostTerminalWaiters.size > 0) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   private kickNativePoll(): void {
@@ -1533,7 +1621,17 @@ export class ReaderCoreRuntime {
     requestQueue.add(queued);
     this.pendingEventsByRequest.set(event.requestId, requestQueue);
     this.pendingEventCountValue += 1;
-    this.resultWaiters.get(event.requestId)?.forEach((waiter) => this.nativePollWaits.get(waiter)?.finish());
+    const terminal = this.isTerminalEvent(event);
+    this.resultWaiters.get(event.requestId)?.forEach((waiter) => {
+      if (terminal) {
+        waiter.hostTerminalEvent ??= event;
+        waiter.hostTerminalWaiters?.forEach((wake) => wake());
+        // Settle any Host handler still awaiting this request without cancelling
+        // it or submitting a completion for an already retired operation.
+        waiter.hostInterruptions?.forEach((interrupt) => interrupt());
+      }
+      this.nativePollWaits.get(waiter)?.finish();
+    });
   }
 
   private takeNextPendingEvent(): ReaderCoreEvent | undefined {
