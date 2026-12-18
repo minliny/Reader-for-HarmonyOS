@@ -3,10 +3,11 @@ import type { ReadingGatewayRuntime } from '../application/ReadingGatewayRuntime
 import type { ReadingBookDetail } from '../../../common/reading/ReadingBookDetail';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReadingDownloadExpectedChapter, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
-import type {
-  ReaderCurrentPageBookmarkRequest,
-  ReaderDirectoryChapterStartBookmarkRequest,
-  ReaderPageBookmarkToggleRequest,
+import {
+  readerBookmarkMatchesChapter,
+  type ReaderCurrentPageBookmarkRequest,
+  type ReaderDirectoryChapterStartBookmarkRequest,
+  type ReaderPageBookmarkToggleRequest,
 } from './ReaderBookmarkProjection';
 import { ReaderDirectoryHost, type ReaderDirectoryBinding, type ReaderDirectoryOperation } from '../application/ReaderDirectoryHost';
 import { ReadingOfflineHost, type ReadingOfflineBinding, type ReadingOfflineOperation } from '../application/ReadingOfflineHost';
@@ -380,7 +381,20 @@ export class ReaderDirectoryOperations {
       !Number.isSafeInteger(request.chapterOffset) || request.chapterOffset < 0) { request.onSettled?.(false); return; }
     const times: number[] = [];
     for (const time of request.bookmarkTimes) {
-      if (!Number.isSafeInteger(time) || times.indexOf(time) >= 0 || !entry.bookmarks.some(mark => mark.time === time)) {
+      if (!Number.isSafeInteger(time) || times.indexOf(time) >= 0) {
+        request.onSettled?.(false); return;
+      }
+      const mark = entry.bookmarks.find(candidate => candidate.time === time);
+      if (mark === undefined) {
+        request.onSettled?.(false); return;
+      }
+      if (request.positionScope !== undefined && !readerBookmarkMatchesChapter(mark, {
+        sourceId: request.positionScope.sourceId,
+        bookId: request.positionScope.bookId,
+        chapterIndex: request.chapterIndex,
+        bodyVersion: request.positionScope.bodyVersion,
+        processingVersion: request.positionScope.processingVersion,
+      })) {
         request.onSettled?.(false); return;
       }
       times.push(time);

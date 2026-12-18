@@ -325,6 +325,23 @@ export function readerBookmarkMatchesChapter(mark: LocalReadingBookmark, chapter
     scope.bodyVersion === chapter.bodyVersion && scope.processingVersion === chapter.processingVersion;
 }
 
+/** Page, pre-turn and toggle scope: legacy/local rows without version context remain
+ * matchable, while any chapter version context requires the stored scope to agree. */
+export function readerBookmarkMatchesChapterVersion(
+  mark: LocalReadingBookmark,
+  chapter: ReaderBookmarkChapterVersion,
+): boolean {
+  const scope = mark.positionScope;
+  const hasVersionContext = chapter.bodyVersion !== undefined || chapter.processingVersion !== undefined;
+  if (scope === undefined) return !hasVersionContext;
+  if (scope.sourceId !== chapter.sourceId || scope.bookId !== chapter.bookId ||
+    scope.chapterIndex !== chapter.chapterIndex || mark.chapterIndex !== chapter.chapterIndex) return false;
+  if (!hasVersionContext) return true;
+  if (chapter.bodyVersion !== undefined && scope.bodyVersion !== chapter.bodyVersion) return false;
+  if (chapter.processingVersion !== undefined && scope.processingVersion !== chapter.processingVersion) return false;
+  return true;
+}
+
 export function readerBookmarkInViewport(offset: number, start: number, end: number): boolean {
   return end > start ? offset >= start && offset < end : offset === start;
 }

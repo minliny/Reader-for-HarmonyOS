@@ -353,7 +353,13 @@ export class ReaderControlDirectoryOperationsHost {
 
   refreshBookmarks(chapter: ReadingSessionChapter, lifecycle: number, selection: number): void {
     this.readBookmarks('refresh', chapter.sourceId, chapter.bookId,
-      (): boolean => this.view.selectionActive(lifecycle, selection) && this.data.chapter() === chapter,
+      (): boolean => {
+        if (!this.view.selectionActive(lifecycle, selection)) return false;
+        const active = this.data.chapter();
+        return active !== undefined && active.sourceId === chapter.sourceId && active.bookId === chapter.bookId &&
+          active.chapterIndex === chapter.chapterIndex && active.bodyVersion === chapter.bodyVersion &&
+          active.processingVersion === chapter.processingVersion;
+      },
       (): void => this.setBookmarkFailed(true));
   }
 

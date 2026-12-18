@@ -51,6 +51,8 @@ import {
   readerBookmarkHintAlpha,
   readerBookmarkInterpolateFrame,
   readerBookmarkInViewport,
+  readerBookmarkMatchesChapter,
+  readerBookmarkMatchesChapterVersion,
   readerBookmarkPageStatus,
   readerBookmarkRibbonPull,
   readerBookmarkRibbonRest,
@@ -2152,17 +2154,25 @@ export class ReaderPageTurnController {
     chapterIndex: number,
     sourceId: string,
     bookId: string,
-    _bodyVersion: string | undefined,
+    bodyVersion: string | undefined,
     startScalar: number,
     endScalar: number,
+    preparedProcessingVersion?: string,
   ): ReaderPageBookmarkSnapshot {
+    const currentChapter = this.ctx.renderState.published.currentChapter;
+    const processingVersion = preparedProcessingVersion ??
+      (currentChapter !== undefined && currentChapter.chapterIndex === chapterIndex ? currentChapter.processingVersion : undefined);
     const status = readerBookmarkPageStatus(
       this.ctx.renderState.published.chapterBookmarks,
       startScalar,
       endScalar,
-      (mark: LocalReadingBookmark): boolean =>
-        mark.chapterIndex === chapterIndex &&
-        (mark.positionScope === undefined || (mark.positionScope.sourceId === sourceId && mark.positionScope.bookId === bookId)),
+      (mark: LocalReadingBookmark): boolean => readerBookmarkMatchesChapterVersion(mark, {
+        sourceId,
+        bookId,
+        chapterIndex,
+        bodyVersion,
+        processingVersion,
+      }),
     );
     return this.buildBookmarkSnapshot(status === 'bookmarked');
   }
@@ -2262,9 +2272,17 @@ export class ReaderPageTurnController {
   toggleBookmark(): void {
     const captured = this.captureCurrentPageBookmarkAnchor();
     if (captured === undefined) return;
+    const scope = captured.positionScope;
     const bookmarkTimes = this.ctx.renderState.published.chapterBookmarks
       .filter((mark: LocalReadingBookmark): boolean => mark.chapterIndex === captured.chapterIndex &&
-        readerBookmarkInViewport(mark.chapterOffset, captured.startScalar, captured.endScalar))
+        readerBookmarkInViewport(mark.chapterOffset, captured.startScalar, captured.endScalar) &&
+        (scope === undefined || readerBookmarkMatchesChapter(mark, {
+          sourceId: scope.sourceId,
+          bookId: scope.bookId,
+          chapterIndex: captured.chapterIndex,
+          bodyVersion: scope.bodyVersion,
+          processingVersion: scope.processingVersion,
+        })))
       .map((mark: LocalReadingBookmark): number => mark.time);
     this.ctx.renderState.published.bookmarkPendingAnchor = captured.anchor;
     this.ctx.renderState.pageTurn.bookmarkPendingTarget = bookmarkTimes.length > 0 ? 'empty' : 'bookmarked';

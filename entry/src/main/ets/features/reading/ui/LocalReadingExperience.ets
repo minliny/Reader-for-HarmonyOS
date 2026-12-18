@@ -1321,7 +1321,8 @@ export struct ReadingExperience {
     }
     return preparedReaderTurnRenderPage(this.renderState, prepared, this.projectTurnChrome,
       () => this.pageTurn.bookmarkSnapshotPrepared(prepared.key.chapterIndex, prepared.key.sourceId, prepared.key.bookId,
-        prepared.context.contentVersion, prepared.page.startScalar, prepared.page.endScalar));
+        prepared.context.chapter.bodyVersion, prepared.page.startScalar, prepared.page.endScalar,
+        prepared.context.chapter.processingVersion));
   }
 
   private followPagedSpeech(chapter: ReadingSessionChapter, target: ReaderTtsFollowTarget): void {
