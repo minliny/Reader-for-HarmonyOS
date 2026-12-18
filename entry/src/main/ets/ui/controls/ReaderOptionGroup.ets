@@ -95,7 +95,12 @@ export struct ReaderOptionGroup {
   }
 
   private minSingleRowWidth(): number {
-    return optionGroupMinRowWidth(this.choices, this.systemFontScale(), this.variant === 'chips');
+    return optionGroupMinRowWidth(
+      this.choices,
+      this.systemFontScale(),
+      this.variant === 'chips',
+      this.variant === 'groove' || !this.compact,
+    );
   }
 
   private isStacked(): boolean {

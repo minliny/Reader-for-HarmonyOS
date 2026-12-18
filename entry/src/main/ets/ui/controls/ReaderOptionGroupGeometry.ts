@@ -72,10 +72,15 @@ export function optionGroupMinRowWidth(
   choices: readonly ReaderOptionChoice[],
   fontScale: number,
   isChip: boolean,
+  equalWidth: boolean = !isChip,
 ): number {
   const gapTotal = isChip ? Math.max(0, choices.length - 1) * 6 : 6;
   if (choices.length === 0) {
     return optionItemMinWidth(2, fontScale) + gapTotal;
+  }
+  if (equalWidth) {
+    const slotWidth = optionItemMinWidth(maxOptionLabelUnits(choices), fontScale);
+    return slotWidth * choices.length + gapTotal;
   }
   let total = 0;
   for (let i = 0; i < choices.length; i += 1) {
