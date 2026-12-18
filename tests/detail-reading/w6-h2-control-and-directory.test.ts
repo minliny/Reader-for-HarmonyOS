@@ -56,31 +56,6 @@ test('control motion frame cache keeps home rail on the content slot and hides i
   assert.equal(moduleFrame.header.opacity, 0);
 });
 
-test('quick home fills the full brightness slot and host binds the rail without geometry animation', () => {
-  const quickHome = readSource('ReaderControlQuickHome.ets');
-  const brightnessBlock = block(quickHome, /brightnessContentHeight\(\): number \{/, /\n  \}\n/);
-  assert.match(brightnessBlock, /return Math\.max\(0, this\.host\.geometry\.brightnessFrame\(\)\.height\);/);
-  assert.doesNotMatch(brightnessBlock, /Math\.min\(/);
-  assert.doesNotMatch(brightnessBlock, /homeContentMinimumHeight/);
-
-  // The left column grows its chapter card to close the slot: 76 + 10 + 128 = 214vp at 1.0x.
-  const slotBlock = block(quickHome, /homeChapterCardSlotHeight\(\): number \{/, /\n  \}\n/);
-  assert.match(slotBlock, /slotHeight - actionHeight - READER_CONTROL_HOME_SECTION_GAP - shortActionAllowance/);
-  assert.match(slotBlock, /Math\.max\(this\.homeChapterCardHeight\(\)/);
-  assert.match(quickHome, /this\.homeChapterCardSlotHeight\(\) \+ this\.homeMetric\('actionHeight', READER_CONTROL_HOME_QUICK_ACTION_HEIGHT\)/);
-
-  const host = readSource('ReaderControlPanelHost.ets');
-  const brightnessHost = block(host, /private BaseDockControls\(/, /\n  build\(\)/);
-  assert.match(brightnessHost, /\.height\(\$\$\.frame\.brightness\.height\)/);
-  assert.doesNotMatch(brightnessHost, /brightnessContentHeight\(\)/);
-  assert.doesNotMatch(brightnessHost, /\.animation\(readerMotionAnimateParam\('reader\.control\.show'/);
-  assert.match(host, /cardHeight: this\.quickHome\.homeChapterCardSlotHeight\(\)/);
-
-  const homeScroll = block(host, /private controlContent\(/, /\n  @Builder/);
-  assert.match(homeScroll, /Scroll\(\) \{ this\.homeContent\(\$\$\); \}/);
-  assert.match(homeScroll, /\.align\(Alignment\.TopStart\)/);
-});
-
 test('auto page and tts quick tabs stretch their three cards to the slot height', () => {
   const autoPage = readSource('ReaderControlAutoPageIslandSection.ets');
   assert.match(autoPage, /\}\.width\('100%'\)\.constraintSize\(\{ minHeight: '100%' \}\)\.justifyContent\(FlexAlign\.SpaceBetween\);/);

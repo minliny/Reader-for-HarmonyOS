@@ -2108,3 +2108,31 @@ test('panel port interfaces expose only consumed read-only snapshots and Host wi
   assert.match(quickHomeSource, /readerControlCanSeekProgress\(\s*this\.host\.reading\.document\(\),\s*this\.host\.reading\.directoryEntries\(\),?\s*\)/);
   assert.match(quickHomeSource, /readerControlCanStepChapter\(\s*this\.host\.reading\.document\(\),\s*this\.host\.reading\.directoryEntries\(\),\s*delta,?\s*\)/);
 });
+
+test('WP-3A Settings module consumes panel availableWidth rather than global window width', () => {
+  const settingsTree = source('features/reading/ui/ReaderControlSettingsContent');
+  const settingsSource = etsFile('entry/src/main/ets/features/reading/ui/ReaderControlSettingsContent.ets');
+  assert.equal(settingsSource.includes('readerWindowMetrics'), false,
+    'ReaderControlSettingsContent must not inspect global windowRect.width');
+
+  const pageTurnCalls = findNodes(settingsTree, node =>
+    ts.isCallExpression(node) && node.expression.getText() === 'readerControlSettingsPageTurnStacked');
+  const timeoutCalls = findNodes(settingsTree, node =>
+    ts.isCallExpression(node) && node.expression.getText() === 'readerControlSettingsTimeoutStacked');
+  assert.equal(pageTurnCalls.length, 1);
+  assert.equal(timeoutCalls.length, 1);
+  assert.equal(pageTurnCalls[0].arguments[0]?.getText(), 'this.availableWidth');
+  assert.equal(timeoutCalls[0].arguments[0]?.getText(), 'this.availableWidth');
+
+  const moduleContentTree = source('features/reading/ui/ReaderControlPanelModuleContent');
+  const settingsWrapper = findNodes(moduleContentTree, node =>
+    ts.isFunctionDeclaration(node) && node.name?.text === 'ReaderControlModuleSettings')[0];
+  assert.ok(settingsWrapper, 'missing ReaderControlModuleSettings');
+  const settingsInvoke = findNodes(settingsWrapper, node =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    node.expression.getText() === 'ReaderControlSettingsContent')[0];
+  assert.ok(settingsInvoke, 'missing ReaderControlSettingsContent invocation');
+  const props = nodeProperties(settingsInvoke.arguments[0]);
+  assert.equal(props.availableWidth, '$$.scene.geometry.width()');
+  assert.equal(props.availableHeight, '$$.scene.geometry.height()');
+});

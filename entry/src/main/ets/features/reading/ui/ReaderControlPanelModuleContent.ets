@@ -247,6 +247,7 @@ function ReaderControlModuleSettings($$: ReaderControlPanelModuleProps) {
   ReaderControlSettingsContent({
     moreSheetMode: $$.moreSheetMode ?? false,
     onOpenMore: (): void => { $$.scene.input.openMore?.('settings'); },
+    availableWidth: $$.scene.geometry.width(),
     availableHeight: $$.scene.geometry.height(),
     interactionEnabled: $$.scene.input.active('settings'),
     inputCurrent: (): boolean => $$.scene.input.active('settings'),

@@ -351,7 +351,7 @@ test('R12 catches historical control-island, chip, inset and stretched-cover siz
 });
 
 test('R12 independently admits the scaled control chapter card and rejects missing or excess lane space', () => {
-  for (const [scale, cardHeight, bookmarkHeight] of [[1.6, 129, 36], [2.0, 148, 42]]) {
+  for (const [scale, cardHeight, bookmarkHeight] of [[1.3, 124, 34], [1.6, 126, 36], [2.0, 132, 42]]) {
     const card = { specId: 'reader-control-chapter-card', id: 'reader-control-chapter-progress-card',
       bounds: rect(27, 345, 250, cardHeight) };
     const bookmark = { specId: 'reader-control-bookmark-lane', id: 'reader-control-chapter-bookmark-lane',
@@ -369,7 +369,7 @@ test('R12 independently admits the scaled control chapter card and rejects missi
       const result = gate({ density: [card, { ...bookmark, bounds: { ...bookmark.bounds, height } }] }, scale);
       assert.deepEqual(result.violations.map(v => [v.rule, v.nodeId]), [['R12', bookmark.id]]);
     }
-    const blank = gate({ density: [{ ...card, contentBounds: rect(27, 345, 250, 10) }, bookmark] }, scale);
+    const blank = gate({ density: [{ ...card, contentBounds: rect(27, 345, 250, 6) }, bookmark] }, scale);
     assert.deepEqual(blank.violations.map(v => [v.rule, v.nodeId]), [['R12', card.id]]);
   }
 });

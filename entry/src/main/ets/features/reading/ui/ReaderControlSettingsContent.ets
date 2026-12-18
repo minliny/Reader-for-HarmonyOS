@@ -1,11 +1,14 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import { ReaderPanelChoiceButton, ReaderPanelMoreButton, readerControlPageTurnOptionLabel } from './ReaderControlAppearanceContent';
-import { resolveReaderPanelControlMetrics } from './ReaderControlLayout';
+import {
+  readerControlSettingsPageTurnStacked,
+  readerControlSettingsTimeoutStacked,
+  resolveReaderPanelControlMetrics,
+} from './ReaderControlLayout';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { READER_FONT_NOTO_SANS_SC_UI_BOLD } from '../../../ui/foundation/ReaderFontFamilies';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
-import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import {
   createDefaultReaderSettingsSnapshot, isReaderPageTurnStyleAvailable, isReaderScreenDirectionAvailable,
   isReaderScreenTimeoutAvailable, isReaderSettingsToggleAvailable, readerPageTurnStyle,
@@ -65,6 +68,7 @@ export struct ReaderControlSettingsContent {
   @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
   @Prop moreSheetMode: boolean = false;
+  @Prop availableWidth: number = 360;
   @Prop availableHeight: number = 190;
   @Prop interactionEnabled: boolean = true;
   @Prop snapshot: ReaderSettingsSnapshot = createDefaultReaderSettingsSnapshot();
@@ -139,7 +143,7 @@ export struct ReaderControlSettingsContent {
 
   @Builder
   private PageTurnFlex() {
-    if (this.systemFontScale >= 1.3 || readerWindowMetrics().windowRect.width < 360) {
+    if (readerControlSettingsPageTurnStacked(this.availableWidth, this.systemFontScale)) {
       Column({ space: 6 }) {
         Row({ space: 6 }) {
           ForEach(TRANSITIONS_ROW_1, (style: ReaderPageTurnStyle): void => {
@@ -250,7 +254,7 @@ export struct ReaderControlSettingsContent {
           }, (direction: ReaderScreenDirection): string => direction)
         }.width('100%')
         this.Label('息屏时间')
-        if (this.systemFontScale >= 1.15 || readerWindowMetrics().windowRect.width < 460) {
+        if (readerControlSettingsTimeoutStacked(this.availableWidth, this.systemFontScale)) {
           Column({ space: 6 }) {
             Row({ space: 6 }) {
               ForEach(TIMEOUTS_ROW_1, (timeout: ReaderScreenTimeout): void => {

@@ -445,12 +445,11 @@ function wrappedDensityLimit(measurement: LayoutInvariantDensityAudit, frame: La
 
 function scaledControlChapterHeight(specId: string, scale: number): number | undefined {
   if (specId !== 'reader-control-bookmark-lane' && specId !== 'reader-control-chapter-card') return undefined;
-  // The 15fp bookmark measure has 12vp of total padding. The lane also has
-  // room for a 13fp action label. The card reserves a separate scaled title
-  // lane, a 36vp progress lane, and two 1vp borders.
   const bookmark = Math.max(34, Math.ceil(15 * scale) + 12, Math.ceil(13 * scale) + 12);
   if (specId === 'reader-control-bookmark-lane') return bookmark;
-  return Math.max(108, Math.max(36, Math.ceil(34 * scale)) + bookmark + 36 + 2);
+  const title = Math.max(44, Math.ceil(16.25 * scale) + 10);
+  const progress = Math.max(44, Math.ceil(15 * scale) + 14);
+  return Math.max(108, title + bookmark + progress + 2);
 }
 
 function checkDensity(sample: LayoutInvariantNativeSample, fontScale: number | undefined, result: LayoutInvariantResult): void {

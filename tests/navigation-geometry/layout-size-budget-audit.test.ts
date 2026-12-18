@@ -643,7 +643,7 @@ test('motion modules requiring a fill reject an otherwise valid shell when the f
   assert.equal(directAppearance.status, 'PASS');
 });
 
-function largeTypeChapterCard({ titleHeight, bookmarkHeight, cardHeight, overlap = 0, inset = 0 }) {
+function largeTypeChapterCard({ titleHeight, bookmarkHeight, progressHeight = 44, cardHeight, overlap = 0, inset = 0 }) {
   const start = 545;
   const titleBottom = start + titleHeight;
   const bookmarkBottom = titleBottom + bookmarkHeight;
@@ -651,24 +651,34 @@ function largeTypeChapterCard({ titleHeight, bookmarkHeight, cardHeight, overlap
   const children = [
     node('Row', 'reader-control-chapter-title-lane', [25, start, 340, titleBottom]),
     node('Row', 'reader-control-chapter-bookmark-lane', [25, titleBottom - overlap, 340, bookmarkBottom - overlap]),
-    node('Row', 'reader-control-chapter-progress-lane', [25, bookmarkBottom, 340, bookmarkBottom + 36]),
+    node('Row', 'reader-control-chapter-progress-lane', [25, bookmarkBottom, 340, bookmarkBottom + progressHeight]),
   ];
   return withAttributes(node('Column', 'reader-control-chapter-progress-card',
     [25, start, 340, Math.min(start + cardHeight, 690) - inset], children),
   { origBounds: node('Column', '', frame).attributes.bounds });
 }
 
-test('1.6x and 2.0x control budgets audit measured chapter lanes through a scroll clip', () => {
-  for (const [scale, titleHeight, bookmarkHeight, cardHeight] of [[1.6, 55, 36, 129], [2.0, 68, 42, 148]]) {
+test('1.3x, 1.6x and 2.0x control budgets audit measured chapter lanes through a scroll clip', () => {
+  for (const [scale, titleHeight, bookmarkHeight, progressHeight, cardHeight] of [
+    [1.3, 44, 34, 44, 124],
+    [1.6, 44, 36, 44, 126],
+    [2.0, 44, 42, 44, 132],
+  ]) {
     const audit = options => auditDumpLayout(layeredControl({ children: [
-      largeTypeChapterCard({ titleHeight, bookmarkHeight, cardHeight, ...options }),
+      largeTypeChapterCard({ titleHeight, bookmarkHeight, progressHeight, cardHeight, ...options }),
     ] }), { fontScale: scale });
     const valid = audit({ inset: 4 });
     assert.equal(valid.coverage, 'responsive-budgeted');
     assert.equal(valid.status, 'PASS');
     auditRule(valid, 'readerControl.homeLayering', true);
     auditRule(valid, 'readerControl.controlFontBudget', true);
-    for (const regression of [{ titleHeight: 36 }, { bookmarkHeight: 34 - 3 }, { cardHeight: cardHeight + 8 }, { overlap: 5 }]) {
+    for (const regression of [
+      { titleHeight: 36 },
+      { bookmarkHeight: 34 - 3 },
+      { progressHeight: 36 },
+      { cardHeight: cardHeight + 8 },
+      { overlap: 5 },
+    ]) {
       const failed = audit(regression);
       auditRule(failed, 'readerControl.controlFontBudget', false);
       assert.equal(failed.status, 'FAIL');
@@ -684,7 +694,7 @@ test('control layering requires real module and chapter card ownership', () => {
     const placeholder = node('Stack', '', [25, 486, 340, 690]);
     return [...parts.map(part => part === clip ? { ...clip, children: [{ ...host, children: [placeholder] }] } : part), module];
   };
-  const homeCard = largeTypeChapterCard({ titleHeight: 55, bookmarkHeight: 36, cardHeight: 129 });
+  const homeCard = largeTypeChapterCard({ titleHeight: 44, bookmarkHeight: 36, progressHeight: 44, cardHeight: 126 });
   const detachedHome = auditDumpLayout(layeredControl({ children: [homeCard], alter: detachedModule }), { fontScale: 1.6 });
   auditRule(detachedHome, 'readerControl.homeLayering', false);
   assert.equal(detachedHome.checks.some(check => check.id === 'readerControl.controlFontBudget'), false);
@@ -717,7 +727,7 @@ test('control layering requires real module and chapter card ownership', () => {
 });
 
 test('control card font budget rejects geometrically correct lanes mounted outside the card', () => {
-  const card = largeTypeChapterCard({ titleHeight: 68, bookmarkHeight: 42, cardHeight: 148 });
+  const card = largeTypeChapterCard({ titleHeight: 44, bookmarkHeight: 42, progressHeight: 44, cardHeight: 132 });
   const valid = auditDumpLayout(layeredControl({ children: [card] }), { fontScale: 2 });
   auditRule(valid, 'readerControl.controlFontBudget', true);
   const detached = auditDumpLayout(layeredControl({

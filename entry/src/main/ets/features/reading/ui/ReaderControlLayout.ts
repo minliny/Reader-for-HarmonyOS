@@ -552,8 +552,8 @@ export class ReaderControlMotionFrameCache {
         frame.contentSurface.opacity = 0;
         frame.brightness.opacity = 0;
       } else {
-        // The home rail fills the content slot height; QuickHome stretches its
-        // chapter card to close the slot so the rail matches the left column.
+        // Outer brightness slot matches content slot height; QuickHome caps its
+        // rendered rail height to the natural left column height (194vp at 1.0x).
         frame.brightness.y = top;
         frame.brightness.height = height;
       }
@@ -1400,4 +1400,12 @@ export class ReaderControlPanelLayoutGeometry {
     const current = direct ? this.directSheetEditingOffset() : this.env.editingOffset();
     return Math.min(0, Math.max(-limit, current - delta));
   }
+}
+
+export function readerControlSettingsPageTurnStacked(availableWidth: number, fontScale: number): boolean {
+  return fontScale >= 1.3 || availableWidth < 336;
+}
+
+export function readerControlSettingsTimeoutStacked(availableWidth: number, fontScale: number): boolean {
+  return fontScale >= 1.15 || availableWidth < 440;
 }

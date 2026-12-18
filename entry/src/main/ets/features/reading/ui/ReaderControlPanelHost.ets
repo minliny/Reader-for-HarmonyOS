@@ -960,7 +960,7 @@ export struct ReaderControlPanel {
       chapterTitle: this.currentFacts().document.chapterTitle,
       titleHeight: Math.min(this.quickHome.chapterTitleLaneHeight(), this.quickHome.chapterTitleHeight()),
       titleLaneHeight: this.quickHome.chapterTitleLaneHeight(),
-      cardHeight: this.quickHome.homeChapterCardSlotHeight(),
+      cardHeight: this.quickHome.homeChapterCardHeight(),
       totalChapters: this.currentFacts().document.totalChapters,
       readableChapterPosition: this.currentFacts().document.readableChapterPosition,
       menuOccludesActions: this.topBarOwner.menuVisible() || this.currentFacts().geometry.temporary.layer !== '',

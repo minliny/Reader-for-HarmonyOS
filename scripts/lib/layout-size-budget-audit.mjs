@@ -396,13 +396,14 @@ function auditControlHomeFontBudget(parts, fontScale, checks, violations) {
   const progress = parts.find(n => n.id === 'reader-control-chapter-progress-lane');
   if (!card && !title && !bookmark && !progress) return;
 
-  const titleHeight = Math.ceil(34 * fontScale);
+  const titleHeight = Math.max(44, Math.ceil(16.25 * fontScale) + 10);
   const bookmarkHeight = Math.max(34, Math.ceil(15 * fontScale) + 12, Math.ceil(13 * fontScale) + 12);
-  const cardHeight = titleHeight + bookmarkHeight + 36 + 2;
+  const progressHeight = Math.max(44, Math.ceil(15 * fontScale) + 14);
+  const cardHeight = titleHeight + bookmarkHeight + progressHeight + 2;
   const measurements = [
     ['title', title, titleHeight],
     ['bookmark', bookmark, bookmarkHeight],
-    ['progress', progress, 36],
+    ['progress', progress, progressHeight],
     ['card', card, cardHeight],
   ];
   const failures = measurements.flatMap(([name, node, expected]) => {
@@ -419,7 +420,7 @@ function auditControlHomeFontBudget(parts, fontScale, checks, violations) {
   }
   pushBudget(checks, violations, 'readerControl.controlFontBudget', '控制栏大字号章节卡布局预算',
     '完整标题、书签、进度各行随字号分配空间且互不重叠', failures,
-    `fontScale=${fontScale}; title=${titleHeight}vp bookmark=${bookmarkHeight}vp card=${cardHeight}vp`);
+    `fontScale=${fontScale}; title=${titleHeight}vp bookmark=${bookmarkHeight}vp progress=${progressHeight}vp card=${cardHeight}vp`);
 }
 
 function auditControlLayers(nodes, fontScale, largeType, checks, violations) {
@@ -481,7 +482,7 @@ function auditControlLayers(nodes, fontScale, largeType, checks, violations) {
   pushBudget(checks, violations, `readerControl.${layer}`, '控制栏轮廓宿主与内容分层',
     '外壳不裁剪，内层裁剪，内容置于其上且装饰层不接收输入', failures,
     `${dock.id}; ${fills.length} secondary fill`);
-  if (largeType && homeModule?.ancestors.includes(host)) {
+  if (fontScale > 1.05 && fontScale <= 2.05 && homeModule?.ancestors.includes(host)) {
     auditControlHomeFontBudget(parts.filter(n => n.ancestors.includes(homeModule)), fontScale, checks, violations);
   }
 }
