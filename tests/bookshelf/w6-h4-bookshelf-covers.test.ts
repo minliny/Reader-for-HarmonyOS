@@ -35,7 +35,7 @@ test('W6-H4 shelf, secondary, and search results share BookCoverFailureCache wit
   assert.match(bookshelfScene, /BookCoverFailureCache\.recordFailure\(coverUrl\)/);
   assert.match(bookshelfSecondary, /BookCoverFailureCache\.recordFailure\(coverUrl\)/);
   assert.match(librarySearch, /BookCoverFailureCache\.recordFailure\(url\)/);
-  assert.match(librarySearch, /failedCovers\.has\(candidate\)/);
+  assert.match(librarySearch, /resolveSearchRowCoverUrl\(row,\s*failedCovers\)/);
   assert.match(librarySearch, /\.autoResize\(true\)\s*\.sourceSize\(\{ width: 60, height: 84 \}\)/);
   assert.match(librarySearch, /backgroundColor\(readerAppColor\(this\.hasCover\(\) \? 'app\.cover\.placeholder' : 'TOK_META_BG', this\.scheme\)\)/);
 });
