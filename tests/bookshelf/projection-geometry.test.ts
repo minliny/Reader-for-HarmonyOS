@@ -30,11 +30,74 @@ import {
   projectionListSlotY,
   resolveBookshelfProjectionMetrics,
   resolveBookshelfViewSwitchPlan,
+  type BookshelfProjectionMetrics,
 } from '../../entry/src/main/ets/features/bookshelf/presentation/BookshelfProjectionGeometry.ts';
 import { KeyedListRows, type KeyedListDiffOp } from '../../entry/src/main/ets/ui/foundation/ReaderKeyedListDiff.ts';
 
 function sampleBook(id: string): ShelfBook {
   return { sourceId: 'local', bookId: id, title: `Book ${id}`, author: 'Author', coverUrl: `cover-${id}`, addedAt: 1 };
+}
+
+interface LayoutRect {
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+interface ShelfLayout {
+  rects: LayoutRect[];
+  height: number;
+  buckets: ShelfRowBucket[];
+}
+
+function layoutShelf(
+  metrics: BookshelfProjectionMetrics,
+  books: ShelfBook[],
+  bucketColumns: number,
+  progress: number,
+): ShelfLayout {
+  const buckets = buildShelfBuckets(books, bucketColumns, 1, metrics.gridCardWidth, []);
+  const rects: LayoutRect[] = [];
+  let top = 0;
+  buckets.forEach((bucket: ShelfRowBucket, bucketIndex: number): void => {
+    if (bucketIndex > 0) top += projectionBucketTopMarginForProgress(metrics, true, progress);
+    bucket.books.forEach((book: ShelfBook, col: number): void => {
+      rects.push({
+        id: book.bookId,
+        x: projectionBookTranslateXForProgress(metrics, col, progress),
+        y: top + projectionBookTranslateYForProgress(metrics, col, progress),
+        width: projectionBookWidthForProgress(metrics, progress),
+        height: projectionBookHeightForProgress(metrics, progress),
+      });
+    });
+    top += projectionBucketHeightForProgress(metrics, bucket.books.length, progress);
+  });
+  return { rects, height: top, buckets };
+}
+
+function assertNoOverlap(rects: LayoutRect[]): void {
+  for (let i = 0; i < rects.length; i += 1) {
+    for (let j = i + 1; j < rects.length; j += 1) {
+      const a = rects[i];
+      const b = rects[j];
+      const overlap = a.x < b.x + b.width - 1e-6 && b.x < a.x + a.width - 1e-6 &&
+        a.y < b.y + b.height - 1e-6 && b.y < a.y + a.height - 1e-6;
+      assert.equal(overlap, false, `${a.id} overlaps ${b.id}`);
+    }
+  }
+}
+
+function assertInside(rects: LayoutRect[], width: number, height: number): void {
+  for (const rect of rects) {
+    assert.ok(Number.isFinite(rect.x) && Number.isFinite(rect.y));
+    assert.ok(Number.isFinite(rect.width) && Number.isFinite(rect.height));
+    assert.ok(rect.x >= -1e-6, `${rect.id} x < 0`);
+    assert.ok(rect.x + rect.width <= width + 1e-6, `${rect.id} overflows width`);
+    assert.ok(rect.y >= -1e-6, `${rect.id} y < 0`);
+    assert.ok(rect.y + rect.height <= height + 1e-6, `${rect.id} overflows height`);
+  }
 }
 
 test('cover-to-list transforms hit exact visual cover size, radius, and slot coordinates at p=0, 0.5, 1', () => {
@@ -167,4 +230,129 @@ test('unified grid-column buckets produce zero KeyedListRows diff ops across mod
   const nextBuckets = buildShelfBuckets(books, metrics.gridColumns, 1, metrics.gridCardWidth, []);
   feed.sync(nextBuckets, shelfBucketId, shelfBucketChanged, (_, ops) => switchOps.push(...ops));
   assert.deepEqual(switchOps, []);
+});
+
+test('expanded large-type list layout tiles every global row without bucket gaps for 4, 5, 6 and 7 books', () => {
+  for (const scale of [1.6, 2.0]) {
+    const metrics = resolveBookshelfProjectionMetrics(800, true, scale);
+    assert.equal(metrics.gridColumns, 3);
+    assert.equal(metrics.listColumns, 2);
+    for (const count of [4, 5, 6, 7]) {
+      const books = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].slice(0, count).map(sampleBook);
+      const layout = layoutShelf(metrics, books, metrics.bucketColumns, 1);
+      const rows = Math.ceil(count / metrics.listColumns);
+      assert.equal(layout.rects.length, count);
+      assert.equal(layout.height, rows * metrics.listRowHeight + (rows - 1) * metrics.listRowGap);
+      books.forEach((book: ShelfBook, index: number): void => {
+        const rect = layout.rects[index];
+        assert.equal(rect.id, book.bookId);
+        assert.equal(rect.width, metrics.listCardWidth);
+        assert.equal(rect.height, metrics.listRowHeight);
+        assert.equal(rect.x, (index % metrics.listColumns) * (metrics.listCardWidth + BOOKSHELF_LIST_COLUMN_GAP));
+        assert.equal(rect.y, Math.floor(index / metrics.listColumns) * (metrics.listRowHeight + metrics.listRowGap));
+      });
+      assertNoOverlap(layout.rects);
+      assertInside(layout.rects, metrics.contentWidth, layout.height);
+      if (count % 2 === 1) {
+        const lastRow = rows - 1;
+        const rightSlot = layout.rects.filter((rect: LayoutRect): boolean =>
+          rect.x > 0 && Math.abs(rect.y - lastRow * (metrics.listRowHeight + metrics.listRowGap)) < 1e-6);
+        assert.equal(rightSlot.length, 0);
+      }
+    }
+  }
+});
+
+test('expanded 1.0x layout keeps 4 grid columns and 2 list columns gap-free across buckets', () => {
+  const metrics = resolveBookshelfProjectionMetrics(800, true, 1);
+  assert.equal(metrics.gridColumns, 4);
+  assert.equal(metrics.listColumns, 2);
+  for (const count of [4, 5, 6, 7]) {
+    const books = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].slice(0, count).map(sampleBook);
+    const list = layoutShelf(metrics, books, metrics.bucketColumns, 1);
+    const listRows = Math.ceil(count / 2);
+    assert.equal(list.height, listRows * metrics.listRowHeight + (listRows - 1) * metrics.listRowGap);
+    books.forEach((book: ShelfBook, index: number): void => {
+      const rect = list.rects[index];
+      assert.equal(rect.id, book.bookId);
+      assert.equal(rect.x, (index % 2) * (metrics.listCardWidth + BOOKSHELF_LIST_COLUMN_GAP));
+      assert.equal(rect.y, Math.floor(index / 2) * (metrics.listRowHeight + metrics.listRowGap));
+    });
+    assertNoOverlap(list.rects);
+    assertInside(list.rects, metrics.contentWidth, list.height);
+
+    const grid = layoutShelf(metrics, books, metrics.bucketColumns, 0);
+    const gridRows = Math.ceil(count / metrics.gridColumns);
+    assert.equal(grid.height, gridRows * metrics.gridCardHeight + (gridRows - 1) * BOOKSHELF_GRID_ROW_GAP);
+    books.forEach((book: ShelfBook, index: number): void => {
+      const rect = grid.rects[index];
+      assert.equal(rect.id, book.bookId);
+      assert.equal(rect.width, metrics.gridCardWidth);
+      assert.equal(rect.height, metrics.gridCardHeight);
+      assert.equal(rect.x, (index % metrics.gridColumns) * (metrics.gridCardWidth + metrics.gridColumnGap));
+      assert.equal(rect.y, Math.floor(index / metrics.gridColumns) * (metrics.gridCardHeight + BOOKSHELF_GRID_ROW_GAP));
+    });
+    assertNoOverlap(grid.rects);
+    assertInside(grid.rects, metrics.contentWidth, grid.height);
+  }
+});
+
+test('narrow layouts stay gap-free and exact at 1.0x, 1.6x and 2.0x', () => {
+  for (const scale of [1, 1.6, 2]) {
+    const metrics = resolveBookshelfProjectionMetrics(328, false, scale);
+    assert.equal(metrics.gridColumns, scale >= 1.6 ? 2 : 3);
+    assert.equal(metrics.listColumns, 1);
+    for (const count of [5, 6]) {
+      const books = ['a', 'b', 'c', 'd', 'e', 'f'].slice(0, count).map(sampleBook);
+      const list = layoutShelf(metrics, books, metrics.bucketColumns, 1);
+      assert.equal(list.rects.length, count);
+      assert.equal(list.height, count * metrics.listRowHeight);
+      books.forEach((book: ShelfBook, index: number): void => {
+        const rect = list.rects[index];
+        assert.equal(rect.id, book.bookId);
+        assert.equal(rect.x, 0);
+        assert.equal(rect.y, index * metrics.listRowHeight);
+      });
+      assertNoOverlap(list.rects);
+      assertInside(list.rects, metrics.contentWidth, list.height);
+
+      const grid = layoutShelf(metrics, books, metrics.bucketColumns, 0);
+      const gridRows = Math.ceil(count / metrics.gridColumns);
+      assert.equal(grid.height, gridRows * metrics.gridCardHeight + (gridRows - 1) * BOOKSHELF_GRID_ROW_GAP);
+      books.forEach((book: ShelfBook, index: number): void => {
+        const rect = grid.rects[index];
+        assert.equal(rect.id, book.bookId);
+        assert.equal(rect.x, (index % metrics.gridColumns) * (metrics.gridCardWidth + metrics.gridColumnGap));
+        assert.equal(rect.y, Math.floor(index / metrics.gridColumns) * (metrics.gridCardHeight + BOOKSHELF_GRID_ROW_GAP));
+      });
+      assertNoOverlap(grid.rects);
+      assertInside(grid.rects, metrics.contentWidth, grid.height);
+    }
+  }
+});
+
+test('expanded large-type transition stays continuous and keeps every card inside its interpolated bucket height', () => {
+  const metrics = resolveBookshelfProjectionMetrics(800, true, 1.6);
+  const books = ['a', 'b', 'c', 'd', 'e', 'f'].map(sampleBook);
+  const gridHeight = 2 * metrics.gridCardHeight + BOOKSHELF_GRID_ROW_GAP;
+  const listHeight = 3 * metrics.listRowHeight + 2 * metrics.listRowGap;
+  let previous = layoutShelf(metrics, books, metrics.bucketColumns, 0);
+  assert.equal(previous.height, gridHeight);
+  assertNoOverlap(previous.rects);
+  for (const progress of [0.25, 0.5, 0.75, 1]) {
+    const layout = layoutShelf(metrics, books, metrics.bucketColumns, progress);
+    assert.ok(Math.abs(layout.height - (gridHeight + (listHeight - gridHeight) * progress)) < 1e-6);
+    assertInside(layout.rects, metrics.contentWidth, layout.height);
+    for (let i = 0; i < layout.rects.length; i += 1) {
+      const before = previous.rects[i];
+      const after = layout.rects[i];
+      assert.ok(Math.abs(after.x - before.x) < metrics.contentWidth);
+      assert.ok(Math.abs(after.y - before.y) < listHeight);
+    }
+    if (progress === 1) {
+      assert.equal(layout.height, listHeight);
+      assertNoOverlap(layout.rects);
+    }
+    previous = layout;
+  }
 });

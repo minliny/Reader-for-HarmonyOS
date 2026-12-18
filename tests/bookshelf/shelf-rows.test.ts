@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ShelfBook } from '../../entry/src/main/ets/app/ReaderCoreGateway.ts';
 import {
-  buildShelfBuckets, currentShelfBook, shelfBucketChanged, shelfBucketId, shelfColumns, type ShelfRowBucket,
+  buildShelfBuckets, currentShelfBook, shelfBucketChanged, shelfBucketColumns, shelfBucketId, shelfColumns,
+  type ShelfRowBucket,
 } from '../../entry/src/main/ets/features/bookshelf/application/BookshelfRows.ts';
 import { KeyedListRows, type KeyedListDiffOp } from '../../entry/src/main/ets/ui/foundation/ReaderKeyedListDiff.ts';
 
@@ -89,6 +90,21 @@ test('cover columns respond to live large type and list grouping keeps the same 
     assert.equal(shelfColumns(false, false, scale), 1);
     assert.equal(shelfColumns(false, true, scale), 2);
   }
+});
+
+test('expanded large-type buckets align both grid and list row boundaries', () => {
+  assert.equal(shelfBucketColumns(4, 2), 4);
+  assert.equal(shelfBucketColumns(3, 2), 6);
+  assert.equal(shelfBucketColumns(3, 1), 3);
+  assert.equal(shelfBucketColumns(2, 1), 2);
+  const books = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map(id => book(id));
+  const buckets = buildShelfBuckets(books, shelfBucketColumns(3, 2), 1, 100, []);
+  assert.deepEqual(buckets.map(bucket => bucket.books.map(item => item.bookId)), [
+    ['a', 'b', 'c', 'd', 'e', 'f'],
+    ['g'],
+  ]);
+  assert.equal(buckets[0].isLastRow, false);
+  assert.equal(buckets[1].isLastRow, true);
 });
 
 test('a retained row opens the current book metadata and cannot act on a removed or different source', () => {

@@ -1,4 +1,4 @@
-import { shelfColumns } from '../application/BookshelfRows';
+import { shelfBucketColumns, shelfColumns } from '../application/BookshelfRows';
 import {
   READER_SHELF_LIST_MORE_CONTROL_SIZE,
   READER_SHELF_SECTION_CONTROL_SIZE,
@@ -30,6 +30,7 @@ export interface BookshelfProjectionMetrics {
   readonly fontScale: number;
   readonly gridColumns: number;
   readonly listColumns: number;
+  readonly bucketColumns: number;
   readonly gridColumnGap: number;
   readonly gridCardWidth: number;
   readonly gridCoverHeight: number;
@@ -82,6 +83,7 @@ export function resolveBookshelfProjectionMetrics(
   const large = safeScale >= 1.6;
   const gridColumns = shelfColumns(true, expanded, safeScale);
   const listColumns = shelfColumns(false, expanded, safeScale);
+  const bucketColumns = shelfBucketColumns(gridColumns, listColumns);
   const gridColumnGap = expanded ? 14 : 10;
   const gridCardWidth = Math.max(76, Math.floor((safeWidth - gridColumnGap * (gridColumns - 1)) / gridColumns));
   const gridCoverHeight = Math.round(gridCardWidth * 4.1 / 3);
@@ -121,6 +123,7 @@ export function resolveBookshelfProjectionMetrics(
     fontScale: safeScale,
     gridColumns,
     listColumns,
+    bucketColumns,
     gridColumnGap,
     gridCardWidth,
     gridCoverHeight,
@@ -149,9 +152,11 @@ export function projectionBucketHeightForProgress(
   progress: number,
 ): number {
   if (rowBookCount <= 0) return 0;
+  const gridSubRows = Math.ceil(rowBookCount / metrics.gridColumns);
+  const gridHeight = gridSubRows * metrics.gridCardHeight + Math.max(0, gridSubRows - 1) * BOOKSHELF_GRID_ROW_GAP;
   const listSubRows = Math.ceil(rowBookCount / metrics.listColumns);
   const listHeight = listSubRows * metrics.listRowHeight + Math.max(0, listSubRows - 1) * metrics.listRowGap;
-  return lerp(metrics.gridCardHeight, listHeight, progress);
+  return lerp(gridHeight, listHeight, progress);
 }
 
 export function projectionBucketTopMarginForProgress(
@@ -177,7 +182,7 @@ export function projectionBookTranslateXForProgress(
   col: number,
   progress: number,
 ): number {
-  const gridX = col * (metrics.gridCardWidth + metrics.gridColumnGap);
+  const gridX = (col % metrics.gridColumns) * (metrics.gridCardWidth + metrics.gridColumnGap);
   const listX = projectionListSlotX(metrics, col);
   return lerp(gridX, listX, progress);
 }
@@ -187,7 +192,9 @@ export function projectionBookTranslateYForProgress(
   col: number,
   progress: number,
 ): number {
-  return lerp(0, projectionListSlotY(metrics, col), progress);
+  const gridY = Math.floor(col / metrics.gridColumns) * (metrics.gridCardHeight + BOOKSHELF_GRID_ROW_GAP);
+  const listY = projectionListSlotY(metrics, col);
+  return lerp(gridY, listY, progress);
 }
 
 export function projectionBookWidthForProgress(

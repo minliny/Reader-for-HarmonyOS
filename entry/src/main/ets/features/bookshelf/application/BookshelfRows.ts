@@ -33,6 +33,25 @@ export function shelfColumns(cover: boolean, expanded: boolean, fontScale: numbe
   return expanded ? 4 : 3;
 }
 
+function shelfColumnGcd(left: number, right: number): number {
+  let a = left;
+  let b = right;
+  while (b > 0) {
+    const remainder = a % b;
+    a = b;
+    b = remainder;
+  }
+  return a;
+}
+
+// A bucket must start on a row boundary in both cover and list layouts so that
+// each bucket can morph between them without leaving holes or overlapping rows.
+export function shelfBucketColumns(gridColumns: number, listColumns: number): number {
+  if (!Number.isInteger(gridColumns) || gridColumns < 1) return gridColumns;
+  if (!Number.isInteger(listColumns) || listColumns < 1) return gridColumns;
+  return (gridColumns / shelfColumnGcd(gridColumns, listColumns)) * listColumns;
+}
+
 export function shelfBucketId(row: ShelfRowBucket): string { return row.id; }
 
 export function shelfBucketChanged(previous: ShelfRowBucket, next: ShelfRowBucket): boolean {

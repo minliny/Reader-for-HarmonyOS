@@ -13,7 +13,7 @@ import {
   BookshelfReadPresentation, type BookshelfDetailReturnFocus,
 } from '../presentation/BookshelfPresentations';
 import {
-  bookIdentity, buildShelfBuckets, currentShelfBook, shelfBucketChanged, shelfBucketId, shelfColumns, type ShelfRowBucket,
+  bookIdentity, buildShelfBuckets, currentShelfBook, shelfBucketChanged, shelfBucketId, type ShelfRowBucket,
 } from '../application/BookshelfRows';
 import { ShelfBookPresentation, ShelfFilterOpening } from '../presentation/ShelfBookPresentation';
 import { formatBookshelfUnreadBadge, type BookshelfUnreadBadge } from '../presentation/BookshelfBadgeFormat';
@@ -730,7 +730,7 @@ export struct BookshelfScene {
   }
 
   private gridColumnsCount(): number {
-    return shelfColumns(true, this.isExpanded(), this.systemFontScale);
+    return this.projectionMetrics().bucketColumns;
   }
 
   private projectionMetrics(): BookshelfProjectionMetrics {
@@ -744,7 +744,7 @@ export struct BookshelfScene {
   private syncBuckets(): void {
     if (!this.mounted) return;
     const metrics = this.projectionMetrics();
-    const buckets = buildShelfBuckets(this.read.snapshot.books, metrics.gridColumns, this.navigation,
+    const buckets = buildShelfBuckets(this.read.snapshot.books, metrics.bucketColumns, this.navigation,
       metrics.gridCardWidth, this.coverFailures);
     this.buckets.syncRows(buckets, shelfBucketId, shelfBucketChanged);
   }
@@ -759,7 +759,7 @@ export struct BookshelfScene {
   private reloadBooks(): void {
     if (!this.mounted) return;
     const metrics = this.projectionMetrics();
-    const regrouped = this.buckets.totalCount() > 0 && this.buckets.getData(0).columns !== metrics.gridColumns;
+    const regrouped = this.buckets.totalCount() > 0 && this.buckets.getData(0).columns !== metrics.bucketColumns;
     const anchor = this.read.anchorKey;
     this.syncBuckets();
     if (regrouped && anchor !== '' && this.firstVisibleIndex >= this.preambleCount() &&
