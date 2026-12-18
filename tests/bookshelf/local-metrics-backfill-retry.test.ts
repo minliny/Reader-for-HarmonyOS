@@ -14,7 +14,6 @@ const hooks = registerStrictHarmonyHooks({
     '@ohos.file.fs': ATOMIC_FILE_FS_STUB,
     '@ohos.util': STRICT_OHOS_UTIL_STUB,
     '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
-    '@reader/core-harmony': 'export class ReaderCoreRequestError extends Error { constructor(event) { super("core request failed"); this.event = event; } }',
   },
   suffixes: {
     '/ReaderRuntimeOwner': 'export class ReaderRuntimeOwner { static isCurrent() { return true; } }',
