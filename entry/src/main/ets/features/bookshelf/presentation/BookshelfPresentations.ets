@@ -719,7 +719,7 @@ export class BookshelfMutationPresentation {
 
   selectionBusy(): boolean {
     return this.snapshot.batchRemovalBusy || this.snapshot.busy || this.snapshot.reconcileBusy ||
-      this.selectionVerifying || this.hasUnknownWrite();
+      this.selectionVerifying;
   }
   selectionActionEnabled(identity: number): boolean {
     return this.isSelectionCurrent(identity) && !this.selectionBusy();
