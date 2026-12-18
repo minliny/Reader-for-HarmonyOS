@@ -1120,6 +1120,7 @@ export class ReaderChapterSessionController {
       ? restoredProgress.progress : undefined;
     let openingProgress = restored === undefined ? undefined : restoredProgress;
     let offset = requestedOffset;
+    let openedChapter: ReadingSessionChapter | undefined;
     await prepareReadingChapterOpening(
       {
         chapterIndex,
@@ -1146,6 +1147,7 @@ export class ReaderChapterSessionController {
           const chapter = await gateway.loadChapter(this.ctx.route.bookId(), chapterIndex, isCurrent,
             refreshContent, ctx, undefined, this.ctx.route.confirmChapterPay);
           if (refreshContent) contentCurrent = gateway.captureEntryContentValidity();
+          openedChapter = chapter;
           return chapter;
         },
         boundaryMode: (): ReadingParagraphBoundaryMode =>
@@ -1212,6 +1214,11 @@ export class ReaderChapterSessionController {
     ).finally((): void => {
       if (playback !== undefined && this.playbackChapterSelection === playback) this.retireStalePlaybackChapter();
     });
+    if (openedChapter !== undefined && openedChapter.positionMigration?.status === 'committed' &&
+      this.mountedState && !this.exitingState && lifecycleToken === this.lifecycleToken &&
+      this.ctx.route.isReaderIdentityCurrent()) {
+      this.ctx.shared.directoryOps.refreshBookmarks(openedChapter, lifecycleToken, selectionToken);
+    }
   }
 
   scheduleCatalog(): void {
@@ -1310,6 +1317,11 @@ export class ReaderChapterSessionController {
     this.ctx.route.onChapterCommitted(chapter.chapterIndex, chapter.chapterTitle);
     this.entryPreferences.onChapterReady();
     this.effects.observePrefetch();
+    if (chapter.positionMigration?.status === 'committed' && this.mountedState && !this.exitingState &&
+      this.ctx.route.isReaderIdentityCurrent()) {
+      this.ctx.shared.directoryOps.refreshBookmarks(chapter, this.lifecycleToken,
+        this.ctx.route.chapterSelectionToken());
+    }
     this.effects.finishChapterTurn(readerRenderStageKind(this.ctx.renderState.chrome.readerSettingsSnapshot.navigationMode,
       this.ctx.renderState.published.continuousRenderContent) === 'continuous');
   }

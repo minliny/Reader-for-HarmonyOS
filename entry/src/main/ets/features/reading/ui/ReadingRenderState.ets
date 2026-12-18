@@ -24,7 +24,12 @@ import { ParagraphRange } from '../application/ReadingMeasurementFacts';
 import type { ReadingPaginationKey, ReadingPaginationPrefix } from '../application/ReadingPaginationIndex';
 import { readingChapterLayoutMap, type ReadingSurfaceLayoutMap } from '../application/ReadingSurfaceLayoutMap';
 import { createReaderControlReplaceState, type ReaderControlReplaceState } from '../presentation/ReaderControlReplaceState';
-import { readerBookmarkPageStatus, type ReaderBookmarkRibbonFrame, type ReaderBookmarkStatus } from '../presentation/ReaderBookmarkProjection';
+import {
+  readerBookmarkMatchesChapterVersion,
+  readerBookmarkPageStatus,
+  type ReaderBookmarkRibbonFrame,
+  type ReaderBookmarkStatus,
+} from '../presentation/ReaderBookmarkProjection';
 import {
   ReaderMaterializedChapterContext, type PreparedReaderPageTurn, type PreviousChapterMeasurement,
   type ReaderPageTurnPreparation, type ReaderPageTurnTarget,
@@ -507,8 +512,8 @@ export class ReadingRenderState {
     if (chapter === undefined || mark.chapterIndex !== chapter.chapterIndex) return false;
     const identity = route.bookmarkIdentity();
     if (identity === undefined) return false;
-    return mark.positionScope === undefined ||
-      (mark.positionScope.sourceId === identity.sourceId && mark.positionScope.bookId === identity.bookId);
+    if (identity.sourceId !== chapter.sourceId || identity.bookId !== chapter.bookId) return false;
+    return readerBookmarkMatchesChapterVersion(mark, chapter);
   }
 
   bookmarkViewportRange(): ReaderBookmarkViewportRange | undefined {
