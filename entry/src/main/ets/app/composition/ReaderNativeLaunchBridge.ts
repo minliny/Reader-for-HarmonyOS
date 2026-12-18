@@ -18,8 +18,9 @@ export interface NativeLaunchDispatchPort {
   readonly continueReadingBook: () => ShelfBook | undefined;
   readonly openSearch: () => void;
   readonly openImport: () => void;
-  readonly openShelfBook: (book: ShelfBook) => void;
+  readonly openShelfBook: (book: ShelfBook, chapterIndex?: number) => void;
   readonly openRemoteContinuation: (payload: ReaderContinuationPayload) => void;
+  readonly notifyContinuationUnavailable?: (payload: ReaderContinuationPayload, reason: 'localBookMissing') => void;
 }
 
 /** Coordinates desktop shortcuts, cross-device continuation, and knock-to-share payload state. */
@@ -87,7 +88,7 @@ export class ReaderNativeLaunchBridge {
         item.sourceId === continuation.sourceId && item.bookId === continuation.bookId);
       if (matched !== undefined) {
         ReaderContinuationState.consumeIncoming();
-        port.openShelfBook(matched);
+        port.openShelfBook(matched, continuation.chapterIndex);
         return;
       }
       if (continuation.sourceId !== 'local') {
@@ -96,6 +97,7 @@ export class ReaderNativeLaunchBridge {
         return;
       }
       ReaderContinuationState.consumeIncoming();
+      port.notifyContinuationUnavailable?.(continuation, 'localBookMissing');
     }
     const shortcut = ReaderAppShortcutHost.peek();
     if (shortcut === undefined) return;

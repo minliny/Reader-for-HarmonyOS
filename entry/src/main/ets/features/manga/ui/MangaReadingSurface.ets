@@ -64,6 +64,7 @@ import {
   resolveMangaBoundaryTurnDirection,
   resolveMangaChapterStepAvailability,
   resolveMangaDockWidth,
+  resolveEffectiveMangaFit,
   resolveMangaFeedbackBottomMargin,
   resolveMangaLoginRetryRecovery,
   resolveMangaMoreMenuMaxHeight,
@@ -72,6 +73,7 @@ import {
   resolveMangaScaledContentSize,
   resolveMangaSliderPageIndex,
   resolveMangaToolsPadding,
+  resolveMangaVisibleTileWindow,
   type MangaChapterStepAvailability,
   type MangaNavigableChapterItem,
   type MangaPageIndicatorState,
@@ -572,6 +574,17 @@ export struct MangaReadingSurface {
     this.panX = 0;
   }
 
+  private effectiveFit(): boolean {
+    return resolveEffectiveMangaFit(this.fitMode, this.controller?.displayHints()) === 'contain';
+  }
+
+  private syncEffectiveFit(): boolean {
+    const fit = this.effectiveFit();
+    if (this.fit === fit) return false;
+    this.fit = fit;
+    return true;
+  }
+
   private clampPan(rawX: number): void {
     const geometry = this.geometry(this.revision);
     const scaled = resolveMangaScaledContentSize(
@@ -579,13 +592,14 @@ export struct MangaReadingSurface {
       geometry?.height ?? this.viewportHeight,
       this.viewportWidth,
       this.viewportHeight,
-      this.fit,
+      this.effectiveFit(),
       this.zoom,
     );
     this.panX = clampMangaPanAxis(rawX, this.zoom, this.viewportWidth, scaled.width);
   }
 
   private resetViewport(page: number, x: number = 0, y: number = 0): void {
+    this.syncEffectiveFit();
     this.panX = 0;
     this.sliderPreviewPage = -1;
     this.actionError = '';
@@ -605,7 +619,7 @@ export struct MangaReadingSurface {
   }
   private tileHeight(region: number, geometry: MangaPageGeometry): number {
     const widthScale = this.viewportWidth / geometry.width;
-    const scale = this.fit ? Math.min(widthScale, this.viewportHeight / geometry.height) : widthScale;
+    const scale = this.effectiveFit() ? Math.min(widthScale, this.viewportHeight / geometry.height) : widthScale;
     return Math.max(1, Math.min(geometry.tileHeight, geometry.height - region * geometry.tileHeight) * scale * this.zoom);
   }
   private regions(revision: number): number[] {
@@ -638,11 +652,22 @@ export struct MangaReadingSurface {
       this.scroller.scrollTo({ xOffset: 0, yOffset: restore.y * this.tileHeight(0, geometry) * geometry.height / geometry.tileHeight, animation: false });
       first = region; last = Math.max(last, region);
     }
-    for (let region = Math.max(0, first); region < Math.min(regions, last + 1, first + 8); region++) {
+    const window = resolveMangaVisibleTileWindow({
+      geometryWidth: geometry.width,
+      geometryHeight: geometry.height,
+      tileHeight: geometry.tileHeight,
+      viewportWidth: this.viewportWidth,
+      viewportHeight: this.viewportHeight,
+      fit: this.effectiveFit(),
+      zoom: this.zoom,
+      firstVisibleRegion: first,
+      lastVisibleRegion: last,
+    });
+    for (const region of window.tileIndexes) {
       wanted.push({ ordinal: page, tileIndex: region }); this.activeTiles.add(region);
     }
-    controller.setNativeViewportTiles(wanted);
-    void controller.setTileWindow(wanted).catch((error: Error): void => {
+    controller.setNativeViewportTiles(wanted, window.windowBudget);
+    void controller.setTileWindow(wanted, window.windowBudget).catch((error: Error): void => {
       if (this.current() && this.controller === controller && page === controller.displayedOrdinal) {
         const pending = this.adjacent;
         if (pending !== undefined && pending.candidate === controller) {
@@ -1379,10 +1404,9 @@ export struct MangaReadingSurface {
   }
 
   private applyMangaPreferencesView(view: MangaReadingPreferencesView): void {
-    const fitChanged = this.fit !== view.fit;
     if (this.horizontal !== view.horizontal) this.horizontal = view.horizontal;
     if (this.fitMode !== view.fitMode) this.fitMode = view.fitMode;
-    if (this.fit !== view.fit) this.fit = view.fit;
+    const fitChanged = this.syncEffectiveFit();
     if (this.showPageNumbers !== view.showPageNumbers) this.showPageNumbers = view.showPageNumbers;
     if (fitChanged) this.clampPan(this.panX);
   }
@@ -1405,7 +1429,7 @@ export struct MangaReadingSurface {
     const nextView: MangaReadingPreferencesView = {
       horizontal: nextPartial.horizontal ?? this.horizontal,
       fitMode: nextFitMode,
-      fit: nextPartial.fit ?? (nextPartial.fitMode !== undefined ? nextFitMode === 'contain' : this.fit),
+      fit: nextPartial.fit ?? resolveEffectiveMangaFit(nextFitMode, this.controller?.displayHints()) === 'contain',
       showPageNumbers: nextPartial.showPageNumbers ?? this.showPageNumbers,
     };
     const ticket = this.prefsCoordinator.beginWrite(nextView);
@@ -1467,7 +1491,7 @@ export struct MangaReadingSurface {
 
   private setFitMode(mode: 'source' | 'width' | 'contain'): void {
     void this.commitMangaPreferences(
-      { fitMode: mode, fit: mode === 'contain' },
+      { fitMode: mode },
       { mangaFit: mode },
     );
   }

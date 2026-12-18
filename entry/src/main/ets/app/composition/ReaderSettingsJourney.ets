@@ -110,6 +110,6 @@ export class ReaderSettingsJourney {
       return;
     }
     this.ports.publish(this.navigation.showReadingOrigin());
-    this.ports.readingActions().openReading(undefined);
+    this.ports.readingActions().openReading(undefined, undefined, 'resume');
   }
 }

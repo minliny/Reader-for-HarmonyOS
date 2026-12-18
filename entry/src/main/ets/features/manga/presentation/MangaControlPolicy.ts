@@ -4,6 +4,7 @@
  */
 
 import { errorMessageOf, isLoginCancelledError } from '../../../common/ErrorMessage';
+import type { MangaDisplayHints } from '../../../common/MangaContracts';
 
 /** Optical clearance below a live status/cutout edge for the 54vp control top bar. */
 export const READER_CONTROL_SAFE_TOP_GAP = 10;
@@ -11,6 +12,8 @@ export const READER_CONTROL_SAFE_TOP_GAP = 10;
 export const MANGA_BOUNDARY_PULL_THRESHOLD_VP = 64;
 export const MANGA_MIN_ZOOM = 1;
 export const MANGA_MAX_ZOOM = 3;
+export const MANGA_DEFAULT_TILE_WINDOW_BUDGET = 8;
+export const MANGA_MAX_VIEWPORT_TILE_WINDOW_BUDGET = 24;
 
 export type MangaBackAction =
   | 'keyboard'
@@ -145,6 +148,65 @@ export function clampMangaZoom(
 ): number {
   if (!Number.isFinite(zoom)) return minZoom;
   return Math.min(maxZoom, Math.max(minZoom, zoom));
+}
+
+export type MangaFitMode = 'source' | 'width' | 'contain';
+
+/**
+ * Tri-state fit preference: `source` consumes the Core display hint, while
+ * explicit user choices always override it.
+ */
+export function resolveEffectiveMangaFit(
+  fitMode: MangaFitMode,
+  hints?: MangaDisplayHints,
+): 'width' | 'contain' {
+  if (fitMode === 'source') return hints?.fit ?? 'width';
+  return fitMode;
+}
+
+export interface MangaVisibleTileWindowInput {
+  readonly geometryWidth: number;
+  readonly geometryHeight: number;
+  readonly tileHeight: number;
+  readonly viewportWidth: number;
+  readonly viewportHeight: number;
+  readonly fit: boolean;
+  readonly zoom: number;
+  readonly firstVisibleRegion: number;
+  readonly lastVisibleRegion: number;
+}
+
+export interface MangaVisibleTileWindow {
+  readonly totalRegions: number;
+  readonly tileIndexes: number[];
+  readonly windowBudget: number;
+}
+
+/**
+ * Resolves the visible tile window for a page geometry. Tall images may widen
+ * the window beyond the baseline 8-tile budget so every visible region is
+ * requested, while retaining the hard 24-tile memory cap.
+ */
+export function resolveMangaVisibleTileWindow(input: MangaVisibleTileWindowInput): MangaVisibleTileWindow {
+  const geometryHeight = Number.isFinite(input.geometryHeight) && input.geometryHeight > 0 ? input.geometryHeight : 1;
+  const tileHeight = Number.isFinite(input.tileHeight) && input.tileHeight > 0 ? input.tileHeight : 1;
+  const totalRegions = Math.max(1, Math.ceil(geometryHeight / tileHeight));
+  const rawFirst = Number.isFinite(input.firstVisibleRegion) ? Math.floor(input.firstVisibleRegion) : 0;
+  const rawLast = Number.isFinite(input.lastVisibleRegion) ? Math.floor(input.lastVisibleRegion) : rawFirst;
+  const firstVisibleRegion = Math.min(totalRegions - 1, Math.max(0, rawFirst));
+  const lastVisibleRegion = Math.min(totalRegions - 1, Math.max(firstVisibleRegion, rawLast));
+  const visibleSpan = lastVisibleRegion - firstVisibleRegion + 1;
+  const windowBudget = Math.min(
+    totalRegions,
+    MANGA_MAX_VIEWPORT_TILE_WINDOW_BUDGET,
+    Math.max(MANGA_DEFAULT_TILE_WINDOW_BUDGET, visibleSpan),
+  );
+  const end = Math.min(lastVisibleRegion, firstVisibleRegion + windowBudget - 1);
+  const tileIndexes: number[] = [];
+  for (let region = firstVisibleRegion; region <= end; region += 1) {
+    tileIndexes.push(region);
+  }
+  return { totalRegions, tileIndexes, windowBudget };
 }
 
 export function resolveMangaScaledContentSize(

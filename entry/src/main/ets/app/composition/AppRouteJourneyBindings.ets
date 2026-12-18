@@ -1264,7 +1264,8 @@ export class AppRouteJourneyBindings {
         if (this.route !== 'bookshelf') this.libraryJourney.returnToBookshelf();
         this.shelfMutations.openImport();
       },
-      openShelfBook: (book: ShelfBook): void => this.readingEntryActions.resumeShelf(book),
+      openShelfBook: (book: ShelfBook, chapterIndex?: number): void =>
+        this.readingEntryActions.resumeShelf(book, chapterIndex),
       openRemoteContinuation: (payload: ReaderContinuationPayload): void => {
         this.readingEntryActions.openRemoteDetail({
           seed: {
@@ -1278,7 +1279,12 @@ export class AppRouteJourneyBindings {
             contentKind: 'text',
           },
           sourceName: this.sourceDisplayName(payload.sourceId),
-        }, 'bookshelf');
+        }, 'bookshelf', undefined, undefined, payload.chapterIndex);
+      },
+      notifyContinuationUnavailable: (payload: ReaderContinuationPayload, _reason: 'localBookMissing'): void => {
+        this.transientFeedback.show((): Object => this.getUIContext(),
+          { message: `《${payload.bookTitle}》不在本机书架中，请先导入本地书籍后继续阅读`, tone: 'error', key: 'continuation-local-book-missing' },
+          (): boolean => this.searchAppForeground);
       },
     };
   }
