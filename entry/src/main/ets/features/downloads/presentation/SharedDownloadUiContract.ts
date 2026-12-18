@@ -40,6 +40,52 @@ export function downloadBookRowHasTrack(sourceId: string, contentKind: 'text' | 
   return sourceId !== 'local' && (contentKind === 'text' || contentKind === 'manga');
 }
 
+export type SharedDownloadBookRowTrackPhase = 'placeholder' | 'progress' | 'hidden';
+
+export interface SharedDownloadBookRowTrackInput {
+  readonly sourceId: string;
+  readonly contentKind: 'text' | 'manga' | 'audio' | undefined;
+  readonly ready: boolean;
+  readonly savedCount: number;
+  readonly totalCount: number;
+  readonly jobProcessedChapters: number;
+  readonly jobTotalChapters: number;
+}
+
+export interface SharedDownloadBookRowTrackState {
+  readonly phase: SharedDownloadBookRowTrackPhase;
+  readonly reservesSlot: boolean;
+  readonly heightVp: number;
+  readonly value: number;
+  readonly total: number;
+}
+
+export function resolveDownloadBookRowTrackState(input: SharedDownloadBookRowTrackInput): SharedDownloadBookRowTrackState {
+  if (!downloadBookRowHasTrack(input.sourceId, input.contentKind)) {
+    return { phase: 'hidden', reservesSlot: false, heightVp: 0, value: 0, total: 1 };
+  }
+  const readyWithChapters = input.ready && input.totalCount > 0;
+  const hasJobProgress = input.jobTotalChapters > 0;
+  if (!readyWithChapters && !hasJobProgress) {
+    return {
+      phase: input.ready ? 'progress' : 'placeholder',
+      reservesSlot: true,
+      heightVp: DOWNLOAD_BOOK_ROW_TRACK_HEIGHT_VP,
+      value: 0,
+      total: 1,
+    };
+  }
+  const total = readyWithChapters ? input.totalCount : input.jobTotalChapters;
+  const rawValue = readyWithChapters ? input.savedCount : input.jobProcessedChapters;
+  return {
+    phase: 'progress',
+    reservesSlot: true,
+    heightVp: DOWNLOAD_BOOK_ROW_TRACK_HEIGHT_VP,
+    value: Math.min(total, Math.max(0, rawValue)),
+    total: Math.max(1, total),
+  };
+}
+
 export interface SharedDownloadViewState {
   query: string;
   type: SharedDownloadFilterType;

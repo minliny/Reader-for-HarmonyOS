@@ -389,7 +389,8 @@ export function buildReadingExitActionPorts(host: ReadingExitActionPortHost): Re
     prepareBookshelfReturn: (): Promise<boolean> => host.shelfRead.refreshAndWait(120),
     returnToBookshelf: (): void => host.libraryJourney.returnToBookshelf(),
     returnFromDetail: (): void => host.libraryJourney.returnFromDetail(),
-    showDownloads: (intent: SharedDownloadOpeningIntent): void => host.downloadNavigation.open(intent),
+    showDownloads: (intent: SharedDownloadOpeningIntent, afterRoutePublish?: () => void): void =>
+      host.downloadNavigation.open(intent, afterRoutePublish),
     showRules: (): void => host.settingsNavigation.presentRulesFromReader(),
     unavailableDownloads: (): void => host.showOfflineDownloadFeedback('阅读位置尚未就绪，请稍后打开下载管理'),
     prepareFileOpen: (): void => {

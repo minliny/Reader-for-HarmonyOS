@@ -131,10 +131,10 @@ test('W7-H2 #11: editing chrome uses a text select-all action and a direct pause
   assert.equal(headerActions.includes('check'), false);
   assert.equal(headerActions.includes('manage-cancel'), false);
 
-  assert.match(scene, /private dockResumeLabel\(\): string \{[\s\S]*?!capabilities\.canResume && capabilities\.canDownload \? '下载' : '继续'/);
-  assert.match(scene, /private dockResumeEnabled\(\): boolean \{[\s\S]*?!capabilities\.canResume && capabilities\.canDownload \? capabilities\.canDownload : capabilities\.canResume/);
+  assert.match(scene, /private dockResumeLabel\(\): string \{[\s\S]*?resolveSharedDownloadSelectionDockPrimaryAction\(this\.actionCapabilities\(\)\)\.label/);
+  assert.match(scene, /private dockResumeEnabled\(\): boolean \{[\s\S]*?resolveSharedDownloadSelectionDockPrimaryAction\(this\.actionCapabilities\(\)\)\.enabled/);
   assert.match(scene, /private dockDeleteEnabled\(\): boolean \{[\s\S]*?this\.visibleSelectedBookCount\(\) > 0 && this\.actionCapabilities\(\)\.canDelete/);
-  assert.match(scene, /private performDockResume\(\): void \{[\s\S]*?!capabilities\.canResume && capabilities\.canDownload \? 'download' : 'resume'/);
+  assert.match(scene, /private performDockResume\(\): void \{[\s\S]*?resolveSharedDownloadSelectionDockPrimaryAction\(this\.actionCapabilities\(\)\)[\s\S]*?this\.performActions\(primary\.actions\)/);
 
   const deleteStart = scene.indexOf('private requestSelectedBooksDelete(): void');
   const dockContentStart = scene.indexOf('private selectionDockContent()');
@@ -192,6 +192,6 @@ test('W7-H2 #6: first open hydrates the visible batch on the foreground without 
   assert.match(row, /@State private smoothProgress: boolean = true;/);
   assert.match(row, /if \(ready && !this\.observedReady\) \{[\s\S]*?this\.smoothProgress = false;[\s\S]*?new ReaderPostLayoutFrame\(context/);
   assert.match(row, /else if \(!ready\) \{\s*\n\s*this\.smoothProgress = false;/);
-  assert.match(row, /if \(this\.model\.ready && downloadBookRowHasTrack\(this\.model\.sourceId, this\.model\.contentKind\)\)/);
+  assert.match(row, /if \(downloadBookRowHasTrack\(this\.model\.sourceId, this\.model\.contentKind\)\) \{[\s\S]*?if \(this\.trackPhase\(\) === 'placeholder'\)/);
   assert.match(row, /enableSmoothEffect: !this\.reduceMotion && this\.smoothProgress/);
 });
