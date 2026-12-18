@@ -953,6 +953,10 @@ export struct ReadingExperience {
     (): void => {
       this.viewportAndPrefs.applyWindowPolicyForChromeOwner();
       this.viewportAndPrefs.updateSmartGestureMonitor();
+      const diagnostic = this.auxiliarySession.lastLaunchDiagnosticRecord();
+      if (diagnostic?.outcome === 'fallback_timeout') {
+        hilog.warn(0x5244, 'Reader', 'Session launch fallback timeout: type=%{public}s gen=%{public}d', diagnostic.type, diagnostic.generation);
+      }
     });
   private readonly launchMotion: ReaderPlaybackLaunchMotion = {
     clearStaticCapsuleOrigin: (type): void => this.auxiliarySession.clearStaticCapsuleOrigin(type),
@@ -1116,6 +1120,8 @@ export struct ReadingExperience {
       if (capsuleType === 'tts') this.playbackAndControl.toggleTts();
       else if (capsuleType === 'autoPage') this.playbackAndControl.toggleAutoPage();
     },
+    onSessionLaunchProxyReady: (generation: number, width: number, height: number): void =>
+      this.auxiliarySession.onLaunchProxyReady(generation, width, height),
     onViewportResize: (width: number, height: number): void => {
       this.viewportAndPrefs.updateViewportSize(width, height);
       this.reconcileSessionLaunchLayout();
@@ -1145,7 +1151,7 @@ export struct ReadingExperience {
   private dispatchControlIntent(intent: ReaderControlIntent): ReaderControlIntentResult {
     switch (intent.kind) {
       case 'launchSourceReady':
-        return this.auxiliarySession.onSourceReady(intent.generation);
+        return this.auxiliarySession.onSourceReady(intent.generation, intent.actorId);
       case 'launchSourceRetired':
         return this.auxiliarySession.onOriginalSourceRetired(intent.generation, intent.actorId);
       case 'launchSource':

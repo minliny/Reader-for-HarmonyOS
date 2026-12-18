@@ -5,11 +5,12 @@ import { readerSessionCapsuleMinimumWidth, READER_SESSION_CAPSULE_HEIGHT, type R
 /** Physical milliseconds from the native source transfer to the stage. */
 export const READER_SESSION_LAUNCH_DURATION_MS = 380;
 export const READER_SESSION_LAUNCH_FLIGHT_MS = 220;
-const READER_SESSION_LAUNCH_EXPAND_START_MS = 160;
+const READER_SESSION_LAUNCH_SURFACE_HANDOFF_START_MS = 160;
+const READER_SESSION_LAUNCH_EXPAND_START_MS = READER_SESSION_LAUNCH_FLIGHT_MS;
 const READER_SESSION_LAUNCH_EXPAND_MS =
   READER_SESSION_LAUNCH_DURATION_MS - READER_SESSION_LAUNCH_EXPAND_START_MS;
 const READER_SESSION_LAUNCH_SOURCE_RELEASE_MS = READER_SESSION_LAUNCH_FLIGHT_MS;
-export const READER_SESSION_LAUNCH_CONTROL_RELEASE_MS = READER_SESSION_LAUNCH_EXPAND_START_MS;
+export const READER_SESSION_LAUNCH_CONTROL_RELEASE_MS = READER_SESSION_LAUNCH_FLIGHT_MS;
 const READER_SESSION_LAUNCH_SOURCE_CONTENT_FADE_START_MS = 96;
 const READER_SESSION_LAUNCH_CAPSULE_CONTENT_REVEAL_MS = 56;
 const READER_SESSION_LAUNCH_PAUSE_GAP_VP = 4;
@@ -160,7 +161,7 @@ export function buildReaderSessionLaunchGeometry(
   };
 }
 
-export type ReaderSessionLaunchPhase = 'flight' | 'overlap' | 'expand' | 'settled';
+export type ReaderSessionLaunchPhase = 'flight' | 'expand' | 'settled';
 
 /** One immutable render sample shared by the visual actors and the Window owner. */
 export interface ReaderSessionLaunchSample {
@@ -213,10 +214,10 @@ export function sampleReaderSessionLaunch(
     Math.max(0, Math.min(READER_SESSION_LAUNCH_DURATION_MS, Number.isFinite(elapsedMs) ? elapsedMs : 0));
   const flight = motionSegment(time, 0, READER_SESSION_LAUNCH_FLIGHT_MS, curves.flight);
   const expansion = motionSegment(time, READER_SESSION_LAUNCH_EXPAND_START_MS, READER_SESSION_LAUNCH_EXPAND_MS, curves.expand);
-  const handoff = motionSegment(time, READER_SESSION_LAUNCH_EXPAND_START_MS,
-    READER_SESSION_LAUNCH_FLIGHT_MS - READER_SESSION_LAUNCH_EXPAND_START_MS, curves.easeOut);
+  const handoff = motionSegment(time, READER_SESSION_LAUNCH_SURFACE_HANDOFF_START_MS,
+    READER_SESSION_LAUNCH_FLIGHT_MS - READER_SESSION_LAUNCH_SURFACE_HANDOFF_START_MS, curves.easeOut);
   const sourceContentFade = motionSegment(time, READER_SESSION_LAUNCH_SOURCE_CONTENT_FADE_START_MS,
-    READER_SESSION_LAUNCH_EXPAND_START_MS - READER_SESSION_LAUNCH_SOURCE_CONTENT_FADE_START_MS, curves.easeOut);
+    READER_SESSION_LAUNCH_SURFACE_HANDOFF_START_MS - READER_SESSION_LAUNCH_SOURCE_CONTENT_FADE_START_MS, curves.easeOut);
   const capsuleContentReveal = motionSegment(time, READER_SESSION_LAUNCH_SOURCE_RELEASE_MS,
     READER_SESSION_LAUNCH_CAPSULE_CONTENT_REVEAL_MS, curves.easeOut);
   const outgoing = motionSegment(time, 0, READER_SESSION_LAUNCH_CONTROL_RELEASE_MS, curves.flight);
@@ -230,8 +231,7 @@ export function sampleReaderSessionLaunch(
     Math.min(authoredFooter, proxyLeft - geometry.targetLeft) : authoredFooter;
   const finished = time >= READER_SESSION_LAUNCH_DURATION_MS;
   return {
-    timeMs: time, phase: finished ? 'settled' : time < READER_SESSION_LAUNCH_EXPAND_START_MS ? 'flight' :
-      time < READER_SESSION_LAUNCH_FLIGHT_MS ? 'overlap' : 'expand',
+    timeMs: time, phase: finished ? 'settled' : time < READER_SESSION_LAUNCH_FLIGHT_MS ? 'flight' : 'expand',
     type: geometry.type, finished, settled: finished,
     sourceNeeded: time < READER_SESSION_LAUNCH_SOURCE_RELEASE_MS,
     controlsPresented: time < READER_SESSION_LAUNCH_CONTROL_RELEASE_MS,

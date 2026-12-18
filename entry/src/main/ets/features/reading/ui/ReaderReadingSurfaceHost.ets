@@ -124,6 +124,7 @@ export interface ReaderMountedReadingSceneView {
   readonly onRetryFailedSourceSwitch: (scope: number) => void;
   readonly smartGesturesEnabled: () => boolean;
   readonly onToggleSessionCapsule: () => void;
+  readonly onSessionLaunchProxyReady: (generation: number, width: number, height: number) => void;
   readonly currentPage: () => ReaderPageTurnRenderPage;
   readonly preparedPage: (direction: ReaderPageTurnDirection) => ReaderPageTurnRenderPage | undefined;
   readonly onViewportResize: (width: number, height: number) => void;
@@ -635,6 +636,7 @@ export struct ReaderMountedReadingScene {
       if (this.overlayState.sessionLaunch !== undefined) {
         ReaderSessionLaunchStage({
           fontScale: this.actors!.viewport.layoutSnapshot().systemFontScale,
+          generation: this.overlayState.sessionLaunch.generation,
           sample: this.overlayState.sessionLaunch.sample,
           sessionState: this.actors!.capsule.sessionLaunchBusinessStatus(),
           desiredPlaying: this.overlayState.sessionLaunch.desiredPlaying,
@@ -675,6 +677,8 @@ export struct ReaderMountedReadingScene {
             },
           },
           onToggle: (): void => this.view!.onToggleSessionCapsule(),
+          onProxyLayoutReady: (generation: number, width: number, height: number): void =>
+            this.view!.onSessionLaunchProxyReady(generation, width, height),
         })
           .id('reader-session-launch-fade-owner')
           .opacity(this.overlayState.sessionLaunch.sourceTransfer === 'presenting' ? this.overlayState.sessionLaunchStageOpacity : 0)

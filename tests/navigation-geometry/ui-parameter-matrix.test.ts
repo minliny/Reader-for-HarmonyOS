@@ -349,18 +349,30 @@ test('the reading session launch releases its controls and source before settlin
   assert.equal(start.sourceSurfaceOpacity, 1);
   expectFiniteFrame(start, 'launch.start');
 
-  assert.equal(sample(159).controlsPresented, true);
-  const overlap = sample(160);
-  assert.equal(overlap.phase, 'overlap');
-  assert.equal(overlap.controlsPresented, false);
-  assert.equal(overlap.sourceNeeded, true);
-  assert.equal(sample(219).sourceNeeded, true);
+  const midFlight = sample(160);
+  assert.equal(midFlight.phase, 'flight');
+  assert.equal(midFlight.expansion, 0);
+  assert.equal(midFlight.controlsPresented, true);
+  assert.equal(midFlight.sourceNeeded, true);
+  const preHandoff = sample(219);
+  assert.equal(preHandoff.phase, 'flight');
+  assert.equal(preHandoff.expansion, 0);
+  assert.equal(preHandoff.controlsPresented, true);
+  assert.equal(preHandoff.sourceNeeded, true);
 
   const expansion = sample(220);
   assert.equal(expansion.phase, 'expand');
+  assert.equal(expansion.controlsPresented, false);
   assert.equal(expansion.sourceNeeded, false);
   assert.equal(expansion.flight, 1);
+  assert.equal(expansion.expansion, 0);
+  assert.deepEqual([expansion.proxyLeft, expansion.proxyTop, expansion.proxyWidth, expansion.proxyHeight], [82, 20, 24, 24]);
   assert.equal(expansion.finished, false);
+  const midExpand = sample(300);
+  assert.equal(midExpand.phase, 'expand');
+  assert.equal(midExpand.flight, 1);
+  assert.ok(midExpand.expansion > 0 && midExpand.expansion < 1);
+  assert.ok(Math.abs((midExpand.proxyLeft + midExpand.proxyWidth) - (10 + 96)) < 1e-6);
   assert.equal(sample(379).settled, false);
 
   const end = sample(380);

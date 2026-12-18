@@ -273,6 +273,7 @@ function makeRuntimeHarness(options: { reduceMotion: boolean; onVisualIntent?: (
   const visualIntents: ReaderControlSessionState[] = [];
   const launchSources: Array<{ generation: number; kind: string }> = [];
   const launchSourceReadyGenerations: number[] = [];
+  const launchSourceReadyEvents: Array<{ generation: number; actorId: string }> = [];
   const morphMeasurements: Array<{ kind: string; cornerRadius: number }> = [];
   const delivery = new ReaderControlFactDelivery();
   const pendingOnFinish: Array<() => void> = [];
@@ -300,6 +301,7 @@ function makeRuntimeHarness(options: { reduceMotion: boolean; onVisualIntent?: (
         launchSources.push({ generation: intent.source.generation, kind: intent.source.kind });
       } else if (intent.kind === 'launchSourceReady') {
         launchSourceReadyGenerations.push(intent.generation);
+        launchSourceReadyEvents.push({ generation: intent.generation, actorId: intent.actorId });
       } else if (intent.kind === 'sessionMorphSourceMeasured') {
         morphMeasurements.push({ kind: intent.measurement.kind, cornerRadius: intent.measurement.cornerRadius });
       }
@@ -341,6 +343,7 @@ function makeRuntimeHarness(options: { reduceMotion: boolean; onVisualIntent?: (
     visualIntents,
     launchSources,
     launchSourceReadyGenerations,
+    launchSourceReadyEvents,
     morphMeasurements,
     pendingOnFinish,
     getSyncProgressCalls: () => syncProgressCalls,
@@ -1355,10 +1358,18 @@ test('forward launch visibility never emits or poisons launchSourceReady, and re
       `${kind} reverse handoff must wait until the real playback bar becomes visible`,
     );
 
-    // 4) Real playback bar becomes visible after mounting -> emits launchSourceReady once for generation 1.
+    // 3b) Mismatched source kind during reverse handoff must be ignored.
+    const mismatchedKind = kind === 'quickTts' ? 'quickAutoPage' : 'quickTts';
+    harness.host.onLaunchSourceVisible(mismatchedKind);
+    assert.deepEqual(harness.launchSourceReadyGenerations, []);
+
+    // 4) Real playback bar becomes visible after mounting -> emits launchSourceReady once for generation 1 with exact actorId.
     harness.host.onLaunchSourceVisible(kind);
     harness.host.onLaunchSourceVisible(kind);
     assert.deepEqual(harness.launchSourceReadyGenerations, [1]);
+    assert.deepEqual(harness.launchSourceReadyEvents, [
+      { generation: 1, actorId: `reader-session-morph-${kind}` },
+    ]);
 
     harness.host.unmount();
   }

@@ -120,9 +120,14 @@ export struct ReaderSessionLaunchStage {
   @Prop themeScheme: string = 'day';
   @Prop shadowColor: string = '';
   @Prop sharpSource: ReaderSessionLaunchSharpSourceInput;
+  @Prop @Watch('onGenerationChanged') generation: number = 0;
   onToggle: () => void = (): void => {};
+  onProxyLayoutReady: (generation: number, width: number, height: number) => void = (): void => {};
   @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
   @State private pressPointer: number = -1;
+  private lastProxyWidth: number = 0;
+  private lastProxyHeight: number = 0;
+  private reportedProxyReadyGeneration: number = 0;
   private readonly metricsCache: ReaderSessionCapsuleMetricsCache = new ReaderSessionCapsuleMetricsCache();
   private cachedCapsuleFrameKey: string = '';
   private cachedCapsuleFrameModifier: ReaderSessionCapsuleFrame | undefined = undefined;
@@ -156,7 +161,26 @@ export struct ReaderSessionLaunchStage {
     if (!this.interactionEnabled || this.sample.pauseOpacity <= 0) this.pressPointer = -1;
   }
 
-  aboutToDisappear(): void { this.pressPointer = -1; }
+  private onGenerationChanged(): void {
+    if (this.lastProxyWidth > 0 && this.lastProxyHeight > 0) {
+      this.reportProxyLayoutReady(this.lastProxyWidth, this.lastProxyHeight);
+    }
+  }
+
+  private reportProxyLayoutReady(width: number, height: number): void {
+    if (this.generation > 0 && Number.isFinite(width) && Number.isFinite(height) &&
+      width > 0 && height > 0 && this.reportedProxyReadyGeneration !== this.generation) {
+      this.reportedProxyReadyGeneration = this.generation;
+      this.onProxyLayoutReady(this.generation, width, height);
+    }
+  }
+
+  aboutToDisappear(): void {
+    this.pressPointer = -1;
+    this.lastProxyWidth = 0;
+    this.lastProxyHeight = 0;
+    this.reportedProxyReadyGeneration = 0;
+  }
 
   private sourceClip(): PathShape {
     const s = this.sample;
@@ -252,6 +276,15 @@ export struct ReaderSessionLaunchStage {
         .position({ x: this.sample.pauseX, y: (this.sample.proxyHeight - 16) / 2 }).opacity(this.sample.pauseOpacity);
     }
     .id(READER_LAUNCH_PROXY)
+    .onAreaChange((_oldArea: Area, newArea: Area): void => {
+      const width = typeof newArea.width === 'number' ? newArea.width : Number(newArea.width);
+      const height = typeof newArea.height === 'number' ? newArea.height : Number(newArea.height);
+      if (Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0) {
+        this.lastProxyWidth = width;
+        this.lastProxyHeight = height;
+        this.reportProxyLayoutReady(width, height);
+      }
+    })
     .scale(readerPressScale(this.pressPointer >= 0, this.reduceMotion))
     .opacity(readerPressOpacity(this.pressPointer >= 0, this.reduceMotion))
     .animation(readerPressAnimation(this.reduceMotion))

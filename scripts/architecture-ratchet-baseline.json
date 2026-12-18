@@ -438,7 +438,7 @@
       "byFile": {}
     },
     "testOnlyProductionExports": {
-      "count": 35,
+      "count": 34,
       "entries": [
         "entry/src/main/ets/backup/ReaderSystemMigrationStartup.ts#discardQuarantinedReaderSystemMigration",
         "entry/src/main/ets/backup/ReaderSystemMigrationStartup.ts#hasQuarantinedReaderSystemMigration",
@@ -461,7 +461,6 @@
         "entry/src/main/ets/features/reading/presentation/ReaderPageChromeModel.ts#readerPageTextureIdentity",
         "entry/src/main/ets/features/reading/ui/ReaderControlLayout.ts#readerControlBrightnessMinRailHeight",
         "entry/src/main/ets/features/reading/ui/ReaderLayoutGeometry.ts#readerControlCandidateWidths",
-        "entry/src/main/ets/features/reading/ui/ReaderSessionMorphState.ts#ReaderSessionMorphMeasurements",
         "entry/src/main/ets/features/source/application/SourceCatalogPolicy.ts#sourceCatalogLayout",
         "entry/src/main/ets/features/source/ui/SourceSwitchNovelPresentation.ts#sourceSwitchNovelBookHeight",
         "entry/src/main/ets/features/source/ui/SourceSwitchNovelPresentation.ts#sourceSwitchNovelFilterHeight",

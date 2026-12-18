@@ -655,7 +655,7 @@ export class ReaderControlPanelRuntimeHost {
 
   onLaunchSourceVisible(kind: ReaderSessionMorphSourceKind): void {
     const launch = this.host.facts().launch;
-    if (launch.generation <= 0 || !launch.recovering) return;
+    if (launch.generation <= 0 || !launch.recovering || launch.sourceKind !== kind) return;
     this.launchSourceVisibleGeneration = launch.generation;
     this.launchSourceVisibleKind = kind;
     this.confirmLaunchSourceReady();
@@ -708,10 +708,14 @@ export class ReaderControlPanelRuntimeHost {
   confirmLaunchSourceReady(): void {
     const launch = this.host.facts().launch;
     if (launch.sample === undefined || launch.generation <= 0 || !launch.recovering ||
-      this.launchSourceReadyGeneration === launch.generation) return;
+      launch.sourceKind === undefined || this.launchSourceReadyGeneration === launch.generation) return;
     if (this.launchSourceVisibleGeneration === launch.generation && this.launchSourceVisibleKind === launch.sourceKind) {
       this.launchSourceReadyGeneration = launch.generation;
-      this.host.intent({ kind: 'launchSourceReady', generation: launch.generation });
+      this.host.intent({
+        kind: 'launchSourceReady',
+        generation: launch.generation,
+        actorId: readerSessionMorphActorId(launch.sourceKind),
+      });
     }
   }
 

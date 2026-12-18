@@ -48,7 +48,14 @@ import {
   buildReaderSessionLaunchGeometry,
   type ReaderSessionLaunchCurves,
 } from './ReaderSessionLaunchPresentation';
-import type { ReaderSessionMorphSourceMeasurement } from './ReaderSessionMorphState';
+import {
+  ReaderSessionMorphMeasurements,
+  type ReaderSessionLaunchDiagnosticOutcome,
+  type ReaderSessionLaunchDiagnosticRecord,
+  type ReaderSessionLaunchRejectReason,
+  type ReaderSessionMorphSourceKind,
+  type ReaderSessionMorphSourceMeasurement,
+} from './ReaderSessionMorphState';
 import { ReaderUIFrameCallback } from './ReaderUIFrameCallback';
 import type { ReaderAuxiliaryInputs } from './ReadingSessionContext';
 
@@ -87,8 +94,11 @@ export class ReaderAuxiliarySessionHost {
   private readonly hideControl: () => void;
   private readonly onLaunchChromeStateChanged: () => void;
   private readonly capsuleMeasurements: ReadingAuxiliaryCapsuleMeasurements = new ReadingAuxiliaryCapsuleMeasurements();
+  private readonly morphMeasurements: ReaderSessionMorphMeasurements = new ReaderSessionMorphMeasurements();
   private launchController: ReaderSessionLaunchController | undefined = undefined;
-  private capsuleMorphSource: ReaderSessionMorphSourceMeasurement | undefined = undefined;
+  private mountEpoch: number = 0;
+  private proxyReadyGeneration: number = 0;
+  private lastLaunchDiagnostic: ReaderSessionLaunchDiagnosticRecord | undefined = undefined;
   private staticAutoPageOrigin: ReaderControlLocation | undefined = undefined;
   private staticTtsOrigin: ReaderControlLocation | undefined = undefined;
   private flightControlSession: ReaderControlSessionState | undefined = undefined;
@@ -118,10 +128,56 @@ export class ReaderAuxiliarySessionHost {
   }
 
   prepareOnMount(): void {
+    this.mountEpoch += 1;
+    this.morphMeasurements.clear();
+    this.proxyReadyGeneration = 0;
     this.launchGeneration = 0;
     this.handoffControlRestoredGeneration = 0;
     this.topExit = 0;
     this.dockExit = 0;
+  }
+
+  lastLaunchDiagnosticRecord(): ReaderSessionLaunchDiagnosticRecord | undefined {
+    return this.lastLaunchDiagnostic;
+  }
+
+  private recordLaunchDiagnostic(
+    type: ReaderSessionCapsuleType,
+    outcome: ReaderSessionLaunchDiagnosticOutcome,
+    generation: number,
+    layoutKey: string,
+    rejectReason?: ReaderSessionLaunchRejectReason,
+    sourceKind?: ReaderSessionMorphSourceKind,
+    sourceActorId?: string,
+    cancelReason?: string,
+  ): void {
+    this.lastLaunchDiagnostic = {
+      timestampMs: Date.now(),
+      type,
+      outcome,
+      rejectReason,
+      cancelReason,
+      generation,
+      sourceKind,
+      sourceActorId,
+      layoutKey,
+      mountEpoch: this.mountEpoch,
+    };
+    if (readerTransitionsEnabled()) {
+      hilog.info(
+        0x5244,
+        'Reader',
+        'Session launch diagnostic: type=%{public}s outcome=%{public}s reason=%{public}s cancel=%{public}s gen=%{public}d kind=%{public}s actor=%{public}s epoch=%{public}d',
+        type,
+        outcome,
+        rejectReason ?? 'none',
+        cancelReason ?? 'none',
+        generation,
+        sourceKind ?? 'none',
+        sourceActorId ?? 'none',
+        this.mountEpoch,
+      );
+    }
   }
 
   admitControlSource(source: ReaderControlLaunchSource): void {
@@ -277,7 +333,7 @@ export class ReaderAuxiliarySessionHost {
   }
 
   admitSessionMorphSourceMeasurement(measurement: ReaderSessionMorphSourceMeasurement): void {
-    this.capsuleMorphSource = measurement;
+    this.morphMeasurements.admit(measurement, (): string => this.sessionLaunchLayoutKey(), this.mountEpoch);
   }
 
   noteShellExitDistances(topExit: number, dockExit: number): void {
@@ -292,13 +348,42 @@ export class ReaderAuxiliarySessionHost {
   }
 
   beginSessionCapsuleMorph(type: ReaderSessionCapsuleType): boolean {
-    const source = this.capsuleMorphSource;
-    const isAuto = source?.kind === 'quickAutoPage' || source?.kind === 'fullAutoPagePlayback';
-    if (source === undefined || (type === 'autoPage') !== isAuto) return false;
+    const currentLayoutKey = this.sessionLaunchLayoutKey();
     const controlSession = this.ctx.renderState.chrome.controlSession;
+    if (!readerControlHostVisible(controlSession)) {
+      this.recordLaunchDiagnostic(type, 'rejected_precondition', 0, currentLayoutKey, 'control_hidden');
+      return false;
+    }
     const originLocation = readerControlContentLocation(controlSession);
-    if (!readerControlHostVisible(controlSession) ||
-      originLocation.level !== 'secondary' || originLocation.module !== type) {
+    if (originLocation.level !== 'secondary' || originLocation.module !== type) {
+      this.recordLaunchDiagnostic(type, 'rejected_precondition', 0, currentLayoutKey, 'page_mismatch');
+      return false;
+    }
+    const expectedKind: ReaderSessionMorphSourceKind = type === 'tts' ?
+      (originLocation.form === 'full' ? 'fullTtsPlayback' : 'quickTts') :
+      (originLocation.form === 'full' ? 'fullAutoPagePlayback' : 'quickAutoPage');
+    const source = this.morphMeasurements.current(expectedKind, (): string => currentLayoutKey, this.mountEpoch);
+    if (source === undefined) {
+      this.recordLaunchDiagnostic(
+        type,
+        'rejected_precondition',
+        0,
+        currentLayoutKey,
+        'missing_or_stale_measurement',
+        expectedKind,
+      );
+      return false;
+    }
+    if (this.topExit <= 0 || this.dockExit <= 0) {
+      this.recordLaunchDiagnostic(
+        type,
+        'rejected_precondition',
+        0,
+        currentLayoutKey,
+        'missing_exit_distance',
+        expectedKind,
+        source.actorId,
+      );
       return false;
     }
     const capsule = this.sessionCapsuleMetrics(type);
@@ -315,7 +400,18 @@ export class ReaderAuxiliarySessionHost {
       topBarExitDistance: this.topExit,
       dockExitDistance: this.dockExit,
     });
-    if (geometry === undefined || this.topExit <= 0 || this.dockExit <= 0) return false;
+    if (geometry === undefined) {
+      this.recordLaunchDiagnostic(
+        type,
+        'rejected_precondition',
+        0,
+        currentLayoutKey,
+        'invalid_geometry',
+        expectedKind,
+        source.actorId,
+      );
+      return false;
+    }
     const identity: ReaderSessionLaunchIdentity = {
       lifecycle: this.ctx.renderState.published.lifecycleGeneration,
       bookIdentity: `${this.ctx.route.sourceId()}:${this.ctx.route.bookId()}`,
@@ -335,7 +431,8 @@ export class ReaderAuxiliarySessionHost {
     this.clearNativeLaunchTimer();
     this.cancelExitAnimator();
     this.launchGeneration += 1;
-    this.layoutKey = this.sessionLaunchLayoutKey();
+    this.proxyReadyGeneration = 0;
+    this.layoutKey = currentLayoutKey;
     this.flightControlSession = controlSession;
     this.flightOriginLocation = originLocation;
     const tx = this.launchController.begin(
@@ -347,8 +444,26 @@ export class ReaderAuxiliarySessionHost {
     if (tx === undefined) {
       this.flightControlSession = undefined;
       this.flightOriginLocation = undefined;
+      this.recordLaunchDiagnostic(
+        type,
+        'rejected_precondition',
+        0,
+        currentLayoutKey,
+        'controller_rejected',
+        expectedKind,
+        source.actorId,
+      );
       return false;
     }
+    this.recordLaunchDiagnostic(
+      type,
+      this.ctx.route.reduceMotion() ? 'reduced_motion' : 'started',
+      tx.generation,
+      currentLayoutKey,
+      undefined,
+      expectedKind,
+      source.actorId,
+    );
     this.resetSessionFooterState();
     this.ctx.renderState.overlay.sessionLaunchFooterCapsuleWidth = geometry.capsuleWidth;
     this.ctx.renderState.overlay.sessionLaunchFooterCapsuleHeight = geometry.capsuleHeight;
@@ -487,6 +602,16 @@ export class ReaderAuxiliarySessionHost {
       this.finish();
       return;
     }
+    this.recordLaunchDiagnostic(
+      current.geometry.type,
+      'interrupted',
+      current.generation,
+      this.layoutKey,
+      undefined,
+      current.geometry.kind,
+      current.identity.sourceActorId,
+      reason,
+    );
     if (current.sourceTransfer !== 'presenting') {
       this.resolveMotionWaiters();
       this.finish();
@@ -527,10 +652,36 @@ export class ReaderAuxiliarySessionHost {
     }
   }
 
-  onOriginalSourceRetired(generation: number, _actorId: string): void {
+  onLaunchProxyReady(generation: number, width: number, height: number): void {
+    const current = this.ctx.renderState.overlay.sessionLaunch;
+    if (this.launchController === undefined || generation <= 0 ||
+      !Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0 ||
+      current?.generation !== generation || current.ownership !== 'stage' ||
+      current.sourceTransfer !== 'preparingProxy') {
+      return;
+    }
+    this.proxyReadyGeneration = generation;
+    const result = this.launchController.confirmSourceTransfer(generation, Date.now(), true, false);
+    if (result === 'fallback') {
+      this.fallbackSourceTransfer();
+      return;
+    }
+    const next = this.launchController.snapshot();
+    if (next !== undefined) {
+      this.ctx.renderState.overlay.sessionLaunch = next;
+      this.syncLaunchChromeOverlayState();
+      this.onLaunchChromeStateChanged();
+    }
+  }
+
+  onOriginalSourceRetired(generation: number, actorId: string): void {
     const current = this.ctx.renderState.overlay.sessionLaunch;
     if (this.launchController === undefined || current?.generation !== generation ||
-      current.sourceTransfer !== 'retiringSource') return;
+      current.ownership !== 'stage' || current.sourceTransfer !== 'retiringSource' ||
+      this.proxyReadyGeneration !== generation ||
+      actorId.length === 0 || actorId !== current.identity.sourceActorId) {
+      return;
+    }
     this.clearDeadline();
     this.launchController.confirmSourceTransfer(generation, Date.now(), true, true);
     const next = this.launchController.snapshot();
@@ -545,10 +696,13 @@ export class ReaderAuxiliarySessionHost {
     }
   }
 
-  onSourceReady(generation: number): void {
+  onSourceReady(generation: number, actorId: string): void {
     const current = this.ctx.renderState.overlay.sessionLaunch;
     if (this.launchController === undefined || current?.generation !== generation ||
-      current.ownership !== 'handoffPending') return;
+      current.ownership !== 'handoffPending' ||
+      actorId.length === 0 || actorId !== current.identity.sourceActorId) {
+      return;
+    }
     this.clearDeadline();
     if (!this.launchController.confirmHandoffReady(generation)) return;
     const next = this.launchController.snapshot();
@@ -635,6 +789,18 @@ export class ReaderAuxiliarySessionHost {
 
   private fallbackSourceTransfer(): void {
     if (this.launchController === undefined) return;
+    const active = this.ctx.renderState.overlay.sessionLaunch;
+    if (active !== undefined) {
+      this.recordLaunchDiagnostic(
+        active.geometry.type,
+        'fallback_timeout',
+        active.generation,
+        this.layoutKey,
+        undefined,
+        active.geometry.kind,
+        active.identity.sourceActorId,
+      );
+    }
     if (this.flightOriginLocation !== undefined) {
       this.rememberStaticSessionCapsuleOrigin(this.flightOriginLocation.module === 'tts' ? 'tts' : 'autoPage', this.flightOriginLocation);
     }
@@ -659,7 +825,12 @@ export class ReaderAuxiliarySessionHost {
       const current = this.ctx.renderState.overlay.sessionLaunch;
       if (current === undefined || current.generation !== generation || current.ownership !== 'stage') return;
       if (current.sourceTransfer !== 'presenting') {
-        const result = this.launchController.confirmSourceTransfer(generation, nowMs, true, false);
+        const result = this.launchController.confirmSourceTransfer(
+          generation,
+          nowMs,
+          this.proxyReadyGeneration === generation,
+          false,
+        );
         if (result === 'fallback') {
           this.fallbackSourceTransfer();
           return;
@@ -770,6 +941,7 @@ export class ReaderAuxiliarySessionHost {
     this.clearNativeLaunchTimer();
     this.cancelExitAnimator();
     this.frameScheduledGeneration = -1;
+    this.proxyReadyGeneration = 0;
     this.handoffControlRestoredGeneration = 0;
     this.flightControlSession = undefined;
     this.flightOriginLocation = undefined;
@@ -831,10 +1003,12 @@ export class ReaderAuxiliarySessionHost {
     this.cancelExitAnimator();
     this.frameScheduledGeneration = -1;
     this.launchGeneration += 1;
+    this.mountEpoch += 1;
+    this.proxyReadyGeneration = 0;
     this.handoffControlRestoredGeneration = 0;
     this.flightControlSession = undefined;
     this.flightOriginLocation = undefined;
-    this.capsuleMorphSource = undefined;
+    this.morphMeasurements.clear();
     this.clearStaticCapsuleOrigin();
     this.ctx.renderState.overlay.sessionLaunch = undefined;
     this.resetSessionFooterState();

@@ -169,7 +169,12 @@ for (const kind of ['quickTts', 'quickAutoPage'] as const) {
       assert.equal(first.sourceRadius, 12);
       assert.equal(first.sourceContentBaseOffset, 0);
       assert.equal(first.sourceContentScale, 1);
-      const docked = sampleReaderSessionLaunch(220, geometry, { ...curves, expand: () => 0 });
+      const docked = sampleReaderSessionLaunch(220, geometry, curves);
+      assert.equal(docked.phase, 'expand');
+      assert.equal(docked.flight, 1);
+      assert.equal(docked.expansion, 0);
+      assert.deepEqual([docked.proxyLeft, docked.proxyTop, docked.proxyWidth, docked.proxyHeight],
+        [geometry.dotLeft, geometry.targetTop, 24, 24]);
       assert.ok(Math.abs(Math.max(width, height) * docked.sourceContentScale - 24) < 1e-6);
       assert.equal(width / 2 + docked.sourceContentTranslateX, 12);
       assert.equal(height / 2 + docked.sourceContentTranslateY, 12);
@@ -468,14 +473,15 @@ test('380ms flight settlement preserves stage and flightOriginLocation while rel
     assert.equal(globalThis['__launchTestState'].volumeKeyHandler, undefined);
     assert.equal(globalThis['__launchTestState'].smartGestureDecide?.('slideForward'), 'block');
 
-    //Wait for first timer frame -> retireSource
+    //Wait for proxy area ready -> retireSource
     now = 1016;
+    const gen = fixture.renderState.overlay.sessionLaunch!.generation;
+    fixture.host.onLaunchProxyReady(gen, 268, 138);
     fixture.flushFrames();
     assert.equal(fixture.renderState.overlay.sessionLaunch?.sourceTransfer, 'retiringSource');
 
     // Original source retired -> presenting at 1032ms
     now = 1032;
-    const gen = fixture.renderState.overlay.sessionLaunch!.generation;
     fixture.host.onOriginalSourceRetired(gen, 'quick-auto');
     assert.equal(fixture.renderState.overlay.sessionLaunch?.sourceTransfer, 'presenting');
 
@@ -518,9 +524,11 @@ test('reconcileLayout preserves flightOriginLocation before finish() clears it',
     fixture.renderState.session.autoPageStatus = 'running';
     assert.equal(fixture.host.beginSessionCapsuleMorph('autoPage'), true);
     now = 2016;
+    const gen2 = fixture.renderState.overlay.sessionLaunch!.generation;
+    fixture.host.onLaunchProxyReady(gen2, 268, 138);
     fixture.flushFrames();
     now = 2032;
-    fixture.host.onOriginalSourceRetired(fixture.renderState.overlay.sessionLaunch!.generation, 'quick-auto');
+    fixture.host.onOriginalSourceRetired(gen2, 'quick-auto');
     now = 2432;
     fixture.flushFrames();
     assert.equal(fixture.renderState.overlay.sessionLaunch?.sample.finished, true);
@@ -577,9 +585,10 @@ test('reduceMotion toggle mid-flight settles stage and never resurrects released
     fixture.renderState.session.autoPageStatus = 'running';
     assert.equal(fixture.host.beginSessionCapsuleMorph('autoPage'), true);
     now = 3016;
+    const gen = fixture.renderState.overlay.sessionLaunch!.generation;
+    fixture.host.onLaunchProxyReady(gen, 268, 138);
     fixture.flushFrames();
     now = 3032;
-    const gen = fixture.renderState.overlay.sessionLaunch!.generation;
     fixture.host.onOriginalSourceRetired(gen, 'quick-auto');
     assert.equal(fixture.storageMap.get('readerSessionChromeOverlayActive'), true);
 
@@ -593,7 +602,7 @@ test('reduceMotion toggle mid-flight settles stage and never resurrects released
 
     // Cancel -> handoff -> finish, then toggle reduceMotion again: must NOT resurrect released transaction
     fixture.host.cancel('openControl');
-    fixture.host.onSourceReady(gen);
+    fixture.host.onSourceReady(gen, 'quick-auto');
     fixture.host.finish(fixture.renderState.overlay.sessionLaunch);
     assert.equal(fixture.renderState.overlay.sessionLaunch, undefined);
 
@@ -632,9 +641,11 @@ test('syncTtsLaunchState releases preparing TTS stage on stopping and idle, and 
     // Also test idle arriving directly while launch.businessStatus === 'preparing' when presenting.
     assert.equal(fixture.host.beginSessionCapsuleMorph('tts'), true);
     now = 4016;
+    const ttsGen = fixture.renderState.overlay.sessionLaunch!.generation;
+    fixture.host.onLaunchProxyReady(ttsGen, 268, 138);
     fixture.flushFrames();
     now = 4032;
-    fixture.host.onOriginalSourceRetired(fixture.renderState.overlay.sessionLaunch!.generation, 'quick-tts');
+    fixture.host.onOriginalSourceRetired(ttsGen, 'quick-tts');
     assert.equal(fixture.renderState.overlay.sessionLaunch?.sourceTransfer, 'presenting');
     assert.equal(fixture.renderState.overlay.sessionLaunch?.businessStatus, 'preparing');
 
@@ -646,14 +657,15 @@ test('syncTtsLaunchState releases preparing TTS stage on stopping and idle, and 
     // Failure during TTS launch still cancels with 'failure' handoff.
     assert.equal(fixture.host.beginSessionCapsuleMorph('tts'), true);
     now = 4048;
+    const failGen = fixture.renderState.overlay.sessionLaunch!.generation;
+    fixture.host.onLaunchProxyReady(failGen, 268, 138);
     fixture.flushFrames();
     now = 4064;
-    const failGen = fixture.renderState.overlay.sessionLaunch!.generation;
     fixture.host.onOriginalSourceRetired(failGen, 'quick-tts');
     fixture.host.syncTtsLaunchState('error');
     assert.equal(fixture.renderState.overlay.sessionLaunch?.ownership, 'handoffPending');
     assert.deepEqual(fixture.restoredPages, ['moduleTts']);
-    fixture.host.onSourceReady(failGen);
+    fixture.host.onSourceReady(failGen, 'quick-tts');
     assert.equal(fixture.renderState.overlay.sessionLaunch, undefined);
   } finally {
     Date.now = realDateNow;
@@ -673,9 +685,11 @@ test('onSessionStopped(autoPage) settles capsule and static origin on timer/end-
     });
     assert.equal(fixture.host.beginSessionCapsuleMorph('autoPage'), true);
     now = 5016;
+    const stopGen = fixture.renderState.overlay.sessionLaunch!.generation;
+    fixture.host.onLaunchProxyReady(stopGen, 268, 138);
     fixture.flushFrames();
     now = 5032;
-    fixture.host.onOriginalSourceRetired(fixture.renderState.overlay.sessionLaunch!.generation, 'quick-auto');
+    fixture.host.onOriginalSourceRetired(stopGen, 'quick-auto');
     assert.equal(fixture.renderState.overlay.sessionLaunch?.ownership, 'stage');
 
     fixture.renderState.session.autoPageStatus = 'stopped';
@@ -735,9 +749,11 @@ test('prepareControlOpen with non-matching module releases launch cleanly withou
     fixture.renderState.session.autoPageStatus = 'running';
     assert.equal(fixture.host.beginSessionCapsuleMorph('autoPage'), true);
     now = 6016;
+    const nonMatchGen = fixture.renderState.overlay.sessionLaunch!.generation;
+    fixture.host.onLaunchProxyReady(nonMatchGen, 268, 138);
     fixture.flushFrames();
     now = 6032;
-    fixture.host.onOriginalSourceRetired(fixture.renderState.overlay.sessionLaunch!.generation, 'quick-auto');
+    fixture.host.onOriginalSourceRetired(nonMatchGen, 'quick-auto');
     assert.equal(fixture.renderState.overlay.sessionLaunch?.sourceTransfer, 'presenting');
 
     // Opening directory while autoPage launch is on stage must release sessionLaunch cleanly without handoff.
@@ -755,9 +771,11 @@ test('prepareControlOpen with non-matching module releases launch cleanly withou
     fixture.renderState.chrome.controlSession = { ...fixture.renderState.chrome.controlSession, transition: undefined };
     assert.equal(fixture.host.beginSessionCapsuleMorph('autoPage'), true);
     now = 6048;
+    const disposeGen = fixture.renderState.overlay.sessionLaunch!.generation;
+    fixture.host.onLaunchProxyReady(disposeGen, 268, 138);
     fixture.flushFrames();
     now = 6064;
-    fixture.host.onOriginalSourceRetired(fixture.renderState.overlay.sessionLaunch!.generation, 'quick-auto');
+    fixture.host.onOriginalSourceRetired(disposeGen, 'quick-auto');
     assert.equal(fixture.renderState.overlay.sessionLaunch?.sourceTransfer, 'presenting');
 
     fixture.host.dispose();
@@ -869,9 +887,11 @@ test('ReaderPlaybackAndControlController.requestBack settles in-flight sessionLa
     fixture.renderState.chrome.controlSession = { ...fixture.renderState.chrome.controlSession, transition: undefined };
     assert.equal(fixture.host.beginSessionCapsuleMorph('autoPage'), true);
     now = 7016;
+    const backGen = fixture.renderState.overlay.sessionLaunch!.generation;
+    fixture.host.onLaunchProxyReady(backGen, 268, 138);
     fixture.flushFrames();
     now = 7032;
-    fixture.host.onOriginalSourceRetired(fixture.renderState.overlay.sessionLaunch!.generation, 'quick-auto');
+    fixture.host.onOriginalSourceRetired(backGen, 'quick-auto');
     now = 7432;
     fixture.flushFrames();
     assert.equal(controller.controlVisible(), false);
@@ -894,8 +914,9 @@ test('production beginSessionCapsuleMorph drives frames via postFrameCallback an
     assert.ok(fixture.frameCallbacks.length > 0, 'production launch must register postFrameCallback instead of sleeping 16ms');
 
     now = 8032;
-    fixture.flushFrames();
     const gen = fixture.renderState.overlay.sessionLaunch!.generation;
+    fixture.host.onLaunchProxyReady(gen, 268, 138);
+    fixture.flushFrames();
     fixture.host.onOriginalSourceRetired(gen, 'quick-auto');
     fixture.flushFrames();
     assert.ok(fixture.renderState.overlay.sessionLaunchFooterOffset > 0,
@@ -903,11 +924,22 @@ test('production beginSessionCapsuleMorph drives frames via postFrameCallback an
     assert.equal(fixture.renderState.overlay.sessionLaunchFooterOpacity,
       fixture.renderState.overlay.sessionLaunch!.sample.footerOpacity);
 
+    // At 208ms (flight phase, < 220ms): footer expansion has not begun yet.
     now = 8240;
+    const flightCb = fixture.frameCallbacks.shift();
+    assert.ok(flightCb, 'expected next frame scheduled via postFrameCallback');
+    flightCb();
+    const flightSample = fixture.renderState.overlay.sessionLaunch!.sample;
+    assert.equal(flightSample.phase, 'flight');
+    assert.equal(flightSample.footerOpacity, 0);
+
+    // At 260ms (expand phase, 220..380ms): footer expands monotonically with the capsule.
+    now = 8292;
     const midCb = fixture.frameCallbacks.shift();
-    assert.ok(midCb, 'expected next frame scheduled via postFrameCallback');
+    assert.ok(midCb, 'expected expand-phase frame scheduled via postFrameCallback');
     midCb();
     const midSample = fixture.renderState.overlay.sessionLaunch!.sample;
+    assert.equal(midSample.phase, 'expand');
     assert.equal(fixture.renderState.overlay.sessionLaunchFooterOffset, midSample.footerTranslateX);
     assert.equal(fixture.renderState.overlay.sessionLaunchFooterOpacity, midSample.footerOpacity);
     assert.ok(midSample.footerOpacity > 0 && midSample.footerOpacity < 1);
@@ -941,9 +973,10 @@ test('onSessionStopped drives 200ms reader.session.capsule.exit with footer exit
   try {
     assert.equal(fixture.host.beginSessionCapsuleMorph('autoPage'), true);
     now = 9016;
+    const gen = fixture.renderState.overlay.sessionLaunch!.generation;
+    fixture.host.onLaunchProxyReady(gen, 268, 138);
     fixture.flushFrames();
     now = 9032;
-    const gen = fixture.renderState.overlay.sessionLaunch!.generation;
     fixture.host.onOriginalSourceRetired(gen, 'quick-auto');
     now = 9450;
     fixture.flushFrames();
@@ -977,9 +1010,11 @@ test('onSessionStopped drives 200ms reader.session.capsule.exit with footer exit
     fixture.renderState.chrome.controlSession = { ...fixture.renderState.chrome.controlSession, transition: undefined };
     assert.equal(fixture.host.beginSessionCapsuleMorph('autoPage'), true);
     now = 9516;
+    const nextGen = fixture.renderState.overlay.sessionLaunch!.generation;
+    fixture.host.onLaunchProxyReady(nextGen, 268, 138);
     fixture.flushFrames();
     now = 9532;
-    fixture.host.onOriginalSourceRetired(fixture.renderState.overlay.sessionLaunch!.generation, 'quick-auto');
+    fixture.host.onOriginalSourceRetired(nextGen, 'quick-auto');
     now = 9950;
     fixture.flushFrames();
     fixture.host.onSessionStopped('autoPage');
@@ -1045,9 +1080,10 @@ test('reverse handoff invokes restoreControlAfterHandoff at most once per genera
       );
       assert.equal(fixture.host.beginSessionCapsuleMorph(module), true);
       now += 16;
+      const gen = fixture.renderState.overlay.sessionLaunch!.generation;
+      fixture.host.onLaunchProxyReady(gen, 268, 138);
       fixture.flushFrames();
       now += 16;
-      const gen = fixture.renderState.overlay.sessionLaunch!.generation;
       fixture.host.onOriginalSourceRetired(gen, actorId);
       assert.equal(fixture.renderState.overlay.sessionLaunch?.sourceTransfer, 'presenting');
       now += 400;
@@ -1064,7 +1100,7 @@ test('reverse handoff invokes restoreControlAfterHandoff at most once per genera
       fixture.host.cancel('openControl');
       assert.equal(fixture.renderState.overlay.sessionLaunch?.ownership, 'handoffPending');
       assert.equal(fixture.renderState.chrome.controlOpenRevision, revBeforeNormal + 1);
-      fixture.host.onSourceReady(normalGen);
+      fixture.host.onSourceReady(normalGen, module === 'tts' ? 'quick-tts' : 'quick-auto');
       assert.equal(fixture.renderState.overlay.sessionLaunch, undefined);
       assert.equal(fixture.renderState.chrome.controlOpenRevision, revBeforeNormal + 1);
       assert.equal(fixture.restoredPages.length, 1);

@@ -291,7 +291,7 @@ export interface ReaderControlPanelFacts {
 }
 
 export type ReaderControlIntent =
-  | { readonly kind: 'launchSourceReady'; readonly generation: number }
+  | { readonly kind: 'launchSourceReady'; readonly generation: number; readonly actorId: string }
   | { readonly kind: 'launchSourceRetired'; readonly generation: number; readonly actorId: string }
   | { readonly kind: 'launchSource'; readonly source: ReaderControlLaunchSource }
   | { readonly kind: 'sessionLaunchShellMeasured'; readonly topExit: number; readonly dockExit: number }
