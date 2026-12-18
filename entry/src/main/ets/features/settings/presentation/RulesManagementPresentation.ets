@@ -63,6 +63,16 @@ interface RulesSnapshotUpdate {
   readonly baselinePending?: boolean;
   readonly recoveryActor?: RulesRecoveryActor;
 }
+interface RulesValidationErrorLike {
+  readonly validation?: boolean;
+}
+class RulesValidationFailure extends Error {
+  readonly validation: boolean = true;
+  constructor(message: string) { super(message); }
+}
+function isRulesValidationError(error: Error): boolean {
+  return (error as RulesValidationErrorLike).validation === true;
+}
 function upsertRuleRow<T>(rows: readonly T[], saved: T, matches: (row: T) => boolean): T[] {
   const index = rows.findIndex(matches);
   return index >= 0 ? rows.map((row: T): T => matches(row) ? saved : row) : rows.concat([saved]);
@@ -267,7 +277,7 @@ export class RulesManagementPresentation {
     return this.saveRuleAndApply(identity, '已保存规则订阅',
       (gateway: RulesManagementGateway): Promise<ManagedRuleSubscription> => {
         const previous = this.snapshot.subscriptions.find((row: ManagedRuleSubscription): boolean => row.id === draft.id);
-        if (draft.type === 1 && previous?.type !== 1) throw new Error('当前版本暂未开放 RSS 订阅');
+        if (draft.type === 1 && previous?.type !== 1) throw new RulesValidationFailure('当前版本暂未开放 RSS 订阅');
         return gateway.saveRuleSubscription(draft);
       },
       (saved: ManagedRuleSubscription): RulesSnapshotUpdate => ({
@@ -283,7 +293,7 @@ export class RulesManagementPresentation {
   }
   refreshRuleSubscription(subscription: ManagedRuleSubscription, identity: string): void {
     void this.perform(identity, async (opening: RulesOpening, current: () => boolean): Promise<string> => {
-      if (subscription.type === 1) throw new Error('当前版本暂未开放 RSS 订阅');
+      if (subscription.type === 1) throw new RulesValidationFailure('当前版本暂未开放 RSS 订阅');
       const expected = await opening.gateway.captureSourceSubscription(subscription, current);
       const document = await opening.owner.jsonDocuments.loadOnlineJsonDocument(subscription.url);
       if (!current()) return '';
@@ -487,6 +497,7 @@ export class RulesManagementPresentation {
     }).catch((error: Error): string => {
       if (current()) {
         const mutation = opening.gateway.mutationSnapshot();
+        const validation = isRulesValidationError(error);
         if (options.pendingDeleteApply !== undefined && mutation.blocked && mutation.operationId !== undefined) {
           this.pendingDelete = { operationId: mutation.operationId, apply: options.pendingDeleteApply };
         } else if (!mutation.blocked) {
@@ -494,8 +505,8 @@ export class RulesManagementPresentation {
         }
         this.publish({
           busy: false,
-          message: error.message,
-          failed: true,
+          message: validation ? '' : error.message,
+          failed: !validation,
           mutation,
           clearPreview: true,
           refreshFailed: keepRecovery && this.snapshot.refreshFailed === true,

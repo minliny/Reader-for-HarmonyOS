@@ -297,10 +297,11 @@ test('#10 SourceJourneySurface: compact form dialogs, full-width segmented selec
       new RegExp(`TextInput\\(\\{[^}]*\\}\\)\\s*\\.id\\('${id}'\\)\\s*\\.width\\('100%'\\)\\s*\\.height\\(resolveSourceControlHeight\\('formInput', this\\.fontScale\\)\\)`));
   }
   assert.match(surface,
-    /TextInput\(\{ text: this\.subscriptions\.subscriptionName, placeholder: '请输入订阅名称' \}\)\s*\.width\('100%'\)\s*\.height\(resolveSourceControlHeight\('formInput', this\.fontScale\)\)/);
+    /TextInput\(\{ text: this\.subscriptions\.subscriptionName, placeholder: '请输入订阅名称' \}\)\s*\.enabled\(!this\.subscriptionEditorBusy\(\)\)\s*\.width\('100%'\)\s*\.height\(resolveSourceControlHeight\('formInput', this\.fontScale\)\)/);
   assert.match(surface,
-    /TextInput\(\{ text: this\.subscriptions\.subscriptionUrl, placeholder: 'https:\/\/…' \}\)\s*\.width\('100%'\)\s*\.height\(resolveSourceControlHeight\('formInput', this\.fontScale\)\)/);
-  assert.equal((surface.match(/closeEnabled: !this\.busy,\s*onClose: \(\): void => \{ if \(!this\.busy\) this\.close(?:GroupEditor|SubscriptionEditor|QuickGroupCreate)\(\); \},/g) ?? []).length, 3);
+    /TextInput\(\{ text: this\.subscriptions\.subscriptionUrl, placeholder: 'https:\/\/…' \}\)\s*\.enabled\(!this\.subscriptionEditorBusy\(\)\)\s*\.width\('100%'\)\s*\.height\(resolveSourceControlHeight\('formInput', this\.fontScale\)\)/);
+  assert.equal((surface.match(/closeEnabled: !this\.busy,\s*onClose: \(\): void => \{ if \(!this\.busy\) this\.close(?:GroupEditor|QuickGroupCreate)\(\); \},/g) ?? []).length, 2);
+  assert.equal((surface.match(/closeEnabled: !this\.subscriptionEditorBusy\(\),\s*onClose: \(\): void => \{ if \(!this\.subscriptionEditorBusy\(\)\) this\.closeSubscriptionEditor\(\); \},/g) ?? []).length, 1);
 });
 
 test('#10 sweep: SourceCheckSheet narrows status badges and ReaderDialogSurface stacks 3 actions / balances centered close headers', () => {
