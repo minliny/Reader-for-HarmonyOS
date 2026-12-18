@@ -78,8 +78,13 @@ export interface BookshelfRemoveOutcome {
 
 function shelfKey(book: ShelfBook): string { return JSON.stringify([book.sourceId, book.bookId]); }
 
+interface LocalMetricBackfillCache {
+  revisions: Map<string, string>;
+  inFlight: Set<string>;
+}
+
 export class BookshelfFlowGateway {
-  private static readonly metricRevisions = new WeakMap<ReaderRuntimeOwner, Map<string, string>>();
+  private static readonly metricRevisions = new WeakMap<ReaderRuntimeOwner, LocalMetricBackfillCache>();
   private readonly owner: ReaderRuntimeOwner;
   private readonly bookshelf: ReaderCoreGateway;
   private readonly filter: BookshelfFilter;
@@ -213,30 +218,46 @@ export class BookshelfFlowGateway {
   }
 
   async backfillLocalMetrics(books: ShelfBook[], revision: string, current: () => boolean): Promise<boolean> {
-    let seen = BookshelfFlowGateway.metricRevisions.get(this.owner);
-    if (seen === undefined) {
-      seen = new Map<string, string>();
-      BookshelfFlowGateway.metricRevisions.set(this.owner, seen);
-      const revisions = seen;
-      registerLibraryActivationCacheReset((): void => revisions.clear(), this.owner);
+    let cache = BookshelfFlowGateway.metricRevisions.get(this.owner);
+    if (cache === undefined) {
+      cache = { revisions: new Map<string, string>(), inFlight: new Set<string>() };
+      BookshelfFlowGateway.metricRevisions.set(this.owner, cache);
+      const state = cache;
+      registerLibraryActivationCacheReset((): void => {
+        state.revisions.clear();
+        state.inFlight.clear();
+      }, this.owner);
     }
+    const seen = cache.revisions;
+    const inFlight = cache.inFlight;
     let changed = false;
     for (const book of books) {
       if (!current()) break;
       if (book.sourceId !== 'local' || book.contentKind === 'manga' || (book.readProgress ?? -1) >= 0 ||
         (book.readingPosition === undefined && (book.currentChapterTitle?.trim() ?? '') === '') ||
-        seen.get(book.bookId) === revision) continue;
-      if (seen.size >= 200) {
-        const oldest = seen.keys().next();
-        if (!oldest.done) seen.delete(oldest.value);
-      }
-      seen.set(book.bookId, revision);
+        seen.get(book.bookId) === revision || inFlight.has(book.bookId)) continue;
+      let cancelled = false;
+      const active = (): boolean => {
+        if (cancelled) return false;
+        if (!current()) { cancelled = true; return false; }
+        return true;
+      };
+      inFlight.add(book.bookId);
       try {
         await this.owner.requestBook('local_book.content.metrics', { bookId: book.bookId },
-          { shouldCancel: (): boolean => !current() }, 'background');
-        changed = true;
+          { shouldCancel: (): boolean => !active() }, 'background');
+        if (active()) {
+          if (seen.size >= 200 && !seen.has(book.bookId)) {
+            const oldest = seen.keys().next();
+            if (!oldest.done) seen.delete(oldest.value);
+          }
+          seen.set(book.bookId, revision);
+          changed = true;
+        }
       } catch (error) {
         hilog.warn(0x5244, 'Reader', 'Bookshelf book repair skipped damaged item: %{private}s', errorMessageOf(error));
+      } finally {
+        inFlight.delete(book.bookId);
       }
     }
     return changed && current();
