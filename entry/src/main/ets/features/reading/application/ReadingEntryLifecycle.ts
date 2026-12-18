@@ -1163,9 +1163,8 @@ export class ReadingEntryHost {
     }
   }
 
-  private coverKeyFor(book: ReadingBookDetail): string | undefined {
+  private coverKeyFor(book: ReadingBookDetail, imageUrl: string | undefined): string | undefined {
     if (book.sourceId === LOCAL_SOURCE_ID) return undefined;
-    const imageUrl = bookCoverDisplayUrl(book.coverUrl);
     return imageUrl !== undefined && /^https?:\/\//i.test(imageUrl)
       ? `${book.sourceId}\0${book.bookId}\0${imageUrl}\0${book.sourceVersion ?? ''}`
       : undefined;
@@ -1185,12 +1184,11 @@ export class ReadingEntryHost {
 
   private resolveRemoteDisplayCover(book: ReadingBookDetail | undefined, scope: number, lease: ReadingEntryLease): void {
     if (book === undefined) return;
-    const key = this.coverKeyFor(book);
-    if (key === undefined || key === this.coverResolveKey) return;
+    const imageUrl = bookCoverDisplayUrl(book.displayCoverUrl) ?? bookCoverDisplayUrl(book.coverUrl);
+    const key = this.coverKeyFor(book, imageUrl);
+    if (imageUrl === undefined || key === undefined || key === this.coverResolveKey) return;
     const gateway = this.runtime.coverDecodeGateway;
     if (gateway === undefined || this.runtime.supportsCoreCapability?.('cover.decode.transfer.v1') !== true) return;
-    const imageUrl = bookCoverDisplayUrl(book.coverUrl);
-    if (imageUrl === undefined) return;
     this.coverResolveKey = key;
     this.decodedCoverUrl = undefined;
     void this.decodeRemoteDisplayCover(book, imageUrl, key, scope, lease);
@@ -1329,13 +1327,13 @@ export class ReadingEntryHost {
   }
 
   private displayDetail(book: ReadingBookDetail, retain: boolean, preferred?: string): ReadingBookDetail {
-    const decoded = this.decodedCoverUrl !== undefined && this.coverKeyFor(book) === this.coverResolveKey
-      ? this.decodedCoverUrl
-      : undefined;
     const bookCover = bookCoverDisplayUrl(book.coverUrl);
     const bypassed = retain && this.bypassedPrimaryCoverUrl !== undefined && bookCover === this.bypassedPrimaryCoverUrl;
-    const next = decoded ?? bookCoverDisplayUrl(preferred) ?? (bypassed ? this.fallbackCoverUrl : bookCover);
-    this.displayCoverUrl = next ?? (retain ? this.displayCoverUrl : undefined);
+    const candidate = bookCoverDisplayUrl(preferred) ?? (bypassed ? this.fallbackCoverUrl : bookCover);
+    const decoded = this.decodedCoverUrl !== undefined && this.coverKeyFor(book, candidate) === this.coverResolveKey
+      ? this.decodedCoverUrl
+      : undefined;
+    this.displayCoverUrl = decoded ?? candidate ?? (retain ? this.displayCoverUrl : undefined);
     return book.displayCoverUrl === this.displayCoverUrl ? book : { ...book, displayCoverUrl: this.displayCoverUrl };
   }
 
