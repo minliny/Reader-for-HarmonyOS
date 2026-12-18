@@ -32,6 +32,7 @@ import type { ReadingContentSearchResult } from '../application/ReadingSessionCo
 import type {
   ReaderBookIdentity,
   ReaderDirectoryChapterStartBookmarkRequest,
+  ReaderPageBookmarkStateKind,
 } from './ReaderBookmarkProjection';
 import type { ReaderContentSearchPublication } from './ReaderContentSearchPublication';
 import type { ReaderControlReplaceState } from './ReaderControlReplaceState';
@@ -199,6 +200,8 @@ export interface ReaderControlDocumentSnapshot {
     readonly book: ReaderBookIdentity | undefined;
     readonly pageStatus: 'unknown' | 'empty' | 'bookmarked';
     readonly pageEnabled: boolean;
+    readonly pageState?: ReaderPageBookmarkStateKind;
+    readonly pageCount?: number;
   };
   readonly catalog: {
     readonly publication: ReaderDirectoryDataPublication | undefined;
@@ -524,7 +527,9 @@ export class ReaderControlFactDelivery {
       }
       this.staged = incoming;
       if (priorDocument.bookmarks.pageStatus !== incoming.document.bookmarks.pageStatus ||
-        priorDocument.bookmarks.pageEnabled !== incoming.document.bookmarks.pageEnabled) {
+        priorDocument.bookmarks.pageEnabled !== incoming.document.bookmarks.pageEnabled ||
+        priorDocument.bookmarks.pageState !== incoming.document.bookmarks.pageState ||
+        priorDocument.bookmarks.pageCount !== incoming.document.bookmarks.pageCount) {
         watch('bookmark');
       }
       const beforeBrightness = priorPreferences.brightness;

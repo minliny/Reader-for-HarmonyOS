@@ -13,7 +13,11 @@ import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { readerMotionAnimateParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { readerFloatingPlateShadow } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import type { ReaderDirectoryNavigationPortFactory } from '../application/ReaderDirectoryNavigation';
-import type { ReaderBookIdentity, ReaderDirectoryChapterStartBookmarkRequest } from '../presentation/ReaderBookmarkProjection';
+import type {
+  ReaderBookIdentity,
+  ReaderDirectoryChapterStartBookmarkRequest,
+  ReaderPageBookmarkStateKind,
+} from '../presentation/ReaderBookmarkProjection';
 import { EMPTY_READING_DIRECTORY_RECOVERY, type ReadingDirectoryRecovery } from '../presentation/ReadingDirectoryRecovery';
 import type { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 import { readerControlDirectoryCatalogViewportHeight } from './ReaderControlDirectoryGeometry';
@@ -57,6 +61,8 @@ export struct ReaderControlDirectoryContent {
   @Prop mangaSearch: boolean = false;
   @Prop chapterStartBookmarkCreationEnabled: boolean = false;
   @Prop currentPageBookmarkEnabled: boolean = true;
+  @Prop currentPageBookmarkState: ReaderPageBookmarkStateKind = 'empty';
+  @Prop currentPageBookmarkCount: number = 0;
   @Prop bookmarkLoadFailed: boolean = false;
   @Prop bookmarkLoadMessage: string = '';
   @Prop bookmarkRecovery: ReadingDirectoryRecovery = EMPTY_READING_DIRECTORY_RECOVERY;
@@ -80,6 +86,7 @@ export struct ReaderControlDirectoryContent {
   onCreateChapterStartBookmark: (request: ReaderDirectoryChapterStartBookmarkRequest) => void =
     (_request: ReaderDirectoryChapterStartBookmarkRequest): void => {};
   onCreateCurrentPageBookmark: (() => void) | undefined = undefined;
+  onToggleCurrentPageBookmark: (() => void) | undefined = undefined;
   onRetryBookmarkLoad: () => void = (): void => {};
   private mounted: boolean = false;
   private editorFocused: boolean = false;
@@ -253,6 +260,8 @@ export struct ReaderControlDirectoryContent {
         bookmarkWriteEnabled: this.bookmarkRecovery.bookmarkWriteEnabled === true,
         bookmarkCreationEnabled: this.chapterStartBookmarkCreationEnabled,
         currentPageBookmarkEnabled: this.currentPageBookmarkEnabled,
+        currentPageBookmarkState: this.currentPageBookmarkState,
+        currentPageBookmarkCount: this.currentPageBookmarkCount,
         onRequireCatalog: this.onRequireCompleteCatalog,
         onRetryBookmarks: this.onRetryBookmarkLoad,
         onReturnDirectory: (): void => { if (this.canAct()) this.onTabChange('directory'); },
@@ -263,6 +272,7 @@ export struct ReaderControlDirectoryContent {
         onDeleteBookmarks: this.onDeleteBookmarks,
         onCreateBookmark: this.onCreateChapterStartBookmark,
         onCreateCurrentPageBookmark: this.onCreateCurrentPageBookmark,
+        onToggleCurrentPageBookmark: this.onToggleCurrentPageBookmark,
       }).width('100%');
     }.width('100%');
   }

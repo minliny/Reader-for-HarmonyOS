@@ -2369,7 +2369,8 @@ test('reading controllers and render decisions accept only the session capabilit
   const decisions = [
     ['controlInputEnabled', input], ['pageInteractionEnabled', input],
     ['matchesBookmarkChapter', ['bookmarkIdentity']], ['pageBookmarkStatus', ['bookmarkIdentity']],
-    ['pageBookmarkEnabled', [...book, 'bookmarkIdentity']], ['bookmarkFeedbackAnchor', book],
+    ['pageBookmarkEnabled', [...book, 'bookmarkIdentity', 'bookmarkRecovery']],
+    ['pageBookmarkDecision', [...book, 'bookmarkIdentity', 'bookmarkRecovery']], ['bookmarkFeedbackAnchor', book],
     ['currentReaderTurnRenderPage', book],
   ];
   for (const [name, callbacks] of decisions) {

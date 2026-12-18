@@ -353,6 +353,158 @@ export function readerBookmarkPageStatus(marks: LocalReadingBookmark[] | undefin
     'bookmarked' : 'empty';
 }
 
+export type ReaderPageBookmarkStateKind =
+  'empty' | 'bookmarked' | 'multipleHistory' | 'submitting' | 'pendingVerification' | 'unavailable';
+
+export interface ReaderPageBookmarkDecision {
+  readonly kind: ReaderPageBookmarkStateKind;
+  readonly status: ReaderBookmarkStatus;
+  readonly matchingTimes: readonly number[];
+  readonly canToggleSingle: boolean;
+  readonly canCreateCurrentPage: boolean;
+  readonly isBookmarkedVisual: boolean;
+}
+
+export interface ReaderPageBookmarkDecisionInput {
+  readonly marks: LocalReadingBookmark[] | undefined;
+  readonly startScalar: number;
+  readonly endScalar: number;
+  readonly hasValidLocation: boolean;
+  readonly writeEnabled: boolean;
+  readonly recoveryPending: boolean;
+  readonly submitting: boolean;
+  readonly matches: (mark: LocalReadingBookmark) => boolean;
+}
+
+export function resolveReaderPageBookmarkDecision(
+  input: ReaderPageBookmarkDecisionInput,
+): ReaderPageBookmarkDecision {
+  const matchingTimes: number[] = [];
+  if (input.hasValidLocation && input.marks !== undefined) {
+    for (const mark of input.marks) {
+      if (input.matches(mark) &&
+        readerBookmarkInViewport(mark.chapterOffset, input.startScalar, input.endScalar) &&
+        matchingTimes.indexOf(mark.time) < 0) {
+        matchingTimes.push(mark.time);
+      }
+    }
+  }
+  const status: ReaderBookmarkStatus = !input.hasValidLocation || input.marks === undefined ? 'unknown' :
+    matchingTimes.length > 0 ? 'bookmarked' : 'empty';
+  let kind: ReaderPageBookmarkStateKind;
+  if (!input.hasValidLocation) {
+    kind = 'unavailable';
+  } else if (input.submitting) {
+    kind = 'submitting';
+  } else if (input.recoveryPending || input.marks === undefined) {
+    kind = 'pendingVerification';
+  } else if (!input.writeEnabled) {
+    kind = 'unavailable';
+  } else if (matchingTimes.length >= 2) {
+    kind = 'multipleHistory';
+  } else if (matchingTimes.length === 1) {
+    kind = 'bookmarked';
+  } else {
+    kind = 'empty';
+  }
+  return {
+    kind,
+    status,
+    matchingTimes,
+    canToggleSingle: kind === 'empty' || kind === 'bookmarked',
+    canCreateCurrentPage: kind === 'empty',
+    isBookmarkedVisual: status === 'bookmarked',
+  };
+}
+
+export interface ReaderBookmarkEntryPresentation {
+  readonly filled: boolean;
+  readonly pillLabel: string;
+  readonly pillAccessibility: string;
+  readonly dockLabel: string;
+  readonly dockAccessibility: string;
+  readonly dockDisabledDescription: string;
+}
+
+export function resolveReaderControlPageBookmarkState(
+  pageStatus: ReaderBookmarkStatus,
+  pageState?: ReaderPageBookmarkStateKind,
+): ReaderPageBookmarkStateKind {
+  return pageState ?? (pageStatus === 'bookmarked' ? 'bookmarked' :
+    pageStatus === 'empty' ? 'empty' : 'unavailable');
+}
+
+export function resolveReaderControlPageBookmarkCount(
+  pageStatus: ReaderBookmarkStatus,
+  pageCount?: number,
+): number {
+  return pageCount ?? (pageStatus === 'bookmarked' ? 1 : 0);
+}
+
+export function resolveReaderBookmarkEntryPresentation(
+  kind: ReaderPageBookmarkStateKind,
+  matchingCount: number,
+): ReaderBookmarkEntryPresentation {
+  switch (kind) {
+    case 'empty':
+      return {
+        filled: false,
+        pillLabel: '加书签',
+        pillAccessibility: '加书签',
+        dockLabel: '添加当前页书签',
+        dockAccessibility: '添加当前页书签',
+        dockDisabledDescription: '',
+      };
+    case 'bookmarked':
+      return {
+        filled: true,
+        pillLabel: '已加书签',
+        pillAccessibility: '已加书签，点击移除',
+        dockLabel: '移出当前页书签',
+        dockAccessibility: '当前页已加书签，点击移除',
+        dockDisabledDescription: '',
+      };
+    case 'multipleHistory': {
+      const count = Math.max(2, matchingCount);
+      return {
+        filled: true,
+        pillLabel: '多条书签',
+        pillAccessibility: `当前页有 ${count} 条历史书签，请在目录书签页逐条管理`,
+        dockLabel: `当前页有 ${count} 条书签，请在列表管理`,
+        dockAccessibility: '当前页有多条历史书签，请在上方书签列表逐条管理',
+        dockDisabledDescription: '当前页有多条历史书签，请在上方列表逐条管理',
+      };
+    }
+    case 'submitting':
+      return {
+        filled: matchingCount > 0,
+        pillLabel: '保存中',
+        pillAccessibility: '书签正在保存，请稍候',
+        dockLabel: '书签保存中...',
+        dockAccessibility: '书签正在保存',
+        dockDisabledDescription: '书签正在保存，请稍后再试',
+      };
+    case 'pendingVerification':
+      return {
+        filled: matchingCount > 0,
+        pillLabel: '待核对',
+        pillAccessibility: '书签状态待核对，请稍后再试',
+        dockLabel: '书签待核对',
+        dockAccessibility: '原书签状态待核对',
+        dockDisabledDescription: '书签尚未加载或待核对，请稍后再试',
+      };
+    case 'unavailable':
+      return {
+        filled: false,
+        pillLabel: '加书签',
+        pillAccessibility: '当前位置无法操作书签',
+        dockLabel: '添加当前页书签',
+        dockAccessibility: '当前位置无法添加书签',
+        dockDisabledDescription: '当前位置无法添加书签',
+      };
+  }
+}
+
 /** Page-owned bookmark presentation facts. Business writes and acknowledgements
  * remain owned by LocalReadingExperience; this model only crosses render slots. */
 export type ReaderPageBookmarkMode = 'hidden' | 'filled' | 'outline';

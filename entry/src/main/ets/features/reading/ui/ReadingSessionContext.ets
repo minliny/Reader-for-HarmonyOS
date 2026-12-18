@@ -79,7 +79,9 @@ export interface ReaderBookmarkRoute {
   readonly bookmarkIdentity: () => ReaderBookIdentity | undefined;
 }
 
-export interface ReaderPageBookmarkRoute extends ReaderBookKeyRoute, ReaderBookmarkRoute {}
+export interface ReaderPageBookmarkRoute extends ReaderBookKeyRoute, ReaderBookmarkRoute {
+  readonly bookmarkRecovery?: () => ReadingDirectoryRecovery;
+}
 
 interface ReaderChapterLayoutRoute extends ReaderPageGeometryRoute {
   readonly chapterSelectionToken: () => number;

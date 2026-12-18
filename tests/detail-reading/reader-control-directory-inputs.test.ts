@@ -526,3 +526,85 @@ test('readerControlIntent preserves permissions, fallback forwarding, and cancel
   assert.equal(forwarded.length, 1);
   assert.equal(forwarded[0], fallbackIntent);
 });
+
+test('readerControlFrame exposes 6-state pageState and pageCount matching ReadingRenderState decision across all states', () => {
+  const harness = createHarness();
+  const { inputs, renderState, routeState } = harness;
+  renderState.published.currentChapter = {
+    sourceId: 'remote-1',
+    bookId: 'book-42',
+    chapterIndex: 1,
+    chapterTitle: '第二章 起航',
+    bodyVersion: 'body-1',
+    processingVersion: 'proc-1',
+  } as never;
+
+  const mark = (time: number, offset: number) => ({
+    time,
+    chapterIndex: 1,
+    chapterOffset: offset,
+    chapterTitle: '第二章 起航',
+    positionScope: {
+      sourceId: 'remote-1',
+      bookId: 'book-42',
+      chapterIndex: 1,
+      bodyVersion: 'body-1',
+      processingVersion: 'proc-1',
+    },
+  });
+
+  // 1) empty
+  renderState.published.chapterBookmarks = [];
+  let frame = readerControlFrame(inputs as never, undefined, hiddenTtsState);
+  assert.equal(frame.document.bookmarks.pageStatus, 'empty');
+  assert.equal(frame.document.bookmarks.pageEnabled, true);
+  assert.equal(frame.document.bookmarks.pageState, 'empty');
+  assert.equal(frame.document.bookmarks.pageCount, 0);
+
+  // 2) bookmarked (1 bookmark)
+  renderState.published.chapterBookmarks = [mark(101, 20)] as never;
+  frame = readerControlFrame(inputs as never, frame as never, hiddenTtsState);
+  assert.equal(frame.document.bookmarks.pageStatus, 'bookmarked');
+  assert.equal(frame.document.bookmarks.pageEnabled, true);
+  assert.equal(frame.document.bookmarks.pageState, 'bookmarked');
+  assert.equal(frame.document.bookmarks.pageCount, 1);
+
+  // 3) multipleHistory (>=2 bookmarks)
+  renderState.published.chapterBookmarks = [mark(101, 20), mark(202, 50)] as never;
+  frame = readerControlFrame(inputs as never, frame as never, hiddenTtsState);
+  assert.equal(frame.document.bookmarks.pageStatus, 'bookmarked');
+  assert.equal(frame.document.bookmarks.pageEnabled, false);
+  assert.equal(frame.document.bookmarks.pageState, 'multipleHistory');
+  assert.equal(frame.document.bookmarks.pageCount, 2);
+
+  // 4) submitting
+  renderState.published.bookmarkPendingAnchor = 'remote-1:book-42:1:0:100';
+  renderState.pageTurn.bookmarkPendingTarget = 'empty';
+  frame = readerControlFrame(inputs as never, frame as never, hiddenTtsState);
+  assert.equal(frame.document.bookmarks.pageState, 'submitting');
+  assert.equal(frame.document.bookmarks.pageEnabled, false);
+  renderState.published.bookmarkPendingAnchor = '';
+  renderState.pageTurn.bookmarkPendingTarget = '';
+
+  // 5) pendingVerification (recovery visible)
+  routeState.bookmarkRecovery = {
+    bookmarks: { visible: true, generation: 1 },
+    offline: { visible: false, generation: 0 },
+    presentationId: 'pres-1',
+    bookmarkWriteEnabled: true,
+  } as never;
+  frame = readerControlFrame(inputs as never, frame as never, hiddenTtsState);
+  assert.equal(frame.document.bookmarks.pageState, 'pendingVerification');
+  assert.equal(frame.document.bookmarks.pageEnabled, false);
+
+  // 6) unavailable (write disabled under active recovery presentation)
+  routeState.bookmarkRecovery = {
+    bookmarks: { visible: false, generation: 0 },
+    offline: { visible: false, generation: 0 },
+    presentationId: 'pres-1',
+    bookmarkWriteEnabled: false,
+  } as never;
+  frame = readerControlFrame(inputs as never, frame as never, hiddenTtsState);
+  assert.equal(frame.document.bookmarks.pageState, 'unavailable');
+  assert.equal(frame.document.bookmarks.pageEnabled, false);
+});

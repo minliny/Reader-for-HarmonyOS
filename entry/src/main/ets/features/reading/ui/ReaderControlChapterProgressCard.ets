@@ -14,6 +14,12 @@ import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
 import { READER_NO_SHADOW } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { readerFloatingPlateShadow, readerFrostedInnerSurfaceColor } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import {
+  resolveReaderBookmarkEntryPresentation,
+  resolveReaderControlPageBookmarkState,
+  type ReaderBookmarkEntryPresentation,
+  type ReaderPageBookmarkStateKind,
+} from '../presentation/ReaderBookmarkProjection';
+import {
   READER_CONTROL_PROGRESS_MAX, READER_CONTROL_PROGRESS_MIN, READER_CONTROL_PROGRESS_STEP,
   readerControlBookmarkPillHitBounds,
 } from './ReaderControlLayout';
@@ -41,6 +47,8 @@ export struct ReaderControlChapterProgressCard {
   @Prop sliderEnabled: boolean = true;
   @Prop pageBookmarkStatus: 'unknown' | 'empty' | 'bookmarked' = 'unknown';
   @Prop pageBookmarkEnabled: boolean = false;
+  @Prop pageBookmarkState: ReaderPageBookmarkStateKind | undefined = undefined;
+  @Prop pageBookmarkCount: number = 0;
   // Observe the panel's own animation targets, including its shared press state.
   @Link quickOrModulePress: string;
   @Link pageBookmarkFill: number;
@@ -151,6 +159,11 @@ export struct ReaderControlChapterProgressCard {
     return this.readableChapterPosition >= 0 ? String(this.readableChapterPosition + 1) : '—';
   }
 
+  private bookmarkEntry(): ReaderBookmarkEntryPresentation {
+    const effectiveState = resolveReaderControlPageBookmarkState(this.pageBookmarkStatus, this.pageBookmarkState);
+    return resolveReaderBookmarkEntryPresentation(effectiveState, this.pageBookmarkCount);
+  }
+
   @Builder
   private chapterBookmarkRow() {
     Row({ space: 8 }) {
@@ -180,23 +193,23 @@ export struct ReaderControlChapterProgressCard {
               .opacity(this.reduceMotion ? this.pageBookmarkFill : (this.pageBookmarkFill > 0.01 ? 1 : 0))
               .scale({ x: 1, y: this.pageBookmarkTuck, centerY: 0 });
           }.width(14).height(14).accessibilityLevel('no');
-          Text(this.pageBookmarkStatus === 'bookmarked' ? '已加书签' : '加书签')
+          Text(this.bookmarkEntry().pillLabel)
             .fontFamily(TYPE_READER_CONTROLS_RETAINED_QUICK_ACTION_LABEL.fontFamily)
             .fontWeight(TYPE_READER_CONTROLS_RETAINED_QUICK_ACTION_LABEL.fontWeight)
             .fontSize(11).lineHeight(`${15 * Math.max(1, this.sessionFontScale)}vp`).halfLeading(true).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            .fontColor(readerAppColor(this.pageBookmarkStatus === 'bookmarked' ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.appScheme));
+            .fontColor(readerAppColor(this.bookmarkEntry().filled ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.appScheme));
         }.width(this.bookmarkWidth).height(this.bookmarkHeight).justifyContent(FlexAlign.Center)
-          .backgroundColor(readerPressSurface(this.pageBookmarkStatus === 'bookmarked' ?
+          .backgroundColor(readerPressSurface(this.bookmarkEntry().filled ?
             readerAppColor('TOK_READ_ACTIVE_SOFT', this.appScheme) :
             this.frosted ? readerFrostedInnerSurfaceColor('elevated', this.appScheme) :
             readerAppColor('TOK_SURFACE_PANEL_SOFT', this.appScheme),
           this.appScheme, this.quickOrModulePress === 'bookmark', this.reduceMotion))
           .scale(readerPressScale(this.quickOrModulePress === 'bookmark', this.reduceMotion))
           .opacity(readerPressOpacity(this.quickOrModulePress === 'bookmark', this.reduceMotion))
-          .border({ width: 1, color: readerAppColor(this.pageBookmarkStatus === 'bookmarked' ? 'TOK_READ_PRIMARY' :
+          .border({ width: 1, color: readerAppColor(this.bookmarkEntry().filled ? 'TOK_READ_PRIMARY' :
             'app.border.readerConfig', this.appScheme) })
           .borderRadius(this.bookmarkHeight / 2)
-          .shadow(this.frosted && this.pageBookmarkStatus !== 'bookmarked' ?
+          .shadow(this.frosted && !this.bookmarkEntry().filled ?
             readerFloatingPlateShadow(this.appScheme) : READER_NO_SHADOW)
           .accessibilityLevel('no-hide-descendants');
       }.id('novel-bookmark-pill').width(this.bookmarkWidth).height(this.bookmarkHeight)
@@ -208,7 +221,7 @@ export struct ReaderControlChapterProgressCard {
         })
         .padding(0).backgroundColor(Color.Transparent)
         .accessibilityGroup(true)
-        .accessibilityText(this.pageBookmarkStatus === 'bookmarked' ? '已加书签，点击移除' : '加书签')
+        .accessibilityText(this.bookmarkEntry().pillAccessibility)
         .enabled(this.pageBookmarkEnabled)
         .onTouch(this.onBookmarkPress)
         .opacity(this.pageBookmarkEnabled ? 1 : .45)

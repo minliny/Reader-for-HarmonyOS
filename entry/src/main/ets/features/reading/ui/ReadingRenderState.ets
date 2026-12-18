@@ -27,8 +27,10 @@ import { createReaderControlReplaceState, type ReaderControlReplaceState } from 
 import {
   readerBookmarkMatchesChapterVersion,
   readerBookmarkPageStatus,
+  resolveReaderPageBookmarkDecision,
   type ReaderBookmarkRibbonFrame,
   type ReaderBookmarkStatus,
+  type ReaderPageBookmarkDecision,
 } from '../presentation/ReaderBookmarkProjection';
 import {
   ReaderMaterializedChapterContext, type PreparedReaderPageTurn, type PreviousChapterMeasurement,
@@ -547,10 +549,28 @@ export class ReadingRenderState {
     };
   }
 
-  pageBookmarkEnabled(route: ReaderPageBookmarkRoute): boolean {
+  pageBookmarkDecision(route: ReaderPageBookmarkRoute): ReaderPageBookmarkDecision {
+    const range = this.bookmarkViewportRange();
     const anchor = this.bookmarkFeedbackAnchor(route);
-    return anchor.length > 0 && route.bookmarkIdentity() !== undefined &&
-      this.pageBookmarkStatus(route) !== 'unknown' && !this.bookmarkPendingAt(anchor);
+    const identity = route.bookmarkIdentity();
+    const recovery = route.bookmarkRecovery?.();
+    const recoveryPending = recovery?.bookmarks.visible === true;
+    const writeEnabled = recovery === undefined || recovery.presentationId.length === 0 ?
+      true : recovery.bookmarkWriteEnabled !== false;
+    return resolveReaderPageBookmarkDecision({
+      marks: this.published.chapterBookmarks,
+      startScalar: range?.startScalar ?? 0,
+      endScalar: range?.endScalar ?? 0,
+      hasValidLocation: range !== undefined && anchor.length > 0 && identity !== undefined,
+      writeEnabled,
+      recoveryPending,
+      submitting: this.bookmarkPendingAt(anchor),
+      matches: (mark: LocalReadingBookmark): boolean => this.matchesBookmarkChapter(mark, route),
+    });
+  }
+
+  pageBookmarkEnabled(route: ReaderPageBookmarkRoute): boolean {
+    return this.pageBookmarkDecision(route).canToggleSingle;
   }
 
   pageBookmarkStatus(route: ReaderBookmarkRoute): ReaderBookmarkStatus {

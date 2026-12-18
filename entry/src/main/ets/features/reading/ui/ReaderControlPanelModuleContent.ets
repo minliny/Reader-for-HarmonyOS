@@ -22,7 +22,11 @@ import type {
 import type { ReaderReplacePreview } from '../application/ReaderReplaceContracts';
 import type { ReaderControlReplaceDraft, ReaderReplaceRule } from '../application/ReaderReplaceQuickState';
 import type { ReadingContentSearchResult } from '../application/ReadingSessionContracts';
-import type { ReaderDirectoryChapterStartBookmarkRequest } from '../presentation/ReaderBookmarkProjection';
+import {
+  resolveReaderControlPageBookmarkCount,
+  resolveReaderControlPageBookmarkState,
+  type ReaderDirectoryChapterStartBookmarkRequest,
+} from '../presentation/ReaderBookmarkProjection';
 import { ReaderControlAppearanceContent } from './ReaderControlAppearanceContent';
 import { ReaderControlAutoPageContent } from './ReaderControlAutoPageContent';
 import { ReaderControlDirectoryContent } from './ReaderControlDirectoryContent';
@@ -180,6 +184,14 @@ function ReaderControlModuleDirectory($$: ReaderControlPanelModuleProps) {
     mangaSearch: $$.scene.facts().document.search.manga,
     chapterStartBookmarkCreationEnabled: $$.scene.facts().document.bookmarks.allowChapterStart,
     currentPageBookmarkEnabled: $$.scene.facts().document.bookmarks.pageEnabled,
+    currentPageBookmarkState: resolveReaderControlPageBookmarkState(
+      $$.scene.facts().document.bookmarks.pageStatus,
+      $$.scene.facts().document.bookmarks.pageState,
+    ),
+    currentPageBookmarkCount: resolveReaderControlPageBookmarkCount(
+      $$.scene.facts().document.bookmarks.pageStatus,
+      $$.scene.facts().document.bookmarks.pageCount,
+    ),
     progress: $$.scene.geometry.progress(),
     interactionEnabled: $$.scene.input.active('directory'),
     inputCurrent: (): boolean => $$.scene.input.active('directory'),
@@ -209,6 +221,9 @@ function ReaderControlModuleDirectory($$: ReaderControlPanelModuleProps) {
     },
     onCreateCurrentPageBookmark: (): void => {
       $$.scene.dispatch({ kind: 'createCurrentPageBookmark' });
+    },
+    onToggleCurrentPageBookmark: (): void => {
+      $$.scene.dispatch({ kind: 'togglePageBookmark' });
     },
   });
 }

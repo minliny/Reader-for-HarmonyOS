@@ -133,6 +133,7 @@ export class ReaderChapterSessionController {
   private readonly contentMetricIndex: LocalReadingContentMetricIndex = new LocalReadingContentMetricIndex();
   private continuousEntryChapter: ReadingSessionChapter | undefined = undefined;
   private continuousEntryScalar: number = 0;
+  private pendingVersionRefreshChapter: ReadingSessionChapter | undefined = undefined;
   private tocEntries: LocalReadingTocEntry[] = [];
   private activeChapterTitleValue: string = '';
   private lastRestoredProgress: LocalReadingProgressState | undefined = undefined;
@@ -1119,6 +1120,8 @@ export class ReaderChapterSessionController {
     const restored = restoredProgress?.kind === 'restored' && restoredProgress.progress.chapterIndex === chapterIndex
       ? restoredProgress.progress : undefined;
     let openingProgress = restored === undefined ? undefined : restoredProgress;
+    this.pendingVersionRefreshChapter = undefined;
+    const previousChapter = this.ctx.renderState.published.currentChapter;
     let offset = requestedOffset;
     let openedChapter: ReadingSessionChapter | undefined;
     await prepareReadingChapterOpening(
@@ -1215,10 +1218,25 @@ export class ReaderChapterSessionController {
     ).finally((): void => {
       if (playback !== undefined && this.playbackChapterSelection === playback) this.retireStalePlaybackChapter();
     });
-    if (openedChapter !== undefined && openedChapter.positionMigration?.status === 'committed' &&
+    const refreshedBodyVersion = previousChapter !== undefined &&
+      previousChapter.chapterIndex === openedChapter?.chapterIndex &&
+      (previousChapter.bodyVersion !== openedChapter?.bodyVersion ||
+        previousChapter.processingVersion !== openedChapter?.processingVersion);
+    if (openedChapter !== undefined &&
+      (openedChapter.positionMigration?.status === 'committed' || refreshedBodyVersion) &&
       this.mountedState && !this.exitingState && lifecycleToken === this.lifecycleToken &&
       this.ctx.route.isReaderIdentityCurrent()) {
-      this.ctx.shared.directoryOps.refreshBookmarks(openedChapter, lifecycleToken, selectionToken);
+      const activeChapter = this.ctx.renderState.published.currentChapter;
+      const versionMaterialized = activeChapter !== undefined &&
+        activeChapter.chapterIndex === openedChapter.chapterIndex &&
+        activeChapter.bodyVersion === openedChapter.bodyVersion &&
+        activeChapter.processingVersion === openedChapter.processingVersion;
+      if (versionMaterialized) {
+        this.pendingVersionRefreshChapter = undefined;
+        this.ctx.shared.directoryOps.refreshBookmarks(openedChapter, lifecycleToken, selectionToken);
+      } else {
+        this.pendingVersionRefreshChapter = openedChapter;
+      }
     }
   }
 
@@ -1318,8 +1336,12 @@ export class ReaderChapterSessionController {
     this.ctx.route.onChapterCommitted(chapter.chapterIndex, chapter.chapterTitle);
     this.entryPreferences.onChapterReady();
     this.effects.observePrefetch();
-    if (chapter.positionMigration?.status === 'committed' && this.mountedState && !this.exitingState &&
-      this.ctx.route.isReaderIdentityCurrent()) {
+    const versionChanged = this.pendingVersionRefreshChapter === chapter;
+    if (versionChanged) {
+      this.pendingVersionRefreshChapter = undefined;
+    }
+    if ((chapter.positionMigration?.status === 'committed' || versionChanged) &&
+      this.mountedState && !this.exitingState && this.ctx.route.isReaderIdentityCurrent()) {
       this.ctx.shared.directoryOps.refreshBookmarks(chapter, this.lifecycleToken,
         this.ctx.route.chapterSelectionToken());
     }

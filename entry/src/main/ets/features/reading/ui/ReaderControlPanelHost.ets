@@ -22,6 +22,10 @@ import { readerFrostedPanelMaterial, readerSurfaceDensityBucket, readerSurfaceLa
   from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { readerControlPanelLayerPaint } from '../../../ui/surfaces/ReaderReadingPanelPaint';
 import { ReaderControlChapterProgressCard } from './ReaderControlChapterProgressCard';
+import {
+  resolveReaderControlPageBookmarkCount,
+  resolveReaderControlPageBookmarkState,
+} from '../presentation/ReaderBookmarkProjection';
 import { READER_CONTROL_HEADER_TOUCH_SIZE, ReaderControlHeaderChrome,
   ReaderControlHeaderScene } from './ReaderControlHeaderChrome';
 import {
@@ -976,6 +980,14 @@ export struct ReaderControlPanel {
       sliderEnabled: this.quickHome.canSeekProgress(),
       pageBookmarkStatus: this.currentFacts().document.bookmarks.pageStatus,
       pageBookmarkEnabled: this.currentFacts().document.bookmarks.pageEnabled,
+      pageBookmarkState: resolveReaderControlPageBookmarkState(
+        this.currentFacts().document.bookmarks.pageStatus,
+        this.currentFacts().document.bookmarks.pageState,
+      ),
+      pageBookmarkCount: resolveReaderControlPageBookmarkCount(
+        this.currentFacts().document.bookmarks.pageStatus,
+        this.currentFacts().document.bookmarks.pageCount,
+      ),
       quickOrModulePress: $quickOrModulePress,
       pageBookmarkFill: $pageBookmarkFill,
       pageBookmarkTuck: $pageBookmarkTuck,

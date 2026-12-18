@@ -4,7 +4,7 @@ import type { ReadingBookDetail } from '../../../common/reading/ReadingBookDetai
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReadingDownloadExpectedChapter, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
 import {
-  readerBookmarkMatchesChapter,
+  readerBookmarkMatchesChapterVersion,
   type ReaderCurrentPageBookmarkRequest,
   type ReaderDirectoryChapterStartBookmarkRequest,
   type ReaderPageBookmarkToggleRequest,
@@ -378,7 +378,11 @@ export class ReaderDirectoryOperations {
     const { owner, book } = this.ports.scene();
     const entry = this.ports.currentEntries().find(candidate => candidate.index === request.chapterIndex && candidate.title === request.chapterTitle);
     if (owner === undefined || book === undefined || entry?.bookmarks === undefined ||
-      !Number.isSafeInteger(request.chapterOffset) || request.chapterOffset < 0) { request.onSettled?.(false); return; }
+      !Number.isSafeInteger(request.chapterOffset) || request.chapterOffset < 0 ||
+      request.bookmarkTimes.length > 1) {
+      request.onSettled?.(false);
+      return;
+    }
     const times: number[] = [];
     for (const time of request.bookmarkTimes) {
       if (!Number.isSafeInteger(time) || times.indexOf(time) >= 0) {
@@ -388,7 +392,7 @@ export class ReaderDirectoryOperations {
       if (mark === undefined) {
         request.onSettled?.(false); return;
       }
-      if (request.positionScope !== undefined && !readerBookmarkMatchesChapter(mark, {
+      if (request.positionScope !== undefined && !readerBookmarkMatchesChapterVersion(mark, {
         sourceId: request.positionScope.sourceId,
         bookId: request.positionScope.bookId,
         chapterIndex: request.chapterIndex,

@@ -41,9 +41,12 @@ import {
   readerBookmarkEmptyCopy,
   projectReaderBookmarkRows,
   readerBookmarkLoadState,
+  resolveReaderBookmarkEntryPresentation,
   type ReaderBookIdentity,
+  type ReaderBookmarkEntryPresentation,
   type ReaderBookmarkRowModel,
   type ReaderDirectoryChapterStartBookmarkRequest,
+  type ReaderPageBookmarkStateKind,
 } from '../presentation/ReaderBookmarkProjection';
 import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
@@ -120,6 +123,8 @@ export struct ReaderCatalogContent {
   @Prop bookmarkWriteEnabled: boolean = false;
   @Prop bookmarkCreationEnabled: boolean = false;
   @Prop currentPageBookmarkEnabled: boolean = true;
+  @Prop currentPageBookmarkState: ReaderPageBookmarkStateKind = 'empty';
+  @Prop currentPageBookmarkCount: number = 0;
   @Prop verificationActions: boolean = false;
   navigationPortFactory?: ReaderDirectoryNavigationPortFactory;
   editingHost?: ReaderEditingVisibility;
@@ -138,6 +143,7 @@ export struct ReaderCatalogContent {
   onDeleteBookmarks: (times: number[]) => void = (_times: number[]): void => {};
   onCreateBookmark: (request: ReaderDirectoryChapterStartBookmarkRequest) => void = (_request: ReaderDirectoryChapterStartBookmarkRequest): void => {};
   onCreateCurrentPageBookmark?: () => void;
+  onToggleCurrentPageBookmark?: () => void;
   onScrollOffset: (offset: number) => void = (_offset: number): void => {};
   @Prop @Watch('onScrollAnchorChanged') scrollAnchorRequest: ReaderScrollInsetAnchorRequest | undefined = undefined;
   @State private query: string = '';
@@ -742,16 +748,20 @@ export struct ReaderCatalogContent {
     .width('100%');
   }
 
+  private currentPageBookmarkEntry(): ReaderBookmarkEntryPresentation {
+    return resolveReaderBookmarkEntryPresentation(this.currentPageBookmarkState, this.currentPageBookmarkCount);
+  }
+
   @Builder
   private bookmarkActions() {
     Row() {
       Button({ type: ButtonType.Normal, stateEffect: false }) {
         Row({ space: 6 }) {
           ReaderSymbolIcon({
-            symbol: readerUiSymbol('bookmark'), iconSize: 15,
+            symbol: readerUiSymbol(this.currentPageBookmarkEntry().filled ? 'bookmarkFill' : 'bookmark'), iconSize: 15,
             iconColor: readerAppColor('TOK_READ_PRIMARY', this.scheme),
           });
-          Text('添加当前页书签')
+          Text(this.currentPageBookmarkEntry().dockLabel)
             .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontWeight(FontWeight.Medium)
             .fontSize(13).lineHeight('18fp')
             .fontColor(readerAppColor('TOK_READ_PRIMARY', this.scheme))
@@ -774,14 +784,18 @@ export struct ReaderCatalogContent {
           this.current() && this.currentChapterIndex >= 0 && this.currentPageBookmarkEnabled && this.onCreateCurrentPageBookmark !== undefined);
       })
       .enabled(this.current() && this.currentChapterIndex >= 0 && this.currentPageBookmarkEnabled && this.onCreateCurrentPageBookmark !== undefined)
-      .accessibilityText('添加当前页书签')
+      .accessibilityText(this.currentPageBookmarkEntry().dockAccessibility)
       .accessibilityDescription(
         this.currentChapterIndex >= 0 && this.currentPageBookmarkEnabled && this.onCreateCurrentPageBookmark !== undefined
-          ? '' : '当前位置无法添加书签',
+          ? '' : this.currentPageBookmarkEntry().dockDisabledDescription,
       )
       .onClick((): void => {
         if (!this.current() || this.currentChapterIndex < 0 || !this.currentPageBookmarkEnabled) return;
-        this.onCreateCurrentPageBookmark?.();
+        if (this.currentPageBookmarkState === 'bookmarked' && this.onToggleCurrentPageBookmark !== undefined) {
+          this.onToggleCurrentPageBookmark();
+        } else if (this.currentPageBookmarkState === 'empty') {
+          this.onCreateCurrentPageBookmark?.();
+        }
       });
     }
     .width('100%');
@@ -861,7 +875,7 @@ export struct ReaderCatalogContent {
   }
 
   private showsBookmarkDock(): boolean {
-    return this.tab === 'bookmarks' && this.bookmarkCreationEnabled && this.bookmarkWriteEnabled &&
+    return this.tab === 'bookmarks' && this.bookmarkCreationEnabled &&
       this.onCreateCurrentPageBookmark !== undefined;
   }
 

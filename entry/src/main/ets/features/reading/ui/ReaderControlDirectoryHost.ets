@@ -244,6 +244,7 @@ export function readerControlFrame(
     shared.directoryOps.catalogPosition(),
     shared.directoryOps.catalogReadablePosition(),
   );
+  const pageBookmarkDecision = controlVisible ? renderState.pageBookmarkDecision(route) : undefined;
   const chapterIndex = published.activeChapterIndex;
   const sourceId = route.sourceId();
   const bookId = route.bookId();
@@ -273,12 +274,16 @@ export function readerControlFrame(
       book: owner,
       pageStatus: retainBookmarks
         ? previous.document.bookmarks.pageStatus
-        : controlVisible
-          ? renderState.pageBookmarkStatus(route)
-          : 'unknown',
+        : pageBookmarkDecision?.status ?? 'unknown',
       pageEnabled: retainBookmarks
         ? previous.document.bookmarks.pageEnabled
-        : controlVisible && renderState.pageBookmarkEnabled(route),
+        : pageBookmarkDecision?.canToggleSingle === true,
+      pageState: retainBookmarks
+        ? previous.document.bookmarks.pageState
+        : pageBookmarkDecision?.kind ?? 'unavailable',
+      pageCount: retainBookmarks
+        ? previous.document.bookmarks.pageCount
+        : pageBookmarkDecision?.matchingTimes.length ?? 0,
     },
     catalog: {
       publication: previous === undefined ? shared.directoryOps.publication : previous.document.catalog.publication,
@@ -426,6 +431,8 @@ function sameDocument(first: ReaderControlDocumentSnapshot, second: ReaderContro
     first.bookmarks.book === second.bookmarks.book &&
     first.bookmarks.pageStatus === second.bookmarks.pageStatus &&
     first.bookmarks.pageEnabled === second.bookmarks.pageEnabled &&
+    first.bookmarks.pageState === second.bookmarks.pageState &&
+    first.bookmarks.pageCount === second.bookmarks.pageCount &&
     first.catalog.publication === second.catalog.publication &&
     first.catalog.revision === second.catalog.revision &&
     first.catalog.complete === second.catalog.complete &&

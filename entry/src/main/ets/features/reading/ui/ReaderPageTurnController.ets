@@ -50,13 +50,12 @@ import {
   readerBookmarkGestureMatchesRelease,
   readerBookmarkHintAlpha,
   readerBookmarkInterpolateFrame,
-  readerBookmarkInViewport,
-  readerBookmarkMatchesChapter,
   readerBookmarkMatchesChapterVersion,
   readerBookmarkPageStatus,
   readerBookmarkRibbonPull,
   readerBookmarkRibbonRest,
   type ReaderCurrentPageBookmarkRequest,
+  type ReaderPageBookmarkDecision,
   type ReaderPageBookmarkToggleRequest,
 } from '../presentation/ReaderBookmarkProjection';
 import {
@@ -129,7 +128,7 @@ interface ReaderCapturedPageBookmarkAnchor {
   endScalar: number;
 }
 
-export type ReaderBookmarkUnavailableReason = 'busy' | 'unavailable';
+export type ReaderBookmarkUnavailableReason = 'busy' | 'unavailable' | 'multipleHistory';
 
 interface ReaderSettlementTimer {
   set: (delayMs: number, callback: () => void) => number;
@@ -1901,8 +1900,9 @@ export class ReaderPageTurnController {
       this.showBookmarkUnavailable('unavailable');
       return false;
     }
-    if (this.ctx.renderState.pageBookmarkStatus(this.ctx.route) === 'unknown' || this.ctx.renderState.bookmarkPendingAt(anchor)) {
-      this.showBookmarkUnavailable('unavailable');
+    const decision = this.ctx.renderState.pageBookmarkDecision(this.ctx.route);
+    if (!decision.canToggleSingle) {
+      this.showDecisionUnavailable(decision);
       return false;
     }
     if (this.ctx.renderState.pageTurn.pageTurnSettlementActive || this.tapOnlyInput()) {
@@ -2242,14 +2242,18 @@ export class ReaderPageTurnController {
     };
   }
 
+  private showDecisionUnavailable(decision: ReaderPageBookmarkDecision): void {
+    this.showBookmarkUnavailable(decision.kind === 'multipleHistory' ? 'multipleHistory' : 'unavailable');
+  }
+
   createCurrentPageBookmark(): void {
-    const captured = this.captureCurrentPageBookmarkAnchor();
-    if (captured === undefined) return;
-    if (this.ctx.renderState.pageBookmarkStatus(this.ctx.route) === 'unknown' ||
-      this.ctx.renderState.bookmarkPendingAt(captured.anchor)) {
-      this.showBookmarkUnavailable('unavailable');
+    const decision = this.ctx.renderState.pageBookmarkDecision(this.ctx.route);
+    if (!decision.canCreateCurrentPage) {
+      this.showDecisionUnavailable(decision);
       return;
     }
+    const captured = this.captureCurrentPageBookmarkAnchor();
+    if (captured === undefined) return;
     this.ctx.renderState.published.bookmarkPendingAnchor = captured.anchor;
     this.ctx.renderState.pageTurn.bookmarkPendingTarget = 'bookmarked';
     const request: ReaderCurrentPageBookmarkRequest = {
@@ -2270,20 +2274,14 @@ export class ReaderPageTurnController {
   }
 
   toggleBookmark(): void {
+    const decision = this.ctx.renderState.pageBookmarkDecision(this.ctx.route);
+    if (!decision.canToggleSingle) {
+      this.showDecisionUnavailable(decision);
+      return;
+    }
     const captured = this.captureCurrentPageBookmarkAnchor();
     if (captured === undefined) return;
-    const scope = captured.positionScope;
-    const bookmarkTimes = this.ctx.renderState.published.chapterBookmarks
-      .filter((mark: LocalReadingBookmark): boolean => mark.chapterIndex === captured.chapterIndex &&
-        readerBookmarkInViewport(mark.chapterOffset, captured.startScalar, captured.endScalar) &&
-        (scope === undefined || readerBookmarkMatchesChapter(mark, {
-          sourceId: scope.sourceId,
-          bookId: scope.bookId,
-          chapterIndex: captured.chapterIndex,
-          bodyVersion: scope.bodyVersion,
-          processingVersion: scope.processingVersion,
-        })))
-      .map((mark: LocalReadingBookmark): number => mark.time);
+    const bookmarkTimes: number[] = [...decision.matchingTimes];
     this.ctx.renderState.published.bookmarkPendingAnchor = captured.anchor;
     this.ctx.renderState.pageTurn.bookmarkPendingTarget = bookmarkTimes.length > 0 ? 'empty' : 'bookmarked';
     const request: ReaderPageBookmarkToggleRequest = {
@@ -2352,12 +2350,19 @@ export class ReaderPageTurnController {
 
   private bookmarkUnavailableText(reason: ReaderBookmarkUnavailableReason, anchor: string): string {
     if (reason === 'busy') return '页面切换中，请稍后下拉';
+    if (reason === 'multipleHistory') return '当前页有多条历史书签，请在目录书签页逐条管理';
     if (this.ctx.renderState.bookmarkPendingAt(anchor)) return '书签正在保存，请稍后再试';
     const recovery = this.ctx.route.bookmarkRecovery();
     if (recovery.bookmarks.visible) {
       return '原书签操作待核对，请在“更多 → 待处理事项”中核对原记录';
     }
-    return this.ctx.renderState.pageBookmarkStatus(this.ctx.route) === 'unknown' ? '书签尚未加载，请稍后下拉' : '页面尚未就绪，请稍后下拉';
+    const decision = this.ctx.renderState.pageBookmarkDecision(this.ctx.route);
+    if (decision.kind === 'pendingVerification') return '书签尚未加载，请稍后下拉';
+    if (this.ctx.renderState.bookmarkViewportRange() !== undefined &&
+      this.ctx.route.bookmarkIdentity() !== undefined) {
+      return '当前位置暂不可操作书签';
+    }
+    return '页面尚未就绪，请稍后下拉';
   }
 
   bookmarkHintLabel(): string {
