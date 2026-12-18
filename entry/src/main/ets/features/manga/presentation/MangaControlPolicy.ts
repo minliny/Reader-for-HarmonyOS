@@ -201,10 +201,10 @@ export function resolveMangaVisibleTileWindow(input: MangaVisibleTileWindowInput
     MANGA_MAX_VIEWPORT_TILE_WINDOW_BUDGET,
     Math.max(MANGA_DEFAULT_TILE_WINDOW_BUDGET, visibleSpan),
   );
-  const start = Math.max(0, Math.min(firstVisibleRegion, totalRegions - windowBudget));
+  const end = Math.min(lastVisibleRegion, firstVisibleRegion + windowBudget - 1);
   const tileIndexes: number[] = [];
-  for (let offset = 0; offset < windowBudget; offset += 1) {
-    tileIndexes.push(start + offset);
+  for (let region = firstVisibleRegion; region <= end; region += 1) {
+    tileIndexes.push(region);
   }
   return { totalRegions, tileIndexes, windowBudget };
 }

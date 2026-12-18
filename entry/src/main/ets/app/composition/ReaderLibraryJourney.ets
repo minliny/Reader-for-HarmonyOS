@@ -328,7 +328,7 @@ export class ReaderLibraryJourney {
 
   returnFromDetail(): void {
     this.navigation.returnFromDetail(this.ports.runtime(), {
-      resumeReader: (): void => this.ports.readingActions().openReading(undefined),
+      resumeReader: (): void => this.ports.readingActions().openReading(undefined, undefined, 'resume'),
       leaveForSearch: (): void => {
         this.ports.search().prepareReturnFromDetail();
         this.ports.advance();
