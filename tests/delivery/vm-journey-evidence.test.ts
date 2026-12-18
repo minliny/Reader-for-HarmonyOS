@@ -214,8 +214,30 @@ test('layout audit refuses PASS/satisfied claims on UNSUPPORTED dumps and J6 dec
     { encoding: 'utf8' },
   );
   const dryRun = JSON.parse(dryRunOut);
+  assert.equal(dryRun.productProfile, 'extended');
+  assert.equal(dryRun.fixtureScope, 'vm-journeys');
   assert.equal(dryRun.journeyPlans.J6.profiles.length, 1);
   assert.deepEqual(dryRun.journeyPlans.J6.inapplicableDimensions, ['readingMode']);
   assert.equal(dryRun.journeyPlans.J2.profiles.length, 2);
   assert.deepEqual(dryRun.journeyPlans.J2.inapplicableDimensions, []);
+
+  const l0DryRunOut = execFileSync(
+    process.execPath,
+    [fileURLToPath(new URL('../../scripts/vm-journeys.mjs', import.meta.url)), '--all', '--product-profile', 'l0', '--dry-run'],
+    { encoding: 'utf8' },
+  );
+  const l0DryRun = JSON.parse(l0DryRunOut);
+  assert.equal(l0DryRun.productProfile, 'l0');
+  assert.equal(l0DryRun.fixtureScope, 'vm-journeys-l0');
+  assert.equal(l0DryRun.journeys.includes('J7'), false);
+  assert.equal(l0DryRun.journeys.includes('J14'), false);
+  assert.equal(l0DryRun.journeys.includes('J2'), true);
+
+  const l0Blocked = spawnSync(
+    process.execPath,
+    [fileURLToPath(new URL('../../scripts/vm-journeys.mjs', import.meta.url)), '--journey', 'J7', '--product-profile', 'l0', '--dry-run'],
+    { encoding: 'utf8' },
+  );
+  assert.equal(l0Blocked.status, 1);
+  assert.match(l0Blocked.stderr, /Extended-only journey\(s\) J7 cannot run under --product-profile l0/);
 });

@@ -17,6 +17,7 @@ import { assertUnlockedFocus, assertVmLockDismissed, classifyFocusWindow, vmLock
 import { candidateIdentity, nativeBounds, normalReaderWindowRoots, sha256 } from '../tools/lib/native-ui-evidence.mjs';
 
 const STEP_MS = 12000;
+const EXTENDED_ONLY_JOURNEYS = new Set(['J7', 'J14']);
 const MAX_TRANSPARENT_OPACITY = 0.01;
 const readJson = file => JSON.parse(readFileSync(file, 'utf8'));
 const demand = (condition, message) => { if (!condition) throw Error(message); };
@@ -118,13 +119,17 @@ const pointBefore = (left, right) => Math.abs(left.y - right.y) <= 3 ? left.x < 
 
 async function runJourney(id, run, candidate, options, outputDir, profile, relativeDirectory) {
   const probe = openProbe({ hdc: options.hdc, server: remoteVmServer, target: options.target, outputDir });
+  const productProfile = options['product-profile'] ?? 'extended';
   const fixture = id === 'J8'
     ? { scope: 'empty-sources', start: 'startRemoteEmptySearchFixture', log: 'journeyEmptySearchFixtureLog',
       marker: 'Public UI fixture long-directory book verified' }
-    : { scope: 'vm-journeys', start: id === 'J14' ? 'startRemoteBackupJourneyFixture' : 'startRemoteJourneyFixture', log: 'journeyFixtureLog',
-      marker: 'Public UI fixture VM journeys verified' };
+    : productProfile === 'l0'
+      ? { scope: 'vm-journeys-l0', start: 'startRemoteL0JourneyFixture', log: 'journeyFixtureLog',
+        marker: 'Public UI fixture VM journeys verified' }
+      : { scope: 'vm-journeys', start: id === 'J14' ? 'startRemoteBackupJourneyFixture' : 'startRemoteJourneyFixture', log: 'journeyFixtureLog',
+        marker: 'Public UI fixture VM journeys verified' };
   const steps = [];
-  const receipt = { journey: id, relativeDirectory, profile, fixtureScope: fixture.scope,
+  const receipt = { journey: id, relativeDirectory, profile, productProfile, fixtureScope: fixture.scope,
     appBuildId: candidate.appBuildId, hapSha256: candidate.hapSha256, status: 'FAIL', steps };
   const start = performance.now();
   const nonce = randomUUID();
@@ -575,24 +580,33 @@ async function main() {
     all: { type: 'boolean' }, journey: { type: 'string', multiple: true }, manifest: { type: 'string' },
     deployment: { type: 'string' }, 'output-dir': { type: 'string' }, hdc: { type: 'string' }, target: { type: 'string' },
     'dry-run': { type: 'boolean' }, help: { type: 'boolean' },
+    'product-profile': { type: 'string' },
     material: { type: 'string' }, motion: { type: 'string' }, scheme: { type: 'string' },
     'reading-mode': { type: 'string' }, 'font-scale': { type: 'string' }, window: { type: 'string' },
   } });
   if (values.help) {
-    console.log('Usage: node scripts/vm-journeys.mjs (--all | --journey J1 ...) --manifest /path --deployment /path --hdc /path --target <discovered remote target> --output-dir /new/path');
+    console.log('Usage: node scripts/vm-journeys.mjs (--all | --journey J1 ...) --manifest /path --deployment /path --hdc /path --target <discovered remote target> --output-dir /new/path [--product-profile l0|extended]');
     console.log('Matrix axes (comma-separated combinations): --material native,performance --motion standard,reduced --scheme day,night --reading-mode paged,continuous --font-scale actual,1.6,2.0 --window actual,portrait,landscape,narrow');
     console.log('The remote VM probe observes system font scale and window size. Provision these settings externally or validate them on a physical device. Use --dry-run to expand the selected combinations.');
     return;
   }
+  const productProfile = values['product-profile'] ?? 'extended';
+  demand(productProfile === 'l0' || productProfile === 'extended', 'Invalid --product-profile (expected l0 or extended)');
   demand(Boolean(values.all) !== Boolean(values.journey?.length), 'Select --all or one or more --journey ids');
-  const requested = values.all ? Object.keys(journeys) : [...new Set(values.journey)];
+  const requested = values.all
+    ? Object.keys(journeys).filter(id => productProfile !== 'l0' || !EXTENDED_ONLY_JOURNEYS.has(id))
+    : [...new Set(values.journey)];
   demand(requested.every(id => Object.hasOwn(journeys, id)), 'Unknown journey id');
+  if (productProfile === 'l0') {
+    const blockedExtended = requested.filter(id => EXTENDED_ONLY_JOURNEYS.has(id));
+    demand(blockedExtended.length === 0, `Extended-only journey(s) ${blockedExtended.join(', ')} cannot run under --product-profile l0`);
+  }
   const profiles = vmJourneyMatrix(values);
   const journeyPlans = Object.fromEntries(
     requested.map(id => [id, filterProfilesForJourney(profiles, journeySupportedDimensions[id])]),
   );
   if (values['dry-run']) {
-    console.log(JSON.stringify({ status: 'NOT_RUN', journeys: requested, profiles, journeyPlans, dimensions: supportedVmDimensions }));
+    console.log(JSON.stringify({ status: 'NOT_RUN', productProfile, fixtureScope: productProfile === 'l0' ? 'vm-journeys-l0' : 'vm-journeys', journeys: requested, profiles, journeyPlans, dimensions: supportedVmDimensions }));
     return;
   }
   for (const key of ['manifest', 'deployment', 'hdc', 'output-dir']) demand(isAbsolute(values[key] ?? ''), `--${key} must be absolute`);

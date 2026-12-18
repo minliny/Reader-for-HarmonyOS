@@ -1,6 +1,7 @@
 import type { JsonObject } from '@reader/core-harmony';
 
 export const READER_VM_JOURNEY_SCOPE = 'vm-journeys';
+export const READER_VM_JOURNEY_L0_SCOPE = 'vm-journeys-l0';
 export const READER_VM_SHELF_TITLE = 'ReaderShelfNovel';
 export const READER_VM_NEW_TITLE = 'ReaderNewNovel';
 export const READER_VM_MANGA_TITLE = 'ReaderComic';

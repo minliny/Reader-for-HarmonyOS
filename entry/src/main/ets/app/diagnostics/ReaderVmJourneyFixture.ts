@@ -6,8 +6,11 @@ import { SourceGateway } from '../../features/source/application/SourceGateway';
 import { listPendingSwitches, rollbackSwitch } from '../../features/source/application/SourceSwitchGateway';
 import { canonicalRulePayloadJson } from '../BundledBookSourceSupply';
 import { prepareReaderPublicLongBook } from './ReaderPublicLongBook';
-import type { ReaderPublicFixtureScope } from '../../common/diagnostics/ReaderPublicFixtureScope';
-import { READER_VM_AUTHOR, READER_VM_EXTRA_SHELF_TITLES, READER_VM_IMPORT_SOURCE, READER_VM_JOURNEY_SCOPE,
+import {
+  isReaderVmJourneyFixtureId,
+  type ReaderPublicFixtureScope,
+} from '../../common/diagnostics/ReaderPublicFixtureScope';
+import { READER_VM_AUTHOR, READER_VM_EXTRA_SHELF_TITLES, READER_VM_IMPORT_SOURCE,
   READER_VM_LOCAL_TITLE, READER_VM_SHELF_SOURCE, READER_VM_SHELF_TITLE, readerVmJourneyBookId, readerVmJourneySources,
   readerVmJourneyTitle } from '../../common/diagnostics/ReaderVmJourneyData';
 
@@ -15,7 +18,7 @@ import { READER_VM_AUTHOR, READER_VM_EXTRA_SHELF_TITLES, READER_VM_IMPORT_SOURCE
  * foreign records before any write to the isolated store. */
 export async function prepareReaderVmJourneyFixture(owner: ReaderRuntimeOwner,
   fixture: ReaderPublicFixtureScope): Promise<void> {
-  const current = (): boolean => fixture.id === READER_VM_JOURNEY_SCOPE && owner.isCurrentPublicFixture(fixture);
+  const current = (): boolean => isReaderVmJourneyFixtureId(fixture.id) && owner.isCurrentPublicFixture(fixture);
   const requireCurrent = (): void => {
     if (!current()) throw new Error('VM_JOURNEY_FIXTURE_RETIRED');
   };

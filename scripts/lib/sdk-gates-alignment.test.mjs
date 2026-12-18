@@ -22,6 +22,8 @@ function withSdkGateFixture(fn) {
     mkdirSync(join(dir, 'tests/delivery'), { recursive: true });
     copyFileSync(TEST_HOST_PATH, join(dir, 'scripts/test-host.mjs'));
     copyFileSync(HOST_SELECTION_PATH, join(dir, 'scripts/lib/host-test-selection.mjs'));
+    const guardrail = 'scripts/lib/behavioral-test-guardrail.mjs';
+    copyFileSync(join(REPO_ROOT, guardrail), join(dir, guardrail));
     const reporter = 'scripts/lib/t1-file-evidence.mjs';
     copyFileSync(join(REPO_ROOT, reporter), join(dir, reporter));
     writeFileSync(join(dir, 'scripts/lib/vm-journey-cases.mjs'), 'export const journeys = {};\n');

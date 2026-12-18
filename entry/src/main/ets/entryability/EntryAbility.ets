@@ -45,8 +45,9 @@ import type { BookshelfViewMode } from '../common/BookshelfViewMode';
 import { WebDavConfiguration } from '../features/sync/application/WebDavConfiguration';
 import { ReaderUIVerificationProbe } from '../app/diagnostics/ReaderUIVerificationProbe';
 import { bindReaderNamedPublicStorage, buildReaderPublicFixtureDirectory, isReaderNamedPublicFixture,
-  READER_PUBLIC_FIXTURE_PARAMETER, readerHostCacheDirectory, readerHostFilesDirectory, selectReaderPublicFixture,
-  type ReaderPublicFixtureId, type ReaderPublicFixtureScope } from '../common/diagnostics/ReaderPublicFixtureScope';
+  isReaderVmJourneyFixtureId, READER_PUBLIC_FIXTURE_PARAMETER, readerHostCacheDirectory, readerHostFilesDirectory,
+  selectReaderPublicFixture, type ReaderPublicFixtureId, type ReaderPublicFixtureScope }
+  from '../common/diagnostics/ReaderPublicFixtureScope';
 import { prepareReaderPublicLongBook, prepareReaderPublicScrolledBooks } from '../app/diagnostics/ReaderPublicLongBook';
 import { prepareReaderPublicSingleSource } from '../app/diagnostics/ReaderPublicSingleSource';
 import { prepareReaderPublicSourceRecipe } from '../app/diagnostics/ReaderPublicSourceRecipe';
@@ -82,7 +83,7 @@ export default class EntryAbility extends UIAbility {
   onCreate(want: Want, _launchParam: AbilityConstant.LaunchParam): void {
     try {
       this.admitPublicFixture(want.parameters);
-      if (DEBUG && BUILD_MODE_NAME === 'debug' && this.publicFixture?.id === 'vm-journeys' &&
+      if (DEBUG && BUILD_MODE_NAME === 'debug' && isReaderVmJourneyFixtureId(this.publicFixture?.id) &&
         want.parameters?.readerPublicFixtureRecovery === true) enableReaderVmJourneyDocuments(this.context.cacheDir);
     } catch (_) {
       this.fixtureAdmissionRejected = true;
@@ -241,7 +242,7 @@ export default class EntryAbility extends UIAbility {
       } else if (fixture !== undefined && requiresFixtureSeed) {
         dataReady = systemMigrationReady.then(async (): Promise<void> => {
           if (this.runtimeOwner !== owner || !ReaderRuntimeOwner.isCurrent(owner)) return;
-          if (fixture.id === 'vm-journeys') {
+          if (isReaderVmJourneyFixtureId(fixture.id)) {
             await prepareReaderVmJourneyFixture(owner, fixture);
             hilog.info(DOMAIN, 'ReaderVmJourney', 'Public UI fixture VM journeys verified');
             return;
@@ -361,7 +362,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   onNewWant(want: Want, _launchParam: AbilityConstant.LaunchParam): void {
-    if (DEBUG && BUILD_MODE_NAME === 'debug' && this.publicFixture?.id === 'vm-journeys' &&
+    if (DEBUG && BUILD_MODE_NAME === 'debug' && isReaderVmJourneyFixtureId(this.publicFixture?.id) &&
       readerVmJourneyDocumentsEnabled() && want.parameters?.readerPublicFixtureInvalidBook === true) {
       const owner = this.runtimeOwner;
       void readerVmJourneyInvalidBookUri(this.context.cacheDir).then((uri: string): void => {

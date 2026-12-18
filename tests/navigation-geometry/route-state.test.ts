@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { ReaderNavigation, retainedReaderRoute, type ReaderBackTarget } from '../../entry/src/main/ets/app/navigation/ReaderNavigation.ts';
 import { APP_OVERLAY_BACK_ORDER, APP_OVERLAY_LAYERS, appOverlayZIndex } from '../../entry/src/main/ets/app/navigation/AppOverlayLayerOrder.ts';
 import { isReaderProductSurfaceEnabled } from '../../entry/src/main/ets/app/ReaderProductScope.ts';
@@ -195,4 +197,47 @@ test('AppOverlayLayerOrder keeps dispatchBack strictly top-to-bottom aligned wit
     'bookshelfImport',
     'bookshelfGroup',
   ]);
+});
+
+test('N12: vm-journeys-l0 keeps L0 product surfaces and backup section while vm-journeys enables extended tabs', () => {
+  const scopeUrl = new URL('../../entry/src/main/ets/common/diagnostics/ReaderPublicFixtureScope.ts', import.meta.url).href;
+  const productUrl = new URL('../../entry/src/main/ets/app/ReaderProductScope.ts', import.meta.url).href;
+  const settingsUrl = new URL('../../entry/src/main/ets/features/settings/presentation/SettingsNavigationItems.ts', import.meta.url).href;
+  const loaderPath = fileURLToPath(new URL('../../scripts/lib/register-reader-ts-module-loader.mjs', import.meta.url));
+  const probe = (fixtureId: string) => JSON.parse(execFileSync(
+    process.execPath,
+    ['--import', loaderPath, '--input-type=module', '-e', `
+      import { bindReaderNamedPublicStorage, readerVmJourneyFixtureActive, readerVmJourneyExtendedSurfacesActive } from ${JSON.stringify(scopeUrl)};
+      import { isReaderProductSurfaceEnabled, isReaderMainTabEnabled } from ${JSON.stringify(productUrl)};
+      import { settingsNavigationGroups } from ${JSON.stringify(settingsUrl)};
+      bindReaderNamedPublicStorage(${JSON.stringify(fixtureId)}, '/data/storage/el4/base/files', '/data/storage/el4/base/cache');
+      const groups = settingsNavigationGroups();
+      console.log(JSON.stringify({
+        fixtureActive: readerVmJourneyFixtureActive(),
+        extendedActive: readerVmJourneyExtendedSurfacesActive(),
+        discover: isReaderProductSurfaceEnabled('discover'),
+        sync: isReaderProductSurfaceEnabled('sync'),
+        discoverTab: isReaderMainTabEnabled('discover'),
+        backupItem: groups[2].items[1],
+      }));
+    `],
+    { encoding: 'utf8' },
+  ));
+
+  assert.deepEqual(probe('vm-journeys-l0'), {
+    fixtureActive: true,
+    extendedActive: false,
+    discover: false,
+    sync: false,
+    discoverTab: false,
+    backupItem: { id: 'backup', label: '备份与恢复', symbol: 'sync' },
+  });
+  assert.deepEqual(probe('vm-journeys'), {
+    fixtureActive: true,
+    extendedActive: true,
+    discover: true,
+    sync: true,
+    discoverTab: true,
+    backupItem: { id: 'sync', label: '备份与同步', symbol: 'sync' },
+  });
 });

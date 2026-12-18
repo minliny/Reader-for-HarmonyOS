@@ -7,7 +7,12 @@ import { ReaderCoreGateway, type BookshelfState } from '../ReaderCoreGateway';
 import type { ReaderRuntimeOwner } from '../ReaderRuntimeOwner';
 import { LocalBookImportGateway } from '../../features/bookshelf/application/LocalBookImportGateway';
 import { SourceGateway } from '../../features/source/application/SourceGateway';
-import { buildReaderPublicFixtureDirectory, isReaderNamedPublicFixture, type ReaderPublicFixtureScope } from '../../common/diagnostics/ReaderPublicFixtureScope';
+import {
+  buildReaderPublicFixtureDirectory,
+  isReaderNamedPublicFixture,
+  isReaderVmJourneyFixtureId,
+  type ReaderPublicFixtureScope,
+} from '../../common/diagnostics/ReaderPublicFixtureScope';
 import { READER_VM_LOCAL_SHA256, READER_VM_LOCAL_TITLE } from '../../common/diagnostics/ReaderVmJourneyData';
 
 interface PublicLocalBook {
@@ -77,8 +82,8 @@ async function preparePublicBooks(owner: ReaderRuntimeOwner, fixture: ReaderPubl
 
   const bookshelf = new ReaderCoreGateway(owner);
   const readShelf = async (): Promise<BookshelfState> => {
-    const state = await bookshelf.loadBookshelf({ limit: fixture.id === 'vm-journeys' ? 16 : books.length + 1 }, current);
-    if (fixture.id !== 'vm-journeys') return state;
+    const state = await bookshelf.loadBookshelf({ limit: isReaderVmJourneyFixtureId(fixture.id) ? 16 : books.length + 1 }, current);
+    if (!isReaderVmJourneyFixtureId(fixture.id)) return state;
     if (state.total !== state.books.length) throw new Error('PUBLIC_LONG_BOOK_UNEXPECTED_BOOKSHELF');
     const local = state.books.filter(book => book.sourceId === 'local');
     return { ...state, books: local, total: local.length };

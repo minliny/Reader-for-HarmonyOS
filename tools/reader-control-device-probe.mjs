@@ -153,11 +153,13 @@ function operationPlan(operation, outputDir) {
     const path = remotePath(operation.path);
     return { kind: 'command', args: ['file', 'recv', path, resolve(outputDir, basename(path))], localPath: resolve(outputDir, basename(path)) };
   }
-  if (['startRemoteJourneyFixture', 'startRemoteEmptySearchFixture', 'startRemoteBackupJourneyFixture'].includes(operation.op)) {
+  if (['startRemoteJourneyFixture', 'startRemoteL0JourneyFixture', 'startRemoteEmptySearchFixture', 'startRemoteBackupJourneyFixture'].includes(operation.op)) {
     exactFields(operation, []);
     const fixture = operation.op === 'startRemoteEmptySearchFixture'
       ? ['--ps', 'readerPublicFixture', 'empty-sources', '--ps', 'readerPublicFixtureBook', 'long-directory']
-      : ['--ps', 'readerPublicFixture', 'vm-journeys'];
+      : operation.op === 'startRemoteL0JourneyFixture'
+        ? ['--ps', 'readerPublicFixture', 'vm-journeys-l0']
+        : ['--ps', 'readerPublicFixture', 'vm-journeys'];
     if (operation.op === 'startRemoteBackupJourneyFixture') fixture.push('--pb', 'readerPublicFixtureRecovery', 'true');
     return { ...shell('aa','start','-a','EntryAbility','-b',BUNDLE,'-m','entry',
       ...fixture), kind:'startRemoteJourneyFixture' };
@@ -453,6 +455,7 @@ function selfTest() {
     '{"detail":"/bin/sh: syntax error: recorded content"}\n';
   assert.equal(commandOK({ status: 0, stdout: nativeLog, stderr: '' }, transitionLogArgs), true);
   assert.deepEqual(plan('startRemoteBackupJourneyFixture').args.slice(-3), ['--pb', 'readerPublicFixtureRecovery', 'true']);
+  assert.deepEqual(plan('startRemoteL0JourneyFixture').args.slice(-3), ['--ps', 'readerPublicFixture', 'vm-journeys-l0']);
   assert.deepEqual(plan('openJourneyInvalidBook').args.slice(-3), ['--pb', 'readerPublicFixtureInvalidBook', 'true']);
   assert.equal(plan('inputSourceJourneyUrl', { x: 1, y: 2 }).args.at(-1), 'https://novel-a.reader-journeys.invalid/fixtures/v9-source.json');
   assert.throws(() => plan('inputSourceJourneyUrl', { x: 1, y: 2, url: 'https://example.com' }), /operation field/);

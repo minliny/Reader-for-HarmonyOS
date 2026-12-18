@@ -965,6 +965,276 @@ function layerDomainOf(rel) {
   return top;
 }
 
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function symbolIdentRegex(name, flags = '') {
+  return new RegExp(`(?:^|[^A-Za-z0-9_$])${escapeRegExp(name)}(?![A-Za-z0-9_$])`, flags);
+}
+
+const EXPORT_DECL_SYMBOL_RE =
+  /^[ \t]*export\s+(?:(?:abstract\s+)?class|(?:async\s+)?function|(?:const|let|var)|enum)\s+([A-Za-z_$][A-Za-z0-9_$]*)\b/gm;
+const EXPORT_STRUCT_SYMBOL_RE = /^[ \t]*export\s+struct\s+([A-Za-z_$][A-Za-z0-9_$]*)\b/gm;
+const EXPORT_LOCAL_LIST_RE = /^[ \t]*export\s+\{([^}]+)\}(?!\s*from\b)/gm;
+const TEST_FILE_IMPORT_RE = /(?:from\s+|import\s*\(\s*)['"]([^'"]*entry\/src\/main\/ets\/[^'"]+)['"]/g;
+const TEST_HOOK_ETS_BASENAME_RE = /['"`][^'"`]*\/([A-Za-z0-9_-]+\.ets)['"`]/g;
+
+function collectTestSpecFiles(dir) {
+  if (!existsSync(dir)) return [];
+  const results = [];
+  const stack = [dir];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    const entries = readdirSync(current, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      if (entry.name === 'node_modules') continue;
+      const fullPath = join(current, entry.name);
+      if (entry.isDirectory()) {
+        stack.push(fullPath);
+      } else if (entry.name.endsWith('.test.ts')) {
+        results.push(fullPath);
+      }
+    }
+  }
+  return results;
+}
+
+function resolveRelativeProdTarget(fromRel, spec, etsFileSet) {
+  if (!spec.startsWith('.')) return null;
+  const relDir = posix.dirname(fromRel);
+  const target = posix.normalize(relDir === '.' ? spec : posix.join(relDir, spec));
+  if (target === '..' || target.startsWith('../')) return null;
+  return resolveEtsModule(target, etsFileSet);
+}
+
+/**
+ * Find exported runtime value symbols in `entry/src/main/ets` that have zero
+ * production callers/consumers (cross-file or intra-file) while still referenced by
+ * `tests/` (`*.test.ts`). Prevents disconnected dead production guards from masking
+ * regressions under passing unit tests.
+ */
+export function scanTestOnlyProductionExports(repoRoot, relEntries, etsFileSet) {
+  const testsRoot = join(repoRoot, 'tests');
+  if (!existsSync(testsRoot)) {
+    return { count: 0, entries: [] };
+  }
+
+  const exportsByRel = new Map();
+  const reexportNamed = new Map();
+  const reexportStar = new Map();
+
+  for (const { rel, text, sanitized } of relEntries) {
+    const syms = new Set();
+    for (const match of sanitized.matchAll(EXPORT_DECL_SYMBOL_RE)) {
+      syms.add(match[1]);
+    }
+    for (const match of sanitized.matchAll(EXPORT_STRUCT_SYMBOL_RE)) {
+      const pre = sanitized.slice(Math.max(0, match.index - 120), match.index);
+      if (!/@Entry\b/.test(pre)) {
+        syms.add(match[1]);
+      }
+    }
+
+    const importedLocalBindings = new Map();
+    for (const match of sanitized.matchAll(STATIC_MODULE_RE)) {
+      const importClause = match[1];
+      if (importClause !== undefined && !isTypeOnlyImportClause(importClause)) {
+        const [start, stop] = match.indices[3];
+        const spec = text.slice(start, stop);
+        const target = resolveRelativeProdTarget(rel, spec, etsFileSet);
+        const braceMatch = /\{([^}]*)\}/.exec(importClause);
+        if (braceMatch) {
+          for (const part of braceMatch[1].split(',')) {
+            const item = part.trim();
+            if (!item || /^type\b/.test(item)) continue;
+            const asMatch = /^([A-Za-z_$][A-Za-z0-9_$]*)\s+as\s+([A-Za-z_$][A-Za-z0-9_$]*)$/.exec(item);
+            const origName = asMatch ? asMatch[1] : item;
+            const localName = asMatch ? asMatch[2] : item;
+            importedLocalBindings.set(localName, target ? { targetRel: target, origName } : null);
+          }
+        }
+      }
+    }
+
+    for (const match of sanitized.matchAll(EXPORT_LOCAL_LIST_RE)) {
+      for (const part of match[1].split(',')) {
+        const trimmed = part.trim();
+        if (!trimmed || /^type\b/.test(trimmed)) continue;
+        const asMatch = /^([A-Za-z_$][A-Za-z0-9_$]*)\s+as\s+([A-Za-z_$][A-Za-z0-9_$]*)$/.exec(trimmed);
+        const localName = asMatch ? asMatch[1] : trimmed;
+        const exportName = asMatch ? asMatch[2] : trimmed;
+        if (importedLocalBindings.has(localName)) {
+          const importedOrigin = importedLocalBindings.get(localName);
+          if (importedOrigin) {
+            if (!reexportNamed.has(rel)) reexportNamed.set(rel, new Map());
+            reexportNamed.get(rel).set(exportName, importedOrigin);
+          }
+          continue;
+        }
+        syms.add(exportName);
+      }
+    }
+    exportsByRel.set(rel, syms);
+  }
+
+  for (const { rel, text, sanitized } of relEntries) {
+    for (const match of sanitized.matchAll(STATIC_MODULE_RE)) {
+      const exportClause = match[2];
+      if (exportClause === undefined || isTypeOnlyImportClause(exportClause)) continue;
+      const [start, stop] = match.indices[3];
+      const spec = text.slice(start, stop);
+      const target = resolveRelativeProdTarget(rel, spec, etsFileSet);
+      if (!target || target === rel) continue;
+      const trimmed = exportClause.trim();
+      if (trimmed === '*') {
+        if (!reexportStar.has(rel)) reexportStar.set(rel, new Set());
+        reexportStar.get(rel).add(target);
+      } else if (trimmed.startsWith('{')) {
+        const inner = trimmed.slice(1, -1);
+        if (!reexportNamed.has(rel)) reexportNamed.set(rel, new Map());
+        for (const part of inner.split(',')) {
+          const item = part.trim();
+          if (!item || /^type\b/.test(item)) continue;
+          const asMatch = /^([A-Za-z_$][A-Za-z0-9_$]*)\s+as\s+([A-Za-z_$][A-Za-z0-9_$]*)$/.exec(item);
+          reexportNamed.get(rel).set(asMatch ? asMatch[2] : item, {
+            targetRel: target,
+            origName: asMatch ? asMatch[1] : item,
+          });
+        }
+      }
+    }
+  }
+
+  const resolveSymbolOrigins = (rel, sym, seen = new Set()) => {
+    const key = `${rel}#${sym}`;
+    if (seen.has(key)) return [];
+    seen.add(key);
+    if (exportsByRel.get(rel)?.has(sym)) return [{ rel, sym }];
+    const named = reexportNamed.get(rel)?.get(sym);
+    if (named) return resolveSymbolOrigins(named.targetRel, named.origName, seen);
+    const out = [];
+    for (const nextRel of reexportStar.get(rel) ?? []) {
+      out.push(...resolveSymbolOrigins(nextRel, sym, seen));
+    }
+    return out;
+  };
+
+  const collectStarSymbols = (rel, seen = new Set()) => {
+    if (seen.has(rel)) return [];
+    seen.add(rel);
+    const out = [];
+    for (const sym of exportsByRel.get(rel) ?? []) {
+      out.push({ exportName: sym, originRel: rel, originSym: sym });
+    }
+    for (const [expName] of reexportNamed.get(rel) ?? []) {
+      for (const origin of resolveSymbolOrigins(rel, expName)) {
+        out.push({ exportName: expName, originRel: origin.rel, originSym: origin.sym });
+      }
+    }
+    for (const nextRel of reexportStar.get(rel) ?? []) {
+      out.push(...collectStarSymbols(nextRel, seen));
+    }
+    return out;
+  };
+
+  const prodUsed = new Set();
+  const prodNamespaceUsed = new Set();
+  for (const { rel, text, sanitized } of relEntries) {
+    for (const match of sanitized.matchAll(STATIC_MODULE_RE)) {
+      const importClause = match[1];
+      if (importClause === undefined || isTypeOnlyImportClause(importClause)) continue;
+      const [start, stop] = match.indices[3];
+      const spec = text.slice(start, stop);
+      const target = resolveRelativeProdTarget(rel, spec, etsFileSet);
+      if (!target) continue;
+
+      const starMatch = /\*\s*as\s+([A-Za-z_$][A-Za-z0-9_$]*)/.exec(importClause);
+      if (starMatch) {
+        const ns = starMatch[1];
+        const escNs = escapeRegExp(ns);
+        const propRe = new RegExp(`(?:^|[^A-Za-z0-9_$])${escNs}\\.([A-Za-z_$][A-Za-z0-9_$]*)`, 'g');
+        for (const propMatch of sanitized.matchAll(propRe)) {
+          for (const origin of resolveSymbolOrigins(target, propMatch[1])) {
+            prodUsed.add(`${origin.rel}#${origin.sym}`);
+          }
+        }
+        const nsAll = sanitized.match(symbolIdentRegex(ns, 'g'))?.length ?? 0;
+        const nsDots = sanitized.match(new RegExp(`(?:^|[^A-Za-z0-9_$])${escNs}\\.`, 'g'))?.length ?? 0;
+        if (nsAll - 1 > nsDots) {
+          prodNamespaceUsed.add(target);
+        }
+      }
+
+      const braceMatch = /\{([^}]*)\}/.exec(importClause);
+      if (braceMatch) {
+        for (const part of braceMatch[1].split(',')) {
+          const item = part.trim();
+          if (!item || /^type\b/.test(item)) continue;
+          const asMatch = /^([A-Za-z_$][A-Za-z0-9_$]*)\s+as\b/.exec(item);
+          const origName = asMatch ? asMatch[1] : item;
+          for (const origin of resolveSymbolOrigins(target, origName)) {
+            prodUsed.add(`${origin.rel}#${origin.sym}`);
+          }
+        }
+      }
+    }
+
+    const sanitizedWithoutLocalExportList = sanitized.replace(EXPORT_LOCAL_LIST_RE, 'export {}');
+    for (const sym of exportsByRel.get(rel) ?? []) {
+      const count = sanitizedWithoutLocalExportList.match(symbolIdentRegex(sym, 'g'))?.length ?? 0;
+      if (count > 1) {
+        prodUsed.add(`${rel}#${sym}`);
+      }
+    }
+  }
+
+  const byBasename = new Map();
+  for (const { rel } of relEntries) {
+    const base = posix.basename(rel);
+    if (!byBasename.has(base)) byBasename.set(base, []);
+    byBasename.get(base).push(rel);
+  }
+
+  const testFiles = collectTestSpecFiles(testsRoot);
+  const testUsed = new Set();
+  for (const testFile of testFiles) {
+    const raw = readFileSync(testFile, 'utf8');
+    const clean = sanitizeSource(raw, { preserveTemplateExpressions: true });
+    const importedTargets = new Set();
+    for (const match of raw.matchAll(TEST_FILE_IMPORT_RE)) {
+      const idx = match[1].indexOf('entry/src/main/ets/');
+      if (idx < 0) continue;
+      const sub = match[1].slice(idx + 'entry/src/main/ets/'.length);
+      const resolved = resolveEtsModule(sub, etsFileSet);
+      if (resolved) importedTargets.add(resolved);
+    }
+    for (const match of raw.matchAll(TEST_HOOK_ETS_BASENAME_RE)) {
+      for (const rel of byBasename.get(match[1]) ?? []) {
+        importedTargets.add(rel);
+      }
+    }
+    if (importedTargets.size === 0) continue;
+    for (const target of importedTargets) {
+      for (const item of collectStarSymbols(target)) {
+        if (symbolIdentRegex(item.exportName).test(clean)) {
+          testUsed.add(`${item.originRel}#${item.originSym}`);
+        }
+      }
+    }
+  }
+
+  const entries = [...testUsed]
+    .filter(key => {
+      const [rel] = key.split('#');
+      return !prodUsed.has(key) && !prodNamespaceUsed.has(rel);
+    })
+    .map(key => `${ETS_ROOT_RELATIVE}/${key}`)
+    .sort((a, b) => a.localeCompare(b));
+
+  return { count: entries.length, entries };
+}
+
 export function scanArchitectureMetrics(repoRoot) {
   const root = resolve(repoRoot);
   const etsRoot = join(root, ETS_ROOT_RELATIVE);
@@ -1267,6 +1537,7 @@ export function scanArchitectureMetrics(repoRoot) {
     relEntries.map(entry => entry.rel).sort((a, b) => a.localeCompare(b)),
     valueAdjacency,
   );
+  const testOnlyProductionExports = scanTestOnlyProductionExports(root, relEntries, etsFileSet);
   const sortSet = (set) => [...set].sort((a, b) => a.localeCompare(b));
 
   return {
@@ -1307,6 +1578,7 @@ export function scanArchitectureMetrics(repoRoot) {
         fileCount: readingCtxControllersByFile.size,
         byFile: sortedRecord(readingCtxControllersByFile),
       },
+      testOnlyProductionExports,
     },
     invariants: {
       platformToApp: {
@@ -1518,6 +1790,20 @@ export function checkArchitectureRatchet(repoRoot, baseline) {
     }
   }
 
+  const testOnlyBaseline = subBaseline.testOnlyProductionExports;
+  const testOnlyCurrent = metrics.subtractiveMetrics.testOnlyProductionExports;
+  if (testOnlyBaseline !== undefined) {
+    const allowedEntries = new Set(testOnlyBaseline.entries ?? []);
+    for (const entry of testOnlyCurrent.entries) {
+      if (!allowedEntries.has(entry)) {
+        violations.push(`New test-only production export forbidden by ratchet: ${entry}`);
+      }
+    }
+    if (testOnlyCurrent.count > (testOnlyBaseline.count ?? testOnlyCurrent.count)) {
+      violations.push(`Test-only production export count increased: ${testOnlyCurrent.count} > ${testOnlyBaseline.count}`);
+    }
+  }
+
   const inv = metrics.invariants;
   const invBaseline = baseline?.invariants ?? {};
   const checkInvariant = (name, metric, itemsKey, formatItems) => {
@@ -1593,6 +1879,10 @@ export function checkArchitectureRatchet(repoRoot, baseline) {
           baseline: ctxBaselineTotal,
           fileCount: ctxCurrent.fileCount,
         },
+        testOnlyProductionExports: {
+          current: testOnlyCurrent.count,
+          baseline: testOnlyBaseline?.count ?? testOnlyCurrent.count,
+        },
       },
       invariants: {
         platformToApp: inv.platformToApp.count,
@@ -1656,6 +1946,7 @@ function main() {
         readonlyMutableStateFiles: metrics.subtractiveMetrics.readonlyMutableStateFiles.total,
         silentVoidCatches: metrics.subtractiveMetrics.silentVoidCatches.total,
         readingCtxControllersCalls: metrics.subtractiveMetrics.readingCtxControllersCalls.total,
+        testOnlyProductionExports: metrics.subtractiveMetrics.testOnlyProductionExports.count,
       },
       invariants: {
         platformToApp: metrics.invariants.platformToApp.count,

@@ -410,3 +410,54 @@ test('ratchet counts literal dynamic imports as value edges while keeping type p
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('ratchet catches newly disconnected test-only production exports when production caller is removed', () => {
+  const dir = makeSyntheticRepo({
+    'features/reading/ui/Guard.ts': [
+      'export class GuardedHelper {',
+      '  check(): boolean { return true; }',
+      '}',
+      '',
+    ].join('\n'),
+    'features/reading/ui/Host.ts': [
+      "import { GuardedHelper } from './Guard';",
+      'export function runHost(): boolean {',
+      '  return new GuardedHelper().check();',
+      '}',
+      '',
+    ].join('\n'),
+  });
+  try {
+    mkdirSync(join(dir, 'tests/reading'), { recursive: true });
+    writeFileSync(
+      join(dir, 'tests/reading/guard.test.ts'),
+      [
+        "import assert from 'node:assert/strict';",
+        "import { GuardedHelper } from '../../entry/src/main/ets/features/reading/ui/Guard.ts';",
+        'assert.equal(new GuardedHelper().check(), true);',
+        '',
+      ].join('\n'),
+    );
+
+    const baseline = scanArchitectureMetrics(dir);
+    assert.equal(baseline.subtractiveMetrics.testOnlyProductionExports.count, 0);
+    assert.deepEqual(baseline.subtractiveMetrics.testOnlyProductionExports.entries, []);
+    assert.equal(checkArchitectureRatchet(dir, baseline).ok, true);
+
+    writeFileSync(
+      join(dir, 'entry/src/main/ets/features/reading/ui/Host.ts'),
+      'export function runHost(): boolean {\n  return true;\n}\n',
+    );
+
+    const regressed = checkArchitectureRatchet(dir, baseline);
+    assert.equal(regressed.ok, false);
+    assert.ok(
+      regressed.violations.some(
+        v => v.includes('test-only production export') && v.includes('GuardedHelper'),
+      ),
+      `Expected violation naming GuardedHelper, got: ${JSON.stringify(regressed.violations)}`,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

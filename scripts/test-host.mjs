@@ -11,6 +11,7 @@ import {
   listHostTestsByDomain,
 } from './lib/host-test-selection.mjs';
 import { journeys } from './lib/vm-journey-cases.mjs';
+import { checkBehavioralTestGuardrail } from './lib/behavioral-test-guardrail.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const testsByDomain = listHostTestsByDomain(root);
@@ -33,6 +34,7 @@ export const STATIC_HOST_TESTS = new Set([
   'tests/detail-reading/wb03-truth-appearance-content.test.ts',
   'tests/detail-reading/wb03-truth-button-press.test.ts',
   'tests/detail-reading/wb03-truth-detail-model.test.ts',
+  'tests/downloads/w6-h5-downloads-ui.test.ts',
   'tests/navigation-geometry/design-size-contract.test.ts',
   'tests/navigation-geometry/layout-native-invariants.test.ts',
   'tests/navigation-geometry/option-group-contract.test.ts',
@@ -43,9 +45,11 @@ export const STATIC_HOST_TESTS = new Set([
   'tests/navigation-geometry/source-journey-motion.test.ts',
   'tests/navigation-geometry/symbol-resource-guardrails.test.ts',
   'tests/navigation-geometry/ui-structural-guardrails.test.ts',
+  'tests/navigation-geometry/w7-h4-tab-toast-gate.test.ts',
   'tests/search/search-behavior.test.ts',
   'tests/settings-sync-rss/harmony-capability-policy.test.ts',
   'tests/settings-sync-rss/local-recovery-policy.test.ts',
+  'tests/source-management/bundled-source-hardening.test.ts',
   'tests/source-management/chapter-pay-confirmation.test.ts',
   'tests/source-management/cookie-sso-policy.test.ts',
   'tests/source-management/host-capabilities.test.ts',
@@ -522,6 +526,25 @@ function main(args) {
 
   const staticCount = files.filter(file => isStaticHostTest(file)).length;
   const behavioralCount = files.length - staticCount;
+
+  if (parsed.layerMode !== 'static' && parsed.selector !== 'scripts-lib') {
+    const guardrail = checkBehavioralTestGuardrail(root, STATIC_HOST_TESTS);
+    if (!guardrail.ok) {
+      for (const violation of guardrail.violations) {
+        console.error(`Behavioral test guardrail failed: ${violation}`);
+      }
+      writeTestReport(parsed.reportJson, {
+        tier: parsed.tier, layerMode: parsed.layerMode, selector: parsed.selector,
+        selectedDomains: domains, behavioralDomains, globalStructuralTests, targetedTests,
+        selectedFiles: files, executedFiles: [],
+        scriptsLibFiles: [], executedScriptsLibFiles: [], skippedSdkScriptsLibFiles: [],
+        totalTests: 0, passedTests: 0, failedTests: 0, skippedTests: 0,
+        status: 'FAIL_GUARDRAIL',
+      });
+      process.exitCode = 1;
+      return;
+    }
+  }
   const changedToolingPaths = changedPaths.some(path =>
     !isHostDocument(path) && (
       path.startsWith('scripts/') ||

@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import {
   readerControlCanSeekProgress as realCanSeekProgress,
   readerControlCanStepChapter as realCanStepChapter,
+  readerControlHostVisible as realHostVisible,
 } from '../../entry/src/main/ets/features/reading/presentation/ReaderControlState.ts';
 import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
 
@@ -41,6 +42,8 @@ function stripEtsDecorators(source: string): string {
     '',
   );
 }
+
+globalThis['__portsHostVisible'] = realHostVisible;
 
 const PORTS_STUBS: Record<string, string> = {
   '/ReaderPressMotion': `
@@ -107,31 +110,6 @@ const PORTS_STUBS: Record<string, string> = {
     }
   `,
   '/ReaderSurfaceMaterial': 'export function defaultNavigationPreferences() { return {}; }',
-  '/ReaderControlLayout': `
-    export const READER_CONTROL_HOME_SECTION_GAP = 8;
-    export const READER_CONTROL_HOME_QUICK_ACTION_HEIGHT = 44;
-    export const READER_CONTROL_HOME_SHORT_ACTION_HEIGHT = 44;
-    export const READER_CONTROL_HOME_CHAPTER_PROGRESS_HEIGHT = 108;
-    export const READER_CONTROL_TOP_BAR_EDGE_ACTION_SIZE = 36;
-    export const READER_CONTROL_BRIGHTNESS_AUTO_HIT_HEIGHT = 44;
-    export const READER_CONTROL_BRIGHTNESS_AUTO_HIT_WIDTH = 44;
-    export const READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE = 28;
-    export const READER_CONTROL_BRIGHTNESS_CONTROL_GAP = 8;
-    export const READER_CONTROL_BRIGHTNESS_ICON_SIZE = 20;
-    export const READER_CONTROL_BRIGHTNESS_ICON_TOP = 4;
-    export const READER_CONTROL_BRIGHTNESS_MAX = 100;
-    export const READER_CONTROL_BRIGHTNESS_MIN = 1;
-    export const READER_CONTROL_BRIGHTNESS_RAIL_WIDTH = 44;
-    export const READER_CONTROL_BRIGHTNESS_TRACK_HIT_WIDTH = 44;
-    export const READER_CONTROL_BRIGHTNESS_TRACK_WIDTH = 4;
-    export const READER_CONTROL_PROGRESS_MAX = 100;
-    export const READER_CONTROL_PROGRESS_MIN = 0;
-    export function readerControlBrightnessAutoHitRegion() { return {}; }
-    export function readerControlBrightnessAutoMarginTop() { return 0; }
-    export function readerControlBrightnessTrackHeight(height, autoSize) {
-      return Math.max(0, height - autoSize);
-    }
-  `,
   '/ReaderAccessibilityActions': 'export class ReaderAccessibilityActions { constructor() {} }',
   '/ReaderTouchHaptic': `
     export function triggerReaderHaptic(kind, reducedMotion) {
@@ -153,6 +131,9 @@ const PORTS_STUBS: Record<string, string> = {
     }
     export function readerControlCanStepChapter(document, entries, delta) {
       return globalThis.__portsCanStep(document, entries, delta);
+    }
+    export function readerControlHostVisible(session) {
+      return globalThis.__portsHostVisible(session);
     }
   `,
   '/ReaderControlSelectionRouting': `
@@ -649,7 +630,7 @@ test('QuickHome consumes narrowed document, directory entries and brightness fra
   paint.progressPreviewPercent = -1;
 
   assert.equal(owner.brightnessContentHeight(), 180);
-  assert.equal(owner.brightnessTrackHeight(), 152);
+  assert.equal(owner.brightnessTrackHeight(), 98);
   geometry.brightnessFrame = () => ({ height: 140, opacity: 1 });
   assert.equal(owner.brightnessContentHeight(), 140);
   geometry.brightnessFrame = () => ({ height: -5, opacity: 0 });
@@ -678,10 +659,10 @@ test('QuickHome consumes narrowed document, directory entries and brightness fra
   brightness.automatic = true;
 
   const minHeight = owner.homeContentMinimumHeight();
+  assert.equal(minHeight, 194);
   geometry.topBarVisible = () => false;
-  // Hidden top bar adds the 52vp short-action allowance but the adaptive chapter slot shrinks 20vp
-  // (128 -> 108 floor) under the 180vp frame, so the content minimum grows by 32vp.
-  assert.equal(owner.homeContentMinimumHeight(), minHeight + 32);
+  // Hidden top bar adds the 44vp short-action + 10vp gap allowance while the chapter card keeps its 108vp floor (194 -> 248).
+  assert.equal(owner.homeContentMinimumHeight(), minHeight + 54);
   geometry.topBarVisible = () => true;
 
   assert.equal(owner.menuOccludesActions(), false);

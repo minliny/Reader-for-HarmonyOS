@@ -86,6 +86,10 @@ function createIsolatedHostFixture({ withTamperedRunner = undefined } = {}) {
   copyFromRepo('scripts/reader-ts-module-loader.mjs');
 
   writeFileSync(join(dir, 'scripts/lib/vm-journey-cases.mjs'), 'export const journeys = { J1: {}, J5: {} };\n');
+  writeFileSync(
+    join(dir, 'scripts/lib/behavioral-test-guardrail.mjs'),
+    'export function checkBehavioralTestGuardrail() { return { ok: true, violations: [], flagged: [], legacyCount: 0 }; }\n',
+  );
 
   // Minimal scripts/lib tests covering T0 non-SDK, T0 SDK-gate, and T1 Core-dependent.
   writeFileSync(

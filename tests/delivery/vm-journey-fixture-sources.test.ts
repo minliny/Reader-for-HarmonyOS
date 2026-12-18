@@ -62,6 +62,7 @@ const hooks = registerStrictHarmonyHooks({
 const { prepareReaderVmJourneyFixture } = await import('../../entry/src/main/ets/app/diagnostics/ReaderVmJourneyFixture.ts');
 const {
   READER_VM_EXTRA_SHELF_TITLES,
+  READER_VM_JOURNEY_L0_SCOPE,
   READER_VM_JOURNEY_SCOPE,
   READER_VM_LOCAL_TITLE,
   READER_VM_SHELF_SOURCE,
@@ -70,6 +71,7 @@ const {
   readerVmJourneyResponse,
   readerVmJourneySources,
 } = await import('../../entry/src/main/ets/common/diagnostics/ReaderVmJourneyData.ts');
+const { isReaderVmJourneyFixtureId } = await import('../../entry/src/main/ets/common/diagnostics/ReaderPublicFixtureScope.ts');
 hooks.deregister();
 
 function makeOwner() {
@@ -151,6 +153,23 @@ test('prepareReaderVmJourneyFixture still rejects foreign unexpected sources bef
   );
   assert.equal(state.importedBatches.length, 0);
   void READER_VM_LOCAL_TITLE;
+});
+
+test('prepareReaderVmJourneyFixture accepts vm-journeys-l0 (N12 L0 profile fixture scope)', async () => {
+  const expected = readerVmJourneySources();
+  state.importedBatches = [];
+  state.acquireCalls = 0;
+  state.sources = expected.map((definition: Record<string, unknown>) => ({
+    sourceId: String(definition['bookSourceUrl']),
+    definition,
+  }));
+  const { owner } = makeOwner();
+  owner.isCurrentPublicFixture = (fixture: { id: string }) => isReaderVmJourneyFixtureId(fixture.id);
+
+  await assert.rejects(
+    prepareReaderVmJourneyFixture(owner as never, { kind: 'fixture', id: READER_VM_JOURNEY_L0_SCOPE } as never),
+    /VM_JOURNEY_FIXTURE_BOOKSHELF_NOT_READY/,
+  );
 });
 
 test('readerVmJourneyResponse restricts catalogOnly sources to READER_VM_EXTRA_SHELF_TITLES', () => {

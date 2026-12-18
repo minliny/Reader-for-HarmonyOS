@@ -1,4 +1,4 @@
-import { READER_VM_JOURNEY_SCOPE } from './ReaderVmJourneyData.ts';
+import { READER_VM_JOURNEY_L0_SCOPE, READER_VM_JOURNEY_SCOPE } from './ReaderVmJourneyData.ts';
 
 export const READER_PUBLIC_FIXTURE_PARAMETER = 'readerPublicFixture';
 export const READER_NAMED_PUBLIC_FIXTURE_IDS = ['single-reserved', 'group-options-12', 'row-actions',
@@ -6,7 +6,7 @@ export const READER_NAMED_PUBLIC_FIXTURE_IDS = ['single-reserved', 'group-option
   'search-delayed', 'search-http-503', 'search-http-503-body',
   'import-research-center', 'import-research-edge', 'import-research-center-v2', 'import-research-edge-v2',
   'import-research-center-v3', 'import-research-edge-v3', 'all-disabled-layout', 'search-detail-scroll-corpus',
-  READER_VM_JOURNEY_SCOPE] as const;
+  READER_VM_JOURNEY_SCOPE, READER_VM_JOURNEY_L0_SCOPE] as const;
 export const READER_PUBLIC_FIXTURE_IDS = ['empty-shelf', 'empty-sources', ...READER_NAMED_PUBLIC_FIXTURE_IDS] as const;
 
 export type ReaderPublicFixtureId = (typeof READER_PUBLIC_FIXTURE_IDS)[number];
@@ -63,7 +63,16 @@ let namedFixture: ReaderNamedPublicFixtureId | undefined;
 let fixtureFilesDir: string | undefined;
 let fixtureCacheDir: string | undefined;
 
+export function isReaderVmJourneyFixtureId(id: string | undefined): boolean {
+  return id === READER_VM_JOURNEY_SCOPE || id === READER_VM_JOURNEY_L0_SCOPE;
+}
+
 export function readerVmJourneyFixtureActive(): boolean {
+  return isReaderVmJourneyFixtureId(namedFixture);
+}
+
+/** Only the extended `vm-journeys` scope activates pre-release tabs (`discover`/`sync`) in debug fixtures; `vm-journeys-l0` stays identical to shipping `l0`. */
+export function readerVmJourneyExtendedSurfacesActive(): boolean {
   return namedFixture === READER_VM_JOURNEY_SCOPE;
 }
 

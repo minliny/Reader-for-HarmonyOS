@@ -9,7 +9,7 @@ export const READER_PUBLIC_SEARCH_HTTP_503_BODY_URL =
 
 /** Maps fixed cold-start storage scopes to their exact request policy. */
 export function readerPublicSearchHttpFixtureMode(id?: string): ReaderPublicSearchHttpFixture | undefined {
-  if (id === 'vm-journeys') return 'vm-journeys';
+  if (id === 'vm-journeys' || id === 'vm-journeys-l0') return 'vm-journeys';
   if (id === 'search-delayed') return 'delayed';
   if (id === 'search-http-503') return 'http-503';
   if (id === 'search-http-503-body') return 'http-503-body';

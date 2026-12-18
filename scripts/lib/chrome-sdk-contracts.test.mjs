@@ -2039,16 +2039,27 @@ test('SourceJourneySurface uses one motion actor for groups/group-detail/import,
     descendants(node.thenStatement, inner => ts.isIfStatement(inner) &&
       inner.expression.getText() === '!this.busy' &&
       inner.thenStatement.getText() === 'this.closeGroupEditor();').length === 1).length === 1);
+  const subscriptionEditorBusy = method(file, 'subscriptionEditorBusy');
+  assert.ok(
+    descendants(subscriptionEditorBusy, ts.isReturnStatement).some(
+      ret => ret.expression?.getText() === 'this.busy || this.subscriptions.editorSaving',
+    ),
+    'subscriptionEditorBusy must compose both this.busy and this.subscriptions.editorSaving',
+  );
   assert.ok(descendants(consumeBack, node => ts.isIfStatement(node) &&
     node.expression.getText() === 'this.subscriptionDialogOpen' &&
     descendants(node.thenStatement, inner => ts.isIfStatement(inner) &&
-      inner.expression.getText() === '!this.busy' &&
+      inner.expression.getText() === '!this.subscriptionEditorBusy()' &&
       inner.thenStatement.getText() === 'this.closeSubscriptionEditor();').length === 1).length === 1);
 
   const buildDialogs = components(method(file, 'build'), 'ReaderDialogHost').map(node => node.arguments[0]);
+  const expectedDismissible = {
+    "'source-group-edit'": '!this.busy',
+    "'source-subscription-edit'": '!this.subscriptionEditorBusy()',
+  };
   for (const subject of ["'source-group-edit'", "'source-subscription-edit'"]) {
     const dialog = one(buildDialogs.filter(obj => property(obj, 'transitionSubject').getText() === subject), subject);
-    assert.equal(property(dialog, 'dismissible').getText(), '!this.busy', subject);
+    assert.equal(property(dialog, 'dismissible').getText(), expectedDismissible[subject], subject);
   }
 });
 

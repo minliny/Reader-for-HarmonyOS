@@ -1,4 +1,4 @@
-import { readerVmJourneyFixtureActive } from '../common/diagnostics/ReaderPublicFixtureScope.ts';
+import { readerVmJourneyExtendedSurfacesActive } from '../common/diagnostics/ReaderPublicFixtureScope.ts';
 
 /**
  * Product-surface admission for the shipping HarmonyOS application.
@@ -26,7 +26,7 @@ export function isReaderProductSurfaceEnabled(surface: ReaderProductSurface): bo
   if (surface === 'wideNavigationRail') {
     return true;
   }
-  if (READER_PRODUCT_PROFILE !== 'extended' && !readerVmJourneyFixtureActive()) {
+  if (READER_PRODUCT_PROFILE !== 'extended' && !readerVmJourneyExtendedSurfacesActive()) {
     return false;
   }
   return surface === 'discover' || surface === 'sync' ||
