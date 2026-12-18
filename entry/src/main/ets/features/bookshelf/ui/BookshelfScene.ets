@@ -1524,6 +1524,8 @@ export struct BookshelfScene {
   @Builder
   private filter($$: BookshelfFilterAxisParams) {
     ReaderOptionGroup({
+      variant: 'chips',
+      compact: true,
       surfaceContext: 'card',
       actionEnabled: true,
       scrollPress: this.rowPress,

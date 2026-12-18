@@ -579,6 +579,7 @@ export struct LibrarySearchResults {
   private filterAxisOptions($$: FilterAxisParams) {
     ReaderOptionGroup({
       variant: 'chips',
+      compact: true,
       surfaceContext: $$.surfaceContext,
       scrollPress: this.rowPress,
       scrollPressedKey: this.pressedKey,

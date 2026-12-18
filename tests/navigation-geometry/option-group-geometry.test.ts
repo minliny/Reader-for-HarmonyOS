@@ -97,3 +97,18 @@ test('optionGroupMinRowWidth defaults keep groove equal-width and compact chips 
   const chipCompact = optionGroupMinRowWidth(MIXED_CHOICES, 1.0, true, false);
   assert.equal(chipDefault, chipCompact);
 });
+
+test('compact filter chips agree with searchFilterAxisInline at 390vp x1.5 and 1.0x 208vp boundary', () => {
+  const filters: readonly ReaderOptionChoice[] = [
+    { id: 'all', label: '全部内容' },
+    { id: 'text', label: '小说' },
+    { id: 'manga', label: '漫画' },
+  ];
+  // 390vp phone at 1.5x -> filterCardContentWidth = 332, axis chipsWidth = 273
+  const compactWidth15 = optionGroupMinRowWidth(filters, 1.5, true, false);
+  assert.equal(shouldStackOptionGroup(1.5, 273, compactWidth15), false);
+  // 1.0x at 208vp -> axis chipsWidth = 208 - 42 = 166
+  const compactWidth10 = optionGroupMinRowWidth(filters, 1.0, true, false);
+  assert.equal(shouldStackOptionGroup(1.0, 166, compactWidth10), false);
+  assert.equal(shouldStackOptionGroup(1.0, 165, compactWidth10), true);
+});
