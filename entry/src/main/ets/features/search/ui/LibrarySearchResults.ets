@@ -46,6 +46,12 @@ import {
   LibrarySearchPresentation, projectSearchResultsStatus, type SearchResultsStatusProjection,
 } from '../presentation/LibrarySearchPresentation';
 import { groupedSearchResults, resolveSearchRowCoverUrl, type SearchResultRow } from '../presentation/SearchResults';
+import {
+  SEARCH_RESULT_COLUMN_GAP,
+  SEARCH_RESULT_SOURCE_MARGIN_TOP,
+  resolveSearchResultRowSlots,
+  type SearchResultRowSlots,
+} from '../presentation/SearchResultRowLayout';
 
 type SearchResultAction = 'reset' | 'retry' | 'sources' | 'more';
 
@@ -121,6 +127,17 @@ struct LibrarySearchResultCard {
     return this.item.cover !== undefined && !this.coverFailed;
   }
 
+  private rowSlots(): SearchResultRowSlots {
+    return resolveSearchResultRowSlots({
+      systemFontScale: this.systemFontScale,
+      inBookshelf: this.item.row.inBookshelf,
+      title: this.item.row.book.title,
+      intro: this.item.intro,
+      chapter: this.item.row.book.latestChapterTitle ?? '',
+      sourceCount: this.item.sourceCount,
+    });
+  }
+
   build() {
     Row({ space: 12 }) {
       Stack() {
@@ -142,7 +159,7 @@ struct LibrarySearchResultCard {
       .border(this.hasCover() ?
         { width: 0.7, color: readerAppColor('TOK_LINE_STRONG', this.scheme) } : undefined);
 
-      Column({ space: 4 }) {
+      Column({ space: SEARCH_RESULT_COLUMN_GAP }) {
         Flex({ direction: this.systemFontScale >= 1.6 ? FlexDirection.Column : FlexDirection.Row,
           alignItems: ItemAlign.Start, space: { main: LengthMetrics.vp(6) } }) {
           Text(this.item.row.book.title)
@@ -164,25 +181,29 @@ struct LibrarySearchResultCard {
               .backgroundColor(readerAppColor('TOK_PRIMARY_SOFT', this.scheme))
               .borderRadius(6).padding({ left: 6, right: 6, top: 2, bottom: 2 });
           }
-        }.width('100%');
+        }.width('100%').constraintSize({ minHeight: this.rowSlots().titleSlotHeight });
 
         Text(this.authorLine())
           .fontFamily(TYPE_SEARCH_RESULT_AUTHOR.fontFamily)
           .fontSize(TYPE_SEARCH_RESULT_AUTHOR.fontSizeFp)
           .lineHeight(readerLineHeightFp(TYPE_SEARCH_RESULT_AUTHOR.lineHeightFp, TYPE_SEARCH_RESULT_AUTHOR.fontSizeFp))
           .fontColor(readerAppColor('TOK_MUTED', this.scheme))
-          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          .constraintSize({ minHeight: this.rowSlots().authorSlotHeight });
 
-        if (this.excerptText().length > 0) {
-          Text(this.excerptText())
-            .fontFamily(this.item.intro.length > 0 ? TYPE_SEARCH_RESULT_INTRO.fontFamily : TYPE_SEARCH_RESULT_CHAPTER.fontFamily)
-            .fontSize(this.item.intro.length > 0 ? TYPE_SEARCH_RESULT_INTRO.fontSizeFp : TYPE_SEARCH_RESULT_CHAPTER.fontSizeFp)
-            .lineHeight(this.item.intro.length > 0
-              ? readerLineHeightFp(TYPE_SEARCH_RESULT_INTRO.lineHeightFp, TYPE_SEARCH_RESULT_INTRO.fontSizeFp)
-              : readerLineHeightFp(TYPE_SEARCH_RESULT_CHAPTER.lineHeightFp, TYPE_SEARCH_RESULT_CHAPTER.fontSizeFp))
-            .maxLines(this.item.intro.length > 0 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            .fontColor(readerAppColor('TOK_MUTED', this.scheme));
-        }
+        Column() {
+          if (this.excerptText().length > 0) {
+            Text(this.excerptText())
+              .fontFamily(this.item.intro.length > 0 ? TYPE_SEARCH_RESULT_INTRO.fontFamily : TYPE_SEARCH_RESULT_CHAPTER.fontFamily)
+              .fontSize(this.item.intro.length > 0 ? TYPE_SEARCH_RESULT_INTRO.fontSizeFp : TYPE_SEARCH_RESULT_CHAPTER.fontSizeFp)
+              .lineHeight(this.item.intro.length > 0
+                ? readerLineHeightFp(TYPE_SEARCH_RESULT_INTRO.lineHeightFp, TYPE_SEARCH_RESULT_INTRO.fontSizeFp)
+                : readerLineHeightFp(TYPE_SEARCH_RESULT_CHAPTER.lineHeightFp, TYPE_SEARCH_RESULT_CHAPTER.fontSizeFp))
+              .maxLines(this.item.intro.length > 0 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis })
+              .fontColor(readerAppColor('TOK_MUTED', this.scheme));
+          }
+        }.width('100%').alignItems(HorizontalAlign.Start)
+          .constraintSize({ minHeight: this.rowSlots().excerptSlotHeight });
 
         Row({ space: 6 }) {
           Text(this.item.row.book.sourceName)
@@ -205,8 +226,10 @@ struct LibrarySearchResultCard {
               .fontColor(readerAppColor('TOK_MUTED', this.scheme))
               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
           }
-        }.width('100%').alignItems(VerticalAlign.Center).margin({ top: 2 });
-      }.layoutWeight(1).alignItems(HorizontalAlign.Start);
+        }.width('100%').alignItems(VerticalAlign.Center).margin({ top: SEARCH_RESULT_SOURCE_MARGIN_TOP })
+          .constraintSize({ minHeight: this.rowSlots().sourceRowHeight });
+      }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+        .constraintSize({ minHeight: this.rowSlots().contentHeight });
     }.width('100%').padding(SEARCH_RESULT_CARD_PADDING).borderRadius(14)
       .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
       .scale(readerPressScale(this.pressed, this.reduceMotion))

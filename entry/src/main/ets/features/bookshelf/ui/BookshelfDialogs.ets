@@ -27,10 +27,17 @@ import {
 } from '../../../ui/foundation/ReaderTypography';
 import { ReaderDialogHost } from '../../../ui/surfaces/ReaderDialogHost';
 import { ReaderDialogSurface, DialogActionView } from '../../../ui/surfaces/ReaderDialogSurface';
+import { resolveDialogSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { ReaderNativeAlertOwner, type ReaderNativeAlertOptions } from '../../../ui/platform/ReaderNativeAlertOwner';
 import type { BookGroup } from '../application/BookshelfManagementGateway';
 import { BookRemovalDialogPresentation, type BookRemovalOpening, BookshelfManagementPresentation,
   BookshelfMutationPresentation } from '../presentation/BookshelfPresentations';
+import {
+  BOOKSHELF_IMPORT_BODY_GAP,
+  BOOKSHELF_IMPORT_RESULT_GAP,
+  resolveBookshelfImportDialogPhaseLayout,
+  type BookshelfImportDialogLayout,
+} from '../presentation/BookshelfImportDialogLayout';
 import type { LocalImportDialogState } from '../application/BookshelfFlowGateway';
 export type { LocalImportDialogState } from '../application/BookshelfFlowGateway';
 
@@ -694,6 +701,7 @@ export struct BookshelfGroupDialog {
 @Component
 struct BookshelfImportDialogCard {
   @ObjectLink @Watch('syncImport') presentation: BookshelfMutationPresentation;
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   private readonly results = new ReaderArrayDataSource<IndexedListRow<LocalImportItem>>();
   @Prop reduceMotion: boolean = false;
   @State private pressed: boolean = false;
@@ -758,6 +766,24 @@ struct BookshelfImportDialogCard {
     return this.presentation.snapshot.importPresentation?.batch;
   }
 
+  private importLayout(): BookshelfImportDialogLayout {
+    const spec = resolveDialogSpec('local-import');
+    return resolveBookshelfImportDialogPhaseLayout({
+      phase: this.renderedPhase,
+      fontScale: this.systemFontScale,
+      itemCount: this.currentBatch()?.items.length ?? 0,
+      messageVisible: this.presentation.snapshot.importFailureMessage !== '' || this.presentation.importBlockMessage() !== '',
+      recoveryVisible: this.presentation.importRecovery().visible,
+      frame: {
+        padding: spec.padding,
+        headerGap: spec.headerGap,
+        bodyActionsGap: spec.bodyActionsGap,
+        actionHeight: spec.actionHeight,
+        border: TOK_BORDER_W,
+      },
+    });
+  }
+
   private closeable(): boolean {
     const state = this.currentState();
     return state === 'fileSelection' || state === 'result';
@@ -769,7 +795,8 @@ struct BookshelfImportDialogCard {
         true, 'reader-local-import-file-selection'),
       new DialogActionView('close', '取消'),
     ];
-    return state === 'result' ? [new DialogActionView('close', '完成', 'primary', true, true)] : [];
+    if (state === 'result') return [new DialogActionView('close', '完成', 'primary', true, true)];
+    return [new DialogActionView('pending', '', 'default', false)];
   }
 
   private canDropSelect(): boolean {
@@ -831,106 +858,127 @@ struct BookshelfImportDialogCard {
 
   @Builder
   private message() {
-    ForEach([this.renderedPhase], (phase: LocalImportDialogState): void => {
-      Column({ space: TOK_SPACE_SM }) {
-        if (phase === 'pickerOpening' || phase === 'importing') {
-          ReaderPageState({ variant: 'inline', padded: false, loading: true,
-            message: phase === 'pickerOpening' ? '正在打开文件选择器…' : '正在导入书籍…' });
-        } else if (phase === 'result' && this.currentBatch() !== undefined) {
-          Text(`已导入 ${this.currentBatch()!.imported} 本 · 未导入 ${this.currentBatch()!.failed} 本`)
-            .fontFamily(TYPE_FILE_IMPORT_PROGRESS.fontFamily)
-            .fontWeight(FontWeight.Medium)
-            .fontSize(TYPE_FILE_IMPORT_PROGRESS.fontSizeFp)
-            .lineHeight(readerLineHeightFp(TYPE_FILE_IMPORT_PROGRESS.lineHeightFp, TYPE_FILE_IMPORT_PROGRESS.fontSizeFp))
-            .fontColor(readerAppColor('TOK_INK', this.scheme));
-          if (this.currentBatch()!.items.length > 0) {
-            List({ space: TOK_SPACE_SM }) {
-              LazyForEach(this.results, (row: IndexedListRow<LocalImportItem>): void => {
-                ListItem() { this.resultItem(row.value); }
-              }, (row: IndexedListRow<LocalImportItem>): string => this.results.renderKey(row));
-            }.width('100%').constraintSize({ maxHeight: DIALOG_LIST_MAX_HEIGHT_VP })
-              .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST });
-          }
-        } else {
-          Button({ type: ButtonType.Normal, stateEffect: false }) {
-            Column({ space: TOK_SPACE_SM }) {
-              Stack({ alignContent: Alignment.Center }) {
-                ReaderSymbolIcon({
-                  symbol: readerUiSymbol('import'),
-                  iconSize: 20,
-                  iconColor: readerAppColor('TOK_GREEN', this.scheme),
-                });
+    Column({ space: BOOKSHELF_IMPORT_BODY_GAP }) {
+      Column() {
+        ForEach([this.renderedPhase], (phase: LocalImportDialogState): void => {
+          Column({ space: BOOKSHELF_IMPORT_RESULT_GAP }) {
+            if (phase === 'pickerOpening' || phase === 'importing') {
+              ReaderPageState({ variant: 'inline', padded: false, loading: true,
+                message: phase === 'pickerOpening' ? '正在打开文件选择器…' : '正在导入书籍…' });
+            } else if (phase === 'result' && this.currentBatch() !== undefined) {
+              Text(`已导入 ${this.currentBatch()!.imported} 本 · 未导入 ${this.currentBatch()!.failed} 本`)
+                .fontFamily(TYPE_FILE_IMPORT_PROGRESS.fontFamily)
+                .fontWeight(FontWeight.Medium)
+                .fontSize(TYPE_FILE_IMPORT_PROGRESS.fontSizeFp)
+                .lineHeight(readerLineHeightFp(TYPE_FILE_IMPORT_PROGRESS.lineHeightFp, TYPE_FILE_IMPORT_PROGRESS.fontSizeFp))
+                .fontColor(readerAppColor('TOK_INK', this.scheme));
+              if (this.currentBatch()!.items.length > 0) {
+                List({ space: TOK_SPACE_SM }) {
+                  LazyForEach(this.results, (row: IndexedListRow<LocalImportItem>): void => {
+                    ListItem() { this.resultItem(row.value); }
+                  }, (row: IndexedListRow<LocalImportItem>): string => this.results.renderKey(row));
+                }.width('100%').constraintSize({ maxHeight: this.importLayout().listMaxHeight })
+                  .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST });
               }
-              .width(44).height(44).borderRadius(22)
-              .backgroundColor(readerAppColor('TOK_PRIMARY_SOFT', this.scheme))
-              .accessibilityLevel('no');
-              Column({ space: 2 }) {
-                Text('从系统文件中选择')
-                  .fontFamily(TYPE_FILE_IMPORT_LABEL.fontFamily)
-                  .fontWeight(TYPE_FILE_IMPORT_LABEL.fontWeight)
-                  .fontSize(TYPE_FILE_IMPORT_LABEL.fontSizeFp)
-                  .lineHeight(readerLineHeightFp(TYPE_FILE_IMPORT_LABEL.lineHeightFp, TYPE_FILE_IMPORT_LABEL.fontSizeFp))
-                  .fontColor(readerAppColor('TOK_INK', this.scheme));
-                Text('支持 TXT / EPUB · 每次最多 50 个')
-                  .fontFamily(TYPE_FILE_IMPORT_HINT.fontFamily)
-                  .fontWeight(TYPE_FILE_IMPORT_HINT.fontWeight)
-                  .fontSize(TYPE_FILE_IMPORT_HINT.fontSizeFp)
-                  .lineHeight(readerLineHeightFp(TYPE_FILE_IMPORT_HINT.lineHeightFp, TYPE_FILE_IMPORT_HINT.fontSizeFp))
-                  .fontColor(readerAppColor('TOK_MUTED', this.scheme));
-              }.width('100%').alignItems(HorizontalAlign.Center);
-              Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Center,
-                space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(6) } }) {
-                this.formatBadge('TXT', true);
-                this.formatBadge('EPUB', true);
-                this.formatBadge('MOBI', false);
-                this.formatBadge('AZW3', false);
-              }.width('100%');
+            } else {
+              Button({ type: ButtonType.Normal, stateEffect: false }) {
+                Column({ space: TOK_SPACE_SM }) {
+                  Stack({ alignContent: Alignment.Center }) {
+                    ReaderSymbolIcon({
+                      symbol: readerUiSymbol('import'),
+                      iconSize: 20,
+                      iconColor: readerAppColor('TOK_GREEN', this.scheme),
+                    });
+                  }
+                  .width(44).height(44).borderRadius(22)
+                  .backgroundColor(readerAppColor('TOK_PRIMARY_SOFT', this.scheme))
+                  .accessibilityLevel('no');
+                  Column({ space: 2 }) {
+                    Text('从系统文件中选择')
+                      .fontFamily(TYPE_FILE_IMPORT_LABEL.fontFamily)
+                      .fontWeight(TYPE_FILE_IMPORT_LABEL.fontWeight)
+                      .fontSize(TYPE_FILE_IMPORT_LABEL.fontSizeFp)
+                      .lineHeight(readerLineHeightFp(TYPE_FILE_IMPORT_LABEL.lineHeightFp, TYPE_FILE_IMPORT_LABEL.fontSizeFp))
+                      .fontColor(readerAppColor('TOK_INK', this.scheme));
+                    Text('支持 TXT / EPUB · 每次最多 50 个')
+                      .fontFamily(TYPE_FILE_IMPORT_HINT.fontFamily)
+                      .fontWeight(TYPE_FILE_IMPORT_HINT.fontWeight)
+                      .fontSize(TYPE_FILE_IMPORT_HINT.fontSizeFp)
+                      .lineHeight(readerLineHeightFp(TYPE_FILE_IMPORT_HINT.lineHeightFp, TYPE_FILE_IMPORT_HINT.fontSizeFp))
+                      .fontColor(readerAppColor('TOK_MUTED', this.scheme));
+                  }.width('100%').alignItems(HorizontalAlign.Center);
+                  Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Center,
+                    space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(6) } }) {
+                    this.formatBadge('TXT', true);
+                    this.formatBadge('EPUB', true);
+                    this.formatBadge('MOBI', false);
+                    this.formatBadge('AZW3', false);
+                  }.width('100%');
+                }
+                .width('100%')
+                .padding(18)
+                .justifyContent(FlexAlign.Center)
+                .alignItems(HorizontalAlign.Center)
+                .accessibilityLevel('no-hide-descendants');
+              }
+              .width('100%')
+              .padding(0)
+              .backgroundColor(Color.Transparent)
+              .border({ width: 2, color: readerAppColor('TOK_LINE_STRONG', this.scheme), style: BorderStyle.Dashed })
+              .borderRadius(16)
+              .attributeModifier(new ReaderActionAccessibility(
+                '从系统文件中选择',
+                this.canDropSelect(),
+                false,
+                true,
+                new ReaderPressFeedback(readerAppColor('TOK_SURFACE_FIELD', this.scheme), this.scheme, 16, 16,
+                  this.canDropSelect(), this.pressed, false),
+                'nativeButton',
+              ))
+              .scale(readerPressScale(this.pressed, this.reduceMotion))
+              .opacity(readerPressOpacity(this.pressed, this.reduceMotion))
+              .animation(readerPressAnimation(this.reduceMotion))
+              .onTouch((event: TouchEvent): void => { this.rowPress.observe(event, 'select', this.canDropSelect()); })
+              .onClick((): void => {
+                if (this.canDropSelect()) {
+                  void this.presentation.selectImport(this.identity, this.navigation, (): boolean => this.mounted && this.foreground &&
+                    this.presentation.snapshot.importIdentity === this.identity);
+                }
+              });
             }
-            .width('100%')
-            .padding(18)
-            .justifyContent(FlexAlign.Center)
-            .alignItems(HorizontalAlign.Center)
-            .accessibilityLevel('no-hide-descendants');
-          }
-          .width('100%')
-          .padding(0)
-          .backgroundColor(Color.Transparent)
-          .border({ width: 2, color: readerAppColor('TOK_LINE_STRONG', this.scheme), style: BorderStyle.Dashed })
-          .borderRadius(16)
-          .attributeModifier(new ReaderActionAccessibility(
-            '从系统文件中选择',
-            this.canDropSelect(),
-            false,
-            true,
-            new ReaderPressFeedback(readerAppColor('TOK_SURFACE_FIELD', this.scheme), this.scheme, 16, 16,
-              this.canDropSelect(), this.pressed, false),
-            'nativeButton',
-          ))
-          .scale(readerPressScale(this.pressed, this.reduceMotion))
-          .opacity(readerPressOpacity(this.pressed, this.reduceMotion))
-          .animation(readerPressAnimation(this.reduceMotion))
-          .onTouch((event: TouchEvent): void => { this.rowPress.observe(event, 'select', this.canDropSelect()); })
-          .onClick((): void => {
-            if (this.canDropSelect()) {
-              void this.presentation.selectImport(this.identity, this.navigation, (): boolean => this.mounted && this.foreground &&
-                this.presentation.snapshot.importIdentity === this.identity);
-            }
-          });
-        }
+          }.width('100%').alignItems(HorizontalAlign.Start).transition(this.phaseTransition());
+        }, (phase: LocalImportDialogState): string => phase);
+      }.width('100%').alignItems(HorizontalAlign.Start)
+        .constraintSize({
+          minHeight: this.importLayout().phaseSlotHeight,
+          maxHeight: this.importLayout().phaseSlotHeight,
+        });
+      Column() {
         if (this.presentation.snapshot.importFailureMessage !== '' || this.presentation.importBlockMessage() !== '') {
           ReaderPageState({ variant: 'inline', padded: false,
             message: this.presentation.snapshot.importFailureMessage || this.presentation.importBlockMessage() });
         }
+      }.width('100%').justifyContent(FlexAlign.Center)
+        .constraintSize({
+          minHeight: this.importLayout().messageSlotHeight,
+          maxHeight: this.importLayout().messageSlotHeight,
+        });
+      Column() {
         ReaderRecoveryNotice({ view: this.presentation.importRecovery(), actionLabel: '核对导入',
           onReconcile: (generation: number): void => { void this.presentation.reconcile(generation, this.identity, this.navigation); } });
-      }.width('100%').alignItems(HorizontalAlign.Start).transition(this.phaseTransition());
-    }, (phase: LocalImportDialogState): string => phase);
+      }.width('100%').justifyContent(FlexAlign.Center)
+        .constraintSize({
+          minHeight: this.importLayout().recoverySlotHeight,
+          maxHeight: this.importLayout().recoverySlotHeight,
+        });
+    }.width('100%').alignItems(HorizontalAlign.Start);
   }
 
   build() {
     ReaderDialogSurface({ specId: 'local-import', containerWidthVp: this.containerWidthVp,
       title: this.renderedPhase === 'result' ? '导入完成' : '导入本地书籍',
-      closeNativeId: 'reader-local-import-close', actions: this.actions(this.renderedPhase), showCloseButton: this.closeable(),
+      closeNativeId: 'reader-local-import-close', actions: this.actions(this.renderedPhase), showCloseButton: true,
+      closeEnabled: this.closeable(),
       onClose: (): void => this.presentation.dismissImport(this.identity, this.navigation),
       onAction: (action: string): void => {
         if (!this.foreground || this.presentation.snapshot.importIdentity !== this.identity) return;
