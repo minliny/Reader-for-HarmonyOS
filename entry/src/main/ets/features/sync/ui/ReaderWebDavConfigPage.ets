@@ -131,6 +131,7 @@ export struct WebDavConfigurationForm {
   private retire(): void {
     if (this.mounted && this.formActive) { void this.load(++this.revision); return; }
     this.revision++;
+    this.loading = false;
     this.action = undefined;
     this.savedUrl = '';
     this.savedUser = '';

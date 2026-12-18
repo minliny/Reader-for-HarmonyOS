@@ -49,8 +49,8 @@ const roleSpecs = [
 
 test('native scrolled header paint is distinct from paper in both schemes', () => {
   for (const [scheme, tint, solidFill] of [
-    ['day', '#CCF5EEE2', '#FFF8F2E8'],
-    ['night', '#D1242B27', '#FF242B27'],
+    ['day', '#EBFFFDF9', '#FFFFFAF4'],
+    ['night', '#E32E3530', '#FF2B322D'],
   ]) {
     const paper = readerAppColor('TOK_PAPER', scheme);
     const solid = readerNativeScrolledHeaderSolid(scheme);

@@ -81,6 +81,7 @@ import { readerLayoutCarrierResponseRegion } from '../ui/layout/ReaderPageNative
 import { READER_PRIMARY_ACTION_TOP_GAP_VP, readerPrimaryActionRightInset } from '../ui/layout/ReaderScrollLayout';
 import { readerBeginTransition, readerTransitionsEnabled } from '../ui/foundation/ReaderTransitionSignals';
 import { isReaderNativeChromeStyle, type ReaderNavigationPreferences } from '../common/HarmonyCapabilityPolicy';
+import { isReaderMainTabEnabled } from '../app/ReaderProductScope';
 import { readerHarmonyCapabilities } from '../common/HarmonyCapabilityProbe';
 import { ReaderFloatingGlassButton } from '../ui/controls/ReaderFloatingGlassButton';
 import { readerMoreSymbol, readerUiSymbol } from '../ui/foundation/ReaderActionIconResources';
@@ -415,6 +416,23 @@ struct Index {
       Math.abs(height - this.primaryTabFooterHeight) >= 0.1) this.primaryTabFooterHeight = height;
   }
 
+  private mainTabOrderCache: ReaderRouteSurfaceKey[] = [];
+  private mainTabOrderCacheKey: string = '';
+  private mainTabOrder(): ReaderRouteSurfaceKey[] {
+    const key = this.usesBottomMainNavigation() ? 'bottom' : 'other';
+    if (this.mainTabOrderCacheKey !== key) {
+      this.mainTabOrderCacheKey = key;
+      const order: ReaderRouteSurfaceKey[] = [];
+      if (key === 'bottom') {
+        order.push('bookshelf');
+        if (isReaderMainTabEnabled('discover')) order.push('discover');
+        order.push('settings');
+      }
+      this.mainTabOrderCache = order;
+    }
+    return this.mainTabOrderCache;
+  }
+
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
       this.pageSurfaces();
@@ -447,6 +465,7 @@ struct Index {
         ReaderRouteStackSurface({
           route: this.appRouteLane(), routeMotion: this.searchAppForeground ? this.visibleRouteMotion : 'none',
           surfaceId: 'reader-app-route-stack',
+          tabOrder: this.mainTabOrder(),
           wideSettingsLayout: this.expandedLayout(), settingsPresentationRoot: this.settingsViewportPlan().settingsRoot,
           extendsToWindowEdges: this.chromePolicy(this.appRouteLane()).nestedStackExtendsEdges,
           viewportWidth: this.routeViewportWidth(), reduceMotion: this.appReduceMotion,
@@ -559,7 +578,7 @@ struct Index {
     void this.sourceSwitchPresentation.mangaRecoveryActionLabel;
     void this.sourceSwitchPresentation.mangaRecoveryBusy;
     void this.librarySearch.mode;
-    void this.librarySearch.publicationRevision;
+    if (this.route === 'search') void this.librarySearch.publicationRevision;
     void this.readingEntry.detailDirectoryPresentationGeneration;
     void this.shelfMutations.selection;
     void this.shelfMutations.selectionVerifying;

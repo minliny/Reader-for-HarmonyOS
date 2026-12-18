@@ -142,6 +142,9 @@ export struct ReaderDialogSurface {
   private header() {
     if (this.showCloseButton) {
       Row({ space: 12 }) {
+        if (this.spec().headerTextAlign === TextAlign.Center) {
+          Row().width(32).height(32).flexShrink(0);
+        }
         Text(this.title)
           .layoutWeight(1)
           .fontFamily(this.spec().headerFontFamily).fontWeight(this.spec().headerFontWeight)
@@ -187,7 +190,8 @@ export struct ReaderDialogSurface {
   }
 
   private stackActions(): boolean {
-    return this.spec().actionsLayout === 'stack' || this.fontScale() >= 1.6;
+    return this.spec().actionsLayout === 'stack' || this.fontScale() >= 1.6 ||
+      (this.actions.length >= 3 && (this.fontScale() >= 1.15 || this.resolvedCardWidth() < 360));
   }
 
   @Builder
@@ -288,6 +292,11 @@ export struct ReaderDialogSurface {
   private fontScale(): number {
     if (this.readerWindowMetricsRevision < 0) return 1;
     return readerReadableFontScale(readerWindowMetrics().systemFontScale);
+  }
+
+  private resolvedCardWidth(): number {
+    if (this.readerWindowMetricsRevision < 0) return 0;
+    return this.resolvedFrame().width;
   }
 
   private frameWidth(): string | number {

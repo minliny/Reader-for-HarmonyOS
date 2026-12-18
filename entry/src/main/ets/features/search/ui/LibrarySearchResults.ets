@@ -325,6 +325,12 @@ export struct LibrarySearchResults {
     return Math.max(0, searchFilterAxisChipsWidth(contentWidth, this.systemFontScale));
   }
 
+  private sheetFilterFormWidth(): number {
+    const spec = resolveSheetSpec('search-result-filter');
+    const sheetWidth = this.viewport.width > 0 ? Math.min(spec.maxWidth, this.viewport.width) : spec.maxWidth;
+    return Math.max(0, sheetWidth - 2 * spec.horizontalInset);
+  }
+
   private inlineFilterAxis(): boolean {
     const contentWidth = searchFilterContentWidth(this.viewport.width, this.expandedLayout, TOK_BORDER_W);
     return searchFilterAxisInline(contentWidth, this.systemFontScale, this.typeChoices(), this.sourceChoices(),
@@ -384,7 +390,7 @@ export struct LibrarySearchResults {
   }
 
   private syncRows(): void {
-    if (!this.mounted || !this.isCurrent()) return;
+    if (!this.mounted || !this.presented || !this.isCurrent()) return;
     const host = this.presentation.host, own = host.viewState;
     if (this.queryRevision !== own.revision) {
       this.cancelRestore();
@@ -578,8 +584,11 @@ export struct LibrarySearchResults {
       scrollPressedKey: this.pressedKey,
       choices: $$.kind === 'type' ? this.typeChoices() : this.sourceChoices(),
       selectedId: $$.kind === 'type' ? this.mediaFilter : this.sourceFilter,
-      availableWidth: $$.horizontalAxis ? this.inlineFilterChipsWidth() :
-        Math.max(0, searchFilterContentWidth(this.viewport.width, this.expandedLayout, TOK_BORDER_W)),
+      availableWidth: $$.surfaceContext === 'paper'
+        ? this.sheetFilterFormWidth()
+        : ($$.horizontalAxis
+          ? this.inlineFilterChipsWidth()
+          : Math.max(0, searchFilterContentWidth(this.viewport.width, this.expandedLayout, TOK_BORDER_W))),
       idPrefix: $$.kind === 'type' ? 'reader-search-filter-type' : 'reader-search-filter-source',
       groupAccessibilityLabel: $$.kind === 'type' ? '类型' : '来源',
       actionEnabled: this.filterCurrent($$.opening),
@@ -1062,6 +1071,7 @@ export struct LibrarySearchResults {
         nativeId: 'reader-search-sheet:filter',
         scheme: this.scheme,
         reduceMotion: this.reduceMotion,
+        hostTransientToast: true,
         content: (): void => { this.filterSheetContent(); },
         onRequestClose: (): void => { if (this.panel === 'filter' && !this.inlineFilters()) this.closePanel(); },
       });
@@ -1072,6 +1082,7 @@ export struct LibrarySearchResults {
         nativeId: 'reader-search-sheet:task',
         scheme: this.scheme,
         reduceMotion: this.reduceMotion,
+        hostTransientToast: true,
         content: (): void => { this.taskSheetSurface(); },
         onRequestClose: (): void => { if (this.panel === 'tasks') this.closePanel(); },
       });

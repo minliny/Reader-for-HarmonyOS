@@ -11,12 +11,12 @@ import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
 import { TOK_SPACE_SM } from '../../../ui/foundation/ReaderTokens';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { readerDynamicSurfaceWidth } from '../../../ui/foundation/ReaderSurfaceResolvers';
-import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import type { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 import { CategorySection } from '../../../ui/patterns/CategorySection';
 import { ReaderNativeAlertOwner, type ReaderNativeAlertOptions } from '../../../ui/platform/ReaderNativeAlertOwner';
 import { ReaderBottomSheet } from '../../../ui/surfaces/ReaderBottomSheet';
 import { ReaderBoundedSurfaceHeader } from '../../../ui/surfaces/ReaderBoundedSurfaceHeader';
+import { resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { SyncGateway } from '../application/SyncGateway';
 import type { SyncLibraryArchiveRow, SyncLibraryBackupConfiguration, SyncLibraryBackupResult } from '../application/SyncWebDavCodec';
 import { formatWebDavBackupDisplayTime, webDavAutoBackupLabel, type WebDavAutoBackupFrequency } from '../application/WebDavAutoBackupPolicy';
@@ -59,7 +59,6 @@ export struct ReaderWebDavLibraryPanel {
   @State @Watch('reportBusy') private preview: SyncLibraryBackupResult | undefined = undefined;
   @State @Watch('reportBusy') private confirmation: boolean = false;
   @State private previewTime: string = '';
-  @State private containerWidth: number = 0;
   private mounted: boolean = false;
   private formBusy: boolean = false;
   private reportedBusy: boolean = false;
@@ -263,8 +262,8 @@ export struct ReaderWebDavLibraryPanel {
 
   private sheetSurfaceWidth(): number {
     this.metricsRevision;
-    const width = this.containerWidth > 0 ? this.containerWidth : (readerWindowMetrics().windowRect.width || 390);
-    return readerDynamicSurfaceWidth(420, width);
+    const width = readerWindowMetrics().windowRect.width || 390;
+    return readerDynamicSurfaceWidth(resolveSheetSpec('bookshelf-book-action').maxWidth, width);
   }
 
   private sheetHeight(): number {
@@ -425,12 +424,6 @@ export struct ReaderWebDavLibraryPanel {
         nativeId: this.sheet === 'schedule' ? 'reader-webdav-auto-backup-sheet' : 'reader-webdav-archive-sheet',
         drainPendingClose: true, hostTransientToast: true, content: (): void => { this.sheetContent(); },
         onRequestClose: (): void => { this.controller.sheetVisible = false; this.syncFromController(); } });
-    }.width('100%')
-      .onAreaChange((_old: Area, area: Area): void => {
-        const width = readerPageAreaLength(area.width);
-        if (this.mounted && Number.isFinite(width) && width > 0 && Math.abs(width - this.containerWidth) > 0.1) {
-          this.containerWidth = width;
-        }
-      });
+    }.width('100%');
   }
 }

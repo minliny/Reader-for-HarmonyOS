@@ -16,17 +16,20 @@ import { resolveReadingDetailShelfAction, type ReadingDetailShelfAction } from '
 import { sourceSwitchTriggerFocusId } from '../../../common/SourceSwitchSurfaceLifecycle';
 import { ReaderTransientFeedback, READER_FEEDBACK_BRIEF_MS } from '../../../ui/feedback/ReaderTransientFeedback';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
-import { bookCoverDisplayUrl, bookCoverKindLabel } from '../../../app/library/BookCoverDisplay';
+import { bookCoverDisplayUrl, bookCoverKindLabel, rememberBookCoverFailure } from '../../../app/library/BookCoverDisplay';
+import { BookCoverFailureCache } from '../../../app/library/BookCoverFailureCache';
 import { bookIntroText } from '../../../app/library/BookIntroText';
 import { bookAuthorLabel } from '../../../app/library/BookAuthorMetadata';
 import { ReaderStandardPage } from '../../../ui/layout/ReaderStandardPage';
 import { ReaderImmersiveTopContent } from '../../../ui/layout/ReaderImmersiveTopVeil';
 import { readReaderScrollerOffsetY } from '../../../ui/layout/ReaderPageScrollHost';
-import { READER_STANDARD_PAGE_CONTENT_GAP } from '../../../ui/layout/ReaderPageShell';
+import { READER_STANDARD_PAGE_CONTENT_GAP, readerStandardPageSpec } from '../../../ui/layout/ReaderPageShell';
 import { READER_FLOATING_ACTION_DISC_MARGIN_VP, READER_PRIMARY_ACTION_TOP_GAP_VP,
   ReaderScrollLayout, readerScrollBottomPadding, readerScrollTopPadding, readerTopFadeProgress } from '../../../ui/layout/ReaderScrollLayout';
-import { READER_CIRCULAR_ACTION_RADIUS_VP } from '../../../ui/foundation/ReaderSurfaceResolvers';
-import { readerFloatingTabBottomInset } from '../../../ui/layout/ReaderFloatingBarMetrics';
+import { READER_CIRCULAR_ACTION_RADIUS_VP, readerScaledBarHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
+import { APP_FLOATING_HEADER_BAR_HEIGHT, APP_FLOATING_HEADER_TOP_GAP, APP_HEADER_BAR_HEIGHT } from '../../../ui/foundation/ReaderHeaderMetrics';
+import { isReaderPageNativeChromeActive } from '../../../ui/layout/ReaderPageChromeFrame';
+import { readerFloatingBarBottomInset, readerFloatingTabBottomInset } from '../../../ui/layout/ReaderFloatingBarMetrics';
 import { readerInteractiveSafeTop, readerInteractiveSafeLeft,
   readerInteractiveSafeRight } from '../../../ui/foundation/ReaderWindowMetrics';
 import { DetailClippedCover, DetailCoverHeroStage } from './DetailCoverHeroStage';
@@ -47,6 +50,7 @@ import {
   TYPE_APP_SEGMENT_LABEL,
   TYPE_BOOK_DETAIL_AUTHOR,
   TYPE_BOOK_DETAIL_TITLE,
+  TYPE_PAGE_TITLE,
   TYPE_READER_PANEL_LABEL,
   readerLineHeightFp,
 } from '../../../ui/foundation/ReaderTypography';
@@ -126,8 +130,8 @@ export struct LocalBookDetail {
   onCancelAdd: (identity?: string) => void = (_identity?: string): void => {};
   onBack: () => void = (): void => {};
   @State private cacheLabel: string = '';
-  @State private viewportWidth: number = 0;
-  @State private viewportHeight: number = 0;
+  @State private viewportWidth: number = readerWindowMetrics().windowRect.width;
+  @State private viewportHeight: number = readerWindowMetrics().windowRect.height;
   @State private heroScrollOffset: number = 0;
   @State private heroInsets: ReaderScrollLayout = new ReaderScrollLayout(0, 0, 'padding');
   @State private overDarkBackdrop: boolean = false;
@@ -162,6 +166,7 @@ export struct LocalBookDetail {
 
   aboutToAppear(): void {
     this.mounted = true;
+    if (this.heroInsets.startInset === 0 && this.heroInsets.endInset === 0) this.heroInsets = this.initialHeroInsets();
     registerReaderFonts(this.getUIContext().getFont());
     this.onBookChanged();
     this.onShelfMessageChanged();
@@ -188,15 +193,20 @@ export struct LocalBookDetail {
     this.onDirectoryFocusIdentityChanged();
     const identity = this.detailScrollIdentity();
     if (identity !== this.shownBookIdentity) {
+      const previousCoverUrl = this.observedCoverUrl;
       this.shownBookIdentity = identity;
-      this.observedCoverUrl = undefined;
-      this.coverRatio = 0;
       this.heroScrollOffset = 0;
       if (this.heroLayoutActive) {
         try { this.heroScroller.scrollEdge(Edge.Top); }
         catch (_detached) { /* The replacement Scroll starts at its own top. */ }
       }
-      this.failedCoverUrls = [];
+      this.failedCoverUrls = BookCoverFailureCache.snapshotUrls();
+      const nextCoverUrl = this.displayCoverUrl();
+      // Reuse the measured ratio when the cover URL is unchanged so a retained Image is not left at zero.
+      if (nextCoverUrl !== previousCoverUrl || previousCoverUrl === undefined) {
+        this.observedCoverUrl = undefined;
+        this.coverRatio = 0;
+      }
     }
     this.refreshCoverSource();
     this.updateDetailContrast();
@@ -464,9 +474,42 @@ export struct LocalBookDetail {
 
   private acceptHeroInsets(layout: ReaderScrollLayout): void {
     if (!this.mounted || !this.narrowHero()) return;
-    if (layout.startInset !== this.heroInsets.startInset || layout.endInset !== this.heroInsets.endInset) {
+    if (Math.abs(layout.startInset - this.heroInsets.startInset) > 0.1 ||
+      Math.abs(layout.endInset - this.heroInsets.endInset) > 0.1) {
       this.heroInsets = layout;
     }
+  }
+
+  private initialHeroInsets(): ReaderScrollLayout {
+    const metrics = readerWindowMetrics();
+    const preferences = this.navigationPreferences;
+    const secondary = this.secondaryChrome?.enabled() === true;
+    const nativeSecondary = secondary && this.secondaryChrome?.nativeTitle(preferences) === true;
+    const nativeChrome = secondary ? nativeSecondary : isReaderPageNativeChromeActive(true, preferences, 'auto');
+    const routeTop = Number.isFinite(this.headerTopSafeInset) && this.headerTopSafeInset > 0 ? this.headerTopSafeInset : 0;
+    const lineHeight = TYPE_PAGE_TITLE.lineHeightFp as number;
+    const floatingFallback = readerScaledBarHeight(APP_FLOATING_HEADER_BAR_HEIGHT, lineHeight, metrics.systemFontScale, 0);
+    const nativeFallback = Math.min(APP_HEADER_BAR_HEIGHT * 2,
+      readerScaledBarHeight(APP_HEADER_BAR_HEIGHT, lineHeight, metrics.systemFontScale, 0));
+    const effectiveFloatingHeader = !nativeChrome;
+    const measuredHeader = (effectiveFloatingHeader ? floatingFallback : nativeFallback) + (nativeChrome ? routeTop : 0);
+    let headerTop = 0;
+    let headerHeight = 0;
+    if (nativeChrome) {
+      const minimum = nativeFallback + routeTop;
+      headerTop = 0;
+      headerHeight = Math.max(minimum, measuredHeader);
+    } else {
+      headerHeight = measuredHeader;
+      headerTop = APP_FLOATING_HEADER_TOP_GAP;
+    }
+    headerTop += routeTop;
+    const startInset = Math.max(0, headerTop) + Math.max(0, headerHeight) + READER_STANDARD_PAGE_CONTENT_GAP;
+    const confirmed = this.detailKindConfirmed();
+    const endInset = confirmed
+      ? detailActionDockHeight() + readerFloatingTabBottomInset(metrics)
+      : readerFloatingBarBottomInset(metrics, readerStandardPageSpec('management').minimumBottom);
+    return new ReaderScrollLayout(startInset, endInset, 'padding');
   }
 
   private detailBottomBlurBand(): number {
@@ -987,7 +1030,8 @@ export struct LocalBookDetail {
     const url = this.displayCoverUrl();
     if (url === this.observedCoverUrl) return;
     this.observedCoverUrl = url;
-    this.coverRatio = 0;
+    // Keep the previous cover ratio until the replacement image completes; only a missing cover resets it.
+    if (url === undefined) this.coverRatio = 0;
   }
 
   private coverRatioHandler(): (url: string, ratio: number) => void {
@@ -1003,7 +1047,8 @@ export struct LocalBookDetail {
     const identity = this.shownBookIdentity;
     return (url: string): void => {
       if (!this.currentCover(url, identity)) return;
-      this.failedCoverUrls = [...this.failedCoverUrls, url];
+      BookCoverFailureCache.recordFailure(url);
+      this.failedCoverUrls = rememberBookCoverFailure(this.failedCoverUrls, url);
       this.refreshCoverSource();
       this.updateDetailContrast();
     };

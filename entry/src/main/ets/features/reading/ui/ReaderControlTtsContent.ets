@@ -1777,7 +1777,7 @@ export struct ReaderControlTtsContent {
                 onCycleTimer: (): void => this.cycleQuickTimer(),
                 onOpenMore: (): void => { if (this.canControl()) this.onOpenMore(); },
               });
-            }.width('100%')
+            }.width('100%').constraintSize({ minHeight: '100%' }).justifyContent(FlexAlign.SpaceBetween)
               .accessibilityLevel(this.field !== '' || this.sourceDetached ? 'no-hide-descendants' : 'auto');
           }.width('100%').height('100%').align(Alignment.TopStart).scrollBar(BarState.Auto).edgeEffect(EdgeEffect.None)
             .onScrollStart((): void => {

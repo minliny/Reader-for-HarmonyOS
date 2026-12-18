@@ -277,7 +277,7 @@ test('toolbar-wide and chapter-step no longer opt out of shared icon feedback', 
 
 test('shared controls animate individual targets and retain the native click path', () => {
   for (const [file, count] of [
-    ['controls/ReaderOptionGroup', 2], ['controls/ReaderSearchField', 1], ['controls/ReaderVisualChoiceStrip', 1],
+    ['controls/ReaderOptionGroup', 3], ['controls/ReaderSearchField', 1], ['controls/ReaderVisualChoiceStrip', 1],
     ['patterns/ReaderBottomTabBar', 1], ['surfaces/ReaderDialogSurface', 2], ['surfaces/ReaderActionMenuSurface', 2],
   ]) {
     const buttons = componentAttributes(source(`ui/${file}`), 'Button');
@@ -561,8 +561,10 @@ test('streaming filter counts refresh chip text and accessibility without replac
   const group = source('ui/controls/ReaderOptionGroup');
   const loops = findNodes(method(group, 'chipsRow'), node => ts.isCallExpression(node) &&
     node.expression.getText() === 'ForEach');
-  assert.equal(loops.length, 3);
-  const [outerStacked, innerStacked, inlineChoices] = loops;
+  assert.equal(loops.length, 4);
+  const [compactChoices, outerStacked, innerStacked, inlineChoices] = loops;
+  assert.equal(compactChoices.arguments[0].getText(), 'this.choices');
+  assert.equal(compactChoices.arguments[2].body.getText(), 'choice.id');
   assert.equal(outerStacked.arguments[0].getText(), 'this.stackedRows()');
   assert.equal(innerStacked.arguments[0].getText(), 'row');
   assert.equal(innerStacked.arguments[2].body.getText(), 'slot.key');
@@ -571,11 +573,13 @@ test('streaming filter counts refresh chip text and accessibility without replac
   const [lookup] = method(group, 'liveChoice').body.statements;
   const [match] = callArgs(lookup.expression, 'this.choices.find');
   assert.equal(match.body.getText(), 'item.id === id');
-  const [{ component, attributes }] = componentAttributes(method(group, 'chipButton'), 'Button');
-  const [label] = componentAttributes(component.body, 'Text');
-  assert.equal(label.component.arguments[0].getText(), "this.liveChoice(choice.id)?.label ?? ''");
-  const [spoken] = callArgs(attributes.get('attributeModifier'), 'ReaderActionAccessibility');
-  assert.equal(spoken.getText(), 'this.choiceAccessibility(this.liveChoice(choice.id) ?? choice)');
+  for (const builderName of ['chipButton', 'compactChipButton']) {
+    const [{ component, attributes }] = componentAttributes(method(group, builderName), 'Button');
+    const [label] = componentAttributes(component.body, 'Text');
+    assert.equal(label.component.arguments[0].getText(), "this.liveChoice(choice.id)?.label ?? ''");
+    const [spoken] = callArgs(attributes.get('attributeModifier'), 'ReaderActionAccessibility');
+    assert.equal(spoken.getText(), 'this.choiceAccessibility(this.liveChoice(choice.id) ?? choice)');
+  }
 });
 
 test('directory locate can be enabled without an ordinal while the edge actions stay available', () => {

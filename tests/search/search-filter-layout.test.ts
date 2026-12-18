@@ -34,8 +34,11 @@ test('the inline card leaves room for a result and yields to the scrollable shee
 test('either filter axis can trigger chip wrapping independently', () => {
   const long = [{ id: 'a', label: '较长的分类名称' }, ...types.slice(1)];
   assert.equal(searchFiltersFitInline(240, 720, 1, types, sources, 1), true);
-  assert.equal(searchFiltersFitInline(240, 720, 1, long, sources, 1), false);
-  assert.equal(searchFiltersFitInline(240, 720, 1, types, long, 1), false);
+  assert.equal(searchFilterAxisInline(240, 1, types, sources), true);
+  assert.equal(searchFilterAxisInline(240, 1, long, sources), false);
+  assert.equal(searchFilterAxisInline(240, 1, types, long), false);
+  assert.equal(searchFiltersFitInline(190, 720, 1, long, sources, 1), false);
+  assert.equal(searchFiltersFitInline(190, 720, 1, types, long, 1), false);
 });
 
 test('only the current filter host may update selection or reset results', () => {
@@ -52,13 +55,13 @@ test('only the current filter host may update selection or reset results', () =>
 });
 
 test('inline choice rows pay both card borders at the stacking threshold', () => {
-  const width = searchFilterContentWidth(238, false, 1);
-  assert.equal(width, 184);
+  const width = searchFilterContentWidth(197, false, 1);
+  assert.equal(width, 143);
   assert.equal(searchFiltersFitInline(width, 720, 1, types, sources, 1), false);
-  const fitting = searchFilterContentWidth(240, false, 1);
-  assert.equal(fitting, 186);
+  const fitting = searchFilterContentWidth(198, false, 1);
+  assert.equal(fitting, 144);
   assert.equal(searchFiltersFitInline(fitting, 720, 1, types, sources, 1), true);
-  assert.equal(searchFilterContentWidth(256, true, 1), fitting);
+  assert.equal(searchFilterContentWidth(214, true, 1), fitting);
 });
 
 test('long search history grows on demand and keyword IDs follow their current positions after deletion', () => {
@@ -94,7 +97,7 @@ test('queued history actions cannot cross submit, fast edit, remount or a new se
 test('changing both dimensions never routes a sheet through a transient inline layout', () => {
   const fits = (width: number, height: number) =>
     searchFiltersFitInline(width, height, 1, types, sources, 1);
-  const sheet = new SearchFilterOpening(4, fits(150, 700));
+  const sheet = new SearchFilterOpening(4, fits(140, 700));
   assert.equal(sheet.inline, false);
   assert.equal(fits(640, 700), true, 'the intermediate width would incorrectly retire the opening');
   const landscape = sheet.fit(fits(640, 270));

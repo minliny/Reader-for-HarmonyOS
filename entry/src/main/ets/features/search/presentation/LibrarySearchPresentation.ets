@@ -18,6 +18,7 @@ import type { BookAcquisitionCandidate, BookAcquisitionCoordinator } from '../..
 import { SearchHost, type SearchFacts, type SearchSnapshot } from '../application/SearchHost';
 import type { SearchBook, SearchCore } from '../application/SearchGateway';
 import { searchCandidateRank, SearchInputOpening, searchWorkKey } from './SearchResults';
+import type { BookshelfNamedSource } from '../../../common/BookshelfSourceNameProjection';
 
 export type LibrarySearchMode = 'idle' | 'input' | 'results';
 export type LibrarySearchBackConsumer = 'keyboard' | 'temporary' | 'route';
@@ -107,6 +108,7 @@ export class LibrarySearchPresentation {
   private shelfMore: ShelfMore | undefined;
   private coverage: CardCoverage | undefined;
   private detailCandidates: SearchBook[] = [];
+  private namedSourcesCache: BookshelfNamedSource[] = [];
   private selection = 0;
   private mounted = false;
   private acquisitionRelease: (() => void) | undefined;
@@ -233,6 +235,29 @@ export class LibrarySearchPresentation {
   }
 
   candidates(): SearchBook[] { return this.detailCandidates; }
+  /** Named sources seen by switch/discover flows; a fallback pool for shelf name projection. */
+  rememberNamedSources(sources: readonly BookshelfNamedSource[]): void {
+    if (sources.length === 0) return;
+    let changed = false;
+    let rows = this.namedSourcesCache;
+    for (const source of sources) {
+      const sourceId = source.sourceId.trim();
+      const name = source.name.trim();
+      if (sourceId.length === 0 || name.length === 0) continue;
+      const existing = rows.find((row: BookshelfNamedSource): boolean => row.sourceId === sourceId);
+      if (existing !== undefined) {
+        if (existing.name === name) continue;
+        rows = rows.map((row: BookshelfNamedSource): BookshelfNamedSource =>
+          row.sourceId === sourceId ? { sourceId, name } : row);
+      } else {
+        rows = [...rows, { sourceId, name }];
+      }
+      changed = true;
+    }
+    if (!changed) return;
+    this.namedSourcesCache = rows.length > 512 ? rows.slice(rows.length - 512) : rows;
+  }
+  namedSources(): BookshelfNamedSource[] { return this.namedSourcesCache; }
   bindShelfMore(id: string, navigation: number, mounting: number, open?: () => void): void {
     if (id.length === 0) return;
     if (open !== undefined) this.shelfMore = { id, navigation, mounting, open };
@@ -332,38 +357,8 @@ export class LibrarySearchPresentation {
       return;
     }
     const match = resolveBookshelfBook(book, variants, membership);
-    if (match.kind !== 'matched' || match.book.contentKind !== undefined) { remote(match); return; }
-    const route = ports.beginShelfRead();
-    void this.confirmMatch(book, variants, shelf, match, ports, (): boolean => route() && valid())
-      .then((confirmed: BookshelfBookMatch | undefined): void => {
-        if (confirmed !== undefined && route() && valid()) remote(confirmed);
-      }).catch((): void => {
-        if (route() && valid()) ports.failure('读取书架信息失败', '请重试读取书架信息。');
-      });
-  }
-
-  private async confirmMatch(book: SearchBook, variants: SearchBook[], shelf: ShelfBook[], match: BookshelfBookMatch,
-    ports: LibrarySearchSelectionPorts, current: () => boolean): Promise<BookshelfBookMatch | undefined> {
-    const exact = new Map<string, ShelfBook | undefined>();
-    while (match.kind === 'matched' && match.book.contentKind === undefined) {
-      const saved = match.book, key = searchBookKey(saved.sourceId, saved.bookId);
-      const confirmed = await ports.loadShelfBook(saved.sourceId, saved.bookId);
-      if (!current()) return undefined;
-      if (confirmed !== undefined && confirmed.contentKind === undefined) {
-        ports.failure('书籍类型尚未确认', '请重试读取书架信息。');
-        return undefined;
-      }
-      if (confirmed === undefined) ports.refreshMembership();
-      exact.set(key, confirmed);
-      const rows: ShelfBook[] = [];
-      for (const row of this.host.shelfMembership() ?? shelf) {
-        const identity = searchBookKey(row.sourceId, row.bookId);
-        const resolved = exact.has(identity) ? exact.get(identity) : row;
-        if (resolved !== undefined) rows.push(resolved);
-      }
-      match = resolveBookshelfBook(book, variants, rows);
-    }
-    return match;
+    // An untyped shelf match opens the detail route immediately; kind confirmation runs after the route commits.
+    remote(match);
   }
 
   private openRemote(book: SearchBook, match: BookshelfBookMatch, ports: LibrarySearchSelectionPorts, displayCoverUrl?: string): boolean {

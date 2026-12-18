@@ -1,3 +1,4 @@
+import { LengthMetrics } from '@kit.ArkUI';
 import { motionAnimateParam } from '../foundation/MotionSpec';
 import { readerMotionReducedFadeParam } from '../foundation/ReaderMotionPolicy';
 import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
@@ -23,7 +24,6 @@ import {
   resolveGrooveThumbTrackWidth,
   resolveSegmentThumbMetrics,
   resolveStackedOptionColumnCount,
-  resolveStackedOptionColumnWidth,
   shouldStackOptionGroup,
   type ReaderOptionChoice,
   type SegmentThumbMetrics,
@@ -59,6 +59,8 @@ export struct ReaderOptionGroup {
   @Prop @Watch('resetPress') actionEnabled: boolean = true;
   @Prop controlWidth: number = 0;
   @Prop availableWidth: number = 0;
+  /** Filter groups opt into content-sized compact chips that stay left-aligned. */
+  @Prop compact: boolean = false;
   // A scrolling host owns the delay, release flash and cancellation for all of its rows.
   scrollPress: ReaderDelayedRowPress | undefined = undefined;
   @Prop scrollPressedKey: string = '';
@@ -102,12 +104,6 @@ export struct ReaderOptionGroup {
 
   private stackedColumnCount(): number {
     return resolveStackedOptionColumnCount(this.effectiveWidth(), this.systemFontScale());
-  }
-
-  private stackedTrackWidth(): number {
-    const columns = this.stackedColumnCount();
-    const columnWidth = resolveStackedOptionColumnWidth(this.effectiveWidth(), columns, OPTION_STACKED_GAP);
-    return columnWidth > 0 ? columnWidth * columns + OPTION_STACKED_GAP * (columns - 1) : 0;
   }
 
   private stackedRows(): StackedOptionSlot[][] {
@@ -327,8 +323,77 @@ export struct ReaderOptionGroup {
   }
 
   @Builder
+  private compactChipButton(choice: ReaderOptionChoice) {
+    Button({ type: this.radiusKind === 'pill' ? ButtonType.Capsule : ButtonType.Normal, stateEffect: false }) {
+      Text(this.liveChoice(choice.id)?.label ?? '')
+        .fontFamily(TYPE_SHELF_FILTER_LABEL.fontFamily)
+        .fontWeight(TYPE_SHELF_FILTER_LABEL.fontWeight)
+        .fontSize(TYPE_SHELF_FILTER_LABEL.fontSizeFp)
+        .lineHeight(`${TYPE_SHELF_FILTER_LABEL.lineHeightFp ?? 18}fp`)
+        .fontColor(readerAppColor(
+          choice.id === this.selectedId ? 'TOK_ON_PRIMARY' : 'TOK_INK',
+          this.appThemeScheme,
+        ))
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .textAlign(TextAlign.Center)
+        .accessibilityLevel('no');
+    }
+    .flexShrink(0)
+    .scale(readerPressScale(this.choicePressed(choice), this.reduceMotion))
+    .opacity(readerPressOpacity(this.choicePressed(choice), this.reduceMotion))
+    .animation(readerPressAnimation(this.reduceMotion))
+    .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+    .constraintSize({ minWidth: 44, minHeight: this.chipHeight(false) })
+    .border({
+      width: TOK_BORDER_W,
+      color: readerAppColor(
+        choice.id === this.selectedId ? 'TOK_PRIMARY_DARK' : 'TOK_LINE',
+        this.appThemeScheme,
+      ),
+    })
+    .borderRadius(this.radiusKind === 'pill' ? 999 : 8)
+    .enabled(this.actionEnabled)
+    .responseRegion(readerUnionTouchRegion('100%', this.chipHeight(false)))
+    .id(this.choiceId(choice))
+    .attributeModifier(new ReaderActionAccessibility(
+      this.choiceAccessibility(this.liveChoice(choice.id) ?? choice),
+      this.actionEnabled,
+      choice.id === this.selectedId,
+      true,
+      new ReaderPressFeedback(
+        readerAppColor(
+          choice.id === this.selectedId
+            ? 'TOK_PRIMARY_DARK'
+            : (this.surfaceContext === 'card' ? 'TOK_PAPER' : 'TOK_CARD_BG'),
+          this.appThemeScheme,
+        ),
+        this.appThemeScheme,
+        this.radiusKind === 'pill' ? 999 : 8,
+        this.radiusKind === 'pill' ? 999 : 8,
+        this.actionEnabled,
+        this.choicePressed(choice),
+        this.scrollPress === undefined,
+      ),
+      'nativeButton',
+    ))
+    .onTouch((event: TouchEvent): void => this.observeChoice(event, choice))
+    .onClick((): void => this.selectChoice(choice));
+  }
+
+  @Builder
   private chipsRow() {
-    if (this.isStacked()) {
+    if (this.compact) {
+      Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,
+        space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(6) } }) {
+        ForEach(this.choices, (choice: ReaderOptionChoice): void => {
+          this.compactChipButton(choice);
+        }, (choice: ReaderOptionChoice): string => choice.id);
+      }
+      .width(this.controlWidth > 0 ? this.controlWidth : '100%')
+      .accessibilityGroup(true)
+      .accessibilityText(this.groupAccessibilityLabel);
+    } else if (this.isStacked()) {
       Column({ space: OPTION_STACKED_GAP }) {
         ForEach(this.stackedRows(), (row: StackedOptionSlot[], rowIndex: number): void => {
           Row({ space: OPTION_STACKED_GAP }) {
@@ -345,7 +410,7 @@ export struct ReaderOptionGroup {
         }, (row: StackedOptionSlot[], rowIndex: number): string =>
           `row-${rowIndex}-${row.map((s: StackedOptionSlot): string => s.key).join('|')}`);
       }
-      .width(this.controlWidth > 0 ? this.controlWidth : this.stackedTrackWidth() > 0 ? this.stackedTrackWidth() : '100%')
+      .width(this.controlWidth > 0 ? this.controlWidth : '100%')
       .accessibilityGroup(true)
       .accessibilityText(this.groupAccessibilityLabel);
     } else {

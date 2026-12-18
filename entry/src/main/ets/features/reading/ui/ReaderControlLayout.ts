@@ -2,6 +2,7 @@ import type { UIContext } from '@ohos.arkui.UIContext';
 import type { MeasureOptions } from '@ohos.measure';
 import { readerControlDockLeft, type ReaderControlAlignment } from '../../../common/reading/ReaderControlPlacement.ts';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors.ts';
+import { TOK_CONTENT_MAX_W_TABLET } from '../../../ui/foundation/ReaderLayoutTokens.ts';
 import {
   readerReadableFontScale,
   readerScaledBarHeight,
@@ -122,7 +123,7 @@ export function resolveReaderAppearanceFontGridLayout(
   const measurementCurrent = Number.isFinite(measuredGridWidthVp) && measuredGridWidthVp > 0 &&
     Number.isFinite(measuredForAvailableWidthVp) && Math.abs(validAvailable - measuredForAvailableWidthVp) <= 1;
   const gridWidth = measurementCurrent ? measuredGridWidthVp : Math.max(48, validAvailable - inset);
-  const minSlotWidth = Math.ceil(52 * scale + 12);
+  const minSlotWidth = Math.ceil(46 * scale + 12);
   const maxColumns = scale >= 1.6 ? 3 : 4;
   const columns = Math.max(1, Math.min(maxColumns, Math.floor((gridWidth + gap) / (minSlotWidth + gap))));
   const itemWidth = Math.max(48, Math.floor((gridWidth - gap * Math.max(0, columns - 1)) / columns));
@@ -551,9 +552,8 @@ export class ReaderControlMotionFrameCache {
         frame.contentSurface.opacity = 0;
         frame.brightness.opacity = 0;
       } else {
-        // The home rail shares the content slot's top; QuickHome clamps its
-        // painted height to the left action/progress column so the rail never
-        // stands taller than the two cards beside it.
+        // The home rail fills the content slot height; QuickHome stretches its
+        // chapter card to close the slot so the rail matches the left column.
         frame.brightness.y = top;
         frame.brightness.height = height;
       }
@@ -897,7 +897,8 @@ export function resolveReaderControlMoreSheetBudget(
   headerHeight: number,
   contentBottomInset: number,
 ): ReaderControlMoreSheetBudget {
-  const surfaceWidth = Math.max(0, Math.min(layout.viewportWidth - 24, 380));
+  // reader-control-details sheet maxWidth (full phone width, 720vp tablet cap).
+  const surfaceWidth = Math.max(0, Math.min(layout.viewportWidth, TOK_CONTENT_MAX_W_TABLET));
   const maxSurfaceHeight = Math.max(1, Math.min(540, layout.fullPanelHeight - 84)) + 64;
   const sheetViewport = readerBottomSheetViewport(metrics);
   const clippedWidth = sheetViewport.viewport.width > 0

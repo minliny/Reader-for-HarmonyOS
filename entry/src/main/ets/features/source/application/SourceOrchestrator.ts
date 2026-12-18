@@ -46,6 +46,8 @@ export interface SourceManagementSnapshot {
   readonly pendingBaselineSourceIds?: readonly string[];
   /** A recovery warning belongs to the original notice, not the list's error slot. */
   readonly recoveryWarning?: boolean;
+  /** Live dynamic-login form snapshot (including the submitting lock) for the active login dialog. */
+  readonly loginForm?: SourceLoginFormState;
   readonly revision: number;
 }
 
@@ -249,6 +251,7 @@ export class SourceOrchestrator {
   private readonly rules: RulesManagementGateway;
   private readonly writes = new AsyncSerialLane();
   private readonly loginSession = new SourceLoginSession();
+  private loginForm: SourceLoginFormState | undefined = undefined;
   private lease: SourceLease | undefined;
   private unsubscribe: (() => void) | undefined;
   private readGeneration: number = 0;
@@ -304,6 +307,7 @@ export class SourceOrchestrator {
     this.subscriptionGeneration += 1;
     this.clearScheduledRefresh();
     this.loginSession.retire();
+    this.loginForm = undefined;
     this.checkSessionInstance?.retire('retired');
     this.checkSessionInstance = undefined;
     this.lease?.emit(this.snapshot);
@@ -414,6 +418,7 @@ export class SourceOrchestrator {
     this.clearScheduledRefresh();
     this.pendingToggleRefresh = undefined;
     this.loginSession.retire();
+    this.loginForm = undefined;
     ++this.readGeneration;
     ++this.catalogGeneration;
     ++this.subscriptionGeneration;
@@ -431,6 +436,7 @@ export class SourceOrchestrator {
       subscriptionListReadFailed: false,
       subscriptionListReadError: '',
       recoveryWarning: false,
+      loginForm: undefined,
     };
   }
 
@@ -1409,7 +1415,9 @@ export class SourceOrchestrator {
     const current = (): boolean => this.isCurrent(identity);
     const inspection = await this.gateway.inspectLogin(source.sourceId, current);
     if (!current()) return undefined;
-    return this.loginSession.begin(inspection);
+    const form = this.loginSession.begin(inspection);
+    this.loginForm = form;
+    return form;
   }
 
   /** Inspects source login mode, opens webview directly, and returns form state only for form logins. */
@@ -1419,11 +1427,13 @@ export class SourceOrchestrator {
       if (login === undefined || !this.isCurrent(identity)) return undefined;
       if (login.mode === 'webview') {
         this.loginSession.retire();
+        this.loginForm = undefined;
         await this.openLoginPage(identity, source, login.loginUrl ?? source.loginUrl ?? '');
         return undefined;
       }
       if (login.mode !== 'form') {
         this.loginSession.retire();
+        this.loginForm = undefined;
         throw new Error('当前书源未配置登录入口');
       }
       return login;
@@ -1434,10 +1444,12 @@ export class SourceOrchestrator {
   }
 
   loginValue(form: SourceLoginFormState, name: string, value: string): SourceLoginFormState {
-    return this.loginSession.setValue(form.sourceId, form.generation, name, value);
+    const next = this.loginSession.setValue(form.sourceId, form.generation, name, value);
+    this.loginForm = next;
+    return next;
   }
 
-  cancelLogin(): void { this.loginSession.retire(); }
+  cancelLogin(): void { this.loginSession.retire(); this.loginForm = undefined; }
 
   async openLoginPage(identity: string, source: BookSource, address: string): Promise<void> {
     if (!this.isCurrent(identity)) return;
@@ -1460,6 +1472,8 @@ export class SourceOrchestrator {
       if (!active()) return undefined;
       try {
         const values = this.loginSession.beginSubmit(form.sourceId, form.generation);
+        this.loginForm = this.loginSession.snapshot();
+        this.publishSnapshot();
         let result = await this.gateway.submitLogin(form.sourceId, values, action, undefined, active);
         if (!active()) return undefined;
         this.owner.sourceHost.rememberSourceLoginState(form.sourceId, result.updatedLoginHeader, result.updatedLoginInfo);
@@ -1483,7 +1497,10 @@ export class SourceOrchestrator {
         if (!active()) return undefined;
         return result;
       } finally {
-        if (active()) this.loginSession.finishSubmit(form.sourceId, form.generation);
+        if (active()) {
+          this.loginForm = this.loginSession.finishSubmit(form.sourceId, form.generation);
+          this.publishSnapshot();
+        }
       }
     });
   }
@@ -2184,6 +2201,7 @@ export class SourceOrchestrator {
       subscriptionListReadError: this.subscriptionListReadError,
       pendingBaselineSourceIds: Array.from(this.pendingBaselineIds),
       recoveryWarning: this.listReadError === undefined && this.status.recoveryWarning === true,
+      loginForm: this.loginForm,
       revision: sources === undefined ? s.revision : s.revision + 1 };
     this.lease?.emit(this.snapshot);
     if (sources !== undefined) {

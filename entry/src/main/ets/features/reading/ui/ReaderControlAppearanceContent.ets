@@ -86,6 +86,7 @@ export struct ReaderPanelChoiceButton {
   @Prop available: boolean = true;
   @Prop actionEnabled: boolean = true;
   @Prop buttonId: string = '';
+  @Prop equalWidth: boolean = false;
   @Prop disabledReason: string = '当前不可用';
   inputCurrent: () => boolean = (): boolean => false;
   onChoose: () => void = (): void => {};
@@ -110,8 +111,9 @@ export struct ReaderPanelChoiceButton {
             .maxLines(this.systemFontScale >= 1.3 ? 2 : 1)
             .textOverflow({ overflow: TextOverflow.Ellipsis });
         }
-      }.justifyContent(FlexAlign.Center).hitTestBehavior(HitTestMode.None)
-        .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+      }.width(this.equalWidth ? '100%' : undefined)
+        .justifyContent(FlexAlign.Center).hitTestBehavior(HitTestMode.None)
+        .padding({ left: this.equalWidth ? 6 : 10, right: this.equalWidth ? 6 : 10, top: 5, bottom: 5 })
         .constraintSize({
           minWidth: 44,
           minHeight: resolveReaderPanelControlMetrics(this.systemFontScale).choiceVisualMinHeight,
@@ -123,6 +125,7 @@ export struct ReaderPanelChoiceButton {
         .scale(readerPressScale(this.pressedKey === 'choice', this.reduceMotion))
         .opacity(readerPressOpacity(this.pressedKey === 'choice', this.reduceMotion, this.available ? 1 : 0.45))
     }
+      .layoutWeight(this.equalWidth ? 1 : undefined)
       .id(this.buttonId)
       .accessibilityText(this.label)
       .accessibilityDescription(this.available ? '' : this.disabledReason)
@@ -154,7 +157,7 @@ export struct ReaderPanelMoreButton {
   aboutToDisappear(): void { this.rowPress.cancel(); }
 
   private pillHeight(): number {
-    return resolveReaderPanelControlMetrics(this.systemFontScale).morePillMinHeight;
+    return Math.max(32, resolveReaderPanelControlMetrics(this.systemFontScale).morePillMinHeight);
   }
 
   build() {
@@ -182,7 +185,8 @@ export struct ReaderPanelMoreButton {
         .opacity(readerPressOpacity(this.pressedKey === 'more', this.reduceMotion))
     }
       .id(this.buttonId.length > 0 ? this.buttonId : undefined)
-      .constraintSize({ minHeight: resolveReaderPanelControlMetrics(this.systemFontScale).moreTouchMinHeight })
+      .height(this.pillHeight())
+      .responseRegion(readerActionTouchRegion('100%', this.pillHeight()))
       .padding(0).backgroundColor(Color.Transparent)
       .onTouch((event: TouchEvent): void => { this.rowPress.observe(event, 'more', this.actionEnabled); })
       .enabled(this.actionEnabled)
@@ -322,17 +326,29 @@ export struct ReaderControlAppearanceContent {
   }
 
   private fontGridHorizontalInset(): number {
-    return 24;
+    // Card border (2vp) plus the card's own 12vp side padding on each edge.
+    return 26;
+  }
+
+  private fontItemHeight(): number {
+    return readerScaledBarHeight(34, 18, this.systemFontScale, 6);
   }
 
   private fontGridLayout(): ReaderAppearanceFontGridLayout {
-    return resolveReaderAppearanceFontGridLayout(
+    const layout = resolveReaderAppearanceFontGridLayout(
       this.availableWidth,
       this.measuredFontGridWidth,
       this.measuredForAvailableWidth,
       this.fontGridHorizontalInset(),
       this.systemFontScale,
     );
+    return {
+      gridWidth: layout.gridWidth,
+      columns: layout.columns,
+      itemWidth: layout.itemWidth,
+      itemHeight: this.fontItemHeight(),
+      gap: layout.gap,
+    };
   }
 
   private updateFontGridWidth(width: number): void {
@@ -421,15 +437,15 @@ export struct ReaderControlAppearanceContent {
     const metrics = resolveReaderPanelControlMetrics(this.systemFontScale);
     return this.systemFontScale >= 1.3
       ? Math.max(metrics.paperTileMinHeight, readerScaledBarHeight(44, 32, this.systemFontScale, 4))
-      : metrics.paperTileMinHeight;
+      : 38;
   }
 
   @Builder
   private Paper(theme: ReaderThemeDefinition) {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
-      Column({ space: 4 }) {
+      Column({ space: 3 }) {
         Stack()
-          .width(24)
+          .width('100%')
           .height(24)
           .backgroundColor(theme.swatch || theme.paperStart)
           .border({
@@ -454,7 +470,8 @@ export struct ReaderControlAppearanceContent {
         minHeight: this.paperTileHeight(),
       })
       .flexGrow(1)
-      .padding({ left: 2, right: 2, top: 4, bottom: 4 })
+      .padding({ left: 2, right: 2, top: 2, bottom: 2 })
+      .responseRegion(readerActionTouchRegion('100%', this.paperTileHeight()))
       .backgroundColor(Color.Transparent)
       .borderRadius(10)
       .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appScheme, 10, 10,
@@ -601,12 +618,13 @@ export struct ReaderControlAppearanceContent {
 
     Column({ space: 8 }) {
       this.Label('段首缩进')
-      Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(8) } }) {
+      Row({ space: 6 }) {
         ForEach(INDENTS, (indent: ReaderAppearanceIndent, index: number): void => {
           ReaderPanelChoiceButton({
             scheme: this.appScheme, label: ['无', '1字符', '2字符'][index],
             buttonId: 'reader-control-appearance-indent-' + indent,
             selected: this.snapshot.indent === indent, available: true, actionEnabled: this.actionable(),
+            equalWidth: true,
             inputCurrent: (): boolean => this.actionable(),
             onChoose: (): void => this.onIndentRequest(indent),
           })
@@ -620,32 +638,70 @@ export struct ReaderControlAppearanceContent {
         onChoose: (): void => this.onAlignmentRequest(this.snapshot.alignment),
       })
       this.Label('简繁转换')
-      Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(8) } }) {
+      Row({ space: 6 }) {
         ForEach(CONVERSIONS, (mode: ReaderChineseConversionMode, index: number): void => {
           ReaderPanelChoiceButton({
             scheme: this.appScheme, label: ['原文', '繁转简', '简转繁'][index],
             buttonId: 'reader-control-appearance-conversion-' + mode,
             selected: this.chineseConversionMode === mode, available: true, actionEnabled: this.actionable(),
+            equalWidth: true,
             inputCurrent: (): boolean => this.actionable(),
             onChoose: (): void => this.onChineseConversionChange(mode, this.chineseConversionIdentity),
           })
         }, (mode: ReaderChineseConversionMode): string => mode)
       }.width('100%')
       this.Label('翻页方式')
-      Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(8) } }) {
-        ForEach(TRANSITIONS, (style: ReaderPageTurnStyle): void => {
-          ReaderPanelChoiceButton({
-            scheme: this.appScheme, label: readerControlPageTurnOptionLabel(style),
-            buttonId: 'reader-control-appearance-pageTurn-' + style,
-            selected: this.pageTurnStyle === style,
-            available: isReaderPageTurnStyleAvailable(style) && (style !== 'simulation' || this.pageTurnSimulationAvailable),
-            disabledReason: '当前不可用',
-            actionEnabled: this.actionable(),
-            inputCurrent: (): boolean => this.actionable(),
-            onChoose: (): void => this.onPageTurnStyleChange(style),
-          })
-        }, (style: ReaderPageTurnStyle): string => style)
-      }.width('100%')
+      if (this.systemFontScale >= 1.3 || (this.availableWidth > 0 && this.availableWidth < 310)) {
+        Column({ space: 6 }) {
+          Row({ space: 6 }) {
+            ForEach(TRANSITIONS.slice(0, 3), (style: ReaderPageTurnStyle): void => {
+              ReaderPanelChoiceButton({
+                scheme: this.appScheme, label: readerControlPageTurnOptionLabel(style),
+                buttonId: 'reader-control-appearance-pageTurn-' + style,
+                selected: this.pageTurnStyle === style,
+                available: isReaderPageTurnStyleAvailable(style) && (style !== 'simulation' || this.pageTurnSimulationAvailable),
+                disabledReason: '当前不可用',
+                actionEnabled: this.actionable(),
+                equalWidth: true,
+                inputCurrent: (): boolean => this.actionable(),
+                onChoose: (): void => this.onPageTurnStyleChange(style),
+              })
+            }, (style: ReaderPageTurnStyle): string => style)
+          }.width('100%')
+          Row({ space: 6 }) {
+            ForEach(TRANSITIONS.slice(3), (style: ReaderPageTurnStyle): void => {
+              ReaderPanelChoiceButton({
+                scheme: this.appScheme, label: readerControlPageTurnOptionLabel(style),
+                buttonId: 'reader-control-appearance-pageTurn-' + style,
+                selected: this.pageTurnStyle === style,
+                available: isReaderPageTurnStyleAvailable(style) && (style !== 'simulation' || this.pageTurnSimulationAvailable),
+                disabledReason: '当前不可用',
+                actionEnabled: this.actionable(),
+                equalWidth: true,
+                inputCurrent: (): boolean => this.actionable(),
+                onChoose: (): void => this.onPageTurnStyleChange(style),
+              })
+            }, (style: ReaderPageTurnStyle): string => style)
+            Blank().layoutWeight(1)
+          }.width('100%')
+        }.width('100%')
+      } else {
+        Row({ space: 6 }) {
+          ForEach(TRANSITIONS, (style: ReaderPageTurnStyle): void => {
+            ReaderPanelChoiceButton({
+              scheme: this.appScheme, label: readerControlPageTurnOptionLabel(style),
+              buttonId: 'reader-control-appearance-pageTurn-' + style,
+              selected: this.pageTurnStyle === style,
+              available: isReaderPageTurnStyleAvailable(style) && (style !== 'simulation' || this.pageTurnSimulationAvailable),
+              disabledReason: '当前不可用',
+              actionEnabled: this.actionable(),
+              equalWidth: true,
+              inputCurrent: (): boolean => this.actionable(),
+              onChoose: (): void => this.onPageTurnStyleChange(style),
+            })
+          }, (style: ReaderPageTurnStyle): string => style)
+        }.width('100%')
+      }
     }
       .width('100%').padding(12)
       .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appScheme) })
@@ -729,7 +785,7 @@ export struct ReaderControlAppearanceContent {
           ForEach(READER_THEME_DEFINITIONS.slice(0, 8), (theme: ReaderThemeDefinition): void => { this.Paper(theme) },
             (theme: ReaderThemeDefinition): string => theme.id)
         }.width('100%')
-        Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(8) } }) {
+        Row({ space: 6 }) {
           ReaderPanelChoiceButton({
             scheme: this.appScheme, label: '设为日间主题',
             buttonId: 'reader-control-appearance-set-day-theme',
@@ -737,6 +793,7 @@ export struct ReaderControlAppearanceContent {
             available: findReaderTheme(this.snapshot.activeTheme)?.scheme === 'day',
             disabledReason: '仅支持将日间主题设为默认',
             actionEnabled: this.actionable(),
+            equalWidth: true,
             inputCurrent: (): boolean => this.actionable(),
             onChoose: (): void => this.onSetDayTheme(this.snapshot.activeTheme),
           })
@@ -747,6 +804,7 @@ export struct ReaderControlAppearanceContent {
             available: findReaderTheme(this.snapshot.activeTheme)?.scheme === 'night',
             disabledReason: '仅支持将夜间主题设为默认',
             actionEnabled: this.actionable(),
+            equalWidth: true,
             inputCurrent: (): boolean => this.actionable(),
             onChoose: (): void => this.onSetNightTheme(this.snapshot.activeTheme),
           })

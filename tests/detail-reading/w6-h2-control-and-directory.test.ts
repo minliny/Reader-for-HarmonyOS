@@ -56,20 +56,36 @@ test('control motion frame cache keeps home rail on the content slot and hides i
   assert.equal(moduleFrame.header.opacity, 0);
 });
 
-test('quick home clamps brightness rail to the left column height and host follows it', () => {
+test('quick home fills the full brightness slot and host binds the rail without geometry animation', () => {
   const quickHome = readSource('ReaderControlQuickHome.ets');
   const brightnessBlock = block(quickHome, /brightnessContentHeight\(\): number \{/, /\n  \}\n/);
-  assert.match(brightnessBlock, /Math\.min\(frameHeight, columnHeight\)/);
-  assert.match(brightnessBlock, /this\.host\.geometry\.brightnessFrame\(\)\.height/);
-  assert.match(brightnessBlock, /this\.homeContentMinimumHeight\(\)/);
-  assert.doesNotMatch(brightnessBlock, /return frameHeight;/);
+  assert.match(brightnessBlock, /return Math\.max\(0, this\.host\.geometry\.brightnessFrame\(\)\.height\);/);
+  assert.doesNotMatch(brightnessBlock, /Math\.min\(/);
+  assert.doesNotMatch(brightnessBlock, /homeContentMinimumHeight/);
+
+  // The left column grows its chapter card to close the slot: 76 + 10 + 128 = 214vp at 1.0x.
+  const slotBlock = block(quickHome, /homeChapterCardSlotHeight\(\): number \{/, /\n  \}\n/);
+  assert.match(slotBlock, /slotHeight - actionHeight - READER_CONTROL_HOME_SECTION_GAP - shortActionAllowance/);
+  assert.match(slotBlock, /Math\.max\(this\.homeChapterCardHeight\(\)/);
+  assert.match(quickHome, /this\.homeChapterCardSlotHeight\(\) \+ this\.homeMetric\('actionHeight', READER_CONTROL_HOME_QUICK_ACTION_HEIGHT\)/);
 
   const host = readSource('ReaderControlPanelHost.ets');
-  assert.match(host, /\.height\(this\.quickHome\.brightnessContentHeight\(\)\)/);
-  assert.match(host, /\.animation\(readerMotionAnimateParam\('reader\.control\.show', this\.currentFacts\(\)\.geometry\.reduceMotion\)\)/);
+  const brightnessHost = block(host, /private BaseDockControls\(/, /\n  build\(\)/);
+  assert.match(brightnessHost, /\.height\(\$\$\.frame\.brightness\.height\)/);
+  assert.doesNotMatch(brightnessHost, /brightnessContentHeight\(\)/);
+  assert.doesNotMatch(brightnessHost, /\.animation\(readerMotionAnimateParam\('reader\.control\.show'/);
+  assert.match(host, /cardHeight: this\.quickHome\.homeChapterCardSlotHeight\(\)/);
+
   const homeScroll = block(host, /private controlContent\(/, /\n  @Builder/);
   assert.match(homeScroll, /Scroll\(\) \{ this\.homeContent\(\$\$\); \}/);
   assert.match(homeScroll, /\.align\(Alignment\.TopStart\)/);
+});
+
+test('auto page and tts quick tabs stretch their three cards to the slot height', () => {
+  const autoPage = readSource('ReaderControlAutoPageIslandSection.ets');
+  assert.match(autoPage, /\}\.width\('100%'\)\.constraintSize\(\{ minHeight: '100%' \}\)\.justifyContent\(FlexAlign\.SpaceBetween\);/);
+  const tts = readSource('ReaderControlTtsContent.ets');
+  assert.match(tts, /\}\.width\('100%'\)\.constraintSize\(\{ minHeight: '100%' \}\)\.justifyContent\(FlexAlign\.SpaceBetween\)\s*\n\s*\.accessibilityLevel\(/);
 });
 
 test('catalog content drops extra horizontal padding and passes listPaddingX 0', () => {
@@ -159,8 +175,9 @@ test('auto page, navigation pill, and session capsule carry transitions', () => 
   assert.match(autoPage, /Stack\(\) \{ this\.Playback\(false\); \}\s*\.transition\(TransitionEffect\.OPACITY\.animation\(readerMotionAnimateParam\('reader\.module\.layer', this\.reducedMotion\)\)\)/);
 
   const navigation = readSource('ReaderControlModuleNavigation.ets');
-  const pillAnimations = navigation.match(/\.animation\(readerMotionAnimateParam\('app\.navigation\.pill', this\.reduceMotion\)\)/g) ?? [];
-  assert.ok(pillAnimations.length >= 2, 'expected active pill and label animations');
+  const pillAnimations = navigation.match(/\.animation\(readerPressAnimation\(this\.reduceMotion\)\)/g) ?? [];
+  assert.ok(pillAnimations.length >= 2, 'expected active pill and label press animations');
+  assert.doesNotMatch(navigation, /app\.navigation\.pill/);
 
   const capsule = readSource('ReaderSessionCapsule.ets');
   assert.match(capsule, /private capsuleTransition\(\): TransitionEffect/);
@@ -203,7 +220,10 @@ test('directory download symbol, focus ids, and cover backdrop decode size are f
 
   const hero = readSource('DetailCoverHeroStage.ets');
   assert.match(hero, /\.sourceSize\(this\.backdropSourceSize\(\)\)/);
+  assert.match(hero, /private backdropSourceSize\(\): ImageSourceSize \{/);
   const backdrop = block(hero, /private backdropSourceSize\(\): ImageSourceSize \{/, /\n  \}\n/);
-  assert.match(backdrop, /vp2px\(/);
-  assert.match(backdrop, /resolveDetailCoverDecodeSize/);
+  const backdropCode = backdrop.replace(/\/\/[^\n]*/g, '');
+  assert.doesNotMatch(backdropCode, /naturalRatio/);
+  assert.doesNotMatch(backdropCode, /sheetTop/);
+  assert.doesNotMatch(backdropCode, /scrollOffset/);
 });

@@ -648,8 +648,8 @@ test('QuickHome consumes narrowed document, directory entries and brightness fra
   assert.equal(owner.effectiveProgressPercent(), 77);
   paint.progressPreviewPercent = -1;
 
-  assert.equal(owner.brightnessContentHeight(), 160);
-  assert.equal(owner.brightnessTrackHeight(), 132);
+  assert.equal(owner.brightnessContentHeight(), 180);
+  assert.equal(owner.brightnessTrackHeight(), 152);
   geometry.brightnessFrame = () => ({ height: 140, opacity: 1 });
   assert.equal(owner.brightnessContentHeight(), 140);
   geometry.brightnessFrame = () => ({ height: -5, opacity: 0 });
@@ -679,7 +679,9 @@ test('QuickHome consumes narrowed document, directory entries and brightness fra
 
   const minHeight = owner.homeContentMinimumHeight();
   geometry.topBarVisible = () => false;
-  assert.equal(owner.homeContentMinimumHeight(), minHeight + 52);
+  // Hidden top bar adds the 52vp short-action allowance but the adaptive chapter slot shrinks 20vp
+  // (128 -> 108 floor) under the 180vp frame, so the content minimum grows by 32vp.
+  assert.equal(owner.homeContentMinimumHeight(), minHeight + 32);
   geometry.topBarVisible = () => true;
 
   assert.equal(owner.menuOccludesActions(), false);

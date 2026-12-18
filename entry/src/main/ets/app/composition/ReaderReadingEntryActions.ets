@@ -104,11 +104,14 @@ export class ReaderReadingEntryActions {
     this.openShelfEntry(book, 'resume');
   }
 
-  openShelfEntry(book: ShelfBook, intent: ReadingShelfEntryIntent, parent?: DetailReturnRoute): void {
+  openShelfEntry(book: ShelfBook, intent: ReadingShelfEntryIntent, parent?: DetailReturnRoute,
+    sourceNameOverride?: string): void {
     const owner = this.ports.runtime();
     if (owner === undefined) return;
+    const overrideName = sourceNameOverride?.trim();
     this.ports.entry().openShelfEntry(owner, book, intent, {
-      sourceName: (): string => this.ports.sourceName(book.sourceId, book.sourceName),
+      sourceName: (): string => overrideName !== undefined && overrideName.length > 0
+        ? overrideName : this.ports.sourceName(book.sourceId, book.sourceName),
       local: (selection: ShelfBook, resume: boolean): void => this.openLocalDetail(selection, resume, parent),
       remote: (input: RemoteReadingEntryInput): void => this.openRemoteDetail(input, parent),
     });
@@ -136,8 +139,7 @@ export class ReaderReadingEntryActions {
     const owner = this.ports.runtime();
     if (owner === undefined) return;
     const admitted = this.ports.entry().enterLocalDetail(owner, book, resume, (): ReadingEntryPorts => {
-      const route = this.prepareDetailRoute(owner, resume, parent);
-      if (download === undefined) this.ports.show(route);
+      this.prepareDetailRoute(owner, resume, parent, download === undefined);
       this.ports.search().host.visibilityChanged();
       return this.ports.entryPorts(owner);
     });
@@ -149,7 +151,7 @@ export class ReaderReadingEntryActions {
     const owner = this.ports.runtime();
     if (owner === undefined) return;
     const readGeneration = ++this.detailReadGeneration;
-    if (input.shelfSnapshot !== undefined && input.shelfSnapshot.contentKind === undefined) {
+    if (download !== undefined && input.shelfSnapshot !== undefined && input.shelfSnapshot.contentKind === undefined) {
       const route = this.navigation.snapshot(), mounting = this.ports.mounting();
       const current = (): boolean => this.ports.runtime() === owner && this.navigation.snapshot() === route &&
         this.ports.mounting() === mounting && readGeneration === this.detailReadGeneration;
@@ -183,10 +185,8 @@ export class ReaderReadingEntryActions {
     const admitted = this.ports.entry().enterRemoteDetail(owner,
       request,
       (projectKind: () => void, fallbackSeeds: RemoteReadingBookSeed[]): RemoteDetailOpening => {
-        const route = this.prepareDetailRoute(owner, resume, parent);
+        this.prepareDetailRoute(owner, resume, parent, download === undefined);
         projectKind();
-        // A download chapter uses the detail admission without opening that page.
-        if (download === undefined) this.ports.show(route);
         const search = this.ports.search();
         search.host.visibilityChanged();
         const candidates = search.admissionCandidates(input.seed, fallbackSeeds);
@@ -209,11 +209,16 @@ export class ReaderReadingEntryActions {
     this.startReading(owner, download.chapterIndex, undefined, download.mangaOfflineChapterId);
   }
 
-  private prepareDetailRoute(owner: ReaderRuntimeOwner, resume: boolean, parent?: DetailReturnRoute): 'bookshelf' | 'detail' {
+  private prepareDetailRoute(owner: ReaderRuntimeOwner, resume: boolean, parent?: DetailReturnRoute,
+    commitRoute: boolean = true): 'bookshelf' | 'detail' {
     this.navigation.returns.beginDetailEntry(parent);
     const origin = this.navigation.snapshot().route;
-    const generation = this.ports.advance();
     const route = this.navigation.returns.completeDetailEntry(origin, parent, resume);
+    // Commit the destination route before advancing so retirement and the route
+    // commit publish one navigation snapshot instead of two Index refreshes.
+    // Download chapters mount the reader directly and keep the downloads route until then.
+    if (commitRoute) this.navigation.show(route);
+    const generation = this.ports.advance();
     if (resume && route === 'bookshelf') this.shelfEntryNavigation = generation;
     this.shelfPreparing = route === 'bookshelf';
     this.ports.entry().finishReading(owner);

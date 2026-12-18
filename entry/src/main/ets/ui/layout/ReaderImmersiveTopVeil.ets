@@ -1,4 +1,5 @@
 import { readerAppColor } from '../foundation/ReaderAppColors';
+import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
 import { TYPE_APP_HOME_TITLE } from '../foundation/ReaderTypography';
 import { readerPageAreaLength } from './ReaderPageShell';
 import { ReaderTopBlurAttachment, ReaderTopBlurModifier } from './ReaderPageNativeAttributes';
@@ -15,7 +16,7 @@ export struct ReaderImmersiveTopContent {
   @Prop effects: boolean = false;
   @Prop translucentVeil: boolean = false;
   @Prop bottomBlurBand: number = 0;
-  @State private viewportHeight: number = 0;
+  @State private viewportHeight: number = readerWindowMetrics().windowRect.height;
   private readonly blurAttachment: ReaderTopBlurAttachment = new ReaderTopBlurAttachment();
   @BuilderParam content: () => void = this.emptyContent;
 

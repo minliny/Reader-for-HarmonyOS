@@ -5,6 +5,7 @@ import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback'
 import { ReaderDelayedRowPress, readerAnimatePress, readerPressOpacity, readerPressScale } from '../../../ui/foundation/ReaderPressMotion';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
+import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
 import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
@@ -69,12 +70,16 @@ export struct SharedDownloadBookCover {
 export struct SharedDownloadBookRow {
   @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @StorageProp('readerAppScheme') private scheme: string = 'day';
-  @ObjectLink model: DownloadBookRowModel;
+  @ObjectLink @Watch('syncReadyReveal') model: DownloadBookRowModel;
   @Prop selecting: boolean = false;
   @Prop selected: boolean = false;
   @Prop reduceMotion: boolean = false;
   @Prop @Watch('clearPress') scrollCancelSeq: number = 0;
   @State private pressed: boolean = false;
+  @State private smoothProgress: boolean = true;
+  private observedReady: boolean = false;
+  private mounted: boolean = false;
+  private revealGeneration: number = 0;
   private readonly rowPress = new ReaderDelayedRowPress((key: string): void => {
     readerAnimatePress(this.getUIContext(), this.reduceMotion, (): void => { this.pressed = key.length > 0; });
   });
@@ -82,8 +87,41 @@ export struct SharedDownloadBookRow {
   onOpen: () => void = (): void => {};
   onActions: () => void = (): void => {};
 
-  aboutToDisappear(): void { this.clearPress(); }
+  aboutToAppear(): void {
+    this.mounted = true;
+    this.observedReady = this.model.ready;
+    this.smoothProgress = this.observedReady;
+  }
+
+  aboutToDisappear(): void {
+    this.mounted = false;
+    this.revealGeneration += 1;
+    this.clearPress();
+  }
+
   private clearPress(): void { this.rowPress.cancel(); }
+
+  /** First hydration jumps from the 0% placeholder to real progress; skip its smoothing animation. */
+  private syncReadyReveal(): void {
+    const ready = this.model.ready;
+    if (ready && !this.observedReady) {
+      this.smoothProgress = false;
+      this.revealGeneration += 1;
+      const generation = this.revealGeneration;
+      try {
+        const context = this.getUIContext();
+        context.postFrameCallback(new ReaderPostLayoutFrame(context, (): void => {
+          if (!this.mounted || generation !== this.revealGeneration) return;
+          this.smoothProgress = true;
+        }));
+      } catch (_detached) {
+        this.smoothProgress = true;
+      }
+    } else if (!ready) {
+      this.smoothProgress = false;
+    }
+    this.observedReady = ready;
+  }
 
   private canOpen(): boolean { return !this.selecting || this.model.selectable; }
 
@@ -169,10 +207,10 @@ export struct SharedDownloadBookRow {
           .maxLines(this.systemFontScale >= 1.6 ? 2 : 1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .fontColor(readerAppColor('app.text.secondary', this.scheme));
-        if (downloadBookRowHasTrack(this.model.sourceId, this.model.contentKind)) {
+        if (this.model.ready && downloadBookRowHasTrack(this.model.sourceId, this.model.contentKind)) {
           Progress({ value: this.progressValue(), total: this.progressTotal(), type: ProgressType.Linear })
             .width('100%').height(DOWNLOAD_BOOK_ROW_TRACK_HEIGHT_VP)
-            .style({ strokeWidth: DOWNLOAD_BOOK_ROW_TRACK_HEIGHT_VP, enableSmoothEffect: !this.reduceMotion })
+            .style({ strokeWidth: DOWNLOAD_BOOK_ROW_TRACK_HEIGHT_VP, enableSmoothEffect: !this.reduceMotion && this.smoothProgress })
             .color(readerAppColor(this.model.jobStatus === 'failed' ? 'app.action.destructive' : 'TOK_PRIMARY_DARK', this.scheme))
             .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme));
         }
@@ -224,6 +262,7 @@ export struct SharedDownloadBookRow {
     .scale(readerPressScale(this.pressed, this.reduceMotion))
     .opacity(readerPressOpacity(this.pressed, this.reduceMotion))
     .border({ width: TOK_BORDER_W, color: readerAppColor(this.selecting && this.selected ? 'TOK_PRIMARY_BORDER' : 'TOK_LINE', this.scheme) })
+    .borderRadius(14)
     .onTouch((event: TouchEvent): void => { this.rowPress.observe(event, this.model.key, this.canOpen() && this.isCurrent()); })
     .onClick((): void => { if (this.canOpen() && this.isCurrent()) this.onOpen(); });
   }

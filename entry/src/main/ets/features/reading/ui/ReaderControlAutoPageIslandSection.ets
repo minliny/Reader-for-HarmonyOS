@@ -152,7 +152,7 @@ export struct ReaderControlAutoPageIslandSection {
         onCycleTimer: (): void => this.cycleIslandTimerPreset(),
         onOpenMore: (): void => { if (this.inputReady) this.onOpenMore(); },
       });
-    }.width('100%');
+    }.width('100%').constraintSize({ minHeight: '100%' }).justifyContent(FlexAlign.SpaceBetween);
   }
 
   @Builder

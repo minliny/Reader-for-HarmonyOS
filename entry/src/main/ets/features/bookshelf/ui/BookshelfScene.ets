@@ -1607,7 +1607,7 @@ export struct BookshelfScene {
       });
       ReaderBottomSheet({ visible: this.menuOpen, specId: 'bookshelf-book-action',
         surfaceWidth: resolveSheetSpec('bookshelf-book-action').maxWidth, scheme: this.scheme,
-        reduceMotion: this.reduceMotion, drainPendingClose: true,
+        reduceMotion: this.reduceMotion, drainPendingClose: true, hostTransientToast: true,
         nativeId: this.activeBook === undefined ? 'reader-bookshelf-more-sheet' : 'reader-bookshelf-book-action-sheet',
         onRequestClose: (): void => { this.menuOpen = false; },
         onClosed: (): void => {
@@ -1884,13 +1884,15 @@ export struct BookshelfDetailScene {
     }
   }
 
-  private detailInputCurrent(key: string): boolean {
+  private detailInputCurrent(key?: string): boolean {
     const identity = this.bodyPaint?.admissionIdentity;
+    const book = this.entry.book;
     return this.detailForeground() && identity !== undefined && identity === this.identity &&
-      this.entry.book !== undefined && bookIdentity(this.entry.book) === key && this.ports?.captureAction(identity)() === true;
+      book !== undefined && (key === undefined || bookIdentity(book) === key) &&
+      this.ports?.captureAction(identity)() === true;
   }
 
-  private captureDocumentSave(key: string): () => boolean {
+  private captureDocumentSave(key?: string): () => boolean {
     const current = this.ports?.captureDocumentSave?.(this.bodyPaint?.admissionIdentity ?? '');
     return current === undefined ? (): boolean => this.detailInputCurrent(key) :
       (): boolean => this.isActiveLane?.() !== false && current();
@@ -1901,7 +1903,8 @@ export struct BookshelfDetailScene {
   }
 
   @Builder private detailSurface() {
-    ForEach([bookIdentity(this.bodyBook!)], (key: string): void => {
+    // A stable surface key keeps LocalBookDetail mounted when candidate admission swaps sourceId/bookId.
+    ForEach(['bookshelf-detail'], (_key: string): void => {
       LocalBookDetail({
         book: this.bodyBook!, secondaryChrome: this.secondaryChrome,
         directoryFocusContext: this.foreground && this.laneActive ? 'detail' : this.directoryRetained ? 'directory' : 'inactive',
@@ -1923,30 +1926,30 @@ export struct BookshelfDetailScene {
         adding: this.bodyPaint!.adding,
         cancellingAdd: this.bodyPaint!.cancellingAdd,
         shelfMessage: this.bodyPaint!.shelfMessage,
-        isDetailActionCurrent: (): boolean => this.detailInputCurrent(key),
-        captureDocumentSave: (): (() => boolean) => this.captureDocumentSave(key),
+        isDetailActionCurrent: (): boolean => this.detailInputCurrent(),
+        captureDocumentSave: (): (() => boolean) => this.captureDocumentSave(),
         retainedShareFile: this.ports?.retainedShareFile,
         onContinue: this.ports?.openReading ?? (() => {}),
-        onSelectChapter: (chapterIndex: number): void => { if (this.detailInputCurrent(key)) this.ports?.openReading(chapterIndex); },
+        onSelectChapter: (chapterIndex: number): void => { if (this.detailInputCurrent()) this.ports?.openReading(chapterIndex); },
         onOpenDirectory: this.ports?.openDirectory ?? (() => {}),
         onRetryCatalog: this.ports?.retryCatalog ?? (() => {}),
         onOpenDownloads: this.ports?.openDownloads ?? (() => {}),
         onOpenGroup: (focusId: string): void => this.ports?.openGroup?.(this.bodyPaint!.admissionIdentity, focusId),
         onMoreBack: (handler: (() => boolean) | undefined, lease: string): void => {
-          if (handler === undefined || this.detailInputCurrent(key)) this.ports?.registerMoreBack?.(handler, lease);
+          if (handler === undefined || this.detailInputCurrent()) this.ports?.registerMoreBack?.(handler, lease);
         },
         onSwitchSource: this.ports?.openSourceSwitch ?? (() => {}),
         admissionIdentity: this.bodyPaint!.admissionIdentity,
         onRemove: (identity?: string): void => this.detail.request(identity),
         onCancelAdd: (identity?: string): void => this.detail.cancel(identity),
-        onBack: (): void => { if (this.detailInputCurrent(key)) this.ports?.back(); },
+        onBack: (): void => { if (this.detailInputCurrent()) this.ports?.back(); },
       })
         .width('100%').height('100%')
         .focusable(this.foreground && this.laneActive)
         .hitTestBehavior(this.foreground && this.laneActive ? HitTestMode.Default : HitTestMode.None)
         .customProperty('readerLayoutDebugExcluded', !this.foreground || !this.laneActive)
         .accessibilityLevel(this.foreground && this.laneActive ? 'auto' : 'no-hide-descendants');
-    }, (key: string): string => key);
+    }, (_key: string): string => _key);
   }
 }
 

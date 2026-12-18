@@ -36,10 +36,13 @@ import {
   setWebDavIncludeOriginals,
 } from './WebDavAutoBackupPreferences';
 import {
+  WebDavJournalCorruptError,
   type StoredWebDavConfig,
   type StoredWebDavState,
+  type WebDavConfigIntent,
   type WebDavConfiguration,
 } from './WebDavConfiguration';
+import { WebDavRecordFormatError } from './WebDavCredentialStore';
 import {
   buildWebDavAuthorization,
   DEFAULT_WEBDAV_DIRECTORY,
@@ -83,12 +86,21 @@ export class SyncLibraryBackupCoordinator {
   async libraryBackupConfiguration(): Promise<SyncLibraryBackupConfiguration> {
     try {
       this.assertOwner();
-      const pendingConfig = await this.credentials.reconcileConfigIntent((): boolean => this.isOwner());
-      const saved = await this.credentials.loadSerializedState();
+      const pendingConfig = await this.reconcileLibraryConfigIntent();
+      const saved = await this.loadLibraryConfigState();
       const identity = libraryProviderIdentity(saved);
       const backupPasswordMissing = saved.config !== null && saved.config.backupPassword.length === 0;
-      const configNeedsOriginal = pendingConfig !== undefined &&
-        !await this.credentials.canContinueConfigIntent(pendingConfig.operationId);
+      let configNeedsOriginal = false;
+      if (pendingConfig !== undefined) {
+        try {
+          configNeedsOriginal = !await this.credentials.canContinueConfigIntent(pendingConfig.operationId);
+        } catch (error) {
+          if (!(error instanceof SyntaxError || error instanceof WebDavRecordFormatError)) throw error;
+          hilog.warn(0x5244, 'Reader', 'WebDAV config intent payload unreadable, treating as unavailable: %{private}s',
+            syncFailureMessage(error));
+          configNeedsOriginal = true;
+        }
+      }
       let autoBackupFrequency: WebDavAutoBackupFrequency = 'off';
       let includeOriginals = false;
       try {
@@ -115,6 +127,28 @@ export class SyncLibraryBackupCoordinator {
     } catch (error) {
       hilog.warn(0x5244, 'Reader', 'WebDAV library configuration load failed: %{private}s', syncFailureMessage(error));
       throw error;
+    }
+  }
+
+  private async reconcileLibraryConfigIntent(): Promise<WebDavConfigIntent | undefined> {
+    try {
+      return await this.credentials.reconcileConfigIntent((): boolean => this.isOwner());
+    } catch (error) {
+      if (!(error instanceof WebDavJournalCorruptError)) throw error;
+      hilog.warn(0x5244, 'Reader', 'WebDAV config intent corrupt and quarantined, retrying reconcile once: %{private}s',
+        syncFailureMessage(error));
+    }
+    return await this.credentials.reconcileConfigIntent((): boolean => this.isOwner());
+  }
+
+  private async loadLibraryConfigState(): Promise<StoredWebDavState> {
+    try {
+      return await this.credentials.loadSerializedState();
+    } catch (error) {
+      if (!(error instanceof SyntaxError || error instanceof WebDavRecordFormatError)) throw error;
+      hilog.warn(0x5244, 'Reader', 'WebDAV state unreadable, falling back to unconfigured: %{private}s',
+        syncFailureMessage(error));
+      return { config: null };
     }
   }
 

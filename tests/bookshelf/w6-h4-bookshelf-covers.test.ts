@@ -85,7 +85,7 @@ test('W6-H4 filter option groups receive real available width and paper context 
   assert.doesNotMatch(bookshelfScene, /availableWidth: \$\$\.inline \? this\.filterAxisChipsWidth\(\) : 0/);
   assert.match(bookshelfScene, /availableWidth: \$\$\.inline \? this\.filterAxisChipsWidth\(\) : this\.filterCardContentWidth\(\)/);
   assert.doesNotMatch(librarySearch, /availableWidth: \$\$\.horizontalAxis \? this\.inlineFilterChipsWidth\(\) : 0/);
-  assert.match(librarySearch, /availableWidth: \$\$\.horizontalAxis \? this\.inlineFilterChipsWidth\(\) :/);
+  assert.match(librarySearch, /availableWidth: \$\$\.surfaceContext === 'paper'\s*\?\s*this\.sheetFilterFormWidth\(\)\s*:\s*\(\$\$\.horizontalAxis\s*\?\s*this\.inlineFilterChipsWidth\(\)\s*:\s*Math\.max\(0, searchFilterContentWidth\(this\.viewport\.width, this\.expandedLayout, TOK_BORDER_W\)\)\),/);
   assert.match(librarySearch, /surfaceContext: \$\$\.surfaceContext/);
   assert.match(librarySearch, /this\.filters\(\{ opening, horizontalAxis: false, surfaceContext: 'paper' \}\)/);
   assert.match(librarySearch, /this\.filters\(\{ opening, horizontalAxis: this\.inlineFilterAxis\(\), surfaceContext: 'card' \}\)/);

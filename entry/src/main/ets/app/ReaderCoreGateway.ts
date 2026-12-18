@@ -248,7 +248,7 @@ export class ReaderCoreGateway {
     if (sourceName !== undefined) {
       const name = sourceName.trim();
       decoded.sourceName = name.length > 0 && name !== decoded.sourceId.trim() &&
-        !/^[a-z][a-z0-9+.-]*:/i.test(name) && !/^www\./i.test(name)
+        !/^https?:\/\//i.test(name) && !/^www\./i.test(name)
         ? name : '书源名称暂不可用';
     }
     if (kind !== undefined) {

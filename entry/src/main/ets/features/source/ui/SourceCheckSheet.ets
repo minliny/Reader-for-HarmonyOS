@@ -150,6 +150,7 @@ struct SourceCheckConfigChip {
 @Component
 struct SourceCheckRowView {
   @StorageProp('readerSystemFontScale') private fontScale: number = 1;
+  @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
   @Prop row: SourceCheckSheetRow;
   @Prop @Watch('clearPress') scrollCancelSeq: number = 0;
   @State private pressed: boolean = false;
@@ -169,6 +170,12 @@ struct SourceCheckRowView {
 
   private clearPress(): void {
     this.rowPress.cancel();
+  }
+
+  private compactStatusBadge(): boolean {
+    this.metricsRevision;
+    const width = ReaderWindowCoordinator.metrics().windowRect.width;
+    return !this.row.enabled || this.fontScale >= 1.15 || (width > 0 && width < 360);
   }
 
   private statusBadgeFor(status: string): ReaderStatusBadgeStatus {
@@ -288,7 +295,7 @@ struct SourceCheckRowView {
           status: this.statusBadgeFor(this.row.status),
           text: this.row.detail,
           label: this.row.detail,
-          minWidth: 96,
+          minWidth: this.compactStatusBadge() ? 72 : 84,
         }).flexShrink(0);
         if (this.row.batchMode && this.row.done) {
           ReaderSymbolIcon({

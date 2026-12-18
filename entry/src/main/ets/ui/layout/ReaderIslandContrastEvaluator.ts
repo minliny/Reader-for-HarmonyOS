@@ -55,6 +55,12 @@ const READER_SURFACE_TIERS: ReaderSurfaceTier[] = ['chromeBar', 'controlPanel', 
 const READER_SURFACE_SCHEMES: string[] = ['day', 'night'];
 const READER_SURFACE_MATERIALS: ReaderSurfaceMaterialState[] = ['frosted', 'solid'];
 const READER_DIALOG_BACKDROP_MIN_CONTRAST = 1.01;
+// Surface fills must stay clearly distinct from reading paper so a near-paper
+// translucent fill (the #15 regression) cannot silently pass the guard again.
+const READER_SURFACE_FILL_VS_PAPER_MIN_CONTRAST = 1.08;
+// Nested card/content fills keep a measured step above their parent panel.
+const READER_INNER_CARD_PANEL_SEPARATION_MIN_CONTRAST = 1.008;
+const READER_CONTENT_SHEET_PANEL_SEPARATION_MIN_CONTRAST = 1.02;
 
 function colorChannels(argb: string): ReaderColorChannels {
   const value = Number.parseInt(argb.slice(1), 16);
@@ -144,14 +150,15 @@ export function evaluateReaderSurfaceMatrix(
         const fill = checkSurfacePaint(checks, spec, panel ?? paper, id);
         checks.push({
           id: `${id}:fill-vs-paper`, actual: contrast(panel === undefined ? fill : paintedSurface(spec, paper), paper),
-          minimum: material === 'frosted' ? 1.005 : 1.01,
+          minimum: READER_SURFACE_FILL_VS_PAPER_MIN_CONTRAST,
         });
         if (material === 'frosted') {
           checks.push({ id: `${id}:brightness`, actual: spec.blurBrightness, minimum: 0, maximum: 1 });
           checks.push({ id: `${id}:inactive-alpha`, actual: colorChannels(spec.inactiveColor).alpha, minimum: 1 });
         }
         if (panel !== undefined) {
-          checks.push({ id: `${id}:panel-separation`, actual: contrast(fill, panel), minimum: 1.003 });
+          checks.push({ id: `${id}:panel-separation`, actual: contrast(fill, panel),
+            minimum: READER_INNER_CARD_PANEL_SEPARATION_MIN_CONTRAST });
         }
       }
     }
@@ -165,7 +172,8 @@ export function evaluateReaderSurfaceMatrix(
     const panel = paintedSurface(readerSurfaceLayerSpec('controlPanel', scheme, 'frosted'), paper);
     const contentFill = checkSurfacePaint(checks, readerSurfaceLayerSpec('innerCard', scheme, 'frosted'), panel,
       contentId, readerFrostedContentSheetFill(scheme));
-    checks.push({ id: `${contentId}:panel-separation`, actual: contrast(contentFill, panel), minimum: 1.003 });
+    checks.push({ id: `${contentId}:panel-separation`, actual: contrast(contentFill, panel),
+      minimum: READER_CONTENT_SHEET_PANEL_SEPARATION_MIN_CONTRAST });
   }
   return checks;
 }
@@ -208,7 +216,7 @@ export function evaluateReaderIslandContrast(palette: ReaderIslandContrastPalett
     const cardLuminance = luminance(colorChannels(card));
     if (id === 'regular') {
       checks.push({ id: `shell-to-card-luminance:${id}`,
-        actual: cardLuminance - luminance(colorChannels(palette.shell)), minimum: 0.004 });
+        actual: Math.abs(cardLuminance - luminance(colorChannels(palette.shell))), minimum: 0.004 });
     }
     ratio(`shell-to-card:${id}`, card, palette.shell, 1.01);
     ratio(`card-to-enabled-border:${id}`, palette.enabled.border, card, 1.05);

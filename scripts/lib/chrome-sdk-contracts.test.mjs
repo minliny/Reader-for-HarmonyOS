@@ -886,7 +886,7 @@ test('the adaptive detail cover uses native decoding and original pixel dimensio
   expectCall(sizing.arguments[0], 'vp2px', 'ui');
   expectCall(sizing.arguments[1], 'vp2px', 'ui');
   assert.deepEqual(sizing.arguments.map(argument => argument.getText()),
-    ['ui.vp2px(this.coverWidth)', 'ui.vp2px(this.coverHeight)', 'this.naturalRatio']);
+    ['ui.vp2px(width)', 'ui.vp2px(height)', '0']);
 
   const complete = modifier(cover, 'onComplete')[0];
   const callback = one(descendants(complete, node => ts.isCallExpression(node) &&
@@ -2166,8 +2166,10 @@ test('directory and source vertical scroll containers unify on scrollBar(BarStat
     'features/reading/ui/ReaderControlDirectoryContent.ets',
     'features/reading/ui/ReaderDirectoryRules.ets',
     'features/source/ui/SourceCheckReportsView.ets',
-    'features/source/ui/SourceLoginOverlay.ets',
   ];
+  const loginTree = parse('entry/src/main/ets/features/source/ui/SourceLoginOverlay.ets');
+  assert.equal(descendants(loginTree, node => ts.isIdentifier(node) && node.text === 'ReaderDialogSurface').length >= 1, true);
+  assert.equal(descendants(loginTree, node => ts.isCallExpression(node) && node.expression.getText() === 'List').length, 0);
   for (const rel of scrollFiles) {
     const tree = parse(`entry/src/main/ets/${rel}`);
     const scrollBarCalls = descendants(tree, node => ts.isCallExpression(node) &&
@@ -2854,16 +2856,23 @@ test('P1-D #14 & #15: ReaderStandardPage scales classic fallback header height a
   assert.equal(manageSymbolArgs[0].text, 'edit',
     'Normal-state manage action must use the edit symbol (square_and_pencil)');
 
-  for (const selectId of ["'reader-download:select-all'", "'reader-download:manage-cancel'"]) {
-    const obj = actionObjects.find(o =>
-      o.properties.some(p => ts.isPropertyAssignment(p) && p.name.getText() === 'id' && p.initializer.getText() === selectId));
-    assert.ok(obj !== undefined, `headerActions must define ${selectId}`);
-    assert.equal(
-      obj.properties.some(p => ts.isPropertyAssignment(p) && p.name.getText() === 'borderless' && p.initializer.kind === ts.SyntaxKind.TrueKeyword),
-      false,
-      `Selecting-state action ${selectId} must use the capsule outline instead of borderless: true`,
-    );
-  }
+  const selectObj = actionObjects.find(o =>
+    o.properties.some(p => ts.isPropertyAssignment(p) && p.name.getText() === 'id' && p.initializer.getText() === "'reader-download:select-all'"));
+  assert.ok(selectObj !== undefined, "headerActions must define 'reader-download:select-all'");
+  assert.equal(
+    selectObj.properties.some(p => ts.isPropertyAssignment(p) && p.name.getText() === 'borderless' && p.initializer.kind === ts.SyntaxKind.TrueKeyword),
+    true,
+    "Selecting-state action 'reader-download:select-all' must use borderless: true",
+  );
+  assert.equal(
+    actionObjects.some(o => o.properties.some(p => ts.isPropertyAssignment(p) && p.name.getText() === 'id' && p.initializer.getText() === "'reader-download:manage-cancel'")),
+    false,
+    "Selecting-state headerActions must move '取消' to PageBackBar leading action instead of trailing pill",
+  );
+  const pageHeaderBody = method(downloadFile, 'pageHeader', 'SharedDownloadScene');
+  const pageHeaderBar = one(components(pageHeaderBody, 'PageBackBar'), 'PageBackBar in SharedDownloadScene.pageHeader');
+  assert.match(property(pageHeaderBar.arguments[0], 'backFocusId').getText(), /'reader-download:manage-cancel'/);
+  assert.match(property(pageHeaderBar.arguments[0], 'leadingActionLabel').getText(), /'取消'/);
 
   const trailingBody = method(downloadFile, 'headerTrailing', 'SharedDownloadScene');
   const manageBtn = one(components(trailingBody, 'ReaderButton').filter(btn =>

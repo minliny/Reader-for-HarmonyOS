@@ -233,6 +233,7 @@ export struct SharedDownloadSheetContent {
           .fontColor(readerAppColor('TOK_MUTED', this.scheme));
         ReaderOptionGroup({
           variant: 'chips',
+          compact: true,
           surfaceContext: 'paper',
           choices: FILTER_STATE_CHOICES,
           selectedId: this.filterState,
@@ -247,6 +248,7 @@ export struct SharedDownloadSheetContent {
           .fontColor(readerAppColor('TOK_MUTED', this.scheme));
         ReaderOptionGroup({
           variant: 'chips',
+          compact: true,
           surfaceContext: 'paper',
           choices: FILTER_TYPE_CHOICES,
           selectedId: this.filterType,
@@ -286,6 +288,7 @@ export struct SharedDownloadSheetContent {
           SharedDownloadMetricLine({ label: '缓存上限', value: formatDownloadStorageBytes(this.policy?.capacityBytes) });
           ReaderOptionGroup({
             variant: 'chips',
+            compact: true,
             surfaceContext: 'paper',
             choices: STORAGE_LIMIT_CHOICES,
             selectedId: this.selectedLimitId(),
@@ -302,6 +305,7 @@ export struct SharedDownloadSheetContent {
           SharedDownloadMetricLine({ label: '自动清理', value: this.policy?.expiryDays + ' 天' });
           ReaderOptionGroup({
             variant: 'chips',
+            compact: true,
             surfaceContext: 'paper',
             choices: STORAGE_EXPIRY_CHOICES,
             selectedId: this.selectedExpiryId(),

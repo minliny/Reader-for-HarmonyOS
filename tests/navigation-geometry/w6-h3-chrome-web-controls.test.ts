@@ -8,9 +8,7 @@ import {
 } from '../../entry/src/main/ets/app/InteractiveHostCapabilityAdapter.ts';
 import { readerCoreRequestTimeoutMs } from '../../entry/src/main/ets/app/ReaderCoreRequestTimeout.ts';
 import {
-  OPTION_STACKED_GAP,
   resolveStackedOptionColumnCount,
-  resolveStackedOptionColumnWidth,
 } from '../../entry/src/main/ets/ui/controls/ReaderOptionGroupGeometry.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..', '..');
@@ -203,8 +201,9 @@ test('W6-H3 source back preview signal forwards sourceTools modals with route-sp
   assert.match(callback, /if \(openingCurrent && \(!blocked \|\| identityCurrent\)\) input\.actions\.setSourceBackBlocked\(blocked\);/);
 });
 
-test('W6-H3 stacked option groups use equal-width columns instead of label-sized chips', () => {
+test('W7-H2 #13: option groups keep compact content-sized chips and stacked rows within the host width', () => {
   const group = readEts('entry/src/main/ets/ui/controls/ReaderOptionGroup.ets');
+  assert.match(group, /@Prop\s+compact:\s*boolean\s*=\s*false;/);
   assert.match(group, /private stackedColumnCount\(\): number/);
   assert.match(group, /private stackedRows\(\): StackedOptionSlot\[\]\[\]/);
   assert.match(group, /Blank\(\)\.layoutWeight\(1\)/);
@@ -212,14 +211,28 @@ test('W6-H3 stacked option groups use equal-width columns instead of label-sized
   assert.equal(group.includes('layoutWeight(0)'), false);
   assert.match(group, /\.layoutWeight\(1\)\s*\.padding\(\{ left: stacked \? 12 : 8/);
 
+  const compactStart = group.indexOf('private compactChipButton(');
+  const compactEnd = group.indexOf('private chipsRow()', compactStart);
+  assert.ok(compactStart > 0 && compactEnd > compactStart);
+  const compactButton = group.slice(compactStart, compactEnd);
+  assert.equal(compactButton.includes('.layoutWeight('), false,
+    'Compact chips must size to content instead of filling the row');
+  assert.match(compactButton, /\.padding\(\{ left: 10, right: 10, top: 4, bottom: 4 \}\)/);
+  assert.match(compactButton, /\.constraintSize\(\{ minWidth: 44, minHeight: this\.chipHeight\(false\) \}\)/);
+  assert.match(compactButton, /\.responseRegion\(readerUnionTouchRegion\('100%', this\.chipHeight\(false\)\)\)/);
+  assert.match(group, /Flex\(\{ wrap: FlexWrap\.Wrap, alignItems: ItemAlign\.Center,\s*space: \{ main: LengthMetrics\.vp\(8\), cross: LengthMetrics\.vp\(6\) \} \}\)/);
+  assert.equal(group.includes('stackedTrackWidth'), false,
+    'Stacked mode must never size itself from computed column widths');
+  assert.equal(group.includes('stackedColumnsWidth'), false);
+  assert.match(group, /\.width\(this\.controlWidth > 0 \? this\.controlWidth : '100%'\)/);
+
   assert.equal(resolveStackedOptionColumnCount(0, 1), 2);
   assert.equal(resolveStackedOptionColumnCount(240, 1), 2);
-  assert.equal(resolveStackedOptionColumnCount(320, 1), 2);
+  assert.equal(resolveStackedOptionColumnCount(261, 1), 2);
+  assert.equal(resolveStackedOptionColumnCount(262, 1), 3);
+  assert.equal(resolveStackedOptionColumnCount(320, 1), 3);
   assert.equal(resolveStackedOptionColumnCount(360, 1), 3);
   assert.equal(resolveStackedOptionColumnCount(680, 1.75), 3);
-  assert.equal(resolveStackedOptionColumnWidth(0, 2), 0);
-  assert.equal(resolveStackedOptionColumnWidth(320, 2), Math.floor((320 - OPTION_STACKED_GAP) / 2));
-  assert.equal(resolveStackedOptionColumnWidth(360, 3), Math.floor((360 - OPTION_STACKED_GAP * 2) / 3));
 });
 
 test('W6-H3 StatusBadge minWidth contract and download confirmation surface spec', () => {

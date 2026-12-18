@@ -1102,7 +1102,7 @@ test('download rows use in-place @ObjectLink models, stable track geometry, and 
   const read = (relative: string): string => fs.readFileSync(path.join(ETS_ROOT, relative), 'utf8');
 
   const bookRow = read('features/downloads/ui/SharedDownloadBookRow.ets');
-  assert.match(bookRow, /@ObjectLink\s+model:\s*DownloadBookRowModel\b/);
+  assert.match(bookRow, /@ObjectLink\s+(?:@Watch\([^)]+\)\s+)?model:\s*DownloadBookRowModel\b/);
   assert.match(bookRow, /\bdownloadBookRowHasTrack\s*\(/);
   assert.match(bookRow, /\bDOWNLOAD_BOOK_ROW_TRACK_HEIGHT_VP\b/);
   assert.match(bookRow, /\.maxLines\s*\(\s*this\.systemFontScale\s*>=\s*1\.6\s*\?\s*2\s*:\s*1\s*\)/);

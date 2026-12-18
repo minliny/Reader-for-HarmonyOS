@@ -510,8 +510,17 @@ export class WebDavConfiguration {
     const raw = await this.readFile(path, 'WebDAV original intent cannot be read; retained');
     let disk: WebDavConfigIntent | undefined;
     if (raw !== undefined) {
+      if (raw.length === 0) {
+        // A historical 0-byte intent file carries no intent; retire it in place
+        // instead of quarantining and blocking the first configuration open.
+        this.logLoadFailure('empty_config_intent_retired', 'bytes=0');
+        await this.writeSnapshot(path, CONFIG_INTENT_RETIRED);
+        this.warmPath = path;
+        this.warmIntent = undefined;
+        return undefined;
+      }
       try {
-        if (raw.length === 0 || raw.length > 512) throw new WebDavRecordFormatError('WebDAV fixed intent metadata invalid');
+        if (raw.length > 512) throw new WebDavRecordFormatError('WebDAV fixed intent metadata invalid');
         const value = this.decodeFile<WebDavConfigIntent & HeadShape>(raw, 'WebDAV original intent format invalid');
         if (value?.version === 1 && value.cleared === true &&
           value.operationId === undefined && value.payloadHash === undefined) {
@@ -583,7 +592,10 @@ export class WebDavConfiguration {
       const state = previous.value;
       if (!previous.corrupt && state.config !== null && intent.previousOperationId !== undefined &&
         (state.saveOperationId !== intent.previousOperationId || state.savePayloadHash !== intent.previousPayloadHash)) {
-        throw new Error('WebDAV previous immutable configuration changed');
+        // An orphaned legacy head binding has no matching ciphertext; clean it
+        // up so a fresh save can overwrite the stale head without deadlocking.
+        this.logLoadFailure('finish_previous_head_mismatch',
+          `opMatch=${state.saveOperationId === intent.previousOperationId},hashMatch=${state.savePayloadHash === intent.previousPayloadHash}`);
       }
       this.assertAdmission(current);
       if (previous.corrupt || state.config !== null) await this.credentials.remove(priorAlias, evidence);

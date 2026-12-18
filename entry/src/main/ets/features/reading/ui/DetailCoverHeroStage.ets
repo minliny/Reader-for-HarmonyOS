@@ -7,6 +7,10 @@ import { resolveDetailCoverBackdropHeight, resolveDetailCoverDecodeSize, resolve
 
 const COVER_CORNER_RADIUS = 14;
 const BACKDROP_BLUR = 32;
+// Upper bounds of the hero cover slot; decoding to this fixed box never follows naturalRatio.
+const COVER_DECODE_MAX_WIDTH_VP = 188;
+const COVER_DECODE_MIN_HEIGHT_VP = 188;
+const COVER_DECODE_HEIGHT_RATIO = 0.32;
 
 @Component
 export struct DetailClippedCover {
@@ -23,7 +27,11 @@ export struct DetailClippedCover {
 
   private decodeSize(): ImageSourceSize {
     const ui = this.getUIContext();
-    const size = resolveDetailCoverDecodeSize(ui.vp2px(this.coverWidth), ui.vp2px(this.coverHeight), this.naturalRatio);
+    const metrics = readerWindowMetrics();
+    // A fixed decode box: naturalRatio, sheetTop and scrollOffset never re-decode the PixelMap mid-transition.
+    const width = COVER_DECODE_MAX_WIDTH_VP * 2;
+    const height = Math.max(COVER_DECODE_MIN_HEIGHT_VP, metrics.windowRect.height * COVER_DECODE_HEIGHT_RATIO) * 2;
+    const size = resolveDetailCoverDecodeSize(ui.vp2px(width), ui.vp2px(height), 0);
     // ArkUI accepts vp and converts to physical pixels before decoding.
     return { width: ui.px2vp(size.width), height: ui.px2vp(size.height) };
   }
@@ -86,9 +94,11 @@ export struct DetailCoverHeroStage {
 
   private backdropSourceSize(): ImageSourceSize {
     const ui = this.getUIContext();
-    const height = Math.max(1, resolveDetailCoverBackdropHeight(this.geometry.sheetTop, this.scrollOffset, this.motion()));
-    const width = Math.max(1, readerWindowMetrics().windowRect.width);
-    const size = resolveDetailCoverDecodeSize(ui.vp2px(width), ui.vp2px(height), this.naturalRatio);
+    const metrics = readerWindowMetrics();
+    // Fixed window-sized decode target: sheetTop, scrollOffset and naturalRatio never re-decode the backdrop.
+    const width = Math.max(1, metrics.windowRect.width);
+    const height = Math.max(1, metrics.windowRect.height);
+    const size = resolveDetailCoverDecodeSize(ui.vp2px(width), ui.vp2px(height), 0);
     // ArkUI accepts vp and converts to physical pixels before decoding.
     return { width: ui.px2vp(size.width), height: ui.px2vp(size.height) };
   }

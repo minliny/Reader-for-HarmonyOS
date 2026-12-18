@@ -376,6 +376,9 @@ export class ReadingEntryHost {
     let shelf = input.shelfSnapshot;
     let group = false;
     try {
+      // Let the committed detail route paint its first frame before heavy admission RPCs start.
+      await this.yieldForDetailAdmission();
+      if (!current()) return;
       if (untypedShelf || (input.fromSearch && shelf === undefined)) {
         const membership = lease.membership();
         shelf = await new ReaderCoreGateway(this.runtime).loadShelfBook(seed.sourceId, seed.bookId, current);
@@ -497,6 +500,9 @@ export class ReadingEntryHost {
         sourceVersion: book.sourceVersion,
       } : undefined);
     const scope = this.begin(lease, book, inBookshelf, '', seed, session, toc, undefined, false);
+    if (book.sourceId !== LOCAL_SOURCE_ID && bookshelfSourceNameNeedsLookup(book.sourceId, book.sourceName)) {
+      void this.resolveSourceName(session, scope, lease);
+    }
     const directory = this.directoryHost();
     if (this.isCurrent(scope, lease)) lease.bookmarkAdmission?.(directory?.bookmarkWriteEnabled() ?? false);
   }
@@ -1095,13 +1101,16 @@ export class ReadingEntryHost {
     this.publish(scope, lease);
   }
 
-  private async resolveSourceName(session: RemoteReadingSession, scope: number, lease: ReadingEntryLease): Promise<void> {
-    const sourceId = session.identity.sourceId;
+  private async resolveSourceName(session: RemoteReadingSession | undefined, scope: number, lease: ReadingEntryLease): Promise<void> {
+    const sourceId = session?.identity.sourceId ?? this.state.book?.sourceId;
+    const bookId = session?.identity.bookId ?? this.state.book?.bookId;
+    if (sourceId === undefined || bookId === undefined || sourceId === LOCAL_SOURCE_ID) return;
     const entryCurrent = (): boolean => this.isCurrent(scope, lease);
+    const sessionMatches = (): boolean => session === undefined || this.sameBook(this.state.session, session.identity);
     const current = (): boolean => {
       const book = this.state.book;
-      return entryCurrent() && this.sameBook(this.state.session, session.identity) &&
-        book !== undefined && book.sourceId === sourceId && book.bookId === session.identity.bookId &&
+      return entryCurrent() && sessionMatches() &&
+        book !== undefined && book.sourceId === sourceId && book.bookId === bookId &&
         bookshelfSourceNameNeedsLookup(sourceId, book.sourceName);
     };
     if (!current()) return;
@@ -1120,6 +1129,12 @@ export class ReadingEntryHost {
     return this.isCurrent(intent.scopeId, intent.lease) && intent.sessionGeneration === this.state.sessionGeneration &&
       intent.lease.projectionAllowed() && this.state.book !== undefined && this.state.book.sourceId !== LOCAL_SOURCE_ID &&
       !intent.lease.membership().blocked && !this.state.candidateAdmissionActive && !this.state.candidateAdmissionFailed;
+  }
+
+  private yieldForDetailAdmission(): Promise<void> {
+    return new Promise<void>((resolve: () => void): void => {
+      setTimeout((): void => { resolve(); }, 0);
+    });
   }
 
   private isCurrent(scope: number, lease: ReadingEntryLease): boolean {

@@ -860,11 +860,10 @@ export struct ReaderControlPanel {
   @Builder
   private BaseDockControls($$: ReaderPanelFrameProps) {
     Stack({ alignContent: Alignment.TopStart }) { ReaderControlBrightnessRail({ quick: this.quickHome }) }
-      .width($$.frame.brightness.width).height(this.quickHome.brightnessContentHeight())
+      .width($$.frame.brightness.width).height($$.frame.brightness.height)
       .position({ x: $$.frame.brightness.x, y: $$.frame.brightness.y })
       .clip(true)
       .opacity($$.frame.brightness.opacity)
-      .animation(readerMotionAnimateParam('reader.control.show', this.currentFacts().geometry.reduceMotion))
       .hitTestBehavior(this.surfaceActive(false) && this.currentFacts().geometry.temporary.layer === '' &&
         $$.frame.brightness.opacity > 0 ? HitTestMode.Default : HitTestMode.None)
     Stack({ alignContent: Alignment.TopStart }) { this.moduleNavBar() }
@@ -961,7 +960,7 @@ export struct ReaderControlPanel {
       chapterTitle: this.currentFacts().document.chapterTitle,
       titleHeight: Math.min(this.quickHome.chapterTitleLaneHeight(), this.quickHome.chapterTitleHeight()),
       titleLaneHeight: this.quickHome.chapterTitleLaneHeight(),
-      cardHeight: this.quickHome.homeChapterCardHeight(),
+      cardHeight: this.quickHome.homeChapterCardSlotHeight(),
       totalChapters: this.currentFacts().document.totalChapters,
       readableChapterPosition: this.currentFacts().document.readableChapterPosition,
       menuOccludesActions: this.topBarOwner.menuVisible() || this.currentFacts().geometry.temporary.layer !== '',

@@ -87,6 +87,8 @@ export struct ReaderRouteStackSurface {
   private navigationPreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
   @Prop @Watch('onRouteChanged') route: ReaderRouteSurfaceKey = 'settings';
   @Prop surfaceId: string = '';
+  // Horizontal primary tab order; empty for side-rail or nested settings stacks.
+  @Prop tabOrder: ReaderRouteSurfaceKey[] = [];
   // The outer route owns its own insets. Nested settings stacks are already inside that content.
   @Prop extendsToWindowEdges: boolean = false;
   @Prop initialRoot: ReaderRouteSurfaceKey | undefined = undefined;
@@ -359,13 +361,27 @@ export struct ReaderRouteStackSurface {
     return this.previousTab === undefined ? [this.rootRoute] : [this.previousTab, this.rootRoute];
   }
 
-  private rootTabOpacity(route: ReaderRouteSurfaceKey): number {
-    if (route !== this.rootRoute) return 1;
-    return this.reduceMotion ? this.tabProgress : .72 + .28 * this.tabProgress;
+  private tabSlideDirection(): number {
+    const previous = this.previousTab;
+    if (this.reduceMotion || previous === undefined || previous === this.rootRoute) return 0;
+    const fromIndex = this.tabOrder.indexOf(previous);
+    const toIndex = this.tabOrder.indexOf(this.rootRoute);
+    if (fromIndex < 0 || toIndex < 0 || fromIndex === toIndex) return 0;
+    return toIndex > fromIndex ? 1 : -1;
   }
 
-  private rootTabScale(route: ReaderRouteSurfaceKey): number {
-    return this.reduceMotion || route !== this.rootRoute ? 1 : .992 + .008 * this.tabProgress;
+  private rootTabOpacity(route: ReaderRouteSurfaceKey): number {
+    if (route !== this.rootRoute) return 1;
+    // Horizontal tab slides keep full opacity; non-tab layouts fade the incoming root in.
+    return this.tabSlideDirection() !== 0 ? 1 : this.tabProgress;
+  }
+
+  private rootTabTranslateX(route: ReaderRouteSurfaceKey): number {
+    const direction = this.tabSlideDirection();
+    if (direction === 0) return 0;
+    const width = Math.max(0, this.viewportWidth);
+    return route === this.rootRoute ?
+      direction * width * (1 - this.tabProgress) : -direction * width * this.tabProgress;
   }
 
   private rootPushUncovered(): boolean {
@@ -852,8 +868,8 @@ export struct ReaderRouteStackSurface {
           this.lane(route, ROOT_LANE);
         }.width('100%').height('100%')
           .zIndex(route === this.rootRoute ? 1 : 0)
+          .translate({ x: this.rootTabTranslateX(route) })
           .opacity(this.rootTabOpacity(route))
-          .scale({ x: this.rootTabScale(route), y: this.rootTabScale(route) })
           .hitTestBehavior(route === this.rootRoute ? HitTestMode.Transparent : HitTestMode.None);
       }, (route: ReaderRouteSurfaceKey): string => route);
       if (this.rootFooter !== undefined) {

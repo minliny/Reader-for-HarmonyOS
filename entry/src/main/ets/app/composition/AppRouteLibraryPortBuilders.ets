@@ -15,6 +15,7 @@ import type { RulesManagementPresentation } from '../../features/settings/presen
 import type { SettingsPresentation } from '../../features/settings/presentation/SettingsPresentation';
 import type { SourceJourneyPresentation } from '../../features/source/presentation/SourceJourneyPresentation';
 import type { SourceSwitchPresentation } from '../../features/source/presentation/SourceSwitchPresentation';
+import type { DiscoverScenePresentation } from '../../features/discover/presentation/DiscoverScenePresentation';
 import type { ReaderSurfaceRect } from '../../ui/layout/ReaderSurfaceRect';
 import { ReaderTransientFeedback, READER_FEEDBACK_EXTENDED_MS } from '../../ui/feedback/ReaderTransientFeedback';
 import type { ReaderNavigation, ReaderNavigationSnapshot, ReaderBackTarget, ReaderRoute, SettingsSection, TemporaryBackScope } from '../navigation/ReaderNavigation';
@@ -38,6 +39,8 @@ export interface ShelfReadPortHost {
   readonly bookshelfProjectionScene: () => BookshelfProjectionScene | undefined;
   readonly librarySearch: LibrarySearchPresentation;
   readonly sourceJourney: SourceJourneyPresentation;
+  readonly sourceSwitchPresentation?: SourceSwitchPresentation;
+  readonly discoverPresentation?: DiscoverScenePresentation;
   readonly libraryJourney: () => ReaderLibraryJourney;
   readonly shelfRefreshed?: (readGeneration?: number) => void;
   readonly traceStartupStage: (stage: string, status?: string) => void;
@@ -221,14 +224,46 @@ export interface AppSettingsDestinationHost {
   readonly openDiscover: (returningFromDetail?: boolean, motion?: 'tab') => void;
 }
 
+function sourceSwitchNamedSources(presentation: SourceSwitchPresentation): BookshelfNamedSource[] {
+  const rows: BookshelfNamedSource[] = [];
+  const state = presentation.state;
+  if (state.kind === 'candidates') {
+    for (const candidate of state.candidates) {
+      const name = candidate.sourceName?.trim() ?? '';
+      if (name.length > 0) rows.push({ sourceId: candidate.sourceId, name });
+    }
+  }
+  const named = presentation.namedCandidate;
+  if (named !== undefined) {
+    const name = named.sourceName?.trim() ?? '';
+    if (name.length > 0) rows.push({ sourceId: named.sourceId, name });
+  }
+  return rows;
+}
+
+function discoverNamedSources(presentation: DiscoverScenePresentation): BookshelfNamedSource[] {
+  const rows: BookshelfNamedSource[] = [];
+  for (const source of presentation.snapshot.sources) {
+    const name = source.name.trim();
+    if (name.length > 0) rows.push({ sourceId: source.sourceId, name });
+  }
+  return rows;
+}
+
 export function buildShelfReadPorts(host: ShelfReadPortHost): BookshelfReadPorts {
   return {
     scene: (): BookshelfProjectionScene | undefined => host.bookshelfProjectionScene(),
-    sources: (): BookshelfNamedSource[][] => [
-      host.librarySearch.host.sources(),
-      host.sourceJourney.snapshot().sources,
-      host.sourceJourney.snapshot().tools.sources,
-    ],
+    sources: (): BookshelfNamedSource[][] => {
+      const groups: BookshelfNamedSource[][] = [
+        host.librarySearch.host.sources(),
+        host.sourceJourney.snapshot().sources,
+        host.sourceJourney.snapshot().tools.sources,
+        host.librarySearch.namedSources?.() ?? [],
+      ];
+      if (host.sourceSwitchPresentation !== undefined) groups.push(sourceSwitchNamedSources(host.sourceSwitchPresentation));
+      if (host.discoverPresentation !== undefined) groups.push(discoverNamedSources(host.discoverPresentation));
+      return groups;
+    },
     membership: (books: ShelfBook[]): void => host.librarySearch.host.updateShelf(books),
     accepted: (state: BookshelfDataState, filterOnly?: boolean, readGeneration?: number): void => {
       host.shelfRefreshed?.(readGeneration);

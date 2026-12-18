@@ -65,6 +65,8 @@ export struct ReaderStandardPage {
   @Prop auditFooterDock: boolean = true;
   @Prop floatingFooterVeil: boolean = false;
   @Prop @Watch('onLayoutInputsChanged') scrollOwner: 'page' | 'native-list' | 'custom' = 'page';
+  /** Vertical gap between native List items; pages opt into a non-zero rhythm. */
+  @Prop nativeListSpace: number = 0;
   @Prop @Watch('onScrollResetKeyChanged') scrollResetKey: string = '';
   @Prop initialScrollY: number = 0;
   secondaryChrome: ReaderSecondaryChrome | undefined = undefined;
@@ -536,7 +538,7 @@ export struct ReaderStandardPage {
 
   @Builder private scrollBody() {
     if (this.scrollOwner === 'native-list') {
-      List({ scroller: this.scroller }) { this.nativeListItems(); }
+      List({ scroller: this.scroller, space: this.nativeListSpace }) { this.nativeListItems(); }
         .id(this.editingScroll.id)
         .onAppear((): void => this.editingScroll.mount(this.getUIContext(), this.editingHost, this.scroller,
           (): number => this.geometry.content.startInset))

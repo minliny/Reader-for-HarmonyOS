@@ -1,4 +1,6 @@
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { HISTORICAL_RECOVERY_MESSAGE } from '../../../common/LocalRecoveryFormat';
+import { errorMessageOf } from '../../../common/ErrorMessage';
 import type { LocalRecoveryGateway as LocalRecoveryClient } from '../../bookshelf/application/LocalRecoveryGateway';
 import type { SyncGateway } from '../application/SyncGateway';
 import type {
@@ -125,7 +127,9 @@ export class WebDavLibraryPanelController {
       this.config = config;
       this.configReadError = false;
       loaded = true;
-    } catch (_) {
+    } catch (error) {
+      hilog.warn(0x5244, 'Reader', 'WEBDAV_LIBRARY_PANEL_LOAD_FAIL reason=%{public}s detail=%{private}s',
+        'library_configuration_read', errorMessageOf(error));
       if (this.current(opening)) this.configReadError = true;
     } finally {
       if (this.current(opening)) {

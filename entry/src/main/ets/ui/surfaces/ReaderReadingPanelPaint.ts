@@ -74,29 +74,25 @@ function surfaceFill(tier: ReaderSurfaceTier, scheme: ReaderSurfaceScheme,
   material: ReaderSurfaceMaterialState): string {
   if (scheme === 'night') {
     if (material === 'solid') {
-      if (tier === 'chromeBar') return '#FF242B27';
-      if (tier === 'controlPanel') return '#FF212622';
-      if (tier === 'modalSheet') return '#FF222824';
-      if (tier === 'innerCard') return '#FF2C322E';
-      return '#FF272D29';
+      if (tier === 'chromeBar' || tier === 'controlPanel') return '#FF2B322D';
+      if (tier === 'modalSheet') return '#FF282F2A';
+      if (tier === 'innerCard') return '#FF353D37';
+      return '#FF2C332E';
     }
-    if (tier === 'chromeBar') return '#D1242B27';
-    if (tier === 'controlPanel') return '#D62A302C';
-    if (tier === 'modalSheet') return '#F2222824';
-    if (tier === 'innerCard') return '#EB2C322E';
-    return '#F4272D29';
+    if (tier === 'chromeBar') return '#E32E3530';
+    if (tier === 'controlPanel') return '#E62F3631';
+    if (tier === 'modalSheet') return '#F22A312C';
+    if (tier === 'innerCard') return '#F0363E38';
+    return '#F42C332E';
   }
   if (material === 'solid') {
-    if (tier === 'chromeBar') return '#FFF8F2E8';
-    if (tier === 'controlPanel') return '#FFFFFAF4';
-    if (tier === 'modalSheet') return '#FFF9F4EC';
     if (tier === 'innerCard') return '#FFFFFCF8';
     return '#FFFFFAF4';
   }
-  if (tier === 'chromeBar' || tier === 'controlPanel') return '#CCF5EEE2';
-  if (tier === 'modalSheet') return '#DDF7F1E6';
-  if (tier === 'innerCard') return '#E8F8F2E9';
-  return '#F2FBF7EF';
+  if (tier === 'chromeBar' || tier === 'controlPanel') return '#EBFFFDF9';
+  if (tier === 'modalSheet') return '#F2FFFDF9';
+  if (tier === 'innerCard') return '#F5FFFCF8';
+  return '#F8FFFAF4';
 }
 
 function surfaceOutline(tier: ReaderSurfaceTier, scheme: ReaderSurfaceScheme): string {
@@ -119,9 +115,9 @@ function surfaceBlurRadius(tier: ReaderSurfaceTier, material: ReaderSurfaceMater
 
 function surfaceBlurSaturation(tier: ReaderSurfaceTier, scheme: ReaderSurfaceScheme,
   material: ReaderSurfaceMaterialState): number {
+  void tier;
   if (material === 'solid') return 1;
-  if (tier === 'modalSheet') return 1.15;
-  return scheme === 'night' ? 1.15 : 1.18;
+  return scheme === 'night' ? 1.08 : 1.05;
 }
 
 function createSurfaceLayerSpec(tier: ReaderSurfaceTier, scheme: ReaderSurfaceScheme,

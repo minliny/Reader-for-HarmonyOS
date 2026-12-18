@@ -13,7 +13,16 @@ import {
   decodeSourceLoginInspection,
 } from '../../entry/src/main/ets/features/source/application/SourceWire.ts';
 import { sourceRowActionEligibility } from '../../entry/src/main/ets/features/source/application/SourceCatalogPolicy.ts';
-import { WebDavLibraryPanelController } from '../../entry/src/main/ets/features/sync/presentation/WebDavLibraryPanelController.ts';
+import {
+  READING_COMMON_SPECIFIERS,
+  registerStrictHarmonyHooks,
+} from '../helpers/strict-harmony-hooks.ts';
+
+const hooks = registerStrictHarmonyHooks({ specifiers: { ...READING_COMMON_SPECIFIERS } });
+const { WebDavLibraryPanelController } = await import(
+  '../../entry/src/main/ets/features/sync/presentation/WebDavLibraryPanelController.ts'
+);
+hooks.deregister();
 
 function readEts(relPath: string): string {
   return readFileSync(fileURLToPath(new URL(`../../entry/src/main/ets/${relPath}`, import.meta.url)), 'utf8');
@@ -65,7 +74,7 @@ test('source login entry guards reject blank login URLs and surface a non-silent
 
   const orchestrator = readEts('features/source/application/SourceOrchestrator.ts');
   assert.match(orchestrator,
-    /if \(login\.mode !== 'form'\) \{\s*this\.loginSession\.retire\(\);\s*throw new Error\('当前书源未配置登录入口'\);\s*\}/);
+    /if \(login\.mode !== 'form'\) \{\s*this\.loginSession\.retire\(\);\s*this\.loginForm = undefined;\s*throw new Error\('当前书源未配置登录入口'\);\s*\}/);
 
   const gateway = readEts('features/source/application/SourceGateway.ts');
   assert.match(gateway, /'source\.login\.inspect', \{ sourceId \}, \{[\s\S]{0,220}?shouldCancel:/);
@@ -73,27 +82,40 @@ test('source login entry guards reject blank login URLs and surface a non-silent
   assert.match(gateway, /'source\.debug', \{[\s\S]{0,260}?shouldCancel:/);
 });
 
-test('check sheet status badges reserve a uniform 96vp column and unfinished rows keep the 13vp arrow slot', () => {
+test('check sheet status badges narrow on tight rows and unfinished rows keep the 13vp arrow slot', () => {
   const sheet = readEts('features/source/ui/SourceCheckSheet.ets');
   assert.match(sheet,
-    /StatusBadge\(\{\s*status: this\.statusBadgeFor\(this\.row\.status\),\s*text: this\.row\.detail,\s*label: this\.row\.detail,\s*minWidth: 96,\s*\}\)/);
+    /StatusBadge\(\{\s*status: this\.statusBadgeFor\(this\.row\.status\),\s*text: this\.row\.detail,\s*label: this\.row\.detail,\s*minWidth: this\.compactStatusBadge\(\) \? 72 : 84,\s*\}\)/);
+  assert.match(sheet,
+    /private compactStatusBadge\(\): boolean \{\s*this\.metricsRevision;\s*const width = ReaderWindowCoordinator\.metrics\(\)\.windowRect\.width;\s*return !this\.row\.enabled \|\| this\.fontScale >= 1\.15 \|\| \(width > 0 && width < 360\);\s*\}/);
   assert.match(sheet, /else if \(this\.row\.batchMode\) \{\s*Blank\(\)\.width\(13\)\.height\(13\);\s*\}/);
 });
 
-test('source form dialogs use the compact form specs and fixed-width fields', () => {
+test('source form dialogs use the compact json-import spec, full-width segmented type selector and pane-bounded hosts', () => {
   const surface = readEts('features/source/ui/SourceJourneySurface.ets');
   assert.doesNotMatch(surface, /specId: 'book-removal'/);
-  assert.equal((surface.match(/specId: 'source-group-editor'/g) ?? []).length, 2);
-  assert.equal((surface.match(/specId: 'source-subscription-transfer'/g) ?? []).length, 1);
+  assert.equal((surface.match(/specId: 'source-group-editor'/g) ?? []).length, 0);
+  assert.equal((surface.match(/specId: 'source-subscription-transfer'/g) ?? []).length, 0);
   assert.equal((surface.match(/specId: 'source-batch-confirm'/g) ?? []).length, 1);
+  assert.equal((surface.match(/specId: 'json-import'/g) ?? []).length, 3);
 
   for (const label of ['订阅类型', '订阅名称', '订阅链接']) {
     assert.ok(surface.includes(`this.subscriptionFieldLabel('${label}')`), `missing field label ${label}`);
   }
-  assert.match(surface, /controlWidth: this\.subscriptionDialogFieldWidth\(containerWidthVp\)/);
-  assert.match(surface, /this\.subscriptionDialogBody\(\$\$\.width\)/);
+  assert.doesNotMatch(surface, /subscriptionDialogFieldWidth/);
+  assert.match(surface,
+    /ReaderSegmentedControl\(\{\s*options: \['书源', '替换规则'\],\s*optionIds: \['source', 'replace'\],\s*controlWidth: -1,/);
+  assert.match(surface, /this\.subscriptionDialogBody\(\)/);
   assert.match(surface, /this\.editingGroup !== undefined \|\| this\.subscriptionDialogOpen \|\| this\.grouping\.quickGroupCreateOpen;/);
   assert.equal((surface.match(/horizontalGutter: false,/g) ?? []).length, 6);
+  assert.ok((surface.match(/showCloseButton: true,/g) ?? []).length >= 3, 'all three compact source form dialogs expose a close button');
+  assert.equal((surface.match(/host: this\.dialogBounds\(\),/g) ?? []).length, 5);
+  assert.match(surface, /private dialogBounds\(\): ReaderRectVp \| undefined \{/);
+  assert.match(surface, /private subscriptionDialogBody\(\) \{/);
+  for (const id of ['reader-source-v9-group-name', 'reader-source-filter-group-name']) {
+    assert.match(surface, new RegExp(`TextInput\\(\\{[^}]*\\}\\)\\s*\\.id\\('${id}'\\)\\s*\\.width\\('100%'\\)`));
+  }
+  assert.equal((surface.match(/\.width\('100%'\)\s*\n\s*\.height\(resolveSourceControlHeight\('formInput'/g) ?? []).length >= 4, true);
 });
 
 test('source page chrome keeps back and actions mounted while content is covered', () => {

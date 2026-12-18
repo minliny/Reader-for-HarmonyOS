@@ -1,7 +1,22 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import {
+  createStrictPerformanceKitStub,
+  registerStrictHarmonyHooks,
+} from '../helpers/strict-harmony-hooks.ts';
 import type { SyncGateway } from '../../entry/src/main/ets/features/sync/application/SyncGateway.ts';
-import { WebDavLibraryPanelController } from '../../entry/src/main/ets/features/sync/presentation/WebDavLibraryPanelController.ts';
+
+const hilogWarnings: string[] = [];
+(globalThis as Record<string, unknown>)['__webdavPanelHilogWarn'] = hilogWarnings;
+const hooks = registerStrictHarmonyHooks({
+  specifiers: {
+    '@kit.PerformanceAnalysisKit': createStrictPerformanceKitStub({ warnSpyGlobal: '__webdavPanelHilogWarn' }),
+  },
+});
+const { WebDavLibraryPanelController } = await import(
+  '../../entry/src/main/ets/features/sync/presentation/WebDavLibraryPanelController.ts'
+);
+hooks.deregister();
 
 interface LibraryHarness {
   configError?: Error;
@@ -121,6 +136,9 @@ test('Audit A 7.3/7.4/7.5: WebDavLibraryPanelController preserves prior valid co
   await controller.load(controller.opening);
   assert.equal(controller.config?.url, 'https://dav.example', 'prior valid config must remain intact on load() catch');
   assert.equal(controller.configReadError, true, 'explicit read error flag must be surfaced');
+  assert.ok(hilogWarnings.some((line) => line.includes('WEBDAV_LIBRARY_PANEL_LOAD_FAIL') &&
+    line.includes('library_configuration_read') && line.includes('TRANSIENT_READ_ERR')),
+    'load() failure must record a real hilog.warn with the reason and error detail');
 
   // Recovery load() clears read error cleanly.
   harness.configError = undefined;

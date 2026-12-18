@@ -963,6 +963,7 @@ export function decodeShelfBook(value: unknown): ShelfBook {
     coverUrl: optionalString(book, 'coverUrl'),
     intro: optionalString(book, 'intro'),
     lastChapter: optionalString(book, 'lastChapter'),
+    sourceName: optionalString(book, 'sourceName'),
     lastReadAt: typeof book['lastReadAt'] === 'number' ? book['lastReadAt'] as number : undefined,
   };
 }

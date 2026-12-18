@@ -275,7 +275,7 @@ test('WB12 WebDAV: retire invalidates an in-flight load and releases busy, then 
   form.formActive = false;
   form.retire();
   assert.deepEqual(harness.busy, [true, false]);
-  assert.equal(form.loading, true, 'retire does not fabricate a loaded state for the inactive form');
+  assert.equal(form.loading, false, 'retire clears the stale loading flag so reactivation never sticks on the loading placeholder');
 
   // The stale reply must not populate the retired form or touch busy again.
   first.resolve({ url: 'https://stale.example.test', user: 'stale', directory: '', allowInsecureTls: false });

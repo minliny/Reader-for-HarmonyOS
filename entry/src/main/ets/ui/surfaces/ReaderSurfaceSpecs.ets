@@ -50,7 +50,7 @@ export function readerSurfaceLayerEffect(tier: ReaderSurfaceTier, scheme: string
       brightness: spec.blurBrightness,
       color: spec.fill,
       inactiveColor: spec.inactiveColor,
-      policy: BlurStyleActivePolicy.FOLLOWS_WINDOW_ACTIVE_STATE,
+      policy: BlurStyleActivePolicy.ALWAYS_ACTIVE,
     };
     SURFACE_EFFECT_CACHE.set(key, effect);
   }
@@ -254,23 +254,23 @@ export type ReaderFrostedInnerSurfaceKind = 'card' | 'elevated' | 'emphasis' | '
 export function readerFrostedInnerSurfaceColor(kind: ReaderFrostedInnerSurfaceKind, scheme: string): string {
   if (kind === 'contentSheet') return readerFrostedContentSheetFill(scheme);
   if (scheme === 'night') {
-    if (kind === 'elevated') return '#EB272D28';
-    if (kind === 'emphasis') return '#DB292F2A';
-    if (kind === 'soft') return '#CC1C201D';
-    if (kind === 'navBar') return '#E6272D28';
+    if (kind === 'elevated') return '#F23B433D';
+    if (kind === 'emphasis') return '#E8333B35';
+    if (kind === 'soft') return '#D9262D28';
+    if (kind === 'navBar') return '#EB343C36';
     if (kind === 'navPill') return '#2E7BB094';
     if (kind === 'navPillBorder') return '#427BB094';
-    if (kind === 'sheetGroup') return '#FF2B322E';
-    return '#DB272D28';
+    if (kind === 'sheetGroup') return '#FF323934';
+    return '#F0363E38';
   }
-  if (kind === 'elevated') return '#EAFBF7F1';
-  if (kind === 'emphasis') return '#D9F2EADD';
-  if (kind === 'soft') return '#C7EADFD2';
-  if (kind === 'navBar') return '#E3F7F1E6';
+  if (kind === 'elevated') return '#F7FFFDFA';
+  if (kind === 'emphasis') return '#EBF5EFE6';
+  if (kind === 'soft') return '#D9EDE3D5';
+  if (kind === 'navBar') return '#F2FFFCF7';
   if (kind === 'navPill') return '#1A1F3D31';
   if (kind === 'navPillBorder') return '#335C4F3F';
-  if (kind === 'sheetGroup') return '#F2FAF5EC';
-  return '#E8F8F2E9';
+  if (kind === 'sheetGroup') return '#F7FFFCF8';
+  return '#F5FFFCF8';
 }
 const READER_BOTTOM_SHEET_RADIUS_VP = 24;
 const READER_BOTTOM_SHEET_MAX_WIDTH = TOK_CONTENT_MAX_W_TABLET;

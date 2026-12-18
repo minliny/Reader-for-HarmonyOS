@@ -32,8 +32,9 @@ import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import type { ReaderButtonLayout, ReaderButtonSize, ReaderButtonVariant } from '../../../ui/controls/ReaderControlSpecs';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { ReaderInlineSelect } from '../../../ui/controls/ReaderInlineSelect';
+import { ReaderSegmentedControl } from '../../../ui/controls/ReaderSegmentedControl';
 import { StatusBadge } from '../../../ui/controls/StatusBadge';
-import { readerInteractiveSafeBottom, readerStableInteractiveSafeBottom,
+import { ReaderRectVp, readerInteractiveSafeBottom, readerStableInteractiveSafeBottom,
   readerInteractiveSafeLeft, readerInteractiveSafeRight } from '../../../ui/foundation/ReaderWindowMetrics';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
 import { motionAnimateParam, motionSpecGet, readerMotionStandardCurve } from '../../../ui/foundation/MotionSpec';
@@ -636,6 +637,7 @@ struct SourceImportPane {
                   });
               } else if (this.importMode === 1) {
                 TextInput({ text: this.flow.url, placeholder: 'https://…' }).enabled(!this.busy)
+                  .width('100%')
                   .height(resolveSourceControlHeight('formInput', this.fontScale))
                   .borderRadius(SOURCE_FORM_INPUT_RADIUS).padding({ left: 12, right: 12 })
                   .fontSize(14)
@@ -654,6 +656,7 @@ struct SourceImportPane {
                   .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) });
                 if (this.flow.subscribeImport) {
                   TextInput({ text: this.flow.name, placeholder: '订阅名称（选填）' })
+                    .width('100%')
                     .height(resolveSourceControlHeight('formInput', this.fontScale))
                     .borderRadius(SOURCE_FORM_INPUT_RADIUS).padding({ left: 12, right: 12 })
                     .fontSize(14)
@@ -734,6 +737,7 @@ struct SourceImportPane {
                 onSelect: (index: number): void => { this.flow.setImportStrategy(index); } });
               if (this.flow.importStrategy > 0) {
                 TextInput({ text: this.flow.groupDraft, placeholder: '新分组名称' })
+                  .width('100%')
                   .height(resolveSourceControlHeight('formInput', this.fontScale))
                   .borderRadius(SOURCE_FORM_INPUT_RADIUS).padding({ left: 12, right: 12 })
                   .fontSize(14)
@@ -1352,6 +1356,10 @@ export struct SourceJourneySurface {
   private lastToastRevision: number | undefined = undefined;
   private projection: SourceCatalogProjection = { rows: [], selected: [], enable: [], disable: [] };
   @State private viewportWidth: number = 0;
+  @State private dialogOriginX: number = 0;
+  @State private dialogOriginY: number = 0;
+  @State private dialogWidth: number = 0;
+  @State private dialogHeight: number = 0;
   @State private catalogViewportHeight: number = 0;
   @State private canEnable: boolean = false;
   @State private canDisable: boolean = false;
@@ -1367,6 +1375,11 @@ export struct SourceJourneySurface {
     this.unsubscribe = this.presentation.observe((view: SourceJourneySnapshot): void => {
       if (this.host() === undefined) return;
       this.view = view;
+      const liveLogin = view.management.loginForm;
+      if (liveLogin !== undefined && this.login !== undefined &&
+        liveLogin.sourceId === this.login.sourceId && liveLogin.generation === this.login.generation) {
+        this.login = liveLogin;
+      }
       this.syncGroupFilter();
       this.projectRows();
       const nextSnapshot = this.showingTools ? view.tools : view.management;
@@ -1428,6 +1441,11 @@ export struct SourceJourneySurface {
     this.metricsRevision;
     const metrics = ReaderWindowCoordinator.metrics();
     return Math.max(readerInteractiveSafeBottom(metrics), readerStableInteractiveSafeBottom(metrics));
+  }
+
+  private dialogBounds(): ReaderRectVp | undefined {
+    if (!(this.dialogWidth > 0 && this.dialogHeight > 0)) return undefined;
+    return new ReaderRectVp(this.dialogOriginX, this.dialogOriginY, this.dialogWidth, this.dialogHeight);
   }
 
   private host(): SourceOrchestrator | undefined {
@@ -2585,6 +2603,7 @@ export struct SourceJourneySurface {
     Column({ space: 6 }) {
       TextInput({ text: this.grouping.groupDraft, placeholder: '请输入分组名称' })
         .id('reader-source-v9-group-name')
+        .width('100%')
         .height(resolveSourceControlHeight('formInput', this.fontScale))
         .borderRadius(SOURCE_FORM_INPUT_RADIUS).padding({ left: 12, right: 12 })
         .fontSize(14)
@@ -2604,9 +2623,12 @@ export struct SourceJourneySurface {
   @Builder
   private groupEditDialog($$: SourceDialogBounds) {
     ReaderDialogSurface({
-      specId: 'source-group-editor',
+      specId: 'json-import',
       containerWidthVp: $$.width,
       title: this.editingGroup === '' ? '新建分组' : '重命名分组',
+      showCloseButton: true,
+      closeEnabled: !this.busy,
+      onClose: (): void => { if (!this.busy) this.closeGroupEditor(); },
       actions: [
         new DialogActionView('cancel', '取消', 'default', true, true),
         new DialogActionView('save', this.editingGroup === '' ? '创建' : '保存', 'primary',
@@ -2640,12 +2662,6 @@ export struct SourceJourneySurface {
     this.publishBack();
   }
 
-  private subscriptionDialogFieldWidth(containerWidthVp: number): number {
-    const cardWidth = Math.min(392, Math.max(0, containerWidthVp - 32));
-    const fieldWidth = cardWidth - 40;
-    return fieldWidth > 0 ? fieldWidth : -1;
-  }
-
   @Builder
   private subscriptionFieldLabel(label: string) {
     Text(label).fontSize(12).lineHeight('16fp').fontWeight(FontWeight.Medium)
@@ -2653,25 +2669,27 @@ export struct SourceJourneySurface {
   }
 
   @Builder
-  private subscriptionDialogBody(containerWidthVp: number) {
+  private subscriptionDialogBody() {
     Column({ space: 10 }) {
       if (this.subscriptions.editingSubscription === undefined) {
         Column({ space: 6 }) {
           this.subscriptionFieldLabel('订阅类型');
-          Row() {
-            ReaderInlineSelect({
-              value: this.subscriptions.replacementSubscription ? '替换规则' : '书源',
-              options: ['书源', '替换规则'],
-              selectedIndex: this.subscriptions.replacementSubscription ? 1 : 0,
-              controlWidth: this.subscriptionDialogFieldWidth(containerWidthVp),
-              maxTriggerWidthVp: this.subscriptionDialogFieldWidth(containerWidthVp),
-              onSelect: (index: number): void => { this.subscriptions.setReplacementSubscription(index === 1); } });
-          }.width('100%').justifyContent(FlexAlign.Start);
+          ReaderSegmentedControl({
+            options: ['书源', '替换规则'],
+            optionIds: ['source', 'replace'],
+            controlWidth: -1,
+            selectedIndex: this.subscriptions.replacementSubscription ? 1 : 0,
+            inputIdentity: `source-subscription-type:${this.identity}`,
+            accessibilityLabel: '订阅类型',
+            actionEnabled: !this.busy,
+            onSelect: (index: number): void => { this.subscriptions.setReplacementSubscription(index === 1); },
+          });
         }.width('100%').alignItems(HorizontalAlign.Start);
       }
       Column({ space: 6 }) {
         this.subscriptionFieldLabel('订阅名称');
         TextInput({ text: this.subscriptions.subscriptionName, placeholder: '请输入订阅名称' })
+          .width('100%')
           .height(resolveSourceControlHeight('formInput', this.fontScale))
           .borderRadius(SOURCE_FORM_INPUT_RADIUS).padding({ left: 12, right: 12 })
           .fontSize(14)
@@ -2684,6 +2702,7 @@ export struct SourceJourneySurface {
       Column({ space: 6 }) {
         this.subscriptionFieldLabel('订阅链接');
         TextInput({ text: this.subscriptions.subscriptionUrl, placeholder: 'https://…' })
+          .width('100%')
           .height(resolveSourceControlHeight('formInput', this.fontScale))
           .borderRadius(SOURCE_FORM_INPUT_RADIUS).padding({ left: 12, right: 12 })
           .fontSize(14)
@@ -2699,9 +2718,12 @@ export struct SourceJourneySurface {
   @Builder
   private subscriptionDialog($$: SourceDialogBounds) {
     ReaderDialogSurface({
-      specId: 'source-subscription-transfer',
+      specId: 'json-import',
       containerWidthVp: $$.width,
       title: this.subscriptions.editingSubscription === undefined ? '新建订阅' : '编辑订阅',
+      showCloseButton: true,
+      closeEnabled: !this.busy,
+      onClose: (): void => { if (!this.busy) this.closeSubscriptionEditor(); },
       actions: [
         new DialogActionView('cancel', '取消', 'default', true, true),
         new DialogActionView('save', this.subscriptions.editingSubscription === undefined ? '添加' : '保存', 'primary',
@@ -2712,7 +2734,7 @@ export struct SourceJourneySurface {
         if (action === 'cancel') this.closeSubscriptionEditor();
         else if (action === 'save') void this.run((host): Promise<void> => this.saveEditingSubscription(host));
       },
-      body: (): void => { this.subscriptionDialogBody($$.width); },
+      body: (): void => { this.subscriptionDialogBody(); },
     });
   }
 
@@ -2748,6 +2770,7 @@ export struct SourceJourneySurface {
     Column({ space: 6 }) {
       TextInput({ text: this.grouping.quickGroupDraft, placeholder: '请输入分组名称' })
         .id('reader-source-filter-group-name')
+        .width('100%')
         .height(resolveSourceControlHeight('formInput', this.fontScale))
         .borderRadius(SOURCE_FORM_INPUT_RADIUS).padding({ left: 12, right: 12 })
         .fontSize(14)
@@ -2767,9 +2790,12 @@ export struct SourceJourneySurface {
   @Builder
   private quickGroupDialog($$: SourceDialogBounds) {
     ReaderDialogSurface({
-      specId: 'source-group-editor',
+      specId: 'json-import',
       containerWidthVp: $$.width,
       title: '新建分组',
+      showCloseButton: true,
+      closeEnabled: !this.busy,
+      onClose: (): void => { if (!this.busy) this.closeQuickGroupCreate(); },
       actions: [
         new DialogActionView('cancel', '取消', 'default', true, true),
         new DialogActionView('save', '创建', 'primary',
@@ -3388,6 +3414,7 @@ export struct SourceJourneySurface {
       });
       if (this.grouping.quickGroupCreateOpen) {
         ReaderDialogHost({
+          host: this.dialogBounds(),
           transitionSubject: 'source-filter-group-create',
           scrimTransition: readerDialogScrimTransition(this.reduceMotion),
           cardTransition: readerDialogCardTransition(this.reduceMotion),
@@ -3418,6 +3445,7 @@ export struct SourceJourneySurface {
       });
       if (this.editingGroup !== undefined) {
         ReaderDialogHost({
+          host: this.dialogBounds(),
           transitionSubject: 'source-group-edit',
           dismissible: !this.busy,
           scrimTransition: readerDialogScrimTransition(this.reduceMotion),
@@ -3432,6 +3460,7 @@ export struct SourceJourneySurface {
       }
       if (this.subscriptionDialogOpen) {
         ReaderDialogHost({
+          host: this.dialogBounds(),
           transitionSubject: 'source-subscription-edit',
           dismissible: !this.busy,
           scrimTransition: readerDialogScrimTransition(this.reduceMotion),
@@ -3446,6 +3475,7 @@ export struct SourceJourneySurface {
       }
       if (this.pendingDelete !== undefined) {
         ReaderDialogHost({
+          host: this.dialogBounds(),
           transitionSubject: 'source-delete',
           scrimTransition: readerDialogScrimTransition(this.reduceMotion),
           cardTransition: readerDialogCardTransition(this.reduceMotion),
@@ -3459,6 +3489,7 @@ export struct SourceJourneySurface {
       }
       if (this.login !== undefined) {
         ReaderDialogHost({
+          host: this.dialogBounds(),
           transitionSubject: 'source-login',
           dismissible: !this.busy,
           scrimTransition: readerDialogScrimTransition(this.reduceMotion),
@@ -3471,6 +3502,16 @@ export struct SourceJourneySurface {
           },
         });
       }
-    }.width('100%').height('100%').backgroundColor(readerAppColor('TOK_PAPER', this.scheme));
+    }.width('100%').height('100%').backgroundColor(readerAppColor('TOK_PAPER', this.scheme))
+      .onAreaChange((_old: Area, next: Area): void => {
+        const width = readerPageAreaLength(next.width);
+        const height = readerPageAreaLength(next.height);
+        const originX = readerPageAreaLength(next.globalPosition.x);
+        const originY = readerPageAreaLength(next.globalPosition.y);
+        if (Number.isFinite(width) && width > 0 && Math.abs(width - this.dialogWidth) > 0.1) this.dialogWidth = width;
+        if (Number.isFinite(height) && height > 0 && Math.abs(height - this.dialogHeight) > 0.1) this.dialogHeight = height;
+        if (Number.isFinite(originX) && Math.abs(originX - this.dialogOriginX) > 0.1) this.dialogOriginX = originX;
+        if (Number.isFinite(originY) && Math.abs(originY - this.dialogOriginY) > 0.1) this.dialogOriginY = originY;
+      });
   }
 }

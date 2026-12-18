@@ -287,6 +287,8 @@ export class AppRouteJourneyBindings {
       bookshelfProjectionScene: (): BookshelfProjectionScene | undefined => this.bookshelfProjectionScene(),
       librarySearch: this.librarySearch,
       sourceJourney: this.sourceJourney,
+      sourceSwitchPresentation: this.sourceSwitchPresentation,
+      discoverPresentation: this.discoverPresentation,
       libraryJourney: (): ReaderLibraryJourney => this.libraryJourney,
       shelfRefreshed: (readGeneration?: number): void => this.noteBookshelfRefreshed(readGeneration),
       traceStartupStage: (stage: string, status: string = 'event'): void => {

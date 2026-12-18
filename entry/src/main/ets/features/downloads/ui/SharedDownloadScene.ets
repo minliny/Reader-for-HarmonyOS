@@ -527,16 +527,6 @@ export struct SharedDownloadScene {
     }
   }
 
-  private openSelectedBooksActions(): void {
-    if (!this.current()) return;
-    const visibleTargets = this.visibleSelectedBooks();
-    if (visibleTargets.length === 0) return;
-    const opened = openFrozenBookMenu(this.identity, visibleTargets, this.paint.jobs, this.activeMenuFilter());
-    if (opened !== undefined) {
-      this.applyMenuState(opened);
-    }
-  }
-
   private visibleSelectableBookKeys(): string[] {
     return resolveVisibleSelectableBookKeys(this.paint.rows, this.paint.jobs, this.view, this.sortTitle);
   }
@@ -639,7 +629,7 @@ export struct SharedDownloadScene {
   private sheetWidth(): number {
     const width = this.viewportWidth > 0 ? this.viewportWidth :
       (this.metricsRevision >= 0 ? readerWindowMetrics().windowRect.width : 0);
-    return readerDynamicSurfaceWidth(460, width > 0 ? width : 390);
+    return readerDynamicSurfaceWidth(resolveSheetSpec('download-sheet').maxWidth, width > 0 ? width : 390);
   }
 
   private sheetContentWidth(): number {
@@ -765,7 +755,7 @@ export struct SharedDownloadScene {
               });
             }.alignItems(VerticalAlign.Center);
           }.width('100%');
-        }.padding({ bottom: 8 });
+        }.width('100%');
       }.transition(TransitionEffect.OPACITY);
       if (this.paint.loading && this.paint.rows.length === 0) {
         ListItem() {
@@ -900,22 +890,7 @@ export struct SharedDownloadScene {
       },
       onRequestCleanup: (): void => { this.sheet = 'cleanup'; },
       onPerformAction: (action: SharedDownloadAction): void => this.perform(action),
-      onRequestDelete: (): void => {
-        const result = requestFrozenChapterDelete(
-          this.menuState(),
-          this.identity,
-          this.paint.rows,
-          this.paint.jobs,
-          this.targetBooks(),
-          this.activeMenuFilter(),
-        );
-        if (result.stale) {
-          this.applyMenuState(result.nextState);
-          this.onFeedback('目录已更新，请重新选择');
-          return;
-        }
-        if (result.accepted) this.applyMenuState(result.nextState);
-      },
+      onRequestDelete: (): void => { this.requestSelectedBooksDelete(); },
       onChangeRangeFirst: (value: string): void => { this.rangeFirst = value; },
       onChangeRangeLast: (value: string): void => { this.rangeLast = value; },
       onConfirmRange: (): void => this.setRange(),
@@ -1004,35 +979,42 @@ export struct SharedDownloadScene {
     return this.allVisibleSelected() ? '取消全选' : '全选';
   }
 
+  private listSelecting(): boolean {
+    return this.view.detailKey.length === 0 && this.selecting;
+  }
+
+  private pageTitle(): string {
+    if (this.listSelecting()) return `已选择 ${this.visibleSelectedBookCount()} 项`;
+    return this.view.detailKey.length > 0 ? '章节下载' : '下载管理';
+  }
+
   @Builder
-  private selectAllButton() {
-    ReaderButton({
-      label: this.selectAllLabel(),
-      focusId: 'reader-download:select-all',
-      variant: this.allVisibleSelected() ? 'primary' : 'tonal',
-      visualSize: 'small',
-      scheme: this.scheme,
-      actionEnabled: this.selectAllActionEnabled(),
-      onAction: (): void => { if (this.current()) this.toggleSelectAllBooks(); },
-    });
+  private selectAllTextButton() {
+    Button({ type: ButtonType.Capsule, stateEffect: false }) {
+      Text(this.selectAllLabel())
+        .fontSize(13)
+        .lineHeight('17fp')
+        .fontWeight(FontWeight.Medium)
+        .fontColor(readerAppColor(this.allVisibleSelected() ? 'TOK_PRIMARY_DARK' : 'TOK_INK', this.scheme))
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .accessibilityLevel('no');
+    }
+    .id('reader-download:select-all')
+    .constraintSize({ minWidth: 44, minHeight: 44 })
+    .padding({ left: 8, right: 8 })
+    .backgroundColor(Color.Transparent)
+    .enabled(this.selectAllActionEnabled())
+    .opacity(this.selectAllActionEnabled() ? 1 : 0.4)
+    .accessibilityText(this.selectAllLabel())
+    .onClick((): void => { if (this.current() && this.selecting) this.toggleSelectAllBooks(); });
   }
 
   @Builder
   private headerTrailing() {
     if (this.view.detailKey.length === 0) {
       if (this.selecting) {
-        Row({ space: 8 }) {
-          if (this.systemFontScale < 1.6) { this.selectAllButton(); }
-          ReaderButton({
-            label: '取消',
-            focusId: 'reader-download:manage-cancel',
-            variant: 'subtle',
-            visualSize: 'small',
-            scheme: this.scheme,
-            actionEnabled: this.manageActionEnabled(),
-            onAction: (): void => { if (this.current()) this.resetSelectionState(); },
-          });
-        }
+        this.selectAllTextButton();
       } else {
         ReaderButton({
           label: '管理',
@@ -1059,20 +1041,51 @@ export struct SharedDownloadScene {
       return [{ label: '管理', id: 'reader-download:manage', symbol: readerUiSymbol('edit'),
         enabled: this.manageActionEnabled(), onAction: (): void => this.startSelection() }];
     }
-    const cancel: ReaderSecondaryAction = {
-      label: '取消', id: 'reader-download:manage-cancel', enabled: this.manageActionEnabled(),
-      onAction: (): void => { if (this.current() && this.selecting) this.resetSelectionState(); },
-    };
-    if (this.systemFontScale >= 1.6) return [cancel];
-    return [
-      {
-        label: this.selectAllLabel(), id: 'reader-download:select-all',
-        emphasized: this.allVisibleSelected(),
-        enabled: this.selectAllActionEnabled(),
-        onAction: (): void => { if (this.current() && this.selecting) this.toggleSelectAllBooks(); },
-      },
-      cancel,
-    ];
+    return [{
+      label: this.selectAllLabel(), id: 'reader-download:select-all',
+      emphasized: this.allVisibleSelected(),
+      borderless: true,
+      enabled: this.selectAllActionEnabled(),
+      onAction: (): void => { if (this.current() && this.selecting) this.toggleSelectAllBooks(); },
+    }];
+  }
+
+  private dockResumeLabel(): string {
+    const capabilities = this.actionCapabilities();
+    return !capabilities.canResume && capabilities.canDownload ? '下载' : '继续';
+  }
+
+  private dockResumeEnabled(): boolean {
+    const capabilities = this.actionCapabilities();
+    return !capabilities.canResume && capabilities.canDownload ? capabilities.canDownload : capabilities.canResume;
+  }
+
+  private dockDeleteEnabled(): boolean {
+    return this.visibleSelectedBookCount() > 0 && this.actionCapabilities().canDelete;
+  }
+
+  private performDockResume(): void {
+    if (!this.current()) return;
+    const capabilities = this.actionCapabilities();
+    this.perform(!capabilities.canResume && capabilities.canDownload ? 'download' : 'resume');
+  }
+
+  private requestSelectedBooksDelete(): void {
+    if (!this.current()) return;
+    const result = requestFrozenChapterDelete(
+      this.menuState(),
+      this.identity,
+      this.paint.rows,
+      this.paint.jobs,
+      this.targetBooks(),
+      this.activeMenuFilter(),
+    );
+    if (result.stale) {
+      this.applyMenuState(result.nextState);
+      this.onFeedback('目录已更新，请重新选择');
+      return;
+    }
+    if (result.accepted) this.applyMenuState(result.nextState);
   }
 
   @Builder
@@ -1081,42 +1094,37 @@ export struct SharedDownloadScene {
       space: { main: LengthMetrics.vp(10), cross: LengthMetrics.vp(6) } }) {
       Text(`已选 ${this.visibleSelectedBookCount()} 项`).fontSize(13.5).lineHeight('18fp').fontWeight(FontWeight.Medium)
         .fontFeature('"tnum" 1').fontColor(readerAppColor('app.text.heading', this.scheme)).flexGrow(1);
-      if (this.systemFontScale >= 1.6) { this.selectAllButton(); }
-      if (this.actionCapabilities().canPause) {
-        ReaderButton({
-          label: '暂停',
-          focusId: 'reader-download:dock-pause',
-          variant: 'tonal',
-          visualSize: 'small',
-          scheme: this.scheme,
-          actionEnabled: true,
-          onAction: (): void => { if (this.current()) this.perform('pause'); },
-        });
-      } else if (this.actionCapabilities().canResume || this.actionCapabilities().canDownload) {
-        ReaderButton({
-          label: '继续',
-          focusId: 'reader-download:dock-resume',
-          variant: 'primary',
-          visualSize: 'small',
-          scheme: this.scheme,
-          actionEnabled: true,
-          onAction: (): void => {
-            if (this.current()) this.perform(this.actionCapabilities().canResume ? 'resume' : 'download');
-          },
-        });
-      }
       ReaderButton({
-        label: '操作',
-        focusId: 'reader-download:dock-actions',
-        variant: this.visibleSelectedBookCount() > 0 ? 'primary' : 'subtle',
+        label: '暂停',
+        focusId: 'reader-download:dock-pause',
+        variant: 'tonal',
         visualSize: 'small',
         scheme: this.scheme,
-        actionEnabled: this.visibleSelectedBookCount() > 0,
-        onAction: (): void => {
-          this.openSelectedBooksActions();
-        },
+        actionEnabled: this.actionCapabilities().canPause,
+        onAction: (): void => { if (this.current()) this.perform('pause'); },
       });
-    }.width('100%').constraintSize({ maxWidth: 420 });
+      ReaderButton({
+        label: this.dockResumeLabel(),
+        focusId: 'reader-download:dock-resume',
+        variant: 'primary',
+        visualSize: 'small',
+        scheme: this.scheme,
+        actionEnabled: this.dockResumeEnabled(),
+        onAction: (): void => { this.performDockResume(); },
+      });
+      ReaderButton({
+        label: '删除',
+        focusId: 'reader-download:dock-delete',
+        variant: 'danger',
+        visualSize: 'small',
+        scheme: this.scheme,
+        actionEnabled: this.dockDeleteEnabled(),
+        onAction: (): void => { this.requestSelectedBooksDelete(); },
+      });
+    }
+    .width('100%')
+    .constraintSize({ maxWidth: 420 })
+    .padding({ left: 16, right: 16 });
   }
 
   @Builder
@@ -1271,11 +1279,14 @@ export struct SharedDownloadScene {
   @Builder
   private pageHeader() {
     PageBackBar({
-      title: this.view.detailKey.length > 0 ? '章节下载' : '下载管理',
+      title: this.pageTitle(),
       secondaryChrome: this.secondaryChrome, secondaryActions: this.headerActions(),
       secondaryHeaderCovered: this.covered || this.sheet.length > 0,
-      backFocusId: 'reader-download:page-back', showBack: !this.embeddedWide || this.view.detailKey.length > 0,
-      floating: true, centered: true, trailingWidthVp: this.selecting && this.systemFontScale < 1.6 ? 156 : 64,
+      backFocusId: this.listSelecting() ? 'reader-download:manage-cancel' : 'reader-download:page-back',
+      showBack: !this.embeddedWide || this.view.detailKey.length > 0,
+      leadingActionLabel: this.listSelecting() ? '取消' : '',
+      onLeadingAction: (): void => { if (this.current() && this.selecting) this.resetSelectionState(); },
+      floating: true, centered: true, trailingWidthVp: this.listSelecting() ? 88 : 64,
       onBack: (): void => { if (this.current() && !this.consumeBack()) this.onBack(); },
       trailing: (): void => { this.headerTrailing(); },
     });
@@ -1286,7 +1297,7 @@ export struct SharedDownloadScene {
   build() {
     Stack() {
       ReaderStandardPage({
-        variant: 'management', scrollOwner: 'native-list', scroller: this.scroll,
+        variant: 'management', scrollOwner: 'native-list', nativeListSpace: this.view.detailKey.length === 0 ? 10 : 0, scroller: this.scroll,
         secondaryChrome: this.secondaryChrome,
         scrollResetKey: this.view.detailKey,
         onContentStartInsetChange: (startInset: number, contentWidth: number): void => {

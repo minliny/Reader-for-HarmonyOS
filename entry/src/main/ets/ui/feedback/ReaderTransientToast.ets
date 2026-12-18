@@ -304,7 +304,10 @@ export struct ReaderTransientToast {
     const tabBar = readerFloatingTabOccupiedHeight(metrics) + TRANSIENT_TOAST_CLEARANCE_GAP_VP;
     const bottomDock = TRANSIENT_TOAST_DOCK_ACTION_HEIGHT_VP + TRANSIENT_TOAST_DOCK_VERTICAL_PADDING_VP +
       safeBottom + TRANSIENT_TOAST_CLEARANCE_GAP_VP;
-    let clearance = Math.max(TRANSIENT_TOAST_MIN_BOTTOM_OFFSET_VP, tabBar);
+    // Only primary tab routes that mount the bottom tab bar reserve its height.
+    // Other routes keep the 52vp base inset instead of being lifted to 98vp.
+    let clearance = this.route === 'bookshelf' || this.route === 'discover' || this.route === 'settings' ?
+      Math.max(TRANSIENT_TOAST_MIN_BOTTOM_OFFSET_VP, tabBar) : 0;
     if (this.route === 'detail' || this.route === 'downloads' || this.route === 'bookshelfMultiSelect' ||
       this.route === 'source' || this.route === 'sourceTools') {
       clearance = Math.max(clearance, bottomDock);

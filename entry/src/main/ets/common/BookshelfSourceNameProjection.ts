@@ -1,6 +1,7 @@
-import type { BookSource } from './SourceContracts';
-import type { SearchSource } from './SearchContracts';
-export type BookshelfNamedSource = BookSource | SearchSource;
+export type BookshelfNamedSource = {
+  readonly sourceId: string;
+  readonly name: string;
+};
 
 export interface BookshelfSourceNameCandidate {
   readonly sourceId: string;
@@ -10,7 +11,7 @@ export interface BookshelfSourceNameCandidate {
 /** One exact-source metadata policy shared by shelf and reading projections. */
 export function readableBookshelfSourceName(sourceId: string, name: string): boolean {
   return name.length > 0 && name !== sourceId.trim() && name !== '书源名称暂不可用' &&
-    name !== '书源已移除' && !/^[a-z][a-z0-9+.-]*:/i.test(name) && !/^www\./i.test(name);
+    name !== '书源已移除' && !/^https?:\/\//i.test(name) && !/^www\./i.test(name);
 }
 export function bookshelfSourceNameNeedsLookup(sourceId: string, name: string): boolean {
   const saved = name.trim();

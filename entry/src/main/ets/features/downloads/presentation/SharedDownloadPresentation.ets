@@ -52,6 +52,7 @@ interface DownloadOpening {
   current: () => boolean;
   core: DownloadCore;
   resetRevision: number;
+  initialHydration: boolean;
   readingBook?: ShelfBook;
 }
 export interface DownloadDetailRecoveryView {
@@ -244,6 +245,7 @@ export class SharedDownloadPresentation {
       current: isRouteCurrent,
       core: new DownloadCore(owner),
       resetRevision: this.activationResetRevision,
+      initialHydration: true,
       readingBook,
     };
     this.opening = opening;
@@ -359,6 +361,8 @@ export class SharedDownloadPresentation {
     const baseCurrent = this.openingCurrent(opening, identity);
     const current = (): boolean => baseCurrent() && this.reloadRevision === revision;
     if (!current()) return;
+    const foregroundFirstBatch = opening.initialHydration;
+    opening.initialHydration = false;
     opening.resetRevision = this.activationResetRevision;
     this.bindSavedOwner(opening.owner);
     this.reloadHydrating.clear();
@@ -468,7 +472,12 @@ export class SharedDownloadPresentation {
         }, 0);
       };
 
-      const workerCount = Math.min(4, queue.length);
+      // Interactive first open dispatches the first visible batch on the foreground
+      // lane so it is not throttled behind the 2-slot background limiter, and
+      // publishes small batches as soon as they resolve.
+      const foregroundLimit = foregroundFirstBatch ? Math.min(8, queue.length) : 0;
+      const workerCount = Math.min(foregroundFirstBatch ? 8 : 4, queue.length);
+      const flushBatchSize = foregroundFirstBatch ? 2 : 4;
       const workers: Promise<void>[] = [];
       const runWorker = async (): Promise<void> => {
         while (current()) {
@@ -477,8 +486,9 @@ export class SharedDownloadPresentation {
           cursor += 1;
           const target = queue[index];
           const seq = ++this.qualificationSeq;
+          const foreground = index < foregroundLimit;
           const hydrated = await this.qualifiedRow(opening.core, target.book, current, priorByKey.get(target.key),
-            target.key === detailKey && target.book.addedAt !== 0);
+            target.key === detailKey && target.book.addedAt !== 0, undefined, !foreground);
           if (!current()) return;
           this.reloadHydrating.delete(target.key);
           const entry: PendingQualificationEntry = { seq, row: hydrated };
@@ -486,7 +496,7 @@ export class SharedDownloadPresentation {
           const hitDetail = this.view.detailKey.length > 0 && target.key === this.view.detailKey;
           const allDispatched = cursor >= queue.length;
           const queueDrained = allDispatched && this.reloadHydrating.size === 0;
-          if (hitDetail || pendingBatch.size >= 4 || queueDrained) {
+          if (hitDetail || pendingBatch.size >= flushBatchSize || queueDrained) {
             flushPending(!queueDrained);
           } else if (allDispatched) {
             scheduleTailFlush();
@@ -589,7 +599,8 @@ export class SharedDownloadPresentation {
   }
 
   private async qualifiedRow(core: DownloadCore, book: ShelfBook, current: () => boolean,
-    prior?: DownloadBookView, targeted: boolean = true, shelfOwner?: ReaderRuntimeOwner): Promise<DownloadBookView> {
+    prior?: DownloadBookView, targeted: boolean = true, shelfOwner?: ReaderRuntimeOwner,
+    background: boolean = true): Promise<DownloadBookView> {
     let target = book;
     try {
       if (shelfOwner !== undefined) {
@@ -600,7 +611,7 @@ export class SharedDownloadPresentation {
         if (live !== undefined) target = live;
         if (live === undefined && target.addedAt === 0) target = (await core.unlistedForDisplay([target], current))[0];
       }
-      return await core.rows(target, current, true, targeted);
+      return await core.rows(target, current, background, targeted);
     } catch (error) {
       const unavailable = new DownloadBookView(target);
       if (prior !== undefined && prior.ready) copyUnconfirmedVisualState(unavailable, prior);

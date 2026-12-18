@@ -189,7 +189,7 @@ export class ReaderControlQuickHomeOwner {
   }
 
   homeContentMinimumHeight(): number {
-    return this.homeChapterCardHeight() + this.homeMetric('actionHeight', READER_CONTROL_HOME_QUICK_ACTION_HEIGHT) +
+    return this.homeChapterCardSlotHeight() + this.homeMetric('actionHeight', READER_CONTROL_HOME_QUICK_ACTION_HEIGHT) +
       READER_CONTROL_HOME_SECTION_GAP +
       (this.host.geometry.topBarVisible() ? 0 : READER_CONTROL_HOME_SHORT_ACTION_HEIGHT + READER_CONTROL_HOME_SECTION_GAP);
   }
@@ -197,6 +197,17 @@ export class ReaderControlQuickHomeOwner {
   homeChapterCardHeight(): number {
     return Math.max(READER_CONTROL_HOME_CHAPTER_PROGRESS_HEIGHT, this.chapterTitleLaneHeight() +
       this.bookmarkLaneHeight() + this.progressLaneHeight() + TOK_BORDER_W * 2);
+  }
+
+  /** Grow the chapter card to close the home slot so the left column and the
+   * full-height brightness rail end on the same baseline with no dead gap. */
+  homeChapterCardSlotHeight(): number {
+    const slotHeight = Math.max(0, this.host.geometry.brightnessFrame().height);
+    const actionHeight = this.homeMetric('actionHeight', READER_CONTROL_HOME_QUICK_ACTION_HEIGHT);
+    const shortActionAllowance = this.host.geometry.topBarVisible() ? 0 :
+      READER_CONTROL_HOME_SHORT_ACTION_HEIGHT + READER_CONTROL_HOME_SECTION_GAP;
+    return Math.max(this.homeChapterCardHeight(),
+      slotHeight - actionHeight - READER_CONTROL_HOME_SECTION_GAP - shortActionAllowance);
   }
 
   chapterTitleHeight(): number {
@@ -443,12 +454,7 @@ export class ReaderControlQuickHomeOwner {
   }
 
   brightnessContentHeight(): number {
-    // Align the rail to the left home column (actions + chapter progress card)
-    // so it never extends past the two cards it sits beside; enlarged font
-    // lanes grow the column and the rail together, capped by the content slot.
-    const frameHeight = Math.max(0, this.host.geometry.brightnessFrame().height);
-    const columnHeight = Math.max(0, this.homeContentMinimumHeight());
-    return Math.min(frameHeight, columnHeight);
+    return Math.max(0, this.host.geometry.brightnessFrame().height);
   }
 
   brightnessTrackHeight(): number {

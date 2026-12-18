@@ -87,6 +87,7 @@ export struct ReaderControlChapterProgressCard {
     .width('100%')
     .id('reader-control-chapter-progress-card')
     .height(this.resolvedCardHeight())
+    .justifyContent(FlexAlign.SpaceEvenly)
     .alignItems(HorizontalAlign.Start)
     .attributeModifier(new ReaderPanelFrame('reader-card', this.appScheme, false, undefined, undefined, this.frosted));
   }

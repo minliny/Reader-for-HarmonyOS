@@ -290,6 +290,11 @@ export class ReaderHostRegistry {
    * Host `sourceChecks` lease plus Core's optional `diagnostic` envelope
    * (traceId/requestId/stage) identify a check-origin popup. `operationId`
    * names one host operation, not the parent command, so it is not used. */
+  private sourceActionSuppressed(event: ReaderCoreHostRequestEvent): boolean {
+    return this.isSourceCheckInteractiveRequest(event) || this.sourceChecks.has(event.requestId) ||
+      !this.startsNewWork() || AppStorage.get<boolean>('readerAppForeground') === false;
+  }
+
   private isSourceCheckInteractiveRequest(event: ReaderCoreHostRequestEvent): boolean {
     if (this.sourceChecks.has(event.requestId)) return true;
     const raw = event.params['diagnostic'];
@@ -370,9 +375,15 @@ export class ReaderHostRegistry {
         if (typeof message !== 'string' || message.length > 4096) {
           return Promise.reject(new Error('source.action message is invalid'));
         }
+        if (this.sourceActionSuppressed(event)) {
+          return Promise.resolve({ accepted: false, action, sourceId: sourceId ?? '', suppressed: true, reason: 'source action suppressed' });
+        }
         const published = publishReaderTransientFeedbackFromHost(message, action === 'longToast' ? 2200 : 2000,
           `core:${action}:${sourceId ?? ''}:${message}`);
         return Promise.resolve({ accepted: published, action, sourceId: sourceId ?? '' });
+      }
+      if (this.sourceActionSuppressed(event)) {
+        return Promise.resolve({ accepted: false, action, sourceId: sourceId ?? '', suppressed: true, reason: 'source action suppressed' });
       }
       const accepted = publishReaderSourceActionFromHost(action, sourceId);
       return Promise.resolve({ accepted, action, sourceId: sourceId ?? '', reason: accepted ? undefined : 'refresh owner unavailable' });

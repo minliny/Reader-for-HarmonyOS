@@ -10,6 +10,7 @@ import {
   optionItemMinWidth,
   resolveCompactOptionGroupWidth,
   resolveSegmentThumbMetrics,
+  resolveStackedOptionColumnCount,
   shouldStackOptionGroup,
 } from '../../entry/src/main/ets/ui/controls/ReaderOptionGroupGeometry.ts';
 
@@ -20,15 +21,37 @@ function readEts(relPath: string): string {
 }
 
 test('ReaderOptionGroupGeometry preserves golden bounds, stacking and sliding thumb math', () => {
-  assert.equal(optionItemMinWidth(2, 1.0), 58);
+  assert.equal(optionItemMinWidth(2, 1.0), 44);
   assert.equal(optionItemMaxWidth(2, 1.0), 82);
-  assert.ok(optionItemMinWidth(2, 1.5) > 58);
+  assert.ok(optionItemMinWidth(2, 1.5) > 44);
   assert.ok(optionItemMaxWidth(3, 1.0) > 82);
   assert.equal(optionChipHeight(1.0, false), 32);
-  assert.equal(optionChipHeight(1.0, true), 36);
+  assert.equal(optionChipHeight(1.0, true), 32);
   assert.equal(optionChipHeight(1.5, false), 41);
   assert.equal(optionChipHeight(2.0, false), 50);
-  assert.equal(optionChipHeight(2.0, true), 54);
+  assert.equal(optionChipHeight(2.0, true), 50);
+
+  // W7-H2 #13: per-item content widths keep the four download status chips on one 320vp row.
+  const downloadStatusChoices = [
+    { id: 'all', label: '全部状态' },
+    { id: 'active', label: '下载中' },
+    { id: 'saved', label: '已下载' },
+    { id: 'missing', label: '未下载' },
+  ];
+  const downloadStatusRow = optionGroupMinRowWidth(downloadStatusChoices, 1.0, true);
+  assert.equal(downloadStatusRow, 246);
+  assert.equal(shouldStackOptionGroup(1.0, 320, downloadStatusRow), false);
+  assert.equal(shouldStackOptionGroup(1.0, 246, downloadStatusRow), false);
+  assert.equal(shouldStackOptionGroup(1.0, 245, downloadStatusRow), true);
+  assert.equal(optionGroupMinRowWidth([{ id: 'a', label: '全部状态' }], 1.0, true), 66);
+  assert.equal(optionGroupMinRowWidth([{ id: 'a', label: '全部状态' }, { id: 'b', label: '下载中' }], 1.0, true), 126);
+  assert.equal(resolveStackedOptionColumnCount(0, 1.0), 2);
+  assert.equal(resolveStackedOptionColumnCount(240, 1.0), 2);
+  assert.equal(resolveStackedOptionColumnCount(261, 1.0), 2);
+  assert.equal(resolveStackedOptionColumnCount(262, 1.0), 3);
+  assert.equal(resolveStackedOptionColumnCount(320, 1.0), 3);
+  assert.equal(resolveStackedOptionColumnCount(360, 1.0), 3);
+  assert.equal(resolveStackedOptionColumnCount(680, 1.75), 3);
 
   assert.equal(shouldStackOptionGroup(1.0, 320, 186), false);
   assert.equal(shouldStackOptionGroup(1.74, 320, 186), false);

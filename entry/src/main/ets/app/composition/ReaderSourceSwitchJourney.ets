@@ -10,6 +10,7 @@ import type { LibrarySearchPresentation } from '../../features/search/presentati
 import type { SearchBook } from '../../features/search/application/SearchGateway';
 import type { SourceSwitchHost } from '../../features/source/application/SourceSwitchHost';
 import type { SourceSwitchPresentation, SourceSwitchScene, SourceSwitchWorkflowPorts } from '../../features/source/presentation/SourceSwitchPresentation';
+import { readableBookshelfSourceName, type BookshelfNamedSource } from '../../common/BookshelfSourceNameProjection';
 
 export interface ReaderSourceSwitchScope {
   owner?: ReaderRuntimeOwner;
@@ -68,6 +69,7 @@ export class ReaderSourceSwitchJourney {
 
   workflow(): SourceSwitchWorkflowPorts {
     const fromSearch = (): boolean => this.navigation.returns.snapshot().detailParent === 'search';
+    this.cacheNamedCandidates();
     return {
       scene: (): SourceSwitchScene => this.scene(),
       entry: this.ports.entry,
@@ -78,10 +80,15 @@ export class ReaderSourceSwitchJourney {
         this.preview(seed, sourceName, session, shelfSnapshot),
       target: (book: ShelfBook, session: RemoteReadingSession, chapterIndex: number): void =>
         this.commit(book, session, chapterIndex),
-      reopen: (book: ShelfBook): void => this.reopenCommitted(book),
+      reopen: (book: ShelfBook): void => {
+        this.cacheNamedCandidates();
+        this.reopenCommitted(book, this.ports.sourceName(book.sourceId, book.sourceName));
+      },
       invalidateDownloads: (book: ShelfBook): void => this.invalidateDownloadsFor(book),
-      detailForShelf: (book: ShelfBook): ReadingBookDetail => this.ports.entry().detailForShelf(book,
-        this.ports.sourceName(book.sourceId, book.sourceName)),
+      detailForShelf: (book: ShelfBook): ReadingBookDetail => {
+        this.cacheNamedCandidates();
+        return this.ports.entry().detailForShelf(book, this.ports.sourceName(book.sourceId, book.sourceName));
+      },
       clearSession: (): void => this.ports.entry().installSession(this.ports.runtime(), undefined, this.ports.bindReader),
       restored: (identitiesChanged: boolean): void => {
         if (!this.ports.entry().sessionActive) return;
@@ -124,28 +131,55 @@ export class ReaderSourceSwitchJourney {
   commit(book: ShelfBook, session?: RemoteReadingSession, chapterIndex?: number): void {
     const owner = this.ports.runtime();
     if (owner === undefined) return;
+    this.cacheNamedCandidates();
+    // Capture before advance(): navigation retirement clears the named candidate.
+    const resolvedSourceName = this.ports.sourceName(book.sourceId, book.sourceName);
     if (!this.ports.entry().adoptCommittedSource(owner, book, session, chapterIndex, (): CommittedReadingSourceOpening => {
       this.invalidateDownloadsFor(book);
       this.ports.advance();
-      return { sourceName: this.ports.sourceName(book.sourceId, book.sourceName), ports: this.ports.entryPorts(owner) };
+      return { sourceName: resolvedSourceName, ports: this.ports.entryPorts(owner) };
     })) {
       this.retire();
-      this.reopenCommitted(book);
+      this.reopenCommitted(book, resolvedSourceName);
       return;
     }
     this.presentReader();
   }
 
-  reopenCommitted(book: ShelfBook): void {
+  reopenCommitted(book: ShelfBook, resolvedSourceName?: string): void {
+    // Retirement clears the named candidate; carry the resolved name into the reopened shelf entry.
+    this.cacheNamedCandidates();
+    const resolved = resolvedSourceName ?? this.ports.sourceName(book.sourceId, book.sourceName);
+    const trimmed = resolved.trim();
+    const sourceNameOverride = readableBookshelfSourceName(book.sourceId, trimmed) ? trimmed : undefined;
     this.navigation.returns.reopenPreservingReaderReturn(this.ports.captureReturn, (parent: DetailReturnRoute): void => {
       this.invalidateDownloadsFor(book);
-      this.ports.entryActions().openShelfEntry(book, 'committedSource', parent);
+      this.ports.entryActions().openShelfEntry(book, 'committedSource', parent, sourceNameOverride);
     }, this.ports.restoreReturn);
   }
 
   retire(): void {
+    this.cacheNamedCandidates();
     this.ports.manga().retire();
     this.ports.source().retire();
+  }
+
+  private cacheNamedCandidates(): void {
+    const source = this.ports.source();
+    const rows: BookshelfNamedSource[] = [];
+    const state = source.state;
+    if (state.kind === 'candidates') {
+      for (const candidate of state.candidates) {
+        const name = candidate.sourceName?.trim() ?? '';
+        if (name.length > 0) rows.push({ sourceId: candidate.sourceId, name });
+      }
+    }
+    const named = source.namedCandidate;
+    if (named !== undefined) {
+      const name = named.sourceName?.trim() ?? '';
+      if (name.length > 0) rows.push({ sourceId: named.sourceId, name });
+    }
+    this.ports.search().rememberNamedSources(rows);
   }
 
   presentReaderFailure(): void {

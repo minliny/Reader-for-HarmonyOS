@@ -644,44 +644,48 @@ export class DownloadCore {
     const book = targeted && (input.contentKind === undefined || input.addedAt === 0) ?
       await this.qualifyBook(input, current, background) : input;
     const result = new DownloadBookView(book);
+    if (book.sourceId === 'local') {
+      // Local books never enter the cache table; skip the wasted cache.book.status RPC.
+      const toc = await loadLocalReadingToc(this.runtime, book.bookId, current);
+      result.chapters = toc.entries.map(row => new DownloadChapter(row.index, row.title, '',
+        row.navigable !== false, 'completed', row.navigable !== false));
+      result.chapters.sort((left, right) => left.index - right.index);
+      result.ready = true;
+      result.confirmed = true;
+      return result;
+    }
     const status = await this.status(book, current, background);
     const manga = book.contentKind === 'manga' || (book.contentKind === undefined &&
       status.chapters.some(chapter => chapter.mangaManifestVersion !== undefined));
     if (manga) result.kind = 'manga';
-    if (book.sourceId === 'local') {
-      const toc = await loadLocalReadingToc(this.runtime, book.bookId, current);
-      result.chapters = toc.entries.map(row => new DownloadChapter(row.index, row.title, '',
-        row.navigable !== false, 'completed', row.navigable !== false));
-    } else {
-      result.chapters = status.chapters.map(row => {
-        const url = row.url ?? '';
-        const navigable = row.navigable !== false && url.length > 0;
-        const cachedText = navigable && result.kind === 'text' && row.mangaManifestVersion === undefined && (row.cachedBytes ?? 0) > 0;
-        return new DownloadChapter(row.index, row.title ?? '', url, navigable, row.state ?? 'missing',
-          cachedText && row.state === 'completed', cachedText, row.mangaManifestVersion);
-      });
-      if (manga) {
-        const client = new MangaSessionClient(this.runtime);
-        const candidates = status.chapters.filter(row => row.mangaManifestVersion !== undefined &&
-          (row.state === 'completed' || row.state === 'cached'));
-        const byIndex = new Map(result.chapters.map(row => [row.index, row]));
-        for (let index = 0; index < candidates.length && current(); index += 4) {
-          await Promise.all(candidates.slice(index, index + 4).map(async row => {
-            const chapter = byIndex.get(row.index);
-            if (chapter === undefined || !chapter.navigable) return;
-            const entry = (await client.entry(book.sourceId, book.bookId, row.index, current))?.chapter.manifest;
-            if (entry === undefined || entry.chapter.chapterId !== chapter.chapterId ||
-              entry.manifestVersion !== row.mangaManifestVersion) return;
-            chapter.saved = await this.images.isOfflineImageChapterComplete({
-              sourceId: book.sourceId, bookId: book.bookId, chapterIndex: row.index, chapterId: chapter.chapterId,
-              contentVersion: entry.manifestVersion, mangaDecodeRevision: entry.decodeRevision,
-            }, true, current) === true;
-          }));
-        }
+    result.chapters = status.chapters.map(row => {
+      const url = row.url ?? '';
+      const navigable = row.navigable !== false && url.length > 0;
+      const cachedText = navigable && result.kind === 'text' && row.mangaManifestVersion === undefined && (row.cachedBytes ?? 0) > 0;
+      return new DownloadChapter(row.index, row.title ?? '', url, navigable, row.state ?? 'missing',
+        cachedText && row.state === 'completed', cachedText, row.mangaManifestVersion);
+    });
+    if (manga) {
+      const client = new MangaSessionClient(this.runtime);
+      const candidates = status.chapters.filter(row => row.mangaManifestVersion !== undefined &&
+        (row.state === 'completed' || row.state === 'cached'));
+      const byIndex = new Map(result.chapters.map(row => [row.index, row]));
+      for (let index = 0; index < candidates.length && current(); index += 4) {
+        await Promise.all(candidates.slice(index, index + 4).map(async row => {
+          const chapter = byIndex.get(row.index);
+          if (chapter === undefined || !chapter.navigable) return;
+          const entry = (await client.entry(book.sourceId, book.bookId, row.index, current))?.chapter.manifest;
+          if (entry === undefined || entry.chapter.chapterId !== chapter.chapterId ||
+            entry.manifestVersion !== row.mangaManifestVersion) return;
+          chapter.saved = await this.images.isOfflineImageChapterComplete({
+            sourceId: book.sourceId, bookId: book.bookId, chapterIndex: row.index, chapterId: chapter.chapterId,
+            contentVersion: entry.manifestVersion, mangaDecodeRevision: entry.decodeRevision,
+          }, true, current) === true;
+        }));
       }
     }
     result.chapters.sort((left, right) => left.index - right.index);
-    result.ready = book.sourceId === 'local' || status.raw['tocAvailable'] === true;
+    result.ready = status.raw['tocAvailable'] === true;
     result.sourceVersion = typeof status.raw['sourceVersion'] === 'string' ? status.raw['sourceVersion'] : undefined;
     result.catalogVersion = typeof status.raw['catalogVersion'] === 'string' ? status.raw['catalogVersion'] : undefined;
     result.confirmed = true;

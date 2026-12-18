@@ -5,6 +5,7 @@ import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { READER_FONT_NOTO_SANS_SC_UI_BOLD } from '../../../ui/foundation/ReaderFontFamilies';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
+import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import {
   createDefaultReaderSettingsSnapshot, isReaderPageTurnStyleAvailable, isReaderScreenDirectionAvailable,
   isReaderScreenTimeoutAvailable, isReaderSettingsToggleAvailable, readerPageTurnStyle,
@@ -14,7 +15,11 @@ import {
 
 const DIRECTIONS: ReaderScreenDirection[] = ['system', 'portrait', 'landscape'];
 const TRANSITIONS: ReaderPageTurnStyle[] = ['cover', 'slide', 'simulation', 'scroll', 'none'];
+const TRANSITIONS_ROW_1: ReaderPageTurnStyle[] = ['cover', 'slide', 'simulation'];
+const TRANSITIONS_ROW_2: ReaderPageTurnStyle[] = ['scroll', 'none'];
 const TIMEOUTS: ReaderScreenTimeout[] = ['system', 'oneMinute', 'fiveMinutes', 'tenMinutes', 'alwaysOn'];
+const TIMEOUTS_ROW_1: ReaderScreenTimeout[] = ['system', 'oneMinute', 'fiveMinutes'];
+const TIMEOUTS_ROW_2: ReaderScreenTimeout[] = ['tenMinutes', 'alwaysOn'];
 
 function directionLabel(direction: ReaderScreenDirection): string {
   if (direction === 'portrait') return '竖屏';
@@ -117,22 +122,60 @@ export struct ReaderControlSettingsContent {
   }
 
   @Builder
+  private PageTurnOption(style: ReaderPageTurnStyle) {
+    ReaderPanelChoiceButton({
+      scheme: this.appThemeScheme,
+      label: readerControlPageTurnOptionLabel(style),
+      selected: readerPageTurnStyle(this.snapshot) === style,
+      available: isReaderPageTurnStyleAvailable(style) && (style !== 'simulation' || this.pageTurnSimulationAvailable),
+      disabledReason: '当前不可用',
+      actionEnabled: this.actionable(),
+      equalWidth: true,
+      buttonId: this.scopedId('reader-control-settings-pageTurn-' + style),
+      inputCurrent: (): boolean => this.actionable(),
+      onChoose: (): void => this.onPageTurnStyleChange(style),
+    })
+  }
+
+  @Builder
   private PageTurnFlex() {
-    Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(8) } }) {
-      ForEach(TRANSITIONS, (style: ReaderPageTurnStyle): void => {
-        ReaderPanelChoiceButton({
-          scheme: this.appThemeScheme,
-          label: readerControlPageTurnOptionLabel(style),
-          selected: readerPageTurnStyle(this.snapshot) === style,
-          available: isReaderPageTurnStyleAvailable(style) && (style !== 'simulation' || this.pageTurnSimulationAvailable),
-          disabledReason: '当前不可用',
-          actionEnabled: this.actionable(),
-          buttonId: this.scopedId('reader-control-settings-pageTurn-' + style),
-          inputCurrent: (): boolean => this.actionable(),
-          onChoose: (): void => this.onPageTurnStyleChange(style),
-        })
-      }, (style: ReaderPageTurnStyle): string => style)
-    }.width('100%')
+    if (this.systemFontScale >= 1.3 || readerWindowMetrics().windowRect.width < 360) {
+      Column({ space: 6 }) {
+        Row({ space: 6 }) {
+          ForEach(TRANSITIONS_ROW_1, (style: ReaderPageTurnStyle): void => {
+            this.PageTurnOption(style);
+          }, (style: ReaderPageTurnStyle): string => style)
+        }.width('100%')
+        Row({ space: 6 }) {
+          ForEach(TRANSITIONS_ROW_2, (style: ReaderPageTurnStyle): void => {
+            this.PageTurnOption(style);
+          }, (style: ReaderPageTurnStyle): string => style)
+          Blank().layoutWeight(1)
+        }.width('100%')
+      }.width('100%')
+    } else {
+      Row({ space: 6 }) {
+        ForEach(TRANSITIONS, (style: ReaderPageTurnStyle): void => {
+          this.PageTurnOption(style);
+        }, (style: ReaderPageTurnStyle): string => style)
+      }.width('100%')
+    }
+  }
+
+  @Builder
+  private TimeoutOption(timeout: ReaderScreenTimeout) {
+    ReaderPanelChoiceButton({
+      scheme: this.appThemeScheme,
+      label: timeoutLabel(timeout),
+      buttonId: 'reader-control-settings-timeout-' + timeout,
+      selected: this.snapshot.screenTimeout === timeout,
+      available: isReaderScreenTimeoutAvailable(timeout),
+      disabledReason: '当前不可用',
+      actionEnabled: this.actionable(),
+      equalWidth: true,
+      inputCurrent: (): boolean => this.actionable(),
+      onChoose: (): void => this.onScreenTimeoutChange(timeout),
+    })
   }
 
   @Builder
@@ -190,7 +233,7 @@ export struct ReaderControlSettingsContent {
 
       Column({ space: 8 }) {
         this.Label('屏幕方向')
-        Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(8) } }) {
+        Row({ space: 6 }) {
           ForEach(DIRECTIONS, (direction: ReaderScreenDirection): void => {
             ReaderPanelChoiceButton({
               scheme: this.appThemeScheme,
@@ -200,34 +243,42 @@ export struct ReaderControlSettingsContent {
               available: isReaderScreenDirectionAvailable(direction),
               disabledReason: '当前不可用',
               actionEnabled: this.actionable(),
+              equalWidth: true,
               inputCurrent: (): boolean => this.actionable(),
               onChoose: (): void => this.onScreenDirectionChange(direction),
             })
           }, (direction: ReaderScreenDirection): string => direction)
         }.width('100%')
         this.Label('息屏时间')
-        Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(8) } }) {
-          ForEach(TIMEOUTS, (timeout: ReaderScreenTimeout): void => {
-            ReaderPanelChoiceButton({
-              scheme: this.appThemeScheme,
-              label: timeoutLabel(timeout),
-              buttonId: 'reader-control-settings-timeout-' + timeout,
-              selected: this.snapshot.screenTimeout === timeout,
-              available: isReaderScreenTimeoutAvailable(timeout),
-              disabledReason: '当前不可用',
-              actionEnabled: this.actionable(),
-              inputCurrent: (): boolean => this.actionable(),
-              onChoose: (): void => this.onScreenTimeoutChange(timeout),
-            })
-          }, (timeout: ReaderScreenTimeout): string => timeout)
-        }.width('100%')
+        if (this.systemFontScale >= 1.15 || readerWindowMetrics().windowRect.width < 460) {
+          Column({ space: 6 }) {
+            Row({ space: 6 }) {
+              ForEach(TIMEOUTS_ROW_1, (timeout: ReaderScreenTimeout): void => {
+                this.TimeoutOption(timeout);
+              }, (timeout: ReaderScreenTimeout): string => timeout)
+            }.width('100%')
+            Row({ space: 6 }) {
+              ForEach(TIMEOUTS_ROW_2, (timeout: ReaderScreenTimeout): void => {
+                this.TimeoutOption(timeout);
+              }, (timeout: ReaderScreenTimeout): string => timeout)
+              Blank().layoutWeight(1)
+            }.width('100%')
+          }.width('100%')
+        } else {
+          Row({ space: 6 }) {
+            ForEach(TIMEOUTS, (timeout: ReaderScreenTimeout): void => {
+              this.TimeoutOption(timeout);
+            }, (timeout: ReaderScreenTimeout): string => timeout)
+          }.width('100%')
+        }
         if (this.widePageLayoutAvailable) {
           this.Label('宽屏布局')
-          Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(8) } }) {
+          Row({ space: 6 }) {
             ReaderPanelChoiceButton({
               scheme: this.appThemeScheme, label: '双页', selected: this.widePageLayout === 'spread',
               buttonId: 'reader-control-settings-wide-spread',
               available: true, actionEnabled: this.actionable(),
+              equalWidth: true,
               inputCurrent: (): boolean => this.actionable(),
               onChoose: (): void => this.onWidePageLayoutChange('spread'),
             })
@@ -235,6 +286,7 @@ export struct ReaderControlSettingsContent {
               scheme: this.appThemeScheme, label: '单页', selected: this.widePageLayout === 'single',
               buttonId: 'reader-control-settings-wide-single',
               available: true, actionEnabled: this.actionable(),
+              equalWidth: true,
               inputCurrent: (): boolean => this.actionable(),
               onChoose: (): void => this.onWidePageLayoutChange('single'),
             })

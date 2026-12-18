@@ -5,8 +5,7 @@ import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { ReaderInlineSelect } from '../../../ui/controls/ReaderInlineSelect';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
-import { indexedListRows, type IndexedListRow } from '../../../ui/foundation/ReaderKeyedListDiff';
-import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
+import { DialogActionView, ReaderDialogSurface } from '../../../ui/surfaces/ReaderDialogSurface';
 
 @Component
 struct SourceLoginButtonField {
@@ -65,7 +64,7 @@ struct SourceLoginFieldRow {
 
   build() {
     if (this.field.type === 'text' || this.field.type === 'password') {
-      Column() {
+      Column({ space: 6 }) {
         Text(this.field.label ?? this.field.name).fontSize(14).fontColor(readerAppColor('TOK_INK', this.appThemeScheme)).width('100%');
         TextInput({ text: this.value, placeholder: this.field.hint ?? '' })
           .height(readerScaledControlHeight(44, 22, this.fontScale))
@@ -81,22 +80,25 @@ struct SourceLoginFieldRow {
               this.onValueChange(this.field.name, value);
             }
           });
-      }.width('100%').margin({ bottom: 10 });
+      }.width('100%').alignItems(HorizontalAlign.Start);
     } else if (this.field.type === 'toggle') {
       Row() {
         Text(this.field.label ?? this.field.name).layoutWeight(1).fontColor(readerAppColor('TOK_INK', this.appThemeScheme));
         ReaderToggle({ value: this.boolValue(), actionEnabled: this.inputEnabled && !this.submitting,
           inputIdentity: `${this.sourceId}:${this.generation}:${this.field.name}`, accessibilityLabel: this.field.label ?? this.field.name,
           onToggle: (value: boolean): void => this.onValueChange(this.field.name, value ? 'true' : 'false') });
-      }.width('100%').margin({ bottom: 10 });
+      }.width('100%').constraintSize({ minHeight: 44 }).alignItems(VerticalAlign.Center);
     } else if (this.field.type === 'select' && this.options().length > 0) {
-      Row() {
-        Text(this.field.label ?? this.field.name).layoutWeight(1).fontColor(readerAppColor('TOK_INK', this.appThemeScheme));
-        ReaderInlineSelect({ value: this.options()[this.selectedIndex()] ?? this.options()[0],
-          options: this.options(), selectedIndex: this.selectedIndex(),
-          reduceMotion: this.reduceMotion, actionEnabled: this.inputEnabled && !this.submitting,
-          onSelect: (_index: number, value: string): void => this.onValueChange(this.field.name, value) });
-      }.width('100%').margin({ bottom: 10 });
+      Column({ space: 6 }) {
+        Text(this.field.label ?? this.field.name).fontSize(14).fontColor(readerAppColor('TOK_INK', this.appThemeScheme)).width('100%');
+        Row() {
+          ReaderInlineSelect({ value: this.options()[this.selectedIndex()] ?? this.options()[0],
+            options: this.options(), selectedIndex: this.selectedIndex(),
+            controlWidth: 180, maxTriggerWidthVp: 180,
+            reduceMotion: this.reduceMotion, actionEnabled: this.inputEnabled && !this.submitting,
+            onSelect: (_index: number, value: string): void => this.onValueChange(this.field.name, value) });
+        }.width('100%').justifyContent(FlexAlign.Start);
+      }.width('100%').alignItems(HorizontalAlign.Start);
     } else if (this.field.type === 'button') {
       SourceLoginButtonField({
         field: this.field,
@@ -127,21 +129,11 @@ export struct SourceLoginOverlay {
   @State private countdowns: Record<string, number> = {};
   private countdownTimers: Map<string, number> = new Map<string, number>();
   private lastGeneration: number = -1;
-  private readonly fields = new ReaderArrayDataSource<IndexedListRow<SourceLoginField>>();
 
-  private syncFields(): void {
-    const rows = indexedListRows(this.state.fields, (field: SourceLoginField): string =>
-      JSON.stringify([this.state.sourceId, this.state.generation, field.name, field.type]));
-    this.fields.syncRows(rows, (row: IndexedListRow<SourceLoginField>): string => row.id,
-      (a: IndexedListRow<SourceLoginField>, b: IndexedListRow<SourceLoginField>): boolean =>
-        JSON.stringify(a.value) !== JSON.stringify(b.value));
-  }
-
-  aboutToAppear(): void { this.lastGeneration = this.state.generation; this.syncFields(); }
+  aboutToAppear(): void { this.lastGeneration = this.state.generation; }
   aboutToDisappear(): void { this.clearCountdowns(); }
 
   private onStateChanged(): void {
-    this.syncFields();
     if (this.state.generation !== this.lastGeneration) {
       this.lastGeneration = this.state.generation;
       this.clearCountdowns();
@@ -190,55 +182,72 @@ export struct SourceLoginOverlay {
     return this.state.values[field.name] ?? field.default ?? '';
   }
 
-  build() {
-    Column() {
-      Row() {
-        Text('登录书源').fontSize(18).fontColor(readerAppColor('TOK_INK', this.appThemeScheme)).layoutWeight(1);
-        ReaderButton({ label: '取消', variant: 'subtle', scheme: this.appThemeScheme,
-          actionEnabled: this.inputEnabled && !this.state.submitting,
-          onAction: (): void => this.onCancel() });
-      }.width('100%').margin({ bottom: 14 });
-      List() {
-        if (this.errorMessage.trim().length > 0) {
-          ListItem() {
-            Text(this.errorMessage).fontSize(13).fontColor(readerAppColor('TOK_DANGER', this.appThemeScheme))
-              .width('100%').margin({ bottom: 10 });
-          }
-        }
-        LazyForEach(this.fields, (row: IndexedListRow<SourceLoginField>): void => {
-          ListItem() {
-            SourceLoginFieldRow({
-              field: row.value,
-              value: this.value(row.value),
-              appThemeScheme: this.appThemeScheme,
-              inputEnabled: this.inputEnabled,
-              submitting: this.state.submitting,
-              reduceMotion: this.reduceMotion,
-              sourceId: this.state.sourceId,
-              generation: this.state.generation,
-              countdowns: $countdowns,
-              onValueChange: (name: string, value: string): void => this.onValueChange(name, value),
-              onTriggerButton: (target: SourceLoginField): void => {
-                const hasCountdown = target.countdown !== undefined && target.countdown > 0;
-                if (hasCountdown) {
-                  this.startCountdown(target.name, target.countdown!);
-                }
-                this.onSubmit(target.action, hasCountdown);
-              },
-            });
-          }
-        }, (row: IndexedListRow<SourceLoginField>): string => this.fields.renderKey(row));
-      }.width('100%').constraintSize({ maxHeight: '60%' }).flexShrink(1).scrollBar(BarState.Off);
-      if (!this.state.fields.some((field: SourceLoginField): boolean => field.type === 'button')) {
-        ReaderButton({ label: '提交', variant: 'tonal', layout: 'full', scheme: this.appThemeScheme,
-          actionEnabled: this.inputEnabled && !this.state.submitting,
-          onAction: (): void => this.onSubmit(undefined, false) });
+  private hasButtonField(): boolean {
+    return this.state.fields.some((field: SourceLoginField): boolean => field.type === 'button');
+  }
+
+  private fieldKey(field: SourceLoginField, index: number): string {
+    // Text/password inputs keep a stable key so typing never recreates the
+    // native TextInput; controlled controls include their current value so
+    // ForEach refreshes them when the host pushes a new form state.
+    const controlled = field.type === 'text' || field.type === 'password' ? '' : this.value(field);
+    return `${this.state.sourceId}:${this.state.generation}:${index}:${field.name}:${field.type}:${this.inputEnabled ? '1' : '0'}:${this.state.submitting ? '1' : '0'}:${this.appThemeScheme}:${controlled}:${this.countdowns[field.name] ?? 0}`;
+  }
+
+  private dialogActions(): DialogActionView[] {
+    const enabled = this.inputEnabled && !this.state.submitting;
+    const actions: DialogActionView[] = [new DialogActionView('cancel', '取消', 'default', enabled, true)];
+    if (!this.hasButtonField()) {
+      actions.push(new DialogActionView('submit', '提交', 'primary', enabled));
+    }
+    return actions;
+  }
+
+  @Builder
+  private loginFormBody() {
+    Column({ space: 10 }) {
+      if (this.errorMessage.trim().length > 0) {
+        Text(this.errorMessage).fontSize(13).fontColor(readerAppColor('TOK_DANGER', this.appThemeScheme))
+          .width('100%');
       }
-    }.width(this.containerWidthVp > 0 ? Math.min(460, this.containerWidthVp * 0.92) : '92%')
-      .constraintSize({ maxWidth: 460, maxHeight: '94%' })
-      .padding(18)
-      .backgroundColor(readerAppColor('TOK_CARD_BG', this.appThemeScheme))
-      .border({ width: 1, color: readerAppColor('TOK_LINE_STRONG', this.appThemeScheme) })
-      .borderRadius(14);
+      ForEach(this.state.fields, (field: SourceLoginField, index: number): void => {
+        SourceLoginFieldRow({
+          field: field,
+          value: this.value(field),
+          appThemeScheme: this.appThemeScheme,
+          inputEnabled: this.inputEnabled,
+          submitting: this.state.submitting,
+          reduceMotion: this.reduceMotion,
+          sourceId: this.state.sourceId,
+          generation: this.state.generation,
+          countdowns: $countdowns,
+          onValueChange: (name: string, value: string): void => this.onValueChange(name, value),
+          onTriggerButton: (target: SourceLoginField): void => {
+            const hasCountdown = target.countdown !== undefined && target.countdown > 0;
+            if (hasCountdown) {
+              this.startCountdown(target.name, target.countdown!);
+            }
+            this.onSubmit(target.action, hasCountdown);
+          },
+        });
+      }, (field: SourceLoginField, index: number): string => this.fieldKey(field, index));
+    }.width('100%').alignItems(HorizontalAlign.Start);
+  }
+
+  build() {
+    ReaderDialogSurface({
+      specId: 'json-import',
+      containerWidthVp: this.containerWidthVp,
+      title: '登录书源',
+      showCloseButton: true,
+      closeEnabled: this.inputEnabled && !this.state.submitting,
+      actions: this.dialogActions(),
+      onClose: (): void => { if (this.inputEnabled && !this.state.submitting) this.onCancel(); },
+      onAction: (id: string): void => {
+        if (id === 'submit') this.onSubmit(undefined, false);
+        else if (id === 'cancel') this.onCancel();
+      },
+      body: (): void => { this.loginFormBody(); },
+    });
   }
 }

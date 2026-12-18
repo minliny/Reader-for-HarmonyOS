@@ -12,15 +12,15 @@ export interface SegmentThumbMetrics {
 }
 
 export const OPTION_STACK_FONT_SCALE: number = 1.75;
-export const OPTION_ITEM_MIN_WIDTH_1X: number = 58;
+export const OPTION_ITEM_MIN_WIDTH_1X: number = 44;
 export const OPTION_ITEM_MAX_WIDTH_1X: number = 82;
 export const OPTION_CHIP_BASE_HEIGHT: number = 32;
-export const OPTION_CHIP_STACKED_BASE_HEIGHT: number = 36;
+export const OPTION_CHIP_STACKED_BASE_HEIGHT: number = 32;
 export const OPTION_CHIP_LINE_HEIGHT: number = 18;
 export const OPTION_FILTER_AXIS_LABEL_WIDTH: number = 34;
 export const OPTION_FILTER_AXIS_GAP: number = 8;
 export const OPTION_STACKED_GAP: number = 8;
-export const OPTION_STACKED_MIN_COLUMN_WIDTH_1X: number = 104;
+export const OPTION_STACKED_MIN_COLUMN_WIDTH_1X: number = OPTION_ITEM_MAX_WIDTH_1X;
 export const OPTION_STACKED_MIN_COLUMNS: number = 2;
 export const OPTION_STACKED_MAX_COLUMNS: number = 3;
 
@@ -59,7 +59,7 @@ export function maxOptionLabelUnits(choices: readonly ReaderOptionChoice[]): num
 export function optionItemMinWidth(maxUnits: number, fontScale: number): number {
   const scale = normalizeScale(fontScale);
   const units = normalizeUnits(maxUnits);
-  return Math.max(OPTION_ITEM_MIN_WIDTH_1X, Math.ceil(units * 12 * scale + 34));
+  return Math.max(OPTION_ITEM_MIN_WIDTH_1X, Math.ceil(units * 12 * scale + 18));
 }
 
 export function optionItemMaxWidth(maxUnits: number, fontScale: number): number {
@@ -73,10 +73,15 @@ export function optionGroupMinRowWidth(
   fontScale: number,
   isChip: boolean,
 ): number {
-  const count = Math.max(1, choices.length);
-  const minItem = optionItemMinWidth(maxOptionLabelUnits(choices), fontScale);
-  const gapTotal = isChip ? Math.max(0, count - 1) * 6 : 6;
-  return count * minItem + gapTotal;
+  const gapTotal = isChip ? Math.max(0, choices.length - 1) * 6 : 6;
+  if (choices.length === 0) {
+    return optionItemMinWidth(2, fontScale) + gapTotal;
+  }
+  let total = 0;
+  for (let i = 0; i < choices.length; i += 1) {
+    total += optionItemMinWidth(estimateOptionLabelUnits(choices[i].label), fontScale);
+  }
+  return total + gapTotal;
 }
 
 export function shouldStackOptionGroup(
@@ -125,18 +130,6 @@ export function resolveStackedOptionColumnCount(availableWidth: number, fontScal
   const minimum = Math.ceil(OPTION_STACKED_MIN_COLUMN_WIDTH_1X * scale);
   const fit = Math.floor((width + OPTION_STACKED_GAP) / (minimum + OPTION_STACKED_GAP));
   return Math.max(OPTION_STACKED_MIN_COLUMNS, Math.min(OPTION_STACKED_MAX_COLUMNS, fit));
-}
-
-export function resolveStackedOptionColumnWidth(
-  availableWidth: number,
-  columnCount: number,
-  gap: number = OPTION_STACKED_GAP,
-): number {
-  const width = Number.isFinite(availableWidth) && availableWidth > 0 ? availableWidth : 0;
-  const columns = Number.isFinite(columnCount) ? Math.max(1, Math.floor(columnCount)) : OPTION_STACKED_MIN_COLUMNS;
-  const spacing = Number.isFinite(gap) && gap >= 0 ? gap : OPTION_STACKED_GAP;
-  if (width <= 0) return 0;
-  return Math.max(0, Math.floor((width - spacing * (columns - 1)) / columns));
 }
 
 export function resolveSegmentThumbMetrics(

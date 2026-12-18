@@ -23,17 +23,21 @@ const CONTENT_FILTERS: readonly ReaderOptionChoice[] = [
   { id: 'manga', label: '漫画' },
 ];
 
-test('shared option axis layout keeps bookshelf filters inline at standard font sizes and wraps on 1.3x+ or narrow viewports', () => {
+test('shared option axis layout keeps bookshelf filters inline at standard font sizes and wraps on 1.75x or narrow viewports', () => {
   // 390vp phone: 390 - 2*16 (list padding) - 2*(12 + 1) (card padding + border) = 332vp inner width
   const phoneCardContentWidth = 332;
   assert.equal(searchFilterAxisInline(phoneCardContentWidth, 1.0, CONTENT_FILTERS, SOURCE_FILTERS), true);
   assert.equal(searchFilterAxisInline(phoneCardContentWidth, 1.15, CONTENT_FILTERS, SOURCE_FILTERS), true);
-  assert.equal(searchFilterAxisInline(phoneCardContentWidth, 1.3, CONTENT_FILTERS, SOURCE_FILTERS), false);
-  assert.equal(searchFilterAxisInline(phoneCardContentWidth, 1.5, CONTENT_FILTERS, SOURCE_FILTERS), false);
+  assert.equal(searchFilterAxisInline(phoneCardContentWidth, 1.3, CONTENT_FILTERS, SOURCE_FILTERS), true);
+  assert.equal(searchFilterAxisInline(phoneCardContentWidth, 1.5, CONTENT_FILTERS, SOURCE_FILTERS), true);
   assert.equal(searchFilterAxisInline(phoneCardContentWidth, 1.75, CONTENT_FILTERS, SOURCE_FILTERS), false);
 
-  // 320vp narrow viewport: 320 - 32 - 26 = 262vp inner width wraps even at 1.0x
-  assert.equal(searchFilterAxisInline(262, 1.0, CONTENT_FILTERS, SOURCE_FILTERS), false);
+  // W7-H2 #13: compact per-item widths keep 320vp filters inline at 1.0x, wrapping only below the 208vp threshold.
+  assert.equal(searchFilterAxisInline(262, 1.0, CONTENT_FILTERS, SOURCE_FILTERS), true);
+  assert.equal(searchFilterAxisInline(208, 1.0, CONTENT_FILTERS, SOURCE_FILTERS), true);
+  assert.equal(searchFilterAxisInline(207, 1.0, CONTENT_FILTERS, SOURCE_FILTERS), false);
+  assert.equal(searchFilterAxisInline(269, 1.5, CONTENT_FILTERS, SOURCE_FILTERS), true);
+  assert.equal(searchFilterAxisInline(268, 1.5, CONTENT_FILTERS, SOURCE_FILTERS), false);
 
   // Invalid / non-positive width always wraps safely
   assert.equal(searchFilterAxisInline(0, 1.0, CONTENT_FILTERS, SOURCE_FILTERS), false);

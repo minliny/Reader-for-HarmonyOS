@@ -96,7 +96,7 @@ test('dialog contrast uses the resolved modal scrim for the current navigation p
   const performanceChecks = evaluateReaderSurfaceMatrix(performance);
   for (const [scheme, expectedScrim, scrimToPaper, dialogToScrim, performanceDialogToScrim] of [
     ['day', '#3D151715', 1.654458, 1.996553, 2.821352],
-    ['night', '#6B000000', 1.047092, 1.411567, 1.433386],
+    ['night', '#6B000000', 1.047092, 1.531056, 1.554722],
   ] as const) {
     const scrim = resolveReaderModalScrimSpec(quality, scheme, readerAppColor('app.scrim.modal', scheme));
     assert.equal(scrim.scrimColor, expectedScrim);

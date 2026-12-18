@@ -507,7 +507,7 @@ test('WebDavConfiguration.abandonConfigIntent clears uncommitted intents and cle
   assert.equal(secrets.has(committedAlias), false);
 });
 
-test('N07d WebDavConfiguration preserves .corrupt evidence, catches empty-string preferences, and quarantines 0-byte intent files', async (t) => {
+test('N07d WebDavConfiguration preserves .corrupt evidence, catches empty-string preferences, and retires 0-byte intent files', async (t) => {
   resetStrictHarmonyPreferences();
   secrets.clear();
   const filesDir = await withTempDir(t, 'webdav-n07d-test-');
@@ -530,12 +530,14 @@ test('N07d WebDavConfiguration preserves .corrupt evidence, catches empty-string
   assert.equal(backupCorrupt.raw, '');
   assert.ok(backupCorrupt.quarantinedAt > 0);
 
-  // 2. Truncated 0-byte CONFIG_INTENT_FILE is quarantined instead of masquerading as cleanly retired.
+  // 2. A historical 0-byte CONFIG_INTENT_FILE carries no intent and is retired in place,
+  // not quarantined and not surfaced as WebDavJournalCorruptError.
   const intentPath = join(filesDir, 'reader-webdav-config-intent-v1.json');
   await writeFile(intentPath, '', 'utf8');
-  await assert.rejects(() => store.loadConfigIntent(), (err: unknown) => err instanceof WebDavJournalCorruptError);
-  assert.equal(existsSync(intentPath), false);
-  assert.ok((await readdir(filesDir)).some((name) => name.startsWith('reader-webdav-config-intent-v1.json.corrupt.')));
+  assert.equal(await store.loadConfigIntent(), undefined);
+  assert.equal(await readFile(intentPath, 'utf8'), JSON.stringify({ version: 1, cleared: true }));
+  assert.ok((await readdir(filesDir)).every((name) => !name.startsWith('reader-webdav-config-intent-v1.json.corrupt.')),
+    '0-byte intent must retire in place without producing .corrupt quarantine evidence');
 });
 
 test('canReuseSavedWebDavBackupPassword and reuseWebDavSecret normalize trailing slashes, host/scheme case, and default port 443', async () => {
