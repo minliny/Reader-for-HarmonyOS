@@ -6,7 +6,6 @@ import type { SharedDownloadJob } from '../../entry/src/main/ets/features/downlo
 import type * as DownloadActionPolicyModule from '../../entry/src/main/ets/features/downloads/presentation/SharedDownloadActionPolicy.ts';
 import type * as DownloadUiContractModule from '../../entry/src/main/ets/features/downloads/presentation/SharedDownloadUiContract.ts';
 import type { SharedDownloadOpeningIntent } from '../../entry/src/main/ets/features/downloads/presentation/SharedDownloadUiContract.ts';
-import { createDownloadRuntimePortFixture } from '../helpers/download-runtime-ports-fixture.ts';
 import {
   READING_COMMON_SPECIFIERS,
   READING_COMMON_SUFFIXES,
@@ -65,7 +64,7 @@ const downloadActionPolicy: typeof DownloadActionPolicyModule = await import(
 const downloadUiContract: typeof DownloadUiContractModule = await import(
   '../../entry/src/main/ets/features/downloads/presentation/SharedDownloadUiContract.ts'
 );
-const { DownloadBookView, DownloadChapter } = await import(
+const { DownloadBookView, DownloadChapter, downloadKey } = await import(
   '../../entry/src/main/ets/features/downloads/application/DownloadCore.ts'
 );
 const { ReaderNavigation } = await import(
@@ -96,7 +95,7 @@ function makeShelfBook(sourceId: string, bookId: string, overrides: Partial<Shel
 
 function makePausedJob(book: ShelfBook): SharedDownloadJob {
   return {
-    key: `${book.sourceId}\u0000${book.bookId}\u0000${book.addedAt}`,
+    key: downloadKey(book.sourceId, book.bookId),
     book,
     sourceLabel: '源A',
     status: 'paused',
@@ -253,35 +252,22 @@ test('mixed DownloadBookView selection (paused book + idle un-downloaded book) r
     | undefined;
   assert.equal(typeof resolvePrimary, 'function', 'resolveSharedDownloadSelectionDockPrimaryAction must be exported');
 
-  const runtime = createDownloadRuntimePortFixture();
   const bookA = makeShelfBook('s1', 'book-paused');
   const bookB = makeShelfBook('s1', 'book-idle');
 
-  const viewA = new DownloadBookView(
-    bookA,
-    'text',
-    '源A',
-    'v1',
-    [
-      new DownloadChapter(0, 'https://example.test/a/0', 'Ch 1', true, true, true, 'completed'),
-      new DownloadChapter(1, 'https://example.test/a/1', 'Ch 2', true, true, false, 'paused'),
-    ],
-    true,
-    runtime,
-    true,
-  );
-  const viewB = new DownloadBookView(
-    bookB,
-    'text',
-    '源A',
-    'v1',
-    [
-      new DownloadChapter(0, 'https://example.test/b/0', 'Ch 1', true, true, false, 'missing'),
-    ],
-    true,
-    runtime,
-    true,
-  );
+  const viewA = new DownloadBookView(bookA);
+  viewA.ready = true;
+  viewA.confirmed = true;
+  viewA.chapters = [
+    new DownloadChapter(0, 'Ch 1', 'chapter-a-0', true, 'completed', true),
+    new DownloadChapter(1, 'Ch 2', 'chapter-a-1', true, 'paused', false),
+  ];
+  const viewB = new DownloadBookView(bookB);
+  viewB.ready = true;
+  viewB.confirmed = true;
+  viewB.chapters = [
+    new DownloadChapter(0, 'Ch 1', 'chapter-b-0', true, 'missing', false),
+  ];
 
   const capabilities = downloadActionPolicy.resolveSharedDownloadActionCapabilities(
     [viewA, viewB],
@@ -385,7 +371,7 @@ function createHandoffHarness(useTwoArgShowDownloads: boolean) {
     readingActions: () => ({ resumeShelf: () => {}, openDownloadChapter: () => {} } as never),
     exitActions: () => exitActions,
     shelfBooks: () => [],
-    advance: () => {},
+    advance: (): void => { navigation.advance(); },
     publish: (snapshot) => {
       events.push(`publish:${snapshot.route}:sessionActive=${entry.sessionActive}`);
     },

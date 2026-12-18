@@ -47,7 +47,7 @@ export class ReaderDownloadJourney {
     if (owner === undefined) return;
     if (this.ports.reading().sessionActive && afterRoutePublish === undefined) return;
     const next = this.navigation.openDownloads(intent, (): ShelfBook | undefined => this.currentBook(),
-      (): void => { this.advanceForOpen(); }, this.ports.reading().seed);
+      this.ports.advance, this.ports.reading().seed);
     if (next === undefined) return;
     const generation = next.generation, scope = this.ports.scope();
     const identity = JSON.stringify([scope.instance, scope.mounting, generation, 'downloads']);
@@ -57,12 +57,6 @@ export class ReaderDownloadJourney {
       (): boolean => this.ports.runtime() === owner && this.navigation.snapshot().route === 'downloads' &&
         this.navigation.snapshot().generation === generation,
       intent, this.currentBook(), this.ports.feedback, this.ports.shelfBooks());
-  }
-
-  private advanceForOpen(): void {
-    const before = this.navigation.snapshot().generation;
-    this.ports.advance();
-    if (this.navigation.snapshot().generation === before) this.navigation.advance();
   }
 
   currentBook(): ShelfBook | undefined {

@@ -48,7 +48,7 @@ export function sortDownloadBookViews(rows: DownloadBookView[], sortTitle: boole
 }
 
 export function downloadJobForBook(book: DownloadBookView, job?: SharedDownloadJob): SharedDownloadJob | undefined {
-  return job !== undefined && job.book.sourceId === book.book.sourceId &&
+  return job !== undefined && job.key === book.key && job.book.sourceId === book.book.sourceId &&
     job.book.bookId === book.book.bookId && job.book.addedAt === book.book.addedAt ? job : undefined;
 }
 
@@ -249,7 +249,7 @@ export function resolveEligibleBookCapabilities(
   job: SharedDownloadJob | undefined,
   chapters?: readonly DownloadChapter[],
 ): SharedDownloadActionCapabilities {
-  if (book.confirmed || !book.ready || !canSelectDownloadBook(book)) {
+  if (book.confirmed || !canSelectDownloadBook(book)) {
     return bookCapabilities(book, job, chapters);
   }
   if (chapters !== undefined || job === undefined) {
@@ -271,9 +271,7 @@ export function resolveSharedDownloadActionCapabilities(books: readonly Download
   let canCancel = false;
   let canDelete = false;
   for (const book of books) {
-    const job = jobMap.get(book.key) ?? jobs.find((candidate: SharedDownloadJob): boolean =>
-      candidate.book.sourceId === book.book.sourceId && candidate.book.bookId === book.book.bookId &&
-      candidate.book.addedAt === book.book.addedAt);
+    const job = jobMap.get(book.key);
     const scopedChapters = books.length === 1 ? chapters : undefined;
     const caps = enforceEligibility
       ? resolveEligibleBookCapabilities(book, job, scopedChapters)
