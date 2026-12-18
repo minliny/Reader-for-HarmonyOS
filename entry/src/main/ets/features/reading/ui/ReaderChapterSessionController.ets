@@ -1165,6 +1165,7 @@ export class ReaderChapterSessionController {
             selectionToken,
             positionContext?.directoryTargetProof,
           );
+          openedChapter = admittedChapter;
           if (playback === undefined) {
             this.ctx.shared.chapterWindow.setCurrent(admittedChapter);
             this.ctx.renderState.published.activeChapterIndex = admittedChapter.chapterIndex;
