@@ -369,7 +369,7 @@ export function buildSettingsNavigationPorts(host: SettingsNavigationPortHost): 
     rules: (): RulesManagementPresentation => host.rulesPresentation,
     readingActions: (): ReaderReadingEntryActions => host.readingEntryActions,
     reading: (): ReadingEntryPresentation => host.readingEntry,
-    advance: (): void => { host.advanceNavigation(); },
+    advance: (publish: boolean = true): void => { host.advanceNavigation(publish); },
     publish: (snapshot: ReaderNavigationSnapshot): void => host.publishNavigation(snapshot),
     showBookshelf: (): void => host.libraryJourney.returnToBookshelf(),
   };

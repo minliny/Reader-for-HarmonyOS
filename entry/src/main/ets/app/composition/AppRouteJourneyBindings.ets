@@ -858,7 +858,7 @@ export class AppRouteJourneyBindings {
       sourceSwitch: (): SourceSwitchPresentation => this.sourceSwitchPresentation,
       shelfBooks: (): ShelfBook[] => this.shelfRead.snapshot.books,
       removalPending: (): boolean => this.shelfMutations.snapshot.removalKey.length > 0,
-      advance: (): number => this.nextNavigationGeneration(),
+      advance: (publish: boolean = true): number => this.nextNavigationGeneration(publish),
       show: (route: ReaderRoute, motion?: 'pop'): void => this.publishNavigation(this.navigationOwner.show(route, motion)),
       bindReader: (): void => this.bindReadingEntryReader(),
       restoreReaderReturn: (context: ReaderReturnContext | undefined): boolean => this.downloadNavigation.restoreReaderReturn(context),

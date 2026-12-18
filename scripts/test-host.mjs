@@ -66,6 +66,7 @@ export const CORE_CLI_HOST_TESTS = new Set([
   'tests/bookshelf/local-book-rematerialization.test.ts',
   'tests/bookshelf/local-import-reconcile.test.ts',
   'tests/bookshelf/local-stage-recovery.test.ts',
+  'tests/bookshelf/n11-local-import-reconcile-states.test.ts',
   'tests/bookshelf/original-recovery.test.ts',
   'tests/bookshelf/readable-add-cancellation.test.ts',
   'tests/bookshelf/portable-backup-behavior.test.ts',

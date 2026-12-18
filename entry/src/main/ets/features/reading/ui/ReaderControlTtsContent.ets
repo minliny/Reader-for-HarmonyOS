@@ -27,7 +27,6 @@ import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDif
 import { consumeReaderControlKeyboardBack } from '../../../ui/foundation/ReaderKeyboardBack';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { ReaderDialogHost } from '../../../ui/surfaces/ReaderDialogHost';
-import { DialogActionView, ReaderDialogSurface } from '../../../ui/surfaces/ReaderDialogSurface';
 import { READER_FONT_NOTO_SANS_SC_UI_BOLD, READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
 import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
@@ -75,16 +74,26 @@ import {
 } from './ReaderIslandRefinedControls';
 import { readerSessionMorphActorId, type ReaderSessionMorphSourceKind } from './ReaderSessionMorphState';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
+import {
+  resolveReaderTtsConfigCardPhaseLayout,
+  type ReaderTtsConfigCardLayout,
+  type ReaderTtsConfigCardPhase,
+} from '../presentation/ReaderTtsCardLayout';
 
 type ReaderTtsPanelField = '' | 'voice' | 'engine' | 'language' | 'session' | 'failure' | 'manage';
-
-interface ReaderTtsDialogWidth {
-  width: number;
-}
 
 interface ReaderTtsDialogSize {
   width: number;
   height: number;
+}
+
+interface ReaderTtsCardHeader {
+  readonly title: string;
+  readonly height: number;
+}
+
+interface ReaderTtsCardSlot {
+  readonly height: number;
 }
 
 interface ReaderTtsPresetChipProps {
@@ -1490,93 +1499,153 @@ export struct ReaderControlTtsContent {
     }.id('reader-tts-manager-form').width('100%');
   }
 
-  private configurationListMaxHeight(viewportHeight: number): number {
-    const headerHeight = Math.max(32, Math.ceil(22 * Math.max(1, this.systemFontScale))) + 14;
-    const hasRecovery = this.speech.configurationRecovery.visible;
-    const hasMessage = this.message.length > 0 || this.speech.configurationLoading ||
-      (!hasRecovery && this.speech.configurationLoadFailed);
-    const noticeReserve = (hasRecovery ? 56 : 0) + (hasMessage ? 48 : 0);
-    const chrome = 32 + headerHeight + noticeReserve;
-    return Math.max(44, Math.floor(viewportHeight - chrome));
+  private deleteMode(): boolean {
+    return this.field === 'manage' && this.deleteCandidate !== undefined;
+  }
+
+  private configLayout(width: number, height: number): ReaderTtsConfigCardLayout {
+    const phase: ReaderTtsConfigCardPhase = this.deleteMode() ? 'delete' : this.field === 'manage' ? 'manage' : 'choices';
+    const messageVisible = this.message.length > 0 || this.speech.configurationLoading ||
+      (this.deleteMode() && this.busy) ||
+      (!this.speech.configurationRecovery.visible && this.speech.configurationLoadFailed);
+    return resolveReaderTtsConfigCardPhaseLayout({
+      viewportWidth: width,
+      viewportHeight: height,
+      fontScale: this.systemFontScale,
+      phase,
+      recoveryVisible: this.speech.configurationRecovery.visible,
+      messageVisible,
+    });
   }
 
   @Builder
-  private configurationCard($$: ReaderTtsConfigurationCardSize) {
-    Column({ space: 10 }) {
-      Row({ space: 8 }) {
-        Text(this.title()).fontFamily(READER_FONT_NOTO_SANS_SC_UI_BOLD)
-          .fontSize(17).lineHeight('22fp').fontWeight(FontWeight.Bold).layoutWeight(1)
-          .fontColor(readerAppColor('TOK_INK', this.appScheme));
-        Button({ type: ButtonType.Circle, stateEffect: false }) {
-          ReaderSymbolIcon({
-            symbol: readerUiSymbol('close'), iconSize: 14,
-            iconColor: readerAppColor('TOK_INK', this.appScheme),
-          });
-        }
-          .id(this.focusPrefix + ':close')
-          .width(32).height(32).padding(0)
-          .responseRegion({ x: -6, y: -6, width: 44, height: 44 })
-          .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appScheme) })
-          .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_SURFACE_FIELD', this.appScheme),
-            this.appScheme, 16, 16, !this.busy, this.pressTarget?.key === 'close', false))
-          .scale(readerPressScale(this.pressTarget?.key === 'close', this.reduceMotion))
-          .opacity(readerPressOpacity(this.pressTarget?.key === 'close', this.reduceMotion,
-            readerTtsControlEnabledOpacity(!this.busy)))
-          .animation(readerPressAnimation(this.reduceMotion))
-          .onTouch((event: TouchEvent): void => { this.pressTarget = readerPressTarget(event, this.pressTarget, 'close', !this.busy); })
-          .enabled(!this.busy)
-          .accessibilityText('关闭')
-          .accessibilityDescription(readerTtsControlAccessibilityDescription(!this.busy, '正在处理配置'))
-          .onAppear((): void => {
-            this.closeButtonMounts += 1;
-            const gen = ++this.closeButtonMountGen;
-            this.focusClose(gen);
-          })
-          .onDisAppear((): void => {
-            this.pressTarget = undefined;
-            this.closeButtonMounts = Math.max(0, this.closeButtonMounts - 1);
-          })
-          .onClick((): void => { if (this.accepts()) this.closeEditor(); });
-      }.width('100%').padding({ bottom: 4 }).border({ width: { bottom: TOK_BORDER_W }, color: readerAppColor('TOK_LINE', this.appScheme) });
+  private configurationHeader($$: ReaderTtsCardHeader) {
+    Row({ space: 8 }) {
+      Text($$.title).fontFamily(READER_FONT_NOTO_SANS_SC_UI_BOLD)
+        .fontSize(17).lineHeight('22fp').fontWeight(FontWeight.Bold).layoutWeight(1)
+        .fontColor(readerAppColor('TOK_INK', this.appScheme));
+      Button({ type: ButtonType.Circle, stateEffect: false }) {
+        ReaderSymbolIcon({
+          symbol: readerUiSymbol('close'), iconSize: 14,
+          iconColor: readerAppColor('TOK_INK', this.appScheme),
+        });
+      }
+        .id(this.focusPrefix + ':close')
+        .width(32).height(32).padding(0)
+        .responseRegion({ x: -6, y: -6, width: 44, height: 44 })
+        .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appScheme) })
+        .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_SURFACE_FIELD', this.appScheme),
+          this.appScheme, 16, 16, !this.busy, this.pressTarget?.key === 'close', false))
+        .scale(readerPressScale(this.pressTarget?.key === 'close', this.reduceMotion))
+        .opacity(readerPressOpacity(this.pressTarget?.key === 'close', this.reduceMotion,
+          readerTtsControlEnabledOpacity(!this.busy)))
+        .animation(readerPressAnimation(this.reduceMotion))
+        .onTouch((event: TouchEvent): void => { this.pressTarget = readerPressTarget(event, this.pressTarget, 'close', !this.busy); })
+        .enabled(!this.busy)
+        .accessibilityText('关闭')
+        .accessibilityDescription(readerTtsControlAccessibilityDescription(!this.busy, '正在处理配置'))
+        .onAppear((): void => {
+          this.closeButtonMounts += 1;
+          const gen = ++this.closeButtonMountGen;
+          this.focusClose(gen);
+        })
+        .onDisAppear((): void => {
+          this.pressTarget = undefined;
+          this.closeButtonMounts = Math.max(0, this.closeButtonMounts - 1);
+        })
+        .onClick((): void => {
+          if (!this.accepts()) return;
+          if (this.deleteMode()) this.cancelDeleteConfirmation();
+          else this.closeEditor();
+        });
+    }.width('100%').constraintSize({ minHeight: $$.height, maxHeight: $$.height })
+      .padding({ bottom: 4 }).border({ width: { bottom: TOK_BORDER_W }, color: readerAppColor('TOK_LINE', this.appScheme) });
+  }
+
+  @Builder
+  private configurationNoticeSlot($$: ReaderTtsCardSlot) {
+    Column() {
       if (this.speech.configurationRecovery.visible) {
         ReaderRecoveryNotice({ view: this.speech.configurationRecovery, tag: '朗读配置', actionLabel: '' });
       }
+    }.width('100%').justifyContent(FlexAlign.Center)
+      .constraintSize({ minHeight: $$.height, maxHeight: $$.height });
+  }
+
+  @Builder
+  private configurationMessageSlot($$: ReaderTtsCardSlot) {
+    Column() {
       if (this.message.length > 0 || this.speech.configurationLoading ||
+        (this.deleteMode() && this.busy) ||
         (!this.speech.configurationRecovery.visible && this.speech.configurationLoadFailed)) {
         ReaderPageState({
           variant: 'inline',
           padded: false,
-          loading: this.speech.configurationLoading,
+          loading: this.speech.configurationLoading || (this.deleteMode() && this.busy),
           message: this.message || (!this.speech.configurationRecovery.visible && this.speech.configurationLoadFailed
             ? '无法读取在线 TTS 配置' : ''),
         });
       }
-      if (this.field === 'manage') {
-        List({ space: 8, scroller: this.managerScroller }) {
-          this.manager();
-        }.width('100%').constraintSize({ maxHeight: this.configurationListMaxHeight($$.height) }).scrollBar(BarState.Auto)
-          .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST })
-          .onScrollStart((): void => this.rowPress.cancel())
-          .onAppear((): void => {
-            this.managerScroll.mount(this.getUIContext(), this.editingHost, this.managerScroller);
-          })
-          .onDisAppear((): void => {
-            this.managerScroll.unmount();
-          })
-          .id('reader-tts-manager-content');
+    }.width('100%').justifyContent(FlexAlign.Center)
+      .constraintSize({ minHeight: $$.height, maxHeight: $$.height });
+  }
+
+  @Builder
+  private configurationActionSlot($$: ReaderTtsCardSlot) {
+    Row().width('100%').accessibilityLevel('no')
+      .constraintSize({ minHeight: $$.height, maxHeight: $$.height });
+  }
+
+  @Builder
+  private configurationCard($$: ReaderTtsConfigurationCardSize) {
+    Column({ space: this.configLayout($$.width, $$.height).gap }) {
+      if (this.deleteMode()) {
+        this.deleteConfirmationDialog({ width: $$.width, height: $$.height });
       } else {
-        List({ space: 8 }) {
-          this.choices();
-        }.width('100%').constraintSize({ maxHeight: this.configurationListMaxHeight($$.height) }).scrollBar(BarState.Auto)
-          .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST })
-          .onScrollStart((): void => this.rowPress.cancel())
-          .id('reader-tts-choice-content');
+        this.configurationHeader({ title: this.title(), height: this.configLayout($$.width, $$.height).headerHeight });
+        this.configurationNoticeSlot({ height: this.configLayout($$.width, $$.height).recoverySlotHeight });
+        this.configurationMessageSlot({ height: this.configLayout($$.width, $$.height).messageSlotHeight });
+        if (this.field === 'manage') {
+          List({ space: 8, scroller: this.managerScroller }) {
+            this.manager();
+          }.width('100%')
+            .constraintSize({
+              minHeight: this.configLayout($$.width, $$.height).bodyHeight,
+              maxHeight: this.configLayout($$.width, $$.height).listMaxHeight,
+            }).scrollBar(BarState.Auto)
+            .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST })
+            .onScrollStart((): void => this.rowPress.cancel())
+            .onAppear((): void => {
+              this.managerScroll.mount(this.getUIContext(), this.editingHost, this.managerScroller);
+            })
+            .onDisAppear((): void => {
+              this.managerScroll.unmount();
+            })
+            .id('reader-tts-manager-content');
+        } else {
+          List({ space: 8 }) {
+            this.choices();
+          }.width('100%')
+            .constraintSize({
+              minHeight: this.configLayout($$.width, $$.height).bodyHeight,
+              maxHeight: this.configLayout($$.width, $$.height).listMaxHeight,
+            }).scrollBar(BarState.Auto)
+            .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST })
+            .onScrollStart((): void => this.rowPress.cancel())
+            .id('reader-tts-choice-content');
+        }
+        this.configurationActionSlot({ height: this.configLayout($$.width, $$.height).actionsHeight });
       }
-    }.id(this.surfaceId()).width(Math.max(1, Math.min($$.width - 24, 364))).padding(16)
+    }.id(this.surfaceId()).width(this.configLayout($$.width, $$.height).width)
+      .padding(this.configLayout($$.width, $$.height).padding)
       .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appScheme) })
       .borderRadius(18)
       .backgroundColor(readerAppColor('TOK_PAPER', this.appScheme))
-      .hitTestBehavior(HitTestMode.Default);
+      .hitTestBehavior(HitTestMode.Default)
+      .constraintSize({
+        minHeight: this.configLayout($$.width, $$.height).height,
+        maxHeight: this.configLayout($$.width, $$.height).height,
+      });
   }
 
   private cancelDeleteConfirmation(): void {
@@ -1612,47 +1681,62 @@ export struct ReaderControlTtsContent {
       Text(`确定删除在线 TTS“${this.deleteCandidate?.name ?? ''}”吗？删除后将不再显示在引擎列表中。`)
         .fontSize(14).lineHeight('20fp')
         .fontColor(readerAppColor('TOK_MESSAGE_MUTED', this.appScheme));
-      if (this.message.length > 0 || this.busy) {
-        ReaderPageState({
-          variant: 'inline',
-          padded: false,
-          loading: this.busy,
-          message: this.message,
-        });
-      }
     }.width('100%').alignItems(HorizontalAlign.Start);
   }
 
   @Builder
-  private deleteConfirmationDialog($$: ReaderTtsDialogWidth) {
-    ReaderDialogSurface({
-      specId: 'book-removal',
-      containerWidthVp: $$.width,
-      // Keep the title centered across the full card width like the other
-      // book-removal dialogs; a header close button would reserve 44vp on the
-      // right and shift the centered title 22vp left.
-      title: '确认删除在线 TTS',
-      nativeId: 'reader-tts-delete-confirmation',
-      actions: [
-        new DialogActionView('cancel', '取消', 'default', !this.busy, true, 'reader-tts-delete-cancel'),
-        new DialogActionView('confirm', '确认删除', 'danger', !this.busy, false, 'reader-tts-delete-confirm'),
-      ],
-      onAction: (action: string): void => {
-        if (action === 'confirm') this.confirmDeleteEngine();
-        else this.cancelDeleteConfirmation();
-      },
-      onClose: (): void => this.cancelDeleteConfirmation(),
-      body: (): void => { this.deleteConfirmationBody(); },
-    });
+  private deleteConfirmationDialog($$: ReaderTtsConfigurationCardSize) {
+    Column({ space: this.configLayout($$.width, $$.height).gap }) {
+      this.configurationHeader({
+        title: '确认删除在线 TTS',
+        height: this.configLayout($$.width, $$.height).headerHeight,
+      });
+      this.configurationNoticeSlot({ height: this.configLayout($$.width, $$.height).recoverySlotHeight });
+      this.configurationMessageSlot({ height: this.configLayout($$.width, $$.height).messageSlotHeight });
+      Column() {
+        this.deleteConfirmationBody();
+      }.width('100%').justifyContent(FlexAlign.Center)
+        .constraintSize({
+          minHeight: this.configLayout($$.width, $$.height).bodyHeight,
+          maxHeight: this.configLayout($$.width, $$.height).bodyHeight,
+        });
+      Row({ space: 10 }) {
+        Button({ type: ButtonType.Normal, stateEffect: false }) {
+          Text('取消').fontSize(13).lineHeight('20fp').fontWeight(FontWeight.Medium)
+            .fontColor(readerAppColor('TOK_INK', this.appScheme)).maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis }).textAlign(TextAlign.Center);
+        }
+          .id('reader-tts-delete-cancel')
+          .layoutWeight(1)
+          .constraintSize({ minHeight: this.configLayout($$.width, $$.height).actionsHeight })
+          .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+          .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.appScheme))
+          .borderRadius(14)
+          .enabled(!this.busy)
+          .onClick((): void => this.cancelDeleteConfirmation());
+        Button({ type: ButtonType.Normal, stateEffect: false }) {
+          Text('确认删除').fontSize(13).lineHeight('20fp').fontWeight(FontWeight.Medium)
+            .fontColor(readerAppColor('app.action.onDanger', this.appScheme)).maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis }).textAlign(TextAlign.Center);
+        }
+          .id('reader-tts-delete-confirm')
+          .layoutWeight(1)
+          .constraintSize({ minHeight: this.configLayout($$.width, $$.height).actionsHeight })
+          .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+          .backgroundColor(readerAppColor('app.action.destructive', this.appScheme))
+          .borderRadius(14)
+          .enabled(!this.busy)
+          .onClick((): void => this.confirmDeleteEngine());
+      }.width('100%').constraintSize({
+        minHeight: this.configLayout($$.width, $$.height).actionsHeight,
+        maxHeight: this.configLayout($$.width, $$.height).actionsHeight,
+      });
+    }.width('100%');
   }
 
   @Builder
   private dialogContent($$: ReaderTtsDialogSize) {
-    if (this.field === 'manage' && this.deleteCandidate !== undefined) {
-      this.deleteConfirmationDialog({ width: $$.width });
-    } else {
-      this.configurationCard({ width: $$.width, height: $$.height });
-    }
+    this.configurationCard({ width: $$.width, height: $$.height });
   }
 
   @Builder

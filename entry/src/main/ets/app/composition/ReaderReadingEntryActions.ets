@@ -29,7 +29,7 @@ export interface ReaderReadingEntryActionPorts {
   sourceSwitch: () => SourceSwitchPresentation;
   shelfBooks: () => ShelfBook[];
   removalPending: () => boolean;
-  advance: () => number;
+  advance: (publish?: boolean) => number;
   show: (route: ReaderRoute, motion?: 'pop') => void;
   bindReader: () => void;
   restoreReaderReturn: (context: ReaderReturnContext | undefined) => boolean;
@@ -285,11 +285,11 @@ export class ReaderReadingEntryActions {
     const continuation = pending !== undefined && origin === 'detail' && route.route === 'detail' &&
       pending.generation === route.generation && pending.scopeId === entry.scopeId &&
       pending.sourceId === entry.book.sourceId && pending.bookId === entry.book.bookId ? pending.chapterIndex : undefined;
-    this.startReading(owner, chapterIndex ?? continuation, proof);
+    this.startReading(owner, chapterIndex ?? continuation, proof, undefined, origin === 'resume');
   }
 
   private startReading(owner: ReaderRuntimeOwner, chapterIndex: number | undefined, proof?: ReaderDirectoryTargetProof,
-    mangaOfflineChapterId?: string): void {
+    mangaOfflineChapterId?: string, atomicResume: boolean = false): void {
     const entry = this.ports.entry();
     const returningBehindDetail = this.navigation.returns.restoreReaderBehindDetail(this.ports.restoreReaderReturn);
     const shelfEntry = this.shelfPreparing && this.shelfEntryNavigation === this.navigation.snapshot().generation;
@@ -297,7 +297,7 @@ export class ReaderReadingEntryActions {
       entry.beginReaderPresentation();
       this.startup.begin();
     }
-    const generation = this.ports.advance();
+    const generation = this.ports.advance(!atomicResume);
     if (shelfEntry) this.shelfEntryNavigation = generation;
     this.shelfPreparing = this.navigation.snapshot().route === 'bookshelf';
     this.navigation.prepareReaderDestination('reading');
