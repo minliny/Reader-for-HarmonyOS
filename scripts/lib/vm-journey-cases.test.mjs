@@ -16,6 +16,50 @@ test('reader top bar evidence requires two visible 44vp actions contained by the
   assert.equal(readerTopBarEdgesAligned({ ...frames, density: undefined }), false);
 });
 
+test('J2 stays on detail after source switch and enters reading only on explicit readBook tap', async () => {
+  const routes = [];
+  let switchedToB = false;
+  let clearedSearch = false;
+  const ui = {
+    profile: {},
+    scheme: () => 'day',
+    assertProfile() {},
+    observedReadingMode() {},
+    environment: () => ({ nativeChrome: false, widthVp: 390, fontScale: 1 }),
+    has: selector => {
+      if (selector.text === 'ReaderNovelA') return !switchedToB;
+      if (selector.type === 'List' || selector.id?.toString?.().includes('reader-control-entry')) return false;
+      return true;
+    },
+    async wait() {},
+    async input() {},
+    async tap(_description, selector, outcome) {
+      const key = String(selector.id ?? selector.label ?? selector.text ?? 'unknown');
+      routes.push({ action: key, route: outcome.route });
+      if (selector.label instanceof RegExp && selector.label.source.includes('ReaderNovelB')) {
+        switchedToB = true;
+        assert.equal(outcome.route, 'detail');
+      } else if (selector.id === 'reader-detail-primary-action') {
+        assert.equal(switchedToB, true);
+        assert.equal(outcome.route, 'reading');
+      }
+      if (selector.within && selector.type === 'Button') {
+        clearedSearch = true;
+      }
+    },
+    async key(_description, _key, outcome) {
+      routes.push({ action: 'Back', route: outcome.route });
+    },
+  };
+  await journeys.J2(ui);
+  const altIndex = routes.findIndex(r => r.action.includes('ReaderNovelB'));
+  assert.ok(altIndex >= 0);
+  assert.equal(routes[altIndex].route, 'detail');
+  assert.equal(routes[altIndex + 1].action, 'reader-detail-primary-action');
+  assert.equal(routes[altIndex + 1].route, 'reading');
+  assert.equal(clearedSearch, true);
+});
+
 test('J7 requires only the chrome rules and title placement supported by the observed environment', async () => {
   for (const [nativeChrome, widthVp, fontScale, within, discoverRules] of [
     [true, 599, 1, { type: 'Scroll' }, ['R5']],
