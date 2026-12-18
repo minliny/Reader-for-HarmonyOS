@@ -69,6 +69,8 @@ export class WebDavLibraryPanelController {
   opening: number = 0;
 
   private readonly ports: WebDavLibraryPanelPorts;
+  /** Last saved/loaded includeOriginals preference; survives a failed config readback. */
+  private confirmedIncludeOriginals: boolean | undefined = undefined;
 
   constructor(ports: WebDavLibraryPanelPorts) {
     this.ports = ports;
@@ -125,6 +127,7 @@ export class WebDavLibraryPanelController {
         this.stagingPending = false;
       }
       this.config = config;
+      this.confirmedIncludeOriginals = config.includeOriginals === true;
       this.configReadError = false;
       loaded = true;
     } catch (error) {
@@ -165,8 +168,12 @@ export class WebDavLibraryPanelController {
         await this.ports.gateway.library.setLibraryIncludeOriginals(value) :
         await this.ports.gateway.library.setLibraryAutoBackupFrequency(value);
       if (!this.admitted(opening)) return;
-      if (saved) await this.load(opening);
-      else this.ports.onNotice('自动备份设置保存失败');
+      if (saved) {
+        if (typeof value === 'boolean') this.confirmedIncludeOriginals = value === true;
+        await this.load(opening);
+      } else {
+        this.ports.onNotice('自动备份设置保存失败');
+      }
     } finally {
       if (this.current(opening)) {
         this.action = undefined;
@@ -175,8 +182,20 @@ export class WebDavLibraryPanelController {
     }
   }
 
+  /** Whether the currently displayed config was confirmed by a successful readback and is executable. */
+  hasConfirmedConfig(): boolean {
+    return !this.configReadError && this.config !== undefined;
+  }
+
   canUseServer(): boolean {
-    if (!this.canAct() || this.config?.pendingConfigId !== undefined || this.editing) return false;
+    if (!this.canAct() || this.editing) return false;
+    if (!this.hasConfirmedConfig()) {
+      this.ports.onNotice(this.configReadError
+        ? 'WebDAV 配置刷新失败，请重新刷新配置后再试'
+        : '请先配置 WebDAV 服务器');
+      return false;
+    }
+    if (this.config?.pendingConfigId !== undefined) return false;
     if (this.config?.configured === true) return true;
     this.ports.onNotice(this.config?.backupPasswordMissing === true ? '请先在服务器配置中补充备份密码' : '请先配置 WebDAV 服务器');
     return false;
@@ -216,7 +235,8 @@ export class WebDavLibraryPanelController {
     try {
       let outcome: SyncLibraryBackupResult;
       switch (action) {
-        case 'export': outcome = await library.backupLibrary(this.ports.recovery, this.config?.includeOriginals === true, current); break;
+        case 'export': outcome = await library.backupLibrary(
+          this.ports.recovery, this.confirmedIncludeOriginals === true, current); break;
         case 'list': outcome = await library.listLibraryArchives(current); break;
         case 'inspect': outcome = await library.previewLibraryBackup(this.ports.recovery, current, row); break;
         case 'apply': outcome = await library.restoreLibraryBackup(this.ports.recovery, current); break;

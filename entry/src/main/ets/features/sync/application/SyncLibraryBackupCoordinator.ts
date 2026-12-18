@@ -246,13 +246,17 @@ export class SyncLibraryBackupCoordinator {
 
   private async executeCapture(provider: SyncLibraryProvider, recovery: LocalRecoveryClient, includeOriginals: boolean,
     current: () => boolean, auto?: WebDavAutoBackupState): Promise<SyncLibraryBackupResult> {
+    const context = this.runtimeOwner.getUIAbilityContext().getApplicationContext();
     let effectiveIncludeOriginals = includeOriginals;
     if (auto !== undefined) {
-      const latest = await readWebDavAutoBackupPreferences(this.runtimeOwner.getUIAbilityContext().getApplicationContext());
+      const latest = await readWebDavAutoBackupPreferences(context);
       if (latest.state.frequency === 'off' || !current() || !this.isOwner()) {
         return { state: 'cancelled' };
       }
       effectiveIncludeOriginals = latest.includeOriginals;
+    } else {
+      effectiveIncludeOriginals = await readWebDavIncludeOriginals(context);
+      if (!current() || !this.isOwner()) return { state: 'cancelled' };
     }
     const root = this.libraryDirectory(provider.identity);
     if (!(await fileIo.access(root))) await fileIo.mkdir(root, true);
@@ -268,9 +272,14 @@ export class SyncLibraryBackupCoordinator {
       }
       await provider.assertCurrent();
       if (auto !== undefined) {
-        const afterCapture = await readWebDavAutoBackupPreferences(this.runtimeOwner.getUIAbilityContext().getApplicationContext());
+        const afterCapture = await readWebDavAutoBackupPreferences(context);
         if (afterCapture.state.frequency === 'off' || afterCapture.includeOriginals !== effectiveIncludeOriginals ||
           !current() || !this.isOwner()) {
+          return { state: 'cancelled' };
+        }
+      } else {
+        const afterCapture = await readWebDavIncludeOriginals(context);
+        if (afterCapture !== effectiveIncludeOriginals || !current() || !this.isOwner()) {
           return { state: 'cancelled' };
         }
       }
