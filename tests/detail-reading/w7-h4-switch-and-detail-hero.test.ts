@@ -135,7 +135,7 @@ test('W7-H4 #5 search and detail navigation batch publication and stop blocking 
   const openRemote = block(lifecycle, 'async openRemote(input: RemoteReadingEntryInput, lease: ReadingEntryLease): Promise<void> {', '    if (untypedShelf || (input.fromSearch && shelf === undefined)) {');
   assert.match(openRemote, /try \{\s*\/\/ Let the committed detail route paint its first frame before heavy admission RPCs start\.\s*await this\.yieldForDetailAdmission\(\);\s*if \(!current\(\)\) return;/);
   const yieldFn = method(lifecycle, 'private yieldForDetailAdmission(): Promise<void> {');
-  assert.match(yieldFn, /setTimeout\(\(\): void => \{ resolve\(\); \}, 0\);/);
+  assert.match(yieldFn, /return Promise\.resolve\(\);/);
 });
 
 test('W7-H4 #5 detail hero decode sizes stay fixed and the detail surface survives candidate admission', () => {

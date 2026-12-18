@@ -481,7 +481,7 @@ export class ReadingEntryPresentation {
   }
 
   adoptCommittedSource(owner: ReaderRuntimeOwner, book: ShelfBook, session: RemoteReadingSession | undefined,
-    chapterIndex: number | undefined, prepare: () => CommittedReadingSourceOpening): boolean {
+    chapterIndex: number | undefined, prepare: () => CommittedReadingSourceOpening, enterReading: boolean = true): boolean {
     if (session === undefined || session.identity.sourceId !== book.sourceId || session.identity.bookId !== book.bookId)
       return false;
     const opening = prepare();
@@ -501,7 +501,7 @@ export class ReadingEntryPresentation {
     this.requestedBookmarkAnchor = undefined;
     this.requestedChapterIndex = chapterIndex;
     if (this.contentKind === 'manga' && chapterIndex !== undefined) this.requestMangaChapterBeginning(chapterIndex);
-    this.startReading(owner);
+    if (enterReading) this.startReading(owner);
 
     const committed = readingSessionForCommittedSource(session, book);
     this.acceptReaderSession(owner, committed, false, (): void => this.bindReader(owner, opening.ports));

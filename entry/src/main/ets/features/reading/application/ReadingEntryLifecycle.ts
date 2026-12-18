@@ -192,6 +192,8 @@ export class ReadingEntryHost {
   private mangaDisplayRefreshedSession: RemoteReadingSession | undefined;
   private replay: DetailReplay | undefined;
   private displayCoverUrl: string | undefined;
+  private bypassedPrimaryCoverUrl: string | undefined;
+  private fallbackCoverUrl: string | undefined;
   private decodedCoverTransferId: string | undefined;
   private decodedCoverUrl: string | undefined;
   private coverResolveKey: string | undefined;
@@ -239,6 +241,8 @@ export class ReadingEntryHost {
     this.resetEntryProjections();
     this.replay = undefined;
     this.displayCoverUrl = undefined;
+    this.bypassedPrimaryCoverUrl = undefined;
+    this.fallbackCoverUrl = undefined;
     this.releaseDecodedCover();
   }
 
@@ -351,11 +355,11 @@ export class ReadingEntryHost {
     };
     if (input.resumeImmediately && !untypedShelf) {
       if (input.shelfSnapshot !== undefined && this.runtime.mangaProbes?.network?.matches(seed.sourceId, seed.bookId) !== true) {
-        setTimeout((): void => {
+        void Promise.resolve().then((): void => {
           if (current()) {
             this.runtime.readingEntryPreparations().noteReadingPreparationIntent(seed.sourceId, seed.bookId);
           }
-        }, 0);
+        });
       }
       const session = await suppliedSession();
       if (session !== undefined) {
@@ -937,6 +941,10 @@ export class ReadingEntryHost {
     const sameDisplayIdentity = this.lease !== undefined && previous !== undefined && previous.sourceId === book.sourceId &&
       previous.bookId === book.bookId && (previous.contentKind ?? 'text') === (book.contentKind ?? 'text');
     const inheritedCover = sameDisplayIdentity ? bookCoverDisplayUrl(book.displayCoverUrl) ?? bookCoverDisplayUrl(previous?.displayCoverUrl) : undefined;
+    const explicitCover = bookCoverDisplayUrl(displayCoverUrl);
+    const primaryCover = bookCoverDisplayUrl(book.coverUrl);
+    this.fallbackCoverUrl = explicitCover !== undefined && explicitCover !== primaryCover ? explicitCover : undefined;
+    this.bypassedPrimaryCoverUrl = this.fallbackCoverUrl !== undefined ? primaryCover : undefined;
     this.displayCoverUrl = undefined;
     if (!sameDisplayIdentity) this.releaseDecodedCover();
     const displayedBook = this.displayDetail(book, false, bookCoverDisplayUrl(displayCoverUrl) ?? bookCoverDisplayUrl(book.coverUrl) ?? inheritedCover);
@@ -1132,9 +1140,7 @@ export class ReadingEntryHost {
   }
 
   private yieldForDetailAdmission(): Promise<void> {
-    return new Promise<void>((resolve: () => void): void => {
-      setTimeout((): void => { resolve(); }, 0);
-    });
+    return Promise.resolve();
   }
 
   private isCurrent(scope: number, lease: ReadingEntryLease): boolean {
@@ -1326,7 +1332,9 @@ export class ReadingEntryHost {
     const decoded = this.decodedCoverUrl !== undefined && this.coverKeyFor(book) === this.coverResolveKey
       ? this.decodedCoverUrl
       : undefined;
-    const next = decoded ?? bookCoverDisplayUrl(preferred) ?? bookCoverDisplayUrl(book.coverUrl);
+    const bookCover = bookCoverDisplayUrl(book.coverUrl);
+    const bypassed = retain && this.bypassedPrimaryCoverUrl !== undefined && bookCover === this.bypassedPrimaryCoverUrl;
+    const next = decoded ?? bookCoverDisplayUrl(preferred) ?? (bypassed ? this.fallbackCoverUrl : bookCover);
     this.displayCoverUrl = next ?? (retain ? this.displayCoverUrl : undefined);
     return book.displayCoverUrl === this.displayCoverUrl ? book : { ...book, displayCoverUrl: this.displayCoverUrl };
   }
