@@ -1,5 +1,5 @@
 import { LengthMetrics } from '@kit.ArkUI';
-import { bookCoverDisplayUrl, bookCoverKindLabel } from '../../../app/library/BookCoverDisplay';
+import { bookCoverKindLabel } from '../../../app/library/BookCoverDisplay';
 import { BookCoverFailureCache } from '../../../app/library/BookCoverFailureCache';
 import type { BookAcquisitionCoordinator } from '../../reading/application/BookAcquisitionCoordinator';
 import { ReaderActionAccessibility, readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
@@ -45,7 +45,7 @@ import type { SearchBook } from '../application/SearchGateway';
 import {
   LibrarySearchPresentation, projectSearchResultsStatus, type SearchResultsStatusProjection,
 } from '../presentation/LibrarySearchPresentation';
-import { groupedSearchResults, type SearchResultRow } from '../presentation/SearchResults';
+import { groupedSearchResults, resolveSearchRowCoverUrl, type SearchResultRow } from '../presentation/SearchResults';
 
 type SearchResultAction = 'reset' | 'retry' | 'sources' | 'more';
 
@@ -405,9 +405,7 @@ export struct LibrarySearchResults {
     this.latestRows.clear();
     const failedCovers = new Set<string>(BookCoverFailureCache.snapshotUrls());
     const items = rows.map((row: SearchResultRow): PaintedResult => {
-      const candidate = bookCoverDisplayUrl(row.book.coverUrl) ?? row.variants.map((book: SearchBook): string | undefined =>
-        bookCoverDisplayUrl(book.coverUrl)).find((url: string | undefined): boolean => url !== undefined);
-      const cover = candidate !== undefined && !failedCovers.has(candidate) ? candidate : undefined;
+      const cover = resolveSearchRowCoverUrl(row, failedCovers);
       const sourceCount = new Set<string>(row.variants.map((book: SearchBook): string => book.sourceId)).size;
       const painted: PaintedResult = {
         row,

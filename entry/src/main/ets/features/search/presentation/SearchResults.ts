@@ -1,5 +1,6 @@
 import { bookAuthorIdentity, bookIdentityText } from '../../../app/library/BookAuthorMetadata';
 import { acquisitionCandidateRank } from '../../../app/library/BookAcquisitionPresentation';
+import { bookCoverDisplayUrl } from '../../../app/library/BookCoverDisplay';
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import { bookshelfMediaWorkKey } from '../../../common/BookshelfBookIdentity';
 import { readerMediaIdentity } from '../../../common/ReaderSourceCategory';
@@ -56,6 +57,15 @@ export function searchWorkKey(book: SearchBook): string {
 
 export function searchCandidateRank(book: SearchBook): number {
   return acquisitionCandidateRank(book.acquisition, book.sourceRuleVersion);
+}
+
+/** First valid, non-failed cover across the row's primary book and its source variants. */
+export function resolveSearchRowCoverUrl(row: SearchResultRow, failedCovers: ReadonlySet<string>): string | undefined {
+  for (const book of [row.book, ...row.variants]) {
+    const candidate = bookCoverDisplayUrl(book.coverUrl);
+    if (candidate !== undefined && !failedCovers.has(candidate)) return candidate;
+  }
+  return undefined;
 }
 
 const EXACT_TITLE = 0;
