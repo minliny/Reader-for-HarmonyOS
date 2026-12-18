@@ -559,8 +559,8 @@ export class WebDavLibraryBackup {
     if (!target.canDelete) throw new WebDavLibraryBackupError('conflict');
     const current = await this.getBinary(`${BACKUPS_DIR}/${target.fileName}`, WEBDAV_META_ARCHIVE_MAX_BYTES);
     if (current === undefined) return;
-    const headers: JsonObject = {};
-    if (current.etag !== undefined) headers['If-Match'] = current.etag;
+    if (current.etag === undefined) throw new WebDavLibraryBackupError('conflict');
+    const headers: JsonObject = { 'If-Match': current.etag };
     const deleted = await this.request({
       url: `${this.collection}/${BACKUPS_DIR}/${target.fileName}`,
       method: 'DELETE',

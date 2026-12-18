@@ -33,7 +33,9 @@ export function webDavAutoBackupLabel(frequency: WebDavAutoBackupFrequency): str
 export function formatWebDavBackupDisplayTime(fileName: string): string {
   const match = WEBDAV_BACKUP_NAME_TIME_PATTERN.exec(fileName);
   if (match === null) return fileName;
-  return `${match[1]}-${match[2]}-${match[3]} ${match[4]}:${match[5]}:${match[6]}`;
+  const base = `${match[1]}-${match[2]}-${match[3]} ${match[4]}:${match[5]}:${match[6]}`;
+  if (match[7] === undefined) return base;
+  return `${base}.${match[7].padStart(3, '0')}`;
 }
 
 export function shouldRunWebDavAutoBackup(
