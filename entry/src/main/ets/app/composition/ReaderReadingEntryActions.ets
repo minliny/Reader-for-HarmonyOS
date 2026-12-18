@@ -40,6 +40,7 @@ export class ReaderReadingEntryActions {
   shelfPreparing: boolean = false;
   private shelfEntryNavigation: number = -1;
   private detailReadGeneration: number = 0;
+  private shelfResumeChapterIndex: number | undefined = undefined;
   private readonly navigation: ReaderNavigation;
   private readonly startup: ReaderEntryStartupTrace;
   private readonly ports: ReaderReadingEntryActionPorts;
@@ -89,7 +90,7 @@ export class ReaderReadingEntryActions {
       (chapterIndex: number): void => this.ports.refreshNearEnd(session, chapterIndex));
   }
 
-  resumeShelf(book: ShelfBook): void {
+  resumeShelf(book: ShelfBook, chapterIndex?: number): void {
     const owner = this.ports.runtime();
     if (owner === undefined) return;
     const entry = this.ports.entry();
@@ -101,19 +102,25 @@ export class ReaderReadingEntryActions {
       this.startup.beginShelf(route.generation);
       this.navigation.returns.rememberBookshelfReaderOrigin();
     }
-    this.openShelfEntry(book, 'resume');
+    this.shelfResumeChapterIndex = chapterIndex;
+    try {
+      this.openShelfEntry(book, 'resume');
+    } finally {
+      this.shelfResumeChapterIndex = undefined;
+    }
   }
 
   openShelfEntry(book: ShelfBook, intent: ReadingShelfEntryIntent, parent?: DetailReturnRoute,
     sourceNameOverride?: string): void {
     const owner = this.ports.runtime();
     if (owner === undefined) return;
+    const chapterIndex = this.shelfResumeChapterIndex;
     const overrideName = sourceNameOverride?.trim();
     this.ports.entry().openShelfEntry(owner, book, intent, {
       sourceName: (): string => overrideName !== undefined && overrideName.length > 0
         ? overrideName : this.ports.sourceName(book.sourceId, book.sourceName),
-      local: (selection: ShelfBook, resume: boolean): void => this.openLocalDetail(selection, resume, parent),
-      remote: (input: RemoteReadingEntryInput): void => this.openRemoteDetail(input, parent),
+      local: (selection: ShelfBook, resume: boolean): void => this.openLocalDetail(selection, resume, parent, undefined, chapterIndex),
+      remote: (input: RemoteReadingEntryInput): void => this.openRemoteDetail(input, parent, undefined, undefined, chapterIndex),
     });
   }
 
@@ -135,7 +142,8 @@ export class ReaderReadingEntryActions {
     });
   }
 
-  openLocalDetail(book: ShelfBook, resume: boolean = false, parent?: DetailReturnRoute, download?: DownloadReadingEntry): void {
+  openLocalDetail(book: ShelfBook, resume: boolean = false, parent?: DetailReturnRoute, download?: DownloadReadingEntry,
+    chapterIndex?: number): void {
     const owner = this.ports.runtime();
     if (owner === undefined) return;
     const admitted = this.ports.entry().enterLocalDetail(owner, book, resume, (): ReadingEntryPorts => {
@@ -143,11 +151,11 @@ export class ReaderReadingEntryActions {
       this.ports.search().host.visibilityChanged();
       return this.ports.entryPorts(owner);
     });
-    if (admitted && resume) this.resumeDetail(owner, download);
+    if (admitted && resume) this.resumeDetail(owner, download, chapterIndex);
   }
 
   openRemoteDetail(input: RemoteReadingEntryInput, parent?: DetailReturnRoute, download?: DownloadReadingEntry,
-    retryDownload?: (resolved: DownloadReadingEntry) => void): void {
+    retryDownload?: (resolved: DownloadReadingEntry) => void, chapterIndex?: number): void {
     const owner = this.ports.runtime();
     if (owner === undefined) return;
     const readGeneration = ++this.detailReadGeneration;
@@ -173,7 +181,7 @@ export class ReaderReadingEntryActions {
             session: download.session,
           });
         } else {
-          this.openRemoteDetail(resolved, parent, download);
+          this.openRemoteDetail(resolved, parent, download, undefined, chapterIndex);
         }
       }).catch((_error: Error): void => {
         if (current() && this.ports.detailReadAllowed?.() !== false) this.ports.failure('读取书架信息失败', '请重试读取书架信息。');
@@ -193,11 +201,21 @@ export class ReaderReadingEntryActions {
         return { shelfBooks: this.ports.shelfBooks(), sourceSwitchPending: this.ports.sourceSwitch().pending !== undefined,
           candidates, ports: this.ports.entryPorts(owner) };
       }, this.ports.failure);
-    if (admitted && resume) this.resumeDetail(owner, download);
+    if (admitted && resume) this.resumeDetail(owner, download, chapterIndex);
   }
 
-  private resumeDetail(owner: ReaderRuntimeOwner, download: DownloadReadingEntry | undefined): void {
+  private resumeDetail(owner: ReaderRuntimeOwner, download: DownloadReadingEntry | undefined, chapterIndex?: number): void {
     if (download === undefined) {
+      if (chapterIndex !== undefined) {
+        const entry = this.ports.entry();
+        if (entry.book === undefined || this.ports.removalPending() ||
+          (entry.book.sourceId === 'local' && entry.verdict !== 'readable')) return;
+        // Cross-device continuation carries an explicit chapter before the
+        // local directory has loaded; beginReading forwards it directly.
+        if (!entry.isKnownChapter(chapterIndex)) entry.requestedChapterIndex = chapterIndex;
+        this.startReading(owner, chapterIndex);
+        return;
+      }
       this.openReading(undefined);
       return;
     }
@@ -206,7 +224,7 @@ export class ReaderReadingEntryActions {
       book.sourceId !== download.shelfBook.sourceId || book.bookId !== download.shelfBook.bookId) return;
     // The download projection has already admitted this chapter. A local
     // resume mounts before its own directory is available.
-    this.startReading(owner, download.chapterIndex, undefined, download.mangaOfflineChapterId);
+    this.startReading(owner, download.chapterIndex ?? chapterIndex, undefined, download.mangaOfflineChapterId);
   }
 
   private prepareDetailRoute(owner: ReaderRuntimeOwner, resume: boolean, parent?: DetailReturnRoute,

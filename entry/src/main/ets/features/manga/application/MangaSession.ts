@@ -15,7 +15,10 @@ import {
   type ReadingEntryPreparationsPort,
   type ReadingImageResourcesPort,
 } from '../../../common/reading/ReadingFlowTypes';
-import type { MangaChapterWindow, MangaPreparedEntry, MangaChapterIdentity, MangaChapterResult, MangaLocation, MangaManifest, MangaManifestPage, MangaResourceRequest, MangaProgressState, MangaProgressToken, MangaProgressMapping, MangaAnchorMapping, MangaChapterAnchor } from '../../../common/MangaContracts';
+import type { MangaChapterWindow, MangaDisplayHints, MangaPreparedEntry, MangaChapterIdentity, MangaChapterResult, MangaLocation, MangaManifest, MangaManifestPage, MangaResourceRequest, MangaProgressState, MangaProgressToken, MangaProgressMapping, MangaAnchorMapping, MangaChapterAnchor } from '../../../common/MangaContracts';
+
+const MANGA_TILE_WINDOW_DEFAULT_BUDGET = 8;
+const MANGA_TILE_WINDOW_MAX_VIEWPORT_BUDGET = 24;
 
 export type { MangaChapterWindow, MangaPreparedEntry } from '../../../common/MangaContracts';
 
@@ -789,6 +792,7 @@ export class MangaSessionController {
   get savedLocation(): MangaLocation | null { return this.restored; }
   get recoveryRequired(): boolean { return this.requiresRecovery; }
   get replacementRecoveryRequired(): boolean { return this.pendingReplacement !== undefined; }
+  displayHints(): MangaDisplayHints | undefined { return this.chapterData?.manifest.displayHints; }
   pageGeometry(ordinal: number): MangaPageGeometry | undefined { return this.geometries.get(ordinal); }
 
   tile(ordinal: number, tileIndex: number): MangaTile | undefined {
@@ -912,12 +916,32 @@ export class MangaSessionController {
     this.onChange?.();
   }
 
-  setNativeViewportTiles(items: MangaTileRequest[]): void {
-    this.native = new Set(items.slice(0, 8).map(item => this.key(item.ordinal, item.tileIndex)));
+  setNativeViewportTiles(items: MangaTileRequest[], maxBudget?: number): void {
+    const budget = this.tileWindowBudgetLimit(items, maxBudget);
+    this.native = new Set(items.slice(0, budget).map(item => this.key(item.ordinal, item.tileIndex)));
   }
 
-  async setTileWindow(items: MangaTileRequest[]): Promise<void> {
-    if (items.length > 8) throw new Error('MANGA_TILE_WINDOW_BUDGET');
+  private tileWindowBudgetLimit(items: MangaTileRequest[], maxBudget?: number): number {
+    if (maxBudget === undefined || !Number.isFinite(maxBudget) || maxBudget <= 0) {
+      return MANGA_TILE_WINDOW_DEFAULT_BUDGET;
+    }
+    let actualMaxPageRegions = 0;
+    for (const item of items) {
+      const geometry = this.geometries.get(item.ordinal);
+      if (geometry === undefined) continue;
+      const tileHeight = geometry.tileHeight > 0 ? geometry.tileHeight : 1;
+      const regions = Math.max(1, Math.ceil(geometry.height / tileHeight));
+      if (regions > actualMaxPageRegions) actualMaxPageRegions = regions;
+    }
+    return Math.min(
+      MANGA_TILE_WINDOW_MAX_VIEWPORT_BUDGET,
+      Math.max(MANGA_TILE_WINDOW_DEFAULT_BUDGET, Math.floor(maxBudget)),
+      Math.max(MANGA_TILE_WINDOW_DEFAULT_BUDGET, actualMaxPageRegions),
+    );
+  }
+
+  async setTileWindow(items: MangaTileRequest[], maxBudget?: number): Promise<void> {
+    if (items.length > this.tileWindowBudgetLimit(items, maxBudget)) throw new Error('MANGA_TILE_WINDOW_BUDGET');
     this.wanted = new Set(items.map(item => this.key(item.ordinal, item.tileIndex)));
     for (const [key, tile] of this.active) {
       if (this.wanted.has(key) || this.native.has(key)) continue;
