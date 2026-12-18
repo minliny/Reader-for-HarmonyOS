@@ -17,6 +17,7 @@ import { defaultNavigationPreferences, ReaderFrostedSurfaceModifier, readerClear
 import { readerSurfaceLayerEffect, readerSurfaceShadowOptions } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { readerSessionCapsuleSurfacePaint, type ReaderSessionCapsuleSurfacePaint } from '../../../ui/surfaces/ReaderReadingPanelPaint';
 import { readerTransitionsEnabled } from '../../../ui/foundation/ReaderTransitionSignals';
+import { readerMotionAnimateParam, readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { READER_LAUNCH_LEADING_ICON, READER_LAUNCH_LEADING_LABEL } from '../../../ui/layout/TransitionInvariantEvaluator';
 
 export const READER_SESSION_CAPSULE_TOGGLE_ID = 'reader-session-launch-toggle';
@@ -195,6 +196,7 @@ export struct ReaderSessionCapsuleLeading {
 /** Independent persistent circle: the dot owns it before the leading reveal. */
 @Component
 export struct ReaderSessionCapsulePause {
+  @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
   @Prop themeScheme: string = 'day';
   @Prop sessionState: ReaderSessionCapsuleState = 'playing';
   @Prop desiredPlaying: boolean = true;
@@ -202,15 +204,28 @@ export struct ReaderSessionCapsulePause {
   @Prop onPrimaryColor: string = '';
   @Prop nativeId: string = '';
 
+  private playing(): boolean {
+    return this.sessionState === 'playing' || (this.sessionState === 'preparing' && this.desiredPlaying);
+  }
+
+  @Builder
+  private stateIcon(playing: boolean) {
+    ReaderSymbolIcon({
+      symbol: readerUiSymbol(playing ? 'pause' : 'play'),
+      iconSize: 8,
+      iconColor: readerSessionCapsuleColor('onPrimary', this.themeScheme, this.onPrimaryColor),
+      nativeId: `reader-session-capsule-state-${this.sessionState}`,
+    })
+      .transition(TransitionEffect.OPACITY.animation(readerMotionAnimateParam('app.motion.reduced.fade', this.reduceMotion)));
+  }
+
   build() {
     Stack({ alignContent: Alignment.Center }) {
-      ReaderSymbolIcon({
-        symbol: readerUiSymbol(this.sessionState === 'playing' ||
-          (this.sessionState === 'preparing' && this.desiredPlaying) ? 'pause' : 'play'),
-        iconSize: 8,
-        iconColor: readerSessionCapsuleColor('onPrimary', this.themeScheme, this.onPrimaryColor),
-        nativeId: `reader-session-capsule-state-${this.sessionState}`,
-      });
+      if (this.playing()) {
+        this.stateIcon(true);
+      } else {
+        this.stateIcon(false);
+      }
     }
     .id(this.nativeId.length > 0 ? this.nativeId : undefined)
     .width(16).height(16).backgroundColor(readerSessionCapsuleColor('primary', this.themeScheme, this.primaryColor)).borderRadius(8)
@@ -264,6 +279,19 @@ export struct ReaderSessionCapsule {
     return readerCustomSurfacePaint('sessionCapsule', this.navigationPreferences);
   }
 
+  private capsuleTransition(): TransitionEffect {
+    if (this.reduceMotion) {
+      return TransitionEffect.asymmetric(
+        TransitionEffect.OPACITY.animation(readerMotionReducedFadeParam()),
+        TransitionEffect.OPACITY.animation(readerMotionReducedFadeParam()));
+    }
+    return TransitionEffect.asymmetric(
+      TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: 6 }))
+        .animation(readerMotionAnimateParam('reader.control.show', false)),
+      TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: 6 }))
+        .animation(readerMotionAnimateParam('reader.session.capsule.exit', false)));
+  }
+
   private capsuleLayers(): ReaderSessionCapsuleSurfacePaint {
     return readerSessionCapsuleSurfacePaint(this.themeScheme, this.capsuleMaterial().frosted,
       this.metricsRevision < 0 ? 1 : readerWindowMetrics().densityPixels);
@@ -314,7 +342,8 @@ export struct ReaderSessionCapsule {
       if (pointer !== this.pressPointer) this.pressPointer = pointer;
     })
     .onClick((): void => { if (this.interactionEnabled) this.onToggle(); })
-    .onAreaChange(this.measurementHandler());
+    .onAreaChange(this.measurementHandler())
+    .transition(this.capsuleTransition());
   }
 
   private measurementHandler(): (_oldValue: Area, newValue: Area) => void {

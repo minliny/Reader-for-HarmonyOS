@@ -1202,7 +1202,8 @@ test('H3: previewSubscriptions aggregates failures and beginLogin handles webvie
     assert.deepEqual(openedWebviews, [{ sourceId: 'src-1', url: 'https://web.example/login', name: 'Source 1' }]);
 
     loginInspection = { sourceId: 'src-1', mode: 'none', fields: [] };
-    assert.equal(await host.beginLogin('h3-misc', src), undefined);
+    await assert.rejects(host.beginLogin('h3-misc', src),
+      (error: Error): boolean => error.message === '当前书源未配置登录入口');
     assert.equal(openedWebviews.length, 1);
 
     loginInspection = { sourceId: 'src-1', mode: 'form', fields: [{ name: 'user', type: 'text' }] };

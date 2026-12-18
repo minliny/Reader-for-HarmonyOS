@@ -182,6 +182,11 @@ export function readerControlIntent(
 
 const EMPTY_CONTROL_DIRECTORY: LocalReadingTocEntry[] = [];
 
+/** Optional shelf membership supplied by the reading owner route without widening the shared route contract. */
+interface ReaderControlShelfRoute {
+  readonly inBookshelf?: () => boolean;
+}
+
 export function readerControlFrame(
   resources: ReaderControlDirectoryInputs,
   previous: ReaderControlPanelFrame | undefined,
@@ -249,6 +254,7 @@ export function readerControlFrame(
   const document: ReaderControlDocumentSnapshot = {
     bookTitle: route.bookTitle(),
     chapterTitle: chrome.chapterTitle,
+    inBookshelf: (route as ReaderControlShelfRoute).inBookshelf?.() ?? false,
     source: {
       id: sourceId,
       bookId,
@@ -296,7 +302,8 @@ export function readerControlFrame(
       available: overlay.readerRecoveryView.visible || overlay.readerSettingsRecovery.visible ||
         overlay.appearanceSaveRecovery.visible || overlay.ttsPreferencesRecovery.visible ||
         overlay.ttsConfigurationRecovery.visible || overlay.replaceRecovery.visible ||
-        bookmarkRecovery.bookmarks.visible || bookmarkRecovery.offline.visible,
+        bookmarkRecovery.bookmarks.visible || bookmarkRecovery.offline.visible ||
+        bookmarkRecovery.originalBookmarks !== undefined,
       identity: `reader-recovery:${sourceId}:${bookId}`,
     },
     download: {
@@ -403,6 +410,7 @@ function sameLaunch(first: ReaderControlLaunchSnapshot, second: ReaderControlLau
 function sameDocument(first: ReaderControlDocumentSnapshot, second: ReaderControlDocumentSnapshot): boolean {
   return first.bookTitle === second.bookTitle &&
     first.chapterTitle === second.chapterTitle &&
+    first.inBookshelf === second.inBookshelf &&
     first.source.id === second.source.id &&
     first.source.bookId === second.source.bookId &&
     first.source.name === second.source.name &&

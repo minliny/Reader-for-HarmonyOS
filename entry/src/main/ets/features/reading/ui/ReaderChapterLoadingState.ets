@@ -26,6 +26,7 @@ export struct ReaderChapterLoadingState {
   onBack: () => void = (): void => {};
   onToggleControl: (() => void) | undefined = undefined;
   onSwitchSource: (() => void) | undefined = undefined;
+  @Prop switchSourceFocusId: string = '';
 
   private scheme(): string {
     return readerThemeDefinition(this.theme).scheme;
@@ -77,6 +78,7 @@ export struct ReaderChapterLoadingState {
           .animation(readerPressAnimation(this.reduceMotion))
           .onTouch((event: TouchEvent): void => { this.pressTarget = readerPressTarget(event, this.pressTarget, 'switch', this.active); })
           .responseRegion({ x: 0, y: -3, width: '100%', height: 44 })
+          .id(this.switchSourceFocusId.length > 0 ? this.switchSourceFocusId : undefined)
           .accessibilityText('切换书源')
           .onClick((): void => { this.onSwitchSource?.(); });
         }

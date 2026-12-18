@@ -3,6 +3,9 @@ import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import type { ReaderUIVerificationChannel } from '../../../app/diagnostics/ReaderUIVerificationProbe';
 import { readingEntryInputForShelfSnapshot } from '../../reading/presentation/ReadingEntryDto';
 import { readingFailureHint } from '../../reading/presentation/ReadingFailurePresentation';
+import {
+  remoteReadingPublicationFailureOf, remoteReadingRecoveryHintOf,
+} from '../../../common/reading/RemoteReadingContract';
 import { remoteReadingFailureKindOf } from '../../../common/reading/RemoteContentAdmission';
 import { resolveBookshelfBook, type BookshelfBookMatch } from '../../../common/BookshelfBookIdentity';
 import { searchBookKey } from '../../../common/SearchContracts';
@@ -323,7 +326,8 @@ export class LibrarySearchPresentation {
         else { ports.refreshMembership(); ports.failure('本地书籍已移除', '这本书已不在书架中，请重新搜索。'); }
       }).catch((error: Error): void => {
         if (route() && valid()) ports.failure('打开本地书籍失败',
-          readingFailureHint(diagnosticCodeOf(errorMessageOf(error)), remoteReadingFailureKindOf(error)));
+          readingFailureHint(diagnosticCodeOf(errorMessageOf(error)), remoteReadingFailureKindOf(error),
+            remoteReadingPublicationFailureOf(error), remoteReadingRecoveryHintOf(error)));
       });
       return;
     }

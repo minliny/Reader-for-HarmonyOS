@@ -144,6 +144,10 @@ import type {
   ReadingSessionSharedActors,
 } from './ReadingSessionContext';
 
+interface ReadingExperienceRoute extends ReadingSessionRoute {
+  readonly inBookshelf: () => boolean;
+}
+
 export { ReaderRetainedPresentation } from '../presentation/ReaderPagePresentationModels';
 export { readerEntryPresentation } from '../presentation/ReaderRetainedPresentationHost';
 
@@ -216,7 +220,8 @@ export struct ReadingExperience {
   @Prop remoteBookSeed: RemoteReadingBookSeed | undefined = undefined;
   isReaderIdentityCurrent: () => boolean = (): boolean => true;
   inputCurrent: (() => boolean) | undefined = undefined;
-  @Prop sourceSwitchFailureMessage: string = '';
+  @Prop @Watch('onSourceSwitchFailureChanged') sourceSwitchFailureMessage: string = '';
+  private lastSourceSwitchFailureMessage: string = '';
   onRemoteSessionReady: (session: RemoteReadingSession) => void = (_session: RemoteReadingSession): void => {};
   onRetryFailedSourceSwitch: (scopeId?: number) => void = (): void => {};
   onDismissSourceSwitchFailure: (scopeId?: number) => void = (): void => {};
@@ -277,6 +282,7 @@ export struct ReadingExperience {
   @Prop sourceName: string = '';
   @Prop totalChapters: number = 0;
   @Prop @Watch('onControlDirectoryDataChanged') directoryEntries: LocalReadingTocEntry[] = [];
+  @Prop @Watch('onCatalogRetryRequested') catalogRetryRequest: number = 0;
   @Prop @Watch('onControlBookmarkFailureChanged') bookmarkLoadMessage: string = '';
   @Prop bookmarkRecovery: ReadingDirectoryRecovery = EMPTY_READING_DIRECTORY_RECOVERY;
   onReconcileBookmarks: (generation: number, presentationId: string) => void = (): void => {};
@@ -327,7 +333,7 @@ export struct ReadingExperience {
     this.sessionState,
   );
 
-  private readonly route: ReadingSessionRoute = {
+  private readonly route: ReadingExperienceRoute = {
     sourceId: (): string => this.sourceId,
     bookId: (): string => this.bookId,
     bookKind: (): string | undefined => this.bookKind,
@@ -401,6 +407,7 @@ export struct ReadingExperience {
     onContinueBookmarks: (gen, pres) => this.onContinueBookmarks(gen, pres),
     onReconcileOffline: (gen, pres) => this.onReconcileOffline(gen, pres),
     onContinueOffline: (gen, pres) => this.onContinueOffline(gen, pres),
+    inBookshelf: (): boolean => this.inBookshelf,
     onExit: () => this.onExit(),
   };
 
@@ -869,6 +876,7 @@ export struct ReadingExperience {
       this.pageTurn.drainPreparation();
       this.pageTurn.drain();
       this.pageTurn.resumePendingPlayback();
+      this.pageTurn.advanceRenderRevision();
     },
     onChapterWindowExpanded: (): void => {
       this.pageTurn.drainPreparation();
@@ -906,6 +914,7 @@ export struct ReadingExperience {
       this.pageChromeAndContinuous.finishRetainedChapterPresentation(lifecycle, selection),
     observePrefetch: (): void => this.playbackAndControl.observePrefetchActivity(),
     captureExitSpeech: () => this.playbackAndControl.captureExitSpeech(),
+    sampleContinuousAnchor: (): void => this.viewportAndPrefs.sampleContinuousAnchor(),
   });
   private readonly pageChromeAndContinuous: ReaderPageChromeAndContinuousController =
     new ReaderPageChromeAndContinuousController(this.sessionResources, this.pagination.nativeMeasurement, this.pagination.imageResources, {
@@ -1068,6 +1077,7 @@ export struct ReadingExperience {
     sourceSwitchFailure: (): string => this.sourceSwitchFailureMessage,
     sourceSwitchRollingBack: (): boolean => this.sourceSwitchRollbackInFlight,
     sourceSwitchVisible: (): boolean => this.sourceSwitchCompletionVisible || this.sourceSwitchPresentationVisible,
+    chapterSelectionToken: (): number => this.chapterSelectionToken,
     inputRevision: (): number => this.pageTurnState.pageTurnInputRevision,
     onRenderStageAttached: (): void => { this.renderStageAttached = true; },
     onRenderStageDetached: (): void => {
@@ -1145,6 +1155,24 @@ export struct ReadingExperience {
         return;
       case 'openRecovery':
         return this.playbackAndControl.openRecovery(intent.identity);
+      case 'openBookInfo':
+        this.onOpenBookInfo();
+        return;
+      case 'downloadBook':
+        this.onDownloadBook();
+        return;
+      case 'downloadChapter':
+        this.onDownloadChapter(intent.chapterIndex);
+        return;
+      case 'openDownloads':
+        this.onOpenDownloads();
+        return;
+      case 'toggleShelf':
+        this.onToggleShelf();
+        return;
+      case 'openGroup':
+        this.onOpenGroup(intent.focusId);
+        return;
       case 'togglePageBookmark':
         if (this.renderState.pageBookmarkEnabled(this.route)) this.pageTurn.toggleBookmark();
         return;
@@ -1430,6 +1458,11 @@ export struct ReadingExperience {
     this.chapterSession.onRequestedBookmarkAnchorChanged();
   }
 
+  private onCatalogRetryRequested(): void {
+    if (!this.isReaderIdentityCurrent()) return;
+    this.chapterSession.scheduleCatalog();
+  }
+
   private reprojectVisibleChapter(scalar: number): void {
     const restart = this.captureChapterReprojection(scalar);
     if (restart === undefined) return;
@@ -1561,6 +1594,13 @@ export struct ReadingExperience {
 
   private sourceSwitchCompletionChanged(): void {
     this.playbackAndControl.onSourceSwitchCompletionChanged();
+  }
+
+  private onSourceSwitchFailureChanged(): void {
+    const next = this.sourceSwitchFailureMessage;
+    const enteredFailure = next.length > 0 && this.lastSourceSwitchFailureMessage.length === 0;
+    this.lastSourceSwitchFailureMessage = next;
+    if (enteredFailure && this.playbackAndControl.controlVisible()) this.playbackAndControl.hideControl();
   }
 
   private sourceSwitchCompletionVisibleChanged(): void {

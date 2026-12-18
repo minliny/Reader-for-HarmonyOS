@@ -140,7 +140,7 @@ export struct SourceCatalogRow {
   }
 
   private hasLogin(): boolean {
-    return this.source.loginUrl !== undefined;
+    return this.source.loginUrl !== undefined && this.source.loginUrl.trim().length > 0;
   }
 
   private loginBgRole(): ReaderAppColorRole {

@@ -14,7 +14,9 @@ import { ReadingPositionGateway } from '../../reading/application/ReadingPositio
 import type { LocalReadingProgressState } from '../../../common/reading/LocalReadingFlowTypes';
 import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
 import { remoteReadingFailureKindOf } from '../../../common/reading/RemoteContentAdmission';
-import type { RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
+import {
+  remoteReadingPublicationFailureOf, remoteReadingRecoveryHintOf, type RemoteReadingIdentity,
+} from '../../../common/reading/RemoteReadingContract';
 import type { SourceSwitchPanelState } from '../../../common/SourceSwitchPresentationState';
 import { sourceSwitchDiscoveryState } from '../../../common/SourceSwitchPresentationState';
 import { buildSourceSwitchCommitParams, listPendingSwitches, retainSourceSwitchSearchTiming, rollbackSwitch,
@@ -917,8 +919,14 @@ export class SourceSwitchHost {
 
   private rollbackAlreadyFinalized(transactionId: string, generation: number, keepSwitching: boolean = false): void {
     this.clearPending(transactionId);
-    this.patch({ write: { generation, action: 'rollback', confirmation: 'undispatched', transactionId },
-      state: keepSwitching ? this.snapshot.state : { kind: 'discoveryError', message: '阅读位置已经确认，换源不能再撤销，当前阅读已保留' } });
+    if (keepSwitching) {
+      this.patch({ write: { generation, action: 'rollback', confirmation: 'undispatched', transactionId },
+        state: this.snapshot.state });
+    } else {
+      const message = '阅读位置已经确认，换源不能再撤销，当前阅读已保留';
+      this.patch({ write: { generation, action: 'rollback', confirmation: 'undispatched', transactionId },
+        state: { kind: 'discoveryError', message }, failureMessage: message });
+    }
     this.publish();
   }
 
@@ -1085,7 +1093,27 @@ export class SourceSwitchHost {
       case '换源暂时未完成，请重试或选择其他书源。':
         return message;
     }
-    switch (remoteReadingFailureKindOf(error)) {
+    const kind = remoteReadingFailureKindOf(error);
+    const publicationFailure = remoteReadingPublicationFailureOf(error);
+    const recoveryHint = remoteReadingRecoveryHintOf(error);
+    if (publicationFailure === 'SOURCE_SWITCH_POSITION_PROTECTION') {
+      return '为保留原书源的阅读进度，暂时无法加载当前书源的正文。你可以换回原书源，或另选书源。';
+    }
+    if (publicationFailure === 'SQLITE_WRITE_FAILURE' || publicationFailure === 'OTHER_STORAGE_FAILURE') {
+      return '本地内容写入失败，请检查存储空间或稍后重试。';
+    }
+    if (recoveryHint === 'reimport_original_with_position_migration') {
+      return '当前正文处理结果与原阅读位置暂时无法核对，原位置已保留。请重新导入本地原书以迁移位置，或检查简繁转换和正文替换后重试。';
+    }
+    if (recoveryHint === 'check_processing_settings') {
+      return '当前正文处理结果与原阅读位置暂时无法核对，原位置已保留。可在阅读设置中检查简繁转换和正文替换后重试，或切换书源。';
+    }
+    if (recoveryHint === 'SOURCE_SWITCH_PENDING') return '正在处理换源，请在换源完成后重试。';
+    if (recoveryHint === 'SOURCE_SWITCH_CONFLICT') return '换源状态发生冲突，请返回换源页面确认后重试。';
+    if (recoveryHint === 'CATALOG_PUBLICATION_CHANGED') return '目录已更新，请重新打开书籍后重试。';
+    if (recoveryHint === 'READING_PREPARATION_FENCE_REJECTED') return '阅读准备状态已更新，请重新打开本章后重试。';
+    if (recoveryHint === 'LIBRARY_WRITE_SCOPE_STALE') return '书库写入范围已变化，请重新打开书籍后重试。';
+    switch (kind) {
       case 'NETWORK_ENVIRONMENT': return '当前网络不可用，请检查网络连接后重试。';
       case 'SOURCE_UNAVAILABLE': return '目标书源已停用或删除，请选择其他书源。';
       case 'POSITION_CONTEXT_STALE': return '阅读位置校验已变更，已保留原进度，请重试。';
@@ -1096,6 +1124,17 @@ export class SourceSwitchHost {
       case 'SOURCE_PARSE_FAILED': return '书源暂时无法解析本书，请重试或选择其他书源。';
       case 'SOURCE_TOC_EMPTY': return '目标书源暂未获取到目录，请重试或选择其他书源。';
       case 'SOURCE_CONTENT_EMPTY': return '目标书源暂未获取到正文，请重试或选择其他书源。';
+      case 'SOURCE_SWITCH_PENDING': return '还有换源待处理，请先返回对应书籍确认或撤销';
+      case 'SOURCE_SWITCH_CONFLICT': return '换源状态发生冲突，请返回换源页面确认后重试。';
+      case 'CATALOG_PUBLICATION_CHANGED': return '目录已更新，请重新打开书籍后重试。';
+      case 'SOURCE_VERSION_CHANGED': return '书源或目录已更新，请重新选择书源。';
+      case 'NON_TEXT_CHAPTER': return '当前版本暂未接入此类阅读器，无法换源。';
+      case 'PREPARATION_STALE': return '阅读准备状态已更新，请重试或选择其他书源。';
+      case 'CACHE_MISSING': return '目标书源内容尚未缓存，请联网后重试或选择其他书源。';
+      case 'BUSY': return '换源服务正忙，请稍后重试。';
+      case 'TIMEOUT': return '换源请求超时，请检查网络后重试。';
+      case 'RESOURCE_EXHAUSTED': return '当前资源占用过高，请稍后重试。';
+      case 'LIBRARY_WRITE_SCOPE_STALE': return '书库写入范围已变化，请重新打开书籍后重试。';
     }
     return '换源暂时未完成，请重试或选择其他书源。';
   }

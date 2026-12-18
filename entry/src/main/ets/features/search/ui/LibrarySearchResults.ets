@@ -1,5 +1,6 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import { bookCoverDisplayUrl, bookCoverKindLabel } from '../../../app/library/BookCoverDisplay';
+import { BookCoverFailureCache } from '../../../app/library/BookCoverFailureCache';
 import type { BookAcquisitionCoordinator } from '../../reading/application/BookAcquisitionCoordinator';
 import { ReaderActionAccessibility, readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
@@ -80,11 +81,13 @@ interface FilterAxisParams {
   opening: SearchFilterOpening;
   kind: 'type' | 'source';
   horizontalAxis: boolean;
+  surfaceContext: 'card' | 'paper';
 }
 
 interface FilterSectionParams {
   opening: SearchFilterOpening;
   horizontalAxis: boolean;
+  surfaceContext: 'card' | 'paper';
 }
 
 interface FilterLabelParams {
@@ -109,16 +112,25 @@ struct LibrarySearchResultCard {
   @Prop focusId: string = '';
   @State private coverFailed: boolean = false;
   onSelect: (item: PaintedResult) => void = (_item: PaintedResult): void => {};
+  onCoverError: (url: string) => void = (_url: string): void => {};
   onRowAppear: () => void = (): void => {};
   onRowFocus: () => void = (): void => {};
   observeTouch: (event: TouchEvent) => void = (_event: TouchEvent): void => {};
 
+  private hasCover(): boolean {
+    return this.item.cover !== undefined && !this.coverFailed;
+  }
+
   build() {
     Row({ space: 12 }) {
       Stack() {
-        if (this.item.cover !== undefined && !this.coverFailed) {
-          Image(this.item.cover).width(60).height(84).borderRadius(6).objectFit(ImageFit.Cover)
-            .accessibilityLevel('no').onError((): void => { this.coverFailed = true; });
+        if (this.hasCover()) {
+          Image(this.item.cover ?? '').width(60).height(84).borderRadius(6).objectFit(ImageFit.Cover)
+            .autoResize(true).sourceSize({ width: 60, height: 84 })
+            .accessibilityLevel('no').onError((): void => {
+              this.coverFailed = true;
+              if (this.item.cover !== undefined) this.onCoverError(this.item.cover);
+            });
         } else {
           NoCoverCover({ coverWidth: 60, coverHeight: 84, glyph: noCoverGlyph(this.item.row.book.title),
             author: this.item.row.book.author, kindLabel: bookCoverKindLabel(this.item.row.book.sourceId,
@@ -126,7 +138,8 @@ struct LibrarySearchResultCard {
         }
       }
       .width(60).height(84).borderRadius(6).clip(true)
-      .border(this.item.cover !== undefined && !this.coverFailed ?
+      .backgroundColor(readerAppColor(this.hasCover() ? 'app.cover.placeholder' : 'TOK_META_BG', this.scheme))
+      .border(this.hasCover() ?
         { width: 0.7, color: readerAppColor('TOK_LINE_STRONG', this.scheme) } : undefined);
 
       Column({ space: 4 }) {
@@ -384,9 +397,11 @@ export struct LibrarySearchResults {
         counts.include(row.book.sourceId, row.book.category === 'comic', this.sourceFilter, this.mediaFilter));
     own.updateShownKeys(rows.map((row: SearchResultRow): string => row.key));
     this.latestRows.clear();
+    const failedCovers = new Set<string>(BookCoverFailureCache.snapshotUrls());
     const items = rows.map((row: SearchResultRow): PaintedResult => {
-      const cover = bookCoverDisplayUrl(row.book.coverUrl) ?? row.variants.map((book: SearchBook): string | undefined =>
+      const candidate = bookCoverDisplayUrl(row.book.coverUrl) ?? row.variants.map((book: SearchBook): string | undefined =>
         bookCoverDisplayUrl(book.coverUrl)).find((url: string | undefined): boolean => url !== undefined);
+      const cover = candidate !== undefined && !failedCovers.has(candidate) ? candidate : undefined;
       const sourceCount = new Set<string>(row.variants.map((book: SearchBook): string => book.sourceId)).size;
       const painted: PaintedResult = {
         row,
@@ -414,6 +429,12 @@ export struct LibrarySearchResults {
     this.count = rows.length;
     this.counts = counts;
     this.prepareVisible();
+  }
+
+  private recordCoverFailure(url: string): void {
+    if (url.length === 0) return;
+    BookCoverFailureCache.recordFailure(url);
+    this.syncRows();
   }
 
   private applyFilter(source: string, media: SearchContentType): void {
@@ -552,12 +573,13 @@ export struct LibrarySearchResults {
   private filterAxisOptions($$: FilterAxisParams) {
     ReaderOptionGroup({
       variant: 'chips',
-      surfaceContext: 'card',
+      surfaceContext: $$.surfaceContext,
       scrollPress: this.rowPress,
       scrollPressedKey: this.pressedKey,
       choices: $$.kind === 'type' ? this.typeChoices() : this.sourceChoices(),
       selectedId: $$.kind === 'type' ? this.mediaFilter : this.sourceFilter,
-      availableWidth: $$.horizontalAxis ? this.inlineFilterChipsWidth() : 0,
+      availableWidth: $$.horizontalAxis ? this.inlineFilterChipsWidth() :
+        Math.max(0, searchFilterContentWidth(this.viewport.width, this.expandedLayout, TOK_BORDER_W)),
       idPrefix: $$.kind === 'type' ? 'reader-search-filter-type' : 'reader-search-filter-source',
       groupAccessibilityLabel: $$.kind === 'type' ? '类型' : '来源',
       actionEnabled: this.filterCurrent($$.opening),
@@ -592,8 +614,10 @@ export struct LibrarySearchResults {
   @Builder
   private filters($$: FilterSectionParams) {
     Column({ space: SEARCH_FILTER_CARD_GAP }) {
-      this.filterAxisRow({ opening: $$.opening, kind: 'type', horizontalAxis: $$.horizontalAxis });
-      this.filterAxisRow({ opening: $$.opening, kind: 'source', horizontalAxis: $$.horizontalAxis });
+      this.filterAxisRow({ opening: $$.opening, kind: 'type', horizontalAxis: $$.horizontalAxis,
+        surfaceContext: $$.surfaceContext });
+      this.filterAxisRow({ opening: $$.opening, kind: 'source', horizontalAxis: $$.horizontalAxis,
+        surfaceContext: $$.surfaceContext });
     }.width('100%');
   }
 
@@ -607,7 +631,7 @@ export struct LibrarySearchResults {
   @Builder
   private filterCard(opening: SearchFilterOpening) {
     Column() {
-      this.filters({ opening, horizontalAxis: this.inlineFilterAxis() });
+      this.filters({ opening, horizontalAxis: this.inlineFilterAxis(), surfaceContext: 'card' });
     }.width('100%').padding(SEARCH_FILTER_CARD_PADDING).borderRadius(14)
       .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
       .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
@@ -618,7 +642,7 @@ export struct LibrarySearchResults {
   @Builder
   private filterSheetActions(opening: SearchFilterOpening) {
     Column({ space: SEARCH_FILTER_CARD_GAP }) {
-      this.filters({ opening, horizontalAxis: false });
+      this.filters({ opening, horizontalAxis: false, surfaceContext: 'paper' });
       Button({ type: ButtonType.Normal, stateEffect: false }) {
         Text('重置').fontFamily(TYPE_SEARCH_RESULT_AUTHOR.fontFamily)
           .fontSize(14).fontColor(readerAppColor('TOK_PRIMARY_DARK', this.scheme));
@@ -907,6 +931,7 @@ export struct LibrarySearchResults {
                   Column() {
                     LibrarySearchResultCard({ item, focusId: this.rowId(item.row.key),
                       interactive: this.presented, pressed: this.pressedKey === item.row.key, reduceMotion: this.reduceMotion,
+                      onCoverError: (url: string): void => this.recordCoverFailure(url),
                       onRowAppear: (): void => this.focusReturned(item.row.key),
                       onRowFocus: (): void => { if (this.pendingKey === item.row.key) this.pendingKey = ''; },
                       observeTouch: (event: TouchEvent): void => { this.rowPress.observe(event, item.row.key, this.accepting()); },

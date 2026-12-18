@@ -111,6 +111,7 @@ export interface ReaderMountedReadingSceneView {
   readonly sourceSwitchFailure: () => string;
   readonly sourceSwitchRollingBack: () => boolean;
   readonly sourceSwitchVisible: () => boolean;
+  readonly chapterSelectionToken: () => number;
   readonly inputRevision: () => number;
   readonly onRenderStageAttached: () => void;
   readonly onRenderStageDetached: () => void;
@@ -192,6 +193,12 @@ export struct ReaderMountedReadingScene {
     void this.session.loadingChapterIndex;
     void this.session.phase;
     return this.actors!.pageChrome.shouldShowChapterLoading();
+  }
+
+  private switchSourceFocusId(): string | undefined {
+    return this.sourceId !== 'local'
+      ? sourceSwitchTriggerFocusId(this.sourceId, this.bookId, 'reader-recovery')
+      : undefined;
   }
 
   private showSourceSwitchPreparation(): boolean {
@@ -359,6 +366,9 @@ export struct ReaderMountedReadingScene {
       },
       onScrollerReady: (scroller: Scroller | undefined): void => {
         this.actors!.pageChrome.bindContinuousScroller(scroller);
+      },
+      onAnchorSamplerReady: (sample: (() => void) | undefined): void => {
+        this.actors!.viewport.bindContinuousAnchorSampler(sample);
       },
       layout: this.actors!.viewport.layoutSnapshot(),
       appearance: this.actors!.viewport.appearanceSnapshot(),
@@ -709,6 +719,9 @@ export struct ReaderMountedReadingScene {
           onSwitchSource: this.sourceId !== 'local'
             ? (): void => this.view!.onSwitchSource(sourceSwitchTriggerFocusId(this.sourceId, this.bookId, 'reader-loading'))
             : undefined,
+          switchSourceFocusId: this.sourceId !== 'local'
+            ? sourceSwitchTriggerFocusId(this.sourceId, this.bookId, 'reader-loading')
+            : '',
         }).zIndex(6);
       }
 
@@ -726,10 +739,15 @@ export struct ReaderMountedReadingScene {
           topInset: readerVisualSafeTop(windowMetricsForRevision(this.metricsRevision)),
           bottomInset: readerInteractiveSafeBottom(windowMetricsForRevision(this.metricsRevision)),
           rollbackBusy: this.sourceSwitchRollbackInFlight,
+          focusId: this.switchSourceFocusId() ?? '',
           onToggleControl: (): void => this.actors!.playback.openControl(),
           onSwitchSource: this.sourceId !== 'local'
-            ? (): void => this.view!.onSwitchSource(sourceSwitchTriggerFocusId(this.sourceId, this.bookId, 'reader-recovery'))
+            ? (): void => this.view!.onSwitchSource(
+              sourceSwitchTriggerFocusId(this.sourceId, this.bookId, 'reader-recovery') + ':switch')
             : undefined,
+          onBack: (): void => {
+            if (this.actors!.playback.readerInputIsCurrent()) this.actors!.chapterSession.requestExit();
+          },
           onRollback: this.sourceSwitchTransactionId !== undefined
             ? (): void => {
                 const transactionId = this.sourceSwitchTransactionId;
@@ -761,11 +779,12 @@ export struct ReaderMountedReadingScene {
             ? {
                 transactionId: this.sourceSwitchTransactionId,
                 scopeId: this.sourceSwitchScopeId,
-                selectionToken: this.sourceSwitchScopeId,
+                selectionToken: this.view!.chapterSelectionToken(),
               } as ReaderSourceSwitchRecoveryTarget
             : undefined,
+          switchSourceFocusId: this.switchSourceFocusId(),
           onRetryFailedSourceSwitch: (scopeId: number): void => this.view!.onRetryFailedSourceSwitch(scopeId),
-          onRetryRecovery: (): void => this.actors!.playback.retryReading(),
+          onRetryRecovery: (generation: number): void => this.actors!.playback.retryReading(generation),
           onRetryReading: (): void => this.actors!.playback.retryReading(),
           onOpenSettings: (): void => this.actors!.playback.openControl(),
           onDismissSourceSwitchFailure: (scopeId: number): void => this.view!.onDismissSourceSwitchFailure(scopeId),
@@ -774,16 +793,12 @@ export struct ReaderMountedReadingScene {
               this.actors!.playback.rollbackSourceSwitch(target.transactionId, target.scopeId);
             }
           },
-          onSwitchSource: (): void => this.view!.onSwitchSource(),
+          onSwitchSource: (): void => this.view!.onSwitchSource(this.switchSourceFocusId()),
         }).zIndex(6);
       }
 
-      if (!this.sourceSwitchVisible && (this.actors!.playback.recoveryRequestCurrent() ||
-        this.overlayState.readerSettingsRecovery.visible ||
-        this.overlayState.appearanceSaveRecovery.visible ||
-        this.overlayState.ttsPreferencesRecovery.visible ||
-        this.overlayState.ttsConfigurationRecovery.visible ||
-        this.overlayState.replaceRecovery.visible)) {
+      if (!this.sourceSwitchVisible && !readerControlHostVisible(this.chrome.controlSession) &&
+        this.overlayState.readerRecoveryRequested) {
         ReaderRecoveryOverlay({
           overlayId: `reader-recovery:${this.sourceId}:${this.bookId}`,
           widthVp: this.actors!.controlGeometry.layout(this.metricsRevision).topBarWidth,
@@ -808,21 +823,34 @@ export struct ReaderMountedReadingScene {
           inputCurrent: (): boolean => this.actors!.playback.recoveryInputIsCurrent(),
           bookmarkCurrent: (id: string): boolean => id === this.bookmarkRecovery.presentationId,
           offlineCurrent: (id: string): boolean => id === this.bookmarkRecovery.presentationId,
-          onBookmarkAction: (id: string, continuing: boolean): void =>
-            this.actors!.playback.reconcileBookmarksRecovery(this.bookmarkRecovery.bookmarks.generation, id, continuing),
-          onOfflineAction: (_id: string, gen: number, pres: string, continuing: boolean): void =>
-            this.actors!.playback.reconcileOfflineRecovery(gen, pres, continuing),
+          selectionToken: (): number => this.view!.chapterSelectionToken(),
+          onBookmarkAction: (id: string, continuing: boolean, generation?: number, selectionToken?: number): void => {
+            if (id !== this.bookmarkRecovery.presentationId) return;
+            this.actors!.playback.reconcileBookmarksRecovery(
+              generation ?? this.bookmarkRecovery.originalBookmarks?.generation ?? this.bookmarkRecovery.bookmarks.generation,
+              id, continuing, selectionToken);
+          },
+          onOfflineAction: (id: string, gen: number, pres: string, continuing: boolean, selectionToken?: number): void => {
+            if (id !== this.bookmarkRecovery.presentationId) return;
+            this.actors!.playback.reconcileOfflineRecovery(gen, pres, continuing, selectionToken);
+          },
           onReaderNoticeAction: (generation: number): void => {
-            if (generation === this.overlayState.readerRecoveryView.generation) this.actors!.playback.retryReading();
+            const notice = this.overlayState.readerRecoveryView;
+            if (notice.visible && generation === notice.generation) this.actors!.playback.retryReading(generation);
           },
           onPreferenceNoticeAction: (domain, generation: number): void => {
             const notice = domain === 'settings' ? this.overlayState.readerSettingsRecovery : this.overlayState.ttsPreferencesRecovery;
-            if (generation !== notice.generation) return;
+            if (generation !== notice.generation || !notice.visible) return;
             if (domain === 'settings') this.actors!.viewport.retryReaderSettingsRecovery();
-            else this.actors!.playback.retryTtsPreferences();
+            else this.actors!.playback.retryTtsPreferences(generation);
           },
-          onAppearanceNoticeAction: (gen: number): void => this.actors!.viewport.retryAppearanceSaveRecovery(gen),
-          onTtsConfigurationNoticeAction: (): void => this.actors!.playback.retryTtsConfigurationRecovery(),
+          onAppearanceNoticeAction: (gen: number): void => {
+            const notice = this.overlayState.appearanceSaveRecovery;
+            if (!notice.visible || gen !== notice.generation) return;
+            this.actors!.viewport.retryAppearanceSaveRecovery(gen);
+          },
+          onTtsConfigurationNoticeAction: (generation: number): void =>
+            this.actors!.playback.retryTtsConfigurationRecovery(generation),
           onReplaceNoticeAction: (gen: number): void => this.actors!.playback.openReplaceRecovery(gen),
         }).zIndex(12)
           .hitTestBehavior(this.recoveryOverlayInputEnabled() ? HitTestMode.Transparent : HitTestMode.None);

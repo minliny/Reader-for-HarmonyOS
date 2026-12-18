@@ -1089,7 +1089,8 @@ test('ReaderPlaybackAndControlController.requestBack() executes real keyboard, t
   renderState.overlay.readerRecoveryView = { message: 'err', visible: true, canRetry: true, generation: 1 };
   assert.equal(controller.requestBack(), true);
   assert.equal(renderState.overlay.readerRecoveryRequested, false);
-  assert.equal(renderState.overlay.readerRecoveryView.visible, false);
+  assert.equal(renderState.overlay.readerRecoveryView.visible, true);
+  assert.equal(renderState.overlay.readerRecoveryView.canRetry, true);
   assert.equal(exitCalls, 0);
   recoveryVisible = false;
 

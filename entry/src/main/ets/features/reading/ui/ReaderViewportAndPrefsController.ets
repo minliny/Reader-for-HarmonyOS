@@ -117,10 +117,19 @@ export class ReaderViewportAndPrefsController {
   private readonly smartGesture: HarmonySmartGestureHost = new HarmonySmartGestureHost();
   private deferredWindowSettings: ReaderSettingsSnapshot | undefined = undefined;
   private conversionLoaded: boolean = false;
+  private continuousAnchorSampler: (() => void) | undefined = undefined;
 
   constructor(ctx: ReaderViewportInputs, effects: ReaderViewportEffects) {
     this.ctx = ctx;
     this.effects = effects;
+  }
+
+  bindContinuousAnchorSampler(sample: (() => void) | undefined): void {
+    this.continuousAnchorSampler = sample;
+  }
+
+  sampleContinuousAnchor(): void {
+    if (this.continuousAnchorSampler !== undefined) this.continuousAnchorSampler();
   }
 
   private appearanceGateway(): ReaderAppearanceGateway {
@@ -186,7 +195,11 @@ export class ReaderViewportAndPrefsController {
 
   private visibleScalar(): number {
     const render = this.ctx.renderState;
-    return render.continuousActive() ? render.published.continuousVisibleScalar : render.published.currentPage?.startScalar ?? 0;
+    if (render.continuousActive()) {
+      this.sampleContinuousAnchor();
+      return render.published.continuousVisibleScalar;
+    }
+    return render.published.currentPage?.startScalar ?? 0;
   }
 
   applyDeferredWindowSettings(): void {
@@ -466,7 +479,9 @@ export class ReaderViewportAndPrefsController {
     this.ctx.renderState.overlay.appearanceSaveRecoveryBusy = state.saving || state.retrying;
   }
 
-  retryAppearanceSaveRecovery(_generation: number): void {
+  retryAppearanceSaveRecovery(generation: number): void {
+    const view = this.ctx.renderState.overlay.appearanceSaveRecovery;
+    if (!view.visible || !view.canRetry || generation !== view.generation) return;
     const expected = this.appearanceGateway().currentRevision();
     void this.appearanceGateway().retrySave(expected).catch((error: Error): void => {
       this.showAppearanceFailure('外观重试保存失败', error);
@@ -530,6 +545,7 @@ export class ReaderViewportAndPrefsController {
     const currentSettings = this.deferredWindowSettings ?? this.settingsSnapshot();
     if (!continuousSaved && currentSettings.navigationMode === 'continuous' && style !== 'scroll') {
       const lifecycle = this.ctx.renderState.published.lifecycleGeneration;
+      this.sampleContinuousAnchor();
       void this.effects.settleContinuousProgress().then((): void => {
         if (changeGeneration !== this.pageStyleChangeGeneration ||
           !this.ctx.renderState.published.mounted ||
@@ -886,7 +902,7 @@ export class ReaderViewportAndPrefsController {
       sourceSwitchOpen: route.sourceSwitchPresentationVisible() || route.windowChromeOverlayActive(),
       settingsOpen: controls.level === 'secondary' && (controls.module === 'settings' || controls.module === 'appearance'),
       dialogOpen: this.ctx.renderState.chrome.controlTemporaryLayerPresented.length > 0 || renderState.overlay.readerRecoveryRequested ||
-        renderState.overlay.readerRecoveryView.visible || ReaderNativeAlertWindow.isPresented(),
+        ReaderNativeAlertWindow.isPresented(),
       selectionActive: this.ctx.renderState.pageTurn.textSelectionActive,
       zoomed: false,
       chapterLoading: !this.ctx.renderState.published.ready || renderState.showChapterLoading(route.chapterSelectionToken()) || renderState.pageTurnInputBusy(),

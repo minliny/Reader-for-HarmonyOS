@@ -1,6 +1,7 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import type { ShelfBook } from '@reader/foundation-contracts';
 import { bookCoverDisplayUrl, bookCoverKindLabel, rememberBookCoverFailure } from '../../../app/library/BookCoverDisplay';
+import { BookCoverFailureCache } from '../../../app/library/BookCoverFailureCache';
 import { readerRecoveryView } from '../../../app/ReaderRecoveryProjection';
 import { BookshelfViewModeHost, type BookshelfViewModeSnapshot } from '../application/BookshelfFlowGateway';
 import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
@@ -97,11 +98,8 @@ struct BookshelfMultiSelectRow {
             Image(bookCoverDisplayUrl(this.book.coverUrl) ?? '')
               .width(54).height(76).objectFit(ImageFit.Cover).borderRadius(6)
               .autoResize(true)
-              .sourceSize({
-                width: Math.max(1, Math.round(this.getUIContext().vp2px(54))),
-                height: Math.max(1, Math.round(this.getUIContext().vp2px(76))),
-              })
-              .onError((): void => { this.onCoverError(this.book.coverUrl ?? ''); });
+              .sourceSize({ width: 54, height: 76 })
+              .onError((): void => { this.onCoverError(bookCoverDisplayUrl(this.book.coverUrl) ?? ''); });
           } else {
             NoCoverCover({
               coverWidth: 54, coverHeight: 76, glyph: this.book.title,
@@ -208,7 +206,7 @@ struct BookshelfMultiSelectPage {
   onGroupSelected: (keys: string[]) => void = (_keys: string[]): void => {};
   @State private selected: string[] = [];
   @State private pressed: string = '';
-  @State private coverFailures: string[] = [];
+  @State private coverFailures: string[] = BookCoverFailureCache.snapshotUrls();
   @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
   private readonly rowPress = new ReaderDelayedRowPress((key: string): void => {
     readerAnimatePress(this.getUIContext(), this.reduceMotion, (): void => { this.pressed = key; });
@@ -216,7 +214,7 @@ struct BookshelfMultiSelectPage {
   private readonly rows = new ReaderArrayDataSource<ShelfSelectionRow>();
   private waitingForInitial = true;
 
-  aboutToAppear(): void { this.reconcileSelection(); }
+  aboutToAppear(): void { this.coverFailures = BookCoverFailureCache.snapshotUrls(); this.reconcileSelection(); }
   aboutToDisappear(): void { this.rowPress.cancel(); }
   private inputAllowed(): boolean { return this.ready && !this.busy && (this.isInputAllowed?.() ?? true); }
 
@@ -297,14 +295,16 @@ struct BookshelfMultiSelectPage {
           isPressed: this.inputAllowed() && this.pressed === selectionKey(book),
           reduceMotion: this.reduceMotion,
           scheme: this.scheme,
-          coverFailed: this.coverFailures.includes(book.coverUrl ?? ''),
+          coverFailed: this.coverFailures.includes(bookCoverDisplayUrl(book.coverUrl) ?? ''),
           onCoverError: (coverUrl: string): void => {
+            if (coverUrl.length === 0) return;
+            BookCoverFailureCache.recordFailure(coverUrl);
             this.coverFailures = rememberBookCoverFailure(this.coverFailures, coverUrl);
           },
           onRowTouch: (event: TouchEvent): void => { this.rowPress.observe(event, selectionKey(book), this.inputAllowed()); },
           onToggle: (): void => this.toggle(selectionKey(book)),
         });
-      }.width('100%').padding({ left: TOK_SPACE_MD, right: TOK_SPACE_MD, bottom: 8 });
+      }.width('100%').padding({ bottom: 8 });
     }
   }
 
@@ -701,7 +701,7 @@ export struct BookshelfManagementSurface {
         }
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
-      .padding({ top: this.contentTopPadding(), left: TOK_SPACE_MD, right: TOK_SPACE_MD, bottom: TOK_SPACE_MD });
+      .padding({ top: this.contentTopPadding(), bottom: TOK_SPACE_MD });
   }
 
   build() {
@@ -793,31 +793,40 @@ export struct BookshelfSettingsPage {
             } });
         }
       }
-      ReaderRecoveryNotice({ view: readerRecoveryView(this.viewModeStatus.receipt, this.viewModeStatus.readFacts), actionLabel: '核对',
-        onReconcile: (generation: number): void => {
-          const navGen = this.navigationGeneration;
-          const allowed = (): boolean => this.mounted && this.inputAllowed(navGen);
-          void this.modes.reconcile(generation, allowed).then((res: BookshelfViewModeSnapshot | undefined): void => {
-            if (!this.mounted || navGen !== this.navigationGeneration || res === undefined) return;
-            this.viewModeStatus = res;
-            if (res.canonical !== undefined) this.mode = res.canonical;
-          }).catch((): void => { /* View-mode reconcile failure updates status receipt. */ });
-        } });
-      ReaderRecoveryNotice({ view: readerRecoveryView(this.operation.receipt, this.operation.readFacts), actionLabel: '核对',
-        secondaryActionLabel: this.operation.canRetryAccepted === true ? '重试原操作' : '',
-        onReconcile: (generation: number): void => {
-          if (this.inputAllowed(this.navigationGeneration)) this.onReconcile(generation, this.navigationGeneration);
-        },
-        onSecondaryAction: (generation: number): void => {
-          if (this.inputAllowed(this.navigationGeneration)) this.onRetryAccepted(generation, this.navigationGeneration);
-        } });
     }.width('100%')
-      .padding({ top: this.contentTopPadding(), left: TOK_SPACE_MD, right: TOK_SPACE_MD, bottom: TOK_SPACE_MD });
+      .padding({ top: this.contentTopPadding(), bottom: TOK_SPACE_MD });
+  }
+  private hasRecovery(): boolean {
+    return readerRecoveryView(this.viewModeStatus.receipt, this.viewModeStatus.readFacts).visible ||
+      readerRecoveryView(this.operation.receipt, this.operation.readFacts).visible;
+  }
+  @Builder
+  private recoveryNotices() {
+    ReaderRecoveryNotice({ view: readerRecoveryView(this.viewModeStatus.receipt, this.viewModeStatus.readFacts), actionLabel: '核对',
+      onReconcile: (generation: number): void => {
+        const navGen = this.navigationGeneration;
+        const allowed = (): boolean => this.mounted && this.inputAllowed(navGen);
+        void this.modes.reconcile(generation, allowed).then((res: BookshelfViewModeSnapshot | undefined): void => {
+          if (!this.mounted || navGen !== this.navigationGeneration || res === undefined) return;
+          this.viewModeStatus = res;
+          if (res.canonical !== undefined) this.mode = res.canonical;
+        }).catch((): void => { /* View-mode reconcile failure updates status receipt. */ });
+      } });
+    ReaderRecoveryNotice({ view: readerRecoveryView(this.operation.receipt, this.operation.readFacts), actionLabel: '核对',
+      secondaryActionLabel: this.operation.canRetryAccepted === true ? '重试原操作' : '',
+      onReconcile: (generation: number): void => {
+        if (this.inputAllowed(this.navigationGeneration)) this.onReconcile(generation, this.navigationGeneration);
+      },
+      onSecondaryAction: (generation: number): void => {
+        if (this.inputAllowed(this.navigationGeneration)) this.onRetryAccepted(generation, this.navigationGeneration);
+      } });
   }
   build() {
     ReaderStandardPage({ variant: 'settings', embeddedWide: this.embeddedWide, floatingHeader: true,
       secondaryChrome: this.secondaryChrome,
       headerTopSafeInset: this.headerTopSafeInset,
+      boundedOverlayVisible: this.hasRecovery(),
+      boundedOverlayContent: (): void => { this.recoveryNotices(); },
       header: (): void => { this.settingsHeader(); },
       content: (): void => { this.preferences(); } });
   }

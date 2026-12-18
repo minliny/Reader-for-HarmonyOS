@@ -346,7 +346,7 @@ test('manga catalog is a sibling of the viewport and does not block child hit-te
   assert.match(build, /if \(this\.directory\)\s*(?:\{\s*)?this\.catalog\(\)/);
 });
 
-test('book cover surfaces convert logical dimensions to physical pixels via vp2px in Image.sourceSize', () => {
+test('book cover surfaces express logical dimensions in vp in Image.sourceSize', () => {
   for (const rel of [
     'features/bookshelf/ui/BookshelfScene.ets',
   ]) {
@@ -354,7 +354,9 @@ test('book cover surfaces convert logical dimensions to physical pixels via vp2p
     const matches = content.match(/\.sourceSize\(\{[\s\S]*?\}\)/g) ?? [];
     assert.ok(matches.length > 0, `${rel} should declare Image.sourceSize`);
     for (const block of matches) {
-      assert.match(block, /vp2px\(/, `${rel} Image.sourceSize must convert vp to physical pixels via vp2px(): ${block}`);
+      assert.doesNotMatch(block, /vp2px\(/, `${rel} Image.sourceSize must use vp logical dimensions, not vp2px(): ${block}`);
+      assert.match(block, /width:\s*Math\.max\(1, Math\.round\(this\.coverWidth\)\)/, `${rel} Image.sourceSize must use vp cover width: ${block}`);
+      assert.match(block, /height:\s*Math\.max\(1, Math\.round\(this\.coverHeight\)\)/, `${rel} Image.sourceSize must use vp cover height: ${block}`);
     }
   }
 });

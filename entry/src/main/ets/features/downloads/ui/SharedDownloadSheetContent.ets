@@ -120,6 +120,7 @@ struct SharedDownloadRangeField {
 export struct SharedDownloadSheetContent {
   @StorageProp('readerAppScheme') private scheme: string = 'day';
   @Prop sheet: string = '';
+  @Prop availableWidth: number = 0;
   @Prop filterState: SharedDownloadFilterState = 'all';
   @Prop filterType: SharedDownloadFilterType = 'all';
   @Prop storage: DownloadStorageSummary = {};
@@ -235,6 +236,7 @@ export struct SharedDownloadSheetContent {
           surfaceContext: 'paper',
           choices: FILTER_STATE_CHOICES,
           selectedId: this.filterState,
+          availableWidth: this.availableWidth,
           groupAccessibilityLabel: '下载状态',
           actionEnabled: true,
           onSelect: (state: string): void => {
@@ -248,6 +250,7 @@ export struct SharedDownloadSheetContent {
           surfaceContext: 'paper',
           choices: FILTER_TYPE_CHOICES,
           selectedId: this.filterType,
+          availableWidth: this.availableWidth,
           groupAccessibilityLabel: '书籍类型',
           actionEnabled: true,
           onSelect: (type: string): void => {
@@ -286,6 +289,7 @@ export struct SharedDownloadSheetContent {
             surfaceContext: 'paper',
             choices: STORAGE_LIMIT_CHOICES,
             selectedId: this.selectedLimitId(),
+            availableWidth: this.availableWidth,
             groupAccessibilityLabel: '缓存上限',
             actionEnabled: !this.storageBusy,
             onSelect: (size: string): void => {
@@ -301,6 +305,7 @@ export struct SharedDownloadSheetContent {
             surfaceContext: 'paper',
             choices: STORAGE_EXPIRY_CHOICES,
             selectedId: this.selectedExpiryId(),
+            availableWidth: this.availableWidth,
             groupAccessibilityLabel: '自动清理周期',
             actionEnabled: !this.storageBusy,
             onSelect: (days: string): void => {

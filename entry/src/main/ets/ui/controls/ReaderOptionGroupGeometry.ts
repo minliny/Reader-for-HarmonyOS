@@ -19,6 +19,10 @@ export const OPTION_CHIP_STACKED_BASE_HEIGHT: number = 36;
 export const OPTION_CHIP_LINE_HEIGHT: number = 18;
 export const OPTION_FILTER_AXIS_LABEL_WIDTH: number = 34;
 export const OPTION_FILTER_AXIS_GAP: number = 8;
+export const OPTION_STACKED_GAP: number = 8;
+export const OPTION_STACKED_MIN_COLUMN_WIDTH_1X: number = 104;
+export const OPTION_STACKED_MIN_COLUMNS: number = 2;
+export const OPTION_STACKED_MAX_COLUMNS: number = 3;
 
 function normalizeScale(fontScale: number): number {
   return Number.isFinite(fontScale) && fontScale > 0 ? Math.max(1, fontScale) : 1;
@@ -111,6 +115,28 @@ export function resolveCompactOptionGroupWidth(
     return Math.min(maxTrackWidth, total);
   }
   return total;
+}
+
+/** Stacked option chips share equal-width columns instead of sizing by label length. */
+export function resolveStackedOptionColumnCount(availableWidth: number, fontScale: number): number {
+  const scale = normalizeScale(fontScale);
+  const width = Number.isFinite(availableWidth) && availableWidth > 0 ? availableWidth : 0;
+  if (width <= 0) return OPTION_STACKED_MIN_COLUMNS;
+  const minimum = Math.ceil(OPTION_STACKED_MIN_COLUMN_WIDTH_1X * scale);
+  const fit = Math.floor((width + OPTION_STACKED_GAP) / (minimum + OPTION_STACKED_GAP));
+  return Math.max(OPTION_STACKED_MIN_COLUMNS, Math.min(OPTION_STACKED_MAX_COLUMNS, fit));
+}
+
+export function resolveStackedOptionColumnWidth(
+  availableWidth: number,
+  columnCount: number,
+  gap: number = OPTION_STACKED_GAP,
+): number {
+  const width = Number.isFinite(availableWidth) && availableWidth > 0 ? availableWidth : 0;
+  const columns = Number.isFinite(columnCount) ? Math.max(1, Math.floor(columnCount)) : OPTION_STACKED_MIN_COLUMNS;
+  const spacing = Number.isFinite(gap) && gap >= 0 ? gap : OPTION_STACKED_GAP;
+  if (width <= 0) return 0;
+  return Math.max(0, Math.floor((width - spacing * (columns - 1)) / columns));
 }
 
 export function resolveSegmentThumbMetrics(

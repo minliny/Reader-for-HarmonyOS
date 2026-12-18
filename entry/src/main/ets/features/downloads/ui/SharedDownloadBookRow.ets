@@ -1,3 +1,4 @@
+import { BookCoverFailureCache } from '../../../app/library/BookCoverFailureCache';
 import { bookCoverDisplayUrl, bookCoverKindLabel } from '../../../app/library/BookCoverDisplay';
 import { readerMotionAnimateParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
@@ -29,15 +30,28 @@ export struct SharedDownloadBookCover {
     return bookCoverDisplayUrl(this.coverUrl);
   }
 
+  private coverAvailable(): boolean {
+    const url = this.displayUrl();
+    return url !== undefined && !this.failed && !BookCoverFailureCache.snapshotUrls().includes(url);
+  }
+
+  private recordFailure(): void {
+    const url = this.displayUrl();
+    this.failed = true;
+    if (url !== undefined) BookCoverFailureCache.recordFailure(url);
+  }
+
   build() {
-    if (this.displayUrl() !== undefined && !this.failed) {
+    if (this.coverAvailable()) {
       Image(this.displayUrl() ?? '')
         .width(48)
         .height(66)
         .borderRadius(5)
         .objectFit(ImageFit.Cover)
+        .autoResize(true)
+        .sourceSize({ width: 48, height: 66 })
         .accessibilityLevel('no')
-        .onError((): void => { this.failed = true; });
+        .onError((): void => { this.recordFailure(); });
     } else {
       NoCoverCover({
         coverWidth: 48,
@@ -133,6 +147,7 @@ export struct SharedDownloadBookRow {
       }
       .width(48)
       .height(66)
+      .backgroundColor(readerAppColor('app.cover.placeholder', this.scheme))
       .borderRadius(5)
       .clip(true);
       Column({ space: 5 }) {

@@ -1316,8 +1316,12 @@ test('bookshelf management and settings keep legacy padding without stacking it 
     const root = components(method(file, builder, owner), 'Column')[0];
     const padding = modifier(root, 'padding')[0];
     expectCall(property(padding, 'top'), 'contentTopPadding', 'this');
-    for (const edge of ['left', 'right', 'bottom']) {
-      assert.equal(property(padding, edge).getText(), 'TOK_SPACE_MD');
+    assert.equal(property(padding, 'bottom').getText(), 'TOK_SPACE_MD');
+    for (const edge of ['left', 'right']) {
+      assert.equal(
+        descendants(padding, node => ts.isPropertyAssignment(node) && node.name.getText() === edge).length,
+        0,
+      );
     }
   }
 });
@@ -2844,6 +2848,11 @@ test('P1-D #14 & #15: ReaderStandardPage scales classic fallback header height a
     manageAction.properties.some(p => ts.isPropertyAssignment(p) && p.name.getText() === 'symbol'),
     'Normal-state manage action must provide a symbol so native mode renders circular glass icon and classic narrow mode uses headerTrailing tonal capsule',
   );
+  const manageSymbolArgs = expectCall(property(manageAction, 'symbol'), 'readerUiSymbol');
+  assert.notEqual(manageSymbolArgs[0].text, 'check',
+    'Normal-state manage action must not use the checkmark symbol');
+  assert.equal(manageSymbolArgs[0].text, 'edit',
+    'Normal-state manage action must use the edit symbol (square_and_pencil)');
 
   for (const selectId of ["'reader-download:select-all'", "'reader-download:manage-cancel'"]) {
     const obj = actionObjects.find(o =>
@@ -2851,8 +2860,8 @@ test('P1-D #14 & #15: ReaderStandardPage scales classic fallback header height a
     assert.ok(obj !== undefined, `headerActions must define ${selectId}`);
     assert.equal(
       obj.properties.some(p => ts.isPropertyAssignment(p) && p.name.getText() === 'borderless' && p.initializer.kind === ts.SyntaxKind.TrueKeyword),
-      true,
-      `Selecting-state action ${selectId} must preserve borderless: true`,
+      false,
+      `Selecting-state action ${selectId} must use the capsule outline instead of borderless: true`,
     );
   }
 

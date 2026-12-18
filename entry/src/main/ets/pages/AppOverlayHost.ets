@@ -29,6 +29,7 @@ export interface AppWindowOverlayInput {
   readonly bookRemoval: BookRemovalDialogPresentation;
   readonly webBounds: ArkWebInteractiveBounds | undefined;
   readonly topInset: number;
+  readonly route?: ReaderRoute;
   readonly onWebBack: (handler: (() => boolean) | undefined) => void;
   readonly onWebInputCaptured: (captured: boolean) => void;
 }
@@ -38,6 +39,9 @@ export interface AppWindowOverlayInput {
 export function AppWindowOverlays($$: AppWindowOverlayInput) {
   Stack({ alignContent: Alignment.TopStart }) {
     BookRemovalDialogHost({ presentation: $$.bookRemoval });
+    if ($$.bookRemoval.opening !== undefined) {
+      ReaderTransientToast({ priority: 30, route: $$.route ?? '' });
+    }
   }.width('100%').height('100%')
     .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.ALL])
     .hitTestBehavior(HitTestMode.Transparent);
@@ -110,6 +114,7 @@ export function AppOverlayHost($$: AppOverlayHostInput) {
         consumeTopInset: $$.sourceSwitch.consumeTopInset, actions: $$.sourceSwitch.actions,
       });
     }.width('100%').height('100%')
+      .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.ALL])
       .zIndex(appOverlayZIndex('sourceSwitch'))
       .hitTestBehavior(HitTestMode.Transparent);
     Stack({ alignContent: Alignment.TopStart }) {
@@ -176,7 +181,7 @@ export function AppOverlayHost($$: AppOverlayHostInput) {
     .width('100%').height('100%').padding({ top: $$.topInset })
     .zIndex(appOverlayZIndex('feedback')).hitTestBehavior(HitTestMode.Transparent);
     Stack({ alignContent: Alignment.TopStart }) {
-      ReaderTransientToast()
+      ReaderTransientToast({ route: $$.route })
     }
     .width('100%').height('100%').padding({ top: $$.topInset })
     .zIndex(appOverlayZIndex('toast')).hitTestBehavior(HitTestMode.None);

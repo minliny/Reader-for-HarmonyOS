@@ -508,7 +508,7 @@ export struct ReaderCatalogContent {
         locateCurrentRevision: this.locateRevision, refreshRevision: this.navigationRevision,
         prepareLocalTxt: this.prepareLocalTxt, navigationPortFactory: this.navigationPortFactory,
         interactionEnabled: this.interactionEnabled, inputCurrent: (): boolean => this.current(),
-        scroller: this.chapters, rowHeight: this.chapterRowHeight(), compactSheet: this.compact,
+        scroller: this.chapters, rowHeight: this.chapterRowHeight(), compactSheet: this.compact, listPaddingX: 0,
         mangaDisplay: this.manga, mangaFullCatalog: this.manga && !this.compact, mangaCatalogDisplay: this.manga,
         directoryPublication: this.publication(), directoryEntriesRevision: this.directoryEntriesRevision,
         chapterInputCurrent: (entry: LocalReadingTocEntry): boolean => this.chapterCurrent(entry),
@@ -925,7 +925,7 @@ export struct ReaderCatalogContent {
       } else if (this.showsBookmarkDock()) {
         this.actionDock(true);
       }
-    }.width('100%').height(this.catalogHeight()).padding({ left: 12, right: 12 })
+    }.width('100%').height(this.catalogHeight())
       .backgroundColor(readerAppColor('app.surface.transparent', this.scheme));
   }
 }

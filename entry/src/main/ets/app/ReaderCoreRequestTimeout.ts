@@ -8,7 +8,7 @@ const CORE_REQUEST_TIMEOUTS: CoreRequestTimeoutTier[] = [
   // Shutdown sends these bounded release receipts while retiring image work.
   { timeoutMs: 10_000, commands: ['manga.cache.materialization.abort', 'manga.session.release'], prefixes: [] },
   // A remote RPC may issue more than one HTTP request (e.g. a paginated TOC).
-  { timeoutMs: 60_000, commands: ['book.toc', 'chapter.content', 'source.explore'], prefixes: ['manga.'] },
+  { timeoutMs: 60_000, commands: ['book.toc', 'book.detail', 'chapter.content', 'source.explore', 'source.debug'], prefixes: ['manga.'] },
   // Flush also runs on the runtime's close path.
   { timeoutMs: 60_000, commands: ['runtime.storage.flush'], prefixes: [] },
   // Large local imports decode, stage and persist the original book.

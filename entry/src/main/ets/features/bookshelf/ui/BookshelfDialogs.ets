@@ -1,6 +1,8 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import type { LocalImportBatch, LocalImportItem } from '../../../common/LocalBookImportContracts';
 import { ReaderActionAccessibility } from '../../../ui/controls/ReaderActionAccessibility';
+import { ReaderButton } from '../../../ui/controls/ReaderButton';
+import { ReaderFormField } from '../../../ui/controls/ReaderFormField';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
 import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
@@ -25,6 +27,7 @@ import {
 } from '../../../ui/foundation/ReaderTypography';
 import { ReaderDialogHost } from '../../../ui/surfaces/ReaderDialogHost';
 import { ReaderDialogSurface, DialogActionView } from '../../../ui/surfaces/ReaderDialogSurface';
+import { ReaderNativeAlertOwner, type ReaderNativeAlertOptions } from '../../../ui/platform/ReaderNativeAlertOwner';
 import type { BookGroup } from '../application/BookshelfManagementGateway';
 import { BookRemovalDialogPresentation, type BookRemovalOpening, BookshelfManagementPresentation,
   BookshelfMutationPresentation } from '../presentation/BookshelfPresentations';
@@ -99,24 +102,37 @@ struct BookshelfGroupDialogCard {
   });
   @ObjectLink @Watch('syncGroups') presentation: BookshelfManagementPresentation;
   private readonly groups = new ReaderArrayDataSource<BookGroup>();
+  private readonly alertOwner = new ReaderNativeAlertOwner();
   @Prop containerWidthVp: number = 0;
   @Prop identity: string = '';
   @Prop scheme: string = 'day';
   @Prop @Watch('clearPress') foreground: boolean = true;
   isInputAllowed?: () => boolean = undefined;
+  @State private mode: 'assign' | 'manage' = 'assign';
+  @State private creating: boolean = false;
+  @State private newName: string = '';
+  @State private newOrder: string = '0';
+  @State private editGroupId: number = 0;
+  @State private editName: string = '';
+  @State private editOrder: string = '0';
+  @State private status: string = '';
 
   aboutToAppear(): void { this.syncGroups(); }
 
   private syncGroups(): void {
     this.groups.syncRows(this.presentation.snapshot.data.groups, (group: BookGroup): string => String(group.groupId),
-      (prev: BookGroup, next: BookGroup): boolean => prev.groupName !== next.groupName);
+      (prev: BookGroup, next: BookGroup): boolean =>
+        prev.groupName !== next.groupName || prev.order !== next.order || prev.show !== next.show);
   }
 
   private current(): boolean {
     return this.foreground && this.presentation.groupIdentity === this.identity && (this.isInputAllowed?.() ?? true);
   }
 
-  aboutToDisappear(): void { this.clearPress(); }
+  aboutToDisappear(): void {
+    this.clearPress();
+    this.alertOwner.retire();
+  }
   private clearPress(): void { this.rowPress.cancel(); }
 
   private canAssignBusiness(): boolean {
@@ -128,8 +144,157 @@ struct BookshelfGroupDialogCard {
     return this.current() && this.canAssignBusiness();
   }
 
+  private canManage(): boolean {
+    return this.current() && this.presentation.host(this.identity) !== undefined && this.canAssignBusiness();
+  }
+
+  private canClose(): boolean {
+    return this.current() && !this.presentation.assigning;
+  }
+
+  private closeDialog(): void {
+    if (this.canClose()) this.presentation.dismiss(this.identity);
+  }
+
   private choicePressed(name: string): boolean {
     return this.canAssign() && this.pressed === `group:${name}`;
+  }
+
+  private startEdit(group: BookGroup): void {
+    if (!this.canManage()) return;
+    this.editGroupId = group.groupId;
+    this.editName = group.groupName;
+    this.editOrder = String(group.order);
+    this.status = '';
+  }
+
+  private cancelEdit(): void {
+    this.editGroupId = 0;
+    this.editName = '';
+    this.editOrder = '0';
+    this.status = '';
+  }
+
+  private async saveNewGroup(): Promise<void> {
+    if (!this.canManage()) return;
+    const lane = this.presentation.host(this.identity);
+    if (lane === undefined) return;
+    const name = this.newName.trim();
+    if (name.length === 0) { this.status = '分组名不能为空'; return; }
+    const generation = this.presentation.snapshot.receipt?.facts.generation;
+    const result = await lane.saveGroup(name, this.newOrder.trim(), 0, this.identity);
+    if (!this.current() || this.presentation.host(this.identity) !== lane) return;
+    if (result.receipt?.receipt.confirmation !== 'confirmed' || result.receipt.facts.generation === generation) {
+      this.status = result.statusMessage || '新建分组未完成，请重试';
+      return;
+    }
+    this.status = '';
+    this.newName = '';
+    this.newOrder = '0';
+    this.creating = false;
+    this.editGroupId = 0;
+    if (this.presentation.snapshot.data.groups.some((group: BookGroup): boolean => group.groupName === name)) {
+      void this.presentation.assignGroup(this.identity, name);
+    }
+  }
+
+  private async saveEdit(group: BookGroup): Promise<void> {
+    if (!this.canManage()) return;
+    const lane = this.presentation.host(this.identity);
+    if (lane === undefined) return;
+    const name = this.editName.trim();
+    if (name.length === 0) { this.status = '分组名不能为空'; return; }
+    const generation = this.presentation.snapshot.receipt?.facts.generation;
+    const result = await lane.saveGroup(name, this.editOrder.trim(), group.groupId, this.identity);
+    if (!this.current() || this.presentation.host(this.identity) !== lane) return;
+    if (result.receipt?.receipt.confirmation !== 'confirmed' || result.receipt.facts.generation === generation) {
+      this.status = result.statusMessage || '分组更新未完成，请重试';
+      return;
+    }
+    this.cancelEdit();
+  }
+
+  private toggleShown(group: BookGroup): void {
+    if (!this.canManage()) return;
+    void this.presentation.host(this.identity)?.toggleGroupShown(group.groupId, this.identity);
+  }
+
+  private confirmDeleteGroup(group: BookGroup): void {
+    const isCurrent = (): boolean => this.canManage();
+    if (!isCurrent()) return;
+    try {
+      this.alertOwner.present(
+        (options: ReaderNativeAlertOptions): void => this.getUIContext().showAlertDialog(options),
+        'confirmation-cancelable',
+        {
+          title: '删除分组',
+          message: `确认删除“${group.groupName}”？组内书籍不会被删除。`,
+          primaryButton: { value: '取消', action: (): void => {} },
+          secondaryButton: {
+            value: '删除',
+            style: DialogButtonStyle.HIGHLIGHT,
+            action: (): void => {
+              if (this.canManage()) void this.presentation.host(this.identity)?.deleteGroup(group.groupId, this.identity);
+            },
+          },
+        },
+        isCurrent,
+      );
+    } catch (_) {
+      /* UIContext may already be retired. */
+    }
+  }
+
+  private dialogActions(): DialogActionView[] {
+    if (this.mode === 'manage') {
+      return [
+        new DialogActionView('back', '返回选择', 'default', this.canManage()),
+        new DialogActionView('close', '关闭', 'default', this.canClose()),
+      ];
+    }
+    return [
+      new DialogActionView('create', '新建分组', 'default', this.canManage()),
+      new DialogActionView('manage', '管理分组', 'default', this.canManage()),
+      new DialogActionView('cancel', '取消', 'default', this.canClose()),
+    ];
+  }
+
+  private onDialogAction(action: string): void {
+    if (action === 'cancel' || action === 'close') { this.closeDialog(); return; }
+    if (!this.canManage()) return;
+    if (action === 'create') {
+      this.creating = true;
+      this.status = '';
+    } else if (action === 'manage') {
+      this.mode = 'manage';
+      this.creating = false;
+      this.editGroupId = 0;
+      this.status = '';
+    } else if (action === 'back') {
+      this.mode = 'assign';
+      this.editGroupId = 0;
+      this.status = '';
+    }
+  }
+
+  @Builder
+  private recoveryNotice() {
+    ReaderRecoveryNotice({
+      view: this.presentation.recoveryNoticeProps().view,
+      tag: this.presentation.recoveryNoticeProps().tag,
+      actionLabel: this.presentation.recoveryNoticeProps().actionLabel,
+      busy: false,
+      secondaryBusy: false,
+      actionEnabled: !this.presentation.snapshot.busy,
+      secondaryActionEnabled: !this.presentation.snapshot.busy,
+      secondaryActionLabel: this.presentation.recoveryNoticeProps().secondaryActionLabel,
+      onReconcile: (generation: number): void => {
+        if (this.current()) this.presentation.reconcile(this.identity, generation);
+      },
+      onSecondaryAction: (generation: number): void => {
+        if (this.current()) this.presentation.reconcile(this.identity, generation, true);
+      },
+    });
   }
 
   @Builder
@@ -201,6 +366,67 @@ struct BookshelfGroupDialogCard {
   }
 
   @Builder
+  private createForm() {
+    Column({ space: TOK_SPACE_XS }) {
+      ReaderFormField({
+        specId: 'shelf-native',
+        scheme: this.scheme,
+        text: this.newName,
+        placeholder: '新分组名',
+        isEditable: this.canManage(),
+        inputIdentity: `reader-shelf-group-new-name:${this.identity}`,
+        fieldAccessibilityLabel: '新分组名',
+        onTextChange: (value: string): void => { this.newName = value; },
+        onSubmit: (): void => { void this.saveNewGroup(); },
+      });
+      ReaderFormField({
+        specId: 'shelf-order',
+        scheme: this.scheme,
+        text: this.newOrder,
+        placeholder: '顺序（整数）',
+        isEditable: this.canManage(),
+        inputIdentity: `reader-shelf-group-new-order:${this.identity}`,
+        fieldAccessibilityLabel: '新分组顺序',
+        onTextChange: (value: string): void => { this.newOrder = value; },
+        onSubmit: (): void => { void this.saveNewGroup(); },
+      });
+      Flex({
+        wrap: FlexWrap.Wrap,
+        justifyContent: FlexAlign.End,
+        alignItems: ItemAlign.Center,
+        space: { main: LengthMetrics.vp(TOK_SPACE_XS), cross: LengthMetrics.vp(TOK_SPACE_XS) },
+      }) {
+        ReaderButton({
+          label: '创建并选中',
+          scheme: this.scheme,
+          variant: 'primary',
+          visualSize: 'small',
+          actionEnabled: this.canManage() && this.newName.trim().length > 0,
+          onAction: (): void => { void this.saveNewGroup(); },
+        });
+        ReaderButton({
+          label: '取消',
+          scheme: this.scheme,
+          variant: 'subtle',
+          visualSize: 'small',
+          actionEnabled: this.canManage(),
+          onAction: (): void => {
+            this.creating = false;
+            this.newName = '';
+            this.newOrder = '0';
+            this.status = '';
+          },
+        });
+      }.width('100%');
+    }
+    .width('100%')
+    .padding(TOK_SPACE_SM)
+    .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
+    .borderRadius(12)
+    .alignItems(HorizontalAlign.Start);
+  }
+
+  @Builder
   private choices() {
     Column({ space: TOK_SPACE_SM }) {
       Text('选择所属书架分组')
@@ -210,22 +436,18 @@ struct BookshelfGroupDialogCard {
         .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp)
         .lineHeight(readerLineHeightFp(TYPE_APP_ROW_DETAIL.lineHeightFp, TYPE_APP_ROW_DETAIL.fontSizeFp))
         .fontColor(readerAppColor('TOK_MUTED', this.scheme));
-      ReaderRecoveryNotice({
-        view: this.presentation.recoveryNoticeProps().view,
-        tag: this.presentation.recoveryNoticeProps().tag,
-        actionLabel: this.presentation.recoveryNoticeProps().actionLabel,
-        busy: false,
-        secondaryBusy: false,
-        actionEnabled: !this.presentation.snapshot.busy,
-        secondaryActionEnabled: !this.presentation.snapshot.busy,
-        secondaryActionLabel: this.presentation.recoveryNoticeProps().secondaryActionLabel,
-        onReconcile: (generation: number): void => {
-          if (this.current()) this.presentation.reconcile(this.identity, generation);
-        },
-        onSecondaryAction: (generation: number): void => {
-          if (this.current()) this.presentation.reconcile(this.identity, generation, true);
-        },
-      });
+      this.recoveryNotice();
+      if (this.status.length > 0) {
+        Text(this.status)
+          .width('100%')
+          .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily)
+          .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp)
+          .lineHeight(readerLineHeightFp(TYPE_APP_ROW_DETAIL.lineHeightFp, TYPE_APP_ROW_DETAIL.fontSizeFp))
+          .fontColor(readerAppColor('TOK_MUTED', this.scheme));
+      }
+      if (this.creating) {
+        this.createForm();
+      }
       this.choice('');
       if (this.presentation.snapshot.data.groups.length > 0) {
         List({ space: TOK_SPACE_SM }) {
@@ -239,16 +461,172 @@ struct BookshelfGroupDialogCard {
     }.width('100%');
   }
 
+  @Builder
+  private manageRow(group: BookGroup) {
+    Column({ space: TOK_SPACE_XS }) {
+      if (this.editGroupId === group.groupId) {
+        ReaderFormField({
+          specId: 'shelf-native',
+          scheme: this.scheme,
+          text: this.editName,
+          placeholder: '分组名',
+          isEditable: this.canManage(),
+          inputIdentity: `reader-shelf-group-edit-name:${this.identity}`,
+          fieldAccessibilityLabel: '分组名',
+          onTextChange: (value: string): void => { this.editName = value; },
+          onSubmit: (): void => { void this.saveEdit(group); },
+        });
+        ReaderFormField({
+          specId: 'shelf-order',
+          scheme: this.scheme,
+          text: this.editOrder,
+          placeholder: '顺序（整数）',
+          isEditable: this.canManage(),
+          inputIdentity: `reader-shelf-group-edit-order:${this.identity}`,
+          fieldAccessibilityLabel: '分组顺序',
+          onTextChange: (value: string): void => { this.editOrder = value; },
+          onSubmit: (): void => { void this.saveEdit(group); },
+        });
+        Flex({
+          wrap: FlexWrap.Wrap,
+          justifyContent: FlexAlign.End,
+          alignItems: ItemAlign.Center,
+          space: { main: LengthMetrics.vp(TOK_SPACE_XS), cross: LengthMetrics.vp(TOK_SPACE_XS) },
+        }) {
+          ReaderButton({
+            label: '保存',
+            scheme: this.scheme,
+            variant: 'primary',
+            visualSize: 'small',
+            actionEnabled: this.canManage(),
+            onAction: (): void => { void this.saveEdit(group); },
+          });
+          ReaderButton({
+            label: '取消',
+            scheme: this.scheme,
+            variant: 'subtle',
+            visualSize: 'small',
+            actionEnabled: this.canManage(),
+            onAction: (): void => { this.cancelEdit(); },
+          });
+        }.width('100%');
+      } else {
+        Column({ space: 2 }) {
+          Text(group.groupName)
+            .width('100%')
+            .fontFamily(TYPE_APP_ROW_LABEL.fontFamily)
+            .fontWeight(TYPE_APP_ROW_LABEL.fontWeight)
+            .fontSize(TYPE_APP_ROW_LABEL.fontSizeFp)
+            .lineHeight(readerLineHeightFp(TYPE_APP_ROW_LABEL.lineHeightFp, TYPE_APP_ROW_LABEL.fontSizeFp))
+            .fontColor(readerAppColor('TOK_INK', this.scheme))
+            .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
+          Text(`顺序 ${group.order} · ${group.show ? '显示' : '隐藏'}`)
+            .width('100%')
+            .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily)
+            .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp)
+            .lineHeight(readerLineHeightFp(TYPE_APP_ROW_DETAIL.lineHeightFp, TYPE_APP_ROW_DETAIL.fontSizeFp))
+            .fontColor(readerAppColor('TOK_MUTED', this.scheme));
+        }.width('100%').alignItems(HorizontalAlign.Start);
+        Flex({
+          wrap: FlexWrap.Wrap,
+          justifyContent: FlexAlign.End,
+          alignItems: ItemAlign.Center,
+          space: { main: LengthMetrics.vp(TOK_SPACE_XS), cross: LengthMetrics.vp(TOK_SPACE_XS) },
+        }) {
+          ReaderButton({
+            label: '编辑',
+            scheme: this.scheme,
+            variant: 'tonal',
+            visualSize: 'small',
+            actionEnabled: this.canManage(),
+            onAction: (): void => this.startEdit(group),
+          });
+          ReaderButton({
+            label: group.show ? '隐藏' : '显示',
+            scheme: this.scheme,
+            variant: 'tonal',
+            visualSize: 'small',
+            actionEnabled: this.canManage(),
+            onAction: (): void => this.toggleShown(group),
+          });
+          ReaderButton({
+            label: '删除',
+            scheme: this.scheme,
+            variant: 'danger',
+            visualSize: 'small',
+            actionEnabled: this.canManage(),
+            onAction: (): void => this.confirmDeleteGroup(group),
+          });
+        }.width('100%');
+      }
+    }
+    .width('100%')
+    .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+    .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
+    .borderRadius(12)
+    .alignItems(HorizontalAlign.Start);
+  }
+
+  @Builder
+  private manageGroups() {
+    Column({ space: TOK_SPACE_SM }) {
+      Text('管理书架分组')
+        .width('100%')
+        .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily)
+        .fontWeight(TYPE_APP_ROW_DETAIL.fontWeight)
+        .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp)
+        .lineHeight(readerLineHeightFp(TYPE_APP_ROW_DETAIL.lineHeightFp, TYPE_APP_ROW_DETAIL.fontSizeFp))
+        .fontColor(readerAppColor('TOK_MUTED', this.scheme));
+      this.recoveryNotice();
+      if (this.status.length > 0) {
+        Text(this.status)
+          .width('100%')
+          .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily)
+          .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp)
+          .lineHeight(readerLineHeightFp(TYPE_APP_ROW_DETAIL.lineHeightFp, TYPE_APP_ROW_DETAIL.fontSizeFp))
+          .fontColor(readerAppColor('TOK_MUTED', this.scheme));
+      }
+      if (this.presentation.snapshot.data.groups.length === 0) {
+        Text('暂无分组，请返回选择页新建分组')
+          .width('100%')
+          .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily)
+          .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp)
+          .lineHeight(readerLineHeightFp(TYPE_APP_ROW_DETAIL.lineHeightFp, TYPE_APP_ROW_DETAIL.fontSizeFp))
+          .fontColor(readerAppColor('TOK_MUTED', this.scheme));
+      } else {
+        List({ space: TOK_SPACE_SM }) {
+          LazyForEach(this.groups, (group: BookGroup): void => {
+            ListItem() { this.manageRow(group); }
+          }, (group: BookGroup): string => this.groups.renderKey(group));
+        }.width('100%').constraintSize({ maxHeight: DIALOG_LIST_MAX_HEIGHT_VP })
+          .onScrollStart((): void => this.clearPress())
+          .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST });
+      }
+    }.width('100%');
+  }
+
+  @Builder
+  private dialogBody() {
+    if (this.mode === 'manage') {
+      this.manageGroups();
+    } else {
+      this.choices();
+    }
+  }
+
   build() {
     ReaderDialogSurface({
       specId: 'shelf-group',
       containerWidthVp: this.containerWidthVp,
-      title: '编辑分组',
+      title: this.mode === 'manage' ? '管理分组' : '编辑分组',
       showCloseButton: true,
+      closeEnabled: this.canClose(),
       nativeId: `reader-shelf-group:${this.identity}:card`,
       closeNativeId: `reader-shelf-group:${this.identity}:close`,
-      onClose: (): void => { if (this.current()) this.presentation.dismiss(this.identity); },
-      body: (): void => { this.choices(); },
+      actions: this.dialogActions(),
+      onAction: (action: string): void => { this.onDialogAction(action); },
+      onClose: (): void => { this.closeDialog(); },
+      body: (): void => { this.dialogBody(); },
     });
   }
 }

@@ -85,6 +85,7 @@ import { readerHarmonyCapabilities } from '../common/HarmonyCapabilityProbe';
 import { ReaderFloatingGlassButton } from '../ui/controls/ReaderFloatingGlassButton';
 import { readerMoreSymbol, readerUiSymbol } from '../ui/foundation/ReaderActionIconResources';
 import { readerMorePresentation } from '../ui/foundation/ReaderUiSymbolCatalog';
+import { readerOwnedLayoutModals } from '../ui/foundation/ReaderLayoutInvariantSignals';
 import { defaultNavigationPreferences } from '../ui/surfaces/ReaderSurfaceMaterial';
 
 @Entry
@@ -108,6 +109,7 @@ struct Index {
 
   @StorageLink('readerAppScheme') private appThemeScheme: string = 'day';
   @StorageProp('readerSystemScheme') private systemScheme: string = 'day';
+  @StorageProp('readerLayoutInvariantRevision') private layoutInvariantRevision: number = 0;
   @StorageProp('readerNavigationAppearancePreferences') private navigationPreferences: ReaderNavigationPreferences =
     defaultNavigationPreferences();
   @StorageLink('readerReduceMotion') @Watch('onReaderParentMotionPolicyChanged') private appReduceMotion: boolean = false;
@@ -282,9 +284,23 @@ struct Index {
     return this.presentedReaderDetail() !== undefined || (this.route === 'detail' && this.visibleRouteMotion === 'push');
   }
 
+  private activeRouteModalPresented(): boolean {
+    void this.layoutInvariantRevision;
+    if (this.rootTitleBarOverlayPresented()) return true;
+    const layoutModals = readerOwnedLayoutModals();
+    for (let index = 0; index < layoutModals.length; index += 1) {
+      if (layoutModals[index].active || layoutModals[index].intercepts) return true;
+    }
+    if (!this.navigationOwner.canSwitchSettingsPane(this.journeys.currentReadingRuntime())) return true;
+    if ((this.route === 'source' || this.route === 'sourceTools' ||
+      (this.route === 'settings' && this.wideSettingsPane() === 'source')) && this.sourceBackPreviewBlocked) return true;
+    if (this.rulesPresentation.snapshot.preview !== undefined) return true;
+    return false;
+  }
+
   private appRouteBackGestureEnabled(): boolean {
     return this.presentedReaderDetail() === undefined && this.journeys.journeyRecoveryInputAllowed() &&
-      !(this.route === 'source' && this.sourceBackPreviewBlocked) &&
+      !this.activeRouteModalPresented() &&
       retainedReaderRoute(this.route, this.directoryReturnTarget) === undefined;
   }
 
@@ -406,6 +422,7 @@ struct Index {
         bookRemoval: this.bookRemovalConfirmation,
         webBounds: this.wideSettingsPane() === 'source' && this.route === 'source' ? this.sourcePaneBounds : undefined,
         topInset: this.overlaySafeTop(),
+        route: this.route,
         onWebBack: (handler: (() => boolean) | undefined): void => { this.journeys.bindWebBack(handler); },
         onWebInputCaptured: (captured: boolean): void => {
           if (this.journeys.retired() || this.arkWebCapturesInput === captured) return;
@@ -655,7 +672,7 @@ struct Index {
       pane: this.wideSettingsSelection(), lane: this.wideSettingsLane, motion: this.wideSettingsMotion,
       foreground: this.searchAppForeground, scheme: this.appThemeScheme, reduceMotion: this.appReduceMotion,
       collapsed: this.wideSettingsCollapsed, interactive: this.wideSettingsInputAllowed(),
-      backGestureEnabled: this.journeys.journeyRecoveryInputAllowed(),
+      backGestureEnabled: this.journeys.journeyRecoveryInputAllowed() && !this.activeRouteModalPresented(),
       footerHeight: this.settingsViewportPlan().reserveSharedFooter ? this.primaryTabFooterHeight : -1,
       toggleCollapsed: (): void => {
         if (this.wideSettingsInputAllowed()) this.wideSettingsCollapsed = !this.wideSettingsCollapsed;

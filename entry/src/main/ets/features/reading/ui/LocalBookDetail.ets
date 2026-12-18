@@ -34,7 +34,7 @@ import { DETAIL_PAPER_CAP_GAP, DETAIL_PAPER_TOP_RADIUS, DETAIL_WIDE_CONTENT_MAX_
   detailCoverUsesDarkBackdrop, resolveDetailCoverHeroGeometry, resolveDetailPaperMinHeight,
   resolveDetailViewportSize, type DetailCoverHeroGeometry, type DetailCoverSize }
   from '../presentation/DetailCoverHeroPolicy';
-import { detailInfoCacheText, detailInfoGroupText } from '../presentation/DetailDirectorySummaryPolicy';
+import { detailInfoCacheText, detailInfoGroupText, detailLoadingOrBlockedMessage } from '../presentation/DetailDirectorySummaryPolicy';
 import { DetailDirectorySummary } from './DetailDirectorySummary';
 import { DetailSynopsis } from './DetailSynopsis';
 import { DetailActionDock, detailActionDockHeight } from './DetailActionDock';
@@ -539,6 +539,7 @@ export struct LocalBookDetail {
           ReaderBottomSheet({ visible: this.moreOpen, specId: 'bookshelf-book-action',
             surfaceWidth: resolveSheetSpec('bookshelf-book-action').maxWidth, scheme: this.appThemeScheme,
             reduceMotion: this.appReduceMotion, nativeId: 'reader-detail-more-sheet', drainPendingClose: true,
+            hostTransientToast: true,
             content: (): void => this.detailMoreMenu(id),
             onRequestClose: (): void => { if (id === this.moreSheetId) this.closeMore(true); },
             onClosed: (): void => this.finishMoreSheet(id) });
@@ -551,7 +552,7 @@ export struct LocalBookDetail {
   private kindPreparationContent() {
     ReaderPageState({ padded: false, title: this.book.contentKind === 'audio' ? '暂不支持此类阅读' :
       this.catalogBusy ? '正在确认书籍类型…' : '书籍类型尚未确认',
-      message: this.catalogBusy ? '' : this.loadingMessage || this.readingBlockedReason,
+      message: this.catalogBusy ? '' : detailLoadingOrBlockedMessage(this.loadingMessage, this.readingBlockedReason),
       loading: this.book.contentKind !== 'audio' && this.catalogBusy,
       actionLabel: this.book.contentKind === undefined && !this.catalogBusy ? '重试' : '',
       onAction: (): void => { if (this.acceptsDetailInput() && !this.catalogBusy) this.onRetryCatalog(); } }).padding({ top: 24, bottom: 24 });

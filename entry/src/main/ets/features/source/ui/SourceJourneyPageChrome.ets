@@ -77,11 +77,10 @@ export struct SourceJourneyPageChrome {
   @Builder private emptyContent() {}
 
   private menuAvailable(): boolean {
-    return this.menuId.length > 0 && !this.contentCovered;
+    return this.menuId.length > 0;
   }
 
   private actions(): ReaderSecondaryAction[] {
-    if (this.contentCovered) return [];
     if (this.batchMode) {
       return [{
         id: 'reader-source-batch-all',
@@ -155,7 +154,7 @@ export struct SourceJourneyPageChrome {
     Column({ space: this.nativeTitle ? 0 : 10 }) {
       PageBackBar({
         title: this.title,
-        showBack: (this.batchMode || this.showBack) && !(this.nativeTitle && this.contentCovered),
+        showBack: this.batchMode || this.showBack,
         leadingActionLabel: this.batchMode ? '取消' : '',
         backFocusId: this.batchMode ? 'reader-source-batch-cancel' : 'reader-source-back',
         balancedCenteredSlots: true, floating: true, centered: true,

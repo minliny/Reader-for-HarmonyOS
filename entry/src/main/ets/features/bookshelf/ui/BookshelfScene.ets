@@ -2,6 +2,7 @@ import { LengthMetrics } from '@kit.ArkUI';
 import type { ShelfBook } from '@reader/foundation-contracts';
 import { MainTabShell } from '../../../app/navigation/MainTabShell';
 import { bookCoverDisplayUrl, bookCoverKindLabel, rememberBookCoverFailure } from '../../../app/library/BookCoverDisplay';
+import { BookCoverFailureCache } from '../../../app/library/BookCoverFailureCache';
 import { readerRecoveryView } from '../../../app/ReaderRecoveryProjection';
 import { isReaderNativeChromeStyle, isReaderRealtimeBlurEnabled, type ReaderNavigationPreferences } from
   '../../../common/HarmonyCapabilityPolicy';
@@ -178,10 +179,10 @@ struct BookshelfBookCover {
           .width(this.coverWidth).height(this.coverHeight).objectFit(ImageFit.Cover).borderRadius(this.cornerRadius)
           .autoResize(true)
           .sourceSize({
-            width: Math.max(1, Math.round(this.getUIContext().vp2px(this.coverWidth))),
-            height: Math.max(1, Math.round(this.getUIContext().vp2px(this.coverHeight))),
+            width: Math.max(1, Math.round(this.coverWidth)),
+            height: Math.max(1, Math.round(this.coverHeight)),
           })
-          .onError((): void => { this.onCoverError(this.book.coverUrl ?? ''); });
+          .onError((): void => { this.onCoverError(bookCoverDisplayUrl(this.book.coverUrl) ?? ''); });
       } else {
         NoCoverCover({
           coverWidth: this.coverWidth, coverHeight: this.coverHeight, glyph: this.book.title,
@@ -476,7 +477,10 @@ struct BookshelfProjectionCard {
       y: projectionBookTranslateYForProgress(this.metrics, this.columnIndex, this.visualListProgress),
     })
     .onTouch((event: TouchEvent): void => { this.onRowTouch(event, this.book); })
-    .onClick((): void => this.onOpenBook(this.book));
+    .onClick((): void => this.onOpenBook(this.book))
+    .priorityGesture(LongPressGesture({ fingers: 1, repeat: false, duration: 500 }).onAction((): void => {
+      this.onOpenMenu(this.book);
+    }));
   }
 }
 
@@ -573,7 +577,7 @@ struct BookshelfProjectionRow {
           feedbackEnabled: this.feedbackEnabled,
           pressed: this.feedbackEnabled && this.pressedKey === bookIdentity(book),
           reduceMotion: this.reduceMotion,
-          coverFailed: this.coverFailures.includes(book.coverUrl ?? ''),
+          coverFailed: this.coverFailures.includes(bookCoverDisplayUrl(book.coverUrl) ?? ''),
           onCoverError: this.onCoverError,
           onRowTouch: this.onRowTouch,
           onOpenBook: this.onOpenBook,
@@ -650,7 +654,7 @@ export struct BookshelfScene {
   @State private footerHeight: number = 0;
   @State private topFadeProgress: number = 0;
   @State @Watch('reloadBooks') private viewportWidth: number = 0;
-  @State @Watch('reloadBooks') private coverFailures: string[] = [];
+  @State @Watch('reloadBooks') private coverFailures: string[] = BookCoverFailureCache.snapshotUrls();
   private readonly buckets = new ReaderArrayDataSource<ShelfRowBucket>();
   private readonly scroller = new Scroller();
   private mounted = false;
@@ -668,6 +672,7 @@ export struct BookshelfScene {
 
   aboutToAppear(): void {
     this.mounted = true;
+    this.coverFailures = BookCoverFailureCache.snapshotUrls();
     const initialMode: 'cover' | 'list' = this.mode === 'cover' ? 'cover' : 'list';
     this.appliedVisualMode = initialMode;
     this.settleViewSwitch(initialMode);
@@ -1055,7 +1060,17 @@ export struct BookshelfScene {
     this.ports?.prepareVisibleBooks(this.read.snapshot.books.slice(bookFirst, bookLast + 1));
   }
 
+  private recordCoverFailure(coverUrl: string): void {
+    if (coverUrl.length === 0) return;
+    BookCoverFailureCache.recordFailure(coverUrl);
+    this.coverFailures = rememberBookCoverFailure(this.coverFailures, coverUrl);
+  }
+
   private openShelfRow(member: ShelfBook, more: boolean): void {
+    if (more) {
+      this.rowPress.cancel();
+      if (this.pressed !== '') this.pressed = '';
+    }
     if (!this.interactive(this.navigation)) return;
     const book = currentShelfBook(this.read.snapshot.books, member);
     if (book === undefined) return;
@@ -1180,10 +1195,8 @@ export struct BookshelfScene {
             coverWidth: 56,
             coverHeight: 78,
             cornerRadius: 6,
-            coverFailed: this.coverFailures.includes(this.read.snapshot.continueReading!.coverUrl ?? ''),
-            onCoverError: (coverUrl: string): void => {
-              this.coverFailures = rememberBookCoverFailure(this.coverFailures, coverUrl);
-            },
+            coverFailed: this.coverFailures.includes(bookCoverDisplayUrl(this.read.snapshot.continueReading!.coverUrl) ?? ''),
+            onCoverError: (coverUrl: string): void => this.recordCoverFailure(coverUrl),
           });
           if (this.systemFontScale >= 1.6) { this.continueButton(); }
         }
@@ -1385,9 +1398,7 @@ export struct BookshelfScene {
                 pressedKey: this.pressed,
                 reduceMotion: this.reduceMotion,
                 coverFailures: this.coverFailures,
-                onCoverError: (coverUrl: string): void => {
-                  this.coverFailures = rememberBookCoverFailure(this.coverFailures, coverUrl);
-                },
+                onCoverError: (coverUrl: string): void => this.recordCoverFailure(coverUrl),
                 onRowTouch: (event: TouchEvent, target: ShelfBook): void => {
                   this.rowPress.observe(event, bookIdentity(target), this.interactive(this.navigation));
                 },
@@ -1519,7 +1530,7 @@ export struct BookshelfScene {
       scrollPressedKey: this.pressed,
       choices: $$.axis === 'source' ? SOURCE_FILTERS : CONTENT_FILTERS,
       selectedId: $$.axis === 'source' ? this.sourceFilter : this.contentFilter,
-      availableWidth: $$.inline ? this.filterAxisChipsWidth() : 0,
+      availableWidth: $$.inline ? this.filterAxisChipsWidth() : this.filterCardContentWidth(),
       idPrefix: `reader-bookshelf-filter-${$$.axis}`,
       groupAccessibilityLabel: $$.axis === 'source' ? '书籍来源' : '书籍类型',
       onSelect: (value: string): void => {

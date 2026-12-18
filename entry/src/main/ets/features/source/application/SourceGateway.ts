@@ -101,6 +101,7 @@ export class SourceGateway {
   async inspectLogin(sourceId: string, current?: () => boolean): Promise<SourceLoginInspection> {
     const result = await this.runtimeOwner.request('source.login.inspect', { sourceId }, {
       canDispatch: current, canContinue: current,
+      shouldCancel: current === undefined ? undefined : (): boolean => !current(),
     });
     return decodeSourceLoginInspection(result.data, sourceId);
   }
@@ -113,6 +114,7 @@ export class SourceGateway {
     if (responseBody !== undefined) params['responseBody'] = responseBody;
     const result = await this.runtimeOwner.request('source.login.submit', params, {
       canDispatch: current, canContinue: current,
+      shouldCancel: current === undefined ? undefined : (): boolean => !current(),
     });
     return decodeSourceLoginSubmission(result.data, sourceId);
   }
@@ -579,11 +581,14 @@ export class SourceGateway {
   }
 
   /** Replay-only compatibility API. Product debug uses real `source.check.run` evidence. */
-  async debugSource(sourceId: string, key: string): Promise<SourceDebugOutcome> {
+  async debugSource(sourceId: string, key: string, current?: () => boolean): Promise<SourceDebugOutcome> {
     const result = await this.runtimeOwner.request('source.debug', {
       sourceId,
       key,
       responses: {},
+    }, {
+      canDispatch: current,
+      shouldCancel: current === undefined ? undefined : (): boolean => !current(),
     });
     return decodeSourceDebugOutcome(result.data);
   }

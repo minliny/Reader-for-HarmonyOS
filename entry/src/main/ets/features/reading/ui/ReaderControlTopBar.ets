@@ -241,37 +241,94 @@ export class ReaderControlTopBarOwner {
     if (presentationId.length === 0 || presentationId !== paint.presentationId || !paint.visible ||
       !this.view.runtimeMounted() || !this.geometry().inputEnabled || this.geometry().obscured ||
       !this.view.topBarPresented() || this.moreMenuOwnerScope !== this.view.currentOwnerScope()) return;
-    if (action === 'refresh' && !this.document().allowChapterRefresh) return;
-    if (action === 'download' && !this.document().download.bookEnabled) return;
-    if (action === 'recovery' && (!this.document().recovery.available || this.moreMenuRecoveryIdentity.length === 0 ||
-      this.moreMenuRecoveryIdentity !== this.document().recovery.identity)) return;
     const recoveryIdentity = this.moreMenuRecoveryIdentity;
-    this.pendingMoreAction = (): void => {
-      if (action === 'info') this.view.onIntent({ kind: 'openBookInfo' });
-      else if (action === 'refresh') this.view.onIntent({ kind: 'refreshChapter' });
-      else if (action === 'recovery') this.view.onIntent({ kind: 'openRecovery', identity: recoveryIdentity });
-      else if (action === 'download') this.view.onIntent({ kind: 'downloadBook' });
-    };
+    const chapterIndex = this.document().chapterIndex;
+    const focusId = this.moreSheetTriggerId;
+    if (action === 'info') {
+      this.queueMoreAction((): void => { this.view.onIntent({ kind: 'openBookInfo' }); });
+    } else if (action === 'group') {
+      if (!this.readerMoreActionEnabled('group')) return;
+      this.queueMoreAction((): void => {
+        if (this.document().inBookshelf) this.view.onIntent({ kind: 'openGroup', focusId });
+      });
+    } else if (action === 'refresh') {
+      if (!this.readerMoreActionEnabled('refresh')) return;
+      this.queueMoreAction((): void => {
+        if (this.document().allowChapterRefresh) this.view.onIntent({ kind: 'refreshChapter' });
+      });
+    } else if (action === 'downloadChapter') {
+      if (!this.readerMoreActionEnabled('downloadChapter')) return;
+      this.queueMoreAction((): void => {
+        if (!this.isLocalBook() && this.document().download.chapterEnabled && chapterIndex >= 0) {
+          this.view.onIntent({ kind: 'downloadChapter', chapterIndex });
+        }
+      });
+    } else if (action === 'download') {
+      if (!this.readerMoreActionEnabled('download')) return;
+      this.queueMoreAction((): void => {
+        if (this.document().download.bookEnabled) this.view.onIntent({ kind: 'downloadBook' });
+      });
+    } else if (action === 'downloads') {
+      this.queueMoreAction((): void => { this.view.onIntent({ kind: 'openDownloads' }); });
+    } else if (action === 'shelf') {
+      this.queueMoreAction((): void => { this.view.onIntent({ kind: 'toggleShelf' }); });
+    } else if (action === 'recovery') {
+      if (!this.readerMoreActionEnabled('recovery')) return;
+      this.queueMoreAction((): void => {
+        if (this.document().recovery.available && recoveryIdentity.length > 0 &&
+          recoveryIdentity === this.document().recovery.identity) {
+          this.view.onIntent({ kind: 'openRecovery', identity: recoveryIdentity });
+        }
+      });
+    }
+  }
+
+  private queueMoreAction(action: () => void): void {
+    this.pendingMoreAction = action;
     this.setMoreMenuVisible(false);
   }
 
-  private readerMoreActionEnabled(action: 'info' | 'refresh' | 'download' | 'recovery'): boolean {
+  private readerMoreActionEnabled(action: 'info' | 'group' | 'refresh' | 'downloadChapter' | 'download' | 'downloads' | 'shelf' | 'recovery'): boolean {
+    const doc = this.document();
     return this.geometry().inputEnabled && !this.geometry().obscured &&
       (!this.menuVisible() || this.moreMenuOwnerScope === this.view.currentOwnerScope()) &&
-      (action !== 'refresh' || this.document().allowChapterRefresh) &&
-      (action !== 'download' || this.document().download.bookEnabled) &&
-      (action !== 'recovery' || this.document().recovery.available);
+      (action !== 'group' || doc.inBookshelf === true) &&
+      (action !== 'refresh' || doc.allowChapterRefresh) &&
+      (action !== 'downloadChapter' || (!this.isLocalBook() && doc.download.chapterEnabled && doc.chapterIndex >= 0)) &&
+      (action !== 'download' || doc.download.bookEnabled) &&
+      (action !== 'recovery' || doc.recovery.available);
   }
 
   readerMoreActions(): ReaderMenuActionView[] {
+    const doc = this.document();
+    const local = this.isLocalBook();
+    const inBookshelf = doc.inBookshelf === true;
+    const shelfLabel = inBookshelf ? '移出书架' : '加入书架';
     const actions: ReaderMenuActionView[] = [
-      new ReaderMenuActionView('info', '书籍信息', this.readerMoreActionEnabled('info'), readerUiSymbol('info')),
-      new ReaderMenuActionView('refresh', '刷新本章', this.readerMoreActionEnabled('refresh'), readerUiSymbol('refresh')),
-      new ReaderMenuActionView('download', this.document().download.bookActive ? '正在下载章节…' : '下载全部章节',
-        this.readerMoreActionEnabled('download'), readerUiSymbol('download')),
+      new ReaderMenuActionView('info', '书籍信息', this.readerMoreActionEnabled('info'),
+        readerUiSymbol('info'), '书籍信息', '', '', '', 'default', true),
+      new ReaderMenuActionView('group', '编辑书籍分组', this.readerMoreActionEnabled('group'),
+        readerUiSymbol('folder'), '编辑书籍分组', '', '', inBookshelf ? '' : '加入书架后可分组', 'default', true),
+      new ReaderMenuActionView('refresh', '刷新本章', this.readerMoreActionEnabled('refresh'),
+        readerUiSymbol('refresh'), '刷新本章', '', '',
+        local ? '本地书籍无需刷新' : (!doc.allowChapterRefresh ? '当前暂不可刷新' : '')),
+      new ReaderMenuActionView('downloadChapter', '下载本章', this.readerMoreActionEnabled('downloadChapter'),
+        readerUiSymbol('download'), '下载本章', '', '',
+        local ? '本地书籍无需下载' : (doc.chapterIndex < 0 ? '章节尚未打开' : '')),
+      new ReaderMenuActionView('download', doc.download.bookActive ? '正在下载章节…' : '下载全部章节',
+        this.readerMoreActionEnabled('download'), readerUiSymbol('storage'),
+        doc.download.bookActive ? '正在下载章节…' : '下载全部章节', '', '',
+        local ? '本地书籍无需下载' : (doc.download.bookActive ? '正在下载' : '')),
+      new ReaderMenuActionView('downloads', '下载管理', this.readerMoreActionEnabled('downloads'),
+        readerUiSymbol('more'), '下载管理', '', '', '', 'default', true),
+      new ReaderMenuActionView('shelf', shelfLabel, this.readerMoreActionEnabled('shelf'),
+        readerUiSymbol(inBookshelf ? 'trash' : 'import'), shelfLabel, '', '', '',
+        inBookshelf ? 'danger' : 'default', inBookshelf),
     ];
-    if (this.document().recovery.available) actions.push(new ReaderMenuActionView('recovery', '待处理事项',
-      this.readerMoreActionEnabled('recovery'), readerUiSymbol('info')));
+    if (doc.recovery.available) {
+      actions.push(new ReaderMenuActionView('recovery', '待处理事项', this.readerMoreActionEnabled('recovery'),
+        readerUiSymbol('refresh'), '待处理事项', '', '', '', 'default', true));
+    }
     return actions;
   }
 

@@ -530,3 +530,19 @@ test('separated directSheetEditingOffset prevents baseDock jump and disables red
   assert.equal(readerControlHasFullContentSurface('tts'), false);
   assert.equal(readerControlHasFullContentSurface('appearance'), true);
 });
+
+test('catalog hydration advances the render revision and forwards the catalog update callback', () => {
+  const experience = readFileSync(new URL('../../entry/src/main/ets/features/reading/ui/LocalReadingExperience.ets', import.meta.url), 'utf8');
+  const catalogUpdated = experience.slice(experience.indexOf('onCatalogUpdated:'), experience.indexOf('onChapterWindowExpanded:'));
+  assert.match(catalogUpdated, /advanceRenderRevision\s*\(\)/);
+
+  const controller = readFileSync(
+    new URL('../../entry/src/main/ets/features/reading/ui/ReaderChapterSessionController.ets', import.meta.url), 'utf8',
+  );
+  const hydrationCallback = controller.slice(controller.indexOf('afterAdmitted: (): void => {'), controller.indexOf('fail: (isCurrent'));
+  assert.match(hydrationCallback, /this\.effects\.onCatalogUpdated\?\.\(\)/);
+  assert.match(controller, /onCatalogUpdated\?: \(\) => void/);
+  const sessionFailure = controller.slice(controller.indexOf('private onSessionFailure('), controller.indexOf('handleDirectoryOpenNavigation'));
+  assert.match(sessionFailure, /readingFailureHint\(diagnosticCodeOf\(rawMessage\), kind, publicationFailure, recoveryHint\)/);
+  assert.match(sessionFailure, /const retryable = canRetry && !terminal/);
+});

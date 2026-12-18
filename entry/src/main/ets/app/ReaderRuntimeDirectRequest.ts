@@ -42,8 +42,11 @@ export class ReaderRuntimeDirectExecutor {
   }
 
   async execute(method: string, params: JsonObject = {}, requestOptions: BookRequestOptions = {}): Promise<ReaderCoreResultEvent> {
+    const shouldCancel = requestOptions.shouldCancel ??
+      (requestOptions.canContinue === undefined ? undefined : (): boolean => requestOptions.canContinue?.() === false);
     const options: BookRequestOptions = {
       ...requestOptions,
+      shouldCancel,
       timeoutMs: requestOptions.timeoutMs ?? readerCoreRequestTimeoutMs(method),
     };
     const effect = readerRuleMutationEffects(method, params);

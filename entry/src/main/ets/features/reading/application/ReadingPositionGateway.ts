@@ -326,8 +326,13 @@ export class ReadingPositionGateway {
     const write = command === 'reading.progress.update';
     let result: ReaderCoreResultEvent;
     if (!remote) {
-      result = await this.runtime.request(command, params,
-        write ? { ...cancellation, ...dispatch, canDispatch: dispatch?.canDispatch ?? current } : cancellation);
+      try {
+        result = await this.runtime.request(command, params,
+          write ? { ...cancellation, ...dispatch, canDispatch: dispatch?.canDispatch ?? current } : cancellation);
+      } catch (error) {
+        if (error instanceof BookRequestNotDispatchedError) throw error;
+        throw classifyRemoteReadingCommandFailure(command, error);
+      }
     } else {
       try {
         // A remote accepted progress write survives the caller's visibility lease and remains eligible for readback.

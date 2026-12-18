@@ -2,7 +2,7 @@ import { ChapterPayDeclinedError, RemoteChapterCacheRefreshError } from '../../.
 import { readingPlaybackChapterDisposition, type ReadingPlaybackChapterRequest, type ReadingPlaybackChapterSelection,
   type ReadingPlaybackOwner } from '../application/ReadingAuxiliaryFlowBridge';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { errorMessageOf } from '../../../common/ErrorMessage';
+import { diagnosticCodeOf, errorMessageOf } from '../../../common/ErrorMessage';
 import type {
   LocalReadingContentMetrics,
   LocalReadingBookmark,
@@ -65,6 +65,7 @@ import { ReadingSessionGateway, type ReadingSessionSource } from '../application
 import { readingChapterLayoutMap, type ReadingSurfaceLayoutMap } from '../application/ReadingSurfaceLayoutMap';
 import type { ReadingGatewayRuntime } from '../application/ReadingGatewayRuntime';
 import { remoteReadingFailureKindOf } from '../../../common/reading/RemoteContentAdmission';
+import { RemoteReadingGatewayError } from '../../../common/reading/RemoteReadingContract';
 import { readingFailureHint } from '../presentation/ReadingFailurePresentation';
 import type { ReaderChapterLoadSource } from '../presentation/ReaderChapterPresentationGate';
 import { ReaderUIFrameCallback } from './ReaderUIFrameCallback';
@@ -91,7 +92,7 @@ export interface ReaderChapterEffects {
   readonly discardCatalogPreparations: () => void;
   readonly drainTurnPreparation: () => void;
   readonly resumePaging: () => void;
-  readonly onCatalogUpdated: () => void;
+  readonly onCatalogUpdated?: () => void;
   readonly onChapterWindowExpanded: () => void;
   readonly finishChapterTurn: (continuous: boolean) => void;
   readonly onBookmarkDirectoryChanged: () => void;
@@ -112,6 +113,7 @@ export interface ReaderChapterEffects {
   readonly finishChapterPresentation: (lifecycle: number, selection: number) => void;
   readonly observePrefetch: () => void;
   readonly captureExitSpeech: () => ReadingExitSpeech | undefined;
+  readonly sampleContinuousAnchor?: () => void;
 }
 
 /** Owns session mount/unmount lifecycle, entry hydration, chapter acquisition, TOC navigation and progress persistence. */
@@ -184,6 +186,7 @@ export class ReaderChapterSessionController {
           afterAdmitted: (): void => {
             this.effects.drainTurnPreparation();
             this.loadVisibleContentMetrics();
+            this.effects.onCatalogUpdated?.();
           },
           fail: (isCurrent: () => boolean): void => {
             if (!isCurrent()) return;
@@ -388,19 +391,21 @@ export class ReaderChapterSessionController {
   }
 
   refreshCurrentChapter(): void {
+    if (!this.mountedState || this.ctx.renderState.pageTurn.pageTurnSettlementActive) return;
     const chapter = this.ctx.renderState.published.currentChapter;
-    if (!this.mountedState || chapter === undefined || this.ctx.renderState.pageTurn.pageTurnSettlementActive) return;
+    const chapterIndex = chapter !== undefined ? chapter.chapterIndex : this.refreshChapterIndex();
+    if (chapterIndex === undefined) return;
     const offset = this.ctx.renderState.continuousActive() ? this.ctx.renderState.published.continuousVisibleScalar :
       (this.ctx.renderState.published.currentPage?.startScalar ?? 0);
     this.ctx.shared.autoPage.pause('touch');
-    const scope: RemoteReadingPositionScope | undefined = chapter.bodyVersion === undefined ||
-      chapter.processingVersion === undefined ? undefined : {
+    const scope: RemoteReadingPositionScope | undefined = chapter === undefined ||
+      chapter.bodyVersion === undefined || chapter.processingVersion === undefined ? undefined : {
       sourceId: chapter.sourceId, bookId: chapter.bookId, chapterIndex: chapter.chapterIndex,
       bodyVersion: chapter.bodyVersion, processingVersion: chapter.processingVersion,
     };
-    const context = this.ctx.route.positionContextForScope(scope, chapter.chapterIndex, offset, chapter.directoryTargetProof);
+    const context = this.ctx.route.positionContextForScope(scope, chapterIndex, offset, chapter?.directoryTargetProof);
     this.ctx.shared.directoryOps.selectAnchor(
-      chapter.chapterIndex,
+      chapterIndex,
       offset,
       false,
       true,
@@ -410,6 +415,17 @@ export class ReaderChapterSessionController {
       true,
       context,
     );
+  }
+
+  private refreshChapterIndex(): number | undefined {
+    const published = this.ctx.renderState.published;
+    if (published.activeChapterIndex >= 0) return published.activeChapterIndex;
+    const loading = this.ctx.renderState.session.loadingChapterIndex;
+    if (loading !== undefined && loading >= 0) return loading;
+    const requested = this.ctx.route.requestedChapterIndex();
+    if (requested !== undefined && requested >= 0) return requested;
+    const navigation = published.catalogNavigation;
+    return navigation !== undefined ? navigation.current.index : undefined;
   }
 
   showDirectoryRecovery(message: string, label?: string, retry?: () => void): void {
@@ -600,7 +616,10 @@ export class ReaderChapterSessionController {
         ttsOwnsPosition: (): boolean => this.ctx.renderState.ttsFollowActive(),
         visibleCurrent: (): boolean => published.currentPage !== undefined,
         visibleScalar: (): number => published.currentPage?.startScalar ?? 0,
-        continuousScalar: (): number => published.continuousVisibleScalar,
+        continuousScalar: (): number => {
+          this.effects.sampleContinuousAnchor?.();
+          return published.continuousVisibleScalar;
+        },
         scalarCount: (): number => readingChapterLayoutMap(chapter).scalarCount(),
         layout: (): CoreReadingLayout =>
           this.ctx.shared.pageGeometry.progressLayout(this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics()),
@@ -659,7 +678,7 @@ export class ReaderChapterSessionController {
           }
           this.installEntryCatalog(newEntries, chapter, this.resumeOnlyChapterIndex);
         },
-        afterAdmitted: this.effects.onCatalogUpdated,
+        afterAdmitted: (): void => { this.effects.onCatalogUpdated?.(); },
       },
     );
   }
@@ -1468,7 +1487,15 @@ export class ReaderChapterSessionController {
     this.ctx.shared.autoPage.stop('lifecycle');
     const rawMessage = errorMessageOf(error);
     const kind = remoteReadingFailureKindOf(error);
-    const hint = readingFailureHint(rawMessage, kind);
+    const gatewayError = error instanceof RemoteReadingGatewayError ? error : undefined;
+    const publicationFailure = gatewayError?.diagnostic?.chapterPublicationFailure;
+    const recoveryHint = gatewayError?.diagnostic?.recoveryHint;
+    const hint = readingFailureHint(diagnosticCodeOf(rawMessage), kind, publicationFailure, recoveryHint);
+    const terminal = publicationFailure === 'SOURCE_SWITCH_POSITION_PROTECTION' ||
+      kind === 'SOURCE_UNAVAILABLE' || kind === 'LOCAL_BOOK_UNMATERIALIZED' ||
+      (gatewayError !== undefined && (gatewayError.category === 'SOURCE_DISABLED' ||
+        gatewayError.category === 'SOURCE_UNAVAILABLE' || gatewayError.code === 'nonTextChapter'));
+    const retryable = canRetry && !terminal;
     hilog.warn(0x5244, 'Reader', 'Reading startup failure trace=%{public}d message=%{private}s', this.startupTraceId, rawMessage);
     this.ctx.renderState.session.loadingChapterIndex = undefined;
     this.ctx.renderState.session.phase = 'failed';
@@ -1478,7 +1505,7 @@ export class ReaderChapterSessionController {
     this.ctx.renderState.overlay.readerRecoveryView = {
       message: hint,
       visible: true,
-      canRetry,
+      canRetry: retryable,
       generation: this.ctx.renderState.overlay.readerRecoveryView.generation + 1,
     };
     this.ctx.route.onReadingFailure(

@@ -1006,7 +1006,9 @@ export class ReaderPaginationController {
 
   private measurementLineHeight(): number {
     const appearance = this.ctx.renderState.chrome.appearanceSnapshot;
-    return appearance.fontSize * appearance.lineHeightMultiplier;
+    const layout = this.ctx.shared.pageGeometry.sessionLayout(this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics());
+    const fontScale = layout.systemFontScale > 0 ? layout.systemFontScale : 1;
+    return appearance.fontSize * appearance.lineHeightMultiplier * fontScale;
   }
 
   private consumeMeasuredImage(chapter: ReadingSessionChapter, bodyImage: ReadingSessionImage,
@@ -1089,12 +1091,29 @@ export class ReaderPaginationController {
     const page = this.buildPhysicalPageFromOwner();
     const contentVersion = chapter.contentVersion;
     const key = this.chapterKey(chapter.chapterIndex, contentVersion);
+    const sameAsPublishedChapter = this.published.currentChapter?.chapterIndex === chapter.chapterIndex &&
+      this.published.currentContentVersion === contentVersion;
+    const admission: ReaderPhysicalPageAdmissionResult = page.endScalar <= page.startScalar ?
+      { draft: undefined, completed: true } :
+      this.physicalPagination.observe(page, {
+        key,
+        requestedAnchor: page.startScalar,
+        chapterStartRequest: undefined,
+        draft: sameAsPublishedChapter ? this.physicalPagination.draft : undefined,
+        previousChapterMeasurement: true,
+        lastVisibleScalar: lastVisibleReadingScalar(chapter.content, map),
+        contentScalarLength: map.scalarCount(),
+        partialDocument: !map.isComplete(),
+      });
+    if (sameAsPublishedChapter || !pending.prepareOnly) {
+      this.physicalPagination.draft = admission.draft;
+    }
     const context = new ReaderMaterializedChapterContext(
       chapter,
       map,
       contentVersion,
       this.copyParagraphRanges(this.activeRanges),
-      this.physicalPagination.draft?.matches(key) === true ? this.physicalPagination.draft : undefined,
+      admission.draft,
       page.startScalar,
       0,
       page.startScalar,

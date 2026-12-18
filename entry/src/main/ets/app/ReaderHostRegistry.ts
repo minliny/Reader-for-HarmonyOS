@@ -284,6 +284,35 @@ export class ReaderHostRegistry {
     try { observe(stage); } catch (_) { /* Progress observers cannot affect Host transport. */ }
   }
 
+  /** `host.request` has no `command` field, and the interactive DTOs carry no
+   * source-check marker. While Core waits on a `source.check.*` command, its
+   * nested host requests are pumped under the same `event.requestId`, so the
+   * Host `sourceChecks` lease plus Core's optional `diagnostic` envelope
+   * (traceId/requestId/stage) identify a check-origin popup. `operationId`
+   * names one host operation, not the parent command, so it is not used. */
+  private isSourceCheckInteractiveRequest(event: ReaderCoreHostRequestEvent): boolean {
+    if (this.sourceChecks.has(event.requestId)) return true;
+    const raw = event.params['diagnostic'];
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return false;
+    const diagnostic = raw as JsonObject;
+    const diagnosticRequestId = diagnostic['requestId'];
+    if (typeof diagnosticRequestId === 'number' && this.sourceChecks.has(diagnosticRequestId)) return true;
+    const traceId = diagnostic['traceId'];
+    const stage = diagnostic['stage'];
+    return typeof traceId === 'string' && traceId.length > 0 &&
+      typeof diagnosticRequestId === 'number' && Number.isSafeInteger(diagnosticRequestId) &&
+      typeof stage === 'string' && ['L2', 'L3', 'L4', 'L5'].includes(stage);
+  }
+
+  /** Host-side second line of defense: reject check-origin, background and
+   * teardown interactive popups before any executor admission. */
+  private interactivePopupDeniedReason(event: ReaderCoreHostRequestEvent): string | undefined {
+    if (this.isSourceCheckInteractiveRequest(event)) return 'SOURCE_CHECK_INTERACTIVE_DENIED';
+    if (!this.startsNewWork()) return 'INTERACTIVE_HOST_TEARDOWN';
+    if (AppStorage.get<boolean>('readerAppForeground') === false) return 'INTERACTIVE_HOST_BACKGROUND';
+    return undefined;
+  }
+
   /** Consume sanitized evidence captured during one original Core request. */
   takeSourceHttpDiagnostics(requestId: number): SourceHttpDiagnosticRecord[] {
     return HttpExecuteHost.instance.takeSourceDiagnostics(requestId);
@@ -405,13 +434,19 @@ export class ReaderHostRegistry {
       (event: ReaderCoreHostRequestEvent): void => {
         ArkWebExecutor.instance.cancel(event.requestId);
       });
+    const interactiveCurrent = (): boolean =>
+      this.startsNewWork() && AppStorage.get<boolean>('readerAppForeground') !== false;
     router.register('browser.interactive',
       (event: ReaderCoreHostRequestEvent): Promise<JsonObject> => {
+        const denied = this.interactivePopupDeniedReason(event);
+        if (denied !== undefined) return Promise.reject(new Error(denied));
         return executeBrowserInteractiveCapability(
           event.params,
           event.requestId,
-          (targetUrl: string, profileId: string, title: string, reqId?: number, subresourceUrls?: string[]): Promise<JsonObject> =>
-            ArkWebExecutor.instance.openInteractive(targetUrl, profileId, title, undefined, undefined, reqId, subresourceUrls),
+          (targetUrl: string, profileId: string, title: string, reqId?: number, subresourceUrls?: string[],
+            timeoutMs?: number): Promise<JsonObject> =>
+            ArkWebExecutor.instance.openInteractive(targetUrl, profileId, title, interactiveCurrent, undefined, reqId,
+              subresourceUrls, undefined, timeoutMs),
           (targetUrl: string): string => url.URL.parseURL(targetUrl).hostname,
         );
       },
@@ -420,11 +455,15 @@ export class ReaderHostRegistry {
       });
     router.register('captcha.verify',
       (event: ReaderCoreHostRequestEvent): Promise<JsonObject> => {
+        const denied = this.interactivePopupDeniedReason(event);
+        if (denied !== undefined) return Promise.reject(new Error(denied));
         return executeCaptchaVerifyCapability(
           event.params,
           event.requestId,
-          (imageUrl: string, profileId: string, title: string, reqId?: number, subresourceUrls?: string[]): Promise<JsonObject> =>
-            ArkWebExecutor.instance.openInteractive(imageUrl, profileId, title, undefined, undefined, reqId, subresourceUrls, true),
+          (imageUrl: string, profileId: string, title: string, reqId?: number, subresourceUrls?: string[],
+            timeoutMs?: number): Promise<JsonObject> =>
+            ArkWebExecutor.instance.openInteractive(imageUrl, profileId, title, interactiveCurrent, undefined, reqId,
+              subresourceUrls, true, timeoutMs),
           (imageUrl: string): string => url.URL.parseURL(imageUrl).hostname,
         );
       },

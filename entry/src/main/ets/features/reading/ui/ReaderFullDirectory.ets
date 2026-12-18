@@ -33,6 +33,7 @@ import { READER_FLOATING_ACTION_DISC_MARGIN_VP, READER_PRIMARY_ACTION_TOP_GAP_VP
   resolveReaderStandardScrollAnchor, type ReaderScrollInsetAnchorRequest } from '../../../ui/layout/ReaderScrollLayout';
 import { applyReaderPageChromeHeader, resolveReaderPageChromeFrameStyle, type ReaderPageChromeMode } from '../../../ui/layout/ReaderPageChromeFrame';
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import { sourceSwitchTriggerFocusId } from '../../../common/SourceSwitchSurfaceLifecycle';
 import { isReaderLocalTxtFormat, type ReaderDirectoryNavigationPortFactory } from '../application/ReaderDirectoryNavigation';
 import type {
   ReaderBookIdentity,
@@ -98,7 +99,7 @@ export struct ReaderFullDirectory {
   onCreateChapterStartBookmark: (request: ReaderDirectoryChapterStartBookmarkRequest) => void = (_request: ReaderDirectoryChapterStartBookmarkRequest): void => {};
   onLoadDownloadActions: (chapterIndex?: number) => Promise<MangaDownloadAction[]> = async (): Promise<MangaDownloadAction[]> => [];
   onDownloadAction: (action: MangaDownloadActionId, chapterIndex?: number) => Promise<void> = async (): Promise<void> => {};
-  onSwitchSource: () => void = (): void => {};
+  onSwitchSource: (focusId?: string) => void = (): void => {};
   onExit: () => void = (): void => {};
   onTemporaryBackBridge: (handler: (() => boolean) | undefined, identity: string) => void = (): void => {};
 
@@ -299,7 +300,7 @@ export struct ReaderFullDirectory {
     input.viewportWidth = this.viewportWidth;
     input.viewportHeight = this.viewportHeight;
     input.originX = this.origin;
-    input.contentHorizontalPadding = 8;
+    input.contentHorizontalPadding = TOK_SCREEN_INSET;
     input.contentHorizontalSafeArea = 'interactive';
     input.contentMaxWidth = this.manga ? 1000 : 740;
     if (this.nativeTitle()) {
@@ -385,6 +386,10 @@ export struct ReaderFullDirectory {
     }
   }
 
+  private sourceSwitchFocusId(): string {
+    return sourceSwitchTriggerFocusId(this.sourceId, this.bookId, 'directory-source');
+  }
+
   private secondaryContract(): boolean {
     this.metricsRevision;
     return this.secondaryChrome?.enabled() === true;
@@ -466,7 +471,7 @@ export struct ReaderFullDirectory {
     if (this.manga) {
       return this.mangaDownloadEnabled ? [{
         label: '漫画下载管理', id: 'reader-manga-download:' + opening, enabled,
-        symbol: readerMoreSymbol(true), presentation: readerMorePresentation(true), onAction: (): void => { if (this.catalogCurrent(opening)) void this.loadManga(); },
+        symbol: readerUiSymbol('download'), onAction: (): void => { if (this.catalogCurrent(opening)) void this.loadManga(); },
       }] : [];
     }
     if (this.canEditRules()) {
@@ -508,9 +513,10 @@ export struct ReaderFullDirectory {
         scheme: this.scheme, selectionSemantic: true, primary: this.tab === 'bookmarks',
         onAction: (): void => { if (this.catalogCurrent(opening)) this.tab = 'bookmarks'; } });
       if (this.sourceId !== 'local' && this.catalogContext === 'reader') {
-        ReaderButton({ label: '换源', variant: 'tonal', visualSize: 'small', scheme: this.scheme, onAction: (): void => {
-          if (this.catalogCurrent(opening)) this.onSwitchSource();
-        } });
+        ReaderButton({ label: '换源', variant: 'tonal', visualSize: 'small', scheme: this.scheme,
+          focusId: this.sourceSwitchFocusId(), onAction: (): void => {
+            if (this.catalogCurrent(opening)) this.onSwitchSource(this.sourceSwitchFocusId());
+          } });
       }
     }.width('100%');
   }
@@ -530,6 +536,7 @@ export struct ReaderFullDirectory {
             } });
         }
         ReaderDirectoryRules({ bookId: this.bookId, reduceMotion: this.reduceMotion, interactionEnabled: this.rules && this.current(),
+          focusTargetId: 'reader-directory-rules',
           previewActive: this.rules, availableWidthVp: this.geometry.content.frame.width, availableHeightVp: this.viewportHeight,
           isPresentationCurrent: (): boolean => this.current() && this.rules && opening === this.opening(),
           onApplied: (): void => { if (this.current() && opening === this.opening()) this.rulesRevision += 1; },
@@ -539,7 +546,7 @@ export struct ReaderFullDirectory {
             }
           } });
       }.width('100%');
-    }.width('100%').layoutWeight(1).scrollBar(BarState.Off)
+    }.width('100%').layoutWeight(1).align(Alignment.TopStart).scrollBar(BarState.Off)
       .onWillStartDragging((): void => {
         this.rulesAnchorGeneration += 1;
         this.pendingRulesAnchorTargetY = undefined;

@@ -2,7 +2,8 @@ import type { UIContext } from '@ohos.arkui.UIContext';
 import curves from '@ohos.curves';
 import { readerControlAlignment, type ReaderControlAlignment } from '../../../common/reading/ReaderControlPlacement';
 import type { ReaderHoldingHand } from '../../../common/ReaderHoldingHand';
-import { READER_CONTROL_DISMISS_MS, READER_CONTROL_EXPAND_MS, READER_CONTROL_OPEN_MS }
+import { READER_CONTROL_DISMISS_MS, READER_CONTROL_EXPAND_MS, READER_CONTROL_LAYER_SWITCH_MS,
+  READER_CONTROL_MODULE_SWITCH_MS, READER_CONTROL_OPEN_MS, READER_SHEET_CLOSE_MS, READER_SHEET_OPEN_MS }
   from '../../../ui/foundation/ProductMotionTiming';
 import { readerControlKeyboardVisible } from '../../../ui/foundation/ReaderKeyboardBack';
 import { readerMotionValueDurationMs } from '../../../ui/foundation/ReaderMotionDurationPolicy';
@@ -84,6 +85,8 @@ export class ReaderControlPanelMotionPaint {
   @Track controlActorsRetained: boolean = false;
   @Track visualHeldPointerId: number = -1;
   @Track contentMotionProgress: number = 0;
+  @Track moduleMotionX: number = 0;
+  @Track moduleMotionY: number = 0;
   @Track moduleMotionOpacity: number = 1;
   @Track visualDirectSheet: boolean = false;
   @Track directSheetClosing: boolean = false;
@@ -254,9 +257,10 @@ export class ReaderControlPanelRuntimeHost {
       showDurationMs: readerMotionValueDurationMs(READER_CONTROL_OPEN_MS, reduce),
       dismissDurationMs: readerMotionValueDurationMs(READER_CONTROL_DISMISS_MS, reduce),
       morphDurationMs: readerMotionValueDurationMs(READER_CONTROL_EXPAND_MS, reduce),
-      navigateDurationMs: readerMotionValueDurationMs(READER_CONTROL_EXPAND_MS, reduce),
-      directSheetDurationMs: direct ? readerMotionValueDurationMs(READER_CONTROL_OPEN_MS, reduce) : undefined,
-      directSheetCloseDurationMs: direct ? readerMotionValueDurationMs(READER_CONTROL_DISMISS_MS, reduce) : undefined,
+      navigateDurationMs: readerMotionValueDurationMs(READER_CONTROL_MODULE_SWITCH_MS, reduce),
+      layerDurationMs: readerMotionValueDurationMs(READER_CONTROL_LAYER_SWITCH_MS, reduce),
+      directSheetDurationMs: direct ? readerMotionValueDurationMs(READER_SHEET_OPEN_MS, reduce) : undefined,
+      directSheetCloseDurationMs: direct ? readerMotionValueDurationMs(READER_SHEET_CLOSE_MS, reduce) : undefined,
       fixedIsland: this.host.facts().geometry.fixedIsland,
     };
   }
@@ -356,7 +360,7 @@ export class ReaderControlPanelRuntimeHost {
       paint.directSheetClosing = false;
       paint.visualExpansionProgress = transition.to.expansionProgress;
       paint.visualVisibilityProgress = opening ? 1 : 0;
-      paint.moduleMotionOpacity = 1;
+      this.clearModuleMotion();
       paint.directSheetTranslateX = 0;
       paint.directSheetTranslateY = 0;
       if (!direct) {
@@ -379,7 +383,7 @@ export class ReaderControlPanelRuntimeHost {
       paint.visualDirectSheet = true;
       paint.directSheetClosing = closing && target.level === 'home';
       paint.visualExpansionProgress = 1;
-      paint.moduleMotionOpacity = 1;
+      this.clearModuleMotion();
       if (opening) this.paintSheet(expanded, offscreen, reduce ? 0 : 1, 0);
       this.startNativeAnimate(generation, duration, session, (): void => {
         this.paintSheet(expanded, closing ? offscreen : 0, closing && reduce ? 0 : 1, closing ? 0 : 1);
@@ -393,7 +397,7 @@ export class ReaderControlPanelRuntimeHost {
       if (!morph || navigate) this.updateModuleMotion(session);
       this.startNativeAnimate(generation, duration, session, (): void => {
         if (morph) paint.visualExpansionProgress = transition.to.expansionProgress;
-        paint.moduleMotionOpacity = 1;
+        this.clearModuleMotion();
         if (morph) this.publishContentFrame(this.layoutGeometry.layoutFrame());
       });
     }
@@ -431,7 +435,16 @@ export class ReaderControlPanelRuntimeHost {
       this.host.intent({ kind: 'visualSessionChange', state: settled });
     };
     const reduce = this.host.facts().geometry.reduceMotion;
-    if (duration <= 0 || reduce) {
+    if (duration <= 0) {
+      apply();
+      finish();
+      return;
+    }
+    if (reduce) {
+      // Reduced motion settles session state synchronously (no onFinish
+      // dependency); opacity-only changes fade over the shared 120ms
+      // reduced-fade clock inside paintChrome/paintSheet/updateModuleMotion
+      // instead of hard-cutting at 0ms.
       apply();
       finish();
       return;
@@ -451,16 +464,33 @@ export class ReaderControlPanelRuntimeHost {
 
   private paintChrome(open: boolean, reduce: boolean): void {
     const paint = this.host.paint();
-    paint.topBarOpacity = open ? 1 : 0;
-    paint.dockOpacity = open ? 1 : 0;
+    const topBarOpacity = open ? 1 : 0;
+    const dockOpacity = open ? 1 : 0;
     paint.topBarTranslateY = open || reduce ? 0 : READER_CONTROL_MR1_TOP_BAR_TRANSLATE_Y;
     paint.dockTranslateY = open || reduce ? 0 : READER_CONTROL_MR1_DOCK_TRANSLATE_Y;
+    if (reduce && (paint.topBarOpacity !== topBarOpacity || paint.dockOpacity !== dockOpacity)) {
+      this.host.context().animateTo(readerMotionReducedFadeParam(), (): void => {
+        paint.topBarOpacity = topBarOpacity;
+        paint.dockOpacity = dockOpacity;
+      });
+      return;
+    }
+    paint.topBarOpacity = topBarOpacity;
+    paint.dockOpacity = dockOpacity;
   }
 
   private paintSheet(expanded: boolean, offset: number, sheetOpacity: number, scrimOpacity: number): void {
     const paint = this.host.paint();
     paint.directSheetTranslateX = expanded ? offset : 0;
     paint.directSheetTranslateY = expanded ? 0 : offset;
+    const reduce = this.host.facts().geometry.reduceMotion;
+    if (reduce && (paint.directSheetOpacity !== sheetOpacity || paint.directSheetScrimOpacity !== scrimOpacity)) {
+      this.host.context().animateTo(readerMotionReducedFadeParam(), (): void => {
+        paint.directSheetOpacity = sheetOpacity;
+        paint.directSheetScrimOpacity = scrimOpacity;
+      });
+      return;
+    }
     paint.directSheetOpacity = sheetOpacity;
     paint.directSheetScrimOpacity = scrimOpacity;
   }
@@ -503,6 +533,19 @@ export class ReaderControlPanelRuntimeHost {
     this.paintSheet(expanded, offset, reduce ? visibility : 1, visibility);
   }
 
+  private clearModuleMotion(): void {
+    const paint = this.host.paint();
+    paint.moduleMotionX = 0;
+    paint.moduleMotionY = 0;
+    paint.moduleMotionOpacity = 1;
+  }
+
+  private moduleIndex(module: string): number {
+    if (module === 'autoPage') return 0;
+    if (module === 'tts') return 1;
+    return module === 'appearance' ? 2 : 3;
+  }
+
   private updateModuleMotion(session: ReaderControlSessionState): void {
     const location = readerControlContentLocation(session);
     const active = `${location.level}:${location.module}`;
@@ -515,13 +558,37 @@ export class ReaderControlPanelRuntimeHost {
     paint.directSheetClosing = this.host.facts().geometry.directSheet && fromDirect && target.level === 'home';
     const previous = this.modulePaintKey;
     this.modulePaintKey = active;
-    if (this.host.facts().geometry.reduceMotion && previous.length > 0 && previous !== active &&
-      location.level !== 'hidden' && !previous.startsWith('hidden:') && !fromDirect && !toDirect) {
-      paint.moduleMotionOpacity = 0;
-      this.host.context().animateTo(readerMotionReducedFadeParam(), (): void => { paint.moduleMotionOpacity = 1; });
+    if (this.host.facts().geometry.reduceMotion) {
+      paint.moduleMotionX = 0;
+      paint.moduleMotionY = 0;
+      if (fromDirect || toDirect) {
+        paint.moduleMotionOpacity = 1;
+        return;
+      }
+      if (previous.length > 0 && previous !== active && location.level !== 'hidden' && !previous.startsWith('hidden:')) {
+        paint.moduleMotionOpacity = 0;
+        this.host.context().animateTo(readerMotionReducedFadeParam(), (): void => { paint.moduleMotionOpacity = 1; });
+        return;
+      }
+      paint.moduleMotionOpacity = 1;
       return;
     }
-    paint.moduleMotionOpacity = 1;
+    if (transition === undefined || transition.fromLocation.level === 'hidden' || target.level === 'hidden') {
+      this.clearModuleMotion();
+      return;
+    }
+    const remainder = Math.max(0, 1 - transition.progress);
+    const from = transition.fromLocation;
+    const slides = from.level === 'secondary' && target.level === 'secondary' &&
+      !fromDirect && !toDirect && from.module !== target.module;
+    const fromIndex = this.moduleIndex(from.module);
+    const toIndex = this.moduleIndex(target.module);
+    const layout = this.host.facts().geometry.layout;
+    const panelWidth = layout.dockWidth > 0 ? layout.dockWidth : layout.fullPanelWidth;
+    paint.moduleMotionX = slides ? (toIndex < fromIndex ? -1 : 1) * panelWidth * remainder : 0;
+    const lift = from.level !== target.level && !fromDirect && !toDirect;
+    paint.moduleMotionY = lift ? (target.level === 'home' ? -14 : 14) * remainder : 0;
+    paint.moduleMotionOpacity = lift ? 1 - remainder * 0.24 : 1;
   }
 
   private publishContentFrame(frame: ReaderControlMotionFrame): void {

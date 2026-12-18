@@ -111,6 +111,21 @@ export function resolveDetailDirectorySummary(input: DetailDirectorySummaryInput
   };
 }
 
+function rawEnglishCoreError(text: string): boolean {
+  return /[A-Za-z]/.test(text) && !/[\u4e00-\u9fff]/.test(text);
+}
+
 export function detailChapterEmptyText(loadingMessage: string, readingEnabled: boolean, readingBlockedReason: string): string {
-  return loadingMessage.trim() || (!readingEnabled ? readingBlockedReason.trim() : '') || '暂无章节信息';
+  const loading = loadingMessage.trim();
+  const blocked = !readingEnabled ? readingBlockedReason.trim() : '';
+  if (loading.length > 0 && !rawEnglishCoreError(loading)) return loading;
+  if (blocked.length > 0) return blocked;
+  return loading || '暂无章节信息';
+}
+
+export function detailLoadingOrBlockedMessage(loadingMessage: string, readingBlockedReason: string): string {
+  const loading = loadingMessage.trim();
+  const blocked = readingBlockedReason.trim();
+  if (blocked.length > 0 && (loading.length === 0 || rawEnglishCoreError(loading))) return blocked;
+  return loading || blocked;
 }

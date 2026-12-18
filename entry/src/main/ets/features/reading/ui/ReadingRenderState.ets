@@ -18,7 +18,7 @@ import type { ReaderBookKeyRoute } from './ReaderPageGeometryHost';
 import type { ReaderBookmarkRoute, ReaderInputRoute, ReaderPageBookmarkRoute, ReaderRetainedChapterFrame } from './ReadingSessionContext';
 import type { ReadingCapsuleMeasurement } from '../application/ReadingAuxiliaryFlowBridge';
 import type { ReadingPhase } from '../application/ReadingExperienceRenderSnapshots';
-import type { ReadingEntryNavigation } from '../application/ReadingEntrySnapshot';
+import type { ReadingEntryNavigation, ReadingEntryNavigationItem } from '../application/ReadingEntrySnapshot';
 import type { ReadingSessionChapter } from '../application/ReadingChapterWindow';
 import { ParagraphRange } from '../application/ReadingMeasurementFacts';
 import type { ReadingPaginationKey, ReadingPaginationPrefix } from '../application/ReadingPaginationIndex';
@@ -408,7 +408,9 @@ export class ReadingRenderState {
   }
 
   recoveryRequestCurrent(): boolean {
-    return this.overlay.readerRecoveryRequested || this.overlay.readerRecoveryView.visible;
+    // Only the explicit presentation request opens the recovery overlay.
+    // Business eligibility stays in readerRecoveryView.visible/canRetry.
+    return this.overlay.readerRecoveryRequested;
   }
 
   canRefreshCurrentChapter(): boolean {
@@ -434,13 +436,15 @@ export class ReadingRenderState {
 
   controlProgress(): number {
     const chapter = this.published.currentChapter;
-    if (chapter === undefined) return READER_CONTROL_PROGRESS_MIN;
+    const navigation = this.published.catalogNavigation;
+    const chapterIndex = chapter !== undefined ? chapter.chapterIndex : navigation?.current?.index;
+    if (chapterIndex === undefined) return READER_CONTROL_PROGRESS_MIN;
     const scalar = this.continuousActive()
       ? this.published.continuousVisibleScalar
       : (this.published.currentPage?.startScalar ?? 0);
     const map = this.published.currentLayoutMap;
     const total = Math.max(1, map?.scalarCount() ?? 1);
-    const ratio = this.progressAt(chapter.chapterIndex, scalar, total);
+    const ratio = this.progressAt(chapterIndex, scalar, total);
     return Math.max(READER_CONTROL_PROGRESS_MIN, Math.min(READER_CONTROL_PROGRESS_MAX, Math.round(ratio * 1000) / 10));
   }
 
@@ -450,7 +454,29 @@ export class ReadingRenderState {
       return wholeBookProgressPercent(metrics, chapterIndex, pageStartScalar) / 100;
     }
     const ratio = chapterScalarCount <= 0 ? 0 : Math.max(0, Math.min(1, pageStartScalar / chapterScalarCount));
+    const navigation = this.published.catalogNavigation;
     const toc = this.chrome.tocEntries;
+    if (navigation !== undefined) {
+      const item = this.catalogNavigationItem(navigation, chapterIndex);
+      if (item !== undefined) {
+        if (navigation.chapterCount > 0 && item.position >= 0 && item.position < navigation.chapterCount) {
+          return Math.max(0, Math.min(1, (item.position + ratio) / navigation.chapterCount));
+        }
+        if (navigation.readableChapterCount > 0 && item.readablePosition !== undefined &&
+          item.readablePosition >= 0 && item.readablePosition < navigation.readableChapterCount) {
+          return Math.max(0, Math.min(1, (item.readablePosition + ratio) / navigation.readableChapterCount));
+        }
+      }
+      // Only a directory already matching the full catalog may supply a
+      // denominator; the first-frame window must never stand in for it.
+      if (toc.length > 0 && toc.length === navigation.chapterCount) {
+        const idx = toc.findIndex((entry: LocalReadingTocEntry): boolean => entry.index === chapterIndex);
+        if (idx >= 0) {
+          return Math.max(0, Math.min(1, (idx + ratio) / toc.length));
+        }
+      }
+      return ratio;
+    }
     if (toc.length > 0) {
       const idx = toc.findIndex((entry: LocalReadingTocEntry): boolean => entry.index === chapterIndex);
       if (idx >= 0) {
@@ -458,6 +484,22 @@ export class ReadingRenderState {
       }
     }
     return ratio;
+  }
+
+  private catalogNavigationItem(navigation: ReadingEntryNavigation, chapterIndex: number):
+    ReadingEntryNavigationItem | undefined {
+    if (navigation.current !== undefined && navigation.current.index === chapterIndex) return navigation.current;
+    if (navigation.before !== undefined) {
+      for (const item of navigation.before) {
+        if (item.index === chapterIndex) return item;
+      }
+    }
+    if (navigation.after !== undefined) {
+      for (const item of navigation.after) {
+        if (item.index === chapterIndex) return item;
+      }
+    }
+    return undefined;
   }
 
   private matchesBookmarkChapter(mark: LocalReadingBookmark, route: ReaderBookmarkRoute): boolean {

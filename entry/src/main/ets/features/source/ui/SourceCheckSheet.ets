@@ -288,6 +288,7 @@ struct SourceCheckRowView {
           status: this.statusBadgeFor(this.row.status),
           text: this.row.detail,
           label: this.row.detail,
+          minWidth: 96,
         }).flexShrink(0);
         if (this.row.batchMode && this.row.done) {
           ReaderSymbolIcon({
@@ -295,6 +296,8 @@ struct SourceCheckRowView {
             iconSize: 13,
             iconColor: readerAppColor('TOK_MUTED', this.row.scheme),
           });
+        } else if (this.row.batchMode) {
+          Blank().width(13).height(13);
         }
       }.alignItems(VerticalAlign.Center).flexShrink(0);
     }

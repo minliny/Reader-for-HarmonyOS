@@ -8,7 +8,8 @@ import {
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import type { BookAcquisitionChange } from '../../reading/application/BookAcquisitionCoordinator';
 import { runBookSourceWorkers, type BookRequestOptions } from '../../../app/BookRequestScheduler';
-import { errorMessageOf, isNetworkEnvironmentFailure } from '../../../common/ErrorMessage';
+import { isNetworkEnvironmentFailure } from '../../../common/ErrorMessage';
+import { remoteReadingFailureMessageWithDetails } from '../../../common/reading/RemoteReadingContract';
 import { decodeBookSearchResult, type SearchSource } from '../../search/application/SearchGateway';
 import { bookSearchDuration } from '../../../app/library/BookSearchTiming';
 import { decodeSwitchCommitReceipt, decodeSwitchRollbackReceipt, decodeMatchedChapter, decodeShelfBook, optionalString, requireObject } from './SourceWire';
@@ -574,7 +575,7 @@ export class SourceSwitchGateway {
         return { status: 'failed', error: '原换源流水已变更，请重新选择书源', rejectedBeforeExecution: true };
       }
       if (isReaderCoreTransactionPendingError(error)) evidence?.rejectedBeforeExecution();
-      const message = errorMessageOf(error);
+      const message = remoteReadingFailureMessageWithDetails(error);
       return transactionId === undefined
         ? { status: 'failed', error: message }
         : { status: 'failed', error: message, transactionId };

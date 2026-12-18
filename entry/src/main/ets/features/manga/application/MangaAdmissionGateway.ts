@@ -3,8 +3,16 @@ import type { ReadingGatewayImage, RemoteReadingSession } from '../../../common/
 import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
 import { MangaSessionGateway, MangaResourceGateway, type MangaResourcePage } from './MangaSession';
 import type { MangaChapterResult, MangaFirstImageReceipt } from '../../../common/MangaContracts';
+import {
+  classifyRemoteReadingCommandFailure, RemoteReadingGatewayError, type RemoteReadingCommand,
+} from '../../../common/reading/RemoteReadingContract';
 
 interface MangaPreparedFirstImage { chapter: MangaChapterResult; image: ReadingGatewayImage; }
+
+function mangaAdmissionFailure(command: RemoteReadingCommand, error: unknown): RemoteReadingGatewayError {
+  if (error instanceof RemoteReadingGatewayError) return error;
+  return classifyRemoteReadingCommandFailure(command, error);
+}
 
 /** First-image admission over the existing preparation intent and Host owner. */
 export class MangaAdmissionGateway {
@@ -23,7 +31,7 @@ export class MangaAdmissionGateway {
     const image = prepared.image;
     const first = chapter.manifest.pages[0];
     try {
-      if (!current()) throw new Error('MANGA_ADMISSION_CANCELLED');
+      if (!current()) throw new RemoteReadingGatewayError('cancelled', 'MANGA_ADMISSION_CANCELLED', 'chapter.content');
       const receipt: MangaFirstImageReceipt = { chapter: chapter.manifest.chapter,
         chapterIndex: chapter.chapterIndex, manifestVersion: chapter.manifest.manifestVersion,
         sourceRuleVersion: chapter.manifest.sourceRuleVersion, decodeRevision: chapter.manifest.decodeRevision,
@@ -38,34 +46,57 @@ export class MangaAdmissionGateway {
 
   private async prepare(session: RemoteReadingSession, current: () => boolean,
     revision?: number): Promise<MangaPreparedFirstImage> {
-    if (!current()) throw new Error('MANGA_ADMISSION_CANCELLED');
+    if (!current()) throw new RemoteReadingGatewayError('cancelled', 'MANGA_ADMISSION_CANCELLED', 'chapter.content');
     const entry = session.entries.find(row => row.navigable !== false && row.url.trim().length > 0);
-    if (entry === undefined || session.contentKind !== 'manga') throw new Error('MANGA_ADMISSION_CATALOG_REQUIRED');
+    if (entry === undefined || session.contentKind !== 'manga') {
+      throw new RemoteReadingGatewayError('invalidResponse', 'MANGA_ADMISSION_CATALOG_REQUIRED', 'chapter.content');
+    }
     const gateway = new MangaSessionGateway(this.runtime);
-    let chapter = await gateway.chapter(session.identity.sourceId,
-      session.identity.bookId, entry.index, 'cacheFirst', current, undefined, revision);
+    let chapter: MangaChapterResult;
+    try {
+      chapter = await gateway.chapter(session.identity.sourceId,
+        session.identity.bookId, entry.index, 'cacheFirst', current, undefined, revision);
+    } catch (error) {
+      throw mangaAdmissionFailure('chapter.content', error);
+    }
     try { return { chapter, image: await this.loadFirst(session, chapter, current) }; }
     catch (error) {
       // Cached manifests deliberately omit expiring transport descriptors.
       // Renew once only when their bytes are absent; never retry a live request.
       if (!current() || !chapter.cached || chapter.resources.length > 0 ||
-        chapter.manifest.sourceRuleVersion !== session.sourceVersion) throw error;
-      chapter = await gateway.chapter(session.identity.sourceId, session.identity.bookId,
-        entry.index, 'refresh', current, chapter.manifest.manifestVersion, revision);
-      return { chapter, image: await this.loadFirst(session, chapter, current) };
+        chapter.manifest.sourceRuleVersion !== session.sourceVersion) {
+        throw mangaAdmissionFailure('chapter.content', error);
+      }
+      try {
+        chapter = await gateway.chapter(session.identity.sourceId, session.identity.bookId,
+          entry.index, 'refresh', current, chapter.manifest.manifestVersion, revision);
+      } catch (refreshError) {
+        throw mangaAdmissionFailure('chapter.content', refreshError);
+      }
+      try {
+        return { chapter, image: await this.loadFirst(session, chapter, current) };
+      } catch (refreshImageError) {
+        throw mangaAdmissionFailure('chapter.content', refreshImageError);
+      }
     }
   }
 
   private async loadFirst(session: RemoteReadingSession, chapter: MangaChapterResult,
     current: () => boolean): Promise<ReadingGatewayImage> {
-    if (chapter.manifest.sourceRuleVersion !== session.sourceVersion) throw new Error('MANGA_ADMISSION_SOURCE_CHANGED');
+    if (chapter.manifest.sourceRuleVersion !== session.sourceVersion) {
+      throw new RemoteReadingGatewayError('sourceVersionChanged', 'MANGA_ADMISSION_SOURCE_CHANGED', 'chapter.content');
+    }
     const first = chapter.manifest.pages[0];
     const binding = chapter.resources.find(row => row.resourceRef === first.resourceRef)?.request;
     const page: MangaResourcePage = { url: binding?.url ?? first.resourceRef, resourceRef: first.resourceRef,
       referrer: binding?.referrer, requestRule: binding?.requestRule, headers: binding?.headers };
-    return new MangaResourceGateway(this.runtime).loadPage({ sourceId: session.identity.sourceId, bookId: session.identity.bookId,
-      sourceRuleVersion: chapter.manifest.sourceRuleVersion, decodeRevision: chapter.manifest.decodeRevision, chapterIndex: chapter.chapterIndex,
-      chapterUrl: chapter.manifest.chapter.chapterId, contentVersion: chapter.manifest.manifestVersion },
-      page, binding !== undefined, current, 0);
+    try {
+      return await new MangaResourceGateway(this.runtime).loadPage({ sourceId: session.identity.sourceId, bookId: session.identity.bookId,
+        sourceRuleVersion: chapter.manifest.sourceRuleVersion, decodeRevision: chapter.manifest.decodeRevision, chapterIndex: chapter.chapterIndex,
+        chapterUrl: chapter.manifest.chapter.chapterId, contentVersion: chapter.manifest.manifestVersion },
+        page, binding !== undefined, current, 0);
+    } catch (error) {
+      throw mangaAdmissionFailure('chapter.content', error);
+    }
   }
 }

@@ -70,11 +70,20 @@ const PORTS_STUBS: Record<string, string> = {
   '/ReaderActionAccessibility': 'export class ReaderActionAccessibility {}',
   '/ReaderActionMenuSurface': `
     export class ReaderMenuActionView {
-      constructor(action, label, enabled, symbol) {
+      constructor(action, label, enabled = true, symbol = undefined, accessibilityLabel = label,
+        section = '', secondary = '', trailing = '', tone = 'default', showChevron = false, busy = false) {
         this.action = action;
+        this.id = action;
         this.label = label;
         this.enabled = enabled;
         this.symbol = symbol;
+        this.accessibilityLabel = accessibilityLabel;
+        this.section = section;
+        this.secondary = secondary;
+        this.trailing = trailing;
+        this.tone = tone;
+        this.showChevron = showChevron;
+        this.busy = busy;
       }
     }
   `,
@@ -208,6 +217,8 @@ function topBarHarness(overrides: Record<string, unknown> = {}) {
     chapterTitle: '  第一章  ',
     source: { id: 'online', bookId: 'book-1', name: '在线源' },
     allowChapterRefresh: false,
+    inBookshelf: true,
+    chapterIndex: 1,
     download: { chapterEnabled: false, bookEnabled: false, bookActive: false },
     recovery: { available: false, identity: '' },
   };
@@ -414,45 +425,121 @@ test('TopBar owner drives the More menu through the narrowed view with latest pr
   assert.equal(calls.intents.length, intentsBeforeFinish + 2);
   assert.equal(calls.focus.length, 1);
 
+  document.download.chapterEnabled = true;
   document.download.bookEnabled = true;
   document.download.bookActive = true;
   document.recovery = { available: true, identity: 'recovery-a' };
   document.allowChapterRefresh = false;
   owner.toggleMoreMenu();
+  const menuId = paint.presentationId;
   const actions = owner.readerMoreActions().map((action: Record<string, unknown>) => ({
     action: action.action, label: action.label, enabled: action.enabled,
+    symbol: action.symbol, accessibilityLabel: action.accessibilityLabel,
+    section: action.section, secondary: action.secondary, trailing: action.trailing,
+    tone: action.tone, showChevron: action.showChevron,
   }));
   assert.deepEqual(actions, [
-    { action: 'info', label: '书籍信息', enabled: true },
-    { action: 'refresh', label: '刷新本章', enabled: false },
-    { action: 'download', label: '正在下载章节…', enabled: true },
-    { action: 'recovery', label: '待处理事项', enabled: true },
+    { action: 'info', label: '书籍信息', enabled: true, symbol: 'sym:info', accessibilityLabel: '书籍信息',
+      section: '', secondary: '', trailing: '', tone: 'default', showChevron: true },
+    { action: 'group', label: '编辑书籍分组', enabled: true, symbol: 'sym:folder', accessibilityLabel: '编辑书籍分组',
+      section: '', secondary: '', trailing: '', tone: 'default', showChevron: true },
+    { action: 'refresh', label: '刷新本章', enabled: false, symbol: 'sym:refresh', accessibilityLabel: '刷新本章',
+      section: '', secondary: '', trailing: '当前暂不可刷新', tone: 'default', showChevron: false },
+    { action: 'downloadChapter', label: '下载本章', enabled: true, symbol: 'sym:download', accessibilityLabel: '下载本章',
+      section: '', secondary: '', trailing: '', tone: 'default', showChevron: false },
+    { action: 'download', label: '正在下载章节…', enabled: true, symbol: 'sym:storage', accessibilityLabel: '正在下载章节…',
+      section: '', secondary: '', trailing: '正在下载', tone: 'default', showChevron: false },
+    { action: 'downloads', label: '下载管理', enabled: true, symbol: 'sym:more', accessibilityLabel: '下载管理',
+      section: '', secondary: '', trailing: '', tone: 'default', showChevron: true },
+    { action: 'shelf', label: '移出书架', enabled: true, symbol: 'sym:trash', accessibilityLabel: '移出书架',
+      section: '', secondary: '', trailing: '', tone: 'danger', showChevron: true },
+    { action: 'recovery', label: '待处理事项', enabled: true, symbol: 'sym:refresh', accessibilityLabel: '待处理事项',
+      section: '', secondary: '', trailing: '', tone: 'default', showChevron: true },
   ]);
+  // Counterexamples: off-shelf book, local book, unopened chapter and disabled download.
+  document.inBookshelf = false;
+  const offShelf = owner.readerMoreActions();
+  assert.deepEqual({ action: offShelf[1].action, label: offShelf[1].label, enabled: offShelf[1].enabled,
+    trailing: offShelf[1].trailing, tone: offShelf[1].tone }, {
+    action: 'group', label: '编辑书籍分组', enabled: false, trailing: '加入书架后可分组', tone: 'default',
+  });
+  assert.deepEqual({ action: offShelf[6].action, label: offShelf[6].label, enabled: offShelf[6].enabled,
+    symbol: offShelf[6].symbol, tone: offShelf[6].tone, showChevron: offShelf[6].showChevron }, {
+    action: 'shelf', label: '加入书架', enabled: true, symbol: 'sym:import', tone: 'default', showChevron: false,
+  });
+  document.chapterIndex = -1;
+  document.download.chapterEnabled = false;
+  const unavailable = owner.readerMoreActions();
+  assert.deepEqual({ action: unavailable[3].action, enabled: unavailable[3].enabled, trailing: unavailable[3].trailing },
+    { action: 'downloadChapter', enabled: false, trailing: '章节尚未打开' });
+  document.chapterIndex = 1;
+  document.download.chapterEnabled = true;
+  document.source = { id: 'local', bookId: 'local-1', name: '' };
+  const localActions = owner.readerMoreActions();
+  assert.deepEqual({ enabled: localActions[3].enabled, trailing: localActions[3].trailing },
+    { enabled: false, trailing: '本地书籍无需下载' });
+  assert.deepEqual({ enabled: localActions[4].enabled, trailing: localActions[4].trailing },
+    { enabled: true, trailing: '本地书籍无需下载' });
+  document.source = { id: 'online', bookId: 'book-1', name: '在线源' };
+  document.inBookshelf = true;
+
+  // Stale recovery identity still closes the sheet but suppresses the intent.
   document.recovery.identity = 'recovery-b';
   const beforeRecovery = calls.intents.length;
-  owner.performMoreAction('recovery', paint.presentationId);
+  owner.performMoreAction('recovery', menuId);
+  assert.equal(paint.visible, false);
   assert.equal(calls.intents.length, beforeRecovery);
-  assert.equal(paint.visible, true);
+  owner.finishMoreSheet(menuId);
+  assert.equal(paint.presentationId, '');
+  assert.equal(calls.intents.some((intent) => intent.kind === 'openRecovery'), false);
   document.recovery.identity = 'recovery-a';
+
+  // Stale owner scope rejects admission and a queued action from a retired scope.
+  owner.toggleMoreMenu();
+  const scopedId = paint.presentationId;
   mutable.scope = 'scope-b';
   const beforeScopeMismatch = calls.intents.length;
-  owner.performMoreAction('download', paint.presentationId);
+  owner.performMoreAction('download', scopedId);
   assert.equal(calls.intents.length, beforeScopeMismatch);
+  assert.equal(paint.visible, true);
   mutable.scope = 'scope-a';
-  owner.performMoreAction('download', paint.presentationId);
+  owner.performMoreAction('download', scopedId);
   assert.equal(paint.visible, false);
   mutable.scope = 'scope-b';
-  owner.finishMoreSheet(paint.presentationId);
+  owner.finishMoreSheet(scopedId);
   assert.equal(paint.presentationId, '');
   assert.equal(calls.intents.some((intent) => intent.kind === 'downloadBook'), false);
 
+  // Each restored More action crosses both layers with its own payload.
   mutable.scope = 'scope-a';
-  owner.toggleMoreMenu();
-  const recoveryId = paint.presentationId;
-  owner.performMoreAction('recovery', recoveryId);
-  assert.equal(paint.visible, false);
-  owner.finishMoreSheet(recoveryId);
+  const runMore = (action: string): void => {
+    owner.toggleMoreMenu();
+    const id = paint.presentationId;
+    owner.performMoreAction(action, id);
+    assert.equal(paint.visible, false);
+    owner.finishMoreSheet(id);
+    assert.equal(paint.presentationId, '');
+  };
+  runMore('group');
+  assert.deepEqual(calls.intents.at(-1), { kind: 'openGroup', focusId: 'reader-control-more' });
+  runMore('downloadChapter');
+  assert.deepEqual(calls.intents.at(-1), { kind: 'downloadChapter', chapterIndex: 1 });
+  runMore('downloads');
+  assert.deepEqual(calls.intents.at(-1), { kind: 'openDownloads' });
+  runMore('shelf');
+  assert.deepEqual(calls.intents.at(-1), { kind: 'toggleShelf' });
+  runMore('recovery');
   assert.deepEqual(calls.intents.at(-1), { kind: 'openRecovery', identity: 'recovery-a' });
+
+  // Group stays disabled for an off-shelf book even when the menu is open.
+  document.inBookshelf = false;
+  owner.toggleMoreMenu();
+  const offShelfId = paint.presentationId;
+  owner.performMoreAction('group', offShelfId);
+  assert.equal(paint.visible, true);
+  owner.requestCloseMoreSheet(offShelfId);
+  owner.finishMoreSheet(offShelfId);
+  document.inBookshelf = true;
 
   owner.measureTopBar({ globalPosition: { x: 10, y: 20 }, width: 300, height: 54 });
   assert.deepEqual(owner.topBarRect(), { x: 10, y: 20, width: 300, height: 54 });
@@ -561,8 +648,10 @@ test('QuickHome consumes narrowed document, directory entries and brightness fra
   assert.equal(owner.effectiveProgressPercent(), 77);
   paint.progressPreviewPercent = -1;
 
-  assert.equal(owner.brightnessContentHeight(), 180);
-  assert.equal(owner.brightnessTrackHeight(), 152);
+  assert.equal(owner.brightnessContentHeight(), 160);
+  assert.equal(owner.brightnessTrackHeight(), 132);
+  geometry.brightnessFrame = () => ({ height: 140, opacity: 1 });
+  assert.equal(owner.brightnessContentHeight(), 140);
   geometry.brightnessFrame = () => ({ height: -5, opacity: 0 });
   assert.equal(owner.brightnessContentHeight(), 0);
   assert.equal(owner.brightnessInputEnabled(), false);

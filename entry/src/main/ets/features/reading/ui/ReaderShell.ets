@@ -120,6 +120,7 @@ export struct ReaderShell {
   @Prop directoryOpening: number = 0;
   isDirectoryOpeningCurrent: (opening: number) => boolean = (_opening: number): boolean => true;
   @Prop offlineBookOperationActive: boolean = false;
+  @Prop catalogRetryRequest: number = 0;
   @Prop mangaDownloadEnabled: boolean = false;
   /** Explicit layout variant for the shared manga More action sheet. */
   onLoadMangaDownloadActions: (chapterIndex?: number) => Promise<MangaDownloadAction[]> = async (): Promise<MangaDownloadAction[]> => [];
@@ -190,6 +191,7 @@ export struct ReaderShell {
   onOpenDirectory: () => void = (): void => {};
   onOpenBookInfo: () => void = (): void => {};
   onOpenGroup: (focusId?: string) => void = (): void => {};
+  onRetryCatalog: () => void = (): void => {};
   onSwitchSource: (focusId?: string) => void = (): void => {};
   onMangaLogin: () => Promise<void> = (): Promise<void> => Promise.reject(new Error('MANGA_SOURCE_LOGIN_UNAVAILABLE'));
   onCloseSourceSwitch: (scopeId?: number) => void = (): void => {};
@@ -310,6 +312,7 @@ export struct ReaderShell {
           sourceName: this.sourceName,
           totalChapters: this.totalChapters,
           directoryEntries: this.tocEntries,
+          catalogRetryRequest: this.catalogRetryRequest,
           bookmarkLoadMessage: this.bookmarkLoadMessage,
           bookmarkRecovery: this.directoryRecovery,
           onReconcileBookmarks: (generation: number, presentationId: string): void => {
@@ -446,6 +449,7 @@ export struct ReaderShell {
           onCreateChapterStartBookmark: this.onCreateChapterStartBookmark,
           onSwitchSource: this.onSwitchSource, onBack: this.onCloseDirectory, onSystemBack: this.onDirectorySystemBack,
           onTemporaryBackBridge: this.onDirectoryBackBridge,
+          onRetryCatalog: this.onRetryCatalog,
         });
       }
 
@@ -503,6 +507,7 @@ export struct ReaderShell {
         onDownloadAction: (action: MangaDownloadActionId, chapterIndex?: number): Promise<void> =>
           this.acceptsMangaInput(_identity) ? this.onMangaDownloadAction(action, chapterIndex) : Promise.resolve(),
         onDetail: (): void => { if (this.acceptsMangaInput(_identity)) this.onOpenBookInfo(); },
+        onOpenDownloads: (): void => { if (this.acceptsMangaInput(_identity)) this.onOpenDownloads(); },
         onToggleShelf: (): void => { if (this.acceptsMangaInput(_identity)) this.onToggleShelf(); },
         onSelectDirectoryTarget: (chapterIndex: number, directoryTargetProof?: ReaderDirectoryTargetProof): void => {
           if (!this.acceptsMangaInput(_identity)) return;

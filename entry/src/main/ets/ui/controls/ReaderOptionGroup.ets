@@ -1,4 +1,3 @@
-import { LengthMetrics } from '@kit.ArkUI';
 import { motionAnimateParam } from '../foundation/MotionSpec';
 import { readerMotionReducedFadeParam } from '../foundation/ReaderMotionPolicy';
 import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
@@ -18,10 +17,13 @@ import { readerPageAreaLength } from '../layout/ReaderPageShell';
 import { ReaderActionAccessibility, readerUnionTouchRegion } from './ReaderActionAccessibility';
 import { triggerReaderHaptic } from './ReaderTouchHaptic';
 import {
+  OPTION_STACKED_GAP,
   optionChipHeight,
   optionGroupMinRowWidth,
   resolveGrooveThumbTrackWidth,
   resolveSegmentThumbMetrics,
+  resolveStackedOptionColumnCount,
+  resolveStackedOptionColumnWidth,
   shouldStackOptionGroup,
   type ReaderOptionChoice,
   type SegmentThumbMetrics,
@@ -34,6 +36,12 @@ export type ReaderOptionGroupRadiusKind = 'pill' | 'rect';
 export type ReaderOptionGroupSurfaceContext = 'card' | 'paper';
 
 const GROOVE_INSET_VP = 3;
+
+interface StackedOptionSlot {
+  readonly key: string;
+  readonly choice?: ReaderOptionChoice;
+  readonly placeholder: boolean;
+}
 
 @Component
 export struct ReaderOptionGroup {
@@ -90,6 +98,34 @@ export struct ReaderOptionGroup {
 
   private isStacked(): boolean {
     return shouldStackOptionGroup(this.systemFontScale(), this.effectiveWidth(), this.minSingleRowWidth());
+  }
+
+  private stackedColumnCount(): number {
+    return resolveStackedOptionColumnCount(this.effectiveWidth(), this.systemFontScale());
+  }
+
+  private stackedTrackWidth(): number {
+    const columns = this.stackedColumnCount();
+    const columnWidth = resolveStackedOptionColumnWidth(this.effectiveWidth(), columns, OPTION_STACKED_GAP);
+    return columnWidth > 0 ? columnWidth * columns + OPTION_STACKED_GAP * (columns - 1) : 0;
+  }
+
+  private stackedRows(): StackedOptionSlot[][] {
+    const columns = this.stackedColumnCount();
+    const rows: StackedOptionSlot[][] = [];
+    for (let start = 0; start < this.choices.length; start += columns) {
+      const row: StackedOptionSlot[] = [];
+      for (let offset = 0; offset < columns; offset += 1) {
+        const choice = this.choices[start + offset];
+        if (choice === undefined) {
+          row.push({ key: `placeholder-${start + offset}`, placeholder: true });
+        } else {
+          row.push({ key: choice.id, choice, placeholder: false });
+        }
+      }
+      rows.push(row);
+    }
+    return rows;
   }
 
   private chipHeight(stacked: boolean): number {
@@ -249,10 +285,10 @@ export struct ReaderOptionGroup {
     .scale(readerPressScale(this.choicePressed(choice), this.reduceMotion))
     .opacity(readerPressOpacity(this.choicePressed(choice), this.reduceMotion))
     .animation(readerPressAnimation(this.reduceMotion))
-    .layoutWeight(stacked ? 0 : 1)
+    .layoutWeight(1)
     .padding({ left: stacked ? 12 : 8, right: stacked ? 12 : 8, top: 4, bottom: 4 })
     .constraintSize(stacked
-      ? { minWidth: 44, minHeight: this.chipHeight(true), maxWidth: '100%' }
+      ? { minWidth: 44, minHeight: this.chipHeight(true) }
       : { minWidth: 44, minHeight: this.chipHeight(false) })
     .border({
       width: TOK_BORDER_W,
@@ -293,16 +329,23 @@ export struct ReaderOptionGroup {
   @Builder
   private chipsRow() {
     if (this.isStacked()) {
-      Flex({
-        wrap: FlexWrap.Wrap,
-        direction: FlexDirection.Row,
-        space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) },
-      }) {
-        ForEach(this.choices, (choice: ReaderOptionChoice): void => {
-          this.chipButton(choice, true);
-        }, (choice: ReaderOptionChoice): string => choice.id);
+      Column({ space: OPTION_STACKED_GAP }) {
+        ForEach(this.stackedRows(), (row: StackedOptionSlot[], rowIndex: number): void => {
+          Row({ space: OPTION_STACKED_GAP }) {
+            ForEach(row, (slot: StackedOptionSlot): void => {
+              if (slot.placeholder || slot.choice === undefined) {
+                Blank().layoutWeight(1).accessibilityLevel('no');
+              } else {
+                this.chipButton(slot.choice, true);
+              }
+            }, (slot: StackedOptionSlot): string => slot.key);
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center);
+        }, (row: StackedOptionSlot[], rowIndex: number): string =>
+          `row-${rowIndex}-${row.map((s: StackedOptionSlot): string => s.key).join('|')}`);
       }
-      .width(this.controlWidth > 0 ? this.controlWidth : '100%')
+      .width(this.controlWidth > 0 ? this.controlWidth : this.stackedTrackWidth() > 0 ? this.stackedTrackWidth() : '100%')
       .accessibilityGroup(true)
       .accessibilityText(this.groupAccessibilityLabel);
     } else {

@@ -1,4 +1,5 @@
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
+import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { NoCoverCover } from '../../../ui/patterns/NoCoverCover';
 import { readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { resolveDetailCoverBackdropHeight, resolveDetailCoverDecodeSize, resolveDetailCoverHeroGeometry, resolveDetailCoverHeroMotion,
@@ -83,6 +84,15 @@ export struct DetailCoverHeroStage {
     return resolveDetailCoverHeroMotion(this.scrollOffset, this.geometry.coverHeight, this.reduceMotion);
   }
 
+  private backdropSourceSize(): ImageSourceSize {
+    const ui = this.getUIContext();
+    const height = Math.max(1, resolveDetailCoverBackdropHeight(this.geometry.sheetTop, this.scrollOffset, this.motion()));
+    const width = Math.max(1, readerWindowMetrics().windowRect.width);
+    const size = resolveDetailCoverDecodeSize(ui.vp2px(width), ui.vp2px(height), this.naturalRatio);
+    // ArkUI accepts vp and converts to physical pixels before decoding.
+    return { width: ui.px2vp(size.width), height: ui.px2vp(size.height) };
+  }
+
   @Builder
   private backdrop($$: DetailCoverHeroFrame) {
     Stack() {
@@ -92,6 +102,7 @@ export struct DetailCoverHeroStage {
             .width('100%').height('100%')
             .objectFit(ImageFit.Cover)
             .autoResize(true)
+            .sourceSize(this.backdropSourceSize())
             .draggable(false)
             .blur(BACKDROP_BLUR);
           Column().width('100%').height('100%')

@@ -64,6 +64,7 @@ export struct RetainedReaderScene {
   @Prop reduceMotion: boolean = false;
   @Prop expandedLayout: boolean = false;
   @Prop inputAllowed: boolean = true;
+  @State private catalogRetryRequest: number = 0;
   ports: RetainedReaderScenePorts | undefined = undefined;
   private readonly directoryActions: ReaderDirectoryActions = readerDirectoryActions(() => this.reading,
     () => this.ports?.directoryNavigation, () => this.ports?.directory);
@@ -121,6 +122,11 @@ export struct RetainedReaderScene {
           this.source.host()?.canClose(this.source.scopeId) === true,
         onExitRequestHandler: this.ports.attachExit, onExit: this.ports.exit, onExitCancelled: this.ports.cancelExit,
         onOpenBookInfo: this.ports.openBookInfo, onOpenDownloads: this.ports.openDownloads,
+        onRetryCatalog: (): void => {
+          this.ports?.directory.loadDirectory();
+          this.catalogRetryRequest += 1;
+        },
+        catalogRetryRequest: this.catalogRetryRequest,
         onToggleShelf: this.ports.toggleShelf, onOpenGroup: this.ports.openGroup, onMangaLogin: this.ports.loginMangaSource,
         readingReadyGeneration: this.reading.readyGeneration, onReadingReady: this.ports.ready,
         onReadingCommitted: (commit: ReadingCommit): void => this.commits.accept(commit),

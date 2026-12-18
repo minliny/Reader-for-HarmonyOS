@@ -169,6 +169,7 @@ struct SyncPage {
   @State private libraryBackupBusy: boolean = false;
   @State private libraryRestoreRevision: number = 0;
   private readonly historyRows = new ReaderArrayDataSource<IndexedListRow<SyncHistoryEntry>>();
+  private remoteBack: (() => boolean) | undefined = undefined;
   private appliedSnapshotIdentity: string = '';
   private acknowledgedSaveGeneration: number = 0;
 
@@ -193,7 +194,8 @@ struct SyncPage {
     PageBackBar({ floating: true, centered: true, title: '备份与同步', secondaryChrome: this.secondaryChrome,
       embeddedWide: this.embeddedWide,
       showBack: !this.embeddedWide, paneOriginX: this.embeddedWide ? this.paneOriginX : -1,
-      paneWidthVp: this.embeddedWide ? this.viewportWidth : -1, onBack: this.onBack });
+      paneWidthVp: this.embeddedWide ? this.viewportWidth : -1,
+      onBack: (): void => { if (this.remoteBack?.() === true) return; this.onBack(); } });
   }
 
   @Builder
@@ -293,6 +295,7 @@ struct SyncPage {
         isInputAllowed: (): boolean => this.operations() !== undefined && !this.localRecoveryBusy && this.canMutate() &&
           this.snapshot.facts?.busy !== true && this.snapshot.restoreConflict === undefined,
         onBusyChange: (busy: boolean): void => { if (this.operations() !== undefined) this.libraryBackupBusy = busy; },
+        onBackConsumer: (handler: (() => boolean) | undefined): void => { this.remoteBack = handler; },
         onConfigurationChanged: (): void => { if (this.operations() !== undefined) this.operations()?.open(); },
         onRestoreStateChanged: (): void => { if (this.operations() !== undefined) this.libraryRestoreRevision += 1; } });
     }

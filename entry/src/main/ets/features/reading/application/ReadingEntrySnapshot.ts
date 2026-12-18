@@ -48,11 +48,7 @@ export async function readReadingEntrySnapshot(runtime: ReadingGatewayRuntime, s
   appendReadingSelectionContext(params, context);
   const result = await runtime.request('reading.entry.snapshot', params, { shouldCancel: (): boolean => !current() })
     .catch((error: unknown): never => {
-      const classified = classifyRemoteReadingCommandFailure('chapter.content', error);
-      if (classified.code === 'cacheDerivedCorrupt' || classified.code === 'storageFailure') {
-        throw classified;
-      }
-      throw error;
+      throw classifyRemoteReadingCommandFailure('chapter.content', error);
     });
   if (!current()) throw new Error('reading entry snapshot was cancelled');
   const data = result.data;

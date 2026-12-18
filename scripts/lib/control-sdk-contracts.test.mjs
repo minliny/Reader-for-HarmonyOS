@@ -561,11 +561,13 @@ test('streaming filter counts refresh chip text and accessibility without replac
   const group = source('ui/controls/ReaderOptionGroup');
   const loops = findNodes(method(group, 'chipsRow'), node => ts.isCallExpression(node) &&
     node.expression.getText() === 'ForEach');
-  assert.equal(loops.length, 2);
-  for (const { arguments: [items, , key] } of loops) {
-    assert.equal(items.getText(), 'this.choices');
-    assert.equal(key.body.getText(), 'choice.id');
-  }
+  assert.equal(loops.length, 3);
+  const [outerStacked, innerStacked, inlineChoices] = loops;
+  assert.equal(outerStacked.arguments[0].getText(), 'this.stackedRows()');
+  assert.equal(innerStacked.arguments[0].getText(), 'row');
+  assert.equal(innerStacked.arguments[2].body.getText(), 'slot.key');
+  assert.equal(inlineChoices.arguments[0].getText(), 'this.choices');
+  assert.equal(inlineChoices.arguments[2].body.getText(), 'choice.id');
   const [lookup] = method(group, 'liveChoice').body.statements;
   const [match] = callArgs(lookup.expression, 'this.choices.find');
   assert.equal(match.body.getText(), 'item.id === id');

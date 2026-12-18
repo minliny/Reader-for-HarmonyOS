@@ -16,6 +16,7 @@ export struct StatusBadge {
   @Prop text: string = '';
   @Prop verificationId: string = '';
   @Prop symbolOnly: boolean = false;
+  @Prop minWidth?: number = undefined;
 
   build() {
     Stack({ alignContent: Alignment.Center }) {
@@ -27,13 +28,13 @@ export struct StatusBadge {
             .fontColor(this.symbolColor())
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             .accessibilityLevel('no');
-        }.alignItems(VerticalAlign.Center);
+        }.alignItems(VerticalAlign.Center).justifyContent(FlexAlign.Center);
       } else {
         this.mark();
       }
     }.width(this.hasText() ? undefined : this.symbolOnly ? 14 : 24)
       .height(this.hasText() ? undefined : 18)
-      .constraintSize({ minHeight: 18 })
+      .constraintSize(this.minWidth !== undefined ? { minHeight: 18, minWidth: this.minWidth } : { minHeight: 18 })
       .padding(this.hasText() ? { left: 8, right: 8, top: 2, bottom: 2 } : 0)
       .borderRadius(6).backgroundColor(this.symbolOnly ? Color.Transparent : this.surfaceColor())
       .id(this.verificationId)

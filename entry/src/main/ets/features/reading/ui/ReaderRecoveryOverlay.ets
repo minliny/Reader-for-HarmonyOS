@@ -35,15 +35,24 @@ export struct ReaderRecoveryOverlay {
   inputCurrent: () => boolean = (): boolean => false;
   bookmarkCurrent: (identity: string) => boolean = (_identity: string): boolean => false;
   offlineCurrent: (identity: string) => boolean = (_identity: string): boolean => false;
-  onBookmarkAction: (identity: string, continuing: boolean) => void = (_identity: string, _continuing: boolean): void => {};
-  onOfflineAction: (identity: string, generation: number, presentation: string, continuing: boolean) => void =
-    (_identity: string, _generation: number, _presentation: string, _continuing: boolean): void => {};
+  selectionToken: () => number = (): number => 0;
+  onBookmarkAction: (identity: string, continuing: boolean, generation?: number, selectionToken?: number) => void =
+    (_identity: string, _continuing: boolean, _generation?: number, _selectionToken?: number): void => {};
+  onOfflineAction: (identity: string, generation: number, presentation: string, continuing: boolean,
+    selectionToken?: number) => void =
+    (_identity: string, _generation: number, _presentation: string, _continuing: boolean,
+      _selectionToken?: number): void => {};
+  private presentedSelectionToken: number = 0;
   onReaderNoticeAction: (generation: number) => void = (_generation: number): void => {};
   onPreferenceNoticeAction: (domain: 'settings' | 'tts', generation: number) => void =
     (_domain: 'settings' | 'tts', _generation: number): void => {};
   onAppearanceNoticeAction: (generation: number) => void = (_generation: number): void => {};
   onTtsConfigurationNoticeAction: (generation: number) => void = (_generation: number): void => {};
   onReplaceNoticeAction: (generation: number) => void = (_generation: number): void => {};
+
+  aboutToAppear(): void {
+    this.presentedSelectionToken = this.selectionToken();
+  }
 
   build() {
     Scroll() {
@@ -112,8 +121,16 @@ export struct ReaderRecoveryOverlay {
         offline: EMPTY_READING_DIRECTORY_RECOVERY.offline, canContinueOffline: false,
       }, presentationActive: this.interactionEnabled,
         isPresentationCurrent: (): boolean => this.inputCurrent() && this.bookmarkCurrent(identity),
-        onReconcileBookmarks: (): void => this.onBookmarkAction(identity, false),
-        onContinueBookmarks: (): void => this.onBookmarkAction(identity, true) });
+        onReconcileBookmarks: (generation: number): void => {
+          if (this.inputCurrent() && this.bookmarkCurrent(identity)) {
+            this.onBookmarkAction(identity, false, generation, this.presentedSelectionToken);
+          }
+        },
+        onContinueBookmarks: (generation: number): void => {
+          if (this.inputCurrent() && this.bookmarkCurrent(identity)) {
+            this.onBookmarkAction(identity, true, generation, this.presentedSelectionToken);
+          }
+        } });
     }, (identity: string): string => `bookmark:${identity}`);
   }
 
@@ -123,10 +140,16 @@ export struct ReaderRecoveryOverlay {
       ReaderDirectoryRecoverySurface({ grouped, recovery: projectReaderOfflineRecovery(this.bookmarkRecovery),
         presentationActive: this.interactionEnabled,
         isPresentationCurrent: (): boolean => this.inputCurrent() && this.offlineCurrent(identity),
-        onReconcileOffline: (generation: number, presentation: string): void =>
-          this.onOfflineAction(identity, generation, presentation, false),
-        onContinueOffline: (generation: number, presentation: string): void =>
-          this.onOfflineAction(identity, generation, presentation, true) });
+        onReconcileOffline: (generation: number, presentation: string): void => {
+          if (this.inputCurrent() && this.offlineCurrent(identity)) {
+            this.onOfflineAction(identity, generation, presentation, false, this.presentedSelectionToken);
+          }
+        },
+        onContinueOffline: (generation: number, presentation: string): void => {
+          if (this.inputCurrent() && this.offlineCurrent(identity)) {
+            this.onOfflineAction(identity, generation, presentation, true, this.presentedSelectionToken);
+          }
+        } });
     }, (identity: string): string => `offline:${identity}`);
   }
 
@@ -153,7 +176,7 @@ export struct ReaderRecoveryOverlay {
           follows: this.readerBookmarkPending() || this.readerOfflinePending() || this.readerNotice.visible || this.settingsNotice.visible,
           view: this.appearanceNotice, tag: '外观设置', actionLabel: '重试保存',
           actionEnabled: this.appearanceNotice.canRetry, retainPrimaryAction: true, busy: this.appearanceNoticeBusy,
-          onReconcile: (): void => this.onAppearanceNoticeAction(generation) });
+          onReconcile: (): void => { if (this.inputCurrent()) this.onAppearanceNoticeAction(generation); } });
       }, (generation: number): string => `appearance:${generation}`);
     }
     if (this.ttsPreferencesNotice.visible) {

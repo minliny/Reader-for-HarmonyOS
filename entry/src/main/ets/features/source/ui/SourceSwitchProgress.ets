@@ -96,6 +96,7 @@ export struct SourceSwitchProgress {
       .scale(readerPressScale(this.pressed === key, this.reduceMotion))
       .opacity(readerPressOpacity(this.pressed === key, this.reduceMotion))
       .enabled(key === 'back' || !this.rollbackBusy)
+      .id(key === 'switch' && this.focusId.length > 0 ? `${this.focusId}:switch` : undefined)
       .accessibilityText(label)
       .onTouch((event: TouchEvent): void => { this.rowPress.observe(event, key, this.canAct(key)); })
       .onClick((): void => {

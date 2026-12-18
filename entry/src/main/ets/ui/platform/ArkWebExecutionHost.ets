@@ -458,6 +458,20 @@ export struct ArkWebExecutionHost {
 
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
+      if (this.interactive && this.interactiveBounds === undefined) {
+        // Full-screen modal login/captcha must paint the whole host rect,
+        // including top status-bar, bottom navigation-bar and landscape cutout
+        // safe areas, so the reading page underneath never shows through.
+        Row() {}
+          .width(this.hostWidth > 0 ? this.hostWidth : '100%')
+          .height(this.hostHeight > 0 ? this.hostHeight : '100%')
+          .position({ x: 0, y: 0 })
+          .backgroundColor(this.color('TOK_PAPER'))
+          .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
+            [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
+          .transition(this.browserTransition())
+          .hitTestBehavior(HitTestMode.None);
+      }
       if (this.interactive) {
         Row() {}
           .width(this.safeWidth()).height(this.safeHeight())

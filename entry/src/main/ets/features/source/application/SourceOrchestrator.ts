@@ -309,6 +309,21 @@ export class SourceOrchestrator {
     this.lease?.emit(this.snapshot);
   }
 
+  /** Whether an existing check session is still dispatching a run or single recheck. */
+  isCheckSessionRunning(): boolean {
+    const session = this.checkSessionInstance;
+    if (session === undefined) return false;
+    const snapshot = session.snapshot();
+    return !snapshot.retired && (snapshot.running || snapshot.rechecking);
+  }
+
+  /** Stops an in-flight check run when the source management route is left. */
+  stopRunningCheckSession(): boolean {
+    if (!this.isCheckSessionRunning()) return false;
+    this.checkSessionInstance?.stop();
+    return true;
+  }
+
   checkSession(): SourceCheckSession {
     if (this.checkSessionInstance === undefined || this.checkSessionInstance.snapshot().retired) {
       this.checkSessionInstance = new SourceCheckSession({
@@ -1409,7 +1424,7 @@ export class SourceOrchestrator {
       }
       if (login.mode !== 'form') {
         this.loginSession.retire();
-        return undefined;
+        throw new Error('当前书源未配置登录入口');
       }
       return login;
     } catch (error) {

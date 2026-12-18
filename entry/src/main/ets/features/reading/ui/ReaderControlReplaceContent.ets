@@ -616,6 +616,7 @@ export struct ReaderControlReplaceContent {
   @Builder
   private editorScrollBody(opening: number) {
     Scroll(this.editorScroller) { this.editBody(opening); }.width('100%').layoutWeight(1)
+      .align(Alignment.TopStart)
       .id(this.editorScroll.idFor(String(opening))).scrollBar(BarState.Auto)
       .onAppear((): void => {
         this.editorScroll.mount(this.getUIContext(), this.editingHost, this.editorScroller, (): number => 0, String(opening));

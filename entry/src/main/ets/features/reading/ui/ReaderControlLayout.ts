@@ -207,7 +207,10 @@ export function resolveReaderPanelControlMetrics(fontScale: number): ReaderPanel
 export const READER_CONTROL_REGULAR_DOCK_HEIGHT = 330;
 export const READER_CONTROL_TOP_BAR_EDGE_ACTION_SIZE = 44;
 const READER_CONTROL_HOME_TOP_ROW_HEIGHT = 198;
-const READER_CONTROL_CONTENT_PADDING_RIGHT = 13.56;
+// Symmetric outer margin matching the 13vp content inset: 38vp rail + 10vp
+// gutter = 48vp quick-content reserve, and the rail's right edge is flush
+// with the dock's right edge (13vp from the viewport edge on phones).
+const READER_CONTROL_CONTENT_PADDING_RIGHT = 13;
 
 export const READER_CONTROL_BRIGHTNESS_RAIL_WIDTH = 38;
 export const READER_CONTROL_BRIGHTNESS_RAIL_HEIGHT = READER_CONTROL_HOME_TOP_ROW_HEIGHT;
@@ -548,6 +551,9 @@ export class ReaderControlMotionFrameCache {
         frame.contentSurface.opacity = 0;
         frame.brightness.opacity = 0;
       } else {
+        // The home rail shares the content slot's top; QuickHome clamps its
+        // painted height to the left action/progress column so the rail never
+        // stands taller than the two cards beside it.
         frame.brightness.y = top;
         frame.brightness.height = height;
       }

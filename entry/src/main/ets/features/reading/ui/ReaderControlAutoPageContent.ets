@@ -503,12 +503,8 @@ export struct ReaderControlAutoPageContent {
     if (this.moreSheetMode || this.detailsOpen) {
       this.Details();
     } else if (this.sourceOnly === 'none') {
-      if (this.fixedIsland) {
-        this.Playback(false);
-      } else {
-        Stack() { this.Playback(false); }
-          .transition(TransitionEffect.OPACITY.animation(readerMotionAnimateParam('reader.module.layer', this.reducedMotion)));
-      }
+      Stack() { this.Playback(false); }
+        .transition(TransitionEffect.OPACITY.animation(readerMotionAnimateParam('reader.module.layer', this.reducedMotion)));
     } else {
       this.Playback(true);
     }

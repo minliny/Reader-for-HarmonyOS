@@ -1,6 +1,7 @@
 import { admitChapterPay, type ChapterPayDecision } from '../../../common/reading/ChapterPayActionPolicy';
 import { readCacheBookStatus, type CacheChapterStatus } from '../../../common/reading/RemoteReadingContract';
 import { encodeReaderDirectoryTargetProof, type ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof.ts';
+import { errorMessageOf } from '../../../common/ErrorMessage';
 import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
 import { AsyncSerialLane } from '../../../common/AsyncSerialLane';
 import { BookRequestNotDispatchedError } from '../../../common/BookRequestTypes';
@@ -1017,7 +1018,7 @@ export class MangaSessionController {
         if (item.tileIndex === 0) this.geometries.set(item.ordinal,
           { width: image.intrinsicWidth ?? image.width, height: image.intrinsicHeight ?? image.height, tileHeight: image.height });
       } catch (error) {
-        if (current()) attempt.error = error instanceof Error ? error.message : 'MANGA_IMAGE_FAILED';
+        if (current()) attempt.error = mangaErrorCodeOf(error);
       } finally { if (current()) this.onChange?.(); }
     })();
     attempt.pending = pending;
@@ -1149,24 +1150,84 @@ export class MangaSessionController {
   }
 }
 
+interface MangaCoreFailureDetails {
+  reason?: string;
+  category?: string;
+  storageReason?: string;
+}
+
+function mangaFailureDetailsOf(error: unknown): MangaCoreFailureDetails | undefined {
+  if (error === null || typeof error !== 'object') return undefined;
+  const raw = error as {
+    details?: JsonObject; error?: { details?: JsonObject };
+    event?: { error?: { details?: JsonObject } }; causeValue?: unknown;
+  };
+  const details = raw.event?.error?.details ?? raw.details ?? raw.error?.details;
+  if (details === undefined) {
+    if (raw.causeValue !== undefined && raw.causeValue !== error) return mangaFailureDetailsOf(raw.causeValue);
+    return undefined;
+  }
+  const result: MangaCoreFailureDetails = {};
+  const reason = details['reason'];
+  const category = details['category'];
+  const storageReason = details['storageReason'];
+  if (typeof reason === 'string') result.reason = reason;
+  if (typeof category === 'string') result.category = category;
+  if (typeof storageReason === 'string') result.storageReason = storageReason;
+  return result;
+}
+
+/** Preserve Core structured details when a failure crosses a string-only boundary. */
+export function mangaErrorCodeOf(error: unknown): string {
+  let base = error instanceof Error ? error.message : typeof error === 'string' ? error : errorMessageOf(error);
+  if (base.length === 0) base = 'MANGA_IMAGE_FAILED';
+  const details = mangaFailureDetailsOf(error);
+  const tokens: string[] = [];
+  const append = (value: string | undefined): void => {
+    if (value === undefined || value.length === 0) return;
+    if (base.indexOf(value) >= 0 || tokens.indexOf(value) >= 0) return;
+    tokens.push(value);
+  };
+  append(details?.reason);
+  append(details?.category);
+  append(details?.storageReason);
+  return tokens.length === 0 ? base : `${base} ${tokens.join(' ')}`;
+}
+
+export function mangaSourceUnavailable(code: string): boolean {
+  return /source_unavailable|source_not_found|source_disabled|sourcedisabled|unknown sourceid|disabled source|source missing|书源已停用或删除/i.test(code);
+}
+
 export function mangaUserError(code: string): string {
   const value = code.toLowerCase();
   if (/source_unavailable|source_not_found|source_disabled|sourcedisabled|cachedsessionunavailable|unknown sourceid|disabled source|source missing|书源已停用或删除/.test(value))
     return '当前书源已停用或删除，且本机没有可读缓存，请切换书源或恢复书源后重试。';
-  if (code === 'READING_IMAGE_AUTH_REQUIRED' || code === 'READING_IMAGE_ACCESS_DENIED')
+  if (value.includes('reading_image_auth_required') || value.includes('reading_image_access_denied'))
     return '书源需要登录或验证。请完成登录后重试图片。';
-  if (code === 'READING_IMAGE_SIGNATURE_EXPIRED' || code === 'READING_IMAGE_REPROCESS_REQUIRED')
+  if (/source_login_required|source_login_check_failed|source_auth_required/i.test(value))
+    return '书源需要登录或验证，请完成验证后重试。';
+  if (value.includes('reading_image_signature_expired') || value.includes('reading_image_reprocess_required'))
     return '图片链接或处理规则已更新，请联网后重新获取本章图片。';
-  if (code === 'MANGA_CACHE_STORAGE_FULL' || code === 'ENOSPC') return '存储空间不足，请释放空间后重试。';
-  if (code.includes('BUDGET') || code === 'MANGA_REGION_OUT_OF_RANGE') return '这张图片超出当前支持的大小或内存限制。';
-  if (code === 'MANGA_REGION_FORMAT_UNSUPPORTED' || code === 'MANGA_REGION_ANIMATION_UNSUPPORTED')
+  if (value.includes('manga_cache_storage_full') || value.includes('enospc')) return '存储空间不足，请释放空间后重试。';
+  if (value.includes('source_switch_pending')) return '正在处理换源，请在换源完成后重试。';
+  if (value.includes('source_switch_conflict')) return '换源状态发生冲突，请返回换源页面确认后重试。';
+  if (value.includes('catalog_publication_changed')) return '目录已更新，请重新打开书籍后重试。';
+  if (value.includes('reading_preparation_fence_rejected') || value.includes('preparation_stale'))
+    return '阅读准备状态已更新，请重新打开本章后重试。';
+  if (value.includes('library_write_scope_stale')) return '书库写入范围已变化，请重新打开书籍后重试。';
+  if (value.includes('resource_exhausted')) return '当前资源占用过高，请稍后重试。';
+  if (/\btimeout\b|timed out/.test(value)) return '请求超时，请检查网络后重试。';
+  if (/\bbusy\b/.test(value)) return '阅读服务正忙，请稍后重试。';
+  if (value.includes('budget') || value.includes('manga_region_out_of_range'))
+    return '这张图片超出当前支持的大小或内存限制。';
+  if (value.includes('manga_region_format_unsupported') || value.includes('manga_region_animation_unsupported'))
     return '当前支持静态 JPEG、PNG 和 WebP 漫画图片。';
-  if (code === 'REMOTE_READING_IMAGE_NOT_DOWNLOADED' || code === 'MANGA_REFRESH_REQUIRES_NETWORK')
+  if (value.includes('remote_reading_image_not_downloaded') || value.includes('manga_refresh_requires_network'))
     return '这张图片尚未下载，请联网后重新获取本章图片。';
-  if (code === 'MANGA_SESSION_CONTENT_CHANGED' || code === 'MANGA_SESSION_IDENTITY_MISMATCH')
+  if (value.includes('manga_session_content_changed') || value.includes('manga_session_identity_mismatch'))
     return '章节内容或书源已更新，请重新打开本章。';
-  if (code === 'MANGA_SOURCE_LOGIN_UNAVAILABLE') return '这个书源未提供登录入口，请检查书源配置或切换书源。';
-  if (code === 'MANGA_SOURCE_LOGIN_FORM_REQUIRED') return '请先在书源管理提交这个书源的登录表单，再重试图片。';
-  if (code === 'READING_IMAGE_RATE_LIMITED') return '书源请求过于频繁，请稍后重试。';
+  if (value.includes('manga_source_login_unavailable')) return '这个书源未提供登录入口，请检查书源配置或切换书源。';
+  if (value.includes('manga_source_login_form_required')) return '请先在书源管理提交这个书源的登录表单，再重试图片。';
+  if (value.includes('reading_image_rate_limited')) return '书源请求过于频繁，请稍后重试。';
   return '漫画暂时无法加载，请重试；仍失败时可尝试切换书源。';
 }

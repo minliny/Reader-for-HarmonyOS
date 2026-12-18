@@ -49,6 +49,8 @@ export struct ReaderDirectoryChapterRow {
   @Prop expandedLayout: boolean = false;
   @Prop currentChapterIndex: number = -1;
   @Prop variant: 'control' | 'standalone' = 'control';
+  /** Single tree-depth indent supplied by the navigation surface (vp). */
+  @Prop treeIndent: number = 0;
   @Prop chapterDownloadEnabled: boolean = false;
   @Prop bookmarkActionsEnabled: boolean = true;
   @Prop chapterStartBookmarkCreationEnabled: boolean = false;
@@ -104,16 +106,22 @@ export struct ReaderDirectoryChapterRow {
     return readerUiSymbol(this.entry.downloadState === 'completed' ? 'check' : 'download');
   }
 
+  private currentBarHeight(): number {
+    return Math.max(20, this.rowHeight - 16);
+  }
+
   build() {
-    Row() {
+    Stack({ alignContent: Alignment.TopStart }) {
       if (this.entry.index === this.currentChapterIndex) {
         Row()
           .width(3)
-          .height(Math.max(20, this.rowHeight - 16))
+          .height(this.currentBarHeight())
           .borderRadius(2)
           .backgroundColor(readerAppColor('TOK_READ_PRIMARY', this.scheme))
+          .position({ x: 0, y: Math.max(0, (this.rowHeight - this.currentBarHeight()) / 2) })
           .accessibilityLevel('no');
       }
+      Row() {
       Row({ space: 6 }) {
         Text(readerDirectoryChapterTitle(this.entry)).layoutWeight(1)
           .fontFamily(this.entry.index === this.currentChapterIndex ? READER_FONT_NOTO_SANS_SC_UI_MEDIUM : READER_FONT_NOTO_SANS_SC_UI_REGULAR)
@@ -132,8 +140,7 @@ export struct ReaderDirectoryChapterRow {
         }
       }.layoutWeight(1).height(this.rowHeight)
         .id(this.selectionFocusId)
-        .padding({ left: (this.entry.index === this.currentChapterIndex ? 10 : 12) +
-          Math.max(0, Math.min(3, (this.entry.level ?? 1) - 1)) * 10, right: 8 })
+        .padding({ left: 10 + this.treeIndent + (this.entry.index === this.currentChapterIndex ? 6 : 0), right: 8 })
         .responseRegion(readerActionTouchRegion('100%', '100%'))
         .attributeModifier(new ReaderActionAccessibility(
           this.entry.navigable === false ? '卷标题：' + this.entry.title : '打开章节：' + this.entry.title,
@@ -168,6 +175,7 @@ export struct ReaderDirectoryChapterRow {
           onAction: (): void => this.toggleBookmark(),
         });
       }
+      }.width('100%').height(this.rowHeight)
     }.width('100%').height(this.rowHeight)
       .attributeModifier(new ReaderPressFeedback(readerAppColor(this.entry.index === this.currentChapterIndex ?
         'TOK_READ_ACTIVE_SOFT' : 'app.surface.transparent', this.scheme), this.scheme, 0, 0, this.current(),

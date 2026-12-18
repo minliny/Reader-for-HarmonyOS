@@ -591,7 +591,9 @@ export struct SettingsPage {
         onReconcile: (generation: number): void => { if (this.current()) this.onReconcile(generation); },
         onSecondaryAction: (generation: number): void => { if (this.current()) this.onRetryAccepted(generation); } });
     }
-    if (route === 'settings-general' && (this.cacheCleanup?.operation.canRetry === true || this.cacheCleanup?.busy === true)) {
+    if (route === 'settings-general' && (this.cacheCleanup?.operation.canRetry === true ||
+      (this.cacheCleanup?.busy === true && (this.cacheCleanup?.operation.generation ?? 0) > 0 &&
+        (this.cacheCleanup?.confirmation === 'unknown' || this.cacheCleanup?.confirmation === 'undispatched')))) {
       ReaderRecoveryNotice({
         view: this.cacheRecovery(),
         tag: '缓存清理',

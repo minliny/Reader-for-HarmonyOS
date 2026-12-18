@@ -21,6 +21,7 @@ import { ReaderEditingScrollBinding } from '../../../ui/layout/ReaderEditingScro
 import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
+import { ReaderTransientToast } from '../../../ui/feedback/ReaderTransientToast';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { consumeReaderControlKeyboardBack } from '../../../ui/foundation/ReaderKeyboardBack';
@@ -1627,9 +1628,10 @@ export struct ReaderControlTtsContent {
     ReaderDialogSurface({
       specId: 'book-removal',
       containerWidthVp: $$.width,
+      // Keep the title centered across the full card width like the other
+      // book-removal dialogs; a header close button would reserve 44vp on the
+      // right and shift the centered title 22vp left.
       title: '确认删除在线 TTS',
-      showCloseButton: true,
-      closeEnabled: !this.busy,
       nativeId: 'reader-tts-delete-confirmation',
       actions: [
         new DialogActionView('cancel', '取消', 'default', !this.busy, true, 'reader-tts-delete-cancel'),
@@ -1670,7 +1672,15 @@ export struct ReaderControlTtsContent {
         if (this.field === 'manage') this.editingHost.refresh();
       },
       content: (width: number, height: number): void => { this.dialogContent({ width, height }); },
+      extraOverlay: (): void => { this.configToastOverlay(); },
     });
+  }
+
+  @Builder
+  private configToastOverlay() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      ReaderTransientToast({ priority: 20, bounded: true });
+    }.width('100%').height('100%').hitTestBehavior(HitTestMode.Transparent);
   }
 
   @Builder

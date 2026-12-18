@@ -1,5 +1,6 @@
 import { ReaderActionAccessibility } from '../../../ui/controls/ReaderActionAccessibility';
 import { readerAnimatePress, readerPressOpacity, readerPressPointer, readerPressScale } from '../../../ui/foundation/ReaderPressMotion';
+import { readerMotionAnimateParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
@@ -92,7 +93,8 @@ export struct ReaderControlModuleNavigation {
               readerFrostedInnerSurfaceColor('navPillBorder', this.appScheme) :
               readerAppColor('TOK_READ_STRIP_LINE', this.appScheme),
           })
-        .borderRadius(MODULE_CIRCLE_RADIUS);
+        .borderRadius(MODULE_CIRCLE_RADIUS)
+        .animation(readerMotionAnimateParam('app.navigation.pill', this.reduceMotion));
 
         Text(label)
           .width('100%')
@@ -113,7 +115,8 @@ export struct ReaderControlModuleNavigation {
           .textAlign(TextAlign.Center)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .accessibilityLevel('no');
+          .accessibilityLevel('no')
+          .animation(readerMotionAnimateParam('app.navigation.pill', this.reduceMotion));
       }
       .width('100%')
       .height('100%')

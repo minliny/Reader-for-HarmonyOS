@@ -39,6 +39,7 @@ import {
   readerLineHeightFp,
 } from '../../../ui/foundation/ReaderTypography';
 import { bookCoverDisplayUrl } from '../../../app/library/BookCoverDisplay';
+import { BookCoverFailureCache } from '../../../app/library/BookCoverFailureCache';
 import { NoCoverCover } from '../../../ui/patterns/NoCoverCover';
 import { SOURCE_SWITCH_VISUAL } from '../../../ui/patterns/SourceSwitchVisual';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
@@ -111,6 +112,7 @@ export struct SourceSwitchPanel {
   @Prop author: string = '';
   @Prop @Watch('resetCover') coverUrl: string = '';
   @State private coverFailed: boolean = false;
+  @State private failedCoverUrls: string[] = BookCoverFailureCache.snapshotUrls();
   @State private pressed: string = '';
   @State private press: ReaderPressTarget | undefined = undefined;
   private readonly rowPress = new ReaderDelayedRowPress((id: string): void => {
@@ -392,12 +394,26 @@ export struct SourceSwitchPanel {
     return readerScaledControlHeight(22, 16, this.fontScale);
   }
 
-  private resetCover(): void { this.coverFailed = false; }
+  private resetCover(): void {
+    this.coverFailed = false;
+    this.failedCoverUrls = BookCoverFailureCache.snapshotUrls();
+  }
+
+  private displayCoverUrl(): string | undefined {
+    const url = bookCoverDisplayUrl(this.coverUrl);
+    if (url === undefined || this.coverFailed || this.failedCoverUrls.includes(url)) return undefined;
+    return url;
+  }
 
   private coverFailure(attachment: number, scopeId: number): () => void {
     const url = this.coverUrl;
     return (): void => {
-      if (this.isCurrent(scopeId) && this.attachment === attachment && this.coverUrl === url) this.coverFailed = true;
+      const displayUrl = bookCoverDisplayUrl(url);
+      if (displayUrl !== undefined) BookCoverFailureCache.recordFailure(displayUrl);
+      if (this.isCurrent(scopeId) && this.attachment === attachment && this.coverUrl === url) {
+        this.coverFailed = true;
+        this.failedCoverUrls = BookCoverFailureCache.snapshotUrls();
+      }
     };
   }
 
@@ -626,10 +642,15 @@ export struct SourceSwitchPanel {
   private drawerHero($$: SourceSwitchScopeRef) {
     Row({ space: this.narrowDrawer() ? SOURCE_SWITCH_VISUAL.narrowBookGap : SOURCE_SWITCH_VISUAL.bookGap }) {
       Stack() {
-        if (!this.coverFailed && bookCoverDisplayUrl(this.coverUrl) !== undefined) {
-          Image(bookCoverDisplayUrl(this.coverUrl) ?? '')
+        if (this.displayCoverUrl() !== undefined) {
+          Image(this.displayCoverUrl() ?? '')
             .width(SOURCE_SWITCH_VISUAL.compactCoverWidth).height(SOURCE_SWITCH_VISUAL.compactCoverHeight)
             .objectFit(ImageFit.Cover).borderRadius(SOURCE_SWITCH_VISUAL.coverRadius)
+            .autoResize(true)
+            .sourceSize({
+              width: Math.max(1, Math.round(SOURCE_SWITCH_VISUAL.compactCoverWidth)),
+              height: Math.max(1, Math.round(SOURCE_SWITCH_VISUAL.compactCoverHeight)),
+            })
             .onError(this.coverFailure($$.attachment, $$.scopeId));
         } else {
           NoCoverCover({
@@ -639,7 +660,11 @@ export struct SourceSwitchPanel {
             cornerRadius: SOURCE_SWITCH_VISUAL.coverRadius,
           });
         }
-      }.width(SOURCE_SWITCH_VISUAL.compactCoverWidth).height(SOURCE_SWITCH_VISUAL.compactCoverHeight).borderRadius(SOURCE_SWITCH_VISUAL.coverRadius).clip(true);
+      }
+      .width(SOURCE_SWITCH_VISUAL.compactCoverWidth).height(SOURCE_SWITCH_VISUAL.compactCoverHeight)
+      .backgroundColor(readerAppColor(this.displayCoverUrl() !== undefined ? 'app.cover.placeholder' :
+        (this.contentKind === 'manga' ? 'app.cover.comicSurfaceStart' : 'app.cover.novelSurfaceStart'), this.appThemeScheme))
+      .borderRadius(SOURCE_SWITCH_VISUAL.coverRadius).clip(true);
 
       Column({ space: 2 }) {
         Text(this.bookTitle || '更换书源')

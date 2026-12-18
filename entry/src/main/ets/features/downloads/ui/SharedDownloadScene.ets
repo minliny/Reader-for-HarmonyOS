@@ -20,7 +20,8 @@ import { ReaderDialogHost } from '../../../ui/surfaces/ReaderDialogHost';
 import { DialogActionView, ReaderDialogSurface } from '../../../ui/surfaces/ReaderDialogSurface';
 import { newReaderLayoutModalId, publishReaderLayoutModal } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
 import { ReaderBottomSheet } from '../../../ui/surfaces/ReaderBottomSheet';
-import { ReaderBottomActionDock } from '../../../ui/surfaces/ReaderBottomActionDock';
+import { resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import { readerBottomSheetViewport } from '../../../ui/layout/ReaderOverlayGeometry';
 import { DownloadBookView, DownloadChapter } from '../application/DownloadCore';
 import type { SharedDownloadAction, SharedDownloadJob } from '../application/SharedDownloadCoordinator';
 import {
@@ -641,6 +642,14 @@ export struct SharedDownloadScene {
     return readerDynamicSurfaceWidth(460, width > 0 ? width : 390);
   }
 
+  private sheetContentWidth(): number {
+    const spec = resolveSheetSpec('download-sheet');
+    const viewportWidth = readerBottomSheetViewport(readerWindowMetrics()).viewport.width;
+    const sheetWidth = this.sheetWidth();
+    const resolvedWidth = viewportWidth > 0 ? Math.min(sheetWidth, viewportWidth) : sheetWidth;
+    return Math.max(0, resolvedWidth - 2 * spec.horizontalInset);
+  }
+
   private booksCurrent(): boolean { return this.current() && this.view.detailKey.length === 0; }
   private chaptersCurrent(): boolean { return this.current() && this.view.detailKey.length > 0; }
 
@@ -869,6 +878,7 @@ export struct SharedDownloadScene {
   sheetBody() {
     SharedDownloadSheetContent({
       sheet: this.sheet,
+      availableWidth: this.sheetContentWidth(),
       filterState: this.view.state,
       filterType: this.view.type,
       storage: this.paint.storage,
@@ -1046,18 +1056,17 @@ export struct SharedDownloadScene {
   private headerActions(): ReaderSecondaryAction[] {
     if (this.view.detailKey.length > 0) return [];
     if (!this.selecting) {
-      return [{ label: '管理', id: 'reader-download:manage', symbol: readerUiSymbol('check'),
+      return [{ label: '管理', id: 'reader-download:manage', symbol: readerUiSymbol('edit'),
         enabled: this.manageActionEnabled(), onAction: (): void => this.startSelection() }];
     }
     const cancel: ReaderSecondaryAction = {
-      label: '取消', id: 'reader-download:manage-cancel', borderless: true, enabled: this.manageActionEnabled(),
+      label: '取消', id: 'reader-download:manage-cancel', enabled: this.manageActionEnabled(),
       onAction: (): void => { if (this.current() && this.selecting) this.resetSelectionState(); },
     };
     if (this.systemFontScale >= 1.6) return [cancel];
     return [
       {
         label: this.selectAllLabel(), id: 'reader-download:select-all',
-        borderless: true,
         emphasized: this.allVisibleSelected(),
         enabled: this.selectAllActionEnabled(),
         onAction: (): void => { if (this.current() && this.selecting) this.toggleSelectAllBooks(); },
@@ -1107,24 +1116,13 @@ export struct SharedDownloadScene {
           this.openSelectedBooksActions();
         },
       });
-    }.width('100%').constraintSize({ maxWidth: 420 }).padding({ left: 16, right: 16 });
+    }.width('100%').constraintSize({ maxWidth: 420 });
   }
 
   @Builder
   private pageFooter() {
     if (this.view.detailKey.length === 0 && this.selecting) {
-      ReaderBottomActionDock({
-        scheme: this.scheme,
-        mode: 'floatingActionBar',
-        paddingTop: 12,
-        paddingBottom: 12,
-        paddingLeft: 16,
-        paddingRight: 16,
-        dockElevated: true,
-        content: (): void => { this.selectionDockContent(); },
-      }).transition(TransitionEffect.asymmetric(
-        TransitionEffect.OPACITY.animation(readerMotionAnimateParam('app.sheet.open', this.reduceMotion)),
-        TransitionEffect.OPACITY.animation(readerMotionAnimateParam('app.sheet.close', this.reduceMotion))));
+      this.selectionDockContent();
     }
   }
 

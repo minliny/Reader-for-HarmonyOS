@@ -9,9 +9,9 @@ import type { ReaderTtsPreferencesPatch, ReaderTtsVoiceOption } from '../../../c
 import {
   READER_CONTROL_DISMISS_MS,
   READER_CONTROL_EXPAND_MS,
+  READER_CONTROL_LAYER_SWITCH_MS,
   READER_CONTROL_MODULE_SWITCH_MS,
   READER_CONTROL_OPEN_MS,
-  READER_REDUCED_FADE_MS,
   READER_SHEET_CLOSE_MS,
   READER_SHEET_OPEN_MS,
 } from '../../../ui/foundation/ProductMotionTiming';
@@ -137,6 +137,7 @@ export class ReaderPlaybackAndControlController {
   private sourceSwitchFadeTimer: number = -1;
   private quickSearchScope: number = 0;
   private recoveryOpenGeneration: number = 0;
+  private recoverySelectionToken: number = 0;
 
   private get ttsCoordinatorValue(): ReaderTtsSessionCoordinator | undefined {
     return this.ttsBinding?.coordinator;
@@ -162,6 +163,7 @@ export class ReaderPlaybackAndControlController {
     if (launchPrep.intercepted) return;
     const current = this.ctx.renderState.chrome.controlSession;
     const dismissing = readerControlHostClosing(current) || current.transition?.kind === 'dismiss';
+    if (this.ctx.renderState.overlay.readerRecoveryRequested && !dismissing) this.retireRecovery();
     if (this.controlVisible() && !dismissing && page === undefined) return;
     if (page === undefined && !(dismissing ? this.readerInputIsCurrent() : this.isReaderPageInteractionEnabled())) return;
     if (!this.effects.beginControlOpen()) return;
@@ -238,16 +240,16 @@ export class ReaderPlaybackAndControlController {
         return true;
       }
     }
+    if (this.recoveryRequestCurrent()) {
+      this.retireRecovery();
+      return true;
+    }
     const back = backReaderControlHostSession(this.controlMotionSession(), this.controlTiming());
     if (back.consumed) {
       this.requestControlSession(back.state);
       return true;
     }
     if (this.controlVisible()) return true;
-    if (this.recoveryRequestCurrent()) {
-      this.retireRecovery();
-      return true;
-    }
     this.effects.requestExit();
     return true;
   }
@@ -304,7 +306,7 @@ export class ReaderPlaybackAndControlController {
       dismissDurationMs: readerMotionValueDurationMs(READER_CONTROL_DISMISS_MS, reduced),
       morphDurationMs: readerMotionValueDurationMs(READER_CONTROL_EXPAND_MS, reduced),
       navigateDurationMs: readerMotionValueDurationMs(READER_CONTROL_MODULE_SWITCH_MS, reduced),
-      layerDurationMs: readerMotionValueDurationMs(READER_REDUCED_FADE_MS, reduced),
+      layerDurationMs: readerMotionValueDurationMs(READER_CONTROL_LAYER_SWITCH_MS, reduced),
       directSheetDurationMs: readerMotionValueDurationMs(READER_SHEET_OPEN_MS, reduced),
       directSheetCloseDurationMs: readerMotionValueDurationMs(READER_SHEET_CLOSE_MS, reduced),
       fixedIsland: true,
@@ -320,7 +322,7 @@ export class ReaderPlaybackAndControlController {
   }
 
   recoveryInputIsCurrent(): boolean {
-    return this.isControlInputEnabled() && !this.ctx.route.sourceSwitchPresentationVisible();
+    return this.isControlInputEnabled() && !this.ctx.route.sourceSwitchPresentationVisible() && !this.controlVisible();
   }
 
   isReaderPageInteractionEnabled(): boolean {
@@ -347,7 +349,9 @@ export class ReaderPlaybackAndControlController {
     this.ctx.renderState.chrome.sessionControlClosing = closing;
   }
 
-  openReplaceRecovery(_generation: number): void {
+  openReplaceRecovery(generation: number): void {
+    const view = this.ctx.renderState.overlay.replaceRecovery;
+    if (!view.visible || generation !== view.generation) return;
     this.openControl('quickReplace');
   }
 
@@ -1116,13 +1120,16 @@ export class ReaderPlaybackAndControlController {
     }
   }
 
-  retryTtsConfigurationRecovery(): void {
-    if (!this.recoveryInputIsCurrent()) return;
+  retryTtsConfigurationRecovery(generation: number): void {
+    const view = this.ctx.renderState.overlay.ttsConfigurationRecovery;
+    if (!this.recoveryInputIsCurrent() || !view.visible || !view.canRetry || generation !== view.generation) return;
     void this.ttsConfigHostValue?.reconcilePending().catch((error: Error): void => this.logTtsFailure('configuration confirmation', error));
   }
 
-  retryTtsPreferences(): void {
-    if (this.recoveryInputIsCurrent()) this.ttsPreferences?.retryPending();
+  retryTtsPreferences(generation: number): void {
+    const view = this.ctx.renderState.overlay.ttsPreferencesRecovery;
+    if (!this.recoveryInputIsCurrent() || !view.visible || !view.canRetry || generation !== view.generation) return;
+    this.ttsPreferences?.retryPending();
   }
 
   changeTtsEngine(engine: string): Promise<void> {
@@ -1236,19 +1243,25 @@ export class ReaderPlaybackAndControlController {
 
   // ---- Recovery Overlay ----
 
-  openRecovery(_identity: string): void {
+  openRecovery(identity: string): void {
+    const route = this.ctx.route;
+    const overlay = this.ctx.renderState.overlay;
+    if (identity !== `reader-recovery:${route.sourceId()}:${route.bookId()}`) return;
+    const bookmarkRecovery = route.bookmarkRecovery();
+    const eligible = overlay.readerRecoveryView.visible || overlay.readerSettingsRecovery.visible ||
+      overlay.appearanceSaveRecovery.visible || overlay.ttsPreferencesRecovery.visible ||
+      overlay.ttsConfigurationRecovery.visible || overlay.replaceRecovery.visible ||
+      bookmarkRecovery.bookmarks.visible || bookmarkRecovery.offline.visible ||
+      bookmarkRecovery.originalBookmarks !== undefined;
+    if (!eligible) return;
+    if (this.controlVisible()) this.dismissControlShell();
+    this.recoverySelectionToken = this.ctx.route.chapterSelectionToken();
     this.recoveryOpenGeneration += 1;
-    this.ctx.renderState.overlay.readerRecoveryRequested = true;
+    overlay.readerRecoveryRequested = true;
   }
 
   retireRecovery(): void {
     this.ctx.renderState.overlay.readerRecoveryRequested = false;
-    this.ctx.renderState.overlay.readerRecoveryView = {
-      message: '',
-      visible: false,
-      canRetry: false,
-      generation: this.ctx.renderState.overlay.readerRecoveryView.generation + 1,
-    };
   }
 
   recoveryRequestCurrent(): boolean {
@@ -1264,21 +1277,34 @@ export class ReaderPlaybackAndControlController {
     return Math.max(120, layout.viewportHeight - layout.contentBottom - layout.contentTop);
   }
 
-  retryReading(): void {
+  retryReading(generation?: number): void {
+    if (generation !== undefined) {
+      const view = this.ctx.renderState.overlay.readerRecoveryView;
+      if (!view.visible || !view.canRetry || generation !== view.generation) return;
+    }
     this.retireRecovery();
     this.effects.retryEntry();
   }
 
-  reconcileBookmarksRecovery(generation: number, presentation: string, continuing: boolean = false): void {
+  reconcileBookmarksRecovery(generation: number, presentation: string, continuing: boolean = false,
+    selectionToken?: number): void {
     const recovery = this.ctx.route.bookmarkRecovery();
-    if (!this.recoveryInputIsCurrent() || recovery.presentationId !== presentation || recovery.bookmarks.generation !== generation) return;
+    const bookmarksCurrent = recovery.bookmarks.visible && recovery.bookmarks.generation === generation;
+    const originalCurrent = recovery.originalBookmarks !== undefined && recovery.originalBookmarks.generation === generation;
+    const presentedSelection = selectionToken ?? this.recoverySelectionToken;
+    if (!this.recoveryInputIsCurrent() || recovery.presentationId !== presentation ||
+      (!bookmarksCurrent && !originalCurrent) || presentedSelection !== this.ctx.route.chapterSelectionToken()) return;
     if (continuing) this.ctx.route.onContinueBookmarks(generation, presentation);
     else this.ctx.route.onReconcileBookmarks(generation, presentation);
   }
 
-  reconcileOfflineRecovery(generation: number, presentation: string, continuing: boolean = false): void {
+  reconcileOfflineRecovery(generation: number, presentation: string, continuing: boolean = false,
+    selectionToken?: number): void {
     const recovery = this.ctx.route.bookmarkRecovery();
-    if (!this.recoveryInputIsCurrent() || recovery.presentationId !== presentation || recovery.offline.generation !== generation) return;
+    const presentedSelection = selectionToken ?? this.recoverySelectionToken;
+    if (!this.recoveryInputIsCurrent() || recovery.presentationId !== presentation ||
+      !recovery.offline.visible || recovery.offline.generation !== generation ||
+      presentedSelection !== this.ctx.route.chapterSelectionToken()) return;
     if (continuing) this.ctx.route.onContinueOffline(generation, presentation);
     else this.ctx.route.onReconcileOffline(generation, presentation);
   }

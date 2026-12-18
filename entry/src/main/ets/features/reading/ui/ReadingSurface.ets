@@ -102,9 +102,9 @@ export struct ReadingSurface {
   /** UI-owned persisted appearance snapshot; no business/content state lives here. */
   @Prop appearance: ReaderAppearanceSnapshot = createDefaultReaderAppearanceSnapshot();
   @Prop facingChapter: ReaderFacingChapter | undefined = undefined;
-  @Prop ttsHighlightStart: number | undefined = undefined;
+  @Prop @Watch('onHighlightContentChanged') ttsHighlightStart: number | undefined = undefined;
   @Prop ttsHighlightEnd: number | undefined = undefined;
-  @Prop autoPageHighlightStart: number | undefined = undefined;
+  @Prop @Watch('onHighlightContentChanged') autoPageHighlightStart: number | undefined = undefined;
   @Prop autoPageHighlightEnd: number | undefined = undefined;
   /** Per-gap full-page adjustment; zero for short/image-ending pages. */
   @Prop bottomJustifyGap: number = 0;
@@ -302,12 +302,21 @@ export struct ReadingSurface {
   }
 
   private usesHighlightCanvas(): boolean {
-    return this.staticSnapshotId.length > 0 || (!this.snapshotSynchronousImages &&
-      this.renderFragments().some((fragment: ReadingSurfacePageFragment): boolean => fragment.nativeParagraph !== undefined));
+    return this.ttsHighlightStart !== undefined || this.autoPageHighlightStart !== undefined;
   }
 
   private onHighlightContentChanged(): void {
-    if (!this.usesHighlightCanvas()) this.highlightCanvasReady = false;
+    if (!this.usesHighlightCanvas()) {
+      this.highlightCanvasReady = false;
+      this.highlightMeasurements = [];
+      this.highlightRects.clear();
+      if (this.highlightPublished.length > 0) {
+        this.highlightPublished = [];
+        this.highlightPublishWidth = -1;
+        this.highlightPublishHeight = -1;
+        this.onDynamicHighlights(this.highlightTextureIdentity, []);
+      }
+    }
     this.scheduleDynamicHighlights();
   }
 

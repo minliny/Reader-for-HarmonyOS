@@ -12,6 +12,7 @@ import { LOCAL_SOURCE_ID, type LocalReadingTocEntry } from '../../../common/read
 import type { RemoteContentVerdict, RemoteReadingFailureKind } from '../../../common/reading/RemoteContentAdmission';
 import type { RemoteReadingBookSeed, RemoteReadingEntryInput, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
 import type { RemoteChapterCacheRefreshError } from '../../../common/reading/RemoteReadingErrors';
+import { RemoteReadingGatewayError } from '../../../common/reading/RemoteReadingContract';
 import { readingEntrySeedForContentKind, readingSessionForCommittedSource } from './ReadingEntryDto';
 import { remoteReadingEntryKind, remoteShelfDetailInput, type ReadingBookDetail } from '../../../common/reading/ReadingBookDetail';
 import type { MangaDownloadAction, MangaDownloadActionId } from '../../../common/MangaDownloadContracts';
@@ -792,7 +793,14 @@ export class ReadingEntryPresentation {
       this.clearRecoveryConsent();
       void work.catch((failure: Error): void => {
         if (!current()) return;
-        ports.feedback(readingFailureHint(diagnosticCodeOf(errorMessageOf(failure)), remoteReadingFailureKindOf(failure)), current);
+        const gatewayFailure = failure instanceof RemoteReadingGatewayError ? failure : undefined;
+        const publicationFailure = gatewayFailure?.diagnostic?.chapterPublicationFailure;
+        const recoveryHint = gatewayFailure?.diagnostic?.recoveryHint;
+        const kind = remoteReadingFailureKindOf(failure);
+        ports.feedback(readingFailureHint(diagnosticCodeOf(errorMessageOf(failure)), kind, publicationFailure, recoveryHint), current);
+        if (publicationFailure === 'SOURCE_SWITCH_POSITION_PROTECTION' ||
+          kind === 'SOURCE_UNAVAILABLE' || kind === 'LOCAL_BOOK_UNMATERIALIZED' ||
+          gatewayFailure?.code === 'nonTextChapter') return;
         // The one-shot action retires before dispatch. A failed attempt
         // exposes the same exact decision again.
         void this.chooseCachedChapterRefresh(error, current, ports);
@@ -902,7 +910,10 @@ export class ReadingEntryPresentation {
       projected.set(entry.index, entry);
     }
     const book = this.book;
-    if (book !== undefined && this.toc.length === 0 && entries.length > 0) {
+    if (book !== undefined && (this.toc.length === 0 || entries.length > this.toc.length) && entries.length > 0) {
+      // The first-frame navigation window is a subset of the book. A larger
+      // admitted directory is the full catalog and must replace it instead of
+      // being dropped by the equal-length title projection below.
       this.toc = entries;
       this.loadingMessage = '';
       this.catalogBusy = false;

@@ -28,10 +28,21 @@ export const WEBDAV_INVALID_BACKUP: string = '此 WebDAV 配置备份损坏、�
 export const WEBDAV_RESTORE_PENDING: string = '上一次恢复仍待核对，请完成已有恢复后再执行新操作';
 export const WEBDAV_CANCELLED: string = '已取消 WebDAV 操作';
 export const WEBDAV_FAILURE: string = '操作未完成，请核对当前配置或已有恢复记录';
+export const WEBDAV_THEME_LEGACY_SCHEME_UNAVAILABLE: string = '备份中的旧主题无法确认显示方案，请重新选择主题后重试';
+export const WEBDAV_STORAGE_APPLY_NOT_CONFIRMED: string = '本机配置写入尚未确认，请稍后重试';
+export const WEBDAV_BUSY: string = '同步服务正忙，请稍后重试';
+export const WEBDAV_TIMEOUT: string = '同步请求超时，请检查网络后重试';
+export const WEBDAV_RESOURCE_EXHAUSTED: string = '当前资源占用过高，请稍后重试';
+
+export interface WebDavHttpEventErrorDetails {
+  reason?: string;
+  code?: string;
+}
 
 export interface WebDavHttpEventError {
   code?: string;
   message?: string;
+  details?: WebDavHttpEventErrorDetails;
 }
 
 export interface WebDavHttpEventPayload {
@@ -222,17 +233,46 @@ export const DEFAULT_SYNC_SNAPSHOT: SyncSnapshot = {
   statusMessage: '',
 };
 
+function webDavDiagnosticMessage(code: string | undefined, text: string | undefined): string | undefined {
+  const upperCode = typeof code === 'string' ? code.toUpperCase() : '';
+  if (upperCode === 'BUSY') return WEBDAV_BUSY;
+  if (upperCode === 'TIMEOUT') return WEBDAV_TIMEOUT;
+  if (upperCode === 'RESOURCE_EXHAUSTED') return WEBDAV_RESOURCE_EXHAUSTED;
+  if (typeof text !== 'string' || text.length === 0) return undefined;
+  const upper = text.toUpperCase();
+  if (upper.includes('THEME_LEGACY_SCHEME_UNAVAILABLE')) return WEBDAV_THEME_LEGACY_SCHEME_UNAVAILABLE;
+  if (upper.includes('STORAGEAPPLYNOTCONFIRMED') || upper.includes('STORAGE_APPLY_NOT_CONFIRMED')) {
+    return WEBDAV_STORAGE_APPLY_NOT_CONFIRMED;
+  }
+  if (upper.includes('RESOURCE_EXHAUSTED')) return WEBDAV_RESOURCE_EXHAUSTED;
+  if (upper.includes('TIMEOUT')) return WEBDAV_TIMEOUT;
+  if (/\bBUSY\b/.test(upper)) return WEBDAV_BUSY;
+  return undefined;
+}
+
 /** Project only finite messages. Raw native and HTTP errors can contain secrets. */
 export function syncFailureMessage(error: unknown): string {
-  if (error instanceof Error && [
-    WEBDAV_AUTH_FAILED, WEBDAV_READBACK_FAILED, WEBDAV_RETENTION_UNOWNED, WEBDAV_PROVIDER_CHANGED, WEBDAV_NOT_CONFIGURED,
-    WEBDAV_EMPTY, WEBDAV_INVALID_BACKUP, WEBDAV_RESTORE_PENDING, WEBDAV_CANCELLED,
-    '请设置独立的备份加密密码', '安全配置中没有备份加密密码',
-  ].includes(error.message)) return error.message;
+  if (error instanceof Error) {
+    const diagnostic = webDavDiagnosticMessage(undefined, error.message);
+    if (diagnostic !== undefined) return diagnostic;
+    if ([
+      WEBDAV_AUTH_FAILED, WEBDAV_READBACK_FAILED, WEBDAV_RETENTION_UNOWNED, WEBDAV_PROVIDER_CHANGED, WEBDAV_NOT_CONFIGURED,
+      WEBDAV_EMPTY, WEBDAV_INVALID_BACKUP, WEBDAV_RESTORE_PENDING, WEBDAV_CANCELLED,
+      '请设置独立的备份加密密码', '安全配置中没有备份加密密码',
+    ].includes(error.message)) return error.message;
+  }
   if (error === null || typeof error !== 'object') return WEBDAV_FAILURE;
   const event = (error as WebDavHttpEventEnvelope).event;
-  const failure = event?.error;
+  const failure = event?.error ?? (error as WebDavHttpEventError);
   if (failure?.code === 'CANCELLED') return WEBDAV_CANCELLED;
+  const diagnostic = webDavDiagnosticMessage(failure?.code,
+    typeof failure?.message === 'string' ? failure.message : failure?.details?.reason);
+  if (diagnostic !== undefined) return diagnostic;
+  const detailReason = typeof failure?.details?.reason === 'string' ? failure.details.reason : undefined;
+  if (detailReason !== undefined) {
+    const reasonDiagnostic = webDavDiagnosticMessage(undefined, detailReason);
+    if (reasonDiagnostic !== undefined) return reasonDiagnostic;
+  }
   if (failure?.code === 'INVALID_PARAMS' &&
     failure.message === 'WebDAV directory contains no Reader storage backup') return WEBDAV_EMPTY;
   if (failure?.code === 'INVALID_PARAMS' && typeof failure.message === 'string' &&

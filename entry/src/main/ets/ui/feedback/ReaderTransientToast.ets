@@ -1,4 +1,5 @@
 import { readerKeyboardHostBottom } from '../layout/ReaderKeyboardGeometry';
+import { readerFloatingTabOccupiedHeight } from '../layout/ReaderFloatingBarMetrics';
 import { readerLayoutCarrierResponseRegion } from '../layout/ReaderPageNativeAttributes';
 import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
 import { readerInteractiveSafeBottom, readerInteractiveSafeLeft, readerInteractiveSafeRight } from '../foundation/ReaderWindowMetrics';
@@ -27,6 +28,11 @@ import {
   type ReaderTransientToastState,
 } from './ReaderTransientFeedback';
 
+const TRANSIENT_TOAST_MIN_BOTTOM_OFFSET_VP = 98;
+const TRANSIENT_TOAST_DOCK_ACTION_HEIGHT_VP = 44;
+const TRANSIENT_TOAST_DOCK_VERTICAL_PADDING_VP = 24;
+const TRANSIENT_TOAST_CLEARANCE_GAP_VP = 12;
+
 /**
  * App-owned short feedback surface.
  *
@@ -41,6 +47,7 @@ export struct ReaderTransientToast {
   @Prop priority: number = 0;
   @Prop bounded: boolean = false;
   @Prop bottomOffset: number = 0;
+  @Prop route: string = '';
   @StorageProp(READER_TRANSIENT_HOST_STORAGE_KEY) @Watch('toastChanged') private activeHost: number = 0;
   private hostId: number = -1;
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
@@ -290,13 +297,30 @@ export struct ReaderTransientToast {
     };
   }
 
+  private routeBottomClearance(): number {
+    if (this.route.length === 0) return 0;
+    const metrics = readerWindowMetrics();
+    const safeBottom = readerInteractiveSafeBottom(metrics, false);
+    const tabBar = readerFloatingTabOccupiedHeight(metrics) + TRANSIENT_TOAST_CLEARANCE_GAP_VP;
+    const bottomDock = TRANSIENT_TOAST_DOCK_ACTION_HEIGHT_VP + TRANSIENT_TOAST_DOCK_VERTICAL_PADDING_VP +
+      safeBottom + TRANSIENT_TOAST_CLEARANCE_GAP_VP;
+    let clearance = Math.max(TRANSIENT_TOAST_MIN_BOTTOM_OFFSET_VP, tabBar);
+    if (this.route === 'detail' || this.route === 'downloads' || this.route === 'bookshelfMultiSelect' ||
+      this.route === 'source' || this.route === 'sourceTools') {
+      clearance = Math.max(clearance, bottomDock);
+    }
+    return clearance;
+  }
+
   private toastBottomInset(): number {
     if (this.bounded) return this.bottomOffset > 0 ? this.bottomOffset : 16;
-    if (this.metricsRevision < 0) return this.bottomOffset > 0 ? this.bottomOffset : 52;
+    const routeClearance = this.routeBottomClearance();
+    const minimum = Math.max(52, routeClearance);
+    if (this.metricsRevision < 0) return this.bottomOffset > 0 ? Math.max(this.bottomOffset, routeClearance) : minimum;
     const metrics = readerWindowMetrics();
     const height = this.editingHostHeight >= 0 ? this.editingHostHeight : metrics.windowRect.height;
     const keyboardLift = height - readerKeyboardHostBottom(metrics, this.editingHostY, height) + 16;
-    return this.bottomOffset > 0 ? Math.max(this.bottomOffset, keyboardLift) : Math.max(52, keyboardLift);
+    return this.bottomOffset > 0 ? Math.max(this.bottomOffset, keyboardLift) : Math.max(minimum, keyboardLift);
   }
 
   private syncToast(): void {

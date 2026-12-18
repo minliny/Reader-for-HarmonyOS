@@ -7,7 +7,13 @@ export type InteractiveBrowserExecutor = (
   title: string,
   requestId?: number,
   subresourceUrls?: string[],
+  timeoutMs?: number,
 ) => Promise<JsonObject>;
+
+function resolveInteractiveTimeoutMs(params: JsonObject): number | undefined {
+  const value = params['timeoutMs'];
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : undefined;
+}
 
 export type InteractiveUrlHostnameParser = (targetUrl: string) => string;
 
@@ -60,8 +66,22 @@ export async function executeBrowserInteractiveCapability(
     ? titleValue
     : '书源登录 / 验证';
   const profileId = resolveInteractiveProfileId(params, normalizedUrl, parseHostname);
-  const result = await openInteractive(normalizedUrl, profileId, title, requestId,
-    approvedInteractiveSubresourceUrls(params['subresourceUrls']));
+  const subresourceUrls = approvedInteractiveSubresourceUrls(params['subresourceUrls']);
+  const timeoutMs = resolveInteractiveTimeoutMs(params);
+  if (params['awaitCompletion'] === false) {
+    // java.startBrowser must not hold the Core JS thread until the user closes
+    // the interactive browser. Surface only synchronous admission failures and
+    // absorb later rejection so a fire-and-forget launch cannot go unhandled.
+    let pending: Promise<JsonObject>;
+    try {
+      pending = openInteractive(normalizedUrl, profileId, title, requestId, subresourceUrls, timeoutMs);
+    } catch (error) {
+      throw error as Error;
+    }
+    void pending.catch((): void => {});
+    return { accepted: true, completed: false };
+  }
+  const result = await openInteractive(normalizedUrl, profileId, title, requestId, subresourceUrls, timeoutMs);
   const response: JsonObject = {
     accepted: true,
     completed: true,
@@ -86,7 +106,7 @@ export async function executeCaptchaVerifyCapability(
   const normalizedUrl = imageUrl.trim();
   const profileId = resolveInteractiveProfileId(params, normalizedUrl, parseHostname);
   const result = await openInteractive(normalizedUrl, profileId, '验证码', requestId,
-    approvedInteractiveSubresourceUrls(params['subresourceUrls']));
+    approvedInteractiveSubresourceUrls(params['subresourceUrls']), resolveInteractiveTimeoutMs(params));
   const rawCode = typeof result['code'] === 'string' ? result['code'] : '';
   const code = rawCode.trim();
   if (code.length === 0) {

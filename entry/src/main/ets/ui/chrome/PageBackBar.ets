@@ -399,7 +399,7 @@ export struct PageBackBar {
   private framed(): boolean { return this.effectiveFloating() || this.variant === 'download'; }
   private multilineTitle(): boolean { return this.variant === 'standard'; }
   private usesSharedTextActions(): boolean {
-    return this.secondaryContract() && this.trailing !== undefined && this.secondaryActions.length > 0 &&
+    return this.secondaryContract() && this.secondaryActions.length > 0 &&
       this.secondaryActions.every((action: ReaderSecondaryAction): boolean => action.symbol === undefined);
   }
 

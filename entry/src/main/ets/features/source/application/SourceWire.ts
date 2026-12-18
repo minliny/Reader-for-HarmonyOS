@@ -68,6 +68,15 @@ export function optionalString(value: JsonObject, key: string): string | undefin
   return candidate;
 }
 
+function normalizedLoginUrl(value: JsonObject, key: string): string | undefined {
+  const candidate = optionalString(value, key);
+  if (candidate === undefined) {
+    return undefined;
+  }
+  const trimmed = candidate.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
 export function requireObject(value: unknown, label: string): JsonObject {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
     throw new Error(`${label} must be an object`);
@@ -132,7 +141,7 @@ export function decodeSourceLoginInspection(rawData: unknown, expectedSourceId: 
     sourceId: returnedSourceId,
     mode: mode as SourceLoginInspection['mode'],
     fields,
-    loginUrl: optionalString(data, 'loginUrl'),
+    loginUrl: normalizedLoginUrl(data, 'loginUrl'),
   };
 }
 
@@ -207,7 +216,7 @@ export function decodeSourceList(
     const name = optionalString(source, 'name');
     const baseUrl = optionalString(source, 'baseUrl');
     const rawBookSource = source['bookSource'];
-    let loginUrl: string | undefined = optionalString(source, 'loginUrl');
+    let loginUrl: string | undefined = normalizedLoginUrl(source, 'loginUrl');
     let group: string | undefined = undefined;
     const topLevelGroup = optionalString(source, 'bookSourceGroup');
     if (topLevelGroup !== undefined && topLevelGroup.trim().length > 0) {
@@ -217,7 +226,7 @@ export function decodeSourceList(
     if (rawBookSource !== null && typeof rawBookSource === 'object' && !Array.isArray(rawBookSource)) {
       const bookSource = rawBookSource as JsonObject;
       if (loginUrl === undefined) {
-        loginUrl = optionalString(bookSource, 'loginUrl');
+        loginUrl = normalizedLoginUrl(bookSource, 'loginUrl');
       }
       if (group === undefined) {
         const sourceGroup = optionalString(bookSource, 'bookSourceGroup');

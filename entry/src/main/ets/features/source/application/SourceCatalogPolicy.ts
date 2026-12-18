@@ -511,7 +511,7 @@ export function sourceRowActionEligibility(
     case 'edit':
       return { visible: true, enabled: writable, label: '编辑规则' };
     case 'login': {
-      const visible = source.loginUrl !== undefined;
+      const visible = source.loginUrl !== undefined && source.loginUrl.trim().length > 0;
       return { visible, enabled: visible && writable, label: '登录认证' };
     }
     case 'moveGroup': {

@@ -27,7 +27,7 @@ export const FEATURE_DOMAINS = new Map([
     hostDomains: ['bookshelf', 'contracts', 'detail-reading', 'navigation-geometry', 'search', 'settings-sync-rss', 'source-management', 'source-switch'],
     vmJourneys: ['J2', 'J6', 'J7', 'J12', 'J13'],
   }],
-  ['sync', { hostDomains: ['settings-sync-rss'], vmJourneys: ['J7', 'J8', 'J14'] }],
+  ['sync', { hostDomains: ['detail-reading', 'settings-sync-rss', 'source-management'], vmJourneys: ['J7', 'J8', 'J14'] }],
 ]);
 
 export const SCANNER_INSTANTIATION_LIMIT = 300;

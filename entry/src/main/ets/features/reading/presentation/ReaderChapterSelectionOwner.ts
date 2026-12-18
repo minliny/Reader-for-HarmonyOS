@@ -1,4 +1,7 @@
 import type { LocalReadingProgressState } from '../../../common/reading/LocalReadingFlowTypes';
+import { errorMessageOf } from '../../../common/ErrorMessage';
+import { remoteReadingFailureKindOf } from '../../../common/reading/RemoteContentAdmission';
+import { RemoteReadingGatewayError } from '../../../common/reading/RemoteReadingContract';
 import type { ReadingSessionChapter } from '../application/ReadingChapterWindow';
 import type { RemoteReadingPositionContext } from '../../../common/reading/RemoteReadingPositionMigration';
 import {
@@ -56,6 +59,16 @@ export interface ReaderChapterSelectionScope {
   selectionToken: number;
 }
 
+/** Stale position/processing context and missing old chapter recover only
+ * through Core's explicit force_refresh path. */
+function selectionFailureRequiresRefresh(error: Error): boolean {
+  if (remoteReadingFailureKindOf(error) === 'POSITION_CONTEXT_STALE') return true;
+  if (error instanceof RemoteReadingGatewayError && error.category === 'POSITION_CONTEXT_STALE') return true;
+  const message = errorMessageOf(error).toLowerCase();
+  return message.includes('position_context_stale') || message.includes('processing_context_stale') ||
+    message.includes('old_chapter_missing');
+}
+
 export interface ReaderChapterSelectionDispatch {
   prepare(request: ReaderDeferredChapterSelection): boolean;
   scope(): ReaderChapterSelectionScope;
@@ -101,6 +114,7 @@ export class ReaderChapterSelectionOwner<Display, Origin extends Display, Candid
   private retainedOrigin: Origin | undefined = undefined;
   private measuredTarget: Candidate | undefined = undefined;
   private retryRequest: ReaderDeferredChapterSelection | undefined = undefined;
+  private failureRequiresRefresh: boolean = false;
   private reconciling: boolean = false;
   private readonly dispatch: ReaderChapterSelectionDispatch;
   private readonly presentation: ReaderChapterSelectionPresentation<Display, Origin>;
@@ -120,11 +134,13 @@ export class ReaderChapterSelectionOwner<Display, Origin extends Display, Candid
   reset(): void {
     this.retireDisplays();
     this.retryRequest = undefined;
+    this.failureRequiresRefresh = false;
     this.reconciling = false;
   }
 
   select(request: ReaderDeferredChapterSelection): void {
     if (!this.dispatch.prepare(request)) return;
+    this.failureRequiresRefresh = false;
     const scope = this.dispatch.scope();
     const proof = request.positionContext?.directoryTargetProof;
     const hasExactProof = proof !== undefined && proof.sourceId === scope.sourceId &&
@@ -218,6 +234,7 @@ export class ReaderChapterSelectionOwner<Display, Origin extends Display, Candid
     const ticket = this.activeTicket;
     if (ticket === undefined || ticket.lifecycleToken !== lifecycleToken ||
       !readerControlSelectionOwnsReading(ticket, this.dispatch.owner())) return false;
+    this.failureRequiresRefresh = selectionFailureRequiresRefresh(error);
     if (this.reconciling) return true;
     // Retire failed continuations while preserving both displays for exact Core readback.
     const selectionToken = this.dispatch.nextSelection();
@@ -289,6 +306,7 @@ export class ReaderChapterSelectionOwner<Display, Origin extends Display, Candid
     // using a non-refresh retry so a layout failure cannot replay forceRefresh.
     const context: RemoteReadingPositionContext = { bodyVersion: stored.bodyVersion, processingVersion: stored.processingVersion,
       anchors: [{ id: 'requested', offset: stored.chapterOffset }] };
+    this.failureRequiresRefresh = false;
     this.retryRequest = new ReaderDeferredChapterSelection(stored.chapterIndex, stored.chapterOffset, false, retry.stopTts,
       undefined, retry.controlOwnerRevision, retry.closeControlOnCommit, false, context);
     await this.presentation.reopenRefreshed(ticket, stored, context);
@@ -310,7 +328,12 @@ export class ReaderChapterSelectionOwner<Display, Origin extends Display, Candid
 
   private retry(ticket: ReaderControlSelectionTicket | undefined, request: ReaderDeferredChapterSelection | undefined): boolean {
     if (ticket === undefined || request === undefined || !readerControlSelectionOwnsReading(ticket, this.dispatch.owner())) return false;
-    this.select(request);
+    const refreshed = this.failureRequiresRefresh && !request.refreshContent
+      ? new ReaderDeferredChapterSelection(request.chapterIndex, request.chapterOffset, request.requireChapterStart,
+        request.stopTts, request.requestedProgress, request.controlOwnerRevision, request.closeControlOnCommit,
+        true, request.positionContext, request.ttsOwner)
+      : request;
+    this.select(refreshed);
     return true;
   }
 }

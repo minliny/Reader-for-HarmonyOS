@@ -399,7 +399,7 @@ test('control expansion moves the brightness rail offscreen and hides it in full
   assert.equal(quick.navigation.y, 659);
   assert.equal(quick.navigation.opacity, 1);
   assert.equal(quick.brightness.width, 38);
-  approx(bounds.width - quick.brightness.x - quick.brightness.width, 13.56);
+  approx(bounds.width - quick.brightness.x - quick.brightness.width, 13);
   assert.equal(quick.brightness.y, 435);
 
   assert.equal(full.shell.y, 0);

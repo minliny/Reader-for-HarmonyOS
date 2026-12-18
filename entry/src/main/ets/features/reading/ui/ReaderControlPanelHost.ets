@@ -676,7 +676,8 @@ export struct ReaderControlPanel {
   @Builder
   private MoreDetailsSheet(generation: number, scene: ReaderControlPanelModuleScene) {
     ReaderBottomSheet({
-      visible: this.moreSheetVisible, drainPendingClose: true, specId: 'reader-control-details', scheme: this.appScheme,
+      visible: this.moreSheetVisible, drainPendingClose: true, hostTransientToast: true, specId: 'reader-control-details',
+      scheme: this.appScheme,
       reduceMotion: this.currentFacts().geometry.reduceMotion,
       nativeId: `reader-control-${this.moreSheetMode === 'autoPage' ? 'auto-page' : this.moreSheetMode || 'tts'}-more-sheet`,
       surfaceWidth: this.moreSheetBudget().surfaceWidth,
@@ -773,6 +774,10 @@ export struct ReaderControlPanel {
         this.controlContent($$)
       } else {
         Stack({ alignContent: Alignment.TopStart }) { this.controlContent($$) }
+          .translate({
+            x: this.geometry.directSheetVisible() ? 0 : this.motionPaint.moduleMotionX,
+            y: this.geometry.directSheetVisible() ? 0 : this.motionPaint.moduleMotionY,
+          })
           .opacity(this.geometry.directSheetVisible() ? 1 : this.motionPaint.moduleMotionOpacity)
       }
     }.width($$.frame.content.width).height($$.frame.content.height)
@@ -855,9 +860,11 @@ export struct ReaderControlPanel {
   @Builder
   private BaseDockControls($$: ReaderPanelFrameProps) {
     Stack({ alignContent: Alignment.TopStart }) { ReaderControlBrightnessRail({ quick: this.quickHome }) }
-      .width($$.frame.brightness.width).height($$.frame.brightness.height).position({ x: $$.frame.brightness.x, y: $$.frame.brightness.y })
+      .width($$.frame.brightness.width).height(this.quickHome.brightnessContentHeight())
+      .position({ x: $$.frame.brightness.x, y: $$.frame.brightness.y })
       .clip(true)
       .opacity($$.frame.brightness.opacity)
+      .animation(readerMotionAnimateParam('reader.control.show', this.currentFacts().geometry.reduceMotion))
       .hitTestBehavior(this.surfaceActive(false) && this.currentFacts().geometry.temporary.layer === '' &&
         $$.frame.brightness.opacity > 0 ? HitTestMode.Default : HitTestMode.None)
     Stack({ alignContent: Alignment.TopStart }) { this.moduleNavBar() }
@@ -900,6 +907,7 @@ export struct ReaderControlPanel {
             reduceMotion: this.currentFacts().geometry.reduceMotion,
             nativeId: 'reader-control-more-menu',
             drainPendingClose: true,
+            hostTransientToast: true,
             hasHeader: true,
             header: (): void => { this.controlMoreSheetHeader(); },
             content: (): void => { this.controlMoreMenu(id); },
@@ -922,6 +930,7 @@ export struct ReaderControlPanel {
         Scroll() { this.homeContent($$); }
           .id('reader-control-module-home')
           .width($$.frame.content.width).height($$.frame.content.height)
+          .align(Alignment.TopStart)
           .edgeEffect(EdgeEffect.None)
           .onScrollStart((): void => this.clearQuickOrModulePress())
           .enableScrollInteraction(!readerControlExtentFits(this.quickHome.homeContentMinimumHeight(), $$.frame.content.height));

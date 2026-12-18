@@ -37,6 +37,9 @@ import { projectReaderControlDirectoryTitles, readerEntryNavigationItem } from '
 import { ReaderControlSelectionOrigin, type ReaderControlSelectionCandidate, type ReaderControlSelectionDisplay,
   type ReaderMaterializedChapterContext } from '../presentation/ReaderPagePresentationModels';
 import { readingFailureHint } from '../presentation/ReadingFailurePresentation';
+import {
+  remoteReadingPublicationFailureOf, remoteReadingRecoveryHintOf,
+} from '../../../common/reading/RemoteReadingContract';
 import { readerControlContentLocation, type ReaderControlLocation, type ReaderControlSessionState } from '../presentation/ReaderControlState';
 import type { ReaderTtsFollowLease } from './ReaderTtsPageFollow';
 
@@ -616,6 +619,7 @@ export class ReaderControlDirectoryOperationsHost {
 
   private publishFailure(error: Error): void {
     this.display.publishFailure(error.message, (admittedCode: string): string =>
-      readingFailureHint(admittedCode, remoteReadingFailureKindOf(error)));
+      readingFailureHint(admittedCode, remoteReadingFailureKindOf(error),
+        remoteReadingPublicationFailureOf(error), remoteReadingRecoveryHintOf(error)));
   }
 }

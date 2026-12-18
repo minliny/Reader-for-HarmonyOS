@@ -470,6 +470,7 @@ export struct RulesManagementPage {
         .accessibilityLevel(this.editor || this.snapshot.preview !== undefined ? 'no-hide-descendants' : 'auto');
       if (this.editor || this.snapshot.preview !== undefined) {
         ReaderDialogHost({ scrimRole: 'modal', host: this.dialogBounds(), scroller: this.editorScroller,
+          overlayChromeToken: `rules-dialog:${this.identity}`, overlayChromeOwner: 'rules-management',
           scrimTransition: readerDialogScrimTransition(this.reduceMotion),
           cardTransition: readerDialogCardTransition(this.reduceMotion),
           viewportNativeId: this.editorScroll.id, onDismiss: (): void => this.closeDialog(),

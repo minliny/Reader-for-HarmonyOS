@@ -328,8 +328,12 @@ function SecondarySourceScene(input: AppSecondaryRouteInput) {
           const showingTools = input.paint === 'sourceTools';
           const identity = input.actions.sourceIdentity(generation, input.scope.mounting,
             showingTools ? 'sourceTools' : 'source');
-          if (!showingTools && generation === input.actions.current().sourceOpening &&
-            (!blocked || input.presentations.source.isManagementCurrent(identity))) input.actions.setSourceBackBlocked(blocked);
+          const current = input.actions.current();
+          const openingCurrent = generation === (showingTools ? current.sourceToolsOpening : current.sourceOpening);
+          const identityCurrent = showingTools
+            ? input.presentations.source.tools(identity) !== undefined
+            : input.presentations.source.isManagementCurrent(identity);
+          if (openingCurrent && (!blocked || identityCurrent)) input.actions.setSourceBackBlocked(blocked);
         },
         onTemporaryBackBridge: (handler: (() => boolean) | undefined, bridgeIdentity: string): void => {
           input.actions.registerTemporaryBack('source', generation, input.scope.owner, handler, bridgeIdentity);

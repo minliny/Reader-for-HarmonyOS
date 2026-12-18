@@ -413,10 +413,12 @@ export struct ReaderSecondaryTitleBar {
       }.width(this.sideWidth()).justifyContent(FlexAlign.End).hitTestBehavior(HitTestMode.Transparent);
     }
     .width('100%')
+    .constraintSize({ minHeight: CIRCULAR_SLOT_VP })
     .alignItems(VerticalAlign.Center)
     .padding({ left: this.actionPadding(), right: this.actionPadding() })
     .onAreaChange(this.titleAreaHandler(this.metricsRevision, this.viewportWidth))
     .margin({ top: READER_PRIMARY_ACTION_TOP_GAP_VP })
+    .opacity(this.chrome.header?.covered === true ? 0.45 : 1)
     .hitTestBehavior(this.controlsEnabled() ? HitTestMode.Transparent : HitTestMode.None)
     .accessibilityLevel(this.controlsEnabled() ? 'auto' : 'no-hide-descendants');
   }

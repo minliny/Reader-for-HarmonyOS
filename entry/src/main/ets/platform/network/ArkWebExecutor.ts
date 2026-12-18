@@ -81,6 +81,7 @@ type ArkWebDocument = {
 type ArkWebJob = {
   surface?: ArkWebSurface;
   requestId: number;
+  operationId: number;
   document: ArkWebDocument;
   javaScript: string;
   headers: Array<webview.WebHeader>;
@@ -186,7 +187,10 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
   private proxyLease: ArkWebProxyLease | undefined = undefined;
   private ownedDnsPins: Map<string, ArkWebDnsPin> = new Map<string, ArkWebDnsPin>();
   private surfaceListener: ((surface: ArkWebSurface | undefined) => void) | undefined = undefined;
+  /** Operations are keyed by their unique operationId; requestId only indexes them for cancellation. */
   private jobs: Map<number, ArkWebJob> = new Map<number, ArkWebJob>();
+  private requestOperations: Map<number, Set<number>> = new Map<number, Set<number>>();
+  private nextOperationId: number = 1;
   private active: ArkWebJob | undefined = undefined;
   private readonly jobQueue = new ArkWebJobQueue<JsonObject>();
   private presentationListener: ((presentation: ArkWebPresentation) => void) | undefined = undefined;
@@ -579,7 +583,18 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
     }
     // Login/challenge pages often deliberately return 401/403/429. Preserve
     // the existing interactive browser and HTML challenge detection first.
-    if (job.interactive) return;
+    if (job.interactive) {
+      if (status === 401 || status === 403 || status === 429) return;
+      const host = httpUrlHostname(url);
+      const page = host !== undefined ? `${host} ` : '网页';
+      const message = status === 404
+        ? `无法打开 ${page}：网页不存在（HTTP 404），请检查登录地址是否正确后重试。`
+        : status >= 500
+          ? `无法打开 ${page}：服务器暂时不可用（HTTP ${status}），请稍后重试。`
+          : `无法打开 ${page}：服务器返回 HTTP ${status}，请稍后重试。`;
+      this.recordInteractiveError(job, url, status, 'network', message);
+      return;
+    }
     const failure = this.hostFailure('NETWORK_ERROR', `书源网页返回 HTTP ${status}`, status >= 500,
       { phase: 'response', status });
     if (status === 401 || status === 403 || status === 429) job.httpFailure = failure;
@@ -735,9 +750,9 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
       message = customMessage ?? `系统代理连接或认证失败（错误码 ${code}），请检查代理设置后重试。`;
     } else {
       title = '网页加载失败';
-      message = host !== undefined
+      message = customMessage ?? (host !== undefined
         ? `无法加载 ${host}（错误码 ${code}），请检查网络连接后重试。`
-        : `书源登录页加载失败（错误码 ${code}），请检查网络连接后重试。`;
+        : `书源登录页加载失败（错误码 ${code}），请检查网络连接后重试。`);
     }
     job.interactiveError = {
       generation: job.navigationGeneration,
@@ -1029,26 +1044,27 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
   execute(params: JsonObject, requestId: number): Promise<JsonObject> {
     if (this.publicFixture) return Promise.reject(new Error('PUBLIC_FIXTURE_ARKWEB_DISABLED'));
     const job = this.parseJob(params, requestId);
-    this.jobs.set(requestId, job);
+    this.registerJob(job);
+    const operationId = job.operationId;
     const scheduled = this.jobQueue.submit(
       false,
       (): Promise<JsonObject> => this.run(job),
-      (): void => this.cancel(requestId),
+      (): void => this.cancelOperation(operationId),
       {
-        key: requestId,
+        key: operationId,
         deadlineAt: job.deadlineAt,
         onTimeout: (): ArkWebHostFailure =>
           this.hostFailure('TIMEOUT', 'webview.evaluateJavaScript timed out', true, { phase: 'queue' }),
       },
     );
     return scheduled.finally((): void => {
-      this.jobs.delete(requestId);
+      this.unregisterJob(operationId);
     });
   }
 
   openInteractive(url: string, profileId: string, title: string, isCurrent?: () => boolean,
     clearSession?: () => Promise<ArkWebLoginClearOutcome>, requestId?: number,
-    subresourceUrls?: string[], requireCodeInput?: boolean): Promise<JsonObject> {
+    subresourceUrls?: string[], requireCodeInput?: boolean, timeoutMs?: number): Promise<JsonObject> {
     if (this.publicFixture) return Promise.reject(new Error('PUBLIC_FIXTURE_ARKWEB_DISABLED'));
     let validatedUrl: string;
     try {
@@ -1064,13 +1080,12 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
       ));
     }
     const interactiveRequestId = requestId ?? this.nextInteractiveRequestId();
-    if (this.jobs.has(interactiveRequestId)) {
-      return Promise.reject(new Error('ARKWEB_INTERACTIVE_REQUEST_BUSY'));
-    }
+    const requestedTimeoutMs = timeoutMs !== undefined && Number.isFinite(timeoutMs) && timeoutMs > 0 ?
+      Math.max(1, Math.min(Math.floor(timeoutMs), MAX_TIMEOUT_MS)) : MAX_TIMEOUT_MS;
     const params: JsonObject = {
       document: { kind: 'url', url: validatedUrl },
       javaScript: 'document.documentElement.outerHTML',
-      timeoutMillis: MAX_TIMEOUT_MS,
+      timeoutMillis: requestedTimeoutMs,
       profileId,
     };
     const job = this.parseJob(params, interactiveRequestId);
@@ -1080,16 +1095,48 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
     job.subresourceUrls = approvedInteractiveSubresourceUrls(subresourceUrls);
     job.requireCodeInput = requireCodeInput === true;
     job.presentationTitle = title.trim().length > 0 ? title : '书源登录 / 验证';
-    this.jobs.set(interactiveRequestId, job);
+    this.registerJob(job);
+    const operationId = job.operationId;
     const scheduled = this.jobQueue.submit(
       true,
       (): Promise<JsonObject> => this.runInteractive(job, params),
       undefined,
-      { key: interactiveRequestId },
+      { key: operationId },
     );
     return scheduled.finally((): void => {
-      this.jobs.delete(interactiveRequestId);
+      this.unregisterJob(operationId);
     });
+  }
+
+  private registerJob(job: ArkWebJob): void {
+    this.jobs.set(job.operationId, job);
+    let operations = this.requestOperations.get(job.requestId);
+    if (operations === undefined) {
+      operations = new Set<number>();
+      this.requestOperations.set(job.requestId, operations);
+    }
+    operations.add(job.operationId);
+  }
+
+  private unregisterJob(operationId: number): void {
+    const job = this.jobs.get(operationId);
+    if (job === undefined) return;
+    this.jobs.delete(operationId);
+    const operations = this.requestOperations.get(job.requestId);
+    if (operations === undefined) return;
+    operations.delete(operationId);
+    if (operations.size === 0) this.requestOperations.delete(job.requestId);
+  }
+
+  private jobsForRequest(requestId: number): ArkWebJob[] {
+    const operations = this.requestOperations.get(requestId);
+    if (operations === undefined) return [];
+    const result: ArkWebJob[] = [];
+    for (const operationId of operations) {
+      const job = this.jobs.get(operationId);
+      if (job !== undefined) result.push(job);
+    }
+    return result;
   }
 
   private async runInteractive(initial: ArkWebJob, params: JsonObject): Promise<JsonObject> {
@@ -1113,6 +1160,7 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
       }
       const previous = job;
       job = this.parseJob(params, previous.requestId);
+      job.operationId = previous.operationId;
       job.deadlineAt = previous.deadlineAt;
       job.interactive = true;
       job.interactiveCurrent = previous.interactiveCurrent;
@@ -1121,7 +1169,7 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
       job.subresourceUrls = previous.subresourceUrls;
       job.requireCodeInput = previous.requireCodeInput;
       job.presentationTitle = previous.presentationTitle;
-      this.jobs.set(job.requestId, job);
+      this.jobs.set(job.operationId, job);
     }
   }
 
@@ -1274,15 +1322,21 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
   }
 
   cancel(requestId: number): void {
-    const job = this.jobs.get(requestId);
+    for (const job of this.jobsForRequest(requestId)) {
+      this.cancelOperation(job.operationId);
+    }
+  }
+
+  private cancelOperation(operationId: number): void {
+    const job = this.jobs.get(operationId);
     if (job === undefined) {
       return;
     }
     job.cancelled = true;
     this.emitDiagnostic('cancel', job);
     const cancelFailure = this.hostFailure('CANCELLED', 'webview.evaluateJavaScript cancelled', false,
-      { phase: 'runtime', requestId });
-    this.jobQueue.cancelQueued(requestId, cancelFailure);
+      { phase: 'runtime', requestId: job.requestId });
+    this.jobQueue.cancelQueued(operationId, cancelFailure);
     this.rejectPendingWaits(job, cancelFailure);
     this.rejectResourceCapture(job, this.hostFailure('CANCELLED', 'webview.evaluateJavaScript cancelled', false, { phase: 'resource' }));
     if (this.active === job) {
@@ -1962,6 +2016,7 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
     ) ?? 0;
     return {
       requestId,
+      operationId: this.nextOperationId++,
       document: parsedDocument,
       javaScript,
       resourceUrlMatcherJavaScript,
@@ -1987,7 +2042,7 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
 
   private nextInteractiveRequestId(): number {
     let candidate = 9_000_000;
-    while (this.jobs.has(candidate)) {
+    while (this.requestOperations.has(candidate)) {
       candidate += 1;
     }
     return candidate;

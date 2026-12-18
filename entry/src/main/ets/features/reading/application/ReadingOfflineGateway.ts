@@ -34,6 +34,31 @@ import {
 
 export class TextPrefetchSuspended extends Error {}
 
+export function readingOfflineFailureReason(error: string | undefined): string {
+  const text = error ?? '';
+  if (text === 'storage_full') return '存储空间不足';
+  const status = /\bHTTP(?:\s+status)?\s+([1-5][0-9]{2})\b/i.exec(text) ??
+    /\bSOURCE_HTTP_FAILED\s*[:：]?\s*([1-5][0-9]{2})\b/i.exec(text) ??
+    /\bstatus\s*[:：]?\s*([1-5][0-9]{2})\b/i.exec(text);
+  if (status !== null) return `书源返回 HTTP ${status[1]}`;
+  if (/SOURCE_DISABLED|SOURCE_UNAVAILABLE|SOURCE_NOT_FOUND|source_disabled|source_unavailable|source_not_found/i.test(text) ||
+    text.includes('书源已停用或删除')) return '书源已停用或删除';
+  if (/SOURCE_LOGIN_REQUIRED|SOURCE_LOGIN_CHECK_FAILED|SOURCE_AUTH_REQUIRED/i.test(text)) {
+    return '书源需要登录或验证，请完成验证后重试';
+  }
+  if (text.includes('上次下载尚未取得 Core 完成回执') || /DownloadReceiptPending/i.test(text)) {
+    return '上次下载尚未取得完成回执，请稍后重试';
+  }
+  switch (diagnosticCodeOf(text)) {
+    case 'CANCELLED': return '下载已取消';
+    case 'TIMEOUT': return '请求超时';
+    case 'NO_SPACE': return '存储空间不足';
+    case 'NETWORK': return '网络请求失败';
+    case 'INVALID_DATA': return '正文或图片解析失败';
+    default: return '正文或图片处理失败';
+  }
+}
+
 export type DeepPrefetchOutcome = 'success' | 'failed' | 'throttled';
 
 function isPrefetchCancellation(error: Error): boolean {
@@ -331,17 +356,7 @@ export class ReadingOfflineGateway {
   }
 
   private failureReason(error: string | undefined): string {
-    if (error === 'storage_full') return '存储空间不足';
-    const status = /\bHTTP(?:\s+status)?\s+([1-5][0-9]{2})\b/i.exec(error ?? '');
-    if (status !== null) return `书源返回 HTTP ${status[1]}`;
-    switch (diagnosticCodeOf(error ?? '')) {
-      case 'CANCELLED': return '下载已取消';
-      case 'TIMEOUT': return '请求超时';
-      case 'NO_SPACE': return '存储空间不足';
-      case 'NETWORK': return '网络请求失败';
-      case 'INVALID_DATA': return '正文或图片解析失败';
-      default: return '正文或图片处理失败';
-    }
+    return readingOfflineFailureReason(error);
   }
 
   /** Exact lease outcomes feed the download owner. Its final book refresh

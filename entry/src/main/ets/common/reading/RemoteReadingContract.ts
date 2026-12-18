@@ -117,6 +117,13 @@ function cacheStatusNumber(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }
 
+export type ChapterPublicationFailureCode =
+  'SOURCE_SWITCH_POSITION_PROTECTION' | 'SQLITE_WRITE_FAILURE' | 'OTHER_STORAGE_FAILURE';
+
+export type RemoteReadingStorageReason =
+  'SOURCE_SWITCH_PENDING' | 'SOURCE_SWITCH_CONFLICT' | 'CATALOG_PUBLICATION_CHANGED' |
+  'READING_PREPARATION_FENCE_REJECTED' | 'LIBRARY_WRITE_SCOPE_STALE';
+
 export type RemoteReadingTocDiagnostic = {
   sourceId: string;
   bookId: string;
@@ -130,8 +137,9 @@ export type RemoteReadingTocDiagnostic = {
   finalUrlDigest?: string;
   httpStatus?: number;
   requestId?: number;
-  chapterPublicationFailure?: 'SOURCE_SWITCH_POSITION_PROTECTION' | 'SQLITE_WRITE_FAILURE' | 'OTHER_STORAGE_FAILURE';
+  chapterPublicationFailure?: ChapterPublicationFailureCode;
   recoveryHint?: string;
+  storageReason?: string;
 };
 
 /**
@@ -371,6 +379,20 @@ export function classifyRemoteReadingCommandFailure(
     requestId:raw?.event?.requestId,
     ...remoteReadingHttpSummary(details)};
   const category = details?.['category'];
+  const reason = details?.['reason'];
+  const storageReason = details?.['storageReason'];
+  if (typeof storageReason === 'string' &&
+    (storageReason === 'SOURCE_SWITCH_PENDING' || storageReason === 'SOURCE_SWITCH_CONFLICT' ||
+      storageReason === 'CATALOG_PUBLICATION_CHANGED' || storageReason === 'READING_PREPARATION_FENCE_REJECTED' ||
+      storageReason === 'LIBRARY_WRITE_SCOPE_STALE')) {
+    diagnostic.storageReason = storageReason;
+  }
+  // Source login/check failures are classified before generic HTTP categories
+  // so a protected source is never reported as a network failure.
+  if (reason === 'SOURCE_LOGIN_REQUIRED' || reason === 'SOURCE_LOGIN_CHECK_FAILED') {
+    return new RemoteReadingGatewayError('commandFailed', message, command, undefined,
+      diagnostic, error, 'SOURCE_AUTH_REQUIRED');
+  }
   const catalogRecovery = catalogCurrentChapterRecoveryMessage(error);
   if (catalogRecovery !== undefined) {
     // A refused catalog update is a retained-position recovery. It must not
@@ -388,8 +410,8 @@ export function classifyRemoteReadingCommandFailure(
     return new RemoteReadingGatewayError('positionContextStale',
       '搜索期间正文或处理状态已更新，请重新搜索。', command, undefined, diagnostic, error);
   }
-  if (details?.['requiresPositionMigration'] === true || details?.['reason'] === 'POSITION_CONTEXT_STALE' ||
-    details?.['reason'] === 'PROCESSING_CONTEXT_STALE') {
+  if (details?.['requiresPositionMigration'] === true || reason === 'POSITION_CONTEXT_STALE' ||
+    reason === 'PROCESSING_CONTEXT_STALE') {
     const hint = typeof details?.['recovery'] === 'string' ? details['recovery'] : undefined;
     if (hint !== undefined) {
       diagnostic.recoveryHint = hint;
@@ -401,7 +423,11 @@ export function classifyRemoteReadingCommandFailure(
       '正文版本与原阅读位置暂时无法核对，已保留原位置。请重新打开章节，或从目录选择其他章节。';
     return new RemoteReadingGatewayError('positionContextStale', recovery, command, undefined, diagnostic, error);
   }
-  if (details?.['reason'] === 'sourceVersionDrift' || category === 'SOURCE_VERSION_CHANGED') {
+  if (code === 'TIMEOUT' || code === 'BUSY' || code === 'RESOURCE_EXHAUSTED' || reason === 'PREPARATION_STALE') {
+    return new RemoteReadingGatewayError('commandFailed', message, command, undefined, diagnostic, error,
+      'SOURCE_RESPONSE_FORMAT');
+  }
+  if (reason === 'sourceVersionDrift' || category === 'SOURCE_VERSION_CHANGED') {
     return new RemoteReadingGatewayError('sourceVersionChanged', message, command, undefined, diagnostic, error);
   }
   if (category === 'CACHE_MISSING' && command === 'chapter.content') {
@@ -441,9 +467,16 @@ export function classifyRemoteReadingCommandFailure(
     return new RemoteReadingGatewayError('sourceSwitchPending', message, command, undefined,
       diagnostic, error, 'SOURCE_SWITCH_PENDING');
   }
+  if (category === 'IDENTITY_MISMATCH') {
+    return new RemoteReadingGatewayError('identityMismatch', message, command, undefined,
+      diagnostic, error, 'IDENTITY_MISMATCH');
+  }
+  if (category === 'POSITION_CONTEXT_STALE') {
+    return new RemoteReadingGatewayError('positionContextStale', message, command, undefined,
+      diagnostic, error, 'POSITION_CONTEXT_STALE');
+  }
   if (category === 'LOCAL_BOOK_UNMATERIALIZED' || category === 'SOURCE_UNAVAILABLE' ||
-    category === 'SOURCE_AUTH_REQUIRED' || category === 'SOURCE_PAYWALL' ||
-    category === 'IDENTITY_MISMATCH' || category === 'POSITION_CONTEXT_STALE') {
+    category === 'SOURCE_AUTH_REQUIRED' || category === 'SOURCE_PAYWALL') {
     return new RemoteReadingGatewayError('commandFailed', message, command, undefined,
       diagnostic, error, category);
   }
@@ -461,6 +494,97 @@ export function classifyRemoteReadingCommandFailure(
     );
   }
   return new RemoteReadingGatewayError('commandFailed', `${command} failed: ${message}`, command, undefined, diagnostic, error);
+}
+
+const REMOTE_READING_STORAGE_REASONS: string[] = [
+  'SOURCE_SWITCH_PENDING', 'SOURCE_SWITCH_CONFLICT', 'CATALOG_PUBLICATION_CHANGED',
+  'READING_PREPARATION_FENCE_REJECTED', 'LIBRARY_WRITE_SCOPE_STALE',
+];
+
+function remoteReadingDetailsOf(error: unknown): JsonObject | undefined {
+  if (error === null || typeof error !== 'object') return undefined;
+  const raw = error as {
+    details?: JsonObject; error?: { details?: JsonObject };
+    event?: { error?: { details?: JsonObject } }; causeValue?: unknown;
+  };
+  const direct = raw.event?.error?.details ?? raw.details ?? raw.error?.details;
+  if (direct !== undefined) return direct;
+  if (raw.causeValue !== undefined && raw.causeValue !== error) return remoteReadingDetailsOf(raw.causeValue);
+  return undefined;
+}
+
+export function remoteReadingPublicationFailureOf(error: unknown): ChapterPublicationFailureCode | undefined {
+  if (error instanceof RemoteReadingGatewayError) {
+    const fromDiagnostic = error.diagnostic?.chapterPublicationFailure;
+    if (fromDiagnostic !== undefined) return fromDiagnostic;
+  }
+  const details = remoteReadingDetailsOf(error);
+  const value = details?.['chapterPublicationFailure'];
+  if (value === 'SOURCE_SWITCH_POSITION_PROTECTION' || value === 'SQLITE_WRITE_FAILURE' ||
+    value === 'OTHER_STORAGE_FAILURE') return value;
+  const message = errorMessageOf(error);
+  if (message.indexOf('SOURCE_SWITCH_POSITION_PROTECTION') >= 0) return 'SOURCE_SWITCH_POSITION_PROTECTION';
+  if (message.indexOf('SQLITE_WRITE_FAILURE') >= 0) return 'SQLITE_WRITE_FAILURE';
+  if (message.indexOf('OTHER_STORAGE_FAILURE') >= 0) return 'OTHER_STORAGE_FAILURE';
+  return undefined;
+}
+
+export function remoteReadingRecoveryHintOf(error: unknown): string | undefined {
+  if (error instanceof RemoteReadingGatewayError) {
+    const diagnostic = error.diagnostic;
+    if (diagnostic?.recoveryHint !== undefined && diagnostic.recoveryHint.length > 0) return diagnostic.recoveryHint;
+    if (diagnostic?.storageReason !== undefined && diagnostic.storageReason.length > 0) return diagnostic.storageReason;
+  }
+  const details = remoteReadingDetailsOf(error);
+  const storageReason = details?.['storageReason'];
+  if (typeof storageReason === 'string' && REMOTE_READING_STORAGE_REASONS.indexOf(storageReason) >= 0) {
+    return storageReason;
+  }
+  const recovery = details?.['recovery'];
+  if (typeof recovery === 'string' && recovery.length > 0) return recovery;
+  const reason = details?.['reason'];
+  if (typeof reason === 'string' && (REMOTE_READING_STORAGE_REASONS.indexOf(reason) >= 0 ||
+    reason === 'reimport_original_with_position_migration' || reason === 'check_processing_settings')) {
+    return reason;
+  }
+  const message = errorMessageOf(error);
+  const tokens = REMOTE_READING_STORAGE_REASONS.concat([
+    'reimport_original_with_position_migration', 'check_processing_settings',
+  ]);
+  for (const token of tokens) {
+    if (message.indexOf(token) >= 0) return token;
+  }
+  return undefined;
+}
+
+/** Keep Core structured diagnostics when a failure must cross a string-only boundary. */
+export function remoteReadingFailureMessageWithDetails(error: unknown): string {
+  const message = errorMessageOf(error);
+  const tokens: string[] = [];
+  const append = (value: unknown): void => {
+    if (typeof value !== 'string' || value.length === 0) return;
+    if (message.indexOf(value) >= 0 || tokens.indexOf(value) >= 0) return;
+    tokens.push(value);
+  };
+  if (error instanceof RemoteReadingGatewayError) {
+    append(error.diagnostic?.storageReason);
+    append(error.diagnostic?.recoveryHint);
+    append(error.diagnostic?.chapterPublicationFailure);
+    append(error.category);
+  } else {
+    const details = remoteReadingDetailsOf(error);
+    const raw = error !== null && typeof error === 'object' ? error as {
+      code?: unknown; reason?: unknown; category?: unknown; storageReason?: unknown;
+      error?: { code?: unknown }; event?: { error?: { code?: unknown } };
+    } : undefined;
+    append(raw?.event?.error?.code ?? raw?.code ?? raw?.error?.code);
+    append(details?.['reason']);
+    append(details?.['category']);
+    append(details?.['storageReason']);
+    append(details?.['chapterPublicationFailure']);
+    append(details?.['recovery']);
+  }
+  return tokens.length === 0 ? message : `${message} ${tokens.join(' ')}`;
 }
 
 function upsertRemoteReadingVariable(

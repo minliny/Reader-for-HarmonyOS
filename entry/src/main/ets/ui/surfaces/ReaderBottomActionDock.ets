@@ -64,7 +64,8 @@ export struct ReaderBottomActionDock {
           readerClassicFloatingSurface(this.effectiveScheme()),
         this.usesMaterialBacking() && this.material().frosted ? readerFrostedBarMaterial(this.effectiveScheme()) : undefined))
       .border({
-        width: this.mode === 'solid' ? { top: 1 } : this.dockStrokeWidth,
+        width: this.mode === 'solid' ? { top: 1 } : { top: this.dockStrokeWidth, left: this.dockStrokeWidth,
+          right: this.dockStrokeWidth, bottom: 0 },
         color: readerSurfaceLayerSpec('chromeBar', this.effectiveScheme(),
           this.usesMaterialBacking() && this.material().frosted ? 'frosted' : 'solid').outline,
       })

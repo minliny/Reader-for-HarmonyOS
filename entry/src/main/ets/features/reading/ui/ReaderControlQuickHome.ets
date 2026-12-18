@@ -443,7 +443,12 @@ export class ReaderControlQuickHomeOwner {
   }
 
   brightnessContentHeight(): number {
-    return Math.max(0, this.host.geometry.brightnessFrame().height);
+    // Align the rail to the left home column (actions + chapter progress card)
+    // so it never extends past the two cards it sits beside; enlarged font
+    // lanes grow the column and the rail together, capped by the content slot.
+    const frameHeight = Math.max(0, this.host.geometry.brightnessFrame().height);
+    const columnHeight = Math.max(0, this.homeContentMinimumHeight());
+    return Math.min(frameHeight, columnHeight);
   }
 
   brightnessTrackHeight(): number {

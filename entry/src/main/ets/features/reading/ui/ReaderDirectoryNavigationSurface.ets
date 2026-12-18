@@ -634,31 +634,43 @@ export struct ReaderDirectoryNavigationSurface {
     else Blank().height(this.rowMetrics().rowHeight).width('100%');
   }
 
+  private treeIndentVp(node: ReaderDirectoryNavigationNode): number {
+    return Math.min(3, Math.max(0, node.depth - 1)) * 12;
+  }
+
+  private treeGuideLeftVp(node: ReaderDirectoryNavigationNode): number {
+    const depth = Math.min(3, Math.max(0, node.depth - 1));
+    return 10 + Math.max(0, depth - 1) * 12 + 4;
+  }
+
   @Builder
   private textRow(node: ReaderDirectoryNavigationNode, item: ReaderDirectoryNavigationItem) {
     Row({ space: 6 }) {
-      if (node.depth > 1 && node.kind === 'target') {
-        Row()
-          .width(1)
-          .height(this.rowMetrics().rowHeight - 12)
-          .opacity(0.55)
-          .backgroundColor(readerAppColor('TOK_LINE_STRONG', this.appThemeScheme))
-          .margin({ left: Math.min(24, (node.depth - 1) * 10) })
-          .accessibilityLevel('no');
-      }
       if (node.kind === 'target') {
-        ReaderDirectoryChapterRow({ entry: this.textEntry(node), rowHeight: this.rowMetrics().rowHeight, compactSheet: this.compactSheet,
-          expandedLayout: this.expandedLayout, variant: this.compactSheet ? 'control' : 'standalone',
-          currentChapterIndex: this.isCurrentNode(item) ? this.currentChapterIndex : -1,
-          selectionFocusId: this.verificationChapterSelectionId(node, this.isCurrentNode(item)),
-          chapterDownloadEnabled: this.chapterDownloadEnabled, bookmarkActionsEnabled: this.bookmarkActionsEnabled,
-          chapterStartBookmarkCreationEnabled: this.chapterStartBookmarkCreationEnabled,
-          canActOnEntry: (): boolean => this.rowInput() && this.dataSource.loadedItemById(node.nodeId)?.node?.chapterIndex === node.chapterIndex,
-          onSelectChapter: (): void => this.useTarget(this.currentPaintNode(node)),
-          onDownloadChapter: (): void => this.useTarget(this.currentPaintNode(node), true),
-          onDeleteBookmarks: (): void => { const chapter = this.chapterEntry(node.chapterIndex ?? -1); if (chapter !== undefined) this.marker(chapter); },
-          onCreateChapterStartBookmark: (): void => { const chapter = this.chapterEntry(node.chapterIndex ?? -1); if (chapter !== undefined) this.marker(chapter); },
-        }).layoutWeight(1);
+        Stack({ alignContent: Alignment.TopStart }) {
+          if (node.depth > 1 && !this.isCurrentNode(item)) {
+            Row()
+              .width(1)
+              .height(this.rowMetrics().rowHeight - 12)
+              .opacity(0.55)
+              .backgroundColor(readerAppColor('TOK_LINE_STRONG', this.appThemeScheme))
+              .position({ x: this.treeGuideLeftVp(node), y: 6 })
+              .accessibilityLevel('no');
+          }
+          ReaderDirectoryChapterRow({ entry: this.textEntry(node), treeIndent: this.treeIndentVp(node),
+            rowHeight: this.rowMetrics().rowHeight, compactSheet: this.compactSheet,
+            expandedLayout: this.expandedLayout, variant: this.compactSheet ? 'control' : 'standalone',
+            currentChapterIndex: this.isCurrentNode(item) ? this.currentChapterIndex : -1,
+            selectionFocusId: this.verificationChapterSelectionId(node, this.isCurrentNode(item)),
+            chapterDownloadEnabled: this.chapterDownloadEnabled, bookmarkActionsEnabled: this.bookmarkActionsEnabled,
+            chapterStartBookmarkCreationEnabled: this.chapterStartBookmarkCreationEnabled,
+            canActOnEntry: (): boolean => this.rowInput() && this.dataSource.loadedItemById(node.nodeId)?.node?.chapterIndex === node.chapterIndex,
+            onSelectChapter: (): void => this.useTarget(this.currentPaintNode(node)),
+            onDownloadChapter: (): void => this.useTarget(this.currentPaintNode(node), true),
+            onDeleteBookmarks: (): void => { const chapter = this.chapterEntry(node.chapterIndex ?? -1); if (chapter !== undefined) this.marker(chapter); },
+            onCreateChapterStartBookmark: (): void => { const chapter = this.chapterEntry(node.chapterIndex ?? -1); if (chapter !== undefined) this.marker(chapter); },
+          }).width('100%');
+        }.layoutWeight(1).height(this.rowMetrics().rowHeight);
       } else {
         Row({ space: 8 }) {
           Text(node.displayTitle ?? node.title)
@@ -683,7 +695,7 @@ export struct ReaderDirectoryNavigationSurface {
         }
         .layoutWeight(1)
         .height(this.rowMetrics().rowHeight)
-        .padding({ left: 10 + Math.min(20, Math.max(0, node.depth - 1) * 10), right: 10 })
+        .padding({ left: 10 + this.treeIndentVp(node), right: 10 })
         .attributeModifier(new ReaderActionAccessibility(
           node.hasChildren ? `${this.expanded(node, this.rowPresentationRevision) ? '折叠' : '展开'} ${node.displayTitle ?? node.title}` :
             `${node.displayTitle ?? node.title}，不可达`,

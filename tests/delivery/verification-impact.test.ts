@@ -18,7 +18,7 @@ const featureImpact: [string, string[], string[]][] = [
   ['search', ['bookshelf', 'contracts', 'delivery', 'detail-reading', 'navigation-geometry', 'search', 'source-switch'], ['J2', 'J3', 'J6', 'J8']],
   ['settings', ['delivery', 'detail-reading', 'navigation-geometry', 'settings-sync-rss', 'source-management'], ['J7', 'J8', 'J11', 'J12', 'J14']],
   ['source', ['bookshelf', 'contracts', 'detail-reading', 'navigation-geometry', 'search', 'settings-sync-rss', 'source-management', 'source-switch'], ['J2', 'J6', 'J7', 'J12', 'J13']],
-  ['sync', ['settings-sync-rss'], ['J7', 'J8', 'J14']],
+  ['sync', ['detail-reading', 'settings-sync-rss', 'source-management'], ['J7', 'J8', 'J14']],
 ];
 
 const GLOBAL_TS_SCANNERS = [

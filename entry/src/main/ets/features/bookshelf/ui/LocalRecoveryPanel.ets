@@ -418,15 +418,17 @@ export struct LocalRecoveryPanel {
   }
 
   @Builder private dialogBody() {
-    if (this.dialog === 'export' || this.dialog === 'unlock') {
-      this.primaryCredentialField();
-    }
-    if (this.dialog === 'export' && this.password !== '') {
-      this.repeatCredentialField();
-    }
-    if (this.dialog !== undefined && localRecoveryConfirmationText(this.dialog, this.pendingDecision?.decision).message !== '') {
-      Text(localRecoveryConfirmationText(this.dialog, this.pendingDecision?.decision).message).fontColor(readerAppColor('TOK_MESSAGE_MUTED', this.scheme));
-    }
+    Column({ space: TOK_SPACE_SM }) {
+      if (this.dialog === 'export' || this.dialog === 'unlock') {
+        this.primaryCredentialField();
+      }
+      if (this.dialog === 'export' && this.password !== '') {
+        this.repeatCredentialField();
+      }
+      if (this.dialog !== undefined && localRecoveryConfirmationText(this.dialog, this.pendingDecision?.decision).message !== '') {
+        Text(localRecoveryConfirmationText(this.dialog, this.pendingDecision?.decision).message).fontColor(readerAppColor('TOK_MESSAGE_MUTED', this.scheme));
+      }
+    }.width('100%').alignItems(HorizontalAlign.Start);
   }
 
   @Builder private dialogSurface($$: LocalRecoveryDialogWidth) {

@@ -363,14 +363,17 @@ export struct ReaderWebDavLibraryPanel {
         accessibilityLabel: '包含本地原书', actionEnabled: this.canAct(),
         onToggle: (value: boolean): void => { void this.setAutoBackup(value); } });
     }
-    ReaderFormRow({ label: '恢复备份', disclosure: true, actionEnabled: this.canAct(),
-      onAction: (): void => this.openSheet('archives') });
-    if (!this.readOnly) {
-      Column() {
-        ReaderButton({ scheme: this.scheme, variant: 'primary', visualSize: 'large', label: '立即备份', layout: 'full',
-          actionEnabled: this.canAct(), onAction: (): void => { void this.run('export'); } });
+    Column() {
+      Blank().width('100%').height(1).backgroundColor(readerAppColor('TOK_LINE', this.scheme));
+      Row({ space: TOK_SPACE_SM }) {
+        ReaderButton({ scheme: this.scheme, variant: 'tonal', visualSize: 'medium', controlHeight: 36,
+          label: '立即备份', layout: 'equal', actionEnabled: !this.readOnly && this.canAct(),
+          onAction: (): void => { void this.run('export'); } });
+        ReaderButton({ scheme: this.scheme, variant: 'subtle', visualSize: 'medium', controlHeight: 36,
+          label: '恢复备份', layout: 'equal', actionEnabled: this.canAct(),
+          onAction: (): void => this.openSheet('archives') });
       }.width('100%').padding(TOK_SPACE_SM);
-    }
+    }.width('100%');
   }
 
   @Builder
@@ -420,7 +423,7 @@ export struct ReaderWebDavLibraryPanel {
         surfaceWidth: this.sheetSurfaceWidth(),
         scheme: this.scheme, reduceMotion: this.reduceMotion, scrollable: false, maxSurfaceHeight: this.sheetHeight(),
         nativeId: this.sheet === 'schedule' ? 'reader-webdav-auto-backup-sheet' : 'reader-webdav-archive-sheet',
-        drainPendingClose: true, content: (): void => { this.sheetContent(); },
+        drainPendingClose: true, hostTransientToast: true, content: (): void => { this.sheetContent(); },
         onRequestClose: (): void => { this.controller.sheetVisible = false; this.syncFromController(); } });
     }.width('100%')
       .onAreaChange((_old: Area, area: Area): void => {

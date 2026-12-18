@@ -14,7 +14,7 @@ import { TYPE_APP_SECTION_LABEL, TYPE_APP_SEGMENT_LABEL, TYPE_DISCOVER_AUTHOR, T
 } from '../../../ui/foundation/ReaderTypography';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { NoCoverCover } from '../../../ui/patterns/NoCoverCover';
-import { rememberBookCoverFailure } from '../../../app/library/BookCoverDisplay';
+import { bookCoverDisplayUrl, rememberBookCoverFailure } from '../../../app/library/BookCoverDisplay';
 import { BookCoverFailureCache } from '../../../app/library/BookCoverFailureCache';
 import { readerSourceCategoryLabel } from '../../../common/ReaderSourceCategory';
 // Discover main page — rebuilt 2026-08-06 against live Figma node 376:2
@@ -86,20 +86,26 @@ struct DiscoverBookRowCard {
   onCoverError: (url: string, generation: number) => void = (_url: string, _generation: number): void => {};
   onOpen: (book: DiscoverBook) => void = (_book: DiscoverBook): void => {};
 
+  private coverUrl(): string {
+    return bookCoverDisplayUrl(this.entry.coverUrl) ?? '';
+  }
+
   private coverFailure(entry: DiscoverBookRowEntry): () => void {
-    const url = entry.coverUrl, generation = entry.generation;
+    const url = this.coverUrl(), generation = entry.generation;
     return (): void => this.onCoverError(url, generation);
   }
 
   build() {
     Row({ space: TOK_SPACE_SM }) {
       Stack({ alignContent: Alignment.Center }) {
-        if (this.entry.coverUrl.length > 0) {
-          Image(this.entry.coverUrl)
+        if (this.coverUrl().length > 0) {
+          Image(this.coverUrl())
             .width(52)
             .height(74)
             .objectFit(ImageFit.Cover)
             .borderRadius(4)
+            .autoResize(true)
+            .sourceSize({ width: 52, height: 74 })
             .onError(this.coverFailure(this.entry));
         } else {
           NoCoverCover({ coverWidth: 52, coverHeight: 74, glyph: this.entry.book.name,
@@ -109,7 +115,7 @@ struct DiscoverBookRowCard {
       .width(52)
       .height(74)
       .backgroundColor(readerAppColor(
-        this.entry.coverUrl.length > 0 ? 'app.cover.placeholder' : 'TOK_META_BG',
+        this.coverUrl().length > 0 ? 'app.cover.placeholder' : 'TOK_META_BG',
         this.scheme,
       ))
       .borderRadius(4)
@@ -669,9 +675,10 @@ export struct DiscoverPage {
     this.ensureIndexes();
     const generation = this.presentation.operation?.generation ?? 0;
     const rows = this.presentation.books.map((book: DiscoverBook, index: number): DiscoverBookRowEntry => {
-      const url = book.coverUrl.trim();
+      const url = bookCoverDisplayUrl(book.coverUrl);
       return { key: JSON.stringify([book.sourceId, book.bookId]), book, generation,
-        coverUrl: this.cachedFailedUrlSet.has(url) ? '' : url, isFirst: index === 0, scheme: this.appThemeScheme };
+        coverUrl: url !== undefined && !this.cachedFailedUrlSet.has(url) ? url : '',
+        isFirst: index === 0, scheme: this.appThemeScheme };
     });
     this.bookDataSource.syncRows(rows, (row: DiscoverBookRowEntry): string => row.key,
       (prev: DiscoverBookRowEntry, next: DiscoverBookRowEntry): boolean =>
@@ -688,7 +695,7 @@ export struct DiscoverPage {
 
   private handleCoverError(url: string, generation: number): void {
     if (!this.mounted || generation !== (this.presentation.operation?.generation ?? 0) ||
-      !this.presentation.books.some((book: DiscoverBook): boolean => book.coverUrl.trim() === url)) return;
+      !this.presentation.books.some((book: DiscoverBook): boolean => bookCoverDisplayUrl(book.coverUrl) === url)) return;
     BookCoverFailureCache.recordFailure(url);
     if (this.failedCoverGeneration !== generation) {
       this.failedCoverGeneration = generation;
