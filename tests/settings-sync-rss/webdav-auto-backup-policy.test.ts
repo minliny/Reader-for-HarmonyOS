@@ -12,10 +12,19 @@ import {
 
 test('WebDAV backup display time parses verbatim from filename without timezone shift', () => {
   assert.equal(formatWebDavBackupDisplayTime('reader-backup-2026-11-29_01-35-57.zip'), '2026-11-29 01:35:57');
-  assert.equal(formatWebDavBackupDisplayTime('reader-backup-2026-11-29_01-35-57_123.zip'), '2026-11-29 01:35:57');
+  assert.equal(formatWebDavBackupDisplayTime('reader-backup-2026-11-29_01-35-57_123.zip'), '2026-11-29 01:35:57.123');
   assert.equal(formatWebDavBackupDisplayTime('reader-backup-2026-11-29_01-35-57Z.zip'), '2026-11-29 01:35:57');
-  assert.equal(formatWebDavBackupDisplayTime('reader-backup-2026-11-29_01-35-57_123Z.zip'), '2026-11-29 01:35:57');
+  assert.equal(formatWebDavBackupDisplayTime('reader-backup-2026-11-29_01-35-57_123Z.zip'), '2026-11-29 01:35:57.123');
   assert.equal(formatWebDavBackupDisplayTime('invalid.zip'), 'invalid.zip');
+});
+
+test('N08 WebDAV backup display time keeps same-second millisecond backups distinguishable', () => {
+  const first = formatWebDavBackupDisplayTime('reader-backup-2026-11-29_01-35-57_001Z.zip');
+  const second = formatWebDavBackupDisplayTime('reader-backup-2026-11-29_01-35-57_250Z.zip');
+  assert.equal(first, '2026-11-29 01:35:57.001');
+  assert.equal(second, '2026-11-29 01:35:57.250');
+  assert.notEqual(first, second);
+  assert.equal(formatWebDavBackupDisplayTime('reader-backup-2026-11-29_01-35-57_5Z.zip'), '2026-11-29 01:35:57.005');
 });
 
 test('WebDAV auto-backup frequency normalizes safely and formats user labels', () => {
