@@ -1608,8 +1608,10 @@ export struct SourceJourneySurface {
       if (!this.grouping.batch) this.grouping.setSelection([]);
     }
     if (this.pane === 'subscriptions' && next !== 'subscriptions') {
-      this.subscriptionDialogOpen = false;
-      this.subscriptions.closeEditor();
+      if (!this.subscriptionEditorBusy()) {
+        this.subscriptionDialogOpen = false;
+        this.subscriptions.closeEditor();
+      }
     }
     this.topFadeProgress = 0;
     this.pane = next;
@@ -1655,7 +1657,7 @@ export struct SourceJourneySurface {
       return true;
     }
     if (this.subscriptionDialogOpen) {
-      if (!this.busy) this.closeSubscriptionEditor();
+      if (!this.subscriptionEditorBusy()) this.closeSubscriptionEditor();
       return true;
     }
     if (this.rowActionSource !== undefined) { this.rowActionSource = undefined; this.publishBack(); return true; }
@@ -2643,13 +2645,19 @@ export struct SourceJourneySurface {
     });
   }
 
+  private subscriptionEditorBusy(): boolean {
+    return this.busy || this.subscriptions.editorSaving;
+  }
+
   private openSubscriptionEditor(sub?: ManagedRuleSubscription): void {
+    if (this.subscriptionEditorBusy()) return;
     this.subscriptions.openEditor(sub);
     this.subscriptionDialogOpen = true;
     this.publishBack();
   }
 
   private closeSubscriptionEditor(): void {
+    if (this.subscriptionEditorBusy()) return;
     this.subscriptionDialogOpen = false;
     this.subscriptions.closeEditor();
     this.publishBack();
@@ -2681,7 +2689,7 @@ export struct SourceJourneySurface {
             selectedIndex: this.subscriptions.replacementSubscription ? 1 : 0,
             inputIdentity: `source-subscription-type:${this.identity}`,
             accessibilityLabel: '订阅类型',
-            actionEnabled: !this.busy,
+            actionEnabled: !this.subscriptionEditorBusy(),
             onSelect: (index: number): void => { this.subscriptions.setReplacementSubscription(index === 1); },
           });
         }.width('100%').alignItems(HorizontalAlign.Start);
@@ -2689,6 +2697,7 @@ export struct SourceJourneySurface {
       Column({ space: 6 }) {
         this.subscriptionFieldLabel('订阅名称');
         TextInput({ text: this.subscriptions.subscriptionName, placeholder: '请输入订阅名称' })
+          .enabled(!this.subscriptionEditorBusy())
           .width('100%')
           .height(resolveSourceControlHeight('formInput', this.fontScale))
           .borderRadius(SOURCE_FORM_INPUT_RADIUS).padding({ left: 12, right: 12 })
@@ -2702,6 +2711,7 @@ export struct SourceJourneySurface {
       Column({ space: 6 }) {
         this.subscriptionFieldLabel('订阅链接');
         TextInput({ text: this.subscriptions.subscriptionUrl, placeholder: 'https://…' })
+          .enabled(!this.subscriptionEditorBusy())
           .width('100%')
           .height(resolveSourceControlHeight('formInput', this.fontScale))
           .borderRadius(SOURCE_FORM_INPUT_RADIUS).padding({ left: 12, right: 12 })
@@ -2722,17 +2732,20 @@ export struct SourceJourneySurface {
       containerWidthVp: $$.width,
       title: this.subscriptions.editingSubscription === undefined ? '新建订阅' : '编辑订阅',
       showCloseButton: true,
-      closeEnabled: !this.busy,
-      onClose: (): void => { if (!this.busy) this.closeSubscriptionEditor(); },
+      closeEnabled: !this.subscriptionEditorBusy(),
+      onClose: (): void => { if (!this.subscriptionEditorBusy()) this.closeSubscriptionEditor(); },
       actions: [
-        new DialogActionView('cancel', '取消', 'default', true, true),
+        new DialogActionView('cancel', '取消', 'default', !this.subscriptionEditorBusy(), true),
         new DialogActionView('save', this.subscriptions.editingSubscription === undefined ? '添加' : '保存', 'primary',
           this.subscriptions.subscriptionName.trim().length > 0 &&
-          this.subscriptions.subscriptionUrl.trim().length > 0 && !this.busy, false),
+          this.subscriptions.subscriptionUrl.trim().length > 0 && !this.subscriptionEditorBusy(), false),
       ],
       onAction: (action: string): void => {
-        if (action === 'cancel') this.closeSubscriptionEditor();
-        else if (action === 'save') void this.run((host): Promise<void> => this.saveEditingSubscription(host));
+        if (action === 'cancel') {
+          if (!this.subscriptionEditorBusy()) this.closeSubscriptionEditor();
+        } else if (action === 'save') {
+          if (!this.subscriptionEditorBusy()) void this.run((host): Promise<void> => this.saveEditingSubscription(host));
+        }
       },
       body: (): void => { this.subscriptionDialogBody(); },
     });
@@ -3462,12 +3475,12 @@ export struct SourceJourneySurface {
         ReaderDialogHost({
           host: this.dialogBounds(),
           transitionSubject: 'source-subscription-edit',
-          dismissible: !this.busy,
+          dismissible: !this.subscriptionEditorBusy(),
           scrimTransition: readerDialogScrimTransition(this.reduceMotion),
           cardTransition: readerDialogCardTransition(this.reduceMotion),
           overlayChromeToken: `source-subscription-edit:${this.identity}`,
           overlayChromeOwner: 'source-subscriptions',
-          onDismiss: (): void => this.closeSubscriptionEditor(),
+          onDismiss: (): void => { if (!this.subscriptionEditorBusy()) this.closeSubscriptionEditor(); },
           content: (width: number, height: number): void => {
             this.subscriptionDialog({ width, height });
           },

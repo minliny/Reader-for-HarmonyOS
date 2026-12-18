@@ -212,7 +212,8 @@ export class ReaderLibraryJourney {
   }
 
   backFromSelection(): void {
-    if (!this.ports.mutations().snapshot.batchRemovalBusy) this.returnToBookshelf();
+    const mutations = this.ports.mutations();
+    if (!mutations.snapshot.batchRemovalBusy && !mutations.selectionVerifying) this.returnToBookshelf();
   }
 
   finishSelection(): void {

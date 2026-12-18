@@ -42,7 +42,10 @@ export class SourceSubscriptionsPresentation {
   subscriptionName: string = '';
   subscriptionUrl: string = '';
   replacementSubscription: boolean = false;
+  editorSaving: boolean = false;
   private previewGeneration: number = 0;
+
+  get editorActionsEnabled(): boolean { return !this.editorSaving; }
 
   retireReviews(): void {
     this.previewGeneration += 1;
@@ -66,6 +69,7 @@ export class SourceSubscriptionsPresentation {
   }
 
   openEditor(sub?: ManagedRuleSubscription): void {
+    if (this.editorSaving) return;
     this.editingSubscription = sub;
     this.subscriptionName = sub?.name ?? '';
     this.subscriptionUrl = sub?.url ?? '';
@@ -73,31 +77,52 @@ export class SourceSubscriptionsPresentation {
   }
 
   closeEditor(): void {
+    if (this.editorSaving) return;
     this.editingSubscription = undefined;
     this.subscriptionName = '';
     this.subscriptionUrl = '';
     this.replacementSubscription = false;
   }
 
-  setSubscriptionName(value: string): void { this.subscriptionName = value; }
-  setSubscriptionUrl(value: string): void { this.subscriptionUrl = value; }
-  setReplacementSubscription(value: boolean): void { this.replacementSubscription = value; }
+  setSubscriptionName(value: string): void {
+    if (this.editorSaving) return;
+    this.subscriptionName = value;
+  }
+  setSubscriptionUrl(value: string): void {
+    if (this.editorSaving) return;
+    this.subscriptionUrl = value;
+  }
+  setReplacementSubscription(value: boolean): void {
+    if (this.editorSaving) return;
+    this.replacementSubscription = value;
+  }
 
   async saveEditor(orchestrator: SourceOrchestrator, identity: string,
     host: () => SourceOrchestrator | undefined): Promise<boolean> {
-    const original = this.editingSubscription;
-    const draft: SourceSubscriptionDraft = {
-      expected: original,
-      name: this.subscriptionName.trim(),
-      url: this.subscriptionUrl.trim(),
-      type: original?.type ?? (this.replacementSubscription ? 2 : 0),
-      id: original?.id,
-      autoUpdate: original?.autoUpdate ?? false,
-      customOrder: original?.customOrder ?? 0,
-    };
-    if (!await orchestrator.saveSubscription(identity, draft) || orchestrator !== host()) return false;
-    this.closeEditor();
-    return true;
+    if (this.editorSaving) return false;
+    this.editorSaving = true;
+    try {
+      const original = this.editingSubscription;
+      const draft: SourceSubscriptionDraft = {
+        expected: original,
+        name: this.subscriptionName.trim(),
+        url: this.subscriptionUrl.trim(),
+        type: original?.type ?? (this.replacementSubscription ? 2 : 0),
+        id: original?.id,
+        autoUpdate: original?.autoUpdate ?? false,
+        customOrder: original?.customOrder ?? 0,
+      };
+      if (!await orchestrator.saveSubscription(identity, draft) || orchestrator !== host()) return false;
+      this.editingSubscription = undefined;
+      this.subscriptionName = '';
+      this.subscriptionUrl = '';
+      this.replacementSubscription = false;
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      this.editorSaving = false;
+    }
   }
 }
 

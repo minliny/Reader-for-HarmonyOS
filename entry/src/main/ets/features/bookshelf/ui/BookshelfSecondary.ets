@@ -253,8 +253,10 @@ struct BookshelfMultiSelectPage {
     this.applySelection(this.selected.length === this.books.length ? [] : this.books.map(selectionKey));
   }
 
+  private cancelAllowed(): boolean { return !this.busy && (this.isInputAllowed?.() ?? true); }
+
   private cancelSelection(): void {
-    if (this.isInputAllowed?.() ?? true) this.onCancel();
+    if (this.cancelAllowed()) this.onCancel();
   }
 
   @Builder
@@ -269,7 +271,7 @@ struct BookshelfMultiSelectPage {
         },
         {
           id: 'reader-bookshelf-multiselect-cancel', label: '取消', borderless: true,
-          enabled: this.isInputAllowed?.() ?? true, onAction: (): void => this.cancelSelection(),
+          enabled: this.cancelAllowed(), onAction: (): void => this.cancelSelection(),
         },
       ],
       onBack: (): void => this.cancelSelection() });
@@ -367,7 +369,7 @@ export struct BookshelfMultiSelectSurface {
     // A list refresh replaces the selection inside its current route opening.
     if (!this.presentation.isSelectionCurrent(selection.identity) ||
       (this.painted !== undefined && this.painted.selection.navigation !== selection.navigation)) return;
-    this.painted = { selection, busy: this.presentation.snapshot.batchRemovalBusy || this.presentation.selectionVerifying };
+    this.painted = { selection, busy: this.presentation.selectionBusy() };
   }
 
   build() {

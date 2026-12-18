@@ -642,7 +642,7 @@ export class BookshelfMutationPresentation {
 
   requestSingleRemoval(book: ShelfBook): void {
     const projection = this.scope.shelfProjection(), source = projection.value?.shelf, owner = this.scope.owner();
-    if (owner === undefined || source === undefined || !this.available()) return;
+    if (owner === undefined || source === undefined) return;
     const route = captureBookshelfRoute(this.scope, owner, 'bookshelf');
     const current = (): boolean => {
       const shelf = this.scope.shelfProjection();
@@ -651,6 +651,10 @@ export class BookshelfMutationPresentation {
         shelf.books.some((item: ShelfBook): boolean => selectionKey(item) === selectionKey(book) && item.addedAt === book.addedAt);
     };
     if (!current()) return;
+    if (!this.available()) {
+      this.scope.feedback(this.unavailableRemovalMessage(), current);
+      return;
+    }
     const message = book.sourceId === 'local' ?
       `移除“${book.title}”及应用内解析内容、进度和离线任务？系统原始文件将保留。` :
       `移除“${book.title}”？书源、进度和已有缓存将保留。`;
@@ -660,13 +664,28 @@ export class BookshelfMutationPresentation {
     const opening = this.opening, owner = this.scope.owner();
     const source = opening?.source;
     if (owner === undefined || opening === undefined || source === undefined || !this.isSelectionCurrent(identity) ||
-      !this.available() || keys.length === 0 || !this.filterCurrent(opening.filter)) return;
+      keys.length === 0 || !this.filterCurrent(opening.filter)) return;
+    const current = (): boolean => this.bound() && opening.current() && opening.source === source && this.filterCurrent(opening.filter);
+    if (!this.available()) {
+      this.scope.feedback(this.unavailableRemovalMessage(), current);
+      return;
+    }
     const selected = new Set<string>(keys);
     const books = this.selection.books.filter((book: ShelfBook): boolean => selected.has(selectionKey(book)));
     if (books.length !== keys.length) return;
-    const current = (): boolean => this.bound() && opening.current() && opening.source === source && this.filterCurrent(opening.filter);
     this.confirmRemoval(`将选中的 ${keys.length} 本书移出书架？系统原始文件将保留。`,
       source, opening.filter, books, current, true);
+  }
+  private unavailableRemovalMessage(): string {
+    if (this.snapshot.busy || this.snapshot.batchRemovalBusy || this.snapshot.reconcileBusy) {
+      return '书架操作仍在处理，请稍候。';
+    }
+    if (this.hasUnknownWrite()) {
+      const message = this.snapshot.removalMutation?.message?.trim();
+      return message !== undefined && message.length > 0 ? message : '上次移除结果待核对，请先核对书架。';
+    }
+    if (this.verifyingSingle || this.selectionVerifying) return '正在核对书架，请稍候。';
+    return '当前无法移除书籍，请稍后重试。';
   }
   private confirmRemoval(message: string, source: BookshelfState, filter: BookshelfFilter,
     books: ShelfBook[], current: () => boolean, batch: boolean): void {
@@ -695,7 +714,15 @@ export class BookshelfMutationPresentation {
       ({ sourceId: book.sourceId, bookId: book.bookId })), batch, this.scope.filter(), current);
     if (!current() || result === undefined) return;
     if (result.shelf !== undefined) { this.scope.invalidate(); this.scope.apply(result.shelf); }
-    if (batch) this.scope.finishSelection();
+    if (batch && result.receipt.receipt.confirmation === 'confirmed') this.scope.finishSelection();
+  }
+
+  selectionBusy(): boolean {
+    return this.snapshot.batchRemovalBusy || this.snapshot.busy || this.snapshot.reconcileBusy ||
+      this.selectionVerifying || this.hasUnknownWrite();
+  }
+  selectionActionEnabled(identity: number): boolean {
+    return this.isSelectionCurrent(identity) && !this.selectionBusy();
   }
 
   private available(): boolean {

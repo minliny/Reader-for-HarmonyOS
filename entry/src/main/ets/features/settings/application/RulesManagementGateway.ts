@@ -98,6 +98,12 @@ export class RulesMutationError extends Error {
   constructor(message: string, writeUncertain: boolean) { super(message); this.writeUncertain = writeUncertain; }
 }
 
+/** Input validation or pre-dispatch rejection: no persistent write was dispatched. */
+export class RulesValidationError extends Error {
+  readonly validation: boolean = true;
+  constructor(message: string) { super(message); }
+}
+
 function record(value: unknown, label: string): JsonObject {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error(`规则数据无效：${label}`);
   return value as JsonObject;
@@ -804,7 +810,7 @@ export class RulesManagementGateway {
     if (draft.scopeContent !== false || scope.length === 0) scope.push('chapter');
     const validation = await this.runtime.request('replace.validate', { pattern: draft.pattern, isRegex: draft.isRegex, scope },
       { canDispatch: this.admitted, canContinue: this.admitted });
-    if (validation.data['valid'] !== true) throw new Error('替换规则格式有误');
+    if (validation.data['valid'] !== true) throw new RulesValidationError('替换规则格式有误');
     const params: JsonObject = { name: draft.name.trim(), pattern: draft.pattern, replacement: draft.replacement,
       scopeTitle: draft.scopeTitle ?? false, scopeSource: draft.scopeSource ?? false, scopeContent: draft.scopeContent ?? true,
       isEnabled: draft.isEnabled, isRegex: draft.isRegex, timeoutMillisecond: draft.timeoutMillisecond ?? 3000, order: draft.order };
@@ -838,7 +844,7 @@ export class RulesManagementGateway {
   async saveDictRule(draft: DictRuleDraft): Promise<void> {
     const name = draft.name.trim();
     if (name.length === 0 || draft.urlRule.trim().length === 0) {
-      throw new Error('请填写词典名称和查询地址规则');
+      throw new RulesValidationError('请填写词典名称和查询地址规则');
     }
     await this.mutate('dict-rule.put', { name, urlRule: draft.urlRule, showRule: draft.showRule,
       enabled: draft.enabled, sortNumber: draft.sortNumber });
@@ -992,7 +998,7 @@ export class RulesManagementGateway {
   private subscriptionParams(draft: RuleSubscriptionDraft, timestamp?: number): JsonObject {
     const name = draft.name.trim();
     const url = draft.url.trim();
-    if (name.length === 0 || !/^https?:\/\//i.test(url)) throw new Error('请填写订阅名称和 HTTP/HTTPS 地址');
+    if (name.length === 0 || !/^https?:\/\//i.test(url)) throw new RulesValidationError('请填写订阅名称和 HTTP/HTTPS 地址');
     return { id: draft.id ?? Date.now(), name, url, type: subscriptionType(draft.type), autoUpdate: draft.autoUpdate,
       customOrder: draft.customOrder, update: timestamp ?? draft.update ?? 0 };
   }

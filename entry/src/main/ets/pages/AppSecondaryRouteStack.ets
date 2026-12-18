@@ -172,10 +172,11 @@ export function AppSecondaryRouteStack($$: AppSecondaryRouteInput) {
       chromeMode: $$.headerMode === 'floatingPill' ? 'floatingPill' : $$.headerMode === 'nativeEdge' ? 'nativeEdge' : 'auto',
       isInputAllowed: (identity: number): boolean => {
         const current = $$.actions.current();
-        return current.foreground && !current.covered && $$.presentations.selection.isSelectionCurrent(identity);
+        return current.foreground && !current.covered &&
+          $$.presentations.selection.selectionActionEnabled(identity);
       },
       onCancel: (identity: number): void => {
-        if ($$.presentations.selection.isSelectionCurrent(identity)) $$.actions.showBookshelf();
+        if ($$.presentations.selection.selectionActionEnabled(identity)) $$.actions.showBookshelf();
       },
       onRemoveSelected: (identity: number, keys: string[]): void =>
         $$.presentations.selection.requestSelectionRemoval(identity, keys),
