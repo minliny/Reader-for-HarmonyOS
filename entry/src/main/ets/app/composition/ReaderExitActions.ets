@@ -25,7 +25,7 @@ export interface ReaderExitActionPorts {
   prepareBookshelfReturn?: () => Promise<boolean>;
   returnToBookshelf: () => void;
   returnFromDetail: () => void;
-  showDownloads: (intent: SharedDownloadOpeningIntent) => void;
+  showDownloads: (intent: SharedDownloadOpeningIntent, afterRoutePublish?: () => void) => void;
   showRules: () => void;
   unavailableDownloads: () => void;
   prepareFileOpen: () => void;
@@ -163,8 +163,14 @@ export class ReaderExitActions {
       claimSystemFileExit: (): boolean => this.systemFile?.readerExited(identity) === true,
       deliverSystemFile: (): void => { this.ports.returnToBookshelf(); this.navigationSettled(); },
       openDownloads: (intent: SharedDownloadOpeningIntent): void => {
-        entry.endReading();
-        this.ports.showDownloads(intent);
+        let ended = false;
+        const endReading = (): void => {
+          if (ended) return;
+          ended = true;
+          entry.endReading(owner);
+        };
+        this.ports.showDownloads(intent, endReading);
+        endReading();
       },
       // Book information reuses the admitted book and catalog after the exit.
       showReaderDetail: (): void => this.completeReturn(),

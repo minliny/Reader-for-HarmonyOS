@@ -26,6 +26,7 @@ import { DownloadBookView, DownloadChapter } from '../application/DownloadCore';
 import type { SharedDownloadAction, SharedDownloadJob } from '../application/SharedDownloadCoordinator';
 import {
   canSelectDownloadBook, downloadChapterRowKey, filterDownloadBookViews, resolveDownloadChapterRow,
+  resolveSharedDownloadSelectionDockPrimaryAction,
   resolveVisibleSelectableBookKeys, resolveVisibleSelectedBookKeys, resolveVisibleSelectedDownloadBooks,
   sortDownloadBookViews, toggleVisibleSelectAllBookKeys,
   type SharedDownloadActionCapabilities,
@@ -571,32 +572,49 @@ export struct SharedDownloadScene {
   }
 
   private perform(action: SharedDownloadAction): void {
+    this.performActions([action]);
+  }
+
+  private performActions(actions: readonly SharedDownloadAction[]): void {
     if (!this.current()) return;
     const initiatedDetailKey = this.view.detailKey;
-    const result = dispatchFrozenChapterAction(
-      this.menuState(),
-      this.identity,
-      this.paint.rows,
-      this.paint.jobs,
-      action,
-      this.targetBooks(),
-      this.activeMenuFilter(),
-    );
-    if (result.stale) {
-      this.applyMenuState(result.nextState);
-      this.onFeedback('目录已更新，请重新选择');
-      return;
+    const initialState = this.menuState();
+    const initialTargets = this.targetBooks();
+    const filter = this.activeMenuFilter();
+    let nextState: DownloadChapterMenuState | undefined = undefined;
+    let stale = false;
+    const actedBookKeys = new Set<string>();
+    for (const action of actions) {
+      const result = dispatchFrozenChapterAction(
+        initialState,
+        this.identity,
+        this.paint.rows,
+        this.paint.jobs,
+        action,
+        initialTargets,
+        filter,
+      );
+      if (result.stale) {
+        nextState = result.nextState;
+        stale = true;
+        break;
+      }
+      if (!result.accepted) continue;
+      nextState = result.nextState;
+      for (const book of result.books) actedBookKeys.add(book.key);
+      if (result.books.length > 0) {
+        void this.presentation.operate(this.identity, action, result.books, result.chapters, this.onFeedback, {
+          targets: result.targets,
+          recheckBook: (target: FrozenDownloadDispatchTarget, currentAction: SharedDownloadAction): boolean =>
+            this.isDispatchTargetStillLive(target, currentAction, initiatedDetailKey),
+        });
+      }
     }
-    if (!result.accepted) return;
-    const actedBookKeys = new Set<string>(result.books.map((book: DownloadBookView): string => book.key));
-    this.applyMenuState(result.nextState, true, actedBookKeys);
-    if (result.books.length > 0) {
-      void this.presentation.operate(this.identity, action, result.books, result.chapters, this.onFeedback, {
-        targets: result.targets,
-        recheckBook: (target: FrozenDownloadDispatchTarget, currentAction: SharedDownloadAction): boolean =>
-          this.isDispatchTargetStillLive(target, currentAction, initiatedDetailKey),
-      });
+    if (nextState !== undefined) {
+      if (actedBookKeys.size > 0) this.applyMenuState(nextState, true, actedBookKeys);
+      else this.applyMenuState(nextState);
     }
+    if (stale) this.onFeedback('目录已更新，请重新选择');
   }
 
   private setRange(): void {
@@ -1051,13 +1069,11 @@ export struct SharedDownloadScene {
   }
 
   private dockResumeLabel(): string {
-    const capabilities = this.actionCapabilities();
-    return !capabilities.canResume && capabilities.canDownload ? '下载' : '继续';
+    return resolveSharedDownloadSelectionDockPrimaryAction(this.actionCapabilities()).label;
   }
 
   private dockResumeEnabled(): boolean {
-    const capabilities = this.actionCapabilities();
-    return !capabilities.canResume && capabilities.canDownload ? capabilities.canDownload : capabilities.canResume;
+    return resolveSharedDownloadSelectionDockPrimaryAction(this.actionCapabilities()).enabled;
   }
 
   private dockDeleteEnabled(): boolean {
@@ -1066,8 +1082,9 @@ export struct SharedDownloadScene {
 
   private performDockResume(): void {
     if (!this.current()) return;
-    const capabilities = this.actionCapabilities();
-    this.perform(!capabilities.canResume && capabilities.canDownload ? 'download' : 'resume');
+    const primary = resolveSharedDownloadSelectionDockPrimaryAction(this.actionCapabilities());
+    if (!primary.enabled || primary.actions.length === 0) return;
+    this.performActions(primary.actions);
   }
 
   private requestSelectedBooksDelete(): void {

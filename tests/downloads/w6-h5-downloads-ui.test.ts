@@ -69,8 +69,8 @@ test('W6-H5 #10 + W7-H2 #11: download scene uses single-layer footer, text selec
   assert.equal(dockBody.includes("label: '操作'"), false, 'The secondary 操作 sheet button must be removed');
   assert.equal(dockBody.includes('dock-actions'), false, 'The secondary 操作 dock button must be removed');
 
-  assert.match(scene, /private dockResumeLabel\(\): string \{\s*const capabilities = this\.actionCapabilities\(\);\s*return !capabilities\.canResume && capabilities\.canDownload \? '下载' : '继续';/);
-  assert.match(scene, /private dockResumeEnabled\(\): boolean \{\s*const capabilities = this\.actionCapabilities\(\);\s*return !capabilities\.canResume && capabilities\.canDownload \? capabilities\.canDownload : capabilities\.canResume;/);
+  assert.match(scene, /private dockResumeLabel\(\): string \{\s*return resolveSharedDownloadSelectionDockPrimaryAction\(this\.actionCapabilities\(\)\)\.label;/);
+  assert.match(scene, /private dockResumeEnabled\(\): boolean \{\s*return resolveSharedDownloadSelectionDockPrimaryAction\(this\.actionCapabilities\(\)\)\.enabled;/);
   assert.match(scene, /private dockDeleteEnabled\(\): boolean \{\s*return this\.visibleSelectedBookCount\(\) > 0 && this\.actionCapabilities\(\)\.canDelete;/);
 
   const headerStart = scene.indexOf('private headerActions()');
@@ -142,8 +142,8 @@ test('W7-H2 #6: local downloads skip cache status and cold-start hydration uses 
   assert.match(presentation, /return await core\.rows\(target, current, background, targeted\);/);
 
   const bookRow = readEts('features/downloads/ui/SharedDownloadBookRow.ets');
-  assert.match(bookRow, /if \(this\.model\.ready && downloadBookRowHasTrack\(this\.model\.sourceId, this\.model\.contentKind\)\)/,
-    'Cold-start rows must not render a misleading 0% track before the first ready hydration');
+  assert.match(bookRow, /if \(downloadBookRowHasTrack\(this\.model\.sourceId, this\.model\.contentKind\)\) \{[\s\S]*?if \(this\.trackPhase\(\) === 'placeholder'\)/,
+    'Cold-start rows must reserve a static placeholder track instead of rendering a misleading 0% Progress before the first ready hydration');
   assert.match(bookRow, /@ObjectLink\s+@Watch\('syncReadyReveal'\)\s+model:\s*DownloadBookRowModel;/);
   assert.match(bookRow, /enableSmoothEffect:\s*!this\.reduceMotion && this\.smoothProgress/,
     'First false -> true hydration must disable Progress smoothing to avoid a 0% -> 100% jump');

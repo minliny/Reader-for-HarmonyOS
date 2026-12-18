@@ -11,7 +11,13 @@ import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { NoCoverCover, noCoverGlyph } from '../../../ui/patterns/NoCoverCover';
 import { DownloadBookRowModel } from '../presentation/SharedDownloadRowModels';
-import { DOWNLOAD_BOOK_ROW_TRACK_HEIGHT_VP, downloadBookRowHasTrack } from '../presentation/SharedDownloadUiContract';
+import {
+  DOWNLOAD_BOOK_ROW_TRACK_HEIGHT_VP,
+  downloadBookRowHasTrack,
+  resolveDownloadBookRowTrackState,
+  type SharedDownloadBookRowTrackPhase,
+  type SharedDownloadBookRowTrackState,
+} from '../presentation/SharedDownloadUiContract';
 
 @Component
 export struct SharedDownloadBookCover {
@@ -142,18 +148,28 @@ export struct SharedDownloadBookRow {
     return '操作';
   }
 
-  private progressTotal(): number {
-    if (this.model.ready && this.model.totalCount > 0) return this.model.totalCount;
-    if (this.model.jobTotalChapters > 0) return this.model.jobTotalChapters;
-    return Math.max(1, this.model.totalCount);
+  private trackState(): SharedDownloadBookRowTrackState {
+    return resolveDownloadBookRowTrackState({
+      sourceId: this.model.sourceId,
+      contentKind: this.model.contentKind,
+      ready: this.model.ready,
+      savedCount: this.model.savedCount,
+      totalCount: this.model.totalCount,
+      jobProcessedChapters: this.model.jobProcessedChapters,
+      jobTotalChapters: this.model.jobTotalChapters,
+    });
   }
 
-  private progressValue(): number {
-    const total = this.progressTotal();
-    const value = this.model.ready && this.model.totalCount > 0
-      ? this.model.savedCount
-      : (this.model.jobTotalChapters > 0 ? this.model.jobProcessedChapters : this.model.savedCount);
-    return Math.min(total, Math.max(0, value));
+  private trackPhase(): SharedDownloadBookRowTrackPhase {
+    return this.trackState().phase;
+  }
+
+  private trackValue(): number {
+    return this.trackState().value;
+  }
+
+  private trackTotal(): number {
+    return this.trackState().total;
   }
 
   build() {
@@ -207,12 +223,21 @@ export struct SharedDownloadBookRow {
           .maxLines(this.systemFontScale >= 1.6 ? 2 : 1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .fontColor(readerAppColor('app.text.secondary', this.scheme));
-        if (this.model.ready && downloadBookRowHasTrack(this.model.sourceId, this.model.contentKind)) {
-          Progress({ value: this.progressValue(), total: this.progressTotal(), type: ProgressType.Linear })
-            .width('100%').height(DOWNLOAD_BOOK_ROW_TRACK_HEIGHT_VP)
-            .style({ strokeWidth: DOWNLOAD_BOOK_ROW_TRACK_HEIGHT_VP, enableSmoothEffect: !this.reduceMotion && this.smoothProgress })
-            .color(readerAppColor(this.model.jobStatus === 'failed' ? 'app.action.destructive' : 'TOK_PRIMARY_DARK', this.scheme))
-            .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme));
+        if (downloadBookRowHasTrack(this.model.sourceId, this.model.contentKind)) {
+          if (this.trackPhase() === 'placeholder') {
+            Row()
+              .width('100%')
+              .height(DOWNLOAD_BOOK_ROW_TRACK_HEIGHT_VP)
+              .borderRadius(DOWNLOAD_BOOK_ROW_TRACK_HEIGHT_VP / 2)
+              .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme))
+              .accessibilityLevel('no');
+          } else {
+            Progress({ value: this.trackValue(), total: this.trackTotal(), type: ProgressType.Linear })
+              .width('100%').height(DOWNLOAD_BOOK_ROW_TRACK_HEIGHT_VP)
+              .style({ strokeWidth: DOWNLOAD_BOOK_ROW_TRACK_HEIGHT_VP, enableSmoothEffect: !this.reduceMotion && this.smoothProgress })
+              .color(readerAppColor(this.model.jobStatus === 'failed' ? 'app.action.destructive' : 'TOK_PRIMARY_DARK', this.scheme))
+              .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme));
+          }
         }
         if (this.model.jobStatus === 'downloading') {
           Text(`下载中 · 已处理 ${this.model.jobProcessedChapters} / ${this.model.jobTotalChapters} 章`)

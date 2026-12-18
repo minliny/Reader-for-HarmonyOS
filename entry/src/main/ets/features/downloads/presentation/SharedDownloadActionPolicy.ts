@@ -285,6 +285,24 @@ export function resolveSharedDownloadActionCapabilities(books: readonly Download
   return { canDownload, canPause, canResume, canCancel, canDelete };
 }
 
+export interface SharedDownloadSelectionDockPrimaryAction {
+  readonly label: '继续' | '下载';
+  readonly enabled: boolean;
+  readonly actions: SharedDownloadAction[];
+}
+
+export function resolveSharedDownloadSelectionDockPrimaryAction(
+  capabilities: SharedDownloadActionCapabilities,
+): SharedDownloadSelectionDockPrimaryAction {
+  const actions: SharedDownloadAction[] = [];
+  if (capabilities.canResume) actions.push('resume');
+  if (capabilities.canDownload) actions.push('download');
+  if (actions.length === 0) {
+    return { label: '继续', enabled: false, actions };
+  }
+  return { label: capabilities.canResume ? '继续' : '下载', enabled: true, actions };
+}
+
 export function isSharedDownloadActionAllowed(action: SharedDownloadAction, capabilities: SharedDownloadActionCapabilities): boolean {
   switch (action) {
     case 'download': return capabilities.canDownload;
