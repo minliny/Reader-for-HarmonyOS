@@ -439,7 +439,6 @@ export function remoteReadingFailureKindOf(error: unknown): RemoteReadingFailure
           case 'SOURCE_RULE_FAILED': case 'SOURCE_RESPONSE_FORMAT': return 'SOURCE_PARSE_FAILED';
           case 'SOURCE_CONTENT_EMPTY': return 'SOURCE_CONTENT_EMPTY';
           case 'SOURCE_TOC_EMPTY': return 'SOURCE_TOC_EMPTY';
-          case 'SOURCE_AUTH_REQUIRED': return 'SOURCE_AUTH_REQUIRED';
           case 'SOURCE_PAYWALL': return 'SOURCE_PAYWALL';
           default: return 'SOURCE_HTTP_FAILED';
         }
