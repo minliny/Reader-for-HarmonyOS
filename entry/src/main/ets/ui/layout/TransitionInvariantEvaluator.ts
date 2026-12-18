@@ -1,5 +1,9 @@
 export const READER_TRANSITION_SAMPLE_MS = 400;
+export const READER_LAUNCH_TRANSITION_SAMPLE_MS = 700;
 const TOLERANCE_VP = 2;
+const MIN_ROUTE_MOTION_VP = 12;
+const MIN_LAUNCH_MOTION_VP = 12;
+const MAX_SAMPLE_WINDOW_MS = 1200;
 const HIGH_VISIBILITY = .5;
 
 export const READER_LAUNCH_PROXY = 'reader-session-launch-proxy';
@@ -48,6 +52,15 @@ export interface ReaderTransitionObservation {
   /** Deferred presentation samples the mounted origin before submitting its replacement. */
   originChapterIndex?: number;
   targetChapterIndex?: number;
+  /** Custom bounded observation window in ms; defaults to 700ms for launch transitions and 400ms otherwise. */
+  sampleWindowMs?: number;
+}
+
+export function resolveTransitionSampleWindowMs(input: ReaderTransitionObservation): number {
+  const fallback = input.kind === 'launch' ? READER_LAUNCH_TRANSITION_SAMPLE_MS : READER_TRANSITION_SAMPLE_MS;
+  const requested = input.sampleWindowMs;
+  if (requested === undefined || !Number.isFinite(requested) || requested <= 0) return fallback;
+  return Math.max(READER_TRANSITION_SAMPLE_MS, Math.min(MAX_SAMPLE_WINDOW_MS, Math.round(requested)));
 }
 
 export interface ReaderTransitionNode {
@@ -101,6 +114,7 @@ function surfaceRule(input: ReaderTransitionObservation, frames: ReaderTransitio
   for (const id of input.nodes) {
     let first: ReaderTransitionNode | undefined;
     let samples = 0;
+    let visibleSamples = 0;
     let retired = false;
     for (let index = 0; index < frames.length; index += 1) {
       const current = node(frames[index], id);
@@ -109,6 +123,7 @@ function surfaceRule(input: ReaderTransitionObservation, frames: ReaderTransitio
         continue;
       }
       samples += 1;
+      if (current.visible && current.opacity > 0) visibleSamples += 1;
       if (first === undefined) first = current;
       else if (retired) {
         result.violations.push({ rule: 'T1', code: 'surface-anchor-remounted', frame: index });
@@ -119,7 +134,11 @@ function surfaceRule(input: ReaderTransitionObservation, frames: ReaderTransitio
         return true;
       }
     }
-    if (samples < 2) return false;
+    if (samples >= 2 && visibleSamples === 0) {
+      result.violations.push({ rule: 'T1', code: 'surface-never-visible', frame: frames.length - 1 });
+      return true;
+    }
+    if (samples < 2 || visibleSamples < 2) return false;
   }
   return input.nodes.length > 0;
 }
@@ -158,13 +177,20 @@ function routeRule(input: ReaderTransitionObservation, frames: ReaderTransitionF
   }
   if (input.action === 'preview' && input.routeOriginX === undefined) return false;
   if (input.action === 'cancel' && input.routeOriginX === undefined) return false;
-  return input.staticMotion === true || furthest - (rightward ? first : -first) > TOLERANCE_VP ||
-    (input.action === 'preview' && input.routeOriginX !== undefined && furthest - input.routeOriginX > TOLERANCE_VP);
+  return input.staticMotion === true || furthest - (rightward ? first : -first) >= MIN_ROUTE_MOTION_VP ||
+    (input.action === 'preview' && input.routeOriginX !== undefined && furthest - input.routeOriginX >= MIN_ROUTE_MOTION_VP);
 }
 
 function launchRule(input: ReaderTransitionObservation, frames: ReaderTransitionFrame[],
   result: ReaderTransitionEvaluation): boolean {
   let proxyFrames = 0;
+  let lastProxyFrame = 0;
+  let firstProxy: ReaderTransitionNode | undefined;
+  let minWidth = Number.POSITIVE_INFINITY;
+  let maxWidth = 0;
+  let minHeight = Number.POSITIVE_INFINITY;
+  let maxHeight = 0;
+  let maxTravelVp = 0;
   let sawSharp = false;
   let sawLeadingIcon = false;
   let sawLeadingLabel = false;
@@ -178,7 +204,21 @@ function launchRule(input: ReaderTransitionObservation, frames: ReaderTransition
     const leadingIcon = node(frame, READER_LAUNCH_LEADING_ICON);
     const leadingLabel = node(frame, READER_LAUNCH_LEADING_LABEL);
     const pause = node(frame, READER_LAUNCH_PAUSE);
-    if (proxy?.visible === true) proxyFrames += 1;
+    if (proxy?.visible === true) {
+      proxyFrames += 1;
+      lastProxyFrame = index;
+      minWidth = Math.min(minWidth, proxy.width);
+      maxWidth = Math.max(maxWidth, proxy.width);
+      minHeight = Math.min(minHeight, proxy.height);
+      maxHeight = Math.max(maxHeight, proxy.height);
+      if (firstProxy === undefined) {
+        firstProxy = proxy;
+      } else {
+        const dx = proxy.x - firstProxy.x;
+        const dy = proxy.y - firstProxy.y;
+        maxTravelVp = Math.max(maxTravelVp, Math.sqrt(dx * dx + dy * dy));
+      }
+    }
     if (live?.visible === true && proxyFrames > 0) sawRestoredSource = true;
     sawSharp = sawSharp || sharp?.visible === true;
     sawLeadingIcon = sawLeadingIcon || leadingIcon?.visible === true;
@@ -198,8 +238,21 @@ function launchRule(input: ReaderTransitionObservation, frames: ReaderTransition
       return true;
     }
   }
-  return proxyFrames >= 2 && (input.launchHandoff === true ? sawRestoredSource :
+  const hasRequiredActors = proxyFrames >= 2 && (input.launchHandoff === true ? sawRestoredSource :
     sawLeadingIcon && sawLeadingLabel && sawPause && (input.staticMotion === true || sawSharp));
+  if (input.staticMotion !== true && input.launchHandoff !== true && proxyFrames >= 2) {
+    const widthSpan = maxWidth - minWidth;
+    const heightSpan = maxHeight - minHeight;
+    if (maxTravelVp <= TOLERANCE_VP && widthSpan <= TOLERANCE_VP && heightSpan <= TOLERANCE_VP) {
+      result.violations.push({ rule: 'T3', code: 'launch-proxy-stationary', frame: lastProxyFrame });
+      return true;
+    }
+    if (maxTravelVp < MIN_LAUNCH_MOTION_VP && widthSpan < MIN_LAUNCH_MOTION_VP && heightSpan < MIN_LAUNCH_MOTION_VP) {
+      result.violations.push({ rule: 'T3', code: 'launch-proxy-insufficient-motion', frame: lastProxyFrame });
+      return true;
+    }
+  }
+  return hasRequiredActors;
 }
 
 function highVisibilityOverlap(sharp: ReaderTransitionNode, actor?: ReaderTransitionNode): boolean {
@@ -217,6 +270,7 @@ function chapterRule(input: ReaderTransitionObservation, frames: ReaderTransitio
   let witnessedBody = false;
   let witnessedOrigin = input.originChapterIndex === undefined;
   let witnessedTarget = input.targetChapterIndex === undefined;
+  let sawTarget = false;
   for (let index = 0; index < frames.length; index += 1) {
     const frame = frames[index];
     if (node(frame, input.nodes[bodyCount])?.visible === true) {
@@ -235,8 +289,21 @@ function chapterRule(input: ReaderTransitionObservation, frames: ReaderTransitio
     for (const body of bodyNodes) {
       if (body?.visible !== true || body.bodyVisible !== true) continue;
       if (index === 0 && body.chapterIndex === input.originChapterIndex) witnessedOrigin = true;
-      if ((input.originChapterIndex === undefined || index > 0) && body.chapterIndex === input.targetChapterIndex)
+      if (index > 0 && witnessedOrigin && input.originChapterIndex !== undefined &&
+        input.targetChapterIndex !== undefined && body.chapterIndex !== undefined) {
+        if (body.chapterIndex !== input.originChapterIndex && body.chapterIndex !== input.targetChapterIndex) {
+          result.violations.push({ rule: 'T4', code: 'unexpected-intermediate-chapter', frame: index });
+          return true;
+        }
+        if (sawTarget && body.chapterIndex === input.originChapterIndex) {
+          result.violations.push({ rule: 'T4', code: 'chapter-reverted-to-origin', frame: index });
+          return true;
+        }
+      }
+      if ((input.originChapterIndex === undefined || index > 0) && body.chapterIndex === input.targetChapterIndex) {
         witnessedTarget = true;
+        sawTarget = true;
+      }
       const identity = body.id;
       const initial = baseline.get(identity);
       if (initial === undefined) baseline.set(identity, body);
