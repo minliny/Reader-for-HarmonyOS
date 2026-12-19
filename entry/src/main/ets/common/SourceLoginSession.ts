@@ -1,4 +1,4 @@
-import type { JsonObject } from '@reader/core-harmony';
+import { ReaderCoreRequestError, type JsonObject } from '@reader/core-harmony';
 import { errorMessageOf, isLoginCancelledError } from './ErrorMessage';
 import { httpUrlHostname, redactedHttpUrl } from './network/HttpUrlSanitizer';
 import type {
@@ -24,13 +24,13 @@ export class SourceLoginSession {
   private state: SourceLoginFormState | undefined;
   private nextGeneration: number = 0;
 
-  begin(inspection: SourceLoginInspection): SourceLoginFormState {
+  begin(inspection: SourceLoginInspection, sourceBaseUrl?: string): SourceLoginFormState {
     const values: Record<string, string> = {};
     for (const field of inspection.fields) {
       if (field.default !== undefined) values[field.name] = field.default;
     }
     const state: SourceLoginFormState = {
-      sourceId: inspection.sourceId, mode: inspection.mode, loginUrl: inspection.loginUrl,
+      sourceId: inspection.sourceId, sourceBaseUrl, mode: inspection.mode, loginUrl: inspection.loginUrl,
       fields: inspection.fields.slice(), values,
       generation: ++this.nextGeneration, submitting: false,
     };
@@ -58,12 +58,15 @@ export class SourceLoginSession {
     if (!this.isCurrent(sourceId, generation)) throw new Error('SOURCE_LOGIN_SESSION_RETIRED');
     const state = this.state as SourceLoginFormState;
     state.submitting = true;
+    state.errorMessage = undefined;
     return { ...state.values };
   }
 
-  finishSubmit(sourceId: string, generation: number): SourceLoginFormState {
+  finishSubmit(sourceId: string, generation: number, errorMessage?: string): SourceLoginFormState {
     if (!this.isCurrent(sourceId, generation)) throw new Error('SOURCE_LOGIN_SESSION_RETIRED');
-    (this.state as SourceLoginFormState).submitting = false;
+    const state = this.state as SourceLoginFormState;
+    state.submitting = false;
+    state.errorMessage = errorMessage;
     return this.snapshot();
   }
 
@@ -123,13 +126,16 @@ export class SourceLoginScopedState {
   }
 
   remember(sourceId: string, submission: SourceLoginSubmission): void {
-    if (submission.updatedLoginHeader === undefined && submission.updatedLoginInfo === undefined) return;
+    if (submission.updatedLoginHeader === undefined && submission.updatedLoginInfo === undefined &&
+      submission.removedLoginHeader !== true) return;
     const prior = this.bySource.get(sourceId);
     const header = this.bounded(submission.updatedLoginHeader);
     const info = this.bounded(submission.updatedLoginInfo);
+    // Each present map is the complete result of the request-scoped script.
+    const previousHeader = submission.removedLoginHeader === true ? undefined : prior?.header;
     this.bySource.set(sourceId, {
-      header: header === undefined ? prior?.header : mergeHeadersCaseInsensitively(prior?.header, header),
-      info: info === undefined ? prior?.info : { ...prior?.info, ...info },
+      header: header === undefined ? previousHeader : mergeHeadersCaseInsensitively(undefined, header),
+      info: info ?? prior?.info,
     });
   }
 
@@ -227,8 +233,35 @@ export { isLoginCancelledError };
 
 export function resolveSourceLoginFailureMessage(error: unknown): string | undefined {
   if (isLoginCancelledError(error)) return undefined;
-  return errorMessageOf(error);
+  if (error instanceof InteractiveLoginUrlError) return error.message;
+  if (error instanceof ReaderCoreRequestError) {
+    const details = error.event.error.details;
+    const stage = details?.['stage'];
+    const category = details?.['category'];
+    if ((stage === 'loginUi' || stage === 'loginUrl' || stage === 'loginAction' || stage === 'loginCheckJs') &&
+      typeof category === 'string') {
+      const knownMessage = SOURCE_LOGIN_JS_MESSAGES[category];
+      if (typeof knownMessage?.english === 'string' && details?.['message'] === knownMessage.english) {
+        return `${knownMessage.chinese}（${stage} / ${category}）`;
+      }
+    }
+    if (error.reason === 'SOURCE_LOGIN_URL_INVALID') return '书源登录地址无效，请检查登录规则';
+  }
+  const message = errorMessageOf(error);
+  if (message === '书源登录地址无效' || message === '当前书源未配置登录入口') return message;
+  return '书源登录失败，请检查登录规则后重试';
 }
+
+const SOURCE_LOGIN_JS_MESSAGES: Record<string, { english: string; chinese: string }> = {
+  EXCEPTION: { english: 'source login JavaScript exception', chinese: '书源登录脚本运行异常' },
+  HOST_CALLBACK: { english: 'source login JavaScript host callback failed', chinese: '书源登录脚本调用系统能力失败' },
+  INTERNAL: { english: 'source login JavaScript internal failure', chinese: '书源登录脚本处理失败' },
+  MEMORY_LIMIT: { english: 'source login JavaScript memory limit exceeded', chinese: '书源登录脚本占用内存过多' },
+  NON_JSON_VALUE: { english: 'source login JavaScript returned a non-JSON value', chinese: '书源登录脚本返回了无效数据' },
+  SYNTAX: { english: 'source login JavaScript syntax error', chinese: '书源登录脚本语法错误' },
+  TIMEOUT: { english: 'source login JavaScript timed out', chinese: '书源登录脚本执行超时' },
+  UNSUPPORTED: { english: 'source login JavaScript unsupported', chinese: '书源登录脚本使用了不支持的能力' },
+};
 
 // The recorded source identity plus complete loginUrl of src-669-d510a10eb1ba.json
 // is the compatibility key. This projects only its primary login() browser page;

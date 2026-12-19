@@ -421,3 +421,32 @@ test('N-05 cross-data-domain cold read: domain, path and secure boundaries filte
   assert.equal(state.httpRequests[0].headers['Cookie'], undefined);
   assert.equal(state.httpRequests[1].headers['Cookie'], 'sid=b-only');
 });
+
+test('form login header removal clears the source host cookies durably and preserves other scopes', async t => {
+  const sourceA = 'form-login-remove-source-a';
+  const sourceB = 'form-login-remove-source-b';
+  const sourceUrl = 'https://source.example/login';
+  const otherUrl = 'https://external.example/oauth';
+  const store = CookieSessionStore.instance;
+  t.after(async () => {
+    await store.clearSession(sourceA);
+    await store.clearSession(sourceB);
+  });
+  await store.storeResponseCookies(sourceA, sourceUrl, ['sid=source-a; Max-Age=3600; Path=/; HttpOnly']);
+  await store.storeResponseCookies(sourceA, otherUrl, ['sso=external; Max-Age=3600; Path=/; HttpOnly']);
+  await store.storeResponseCookies(sourceB, sourceUrl, ['sid=source-b; Max-Age=3600; Path=/; HttpOnly']);
+  await store.flushPendingPersist();
+  const before = new CookieSessionStore();
+  assert.equal(await before.cookieHeader(sourceA, sourceUrl), 'sid=source-a');
+  assert.equal(await before.cookieHeader(sourceA, otherUrl), 'sso=external');
+  assert.equal(await before.cookieHeader(sourceB, sourceUrl), 'sid=source-b');
+
+  await store.clearSession(sourceA, sourceUrl);
+
+  const cold = new CookieSessionStore();
+  for (const current of [store, cold]) {
+    assert.equal(await current.cookieHeader(sourceA, sourceUrl), '');
+    assert.equal(await current.cookieHeader(sourceA, otherUrl), 'sso=external');
+    assert.equal(await current.cookieHeader(sourceB, sourceUrl), 'sid=source-b');
+  }
+});

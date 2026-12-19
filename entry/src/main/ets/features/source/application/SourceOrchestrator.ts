@@ -10,6 +10,7 @@ import { registerLibraryActivationCacheReset } from '../../../common/ReaderLibra
 import {
   assertInteractiveLoginUrl,
   isLoginCancelledError,
+  resolveSourceLoginFailureMessage,
   sourceLoginPageUrl,
   SourceLoginSession,
   type SourceLoginFormState,
@@ -216,7 +217,7 @@ type SourceReadOutcome = 'committed' | 'superseded' | 'failed' | 'exited';
 interface PendingToggleRefresh {
   readonly lease: SourceLease;
   readonly actionRevision: number;
-  readonly updatedCount: number;
+  readonly updatedIds: readonly string[];
   readonly suppressSuccessStatus: boolean;
 }
 interface SourceStatus extends SourceStatusOrigin {
@@ -228,6 +229,8 @@ interface SourceLease {
   identity: string;
   active: () => boolean;
   emit: (snapshot: SourceManagementSnapshot) => void;
+  pendingDeferredToggles: number;
+  deferredRefresh: boolean;
 }
 
 interface SourceRecoveryIntent {
@@ -393,17 +396,9 @@ export class SourceOrchestrator {
   attach(identity: string, active: () => boolean, emit: (snapshot: SourceManagementSnapshot) => void): void {
     this.detach(this.lease?.identity ?? '');
     const attachRevision = this.explicitActionRevision;
-    const lease: SourceLease = { identity, active, emit };
+    const lease: SourceLease = { identity, active, emit, pendingDeferredToggles: 0, deferredRefresh: false };
     this.lease = lease;
-    this.unsubscribe = this.owner.observeSourceManagementChanges((): void => {
-      if (!this.isCurrent(identity)) return;
-      this.clearScheduledRefresh();
-      const scheduledRevision = this.explicitActionRevision;
-      this.scheduledRefresh = setTimeout((): void => {
-        this.scheduledRefresh = undefined;
-        void this.reload(identity, scheduledRevision);
-      }, 150);
-    });
+    this.unsubscribe = this.owner.observeSourceManagementChanges((): void => this.scheduleSourceRefresh(identity));
     emit(this.snapshot);
     void this.reload(identity);
     void this.refreshCatalog(identity, true, attachRevision);
@@ -440,7 +435,23 @@ export class SourceOrchestrator {
     };
   }
 
+  private scheduleSourceRefresh(identity: string): void {
+    const lease = this.lease;
+    if (lease === undefined || !this.isCurrent(identity)) return;
+    this.clearScheduledRefresh();
+    lease.deferredRefresh = true;
+    if (lease.pendingDeferredToggles > 0) return;
+    const scheduledRevision = this.explicitActionRevision;
+    this.scheduledRefresh = setTimeout((): void => {
+      this.scheduledRefresh = undefined;
+      if (lease !== this.lease || lease.pendingDeferredToggles > 0) return;
+      lease.deferredRefresh = false;
+      void this.reload(identity, scheduledRevision);
+    }, 150);
+  }
+
   private clearScheduledRefresh(): void {
+    if (this.lease !== undefined) this.lease.deferredRefresh = false;
     if (this.scheduledRefresh !== undefined) {
       clearTimeout(this.scheduledRefresh);
       this.scheduledRefresh = undefined;
@@ -483,14 +494,14 @@ export class SourceOrchestrator {
     return undefined;
   }
 
-  private invalidateStaleReadsOnConfirmedWrite(invalidateCatalog: boolean): void {
+  private invalidateStaleReadsOnConfirmedWrite(invalidateCatalog: boolean, keepToggleRefresh: boolean = false): void {
     ++this.readGeneration;
     if (invalidateCatalog) {
       ++this.catalogGeneration;
     }
     this.prewarmRead = undefined;
     this.clearScheduledRefresh();
-    this.pendingToggleRefresh = undefined;
+    if (!keepToggleRefresh) this.pendingToggleRefresh = undefined;
   }
 
   private formatMutationReadError(
@@ -572,7 +583,7 @@ export class SourceOrchestrator {
     const pending = this.consumePendingToggleRefresh();
     if (pending !== undefined && !pending.suppressSuccessStatus) {
       this.explicitActionRevision++;
-      this.publish('success', `已更新 ${pending.updatedCount} 个书源`, sources);
+      this.publish('success', `已更新 ${pending.updatedIds.length} 个书源`, sources);
     } else if (this.status.kind === 'loading') {
       this.publish('idle', '', sources);
     } else {
@@ -595,7 +606,7 @@ export class SourceOrchestrator {
     const confirmed = options?.confirmedMessage ??
       (this.status.kind === 'success' && this.status.message.length > 0 ? this.status.message : undefined);
     this.listReadError = pending !== undefined
-      ? `已更新 ${pending.updatedCount} 个书源，${readLabel}：${raw}`
+      ? `已更新 ${pending.updatedIds.length} 个书源，${readLabel}：${raw}`
       : this.formatMutationReadError(confirmed, raw, readLabel);
     this.listNeedsRefresh = true;
     this.publishSnapshot();
@@ -645,7 +656,7 @@ export class SourceOrchestrator {
     updatedVersions: Record<string, string>,
   ): void {
     if (updatedIds.length === 0) return;
-    this.invalidateStaleReadsOnConfirmedWrite(false);
+    this.invalidateStaleReadsOnConfirmedWrite(false, true);
     const idSet = new Set<string>(updatedIds);
     let changed = false;
     const nextSources = this.snapshot.sources.map((source: BookSource): BookSource => {
@@ -672,17 +683,20 @@ export class SourceOrchestrator {
 
   async setEnabled(identity: string, sourceIds: string[], enabled: boolean,
     suppressSuccessStatus: boolean = false,
-    expectedSourceVersions?: Record<string, string>): Promise<SourceToggleBatchResult> {
+    expectedSourceVersions?: Record<string, string>,
+    waitForReadback: boolean = true): Promise<SourceToggleBatchResult> {
     const uniqueIds = Array.from(new Set(sourceIds));
-    if (uniqueIds.length === 0) {
+    const lease = this.lease;
+    if (uniqueIds.length === 0 || lease === undefined || !this.isCurrent(identity)) {
       return { updatedIds: [], failedCount: 0, blocked: false };
     }
+    const current = (): boolean => this.lease === lease && this.isCurrent(identity);
+    if (!waitForReadback) lease.pendingDeferredToggles++;
     return this.writes.enqueue(async (): Promise<SourceToggleBatchResult> => {
-      const current = (): boolean => this.isCurrent(identity);
-      if (!current()) return { updatedIds: [], failedCount: 0, blocked: false };
       const updatedIds: string[] = [];
       const updatedVersions: Record<string, string> = {};
       try {
+        if (!current()) return { updatedIds, failedCount: 0, blocked: false };
         for (const id of uniqueIds) {
           this.resolveExpectedSourceVersion(id, expectedSourceVersions);
         }
@@ -694,30 +708,32 @@ export class SourceOrchestrator {
           if (typeof confirmedVersion === 'string' && confirmedVersion.trim().length > 0) {
             updatedVersions[id] = confirmedVersion.trim();
           }
-          this.applyConfirmedSourceToggle([id], enabled, updatedVersions);
           if (current()) {
+            this.applyConfirmedSourceToggle([id], enabled, updatedVersions);
             this.listReadError = undefined;
             this.publish('idle', '');
+          } else if (this.lease === undefined) {
+            this.applyConfirmedSourceToggle([id], enabled, updatedVersions);
+          } else {
+            this.scheduleSourceRefresh(this.lease.identity);
           }
         }
         if (current()) {
           this.observe('source.toggle', identity, updatedIds.length);
-          this.clearScheduledRefresh();
-          const activeLease = this.lease;
-          if (activeLease !== undefined) {
-            const actionRevision = ++this.explicitActionRevision;
-            this.listReadError = undefined;
-            const pending: PendingToggleRefresh = {
-              lease: activeLease,
-              actionRevision,
-              updatedCount: updatedIds.length,
-              suppressSuccessStatus,
-            };
-            this.pendingToggleRefresh = pending;
-            const outcome = await this.performReload(identity, actionRevision);
-            if (outcome !== 'superseded' && this.pendingToggleRefresh === pending) {
-              this.pendingToggleRefresh = undefined;
-            }
+          const previous = this.consumePendingToggleRefresh();
+          const actionRevision = ++this.explicitActionRevision;
+          this.listReadError = undefined;
+          this.pendingToggleRefresh = {
+            lease,
+            actionRevision,
+            updatedIds: Array.from(new Set([...(previous?.updatedIds ?? []), ...updatedIds])),
+            suppressSuccessStatus: (previous?.suppressSuccessStatus ?? true) && suppressSuccessStatus,
+          };
+          if (waitForReadback) {
+            this.clearScheduledRefresh();
+            await this.performReload(identity, actionRevision);
+          } else {
+            this.scheduleSourceRefresh(identity);
           }
         }
         const result: SourceToggleBatchResult = { updatedIds, failedCount: 0, blocked: false };
@@ -749,6 +765,11 @@ export class SourceOrchestrator {
           return { ...failureResult, updatedVersions };
         }
         return failureResult;
+      } finally {
+        if (!waitForReadback) {
+          lease.pendingDeferredToggles--;
+          if (current() && lease.pendingDeferredToggles === 0 && lease.deferredRefresh) this.scheduleSourceRefresh(identity);
+        }
       }
     });
   }
@@ -1415,7 +1436,7 @@ export class SourceOrchestrator {
     const current = (): boolean => this.isCurrent(identity);
     const inspection = await this.gateway.inspectLogin(source.sourceId, current);
     if (!current()) return undefined;
-    const form = this.loginSession.begin(inspection);
+    const form = this.loginSession.begin(inspection, source.baseUrl || source.sourceId);
     this.loginForm = form;
     return form;
   }
@@ -1449,7 +1470,11 @@ export class SourceOrchestrator {
     return next;
   }
 
-  cancelLogin(): void { this.loginSession.retire(); this.loginForm = undefined; }
+  cancelLogin(): void {
+    this.loginSession.retire();
+    this.loginForm = undefined;
+    this.publishSnapshot();
+  }
 
   async openLoginPage(identity: string, source: BookSource, address: string): Promise<void> {
     if (!this.isCurrent(identity)) return;
@@ -1467,24 +1492,29 @@ export class SourceOrchestrator {
 
   async submitLogin(identity: string, form: SourceLoginFormState, action?: string): Promise<SourceLoginSubmission | undefined> {
     const active = (): boolean => this.isCurrent(identity) && this.loginSession.isCurrent(form.sourceId, form.generation);
-    if (!active()) return undefined;
+    if (!active() || this.loginForm?.submitting === true) return undefined;
+    const values = this.loginSession.beginSubmit(form.sourceId, form.generation);
+    this.loginForm = this.loginSession.snapshot();
+    this.publishSnapshot();
     return this.writes.enqueue(async (): Promise<SourceLoginSubmission | undefined> => {
       if (!active()) return undefined;
+      let loginError: string | undefined;
       try {
-        const values = this.loginSession.beginSubmit(form.sourceId, form.generation);
-        this.loginForm = this.loginSession.snapshot();
-        this.publishSnapshot();
         let result = await this.gateway.submitLogin(form.sourceId, values, action, undefined, active);
         if (!active()) return undefined;
-        this.owner.sourceHost.rememberSourceLoginState(form.sourceId, result.updatedLoginHeader, result.updatedLoginInfo);
+        await this.owner.sourceHost.rememberSourceLoginState(form.sourceId, result.updatedLoginHeader, result.updatedLoginInfo,
+          result.removedLoginHeader, form.sourceBaseUrl);
+        if (!active()) return undefined;
         if (result.request !== undefined) {
           const httpResp = await this.owner.sourceHost.executeSourceLoginRequest(result.request, active);
           if (!active()) return undefined;
           const responseBody = typeof httpResp['body'] === 'string' ? httpResp['body'] : undefined;
           result = await this.gateway.submitLogin(form.sourceId, values, action, responseBody, active);
           if (!active()) return undefined;
-          this.owner.sourceHost.rememberSourceLoginState(form.sourceId, result.updatedLoginHeader, result.updatedLoginInfo);
+          await this.owner.sourceHost.rememberSourceLoginState(form.sourceId, result.updatedLoginHeader, result.updatedLoginInfo,
+            result.removedLoginHeader, form.sourceBaseUrl);
         }
+        if (!active()) return undefined;
         await this.gateway.clearSourceCheckReports([form.sourceId], active).catch((): void => {
           /* Report clearing failure does not undo an accepted login. */
         });
@@ -1496,9 +1526,12 @@ export class SourceOrchestrator {
         await this.performReload(identity, actionRevision, { confirmedMessage: '登录请求已完成' });
         if (!active()) return undefined;
         return result;
+      } catch (error) {
+        loginError = resolveSourceLoginFailureMessage(error);
+        throw error;
       } finally {
         if (active()) {
-          this.loginForm = this.loginSession.finishSubmit(form.sourceId, form.generation);
+          this.loginForm = this.loginSession.finishSubmit(form.sourceId, form.generation, loginError);
           this.publishSnapshot();
         }
       }

@@ -36,6 +36,7 @@ const hooks = registerStrictHarmonyHooks({
   },
 });
 
+const { SourceLoginScopedState } = await import('../../entry/src/main/ets/common/SourceLoginSession.ts');
 const { SourceGateway } =
   await import('../../entry/src/main/ets/features/source/application/SourceGateway.ts');
 const { RulesManagementGateway, RulesMutationOwner } =
@@ -164,6 +165,77 @@ test('stale pre-upgrade source.update cookie cleanup file is drained cleanly wit
     await cli?.close();
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('SourceGateway passes real Core first-phase login receipts to the second command', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'reader-form-login-receipts-'));
+  const inputs: Record<string, unknown>[] = [];
+  const receipts: Record<string, unknown>[] = [];
+  const cli = await createRealCoreCliRuntime({
+    dataDirectory: join(root, 'core-data'),
+    beforeDispatch(method, params) {
+      if (method === 'source.login.submit') inputs.push(params);
+    },
+    onResult(method, _params, event) {
+      if (method === 'source.login.submit') receipts.push(event.data);
+    },
+  }).catch((error: unknown) => {
+    rmSync(root, { recursive: true, force: true });
+    throw error;
+  });
+  t.after(async () => {
+    await cli.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  const sourceId = 'https://form-login.example.test';
+  await cli.request('source.import', {
+    sourceId,
+    bookSource: {
+      bookSourceName: 'Form Login',
+      bookSourceUrl: sourceId,
+      loginUrl: `@js: function login() {
+        if (!result.body()) {
+          source.putLoginInfo('challenge', 'fixture-info');
+          source.putLoginHeader('X-Session', 'fixture-header');
+          return baseUrl + '/session';
+        }
+        source.putLoginInfo({ verified: result.body() });
+        source.putLoginHeader({ 'X-Verified': 'fixture-replacement' });
+      }`,
+      loginCheckJs: "result.body() === 'fixture-response'",
+    },
+  });
+  const loginState = new SourceLoginScopedState();
+  const gateway = new SourceGateway({
+    _alive: true,
+    request: cli.request,
+    supportsCoreCapability: () => false,
+    sourceHost: {
+      sourceLoginInfo: (id: string) => loginState.info(id),
+      sourceLoginHeader: (id: string) => loginState.header(id),
+    },
+  } as never);
+  assert.equal((await gateway.inspectLogin(sourceId)).mode, 'form');
+  const first = await gateway.submitLogin(sourceId, {});
+  assert.equal(first.request?.['url'], `${sourceId}/session`);
+  assert.deepEqual(first.updatedLoginInfo, { challenge: 'fixture-info' });
+  assert.deepEqual(first.updatedLoginHeader, { 'X-Session': 'fixture-header' });
+
+  loginState.remember(sourceId, first);
+  const second = await gateway.submitLogin(sourceId, {}, undefined, 'fixture-response');
+  assert.equal(second.request, undefined);
+  assert.equal(second.updatedLoginInfo?.['verified'], 'fixture-response');
+  assert.equal(receipts.length, 2);
+  assert.equal(inputs[0]['loginInfo'], undefined);
+  assert.equal(inputs[0]['loginHeader'], undefined);
+  assert.deepEqual(inputs[1]['loginInfo'], receipts[0]['updatedLoginInfo']);
+  assert.deepEqual(inputs[1]['loginHeader'], receipts[0]['updatedLoginHeader']);
+  assert.equal(inputs[1]['responseBody'], 'fixture-response');
+
+  loginState.remember(sourceId, second);
+  assert.deepEqual(loginState.info(sourceId), { verified: 'fixture-response' });
+  assert.deepEqual(loginState.header(sourceId), { 'X-Verified': 'fixture-replacement' });
 });
 
 test('real Core source.update rejects stale expectedSourceVersion with 0 mutations, returns new version on match, and replays M2 receipt', async () => {

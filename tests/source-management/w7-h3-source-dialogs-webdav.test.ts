@@ -270,15 +270,16 @@ test('#8 SourceOrchestrator pushes submitting login form snapshots at submit sta
   assert.match(orchestrator,
     /const values = this\.loginSession\.beginSubmit\(form\.sourceId, form\.generation\);\s*this\.loginForm = this\.loginSession\.snapshot\(\);\s*this\.publishSnapshot\(\);/);
   assert.match(orchestrator,
-    /if \(active\(\)\) \{\s*this\.loginForm = this\.loginSession\.finishSubmit\(form\.sourceId, form\.generation\);\s*this\.publishSnapshot\(\);\s*\}/);
+    /if \(active\(\)\) \{\s*this\.loginForm = this\.loginSession\.finishSubmit\(form\.sourceId, form\.generation, loginError\);\s*this\.publishSnapshot\(\);\s*\}/);
   assert.match(orchestrator, /loginForm: this\.loginForm,/);
   assert.match(orchestrator,
     /loginValue\(form: SourceLoginFormState, name: string, value: string\): SourceLoginFormState \{\s*const next = this\.loginSession\.setValue\(form\.sourceId, form\.generation, name, value\);\s*this\.loginForm = next;\s*return next;\s*\}/);
-  assert.match(orchestrator, /cancelLogin\(\): void \{ this\.loginSession\.retire\(\); this\.loginForm = undefined; \}/);
+  assert.match(orchestrator,
+    /cancelLogin\(\): void \{\s*this\.loginSession\.retire\(\);\s*this\.loginForm = undefined;\s*this\.publishSnapshot\(\);\s*\}/);
 
   const surface = readEts('features/source/ui/SourceJourneySurface.ets');
   assert.match(surface,
-    /const liveLogin = view\.management\.loginForm;\s*if \(liveLogin !== undefined && this\.login !== undefined &&\s*liveLogin\.sourceId === this\.login\.sourceId && liveLogin\.generation === this\.login\.generation\) \{\s*this\.login = liveLogin;\s*\}/);
+    /const liveLogin = this\.snapshot\(\)\.loginForm;\s*if \(liveLogin !== undefined && this\.login !== undefined &&\s*liveLogin\.sourceId === this\.login\.sourceId && liveLogin\.generation === this\.login\.generation\) \{\s*this\.login = liveLogin;\s*\}/);
 });
 
 test('#10 SourceJourneySurface: compact form dialogs, full-width segmented selector and pane-bounded hosts', () => {

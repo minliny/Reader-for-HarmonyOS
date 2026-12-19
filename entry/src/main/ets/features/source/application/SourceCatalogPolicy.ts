@@ -1,4 +1,5 @@
 import type { RuleSourceChange } from '../../../common/RulesManagementContracts';
+import type { RulesMutationSnapshot } from '../../settings/application/RulesManagementGateway';
 import type {
   BookSource,
   SourceGroupCatalogData,
@@ -24,6 +25,7 @@ export interface SourceCatalogRowData {
   selected: boolean;
   batch: boolean;
   busy: boolean;
+  togglePending?: boolean;
   blocked: boolean;
   scheme: string;
 }
@@ -42,6 +44,7 @@ export function sourceCatalogKey(row: SourceCatalogRowData): string {
 export function sourceCatalogChanged(old: SourceCatalogRowData, next: SourceCatalogRowData): boolean {
   const a = old.source, b = next.source;
   return old.selected !== next.selected || old.batch !== next.batch || old.busy !== next.busy ||
+    old.togglePending !== next.togglePending ||
     old.blocked !== next.blocked || old.scheme !== next.scheme ||
     a.enabled !== b.enabled || a.name !== b.name || a.category !== b.category || a.group !== b.group ||
     a.baseUrl !== b.baseUrl || a.loginUrl !== b.loginUrl || a.loginState !== b.loginState ||
@@ -64,6 +67,15 @@ export function collectSourceExpectedVersions(
     }
   }
   return out;
+}
+
+export function sourceToggleNeedsRecovery(
+  original: RulesMutationSnapshot | undefined, pendingToggles: readonly string[],
+): boolean {
+  if (original?.blocked !== true) return false;
+  const sourceId = original.original?.params['sourceId'];
+  return !(original.busy && original.method === 'source.update' && original.writeStage === 'core' &&
+    typeof sourceId === 'string' && pendingToggles.includes(sourceId));
 }
 
 export function sourceGroupAvailable(catalog: SourceGroupCatalogData | undefined, group: string): boolean {
@@ -132,12 +144,13 @@ export function sourceDeleteCurrent(request: SourceDeleteRequest, projection: So
 
 export function projectSourceCatalog(sources: BookSource[], catalog: SourceGroupCatalogData | undefined,
   filter: SourceCatalogFilter, selection: string[], batch: boolean, busy: boolean, blocked: boolean,
-  scheme: string): SourceCatalogProjection {
+  scheme: string, pendingToggles: readonly string[] = []): SourceCatalogProjection {
   const result: SourceCatalogProjection = { rows: [], selected: [], enable: [], disable: [] };
   if (!sourceGroupAvailable(catalog, filter.group)) return result;
   const query = filter.query.trim().toLocaleLowerCase();
   const members = sourceGroupMemberIds(catalog, filter.group);
   const selectedIds = new Set(selection);
+  const pendingIds = new Set(pendingToggles);
   for (const source of sources) {
     if (!sourceMatchesCatalogQuery(source, query)) continue;
     if ((filter.status === 1 && !source.enabled) || (filter.status === 2 && source.enabled) ||
@@ -146,7 +159,7 @@ export function projectSourceCatalog(sources: BookSource[], catalog: SourceGroup
     if (!sourceMatchesCatalogType(source, filter.type)) continue;
     if (!sourceInGroupScope(source, members, filter.group, filter.adding)) continue;
     const selected = selectedIds.has(source.sourceId);
-    result.rows.push({ source, selected, batch, busy, blocked, scheme });
+    result.rows.push({ source, selected, batch, busy, blocked, scheme, togglePending: pendingIds.has(source.sourceId) });
     if (selected) {
       result.selected.push(source.sourceId);
       (source.enabled ? result.disable : result.enable).push(source.sourceId);
@@ -483,6 +496,7 @@ export type SourceRowAction = 'check' | 'edit' | 'login' | 'moveGroup' | 'remove
 export interface SourceRowActionState {
   readonly busy: boolean;
   readonly blocked: boolean;
+  readonly awaitingToggleConfirmation?: boolean;
   readonly catalogReady: boolean;
   readonly detail: boolean;
   readonly group: string;
@@ -505,14 +519,15 @@ export function sourceRowActionEligibility(
   action: SourceRowAction | string,
 ): SourceRowActionDecision {
   const writable = !state.busy && !state.blocked;
+  const canOpen = !state.busy && (!state.blocked || state.awaitingToggleConfirmation === true);
   switch (action) {
     case 'check':
       return { visible: true, enabled: !state.busy, label: '检测书源' };
     case 'edit':
-      return { visible: true, enabled: writable, label: '编辑规则' };
+      return { visible: true, enabled: canOpen, label: '编辑规则' };
     case 'login': {
       const visible = source.loginUrl !== undefined && source.loginUrl.trim().length > 0;
-      return { visible, enabled: visible && writable, label: '登录认证' };
+      return { visible, enabled: visible && canOpen, label: '登录认证' };
     }
     case 'moveGroup': {
       const label = state.detail ? (state.group === 'ungrouped' ? '归组' : '移到其他分组') : '移至分组';

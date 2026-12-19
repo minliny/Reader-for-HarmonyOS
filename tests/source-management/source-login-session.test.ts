@@ -12,6 +12,7 @@ import {
 import {
   validateInteractiveCompletion,
 } from '../../entry/src/main/ets/common/network/ArkWebExecutionPort.ts';
+import { decodeSourceLoginSubmission } from '../../entry/src/main/ets/features/source/application/SourceWire.ts';
 
 test('dynamic login form keeps text/password values and routes button action', () => {
   const session = new SourceLoginSession();
@@ -45,10 +46,35 @@ test('updated login header/info stay source-scoped and explicit headers win', ()
   });
   assert.deepEqual(state.injectHeaders('source-b', { Accept: 'text/plain' }), { Accept: 'text/plain' });
   assert.deepEqual(state.info('source-a'), { account: 'alice' });
-  state.remember('source-a', { sourceId: 'source-a', mode: 'form', updatedLoginHeader: { 'X-Trace': 'redacted' } });
-  assert.deepEqual(state.header('source-a'), { Authorization: 'Bearer redacted', 'X-Trace': 'redacted' });
-  state.clear('source-a');
-  assert.equal(state.header('source-a'), undefined);
+});
+
+test('decoded login maps replace keys and preserve omitted state for the same source', () => {
+  const sourceId = 'source-a';
+  const state = new SourceLoginScopedState();
+  const apply = (fields: Record<string, unknown>) => state.remember(sourceId,
+    decodeSourceLoginSubmission(JSON.parse(JSON.stringify({ sourceId, mode: 'form', ...fields })), sourceId));
+  apply({ updatedLoginHeader: { 'X-Legacy': 'fixture', 'X-Keep': 'fixture' },
+    updatedLoginInfo: { old: 'fixture', account: 'fixture' } });
+  apply({ updatedLoginHeader: { 'X-Keep': 'new' }, updatedLoginInfo: { account: 'new' } });
+  assert.deepEqual(state.header(sourceId), { 'X-Keep': 'new' });
+  assert.deepEqual(state.info(sourceId), { account: 'new' });
+  apply({ updatedLoginHeader: {} });
+  assert.deepEqual(state.header(sourceId), {});
+  assert.deepEqual(state.info(sourceId), { account: 'new' });
+  apply({ updatedLoginInfo: {} });
+  assert.deepEqual(state.info(sourceId), {});
+  state.clear(sourceId);
+  assert.equal(state.header(sourceId), undefined);
+});
+
+test('removing a login header replaces the source header without discarding other login state', () => {
+  const state = new SourceLoginScopedState();
+  state.remember('source-a', { updatedLoginHeader: { Authorization: 'stale' }, updatedLoginInfo: { user: 'a' } });
+  state.remember('source-b', { updatedLoginHeader: { Cookie: 'keep' } });
+  state.remember('source-a', { removedLoginHeader: true, updatedLoginHeader: { 'X-Session': 'replacement' } });
+  assert.deepEqual(state.header('source-a'), { 'X-Session': 'replacement' });
+  assert.deepEqual(state.info('source-a'), { user: 'a' });
+  assert.deepEqual(state.header('source-b'), { Cookie: 'keep' });
 });
 
 test('retired login generation cannot write another source', () => {
