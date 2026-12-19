@@ -11,6 +11,7 @@ export interface BookshelfImportDialogFrame {
 export interface BookshelfImportDialogLayoutInput {
   readonly phase: BookshelfImportDialogPhase;
   readonly fontScale: number;
+  readonly viewportHeight: number;
   readonly itemCount?: number;
   readonly messageVisible?: boolean;
   readonly recoveryVisible?: boolean;
@@ -29,26 +30,42 @@ export interface BookshelfImportDialogLayout {
   readonly bodySlotHeight: number;
   readonly listMaxHeight: number;
   readonly outerHeight: number;
+  readonly bodyScrollable: boolean;
   readonly closeSlotReserved: boolean;
   readonly actionsReserved: boolean;
 }
 
 export const BOOKSHELF_IMPORT_BODY_GAP = 12;
 export const BOOKSHELF_IMPORT_RESULT_GAP = 12;
-export const BOOKSHELF_IMPORT_HEADER_SLOT_HEIGHT = 44;
+export const BOOKSHELF_IMPORT_HEADER_MIN_HEIGHT = 44;
+export const BOOKSHELF_IMPORT_HEADER_LINE_HEIGHT = 26;
 export const BOOKSHELF_IMPORT_MIN_PHASE_SLOT_HEIGHT = 200;
 export const BOOKSHELF_IMPORT_MIN_RESULT_LIST_HEIGHT = 132;
 export const BOOKSHELF_IMPORT_MESSAGE_SLOT_HEIGHT = 48;
 export const BOOKSHELF_IMPORT_RECOVERY_SLOT_HEIGHT = 72;
+export const BOOKSHELF_IMPORT_PENDING_PICKER_LABEL = '正在打开…';
+export const BOOKSHELF_IMPORT_PENDING_IMPORT_LABEL = '正在导入…';
 
 function readableScale(fontScale: number): number {
   return Number.isFinite(fontScale) && fontScale > 0 ? Math.max(1, fontScale) : 1;
+}
+
+function finitePositive(value: number, fallback: number): number {
+  return Number.isFinite(value) && value > 0 ? value : fallback;
 }
 
 export function bookshelfImportDialogActionSlotHeight(actionHeight: number, fontScale: number): number {
   const scale = readableScale(fontScale);
   const base = Number.isFinite(actionHeight) && actionHeight > 0 ? actionHeight : 44;
   return Math.ceil(base + 20 * Math.max(0, scale - 1));
+}
+
+/** Disabled action label for the transitional phases. The button keeps its
+ * slot and height but never renders as an unlabeled blank control. */
+export function bookshelfImportDialogPendingActionLabel(phase: BookshelfImportDialogPhase): string {
+  if (phase === 'pickerOpening') return BOOKSHELF_IMPORT_PENDING_PICKER_LABEL;
+  if (phase === 'importing') return BOOKSHELF_IMPORT_PENDING_IMPORT_LABEL;
+  return '';
 }
 
 function fileSelectionSlotHeight(scale: number): number {
@@ -59,13 +76,17 @@ function fileSelectionSlotHeight(scale: number): number {
 }
 
 /** Every import phase shares one outer frame: the close slot and actions row
- * are always reserved, and phase, message and recovery regions keep fixed
- * budgets so selecting files or finishing an import cannot resize the card. */
+ * are always reserved, and all four phases share one fixed phase slot so
+ * switching phases cannot resize the card. Message and recovery regions only
+ * take space when they have content; when the card would exceed the viewport
+ * the body budget is clamped and the body scrolls instead of overflowing. */
 export function resolveBookshelfImportDialogLayout(input: BookshelfImportDialogLayoutInput): BookshelfImportDialogLayout {
   const phase = input.phase;
   const scale = readableScale(input.fontScale);
   const frame = input.frame;
-  const headerSlotHeight = BOOKSHELF_IMPORT_HEADER_SLOT_HEIGHT;
+  const viewportHeight = finitePositive(input.viewportHeight, 800);
+  const headerSlotHeight = Math.max(BOOKSHELF_IMPORT_HEADER_MIN_HEIGHT,
+    Math.ceil(BOOKSHELF_IMPORT_HEADER_LINE_HEIGHT * scale));
   const actionsSlotHeight = bookshelfImportDialogActionSlotHeight(frame.actionHeight, scale);
   const resultSummaryHeight = Math.ceil(21 * scale);
   const phaseSlotHeight = Math.max(
@@ -73,12 +94,20 @@ export function resolveBookshelfImportDialogLayout(input: BookshelfImportDialogL
     fileSelectionSlotHeight(scale),
     resultSummaryHeight + BOOKSHELF_IMPORT_RESULT_GAP + BOOKSHELF_IMPORT_MIN_RESULT_LIST_HEIGHT,
   );
-  const listMaxHeight = Math.max(0, phaseSlotHeight - resultSummaryHeight - BOOKSHELF_IMPORT_RESULT_GAP);
-  const messageSlotHeight = Math.ceil(BOOKSHELF_IMPORT_MESSAGE_SLOT_HEIGHT * scale);
-  const recoverySlotHeight = Math.ceil(BOOKSHELF_IMPORT_RECOVERY_SLOT_HEIGHT * scale);
-  const bodySlotHeight = phaseSlotHeight + messageSlotHeight + recoverySlotHeight + 2 * BOOKSHELF_IMPORT_BODY_GAP;
-  const outerHeight = 2 * frame.padding + frame.headerGap + headerSlotHeight + bodySlotHeight +
+  const messageSlotHeight = input.messageVisible === true
+    ? Math.ceil(BOOKSHELF_IMPORT_MESSAGE_SLOT_HEIGHT * scale) : 0;
+  const recoverySlotHeight = input.recoveryVisible === true
+    ? Math.ceil(BOOKSHELF_IMPORT_RECOVERY_SLOT_HEIGHT * scale) : 0;
+  const noticeSections = (messageSlotHeight > 0 ? 1 : 0) + (recoverySlotHeight > 0 ? 1 : 0);
+  const bodyGap = BOOKSHELF_IMPORT_BODY_GAP;
+  const bodyGaps = noticeSections * bodyGap;
+  const naturalBodyHeight = phaseSlotHeight + messageSlotHeight + recoverySlotHeight + bodyGaps;
+  const chrome = 2 * frame.padding + frame.headerGap + headerSlotHeight +
     frame.bodyActionsGap + actionsSlotHeight + 2 * frame.border;
+  const availableBodyHeight = Math.max(0, Math.floor(viewportHeight - chrome));
+  const bodySlotHeight = Math.min(naturalBodyHeight, availableBodyHeight);
+  const outerHeight = Math.min(viewportHeight, chrome + bodySlotHeight);
+  const listMaxHeight = Math.max(0, phaseSlotHeight - resultSummaryHeight - BOOKSHELF_IMPORT_RESULT_GAP);
   return {
     phase,
     headerSlotHeight,
@@ -87,17 +116,12 @@ export function resolveBookshelfImportDialogLayout(input: BookshelfImportDialogL
     resultSummaryHeight,
     messageSlotHeight,
     recoverySlotHeight,
-    bodyGap: BOOKSHELF_IMPORT_BODY_GAP,
+    bodyGap,
     bodySlotHeight,
     listMaxHeight,
     outerHeight,
+    bodyScrollable: naturalBodyHeight > bodySlotHeight,
     closeSlotReserved: true,
     actionsReserved: true,
   };
-}
-
-export function resolveBookshelfImportDialogPhaseLayout(
-  input: BookshelfImportDialogLayoutInput,
-): BookshelfImportDialogLayout {
-  return resolveBookshelfImportDialogLayout(input);
 }

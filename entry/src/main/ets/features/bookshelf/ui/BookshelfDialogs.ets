@@ -35,7 +35,8 @@ import { BookRemovalDialogPresentation, type BookRemovalOpening, BookshelfManage
 import {
   BOOKSHELF_IMPORT_BODY_GAP,
   BOOKSHELF_IMPORT_RESULT_GAP,
-  resolveBookshelfImportDialogPhaseLayout,
+  bookshelfImportDialogPendingActionLabel,
+  resolveBookshelfImportDialogLayout,
   type BookshelfImportDialogLayout,
 } from '../presentation/BookshelfImportDialogLayout';
 import type { LocalImportDialogState } from '../application/BookshelfFlowGateway';
@@ -45,6 +46,11 @@ const DIALOG_LIST_MAX_HEIGHT_VP = 280;
 
 interface BookshelfDialogWidth {
   width: number;
+}
+
+interface BookshelfImportDialogSize {
+  width: number;
+  height: number;
 }
 
 @Component
@@ -710,6 +716,7 @@ struct BookshelfImportDialogCard {
     readerAnimatePress(this.getUIContext(), this.reduceMotion, (): void => { this.pressed = key.length > 0; });
   });
   @Prop containerWidthVp: number = 0;
+  @Prop containerHeightVp: number = 0;
   @Prop identity: number = 0;
   @Prop navigation: number = 0;
   @Prop scheme: string = 'day';
@@ -768,9 +775,10 @@ struct BookshelfImportDialogCard {
 
   private importLayout(): BookshelfImportDialogLayout {
     const spec = resolveDialogSpec('local-import');
-    return resolveBookshelfImportDialogPhaseLayout({
+    return resolveBookshelfImportDialogLayout({
       phase: this.renderedPhase,
       fontScale: this.systemFontScale,
+      viewportHeight: this.containerHeightVp,
       itemCount: this.currentBatch()?.items.length ?? 0,
       messageVisible: this.presentation.snapshot.importFailureMessage !== '' || this.presentation.importBlockMessage() !== '',
       recoveryVisible: this.presentation.importRecovery().visible,
@@ -796,7 +804,7 @@ struct BookshelfImportDialogCard {
       new DialogActionView('close', '取消'),
     ];
     if (state === 'result') return [new DialogActionView('close', '完成', 'primary', true, true)];
-    return [new DialogActionView('pending', '', 'default', false)];
+    return [new DialogActionView('pending', bookshelfImportDialogPendingActionLabel(state), 'default', false)];
   }
 
   private canDropSelect(): boolean {
@@ -858,9 +866,10 @@ struct BookshelfImportDialogCard {
 
   @Builder
   private message() {
-    Column({ space: BOOKSHELF_IMPORT_BODY_GAP }) {
-      Column() {
-        ForEach([this.renderedPhase], (phase: LocalImportDialogState): void => {
+    Scroll() {
+      Column({ space: BOOKSHELF_IMPORT_BODY_GAP }) {
+        Column() {
+          ForEach([this.renderedPhase], (phase: LocalImportDialogState): void => {
           Column({ space: BOOKSHELF_IMPORT_RESULT_GAP }) {
             if (phase === 'pickerOpening' || phase === 'importing') {
               ReaderPageState({ variant: 'inline', padded: false, loading: true,
@@ -953,25 +962,32 @@ struct BookshelfImportDialogCard {
           minHeight: this.importLayout().phaseSlotHeight,
           maxHeight: this.importLayout().phaseSlotHeight,
         });
-      Column() {
         if (this.presentation.snapshot.importFailureMessage !== '' || this.presentation.importBlockMessage() !== '') {
-          ReaderPageState({ variant: 'inline', padded: false,
-            message: this.presentation.snapshot.importFailureMessage || this.presentation.importBlockMessage() });
+          Column() {
+            ReaderPageState({ variant: 'inline', padded: false,
+              message: this.presentation.snapshot.importFailureMessage || this.presentation.importBlockMessage() });
+          }.width('100%').justifyContent(FlexAlign.Center)
+            .constraintSize({
+              minHeight: this.importLayout().messageSlotHeight,
+              maxHeight: this.importLayout().messageSlotHeight,
+            });
         }
-      }.width('100%').justifyContent(FlexAlign.Center)
-        .constraintSize({
-          minHeight: this.importLayout().messageSlotHeight,
-          maxHeight: this.importLayout().messageSlotHeight,
-        });
-      Column() {
-        ReaderRecoveryNotice({ view: this.presentation.importRecovery(), actionLabel: '核对导入',
-          onReconcile: (generation: number): void => { void this.presentation.reconcile(generation, this.identity, this.navigation); } });
-      }.width('100%').justifyContent(FlexAlign.Center)
-        .constraintSize({
-          minHeight: this.importLayout().recoverySlotHeight,
-          maxHeight: this.importLayout().recoverySlotHeight,
-        });
-    }.width('100%').alignItems(HorizontalAlign.Start);
+        if (this.presentation.importRecovery().visible) {
+          Column() {
+            ReaderRecoveryNotice({ view: this.presentation.importRecovery(), actionLabel: '核对导入',
+              onReconcile: (generation: number): void => { void this.presentation.reconcile(generation, this.identity, this.navigation); } });
+          }.width('100%').justifyContent(FlexAlign.Center)
+            .constraintSize({
+              minHeight: this.importLayout().recoverySlotHeight,
+              maxHeight: this.importLayout().recoverySlotHeight,
+            });
+        }
+      }.width('100%').alignItems(HorizontalAlign.Start);
+    }
+    .width('100%')
+    .constraintSize({ maxHeight: this.importLayout().bodySlotHeight })
+    .scrollBar(BarState.Auto)
+    .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST });
   }
 
   build() {
@@ -1006,11 +1022,12 @@ struct BookshelfImportDialogItem {
   }
 
   @Builder
-  private card($$: BookshelfDialogWidth) {
+  private card($$: BookshelfImportDialogSize) {
     BookshelfImportDialogCard({
       reduceMotion: this.reduceMotion,
       presentation: this.presentation,
       containerWidthVp: $$.width,
+      containerHeightVp: $$.height,
       identity: this.identity,
       navigation: this.navigation,
       scheme: this.scheme,
@@ -1024,7 +1041,7 @@ struct BookshelfImportDialogItem {
       overlayChromeOwner: 'local-import', overlayChromeMountId: String(this.identity),
       overlayChromeAccepts: (): boolean => this.presentation.snapshot.importIdentity === this.identity,
       onDismiss: (): void => { if (this.closeable()) this.presentation.dismissImport(this.identity, this.navigation); },
-      content: (width: number, _height: number): void => { this.card({ width }); } });
+      content: (width: number, height: number): void => { this.card({ width, height }); } });
   }
 }
 
