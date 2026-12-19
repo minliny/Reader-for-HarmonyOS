@@ -66,7 +66,10 @@ export struct ReaderDirectoryChapterRow {
   });
 
   aboutToDisappear(): void { this.clearPress(); }
-  private clearPress(): void { this.press.cancel(); }
+  private clearPress(): void {
+    this.press.cancel(false);
+    this.pressed = '';
+  }
 
   private current(): boolean {
     return this.entry.navigable !== false && (this.canActOnEntry?.(this.entry) ?? true);

@@ -68,8 +68,8 @@ export class ReaderDelayedRowPress {
     this.machine.cancelActive();
   }
 
-  cancel(): void {
-    this.machine.cancel();
+  cancel(publishRelease: boolean = true): void {
+    this.machine.cancel(publishRelease);
   }
 
   /** True only on an admitted down. A moving list can observe it while

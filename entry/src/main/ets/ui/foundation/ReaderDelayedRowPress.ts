@@ -28,12 +28,14 @@ export class ReaderRowPressMachine {
     if (this.pointer >= 0) this.cancel();
   }
 
-  cancel(): void {
+  /** A retiring view can clear its own paint without starting a release animation. */
+  cancel(publishRelease: boolean = true): void {
     if (this.timer >= 0) clearTimeout(this.timer);
     this.timer = -1;
     this.pointer = -1;
     this.candidateKey = '';
-    this.show('');
+    if (publishRelease) this.show('');
+    else this.pressedKey = '';
   }
 
   /** True only on an admitted down. A moving list can observe it while

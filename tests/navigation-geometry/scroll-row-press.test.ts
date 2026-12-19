@@ -100,6 +100,30 @@ test('ReaderRowPressMachine paints a brief release flash for quick taps and clea
   assert.deepEqual(seen, ['row-tap', '']);
 });
 
+test('rebinding a pressed directory row clears its release timer without animating lifecycle paint', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const animated: string[] = [];
+  const machine = new ReaderRowPressMachine(key => { animated.push(key); });
+
+  assert.equal(machine.observe('down', 1, 40, 100, 1, 'chapter', true), true);
+  machine.observe('up', 1, 40, 100, 0, 'chapter', true);
+  assert.deepEqual(animated, ['chapter']);
+  t.mock.timers.tick(ROW_PRESS_RELEASE_MS - 1);
+  machine.cancel(false);
+  assert.equal(machine.activePointer(), -1);
+  assert.deepEqual(animated, ['chapter']);
+
+  // The next chapter can reuse the same logical press key. The prior timer
+  // must not clear this new tap at the old release deadline.
+  assert.equal(machine.observe('down', 2, 40, 100, 1, 'chapter', true), true);
+  machine.observe('up', 2, 40, 100, 0, 'chapter', true);
+  assert.deepEqual(animated, ['chapter', 'chapter']);
+  t.mock.timers.tick(1);
+  assert.deepEqual(animated, ['chapter', 'chapter']);
+  t.mock.timers.tick(ROW_PRESS_RELEASE_MS - 1);
+  assert.deepEqual(animated, ['chapter', 'chapter', '']);
+});
+
 test('filter axes with an all choice share one delay without releasing the other axis', () => {
   const content = 'reader-bookshelf-filter-content-all';
   const source = 'reader-bookshelf-filter-source-all';
