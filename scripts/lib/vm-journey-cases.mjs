@@ -1249,6 +1249,10 @@ export const journeys = {
     const cancelBatch = enabled('reader-source-batch-cancel');
     const selectAll = { ...enabled('reader-source-batch-all'), label: '全选' };
     const deselectAll = { ...enabled('reader-source-batch-all'), label: '取消全选' };
+    const batchOverflow = { ...enabled('reader-secondary-trailing-menu'), type: 'Button', clickable: 'true' };
+    const deselectMenuItem = {
+      type: 'Option', text: '取消全选', enabled: 'true', clickable: 'true', within: { type: 'Menu' },
+    };
     const remove = { ...id('reader-source-batch-delete'), within: footer };
     const footerBudget = {
       route: 'source', all: [source, footer, batchMode, importEntry],
@@ -1357,7 +1361,8 @@ export const journeys = {
     const initialSelectionFields = ['checked', 'selected'].filter(field => ui.value(item, field) === 'false');
     if (!initialSelectionFields.length) ui.block('独立样本没有可核对的原生未选中状态');
     await ui.tap('全选可见书源，核对取消与删除入口均可用', selectAll, {
-      ...batchBudget, all: [...batchBudget.all, deselectAll, deleteSelected],
+      ...batchBudget, all: [...batchBudget.all, deleteSelected],
+      any: [deselectAll, batchOverflow], none: [...batchBudget.none, deselectMenuItem],
     });
     const allSelectedCount = text(/^已选 [1-9]\d* 项$/u);
     await reveal(ui, item, sourceList, '书源批量列表');
@@ -1368,8 +1373,15 @@ export const journeys = {
     if (!selectionField) ui.block('独立样本没有同一原生字段的未选中到已选中变化');
     const selectedItem = { ...item, [selectionField]: 'true' };
     const unselectedItem = { ...item, [selectionField]: 'false' };
-    await ui.tap('取消全选，核对独立样本已取消选中', deselectAll, {
+    const cancellation = ui.has(deselectAll) ? deselectAll : deselectMenuItem;
+    if (cancellation === deselectMenuItem) {
+      await ui.tap('打开标题栏更多操作并核对取消全选', batchOverflow, {
+        route: 'source', all: [deselectMenuItem], screenCapture: true,
+      });
+    }
+    await ui.tap('取消全选，核对独立样本已取消选中', cancellation, {
       ...batchBudget, all: [...batchBudget.all, selectAll, unselectedItem, emptyCount, deleteDisabled],
+      none: [...batchBudget.none, deselectMenuItem],
     });
     const oneSelectedCount = text('已选 1 项');
     await ui.tap('选定独立样本，核对计数和原生删除按钮', item, {

@@ -906,6 +906,46 @@ test('source catalog footer protects the list budget and keeps batch actions in 
   auditRule(missingHeader, 'source.batchFooterGeometry', false);
 });
 
+test('source batch geometry admits the native trailing menu in the same title row as cancel', () => {
+  // Pixel frames reduced from the 320vp at 2.0x J13 capture after selecting every source.
+  const frame = (type, id, bounds, children = []) => ({ attributes: { type, id, bounds, origBounds: bounds }, children });
+  const cancel = frame('Button', 'reader-source-batch-cancel', '[48,152][324,328]');
+  const menu = frame('Button', 'reader-secondary-trailing-menu', '[1072,168][1216,312]');
+  const actions = [
+    ['enable', '[88,2434][309,2662]'], ['disable', '[309,2434][530,2662]'],
+    ['group', '[530,2434][751,2662]'], ['check', '[750,2434][971,2662]'], ['delete', '[971,2434][1192,2662]'],
+  ].map(([id, bounds]) => frame('Button', `reader-source-batch-${id}`, bounds));
+  const audit = (titleActions, footerActions = actions, outside = []) => auditDumpLayout(
+    frame('Stack', '', '[0,137][1280,2832]', [
+      frame('HdsTitleBar', '', '[0,137][1280,360]', [
+        frame('Row', '', '[0,152][1280,328]', titleActions),
+      ]),
+      frame('Column', '', '[64,344][1216,2734]', [
+        frame('List', 'reader-source-content', '[64,344][1216,2734]'),
+        frame('Column', 'reader-source-footer', '[64,2434][1216,2662]', footerActions),
+      ]),
+      ...outside,
+    ]), { density: 4, fontScale: 2 });
+  const rule = 'source.batchFooterGeometry';
+  auditRule(audit([cancel, menu]), rule, true);
+  for (const invalidMenu of [
+    withAttributes(menu, { type: 'Text' }),
+    withAttributes(menu, { id: 'reader-secondary-leading-menu' }),
+    withAttributes(menu, { bounds: '[1072,168][1216,270]' }),
+    withAttributes(menu, { bounds: '[1072,336][1216,480]', origBounds: '[1072,336][1216,480]' }),
+  ]) {
+    auditRule(audit([cancel, invalidMenu]), rule, false);
+  }
+  auditRule(audit([cancel], actions, [menu]), rule, false);
+  auditRule(audit([cancel], [...actions, menu]), rule, false);
+  auditRule(audit([cancel, menu, menu]), rule, false);
+  const invalidDirect = frame('Button', 'reader-source-batch-all', '[956,152][956,328]');
+  auditRule(audit([cancel, invalidDirect, menu]), rule, false);
+  const [enable, , ...otherActions] = actions;
+  const overlapped = frame('Button', 'reader-source-batch-disable', '[300,2434][530,2662]');
+  auditRule(audit([cancel, menu], [enable, overlapped, ...otherActions]), rule, false);
+});
+
 test('source footer bounds use the bottom of a viewport starting below the status bar', () => {
   const catalog = sourceCatalogFooter();
   const audit = bottom => auditDumpLayout(node('Stack', 'root', [0, 39.1, 365.7, bottom], catalog.children));

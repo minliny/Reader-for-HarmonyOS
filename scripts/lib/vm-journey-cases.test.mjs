@@ -407,6 +407,108 @@ test('J13 requires native keyboard admission before it verifies dock recovery', 
   await assert.rejects(journeys.J13(ui), error => error === restored);
 });
 
+async function cancelSourceBatchSelection({ overflow, inMenu = true, changeMenuItem = () => {} }) {
+  const batchAll = 'reader-source-batch-all';
+  const trailingMenu = 'reader-secondary-trailing-menu';
+  const node = (type, attributes = {}, children = []) =>
+    ({ attributes: { type, bounds: '[0,0][320,708]', visible: 'true', ...attributes }, children });
+  const button = (id, label, attributes = {}) => node('Button', {
+    id, enabled: 'true', clickable: 'true', ...attributes,
+  }, label ? [node('Text', { text: label })] : []);
+  const menuItem = node('Option', { enabled: 'true', clickable: 'true', text: '取消全选' });
+  changeMenuItem(menuItem);
+  const menu = inMenu ? node('MenuWrapper', {}, [
+    node('Menu', {}, [node('Scroll', {}, [node('Column', {}, [menuItem])])]),
+  ]) : menuItem;
+  const snapshot = (selected, action, popup) => node('root', {}, [
+    button('reader-source-batch-cancel', '取消'),
+    node('Text', { text: selected ? '已选 15 项' : '已选 0 项' }),
+    action,
+    node('List', { id: 'reader-source-content' }, [
+      button('reader-source-batch-row:https://v9-import.reader-journeys.invalid', 'ReaderJourneyImportV9',
+        { checked: String(selected), selected: 'false' }),
+    ]),
+    node('Column', { id: 'reader-source-footer' }, [
+      button('reader-source-batch-delete', '删除', { enabled: String(selected), clickable: String(selected) }),
+    ]),
+    ...(popup ? [popup] : []),
+  ]);
+  // The 2.0x native dump replaces the direct action with the trailing menu after selecting.
+  const empty = snapshot(false, button(batchAll, '全选'));
+  const selected = overflow ? snapshot(true, button(trailingMenu)) : snapshot(true, button(batchAll, '取消全选'));
+  const frames = overflow ? [empty, selected, snapshot(true, button(trailingMenu), menu), empty] : [empty, selected, empty];
+  const targets = overflow ? [batchAll, trailingMenu, 'Option'] : [batchAll, batchAll];
+  const cancelled = new Error('source batch selection cancelled');
+  let step = -1;
+  const has = selector => step < 0 ? selector.id !== 'reader-source-v9-check-run' :
+    matchingNodes(frames[step], selector).length > 0;
+  const check = (description, outcome) => {
+    assert.equal(outcome.route, 'source');
+    assert.ok((outcome.all ?? []).every(has) && (outcome.none ?? []).every(selector => !has(selector)) &&
+      (outcome.any === undefined || outcome.any.some(has)), description);
+  };
+  const ui = {
+    has,
+    environment: () => ({ fontScale: overflow ? 2 : 1 }),
+    value: (selector, attribute) => step < 0 ? 'true' :
+      matchingNodes(frames[step], selector)[0]?.attrs[attribute],
+    block: message => assert.fail(message),
+    async wait(description, outcome) {
+      if (step >= 0) check(description, outcome);
+    },
+    async key() {},
+    async inputSourceUrl() {},
+    defer() {},
+    async tap(description, selector, outcome) {
+      if (step < 0) {
+        if (description.startsWith('进入批量管理')) {
+          step = 0;
+          check(description, outcome);
+        }
+        return;
+      }
+      const matches = matchingNodes(frames[step], selector);
+      assert.equal(matches.length, 1, description);
+      assert.equal(matches[0].attrs.id ?? matches[0].attrs.type, targets[step]);
+      step += 1;
+      check(description, outcome);
+      if (step === frames.length - 1) {
+        assert.deepEqual(outcome.requiredRules, ['R12', 'R13']);
+        if (overflow) {
+          assert.ok(outcome.none.some(selector =>
+            matchingNodes(frames[step - 1], selector).some(match => match.node === menuItem)),
+          'the overflow action must go away after cancellation');
+        }
+        throw cancelled;
+      }
+    },
+  };
+  await assert.rejects(journeys.J13(ui), error => {
+    if (error !== cancelled) throw error;
+    return true;
+  });
+}
+
+test('J13 cancels source batch selection through the native trailing menu at 2.0x', async () => {
+  await cancelSourceBatchSelection({ overflow: true });
+});
+
+test('J13 cancels source batch selection directly when the button fits the title bar', async () => {
+  await cancelSourceBatchSelection({ overflow: false });
+});
+
+test('J13 rejects the wrong or unavailable native cancellation item', async () => {
+  for (const changeMenuItem of [
+    item => { item.attributes.text = '取消'; },
+    item => { item.attributes.enabled = 'false'; },
+    item => { item.attributes.clickable = 'false'; },
+    item => { item.attributes.type = 'Button'; },
+  ]) {
+    await assert.rejects(cancelSourceBatchSelection({ overflow: true, changeMenuItem }), /打开标题栏更多操作并核对取消全选/u);
+  }
+  await assert.rejects(cancelSourceBatchSelection({ overflow: true, inMenu: false }), /打开标题栏更多操作并核对取消全选/u);
+});
+
 test('J13 requires completed source evidence before revealing a clipped recheck action in the bottom sheet', async () => {
   const report = { id: 'reader-source-v9-check-sheet' };
   const start = { type: 'Button', id: 'reader-source-v9-check-run', enabled: 'true', label: '开始检测', within: report };

@@ -509,6 +509,18 @@ function auditControlLayers(nodes, fontScale, largeType, checks, violations) {
   }
 }
 
+function sourceBatchOverflowInHeader(nodes, cancel, list, viewport) {
+  if (!cancel || nodes.some(n => n.id === 'reader-source-batch-all')) return false;
+  const menus = nodes.filter(n => n.type === 'Button' && n.id === 'reader-secondary-trailing-menu');
+  if (menus.length !== 1) return false;
+  const [menu] = menus;
+  const row = cancel.ancestors.findLast(n => n.type === 'Row' && menu.ancestors.includes(n));
+  return encloses(viewport, row?.vp) && encloses(row.vp, cancel.layoutVp) &&
+    encloses(row.vp, menu.layoutVp) && sameBounds(menu.vp, menu.layoutVp) &&
+    row.vp.y2 <= list.vp?.y1 + GEOMETRY_TOLERANCE_VP &&
+    menu.layoutVp.x1 >= cancel.layoutVp.x2 - GEOMETRY_TOLERANCE_VP;
+}
+
 function auditSourceFooter(nodes, viewport, fontScale, largeType, checks, violations) {
   const list = nodes.find(n => n.id === 'reader-source-content' && n.type === 'List');
   const footer = nodes.find(n => n.id === 'reader-source-footer');
@@ -538,6 +550,7 @@ function auditSourceFooter(nodes, viewport, fontScale, largeType, checks, violat
   if (batch) {
     const cancel = nodes.find(n => n.id === 'reader-source-batch-cancel' && !n.ancestors.includes(footer) && validBounds(n.layoutVp));
     const selectAll = nodes.find(n => n.id === 'reader-source-batch-all' && !n.ancestors.includes(footer) && validBounds(n.layoutVp));
+    const selectionInHeader = selectAll !== undefined || sourceBatchOverflowInHeader(nodes, cancel, list, viewport);
     const hasTaskControl = taskActions.some(n => n.id !== 'reader-source-batch-delete' && validBounds(n.layoutVp));
     const sortedTasks = taskActions.slice().sort((a, b) => (a.layoutVp?.x1 ?? 0) - (b.layoutVp?.x1 ?? 0));
     const rowTops = taskActions.map(n => n.layoutVp?.y1 ?? Infinity);
@@ -545,7 +558,7 @@ function auditSourceFooter(nodes, viewport, fontScale, largeType, checks, violat
       Math.max(...rowTops) - Math.min(...rowTops) <= GEOMETRY_TOLERANCE_VP &&
       sortedTasks.every((n, i) => validBounds(n.layoutVp) &&
         (i === 0 || n.layoutVp.x1 >= sortedTasks[i - 1].layoutVp.x2 - GEOMETRY_TOLERANCE_VP));
-    if (!cancel || !selectAll || selectionInFooter.length > 0 || standardActions.length > 0 ||
+    if (!cancel || !selectionInHeader || selectionInFooter.length > 0 || standardActions.length > 0 ||
       !hasTaskControl || !sameRow) {
       failures.push('batch selection must stay in header and batch task actions must occupy one single non-overlapping row');
     }
