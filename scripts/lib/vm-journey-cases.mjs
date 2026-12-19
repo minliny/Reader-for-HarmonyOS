@@ -80,7 +80,8 @@ const controlBudget = {
     screenCapture: true,
   },
 };
-const bookshelfReady = { route: 'bookshelf', all: [searchEntry, text(LOCAL_TXT)], modalOpen: false };
+const bookshelfHome = { route: 'bookshelf', all: [searchEntry], modalOpen: false };
+const bookshelfReady = { ...bookshelfHome, all: [...bookshelfHome.all, text(LOCAL_TXT)] };
 const settingsHome = { route: 'settings', all: [text('设置'), tab('settings')] };
 const settingsScroll = { type: 'Scroll' };
 const general = enabled('reader-settings-general');
@@ -92,7 +93,12 @@ const launch = action => ({ kind: 'launch', action, subject: 'reader-session-lau
 const launchHandoff = action => ({ kind: 'launch', action, subject: 'reader-session-launch-handoff', rules: ['T3'] });
 
 export async function applyVmJourneyProfile(ui) {
-  await ui.wait('确认公开夹具已启动并原生扫描书架', { ...bookshelfReady, requiredRules: ['R12', 'R13'] });
+  const requiredRules = ['R12', 'R13'];
+  await ui.wait('确认公开夹具已启动并原生扫描书架', { ...bookshelfHome, requiredRules });
+  const localOffscreen = !ui.has(text(LOCAL_TXT));
+  await revealShelfItem(ui, text(LOCAL_TXT));
+  await ui.wait('从原生书架核对本地公开 TXT', { ...bookshelfReady, requiredRules });
+  if (localOffscreen) await restoreShelfToolbar(ui);
   const { scheme, material, motion } = ui.profile;
   if (scheme || material || motion) {
     await ui.tap('访问旅程环境设置', tab('settings'), settingsHome);
@@ -125,7 +131,7 @@ export async function applyVmJourneyProfile(ui) {
       await ui.tap('设置并回读减弱动效', toggle, { route: 'settings', reducedMotion: motion === 'reduced' });
     }
     await ui.key('从通用设置返回设置首页', 'Back', settingsHome);
-    await ui.tap('结束环境配置并返回书架', tab('bookshelf'), bookshelfReady);
+    await ui.tap('结束环境配置并返回书架', tab('bookshelf'), bookshelfHome);
   }
   ui.assertProfile();
 }
@@ -183,6 +189,12 @@ export async function checkPublicSourceReport(ui, description, sourceName) {
 
 function revealShelfItem(ui, selector, name = '书架列表') {
   return reveal(ui, selector, shelfViewport, name, ['up', 'down']);
+}
+
+function restoreShelfToolbar(ui) {
+  return ui.tap('返回书架顶部以恢复工具栏', tab('bookshelf'), {
+    ...bookshelfHome, all: [...bookshelfHome.all, viewCover],
+  });
 }
 
 const BUILT_IN_FONT_SLOTS = ['system', 'serif', 'sans', 'kai', 'fangSong', 'mono', 'sourceHanSerif', 'lxgwWenKai'];
@@ -377,16 +389,13 @@ function searchRow(title) {
 }
 
 async function coldShelf(ui) {
-  await ui.wait('冷启动后显示本地与在线书架条目', {
-    route: 'bookshelf', all: [searchEntry, text(LOCAL_TXT)], modalOpen: false,
-  });
+  await revealShelfItem(ui, text(LOCAL_TXT));
+  await ui.wait('核对冷启动后本地书架条目存在', bookshelfReady);
   await revealShelfItem(ui, text(SHELF_NOVEL));
   await ui.wait('核对冷启动后在线书架条目存在', {
     route: 'bookshelf', all: [searchEntry, text(SHELF_NOVEL)], modalOpen: false,
   });
-  await ui.tap('返回书架顶部以恢复工具栏与本地条目', tab('bookshelf'), {
-    route: 'bookshelf', all: [searchEntry, text(LOCAL_TXT), viewCover], modalOpen: false,
-  });
+  await restoreShelfToolbar(ui);
 }
 
 async function search(ui, title, inBookshelf, screenCapture = false) {
@@ -412,8 +421,9 @@ async function openShelfMore(ui) {
 async function openLocalDetail(ui, captureBookActions = false) {
   if (!ui.has(shelfRowLocalMore)) {
     await ui.tap('切到书架列表以访问本地书操作', viewList, {
-      route: 'bookshelf', all: [shelfRowLocalMore],
+      ...bookshelfHome, all: [...bookshelfHome.all, viewList],
     });
+    await revealShelfItem(ui, shelfRowLocalMore);
   }
   await ui.tap('打开本地书操作抽屉', shelfRowLocalMore, {
     route: 'bookshelf', all: [bookActions, bookInfo], modalOpen: true, screenCapture: captureBookActions,
@@ -1188,7 +1198,9 @@ export const journeys = {
     await ui.key('收起换源后的阅读控制', 'Back', { route: 'reading', all: [readingStage], none: [trigger] });
     await ui.key('回到在线书详情', 'Back', { route: 'detail', all: [readBook] });
     await ui.key('回到搜索', 'Back', { route: 'search', all: [searchField] });
-    await ui.key('回到书架', 'Back', bookshelfReady);
+    await ui.key('回到书架', 'Back', bookshelfHome);
+    await revealShelfItem(ui, text(LOCAL_TXT));
+    await ui.wait('核对退出在线正文后本地夹具依然在架', bookshelfReady);
     await openSettings(ui);
     await openLicenses(ui);
   },

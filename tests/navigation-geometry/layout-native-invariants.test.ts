@@ -10,7 +10,8 @@ import { evaluateLayoutAndNativeInvariants, measureMountedTextEvidence, measured
   type LayoutInvariantSurfaceAudit }
   from '../../entry/src/main/ets/app/diagnostics/LayoutInvariantNativeAudit.ts';
 import { inspectReaderNativeMaterialPaint } from '../../entry/src/main/ets/ui/layout/ReaderNativeMaterialPaint.ts';
-import { ReaderNativeTextSliceAudit } from '../../entry/src/main/ets/ui/layout/ReaderNativeTextSliceAudit.ts';
+import { ReaderNativeTextSliceAudit, readerNativeTextSliceAudit } from '../../entry/src/main/ets/ui/layout/ReaderNativeTextSliceAudit.ts';
+import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
 
 const rect = (x: number, y: number, width: number, height: number): LayoutInvariantRect => ({ x, y, width, height });
 const viewport = rect(0, 0, 320, 600);
@@ -184,6 +185,76 @@ test('paged native text projects admitted glyphs instead of the retained full pa
   ]);
   audit.retire(2);
   assert.equal(audit.project(2, '3', textFrame, owner), undefined);
+});
+
+test('native whole paragraphs with ink beyond the Text frame audit the real owner clip', async () => {
+  const hooks = registerStrictHarmonyHooks({
+    loadEts: true,
+    specifiers: {
+      '@ohos.arkui.node': `export class NodeController {}
+        export class FrameNode {
+          commonAttribute = { width: () => this.commonAttribute, clip() {}, height() {} };
+          getUniqueId() { return 7; }
+          appendChild() {}
+          removeChild() {}
+          dispose() {}
+        }
+        export const LengthMetrics = {};
+        export const typeNode = {};`,
+      '@ohos.arkui.UIContext': 'export class UIContext {}',
+      '@ohos.arkui.shape': 'export class RectShape {}',
+      '@kit.ArkGraphics2D': 'export const text = { RectWidthStyle: { TIGHT: 0 }, RectHeightStyle: { TIGHT: 0 } };',
+      '@kit.PerformanceAnalysisKit': 'export const hilog = { warn() {} };',
+      './ReaderSharePresentation': 'export function readerQuoteSelection() {} export function readerShareSelectionMenu() {}',
+      './ReaderNativeTextMeasurement': `export class ReaderNativeTextMeasurement {}
+        export function readerNativeTextGeometryKey() {}
+        export function readerNativeTextNodeGeometry() {}
+        export function readerNativeTextNodeContent() { return 'Reader 公开验证章节。'; }
+        export function readerNativeTextPunctuationOverhang() { return 0; }`,
+      '../../../ui/foundation/ReaderLayoutInvariantSignals': 'export const READER_LAYOUT_DEBUG_BUILD = true;',
+    },
+  });
+  const { ReaderNativeTextWindow } =
+    await import('../../entry/src/main/ets/features/reading/ui/ReaderNativeParagraph.ets').finally(() => hooks.deregister());
+  const line = (startIndex: number, endIndex: number, topHeight: number) =>
+    ({ startIndex, endIndex, topHeight, baseline: topHeight + 160, width: 1120, height: 222 });
+  const lines = [line(0, 9, 0), line(9, 14, 222)];
+  let measuredHeight = 370;
+  let inkQueries = 0;
+  const layout = {
+    getLineCount: () => lines.length,
+    getLineMetrics: (index: number) => lines[index],
+    getRectsForRange(range: { start: number; end: number }) {
+      assert.deepEqual(range, { start: 0, end: 14 });
+      inkQueries++;
+      return [{ rect: { top: 52, left: 4, bottom: 160, right: 1050 } },
+        { rect: { top: 270, left: 4, bottom: 385, right: 980 } }];
+    },
+  };
+  const context = { vp2px: (value: number) => value * 4, fp2px: (value: number) => value * 7,
+    px2vp: (value: number) => value / 4 };
+  const nativeText = { getUniqueId: () => 8, getMeasuredSize: () => ({ width: 1122, height: measuredHeight }),
+    commonAttribute: { translate() {} }, dispose() {} };
+  const window = new ReaderNativeTextWindow(context, nativeText, { getLayoutManager: () => layout }, 1122);
+  try {
+    window.configure(0, 1, 0);
+    const frame = rect(18, 149.25, 280.5, 92.5);
+    const owner = rect(18, 149.25, 280.5, 111);
+    const projected = readerNativeTextSliceAudit.project(8, '7', frame, owner);
+    assert.deepEqual(projected, { bounds: rect(19, 162.25, 261.5, 83.25), parentBounds: owner });
+    const paragraph = leaf('Text', 'complete-paragraph', projected!.bounds, {
+      parentBounds: projected!.parentBounds, clip: owner,
+    });
+    assert.deepEqual(gate({ nodes: [paragraph] }, 1.75).violations, []);
+    const shortened = rect(18, 149.25, 280.5, 92.5);
+    assert.deepEqual(gate({ nodes: [{ ...paragraph, clip: shortened }] }, 1.75).violations.map(issue => issue.rule), ['R13']);
+    measuredHeight = 444;
+    window.configure(0, 1, 0);
+    assert.equal(inkQueries, 1);
+    assert.equal(readerNativeTextSliceAudit.project(8, '7', frame, owner), undefined);
+  } finally {
+    window.close();
+  }
 });
 
 test('complete mounted text evidence supersedes independent reflow while R13 still rejects clipped ink and missing text', () => {

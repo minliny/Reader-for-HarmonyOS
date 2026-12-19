@@ -464,3 +464,51 @@ test('the journey waits for render controls and toggles only the settings that n
     assert.deepEqual(taps, scenario.expectedTaps);
   }
 });
+
+test('VM profile admission proves the original local title even when reading recency moves it offscreen', async () => {
+  const local = 'Reader Phase 1 公共长目录';
+  for (const fixturePresent of [true, false]) {
+    let scroll = 0;
+    let verified = false;
+    let restored = false;
+    let admitted = false;
+    const missing = new Error('original local fixture missing');
+    const ui = {
+      profile: { fontScale: '2', window: 'narrow' },
+      environment: () => ({ fontScale: 2, widthVp: 320 }),
+      has: selector => selector.text !== local || (fixturePresent && scroll >= 2),
+      scrollPosition: () => String(scroll),
+      async wait(_description, outcome) {
+        assert.ok(outcome.requiredRules.includes('R12') && outcome.requiredRules.includes('R13'));
+        assert.ok(outcome.all.some(selector => selector.id?.includes?.('search-entry')));
+        if (outcome.all.some(selector => selector.text === local)) {
+          if (!outcome.all.every(ui.has)) throw missing;
+          verified = true;
+        }
+      },
+      async swipe(_description, viewport, direction) {
+        assert.match('reader.bookshelf.viewport:0', viewport.id);
+        scroll = direction === 'up' ? Math.min(3, scroll + 1) : Math.max(0, scroll - 1);
+      },
+      async tap(_description, selector, outcome) {
+        assert.equal(selector.id, 'reader-main-tab-bookshelf');
+        assert.ok(outcome.all.some(target => target.id === 'reader-bookshelf-view-cover'));
+        assert.ok(verified);
+        scroll = 0;
+        restored = true;
+      },
+      assertProfile() {
+        assert.equal(scroll, 0);
+        assert.ok(verified && restored);
+        admitted = true;
+      },
+    };
+    if (fixturePresent) {
+      await applyVmJourneyProfile(ui);
+      assert.ok(admitted);
+    } else {
+      await assert.rejects(applyVmJourneyProfile(ui), failure => failure === missing);
+      assert.ok(!admitted && !restored);
+    }
+  }
+});

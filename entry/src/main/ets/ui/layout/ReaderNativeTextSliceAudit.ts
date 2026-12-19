@@ -11,7 +11,7 @@ interface LayoutNativeTextSlicePaint {
   readonly parentBounds: LayoutInvariantRect;
 }
 
-/** Admitted glyph ink for a mounted partial native paragraph. The owner
+/** Admitted glyph ink for a mounted native paragraph. The owner
  * records uncut ink in Text coordinates and retires it before node disposal. */
 export class ReaderNativeTextSliceAudit {
   private readonly slices: Map<number, LayoutNativeTextSlice> = new Map<number, LayoutNativeTextSlice>();
