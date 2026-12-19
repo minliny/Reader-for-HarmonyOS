@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import type { ShelfBook } from '../../entry/src/main/ets/app/ReaderCoreGatewayTypes.ts';
 import type { ReaderRuntimeOwner } from '../../entry/src/main/ets/app/ReaderRuntimeOwner.ts';
 import type { SharedDownloadJob } from '../../entry/src/main/ets/features/downloads/application/SharedDownloadCoordinator.ts';
+import { clearFrozenChapterMenu, dispatchFrozenChapterAction, recheckLiveDownloadDispatchTarget }
+  from '../../entry/src/main/ets/features/downloads/presentation/SharedDownloadChapterSelection.ts';
 import type * as DownloadActionPolicyModule from '../../entry/src/main/ets/features/downloads/presentation/SharedDownloadActionPolicy.ts';
 import type * as DownloadUiContractModule from '../../entry/src/main/ets/features/downloads/presentation/SharedDownloadUiContract.ts';
 import type { SharedDownloadOpeningIntent } from '../../entry/src/main/ets/features/downloads/presentation/SharedDownloadUiContract.ts';
@@ -214,72 +216,76 @@ test('resolveDownloadBookRowTrackState reserves stable track height before ready
   }
 });
 
-test('resolveSharedDownloadSelectionDockPrimaryAction handles mixed resume+download selection without dropping download', () => {
-  const resolvePrimary = (downloadActionPolicy as Record<string, unknown>).resolveSharedDownloadSelectionDockPrimaryAction as
-    | ((capabilities: DownloadActionPolicyModule.SharedDownloadActionCapabilities) => {
-        label: string;
-        enabled: boolean;
-        actions: string[];
-      })
-    | undefined;
-  assert.equal(typeof resolvePrimary, 'function', 'resolveSharedDownloadSelectionDockPrimaryAction must be exported');
-
-  assert.deepEqual(
-    resolvePrimary!({ canDownload: true, canResume: true, canPause: false, canCancel: true, canDelete: false }),
-    { label: '继续', enabled: true, actions: ['resume', 'download'] },
-  );
-  assert.deepEqual(
-    resolvePrimary!({ canDownload: false, canResume: true, canPause: false, canCancel: true, canDelete: false }),
-    { label: '继续', enabled: true, actions: ['resume'] },
-  );
-  assert.deepEqual(
-    resolvePrimary!({ canDownload: true, canResume: false, canPause: false, canCancel: false, canDelete: false }),
-    { label: '下载', enabled: true, actions: ['download'] },
-  );
-  assert.deepEqual(
-    resolvePrimary!({ canDownload: false, canResume: false, canPause: false, canCancel: false, canDelete: false }),
-    { label: '继续', enabled: false, actions: [] },
-  );
+test('download edit dock keeps both labels and toggles their availability independently', () => {
+  const base = { canPause: false, canCancel: false, canDelete: false };
+  const resolve = (canResume: boolean, canDownload: boolean) =>
+    downloadActionPolicy.resolveSharedDownloadSelectionDockPrimaryActions({ ...base, canDownload, canResume });
+  const resume = { label: '继续', enabled: true, action: 'resume' };
+  const download = { label: '下载', enabled: true, action: 'download' };
+  assert.deepEqual(resolve(false, false), [{ ...resume, enabled: false }, { ...download, enabled: false }]);
+  assert.deepEqual(resolve(true, false), [resume, { ...download, enabled: false }]);
+  assert.deepEqual(resolve(false, true), [{ ...resume, enabled: false }, download]);
+  assert.deepEqual(resolve(true, true), [resume, download]);
 });
 
-test('mixed DownloadBookView selection (paused book + idle un-downloaded book) resolves both resume and download actions', () => {
-  const resolvePrimary = (downloadActionPolicy as Record<string, unknown>).resolveSharedDownloadSelectionDockPrimaryAction as
-    | ((capabilities: DownloadActionPolicyModule.SharedDownloadActionCapabilities) => {
-        label: string;
-        enabled: boolean;
-        actions: string[];
-      })
-    | undefined;
-  assert.equal(typeof resolvePrimary, 'function', 'resolveSharedDownloadSelectionDockPrimaryAction must be exported');
-
+test('download edit dock partitions resume and new downloads even within one book', () => {
   const bookA = makeShelfBook('s1', 'book-paused');
   const bookB = makeShelfBook('s1', 'book-idle');
-
   const viewA = new DownloadBookView(bookA);
   viewA.ready = true;
   viewA.confirmed = true;
+  const paused = new DownloadChapter(1, 'Ch 2', 'chapter-a-1', true, 'paused', false);
   viewA.chapters = [
     new DownloadChapter(0, 'Ch 1', 'chapter-a-0', true, 'completed', true),
-    new DownloadChapter(1, 'Ch 2', 'chapter-a-1', true, 'paused', false),
+    paused,
   ];
   const viewB = new DownloadBookView(bookB);
   viewB.ready = true;
   viewB.confirmed = true;
-  viewB.chapters = [
-    new DownloadChapter(0, 'Ch 1', 'chapter-b-0', true, 'missing', false),
-  ];
+  viewB.chapters = [new DownloadChapter(0, 'Ch 1', 'chapter-b-0', true, 'missing', false)];
+  const jobs = [makePausedJob(bookA)];
+  const pausedOnly = downloadActionPolicy.resolveSharedDownloadSelectionDockCapabilities([viewA], jobs);
+  assert.equal(pausedOnly.canResume, true);
+  assert.equal(pausedOnly.canDownload, false);
+  const refreshing = new DownloadBookView(bookA);
+  const active = { ...jobs[0], status: 'downloading' as const };
+  const retainedPause = downloadActionPolicy.resolveSharedDownloadSelectionDockCapabilities([refreshing], [active]);
+  assert.equal(retainedPause.canResume, true, 'the paused subset stays operable while a different chapter downloads');
+  assert.equal(retainedPause.canDownload, false, 'an unconfirmed projection cannot submit the whole book');
 
-  const capabilities = downloadActionPolicy.resolveSharedDownloadActionCapabilities(
-    [viewA, viewB],
-    [makePausedJob(bookA)],
-    undefined,
-    true,
-  );
-  assert.equal(capabilities.canResume, true);
-  assert.equal(capabilities.canDownload, true);
+  viewA.chapters.push(new DownloadChapter(2, 'Ch 3', 'chapter-a-2', true, 'missing', false));
+  const books = [viewA, viewB];
+  const mixed = downloadActionPolicy.resolveSharedDownloadSelectionDockCapabilities(books, jobs);
+  assert.equal(mixed.canResume, true);
+  assert.equal(mixed.canDownload, true);
+  const menu = clearFrozenChapterMenu();
+  const resume = dispatchFrozenChapterAction(menu, 'download-edit', books, jobs, 'resume', books, undefined, true);
+  assert.deepEqual(resume.books.map(book => book.key), [viewA.key]);
+  const download = dispatchFrozenChapterAction(menu, 'download-edit', books, jobs, 'download', books, undefined, true);
+  assert.deepEqual(download.targets.map(target => target.chapters?.map(chapter => chapter.index)), [[2], [0]]);
+  const target = download.targets[0];
+  assert.equal(recheckLiveDownloadDispatchTarget(target, 'download', books, jobs)?.key, viewA.key);
+  viewA.chapters[2] = new DownloadChapter(2, 'Ch 3', 'chapter-a-2', true, 'paused', false);
+  assert.equal(recheckLiveDownloadDispatchTarget(target, 'download', books, jobs), undefined);
+});
 
-  const resolved = resolvePrimary!(capabilities);
-  assert.deepEqual(resolved.actions, ['resume', 'download']);
+test('download edit does not resubmit the same chapters while their displayed state still looks missing', () => {
+  const book = makeShelfBook('s1', 'book-in-flight');
+  const view = new DownloadBookView(book);
+  view.ready = true;
+  view.confirmed = true;
+  view.chapters = [0, 1, 2].map(index => new DownloadChapter(index, `Ch ${index}`, `chapter-${index}`, true, 'missing', false));
+  const dispatch = (jobs: SharedDownloadJob[]) => dispatchFrozenChapterAction(
+    clearFrozenChapterMenu(), 'download-edit', [view], jobs, 'download', [view], undefined, true);
+
+  assert.deepEqual(dispatch([]).targets[0].chapters?.map(chapter => chapter.index), [0, 1, 2]);
+  for (const status of ['queued', 'downloading'] as const) {
+    const inFlight = { ...makePausedJob(book), status, pausedIndexes: [2], requestedIndexes: [0] };
+    assert.deepEqual(dispatch([inFlight]).targets[0].chapters?.map(chapter => chapter.index), [1]);
+    const finishedDispatch = { ...inFlight, requestedIndexes: [0, 1] };
+    assert.deepEqual(dispatch([finishedDispatch]).targets, []);
+    assert.equal(downloadActionPolicy.resolveSharedDownloadSelectionDockCapabilities([view], [finishedDispatch]).canDownload, false);
+  }
 });
 
 function createHandoffHarness(useTwoArgShowDownloads: boolean) {

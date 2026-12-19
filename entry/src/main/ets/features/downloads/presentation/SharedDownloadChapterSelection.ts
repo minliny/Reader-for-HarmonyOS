@@ -8,6 +8,7 @@ import {
   filterDownloadBookViews,
   isSharedDownloadActionAllowed,
   resolveEligibleBookCapabilities,
+  resolveSelectionNewDownloadChapters,
   resolveSharedDownloadActionCapabilities,
   type SharedDownloadActionCapabilities,
   type SharedDownloadBookFilter,
@@ -34,6 +35,7 @@ export interface FrozenDownloadDispatchTarget {
   readonly catalogRevision: string;
   readonly capabilities: SharedDownloadActionCapabilities;
   readonly chapters?: readonly FrozenDownloadChapterSnapshot[];
+  readonly newDownloadOnly?: boolean;
 }
 
 export interface FrozenDownloadChapterSelection {
@@ -287,6 +289,13 @@ export function recheckLiveDownloadDispatchTarget(
   if (!isSharedDownloadActionAllowed(action, liveCaps) ||
     !areSharedDownloadActionCapabilitiesEqual(liveCaps, target.capabilities)) {
     return undefined;
+  }
+  if (target.newDownloadOnly === true) {
+    const newChapters = resolveSelectionNewDownloadChapters(liveBook, liveJob);
+    if (matchedChapters === undefined ? newChapters !== undefined :
+      matchedChapters.some(chapter => !newChapters?.some(candidate => candidate.index === chapter.index))) {
+      return undefined;
+    }
   }
   return liveBook;
 }
@@ -602,6 +611,7 @@ export function dispatchFrozenChapterAction(
   action: SharedDownloadAction,
   fallbackBooks: readonly DownloadBookView[],
   view?: SharedDownloadBookFilter,
+  newDownloadsOnly: boolean = false,
 ): {
   readonly accepted: boolean;
   readonly stale: boolean;
@@ -616,6 +626,22 @@ export function dispatchFrozenChapterAction(
   }
   if (!gated.allowed) {
     return { accepted: false, stale: false, nextState: state, books: [], chapters: undefined, targets: [] };
+  }
+  if (action === 'download' && newDownloadsOnly) {
+    const jobMap = new Map<string, SharedDownloadJob>(
+      jobs.map((job: SharedDownloadJob): [string, SharedDownloadJob] => [job.key, job]),
+    );
+    const books: DownloadBookView[] = [];
+    const targets: FrozenDownloadDispatchTarget[] = [];
+    for (const book of gated.books) {
+      const job = jobMap.get(book.key);
+      const chapters = resolveSelectionNewDownloadChapters(book, job);
+      if (chapters?.length === 0) continue;
+      books.push(book);
+      const [target] = freezeDownloadDispatchTargets([book], job === undefined ? [] : [job], chapters);
+      targets.push({ ...target, newDownloadOnly: true });
+    }
+    return { accepted: books.length > 0, stale: false, nextState: clearFrozenChapterMenu(), books, targets };
   }
   return {
     accepted: true,

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { readerScaledControlHeight } from '../../entry/src/main/ets/ui/foundation/ReaderSurfaceResolvers.ts';
 
 const ETS_ROOT = fileURLToPath(new URL('../../entry/src/main/ets', import.meta.url));
 
@@ -23,8 +24,8 @@ test('W6-H5 #8: download book covers share the cover failure cache and paint a p
     'Download cover images must decode at the 48x66vp display size');
   assert.match(bookRow, /\.onError\(\(\):\s*void\s*=>\s*\{\s*this\.recordFailure\(\);\s*\}\)/,
     'Image onError must record the failure through the shared cache');
-  assert.match(bookRow, /\.width\(48\)\s*\.height\(66\)\s*\.backgroundColor\(readerAppColor\('app\.cover\.placeholder',\s*this\.scheme\)\)/,
-    'The cover stack must paint a placeholder background while loading');
+  assert.match(bookRow, /\.width\(48\)\s*\.height\(66\)\s*\.backgroundColor\(readerAppColor\('app\.cover\.placeholder',\s*this\.scheme\)\)\s*\.id\('reader-download:book-cover:' \+ this\.model\.key\)/,
+    'The painted cover stack must carry the row-scoped audit ID');
 });
 
 test('W6-H5 #9 + W7-H2 #13: every download filter/storage option group receives the sheet available width and compact chips', () => {
@@ -45,7 +46,7 @@ test('W6-H5 #9 + W7-H2 #13: every download filter/storage option group receives 
     'Download scene must pass the resolved sheet content width into the sheet');
 });
 
-test('W6-H5 #10 + W7-H2 #11: download scene uses single-layer footer, text select-all header, and direct batch actions', () => {
+test('W6-H5 #10 + W7-H2 #11: download scene uses single-layer footer, icon editing header, and direct batch actions', () => {
   const scene = readEts('features/downloads/ui/SharedDownloadScene.ets');
   assert.equal(scene.includes('ReaderBottomActionDock'), false,
     'SharedDownloadScene must delegate floating action bar chrome to ReaderFooterHost only');
@@ -62,46 +63,58 @@ test('W6-H5 #10 + W7-H2 #11: download scene uses single-layer footer, text selec
     'selectionDockContent must restore its own horizontal inset because ReaderFooterHost inset is zero');
   assert.match(dockBody, /\.width\('100%'\)[\s\S]*?\.constraintSize\(\{\s*maxWidth:\s*420\s*\}\)/);
   assert.match(dockBody, /label:\s*'暂停'/);
-  assert.match(dockBody, /label:\s*this\.dockResumeLabel\(\)/);
+  assert.match(dockBody, /label:\s*row\.label/);
   assert.match(dockBody, /label:\s*'删除'/);
   assert.match(dockBody, /this\.requestSelectedBooksDelete\(\)/,
     'Delete dock action must open the existing batch delete confirmation flow directly');
   assert.equal(dockBody.includes("label: '操作'"), false, 'The secondary 操作 sheet button must be removed');
   assert.equal(dockBody.includes('dock-actions'), false, 'The secondary 操作 dock button must be removed');
 
-  assert.match(scene, /private dockResumeLabel\(\): string \{\s*return resolveSharedDownloadSelectionDockPrimaryAction\(this\.actionCapabilities\(\)\)\.label;/);
-  assert.match(scene, /private dockResumeEnabled\(\): boolean \{\s*return resolveSharedDownloadSelectionDockPrimaryAction\(this\.actionCapabilities\(\)\)\.enabled;/);
   assert.match(scene, /private dockDeleteEnabled\(\): boolean \{\s*return this\.visibleSelectedBookCount\(\) > 0 && this\.actionCapabilities\(\)\.canDelete;/);
+  assert.match(dockBody, /focusId:\s*`reader-download:dock-\$\{row\.action\}`[\s\S]*?actionEnabled:\s*this\.\w+\(row\.action\)[\s\S]*?onAction:[\s\S]*?this\.\w+\(row\.action\)/);
 
-  const headerStart = scene.indexOf('private headerActions()');
-  const headerEnd = scene.indexOf('private dockResumeLabel()', headerStart);
-  const headerActions = scene.slice(headerStart, headerEnd);
-  assert.match(headerActions, /readerUiSymbol\('edit'\)/,
-    'Download manage header action must use the edit (square_and_pencil) symbol');
-  assert.doesNotMatch(headerActions, /readerUiSymbol\('check'\)/,
-    'Download manage header action must not use the checkmark symbol');
-  assert.match(headerActions, /borderless:\s*true/,
-    'Selecting-state select-all header action must be a borderless pure text action');
-  assert.doesNotMatch(headerActions, /manage-cancel/,
-    'Cancel moved to the PageBackBar leading text action instead of the trailing slot');
-
+  assert.match(scene, /label: '管理', id: 'reader-download:manage', symbol: readerUiSymbol\('edit'\)/);
+  assert.match(scene, /label:\s*this\.\w+\(\), id:\s*'reader-download:select-all',\s*symbol:\s*readerUiSymbol\(this\.\w+\(\) \? 'minus' : 'check'\),\s*enabled:\s*this\.\w+\(\),\s*onAction:\s*\(\): void => \{ if \(this\.current\(\) && this\.selecting\) this\.\w+\(\); \}/);
+  assert.match(scene, /ReaderSecondaryActionGroup\(\{ actions: this\.\w+\(\), widthLimit: 44,\s*nativeTitle: false, active: !this\.covered && this\.sheet\.length === 0 \}\)/);
+  const secondary = readEts('ui/chrome/ReaderSecondaryChrome.ets');
+  const iconOptions = secondary.match(/ReaderFloatingGlassButton\(\{([^{}]*\bidentity: this\.action\.id,[^{}]*)\}\)/)?.[1];
+  assert.ok(iconOptions, 'the title action must use the shared icon button');
+  assert.match(iconOptions, /\binNativeTitleBar: this\.nativeTitle\s*,/,
+    'the select-all icon must inherit the host material');
+  const floating = readEts('ui/controls/ReaderFloatingGlassButton.ets');
+  assert.match(floating, /\.responseRegion\(\{[^{}]*\bwidth: READER_CIRCULAR_ACTION_TARGET_VP, height: READER_CIRCULAR_ACTION_TARGET_VP \}\)/);
+  assert.match(readEts('ui/foundation/ReaderSurfaceResolvers.ts'),
+    /export const READER_CIRCULAR_ACTION_TARGET_VP = 44;/);
   assert.match(scene, /private pageTitle\(\): string \{\s*if \(this\.listSelecting\(\)\) return `已选择 \$\{this\.visibleSelectedBookCount\(\)\} 项`;/);
-  assert.match(scene, /leadingActionLabel:\s*this\.listSelecting\(\) \? '取消' : ''/,
-    'Selecting-state PageBackBar leading action must be the 取消 text action');
-  assert.match(scene, /@Builder\s+private selectAllTextButton\(\)[\s\S]*?\.backgroundColor\(Color\.Transparent\)/,
-    'Trailing select-all must be a borderless pure text button');
-  const trailingStart = scene.indexOf('private headerTrailing()');
-  const trailingEnd = scene.indexOf('private startSelection()', trailingStart);
-  const headerTrailing = scene.slice(trailingStart, trailingEnd);
-  assert.match(headerTrailing, /this\.selectAllTextButton\(\)/);
-  assert.equal(headerTrailing.includes("label: '取消'"), false,
-    'Selecting-state trailing slot must not duplicate the cancel button');
+  assert.match(scene, /backFocusId:\s*this\.listSelecting\(\) \? 'reader-download:manage-cancel' : 'reader-download:page-back'[\s\S]*?backSymbol:\s*this\.listSelecting\(\) \? 'close' : 'back',[\s\S]*?backLabel:\s*this\.listSelecting\(\) \? '关闭' : '返回'/);
 
   assert.match(scene, /private sheetWidth\(\): number \{[\s\S]*?readerDynamicSurfaceWidth\(resolveSheetSpec\('download-sheet'\)\.maxWidth,/);
   assert.equal(scene.includes('readerDynamicSurfaceWidth(460'), false,
     'Download sheet must use the shared download-sheet maxWidth instead of a 460vp cap');
   assert.match(scene, /footerMode:\s*this\.view\.detailKey\.length === 0 && this\.selecting \? 'floatingActionBar' : 'floating'/,
     'ReaderStandardPage footer host must own the selecting-state floating action bar');
+});
+
+test('download edit dock does not overlap button hit targets when its 320vp action row wraps', () => {
+  const scene = readEts('features/downloads/ui/SharedDownloadScene.ets');
+  const dock = scene.slice(scene.indexOf('private selectionDockContent()'), scene.indexOf('private pageFooter()'));
+  assert.match(dock, /wrap: FlexWrap.Wrap/);
+  const [, horizontalGap, verticalGap] = dock.match(/main: LengthMetrics.vp\((\d+)\), cross: LengthMetrics.vp\((\d+)\)/)!;
+  assert.equal((dock.match(/visualSize: 'small'/g) ?? []).length, 3);
+  const size = readEts('ui/controls/ReaderControlSpecs.ets').match(
+    /'small': \{ height: (\d+), horizontalPadding: (\d+), fontSize: (\d+), lineHeight: (\d+) \}/)!;
+  const [baseHeight, padding, fontSize, lineHeight] = size.slice(1).map(Number);
+  const button = readEts('ui/controls/ReaderButton.ets');
+  assert.match(button, /\.responseRegion\(readerUnionTouchRegion\('100%', this.matrixVisualHeight\(\)\)\)/);
+  assert.match(button, /return readerScaledControlHeight\(baseHeight, this.matrixSize\(\).lineHeight, this.fontScale\(\)\)/);
+  const availableWidth = 320 - 2 * 16;
+  for (const fontScale of [1, 1.6, 2]) {
+    const height = readerScaledControlHeight(baseHeight, lineHeight, fontScale);
+    const extension = Math.max(0, (44 - height) / 2);
+    assert.ok(Number(verticalGap) >= 2 * extension, `wrapped hit regions overlap at ${fontScale}x`);
+    const width = Math.max(44, 2 * padding + 2 * fontSize * fontScale);
+    assert.ok(2 * width + Number(horizontalGap) <= availableWidth, `each row fits two actions at ${fontScale}x`);
+  }
 });
 
 test('W7-H2 #12: download list cards use a 10vp native list rhythm with a flush header and rounded borders', () => {

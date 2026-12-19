@@ -95,8 +95,10 @@ export struct PageBackBar {
   /** 可选父页面颜色；默认颜色在渲染时读取当前主题，不能冻结在构造阶段。 */
   @Prop titleColor: string = '';
   @Prop @Watch('publishSecondaryHeader') backLabel: string = '返回';
+  @Prop @Watch('publishSecondaryHeader') backSymbol: 'back' | 'close' = 'back';
   @Prop @Watch('publishSecondaryHeader') backFocusId: string = '';
   @Prop @Watch('publishSecondaryHeader') showBack: boolean = true;
+  @Prop @Watch('publishSecondaryHeader') backEnabled: boolean = true;
   onBack: () => void = (): void => {};
   onHeightChange: (height: number) => void = (_height: number): void => {};
   /** 可选尾部槽 (如 SourceManagement 的 44×44 more 钮); 未传时不渲染。 */
@@ -126,7 +128,11 @@ export struct PageBackBar {
         borderless: true, onAction: (): void => this.onLeadingAction() };
     }
     return this.showBack ? readerSecondaryBackAction(this.backLabel, this.backFocusId || 'reader-secondary-back',
-      (): void => this.onBack()) : undefined;
+      (): void => this.triggerBack(), { symbol: this.backSymbol, enabled: this.backEnabled }) : undefined;
+  }
+
+  private triggerBack(): void {
+    if (this.backEnabled) this.onBack();
   }
 
   private publishSecondaryHeader(): void {
@@ -329,28 +335,29 @@ export struct PageBackBar {
   private backButton() {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
       ReaderSymbolIcon({
-        symbol: readerUiSymbol('back'),
-        iconSize: this.variant === 'mangaDirectory' ? visual.headerIcon : 24,
+        symbol: readerUiSymbol(this.backSymbol),
+        iconSize: this.variant === 'mangaDirectory' ? visual.headerIcon : this.backSymbol === 'close' ? 18 : 24,
         iconColor: readerAppColor(this.variant === 'mangaDirectory' ? 'TOK_DOWNLOAD_INK' : 'TOK_INK',
           this.appThemeScheme),
       });
     }
     .scale(readerPressScale(this.pressPointer >= 0, this.reduceMotion))
     .opacity(readerPressOpacity(this.pressPointer >= 0, this.reduceMotion,
-      this.variant === 'mangaDirectory' && this.pressPointer >= 0 && !this.reduceMotion ? visual.pressOpacity : 1))
+      this.backEnabled ? (this.variant === 'mangaDirectory' && this.pressPointer >= 0 && !this.reduceMotion ? visual.pressOpacity : 1) : 0.45))
     .animation(readerPressAnimation(this.reduceMotion))
     .width(this.variant === 'mangaDirectory' ? visual.headerSlot : 44)
     .height(this.variant === 'mangaDirectory' ? visual.headerSlot : 44)
     .padding(0)
-    .attributeModifier(new ReaderActionAccessibility(this.backLabel, true, false, true,
+    .enabled(this.backEnabled)
+    .attributeModifier(new ReaderActionAccessibility(this.backLabel, this.backEnabled, false, true,
       new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, this.variant === 'mangaDirectory' ? visual.headerButtonRadius : 22),
-      'nativeButton', new MangaDirectoryPressFeedback(true, this.variant === 'mangaDirectory', this.appThemeScheme, 'nativeButton', true)))
+      'nativeButton', new MangaDirectoryPressFeedback(this.backEnabled, this.variant === 'mangaDirectory', this.appThemeScheme, 'nativeButton', true)))
     .id(this.backFocusId)
     .customProperty('readerLayoutInvariant', typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
         ? { role: 'key-control', id: 'page-back-button' } as LayoutInvariantTag : undefined)
     .onTouch((event: TouchEvent): void => this.observePress(event))
     .onDisAppear((): void => { this.pressPointer = -1; })
-    .onClick((): void => this.onBack());
+    .onClick((): void => this.triggerBack());
   }
 
   @Builder
@@ -358,19 +365,19 @@ export struct PageBackBar {
     Row() {
       Button({ type: ButtonType.Normal, stateEffect: false }) {
         ReaderSymbolIcon({
-          symbol: readerUiSymbol('back'),
+          symbol: readerUiSymbol(this.backSymbol),
           iconSize: 18,
           iconColor: readerAppColor('TOK_DOWNLOAD_INK', this.appThemeScheme),
         });
       }.scale(readerPressScale(this.pressPointer >= 0, this.reduceMotion))
-        .opacity(readerPressOpacity(this.pressPointer >= 0, this.reduceMotion))
+        .opacity(readerPressOpacity(this.pressPointer >= 0, this.reduceMotion, this.backEnabled ? 1 : 0.45))
         .animation(readerPressAnimation(this.reduceMotion))
         .id(this.backFocusId).width(DOWNLOAD_HEADER_ACTION_WIDTH).height(DOWNLOAD_HEADER_ACTION_HEIGHT)
         .padding(0).attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appThemeScheme))
         .responseRegion(readerActionTouchRegion(DOWNLOAD_HEADER_ACTION_WIDTH, DOWNLOAD_HEADER_ACTION_HEIGHT))
         .onTouch((event: TouchEvent): void => this.observePress(event))
         .onDisAppear((): void => { this.pressPointer = -1; })
-        .accessibilityText(this.backLabel).onClick((): void => this.onBack());
+        .enabled(this.backEnabled).accessibilityText(this.backLabel).onClick((): void => this.triggerBack());
     }.width(DOWNLOAD_HEADER_SLOT_WIDTH);
   }
 

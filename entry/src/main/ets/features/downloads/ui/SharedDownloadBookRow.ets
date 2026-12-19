@@ -202,6 +202,7 @@ export struct SharedDownloadBookRow {
       .width(48)
       .height(66)
       .backgroundColor(readerAppColor('app.cover.placeholder', this.scheme))
+      .id('reader-download:book-cover:' + this.model.key)
       .borderRadius(5)
       .clip(true);
       Column({ space: 5 }) {

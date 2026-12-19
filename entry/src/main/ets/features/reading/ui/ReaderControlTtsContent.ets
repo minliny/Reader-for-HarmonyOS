@@ -69,6 +69,7 @@ import {
 } from '../presentation/ReaderControlState';
 import {
   READER_ISLAND_C1_STRIP_HEIGHT,
+  READER_ISLAND_REFINED_ROW_GAP,
   ReaderIslandC1PlaybackStrip,
   ReaderIslandTealSliderRow,
   ReaderIslandTimerMoreRow,
@@ -1785,7 +1786,7 @@ export struct ReaderControlTtsContent {
             .accessibilityLevel(this.field !== '' || this.sourceDetached ? 'no-hide-descendants' : 'auto');
         } else {
           Scroll(this.quickScroller) {
-            Column({ space: 6 }) {
+            Column({ space: READER_ISLAND_REFINED_ROW_GAP }) {
               this.morphActorPlayback();
               if (this.speech.state.errorMessage !== undefined && this.speech.state.errorMessage.length > 0) {
                 Text(this.speech.state.errorMessage).fontSize(12).lineHeight('16fp')
@@ -1813,8 +1814,7 @@ export struct ReaderControlTtsContent {
                 scheme: this.appScheme,
                 frosted: this.isFrosted(),
                 timerText: readerControlTtsTimerCaption(this.speech.timerMode, this.speech.timerMinutes, this.speech.timerSeconds),
-                moreText: '更多设置',
-                nativeChrome: isReaderNativeChromeStyle(this.navigationPreferences),
+                moreText: '音色与更多',
                 enabledInput: this.canControl(),
                 timerEnabledInput: this.canControl(),
                 timerDomainEnabled: true,
@@ -1828,7 +1828,7 @@ export struct ReaderControlTtsContent {
                 onCycleTimer: (): void => this.cycleQuickTimer(),
                 onOpenMore: (): void => { if (this.canControl()) this.onOpenMore(); },
               });
-            }.width('100%').constraintSize({ minHeight: '100%' }).justifyContent(FlexAlign.SpaceBetween)
+            }.width('100%')
               .accessibilityLevel(this.field !== '' || this.sourceDetached ? 'no-hide-descendants' : 'auto');
           }.width('100%').height('100%').align(Alignment.TopStart).scrollBar(BarState.Auto).edgeEffect(EdgeEffect.None)
             .onScrollStart((): void => {

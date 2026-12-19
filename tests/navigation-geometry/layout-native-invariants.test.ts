@@ -246,6 +246,55 @@ test('the mounted source check sheet yields measured R9 and R10 for its actual c
   }
 });
 
+test('native download cover audit measures the real cover when the edit badge comes first', async () => {
+  const hooks = registerStrictHarmonyHooks({
+    loadEts: true,
+    specifiers: { '@kit.ArkGraphics2D': 'export const text = {};' },
+  });
+  const { ReaderNativeLayoutAudit } = await import('../../entry/src/main/ets/app/diagnostics/ReaderNativeLayoutAudit.ets')
+    .finally(() => hooks.deregister());
+  const oldHitModes = globalThis.HitTestMode;
+  globalThis.HitTestMode = { Default: 0, Block: 1, Transparent: 2, None: 3, BLOCK_DESCENDANTS: 4 };
+  try {
+    const coverId = 'reader-download:book-cover:fixture-book';
+    const fixture = (height: number, id = coverId, duplicateHeight?: number) => {
+      const collector = new ReaderNativeLayoutAudit();
+      const nativeFrame = (nodeId: number) => ({
+        getInspectorInfo: () => ({ $ID: nodeId, $attrs: { enabled: true, hitTestBehavior: 0 } }),
+        getCustomProperty: () => undefined,
+      });
+      const rowBounds = rect(16, 225, 288, 110);
+      const row = collector.record({}, nativeFrame(7), 7, 'reader-download:book-title:fixture-book', 'Row', 1,
+        rowBounds, viewport, viewport, undefined, false);
+      const owner = { key: row.key, type: row.type, bounds: rowBounds, scrollClip: false,
+        suppressInput: false, inputSubtreeDisabled: false, insideDock: false };
+      collector.record({}, nativeFrame(8), 8, '', 'Stack', 1, rect(29, 259, 20, 20), viewport, viewport, owner, true);
+      collector.record({}, nativeFrame(9), 9, id, 'Stack', 1, rect(61, 237, 48, height), viewport, viewport, owner, false);
+      if (duplicateHeight !== undefined) {
+        collector.record({}, nativeFrame(10), 10, coverId, 'Stack', 1, rect(61, 237, 48, duplicateHeight),
+          viewport, viewport, owner, false);
+      }
+      return gate({ density: collector['density'](viewport) });
+    };
+    const normal = fixture(66);
+    assert.ok(normal.observedRules.includes('R12'), 'the visible book cover must be measured');
+    assert.deepEqual(normal.violations, []);
+    assert.deepEqual(normal.missing, []);
+    const stretched = fixture(90);
+    assert.deepEqual(stretched.violations.filter(issue => issue.rule === 'R12').map(issue => issue.nodeId), [coverId]);
+    assert.match(stretched.violations.find(issue => issue.nodeId === coverId)?.detail ?? '', /height=90/);
+    const detached = fixture(66, 'reader-download:book-cover:other-book');
+    assert.ok(detached.missing.includes(`R12:density:${coverId}`));
+    const duplicated = fixture(66, coverId, 90);
+    assert.ok(duplicated.missing.includes(`R12:density:${coverId}`), 'two covers cannot supply a unique size witness');
+    const duplicateWithoutFrameArea = fixture(66, coverId, 0);
+    assert.ok(duplicateWithoutFrameArea.missing.includes(`R12:density:${coverId}`));
+  } finally {
+    if (oldHitModes === undefined) delete globalThis.HitTestMode;
+    else globalThis.HitTestMode = oldHitModes;
+  }
+});
+
 test('native source batch dock actions measure R12 when the filter and ordinary toggles are scrolled out', async () => {
   const hooks = registerStrictHarmonyHooks({
     loadEts: true,

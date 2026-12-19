@@ -244,7 +244,7 @@ test('auditor blocks stretched download covers, oversized insets, and oversized 
   const regressedDownloads = node('Stack', 'root', [0, 0, 365.7, 809.1], [
     node('TextInput', 'reader-editable-target:1', [54.9, 118.0, 334.9, 156.0]),
     node('Row', 'reader-download:book-title:test', [18.0, 280.0, 347.7, 400.0], [
-      node('Stack', '', [18.0, 292.0, 66.0, 382.0]),
+      node('Stack', 'reader-download:book-cover:test', [18.0, 292.0, 66.0, 382.0]),
     ]),
   ]);
   const dlResult = auditDumpLayout(regressedDownloads, { source: 'regressed-dl.json' });
@@ -256,7 +256,7 @@ test('auditor blocks stretched download covers, oversized insets, and oversized 
   const cleanDownloads = node('Stack', 'root', [0, 0, 365.7, 809.1], [
     node('TextInput', 'reader-editable-target:1', [54.9, 118.0, 334.9, 156.0]),
     node('Row', 'reader-download:book-title:test', [16.0, 280.0, 349.7, 376.0], [
-      node('Stack', '', [16.0, 292.0, 64.0, 358.0]),
+      node('Stack', 'reader-download:book-cover:test', [16.0, 292.0, 64.0, 358.0]),
     ]),
   ]);
   const dlPass = auditDumpLayout(cleanDownloads, { source: 'clean-dl.json' });
@@ -1013,10 +1013,32 @@ test('source footer bounds use the bottom of a viewport starting below the statu
   assert.equal(outOfBounds.status, 'FAIL');
 });
 
+test('download cover audit measures the real cover when the edit badge comes first', () => {
+  const audit = (height: number, coverId = 'reader-download:book-cover:fixture-book', duplicateHeight?: number) =>
+    auditDumpLayout(node('Stack', 'root', [0, 0, 365.7, 809.1], [
+      node('Row', 'reader-download:book-title:fixture-book', [16, 225, 349.7, 335], [
+        node('Stack', '', [29, 259, 49, 279]),
+        node('Stack', coverId, [61, 237, 109, 237 + height]),
+        ...(duplicateHeight === undefined ? [] : [node('Stack', coverId, [61, 237, 109, 237 + duplicateHeight])]),
+      ]),
+    ]));
+  const normal = audit(66);
+  auditRule(normal, 'downloads.bookCover', true);
+  assert.match(normal.checks.find(check => check.id === 'downloads.bookCover').actual, /48×66vp/);
+  const stretched = audit(90);
+  auditRule(stretched, 'downloads.bookCover', false);
+  assert.match(stretched.violations.find(issue => issue.ruleId === 'downloads.bookCover').actual, /h=90vp/);
+  const detached = audit(66, 'reader-download:book-cover:other-book');
+  auditRule(detached, 'downloads.bookCover', false);
+  assert.match(detached.violations.find(issue => issue.ruleId === 'downloads.bookCover').actual, /missing cover frame/);
+  const duplicated = audit(66, 'reader-download:book-cover:fixture-book', 90);
+  auditRule(duplicated, 'downloads.bookCover', false);
+});
+
 test('a visible download row near an inset viewport bottom still has its cover measured', () => {
   const downloads = node('Stack', 'root', [0, 39.1, 365.7, 809.1], [
     node('Row', 'reader-download:book-title:at-bottom', [16, 688, 349.7, 784], [
-      node('Stack', '', [16, 699, 64, 765]),
+      node('Stack', 'reader-download:book-cover:at-bottom', [16, 699, 64, 765]),
     ]),
   ]);
   const result = auditDumpLayout(downloads);

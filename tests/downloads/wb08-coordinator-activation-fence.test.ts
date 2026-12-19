@@ -15,6 +15,7 @@ interface OfflineHooks {
   clearChapter?: (index: number, options?: Record<string, unknown>) => Promise<void>;
   recoverTextRange?: (recovery: { withdrawn?: Set<number> }) => void;
   prefetchTextRange?: () => Promise<unknown>;
+  prefetchSelectedChapter?: (index: number) => Promise<{ completedChapters: number; failedChapters: number }>;
   suspendTextRange?: () => boolean;
 }
 const offlineHooks: OfflineHooks = {};
@@ -59,7 +60,11 @@ const hooks = registerStrictHarmonyHooks({
           if (hooks && hooks.prefetchTextRange) return hooks.prefetchTextRange();
           return Promise.resolve({ completed: new Set(), failures: new Map() });
         }
-        prefetchSelectedChapter() { return Promise.resolve({ completedChapters: 1, failedChapters: 0 }); }
+        prefetchSelectedChapter(_session, index) {
+          const hooks = globalThis.__wb08OfflineHooks;
+          return hooks && hooks.prefetchSelectedChapter ? hooks.prefetchSelectedChapter(index) :
+            Promise.resolve({ completedChapters: 1, failedChapters: 0 });
+        }
         clearBook() {
           const hooks = globalThis.__wb08OfflineHooks;
           return hooks && hooks.clearBook ? hooks.clearBook() : Promise.resolve();
@@ -734,5 +739,70 @@ test('WB08: a partial withdrawal passes only the deleted chapter to original-ord
     delete offlineHooks.clearChapter;
     foreground.setForeground(true);
     await coordinator.close();
+  }
+});
+
+test('download management can download and resume different chapters of the same book in either order', async (t) => {
+  for (const order of [['download', 'resume'], ['resume', 'download']] as const) {
+    await t.test(order.join(' then '), async () => {
+      const book = makeBook({ contentKind: 'manga' });
+      const states = ['missing', 'missing'];
+      const controls: string[] = [];
+      const fetched: number[] = [];
+      const firstChapter = deferred<{ completedChapters: number; failedChapters: number }>();
+      const core = createCoreHandler({
+        book,
+        onStatus: () => ({ chapters: states.map((state, index) => ({ index, state })) }),
+        onControl: (action, params) => {
+          const index = Number(params['chapterIndex']);
+          controls.push(`${action}:${index}`);
+          states[index] = action === 'pause' ? 'paused' : 'inProgress';
+        },
+      });
+      const runtime = createDownloadRuntimePortFixture({
+        getUIAbilityContext: () => ({ filesDir: '' }),
+        request: core.handler,
+      });
+      const coordinator = new SharedDownloadCoordinator(runtime as never, () => true, async () => [book]);
+      offlineHooks.prefetchSelectedChapter = async (index) => {
+        fetched.push(index);
+        if (fetched.length === 1) {
+          states[index] = 'inProgress';
+          return firstChapter.promise;
+        }
+        states[index] = 'completed';
+        return { completedChapters: 1, failedChapters: 0 };
+      };
+      const releaseFirstChapter = (): void => { firstChapter.resolve({ completedChapters: 0, failedChapters: 0 }); };
+      try {
+        await coordinator.operate('download', { book, chapterIndexes: [0] });
+        await waitFor(() => fetched.length === 1);
+        const pausing = coordinator.operate('pause', { book, chapterIndexes: [0] });
+        await waitFor(() => controls.includes('pause:0'));
+        releaseFirstChapter();
+        await pausing;
+        assert.deepEqual(coordinator.jobs()[0].pausedIndexes, [0]);
+
+        for (const action of order) {
+          if (action === 'download') {
+            await coordinator.operate(action, { book, chapterIndexes: [1] });
+            if (order[0] === 'download') {
+              assert.deepEqual(coordinator.jobs()[0].pausedIndexes, [0]);
+              assert.equal(controls.includes('resume:0'), false);
+            }
+          } else {
+            await coordinator.operate(action, { book });
+          }
+        }
+        await waitFor(() => states.every(state => state === 'completed'));
+        assert.deepEqual(controls, ['pause:0', 'resume:0']);
+        assert.deepEqual(fetched.slice(1), order.map(action => action === 'download' ? 1 : 0));
+        assert.deepEqual(coordinator.jobs()[0].pausedIndexes, []);
+      } finally {
+        releaseFirstChapter();
+        await coordinator.close();
+        delete offlineHooks.prefetchSelectedChapter;
+      }
+    });
   }
 });

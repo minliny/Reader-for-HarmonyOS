@@ -7,7 +7,8 @@ import {
 import { readerActionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { readerScaledBarHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
-import { READER_ISLAND_PLAYBACK_TARGET, readerPlaybackStripShowsBadge } from './ReaderControlLayout';
+import { READER_ISLAND_PLAYBACK_HORIZONTAL_INSET, READER_ISLAND_PLAYBACK_TARGET, readerPlaybackStripShowsBadge }
+  from './ReaderControlLayout';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import {
   READER_FONT_NOTO_SANS_SC_UI_BOLD,
@@ -17,13 +18,13 @@ import {
 import { ReaderPaperMaterial } from '../../../ui/foundation/ReaderPaperMaterial';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { readerAnimatePress, ReaderDelayedRowPress, readerPressAnimation, readerPressOpacity, readerPressPointer, readerPressScale } from '../../../ui/foundation/ReaderPressMotion';
-import { readerMoreSymbol, readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
+import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
-import { readerMorePresentation } from '../../../ui/foundation/ReaderUiSymbolCatalog';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { readerFrostedInnerSurfaceColor, readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 export const READER_ISLAND_C1_STRIP_HEIGHT = 76;
 export const READER_ISLAND_REFINED_ROW_HEIGHT = 50;
+export const READER_ISLAND_REFINED_ROW_GAP = 8;
 
 type IslandPlaybackAction = 'previous' | 'toggle' | 'stop' | 'next';
 
@@ -293,7 +294,7 @@ export struct ReaderIslandC1PlaybackStrip {
       }
       .width('100%')
       .height('100%')
-      .padding({ left: this.showsBadge() ? 10 : 6, right: this.showsBadge() ? 10 : 4 })
+      .padding({ left: READER_ISLAND_PLAYBACK_HORIZONTAL_INSET, right: READER_ISLAND_PLAYBACK_HORIZONTAL_INSET })
       .alignItems(VerticalAlign.Center);
 
       if (!this.idle && this.progressPercent >= 0) {
@@ -479,7 +480,6 @@ export struct ReaderIslandTimerMoreRow {
   @Prop frosted: boolean = false;
   @Prop timerText: string = '关闭';
   @Prop moreText: string = '更多配置';
-  @Prop nativeChrome: boolean = false;
   @Prop enabledInput: boolean = true;
   @Prop timerEnabledInput: boolean = true;
   @Prop timerDomainEnabled: boolean = true;
@@ -540,9 +540,8 @@ export struct ReaderIslandTimerMoreRow {
             .fontColor(readerAppColor(timer ? 'TOK_READ_INK' : 'TOK_READ_PRIMARY', this.scheme))
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1);
           ReaderSymbolIcon({
-            symbol: timer ? readerUiSymbol('chevronDown') : readerMoreSymbol(this.nativeChrome), iconSize: 12,
+            symbol: readerUiSymbol(timer ? 'chevronDown' : 'chevronRight'), iconSize: 12,
             iconColor: readerAppColor(timer ? 'TOK_READ_INK' : 'TOK_READ_PRIMARY', this.scheme),
-            presentation: timer ? 'system' : readerMorePresentation(this.nativeChrome),
           });
         }.height(this.actionHeight()).padding({ left: timer ? 10 : 12, right: 10 }).borderRadius(this.actionHeight() / 2)
           .attributeModifier(new ReaderPressFeedback(readerAppColor(timer ? 'TOK_READ_PILL' : 'TOK_READ_CIRCLE', this.scheme),

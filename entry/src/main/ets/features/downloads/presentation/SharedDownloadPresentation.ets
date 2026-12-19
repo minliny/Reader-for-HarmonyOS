@@ -708,7 +708,9 @@ export class SharedDownloadPresentation {
         continue;
       }
       try {
-        const available = selected ?? (action === 'download' && row.ready ? row.chapters.filter(chapter => chapter.navigable) : undefined);
+        const scopedIndexes = target.chapters?.map(chapter => chapter.index);
+        const available = selected ?? (action === 'download' && row.ready ? row.chapters.filter(chapter =>
+          chapter.navigable && (scopedIndexes === undefined || scopedIndexes.includes(chapter.index))) : undefined);
         const mangaDelete = action === 'delete' && row.kind === 'manga';
         const expected = action === 'delete' && row.confirmed && row.ready
           ? (available ?? row.chapters.filter(chapter => chapter.navigable))
