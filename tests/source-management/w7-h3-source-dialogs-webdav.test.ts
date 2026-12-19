@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { readerDialogStacksActions } from '../../entry/src/main/ets/ui/foundation/ReaderSurfaceResolvers.ts';
+import { readerDialogBodyMaxHeight, readerDialogStacksActions } from '../../entry/src/main/ets/ui/foundation/ReaderSurfaceResolvers.ts';
 import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
 import {
   READING_COMMON_SPECIFIERS,
@@ -325,4 +325,8 @@ test('#10 sweep: SourceCheckSheet narrows status badges and ReaderDialogSurface 
     /private resolvedCardWidth\(\): number \{\s*if \(this\.readerWindowMetricsRevision < 0\) return 0;\s*return this\.resolvedFrame\(\)\.width;\s*\}/);
   assert.match(dialog,
     /if \(this\.spec\(\)\.headerTextAlign === TextAlign\.Center\) \{\s*Row\(\)\.width\(32\)\.height\(32\)\.flexShrink\(0\);\s*\}\s*Text\(this\.title\)/);
+  assert.equal(readerDialogBodyMaxHeight(432, 1.0, 19, 26, 12, 12, 44, 20, 2, false, 333.7), 272);
+  assert.equal(readerDialogBodyMaxHeight(432, 1.6, 19, 26, 12, 12, 44, 20, 2, false, 333.7), 148);
+  assert.equal(readerDialogBodyMaxHeight(432, 2.0, 19, 26, 12, 12, 44, 20, 2, false, 333.7), 112);
+  assert.equal(readerDialogBodyMaxHeight(200, 2.0, 19, 26, 12, 12, 44, 20, 2, false, 333.7), 64);
 });

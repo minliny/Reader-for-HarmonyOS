@@ -469,7 +469,7 @@ export struct ReaderControlSearchContent {
                   .onTouch((event: TouchEvent): void => {
                     this.pressTarget = readerPressTarget(event, this.pressTarget, 'retry-initial', this.actionable());
                   })
-                  .hitTestBehavior(this.actionable() ? HitTestMode.Default : HitTestMode.None)
+                  .enabled(this.actionable()).hitTestBehavior(this.actionable() ? HitTestMode.Default : HitTestMode.None)
                   .accessibilityText('重试搜索')
                   .onClick((): void => {
                     const current = this.state();

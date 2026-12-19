@@ -154,9 +154,10 @@ export struct ReaderDirectoryChapterRow {
           this.current(),
           this.entry.index === this.currentChapterIndex,
           this.entry.navigable !== false,
-          new ReaderPressFeedback(Color.Transparent, this.scheme, 0, 0, this.current(), false, false),
+          new ReaderPressFeedback(Color.Transparent, this.scheme, 0, 0, this.current(), this.pressed === 'chapter', false),
           'nativeButton',
         ))
+        .onTouch((event: TouchEvent): void => { this.press.observe(event, 'chapter', this.current()); })
         .onClick((): void => { if (this.current()) this.onSelectChapter(this.entry.index); });
       if (this.chapterDownloadEnabled && this.entry.downloadState !== 'unknown' && this.entry.navigable !== false) {
         ReaderDirectoryRowAccessory({
@@ -186,6 +187,8 @@ export struct ReaderDirectoryChapterRow {
     }.width('100%').height(this.rowHeight)
       .backgroundColor(readerAppColor(this.resolving || this.entry.index === this.currentChapterIndex ?
         'TOK_READ_ACTIVE_SOFT' : 'app.surface.transparent', this.scheme))
+      .scale(readerPressScale(this.pressed === 'chapter', this.reduceMotion))
+      .opacity(readerPressOpacity(this.pressed === 'chapter', this.reduceMotion))
       .border({
         width: { bottom: TOK_BORDER_W },
         color: readerAppColor('TOK_LINE', this.scheme),

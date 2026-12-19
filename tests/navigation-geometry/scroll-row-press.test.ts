@@ -173,6 +173,9 @@ test('all managed scrollable row surfaces use ReaderDelayedRowPress and avoid im
   const directory = readEntrySource('features/reading/ui/ReaderDirectoryNavigationSurface.ets');
   assert.match(directory, /ReaderDirectoryChapterRow\(\{/);
   assert.match(directory, /onPress:[^;]*this\.observeChapterPress\(event, key, this\.mangaRowActionUsed\(node\)\)/);
+  const chapterRow = readEntrySource('features/reading/ui/ReaderDirectoryChapterRow.ets');
+  assert.match(chapterRow, /this\.press\.observe\(event, 'chapter', this\.current\(\)\)/);
+  assert.match(chapterRow, /this\.pressed === 'chapter', false/);
   assert.match(directory, /this\.chapterDelayedPress\.observe\(event, key, this\.mounted && enabled\)/);
   assert.match(directory, /this\.chapterDelayedPress\.cancel\(\)/);
   assert.equal([...directory.matchAll(/\.onScrollStart\(\(\): void => this\.clearChapterPress\(\)\)/g)].length, 2,

@@ -19,6 +19,7 @@ import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
+import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { ReaderRectVp } from '../../../ui/foundation/ReaderWindowMetrics';
 import { ReaderEditingScrollBinding } from '../../../ui/layout/ReaderEditingScrollBinding';
 import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
@@ -27,7 +28,8 @@ import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame'
 import { ReaderStandardPage } from '../../../ui/layout/ReaderStandardPage';
 import { ReaderNativeAlertOwner, type ReaderNativeAlertOptions } from '../../../ui/platform/ReaderNativeAlertOwner';
 import { ReaderDialogHost } from '../../../ui/surfaces/ReaderDialogHost';
-import { DialogActionView, ReaderDialogSurface, readerDialogCardTransition, readerDialogScrimTransition } from '../../../ui/surfaces/ReaderDialogSurface';
+import { DialogActionView, ReaderDialogSurface, readerDialogCardTransition, readerDialogScrollableBodyMaxHeight,
+  readerDialogScrimTransition } from '../../../ui/surfaces/ReaderDialogSurface';
 import { emptyRulesManagementSnapshot, projectRulesRecoveryNotice, rulesListWriteBlocked, RulesManagementPresentation,
   type RulesManagementSnapshot } from '../presentation/RulesManagementPresentation';
 import { RULES_MANAGEMENT_SETTINGS_ACTION_ID } from '../presentation/SettingsNavigationItems';
@@ -183,6 +185,7 @@ struct RulesDraftToggleRow {
 
 @Component
 struct RulesEditorDialogShell {
+  @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
   @Prop containerWidthVp: number = 0;
   @Prop containerHeightVp: number = 0;
   @Prop title: string = '';
@@ -198,13 +201,19 @@ struct RulesEditorDialogShell {
   @BuilderParam body: () => void = this.emptyBody;
   @Builder private emptyBody() {}
 
+  private bodyMaxHeight(): number | undefined {
+    if (this.metricsRevision < 0 || this.containerHeightVp <= 0) return undefined;
+    return readerDialogScrollableBodyMaxHeight('json-import', this.containerHeightVp,
+      readerReadableFontScale(readerWindowMetrics().systemFontScale), 2, this.containerWidthVp);
+  }
+
   @Builder private scrollableBody() {
     Scroll(this.scroller) {
       this.body();
     }
     .id(this.scrollNativeId.length > 0 ? this.scrollNativeId : undefined)
     .width('100%')
-    .constraintSize({ maxHeight: this.containerHeightVp > 0 ? Math.max(96, this.containerHeightVp - 180) : undefined })
+    .constraintSize({ maxHeight: this.bodyMaxHeight() })
     .scrollBar(BarState.Auto)
     .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST })
     .onAppear((): void => this.onScrollAppeared())
@@ -224,6 +233,7 @@ struct RulesEditorDialogShell {
 
 @Component
 struct RulesPreviewDialog {
+  @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
   @Prop containerWidthVp: number = 0;
   @Prop containerHeightVp: number = 0;
   @Prop @Watch('syncChanges') preview: RuleSourceSubscriptionPreview;
@@ -275,8 +285,14 @@ struct RulesPreviewDialog {
           };
         }
       }, (change: RuleSourceChange): string => this.changes.renderKey(change));
-    }.width('100%').constraintSize({ maxHeight: Math.max(96, this.containerHeightVp - 180) })
+    }.width('100%').constraintSize({ maxHeight: this.previewMaxHeight() })
       .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST });
+  }
+
+  private previewMaxHeight(): number | undefined {
+    if (this.metricsRevision < 0 || this.containerHeightVp <= 0) return undefined;
+    return readerDialogScrollableBodyMaxHeight('rules-subscription-preview', this.containerHeightVp,
+      readerReadableFontScale(readerWindowMetrics().systemFontScale), 2, this.containerWidthVp);
   }
 
   private changeLabel(kind: string): string {

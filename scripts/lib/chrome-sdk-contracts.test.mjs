@@ -2904,13 +2904,24 @@ test('RulesManagementPage dialogs receive viewport dimensions via @Prop without 
   const editorBodyScroll = one(components(method(rulesFile, 'scrollableBody', 'RulesEditorDialogShell'), 'Scroll'),
     'RulesEditorDialogShell Scroll');
   const [editorMaxHeightConstraint] = modifier(editorBodyScroll, 'constraintSize');
-  assert.equal(property(editorMaxHeightConstraint, 'maxHeight').getText(),
-    'this.containerHeightVp > 0 ? Math.max(96, this.containerHeightVp - 180) : undefined');
+  assert.equal(property(editorMaxHeightConstraint, 'maxHeight').getText(), 'this.bodyMaxHeight()');
+  const [editorNestedScroll] = modifier(editorBodyScroll, 'nestedScroll');
+  assert.equal(property(editorNestedScroll, 'scrollForward').getText(), 'NestedScrollMode.SELF_FIRST');
+  assert.equal(property(editorNestedScroll, 'scrollBackward').getText(), 'NestedScrollMode.SELF_FIRST');
+  assert.match(method(rulesFile, 'bodyMaxHeight', 'RulesEditorDialogShell').getText(),
+    /readerDialogScrollableBodyMaxHeight\('json-import'/);
+  assert.equal(property(dialogHost.arguments[0], 'scroller').getText(), 'this.viewportScroller');
+  assert.equal(property(dialogHost.arguments[0], 'viewportNativeId').getText(), "this.editor ? '' : this.editorScroll.id");
+  assert.equal(property(shellComp.arguments[0], 'scroller').getText(), 'this.editorScroller');
+  assert.equal(property(shellComp.arguments[0], 'scrollNativeId').getText(), 'this.editorScroll.id');
+  assert.match(property(shellComp.arguments[0], 'onScrollAppeared').getText(), /this\.editorScroll\.mount\(.*this\.editorScroller\)/);
 
   const previewRowsBody = method(rulesFile, 'previewRows', 'RulesPreviewDialog');
   const previewList = one(components(previewRowsBody, 'List'), 'RulesPreviewDialog List');
   const [maxHeightConstraint] = modifier(previewList, 'constraintSize');
-  assert.equal(property(maxHeightConstraint, 'maxHeight').getText(), 'Math.max(96, this.containerHeightVp - 180)');
+  assert.equal(property(maxHeightConstraint, 'maxHeight').getText(), 'this.previewMaxHeight()');
+  assert.match(method(rulesFile, 'previewMaxHeight', 'RulesPreviewDialog').getText(),
+    /readerDialogScrollableBodyMaxHeight\('rules-subscription-preview'/);
 
   const viewportFile = 'ui/surfaces/ReaderDialogViewport.ets';
   const viewportTree = parse(`entry/src/main/ets/${viewportFile}`);

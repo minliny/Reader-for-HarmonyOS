@@ -20,10 +20,37 @@ import {
   READER_DIALOG_CLOSE_HEADER_MIN_HEIGHT,
   READER_DIALOG_STACKED_ACTION_GAP,
   readerDialogActionHeight,
+  readerDialogBodyMaxHeight,
   readerDialogCloseHeaderMaxLines,
   readerDialogStacksActions,
   readerReadableFontScale,
 } from '../foundation/ReaderSurfaceResolvers';
+
+export function readerDialogScrollableBodyMaxHeight(
+  specId: DialogSpecId,
+  containerHeightVp: number,
+  fontScale: number,
+  actionCount: number,
+  containerWidthVp: number,
+): number {
+  const spec = resolveDialogSpec(specId);
+  const cardWidth = containerWidthVp > 0
+    ? resolveHorizontalFrame(containerWidthVp, 0, 0, new SurfaceWidthSpec(spec.maxWidth, spec.edgeGap, spec.edgeGap)).width
+    : spec.maxWidth;
+  return readerDialogBodyMaxHeight(
+    containerHeightVp,
+    fontScale,
+    spec.padding,
+    spec.headerLineHeight,
+    spec.headerGap,
+    spec.bodyActionsGap,
+    spec.actionHeight,
+    MESSAGE_ACTION.lineHeightFp as number,
+    actionCount,
+    spec.actionsLayout === 'stack',
+    cardWidth,
+  );
+}
 
 export function readerDialogScrimTransition(reduceMotion: boolean): TransitionEffect {
   return TransitionEffect.OPACITY.animation(readerMotionAnimateParam('app.sheet.scrim', reduceMotion));

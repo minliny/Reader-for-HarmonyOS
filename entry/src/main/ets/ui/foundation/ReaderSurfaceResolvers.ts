@@ -215,6 +215,35 @@ export function readerDialogActionHeight(baseHeight: number, lineHeight: number,
   return stacked ? Math.max(44, height) : height;
 }
 
+/** Reserve the shared dialog surface chrome (padding, 1vp border, header, gaps, and row/stacked actions)
+ * so an inner Scroll keeps the title close action and footer buttons reachable across font scales. */
+export function readerDialogBodyMaxHeight(
+  containerHeightVp: number,
+  fontScale: number,
+  padding: number,
+  headerLineHeight: number,
+  headerGap: number,
+  bodyActionsGap: number,
+  actionHeight: number,
+  actionLineHeight: number,
+  actionCount: number,
+  forceStack: boolean,
+  cardWidthVp: number,
+  minBodyHeight: number = 64,
+): number {
+  const scale = readableScale(fontScale);
+  const stacked = readerDialogStacksActions(forceStack, scale, actionCount, cardWidthVp);
+  const headerLines = readerDialogCloseHeaderMaxLines(scale);
+  const headerH = Math.max(READER_DIALOG_CLOSE_HEADER_MIN_HEIGHT, Math.ceil(finiteNonNegative(headerLineHeight) * scale * headerLines));
+  const perActionH = readerDialogActionHeight(actionHeight, actionLineHeight, scale, stacked);
+  const actionsH = actionCount <= 0 ? 0 : stacked
+    ? actionCount * perActionH + Math.max(0, actionCount - 1) * READER_DIALOG_STACKED_ACTION_GAP
+    : perActionH;
+  const chrome = finiteNonNegative(padding) * 2 + 2 + headerH + finiteNonNegative(headerGap) +
+    finiteNonNegative(bodyActionsGap) + actionsH + 8;
+  return Math.max(finiteNonNegative(minBodyHeight), Math.floor(finiteNonNegative(containerHeightVp) - chrome));
+}
+
 /** Fixed bar heights become minimums so enlarged text cannot be clipped. */
 export function readerScaledBarHeight(
   baseHeight: number,
