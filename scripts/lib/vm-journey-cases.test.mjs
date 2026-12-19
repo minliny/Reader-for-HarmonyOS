@@ -231,6 +231,36 @@ test('J7 requires only the chrome rules and title placement supported by the obs
   }
 });
 
+test('J13 requires native keyboard admission before it verifies dock recovery', async () => {
+  const imports = { id: 'reader-source-v9-import' };
+  const field = { type: 'TextInput', enabled: 'true', within: imports };
+  const parse = { id: 'reader-source-v9-import-parse' };
+  const restored = new Error('source import dock recovered');
+  let enteredLink = false;
+  const ui = {
+    has: () => true,
+    environment: () => ({ fontScale: 1 }),
+    async tap() {},
+    async wait() {},
+    async inputSourceUrl(_description, selector, outcome) {
+      assert.deepEqual(selector, field);
+      assert.equal(outcome.keyboardVisible, true);
+      assert.deepEqual(outcome.all, [imports, field]);
+      assert.deepEqual(outcome.none, [parse]);
+      enteredLink = true;
+    },
+    async key(_description, key, outcome) {
+      if (!enteredLink) return;
+      assert.equal(key, 'Back');
+      assert.equal(outcome.keyboardVisible, false);
+      assert.deepEqual(outcome.all, [imports, field, { ...parse, enabled: 'true' }]);
+      assert.deepEqual(outcome.requiredRules, ['R8']);
+      throw restored;
+    },
+  };
+  await assert.rejects(journeys.J13(ui), error => error === restored);
+});
+
 test('J13 requires completed source evidence before revealing a clipped recheck action in the bottom sheet', async () => {
   const report = { id: 'reader-source-v9-check-sheet' };
   const start = { type: 'Button', id: 'reader-source-v9-check-run', enabled: 'true', label: '开始检测', within: report };

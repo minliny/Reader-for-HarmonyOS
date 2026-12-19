@@ -1254,10 +1254,12 @@ export const journeys = {
       route: 'source', all: [imports, urlField, selected(online)],
       none: [parse, selected(importOrigins[0]), enabled('reader-source-v9-import-file')],
     });
-    await ui.inputSourceUrl('填写限定的公开 V9 样本链接', urlField, { route: 'source', all: [urlField] });
-    if (!ui.has(parse)) {
-      await ui.key('结束链接编辑并恢复下一步', 'Back', { route: 'source', all: [imports, parse] });
-    }
+    await ui.inputSourceUrl('填写限定的公开 V9 样本链接', urlField, {
+      route: 'source', all: [imports, urlField], none: [id('reader-source-v9-import-parse')], keyboardVisible: true,
+    });
+    await ui.key('结束链接编辑并恢复下一步', 'Back', {
+      route: 'source', all: [imports, urlField, parse], keyboardVisible: false, requiredRules: ['R8'],
+    });
     const commit = enabled('reader-source-v9-import-commit');
     await ui.tap('经原业务解析并核对独立样本的预览', parse, {
       route: 'source', all: [review, text('静态校验 · 共 1 项'), commit],

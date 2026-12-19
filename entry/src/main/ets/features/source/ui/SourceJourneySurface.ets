@@ -36,6 +36,7 @@ import { ReaderSegmentedControl } from '../../../ui/controls/ReaderSegmentedCont
 import { StatusBadge } from '../../../ui/controls/StatusBadge';
 import { ReaderRectVp, readerInteractiveSafeBottom, readerStableInteractiveSafeBottom,
   readerInteractiveSafeLeft, readerInteractiveSafeRight } from '../../../ui/foundation/ReaderWindowMetrics';
+import { readerControlKeyboardVisible } from '../../../ui/foundation/ReaderKeyboardBack';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
 import { motionAnimateParam, motionSpecGet, readerMotionStandardCurve } from '../../../ui/foundation/MotionSpec';
 import { readerBeginTransition, readerTransitionFrameSamplingEnabled } from '../../../ui/foundation/ReaderTransitionSignals';
@@ -333,6 +334,7 @@ struct SourceGroupsPane {
 @Component
 struct SourceImportPane {
   @StorageProp('readerSystemFontScale') private fontScale: number = 1;
+  @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
   scroller: Scroller = new Scroller();
   onDetailScroll: () => void = (): void => {};
   @Prop preferences: ReaderNavigationPreferences = defaultNavigationPreferences();
@@ -535,6 +537,11 @@ struct SourceImportPane {
         },
       });
     }
+  }
+
+  private importDockVisible(): boolean {
+    this.metricsRevision;
+    return this.importStep() !== 1 || !readerControlKeyboardVisible(ReaderWindowCoordinator.metrics());
   }
 
   build() {
@@ -788,9 +795,11 @@ struct SourceImportPane {
         }
       }.width('100%').height('100%').contentEndOffset(92).cachedCount(8).scrollBar(BarState.Off)
         .onDidScroll((): void => this.onDetailScroll());
-      Column() {
-        this.importFloatingDock();
-      }.width('100%').padding({ bottom: 18 }).hitTestBehavior(HitTestMode.Default);
+      if (this.importDockVisible()) {
+        Column() {
+          this.importFloatingDock();
+        }.width('100%').padding({ bottom: 18 }).hitTestBehavior(HitTestMode.Default);
+      }
     }.id('reader-source-v9-import').width('100%').height('100%');
   }
 }
