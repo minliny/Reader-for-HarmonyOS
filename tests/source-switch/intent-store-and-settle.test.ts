@@ -15,7 +15,7 @@ import {
   registerStrictHarmonyHooks,
 } from '../helpers/strict-harmony-hooks.ts';
 
-const hooks = registerStrictHarmonyHooks({ specifiers: new Map([
+const hooks = registerStrictHarmonyHooks({ loadEts: true, stripEtsDecorators: true, specifiers: new Map([
   ['@ohos.file.fs', createStrictHarmonyFsStub()],
   ['@ohos.util', createStrictOhosUtilStub({ uuidMode: 'random' })],
   ['@kit.PerformanceAnalysisKit', STRICT_PERFORMANCE_KIT_STUB],
@@ -28,6 +28,8 @@ const hooks = registerStrictHarmonyHooks({ specifiers: new Map([
 const { SourceSwitchHost } =
   await import('../../entry/src/main/ets/features/source/application/SourceSwitchHost.ts');
 const { flushRegisteredLibraryCaches } = await import('../../entry/src/main/ets/app/ReaderLibraryActivationRegistry.ts');
+const { SourceSwitchPresentation } =
+  await import('../../entry/src/main/ets/features/source/presentation/SourceSwitchPresentation.ets');
 hooks.deregister();
 
 function observeSwitch(isCurrent: () => boolean, effect: SourceSwitchLease['effect'] = () => {}) {
@@ -220,6 +222,48 @@ test('lost commit ACK is recovered by the exact operation ID and payload, and ca
   const receipt = await f.cli.request('source.switch.transaction.query', { operationId: id });
   assert.equal((receipt.data['transaction'] as JsonObject)['phase'], 'finalized');
 });
+
+for (const projection of ['target', 'superseded'] as const) {
+  const outcome = projection === 'target' ? 'clears its pending presentation' : 'preserves its successor presentation';
+  test(`a finalized detail-origin switch ${outcome} after lease retirement`, async t => {
+    const f = await fixture(t);
+    const presentation = new SourceSwitchPresentation();
+    let scene = { owner: f.runtime as never, retired: false, navigation: 1, mount: 1, reading: false, book: f.origin };
+    assert.equal(presentation.acquire(scene), f.host);
+    const lease = presentation.lease(f.host, () => scene, effect => {
+      if (effect.kind !== 'targetReady') return;
+      presentation.retire();
+      scene = { ...scene, navigation: 2, book: f.target };
+    });
+    const candidates = await f.view.afterChange(() => assert.equal(f.host.open(f.context, {
+      ...lease,
+      changed(snapshot) { lease.changed(snapshot); f.view.lease.changed(snapshot); },
+    }), true), cachedCandidates, 'detail-origin switch candidates');
+    assert.equal(candidates.state.kind, 'candidates');
+    await f.host.pick(candidates.state.candidates[0], candidates.scopeId);
+    assert.equal(scene.book, f.target);
+    assert.equal(presentation.visible, false);
+    const pending = presentation.pending;
+    assert.ok(pending);
+    const id = pending.transactionId;
+    scene = { ...scene, navigation: 3, reading: true };
+    assert.equal(presentation.currentTransaction(f.target), id);
+
+    // The target's already-known ID allows the first measured write to commit
+    // without reacquiring a lease for the retired picker.
+    await writeFirstTargetPosition(f.cli, f.target, 0, id);
+    if (projection === 'superseded') presentation.pending = { ...pending, transactionId: 'successor-switch' };
+    const expected = projection === 'target' ? undefined : presentation.pending;
+    assert.equal(presentation.finalizeTarget(scene, f.origin, id), undefined);
+    assert.equal(presentation.finalizeTarget(scene, f.target, 'unrelated-receipt'), undefined);
+    assert.equal(f.host.currentTransactionId(f.target), id);
+    const callsBefore = f.requests.length;
+    assert.equal(presentation.finalizeTarget(scene, f.target, id)?.transactionId, id);
+    assert.equal(f.requests.length, callsBefore);
+    assert.equal(f.host.currentTransactionId(f.target), undefined);
+    assert.equal(presentation.pending, expected);
+  });
+}
 
 test('Back closes a switch while the committed Core acknowledgement is still in flight', async t => {
   const f = await fixture(t);

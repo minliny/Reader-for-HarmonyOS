@@ -427,7 +427,12 @@ export class SourceSwitchPresentation {
   }
 
   finalizeTarget(scene: SourceSwitchScene, identity: RemoteReadingIdentity, transactionId: string): SourceSwitchPendingTransaction | undefined {
-    return this.acquire(scene)?.targetCommitted(identity, transactionId);
+    const finalized = this.acquire(scene)?.targetCommitted(identity, transactionId);
+    // The confirmed position can settle a retained receipt after the picker lease has retired.
+    if (finalized !== undefined && this.currentTransaction(identity) === finalized.transactionId) {
+      this.pending = undefined;
+    }
+    return finalized;
   }
 
   private workflowContext(ports: SourceSwitchWorkflowPorts): SourceSwitchContext {
