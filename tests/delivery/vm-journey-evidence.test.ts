@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { fontReorderPair, journeys } from '../../scripts/lib/vm-journey-cases.mjs';
 import { layoutReceiptProblem, layoutReports, matchingTransitions, matchesVmEnvironment, shareReports, ttsAuditionReports,
   transitionReceiptProblem, transitionReports, transitionWatermark, verticalSwipeLane, vmJourneyMatrix } from '../../scripts/lib/vm-journey-evidence.mjs';
@@ -36,6 +38,20 @@ test('matrix selects all fourteen journeys and expands independently supported a
   assert.throws(() => vmJourneyMatrix({ 'font-scale': '1.8' }), /Invalid fontScale/);
   assert.throws(() => vmJourneyMatrix({ material: 'native,performance', motion: 'standard,reduced',
     scheme: 'day,night', 'reading-mode': 'paged,continuous', window: 'actual,portrait,landscape' }), /32/);
+});
+
+test('source switch verification cases are explicit additions to the default journey matrix', () => {
+  const runner = fileURLToPath(new URL('../../scripts/vm-journeys.mjs', import.meta.url));
+  const plan = (...args: string[]) => JSON.parse(execFileSync(process.execPath, [runner, ...args, '--dry-run'], {
+    encoding: 'utf8',
+  }));
+  const defaultPlan = plan('--all');
+  assert.equal(defaultPlan.status, 'NOT_RUN');
+  assert.deepEqual(defaultPlan.journeys, Object.keys(journeys));
+  const explicit = plan('--journey', 'J2', '--journey', 'J2-reader', '--journey', 'J2-picker');
+  assert.equal(explicit.status, 'NOT_RUN');
+  assert.deepEqual(explicit.journeys, ['J2', 'J2-reader', 'J2-picker']);
+  assert.deepEqual(Object.keys(explicit.journeyPlans), explicit.journeys);
 });
 
 test('matrix environment requires actual native measurements, including provisioned size/scale', () => {
