@@ -686,16 +686,27 @@ test('ReaderControlPanelHost uses reader-control-details compact spec, caches mo
   assert.equal(navText.get('maxLines')?.getText(), '1');
   assert.match(navText.get('height')?.getText() ?? '', /navHeight/);
 
-  for (const [rel, structName, methodName] of [
-    ['features/reading/ui/ReaderControlAppearanceContent', 'ReaderControlAppearanceContent', 'build'],
-    ['features/reading/ui/ReaderControlSettingsContent', 'ReaderControlSettingsContent', 'build'],
-    ['features/reading/ui/ReaderControlAutoPageContent', 'ReaderControlAutoPageContent', 'Details'],
-  ]) {
-    const mod = findNodes(source(rel), node => node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === structName)[0];
-    const scrollAttrs = componentAttributes(method(mod, methodName), 'Scroll')[0].attributes;
-    assert.equal(scrollAttrs.get('height')?.getText(), "this.moreSheetMode ? '100%' : this.availableHeight", rel);
-    assert.equal(scrollAttrs.has('constraintSize'), false, rel);
+  for (const name of ['ReaderControlAppearanceContent', 'ReaderControlSettingsContent']) {
+    const mod = findNodes(source(`features/reading/ui/${name}`),
+      node => node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === name)[0];
+    const build = method(mod, 'build');
+    const [viewport] = componentAttributes(build, 'Stack');
+    assert.ok(viewport, `${name} must paint the outline on a fixed viewport outside Scroll`);
+    assert.equal(viewport.attributes.get('height')?.getText(), "this.moreSheetMode ? '100%' : this.availableHeight", name);
+    assert.equal(viewport.attributes.get('clip')?.getText(), '!this.moreSheetMode', name);
+    assert.ok(viewport.attributes.has('border') && viewport.attributes.has('borderRadius') &&
+      viewport.attributes.has('backgroundColor'), name);
+    const [scroll] = componentAttributes(viewport.component, 'Scroll');
+    assert.equal(scroll?.attributes.get('height')?.text, '100%', name);
+    assert.equal(scroll.attributes.has('constraintSize'), false, name);
+    const [content] = componentAttributes(method(mod, 'QuickContent'), 'Column');
+    assert.equal(content.attributes.has('border'), false, name);
   }
+  const autoPage = findNodes(source('features/reading/ui/ReaderControlAutoPageContent'),
+    node => node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'ReaderControlAutoPageContent')[0];
+  const autoPageScroll = componentAttributes(method(autoPage, 'Details'), 'Scroll')[0].attributes;
+  assert.equal(autoPageScroll.get('height')?.getText(), "this.moreSheetMode ? '100%' : this.availableHeight");
+  assert.equal(autoPageScroll.has('constraintSize'), false);
   const tts = findNodes(source('features/reading/ui/ReaderControlTtsContent'),
     node => node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'ReaderControlTtsContent')[0];
   const ttsStack = componentAttributes(method(tts, 'build'), 'Stack').find(({ attributes }) => attributes.has('id'))?.attributes;

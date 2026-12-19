@@ -759,9 +759,6 @@ export struct ReaderControlAppearanceContent {
         this.FontGrid()
       }
         .width('100%').padding({ left: 12, right: 12, top: 7, bottom: 7 })
-        .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appScheme) })
-        .borderRadius(14).clip(false)
-        .backgroundColor(readerAppColor('TOK_READ_STRIP', this.appScheme))
     }.width('100%').padding(0).clip(false)
   }
 
@@ -840,19 +837,26 @@ export struct ReaderControlAppearanceContent {
   }
 
   build() {
-    Scroll() {
-      if (this.moreSheetMode) {
-        this.MoreContent()
-      } else {
-        this.QuickContent()
-      }
-    }.id(this.moreSheetMode ? 'reader-control-module-appearance-details' : 'reader-control-module-appearance')
-      .width('100%')
+    Stack({ alignContent: Alignment.TopStart }) {
+      Scroll() {
+        if (this.moreSheetMode) {
+          this.MoreContent()
+        } else {
+          this.QuickContent()
+        }
+      }.id(this.moreSheetMode ? 'reader-control-module-appearance-details' : 'reader-control-module-appearance')
+        .width('100%')
+        .height('100%')
+        .align(Alignment.TopStart)
+        .enableScrollInteraction(this.draggingFont === undefined)
+        .scrollBar(BarState.Auto)
+        .edgeEffect(this.moreSheetMode ? EdgeEffect.Spring : EdgeEffect.None)
+        .onScrollStart((): void => this.rowPress.cancel())
+    }.width('100%')
       .height(this.moreSheetMode ? '100%' : this.availableHeight)
-      .align(Alignment.TopStart)
-      .enableScrollInteraction(this.draggingFont === undefined)
-      .scrollBar(BarState.Auto)
-      .edgeEffect(this.moreSheetMode ? EdgeEffect.Spring : EdgeEffect.None)
-      .onScrollStart((): void => this.rowPress.cancel())
+      .backgroundColor(this.moreSheetMode ? Color.Transparent : readerAppColor('TOK_READ_STRIP', this.appScheme))
+      .border({ width: this.moreSheetMode ? 0 : TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appScheme) })
+      .borderRadius(this.moreSheetMode ? 0 : 14)
+      .clip(!this.moreSheetMode)
   }
 }
