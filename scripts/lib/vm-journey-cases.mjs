@@ -534,8 +534,10 @@ export const journeys = {
     await ui.tap('重新打开换源并等待可用备选', switchSource, {
       route: 'detail', all: [switchClose, alternative], modalOpen: true, screenCapture: true,
     });
+    // The target's first committed reading position settles the switch and re-enables removal.
     await ui.tap('切换到 ReaderNovelB 并验证停留在详情页', alternative, {
-      route: 'detail', all: [text(SHELF_NOVEL), sourceB, removeBook, switchSource, readBook, currentSourceName('ReaderNovelB')],
+      route: 'detail', all: [text(SHELF_NOVEL), sourceB, { ...removeBook, enabled: 'false' }, switchSource, readBook,
+        currentSourceName('ReaderNovelB')],
       none: [switchClose, unavailableSourceName], modalOpen: false, screenCapture: true,
     });
     await ui.tap('从切源后的详情显式进入阅读', readBook, {

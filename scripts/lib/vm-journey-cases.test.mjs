@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { matchingNodes } from '../vm-journeys.mjs';
 import { applyVmJourneyProfile, checkPublicSourceReport, journeys, readerTopBarEdgesAligned } from './vm-journey-cases.mjs';
 
 test('reader top bar evidence requires two visible 44vp actions contained by their edge slots', () => {
@@ -16,7 +17,21 @@ test('reader top bar evidence requires two visible 44vp actions contained by the
   assert.equal(readerTopBarEdgesAligned({ ...frames, density: undefined }), false);
 });
 
-test('J2 stays on detail after source switch and enters reading only on explicit readBook tap', async () => {
+const shelfActionId = label => `reader-detail-shelf-action:${label}`;
+const shelfActionNode = (label, enabled) => ({
+  attributes: { type: 'Button', id: shelfActionId(label), enabled: String(enabled),
+    visible: 'true', bounds: '[1070,2580][1224,2734]' },
+});
+
+function expectJ2ShelfAction(outcome, action, phase) {
+  const native = { attributes: { bounds: '[0,0][1280,2832]' }, children: action ? [action] : [] };
+  const selectors = outcome.all.filter(target => typeof target.id === 'string' &&
+    target.id.startsWith(shelfActionId('')));
+  assert.equal(selectors.length, 1, `J2 must verify native shelf membership ${phase}`);
+  assert.equal(matchingNodes(native, selectors[0]).length, 1, `Unexpected native shelf action ${phase}`);
+}
+
+async function runJ2Switch(pendingAction, finalizedAction) {
   const routes = [];
   let switchedToB = false;
   let clearedSearch = false;
@@ -39,6 +54,7 @@ test('J2 stays on detail after source switch and enters reading only on explicit
       if (selector.label instanceof RegExp && selector.label.source.includes('ReaderNovelB')) {
         switchedToB = true;
         assert.equal(outcome.route, 'detail');
+        expectJ2ShelfAction(outcome, pendingAction, 'before reading');
       } else if (selector.id === 'reader-detail-primary-action') {
         assert.equal(switchedToB, true);
         assert.equal(outcome.route, 'reading');
@@ -49,6 +65,7 @@ test('J2 stays on detail after source switch and enters reading only on explicit
     },
     async key(_description, _key, outcome) {
       routes.push({ action: 'Back', route: outcome.route });
+      if (outcome.route === 'detail') expectJ2ShelfAction(outcome, finalizedAction, 'after reading');
     },
   };
   await journeys.J2(ui);
@@ -58,6 +75,19 @@ test('J2 stays on detail after source switch and enters reading only on explicit
   assert.equal(routes[altIndex + 1].action, 'reader-detail-primary-action');
   assert.equal(routes[altIndex + 1].route, 'reading');
   assert.equal(clearedSearch, true);
+}
+
+test('J2 verifies pending shelf membership in detail, then restored removal after explicit reading', async () => {
+  await runJ2Switch(shelfActionNode('移除书架', false), shelfActionNode('移除书架', true));
+});
+
+test('J2 rejects missing or incorrect pending membership and a still-disabled finalized action', async () => {
+  const finalized = shelfActionNode('移除书架', true);
+  for (const pending of [undefined, shelfActionNode('加入书架', false), shelfActionNode('移除书架', true)]) {
+    await assert.rejects(runJ2Switch(pending, finalized), /Unexpected native shelf action before reading/);
+  }
+  const pending = shelfActionNode('移除书架', false);
+  await assert.rejects(runJ2Switch(pending, pending), /Unexpected native shelf action after reading/);
 });
 
 test('J2 and J5 keep scrolling for the offscreen shelf title at large font sizes', async () => {
