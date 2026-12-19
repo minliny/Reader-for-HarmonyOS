@@ -86,6 +86,50 @@ test('J5 closes the download filter and scrolls the actual list to reach a later
   await observeFilter(downloadFilterDump(), true);
 });
 
+test('J5 reveals the original download count when Back restores only the top of the novel row', async () => {
+  const rowId = 'reader-download:book-title:public:ReaderShelfNovel';
+  const listId = 'reader-editing-scroll:1';
+  let returned = false;
+  let offset = 0;
+  let countChecked = false;
+  const count = () => nativeNode('Text', { text: '已下载 1 / 2 章' });
+  const dump = () => nativeNode('root', {}, [
+    nativeNode('Text', { text: '下载管理' }),
+    nativeNode('List', { id: listId }, [
+      nativeNode('Row', { id: 'reader-download:book-title:public:Other', enabled: 'true' }, [count()]),
+      nativeNode('Row', { id: rowId, enabled: 'true' }, offset === 0 ? [] : [count()]),
+    ]),
+  ]);
+  const ui = {
+    has: selector => !returned || matchingNodes(dump(), selector).length > 0,
+    environment: () => ({ fontScale: 1.75 }),
+    scrollPosition: () => String(offset),
+    note() {},
+    externalCoverage() {},
+    async tap() {},
+    async resumeDownloadFixture() {},
+    async key(_description, key, outcome) {
+      if (key === 'Back' && outcome.all.some(target => target.text === '下载管理')) returned = true;
+    },
+    async swipe(_description, list, direction) {
+      assert.equal(returned, true);
+      assert.equal(list.type, 'List');
+      assert.match(listId, list.id);
+      assert.equal(direction, 'up');
+      offset++;
+    },
+    async wait(_description, outcome) {
+      if (returned && outcome.route === 'downloads') {
+        assert.ok(outcome.all.every(ui.has), 'the novel count is still clipped below the viewport');
+        assert.equal(offset, 1);
+        countChecked = true;
+      }
+    },
+  };
+  await journeys.J5(ui);
+  assert.equal(countChecked, true);
+});
+
 test('J5 rejects a missing, wrong, misplaced or unavailable download status label', async () => {
   for (const mutate of [
     (_root, chip) => { chip.children = []; },

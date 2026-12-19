@@ -732,9 +732,10 @@ export const journeys = {
     await ui.key('从章节下载返回管理首页', 'Back', {
       route: 'downloads', all: [text('下载管理'), downloadList], modalOpen: false,
     });
-    await reveal(ui, novelRow, downloadList, '下载书目列表', ['up', 'down'], { baseSwipes: 7 });
+    const novelCount = { type: 'Text', text: /^已下载 [12] \/ 2 章$/, within: [downloadList, novelRow] };
+    await reveal(ui, novelCount, downloadList, '下载书目列表', ['up', 'down'], { baseSwipes: 7 });
     await ui.wait('核对返回后在线小说的已下载章节数', {
-      route: 'downloads', all: [{ text: /^已下载 [12] \/ 2 章$/, within: [downloadList, novelRow] }],
+      route: 'downloads', all: [novelCount],
     });
     await ui.key('退出下载管理回到书架', 'Back', { route: 'bookshelf', all: [searchEntry] });
   },
