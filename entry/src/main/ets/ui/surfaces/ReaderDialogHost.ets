@@ -113,8 +113,7 @@ export struct ReaderDialogHost {
         .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
           [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
         .accessibilityLevel('no')
-        .transition(this.scrimTransition ?? TransitionEffect.IDENTITY)
-        .onClick((): void => { if (this.dismissible) this.onDismiss(); });
+        .transition(this.scrimTransition ?? TransitionEffect.IDENTITY);
       ReaderDialogViewport({
         host: this.host,
         edgeGapY: this.edgeGapY,
@@ -129,6 +128,7 @@ export struct ReaderDialogHost {
       }).transition(this.cardTransition ?? TransitionEffect.IDENTITY).hitTestBehavior(HitTestMode.Transparent);
       this.extraOverlay();
     }.width('100%').height('100%').hitTestBehavior(this.hitTest)
+      .gesture(TapGesture().onAction((): void => { if (this.dismissible) this.onDismiss(); }))
       .id(this.layoutOverlay?.id() ?? '')
       .onAppear((): void => { this.layoutOverlay?.mount(this.getUIContext()); })
       .onDisAppear((): void => { this.layoutOverlay?.unmount(); })

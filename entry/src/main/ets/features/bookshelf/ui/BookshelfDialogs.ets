@@ -647,6 +647,7 @@ struct BookshelfGroupDialogCard {
       scrollable: false,
       hasHeader: true,
       hasFooter: true,
+      hostTransientToast: true,
       nativeId: `reader-shelf-group:${this.identity}:card`,
       onRequestClose: (): void => { this.closeDialog(); },
       header: (): void => { this.sheetHeader(); },

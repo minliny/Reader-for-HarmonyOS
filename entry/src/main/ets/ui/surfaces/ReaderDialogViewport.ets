@@ -67,9 +67,10 @@ export struct ReaderDialogViewport {
     if (this.viewportWidthVp > 0 && this.viewportHeightVp > 0) {
       Scroll(this.scroller) {
         Column() {
+          // The child tap takes priority over the host tap while Scroll can still recognize a drag.
           Stack() {
             this.content(this.viewportWidthVp, this.viewportHeightVp);
-          }.hitTestBehavior(HitTestMode.BLOCK_HIERARCHY);
+          }.gesture(TapGesture());
         }.id(this.transitionContentId()).width('100%').constraintSize({ minHeight: this.viewportHeightVp })
           .justifyContent(FlexAlign.Center).hitTestBehavior(HitTestMode.Transparent);
       }.id(this.nativeId).width(this.viewportWidthVp).height(this.viewportHeightVp)

@@ -126,12 +126,38 @@ function expectPlacement(options, edgeName, topInset) {
   return edgeArguments;
 }
 
-test('dialog viewport passes scrim taps through while the card shields its interior', () => {
-  const host = component(method('ui/surfaces/ReaderDialogHost.ets', 'build'), 'ReaderDialogViewport');
-  assert.equal(modifier(host, 'hitTestBehavior')[0].getText(), 'HitTestMode.Transparent');
+test('dialog card shields inside taps and leaves its Scroll ancestor in hit testing', () => {
   const viewport = method('ui/surfaces/ReaderDialogViewport.ets', 'build');
-  const card = component(viewport, 'Stack');
-  assert.equal(modifier(card, 'hitTestBehavior')[0].getText(), 'HitTestMode.BLOCK_HIERARCHY');
+  const scroll = component(viewport, 'Scroll');
+  const card = component(scroll.body, 'Stack');
+  assert.equal(descendants(viewport, node => ts.isCallExpression(node) &&
+    ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'hitTestBehavior' &&
+    node.arguments[0]?.getText() === 'HitTestMode.BLOCK_HIERARCHY').length, 0,
+  'card taps must leave the native Scroll eligible for a pan');
+  expectCall(modifier(card, 'gesture')[0], 'TapGesture');
+});
+
+test('dialog host intercepts the backdrop and only dismisses when allowed', () => {
+  const [host] = components(method('ui/surfaces/ReaderDialogHost.ets', 'build'), 'Stack');
+  const backdrop = component(host.body, 'Stack');
+  const viewport = component(host.body, 'ReaderDialogViewport');
+  assert.equal(modifier(viewport, 'hitTestBehavior')[0].getText(), 'HitTestMode.Transparent');
+  assert.equal(modifier(host, 'hitTestBehavior')[0].getText(), 'this.hitTest');
+  assert.throws(() => modifier(backdrop, 'onClick'), /Stack must own onClick/);
+  const action = modifier(host, 'gesture')[0];
+  assert.ok(ts.isPropertyAccessExpression(action.expression));
+  expectCall(action.expression.expression, 'TapGesture');
+  assert.equal(action.expression.name.text, 'onAction');
+  const guard = one(action.arguments[0].body.statements, 'backdrop dismissal guard');
+  assert.ok(ts.isIfStatement(guard));
+  assert.equal(guard.expression.getText(), 'this.dismissible');
+  expectCall(guard.thenStatement.expression, 'onDismiss', 'this');
+});
+
+test('bookshelf group sheet hosts the transient mutation failure notice', () => {
+  const group = method('features/bookshelf/ui/BookshelfDialogs.ets', 'build', 'BookshelfGroupDialogCard');
+  const sheet = component(group, 'ReaderBottomSheet');
+  assert.equal(property(sheet.arguments[0], 'hostTransientToast').kind, ts.SyntaxKind.TrueKeyword);
 });
 
 test('source and shelf batch icons dispatch exit and all-selection through their live callbacks', () => {
