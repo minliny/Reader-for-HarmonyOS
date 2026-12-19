@@ -1063,13 +1063,12 @@ export const journeys = {
     const increaseFontSize = { ...enabled('reader-control-appearance-metric-step-fontSize-plus'), type: 'Button', within: appearance };
     const decreaseFontSize = { ...enabled('reader-control-appearance-metric-step-fontSize-minus'), type: 'Button', within: appearance };
     const size = { id: 'reader-control-appearance-metric-value-fontSize', type: 'Text', within: appearance };
-    await reveal(ui, size, appearance, '外观面板');
+    const typography = { route: 'reading', all: [appearance, text('字号')] };
+    const sizeRow = [...typography.all, size, increaseFontSize, decreaseFontSize];
+    await reveal(ui, sizeRow, appearance, '外观面板', 'down');
+    await ui.wait('核对字号读数与加减按钮在同一原生视口', { ...typography, all: sizeRow });
     const before = ui.value(size);
     if (before === undefined) ui.block('当前窗口未暴露可复核的字号数值');
-    const typography = { route: 'reading', all: [appearance, text('字号')] };
-    await ui.wait('核对字号读数与加减按钮在同一原生视口', {
-      ...typography, all: [...typography.all, size, increaseFontSize, decreaseFontSize],
-    });
     await ui.tap('调大字号并核对原生读数更新', increaseFontSize, {
       ...typography, all: [...typography.all, size, decreaseFontSize], none: [{ ...size, text: before }],
     });

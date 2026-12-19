@@ -112,6 +112,19 @@ const FIXED_SHELF_CONTROLS = new Set([
   'reader-bookshelf-view-cover', 'reader-bookshelf-view-list', 'reader-bookshelf-filter-toggle',
 ]);
 
+function fixedShelfControlHeight(node) {
+  const { vp, layoutVp } = node;
+  const list = node.ancestors.findLast(ancestor => ancestor.type === 'List');
+  const viewport = list?.vp;
+  // Read the laid-out height only when the native shelf viewport accounts for the visible clip.
+  if (viewport && /^reader\.bookshelf\.viewport:\d+$/u.test(list.id) && layoutVp &&
+      vp.height > 0 && vp.height < layoutVp.height &&
+      vp.y1 === Math.max(layoutVp.y1, viewport.y1) && vp.y2 === Math.min(layoutVp.y2, viewport.y2)) {
+    return layoutVp.height;
+  }
+  return vp.height;
+}
+
 export function detectDumpLayoutScreen(tree, explicitDensity) {
   const contract = loadDesignSizeContract();
   const density = resolveDensity(tree, explicitDensity, contract);
@@ -753,18 +766,19 @@ export function auditDumpLayout(tree, options = {}) {
 
     for (const target of targets) {
       const v = target.vp;
+      const height = FIXED_SHELF_CONTROLS.has(target.id) ? fixedShelfControlHeight(target) : v.height;
       const insetLeft = round1(v.x1);
       const insetRight = round1(windowWidthVp - v.x2);
       const ratio = v.height > 0 ? Math.round((v.width / v.height) * 1000) / 1000 : 0;
-      const sampleDesc = `${round1(v.width)}×${round1(v.height)}vp inset(${insetLeft},${insetRight})`;
+      const sampleDesc = `${round1(v.width)}×${round1(height)}vp inset(${insetLeft},${insetRight})`;
       actualSamples.push(sampleDesc);
 
       let failReason = '';
       if (rule.width && (v.width < rule.width[0] - 0.1 || v.width > rule.width[1] + 0.1)) {
         failReason += `w=${round1(v.width)}vp `;
       }
-      if (rule.height && (v.height < rule.height[0] - 0.1 || v.height > rule.height[1] + 0.1)) {
-        failReason += `h=${round1(v.height)}vp `;
+      if (rule.height && (height < rule.height[0] - 0.1 || height > rule.height[1] + 0.1)) {
+        failReason += `h=${round1(height)}vp `;
       }
       if (Array.isArray(rule.allowedInsetX) && rule.allowedInsetX.length > 0) {
         const tol = rule.insetTolerance ?? 1.5;

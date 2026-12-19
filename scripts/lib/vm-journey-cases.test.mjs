@@ -181,6 +181,67 @@ test('J10 swipes the native chapter list and reverses direction to recover chapt
   assert.deepEqual(swipeDirections, [...Array(8).fill('up'), ...Array(9).fill('down')]);
 });
 
+test('J11 returns from reordered font cards to the native font-size row above them', async () => {
+  const verified = new Error('original font size restored');
+  const sizeId = 'reader-control-appearance-metric-value-fontSize';
+  const steps = [];
+  let drags = 0;
+  let headerVisible = true;
+  let size = '18';
+  const isTypography = selector => selector.id === sizeId ||
+    /^reader-control-appearance-metric-step-fontSize-/u.test(String(selector.id)) || selector.text === '字号';
+  const ui = {
+    profile: {},
+    scheme: () => 'night',
+    environment: () => ({ fontScale: 1.75 }),
+    has: selector => selector.id !== 'reader-reading-interaction-host-continuous' &&
+      (!isTypography(selector) || headerVisible),
+    scrollPosition: () => String(headerVisible),
+    value(selector, attribute) {
+      if (selector.id === sizeId) return headerVisible ? size : undefined;
+      if (selector.id === 'reader-control-module-appearance') return '[104,1518][1176,2326]';
+      if (['reader-control-font-system', 'reader-control-font-serif'].includes(selector.id)) {
+        assert.ok(['bounds', 'origBounds'].includes(attribute));
+        return selector.id.endsWith('system') ? '[156,1918][628,2094]' : '[652,1918][1124,2094]';
+      }
+      return undefined;
+    },
+    observedReadingMode() {},
+    externalCoverage() {},
+    async key() {},
+    async drag() {
+      drags++;
+      if (drags === 2) headerVisible = false;
+    },
+    async swipe(_description, viewport, direction) {
+      assert.equal(viewport.id, 'reader-control-module-appearance');
+      steps.push(direction);
+      if (direction === 'down') headerVisible = true;
+    },
+    async wait(_description, outcome) {
+      assert.ok(outcome.all.every(ui.has));
+      if (outcome.all.some(selector => selector.id === sizeId)) {
+        assert.equal(outcome.all.filter(isTypography).length, 4);
+      }
+    },
+    async tap(_description, selector, outcome) {
+      if (String(selector.id).endsWith('fontSize-plus')) {
+        assert.equal(headerVisible, true);
+        assert.equal(outcome.none.find(target => target.id === sizeId).text, '18');
+        size = '19';
+      } else if (String(selector.id).endsWith('fontSize-minus')) {
+        assert.equal(size, '19');
+        size = '18';
+        assert.equal(outcome.all.find(target => target.id === sizeId).text, size);
+        throw verified;
+      }
+    },
+    block(message) { throw Error(message); },
+  };
+  await assert.rejects(journeys.J11(ui), failure => failure === verified);
+  assert.deepEqual(steps, ['down']);
+});
+
 test('J6 proves Back closes the drawer, hides the toolbar in reading, then exits to detail', async () => {
   const backSteps = [];
   const ui = {

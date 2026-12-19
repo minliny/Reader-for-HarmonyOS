@@ -54,6 +54,32 @@ test('Host and R12 check the same fixed shelf toolbar frames at every font scale
   }
 });
 
+test('fixed shelf toolbar checks retain their 34vp box when the native list clips a scrolled header', () => {
+  const ids = ['reader-bookshelf-view-cover', 'reader-bookshelf-view-list', 'reader-bookshelf-filter-toggle'];
+  const expected = ['bookshelf.viewCoverPill', 'bookshelf.viewListPill', 'bookshelf.filterToggle'];
+  const audit = (layoutTop: number, viewportTop: number) => {
+    const buttons = ids.map((id, index) => {
+      const left = 640 + index * 144;
+      return { attributes: { type: 'Button', id, bounds: `[${left},137][${left + 136},249]`,
+        origBounds: `[${left},${layoutTop}][${left + 136},249]` } };
+    });
+    const tree = { attributes: { type: 'Stack', bounds: '[0,0][1280,2832]' }, children: [{
+      attributes: { type: 'List', id: 'reader.bookshelf.viewport:0', bounds: `[64,${viewportTop}][1216,2530]` },
+      children: buttons,
+    }] };
+    return auditDumpLayout(tree, { density: 4, fontScale: 1.75 });
+  };
+  const clipped = audit(113, 137);
+  assert.equal(clipped.status, 'PASS');
+  const checks = clipped.checks.filter(check => expected.includes(check.id));
+  assert.deepEqual(checks.map(check => check.id), expected);
+  for (const check of checks) assert.match(check.actual, /^34×34vp /u);
+  for (const failure of [audit(137, 137), audit(113, 100)]) {
+    assert.equal(failure.status, 'FAIL');
+    assert.deepEqual(failure.violations.map(violation => violation.ruleId), expected);
+  }
+});
+
 test('auditor accepts 34vp bookshelf view pills and blocks stale 30vp dimensions', () => {
   const audit = (width: number, height: number) => auditDumpLayout(node('Stack', 'root', [0, 0, 365.7, 809.1], [
     node('List', 'reader.bookshelf.viewport:0', [16, 104, 349.7, 809.1]),
