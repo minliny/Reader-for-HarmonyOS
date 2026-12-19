@@ -161,8 +161,10 @@ test('auditor blocks stretched download covers, oversized insets, and oversized 
     node('Column', 'reader-source-filter-block', [19.1, 106.9, 346.6, 244.9], [
       node('Button', 'reader-source-status-all', [19.1, 162.9, 97.4, 194.9]),
     ]),
-    node('Column', '', [19.1, 248.0, 346.6, 314.0], [
-      node('Toggle', 'reader-toggle:source-back:1:x:0', [291.7, 268.0, 335.7, 294.0]),
+    node('List', 'reader-source-content', [19.1, 245.0, 346.6, 700.0], [
+      node('ListItem', '', [19.1, 248.0, 346.6, 314.0], [
+        node('Toggle', 'reader-toggle:source-back:1:x:0', [291.7, 268.0, 335.7, 294.0]),
+      ]),
     ]),
     node('Button', 'source-back:1:import:footer', [141.1, 735.1, 346.9, 784.1]),
   ]);
@@ -178,7 +180,7 @@ test('auditor blocks stretched download covers, oversized insets, and oversized 
     node('Column', 'reader-source-filter-block', [16.0, 106.9, 349.7, 224.0], [
       node('Button', 'reader-source-status-all', [16.0, 152.0, 74.0, 180.0]),
     ]),
-    node('List', '', [16.0, 232.0, 349.7, 714.3], [
+    node('List', 'reader-source-content', [16.0, 232.0, 349.7, 714.3], [
       node('ListItem', '', [16.0, 240.0, 349.7, 298.0], [
         node('Column', '', [16.0, 240.0, 349.7, 298.0], [
           node('Toggle', 'reader-toggle:source-back:1:ok:0', [291.7, 256.0, 335.7, 282.0]),
@@ -202,7 +204,7 @@ test('auditor blocks stretched download covers, oversized insets, and oversized 
     node('Column', 'reader-source-filter-block', [16.0, 106.9, 349.7, 224.0], [
       node('Button', 'reader-source-status-all', [16.0, 152.0, 74.0, 180.0]),
     ]),
-    node('List', '', [16.0, 232.0, 349.7, 714.3], [
+    node('List', 'reader-source-content', [16.0, 232.0, 349.7, 714.3], [
       node('ListItem', '', [16.0, 260.0, 349.7, 306.6], [
         node('Column', '', [16.0, 260.0, 349.7, 306.6], [
           node('Toggle', 'reader-toggle:source-back:1:crushed:0', [291.7, 270.0, 335.7, 281.1]),
@@ -568,7 +570,8 @@ test('control audit verifies two shell layers and active content with passive se
   const full = auditDumpLayout(layeredControl({
     secondary: true,
     alter: ([shell, fill, clip, grabber]) => [shell,
-      withAttributes(fill, { id: 'reader-control-full-content-surface', opacity: '1' }), clip, grabber],
+      withAttributes(fill, { id: 'reader-control-full-content-surface', opacity: '1' }),
+      withAttributes(clip, { id: 'reader-control-motion-full-content-clip' }), grabber],
   }));
   auditRule(full, 'readerControl.secondaryLayering', true);
   assert.equal(full.status, 'PASS');
@@ -590,7 +593,8 @@ test('control audit verifies two shell layers and active content with passive se
       withAttributes(fill, { bounds: node('Stack', '', [25, 486, 26, 487]).attributes.bounds }), clip, grabber],
     ([shell, fill, clip, grabber]) => [shell,
       withAttributes(fill, { id: 'reader-control-full-content-surface',
-        bounds: node('Stack', '', [25, 510, 340, 514]).attributes.bounds }), clip, grabber],
+        bounds: node('Stack', '', [25, 510, 340, 514]).attributes.bounds }),
+      withAttributes(clip, { id: 'reader-control-motion-full-content-clip' }), grabber],
     ([shell, fill, clip, grabber]) => [shell, withAttributes(fill, { hitTestBehavior: 'HitTestMode.Default' }), clip, grabber],
     ([shell, fill, clip, grabber]) => [shell, fill, withAttributes(fill, { id: 'reader-control-full-content-surface' }), clip, grabber],
   ]) {
@@ -606,7 +610,7 @@ test('full fill layering requires settled frames rather than an estimate during 
     contentBounds: [25, 511, 340, 715],
     alter: ([shell, fill, clip, grabber]) => [shell, withAttributes(fill, {
       id: 'reader-control-full-content-surface', opacity, bounds: node('Stack', '', [25, 511, 340, bottom]).attributes.bounds,
-    }), clip, grabber],
+    }), withAttributes(clip, { id: 'reader-control-motion-full-content-clip' }), grabber],
   }));
   const rule = 'readerControl.secondaryLayering';
   for (const bottom of [715, 685, 555]) {
@@ -624,23 +628,70 @@ test('full fill layering requires settled frames rather than an estimate during 
   assert.equal(truncated.status, 'FAIL');
 });
 
-test('motion modules requiring a fill reject an otherwise valid shell when the fill is missing', () => {
+test('settled motion modules enforce their quick and full fill contracts', () => {
+  const rule = 'readerControl.secondaryLayering';
   const withoutFill = ([shell, , clip, grabber]) => [shell, clip, grabber];
+  const fullParts = ([shell, fill, clip, grabber], includeFill) => [
+    shell,
+    ...(includeFill ? [withAttributes(fill, { id: 'reader-control-full-content-surface' })] : []),
+    withAttributes(clip, { id: 'reader-control-motion-full-content-clip' }), grabber,
+  ];
   for (const module of ['directory', 'appearance', 'settings']) {
-    const valid = auditDumpLayout(layeredControl({ secondary: true, module }));
-    auditRule(valid, 'readerControl.secondaryLayering', true);
-    const missing = auditDumpLayout(layeredControl({ secondary: true, module, alter: withoutFill }));
-    auditRule(missing, 'readerControl.secondaryLayering', false);
-    assert.match(missing.violations.find(v => v.ruleId === 'readerControl.secondaryLayering').actual, /missing its content fill/);
+    const quick = auditDumpLayout(layeredControl({
+      secondary: true, module, alter: module === 'directory' ? parts => parts : withoutFill,
+    }));
+    auditRule(quick, rule, true);
+    const wrongQuick = auditDumpLayout(layeredControl({
+      secondary: true, module, alter: module === 'directory' ? withoutFill : parts => parts,
+    }));
+    auditRule(wrongQuick, rule, false);
+    const full = auditDumpLayout(layeredControl({ secondary: true, module, alter: parts => fullParts(parts, true) }));
+    auditRule(full, rule, true);
+    const missingFull = auditDumpLayout(layeredControl({ secondary: true, module, alter: parts => fullParts(parts, false) }));
+    auditRule(missingFull, rule, false);
+    assert.match(missingFull.violations.find(v => v.ruleId === rule).actual, /missing its content fill/);
   }
   for (const module of ['tts', 'search', 'replace']) {
     const valid = auditDumpLayout(layeredControl({ secondary: true, module, alter: withoutFill }));
-    auditRule(valid, 'readerControl.secondaryLayering', true);
+    auditRule(valid, rule, true);
     assert.equal(valid.status, 'PASS');
   }
   const directAppearance = auditDumpLayout(layeredControl({ direct: true, module: 'appearance' }));
-  auditRule(directAppearance, 'readerControl.secondaryLayering', true);
+  auditRule(directAppearance, rule, true);
   assert.equal(directAppearance.status, 'PASS');
+});
+
+test('full content clip proves the phase and has exactly one layer owner', () => {
+  const rule = 'readerControl.secondaryLayering';
+  const phase = (clip) => withAttributes(clip, { id: 'reader-control-motion-full-content-clip' });
+  const full = (fill) => withAttributes(fill, { id: 'reader-control-full-content-surface', opacity: '1' });
+  const audit = (alter) => auditDumpLayout(layeredControl({ secondary: true, module: 'appearance', alter }));
+  auditRule(audit(([shell, fill, clip, grabber]) => [shell, full(fill), clip, grabber]), rule, false);
+  auditRule(audit(([shell, fill, clip, grabber]) => [shell, full(fill), phase(clip), grabber]), rule, true);
+  auditRule(audit(([shell, fill, clip, grabber]) => [
+    shell, full(fill), phase(clip), phase({ ...clip, children: [] }), grabber,
+  ]), rule, false);
+});
+
+test('source row budget measures the ListItem inside the source List', () => {
+  const audit = (height, listId = 'reader-source-content') => auditDumpLayout(
+    node('Stack', 'root', [0, 0, 365.7, 809.1], [
+      node('Column', 'reader-source-filter-block', [16, 32, 349.7, 144]),
+      node('Column', '', [16, 32, 349.7, 722], [
+        node('List', listId, [16, 144, 349.7, 708], [
+          node('ListItem', '', [16, 190, 349.7, 190 + height], [
+            node('Stack', '', [16, 190, 349.7, 190 + height], [
+              node('Toggle', 'reader-toggle:source-example', [292, 205, 336, 231]),
+            ]),
+          ]),
+        ]),
+      ]),
+    ]),
+  );
+  const rule = 'sourceManagement.sourceRows';
+  auditRule(audit(56), rule, true);
+  auditRule(audit(68), rule, false);
+  assert.equal(audit(68, 'unrelated-list').violations.some(issue => issue.ruleId === rule), false);
 });
 
 function largeTypeChapterCard({ titleHeight, bookmarkHeight, progressHeight = 44, cardHeight, overlap = 0, inset = 0 }) {
@@ -700,7 +751,7 @@ test('control layering requires real module and chapter card ownership', () => {
   assert.equal(detachedHome.checks.some(check => check.id === 'readerControl.controlFontBudget'), false);
   const detachedDirectory = auditDumpLayout(layeredControl({ secondary: true, alter: detachedModule }));
   auditRule(detachedDirectory, 'readerControl.secondaryLayering', false);
-  const settings = layeredControl({ secondary: true, module: 'settings' });
+  const settings = layeredControl({ secondary: true, module: 'settings', alter: ([shell, , clip, grabber]) => [shell, clip, grabber] });
   const unrelatedAppearance = node('Scroll', 'reader-control-module-appearance', [25, 486, 340, 690]);
   const differentModule = auditDumpLayout({ ...settings, children: [...settings.children, unrelatedAppearance] });
   auditRule(differentModule, 'readerControl.secondaryLayering', false);

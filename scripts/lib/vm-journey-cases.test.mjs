@@ -60,6 +60,122 @@ test('J2 stays on detail after source switch and enters reading only on explicit
   assert.equal(clearedSearch, true);
 });
 
+test('J2 and J5 keep scrolling for the offscreen shelf title at large font sizes', async () => {
+  for (const journey of [journeys.J2, journeys.J5]) {
+    for (const fontScale of [1, 1.75, 2]) {
+      const sighting = new Error('verified native shelf title');
+      const requiredSwipes = fontScale === 1 ? 3 : 6;
+      let offset = 0;
+      const ui = {
+        environment: () => ({ fontScale }),
+        scrollPosition: () => String(offset),
+        has: selector => selector.text !== 'ReaderShelfNovel' || offset >= requiredSwipes,
+        async swipe(_description, viewport, direction) {
+          assert.match('reader.bookshelf.viewport:0', viewport.id);
+          offset += direction === 'up' ? 1 : -1;
+        },
+        async wait(_description, outcome) {
+          if (!outcome.all.some(selector => selector.text === 'ReaderShelfNovel')) return;
+          assert.ok(outcome.all.every(ui.has), 'the original shelf title is still offscreen');
+          throw sighting;
+        },
+      };
+      await assert.rejects(journey(ui), failure => failure === sighting);
+      assert.equal(offset, requiredSwipes);
+    }
+  }
+});
+
+test('an unchanged shelf viewport ends each directional search without skipping the missing-title assertion', async () => {
+  const swipeDirections = [];
+  const missing = new Error('required shelf title missing');
+  let offset = 0;
+  const ui = {
+    environment: () => ({ fontScale: 2 }),
+    scrollPosition: () => String(offset),
+    has: selector => selector.text !== 'ReaderShelfNovel',
+    async swipe(_description, _viewport, direction) {
+      swipeDirections.push(direction);
+      offset = direction === 'up' ? Math.min(1, offset + 1) : Math.max(0, offset - 1);
+    },
+    async wait(_description, outcome) {
+      if (!outcome.all.every(ui.has)) throw missing;
+    },
+  };
+  await assert.rejects(journeys.J2(ui), failure => failure === missing);
+  assert.deepEqual(swipeDirections, ['up', 'up', 'down', 'down']);
+});
+
+test('J10 swipes the native chapter list and reverses direction to recover chapter 2', async () => {
+  const chapterTwo = '第二章 测试编号 02';
+  const chapterThree = '第三章 测试编号 03';
+  const chapterList = { type: 'List', within: { id: 'reader-control-module-directory' } };
+  const sighting = new Error('verified selectable local chapter');
+  const swipeDirections = [];
+  let firstVisible = 3;
+  const ui = {
+    profile: {},
+    environment: () => ({ fontScale: 2 }),
+    scrollPosition(viewport) {
+      assert.deepEqual(viewport, chapterList);
+      return String(firstVisible);
+    },
+    has(selector) {
+      if (selector.type === 'List') return false;
+      if (selector.within?.id === 'reader-control-motion-topbar') return false;
+      if (!Array.isArray(selector.within)) return true;
+      if (selector.text === chapterTwo) return firstVisible <= 2;
+      if (selector.text === chapterThree) return firstVisible <= 3;
+      return true;
+    },
+    observedReadingMode() {},
+    async swipe(_description, viewport, direction) {
+      swipeDirections.push(direction);
+      if (viewport.type !== 'List') return; // The outer Scroll misses the chapter list's gesture lane.
+      assert.deepEqual(viewport, chapterList);
+      firstVisible = direction === 'up' ? Math.min(19, firstVisible + 2) : Math.max(1, firstVisible - 2);
+    },
+    async wait(_description, outcome) {
+      assert.ok((outcome.all ?? []).every(ui.has), 'the two directory anchors must be visible');
+    },
+    async tap(_description, selector, outcome) {
+      if (selector.text !== chapterTwo) return;
+      assert.ok(ui.has(selector));
+      assert.equal(outcome.route, 'reading');
+      assert.equal(outcome.modalOpen, false);
+      assert.deepEqual(outcome.transition.rules, ['T4']);
+      throw sighting;
+    },
+  };
+  await assert.rejects(journeys.J10(ui), failure => failure === sighting);
+  assert.deepEqual(swipeDirections, [...Array(8).fill('up'), ...Array(9).fill('down')]);
+});
+
+test('J6 proves Back closes the drawer, hides the toolbar in reading, then exits to detail', async () => {
+  const backSteps = [];
+  const ui = {
+    has: () => true,
+    async wait() {},
+    async tap() {},
+    async input() {},
+    async slideTo() {},
+    async key(_description, key, outcome) {
+      assert.equal(key, 'Back');
+      backSteps.push(outcome);
+    },
+  };
+  await journeys.J6(ui);
+  assert.deepEqual(backSteps.map(step => [step.route, step.modalOpen]),
+    [['reading', false], ['reading', false], ['detail', false]]);
+  const [drawerClosed, toolbarHidden, detail] = backSteps;
+  assert.ok(drawerClosed.all.some(selector => selector.id?.test?.('reader-source-trigger:"manga-source"]')));
+  assert.ok(toolbarHidden.all.some(selector => selector.id?.test?.('reader-source-trigger:comic-a,"reader-body"]')));
+  assert.ok(toolbarHidden.none.some(selector => selector.id?.test?.('reader-source-trigger:"manga-source"]')));
+  assert.ok(toolbarHidden.none.some(selector => selector.id === 'reader-manga-page-slider'));
+  assert.ok(detail.all.some(selector => selector.text === 'ReaderComic'));
+  assert.ok(detail.all.some(selector => selector.id === 'reader-detail-primary-action' && selector.enabled === 'true'));
+});
+
 test('J7 requires only the chrome rules and title placement supported by the observed environment', async () => {
   for (const [nativeChrome, widthVp, fontScale, within, discoverRules] of [
     [true, 599, 1, { type: 'Scroll' }, ['R5']],
@@ -96,6 +212,8 @@ test('J13 requires completed source evidence before revealing a clipped recheck 
   let checked = false;
   const ui = {
     keyboardVisible: () => false,
+    environment: () => ({ fontScale: 1 }),
+    scrollPosition: () => String(revealed),
     has: selector => {
       if (selector.type === 'Scroll') return !revealed;
       assert.deepEqual(selector, repeat);

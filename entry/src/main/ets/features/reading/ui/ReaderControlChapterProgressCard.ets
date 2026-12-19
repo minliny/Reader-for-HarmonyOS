@@ -1,3 +1,4 @@
+import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_INPUT_SUBTREE_BLOCKED } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
 import { RectShape } from '@ohos.arkui.shape';
 import { ReaderAccessibilityActions, type ReaderAccessibleAction } from '../../../ui/controls/ReaderAccessibilityActions';
 import { ReaderPaperMaterial } from '../../../ui/foundation/ReaderPaperMaterial';
@@ -39,7 +40,7 @@ export struct ReaderControlChapterProgressCard {
   @Prop readableChapterPosition: number = -1;
   @Prop previousEnabled: boolean = false;
   @Prop nextEnabled: boolean = false;
-  @Prop menuOccludesActions: boolean = false;
+  @Prop inputEnabled: boolean = true;
   @Prop actionScope: string = '';
   @Prop bookmarkLaneHeight: number = 34;
   @Prop bookmarkWidth: number = 86;
@@ -97,6 +98,10 @@ export struct ReaderControlChapterProgressCard {
     .height(this.resolvedCardHeight())
     .justifyContent(FlexAlign.SpaceEvenly)
     .alignItems(HorizontalAlign.Start)
+    // Suppress input at the card so ArkUI keeps the Slider's authored paint.
+    .hitTestBehavior(this.inputEnabled ? HitTestMode.Default : HitTestMode.BLOCK_DESCENDANTS)
+    .customProperty(READER_LAYOUT_INPUT_SUBTREE_BLOCKED, READER_LAYOUT_DEBUG_BUILD ? !this.inputEnabled : undefined)
+    .accessibilityLevel(this.inputEnabled ? 'auto' : 'no-hide-descendants')
     .attributeModifier(new ReaderPanelFrame('reader-card', this.appScheme, false, undefined, undefined, this.frosted));
   }
 
@@ -138,8 +143,7 @@ export struct ReaderControlChapterProgressCard {
     .id('reader-control-chapter-title-lane')
     .height(this.titleLaneHeight)
     .padding({ left: 11, right: 11 })
-    .alignItems(VerticalAlign.Center)
-    .accessibilityLevel(this.menuOccludesActions ? 'no-hide-descendants' : 'auto');
+    .alignItems(VerticalAlign.Center);
   }
 
   private previousChapterFocusId(): string { return `reader-control-previous-chapter:${this.actionScope}`; }
@@ -226,9 +230,7 @@ export struct ReaderControlChapterProgressCard {
         .onTouch(this.onBookmarkPress)
         .opacity(this.pageBookmarkEnabled ? 1 : .45)
         .onClick(this.bookmarkClickHandler(this.actionScope));
-    }.width('100%').id('reader-control-chapter-bookmark-lane').height(this.bookmarkLaneHeight).padding({ left: 11, right: 11 })
-      .hitTestBehavior(this.menuOccludesActions ? HitTestMode.None : HitTestMode.Default)
-      .accessibilityLevel(this.menuOccludesActions ? 'no-hide-descendants' : 'auto');
+    }.width('100%').id('reader-control-chapter-bookmark-lane').height(this.bookmarkLaneHeight).padding({ left: 11, right: 11 });
   }
 
   @Builder
@@ -269,8 +271,7 @@ export struct ReaderControlChapterProgressCard {
       .enableHapticFeedback(false)
       .opacity(this.sliderEnabled ? 1 : 0.45)
       .enabled(this.sliderEnabled)
-      .hitTestBehavior(this.sliderEnabled && !this.menuOccludesActions ? HitTestMode.Default : HitTestMode.None)
-      .accessibilityLevel(this.menuOccludesActions ? 'no-hide-descendants' : 'auto')
+      .hitTestBehavior(this.sliderEnabled ? HitTestMode.Default : HitTestMode.None)
       .accessibilityText('阅读进度')
       .accessibilityDescription(this.sliderEnabled ? `当前${Math.round(this.progressPercent)}%` : '当前不可调节')
       .attributeModifier(this.paperMaterial)
@@ -283,7 +284,6 @@ export struct ReaderControlChapterProgressCard {
     .id('reader-control-chapter-progress-lane')
     .height(this.progressLaneHeight)
     .padding({ left: 11, right: 11 })
-    .alignItems(VerticalAlign.Center)
-    .accessibilityLevel(this.menuOccludesActions ? 'no-hide-descendants' : 'auto');
+    .alignItems(VerticalAlign.Center);
   }
 }

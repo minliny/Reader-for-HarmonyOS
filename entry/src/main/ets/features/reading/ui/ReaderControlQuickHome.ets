@@ -10,6 +10,7 @@ import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
+import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_INPUT_SUBTREE_BLOCKED } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { TYPE_READER_CONTROL_CHAPTER_TITLE, TYPE_READER_CONTROLS_RETAINED_QUICK_ACTION_LABEL }
@@ -38,6 +39,7 @@ import {
   READER_CONTROL_HOME_SHORT_ACTION_HEIGHT,
   READER_CONTROL_PROGRESS_MAX,
   READER_CONTROL_PROGRESS_MIN,
+  readerControlActorVisible,
   readerControlBrightnessAutoHitRegion,
   readerControlBrightnessAutoMarginTop,
   readerControlBrightnessTrackHeight,
@@ -238,9 +240,12 @@ export class ReaderControlQuickHomeOwner {
   }
 
   progressInputEnabled(forAppearance: boolean = false): boolean {
-    return this.host.input.mounted() && this.host.input.location().level === 'home' && this.host.input.canUseContent() &&
-      (this.host.input.temporaryLayer() === '' || (forAppearance && this.host.input.temporaryLayer() === 'moreMenu')) &&
-      (forAppearance || !this.host.input.menuVisible());
+    if (!this.host.input.mounted() || this.host.input.location().level !== 'home' || !this.host.input.canUseContent()) {
+      return false;
+    }
+    if (!forAppearance) return !this.menuOccludesActions();
+    const layer = this.host.input.temporaryLayer();
+    return layer === '' || layer === 'moreMenu';
   }
 
   invalidateProgressInput(): void {
@@ -274,8 +279,7 @@ export class ReaderControlQuickHomeOwner {
 
   progressChangeHandler(presentedRevision: number): (value: number, mode: SliderChangeMode) => void {
     return (value: number, mode: SliderChangeMode): void => {
-      if (presentedRevision !== this.host.paint().progressInputRevision || !this.progressInputEnabled() ||
-        !this.canSeekProgress()) return;
+      if (presentedRevision !== this.host.paint().progressInputRevision || !this.canSeekProgress()) return;
       const step = reduceReaderControlProgressSlider(this.progress, value, this.sliderMode(mode),
         READER_CONTROL_PROGRESS_MIN, READER_CONTROL_PROGRESS_MAX);
       this.progress = step.state;
@@ -287,8 +291,7 @@ export class ReaderControlQuickHomeOwner {
   }
 
   brightnessInputEnabled(): boolean {
-    return this.host.input.mounted() && this.host.input.canUseContent() && this.host.input.temporaryLayer() === '' &&
-      !this.host.input.menuVisible() && this.host.geometry.brightnessFrame().opacity > 0;
+    return this.progressInputEnabled() && readerControlActorVisible(this.host.geometry.brightnessFrame().opacity);
   }
 
   effectiveBrightnessPercent(): number {
@@ -587,6 +590,10 @@ export class ReaderControlQuickHomeOwner {
   }
 
   canSeekProgress(): boolean {
+    return this.progressInputEnabled() && this.progressSeekAvailable();
+  }
+
+  progressSeekAvailable(): boolean {
     return readerControlCanSeekProgress(
       this.host.reading.document(),
       this.host.reading.directoryEntries(),
@@ -647,8 +654,8 @@ function ReaderQuickActionButton($$: ReaderQuickActionProps) {
     .id('reader-control-entry-' + $$.action)
     .accessibilityGroup(true)
     .accessibilityText($$.title)
-    .accessibilityLevel($$.quick.menuOccludesActions() ? 'no-hide-descendants' : 'auto')
-    .hitTestBehavior(!$$.quick.menuOccludesActions() && $$.quick.progressInputEnabled() ? HitTestMode.Default : HitTestMode.None)
+    .accessibilityLevel($$.quick.progressInputEnabled() ? 'auto' : 'no-hide-descendants')
+    .hitTestBehavior($$.quick.progressInputEnabled() ? HitTestMode.Default : HitTestMode.None)
     .onTouch((event: TouchEvent): void => $$.quick.host.effects.observePress(event, $$.action, $$.quick.progressInputEnabled()))
     .onClick($$.quick.guardedAction((): void => $$.quick.activateQuickAction($$.action)));
 }
@@ -661,7 +668,10 @@ export function ReaderControlQuickHomeActions($$: ReaderQuickHomeProps) {
     ReaderQuickActionButton({ quick: $$.quick, title: '替换', action: 'replace' });
   }.width('100%').height($$.quick.homeMetric('actionHeight', READER_CONTROL_HOME_QUICK_ACTION_HEIGHT))
     .padding({ left: 8, right: 8 })
-    .accessibilityLevel($$.quick.menuOccludesActions() ? 'no-hide-descendants' : 'auto')
+    .hitTestBehavior($$.quick.progressInputEnabled() ? HitTestMode.Default : HitTestMode.BLOCK_DESCENDANTS)
+    .customProperty(READER_LAYOUT_INPUT_SUBTREE_BLOCKED,
+      READER_LAYOUT_DEBUG_BUILD ? !$$.quick.progressInputEnabled() : undefined)
+    .accessibilityLevel($$.quick.progressInputEnabled() ? 'auto' : 'no-hide-descendants')
     .attributeModifier(new ReaderPanelFrame('reader-card',
       $$.quick.host.geometry.scheme(), false, undefined, undefined, $$.quick.host.geometry.frosted()));
 }
@@ -807,6 +817,5 @@ export function ReaderControlBrightnessRail($$: ReaderQuickHomeProps) {
       readerSurfaceLayerSpec('innerCard', $$.quick.host.geometry.scheme(), 'solid').fill)
     .borderRadius(Math.min(READER_CONTROL_BRIGHTNESS_RAIL_WIDTH, $$.quick.brightnessContentHeight()) / 2)
     .clip(true)
-    .accessibilityLevel(!$$.quick.menuOccludesActions() && $$.quick.host.geometry.brightnessFrame().opacity > 0
-      ? 'auto' : 'no-hide-descendants');
+    .accessibilityLevel($$.quick.brightnessInputEnabled() ? 'auto' : 'no-hide-descendants');
 }

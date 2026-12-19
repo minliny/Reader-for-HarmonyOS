@@ -398,6 +398,10 @@ export function readerControlHasFullContentSurface(module: string | undefined): 
   return module === 'directory' || module === 'appearance' || module === 'settings';
 }
 
+export function readerControlActorVisible(opacity: number): boolean {
+  return opacity > 0.01;
+}
+
 export function readerControlHasQuickContentSurface(module: string | undefined): boolean {
   return module === 'directory';
 }

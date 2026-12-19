@@ -193,16 +193,10 @@ function selectRuleNodes(rule, nodes, windowWidthVp, viewportBottomVp) {
   if (m.ruleKind === 'sourceListRow') {
     const rows = [];
     for (const toggle of nodes.filter(n => n.id.startsWith('reader-toggle:') && n.vp && !isClippedAtBottom(n, viewportBottomVp))) {
-      const cardCol = toggle.ancestors.slice().reverse().find(a =>
-        a.type === 'Column' &&
-        a.vp &&
-        a.vp.width >= windowWidthVp - 50 &&
-        !a.id.startsWith('reader-source-') &&
-        a.vp.y2 < viewportBottomVp - 2,
-      );
-      if (!cardCol) continue;
-      if (isScrollEdgeClipped(cardCol)) continue;
-      if (!rows.includes(cardCol)) rows.push(cardCol);
+      const listIndex = toggle.ancestors.findLastIndex(a => a.type === 'List');
+      if (toggle.ancestors[listIndex]?.id !== 'reader-source-content') continue;
+      const row = toggle.ancestors.slice(listIndex + 1).find(a => a.type === 'ListItem');
+      if (row?.vp && !isScrollEdgeClipped(row) && !rows.includes(row)) rows.push(row);
     }
     return rows;
   }
@@ -432,7 +426,8 @@ function auditControlLayers(nodes, fontScale, largeType, checks, violations) {
   const direct = dock.id === 'reader-control-direct-sheet-host';
   const prefix = direct ? 'reader-control-direct-sheet' : 'reader-control-motion';
   const shell = parts.find(n => n.id === `${prefix}-shell`);
-  const clip = parts.find(n => n.id === `${prefix}-content-clip`);
+  const clip = parts.find(n => n.id === `${prefix}-content-clip` ||
+    (!direct && n.id === 'reader-control-motion-full-content-clip'));
   const host = parts.find(n => n.id === (direct ?
     'reader-control-direct-sheet-content-host' : 'reader-control-content-host'));
   if (!shell && !clip && !host) return;
@@ -443,9 +438,10 @@ function auditControlLayers(nodes, fontScale, largeType, checks, violations) {
   const homeModule = modules.find(n => n.id === 'reader-control-module-home');
   const chapterCards = nodes.filter(n => n.id === 'reader-control-chapter-progress-card');
   const home = homeModule !== undefined || chapterCards.length > 0;
-  const frameLayers = nodes.filter(n => /^reader-control-(?:motion-(?:dock|shell|content-clip)|direct-sheet-(?:host|shell|content-clip|content-host)|content-host)$/.test(n.id));
+  const frameLayers = nodes.filter(n => /^reader-control-(?:motion-(?:dock|shell|(?:full-)?content-clip)|direct-sheet-(?:host|shell|content-clip|content-host)|content-host)$/.test(n.id));
   const hasUnownedFrames = frameLayers.some(layer => layer !== dock && layer !== shell && layer !== clip && layer !== host);
-  const fullFill = fills.length === 1 && fills[0].id === 'reader-control-full-content-surface' &&
+  const full = clip?.id === 'reader-control-motion-full-content-clip';
+  const fullFill = full && fills.length === 1 && fills[0].id === 'reader-control-full-content-surface' &&
     fills[0].parent === shell?.parent && shell?.parent === clip?.parent ? fills[0] : undefined;
   const expansion = fullFill?.opacity ?? 1;
   // During expansion the fill is already at its destination and the clip
@@ -468,12 +464,14 @@ function auditControlLayers(nodes, fontScale, largeType, checks, violations) {
       chapterCards.some(card => !card.ancestors.includes(homeModule))) {
     failures.push('control module is detached from its content host or the chapter card is outside the home module');
   }
-  // These motion modules have a fill in both expansion stages. TTS may also
-  // own a fill when the expansion resolves to a full surface.
-  const requiresFill = !direct && modules.some(n => /^reader-control-module-(?:directory|appearance|settings)$/.test(n.id));
-  if (requiresFill && fills.length === 0) failures.push('secondary module is missing its content fill');
-  if (((home || direct) && fills.length > 0) || fills.length > 1 || fills.some(fill =>
-    !encloses(shell?.vp, fill.vp) || !sameBounds(fill.vp, clip?.vp) ||
+  const moduleId = modules[0]?.id;
+  const directory = moduleId === 'reader-control-module-directory';
+  const requiresFill = !direct && (directory || (full &&
+    (moduleId === 'reader-control-module-appearance' || moduleId === 'reader-control-module-settings')));
+  const requiredFillId = full ? CONTROL_FILL_IDS[1] : CONTROL_FILL_IDS[0];
+  if (requiresFill && !fills.some(fill => fill.id === requiredFillId)) failures.push('secondary module is missing its content fill');
+  if ((!requiresFill && fills.length > 0) || fills.length > 1 || fills.some(fill =>
+    fill.id !== requiredFillId || !encloses(shell?.vp, fill.vp) || !sameBounds(fill.vp, clip?.vp) ||
     !paintedBehind(shell, fill) || !paintedBehind(fill, clip) ||
     fill.hitTestBehavior !== 'HitTestMode.None' || String(fill.raw.attributes.enabled) !== 'false')) {
     failures.push('unexpected, overlapping, interactive, or misplaced secondary fill');

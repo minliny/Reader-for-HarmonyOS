@@ -122,6 +122,7 @@ const PORTS_STUBS: Record<string, string> = {
       return { fill: "fill:" + layer + ":" + scheme + ":" + mode, outline: "outline:" + layer };
     }
   `,
+  '/ReaderLayoutInvariantSignals': 'export const READER_LAYOUT_DEBUG_BUILD = false; export const READER_LAYOUT_INPUT_SUBTREE_BLOCKED = "readerLayoutInputSubtreeBlocked";',
   '/ReaderPanelFrame': 'export class ReaderPanelFrame { constructor() {} }',
   '/ReaderPostLayoutFrame': 'export class ReaderPostLayoutFrame { constructor(context, callback) { this.context = context; this.callback = callback; } }',
   '/ReaderTokens': 'export const TOK_BORDER_W = 1;',
@@ -728,6 +729,51 @@ test('QuickHome consumes narrowed document, directory entries and brightness fra
   mutable.runtimeTicket = 2;
   owner.syncProgressInput();
   assert.equal(paint.progressInputRevision, afterResumed + 1);
+});
+
+test('QuickHome brightness rejects input when the retained rail is effectively invisible', () => {
+  const { owner, geometry, calls, mutable } = quickHomeHarness();
+  for (const opacity of [0, 0.005, 0.01]) {
+    geometry.brightnessFrame = () => ({ height: 180, opacity });
+    assert.equal(owner.brightnessInputEnabled(), false, `rail opacity ${opacity}`);
+    owner.toggleAutomaticBrightness();
+  }
+  assert.deepEqual(calls.intents, []);
+
+  geometry.brightnessFrame = () => ({ height: 180, opacity: 1 });
+  mutable.location = { level: 'secondary', module: 'autoPage', directoryTab: 'directory', form: 'quick' };
+  assert.equal(owner.brightnessInputEnabled(), false);
+  owner.toggleAutomaticBrightness();
+  assert.deepEqual(calls.intents, []);
+
+  mutable.location = { level: 'home', module: 'directory', directoryTab: 'directory', form: 'quick' };
+  assert.equal(owner.brightnessInputEnabled(), true);
+  owner.toggleAutomaticBrightness();
+  assert.deepEqual(calls.intents, [{ kind: 'brightnessAuto' }]);
+});
+
+test('QuickHome gates native seek and quick actions while the reading menu covers the home controls', () => {
+  const { owner, mutable, calls } = quickHomeHarness();
+  assert.equal(owner.canSeekProgress(), true);
+
+  mutable.menuVisible = true;
+  assert.equal(owner.canSeekProgress(), false);
+  assert.equal(owner.progressSeekAvailable(), true);
+  owner.activateQuickAction('directory');
+  owner.activateQuickAction('search');
+  owner.activateQuickAction('replace');
+  assert.equal(calls.directory, 0);
+  assert.equal(calls.search, 0);
+  assert.deepEqual(calls.intents, []);
+
+  mutable.menuVisible = false;
+  mutable.temporaryLayer = 'moreMenu';
+  assert.equal(owner.canSeekProgress(), false);
+  assert.equal(owner.progressSeekAvailable(), true);
+  mutable.temporaryLayer = '';
+  assert.equal(owner.canSeekProgress(), true);
+  owner.activateQuickAction('directory');
+  assert.equal(calls.directory, 1);
 });
 
 test('legacy QuickHome environment with full layout/frame and mutable directory entries cannot drive the real owner', () => {

@@ -748,11 +748,28 @@ test('QuickHome wires accessible brightness actions, bounded chapter-step and bo
   assert.match(bookmarkRegion.y, /readerControlBookmarkPillHitBounds/);
   assert.match(bookmarkRegion.height, /readerControlBookmarkPillHitBounds/);
 
+  const [cardRoot] = componentAttributes(method(card, 'build'), 'Column');
+  assert.equal(cardRoot.attributes.get('hitTestBehavior')?.getText(),
+    'this.inputEnabled ? HitTestMode.Default : HitTestMode.BLOCK_DESCENDANTS');
+  assert.equal(cardRoot.attributes.get('enabled'), undefined);
+  const actionsBuilder = findNodes(quickHome,
+    node => ts.isFunctionDeclaration(node) && node.name?.text === 'ReaderControlQuickHomeActions')[0];
+  const [actionsRow] = componentAttributes(actionsBuilder, 'Row');
+  assert.equal(actionsRow.attributes.get('hitTestBehavior')?.getText(),
+    '$$.quick.progressInputEnabled() ? HitTestMode.Default : HitTestMode.BLOCK_DESCENDANTS');
+  assert.equal(actionsRow.attributes.get('enabled'), undefined);
+  const host = source('features/reading/ui/ReaderControlPanelHost');
+  const chapterProgress = findNodes(method(host, 'chapterProgress'),
+    node => (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+      node.expression.getText() === 'ReaderControlChapterProgressCard')[0];
+  assert.ok(chapterProgress);
+  assert.equal(nodeProperties(chapterProgress.arguments[0]).inputEnabled, 'this.quickHome.progressInputEnabled()');
+
   const [slider] = componentAttributes(method(card, 'progressRow'), 'Slider');
   assert.ok(slider);
   assert.equal(slider.attributes.get('enabled')?.getText(), 'this.sliderEnabled');
   assert.equal(slider.attributes.get('hitTestBehavior')?.getText(),
-    'this.sliderEnabled && !this.menuOccludesActions ? HitTestMode.Default : HitTestMode.None');
+    'this.sliderEnabled ? HitTestMode.Default : HitTestMode.None');
 });
 
 test('Directory wires editingHost, 6vp-deducted catalog height, tab/back editor dismissal, and preserves locate behavior', () => {

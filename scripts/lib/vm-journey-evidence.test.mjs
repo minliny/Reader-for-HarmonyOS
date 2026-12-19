@@ -1,6 +1,17 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { journeyFocusWindow, layoutReceiptProblem, nativeInputMethodVisible, sizeBudgetReceiptProblem } from './vm-journey-evidence.mjs';
+import { journeyFocusWindow, layoutReceiptProblem, matchesVmEnvironment, nativeInputMethodVisible, sizeBudgetReceiptProblem,
+  vmJourneyMatrix } from './vm-journey-evidence.mjs';
+
+test('matrix requires the provisioned 1.75x font size and narrow window', () => {
+  const [profile] = vmJourneyMatrix({ 'font-scale': '1.75', window: 'narrow' });
+  const environment = { fontScale: 1.75, widthVp: 320, heightVp: 708, reducedMotion: false, material: 'native' };
+  assert.deepEqual(matchesVmEnvironment(profile, { scheme: 'day', environment }), []);
+  assert.deepEqual(matchesVmEnvironment(profile, { scheme: 'day', environment: { ...environment, fontScale: 1.6 } }),
+    ['系统字号需要对应配置的 VM 或真机']);
+  assert.deepEqual(matchesVmEnvironment(profile, { scheme: 'day', environment: { ...environment, widthVp: 365.7 } }),
+    ['窗口尺寸需要对应配置的 VM 或真机']);
+});
 
 test('an input method window is detected independently of the Reader window', () => {
   const reader = { attributes: { bundleName: 'io.reader.minliny', abilityName: 'EntryAbility' } };

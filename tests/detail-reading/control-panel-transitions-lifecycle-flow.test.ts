@@ -103,7 +103,7 @@ const CONTROL_PANEL_HOST_STUBS: Record<string, string> = {
   `,
   '/HarmonyCapabilityProbe': 'export const readerHarmonyCapabilities = {};',
   '/ReaderAppColors': 'export function readerAppColor() { return "#000000"; }',
-  '/ReaderLayoutInvariantSignals': 'export const READER_LAYOUT_DEBUG_BUILD = false; export const READER_LAYOUT_INVARIANT_PROPERTY = "";',
+  '/ReaderLayoutInvariantSignals': 'export const READER_LAYOUT_DEBUG_BUILD = false; export const READER_LAYOUT_INVARIANT_PROPERTY = ""; export const READER_LAYOUT_INPUT_SUBTREE_BLOCKED = "readerLayoutInputSubtreeBlocked";',
   '/ReaderMotionPolicy': `
     export function readerMotionAnimateParam() { return { duration: 0, curve: {} }; }
     export function readerMotionReducedFadeParam() { return { duration: 0, curve: {} }; }
@@ -151,6 +151,7 @@ const CONTROL_PANEL_HOST_STUBS: Record<string, string> = {
     export class ReaderControlHeaderScene { constructor() {} }
   `,
   '/ReaderControlLayout': `
+    export { readerControlActorVisible } from '${new URL('../../entry/src/main/ets/features/reading/ui/ReaderControlLayout.ts?actor-visibility', import.meta.url).href}';
     export const READER_CONTROL_HOME_SECTION_GAP = 0;
     export const READER_CONTROL_MOTION_NAVIGATION_HEIGHT = 0;
     export function readerControlHasFullContentSurface() { return false; }

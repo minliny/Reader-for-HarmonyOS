@@ -47,6 +47,7 @@ registerStrictHarmonyHooks({
       export function readerFrostedInnerSurfaceColor() { return ''; }
       export function readerSurfaceLayerSpec() { return { fill: '', outline: '' }; }
     `,
+    '/ReaderLayoutInvariantSignals': 'export const READER_LAYOUT_DEBUG_BUILD = false; export const READER_LAYOUT_INPUT_SUBTREE_BLOCKED = "readerLayoutInputSubtreeBlocked";',
     '/ReaderPanelFrame': 'export class ReaderPanelFrame { constructor() {} }',
     '/ReaderAppColors': 'export function readerAppColor() { return "#000000"; }',
     '/ReaderActionIconResources': 'export function readerUiSymbol(name) { return name; }',

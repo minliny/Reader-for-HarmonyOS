@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { applyVmJourneyProfile, journeySupportedDimensions, journeys } from './lib/vm-journey-cases.mjs';
 import { auditDumpLayout } from './lib/layout-size-budget-audit.mjs';
@@ -77,7 +78,7 @@ function buttonLabels(node) {
   });
 }
 
-function matchingNodes(root, selector) {
+export function matchingNodes(root, selector) {
   const scopes = [selector.within].flat().filter(scope => scope !== undefined);
   const nodes = nativeNodes(root);
   const scopeChecks = scopes.map(scope => {
@@ -348,6 +349,13 @@ async function runJourney(id, run, candidate, options, outputDir, profile, relat
     keyboardVisible: () => keyboardVisible,
     scheme: () => sample?.scheme,
     environment: () => sample?.environment,
+    scrollPosition: selector => {
+      const [viewport] = matchingNodes(root, selector);
+      if (!viewport) return undefined;
+      // Include clipped descendant frames and labels so recycled rows also count as movement.
+      return JSON.stringify(nativeNodes(root).filter(node => node.parents.includes(viewport.attrs))
+        .map(({ attrs, bounds }) => [attrs.type, attrs.id, attrs.originalText || attrs.text, bounds]));
+    },
     density: () => sampleDensity,
     visibleFrame: selector => {
       const matches = matchingNodes(root, selector);
@@ -586,7 +594,7 @@ async function main() {
   } });
   if (values.help) {
     console.log('Usage: node scripts/vm-journeys.mjs (--all | --journey J1 ...) --manifest /path --deployment /path --hdc /path --target <discovered remote target> --output-dir /new/path [--product-profile l0|extended]');
-    console.log('Matrix axes (comma-separated combinations): --material native,performance --motion standard,reduced --scheme day,night --reading-mode paged,continuous --font-scale actual,1.6,2.0 --window actual,portrait,landscape,narrow');
+    console.log('Matrix axes (comma-separated combinations): --material native,performance --motion standard,reduced --scheme day,night --reading-mode paged,continuous --font-scale actual,1.3,1.6,1.75,2.0 --window actual,portrait,landscape,narrow');
     console.log('The remote VM probe observes system font scale and window size. Provision these settings externally or validate them on a physical device. Use --dry-run to expand the selected combinations.');
     return;
   }
@@ -662,4 +670,6 @@ async function main() {
   if (results.some(result => result.status !== 'PASS')) process.exitCode = 1;
 }
 
-main().catch(error => { console.error(error.message); process.exitCode = 1; });
+if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+  main().catch(error => { console.error(error.message); process.exitCode = 1; });
+}

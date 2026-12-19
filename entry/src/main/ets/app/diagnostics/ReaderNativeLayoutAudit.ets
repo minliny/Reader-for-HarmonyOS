@@ -8,7 +8,7 @@ import { readerInteractiveSafeBottom, readerStableInteractiveSafeTop, readerStab
   from '../../ui/foundation/ReaderWindowMetrics';
 import type { LayoutInvariantNode, LayoutInvariantRect, LayoutInvariantTag } from '../../ui/layout/LayoutInvariantEvaluator';
 import type { LayoutAuditPlacement, LayoutInvariantSurfaceHint } from '../../ui/layout/LayoutInvariantTypes';
-import { READER_LAYOUT_CLOSE_CONTROL, READER_LAYOUT_FOOTER, READER_LAYOUT_NATIVE_MATERIAL,
+import { READER_LAYOUT_CLOSE_CONTROL, READER_LAYOUT_FOOTER, READER_LAYOUT_INPUT_SUBTREE_BLOCKED, READER_LAYOUT_NATIVE_MATERIAL,
   READER_LAYOUT_READING_PAPER, READER_LAYOUT_ROTATION_ENVELOPE, READER_LAYOUT_SURFACE_HINT }
   from '../../ui/foundation/ReaderLayoutInvariantSignals';
 import { inspectReaderNativeMaterialPaint, type ReaderNativeMaterialAttributes } from '../../ui/layout/ReaderNativeMaterialPaint';
@@ -46,6 +46,7 @@ export interface ReaderNativeLayoutParent {
   bounds?: LayoutInvariantRect;
   scrollClip: boolean;
   suppressInput: boolean;
+  inputSubtreeDisabled: boolean;
   insideDock: boolean;
   insideSystemTabs?: boolean;
 }
@@ -105,6 +106,7 @@ const NATIVE_FEATURES: ReaderNativeFeatureSpec[] = [
 ];
 
 function hitMode(value?: string | number): LayoutAuditHitTest | undefined {
+  if (value === HitTestMode.BLOCK_DESCENDANTS || value === 'HitTestMode.BlockDescendants') return 'block-descendants';
   if (value === HitTestMode.None || value === 'HitTestMode.None') return 'none';
   if (value === HitTestMode.Block || value === 'HitTestMode.Block') return 'block';
   if (value === HitTestMode.Default || value === 'HitTestMode.Default') return 'default';
@@ -318,8 +320,11 @@ export class ReaderNativeLayoutAudit {
     const key = nativeId > 0 ? nativeId.toString() : `anon-${++this.serial}`;
     const attrs = nativeInspector(node, nativeId);
     const interactive = INTERACTIVE_TYPES.includes(type) || bool(attrs?.clickable) === true;
-    const behavior = hitMode(attrs?.hitTestBehavior) ?? (interactive && attrs !== undefined &&
-      attrs.hitTestBehavior === undefined ? 'default' : undefined);
+    const nativeMode = hitMode(attrs?.hitTestBehavior);
+    const subtreeBlocked = nativeMode === 'default' &&
+      nativeBooleanProperty(node, READER_LAYOUT_INPUT_SUBTREE_BLOCKED);
+    const behavior: LayoutAuditHitTest | undefined = subtreeBlocked ? 'block-descendants' :
+      nativeMode ?? (interactive && attrs !== undefined && attrs.hitTestBehavior === undefined ? 'default' : undefined);
     const enabled = bool(attrs?.enabled) ?? (interactive && attrs !== undefined && attrs.enabled === undefined ? true : undefined);
     const paintLayer = Number(attrs?.zIndex);
     const surfaceHint = id.length > 0 || type === 'Column' ? nativeSurfaceHint(node) : undefined;
@@ -337,6 +342,7 @@ export class ReaderNativeLayoutAudit {
       clip, nonScrollClip, scrollClip, opacity, interactive, enabled, hitTest: behavior,
       zIndex: Number.isFinite(paintLayer) ? paintLayer : undefined,
       inputAdmissionSuppressed: parent?.suppressInput === true,
+      inputSubtreeDisabled: parent?.inputSubtreeDisabled === true,
       closeAction: interactive && (/(?:^|[-:])(close|cancel|collapse)(?:[-:]|$)/.test(id) ||
         attrs?.accessibilityText === '关闭' || attrs?.accessibilityText === '取消' || attrs?.accessibilityText === '收起' ||
         nativeBooleanProperty(node, READER_LAYOUT_CLOSE_CONTROL)),
@@ -462,6 +468,15 @@ export class ReaderNativeLayoutAudit {
       insetLeft, insetRight, maxChildGap, viewportWidth: viewport?.width };
     if (specId === 'source-filter-block') {
       measurement.filterTexts = this.filterTexts(node);
+    } else if (specId === 'settings-two-line-row') {
+      const labels = this.descendants(node.key).filter((child: LayoutInvariantNativeNode): boolean =>
+        child.type === 'Text' && child.opacity >= .1 && hasArea(child.bounds));
+      if (labels.length === 2 && labels[0].parentKey === labels[1].parentKey) {
+        labels.sort((left: LayoutInvariantNativeNode, right: LayoutInvariantNativeNode): number =>
+          (left.bounds as LayoutInvariantRect).y - (right.bounds as LayoutInvariantRect).y);
+        measurement.titleText = labels[0].bounds;
+        measurement.subtitleText = labels[1].bounds;
+      }
     } else if (specId === 'detail-preview-row' || specId === 'detail-reading-card' || specId === 'detail-reading-card-progress') {
       const titleId = specId === 'detail-preview-row' ?
         node.id.replace('reader-detail-preview-latest:', 'reader-detail-latest-title:') : 'reader-detail-reading-title';
@@ -652,7 +667,7 @@ export class ReaderNativeLayoutAudit {
     const expectDock = route === 'detail' ||
       route === 'bookshelfMultiSelect' ||
       (compactViewport && (route === 'bookshelf' || route === 'discover' || settingsHomeVisible));
-    return { viewport, safeViewport, nodes: this.nodes, complete, dockBounds, expectDock,
+    return { route, viewport, safeViewport, nodes: this.nodes, complete, dockBounds, expectDock,
       readingPaletteChecks, readingPaletteSource: paper === undefined ? appScheme : `${appScheme}/${paper.id}`,
       readingPaperEvidenceMissing: visibleTextReader && paper === undefined,
       surfaces: this.surfaces(safeViewport, viewport), density: this.density(viewport), features: this.features() };

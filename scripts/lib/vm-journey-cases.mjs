@@ -33,6 +33,7 @@ const downloadManagement = { id: /^reader-bookshelf-more-action-.*::downloads$/,
 const readingStage = id('reader-reading-stage');
 const readerDirectory = id('reader-control-entry-directory');
 const readerDirectoryContent = id('reader-control-module-directory');
+const readerChapterList = { type: 'List', within: readerDirectoryContent };
 const switchSource = { id: /^reader-source-trigger:.*"detail-source"\]$/, enabled: 'true' };
 const sourceA = id(/^reader-source-trigger:.*novel-a\.reader-journeys\.invalid.*"detail-source"\]$/);
 const sourceB = id(/^reader-source-trigger:.*novel-b\.reader-journeys\.invalid.*"detail-source"\]$/);
@@ -129,9 +130,23 @@ export async function applyVmJourneyProfile(ui) {
   ui.assertProfile();
 }
 
-async function reveal(ui, selector, scroll, name, direction = 'up', swipeOptions) {
-  for (let attempt = 0; attempt < 4 && !ui.has(selector); attempt += 1) {
-    await ui.swipe(`滚动${name}定位目标（${attempt + 1}）`, scroll, direction, { all: [scroll] }, swipeOptions);
+async function reveal(ui, selector, scroll, name, directions = 'up', swipeOptions) {
+  const targets = [selector].flat();
+  const found = () => targets.every(target => ui.has(target));
+  if (found()) return;
+  const budget = Math.ceil(4 * Math.max(1, ui.environment()?.fontScale ?? 1));
+  let limit = budget;
+  for (const direction of [directions].flat()) {
+    const attempts = limit;
+    limit = budget;
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      const before = ui.scrollPosition(scroll);
+      await ui.swipe(`滚动${name}定位目标（${attempt + 1}）`, scroll, direction, { all: [scroll] }, swipeOptions);
+      if (found()) return;
+      if (before !== undefined && ui.scrollPosition(scroll) === before) break;
+      // A reverse scan must traverse the distance already covered before looking farther.
+      limit += 1;
+    }
   }
 }
 
@@ -166,9 +181,8 @@ export async function checkPublicSourceReport(ui, description, sourceName) {
   });
 }
 
-async function revealShelfItem(ui, selector, name = '书架列表') {
-  if (!ui.has(selector)) await reveal(ui, selector, shelfViewport, name, 'up');
-  if (!ui.has(selector)) await reveal(ui, selector, shelfViewport, name, 'down');
+function revealShelfItem(ui, selector, name = '书架列表') {
+  return reveal(ui, selector, shelfViewport, name, ['up', 'down']);
 }
 
 const BUILT_IN_FONT_SLOTS = ['system', 'serif', 'sans', 'kai', 'fangSong', 'mono', 'sourceHanSerif', 'lxgwWenKai'];
@@ -282,10 +296,9 @@ async function openLocalReader(ui) {
 
 async function openReadingDirectory(ui) {
   await controls(ui, 'directory');
-  if (!ui.has(chapterRow(SECOND_LOCAL_CHAPTER)) || !ui.has(chapterRow(THIRD_LOCAL_CHAPTER))) {
-    await reveal(ui, chapterRow(SECOND_LOCAL_CHAPTER), readerDirectoryContent, '目录列表', 'down');
-  }
-  await ui.wait('确认目录显示真实公开章节', { route: 'reading', all: [chapterRow(SECOND_LOCAL_CHAPTER), chapterRow(THIRD_LOCAL_CHAPTER)] });
+  const anchors = [chapterRow(SECOND_LOCAL_CHAPTER), chapterRow(THIRD_LOCAL_CHAPTER)];
+  await reveal(ui, anchors, readerChapterList, '目录列表', ['up', 'down']);
+  await ui.wait('确认目录显示真实公开章节', { route: 'reading', all: anchors });
 }
 
 const chapterRow = title => ({ text: title, within: [readerDirectoryContent, { type: 'ListItem' }] });
@@ -624,14 +637,22 @@ export const journeys = {
     await openShelfMore(ui);
     const novelRow = { id: /^reader-download:book-title:.*ReaderShelfNovel/, enabled: 'true' };
     const downloadFilter = id('reader-download:filter');
+    // The Button owns the spoken label. DumpLayout preserves its visual Text as originalText.
+    const statusChips = [
+      ['all', '全部状态'], ['active', '下载中'], ['saved', '已下载'], ['missing', '未下载'],
+    ].map(([state, label]) => ({
+      type: 'Text', originalText: label,
+      within: { type: 'Button', id: `reader-download:filter-${state}`, enabled: 'true', clickable: 'true' },
+    }));
     await ui.tap('从书架进入下载管理', downloadManagement, {
       route: 'downloads', all: [text('下载管理'), novelRow, downloadFilter], modalOpen: false, screenCapture: true, requiredRules: ['R12', 'R13'],
     });
     await ui.tap('打开下载状态筛选', downloadFilter, {
-      route: 'downloads', all: [text('筛选'), text('全部状态')], modalOpen: true, requiredRules: ['R9', 'R10'],
+      route: 'downloads', all: [text('筛选'), ...statusChips], modalOpen: true, requiredRules: ['R9', 'R10'],
     });
     await ui.key('关闭下载筛选后恢复列表交互', 'Back', {
-      route: 'downloads', all: [novelRow, downloadFilter], none: [text('全部状态')], modalOpen: false,
+      route: 'downloads', all: [novelRow, downloadFilter],
+      none: statusChips.map(chip => id(chip.within.id)), modalOpen: false,
     });
     await ui.tap('打开在线小说的章节下载列表', novelRow, {
       route: 'downloads', all: [text('章节下载'), text(FIRST_REMOTE_CHAPTER), text(SECOND_REMOTE_CHAPTER)],
@@ -710,6 +731,10 @@ export const journeys = {
     await ui.tap('关闭漫画换源抽屉并恢复原阅读工具栏', switchClose, mangaToolbar);
     await ui.tap('使用恢复后的工具栏再次打开漫画换源', mangaSwitch, mangaPicker);
     await ui.key('系统返回关闭再次打开的抽屉', 'Back', mangaToolbar);
+    await ui.key('再次返回收起工具栏，仍停留在漫画正文', 'Back', {
+      route: 'reading', all: [mangaStage, { type: 'ListItem', within: mangaStage }],
+      none: [id(mangaSwitch.id), mangaPosition, switchClose], modalOpen: false,
+    });
     await ui.key('退出漫画阅读并返回漫画详情', 'Back', {
       route: 'detail', all: [text(COMIC), readBook], modalOpen: false,
     });

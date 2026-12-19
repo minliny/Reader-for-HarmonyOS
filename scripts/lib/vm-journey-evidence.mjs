@@ -48,7 +48,7 @@ export const supportedVmDimensions = {
   motion: { values: ['standard', 'reduced'], control: 'Reader settings', observe: 'effective motion preference' },
   scheme: { values: ['day', 'night'], control: 'Reader settings', observe: 'effective App scheme' },
   readingMode: { values: ['paged', 'continuous'], control: 'reading settings', observe: 'native stage identity' },
-  fontScale: { values: ['actual', '1.3', '1.6', '2.0'], control: 'requires provisioned VM or physical device', observe: 'native metrics' },
+  fontScale: { values: ['actual', '1.3', '1.6', '1.75', '2.0'], control: 'requires provisioned VM or physical device', observe: 'native metrics' },
   window: { values: ['actual', 'portrait', 'landscape', 'narrow', 'tablet'], control: 'requires provisioned VM or physical device', observe: 'native metrics' },
 };
 

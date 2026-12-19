@@ -389,15 +389,14 @@ export struct ReaderOptionGroup {
   @Builder
   private chipsRow() {
     if (this.compact) {
+      // Each chip already includes its group context in its accessible label.
       Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,
         space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(6) } }) {
         ForEach(this.choices, (choice: ReaderOptionChoice): void => {
           this.compactChipButton(choice);
         }, (choice: ReaderOptionChoice): string => choice.id);
       }
-      .width(this.controlWidth > 0 ? this.controlWidth : '100%')
-      .accessibilityGroup(true)
-      .accessibilityText(this.groupAccessibilityLabel);
+      .width(this.controlWidth > 0 ? this.controlWidth : '100%');
     } else if (this.isStacked()) {
       Column({ space: OPTION_STACKED_GAP }) {
         ForEach(this.stackedRows(), (row: StackedOptionSlot[], rowIndex: number): void => {

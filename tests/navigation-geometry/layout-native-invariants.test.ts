@@ -27,14 +27,15 @@ function panel(overrides: Partial<LayoutInvariantSurfaceAudit> = {}): LayoutInva
     naturalHeight: 120, ...overrides };
 }
 
-function gate(overrides: Partial<LayoutInvariantNativeSample> = {}, fontScale: number = 1) {
+function gate(overrides: Partial<LayoutInvariantNativeSample> = {}, fontScale: number = 1, modalOpen: boolean = true,
+  invariantNodes: LayoutInvariantNode[] = []) {
   const native = { viewport, safeViewport, nodes: [leaf('Text', 'title', rect(50, 50, 120, 22)),
     leaf('Image', 'cover-icon', rect(60, 80, 16, 16)), leaf('Button', 'done', rect(60, 200, 44, 44))],
     complete: true, dockBounds: [rect(0, 518, 320, 54)], expectDock: true, surfaces: [panel()],
     density: [{ id: 'search-lane', specId: 'library-search-lane', bounds: rect(0, 80, 320, 48), contentBounds: rect(20, 84, 280, 40) }],
     features: [{ id: 'transport', state: 'pass' as const, detail: 'toggle and peers visible' }], ...overrides };
-  return evaluateLayoutAndNativeInvariants({ safeTopVp: 30, fontScale, nodes: [], scanComplete: native.complete,
-    requiresHeader: false, requiresControl: false, requiresFirstContent: false, modalOpen: true, recoveryPending: false,
+  return evaluateLayoutAndNativeInvariants({ safeTopVp: 30, fontScale, nodes: invariantNodes, scanComplete: native.complete,
+    requiresHeader: false, requiresControl: false, requiresFirstContent: false, modalOpen, recoveryPending: false,
     checkRecovery: false, native });
 }
 
@@ -49,6 +50,54 @@ test('independent evidence observes R8–R14 in order', () => {
 test('R8 detects a bottom action that enters the gesture band', () => {
   assert.deepEqual(gate({ dockBounds: [rect(0, 530, 320, 54)] }).violations.map(issue => issue.rule), ['R8']);
   assert.deepEqual(gate({ dockBounds: [], expectDock: true }).missing, ['R8:footer-bounds']);
+});
+
+test('R8 requires the detail dock until an active modal covers detail', () => {
+  const detail = { route: 'detail', dockBounds: [], expectDock: true };
+  assert.ok(gate(detail, 1, false).missing.includes('R8:footer-bounds'));
+  const drawer: LayoutInvariantNode = {
+    tag: { role: 'modal-overlay', id: 'source-switch:121', active: true }, opacity: 1, bounds: viewport,
+  };
+  const unrelated = { ...drawer, tag: { ...drawer.tag, id: 'detail-overflow:122' } };
+  assert.ok(gate(detail, 1, true, [unrelated]).missing.includes('R8:footer-bounds'));
+  assert.ok(!gate(detail, 1, true, [drawer]).missing.includes('R8:footer-bounds'));
+  assert.ok(gate({ ...detail, route: 'bookshelfMultiSelect' }, 1, true, [drawer]).missing.includes('R8:footer-bounds'));
+  assert.ok(gate({ ...detail, dockBounds: [rect(0, 530, 320, 54)] }, 1, true, [drawer])
+    .violations.some(issue => issue.rule === 'R8'));
+});
+
+test('R12 admits one additional subtitle line only with measured large-type reflow', () => {
+  const row = (height: number, scale: number, subtitleLines: number) => gate({
+    density: [{ id: 'reader-settings-general', specId: 'settings-two-line-row',
+      bounds: rect(16, 100, 288, height), contentBounds: rect(16, 100, 288, height),
+      titleText: rect(56, 106, 210, 21 * scale), subtitleText: rect(56, 108 + 21 * scale, 210, 18 * scale * subtitleLines) }],
+  }, scale).violations.filter(issue => issue.rule === 'R12');
+  assert.equal(row(62, 1, 1).length, 0);
+  assert.equal(row(63, 1, 1).length, 1);
+  assert.equal(row(128, 2, 2).length, 0);
+  assert.equal(row(128, 2, 1).length, 1);
+  assert.equal(row(135, 2, 2).length, 1);
+  assert.equal(row(165, 2, 3).length, 1);
+});
+
+test('R13 detects a transparent default container intercepting a lower Stack branch', () => {
+  const area = rect(210, 240, 84, 120);
+  const target = leaf('Button', 'next-chapter', rect(230, 260, 44, 44), { parentKey: 'dock', parentType: 'Stack' });
+  const carrier = leaf('Stack', 'rail-slot', area,
+    { parentKey: 'dock', parentType: 'Stack', opacity: 0, hitTest: 'none' });
+  const cover = leaf('Column', 'rail-inner', area,
+    { parentKey: carrier.key, parentType: 'Stack', opacity: 0, inputAdmissionSuppressed: true });
+  const issues = (nodes: LayoutInvariantNativeNode[]) => gate({ nodes }).violations.filter(issue => issue.rule === 'R13');
+  assert.deepEqual(issues([target, carrier, cover]).map(issue => issue.nodeId), ['next-chapter']);
+  assert.deepEqual(issues([carrier, target, cover]), []);
+  assert.deepEqual(issues([target, { ...carrier, hitTest: 'transparent' }, cover]), []);
+  assert.deepEqual(issues([target, carrier, { ...cover, enabled: false }]), []);
+  assert.deepEqual(issues([target, carrier, { ...cover, hitTest: 'none' }]), []);
+  assert.deepEqual(issues([target, carrier, { ...cover, bounds: rect(100, 240, 100, 120) }]), []);
+  assert.deepEqual(issues([target, { ...carrier, enabled: false }, { ...cover, inputSubtreeDisabled: true }]), []);
+  const clippedTarget = { ...target, scrollClip: true, clip: rect(210, 220, 84, 45) };
+  const outsideClip = { ...cover, bounds: rect(220, 270, 60, 36) };
+  assert.deepEqual(issues([clippedTarget, carrier, outsideClip]), []);
 });
 
 test('R9 fails clipped short rows and missing close, but admits a reachable long scrolling list', () => {

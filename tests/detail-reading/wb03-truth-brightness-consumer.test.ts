@@ -34,6 +34,7 @@ const STUBS: Record<string, string> = {
       return { fill: "fill:" + kind + ":" + scheme + ":" + mode, outline: "outline:" + kind };
     }
   `,
+  '/ReaderLayoutInvariantSignals': 'export const READER_LAYOUT_DEBUG_BUILD = false; export const READER_LAYOUT_INPUT_SUBTREE_BLOCKED = "readerLayoutInputSubtreeBlocked";',
   '/ReaderPanelFrame': 'export class ReaderPanelFrame { constructor() {} }',
   '/ReaderActionIconResources': `
     export function readerMoreSymbol() { return "more"; }

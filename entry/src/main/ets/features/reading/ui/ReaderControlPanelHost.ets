@@ -4,7 +4,7 @@ import { resolveReaderCustomSurfacePaint, type ReaderCustomSurfacePaint, type Re
 import { readerHarmonyCapabilities } from '../../../common/HarmonyCapabilityProbe';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
-import { READER_LAYOUT_DEBUG_BUILD } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
+import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_INPUT_SUBTREE_BLOCKED } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
 import { readerMotionAnimateParam, readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { readerAnimatePress, readerPressPointer } from '../../../ui/foundation/ReaderPressMotion';
 import { TOK_RADIUS_XL } from '../../../ui/foundation/ReaderTokens';
@@ -31,6 +31,7 @@ import { READER_CONTROL_HEADER_TOUCH_SIZE, ReaderControlHeaderChrome,
 import {
   READER_CONTROL_HOME_SECTION_GAP,
   READER_CONTROL_MOTION_NAVIGATION_HEIGHT,
+  readerControlActorVisible,
   readerControlHasFullContentSurface,
   readerControlHasQuickContentSurface,
   resolveReaderControlMoreSheetBudget,
@@ -787,7 +788,8 @@ export struct ReaderControlPanel {
     }.width($$.frame.content.width).height($$.frame.content.height)
       .position({ x: $$.frame.content.x, y: $$.frame.content.y })
       .borderRadius(Math.max(0, TOK_RADIUS_XL - $$.frame.content.x)).clip(true)
-      .id($$.direct ? 'reader-control-direct-sheet-content-clip' : 'reader-control-motion-content-clip')
+      .id($$.direct ? 'reader-control-direct-sheet-content-clip' : $$.frame.progress >= 0.5
+        ? 'reader-control-motion-full-content-clip' : 'reader-control-motion-content-clip')
       .opacity($$.direct ? 1 : $$.frame.content.opacity)
       .hitTestBehavior(this.surfaceActive($$.direct) && this.motion.contentInputEnabled() ? HitTestMode.Default : HitTestMode.None)
   }
@@ -863,20 +865,27 @@ export struct ReaderControlPanel {
 
   @Builder
   private BaseDockControls($$: ReaderPanelFrameProps) {
-    Stack({ alignContent: Alignment.TopStart }) { ReaderControlBrightnessRail({ quick: this.quickHome }) }
-      .width($$.frame.brightness.width).height($$.frame.brightness.height)
-      .position({ x: $$.frame.brightness.x, y: $$.frame.brightness.y })
-      .clip(true)
-      .opacity($$.frame.brightness.opacity)
-      .hitTestBehavior(this.surfaceActive(false) && this.currentFacts().geometry.temporary.layer === '' &&
-        $$.frame.brightness.opacity > 0 ? HitTestMode.Default : HitTestMode.None)
-    Stack({ alignContent: Alignment.TopStart }) { this.moduleNavBar() }
-      .width($$.frame.navigation.width).height($$.frame.navigation.height).position({ x: $$.frame.navigation.x, y: $$.frame.navigation.y })
-      .opacity($$.frame.navigation.opacity)
-      .accessibilityLevel(!this.topBarOwner.menuVisible() && !this.motion.hasCurrentModalInput() && $$.frame.navigation.opacity > 0
-        ? 'auto' : 'no-hide-descendants')
-      .hitTestBehavior(this.motion.navigationInputEnabled() && $$.frame.navigation.opacity > 0
-        ? HitTestMode.Default : HitTestMode.None)
+    // HitTestMode.None on a carrier still lets its children participate in hit testing.
+    if (readerControlActorVisible($$.frame.brightness.opacity)) {
+      Stack({ alignContent: Alignment.TopStart }) { ReaderControlBrightnessRail({ quick: this.quickHome }) }
+        .width($$.frame.brightness.width).height($$.frame.brightness.height)
+        .position({ x: $$.frame.brightness.x, y: $$.frame.brightness.y })
+        .clip(true)
+        .opacity($$.frame.brightness.opacity)
+        .hitTestBehavior(this.quickHome.brightnessInputEnabled() ? HitTestMode.Default : HitTestMode.BLOCK_DESCENDANTS)
+        .customProperty(READER_LAYOUT_INPUT_SUBTREE_BLOCKED,
+          READER_LAYOUT_DEBUG_BUILD ? !this.quickHome.brightnessInputEnabled() : undefined)
+    }
+    if (readerControlActorVisible($$.frame.navigation.opacity)) {
+      Stack({ alignContent: Alignment.TopStart }) { this.moduleNavBar() }
+        .width($$.frame.navigation.width).height($$.frame.navigation.height)
+        .position({ x: $$.frame.navigation.x, y: $$.frame.navigation.y })
+        .opacity($$.frame.navigation.opacity)
+        .accessibilityLevel(this.motion.navigationInputEnabled() ? 'auto' : 'no-hide-descendants')
+        .hitTestBehavior(this.motion.navigationInputEnabled() ? HitTestMode.Default : HitTestMode.BLOCK_DESCENDANTS)
+        .customProperty(READER_LAYOUT_INPUT_SUBTREE_BLOCKED,
+          READER_LAYOUT_DEBUG_BUILD ? !this.motion.navigationInputEnabled() : undefined)
+    }
     this.Grip({ frame: $$.frame })
   }
 
@@ -967,7 +976,7 @@ export struct ReaderControlPanel {
       cardHeight: this.quickHome.homeChapterCardHeight(),
       totalChapters: this.currentFacts().document.totalChapters,
       readableChapterPosition: this.currentFacts().document.readableChapterPosition,
-      menuOccludesActions: this.topBarOwner.menuVisible() || this.currentFacts().geometry.temporary.layer !== '',
+      inputEnabled: this.quickHome.progressInputEnabled(),
       previousEnabled: this.quickHome.canStepChapter(-1),
       nextEnabled: this.quickHome.canStepChapter(1),
       actionScope: this.motion.controlActionScope(),
@@ -977,7 +986,7 @@ export struct ReaderControlPanel {
       bookmarkLaneHeight: this.quickHome.bookmarkLaneHeight(),
       bookmarkWidth: this.quickHome.bookmarkPillWidth(),
       bookmarkHeight: this.quickHome.bookmarkPillHeight(),
-      sliderEnabled: this.quickHome.canSeekProgress(),
+      sliderEnabled: this.quickHome.progressSeekAvailable(),
       pageBookmarkStatus: this.currentFacts().document.bookmarks.pageStatus,
       pageBookmarkEnabled: this.currentFacts().document.bookmarks.pageEnabled,
       pageBookmarkState: resolveReaderControlPageBookmarkState(

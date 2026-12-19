@@ -416,8 +416,11 @@ export struct ReaderVmLayoutObserver {
       const childQuery = readerFrameChildQueryRange(firstChildIndex, lastChildIndex, allowedQueries);
       const audit = this.nativeLayoutAudit.record(this.getUIContext(), node, uniqueId, nodeId, nodeType, effectiveOpacity,
         invariantBounds, visit.clip, visit.nonScrollClip, visit.auditParent, firstChildIndex < 0, invariantTag);
-      const suppressInput = visit.auditParent?.suppressInput === true || audit.enabled === false || audit.hitTest === 'none';
-      if (effectiveOpacity === 0 && suppressInput && invariantTag?.role !== 'modal-overlay' && invariantTag?.role !== 'key-control') {
+      // HitTestMode.None applies to this frame. Its children can still intercept a sibling.
+      const inputSubtreeDisabled = visit.auditParent?.inputSubtreeDisabled === true || audit.enabled === false ||
+        audit.hitTest === 'block-descendants';
+      const suppressInput = inputSubtreeDisabled || visit.auditParent?.suppressInput === true || audit.hitTest === 'none';
+      if (effectiveOpacity === 0 && inputSubtreeDisabled && invariantTag?.role !== 'modal-overlay' && invariantTag?.role !== 'key-control') {
         continue;
       }
       // A clipped scroll carrier can retain every generated row in the mounted
@@ -473,7 +476,7 @@ export struct ReaderVmLayoutObserver {
         }
       }
       const auditParent: ReaderNativeLayoutParent = { key: audit.key, type: nodeType, bounds: invariantBounds,
-        scrollClip, suppressInput, insideDock: audit.insideDock === true, insideSystemTabs };
+        scrollClip, suppressInput, inputSubtreeDisabled, insideDock: audit.insideDock === true, insideSystemTabs };
       const childIds: Set<number> = new Set<number>();
       if (childQuery !== undefined) {
         const probeLimit = childQuery.first + allowedQueries - 1;
