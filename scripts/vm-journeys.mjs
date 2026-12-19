@@ -5,7 +5,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { applyVmJourneyProfile, journeySupportedDimensions, journeys } from './lib/vm-journey-cases.mjs';
+import { applyVmJourneyProfile, journeySupportedDimensions, journeys, sourceSwitchJourneys } from './lib/vm-journey-cases.mjs';
 import { auditDumpLayout } from './lib/layout-size-budget-audit.mjs';
 import { renderVisualReview } from './lib/vm-visual-review.mjs';
 import { filterProfilesForJourney, journeyFocusWindow, layoutReports, layoutReceiptProblem, matchesVmEnvironment, matchingTransitions,
@@ -19,7 +19,8 @@ import { candidateIdentity, nativeBounds, normalReaderWindowRoots, sha256 } from
 
 const STEP_MS = 12000;
 const EXTENDED_ONLY_JOURNEYS = new Set(['J7', 'J14']);
-const SOURCE_SWITCH_FIXTURE_JOURNEYS = new Set(['J2', 'J2-reader', 'J2-picker']);
+const availableJourneys = { ...journeys, ...sourceSwitchJourneys };
+const SOURCE_SWITCH_FIXTURE_JOURNEYS = new Set(['J2', ...Object.keys(sourceSwitchJourneys)]);
 const MAX_TRANSPARENT_OPACITY = 0.01;
 const readJson = file => JSON.parse(readFileSync(file, 'utf8'));
 const demand = (condition, message) => { if (!condition) throw Error(message); };
@@ -633,9 +634,9 @@ async function main() {
   demand(productProfile === 'l0' || productProfile === 'extended', 'Invalid --product-profile (expected l0 or extended)');
   demand(Boolean(values.all) !== Boolean(values.journey?.length), 'Select --all or one or more --journey ids');
   const requested = values.all
-    ? Object.keys(journeys).filter(id => !id.startsWith('J2-') && (productProfile !== 'l0' || !EXTENDED_ONLY_JOURNEYS.has(id)))
+    ? Object.keys(journeys).filter(id => productProfile !== 'l0' || !EXTENDED_ONLY_JOURNEYS.has(id))
     : [...new Set(values.journey)];
-  demand(requested.every(id => Object.hasOwn(journeys, id)), 'Unknown journey id');
+  demand(requested.every(id => Object.hasOwn(availableJourneys, id)), 'Unknown journey id');
   if (productProfile === 'l0') {
     const blockedExtended = requested.filter(id => EXTENDED_ONLY_JOURNEYS.has(id));
     demand(blockedExtended.length === 0, `Extended-only journey(s) ${blockedExtended.join(', ')} cannot run under --product-profile l0`);
@@ -679,7 +680,7 @@ async function main() {
       }
       const directory = join(output, relativeDirectory);
       mkdirSync(directory, { recursive: true, mode: 0o700 });
-      const receipt = await runJourney(id, journeys[id], candidate, values, directory, profile, relativeDirectory);
+      const receipt = await runJourney(id, availableJourneys[id], candidate, values, directory, profile, relativeDirectory);
       visualReceipts.push(receipt);
       results.push({ journey: id, profile, relativeDirectory, status: receipt.status, seconds: receipt.seconds,
         environment: receipt.environment, readingMode: receipt.readingMode,

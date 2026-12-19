@@ -643,71 +643,6 @@ export const journeys = {
     });
   },
 
-  async 'J2-reader'(ui) {
-    await openShelfNovelDetail(ui);
-    const bodyA = id(/^reader-source-trigger:.*novel-a\.reader-journeys\.invalid.*"reader-body"\]$/u);
-    const bodyB = id(/^reader-source-trigger:.*novel-b\.reader-journeys\.invalid.*"reader-body"\]$/u);
-    const readerSwitch = enabled(/^reader-source-trigger:.*novel-a\.reader-journeys\.invalid.*"reader-control(?:-short)?"\]$/u);
-    await ui.tap('从未换源的详情进入原源正文', readBook, {
-      route: 'reading', all: [readingStage, bodyA, { ...text(FIRST_REMOTE_CHAPTER), within: readingStage }],
-      modalOpen: false,
-    });
-    await ensureReadingMode(ui);
-    await ui.tap('点正文打开真实阅读控制', readingStage, {
-      route: 'reading', all: [readerSwitch, homeModule],
-    });
-    await ui.tap('从阅读控制打开换源抽屉', readerSwitch, {
-      route: 'reading', all: [switchClose, switchCandidateList], modalOpen: true,
-    });
-    await reveal(ui, switchCandidateB, switchCandidateList, '阅读换源候选');
-    await ui.tap('在阅读页直接发起换源并观察全屏过渡和完成提醒', switchCandidateB, {
-      route: 'reading', all: [readingStage, bodyB, text('书源已切换'),
-        { ...text(FIRST_REMOTE_CHAPTER), within: readingStage },
-        { ...text('ReaderNovelB 验证正文 1。'), within: readingStage }],
-      requireObserved: [id(/^reader-source-progress:/u)],
-      forbidObserved: [id(/^reader-source-detail-switching:/u)],
-      none: [switchClose], modalOpen: false, screenCapture: true,
-    });
-    await ui.key('退出阅读并核查新书源及首章进度真实可读', 'Back', {
-      route: 'detail', all: [sourceB, removeBook, currentSourceName('ReaderNovelB'),
-        { id: 'reader-detail-reading-title', text: FIRST_REMOTE_CHAPTER }],
-      none: [switchClose], modalOpen: false, screenCapture: true,
-    });
-  },
-
-  async 'J2-picker'(ui) {
-    await openShelfNovelDetail(ui);
-    const refresh = enabled(/^reader-source-discovery-action:/u);
-    const stop = { ...refresh, label: '停止' };
-    const recheck = { ...refresh, label: '重查' };
-    const pickerOpen = { route: 'detail', all: [switchClose], modalOpen: true };
-    await ui.tap('打开详情换源并核对顶栏重查动作', switchSource, {
-      ...pickerOpen, all: [switchClose, recheck],
-    });
-    const frame = ui.visibleFrame(recheck);
-    const density = ui.density();
-    if (ui.environment()?.fontScale === 1) {
-      if (frame === undefined || !(density > 0) || Math.abs(frame[3] - frame[1] - 32 * density) > 2) {
-        throw Error('未观察到 32vp 的换源顶栏重查按钮');
-      }
-      ui.note('核对重查的 32vp 原生高度', { frame, density });
-    }
-    await ui.tap('点顶栏重查并确认真的重新开始查找', recheck, {
-      ...pickerOpen, all: [switchClose, stop], screenCapture: true,
-    });
-    await ui.tap('点顶栏停止并核对重查恢复为可用', stop, {
-      ...pickerOpen, all: [switchClose, recheck], none: [stop], screenCapture: true,
-    });
-    await ui.tap('停止后再次点顶栏重查并观察实际查找', recheck, {
-      ...pickerOpen, all: [switchClose, stop], screenCapture: true,
-    });
-    await ui.tap('查找中点关闭并立即恢复详情可操作', switchClose, {
-      route: 'detail', all: [sourceA, switchSource, readBook, removeBook], none: [switchClose],
-      modalOpen: false, screenCapture: true,
-    });
-    ui.externalCoverage('空态和失败态重查、unknown 禁重查', '等待能命中对应真实状态的隔离夹具');
-  },
-
   async J3(ui) {
     await coldShelf(ui);
     await search(ui, NEW_NOVEL, false, true);
@@ -1640,6 +1575,73 @@ export const journeys = {
     });
     ui.externalCoverage('系统备份文档提供方的界面与授权', '本旅程把真实恢复包绑定到隔离 VM 夹具的文档路径');
     ui.externalCoverage('系统分享接收方完成交付', '本旅程只在真正的系统分享面板上验证打开与取消');
+  },
+};
+
+export const sourceSwitchJourneys = {
+  async 'J2-reader'(ui) {
+    await openShelfNovelDetail(ui);
+    const bodyA = id(/^reader-source-trigger:.*novel-a\.reader-journeys\.invalid.*"reader-body"\]$/u);
+    const bodyB = id(/^reader-source-trigger:.*novel-b\.reader-journeys\.invalid.*"reader-body"\]$/u);
+    const readerSwitch = enabled(/^reader-source-trigger:.*novel-a\.reader-journeys\.invalid.*"reader-control(?:-short)?"\]$/u);
+    await ui.tap('从未换源的详情进入原源正文', readBook, {
+      route: 'reading', all: [readingStage, bodyA, { ...text(FIRST_REMOTE_CHAPTER), within: readingStage }],
+      modalOpen: false,
+    });
+    await ensureReadingMode(ui);
+    await ui.tap('点正文打开真实阅读控制', readingStage, {
+      route: 'reading', all: [readerSwitch, homeModule],
+    });
+    await ui.tap('从阅读控制打开换源抽屉', readerSwitch, {
+      route: 'reading', all: [switchClose, switchCandidateList], modalOpen: true,
+    });
+    await reveal(ui, switchCandidateB, switchCandidateList, '阅读换源候选');
+    await ui.tap('在阅读页直接发起换源并观察全屏过渡和完成提醒', switchCandidateB, {
+      route: 'reading', all: [readingStage, bodyB, text('书源已切换'),
+        { ...text(FIRST_REMOTE_CHAPTER), within: readingStage },
+        { ...text('ReaderNovelB 验证正文 1。'), within: readingStage }],
+      requireObserved: [id(/^reader-source-progress:/u)],
+      forbidObserved: [id(/^reader-source-detail-switching:/u)],
+      none: [switchClose], modalOpen: false, screenCapture: true,
+    });
+    await ui.key('退出阅读并核查新书源及首章进度真实可读', 'Back', {
+      route: 'detail', all: [sourceB, removeBook, currentSourceName('ReaderNovelB'),
+        { id: 'reader-detail-reading-title', text: FIRST_REMOTE_CHAPTER }],
+      none: [switchClose], modalOpen: false, screenCapture: true,
+    });
+  },
+
+  async 'J2-picker'(ui) {
+    await openShelfNovelDetail(ui);
+    const refresh = enabled(/^reader-source-discovery-action:/u);
+    const stop = { ...refresh, label: '停止' };
+    const recheck = { ...refresh, label: '重查' };
+    const pickerOpen = { route: 'detail', all: [switchClose], modalOpen: true };
+    await ui.tap('打开详情换源并核对顶栏重查动作', switchSource, {
+      ...pickerOpen, all: [switchClose, recheck],
+    });
+    const frame = ui.visibleFrame(recheck);
+    const density = ui.density();
+    if (ui.environment()?.fontScale === 1) {
+      if (frame === undefined || !(density > 0) || Math.abs(frame[3] - frame[1] - 32 * density) > 2) {
+        throw Error('未观察到 32vp 的换源顶栏重查按钮');
+      }
+      ui.note('核对重查的 32vp 原生高度', { frame, density });
+    }
+    await ui.tap('点顶栏重查并确认真的重新开始查找', recheck, {
+      ...pickerOpen, all: [switchClose, stop], screenCapture: true,
+    });
+    await ui.tap('点顶栏停止并核对重查恢复为可用', stop, {
+      ...pickerOpen, all: [switchClose, recheck], none: [stop], screenCapture: true,
+    });
+    await ui.tap('停止后再次点顶栏重查并观察实际查找', recheck, {
+      ...pickerOpen, all: [switchClose, stop], screenCapture: true,
+    });
+    await ui.tap('查找中点关闭并立即恢复详情可操作', switchClose, {
+      route: 'detail', all: [sourceA, switchSource, readBook, removeBook], none: [switchClose],
+      modalOpen: false, screenCapture: true,
+    });
+    ui.externalCoverage('空态和失败态重查、unknown 禁重查', '等待能命中对应真实状态的隔离夹具');
   },
 };
 
