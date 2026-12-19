@@ -1,96 +1,125 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  READER_TTS_CONFIG_CARD_BODY_BUDGET,
   resolveReaderTtsConfigCardLayout,
-  resolveReaderTtsConfigCardPhaseLayout,
+  type ReaderTtsConfigCardLayout,
   type ReaderTtsConfigCardPhase,
 } from '../../entry/src/main/ets/features/reading/presentation/ReaderTtsCardLayout.ts';
 
-const PHASES: readonly ReaderTtsConfigCardPhase[] = ['choices', 'manage', 'delete'];
+const PHASES: readonly ReaderTtsConfigCardPhase[] = ['choices', 'manage'];
+const VIEWPORTS = [
+  { name: 'portrait-390x800', width: 390, height: 800 },
+  { name: 'landscape-590x400', width: 590, height: 400 },
+] as const;
+const SCALES = [1, 1.6, 2] as const;
 
-test('TTS config card geometry is identical across choices, manage, and delete phases', () => {
-  for (const viewport of [{ width: 390, height: 800 }, { width: 320, height: 560 }]) {
-    for (const scale of [1, 1.25, 1.5, 2]) {
-      const baseline = resolveReaderTtsConfigCardLayout({
-        viewportWidth: viewport.width, viewportHeight: viewport.height, fontScale: scale,
-        phase: 'choices', recoveryVisible: false, messageVisible: false,
-      });
-      for (const phase of PHASES) {
-        const layout = resolveReaderTtsConfigCardLayout({
-          viewportWidth: viewport.width, viewportHeight: viewport.height, fontScale: scale,
-          phase, recoveryVisible: false, messageVisible: false,
-        });
-        const label = `viewport=${viewport.width}x${viewport.height} scale=${scale} phase=${phase}`;
-        assert.equal(layout.width, baseline.width, `${label} width`);
-        assert.equal(layout.height, baseline.height, `${label} height`);
-        assert.equal(layout.headerHeight, baseline.headerHeight, `${label} headerHeight`);
-        assert.equal(layout.recoverySlotHeight, baseline.recoverySlotHeight, `${label} recoverySlotHeight`);
-        assert.equal(layout.messageSlotHeight, baseline.messageSlotHeight, `${label} messageSlotHeight`);
-        assert.equal(layout.bodyHeight, baseline.bodyHeight, `${label} bodyHeight`);
-        assert.equal(layout.listMaxHeight, baseline.listMaxHeight, `${label} listMaxHeight`);
-        assert.equal(layout.actionsHeight, baseline.actionsHeight, `${label} actionsHeight`);
-        assert.equal(layout.headerSlotReserved, true, `${label} header slot reserved`);
-        assert.equal(layout.actionsSlotReserved, true, `${label} actions slot reserved`);
-      }
+function layoutFor(
+  viewportWidth: number,
+  viewportHeight: number,
+  fontScale: number,
+  phase: ReaderTtsConfigCardPhase,
+  recoveryVisible: boolean = false,
+  messageVisible: boolean = false,
+): ReaderTtsConfigCardLayout {
+  return resolveReaderTtsConfigCardLayout({
+    viewportWidth,
+    viewportHeight,
+    fontScale,
+    phase,
+    recoveryVisible,
+    messageVisible,
+  });
+}
+
+test('normal TTS config card reserves no notice or action dead slots and stays compact on portrait', () => {
+  for (const scale of SCALES) {
+    for (const phase of PHASES) {
+      const layout = layoutFor(390, 800, scale, phase);
+      const label = `scale=${scale} phase=${phase}`;
+      assert.equal(layout.recoverySlotHeight, 0, `${label} recovery slot`);
+      assert.equal(layout.messageSlotHeight, 0, `${label} message slot`);
+      assert.ok(layout.recoverySlotHeight + layout.messageSlotHeight < 100, `${label} dead zone`);
+      assert.equal(layout.chromeHeight, 2 * layout.padding + layout.headerHeight + layout.gap, `${label} chrome`);
+      assert.equal(layout.height, layout.chromeHeight + layout.listMaxHeight, `${label} height budget`);
+      assert.ok(layout.listMaxHeight <= READER_TTS_CONFIG_CARD_BODY_BUDGET, `${label} body cap`);
+      assert.ok(layout.height <= 800, `${label} viewport bound`);
+    }
+  }
+  const portrait = layoutFor(390, 800, 1, 'choices');
+  assert.ok(portrait.height < 520, `normal portrait card must not stretch to the old 677vp frame (got ${portrait.height})`);
+  assert.equal(portrait.height, 499);
+});
+
+test('notice and message regions only grow the card when they have content, across choices and manage', () => {
+  for (const scale of SCALES) {
+    for (const phase of PHASES) {
+      const base = layoutFor(390, 800, scale, phase);
+      const message = layoutFor(390, 800, scale, phase, false, true);
+      const recovery = layoutFor(390, 800, scale, phase, true, false);
+      const both = layoutFor(390, 800, scale, phase, true, true);
+      const label = `scale=${scale} phase=${phase}`;
+      assert.equal(message.messageSlotHeight, Math.ceil(48 * scale), `${label} message slot`);
+      assert.equal(recovery.recoverySlotHeight, Math.ceil(56 * scale), `${label} recovery slot`);
+      assert.ok(message.height > base.height, `${label} message grows card`);
+      assert.ok(recovery.height > base.height, `${label} recovery grows card`);
+      assert.equal(both.chromeHeight, base.chromeHeight + message.messageSlotHeight + recovery.recoverySlotHeight +
+        2 * base.gap, `${label} notice chrome`);
+      assert.ok(both.height <= 800, `${label} both fits viewport`);
+      const other = layoutFor(390, 800, scale, phase === 'choices' ? 'manage' : 'choices', true, true);
+      assert.equal(other.width, both.width, `${label} width stable`);
+      assert.equal(other.headerHeight, both.headerHeight, `${label} header stable`);
+      assert.equal(other.height, both.height, `${label} height stable across phases`);
     }
   }
 });
 
-test('notice and message states keep the same reserved slots and card height', () => {
-  for (const scale of [1, 1.5, 2]) {
-    for (const phase of PHASES) {
-      const baseline = resolveReaderTtsConfigCardLayout({
-        viewportWidth: 390, viewportHeight: 800, fontScale: scale,
-        phase: 'choices', recoveryVisible: false, messageVisible: false,
-      });
-      for (const recoveryVisible of [false, true]) {
-        for (const messageVisible of [false, true]) {
-          const layout = resolveReaderTtsConfigCardLayout({
-            viewportWidth: 390, viewportHeight: 800, fontScale: scale,
-            phase, recoveryVisible, messageVisible,
-          });
-          const label = `scale=${scale} phase=${phase} recovery=${recoveryVisible} message=${messageVisible}`;
-          assert.equal(layout.height, baseline.height, `${label} height`);
-          assert.equal(layout.bodyHeight, baseline.bodyHeight, `${label} bodyHeight`);
-          assert.equal(layout.listMaxHeight, baseline.listMaxHeight, `${label} listMaxHeight`);
-          assert.equal(layout.recoverySlotHeight, baseline.recoverySlotHeight, `${label} recoverySlotHeight`);
-          assert.equal(layout.messageSlotHeight, baseline.messageSlotHeight, `${label} messageSlotHeight`);
-          assert.ok(layout.recoverySlotHeight >= 56, `${label} recovery slot floor`);
-          assert.ok(layout.messageSlotHeight >= 48, `${label} message slot floor`);
-          assert.equal(
-            layout.height,
-            2 * layout.padding + layout.headerHeight + layout.recoverySlotHeight + layout.messageSlotHeight +
-              layout.bodyHeight + layout.actionsHeight + 4 * layout.gap,
-            `${label} height budget`,
-          );
-          assert.ok(layout.bodyHeight >= 44, `${label} body floor`);
+test('every viewport and font scale keeps layout.height within the viewport', () => {
+  for (const viewport of VIEWPORTS) {
+    for (const scale of SCALES) {
+      for (const phase of PHASES) {
+        for (const recoveryVisible of [false, true]) {
+          for (const messageVisible of [false, true]) {
+            const layout = layoutFor(viewport.width, viewport.height, scale, phase, recoveryVisible, messageVisible);
+            const label = `${viewport.name} scale=${scale} phase=${phase} recovery=${recoveryVisible} message=${messageVisible}`;
+            assert.ok(layout.height <= viewport.height, `${label} height ${layout.height} > ${viewport.height}`);
+            assert.equal(layout.width, Math.min(364, viewport.width - 24), `${label} width`);
+            assert.ok(layout.listMaxHeight >= 0, `${label} list max`);
+            assert.ok(layout.listMaxHeight <= READER_TTS_CONFIG_CARD_BODY_BUDGET, `${label} list cap`);
+            const notices = (recoveryVisible ? 1 : 0) + (messageVisible ? 1 : 0);
+            assert.equal(
+              layout.chromeHeight,
+              2 * layout.padding + layout.headerHeight + layout.recoverySlotHeight + layout.messageSlotHeight +
+                (1 + notices) * layout.gap,
+              `${label} chrome budget`,
+            );
+            if (viewport.height >= layout.chromeHeight) {
+              assert.equal(layout.listMaxHeight,
+                Math.min(READER_TTS_CONFIG_CARD_BODY_BUDGET, viewport.height - layout.chromeHeight), `${label} list budget`);
+              assert.equal(layout.height, layout.chromeHeight + layout.listMaxHeight, `${label} height budget`);
+            } else {
+              assert.equal(layout.listMaxHeight, 0, `${label} no body when chrome exceeds viewport`);
+              assert.equal(layout.height, viewport.height, `${label} height clamped`);
+            }
+          }
         }
       }
     }
   }
 });
 
-test('TTS phase wrapper matches the base resolver and clamps tiny viewports to the minimum body budget', () => {
-  for (const scale of [1, 1.5, 2]) {
-    for (const phase of PHASES) {
-      const input = {
-        viewportWidth: 390, viewportHeight: 800, fontScale: scale,
-        phase, recoveryVisible: true, messageVisible: true,
-      };
-      const base = resolveReaderTtsConfigCardLayout(input);
-      const wrapped = resolveReaderTtsConfigCardPhaseLayout(input);
-      assert.deepEqual(wrapped, base, `phase wrapper scale=${scale} phase=${phase}`);
-      assert.equal(base.width, Math.min(364, 390 - 24));
-      assert.equal(base.phase, phase);
-    }
-  }
-  const tiny = resolveReaderTtsConfigCardLayout({
-    viewportWidth: 300, viewportHeight: 200, fontScale: 1,
-    phase: 'manage', recoveryVisible: true, messageVisible: true,
-  });
-  assert.equal(tiny.bodyHeight, 44);
-  assert.equal(tiny.height, 2 * tiny.padding + tiny.headerHeight + tiny.recoverySlotHeight +
-    tiny.messageSlotHeight + tiny.bodyHeight + tiny.actionsHeight + 4 * tiny.gap);
-  assert.equal(tiny.width, Math.min(364, 300 - 24));
+test('landscape 590x400 at 2.0x keeps the list scrollable inside the viewport and tiny viewports clamp', () => {
+  const landscape = layoutFor(590, 400, 2, 'manage');
+  assert.ok(landscape.height <= 400, `landscape height ${landscape.height}`);
+  assert.ok(landscape.listMaxHeight > 0, 'landscape list keeps usable height');
+  assert.equal(landscape.height, landscape.chromeHeight + landscape.listMaxHeight);
+
+  const withNotices = layoutFor(590, 400, 2, 'manage', true, true);
+  assert.ok(withNotices.height <= 400, `landscape notices height ${withNotices.height}`);
+  assert.ok(withNotices.listMaxHeight > 0, 'landscape notices keep list scrollable');
+
+  const tiny = layoutFor(300, 200, 1, 'manage', true, true);
   assert.equal(tiny.width, 276);
+  assert.equal(tiny.height, 200);
+  assert.equal(tiny.listMaxHeight, 0);
 });

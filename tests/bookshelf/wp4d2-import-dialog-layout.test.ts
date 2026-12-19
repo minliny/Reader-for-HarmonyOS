@@ -2,12 +2,14 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   BOOKSHELF_IMPORT_BODY_GAP,
-  BOOKSHELF_IMPORT_HEADER_SLOT_HEIGHT,
+  BOOKSHELF_IMPORT_PENDING_IMPORT_LABEL,
+  BOOKSHELF_IMPORT_PENDING_PICKER_LABEL,
   BOOKSHELF_IMPORT_RESULT_GAP,
   bookshelfImportDialogActionSlotHeight,
+  bookshelfImportDialogPendingActionLabel,
   resolveBookshelfImportDialogLayout,
-  resolveBookshelfImportDialogPhaseLayout,
   type BookshelfImportDialogFrame,
+  type BookshelfImportDialogLayout,
   type BookshelfImportDialogPhase,
 } from '../../entry/src/main/ets/features/bookshelf/presentation/BookshelfImportDialogLayout.ts';
 
@@ -15,100 +17,129 @@ const FRAME: BookshelfImportDialogFrame = {
   padding: 19, headerGap: 14, bodyActionsGap: 16, actionHeight: 44, border: 1,
 };
 const PHASES: readonly BookshelfImportDialogPhase[] = ['fileSelection', 'pickerOpening', 'importing', 'result'];
+const VIEWPORTS = [
+  { name: 'portrait-390x800', width: 390, height: 800 },
+  { name: 'landscape-590x400', width: 590, height: 400 },
+] as const;
+const SCALES = [1, 1.6, 2] as const;
 
-test('import dialog header and actions slots stay reserved and equal across all phases', () => {
-  for (const scale of [1, 1.25, 1.5, 2]) {
-    const expectedActions = bookshelfImportDialogActionSlotHeight(FRAME.actionHeight, scale);
-    for (const phase of PHASES) {
-      for (const itemCount of [0, 1, 50]) {
-        for (const messageVisible of [false, true]) {
-          for (const recoveryVisible of [false, true]) {
-            const layout = resolveBookshelfImportDialogLayout({
-              phase, fontScale: scale, itemCount, messageVisible, recoveryVisible, frame: FRAME,
-            });
-            const label = `scale=${scale} phase=${phase} items=${itemCount} message=${messageVisible} recovery=${recoveryVisible}`;
-            assert.equal(layout.headerSlotHeight, BOOKSHELF_IMPORT_HEADER_SLOT_HEIGHT, `${label} header`);
-            assert.equal(layout.actionsSlotHeight, expectedActions, `${label} actions`);
-            assert.ok(layout.actionsSlotHeight >= FRAME.actionHeight, `${label} action floor`);
-            assert.equal(layout.closeSlotReserved, true, `${label} close slot`);
-            assert.equal(layout.actionsReserved, true, `${label} actions slot`);
-            assert.equal(layout.phase, phase);
-          }
-        }
-      }
-    }
-  }
-});
-
-test('import dialog outer frame and body budget stay invariant across phases, items, and status states', () => {
-  for (const scale of [1, 1.25, 1.5, 2]) {
-    const baseline = resolveBookshelfImportDialogLayout({
-      phase: 'fileSelection', fontScale: scale, itemCount: 0,
-      messageVisible: false, recoveryVisible: false, frame: FRAME,
-    });
-    for (const phase of PHASES) {
-      for (const itemCount of [0, 1, 50]) {
-        for (const messageVisible of [false, true]) {
-          for (const recoveryVisible of [false, true]) {
-            const layout = resolveBookshelfImportDialogLayout({
-              phase, fontScale: scale, itemCount, messageVisible, recoveryVisible, frame: FRAME,
-            });
-            const label = `scale=${scale} phase=${phase} items=${itemCount} message=${messageVisible} recovery=${recoveryVisible}`;
-            assert.equal(layout.phaseSlotHeight, baseline.phaseSlotHeight, `${label} phaseSlotHeight`);
-            assert.equal(layout.resultSummaryHeight, baseline.resultSummaryHeight, `${label} summaryHeight`);
-            assert.equal(layout.messageSlotHeight, baseline.messageSlotHeight, `${label} messageSlotHeight`);
-            assert.equal(layout.recoverySlotHeight, baseline.recoverySlotHeight, `${label} recoverySlotHeight`);
-            assert.equal(layout.bodySlotHeight, baseline.bodySlotHeight, `${label} bodySlotHeight`);
-            assert.equal(layout.listMaxHeight, baseline.listMaxHeight, `${label} listMaxHeight`);
-            assert.equal(layout.outerHeight, baseline.outerHeight, `${label} outerHeight`);
-            assert.equal(layout.bodyGap, BOOKSHELF_IMPORT_BODY_GAP);
-            assert.ok(layout.messageSlotHeight >= 48, `${label} message floor`);
-            assert.ok(layout.recoverySlotHeight >= 56, `${label} recovery floor`);
-            assert.equal(
-              layout.bodySlotHeight,
-              layout.phaseSlotHeight + layout.messageSlotHeight + layout.recoverySlotHeight + 2 * BOOKSHELF_IMPORT_BODY_GAP,
-              `${label} body budget`,
-            );
-            assert.equal(
-              layout.outerHeight,
-              2 * FRAME.padding + FRAME.headerGap + layout.headerSlotHeight + layout.bodySlotHeight +
-                FRAME.bodyActionsGap + layout.actionsSlotHeight + 2 * FRAME.border,
-              `${label} outer height budget`,
-            );
-            assert.ok(layout.listMaxHeight >= 0, `${label} list max`);
-            assert.ok(
-              layout.resultSummaryHeight + BOOKSHELF_IMPORT_RESULT_GAP + layout.listMaxHeight <= layout.phaseSlotHeight,
-              `${label} list fits phase slot`,
-            );
-          }
-        }
-      }
-    }
-  }
-});
-
-test('import dialog phase wrapper matches the base resolver and preserves the action slot budget', () => {
-  for (const scale of [1, 1.5, 2]) {
-    for (const phase of PHASES) {
-      const input = {
-        phase, fontScale: scale, itemCount: 3, messageVisible: true, recoveryVisible: true, frame: FRAME,
-      };
-      const base = resolveBookshelfImportDialogLayout(input);
-      const wrapped = resolveBookshelfImportDialogPhaseLayout(input);
-      assert.deepEqual(wrapped, base, `phase wrapper scale=${scale} phase=${phase}`);
-      const reference = resolveBookshelfImportDialogLayout({
-        phase: 'fileSelection', fontScale: scale, itemCount: 0, messageVisible: true, recoveryVisible: true, frame: FRAME,
-      });
-      assert.equal(wrapped.outerHeight, reference.outerHeight, `phase wrapper outer height scale=${scale} phase=${phase}`);
-      assert.equal(wrapped.bodySlotHeight, reference.bodySlotHeight, `phase wrapper body slot scale=${scale} phase=${phase}`);
-      assert.equal(wrapped.headerSlotHeight, reference.headerSlotHeight, `phase wrapper header slot scale=${scale} phase=${phase}`);
-      assert.equal(wrapped.actionsSlotHeight, reference.actionsSlotHeight, `phase wrapper actions slot scale=${scale} phase=${phase}`);
-    }
-  }
-  const scaled = resolveBookshelfImportDialogLayout({
-    phase: 'result', fontScale: 1.5, itemCount: 10, messageVisible: false, recoveryVisible: false, frame: FRAME,
+function layoutFor(
+  phase: BookshelfImportDialogPhase,
+  fontScale: number,
+  viewportHeight: number,
+  overrides: { itemCount?: number; messageVisible?: boolean; recoveryVisible?: boolean } = {},
+): BookshelfImportDialogLayout {
+  return resolveBookshelfImportDialogLayout({
+    phase,
+    fontScale,
+    viewportHeight,
+    itemCount: overrides.itemCount ?? 3,
+    messageVisible: overrides.messageVisible ?? false,
+    recoveryVisible: overrides.recoveryVisible ?? false,
+    frame: FRAME,
   });
-  assert.equal(scaled.actionsSlotHeight, Math.ceil(44 + 20 * 0.5));
-  assert.equal(scaled.listMaxHeight, scaled.phaseSlotHeight - scaled.resultSummaryHeight - BOOKSHELF_IMPORT_RESULT_GAP);
-  assert.ok(scaled.listMaxHeight >= 132);
+}
+
+test('import dialog transitional phases expose non-empty disabled action labels and keep the action slot', () => {
+  for (const phase of ['pickerOpening', 'importing'] as const) {
+    const label = bookshelfImportDialogPendingActionLabel(phase);
+    assert.equal(label.trim().length > 0, true, `${phase} pending action label must not be empty`);
+    assert.equal(label, phase === 'pickerOpening' ? BOOKSHELF_IMPORT_PENDING_PICKER_LABEL : BOOKSHELF_IMPORT_PENDING_IMPORT_LABEL);
+    for (const scale of SCALES) {
+      const layout = layoutFor(phase, scale, 800);
+      assert.equal(layout.actionsSlotHeight, bookshelfImportDialogActionSlotHeight(FRAME.actionHeight, scale));
+      assert.ok(layout.actionsSlotHeight >= FRAME.actionHeight);
+      assert.equal(layout.actionsReserved, true);
+      assert.equal(layout.closeSlotReserved, true);
+    }
+  }
+  assert.equal(bookshelfImportDialogPendingActionLabel('fileSelection'), '');
+  assert.equal(bookshelfImportDialogPendingActionLabel('result'), '');
+});
+
+test('all four phases share one fixed phase slot, header slot and actions slot', () => {
+  for (const scale of SCALES) {
+    const baseline = layoutFor('fileSelection', scale, 800);
+    assert.ok(baseline.headerSlotHeight >= 44);
+    for (const phase of PHASES) {
+      for (const itemCount of [0, 1, 50]) {
+        const layout = layoutFor(phase, scale, 800, { itemCount });
+        const label = `scale=${scale} phase=${phase} items=${itemCount}`;
+        assert.equal(layout.phaseSlotHeight, baseline.phaseSlotHeight, `${label} phase slot`);
+        assert.equal(layout.headerSlotHeight, baseline.headerSlotHeight, `${label} header slot`);
+        assert.equal(layout.actionsSlotHeight, baseline.actionsSlotHeight, `${label} actions slot`);
+        assert.equal(layout.resultSummaryHeight, baseline.resultSummaryHeight, `${label} summary`);
+        assert.equal(layout.listMaxHeight, baseline.listMaxHeight, `${label} list max`);
+        assert.equal(layout.listMaxHeight, layout.phaseSlotHeight - layout.resultSummaryHeight - BOOKSHELF_IMPORT_RESULT_GAP);
+        assert.ok(layout.listMaxHeight >= 132, `${label} list floor`);
+      }
+    }
+  }
+});
+
+test('normal state reserves no message or recovery dead zone across portrait and landscape viewports', () => {
+  for (const viewport of VIEWPORTS) {
+    for (const scale of SCALES) {
+      for (const phase of PHASES) {
+        const layout = layoutFor(phase, scale, viewport.height);
+        const label = `${viewport.name} scale=${scale} phase=${phase}`;
+        assert.equal(layout.messageSlotHeight, 0, `${label} message slot`);
+        assert.equal(layout.recoverySlotHeight, 0, `${label} recovery slot`);
+        assert.ok(layout.messageSlotHeight + layout.recoverySlotHeight < 100, `${label} dead zone`);
+        assert.equal(layout.bodySlotHeight, layout.phaseSlotHeight, `${label} body equals phase slot`);
+        assert.equal(layout.bodyScrollable, false, `${label} body scroll`);
+        assert.ok(layout.outerHeight <= viewport.height, `${label} outer height ${layout.outerHeight} > ${viewport.height}`);
+        assert.equal(
+          layout.outerHeight,
+          2 * FRAME.padding + FRAME.headerGap + layout.headerSlotHeight + layout.bodySlotHeight +
+            FRAME.bodyActionsGap + layout.actionsSlotHeight + 2 * FRAME.border,
+          `${label} outer height budget`,
+        );
+      }
+    }
+  }
+});
+
+test('message and recovery regions appear only on demand and the clamped body never overflows the viewport', () => {
+  for (const viewport of VIEWPORTS) {
+    for (const scale of SCALES) {
+      for (const phase of PHASES) {
+        for (const messageVisible of [false, true]) {
+          for (const recoveryVisible of [false, true]) {
+            const layout = layoutFor(phase, scale, viewport.height, { messageVisible, recoveryVisible });
+            const label = `${viewport.name} scale=${scale} phase=${phase} message=${messageVisible} recovery=${recoveryVisible}`;
+            assert.equal(layout.messageSlotHeight, messageVisible ? Math.ceil(48 * scale) : 0, `${label} message slot`);
+            assert.equal(layout.recoverySlotHeight, recoveryVisible ? Math.ceil(72 * scale) : 0, `${label} recovery slot`);
+            const notices = (messageVisible ? 1 : 0) + (recoveryVisible ? 1 : 0);
+            const naturalBody = layout.phaseSlotHeight + layout.messageSlotHeight + layout.recoverySlotHeight +
+              notices * BOOKSHELF_IMPORT_BODY_GAP;
+            const chrome = 2 * FRAME.padding + FRAME.headerGap + layout.headerSlotHeight +
+              FRAME.bodyActionsGap + layout.actionsSlotHeight + 2 * FRAME.border;
+            assert.equal(layout.bodySlotHeight, Math.min(naturalBody, Math.max(0, Math.floor(viewport.height - chrome))), `${label} body budget`);
+            assert.equal(layout.bodyScrollable, naturalBody > layout.bodySlotHeight, `${label} scroll flag`);
+            assert.ok(layout.outerHeight <= viewport.height, `${label} outer height ${layout.outerHeight} > ${viewport.height}`);
+            assert.ok(layout.outerHeight <= viewport.height, `${label} outer height floor`);
+            assert.ok(layout.listMaxHeight >= 132, `${label} list floor`);
+          }
+        }
+      }
+    }
+  }
+});
+
+test('landscape 590x400 at 2.0x clamps the body and scrolls instead of overflowing', () => {
+  const normal = layoutFor('result', 2, 400);
+  assert.ok(normal.outerHeight <= 400, `normal outer ${normal.outerHeight}`);
+  assert.equal(normal.bodyScrollable, false);
+
+  const both = layoutFor('result', 2, 400, { messageVisible: true, recoveryVisible: true });
+  assert.equal(both.outerHeight, 400);
+  assert.equal(both.bodyScrollable, true);
+  assert.ok(both.bodySlotHeight < both.phaseSlotHeight + both.messageSlotHeight + both.recoverySlotHeight);
+  assert.ok(both.listMaxHeight >= 132);
+
+  const hostViewport = layoutFor('fileSelection', 2, 376);
+  assert.ok(hostViewport.outerHeight <= 376, `host outer ${hostViewport.outerHeight}`);
+  assert.equal(hostViewport.bodyScrollable, true);
+  assert.equal(hostViewport.phaseSlotHeight, layoutFor('fileSelection', 2, 400).phaseSlotHeight);
 });
