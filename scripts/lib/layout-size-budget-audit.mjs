@@ -125,15 +125,27 @@ function fixedShelfControlHeight(node) {
   return vp.height;
 }
 
-function sourceFilterScrolledOut(nodes) {
+function sourceFilterScrollWitness(nodes, viewport, batchFooterPassed) {
   const list = nodes.find(node => node.type === 'List' && node.id === 'reader-source-content');
-  if (!validBounds(list?.vp)) return false;
+  if (!validBounds(list?.vp)) return undefined;
   const firstItem = list.children.find(node => nodes.includes(node) && node.type === 'ListItem' && validBounds(node.vp));
   // The catalog's first list item is the filter. A clipped source row at the
   // viewport's top proves that the viewport has moved past it.
-  return firstItem?.layoutVp !== undefined && firstItem.vp.y1 === list.vp.y1 &&
-    firstItem.layoutVp.y1 < list.vp.y1 && firstItem.layoutVp.y2 === firstItem.vp.y2 &&
-    subtreeHas(firstItem, node => node.id.startsWith('reader-toggle:source-back:'));
+  const clippedFirstRow = firstItem?.layoutVp !== undefined && firstItem.vp.y1 === list.vp.y1 &&
+    firstItem.layoutVp.y1 < list.vp.y1 && firstItem.layoutVp.y2 === firstItem.vp.y2;
+  if (!clippedFirstRow) return undefined;
+  if (subtreeHas(firstItem, node => node.id.startsWith('reader-toggle:source-back:'))) return 'catalog';
+  if (!batchFooterPassed || !encloses(list.vp, firstItem.vp) ||
+    !nodes.some(node => node.type === 'Button' && /^reader-source-batch-row:.+/u.test(node.id) &&
+    node.ancestors.findLast(ancestor => ancestor.type === 'ListItem') === firstItem &&
+    node.ancestors.findLast(ancestor => ancestor.type === 'List') === list &&
+    sameBounds(node.vp, firstItem.vp) && sameBounds(node.layoutVp, firstItem.layoutVp))) return undefined;
+
+  const cancel = nodes.find(node => node.type === 'Button' && node.id === 'reader-source-batch-cancel');
+  const selectAll = nodes.find(node => node.type === 'Button' && node.id === 'reader-source-batch-all');
+  const headerActionsPaired = sourceBatchActionsInTitleRow(cancel, selectAll, list, viewport) ||
+    sourceBatchOverflowInHeader(nodes, cancel, list, viewport);
+  return headerActionsPaired ? 'batch' : undefined;
 }
 
 export function detectDumpLayoutScreen(tree, explicitDensity) {
@@ -509,16 +521,20 @@ function auditControlLayers(nodes, fontScale, largeType, checks, violations) {
   }
 }
 
-function sourceBatchOverflowInHeader(nodes, cancel, list, viewport) {
-  if (!cancel || nodes.some(n => n.id === 'reader-source-batch-all')) return false;
-  const menus = nodes.filter(n => n.type === 'Button' && n.id === 'reader-secondary-trailing-menu');
-  if (menus.length !== 1) return false;
-  const [menu] = menus;
-  const row = cancel.ancestors.findLast(n => n.type === 'Row' && menu.ancestors.includes(n));
+function sourceBatchActionsInTitleRow(cancel, action, list, viewport) {
+  if (!cancel || !action) return false;
+  const row = cancel.ancestors.findLast(n => n.type === 'Row' && action.ancestors.includes(n));
   return encloses(viewport, row?.vp) && encloses(row.vp, cancel.layoutVp) &&
-    encloses(row.vp, menu.layoutVp) && sameBounds(menu.vp, menu.layoutVp) &&
+    sameBounds(cancel.vp, cancel.layoutVp) &&
+    encloses(row.vp, action.layoutVp) && sameBounds(action.vp, action.layoutVp) &&
     row.vp.y2 <= list.vp?.y1 + GEOMETRY_TOLERANCE_VP &&
-    menu.layoutVp.x1 >= cancel.layoutVp.x2 - GEOMETRY_TOLERANCE_VP;
+    action.layoutVp.x1 >= cancel.layoutVp.x2 - GEOMETRY_TOLERANCE_VP;
+}
+
+function sourceBatchOverflowInHeader(nodes, cancel, list, viewport) {
+  if (nodes.some(n => n.id === 'reader-source-batch-all')) return false;
+  const menus = nodes.filter(n => n.type === 'Button' && n.id === 'reader-secondary-trailing-menu');
+  return menus.length === 1 && sourceBatchActionsInTitleRow(cancel, menus[0], list, viewport);
 }
 
 function auditSourceFooter(nodes, viewport, fontScale, largeType, checks, violations) {
@@ -678,6 +694,7 @@ export function auditDumpLayout(tree, options = {}) {
   const pendingRules = pendingControlRule ? [pendingControlRule] : [];
   auditSourceFooter(nodes, viewport, fontScale, largeType, checks, violations);
   const hasR12Budget = checks.length > structuralCheckCount;
+  const batchFooterPassed = checks.some(check => check.id === 'source.batchFooterGeometry' && check.passed);
 
   if (!rules?.length) {
     const hasBlock = violations.some(v => v.severity === 'BLOCK');
@@ -751,7 +768,10 @@ export function auditDumpLayout(tree, options = {}) {
 
     const targets = rule.targets ?? selectRuleNodes(rule, nodes, windowWidthVp, viewportBottomVp);
     if (targets.length === 0) {
-      const scrolledSourceFilter = rule.id === 'sourceManagement.filterBlockInset' && sourceFilterScrolledOut(nodes);
+      const filterScrollWitness = rule.id === 'sourceManagement.filterBlockInset' ?
+        sourceFilterScrollWitness(nodes, viewport, batchFooterPassed) : undefined;
+      if (filterScrollWitness === 'batch') matchedRuleCount += 1;
+      const scrolledSourceFilter = filterScrollWitness !== undefined;
       const ruleRequired = Boolean(rule.required) && !scrolledSourceFilter &&
         !(inQuickSecondary && (rule.id === 'readerControl.chapterProgressCard' || rule.id === 'readerControl.chapterBookmarkLane'));
       const passed = !ruleRequired;

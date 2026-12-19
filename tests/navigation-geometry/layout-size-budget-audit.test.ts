@@ -151,6 +151,58 @@ test('the source filter inset is required unless the native list is already clip
   }
 });
 
+test('a scrolled default-size batch catalog uses its measured footer and exact clipped batch row', () => {
+  // Native J13 frames after batch entry with the filter scrolled well above the viewport.
+  const frame = (type, id, bounds, children = [], origBounds = bounds) =>
+    ({ attributes: { type, id, bounds, origBounds }, children });
+  const clipped = '[56,318][1224,396]';
+  const laidOut = '[56,200][1224,396]';
+  const batch = frame('Button', 'reader-source-batch-row:https://catalog-gamma.reader-journeys.invalid', clipped, [], laidOut);
+  const row = frame('ListItem', '', clipped, [frame('Stack', '', clipped, [batch], laidOut)], laidOut);
+  const cancel = frame('Button', 'reader-source-batch-cancel', '[42,150][196,304]');
+  const all = frame('Button', 'reader-source-batch-all', '[1084,150][1238,304]');
+  const bar = '[0,150][1280,304]';
+  const footer = '[56,2489][1224,2671]';
+  const actions = [
+    ['enable', '[77,2489][302,2671]'], ['disable', '[302,2489][527,2671]'],
+    ['group', '[527,2489][753,2671]'], ['check', '[753,2489][978,2671]'], ['delete', '[978,2489][1203,2671]'],
+  ].map(([id, bounds]) => frame('Button', `reader-source-batch-${id}`, bounds));
+  const audit = ({
+    firstRow = row, header = [frame('Row', '', bar, [cancel, all])], footerActions = actions, filter,
+  } = {}) => auditDumpLayout(frame('Stack', 'root', '[0,137][1280,2832]', [
+    ...header,
+    frame('Column', '', '[56,318][1224,2734]', [
+      frame('List', 'reader-source-content', '[56,318][1224,2734]', filter ? [filter, firstRow] : [firstRow]),
+      frame('Column', 'reader-source-footer', footer, footerActions),
+    ]),
+  ]), { density: 3.5, fontScale: 1 });
+
+  const filterRule = 'sourceManagement.filterBlockInset';
+  const geometry = 'source.batchFooterGeometry';
+  const valid = audit();
+  auditRule(valid, geometry, true);
+  auditRule(valid, filterRule, true);
+  assert.equal(valid.status, 'PASS');
+
+  const clippedCancels = ['[42,150][80,304]', '[42,150][42,304]'].map(bounds =>
+    audit({ header: [frame('Row', '', bar, [withAttributes(cancel, { bounds }), all])] }));
+  assert.deepEqual(clippedCancels.map(result => result.status), ['FAIL', 'FAIL']);
+  for (const invalid of [
+    ...clippedCancels,
+    audit({ firstRow: withAttributes(row, { origBounds: clipped }) }),
+    audit({ firstRow: frame('ListItem', '', clipped, [withAttributes(batch, { type: 'Text' })], laidOut) }),
+    audit({ firstRow: frame('ListItem', '', clipped, [frame('List', '', clipped, [batch])], laidOut) }),
+    audit({ header: [frame('Row', '', bar, [cancel]), frame('Row', '', bar, [all])] }),
+    audit({ footerActions: [actions[0], withAttributes(actions[1], { bounds: '[292,2489][527,2671]',
+      origBounds: '[292,2489][527,2671]' }), ...actions.slice(2)] }),
+  ]) {
+    auditRule(invalid, filterRule, false);
+    assert.ok(invalid.violations.some(v => v.ruleId === 'structural.noMatchedBudgetRules'));
+  }
+  const mountedWrongInset = audit({ filter: frame('Column', 'reader-source-filter-block', '[112,318][1224,650]') });
+  auditRule(mountedWrongInset, filterRule, false);
+});
+
 test('auditor blocks historical reader control regressions and passes fixed 330vp island', () => {
   const regressed = node('Stack', 'root', [0, 0, 365.7, 809.1], [
     node('Stack', 'reader-control-motion-dock', [12.3, 418.3, 353.7, 790.3], [
