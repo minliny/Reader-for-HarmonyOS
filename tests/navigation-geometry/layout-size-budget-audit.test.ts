@@ -124,6 +124,33 @@ test('auditor enforces the 42-46vp source footer action window around the 44vp d
   }
 });
 
+test('the source filter inset is required unless the native list is already clipped into a source row', () => {
+  const filterRule = 'sourceManagement.filterBlockInset';
+  const audit = (firstLayoutTop: number, filterInset?: number, ownsSource = true) => {
+    const list = node('List', 'reader-source-content', [16, 318 / D, 349.7, 781], [
+      ...(filterInset === undefined ? [] : [node('ListItem', '', [16, 91, 349.7, 217], [
+        node('Column', 'reader-source-filter-block', [filterInset, 91, 349.7, 217]),
+      ])]),
+      { ...node('ListItem', '', [16, 91, 349.7, 113], [
+        node('Toggle', ownsSource ? 'reader-toggle:source-back:1:https://source.example:0' : 'other-toggle',
+          [302, 91, 346, 107]),
+      ]), attributes: { type: 'ListItem', bounds: '[56,318][1224,396]', origBounds: `[56,${firstLayoutTop}][1224,396]` } },
+      node('ListItem', '', [16, 121, 349.7, 177], [
+        node('Toggle', 'reader-toggle:source-back:1:https://next.example:0', [302, 136, 346, 162]),
+      ]),
+    ]);
+    return auditDumpLayout(node('Stack', 'root', [0, 0, 365.7, 809.1], [list]), { density: D });
+  };
+  const scrolled = audit(200);
+  assert.equal(scrolled.status, 'PASS', JSON.stringify(scrolled.violations));
+  assert.equal(scrolled.checks.find(check => check.id === 'sourceManagement.sourceRows')?.passed, true);
+  assert.equal(audit(318, 16).checks.find(check => check.id === filterRule)?.passed, true);
+  for (const invalid of [audit(318), audit(200, 24), audit(200, undefined, false)]) {
+    assert.equal(invalid.status, 'FAIL');
+    assert.ok(invalid.violations.some(violation => violation.ruleId === filterRule));
+  }
+});
+
 test('auditor blocks historical reader control regressions and passes fixed 330vp island', () => {
   const regressed = node('Stack', 'root', [0, 0, 365.7, 809.1], [
     node('Stack', 'reader-control-motion-dock', [12.3, 418.3, 353.7, 790.3], [

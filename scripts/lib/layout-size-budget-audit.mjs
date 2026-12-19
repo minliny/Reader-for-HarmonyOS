@@ -125,6 +125,17 @@ function fixedShelfControlHeight(node) {
   return vp.height;
 }
 
+function sourceFilterScrolledOut(nodes) {
+  const list = nodes.find(node => node.type === 'List' && node.id === 'reader-source-content');
+  if (!validBounds(list?.vp)) return false;
+  const firstItem = list.children.find(node => nodes.includes(node) && node.type === 'ListItem' && validBounds(node.vp));
+  // The catalog's first list item is the filter. A clipped source row at the
+  // viewport's top proves that the viewport has moved past it.
+  return firstItem?.layoutVp !== undefined && firstItem.vp.y1 === list.vp.y1 &&
+    firstItem.layoutVp.y1 < list.vp.y1 && firstItem.layoutVp.y2 === firstItem.vp.y2 &&
+    subtreeHas(firstItem, node => node.id.startsWith('reader-toggle:source-back:'));
+}
+
 export function detectDumpLayoutScreen(tree, explicitDensity) {
   const contract = loadDesignSizeContract();
   const density = resolveDensity(tree, explicitDensity, contract);
@@ -727,14 +738,15 @@ export function auditDumpLayout(tree, options = {}) {
 
     const targets = rule.targets ?? selectRuleNodes(rule, nodes, windowWidthVp, viewportBottomVp);
     if (targets.length === 0) {
-      const ruleRequired = Boolean(rule.required) &&
+      const scrolledSourceFilter = rule.id === 'sourceManagement.filterBlockInset' && sourceFilterScrolledOut(nodes);
+      const ruleRequired = Boolean(rule.required) && !scrolledSourceFilter &&
         !(inQuickSecondary && (rule.id === 'readerControl.chapterProgressCard' || rule.id === 'readerControl.chapterBookmarkLane'));
       const passed = !ruleRequired;
       checks.push({
         id: rule.id,
         label: rule.label,
         expected: ruleRequired ? 'present' : 'optional (no visible items)',
-        actual: '0 nodes',
+        actual: scrolledSourceFilter ? 'scrolled above the native list viewport' : '0 nodes',
         passed,
         severity,
       });
