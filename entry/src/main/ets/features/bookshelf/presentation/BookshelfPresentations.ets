@@ -510,6 +510,7 @@ export interface BookshelfMutationScope extends BookshelfRouteScope {
   detailSession: () => RemoteReadingSession | undefined;
   inBookshelf: () => boolean;
   detailBlocked: (book: ReadingBookDetail) => boolean;
+  detailRemovalSwitchPending: (book: ReadingBookDetail) => boolean;
   setMembership: (membership: boolean) => void;
   refreshSearchMembership: () => void;
   showFailure: (title: string, message: string) => void;
@@ -894,15 +895,22 @@ export class BookshelfMutationPresentation {
     const book = this.scope.detailBook();
     if (!this.isCurrent(identity) || book === undefined || !this.canMutate(book)) return;
     if (this.scope.inBookshelf()) {
+      if (!this.admitDetailRemoval(identity, book)) return;
       const message = book.sourceId === 'local' ?
         `确定将“${book.title}”从书架移除吗？应用内解析内容、阅读进度和离线任务将一并删除；系统中的原始文件不受影响。` :
         `确定将“${book.title}”从书架移除吗？书源、阅读进度和已缓存正文不会删除，可再次通过搜索加入书架。`;
       this.scope.confirmRemoval(message, (): void => {
-        if (this.isCurrent(identity) && this.canMutate(book)) this.removeDetail(book);
+        if (this.isCurrent(identity) && this.canMutate(book) && this.admitDetailRemoval(identity, book)) this.removeDetail(book);
       });
     } else if (book.sourceId !== 'local') {
       this.operateReadable(book, false);
     }
+  }
+
+  private admitDetailRemoval(identity: string | undefined, book: ReadingBookDetail): boolean {
+    if (!this.scope.detailRemovalSwitchPending(book)) return true;
+    this.scope.feedback('此书正在确认换源。打开正文完成切换后，即可移出书架。', (): boolean => this.isCurrent(identity));
+    return false;
   }
 
   cancel(identity: string | undefined): void {

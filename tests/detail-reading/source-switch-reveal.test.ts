@@ -59,16 +59,21 @@ test('ReaderPlaybackAndControlController.onSourceSwitchPagePresented records pre
   const shown: Array<{ title?: string; message?: string }> = [];
   const overlay = { sourceSwitchRevealOpacity: 0 };
   let frameCallbacks = 0;
+  let readerSwitchOwned = false;
   const ctx = {
     route: {
       sourceSwitchCompletion: () => completion,
       sourceSwitchCompletionVisible: () => true,
+      readerSwitchPresentationOwns: () => readerSwitchOwned,
+      sourceSwitchTransactionId: () => completion.transactionId,
+      sourceSwitchRollbackInFlight: () => false,
       chapterSelectionToken: () => 10,
       uiContext: () => ({ postFrameCallback: () => { frameCallbacks += 1; } }),
       appForeground: () => true,
       clearSourceSwitchCompletion: () => {},
     },
     renderState: {
+      session: { phase: 'loading' },
       published: { lifecycleGeneration: 2, mounted: true, exiting: false },
       overlay,
     },
@@ -111,6 +116,9 @@ test('ReaderPlaybackAndControlController.onSourceSwitchPagePresented records pre
   const controller = new ReaderPlaybackAndControlController(
     ctx as never, launchMotion, effects, unexpectedMotion, unexpectedMotion, unexpectedMotion,
   );
+  assert.equal(controller.shouldShowSourceSwitchPreparation(), false, 'detail handoff uses normal reader loading');
+  readerSwitchOwned = true;
+  assert.equal(controller.shouldShowSourceSwitchPreparation(), true, 'reader-origin switch owns full-screen preparation');
   (controller as unknown as { sourceSwitchReveal: ReaderSourceSwitchReveal }).sourceSwitchReveal.bind(completion, 10, 2);
   controller.onSourceSwitchPagePresented(6, false);
   assert.equal(shown.length, 1);

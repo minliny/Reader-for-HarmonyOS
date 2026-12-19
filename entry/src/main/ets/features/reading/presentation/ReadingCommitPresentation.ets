@@ -21,6 +21,7 @@ export interface ReadingCommitPorts {
   entry: () => ReadingEntryPresentation;
   scene: () => ReadingCommitScene;
   ownsRuntime: (owner: ReaderRuntimeOwner) => boolean;
+  readerSwitchPresentationOwns: (sourceId: string, bookId: string, transactionId: string) => boolean;
   finalize: (sourceId: string, bookId: string, transactionId: string) => SourceSwitchPendingTransaction | undefined;
   cleanup: (sourceId: string, bookId: string) => void;
   sourceName: (sourceId: string, name: string) => string;
@@ -45,11 +46,12 @@ export class ReadingCommitPresentation {
       entry.book?.sourceId !== commit.sourceId || entry.book?.bookId !== commit.bookId) return;
     const transactionId = commit.sourceSwitchTransactionId;
     if (transactionId !== undefined) {
+      const showReaderCompletion = this.ports.readerSwitchPresentationOwns(commit.sourceId, commit.bookId, transactionId);
       const finalized = this.ports.finalize(commit.sourceId, commit.bookId, transactionId);
       if (finalized !== undefined) {
         this.ports.cleanup(finalized.fromSourceId, finalized.fromBookId);
         const scene = this.ports.scene();
-        if (entry.contentKind === 'text' && scene.active) {
+        if (entry.contentKind === 'text' && scene.active && showReaderCompletion) {
           this.completion = new SourceSwitchCompletionPresentation(transactionId, commit.sourceId, commit.bookId,
             scene.readyGeneration, this.ports.sourceName(commit.sourceId, entry.book?.sourceName ?? ''),
             commit.chapterIndex, commit.chapterOffset);

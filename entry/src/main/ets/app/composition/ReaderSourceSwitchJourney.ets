@@ -43,6 +43,7 @@ export interface ReaderSourceSwitchJourneyPorts {
   invalidateDownloads: () => void;
   refreshShelf: () => void;
   navigationSettled: () => void;
+  detailFeedback: (sourceName: string, current: () => boolean) => void;
 }
 
 /** Connects text and manga switch outcomes to the same reading and return path. */
@@ -147,9 +148,21 @@ export class ReaderSourceSwitchJourney {
     }, enterReading)) {
       this.retire();
       this.reopenCommitted(book, resolvedSourceName);
-      return;
+    } else if (enterReading) {
+      this.presentReader();
     }
-    if (enterReading) this.presentReader();
+    if (!enterReading) {
+      const navigation = this.navigation.snapshot().generation;
+      const current = (): boolean => {
+        const entry = this.ports.entry();
+        return this.ports.runtime() === owner && this.navigation.snapshot().generation === navigation &&
+          !entry.sessionActive && entry.book?.sourceId === book.sourceId && entry.book?.bookId === book.bookId;
+      };
+      if (current()) {
+        const transactionId = this.ports.source().claimDetailSwitchFeedback(book);
+        if (transactionId !== undefined) this.ports.detailFeedback(resolvedSourceName || book.sourceId, current);
+      }
+    }
   }
 
   reopenCommitted(book: ShelfBook, resolvedSourceName?: string): void {

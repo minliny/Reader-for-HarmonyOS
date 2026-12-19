@@ -30,6 +30,8 @@ const { SourceSwitchHost } =
 const { flushRegisteredLibraryCaches } = await import('../../entry/src/main/ets/app/ReaderLibraryActivationRegistry.ts');
 const { SourceSwitchPresentation } =
   await import('../../entry/src/main/ets/features/source/presentation/SourceSwitchPresentation.ets');
+const { readerSourceSwitchActions } =
+  await import('../../entry/src/main/ets/app/composition/ReaderSourceSwitchActions.ets');
 hooks.deregister();
 
 function observeSwitch(isCurrent: () => boolean, effect: SourceSwitchLease['effect'] = () => {}) {
@@ -196,6 +198,112 @@ test('a lease whose own owner check fails alone cannot open a switch', async t =
   assert.deepEqual(f.calls('source.switch.commit'), []);
 });
 
+test('top-bar refresh dispatches one discovery after stopping before any candidate', async t => {
+  const f = await fixture(t);
+  f.intercept((cli, method, params, options) => {
+    if (method === 'book.search') throw new Error('stop after observing the discovery request');
+    return cli.request(method, params, options);
+  });
+  assert.equal(f.host.open({ ...f.context, knownCandidates: [] }, f.view.lease, true), true);
+  const { scopeId } = f.host.current();
+  f.host.stop(scopeId);
+  assert.deepEqual(f.host.current().state, { kind: 'empty', stopped: true });
+  await f.view.afterChange(() => { f.host.refresh(scopeId); f.host.refresh(scopeId); },
+    snapshot => snapshot.state.kind === 'empty' && snapshot.state.stopped !== true, 'new discovery after stopping');
+  assert.deepEqual(f.calls('book.search'), [{ sourceId: f.target.sourceId, keyword: 'Novel', page: 1 }]);
+  assert.deepEqual(f.calls('source.switch.commit'), []);
+  assert.equal(f.host.current().scopeId, scopeId);
+});
+
+test('top-bar refresh retains the candidate while a new discovery runs', async t => {
+  const f = await fixture(t);
+  const { scope, candidate } = await f.open();
+  f.intercept((cli, method, params, options) => {
+    if (method === 'book.search') throw new Error('stop after observing the discovery request');
+    return cli.request(method, params, options);
+  });
+  const started = f.host.current().state;
+  assert.equal(started.kind, 'candidates');
+  const sweeping = await f.view.afterChange(() => { f.host.refresh(scope); f.host.refresh(scope); },
+    snapshot => snapshot.state.kind === 'candidates' && snapshot.state.refreshing === true, 'candidate retained while refreshing');
+  assert.equal(sweeping.state.kind, 'candidates');
+  assert.equal(sweeping.state.candidates[0]?.bookId, candidate.bookId);
+  await f.view.afterChange(() => {}, snapshot => snapshot.state.kind === 'candidates' && !snapshot.state.refreshing,
+    'candidate refresh completion');
+  assert.deepEqual(f.calls('book.search'), [{ sourceId: f.target.sourceId, keyword: 'Novel', page: 1 }]);
+  assert.deepEqual(f.calls('source.switch.commit'), []);
+});
+
+test('top-bar refresh through picker actions retries a discovery-error read', async t => {
+  const f = await fixture(t);
+  const presentation = new SourceSwitchPresentation();
+  const scene = { owner: f.runtime as never, retired: false, navigation: 1, mount: 1, reading: false, book: f.origin };
+  presentation.acquire(scene);
+  const lease = presentation.lease(f.host, () => scene, () => {});
+  let failRead = true;
+  f.intercept((cli, method, params, options) => {
+    if (method === 'source.switch.pending.list' && failRead) {
+      failRead = false;
+      throw new Error('pending switch read temporarily unavailable');
+    }
+    if (method === 'book.search') throw new Error('stop after observing the discovery request');
+    return cli.request(method, params, options);
+  });
+  const failed = await f.view.afterChange(() => presentation.open(f.host, f.context, {
+    ...lease,
+    changed(snapshot) { lease.changed(snapshot); f.view.lease.changed(snapshot); },
+  }), snapshot => snapshot.state.kind === 'discoveryError', 'picker discovery error');
+  const actions = readerSourceSwitchActions(() => presentation, () => assert.fail('unexpected manga action'),
+    () => false, () => ({ entry: () => ({ book: scene.book }) }) as never);
+  await f.view.afterChange(() => actions.refresh(failed.scopeId),
+    snapshot => snapshot.state.kind === 'candidates' && !snapshot.state.refreshing, 'discovery-error refresh completion');
+  assert.equal(f.calls('source.switch.pending.list').length, 2);
+  assert.deepEqual(f.calls('book.search'), [{ sourceId: f.target.sourceId, keyword: 'Novel', page: 1 }]);
+  assert.deepEqual(f.calls('source.switch.commit'), []);
+});
+
+test('closing a stale entry picker also releases the Host without delivering its retired callback', async t => {
+  const f = await fixture(t);
+  const presentation = new SourceSwitchPresentation();
+  let scene = { owner: f.runtime as never, retired: false, navigation: 1, mount: 1, reading: false, book: f.origin };
+  assert.equal(presentation.acquire(scene), f.host);
+  const lease = presentation.lease(f.host, () => scene, effect => f.effects.push(effect));
+  const shown = await f.view.afterChange(() => presentation.open(f.host, f.context, {
+    ...lease,
+    changed(snapshot) {
+      lease.changed(snapshot);
+      f.view.lease.changed(snapshot);
+    },
+  }), cachedCandidates, 'opened source picker');
+  assert.equal(presentation.visible, true);
+  scene = { ...scene, book: f.target };
+  presentation.close(shown.scopeId);
+  assert.equal(presentation.visible, false);
+  assert.equal(f.host.current().visible, false);
+  assert.deepEqual(f.effects, []);
+});
+
+test('system Back closes the stale entry picker without falling back to the dead page lease', async t => {
+  const f = await fixture(t);
+  const presentation = new SourceSwitchPresentation();
+  let scene = { owner: f.runtime as never, retired: false, navigation: 1, mount: 1, reading: false, book: f.origin };
+  assert.equal(presentation.acquire(scene), f.host);
+  const lease = presentation.lease(f.host, () => scene, () => assert.fail('a stale page must not consume the close effect'));
+  await f.view.afterChange(() => presentation.open(f.host, f.context, {
+    ...lease,
+    changed(snapshot) {
+      lease.changed(snapshot);
+      f.view.lease.changed(snapshot);
+    },
+  }), cachedCandidates, 'opened picker before the detail identity changes');
+  scene = { ...scene, book: f.target };
+  const unexpected = (): never => assert.fail('the text Back action must not invoke another workflow');
+  const actions = readerSourceSwitchActions(() => presentation, unexpected, () => false, unexpected);
+  actions.back();
+  assert.equal(presentation.visible, false);
+  assert.equal(f.host.current().visible, false);
+});
+
 test('lost commit ACK is recovered by the exact operation ID and payload, and canonical reading finalizes it', async t => {
   const f = await fixture(t);
   f.intercept(async (cli, method, params, options) => {
@@ -246,8 +354,14 @@ for (const projection of ['target', 'superseded'] as const) {
     const pending = presentation.pending;
     assert.ok(pending);
     const id = pending.transactionId;
+    assert.equal(presentation.protectsPendingShelfEntry(f.origin), true);
+    assert.equal(presentation.protectsPendingShelfEntry(f.target), true);
+    assert.equal(presentation.protectsPendingShelfEntry({ sourceId: 'other', bookId: 'other-book' }), false);
+    assert.equal(presentation.claimDetailSwitchFeedback(f.target), id);
+    assert.equal(presentation.claimDetailSwitchFeedback(f.target), undefined);
     scene = { ...scene, navigation: 3, reading: true };
     assert.equal(presentation.currentTransaction(f.target), id);
+    assert.equal(presentation.readerSwitchPresentationOwns(f.target, id), false);
 
     // The target's already-known ID allows the first measured write to commit
     // without reacquiring a lease for the retired picker.
@@ -264,6 +378,26 @@ for (const projection of ['target', 'superseded'] as const) {
     assert.equal(presentation.pending, expected);
   });
 }
+
+test('a switch initiated in reading keeps its feedback tied to the exact reader target', async t => {
+  const f = await fixture(t);
+  const presentation = new SourceSwitchPresentation();
+  const scene = { owner: f.runtime as never, retired: false, navigation: 1, mount: 1, reading: true, book: f.origin };
+  assert.equal(presentation.acquire(scene), f.host);
+  const lease = presentation.lease(f.host, () => scene, () => {});
+  const candidates = await f.view.afterChange(() => presentation.open(f.host, f.context, {
+    ...lease,
+    changed(snapshot) { lease.changed(snapshot); f.view.lease.changed(snapshot); },
+  }), cachedCandidates, 'reader-origin switch candidates');
+  assert.equal(candidates.state.kind, 'candidates');
+  await f.host.pick(candidates.state.candidates[0], candidates.scopeId);
+  const id = presentation.currentTransaction(f.target);
+  assert.ok(id);
+  assert.equal(presentation.readerSwitchPresentationOwns(f.target, id), true);
+  assert.equal(presentation.readerSwitchPresentationOwns(f.origin, id), false);
+  assert.equal(presentation.readerSwitchPresentationOwns(f.target, 'another-switch'), false);
+  assert.equal(presentation.claimDetailSwitchFeedback(f.target), undefined);
+});
 
 test('Back closes a switch while the committed Core acknowledgement is still in flight', async t => {
   const f = await fixture(t);
@@ -321,6 +455,10 @@ test('a missing post-dispatch commit is retried once with the same payload after
   assert.equal(unknown.write?.confirmation, 'unknown');
   assert.equal(unknown.state.kind, 'failure');
   assert.equal(unknown.state.transactionId, undefined);
+  const callsBeforeRefresh = f.requests.length;
+  f.host.refresh(scope);
+  assert.equal(f.requests.length, callsBeforeRefresh);
+  assert.deepEqual(f.host.current(), unknown);
   assert.equal(f.host.close(scope), true);
   assert.equal(f.host.current().visible, false);
   assert.equal(f.host.current().write?.confirmation, 'unknown');

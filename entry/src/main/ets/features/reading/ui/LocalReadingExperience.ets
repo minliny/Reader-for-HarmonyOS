@@ -10,11 +10,10 @@ import { errorMessageOf } from '../../../common/ErrorMessage';
 import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import type { SourceSwitchCompletionPresentation } from '../../../common/SourceSwitchCompletionPresentation';
 import type { LocalReadingBookmark, LocalReadingContentMetrics, LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
-import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
-import type {
-  RemoteReadingPositionContext,
-  RemoteReadingPositionScope,
+import {
+  createRequestedRemoteReadingPositionContext,
+  type RemoteReadingPositionContext,
 } from '../../../common/reading/RemoteReadingPositionMigration';
 import { ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFeedback';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
@@ -232,6 +231,7 @@ export struct ReadingExperience {
   resolveSourceSwitchTransactionId: (sourceId: string, bookId: string) => Promise<string | undefined> =
     async (): Promise<string | undefined> => undefined;
   @Prop sourceSwitchTransactionId: string | undefined = undefined;
+  @Prop readerSwitchPresentationOwned: boolean = false;
   @Prop sourceSwitchRollbackInFlight: boolean = false;
   @Prop @Watch('sourceSwitchCompletionChanged') sourceSwitchCompletion: SourceSwitchCompletionPresentation | undefined = undefined;
   @Prop @Watch('sourceSwitchCompletionChanged') readingReadyGeneration: number = 0;
@@ -295,13 +295,6 @@ export struct ReadingExperience {
   onReadingPrefetchActivity: ((activity: ReadingPrefetchActivity) => void) | undefined = undefined;
   entryPresentationProvider: () => import('../presentation/ReaderPagePresentationModels').ReaderRetainedPresentation | undefined =
     (): undefined => undefined;
-  positionContextForScope: (
-    scope: RemoteReadingPositionScope | undefined,
-    chapterIndex: number,
-    offset: number,
-    proof?: ReaderDirectoryTargetProof,
-  ) => RemoteReadingPositionContext | undefined = (): undefined => undefined;
-
   @State private chromeState: ReadingChromeState = new ReadingChromeState();
   @State private pageTurnState: ReadingPageTurnState = new ReadingPageTurnState();
   @State private overlayState: ReadingOverlayState = new ReadingOverlayState();
@@ -359,6 +352,7 @@ export struct ReadingExperience {
     readerWindowMetricsRevision: (): number => this.readerWindowMetricsRevision,
     smartGestureSettings: (): ReaderSmartGestureSettings => this.smartGestureSettings,
     sourceSwitchTransactionId: (): string | undefined => this.sourceSwitchTransactionId,
+    readerSwitchPresentationOwns: (): boolean => this.readerSwitchPresentationOwned,
     sourceSwitchFailureMessage: (): string => this.sourceSwitchFailureMessage,
     sourceSwitchRollbackInFlight: (): boolean => this.sourceSwitchRollbackInFlight,
     sourceSwitchCompletion: (): SourceSwitchCompletionPresentation | undefined => this.sourceSwitchCompletion,
@@ -386,7 +380,7 @@ export struct ReadingExperience {
         else this.playbackAndControl.requestBack();
       }),
     positionContextForScope: (scope, chapterIndex, offset, proof) =>
-      this.positionContextForScope(scope, chapterIndex, offset, proof),
+      createRequestedRemoteReadingPositionContext(this.sourceId, this.bookId, chapterIndex, offset, scope, proof),
     resolveSourceSwitchTransactionId: (src, bk) => this.resolveSourceSwitchTransactionId(src, bk),
     onRemoteSessionReady: (session) => this.onRemoteSessionReady(session),
     onDirectoryProjectionChanged: (entries) => this.onDirectoryProjectionChanged(entries),

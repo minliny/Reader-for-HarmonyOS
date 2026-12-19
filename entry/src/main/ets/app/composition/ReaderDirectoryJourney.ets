@@ -5,6 +5,7 @@ import type { DirectoryReturnTarget, ReaderNavigation, ReaderNavigationSnapshot 
 import type { LocalReadingTocEntry } from '../../common/reading/LocalReadingFlowTypes';
 import type { ReaderDirectoryOperation } from '../../features/reading/application/ReaderDirectoryHost';
 import type { ReaderDirectoryTargetProof } from '../../common/reading/ReaderDirectoryTargetProof';
+import type { ReaderBookmarkAnchorRequest } from '../../features/reading/presentation/ReaderBookmarkProjection';
 import type { ReadingBookDetail } from '../../common/reading/ReadingBookDetail';
 import type { ReadingOfflineOperation } from '../../features/reading/application/ReadingOfflineHost';
 import { ReaderDirectoryOperations, type ReaderDirectoryDiagnostic, type ReaderDirectoryScene } from '../../features/reading/presentation/ReaderDirectoryOperations';
@@ -29,7 +30,7 @@ export interface ReaderDirectoryJourneyPorts {
   removalPending: () => boolean;
   publish: (snapshot: ReaderNavigationSnapshot) => void;
   advance: () => void;
-  openReading: (chapter: number, proof?: ReaderDirectoryTargetProof) => void;
+  openReading: (chapter: number, proof?: ReaderDirectoryTargetProof, bookmark?: ReaderBookmarkAnchorRequest) => void;
   bindReader: () => void;
   requestExit: () => void;
   showDownloads: (key: string) => void;

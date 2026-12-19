@@ -95,6 +95,17 @@
       "status": "registered-source-entry"
     },
     {
+      "id": "entry/src/main/ets/app/composition/AppRouteOverlayDialogs.ets#<module>.showAppDetailSourceSwitchFeedback::shared.transient",
+      "file": "entry/src/main/ets/app/composition/AppRouteOverlayDialogs.ets",
+      "owner": "<module>",
+      "member": "showAppDetailSourceSwitchFeedback",
+      "family": "shared.transient",
+      "category": "详情页换源后的短反馈",
+      "effectiveHost": "当前前台详情路由与确定的换源目标书，复用应用 ReaderTransientFeedback。",
+      "retireRule": "导航或 Runtime 退役、目标书变化及系统 Web 输入接管时拒绝发布，首章结算继续由 Core 事务持有。",
+      "status": "registered-source-entry"
+    },
+    {
       "id": "entry/src/main/ets/app/composition/AppRouteOverlayDialogs.ets#<module>.showAppIndexAlert::native.alert",
       "file": "entry/src/main/ets/app/composition/AppRouteOverlayDialogs.ets",
       "owner": "<module>",

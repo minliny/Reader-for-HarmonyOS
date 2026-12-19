@@ -50,6 +50,7 @@ import { ReaderSourceSwitchJourney } from './ReaderSourceSwitchJourney';
 import { readerSourceSwitchActions, type ReaderSourceSwitchActions } from './ReaderSourceSwitchActions';
 import type { ReadingBookDetail } from '../../common/reading/ReadingBookDetail';
 import type { ReaderDirectoryTargetProof } from '../../common/reading/ReaderDirectoryTargetProof';
+import type { ReaderBookmarkAnchorRequest } from '../../features/reading/presentation/ReaderBookmarkProjection';
 import { chapterPayConfirmationMessage, chapterPayConfirmationTitle } from '../../common/reading/ChapterPayActionPolicy';
 import {
   ReadingEntryPresentation,
@@ -96,6 +97,7 @@ import {
   openAppCurrentDetailGroup,
   openAppCurrentReaderGroup,
   showAppBookshelfFeedback,
+  showAppDetailSourceSwitchFeedback,
   showAppIndexAlert,
   showAppIndexRecoveryNotice,
   showAppOfflineDownloadFeedback,
@@ -341,6 +343,8 @@ export class AppRouteJourneyBindings {
       refreshBookshelf: (): void => this.shelfRead.refresh(),
       consumeSystemFileOpen: (): void => this.readingExitActions.consumeSystemFile(),
       sourceDisplayName: (sourceId: string, persistedName?: string): string => this.sourceDisplayName(sourceId, persistedName),
+      detailFeedback: (sourceName: string, current: () => boolean): void =>
+        showAppDetailSourceSwitchFeedback(this.overlayHost, sourceName, current),
     }));
 
     this.mangaSourceSwitch = new MangaSourceSwitchPresentation(buildMangaSourceSwitchPorts({
@@ -390,8 +394,8 @@ export class AppRouteJourneyBindings {
       confirmDirectoryCacheClear: (title: string, message: string, accept: () => void, current: () => boolean): void =>
         confirmAppDirectoryCacheClear(this.overlayHost, title, message, accept, current),
       showOfflineDownloadFeedback: (message: string): void => this.showOfflineDownloadFeedback(message),
-      openReading: (chapterIndex?: number, proof?: ReaderDirectoryTargetProof): void =>
-        this.readingEntryActions.openReading(chapterIndex, proof),
+      openReading: (chapterIndex: number, proof?: ReaderDirectoryTargetProof, bookmark?: ReaderBookmarkAnchorRequest): void =>
+        this.readingEntryActions.openReading(chapterIndex, proof, 'detail', bookmark),
       requestReadingExit: (): void => this.readingExitActions.requestExit(),
       requestReaderBookInfo: (afterOpen?: () => void): void => this.readingExitActions.requestBookInfo(afterOpen),
     }));

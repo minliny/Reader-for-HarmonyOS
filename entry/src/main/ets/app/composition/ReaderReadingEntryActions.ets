@@ -8,6 +8,7 @@ import type { SharedDownloadOpeningIntent } from '../../features/downloads/prese
 import type { LibrarySearchPresentation } from '../../features/search/presentation/LibrarySearchPresentation';
 import type { SourceSwitchPresentation } from '../../features/source/presentation/SourceSwitchPresentation';
 import type { ReaderDirectoryTargetProof } from '../../common/reading/ReaderDirectoryTargetProof';
+import type { ReaderBookmarkAnchorRequest } from '../../features/reading/presentation/ReaderBookmarkProjection';
 import type { RemoteReadingBookSeed, RemoteReadingEntryInput, RemoteReadingSession } from '../../common/reading/ReadingFlowTypes';
 import { readingEntryInputForSearchContext, readingEntryInputForShelfSnapshot } from '../../features/reading/presentation/ReadingEntryDto';
 import type { PreparedReaderOpening, ReadingEntryPorts, ReadingEntryPresentation, ReadingShelfEntryIntent,
@@ -272,7 +273,7 @@ export class ReaderReadingEntryActions {
   }
 
   openReading(chapterIndex: number | undefined, proof?: ReaderDirectoryTargetProof,
-    origin: 'detail' | 'resume' = 'detail'): void {
+    origin: 'detail' | 'resume' = 'detail', bookmark?: ReaderBookmarkAnchorRequest): void {
     const owner = this.ports.runtime();
     const entry = this.ports.entry();
     if (chapterIndex !== undefined) this.detailContinuation = undefined;
@@ -285,11 +286,11 @@ export class ReaderReadingEntryActions {
     const continuation = pending !== undefined && origin === 'detail' && route.route === 'detail' &&
       pending.generation === route.generation && pending.scopeId === entry.scopeId &&
       pending.sourceId === entry.book.sourceId && pending.bookId === entry.book.bookId ? pending.chapterIndex : undefined;
-    this.startReading(owner, chapterIndex ?? continuation, proof, undefined, origin === 'resume');
+    this.startReading(owner, chapterIndex ?? continuation, proof, undefined, origin === 'resume', bookmark);
   }
 
   private startReading(owner: ReaderRuntimeOwner, chapterIndex: number | undefined, proof?: ReaderDirectoryTargetProof,
-    mangaOfflineChapterId?: string, atomicResume: boolean = false): void {
+    mangaOfflineChapterId?: string, atomicResume: boolean = false, bookmark?: ReaderBookmarkAnchorRequest): void {
     const entry = this.ports.entry();
     const returningBehindDetail = this.navigation.returns.restoreReaderBehindDetail(this.ports.restoreReaderReturn);
     const shelfEntry = this.shelfPreparing && this.shelfEntryNavigation === this.navigation.snapshot().generation;
@@ -302,7 +303,7 @@ export class ReaderReadingEntryActions {
     this.shelfPreparing = this.navigation.snapshot().route === 'bookshelf';
     this.navigation.prepareReaderDestination('reading');
     // The reader can mount while its catalog or first chapter is still loading.
-    entry.beginReading(owner, chapterIndex, proof, mangaOfflineChapterId);
+    entry.beginReading(owner, chapterIndex, proof, mangaOfflineChapterId, bookmark);
     this.ports.show('reading', returningBehindDetail ? 'pop' : undefined);
     this.ports.bindReader();
     this.shelfPreparing = false;

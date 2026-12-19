@@ -154,13 +154,18 @@ function operationPlan(operation, outputDir) {
     return { kind: 'command', args: ['file', 'recv', path, resolve(outputDir, basename(path))], localPath: resolve(outputDir, basename(path)) };
   }
   if (['startRemoteJourneyFixture', 'startRemoteL0JourneyFixture', 'startRemoteEmptySearchFixture', 'startRemoteBackupJourneyFixture'].includes(operation.op)) {
-    exactFields(operation, []);
+    exactFields(operation, ['sourceSwitchChapterStart']);
+    if (operation.sourceSwitchChapterStart !== undefined && (operation.sourceSwitchChapterStart !== true ||
+      !['startRemoteJourneyFixture', 'startRemoteL0JourneyFixture'].includes(operation.op))) {
+      fail('source-switch chapter start requires a VM journey fixture');
+    }
     const fixture = operation.op === 'startRemoteEmptySearchFixture'
       ? ['--ps', 'readerPublicFixture', 'empty-sources', '--ps', 'readerPublicFixtureBook', 'long-directory']
       : operation.op === 'startRemoteL0JourneyFixture'
         ? ['--ps', 'readerPublicFixture', 'vm-journeys-l0']
         : ['--ps', 'readerPublicFixture', 'vm-journeys'];
     if (operation.op === 'startRemoteBackupJourneyFixture') fixture.push('--pb', 'readerPublicFixtureRecovery', 'true');
+    if (operation.sourceSwitchChapterStart) fixture.push('--ps', 'readerPublicFixtureBook', 'source-switch');
     return { ...shell('aa','start','-a','EntryAbility','-b',BUNDLE,'-m','entry',
       ...fixture), kind:'startRemoteJourneyFixture' };
   }
@@ -456,6 +461,9 @@ function selfTest() {
   assert.equal(commandOK({ status: 0, stdout: nativeLog, stderr: '' }, transitionLogArgs), true);
   assert.deepEqual(plan('startRemoteBackupJourneyFixture').args.slice(-3), ['--pb', 'readerPublicFixtureRecovery', 'true']);
   assert.deepEqual(plan('startRemoteL0JourneyFixture').args.slice(-3), ['--ps', 'readerPublicFixture', 'vm-journeys-l0']);
+  assert.deepEqual(plan('startRemoteL0JourneyFixture', { sourceSwitchChapterStart: true }).args.slice(-3),
+    ['--ps', 'readerPublicFixtureBook', 'source-switch']);
+  assert.throws(() => plan('startRemoteBackupJourneyFixture', { sourceSwitchChapterStart: true }), /requires a VM journey fixture/);
   assert.deepEqual(plan('openJourneyInvalidBook').args.slice(-3), ['--pb', 'readerPublicFixtureInvalidBook', 'true']);
   assert.equal(plan('inputSourceJourneyUrl', { x: 1, y: 2 }).args.at(-1), 'https://novel-a.reader-journeys.invalid/fixtures/v9-source.json');
   assert.throws(() => plan('inputSourceJourneyUrl', { x: 1, y: 2, url: 'https://example.com' }), /operation field/);

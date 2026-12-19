@@ -128,6 +128,7 @@ function createPresentation(runtime: unknown, session: RemoteReadingSession, con
     entry: () => entry as never,
     scene: () => scene as never,
     ownsRuntime: (owner: unknown) => owner === runtime,
+    readerSwitchPresentationOwns: () => false,
     finalize: () => undefined,
     cleanup: () => {},
     sourceName: (_sourceId: string, name: string) => name,
@@ -142,6 +143,31 @@ function createPresentation(runtime: unknown, session: RemoteReadingSession, con
   });
   return { presentation, entry, scene, diagnostics, applied, state };
 }
+
+test('first reader position settles a completed detail switch without a second reader notification', () => {
+  const transaction = {
+    transactionId: 'detail-switch-1', fromSourceId: 'previous', fromBookId: 'old-book',
+    targetSourceId: 'remote', targetBookId: 'detail-switch', targetChapterIndex: 3, createdAt: 12,
+  };
+  const cleanups: string[][] = [];
+  const presentation = new ReadingCommitPresentation({
+    entry: () => ({ book: { sourceId: 'remote', bookId: 'detail-switch', sourceName: 'New source' },
+      contentKind: 'text' } as never),
+    scene: () => ({ owner: undefined, retired: false, navigation: 1, mounting: 1, active: true, readyGeneration: 1 }),
+    ownsRuntime: () => false,
+    readerSwitchPresentationOwns: () => false,
+    finalize: () => transaction,
+    cleanup: (sourceId, bookId) => { cleanups.push([sourceId, bookId]); },
+    sourceName: (_, name) => name,
+    applyRefreshedSession: () => {},
+    refreshShelf: () => {},
+    notifyFileNavigation: () => {},
+    diagnostic: () => {},
+  });
+  presentation.accept(new ReadingCommit('remote', 'detail-switch', 3, 0, 0, 'location', 0, transaction.transactionId));
+  assert.deepEqual(cleanups, [['previous', 'old-book']]);
+  assert.equal(presentation.completion, undefined);
+});
 
 test('accepted reading progress prefetches the real immediate window, skips Core-owned chapters and coalesces repeats', async () => {
   const session = remoteSession('book-prefetch', 8);

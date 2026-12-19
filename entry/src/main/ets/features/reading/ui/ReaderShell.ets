@@ -86,6 +86,7 @@ export struct ReaderShell {
   @Prop sourceSwitchFailureMessage: string = '';
   @Prop sourceSwitchScopeId: number = 0;
   @Prop sourceSwitchTransactionId: string | undefined = undefined;
+  @Prop readerSwitchPresentationOwned: boolean = false;
   @Prop sourceSwitchRollbackInFlight: boolean = false;
   @Prop sourceSwitchCompletion: SourceSwitchCompletionPresentation | undefined = undefined;
   @Prop totalChapters: number = 0;
@@ -288,6 +289,7 @@ export struct ReaderShell {
             if (_identity === this.readingIdentityKey()) this.onRemoteSessionReady(session);
           },
           sourceSwitchTransactionId: this.sourceSwitchTransactionId,
+          readerSwitchPresentationOwned: this.readerSwitchPresentationOwned,
           sourceSwitchRollbackInFlight: this.sourceSwitchRollbackInFlight,
           onRollbackReaderTarget: (transactionId: string, scopeId: number): void => {
             if (this.acceptsTextInput(_identity)) this.onRollbackReaderTarget(

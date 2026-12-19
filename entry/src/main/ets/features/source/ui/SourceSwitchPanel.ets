@@ -9,7 +9,7 @@ import { defaultNavigationPreferences, ReaderModalScrimModifier } from '../../..
 import type { ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import type { SourceSwitchCandidate } from '../../../common/SourceSwitchContracts';
-import type { SourceSwitchPanelState } from '../../../common/SourceSwitchPresentationState';
+import { sourceSwitchCanRefreshDiscovery, type SourceSwitchPanelState } from '../../../common/SourceSwitchPresentationState';
 import { discoverySkippedEmptyTitle, discoverySkippedSummary, type DiscoverySkippedSource } from '../../../common/DiscoverySkippedSources';
 import { bookSearchDuration as sourceSwitchSearchLatency } from '../../../app/library/BookSearchTiming';
 import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
@@ -125,6 +125,7 @@ export struct SourceSwitchPanel {
   @Prop reduceMotion: boolean = false;
   @Prop consumeTopInset: boolean = true;
   @Prop allowCancelWhileSwitching: boolean = false;
+  @Prop keepProgressInDrawer: boolean = false;
   @Prop @Watch('resetPress') interactive: boolean = true;
   private mounted: boolean = false;
   onStop: (scopeId: number) => void = (_scopeId: number): void => {};
@@ -211,6 +212,10 @@ export struct SourceSwitchPanel {
     return `reader-source-progress:${scopeId}:${attachment}:0`;
   }
 
+  private canDismissPicker(): boolean {
+    return this.state.kind !== 'switching' || this.allowCancelWhileSwitching;
+  }
+
   @Builder
   private panel($$: SourceSwitchScopeRef) {
     Stack({ alignContent: this.sideDrawer() ? Alignment.End : Alignment.Bottom }) {
@@ -228,9 +233,9 @@ export struct SourceSwitchPanel {
           (transitionIn: boolean): void => this.surface?.surfaceTransitionFinished($$.attachment, $$.scopeId, 'scrim', transitionIn))
         .onAppear((): void => this.surface?.surfacePartAppeared($$.attachment, $$.scopeId, 'scrim'))
         .onDisAppear((): void => this.surface?.surfacePartDisappeared($$.attachment, $$.scopeId, 'scrim'))
-        .onClick((): void => { if (this.isCurrent($$.scopeId)) this.onClose($$.scopeId); });
+        .onClick((): void => { if (this.isCurrent($$.scopeId) && this.canDismissPicker()) this.onClose($$.scopeId); });
       }
-      if (this.showing && this.state.kind === 'switching') {
+      if (this.showing && this.state.kind === 'switching' && !this.keepProgressInDrawer) {
         SourceSwitchProgress({
           sourceName: this.progressSourceName(), active: this.interactive && this.appForeground,
           chapterTitle: this.currentChapterTitle,
@@ -265,7 +270,8 @@ export struct SourceSwitchPanel {
     }.width('100%').height('100%')
       .focusScopeId(`reader-source-scope:${$$.scopeId}:${$$.attachment}`, true, false)
       .customProperty('readerLayoutInvariant', typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
-        ? { role: 'modal-overlay', id: 'source-switch', active: this.showing, expectsModalControl: this.state.kind !== 'switching',
+        ? { role: 'modal-overlay', id: 'source-switch', active: this.showing,
+          expectsModalControl: this.state.kind !== 'switching' || this.keepProgressInDrawer && this.canDismissPicker(),
           intercepts: this.acceptsInput(), closeDurationMs: this.reduceMotion ? READER_REDUCED_FADE_MS : READER_SHEET_CLOSE_MS } as LayoutInvariantTag : undefined)
       .accessibilityLevel(this.acceptsInput() ? 'auto' : 'no-hide-descendants')
       .hitTestBehavior(this.acceptsInput() ? HitTestMode.Default : HitTestMode.None);
@@ -544,7 +550,10 @@ export struct SourceSwitchPanel {
       }
       .controlSize(this.refreshHeight() < 44 ? ControlSize.SMALL : ControlSize.NORMAL)
       .height(this.refreshHeight()).constraintSize({ minWidth: Math.max(44, this.refreshHeight()) })
+      .id(`reader-source-discovery-action:${$$.scopeId}:${$$.attachment}:0`)
+      .accessibilityText(this.isSweeping() ? '停止' : '重查')
       .padding({ left: 10, right: 10 })
+      .enabled(this.isSweeping() || sourceSwitchCanRefreshDiscovery(this.state))
       .responseRegion(readerUnionTouchRegion('100%', this.refreshHeight()))
       .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_PRIMARY_SOFT', this.appThemeScheme),
         this.appThemeScheme, this.refreshHeight() / 2, this.refreshHeight() / 2,
@@ -558,7 +567,8 @@ export struct SourceSwitchPanel {
       .hitTestBehavior(this.isCurrent($$.scopeId) ? HitTestMode.Default : HitTestMode.None)
       .onClick((): void => {
         if (!this.isCurrent($$.scopeId)) return;
-        if (this.isSweeping()) this.onStop($$.scopeId); else this.onRefresh($$.scopeId);
+        if (this.isSweeping()) this.onStop($$.scopeId);
+        else if (sourceSwitchCanRefreshDiscovery(this.state)) this.onRefresh($$.scopeId);
       });
 
       Button({ type: ButtonType.Circle, stateEffect: false }) {
@@ -580,11 +590,12 @@ export struct SourceSwitchPanel {
       })
       .id(`reader-source-close:${$$.scopeId}:${$$.attachment}:0`)
       .accessibilityText('关闭更换书源')
+      .enabled(this.canDismissPicker())
       .hitTestBehavior(this.isCurrent($$.scopeId) ? HitTestMode.Default : HitTestMode.None)
       .customProperty('readerLayoutInvariant', typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
         ? { role: 'key-control', id: 'source-switch-close', modalControl: true, hitTargetVp: 44,
           busy: this.state.kind === 'switching', unavailable: !this.isCurrent($$.scopeId) } as LayoutInvariantTag : undefined)
-      .onClick((): void => { if (this.isCurrent($$.scopeId)) this.onClose($$.scopeId); });
+      .onClick((): void => { if (this.isCurrent($$.scopeId) && this.canDismissPicker()) this.onClose($$.scopeId); });
     }.width('100%').alignItems(VerticalAlign.Center);
   }
 
@@ -802,22 +813,24 @@ export struct SourceSwitchPanel {
       List({ space: 0, scroller: this.listScroller }) {
         ListItem() { this.drawerHero($$); }
           .onAreaChange(this.drawerAreaHandler($$, true));
-        ListItem() {
-          Column({ space: 6 }) {
-            this.drawerFilter($$);
-            this.sweepHairline();
-            this.drawerToolbar($$);
-            if (this.state.kind === 'candidates' && this.state.refreshError !== undefined) {
-              ReaderPageState({ variant: 'inline', message: this.state.refreshError, padded: false });
-            }
-            if (this.state.kind === 'candidates' && this.skippedSummary().length > 0) {
-              ReaderPageState({ variant: 'inline', message: this.skippedSummary(), padded: false });
-            }
-            if (this.currentCandidate() !== undefined) {
-              this.currentSourceHighlight({ source: this.currentCandidate()! });
-            }
-          }.width('100%').padding({ top: 6, bottom: 6 });
-        }.onAreaChange(this.drawerAreaHandler($$, true));
+        if (this.state.kind !== 'switching') {
+          ListItem() {
+            Column({ space: 6 }) {
+              this.drawerFilter($$);
+              this.sweepHairline();
+              this.drawerToolbar($$);
+              if (this.state.kind === 'candidates' && this.state.refreshError !== undefined) {
+                ReaderPageState({ variant: 'inline', message: this.state.refreshError, padded: false });
+              }
+              if (this.state.kind === 'candidates' && this.skippedSummary().length > 0) {
+                ReaderPageState({ variant: 'inline', message: this.skippedSummary(), padded: false });
+              }
+              if (this.currentCandidate() !== undefined) {
+                this.currentSourceHighlight({ source: this.currentCandidate()! });
+              }
+            }.width('100%').padding({ top: 6, bottom: 6 });
+          }.onAreaChange(this.drawerAreaHandler($$, true));
+        }
         if (this.state.kind === 'candidates') {
           LazyForEach(this.rows, (item: SourceSwitchRow): void => {
             ListItem() {
@@ -869,22 +882,31 @@ export struct SourceSwitchPanel {
           }, (item: SourceSwitchRow): string => this.rows.renderKey(item));
         } else {
           ListItem() {
-            if (this.state.kind === 'discovering') {
+            if (this.state.kind === 'switching') {
+              ReaderPageState({ padded: false, title: '正在更换书源', loading: true, message: this.progressSourceName() })
+                .id(`reader-source-detail-switching:${$$.scopeId}`)
+                .padding({ top: 24, bottom: 24 });
+            } else if (this.state.kind === 'discovering') {
               ReaderPageState({ padded: false, title: '正在查找书源', loading: true,
                 message: this.state.sweep === undefined ? '' : `已检查 ${this.state.sweep.checked} / ${this.state.sweep.total}` }).padding({ top: 24, bottom: 24 });
             } else if (this.state.kind === 'failure' || this.state.kind === 'discoveryError') {
               ReaderPageState({ padded: false, title: this.state.kind === 'failure' ? '请核对换源结果' : '查找书源失败', message: this.state.message,
                 actionLabel: this.state.kind === 'failure' && this.state.reconcile ? '核对结果' : '重试',
                 secondaryActionLabel: this.state.kind === 'failure' && this.state.transactionId !== undefined ? '换回原书源' : '',
-                onAction: (): void => { if (this.isCurrent($$.scopeId)) this.onRetry($$.scopeId); },
+                onAction: (): void => {
+                  if (!this.isCurrent($$.scopeId)) return;
+                  if (this.state.kind === 'discoveryError') this.onRefresh($$.scopeId);
+                  else this.onRetry($$.scopeId);
+                },
                 onSecondaryAction: (): void => { if (this.isCurrent($$.scopeId)) this.onRollback($$.scopeId); } }).padding({ top: 24, bottom: 24 });
             } else if (this.state.kind === 'empty' && this.skippedSummary().length > 0) {
               ReaderPageState({ padded: false, title: discoverySkippedEmptyTitle(this.skippedSources()),
                 message: this.skippedSummary(), actionLabel: '重查',
-                onAction: (): void => { if (this.isCurrent($$.scopeId)) this.onRetry($$.scopeId); } }).padding({ top: 24, bottom: 24 });
+                onAction: (): void => { if (this.isCurrent($$.scopeId)) this.onRefresh($$.scopeId); } }).padding({ top: 24, bottom: 24 });
             } else {
-              ReaderPageState({ padded: false, title: this.state.kind === 'success' ? '换源已确认' : '暂无可用书源', actionLabel: '重查',
-                onAction: (): void => { if (this.isCurrent($$.scopeId)) this.onRetry($$.scopeId); } }).padding({ top: 24, bottom: 24 });
+              ReaderPageState({ padded: false, title: this.state.kind === 'success' ? '换源已确认' : '暂无可用书源',
+                actionLabel: sourceSwitchCanRefreshDiscovery(this.state) ? '重查' : '',
+                onAction: (): void => { if (this.isCurrent($$.scopeId)) this.onRefresh($$.scopeId); } }).padding({ top: 24, bottom: 24 });
             }
           }
         }

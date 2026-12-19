@@ -684,8 +684,9 @@ export class ReaderChapterSessionController {
     );
   }
 
+  // Initial hydration owns route targets until it has admitted the first chapter.
   onRequestedChapterChanged(): void {
-    if (!this.mountedState) return;
+    if (!this.mountedState || !this.readyState) return;
     const requested = this.ctx.route.requestedChapterIndex();
     if (requested === undefined) return;
     if (this.ctx.renderState.pageTurn.pageTurnSettlementActive) {
@@ -696,7 +697,7 @@ export class ReaderChapterSessionController {
   }
 
   onRequestedBookmarkAnchorChanged(): void {
-    if (!this.mountedState) return;
+    if (!this.mountedState || !this.readyState) return;
     const anchor = this.ctx.route.requestedBookmarkAnchor();
     if (anchor === undefined || anchor === this.lastRequestedBookmark) return;
     this.lastRequestedBookmark = anchor;

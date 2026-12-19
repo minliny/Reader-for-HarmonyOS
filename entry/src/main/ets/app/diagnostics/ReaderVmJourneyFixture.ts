@@ -17,7 +17,7 @@ import { READER_VM_AUTHOR, READER_VM_EXTRA_SHELF_TITLES, READER_VM_IMPORT_SOURCE
 /** Rebuild only the known public starting rows. Refuse an unexpected scope or
  * foreign records before any write to the isolated store. */
 export async function prepareReaderVmJourneyFixture(owner: ReaderRuntimeOwner,
-  fixture: ReaderPublicFixtureScope): Promise<void> {
+  fixture: ReaderPublicFixtureScope, sourceSwitchChapterStart: boolean = false): Promise<void> {
   const current = (): boolean => isReaderVmJourneyFixtureId(fixture.id) && owner.isCurrentPublicFixture(fixture);
   const requireCurrent = (): void => {
     if (!current()) throw new Error('VM_JOURNEY_FIXTURE_RETIRED');
@@ -134,6 +134,35 @@ export async function prepareReaderVmJourneyFixture(owner: ReaderRuntimeOwner,
   if (session.entries.length !== 2) throw new Error('VM_JOURNEY_FIXTURE_CATALOG_NOT_READY');
   const altSourceId = 'https://novel-b.reader-journeys.invalid';
   const altBookId = readerVmJourneyBookId(altSourceId, READER_VM_SHELF_TITLE);
+  if (sourceSwitchChapterStart) {
+    const primary = { sourceId: READER_VM_SHELF_SOURCE, bookId };
+    const options = { canDispatch: current, canContinue: current };
+    const observation = await owner.request('reading.progress.get', primary, options);
+    requireCurrent();
+    if (observation.data['found'] === true && (observation.data['chapterIndex'] !== 0 ||
+      observation.data['chapterOffset'] !== 0 || observation.data['chapterProgress'] !== 0)) {
+      const revision = observation.data['progressRevision'];
+      if (typeof revision !== 'string') throw new Error('VM_JOURNEY_FIXTURE_PROGRESS_REVISION_MISSING');
+      const seeded = await owner.request('reading.progress.update', { ...primary, chapterIndex: 0,
+        chapterOffset: 0, chapterProgress: 0, expectedProgressRevision: revision }, options);
+      requireCurrent();
+      if (seeded.data['stored'] !== true || seeded.data['chapterIndex'] !== 0 || seeded.data['chapterOffset'] !== 0) {
+        throw new Error('VM_JOURNEY_FIXTURE_PROGRESS_NOT_STORED');
+      }
+    }
+    // The VM preserves old public fixture caches across HAP installs.
+    const directoryChapter = await ReadingSessionGateway.loadRemoteChapter(owner, session, 1, current, true);
+    requireCurrent();
+    const alternate = await owner.bookAcquisitions().acquireBook({ sourceId: altSourceId,
+      bookId: altBookId, detailUrl: altBookId, title: READER_VM_SHELF_TITLE, author: READER_VM_AUTHOR, contentKind: 'text' },
+      { isCurrent: current });
+    requireCurrent();
+    const primaryChapter = await ReadingSessionGateway.loadRemoteChapter(owner, alternate, 0, current, true);
+    requireCurrent();
+    if (!directoryChapter.content.includes('ReaderNovelA 验证正文 2。') ||
+      !primaryChapter.content.includes('ReaderNovelB 验证正文 1。')) throw new Error('VM_JOURNEY_FIXTURE_BODY_MISMATCH');
+    return;
+  }
   const altProgress = await owner.request('reading.progress.get', { sourceId: altSourceId, bookId: altBookId },
     { canDispatch: current, canContinue: current });
   requireCurrent();

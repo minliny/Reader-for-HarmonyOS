@@ -69,6 +69,15 @@ const { ReaderNavigation } = await import(
 const { ReaderRuntimeOwner: Owner } = await import(
   '../../entry/src/main/ets/app/ReaderRuntimeOwner'
 );
+const { SourceSwitchPresentation } = await import(
+  '../../entry/src/main/ets/features/source/presentation/SourceSwitchPresentation.ets'
+);
+const { showAppDetailSourceSwitchFeedback } = await import(
+  '../../entry/src/main/ets/app/composition/AppRouteOverlayDialogs.ets'
+);
+const { ReaderTransientFeedback, READER_TRANSIENT_TOAST_STORAGE_KEY } = await import(
+  '../../entry/src/main/ets/ui/feedback/ReaderTransientFeedback.ts'
+);
 hooks.deregister();
 
 function makeSession(sourceId: string, bookId: string, title: string = '测试书籍', coverUrl?: string): RemoteReadingSession {
@@ -88,7 +97,8 @@ function makeSession(sourceId: string, bookId: string, title: string = '测试�
   };
 }
 
-function makeSourceSwitchHarness(sessionActive: boolean) {
+function makeSourceSwitchHarness(sessionActive: boolean,
+  detailFeedback: (sourceName: string, current: () => boolean) => void = () => {}) {
   const navigation = new ReaderNavigation();
   navigation.show('detail');
   if (sessionActive) {
@@ -111,6 +121,7 @@ function makeSourceSwitchHarness(sessionActive: boolean) {
     request: async () => ({ data: {} }),
   });
   const entry = new ReadingEntryPresentation();
+  const source = new SourceSwitchPresentation();
   entry.book = {
     sourceId: 'source-a',
     sourceName: '源A',
@@ -146,12 +157,7 @@ function makeSourceSwitchHarness(sessionActive: boolean) {
       notice: () => {},
       refreshShelf: () => {},
     }),
-    source: () => ({
-      state: { kind: 'idle' },
-      namedCandidate: undefined,
-      retire: () => {},
-      showEntryAcquisitionFailure: () => {},
-    } as never),
+    source: () => source,
     manga: () => ({ selectionVisible: false, retire: () => {} } as never),
     search: () => ({ rememberNamedSources: () => {} } as never),
     shelfBooks: () => [],
@@ -169,12 +175,14 @@ function makeSourceSwitchHarness(sessionActive: boolean) {
     invalidateDownloads: () => {},
     refreshShelf: () => {},
     navigationSettled: () => {},
+    detailFeedback,
   });
 
   return {
     owner,
     navigation,
     entry,
+    source,
     journey,
     getShowReadingCalls: () => showReadingCalls,
     openRemoteCalls,
@@ -192,7 +200,30 @@ test('resolveSourceSwitchReturnDestination maps reading sessionActive to reading
 });
 
 test('source switch commit() from Book Detail stays on Detail without entering Reading', () => {
-  const harness = makeSourceSwitchHarness(false);
+  const store = new Map<string, unknown>([['readerAppForeground', true]]);
+  const concurrentMessages: string[] = [];
+  const app = globalThis as Record<string, unknown>;
+  const previousStorage = app['AppStorage'];
+  app['AppStorage'] = {
+    get: (key: string) => store.get(key),
+    setOrCreate: (key: string, value: { message: string }) => {
+      store.set(key, value);
+      if (key === READER_TRANSIENT_TOAST_STORAGE_KEY) concurrentMessages.push(value.message);
+    },
+  };
+  const transientFeedback = new ReaderTransientFeedback();
+  const harness = makeSourceSwitchHarness(false, (name, current) => {
+    showAppDetailSourceSwitchFeedback({
+      ui: () => ({}),
+      foreground: () => true,
+      route: () => harness.navigation.snapshot().route,
+      retired: () => false,
+      webCapturesInput: () => false,
+      mountedOwner: () => harness.owner,
+      isCurrentRuntime: (owner: unknown) => owner === harness.owner,
+      transientFeedback,
+    } as never, name, current);
+  });
   try {
     const bookB: ShelfBook = {
       sourceId: 'source-b',
@@ -204,6 +235,8 @@ test('source switch commit() from Book Detail stays on Detail without entering R
       addedAt: 1,
     };
     const sessionB = makeSession('source-b', 'book-b');
+    harness.source.pending = { transactionId: 'from-detail', fromSourceId: 'source-a', fromBookId: 'book-a',
+      targetSourceId: 'source-b', targetBookId: 'book-b' } as NonNullable<typeof harness.source.pending>;
 
     harness.journey.commit(bookB, sessionB, 4);
 
@@ -213,7 +246,12 @@ test('source switch commit() from Book Detail stays on Detail without entering R
     assert.equal(harness.entry.book?.bookId, 'book-b');
     assert.equal(harness.entry.session?.identity.sourceId, 'source-b');
     assert.equal(harness.navigation.snapshot().route, 'detail');
+    assert.deepEqual(concurrentMessages, ['详情已切换至 源B']);
+    assert.equal(harness.source.readerSwitchPresentationOwns(bookB, 'from-detail'), false);
+    harness.journey.commit(bookB, sessionB, 4);
+    assert.deepEqual(concurrentMessages, ['详情已切换至 源B']);
   } finally {
+    app['AppStorage'] = previousStorage;
     harness.owner.retire();
   }
 });

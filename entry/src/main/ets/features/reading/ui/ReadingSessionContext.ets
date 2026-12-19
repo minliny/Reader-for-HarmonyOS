@@ -197,6 +197,7 @@ interface ReaderPlaybackAndControlRoute extends ReaderInputRoute, ReaderPageLayo
   readonly sourceSwitchCompletionVisible: () => boolean;
   readonly sourceSwitchPresentationVisible: () => boolean;
   readonly sourceSwitchRollbackInFlight: () => boolean;
+  readonly readerSwitchPresentationOwns?: () => boolean;
   readonly sourceSwitchTransactionId: () => string | undefined;
   readonly windowChromeOverlayActive: () => boolean;
 }
@@ -208,6 +209,7 @@ export interface ReadingSessionRoute extends ReaderPaginationRoute, ReaderPageTu
   readonly remoteSession: () => RemoteReadingSession | undefined;
   readonly remoteBookSeed: () => RemoteReadingBookSeed | undefined;
   readonly sourceSwitchTransactionId: () => string | undefined;
+  readonly readerSwitchPresentationOwns?: () => boolean;
   readonly sourceSwitchCompletion: () => SourceSwitchCompletionPresentation | undefined;
   readonly sourceSwitchCompletionVisible: () => boolean;
   readonly requestedChapterIndex: () => number | undefined;

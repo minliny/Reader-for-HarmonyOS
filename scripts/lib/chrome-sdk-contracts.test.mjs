@@ -2328,7 +2328,7 @@ test('reading controllers and render decisions accept only the session capabilit
     'reduceMotion', 'bookmarkRecovery', 'onContinueBookmarks', 'onContinueOffline', 'onReconcileBookmarks',
     'onReconcileOffline', 'onRollbackReaderTarget', 'onSwitchSource', 'sourceSwitchCompletion',
     'sourceSwitchCompletionVisible', 'sourceSwitchPresentationVisible', 'sourceSwitchRollbackInFlight',
-    'sourceSwitchTransactionId', 'windowChromeOverlayActive'];
+    'sourceSwitchTransactionId', 'readerSwitchPresentationOwns', 'windowChromeOverlayActive'];
   const playbackSessionActors = [...auxiliary, 'autoPage', 'auxiliaryFlows', 'chapterWindow', 'controlGeometry',
     'directoryJumpProof', 'directoryOps', 'exitProgress', 'quickSearchPublication', 'replacePanel',
     'replaceRuntime', 'transientFeedback', 'ttsFollow'];
@@ -2468,7 +2468,7 @@ test('chapter session, playback control and reading surface inputs stay exact, e
     'reduceMotion', 'bookmarkRecovery', 'onContinueBookmarks', 'onContinueOffline', 'onReconcileBookmarks',
     'onReconcileOffline', 'onRollbackReaderTarget', 'onSwitchSource', 'sourceSwitchCompletion',
     'sourceSwitchCompletionVisible', 'sourceSwitchPresentationVisible', 'sourceSwitchRollbackInFlight',
-    'sourceSwitchTransactionId', 'windowChromeOverlayActive'];
+    'sourceSwitchTransactionId', 'readerSwitchPresentationOwns', 'windowChromeOverlayActive'];
   const playbackActors = ['pageGeometry', 'autoPage', 'auxiliaryFlows', 'chapterWindow', 'controlDirectory',
     'controlGeometry', 'directoryJumpProof', 'directoryOps', 'exitProgress', 'quickSearchPublication',
     'replacePanel', 'replaceRuntime', 'transientFeedback', 'ttsFollow'];

@@ -40,6 +40,12 @@ const sourceB = id(/^reader-source-trigger:.*novel-b\.reader-journeys\.invalid.*
 const currentSourceName = name => ({ type: 'Text', text: name, within: { type: 'Scroll' } });
 const unavailableSourceName = currentSourceName(/^(书源名称暂不可用|书源未知)$/);
 const switchClose = { id: /^reader-source-close:/, enabled: 'true' };
+const switchDrawer = { id: /^reader-transition-bounded:\d+$/u, nearestContaining: switchClose };
+const switchCandidateList = { type: 'List', within: switchDrawer };
+const switchCandidateB = {
+  type: 'Row', label: /^(ReaderNovelB|https:\/\/novel-b\.reader-journeys\.invalid)(?:[,，]|$)/u,
+  enabled: 'true', clickable: 'true', within: [switchDrawer, { type: 'List' }],
+};
 const addBook = { id: 'reader-detail-shelf-action:加入书架', enabled: 'true' };
 const removeBook = { id: 'reader-detail-shelf-action:移除书架', enabled: 'true' };
 const readBook = { id: 'reader-detail-primary-action', enabled: 'true' };
@@ -425,6 +431,15 @@ async function search(ui, title, inBookshelf, screenCapture = false) {
   });
 }
 
+async function openShelfNovelDetail(ui) {
+  await coldShelf(ui);
+  await search(ui, SHELF_NOVEL, true);
+  await ui.tap('从已入架的搜索结果打开详情', searchRow(SHELF_NOVEL), {
+    route: 'detail', all: [text(SHELF_NOVEL), sourceA, removeBook, switchSource, currentSourceName('ReaderNovelA')],
+    none: [unavailableSourceName],
+  });
+}
+
 async function openShelfMore(ui) {
   await ui.tap('打开书架更多抽屉', shelfMore, {
     route: 'bookshelf', all: [shelfMoreSheet, text('书架操作'), downloadManagement], modalOpen: true,
@@ -539,12 +554,7 @@ export const journeys = {
   },
 
   async J2(ui) {
-    await coldShelf(ui);
-    await search(ui, SHELF_NOVEL, true);
-    await ui.tap('从已入架的搜索结果打开详情', searchRow(SHELF_NOVEL), {
-      route: 'detail', all: [text(SHELF_NOVEL), sourceA, removeBook, switchSource, currentSourceName('ReaderNovelA')],
-      none: [unavailableSourceName],
-    });
+    await openShelfNovelDetail(ui);
     await ui.tap('打开详情换源抽屉', switchSource, {
       route: 'detail', all: [switchClose], modalOpen: true,
     });
@@ -552,32 +562,68 @@ export const journeys = {
       route: 'detail', all: [removeBook, switchSource, currentSourceName('ReaderNovelA')],
       none: [switchClose, unavailableSourceName], modalOpen: false, screenCapture: true,
     });
-    const drawer = { id: /^reader-transition-bounded:\d+$/u, nearestContaining: switchClose };
-    const candidateList = { type: 'List', within: drawer };
-    const alternative = { type: 'Row', label: /^(ReaderNovelB|https:\/\/novel-b\.reader-journeys\.invalid)(?:[,，]|$)/,
-      enabled: 'true', clickable: 'true', within: [drawer, { type: 'List' }] };
-    const readyCandidates = { route: 'detail', all: [switchClose, candidateList,
-      { ...text(/^已找到 [1-9]\d* 个可用书源$/u), within: drawer }], modalOpen: true };
+    const readyCandidates = { route: 'detail', all: [switchClose, switchCandidateList,
+      { ...text(/^已找到 [1-9]\d* 个可用书源$/u), within: switchDrawer }], modalOpen: true };
     await ui.tap('重新打开换源并等待可用备选', switchSource, readyCandidates);
-    await reveal(ui, alternative, candidateList, '换源候选列表');
+    await reveal(ui, switchCandidateB, switchCandidateList, '换源候选列表');
     await ui.wait('核对换源抽屉中的可用备选', {
-      ...readyCandidates, all: [switchClose, candidateList, alternative], screenCapture: true,
+      ...readyCandidates, all: [switchClose, switchCandidateList, switchCandidateB], screenCapture: true,
     });
-    // The target's first committed reading position settles the switch and re-enables removal.
-    await ui.tap('切换到 ReaderNovelB 并验证停留在详情页', alternative, {
-      route: 'detail', all: [text(SHELF_NOVEL), sourceB, { ...removeBook, enabled: 'false' }, switchSource, readBook,
-        currentSourceName('ReaderNovelB')],
+    // The action stays available. The exact pending book reports the Core conflict at the action boundary.
+    await ui.tap('切换到 ReaderNovelB 并验证停留在详情页', switchCandidateB, {
+      route: 'detail', all: [text(SHELF_NOVEL), sourceB, removeBook, switchSource, readBook,
+        currentSourceName('ReaderNovelB'), text('详情已切换至 ReaderNovelB')],
+      forbidObserved: [id(/^reader-source-progress:/)],
+      requireObserved: [{ id: /^reader-source-detail-switching:/u, within: { id: /^reader-transition-bounded:\d+$/u } }],
       none: [switchClose, unavailableSourceName], modalOpen: false, screenCapture: true,
     });
+    await ui.tap('点按已换源详情的移除书架并核对待结算提示', removeBook, {
+      route: 'detail', all: [sourceB, removeBook, text('此书正在确认换源。打开正文完成切换后，即可移出书架。')],
+      none: [text('移出书架')], modalOpen: false,
+    });
     await ui.tap('从切源后的详情显式进入阅读', readBook, {
-      route: 'reading', all: [readingStage, id(/^reader-source-trigger:.*novel-b\.reader-journeys\.invalid.*"reader-body"\]$/)],
-      none: [switchClose], modalOpen: false,
+      route: 'reading', all: [readingStage, id(/^reader-source-trigger:.*novel-b\.reader-journeys\.invalid.*"reader-body"\]$/),
+        { ...text(FIRST_REMOTE_CHAPTER), within: readingStage },
+        { ...text('ReaderNovelB 验证正文 1。'), within: readingStage }],
+      forbidObserved: [text('正在切换书源'), { label: '正在切换书源' }, text('书源已切换')],
+      none: [switchClose], modalOpen: false, screenCapture: true,
     });
     await ensureReadingMode(ui);
     await ui.key('从切源后的阅读返回详情', 'Back', {
       route: 'detail', all: [text(SHELF_NOVEL), sourceB, removeBook, switchSource, currentSourceName('ReaderNovelB')],
       none: [unavailableSourceName], modalOpen: false,
     });
+    const originalSource = { ...switchCandidateB,
+      label: /^(ReaderNovelA|https:\/\/novel-a\.reader-journeys\.invalid)(?:[,，]|$)/ };
+    await ui.tap('再次打开换源用于目录入口验收', switchSource, readyCandidates);
+    await reveal(ui, originalSource, switchCandidateList, '原书源候选');
+    await ui.tap('切回 ReaderNovelA 并在详情确认换源结果', originalSource, {
+      route: 'detail', all: [sourceA, removeBook, text('详情已切换至 ReaderNovelA')],
+      forbidObserved: [id(/^reader-source-progress:/)], none: [switchClose], modalOpen: false,
+    });
+    const detailDirectory = { ...enabled(/^reader-detail-directory:\[/u), label: '完整目录' };
+    const detailScroll = { type: 'Scroll', nearestContaining: id('reader-detail-directory-summary') };
+    const directoryChapter = { ...label(SECOND_REMOTE_CHAPTER), type: 'Row' };
+    const repeatedSwitch = [text('正在切换书源'), { label: '正在切换书源' }, text('书源已切换')];
+    await reveal(ui, detailDirectory, detailScroll, '详情目录入口');
+    await ui.tap('从换源后的详情打开完整目录', detailDirectory, {
+      route: 'directory', all: [directoryChapter], forbidObserved: repeatedSwitch, modalOpen: false,
+    });
+    await ui.tap('从详情目录打开新书源第二章并核对正文', directoryChapter, {
+      route: 'reading', all: [readingStage, id(/^reader-source-trigger:.*novel-a\.reader-journeys\.invalid.*"reader-body"\]$/),
+        { ...text(SECOND_REMOTE_CHAPTER), within: readingStage },
+        { ...text('ReaderNovelA 验证正文 2。'), within: readingStage }],
+      forbidObserved: repeatedSwitch, modalOpen: false, screenCapture: true,
+    });
+    await ui.key('目录进入阅读后返回原目录', 'Back', {
+      route: 'directory', all: [directoryChapter], forbidObserved: repeatedSwitch, modalOpen: false,
+    });
+    await ui.key('关闭原目录并核对详情已保存第二章', 'Back', {
+      route: 'detail', all: [sourceA, removeBook, switchSource,
+        { id: 'reader-detail-reading-title', text: SECOND_REMOTE_CHAPTER }],
+      forbidObserved: repeatedSwitch, modalOpen: false,
+    });
+    ui.externalCoverage('换源等待过程逐帧采集', '本旅程核查每次采集的原生可见树');
     await ui.key('返回搜索并核对新源仍对应在架书籍', 'Back', {
       route: 'search', all: [{ ...text('已在书架'), within: searchRow(SHELF_NOVEL) }],
     });
@@ -595,6 +641,71 @@ export const journeys = {
       route: 'search', all: [text('暂无搜索历史'), searchField],
       none: [searchedBook], requiredRules: ['R12'],
     });
+  },
+
+  async 'J2-reader'(ui) {
+    await openShelfNovelDetail(ui);
+    const bodyA = id(/^reader-source-trigger:.*novel-a\.reader-journeys\.invalid.*"reader-body"\]$/u);
+    const bodyB = id(/^reader-source-trigger:.*novel-b\.reader-journeys\.invalid.*"reader-body"\]$/u);
+    const readerSwitch = enabled(/^reader-source-trigger:.*novel-a\.reader-journeys\.invalid.*"reader-control(?:-short)?"\]$/u);
+    await ui.tap('从未换源的详情进入原源正文', readBook, {
+      route: 'reading', all: [readingStage, bodyA, { ...text(FIRST_REMOTE_CHAPTER), within: readingStage }],
+      modalOpen: false,
+    });
+    await ensureReadingMode(ui);
+    await ui.tap('点正文打开真实阅读控制', readingStage, {
+      route: 'reading', all: [readerSwitch, homeModule],
+    });
+    await ui.tap('从阅读控制打开换源抽屉', readerSwitch, {
+      route: 'reading', all: [switchClose, switchCandidateList], modalOpen: true,
+    });
+    await reveal(ui, switchCandidateB, switchCandidateList, '阅读换源候选');
+    await ui.tap('在阅读页直接发起换源并观察全屏过渡和完成提醒', switchCandidateB, {
+      route: 'reading', all: [readingStage, bodyB, text('书源已切换'),
+        { ...text(FIRST_REMOTE_CHAPTER), within: readingStage },
+        { ...text('ReaderNovelB 验证正文 1。'), within: readingStage }],
+      requireObserved: [id(/^reader-source-progress:/u)],
+      forbidObserved: [id(/^reader-source-detail-switching:/u)],
+      none: [switchClose], modalOpen: false, screenCapture: true,
+    });
+    await ui.key('退出阅读并核查新书源及首章进度真实可读', 'Back', {
+      route: 'detail', all: [sourceB, removeBook, currentSourceName('ReaderNovelB'),
+        { id: 'reader-detail-reading-title', text: FIRST_REMOTE_CHAPTER }],
+      none: [switchClose], modalOpen: false, screenCapture: true,
+    });
+  },
+
+  async 'J2-picker'(ui) {
+    await openShelfNovelDetail(ui);
+    const refresh = enabled(/^reader-source-discovery-action:/u);
+    const stop = { ...refresh, label: '停止' };
+    const recheck = { ...refresh, label: '重查' };
+    const pickerOpen = { route: 'detail', all: [switchClose], modalOpen: true };
+    await ui.tap('打开详情换源并核对顶栏重查动作', switchSource, {
+      ...pickerOpen, all: [switchClose, recheck],
+    });
+    const frame = ui.visibleFrame(recheck);
+    const density = ui.density();
+    if (ui.environment()?.fontScale === 1) {
+      if (frame === undefined || !(density > 0) || Math.abs(frame[3] - frame[1] - 32 * density) > 2) {
+        throw Error('未观察到 32vp 的换源顶栏重查按钮');
+      }
+      ui.note('核对重查的 32vp 原生高度', { frame, density });
+    }
+    await ui.tap('点顶栏重查并确认真的重新开始查找', recheck, {
+      ...pickerOpen, all: [switchClose, stop], screenCapture: true,
+    });
+    await ui.tap('点顶栏停止并核对重查恢复为可用', stop, {
+      ...pickerOpen, all: [switchClose, recheck], none: [stop], screenCapture: true,
+    });
+    await ui.tap('停止后再次点顶栏重查并观察实际查找', recheck, {
+      ...pickerOpen, all: [switchClose, stop], screenCapture: true,
+    });
+    await ui.tap('查找中点关闭并立即恢复详情可操作', switchClose, {
+      route: 'detail', all: [sourceA, switchSource, readBook, removeBook], none: [switchClose],
+      modalOpen: false, screenCapture: true,
+    });
+    ui.externalCoverage('空态和失败态重查、unknown 禁重查', '等待能命中对应真实状态的隔离夹具');
   },
 
   async J3(ui) {
@@ -1537,6 +1648,8 @@ const NON_READING_MODE_DIMENSIONS = ['material', 'motion', 'scheme', 'fontScale'
 export const journeySupportedDimensions = {
   J1: NON_READING_MODE_DIMENSIONS,
   J2: FULL_MATRIX_DIMENSIONS,
+  'J2-reader': FULL_MATRIX_DIMENSIONS,
+  'J2-picker': NON_READING_MODE_DIMENSIONS,
   J3: NON_READING_MODE_DIMENSIONS,
   J4: FULL_MATRIX_DIMENSIONS,
   J5: NON_READING_MODE_DIMENSIONS,

@@ -33,7 +33,7 @@ export function readerSourceSwitchActions(source: () => SourceSwitchPresentation
       // The root has already consumed this modal Back; Native exit still owns the layer.
       if (!presentation.visible && presentation.surfaceAttached) return;
       if (isManga()) manga().close();
-      else presentation.host()?.consumeBack(presentation.scopeId);
+      else presentation.close(presentation.scopeId);
     },
     close: (scope?: number): void => forCurrentKind(scope, (): void => manga().close(), (): void => source().close(scope)),
     stop: (scope?: number): void => source().stop(scope),

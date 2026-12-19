@@ -64,6 +64,14 @@ export type SourceSwitchPanelState =
   | SourceSwitchSuccessState
   | SourceSwitchFailureState;
 
+export function sourceSwitchCanRefreshDiscovery(state: SourceSwitchPanelState): boolean {
+  if (state.kind === 'candidates') return state.refreshing !== true;
+  if (state.kind === 'failure') {
+    return state.reconcile !== true && state.confirmation !== 'unknown' && state.transactionId === undefined;
+  }
+  return state.kind === 'empty' || state.kind === 'discoveryError';
+}
+
 export interface SourceSwitchDiscoveryStateInput {
   candidates: SourceSwitchCandidate[];
   skippedSources?: readonly DiscoverySkippedSource[];

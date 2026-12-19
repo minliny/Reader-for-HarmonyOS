@@ -5,6 +5,8 @@ import { STRICT_HARMONY_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
 import { READING_COMMON_SPECIFIERS, READING_COMMON_SUFFIXES, registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
 import { resolveMangaVisibleTileWindow } from '../../entry/src/main/ets/features/manga/presentation/MangaControlPolicy.ts';
 import { ReaderNavigation } from '../../entry/src/main/ets/app/navigation/ReaderNavigation.ts';
+import type { ReaderDirectoryTargetProof } from '../../entry/src/main/ets/common/reading/ReaderDirectoryTargetProof.ts';
+import type { ReaderBookmarkAnchorRequest } from '../../entry/src/main/ets/features/reading/presentation/ReaderBookmarkProjection.ts';
 
 const hooks = registerStrictHarmonyHooks({
   loadEts: true, stripEtsDecorators: true,
@@ -32,7 +34,7 @@ for (const first of [0, 8]) {
   });
 }
 
-function remoteDetailJourney(t: TestContext) {
+function remoteDetailJourney(t: TestContext, onReaderPublished?: (entry: InstanceType<typeof ReadingEntryPresentation>) => void) {
   const navigation = new ReaderNavigation();
   const entry = new ReadingEntryPresentation();
   const owner = Object.assign(ReaderRuntimeOwner.install({} as never), {
@@ -48,7 +50,10 @@ function remoteDetailJourney(t: TestContext) {
     sourceSwitch: () => ({ pending: undefined, failureMessage: '' } as never),
     shelfBooks: () => [], removalPending: () => false,
     advance: () => { entry.retire(); actions.retirePreparation(); return navigation.advance().generation; },
-    show: route => navigation.show(route), bindReader: () => {}, restoreReaderReturn: () => false,
+    show: route => {
+      navigation.show(route);
+      if (route === 'reading') onReaderPublished?.(entry);
+    }, bindReader: () => {}, restoreReaderReturn: () => false,
     entryPorts: () => {
       const generation = navigation.snapshot().generation;
       return {
@@ -101,6 +106,36 @@ test('目录显式第 0 章优先于接续，返回详情不再续读原章', t 
   actions.openReading(undefined);
   assert.equal(entry.sessionActive, true);
   assert.equal(entry.requestedChapterIndex, undefined);
+});
+
+test('详情目录点击在发布阅读路由前交接唯一的精确章节请求', t => {
+  const observed: Array<{ chapter: number | undefined; bookmark: ReaderBookmarkAnchorRequest | undefined }> = [];
+  const { actions, entry, navigation, open } = remoteDetailJourney(t, reading => {
+    observed.push({ chapter: reading.requestedChapterIndex, bookmark: reading.requestedBookmarkAnchor });
+  });
+  open(0);
+  entry.toc = [
+    { index: 0, title: '首章', navigable: true, downloadState: 'unknown' },
+    { index: 1, title: '第二章 校验', navigable: true, downloadState: 'unknown' },
+  ];
+  navigation.openDirectory('detail', () => entry.prepareDirectory(false));
+  const proof: ReaderDirectoryTargetProof = {
+    sourceId: 's1', bookId: 'b1', chapterIndex: 1, url: 'chapter-1',
+    catalogRevision: 'catalog-a', structureRevision: 'structure-a', nodeId: 'second',
+  };
+  entry.selectDirectoryTarget(1, 0, undefined, proof, {
+    openReading: (chapter, directoryProof, bookmark?: ReaderBookmarkAnchorRequest) =>
+      actions.openReading(chapter, directoryProof, 'detail', bookmark),
+    revealReading: () => assert.fail('unexpected reader reveal'),
+    changeChapter: () => assert.fail('unexpected active reader chapter change'),
+    unresolvedBookmark: () => assert.fail('unexpected bookmark rejection'),
+  });
+  assert.equal(navigation.snapshot().route, 'reading');
+  assert.equal(observed.length, 1);
+  assert.equal(observed[0].chapter, undefined);
+  assert.equal(observed[0].bookmark?.chapterIndex, 1);
+  assert.equal(observed[0].bookmark?.directoryTargetProof, proof);
+  assert.equal(entry.requestedBookmarkAnchor, observed[0].bookmark);
 });
 
 for (const path of ['同书重开', '换书', '自动恢复', '未知目录章']) {
