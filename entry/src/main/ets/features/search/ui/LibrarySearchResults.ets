@@ -49,6 +49,8 @@ import { groupedSearchResults, resolveSearchRowCoverUrl, type SearchResultRow } 
 import {
   SEARCH_RESULT_COLUMN_GAP,
   SEARCH_RESULT_SOURCE_MARGIN_TOP,
+  SEARCH_RESULT_STACKED_FONT_SCALE,
+  SEARCH_RESULT_TAG_COLUMN_GAP,
   resolveSearchResultRowSlots,
   type SearchResultRowSlots,
 } from '../presentation/SearchResultRowLayout';
@@ -127,6 +129,10 @@ struct LibrarySearchResultCard {
     return this.item.cover !== undefined && !this.coverFailed;
   }
 
+  private stacksMetadata(): boolean {
+    return this.systemFontScale >= SEARCH_RESULT_STACKED_FONT_SCALE;
+  }
+
   private rowSlots(): SearchResultRowSlots {
     return resolveSearchResultRowSlots({
       systemFontScale: this.systemFontScale,
@@ -160,10 +166,10 @@ struct LibrarySearchResultCard {
         { width: 0.7, color: readerAppColor('TOK_LINE_STRONG', this.scheme) } : undefined);
 
       Column({ space: SEARCH_RESULT_COLUMN_GAP }) {
-        Flex({ direction: this.systemFontScale >= 1.6 ? FlexDirection.Column : FlexDirection.Row,
-          alignItems: ItemAlign.Start, space: { main: LengthMetrics.vp(6) } }) {
+        Flex({ direction: this.stacksMetadata() ? FlexDirection.Column : FlexDirection.Row,
+          alignItems: ItemAlign.Start, space: { main: LengthMetrics.vp(SEARCH_RESULT_TAG_COLUMN_GAP) } }) {
           Text(this.item.row.book.title)
-            .flexGrow(this.systemFontScale >= 1.6 ? 0 : 1).flexShrink(1)
+            .flexGrow(this.stacksMetadata() ? 0 : 1).flexShrink(1)
             .fontFamily(TYPE_SEARCH_RESULT_TITLE.fontFamily)
             .fontWeight(FontWeight.Bold)
             .fontSize(TYPE_SEARCH_RESULT_TITLE.fontSizeFp)
@@ -205,8 +211,11 @@ struct LibrarySearchResultCard {
         }.width('100%').alignItems(HorizontalAlign.Start)
           .constraintSize({ minHeight: this.rowSlots().excerptSlotHeight });
 
-        Row({ space: 6 }) {
+        Flex({ direction: this.stacksMetadata() ? FlexDirection.Column : FlexDirection.Row,
+          alignItems: this.stacksMetadata() ? ItemAlign.Start : ItemAlign.Center,
+          space: { main: LengthMetrics.vp(SEARCH_RESULT_TAG_COLUMN_GAP) } }) {
           Text(this.item.row.book.sourceName)
+            .flexShrink(this.stacksMetadata() ? 0 : 1)
             .fontFamily(TYPE_SEARCH_RESULT_TAG.fontFamily)
             .fontWeight(TYPE_SEARCH_RESULT_TAG.fontWeight)
             .fontSize(TYPE_SEARCH_RESULT_TAG.fontSizeFp)
@@ -216,9 +225,12 @@ struct LibrarySearchResultCard {
             .backgroundColor(readerAppColor(this.scheme === 'night' ? 'TOK_SURFACE_ELEVATED' : 'TOK_FIELD_SURFACE', this.scheme))
             .borderRadius(6)
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            .constraintSize(this.item.sourceCount > 1 ? { maxWidth: '68%' } : { maxWidth: '100%' });
+            .constraintSize({ minWidth: 0,
+              maxWidth: !this.stacksMetadata() && this.item.sourceCount > 1 ? '68%' : '100%' });
           if (this.item.sourceCount > 1) {
             Text(`等 ${this.item.sourceCount} 个书源`)
+              .flexShrink(0)
+              .constraintSize({ maxWidth: this.stacksMetadata() ? '100%' : '60%' })
               .fontFamily(TYPE_SEARCH_RESULT_TAG.fontFamily)
               .fontWeight(FontWeight.Regular)
               .fontSize(TYPE_SEARCH_RESULT_TAG.fontSizeFp)
@@ -226,7 +238,7 @@ struct LibrarySearchResultCard {
               .fontColor(readerAppColor('TOK_MUTED', this.scheme))
               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
           }
-        }.width('100%').alignItems(VerticalAlign.Center).margin({ top: SEARCH_RESULT_SOURCE_MARGIN_TOP })
+        }.width('100%').margin({ top: SEARCH_RESULT_SOURCE_MARGIN_TOP })
           .constraintSize({ minHeight: this.rowSlots().sourceRowHeight });
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
         .constraintSize({ minHeight: this.rowSlots().contentHeight });

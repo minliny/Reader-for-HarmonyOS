@@ -16,7 +16,7 @@ const EXCERPT_VARIANTS = [
 ];
 
 test('search result row height budget stays invariant across excerpt, source, and in-shelf states', () => {
-  for (const scale of [1, 1.25, 1.5, 1.6, 2]) {
+  for (const scale of [1, 1.25, 1.5, 1.6, 1.75, 2]) {
     const baseline = resolveSearchResultRowSlots({
       systemFontScale: scale, inBookshelf: false, title: TITLE, intro: '', chapter: '', sourceCount: 1,
     });
@@ -93,5 +93,18 @@ test('title and tag slots stay fixed across stacked and inline font scales', () 
     });
     assert.equal(withoutTag.titleSlotHeight, withTag.titleSlotHeight, `stacked scale=${scale}`);
     assert.ok(withoutTag.titleSlotHeight >= 2 * Math.ceil(21 * scale), `stacked title slot scale=${scale}`);
+  }
+});
+
+test('source metadata retains one inline lane at normal scale and reserves both lines at large scale', () => {
+  for (const [systemFontScale, sourceRowHeight] of [[1, 18], [1.5, 25], [1.6, 56], [1.75, 60], [2, 66]]) {
+    for (const sourceCount of [1, 2]) {
+      const slots = resolveSearchResultRowSlots({
+        systemFontScale, inBookshelf: true, title: TITLE, intro: '', chapter: '', sourceCount,
+      });
+      const label = `scale=${systemFontScale} sourceCount=${sourceCount}`;
+      assert.equal(slots.sourceRowHeight, sourceRowHeight, label);
+      assert.equal(slots.sourceSlotHeight, sourceRowHeight + SEARCH_RESULT_SOURCE_MARGIN_TOP, label);
+    }
   }
 });

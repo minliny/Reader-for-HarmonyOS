@@ -54,12 +54,13 @@ function scaledLineHeight(lineHeight: number, scale: number): number {
 export function resolveSearchResultRowSlots(state: SearchResultRowState): SearchResultRowSlots {
   const scale = readableScale(state.systemFontScale);
   const stacked = scale >= SEARCH_RESULT_STACKED_FONT_SCALE;
-  const tagHeight = scaledLineHeight(SEARCH_RESULT_TAG_LINE_HEIGHT, scale) + SEARCH_RESULT_TAG_VERTICAL_PADDING;
+  const tagLineHeight = scaledLineHeight(SEARCH_RESULT_TAG_LINE_HEIGHT, scale);
+  const tagHeight = tagLineHeight + SEARCH_RESULT_TAG_VERTICAL_PADDING;
   const titleSlotHeight = SEARCH_RESULT_TITLE_MAX_LINES * scaledLineHeight(SEARCH_RESULT_TITLE_LINE_HEIGHT, scale) +
     (stacked ? SEARCH_RESULT_TAG_COLUMN_GAP + tagHeight : 0);
   const authorSlotHeight = scaledLineHeight(SEARCH_RESULT_AUTHOR_LINE_HEIGHT, scale);
   const excerptSlotHeight = SEARCH_RESULT_EXCERPT_MAX_LINES * scaledLineHeight(SEARCH_RESULT_INTRO_LINE_HEIGHT, scale);
-  const sourceRowHeight = scaledLineHeight(SEARCH_RESULT_TAG_LINE_HEIGHT, scale) + SEARCH_RESULT_TAG_VERTICAL_PADDING;
+  const sourceRowHeight = tagHeight + (stacked ? SEARCH_RESULT_TAG_COLUMN_GAP + tagLineHeight : 0);
   const sourceSlotHeight = sourceRowHeight + SEARCH_RESULT_SOURCE_MARGIN_TOP;
   const contentHeight = titleSlotHeight + authorSlotHeight + excerptSlotHeight + sourceSlotHeight +
     3 * SEARCH_RESULT_COLUMN_GAP;
