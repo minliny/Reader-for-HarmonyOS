@@ -33,6 +33,11 @@ interface MangaRecoveryBinding {
   failed: (error: Error) => void;
 }
 
+interface SourceSwitchFeedback {
+  transactionId: string;
+  owner: 'detail' | 'reader';
+}
+
 export interface SourceSwitchWorkflowPorts {
   scene: () => SourceSwitchScene;
   entry: () => ReadingEntryPresentation;
@@ -106,6 +111,7 @@ export class SourceSwitchPresentation {
   rollbackInFlight: boolean = false;
   /** Projection of the Host receipt, retained until the target's measured commit. */
   pending: SourceSwitchPendingTransaction | undefined;
+  private feedback: SourceSwitchFeedback | undefined;
   namedCandidate: SourceSwitchCandidate | undefined;
   mangaRecovery: ReaderRecoveryView = { message: '', visible: false, canRetry: false, generation: 0 };
   mangaRecoveryActionLabel: string = '';
@@ -199,6 +205,7 @@ export class SourceSwitchPresentation {
     if (this.activeHost?.owns(owner) !== true) {
       this.activeHost = SourceSwitchHost.forRuntime(owner);
       this.pending = undefined;
+      this.feedback = undefined;
       this.rollbackInFlight = false;
     }
     return this.activeHost;
@@ -223,7 +230,14 @@ export class SourceSwitchPresentation {
         if (book !== undefined && current(book)) this.publish(snapshot);
       }, effect: (effect: SourceSwitchEffect): void => {
         const book = read().book;
-        if (book !== undefined && current(book)) deliver(effect);
+        if (book === undefined || !current(book)) return;
+        if (effect.kind === 'targetReady' && bound.reading === true) {
+          const transactionId = this.currentTransaction(effect.book);
+          if (transactionId !== undefined && this.feedback?.transactionId !== transactionId) {
+            this.feedback = { transactionId, owner: 'reader' };
+          }
+        }
+        deliver(effect);
       } };
   }
 
@@ -238,6 +252,7 @@ export class SourceSwitchPresentation {
     this.failureMessage = snapshot.failureMessage;
     this.rollbackInFlight = snapshot.rollbackInFlight;
     this.pending = snapshot.pending;
+    if (snapshot.pending?.transactionId !== this.feedback?.transactionId) this.feedback = undefined;
     if (snapshot.visible) this.visible = true;
     else this.hidePicker();
   }
@@ -432,7 +447,30 @@ export class SourceSwitchPresentation {
     if (finalized !== undefined && this.currentTransaction(identity) === finalized.transactionId) {
       this.pending = undefined;
     }
+    if (finalized !== undefined && this.feedback?.transactionId === finalized.transactionId) {
+      this.feedback = undefined;
+    }
     return finalized;
+  }
+
+  readerSwitchPresentationOwns(identity: RemoteReadingIdentity | undefined, transactionId?: string): boolean {
+    const current = this.currentTransaction(identity);
+    return current !== undefined && this.feedback?.owner === 'reader' && current === this.feedback.transactionId &&
+      (transactionId === undefined || current === transactionId);
+  }
+
+  claimDetailSwitchFeedback(identity: RemoteReadingIdentity): string | undefined {
+    const transactionId = this.currentTransaction(identity);
+    if (transactionId === undefined || this.feedback?.transactionId === transactionId) return undefined;
+    this.feedback = { transactionId, owner: 'detail' };
+    return transactionId;
+  }
+
+  protectsPendingShelfEntry(identity: RemoteReadingIdentity): boolean {
+    const pending = this.pending;
+    return pending !== undefined &&
+      ((pending.fromSourceId === identity.sourceId && pending.fromBookId === identity.bookId) ||
+        (pending.targetSourceId === identity.sourceId && pending.targetBookId === identity.bookId));
   }
 
   private workflowContext(ports: SourceSwitchWorkflowPorts): SourceSwitchContext {
@@ -508,7 +546,9 @@ export class SourceSwitchPresentation {
     }
   }
   close(scopeId?: number): void {
-    if (scopeId !== undefined && this.matchesScope(scopeId)) this.activeHost?.close(scopeId);
+    if (scopeId === undefined || !this.matchesScope(scopeId)) return;
+    this.activeHost?.close(scopeId);
+    if (this.visible && this.matchesScope(scopeId)) this.hidePicker();
   }
 
   refresh(scopeId: number | undefined, ports: SourceSwitchWorkflowPorts): void {

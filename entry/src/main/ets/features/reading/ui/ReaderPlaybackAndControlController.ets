@@ -1317,7 +1317,8 @@ export class ReaderPlaybackAndControlController {
 
   shouldShowSourceSwitchPreparation(): boolean {
     const tx = this.ctx.route.sourceSwitchTransactionId();
-    return (tx !== undefined && tx.length > 0 && this.ctx.renderState.session.phase === 'loading') ||
+    return (this.ctx.route.readerSwitchPresentationOwns?.() === true && tx !== undefined && tx.length > 0 &&
+      this.ctx.renderState.session.phase === 'loading') ||
       this.ctx.route.sourceSwitchRollbackInFlight();
   }
 

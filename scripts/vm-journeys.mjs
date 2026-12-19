@@ -19,6 +19,7 @@ import { candidateIdentity, nativeBounds, normalReaderWindowRoots, sha256 } from
 
 const STEP_MS = 12000;
 const EXTENDED_ONLY_JOURNEYS = new Set(['J7', 'J14']);
+const SOURCE_SWITCH_FIXTURE_JOURNEYS = new Set(['J2', 'J2-reader', 'J2-picker']);
 const MAX_TRANSPARENT_OPACITY = 0.01;
 const readJson = file => JSON.parse(readFileSync(file, 'utf8'));
 const demand = (condition, message) => { if (!condition) throw Error(message); };
@@ -94,6 +95,10 @@ export function matchingNodes(root, selector) {
     scopeChecks.every(check => check(node)));
 }
 
+export function findForbiddenJourneyNodes(root, selectors) {
+  return selectors.filter(selector => matchingNodes(root, selector).length > 0);
+}
+
 function actor(root, selector) {
   const found = [...new Map(matchingNodes(root, selector).filter(node => node.attrs.enabled === 'true' || node.attrs.enabled === true)
     .map(node => [node.bounds.join(','), node])).values()];
@@ -129,6 +134,7 @@ async function runJourney(id, run, candidate, options, outputDir, profile, relat
         marker: 'Public UI fixture VM journeys verified' }
       : { scope: 'vm-journeys', start: id === 'J14' ? 'startRemoteBackupJourneyFixture' : 'startRemoteJourneyFixture', log: 'journeyFixtureLog',
         marker: 'Public UI fixture VM journeys verified' };
+  const fixtureLaunch = { op: fixture.start, ...(SOURCE_SWITCH_FIXTURE_JOURNEYS.has(id) ? { sourceSwitchChapterStart: true } : {}) };
   const steps = [];
   const receipt = { journey: id, relativeDirectory, profile, productProfile, fixtureScope: fixture.scope,
     appBuildId: candidate.appBuildId, hapSha256: candidate.hapSha256, status: 'FAIL', steps };
@@ -205,6 +211,7 @@ async function runJourney(id, run, candidate, options, outputDir, profile, relat
     const priorTransition = expectations.length ? (await transitionLog()).watermark : 0;
     const recoverModal = sample?.modalOpen === true && outcome.modalOpen === false;
     const transitionCaptures = [];
+    const observedDuring = new Map();
     const action = command?.();
     demand(!outcome.filmstrip || (action && expectations.length > 0), 'A filmstrip requires one dispatched, observed transition');
     const input = action === undefined ? undefined : outcome.filmstrip ?
@@ -245,6 +252,20 @@ async function runJourney(id, run, candidate, options, outputDir, profile, relat
       const ordered = !outcome.order || (orderedPoints && orderedPoints.every((point, index) =>
         index === 0 || pointBefore(orderedPoints[index - 1], point)));
       const fresh = observed?.sequence > priorSequence;
+      if (outcome.forbidObserved?.length) {
+        const forbidden = findForbiddenJourneyNodes(afterRoot, outcome.forbidObserved);
+        if (forbidden.length > 0) {
+          steps.push({ step: description, actionSeq: input?.seq ?? null,
+            layout: { seq: raw.seq, received: raw.received, sha256: raw.sha256, file: raw.file },
+            forbidden: forbidden.map(showSelector) });
+          throw Error(`Forbidden native surface observed during ${description}: ${forbidden.map(showSelector).join(', ')}`);
+        }
+      }
+      for (const selector of outcome.requireObserved ?? []) {
+        if (!observedDuring.has(selector) && matchingNodes(afterRoot, selector).length > 0) {
+          observedDuring.set(selector, { selector: showSelector(selector), capture: raw.file, sha256: raw.sha256 });
+        }
+      }
       const rootBounds = nativeBounds(afterRoot?.attributes?.bounds);
       const routeLanes = outcome.route === undefined ? [] :
         nativeNodes(afterRoot).filter(node => {
@@ -261,8 +282,11 @@ async function runJourney(id, run, candidate, options, outputDir, profile, relat
         (outcome.materialPolicy === undefined || observed.environment?.materialPolicy === outcome.materialPolicy);
       if (present && absent && alternative && sameText && ordered && state && observed.status === 'measured' && !observed.recoveryPending &&
           (!recoverModal || observed.observedRules?.includes('R6') === true)) {
+        const missingDuring = (outcome.requireObserved ?? []).filter(selector => !observedDuring.has(selector));
+        demand(missingDuring.length === 0, `Native surface not witnessed during ${description}: ${missingDuring.map(showSelector).join(', ')}`);
         const step = { step: description, elapsedMs: Math.round(performance.now() - stepStart), actionSeq: input?.seq ?? null,
           layout: { seq: raw.seq, received: raw.received, sha256: raw.sha256, file: raw.file }, reportSeq: afterLog.seq, report: observed };
+        if (observedDuring.size > 0) step.observedDuring = [...observedDuring.values()];
         if (outcome.keyboardVisible !== undefined) step.keyboardVisible = observedKeyboard;
         if (textValues !== undefined) step.matchedText = textValues[0]?.[0];
         if (orderedPoints !== undefined) step.orderedNativeCenters = orderedPoints;
@@ -522,7 +546,7 @@ async function runJourney(id, run, candidate, options, outputDir, profile, relat
       demand(step.backgroundFocus, '未观察到系统桌面窗口获得前台焦点');
       // Keep the fixture PID and log watermark. A restarted process cannot
       // satisfy the foreground checkpoint with its layout events.
-      await checkpoint(description, outcome, () => ({ op: fixture.start }));
+      await checkpoint(description, outcome, () => fixtureLaunch);
       const restoredFocus = await probe.command({ op: 'uiContractFocusWindow' });
       const restored = journeyFocusWindow(restoredFocus.stdout);
       demand(restored?.kind === 'reader' && restored.id === reader.id, '返回前台后焦点未恢复至原 Reader 窗口');
@@ -537,7 +561,7 @@ async function runJourney(id, run, candidate, options, outputDir, profile, relat
     const prior = await probe.command({ op: fixture.log });
     const oldEntries = new Set(records(prior.stdout, fixture.marker).map(entry => entry.line));
     await probe.command({ op: 'force-stop', explicitPermit: true });
-    await probe.command({ op: fixture.start });
+    await probe.command(fixtureLaunch);
     const setupDeadline = performance.now() + 30000;
     while (processId === undefined && performance.now() < setupDeadline) {
       const log = await probe.command({ op: fixture.log });
@@ -609,7 +633,7 @@ async function main() {
   demand(productProfile === 'l0' || productProfile === 'extended', 'Invalid --product-profile (expected l0 or extended)');
   demand(Boolean(values.all) !== Boolean(values.journey?.length), 'Select --all or one or more --journey ids');
   const requested = values.all
-    ? Object.keys(journeys).filter(id => productProfile !== 'l0' || !EXTENDED_ONLY_JOURNEYS.has(id))
+    ? Object.keys(journeys).filter(id => !id.startsWith('J2-') && (productProfile !== 'l0' || !EXTENDED_ONLY_JOURNEYS.has(id)))
     : [...new Set(values.journey)];
   demand(requested.every(id => Object.hasOwn(journeys, id)), 'Unknown journey id');
   if (productProfile === 'l0') {

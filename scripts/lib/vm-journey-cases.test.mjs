@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { matchingNodes } from '../vm-journeys.mjs';
+import { findForbiddenJourneyNodes, matchingNodes } from '../vm-journeys.mjs';
 import { applyVmJourneyProfile, checkPublicSourceReport, journeys, readerTopBarEdgesAligned } from './vm-journey-cases.mjs';
 
 test('reader top bar evidence requires two visible 44vp actions contained by their edge slots', () => {
@@ -31,18 +31,20 @@ function expectJ2ShelfAction(outcome, action, phase) {
   assert.equal(matchingNodes(native, selectors[0]).length, 1, `Unexpected native shelf action ${phase}`);
 }
 
-async function runJ2Switch(pendingAction, finalizedAction, candidateBelowFold = false) {
+async function runJ2Switch(pendingAction, finalizedAction, candidateBelowFold = false, forbiddenPhase = '') {
   const routes = [];
   let switchedToB = false;
   let clearedSearch = false;
   let candidateVisible = !candidateBelowFold;
   let candidateSwipes = 0;
-  const isCandidate = selector => selector.label instanceof RegExp && selector.label.source.includes('ReaderNovelB');
+  const isCandidate = selector => selector.label instanceof RegExp &&
+    ['ReaderNovelA', 'ReaderNovelB'].some(name => selector.label.source.includes(name));
   const ui = {
     profile: {},
     scheme: () => 'day',
     assertProfile() {},
     observedReadingMode() {},
+    externalCoverage() {},
     environment: () => ({ nativeChrome: false, widthVp: 390, fontScale: 1 }),
     has: selector => {
       if (isCandidate(selector)) return candidateVisible;
@@ -68,14 +70,59 @@ async function runJ2Switch(pendingAction, finalizedAction, candidateBelowFold = 
       if (description.startsWith('重新打开换源')) {
         assert.ok(outcome.all.every(ui.has), 'the candidate is not yet within the drawer viewport');
       }
+      if (description.startsWith('再次打开换源')) candidateVisible = true;
       if (isCandidate(selector)) {
         assert.ok(candidateVisible);
         switchedToB = true;
         assert.equal(outcome.route, 'detail');
         expectJ2ShelfAction(outcome, pendingAction, 'before reading');
+        if (selector.label.source.includes('ReaderNovelB')) {
+          const progress = {
+            attributes: { type: 'Column', id: 'reader-source-detail-switching:1', visible: 'true',
+              bounds: '[100,100][420,180]' },
+          };
+          const drawer = {
+            attributes: { type: 'Column', id: 'reader-transition-bounded:8', visible: 'true',
+              bounds: '[0,90][1280,2832]' },
+            children: forbiddenPhase === 'missing-inline' || forbiddenPhase === 'outside-drawer' ? [] : [progress],
+          };
+          const frame = { attributes: { bounds: '[0,0][1280,2832]' },
+            children: forbiddenPhase === 'outside-drawer' ? [drawer, progress] : [drawer] };
+          assert.ok(outcome.requireObserved?.length, 'J2 must require native bounded drawer progress');
+          for (const required of outcome.requireObserved) {
+            assert.equal(matchingNodes(frame, required).length, 1, 'bounded detail drawer progress was not witnessed');
+          }
+        }
+        if (forbiddenPhase === 'detail') {
+          const frame = { attributes: { bounds: '[0,0][1280,2832]' }, children: [{ attributes: {
+            type: 'Text', id: 'reader-source-progress:1:1:0:status', visible: 'true', bounds: '[100,100][420,180]',
+          } }] };
+          assert.deepEqual(findForbiddenJourneyNodes(frame, outcome.forbidObserved), [], 'unexpected full-screen progress in detail');
+        }
       } else if (selector.id === 'reader-detail-primary-action') {
         assert.equal(switchedToB, true);
         assert.equal(outcome.route, 'reading');
+        assert.ok(outcome.all.some(target => target.text === 'ReaderNovelB 验证正文 1。' &&
+          target.within?.id === 'reader-reading-stage'), 'primary entry must assert the exact source and chapter body');
+        if (forbiddenPhase === 'reading' || forbiddenPhase === 'reading-progress') {
+          const caption = forbiddenPhase === 'reading' ? '书源已切换' : '正在切换书源';
+          const frame = { attributes: { bounds: '[0,0][1280,2832]' }, children: [{ attributes: {
+            type: 'Text', text: caption, visible: 'true', bounds: '[216,2455][444,2525]',
+          } }] };
+          assert.deepEqual(findForbiddenJourneyNodes(frame, outcome.forbidObserved), [], `unexpected ${caption} on entering reader`);
+        }
+      } else if (description.startsWith('从详情目录打开新书源第二章')) {
+        assert.equal(outcome.route, 'reading');
+        for (const content of ['第二章 校验', 'ReaderNovelA 验证正文 2。']) {
+          assert.ok(outcome.all.some(target => target.text === content &&
+            target.within?.id === 'reader-reading-stage'), 'directory entry must assert chapter and body inside the real reader');
+        }
+        if (forbiddenPhase === 'directory-reading') {
+          const frame = { attributes: { bounds: '[0,0][1280,2832]' }, children: [{ attributes: {
+            type: 'Text', text: '正在切换书源', visible: 'true', bounds: '[216,2455][444,2525]',
+          } }] };
+          assert.deepEqual(findForbiddenJourneyNodes(frame, outcome.forbidObserved), [], 'unexpected source switch on directory entry');
+        }
       }
       if (selector.within && selector.type === 'Button') {
         clearedSearch = true;
@@ -90,27 +137,42 @@ async function runJ2Switch(pendingAction, finalizedAction, candidateBelowFold = 
   const altIndex = routes.findIndex(r => r.action.includes('ReaderNovelB'));
   assert.ok(altIndex >= 0);
   assert.equal(routes[altIndex].route, 'detail');
-  assert.equal(routes[altIndex + 1].action, 'reader-detail-primary-action');
-  assert.equal(routes[altIndex + 1].route, 'reading');
+  assert.deepEqual(routes[altIndex + 1], { action: shelfActionId('移除书架'), route: 'detail' });
+  assert.deepEqual(routes[altIndex + 2], { action: 'reader-detail-primary-action', route: 'reading' });
+  assert.ok(routes.some(row => row.route === 'directory' && row.action.includes('reader-detail-directory')));
+  const directoryReading = routes.findIndex(row => row.route === 'reading' && row.action === '第二章 校验');
+  assert.ok(directoryReading >= 0);
+  assert.deepEqual(routes.slice(directoryReading + 1, directoryReading + 3), [
+    { action: 'Back', route: 'directory' }, { action: 'Back', route: 'detail' },
+  ]);
   assert.equal(clearedSearch, true);
   assert.equal(candidateSwipes, Number(candidateBelowFold));
 }
 
-test('J2 verifies pending shelf membership in detail, then restored removal after explicit reading', async () => {
-  await runJ2Switch(shelfActionNode('移除书架', false), shelfActionNode('移除书架', true));
+test('J2 verifies the detail removal action remains available before and after first reading', async () => {
+  await runJ2Switch(shelfActionNode('移除书架', true), shelfActionNode('移除书架', true));
 });
 
 test('J2 rejects missing or incorrect pending membership and a still-disabled finalized action', async () => {
   const finalized = shelfActionNode('移除书架', true);
-  for (const pending of [undefined, shelfActionNode('加入书架', false), shelfActionNode('移除书架', true)]) {
+  for (const pending of [undefined, shelfActionNode('加入书架', true), shelfActionNode('移除书架', false)]) {
     await assert.rejects(runJ2Switch(pending, finalized), /Unexpected native shelf action before reading/);
   }
-  const pending = shelfActionNode('移除书架', false);
-  await assert.rejects(runJ2Switch(pending, pending), /Unexpected native shelf action after reading/);
+  await assert.rejects(runJ2Switch(finalized, shelfActionNode('移除书架', false)), /Unexpected native shelf action after reading/);
 });
 
 test('J2 reveals the real alternative in the reopened native source list when large text puts it below the fold', async () => {
-  await runJ2Switch(shelfActionNode('移除书架', false), shelfActionNode('移除书架', true), true);
+  await runJ2Switch(shelfActionNode('移除书架', true), shelfActionNode('移除书架', true), true);
+});
+
+test('J2 flags a sampled full-screen detail overlay and a repeated reading notification', async () => {
+  const finalized = shelfActionNode('移除书架', true);
+  await assert.rejects(runJ2Switch(finalized, finalized, false, 'detail'), /unexpected full-screen progress in detail/);
+  await assert.rejects(runJ2Switch(finalized, finalized, false, 'missing-inline'), /bounded detail drawer progress was not witnessed/);
+  await assert.rejects(runJ2Switch(finalized, finalized, false, 'outside-drawer'), /bounded detail drawer progress was not witnessed/);
+  await assert.rejects(runJ2Switch(finalized, finalized, false, 'reading'), /unexpected 书源已切换 on entering reader/);
+  await assert.rejects(runJ2Switch(finalized, finalized, false, 'reading-progress'), /unexpected 正在切换书源 on entering reader/);
+  await assert.rejects(runJ2Switch(finalized, finalized, false, 'directory-reading'), /unexpected source switch on directory entry/);
 });
 
 test('J2 and J5 keep scrolling for the offscreen shelf title at large font sizes', async () => {

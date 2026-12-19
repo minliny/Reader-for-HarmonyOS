@@ -185,6 +185,18 @@ export function showAppBookshelfFeedback(
   }
 }
 
+export function showAppDetailSourceSwitchFeedback(
+  host: AppRouteOverlayDialogHost,
+  sourceName: string,
+  current: () => boolean,
+): void {
+  host.transientFeedback.show(() => host.ui(), {
+    message: `详情已切换至 ${sourceName}`,
+    duration: READER_FEEDBACK_EXTENDED_MS,
+  }, (): boolean => host.foreground() && host.route() === 'detail' && !host.webCapturesInput() &&
+    !host.retired() && host.isCurrentRuntime(host.mountedOwner()) && current());
+}
+
 export function showAppReadingFailure(host: AppRouteOverlayDialogHost, title: string, message: string): void {
   const detail = host.readingEntry.projectAdmissionFailure(message, host.route() === 'detail' && !host.readingEntry.sessionActive);
   try {

@@ -1837,7 +1837,13 @@ export struct BookshelfDetailScene {
   }
 
   private detailForeground(): boolean {
-    return this.foreground && this.isActiveLane?.() !== false;
+    return this.foreground && (this.isActiveLane?.() ?? this.laneActive);
+  }
+
+  private detailBodyActive(): boolean {
+    // Publishing a new detail admission must refresh both the visible input
+    // state and the live lane check after a retained directory closes.
+    return this.bodyPaint?.admissionIdentity === this.identity && this.detailForeground();
   }
 
   private scheduleBodyUpdate(): void {
@@ -1889,7 +1895,7 @@ export struct BookshelfDetailScene {
   private detailInputCurrent(key?: string): boolean {
     const identity = this.bodyPaint?.admissionIdentity;
     const book = this.entry.book;
-    return this.detailForeground() && identity !== undefined && identity === this.identity &&
+    return this.detailBodyActive() && identity !== undefined &&
       book !== undefined && (key === undefined || bookIdentity(book) === key) &&
       this.ports?.captureAction(identity)() === true;
   }
@@ -1909,7 +1915,7 @@ export struct BookshelfDetailScene {
     ForEach(['bookshelf-detail'], (_key: string): void => {
       LocalBookDetail({
         book: this.bodyBook!, secondaryChrome: this.secondaryChrome,
-        directoryFocusContext: this.foreground && this.laneActive ? 'detail' : this.directoryRetained ? 'directory' : 'inactive',
+        directoryFocusContext: this.detailBodyActive() ? 'detail' : this.directoryRetained ? 'directory' : 'inactive',
         toc: this.bodyToc,
         currentChapterIndex: this.bodyPaint!.chapterIndex,
         groupEnabled: this.bodyPaint!.inBookshelf && this.ports?.openGroup !== undefined,
@@ -1947,10 +1953,10 @@ export struct BookshelfDetailScene {
         onBack: (): void => { if (this.detailInputCurrent()) this.ports?.back(); },
       })
         .width('100%').height('100%')
-        .focusable(this.foreground && this.laneActive)
-        .hitTestBehavior(this.foreground && this.laneActive ? HitTestMode.Default : HitTestMode.None)
-        .customProperty('readerLayoutDebugExcluded', !this.foreground || !this.laneActive)
-        .accessibilityLevel(this.foreground && this.laneActive ? 'auto' : 'no-hide-descendants');
+        .focusable(this.detailBodyActive())
+        .hitTestBehavior(this.detailBodyActive() ? HitTestMode.Default : HitTestMode.None)
+        .customProperty('readerLayoutDebugExcluded', !this.detailBodyActive())
+        .accessibilityLevel(this.detailBodyActive() ? 'auto' : 'no-hide-descendants');
     }, (_key: string): string => _key);
   }
 }

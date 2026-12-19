@@ -256,6 +256,70 @@ test('M14: continueDetailRemoval and reconcileDetail clear detail membership and
   assert.equal(refreshSearchCalls, 2);
 });
 
+test('detail keeps removal actionable while reporting an exact pending source-switch conflict', async () => {
+  const owner = { __current: true };
+  const book = { sourceId: 'target-source', bookId: 'target-book', title: '待结算书籍' };
+  const messages: string[] = [];
+  let removeCalls = 0;
+  let conflict = true;
+  let confirm: (() => void) | undefined;
+  const membership = Promise.withResolvers<boolean>();
+  const operation = {
+    observe: () => () => {},
+    current: () => undefined,
+    isObservedBy: () => true,
+    remove: async () => {
+      removeCalls += 1;
+      return { receipt: { receipt: { confirmation: 'confirmed' } } };
+    },
+  };
+  const presentation = new BookshelfMutationPresentation({
+    host: () => ({ operations: () => operation }),
+    owner: () => owner,
+    isCurrentOwner: (current: unknown) => current === owner,
+    instance: () => 1,
+    mounting: () => 1,
+    generation: () => 1,
+    retired: () => false,
+    route: () => 'detail',
+    inBookshelf: () => true,
+    detailBook: () => book,
+    detailBlocked: () => false,
+    detailRemovalSwitchPending: () => conflict,
+    filter: () => ({}),
+    confirmRemoval: (_message: string, submit: () => void) => { confirm = submit; },
+    setMembership: (value: boolean) => membership.resolve(value),
+    refreshShelf: () => {},
+    refreshSearchMembership: () => {},
+    showFailure: (_title: string, message: string) => membership.reject(new Error(message)),
+    feedback: (message: string, current: () => boolean) => {
+      assert.equal(current(), true);
+      messages.push(message);
+    },
+  } as never, () => {});
+  presentation.mount(owner as never);
+
+  assert.equal(presentation.mutationEnabled(book as never), true);
+  presentation.request(presentation.identity());
+  assert.equal(confirm, undefined);
+  assert.deepEqual(messages, ['此书正在确认换源。打开正文完成切换后，即可移出书架。']);
+  assert.equal(removeCalls, 0);
+
+  conflict = false;
+  presentation.request(presentation.identity());
+  assert.equal(typeof confirm, 'function');
+  conflict = true;
+  confirm!();
+  assert.equal(removeCalls, 0);
+  assert.equal(messages.length, 2);
+
+  conflict = false;
+  presentation.request(presentation.identity());
+  confirm!();
+  assert.equal(removeCalls, 1);
+  assert.equal(await membership.promise, false);
+});
+
 test('shelf reentry rebinds the mounted presentation after an in-place library restore', async context => {
   const activation = new ReaderLibraryActivationScope();
   const owner = {

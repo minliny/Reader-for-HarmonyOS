@@ -82,6 +82,7 @@ export struct RetainedReaderScene {
           readerEntryPresentation(this.reading.book.sourceId, this.reading.book.bookId),
         sourceSwitchFailureMessage: this.source.failureMessage, sourceSwitchScopeId: this.source.scopeId,
         sourceSwitchCompletion: this.commits.completion, sourceSwitchTransactionId: this.source.currentTransaction(this.reading.book),
+        readerSwitchPresentationOwned: this.source.readerSwitchPresentationOwns(this.reading.book),
         sourceSwitchRollbackInFlight: this.source.rollbackInFlight,
         onRetryFailedSourceSwitch: this.ports.sourceSwitch.retryFailure, onDismissSourceSwitchFailure: this.ports.sourceSwitch.dismissFailure,
         onRollbackReaderTarget: this.ports.sourceSwitch.rollbackReaderTarget,

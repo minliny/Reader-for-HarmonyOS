@@ -18,7 +18,7 @@ import {
   remoteReadingPublicationFailureOf, remoteReadingRecoveryHintOf, type RemoteReadingIdentity,
 } from '../../../common/reading/RemoteReadingContract';
 import type { SourceSwitchPanelState } from '../../../common/SourceSwitchPresentationState';
-import { sourceSwitchDiscoveryState } from '../../../common/SourceSwitchPresentationState';
+import { sourceSwitchCanRefreshDiscovery, sourceSwitchDiscoveryState } from '../../../common/SourceSwitchPresentationState';
 import { buildSourceSwitchCommitParams, listPendingSwitches, retainSourceSwitchSearchTiming, rollbackSwitch,
   sourceSwitchCandidateKey, sourceSwitchIsAlternative, SourceSwitchGateway,
   type PendingSourceSwitch, type SourceSwitchCandidate, type SourceSwitchCommitOutcome, type SourceSwitchCommitParams, type SourceSwitchSweepProgress,
@@ -265,13 +265,26 @@ export class SourceSwitchHost {
   }
 
   refresh(scopeId: number): void {
-    if (this.currentScope(scopeId) && this.snapshot.visible && this.snapshot.state.kind === 'candidates' &&
-      this.snapshot.state.refreshing !== true) void this.discover(true);
+    if (!this.currentScope(scopeId) || !this.snapshot.visible || this.busyOrUnknown() ||
+      this.snapshot.write?.readbackFailed === true || this.commandFor(this.identity()) !== undefined ||
+      !sourceSwitchCanRefreshDiscovery(this.snapshot.state)) return;
+    if (this.snapshot.state.kind === 'candidates') {
+      void this.discover(true);
+      return;
+    }
+    this.generation += 1;
+    this.failedCandidate = undefined;
+    this.failedIdentity = undefined;
+    this.patch({ state: { kind: 'discovering' }, failureMessage: '' });
+    this.publish();
+    void this.openJourney(true);
   }
 
   consumeBack(scopeId: number): boolean { return this.close(scopeId); }
 
-  canClose(scopeId: number): boolean { return this.snapshot.visible && this.currentScope(scopeId); }
+  canClose(scopeId: number): boolean {
+    return this.snapshot.visible && scopeId === this.snapshot.scopeId && this.currentLibrary(this.libraryActivation);
+  }
 
   /** Closing revokes UI delivery. Accepted Core writes and their recovery facts survive. */
   close(scopeId: number): boolean {

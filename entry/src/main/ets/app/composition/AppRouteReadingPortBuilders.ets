@@ -7,6 +7,7 @@ import type { AppExtensionOpeningPorts, AppExtensionOpeningScope } from '../AppR
 import type { DirectoryReturnTarget, ReaderNavigationSnapshot, ReaderReturnContext, ReaderRoute, ReaderRouteMotionKind } from '../navigation/ReaderNavigation';
 import type { SystemFileOpenReaderIdentity } from '../navigation/ReaderSystemFileOpenNavigationHost';
 import type { ReaderDirectoryTargetProof } from '../../common/reading/ReaderDirectoryTargetProof';
+import type { ReaderBookmarkAnchorRequest } from '../../features/reading/presentation/ReaderBookmarkProjection';
 import type { RemoteChapterCacheRefreshError } from '../../common/reading/RemoteReadingErrors';
 import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../common/reading/ReadingFlowTypes';
 import type { ReadingBookDetail } from '../../common/reading/ReadingBookDetail';
@@ -89,6 +90,7 @@ export interface SourceSwitchJourneyPortHost {
   readonly refreshBookshelf: () => void;
   readonly consumeSystemFileOpen: () => void;
   readonly sourceDisplayName: (sourceId: string, persistedName?: string) => string;
+  readonly detailFeedback: (sourceName: string, current: () => boolean) => void;
 }
 
 export interface MangaSourceSwitchPortHost {
@@ -128,7 +130,7 @@ export interface DirectoryJourneyPortHost {
   readonly bindReadingEntryReader: () => void;
   readonly confirmDirectoryCacheClear: (title: string, message: string, accept: () => void, current: () => boolean) => void;
   readonly showOfflineDownloadFeedback: (message: string) => void;
-  readonly openReading: (chapterIndex?: number, proof?: ReaderDirectoryTargetProof) => void;
+  readonly openReading: (chapterIndex: number, proof?: ReaderDirectoryTargetProof, bookmark?: ReaderBookmarkAnchorRequest) => void;
   readonly requestReadingExit: () => void;
   readonly requestReaderBookInfo: (afterOpen?: () => void) => void;
 }
@@ -255,6 +257,8 @@ export function buildReadingCommitPorts(host: ReadingCommitPortHost): ReadingCom
       readyGeneration: host.readingEntry.readyGeneration,
     }),
     ownsRuntime: (owner: ReaderRuntimeOwner): boolean => host.isCurrentRuntime(owner),
+    readerSwitchPresentationOwns: (sourceId: string, bookId: string, transactionId: string): boolean =>
+      host.sourceSwitchPresentation.readerSwitchPresentationOwns({ sourceId, bookId }, transactionId),
     finalize: (sourceId: string, bookId: string, transactionId: string): SourceSwitchPendingTransaction | undefined =>
       host.sourceSwitchPresentation.finalizeTarget(host.sourceSwitchScene(), { sourceId, bookId }, transactionId),
     cleanup: (sourceId: string, bookId: string): void => host.directoryJourney().operations.cleanupRetiredSource(sourceId, bookId),
@@ -295,6 +299,7 @@ export function buildSourceSwitchJourneyPorts(host: SourceSwitchJourneyPortHost)
     invalidateDownloads: (): void => host.downloadPresentation.invalidateMembership(),
     refreshShelf: (): void => host.refreshBookshelf(),
     navigationSettled: (): void => host.consumeSystemFileOpen(),
+    detailFeedback: host.detailFeedback,
   };
 }
 
@@ -346,7 +351,8 @@ export function buildDirectoryJourneyPorts(host: DirectoryJourneyPortHost): Read
     removalPending: (): boolean => host.shelfMutations.snapshot.removalKey.length > 0,
     publish: (snapshot: ReaderNavigationSnapshot): void => host.publishNavigation(snapshot),
     advance: (): void => { host.advanceNavigation(); },
-    openReading: (chapter: number, proof?: ReaderDirectoryTargetProof): void => host.openReading(chapter, proof),
+    openReading: (chapter: number, proof?: ReaderDirectoryTargetProof, bookmark?: ReaderBookmarkAnchorRequest): void =>
+      host.openReading(chapter, proof, bookmark),
     bindReader: (): void => host.bindReadingEntryReader(),
     requestExit: (): void => host.requestReadingExit(),
     showDownloads: (key: string): void => {

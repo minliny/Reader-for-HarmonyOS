@@ -243,7 +243,7 @@ export default class EntryAbility extends UIAbility {
         dataReady = systemMigrationReady.then(async (): Promise<void> => {
           if (this.runtimeOwner !== owner || !ReaderRuntimeOwner.isCurrent(owner)) return;
           if (isReaderVmJourneyFixtureId(fixture.id)) {
-            await prepareReaderVmJourneyFixture(owner, fixture);
+            await prepareReaderVmJourneyFixture(owner, fixture, want.parameters?.readerPublicFixtureBook === 'source-switch');
             hilog.info(DOMAIN, 'ReaderVmJourney', 'Public UI fixture VM journeys verified');
             return;
           }

@@ -69,7 +69,7 @@ export interface CommittedReadingSourceOpening {
 }
 
 export interface ReadingDirectoryNavigationPorts {
-  openReading: (chapterIndex: number, proof?: ReaderDirectoryTargetProof) => void;
+  openReading: (chapterIndex: number, proof?: ReaderDirectoryTargetProof, bookmark?: ReaderBookmarkAnchorRequest) => void;
   revealReading: () => void;
   changeChapter: (keepDirectoryUntilReady: boolean, beforePresent?: () => void, afterPresent?: () => void) => void;
   unresolvedBookmark: (book: ReadingBookDetail, message: string) => void;
@@ -215,13 +215,13 @@ export class ReadingEntryPresentation {
   }
 
   beginReading(owner: ReaderRuntimeOwner, chapterIndex: number | undefined,
-    proof?: ReaderDirectoryTargetProof, mangaOfflineChapterId?: string): void {
+    proof?: ReaderDirectoryTargetProof, mangaOfflineChapterId?: string, bookmark?: ReaderBookmarkAnchorRequest): void {
     this.clearExitRequest();
     this.resetChapterRequest();
-    this.requestedChapterIndex = chapterIndex;
+    this.requestedChapterIndex = bookmark === undefined ? chapterIndex : undefined;
     this.requestedMangaOfflineChapterId = this.contentKind === 'manga' && chapterIndex !== undefined ? mangaOfflineChapterId : undefined;
     this.requestedMangaDirectoryTargetProof = this.contentKind === 'manga' ? proof : undefined;
-    this.requestedBookmarkAnchor = undefined;
+    this.requestedBookmarkAnchor = bookmark;
     this.resetDirectoryPosition();
     this.startReading(owner);
   }
@@ -406,13 +406,6 @@ export class ReadingEntryPresentation {
     this.requestedBookmarkAnchor = undefined;
   }
 
-  private requestBookmarkAnchor(chapterIndex: number, chapterOffset: number, positionScope?: RemoteReadingPositionScope,
-    proof?: ReaderDirectoryTargetProof): void {
-    this.bookmarkAnchorRequestId += 1;
-    this.requestedBookmarkAnchor =
-      new ReaderBookmarkAnchorRequest(this.bookmarkAnchorRequestId, chapterIndex, chapterOffset, positionScope, proof);
-  }
-
   selectDirectoryChapter(chapterIndex: number, proof: ReaderDirectoryTargetProof | undefined,
     navigation: ReadingDirectoryNavigationPorts): void {
     if (!this.isKnownChapter(chapterIndex)) return;
@@ -438,18 +431,20 @@ export class ReadingEntryPresentation {
       navigation.unresolvedBookmark(book, '该书签的位置暂时无法恢复，原摘录和备注仍保留，请从目录打开章节。');
       return;
     }
+    this.bookmarkAnchorRequestId += 1;
+    const anchor = new ReaderBookmarkAnchorRequest(this.bookmarkAnchorRequestId, chapterIndex, chapterOffset, positionScope, proof);
     if (!this.sessionActive) {
-      navigation.openReading(chapterIndex);
-      if (!this.sessionActive) return;
-      this.resetChapterRequest();
-    } else if (chapterIndex === this.directoryCurrentChapterIndex) {
+      navigation.openReading(chapterIndex, undefined, anchor);
+      return;
+    }
+    if (chapterIndex === this.directoryCurrentChapterIndex) {
       navigation.revealReading();
     } else {
       navigation.changeChapter(this.contentKind === 'manga', undefined, (): void => this.resetChapterRequest());
     }
     // The exact anchor owns chapter acquisition. A competing chapter-start
     // request can race its watcher and lose the requested position.
-    this.requestBookmarkAnchor(chapterIndex, chapterOffset, positionScope, proof);
+    this.requestedBookmarkAnchor = anchor;
   }
 
   selectDirectoryTarget(chapterIndex: number, chapterOffsetScalar: number, positionScope: RemoteReadingPositionScope | undefined,

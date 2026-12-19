@@ -194,3 +194,12 @@ test('readerVmJourneyResponse restricts catalogOnly sources to READER_VM_EXTRA_S
   assert.ok(catalogAlpha && typeof catalogAlpha['body'] === 'string');
   assert.match(String(catalogAlpha['body']), /ReaderCatalogAlpha/);
 });
+
+test('switch journey exposes distinct source and chapter bodies', () => {
+  const novelB = `https://novel-b.reader-journeys.invalid/book/${READER_VM_SHELF_TITLE}`;
+  const novelA = `https://novel-a.reader-journeys.invalid/book/${READER_VM_SHELF_TITLE}`;
+  assert.match(String(readerVmJourneyResponse({ method: 'GET', url: novelB + '/chapter/1' })?.['body']),
+    /ReaderNovelB 验证正文 1。/u);
+  assert.match(String(readerVmJourneyResponse({ method: 'GET', url: novelA + '/chapter/2' })?.['body']),
+    /ReaderNovelA 验证正文 2。/u);
+});

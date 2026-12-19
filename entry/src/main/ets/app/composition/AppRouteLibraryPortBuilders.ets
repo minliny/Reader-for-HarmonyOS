@@ -301,8 +301,10 @@ export function buildShelfMutationScope(host: ShelfMutationPortHost): BookshelfM
     detailSession: (): RemoteReadingSession | undefined => host.readingEntry.session,
     inBookshelf: (): boolean => host.readingEntry.inBookshelf,
     detailBlocked: (book: ReadingBookDetail): boolean => host.readingEntry.sessionActive ||
-      host.sourceSwitchPresentation.pending !== undefined || host.sourceSwitchPresentation.host()?.blocksExit(book) === true ||
+      host.sourceSwitchPresentation.host()?.blocksExit(book) === true ||
       host.readingEntry.offlineOperationActive,
+    detailRemovalSwitchPending: (book: ReadingBookDetail): boolean =>
+      host.sourceSwitchPresentation.protectsPendingShelfEntry(book),
     setMembership: (membership: boolean): void => { host.readingEntry.inBookshelf = membership; },
     refreshSearchMembership: (): void => host.refreshSearchShelfMembership(),
     showFailure: (title: string, message: string): void => host.showReadingFailure(title, message),

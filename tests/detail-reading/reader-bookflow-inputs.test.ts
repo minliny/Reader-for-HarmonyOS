@@ -394,6 +394,17 @@ test('ReaderChapterSessionController consumes only its narrow session capabiliti
   assert.equal(state.exitRegistrations, 2);
   controller.beginMountSession();
 
+  // Mount's initial chapter selection owns these props until the first page is ready.
+  state.requestedBookmark = { chapterIndex: 2, chapterOffset: 10 };
+  controller.onRequestedChapterChanged();
+  controller.onRequestedBookmarkAnchorChanged();
+  assert.equal(calls.some(call => call[0] === 'deferRequestedChapter' || call[0] === 'deferChapterSelection'), false);
+  assert.equal(state.selectionToken, 10);
+  state.requestedBookmark = undefined;
+  controller.markReadingReady({
+    sourceId: state.sourceId, bookId: state.bookId, chapterIndex: 1, chapterTitle: '首章',
+  } as never, 0);
+
   // Chapter requests read live route identity and retain deferred selection details.
   controller.onRequestedChapterChanged();
   assert.ok(calls.some((call) => call[0] === 'deferRequestedChapter'));
