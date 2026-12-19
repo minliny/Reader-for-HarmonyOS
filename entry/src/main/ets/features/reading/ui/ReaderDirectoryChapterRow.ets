@@ -43,7 +43,9 @@ struct ReaderDirectoryRowAccessory {
 export struct ReaderDirectoryChapterRow {
   @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
   @StorageProp('readerAppScheme') private scheme: string = 'day';
-  @Prop @Watch('clearPress') entry: LocalReadingTocEntry;
+  @Prop entry: LocalReadingTocEntry;
+  @Prop @Watch('clearPress') chapterIdentity: string = '';
+  @Prop resolving: boolean = false;
   @Prop rowHeight: number = 44;
   @Prop compactSheet: boolean = false;
   @Prop expandedLayout: boolean = false;
@@ -125,34 +127,36 @@ export struct ReaderDirectoryChapterRow {
           .accessibilityLevel('no');
       }
       Row() {
-      Row({ space: 6 }) {
-        Text(readerDirectoryChapterTitle(this.entry)).layoutWeight(1)
-          .fontFamily(this.entry.index === this.currentChapterIndex ? READER_FONT_NOTO_SANS_SC_UI_MEDIUM : READER_FONT_NOTO_SANS_SC_UI_REGULAR)
-          .fontSize(14).lineHeight('20fp')
-          .fontColor(readerAppColor(this.entry.index === this.currentChapterIndex ? 'TOK_READ_PRIMARY' :
-            this.entry.navigable === false ? 'TOK_READ_MUTED' : 'TOK_READ_INK', this.scheme))
-          .fontWeight(this.entry.index === this.currentChapterIndex ? FontWeight.Medium : FontWeight.Regular)
-          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-        if (this.entry.index === this.currentChapterIndex) {
-          Text('在读')
-            .fontSize(11).lineHeight('14fp').fontWeight(FontWeight.Medium)
-            .fontColor(readerAppColor('TOK_ON_PRIMARY', this.scheme))
-            .backgroundColor(readerAppColor('TOK_READ_PRIMARY', this.scheme))
-            .borderRadius(6)
-            .padding({ left: 6, right: 6, top: 2, bottom: 2 });
-        }
+      Button({ type: ButtonType.Normal, stateEffect: false }) {
+        Row({ space: 6 }) {
+          Text(readerDirectoryChapterTitle(this.entry)).layoutWeight(1)
+            .fontFamily(this.entry.index === this.currentChapterIndex ? READER_FONT_NOTO_SANS_SC_UI_MEDIUM : READER_FONT_NOTO_SANS_SC_UI_REGULAR)
+            .fontSize(14).lineHeight('20fp')
+            .fontColor(readerAppColor(this.entry.index === this.currentChapterIndex ? 'TOK_READ_PRIMARY' :
+              this.entry.navigable === false ? 'TOK_READ_MUTED' : 'TOK_READ_INK', this.scheme))
+            .fontWeight(this.entry.index === this.currentChapterIndex ? FontWeight.Medium : FontWeight.Regular)
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+          if (this.resolving || this.entry.index === this.currentChapterIndex) {
+            Text(this.resolving ? '定位中' : '在读')
+              .fontSize(11).lineHeight('14fp').fontWeight(FontWeight.Medium)
+              .fontColor(readerAppColor('TOK_ON_PRIMARY', this.scheme))
+              .backgroundColor(readerAppColor('TOK_READ_PRIMARY', this.scheme))
+              .borderRadius(6)
+              .padding({ left: 6, right: 6, top: 2, bottom: 2 });
+          }
+        }.width('100%').height(this.rowHeight);
       }.layoutWeight(1).height(this.rowHeight)
         .id(this.selectionFocusId)
         .padding({ left: 10 + this.treeIndent + (this.entry.index === this.currentChapterIndex ? 6 : 0), right: 8 })
         .responseRegion(readerActionTouchRegion('100%', '100%'))
         .attributeModifier(new ReaderActionAccessibility(
           this.entry.navigable === false ? '卷标题：' + this.entry.title : '打开章节：' + this.entry.title,
-          true,
+          this.current(),
           this.entry.index === this.currentChapterIndex,
           this.entry.navigable !== false,
+          new ReaderPressFeedback(Color.Transparent, this.scheme, 0, 0, this.current()),
+          'nativeButton',
         ))
-        .accessibilityText(this.entry.navigable === false ? '卷标题：' + this.entry.title : '打开章节：' + this.entry.title)
-        .onTouch((event: TouchEvent): void => { this.press.observe(event, 'chapter', this.current()); })
         .onClick((): void => { if (this.current()) this.onSelectChapter(this.entry.index); });
       if (this.chapterDownloadEnabled && this.entry.downloadState !== 'unknown' && this.entry.navigable !== false) {
         ReaderDirectoryRowAccessory({
@@ -180,11 +184,8 @@ export struct ReaderDirectoryChapterRow {
       }
       }.width('100%').height(this.rowHeight)
     }.width('100%').height(this.rowHeight)
-      .attributeModifier(new ReaderPressFeedback(readerAppColor(this.entry.index === this.currentChapterIndex ?
-        'TOK_READ_ACTIVE_SOFT' : 'app.surface.transparent', this.scheme), this.scheme, 0, 0, this.current(),
-        this.pressed === 'chapter', false))
-      .scale(readerPressScale(this.pressed === 'chapter', this.reduceMotion))
-      .opacity(readerPressOpacity(this.pressed === 'chapter', this.reduceMotion))
+      .backgroundColor(readerAppColor(this.resolving || this.entry.index === this.currentChapterIndex ?
+        'TOK_READ_ACTIVE_SOFT' : 'app.surface.transparent', this.scheme))
       .border({
         width: { bottom: TOK_BORDER_W },
         color: readerAppColor('TOK_LINE', this.scheme),

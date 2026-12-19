@@ -4,6 +4,7 @@ import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createHarmonyEtsParser } from './harmony-ets-source.mjs';
+import { ReaderTransientFeedback, READER_TRANSIENT_TOAST_STORAGE_KEY } from '../../entry/src/main/ets/ui/feedback/ReaderTransientFeedback.ts';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -79,6 +80,80 @@ function pressMotion(paint, hit = paint) {
   assert.ok(paint.get('animation').getStart() > Math.max(paint.get('scale').getStart(), paint.get('opacity').getStart()));
   return scale[0].getText();
 }
+
+test('a directory target catch invalidates its whole tree only inside the exact stale-view guard', () => {
+  const path = 'entry/src/main/ets/features/reading/ui/ReaderDirectoryNavigationSurface.ets';
+  const original = readFileSync(resolve(REPO_ROOT, path), 'utf8');
+  const check = text => {
+    const target = method(parse(path, text), 'useTarget');
+    const catches = findNodes(target, node => attributeName(node) === 'catch');
+    assert.equal(catches.length, 1);
+    const [handler] = catches[0].arguments;
+    const invalidations = findNodes(handler, node => ts.isCallExpression(node) &&
+      node.expression.getText() === 'this.onTreeInvalidated');
+    assert.deepEqual(invalidations.map(call => call.arguments.map(argument => argument.getText())), [['true']],
+      'non-stale target failures must never invalidate the directory tree');
+    const guards = findNodes(handler, node => ts.isIfStatement(node) &&
+      node.expression.getText() === 'isReaderDirectoryViewStale(error)');
+    assert.equal(guards.length, 1);
+    assert.ok(findNodes(guards[0].thenStatement, node => node === invalidations[0]).length === 1);
+    assert.equal(findNodes(handler, node => ts.isCallExpression(node) &&
+      node.expression.getText() === 'this.feedback.show').length, 1);
+    return handler;
+  };
+  const handler = check(original);
+  const end = handler.body.getEnd() - 1;
+  const withLateInvalidation = `${original.slice(0, end)}this.onTreeInvalidated(false);${original.slice(end)}`;
+  assert.throws(() => check(withLateInvalidation), /non-stale target failures must never invalidate the directory tree/);
+});
+
+test('leaving or reopening the reader resets the shared feedback in its owner teardown', () => {
+  const path = 'entry/src/main/ets/features/reading/ui/LocalReadingExperience.ets';
+  const original = readFileSync(resolve(REPO_ROOT, path), 'utf8');
+  const check = text => {
+    const reader = parse(path, text);
+    const directCalls = name => method(reader, name).body.statements.map(statement => ts.isExpressionStatement(statement) &&
+      ts.isCallExpression(statement.expression) ? statement.expression.expression.getText() : undefined);
+    for (const entry of ['aboutToDisappear', 'restartReadingEntry']) {
+      assert.equal(directCalls(entry).filter(call => call === 'this.retirePlayback').length, 1,
+        `${entry} must call reader teardown directly`);
+    }
+    const calls = directCalls('retirePlayback');
+    const retireIndex = calls.indexOf('this.chapterSession.resetRetiredSession');
+    assert.ok(retireIndex >= 0);
+    assert.equal(calls[retireIndex + 1], 'this.transientFeedback.reset',
+      'reader feedback must reset unconditionally after the retiring session is reset');
+    assert.equal(calls.filter(call => call === 'this.transientFeedback.reset').length, 1);
+  };
+  check(original);
+  const withoutReset = original.replace('this.chapterSession.resetRetiredSession();\n    this.transientFeedback.reset();',
+    'this.chapterSession.resetRetiredSession();');
+  assert.notEqual(withoutReset, original);
+  assert.throws(() => check(withoutReset), /reader feedback must reset unconditionally/);
+  const hiddenTeardown = original.replace('aboutToDisappear(): void {\n    this.retirePlayback();',
+    'aboutToDisappear(): void {\n    const unused = (): void => this.retirePlayback();');
+  assert.notEqual(hiddenTeardown, original);
+  assert.throws(() => check(hiddenTeardown), /aboutToDisappear must call reader teardown directly/);
+});
+
+test('the real feedback reset lets the next book repeat a message and leaves a different owner visible', t => {
+  const storage = new Map();
+  const oldStorage = globalThis.AppStorage;
+  globalThis.AppStorage = { get: key => storage.get(key), setOrCreate: (key, value) => storage.set(key, value) };
+  t.after(() => { globalThis.AppStorage = oldStorage; });
+  const transientFeedback = new ReaderTransientFeedback();
+  const otherOwner = new ReaderTransientFeedback();
+  const publish = (target, message) => target.show(() => ({}), { message, dedupeMs: 60000 }, () => true);
+  assert.equal(publish(transientFeedback, '当前章节暂不可用'), true);
+  transientFeedback.reset();
+  const oldRetired = storage.get(READER_TRANSIENT_TOAST_STORAGE_KEY).visible === false;
+  const sameMessageAdmitted = publish(transientFeedback, '当前章节暂不可用');
+  assert.equal(publish(otherOwner, '其他书页完成更新'), true);
+  transientFeedback.reset();
+  assert.equal(storage.get(READER_TRANSIENT_TOAST_STORAGE_KEY).message, '其他书页完成更新');
+  assert.equal(storage.get(READER_TRANSIENT_TOAST_STORAGE_KEY).visible, true);
+  assert.deepEqual({ oldRetired, sameMessageAdmitted }, { oldRetired: true, sameMessageAdmitted: true });
+});
 
 // Inspect native declarations without executing ArkUI or inferring rendered geometry.
 test('circular actions bind their painted disc and expanded response region to shared geometry', () => {

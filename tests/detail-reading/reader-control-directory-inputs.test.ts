@@ -211,7 +211,7 @@ function createHarness() {
       },
     },
     directoryOps: {
-      selection: { ticket: undefined },
+      selection: { ticket: undefined as { controlOpenRevision: number; targetChapterIndex: number } | undefined },
       catalogPosition: () => 4,
       catalogReadablePosition: () => 3,
       publication: { revision: 1 },
@@ -387,6 +387,28 @@ test('readerControlFrame reads layout, permissions and document facts through li
   assert.equal(fallbackFrame.document.totalChapters, 2);
   assert.equal(fallbackFrame.document.readableChapterPosition, 1);
   assert.equal(fallbackFrame.document.catalog.chapterCount, 2);
+});
+
+test('directory row feedback follows the admitted chapter through retained rendering until its receipt or failure', () => {
+  const { inputs, renderState, shared } = createHarness();
+  const capture = (previous?: ReturnType<typeof readerControlFrame>) => readerControlFrame(inputs as never, previous, hiddenTtsState);
+  const opening = capture();
+  assert.equal(opening.document.pendingChapterIndex, -1);
+  shared.directoryOps.selection.ticket = { controlOpenRevision: renderState.chrome.controlOpenRevision, targetChapterIndex: 17 };
+  const pending = capture(opening);
+  assert.equal(pending.document.chapterSelectionPending, true);
+  assert.equal(pending.document.pendingChapterIndex, 17);
+  assert.equal(pending.document.chapterIndex, opening.document.chapterIndex, 'the old body remains active while the target loads');
+  renderState.published.activeChapterIndex = 17;
+  const beforeReceipt = capture(pending);
+  assert.equal(beforeReceipt.document.pendingChapterIndex, 17);
+  shared.directoryOps.selection.ticket = undefined;
+  assert.equal(capture(beforeReceipt).document.pendingChapterIndex, -1);
+  shared.directoryOps.selection.ticket = { controlOpenRevision: renderState.chrome.controlOpenRevision, targetChapterIndex: 18 };
+  renderState.session.phase = 'failed';
+  const failed = capture();
+  assert.equal(failed.document.chapterSelectionPending, false);
+  assert.equal(failed.document.pendingChapterIndex, -1);
 });
 
 test('ReaderControlDirectorySession builds and caches frames from the narrow inputs and cancels automatic start on visible control', () => {

@@ -57,6 +57,7 @@ export interface ReaderControlPanelRuntimeEnvironment {
   readonly facts: () => ReaderControlPanelFacts;
   readonly paint: () => ReaderControlPanelMotionPaint;
   readonly context: () => UIContext;
+  readonly usesNativeDirectSheet: () => boolean;
   readonly linkedSession: () => ReaderControlSessionState;
   readonly publishSession: (session: ReaderControlSessionState) => void;
   readonly intent: (intent: ReaderControlIntent) => ReaderControlIntentResult;
@@ -293,6 +294,22 @@ export class ReaderControlPanelRuntimeHost {
     }
 
     const target = readerControlTargetLocation(next);
+    const nativeSheetExit = target.level === 'hidden' && isDirectSheetLocation(transition.fromLocation) &&
+      this.host.usesNativeDirectSheet();
+    if (nativeSheetExit) {
+      // The mounted bindSheet owns this exit. An animateTo here flushes the
+      // newly committed reading surface together with the retiring controls.
+      this.cancelNativeMotion();
+      const generation = this.nativeMotionGeneration;
+      const settled = settleReaderControlSession(next);
+      this.syncSettledVisualState(settled, true);
+      // The owner suppresses reverse Link writes while applying its request.
+      void Promise.resolve().then((): void => {
+        if (!this.runtimeMounted || generation !== this.nativeMotionGeneration) return;
+        this.publishSettledSession(settled);
+      });
+      return;
+    }
     const direct = this.host.facts().geometry.directSheet;
     const targetDirect = direct && isDirectSheetLocation(target);
     const mode = readerControlNativeMotionMode(
@@ -302,7 +319,12 @@ export class ReaderControlPanelRuntimeHost {
     this.runNativeMotion(mode, next, target);
   }
 
-  private syncSettledVisualState(settled: ReaderControlSessionState): void {
+  private publishSettledSession(settled: ReaderControlSessionState): void {
+    if (!readerControlSessionStateEquals(this.host.linkedSession(), settled)) this.host.publishSession(settled);
+    this.host.intent({ kind: 'visualSessionChange', state: settled });
+  }
+
+  private syncSettledVisualState(settled: ReaderControlSessionState, nativeSheetExit: boolean = false): void {
     const paint = this.host.paint();
     const visual = sampleReaderControlSession(settled);
     this.rememberVisibleContentLocation(settled);
@@ -312,7 +334,7 @@ export class ReaderControlPanelRuntimeHost {
     paint.visualHeldPointerId = settled.heldPointerId;
     paint.controlPresented = visual.visibilityProgress > 0 || this.launchActive();
     this.updateModuleMotion(settled);
-    this.paintChrome(visual.visibilityProgress > 0, this.host.facts().geometry.reduceMotion);
+    this.paintChrome(visual.visibilityProgress > 0, this.host.facts().geometry.reduceMotion && !nativeSheetExit);
     this.syncLaunchChromeOffset();
     if (!this.layoutGeometry.directSheetVisible() && this.readDirectSheetEditingOffset() !== 0) {
       this.writeDirectSheetEditingOffset(0);
@@ -429,10 +451,7 @@ export class ReaderControlPanelRuntimeHost {
       this.host.paint().visibilityAnimating = false;
       const settled = settleReaderControlSession(session);
       this.syncSettledVisualState(settled);
-      if (!readerControlSessionStateEquals(this.host.linkedSession(), settled)) {
-        this.host.publishSession(settled);
-      }
-      this.host.intent({ kind: 'visualSessionChange', state: settled });
+      this.publishSettledSession(settled);
     };
     const reduce = this.host.facts().geometry.reduceMotion;
     if (duration <= 0) {

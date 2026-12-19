@@ -135,6 +135,7 @@ export class ReaderPlaybackAndControlController {
   private ttsPrivacyUnsubscribe: (() => void) | undefined = undefined;
   private ttsStartGeneration: number = 0;
 
+  private pendingChapterControlClose: (() => void) | undefined = undefined;
   private sourceSwitchFadeTimer: number = -1;
   private quickSearchScope: number = 0;
   private recoveryOpenGeneration: number = 0;
@@ -198,30 +199,40 @@ export class ReaderPlaybackAndControlController {
     this.dismissControlShell();
   }
 
-  hideControlAfterChapterCommit(): void {
+  hideControlAfterChapterCommit(awaitPagePresentation: boolean = false): void {
+    this.pendingChapterControlClose = undefined;
     if (!this.controlVisible() || this.controlShellExitArmed()) return;
     const lifecycle = this.ctx.renderState.published.lifecycleGeneration;
     const selection = this.ctx.route.chapterSelectionToken();
     const openRevision = this.ctx.renderState.chrome.controlOpenRevision;
-    try {
-      const context = this.ctx.route.uiContext();
-      // The dock animation synchronously flushes dirty nodes. Let the newly
-      // committed chapter finish native layout before dismissing the dock.
-      context.postFrameCallback(new ReaderPostLayoutFrame(context, (): void => {
-        if (this.ctx.renderState.published.mounted &&
-          lifecycle === this.ctx.renderState.published.lifecycleGeneration &&
-          selection === this.ctx.route.chapterSelectionToken() &&
-          openRevision === this.ctx.renderState.chrome.controlOpenRevision &&
-          this.controlVisible() && !this.controlShellExitArmed()) {
-          this.hideControl();
-        }
-      }));
-    } catch (_) {
-      this.hideControl();
-    }
+    const isCurrent = (): boolean => this.ctx.renderState.published.mounted &&
+      lifecycle === this.ctx.renderState.published.lifecycleGeneration &&
+      selection === this.ctx.route.chapterSelectionToken() &&
+      openRevision === this.ctx.renderState.chrome.controlOpenRevision &&
+      this.controlVisible() && !this.controlShellExitArmed();
+    const closeIfCurrent = (): void => { if (isCurrent()) this.hideControl(); };
+    const closeAfterLayout = (): void => {
+      if (!isCurrent()) return;
+      try {
+        const context = this.ctx.route.uiContext();
+        context.postFrameCallback(new ReaderPostLayoutFrame(context, closeIfCurrent));
+      } catch (_detached) { closeIfCurrent(); }
+    };
+    // The new page schedules its own frame. Start the sheet's post-layout
+    // callback from that acknowledgement to keep their layout work apart.
+    if (awaitPagePresentation) this.pendingChapterControlClose = closeAfterLayout;
+    else closeAfterLayout();
+  }
+
+  onPagedChapterPresented(revision: number): void {
+    if (revision !== this.ctx.renderState.pageTurn.pageTurnRenderRevision) return;
+    const close = this.pendingChapterControlClose;
+    this.pendingChapterControlClose = undefined;
+    close?.();
   }
 
   dismissControlShell(): void {
+    this.pendingChapterControlClose = undefined;
     const current = this.ctx.renderState.chrome.controlSession;
     const next = dismissReaderControlSession(current, this.controlTiming().dismissDurationMs);
     this.ctx.shared.controlDirectory.request(next);
@@ -246,7 +257,7 @@ export class ReaderPlaybackAndControlController {
     }
     if (this.recoveryRequestCurrent()) {
       this.retireRecovery();
-      return true;
+      if (readerControlHostPage(this.ctx.renderState.chrome.controlSession) !== 'moduleDirectory') return true;
     }
     const back = backReaderControlHostSession(this.controlMotionSession(), this.controlTiming());
     if (back.consumed) {
@@ -1429,6 +1440,7 @@ export class ReaderPlaybackAndControlController {
   // ---- Teardown ----
 
   dispose(): void {
+    this.pendingChapterControlClose = undefined;
     this.observePrefetchActivity(false, false, true);
     this.prefetchHost.retire();
     this.ctx.shared.autoPage.reset();

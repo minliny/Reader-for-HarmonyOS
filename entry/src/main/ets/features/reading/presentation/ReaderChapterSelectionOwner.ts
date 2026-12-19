@@ -97,9 +97,10 @@ export interface ReaderChapterSelectionPresentation<Display, Origin extends Disp
   captureVisibleOrigin(): Origin | undefined;
   anchor(display: Display | undefined): ReaderControlSelectionDisplayAnchor | undefined;
   matchesLayout(display: Display): boolean;
+  rejectUnavailable(chapterIndex: number): void;
   beginFailure(error: Error): void;
   invalidateUnverifiedDisplay(): void;
-  showFailure(ticket: ReaderControlSelectionTicket, error: Error, detail: string): void;
+  showFailure(ticket: ReaderControlSelectionTicket, error: Error, detail: string, originVerified: boolean): void;
   restore(display: Display, stored: ReaderControlSelectionStoredProgress): void;
   completeRestoredTarget(ticket: ReaderControlSelectionTicket, display: Display, stored: ReaderControlSelectionStoredProgress): void;
   notifyRestored(ticket: ReaderControlSelectionTicket, display: Display, stored: ReaderControlSelectionStoredProgress): void;
@@ -145,12 +146,10 @@ export class ReaderChapterSelectionOwner<Display, Origin extends Display, Candid
     const proof = request.positionContext?.directoryTargetProof;
     const hasExactProof = proof !== undefined && proof.sourceId === scope.sourceId &&
       proof.bookId === scope.bookId && proof.chapterIndex === request.chapterIndex;
-    if (!this.dispatch.isKnown(request.chapterIndex)) {
-      if (!this.dispatch.catalogPending()) return;
-      if (!hasExactProof) {
-        this.deferSelection(request);
-        return;
-      }
+    if (!hasExactProof && !this.dispatch.isKnown(request.chapterIndex)) {
+      if (this.dispatch.catalogPending()) this.deferSelection(request);
+      else this.presentation.rejectUnavailable(request.chapterIndex);
+      return;
     }
     const existing = this.dispatch.chapterAt(request.chapterIndex);
     let context = request.positionContext;
@@ -250,7 +249,7 @@ export class ReaderChapterSelectionOwner<Display, Origin extends Display, Candid
       if (!this.current(replacement)) return;
       this.reconciling = false;
       this.presentation.invalidateUnverifiedDisplay();
-      this.presentation.showFailure(replacement, error, `位置核实或画面恢复未完成：${recoveryError.message}`);
+      this.presentation.showFailure(replacement, error, `位置核实或画面恢复未完成：${recoveryError.message}`, false);
     });
     return true;
   }
@@ -282,14 +281,14 @@ export class ReaderChapterSelectionOwner<Display, Origin extends Display, Candid
       this.presentation.invalidateUnverifiedDisplay();
       const detail = result.kind === 'verified' ? '已保存位置与当前保留画面不同' :
         `无法核实已保存位置：${result.errorCode}`;
-      this.presentation.showFailure(ticket, error, detail);
+      this.presentation.showFailure(ticket, error, detail, false);
       return;
     }
     this.presentation.restore(display, stored);
     if (action === 'target') this.presentation.completeRestoredTarget(ticket, display, stored);
     else {
       this.retireDisplays();
-      this.presentation.showFailure(ticket, error, '已核实并保留原阅读位置');
+      this.presentation.showFailure(ticket, error, '已核实并保留原阅读位置', true);
     }
     this.presentation.notifyRestored(ticket, display, stored);
   }

@@ -21,6 +21,7 @@ import {
   ReaderDirectoryLocalPreparation,
   ReaderDirectoryNavigationGateway,
   backfillRetainedReaderDirectoryNavigation,
+  isReaderDirectoryTargetRetryable,
   isReaderDirectoryViewStale,
   openReaderDirectoryNavigation,
   readerDirectoryNoteMissingNavigation,
@@ -108,6 +109,7 @@ export struct ReaderDirectoryNavigationSurface {
   @Prop @Watch('onQueryChanged') query: string = '';
   @Prop @Watch('onViewInputsChanged') ascending: boolean = true;
   @Prop @Watch('onViewInputsChanged') currentChapterIndex: number = -1;
+  @Prop pendingChapterIndex: number = -1;
   @Prop @Watch('onLocateCurrent') locateCurrentRevision: number = 0;
   @Prop @Watch('onIdentityChanged') openRevision: string = '';
   @Prop @Watch('onRefreshRevisionChanged') refreshRevision: number = 0;
@@ -214,6 +216,7 @@ export struct ReaderDirectoryNavigationSurface {
   private positionPlan: DirectoryPositionPlanSpec | undefined = undefined;
   private firstVisibleIndex: number = 0;
   private selectionGeneration: number = 0;
+  @State private resolvingNodeId: string = '';
   private pendingPages: ReaderDirectoryNavigationPendingPage[] = [];
 
   private readonly mangaGrid: MangaGridProjectionState = createMangaGridProjectionState();
@@ -514,7 +517,7 @@ export struct ReaderDirectoryNavigationSurface {
     this.view = undefined;
     this.treeGeneration += 1;
     this.positionGeneration += 1;
-    this.selectionGeneration += 1;
+    this.retireSelection();
     this.pendingPages = [];
     this.positionPlan = undefined;
     this.initialPositionPending = false;
@@ -546,7 +549,7 @@ export struct ReaderDirectoryNavigationSurface {
     this.treeScope = this.scope();
     this.treeGeneration += 1;
     this.positionGeneration += 1;
-    this.selectionGeneration += 1;
+    this.retireSelection();
     this.pendingPages = [];
     this.positionPlan = this.planPosition(true);
     this.initialPositionPending = this.positionPlan !== undefined;
@@ -559,7 +562,7 @@ export struct ReaderDirectoryNavigationSurface {
   private relayout(): void {
     if (!this.mounted || this.view === undefined) return;
     this.clearChapterPress();
-    this.selectionGeneration += 1;
+    this.retireSelection();
     const generation = this.treeGeneration;
     const positionGeneration = ++this.positionGeneration;
     this.captureViewportAnchor();
@@ -658,6 +661,8 @@ export struct ReaderDirectoryNavigationSurface {
               .accessibilityLevel('no');
           }
           ReaderDirectoryChapterRow({ entry: this.textEntry(node), treeIndent: this.treeIndentVp(node),
+            chapterIdentity: (this.view?.viewId ?? '') + ':' + node.nodeId,
+            resolving: this.resolvingNodeId === node.nodeId || this.pendingChapterIndex === node.chapterIndex,
             rowHeight: this.rowMetrics().rowHeight, compactSheet: this.compactSheet,
             expandedLayout: this.expandedLayout, variant: this.compactSheet ? 'control' : 'standalone',
             currentChapterIndex: this.isCurrentNode(item) ? this.currentChapterIndex : -1,
@@ -854,25 +859,54 @@ export struct ReaderDirectoryNavigationSurface {
       this.canDownloadTargetVisual(node, chapter);
   }
 
+  private retireSelection(): void {
+    this.selectionGeneration += 1;
+    this.resolvingNodeId = '';
+  }
+
   private useTarget(node: ReaderDirectoryNavigationNode, download: boolean = false): void {
     const view = this.view, gateway = this.gateway;
     if (view === undefined || gateway === undefined || !this.rowInput() ||
       node.kind !== 'target' || node.chapterIndex === undefined ||
-      download && !this.canDownloadTarget(node)) return;
+      (download ? !this.canDownloadTarget(node) : this.resolvingNodeId === node.nodeId)) return;
     const scope = this.scope(), bookId = this.bookId;
     const generation = this.treeGeneration;
     const selection = download ? this.selectionGeneration : ++this.selectionGeneration;
+    if (!download) {
+      this.feedback.reset();
+      this.resolvingNodeId = node.nodeId;
+    }
     const current = (): boolean => this.rowInput() && this.scope() === scope && generation === this.treeGeneration &&
       (download || selection === this.selectionGeneration) &&
       (!this.mangaQuickDisplay || this.mangaSearchActive() ||
         this.dataSource.loadedItemById(node.nodeId) !== undefined);
     // A chapter action always resolves against the same Core view and its canonical target.
     void gateway.resolveTarget(bookId, view.viewId, node.nodeId, current).then((target): void => {
-      if (!current() || target.chapterIndex !== node.chapterIndex) return;
+      if (!current()) return;
+      if (target.chapterIndex !== node.chapterIndex) {
+        this.onTreeInvalidated(true);
+        return;
+      }
       if (download) {
         if (this.canDownloadTarget(node)) this.onDownloadChapter(target.chapterIndex);
       } else this.onSelectTarget(target.chapterIndex, target.chapterOffsetScalar, target.positionScope, target.directoryTargetProof);
-    }).catch((error: Error): void => { if (current()) this.onTreeInvalidated(isReaderDirectoryViewStale(error)); });
+    }).catch((error: Error): void => {
+      if (!current()) return;
+      if (isReaderDirectoryViewStale(error)) {
+        this.onTreeInvalidated(true);
+        return;
+      }
+      const retryable = isReaderDirectoryTargetRetryable(error);
+      this.feedback.show(() => this.getUIContext(), {
+        message: retryable ? '暂时无法定位该章节，请重试' : '无法定位该章节，请选择其他章节',
+        tone: 'error',
+        action: retryable ? { label: '重试', onAction: (): void => {
+          if (current()) this.useTarget(this.currentPaintNode(node), download);
+        } } : undefined,
+      }, current);
+    }).finally((): void => {
+      if (!download && selection === this.selectionGeneration) this.resolvingNodeId = '';
+    });
   }
 
   private positionInitialCurrent(): void {
@@ -1320,7 +1354,7 @@ export struct ReaderDirectoryNavigationSurface {
         ListItem() { this.tailBuilder(); }.width('100%').constraintSize({ minHeight: this.tailHeight });
       }
     }
-    .width('100%').height('100%')
+    .id('reader-control-directory-tree').width('100%').height('100%')
     .lanes(this.expandedLayout ? 2 : 1, this.expandedLayout ? 8 : 0)
     .padding({ left: this.listPaddingX, right: this.listPaddingRight >= 0 ? this.listPaddingRight : this.listPaddingX,
       top: this.listPaddingTop >= 0 ? this.listPaddingTop : this.listPaddingY,

@@ -37,6 +37,8 @@ export struct ReaderControlDirectoryContent {
   navigationPortFactory: ReaderDirectoryNavigationPortFactory | undefined = undefined;
   @Prop catalogComplete: boolean = true;
   @Prop catalogLoading: boolean = false;
+  @Prop chapterSelectionPending: boolean = false;
+  @Prop pendingChapterIndex: number = -1;
   @Prop catalogLoadFailed: boolean = false;
   @Prop catalogChapterCount: number = 0;
   @Prop catalogCurrentPosition: number = -1;
@@ -56,6 +58,7 @@ export struct ReaderControlDirectoryContent {
   @Prop @Watch('dismissDirectoryEditing') dismissTemporaryRevision: number = 0;
   @Prop availableWidth: number = 286;
   @Prop availableHeight: number = 190;
+  @Prop integratedDock: boolean = false;
   editingHost?: ReaderEditingVisibility;
   @Prop chapterDownloadEnabled: boolean = false;
   @Prop mangaSearch: boolean = false;
@@ -238,6 +241,7 @@ export struct ReaderControlDirectoryContent {
         availableWidth: this.availableWidth,
         showTools: this.progress >= 1,
         showLocate: this.progress >= 1,
+        integratedDock: this.integratedDock,
         mangaSearch: this.mangaSearch,
         sourceId: this.bookmarkIdentity?.sourceId ?? '',
         bookId: this.bookmarkIdentity?.bookId ?? '',
@@ -245,6 +249,8 @@ export struct ReaderControlDirectoryContent {
         navigationPortFactory: this.navigationPortFactory,
         catalogComplete: this.catalogComplete,
         catalogBusy: this.catalogLoading,
+        chapterSelectionPending: this.chapterSelectionPending,
+        pendingChapterIndex: this.pendingChapterIndex,
         catalogMessage: this.catalogLoadFailed ? '目录加载失败，已保留当前条目' : '',
         catalogChapterCount: this.catalogChapterCount,
         catalogCurrentPosition: this.catalogCurrentPosition,

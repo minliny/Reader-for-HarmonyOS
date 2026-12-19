@@ -90,6 +90,7 @@ function closedFacts(): ReaderControlPanelFacts {
       source: { id: 'local', bookId: 'book', name: 'Local' },
       progressPercent: 0,
       chapterSelectionPending: false,
+      pendingChapterIndex: -1,
       totalChapters: 1,
       readableChapterPosition: 0,
       chapterIndex: 0,

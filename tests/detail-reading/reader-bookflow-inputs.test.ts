@@ -761,6 +761,13 @@ test('ReaderPlaybackAndControlController consumes only its narrow session capabi
   assert.equal(readerControlHostPage(renderState.chrome.controlSession), 'moduleDirectory');
   assert.ok(calls.some((call) => call[0] === 'retainDirectory'));
   assert.ok(calls.some((call) => call[0] === 'loadBookmarks'));
+  renderState.overlay.readerRecoveryRequested = true;
+  assert.equal(controller.requestBack(), true);
+  assert.notEqual(readerControlHostPage(renderState.chrome.controlSession), 'moduleDirectory',
+    'one native dismiss intent must leave the directory even when an offstage recovery is requested');
+  assert.equal(renderState.overlay.readerRecoveryRequested, false);
+  renderState.chrome.controlSession = createReaderControlSessionState();
+  controller.openControl('moduleDirectory');
   controller.hideControl();
   assert.ok(calls.some((call) => call[0] === 'rememberCapsuleOrigin'));
   assert.ok(calls.some((call) => call[0] === 'advanceControlRender'));
@@ -795,15 +802,22 @@ test('ReaderPlaybackAndControlController consumes only its narrow session capabi
   state.frameCallbacks.shift()?.onFrame(0);
   assert.equal(controlRequests(), dismissRequests, 'old lifecycle must not close a reopened control');
 
-  controller.hideControlAfterChapterCommit();
+  const revision = renderState.pageTurn.pageTurnRenderRevision;
+  controller.hideControlAfterChapterCommit(true);
+  assert.equal(state.frameCallbacks.length, 0, 'the retiring drawer must wait for the new slot frame');
+  controller.onPagedChapterPresented(revision - 1);
+  assert.equal(state.frameCallbacks.length, 0, 'a stale slot acknowledgement cannot release the retiring drawer');
+  controller.onPagedChapterPresented(revision);
   assert.equal(state.frameCallbacks.length, 1);
   const committed = state.frameCallbacks.shift()!;
   committed.onFrame(0);
-  assert.equal(controlRequests(), dismissRequests, 'dismiss must not flush before the committed page lays out');
+  assert.equal(controlRequests(), dismissRequests, 'dismiss must not flush the same frame as the slot acknowledgement');
+  const withoutIdle = state.frameCallbacks.shift();
+  assert.ok(withoutIdle, 'a native idle callback can be deferred indefinitely');
+  withoutIdle.onFrame(0);
+  assert.equal(controlRequests(), dismissRequests + 1, 'the after-layout frame closes the current drawer without idle');
   committed.onIdle(0);
-  assert.equal(controlRequests(), dismissRequests + 1);
-  state.frameCallbacks.shift()?.onFrame(0);
-  assert.equal(controlRequests(), dismissRequests + 1, 'idle and fallback cannot both dismiss');
+  assert.equal(controlRequests(), dismissRequests + 1, 'late idle delivery cannot dismiss again');
 
   // Prefetch reporting follows live route identity and publish callback.
   state.prefetched.length = 0;

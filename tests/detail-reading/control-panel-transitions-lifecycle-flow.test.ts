@@ -91,6 +91,7 @@ export function ReaderControlPanelScrim() {}
 
 const CONTROL_PANEL_HOST_STUBS: Record<string, string> = {
   '/HarmonyCapabilityPolicy': `
+    export function canUseReaderNativeHostSurface() { return false; }
     export function resolveReaderCustomSurfacePaint() { return {}; }
     export function readerCustomSurfacePaint() { return {}; }
     export function normalizeReaderNavigationPreferences(value) { return value ?? {}; }
@@ -147,6 +148,7 @@ const CONTROL_PANEL_HOST_STUBS: Record<string, string> = {
   '/ReaderControlChapterProgressCard': 'export function ReaderControlChapterProgressCard() {}',
   '/ReaderControlHeaderChrome': `
     export const READER_CONTROL_HEADER_TOUCH_SIZE = 44;
+    export function headerTitle() { return ''; }
     export function ReaderControlHeaderChrome() {}
     export class ReaderControlHeaderScene { constructor() {} }
   `,

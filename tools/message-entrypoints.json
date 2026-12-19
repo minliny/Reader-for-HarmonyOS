@@ -702,6 +702,17 @@
       "status": "registered-source-entry"
     },
     {
+      "id": "entry/src/main/ets/features/reading/ui/ReaderControlDirectoryOperationsHost.ets#ReaderControlDirectoryOperationsHost.showSelectionFeedback::shared.transient",
+      "file": "entry/src/main/ets/features/reading/ui/ReaderControlDirectoryOperationsHost.ets",
+      "owner": "ReaderControlDirectoryOperationsHost",
+      "member": "showSelectionFeedback",
+      "family": "shared.transient",
+      "category": "小说章节跳转失败反馈",
+      "effectiveHost": "绑定当前小说的前台阅读窗口和章节选择代次。控件反馈还核对当前模块、打开代次和访问代次。",
+      "retireRule": "切换模块或书籍、选择代次变化和窗口失效后拒绝过期反馈。目录重试使用原选择事务的恢复入口。",
+      "status": "registered-source-entry"
+    },
+    {
       "id": "entry/src/main/ets/features/reading/ui/ReaderControlReplaceContent.ets#ReaderControlReplaceContent.statusView::shared.page-state",
       "file": "entry/src/main/ets/features/reading/ui/ReaderControlReplaceContent.ets",
       "owner": "ReaderControlReplaceContent",
@@ -787,6 +798,17 @@
       "category": "当前页面的加载、空态或错误态占位表面",
       "effectiveHost": "当前路由/组件渲染周期内的页面读态与重试入口。",
       "retireRule": "离开页面、世代切换或数据就绪后替换展示并退役旧重试回调。",
+      "status": "registered-source-entry"
+    },
+    {
+      "id": "entry/src/main/ets/features/reading/ui/ReaderDirectoryNavigationSurface.ets#ReaderDirectoryNavigationSurface.useTarget::shared.transient",
+      "file": "entry/src/main/ets/features/reading/ui/ReaderDirectoryNavigationSurface.ets",
+      "owner": "ReaderDirectoryNavigationSurface",
+      "member": "useTarget",
+      "family": "shared.transient",
+      "category": "目录树章节定位失败反馈",
+      "effectiveHost": "当前可交互的目录树，仅允许在原目录范围、视图代次和章节选择代次内展示和重试。",
+      "retireRule": "目录退场、范围和视图代次变化、新的章节选择或行失效时拒绝旧展示和动作；视图陈旧或 Core 禁止原样重试时沿目录树原刷新入口恢复。",
       "status": "registered-source-entry"
     },
     {

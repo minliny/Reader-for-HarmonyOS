@@ -1,7 +1,7 @@
 import type { util } from '@kit.ArkTS';
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import { decodeReaderDirectoryDisplayMetadata } from '../../../common/reading/ReaderDirectoryDisplayMetadata.ts';
-import type { JsonObject, RequestOptions } from '@reader/core-harmony';
+import { ReaderCoreRequestError, type JsonObject, type RequestOptions } from '@reader/core-harmony';
 import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
 import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
 
@@ -284,6 +284,10 @@ export type ReaderDirectoryNavigationPortFactory = () => ReaderDirectoryNavigati
 /** Only Core's stale identity and the Host's matching eviction are reopenable. */
 export function isReaderDirectoryViewStale(error: Error): boolean {
   return error.message === 'directory view or target is stale' || error.message === 'directory view was evicted';
+}
+
+export function isReaderDirectoryTargetRetryable(error: Error): boolean {
+  return error instanceof ReaderCoreRequestError && error.event.error.retryable;
 }
 
 interface RuntimeDirectoryViews {

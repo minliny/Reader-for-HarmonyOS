@@ -372,13 +372,6 @@ export class ReaderChapterSessionController {
     this.ctx.renderState.session.phase = 'failed';
     this.ctx.renderState.overlay.failureCode = code;
     this.ctx.renderState.overlay.failureHint = message;
-    this.ctx.renderState.overlay.readerRecoveryActionLabel = '重试';
-    this.ctx.renderState.overlay.readerRecoveryView = {
-      message,
-      visible: true,
-      canRetry: true,
-      generation: this.ctx.renderState.overlay.readerRecoveryView.generation + 1,
-    };
   }
 
   matchesDirectoryTarget(chapterIndex: number, proof: ReaderDirectoryTargetProof): boolean {

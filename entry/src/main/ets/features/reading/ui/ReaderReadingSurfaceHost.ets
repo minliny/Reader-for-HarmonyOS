@@ -271,6 +271,7 @@ export struct ReaderMountedReadingScene {
     void this.pageTurn.bookTurnRuntimeFailed;
     void this.pageTurn.pageTurnSettlementActive;
     void this.pageTurn.bookmarkPresentationRevision;
+    void this.pageTurn.chapterPresentationRevision;
     void this.pageTurn.pageTurnRenderRevision;
     void this.overlayState.sessionLaunch;
     void this.overlayState.ttsConfigurationRecovery;
@@ -278,6 +279,7 @@ export struct ReaderMountedReadingScene {
     void this.overlayState.ttsConfigurationLoadFailed;
     void this.overlayState.ttsConfigurationNotice;
     void this.session.phase;
+    void this.session.loadingChapterIndex;
     void this.session.mounted;
     void this.session.exitRequested;
     void this.session.entryCatalogLoading;
@@ -439,6 +441,7 @@ export struct ReaderMountedReadingScene {
       bookmarkPaperTop: this.actors!.turn.bookmarkPullMounted() ? this.actors!.turn.bookmarkPullPaperTop() : undefined,
       onCurrentPagePresented: (revision: number): void => {
         this.actors!.turn.bridge.onFrameScheduled(revision);
+        this.actors!.playback.onPagedChapterPresented(revision);
         this.actors!.playback.onSourceSwitchPagePresented(revision, false);
       },
       onCurrentPageContentReady: (revision: number): void => {

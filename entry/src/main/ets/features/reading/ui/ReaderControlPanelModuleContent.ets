@@ -52,6 +52,7 @@ export interface ReaderControlPanelModuleGeometry {
   readonly location: () => ReaderControlLocation;
   readonly frame: () => ReaderControlMotionFrame;
   readonly expanded: () => boolean;
+  readonly integratedDirectoryDock: () => boolean;
   readonly width: () => number;
   readonly height: () => number;
   readonly progress: () => number;
@@ -168,6 +169,8 @@ function ReaderControlModuleDirectory($$: ReaderControlPanelModuleProps) {
     directoryPublication: $$.scene.facts().document.catalog.publication,
     directoryEntriesRevision: $$.scene.facts().document.catalog.revision,
     currentChapterIndex: $$.scene.facts().document.chapterIndex,
+    chapterSelectionPending: $$.scene.facts().document.chapterSelectionPending,
+    pendingChapterIndex: $$.scene.facts().document.pendingChapterIndex,
     catalogComplete: $$.scene.facts().document.catalog.complete,
     catalogChapterCount: $$.scene.facts().document.catalog.chapterCount,
     catalogLoading: $$.scene.facts().document.catalog.loading,
@@ -200,6 +203,7 @@ function ReaderControlModuleDirectory($$: ReaderControlPanelModuleProps) {
     dismissTemporaryRevision: $$.scene.facts().geometry.temporary.dismissRevision,
     availableWidth: $$.scene.geometry.width(),
     availableHeight: $$.scene.geometry.height(),
+    integratedDock: $$.scene.geometry.integratedDirectoryDock(),
     tab: $$.scene.geometry.location().directoryTab,
     sessionKey: $$.scene.input.listSessionKey(),
     bookmarkIdentity: $$.scene.facts().document.bookmarks.book,

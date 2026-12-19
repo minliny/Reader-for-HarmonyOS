@@ -1,5 +1,5 @@
 import type { UIContext } from '@ohos.arkui.UIContext';
-import { resolveReaderCustomSurfacePaint, type ReaderCustomSurfacePaint, type ReaderNavigationPreferences,
+import { canUseReaderNativeHostSurface, resolveReaderCustomSurfacePaint, type ReaderCustomSurfacePaint, type ReaderNavigationPreferences,
   type ReaderSurfaceMaterialRole } from '../../../common/HarmonyCapabilityPolicy';
 import { readerHarmonyCapabilities } from '../../../common/HarmonyCapabilityProbe';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
@@ -8,6 +8,7 @@ import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_INPUT_SUBTREE_BLOCKED } from '
 import { readerMotionAnimateParam, readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { readerAnimatePress, readerPressPointer } from '../../../ui/foundation/ReaderPressMotion';
 import { TOK_RADIUS_XL } from '../../../ui/foundation/ReaderTokens';
+import { readerBottomSheetBottomPadding, readerBottomSheetViewport } from '../../../ui/layout/ReaderOverlayGeometry';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import type { LayoutInvariantTag } from '../../../ui/layout/LayoutInvariantEvaluator';
 import type { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
@@ -26,7 +27,7 @@ import {
   resolveReaderControlPageBookmarkCount,
   resolveReaderControlPageBookmarkState,
 } from '../presentation/ReaderBookmarkProjection';
-import { READER_CONTROL_HEADER_TOUCH_SIZE, ReaderControlHeaderChrome,
+import { headerTitle, READER_CONTROL_HEADER_TOUCH_SIZE, ReaderControlHeaderChrome,
   ReaderControlHeaderScene } from './ReaderControlHeaderChrome';
 import {
   READER_CONTROL_HOME_SECTION_GAP,
@@ -53,6 +54,7 @@ import {
   defaultReaderControlIntent,
   openReaderControlMoreSheet,
   readerControlContentLocation,
+  readerControlIsDirectSheet,
   readerControlTargetLocation,
   readerMoreDismissTarget,
   readerMoreSheetIntentHandler,
@@ -158,10 +160,13 @@ export struct ReaderControlPanel {
   private moreSheetGeneration: number = 0;
   @State private editingOffsetY: number = 0;
   @State private directSheetEditingOffsetY: number = 0;
+  @State private nativeDirectSheetBodyWidth: number = 0;
+  @State private nativeDirectSheetBodyHeight: number = 0;
   @StorageProp('readerControlAlignment') @Watch('refreshDockPlacement') private manualControlAlignment: string = 'center';
   @StorageProp('readerAppForeground') @Watch('refreshDockPlacement') private gripForeground: boolean = true;
   @StorageProp('readerWindowMetricsRevision') @Watch('onEditingWindowChanged') private editingMetricsRevision: number = 0;
   @StorageProp('readerAppScheme') private appScheme: string = 'day';
+  @StorageProp('readerSystemScheme') private systemScheme: string = 'day';
   @StorageProp('readerNavigationAppearancePreferences') private navigationPreferences: ReaderNavigationPreferences =
     defaultNavigationPreferences();
   @Link @Watch('onControlSessionChanged') controlSession: ReaderControlSessionState;
@@ -174,6 +179,7 @@ export struct ReaderControlPanel {
     facts: (): ReaderControlPanelFacts => this.currentFacts(),
     paint: (): ReaderControlPanelMotionPaint => this.motionPaint,
     context: (): UIContext => this.getUIContext(),
+    usesNativeDirectSheet: (): boolean => this.usesNativeDirectSheet(),
     linkedSession: (): ReaderControlSessionState => this.controlSession,
     publishSession: (session: ReaderControlSessionState): void => { this.controlSession = session; },
     intent: (intent: ReaderControlIntent): ReaderControlIntentResult => this.onIntent(intent),
@@ -311,12 +317,17 @@ export struct ReaderControlPanel {
           : this.surfaceLocation(direct),
         frame: panelFrame,
         expanded: (): boolean => this.currentFacts().geometry.layout.isExpanded(),
+        integratedDirectoryDock: (): boolean => direct && this.usesNativeDirectSheet(),
         width: (): number => isMoreSheet
           ? (this.moreSheetNetWidth > 0 ? this.moreSheetNetWidth : this.moreSheetBudget().initialNetWidth)
-          : panelFrame().content.width,
+          : (direct && this.usesNativeDirectSheet() && this.nativeDirectSheetBodyWidth > 0
+            ? Math.max(0, this.nativeDirectSheetBodyWidth - 2 * resolveSheetSpec('reader-control-details').horizontalInset)
+            : panelFrame().content.width),
         height: (): number => isMoreSheet
           ? (this.moreSheetNetHeight > 0 ? this.moreSheetNetHeight : this.moreSheetBudget().initialNetHeight)
-          : (direct ? this.geometry.directSheetContentEditingHeight() : this.geometry.baseContentEditingHeight()),
+          : (direct && this.usesNativeDirectSheet()
+            ? this.nativeDirectSheetContentHeight()
+            : (direct ? this.geometry.directSheetContentEditingHeight() : this.geometry.baseContentEditingHeight())),
         progress: (): number => isMoreSheet || direct ? 1 : panelFrame().progress,
       },
       {
@@ -400,6 +411,75 @@ export struct ReaderControlPanel {
 
   private surfaceLocation(direct: boolean): ReaderControlLocation {
     return direct ? this.motion.contentLocation() : this.motion.baseContentLocation();
+  }
+
+  private usesNativeDirectSheet(): boolean {
+    return !this.currentFacts().geometry.layout.isExpanded() &&
+      canUseReaderNativeHostSurface(this.navigationPreferences, this.appScheme, this.systemScheme);
+  }
+
+  private nativeDirectSheetRequested(): boolean {
+    const target = readerControlTargetLocation(this.controlSession);
+    return !this.currentFacts().geometry.obscured && target.level === 'secondary' && readerControlIsDirectSheet(target.module);
+  }
+
+  private nativeDirectSheetContentHeight(): number {
+    this.editingMetricsRevision;
+    const spec = resolveSheetSpec('reader-control-details');
+    const viewport = readerBottomSheetViewport(readerWindowMetrics());
+    const cap = Math.min(this.geometry.directSheetHeight(), viewport.viewport.height);
+    if (this.nativeDirectSheetBodyHeight > 0) return Math.min(this.nativeDirectSheetBodyHeight, cap);
+    const header = spec.handleTop + spec.handleHeight + spec.handleBottom + spec.titleBottom +
+      Math.max(spec.closeSize, spec.titleHeight, Math.ceil(spec.titleLineHeight * this.currentFacts().geometry.fontScale));
+    return Math.max(0, cap - header - readerBottomSheetBottomPadding(viewport.bottomSafeInset, spec.contentBottom));
+  }
+
+  @Builder
+  private nativeDirectSheetHeader() {
+    ReaderBoundedSurfaceHeader({
+      specId: 'reader-control-details', title: headerTitle(this.surfaceLocation(true)),
+      showCloseButton: true, closeFocusId: 'reader-control-collapse',
+      actionEnabled: this.nativeDirectSheetRequested() && this.motion.controlActionInputEnabled(),
+      onClose: (): void => { if (this.nativeDirectSheetRequested()) this.motion.closeDirectSheet(); },
+    });
+  }
+
+  @Builder
+  private nativeDirectSheetBody() {
+    Column() {
+      ReaderControlPanelModuleContent({ scene: this.directSheetModuleScene, launch: this.panelFrame.launch });
+    }.id('reader-control-direct-sheet-content-host').width('100%').height('100%')
+      .padding({ left: resolveSheetSpec('reader-control-details').horizontalInset,
+        right: resolveSheetSpec('reader-control-details').horizontalInset })
+      .clip(true);
+  }
+
+  @Builder
+  private NativeDirectSheet() {
+    ReaderBottomSheet({
+      visible: this.nativeDirectSheetRequested(),
+      specId: 'reader-control-details',
+      nativeId: 'reader-control-native-direct-sheet',
+      scheme: this.appScheme,
+      surfaceWidth: this.geometry.directSheetLayoutFrame().shell.width,
+      maxSurfaceHeight: this.geometry.directSheetHeight(), fillSurfaceHeight: true, scrollable: false,
+      hasHeader: true, hostTransientToast: true,
+      reduceMotion: this.currentFacts().geometry.reduceMotion,
+      header: (): void => { this.nativeDirectSheetHeader(); },
+      content: (): void => { this.nativeDirectSheetBody(); },
+      onContentBoundsChange: (width: number, height: number): void => {
+        if (Math.abs(this.nativeDirectSheetBodyWidth - width) > 0.5) this.nativeDirectSheetBodyWidth = width;
+        if (Math.abs(this.nativeDirectSheetBodyHeight - height) > 0.5) this.nativeDirectSheetBodyHeight = height;
+      },
+      onRequestClose: (): void => {
+        if (this.nativeDirectSheetRequested()) this.onIntent({ kind: 'requestBack' });
+      },
+      onClosed: (): void => {
+        if (this.nativeDirectSheetRequested()) return;
+        this.nativeDirectSheetBodyWidth = 0;
+        this.nativeDirectSheetBodyHeight = 0;
+      },
+    });
   }
 
   private currentFacts(): ReaderControlPanelFacts {
@@ -891,13 +971,13 @@ export struct ReaderControlPanel {
 
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
+      if (this.usesNativeDirectSheet()) this.NativeDirectSheet();
       if (this.motionPaint.controlActorsRetained || this.motionPaint.controlPresented || this.currentFacts().launch.sample !== undefined) {
         ReaderControlTopBar({ owner: this.topBarOwner })
         this.Dock({ frame: this.geometry.baseLayoutFrame(), direct: false })
-        if (this.geometry.directSheetVisible()) {
+        if (!this.usesNativeDirectSheet() && this.geometry.directSheetVisible()) {
           ReaderControlPanelScrim({
-            direct: this.geometry.directSheetVisible(),
-            opacity: this.geometry.directSheetVisible() ? this.motionPaint.directSheetScrimOpacity : this.geometry.baseLayoutFrame().progress,
+            direct: true, opacity: this.motionPaint.directSheetScrimOpacity,
             modifier: this.scrimModifier(),
             dismiss: (): void => this.motion.collapseControl(),
           })
